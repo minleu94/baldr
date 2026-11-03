@@ -106,6 +106,7 @@ backup/
 .env.*
 # 但允許 .env.example（範例檔案，應該提交）
 !.env.example
+!project_progress_dashboard/.env.local.example
 
 # 敏感資訊檔案
 *.key

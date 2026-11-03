@@ -3395,3 +3395,13 @@ F12 reader attempt 03 的 exact reopen 缺口已加導向後續 durable raw arch
 中央文件 Index、外部研究 Blueprint、QA 與 Archive 索引共同導向同一短入口。使用規則明確為重構前沿用，小幅變更按影響增量確認；核心流程／模組責任大改再新增日期基線，舊原件與結論保留。診斷區分現有證據、推論與未知，不把程式大小、局部測試或外部 README 當作完整產品／投資效果排名。本次只保存研究與文件關係，不改現況／架構／Roadmap／操作契約；兩份既有 dirty 文件未由本任務寫入。
 
 文件／hash／摘要一致性核對結果見[歸檔核對](product_research_baseline_20261012/ARCHIVE_CHECK.md)。本次沒有重跑全庫 census、Graphify、產品 QA、profiling、外部訓練／回測或清理；基線是固定研究證據，不作產品 Gate、重構授權或立即採用外部程式的依據。
+
+
+<a id="coverage-entry-343"></a>
+## 2026-11-02 根目錄歷史研究與過期 runbook 歸檔
+
+依根目錄清整，將四份外部來源／MOPS 日期化研究報告及五份舊 ML／production runbook 移至 [根目錄文件整理封存包](root_document_archive_20261102/README.md)。README 摘要了各組用途、日期與現行效力，並記錄每個檔案移動前及封存後的 SHA-256。研究報告內指向 repository 其他位置的 Markdown 連結已調整為新位置下可用的相對路徑；runbook JSON 內容未改。
+
+根目錄保留 `README.md`、`AGENTS.md`、`GEMINI.md`、`AGENT_CONTEXT.md`、`PROJECT_NAVIGATION.md` 與 `PROJECT_INVENTORY.md` 等平台入口及索引。`docs/03_data/README.md`、Archive README、日期化文件目錄及仍引用舊 runbook 的封存頁已同步更新；10/11 governance manifest 與舊狀態矩陣保留其當時路徑／分類快照，不回寫歷史盤點。
+
+本輪沒有執行產品測試；驗證限於搬移前後 SHA-256、引用搜尋、Markdown 目標路徑與 `document_control check`。未提交變更。

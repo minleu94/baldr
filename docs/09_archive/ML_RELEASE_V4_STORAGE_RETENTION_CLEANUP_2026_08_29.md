@@ -149,8 +149,8 @@ OOC current pointer 仍明示 `formal_oos_allowed=false`、`production_alpha_bp=
 
 ## 歷史 reference tombstone
 
-Repository 的 `runbook_ml_revalidation_revision5.json` 與
-`runbook_ml_revalidation_revision6.json` 仍保留歷史未完成 checkpoint
+Repository 的 [runbook_ml_revalidation_revision5.json](root_document_archive_20261102/runbook_ml_revalidation_revision5.json) 與
+[runbook_ml_revalidation_revision6.json](root_document_archive_20261102/runbook_ml_revalidation_revision6.json) 仍保留歷史未完成 checkpoint
 `direct-ooc-df753dacfb2e7afa05e6329b`。兩份 runbook 是 append-only／歷史證據，
 因此沒有把 ID 偷換成另一個 retained run。
 

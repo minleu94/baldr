@@ -319,7 +319,7 @@ all_field_enriched
 - [Gate 2–7 External Validation Register](../06_qa/GATE_2_TO_7_EXTERNAL_VALIDATION_REGISTER.md)
 - [Gate 7 ML Shadow Engineering](../06_qa/GATE_7_ML_SHADOW_ENGINEERING.md)
 - [Application Manual](../07_guides/APPLICATION_MANUAL.md)
-- `runbook_prod.json`
+- [runbook_prod.json](root_document_archive_20261102/runbook_prod.json)
 - `OUTPUT_ROOT/release_v4/feature_eligibility_matrix.json`
 - `OUTPUT_ROOT/release_v4/core_long_history_manifest.json`
 - `OUTPUT_ROOT/release_v4/all_field_enriched_manifest.json`

@@ -49,6 +49,7 @@ def _approve(service: WeeklyReviewApprovalService, path: Path, **overrides):
         "owner_name": "林研究員",
         "owner_role": "portfolio_owner",
         "approved_at": "2026-10-26T12:00:00Z",
+        "review_note": "已核對週報快照與本期結果。",
     }
     values.update(overrides)
     return service.approve_weekly_review(**values)
@@ -153,6 +154,14 @@ def test_approval_rejects_missing_owner_name(tmp_path: Path) -> None:
 
     assert result.saved is False
     assert result.error_code == "owner_name_required"
+
+
+def test_approval_rejects_empty_review_note(tmp_path: Path) -> None:
+    result = _approve(_service(), tmp_path / "approval.json", review_note="  ")
+
+    assert result.saved is False
+    assert result.error_code == "review_note_required"
+    assert not (tmp_path / "approval.json").exists()
 
 
 def test_approval_rejects_missing_history_and_stale_hash_or_period(tmp_path: Path) -> None:

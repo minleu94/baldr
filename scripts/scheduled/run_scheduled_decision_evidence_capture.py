@@ -8,6 +8,7 @@ Portfolio 狀態，也不觸發任何券商執行。
 from __future__ import annotations
 
 import argparse
+import ctypes
 from contextvars import ContextVar
 import hashlib
 from dataclasses import dataclass
@@ -151,6 +152,7 @@ class RunContext:
     receipt_path: Path
     status_path: Path
     started_at: str
+    process_identity: dict[str, Any]
     subprocesses: dict[str, dict[str, Any]]
     steps: dict[str, dict[str, Any]]
 
@@ -192,6 +194,84 @@ def _new_run_id() -> str:
     return f"{now}-{uuid.uuid4().hex[:12]}"
 
 
+def _process_identity() -> dict[str, Any]:
+    """Capture the producer process and its live ancestor PID chain."""
+
+    process_id = os.getpid()
+    parent_process_id = os.getppid()
+    ancestors: list[int] = []
+    chain_status = "direct_parent_only"
+    if os.name == "nt":
+        try:
+            from ctypes import wintypes
+
+            class _PROCESSENTRY32W(ctypes.Structure):
+                _fields_ = [
+                    ("dwSize", wintypes.DWORD),
+                    ("cntUsage", wintypes.DWORD),
+                    ("th32ProcessID", wintypes.DWORD),
+                    ("th32DefaultHeapID", ctypes.c_size_t),
+                    ("th32ModuleID", wintypes.DWORD),
+                    ("cntThreads", wintypes.DWORD),
+                    ("th32ParentProcessID", wintypes.DWORD),
+                    ("pcPriClassBase", wintypes.LONG),
+                    ("dwFlags", wintypes.DWORD),
+                    ("szExeFile", wintypes.WCHAR * 260),
+                ]
+
+            kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+            create_snapshot = kernel32.CreateToolhelp32Snapshot
+            create_snapshot.argtypes = [wintypes.DWORD, wintypes.DWORD]
+            create_snapshot.restype = wintypes.HANDLE
+            close_handle = kernel32.CloseHandle
+            close_handle.argtypes = [wintypes.HANDLE]
+            close_handle.restype = wintypes.BOOL
+            snapshot = create_snapshot(0x00000002, 0)
+            invalid_handle = ctypes.c_void_p(-1).value
+            if snapshot == invalid_handle:
+                raise OSError(ctypes.get_last_error(), "CreateToolhelp32Snapshot failed")
+            try:
+                entry = _PROCESSENTRY32W()
+                entry.dwSize = ctypes.sizeof(_PROCESSENTRY32W)
+                parent_by_pid: dict[int, int] = {}
+                first = kernel32.Process32FirstW
+                next_entry = kernel32.Process32NextW
+                first.argtypes = [wintypes.HANDLE, ctypes.POINTER(_PROCESSENTRY32W)]
+                first.restype = wintypes.BOOL
+                next_entry.argtypes = [wintypes.HANDLE, ctypes.POINTER(_PROCESSENTRY32W)]
+                next_entry.restype = wintypes.BOOL
+                if first(snapshot, ctypes.byref(entry)):
+                    while True:
+                        parent_by_pid[int(entry.th32ProcessID)] = int(entry.th32ParentProcessID)
+                        entry.dwSize = ctypes.sizeof(_PROCESSENTRY32W)
+                        if not next_entry(snapshot, ctypes.byref(entry)):
+                            break
+                current = parent_process_id
+                seen = {process_id}
+                for _ in range(16):
+                    if current <= 0 or current in seen or current not in parent_by_pid:
+                        break
+                    ancestors.append(current)
+                    seen.add(current)
+                    current = parent_by_pid[current]
+                chain_status = "verified_process_snapshot" if ancestors else "ancestor_chain_unavailable"
+            finally:
+                close_handle(snapshot)
+        except Exception:  # noqa: BLE001 - missing chains fail closed in the verifier.
+            ancestors = [parent_process_id] if parent_process_id > 0 else []
+            chain_status = "ancestor_chain_unavailable"
+    elif parent_process_id > 0:
+        ancestors = [parent_process_id]
+    return {
+        "process_id": process_id,
+        "parent_process_id": parent_process_id,
+        "ancestor_process_ids": ancestors,
+        "ancestor_chain_status": chain_status,
+        "observed_at": datetime.now(timezone.utc).isoformat(),
+        "semantics": "producer_pid_and_live_ancestor_pids_at_capture_start",
+    }
+
+
 def _create_run_context(output_root: Path) -> RunContext:
     capture_root = output_root / "scheduled" / "decision_evidence_capture"
     runs_root = capture_root / "runs"
@@ -204,12 +284,14 @@ def _create_run_context(output_root: Path) -> RunContext:
         except FileExistsError:
             continue
         status_path = capture_root / "latest_status.json"
+        started_at = datetime.now(timezone.utc).isoformat()
         return RunContext(
             run_id=run_id,
             run_dir=run_dir,
             receipt_path=run_dir / "receipt.json",
             status_path=status_path,
-            started_at=datetime.now(timezone.utc).isoformat(),
+            started_at=started_at,
+            process_identity=_process_identity(),
             subprocesses={},
             steps={},
         )
@@ -790,6 +872,18 @@ def _evidence_step(
         ]
     if error_diagnostics:
         failures.append(f"evidence_error_diagnostics:{len(error_diagnostics)}")
+    persisted_unique = payload.get("persisted_unique_event_count")
+    manifest_hash = payload.get("persisted_event_identity_manifest_sha256")
+    if persisted_unique is not None and (
+        type(persisted_unique) is not int or persisted_unique < 0
+    ):
+        failures.append("evidence_unique_event_count_invalid")
+    if manifest_hash is not None and (
+        not isinstance(manifest_hash, str)
+        or len(manifest_hash) != 71
+        or not manifest_hash.startswith("sha256:")
+    ):
+        failures.append("evidence_event_manifest_hash_invalid")
     failures.extend(_temporal_receipt_failures(payload, expected_temporal))
     failures.extend(
         _persisted_context_failures(
@@ -809,6 +903,8 @@ def _evidence_step(
         "diagnostics_by_code": dict(payload.get("diagnostics_by_code") or {}),
         "event_type_counts": dict(payload.get("event_type_counts") or {}),
         "quality_counts": dict(payload.get("quality_counts") or {}),
+        "persisted_unique_event_count": persisted_unique,
+        "persisted_event_identity_manifest_sha256": manifest_hash,
         "execution_status": result.execution_status,
         "execution_error_type": result.execution_error_type,
         **_temporal_receipt_payload(payload),
@@ -1475,6 +1571,7 @@ def _finalize_run(context: RunContext, payload: Mapping[str, Any]) -> dict[str, 
             "receipt_path": str(context.receipt_path.resolve()),
             "receipt_schema_version": RECEIPT_SCHEMA_VERSION,
             "finalized": True,
+            "process_identity": context.process_identity,
             "subprocesses": dict(context.subprocesses),
         }
     )

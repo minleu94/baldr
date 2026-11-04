@@ -797,15 +797,28 @@ def test_cli_capture_json_is_safe_for_cp1252_console(monkeypatch: pytest.MonkeyP
         def __exit__(self, *_args: Any) -> None:
             return None
 
+    resolved_output_root = Path("C:/approved-repository-output")
     monkeypatch.setattr(capture_cli.requests, "Session", _ContextSession)
     monkeypatch.setattr(
         capture_cli,
+        "resolve_repository_output_path",
+        lambda path, *, repository_root: resolved_output_root,
+    )
+    monkeypatch.setattr(
+        capture_cli,
         "run_quarterly_openapi_research_capture",
-        lambda _session: {"status": "completed_with_review_items", "company_name": "合成測試公司"},
+        lambda _session, **kwargs: {
+            "status": "completed_with_review_items",
+            "company_name": "合成測試公司",
+            "output_root": str(kwargs["output_root"]),
+        },
     )
     monkeypatch.setattr(capture_cli.sys, "stdout", cp1252_stdout)
 
     assert capture_cli.main(["--capture"]) == 0
+    cp1252_stdout.flush()
+    payload = json.loads(stream_bytes.getvalue().decode("cp1252"))
+    assert payload["output_root"] == str(resolved_output_root)
     cp1252_stdout.flush()
     rendered = stream_bytes.getvalue().decode("cp1252")
     parsed = json.loads(rendered)

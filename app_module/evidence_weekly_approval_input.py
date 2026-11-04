@@ -11,11 +11,21 @@ from __future__ import annotations
 from datetime import datetime, timezone
 from hashlib import sha256
 import json
+import os
 from pathlib import Path
 import sqlite3
 import stat
+from types import SimpleNamespace
 from typing import Any, Mapping
 
+from app_module.saved_recommendation_queries import (
+    build_recommendation_execution_queries,
+    canonical_scheduled_decision_date,
+)
+from app_module.weekly_review_history_source import (
+    DEFAULT_PRODUCTION_DATA_ROOT,
+    is_production_like_weekly_db_path,
+)
 
 SCHEMA_VERSION = "evidence-weekly-approval-input.v1"
 PENDING_STATUS = "pending_human_review"
@@ -370,6 +380,57 @@ def _as_mapping(value: object) -> Mapping[str, Any]:
     return value if isinstance(value, Mapping) else {}
 
 
+def _is_sha256(value: object) -> bool:
+    if not isinstance(value, str):
+        return False
+    text = value
+    return (
+        len(text) == 71
+        and text.startswith("sha256:")
+        and all(char in "0123456789abcdef" for char in text[7:].lower())
+    )
+
+
+def _recommendation_source_matches(
+    source: Mapping[str, Any],
+    *,
+    authorized_source_root: str | Path | None,
+) -> bool:
+    """Reopen the exact saved result through the existing read-only query seam."""
+
+    if authorized_source_root is None:
+        return False
+    try:
+        root = Path(authorized_source_root).expanduser().resolve(strict=False)
+        if not root.is_dir() or str(root) != str(source.get("recommendation_source_root")):
+            return False
+        result_id = source.get("recommendation_result_id")
+        if not isinstance(result_id, str) or not result_id.strip():
+            return False
+        queries = build_recommendation_execution_queries(SimpleNamespace(output_root=root))
+        read_model = queries.get(result_id)
+        if read_model is None:
+            return False
+        integrity_basis = str(read_model.integrity_basis)
+        return bool(
+            read_model.result_id == result_id
+            and canonical_scheduled_decision_date(read_model)
+            == source.get("recommendation_decision_date")
+            and read_model.payload_hash == source.get("recommendation_payload_sha256")
+            and read_model.raw_artifact_sha256
+            == source.get("recommendation_raw_artifact_sha256")
+            and read_model.artifact_location
+            == source.get("recommendation_artifact_location")
+            and integrity_basis == source.get("recommendation_integrity_basis")
+            and integrity_basis in {
+                "canonical_payload_and_index_verified",
+                "legacy_trusted_hash_verified",
+            }
+        )
+    except Exception:  # noqa: BLE001 - a missing/unreadable source stays unverified
+        return False
+
+
 def _apply_runbook_manifest(
     items: list[dict[str, Any]],
     *,
@@ -377,6 +438,7 @@ def _apply_runbook_manifest(
     collection_id: str,
     period_start: str,
     period_end: str,
+    authorized_recommendation_source_root: str | Path | None = None,
 ) -> list[str]:
     """Promote only artifact roles whose bytes, period and identity reconcile."""
 
@@ -409,6 +471,100 @@ def _apply_runbook_manifest(
         checked[role] = artifact
 
     smoke_ok = False
+    manual_pipeline_ok = False
+    manual_pipeline_source_verified = False
+    manual_pipeline = artifacts.get("manual_pipeline_dry_run")
+    if manual_pipeline is not None and "manual_pipeline_dry_run" in checked:
+        p = checked["manual_pipeline_dry_run"]
+        execution = _as_mapping(p.get("execution"))
+        db = _as_mapping(p.get("database_identity"))
+        source = _as_mapping(p.get("source_identity"))
+        safety = _as_mapping(p.get("safety"))
+        pipeline = _as_mapping(p.get("pipeline_summary"))
+        business = _as_mapping(p.get("business_result"))
+        try:
+            decision_date = _canonical_period(pipeline.get("decision_date"), "decision_date")
+            started_at = datetime.fromisoformat(str(execution.get("started_at", "")).replace("Z", "+00:00"))
+            completed_at = datetime.fromisoformat(str(execution.get("completed_at", "")).replace("Z", "+00:00"))
+            times_valid = started_at.tzinfo is not None and completed_at.tzinfo is not None and completed_at >= started_at
+        except (TypeError, ValueError, OverflowError):
+            decision_date = ""
+            times_valid = False
+        fingerprint = db.get("fingerprint_before")
+        run_id = execution.get("pipeline_run_id")
+        summary_started = str(pipeline.get("started_at") or "")
+        summary_completed = str(pipeline.get("finished_at") or "")
+        result_status = business.get("status")
+        blocking_gaps = business.get("blocking_gaps")
+        warnings_count = business.get("warnings_count")
+        errors_count = business.get("errors_count")
+        pipeline_warnings_count = pipeline.get("warnings_count")
+        pipeline_errors_count = pipeline.get("errors_count")
+        manual_pipeline_ok = bool(
+            decision_date and period_start <= decision_date <= period_end
+            and times_valid
+            and execution.get("started_at") == summary_started
+            and execution.get("completed_at") == summary_completed
+            and execution.get("invocation_mode") == "manual"
+            and bool(str(execution.get("invocation_id") or "").strip())
+            and execution.get("execution_started") is True
+            and bool(run_id) and run_id == pipeline.get("run_id")
+            and execution.get("producer_command_exit_code") == 0
+            and _is_sha256(execution.get("pipeline_cli_sha256"))
+            and db.get("role") == "working_copy"
+            and bool(str(db.get("path") or "").strip())
+            and not is_production_like_weekly_db_path(
+                Path(str(db.get("path") or "")),
+                SimpleNamespace(
+                    data_root=Path(
+                        os.environ.get("DATA_ROOT", DEFAULT_PRODUCTION_DATA_ROOT)
+                    )
+                ),
+            )
+            and db.get("fingerprint_method") == "sha256_sqlite_file_set.v1"
+            and _is_sha256(fingerprint)
+            and fingerprint == db.get("fingerprint_after")
+            and db.get("stable") is True
+            and bool(str(source.get("recommendation_source_root") or "").strip())
+            and bool(str(source.get("recommendation_result_id") or "").strip())
+            and source.get("recommendation_decision_date") == decision_date
+            and _is_sha256(source.get("recommendation_payload_sha256"))
+            and bool(str(source.get("recommendation_artifact_location") or "").strip())
+            and _is_sha256(source.get("recommendation_raw_artifact_sha256"))
+            and source.get("recommendation_integrity_basis") in {
+                "canonical_payload_and_index_verified",
+                "legacy_trusted_hash_verified",
+                "legacy_read_time_hash_only",
+            }
+            and pipeline.get("decision_date") == decision_date
+            and pipeline.get("dry_run") is True
+            and pipeline.get("confirm") is False
+            and pipeline.get("db_path") == db.get("path")
+            and safety.get("dry_run") is True
+            and safety.get("confirm") is False
+            and safety.get("writes_evidence_db") is False
+            and safety.get("source_db_changed") is False
+            and safety.get("production_scheduler_allowed") is False
+            and isinstance(result_status, str)
+            and result_status in {"ready", "ready_with_advisories", "degraded", "failed"}
+            and result_status == pipeline.get("overall_status")
+            and isinstance(blocking_gaps, list)
+            and all(isinstance(gap, str) for gap in blocking_gaps)
+            and blocking_gaps == pipeline.get("blocking_gaps")
+            and type(warnings_count) is int and warnings_count >= 0
+            and isinstance(pipeline_warnings_count, int)
+            and not isinstance(pipeline_warnings_count, bool)
+            and pipeline_warnings_count >= 0
+            and warnings_count == pipeline_warnings_count
+            and type(errors_count) is int and errors_count >= 0
+            and isinstance(pipeline_errors_count, int)
+            and not isinstance(pipeline_errors_count, bool)
+            and pipeline_errors_count >= 0
+            and errors_count == pipeline_errors_count
+        )
+        if not manual_pipeline_ok:
+            diagnostics.append("manual_pipeline_dry_run_identity_or_safety_incomplete")
+
     if smoke is not None and "working_copy_smoke" in checked:
         p = checked["working_copy_smoke"]
         period_is_valid = False
@@ -435,20 +591,20 @@ def _apply_runbook_manifest(
     report_ok = False
     if report is not None and "weekly_review_report" in checked:
         p = checked["weekly_review_report"]
-        db = p.get("database_identity")
-        safety = p.get("safety_flags_verified")
+        report_db_value = p.get("database_identity")
+        report_safety = p.get("safety_flags_verified")
         report_payload = p.get("report_payload")
         report_ok = bool(
-            isinstance(db, Mapping)
-            and db.get("role") == "working_copy"
-            and bool(db.get("path"))
-            and db.get("stable") is True
-            and db.get("fingerprint_before")
-            and db.get("fingerprint_before") == db.get("fingerprint_after")
-            and db.get("fingerprint_method") == "sha256_sqlite_file_set.v1"
-            and isinstance(safety, Mapping)
-            and bool(safety)
-            and all(value is True for value in safety.values())
+            isinstance(report_db_value, Mapping)
+            and report_db_value.get("role") == "working_copy"
+            and bool(report_db_value.get("path"))
+            and report_db_value.get("stable") is True
+            and report_db_value.get("fingerprint_before")
+            and report_db_value.get("fingerprint_before") == report_db_value.get("fingerprint_after")
+            and report_db_value.get("fingerprint_method") == "sha256_sqlite_file_set.v1"
+            and isinstance(report_safety, Mapping)
+            and bool(report_safety)
+            and all(value is True for value in report_safety.values())
             and isinstance(report_payload, Mapping)
             and "warnings" in report_payload
             and isinstance(report_payload.get("warnings"), list)
@@ -474,17 +630,50 @@ def _apply_runbook_manifest(
             _set_evidence_status(items, "working_copy_smoke", "partial", "Smoke 與 weekly report 的工作副本 fingerprint 不一致。")
             _set_evidence_status(items, "weekly_review_report", "partial", "Smoke 與 weekly report 的工作副本 fingerprint 不一致。")
 
+    if manual_pipeline_ok:
+        manual = checked["manual_pipeline_dry_run"]
+        manual_db = _as_mapping(manual.get("database_identity"))
+        smoke_payload = checked.get("working_copy_smoke", {})
+        report_db = _as_mapping(checked.get("weekly_review_report", {}).get("database_identity"))
+        cross_bound = bool(
+            smoke_ok and report_ok
+            and manual_db.get("path") == smoke_payload.get("working_copy_db_path")
+            and manual_db.get("path") == report_db.get("path")
+            and manual_db.get("fingerprint_before") == manual_db.get("fingerprint_after")
+            and manual_db.get("fingerprint_after") == smoke_payload.get("working_copy_fingerprint_after")
+            and manual_db.get("fingerprint_after") == report_db.get("fingerprint_after")
+        )
+        source_verified = cross_bound and _recommendation_source_matches(
+            _as_mapping(manual.get("source_identity")),
+            authorized_source_root=authorized_recommendation_source_root,
+        )
+        manual_pipeline_source_verified = source_verified
+        if source_verified:
+            _set_evidence_status(
+                items, "manual_pipeline_dry_run", "verified",
+                "執行週期、來源原件、執行身分與 smoke／週報工作副本已透過唯讀查詢交叉核對；業務狀態須另判。",
+            )
+        elif cross_bound:
+            _set_evidence_status(
+                items, "manual_pipeline_dry_run", "partial",
+                "執行週期與工作副本可交叉核對，但未能由明確授權的來源根目錄重讀並核對推薦原件。",
+            )
+            diagnostics.append("manual_pipeline_source_binding_unverified")
+        else:
+            manual_pipeline_ok = False
+            diagnostics.append("manual_pipeline_dry_run_database_identity_mismatch")
+
     if dashboard is not None and "evidence_review_dashboard" in checked:
         p = checked["evidence_review_dashboard"]
-        db = p.get("database_identity")
+        dashboard_db_value = p.get("database_identity")
         payload = p.get("payload")
         dashboard_ok = bool(
-            isinstance(db, Mapping)
-            and db.get("role") == "review_store"
-            and db.get("stable_during_read") is True
-            and bool(db.get("fingerprint_before"))
-            and db.get("fingerprint_before") == db.get("fingerprint_after")
-            and db.get("fingerprint_method") == "sha256_sqlite_file_set.v1"
+            isinstance(dashboard_db_value, Mapping)
+            and dashboard_db_value.get("role") == "review_store"
+            and dashboard_db_value.get("stable_during_read") is True
+            and bool(dashboard_db_value.get("fingerprint_before"))
+            and dashboard_db_value.get("fingerprint_before") == dashboard_db_value.get("fingerprint_after")
+            and dashboard_db_value.get("fingerprint_method") == "sha256_sqlite_file_set.v1"
             and isinstance(payload, Mapping)
             and payload.get("dashboard_verified") is True
             and isinstance(payload.get("cards"), Mapping)
@@ -538,7 +727,14 @@ def _apply_runbook_manifest(
     elif warning_seen:
         _set_evidence_status(items, "warnings_blocking_gaps", "partial", "附件只提供部分 warnings／errors／blocking-gaps 欄位。")
     if smoke_ok and report_ok:
-        _set_evidence_status(items, "write_safety_assertions", "partial", "Smoke 與週報安全旗標可核；scheduled/manual 尚未用週期封套綁定。")
+        detail = (
+            "手動 pipeline 的來源與工作副本已核對；仍缺 scheduled pipeline 週期封套與 Task Scheduler provenance。"
+            if manual_pipeline_source_verified
+            else "Smoke 與週報可核；手動 pipeline 來源原件未由授權來源根目錄重讀，scheduled pipeline 週期封套與 Task Scheduler provenance 仍缺。"
+            if manual_pipeline_ok
+            else "Smoke 與週報安全旗標可核；scheduled/manual pipeline 尚未用週期封套綁定。"
+        )
+        _set_evidence_status(items, "write_safety_assertions", "partial", detail)
         _set_evidence_status(items, "source_coverage_snapshot", "partial", "Sidecar coverage 有摘要，但不是全市場母體／來源接受驗證。")
         _set_evidence_status(items, "freshness_snapshot", "partial", "附件含決策日期／資料 freshness 摘要，尚缺週期化獨立 freshness 收據。")
     if dashboard is not None and "evidence_review_dashboard" in checked:
@@ -555,6 +751,7 @@ def _build_runbook_evidence(
     period_start: str,
     period_end: str,
     manifest: tuple[dict[str, Any], dict[str, dict[str, Any]]] | None = None,
+    authorized_recommendation_source_root: str | Path | None = None,
 ) -> dict[str, Any]:
     """Report Runbook evidence gaps without inferring identity or Gate readiness."""
 
@@ -584,6 +781,7 @@ def _build_runbook_evidence(
         "Sidecar 內嵌的 coverage／quality findings 不是已核驗的 Runbook 附件。",
         "附件 manifest 缺件或身份不符時維持 missing／partial，不推測同週期或同 DB。",
         "verified 只表示附件 bytes／契約／身分可核對，不代表 Gate 2 核准、來源接受或排程啟用。",
+        "只有明確提供推薦來源授權根目錄，並透過唯讀查詢重新開啟完全相同的保存結果，才核驗手動 pipeline 的來源身分。",
         "此清單不改變 packet_status、人工決定或 Gate credit。",
     ]
     manifest_status = "not_supplied"
@@ -604,6 +802,7 @@ def _build_runbook_evidence(
                 collection_id=collection_id,
                 period_start=period_start,
                 period_end=period_end,
+                authorized_recommendation_source_root=authorized_recommendation_source_root,
             )
         else:
             manifest_status = "identity_mismatch_not_applied"
@@ -647,6 +846,7 @@ def build_weekly_approval_input(
     include_failed: bool = False,
     artifact_manifest_path: str | Path | None = None,
     authorized_receipt_root: str | Path | None = None,
+    authorized_recommendation_source_root: str | Path | None = None,
 ) -> dict[str, Any]:
     """Read pending sidecar rows and return a non-approving review packet."""
 
@@ -694,6 +894,7 @@ def build_weekly_approval_input(
             period_start=record["period_start"],
             period_end=record["period_end"],
             manifest=manifest,
+            authorized_recommendation_source_root=authorized_recommendation_source_root,
         )
         records.append(record)
     pending_count = sum(
@@ -737,6 +938,11 @@ def build_weekly_approval_input(
         "sidecar_sha256": _sha256_file(resolved_sidecar),
         "artifact_manifest_path": manifest[0]["path"] if manifest is not None else None,
         "artifact_manifest_sha256": manifest[0]["sha256"] if manifest is not None else None,
+        "authorized_recommendation_source_root": (
+            str(Path(authorized_recommendation_source_root).expanduser().resolve(strict=False))
+            if authorized_recommendation_source_root is not None
+            else None
+        ),
         "source_paths": source_paths,
         "source_hashes": source_hashes,
         "record_count": len(records),

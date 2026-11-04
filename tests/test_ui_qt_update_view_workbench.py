@@ -824,6 +824,7 @@ def test_update_view_loads_runbook_manifest_and_rebuilds_checklist(monkeypatch, 
         "include_failed": False,
         "artifact_manifest_path": manifest_path.resolve(),
         "authorized_receipt_root": tmp_path,
+        "authorized_recommendation_source_root": tmp_path,
     }
     view.close()
 

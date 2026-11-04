@@ -6,12 +6,14 @@ from pathlib import Path
 import sqlite3
 import subprocess
 import sys
+from types import SimpleNamespace
 
 from app_module.dtos import RecommendationDTO, RecommendationResultDTO
 from app_module.evidence_event_repository import EvidenceEventRepository
 from app_module.recommendation_repository import RecommendationRepository
 from data_module.config import TWStockConfig
 from scripts import smoke_evidence_pipeline_working_copy
+from scripts import run_evidence_pipeline
 from tests.test_evidence_pipeline_smoke import _seed_market_db
 
 
@@ -112,6 +114,7 @@ def test_working_copy_smoke_writes_only_working_copy_and_repeat_is_idempotent(tm
     assert payload["source_db_path"] == str(source_config.db_file)
     assert payload["working_copy_db_path"] == str(working_copy)
     assert payload["repeat_count"] == 2
+    assert payload["run_summaries"][0]["started_at"] == payload["run_summaries"][1]["started_at"]
     assert payload["event_count_before"] == 0
     assert payload["event_count_after_run_1"] == 1
     assert payload["event_count_after_run_2"] == 1
@@ -119,6 +122,11 @@ def test_working_copy_smoke_writes_only_working_copy_and_repeat_is_idempotent(tm
     assert payload["outcome_count_after_run_2"] == 1
     assert payload["duplicate_events_detected"] is False
     assert payload["idempotency_check"]["passed"] is True
+    assert payload["idempotency_check"]["events_content_stable_after_run_2"] is True
+    assert payload["idempotency_check"]["outcomes_semantic_content_stable_after_run_2"] is True
+    assert payload["event_rowset_sha256_after_run_1"] == payload["event_rowset_sha256_after_run_2"]
+    assert payload["outcome_semantic_sha256_after_run_1"] == payload["outcome_semantic_sha256_after_run_2"]
+    assert "later repeats reuse that persisted snapshot" in payload["repeat_input_policy"]
     assert _event_count(source_config.db_file) == 0
     assert _event_count(working_copy) == 1
     assert _outcome_count(working_copy) == 1
@@ -204,6 +212,77 @@ def test_working_copy_smoke_receipt_requires_explicit_canonical_period(tmp_path:
     assert not receipt_path.exists()
 
 
+def test_manual_pipeline_runbook_artifact_binds_period_source_and_unchanged_working_copy(
+    tmp_path: Path, monkeypatch,
+) -> None:
+    db_path = tmp_path / "working-copy.sqlite"
+    with sqlite3.connect(db_path) as connection:
+        connection.execute("CREATE TABLE fixture(value TEXT)")
+    output_path = tmp_path / "manual-pipeline.json"
+    config = TWStockConfig(data_root=tmp_path / "data", output_root=tmp_path / "output")
+    config.db_file = db_path
+    started = "2026-07-01T08:00:00+00:00"
+    finished = "2026-07-01T08:00:01+00:00"
+    summary_data = {
+        "run_id": "pipeline-run-1",
+        "decision_date": "2026-07-01",
+        "dry_run": True,
+        "confirm": False,
+        "db_path": str(db_path.resolve()),
+        "started_at": started,
+        "finished_at": finished,
+        "overall_status": "degraded",
+        "blocking_gaps": ["missing_source"],
+        "warnings_count": 1,
+        "errors_count": 0,
+    }
+    summary = SimpleNamespace(**summary_data, to_dict=lambda: dict(summary_data))
+    fingerprint = run_evidence_pipeline.fingerprint_sqlite_file_set(db_path)
+    recommendation = SimpleNamespace(
+        result_id="saved-rec-1",
+        payload_hash="sha256:" + ("a" * 64),
+        artifact_location="runs/saved-rec-1.json",
+        raw_artifact_sha256="sha256:" + ("b" * 64),
+        integrity_basis="canonical_payload_and_index_verified",
+    )
+    monkeypatch.setattr(
+        run_evidence_pipeline,
+        "canonical_scheduled_decision_date",
+        lambda _result: "2026-07-01",
+    )
+
+    written = run_evidence_pipeline._write_manual_runbook_artifact(
+        output_path,
+        period_start="2026-06-29",
+        period_end="2026-07-05",
+        summary=summary,
+        config=config,
+        db_path=db_path,
+        fingerprint_before=fingerprint,
+        fingerprint_after=fingerprint,
+        recommendation_source_root=tmp_path / "recommendations",
+        recommendation_result=recommendation,
+    )
+
+    receipt = json.loads(written.read_text(encoding="utf-8"))
+    assert receipt["artifact_role"] == "manual_pipeline_dry_run"
+    assert receipt["period_start"] == "2026-06-29"
+    assert receipt["period_end"] == "2026-07-05"
+    assert receipt["execution"]["pipeline_run_id"] == "pipeline-run-1"
+    assert receipt["execution"]["producer_command_exit_code"] == 0
+    assert receipt["database_identity"]["stable"] is True
+    assert receipt["source_identity"]["recommendation_result_id"] == "saved-rec-1"
+    assert receipt["source_identity"]["recommendation_artifact_location"] == "runs/saved-rec-1.json"
+    assert receipt["safety"] == {
+        "dry_run": True,
+        "confirm": False,
+        "writes_evidence_db": False,
+        "source_db_changed": False,
+        "production_scheduler_allowed": False,
+    }
+    assert receipt["business_result"]["status"] == "degraded"
+
+
 def test_working_copy_smoke_missing_durable_source_becomes_blocking_gap(tmp_path: Path) -> None:
     source_config = _config(tmp_path)
     _seed_market_db(source_config)
@@ -261,6 +340,56 @@ def test_working_copy_smoke_rejects_same_source_and_working_copy_path(tmp_path: 
 
     assert completed.returncode != 0
     assert "working-copy DB must differ from source DB" in completed.stderr
+
+
+def test_evidence_rowset_signature_detects_content_change_without_count_change(tmp_path: Path) -> None:
+    db_path = tmp_path / "evidence.db"
+    with sqlite3.connect(db_path) as conn:
+        conn.execute("CREATE TABLE evidence_events (event_id TEXT PRIMARY KEY, data_quality TEXT NOT NULL)")
+        conn.execute("INSERT INTO evidence_events VALUES ('evt-1', 'observed')")
+
+    before = smoke_evidence_pipeline_working_copy._table_rowset_signature(db_path, "evidence_events")
+    with sqlite3.connect(db_path) as conn:
+        conn.execute("UPDATE evidence_events SET data_quality='missing' WHERE event_id='evt-1'")
+    after = smoke_evidence_pipeline_working_copy._table_rowset_signature(db_path, "evidence_events")
+
+    assert before["row_count"] == after["row_count"] == 1
+    assert before["sha256"] != after["sha256"]
+
+
+def test_evidence_rowset_signature_rejects_null_primary_key(tmp_path: Path) -> None:
+    db_path = tmp_path / "evidence-null-key.db"
+    with sqlite3.connect(db_path) as conn:
+        conn.execute("CREATE TABLE evidence_events (event_id TEXT PRIMARY KEY, data_quality TEXT NOT NULL)")
+        conn.execute("INSERT INTO evidence_events VALUES (NULL, 'observed')")
+
+    try:
+        smoke_evidence_pipeline_working_copy._table_rowset_signature(db_path, "evidence_events")
+    except ValueError as exc:
+        assert "NULL primary-key data" in str(exc)
+    else:
+        raise AssertionError("NULL primary-key rows must fail closed")
+
+
+def test_outcome_semantic_signature_ignores_recalculation_timestamp(tmp_path: Path) -> None:
+    db_path = tmp_path / "outcomes.db"
+    with sqlite3.connect(db_path) as conn:
+        conn.execute("CREATE TABLE evidence_outcomes (outcome_id TEXT PRIMARY KEY, value TEXT, calculated_at TEXT)")
+        conn.execute("INSERT INTO evidence_outcomes VALUES ('out-1', 'stable', '2026-11-03T10:00:00')")
+
+    full_before = smoke_evidence_pipeline_working_copy._table_rowset_signature(db_path, "evidence_outcomes")
+    semantic_before = smoke_evidence_pipeline_working_copy._table_rowset_signature(
+        db_path, "evidence_outcomes", excluded_columns=("calculated_at",)
+    )
+    with sqlite3.connect(db_path) as conn:
+        conn.execute("UPDATE evidence_outcomes SET calculated_at='2026-11-03T10:01:00'")
+    full_after = smoke_evidence_pipeline_working_copy._table_rowset_signature(db_path, "evidence_outcomes")
+    semantic_after = smoke_evidence_pipeline_working_copy._table_rowset_signature(
+        db_path, "evidence_outcomes", excluded_columns=("calculated_at",)
+    )
+
+    assert full_before["sha256"] != full_after["sha256"]
+    assert semantic_before["sha256"] == semantic_after["sha256"]
 
 
 def test_working_copy_smoke_script_has_no_forbidden_imports_or_language() -> None:

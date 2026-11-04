@@ -25,10 +25,11 @@ BOUND_SCHEMA_VERSION = "forward-source-observations.v2"
 BOUND_CHUNK_SCHEMA_VERSION = "forward-source-observation-bound-chunk.v2"
 MAX_CHUNK_BYTES = 512 * 1024
 # Daily processing can emit 2,500 events × 4 windows of outcome metadata, plus
-# bounded per-query references. Keep the manifest within the existing 64 MiB
-# run budget while allowing that supported batch to be recorded and read back.
+# row-level source bindings. The natural 2026-11-03 run filled almost 64 MiB
+# before its last query and was rejected. Keep a strict per-run bound while
+# giving that already-supported batch room to finish and verify.
 MAX_MANIFEST_BYTES = 16 * 1024 * 1024
-MAX_RUN_BYTES = 64 * 1024 * 1024
+MAX_RUN_BYTES = 128 * 1024 * 1024
 MAX_RETAINED_BYTES = 12 * 1024 * 1024 * 1024
 MAX_RETAINED_RUNS = 4096
 MAX_QUERIES = 4096
@@ -259,11 +260,14 @@ class ForwardSourceObservationRecorder:
                             "source_observation_binding_contract_invalid"
                         )
                 normalized_bindings.append(_json_value(binding))
-        self._row_count += len(normalized_rows)
-        self._row_bytes += len(row_bytes)
-        if normalized_bindings is not None:
-            self._row_bytes += len(_canonical_bytes(normalized_bindings))
-        if self._row_count > MAX_ROWS or self._row_bytes > MAX_RUN_BYTES:
+        binding_bytes = (
+            len(_canonical_bytes(normalized_bindings))
+            if normalized_bindings is not None
+            else 0
+        )
+        next_row_count = self._row_count + len(normalized_rows)
+        next_row_bytes = self._row_bytes + len(row_bytes) + binding_bytes
+        if next_row_count > MAX_ROWS or next_row_bytes > MAX_RUN_BYTES:
             raise ForwardSourceObservationError("source_observation_row_budget_exceeded")
         query_id = f"q{len(self._queries) + 1:06d}"
         query_record: dict[str, Any] = {
@@ -287,6 +291,8 @@ class ForwardSourceObservationRecorder:
         self._queries.append(query_record)
         self._query_by_id[query_id] = query_record
         self.record_use(query_id, purpose=purpose)
+        self._row_count = next_row_count
+        self._row_bytes = next_row_bytes
         return query_id
 
     def record_use(self, query_id: str, *, purpose: str) -> None:

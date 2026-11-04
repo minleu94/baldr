@@ -245,5 +245,3 @@ def test_refuses_existing_output_without_replacing_it(tmp_path: Path) -> None:
         _write(packet, sidecar_path, output_path)
 
     assert output_path.read_text(encoding="utf-8") == "prior artifact\n"
-
-\n

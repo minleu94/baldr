@@ -1,6 +1,10 @@
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
+from threading import Barrier
 from pathlib import Path
+
+import pytest
 
 from app_module.decision_quality_dtos import DecisionQualityItem, DecisionQualityReview
 from app_module.decision_quality_repository import DecisionQualityRepository
@@ -166,3 +170,42 @@ def test_action_item_planning_is_dry_run_until_confirmed_and_skips_existing(tmp_
     assert len(actions) == 1
     assert actions[0].metadata_json["source"] == "v1_3_evidence_operations"
     assert actions[0].metadata_json["apply_lifecycle_action"] is False
+
+
+def test_concurrent_action_item_confirms_create_once_and_count_loser_as_skipped(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    config = _config(tmp_path)
+    decision_repo = DecisionQualityRepository(config)
+    decision_repo.save_review(_review(), items=[_item()])
+    barrier = Barrier(2)
+    original_create = DecisionQualityRepository.create_action_item_if_absent
+
+    def wait_then_create(self, **kwargs):
+        barrier.wait(timeout=10)
+        return original_create(self, **kwargs)
+
+    monkeypatch.setattr(DecisionQualityRepository, "create_action_item_if_absent", wait_then_create)
+    services = [
+        EvidenceOperationsService(config, readiness_evaluator=_readiness),
+        EvidenceOperationsService(config, readiness_evaluator=_readiness),
+    ]
+
+    with ThreadPoolExecutor(max_workers=2) as executor:
+        futures = [
+            executor.submit(
+                service.plan_action_items,
+                start_date="2026-06-24",
+                end_date="2026-06-30",
+                owner="human",
+                confirm=True,
+            )
+            for service in services
+        ]
+        results = [future.result(timeout=20) for future in futures]
+
+    assert sorted(result.action_items_created for result in results) == [0, 1]
+    assert sorted(result.action_items_skipped_existing for result in results) == [0, 1]
+    assert all(result.action_items_planned == 1 for result in results)
+    assert len(decision_repo.list_action_items(review_id="dqr-weekly")) == 1

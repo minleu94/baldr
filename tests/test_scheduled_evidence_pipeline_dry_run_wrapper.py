@@ -70,6 +70,68 @@ def _binding_fixture(tmp_path, monkeypatch):
     return now, path, payload, model
 
 
+def test_runbook_pipeline_envelope_records_db_binding_without_claiming_scheduler_provenance(tmp_path):
+    db_path = tmp_path / "market.sqlite"
+    import sqlite3
+    with sqlite3.connect(db_path) as connection:
+        connection.execute("CREATE TABLE fixture(value TEXT)")
+    metadata = run_scheduled_evidence_pipeline_dry_run._existing_database_boundary_metadata(db_path)
+    binding = {
+        "result_id": "rec-1",
+        "decision_date": "2026-11-04",
+        "status_path": str(tmp_path / "latest_status.json"),
+        "status_sha256": "sha256:" + "a" * 64,
+        "artifact_payload_hash": "sha256:" + "b" * 64,
+    }
+
+    envelope = run_scheduled_evidence_pipeline_dry_run._runbook_pipeline_envelope(
+        run_id="evidence-run-1",
+        decision_date="2026-11-04",
+        started_at="2026-11-04T05:15:00+00:00",
+        completed_at="2026-11-04T05:16:00+00:00",
+        db_path=db_path,
+        fingerprint_before=metadata,
+        fingerprint_after=metadata,
+        recommendation_binding=binding,
+        pipeline_execution_started=True,
+    )
+
+    assert envelope["schema_version"] == "baldr-evidence-pipeline-runbook-envelope.v1"
+    assert envelope["artifact_role"] == "pipeline_dry_run_entrypoint"
+    assert envelope["invocation_id"] == envelope["wrapper_run_id"] == "evidence-run-1"
+    assert envelope["database_identity"]["status"] == "boundary_metadata_equal"
+    assert envelope["database_identity"]["content_hash_performed"] is False
+    assert envelope["scope"] == "pipeline_child_execution_boundary_only"
+    assert envelope["source_identity"]["recommendation_result_id"] == "rec-1"
+    assert envelope["scheduler_invocation"] == {
+        "status": "unknown",
+        "verified": False,
+        "reason": "task_scheduler_readback_unavailable",
+    }
+
+
+def test_runbook_pipeline_envelope_fails_closed_for_changed_or_missing_db_fingerprint(tmp_path):
+    db_path = tmp_path / "market.sqlite"
+    db_path.write_bytes(b"not a database, but a regular file for this boundary test")
+    before = run_scheduled_evidence_pipeline_dry_run._existing_database_boundary_metadata(db_path)
+    changed = {"method": "sqlite_file_set_boundary_metadata.v1", "files": []}
+    envelope = run_scheduled_evidence_pipeline_dry_run._runbook_pipeline_envelope(
+        run_id="evidence-run-2",
+        decision_date="2026-11-04",
+        started_at="2026-11-04T05:15:00+00:00",
+        completed_at="2026-11-04T05:16:00+00:00",
+        db_path=db_path,
+        fingerprint_before=before,
+        fingerprint_after=changed,
+        recommendation_binding=None,
+        pipeline_execution_started=False,
+    )
+    assert envelope["database_identity"]["status"] == "boundary_metadata_changed"
+    assert envelope["source_identity"] is None
+    missing = run_scheduled_evidence_pipeline_dry_run._existing_database_boundary_metadata(tmp_path / "missing.sqlite")
+    assert missing is None
+
+
 def test_watchlist_source_is_copied_to_isolated_root_with_hash_readback(tmp_path):
     runner = run_scheduled_evidence_pipeline_dry_run
     source_root = tmp_path / "canonical"
@@ -1540,6 +1602,9 @@ def test_wrapper_separates_failed_child_summary_from_confirmed_user_action(tmp_p
     result=json.loads((root / "scheduled/evidence_pipeline_dry_run/latest_status.json").read_text(encoding="utf-8"))
     assert code==expected_exit
     assert result["pipeline_exit_code"]==0
+    assert result["runbook_pipeline_envelope"]["scheduler_invocation"]["status"] == "unknown"
+    assert result["runbook_pipeline_envelope"]["scheduler_invocation"]["verified"] is False
+    assert result["runbook_pipeline_envelope"]["artifact_role"] == "pipeline_dry_run_entrypoint"
     assert result["manual_action_required"] is user_required
     assert result["engineering_action_required"] is bool(errors)
     if errors:

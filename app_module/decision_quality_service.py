@@ -112,11 +112,22 @@ class DecisionQualityService:
         )
         self.live_gap_repository = LiveResearchGapRepository(config, db_path=self.source_db_path, read_only=source_read_only)
         self.signal_decay_repository = SignalDecayRepository(config, db_path=self.source_db_path, read_only=source_read_only)
-        self.portfolio_service = None if self.read_only else portfolio_service if portfolio_service is not None else PortfolioService(config)
-        self.journal_service = None if self.read_only else JournalService(
-            config, journal_paths=journal_selection.paths,
-            legacy_read_only=journal_selection.legacy_read_only,
-        )
+        self.source_db_available = Path(self.source_db_path).is_file()
+        if self.read_only and private:
+            # Personal portfolio preview requires an explicit read-only route;
+            # do not infer one from a portfolio id or touch private files here.
+            self.portfolio_service = None
+            self.journal_service = None
+        elif self.read_only:
+            self.portfolio_service = PortfolioService(config, read_only=True)
+            self.journal_service = JournalService(config, read_only=True)
+        else:
+            self.portfolio_service = portfolio_service if portfolio_service is not None else PortfolioService(config)
+            self.journal_service = JournalService(
+                config,
+                journal_paths=journal_selection.paths,
+                legacy_read_only=journal_selection.legacy_read_only,
+            )
 
     def build_review(
         self,
@@ -128,8 +139,8 @@ class DecisionQualityService:
         symbol: str | None = None,
         min_sample_size: int = 10,
     ) -> tuple[DecisionQualityReview, list[DecisionQualityItem]]:
-        if self.read_only or self.portfolio_service is None or self.journal_service is None:
-            raise RuntimeError("dashboard decision-quality service is read-only")
+        if self.portfolio_service is None or self.journal_service is None:
+            raise RuntimeError("decision-quality preview lacks an explicit read-only portfolio/journal route")
         portfolio_service = self.portfolio_service
         journal_service = self.journal_service
         if self.review_route is not None and self.review_route.mode is PersonalStoreMode.PERSONAL:
@@ -151,20 +162,26 @@ class DecisionQualityService:
             for entry in journal_service.list_journal_entries(portfolio_id=portfolio_id)
             if self._matches_symbol(entry.stock_code, symbol)
         ]
-        events = [
-            event
-            for event in self.evidence_repository.list_events(start_date=start_date, end_date=end_date, symbol=symbol)
-        ]
-        live_gaps = [
-            gap
-            for gap in self.live_gap_repository.list_observations(symbol=symbol)
-            if self._in_period(gap.observation_date, start_date, end_date)
-        ]
-        decay_rows = [
-            row
-            for row in self.signal_decay_repository.list_observations()
-            if self._in_period(row.observation_date, start_date, end_date)
-        ]
+        events = (
+            self.evidence_repository.list_events(start_date=start_date, end_date=end_date, symbol=symbol)
+            if self.source_db_available else []
+        )
+        live_gaps = (
+            [
+                gap
+                for gap in self.live_gap_repository.list_observations(symbol=symbol)
+                if self._in_period(gap.observation_date, start_date, end_date)
+            ]
+            if self.source_db_available else []
+        )
+        decay_rows = (
+            [
+                row
+                for row in self.signal_decay_repository.list_observations()
+                if self._in_period(row.observation_date, start_date, end_date)
+            ]
+            if self.source_db_available else []
+        )
         review_id = self._review_id(review_type, start_date, end_date, portfolio_id, symbol)
         journal_links = {entry.linked_id for entry in journals if entry.linked_id}
         active_symbols = {position.stock_code for position in positions if position.is_holding}
@@ -192,6 +209,9 @@ class DecisionQualityService:
         item_counts = Counter(item.item_type for item in items)
         warnings: list[str] = []
         diagnostics: list[dict[str, Any]] = []
+        if not self.source_db_available:
+            warnings.append("source_evidence_database_missing")
+            diagnostics.append({"code": "source_evidence_database_missing", "severity": "warning"})
         if trades and not journals:
             warnings.append("journal_missing")
         if len(trades) + len(events) < int(min_sample_size):
@@ -335,6 +355,9 @@ class DecisionQualityService:
     def create_action_item(self, **kwargs: Any) -> Any:
         return self.repository.create_action_item(**kwargs)
 
+    def create_action_item_if_absent(self, **kwargs: Any) -> Any:
+        return self.repository.create_action_item_if_absent(**kwargs)
+
     def list_action_items(self, **kwargs: Any) -> Any:
         return self.repository.list_action_items(**kwargs)
 
@@ -476,24 +499,74 @@ class DecisionQualityService:
         return items
 
     def _evidence_quality_items(self, review_id: str, events: list[Any]) -> list[DecisionQualityItem]:
-        items: list[DecisionQualityItem] = []
-        for event in events:
-            if event.data_quality.value not in {"degraded", "missing"} and not event.warnings:
+        grouped: dict[tuple[str, str, str, str, str], list[Any]] = {}
+        for event in sorted(events, key=lambda item: (item.decision_date, item.event_id)):
+            quality = event.data_quality.value
+            warning_tuple = tuple(sorted({str(value).strip() for value in event.warnings if str(value).strip()}))
+            if quality not in {"degraded", "missing"} and not warning_tuple:
                 continue
+            warning_codes = tuple(sorted({value.split(":", 1)[0] for value in warning_tuple}))
+            key = (
+                str(event.event_family or "unknown"),
+                str(event.event_type.value),
+                str(event.source_type or "unknown"),
+                str(quality),
+                "|".join(warning_codes),
+            )
+            grouped.setdefault(key, []).append(event)
+
+        items: list[DecisionQualityItem] = []
+        for key, rows in sorted(grouped.items()):
+            representative = rows[0]
+            source_ids = sorted({str(row.source_id).strip() for row in rows if str(row.source_id).strip()})
+            symbols = sorted({str(row.symbol).strip() for row in rows if str(row.symbol).strip()})
+            cohort_warnings = sorted({warning for row in rows for warning in row.warnings if str(warning).strip()})
+            reason_codes = ["data_quality_review"]
+            if key[4]:
+                reason_codes.extend(code for code in key[4].split("|") if code)
+            rowset = sorted(
+                (str(row.event_id), str(row.event_hash))
+                for row in rows
+            )
+            rowset_hash = "sha256:" + hashlib.sha256(canonical_json(rowset).encode("utf-8")).hexdigest()
             items.append(
                 self._item(
                     review_id,
                     ITEM_LOW_QUALITY_DATA_USED,
-                    symbol=event.symbol or "",
-                    event_date=event.event_date,
-                    decision_date=event.decision_date,
-                    source_type=event.source_type,
-                    source_id=event.source_id,
-                    related_evidence_event_id=event.event_id,
+                    symbol=symbols[0] if len(symbols) == 1 else "",
+                    event_date=representative.event_date,
+                    decision_date=representative.decision_date,
+                    source_type=key[2],
+                    source_id=source_ids[0] if len(source_ids) == 1 else "",
+                    related_evidence_event_id=representative.event_id,
                     severity="low",
-                    reason_codes=["data_quality_review"],
-                    evidence={"data_quality": event.data_quality.value, "warnings": list(event.warnings)},
-                    question="這筆 evidence 的資料品質限制是否已在覆盤中被標註？",
+                    reason_codes=reason_codes,
+                    evidence={
+                        "aggregation": "source_cohort",
+                        "event_count": len(rows),
+                        "source_count": len(source_ids),
+                        "symbol_count": len(symbols),
+                        "data_quality": key[3],
+                        "warning_codes": list(code for code in key[4].split("|") if code),
+                        "warning_examples": cohort_warnings[:10],
+                        "first_decision_date": rows[0].decision_date,
+                        "last_decision_date": rows[-1].decision_date,
+                        "event_rowset_sha256": rowset_hash,
+                        "sample_events": [
+                            {
+                                "event_id": row.event_id,
+                                "event_hash": row.event_hash,
+                                "symbol": row.symbol or "",
+                                "source_id": row.source_id,
+                                "source_snapshot_id": row.source_snapshot_id,
+                                "decision_date": row.decision_date,
+                            }
+                            for row in rows[:5]
+                        ],
+                    },
+                    question=(
+                        "這個來源品質 cohort 的資料限制或警告是否已被標註？請先核對摘要與範例，再決定修復、接受殘餘或忽略。"
+                    ),
                 )
             )
         return items
@@ -509,7 +582,7 @@ class DecisionQualityService:
     ) -> list[DecisionQualityItem]:
         trade_symbols = {trade.stock_code for trade in trades}
         journal_symbols = {entry.stock_code for entry in journals if entry.stock_code}
-        outcomes = self.evidence_repository.list_outcomes(window_days=20)
+        outcomes = self.evidence_repository.list_outcomes(window_days=20) if self.source_db_available else []
         event_by_id = {event.event_id: event for event in events}
         ready_rows = [
             (event_by_id[outcome.event_id], outcome)

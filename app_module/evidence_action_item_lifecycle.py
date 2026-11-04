@@ -164,7 +164,14 @@ def _read_action_items(path: Path) -> list[dict[str, Any]]:
     if _has_nonempty_sqlite_sidecar(sidecar_stamps):
         raise EvidenceActionItemLifecycleError("working-copy must be checkpointed before Action Item review")
     source_stamp = _sqlite_file_stamp(path)
-    uri = path.as_uri() + "?mode=ro"
+    # A checkpointed working copy may keep WAL mode in its database header.
+    # SQLite's ordinary mode=ro open can then create a zero-byte -wal file and
+    # a new -shm file even though the caller performs only SELECTs. Those
+    # sidecar touches trip the source-stability guard below. The caller has
+    # already rejected non-empty WAL/journal files and verifies the main-file
+    # stamp before and after the read, so immutable=1 gives us the intended
+    # lock-free, side-effect-free read of that checkpointed snapshot.
+    uri = path.as_uri() + "?mode=ro&immutable=1"
     try:
         connection = sqlite3.connect(uri, uri=True)
         connection.row_factory = sqlite3.Row
@@ -185,15 +192,24 @@ def _read_action_items(path: Path) -> list[dict[str, Any]]:
                    r.review_period_start AS period_start,
                    r.review_period_end AS period_end,
                    a.item_id, a.description, a.status, a.owner,
-                   a.metadata_json, a.created_at
+                   a.metadata_json, a.created_at,
+                   i.item_id AS source_item_id,
+                   i.review_id AS source_item_review_id
             FROM decision_quality_action_items AS a
             JOIN decision_quality_reviews AS r ON r.review_id = a.review_id
+            LEFT JOIN decision_quality_items AS i ON i.item_id = a.item_id
             ORDER BY a.created_at ASC, a.action_item_id ASC
             """
         ).fetchall()
         actions = []
         for row in rows:
             action = dict(row)
+            if not str(action.get("source_item_id") or "").strip():
+                raise EvidenceActionItemLifecycleError("source action item references a missing review item")
+            if str(action.get("source_item_review_id") or "") != str(action.get("review_id") or ""):
+                raise EvidenceActionItemLifecycleError("source action item review does not match its review item")
+            action.pop("source_item_id", None)
+            action.pop("source_item_review_id", None)
             if not _SHA256_PATTERN.fullmatch(str(action.get("review_hash") or "")):
                 raise EvidenceActionItemLifecycleError("source review hash is invalid")
             try:

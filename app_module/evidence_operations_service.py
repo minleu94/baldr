@@ -188,14 +188,17 @@ class EvidenceOperationsService:
             payload = self._action_payload(item, owner=owner)
             planned.append(payload)
             if confirm:
-                self.decision_quality_service.create_action_item(
+                _action, created_for_item = self.decision_quality_service.create_action_item_if_absent(
                     review_id=item.review_id,
                     item_id=item.item_id,
                     description=payload["description"],
                     owner=owner,
                     metadata_json=payload["metadata_json"],
                 )
-                created += 1
+                if created_for_item:
+                    created += 1
+                else:
+                    skipped += 1
         return EvidenceOperationsActionItemPlan(
             start_date=start_date,
             end_date=end_date,

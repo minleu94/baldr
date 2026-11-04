@@ -49,6 +49,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--candidate-review-artifact")
     parser.add_argument("--candidate-review-sidecar-path")
     parser.add_argument("--candidate-review-authorized-receipt-root")
+    parser.add_argument("--candidate-review-authorized-recommendation-source-root")
     parser.add_argument("--list-history", action="store_true")
     parser.add_argument("--history-limit", type=int, default=20)
     parser.add_argument("--action-owner", default="human")
@@ -313,6 +314,7 @@ def main() -> int:
                 expected_period_end=report.end_date,
                 expected_sidecar_path=args.candidate_review_sidecar_path,
                 authorized_receipt_root=args.candidate_review_authorized_receipt_root,
+                authorized_recommendation_source_root=args.candidate_review_authorized_recommendation_source_root,
             )
         except (OSError, ValueError) as exc:
             print(f"candidate review artifact refused: {exc}", file=sys.stderr)
@@ -347,6 +349,7 @@ def main() -> int:
                     expected_period_end=report.end_date,
                     expected_sidecar_path=args.candidate_review_sidecar_path,
                     authorized_receipt_root=args.candidate_review_authorized_receipt_root,
+                    authorized_recommendation_source_root=args.candidate_review_authorized_recommendation_source_root,
                 )
             except (OSError, ValueError) as exc:
                 print(f"candidate review artifact changed before history save: {exc}", file=sys.stderr)

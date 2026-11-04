@@ -139,6 +139,7 @@ class DecisionQualityRepository:
         items: list[DecisionQualityItem] | tuple[DecisionQualityItem, ...] = (),
     ) -> DecisionQualityReview:
         self._require_writable()
+        self.ensure_schema()
         existing = self.get_review_by_hash(review.review_hash)
         if existing is not None:
             return existing
@@ -177,6 +178,8 @@ class DecisionQualityRepository:
         end_date: str | None = None,
         review_type: str | None = None,
     ) -> list[DecisionQualityReview]:
+        if not self._table_exists("decision_quality_reviews"):
+            return []
         where: list[str] = []
         params: list[Any] = []
         if start_date:
@@ -198,6 +201,8 @@ class DecisionQualityRepository:
         return [self._row_to_review(dict(row)) for row in rows]
 
     def list_items(self, *, review_id: str | None = None, status: str | None = None) -> list[DecisionQualityItem]:
+        if not self._table_exists("decision_quality_items"):
+            return []
         where: list[str] = []
         params: list[Any] = []
         if review_id:
@@ -243,29 +248,84 @@ class DecisionQualityRepository:
         owner: str = "",
         metadata_json: dict[str, Any] | None = None,
     ) -> DecisionQualityActionItem:
-        self._require_writable()
-        action = DecisionQualityActionItem(
-            action_item_id=f"dqa_{uuid4().hex}",
+        action, _created = self.create_action_item_if_absent(
             review_id=review_id,
             item_id=item_id,
             description=description,
             owner=owner,
-            metadata_json=metadata_json or {},
+            metadata_json=metadata_json,
         )
-        row = self._action_to_row(action)
-        columns = list(row.keys())
-        placeholders = ", ".join("?" for _ in columns)
+        return action
+
+    def create_action_item_if_absent(
+        self,
+        *,
+        review_id: str,
+        item_id: str,
+        description: str,
+        owner: str = "",
+        metadata_json: dict[str, Any] | None = None,
+    ) -> tuple[DecisionQualityActionItem, bool]:
+        """Atomically create an action for a real item, or return its existing row."""
+
+        self._require_writable()
+        self.ensure_schema()
+        review_key = str(review_id or "").strip()
+        item_key = str(item_id or "").strip()
+        if not review_key:
+            raise ValueError("action_item_review_id_required")
+        if not item_key:
+            raise ValueError("action_item_item_id_required")
+
         with self._connection() as conn:
+            conn.row_factory = sqlite3.Row
+            # Serialize the existence check and insert across independent CLI/UI writers.
+            conn.execute("BEGIN IMMEDIATE")
+            review_row = conn.execute(
+                "SELECT review_id FROM decision_quality_reviews WHERE review_id = ?",
+                (review_key,),
+            ).fetchone()
+            if review_row is None:
+                raise ValueError("action_item_review_not_found")
+            source_item = conn.execute(
+                "SELECT item_id, review_id FROM decision_quality_items WHERE item_id = ?",
+                (item_key,),
+            ).fetchone()
+            if source_item is None:
+                raise ValueError("action_item_source_item_not_found")
+            if str(source_item["review_id"]) != review_key:
+                raise ValueError("action_item_source_item_review_mismatch")
+
+            existing_rows = conn.execute(
+                "SELECT * FROM decision_quality_action_items WHERE review_id = ? AND item_id = ? "
+                "ORDER BY created_at ASC, action_item_id ASC",
+                (review_key, item_key),
+            ).fetchall()
+            if len(existing_rows) > 1:
+                raise ValueError("duplicate_action_items_for_review_item")
+            if existing_rows:
+                return self._row_to_action(dict(existing_rows[0])), False
+
+            action = DecisionQualityActionItem(
+                action_item_id=f"dqa_{uuid4().hex}",
+                review_id=review_key,
+                item_id=item_key,
+                description=description,
+                owner=owner,
+                metadata_json=metadata_json or {},
+            )
+            row = self._action_to_row(action)
+            columns = list(row.keys())
+            placeholders = ", ".join("?" for _ in columns)
             conn.execute(
                 f"INSERT INTO decision_quality_action_items ({', '.join(columns)}) VALUES ({placeholders})",
                 tuple(row[column] for column in columns),
             )
-        saved = self.get_action_item(action.action_item_id)
-        if saved is None:
-            raise RuntimeError(f"decision quality action item not found after insert: {action.action_item_id}")
-        return saved
+            return action, True
 
     def get_action_item(self, action_item_id: str) -> DecisionQualityActionItem | None:
+        if not self._table_exists("decision_quality_action_items"):
+            return None
         with self._connection() as conn:
             conn.row_factory = sqlite3.Row
             row = conn.execute(
@@ -275,6 +335,8 @@ class DecisionQualityRepository:
         return self._row_to_action(dict(row)) if row is not None else None
 
     def list_action_items(self, *, review_id: str | None = None) -> list[DecisionQualityActionItem]:
+        if not self._table_exists("decision_quality_action_items"):
+            return []
         sql = "SELECT * FROM decision_quality_action_items"
         params: tuple[Any, ...] = ()
         if review_id:
@@ -287,6 +349,8 @@ class DecisionQualityRepository:
         return [self._row_to_action(dict(row)) for row in rows]
 
     def list_item_status_history(self, item_id: str) -> list[dict[str, Any]]:
+        if not self._table_exists("decision_quality_item_status_history"):
+            return []
         with self._connection() as conn:
             conn.row_factory = sqlite3.Row
             rows = conn.execute(
@@ -313,6 +377,8 @@ class DecisionQualityRepository:
         )
 
     def _fetch_review(self, where: str, params: tuple[Any, ...]) -> DecisionQualityReview | None:
+        if not self._table_exists("decision_quality_reviews"):
+            return None
         with self._connection() as conn:
             conn.row_factory = sqlite3.Row
             row = conn.execute(f"SELECT * FROM decision_quality_reviews WHERE {where}", params).fetchone()
@@ -321,6 +387,18 @@ class DecisionQualityRepository:
     def _require_writable(self) -> None:
         if self.read_only:
             raise RuntimeError("dashboard repository is read-only")
+
+    def _table_exists(self, table: str) -> bool:
+        if not table.startswith("decision_quality_"):
+            raise ValueError("unsupported Decision Quality table")
+        try:
+            with self._connection() as conn:
+                return conn.execute(
+                    "SELECT 1 FROM sqlite_master WHERE type='table' AND name=?",
+                    (table,),
+                ).fetchone() is not None
+        except FileNotFoundError:
+            return False
 
     @contextmanager
     def _connection(self) -> Iterator[sqlite3.Connection]:

@@ -7,6 +7,7 @@ import sys
 from pathlib import Path
 
 
+
 def _empty_record(path: Path) -> None:
     path.write_text(
         "\n".join(

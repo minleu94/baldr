@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
+import ctypes
 import hashlib
 import json
 from pathlib import Path
@@ -22,6 +23,18 @@ from scripts.scheduled import run_scheduled_decision_evidence_capture as runner
 
 
 ALL_SECTIONS = sorted(runner.REQUIRED_SNAPSHOT_SECTIONS)
+
+
+def test_scheduled_entrypoint_binds_db_path_to_selected_data_root() -> None:
+    command_path = (
+        Path(__file__).resolve().parents[1]
+        / "scripts"
+        / "scheduled"
+        / "run_decision_evidence_capture.cmd"
+    )
+    command = command_path.read_text(encoding="utf-8")
+    assert '--data-root "%DATA_ROOT%"' in command
+    assert '--db-path "%DATA_ROOT%\\sqlite\\twstock.db"' in command
 
 
 class _OpenCalendar:
@@ -79,6 +92,64 @@ def _evidence_result(
         },
         stderr="",
     )
+
+
+def test_process_identity_walks_from_direct_parent_to_scheduler_action_pid(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    rows = [(24896, 48424), (48424, 1000), (1000, 0)]
+    next_index = 0
+
+    class _WinFunction:
+        def __init__(self, callback):
+            self.callback = callback
+
+        def __call__(self, *args):
+            return self.callback(*args)
+
+    class _Kernel32:
+        def __init__(self) -> None:
+            self.CreateToolhelp32Snapshot = _WinFunction(lambda *_args: 123)
+            self.CloseHandle = _WinFunction(lambda *_args: True)
+
+            def populate(entry_pointer, row: tuple[int, int]) -> None:
+                entry = entry_pointer._obj
+                entry.th32ProcessID, entry.th32ParentProcessID = row
+
+            def first(_snapshot, entry_pointer):
+                nonlocal next_index
+                next_index = 1
+                populate(entry_pointer, rows[0])
+                return True
+
+            def next_entry(_snapshot, entry_pointer):
+                nonlocal next_index
+                if next_index >= len(rows):
+                    return False
+                populate(entry_pointer, rows[next_index])
+                next_index += 1
+                return True
+
+            self.Process32FirstW = _WinFunction(first)
+            self.Process32NextW = _WinFunction(next_entry)
+
+    kernel32 = _Kernel32()
+    monkeypatch.setattr(runner.os, "name", "nt")
+    monkeypatch.setattr(runner.os, "getpid", lambda: 46504)
+    monkeypatch.setattr(runner.os, "getppid", lambda: 24896)
+    monkeypatch.setattr(
+        runner.ctypes,
+        "WinDLL",
+        lambda *_args, **_kwargs: kernel32,
+        raising=False,
+    )
+
+    identity = runner._process_identity()
+
+    assert identity["process_id"] == 46504
+    assert identity["parent_process_id"] == 24896
+    assert identity["ancestor_process_ids"][:2] == [24896, 48424]
+    assert identity["ancestor_chain_status"] == "verified_process_snapshot"
 
 
 def _with_command_temporal(result: runner.CliRunResult, command: list[str]) -> runner.CliRunResult:
@@ -367,7 +438,7 @@ def test_canonical_db_uses_configured_lock_when_receipts_go_to_shadow_root(
         calendar=_OpenCalendar(),
     )
 
-    assert payload["status"] == "passed"
+    assert payload["status"] == "passed", (payload.get("failure_reasons"), payload.get("snapshot", {}).get("error"))
     assert payload["canonical_reservation_root"] == str(canonical_output.resolve())
     assert payload["artifact_output_root"] == str(shadow_output.resolve())
     assert str(payload["status_path"]).startswith(str(shadow_output.resolve()))
@@ -802,6 +873,24 @@ def test_duplicate_evidence_is_idempotent_success() -> None:
     assert failures == []
 
 
+def test_evidence_step_preserves_persisted_event_identity_manifest() -> None:
+    result = _evidence_result(inserted=1, duplicates=1)
+    payload = dict(result.payload or {})
+    payload.update(
+        {
+            "persisted_unique_event_count": 2,
+            "persisted_event_identity_manifest_sha256": "sha256:" + "a" * 64,
+        }
+    )
+
+    step, failures = runner._evidence_step(runner.CliRunResult(0, payload, ""))
+
+    assert step["status"] == "passed"
+    assert step["persisted_unique_event_count"] == 2
+    assert step["persisted_event_identity_manifest_sha256"] == "sha256:" + "a" * 64
+    assert failures == []
+
+
 def test_subprocess_timeout_is_bounded_and_persisted(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -1130,6 +1219,12 @@ def test_terminal_receipt_is_immutable_and_latest_points_to_new_retry(
     assert first["status"] == "passed"
     assert first["receipt_status"] == "complete"
     assert first_receipt["receipt_status"] == "complete"
+    assert first_receipt["process_identity"]["process_id"] > 0
+    assert first_receipt["process_identity"]["parent_process_id"] > 0
+    assert first_receipt["process_identity"]["parent_process_id"] in first_receipt["process_identity"]["ancestor_process_ids"]
+    assert datetime.fromisoformat(first_receipt["run_started_at"]) <= datetime.fromisoformat(
+        first_receipt["process_identity"]["observed_at"]
+    ) <= datetime.fromisoformat(first_receipt["run_completed_at"])
     assert first["receipt_sha256"] == hashlib.sha256(first_receipt_bytes).hexdigest()
     assert first_execution["stdout_truncated"] is True
     assert first_execution["stdout_byte_count"] == len(large_stdout.encode("utf-8"))

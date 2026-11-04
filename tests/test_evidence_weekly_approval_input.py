@@ -4,9 +4,11 @@ import hashlib
 import json
 from pathlib import Path
 import sqlite3
+from types import SimpleNamespace
 
 import pytest
 
+from app_module import evidence_weekly_approval_input
 from app_module.evidence_weekly_approval_input import (
     APPROVAL_STATUS,
     build_weekly_approval_input,
@@ -398,6 +400,166 @@ def test_runbook_manifest_verifies_matching_artifacts_and_keeps_gate_roles_parti
     assert evidence["backup_rollback_recovery"]["status"] == "missing"
     assert packet["formal_credit_authorized"] is False
     assert packet["production_scheduler_allowed"] is False
+
+
+def test_runbook_manifest_reopens_manual_pipeline_source_and_keeps_business_status_separate(
+    tmp_path: Path, monkeypatch,
+) -> None:
+    sidecar_path = tmp_path / "sidecar.sqlite"
+    _create_sidecar(sidecar_path, tmp_path / "source.db")
+    manifest_path = _write_runbook_artifacts(tmp_path)
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    fingerprint = "sha256:" + ("f" * 64)
+    recommendation_root = tmp_path / "recommendations"
+    recommendation_root.mkdir()
+    manual = {
+        "schema_version": "baldr-weekly-runbook-artifact.v1",
+        "artifact_role": "manual_pipeline_dry_run",
+        "period_start": "2026-08-03",
+        "period_end": "2026-08-09",
+        "execution": {
+            "invocation_mode": "manual",
+            "invocation_id": "manual-epr-1",
+            "execution_started": True,
+            "started_at": "2026-08-07T08:00:00+00:00",
+            "completed_at": "2026-08-07T08:00:10+00:00",
+            "pipeline_run_id": "pipeline-run-1",
+            "pipeline_cli_sha256": "sha256:" + ("a" * 64),
+            "producer_command_exit_code": 0,
+        },
+        "database_identity": {
+            "role": "working_copy",
+            "path": str((tmp_path / "working-copy.sqlite").resolve()),
+            "fingerprint_method": "sha256_sqlite_file_set.v1",
+            "fingerprint_before": fingerprint,
+            "fingerprint_after": fingerprint,
+            "stable": True,
+        },
+        "source_identity": {
+            "recommendation_source_root": str(recommendation_root.resolve()),
+            "recommendation_result_id": "rec-1",
+            "recommendation_decision_date": "2026-08-07",
+            "recommendation_payload_sha256": "sha256:" + ("b" * 64),
+            "recommendation_artifact_location": "runs/rec-1.json",
+            "recommendation_raw_artifact_sha256": "sha256:" + ("c" * 64),
+            "recommendation_integrity_basis": "canonical_payload_and_index_verified",
+        },
+        "safety": {
+            "dry_run": True,
+            "confirm": False,
+            "writes_evidence_db": False,
+            "source_db_changed": False,
+            "production_scheduler_allowed": False,
+        },
+        "pipeline_summary": {
+            "run_id": "pipeline-run-1",
+            "decision_date": "2026-08-07",
+            "db_path": str((tmp_path / "working-copy.sqlite").resolve()),
+            "dry_run": True,
+            "confirm": False,
+            "overall_status": "degraded",
+            "started_at": "2026-08-07T08:00:00+00:00",
+            "finished_at": "2026-08-07T08:00:10+00:00",
+            "blocking_gaps": ["missing_source"],
+            "warnings_count": 1,
+            "errors_count": 0,
+        },
+        "business_result": {
+            "status": "degraded",
+            "blocking_gaps": ["missing_source"],
+            "warnings_count": 1,
+            "errors_count": 0,
+        },
+    }
+    raw = (json.dumps(manual, sort_keys=True, separators=(",", ":")) + "\n").encode()
+    manual_path = tmp_path / "manual-pipeline.json"
+    manual_path.write_bytes(raw)
+    manifest["artifacts"].append({
+        "artifact_role": "manual_pipeline_dry_run",
+        "path": manual_path.name,
+        "sha256": "sha256:" + hashlib.sha256(raw).hexdigest(),
+    })
+    manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
+
+    read_model = SimpleNamespace(
+        result_id="rec-1",
+        artifact_location="runs/rec-1.json",
+        raw_artifact_sha256="sha256:" + ("c" * 64),
+        payload_hash="sha256:" + ("b" * 64),
+        integrity_basis="canonical_payload_and_index_verified",
+    )
+
+    class Queries:
+        def get(self, result_id):
+            assert result_id == "rec-1"
+            return read_model
+
+    monkeypatch.setattr(
+        evidence_weekly_approval_input,
+        "build_recommendation_execution_queries",
+        lambda _config: Queries(),
+    )
+    monkeypatch.setattr(
+        evidence_weekly_approval_input,
+        "canonical_scheduled_decision_date",
+        lambda _read_model: "2026-08-07",
+    )
+    assert evidence_weekly_approval_input._recommendation_source_matches(
+        manual["source_identity"],
+        authorized_source_root=recommendation_root,
+    )
+
+    partial_packet = build_weekly_approval_input(
+        sidecar_path,
+        artifact_manifest_path=manifest_path,
+        authorized_receipt_root=tmp_path,
+    )
+    partial_evidence = {
+        item["evidence_id"]: item
+        for item in partial_packet["records"][0]["runbook_evidence"]["items"]
+    }
+    assert partial_evidence["manual_pipeline_dry_run"]["status"] == "partial"
+
+    packet = build_weekly_approval_input(
+        sidecar_path,
+        artifact_manifest_path=manifest_path,
+        authorized_receipt_root=tmp_path,
+        authorized_recommendation_source_root=recommendation_root,
+    )
+    record = packet["records"][0]
+    evidence = {item["evidence_id"]: item for item in record["runbook_evidence"]["items"]}
+    assert evidence["manual_pipeline_dry_run"]["status"] == "verified"
+    assert "來源原件" in evidence["manual_pipeline_dry_run"]["details"]
+    assert evidence["write_safety_assertions"]["status"] == "partial"
+    assert "scheduled pipeline 週期封套" in evidence["write_safety_assertions"]["details"]
+    assert record["runbook_evidence"]["manifest_diagnostics"] == []
+    assert packet["formal_credit_authorized"] is False
+
+    for mutate, expected_status in (
+        (lambda item: item["execution"].update(completed_at="2026-08-07T08:00:11+00:00"), "missing"),
+        (lambda item: item["database_identity"].update(path=str(tmp_path / "other.sqlite")), "missing"),
+        (lambda item: item["database_identity"].update(path="F:/Min/Python/Project/FA_Data/sqlite/twstock.db"), "missing"),
+        (lambda item: item["business_result"].update(warnings_count=True), "missing"),
+        (lambda item: item["pipeline_summary"].update(warnings_count=True), "missing"),
+        (lambda item: item["source_identity"].update(recommendation_raw_artifact_sha256="sha256:" + ("d" * 64)), "partial"),
+    ):
+        altered = json.loads(json.dumps(manual))
+        mutate(altered)
+        altered_raw = (json.dumps(altered, sort_keys=True, separators=(",", ":")) + "\n").encode()
+        manual_path.write_bytes(altered_raw)
+        manifest["artifacts"][-1]["sha256"] = "sha256:" + hashlib.sha256(altered_raw).hexdigest()
+        manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
+        rejected = build_weekly_approval_input(
+            sidecar_path,
+            artifact_manifest_path=manifest_path,
+            authorized_receipt_root=tmp_path,
+            authorized_recommendation_source_root=recommendation_root,
+        )
+        rejected_evidence = {
+            item["evidence_id"]: item
+            for item in rejected["records"][0]["runbook_evidence"]["items"]
+        }
+        assert rejected_evidence["manual_pipeline_dry_run"]["status"] == expected_status
 
 
 def test_runbook_manifest_identity_mismatch_is_not_applied(tmp_path: Path) -> None:

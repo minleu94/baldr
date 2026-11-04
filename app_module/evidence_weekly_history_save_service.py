@@ -28,6 +28,7 @@ def save_candidate_weekly_review_history(
     decision_artifact_path: str | Path,
     sidecar_path: str | Path,
     authorized_receipt_root: str | Path | None = None,
+    authorized_recommendation_source_root: str | Path | None = None,
 ) -> Any:
     """Rebuild a weekly report, bind the candidate decision, and save/read back.
 
@@ -59,6 +60,7 @@ def save_candidate_weekly_review_history(
         decision_artifact_path,
         sidecar_path,
         root=authorized_receipt_root,
+        recommendation_root=authorized_recommendation_source_root,
         start=start,
         end=end,
     )
@@ -74,6 +76,7 @@ def save_candidate_weekly_review_history(
         decision_artifact_path,
         sidecar_path,
         root=authorized_receipt_root,
+        recommendation_root=authorized_recommendation_source_root,
         start=start,
         end=end,
     )
@@ -115,6 +118,7 @@ def _validated_decision(
     sidecar_path: str | Path,
     *,
     root: str | Path | None,
+    recommendation_root: str | Path | None,
     start: str,
     end: str,
 ) -> dict[str, Any]:
@@ -124,6 +128,7 @@ def _validated_decision(
         expected_period_end=end,
         expected_sidecar_path=sidecar_path,
         authorized_receipt_root=root,
+        authorized_recommendation_source_root=recommendation_root,
     )
 
 

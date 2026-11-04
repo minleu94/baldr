@@ -85,6 +85,7 @@ def _validate_packet_matches_sidecar(
     *,
     artifact_manifest_path: str | Path | None = None,
     authorized_receipt_root: str | Path | None = None,
+    authorized_recommendation_source_root: str | Path | None = None,
 ) -> dict[str, Any]:
     if packet.get("schema_version") != APPROVAL_PACKET_SCHEMA_VERSION:
         raise ValueError("approval packet schema is unsupported")
@@ -126,6 +127,7 @@ def _validate_packet_matches_sidecar(
         include_failed=include_failed,
         artifact_manifest_path=selected_manifest,
         authorized_receipt_root=selected_root,
+        authorized_recommendation_source_root=authorized_recommendation_source_root,
     )
     after_sha = _sha256_file(sidecar_path)
     if before_sha != after_sha or current.get("sidecar_sha256") != after_sha:
@@ -165,6 +167,7 @@ def write_weekly_review_decision_artifact(
     reviewed_at: str | None = None,
     artifact_manifest_path: str | Path | None = None,
     authorized_receipt_root: str | Path | None = None,
+    authorized_recommendation_source_root: str | Path | None = None,
 ) -> Path:
     """Write a new candidate-only decision artifact after revalidating its source.
 
@@ -194,6 +197,7 @@ def write_weekly_review_decision_artifact(
         resolved_sidecar,
         artifact_manifest_path=artifact_manifest_path,
         authorized_receipt_root=authorized_receipt_root,
+        authorized_recommendation_source_root=authorized_recommendation_source_root,
     )
     matches = [
         record
@@ -254,6 +258,9 @@ def write_weekly_review_decision_artifact(
             "collection_status": record["collection_status"],
             "reviewability_status": record["reviewability_status"],
             "runbook_manifest_binding": runbook_manifest_binding,
+            "authorized_recommendation_source_root": current_packet.get(
+                "authorized_recommendation_source_root"
+            ),
         },
         "candidate_only": True,
         "review_decision_recorded": True,

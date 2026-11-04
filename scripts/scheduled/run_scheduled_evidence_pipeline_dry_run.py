@@ -302,6 +302,97 @@ def _pipeline_status_fields(summary: dict[str, Any] | None) -> dict[str, Any]:
     }
 
 
+def _runbook_pipeline_envelope(
+    *,
+    run_id: str,
+    decision_date: str,
+    started_at: str,
+    completed_at: str,
+    db_path: str | Path,
+    fingerprint_before: dict[str, Any] | None,
+    fingerprint_after: dict[str, Any] | None,
+    recommendation_binding: dict[str, Any] | None,
+    pipeline_execution_started: bool,
+) -> dict[str, Any]:
+    """Describe this wrapper invocation without claiming Task Scheduler provenance."""
+
+    metadata_available = bool(
+        isinstance(fingerprint_before, dict)
+        and isinstance(fingerprint_after, dict)
+        and fingerprint_before.get("method") == "sqlite_file_set_boundary_metadata.v1"
+        and fingerprint_after.get("method") == "sqlite_file_set_boundary_metadata.v1"
+    )
+    boundary_metadata_equal = bool(
+        metadata_available
+        and fingerprint_before.get("files") == fingerprint_after.get("files")
+    )
+    return {
+        "schema_version": "baldr-evidence-pipeline-runbook-envelope.v1",
+        "artifact_role": "pipeline_dry_run_entrypoint",
+        "invocation_id": run_id,
+        "invocation_mode": "producer_entrypoint_execution",
+        "scope": "pipeline_child_execution_boundary_only",
+        "wrapper_run_id": run_id,
+        "decision_date": decision_date,
+        "started_at": started_at,
+        "completed_at": completed_at,
+        "producer_entrypoint_sha256": code_version(Path(__file__).resolve()),
+        "pipeline_cli_sha256": code_version(REPO_ROOT / "scripts" / "run_evidence_pipeline.py"),
+        "pipeline_execution_started": bool(pipeline_execution_started),
+        "database_identity": {
+            "path": str(Path(db_path).expanduser().resolve(strict=False)),
+            "method": "sqlite_file_set_boundary_metadata.v1",
+            "before": fingerprint_before,
+            "after": fingerprint_after,
+            "status": "boundary_metadata_equal" if boundary_metadata_equal else "boundary_metadata_changed" if metadata_available else "unknown",
+            "content_hash_performed": False,
+        },
+        "source_identity": (
+            {
+                "recommendation_result_id": recommendation_binding.get("result_id"),
+                "recommendation_decision_date": recommendation_binding.get("decision_date"),
+                "recommendation_status_path": recommendation_binding.get("status_path"),
+                "recommendation_status_sha256": recommendation_binding.get("status_sha256"),
+                "recommendation_payload_sha256": recommendation_binding.get("artifact_payload_hash"),
+            }
+            if isinstance(recommendation_binding, dict)
+            else None
+        ),
+        "scheduler_invocation": {
+            "status": "unknown",
+            "verified": False,
+            "reason": "task_scheduler_readback_unavailable",
+        },
+    }
+
+
+def _existing_database_boundary_metadata(db_path: str | Path) -> dict[str, Any] | None:
+    path = Path(db_path).expanduser()
+    try:
+        if path.is_symlink() or not path.is_file():
+            return None
+        files: list[dict[str, Any]] = []
+        for suffix in ("", "-journal", "-wal", "-shm"):
+            member = Path(f"{path}{suffix}")
+            if member.is_symlink():
+                return None
+            if not member.exists():
+                files.append({"file": member.name, "state": "absent"})
+                continue
+            if not member.is_file():
+                return None
+            stat_result = member.stat()
+            files.append({
+                "file": member.name,
+                "state": "present",
+                "size_bytes": stat_result.st_size,
+                "mtime_ns": stat_result.st_mtime_ns,
+            })
+        return {"method": "sqlite_file_set_boundary_metadata.v1", "files": files}
+    except (OSError, ValueError):
+        return None
+
+
 def _warning_counts(value: Any) -> dict[str, int]:
     if not isinstance(value, dict):
         return {}
@@ -1386,6 +1477,7 @@ def main(argv: list[str] | None = None) -> int:
     if recommendation_binding is not None:
         command.extend(("--result-id", recommendation_binding["result_id"]))
     pipeline_execution_error = None
+    pipeline_db_fingerprint_before = _existing_database_boundary_metadata(args.db_path)
     child_stdout_path = log_path.with_suffix(".child-stdout.log")
     try:
         with child_stdout_path.open("xb") as stream:
@@ -1399,6 +1491,7 @@ def main(argv: list[str] | None = None) -> int:
     except OSError as error:
         pipeline_execution_error = f"evidence_pipeline_child_launch_failed:{type(error).__name__}"
         completed = subprocess.CompletedProcess(command, 2, stdout=str(error))
+    pipeline_db_fingerprint_after = _existing_database_boundary_metadata(args.db_path)
     pipeline_output = _process_output_text(completed.stdout)
     if not pipeline_output and child_stdout_path.is_file():
         try:
@@ -1513,12 +1606,26 @@ def main(argv: list[str] | None = None) -> int:
         or pipeline_summary is None or pipeline_errors_count or pipeline_blocking_gaps
         or pipeline_actionable_warning_count or paper_health_refresh_blocked or paper_health_source_blocked
         or forward_binding_blocked or exit_effectiveness_blocked)
+    completed_at = scheduled_now().isoformat(timespec="microseconds")
+    runbook_pipeline_envelope = _runbook_pipeline_envelope(
+        run_id=run_id,
+        decision_date=decision_date,
+        started_at=started_at,
+        completed_at=completed_at,
+        db_path=args.db_path,
+        fingerprint_before=pipeline_db_fingerprint_before,
+        fingerprint_after=pipeline_db_fingerprint_after,
+        recommendation_binding=recommendation_binding,
+        pipeline_execution_started=not str(pipeline_execution_error or "").startswith(
+            "evidence_pipeline_child_launch_failed:"
+        ),
+    )
     payload = {
         "schema_version": "baldr-evidence-pipeline-terminal-receipt.v1",
         "task": "baldr-evidence-pipeline-dry-run-daily",
         "run_id": run_id,
         "started_at": started_at,
-        "completed_at": scheduled_now().isoformat(timespec="microseconds"),
+        "completed_at": completed_at,
         "code_version": producer_code_version,
         "status": status,
         "dry_run": True,
@@ -1659,6 +1766,7 @@ def main(argv: list[str] | None = None) -> int:
             else str(exit_effectiveness_log)
         ),
         "exit_effectiveness_receipt": exit_effectiveness,
+        "runbook_pipeline_envelope": runbook_pipeline_envelope,
     }
     payload.update(pipeline_fields)
     try:

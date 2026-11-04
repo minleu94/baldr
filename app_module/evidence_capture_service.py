@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from collections import Counter
+import hashlib
 from typing import Any, Mapping
 
 from app_module.evidence_event_dtos import EvidenceDataQuality, EvidenceEventType
@@ -14,6 +15,7 @@ from app_module.evidence_event_importer_dtos import (
 )
 from app_module.evidence_event_importers import EvidenceImporter
 from app_module.evidence_event_service import EvidenceEventService
+from app_module.research_run_dtos import canonical_json
 
 
 DEFAULT_CAPTURE_SOURCES = (
@@ -96,6 +98,7 @@ class EvidenceCaptureService:
         events_skipped_duplicate = 0
         events_failed = 0
         persisted_capture_context: dict[str, Any] | None = None
+        persisted_event_identities: set[tuple[str, str]] = set()
         if not effective_dry_run:
             for payload in payloads:
                 try:
@@ -133,6 +136,7 @@ class EvidenceCaptureService:
                         raise ValueError("readback capture_context identity mismatch")
                     if isinstance(saved_context, dict) and persisted_capture_context is None:
                         persisted_capture_context = dict(saved_context)
+                    persisted_event_identities.add((str(saved_event.event_id), str(saved_event.event_hash)))
                     if existing is None:
                         events_inserted += 1
                     else:
@@ -151,6 +155,15 @@ class EvidenceCaptureService:
 
         diagnostics_by_code = Counter(item.code for item in diagnostics)
         temporal = request.temporal_summary
+        event_manifest_hash = None
+        if persisted_event_identities:
+            manifest = [
+                {"event_id": event_id, "event_hash": event_hash}
+                for event_id, event_hash in sorted(persisted_event_identities)
+            ]
+            event_manifest_hash = "sha256:" + hashlib.sha256(
+                canonical_json(manifest).encode("utf-8")
+            ).hexdigest()
         return EvidenceCaptureSummary(
             source_name=request.source,
             decision_date=request.decision_date_text,
@@ -191,6 +204,8 @@ class EvidenceCaptureService:
                 else None
             ),
             persisted_capture_context=persisted_capture_context,
+            persisted_unique_event_count=len(persisted_event_identities),
+            persisted_event_identity_manifest_sha256=event_manifest_hash,
         )
 
     def _sources_for_request(self, request: EvidenceCaptureRequest) -> tuple[str, ...]:

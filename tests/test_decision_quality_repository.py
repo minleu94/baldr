@@ -2,6 +2,8 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import pytest
+
 from app_module.decision_quality_dtos import DecisionQualityItem, DecisionQualityReview
 from app_module.decision_quality_repository import DecisionQualityRepository
 from data_module.config import TWStockConfig
@@ -105,7 +107,36 @@ def test_create_action_item_is_append_only(tmp_path: Path) -> None:
         description="補上週覆盤問題清單",
         owner="human",
     )
+    duplicate = repo.create_action_item(
+        review_id="dqr-2026-06",
+        item_id="dqi-1",
+        description="不同描述不可產生重複 action",
+        owner="other",
+    )
 
     actions = repo.list_action_items(review_id="dqr-2026-06")
     assert action.action_item_id.startswith("dqa_")
+    assert duplicate.action_item_id == action.action_item_id
     assert [item.description for item in actions] == ["補上週覆盤問題清單"]
+
+
+def test_create_action_item_requires_existing_item_belonging_to_review(tmp_path: Path) -> None:
+    repo = DecisionQualityRepository(_config(tmp_path))
+    repo.save_review(_review(), items=[_item()])
+    repo.save_review(
+        _review(review_id="dqr-other", review_hash="sha256:dqr-other"),
+        items=[_item(item_id="dqi-other", review_id="dqr-other")],
+    )
+
+    with pytest.raises(ValueError, match="action_item_source_item_not_found"):
+        repo.create_action_item(
+            review_id="dqr-2026-06",
+            item_id="missing-item",
+            description="不應建立",
+        )
+    with pytest.raises(ValueError, match="action_item_source_item_review_mismatch"):
+        repo.create_action_item(
+            review_id="dqr-2026-06",
+            item_id="dqi-other",
+            description="不應跨 review 建立",
+        )

@@ -246,6 +246,39 @@ class PortfolioJsonlStore:
             return self._read_jsonl_unlocked(path)
         return PortfolioJsonlStore._read_jsonl_unlocked(path, custody=self._io_custody)
 
+    def _read_selected_snapshot(self, path: Path) -> list[dict[str, Any]]:
+        """Read JSONL without creating a lock file, rejecting concurrent changes."""
+        io_path = Path(self._io_custody.io(path))
+        if not io_path.is_file():
+            return []
+        before = io_path.stat()
+        raw = io_path.read_bytes()
+        after = io_path.stat()
+        if (before.st_size, before.st_mtime_ns) != (after.st_size, after.st_mtime_ns):
+            raise RuntimeError(f"JSONL changed during read-only snapshot: {path}")
+        try:
+            text = raw.decode("utf-8")
+        except UnicodeDecodeError as exc:
+            raise ValueError(f"Invalid UTF-8 JSONL: {path}") from exc
+        records: list[dict[str, Any]] = []
+        for line_number, line in enumerate(text.splitlines(), start=1):
+            stripped = line.strip()
+            if not stripped:
+                continue
+            try:
+                item = json.loads(stripped)
+            except json.JSONDecodeError as exc:
+                raise ValueError(f"Invalid JSONL at {path}:{line_number}") from exc
+            if not isinstance(item, dict):
+                raise ValueError(f"Invalid JSONL object at {path}:{line_number}")
+            records.append(item)
+        if self.route is None:
+            return records
+        return [
+            record for record in records
+            if str(record.get("portfolio_id", "")) == self.route.identity.key
+        ]
+
     def _separate_selected_unlocked(self, path: Path) -> None:
         if self.route is None:
             self._ensure_line_separator_unlocked(path)
@@ -253,8 +286,10 @@ class PortfolioJsonlStore:
             PortfolioJsonlStore._ensure_line_separator_unlocked(path, custody=self._io_custody)
 
     def __init__(self, output_root: Path, *, journal_file: Path | None = None,
-                 route: PersonalStoreRoute | None = None, personal_paths: PersonalDataPaths | None = None):
+                 route: PersonalStoreRoute | None = None, personal_paths: PersonalDataPaths | None = None,
+                 read_only: bool = False):
         self.route = route
+        self.read_only = bool(read_only)
         self.custody = PersonalStoreCustody(route, personal_paths)
         if route is not None:
             if route.domain is not PersonalStoreDomain.TRADES:
@@ -269,14 +304,15 @@ class PortfolioJsonlStore:
             return
         self.portfolio_dir = Path(output_root) / "portfolio"
         if journal_file is None:
-            self.portfolio_dir.mkdir(parents=True, exist_ok=True)
+            if not self.read_only:
+                self.portfolio_dir.mkdir(parents=True, exist_ok=True)
         self.trades_file = self.portfolio_dir / "trades.jsonl"
         self.journal_file = (
             Path(journal_file).expanduser().resolve()
             if journal_file is not None
             else self.portfolio_dir / "journal_entries.jsonl"
         )
-        if journal_file is not None:
+        if journal_file is not None and not self.read_only:
             self.journal_file.parent.mkdir(parents=True, exist_ok=True)
 
     def _lock(self, path: Path) -> Any:
@@ -286,6 +322,10 @@ class PortfolioJsonlStore:
         self._append_jsonl(self.trades_file, trade)
 
     def load_trades(self) -> List[Dict[str, Any]]:
+        if self.read_only:
+            records = self._read_selected_snapshot(self.trades_file)
+            self._validate_trade_identity(records)
+            return records
         if self.route is not None:
             if self.route.write_target is None or not self._io_custody.exists(self.trades_file):
                 records = list(self._read_selected_unlocked(self.trades_file))
@@ -307,6 +347,8 @@ class PortfolioJsonlStore:
                 self.require_portfolio_identity(str(item.get("portfolio_id", "")))
 
     def _require_writer(self, path: Path) -> None:
+        if self.read_only:
+            raise PermissionError("portfolio/journal store is read-only")
         if self.route is not None:
             if path != self.trades_file:
                 raise PersonalStoreRouteError("trades_route_journal_forbidden")
@@ -384,6 +426,8 @@ class PortfolioJsonlStore:
     def load_journal_entries(self) -> List[Dict[str, Any]]:
         if self.route is not None:
             raise PersonalStoreRouteError("trades_route_journal_forbidden")
+        if self.read_only:
+            return project_journal_records(self._read_selected_snapshot(self.journal_file))
         with self._lock(self.journal_file):
             records = self._read_jsonl_unlocked(self.journal_file)
         return project_journal_records(records)
@@ -393,6 +437,8 @@ class PortfolioJsonlStore:
 
         if self.route is not None:
             raise PersonalStoreRouteError("trades_route_journal_forbidden")
+        if self.read_only:
+            return self._read_selected_snapshot(self.journal_file)
         with self._lock(self.journal_file):
             return list(self._read_jsonl_unlocked(self.journal_file))
 
@@ -401,6 +447,9 @@ class PortfolioJsonlStore:
 
         if self.route is not None:
             raise PersonalStoreRouteError("trades_route_journal_forbidden")
+        if self.read_only:
+            records = self._read_selected_snapshot(self.journal_file)
+            return records, _journal_history_token(records)
         with self._lock(self.journal_file):
             records = list(self._read_jsonl_unlocked(self.journal_file))
             return records, _journal_history_token(records)
@@ -467,6 +516,8 @@ class PortfolioJsonlStore:
                 handle.write(b"\n")
 
     def _read_jsonl(self, path: Path) -> Iterable[Dict[str, Any]]:
+        if self.read_only:
+            return self._read_selected_snapshot(path)
         with self._lock(path):
             return self._read_selected_unlocked(path)
 

@@ -37,7 +37,7 @@ class WeeklyReviewApprovalHistory(Protocol):
 @dataclass(frozen=True)
 class WeeklyReviewApprovalResult:
     saved: bool
-    record: dict[str, str] | None = None
+    record: dict[str, Any] | None = None
     error_code: str = ""
     message: str = ""
 
@@ -87,7 +87,9 @@ class WeeklyReviewApprovalService:
             return _failure("review_hash_invalid", "review_hash 必須是完整 sha256: 雜湊。")
         if values["period_start"] > values["period_end"]:
             return _failure("period_invalid", "period_start 不可晚於 period_end。")
-
+        note = review_note.strip()
+        if not note:
+            return _failure("review_note_required", "請記錄本期核對結果與未解缺口。")
         try:
             record = self._history_repository.get_weekly_review(values["review_id"])
         except Exception as exc:  # noqa: BLE001 - repository failures become UI-safe result codes.
@@ -113,9 +115,7 @@ class WeeklyReviewApprovalService:
                 "approved_at": timestamp,
                 "status": "approved_weekly_review",
             }
-            note = review_note.strip()
-            if note:
-                approval["review_note"] = note
+            approval["review_note"] = note
             _append_projection(target, approval)
         except WeeklyReviewApprovalError as exc:
             return _failure(exc.code, str(exc))

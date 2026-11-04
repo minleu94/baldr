@@ -1580,6 +1580,9 @@ class BacktestResultPanel(QWidget):
                 config,
                 db_path=db_path,
                 authorized_receipt_root=getattr(config, "output_root", None),
+                authorized_recommendation_source_root=getattr(
+                    config, "output_root", None
+                ),
                 **kwargs,
             ),
             evidence_history_source_path=str(getattr(config, "db_file", "")),

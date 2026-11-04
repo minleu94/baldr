@@ -95,3 +95,50 @@ def test_binding_bytes_count_toward_run_budget(tmp_path, monkeypatch):
         recorder.observe_query(table="daily_prices", query="SELECT date", parameters=(),
                                rows=[("20261021",)], symbol=None, purpose="test",
                                columns=("date",), source_bindings=[binding])
+
+
+def test_partial_persist_after_budget_rejection_keeps_manifest_totals_valid(tmp_path, monkeypatch):
+    monkeypatch.setattr(observation, "MAX_ROWS", 1)
+    recorder = _recorder(tmp_path)
+    first_query = recorder.observe_query(
+        table="daily_prices",
+        query="SELECT date FROM daily_prices WHERE code = ?",
+        parameters=("2330",),
+        rows=[("20261021",)],
+        symbol="2330",
+        purpose="daily_price_series",
+    )
+    first_query_ids = recorder.end_outcome()
+    assert first_query_ids == (first_query,)
+    recorder.record_outcome(
+        event_id="event-1",
+        window_days=5,
+        return_basis="close_to_close",
+        outcome_status="ready",
+        outcome_payload={"outcome_id": "outcome-1"},
+        query_ids=first_query_ids,
+    )
+
+    recorder.begin_outcome(event_id="event-2", window_days=5)
+    with pytest.raises(observation.ForwardSourceObservationError, match="row_budget_exceeded"):
+        recorder.observe_query(
+            table="daily_prices",
+            query="SELECT date FROM daily_prices WHERE code = ?",
+            parameters=("2317",),
+            rows=[("20261021",)],
+            symbol="2317",
+            purpose="daily_price_series",
+        )
+    recorder.end_outcome()
+
+    reference = recorder.persist()
+    verified = observation.verify_forward_source_observation_readback(
+        output_root=tmp_path,
+        reference=reference,
+    )
+
+    assert verified["status"] == "verified"
+    assert reference["query_count"] == 1
+    assert reference["row_count"] == 1
+    assert reference["chunk_count"] == 1
+    assert len(verified["outcomes"]) == 1

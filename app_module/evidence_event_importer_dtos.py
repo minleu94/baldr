@@ -306,6 +306,8 @@ class EvidenceCaptureSummary:
     capture_context_hash: str | None = None
     capture_context_identity_hash: str | None = None
     persisted_capture_context: dict[str, Any] | None = None
+    persisted_unique_event_count: int = 0
+    persisted_event_identity_manifest_sha256: str | None = None
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -344,4 +346,6 @@ class EvidenceCaptureSummary:
                 if self.persisted_capture_context is not None
                 else None
             ),
+            "persisted_unique_event_count": self.persisted_unique_event_count,
+            "persisted_event_identity_manifest_sha256": self.persisted_event_identity_manifest_sha256,
         }

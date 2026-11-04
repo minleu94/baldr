@@ -48,15 +48,17 @@ class JournalService:
         journal_paths: PersonalJournalPaths | None = None,
         legacy_read_only: bool = False,
         cancel_check: Callable[[], bool] | None = None,
+        read_only: bool = False,
     ):
         self.config = config
         self.journal_paths = journal_paths
-        self.legacy_read_only = legacy_read_only
+        self.read_only = bool(read_only)
+        self.legacy_read_only = bool(legacy_read_only or self.read_only)
         if journal_paths is not None:
             if journal_path is not None:
                 raise ValueError("personal_journal_selector_conflict")
             self.store: PortfolioJsonlStore = PersonalJournalJsonlStore(
-                journal_paths, legacy_read_only=legacy_read_only, cancel_check=cancel_check,
+                journal_paths, legacy_read_only=self.legacy_read_only, cancel_check=cancel_check,
             )
         else:
             if (getattr(config, "personal_journal_root", None) is not None
@@ -64,7 +66,11 @@ class JournalService:
                 raise ValueError("personal_journal_selector_required")
             if legacy_read_only or cancel_check is not None:
                 raise ValueError("personal_journal_paths_required")
-            self.store = PortfolioJsonlStore(config.output_root, journal_file=journal_path)
+            self.store = PortfolioJsonlStore(
+                config.output_root,
+                journal_file=journal_path,
+                read_only=self.read_only,
+            )
 
     @staticmethod
     def _identity(

@@ -7,7 +7,6 @@ import json
 from pathlib import Path
 from typing import Any
 
-
 SCHEMA_VERSION = "approved-weekly-history-projection.v1"
 
 

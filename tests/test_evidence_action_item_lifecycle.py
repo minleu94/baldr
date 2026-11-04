@@ -99,6 +99,43 @@ def test_action_item_lifecycle_appends_chain_without_mutating_source_db(tmp_path
     assert config.db_file.read_bytes() == source_before
 
 
+def test_wal_mode_checkpointed_working_copy_stays_unchanged_during_review(tmp_path: Path) -> None:
+    config = _config(tmp_path)
+    action_id = _seed_working_copy(config)
+    connection = sqlite3.connect(config.db_file)
+    try:
+        assert connection.execute("PRAGMA journal_mode=WAL").fetchone()[0].casefold() == "wal"
+    finally:
+        connection.close()
+    # Checkpoint any setup writes, then remove only empty test sidecars so the
+    # fixture matches the real checkpointed WAL-mode working copy.
+    connection = sqlite3.connect(config.db_file)
+    try:
+        checkpoint = connection.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchone()
+        assert checkpoint and checkpoint[0] == 0
+    finally:
+        connection.close()
+    for suffix in ("-wal", "-shm"):
+        sidecar = Path(str(config.db_file) + suffix)
+        if sidecar.exists() and sidecar.stat().st_size == 0:
+            sidecar.unlink()
+
+    def file_set() -> dict[str, tuple[int, int] | None]:
+        result: dict[str, tuple[int, int] | None] = {}
+        for suffix in ("", "-wal", "-shm", "-journal"):
+            path = Path(str(config.db_file) + suffix)
+            result[suffix] = (path.stat().st_size, path.stat().st_mtime_ns) if path.exists() else None
+        return result
+
+    before = file_set()
+    service = _service(tmp_path, config)
+    items = service.list_action_items()
+
+    assert len(items) == 1
+    assert items[0]["action_item_id"] == action_id
+    assert file_set() == before
+
+
 def test_duplicate_or_skipped_lifecycle_transition_is_rejected(tmp_path: Path) -> None:
     config = _config(tmp_path)
     action_id = _seed_working_copy(config)
@@ -144,6 +181,64 @@ def test_source_action_item_cannot_disappear_after_review(tmp_path: Path) -> Non
 
     with pytest.raises(EvidenceActionItemLifecycleError, match="missing a previously reviewed action item"):
         service.list_action_items()
+
+
+@pytest.mark.parametrize(
+    ("action_item_id", "expected_error"),
+    [
+        ("missing-item", "references a missing review item"),
+        ("item-2", "review does not match its review item"),
+    ],
+)
+def test_lifecycle_rejects_dangling_or_cross_review_item_reference(
+    tmp_path: Path,
+    action_item_id: str,
+    expected_error: str,
+) -> None:
+    config = _config(tmp_path)
+    repository = DecisionQualityRepository(config)
+    primary_review = DecisionQualityReview(
+        review_id="review-primary",
+        review_hash="sha256:" + "a" * 64,
+        review_period_start="2026-10-19",
+        review_period_end="2026-10-25",
+        review_type="weekly",
+        review_status="incomplete",
+        quality="degraded",
+    )
+    other_review = DecisionQualityReview(
+        review_id="review-other",
+        review_hash="sha256:" + "b" * 64,
+        review_period_start="2026-10-12",
+        review_period_end="2026-10-18",
+        review_type="weekly",
+        review_status="incomplete",
+        quality="degraded",
+    )
+    repository.save_review(
+        primary_review,
+        items=[DecisionQualityItem(item_id="item-1", review_id=primary_review.review_id, item_type="missing_source_trace")],
+    )
+    repository.save_review(
+        other_review,
+        items=[DecisionQualityItem(item_id="item-2", review_id=other_review.review_id, item_type="missing_source_trace")],
+    )
+    connection = sqlite3.connect(config.db_file)
+    try:
+        connection.execute(
+            """
+            INSERT INTO decision_quality_action_items
+                (action_item_id, review_id, item_id, description, status, owner, metadata_json)
+            VALUES (?, ?, ?, ?, ?, ?, ?)
+            """,
+            ("action-invalid", primary_review.review_id, action_item_id, "invalid link", "open", "Owner", "{}"),
+        )
+        connection.commit()
+    finally:
+        connection.close()
+
+    with pytest.raises(EvidenceActionItemLifecycleError, match=expected_error):
+        _service(tmp_path, config).list_action_items()
 
 
 def test_projection_rejects_tampered_chain_and_different_working_copy(tmp_path: Path) -> None:

@@ -49,6 +49,14 @@ from runtime.repository_output import (  # noqa: E402
     resolve_repository_output_path,
     validate_repository_root,
 )
+from runtime.sqlite_file_set_fingerprint import (  # noqa: E402
+    SQLITE_FILE_SET_FINGERPRINT_METHOD,
+    fingerprint_sqlite_file_set,
+)
+from app_module.paper_scope_relocation import (  # noqa: E402
+    persistent_sqlite_fingerprint,
+    verify_paper_scope_relocation,
+)
 
 
 DEFAULT_DATA_ROOT = Path(r"F:\Min\Python\Project\FA_Data")
@@ -65,6 +73,7 @@ STATE_SEED_MANIFEST = PAPER_STATE_ROOT / "state_seed_manifest.json"
 MARKET_DB = DEFAULT_DATA_ROOT / "sqlite" / "twstock.db"
 LEDGER_DB = OPERATIONAL_ROOT / "paper_trade_ledger.sqlite"
 SCHEMA_VERSION = "paper-portfolio-daily-isolated-scope.v1"
+RELOCATED_SCOPE_SCHEMA_VERSION = "paper-portfolio-daily-isolated-scope.v2"
 TAIPEI_PREOPEN_CUTOFF = datetime_time(8, 30)
 SCHEDULED_WAKE_LOCAL_TIME = "08:25"
 SCHEDULED_WAKE_TIMEZONE = "Asia/Taipei"
@@ -602,10 +611,10 @@ def _observe_baseline(path: Path) -> dict[str, object]:
 
 
 def _observe_market(path: Path) -> dict[str, object]:
-    """只驗證市場 SQLite 可以 query-only 開啟；不向其寫入。"""
+    """以 query-only 開啟市場 SQLite，並比對同次讀取前後的檔案組指紋。"""
 
     resolved = _resolved(path)
-    before = _file_hash(resolved)
+    before = fingerprint_sqlite_file_set(resolved)
     try:
         with sqlite3.connect(f"file:{resolved.as_posix()}?mode=ro", uri=True) as connection:
             connection.execute("PRAGMA query_only=ON")
@@ -619,13 +628,20 @@ def _observe_market(path: Path) -> dict[str, object]:
                 raise RuntimeError("isolated Paper market source lacks daily_prices")
     except sqlite3.Error as error:
         raise RuntimeError(f"isolated Paper market source read failed:{type(error).__name__}") from error
-    after = _file_hash(resolved)
-    if before != after:
+    after = fingerprint_sqlite_file_set(resolved)
+    before_content = persistent_sqlite_fingerprint(before)
+    after_content = persistent_sqlite_fingerprint(after)
+    if before_content != after_content:
         raise RuntimeError("isolated Paper market source changed during read")
     return {
         "path": str(resolved),
         "read_mode": "sqlite_uri_mode_ro_and_query_only",
-        "file_sha256": before,
+        "fingerprint_method": SQLITE_FILE_SET_FINGERPRINT_METHOD,
+        "content_stability_method": before_content["method"],
+        "pre_content_fingerprint": before_content,
+        "post_content_fingerprint": after_content,
+        "pre_fingerprint": before,
+        "post_fingerprint": after,
         "required_tables": ["daily_prices"],
     }
 
@@ -659,30 +675,231 @@ def _scope_manifest(paths: Mapping[str, Path]) -> dict[str, object]:
     return body
 
 
-def _scope_value_matches_relocated(existing_val: object, expected_val: object) -> bool:
-    from data_module.repository_output_path_identity import same_output_scope
+def _json_artifact_record(path: Path) -> dict[str, object]:
+    resolved = _resolved(path)
+    before = _file_hash(resolved)
+    payload = json.loads(resolved.read_text(encoding="utf-8"))
+    after = _file_hash(resolved)
+    if before != after or not isinstance(payload, Mapping):
+        raise RuntimeError(f"isolated Paper JSON evidence changed or invalid:{path.name}")
+    return {"path": str(resolved), "sha256": before, "payload": dict(payload)}
 
-    return same_output_scope(existing_val, expected_val, repository_root=ROOT)
+
+def _stable_file_hash(path: Path) -> str:
+    resolved = _resolved(path)
+    before = _file_hash(resolved)
+    after = _file_hash(resolved)
+    if before != after:
+        raise RuntimeError(f"isolated Paper evidence changed during hash read:{path.name}")
+    return before
 
 
-def _write_or_verify_scope_manifest(paths: Mapping[str, Path]) -> tuple[Path, str]:
-    manifest_path = paths["operation_root"] / "paper_portfolio_scope_manifest.json"
-    body = _scope_manifest(paths)
-    payload = {**body, "content_sha256": _payload_hash(body)}
-    if manifest_path.exists():
+def _reparse_readback(paths: Mapping[str, Path]) -> tuple[list[dict[str, object]], dict[str, object]]:
+    """逐段唯讀讀回 scope 路徑的 reparse 狀態及唯一允許的 output junction。"""
+
+    physical_output = paths["operation_root"].resolve(strict=True).parents[0]
+    required = (
+        paths["source_data_root"], paths["source_state_db"], paths["source_baseline"],
+        paths["market_db"], ROOT / "output",
+        ROOT / "output" / "paper_execution_eod_replay",
+        ROOT / "output" / "paper_execution_eod_replay" / "paper_portfolio_scope_manifest.json",
+        paths["operation_root"] / "paper_portfolio_scope_manifest.json",
+        ROOT / "output" / "paper_execution_eod_replay" / "paper_portfolio" / "paper_portfolio.sqlite",
+        ROOT / "output" / "paper_execution_eod_replay" / "paper_portfolio" / "state_seed_manifest.json",
+        ROOT / "output" / "paper_execution_eod_replay" / "paper_portfolio" / "state_head_manifest.json",
+        paths["operation_root"], paths["state_db"], paths["state_seed_manifest"],
+        paths["paper_state_root"] / "state_head_manifest.json",
+    )
+    component_paths: dict[str, Path] = {}
+    for target in required:
+        absolute = Path(os.path.abspath(target))
+        chain = list(reversed(absolute.parents)) + [absolute]
+        for component in chain:
+            component_paths[str(component).casefold()] = component
+    components: list[dict[str, object]] = []
+    junction: dict[str, object] | None = None
+    output_root = ROOT / "output"
+    for component in component_paths.values():
+        if not component.exists():
+            raise RuntimeError(f"isolated Paper reparse component missing:{component}")
+        stat_result = component.lstat()
+        attributes = getattr(stat_result, "st_file_attributes", 0)
+        is_reparse = bool(attributes & getattr(__import__("stat"), "FILE_ATTRIBUTE_REPARSE_POINT", 0x400))
+        resolved = component.resolve(strict=True)
+        item: dict[str, object] = {"path": str(component), "is_reparse": is_reparse}
+        if os.path.normcase(str(component)) == os.path.normcase(str(output_root)):
+            junction = {"path": str(component), "is_reparse": is_reparse, "target": str(resolved)}
+            item["target"] = str(resolved)
+        components.append(item)
+    if junction is None:
+        raise RuntimeError("isolated Paper output junction readback missing")
+    if os.path.normcase(str(physical_output)) != os.path.normcase(str(junction["target"])):
+        raise RuntimeError("isolated Paper output junction target differs from operation root")
+    return components, junction
+
+
+def _collect_scope_relocation_proof(paths: Mapping[str, Path]) -> dict[str, object]:
+    """唯讀收集舊 manifest、state artifacts、baseline、market 與路徑證據。"""
+
+    old_scope_path = paths["operation_root"] / "paper_portfolio_scope_manifest.json"
+    old_scope_record = _json_artifact_record(old_scope_path)
+    old_scope = {
+        "sha256": old_scope_record["sha256"],
+        "payload": old_scope_record["payload"],
+    }
+    seed_record = _json_artifact_record(paths["state_seed_manifest"])
+    seed = {"sha256": seed_record["sha256"], "payload": seed_record["payload"]}
+    head_path = paths["paper_state_root"] / "state_head_manifest.json"
+    head_record = _json_artifact_record(head_path)
+    head_payload = head_record["payload"]
+    if not isinstance(head_payload, Mapping):
+        raise RuntimeError("isolated Paper state head payload is invalid")
+    head = {"sha256": head_record["sha256"], "path": str(head_path.resolve(strict=True)), **head_payload}
+    state_db = paths["state_db"].resolve(strict=True)
+    source_db = paths["source_state_db"].resolve(strict=True)
+    current_state = {"path": str(state_db), "sha256": _stable_file_hash(state_db)}
+    f_source = {"path": str(source_db), "sha256": _stable_file_hash(source_db)}
+    baseline_observation = _observe_baseline(paths["source_baseline"])
+    baseline = {
+        **baseline_observation,
+        "sha256": baseline_observation["file_sha256"],
+    }
+    market = _observe_market(paths["market_db"])
+    components, junction = _reparse_readback(paths)
+    return {
+        "old_scope": old_scope,
+        "seed_manifest": seed,
+        "current_state_head": head,
+        "current_state_db": current_state,
+        "f_source_state_db": f_source,
+        "baseline": baseline,
+        "market_db": market,
+        "roots": {
+            "old_data_root": r"D:\Min\Python\Project\FA_Data",
+            "new_data_root": str(paths["source_data_root"].resolve(strict=True)),
+            "repository_root": str(ROOT),
+            "repository_output_root": str(ROOT / "output"),
+            "physical_repository_output_root": str((ROOT / "output").resolve(strict=True)),
+        },
+        "repository_output_junction": junction,
+        "reparse_components": components,
+    }
+
+
+def _exclusive_json_write(path: Path, payload: Mapping[str, object]) -> str:
+    """create-only 寫 JSON；路徑已存在時拒絕覆寫。"""
+
+    path.parent.mkdir(parents=True, exist_ok=True)
+    encoded = json.dumps(payload, ensure_ascii=False, indent=2, sort_keys=True, allow_nan=False).encode("utf-8") + b"\n"
+    temporary = path.with_name(f".scope-receipt-{uuid4().hex}.tmp")
+    try:
+        with temporary.open("xb") as handle:
+            handle.write(encoded)
+            handle.flush()
+            os.fsync(handle.fileno())
         try:
-            existing = json.loads(manifest_path.read_text(encoding="utf-8"))
+            # Windows os.rename 拒絕覆寫已存在目標；同目錄 rename 讓新收據
+            # 原子發佈，同時保留 create-only 語義。
+            os.rename(temporary, path)
+        except FileExistsError:
+            existing = path.read_bytes()
+            if existing != encoded:
+                raise RuntimeError(f"isolated Paper append-only receipt conflicts with existing bytes:{path.name}")
+    except FileExistsError:
+        raise
+    finally:
+        if temporary.exists():
+            temporary.unlink()
+    return _file_hash(path)
+
+
+def _verify_and_activate_relocated_scope(
+    paths: Mapping[str, Path], *, write_activation: bool
+) -> tuple[Path, str, dict[str, object]]:
+    proof = _collect_scope_relocation_proof(paths)
+    verified = verify_paper_scope_relocation(proof)
+    proof_hash = _payload_hash(proof)
+    scope_path = paths["operation_root"] / "paper_portfolio_scope_manifest.v2.json"
+    receipt_path = paths["operation_root"] / f"paper_scope_relocation_{proof_hash.removeprefix('sha256:')}.json"
+    scope_body: dict[str, object] = {
+        "schema_version": RELOCATED_SCOPE_SCHEMA_VERSION,
+        "scope_id": "research-paper-preopen-repository-state-v2",
+        "legacy_scope_manifest_path": str(paths["operation_root"] / "paper_portfolio_scope_manifest.json"),
+        "legacy_scope_manifest_sha256": proof["old_scope"]["sha256"],  # type: ignore[index]
+        "relocation_proof_sha256": proof_hash,
+        "proof_receipt_path": str(receipt_path),
+        "source": {
+            "state_db": str(paths["source_state_db"]),
+            "baseline": str(paths["source_baseline"]),
+            "market_db": str(paths["market_db"]),
+            "read_mode": "sqlite_uri_mode_ro_and_query_only",
+        },
+        "repository_state": {
+            "state_db": str(paths["state_db"]),
+            "seed_manifest": str(paths["state_seed_manifest"]),
+            "operation_root": str(paths["operation_root"]),
+        },
+        "continuity_claims": verified["continuity_claims"],
+        "formal_credit": False,
+        "broker_execution": False,
+        "writes_source": False,
+        "writes_market_database": False,
+    }
+    scope_payload = {**scope_body, "content_sha256": _payload_hash(scope_body)}
+    receipt = {
+        "schema_version": "paper-scope-relocation-proof.v1",
+        "proof_sha256": proof_hash,
+        "verification": verified,
+        "proof": proof,
+    }
+    scope_exists = scope_path.exists()
+    if scope_exists:
+        try:
+            existing = json.loads(scope_path.read_text(encoding="utf-8"))
         except (OSError, json.JSONDecodeError) as error:
-            raise RuntimeError("isolated Paper preopen scope manifest is unreadable") from error
+            raise RuntimeError("isolated Paper v2 scope manifest is unreadable") from error
         if not isinstance(existing, Mapping):
-            raise RuntimeError("isolated Paper preopen scope manifest is not an object")
+            raise RuntimeError("isolated Paper v2 scope manifest is not an object")
         existing_body = dict(existing)
         declared = existing_body.pop("content_sha256", None)
-        if declared != _payload_hash(existing_body) or not _scope_value_matches_relocated(existing_body, body):
-            raise RuntimeError("isolated Paper preopen scope manifest changed")
-    else:
-        _atomic_write_json(manifest_path, payload)
-    return manifest_path, _file_hash(manifest_path)
+        if (
+            declared != _payload_hash(existing_body)
+            or existing_body.get("schema_version") != RELOCATED_SCOPE_SCHEMA_VERSION
+            or existing_body.get("scope_id") != "research-paper-preopen-repository-state-v2"
+            or existing_body.get("legacy_scope_manifest_sha256") != proof["old_scope"]["sha256"]  # type: ignore[index]
+            or existing_body.get("legacy_scope_manifest_path")
+            != str(paths["operation_root"] / "paper_portfolio_scope_manifest.json")
+            or existing_body.get("source") != scope_body["source"]
+            or existing_body.get("repository_state") != scope_body["repository_state"]
+            or existing_body.get("continuity_claims") != scope_body["continuity_claims"]
+            or existing_body.get("formal_credit") is not False
+            or existing_body.get("broker_execution") is not False
+            or existing_body.get("writes_source") is not False
+            or existing_body.get("writes_market_database") is not False
+        ):
+            raise RuntimeError("isolated Paper v2 scope manifest contract mismatch")
+        referenced_receipt = existing_body.get("proof_receipt_path")
+        if not isinstance(referenced_receipt, str) or not Path(referenced_receipt).is_file():
+            raise RuntimeError("isolated Paper v2 scope activation receipt missing")
+        try:
+            activation_receipt = json.loads(Path(referenced_receipt).read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError) as error:
+            raise RuntimeError("isolated Paper v2 scope activation receipt unreadable") from error
+        if (
+            not isinstance(activation_receipt, Mapping)
+            or activation_receipt.get("schema_version") != "paper-scope-relocation-proof.v1"
+            or activation_receipt.get("proof_sha256") != existing_body.get("relocation_proof_sha256")
+            or _payload_hash(activation_receipt.get("proof")) != existing_body.get("relocation_proof_sha256")
+        ):
+            raise RuntimeError("isolated Paper v2 scope activation receipt does not match")
+    elif not write_activation:
+        raise RuntimeError(f"isolated Paper v2 scope manifest missing:{scope_path.name}")
+    # relocation proof 內含每次執行可能變動的 state／market fingerprints；
+    # live proof 已於本函式開頭重驗，唯有首次 scope activation 需要保存錨定收據。
+    if write_activation and not scope_exists:
+        _exclusive_json_write(receipt_path, receipt)
+        _exclusive_json_write(scope_path, scope_payload)
+    return scope_path, _file_hash(scope_path) if scope_path.is_file() else scope_payload["content_sha256"], verified
 
 
 def _blocked_result(
@@ -796,7 +1013,9 @@ def run_isolated(
     paths: dict[str, Path] | None = None
     try:
         paths = _validate_scope()
-        manifest_path, manifest_hash = _write_or_verify_scope_manifest(paths)
+        manifest_path, manifest_hash, relocation_verification = (
+            _verify_and_activate_relocated_scope(paths, write_activation=True)
+        )
         seed = ensure_repo_state_from_readonly_source(
             source=paths["source_state_db"],
             target=paths["state_db"],
@@ -881,6 +1100,10 @@ def run_isolated(
             "isolated_scope": {
                 "scope_manifest_path": str(manifest_path),
                 "scope_manifest_file_sha256": manifest_hash,
+                "legacy_scope_manifest_path": str(
+                    paths["operation_root"] / "paper_portfolio_scope_manifest.json"
+                ),
+                "relocation_verification": relocation_verification,
                 "source_state_db": str(paths["source_state_db"]),
                 "source_state_read_mode": "sqlite_uri_mode_ro_and_query_only",
                 "repository_state_db": str(paths["state_db"]),
@@ -943,7 +1166,31 @@ def main(argv: list[str] | None = None) -> int:
     # 只保留受控測試／人工診斷所需的明確 cutoff；scheduled cmd 不傳入，
     # 因此 production 永遠使用此刻已到達的 Taipei 08:30。
     parser.add_argument("--decision-at", default=None)
+    parser.add_argument(
+        "--verify-scope-relocation",
+        action="store_true",
+        help="唯讀核對 D→F relocation 證據，不啟動 Paper writer 或寫入收據",
+    )
     args = parser.parse_args(argv)
+    if args.verify_scope_relocation:
+        try:
+            paths = _validate_scope()
+            proof = _collect_scope_relocation_proof(paths)
+            result = verify_paper_scope_relocation(proof)
+        except (OSError, RuntimeError, ValueError, sqlite3.Error) as error:
+            _print_json({"status": "blocked", "error": f"{type(error).__name__}:{error}"})
+            return 2
+        _print_json(
+            {
+                "status": "verified_read_only_relocation_inputs",
+                "proof_sha256": _payload_hash(proof),
+                "verification": result,
+                "activation_written": False,
+                "formal_credit": False,
+                "scheduler_write_authorized": False,
+            }
+        )
+        return 0
     explicit_decision = None
     if args.decision_at is not None:
         explicit_decision = datetime.fromisoformat(str(args.decision_at).replace("Z", "+00:00"))

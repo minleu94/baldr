@@ -67,13 +67,18 @@ def _sidecar(path: Path) -> None:
         )
 
 
-def _artifact(tmp_path: Path) -> tuple[Path, Path]:
+def _artifact(
+    tmp_path: Path,
+    *,
+    authorized_recommendation_source_root: Path | None = None,
+) -> tuple[Path, Path]:
     sidecar_path = tmp_path / "weekly-sidecar.sqlite"
     _sidecar(sidecar_path)
     packet = build_weekly_approval_input(
         sidecar_path,
         owner_role="portfolio_owner",
         reviewer_role="independent_reviewer",
+        authorized_recommendation_source_root=authorized_recommendation_source_root,
     )
     artifact_path = tmp_path / "decision.json"
     write_weekly_review_decision_artifact(
@@ -88,6 +93,7 @@ def _artifact(tmp_path: Path) -> tuple[Path, Path]:
         note="已檢查來源與品質缺口，待補來源證據。",
         output_path=artifact_path,
         reviewed_at="2026-10-26T12:30:00+08:00",
+        authorized_recommendation_source_root=authorized_recommendation_source_root,
     )
     return sidecar_path, artifact_path
 
@@ -120,6 +126,30 @@ def test_validates_current_decision_and_returns_raw_artifact_sha(tmp_path: Path)
     assert result["production_scheduler_allowed"] is False
     assert result["approved_projection_emitted"] is False
     assert sidecar_path.read_bytes() == original_sidecar
+
+
+def test_decision_validation_requires_the_same_authorized_recommendation_source_root(
+    tmp_path: Path,
+) -> None:
+    source_root = tmp_path / "recommendation-source"
+    source_root.mkdir()
+    _, artifact_path = _artifact(
+        tmp_path,
+        authorized_recommendation_source_root=source_root,
+    )
+
+    with pytest.raises(ValueError, match="source root no longer matches"):
+        _validate(artifact_path)
+
+    validated = load_and_validate_weekly_review_decision_artifact(
+        artifact_path,
+        expected_period_start="2026-10-19",
+        expected_period_end="2026-10-25",
+        authorized_recommendation_source_root=source_root,
+    )
+    assert validated["source"]["authorized_recommendation_source_root"] == str(
+        source_root.resolve()
+    )
 
 
 @pytest.mark.parametrize(

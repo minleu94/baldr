@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import json
+import hashlib
+import sqlite3
 import subprocess
 import sys
 from pathlib import Path
@@ -54,9 +56,20 @@ def _capture(config: TWStockConfig, *args: str) -> subprocess.CompletedProcess[s
     return subprocess.run(cmd, cwd=ROOT, text=True, capture_output=True, check=False)
 
 
+def _tree_fingerprint(root: Path) -> dict[str, str]:
+    if not root.exists():
+        return {}
+    return {
+        str(path.relative_to(root)): hashlib.sha256(path.read_bytes()).hexdigest()
+        for path in sorted(root.rglob("*"))
+        if path.is_file()
+    }
+
+
 def test_capture_cli_defaults_to_dry_run_and_does_not_write(tmp_path: Path) -> None:
     config = _config(tmp_path)
     _seed(config)
+    before = _tree_fingerprint(config.output_root)
 
     result = _capture(config)
 
@@ -65,7 +78,23 @@ def test_capture_cli_defaults_to_dry_run_and_does_not_write(tmp_path: Path) -> N
     assert payload["dry_run"] is True
     assert payload["items_seen"] >= 1
     assert payload["items_created"] == 0
-    assert DecisionQualityRepository(config).list_reviews() == []
+    assert _tree_fingerprint(config.output_root) == before
+    with sqlite3.connect(config.db_file) as conn:
+        tables = {
+            str(row[0])
+            for row in conn.execute(
+                "SELECT name FROM sqlite_master WHERE type='table' AND name LIKE 'decision_quality_%'"
+            )
+        }
+    assert tables == set()
+
+
+def test_capture_cli_rejects_dry_run_and_confirm_together(tmp_path: Path) -> None:
+    config = _config(tmp_path)
+    result = _capture(config, "--dry-run", "--confirm")
+
+    assert result.returncode != 0
+    assert "not allowed with argument" in result.stderr
 
 
 def test_capture_cli_confirm_writes_tmp_db(tmp_path: Path) -> None:
@@ -133,3 +162,32 @@ def test_inspect_cli_outputs_read_only_summary(tmp_path: Path) -> None:
     assert payload["saved_reviews_count"] == 1
     assert payload["candidate_review"]["review_type"] == "custom"
     assert payload["candidate_items_seen"] >= 1
+
+
+def test_inspect_cli_missing_sources_does_not_create_output_or_database(tmp_path: Path) -> None:
+    config = _config(tmp_path)
+    output_root = tmp_path / "not-created"
+    db_path = tmp_path / "not-created" / "source.sqlite"
+    cmd = [
+        sys.executable,
+        str(ROOT / "scripts" / "inspect_decision_quality.py"),
+        "--start-date",
+        "2026-06-01",
+        "--end-date",
+        "2026-06-30",
+        "--db-path",
+        str(db_path),
+        "--data-root",
+        str(config.data_root),
+        "--output-root",
+        str(output_root),
+        "--json-output",
+    ]
+
+    result = subprocess.run(cmd, cwd=ROOT, text=True, capture_output=True, check=False)
+
+    assert result.returncode == 0, result.stderr
+    payload = json.loads(result.stdout)
+    assert payload["saved_reviews_count"] == 0
+    assert payload["write_performed"] is False
+    assert not output_root.exists()

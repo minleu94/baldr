@@ -27,6 +27,9 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--owner-role", default="")
     parser.add_argument("--reviewer-role", default="")
     parser.add_argument("--include-failed", action="store_true")
+    parser.add_argument("--artifact-manifest", type=Path)
+    parser.add_argument("--authorized-receipt-root", type=Path)
+    parser.add_argument("--recommendation-source-root", type=Path)
     parser.add_argument("--json-output", action="store_true")
     return parser.parse_args()
 
@@ -45,6 +48,9 @@ def main() -> int:
         owner_role=args.owner_role,
         reviewer_role=args.reviewer_role,
         include_failed=bool(args.include_failed),
+        artifact_manifest_path=args.artifact_manifest,
+        authorized_receipt_root=args.authorized_receipt_root,
+        authorized_recommendation_source_root=args.recommendation_source_root,
     )
     serialized = json.dumps(packet, ensure_ascii=False, sort_keys=True, indent=2) + "\n"
     output_json.write_text(serialized, encoding="utf-8")

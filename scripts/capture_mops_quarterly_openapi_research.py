@@ -30,6 +30,7 @@ from data_module.mops_quarterly_openapi_research_capture import (
     TARGET_ENDPOINTS,
     run_quarterly_openapi_research_capture,
 )
+from runtime.repository_output import resolve_repository_output_path
 
 
 def preview_plan() -> dict[str, object]:
@@ -104,8 +105,15 @@ def main(argv: Sequence[str] | None = None) -> int:
     if not args.capture:
         print(json.dumps(preview_plan(), ensure_ascii=True, sort_keys=True, indent=2))
         return 0
+    output_root = resolve_repository_output_path(
+        DEFAULT_OUTPUT_ROOT,
+        repository_root=REPO_ROOT,
+    )
     with requests.Session() as session:
-        result = run_quarterly_openapi_research_capture(session)
+        result = run_quarterly_openapi_research_capture(
+            session,
+            output_root=output_root,
+        )
     print(json.dumps(result, ensure_ascii=True, sort_keys=True, indent=2))
     return 0 if result.get("status") in {"completed_observation_only", "completed_with_review_items"} else 2
 

@@ -119,3 +119,45 @@ def test_low_quality_data_used_creates_review_item(tmp_path: Path) -> None:
     low_quality = [item for item in items if item.item_type == "low_quality_data_used"]
     assert len(low_quality) == 1
     assert low_quality[0].related_evidence_event_id == "evt-low-quality"
+
+
+def test_low_quality_evidence_is_grouped_into_source_cohort_review_items(tmp_path: Path) -> None:
+    config = _config(tmp_path)
+    repo = EvidenceEventRepository(config)
+    for index in range(3):
+        event = EvidenceEvent(
+            event_id=f"evt-legacy-{index}",
+            event_hash=f"hash-legacy-{index}",
+            event_date=f"2026-06-0{index + 1}",
+            decision_date=f"2026-06-0{index + 1}",
+            symbol=f"24{index:02d}",
+            event_type="why_not_excluded",
+            event_family="recommendation_exclusion",
+            source_type="recommendation_result_why_not",
+            source_id=f"result-{index}",
+            source_snapshot_id=f"result-{index}",
+            data_quality="observed",
+            warnings=("legacy_source_identity_unbound", "calibration_feature_source_unavailable:ValueError"),
+            as_of_date=f"2026-06-0{index + 1}",
+            available_date=f"2026-06-0{index + 1}",
+        )
+        repo.insert_event(event)
+
+    _review, items = DecisionQualityService(config).build_review(
+        review_type="monthly",
+        start_date="2026-06-01",
+        end_date="2026-06-30",
+        min_sample_size=1,
+    )
+
+    low_quality = [item for item in items if item.item_type == "low_quality_data_used"]
+    assert len(low_quality) == 1
+    assert low_quality[0].evidence_json["aggregation"] == "source_cohort"
+    assert low_quality[0].evidence_json["event_count"] == 3
+    assert low_quality[0].evidence_json["source_count"] == 3
+    assert low_quality[0].evidence_json["warning_codes"] == [
+        "calibration_feature_source_unavailable",
+        "legacy_source_identity_unbound",
+    ]
+    assert len(low_quality[0].evidence_json["sample_events"]) == 3
+    assert low_quality[0].evidence_json["event_rowset_sha256"].startswith("sha256:")

@@ -98,6 +98,7 @@ def load_and_validate_weekly_review_decision_artifact(
     expected_period_end: str,
     expected_sidecar_path: str | Path | None = None,
     authorized_receipt_root: str | Path | None = None,
+    authorized_recommendation_source_root: str | Path | None = None,
 ) -> dict[str, Any]:
     """Read, hash and revalidate a candidate disposition against its live sidecar.
 
@@ -199,6 +200,7 @@ def load_and_validate_weekly_review_decision_artifact(
         include_failed=False,
         artifact_manifest_path=manifest_path,
         authorized_receipt_root=root,
+        authorized_recommendation_source_root=authorized_recommendation_source_root,
     )
     sidecar_after_packet = _sha256_file(sidecar_path)
     sidecar_file_set_after_packet = fingerprint_sqlite_file_set(sidecar_path)
@@ -241,6 +243,10 @@ def load_and_validate_weekly_review_decision_artifact(
         raise ValueError("decision artifact period must exactly match weekly report period")
     if _runbook_binding(current_packet, record) != dict(manifest_binding):
         raise ValueError("runbook manifest binding no longer matches the decision artifact")
+    if source.get("authorized_recommendation_source_root") != current_packet.get(
+        "authorized_recommendation_source_root"
+    ):
+        raise ValueError("authorized recommendation source root no longer matches the decision artifact")
     if (
         _sha256_file(sidecar_path) != sidecar_after_packet
         or fingerprint_sqlite_file_set(sidecar_path) != sidecar_file_set_after_packet

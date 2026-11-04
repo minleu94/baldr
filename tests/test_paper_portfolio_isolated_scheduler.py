@@ -129,6 +129,56 @@ def _make_market(
         )
 
 
+def _install_test_create_only_publish(monkeypatch: pytest.MonkeyPatch) -> None:
+    """用同目錄 rename 代替 sandbox 不支援的 hard-link 發佈。"""
+
+    def _rename_create_only(source: Path, target: Path) -> None:
+        if target.exists():
+            raise FileExistsError(str(target))
+        os.rename(source, target)
+
+    monkeypatch.setattr(preopen_adapter.os, "link", _rename_create_only)
+
+
+def _install_test_output_path_resolution(monkeypatch: pytest.MonkeyPatch) -> None:
+    """這些測試聚焦 producer lifecycle；junction 邊界由獨立測試驗收。"""
+
+    monkeypatch.setattr(
+        preopen_adapter,
+        "_resolved",
+        lambda path: Path(os.path.abspath(path)),
+    )
+
+
+def _install_test_relocation_evidence(monkeypatch: pytest.MonkeyPatch) -> None:
+    """替換唯讀收集／純驗證邊界，讓 integration fixture 不依賴正式 D→F pins。"""
+
+    proof = {
+        "old_scope": {"sha256": "sha256:" + "a" * 64},
+        "fixture": "isolated_paper_scheduler_test",
+    }
+    verification = {
+        "status": "verified_test_fixture",
+        "continuity_claims": {
+            "seed_source_state_bytes_match_current_F_source": True,
+            "baseline_bytes_continuity_from_D": "unproven_no_old_D_hash",
+            "market_database_bytes_continuity_from_D": "unproven_no_old_D_hash",
+        },
+        "formal_credit": False,
+        "scheduler_write_authorized": False,
+    }
+    monkeypatch.setattr(
+        preopen_adapter,
+        "_collect_scope_relocation_proof",
+        lambda _paths: proof,
+    )
+    monkeypatch.setattr(
+        preopen_adapter,
+        "verify_paper_scope_relocation",
+        lambda _proof: verification,
+    )
+
+
 def test_preopen_scope_accepts_owner_configured_repository_output_junction(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -223,6 +273,9 @@ def _patch_preopen_paths(
     source_decision_date: str = "2026-07-12",
     market_price_date: str = "20260713",
 ) -> tuple[Path, Path, Path, Path]:
+    _install_test_output_path_resolution(monkeypatch)
+    _install_test_create_only_publish(monkeypatch)
+    _install_test_relocation_evidence(monkeypatch)
     source_state = data_root / "output" / "paper_portfolio" / "paper_portfolio.sqlite"
     baseline = data_root / "output" / "paper_portfolio" / "baseline_20260712.json"
     market = data_root / "sqlite" / "twstock.db"
@@ -513,6 +566,11 @@ def test_eod_scope_preflight_reads_seeded_repository_state_after_preopen(
     )["status"] == "passed"
 
     monkeypatch.setattr(eod_adapter, "ROOT", operation_root.parents[1])
+    monkeypatch.setattr(
+        eod_adapter,
+        "_resolved",
+        lambda path: Path(os.path.abspath(path)),
+    )
     monkeypatch.setattr(eod_adapter, "DEFAULT_DATA_ROOT", data_root)
     monkeypatch.setattr(eod_adapter, "SOURCE_STATE_DB", source_state)
     monkeypatch.setattr(eod_adapter, "OPERATIONAL_ROOT", operation_root)
@@ -539,6 +597,8 @@ def test_eod_scope_preflight_reads_seeded_repository_state_after_preopen(
 def test_isolated_adapter_blocks_before_taipei_cutoff_without_reading_sources(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    _install_test_output_path_resolution(monkeypatch)
+
     def _unexpected_source_access() -> dict[str, Path]:
         raise AssertionError("preopen source must not be opened before Taipei cutoff")
 
@@ -707,7 +767,10 @@ def test_scheduled_wakeup_emits_heartbeat_on_each_clock_observation() -> None:
 
 def test_run_state_records_phases_and_marks_stale_nonterminal_previous_run(
     tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    _install_test_output_path_resolution(monkeypatch)
+    _install_test_create_only_publish(monkeypatch)
     operation_root = tmp_path / "repo" / "output" / "paper_execution_eod_replay"
     started = datetime(2026, 7, 14, 0, 0, tzinfo=timezone.utc)
     first = preopen_adapter._PaperRunState(operation_root)
@@ -761,6 +824,8 @@ def test_run_state_diagnoses_event_receipt_conflict_and_incomplete_write(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    _install_test_output_path_resolution(monkeypatch)
+    _install_test_create_only_publish(monkeypatch)
     operation_root = tmp_path / "repo" / "output" / "paper_execution_eod_replay"
     run_state = preopen_adapter._PaperRunState(operation_root)
     run_state.start(observed_at=datetime(2026, 7, 14, 0, 0, tzinfo=timezone.utc))

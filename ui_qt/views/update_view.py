@@ -3777,6 +3777,7 @@ class UpdateView(QWidget):
                 arguments.update(
                     artifact_manifest_path=artifact_manifest_path,
                     authorized_receipt_root=self.weekly_receipt_root,
+                    authorized_recommendation_source_root=self.weekly_receipt_root,
                 )
             return build_weekly_approval_input(
                 self.weekly_collection_sidecar_path,
@@ -3890,6 +3891,7 @@ class UpdateView(QWidget):
                     include_failed=False,
                     artifact_manifest_path=artifact_manifest_path,
                     authorized_receipt_root=self.weekly_receipt_root,
+                    authorized_recommendation_source_root=self.weekly_receipt_root,
                 )
             except Exception as exc:
                 packet_for_export = None
@@ -4158,6 +4160,11 @@ class UpdateView(QWidget):
                     output_path=selected_path,
                     artifact_manifest_path=artifact_manifest_path,
                     authorized_receipt_root=(
+                        self.weekly_receipt_root
+                        if artifact_manifest_path is not None
+                        else None
+                    ),
+                    authorized_recommendation_source_root=(
                         self.weekly_receipt_root
                         if artifact_manifest_path is not None
                         else None

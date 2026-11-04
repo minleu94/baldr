@@ -154,6 +154,10 @@ def test_capture_service_confirm_writes_and_counts_duplicates(tmp_path):
     assert first.events_skipped_duplicate == 0
     assert second.events_inserted == 0
     assert second.events_skipped_duplicate == 1
+    assert first.persisted_unique_event_count == 1
+    assert second.persisted_unique_event_count == 1
+    assert first.persisted_event_identity_manifest_sha256 == second.persisted_event_identity_manifest_sha256
+    assert second.to_dict()["persisted_event_identity_manifest_sha256"] == first.persisted_event_identity_manifest_sha256
     assert len(repository.list_events()) == 1
 
 

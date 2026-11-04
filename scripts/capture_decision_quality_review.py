@@ -2,8 +2,10 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import sys
 from pathlib import Path
+from types import SimpleNamespace
 
 ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
@@ -23,14 +25,32 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--output-root")
     parser.add_argument("--portfolio-id", default="default")
     parser.add_argument("--symbol")
-    parser.add_argument("--dry-run", action="store_true")
-    parser.add_argument("--confirm", action="store_true")
+    write_mode = parser.add_mutually_exclusive_group()
+    write_mode.add_argument("--dry-run", action="store_true")
+    write_mode.add_argument("--confirm", action="store_true")
     parser.add_argument("--allow-production-like-db", action="store_true")
     parser.add_argument("--json-output", action="store_true")
     return parser.parse_args()
 
 
-def _config(args: argparse.Namespace) -> TWStockConfig:
+def _config(args: argparse.Namespace, *, read_only: bool = False) -> TWStockConfig | SimpleNamespace:
+    if read_only:
+        data_root = Path(args.data_root or os.environ.get("DATA_ROOT", "F:/Min/Python/Project/FA_Data"))
+        output_root = Path(
+            args.output_root
+            or os.environ.get("OUTPUT_ROOT", str(data_root / "output"))
+        )
+        return SimpleNamespace(
+            data_root=data_root,
+            output_root=output_root,
+            db_file=Path(args.db_path) if args.db_path else data_root / "sqlite" / "twstock.db",
+            use_sqlite=True,
+            personal_data_root=Path(value) if (value := os.environ.get("PERSONAL_DATA_ROOT")) else None,
+            personal_journal_root=Path(value) if (value := os.environ.get("PERSONAL_JOURNAL_ROOT")) else None,
+            personal_journal_mode=os.environ.get("PERSONAL_JOURNAL_MODE", "").strip() or None,
+            personal_store_root=Path(value) if (value := os.environ.get("PERSONAL_STORE_ROOT")) else None,
+            personal_store_mode=os.environ.get("PERSONAL_STORE_MODE", "").strip() or None,
+        )
     config = TWStockConfig(data_root=args.data_root, output_root=args.output_root)
     if args.db_path:
         config.db_file = Path(args.db_path)
@@ -48,12 +68,13 @@ def main() -> int:
     if args.confirm and not args.db_path:
         print("confirm requires explicit --db-path", file=sys.stderr)
         return 2
-    config = _config(args)
+    config = _config(args, read_only=not args.confirm)
     db_path = Path(config.db_file)
     if args.confirm and _production_like(db_path, config) and not args.allow_production_like_db:
         print("confirm blocked for production-like DB without --allow-production-like-db", file=sys.stderr)
         return 2
-    service = DecisionQualityService(config, db_path=db_path)
+    # A preview must not initialize Decision Quality tables as a side effect.
+    service = DecisionQualityService(config, db_path=db_path, read_only=not args.confirm)
     review, items = service.build_review(
         review_type=args.review_type,
         start_date=args.start_date,

@@ -2,15 +2,16 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import sys
 from pathlib import Path
+from types import SimpleNamespace
 
 ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from app_module.decision_quality_service import DecisionQualityService
-from data_module.config import TWStockConfig
 
 
 def parse_args() -> argparse.Namespace:
@@ -26,18 +27,29 @@ def parse_args() -> argparse.Namespace:
     return parser.parse_args()
 
 
-def _config(args: argparse.Namespace) -> TWStockConfig:
-    config = TWStockConfig(data_root=args.data_root, output_root=args.output_root)
-    if args.db_path:
-        config.db_file = Path(args.db_path)
-    config.use_sqlite = True
-    return config
+def _config(args: argparse.Namespace) -> SimpleNamespace:
+    data_root = Path(args.data_root or os.environ.get("DATA_ROOT", "F:/Min/Python/Project/FA_Data"))
+    output_root = Path(
+        args.output_root
+        or os.environ.get("OUTPUT_ROOT", str(data_root / "output"))
+    )
+    return SimpleNamespace(
+        data_root=data_root,
+        output_root=output_root,
+        db_file=Path(args.db_path) if args.db_path else data_root / "sqlite" / "twstock.db",
+        use_sqlite=True,
+        personal_data_root=Path(value) if (value := os.environ.get("PERSONAL_DATA_ROOT")) else None,
+        personal_journal_root=Path(value) if (value := os.environ.get("PERSONAL_JOURNAL_ROOT")) else None,
+        personal_journal_mode=os.environ.get("PERSONAL_JOURNAL_MODE", "").strip() or None,
+        personal_store_root=Path(value) if (value := os.environ.get("PERSONAL_STORE_ROOT")) else None,
+        personal_store_mode=os.environ.get("PERSONAL_STORE_MODE", "").strip() or None,
+    )
 
 
 def main() -> int:
     args = parse_args()
     config = _config(args)
-    service = DecisionQualityService(config, db_path=Path(config.db_file))
+    service = DecisionQualityService(config, db_path=Path(config.db_file), read_only=True)
     review, items = service.build_review(
         review_type="custom",
         start_date=args.start_date,

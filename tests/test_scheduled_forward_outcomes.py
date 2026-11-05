@@ -141,6 +141,14 @@ def _now() -> datetime:
     return datetime.fromisoformat("2026-09-10T06:00:00+08:00")
 
 
+def test_scheduled_wrapper_keeps_production_writer_disabled_without_approval() -> None:
+    wrapper = Path(__file__).resolve().parents[1] / "scripts" / "scheduled" / "run_forward_outcomes_daily.cmd"
+    command = wrapper.read_text(encoding="utf-8")
+
+    assert "--confirm" not in command
+    assert "--allow-production-db-confirm" not in command
+
+
 def _install_deterministic_writer_acquisition_clock(
     monkeypatch: pytest.MonkeyPatch,
     config: TWStockConfig,

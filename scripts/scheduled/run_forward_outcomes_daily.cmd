@@ -19,6 +19,7 @@ if "%FORWARD_OUTCOME_LOOKBACK_DAYS%"=="" set "FORWARD_OUTCOME_LOOKBACK_DAYS=120"
 if "%FORWARD_OUTCOME_MAX_EVENTS%"=="" set "FORWARD_OUTCOME_MAX_EVENTS=2500"
 if "%FORWARD_OUTCOME_EVENT_TYPE%"=="" set "FORWARD_OUTCOME_EVENT_TYPE=recommendation_included"
 
+rem Gate 2 尚無正式核准；此排程入口維持唯讀 dry-run。
 "%PYTHON%" "scripts\scheduled\run_scheduled_forward_outcomes.py" ^
   --data-root "%DATA_ROOT%" ^
   --output-root "%OUTPUT_ROOT%" ^
@@ -27,7 +28,5 @@ if "%FORWARD_OUTCOME_EVENT_TYPE%"=="" set "FORWARD_OUTCOME_EVENT_TYPE=recommenda
   --lookback-calendar-days "%FORWARD_OUTCOME_LOOKBACK_DAYS%" ^
   --max-events "%FORWARD_OUTCOME_MAX_EVENTS%" ^
   --event-type "%FORWARD_OUTCOME_EVENT_TYPE%" ^
-  --require-cohort-identity ^
-  --confirm ^
-  --allow-production-db-confirm
+  --require-cohort-identity
 exit /b %ERRORLEVEL%

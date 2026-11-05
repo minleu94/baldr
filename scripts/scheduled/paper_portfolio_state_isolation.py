@@ -154,6 +154,7 @@ def _validate_existing(
     target: Path,
     manifest_path: Path,
     expected_source: Path | None = None,
+    allow_content_verified_source_relocation: bool = False,
     allow_unpublished_change: bool = False,
 ) -> dict[str, object]:
     resolved_target = _resolved(target)
@@ -177,12 +178,35 @@ def _validate_existing(
     source_bundle = source_info.get("bundle")
     if not isinstance(source_bundle, Mapping) or body.get("source_bundle_sha256") != source_bundle.get("bundle_sha256"):
         raise RuntimeError("Paper state seed source bundle is invalid")
+    source_path_validation = "not_checked"
     if expected_source is not None:
         if expected_source.expanduser().is_symlink():
             raise RuntimeError("Paper state expected source must not be a symlink")
-        if not _same_or_relocated_source_path(
-            source_info.get("path"), _resolved(expected_source)
-        ):
+        if _same_or_relocated_source_path(source_info.get("path"), _resolved(expected_source)):
+            source_path_validation = "same_configured_output_path"
+        elif allow_content_verified_source_relocation:
+            # 搬遷例外只比較 persistent file-set 內容 hash，不改寫原 seed manifest。
+            recorded_bundle = source_info.get("bundle")
+            recorded_files = recorded_bundle.get("files") if isinstance(recorded_bundle, Mapping) else None
+            if not isinstance(recorded_files, list):
+                raise RuntimeError("Paper state relocated seed source bundle is invalid")
+            recorded_hashes = sorted(
+                str(item.get("file_sha256"))
+                for item in recorded_files
+                if isinstance(item, Mapping) and isinstance(item.get("file_sha256"), str)
+            )
+            current_files = _source_bundle(_resolved(expected_source)).get("files")
+            if not isinstance(current_files, list):
+                raise RuntimeError("Paper state relocated source bundle is invalid")
+            current_hashes = sorted(
+                str(item.get("file_sha256"))
+                for item in current_files
+                if isinstance(item, Mapping) and isinstance(item.get("file_sha256"), str)
+            )
+            if not recorded_hashes or recorded_hashes != current_hashes:
+                raise RuntimeError("Paper state relocated source content differs from seed")
+            source_path_validation = "relocated_exact_content_match"
+        else:
             raise RuntimeError("Paper state seed source path changed")
     target_info = body.get("target")
     if not isinstance(target_info, Mapping):
@@ -231,6 +255,7 @@ def _validate_existing(
         "target_file_sha256": actual_hash,
         "seeded_at": body.get("seeded_at"),
         "seed_method": body.get("seed_method"),
+        "source_path_validation": source_path_validation,
     }
 
 
@@ -240,6 +265,7 @@ def ensure_repo_state_from_readonly_source(
     target: Path,
     manifest_path: Path,
     observed_at: datetime,
+    allow_content_verified_source_relocation: bool = False,
 ) -> dict[str, object]:
     """建立或驗證 repository state，且永遠不覆寫既有 target。
 
@@ -247,6 +273,7 @@ def ensure_repo_state_from_readonly_source(
     snapshot 上執行。main/WAL/SHM hash 在讀取前後必須完全相同；若來源在
     backup 期間變動，暫存 target 會被刪除並回傳 blocker。target 與 manifest
     使用 create-only／hard-link publish，避免兩個盤前 instance 互相覆寫。
+    既有 seed 的來源路徑只有在呼叫端驗過搬遷收據後，才可用完全相同的內容 hash 驗證搬遷。
     """
 
     if observed_at.tzinfo is None or observed_at.utcoffset() is None:
@@ -272,6 +299,7 @@ def ensure_repo_state_from_readonly_source(
             target=resolved_target,
             manifest_path=resolved_manifest,
             expected_source=resolved_source,
+            allow_content_verified_source_relocation=allow_content_verified_source_relocation,
         )
     if resolved_manifest.exists():
         raise RuntimeError("Paper state seed manifest exists but target is missing")
@@ -317,6 +345,7 @@ def ensure_repo_state_from_readonly_source(
                 target=resolved_target,
                 manifest_path=resolved_manifest,
                 expected_source=resolved_source,
+                allow_content_verified_source_relocation=allow_content_verified_source_relocation,
             )
         target_hash = _file_hash(resolved_target)
         body: dict[str, object] = {

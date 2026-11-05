@@ -1016,11 +1016,22 @@ def run_isolated(
         manifest_path, manifest_hash, relocation_verification = (
             _verify_and_activate_relocated_scope(paths, write_activation=True)
         )
+        continuity_claims = relocation_verification.get("continuity_claims")
+        source_content_verified = (
+            isinstance(continuity_claims, Mapping)
+            and continuity_claims.get(
+                "seed_source_state_bytes_match_current_F_source"
+            ) is True
+        )
         seed = ensure_repo_state_from_readonly_source(
             source=paths["source_state_db"],
             target=paths["state_db"],
             manifest_path=paths["state_seed_manifest"],
             observed_at=observed,
+            allow_content_verified_source_relocation=(
+                relocation_verification.get("status") == "verified_relocation_inputs"
+                and source_content_verified
+            ),
         )
         baseline_observation = _observe_baseline(paths["source_baseline"])
         market_observation = _observe_market(paths["market_db"])

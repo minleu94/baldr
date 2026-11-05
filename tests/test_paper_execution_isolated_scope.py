@@ -16,6 +16,7 @@ from data_module.paper_daily_execution_producer import (
     _prepare_output_root,
 )
 from scripts.scheduled import run_paper_execution_daily_isolated as isolated
+from scripts.scheduled import paper_portfolio_state_isolation
 from scripts.scheduled.paper_portfolio_state_isolation import (
     ensure_repo_state_from_readonly_source,
 )
@@ -116,6 +117,54 @@ def _write_scope_payload(path: Path, body: dict[str, object]) -> bytes:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_bytes(raw)
     return raw
+
+
+def test_paper_seed_allows_only_exact_content_verified_source_relocation(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    original_source = tmp_path / "old-root" / "paper_portfolio.sqlite"
+    relocated_source = tmp_path / "new-root" / "paper_portfolio.sqlite"
+    target = tmp_path / "repo-output" / "paper_portfolio.sqlite"
+    manifest = target.with_name("state_seed_manifest.json")
+    original_source.parent.mkdir(parents=True)
+    connection = sqlite3.connect(original_source)
+    try:
+        connection.execute("CREATE TABLE paper_portfolio_positions (snapshot_id TEXT)")
+        connection.execute("CREATE TABLE paper_portfolio_snapshots (snapshot_id TEXT)")
+    finally:
+        connection.close()
+    # 這個測試只驗搬遷路徑判斷；以 rename 模擬同目錄 create-only publish，
+    # 避免受測 Windows 帳號的 hard-link 權限影響。
+    monkeypatch.setattr(paper_portfolio_state_isolation.os, "link", os.rename)
+
+    observed_at = datetime.now(timezone.utc)
+    ensure_repo_state_from_readonly_source(
+        source=original_source,
+        target=target,
+        manifest_path=manifest,
+        observed_at=observed_at,
+    )
+    relocated_source.parent.mkdir(parents=True)
+    original_source.replace(relocated_source)
+
+    with pytest.raises(RuntimeError, match="source path changed"):
+        ensure_repo_state_from_readonly_source(
+            source=relocated_source,
+            target=target,
+            manifest_path=manifest,
+            observed_at=observed_at,
+        )
+
+    result = ensure_repo_state_from_readonly_source(
+        source=relocated_source,
+        target=target,
+        manifest_path=manifest,
+        observed_at=observed_at,
+        allow_content_verified_source_relocation=True,
+    )
+    assert result["status"] == "existing_verified"
+    assert result["source_path_validation"] == "relocated_exact_content_match"
 
 
 @pytest.mark.parametrize("include_event_capture_root", (False, True))

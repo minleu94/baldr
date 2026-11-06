@@ -811,6 +811,25 @@ MoneyDJ `broker_flows` 使用啟用追蹤的分點；E／B 是兩個獨立 Top 5
 
 此產物只是基於現況名錄與 2024–2026 終止清單的**候選上市狀態表**。它沒有歷史轉市場、合併、代碼重用、前後身關係、cutoff 時的公司名稱、停牌／處置／分盤狀態或法律申報義務分母，因此不能稱為已確認可交易 universe；也沒有正式 DB 寫入、PIT 時鐘證明或 ML 資格。若把它用於正式資料集，仍須逐項補身份沿革與來源當時可得時間，並另外取得歷史交易限制證據。
 
+<a id="2026-11-06-issuer-candidate-recapture"></a>
+
+#### 2026-11-06 2024-Q2 名錄候選重新擷取與試建
+
+使用者核准範圍內另建一批新 run，保留前一批檔案不覆寫。擷取現況名錄與年度終止查詢時，每份回應上限 16 MiB、合計上限 256,000,000 bytes、30 秒 timeout、零重試。11 次 GET 全部 HTTP 200，合計 2,446,947 bytes；8 份原件用於試建，另 3 份 TWSE RWD `date=2024/2025/2026&response=csv` 回應各 8,312 bytes 且 SHA-256 完全相同，因此不作年度篩選輸入。後續改用 TWSE 官方終止上市頁的 `selectYear=YYYY` 查詢取得年別 HTML 原件。獨立 read-only audit 與 root 逐檔核對 11 份 body、manifest 及 receipt 的 bytes／SHA-256 相符。
+
+| 採用原件 | 回應 bytes | SHA-256 | 解析結果 |
+|---|---:|---|---|
+| TWSE 現況名錄 `t187ap03_L` | 1,332,380 | `9fa10d2ac58d12749559e87c05d8945b881e7338d267a3205b0817ea99784caf` | 1,099 列，代號唯一、掛牌日期有效 |
+| TPEx 現況名錄 `mopsfin_t187ap03_O` | 1,079,425 | `31969a2b85c68a2be9709d0a5cf8cf326d9f75b331117c1666c1290f0dc31491` | 897 列，代號唯一、掛牌日期有效 |
+| TWSE 終止上市 2024／2025／2026 | 1,850／1,862／2,053 | `fa3afab867fc18a3f5bcbbfaddaa798232de732edb14a0a7cc5cbac3db53f600`／`1fb135585d5a64524c5f4842cf6ef16e2bcf310261e335df380de6c00239ccc3`／`b42467ae93dc97c3230e58d571b7e6aadbba20e8ac9d51a237ce43466fdbeaf3` | 各年 3／3／4 列，日期均符合查詢年 |
+| TPEx 終止上櫃 2024／2025／2026 | 1,630／1,287／1,524 | `49e42e87c6355828ab8ab7b974a07d02f36abceaf918efbb6c0ea68776cf6f22`／`5a9fa7ded68777ea68e0bf6ac09142374325c8c56dd9079f85ee296370127ebf`／`1baa7b38a0a0803ea485b51e671d3c80fe4d46f0552f3082d0ea68b12eebeacb` | 各年 8／6／7 列；請求指定 CSV，但實際 Content-Type 與 body 是 JSON；按原格式解析且日期均符合查詢年 |
+
+原件分別位於 ignored 的 `output/historical_issuer_denominator_research/2024-Q2-pilot/issuer-candidate-20261106T131810Z-15a7db67/` 與 `twse-termination-ui-20261106T132045Z-6e40ae8b/`。TWSE 官方 RWD 三份同內容回應的 SHA-256 為 `bae57d5fd7f2a17050f4c69b78c488b76a29d915098653174824b3b91eb8f1ca`，只保留作不採用證據。來源—原件對照、capture run manifest／budget receipt 雜湊，以及採用與排除清單見同一試點的 `issuer-candidate-20261106T131810Z-15a7db67/analysis/source_provenance_index.json`（SHA-256 `bf29f0c648b29b8d53b5a6cf4b62bcc919215fcce54cdd80910f00bd4756ccb5`）。官方頁面與目錄：[TWSE 公司基本資料 OpenAPI](https://openapi.twse.com.tw/)、[TWSE 終止上市查詢](https://www.twse.com.tw/zh/listed/suspend-listing.html)、[TPEx 上櫃公司基本資料 OpenAPI](https://www.tpex.org.tw/openapi/)及[TPEx 終止上櫃查詢](https://www.tpex.org.tw/zh-tw/mainboard/listed/delisted.html)。
+
+依 cutoff `2024-06-30` 試建 2,027 個市場－代號列，沒有重複鍵：1,825 個 `candidate_date_backed`、171 個現況名錄掛牌日晚於 cutoff 的排除、4 個 cutoff 前已終止的排除，以及 27 個 `unknown_continuity`。TWSE 為 1,017／82／10（日期支持候選／掛牌日晚於 cutoff／身份未知）；TPEx 為 808／89／4／17（日期支持候選／掛牌日晚於 cutoff／cutoff 前已終止／身份未知）。27 筆 unknown 都是 cutoff 後終止、但缺初次掛牌日的 term-only 列，未納入日期支持候選。候選 CSV 為 487,217 bytes，SHA-256 `b8e1db020864e77f58f4e26a9496db9a4522bf690e5c430c30b4885327874905`；同資料夾有 `analysis/candidate_summary.json`、`analysis/README.md` 與來源 provenance index。
+
+這仍不是完整的 2024-Q2 universe：只查 2024–2026 終止資料會漏掉更早下市的證券；現況名錄日期與有限終止事件也不能證明 cutoff 時的身份連續、轉市場／合併／代碼承接、實際交易限制或 MOPS 法定申報義務。cutoff 是季末日，本批沒有驗證交易日曆或當日是否可交易。source available-at、正式 DB、PIT、ML 與實際可交易資格均未授予，正式資料沒有寫入。
+
 #### 既有原件離線季度展開（候選集合，非分母）
 
 只以本試點已保存的 TWSE／TPEx 現況名錄與 2024–2026 終止清單，在記憶體依 cutoff 重算季度集合；沒有網路請求、正式 DB 寫入、原件／候選檔寫入或測試。2024-Q2 的 TWSE／TPEx 分組與既有 CSV 完全相符（1,027／825，共 1,852）；1,996 個現況名錄上市日期均可解析並與既有候選表一致，終止列數也與試點摘要一致。下表是候選集合數量變化，不能解讀為已核實的 IPO／下市事件：
@@ -877,7 +896,7 @@ MoneyDJ `broker_flows` 使用啟用追蹤的分點；E／B 是兩個獨立 Top 5
 
 政府資料開放平台的 TPEx 注意資訊資料集 [11395](https://data.gov.tw/dataset/11395) 與處置資訊資料集 [11396](https://data.gov.tw/dataset/11396) 都標示為每日更新、免費、CSV 原始資料及政府資料開放授權條款第 1 版；[授權條款](https://data.gov.tw/license)允許不限目的、免授權金利用，但要求標示提供機關與資料來源。TPEx [網站使用條款](https://www.tpex.org.tw/zh-tw/gtsm_disclaimer.html?l=zh-tw)也將經授權由政府資料開放平台提供公眾使用的資料列為網站自動下載限制的例外。這支持使用平台登錄的精確資源，不自動延伸至其他 URL 或擴充參數。
 
-平台的注意資料資源連結指向 `/www/zh-tw/bulletin/attention?response=data`，處置資料資源連結指向 `/web/bulletin/disposal_information/disposal_information_result.php?l=zh-tw&o=data`。資料集 metadata 未列歷史日期範圍或可得時鐘，這些資源 URL 也沒有日期區間參數。交易所 UI 頁雖有日期起訖欄、全市場選項與 CSV 匯出按鈕，但全市場選項的實際 query value 未確認；已索引的 `type=code` 只證明個股查詢，不可推定全市場值。兩個資源端點是否接受起訖日期、`data` 回應格式及歷史涵蓋皆為 **unknown**，本次沒有呼叫端點或下載原件。故 TPEx 歷史事件候選仍未採集；付費 E-Shop 產品維持 Owner Deferred。
+平台的注意資料資源連結指向 `/www/zh-tw/bulletin/attention?response=data`，處置資料資源連結指向 `/web/bulletin/disposal_information/disposal_information_result.php?l=zh-tw&o=data`。資料集 metadata 未列歷史日期範圍或可得時鐘，這些資源 URL 也沒有日期區間參數。交易所 UI 頁雖有日期起訖欄、全市場選項與 CSV 匯出按鈕，但全市場選項的實際 query value 未確認；已索引的 `type=code` 只證明個股查詢，不可推定全市場值。兩個資源端點是否接受起訖日期、`data` 回應格式及歷史涵蓋皆為 **unknown**，本次沒有呼叫端點或下載原件。故 TPEx 日期篩選歷史事件候選仍未採集；11395／11396 後續只補抓當前快照，未回填日期區間；付費 E-Shop 產品維持 Owner Deferred。
 
 <a id="2026-11-06-tpex-open-data-event-candidate-capture"></a>
 
@@ -892,7 +911,15 @@ MoneyDJ `broker_flows` 使用啟用追蹤的分點；E／B 是兩個獨立 Top 5
 
 原件、逐來源 receipt、manifest 與總量收據保存在 ignored 的 `output/official_market_event_research/label-window-2026-09-to-10-22/runs/tpex-open-data-20261106T124612Z-b06d6e7a/`。Root 與獨立唯讀稽核逐檔重算 bytes／SHA-256，並確認兩個來源、請求次數、零重試及總量都與 receipt 一致。初始 `capture_budget_receipt.json` 的 `sum_curl_size_download` 數值是以落盤 bytes 聚合；兩份個別 receipt 的 curl `size_download` 也分別記錄 11,305 與 7,749，總和同為 19,054。`capture_budget_receipt_correction.json`（SHA-256 `bf7fb2488803eab2cec924ad1f56a37922698eb9f2c0e53e29c6912b82d3d335`）說明這項計算基礎；初始總量 receipt SHA-256 為 `4f0cc6c7cf7f540c7499f69b867ded58742d18860c1a369be526e74dd89c824a`；初始 receipt 與 raw bytes 均未改寫。
 
-這是 2026-11-06 取得的目前資源快照，不是日期篩選的歷史事件資料。雖然資料集 metadata 標示每日更新，仍沒有核實歷史保留、逐事件首次可得時間或與 2026-09..10 Forward warning windows 的涵蓋關係；本次沒有解析 payload 或做事件比對。故既有 19 個 outcome 的 38 個公司行動／交易限制警告仍全部開啟，警告解除 0；正式 SQLite／outcome 寫入 0，`source_available_at`、歷史完整性、PIT 與 ML eligibility 均維持 unknown／false。付費 E-Shop 產品仍為 Owner Deferred。
+這是 2026-11-06 取得的目前資源快照，不是日期篩選的歷史事件資料。雖然資料集 metadata 標示每日更新，仍沒有核實歷史保留或逐事件首次可得時間；擷取當下尚未解析 payload。後續的[metadata-only 窗口比對](#2026-11-06-tpex-current-snapshot-window-crosscheck)沒有找到候選命中，但不構成歷史事件缺席證據。故既有 19 個 outcome 的 38 個公司行動／交易限制警告仍全部開啟，警告解除 0；正式 SQLite／outcome 寫入 0，`source_available_at`、歷史完整性、PIT 與 ML eligibility 均維持 unknown／false。付費 E-Shop 產品仍為 Owner Deferred。
+
+<a id="2026-11-06-tpex-current-snapshot-window-crosscheck"></a>
+
+#### 2026-11-06 TPEx 當前快照 metadata-only 窗口比對
+
+只讀取兩份候選 CSV 的代號、公告日期與處置期間欄位，未檢視或輸出價格、本益比、事件原因或處置內容。注意快照有 52 列、41 個唯一代號；代號與公告日期均有效，公告日期範圍為 2026-11-05 至 2026-11-06。處置快照有 8 列、7 個唯一代號；代號、公告日期與 8 組處置期間均有效，公告日期為 2026-10-28 至 2026-11-04，處置期間端點範圍為 2026-10-29 至 2026-11-11。
+
+依同代號、公告日期落在含首尾訊號日至目標日，或處置期間與窗口重疊的規則，比對原有 19 個有效 Forward warning windows，結果為 **0/19 個窗口命中、0 組事件－窗口配對**。這僅表示 2026-11-06 的現況快照無符合候選；不能推論過去窗口沒有事件，也不解除任何既有 warning。38 個來源警告仍全數開啟，來源歷史完整性與逐事件可得時間仍 unknown；正式 DB、outcome、PIT 與 ML eligibility 均未變。
 
 <a id="2026-11-06-twse-disposition-attention-candidate-capture"></a>
 
@@ -902,7 +929,7 @@ MoneyDJ `broker_flows` 使用啟用追蹤的分點；E／B 是兩個獨立 Top 5
 
 以同代碼為條件，比對原有 19 個 Forward warning windows；公布日／注意資訊日期落在訊號日至目標日的含首尾區間，或處置有效期間與該區間重疊，即列為候選。479 列原件中找到 **5/19 個窗口、14 筆候選列**（13 筆注意資訊、1 筆處置資訊），涉及 4 個代碼。這只是代碼與日期的候選相符；注意資訊不等於處置或標籤因果證據，也沒有驗證其對價格結果的影響。比對矩陣 SHA-256 為 `6ba65a40e595e4ce14dde4afaaa8100cbf1eb306d5f3fd9db21195564e28668f`，摘要 SHA-256 為 `ffaa92cfd9a916b4a46372d737dcbcd500783c9262269e83534bd36025fd8040`，兩者在上述 run 目錄。
 
-原有 19 個 warning windows 的 `corporate_action_source_not_ingested` 與 `trading_restriction_source_not_ingested` 共 **38 個警告仍全數開啟**；警告解除 0、正式 SQLite 寫入 0、outcome 未改、正式來源未接受，PIT／ML 資格不變。receipt 只記錄 2026-11-06 的首次觀測時間，不能回推事件歷史首次可得時間；來源完整性仍未知。本段所記 TWSE 窄窗口補抓當時，TPEx 尚未採集；變更交易、全額交割、漲跌停鎖死及其他來源類型仍未完整覆蓋。
+原有 19 個 warning windows 的 `corporate_action_source_not_ingested` 與 `trading_restriction_source_not_ingested` 共 **38 個警告仍全數開啟**；警告解除 0、正式 SQLite 寫入 0、outcome 未改、正式來源未接受，PIT／ML 資格不變。receipt 只記錄 2026-11-06 的首次觀測時間，不能回推事件歷史首次可得時間；來源完整性仍未知。本段 TWSE 窄窗口補抓完成時，TPEx 日期篩選窗口仍未採集；其 11395／11396 當前快照在後續批次才保存，不能代替歷史窗口資料。變更交易、全額交割、漲跌停鎖死及其他來源類型仍未完整覆蓋。
 
 <a id="2026-11-06-paper與持倉健康coverage"></a>
 

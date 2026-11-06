@@ -877,7 +877,22 @@ MoneyDJ `broker_flows` 使用啟用追蹤的分點；E／B 是兩個獨立 Top 5
 
 政府資料開放平台的 TPEx 注意資訊資料集 [11395](https://data.gov.tw/dataset/11395) 與處置資訊資料集 [11396](https://data.gov.tw/dataset/11396) 都標示為每日更新、免費、CSV 原始資料及政府資料開放授權條款第 1 版；[授權條款](https://data.gov.tw/license)允許不限目的、免授權金利用，但要求標示提供機關與資料來源。TPEx [網站使用條款](https://www.tpex.org.tw/zh-tw/gtsm_disclaimer.html?l=zh-tw)也將經授權由政府資料開放平台提供公眾使用的資料列為網站自動下載限制的例外。這支持使用平台登錄的精確資源，不自動延伸至其他 URL 或擴充參數。
 
-平台的注意資料資源連結指向 `/www/zh-tw/bulletin/attention?response=data`，處置資料資源連結指向 `/web/bulletin/disposal_information/disposal_information_result.php?l=zh-tw&o=data`。資料集 metadata 未列歷史日期範圍或可得時鐘，這些資源 URL 也沒有日期區間參數。交易所 UI 頁雖有日期起訖欄、全市場選項與 CSV 匯出按鈕，但全市場選項的實際 query value 未確認；已索引的 `type=code` 只證明個股查詢，不可推定全市場值。兩個資源端點是否接受起訖日期、`data` 回應格式及歷史涵蓋皆為 **unknown**，本次沒有呼叫端點或下載原件。故 TPEx 事件候選仍未採集；付費 E-Shop 產品維持 Owner Deferred。
+平台的注意資料資源連結指向 `/www/zh-tw/bulletin/attention?response=data`，處置資料資源連結指向 `/web/bulletin/disposal_information/disposal_information_result.php?l=zh-tw&o=data`。資料集 metadata 未列歷史日期範圍或可得時鐘，這些資源 URL 也沒有日期區間參數。交易所 UI 頁雖有日期起訖欄、全市場選項與 CSV 匯出按鈕，但全市場選項的實際 query value 未確認；已索引的 `type=code` 只證明個股查詢，不可推定全市場值。兩個資源端點是否接受起訖日期、`data` 回應格式及歷史涵蓋皆為 **unknown**，本次沒有呼叫端點或下載原件。故 TPEx 歷史事件候選仍未採集；付費 E-Shop 產品維持 Owner Deferred。
+
+<a id="2026-11-06-tpex-open-data-event-candidate-capture"></a>
+
+#### 2026-11-06 TPEx Open Data 當前快照候選擷取
+
+依這批 candidate-only 範圍，對政府資料開放平台登錄的 TPEx 注意 `11395` 與處置 `11396` 資源各發出一次 GET；沒有附加日期、全市場或其他 UI 參數。每份回應上限 16 MiB、全批上限 32 MiB、timeout 30 秒、零重試。兩份均 HTTP 200，回應 Content-Type 為 `application/csv;charset=utf-8`，最終 URL 與登錄資源 URL 相同；合計保存 19,054 bytes，低於上限。
+
+| 資料集 | bytes | raw SHA-256 |
+|---|---:|---|
+| TPEx 注意 `11395` | 11,305 | `46867e92e8748e49b232c68ee47a616539d99c56bb54e9df868d9768990d67e5` |
+| TPEx 處置 `11396` | 7,749 | `93252424908d76d44f20102b427213ae9a7a366eff02ab909b0b9e8f5e27c5bc` |
+
+原件、逐來源 receipt、manifest 與總量收據保存在 ignored 的 `output/official_market_event_research/label-window-2026-09-to-10-22/runs/tpex-open-data-20261106T124612Z-b06d6e7a/`。Root 與獨立唯讀稽核逐檔重算 bytes／SHA-256，並確認兩個來源、請求次數、零重試及總量都與 receipt 一致。初始 `capture_budget_receipt.json` 的 `sum_curl_size_download` 數值是以落盤 bytes 聚合；兩份個別 receipt 的 curl `size_download` 也分別記錄 11,305 與 7,749，總和同為 19,054。`capture_budget_receipt_correction.json`（SHA-256 `bf7fb2488803eab2cec924ad1f56a37922698eb9f2c0e53e29c6912b82d3d335`）說明這項計算基礎；初始總量 receipt SHA-256 為 `4f0cc6c7cf7f540c7499f69b867ded58742d18860c1a369be526e74dd89c824a`；初始 receipt 與 raw bytes 均未改寫。
+
+這是 2026-11-06 取得的目前資源快照，不是日期篩選的歷史事件資料。雖然資料集 metadata 標示每日更新，仍沒有核實歷史保留、逐事件首次可得時間或與 2026-09..10 Forward warning windows 的涵蓋關係；本次沒有解析 payload 或做事件比對。故既有 19 個 outcome 的 38 個公司行動／交易限制警告仍全部開啟，警告解除 0；正式 SQLite／outcome 寫入 0，`source_available_at`、歷史完整性、PIT 與 ML eligibility 均維持 unknown／false。付費 E-Shop 產品仍為 Owner Deferred。
 
 <a id="2026-11-06-twse-disposition-attention-candidate-capture"></a>
 
@@ -887,7 +902,7 @@ MoneyDJ `broker_flows` 使用啟用追蹤的分點；E／B 是兩個獨立 Top 5
 
 以同代碼為條件，比對原有 19 個 Forward warning windows；公布日／注意資訊日期落在訊號日至目標日的含首尾區間，或處置有效期間與該區間重疊，即列為候選。479 列原件中找到 **5/19 個窗口、14 筆候選列**（13 筆注意資訊、1 筆處置資訊），涉及 4 個代碼。這只是代碼與日期的候選相符；注意資訊不等於處置或標籤因果證據，也沒有驗證其對價格結果的影響。比對矩陣 SHA-256 為 `6ba65a40e595e4ce14dde4afaaa8100cbf1eb306d5f3fd9db21195564e28668f`，摘要 SHA-256 為 `ffaa92cfd9a916b4a46372d737dcbcd500783c9262269e83534bd36025fd8040`，兩者在上述 run 目錄。
 
-原有 19 個 warning windows 的 `corporate_action_source_not_ingested` 與 `trading_restriction_source_not_ingested` 共 **38 個警告仍全數開啟**；警告解除 0、正式 SQLite 寫入 0、outcome 未改、正式來源未接受，PIT／ML 資格不變。receipt 只記錄 2026-11-06 的首次觀測時間，不能回推事件歷史首次可得時間；來源完整性仍未知。這次只補 TWSE 處置與注意資訊，TPEx 尚未採集；變更交易、全額交割、漲跌停鎖死及其他來源類型仍未完整覆蓋。
+原有 19 個 warning windows 的 `corporate_action_source_not_ingested` 與 `trading_restriction_source_not_ingested` 共 **38 個警告仍全數開啟**；警告解除 0、正式 SQLite 寫入 0、outcome 未改、正式來源未接受，PIT／ML 資格不變。receipt 只記錄 2026-11-06 的首次觀測時間，不能回推事件歷史首次可得時間；來源完整性仍未知。本段所記 TWSE 窄窗口補抓當時，TPEx 尚未採集；變更交易、全額交割、漲跌停鎖死及其他來源類型仍未完整覆蓋。
 
 <a id="2026-11-06-paper與持倉健康coverage"></a>
 

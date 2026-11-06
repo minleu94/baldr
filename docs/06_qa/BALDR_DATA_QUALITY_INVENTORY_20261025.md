@@ -681,7 +681,7 @@ TWSE 官方歷史 TWT85U 另有自 2017-08-11 起的每日檔，但資料商店�
 | `key_review_required` | 16 | 16 | 0 |
 | `schema_review_required` | 2 | 2 | 0 |
 
-496 列 preview 都標示期別為 `2026-Q3`，其中一般業損益表／資產負債表為 TWSE 各 158 列、TPEx 各 89 列；TPEx 證券期貨業損益表與資產負債表各有 1 列。對 16 個 key-review endpoint 的 raw 只檢查結構與識別欄是否為空：每個端點各有 1 列，雖存在公司代號／名稱、年度、季別欄位，但這些欄值皆空；出表日期欄有值。它們都維持 `reported_key_or_period_pending`，不能當作官方無資料或零值。TPEx 保險業與異業 balance 各 1 列因 schema review 留在 raw，欄位形狀不符合 catalog fingerprint。此結果顯示最新 OpenAPI 當下已有 Q3 候選回應，但 Q3 尚未到法定申報期限；數值端點沒有逐列公告／available-at，不能把 capture clock 當歷史公告時間。
+496 列 preview 都標示期別為 `2026-Q3`，其中一般業損益表／資產負債表為 TWSE 各 158 列、TPEx 各 89 列；TPEx 證券期貨業損益表與資產負債表各有 1 列。對 16 個 key-review endpoint 的 raw 只檢查結構與識別欄是否為空：每個端點各有 1 列，雖存在公司代號／名稱、年度、季別欄位，但這些欄值皆空；出表日期欄有值。這 16 筆都維持 `reported_key_or_period_pending`，不能當作官方無資料或零值。Metadata readback 另確認 18 個 review receipts 都是 HTTP 200、完整 JSON 且解析成功；所有 numeric endpoints 的 `official_no_data=false`，回應空陣列數為 0，所以目前沒有官方無資料表示的證據。TPEx `balance_ins` 與 `balance_mim` 各有 1 列因 schema review 留在 raw；兩列 `non_string_values` 均為空。兩端點共有的 catalog-unmatched keys 為 `CompanyName`、`Date`、`Season`、`SecuritiesCompanyCode`、`Year`；`balance_ins` 另有 `保險負債`、`具金融商品性質之保險契約準備`、`分離帳戶保險商品負債`、`外匯價格變動準備`、`投資` 5 個 catalog 未列項目標籤。這些 key 仍是 schema drift 候選，尚未修改 pinned catalog contract 或接受 endpoint。此結果顯示最新 OpenAPI 當下已有 Q3 候選回應，但 Q3 尚未到法定申報期限；數值端點沒有逐列公告／available-at，不能把 capture clock 當歷史公告時間。
 
 與先前 `2026-10-19` Q2 run `quarterly-openapi-20261019T010111865027Z-19cecc8bee1f483493329969f441c91b` 的收據／field-shape 對照：當時 TPEx 6 個 key-review endpoint 也各有 1 列，代號／名稱／年度／季別欄位皆空；TPEx balance `ins`、`mim` 兩個 schema-review endpoint 也再次出現。這證明 placeholder／schema pattern 至少跨兩次 candidate capture 重現；它仍不證明空白列的官方語義或 `official_no_data`，因此維持 unknown／review，不據此填 0 或接受 endpoint。
 

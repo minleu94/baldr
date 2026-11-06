@@ -767,6 +767,8 @@ MoneyDJ `broker_flows` 使用啟用追蹤的分點；E／B 是兩個獨立 Top 5
 
 試建規則以現況名錄的上市／上櫃日期與 2024–2026 終止日期重建 2024-06-30 市場上市狀態：當前名錄中起始日期不晚於 cutoff、且未找到 cutoff 前終止事件者列為候選；僅在 cutoff 後終止的舊名錄列，依連續身份假設加入；現況名錄列若上市日期晚於 cutoff 且沒有終止事件衝突，或僅有 cutoff 前終止而沒有後續身份證據，列為排除；日期缺漏或身份事件互相衝突時應列 unknown。原始試建共 2,027 個市場－代碼列：1,852 candidate、175 excluded、0 per-row unknown。後續嚴格複核確認 1,852 個 candidate 中有 27 筆其實沒有起始掛牌日、只依 cutoff 後終止紀錄作連續性推定；嚴格狀態應為 1,825 筆有現況名錄掛牌日支持的候選、27 筆 `unknown/continuity-unverified`、175 筆排除。原始 `unknown=0` 只代表當時的推定規則沒有產生未解析列，不代表歷史成員身分已完整驗證。
 
+另由 [build_historical_issuer_strict_candidate_table.py](../../scripts/build_historical_issuer_strict_candidate_table.py) 對原候選 CSV 產生一份嚴格狀態衍生版本；原始 CSV 與九份來源 raw 均未改寫。嚴格 CSV 位於 ignored 的 `output/historical_issuer_denominator_research/2024-Q2-pilot/strict-runs/20261106T112033Z-1c35e14e/strict_candidate_listing_status_rows_2024-06-30.csv`，2,027 列分為 `candidate_date_backed=1,825`、`unknown_continuity=27`、`excluded=175`；其 SHA-256 為 `4bbbcc8cbb0622c31c5b6bdb536bdf6d6c6831ec2ef9fbac24ac4632737472c9`，摘要與輸入雜湊同 run 的 `strict_candidate_summary.json`。此轉換沒有網路請求或正式 DB 寫入，也不授予法定申報分母、PIT、ML 或實際可交易資格。程式會拒絕覆寫既有 run，並限制輸出在核准 pilot 的 `strict-runs/` 子目錄。
+
 原始第一份 TPEx 現況名錄回應在 JSON 字串中途截斷，已保留並排除於試建；同一端點重抓後 HTTP 200、宣告與實收 Content-Length 均為 1,079,417 bytes，JSON 解析有效，共 897 列。六個年度終止查詢另以 HTTP 200 重抓，回應 SHA-256 全部與首輪原件相同；這六份重查沒有提供 Content-Length 標頭。TWSE 現況名錄重查收到 947-byte HTML 而非 JSON；檔案已保留於 run 的 `verification/`，但驗證器在解析前未保存 HTTP 狀態，因此原始 TWSE 名錄本文雖可解析為 1,099 列，首輪與重查的 HTTP 狀態仍未知。收據中的六個年度本文有重查狀態與雜湊佐證；TWSE 現況名錄的傳輸資格仍較弱。
 
 此產物只是基於現況名錄與 2024–2026 終止清單的**候選上市狀態表**。它沒有歷史轉市場、合併、代碼重用、前後身關係、cutoff 時的公司名稱、停牌／處置／分盤狀態或法律申報義務分母，因此不能稱為已確認可交易 universe；也沒有正式 DB 寫入、PIT 時鐘證明或 ML 資格。若把它用於正式資料集，仍須逐項補身份沿革與來源當時可得時間，並另外取得歷史交易限制證據。

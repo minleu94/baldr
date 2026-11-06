@@ -635,6 +635,16 @@ TWSE 官方歷史 TWT85U 另有自 2017-08-11 起的每日檔，但資料商店�
 
 本次只讀程式、既有來源契約及官方規則說明；沒有重新抓行情、沒有回填正式表或生成調整價，也未授予 PIT／ML 資格。
 
+#### 2026-11-06 公司行動 adjustment sidecar 全檔重算查核
+
+對 `F:\Min\Python\Project\FA_Data\output\release_v4\corporate_action_adjustments\runs\corporate-action-adjustments-e065361f9911cf1e831a0abe\adjustments.jsonl` 做唯讀全檔查核。root 讀回確認原件 20,623,461 bytes、SHA-256 `e0897c7a97d5b5648fd47458d3cdf94bdbb6437ba05f8f7b1b20822724d45ffb`；manifest 為 1,181 bytes、SHA-256 `49fb6619337f5e2abed0e07a16fc9664e86773fd282b540b7bdb56b16344ac61`；`latest_manifest.json` 的 571 bytes 與 SHA-256 `5724a80270c096f3feab1a1265f17a9fad8fd176c50dd73e4a1178fde23556d5` 指向此 run。來源 canonical `events.jsonl` 為 57,540,145 bytes、SHA-256 `dc7bb50708c908e44573d3244c4756af0cb461baa58b066b71e131772b5b41be`。這些是已保存本機原件的校驗，不是新來源抓取。
+
+Sidecar 實際與 manifest／coverage 一致，含 **12,956 列、1,294 個代碼**：12,617 個除權息結果與 339 個減資結果。既有 loader 對 raw index、canonical 與索引內保存的 raw response hashes 驗證通過，canonical source-record hash 不符為 0；以 canonical events 經現有純 `_adjustment_row` 全量重建，12,956/12,956 因子列完全一致。必要值缺漏、重複 `(source_event_id, source_revision_id)`、sidecar content hash 錯誤與重建 factor mismatch 均為 0。此前 QA 所記 12,869 列／28,714 個 canonical event 是舊 run 數，應以此新 run 的 12,956／28,801 讀值取代作現況描述。
+
+完整性仍有限：sidecar 只含 TWSE 除權息及減資兩類，沒有 TPEx 調整結果；事件日期 2014-01-13 至 2026-10-23 期間 154 個月皆有列，但本 run 的來源完整年度聲明只涵蓋 2025–2026，不能從較早年份有列就推定歷史完整。另有 21 個 `(symbol,event_type,event_date)` 多版本群組（20 組各 2 個 revision、1 組 3 個，共多 22 列），群內因子相同；canonical 有 2 條 revision chain、4 列 `revision_availability_ambiguous=true`，sidecar 未保留此旗標。套用標籤前須保留／重新 join 該旗標並明定版本選取，或明確排除這兩條歧義鏈。manifest 仍為 `prospective_only=true`、`historical_pit_eligible=false`、`formal_source_contract_eligible=false`；因子逐列正確不代表來源覆蓋完整、歷史 PIT 成立或已符合總報酬語義。
+
+無需重抓來源。下一步只對**已選定**的隔離 label dataset 做限定 readback：先固定 dataset/version、universe／代碼、horizon、availability cutoff 及是否需要 TPEx，再核對因子 join 與 revision 規則。還要先決定因子代表調整價格還是總報酬；不對全庫廣泛套用，也不更新正式 DB。此查核未寫檔、未呼叫網路、未查詢或寫入正式 DB、未跑測試，亦未授予 PIT／ML 資格。
+
 ### 2026-11-05 Forward 推薦標籤成熟度與缺價現況
 
 以 evidence-only 唯讀查詢讀取 `recommendation_included` 事件（2026-07-30 至 2026-11-04）：共 **286 個事件**、已有 **284 筆 outcome**。其中 **215 個事件尚無任何 outcome row**，事件日為 2026-07-30 至 2026-09-09；這代表結果列尚未建立，不能統稱為缺價。另 **71 個事件各有 H5／H10／H20／H60 四列**，共 284 列：H5 有 55 ready、15 insufficient_future_data、1 missing_price；H10 有 42 ready、28 insufficient_future_data、1 missing_price；H20 有 43 ready、28 insufficient_future_data；H60 的 71 列全為 insufficient_future_data。
@@ -745,7 +755,7 @@ MoneyDJ `broker_flows` 使用啟用追蹤的分點；E／B 是兩個獨立 Top 5
 本次只檢視已保存的候選表、公告事件 mapping 與 `3712` selector 表單 metadata；沒有新網路請求、沒有讀取或抄錄月營收／季報財務值，也沒有查詢或寫入正式 DB。
 
 - **`5371/2026-Q2` 季報**：目前保存的 `statement_current_observations.csv`、`statement_availability_q2_mapping.csv` 及 2026-07 至 09 的 Q2 公告事件候選 mapping 都沒有 `5371` 列。三批事件候選 manifest 沒有失敗／無效事件，且各查詢未達 1,000 列截斷上限；2026-10-19 與 2026-11-06 OpenAPI run 是 Q3，不能替代 Q2 證據。候選資料未命中不代表公司未申報，也不證明其申報義務或市場母體。現階段不重抓相同窗口；任何新增指定公司查詢仍需先定義精確候選範圍與回應大小上限。
-- **`3712/2026-01..02` 月營收**：2026-10-28 已保存的兩份 F22 HTTP 200 頁面都是 selector shell（各 11,812 bytes、`period_match=false`），不是單一 issuer／period 明細；表單 metadata 顯示母代碼 `3712` 與 33 個子公司 `co_id` 選項。這確認目前 selector 邊界仍未解，不足以套用至正式營收列。若另獲准做候選取證，最小請求是以母代碼 `co_id=3712` 對 2026-01、02 各查一次；若仍只回 selector，須先由身份證據縮小到具名子公司，不應掃過全部 33 個選項。此檢視未發出上述請求，亦未建立新 mapping。
+- **`3712/2026-01..02` 月營收**：2026-10-28 已保存的兩份 F22 HTTP 200 頁面都是 selector shell（各 11,812 bytes、`period_match=false`），不是單一 issuer／period 明細；表單 metadata 顯示母代碼 `3712` 與 33 個子公司 `co_id` 選項。原表單以 POST 送到 `/mops/web/ajax_t05st10_ifrs`，hidden `step=0`、`co_id` 空白；母代碼按鈕呼叫未隨原件保存的外部 `openWindow` 函式，沒有直接提交表單或修改 step。因而無法從現有原件確認手工指定 `co_id=3712` 的 POST 會回母公司明細還是 selector，請求行為仍為 unknown。原件與 manifest 的 SHA-256 已記在本機稽核紀錄，但 capture 目錄沒有專屬 receipt，manifest 也未綁定該目錄。此檢視沒有重抓來源、讀取或輸出營收值，亦未建立新 mapping；不應掃過全部 33 個子公司。
 
 <a id="2026-11-06-historical-issuer-denominator-pilot"></a>
 
@@ -758,6 +768,25 @@ MoneyDJ `broker_flows` 使用啟用追蹤的分點；E／B 是兩個獨立 Top 5
 原始第一份 TPEx 現況名錄回應在 JSON 字串中途截斷，已保留並排除於試建；同一端點重抓後 HTTP 200、宣告與實收 Content-Length 均為 1,079,417 bytes，JSON 解析有效，共 897 列。六個年度終止查詢另以 HTTP 200 重抓，回應 SHA-256 全部與首輪原件相同；這六份重查沒有提供 Content-Length 標頭。TWSE 現況名錄重查收到 947-byte HTML 而非 JSON；檔案已保留於 run 的 `verification/`，但驗證器在解析前未保存 HTTP 狀態，因此原始 TWSE 名錄本文雖可解析為 1,099 列，首輪與重查的 HTTP 狀態仍未知。收據中的六個年度本文有重查狀態與雜湊佐證；TWSE 現況名錄的傳輸資格仍較弱。
 
 此產物只是基於現況名錄與 2024–2026 終止清單的**候選上市狀態表**。它沒有歷史轉市場、合併、代碼重用、前後身關係、cutoff 時的公司名稱、停牌／處置／分盤狀態或法律申報義務分母，因此不能稱為已確認可交易 universe；也沒有正式 DB 寫入、PIT 時鐘證明或 ML 資格。若把它用於正式資料集，仍須逐項補身份沿革與來源當時可得時間，並另外取得歷史交易限制證據。
+
+#### 既有原件離線季度展開（候選集合，非分母）
+
+只以本試點已保存的 TWSE／TPEx 現況名錄與 2024–2026 終止清單，在記憶體依 cutoff 重算季度集合；沒有網路請求、正式 DB 寫入、原件／候選檔寫入或測試。2024-Q2 的 TWSE／TPEx 分組與既有 CSV 完全相符（1,027／825，共 1,852）；1,996 個現況名錄上市日期均可解析並與既有候選表一致，終止列數也與試點摘要一致。下表是候選集合數量變化，不能解讀為已核實的 IPO／下市事件：
+
+| 季度末 | TWSE | TPEx | 合計 | 相較前季候選集合增／減 | 僅有終止記錄、需連續性假設的列 |
+|---|---:|---:|---:|---:|---:|
+| 2024-Q2 | 1,027 | 825 | 1,852 | — | 27 |
+| 2024-Q3 | 1,032 | 830 | 1,862 | +13／−3 | 24 |
+| 2024-Q4 | 1,041 | 838 | 1,879 | +21／−4 | 20 |
+| 2025-Q1 | 1,049 | 847 | 1,896 | +18／−1 | 19 |
+| 2025-Q2 | 1,055 | 853 | 1,908 | +13／−1 | 18 |
+| 2025-Q3 | 1,064 | 855 | 1,919 | +16／−5 | 13 |
+| 2025-Q4 | 1,073 | 874 | 1,947 | +30／−2 | 11 |
+| 2026-Q1 | 1,080 | 881 | 1,961 | +16／−2 | 9 |
+| 2026-Q2 | 1,089 | 891 | 1,980 | +22／−3 | 6 |
+| 2026-Q3 | 1,095 | 893 | 1,988 | +12／−4 | 2 |
+
+僅靠終止記錄納入的列沒有原始上市日；方法假設它們在各季度末之前已上市，因此可能把季度末之後才上市、其後已終止的代碼納入較早季度。這些原件仍無法處理市場轉換、合併、代碼重用、前後身、停牌／實際可交易資格、歷史公告可得時間或法定申報義務。這次只保留在稽核紀錄中的記憶體重算，沒有可重現的季度 CSV／builder；因此只說明既有資料可展開到 2026-Q3 的候選數，不能視為持久或完整歷史 universe。下一步需先補可重現的候選生成與身份沿革證據，再決定是否取得額外來源。
 
 因此，開始任何 ML 前仍須先完成 P0 的歷史 universe、價格／日曆來源時鐘、公司行動／交易限制與可用標籤流程；是否補完 P1/P2 取決於先定義的特徵範圍。這個分層只讓阻塞與可延期項目清楚可追，不把候選或有限樣本升格為資料接受。
 

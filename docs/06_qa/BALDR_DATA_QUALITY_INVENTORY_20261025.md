@@ -617,7 +617,7 @@ TWSE 官方歷史 TWT85U 另有自 2017-08-11 起的每日檔，但資料商店�
 
 1538 正峰另有 2026-09-17 與 2026-09-24 正式列：成交量分別為 790 與 1，但兩日四 OHLC 均為 NULL。對應推薦事件的 H5／H10 目標日不能由成交量、成交金額、買賣揭示價或之後日期的收盤價推算／代填；結果應維持缺價。此讀回確認正式表的缺值狀態，不證明缺值源自哪一端，也沒有取得可補入的官方 OHLC 原件。
 
-`daily_prices` schema 沒有逐列 `source_version` 或 `available_at` 欄位；最新資料日不能單獨證明歷史版本在各決策 cutoff 已可得，也不能提供修訂鏈。可研究的當前日線候選來源包括 [TWSE 開放資料集 11549](https://data.gov.tw/dataset/11549) 與 [TPEx 開放資料集 11370](https://data.gov.tw/dataset/11370)；兩者是每日行情來源，不能替代已驗證的歷史逐列 PIT。政府資料平台的[歷史精確查詢需求 136936](https://data.gov.tw/suggests/136936) 仍是需求提案，不是已交付的歷史服務。若接續更新，先在隔離候選保留來源、請求／捕獲時鐘與原件 hash，再做逐列對照；本次沒有抓取來源、回填正式表、執行測試或授予 PIT／ML 資格。
+`daily_prices` schema 沒有逐列 `source_version` 或 `available_at` 欄位；最新資料日不能單獨證明歷史版本在各決策 cutoff 已可得，也不能提供修訂鏈。程式已有以 TWSE／TPEx 原件、capture receipt 和 row-evidence publication 綁定新捕獲列的候選證據路徑，但它不會替沒有對應歷史收據的正式列補出可得時間，也不等於整張正式表已具逐列 PIT lineage。日行情映射亦未做公司行動還原；若實驗衡量持有報酬，尚須明確區分市場原始成交價與衍生的公司行動調整／總報酬價格層。可研究的當前日線候選來源包括 [TWSE 開放資料集 11549](https://data.gov.tw/dataset/11549) 與 [TPEx 開放資料集 11370](https://data.gov.tw/dataset/11370)；兩者是每日行情來源，不能替代已驗證的歷史逐列 PIT。政府資料平台的[歷史精確查詢需求 136936](https://data.gov.tw/suggests/136936) 仍是需求提案，不是已交付的歷史服務。若接續更新，先在隔離候選保留來源、請求／捕獲時鐘與原件 hash，再做逐列對照；本次沒有抓取來源、回填正式表、執行測試或授予 PIT／ML 資格。
 
 <a id="2026-11-06-daily-price-exact-raw-match"></a>
 
@@ -626,6 +626,14 @@ TWSE 官方歷史 TWT85U 另有自 2017-08-11 起的每日檔，但資料商店�
 對 2026-10-01 至 2026-11-05 的 49 個「成交股數大於 0、四 OHLC 全空」鍵，以唯讀方式逐鍵查找已保存的同日 TWSE／TPEx source raw：49/49 均找到唯一同日代碼列，涵蓋 19 個日期與 38 份 raw；38 份原件的 SHA-256 都符合各自 receipt。進一步只解析這 49 列的 OHLC 欄位後，**0 列有完整數值 OHLC**，所以可精確連接到原件並不等於取得可修復價格。沒有估算、跨日替代或正式 DB 寫入；49 個鍵仍維持缺價，之後若要補值需另有精確的官方數值候選與來源版本證據。
 
 **交易時段／零股解讀**：TWSE 規則明示零股成交價格不列入當日一般行情的開、高、低、收；TWSE 另有獨立的盤中零股 `TWTC7U`（資料起始日 2021-01-01，內部訂閱 NT$1,500／月）與盤後零股 `TWT53U`（資料起始日 2013-01-04，內部訂閱 NT$500／月）產品。[交易制度](https://wwwc.twse.com.tw/zh/products/system/trading.html)、[TWTC7U 商品](https://eshop.twse.com.tw/zh/product/detail/0000000076a82f740176b1af54b5001c)、[TWT53U 商品](https://eshop.twse.com.tw/zh/product/detail/86889c8977ba4cee861077e18b4eea29)。TWSE A05 每日收盤行情又區分 14:00 的 `TWT62U`（一般交易）、15:30 的 `TWT69U`（一般交易、零股、盤後定價）與 17:30 的 `TWTA5U`（再含鉅額交易）版本。[A05 商品說明](https://eshop.twse.com.tw/zh/product/detail/cfec9a1470e448ec91bfde006db361e8)。repo 日線更新程式對同一來源列分別正規化成交股數與 OHLC，沒有跨來源加總；但這 49 個鍵所用 raw 的精確交易時段口徑仍未確認，不能假設它們是零股-only。TPEx 正規化器也由單一來源列取得 `TradingShares` 與 OHLC，該來源是否涵蓋額外交易時段仍待確認。故目前分類維持「一般 OHLC 缺值、交易時段／來源版本待核」；不得以零股價格補入一般 OHLC。
+
+#### 2026-11-06 日線可得時間與價格基礎契約核對
+
+程式路徑確認 TWSE 日線抓取使用日期型 `MI_INDEX` 回應，再投影原始成交欄位；正式 `daily_prices` 的既有 schema 只有日期、證券代號、行情與成交欄位，沒有來源 ID／版本、首次觀測時間、可得時間或調整狀態。`daily_price_qualification_binding.py` 對 TWSE `MI_INDEX` 與 TPEx `daily_close_quotes` 明確將官方簽章發布時刻保留為 `null`，只有來源原件與收據鏈完整時，才依 `first_observed_at`／`written_at` 推導候選 `available_at`。因此，候選收據能證明其涵蓋的捕獲版本，不能回填舊正式列的歷史 availability，也不能由日期本身反推當年首次可得時刻。
+
+價格基礎方面，現行日行情投影不做除權息或其他公司行動還原。TWSE 與 TPEx 的官方說明均將除權息參考價定義為依前收盤與現金股利、配股等條件計算的交易參考價；這種市場參考價規則不等同於連續的總報酬調整序列。[TWSE 除權息說明](https://investoredu.twse.com.tw/FileSystem/eBook/%E9%99%A4%E6%AC%8A%E9%99%A4%E6%81%AF%E6%89%8B%E5%86%8A.pdf)、[TPEx 除權除息計算結果說明](https://www.tpex.org.tw/zh-tw/announce/market/ex/cal.html)。依據現行程式投影與官方價格規則，原始日線不能直接宣稱已作公司行動調整；若目標是持有報酬標籤，仍需可追溯的公司行動因子／現金流契約及其生效、可得時間。原始 OHLC 應保留為市場成交價來源；調整價格或總報酬標籤應作為有版本、有公式、可重算的衍生層，並與交易執行模擬使用的原始價分開。這是契約缺口判讀，不是已完成的價格校正或資料寫入。
+
+本次只讀程式、既有來源契約及官方規則說明；沒有重新抓行情、沒有回填正式表或生成調整價，也未授予 PIT／ML 資格。
 
 ### 2026-11-05 Forward 推薦標籤成熟度與缺價現況
 
@@ -722,7 +730,7 @@ MoneyDJ `broker_flows` 使用啟用追蹤的分點；E／B 是兩個獨立 Top 5
 | 優先 | 資料域 | 現況與需要達成的出口 |
 |---|---|---|
 | P0 | 歷史證券 universe 與身份沿革 | 現有公司名錄契約為 `current_classification_only`、`pit_eligible=false`；現況名錄、終止清單和近期停復牌資料尚未串成完整歷史上市期間／代碼沿革。來源線索包括列有上市／上櫃日期的 [TWSE 公司名錄](https://data.gov.tw/dataset/18419)、[TPEx 公司名錄](https://data.gov.tw/dataset/25036)、[TWSE 終止上市查詢](https://www.twse.com.tw/zh/listed/suspend-listing.html)及[TPEx 終止上櫃查詢](https://www.tpex.org.tw/zh-tw/mainboard/listed/delisted.html)；這些只能支持候選重建，不能證明完整身份沿革、當時可得時間或法定季報申報義務分母。2024-Q2 一季名錄試收集已完成，結果與限制見[2024-Q2 歷史證券名錄試收集](#2026-11-06-historical-issuer-denominator-pilot)；該候選表不能視為完整可交易名錄。下一步按轉市場、合併與代碼承接逐筆核對；資格生效日與來源當時可得時間分開保存。 |
-| P0 | 日線行情、交易日曆與價格基礎 | 正式 `daily_prices` 雖有 2014-01-02 至 2026-11-05 的 5,382,354 列，但沒有逐列 `source_version`／`available_at`；1,914 列 OHLC 全空。近期 49 個有成交缺價鍵已對上同日 raw，但 raw 內 0 列有數值 OHLC。TWSE 規則排除零股價格於一般日線 OHLC，故先查交易時段／成交量口徑，再判定是否為缺價；不以零股價格補一般 OHLC。先定義來源、版本、可得時鐘、交易日與未調整／還原價格用途，保留缺價分類。詳[日線行情與 raw 對照](#2026-11-05-正式日線行情新鮮度與-ohlc-缺值盤點)。 |
+| P0 | 日線行情、交易日曆與價格基礎 | 正式 `daily_prices` 有 5,382,354 列，但無逐列 source version／availability；候選 publication receipt 只證明有原件與收據鏈的捕獲版本，不足以替正式舊列補歷史可得時間。1,914 列 OHLC 全空；近期 49 個有成交缺價鍵已對上同日 raw，但 raw 內 0 列有數值 OHLC。一般交易與零股交易時段口徑尚待逐源確認。現行行情投影不做公司行動還原；尚需明確定義原始成交價、調整／總報酬層、可得時間、交易日曆與缺價分類。詳[日線行情與 raw 對照](#2026-11-05-正式日線行情新鮮度與-ohlc-缺值盤點)及[日線可得時間與價格基礎契約核對](#2026-11-06-日線可得時間與價格基礎契約核對)。 |
 | P0 | 公司行動、停復牌、處置／分盤與標籤 | 現有 official event collector 只有 TWSE 停復牌、TPEx 停復牌、TWSE 除權息結果與 TWSE 減資結果四類；不含處置／變更交易。2026-11-06 已隔離補抓 2025–2026 四類候選原件，覆蓋 2026-09-18 至 10-22 的 19 個警告窗口，但候選比對 0 命中、38 個來源警告仍開啟；TWSE／TPEx halt-resume 最新有效日仍早於該窗口。286 個推薦事件中 215 個沒有 outcome row，已存 284 列包含 140 `ready`（全部 degraded）、2 `missing_price`、142 `insufficient_future_data`；price projection 的 681 個候選目標價不是 accepted labels。仍須取得用途／條款允許、涵蓋完整事件類型與日期窗的官方證據，再建立隔離 outcome 候選。詳[Forward 官方事件來源查核](#2026-10-27-forward-official-market-event-source-audit)、[2026-11-06 候選事件補抓與警告比對](#2026-11-06-official-market-event-candidate-capture)及[標籤成熟度](#2026-11-05-recommendation成熟度新日期投影)。 |
 | P1（依模型特徵） | 月營收、季報／基本面 | 若實驗含基本面，須按首次公告／修訂版本與決策日建立 PIT。月營收 719 列 `degraded` 分為 686 筆缺精確 F22 事件、31 筆舊 snapshot 不可借用較新 revision clock、2 筆子公司 selector 邊界；季報 2014-Q2–2024-Q1 全部 `degraded`，2024-Q2–2026-Q1 正式列為 0 且 issuer 分母未知，2026-Q2/Q3 目前僅為候選。Price-only baseline 不依賴這些欄位，但不能把它們當作已備齊。詳[月營收剩餘缺口](../06_qa/MOPS_MONTHLY_REVENUE_CONFLICT_REAUDIT_20261028.md#2026-10-30-剩餘-719-筆-degraded-盤點裁決ui-清楚顯示與推薦排除驗證)及[季報 coverage 與 PIT 缺口](#2026-11-05-全市場季報coverage與pit缺口)。 |
 | P2（選用特徵） | 三大法人、信用、分點、TDCC、產業／市場指數 | 三大法人／信用僅 10 個日期、TDCC 僅 2026-09-04 一期、分點約一年且只追蹤 51 個分點；market／industry indices 有長序列但缺逐列來源時鐘。只有在預先選定模型問題確實使用時才納入該版資料集，並先完成各自來源與 clock 檢查；未選用只代表不進該次實驗，不代表該資料域已補齊。保留未觀測遮罩、來源範圍與觀測時鐘，不把短期或榜單子集當全市場面板。 |

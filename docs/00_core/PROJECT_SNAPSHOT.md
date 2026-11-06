@@ -80,6 +80,7 @@
   - 已完成 MOPS 季報公告事件候選 hash 讀回、版本綁定、T164 XBRL 橋接（Round 99 修復 `mops_t164_pdf_disposition_bridge.py` 語法錯誤，`mypy` 1,161 檔 0 issues）與 PDF 財報對照。
   - **重要限制（未解差異）**：`2330/2026-Q2` 候選共有 `172` 列 T164 XBRL 映射，但與官方財報 PDF 核對仍有 **`4` 筆語義／口徑差異未解**，因此正式 `fundamental_statement_items` 的 Q2 正式列數仍維持 **`0`**（fail-closed，不寫入未解衝突數值）。
   - **全市場正式季報 coverage**：`fundamental_statement_items` 有 `1,645,555` 列、涵蓋 2014-Q2–2024-Q1，但全部 `degraded`、公告日全空，批次 `available_date` 不是 PIT 公告時鐘；歷史有 `1,364` 個代碼－季別缺少至少一類報表。2024-Q2–2026-Q1 正式列為 0 且完整 issuer 分母未知；2026-Q2 正式列為 0，現存 306,067 列跨 TWSE／TPEx 候選全部不具 aggregate feature eligibility。2026-Q3 於 2026-11-05 尚未到法定申報期限。詳見[季報 coverage 與 PIT 缺口](../06_qa/BALDR_DATA_QUALITY_INVENTORY_20261025.md#2026-11-05-全市場季報coverage與pit缺口)。
+  - **候選原件擷取（2024-Q2）**：2026-11-05 從 TWSE／TPEx 六個 MOPS 財報端點隔離保存 79,203 列 candidate observation；僅供核對目前回應，沒有正式 DB 寫入，不能補足歷史 PIT 或 issuer 分母。詳見[候選原件擷取紀錄](../06_qa/BALDR_DATA_QUALITY_INVENTORY_20261025.md#2026-11-05-2024-q2-mops-candidate-capture)。
   - **其他資料域成熟度**：market／industry indices 更新至 2026-11-05，但缺逐列來源／可得時鐘；institutional flows、credit transactions、TDCC 仍為 candidate-only（最新資料約至 2026-09）；broker flows 有約一年短史且待來源重新驗證；正式公司行動／停復牌事件表尚不存在。這些限制會影響 PIT、回測與標籤解讀，詳見[其他市場資料域 coverage 與來源資格](../06_qa/BALDR_DATA_QUALITY_INVENTORY_20261025.md#2026-11-05-其他市場資料域覆蓋與來源資格)。
   - 另已完成 `1541` 缺 OHLC 日確認與富邦歷史 candles 探測、Issuer 例外查核、Recommendation 缺分原因呈現。詳見 [BALDR_DATA_QUALITY_INVENTORY_20261025.md](../06_qa/BALDR_DATA_QUALITY_INVENTORY_20261025.md)。
 

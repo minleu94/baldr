@@ -646,6 +646,23 @@ TWSE 官方歷史 TWT85U 另有自 2017-08-11 起的每日檔，但資料商店�
 
 `2330/2026-Q2` 已知 172 列 T164 候選仍與官方 PDF 有 4 項語義／口徑差異；此單一 issuer 的 unresolved mapping 不應阻止其他公司各自被獨立稽核，也不能把其候選值先寫成正式列。只有公告時點與 exact source version 綁定、單位與報表 basis 確認且來源用途獲接受的列，才可進入正式 availability mapping／backfill 評估；本次沒有新增正式列或授予 PIT／ML 資格。
 
+<a id="2026-11-05-2024-q2-mops-candidate-capture"></a>
+
+#### 2026-11-05 2024-Q2 MOPS 候選原件擷取
+
+以 `scripts/update_current_mops_statements.py --period 2024-Q2` 將 TWSE／TPEx 損益表、資產負債表及現金流量表共 6 個官方 MOPS 端點的回覆隔離保存於 `%TEMP%\baldr-quarterly-candidate-2024-Q2-20261106\current-mops-statements-6328a41b81714887ac36db3cab523db0`。擷取時刻為 2026-11-05（Pacific）／2026-11-06（UTC）；6/6 回應 HTTP 200 並完成正規化，共 79,203 列、1,962 個市場／代碼 identity，原始回應共 6,311,743 bytes。逐檔讀回的長度與 SHA-256 均符合 receipt：
+
+| 市場／報表 | 正規化列數 | 原始 bytes | 原始 SHA-256 | 口徑判讀 |
+|---|---:|---:|---|---|
+| TWSE 損益表 | 18,505 | 1,616,302 | `ef4a8b390484d5f6c5c8c85bfaf07113b915869d210f0e14b4bf161c95cafda8` | YTD 累計，已確認 |
+| TWSE 資產負債表 | 18,234 | 1,353,603 | `7a4fc0b4eac8e0495209424afce0c70bd861d9a055bb24ee677a2312bd79e74f` | 期末值，已確認 |
+| TWSE 現金流量表 | 7,356 | 534,793 | `92dd679a64c02fb550001953a616654bc21da57af3fbf98e4f34b18f9f5d9ab1` | period basis 未知，未確認 |
+| TPEx 損益表 | 14,873 | 1,322,633 | `8ee90e51b79f0ea98ef594138929f47c49fb389e1d7838b3e16745a26382edd8` | YTD 累計，已確認 |
+| TPEx 資產負債表 | 14,229 | 1,052,824 | `5c0919c60cad6857692dadef334a79b68e410fbf0fd292f68f2e9fea8f0b2f0b` | 期末值，已確認 |
+| TPEx 現金流量表 | 6,006 | 431,588 | `4ed0c38c90a9de60cf151b2768760475dd4391400315abf8f3f70013e1a4ae6b` | period basis 未知，未確認 |
+
+`normalized_rows.json` 為 57,275,207 bytes，SHA-256 `060b6719cdbe621ed75c2c170d107d30a7eb72942c0f632ea9a76ddb36bcdb72`；`receipt.json` SHA-256 為 `f340f65cb49c1652cd70611d039b6c783bcd02f35e17310961a01b3a24a87f41`。所有產物僅在本機 TEMP，沒有寫正式 DB；receipt 明示 `formal_statement_items_written=false`、`historical_pit_eligible=false`、`issuer_denominator_complete=false`。這只證明擷取當下端點可回覆並可重現檔案完整性；不是 2024 年公告時點的 PIT 原件，也不能用列數推定歷史 issuer coverage。現金流量表 basis 仍未知。下一步應取得 2024-06-30 季末市場／issuer 分母及逐公司官方申報事件，按市場、代碼、報表、期間與來源版本核對；在此之前維持 candidate-only，不納入正式表或 ML 標籤。
+
 <a id="2026-11-05-其他市場資料域覆蓋與來源資格"></a>
 
 ### 2026-11-05 其他市場資料域覆蓋與來源資格

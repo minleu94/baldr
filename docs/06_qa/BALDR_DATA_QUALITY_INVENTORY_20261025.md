@@ -783,9 +783,19 @@ MoneyDJ `broker_flows` 使用啟用追蹤的分點；E／B 是兩個獨立 Top 5
 | 4739 | TWSE | 6,531 | `c600b6f65946235c8d387da25d34f6cdfd08452cd9d7a3f9130232f959444043` |
 | 6441 | TPEx | 6,555 | `ccfe6dba3cc7b0a29e787857fba046d7b9ee9214b646e01a88b1aa315d07c7ea` |
 
-擷取後 metadata-only readback 確認五頁的 `compID` 都與請求代碼一致；正文期別均為民國 115 年 9 月；TWSE／TPEx 頁面市場標示符合各代碼；並顯示「單位：新台幣仟元」及營收明細欄名。Raw bytes、receipt bytes 與 SHA-256 逐檔吻合。獨立唯讀複核確認相同限制；本次沒有解讀或輸出營收數值。
+擷取後 metadata-only readback 確認五頁的 `compID` 都與請求代碼一致；正文期別均為民國 115 年 9 月；TWSE／TPEx 頁面市場標示符合各代碼；並顯示「單位：新台幣仟元」及營收明細欄名。Raw bytes、receipt bytes 與 SHA-256 逐檔吻合。獨立唯讀複核確認相同限制。此段記錄只涵蓋頁面 metadata；後續數值欄位比對另見下節。
 
-這只確認目前取得頁面的代碼／期別／市場／顯示單位 metadata，不證明營收數值等於 OpenAPI 或正式 snapshot，也不證明更正版本、公告時間、當時可得時間、正式來源資格、PIT、ML 或交易 universe 資格。原始 manifest 的 `content_identity_verified=false` 保持不變；上述檢查是另行記錄的後續 metadata readback。收據記錄原始 request URL，但沒有保存最終 URL／redirect chain，故傳輸最終落點仍未核實。尚未計算五個值的來源差異或改變任何正式資料／eligibility。
+這只確認目前取得頁面的代碼／期別／市場／顯示單位 metadata，不證明公告時間、當時可得時間、正式來源資格、PIT、ML 或交易 universe 資格。原始 manifest 的 `content_identity_verified=false` 保持不變；上述檢查是另行記錄的後續 metadata readback。收據記錄原始 request URL，但沒有保存最終 URL／redirect chain，故傳輸最終落點仍未核實。未改變任何正式資料／eligibility。
+
+<a id="2026-11-06-monthly-revenue-f22-five-key-value-crosscheck"></a>
+
+#### 2026-11-06 五鍵 F22 parser selector 與跨來源值核對
+
+先對五份固定 raw 做結構核對：每頁只有一個二欄營收表，其表頭精確為 `項目／營業收入淨額`，且該表只有一列第一格精確為 `本月`、第二格符合數字格式；公司代碼、期別、市場標籤、顯示單位與原件 SHA 均逐頁吻合。因此 F22 parser selector 可定位此頁面當期「本月／營業收入淨額」欄位。此項只驗證頁面欄位定位，不認證數值或時間資格。
+
+以 `Decimal` 讀取該唯一欄位，與 2026-11-05 OpenAPI 候選 CSV 的 `current_month_revenue` 比對：五個代碼 **5/5 不相等**。唯讀 SQLite inspector 對正式 `fundamental_monthly_revenues` 讀回則每個鍵各有 1 列，正式值 **5/5 與該 OpenAPI 候選相等**。原始數值未寫入本 QA 摘要；只保存相等判定。這個結果不能直接定義成已裁決的資料衝突：F22 page 是 2026-11-06 目前頁面，OpenAPI CSV 是 2026-11-05 捕獲版本，正式表連結的是 2026-10-29 static snapshot；沒有精確 F22 修訂版本或公告時點值來證明三者同版。
+
+跨來源單位仍未核實。F22 明細頁標示「新台幣仟元」；官方資料集 metadata 將上市／上櫃每月營收欄列為當月營收等金額欄，但詮釋資料沒有列出金額單位（[上市公司月營收資料集](https://data.gov.tw/dataset/18420)、[上櫃公司月營收資料集](https://data.gov.tw/dataset/56510)）。OpenAPI 候選 CSV 亦沒有單位欄，因此 `Decimal` 數值比較尚未證明同單位；不能判定五筆差異來自單位、後續修訂或其他來源差異，也不能選定哪一邊作為修正值。正式 DB、來源 registry、PIT／ML eligibility 均未變更。下一步須先找到 OpenAPI 金額欄位的一手單位契約，並取得可綁定到精確 F22 數值版本的修訂／時間證據。
 
 <a id="2026-11-06-historical-issuer-denominator-pilot"></a>
 

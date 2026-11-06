@@ -63,7 +63,7 @@
 
 #### 2. MOPS 月營收、季報 PIT 與 P0 資料品質盤點
 - **Owner 公開資料研究取用指示（2026-10-28）**：Owner 明確指示研究可用公開資訊應可取用，不因嚴格驗證門檻一律阻斷；但 `observed` vs `degraded`、缺公告日、重述與欄位衝突仍須誠實標示，不得將 `degraded` 偽裝為已驗證 PIT。契約見 [MONTHLY_REVENUE_FULL_SCOPE_CONTRACT.md](../03_data/MONTHLY_REVENUE_FULL_SCOPE_CONTRACT.md#owner-研究取用指示2026-10-28) 與 [MONTHLY_REVENUE_RESEARCH_PIPELINE.md](../07_guides/MONTHLY_REVENUE_RESEARCH_PIPELINE.md)。
-- **2026-09 月營收來源版本鍵複核**：`3390`、`4426`、`4577`、`4739`、`6441` 的 MOPS F22 頁面候選已各擷取一份；metadata-only readback 核對了公司代碼、期別、市場與顯示單位。營收值與 OpenAPI／正式 snapshot 的來源版本差異仍未裁決，且沒有公告時點修訂證據；QA 提到的 `6825`、`7867` 仍缺可核候選與正式列。詳見[月營收 key-only 交叉核對](../06_qa/BALDR_DATA_QUALITY_INVENTORY_20261025.md#2026-11-06-monthly-revenue-version-key-crosscheck)及[五鍵 F22 候選原件](../06_qa/BALDR_DATA_QUALITY_INVENTORY_20261025.md#2026-11-06-monthly-revenue-f22-five-key-capture)。
+- **2026-09 月營收來源版本鍵複核**：`3390`、`4426`、`4577`、`4739`、`6441` 的 MOPS F22 候選頁已擷取並確認 parser 可定位唯一「本月／營業收入淨額」欄。用 Decimal 比對時五筆 F22 目前頁均不等於 2026-11-05 OpenAPI 候選；正式表五筆均等於 OpenAPI 候選。OpenAPI 金額單位與 F22 數值修訂時間尚未核實，因此差異未裁決，不能認定哪個值正確。QA 提到的 `6825`、`7867` 仍缺可核候選與正式列。詳見[月營收 key-only 交叉核對](../06_qa/BALDR_DATA_QUALITY_INVENTORY_20261025.md#2026-11-06-monthly-revenue-version-key-crosscheck)、[五鍵 F22 候選原件](../06_qa/BALDR_DATA_QUALITY_INVENTORY_20261025.md#2026-11-06-monthly-revenue-f22-five-key-capture)及[parser selector 與跨來源值核對](../06_qa/BALDR_DATA_QUALITY_INVENTORY_20261025.md#2026-11-06-monthly-revenue-f22-five-key-value-crosscheck)。
 - **月營收全量現況（正式 SQLite 唯讀讀回截至 2026-11-05）**：
   - 正式 `monthly_revenue` 共 **`251,949` 筆**：**`251,230` 筆 `observed`**、**`719` 筆 `degraded`**、**`0` 筆 `null`**。
   - **剩餘 `719` 筆 `degraded` 具名拆解**：

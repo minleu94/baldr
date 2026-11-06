@@ -108,6 +108,9 @@ backup/
 !.env.example
 !project_progress_dashboard/.env.local.example
 
+# Dashboard 本機 Owner 狀態（非產品權威）
+project_progress_dashboard/.dashboard-state/
+
 # 敏感資訊檔案
 *.key
 *.pem

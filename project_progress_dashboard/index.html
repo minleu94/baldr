@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="color-scheme" content="dark light">
-  <title>Baldr 專案進度與接線地圖</title>
+  <title>Baldr 專案進度與版本控制中心</title>
   <style>
     :root {
       color-scheme: dark;
@@ -140,6 +140,7 @@
     .gate-card h3 { margin: 0; font-size: 13px; line-height: 1.45; }
     .gate-card p { margin: 0; color: var(--muted); font-size: 11px; line-height: 1.55; }
     .gate-next { margin-top: auto; color: #dce8f6; font-size: 11px; line-height: 1.5; }
+    .gate-card h3, .gate-card p, .gate-next, .gate-state { min-width: 0; overflow-wrap: anywhere; }
     .gate-card .source-links { margin-top: 2px; }
     .split { display: grid; grid-template-columns: 1.15fr .85fr; gap: 14px; }
     .blockers { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
@@ -174,6 +175,39 @@
     .timeline-card { box-shadow: none; padding: 12px 14px; background: var(--surface-2); }
     .timeline-date { color: var(--cyan); font-size: 11px; font-weight: 700; }
     .timeline-card p { margin: 5px 0 0; font-size: 12px; color: var(--muted); line-height: 1.55; }
+    .control-stack { display: grid; gap: 14px; }
+    .control-grid { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 12px; }
+    .control-card { background: var(--surface-2); border: 1px solid var(--line); border-radius: 11px; padding: 14px; min-width: 0; }
+    .control-card h3 { margin: 5px 0 8px; font-size: 15px; line-height: 1.45; }
+    .control-card p, .control-card li { color: var(--muted); font-size: 12px; line-height: 1.6; overflow-wrap: anywhere; }
+    .control-card a { overflow-wrap: anywhere; }
+    .control-card ul { margin: 7px 0; padding-left: 18px; }
+    .control-card details { border-top: 1px solid var(--line); margin-top: 10px; padding-top: 9px; }
+    .control-card summary { cursor: pointer; color: var(--text); font-size: 12px; font-weight: 650; min-height: 32px; }
+    .control-meta { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
+    .source-meta { font-size: 10px !important; color: var(--subtle) !important; overflow-wrap: anywhere; }
+    .criteria-list { display: grid; gap: 5px; padding: 0 !important; list-style: none; }
+    .criteria-list li { border-left: 2px solid var(--amber); background: #101b2b; border-radius: 4px; padding: 6px 8px; }
+    .criterion-row { display: grid; grid-template-columns: minmax(110px, max-content) minmax(0, 1fr); gap: 8px; align-items: start; }
+    .criterion-note { margin: 4px 0 0 !important; color: var(--subtle) !important; font-size: 11px !important; }
+    .evidence-box { padding: 9px; border: 1px solid #3b536e; border-radius: 8px; background: #0e1727; white-space: pre-wrap; overflow-wrap: anywhere; }
+    .roadmap-tools { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+    .roadmap-tools > label { flex: 1 1 180px; }
+    .roadmap-tools .field, .roadmap-tools .select { min-height: 40px; }
+    .roadmap-list { display: grid; gap: 9px; }
+    .roadmap-item { border: 1px solid var(--line); border-radius: 11px; background: var(--surface-2); padding: 12px; }
+    .roadmap-item.is-selected { border-color: #397a70; box-shadow: inset 3px 0 var(--cyan); }
+    .roadmap-item.is-deferred { opacity: .82; }
+    .roadmap-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
+    .roadmap-title { font-size: 14px; font-weight: 700; line-height: 1.45; }
+    .roadmap-item p { margin: 7px 0; color: var(--muted); font-size: 12px; line-height: 1.55; }
+    .roadmap-fields { display: grid; grid-template-columns: minmax(140px,.55fr) minmax(145px,.7fr) minmax(160px,1fr) auto; gap: 8px; margin-top: 10px; align-items: center; }
+    .roadmap-fields label { display: grid; gap: 4px; color: var(--subtle); font-size: 10px; }
+    .roadmap-fields select, .roadmap-fields input { width: 100%; min-width: 0; min-height: 38px; background: #101b2b; border: 1px solid var(--line); border-radius: 7px; padding: 7px 9px; color: var(--text); }
+    .priority-controls { display: flex; gap: 4px; }
+    .priority-controls button { min-width: 40px; min-height: 38px; }
+    .draft-save-state { color: var(--subtle); font-size: 11px; }
+    .stale-notice { border-left: 3px solid var(--amber); }
     .route-groups { display: grid; gap: 14px; }
     .route-group { background: #0d1726; border: 1px solid var(--line); border-radius: 13px; overflow: hidden; }
     .group-head { padding: 14px 16px; background: var(--surface-2); display: flex; align-items: center; justify-content: space-between; gap: 12px; }
@@ -202,6 +236,7 @@
     .chips { display: flex; flex-wrap: wrap; gap: 5px; }
     .chip { border: 1px solid #31445e; background: #17253a; border-radius: 6px; padding: 4px 7px; font: 10px/1.4 "Cascadia Code", Consolas, monospace; color: #c5d2e5; overflow-wrap: anywhere; }
     .source-links { display: flex; gap: 8px; flex-wrap: wrap; font-size: 11px; }
+    .source-links a { min-width: 0; overflow-wrap: anywhere; }
     .tracking { background: #0d1726; border: 1px solid #334861; border-radius: 10px; padding: 12px; margin-top: 14px; }
     .tracking-head { font-size: 11px; color: var(--cyan); font-weight: 700; margin-bottom: 8px; }
     .tracking-fields { display: grid; grid-template-columns: 150px minmax(0,1fr); gap: 8px; }
@@ -255,9 +290,13 @@
       .workspace-list { grid-template-columns: repeat(2,minmax(0,1fr)); }
       .detail-grid { grid-template-columns: 1fr; }
       .tracking-fields { grid-template-columns: 1fr; }
+      .control-grid { grid-template-columns: 1fr; }
+      .roadmap-fields { grid-template-columns: 1fr 1fr; }
       .gap-row { grid-template-columns: 1fr; }
       .gap-meta { grid-column: auto; }
       .toolbar { align-items: stretch; }
+      .roadmap-tools { align-items: stretch; }
+      .roadmap-tools > label { flex: 1 1 100%; }
       .filters { width: 100%; }
       .filters .field { flex: 1; min-width: 100%; }
       .filters .select { flex: 1; min-width: 120px; }
@@ -267,6 +306,7 @@
       .workspace-list { grid-template-columns: 1fr; }
       .metric { padding: 12px; }
       .metric-value { font-size: 23px; }
+      .roadmap-fields { grid-template-columns: 1fr; }
     }
     @media (prefers-reduced-motion: reduce) {
       *, *::before, *::after { scroll-behavior: auto !important; animation-duration: .01ms !important; transition-duration: .01ms !important; }
@@ -289,7 +329,7 @@
     <header class="topbar">
       <div class="brand">
         <div class="brand-mark" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M4 18.5h16M6.5 15V9.5M12 15V5M17.5 15v-3.5" stroke-linecap="round"/><circle cx="6.5" cy="7" r="1.2"/><circle cx="12" cy="3" r="1.2"/><circle cx="17.5" cy="9.5" r="1.2"/></svg></div>
-        <div><div class="brand-name">BALDR · PROJECT CONTROL</div><div class="brand-sub">專案進度、頁面接線與缺口追蹤</div></div>
+        <div><div class="brand-name">BALDR · PROJECT CONTROL</div><div class="brand-sub">專案進度、版本與開發方向</div></div>
       </div>
       <div class="top-actions" aria-label="刷新、匯入與匯出">
         <button class="button primary" id="refreshStatus" type="button">刷新專案狀態</button>
@@ -309,19 +349,19 @@
       </div>
       <aside class="hero-side" aria-label="目前主線">
         <div>
-          <div class="side-label">Gate 0 已接受 · Gate 1 限定範圍已接受</div>
-          <div class="focus-title">read-only／paper Advice 已完成限定範圍驗收</div>
-          <p class="focus-copy">Owner 於 2026-11-02 接受 Gate 1 日常 Advice 僅限 read-only／paper。正式來源／PIT／全市場 coverage、production scheduler 與真實交易不在接受範圍內。</p>
+          <div class="side-label" id="gateMainlineSide">尚未刷新權威狀態</div>
+          <div class="focus-title" id="gateMainlineTitle">目前 Gate 與主線未確認</div>
+          <p class="focus-copy" id="gateMainlineCopy">刷新本機來源後，這裡會顯示目前可追蹤的下一步。</p>
           <a class="focus-link" href="../docs/00_core/PROJECT_SNAPSHOT.md">開啟目前狀態摘要 ↗</a>
         </div>
-        <div class="notice"><strong>解讀方式</strong><br>Gate 0 closeout 已由 Owner 接受為前置；Gate 1 已在 read-only／paper Advice 範圍接受。Gate 3 來源／PIT 資格與 Gate 2 scheduler 仍分開追蹤。每張頁面卡下方的「我的追蹤」是本機個人筆記，不會回寫程式、資料庫或專案 Gate。</div>
+        <div class="notice"><strong>解讀方式</strong><br><span id="gateMainlineNotice">Gate 狀態尚未載入；未知項目不會以靜態文字推定。</span> 每張頁面卡下方的「我的追蹤」是本機個人筆記，不會回寫程式、資料庫或專案 Gate。</div>
       </aside>
     </section>
 
     <section class="metrics" id="metrics" aria-label="導覽盤點摘要"></section>
 
     <section class="panel" aria-labelledby="ownershipTitle">
-        <div class="section-head"><div><h2 id="ownershipTitle">目前輪到誰接棒</h2><p>標示下一個動作者與交接時機，不代表該工作已開工；Gate 1 已限定接受，未完成的 Gate 2／3 另列。</p></div><a href="#" data-open-view="gaps">查看完整責任清單 ↗</a></div>
+        <div class="section-head"><div><h2 id="ownershipTitle">目前輪到誰接棒</h2><p>標示 Snapshot 明列的下一個動作者與交接時機，不代表該工作已開工；未確認的責任維持未知。</p></div><a href="#" data-open-view="gaps">查看完整責任清單 ↗</a></div>
       <div class="owner-summary" id="ownershipSummary"></div>
       <div class="notice" id="ownershipNote" style="margin-top:10px"></div>
     </section>
@@ -334,7 +374,7 @@
     </section>
 
     <section class="panel ai-panel" aria-labelledby="aiTitle">
-      <div class="section-head"><div><h2 id="aiTitle">Gemini 專案狀態判讀</h2><p>手動按「刷新專案狀態」後，Gemini 會整理本機刷新結果、目前 Gate／卡點清冊、各子頁服務與來源摘要、ML 收據及儲存狀態；不會讀資料庫或改寫任何專案狀態。</p></div><span class="state-pill" id="aiBadge"><span class="dot amber"></span>尚未分析</span></div>
+      <div class="section-head"><div><h2 id="aiTitle">Gemini 專案狀態判讀</h2><p>手動按「刷新專案狀態」會先立即重讀本機來源；若 Gemini key 已設定且與上次成功分析相比有實質變化，才送有限摘要請 Gemini 整理 Gate／卡點／下一步。內容未變時沿用上次摘要，不再呼叫 API。</p></div><span class="state-pill" id="aiBadge"><span class="dot amber"></span>尚未分析</span></div>
       <div id="aiInsight" class="ai-empty">頁面載入時只刷新本機來源，不呼叫 Gemini。手動刷新時才送出狀態摘要；未設定 API key 時，其餘 Dashboard 功能仍可照常使用。</div>
       <p class="refresh-help">AI 只提供待核對的摘要與下一步建議，不接受 Gate、不派工，也不把未知狀態猜成完成。傳送內容限本機狀態摘要，不包含 API key、儲存絕對路徑或原始資料庫內容。</p>
     </section>
@@ -346,16 +386,17 @@
       <button class="nav-tab" role="tab" id="tab-ml" aria-controls="view-ml" aria-selected="false" data-view="ml">ML 訓練與介入</button>
       <button class="nav-tab" role="tab" id="tab-storage" aria-controls="view-storage" aria-selected="false" data-view="storage">儲存狀態</button>
       <button class="nav-tab" role="tab" id="tab-keys" aria-controls="view-keys" aria-selected="false" data-view="keys">workspace key 對照</button>
+      <button class="nav-tab" role="tab" id="tab-control" aria-controls="view-control" aria-selected="false" data-view="control">版本與開發方向</button>
     </nav>
 
     <section id="view-overview" role="tabpanel" aria-labelledby="tab-overview">
       <div class="panel">
-        <div class="section-head"><div><h2>產品 Gate 位置</h2><p>Gate 0 closeout 已關閉且由 Owner 接受為前置；Gate 1 read-only／paper Advice 已於 11/02 限定範圍接受。Gate 2 evidence loop 與 Gate 3 來源接受仍未完成；Gate 4–7 依前置條件排序。</p></div><span class="state-pill"><span class="dot blue"></span>狀態盤點截至 2026-11-02</span></div>
+        <div class="section-head"><div><h2>產品 Gate 位置</h2><p>Gate 卡片依 Snapshot 狀態分類呈現；逐項 Exit Criteria 只有對到明確評估與證據才會標為已證實。</p></div><span class="state-pill" id="gateAsOf"><span class="dot amber"></span>尚未刷新</span></div>
         <div class="gate-grid" id="gateBoard"></div>
-        <p class="refresh-help">Gate 定義取自產品／工程 Roadmap；狀態與摘要需在 Snapshot 或具名 QA 更新時人工複核。按刷新會更新來源快照，不會自行改寫 Gate 判定。</p>
+        <p class="refresh-help">未連本機服務時，此區明確顯示未知，不使用過期的內嵌 Gate 清冊；刷新後讀取目前 Snapshot、工程 Roadmap 與具名 QA 證據。刷新不會自動接受 Gate。</p>
       </div>
       <div class="panel">
-        <div class="section-head"><div><h2>Gate 1 日常 Advice 流程</h2><p>Owner 已接受 read-only／paper 限定範圍；來源／PIT／coverage 和正式 scheduler 不包含在此接受內，分屬 Gate 3／Gate 2。</p></div><span class="state-pill"><span class="dot green"></span>限定範圍已接受</span></div>
+        <div class="section-head"><div><h2>Gate 1 日常 Advice 流程</h2><p>read-only／paper Advice 範圍與正式來源／PIT／coverage、production scheduler 分開追蹤；此流程圖不代表後兩者已驗收。</p></div><span class="state-pill" id="gate1FlowStatus">Gate 1 狀態待刷新</span></div>
         <div class="flow" id="flow"></div>
       </div>
       <div class="split">
@@ -364,12 +405,12 @@
           <div class="blockers" id="topBlockers"></div>
         </div>
         <div class="panel">
-          <div class="section-head"><div><h2>最近有證據的進展</h2><p>只記錄有來源支持的變化，不按測試數量換算完成率。</p></div></div>
+          <div class="section-head"><div><h2>已整理的歷史證據</h2><p>這是 Dashboard 維護的歷史摘要，不是本次刷新產生的即時進展；最新狀態請沿 Snapshot 與 QA 來源核對。</p></div></div>
           <div class="timeline" id="timeline"></div>
         </div>
       </div>
       <div class="panel">
-        <div class="section-head"><div><h2>追蹤狀態</h2><p>尚未替每個子頁預填「完成／進行中」；請依你目前的工作安排更新。本機記錄可匯出成 JSON 備份。</p></div><button class="button quiet" id="clearTracking" type="button">清除本機追蹤</button></div>
+        <div class="section-head"><div><h2>追蹤狀態</h2><p>尚未替每個子頁預填「完成／進行中」；依你的工作安排更新。個人記錄保存於工作區本機檔，也可匯出 JSON 備份。</p></div><button class="button quiet" id="clearTracking" type="button">清除本機追蹤</button></div>
         <div class="status-note" id="trackingSummary"></div>
       </div>
     </section>
@@ -447,8 +488,46 @@
           <tr><td>頁面接線</td><td>目前主導覽是否有路由、是否掛上 view／service 或只讀模型。</td><td>工作樹原始碼與 UI 功能文件。</td></tr>
           <tr><td>來源狀態</td><td>資料能否精確追到日期、版本、品質與用途；`candidate`／`research-only` 不升格為正式。</td><td>PROJECT_SNAPSHOT、資料契約與 QA 收據。</td></tr>
           <tr><td>Gate／接受</td><td>產品流程、真實來源、自然成熟、Owner／真人驗收及正式資格。</td><td>產品 Roadmap、PROJECT_SNAPSHOT、具名 QA。</td></tr>
-          <tr><td>我的追蹤</td><td>你在本 dashboard 設定的個人任務狀態與備註，只存在此瀏覽器或匯出的 JSON。</td><td>本機 localStorage／匯出檔；不屬於產品狀態。</td></tr>
+          <tr><td>我的追蹤</td><td>你在本 dashboard 設定的個人任務狀態與備註，刷新來源不會覆蓋。</td><td>工作區忽略的本機 Owner 狀態 JSON／匯出檔；不屬於產品狀態。</td></tr>
         </tbody></table></div>
+      </div>
+    </section>
+
+    <section id="view-control" class="hidden" role="tabpanel" aria-labelledby="tab-control">
+      <div class="notice stale-notice"><strong>來源分層：</strong>正式 Release、RC、產品成熟度與工程 Gate 是四種不同判定。此頁在刷新時唯讀解析權威文件；未找到逐項證據的 Exit Criteria 會標為待核。Owner 個人 Roadmap 草稿保存於工作區本機狀態檔，不會回寫文件或派發 Agent；批准標記只代表規劃意向。</div>
+      <div class="control-meta" aria-label="狀態來源圖例" style="margin:10px 0"><span class="tag focus">Git／QA 可驗證</span><span class="tag">Owner 限定接受</span><span class="tag partial">候選／進行中</span><span class="tag">待核／未知</span><span class="tag gap">來源差異</span></div>
+      <div class="control-stack">
+        <section class="panel" aria-labelledby="releaseTitle">
+          <div class="section-head"><div><h2 id="releaseTitle">正式 Release 與候選版本</h2><p>Git tag 證明版本標籤存在；發布接受仍看具名 QA 與 Owner evidence。</p></div><span class="state-pill" id="controlAsOf">尚未刷新</span></div>
+          <div class="control-grid" id="releaseCards"><article class="control-card"><p>啟動本機服務並刷新，以讀取 Git tags 和 Release QA。</p></article></div>
+        </section>
+        <section class="panel" aria-labelledby="maturityTitle">
+          <div class="section-head"><div><h2 id="maturityTitle">產品成熟度版本</h2><p>列出版本目標、最低能力與 Closeout 條件。相關 Gate 的證據僅作線索，不自動代表版本通過。</p></div></div>
+          <div class="control-grid" id="maturityCards"><article class="control-card"><p>刷新後載入 V2.1–V4.0 權威版本定義。</p></article></div>
+        </section>
+        <section class="panel" aria-labelledby="gateDetailTitle">
+          <div class="section-head"><div><h2 id="gateDetailTitle">工程 Gate 0–7</h2><p>現況摘錄、Exit Criteria 與依賴並列。條件沒有逐項證據對應時，保留待核。</p></div></div>
+          <div class="control-grid" id="controlGates"><article class="control-card"><p>刷新後載入工程 Roadmap 與 Snapshot 現況。</p></article></div>
+        </section>
+        <section class="panel" aria-labelledby="roadmapTitle">
+          <div class="section-head"><div><h2 id="roadmapTitle">Owner 個人規劃草稿</h2><p>勾選只加入候選；「Owner 已批准」會二次確認，僅記錄規劃意向，不改正式 Roadmap 或啟動 Agent。狀態保存在目前工作區的本機檔，可跨瀏覽器來源與連接埠；JSON 可用於備份或移機。</p></div><span class="draft-save-state" id="roadmapSaveState" aria-live="polite">正在載入個人狀態…</span></div>
+          <div class="roadmap-tools" style="margin-bottom:12px">
+            <label><span class="hidden">搜尋規劃項目</span><input class="field" id="roadmapSearch" type="search" placeholder="搜尋功能、版本、依賴…"></label>
+            <label><span class="hidden">規劃分類篩選</span><select class="select" id="roadmapCategory"><option value="all">所有分類</option></select></label>
+            <label><span class="hidden">個人草稿狀態篩選</span><select class="select" id="roadmapStatus"><option value="all">所有個人狀態</option><option value="owner_approved">Owner 已批准（規劃意向）</option><option value="candidate">候選</option><option value="deferred">延後</option><option value="cancelled">取消</option><option value="unselected">未選取</option></select></label>
+            <button class="button" id="exportRoadmap" type="button">匯出規劃 JSON</button>
+            <button class="button" id="importRoadmapButton" type="button">匯入規劃 JSON</button>
+            <input class="hidden" id="importRoadmapFile" type="file" accept="application/json,.json" aria-label="選擇個人規劃 JSON 檔案">
+          </div>
+          <div class="notice" id="roadmapDraftNotice" style="margin-bottom:12px">保存範圍含候選／Owner 規劃批准、排序、目標版本及個人備註；排序套用所有已選項目，不受目前篩選限制。進行中／完成以 Gate 與成熟度證據為準，不由個人草稿覆寫。此草稿不會改寫正式 Roadmap 或派發工作。</div>
+          <div class="roadmap-list" id="roadmapItems"><article class="control-card"><p>刷新後載入正式規劃、條件式工作及研究候選。</p></article></div>
+        </section>
+        <section class="panel" aria-labelledby="controlSourcesTitle">
+          <div class="section-head"><div><h2 id="controlSourcesTitle">資料來源與核驗時間</h2><p>雜湊用來辨識來源是否變動，不代表其內容已由 Owner 驗收。</p></div></div>
+          <div class="source-links" id="controlSources"></div>
+          <div class="source-meta" id="controlSourceMeta" style="margin-top:9px"></div>
+          <div class="notice stale-notice" id="controlConflicts" style="margin-top:12px">尚無刷新來源衝突資訊。</div>
+        </section>
       </div>
     </section>
 
@@ -458,7 +537,7 @@
 
   <script type="application/json" id="dashboardData">
   {
-    "version": "1.4",
+      "version": "1.5",
     "asOf": "2026-11-02",
     "sourceState": "使用當前工作樹文件與原始碼盤點；不是已發布版本的功能清冊。",
     "navSource": "../ui_qt/main_window_coordinator.py",
@@ -649,32 +728,6 @@
         "evidence":[["Storage UI 限制","../docs/02_features/UI_FEATURES_DOCUMENTATION.md#系統管理儲存維護"],["儲存根目錄與 junction 狀態","../docs/01_architecture/system_architecture.md#儲存與排程"]]
       }
     ],
-    "blockers": [
-      {"id":"gate2-runbook-evidence","label":"Gate 2 三個操作日 evidence 綁定","ownerType":"codex","phase":"now","state":"10/29、10/30、11/02 已找到事件；run_id／outcome／Runbook roles 未齊","text":"唯讀盤點已找到 recommendation-included events（1／2／5 筆），但事件列沒有 run_id，也沒有 outcomes。這是目前 Codex 可先核對的 evidence 完整性工作；缺值不能推定或補造。","next":"逐日將事件與 Runbook evidence roles 精確對照；只有來源能證實的 run_id／outcome 才補入證據包，缺件明確保留。","routes":["operations","overview"],"evidence":[["Gate 2 三個操作日唯讀盤點","../docs/06_qa/BALDR_GATE2_WORKING_COPY_AND_GATE3_OBSERVATION_VISIBILITY_20261026.md#2026-11-02-gate-2-三個操作日-evidence-event-唯讀盤點"],["PROJECT_SNAPSHOT","../docs/00_core/PROJECT_SNAPSHOT.md"]]},
-      {"id":"gate2-owner-review","label":"Gate 2 操作日與週審核 evidence review","ownerType":"user","phase":"handoff","state":"等 Codex 補齊逐日 Runbook roles，再由 Owner 審閱","text":"三個操作日事件已定位；三個 weekly collection periods 仍是待審候選，不等於人工 weekly history。Owner 的審閱要在證據角色與缺件狀態整理好後進行。","next":"收到逐日 evidence 包後，審查角色、run linkage、outcome 與週期材料；接受、退回或標示限制，不將候選期間直接算成完成。","routes":["operations","overview"],"evidence":[["Gate 2 working-copy／觀測可見性 QA","../docs/06_qa/BALDR_GATE2_WORKING_COPY_AND_GATE3_OBSERVATION_VISIBILITY_20261026.md#2026-11-02-gate-2-三個操作日-evidence-event-唯讀盤點"],["Gate 2 啟用條件","../docs/00_core/PRODUCT_ROADMAP_POST_REFACTOR.md"]]},
-      {"id":"monthly-revenue-map","label":"月營收公告日精確版本橋","ownerType":"codex","phase":"later","state":"Codex 可做唯讀查核；Gate 3 後續工作","text":"10/26–27 的全表盤點記錄 242,650 列缺公告日；10/30 另盤出 719 列 degraded，其中 686 列缺可匹配 F22 公告事件。兩種統計範圍不同，不能混成單一缺件數。","next":"Gate 3 投入時只整理唯一可認領的候選和證據；無法精確匹配的列保持缺件，不做全量回補或推定。","routes":["market","screener","data"],"evidence":[["10/30 月營收 degraded 盤點","../docs/06_qa/MOPS_MONTHLY_REVENUE_CONFLICT_REAUDIT_20261028.md#2026-10-30-剩餘-719-筆-degraded-盤點裁決ui-清楚顯示與推薦排除驗證"],["資料品質盤點","../docs/06_qa/BALDR_DATA_QUALITY_INVENTORY_20261025.md#2026-10-27-正式月營收與-2330-2026-q2-季報精確版本重盤"]]},
-      {"id":"monthly-revenue-source","label":"月營收公告事件原件","ownerType":"external","phase":"waiting","state":"等待可核實的官方事件與版本證據","text":"靜態月報的出表日期不能當成公司公告日；大量列仍缺逐公司／月份事件證據。這是來源證據缺口，不能靠 Owner 按核准或用刷新時間補值。","next":"取得可讀的公司公告事件原件與來源版本後再做精確橋接；不可取得時繼續保留 missing。","routes":["market","data"],"evidence":[["資料品質盤點","../docs/06_qa/BALDR_DATA_QUALITY_INVENTORY_20261025.md#2026-10-26-靜態月報日期被誤當公司公告日的現況盤點"]]},
-      {"id":"quarterly-semantics","label":"季報欄位語義與版本橋查核","ownerType":"codex","phase":"later","state":"仍有 4 個欄位語義問題；Gate 1 優先","text":"2026-10-27 QA 的 2026-Q2 版本重盤指出 2330 季報還有 4 個欄位語義問題；Codex 可依官方定義和來源原件續查。此 Gate 3 工作依目前 Roadmap 後置，不需要你先批准。","next":"Gate 1 優先；投入時先核實欄位定義與精確來源版本，只產出可證明的對照，不將重播結果寫入正式列。","routes":["market","screener","data","ml"],"evidence":[["季報版本重盤","../docs/06_qa/BALDR_DATA_QUALITY_INVENTORY_20261025.md#2026-10-27-正式月營收與-2330-2026-q2-季報精確版本重盤"]]},
-      {"id":"quarterly-source","label":"2330／2026-Q2 官方季報原件","ownerType":"external","phase":"waiting","state":"正式季報列為 0；來源版本橋未成立","text":"廣泛查詢觸及 1,000 列上限，單日重查未取得 response body；隔離重播雖部分數值相同，但內容 hash 與 45 列 sign annotation 改變，不能當成只更新公告時間。","next":"等取得完整官方原件及可驗證來源版本，再建立橋接；在此之前不寫正式季報列。","routes":["market","screener","data","ml"],"evidence":[["季報原件與版本限制","../docs/06_qa/BALDR_DATA_QUALITY_INVENTORY_20261025.md#2026-10-26-ezsearch-季報事件候選與數值重播限制"],["PROJECT_SNAPSHOT","../docs/00_core/PROJECT_SNAPSHOT.md"]]},
-      {"id":"gate3-source-decision","label":"Gate 3 逐來源接受／限制／拒絕","ownerType":"user","phase":"handoff","state":"等 Codex 提供逐來源證據包","text":"來源處置需要 Owner 根據 available-date、quality、license、missing 與版本證據選擇接受、限制、拒絕或延後。這是明確的人為決策，但要等 Codex 把可審查證據整理好。","next":"收到某一來源的完整證據包後，只決定該來源的處置；未核實來源不先升格。","routes":["market","data","ml"],"evidence":[["Gate 3 工程定義","../docs/00_core/ROADMAP_6M_ENGINEERING.md#7-gate-3p0-data-integration"],["產品來源政策","../docs/00_core/PRODUCT_ROADMAP_POST_REFACTOR.md"]]},
-      {"id":"forward-maturity","label":"Forward outcome 自然成熟","ownerType":"external","phase":"waiting","state":"13 筆 pending 尚待成熟","text":"隔離盤點的 43 個精確事件有 30 ready、13 pending、0 missing。等待期未到的結果不能由 Codex 或 Owner 填成已成熟。","next":"等各筆 outcome 到達成熟日，再依來源與品質規則讀回；不要用模擬或推估替代。","routes":["performance","operations"],"evidence":[["Forward maturity QA","../docs/06_qa/BALDR_MARKET_SESSION_TEMPORARY_CLOSURE_CADENCE_20261026.md"],["PROJECT_SNAPSHOT","../docs/00_core/PROJECT_SNAPSHOT.md"]]},
-      {"id":"forward-warnings","label":"Forward 公司行動／交易限制警示","ownerType":"codex","phase":"later","state":"仍有 60 個來源 warning 待核","text":"警示需要官方公司行動與交易限制證據；資料 warning 不能解讀成零事件。此項屬 Gate 1 之後的支援工作。","next":"主線允許投入時，Codex 逐筆核對具名官方證據；找不到的列保留 warning。","routes":["performance","operations"],"evidence":[["Forward maturity QA","../docs/06_qa/BALDR_MARKET_SESSION_TEMPORARY_CLOSURE_CADENCE_20261026.md"]]},
-      {"id":"gate2-cadence","label":"Gate 2 真實 review／操作日週期","ownerType":"user","phase":"later","state":"操作日事件已找到；週審核候選仍待 Owner 審閱","text":"10/29、10/30、11/02 有實際操作日 recommendation-included events；三個 weekly collection periods 仍是 pending／timeout 後隔離重跑候選，尚未構成人工 weekly history。","next":"先完成逐日 Runbook evidence 核對，再由 Owner 審閱操作日及週期材料；scheduler 維持 disabled。","routes":["operations","overview"],"evidence":[["Gate 2 三個操作日唯讀盤點","../docs/06_qa/BALDR_GATE2_WORKING_COPY_AND_GATE3_OBSERVATION_VISIBILITY_20261026.md#2026-11-02-gate-2-三個操作日-evidence-event-唯讀盤點"],["Gate 2 啟用條件","../docs/00_core/PRODUCT_ROADMAP_POST_REFACTOR.md"]]},
-      {"id":"gate2-recovery","label":"Gate 2 backup／restore／recovery rehearsal","ownerType":"codex","phase":"later","state":"復原演練尚未完成；scheduler disabled","text":"技術準備與隔離演練可由 Codex 協助，但目前依 Gate 順序後置；不能因 UI 已接線就啟用排程。","next":"投入 Gate 2 時，在受控範圍完成 backup／restore 與 disable-first recovery rehearsal，保留證據並維持 scheduler disabled。","routes":["operations"],"evidence":[["Gate 2 啟用條件","../docs/00_core/PRODUCT_ROADMAP_POST_REFACTOR.md"]]},
-      {"id":"gate2-approval","label":"Gate 2 scheduler 啟用核准","ownerType":"user","phase":"later","state":"目前不是待你核准；前置條件尚未齊","text":"Owner approval artifact 要在真實週期、備份還原與復原演練完成後才需要。scheduler 現在保持 disabled。","next":"只有全部 Roadmap 條件具備並交付證據後，才由你明確決定是否啟用。","routes":["operations"],"evidence":[["Gate 2 啟用條件","../docs/00_core/PRODUCT_ROADMAP_POST_REFACTOR.md"]]},
-      {"id":"gate4-choice","label":"Gate 4 Portfolio Coach 是否投入","ownerType":"user","phase":"optional","state":"選用延伸，不阻塞 Gate 1","text":"手動持倉配置是可選能力；只有在 Gate 1／資料條件成熟且你確認需要時才建立工作。","next":"目前不用決定；需要配置輔助時再明確排入優先序。","routes":["positions","paper"],"evidence":[["Gate 4 工程定義","../docs/00_core/ROADMAP_6M_ENGINEERING.md#8-gate-4portfolio-coach-v1"]]},
-      {"id":"gates567","label":"Gate 5／6／7 後續條件","ownerType":"deferred","phase":"deferred","state":"目前沒有可要求你批准的工作","text":"Gate 5／6 各有自己的前置 evidence；Gate 7 ML Shadow 還要先有可判讀的 Gate 5 rule baseline。Readiness、研究訓練或程式存在不構成啟動資格。","next":"依 Roadmap 保留為後續依賴；前置證據成熟前不派工、不把 ML 算入正式介入。","routes":["backtests","performance","ml","operations","paper"],"evidence":[["產品 Gate Roadmap","../docs/00_core/ROADMAP_6M_ENGINEERING.md"],["Gate 7 條件","../docs/06_qa/GATE_7_ML_SHADOW_ENGINEERING.md"]]}
-    ],
-    "productGates": [
-      {"id":"0","title":"Safe Refactor Closeout","status":"已關閉 · Owner 於 2026-11-02 接受為前置","tone":"complete","summary":"Roadmap 中 Gate 0 Safe Refactor Closeout 已於 2026-07-12 關閉；Owner 於 2026-11-02 接受該 closeout 作為 Gate 1 前置。","next":"維持具名維護與回歸，不重新擴張為產品主線。","evidence":[["Gate 0 工程定義與狀態","../docs/00_core/ROADMAP_6M_ENGINEERING.md#4-gate-0safe-refactor-closeout"],["Owner 接受與 Gate 1 限定範圍 QA","../docs/06_qa/BALDR_GATE1_DAILY_E2E_20261028.md#2026-11-02-owner-原生-gui-uat-與-gate-1-限定範圍接受"],["Gate 0 closeout 證據","../docs/09_archive/SAFE_REFACTORING_MASTER_REPORT_2026_07_12.md"]]},
-      {"id":"1","title":"Daily Usable Advice","status":"已接受 · read-only／paper 限定 · 2026-11-02","tone":"limited","summary":"Owner 已驗收當日 5 筆 Advice、決策／行情資料日、展開理由與限制、同一 result／source／snapshot identity 及保存推薦讀回。接受只涵蓋 read-only／paper 日常流程；來源／PIT／全市場 coverage、正式交易與 production scheduler 均不在範圍。","next":"Gate 1 限定範圍已接受；來源與 PIT 資格依 Gate 3，操作證據 loop 依 Gate 2 分開追蹤。","evidence":[["2026-11-02 Gate 1 限定範圍接受","../docs/06_qa/BALDR_GATE1_DAILY_E2E_20261028.md#2026-11-02-owner-原生-gui-uat-與-gate-1-限定範圍接受"],["Gate 1 工程與限定範圍定義","../docs/00_core/ROADMAP_6M_ENGINEERING.md#5-gate-1daily-usable-advice-product"]]},
-      {"id":"2","title":"Real Evidence Operating Loop","status":"局部證據已找到 · roles／Owner review／recovery 未完成","tone":"conditional","summary":"已定位 3 個實際操作日事件，但缺 run_id、outcomes 與完整 Runbook evidence roles；3 個 weekly collection periods 仍是待審候選，不等於人工 weekly history。Live recovery 與 Owner scheduler approval 未核得，scheduler 維持 disabled。","next":"Codex 先補逐日 evidence roles 與可證明的 run linkage；再由 Owner 審閱操作日／週期材料，完成 recovery 前不啟用 scheduler。","evidence":[["2026-11-02 Gate 2 操作日 evidence 盤點","../docs/06_qa/BALDR_GATE2_WORKING_COPY_AND_GATE3_OBSERVATION_VISIBILITY_20261026.md#2026-11-02-gate-2-三個操作日-evidence-event-唯讀盤點"],["Gate 2 啟用條件","../docs/00_core/PRODUCT_ROADMAP_POST_REFACTOR.md"]]},
-      {"id":"3","title":"P0 Data Acceptance","status":"來源資格未完成","tone":"blocked","summary":"來源須逐一接受／限制／拒絕並保留 available-date、quality 與版本證據；2330／2026-Q2 尚無正式 statement rows，來源版本橋仍未成立。","next":"逐個 source 完成精確版本橋與接受決定；candidate 或 research-only 不進 formal layer。","evidence":[["Gate 3 最新資料狀態","../docs/00_core/PROJECT_SNAPSHOT.md"],["Gate 3 工程定義","../docs/00_core/ROADMAP_6M_ENGINEERING.md#7-gate-3p0-data-integration"]]},
-      {"id":"4","title":"Portfolio Coach","status":"選用延伸 · 後續","tone":"deferred","summary":"以手動持倉為輸入的可選能力，不是帳戶無關的 Gate 1 Advice 前置條件。","next":"等 Gate 1／資料條件成熟且使用者需要時再推進。","evidence":[["Gate 4 工程定義","../docs/00_core/ROADMAP_6M_ENGINEERING.md#8-gate-4portfolio-coach-v1"]]},
-      {"id":"5","title":"Signal Effectiveness／Pruning","status":"後續 · 需可判讀 evidence","tone":"deferred","summary":"需有可比較樣本、OOS／forward／paper 證據，才能保留、限制、降權或淘汰 signal。","next":"依 Gate 2／3 取得的合格 evidence 判讀，不以單次最佳參數作決策。","evidence":[["Gate 5 工程定義","../docs/00_core/ROADMAP_6M_ENGINEERING.md#9-gate-5signal-effectiveness-pruning"]]},
-      {"id":"6","title":"Position Health／Exit","status":"後續 · thesis-based","tone":"deferred","summary":"持倉維持、加減碼或退出需有可追溯 state transition、reason 與 outcome。","next":"依 6M Roadmap 前置條件排序；不啟用自動平倉。","evidence":[["Gate 6 工程定義","../docs/00_core/ROADMAP_6M_ENGINEERING.md#10-gate-6position-health-exit-engine-v1"]]},
-      {"id":"7","title":"ML Shadow Layer","status":"條件式 · 未獲啟動資格","tone":"deferred","summary":"只有在 Gate 5 有可判讀 rule baseline 並滿足 shadow 前置條件後才評估；目前研究／shadow 不計正式介入。","next":"維持獨立 ML 狀態；readiness 不等於啟動許可或 production promotion。","evidence":[["Gate 7 條件","../docs/00_core/ROADMAP_6M_ENGINEERING.md#11-gate-7ml-shadow-layer條件式"]]}
-    ],
     "flow": [
       {"title":"市場／資料日期","note":"來源、資料日、可得時間、品質", "state":"11/02 Owner 核對同日 read-only Advice；source／PIT 限制仍顯示", "className":"is-focus"},
       {"title":"候選／明確排除","note":"保留母體、排除原因與缺件", "state":"同快照候選／排除摘要核對通過；screening missing 不作來源接受", "className":"is-focus"},
@@ -739,37 +792,181 @@
       "use strict";
       const data = JSON.parse(document.getElementById("dashboardData").textContent);
       const statuses = ["未盤點", "進行中", "已完成", "阻塞", "延後"];
-      const ownerLabels = {codex:"Codex", user:"你／Owner", external:"來源／時間", deferred:"暫不派工"};
-      const phaseLabels = {now:"現在可推進", handoff:"Codex 備妥後交你", waiting:"等待外部證據／自然成熟", later:"Gate 條件成熟後", optional:"你有需要時再決定", deferred:"依賴條件未到"};
+      const ownerLabels = {codex:"Codex", user:"你／Owner", external:"來源／時間", deferred:"暫不派工", unknown:"待確認"};
       const storageKey = "baldr-project-progress-dashboard-v1";
+      const roadmapStorageKey = "baldr-project-roadmap-draft-v1";
       const aiBaselineKey = "baldr-project-progress-ai-baseline-v1";
+      const ownerStateSchema = "baldr-dashboard-owner-state.v1";
       let memoryTracking = {};
+      let memoryRoadmapDraft = {schema:"baldr-roadmap-draft.v3", sourceManifest:{}, items:{}};
       let storageAvailable = true;
+      let ownerStateMode = "loading";
+      let ownerStateInitPromise = null;
+      let ownerStateReady = false;
+      let ownerStateSaveTimer = null;
+      let ownerStateSaveChain = Promise.resolve();
+      let ownerStateSaveSequence = 0;
+      let ownerStateSaveError = "";
+      let ownerStateSavedAt = "";
       let liveStatus = null;
+      let projectControl = null;
+      let lastControlRefresh = null;
+      let controlSourceStale = false;
       let aiRequestInFlight = false;
+      let refreshSequence = 0;
+      let pendingAiSequence = null;
       const el = (id) => document.getElementById(id);
       const esc = (value) => String(value ?? "").replace(/[&<>"']/g, (char) => ({"&":"&amp;","<":"&lt;",">":"&gt;","\"":"&quot;","'":"&#39;"}[char]));
-      const getTracking = () => {
-        try { return JSON.parse(localStorage.getItem(storageKey) || "{}"); }
-        catch (_) { storageAvailable = false; return memoryTracking; }
-      };
-      const saveTracking = (next) => {
-        memoryTracking = next;
-        try { localStorage.setItem(storageKey, JSON.stringify(next)); storageAvailable = true; }
-        catch (_) { storageAvailable = false; }
+      function readLegacyOwnerState() {
+        let tracking = {}, roadmapDraft = {schema:"baldr-roadmap-draft.v3",sourceManifest:{},items:{}};
+        try {
+          const parsed = JSON.parse(localStorage.getItem(storageKey) || "{}");
+          if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) tracking = parsed;
+        } catch (_) { storageAvailable = false; }
+        try {
+          const parsed = JSON.parse(localStorage.getItem(roadmapStorageKey) || "null");
+          if (parsed && ["baldr-roadmap-draft.v1","baldr-roadmap-draft.v2","baldr-roadmap-draft.v3"].includes(parsed.schema) && parsed.items && typeof parsed.items === "object" && !Array.isArray(parsed.items)) {
+            roadmapDraft = {...parsed,schema:"baldr-roadmap-draft.v3",sourceManifest:parsed.sourceManifest || {},items:parsed.items};
+          }
+        } catch (_) { storageAvailable = false; }
+        return {tracking,roadmapDraft};
+      }
+      function writeLegacyOwnerState() {
+        try {
+          localStorage.setItem(storageKey, JSON.stringify(memoryTracking));
+          localStorage.setItem(roadmapStorageKey, JSON.stringify(memoryRoadmapDraft));
+          storageAvailable = true;
+        } catch (_) { storageAvailable = false; }
+      }
+      function ownerStatePayload() {
+        return {schema:ownerStateSchema,tracking:memoryTracking,roadmapDraft:memoryRoadmapDraft};
+      }
+      function ownerStateStatusText() {
+        if (ownerStateMode === "loading") return "正在載入個人狀態…";
+        if (ownerStateMode === "server") {
+          if (ownerStateSaveError) return storageAvailable ? "本機保存失敗；此瀏覽器副本仍保留" : "本機保存失敗；請匯出 JSON 備份";
+          const time = ownerStateSavedAt ? ` · ${new Date(ownerStateSavedAt).toLocaleTimeString("zh-TW", {hour:"2-digit",minute:"2-digit"})}` : "";
+          return (ownerStateSaveTimer ? "正在保存本機個人狀態…" : "已連接工作區本機保存") + time;
+        }
+        return storageAvailable ? "僅保存於此瀏覽器來源" : "僅暫存於目前頁面；請匯出 JSON";
+      }
+      function renderOwnerStateStatus() {
+        const node = el("roadmapSaveState");
+        if (node) node.textContent = ownerStateStatusText();
+      }
+      async function saveOwnerStateToServer() {
+        const response = await fetch("/api/personal-state", {method:"PUT",headers:{"Content-Type":"application/json"},body:JSON.stringify(ownerStatePayload()),cache:"no-store"});
+        if (!response.ok) throw new Error("本機個人狀態保存服務回覆 " + response.status);
+        const result = await response.json();
+        ownerStateSavedAt = result.savedAt || "";
+        ownerStateSaveError = "";
+        writeLegacyOwnerState();
+      }
+      function scheduleOwnerStateSave() {
+        writeLegacyOwnerState();
+        if (!ownerStateReady || ownerStateMode !== "server") { renderOwnerStateStatus(); return; }
+        clearTimeout(ownerStateSaveTimer);
+        const sequence = ++ownerStateSaveSequence;
+        ownerStateSaveTimer = setTimeout(() => {
+          ownerStateSaveTimer = null;
+          ownerStateSaveChain = ownerStateSaveChain.catch(() => {}).then(async () => {
+            if (sequence !== ownerStateSaveSequence) return;
+            try { await saveOwnerStateToServer(); }
+            catch (_) { ownerStateSaveError = "save-failed"; }
+            renderOwnerStateStatus();
+            renderTrackingSummary();
+          });
+        }, 250);
+        renderOwnerStateStatus();
+      }
+      async function initializeOwnerState() {
+        const legacy = readLegacyOwnerState();
+        memoryTracking = legacy.tracking;
+        memoryRoadmapDraft = legacy.roadmapDraft;
+        try {
+          const response = await fetch("/api/personal-state", {cache:"no-store"});
+          if (!response.ok) throw new Error("本機個人狀態服務無法讀取");
+          const result = await response.json();
+          if (result.exists) {
+            memoryTracking = result.tracking || {};
+            memoryRoadmapDraft = result.roadmapDraft || memoryRoadmapDraft;
+            ownerStateSavedAt = result.savedAt || "";
+            writeLegacyOwnerState();
+          }
+          ownerStateMode = "server";
+          ownerStateReady = true;
+          if (!result.exists && (Object.keys(memoryTracking).length || Object.keys(memoryRoadmapDraft.items || {}).length)) {
+            try { await saveOwnerStateToServer(); }
+            catch (_) { ownerStateSaveError = "save-failed"; ownerStateMode = "browser"; }
+          }
+        } catch (_) {
+          ownerStateMode = storageAvailable ? "browser" : "memory";
+          ownerStateReady = true;
+        }
+        renderOwnerStateStatus();
+        if (ownerStateMode !== "server" && !storageAvailable) toast("本機個人狀態服務未連線且瀏覽器儲存不可用；請匯出 JSON 保存。");
+      }
+      function getTracking() { return memoryTracking; }
+      function saveTracking(next) {
+        memoryTracking = next && typeof next === "object" && !Array.isArray(next) ? next : {};
+        scheduleOwnerStateSave();
         renderTrackingSummary();
-      };
+      }
+      function getRoadmapDraft() { return memoryRoadmapDraft; }
+      function saveRoadmapDraft(draft) {
+        memoryRoadmapDraft = {...draft,schema:"baldr-roadmap-draft.v3",sourceManifest:draft.sourceManifest || {},items:draft.items || {}};
+        scheduleOwnerStateSave();
+      }
       const displayDate = (date) => date.replaceAll("-", "/");
       const safeHref = (href) => esc(href);
+      const safeDraftHref = (href) => typeof href === "string" && (href.startsWith("../docs/") || href.startsWith("../project_progress_dashboard/")) ? href : "";
       const linkList = (items) => `<div class="source-links">${items.map(([label, href]) => `<a href="${safeHref(href)}" target="_blank" rel="noreferrer">${esc(label)} ↗</a>`).join("")}</div>`;
       const toast = (message) => { const node = el("toast"); node.textContent = message; node.classList.add("show"); setTimeout(() => node.classList.remove("show"), 2600); };
+      function renderMainline() {
+        const control = projectControl;
+        if (!control) {
+          el("gateMainlineSide").textContent = "尚未刷新權威狀態";
+          el("gateMainlineTitle").textContent = "目前 Gate 與主線未確認";
+          el("gateMainlineCopy").textContent = "啟動本機刷新服務並刷新，才能讀取 Snapshot、工程 Roadmap 與 QA 證據。";
+          el("gateMainlineNotice").textContent = "Gate 狀態尚未載入；未知項目不會以靜態文字推定。";
+          el("gateAsOf").innerHTML = `<span class="dot amber"></span>尚未刷新`;
+          el("gate1FlowStatus").textContent = "Gate 1 狀態待刷新";
+          return;
+        }
+        const gates = control.gates || [];
+        const gateById = Object.fromEntries(gates.map((gate) => [gate.id, gate]));
+        const gate0 = gateById["0"], gate1 = gateById["1"];
+        const asOf = control.asOf || "日期未知";
+        const staleLabel = controlSourceStale ? "上次成功刷新" : "Snapshot";
+        el("gateMainlineSide").textContent = `${staleLabel} ${asOf} · Gate 0 ${gate0?.status || "未知"} · Gate 1 ${gate1?.status || "未知"}`;
+        el("gateAsOf").innerHTML = `<span class="dot ${controlSourceStale ? "amber" : "blue"}"></span>${esc(staleLabel)} ${esc(asOf)}`;
+        el("gate1FlowStatus").textContent = `Gate 1：${gate1?.status || "未知"}${controlSourceStale ? " · 上次刷新" : ""}`;
+        const actions = control.nextActions || [];
+        const nextAction = actions.find((action) => action.phase === "now")
+          || actions.find((action) => action.phase === "waiting")
+          || actions.find((action) => action.phase === "handoff");
+        const activeGate = nextAction ? gateById[nextAction.gate] : gates.find((gate) => gate.state === "in_progress");
+        if (nextAction) {
+          el("gateMainlineTitle").textContent = `下一步追蹤工作 · Gate ${nextAction.gate || "未指定"}`;
+          el("gateMainlineCopy").textContent = `${nextAction.label || "工作項目"}：${nextAction.next || "Snapshot 尚未列出下一步描述。"}`;
+        } else if (activeGate) {
+          el("gateMainlineTitle").textContent = `目前工程主線 · Gate ${activeGate.id} ${activeGate.status || "狀態未知"}`;
+          el("gateMainlineCopy").textContent = activeGate.nextWork || activeGate.statusSummary || "Snapshot 未列出此 Gate 的下一步。";
+        } else {
+          el("gateMainlineTitle").textContent = "目前沒有明確的立即工作項目";
+          el("gateMainlineCopy").textContent = "Snapshot 未列出 now 階段任務；等待、交接與延後項目仍分開追蹤。";
+        }
+        const statuses = gates.map((gate) => `Gate ${gate.id} ${gate.status || "未知"}`).join(" · ");
+        el("gateMainlineNotice").textContent = `${controlSourceStale ? "目前顯示上次成功刷新內容。" : "狀態來自本機 Snapshot 與工程 Roadmap。"} ${statuses}。成熟度與 Exit Criteria 逐項依明確評估及證據判定。`;
+      }
       function renderHeader() {
-        const currentAsOf = liveStatus?.snapshot?.latestDate || data.asOf;
+        const currentAsOf = liveStatus?.projectControl?.asOf || liveStatus?.snapshot?.latestDate || "未刷新";
         el("metaPills").innerHTML = [
           `<span class="meta-pill"><span class="dot blue"></span>來源紀錄 ${displayDate(currentAsOf)}</span>`,
           `<span class="meta-pill"><span class="dot green"></span>來源 ${esc(data.sourceState)}</span>`,
           `<span class="meta-pill">不以測試數量推估完成率</span>`
         ].join("");
+        renderMainline();
         const statusesCount = getTracking();
         const metrics = [
           [data.groups.length, "主導覽分組", "依當前 ProductShell navigation"],
@@ -803,7 +1000,7 @@
           feed.innerHTML = "";
           return;
         }
-        el("refreshHelp").textContent = "已連線到本機唯讀服務。按刷新會重新讀取來源檔；不會執行產品任務、資料更新或模型訓練。";
+        el("refreshHelp").textContent = "已連線到本機服務。按刷新會唯讀重讀專案來源；個人狀態另存於工作區本機 JSON，不會執行產品任務、資料更新或模型訓練。";
         badge.innerHTML = `<span class="dot green"></span>已連線 · ${esc(formatTimestamp(liveStatus.refreshedAt))}`;
         const facts = [
           ["目前版本", `${liveStatus.repository.branch} · ${liveStatus.repository.commit}`, "Git HEAD；只讀取得。"],
@@ -815,7 +1012,160 @@
           ["資料讀取邊界", "唯讀本機檔案", "不查正式 DB、外部服務、排程狀態或執行中的訓練程序。"]
         ];
         host.innerHTML = facts.map(([label,value,note]) => `<article class="live-card"><div class="live-label">${esc(label)}</div><div class="live-value">${esc(value)}</div><div class="live-note">${esc(note)}</div></article>`).join("");
-        feed.innerHTML = (liveStatus.snapshot.entries || []).map((item) => `<article class="snapshot-item"><div class="snapshot-date">${esc(item.date)} · PROJECT_SNAPSHOT 最新紀錄</div><p>${esc(item.text)}</p></article>`).join("");
+        feed.innerHTML = (liveStatus.snapshot.entries || []).map((item) => `<article class="snapshot-item"><div class="snapshot-date">${esc(item.date)} · Snapshot 工作項目 ${item.id ? `· ${esc(item.id)}` : ""}</div><p>${esc(item.text)}</p></article>`).join("");
+      }
+      function sourceAnchor(source) {
+        return `<a href="${safeHref(source?.href || "#")}" target="_blank" rel="noopener noreferrer">${esc(source?.label || "開啟來源")} ↗</a>`;
+      }
+      function sourceMeta(source) {
+        return `<div class="source-meta">來源更新：${esc(formatTimestamp(source?.modifiedAt))}${source?.sha256 ? ` · SHA-256 ${esc(source.sha256.slice(0,16))}…` : " · 雜湊不可用"}</div>`;
+      }
+      function assessmentTag(state, label) {
+        const className = state === "proven" ? "focus" : state === "unmet" ? "gap" : "partial";
+        const text = label || ({proven:"已證實",unmet:"尚未滿足",unknown:"未知"}[state] || "未知");
+        return `<span class="tag ${className}">${esc(text)}</span>`;
+      }
+      function assessmentRows(rows) {
+        return `<ul class="criteria-list">${(rows || []).map((item) => `<li><div class="criterion-row">${assessmentTag(item.state,item.status)}<span>${esc(item.criterion || "版本 closeout")}</span></div><p class="criterion-note">${esc(item.evidenceNote || "沒有可追溯的範圍判讀。")}${item.assessedAt && item.assessedAt !== "未評估" ? ` · 評估日期 ${esc(item.assessedAt)}` : ""}</p>${(item.evidence || []).map(sourceAnchor).join(" ")}</li>`).join("") || "<li>原始版本規劃未列明可解析條件。</li>"}</ul>`;
+      }
+      function renderProjectControl() {
+        projectControl = liveStatus?.projectControl || projectControl;
+        if (!projectControl) {
+          el("controlAsOf").textContent = "尚未刷新";
+          el("releaseCards").innerHTML = `<article class="control-card"><h3>需要本機刷新服務</h3><p>本頁透過唯讀 API 讀取 Git tags、Snapshot、Roadmap 與 QA。啟動 Open Dashboard.cmd 後按「刷新專案狀態」。</p></article>`;
+          el("maturityCards").innerHTML = el("controlGates").innerHTML = el("roadmapItems").innerHTML = `<article class="control-card"><p>目前來源未載入，未確認狀態不會推估。</p></article>`;
+          el("controlSources").innerHTML = "";
+          el("controlSourceMeta").textContent = "來源更新時間尚未讀取。";
+          el("controlConflicts").textContent = "刷新後才檢查 Snapshot 與 Release QA 的範圍差異。";
+          el("roadmapSaveState").textContent = "尚未載入來源";
+          return;
+        }
+        el("controlAsOf").textContent = `${controlSourceStale ? "上次成功刷新" : "Snapshot"} ${projectControl.asOf || "未知"} · ${formatTimestamp(lastControlRefresh)}`;
+        el("controlConflicts").classList.toggle("stale-notice", controlSourceStale);
+        const formal = projectControl.release?.formal || [];
+        const candidate = projectControl.release?.candidate || {};
+        const formalCards = formal.length ? formal.map((item) => `<article class="control-card"><div class="control-meta"><span class="state-pill"><span class="dot green"></span>正式 Git Tag</span></div><h3>${esc(item.tag)}</h3><p>Tag 指向 commit <code>${esc(item.commit)}</code></p><p>${esc(item.status)}</p>${(item.evidence || []).map(sourceAnchor).join(" ")}</article>`).join("") : `<article class="control-card"><div class="control-meta"><span class="state-pill"><span class="dot amber"></span>沒有偵測到正式版本 tag</span></div><h3>未找到 vX.Y.Z Git tag</h3><p>不以目前 HEAD、工作目錄版本或 RC 名稱推定正式發布。</p></article>`;
+        const qaLabels = {V2_SOURCE_ENGINEERING_COMPLETE:"候選範圍工程完成",V2_FINAL_RC_AUTOMATED_VERIFIED:"Final RC 自動驗證通過",NATIVE_SMOKE_NOT_EXECUTED:"Native smoke 尚未執行",OWNER_UAT_NOT_PERFORMED:"候選包 Owner UAT 尚未執行",FINANCIAL_QUALIFICATION_PARTIAL:"金融來源資格仍為部分完成"};
+        const rc = `<article class="control-card"><div class="control-meta"><span class="state-pill"><span class="dot amber"></span>候選版本 · 非正式 Release</span></div><h3>V2 · ${esc(candidate.buildId || "未解析")}</h3><p>Source commit：<code>${esc(candidate.sourceCommit || "未解析")}</code></p><p>${esc(candidate.status || "狀態待核")}</p><ul>${(candidate.qa || []).map((item) => `<li>${esc(qaLabels[item] || item)}</li>`).join("")}</ul><p class="evidence-box">${esc(candidate.snapshotNote || "Snapshot 未提供候選接受摘要")}</p>${(candidate.evidence || []).map(sourceAnchor).join(" ")}</article>`;
+        el("releaseCards").innerHTML = formalCards + rc;
+        const versions = projectControl.versions || [];
+        el("maturityCards").innerHTML = versions.length ? versions.map((item) => `<article class="control-card"><div class="control-meta"><span class="state-pill"><span class="dot ${item.maturityState === "unmet" ? "amber" : item.maturityState === "proven" ? "green" : "blue"}"></span>${esc(item.version)}</span><span class="tag">成熟度獨立於工程 Gate</span></div><h3>${esc(item.title)}</h3><p>${esc(item.purpose)}</p><p><strong>版本狀態：</strong>${esc(item.maturityStatus)}</p><details><summary>最低能力逐項狀態</summary>${assessmentRows(item.capabilityStatuses)}</details><details><summary>版本 Closeout 驗收（獨立判定）</summary>${assessmentRows(item.acceptanceStatuses)}<p><strong>版本 Closeout：</strong>${assessmentTag(item.maturityState,item.maturityStatus)}</p></details><details><summary>可追溯的版本證據</summary>${(item.evidence || []).map((entry) => `<p class="evidence-box">${esc(entry.text)}</p>`).join("")}${(item.evidenceSources || []).length ? item.evidenceSources.map(sourceAnchor).join(" ") : `<p class="evidence-box">沒有已登記的版本條件證據；相關 Gate／QA 不會自動視為成熟度驗收。</p>`}</details>${sourceAnchor(item.source)}${sourceMeta(item.source)}</article>`).join("") : `<article class="control-card"><p>版本內容未能解析，請從來源連結核對。</p></article>`;
+        const gates = projectControl.gates || [];
+        el("controlGates").innerHTML = gates.map((gate) => {
+          const achieved = gate.achievedEvidence || [];
+          const blockers = gate.openBlockers || [];
+          const evidencePanel = `<div class="control-meta"><span class="tag focus">已證實的範圍證據</span></div><ul>${achieved.map((entry) => `<li>${esc(entry)}</li>`).join("") || "<li>尚無已登記的 Gate evidence claim。</li>"}</ul><div class="control-meta"><span class="tag partial">尚未滿足的條件</span></div><ul>${blockers.map((entry) => `<li>${esc(entry)}</li>`).join("") || "<li>Snapshot 未登記明確 unmet claim；這不代表所有條件通過。</li>"}</ul><p class="evidence-box">${esc(gate.progressEvidence || "Snapshot 無此 Gate 摘錄")}</p>`;
+          const dotClass = gate.state === "accepted_limited" ? "green" : ["in_progress","conditional"].includes(gate.state) ? "amber" : "blue";
+          return `<article class="control-card"><div class="control-meta"><span class="state-pill"><span class="dot ${dotClass}"></span>Gate ${esc(gate.id)} · ${esc(gate.status)}</span><span class="tag">Snapshot 評估：${esc(gate.assessedAt || "未知")}</span></div><h3>${esc(gate.name)}</h3><p>${esc(gate.goal)}</p><p>${esc(gate.statusSummary || "沒有 Snapshot 狀態分類；整體狀態未知。")}</p><details ${gate.id === "2" ? "open" : ""}><summary>目前進度、已達證據與未結案事項</summary>${evidencePanel}</details><details><summary>Exit Criteria（逐項來源映射）</summary>${assessmentRows(gate.criterionStatuses)}</details><details><summary>前置依賴</summary><ul>${(gate.dependencies || []).map((entry) => `<li>${esc(entry)}</li>`).join("") || "<li>原文件未列出或未能解析。</li>"}</ul></details><p><strong>下一步：</strong>${esc(gate.nextWork)}</p>${(gate.evidence || []).map(sourceAnchor).join(" ")}</article>`;
+        }).join("") || `<article class="control-card"><p>工程 Gate 來源未能解析，狀態待核。</p></article>`;
+        renderRoadmapDraft();
+        el("controlSources").innerHTML = (projectControl.sources || []).map(sourceAnchor).join(" · ");
+        el("controlSourceMeta").innerHTML = (projectControl.sources || []).map((source) => `${esc(source.label)}：${esc(formatTimestamp(source.modifiedAt))} · ${source.sha256 ? esc(source.sha256.slice(0,12)) : "hash 未取得"}`).join("<br>");
+        const conflicts = projectControl.conflicts || [];
+        const stale = controlSourceStale ? `<p><strong>刷新失敗：</strong>目前顯示的是 ${esc(formatTimestamp(lastControlRefresh))} 成功讀取的舊資料，請重啟或檢查本機服務後再刷新。</p>` : "";
+        const warnings = projectControl.projectionWarnings || [];
+        el("controlConflicts").innerHTML = stale + (conflicts.length ? `<strong>來源差異需分層判讀</strong><ul>${conflicts.map((item) => `<li>${esc(item.text)} ${(item.sources || []).map(sourceAnchor).join(" ")}</li>`).join("")}</ul>` : `<strong>未偵測到已編碼的來源衝突。</strong><br>這不代表 Markdown 語意已全面自動比對；有疑義時請開啟原始來源。`) + (warnings.length ? `<p><strong>來源表格解析警示：</strong></p><ul>${warnings.map((item) => `<li>${esc(item)}</li>`).join("")}</ul>` : "");
+      }
+      function draftEntry(id) { return getRoadmapDraft().items[id] || {status:"unselected",priority:9999,targetVersion:"",note:""}; }
+      function isRoadmapSelected(status) { return status === "candidate" || status === "owner_approved"; }
+      function renderRoadmapDraft() {
+        const items = projectControl?.roadmapItems || [];
+        const draft = getRoadmapDraft();
+        const categories = [...new Set(items.map((item) => item.category))];
+        const categoryFilter = el("roadmapCategory");
+        const selectedCategory = categoryFilter.value || "all";
+        categoryFilter.innerHTML = `<option value="all">所有分類</option>${categories.map((category) => `<option value="${esc(category)}">${esc(category)}</option>`).join("")}`;
+        if ([...categoryFilter.options].some((option) => option.value === selectedCategory)) categoryFilter.value = selectedCategory;
+        const query = (el("roadmapSearch").value || "").trim().toLocaleLowerCase();
+        const statusFilter = el("roadmapStatus").value || "all";
+        const versionOptions = (projectControl?.versions || []).map((version) => `<option value="${esc(version.version)}">${esc(version.version)}</option>`).join("");
+        const visible = items.filter((item) => {
+          const entry = draftEntry(item.id);
+          const haystack = [item.title,item.category,item.sourceText,...(item.dependencies || [])].join(" ").toLocaleLowerCase();
+          return (!query || haystack.includes(query)) && (selectedCategory === "all" || item.category === selectedCategory) && (statusFilter === "all" || entry.status === statusFilter || (statusFilter === "unselected" && entry.status === "unselected"));
+        }).sort((a,b) => {
+          const ea=draftEntry(a.id), eb=draftEntry(b.id);
+          const rank={owner_approved:0,candidate:1,deferred:2,cancelled:3,unselected:4};
+          const sa=rank[ea.status] ?? 4, sb=rank[eb.status] ?? 4;
+          return sa-sb || (ea.priority||9999)-(eb.priority||9999) || a.title.localeCompare(b.title,"zh-Hant");
+        });
+        const candidates = items.filter((item) => isRoadmapSelected(draftEntry(item.id).status)).sort((a,b) => draftEntry(a.id).priority-draftEntry(b.id).priority);
+        const renderedItems = visible.map((item) => {
+          const entry = draftEntry(item.id), selected = isRoadmapSelected(entry.status);
+          const candidateIndex = candidates.findIndex((candidate) => candidate.id === item.id);
+          const disabledUp = !selected || candidateIndex <= 0, disabledDown = !selected || candidateIndex === candidates.length-1;
+          const statusLabel = entry.status === "owner_approved" ? `Owner 已批准 · 規劃順位 ${candidateIndex+1}` : selected ? `候選順位 ${candidateIndex+1}` : entry.status === "deferred" ? "個人草稿：延後" : entry.status === "cancelled" ? "個人草稿：取消" : "尚未選取";
+          return `<article class="roadmap-item ${selected ? "is-selected" : ""} ${entry.status === "deferred" ? "is-deferred" : ""}"><div class="roadmap-head"><div><div class="control-meta"><span class="tag">${esc(item.category)}</span><span class="tag">${esc(statusLabel)}</span></div><div class="roadmap-title">${esc(item.title)}</div><p>${esc(item.sourceText)}</p><p><strong>依賴：</strong>${esc((item.dependencies || []).join("；") || "原始規劃未列出")}</p>${sourceAnchor(item.source)}</div><label class="state-pill"><input type="checkbox" data-roadmap-check="${esc(item.id)}" ${selected ? "checked" : ""} aria-label="將 ${esc(item.title)} 加入個人候選清單">加入候選</label></div><div class="roadmap-fields"><label>個人狀態<select data-roadmap-status="${esc(item.id)}"><option value="unselected" ${entry.status === "unselected" ? "selected" : ""}>未選取</option><option value="candidate" ${entry.status === "candidate" ? "selected" : ""}>候選</option><option value="owner_approved" ${entry.status === "owner_approved" ? "selected" : ""}>Owner 已批准（規劃意向）</option><option value="deferred" ${entry.status === "deferred" ? "selected" : ""}>延後</option><option value="cancelled" ${entry.status === "cancelled" ? "selected" : ""}>取消</option></select></label><label>目標成熟度版本<select data-roadmap-version="${esc(item.id)}"><option value="">未指定</option>${versionOptions}</select></label><label>個人備註<input data-roadmap-note="${esc(item.id)}" maxlength="400" value="${esc(entry.note || "")}" aria-label="${esc(item.title)} 個人備註"></label><div class="priority-controls" aria-label="候選排序"><button class="button" type="button" data-roadmap-move="${esc(item.id)}| -1" ${disabledUp ? "disabled" : ""} aria-label="${esc(item.title)} 優先順序上移">↑</button><button class="button" type="button" data-roadmap-move="${esc(item.id)}| 1" ${disabledDown ? "disabled" : ""} aria-label="${esc(item.title)} 優先順序下移">↓</button></div></div></article>`;
+        }).join("") || `<article class="control-card"><p>沒有符合篩選條件的規劃項目。</p></article>`;
+        const knownIds = new Set(items.map((item) => item.id));
+        const orphaned = Object.entries(draft.items).filter(([id,entry]) => !knownIds.has(id) && entry && (entry.status !== "unselected" || entry.note || entry.sourceTitle));
+        const orphanCards = orphaned.map(([id,entry]) => `<article class="roadmap-item is-deferred"><div class="roadmap-title">${esc(entry.sourceTitle || "來源項目已不在目前 Roadmap 清冊")}</div><p>保留來源 ID：<code>${esc(entry.sourceId || id)}</code> · 個人狀態：${esc(entry.status || "未選取")}</p><p>${esc(entry.note || "沒有備註；來源改名或移除後不會自動重新配對。")}</p>${safeDraftHref(entry.sourceHref) ? `<a href="${safeHref(safeDraftHref(entry.sourceHref))}" target="_blank" rel="noopener noreferrer">開啟原來源 ↗</a>` : ""}<button class="button" type="button" data-roadmap-remove-orphan="${esc(id)}">移除此舊草稿</button></article>`).join("");
+        el("roadmapItems").innerHTML = renderedItems + orphanCards;
+        for (const select of document.querySelectorAll("[data-roadmap-version]")) select.value = draft.items[select.dataset.roadmapVersion]?.targetVersion || "";
+        renderOwnerStateStatus();
+        document.querySelectorAll("[data-roadmap-check]").forEach((node) => node.addEventListener("change", () => setRoadmapStatus(node.dataset.roadmapCheck, node.checked ? "candidate" : "unselected")));
+        document.querySelectorAll("[data-roadmap-status]").forEach((node) => node.addEventListener("change", () => setRoadmapStatus(node.dataset.roadmapStatus, node.value)));
+        document.querySelectorAll("[data-roadmap-version]").forEach((node) => node.addEventListener("change", () => updateRoadmapEntry(node.dataset.roadmapVersion, {targetVersion:node.value})));
+        document.querySelectorAll("[data-roadmap-note]").forEach((node) => node.addEventListener("input", () => {
+          const draft=getRoadmapDraft(); const id=node.dataset.roadmapNote; const source=(projectControl?.roadmapItems || []).find((item)=>item.id===id); const prior=draft.items[id] || {status:"unselected",priority:9999,targetVersion:"",note:""};
+          if(source) Object.assign(prior,{sourceId:source.sourceId || source.id,sourceTitle:source.title,sourceHref:source.source?.href || ""});
+          draft.items[id]={...prior,note:node.value.slice(0,400)}; saveRoadmapDraft(draft);
+        }));
+        document.querySelectorAll("[data-roadmap-move]").forEach((node) => node.addEventListener("click", () => { const splitAt=node.dataset.roadmapMove.lastIndexOf("|"); const id=node.dataset.roadmapMove.slice(0,splitAt); const delta=node.dataset.roadmapMove.slice(splitAt+1).trim(); moveRoadmapItem(id,Number(delta)); }));
+        document.querySelectorAll("[data-roadmap-remove-orphan]").forEach((node) => node.addEventListener("click", () => { const draft=getRoadmapDraft(); delete draft.items[node.dataset.roadmapRemoveOrphan]; saveRoadmapDraft(draft); renderRoadmapDraft(); }));
+      }
+      function updateRoadmapEntry(id, patch) {
+        const draft = getRoadmapDraft(); const source = (projectControl?.roadmapItems || []).find((item) => item.id === id); const prior = draft.items[id] || {status:"unselected",priority:9999,targetVersion:"",note:""};
+        if (source) Object.assign(prior,{sourceId:source.sourceId || source.id,sourceTitle:source.title,sourceHref:source.source?.href || ""});
+        draft.items[id] = {...prior,...patch}; saveRoadmapDraft(draft); renderRoadmapDraft();
+      }
+      function setRoadmapStatus(id, status) {
+        if (!["unselected","candidate","owner_approved","deferred","cancelled"].includes(status)) return;
+        const draft = getRoadmapDraft(); const source = (projectControl?.roadmapItems || []).find((item) => item.id === id); const prior = draft.items[id] || {status:"unselected",priority:9999,targetVersion:"",note:""};
+        if (source) Object.assign(prior,{sourceId:source.sourceId || source.id,sourceTitle:source.title,sourceHref:source.source?.href || ""});
+        if (status === "owner_approved" && prior.status !== "owner_approved") {
+          if (prior.status !== "candidate") { toast("先將項目加入候選，再明確批准規劃方向。"); renderRoadmapDraft(); return; }
+          if (!confirm("將此項目標記為 Owner 已批准的規劃意向？這不會改寫正式 Roadmap、承諾發布日期或啟動任何 Agent。")) { renderRoadmapDraft(); return; }
+        }
+        if (isRoadmapSelected(status) && !isRoadmapSelected(prior.status)) {
+          const priorities = Object.values(draft.items).filter((item) => isRoadmapSelected(item?.status)).map((item) => Number(item.priority)||0);
+          prior.priority = Math.max(0,...priorities)+1;
+        }
+        draft.items[id] = {...prior,status}; saveRoadmapDraft(draft); renderRoadmapDraft();
+      }
+      function moveRoadmapItem(id, delta) {
+        const draft=getRoadmapDraft(); const candidates=(projectControl?.roadmapItems||[]).filter((item)=>isRoadmapSelected(draftEntry(item.id).status)).sort((a,b)=>draftEntry(a.id).priority-draftEntry(b.id).priority);
+        const index=candidates.findIndex((item)=>item.id===id), target=index+delta;
+        if(index<0||target<0||target>=candidates.length)return;
+        const first=draft.items[candidates[index].id], second=draft.items[candidates[target].id];
+        [first.priority,second.priority]=[second.priority,first.priority]; saveRoadmapDraft(draft); renderRoadmapDraft();
+      }
+      function exportRoadmapDraft() {
+        const draft=getRoadmapDraft();
+        const sourceManifest=Object.fromEntries((projectControl?.roadmapItems || []).map((item)=>[item.id,{sourceId:item.sourceId || item.id,title:item.title,kind:item.kind,href:item.source?.href || ""}]));
+        const payload={schema:"baldr-roadmap-draft.v3",exportedAt:new Date().toISOString(),sourceAsOf:projectControl?.asOf||null,sourceManifest,items:draft.items};
+        download("baldr-roadmap-owner-draft.json",JSON.stringify(payload,null,2),"application/json;charset=utf-8");
+      }
+      function importRoadmapDraft(file) {
+        const reader=new FileReader(); reader.onload=()=>{
+          try {
+            const incoming=JSON.parse(String(reader.result||"{}").replace(/^\uFEFF/,""));
+            if(!["baldr-roadmap-draft.v1","baldr-roadmap-draft.v2","baldr-roadmap-draft.v3"].includes(incoming.schema)||!incoming.items||typeof incoming.items!=="object"||Array.isArray(incoming.items))throw new Error("檔案不是支援的 Roadmap 草稿格式");
+            if(!confirm("以匯入檔取代目前 Dashboard 保存的個人 Roadmap 草稿？建議先匯出備份。"))return;
+            const importedApproval=Object.values(incoming.items).some((item)=>item&&item.status==="owner_approved");
+            const preserveApproval=!importedApproval||confirm("匯入檔含有 Owner 已批准的規劃意向。是否保留這些標記？它們不會改寫正式 Roadmap 或啟動 Agent。");
+            const valid=Object.create(null);
+            const manifest=incoming.sourceManifest&&typeof incoming.sourceManifest==="object"&&!Array.isArray(incoming.sourceManifest)?incoming.sourceManifest:{};
+            for(const [id,value] of Object.entries(incoming.items)){
+              if(!value||typeof value!=="object"||Array.isArray(value))continue;
+              const status=["unselected","candidate","owner_approved","deferred","cancelled"].includes(value.status)?value.status:"unselected";
+              const safeStatus=status==="owner_approved"&&!preserveApproval?"candidate":status;
+              const source=Object.hasOwn(manifest,id)&&manifest[id]&&typeof manifest[id]==="object"?manifest[id]:{};
+              valid[String(id).slice(0,180)]={status:safeStatus,priority:Math.max(1,Math.min(999999,Number.parseInt(value.priority,10)||9999)),targetVersion:String(value.targetVersion||"").slice(0,24),note:String(value.note||"").slice(0,400),sourceId:String(value.sourceId||source.sourceId||"").slice(0,180),sourceTitle:String(value.sourceTitle||source.title||"").slice(0,240),sourceHref:safeDraftHref(value.sourceHref||source.href||"")};
+            }
+            saveRoadmapDraft({schema:"baldr-roadmap-draft.v3",sourceManifest:{},items:valid}); renderRoadmapDraft(); toast(`已匯入 ${Object.keys(valid).length} 筆個人草稿；不會改寫正式 Roadmap。`);
+          }catch(error){toast(`匯入失敗：${error.message}`);}
+        }; reader.readAsText(file,"utf-8");
       }
       function renderMl() {
         const ml = data.ml;
@@ -885,9 +1235,10 @@
         data.routes = routes;
       }
       function createAiContext() {
+        const control = liveStatus?.projectControl || {};
         return {
           refreshedAt: liveStatus.refreshedAt,
-          asOf: data.asOf,
+          asOf: liveStatus?.projectControl?.asOf || liveStatus?.snapshot?.latestDate || "未知",
           repository: liveStatus.repository,
           routeSchema: liveStatus.routeSchema,
           snapshot: liveStatus.snapshot,
@@ -896,11 +1247,12 @@
             inventoryAvailable: liveStatus.storage?.inventoryAvailable,
             inventoryStatus: liveStatus.storage?.inventoryStatus,
             limited: liveStatus.storage?.limited,
-            locations: (liveStatus.storage?.locations || []).map(({name,status,totalBytes,freeBytes}) => ({name,status,totalBytes,freeBytes})),
+            locations: (liveStatus.storage?.locations || []).map(({name,status}) => ({name,status})),
             artifacts: (liveStatus.storage?.artifacts || []).slice(0,16).map(({name,status,complete}) => ({name,status,complete}))
           },
-          gates: data.productGates.map((gate) => ({id:gate.id,title:gate.title,status:gate.status,summary:gate.summary,next:gate.next,evidence:(gate.evidence || []).map(([label]) => label)})),
-          blockers: data.blockers.map((block,index) => ({id:'B' + (index + 1),label:block.label,state:block.state,ownerType:block.ownerType,phase:block.phase,text:block.text,next:block.next,routes:block.routes,evidence:(block.evidence || []).map(([label]) => label)})),
+          gates: (control.gates || []).map((gate) => ({id:gate.id,name:gate.name,state:gate.state,status:gate.status,statusSummary:gate.statusSummary,goal:gate.goal,nextWork:gate.nextWork,criterionStatuses:gate.criterionStatuses,achievedEvidence:gate.achievedEvidence,openBlockers:gate.openBlockers,dependencies:gate.dependencies,evidence:(gate.evidence || []).map((item) => item.label)})),
+          versions: (control.versions || []).map((version) => ({version:version.version,title:version.title,maturityState:version.maturityState,maturityStatus:version.maturityStatus,capabilityStatuses:version.capabilityStatuses,acceptanceStatuses:version.acceptanceStatuses})),
+          blockers: (control.nextActions || []).map((action) => ({id:action.id,label:action.label,state:action.state,stateCode:action.stateCode,ownerType:action.ownerType,phase:action.phase,gate:action.gate,text:action.text,next:action.next,assignmentStatus:action.assignmentStatus,evidence:(action.evidence || []).map((item) => item.label)})),
           routes: data.routes.map((route) => ({id:route.id,label:route.label,workspace:route.workspace,connection:route.connection,acceptance:route.acceptance,services:route.services,sources:route.sources,display:route.display,gaps:route.gaps}))
         };
       }
@@ -914,6 +1266,7 @@
           storage: JSON.stringify(context.storage),
           gateCards: JSON.stringify(context.gates),
           blockerCards: JSON.stringify(context.blockers),
+          maturityCards: JSON.stringify(context.versions),
           routeCards: JSON.stringify(context.routes)
         };
         let previous = null;
@@ -942,12 +1295,13 @@
           storage: context.storage,
           gateCards: context.gates,
           blockerCards: context.blockers,
+          maturityCards: context.versions,
           routeCards: context.routes
         };
-        return {context,current:{fingerprints,summary}};
+        return {context,current:{fingerprints,summary},previousInsight:previous?.insight || null};
       }
-      function saveAiRefreshBaseline(current) {
-        try { localStorage.setItem(aiBaselineKey, JSON.stringify(current)); } catch (_) {}
+      function saveAiRefreshBaseline(current, insight) {
+        try { localStorage.setItem(aiBaselineKey, JSON.stringify({...current,insight})); } catch (_) {}
       }
       function aiSourceMarkup(sourceIds) {
         const refs = {
@@ -956,11 +1310,15 @@
           h20_ml_receipt: [['H20 ML QA 收據','../docs/06_qa/BALDR_A02_H20_GROSS_MODEL_20261006.md']],
           allocation_ml_receipt: [['Allocation H5 訓練 QA','../docs/06_qa/RESTATED_ALLOCATION_REPAIR_TRAINING_2026_09_23.md']],
           storage_inspection: [['唯讀儲存盤點','../project_progress_dashboard/README.md#開啟與刷新']],
-          dashboard_gate_cards: data.productGates.flatMap((gate) => gate.evidence || []).slice(0,10),
-          dashboard_blockers: data.blockers.flatMap((block) => block.evidence || []).slice(0,10),
+          dashboard_gate_cards: (liveStatus?.projectControl?.gates || []).flatMap((gate) => gate.evidence || []).slice(0,10),
+          dashboard_blockers: (liveStatus?.projectControl?.nextActions || []).flatMap((block) => block.evidence || []).slice(0,10),
           dashboard_route_map: [['頁籤服務／來源清冊','../project_progress_dashboard/README.md#來源與狀態界線']]
         };
-        const rendered = [...new Set((sourceIds || []).filter((id) => Object.hasOwn(refs,id)))].flatMap((id) => refs[id]).map(([label,href]) => '<a href="' + safeHref(href) + '" target="_blank" rel="noreferrer">' + esc(label) + ' ↗</a>');
+        const rendered = [...new Set((sourceIds || []).filter((id) => Object.hasOwn(refs,id)))].flatMap((id) => refs[id]).map((item) => {
+          const label = Array.isArray(item) ? item[0] : item?.label;
+          const href = Array.isArray(item) ? item[1] : item?.href;
+          return '<a href="' + safeHref(href || "#") + '" target="_blank" rel="noreferrer">' + esc(label || "開啟來源") + ' ↗</a>';
+        });
         return rendered.length ? '<div class="ai-meta">依據：' + rendered.join(' · ') + '</div>' : '';
       }
       function renderAiInsight(result) {
@@ -971,7 +1329,7 @@
           const parts = [
             '<p class="ai-summary">' + esc(result.summary) + ' <span class="ai-meta">AI 自評信心：' + esc(result.confidence || '低') + ' · 模型：' + esc(result.model || liveStatus?.gemini?.model || 'Gemini') + ' · 依據刷新：' + esc(formatTimestamp(liveStatus?.refreshedAt)) + '</span></p>'
           ];
-          const changedLabels = {snapshot:'專案狀態摘要',routes:'UI 路由定義',h20Ml:'H20 ML 收據',allocationMl:'Allocation H5 收據',storage:'儲存盤點',gateCards:'Gate 清冊',blockerCards:'卡點責任清冊',routeCards:'子頁服務／來源清冊'};
+          const changedLabels = {snapshot:'專案狀態與工作清冊',routes:'UI 路由定義',h20Ml:'H20 ML 收據',allocationMl:'Allocation H5 收據',storage:'儲存盤點',gateCards:'Gate 清冊',blockerCards:'下一步責任清冊',maturityCards:'成熟度條件',routeCards:'子頁服務／來源清冊'};
           const changedNames = (result.changedSourceCategories || []).map((key) => changedLabels[key] || key);
           const comparisonText = !result.comparisonBaseFound
             ? '首次分析：已建立後續變更比較基準。'
@@ -996,25 +1354,39 @@
           : '';
         host.innerHTML = '<div class="ai-empty">' + esc((result.message || '本機資料已刷新；AI 摘要尚未執行。') + retryNote) + '</div>';
       }
-      async function requestAiInsight() {
-        if (!liveStatus || aiRequestInFlight) return;
+      async function requestAiInsight(sequence) {
+        if (!liveStatus) return;
+        if (aiRequestInFlight) { pendingAiSequence = sequence; return; }
         if (!liveStatus.gemini?.configured) {
           renderAiInsight({status:'not_configured',message:'本機刷新已完成。要啟用 Gemini，請把 API key 加入 project_progress_dashboard/.env.local，之後再按刷新。'});
           return;
         }
         aiRequestInFlight = true;
         renderAiInsight({status:'configured',message:'本機資料已刷新；正在請 Gemini 整理變化、卡點與下一步候選…'});
+        const requestRefreshAt = liveStatus.refreshedAt;
         try {
-          const {context,current} = addAiRefreshDiff(createAiContext());
+          const {context,current,previousInsight} = addAiRefreshDiff(createAiContext());
+          const categories = context.refreshDiff.changedSources || [];
+          const sameModel = previousInsight?.model === liveStatus.gemini.model;
+          if (context.refreshDiff.baselineFound && !categories.length && previousInsight?.status === 'ready' && sameModel) {
+            if (liveStatus?.refreshedAt === requestRefreshAt && sequence === refreshSequence) {
+              renderAiInsight({...previousInsight,cached:true,comparisonBaseFound:true,changedSourceCategories:[]});
+            }
+            return;
+          }
           const response = await fetch('/api/ai-insight', {method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(context),cache:'no-store'});
           if (!response.ok) throw new Error('本機分析服務回覆 ' + response.status);
           const result = await response.json();
+          if (liveStatus?.refreshedAt !== requestRefreshAt || sequence !== refreshSequence) return;
           renderAiInsight(result);
-          if (result.status === 'ready') saveAiRefreshBaseline(current);
+          if (result.status === 'ready') saveAiRefreshBaseline(current,result);
         } catch (_) {
-          renderAiInsight({status:'unavailable',message:'本機刷新已完成，但 AI 分析連線失敗。請確認 Dashboard server 仍在執行；本機狀態仍可使用。'});
+          if (liveStatus?.refreshedAt === requestRefreshAt && sequence === refreshSequence) renderAiInsight({status:'unavailable',message:'本機刷新已完成，但 AI 分析連線失敗。請確認 Dashboard server 仍在執行；本機狀態仍可使用。'});
         } finally {
           aiRequestInFlight = false;
+          const pending = pendingAiSequence;
+          pendingAiSequence = null;
+          if (pending !== null && pending === refreshSequence) void requestAiInsight(pending);
         }
       }
       async function refreshProjectStatus({quiet = false} = {}) {
@@ -1022,60 +1394,96 @@
         button.disabled = true;
         button.textContent = "讀取中…";
         try {
+          if (!ownerStateInitPromise) ownerStateInitPromise = initializeOwnerState();
+          await ownerStateInitPromise;
           const response = await fetch("/api/refresh", {cache:"no-store"});
           if (!response.ok) throw new Error(`本機服務回覆 ${response.status}`);
           const result = await response.json();
           if (result.schema !== "baldr-dashboard-refresh.v1") throw new Error("刷新資料格式不相容");
           liveStatus = result;
+          refreshSequence += 1;
+          controlSourceStale = false;
+          lastControlRefresh = result.refreshedAt;
+          projectControl = result.projectControl || projectControl;
           reconcileRouteSchema(result.routeSchema);
-          renderHeader(); renderLiveStatus(); renderBlockers(); renderRoutes(); renderKeys(); renderMl(); renderStorage(); renderTrackingSummary();
+          renderHeader(); renderLiveStatus(); renderGateBoard(); renderFlow(); renderOwnershipSummary(); renderBlockers(); renderRoutes(); renderKeys(); renderMl(); renderStorage(); renderTrackingSummary(); renderProjectControl();
           if (quiet) renderAiInsight({status:result.gemini?.configured ? 'configured' : 'not_configured',message:result.gemini?.configured ? 'Gemini API key 已在伺服器端設定（' + result.gemini.model + '）。手動刷新時才會送出狀態摘要分析。' : '本機來源已刷新；尚未設定 Gemini API key。'});
           toast("已從目前工作樹與狀態文件刷新；個人追蹤狀態已保留。");
         } catch (error) {
+          controlSourceStale = Boolean(projectControl);
           liveStatus = null;
-          renderHeader(); renderLiveStatus(); renderMl(); renderStorage();
+          renderHeader(); renderLiveStatus(); renderGateBoard(); renderFlow(); renderOwnershipSummary(); renderBlockers(); renderRoutes(); renderTrackingSummary(); renderMl(); renderStorage(); renderProjectControl();
           if (!quiet) toast("無法連到本機刷新服務。請雙擊 Open Dashboard.cmd 啟動，再按刷新。");
         } finally {
           button.disabled = false;
           button.textContent = "刷新專案狀態";
         }
-        if (!quiet) void requestAiInsight();
+        if (!quiet) void requestAiInsight(refreshSequence);
       }
       function renderFlow() {
-        el("flow").innerHTML = data.flow.map((step, i) => `<article class="flow-node ${esc(step.className)}"><div class="flow-step">STEP 0${i + 1}</div><div class="flow-title">${esc(step.title)}</div><div class="flow-note">${esc(step.note)}<br><strong>${esc(step.state)}</strong></div></article>`).join("");
+        const gates = Object.fromEntries((projectControl?.gates || []).map((gate) => [gate.id,gate]));
+        const versions = Object.fromEntries((projectControl?.versions || []).map((version) => [version.version,version]));
+        const gate3 = gates["3"], gate1 = gates["1"], gate2 = gates["2"], gate7 = gates["7"], maturity33 = versions["V3.3"];
+        const liveStates = projectControl ? [
+          `Gate 3：${gate3?.status || "未知"} · ${gate3?.statusSummary || "沒有 Snapshot 狀態"}`,
+          gate3 ? `Exit Criteria 尚有 ${(gate3.criterionStatuses || []).filter((item) => item.state !== "proven").length} 項未證實；候選資料不自動升格。` : "來源接受狀態未知，需刷新後核對。",
+          `Gate 1：${gate1?.status || "未知"}；Gate 2：${gate2?.status || "未知"}。${gate2?.nextWork || "下一步尚未記錄。"}`,
+          `Gate 7：${gate7?.status || "未知"}；V3.3：${maturity33?.maturityStatus || "未知"}`
+        ] : data.flow.map(() => "尚未刷新權威專案狀態；請按刷新載入。");
+        el("flow").innerHTML = data.flow.map((step, i) => `<article class="flow-node ${esc(step.className)}"><div class="flow-step">STEP 0${i + 1}</div><div class="flow-title">${esc(step.title)}</div><div class="flow-note">${esc(step.note)}<br><strong>${esc(liveStates[i])}</strong></div></article>`).join("");
       }
       function renderGateBoard() {
-        el("gateBoard").innerHTML = data.productGates.map((gate) => `
-          <article class="gate-card ${esc(gate.tone)}">
-            <div class="gate-top"><span class="gate-code">GATE ${esc(gate.id)}</span><span class="gate-state">${esc(gate.status)}</span></div>
-            <h3>${esc(gate.title)}</h3>
-            <p>${esc(gate.summary)}</p>
-            <div class="gate-next"><strong>下一步：</strong>${esc(gate.next)}</div>
-            ${linkList(gate.evidence)}
-          </article>`).join("");
+        const current = projectControl?.gates || liveStatus?.projectControl?.gates;
+        if (Array.isArray(current) && current.length) {
+          el("gateBoard").innerHTML = current.map((gate) => `
+            <article class="gate-card ${esc(gate.tone || "unknown")}">
+              <div class="gate-top"><span class="gate-code">GATE ${esc(gate.id)}</span><span class="gate-state">${esc(gate.status)}${controlSourceStale ? " · 上次刷新" : ""}</span></div>
+              <h3>${esc(gate.name)}</h3><p>${esc(gate.goal)}</p><div class="gate-next"><strong>Snapshot 評估：</strong>${esc(gate.statusSummary || "狀態未知")}</div><div class="gate-next"><strong>Snapshot 進度摘錄：</strong>${esc(gate.progressEvidence || "Snapshot 未提供摘錄")}</div>
+              <div class="gate-next"><strong>下一步：</strong>${esc(gate.nextWork)}</div>
+              <div class="source-links">${(gate.evidence || []).slice(0,3).map(sourceAnchor).join(" ")}</div>
+            </article>`).join("");
+          return;
+        }
+        el("gateBoard").innerHTML = `<article class="gate-card unknown"><div class="gate-top"><span class="gate-code">Gate 狀態未知</span></div><h3>尚未刷新權威來源</h3><p>啟動唯讀本機服務並按刷新，才能載入 Snapshot 與工程 Roadmap 的最新狀態。</p></article>`;
       }
       function renderOwnershipSummary() {
-        const codexNow = data.blockers.filter((item) => item.ownerType === "codex" && item.phase === "now").length;
-        const userNow = data.blockers.filter((item) => item.ownerType === "user" && item.phase === "now").length;
-        const externalWaiting = data.blockers.filter((item) => item.ownerType === "external" && item.phase === "waiting").length;
-        const userHandoff = data.blockers.filter((item) => item.ownerType === "user" && item.phase === "handoff").length;
+        const actions = projectControl?.nextActions;
+        if (!Array.isArray(actions)) {
+          el("ownershipSummary").innerHTML = `<article class="owner-summary-card"><div class="owner-summary-title">責任清冊</div><div class="owner-summary-count">未知</div><div class="owner-summary-note">尚未刷新 Snapshot 權威工作項目。</div></article>`;
+          el("ownershipNote").innerHTML = `<strong>尚未載入目前責任與交接狀態。</strong><br><span class="hint">刷新失敗時不會用過期的內嵌卡點推定誰在等待。</span>`;
+          return;
+        }
+        const codexNow = actions.filter((item) => item.ownerType === "codex" && item.phase === "now").length;
+        const userNow = actions.filter((item) => item.ownerType === "user" && item.phase === "now").length;
+        const externalWaiting = actions.filter((item) => item.ownerType === "external" && ["waiting","later"].includes(item.phase)).length;
+        const userHandoff = actions.filter((item) => item.ownerType === "user" && item.phase === "handoff").length;
+        const unknown = actions.filter((item) => item.ownerType === "unknown").length;
         const summary = [
-          {type:"codex", title:"Codex 可先接手", count:codexNow, note:"可開始補工程證據或處理技術檢查。"},
-          {type:"user", title:"你現在要點頭", count:userNow, note:userNow ? "只有標成現在的決策需要你此刻處理。" : "目前沒有需你立即核准的項目。"},
+          {type:"codex", title:"Codex 現在可推進", count:codexNow, note:"可開始補工程證據或處理技術檢查。"},
+          {type:"user", title:"你現在要點頭", count:userNow, note:userNow ? "僅列明確需要現在決定的項目。" : "Snapshot 未列出立即待決的 Owner 決策。"},
           {type:"external", title:"來源／時間等待", count:externalWaiting, note:"需官方原件、來源回應或自然成熟。"},
-          {type:"handoff", title:"證據備妥後交你", count:userHandoff, note:"Codex 先整理好，再由你驗收或選來源處置。"}
+          {type:"handoff", title:"證據備妥後交你", count:userHandoff, note:"Codex 先整理好，再由你驗收或選來源處置。"},
+          {type:"unknown", title:"責任待確認", count:unknown, note:"Snapshot 未明定下一棒，不由 Git 作者推定。"}
         ];
         el("ownershipSummary").innerHTML = summary.map((item) => `<article class="owner-summary-card ${item.type}"><div class="owner-summary-title">${esc(item.title)}</div><div class="owner-summary-count">${item.count}</div><div class="owner-summary-note">${esc(item.note)}</div></article>`).join("");
-        const note = userNow
-          ? `目前有 ${userNow} 項需要你立即決定。其餘待 Owner 審閱的項目，會在 Codex 證據備妥後交接。`
-          : `目前沒有需要你立即點頭的事項。Gate 1 read-only／paper 範圍已由 Owner 接受；現在先由 Codex 補 Gate 2 操作日 evidence roles，之後交 Owner 審閱。Gate 3 來源／PIT 資格仍分開追蹤。責任分類依截至 ${data.asOf} 的 Snapshot、Roadmap 與具名 QA 人工整理；刷新會讀取最新原文，但不會自動改寫責任判定。`;
-        el("ownershipNote").innerHTML = `<strong>${esc(note)}</strong><br><span class="hint">卡片數是下一步工作項目數，不是 Gate 數或完成率；來源／時間等待不等於你沒有按核准。</span>`;
+        const ownerSummary = userNow ? `有 ${userNow} 項 Snapshot 工作目前列為 Owner 下一棒。` : "Snapshot 清冊沒有標為立即等待 Owner 決定的項目。";
+        const warning = projectControl.projectionWarnings?.length ? `來源投影有 ${projectControl.projectionWarnings.length} 項解析警示，請先查看版本與開發方向頁。` : "責任分類依 Snapshot 明列；未知項目保持待確認。";
+        el("ownershipNote").innerHTML = `<strong>${esc(ownerSummary)}</strong>${controlSourceStale ? `<br><span class="owner-pill external">目前顯示上次成功刷新內容：${esc(formatTimestamp(lastControlRefresh))}</span>` : ""}<br><span class="hint">${esc(warning)} 卡片數是下一棒工作項目數，不是 Gate 數或完成率。</span>`;
       }
       function renderBlockers() {
-        const blocks = data.blockers.slice(0, 4);
-        const responsibilityTags = (block) => `<div class="owner-tags"><span class="owner-pill ${esc(block.ownerType)}">下一棒：${esc(ownerLabels[block.ownerType] || "待分類")}</span><span class="phase-pill">${esc(phaseLabels[block.phase] || "輪次待確認")}</span></div>`;
-        el("topBlockers").innerHTML = blocks.map((block) => `<article class="blocker ${esc(block.ownerType)}">${responsibilityTags(block)}<h3>${esc(block.label)}</h3><p class="blocker-state">${esc(block.state)}</p><p>${esc(block.text)}</p><p class="blocker-next"><strong>下一步：</strong>${esc(block.next || "沿具名證據核對目前狀態與阻塞原因。")}</p><div class="source-line">${linkList((block.evidence || []).slice(0, 1))}</div></article>`).join("");
-        el("gapList").innerHTML = data.blockers.map((block) => `<article class="gap-row ${esc(block.ownerType)}"><div>${responsibilityTags(block)}<div class="gap-label">${esc(block.label)}</div><div class="route-tags"><span class="tag ${block.ownerType === "external" ? "partial" : "gap"}">${esc(block.state)}</span></div></div><div><p>${esc(block.text)}</p><p style="margin-top:7px"><strong>下一步：</strong>${esc(block.next || "依具名證據核對狀態。")}</p><p class="hint" style="margin-top:7px">相關頁籤：${(block.routes || []).map((id) => esc(data.routes.find((route) => route.id === id)?.label || id)).join("、") || "產品共用"}</p></div><div class="gap-meta">${linkList(block.evidence || [])}</div></article>`).join("");
+        const blocks = projectControl?.nextActions || [];
+        if (!blocks.length) {
+          const message = projectControl ? "Snapshot 未提供可解析的下一步清冊；責任與卡點維持未知。" : "尚未刷新目前工作清冊。";
+          el("topBlockers").innerHTML = `<article class="blocker unknown"><h3>目前卡點待刷新／核對</h3><p>${esc(message)}</p></article>`;
+          el("gapList").innerHTML = `<article class="gap-row unknown"><div class="gap-label">${esc(message)}</div></article>`;
+          return;
+        }
+        const warning = projectControl?.projectionWarnings?.length ? `<p class="stale-notice">工作清冊有 ${projectControl.projectionWarnings.length} 項來源解析警示；顯示已成功解析的列，請先核對來源警示。</p>` : "";
+        const phaseText = {now:"現在",handoff:"證據完成後交接",waiting:"等待來源／時間",later:"後續",optional:"選用",deferred:"暫緩"};
+        const responsibilityTags = (block) => `<div class="owner-tags"><span class="owner-pill ${esc(block.ownerType)}">下一棒：${esc(ownerLabels[block.ownerType] || "待分類")}</span><span class="phase-pill">${esc(phaseText[block.phase] || "輪次待確認")}</span></div>`;
+        const renderCard = (block) => `<article class="blocker ${esc(block.ownerType)}">${responsibilityTags(block)}<h3>${esc(block.label)}</h3><p class="blocker-state">${esc(block.state)}</p><p>${esc(block.text)}</p><p class="blocker-next"><strong>下一步：</strong>${esc(block.next || "沿具名證據核對目前狀態與阻塞原因。")}</p><div class="source-line">${(block.evidence || []).slice(0,2).map(sourceAnchor).join(" ")}</div>${block.assignmentStatus ? `<p class="hint">${esc(block.assignmentStatus)}</p>` : ""}</article>`;
+        el("topBlockers").innerHTML = warning + blocks.slice(0,4).map(renderCard).join("");
+        el("gapList").innerHTML = warning + blocks.map((block) => `<article class="gap-row ${esc(block.ownerType)}"><div>${responsibilityTags(block)}<div class="gap-label">${esc(block.label)}</div><div class="route-tags"><span class="tag ${block.ownerType === "external" || block.ownerType === "unknown" ? "partial" : "gap"}">${esc(block.state)}</span></div></div><div><p>${esc(block.text)}</p><p style="margin-top:7px"><strong>下一步：</strong>${esc(block.next || "依具名證據核對狀態。")}</p><p class="hint" style="margin-top:7px">Gate：${esc(block.gate || "未指定")} · ${esc(block.assignmentStatus || "責任來源未確認")}</p></div><div class="gap-meta">${(block.evidence || []).map(sourceAnchor).join(" ")}</div></article>`).join("");
       }
       function renderTimeline() {
         el("timeline").innerHTML = data.timeline.map((item) => `<article class="timeline-card"><div class="timeline-date">${esc(item.date)}</div><p>${esc(item.text)}</p><p><a href="${safeHref(item.href)}" target="_blank" rel="noreferrer">開啟具名 QA ↗</a></p></article>`).join("");
@@ -1083,7 +1491,8 @@
       function trackingEditor(route) {
         const entry = getTracking()[route.id] || {status:"未盤點", note:""};
         const options = statuses.map((status) => `<option value="${esc(status)}" ${entry.status === status ? "selected" : ""}>${esc(status)}</option>`).join("");
-        return `<div class="tracking"><div class="tracking-head">我的追蹤（本機個人狀態）</div><div class="tracking-fields"><select data-track-status="${esc(route.id)}" aria-label="${esc(route.label)} 個人追蹤狀態">${options}</select><input data-track-note="${esc(route.id)}" value="${esc(entry.note || "")}" maxlength="240" placeholder="負責人／下一步／預計日期備註" aria-label="${esc(route.label)} 追蹤備註"></div></div>`;
+        const disabled = ownerStateMode === "loading" ? "disabled" : "";
+        return `<div class="tracking"><div class="tracking-head">我的追蹤（本機個人狀態）</div><div class="tracking-fields"><select data-track-status="${esc(route.id)}" ${disabled} aria-label="${esc(route.label)} 個人追蹤狀態">${options}</select><input data-track-note="${esc(route.id)}" ${disabled} value="${esc(entry.note || "")}" maxlength="240" placeholder="負責人／下一步／預計日期備註" aria-label="${esc(route.label)} 追蹤備註"></div></div>`;
       }
       function routeMatches(route) {
         const query = el("search").value.trim().toLocaleLowerCase();
@@ -1145,12 +1554,12 @@
       function renderTrackingSummary() {
         const tracker = getTracking();
         const counts = Object.fromEntries(statuses.map((status) => [status, data.routes.filter((route) => (tracker[route.id]?.status || "未盤點") === status).length]));
-        const note = storageAvailable ? "本機追蹤狀態可由目前瀏覽器儲存。" : "此瀏覽器不允許 file:// localStorage；本次備註暫存在此頁記憶體，請匯出 JSON 保存。";
+        const note = ownerStateMode === "server" ? ownerStateSaveError ? "工作區保存失敗；" + (storageAvailable ? "此瀏覽器仍有本機副本。" : "目前只暫存在此頁，請匯出 JSON。") : "個人追蹤保存於工作區本機狀態檔，可跨連接埠載入。" : storageAvailable ? "本機服務未連接；目前使用此瀏覽器來源保存。" : "本機服務與瀏覽器儲存皆不可用；目前只暫存在此頁，請匯出 JSON。";
         el("trackingSummary").innerHTML = `未盤點 <strong>${counts["未盤點"]}</strong> · 進行中 <strong>${counts["進行中"]}</strong> · 已完成 <strong>${counts["已完成"]}</strong> · 阻塞 <strong>${counts["阻塞"]}</strong> · 延後 <strong>${counts["延後"]}</strong><br>${esc(note)} 狀態只代表你的工作追蹤，不改變來源文件的現況。`;
       }
       function activateView(view) {
         document.querySelectorAll(".nav-tab").forEach((tab) => tab.setAttribute("aria-selected", String(tab.dataset.view === view)));
-        ["overview","map","gaps","ml","storage","keys"].forEach((id) => el(`view-${id}`).classList.toggle("hidden", id !== view));
+        ["overview","map","gaps","ml","storage","keys","control"].forEach((id) => el(`view-${id}`).classList.toggle("hidden", id !== view));
       }
       function toCsv(rows) {
         const quote = (value) => `"${String(value ?? "").replaceAll('"', '""')}"`;
@@ -1169,7 +1578,7 @@
         const reader = new FileReader();
         reader.onload = () => {
           try {
-            const parsed = JSON.parse(String(reader.result || "{}"));
+            const parsed = JSON.parse(String(reader.result || "{}").replace(/^\uFEFF/, ""));
             const incoming = parsed.tracking || parsed;
             if (!incoming || typeof incoming !== "object" || Array.isArray(incoming)) throw new Error("JSON 根節點格式不正確");
             const valid = {};
@@ -1183,7 +1592,7 @@
         reader.readAsText(file, "utf-8");
       }
       function init() {
-        renderHeader(); renderLiveStatus(); renderGateBoard(); renderFlow(); renderOwnershipSummary(); renderBlockers(); renderTimeline(); renderRoutes(); renderKeys(); renderMl(); renderStorage(); renderTrackingSummary();
+        renderHeader(); renderLiveStatus(); renderGateBoard(); renderFlow(); renderOwnershipSummary(); renderBlockers(); renderTimeline(); renderRoutes(); renderKeys(); renderMl(); renderStorage(); renderTrackingSummary(); renderProjectControl();
         document.querySelectorAll(".nav-tab").forEach((tab) => tab.addEventListener("click", () => activateView(tab.dataset.view)));
         el("refreshStatus").addEventListener("click", () => refreshProjectStatus());
         document.querySelectorAll("[data-open-view]").forEach((link) => link.addEventListener("click", (event) => { event.preventDefault(); activateView(event.currentTarget.dataset.openView); }));
@@ -1192,8 +1601,12 @@
         el("exportJson").addEventListener("click", () => download("baldr-project-progress-tracking.json", JSON.stringify({version:data.version, exportedAt:new Date().toISOString(), tracking:getTracking()}, null, 2), "application/json;charset=utf-8"));
         el("importButton").addEventListener("click", () => el("importFile").click());
         el("importFile").addEventListener("change", (event) => { const file = event.currentTarget.files?.[0]; if (file) importTracking(file); event.currentTarget.value = ""; });
-        el("clearTracking").addEventListener("click", () => { if (!confirm("清除這個瀏覽器儲存的所有個人追蹤狀態與備註？")) return; memoryTracking = {}; try { localStorage.removeItem(storageKey); storageAvailable = true; } catch (_) { storageAvailable = false; } renderHeader(); renderRoutes(); renderTrackingSummary(); toast("已清除本機追蹤狀態"); });
-        if (!storageAvailable) toast("此瀏覽器限制本機儲存；請匯出 JSON 保存追蹤狀態。");
+        ["roadmapSearch"].forEach((id) => el(id).addEventListener("input", renderRoadmapDraft));
+        ["roadmapCategory","roadmapStatus"].forEach((id) => el(id).addEventListener("change", renderRoadmapDraft));
+        el("exportRoadmap").addEventListener("click", exportRoadmapDraft);
+        el("importRoadmapButton").addEventListener("click", () => el("importRoadmapFile").click());
+        el("importRoadmapFile").addEventListener("change", (event) => { const file=event.currentTarget.files?.[0]; if(file) importRoadmapDraft(file); event.currentTarget.value=""; });
+        el("clearTracking").addEventListener("click", () => { if (!confirm("清除 Dashboard 本機保存的個人頁面追蹤狀態與備註？Roadmap 草稿不會清除。")) return; saveTracking({}); renderHeader(); renderRoutes(); renderTrackingSummary(); toast("已清除本機追蹤狀態"); });
         refreshProjectStatus({quiet:true});
       }
       init();

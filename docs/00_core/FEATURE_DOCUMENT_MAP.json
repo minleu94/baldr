@@ -2201,6 +2201,48 @@
         "docs/07_guides/APPLICATION_MANUAL.md",
         "docs/00_core/PROJECT_SNAPSHOT.md"
       ]
+    },
+    {
+      "id": "platform:project_progress_dashboard",
+      "label": "Baldr 專案進度控制中心（權威文件的唯讀投影）",
+      "requirements": [
+        "docs/00_core/PROJECT_SNAPSHOT.md",
+        "docs/00_core/PRODUCT_ROADMAP_POST_REFACTOR.md",
+        "docs/00_core/ROADMAP_6M_ENGINEERING.md",
+        "docs/00_core/VERSION_ROADMAP_V2_1_TO_V4_0.md"
+      ],
+      "contracts": [
+        "project_progress_dashboard/README.md"
+      ],
+      "code": [
+        "project_progress_dashboard/index.html",
+        "project_progress_dashboard/control_center.py",
+        "project_progress_dashboard/serve_dashboard.py"
+      ],
+      "tests": [
+        "tests/test_project_progress_dashboard.py"
+      ],
+      "manual": [
+        "project_progress_dashboard/README.md"
+      ],
+      "evidence": [
+        "docs/06_qa/BALDR_GATE1_DAILY_E2E_20261028.md",
+        "docs/06_qa/BALDR_GATE2_WORKING_COPY_AND_GATE3_OBSERVATION_VISIBILITY_20261026.md",
+        "docs/06_qa/BALDR_V2_RELEASE_CLOSEOUT_20261021.md"
+      ],
+      "status": [
+        "docs/00_core/PROJECT_SNAPSHOT.md"
+      ],
+      "change_patterns": [
+        "project_progress_dashboard/index.html",
+        "project_progress_dashboard/control_center.py",
+        "project_progress_dashboard/serve_dashboard.py",
+        "project_progress_dashboard/README.md",
+        "tests/test_project_progress_dashboard.py"
+      ],
+      "sync_documents": [
+        "project_progress_dashboard/README.md"
+      ]
     }
   ],
   "context_entry": [

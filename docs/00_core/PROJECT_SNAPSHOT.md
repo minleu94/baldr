@@ -157,11 +157,27 @@
 - **資料庫與雙軌邊界**：
   - 正式資料根目錄預設為 `F:/Min/Python/Project/FA_Data`（`TWStockConfig`）。
   - 本次工作系列唯一獲 Owner 授權寫入正式庫之項目為 QA 收據具名記錄的 Equal Weight benchmark 六筆 append 與單列具名修補；**未授權全量自動回補或正式排程背景寫入**。
-- **下一步工程優先序（Next Steps）**：
-  1. **Gate 2 排程 wrapper 修復與逐日包 Owner 覆核**：修復 scheduled evidence pipeline wrapper exit 2 與 paper health refresh 阻礙，補齊操作日 manual dry-run 與逐日包具名 Owner review，再行評估正式排程啟用。
-  2. **Gate 3 自然交易日成熟**：持續累積候選資料源 forward/shadow 觀察至 `>= 15` 個自然交易日，再執行來源接受度評估。
-  3. **季報 `2330/2026-Q2` 4 筆口徑差異裁決**：完成 T164 XBRL 與官方 PDF 剩餘 4 筆科目差異的映射規則裁決後，再解除 Q2 正式季報列寫入阻擋。
-  4. **月營收 `3712` 子公司 selector 與近期逾期事件重驗**：針對 `3712` 雙公司 F22 結構建立明確 selector 契約，並在未來截止日重驗 `31` 筆 `2026-11`/`12` 公告事件。
+- **下一步工程優先序（Next Steps）**：下表是目前工作項目與下一棒的 Snapshot 權威清冊。`codex` 表示可由 Codex 推進，不代表已派工；`owner` 只用於確實等 Owner 決定的事項；未明定者保持 `unknown`。
+
+| ID | Gate | 階段 | 下一棒 | 狀態 | 工作項目 | 卡點 | 下一步 | 證據 |
+|---|---:|---|---|---|---|---|---|---|
+| `gate2-runbook-evidence` | 2 | `now` | `codex` | `blocked` | Gate 2 wrapper 修復與逐日 evidence package | 2026-11-04 scheduled wrapper exit 2；缺當日 manual dry-run、day-bound recovery 與逐日具名 Owner review | Codex 可先修復 wrapper、完成唯讀／隔離 dry-run 並整理逐日 evidence；證據備妥後交 Owner 審閱。正式 scheduler 維持 disabled。 | [2026-11-04 Gate 2 工程證據與剩餘界線](../06_qa/BALDR_GATE2_WORKING_COPY_AND_GATE3_OBSERVATION_VISIBILITY_20261026.md#2026-11-04-gate-2-操作日工程證據與剩餘界線) |
+| `gate3-forward-observation` | 3 | `waiting` | `external` | `waiting` | Gate 3 候選來源 forward／shadow 觀察 | 尚未累積至少 15 個自然交易日；候選來源未接受為正式來源 | 等待自然交易日證據累積，再逐來源檢視接受、限制、拒絕或延後。 | [Gate 3 觀察可見度與操作日證據](../06_qa/BALDR_GATE2_WORKING_COPY_AND_GATE3_OBSERVATION_VISIBILITY_20261026.md) |
+| `q2-2330-semantic-map` | 3 | `later` | `unknown` | `open` | `2330/2026-Q2` 季報 4 筆口徑差異 | T164 XBRL 與官方 PDF 的 4 筆科目差異尚未完成映射；正式季報列仍為 0 | 先完成可追溯的科目映射與來源核對；負責人未在 Snapshot 明定，保持待確認。 | [2026-10-27 季報精確版本重盤](../06_qa/BALDR_DATA_QUALITY_INVENTORY_20261025.md#2026-10-27-正式月營收與-23302026-q2-季報精確版本重盤) |
+| `monthly-revenue-3712-selector` | 3 | `later` | `unknown` | `open` | 月營收 `3712` 子公司 selector 與逾期事件重驗 | 2 筆 selector 邊界仍為 `degraded`；31 筆事件須依未來截止日重驗 | 建立具名 selector 契約並於可得日重驗；負責人未在 Snapshot 明定，保持待確認。 | [2026-10-30 月營收 degraded 盤點](../06_qa/MOPS_MONTHLY_REVENUE_CONFLICT_REAUDIT_20261028.md#2026-10-30-剩餘-719-筆-degraded-盤點裁決ui-清楚顯示與推薦排除驗證) |
+
+**逐項證據評估（供 Dashboard 顯示）**：本表只記錄已有明確範圍與證據的評估。未列出的 Gate Exit Criteria、成熟度條件或版本 closeout 一律顯示 `unknown`；不得由相鄰 Gate、相關 QA 或路線圖存在推定通過。條件文字須與其權威 Roadmap 完全相符，來源文字變更後原評估不再匹配。
+
+| Claim ID | 類型 | 範圍 | 權威條件（原文） | 狀態 | 評估日期 | 範圍／判讀 | 證據 |
+|---|---|---|---|---|---|---|---|
+| `gate2-opday-capture` | `gate-evidence` | `2` |  | `proven` | `2026-11-04` | 已核對 2026-10-30、11-02、11-04 三個操作日事件；只證明工程 capture 與數量門檻，不給正式 evidence credit。 | [2026-11-04 Gate 2 工程證據與剩餘界線](../06_qa/BALDR_GATE2_WORKING_COPY_AND_GATE3_OBSERVATION_VISIBILITY_20261026.md#2026-11-04-gate-2-操作日工程證據與剩餘界線) |
+| `gate2-history-coverage` | `gate-evidence` | `2` |  | `proven` | `2026-11-04` | 三個歷史週期有 Owner `coverage_only` 覆盤；尚未形成跨週真實 Owner 節奏，不可視為 Gate 2 完成。 | [Gate 2 每週 Owner 覆盤流程](../06_qa/BALDR_GATE2_WEEKLY_OWNER_REVIEW_WORKFLOW_20261026.md) |
+| `gate2-operating-loop` | `gate-criterion` | `2` | Evidence loop 可在無 UI 手動補資料下重複運行並接受人工 review。 | `unmet` | `2026-11-04` | wrapper exit 2；缺當日 manual pipeline dry-run、逐日具名 Owner review 與 recovery day binding。 | [2026-11-04 Gate 2 工程證據與剩餘界線](../06_qa/BALDR_GATE2_WORKING_COPY_AND_GATE3_OBSERVATION_VISIBILITY_20261026.md#2026-11-04-gate-2-操作日工程證據與剩餘界線) |
+| `gate2-write-mode` | `gate-criterion` | `2` | Production evidence write-mode 如獲批准，只保存 evidence；不自動交易、不套 lifecycle action。 | `unknown` | `2026-11-04` | write-mode 尚 disabled 且尚無 approval artifact；此條件式行為未啟用／未驗收。 | [Owner 排程核准條件](PRODUCT_ROADMAP_POST_REFACTOR.md#21-owner-decisions-and-remaining-external-dependencies) |
+| `gate3-observation-implementation` | `gate-evidence` | `3` |  | `proven` | `2026-11-04` | forward observation chunk cap 與觀察可見度摘要已實作；只代表候選觀察工具，不代表資料來源接受。 | [Gate 3 觀察可見度與操作日證據](../06_qa/BALDR_GATE2_WORKING_COPY_AND_GATE3_OBSERVATION_VISIBILITY_20261026.md) |
+| `gate3-source-status` | `gate-criterion` | `3` | 每個 P0 source 有可稽核狀態，不再只有「planned / ready」模糊語彙。 | `unmet` | `2026-11-04` | 月營收公告事件、季報版本及來源接受仍有明確缺口；不可將 candidate 提升為 formal。 | [資料品質與來源缺口盤點](../06_qa/BALDR_DATA_QUALITY_INVENTORY_20261025.md) |
+| `gate3-accepted-feature` | `gate-criterion` | `3` | Accepted Feature 才能供 formal decision layer；未接受來源維持 `research_candidate`。 | `unmet` | `2026-11-04` | 候選來源仍在觀察且未升格為正式來源；formal eligibility 未取得。 | [Gate 3 觀察可見度與操作日證據](../06_qa/BALDR_GATE2_WORKING_COPY_AND_GATE3_OBSERVATION_VISIBILITY_20261026.md) |
+| `maturity-v22-weekly-review` | `maturity-criterion` | `V2.2` | 真實 weekly periods 與人工 review。 | `unmet` | `2026-11-04` | 已有歷史 `coverage_only` 覆盤，但 Snapshot 明示尚未建立跨週真實 Owner 節奏；未達版本要求。 | [Gate 2 每週 Owner 覆盤流程](../06_qa/BALDR_GATE2_WEEKLY_OWNER_REVIEW_WORKFLOW_20261026.md) |
 
 ---
 

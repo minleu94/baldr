@@ -6,7 +6,9 @@
 * 逐行驗證 gzip JSONL 與 manifest/hash，不把完整歷史載入記憶體。
 * 以暫存 SQLite 做 append-only spool 與逐決策日 as-of join。
 * 決策時間固定為台北 08:30；價格與技術特徵嚴格只允許 T-1。
-* 標籤可讀未來價格，但只有在 ``available_at <= training_as_of`` 時輸出。
+* 標籤可讀未來價格，但所有實際使用的股票路徑、benchmark 路徑完整性列
+  與產業基準端點都必須滿足 ``available_at <= training_as_of``；標籤時鐘
+  記錄這些價格列的最大可得時間。
 * 產業歸屬 sidecar 必須是 accepted、具來源／授權與 canonical manifest；
   當期 ``companies.csv`` 快照不得冒充歷史 PIT mapping。
 * 沒有可證明的歷史產業歸屬時，teacher 對該股票 fail closed，不新增持倉。
@@ -926,6 +928,9 @@ class PortfolioMLDatasetAssembler:
                     "price_and_technical_t_minus_1": True,
                     "future_labels_only": True,
                     "label_maturity_lte_training_as_of": True,
+                    "recorded_consumed_price_rows_lte_training_as_of": True,
+                    "label_available_at_uses_max_recorded_price_clock": True,
+                    "unknown_price_gap_clock_fails_closed": True,
                     "corporate_action_affected_horizons_excluded": (
                         corporate_action_custody.manifest_present
                     ),
@@ -1142,12 +1147,29 @@ class PortfolioMLDatasetAssembler:
                             raise ValueError(
                                 "price availability contract date mismatch"
                             )
+                        contract_availability = _as_mapping(
+                            contract.get("availability"),
+                            field_name="price availability contract availability",
+                        )
+                        contract_available_at = contract_availability.get(
+                            "available_at"
+                        )
                         price_gap_batch.append(
                             (
                                 scope,
                                 entity_key,
                                 contract_date,
                                 _sha256_json(contract),
+                                (
+                                    ""
+                                    if contract_available_at is None
+                                    else _available_datetime(
+                                        str(contract_available_at),
+                                        field_name=(
+                                            "price gap contract available_at"
+                                        ),
+                                    ).isoformat()
+                                ),
                             )
                         )
                     value_mappings = _mapping_sequence(
@@ -1781,7 +1803,10 @@ def _initialize_spool(connection: sqlite3.Connection) -> None:
             entity_key TEXT NOT NULL,
             event_date TEXT NOT NULL,
             contract_hash TEXT NOT NULL,
-            PRIMARY KEY(scope, entity_key, event_date, contract_hash)
+            available_at TEXT NOT NULL,
+            PRIMARY KEY(
+                scope, entity_key, event_date, contract_hash, available_at
+            )
         ) WITHOUT ROWID;
         -- The WITHOUT ROWID primary-key B-tree already serves the exact
         -- scope/entity/date access pattern used by the label builder.  Do not
@@ -2096,8 +2121,8 @@ def _insert_price_availability_gaps(
     connection.executemany(
         """
         INSERT OR IGNORE INTO price_availability_gaps(
-            scope, entity_key, event_date, contract_hash
-        ) VALUES (?, ?, ?, ?)
+            scope, entity_key, event_date, contract_hash, available_at
+        ) VALUES (?, ?, ?, ?, ?)
         """,
         rows,
     )
@@ -2108,15 +2133,19 @@ def _price_availability_summary(
 ) -> dict[str, Any]:
     cursor = connection.execute(
         """
-        SELECT scope, entity_key, event_date, contract_hash
+        SELECT scope, entity_key, event_date, contract_hash, available_at
         FROM price_availability_gaps
-        ORDER BY scope, entity_key, event_date, contract_hash
+        ORDER BY scope, entity_key, event_date, contract_hash, available_at
         """
     )
     digest = hashlib.sha256()
     gap_count = 0
+    unknown_clock_count = 0
     for row in cursor:
         gap_count += 1
+        available_at = str(row["available_at"])
+        if not available_at:
+            unknown_clock_count += 1
         digest.update(
             (
                 _canonical_json(
@@ -2125,6 +2154,7 @@ def _price_availability_summary(
                         "entity_key": str(row["entity_key"]),
                         "event_date": str(row["event_date"]),
                         "contract_hash": str(row["contract_hash"]),
+                        "available_at": available_at or None,
                     }
                 )
                 + "\n"
@@ -2133,6 +2163,7 @@ def _price_availability_summary(
     return {
         "contract_schema_version": PRICE_AVAILABILITY_CONTRACT_VERSION,
         "gap_count": gap_count,
+        "unknown_clock_count": unknown_clock_count,
         "gap_digest": f"sha256:{digest.hexdigest()}",
         "research_only": True,
         "formal_training_allowed": False,
@@ -3209,7 +3240,9 @@ def _build_label_spool(
     calendar = tuple(sorted(benchmark_by_date))
     if len(calendar) <= max(horizons):
         raise ValueError("benchmark history is too short for configured horizons")
-    benchmark_returns: dict[tuple[str, int], tuple[int, str, str]] = {}
+    benchmark_returns: dict[
+        tuple[str, int], tuple[int, str, str, tuple[str, ...]]
+    ] = {}
     for index, decision_date in enumerate(calendar):
         entry = benchmark_by_date[decision_date]
         if not _price_row_complete(entry):
@@ -3220,15 +3253,21 @@ def _build_label_spool(
                 continue
             end_date = calendar[end_index]
             exit_row = benchmark_by_date[end_date]
-            path_rows = [benchmark_by_date[day] for day in calendar[index : end_index + 1]]
+            path_rows = [
+                benchmark_by_date[day]
+                for day in calendar[index : end_index + 1]
+            ]
             if any(not _price_row_complete(path_row) for path_row in path_rows):
                 continue
-            available = max(
-                str(entry["available_at"]), str(exit_row["available_at"])
+            benchmark_path_available_at = tuple(
+                _available_datetime(
+                    str(path_row["available_at"]),
+                    field_name="benchmark label path available_at",
+                )
+                for path_row in path_rows
             )
-            if _available_datetime(
-                available, field_name="benchmark label available_at"
-            ) > cutoff:
+            available_at_datetime = max(benchmark_path_available_at)
+            if available_at_datetime > cutoff:
                 continue
             benchmark_returns[(decision_date, horizon)] = (
                 _return_bp(
@@ -3238,7 +3277,8 @@ def _build_label_spool(
                     exit_scale=int(exit_row["close_scale"]),
                 ),
                 end_date,
-                available,
+                available_at_datetime.isoformat(),
+                tuple(str(row["source_row_hash"]) for row in path_rows),
             )
     symbols = tuple(
         str(row[0])
@@ -3259,21 +3299,24 @@ def _build_label_spool(
     last_progress_ns = monotonic_ns()
     processed_symbols = 0
     for symbol in symbols:
-        # Keep gap state bounded by the one symbol currently being assembled;
-        # the primary key makes this lookup deterministic without retaining a
-        # set spanning the full history.
-        price_gap_dates = {
-            str(row["event_date"])
-            for row in connection.execute(
-                """
-                SELECT event_date
-                FROM price_availability_gaps
-                WHERE scope='stock' AND entity_key=?
-                ORDER BY event_date
-                """,
-                (symbol,),
-            )
-        }
+        # Keep gap state bounded by the one symbol currently being assembled.
+        # 時鐘未知的缺價聲明採 fail-closed；明確晚於 cutoff 的聲明不影響此時點。
+        price_gap_dates: set[str] = set()
+        for gap_row in connection.execute(
+            """
+            SELECT event_date, available_at
+            FROM price_availability_gaps
+            WHERE scope='stock' AND entity_key=?
+            ORDER BY event_date, available_at
+            """,
+            (symbol,),
+        ):
+            gap_available_at = str(gap_row["available_at"])
+            if not gap_available_at or _available_datetime(
+                gap_available_at,
+                field_name="price availability gap available_at",
+            ) <= cutoff:
+                price_gap_dates.add(str(gap_row["event_date"]))
         stock_rows = tuple(
             connection.execute(
                 """
@@ -3322,15 +3365,59 @@ def _build_label_spool(
                 benchmark = benchmark_returns.get((decision_date, horizon))
                 if benchmark is None:
                     continue
-                benchmark_return, end_date, benchmark_available = benchmark
+                (
+                    benchmark_return,
+                    end_date,
+                    benchmark_available,
+                    benchmark_path_hashes,
+                ) = benchmark
                 exit_row = stock_by_date.get(end_date)
                 if exit_row is None or not _price_row_complete(exit_row):
                     continue
-                available_at = max(
-                    str(entry["available_at"]),
-                    str(exit_row["available_at"]),
-                    benchmark_available,
+                # 每個 horizon 都重新建立自己的因果標籤後綴；逐列核對
+                # 可得時間後，才允許價格進入報酬或風險指標計算。
+                end_index = index + horizon - 1
+                if (
+                    end_index >= len(calendar)
+                    or calendar[end_index] != end_date
+                ):
+                    raise RuntimeError(
+                        "benchmark horizon index is inconsistent with label end date"
+                    )
+                path_dates = calendar[index : end_index + 1]
+                path_rows = [
+                    stock_by_date.get(path_date) for path_date in path_dates
+                ]
+                if any(
+                    path_row is None or not _price_row_complete(path_row)
+                    for path_row in path_rows
+                ):
+                    continue
+                if any(
+                    path_date in price_gap_dates
+                    for path_date in path_dates
+                ):
+                    continue
+                concrete_path = [
+                    path_row for path_row in path_rows if path_row is not None
+                ]
+                stock_path_available_at = tuple(
+                    _available_datetime(
+                        str(path_row["available_at"]),
+                        field_name="stock label path available_at",
+                    )
+                    for path_row in concrete_path
                 )
+                benchmark_available_at = _available_datetime(
+                    benchmark_available,
+                    field_name="benchmark label available_at",
+                )
+                available_at_datetime = max(
+                    (*stock_path_available_at, benchmark_available_at)
+                )
+                if available_at_datetime > cutoff:
+                    continue
+                available_at = available_at_datetime.isoformat()
                 stock_return = _return_bp(
                     entry_int=int(entry["open_int"]),
                     entry_scale=int(entry["open_scale"]),
@@ -3389,34 +3476,46 @@ def _build_label_spool(
                             "pit_sector_benchmark_price_unavailable"
                         )
                     else:
-                        sector_return = _return_bp(
-                            entry_int=int(sector_entry["open_int"]),
-                            entry_scale=int(sector_entry["open_scale"]),
-                            exit_int=int(sector_exit["close_int"]),
-                            exit_scale=int(sector_exit["close_scale"]),
+                        sector_available_at = (
+                            _available_datetime(
+                                str(sector_entry["available_at"]),
+                                field_name="sector entry available_at",
+                            ),
+                            _available_datetime(
+                                str(sector_exit["available_at"]),
+                                field_name="sector exit available_at",
+                            ),
                         )
-                        sector_excess = (
-                            stock_return
-                            - sector_return
-                            - _BUY_COST_BP
-                            - _SELL_COST_BP
-                        )
-                        sector_observed = True
-                        sector_missing_reason = None
-                        sector_entry_hash = str(
-                            sector_entry["source_row_hash"]
-                        )
-                        sector_exit_hash = str(
-                            sector_exit["source_row_hash"]
-                        )
-                        available_at = max(
-                            available_at,
-                            str(sector_entry["available_at"]),
-                            str(sector_exit["available_at"]),
-                        )
-                if _available_datetime(
-                    available_at, field_name="label available_at"
-                ) > cutoff:
+                        if any(value > cutoff for value in sector_available_at):
+                            sector_missing_reason = (
+                                "pit_sector_benchmark_price_unavailable"
+                            )
+                        else:
+                            sector_return = _return_bp(
+                                entry_int=int(sector_entry["open_int"]),
+                                entry_scale=int(sector_entry["open_scale"]),
+                                exit_int=int(sector_exit["close_int"]),
+                                exit_scale=int(sector_exit["close_scale"]),
+                            )
+                            sector_excess = (
+                                stock_return
+                                - sector_return
+                                - _BUY_COST_BP
+                                - _SELL_COST_BP
+                            )
+                            sector_observed = True
+                            sector_missing_reason = None
+                            sector_entry_hash = str(
+                                sector_entry["source_row_hash"]
+                            )
+                            sector_exit_hash = str(
+                                sector_exit["source_row_hash"]
+                            )
+                            available_at_datetime = max(
+                                (*sector_available_at, available_at_datetime)
+                            )
+                            available_at = available_at_datetime.isoformat()
+                if available_at_datetime > cutoff:
                     continue
                 corporate_action_date = (
                     _corporate_action_effective_date_in_horizon(
@@ -3448,35 +3547,6 @@ def _build_label_spool(
                                 "label_spool_exclusions_batch_written"
                             )
                     continue
-                # 這是 supervised outcome path；每個 horizon 必須在此重新
-                # 綁定自己的 causal label suffix。不得沿用前一個 benchmark
-                # 建表迴圈殘留的 end_index，否則 MAE/MFE/波動會讀到 horizon
-                # 以後的結果，形成 label leakage。
-                end_index = index + horizon - 1
-                if (
-                    end_index >= len(calendar)
-                    or calendar[end_index] != end_date
-                ):
-                    raise RuntimeError(
-                        "benchmark horizon index is inconsistent with label end date"
-                    )
-                path_dates = calendar[index : end_index + 1]
-                path_rows = [
-                    stock_by_date.get(path_date) for path_date in path_dates
-                ]
-                if any(
-                    path_row is None or not _price_row_complete(path_row)
-                    for path_row in path_rows
-                ):
-                    continue
-                if any(
-                    path_date in price_gap_dates
-                    for path_date in path_dates
-                ):
-                    continue
-                concrete_path = [
-                    path_row for path_row in path_rows if path_row is not None
-                ]
                 mae_loss = _mae_loss_bp(entry, concrete_path)
                 mfe_gain = _mfe_gain_bp(entry, concrete_path)
                 realized_volatility = _realized_volatility_bp(concrete_path)
@@ -3498,6 +3568,7 @@ def _build_label_spool(
                         "benchmark_exit_hash": str(
                             benchmark_by_date[end_date]["source_row_hash"]
                         ),
+                        "benchmark_path_hashes": benchmark_path_hashes,
                         "sector_id": sector_id,
                         "sector_entry_hash": sector_entry_hash,
                         "sector_exit_hash": sector_exit_hash,

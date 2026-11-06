@@ -1518,6 +1518,15 @@ class PITYearShardExporter:
                     "最低價",
                     "收盤價",
                 }.issubset(raw_price_aliases):
+                    price_availability_clocks = tuple(
+                        value
+                        for value in (
+                            explicit_available_at,
+                            announced_at,
+                            first_seen_at,
+                        )
+                        if value is not None
+                    )
                     raw_price_row = {
                         "symbol": entity_id,
                         "name": (
@@ -1541,6 +1550,13 @@ class PITYearShardExporter:
                                 symbol=entity_id,
                                 date_iso=event_date.isoformat(),
                                 raw_row=raw_price_row,
+                                # 缺價契約只接明示來源時鐘，不以 event_at
+                                # 回退，避免把行情日期偽裝成發布時間。
+                                available_at=(
+                                    max(price_availability_clocks).isoformat()
+                                    if price_availability_clocks
+                                    else None
+                                ),
                             )
                         )
                     except ValueError as contract_error:

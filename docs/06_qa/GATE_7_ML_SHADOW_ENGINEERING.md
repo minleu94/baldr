@@ -147,6 +147,8 @@ Gate 7 使用隔離的 `ml_module/` 建立結構化傳統 ML challenger。此工
 
 Feature 必須滿足 `feature.available_date <= row.decision_date`。Label 可以在決策日之後成熟，但訓練時必須是 `ready` 且 `label.available_date <= training_as_of`。Future decision rows、future features、pending labels 與 cutoff 後才可得的 labels 全部隔離並保留 diagnostics。
 
+價格標籤的 `available_date` 應涵蓋產生該標籤時實際使用的所有價格列。股票整段 horizon 路徑與 benchmark 完整性路徑的每列都必須不晚於 `training_as_of`，超時即不輸出該 label row；sector benchmark 端點超時則 sector excess 標為缺值，只有端點皆合格並實際用於計算時，才把其時鐘納入 `available_date`。該欄位取所有實際使用數值列的記錄可得時間最大值。缺價契約若有明確可得時間，只有 cutoff 前已可得的契約能影響該次樣本；時鐘未知時 fail closed。這項程式限制不驗證來源時鐘是否為真實歷史發布時間，也不提供按 cutoff 選取價格修訂版本的能力；未完成這兩項證據前，不得將結果視為歷史 PIT 合格標籤。
+
 ## Purged walk-forward
 
 模型驗證使用 expanding walk-forward，不使用 random shuffle/K-fold。每個 fold 的 train decision dates 早於 test，且 train label end 不得跨入 test start；test blocks 之間保留明確 embargo。Fold 生成對未來資料保持 prefix invariance。

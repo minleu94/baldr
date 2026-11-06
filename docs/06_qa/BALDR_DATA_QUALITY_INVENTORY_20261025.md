@@ -732,11 +732,11 @@ MoneyDJ `broker_flows` 使用啟用追蹤的分點；E／B 是兩個獨立 Top 5
 
 ### 2026-11-06 2024-Q2 歷史證券名錄試收集
 
-依核准範圍擷取 TWSE、TPEx 現況公司名錄各 1 份，以及兩市場 2024、2025、2026 年終止上市／上櫃查詢。TWSE 年度表分別解析到 3、3、4 列；TPEx 回應分別為 8、6、7 列，且每年 `totalCount` 與該次回應列數一致。2026 是截至本次擷取時的年度累計，並非完整年度。兩份現況名錄分別解析到 TWSE 1,099 列、TPEx 897 列。所有來源本文與重抓原件共 9 個檔案、3,175,275 bytes，低於核准的 256,000,000 bytes 上限；每個檔案 SHA-256、列數與檢核狀態保存在 ignored 的 `output/historical_issuer_denominator_research/2024-Q2-pilot/20261106T064007121Z-6e018d97/validation_and_candidate_summary.json`，候選列在同目錄 `candidate_listing_status_rows_2024-06-30.csv`。
+依核准範圍擷取 TWSE、TPEx 現況公司名錄各 1 份，以及兩市場 2024、2025、2026 年終止上市／上櫃查詢。TWSE 年度表分別解析到 3、3、4 列；TPEx 回應分別為 8、6、7 列，且每年 `totalCount` 與該次回應列數一致。2026 是截至本次擷取時的年度累計，並非完整年度。兩份現況名錄分別解析到 TWSE 1,099 列、TPEx 897 列。來源 raw 共 9 個檔案、3,175,275 bytes；含後續驗證重查的累計下載量為 3,186,428 bytes，低於核准的 256,000,000 bytes 上限。每個原件 SHA-256、列數與檢核狀態保存在 ignored 的 `output/historical_issuer_denominator_research/2024-Q2-pilot/20261106T064007121Z-6e018d97/validation_and_candidate_summary.json`；傳輸重查收據另見同目錄 `transport_verification.json`，候選列在 `candidate_listing_status_rows_2024-06-30.csv`。
 
 試建規則以現況名錄的上市／上櫃日期與 2024–2026 終止日期重建 2024-06-30 市場上市狀態：當前名錄中起始日期不晚於 cutoff、且未找到 cutoff 前終止事件者列為候選；僅在 cutoff 後終止的舊名錄列，依連續身份假設加入；現況名錄列若上市日期晚於 cutoff 且沒有終止事件衝突，或僅有 cutoff 前終止而沒有後續身份證據，列為排除；日期缺漏或身份事件互相衝突時應列 unknown。輸出共 2,027 個市場－代碼列：1,852 candidate、175 excluded、0 per-row unknown。這個 `unknown=0` 只代表本次明確規則沒有產生未解析列，不表示歷史成員身分已完整驗證。
 
-原始第一份 TPEx 現況名錄回應在 JSON 字串中途截斷，已保留並排除於試建；同一端點重抓後 HTTP 200、宣告與實收 Content-Length 均為 1,079,417 bytes，JSON 解析有效，共 897 列。其餘 7 個首輪回應的 HTTP 狀態與 Content-Length 因採集收尾錯誤未寫入收據；本文仍保留，並以 JSON／HTML 結構、年度參數、終止日期年份、TPEx `totalCount` 及雜湊檢核。這項收據缺口仍降低來源運輸完整性的可審計程度。
+原始第一份 TPEx 現況名錄回應在 JSON 字串中途截斷，已保留並排除於試建；同一端點重抓後 HTTP 200、宣告與實收 Content-Length 均為 1,079,417 bytes，JSON 解析有效，共 897 列。六個年度終止查詢另以 HTTP 200 重抓，回應 SHA-256 全部與首輪原件相同；這六份重查沒有提供 Content-Length 標頭。TWSE 現況名錄重查收到 947-byte HTML 而非 JSON；檔案已保留於 run 的 `verification/`，但驗證器在解析前未保存 HTTP 狀態，因此原始 TWSE 名錄本文雖可解析為 1,099 列，首輪與重查的 HTTP 狀態仍未知。收據中的六個年度本文有重查狀態與雜湊佐證；TWSE 現況名錄的傳輸資格仍較弱。
 
 此產物只是基於現況名錄與 2024–2026 終止清單的**候選上市狀態表**。它沒有歷史轉市場、合併、代碼重用、前後身關係、cutoff 時的公司名稱、停牌／處置／分盤狀態或法律申報義務分母，因此不能稱為已確認可交易 universe；也沒有正式 DB 寫入、PIT 時鐘證明或 ML 資格。若把它用於正式資料集，仍須逐項補身份沿革與來源當時可得時間，並另外取得歷史交易限制證據。
 

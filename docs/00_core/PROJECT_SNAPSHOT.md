@@ -16,7 +16,7 @@
 | **路線圖後續／條件式（尚未通過 Gate）** | 路線圖所列後續能力尚未達各自 Exit Criteria；選配與條件式範圍不構成必做或 production 承諾 | **Gate 4**（可選 Portfolio Coach）、**Gate 5**（Signal Effectiveness & Pruning）、**Gate 6**（Position Health & Exit v1）、**Gate 7**（僅在 Gate 5 有可判讀 baseline 後考慮 ML Shadow，不承諾 production ML）；正式排程寫入仍須另獲 Owner 明確核准 |
 | **已延後（Owner Deferred）** | Owner 明確裁決延後，不阻塞每日規則型投資閉環 | **11 項 P0 付費／外部商業與籌碼衍生資料源**（見 [Owner 決策表](PRODUCT_ROADMAP_POST_REFACTOR.md#21-owner-decisions-and-remaining-external-dependencies)）、**題材有向供應鏈／跨期強弱（M75）** |
 | **僅研究候選（Research-only）** | 僅供離線或研究參考，禁止升格為正式宣稱 | **Promoted 缺完整接受證據之策略候選**、**Q2 季報 MOPS T164／PDF 候選與 Fubon 歷史 candles 探測**、**DannyQuant 外部架構對照** |
-| **未知／待確認（Unknown）** | 缺官方歷史事件、缺來源憑證或現況待裁決 | **月營收 719 筆 `degraded`（686 筆缺 F22 公告事件、31 筆截止日當時尚未公告、2 筆 `3712` 子公司 selector 邊界）**、**`2330/2026-Q2` T164 172 列與 PDF 4 筆未解差異（正式季報列數仍為 `0`）**、**價格選股 5 筆 `UNKNOWN` 與名錄來源 clock** |
+| **未知／待確認（Unknown）** | 缺官方歷史事件、缺來源憑證或現況待裁決 | **月營收 719 筆 `degraded`（686 筆缺 F22 公告事件、31 筆舊 static snapshot 列仍 degraded〔另存修訂版本已 observed〕、2 筆 `3712` 子公司 selector 邊界）**、**`2330/2026-Q2` T164 172 列與 PDF 4 筆未解差異（正式季報列數仍為 `0`）**、**價格選股 5 筆 `UNKNOWN` 與名錄來源 clock** |
 
 ---
 

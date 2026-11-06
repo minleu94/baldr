@@ -762,6 +762,8 @@ MoneyDJ `broker_flows` 使用啟用追蹤的分點；E／B 是兩個獨立 Top 5
 
 只以 canonical event metadata（未讀 raw response 內容）比對既有 19 個 Forward 警告列：2026-09-18 的 7 個代碼，窗口至 10-21；2026-09-21 的 12 個代碼，窗口至 10-22。以同代碼且 `event_at` 或 `effective_at` 落在訊號日到目標日（含首尾）為候選規則，四類來源共 0 個窗口命中；矩陣列出 19 列、16 個不同代碼，摘要與 CSV hash 見同 run 目錄的 `candidate_label_warning_match_summary.json` 與 `candidate_label_warning_match_matrix.csv`。這表示**本批四類來源的這些日期窗口沒有找到候選事件**，不證明窗口內沒有事件；處置／變更交易、全額交割、漲跌停鎖死等類別未擷取，TPEx 來源也不能代替 TWSE 來源。19/19 outcome 的 `corporate_action_source_not_ingested` 與 `trading_restriction_source_not_ingested` 共 38 個警告仍開啟，警告解除 0；未寫正式 SQLite、未改 outcome、未取得 PIT／ML 資格。獨立稽核僅核對 metadata、檔案長度及 manifest／索引 hash 鏈結，未呼叫網路、讀 raw payload 或碰 DB。
 
+**後續官方來源線索（僅查商品頁，未訂購／未擷取）：**TWSE `TWT85U`「變更交易」自 2017-08-11 起、每日 22:30 產製，內用 NT$500／月；TWSE `T97`「漲跌幅度表檔」自 2014-01-06 起、每日 23:30，含漲跌停價、交易方式及注意／處置欄位，頁面標為次一交易日參考，內用 NT$1,500／月；TPEx `DISPOSAL_INFORMATION.CSV` 自 2019-02-14 起、每日 22:00，內用 NT$3,000／月；TPEx `T30_FULL_DELIVERY.CSV` 自 2026-06-26 起、每日 07:50，內用 NT$500／月。[TWSE TWT85U 商品頁](https://eshop.twse.com.tw/zh/product/detail/036982f02fbb4d1a805024d5e72d7e17)、[TWSE T97 商品頁](https://eshop.twse.com.tw/zh/product/detail/75ce5fd1ad574df49ad9ff82209ca837)、[TPEx 處置資訊商品頁](https://eshop.tpex.org.tw/en/product/detail/2c92e013922929930192b2923ce703fd)、[TPEx T30 商品頁](https://eshop.tpex.org.tw/en/product/detail/2c92e0139ebeb951019f0365eae50015)。商品頁均列訂購費用與內部使用限制；T97 的每日參考狀態不能當成逐筆漲跌停鎖死事件。這些付費產品仍在 Owner Deferred 範圍，本任務沒有訂購或下載，也尚未確認其完整條款、所需訂購月數、總費用或可替代的免費且授權明確歷史 API；下一批採集範圍與 byte cap 待核。
+
 <a id="2026-11-06-paper與持倉健康coverage"></a>
 
 ### 2026-11-06 Paper 與持倉健康 coverage

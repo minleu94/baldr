@@ -635,6 +635,14 @@ TWSE 官方歷史 TWT85U 另有自 2017-08-11 起的每日檔，但資料商店�
 
 本次只讀程式、既有來源契約及官方規則說明；沒有重新抓行情、沒有回填正式表或生成調整價，也未授予 PIT／ML 資格。
 
+#### 2026-11-06 正式資料庫資料表 schema metadata 唯讀盤點
+
+透過受管唯讀 SQLite schema inspector 取得 `twstock.db` 的欄位型別與宣告主鍵；未查詢任何資料列。正式 `daily_prices` 有 39 欄，宣告複合主鍵為 `(證券代號, 日期)`，schema 沒有 source ID／version、公告／首次觀測／available clock 或 adjustment status 欄。`market_indices` 有 11 欄、`industry_indices` 有 6 欄，兩表都未宣告主鍵，且欄位中只有交易日期，沒有來源版本或可得時鐘。
+
+其他特徵域的 schema 已有候選時鐘欄位：`institutional_flows`、`credit_transactions`、`tdcc_shareholding` 各有 `available_date`、`source_version`、`observed_at` 與 `(stock_code, decision_date)` 主鍵；`fundamental_monthly_revenues` 與 `fundamental_statement_items` 有 `as_of_date`、`announced_date`、`available_date`、source／version 欄位及版本化複合主鍵；`fundamental_valuation_metrics` 有 `as_of_date`、`available_date`、source／version 欄位。`broker_flows` 的主鍵含分點／代碼／日期／交易型態，但沒有明示公告、可得或版本欄。這些欄位存在只證明 schema 能承載資訊，**不證明欄位值已填、來源時鐘可信、歷史修訂完整或資料覆蓋合格**。資料表名稱清單亦沒有 `official_market_events`、`corporate_actions`、`trading_calendar`、`market_sessions`；這只代表沒有同名正式表，不能推論其他表沒有相關證據。
+
+本次未讀取列值、未計算重複率／null rate／日期 coverage，亦未寫入正式 DB。沒有宣告主鍵表示資料可能重複，並非已觀察到重複；有 available/version 欄位也仍須逐列核驗值與來源。
+
 #### 2026-11-06 日線 publication receipt 覆蓋盤點
 
 只讀盤點正式資料根目錄 `F:\Min\Python\Project\FA_Data\output\scheduled` 下 TWSE／TPEx 日線 projection 與 SQLite publication metadata。TWSE 有 26 個 projection 日期（2026-09-29 至 2026-11-06），其中 24 個日期有 SQLite publication，合計 26,314 個 row-evidence descriptor；2026-10-21、10-22 各有 1,096 列 TWSE projection 並附 custody／observation receipt hashes，卻沒有相應 SQLite publication；對應 source-bundle run 均缺席，現存 runs 自 10-27 才開始，故無法從 metadata 證明缺件原因。TPEx 有 9 個 projection 日期及 9 個 SQLite publication（2026-10-27 至 2026-11-06），合計 7,858 個 row-evidence descriptor。

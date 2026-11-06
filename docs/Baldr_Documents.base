@@ -1,0 +1,15 @@
+views:
+  - type: table
+    name: View
+    filters:
+      and:
+        - '!file.path.startsWith("09_archive")'
+    groupBy:
+      property: file.folder
+      direction: ASC
+    order:
+      - file.name
+      - file.path
+      - file.mtime
+    columnSize:
+      file.path: 552

@@ -865,7 +865,16 @@ MoneyDJ `broker_flows` 使用啟用追蹤的分點；E／B 是兩個獨立 Top 5
 
 對四個同代碼且新市場掛牌日與舊市場終止日相同的記錄，現行另一市場名錄給出 `5236` TPEx→TWSE（2026-07-16，同名）、`6589` TPEx→TWSE（2025-07-21，同名）、`8908` TPEx→TWSE（2026-10-16，同名）、`6423` TWSE→TPEx（2026-01-22，名稱不同）等轉市場線索；原始欄位沒有直接聲明公司身份連續，故只標 `transfer-suspected`。另有 `1701`→`3716`、`6288`→`3717` 同日掛牌／終止的名稱關聯線索，也未證明前後身。這些都是候選身份線索，不得作為已核實的歷史沿革。
 
-僅靠終止記錄納入的列沒有原始上市日；方法假設它們在各季度末之前已上市，因此可能把季度末之後才上市、其後已終止的代碼納入較早季度。這些原件仍無法處理市場轉換、合併、代碼重用、前後身、停牌／實際可交易資格、歷史公告可得時間或法定申報義務。這次仍只有記憶體重算，沒有可重現的季度 CSV／builder；因此只說明既有資料可展開到 2026-Q3 的候選數，不能視為持久或完整歷史 universe。下一步應先產生將連續性列明確標 unknown 的可重現候選表，再逐筆補身份沿革證據，最後才決定是否需要額外來源。
+僅靠終止記錄納入的列沒有原始上市日；方法假設它們在各季度末之前已上市，因此可能把季度末之後才上市、其後已終止的代碼納入較早季度。這些原件仍無法處理市場轉換、合併、代碼重用、前後身、停牌／實際可交易資格、歷史公告可得時間或法定申報義務。最初的季度表只有記憶體重算；2026-11-06 已新增可重現的離線候選產生器，具名輸出及限制見下節。這些季度數仍是有限原件的候選重建，不能視為完整歷史 universe。
+
+<a id="2026-11-06-offline-issuer-quarter-candidate-builder"></a>
+##### 2026-11-06 可重現離線季度候選產生器
+
+[build_historical_issuer_quarter_candidates.py](../../scripts/build_historical_issuer_quarter_candidates.py) 固定使用本 pilot 的 provenance index，先核對兩份捕獲 manifest、兩份 budget receipt、11 個 response body 的 URL／HTTP 200／bytes／SHA-256，再解析兩份現況名錄與 2024–2026 六份終止查詢。TWSE 與 TPEx 現況名錄各有 1,099／897 列，來源出表日為 2026-11-05／2026-11-06；三份內容完全相同、沒有年別篩選效果的 TWSE RWD 回應排除不用。全部採用原件及排除原件的 bytes／hash 均與 provenance index、manifest 相符。
+
+執行命令：`.\.venv\Scripts\python.exe scripts\build_historical_issuer_quarter_candidates.py`（從 repo 根目錄執行）。最新 run `quarterly-candidate-20261106T152043Z-bf29f0c6` 以零網路請求、零正式 DB 寫入，產生 2024-Q2 至 2026-Q3 共 10 季、20,270 列；`(quarter, market, code)` 皆唯一，2024-Q2 的 2,027 個市場－代碼均與重新擷取 CSV 相符，候選／非候選分類差異為 0，且將原來源分類中 171 筆晚掛牌 episode 排除及 4 筆 cutoff 前終止 episode 排除全部提升為歷史身份未知。輸出 CSV 為 6,539,567 bytes，SHA-256 `f11677dbde49d815df62b8523b00b468df3fc1a9beff778f3f33e35e5007882d`；summary 與 manifest 讀回 hash 一致，formal DB／PIT／ML／實際可交易／既往掛牌歷史旗標均為 false。summary 另列每季 observed market-code key count，並明確標示這是來源可觀測鍵數、不是實際歷史分母。產生器確認 `quarterly-runs` 位於核准的 BaldrStorage 實體 pilot 目錄，拒絕路徑逃逸並以 create-only 建立新 run。忽略目錄輸出位於 `output/historical_issuer_denominator_research/2024-Q2-pilot/quarterly-runs/quarterly-candidate-20261106T152043Z-bf29f0c6/`。
+
+2024-Q2 有 1,825 筆 `candidate_date_supported`、202 筆 `unknown_continuity`、0 筆可按代碼確定排除；捕獲的 2,027 個代碼鍵全列為候選或未知。原始來源分類中的 171 筆晚掛牌 episode 排除及 4 筆 cutoff 前終止 episode 排除均提升為身份未知。2026-Q3 有 1,986 筆日期支持候選、41 筆身份連續性未知，捕獲的 2,027 個代碼鍵同樣全列為候選或未知。表格每列標示 `retrospective_reconstruction=true`、來源擷取觀測日與 formal DB／PIT／ML／實際可交易／`prior_listing_history_verified` 旗標為 false。晚於 cutoff 的現況掛牌日，以及只有 cutoff 前終止事件而缺掛牌／重掛歷史的列，均保留為未知；有限來源不能證明同市場代碼在 cutoff 時沒有其他 episode。日期支持只表示現況名錄日期和有限終止查詢符合候選規則；2026-11-06 的現況資料回看歷史季度，並非當時可得資料。季度末沒有核對是否為交易日；2024 年以前下市證券、轉市場、合併、代碼重用、歷史交易限制與法定申報分母仍未解，不能把此表直接當 ML universe 或標籤資料。
 
 因此，開始任何 ML 前仍須先完成 P0 的歷史 universe、價格／日曆來源時鐘、公司行動／交易限制與可用標籤流程；是否補完 P1/P2 取決於先定義的特徵範圍。這個分層只讓阻塞與可延期項目清楚可追，不把候選或有限樣本升格為資料接受。
 

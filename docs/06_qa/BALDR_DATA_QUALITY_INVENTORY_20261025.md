@@ -769,6 +769,24 @@ MoneyDJ `broker_flows` 使用啟用追蹤的分點；E／B 是兩個獨立 Top 5
 - 先前 QA 提到的 `6825`、`7867`，不在這份候選 CSV，也沒有相應正式資料列；目前無法證明它們有可查的候選來源版本，不應把兩個代碼當成已驗證新增鍵或擴大本批查詢範圍。
 - 後續若需補證，先以這五個已對上的鍵界定請求；其他代碼須先補來源版本與期間證據。此次交叉核對未改變任何正式資料或 eligibility。
 
+<a id="2026-11-06-monthly-revenue-f22-five-key-capture"></a>
+
+### 2026-11-06 2026-09 五鍵 MOPS F22 候選原件
+
+依前節已核對的五個代碼－期間鍵，各對公開 MOPS `ajax_t05st10_ifrs` endpoint 發出一次 GET，請求 `year=115, month=09`；上限為每份 8 MiB、全批 40 MiB、timeout 30 秒、零重試。五筆均 HTTP 200，合計 32,433 bytes。Raw 與 manifest 保存在 ignored 的 `output/fundamental_research_candidates/mops_f22_202609_key_review/f22-202609-keys-20261106T120245Z/`；manifest 狀態為 `captured_unparsed_candidates`，明示不寫正式 DB、PIT／ML eligibility 為 false。擷取程式為 [capture_mops_f22_202609_key_candidates.py](../../scripts/capture_mops_f22_202609_key_candidates.py)。
+
+| 代碼 | 市場 | bytes | raw SHA-256 |
+|---|---|---:|---|
+| 3390 | TPEx | 6,441 | `c4c489faa0062df2f73377bdd4367bdbc79fc3473c5aec74ff7a7336ac9ac2cb` |
+| 4426 | TWSE | 6,453 | `92537d5e4aa3aaa224221e11f81b595f87949fe59237f8a6f0656c6bd0741104` |
+| 4577 | TPEx | 6,453 | `c9d1a474cfdccf3b48a71309d74304f3d1796a3bcac1a660d851e7153a173e47` |
+| 4739 | TWSE | 6,531 | `c600b6f65946235c8d387da25d34f6cdfd08452cd9d7a3f9130232f959444043` |
+| 6441 | TPEx | 6,555 | `ccfe6dba3cc7b0a29e787857fba046d7b9ee9214b646e01a88b1aa315d07c7ea` |
+
+擷取後 metadata-only readback 確認五頁的 `compID` 都與請求代碼一致；正文期別均為民國 115 年 9 月；TWSE／TPEx 頁面市場標示符合各代碼；並顯示「單位：新台幣仟元」及營收明細欄名。Raw bytes、receipt bytes 與 SHA-256 逐檔吻合。獨立唯讀複核確認相同限制；本次沒有解讀或輸出營收數值。
+
+這只確認目前取得頁面的代碼／期別／市場／顯示單位 metadata，不證明營收數值等於 OpenAPI 或正式 snapshot，也不證明更正版本、公告時間、當時可得時間、正式來源資格、PIT、ML 或交易 universe 資格。原始 manifest 的 `content_identity_verified=false` 保持不變；上述檢查是另行記錄的後續 metadata readback。收據記錄原始 request URL，但沒有保存最終 URL／redirect chain，故傳輸最終落點仍未核實。尚未計算五個值的來源差異或改變任何正式資料／eligibility。
+
 <a id="2026-11-06-historical-issuer-denominator-pilot"></a>
 
 ### 2026-11-06 2024-Q2 歷史證券名錄試收集

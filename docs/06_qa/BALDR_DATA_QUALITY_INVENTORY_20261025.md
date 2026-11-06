@@ -719,7 +719,7 @@ MoneyDJ `broker_flows` 使用啟用追蹤的分點；E／B 是兩個獨立 Top 5
 
 | 優先 | 資料域 | 現況與需要達成的出口 |
 |---|---|---|
-| P0 | 歷史證券 universe 與身份沿革 | 現有公司名錄契約為 `current_classification_only`、`pit_eligible=false`；現況名錄、終止清單和近期停復牌資料尚未串成完整歷史上市期間／代碼沿革。來源線索包括列有上市／上櫃日期的 [TWSE 公司名錄](https://data.gov.tw/dataset/18419)、[TPEx 公司名錄](https://data.gov.tw/dataset/25036)、[TWSE 終止上市查詢](https://www.twse.com.tw/zh/listed/suspend-listing.html)及[TPEx 終止上櫃查詢](https://www.tpex.org.tw/zh-tw/mainboard/listed/delisted.html)；這些只能支持候選重建，不能證明完整身份沿革、當時可得時間或法定季報申報義務分母。先以 2024-Q2 為一季試建可交易證券名錄，再按轉市場、合併與代碼承接逐筆核對；資格生效日與來源當時可得時間分開保存。 |
+| P0 | 歷史證券 universe 與身份沿革 | 現有公司名錄契約為 `current_classification_only`、`pit_eligible=false`；現況名錄、終止清單和近期停復牌資料尚未串成完整歷史上市期間／代碼沿革。來源線索包括列有上市／上櫃日期的 [TWSE 公司名錄](https://data.gov.tw/dataset/18419)、[TPEx 公司名錄](https://data.gov.tw/dataset/25036)、[TWSE 終止上市查詢](https://www.twse.com.tw/zh/listed/suspend-listing.html)及[TPEx 終止上櫃查詢](https://www.tpex.org.tw/zh-tw/mainboard/listed/delisted.html)；這些只能支持候選重建，不能證明完整身份沿革、當時可得時間或法定季報申報義務分母。2024-Q2 一季名錄試收集已完成，結果與限制見[2024-Q2 歷史證券名錄試收集](#2026-11-06-historical-issuer-denominator-pilot)；該候選表不能視為完整可交易名錄。下一步按轉市場、合併與代碼承接逐筆核對；資格生效日與來源當時可得時間分開保存。 |
 | P0 | 日線行情、交易日曆與價格基礎 | 正式 `daily_prices` 雖有 2014-01-02 至 2026-11-05 的 5,382,354 列，但沒有逐列 `source_version`／`available_at`；1,914 列 OHLC 全空。近期 49 個有成交缺價鍵已對上同日 raw，但 raw 內 0 列有數值 OHLC。先定義來源、版本、可得時鐘、交易日與未調整／還原價格用途，保留缺價分類。詳[日線行情與 raw 對照](#2026-11-05-正式日線行情新鮮度與-ohlc-缺值盤點)。 |
 | P0 | 公司行動、停復牌、處置／分盤與標籤 | 現有 official event collector 只有 TWSE 停復牌、TPEx 停復牌、TWSE 除權息結果與 TWSE 減資結果四類；不含處置／變更交易。部分 endpoint 最新涵蓋日早於 2026-09-18 至 10-22 的標籤窗。286 個推薦事件中 215 個沒有 outcome row，已存 284 列包含 140 `ready`（全部 degraded）、2 `missing_price`、142 `insufficient_future_data`；price projection 的 681 個候選目標價不是 accepted labels。先取得用途／條款允許、涵蓋完整事件類型及日期窗的官方證據，再建立隔離 outcome 候選。詳[Forward 官方事件來源查核](#2026-10-27-forward-official-market-event-source-audit)及[標籤成熟度](#2026-11-05-recommendation成熟度新日期投影)。 |
 | P1（依模型特徵） | 月營收、季報／基本面 | 若實驗含基本面，須按首次公告／修訂版本與決策日建立 PIT。月營收 719 列 `degraded` 分為 686 筆缺精確 F22 事件、31 筆舊 snapshot 不可借用較新 revision clock、2 筆子公司 selector 邊界；季報 2014-Q2–2024-Q1 全部 `degraded`，2024-Q2–2026-Q1 正式列為 0 且 issuer 分母未知，2026-Q2/Q3 目前僅為候選。Price-only baseline 不依賴這些欄位，但不能把它們當作已備齊。詳[月營收剩餘缺口](../06_qa/MOPS_MONTHLY_REVENUE_CONFLICT_REAUDIT_20261028.md#2026-10-30-剩餘-719-筆-degraded-盤點裁決ui-清楚顯示與推薦排除驗證)及[季報 coverage 與 PIT 缺口](#2026-11-05-全市場季報coverage與pit缺口)。 |
@@ -727,6 +727,18 @@ MoneyDJ `broker_flows` 使用啟用追蹤的分點；E／B 是兩個獨立 Top 5
 | 離線 ML 外 | Paper 持倉、Position Health、投資教練與 UI 工作流 | 這些支援真人／Paper 操作，不是離線價格預測資料集的必要輸入；要做持倉決策模型時再另訂資料契約。其正式 Paper／Health freshness 仍須各自修復，不能因與 ML 無關而宣稱已完成。 |
 
 **排除證券的規則：**不能用 2026 年現況名錄回頭裁切全部歷史樣本，也不能看到資料缺口或結果不好後才挑掉個股。先定義每個決策日可執行的資格條件（例如當時上市身份、最低歷史長度、必要價格欄位與只用當時已知資料計算的流動性），保存每筆排除代碼、有效日期與理由；歷史下市公司仍要留在可重建的過去 universe。缺資料只讓該筆／該特徵在預設規則下 excluded 或 unknown，不刪原始歷史、不補零。
+
+<a id="2026-11-06-historical-issuer-denominator-pilot"></a>
+
+### 2026-11-06 2024-Q2 歷史證券名錄試收集
+
+依核准範圍擷取 TWSE、TPEx 現況公司名錄各 1 份，以及兩市場 2024、2025、2026 年終止上市／上櫃查詢。TWSE 年度表分別解析到 3、3、4 列；TPEx 回應分別為 8、6、7 列，且每年 `totalCount` 與該次回應列數一致。2026 是截至本次擷取時的年度累計，並非完整年度。兩份現況名錄分別解析到 TWSE 1,099 列、TPEx 897 列。所有來源本文與重抓原件共 9 個檔案、3,175,275 bytes，低於核准的 256,000,000 bytes 上限；每個檔案 SHA-256、列數與檢核狀態保存在 ignored 的 `output/historical_issuer_denominator_research/2024-Q2-pilot/20261106T064007121Z-6e018d97/validation_and_candidate_summary.json`，候選列在同目錄 `candidate_listing_status_rows_2024-06-30.csv`。
+
+試建規則以現況名錄的上市／上櫃日期與 2024–2026 終止日期重建 2024-06-30 市場上市狀態：當前名錄中起始日期不晚於 cutoff、且未找到 cutoff 前終止事件者列為候選；僅在 cutoff 後終止的舊名錄列，依連續身份假設加入；現況名錄列若上市日期晚於 cutoff 且沒有終止事件衝突，或僅有 cutoff 前終止而沒有後續身份證據，列為排除；日期缺漏或身份事件互相衝突時應列 unknown。輸出共 2,027 個市場－代碼列：1,852 candidate、175 excluded、0 per-row unknown。這個 `unknown=0` 只代表本次明確規則沒有產生未解析列，不表示歷史成員身分已完整驗證。
+
+原始第一份 TPEx 現況名錄回應在 JSON 字串中途截斷，已保留並排除於試建；同一端點重抓後 HTTP 200、宣告與實收 Content-Length 均為 1,079,417 bytes，JSON 解析有效，共 897 列。其餘 7 個首輪回應的 HTTP 狀態與 Content-Length 因採集收尾錯誤未寫入收據；本文仍保留，並以 JSON／HTML 結構、年度參數、終止日期年份、TPEx `totalCount` 及雜湊檢核。這項收據缺口仍降低來源運輸完整性的可審計程度。
+
+此產物只是基於現況名錄與 2024–2026 終止清單的**候選上市狀態表**。它沒有歷史轉市場、合併、代碼重用、前後身關係、cutoff 時的公司名稱、停牌／處置／分盤狀態或法律申報義務分母，因此不能稱為已確認可交易 universe；也沒有正式 DB 寫入、PIT 時鐘證明或 ML 資格。若把它用於正式資料集，仍須逐項補身份沿革與來源當時可得時間，並另外取得歷史交易限制證據。
 
 因此，開始任何 ML 前仍須先完成 P0 的歷史 universe、價格／日曆來源時鐘、公司行動／交易限制與可用標籤流程；是否補完 P1/P2 取決於先定義的特徵範圍。這個分層只讓阻塞與可延期項目清楚可追，不把候選或有限樣本升格為資料接受。
 

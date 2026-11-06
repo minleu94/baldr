@@ -680,16 +680,18 @@ TWSE 官方歷史 TWT85U 另有自 2017-08-11 起的每日檔，但資料商店�
 
 ##### 2026-11-06 歷史交易日曆來源試收集
 
-依 Owner 授權，在隔離目錄 `output/historical_trading_calendar_research/2014-2025-pilot/run_20261106T172427Z_e0154f15/` 單次擷取 **46 個** TWSE／TPEx 官方來源回應，涵蓋 2014–2025 年度端點、可定位的年度公告／修訂，以及少數臨時休市公告。46/46 為 HTTP 200、讀至 EOF；原件逐檔 readback 長度與 SHA-256 相符，總回應 **704,096 bytes**，零重試、未跟隨重新導向，低於 64 件、每件 10 MiB、總量 128 MiB 上限。原始位元組、request 方法／URL／POST body、response metadata、擷取時鐘、雜湊及上限摘要都保存在該 run 的 `raw/`、`manifest.jsonl` 與 `run_summary.json`。
+依 Owner 授權，在隔離目錄 `output/historical_trading_calendar_research/2014-2025-pilot/run_20261106T172427Z_e0154f15/` 單次擷取 **62 個** TWSE／TPEx 官方來源回應，涵蓋 2014–2025 年度端點、可定位的年度公告／修訂、臨時休市公告線索與 TPEx 公告查詢契約。61 個回應為 HTTP 200；另 1 個 HTTP 302 的本文與 metadata 已保存，未跟隨重新導向。62/62 原件均讀至 EOF，逐檔 byte length 與 SHA-256 readback 相符，總回應 **1,142,192 bytes**，零重試；低於 64 件、每件 10 MiB、總量 128 MiB 上限，尚餘 2 件額度。原始位元組、request 方法／URL／POST body、response metadata、擷取時鐘、雜湊及上限摘要都保存在該 run 的 `raw/`、`manifest.jsonl` 與 `run_summary.json`。
 
 | 來源 | 本次觀測 | 可用判讀 |
 |---|---|---|
 | [TWSE OpenAPI 年度端點](https://openapi.twse.com.tw/v1/holidaySchedule/holidaySchedule)，逐年送 `queryYear` 2014–2025 | 12 次回應的長度與 SHA-256 完全相同；內容日期標為民國 115 年（2026） | 參數未使回應切換到指定年份，這 12 份不算歷史年度原件 |
 | [TWSE RWD 年度查詢](https://www.twse.com.tw/rwd/zh/holidaySchedule/holidaySchedule?date=2025&response=json) | 2014–2020 每年 `stat=ok` 但 `total=0`；2021–2025 分別 27、20、26、20、24 列 | 只取得 2021–2025 可見年度表；較早年度原件仍缺 |
 | [TPEx 年度交易日端點](https://www.tpex.org.tw/www/zh-tw/bulletin/tradingDate) | 2014–2025 共 12 次年度 POST 均 HTTP 200，回傳表格抬頭的民國年份逐年符合請求年；response `endDate` 均為 `20260101` | 可作各年度的當前候選表；不能證明年度表當時發布版本、歷史可得時間或所有市場欄位的意義 |
-| 年度公告與臨時事件 | 保存 TWSE 2025 年度公告頁、2023-08-03／2024-10-02／2024-10-31 三份 TWSE 休市 PDF、TPEx 2024 年度公告及附件、TPEx 2025 下半年修正版公告及附件，另存兩個交易所年度頁面 | 本批沒有找到或擷取 TPEx 臨時休市公告；亦未宣稱列全各年修訂／休市事件 |
+| TWSE E-Shop 年度公告 | 官方索引頁及 2019、2020、2021、2022、2024、2025 年公告頁均已保存；頁面發布日期依序為 2018-11-22、2019-12-01、2020-12-04、2022-02-09、2024-01-02、2025-01-01 | 這些公告連到共用即時休市日曆，未取得不可變年度附件；公告頁只能證明發布脈絡，不能重建歷史版本。另存 2019 年 LEKIMA 颱風公告，但用語仍是可能全天休市，不能當作最終休市證明 |
+| 年度公告與已定位的休市事件 | 保存 TWSE 2025 年度公告頁、2023-08-03／2024-10-02／2024-10-31 三份 TWSE 休市 PDF、TPEx 2024 年度公告及附件、TPEx 2025 下半年修正版公告及附件，另存兩個交易所年度頁面 | 尚未取得 TPEx 臨時休市公告原件；本批也未證明 2014–2025 各年所有修訂／休市事件齊全 |
+| TPEx 公告查詢契約 | 保存 TPEx 公告查詢頁、表格／全域／主程式、搜尋索引與舊公告結果 URL 回應；舊結果 URL 回傳 HTTP 302，本文保留且沒有追蹤。依頁面契約送出的 2024-07-24／25、`cate=9` 查詢回 HTTP 200，但本文為 `{"stat":"日期參數錯誤"}`，未重試 | 沒有成功取得 TPEx 臨時休市公告；參數錯誤不代表沒有公告，也沒有證明該查詢已覆蓋該日期 |
 
-本批僅證明擷取當下來源回覆與檔案完整性，不證明 2014–2025 年公告歷史完整、當時可得時間、兩市場行事曆語義等價，或市場完整交易 session。不得寫入正式 DB、正式交易日曆或 outcome，也不授予 PIT／ML 資格。下一步應補 TWSE 2014–2020 的官方舊年度原件、尋找 TPEx 臨時休市的官方公告原件，再依市場拆開年度表中的交易、結算及市場別項目並與指數日期核對；來源資格與標籤 session 完整性仍各自待驗。
+本批僅證明擷取當下來源回覆與檔案完整性，不證明 2014–2025 年公告歷史完整、當時可得時間、兩市場行事曆語義等價，或市場完整交易 session。TWSE OpenAPI 的 `queryYear` 未切換年度；TWSE RWD 2014–2020 空結果不是不存在歷史公告的證明。TPEx 年度表雖逐年回傳所請民國年份，回應仍標有 `endDate=20260101`，不能證明歷史發布版本或可得時間。不得寫入正式 DB、正式交易日曆或 outcome，也不授予 PIT／ML 資格。下一步應尋找 TWSE 2014–2020 的官方舊年度原件、TPEx 臨時休市公告原件及年度不可變版本，再依市場拆開年度表中的交易、結算及市場別項目並與指數日期核對；來源資格與標籤 session 完整性仍各自待驗。本次只做來源擷取與文件更新，未跑測試。
 
 **價格路徑的訓練 cutoff 風險：**benchmark 價格查詢明確限制 `available_at <= training_as_of`，但股票價格列及 industry 價格列載入時沒有同一條件。標籤會以股票 horizon 全路徑計算 MAE、MFE、實現波動、最大回撤與 tail loss；`label.available_at` 目前只彙總股票進場／終點與 benchmark maturity 時間，若計算 sector label 則再加 sector 端點時間，中間股票 path rows 沒有逐列 cutoff 檢查，也未納入 label availability。assembler 允許 `training_as_of` 早於 raw manifest `decision_at`，而價格 spool 每個代碼／日期只留一列，因此存在中間價格列晚於 training cutoff 仍進入路徑標籤的靜態可行路徑。這是 code-level cutoff 穿越風險；本次沒有讀取已發布 raw manifest、逐列原件或已生成標籤，**尚未證明有實際資料集發生洩漏**。在模型訓練前，應以 cutoff 一致的價格版本快照建標籤，逐列限制所有被使用的價格 `available_at`，並以全部 consumed rows 的最大可得時間計算 label availability；或以正式契約強制 raw `decision_at == training_as_of` 並驗證每筆路徑符合此界線。
 

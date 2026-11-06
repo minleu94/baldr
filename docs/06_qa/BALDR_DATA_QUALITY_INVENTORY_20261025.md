@@ -637,7 +637,7 @@ TWSE 官方歷史 TWT85U 另有自 2017-08-11 起的每日檔，但資料商店�
 
 #### 2026-11-06 日線 publication receipt 覆蓋盤點
 
-只讀盤點正式資料根目錄 `F:\Min\Python\Project\FA_Data\output\scheduled` 下 TWSE／TPEx 日線 projection 與 SQLite publication metadata。TWSE 有 26 個 projection 日期（2026-09-29 至 2026-11-06），其中 24 個日期有 SQLite publication，合計 26,314 個 row-evidence descriptor；2026-10-21、10-22 各有 projection，但找不到相應 SQLite publication。TPEx 有 9 個 projection 日期及 9 個 SQLite publication（2026-10-27 至 2026-11-06），合計 7,858 個 row-evidence descriptor。
+只讀盤點正式資料根目錄 `F:\Min\Python\Project\FA_Data\output\scheduled` 下 TWSE／TPEx 日線 projection 與 SQLite publication metadata。TWSE 有 26 個 projection 日期（2026-09-29 至 2026-11-06），其中 24 個日期有 SQLite publication，合計 26,314 個 row-evidence descriptor；2026-10-21、10-22 各有 1,096 列 TWSE projection 並附 custody／observation receipt hashes，卻沒有相應 SQLite publication；對應 source-bundle run 均缺席，現存 runs 自 10-27 才開始，故無法從 metadata 證明缺件原因。TPEx 有 9 個 projection 日期及 9 個 SQLite publication（2026-10-27 至 2026-11-06），合計 7,858 個 row-evidence descriptor。
 
 33 個 publication 指向的 projection manifest 檔案均存在，且 33/33 SHA-256 與 publication reference 相符。publication 的 `source_published_at` 均為 `null`；TWSE 的 26,314 個列描述都有 `first_observed_at`／`written_at`，TPEx 的 7,858 個列描述都有 `observed_at`，TPEx publication envelope 有 `written_at`。這些是本機觀測／publication 時鐘，不能替代交易所發布時間；此盤點沒有逐列重算候選 `available_at`。
 

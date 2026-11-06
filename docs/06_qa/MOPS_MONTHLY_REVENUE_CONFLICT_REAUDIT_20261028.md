@@ -608,3 +608,18 @@ Scrapling 對官方 `mops.twse.com.tw/mops/api/t05st01` 的當次 bounded probe 
 3. **下一步建議**：
    - 若未來需解除此 688 筆 degraded，應依發行人歷史申報身分（如上市前興櫃申報紀錄、更正公告原始公函），從專門的歷史公函／重大訊息資料夾或發行人第一方財報取證，經正式 recovery pipeline 以具名 revision 方式載入。
    - 在未取得合規官方公告時間前，維持 degraded 狀態，依既有機制於 PIT 推薦中堅守 fail-closed 排除原則。
+
+### 2026-11-05 正式月營收讀回與最新候選捕獲
+
+對正式 SQLite 唯讀讀回確認：`fundamental_monthly_revenues` 共 **251,949 列**，其中 **251,230 列 `observed`**、**719 列 `degraded`**；2026-09 正式列為 **1,862**。來源 `mops.monthly_revenue_f22_detail_revision` 有 **31 列／31 個唯一 key**，公告日為 2026-06-18 至 2026-10-12、`available_date=2026-10-30`、品質均為 `observed`，availability mapping 以 `target_source_version` 對應 31/31。相同 key 的 2026-06-16 static snapshot 舊列仍為 `announced_date=NULL`、`quality=degraded`；不得將新版公告時間套回舊值。這 31 個 key 已不是尚待未來公告的事件。
+
+2026-11-05 的 MOPS candidate capture 收據記錄 `status=candidate_prepared`、`period=2026-09`、`row_count=1,864`（TWSE 997、TPEx 867）、`diagnostics=[]`。與正式表 1,862 列相差 2 列，但本次未做逐鍵／數值調和；不能由列數差推定為新上市公司或正式資料漏列。收據明示 `candidate_only=true`、`availability_mapping_emitted=false`、`formal_database_written=false`、`formal_pit_eligible=false`、`formal_apply_authorized=false`，因此沒有套用候選。
+
+| 證據 | 路徑 | SHA-256 |
+|---|---|---|
+| Capture receipt | `F:\Min\Python\Project\FA_Data\output\monthly_revenue_mops_snapshots\captures\run_2026-11-05_abbe4dbda65d40d8ad307f843c0b5b03\capture_receipt.json` | `fe9bf3153f64083e6aa6803c9eedcd10354541e814d524c559085a5d436cd615` |
+| Candidate CSV | `F:\Min\Python\Project\FA_Data\output\monthly_revenue_mops_snapshots\captures\run_2026-11-05_abbe4dbda65d40d8ad307f843c0b5b03\mops_monthly_revenue_snapshot_2026-09_2026-09_2026-11-05.csv` | `fb64e53a0a828930fc63148290dca13070887d6465109743a9431c8e9edcd761` |
+| TWSE raw HTML | 同次 capture 的 `raw_html\twse_2026-09.html` | `2911f61c26af9c5a615b793bb8dbcc67875a93f15a8c59076f5d174ed3e660d1` |
+| TPEx raw HTML | 同次 capture 的 `raw_html\tpex_2026-09.html` | `a817c48d71f0d17f2e9bef38765eb80a74fe3d3321bc1541000b88c89f657ae4` |
+
+本次是收據、既有正式資料與已保存 revision mapping 的唯讀核對；沒有再向來源 fetch、沒有寫入正式資料或 mapping，也沒有執行測試。後續先逐鍵調和 2026-09 候選與正式列，再依來源時鐘／公告證據決定是否建立新的候選版本；在此之前正式 2026-09 維持 1,862 列。

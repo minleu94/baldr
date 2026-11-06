@@ -62,12 +62,13 @@
 
 #### 2. MOPS 月營收、季報 PIT 與 P0 資料品質盤點
 - **Owner 公開資料研究取用指示（2026-10-28）**：Owner 明確指示研究可用公開資訊應可取用，不因嚴格驗證門檻一律阻斷；但 `observed` vs `degraded`、缺公告日、重述與欄位衝突仍須誠實標示，不得將 `degraded` 偽裝為已驗證 PIT。契約見 [MONTHLY_REVENUE_FULL_SCOPE_CONTRACT.md](../03_data/MONTHLY_REVENUE_FULL_SCOPE_CONTRACT.md#owner-研究取用指示2026-10-28) 與 [MONTHLY_REVENUE_RESEARCH_PIPELINE.md](../07_guides/MONTHLY_REVENUE_RESEARCH_PIPELINE.md)。
-- **月營收全量現況（截至 2026-10-30 最新盤點）**：
+- **月營收全量現況（正式 SQLite 唯讀讀回截至 2026-11-05）**：
   - 正式 `monthly_revenue` 共 **`251,949` 筆**：**`251,230` 筆 `observed`**、**`719` 筆 `degraded`**、**`0` 筆 `null`**。
   - **剩餘 `719` 筆 `degraded` 具名拆解**：
     1. **`686` 筆缺對應 MOPS F22 公告事件**（主要為 `2013-01`、`2015-08` 等早期月份及 `6806` 興櫃／上市前歷史缺口，官方歷史明細無公告日時戳，保持 `degraded`）。
-    2. **`31` 筆在截止日 `2026-10-30` 當時尚未發生公告事件**（相關事件發生於 `2026-11-01` 至 `2026-12-30` 之間，按 `as_of=2026-10-30` PIT 防未來函數規則必須保持 `degraded`）。
-    3. **`2` 筆 `3712`（永崴投控 `2026-08`、`2026-09`）子公司 F22 selector 邊界**（待獨立 multi-company F22 規則處理前保持 `degraded`）。
+    2. **`31` 筆 2026-06-16 舊 static snapshot 的晚公告版本問題**：舊列仍為 `degraded`；已另存 31 筆 F22 detail revision，公告日為 `2026-06-18` 至 `2026-10-12`，新版本 `available_date=2026-10-30` 且品質為 `observed`。新版本不會把舊快照值追溯變成已公告資料。
+    3. **`2` 筆 `3712`（永崴投控 `2026-01`、`2026-02`）子公司 F22 selector 邊界**（待獨立 multi-company F22 規則處理前保持 `degraded`）。
+  - **最新月營收期別與候選**：正式庫最新期別仍為 `2026-09`，共 1,862 列（`available_date=2026-10-30`）。2026-11-05 MOPS 候選同一期有 1,864 列（TWSE 997、TPEx 867）；尚未逐鍵調和，且沒有公告 mapping、正式庫寫入或 PIT 資格，暫不套用。詳見 [2026-11-05 正式讀回與候選捕獲](../06_qa/MOPS_MONTHLY_REVENUE_CONFLICT_REAUDIT_20261028.md#2026-11-05-正式月營收讀回與最新候選捕獲)。
   - **UI 與推薦防線**：個股頁與月營收畫面清楚標示缺營收值或缺公告日；當啟用月營收 YoY 門檻時，推薦與選股自動排除 `degraded` 列，不混入通過名單。
   - **每日更新候選保存**：Daily Quick Update 已接線雙市場（sii／otc）MOPS OpenAPI 靜態快照候選擷取，並防範靜態報表日期（如 `2026-05`/`2026-06` 3,680 筆）誤升格為正式公告日。
   - **完整收據連結**：
@@ -164,7 +165,7 @@
 | `gate2-runbook-evidence` | 2 | `now` | `codex` | `blocked` | Gate 2 wrapper 修復與逐日 evidence package | 2026-11-04 scheduled wrapper exit 2；缺當日 manual dry-run、day-bound recovery 與逐日具名 Owner review | Codex 可先修復 wrapper、完成唯讀／隔離 dry-run 並整理逐日 evidence；證據備妥後交 Owner 審閱。正式 scheduler 維持 disabled。 | [2026-11-04 Gate 2 工程證據與剩餘界線](../06_qa/BALDR_GATE2_WORKING_COPY_AND_GATE3_OBSERVATION_VISIBILITY_20261026.md#2026-11-04-gate-2-操作日工程證據與剩餘界線) |
 | `gate3-forward-observation` | 3 | `waiting` | `external` | `waiting` | Gate 3 候選來源 forward／shadow 觀察 | 尚未累積至少 15 個自然交易日；候選來源未接受為正式來源 | 等待自然交易日證據累積，再逐來源檢視接受、限制、拒絕或延後。 | [Gate 3 觀察可見度與操作日證據](../06_qa/BALDR_GATE2_WORKING_COPY_AND_GATE3_OBSERVATION_VISIBILITY_20261026.md) |
 | `q2-2330-semantic-map` | 3 | `later` | `unknown` | `open` | `2330/2026-Q2` 季報 4 筆口徑差異 | T164 XBRL 與官方 PDF 的 4 筆科目差異尚未完成映射；正式季報列仍為 0 | 先完成可追溯的科目映射與來源核對；負責人未在 Snapshot 明定，保持待確認。 | [2026-10-27 季報精確版本重盤](../06_qa/BALDR_DATA_QUALITY_INVENTORY_20261025.md#2026-10-27-正式月營收與-23302026-q2-季報精確版本重盤) |
-| `monthly-revenue-3712-selector` | 3 | `later` | `unknown` | `open` | 月營收 `3712` 子公司 selector 與逾期事件重驗 | 2 筆 selector 邊界仍為 `degraded`；31 筆事件須依未來截止日重驗 | 建立具名 selector 契約並於可得日重驗；負責人未在 Snapshot 明定，保持待確認。 | [2026-10-30 月營收 degraded 盤點](../06_qa/MOPS_MONTHLY_REVENUE_CONFLICT_REAUDIT_20261028.md#2026-10-30-剩餘-719-筆-degraded-盤點裁決ui-清楚顯示與推薦排除驗證) |
+| `monthly-revenue-3712-selector` | 3 | `later` | `unknown` | `open` | 月營收 `3712` selector 與剩餘公告事件缺口 | `3712/2026-01..02` 仍 degraded；另有 686 筆缺精確 F22 事件。31 個晚公告 key 已有獨立 observed revision，但舊 snapshot 列仍 degraded。 | 先研究 selector 與缺公告事件；revision 只對應其精確 source version，不回填舊值；負責人未在 Snapshot 明定，保持待確認。 | [2026-11-05 月營收正式讀回](../06_qa/MOPS_MONTHLY_REVENUE_CONFLICT_REAUDIT_20261028.md#2026-11-05-正式月營收讀回與最新候選捕獲) |
 
 **逐項證據評估（供 Dashboard 顯示）**：本表只記錄已有明確範圍與證據的評估。未列出的 Gate Exit Criteria、成熟度條件或版本 closeout 一律顯示 `unknown`；不得由相鄰 Gate、相關 QA 或路線圖存在推定通過。條件文字須與其權威 Roadmap 完全相符，來源文字變更後原評估不再匹配。
 

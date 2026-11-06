@@ -759,6 +759,16 @@ MoneyDJ `broker_flows` 使用啟用追蹤的分點；E／B 是兩個獨立 Top 5
 - **`5371/2026-Q2` 季報**：目前保存的 `statement_current_observations.csv`、`statement_availability_q2_mapping.csv` 及 2026-07 至 09 的 Q2 公告事件候選 mapping 都沒有 `5371` 列。三批事件候選 manifest 沒有失敗／無效事件，且各查詢未達 1,000 列截斷上限；2026-10-19 與 2026-11-06 OpenAPI run 是 Q3，不能替代 Q2 證據。候選資料未命中不代表公司未申報，也不證明其申報義務或市場母體。現階段不重抓相同窗口；任何新增指定公司查詢仍需先定義精確候選範圍與回應大小上限。
 - **`3712/2026-01..02` 月營收**：2026-10-28 已保存的兩份 F22 HTTP 200 頁面都是 selector shell（各 11,812 bytes、`period_match=false`），不是單一 issuer／period 明細；表單 metadata 顯示母代碼 `3712` 與 33 個子公司 `co_id` 選項。原表單以 POST 送到 `/mops/web/ajax_t05st10_ifrs`，hidden `step=0`、`co_id` 空白；母代碼按鈕呼叫未隨原件保存的外部 `openWindow` 函式，沒有直接提交表單或修改 step。因而無法從現有原件確認手工指定 `co_id=3712` 的 POST 會回母公司明細還是 selector，請求行為仍為 unknown。原件與 manifest 的 SHA-256 已記在本機稽核紀錄，但 capture 目錄沒有專屬 receipt，manifest 也未綁定該目錄。此檢視沒有重抓來源、讀取或輸出營收值，亦未建立新 mapping；不應掃過全部 33 個子公司。
 
+<a id="2026-11-06-monthly-revenue-version-key-crosscheck"></a>
+
+### 2026-11-06 2026-09 月營收來源版本鍵只讀核對
+
+只讀比較正式 `fundamental_monthly_revenues` 的代碼、期間、來源與品質欄位，以及既有 `output/fundamental_research_candidates/20261105T125109675019Z-5abfaba66b1a4a60bd5c908495c4d2d1/twse_tpex_monthly_revenue_202609_full.csv`。候選 CSV 為 1,981 列，SHA-256 `66ac960e1ce6d05d84e825e72d76f7a62fff5015f3dee4bdb7c86d7cdea78d52`；沒有讀取或輸出營收數值，也沒有網路請求、正式資料寫入或測試。
+
+- `3390`、`4426`、`4577`、`4739`、`6441` 的 2026-09 代碼－期間鍵，在正式表標示為 MOPS static snapshot／`observed`，在最新 OpenAPI 候選中也有列。這五個鍵列為來源版本待核項，不表示已裁決版本先後、數值差異或歷史 PIT。
+- 先前 QA 提到的 `6825`、`7867`，不在這份候選 CSV，也沒有相應正式資料列；目前無法證明它們有可查的候選來源版本，不應把兩個代碼當成已驗證新增鍵或擴大本批查詢範圍。
+- 後續若需補證，先以這五個已對上的鍵界定請求；其他代碼須先補來源版本與期間證據。此次交叉核對未改變任何正式資料或 eligibility。
+
 <a id="2026-11-06-historical-issuer-denominator-pilot"></a>
 
 ### 2026-11-06 2024-Q2 歷史證券名錄試收集

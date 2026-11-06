@@ -619,6 +619,12 @@ TWSE 官方歷史 TWT85U 另有自 2017-08-11 起的每日檔，但資料商店�
 
 `daily_prices` schema 沒有逐列 `source_version` 或 `available_at` 欄位；最新資料日不能單獨證明歷史版本在各決策 cutoff 已可得，也不能提供修訂鏈。可研究的當前日線候選來源包括 [TWSE 開放資料集 11549](https://data.gov.tw/dataset/11549) 與 [TPEx 開放資料集 11370](https://data.gov.tw/dataset/11370)；兩者是每日行情來源，不能替代已驗證的歷史逐列 PIT。政府資料平台的[歷史精確查詢需求 136936](https://data.gov.tw/suggests/136936) 仍是需求提案，不是已交付的歷史服務。若接續更新，先在隔離候選保留來源、請求／捕獲時鐘與原件 hash，再做逐列對照；本次沒有抓取來源、回填正式表、執行測試或授予 PIT／ML 資格。
 
+<a id="2026-11-06-daily-price-exact-raw-match"></a>
+
+#### 2026-11-06 有成交缺 OHLC 鍵的 raw 精確對照
+
+對 2026-10-01 至 2026-11-05 的 49 個「成交股數大於 0、四 OHLC 全空」鍵，以唯讀方式逐鍵查找已保存的同日 TWSE／TPEx source raw：49/49 均找到唯一同日代碼列，涵蓋 19 個日期與 38 份 raw；38 份原件的 SHA-256 都符合各自 receipt。進一步只解析這 49 列的 OHLC 欄位後，**0 列有完整數值 OHLC**，所以可精確連接到原件並不等於取得可修復價格。沒有估算、跨日替代或正式 DB 寫入；49 個鍵仍維持缺價，之後若要補值需另有精確的官方數值候選與來源版本證據。
+
 ### 2026-11-05 Forward 推薦標籤成熟度與缺價現況
 
 以 evidence-only 唯讀查詢讀取 `recommendation_included` 事件（2026-07-30 至 2026-11-04）：共 **286 個事件**、已有 **284 筆 outcome**。其中 **215 個事件尚無任何 outcome row**，事件日為 2026-07-30 至 2026-09-09；這代表結果列尚未建立，不能統稱為缺價。另 **71 個事件各有 H5／H10／H20／H60 四列**，共 284 列：H5 有 55 ready、15 insufficient_future_data、1 missing_price；H10 有 42 ready、28 insufficient_future_data、1 missing_price；H20 有 43 ready、28 insufficient_future_data；H60 的 71 列全為 insufficient_future_data。

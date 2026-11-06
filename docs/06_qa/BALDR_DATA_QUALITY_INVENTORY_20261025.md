@@ -705,6 +705,8 @@ Sidecar 實際與 manifest／coverage 一致，含 **12,956 列、1,294 個代�
 
 與先前 `2026-10-19` Q2 run `quarterly-openapi-20261019T010111865027Z-19cecc8bee1f483493329969f441c91b` 的收據／field-shape 對照：當時 TPEx 6 個 key-review endpoint 也各有 1 列，代號／名稱／年度／季別欄位皆空；TPEx balance `ins`、`mim` 兩個 schema-review endpoint 也再次出現。這證明 placeholder／schema pattern 至少跨兩次 candidate capture 重現；它仍不證明空白列的官方語義或 `official_no_data`，因此維持 unknown／review，不據此填 0 或接受 endpoint。
 
+2026-11-06 的 metadata-only schema 複核確認：16 個 key-review 回應列的欄位名稱／型別均與 catalog 相符，沒有 parser 缺少欄位別名；問題是識別與期別欄位本身為空。這些列不是可用 parser mapping 修正的資料，也沒有依據可判定為官方無資料。另兩個 TPEx balance schema-review 原件的欄位數分別為 `balance_ins` 51 對 catalog 57、`balance_mim` 24 對 25；原件含英文識別欄位別名，但另有其他欄位集合差異，因此只加識別別名不足以證明 schema 相容。18 筆仍須隔離：前 16 筆待來源說明空識別列語義，後 2 筆待確認實際 TPEx response schema 與 pinned catalog 的契約；不得將其轉為零值、接受端點或用於特徵。
+
 此次 catalog contract 通過、24 個 numeric routes 均有嘗試，但沒有 issuer denominator binding 或跨 route 去重；故 496 列不代表完整 Q3 母體。receipt 明示 `candidate_available_at=null`、`historical_pit_eligible=false`、`issuer_coverage_complete=false`、`formal_credit=false`、`training_eligible=false`；正式 DB 未寫入。只核對收據、分類、列數、期間與 hash，沒有讀取或抄錄財務數值。此批只包含損益表／資產負債表，不包括現金流量表、權益變動表、公開發行／興櫃完整 scope；16 個 key review 與 2 個 schema review 仍待處理。
 
 <a id="2026-11-05-其他市場資料域覆蓋與來源資格"></a>

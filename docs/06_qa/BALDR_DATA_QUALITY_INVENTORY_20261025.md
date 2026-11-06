@@ -647,6 +647,23 @@ TWSE 官方歷史 TWT85U 另有自 2017-08-11 起的每日檔，但資料商店�
 
 本次未連網、未讀 raw response／正式 DB、未寫正式資料或產生標籤，也未授予 source、PIT 或 ML 資格。
 
+<a id="2026-11-06-official-daily-price-history-availability-audit"></a>
+
+#### 2026-11-06 TWSE／TPEx 官方日線歷史查詢與發布時鐘查核
+
+本次只查閱交易所與政府資料開放平台的規格／產品頁，確認目前免費查詢、歷史查詢與付費歷史檔案能否證明原始發布版本及逐列可得時間；沒有下載行情原件、採購資料或讀寫正式 DB。
+
+| 官方來源 | 文件可確認的範圍 | 歷史版本／時間證據 |
+|---|---|---|
+| [TWSE OpenAPI `STOCK_DAY_ALL`](https://openapi.twse.com.tw/v1/swagger.json) 與[政府資料集 11549](https://data.gov.tw/dataset/11549) | 提供上市個股日成交資訊，欄位含資料日期、代號、成交量及 OHLC；政府資料集標示每日更新、免費，資源連至 TWSE `STOCK_DAY_ALL`。 | 規格列資料日期與行情欄位，未列 `published_at`／`available_at`、歷史版本識別或可查詢的歷史 as-of 時鐘。 |
+| [TWSE E-Shop 每日收盤行情](https://eshop.twse.com.tw/zh/product/detail/cfec9a1470e448ec91bfde006db361e8) | 產品起始日為 2003-12-01；約於每交易日 14:00、15:30、17:30 產製三個交易範圍不同的檔案版本。 | 頁面列產製時程與檔案範圍，但未說明過去版本是否不可變保存，也未提供逐列發布／可得時間。付費產品未採購；產製時程不可直接當歷史發布收據。 |
+| [TPEx OpenAPI `tpex_mainboard_daily_close_quotes`](https://www.tpex.org.tw/openapi/swagger.json) 與[政府資料集 11370](https://data.gov.tw/api/front/dataset/detail?nid=11370) | OpenAPI 欄位含資料日期、代號、名稱、OHLC 及成交資訊；政府資料集標示每日更新、免費。 | 規格與詮釋資料沒有逐列發布／可得時間或歷史版本 lineage；OpenAPI 文件未提供此行情操作的歷史 as-of 時鐘。 |
+| [TPEx 每日收盤行情查詢](https://www.tpex.org.tw/zh-tw/mainboard/trading/info/mi-pricing.html) 與[2007 年上半年歷史頁](https://www.tpex.org.tw/zh-tw/mainboard/trading/info/mi-pricing/historical.html) | 官網提供按資料日期查詢／匯出；現行頁說明自民國 96 年 7 月起提供，另有民國 96 年 1–6 月歷史頁。 | 查詢可回看市場日期與價格，但頁面未說明當時原始版本是否保留、是否曾修訂或每筆何時首次發布。 |
+| [TPEx E-Shop 上櫃股票基本資料](https://eshop.tpex.org.tw/zh/product/detail/BCDDCDFD315841EC011ED99B91DD528E) | 個股日行情資料起始日為 2015-11-16，可訂購過去月份；列出 13:50、14:55、17:45 等日檔產製時間。 | 產品說明未承諾不可變歷史版本或逐列可得時間。付費產品未採購；過去月份可訂購不等同可取得當時版本。 |
+
+**判讀與後續：**官方文件證明兩市場有長期歷史行情查詢或歷史月份產品，但目前找到的公開規格沒有證明舊檔保留當時原版，也沒有逐列 `published_at`／`available_at`。這是依已查閱文件作的證據範圍判讀，不推論交易所內部一定沒有版本封存。正式 `daily_prices` 的歷史可得時間仍為未知；不得以交易日、目前重查時間或產品排程反推歷史 PIT。往後只可按現有 candidate receipt 契約保存每次實際觀測版本與本機時鐘，官方發布時間保持 `null`，直到來源方提供可稽核版本／時鐘證明。若要解除歷史缺口，下一步需取得兩交易所對舊檔版本保留、修訂與研究用途授權的書面說明；本次沒有取得採購或正式來源接受授權。
+
+
 #### 2026-11-06 公司行動 adjustment sidecar 全檔重算查核
 
 對 `F:\Min\Python\Project\FA_Data\output\release_v4\corporate_action_adjustments\runs\corporate-action-adjustments-e065361f9911cf1e831a0abe\adjustments.jsonl` 做唯讀全檔查核。root 讀回確認原件 20,623,461 bytes、SHA-256 `e0897c7a97d5b5648fd47458d3cdf94bdbb6437ba05f8f7b1b20822724d45ffb`；manifest 為 1,181 bytes、SHA-256 `49fb6619337f5e2abed0e07a16fc9664e86773fd282b540b7bdb56b16344ac61`；`latest_manifest.json` 的 571 bytes 與 SHA-256 `5724a80270c096f3feab1a1265f17a9fad8fd176c50dd73e4a1178fde23556d5` 指向此 run。來源 canonical `events.jsonl` 為 57,540,145 bytes、SHA-256 `dc7bb50708c908e44573d3244c4756af0cb461baa58b066b71e131772b5b41be`。這些是已保存本機原件的校驗，不是新來源抓取。

@@ -664,6 +664,24 @@ TWSE 官方歷史 TWT85U 另有自 2017-08-11 起的每日檔，但資料商店�
 **判讀與後續：**官方文件證明兩市場有長期歷史行情查詢或歷史月份產品，但目前找到的公開規格沒有證明舊檔保留當時原版，也沒有逐列 `published_at`／`available_at`。這是依已查閱文件作的證據範圍判讀，不推論交易所內部一定沒有版本封存。正式 `daily_prices` 的歷史可得時間仍為未知；不得以交易日、目前重查時間或產品排程反推歷史 PIT。往後只可按現有 candidate receipt 契約保存每次實際觀測版本與本機時鐘，官方發布時間保持 `null`，直到來源方提供可稽核版本／時鐘證明。若要解除歷史缺口，下一步需取得兩交易所對舊檔版本保留、修訂與研究用途授權的書面說明；本次沒有取得採購或正式來源接受授權。
 
 
+<a id="2026-11-06-price-label-calendar-semantics-audit"></a>
+
+#### 2026-11-06 價格標籤時間、交易日曆與 cutoff 核對
+
+**決策與標籤日期語義（靜態檢查）：**`data_module/portfolio_ml_dataset_assembler.py` 將 `decision_at` 固定在決策日台北時間 08:30，並以 `available_at <= decision_at` 建立當時特徵；價格標籤由該日開盤價進場，`horizon_end_date` 取 benchmark 日期序列的 `index + horizon - 1` 收盤。這與 Gate 7 所述「下一可交易開盤至第 h 個交易日收盤」的日期慣例相符，前提是決策時點維持盤前、且 session 日期序列完整。本次靜態檢查未發現單純的 horizon off-by-one，但日期慣例本身不能證明來源價格版本有歷史可得時鐘。
+
+**交易日曆覆蓋：**價格標籤建構器直接以 cutoff 前已可得的 TAIEX benchmark `event_date` 建立排序後的 session 序列，沒有呼叫 `OfficialTradingCalendar`。因此，如果 benchmark 漏掉一個實際開市日，後續觀測日會遞補成下一個 index，horizon 可能比指定 session 數短；這是程式路徑的條件式風險，尚未證明已發布標籤實際發生位移。正式資料庫沒有獨立交易日曆表。現存 hash-bound 年度 cache 僅涵蓋 2026，且年度表明示範圍為 planned closures、臨時休市覆蓋為 `not_covered`；另有 2026-07-10 與 2026-10-23 兩個正向臨時休市事件 sidecar。以 2026-01-02 至 2026-11-06 唯讀比較，年度表的 205 個預定開市日扣除這兩個事件後，與 `market_indices` 觀測日期 **203/203 完全相符**。這是單一年度、單一市場指數的日期集合核對，不證明負向休市事件完整。
+
+另有一份已保存的 **2026-10 TWSE／TPEx 候選日曆證據包**：`output/tasks/baldr-completion-resume-20261014-01a13cf9/calendar_annual_acquisition_observation_01/`，兩市場各記錄 20 個預期交易日，原始 transport 為 HTTP 200。證據明確標示 `candidate_only=true`、`formal_clock_eligible=false`、`historical_pit_eligible=false`、`performance_eligible=false`，僅能作候選研究；`output/tasks/baldr-data-intake-20261020/raw/` 另有 TPEx 2026-10 月曆及 TWSE 2026 年表原件。它們補充了 2026 年候選來源，仍沒有補上 2014–2025 年原件。
+
+歷史來源範圍也不支持以單一端點直接補齊兩市場。TWSE 無年份參數的 OpenAPI 只回傳當年度；年度 RWD 查詢已確認 2021–2026 有資料，抽查 2014 與 2020 為空，官網年份選單目前列 2021–2027；2014–2020 需從[官方資料商店年度行事曆公告](https://eshop.twse.com.tw/news/list?lang=zh&max=10&offset=30)逐年尋找原件。TPEx 官網年度休市頁的年份選單涵蓋 2006–2026，但目前未確認可重現的年份 API 參數；年度公告／附件應逐年留存，例如[2025 年度行事曆修訂公告](https://www.tpex.org.tw/storage/eb_data/11407/11403017391.html)及[附件](https://www.tpex.org.tw/storage/eb_data/11407/114030173911-1.pdf)。年度表中可能混有最後交易日、交割或特定交易系統註記，不能把每個列出的日期直接當成所有股票市場的休市日；TWSE、TPEx 應各自保存公告，再比較日期。臨時颱風等休市與年度表修訂也需要另查[交易所休市說明](https://www.twse.com.tw/zh/clearing/suspended.html)及[TPEx 公告查詢](https://www.tpex.org.tw/zh-tw/announce/market/announce.html)。
+
+若後續要補這段來源缺口，候選擷取可以先限定為 TWSE／TPEx 2014–2025 年度原件、公告修訂與臨時休市公告；最多 64 個來源原件、每件 10 MiB、總量 128 MiB、零重試，超出上限時保留搜尋索引並列出未擷取範圍。輸出需留在隔離研究目錄，附來源 URL、公告日期／文號、擷取時間、Content-Type、大小與 SHA-256；這是另一批尚未執行的候選收集，不能回寫正式 DB 或宣稱 PIT／ML 資格。
+
+**價格路徑的訓練 cutoff 風險：**benchmark 價格查詢明確限制 `available_at <= training_as_of`，但股票價格列及 industry 價格列載入時沒有同一條件。標籤會以股票 horizon 全路徑計算 MAE、MFE、實現波動、最大回撤與 tail loss；`label.available_at` 目前只彙總股票進場／終點與 benchmark maturity 時間，若計算 sector label 則再加 sector 端點時間，中間股票 path rows 沒有逐列 cutoff 檢查，也未納入 label availability。assembler 允許 `training_as_of` 早於 raw manifest `decision_at`，而價格 spool 每個代碼／日期只留一列，因此存在中間價格列晚於 training cutoff 仍進入路徑標籤的靜態可行路徑。這是 code-level cutoff 穿越風險；本次沒有讀取已發布 raw manifest、逐列原件或已生成標籤，**尚未證明有實際資料集發生洩漏**。在模型訓練前，應以 cutoff 一致的價格版本快照建標籤，逐列限制所有被使用的價格 `available_at`，並以全部 consumed rows 的最大可得時間計算 label availability；或以正式契約強制 raw `decision_at == training_as_of` 並驗證每筆路徑符合此界線。
+
+**價格基礎與完成門檻：**目前價格投影是未還原的原始 OHLC；遇到已知公司行動會排除整段 horizon，並非總報酬標籤。既有調整因子 sidecar 仍只涵蓋 TWSE 除權息／減資、缺 TPEx，含可得時間歧義修訂鏈，且未綁定此標籤資料集。故任何新 label dataset 前仍需先選定「原始成交價格結果」或「含現金分配／減資等事件的總報酬」，固定可得版本與 event cutoff，補齊兩市場的適用事件及 session 日期證據，再做隔離 coverage preview。此次未執行 assembler、未寫正式 DB／outcome、未新抓行情、未訓練或授予 PIT／ML 資格，未跑測試。
+
 #### 2026-11-06 公司行動 adjustment sidecar 全檔重算查核
 
 對 `F:\Min\Python\Project\FA_Data\output\release_v4\corporate_action_adjustments\runs\corporate-action-adjustments-e065361f9911cf1e831a0abe\adjustments.jsonl` 做唯讀全檔查核。root 讀回確認原件 20,623,461 bytes、SHA-256 `e0897c7a97d5b5648fd47458d3cdf94bdbb6437ba05f8f7b1b20822724d45ffb`；manifest 為 1,181 bytes、SHA-256 `49fb6619337f5e2abed0e07a16fc9664e86773fd282b540b7bdb56b16344ac61`；`latest_manifest.json` 的 571 bytes 與 SHA-256 `5724a80270c096f3feab1a1265f17a9fad8fd176c50dd73e4a1178fde23556d5` 指向此 run。來源 canonical `events.jsonl` 為 57,540,145 bytes、SHA-256 `dc7bb50708c908e44573d3244c4756af0cb461baa58b066b71e131772b5b41be`。這些是已保存本機原件的校驗，不是新來源抓取。

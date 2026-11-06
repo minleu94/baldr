@@ -88,6 +88,8 @@
   - **2024-Q2 名錄候選重新擷取**：11 個官方查詢均 HTTP 200、零重試，共 2,446,947 bytes；候選表 2,027 列：1,825 `candidate_date_backed`、27 `unknown_continuity`、175 `excluded`。TWSE 三份相同 RWD 回應已排除，這份候選仍不完整且不具實際可交易、法定分母、PIT／ML 資格；CSV 與來源 provenance 見[2024-Q2 名錄候選重新擷取](../06_qa/BALDR_DATA_QUALITY_INVENTORY_20261025.md#2026-11-06-issuer-candidate-recapture)。
   - 另已完成 `1541` 缺 OHLC 日確認與富邦歷史 candles 探測、Issuer 例外查核、Recommendation 缺分原因呈現。詳見 [BALDR_DATA_QUALITY_INVENTORY_20261025.md](../06_qa/BALDR_DATA_QUALITY_INVENTORY_20261025.md)。
 
+  - **價格標籤與交易日曆核對**：08:30 決策與當日開盤進場的時間慣例吻合；2026 TAIEX 日期與快取日曆 203/203 相符，另有 2026-10 TWSE／TPEx 候選日曆包。兩者都不能證明負向臨時休市完整或歷史 PIT；TWSE 2014–2020、兩市場 2014–2025 修訂／臨時休市來源仍待補。中間路徑價格存在未受 training cutoff 過濾的靜態可行路徑，實際資料集是否觸發尚未核實。價格標籤仍不具 PIT／ML 資格，詳[價格標籤時間、交易日曆與 cutoff 核對](../06_qa/BALDR_DATA_QUALITY_INVENTORY_20261025.md#2026-11-06-price-label-calendar-semantics-audit)。
+
 #### 3. UI/UX 呈現審查（Rounds 1–101）、Opus 修復（M1–M169）與效能非同步載入
 - **UI Presentation Review（Rounds 1–101，截至 2026-11-02）**：
   - 歷經 101 輪逐頁與跨頁窄視窗／DPI／splitter／drawer 響應式審查。

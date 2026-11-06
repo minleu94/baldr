@@ -29,26 +29,63 @@ _REQUIRED_COLUMNS = {
 }
 _ADDED_COLUMNS = ("strict_candidate_status", "strict_membership_reason")
 _ALLOWED_ORIGINAL_STATUSES = {"candidate", "excluded", "unknown"}
+_APPROVED_INPUT_RELATIVE = Path(
+    "output/historical_issuer_denominator_research/2024-Q2-pilot/"
+    "20261106T064007121Z-6e018d97/candidate_listing_status_rows_2024-06-30.csv"
+)
+_APPROVED_INPUT_SHA256 = "1c35e14ecedac7d783a1db8031a244ce0656576915e55dcd926bab7116837b33"
 
 
 def _sha256(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
 
-def _truthy(value: str) -> bool:
-    return value.strip().casefold() in {"1", "true", "yes", "y"}
+def _parse_boolean(value: str, column: str) -> bool:
+    normalized = value.strip().casefold()
+    if normalized == "true":
+        return True
+    if normalized == "false":
+        return False
+    raise ValueError(f"{column} 必須明確為 True 或 False，收到 {value!r}")
+
+
+def _resolve_input_path(raw: Path, repo_root: Path) -> Path:
+    """只接受本次核准原件的實體路徑。"""
+    expected = (repo_root / _APPROVED_INPUT_RELATIVE).resolve(strict=True)
+    supplied = raw.resolve(strict=True)
+    if os.path.normcase(str(supplied)) != os.path.normcase(str(expected)):
+        raise ValueError("輸入必須是核准的 2024-Q2 原候選 CSV")
+    return supplied
 
 
 def _resolve_output_path(raw: str, repo_root: Path) -> Path:
     """只允許在已核准的隔離試點子目錄建立新產物。"""
     candidate = Path(os.path.abspath(Path(raw) if Path(raw).is_absolute() else repo_root / raw))
-    allowed_root = Path(os.path.abspath(repo_root / "output/historical_issuer_denominator_research/2024-Q2-pilot/strict-runs"))
+    allowed_root = Path(
+        os.path.abspath(
+            repo_root
+            / "output/historical_issuer_denominator_research/2024-Q2-pilot/strict-runs"
+        )
+    )
     try:
-        candidate.relative_to(allowed_root)
+        relative = candidate.relative_to(allowed_root)
     except ValueError as exc:
         raise ValueError("輸出目錄必須位於核准的 2024-Q2-pilot/strict-runs 子目錄") from exc
-    if candidate == allowed_root:
+    if len(relative.parts) != 1 or relative.parts[0] in {".", ".."}:
         raise ValueError("輸出目錄必須是 strict-runs 底下的新 run 子目錄")
+
+    pilot_lexical = repo_root / "output/historical_issuer_denominator_research/2024-Q2-pilot"
+    try:
+        expected_physical_root = pilot_lexical.resolve(strict=True) / "strict-runs"
+        allowed_physical_root = allowed_root.resolve(strict=False)
+        output_parent_physical = candidate.parent.resolve(strict=False)
+    except OSError as exc:
+        raise ValueError("無法解析核准 pilot 的實際輸出位置") from exc
+    expected_normalized = os.path.normcase(str(expected_physical_root))
+    if os.path.normcase(str(allowed_physical_root)) != expected_normalized:
+        raise ValueError("strict-runs 目錄連結已離開核准 pilot")
+    if os.path.normcase(str(output_parent_physical)) != expected_normalized:
+        raise ValueError("輸出父目錄連結已離開核准 strict-runs")
     return candidate
 
 
@@ -82,7 +119,7 @@ def _classify_row(row: dict[str, str], cutoff: date) -> tuple[str, str]:
         raise ValueError(
             f"原始狀態與日期矛盾：候選 {row['market']}/{row['code']} 的掛牌日晚於 cutoff"
         )
-    if _truthy(row["termination_on_or_before_cutoff"]):
+    if _parse_boolean(row["termination_on_or_before_cutoff"], "termination_on_or_before_cutoff"):
         raise ValueError(
             f"原始狀態與終止日期矛盾：候選 {row['market']}/{row['code']} 在 cutoff 前已終止"
         )
@@ -92,10 +129,13 @@ def _classify_row(row: dict[str, str], cutoff: date) -> tuple[str, str]:
 def build(input_csv: Path, output_dir: Path, cutoff: date) -> dict[str, object]:
     if not input_csv.is_file():
         raise FileNotFoundError(f"找不到候選 CSV：{input_csv}")
-    if output_dir.exists():
+    if os.path.lexists(output_dir):
         raise FileExistsError(f"輸出 run 已存在，為保留原件拒絕覆寫：{output_dir}")
 
     raw = input_csv.read_bytes()
+    input_hash = _sha256(raw)
+    if input_hash != _APPROVED_INPUT_SHA256:
+        raise ValueError("輸入候選 CSV SHA-256 與本次核准原件不符")
     with input_csv.open("r", encoding="utf-8-sig", newline="") as stream:
         reader = csv.DictReader(stream)
         if reader.fieldnames is None:
@@ -145,7 +185,7 @@ def build(input_csv: Path, output_dir: Path, cutoff: date) -> dict[str, object]:
     )
     for row in rows:
         for column in eligibility_columns:
-            if _truthy(row[column]):
+            if _parse_boolean(row[column], column):
                 raise ValueError(f"輸入 CSV 的 {column} 不是 false；拒絕提升資格")
 
     output_dir.mkdir(parents=True, exist_ok=False)
@@ -164,7 +204,8 @@ def build(input_csv: Path, output_dir: Path, cutoff: date) -> dict[str, object]:
         "cutoff_date": cutoff.isoformat(),
         "input_file": input_csv.name,
         "input_bytes": len(raw),
-        "input_sha256": _sha256(raw),
+        "input_sha256": input_hash,
+        "approved_input_sha256": _APPROVED_INPUT_SHA256,
         "output_file": output_csv.name,
         "output_bytes": output_csv.stat().st_size,
         "output_sha256": output_csv_hash,
@@ -217,7 +258,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         cutoff = date.fromisoformat(args.cutoff_date)
         repo_root = Path(__file__).resolve().parents[1]
         output_dir = _resolve_output_path(args.output_dir, repo_root)
-        summary = build(args.input_csv.resolve(), output_dir, cutoff)
+        input_path = _resolve_input_path(args.input_csv, repo_root)
+        summary = build(input_path, output_dir, cutoff)
     except (FileExistsError, FileNotFoundError, OSError, ValueError) as exc:
         # 確保舊版 Windows PowerShell 的 cp1252 stderr 也能回報中文錯誤。
         parser.error(str(exc).encode("ascii", "backslashreplace").decode("ascii"))

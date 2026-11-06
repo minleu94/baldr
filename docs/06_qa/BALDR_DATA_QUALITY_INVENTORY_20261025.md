@@ -618,3 +618,11 @@ TWSE 官方歷史 TWT85U 另有自 2017-08-11 起的每日檔，但資料商店�
 1538 正峰另有 2026-09-17 與 2026-09-24 正式列：成交量分別為 790 與 1，但兩日四 OHLC 均為 NULL。對應推薦事件的 H5／H10 目標日不能由成交量、成交金額、買賣揭示價或之後日期的收盤價推算／代填；結果應維持缺價。此讀回確認正式表的缺值狀態，不證明缺值源自哪一端，也沒有取得可補入的官方 OHLC 原件。
 
 `daily_prices` schema 沒有逐列 `source_version` 或 `available_at` 欄位；最新資料日不能單獨證明歷史版本在各決策 cutoff 已可得，也不能提供修訂鏈。可研究的當前日線候選來源包括 [TWSE 開放資料集 11549](https://data.gov.tw/dataset/11549) 與 [TPEx 開放資料集 11370](https://data.gov.tw/dataset/11370)；兩者是每日行情來源，不能替代已驗證的歷史逐列 PIT。政府資料平台的[歷史精確查詢需求 136936](https://data.gov.tw/suggests/136936) 仍是需求提案，不是已交付的歷史服務。若接續更新，先在隔離候選保留來源、請求／捕獲時鐘與原件 hash，再做逐列對照；本次沒有抓取來源、回填正式表、執行測試或授予 PIT／ML 資格。
+
+### 2026-11-05 Forward 推薦標籤成熟度與缺價現況
+
+以 evidence-only 唯讀查詢讀取 `recommendation_included` 事件（2026-07-30 至 2026-11-04）：共 **286 個事件**、已有 **284 筆 outcome**。其中 **215 個事件尚無任何 outcome row**，事件日為 2026-07-30 至 2026-09-09；這代表結果列尚未建立，不能統稱為缺價。另 **71 個事件各有 H5／H10／H20／H60 四列**，共 284 列：H5 有 55 ready、15 insufficient_future_data、1 missing_price；H10 有 42 ready、28 insufficient_future_data、1 missing_price；H20 有 43 ready、28 insufficient_future_data；H60 的 71 列全為 insufficient_future_data。
+
+唯一 `missing_price` 事件是 **1538 正峰／2026-09-10**：H5 目標日 2026-09-17、H10 目標日 2026-09-24 的 `daily_prices` 收盤價皆為 NULL，雖有成交量／成交筆數。H20 在 2026-10-13 有收盤價 9.27，狀態為 ready 但 data_quality 為 degraded，warning 指出公司行動與交易限制來源尚未接入；它不能替代前兩個目標日的價格。這是 1538 這個證券代號的缺價案例，不是 1,538 筆缺價。
+
+截至 2026-11-04 的 outcome invocation，最早 H60 官方目標日為 2026-12-10，故 71 個 H60 標籤尚未成熟。這些事件的 evidence tier 為 forward，不能直接當成已驗收的正式 ML 標籤；215 個無結果列應先按各自計畫目標日核對是否已到期、日線是否有唯一有效收盤價及缺列原因。此次只讀取已保存 evidence 與正式日線列，未重算 outcome、回填價格或授予正式／ML 資格。

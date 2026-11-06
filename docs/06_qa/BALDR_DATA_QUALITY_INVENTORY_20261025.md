@@ -641,7 +641,9 @@ TWSE 官方歷史 TWT85U 另有自 2017-08-11 起的每日檔，但資料商店�
 
 33 個 publication 指向的 projection manifest 檔案均存在，且 33/33 SHA-256 與 publication reference 相符。publication 的 `source_published_at` 均為 `null`；TWSE 的 26,314 個列描述都有 `first_observed_at`／`written_at`，TPEx 的 7,858 個列描述都有 `observed_at`，TPEx publication envelope 有 `written_at`。這些是本機觀測／publication 時鐘，不能替代交易所發布時間；此盤點沒有逐列重算候選 `available_at`。
 
-本次只核對 publication 至 projection manifest 的引用雜湊與日期／列數 metadata；沒有讀原始 response、CSV 或正式 SQLite，也沒有逐列比對 publication 與正式表。故這只能說明上述候選收據集合的覆蓋，不證明整個 `daily_prices` 歷史已有收據或 PIT lineage。正式表現有範圍為 2014-01-02 至 2026-11-06；本收據集合從 2026-09-29 才開始，無法替更早資料建立歷史可得時間。10/21、10/22 的 projection-only 狀態仍須辨明是否為產製阻塞或其他日期狀態；不得以日期本身補造 publication。
+日期化營運收據補足了失敗脈絡：10/21 Quick run `20261021-46208` 為 failed，當時正式 `daily_prices` 最新日仍是 10/20；已查到的當日文件沒有保留可確認確切根因的 run payload。10/22 Quick run `20261022-29800` 回傳 result 1；TWSE 1,096／TPEx 868 列原行情捕獲後，SQLite sync 因 excluded revision 的 D/F DB 身分不符而拒絕，當時正式表仍停在 10/20。Quick source-bundle 綁定程式於 commit `142b0107f`（10/22 14:15 PDT）才加入，晚於該日 04:20 的捕獲；這提供流程時序背景，但沒有逐次 run 收據把兩份 projection 綁到該程式版本，因此 10/21 的根因仍 unknown。詳[10/21 營運恢復觀測](BALDR_DAILY_OPERATIONS_RECOVERY_20261021.md)與[10/22 Track B 資料作業](BALDR_TRACK_B_DATA_OPERATIONS_20261022.md)。
+
+本次只核對 publication 至 projection manifest 的引用雜湊與日期／列數 metadata；沒有讀原始 response、CSV 或正式 SQLite，也沒有逐列比對 publication 與正式表。故這只能說明上述候選收據集合的覆蓋，不證明整個 `daily_prices` 歷史已有收據或 PIT lineage。正式表現有範圍為 2014-01-02 至 2026-11-06；本收據集合從 2026-09-29 才開始，無法替更早資料建立歷史可得時間。10/22 已知當日 SQLite sync 因 D/F 身分不符遭拒；10/21 根因仍未證實。兩天都不得以日期推定 publication 或補造歷史可得時間。
 
 本次未連網、未讀 raw response／正式 DB、未寫正式資料或產生標籤，也未授予 source、PIT 或 ML 資格。
 

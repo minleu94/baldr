@@ -877,6 +877,12 @@ MoneyDJ `broker_flows` 使用啟用追蹤的分點；E／B 是兩個獨立 Top 5
 
 對 215 個尚未建立 outcome 的事件，以已保存 2026 年 TWSE 年曆與 2026-10-23 臨時休市證據按官方計畫 session 對齊目標日，並以 2026-11-05 正式日線逐鍵確認唯一、數值且大於零的收盤價：H5、H10、H20 各 215/215；H60 為 36/215，另 179 筆目標日在 2026-11-06–12-09。事件日基準價為 215/215 唯一有效，因此有 **681 個 horizon 目標價**具備進入隔離候選標籤流程的基本價格條件；這不是已計算的報酬或已建立標籤。
 
+#### 2026-11-06 H60 已保存事件唯讀成熟度更新
+
+以 `query_evidence_events` 重新確認 2026-07-30 至 2026-09-09 的 `recommendation_included` 事件仍有 **215 個且 0 個 outcome row**；使用現有 TWSE 2026 annual calendar cache、`network_fetch=false`，依 `OfficialMaturityCalendar` 只更新 H60 預定目標成熟度。結果為 **43/215 `planned_reached`**、**172/215 `planned`**，沒有 annual-calendar `waiting_for_calendar`；已到期目標日期為 2026-10-29 至 2026-11-06，待到期預定日期為 2026-11-09 至 2026-12-09。唯讀 SQLite 對 43 個事件－目標配對確認 **43/43** 都連到唯一的正式日線鍵且收盤價大於 0；這 43 個配對包含 **39 個不同代碼／日期鍵**，因不同事件可指向同一日線鍵。這只是日期與價格鍵覆蓋，不是 outcome 報酬計算或標籤建立。
+
+日曆狀態仍是 `annual_plan_only`；臨時休市快取對未來事件的涵蓋未知，所以 2026-11-09 之後日期是依 annual plan 排定，若有新增臨時休市公告可能改變。H5／H10／H20 的價格覆蓋仍沿用上方 2026-11-05 讀回數字，這次沒有重算它們。215 個 outcome row 仍未建立，本次未寫 DB、重算 outcome、回填價格或授予正式／ML 資格。
+
 71 個已存事件的 outcome `data_as_of_date` 仍停在 2026-11-04。以 11-05 價格讀回的 maturity projection 為：H5 有 56 個有效目標價、1 個無效、14 個未到期；H10 為 42 個有效、1 個無效、28 個未到期；H20 為 43 個有效、28 個未到期；H60 全部未到期。H60 中 43 個計畫日落在 2026 年、28 個因本機沒有 2027 官方年度交易日曆而維持 calendar-unknown。此投影只驗證價格鍵與日期狀態，沒有計算 return、建立／回填 outcome 或授予正式 ML 資格；`daily_prices` 仍無逐列 `source_version`／`available_at`。
 
 <a id="2026-11-06-official-market-event-candidate-capture"></a>

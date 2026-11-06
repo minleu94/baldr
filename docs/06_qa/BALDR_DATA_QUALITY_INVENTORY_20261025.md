@@ -663,6 +663,22 @@ TWSE 官方歷史 TWT85U 另有自 2017-08-11 起的每日檔，但資料商店�
 
 `normalized_rows.json` 為 57,275,207 bytes，SHA-256 `060b6719cdbe621ed75c2c170d107d30a7eb72942c0f632ea9a76ddb36bcdb72`；`receipt.json` SHA-256 為 `f340f65cb49c1652cd70611d039b6c783bcd02f35e17310961a01b3a24a87f41`。所有產物僅在本機 TEMP，沒有寫正式 DB；receipt 明示 `formal_statement_items_written=false`、`historical_pit_eligible=false`、`issuer_denominator_complete=false`。這只證明擷取當下端點可回覆並可重現檔案完整性；不是 2024 年公告時點的 PIT 原件，也不能用列數推定歷史 issuer coverage。現金流量表 basis 仍未知。下一步應取得 2024-06-30 季末市場／issuer 分母及逐公司官方申報事件，按市場、代碼、報表、期間與來源版本核對；在此之前維持 candidate-only，不納入正式表或 ML 標籤。
 
+<a id="2026-11-06-quarterly-openapi-latest-candidate"></a>
+
+#### 2026-11-06 最新季度 OpenAPI 候選擷取
+
+依固定季度 collector 執行 2 份官方 catalog 加 24 個 TWSE／TPEx 損益表與資產負債表端點，共 26 GET、0 retry；擷取於 2026-11-05（Pacific）／2026-11-06（UTC）完成。候選 run 位於 `output/mops_quarterly_openapi_research/quarterly-openapi-20261106T053741503931Z-22dc759ca55e4a2e8ddf0e19a5899a74/`，terminal 為 `completed_with_review_items`。collector readback 驗證 55 個 artifacts、26 份 request receipts、2 份 catalog contract、514 列 numeric raw observation；raw entity 共 126,393 bytes。preview 為 496 列、1,567,091 bytes，SHA-256 `6e56e28007a8b65011470fd57cdbf34a407b1f7d23202491bf7e0e09e8d111c1`；`run_summary.json` SHA-256 `ae34b22fd0260ce3616230ec71d02409b89d191d252b1e8ceec53751c16c6ebd`，`collector_terminal.json` SHA-256 `47a5d80ca00bfbd31bb5439981a3561e621ecf2602b203d4e44a6eb62250d7ed`。
+
+| 收據分類 | Endpoints | raw observation | preview |
+|---|---:|---:|---:|
+| `observed_row_array` | 6 | 496 | 496 |
+| `key_review_required` | 16 | 16 | 0 |
+| `schema_review_required` | 2 | 2 | 0 |
+
+496 列 preview 都標示期別為 `2026-Q3`，其中一般業損益表／資產負債表為 TWSE 各 158 列、TPEx 各 89 列；TPEx 證券期貨業損益表與資產負債表各有 1 列。16 個 key-review endpoint 未被解讀為官方無資料；TPEx 保險業與異業 balance 各 1 列因 schema review 留在 raw。此結果顯示最新 OpenAPI 當下已有 Q3 候選回應，但 Q3 尚未到法定申報期限；數值端點沒有逐列公告／available-at，不能把 capture clock 當歷史公告時間。
+
+此次 catalog contract 通過、24 個 numeric routes 均有嘗試，但沒有 issuer denominator binding 或跨 route 去重；故 496 列不代表完整 Q3 母體。receipt 明示 `candidate_available_at=null`、`historical_pit_eligible=false`、`issuer_coverage_complete=false`、`formal_credit=false`、`training_eligible=false`；正式 DB 未寫入。只核對收據、分類、列數、期間與 hash，沒有讀取或抄錄財務數值。此批只包含損益表／資產負債表，不包括現金流量表、權益變動表、公開發行／興櫃完整 scope；16 個 key review 與 2 個 schema review 仍待處理。
+
 <a id="2026-11-05-其他市場資料域覆蓋與來源資格"></a>
 
 ### 2026-11-05 其他市場資料域覆蓋與來源資格

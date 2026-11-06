@@ -625,7 +625,7 @@ TWSE 官方歷史 TWT85U 另有自 2017-08-11 起的每日檔，但資料商店�
 
 對 2026-10-01 至 2026-11-05 的 49 個「成交股數大於 0、四 OHLC 全空」鍵，以唯讀方式逐鍵查找已保存的同日 TWSE／TPEx source raw：49/49 均找到唯一同日代碼列，涵蓋 19 個日期與 38 份 raw；38 份原件的 SHA-256 都符合各自 receipt。進一步只解析這 49 列的 OHLC 欄位後，**0 列有完整數值 OHLC**，所以可精確連接到原件並不等於取得可修復價格。沒有估算、跨日替代或正式 DB 寫入；49 個鍵仍維持缺價，之後若要補值需另有精確的官方數值候選與來源版本證據。
 
-**交易時段／零股解讀**：TWSE 規則明示零股成交價格不列入當日一般行情的開、高、低、收；TWSE 另有獨立的盤中零股 `TWTC7U`（資料起始日 2021-01-01，內部訂閱 NT$1,500／月）與盤後零股 `TWT53U`（資料起始日 2013-01-04，內部訂閱 NT$500／月）產品。[交易制度](https://wwwc.twse.com.tw/zh/products/system/trading.html)、[TWTC7U 商品](https://eshop.twse.com.tw/zh/product/detail/0000000076a82f740176b1af54b5001c)、[TWT53U 商品](https://eshop.twse.com.tw/zh/product/detail/86889c8977ba4cee861077e18b4eea29)。因此，正成交量搭配 NULL OHLC 可能是成交量包含其他交易時段／零股、而一般 OHLC 仍反映一般交易的市場分段結果；目前沒有逐鍵拆分 49 個鍵的分段來源，也未取得上述付費產品，故不能將它們批次改判為零股-only 或以零股價格補入一般 OHLC。
+**交易時段／零股解讀**：TWSE 規則明示零股成交價格不列入當日一般行情的開、高、低、收；TWSE 另有獨立的盤中零股 `TWTC7U`（資料起始日 2021-01-01，內部訂閱 NT$1,500／月）與盤後零股 `TWT53U`（資料起始日 2013-01-04，內部訂閱 NT$500／月）產品。[交易制度](https://wwwc.twse.com.tw/zh/products/system/trading.html)、[TWTC7U 商品](https://eshop.twse.com.tw/zh/product/detail/0000000076a82f740176b1af54b5001c)、[TWT53U 商品](https://eshop.twse.com.tw/zh/product/detail/86889c8977ba4cee861077e18b4eea29)。TWSE A05 每日收盤行情又區分 14:00 的 `TWT62U`（一般交易）、15:30 的 `TWT69U`（一般交易、零股、盤後定價）與 17:30 的 `TWTA5U`（再含鉅額交易）版本。[A05 商品說明](https://eshop.twse.com.tw/zh/product/detail/cfec9a1470e448ec91bfde006db361e8)。repo 日線更新程式對同一來源列分別正規化成交股數與 OHLC，沒有跨來源加總；但這 49 個鍵所用 raw 的精確交易時段口徑仍未確認，不能假設它們是零股-only。TPEx 正規化器也由單一來源列取得 `TradingShares` 與 OHLC，該來源是否涵蓋額外交易時段仍待確認。故目前分類維持「一般 OHLC 缺值、交易時段／來源版本待核」；不得以零股價格補入一般 OHLC。
 
 ### 2026-11-05 Forward 推薦標籤成熟度與缺價現況
 

@@ -628,3 +628,73 @@ TWSE 官方歷史 TWT85U 另有自 2017-08-11 起的每日檔，但資料商店�
 截至 2026-11-04 的 outcome invocation，最早 H60 官方目標日為 2026-12-10，故 71 個 H60 標籤尚未成熟。這些事件的 evidence tier 為 forward，不能直接當成已驗收的正式 ML 標籤；215 個無結果列應先按各自計畫目標日核對是否已到期、日線是否有唯一有效收盤價及缺列原因。此次只讀取已保存 evidence 與正式日線列，未重算 outcome、回填價格或授予正式／ML 資格。
 
 後續只讀 coverage check 已針對這 **215 個無 outcome row 的事件**逐一套用 `official_maturity_calendar` 的診斷語義：從 event date 往後數第 N 個官方預定 session 作 H5／H10／H20／H60 planned target；以 cutoff 2026-11-04 核對 `daily_prices` 同代號、同目標日恰有一列且 `收盤價` 為數值並大於 0。日曆使用 cutoff 時可用且完整涵蓋 2026 年的已保存 TWSE annual schedule cache，並核對 temporary-closure cache 中的 2026-10-23；未把尚未公告的未來年度休市日當成已知。此判定只衡量機械候選可計算性，不代表重新執行正式 outcome 的 row-offset／報酬算法。結果為 H5 **215/215**、H10 **215/215**、H20 **215/215** 的 planned target 均已成熟且有唯一有效收盤；H60 有 **33/215** 已成熟且均有唯一有效收盤，另 **182/215** 的 planned target 在 cutoff 後（2026-11-05 至 2026-12-09），仍屬 pending。215/215 事件日基準收盤也各有唯一有效列。故目前共 **678 個已成熟的機械候選目標價**（H5／H10／H20 各 215，加 H60 33），可作隔離候選 outcome 建立的覆蓋證據；本次沒有計算報酬、建立或回填 outcome、改 DB，亦未授予正式標籤或 ML 資格。目標價存在仍不能解除歷史逐列 PIT、公司行動／交易限制及其他來源資格限制。
+
+<a id="2026-11-05-全市場季報coverage與pit缺口"></a>
+
+### 2026-11-05 全市場季報 coverage 與 PIT 缺口
+
+本節依正式 SQLite `mode=ro`／`query_only=ON` 結果彙整正式表與已保存 candidate observation 的結構、期間及來源資格；沒有讀取或抄錄財務數值，也未改資料。
+
+| 範圍 | 正式表／候選現況 | 判讀 |
+|---|---|---|
+| 2014-Q2–2024-Q1 | `fundamental_statement_items` 共 1,645,555 列、1,567 檔、40 季；57,433 個代碼－季別中，56,069 個有資產負債表、損益表、現金流量表三類，1,364 個至少缺一類 | 正式列全部 `degraded`；`announced_date` 全空；`available_date` 僅為批次日期 2026-06-17；只有一個 `source_version`。批次匯入時間不能當公告時點或 PIT 可得時間。正式 schema 無市場欄，不能將歷史 denominator 擅自拆成 TWSE／TPEx。 |
+| 2024-Q2–2026-Q1 | 正式季報沒有列 | 期間有 8 季，但沒有可用的完整歷史 issuer／市場分母，因此目前只能標記正式 coverage 缺列且母體未知，不能推算成全市場缺報率。 |
+| 2026-Q2 | 正式季報 0 列；候選涵蓋 TWSE 1,084、TPEx 892 個市場／代碼 identity，共 306,067 列 `statement_item` observation | 全部 `aggregate_feature_eligible=0`。候選數不是完整市場分母或已合格財報；公告事件匹配與數值版本認領仍須逐版本完成。 |
+| 2026-Q3 | 尚未到法定申報期限 | 證交法第 36 條規定第一季及第三季財務報告於每季終了後 45 日內公告申報；以 2026-11-05 為盤點日，Q3 尚未到期，不能列為逾期缺報。[法規原文](https://law.moj.gov.tw/LawClass/LawAll.aspx?pcode=G0400001) |
+
+歷史部分報表的最小安全處理是保留原列和缺表狀態；需要三表的研究只納入三表齊全且 cutoff 合格的代碼－季別。對 2024-Q2–2026-Q1，先建立逐季 issuer／市場名錄與申報證據分母；分母不可證明時維持未知。對 Q2 候選，需先確認季末身份、公告事件、同一來源版本的原件 hash、單位、母合併／個別口徑與單季／累計 period basis；目前 observation 繼續保持 candidate-only。
+
+`2330/2026-Q2` 已知 172 列 T164 候選仍與官方 PDF 有 4 項語義／口徑差異；此單一 issuer 的 unresolved mapping 不應阻止其他公司各自被獨立稽核，也不能把其候選值先寫成正式列。只有公告時點與 exact source version 綁定、單位與報表 basis 確認且來源用途獲接受的列，才可進入正式 availability mapping／backfill 評估；本次沒有新增正式列或授予 PIT／ML 資格。
+
+<a id="2026-11-05-其他市場資料域覆蓋與來源資格"></a>
+
+### 2026-11-05 其他市場資料域覆蓋與來源資格
+
+以下是正式 SQLite 的唯讀聚合讀回與既有來源登錄檢查。列數和最新觀測日描述目前保存狀態；不代表歷史完整、官方發布時間已確認或 PIT／ML 資格已通過。
+
+| 資料域 | 保存覆蓋 | 目前可用範圍與限制 |
+|---|---|---|
+| `market_indices` | 3,132 列、3,132 個日期、1 個指數，2014-01-02–2026-11-05；日期重複數 0 | 已供 UI／Core Lane 使用；表無逐列來源版本與 availability clock，不能由最新日期推論完整歷史 PIT。 |
+| `industry_indices` | 214,075 列、3,133 個日期、79 個歷史名稱，2014-01-02–2026-11-05；最近 9 個存檔日期均為 75 個名稱，`日期 × 指數名稱` 重複數 0 | 有一個日期 2017-05-01 的 67 個名稱不在 `market_indices` 或 `daily_prices` 日期中，需用交易日曆與來源原件確認是合法 session 還是資料異常。無逐列來源時鐘與 PIT 成分名稱版本。 |
+| `broker_flows` | 1,285,752 列、2,256 檔、258 個日期、51 個分點，2025-10-24–2026-11-05 | 現有約一年短史可供隔離研究；不能當成長期 ML panel。來源須按分點資料路徑獨立重新驗證，不能因可讀取就視為 source accepted。 |
+| `institutional_flows` | 229,472 列、37,519 個代碼－日鍵、10 個日期，2026-08-26–2026-09-08 | 全列 `degraded` 且 `available_date` 為 NULL；`observed_at` 只有一次批次捕獲時間，並非官方發布時間。資料仍為 candidate-only。 |
+| `credit_transactions` | 22,163 列、2,219 個代碼－日鍵、10 個日期，2026-08-26–2026-09-08 | 全列 `degraded` 且 `available_date` 為 NULL；同批 `observed_at` 是捕獲時間，不是官方發布時鐘。舊 source register 的 PIT 標記與現有列 evidence 不一致，須先核對登錄與收據。 |
+| `tdcc_shareholding` | 4,047 列、4,047 個代碼，只有 2026-09-04 一期，資料於 2026-09-10 可用 | 是單期候選且目前已舊；決策期別與首次可見日期不同。沒有歷史 endpoint 證據時只能自現有可得時間起累積，不得倒填更早 PIT。 |
+| 公司行動、停復牌及交易限制 | 正式 SQLite 無 `corporate_action_events` 表 | UI 與部分 adapter 有 fail-closed 診斷，但除權息、減資／分割、停復牌、處置／分盤等歷史公告與生效時間沒有可量測的正式 coverage。推薦標籤和回測須保留限制或排除，不能由缺價推斷停牌。 |
+
+`industry_indices` 的孤立日期須待 session／來源驗證，不能逕自刪除或補值。三大法人、信用交易、集保與分點資料如要擴充研究，先逐域取得來源用途／條款、官方 publication 或明確觀測 clock、market identity、coverage receipt，再決定是否准入 research-only；在此之前維持 candidate-only。公司行動與交易限制則是推薦標籤及回測的重要前置輸入，先建立事件類型、公告／生效／可得時間契約和來源覆蓋，再重新評估成熟 outcome。
+
+本輪只讀正式表與既有 source register／程式路徑；未呼叫外部來源、未寫入 DB、未回填缺口、未改 source acceptance 或 ML credit。
+
+UI 目前已明確把三大法人與信用資料標成 Candidate Data，並禁止進入 Scoring、Recommendation、Advice 或 Portfolio；TDCC 更新狀態也標明 OpenAPI 只有最新單週、不支援歷史回補。這些畫面可見性不代表資料已具備來源資格或可用作歷史 feature。`industry_indices` 的 UI 另使用目前版本的 `meta_data/companies.csv` 連接公司分類；若要歷史 PIT 分組，還需具有效日與可得日的分類版本。
+
+MoneyDJ `broker_flows` 使用啟用追蹤的分點；E／B 是兩個獨立 Top 50 榜的 union，榜外欄位為 NULL 表示未觀測，不能補成 0。若安排短期研究，資料集需保留追蹤範圍、觀測遮罩與短歷史標記，不能代表全市場每日籌碼母體。
+
+<a id="2026-11-05-recommendation成熟度新日期投影"></a>
+
+### 2026-11-05 Recommendation outcome 成熟度新日期投影
+
+本節是在既有 2026-11-04 outcome receipt 之後，以 2026-11-05 `daily_prices` 進行唯讀日期成熟度投影；不代表 outcome 資料庫已重算。正式庫仍有 286 個推薦事件，其中 215 個完全沒有 outcome row，71 個事件各有 H5／H10／H20／H60 四列，共 284 列。已存列狀態為 140 `ready`、2 `missing_price`、142 `insufficient_future_data`；140 個 ready 列全部為 `data_quality=degraded`，且帶有 `corporate_action_source_not_ingested` 與 `trading_restriction_source_not_ingested` 警告。兩個 missing-price row 的精確目標日行情列存在，但收盤價為 NULL／無效，不能以其他日期或成交欄位代替。
+
+對 215 個尚未建立 outcome 的事件，以已保存 2026 年 TWSE 年曆與 2026-10-23 臨時休市證據按官方計畫 session 對齊目標日，並以 2026-11-05 正式日線逐鍵確認唯一、數值且大於零的收盤價：H5、H10、H20 各 215/215；H60 為 36/215，另 179 筆目標日在 2026-11-06–12-09。事件日基準價為 215/215 唯一有效，因此有 **681 個 horizon 目標價**具備進入隔離候選標籤流程的基本價格條件；這不是已計算的報酬或已建立標籤。
+
+71 個已存事件的 outcome `data_as_of_date` 仍停在 2026-11-04。以 11-05 價格讀回的 maturity projection 為：H5 有 56 個有效目標價、1 個無效、14 個未到期；H10 為 42 個有效、1 個無效、28 個未到期；H20 為 43 個有效、28 個未到期；H60 全部未到期。H60 中 43 個計畫日落在 2026 年、28 個因本機沒有 2027 官方年度交易日曆而維持 calendar-unknown。此投影只驗證價格鍵與日期狀態，沒有計算 return、建立／回填 outcome 或授予正式 ML 資格；`daily_prices` 仍無逐列 `source_version`／`available_at`。
+
+<a id="2026-11-06-paper與持倉健康coverage"></a>
+
+### 2026-11-06 Paper 與持倉健康 coverage
+
+這是截至台灣決策日 2026-11-06 的本機 artifact 與正式 F: Paper DB 唯讀盤點；沒有讀取真實券商帳戶、沒有抓取來源或改寫 DB。
+
+| artifact | 最新 coverage | 狀態與限制 |
+|---|---|---|
+| 正式 F: `paper_portfolio.sqlite` | 27 snapshots（2026-07-12–2026-09-07）、81 position rows；最新 snapshot 3 positions | `source_result_id`、cash、total value 和位置數量／標記價／市值／權重欄位缺值均為 0；但資料停在 9/07。 |
+| Formal Paper trade ledger | 8 events，2026-09-08 單日：6 filled、1 partially-filled、1 rejected | 8 個 `fill_id` 與 8 個 `source_event_id` 唯一。唯一缺值在 rejected row 的 `fill_price` 與 `execution_gap_bp`；沒有 9/08 後的 ledger event。 |
+| Position-health read model | 最新 `as_of_date=2026-10-20`、6 positions | status=`fresh` 只表示該次 10/20 refresh；`source_available_at=null`，仍有身份未證明、entry lineage 未驗證警告，沒有 11/06 baseline。 |
+| Repo 隔離 Paper candidate | 台北決策日 2026-11-06；repo 副本 46 snapshots、192 position rows，最新 snapshot 6 positions | producer status=`passed`、preopen coverage 與 calendar validation 通過，但 `candidate_only=true`、`formal_credit=false`、`broker_execution=false`、`auto_rebalance_allowed=false`、`writes_D_source=false`。seed source 與現有 F source 的 hash 相符；較早 D source continuity 未證明。 |
+
+此 11/06 candidate 的 snapshot semantics 為 `preopen_t_minus_one_mark_to_market`，T-1 資格診斷日期是 2026-11-05。狀態 artifact 未包含相同 Scheduler instance 的 PID、trigger、time window 與 exit receipt，因此自然排程歸因為 unknown；不能只憑 `status=passed` 宣稱排程已驗收。repo candidate 的 ledger 仍只有 2026-09-08 以前的 8 筆成交。
+
+目前 Position Health 不能隨新 Paper snapshot 一起視為更新。契約要求同一 stable `position_id` 的 snapshot 與 bounded filled-buy evidence、具名 thesis／invalidation contract、決策日以前可得的 PIT condition／Decimal metric artifact，以及驗證過的官方交易日曆；任一缺件都要保留 `unknown`／`degraded`。新版 Paper candidate 沒有同日 Health baseline，也沒有補出缺失的成交 lineage 或 thesis。
+
+這些是 Paper／持倉 UI 與操作流程的來源新鮮度缺口，與正式 ML dataset 是不同資料域；日線／財報 PIT 限制分別見本 inventory 前述章節。後續若建立 Health proposal，限定在隔離 candidate output，先對齊 snapshot hash、position identity、成交 lineage、thesis、來源可得時鐘與 calendar。正式 F: Paper DB 與正式 Health 本次未更新，production scheduler 證據仍不完整，也未讀取或連接真實帳戶資料。

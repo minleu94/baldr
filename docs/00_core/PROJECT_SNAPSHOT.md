@@ -42,6 +42,7 @@
     1. **三操作日工程收據**：已核對 `2026-10-30`、`2026-11-02`、`2026-11-04` 三個操作日（唯讀 event rowset 分別為 2,058／2,070／2,061 筆，綁定 Task Scheduler 時間窗與 rowset hash），三日操作日數量門檻已滿足（`qualifying_record_count=3`）。歷史 capture receipts 未記錄 `db_path` 且未保存 producer PID ancestor chain，不回填改寫原始收據。
     2. **三週期歷史覆盤簽認與隔離機制**：Owner（`Archie`）已完成 `2026-09-28..2026-10-04`、`2026-10-12..2026-10-18`、`2026-10-19..2026-10-25` 三個歷史週期的覆盤簽認（`coverage_only`）。隔離 working copy smoke 驗證重複輸入冪等性（首次 1,686 筆、第二次 0 筆新增）；Action Item lifecycle 驗證 5 項目 10 事件，目前僅涵蓋單一 review period，尚未建立跨週真實 Owner 節奏。
     3. **明確界線與未結案原因**：2026-11-04 Runbook package 記錄 scheduled evidence pipeline wrapper failed（exit 2），Paper health refresh／baseline blocked；缺當日 manual pipeline dry-run 與逐日包具名 Owner review；部分 recovery 證據缺 day binding。目前 `scheduler_readiness=not_ready`、`formal_evidence_credit_allowed=false`、`production_scheduler_allowed=false`；本輪 Task Scheduler 時間窗只綁定工程 capture，不構成正式 `FA_Data` writer 已註冊、啟用或獲准的證據。自然 outcome 未成熟／觀測受限不是 Gate 2 解鎖條件。**不得因操作日數量門檻滿足即宣告 Gate 2 通過或啟用正式排程**。
+  - **Paper 輸入新鮮度（台北決策日 2026-11-06）**：正式 Paper DB 停在 2026-09-07（27 snapshots），Paper ledger 停在 2026-09-08（8 events），Health read model 停在 2026-10-20，尚無 11/06 Health baseline。另有 11/06 六持倉 repo 隔離 candidate snapshot，status=`passed` 但 `candidate_only=true`、`formal_credit=false`，且未含同日 Scheduler instance／trigger receipt，因此不解除正式來源或排程狀態；位置身份、成交 lineage、thesis 與 PIT condition 等仍需各自證據。詳見[Paper／持倉資料 freshness 盤點](../06_qa/BALDR_DATA_QUALITY_INVENTORY_20261025.md#2026-11-06-paper與持倉健康coverage)。
   - **相關工程防線與收據**：臨時休市日曆 sidecar（`2026-10-23` 颱風休市具名略過）、排程證據重放隔離、每週候選稽核、Paper 成交匯入預覽、Formal Owner 放行檢查。詳見：
     - [BALDR_GATE2_WORKING_COPY_AND_GATE3_OBSERVATION_VISIBILITY_20261026.md](../06_qa/BALDR_GATE2_WORKING_COPY_AND_GATE3_OBSERVATION_VISIBILITY_20261026.md)（含 [2026-11-02 Owner 週期決定保存與容量修正](../06_qa/BALDR_GATE2_WORKING_COPY_AND_GATE3_OBSERVATION_VISIBILITY_20261026.md#2026-11-02-owner-週期決定保存與每日-outcome-manifest-容量修正)、[2026-11-02 排程週報可讀性盤點](../06_qa/BALDR_GATE2_WORKING_COPY_AND_GATE3_OBSERVATION_VISIBILITY_20261026.md#2026-11-02-排程週報可讀性與容量唯讀盤點)、[2026-11-03 三操作日 outcome dry-run](../06_qa/BALDR_GATE2_WORKING_COPY_AND_GATE3_OBSERVATION_VISIBILITY_20261026.md#2026-11-03-三操作日-outcome-dry-run-與未發布年度行事曆分類修正)、[2026-11-04 工程證據與剩餘界線](../06_qa/BALDR_GATE2_WORKING_COPY_AND_GATE3_OBSERVATION_VISIBILITY_20261026.md#2026-11-04-gate-2-操作日工程證據與剩餘界線)）
     - [BALDR_GATE2_WEEKLY_OWNER_REVIEW_WORKFLOW_20261026.md](../06_qa/BALDR_GATE2_WEEKLY_OWNER_REVIEW_WORKFLOW_20261026.md)
@@ -65,7 +66,7 @@
 - **月營收全量現況（正式 SQLite 唯讀讀回截至 2026-11-05）**：
   - 正式 `monthly_revenue` 共 **`251,949` 筆**：**`251,230` 筆 `observed`**、**`719` 筆 `degraded`**、**`0` 筆 `null`**。
   - **剩餘 `719` 筆 `degraded` 具名拆解**：
-    1. **`686` 筆缺對應 MOPS F22 公告事件**（主要為 `2013-01`、`2015-08` 等早期月份及 `6806` 興櫃／上市前歷史缺口，官方歷史明細無公告日時戳，保持 `degraded`）。
+    1. **`686` 筆缺對應 MOPS F22 公告事件**（含 4130、5371、8183、2867、6806 五檔共 `664` 筆長序列缺口，以及 6884 和 20 筆單期缺口；五檔於 2026 年停止交易／終止市場資格的日期已另核官方公告，但這不補出歷史公告時鐘，歷史資料仍保留，僅自有效停止交易日起排除於當期可交易 universe，保持 `degraded`）。
     2. **`31` 筆 2026-06-16 舊 static snapshot 的晚公告版本問題**：舊列仍為 `degraded`；已另存 31 筆 F22 detail revision，公告日為 `2026-06-18` 至 `2026-10-12`，新版本 `available_date=2026-10-30` 且品質為 `observed`。新版本不會把舊快照值追溯變成已公告資料。
     3. **`2` 筆 `3712`（永崴投控 `2026-01`、`2026-02`）子公司 F22 selector 邊界**（待獨立 multi-company F22 規則處理前保持 `degraded`）。
   - **最新月營收期別與候選**：正式庫最新期別仍為 `2026-09`，共 1,862 列（`available_date=2026-10-30`）。2026-11-05 MOPS 候選同一期有 1,864 列（TWSE 997、TPEx 867）；候選新增 key 為 6825、7867，兩檔於 2026-10-30 才轉入上市／上櫃市場。1,862 個共通 key 中 1,857 個數值相同；3390、4426、4577、4739、6441 五個不同值目前是 unresolved source/version conflict，雖有初始 F22 公告，尚無保存的更正／修訂證據。候選未套用；兩個新增 key 也缺正式公告 mapping 與 PIT 資格。詳見 [2026-11-05 正式讀回與候選捕獲](../06_qa/MOPS_MONTHLY_REVENUE_CONFLICT_REAUDIT_20261028.md#2026-11-05-正式月營收讀回與最新候選捕獲)。
@@ -78,6 +79,8 @@
 - **季報 PIT（`2330/2026-Q2`）與 P0 品質盤點現況**：
   - 已完成 MOPS 季報公告事件候選 hash 讀回、版本綁定、T164 XBRL 橋接（Round 99 修復 `mops_t164_pdf_disposition_bridge.py` 語法錯誤，`mypy` 1,161 檔 0 issues）與 PDF 財報對照。
   - **重要限制（未解差異）**：`2330/2026-Q2` 候選共有 `172` 列 T164 XBRL 映射，但與官方財報 PDF 核對仍有 **`4` 筆語義／口徑差異未解**，因此正式 `fundamental_statement_items` 的 Q2 正式列數仍維持 **`0`**（fail-closed，不寫入未解衝突數值）。
+  - **全市場正式季報 coverage**：`fundamental_statement_items` 有 `1,645,555` 列、涵蓋 2014-Q2–2024-Q1，但全部 `degraded`、公告日全空，批次 `available_date` 不是 PIT 公告時鐘；歷史有 `1,364` 個代碼－季別缺少至少一類報表。2024-Q2–2026-Q1 正式列為 0 且完整 issuer 分母未知；2026-Q2 正式列為 0，現存 306,067 列跨 TWSE／TPEx 候選全部不具 aggregate feature eligibility。2026-Q3 於 2026-11-05 尚未到法定申報期限。詳見[季報 coverage 與 PIT 缺口](../06_qa/BALDR_DATA_QUALITY_INVENTORY_20261025.md#2026-11-05-全市場季報coverage與pit缺口)。
+  - **其他資料域成熟度**：market／industry indices 更新至 2026-11-05，但缺逐列來源／可得時鐘；institutional flows、credit transactions、TDCC 仍為 candidate-only（最新資料約至 2026-09）；broker flows 有約一年短史且待來源重新驗證；正式公司行動／停復牌事件表尚不存在。這些限制會影響 PIT、回測與標籤解讀，詳見[其他市場資料域 coverage 與來源資格](../06_qa/BALDR_DATA_QUALITY_INVENTORY_20261025.md#2026-11-05-其他市場資料域覆蓋與來源資格)。
   - 另已完成 `1541` 缺 OHLC 日確認與富邦歷史 candles 探測、Issuer 例外查核、Recommendation 缺分原因呈現。詳見 [BALDR_DATA_QUALITY_INVENTORY_20261025.md](../06_qa/BALDR_DATA_QUALITY_INVENTORY_20261025.md)。
 
 #### 3. UI/UX 呈現審查（Rounds 1–101）、Opus 修復（M1–M169）與效能非同步載入
@@ -147,7 +150,7 @@
 | 價格選股與收藏 | 宣告 1,989／處理 1,951／排除 38，可設條件、同源個股、2–5 股比較、收藏及重開 | 5 筆 `UNKNOWN`；公司名錄用途與來源 clock 未接受，不稱正式真 N 或歷史 PIT |
 | 清單、持倉與情境 | 持倉在四卡下方，唯一精確代號／名稱互補，回個股可重載；初次情境有隔離證據 | 私人帳／真人及真策略 Paper 同日原件仍待，不以手動成本造 NAV |
 | 回測、保存與比較 | 原單股規則、結果、返回及新程序重開；2–5 個同股同窗保存策略可看逐日意圖，附三筆示範 | 研究樣本不等於策略有效（[原推薦結果與保存策略的判讀](../07_guides/TRIAL_VERSION_GUIDE.md#原推薦結果與保存策略的判讀)）。SOP／Baseline FAIL、Walk-forward、成本／來源權威、PIT 及完整雙策略績效未開 |
-| 推薦結果追蹤 | 補正式 outcome 建立／取價原因及 P12 歷史時序／修訂限制 | 截至 2026-11-04 有 286 個事件；215 個尚無 outcome row。唯讀 coverage check 顯示這 215 個事件的 H5／H10／H20 planned targets 均已成熟且各有唯一有效收盤；H60 有 33 個同條件、182 個仍未到期，合計 678 個成熟機械候選目標價。尚未重算報酬或建立 outcome，不能因此視為正式／ML 標籤。已有 outcome 的 71 個事件各有四期限列；H60 全未成熟。1538 是正峰代號：H5／H10 目標日收盤缺值，H20 仍 degraded。詳[推薦標籤成熟與缺價盤點](../06_qa/BALDR_DATA_QUALITY_INVENTORY_20261025.md#2026-11-05-forward-推薦標籤成熟度與缺價現況)。 |
+| 推薦結果追蹤 | 補正式 outcome 建立／取價原因及 P12 歷史時序／修訂限制 | 截至 2026-11-04 有 286 個事件、215 個尚無 outcome row。以 11/05 行情做日期投影後，這 215 個事件的 H5／H10／H20 各有 215 個唯一有效目標收盤；H60 有 36 個、179 個仍待期，合計 681 個價格條件候選目標，尚未算報酬或建立 outcome。已存 71 個事件共 284 列：140 ready 但全部 degraded、2 missing price、142 insufficient；140 列皆有公司行動與交易限制來源未接入警告，不能作正式 ML 標籤。H60 有 28 列等待 2027 官方年曆。詳[推薦標籤成熟度更新](../06_qa/BALDR_DATA_QUALITY_INVENTORY_20261025.md#2026-11-05-recommendation成熟度新日期投影)。 |
 | 首次設定與搬移 | 143 固定 EXE／自有 runtime 及具名名錄；本機新位置完成驗證，啟動器正反 SHA 已核 | 只接受全新包本機出口；已用 state、跨機、私人帳與其他 DPI 未驗 |
 
 ---

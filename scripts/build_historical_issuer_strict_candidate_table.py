@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import csv
 import hashlib
+import io
 import json
 import os
 from collections import Counter, defaultdict
@@ -90,6 +91,9 @@ def _resolve_output_path(raw: str, repo_root: Path) -> Path:
 
 
 def _classify_row(row: dict[str, str], cutoff: date) -> tuple[str, str]:
+    termination_before_cutoff = _parse_boolean(
+        row["termination_on_or_before_cutoff"], "termination_on_or_before_cutoff"
+    )
     original_status = row["candidate_status"].strip().casefold()
     if original_status not in _ALLOWED_ORIGINAL_STATUSES:
         raise ValueError(f"不支援的原始狀態：{original_status!r}")
@@ -119,7 +123,7 @@ def _classify_row(row: dict[str, str], cutoff: date) -> tuple[str, str]:
         raise ValueError(
             f"原始狀態與日期矛盾：候選 {row['market']}/{row['code']} 的掛牌日晚於 cutoff"
         )
-    if _parse_boolean(row["termination_on_or_before_cutoff"], "termination_on_or_before_cutoff"):
+    if termination_before_cutoff:
         raise ValueError(
             f"原始狀態與終止日期矛盾：候選 {row['market']}/{row['code']} 在 cutoff 前已終止"
         )
@@ -136,7 +140,11 @@ def build(input_csv: Path, output_dir: Path, cutoff: date) -> dict[str, object]:
     input_hash = _sha256(raw)
     if input_hash != _APPROVED_INPUT_SHA256:
         raise ValueError("輸入候選 CSV SHA-256 與本次核准原件不符")
-    with input_csv.open("r", encoding="utf-8-sig", newline="") as stream:
+    try:
+        decoded_input = raw.decode("utf-8-sig")
+    except UnicodeDecodeError as exc:
+        raise ValueError("輸入候選 CSV 不是有效 UTF-8") from exc
+    with io.StringIO(decoded_input, newline="") as stream:
         reader = csv.DictReader(stream)
         if reader.fieldnames is None:
             raise ValueError("輸入 CSV 缺少標題列")

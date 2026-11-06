@@ -635,6 +635,16 @@ TWSE 官方歷史 TWT85U 另有自 2017-08-11 起的每日檔，但資料商店�
 
 本次只讀程式、既有來源契約及官方規則說明；沒有重新抓行情、沒有回填正式表或生成調整價，也未授予 PIT／ML 資格。
 
+#### 2026-11-06 日線 publication receipt 覆蓋盤點
+
+只讀盤點正式資料根目錄 `F:\Min\Python\Project\FA_Data\output\scheduled` 下 TWSE／TPEx 日線 projection 與 SQLite publication metadata。TWSE 有 26 個 projection 日期（2026-09-29 至 2026-11-06），其中 24 個日期有 SQLite publication，合計 26,314 個 row-evidence descriptor；2026-10-21、10-22 各有 projection，但找不到相應 SQLite publication。TPEx 有 9 個 projection 日期及 9 個 SQLite publication（2026-10-27 至 2026-11-06），合計 7,858 個 row-evidence descriptor。
+
+33 個 publication 指向的 projection manifest 檔案均存在，且 33/33 SHA-256 與 publication reference 相符。publication 的 `source_published_at` 均為 `null`；TWSE 的 26,314 個列描述都有 `first_observed_at`／`written_at`，TPEx 的 7,858 個列描述都有 `observed_at`，TPEx publication envelope 有 `written_at`。這些是本機觀測／publication 時鐘，不能替代交易所發布時間；此盤點沒有逐列重算候選 `available_at`。
+
+本次只核對 publication 至 projection manifest 的引用雜湊與日期／列數 metadata；沒有讀原始 response、CSV 或正式 SQLite，也沒有逐列比對 publication 與正式表。故這只能說明上述候選收據集合的覆蓋，不證明整個 `daily_prices` 歷史已有收據或 PIT lineage。正式表現有範圍為 2014-01-02 至 2026-11-06；本收據集合從 2026-09-29 才開始，無法替更早資料建立歷史可得時間。10/21、10/22 的 projection-only 狀態仍須辨明是否為產製阻塞或其他日期狀態；不得以日期本身補造 publication。
+
+本次未連網、未讀 raw response／正式 DB、未寫正式資料或產生標籤，也未授予 source、PIT 或 ML 資格。
+
 #### 2026-11-06 公司行動 adjustment sidecar 全檔重算查核
 
 對 `F:\Min\Python\Project\FA_Data\output\release_v4\corporate_action_adjustments\runs\corporate-action-adjustments-e065361f9911cf1e831a0abe\adjustments.jsonl` 做唯讀全檔查核。root 讀回確認原件 20,623,461 bytes、SHA-256 `e0897c7a97d5b5648fd47458d3cdf94bdbb6437ba05f8f7b1b20822724d45ffb`；manifest 為 1,181 bytes、SHA-256 `49fb6619337f5e2abed0e07a16fc9664e86773fd282b540b7bdb56b16344ac61`；`latest_manifest.json` 的 571 bytes 與 SHA-256 `5724a80270c096f3feab1a1265f17a9fad8fd176c50dd73e4a1178fde23556d5` 指向此 run。來源 canonical `events.jsonl` 為 57,540,145 bytes、SHA-256 `dc7bb50708c908e44573d3244c4756af0cb461baa58b066b71e131772b5b41be`。這些是已保存本機原件的校驗，不是新來源抓取。

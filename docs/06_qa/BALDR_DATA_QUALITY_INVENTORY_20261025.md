@@ -661,6 +661,10 @@ Sidecar 實際與 manifest／coverage 一致，含 **12,956 列、1,294 個代�
 
 截至 2026-11-04 的 outcome invocation，最早 H60 官方目標日為 2026-12-10，故 71 個 H60 標籤尚未成熟。這些事件的 evidence tier 為 forward，不能直接當成已驗收的正式 ML 標籤；215 個無結果列應先按各自計畫目標日核對是否已到期、日線是否有唯一有效收盤價及缺列原因。此次只讀取已保存 evidence 與正式日線列，未重算 outcome、回填價格或授予正式／ML 資格。
 
+#### 2026-11-06 已保存 forward evidence 唯讀重查
+
+使用 evidence-only summary 對 2026-07-30 至 2026-11-06 的已保存 `recommendation_included` evidence，唯讀彙總 H5／H10／H20／H60；此工具只摘要既有 rows，沒有重跑 outcome 或讀取、補入新行情。回讀與前次保存狀態一致：H5 有 55 個 sample、15 pending、1 missing；H10 有 42 個 sample、28 pending、1 missing；H20 有 43 個 sample、28 pending；H60 尚無 sample，71 個都 pending，其中 28 個 warning 為 `future_official_calendar_not_yet_published`、43 個為 `insufficient_future_data`。已保存事件日期仍為 2026-09-10 至 2026-11-04，工具未提供下一成熟日期。既有 sample 全為 degraded，warning 仍包括未接入公司行動與交易限制來源；因此本次唯讀 refresh 沒有解除標籤品質或 PIT 缺口，也未將新取得的 2026-11-06 行情寫入／重算 outcomes。
+
 後續只讀 coverage check 已針對這 **215 個無 outcome row 的事件**逐一套用 `official_maturity_calendar` 的診斷語義：從 event date 往後數第 N 個官方預定 session 作 H5／H10／H20／H60 planned target；以 cutoff 2026-11-04 核對 `daily_prices` 同代號、同目標日恰有一列且 `收盤價` 為數值並大於 0。日曆使用 cutoff 時可用且完整涵蓋 2026 年的已保存 TWSE annual schedule cache，並核對 temporary-closure cache 中的 2026-10-23；未把尚未公告的未來年度休市日當成已知。此判定只衡量機械候選可計算性，不代表重新執行正式 outcome 的 row-offset／報酬算法。結果為 H5 **215/215**、H10 **215/215**、H20 **215/215** 的 planned target 均已成熟且有唯一有效收盤；H60 有 **33/215** 已成熟且均有唯一有效收盤，另 **182/215** 的 planned target 在 cutoff 後（2026-11-05 至 2026-12-09），仍屬 pending。215/215 事件日基準收盤也各有唯一有效列。故目前共 **678 個已成熟的機械候選目標價**（H5／H10／H20 各 215，加 H60 33），可作隔離候選 outcome 建立的覆蓋證據；本次沒有計算報酬、建立或回填 outcome、改 DB，亦未授予正式標籤或 ML 資格。目標價存在仍不能解除歷史逐列 PIT、公司行動／交易限制及其他來源資格限制。
 
 <a id="2026-11-05-全市場季報coverage與pit缺口"></a>

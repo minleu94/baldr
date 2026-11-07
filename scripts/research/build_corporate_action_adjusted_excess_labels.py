@@ -3,13 +3,14 @@
 本工具只讀取呼叫者明確提供的 CSV，不連網、不連資料庫、不補值、不訓練，
 輸出固定標記為 research-only、PIT=false、training=false。
 
-輸入契約：decisions=`sample_id,symbol,market,decision_date`；calendar=
+輸入契約：decisions=`sample_id,issuer_episode_id,symbol,market,decision_date`；calendar=
 `market,session_date,source_id,source_version,source_record_hash,source_manifest_hash,available_at`；
-prices=`symbol,market,date,open,price_basis,source_id,source_version,source_record_hash,source_manifest_hash,available_at`；
+prices=`symbol,market,issuer_episode_id,date,open,price_basis,source_id,source_version,source_record_hash,source_manifest_hash,available_at`；
 benchmark=`benchmark_id,date,open,return_basis,basis_evidence_id,basis_evidence_sha256,source_id,source_version,source_record_hash,source_manifest_hash,available_at`；
-factors=`symbol,market,event_date,event_type,adjustment_factor,adjustment_factor_formula,adjustment_basis,source_event_id,source_revision_id,revision_availability_ambiguous,source_id,source_version,source_record_hash,raw_response_sha256,source_manifest_hash,available_at`；
-coverage 為逐市場／逐股票／逐基準／逐事件類別的完整期間聲明；factor
-另須有 `all_relevant_corporate_actions` scope，並要求 `coverage_available_at`
+factors=`symbol,market,issuer_episode_id,event_date,event_type,adjustment_factor,adjustment_factor_formula,adjustment_basis,source_event_id,source_revision_id,revision_availability_ambiguous,source_id,source_version,source_record_hash,raw_response_sha256,source_manifest_hash,available_at`；
+coverage 的 calendar／factor 完整性按市場聲明、price 按股票 episode、benchmark 按基準聲明；
+factor coverage 不接受 episode 級列，遇到該類列直接拒絕，避免市場級 complete 遮蔽較窄的 partial。
+factor 另須有 `all_relevant_corporate_actions` scope，並要求 `coverage_available_at`
 與來源 manifest hash。調整與基準均須明示同一
 `official_corporate_action_reference_adjusted_open` basis；此命名不宣稱總報酬。
 """
@@ -17,13 +18,17 @@ coverage 為逐市場／逐股票／逐基準／逐事件類別的完整期間�
 from __future__ import annotations
 
 import argparse
+from bisect import bisect_left, bisect_right
 import csv
 from datetime import date, datetime, timezone
 from decimal import Decimal, InvalidOperation, ROUND_HALF_EVEN, localcontext
 import hashlib
+import io
 import json
+import os
 from pathlib import Path
 import re
+import tempfile
 from typing import Any, Dict, Iterable, List, Mapping, Optional, Sequence, Tuple
 
 
@@ -35,13 +40,16 @@ FACTOR_FORMULAS = {
     "ex_right_dividend_result": "official_reference_price_divided_by_pre_event_close",
     "capital_reduction_resume_result": "official_resume_reference_price_divided_by_pre_reduction_close",
 }
-LABEL_SCHEMA = "corporate-action-adjusted-excess-label.v1"
+LABEL_SCHEMA = "corporate-action-adjusted-excess-label.v2"
 CONTRACT = {
     "schema": LABEL_SCHEMA,
     "horizon_sessions": HORIZON_SESSIONS,
     "entry": "T+1 official session open",
     "exit": "T+21 official session open",
     "stock_basis": ADJUSTED_BASIS,
+    "identity_key": "issuer_episode_id",
+    "factor_coverage_scope": "market_level_only",
+    "factor_coverage_scope_requires_blank": ["symbol", "issuer_episode_id", "benchmark_id"],
     "factor_application": "multiply entry open by each official reference/pre-event-close factor",
     "factor_window": "entry_date < event_date <= exit_date",
     "return_unit": "integer_bp",
@@ -57,13 +65,13 @@ HASH_RE = re.compile(r"^(?:sha256:)?([0-9a-fA-F]{64})$")
 ISO_DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 DECIMAL_QUANTUM = Decimal("1")
 
-DECISION_COLUMNS = ("sample_id", "symbol", "market", "decision_date")
+DECISION_COLUMNS = ("sample_id", "issuer_episode_id", "symbol", "market", "decision_date")
 CALENDAR_COLUMNS = (
     "market", "session_date", "source_id", "source_version",
     "source_record_hash", "source_manifest_hash", "available_at",
 )
 PRICE_COLUMNS = (
-    "symbol", "market", "date", "open", "price_basis", "source_id",
+    "symbol", "market", "issuer_episode_id", "date", "open", "price_basis", "source_id",
     "source_version", "source_record_hash", "source_manifest_hash", "available_at",
 )
 BENCHMARK_COLUMNS = (
@@ -72,14 +80,14 @@ BENCHMARK_COLUMNS = (
     "source_record_hash", "source_manifest_hash", "available_at",
 )
 FACTOR_COLUMNS = (
-    "symbol", "market", "event_date", "event_type", "adjustment_factor",
+    "symbol", "market", "issuer_episode_id", "event_date", "event_type", "adjustment_factor",
     "adjustment_factor_formula", "adjustment_basis", "source_event_id",
     "source_revision_id", "revision_availability_ambiguous", "source_id",
     "source_version", "source_record_hash", "raw_response_sha256",
     "source_manifest_hash", "available_at",
 )
 COVERAGE_COLUMNS = (
-    "source_role", "market", "symbol", "benchmark_id", "event_type",
+    "source_role", "market", "symbol", "issuer_episode_id", "benchmark_id", "event_type",
     "coverage_start", "coverage_end", "coverage_status", "source_id",
     "source_version", "source_manifest_hash", "coverage_available_at", "basis_id",
     "basis_evidence_id", "basis_evidence_sha256",
@@ -92,17 +100,6 @@ class CandidateBuildError(ValueError):
 
 def _sha256_bytes(raw: bytes) -> str:
     return hashlib.sha256(raw).hexdigest()
-
-
-def _sha256_file(path: Path) -> str:
-    digest = hashlib.sha256()
-    try:
-        with path.open("rb") as stream:
-            for chunk in iter(lambda: stream.read(1024 * 1024), b""):
-                digest.update(chunk)
-    except OSError as exc:
-        raise CandidateBuildError("input_unreadable:" + str(path)) from exc
-    return digest.hexdigest()
 
 
 def _normalise_hash(value: str, field: str) -> str:
@@ -146,35 +143,72 @@ def _parse_decimal(value: str, field: str, *, positive: bool = False) -> Decimal
 
 
 def _csv_rows(path: Path, required: Sequence[str]) -> Tuple[Iterable[Dict[str, str]], str]:
-    digest = _sha256_file(path)
+    try:
+        snapshot = tempfile.TemporaryFile(mode="w+b")
+    except OSError as exc:
+        raise CandidateBuildError("input_snapshot_unavailable:" + str(path)) from exc
+    digest = hashlib.sha256()
+
+    def file_signature(info: os.stat_result) -> Tuple[int, int, int, int]:
+        return info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns
+
+    try:
+        before = path.stat()
+        byte_count = 0
+        with path.open("rb") as source:
+            opened = os.fstat(source.fileno())
+            if file_signature(opened) != file_signature(before):
+                raise CandidateBuildError("input_changed_before_snapshot:" + str(path))
+            for chunk in iter(lambda: source.read(1024 * 1024), b""):
+                snapshot.write(chunk)
+                digest.update(chunk)
+                byte_count += len(chunk)
+            after_open = os.fstat(source.fileno())
+            after = path.stat()
+            if (
+                byte_count != before.st_size
+                or file_signature(after_open) != file_signature(opened)
+                or file_signature(after) != file_signature(opened)
+            ):
+                raise CandidateBuildError("input_changed_during_snapshot:" + str(path))
+        snapshot.seek(0)
+        text_snapshot = io.TextIOWrapper(snapshot, encoding="utf-8-sig", newline="")
+    except CandidateBuildError:
+        snapshot.close()
+        raise
+    except OSError as exc:
+        snapshot.close()
+        raise CandidateBuildError("input_snapshot_unreadable:" + str(path)) from exc
+    file_digest = digest.hexdigest()
 
     def iter_rows() -> Iterable[Dict[str, str]]:
         try:
-            with path.open("r", encoding="utf-8-sig", newline="") as stream:
-                reader = csv.DictReader(stream)
-                if reader.fieldnames is None:
-                    raise CandidateBuildError("input_header_missing:" + str(path))
-                missing = [column for column in required if column not in reader.fieldnames]
-                if missing:
+            reader = csv.DictReader(text_snapshot)
+            if reader.fieldnames is None:
+                raise CandidateBuildError("input_header_missing:" + str(path))
+            missing = [column for column in required if column not in reader.fieldnames]
+            if missing:
+                raise CandidateBuildError(
+                    "input_columns_missing:" + str(path) + ":" + ",".join(missing)
+                )
+            for row_number, source in enumerate(reader, start=2):
+                if None in source:
                     raise CandidateBuildError(
-                        "input_columns_missing:" + str(path) + ":" + ",".join(missing)
+                        "input_extra_columns:" + str(path) + ":" + str(row_number)
                     )
-                for row_number, source in enumerate(reader, start=2):
-                    if None in source:
-                        raise CandidateBuildError(
-                            "input_extra_columns:" + str(path) + ":" + str(row_number)
-                        )
-                    yield {
-                        key: (value or "").strip()
-                        for key, value in source.items()
-                        if key is not None
-                    }
+                yield {
+                    key: (value or "").strip()
+                    for key, value in source.items()
+                    if key is not None
+                }
         except UnicodeDecodeError as exc:
             raise CandidateBuildError("input_not_utf8:" + str(path)) from exc
         except OSError as exc:
             raise CandidateBuildError("input_unreadable:" + str(path)) from exc
+        finally:
+            text_snapshot.close()
 
-    return iter_rows(), digest
+    return iter_rows(), file_digest
 
 
 def _require_text(row: Mapping[str, str], field: str) -> str:
@@ -209,12 +243,12 @@ def _load_decisions(path: Path) -> Tuple[List[Dict[str, str]], str]:
         symbol = _require_text(row, "symbol")
         market = _require_text(row, "market")
         decision_date = _parse_date(_require_text(row, "decision_date"), "decision_date").isoformat()
-        key = (sample_id, symbol, market, decision_date)
-        if key in seen:
+        if sample_id in seen:
             raise CandidateBuildError("duplicate_decision_sample")
-        seen.add(key)
+        seen.add(sample_id)
         result.append({
             "sample_id": sample_id,
+            "issuer_episode_id": _require_text(row, "issuer_episode_id"),
             "symbol": symbol,
             "market": market,
             "decision_date": decision_date,
@@ -279,12 +313,16 @@ def _load_benchmark_rows(path: Path) -> Tuple[Dict[Tuple[str, str], Dict[str, st
     return indexed, digest
 
 
-def _load_factors(path: Path) -> Tuple[Dict[Tuple[str, str, str], List[Dict[str, str]]], str]:
+def _load_factors(
+    path: Path,
+) -> Tuple[Dict[Tuple[str, str, str], List[Dict[str, str]]], Dict[Tuple[str, str], List[str]], str]:
     rows, digest = _csv_rows(path, FACTOR_COLUMNS)
     indexed: Dict[Tuple[str, str, str], List[Dict[str, str]]] = {}
+    dates_by_security: Dict[Tuple[str, str], set] = {}
     for row in rows:
         symbol = _require_text(row, "symbol")
         market = _require_text(row, "market")
+        _require_text(row, "issuer_episode_id")
         day = _parse_date(_require_text(row, "event_date"), "factor.event_date").isoformat()
         event_type = _require_text(row, "event_type")
         formula = _require_text(row, "adjustment_factor_formula")
@@ -311,7 +349,8 @@ def _load_factors(path: Path) -> Tuple[Dict[Tuple[str, str, str], List[Dict[str,
             row["_factor_error"] = "factor_value_missing_or_invalid"
         key = (symbol, market, day)
         indexed.setdefault(key, []).append(row)
-    return indexed, digest
+        dates_by_security.setdefault((symbol, market), set()).add(day)
+    return indexed, {key: sorted(values) for key, values in dates_by_security.items()}, digest
 
 
 def _load_coverage(path: Path) -> Tuple[List[Dict[str, str]], str]:
@@ -321,6 +360,13 @@ def _load_coverage(path: Path) -> Tuple[List[Dict[str, str]], str]:
         role = _require_text(row, "source_role")
         if role not in {"calendar", "price", "benchmark", "factor"}:
             raise CandidateBuildError("unsupported_coverage_role")
+        if role == "factor":
+            _require_text(row, "market")
+        if role == "factor" and any(
+            row.get(field, "").strip()
+            for field in ("symbol", "issuer_episode_id", "benchmark_id")
+        ):
+            raise CandidateBuildError("unsupported_factor_coverage_scope")
         row["_start"] = _parse_date(_require_text(row, "coverage_start"), "coverage_start").isoformat()
         row["_end"] = _parse_date(_require_text(row, "coverage_end"), "coverage_end").isoformat()
         if row["_end"] < row["_start"]:
@@ -352,7 +398,51 @@ def _load_coverage(path: Path) -> Tuple[List[Dict[str, str]], str]:
                 else ""
             )
         result.append(row)
+    _validate_coverage_overlaps(result)
     return result, digest
+
+
+def _coverage_scope_key(row: Mapping[str, str]) -> Tuple[str, ...]:
+    return tuple(
+        row.get(field, "").strip()
+        for field in (
+            "source_role", "market", "symbol", "issuer_episode_id",
+            "benchmark_id", "event_type",
+        )
+    )
+
+
+def _coverage_provenance_key(row: Mapping[str, str]) -> Tuple[str, ...]:
+    return tuple(
+        row.get(field, "")
+        for field in (
+            "_status", "_source_id", "_source_version", "_manifest",
+            "_coverage_available_at", "_basis_id", "_basis_evidence_id",
+            "_basis_evidence_sha256",
+        )
+    )
+
+
+def _validate_coverage_overlaps(rows: Sequence[Mapping[str, str]]) -> None:
+    grouped: Dict[Tuple[str, ...], List[Mapping[str, str]]] = {}
+    for row in rows:
+        grouped.setdefault(_coverage_scope_key(row), []).append(row)
+    for scoped_rows in grouped.values():
+        ordered = sorted(scoped_rows, key=lambda item: (item["_start"], item["_end"]))
+        exact_ranges = set()
+        active: List[Mapping[str, str]] = []
+        for current in ordered:
+            range_key = (current["_start"], current["_end"], _coverage_provenance_key(current))
+            if range_key in exact_ranges:
+                raise CandidateBuildError("duplicate_coverage_record")
+            exact_ranges.add(range_key)
+            active = [previous for previous in active if previous["_end"] >= current["_start"]]
+            if any(
+                _coverage_provenance_key(previous) != _coverage_provenance_key(current)
+                for previous in active
+            ):
+                raise CandidateBuildError("conflicting_overlapping_coverage")
+            active.append(current)
 
 
 def _coverage_rows(
@@ -360,6 +450,7 @@ def _coverage_rows(
     role: str,
     market: str,
     symbol: str,
+    issuer_episode_id: str,
     benchmark_id: str,
     event_type: str,
 ) -> List[Mapping[str, str]]:
@@ -368,6 +459,7 @@ def _coverage_rows(
         if row.get("source_role") == role
         and row.get("market", "").strip() == market
         and row.get("symbol", "").strip() == symbol
+        and row.get("issuer_episode_id", "").strip() == issuer_episode_id
         and row.get("benchmark_id", "").strip() == benchmark_id
         and row.get("event_type", "").strip() == event_type
     ]
@@ -378,13 +470,14 @@ def _coverage_chain(
     role: str,
     market: str,
     symbol: str,
+    issuer_episode_id: str,
     benchmark_id: str,
     event_type: str,
     start: str,
     end: str,
 ) -> Tuple[bool, str, List[Mapping[str, str]]]:
     rows = sorted(
-        _coverage_rows(coverage, role, market, symbol, benchmark_id, event_type),
+        _coverage_rows(coverage, role, market, symbol, issuer_episode_id, benchmark_id, event_type),
         key=lambda item: (item["_start"], item["_end"]),
     )
     cursor = start
@@ -410,16 +503,23 @@ def _coverage_for_date(
     role: str,
     market: str,
     symbol: str,
+    issuer_episode_id: str,
     benchmark_id: str,
     event_type: str,
     day: str,
 ) -> Optional[Mapping[str, str]]:
     candidates = [
-        row for row in _coverage_rows(coverage, role, market, symbol, benchmark_id, event_type)
+        row for row in _coverage_rows(
+            coverage, role, market, symbol, issuer_episode_id, benchmark_id, event_type
+        )
         if row["_start"] <= day <= row["_end"] and row["_status"] == "complete"
     ]
     lineages = {
-        (row["_source_id"], row["_source_version"], row["_manifest"], row["_basis_id"])
+        (
+            row["_source_id"], row["_source_version"], row["_manifest"],
+            row["_coverage_available_at"], row["_basis_id"],
+            row["_basis_evidence_id"], row["_basis_evidence_sha256"], row["_status"],
+        )
         for row in candidates
     }
     if len(lineages) != 1:
@@ -462,12 +562,14 @@ def _build_one(
     prices: Mapping[Tuple[str, str, str], Mapping[str, str]],
     benchmarks: Mapping[Tuple[str, str], Mapping[str, str]],
     factors: Mapping[Tuple[str, str, str], Sequence[Mapping[str, str]]],
+    factor_event_dates: Mapping[Tuple[str, str], Sequence[str]],
     coverage: Sequence[Mapping[str, str]],
     benchmark_id: str,
     session_positions: Mapping[str, Mapping[str, int]],
 ) -> Dict[str, Any]:
     result: Dict[str, Any] = {
         "sample_id": decision["sample_id"],
+        "issuer_episode_id": decision["issuer_episode_id"],
         "symbol": decision["symbol"],
         "market": decision["market"],
         "decision_date": decision["decision_date"],
@@ -489,7 +591,7 @@ def _build_one(
     }
     reasons = []
     coverage_refs: List[Mapping[str, str]] = []
-    market_sessions = list(sessions.get(decision["market"], ()))
+    market_sessions = sessions.get(decision["market"], ())
     decision_index = session_positions.get(decision["market"], {}).get(decision["decision_date"])
     if decision_index is None:
         result["reason_codes"] = "decision_date_not_in_official_calendar"
@@ -505,7 +607,7 @@ def _build_one(
     result["exit_date"] = exit_date
 
     calendar_ok, reason, calendar_used = _coverage_chain(
-        coverage, "calendar", decision["market"], "", "", "",
+        coverage, "calendar", decision["market"], "", "", "", "",
         decision["decision_date"], exit_date,
     )
     if not calendar_ok:
@@ -518,14 +620,15 @@ def _build_one(
         for day in [decision["decision_date"]] + list(future):
             calendar_row = calendar_rows.get((decision["market"], day))
             scope = _coverage_for_date(
-                coverage, "calendar", decision["market"], "", "", "", day,
+                coverage, "calendar", decision["market"], "", "", "", "", day,
             )
             if calendar_row is None or scope is None or not _lineage_matches_coverage(calendar_row, scope):
                 reasons.append("calendar_lineage_does_not_match_coverage")
                 break
 
     price_ok, reason, price_coverage = _coverage_chain(
-        coverage, "price", decision["market"], decision["symbol"], "", "",
+        coverage, "price", decision["market"], decision["symbol"],
+        decision["issuer_episode_id"], "", "",
         entry_date, exit_date,
     )
     if not price_ok:
@@ -537,17 +640,23 @@ def _build_one(
     price_rows = [prices.get((decision["symbol"], decision["market"], day)) for day in future]
     if any(row is None for row in price_rows):
         reasons.append("stock_open_missing_within_horizon")
+    elif any(
+        row.get("issuer_episode_id", "").strip() != decision["issuer_episode_id"]
+        for row in price_rows
+    ):
+        reasons.append("stock_price_issuer_episode_mismatch")
     elif price_coverage:
         for day, row in zip(future, price_rows):
             scope = _coverage_for_date(
-                coverage, "price", decision["market"], decision["symbol"], "", "", day,
+                coverage, "price", decision["market"], decision["symbol"],
+                decision["issuer_episode_id"], "", "", day,
             )
             if scope is None or not _lineage_matches_coverage(row, scope):
                 reasons.append("stock_price_lineage_does_not_match_coverage")
                 break
 
     benchmark_ok, reason, benchmark_coverage = _coverage_chain(
-        coverage, "benchmark", "", "", benchmark_id, "",
+        coverage, "benchmark", "", "", "", benchmark_id, "",
         entry_date, exit_date,
     )
     if not benchmark_ok:
@@ -560,7 +669,7 @@ def _build_one(
     elif benchmark_coverage:
         for day, row in zip(future, benchmark_rows):
             scope = _coverage_for_date(
-                coverage, "benchmark", "", "", benchmark_id, "", day,
+                coverage, "benchmark", "", "", "", benchmark_id, "", day,
             )
             if scope is None or not _lineage_matches_coverage(row, scope):
                 reasons.append("benchmark_lineage_does_not_match_coverage")
@@ -568,7 +677,7 @@ def _build_one(
     if benchmark_coverage:
         for day, row in zip(future, benchmark_rows):
             coverage_basis = _coverage_for_date(
-                coverage, "benchmark", "", "", benchmark_id, "", day,
+                coverage, "benchmark", "", "", "", benchmark_id, "", day,
             )
             if coverage_basis is None:
                 reasons.append("benchmark_basis_coverage_ambiguous")
@@ -584,7 +693,7 @@ def _build_one(
 
     event_rows: List[Mapping[str, str]] = []
     all_events_ok, all_events_reason, all_events_coverage = _coverage_chain(
-        coverage, "factor", decision["market"], "", "", ALL_RELEVANT_EVENT_SCOPE,
+        coverage, "factor", decision["market"], "", "", "", ALL_RELEVANT_EVENT_SCOPE,
         entry_date, exit_date,
     )
     if not all_events_ok:
@@ -593,9 +702,12 @@ def _build_one(
         coverage_refs.extend(all_events_coverage)
         if any(row["_basis_id"] != ADJUSTED_BASIS for row in all_events_coverage):
             reasons.append("factor_basis_mismatch:" + ALL_RELEVANT_EVENT_SCOPE)
+    event_dates = factor_event_dates.get((decision["symbol"], decision["market"]), ())
+    left = bisect_right(event_dates, entry_date)
+    right = bisect_right(event_dates, exit_date)
     for event_type in FACTOR_FORMULAS:
         factor_ok, reason, factor_coverage = _coverage_chain(
-            coverage, "factor", decision["market"], "", "", event_type,
+            coverage, "factor", decision["market"], "", "", "", event_type,
             entry_date, exit_date,
         )
         if not factor_ok:
@@ -605,7 +717,11 @@ def _build_one(
         for factor_scope in factor_coverage:
             if factor_scope["_basis_id"] != ADJUSTED_BASIS:
                 reasons.append("factor_basis_mismatch:" + event_type)
-        for event_date in future[1:]:
+        for event_date in event_dates[left:right]:
+            session_index = bisect_left(market_sessions, event_date)
+            if session_index == len(market_sessions) or market_sessions[session_index] != event_date:
+                reasons.append("corporate_action_event_date_not_in_official_calendar:" + event_date)
+                continue
             rows = factors.get((decision["symbol"], decision["market"], event_date), ())
             selected = [row for row in rows if row.get("event_type") == event_type]
             if not selected:
@@ -614,11 +730,14 @@ def _build_one(
                 reasons.append("multiple_factor_revisions:" + event_type + ":" + event_date)
                 continue
             factor_row = selected[0]
+            if factor_row.get("issuer_episode_id", "").strip() != decision["issuer_episode_id"]:
+                reasons.append("factor_issuer_episode_mismatch:" + event_date)
+                continue
             if factor_row.get("_factor_error"):
                 reasons.append(str(factor_row["_factor_error"]) + ":" + event_date)
                 continue
             matching_scope = _coverage_for_date(
-                coverage, "factor", decision["market"], "", "", event_type, event_date,
+                coverage, "factor", decision["market"], "", "", "", event_type, event_date,
             )
             if matching_scope is None or (
                 matching_scope["_source_id"] != factor_row.get("source_id", "").strip()
@@ -632,7 +751,7 @@ def _build_one(
             event_rows.append(factor_row)
 
     # 任一 unsupported 事件若被來源列出，就無法套用目前明定的兩種公式。
-    for event_date in future[1:]:
+    for event_date in event_dates[left:right]:
         rows = factors.get((decision["symbol"], decision["market"], event_date), ())
         if any(row.get("event_type") not in FACTOR_FORMULAS for row in rows):
             reasons.append("unsupported_corporate_action_event:" + event_date)
@@ -640,7 +759,8 @@ def _build_one(
     stock_blocked = any(
         reason.startswith((
             "calendar_", "price_", "stock_", "factor_", "multiple_factor_revisions",
-            "unsupported_factor_formula", "unsupported_corporate_action_event",
+            "corporate_action_event_date_", "unsupported_factor_formula",
+            "unsupported_corporate_action_event",
         ))
         for reason in reasons
     )
@@ -692,6 +812,7 @@ def _build_one(
 
     lineage_payload = {
         "sample_id": decision["sample_id"],
+        "issuer_episode_id": decision["issuer_episode_id"],
         "calendar": [
             {"date": day, **_normalise_source_lineage(calendar_rows[(decision["market"], day)])}
             for day in [decision["decision_date"]] + list(future)
@@ -725,6 +846,7 @@ def _build_one(
                 "role": row.get("source_role", ""),
                 "market": row.get("market", ""),
                 "symbol": row.get("symbol", ""),
+                "issuer_episode_id": row.get("issuer_episode_id", ""),
                 "benchmark_id": row.get("benchmark_id", ""),
                 "event_type": row.get("event_type", ""),
                 "start": row.get("_start", ""),
@@ -761,7 +883,7 @@ def build_candidate_labels(
     sessions, calendar_rows, calendar_sha = _load_calendar(calendar_path)
     prices, prices_sha = _load_price_rows(prices_path)
     benchmarks, benchmark_sha = _load_benchmark_rows(benchmark_path)
-    factors, factors_sha = _load_factors(factors_path)
+    factors, factor_event_dates, factors_sha = _load_factors(factors_path)
     coverage, coverage_sha = _load_coverage(coverage_path)
     session_positions = {
         market: {session_date: index for index, session_date in enumerate(values)}
@@ -812,7 +934,7 @@ def build_candidate_labels(
     # but it cannot masquerade as a published candidate run.
     output_csv = staging_dir / "candidate_labels.csv"
     fieldnames = (
-        "sample_id", "symbol", "market", "decision_date", "entry_date", "exit_date",
+        "sample_id", "issuer_episode_id", "symbol", "market", "decision_date", "entry_date", "exit_date",
         "gross_stock_return_bp", "benchmark_gross_return_bp", "adjusted_excess_return_bp",
         "label_basis", "label_status", "reason_codes", "factor_event_count",
         "factor_event_ids", "lineage_sha256", "label_available_at", "research_only",
@@ -831,6 +953,7 @@ def build_candidate_labels(
                 prices=prices,
                 benchmarks=benchmarks,
                 factors=factors,
+                factor_event_dates=factor_event_dates,
                 coverage=coverage,
                 benchmark_id=benchmark_id,
                 session_positions=session_positions,

@@ -16,9 +16,14 @@ import pytest
 from app_module.research_session import ResearchStockContextDTO
 from app_module.dtos import RecommendationDTO, RecommendationResultDTO
 from app_module.recommendation_repository import RecommendationRepository
-from app_module.stock_research_report_dtos import ReportSectionStatus
+from app_module.stock_research_report_dtos import (
+    ReportFreshness,
+    ReportSectionStatus,
+    StockPricePointDTO,
+)
 from app_module.stock_research_report_service import (
     StockResearchReportReadService,
+    _price_points_quality,
     _resolve_signed_change,
 )
 from data_module.official_trading_calendar_cache import (
@@ -636,6 +641,65 @@ def test_global_current_receipt_does_not_make_lagging_stock_fresh(tmp_path: Path
     source = next(item for item in report.sources if item.source_id == "sqlite.daily_prices")
     assert source.freshness == "stale"
     assert "未達 receipt expected_period" in "；".join(source.limitations)
+
+
+def test_price_source_quality_reports_ohlc_completeness_without_promoting_rows(
+    tmp_path: Path,
+) -> None:
+    config = _config(tmp_path)
+    with sqlite3.connect(config.db_file) as conn:
+        conn.executemany(
+            "INSERT INTO daily_prices VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (
+                ("2026-09-06", "2330", "台積電", "10", "11", "9", "10", 100, "1000", "0"),
+                ("2026-09-07", "2330", "台積電", None, "12", "8", "10", 100, "1000", "0"),
+                ("2026-09-08", "2330", "台積電", None, None, None, None, 0, "0", "0"),
+            ),
+        )
+    _write_freshness_receipt(
+        config,
+        checked_at="2026-09-08T17:00:00+08:00",
+        source_statuses=[
+            _daily_freshness_status(
+                actual_period="20260908",
+                expected_period="20260908",
+            )
+        ],
+    )
+
+    report = StockResearchReportReadService(config).read_report(
+        "2330", as_of_date="2026-09-08"
+    )
+    source = next(
+        item for item in report.sources if item.source_id == "sqlite.daily_prices"
+    )
+    price_section = next(
+        item for item in report.sections if item.section_id == "price"
+    )
+
+    assert report.price_points[1].open_price is None
+    assert report.price_points[2].close_price is None
+    assert all(point.quality == "observed" for point in report.price_points)
+    assert source.freshness == ReportFreshness.FRESH.value
+    assert source.quality == "degraded"
+    assert price_section.status == ReportSectionStatus.PARTIAL.value
+    assert any(
+        "OHLC 欄位完整度：完整 1/3，部分缺欄 1，OHLC 全空 1" in item
+        for item in source.limitations
+    )
+
+
+def test_saved_price_aggregate_quality_does_not_promote_degraded_rows() -> None:
+    point = StockPricePointDTO(
+        data_date="2026-09-08",
+        open_price=Decimal("10"),
+        high_price=Decimal("11"),
+        low_price=Decimal("9"),
+        close_price=Decimal("10"),
+        quality="degraded",
+    )
+
+    assert _price_points_quality((point,)) == "degraded"
 
 
 def test_official_session_receipt_keeps_weekend_daily_data_current(tmp_path: Path) -> None:

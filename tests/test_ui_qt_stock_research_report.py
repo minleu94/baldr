@@ -1299,7 +1299,13 @@ def test_incomplete_ohlc_keeps_close_line_and_does_not_infer_direction() -> None
     assert chart.display_mode == "close"
     assert "收盤價走勢" in chart.toolTip()
     assert "K 線與成交量" not in chart.toolTip()
-    assert "收：10.456789123456789123" in chart._point_tooltip(points[1])
+    point_tooltip = chart._point_tooltip(points[1])
+    assert "收：10.456789123456789123" in point_tooltip
+    assert "OHLC 完整度：缺件（缺開盤價）" in point_tooltip
+    assert "資料列品質：observed（與 OHLC 欄位完整度分開判讀）" in point_tooltip
+    degraded_tooltip = chart._point_tooltip(replace(points[1], quality="degraded"))
+    assert "資料列品質：degraded（與 OHLC 欄位完整度分開判讀）" in degraded_tooltip
+    assert "OHLC 完整度：完整 1/2，部分缺欄 1，全空 0" in chart.toolTip()
     assert chart._points[1].close_price == exact_close
     assert chart._points[1].source_id == "sqlite.daily_prices"
     assert not chart.grab().isNull()
@@ -1393,6 +1399,13 @@ def test_price_projection_drives_exact_table_and_native_chart_at_cutoff() -> Non
         ("2026-09-06", "2026-09-07", "2026-09-08"),
         source_context={"decision_date": "2026-09-07"},
     )
+    report = replace(
+        report,
+        price_points=(
+            replace(report.price_points[0], open_price=None),
+            *report.price_points[1:],
+        ),
+    )
     view = StockResearchReportView(SimpleNamespace())
     view._active_code = "2330"
     view._loaded_request_context = context
@@ -1425,6 +1438,9 @@ def test_price_projection_drives_exact_table_and_native_chart_at_cutoff() -> Non
     assert "高 11.987654321987654321" in exact_details
     assert "低 11.111111111111111111" in exact_details
     assert "成交額 123,456,790.123456789" in exact_details
+    incomplete_details = model.index(1, 1).data(Qt.ToolTipRole)
+    assert "OHLC 完整度：缺件（缺開盤價）" in incomplete_details
+    assert "資料列品質：observed（與 OHLC 欄位完整度分開判讀）" in incomplete_details
     assert model.index(1, 0).data() == "2026-09-06"
 
     tooltip = chart._point_tooltip(chart._points[-1])
@@ -1445,6 +1461,7 @@ def test_price_projection_drives_exact_table_and_native_chart_at_cutoff() -> Non
     )
     assert "截止日：2026-09-07" in metadata.text()
     assert "每日價格" in metadata.text()
+    assert "OHLC 完整度：完整 1/2，部分缺欄 1，全空 0" in metadata.text()
     assert "可得時間：未知（來源未提供）" in metadata.text()
     assert "歷史可得性（PIT）尚未核證" in metadata.text()
     assert "價格列指紋核對：unknown" in metadata.toolTip()

@@ -549,6 +549,8 @@ class StockPriceChartWidget(QWidget):
                         f"漲跌：{_chart_exact_decimal_text(point.change)}",
                     )
                 ),
+                f"OHLC 完整度：{_ohlc_point_completeness_text(point)}",
+                f"資料列品質：{point.quality or '未知'}（與 OHLC 欄位完整度分開判讀）",
                 f"成交量：{_chart_integer_text(point.volume)}",
                 f"成交額：{_chart_exact_decimal_text(point.turnover)}",
             )
@@ -4274,7 +4276,9 @@ class StockResearchReportView(QWidget):
                 report,
                 payload.price_points,
                 cutoff_date=payload.cutoff_date,
-            ).replace("圖表範圍：", "完整來源範圍：", 1)
+            ).replace("圖表範圍：", "完整來源範圍：", 1).replace(
+                "資料範圍：", "完整來源範圍：", 1
+            )
         )
         chart_range_label.setObjectName("stockResearchPriceChartRange")
         chart_range_label.setProperty("role", "muted")
@@ -6470,7 +6474,8 @@ def _price_point_source_tooltip(point: StockPricePointDTO) -> str:
             f"來源：{point.source_id or '未知'}",
             f"可得時間：{point.available_at or '未知（來源未提供）'}",
             f"資料列 SHA-256：{point.source_snapshot_hash or '未知'}",
-            f"資料品質：{point.quality or '未知'}",
+            f"OHLC 完整度：{_ohlc_point_completeness_text(point)}",
+            f"資料列品質：{point.quality or '未知'}（與 OHLC 欄位完整度分開判讀）",
         )
     )
 
@@ -6670,10 +6675,61 @@ def _price_chart_range_text(points: Sequence[StockPricePointDTO]) -> str:
         count_text = f"共 {len(points)} 個資料點"
     else:
         count_text = f"共 {len(points)} 筆原始價格資料，圖上可繪製 {drawable_count} 點"
+    complete_ohlc, partial_ohlc, missing_ohlc = _ohlc_completeness_counts(points)
     return (
         f"{range_label}：{first_date} 至 {latest_date}（{count_text}）；"
-        f"最新涵蓋日：{latest_date}"
+        f"最新涵蓋日：{latest_date}；"
+        f"OHLC 完整度：完整 {complete_ohlc}/{len(points)}，"
+        f"部分缺欄 {partial_ohlc}，全空 {missing_ohlc}"
     )
+
+
+_OHLC_FIELD_LABELS = {
+    "open_price": "開盤價",
+    "high_price": "最高價",
+    "low_price": "最低價",
+    "close_price": "收盤價",
+}
+
+
+def _ohlc_point_completeness_text(point: StockPricePointDTO) -> str:
+    missing = tuple(
+        _OHLC_FIELD_LABELS.get(field, field)
+        for field in _ohlc_point_missing_fields(point)
+    )
+    if not missing:
+        return "完整"
+    if _ohlc_point_completeness(point) == "missing":
+        return "全空（缺" + "、".join(missing) + "）"
+    return "缺件（缺" + "、".join(missing) + "）"
+
+
+def _ohlc_point_missing_fields(point: StockPricePointDTO) -> tuple[str, ...]:
+    fields = (
+        ("open_price", point.open_price),
+        ("high_price", point.high_price),
+        ("low_price", point.low_price),
+        ("close_price", point.close_price),
+    )
+    return tuple(name for name, value in fields if value is None)
+
+
+def _ohlc_point_completeness(point: StockPricePointDTO) -> str:
+    missing_count = len(_ohlc_point_missing_fields(point))
+    if missing_count == 0:
+        return "complete"
+    if missing_count == 4:
+        return "missing"
+    return "partial"
+
+
+def _ohlc_completeness_counts(
+    points: Sequence[StockPricePointDTO],
+) -> tuple[int, int, int]:
+    complete = sum(_ohlc_point_completeness(point) == "complete" for point in points)
+    partial = sum(_ohlc_point_completeness(point) == "partial" for point in points)
+    missing = sum(_ohlc_point_completeness(point) == "missing" for point in points)
+    return complete, partial, missing
 
 
 def _percent_text(value: Decimal | None) -> str:

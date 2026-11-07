@@ -112,6 +112,58 @@ _MONTHLY_REVENUE_THOUSAND_TWD_SOURCES = frozenset(
     }
 )
 
+
+def _price_point_missing_ohlc_fields(
+    point: StockPricePointDTO,
+) -> tuple[str, ...]:
+    fields = (
+        ("open_price", point.open_price),
+        ("high_price", point.high_price),
+        ("low_price", point.low_price),
+        ("close_price", point.close_price),
+    )
+    return tuple(name for name, value in fields if value is None)
+
+
+def _price_point_ohlc_completeness(point: StockPricePointDTO) -> str:
+    missing_count = len(_price_point_missing_ohlc_fields(point))
+    if missing_count == 0:
+        return "complete"
+    if missing_count == 4:
+        return "missing"
+    return "partial"
+
+
+def _ohlc_completeness_counts(
+    points: Sequence[StockPricePointDTO],
+) -> tuple[int, int, int]:
+    complete = sum(_price_point_ohlc_completeness(point) == "complete" for point in points)
+    partial = sum(_price_point_ohlc_completeness(point) == "partial" for point in points)
+    missing = sum(_price_point_ohlc_completeness(point) == "missing" for point in points)
+    return complete, partial, missing
+
+
+def _ohlc_completeness_limitation(
+    points: Sequence[StockPricePointDTO],
+) -> str:
+    complete, partial, missing = _ohlc_completeness_counts(points)
+    return (
+        f"OHLC 欄位完整度：完整 {complete}/{len(points)}，"
+        f"部分缺欄 {partial}，OHLC 全空 {missing}；缺值保留，不補造。"
+    )
+
+
+def _price_points_quality(points: Sequence[StockPricePointDTO]) -> str:
+    if not points:
+        return ReportQuality.MISSING.value
+    if any(
+        point.quality != ReportQuality.OBSERVED.value
+        or _price_point_ohlc_completeness(point) != "complete"
+        for point in points
+    ):
+        return ReportQuality.DEGRADED.value
+    return ReportQuality.OBSERVED.value
+
 # 報告 service 只讀 freshness probe 的既有出口。這些 alias 讓 SQLite
 # read model 與 probe 的 upstream source id 對齊，不能以資料日重新推導月／季 cadence。
 _FRESHNESS_SOURCE_ALIASES = {
@@ -469,7 +521,14 @@ class StockResearchReportReadService:
                 price_source = StockReportSourceDTO(
                     saved_chart.price_points[0].source_id if saved_chart.price_points else "sqlite.daily_prices", "同版保存價格", status="available" if price_points else "missing",
                     data_as_of=price_points[-1].data_date if price_points else "", row_count=len(price_points),
-                    version="stock-research-saved-technical-chart.v1", historical_pit_eligible=False,
+                    version="stock-research-saved-technical-chart.v1",
+                    quality=_price_points_quality(price_points),
+                    limitations=(
+                        (_ohlc_completeness_limitation(price_points),)
+                        if price_points
+                        else ()
+                    ),
+                    historical_pit_eligible=False,
                 )
                 discovered_name = ""
             elif saved_chart_scope:
@@ -1272,6 +1331,8 @@ class StockResearchReportReadService:
         latest = points[-1] if points else None
         name = str(rows[0]["stock_name"] or "").strip() if rows else ""
         source_limitations = ["來源未提供 available_at；資料可得時間沿用來源契約外資訊。"]
+        if points:
+            source_limitations.append(_ohlc_completeness_limitation(points))
         if change_limitations:
             source_limitations.append("部分價格列沒有可驗證的漲跌方向；未將無號價差當作上漲。")
         source = self._source(
@@ -1279,7 +1340,7 @@ class StockResearchReportReadService:
             "SQLite 日價格",
             row_count=len(points),
             data_as_of=latest.data_date if latest else "",
-            quality=ReportQuality.OBSERVED.value if points else ReportQuality.MISSING.value,
+            quality=_price_points_quality(points),
             cutoff=cutoff,
             limitations=tuple(source_limitations),
         )

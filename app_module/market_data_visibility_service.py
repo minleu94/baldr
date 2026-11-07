@@ -6,14 +6,16 @@
 from __future__ import annotations
 
 import sqlite3
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from contextlib import closing
-from datetime import date
+from datetime import date, datetime
 from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 from pathlib import Path
 from typing import Any
+from zoneinfo import ZoneInfo
 
 from app_module.market_data_visibility_dtos import (
+    CurrentUnknownAvailabilityPresence,
     CurrentFundamentalObservationsSummary,
     InstitutionalFlowMarketSummary,
     MarketDataVisibilitySummary,
@@ -23,7 +25,8 @@ from app_module.market_data_visibility_dtos import (
 )
 
 
-_MISSING_WARNING = "尚未匯入（0 筆）"
+_TAIPEI = ZoneInfo("Asia/Taipei")
+_MISSING_WARNING = "本次沒有符合摘要條件的資料列"
 _SOURCE_LABELS = {
     "fundamental_monthly_revenues": "月營收",
     "fundamental_statement_items": "季財報項目",
@@ -40,10 +43,17 @@ class _VisibilityReadError(RuntimeError):
 
 
 class MarketDataVisibilityService:
-    def __init__(self, db_file: Path) -> None:
+    def __init__(
+        self,
+        db_file: Path,
+        *,
+        clock: Callable[[], datetime] | None = None,
+    ) -> None:
         self._db_file = Path(db_file)
+        self._clock = clock or (lambda: datetime.now(_TAIPEI))
 
     def build_summary(self, *, as_of_date: date) -> MarketDataVisibilitySummary:
+        current_store_visible = _is_current_taipei_date(as_of_date, self._clock)
         try:
             with closing(self._connect_read_only()) as conn:
                 revenue_rows, revenue_error = self._load_rows(
@@ -99,8 +109,42 @@ class MarketDataVisibilityService:
         legal_tdcc_rows = _legal_dated_rows(tdcc_rows, as_of_date=as_of_date)
         legal_broker_rows = _legal_observation_rows(broker_rows, as_of_date=as_of_date)
 
+        institutional_unknown_availability = (
+            _current_unknown_availability_presence(
+                institutional_rows,
+                observation_key="decision_date",
+                as_of_date=as_of_date,
+            )
+            if current_store_visible and institutional_error is None
+            else None
+        )
+        credit_unknown_availability = (
+            _current_unknown_availability_presence(
+                credit_rows,
+                observation_key="decision_date",
+                as_of_date=as_of_date,
+            )
+            if current_store_visible and credit_error is None
+            else None
+        )
+        tdcc_unknown_availability = (
+            _current_unknown_availability_presence(
+                tdcc_rows,
+                observation_key="decision_date",
+                as_of_date=as_of_date,
+            )
+            if current_store_visible and tdcc_error is None
+            else None
+        )
+
         monthly_revenue = _monthly_revenue_summary(legal_revenue_rows)
-        institutional_flow = _institutional_flow_summary(legal_institutional_rows)
+        institutional_missing_warning = institutional_error or _no_qualified_rows_warning(
+            institutional_unknown_availability
+        )
+        institutional_flow = _institutional_flow_summary(
+            legal_institutional_rows,
+            missing_warning=institutional_missing_warning,
+        )
         statuses = (
             _source_status(
                 source_id="fundamental_monthly_revenues",
@@ -118,6 +162,8 @@ class MarketDataVisibilityService:
                 observation_key="decision_date",
                 error=institutional_error,
                 summary_quality=institutional_flow.quality,
+                missing_warning=institutional_missing_warning,
+                current_unknown_availability_presence=institutional_unknown_availability,
             ),
             _source_status(
                 source_id="credit_transactions",
@@ -125,6 +171,7 @@ class MarketDataVisibilityService:
                 rows=legal_credit_rows,
                 observation_key="decision_date",
                 error=credit_error,
+                current_unknown_availability_presence=credit_unknown_availability,
             ),
             _source_status(
                 source_id="tdcc_shareholding",
@@ -132,6 +179,7 @@ class MarketDataVisibilityService:
                 rows=legal_tdcc_rows,
                 observation_key="decision_date",
                 error=tdcc_error,
+                current_unknown_availability_presence=tdcc_unknown_availability,
             ),
             _source_status(
                 source_id="broker_flows",
@@ -473,6 +521,58 @@ def _legal_dated_rows(
     return tuple(legal)
 
 
+def _is_current_taipei_date(
+    as_of_date: date,
+    clock: Callable[[], datetime],
+) -> bool:
+    try:
+        now = clock()
+    except Exception:  # noqa: BLE001 - 時鐘無法確認時，不投影目前存量。
+        return False
+    if now.tzinfo is None or now.utcoffset() is None:
+        return False
+    return now.astimezone(_TAIPEI).date() == as_of_date
+
+
+def _current_unknown_availability_presence(
+    rows: Iterable[dict[str, Any]],
+    *,
+    observation_key: str,
+    as_of_date: date,
+) -> CurrentUnknownAvailabilityPresence:
+    unknown_availability_rows = tuple(
+        row
+        for row in rows
+        if (observation := _parse_iso_date(row.get(observation_key))) is not None
+        and observation <= as_of_date
+        and _parse_iso_date(row.get("available_date")) is None
+    )
+    observation_dates = tuple(
+        str(row[observation_key]) for row in unknown_availability_rows
+    )
+    stock_codes = {
+        str(row.get("stock_code") or "").strip()
+        for row in unknown_availability_rows
+        if str(row.get("stock_code") or "").strip()
+    }
+    return CurrentUnknownAvailabilityPresence(
+        row_count=len(unknown_availability_rows),
+        stock_count=len(stock_codes),
+        latest_observation_date=max(observation_dates) if observation_dates else None,
+    )
+
+
+def _no_qualified_rows_warning(
+    presence: CurrentUnknownAvailabilityPresence | None,
+) -> str:
+    if presence is None or presence.row_count == 0:
+        return _MISSING_WARNING
+    return (
+        f"目前有 {presence.row_count:,} 列有效觀測日內的資料缺少或有無效可得日期，"
+        f"資料日截至 {presence.latest_observation_date or '未確認'}；未納入本次摘要"
+    )
+
+
 def _legal_observation_rows(
     rows: Iterable[dict[str, Any]],
     *,
@@ -547,9 +647,11 @@ def _monthly_revenue_summary(
 
 def _institutional_flow_summary(
     rows: tuple[dict[str, Any], ...],
+    *,
+    missing_warning: str = _MISSING_WARNING,
 ) -> InstitutionalFlowMarketSummary:
     if not rows:
-        return _missing_institutional_summary(_MISSING_WARNING)
+        return _missing_institutional_summary(missing_warning)
     latest_date = max(str(row["decision_date"]) for row in rows)
     latest_rows = tuple(row for row in rows if row["decision_date"] == latest_date)
     required = (
@@ -594,9 +696,11 @@ def _source_status(
     error: str | None,
     summary_quality: str | None = None,
     has_available_date: bool = True,
+    missing_warning: str = _MISSING_WARNING,
+    current_unknown_availability_presence: CurrentUnknownAvailabilityPresence | None = None,
 ) -> SourceVisibilityStatus:
     if not rows:
-        warning = error or _MISSING_WARNING
+        warning = error or missing_warning
         return SourceVisibilityStatus(
             source_id=source_id,
             display_name=_SOURCE_LABELS[source_id],
@@ -609,6 +713,7 @@ def _source_status(
             pit_status="missing",
             eligibility="none",
             warnings=(warning,),
+            current_unknown_availability_presence=current_unknown_availability_presence,
         )
     latest_observation = max(str(row[observation_key]) for row in rows)
     available_dates = tuple(
@@ -650,6 +755,7 @@ def _source_status(
         pit_status=pit_status,
         eligibility="research_only",
         warnings=warnings,
+        current_unknown_availability_presence=current_unknown_availability_presence,
     )
 
 

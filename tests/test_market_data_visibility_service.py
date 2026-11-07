@@ -2,14 +2,17 @@ from __future__ import annotations
 
 import sqlite3
 from dataclasses import FrozenInstanceError
-from datetime import date
+from datetime import date, datetime, timezone
 from pathlib import Path
 from typing import Any
 
 import pytest
 
 import app_module.market_data_visibility_service as visibility_module
-from app_module.market_data_visibility_dtos import SourceVisibilityStatus
+from app_module.market_data_visibility_dtos import (
+    CurrentUnknownAvailabilityPresence,
+    SourceVisibilityStatus,
+)
 from app_module.market_data_visibility_service import MarketDataVisibilityService
 
 
@@ -332,7 +335,7 @@ def test_source_visibility_contract_is_frozen_and_keeps_zero_row_sources_visible
         quality="MISSING",
         pit_status="missing",
         eligibility="none",
-        warnings=("尚未匯入（0 筆）",),
+        warnings=("本次沒有符合摘要條件的資料列",),
     )
 
     with pytest.raises(FrozenInstanceError):
@@ -357,12 +360,161 @@ def test_empty_tables_return_typed_missing_status_instead_of_false_zero_flows(
     )
     assert institutional_status.quality == "MISSING"
     assert institutional_status.row_count == 0
-    assert institutional_status.warnings == ("尚未匯入（0 筆）",)
+    assert institutional_status.warnings == ("本次沒有符合摘要條件的資料列",)
     assert summary.institutional_flow.quality == "MISSING"
     assert summary.institutional_flow.foreign_net_shares is None
     assert summary.institutional_flow.investment_trust_net_shares is None
     assert summary.institutional_flow.dealer_net_shares is None
-    assert "尚未匯入（0 筆）" in summary.institutional_flow.warnings
+    assert "本次沒有符合摘要條件的資料列" in summary.institutional_flow.warnings
+
+
+def test_current_store_presence_counts_unqualified_rows_without_promoting_them(
+    tmp_path: Path,
+) -> None:
+    db_file = tmp_path / "visibility.db"
+    _create_visibility_db(db_file)
+    clock = lambda: datetime(2026, 11, 5, 16, 30, tzinfo=timezone.utc)
+    with sqlite3.connect(db_file) as conn:
+        conn.executemany(
+            "INSERT INTO institutional_flows VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            (
+                ("2330", "2026-11-06", None, "v1", "degraded", 120, 10, 0),
+                ("2317", "2026-11-05", "", "v1", "degraded", 20, 5, 0),
+                ("2303", "2026-11-04", "not-a-date", "v1", "degraded", 5, 0, 1),
+                ("2882", "2026-11-06", "2026-11-07", "v1", "degraded", 3, 1, 0),
+                ("3008", "2026-11-07", None, "v1", "degraded", 4, 0, 0),
+                ("3034", "bad-date", None, "v1", "degraded", 8, 1, 0),
+            ),
+        )
+        conn.execute(
+            "INSERT INTO credit_transactions VALUES (?, ?, ?, ?, ?)",
+            ("2330", "2026-11-06", None, "v1", "degraded"),
+        )
+        conn.execute(
+            "INSERT INTO tdcc_shareholding VALUES (?, ?, ?, ?, ?)",
+            ("2330", "2026-11-06", "2026-11-07", "v1", "degraded"),
+        )
+
+    summary = MarketDataVisibilityService(db_file, clock=clock).build_summary(
+        as_of_date=date(2026, 11, 6)
+    )
+
+    statuses = {status.source_id: status for status in summary.source_statuses}
+    institutional = statuses["institutional_flows"]
+    assert institutional.row_count == 0
+    assert institutional.stock_count == 0
+    assert institutional.quality == "MISSING"
+    assert institutional.current_unknown_availability_presence == CurrentUnknownAvailabilityPresence(
+        row_count=3,
+        stock_count=3,
+        latest_observation_date="2026-11-06",
+    )
+    assert "目前有 3 列有效觀測日內的資料缺少或有無效可得日期" in institutional.warnings[0]
+    assert summary.institutional_flow.quality == "MISSING"
+    assert summary.institutional_flow.foreign_net_shares is None
+    assert summary.institutional_flow.investment_trust_net_shares is None
+    assert summary.institutional_flow.dealer_net_shares is None
+    assert statuses["credit_transactions"].current_unknown_availability_presence is not None
+    assert statuses["credit_transactions"].row_count == 0
+    assert statuses["tdcc_shareholding"].current_unknown_availability_presence is not None
+    assert statuses["tdcc_shareholding"].row_count == 0
+    assert institutional.to_dict()["current_unknown_availability_presence"] == {
+        "row_count": 3,
+        "stock_count": 3,
+        "latest_observation_date": "2026-11-06",
+    }
+    serialized_status = next(
+        item
+        for item in summary.to_dict()["source_statuses"]
+        if item["source_id"] == "institutional_flows"
+    )
+    assert serialized_status["current_unknown_availability_presence"] == {
+        "row_count": 3,
+        "stock_count": 3,
+        "latest_observation_date": "2026-11-06",
+    }
+
+
+def test_historical_as_of_does_not_expose_current_unknown_availability_presence(
+    tmp_path: Path,
+) -> None:
+    db_file = tmp_path / "visibility.db"
+    _create_visibility_db(db_file)
+    with sqlite3.connect(db_file) as conn:
+        conn.execute(
+            "INSERT INTO institutional_flows VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            ("2330", "2025-04-30", None, "v1", "degraded", 120, 10, 0),
+        )
+
+    service = MarketDataVisibilityService(
+        db_file,
+        clock=lambda: datetime(2026, 11, 6, 8, 30, tzinfo=timezone.utc),
+    )
+    summary = service.build_summary(as_of_date=date(2025, 4, 30))
+    institutional = next(
+        status
+        for status in summary.source_statuses
+        if status.source_id == "institutional_flows"
+    )
+
+    assert institutional.current_unknown_availability_presence is None
+    assert institutional.row_count == 0
+    assert institutional.quality == "MISSING"
+    assert institutional.warnings == ("本次沒有符合摘要條件的資料列",)
+
+
+def test_read_error_is_preserved_in_institutional_summary_warning(tmp_path: Path) -> None:
+    db_file = tmp_path / "visibility.db"
+    _create_visibility_db(db_file)
+    with sqlite3.connect(db_file) as conn:
+        conn.execute("DROP TABLE institutional_flows")
+
+    summary = MarketDataVisibilityService(
+        db_file,
+        clock=lambda: datetime(2026, 11, 6, 12, tzinfo=timezone.utc),
+    ).build_summary(as_of_date=date(2026, 11, 6))
+    institutional = next(
+        status
+        for status in summary.source_statuses
+        if status.source_id == "institutional_flows"
+    )
+
+    assert institutional.quality == "MISSING"
+    assert institutional.current_unknown_availability_presence is None
+    assert "資料表或 schema 無法讀取" in institutional.warnings[0]
+    assert summary.institutional_flow.warnings == institutional.warnings
+
+
+@pytest.mark.parametrize(
+    "clock",
+    (
+        lambda: datetime(2026, 11, 6, 12),
+        lambda: (_ for _ in ()).throw(RuntimeError("clock unavailable")),
+    ),
+)
+def test_current_presence_fails_closed_without_aware_taipei_clock(
+    tmp_path: Path,
+    clock,
+) -> None:
+    db_file = tmp_path / "visibility.db"
+    _create_visibility_db(db_file)
+    with sqlite3.connect(db_file) as conn:
+        conn.execute(
+            "INSERT INTO institutional_flows VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            ("2330", "2026-11-06", None, "v1", "degraded", 1, 0, 0),
+        )
+
+    summary = MarketDataVisibilityService(db_file, clock=clock).build_summary(
+        as_of_date=date(2026, 11, 6)
+    )
+    institutional = next(
+        status
+        for status in summary.source_statuses
+        if status.source_id == "institutional_flows"
+    )
+
+    assert institutional.current_unknown_availability_presence is None
+    assert institutional.warnings == ("本次沒有符合摘要條件的資料列",)
 
 
 def test_institutional_summary_excludes_future_rows_then_observes_legal_rows_without_ui_change(

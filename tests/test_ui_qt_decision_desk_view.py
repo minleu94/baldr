@@ -38,6 +38,7 @@ from app_module.decision_desk_service import DecisionDeskSnapshotBuilder
 from app_module.exceptions import BacktestCancelledError
 from app_module.market_data_visibility_dtos import (
     CurrentFundamentalObservationsSummary,
+    CurrentUnknownAvailabilityPresence,
     InstitutionalFlowMarketSummary,
     MarketDataVisibilitySummary,
     MonthlyRevenueBreadthSummary,
@@ -1764,7 +1765,7 @@ def test_decision_desk_view_renders_visibility_quality_missing_state_and_action_
             investment_trust_net_shares=None,
             dealer_net_shares=None,
             quality="MISSING",
-            warnings=("尚未匯入（0 筆）",),
+            warnings=("本次沒有符合摘要條件的資料列",),
         ),
         source_statuses=(
             SourceVisibilityStatus(
@@ -1791,11 +1792,24 @@ def test_decision_desk_view_renders_visibility_quality_missing_state_and_action_
                 quality="MISSING",
                 pit_status="missing",
                 eligibility="none",
-                warnings=("尚未匯入（0 筆）",),
+                warnings=("本次沒有符合摘要條件的資料列",),
+            ),
+            SourceVisibilityStatus(
+                source_id="broker_flows",
+                display_name="券商分點",
+                as_of_date="2026-06-15",
+                latest_observation_date=None,
+                available_date=None,
+                row_count=0,
+                stock_count=0,
+                quality="MISSING",
+                pit_status="missing",
+                eligibility="none",
+                warnings=("本次沒有符合摘要條件的資料列",),
             ),
         ),
         overall_quality="DEGRADED",
-        warnings=("historical_pit_unverified", "尚未匯入（0 筆）"),
+        warnings=("historical_pit_unverified", "本次沒有符合摘要條件的資料列"),
         current_fundamental_observations=CurrentFundamentalObservationsSummary(
             as_of_date="2026-06-15",
             state="available",
@@ -1834,12 +1848,13 @@ def test_decision_desk_view_renders_visibility_quality_missing_state_and_action_
     )
     assert "2026-05" in view.revenue_visibility_card.value_label.text()
     assert "月增正向 56.36%" in view.revenue_visibility_card.value_label.text()
-    assert "尚未匯入（0 筆）" in view.institutional_visibility_card.value_label.text()
+    assert "本次沒有符合摘要條件的資料列" in view.institutional_visibility_card.value_label.text()
     assert "外資 0" not in view.institutional_visibility_card.value_label.text()
     assert "降級" in view.visibility_quality_badge.text()
     assert "依來源核對缺漏、可得時間、授權與覆蓋" in view.visibility_action_hint.text()
     assert "不用於歷史回測或 ML" in view.visibility_action_hint.text()
     assert "三大法人" in view.visibility_sources_label.text()
+    assert "符合本次觀測日期條件 0 列／0 檔" in view.visibility_sources_label.text()
     assert "3,600 列／1,200 檔" in view.visibility_sources_label.text()
     assert "歷史可得時間未驗證" in view.visibility_sources_label.text()
     assert "資格 僅供研究" in view.visibility_sources_label.text()
@@ -2205,6 +2220,55 @@ def test_decision_desk_institutional_flow_bar_hides_for_missing_or_invalid_value
     view._render_market_data_visibility(missing)
     assert view.institutional_flow_bar.isHidden()
     assert "來源缺件" in view.institutional_visibility_card.value_label.text()
+
+
+def test_decision_desk_explains_stored_but_unqualified_institutional_rows():
+    app()
+    date_value = "2026-11-06"
+    presence = CurrentUnknownAvailabilityPresence(
+        row_count=3,
+        stock_count=3,
+        latest_observation_date=date_value,
+    )
+    status = SourceVisibilityStatus(
+        source_id="institutional_flows",
+        display_name="三大法人",
+        as_of_date=date_value,
+        latest_observation_date=None,
+        available_date=None,
+        row_count=0,
+        stock_count=0,
+        quality="MISSING",
+        pit_status="missing",
+        eligibility="none",
+        warnings=(
+            "目前有 3 列有效觀測日內的資料缺少或有無效可得日期，"
+            "資料日截至 2026-11-06；未納入本次摘要",
+        ),
+        current_unknown_availability_presence=presence,
+    )
+    visibility = replace(
+        _institutional_visibility(
+            foreign=None,
+            quality="MISSING",
+            warnings=status.warnings,
+            source_date=None,
+            decision_date=date_value,
+        ),
+        source_statuses=(status,),
+    )
+    view = rendered_view(
+        FakeBuilder(_snapshot(market_data_visibility=visibility))
+    )
+
+    text = view.institutional_visibility_card.value_label.text()
+    assert "可得日期缺漏或無效的庫中觀測 3 列／3 檔" in text
+    assert "符合本次可得時間條件 0 列" in text
+    assert "未合格列不納入摘要或分布圖" in text
+    assert "外資" not in text
+    assert view.institutional_flow_bar.isHidden()
+    assert "目前庫中可得日期缺漏或無效的觀測：3 列／3 檔" in view.visibility_sources_label.text()
+    assert "符合本次可得時間條件 0 列／0 檔" in view.visibility_sources_label.text()
 
 
 def test_decision_desk_institutional_flow_bar_clears_on_rerender_and_pending_state():

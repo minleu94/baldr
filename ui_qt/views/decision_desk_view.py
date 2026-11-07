@@ -1331,8 +1331,28 @@ class DecisionDeskView(QWidget):
         self.revenue_visibility_card.value_label.setText(revenue_text)
 
         institutional = summary.institutional_flow
+        institutional_status = next(
+            (
+                status
+                for status in summary.source_statuses
+                if status.source_id == "institutional_flows"
+            ),
+            None,
+        )
+        current_presence = getattr(
+            institutional_status, "current_unknown_availability_presence", None
+        )
         if institutional.latest_date is None or str(institutional.quality).upper() == "MISSING":
-            institutional_text = "、".join(institutional.warnings) or "尚未匯入（0 筆）"
+            if current_presence is not None and current_presence.row_count > 0:
+                institutional_text = (
+                    f"可得日期缺漏或無效的庫中觀測 "
+                    f"{current_presence.row_count:,} 列／{current_presence.stock_count:,} 檔；"
+                    f"資料日截至 {current_presence.latest_observation_date or '未確認'}。\n"
+                    f"符合本次可得時間條件 {getattr(institutional_status, 'row_count', 0):,} 列。"
+                )
+                institutional_text += "\n未合格列不納入摘要或分布圖。"
+            else:
+                institutional_text = "、".join(institutional.warnings) or "本次沒有符合摘要條件的資料列"
         else:
             institutional_text = (
                 f"{institutional.latest_date}｜{institutional.stock_count} 檔\n"
@@ -1352,9 +1372,14 @@ class DecisionDeskView(QWidget):
 
         source_lines: list[str] = []
         for status in summary.source_statuses:
+            row_scope = (
+                "符合本次觀測日期條件"
+                if status.source_id == "broker_flows"
+                else "符合本次可得時間條件"
+            )
             source_lines.append(
                 f"{status.display_name}｜{self._visibility_quality_label(status.quality)}｜"
-                f"{status.row_count:,} 列／{status.stock_count:,} 檔"
+                f"{row_scope} {status.row_count:,} 列／{status.stock_count:,} 檔"
             )
             source_lines.append(
                 f"  觀測至 {status.latest_observation_date or '未確認'}；"
@@ -1362,6 +1387,13 @@ class DecisionDeskView(QWidget):
                 f"{self._visibility_pit_label(status.pit_status)}；"
                 f"資格 {self._visibility_eligibility_label(status.eligibility)}"
             )
+            presence = getattr(status, "current_unknown_availability_presence", None)
+            if presence is not None and presence.row_count > 0:
+                source_lines.append(
+                    "  目前庫中可得日期缺漏或無效的觀測："
+                    f"{presence.row_count:,} 列／{presence.stock_count:,} 檔；"
+                    f"資料日截至 {presence.latest_observation_date or '未確認'}。"
+                )
             warnings = tuple(str(item) for item in (status.warnings or ()))
             display_warnings = tuple(
                 (

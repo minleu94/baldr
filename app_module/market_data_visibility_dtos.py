@@ -7,6 +7,22 @@ from typing import Any
 
 
 @dataclass(frozen=True)
+class CurrentUnknownAvailabilityPresence:
+    """目前日期範圍內缺少有效可得日期的資料列；不代表 PIT 資格。"""
+
+    row_count: int
+    stock_count: int
+    latest_observation_date: str | None
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "row_count": self.row_count,
+            "stock_count": self.stock_count,
+            "latest_observation_date": self.latest_observation_date,
+        }
+
+
+@dataclass(frozen=True)
 class SourceVisibilityStatus:
     source_id: str
     display_name: str
@@ -19,6 +35,7 @@ class SourceVisibilityStatus:
     pit_status: str
     eligibility: str
     warnings: tuple[str, ...] = ()
+    current_unknown_availability_presence: CurrentUnknownAvailabilityPresence | None = None
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -33,6 +50,11 @@ class SourceVisibilityStatus:
             "pit_status": self.pit_status,
             "eligibility": self.eligibility,
             "warnings": list(self.warnings),
+            "current_unknown_availability_presence": (
+                self.current_unknown_availability_presence.to_dict()
+                if self.current_unknown_availability_presence is not None
+                else None
+            ),
         }
 
 

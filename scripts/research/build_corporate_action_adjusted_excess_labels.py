@@ -1,7 +1,8 @@
 """離線產生公司行動參考價調整的 20 session 超額報酬研究候選標籤。
 
 本工具只讀取呼叫者明確提供的 CSV，不連網、不連資料庫、不補值、不訓練，
-輸出固定標記為 research-only、PIT=false、training=false。
+只允許處理 root 程式碼登錄並綁定審查收據聲明的輸入 bundle；目前尚無登錄 bundle，
+因此會拒絕產生數值標籤。雜湊不構成簽章或資料源接受；輸出仍固定為 research-only、PIT=false、training=false。
 
 輸入契約：decisions=`sample_id,issuer_episode_id,symbol,market,decision_date`；calendar=
 `market,session_date,source_id,source_version,source_record_hash,source_manifest_hash,available_at`；
@@ -18,6 +19,7 @@ factor 另須有 `all_relevant_corporate_actions` scope，並要求 `coverage_av
 from __future__ import annotations
 
 import argparse
+import ast
 from bisect import bisect_left, bisect_right
 import csv
 from datetime import date, datetime, timezone
@@ -41,6 +43,27 @@ FACTOR_FORMULAS = {
     "capital_reduction_resume_result": "official_resume_reference_price_divided_by_pre_reduction_close",
 }
 LABEL_SCHEMA = "corporate-action-adjusted-excess-label.v2"
+QUALIFICATION_SCHEMA = "baldr.corporate_action_label_input_qualification.v2"
+# 只有 root 在完成來源／價格基礎複核並取得審查證據後才能登記；程式不驗證身分簽章。
+# 每筆綁定六個 CSV、benchmark、實作 AST 雜湊與收據檔 SHA；目前刻意留空。
+# 此賦值會從實作 AST hash 計算中排除，避免註冊雜湊時形成自我參照。
+ROOT_REVIEWED_INPUT_BUNDLES: Tuple[Mapping[str, Any], ...] = ()
+REQUIRED_INPUT_BUNDLE_KEYS = frozenset(
+    {"decisions", "calendar", "prices", "benchmark", "factors", "coverage"}
+)
+REQUIRED_REVIEW_SCOPES = frozenset(
+    {
+        "corporate_action_history_completeness",
+        "reference_price_formula_and_unrounded_value",
+        "factor_revision_availability",
+        "price_source_clock_and_basis",
+        "benchmark_source_clock_and_basis",
+        "benchmark_constituent_and_corporate_action_semantics",
+        "benchmark_date_alignment",
+        "official_calendar",
+        "issuer_episode_mapping",
+    }
+)
 CONTRACT = {
     "schema": LABEL_SCHEMA,
     "horizon_sessions": HORIZON_SESSIONS,
@@ -59,6 +82,7 @@ CONTRACT = {
     "pit_eligible": False,
     "training_eligible": False,
     "formal_source_eligible": False,
+    "label_emission_gate": "exact_root_reviewed_input_bundle_sha256",
 }
 
 HASH_RE = re.compile(r"^(?:sha256:)?([0-9a-fA-F]{64})$")
@@ -96,6 +120,235 @@ COVERAGE_COLUMNS = (
 
 class CandidateBuildError(ValueError):
     """輸入契約錯誤；不產生標籤輸出。"""
+
+
+def _implementation_sha256() -> str:
+    """以固定 sentinel 取代唯一的 literal 登錄，再計算標籤器 AST 指紋。"""
+
+    source = Path(__file__).read_text(encoding="utf-8")
+    tree = ast.parse(source, filename=str(Path(__file__)))
+    registry_nodes = [
+        (index, node)
+        for index, node in enumerate(tree.body)
+        if isinstance(node, ast.AnnAssign)
+        and isinstance(node.target, ast.Name)
+        and node.target.id == "ROOT_REVIEWED_INPUT_BUNDLES"
+    ]
+    if len(registry_nodes) != 1:
+        raise CandidateBuildError("root_reviewed_input_bundle_registry_assignment_invalid")
+    registry_index, registry_node = registry_nodes[0]
+    try:
+        registry_value = ast.literal_eval(registry_node.value)
+    except (ValueError, TypeError, SyntaxError) as exc:
+        raise CandidateBuildError("root_reviewed_input_bundle_registry_not_literal") from exc
+    if not isinstance(registry_value, tuple) or any(
+        not isinstance(entry, dict) for entry in registry_value
+    ):
+        raise CandidateBuildError("root_reviewed_input_bundle_registry_not_literal")
+    sentinel = ast.copy_location(
+        ast.AnnAssign(
+            target=registry_node.target,
+            annotation=registry_node.annotation,
+            value=ast.Constant(value="__ROOT_REVIEWED_INPUT_BUNDLES__"),
+            simple=registry_node.simple,
+        ),
+        registry_node,
+    )
+    body = list(tree.body)
+    body[registry_index] = sentinel
+    canonical = ast.dump(
+        ast.Module(body=body, type_ignores=tree.type_ignores),
+        annotate_fields=True,
+        include_attributes=False,
+    )
+    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+
+
+# 這是 import 時讀取原始碼得到的實作指紋，不是簽章或對已載入 code object 的證明。
+_IMPORTED_IMPLEMENTATION_SHA256 = _implementation_sha256()
+
+
+def _reject_duplicate_json_keys(pairs: List[Tuple[str, Any]]) -> Dict[str, Any]:
+    result: Dict[str, Any] = {}
+    for key, value in pairs:
+        if key in result:
+            raise CandidateBuildError("qualification_receipt_duplicate_json_key:" + key)
+        result[key] = value
+    return result
+
+
+def _is_reparse_point(path: Path) -> bool:
+    try:
+        attributes = os.lstat(path).st_file_attributes
+    except (AttributeError, OSError):
+        return False
+    return bool(attributes & 0x400)
+
+
+def _read_qualification_receipt(
+    entry: Mapping[str, Any],
+    *,
+    input_sha256: Mapping[str, str],
+    benchmark_id: str,
+    implementation_sha256: str,
+) -> Dict[str, Any]:
+    relative_path = _require_text(entry, "qualification_receipt_path")
+    expected_receipt_hash = _normalise_hash(
+        _require_text(entry, "qualification_receipt_sha256"),
+        "qualification_receipt_sha256",
+    )
+    relative_receipt_path = Path(relative_path)
+    if (
+        relative_receipt_path.is_absolute()
+        or len(relative_receipt_path.parts) < 3
+        or tuple(part.casefold() for part in relative_receipt_path.parts[:2])
+        != ("docs", "06_qa")
+        or any(part in {".", ".."} for part in relative_receipt_path.parts)
+    ):
+        raise CandidateBuildError("qualification_receipt_path_outside_review_docs")
+    repository_root = Path(__file__).resolve().parents[2]
+    receipt_root = (repository_root / "docs" / "06_qa").resolve()
+    try:
+        receipt_root.relative_to(repository_root)
+    except ValueError as exc:
+        raise CandidateBuildError("qualification_receipt_root_outside_repository") from exc
+    receipt_path = repository_root / relative_receipt_path
+    current = repository_root
+    for part in relative_receipt_path.parts:
+        current = current / part
+        if current.is_symlink() or _is_reparse_point(current):
+            raise CandidateBuildError("qualification_receipt_path_uses_symlink")
+    try:
+        resolved_receipt_path = receipt_path.resolve(strict=True)
+        resolved_receipt_path.relative_to(receipt_root)
+        receipt_bytes = resolved_receipt_path.read_bytes()
+    except (OSError, ValueError) as exc:
+        raise CandidateBuildError("qualification_receipt_unavailable") from exc
+    actual_receipt_hash = _sha256_bytes(receipt_bytes)
+    if actual_receipt_hash != expected_receipt_hash:
+        raise CandidateBuildError("qualification_receipt_hash_mismatch")
+    try:
+        receipt = json.loads(
+            receipt_bytes.decode("utf-8"),
+            object_pairs_hook=_reject_duplicate_json_keys,
+        )
+    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+        raise CandidateBuildError("qualification_receipt_invalid_json") from exc
+    if not isinstance(receipt, Mapping):
+        raise CandidateBuildError("qualification_receipt_not_object")
+    if receipt.get("schema_version") != QUALIFICATION_SCHEMA:
+        raise CandidateBuildError("qualification_receipt_schema_mismatch")
+    if receipt.get("status") != "root_pinned_review_receipt_claim":
+        raise CandidateBuildError("qualification_receipt_status_invalid")
+    if receipt.get("input_sha256") != dict(input_sha256):
+        raise CandidateBuildError("qualification_receipt_input_bundle_mismatch")
+    if receipt.get("benchmark_id") != benchmark_id:
+        raise CandidateBuildError("qualification_receipt_benchmark_mismatch")
+    if receipt.get("implementation_sha256") != implementation_sha256:
+        raise CandidateBuildError("qualification_receipt_implementation_mismatch")
+    if receipt.get("adjustment_basis") != ADJUSTED_BASIS:
+        raise CandidateBuildError("qualification_receipt_adjustment_basis_mismatch")
+    if receipt.get("benchmark_basis") != ADJUSTED_BASIS:
+        raise CandidateBuildError("qualification_receipt_benchmark_basis_mismatch")
+    if receipt.get("independent_review_claimed") is not True:
+        raise CandidateBuildError("qualification_receipt_independent_review_claim_missing")
+    _require_text(receipt, "qualification_id")
+    _require_text(receipt, "root_owner_id")
+    _require_text(receipt, "independent_reviewer_id")
+    if receipt["root_owner_id"].strip().casefold() == receipt[
+        "independent_reviewer_id"
+    ].strip().casefold():
+        raise CandidateBuildError("qualification_reviewer_not_independent")
+    _parse_aware_timestamp(_require_text(receipt, "reviewed_at"), "reviewed_at")
+    scopes = receipt.get("review_scopes")
+    if (
+        not isinstance(scopes, list)
+        or any(not isinstance(scope, str) for scope in scopes)
+        or not REQUIRED_REVIEW_SCOPES.issubset(set(scopes))
+    ):
+        raise CandidateBuildError("qualification_receipt_review_scope_incomplete")
+    evidence = receipt.get("supporting_evidence")
+    if not isinstance(evidence, list) or not evidence:
+        raise CandidateBuildError("qualification_receipt_supporting_evidence_missing")
+    normalized_evidence = []
+    evidence_scopes = set()
+    for item in evidence:
+        if not isinstance(item, Mapping):
+            raise CandidateBuildError("qualification_receipt_evidence_invalid")
+        _require_text(item, "evidence_id")
+        evidence_hash = _normalise_hash(
+            _require_text(item, "sha256"), "supporting_evidence.sha256"
+        )
+        item_scopes = item.get("review_scopes")
+        if (
+            not isinstance(item_scopes, list)
+            or not item_scopes
+            or any(not isinstance(scope, str) for scope in item_scopes)
+            or not set(item_scopes).issubset(REQUIRED_REVIEW_SCOPES)
+        ):
+            raise CandidateBuildError("qualification_receipt_evidence_scope_invalid")
+        evidence_scopes.update(item_scopes)
+        normalized_evidence.append(
+            {
+                "evidence_id": str(item["evidence_id"]).strip(),
+                "sha256": evidence_hash,
+                "review_scopes": sorted(item_scopes),
+            }
+        )
+    if not REQUIRED_REVIEW_SCOPES.issubset(evidence_scopes):
+        raise CandidateBuildError("qualification_receipt_evidence_scope_incomplete")
+    return {
+        "qualification_id": str(receipt["qualification_id"]).strip(),
+        "receipt_path": relative_receipt_path.as_posix(),
+        "receipt_sha256": actual_receipt_hash,
+        "reviewed_at": str(receipt["reviewed_at"]).strip(),
+        "root_owner_id": str(receipt["root_owner_id"]).strip(),
+        "independent_reviewer_id": str(receipt["independent_reviewer_id"]).strip(),
+        "review_scopes": sorted(scopes),
+        "independent_review_claimed": True,
+        "evidence_references": normalized_evidence,
+        "implementation_sha256": implementation_sha256,
+        "qualification_semantics": "root_pinned_receipt_claim_not_signature_or_source_acceptance",
+    }
+
+
+def _require_root_reviewed_input_bundle(
+    input_sha256: Mapping[str, str], benchmark_id: str
+) -> Dict[str, Any]:
+    """只允許 root 登錄且收據 hash 可核對的精確輸入快照產生標籤。"""
+
+    if not ROOT_REVIEWED_INPUT_BUNDLES:
+        raise CandidateBuildError(
+            "source_basis_and_completeness_not_independently_qualified"
+        )
+    if set(input_sha256) != REQUIRED_INPUT_BUNDLE_KEYS:
+        raise CandidateBuildError("input_bundle_key_set_invalid")
+    implementation_hash = _implementation_sha256()
+    if implementation_hash != _IMPORTED_IMPLEMENTATION_SHA256:
+        raise CandidateBuildError("implementation_source_changed_after_module_load")
+    matches: List[Mapping[str, Any]] = []
+    for entry in ROOT_REVIEWED_INPUT_BUNDLES:
+        if not isinstance(entry, Mapping):
+            raise CandidateBuildError("root_reviewed_input_bundle_registry_invalid")
+        approved_hashes = entry.get("input_sha256")
+        if not isinstance(approved_hashes, Mapping):
+            raise CandidateBuildError("root_reviewed_input_bundle_registry_invalid")
+        if set(approved_hashes) != REQUIRED_INPUT_BUNDLE_KEYS:
+            raise CandidateBuildError("root_reviewed_input_bundle_registry_invalid")
+        if entry.get("benchmark_id") != benchmark_id:
+            continue
+        if entry.get("implementation_sha256") != implementation_hash:
+            continue
+        if dict(approved_hashes) == dict(input_sha256):
+            matches.append(entry)
+    if len(matches) != 1:
+        raise CandidateBuildError("input_bundle_not_uniquely_root_reviewed")
+    return _read_qualification_receipt(
+        matches[0],
+        input_sha256=input_sha256,
+        benchmark_id=benchmark_id,
+        implementation_sha256=implementation_hash,
+    )
 
 
 def _sha256_bytes(raw: bytes) -> str:
@@ -910,6 +1163,12 @@ def build_candidate_labels(
             "coverage": coverage_sha,
         },
     }
+    # spec §2.2 禁止在來源／價格基礎未核清前產生可比較超額標籤。
+    # 呼叫者提供的 coverage=complete 或 basis hash 只作資料一致性檢查，不能代替 root 登錄。
+    input_qualification = _require_root_reviewed_input_bundle(
+        payload["input_sha256"], benchmark_id
+    )
+    payload["input_qualification"] = input_qualification
     run_id = "corporate-action-adjusted-excess-" + _sha256_bytes(
         json.dumps(payload, sort_keys=True, separators=(",", ":")).encode("utf-8")
     )[:24]
@@ -973,7 +1232,8 @@ def build_candidate_labels(
             "research_candidate_count": candidate_count,
             "unknown_count": sample_count - candidate_count,
         },
-        "source_completeness_independently_qualified": False,
+        "input_bundle_qualification": "root_pinned_exact_sha256_review_receipt_claim",
+        "root_pinned_qualification_receipt_claim": input_qualification,
         "research_only": True,
         "pit_eligible": False,
         "training_eligible": False,

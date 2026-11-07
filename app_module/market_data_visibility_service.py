@@ -68,24 +68,49 @@ class MarketDataVisibilityService:
                 current_observations = self._load_current_observations_summary(
                     conn, as_of_date
                 )
-                institutional_rows, institutional_error = self._load_rows(
+                (
+                    institutional_rows,
+                    institutional_error,
+                    institutional_has_source_version,
+                ) = self._load_rows_with_optional_source_version(
                     conn,
-                    """
+                    versioned_query="""
+                    SELECT stock_code, decision_date, available_date, source_version, quality,
+                           foreign_investor_net, investment_trust_net, dealer_net
+                    FROM institutional_flows
+                    """,
+                    fallback_query="""
                     SELECT stock_code, decision_date, available_date, quality,
                            foreign_investor_net, investment_trust_net, dealer_net
                     FROM institutional_flows
                     """,
                 )
-                credit_rows, credit_error = self._load_rows(
+                (
+                    credit_rows,
+                    credit_error,
+                    credit_has_source_version,
+                ) = self._load_rows_with_optional_source_version(
                     conn,
-                    """
+                    versioned_query="""
+                    SELECT stock_code, decision_date, available_date, source_version, quality
+                    FROM credit_transactions
+                    """,
+                    fallback_query="""
                     SELECT stock_code, decision_date, available_date, quality
                     FROM credit_transactions
                     """,
                 )
-                tdcc_rows, tdcc_error = self._load_rows(
+                (
+                    tdcc_rows,
+                    tdcc_error,
+                    tdcc_has_source_version,
+                ) = self._load_rows_with_optional_source_version(
                     conn,
-                    """
+                    versioned_query="""
+                    SELECT stock_code, decision_date, available_date, source_version, quality
+                    FROM tdcc_shareholding
+                    """,
+                    fallback_query="""
                     SELECT stock_code, decision_date, available_date, quality
                     FROM tdcc_shareholding
                     """,
@@ -164,6 +189,7 @@ class MarketDataVisibilityService:
                 summary_quality=institutional_flow.quality,
                 missing_warning=institutional_missing_warning,
                 current_unknown_availability_presence=institutional_unknown_availability,
+                source_version_available=institutional_has_source_version,
             ),
             _source_status(
                 source_id="credit_transactions",
@@ -172,6 +198,7 @@ class MarketDataVisibilityService:
                 observation_key="decision_date",
                 error=credit_error,
                 current_unknown_availability_presence=credit_unknown_availability,
+                source_version_available=credit_has_source_version,
             ),
             _source_status(
                 source_id="tdcc_shareholding",
@@ -180,6 +207,7 @@ class MarketDataVisibilityService:
                 observation_key="decision_date",
                 error=tdcc_error,
                 current_unknown_availability_presence=tdcc_unknown_availability,
+                source_version_available=tdcc_has_source_version,
             ),
             _source_status(
                 source_id="broker_flows",
@@ -239,8 +267,42 @@ class MarketDataVisibilityService:
             return _statement_status_missing(
                 as_of_date, f"資料表或 schema 無法讀取：{exc}"
             )
+        source_version_counts: tuple[VisibilityCategoryCount, ...] | None = None
+        source_version_warning: str | None = None
+        try:
+            version_rows = conn.execute(
+                """
+                SELECT source_version, COUNT(*) AS row_count
+                FROM fundamental_statement_items
+                WHERE available_date <= ? AND as_of_date <= ?
+                GROUP BY source_version
+                ORDER BY source_version
+                """,
+                (as_of_date.isoformat(), as_of_date.isoformat()),
+            ).fetchall()
+            source_version_counts = tuple(
+                VisibilityCategoryCount(
+                    value=(
+                        str(version_row["source_version"]).strip()
+                        if version_row["source_version"] is not None
+                        else None
+                    )
+                    or None,
+                    row_count=int(version_row["row_count"] or 0),
+                )
+                for version_row in version_rows
+            )
+        except sqlite3.Error as exc:
+            source_version_warning = (
+                "來源版本欄位缺漏，版本資訊未知"
+                if "no such column: source_version" in str(exc).lower()
+                else "來源版本分布無法讀取；版本資訊未知"
+            )
         if row is None or int(row[0] or 0) == 0:
-            return _statement_status_missing(as_of_date, _MISSING_WARNING)
+            warning = _MISSING_WARNING
+            if source_version_warning:
+                warning = f"{warning}；{source_version_warning}"
+            return _statement_status_missing(as_of_date, warning)
         degraded_count = int(row[4] or 0)
         quality = "DEGRADED" if degraded_count else "OBSERVED"
         warning = (
@@ -255,6 +317,8 @@ class MarketDataVisibilityService:
                 f"公告日缺漏 {missing_announcement_count:,}/{int(row[0]):,}"
             )
         warnings.append("license／coverage／PIT 尚未由此狀態驗收")
+        if source_version_warning:
+            warnings.append(source_version_warning)
         return SourceVisibilityStatus(
             source_id=source_id,
             display_name=_SOURCE_LABELS[source_id],
@@ -267,6 +331,7 @@ class MarketDataVisibilityService:
             pit_status="historical_pit_unverified",
             eligibility="research_only",
             warnings=tuple(warnings),
+            source_version_counts=source_version_counts,
         )
 
     @staticmethod
@@ -428,6 +493,23 @@ class MarketDataVisibilityService:
             return (), f"資料表或 schema 無法讀取：{exc}"
 
     @staticmethod
+    def _load_rows_with_optional_source_version(
+        conn: sqlite3.Connection,
+        *,
+        versioned_query: str,
+        fallback_query: str,
+    ) -> tuple[tuple[dict[str, Any], ...], str | None, bool | None]:
+        rows, error = MarketDataVisibilityService._load_rows(conn, versioned_query)
+        if error is None:
+            return rows, None, True
+        if "no such column: source_version" not in error.lower():
+            return rows, error, None
+        fallback_rows, fallback_error = MarketDataVisibilityService._load_rows(
+            conn, fallback_query
+        )
+        return fallback_rows, fallback_error, False
+
+    @staticmethod
     def _missing_summary(as_of_date: date, warning: str) -> MarketDataVisibilitySummary:
         statuses = tuple(
             SourceVisibilityStatus(
@@ -442,6 +524,7 @@ class MarketDataVisibilityService:
                 pit_status="missing",
                 eligibility="none",
                 warnings=(warning,),
+                freshness_status="unavailable",
             )
             for source_id in _SOURCE_ORDER
         )
@@ -698,9 +781,12 @@ def _source_status(
     has_available_date: bool = True,
     missing_warning: str = _MISSING_WARNING,
     current_unknown_availability_presence: CurrentUnknownAvailabilityPresence | None = None,
+    source_version_available: bool | None = None,
 ) -> SourceVisibilityStatus:
     if not rows:
         warning = error or missing_warning
+        if source_version_available is False:
+            warning = f"{warning}；來源版本欄位缺漏，版本資訊未知"
         return SourceVisibilityStatus(
             source_id=source_id,
             display_name=_SOURCE_LABELS[source_id],
@@ -714,6 +800,7 @@ def _source_status(
             eligibility="none",
             warnings=(warning,),
             current_unknown_availability_presence=current_unknown_availability_presence,
+            freshness_status="unavailable",
         )
     latest_observation = max(str(row[observation_key]) for row in rows)
     available_dates = tuple(
@@ -743,6 +830,8 @@ def _source_status(
         )
         if missing_announcement_count:
             warnings = (*warnings, f"公告日缺漏 {missing_announcement_count:,}/{len(rows):,}")
+    if source_version_available is False:
+        warnings = (*warnings, "來源版本欄位缺漏，版本資訊未知")
     return SourceVisibilityStatus(
         source_id=source_id,
         display_name=_SOURCE_LABELS[source_id],
@@ -756,6 +845,7 @@ def _source_status(
         eligibility="research_only",
         warnings=warnings,
         current_unknown_availability_presence=current_unknown_availability_presence,
+        source_version_counts=_source_version_counts(rows),
     )
 
 
@@ -799,6 +889,7 @@ def _statement_status_missing(as_of_date: date, warning: str) -> SourceVisibilit
         pit_status="missing",
         eligibility="none",
         warnings=(warning,),
+        freshness_status="unavailable",
     )
 
 
@@ -813,6 +904,25 @@ def _overall_quality(statuses: tuple[SourceVisibilityStatus, ...]) -> str:
 
 def _unique_warnings(groups: Iterable[tuple[str, ...]]) -> tuple[str, ...]:
     return tuple(dict.fromkeys(warning for group in groups for warning in group))
+
+
+def _source_version_counts(
+    rows: tuple[dict[str, Any], ...],
+) -> tuple[VisibilityCategoryCount, ...] | None:
+    if not rows or "source_version" not in rows[0]:
+        return None
+    counts: dict[str | None, int] = {}
+    for row in rows:
+        raw_value = row.get("source_version")
+        value = str(raw_value).strip() if raw_value is not None else None
+        value = value or None
+        counts[value] = counts.get(value, 0) + 1
+    return tuple(
+        VisibilityCategoryCount(value=value, row_count=row_count)
+        for value, row_count in sorted(
+            counts.items(), key=lambda item: (item[0] is None, item[0] or "")
+        )
+    )
 
 
 def _current_observation_category_counts(

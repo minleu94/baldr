@@ -1209,6 +1209,15 @@ class DecisionDeskView(QWidget):
         }.get(raw.lower(), f"資格狀態未登錄（{raw}）")
 
     @staticmethod
+    def _visibility_freshness_label(value: str, *, row_count: int | None = None) -> str:
+        raw = str(value or "unknown").strip()
+        if row_count == 0 or raw.lower() == "unavailable":
+            return "無法判定（本次沒有符合條件的資料列）"
+        return {
+            "unknown": "未依來源發布頻率判定",
+        }.get(raw.lower(), f"新鮮度狀態未登錄（{raw}）")
+
+    @staticmethod
     def _format_visibility_category_counts(
         attribute: str,
         categories: tuple[VisibilityCategoryCount, ...],
@@ -1387,6 +1396,18 @@ class DecisionDeskView(QWidget):
                 f"{self._visibility_pit_label(status.pit_status)}；"
                 f"資格 {self._visibility_eligibility_label(status.eligibility)}"
             )
+            source_version_counts = getattr(status, "source_version_counts", None)
+            if source_version_counts is not None and status.row_count > 0:
+                source_versions = "、".join(
+                    f"{item.value or '未提供'}（{item.row_count:,} 列）"
+                    for item in source_version_counts
+                ) or "未取得"
+                source_lines.append(f"  來源版本：{source_versions}")
+            freshness_text = self._visibility_freshness_label(
+                getattr(status, "freshness_status", "unknown"),
+                row_count=status.row_count,
+            )
+            source_lines.append(f"  新鮮度：{freshness_text}")
             presence = getattr(status, "current_unknown_availability_presence", None)
             if presence is not None and presence.row_count > 0:
                 source_lines.append(

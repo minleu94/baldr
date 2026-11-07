@@ -36,6 +36,8 @@ class SourceVisibilityStatus:
     eligibility: str
     warnings: tuple[str, ...] = ()
     current_unknown_availability_presence: CurrentUnknownAvailabilityPresence | None = None
+    source_version_counts: tuple[VisibilityCategoryCount, ...] | None = None
+    freshness_status: str = "unknown"
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -50,6 +52,12 @@ class SourceVisibilityStatus:
             "pit_status": self.pit_status,
             "eligibility": self.eligibility,
             "warnings": list(self.warnings),
+            "source_version_counts": (
+                [item.to_dict() for item in self.source_version_counts]
+                if self.source_version_counts is not None
+                else None
+            ),
+            "freshness_status": self.freshness_status,
             "current_unknown_availability_presence": (
                 self.current_unknown_availability_presence.to_dict()
                 if self.current_unknown_availability_presence is not None

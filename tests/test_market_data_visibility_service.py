@@ -257,8 +257,76 @@ def test_statement_visibility_summarizes_legal_rows_without_qualifying_degraded_
     assert status.quality == "DEGRADED"
     assert status.pit_status == "historical_pit_unverified"
     assert status.eligibility == "research_only"
+    assert {item.value: item.row_count for item in status.source_version_counts or ()} == {
+        "v1": 2,
+    }
     assert "公告日缺漏 2/2" in status.warnings
     assert "license／coverage／PIT 尚未由此狀態驗收" in status.warnings
+
+
+def test_statement_visibility_handles_legacy_schema_without_source_version() -> None:
+    with sqlite3.connect(":memory:") as conn:
+        conn.row_factory = sqlite3.Row
+        conn.execute(
+            """
+            CREATE TABLE fundamental_statement_items (
+                stock_code TEXT, period TEXT, as_of_date TEXT, announced_date TEXT,
+                available_date TEXT, quality TEXT
+            )
+            """
+        )
+        conn.execute(
+            """
+            INSERT INTO fundamental_statement_items VALUES
+                ('2330', '2024-Q1', '2024-03-31', NULL, '2026-06-17', 'degraded')
+            """
+        )
+
+        status = MarketDataVisibilityService._load_statement_status(
+            conn, date(2026, 6, 30)
+        )
+
+    assert status.row_count == 1
+    assert status.source_version_counts is None
+    assert "來源版本欄位缺漏，版本資訊未知" in status.warnings
+    assert status.freshness_status == "unknown"
+
+
+def test_source_rows_fall_back_when_legacy_table_lacks_source_version() -> None:
+    with sqlite3.connect(":memory:") as conn:
+        conn.row_factory = sqlite3.Row
+        conn.execute(
+            """
+            CREATE TABLE credit_transactions (
+                stock_code TEXT, decision_date TEXT, available_date TEXT, quality TEXT
+            )
+            """
+        )
+        conn.execute(
+            """
+            INSERT INTO credit_transactions VALUES
+                ('2330', '2026-06-29', '2026-06-30', 'observed')
+            """
+        )
+
+        rows, error, has_source_version = (
+            MarketDataVisibilityService._load_rows_with_optional_source_version(
+                conn,
+                versioned_query="""
+                    SELECT stock_code, decision_date, available_date, source_version, quality
+                    FROM credit_transactions
+                """,
+                fallback_query="""
+                    SELECT stock_code, decision_date, available_date, quality
+                    FROM credit_transactions
+                """,
+            )
+        )
+
+    assert error is None
+    assert has_source_version is False
+    assert len(rows) == 1
+    assert "source_version" not in rows[0]
 
 
 def test_monthly_revenue_visibility_exposes_missing_announcement_date_count(

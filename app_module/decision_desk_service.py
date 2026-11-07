@@ -533,6 +533,7 @@ class DecisionDeskSnapshotBuilder:
                     pit_status="missing",
                     eligibility="none",
                     warnings=(warning,),
+                    freshness_status="unavailable",
                 )
                 for source_id, display_name in source_names
             )

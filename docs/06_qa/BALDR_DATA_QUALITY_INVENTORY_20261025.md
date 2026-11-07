@@ -725,6 +725,16 @@ Sidecar 實際與 manifest／coverage 一致，含 **12,956 列、1,294 個代�
 
 另用現存 2026-11-06 日線 source bundle 及 repo loader 做唯讀原件鏈核對：run `20261106-38684` 的 TWSE MI_INDEX publication、projection manifest、CSV hash、custody／observation receipts 與原始回應 hash 均通過。全空 OHLC 的兩個新鍵各自只匹配到一列，兩列原件投影的開、高、低、收都沒有數值；共用 raw response SHA-256 為 `814daf92e7001e631fffab809fcb99fe9d8ef139345fd7f82a13e0b0853129f0`。官方 `source_published_at` 仍為 null；本機 `first_observed_at=2026-11-06T12:20:39.668604Z`、`written_at=2026-11-06T12:20:46.327210Z` 按 `daily-hour.v1` 只能推得**候選本機可得時間** `2026-11-06T13:00:00Z`（台北時間 21:00），不能當官方發布時間或歷史 PIT 時鐘。此 bundle 的來源／PIT／training eligibility 仍為 false，quick run 為 `passed_with_warnings`；兩列仍不能安全補價。
 
+#### 2026-11-06 OHLC 全空列的時間分布唯讀檢查
+
+以同一唯讀 SQLite inspector 將四個 OHLC 全空列依年份及月份分組；只讀日期、代號、成交股數並輸出聚合數量，沒有讀出價格值或明細列。年度合計為：2014 年 283 列（113 列成交股數非零）、2016 年 126 列（9）、2017 年 102 列（14）、2018 年 123 列（10）、2024 年 89 列（57）、2025 年 783 列（505）、2026 年截至 11-06 為 410 列（270）。2015 年及 2019–2023 年沒有符合條件的列；2025–2026 年合計 1,193 列，其中 775 列成交股數非零。全期間缺值涉及 308 個代號、470 個日期；有成交量的缺值涉及 120 個代號。2025-07 為單月最高，共 143 列、87 列成交股數非零。
+
+標準 `daily_price_source_custody` 路徑目前各有 34 個 TWSE／TPEx 來源日期目錄，範圍為 2026-09-15 至 2026-11-06。只在這個已存在的收據覆蓋窗內，對正式表四個 OHLC 全空的 99 個 `(日期, 代號)` 鍵逐一查詢兩市場同日原件：涵蓋 28 個日期、35 個代號；69 鍵成交股數非零、30 鍵為零／空。兩市場共 56 組 receipt／raw response 的 SHA-256 全數相符；99/99 都在原件找到唯一代號列，沒有跨市場重複鍵或找不到鍵；99 列均沒有正值 OHLC 欄，完整正值 OHLC 為 0 列。這擴大了近期逐鍵 raw 對照，但只涵蓋 2026-09-15 至 11-06 的現存標準 custody 日期；不表示更早歷史列或未涵蓋來源也已對帳。
+
+此分布顯示缺值並非只集中在少數公司：大部分列位於 2025–2026，且多檔代號反覆出現；同時，若干 2014、2016–2018 年的列集中在單一日期。分布本身不能判定這些列源自交易所原始行情、非交易日資料、歷史載入批次或公司個別缺料。2026-09-15 至 11-06 的 99 個已逐鍵 raw 對照原件同樣沒有正值 OHLC，可安全補價為 0。下一步應盤點其他已存在的修復／封存收據，優先檢查 2025–2026 成交量非零鍵與單日群集；只列出明確無對應官方數值原件的鍵作例外，不能按其他日期、成交金額或揭示價推填。
+
+本次讀取正式 `daily_prices` 只限唯讀聚合與精確鍵查詢；另對上述 28 個日期的既有 receipt/raw 做唯讀雜湊及單列比對，沒有新增擷取、正式 DB／CSV／sidecar 寫入、跑測試，也沒有授予 source acceptance、PIT 或 ML 資格。
+
 ### 2026-11-05 Forward 推薦標籤成熟度與缺價現況
 
 以 evidence-only 唯讀查詢讀取 `recommendation_included` 事件（2026-07-30 至 2026-11-04）：共 **286 個事件**、已有 **284 筆 outcome**。其中 **215 個事件尚無任何 outcome row**，事件日為 2026-07-30 至 2026-09-09；這代表結果列尚未建立，不能統稱為缺價。另 **71 個事件各有 H5／H10／H20／H60 四列**，共 284 列：H5 有 55 ready、15 insufficient_future_data、1 missing_price；H10 有 42 ready、28 insufficient_future_data、1 missing_price；H20 有 43 ready、28 insufficient_future_data；H60 的 71 列全為 insufficient_future_data。

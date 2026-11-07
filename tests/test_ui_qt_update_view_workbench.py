@@ -14,6 +14,7 @@ from PySide6.QtWidgets import QApplication, QLabel, QListWidget, QPushButton, QS
 import pandas as pd
 
 from ui_qt.theme import MIDNIGHT_ANALYST
+import ui_qt.views.update_view as update_view_module
 from ui_qt.views.update_view import StatusCard, UpdateView
 from app_module.update_status_history import append_update_status_history
 from data_module.p0_source_contract_registry import P0_SOURCE_IDS
@@ -1574,6 +1575,166 @@ def test_update_view_does_not_auto_scan_status_on_open():
 
     assert service.calls == []
     assert view.check_status_btn.isEnabled()
+    assert view.check_daily_ohlc_btn.isEnabled()
+    assert "尚未執行全庫 OHLC 檢查" in view.daily_ohlc_check_status_label.text()
+
+
+def test_daily_ohlc_check_is_manual_and_uses_background_task_worker(monkeypatch):
+    view = make_view()
+    service = view.update_service
+    result = {
+        "status": "partial",
+        "scope": "all_existing_rows_in_sqlite_daily_prices",
+        "checked_at": "2026-11-06T12:00:00+00:00",
+        "total_records": 120,
+        "complete_records": 70,
+        "partial_records": 49,
+        "all_ohlc_null_records": 1,
+        "missing_field_counts": {"open": 1, "high": 2, "low": 3, "close": 4},
+        "basis": "non_null_presence_only",
+        "read_only": True,
+        "reason": "只檢查欄位存在度。",
+        "read_mode": "immutable_fallback",
+        "warnings": ["目前使用唯讀快照。"],
+    }
+    calls = []
+
+    def check_daily_prices_ohlc_completeness():
+        calls.append("check")
+        return result
+
+    service.check_daily_prices_ohlc_completeness = check_daily_prices_ohlc_completeness
+    DeferredTaskWorker.instances = []
+    monkeypatch.setattr(update_view_module, "TaskWorker", DeferredTaskWorker)
+
+    assert service.calls == []
+    assert calls == []
+    assert "僅檢查 SQLite daily_prices 已存在列" in view.check_daily_ohlc_btn.toolTip()
+
+    view.check_daily_ohlc_btn.click()
+
+    assert calls == []
+    assert len(DeferredTaskWorker.instances) == 1
+    worker = DeferredTaskWorker.instances[0]
+    assert view.check_daily_ohlc_btn.isEnabled() is False
+    assert "檢查執行中" in view.daily_ohlc_check_status_label.text()
+    assert worker.task_function() is result
+    worker.finished.emit(result)
+
+    assert calls == ["check"]
+    assert view.check_daily_ohlc_btn.isEnabled() is True
+    assert view.check_daily_ohlc_btn.text() == "全庫 OHLC 檢查"
+    summary = view.daily_ohlc_check_status_label.text()
+    assert "檢查時間：2026-11-06T12:00:00+00:00" in summary
+    assert "SQLite daily_prices 全表既有列；列數：120" in summary
+    assert "完整／部分／全空列：70／49／1" in summary
+    assert "開盤缺值 1｜最高缺值 2｜最低缺值 3｜收盤缺值 4" in summary
+    assert "讀取模式：immutable_fallback" in summary
+    assert "檢查提醒：目前使用唯讀快照。" in summary
+    assert "不代表數值有效、市場覆蓋、來源資格或 PIT" in summary
+
+    view._on_status_checked(
+        {
+            "daily_data": {
+                "latest_date": "2026-11-05",
+                "total_records": 120,
+                "status": "ok",
+            }
+        }
+    )
+    assert (
+        "檢查時間：2026-11-06T12:00:00+00:00"
+        in view.daily_ohlc_check_status_label.text()
+    )
+    assert calls == ["check"]
+
+
+def test_daily_ohlc_check_unknown_and_empty_results_are_not_promoted_to_complete():
+    view = make_view()
+
+    view._on_daily_ohlc_check_finished(
+        {
+            "status": "unknown",
+            "scope": "all_existing_rows_in_sqlite_daily_prices",
+            "checked_at": "2026-11-06T12:00:00+00:00",
+            "total_records": None,
+            "complete_records": None,
+            "partial_records": None,
+            "all_ohlc_null_records": None,
+            "missing_field_counts": {
+                "open": None,
+                "high": None,
+                "low": None,
+                "close": None,
+            },
+            "basis": "non_null_presence_only",
+            "read_only": True,
+            "reason": "SQLite 資料庫不存在。",
+        }
+    )
+    unknown_text = view.daily_ohlc_check_status_label.text()
+    assert "狀態：未知" in unknown_text
+    assert "原因：SQLite 資料庫不存在。" in unknown_text
+    assert "完整／部分／全空列" not in unknown_text
+    assert "OHLC 欄位缺值數" not in unknown_text
+    assert "列數：0" not in unknown_text
+    assert "缺值 0" not in unknown_text
+
+    view._on_daily_ohlc_check_finished(
+        {
+            "status": "partial",
+            "scope": "all_existing_rows_in_sqlite_daily_prices",
+            "checked_at": "2026-11-06T12:00:30+00:00",
+            "total_records": 4,
+            "complete_records": 0,
+            "partial_records": 0,
+            "all_ohlc_null_records": 4,
+            "missing_field_counts": {"open": 4, "high": 4, "low": 4, "close": 4},
+            "basis": "non_null_presence_only",
+            "read_only": True,
+            "reason": "inconsistent status",
+        }
+    )
+    inconsistent_text = view.daily_ohlc_check_status_label.text()
+    assert "狀態：未知" in inconsistent_text
+    assert "列數分類不一致" in inconsistent_text
+    assert "列數：4" not in inconsistent_text
+
+    view._on_daily_ohlc_check_finished(
+        {
+            "status": "empty",
+            "scope": "all_existing_rows_in_sqlite_daily_prices",
+            "checked_at": "2026-11-06T12:01:00+00:00",
+            "total_records": 0,
+            "complete_records": 0,
+            "partial_records": 0,
+            "all_ohlc_null_records": 0,
+            "missing_field_counts": {"open": 0, "high": 0, "low": 0, "close": 0},
+            "basis": "non_null_presence_only",
+            "read_only": True,
+            "reason": "daily_prices 是空表。",
+        }
+    )
+    empty_text = view.daily_ohlc_check_status_label.text()
+    assert "列數：0" in empty_text
+    assert "分母 0，不計算完整率" in empty_text
+    assert "開盤缺值 0｜最高缺值 0｜最低缺值 0｜收盤缺值 0" in empty_text
+    assert "100%" not in empty_text
+
+
+def test_daily_ohlc_check_error_keeps_unknown_reason_and_restores_button():
+    view = make_view()
+    view.check_daily_ohlc_btn.setEnabled(False)
+    view.check_daily_ohlc_btn.setText("檢查中…")
+
+    view._on_daily_ohlc_check_error("SQLite query failed")
+
+    text = view.daily_ohlc_check_status_label.text()
+    assert "狀態：未知" in text
+    assert "原因：SQLite query failed" in text
+    assert "完整／部分／全空列" not in text
+    assert view.check_daily_ohlc_btn.isEnabled() is True
+    assert view.check_daily_ohlc_btn.text() == "全庫 OHLC 檢查"
 
 
 def test_scheduler_page_explains_artifact_scope_and_disabled_production_write():

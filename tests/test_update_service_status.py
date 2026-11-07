@@ -2323,3 +2323,176 @@ def test_deduplicate_and_merge_broker_flows_conflict(tmp_path):
     with pytest.raises(ValueError, match="唯一鍵衝突"):
         service._deduplicate_and_merge_broker_flows(df)
 
+
+def test_manual_daily_prices_ohlc_audit_counts_null_presence_only(tmp_path):
+    from data_module.db_manager import DBManager
+
+    config = _sqlite_config(tmp_path)
+    DBManager(config).write_dataframe(
+        "daily_prices",
+        pd.DataFrame(
+            {
+                "日期": ["20260529", "20260530", "20260531", "20260601"],
+                "證券代號": ["2330", "2330", "2330", "2330"],
+                "開盤價": [100.0, None, None, 103.0],
+                "最高價": [102.0, 104.0, None, 105.0],
+                "最低價": [99.0, 101.0, None, 102.0],
+                "收盤價": [101.0, 103.0, None, 104.0],
+            }
+        ),
+        if_exists="append",
+    )
+
+    result = UpdateService(config).check_daily_prices_ohlc_completeness()
+
+    assert result["status"] == "partial"
+    assert result["scope"] == "all_existing_rows_in_sqlite_daily_prices"
+    assert result["basis"] == "non_null_presence_only"
+    assert result["read_only"] is True
+    assert result["latest_date"] == "2026-06-01"
+    assert result["total_records"] == 4
+    assert result["complete_records"] == 2
+    assert result["partial_records"] == 1
+    assert result["all_ohlc_null_records"] == 1
+    assert result["missing_field_counts"] == {
+        "open": 2,
+        "high": 1,
+        "low": 1,
+        "close": 1,
+    }
+
+
+def test_manual_daily_prices_ohlc_audit_fails_closed_for_missing_schema(tmp_path):
+    config = _sqlite_config(tmp_path)
+    with sqlite3.connect(config.db_file) as connection:
+        connection.execute(
+            """CREATE TABLE daily_prices (
+                日期 TEXT, 證券代號 TEXT, 收盤價 REAL
+            )"""
+        )
+        connection.execute(
+            "INSERT INTO daily_prices VALUES (?, ?, ?)",
+            ("20260529", "2330", 100.0),
+        )
+
+    result = UpdateService(config).check_daily_prices_ohlc_completeness()
+
+    assert result["status"] == "unknown"
+    assert result["total_records"] is None
+    assert result["complete_records"] is None
+    assert result["missing_field_counts"] == {
+        "open": None,
+        "high": None,
+        "low": None,
+        "close": None,
+    }
+    assert "缺少必要 OHLC 欄位" in result["reason"]
+
+
+def test_manual_daily_prices_ohlc_audit_empty_table_is_not_complete(tmp_path):
+    config = _sqlite_config(tmp_path)
+    with sqlite3.connect(config.db_file) as connection:
+        connection.execute(
+            """CREATE TABLE daily_prices (
+                日期 TEXT, 開盤價 REAL, 最高價 REAL, 最低價 REAL, 收盤價 REAL
+            )"""
+        )
+
+    result = UpdateService(config).check_daily_prices_ohlc_completeness()
+
+    assert result["status"] == "empty"
+    assert result["latest_date"] is None
+    assert result["total_records"] == 0
+    assert result["complete_records"] == 0
+    assert result["partial_records"] == 0
+    assert result["all_ohlc_null_records"] == 0
+    assert result["missing_field_counts"] == {
+        "open": 0,
+        "high": 0,
+        "low": 0,
+        "close": 0,
+    }
+
+
+@pytest.mark.parametrize(
+    ("ohlc_values", "expected_status"),
+    [
+        ((100.0, 102.0, 99.0, 101.0), "complete"),
+        ((None, None, None, None), "all_null"),
+    ],
+)
+def test_manual_daily_prices_ohlc_audit_handles_uniform_complete_or_all_null_rows(
+    tmp_path, ohlc_values, expected_status
+):
+    from data_module.db_manager import DBManager
+
+    config = _sqlite_config(tmp_path)
+    DBManager(config).write_dataframe(
+        "daily_prices",
+        pd.DataFrame(
+            [
+                {
+                    "日期": "20260529",
+                    "證券代號": "2330",
+                    "開盤價": ohlc_values[0],
+                    "最高價": ohlc_values[1],
+                    "最低價": ohlc_values[2],
+                    "收盤價": ohlc_values[3],
+                }
+            ]
+        ),
+        if_exists="append",
+    )
+
+    result = UpdateService(config).check_daily_prices_ohlc_completeness()
+
+    assert result["status"] == expected_status
+    assert result["total_records"] == 1
+    assert result["complete_records"] == (1 if expected_status == "complete" else 0)
+    assert result["partial_records"] == 0
+    assert result["all_ohlc_null_records"] == (
+        1 if expected_status == "all_null" else 0
+    )
+
+
+def test_manual_daily_prices_ohlc_audit_query_error_stays_unknown_and_keeps_read_mode(
+    tmp_path, monkeypatch
+):
+    config = _sqlite_config(tmp_path)
+    _create_empty_sqlite_source(config)
+    service = UpdateService(config)
+
+    class FailingReadOnlyManager:
+        last_read_mode = "immutable_fallback"
+
+        def get_table_columns(self, _table_name):
+            return ["日期", "開盤價", "最高價", "最低價", "收盤價"]
+
+        def execute_query(self, _query):
+            raise sqlite3.OperationalError("fixture query failure")
+
+    monkeypatch.setattr(
+        service, "_sqlite_status_manager", lambda: FailingReadOnlyManager()
+    )
+
+    result = service.check_daily_prices_ohlc_completeness()
+
+    assert result["status"] == "unknown"
+    assert result["total_records"] is None
+    assert all(value is None for value in result["missing_field_counts"].values())
+    assert result["read_mode"] == "immutable_fallback"
+    assert any("immutable" in warning for warning in result["warnings"])
+
+
+def test_manual_daily_prices_ohlc_audit_missing_db_is_unknown_without_creating_it(
+    tmp_path,
+):
+    config = _sqlite_config(tmp_path)
+    assert not config.db_file.exists()
+
+    result = UpdateService(config).check_daily_prices_ohlc_completeness()
+
+    assert result["status"] == "unknown"
+    assert result["total_records"] is None
+    assert not config.db_file.exists()
+

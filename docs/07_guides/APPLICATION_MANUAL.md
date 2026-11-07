@@ -502,6 +502,8 @@ Research Lab 的「研究 Registry」新增兩筆推薦回放的完整期間診�
 
 快速更新適用近期日常補檔；安全更新重建所選範圍的合併檔。兩者的前置條件、資料日核對與取消處理見[更新步驟](manuals/DATA_AND_MARKET_RESEARCH.md#檢查與更新資料)。
 
+「全庫 OHLC 檢查」是需由使用者明確點擊的獨立唯讀操作，會檢查目前 SQLite `daily_prices` 全部已存在列的 OHLC 非 NULL 欄位完整度；一般狀態檢查、freshness 與排程不會執行。筆數範圍及限制見[檢查與更新資料](manuals/DATA_AND_MARKET_RESEARCH.md#檢查與更新資料)。
+
 月營收頁分成「正式歷史回填」與「只更新現況研究」兩條路。正式回填按「抓取最新候選快照 → 先檢查 → 確認後寫入歷史月營收」操作；抓取會自動保存並產生檔名，系統資料版本也由候選日期自動產生，不需自行命名或指定輸出位置。沒有候選時，候選欄保持空白並提示先抓取；系統輸出資料夾會另列說明，不會當成 CSV 候選。預設畫面不展開來源路徑；只有要改用另一份已核對快照或對照檔時，才勾選「使用其他來源檔案（進階；預設自動）」並選檔。歷史可用日對照通常保持系統預設。檢查通過後若更換任一輸入，必須重新檢查；寫入前仍會重新驗證並備份 SQLite。現況研究按鈕另行使用候選快照追加現況觀測，不使用歷史可用日對照，也不產生歷史 PIT 資格；寫入前會完整備份 SQLite、依資料庫大小預留交易空間並取得共用 heavy-chain 鎖。小批次不受固定 200 GiB 保留線阻擋；若實際可用空間不足以容納備份與本次交易，或共用鎖忙碌，仍不寫入。
 
 每日快速排程預設在核心更新成功並發布狀態後，依序擷取雙市場 OpenAPI 現況候選及雙市場 MOPS 靜態月報候選；兩者是分開的 candidate-only 子流程，失敗不改變每日核心更新結果，詳情分別查看 `research_capture_receipts` 與 `mops_snapshot_capture_receipts`。可獨立用 `BALDR_CAPTURE_MONTHLY_REVENUE_RESEARCH_CANDIDATE=0` 或 `BALDR_CAPTURE_MONTHLY_REVENUE_MOPS_SNAPSHOT_CANDIDATE=0` 停用各自流程。MOPS 候選只有在預期期別、上市／上櫃列、解析診斷及原始 HTML 都通過完整檢查後才會出現在「月營收」候選清單；未完成的排程 run 不會被選取。兩類候選均不寫入 `fundamental_monthly_revenues` 或 availability mapping。排程只抓當期預期最新期別，不會補抓 2026-07 至 2026-09 等舊月；歷史期別另走月營收歷史 archive CLI。捕獲靜態月報不代表它是當時已知版本，不能直接補成歷史 PIT。期別提示使用台灣日期及每月 10 日申報期限（遇週末順延，期限日仍保留前兩個月期別）；操作與收據欄位見[月營收研究管線](MONTHLY_REVENUE_RESEARCH_PIPELINE.md)。

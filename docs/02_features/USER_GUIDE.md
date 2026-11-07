@@ -71,6 +71,8 @@ ML 的 `continue_shadow` 只表示可繼續離線診斷；`formal_oos_allowed=fa
 ### 狀態檢查來源
 「全部資料」頁使用輕量 Overview，只讀取檔案存在狀態、尾端日期、檔案大小、修改時間與最近詳細檢查快取，不會一次全量掃描所有大型檔案。切換到單一資料來源頁或按該頁的「檢查狀態」時，才執行較完整的 Detail 檢查。
 
+「全庫 OHLC 檢查」是獨立的手動全表掃描：只有使用者明確按下按鈕時，才檢查目前 SQLite `daily_prices` 全部已存在列。輕量 Overview、一般狀態檢查、freshness 與排程不會執行。結果列 OHLC 四欄非 NULL 的完整、部分缺欄、四欄全空筆數，各欄缺值筆數及檢查時間；它只描述現存列的欄位存在度，不驗證數值、缺少的股票／日期列、全市場覆蓋、來源資格或歷史 PIT。
+
 狀態摘要優先顯示系統實際消費的彙整檔，而不是每次全量掃描原始 daily 目錄：
 - 每日股價：`meta_data/stock_data_whole.csv`
 - 大盤指數：`meta_data/market_index.csv`

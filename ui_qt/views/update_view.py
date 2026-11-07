@@ -15,6 +15,7 @@ from PySide6.QtWidgets import (
 from PySide6.QtCore import Qt, Signal, QDate
 from PySide6.QtGui import QFont, QColor
 from typing import Dict, Any, Optional, List, Callable
+from collections.abc import Mapping
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 import json
@@ -83,6 +84,12 @@ from ui_qt.views.update.update_formatters import (
 from ui_qt.views.update.worker_coordinator import WorkerCoordinator
 from ui_qt.views.update.update_all_coordinator import run_update_all
 from ui_qt.views.update.source_update_coordinator import SourceUpdateRequest
+
+
+_DAILY_OHLC_SCOPE_LIMITATION = (
+    "僅檢查 SQLite daily_prices 已存在列的 OHLC 非 NULL 欄位存在度；"
+    "不代表數值有效、市場覆蓋、來源資格或 PIT。"
+)
 
 
 def _safe_nonnegative_int(value: Any) -> int:
@@ -536,6 +543,7 @@ class UpdateView(QWidget):
         self._tpex_process_exit_code: int | None = None
         self._shutdown_requested = False
         self._institutional_daily_worker: TaskWorker | None = None
+        self._daily_ohlc_worker: TaskWorker | None = None
 
         self._setup_ui()
 
@@ -1193,6 +1201,20 @@ class UpdateView(QWidget):
         # 數據狀態卡片網格（精美 StatusCard 呈現，取代原先 status_group 內多個 TextEdit）
         # 我們將它們宣告為 class member，使底層 _on_status_checked 能直接使用
         self.daily_status_text = StatusCard("每日股票數據", "", self)
+        self.daily_ohlc_check_status_label = QLabel(
+            "尚未執行全庫 OHLC 檢查（需手動點擊）。\n"
+            f"{_DAILY_OHLC_SCOPE_LIMITATION}",
+            self.daily_status_text,
+        )
+        self.daily_ohlc_check_status_label.setWordWrap(True)
+        self.daily_ohlc_check_status_label.setMinimumWidth(0)
+        self.daily_ohlc_check_status_label.setTextFormat(Qt.PlainText)
+        self.daily_ohlc_check_status_label.setTextInteractionFlags(
+            Qt.TextSelectableByMouse
+        )
+        self.daily_ohlc_check_status_label.setStyleSheet("font-size: 10px;")
+        self.daily_status_text.layout().addWidget(self.daily_ohlc_check_status_label)
+        _set_update_status_tone(self.daily_ohlc_check_status_label, "info")
         self.market_status_text = StatusCard("大盤指數數據", "", self)
         self.industry_status_text = StatusCard("產業指數數據", "", self)
         self.broker_branch_status_text = StatusCard("券商分點數據", "", self)
@@ -1475,10 +1497,24 @@ class UpdateView(QWidget):
         )
         self.check_status_btn.clicked.connect(self._check_data_status)
 
+        self.check_daily_ohlc_btn = QPushButton("全庫 OHLC 檢查")
+        self.check_daily_ohlc_btn.setMinimumHeight(45)
+        self.check_daily_ohlc_btn.setProperty("variant", "ghost")
+        self.check_daily_ohlc_btn.setToolTip(
+            "僅檢查 SQLite daily_prices 已存在列的 OHLC 非 NULL 欄位存在度。\n"
+            "此項為手動唯讀全表檢查；\n"
+            "不會併入一般狀態／新鮮度檢查、啟動流程或排程；"
+            "結果不代表數值有效、市場覆蓋、來源資格或 PIT。"
+        )
+        self.check_daily_ohlc_btn.clicked.connect(
+            self._check_daily_prices_ohlc_completeness
+        )
+
         self._action_buttons = [
             self.quick_update_all_btn,
             self.safe_update_all_btn,
             self.check_status_btn,
+            self.check_daily_ohlc_btn,
         ]
         for button in self._action_buttons:
             button.setSizePolicy(QSizePolicy.Fixed, QSizePolicy.Fixed)
@@ -1486,6 +1522,7 @@ class UpdateView(QWidget):
         actions_layout.addWidget(self.quick_update_all_btn)
         actions_layout.addWidget(self.safe_update_all_btn)
         actions_layout.addWidget(self.check_status_btn)
+        actions_layout.addWidget(self.check_daily_ohlc_btn)
         actions_layout.addStretch(1)
         all_layout.addStretch()
 
@@ -3237,6 +3274,239 @@ class UpdateView(QWidget):
             QMessageBox.critical(self, "錯誤", f"檢查數據狀態失敗：\n{str(e)}")
             self.check_status_btn.setEnabled(True)
             self.check_status_btn.setText("檢查數據狀態")
+
+    def _check_daily_prices_ohlc_completeness(self) -> None:
+        """只由明確按鈕點擊啟動全表唯讀 OHLC 欄位檢查。"""
+        if self._daily_ohlc_worker is not None:
+            is_running = getattr(self._daily_ohlc_worker, "isRunning", None)
+            if callable(is_running) and is_running():
+                return
+
+        self.check_daily_ohlc_btn.setEnabled(False)
+        self.check_daily_ohlc_btn.setText("檢查中…")
+        self.daily_ohlc_check_status_label.setText(
+            "狀態：全庫檢查執行中；尚未取得結果。\n"
+            f"{_DAILY_OHLC_SCOPE_LIMITATION}"
+        )
+        _set_update_status_tone(self.daily_ohlc_check_status_label, "info")
+
+        check_method = getattr(
+            self.update_service, "check_daily_prices_ohlc_completeness", None
+        )
+        if not callable(check_method):
+            self._render_daily_ohlc_check_unknown(
+                "更新服務未提供 check_daily_prices_ohlc_completeness 方法。",
+                checked_at=datetime.now().astimezone().isoformat(timespec="seconds"),
+            )
+            self._finish_daily_ohlc_check()
+            return
+
+        try:
+            worker = self._start_worker(
+                TaskWorker(lambda: check_method()), operation_kind="read"
+            )
+            self._daily_ohlc_worker = worker
+            worker.finished.connect(self._on_daily_ohlc_check_finished)
+            worker.error.connect(self._on_daily_ohlc_check_error)
+            if hasattr(worker, "cancelled"):
+                worker.cancelled.connect(
+                    lambda: self._on_daily_ohlc_check_error("檢查已取消。")
+                )
+            worker.start()
+        except Exception as exc:
+            self._on_daily_ohlc_check_error(
+                f"無法啟動全庫 OHLC 檢查：{type(exc).__name__}。"
+            )
+
+    def _finish_daily_ohlc_check(self) -> None:
+        self._daily_ohlc_worker = None
+        self.check_daily_ohlc_btn.setEnabled(True)
+        self.check_daily_ohlc_btn.setText("全庫 OHLC 檢查")
+
+    def _render_daily_ohlc_check_unknown(
+        self, reason: str, *, checked_at: str = "未知（未提供）"
+    ) -> None:
+        self.daily_ohlc_check_status_label.setText(
+            "狀態：未知\n"
+            f"檢查時間：{checked_at}\n"
+            "範圍：SQLite daily_prices 全表既有列（列數未知）\n"
+            f"原因：{reason}\n"
+            f"{_DAILY_OHLC_SCOPE_LIMITATION}"
+        )
+        _set_update_status_tone(self.daily_ohlc_check_status_label, "warning")
+
+    @staticmethod
+    def _daily_ohlc_count(value: Any) -> int | None:
+        if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+            return None
+        return value
+
+    def _format_daily_ohlc_check_result(
+        self, result: Any
+    ) -> tuple[str | None, str, str, str]:
+        """驗證服務彙總契約，未知結果不產生任何數字摘要。"""
+        checked_at = "未知（服務未回傳）"
+        optional_details: list[str] = []
+
+        def unknown(reason: str) -> tuple[str | None, str, str, str]:
+            if optional_details:
+                reason = "\n".join((reason, *optional_details))
+            return None, "warning", checked_at, reason
+
+        if not isinstance(result, Mapping):
+            return unknown("結果不是可辨識的 Mapping；未顯示任何計數。")
+
+        checked_at_value = result.get("checked_at")
+        checked_at = (
+            str(checked_at_value).strip()
+            if checked_at_value is not None and str(checked_at_value).strip()
+            else "未知（服務未回傳）"
+        )
+        read_mode = str(result.get("read_mode") or "").strip()
+        if read_mode:
+            optional_details.append(f"讀取模式：{read_mode}")
+        warnings = result.get("warnings")
+        if isinstance(warnings, str):
+            warning_values = (warnings,)
+        elif isinstance(warnings, (list, tuple)):
+            warning_values = warnings
+        else:
+            warning_values = ()
+        optional_details.extend(
+            f"檢查提醒：{warning.strip()}"
+            for warning in warning_values
+            if isinstance(warning, str) and warning.strip()
+        )
+        scope = result.get("scope")
+        basis = result.get("basis")
+        if scope != "all_existing_rows_in_sqlite_daily_prices":
+            return unknown("服務回傳的全表範圍識別不符；未顯示任何計數。")
+        if basis != "non_null_presence_only" or result.get("read_only") is not True:
+            return unknown("服務未確認唯讀及非 NULL 存在度口徑；未顯示任何計數。")
+
+        status = str(result.get("status") or "unknown").strip().lower()
+        reason = str(result.get("reason") or "服務未提供原因。")
+        if status == "unknown":
+            return unknown(reason)
+
+        required_counts = (
+            ("total_records", "total_records"),
+            ("complete_records", "complete_records"),
+            ("partial_records", "partial_records"),
+            ("all_ohlc_null_records", "all_ohlc_null_records"),
+        )
+        counts: dict[str, int] = {}
+        for key, output_key in required_counts:
+            parsed = self._daily_ohlc_count(result.get(key))
+            if parsed is None:
+                return unknown(f"服務回傳 {key} 缺失或無效；未顯示任何計數。")
+            counts[output_key] = parsed
+
+        missing_payload = result.get("missing_field_counts")
+        if not isinstance(missing_payload, Mapping):
+            return unknown("服務未回傳四個 OHLC 欄位缺值數；未顯示任何計數。")
+        missing_counts: dict[str, int] = {}
+        for field in ("open", "high", "low", "close"):
+            parsed = self._daily_ohlc_count(missing_payload.get(field))
+            if parsed is None:
+                return unknown(f"服務回傳 {field} 缺值數缺失或無效；未顯示任何計數。")
+            missing_counts[field] = parsed
+
+        total = counts["total_records"]
+        complete = counts["complete_records"]
+        partial = counts["partial_records"]
+        all_null = counts["all_ohlc_null_records"]
+        if (
+            complete + partial + all_null != total
+            or any(value > total for value in missing_counts.values())
+        ):
+            return unknown("服務回傳的列數或欄位缺值數不一致；未顯示任何計數。")
+
+        if status == "empty":
+            if total != 0 or complete != 0 or partial != 0 or all_null != 0:
+                return unknown("服務回報 empty，但列數並非 0；未顯示任何計數。")
+            if any(missing_counts.values()):
+                return unknown("服務回報 empty，但欄位缺值數並非 0；未顯示任何計數。")
+            state_text = "daily_prices 是空表。"
+            tone = "info"
+        elif status == "complete":
+            if total == 0 or complete != total or partial != 0 or all_null != 0:
+                return unknown("服務回報 complete，但列數分類不一致；未顯示任何計數。")
+            if any(missing_counts.values()):
+                return unknown("服務回報 complete，但欄位缺值數不為 0；未顯示任何計數。")
+            state_text = "所有既有列的 OHLC 欄位皆非 NULL。"
+            tone = "info"
+        elif status == "partial":
+            if (
+                total == 0
+                or complete == total
+                or partial == 0
+                or all_null == total
+            ):
+                return unknown("服務回報 partial，但列數分類不一致；未顯示任何計數。")
+            if not any(missing_counts.values()):
+                return unknown("服務回報 partial，但欄位缺值數皆為 0；未顯示任何計數。")
+            state_text = "存在 OHLC 欄位不完整的既有列。"
+            tone = "warning"
+        elif status == "all_null":
+            if total == 0 or complete != 0 or partial != 0 or all_null != total:
+                return unknown("服務回報 all_null，但列數分類不一致；未顯示任何計數。")
+            if any(value != total for value in missing_counts.values()):
+                return unknown("服務回報 all_null，但欄位缺值數不一致；未顯示任何計數。")
+            state_text = "所有既有列的四個 OHLC 欄位皆為 NULL。"
+            tone = "warning"
+        else:
+            return unknown(f"未支援的結果狀態 {status!r}；未顯示任何計數。")
+
+        rows_text = (
+            f"完整／部分／全空列：{complete}／{partial}／{all_null}"
+            if total > 0
+            else "完整／部分／全空列：0／0／0（分母 0，不計算完整率）"
+        )
+        missing_text = "｜".join(
+            f"{label}缺值 {missing_counts[field]}"
+            for field, label in (
+                ("open", "開盤"),
+                ("high", "最高"),
+                ("low", "最低"),
+                ("close", "收盤"),
+            )
+        )
+        return (
+            "\n".join(
+                (
+                    f"狀態：{state_text}",
+                    f"檢查時間：{checked_at}",
+                    f"範圍：SQLite daily_prices 全表既有列；列數：{total}",
+                    rows_text,
+                    f"OHLC 欄位缺值數：{missing_text}",
+                    *optional_details,
+                    _DAILY_OHLC_SCOPE_LIMITATION,
+                )
+            ),
+            tone,
+            checked_at,
+            "",
+        )
+
+    def _on_daily_ohlc_check_finished(self, result: Any) -> None:
+        text, tone, checked_at, reason = self._format_daily_ohlc_check_result(result)
+        if text is None:
+            self._render_daily_ohlc_check_unknown(
+                reason,
+                checked_at=checked_at,
+            )
+        else:
+            self.daily_ohlc_check_status_label.setText(text)
+            _set_update_status_tone(self.daily_ohlc_check_status_label, tone)
+        self._finish_daily_ohlc_check()
+
+    def _on_daily_ohlc_check_error(self, error_msg: str) -> None:
+        self._render_daily_ohlc_check_unknown(
+            str(error_msg).strip() or "檢查失敗；服務未提供錯誤原因。",
+            checked_at=datetime.now().astimezone().isoformat(timespec="seconds"),
+        )
+        self._finish_daily_ohlc_check()
 
     def _get_overview_status(self) -> Dict[str, Any]:
         """取得全部資料頁使用的輕量狀態"""

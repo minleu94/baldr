@@ -289,6 +289,7 @@ Qt UI 不是單純顯示股票名單，而是把「資料更新、候選觀察�
 - 快速／安全一鍵更新先驗證更新前總覽；核心資料源若明確回報 `error`／`failed`／`exception`，會在任何寫入前 fail-closed 並回傳失敗資料源，避免在基線已不可讀時繼續產生部分更新。
 - SQLite Inspector 啟動與刷新採明確 `mode=ro`／`PRAGMA query_only=ON`；資料庫不存在、損毀或不可讀時保留頁面並顯示「SQLite 不可用」，不建立空資料庫，也不讓主視窗因 Inspector 初始化失敗而中止。若使用 immutable fallback，頁首會明示快照可能非即時。
 - UpdateService 的 overview／detail／technical coverage 狀態查詢共用同一個 query-only adapter；不論資料庫是否已存在，狀態讀取都不建構可寫 `DBManager`、不初始化 schema 或切換 WAL。
+- 「全庫 OHLC 檢查」只在使用者明確點擊後執行，掃描目前 SQLite `daily_prices` 全部已存在列，按 OHLC 四欄非 NULL 狀態統計完整、部分缺欄、四欄全空筆數，各欄缺值筆數與檢查時間。這是獨立的手動全表掃描；輕量 Overview、一般狀態檢查、freshness 與排程不會觸發，不修改資料庫、不併入 freshness 或改變排程。結果不驗證數值正確性、不涵蓋不存在的股票／日期列，也不代表市場覆蓋、來源資格或歷史 PIT。
 - Portfolio 的目前價格／未實現損益投影也共用 query-only adapter；缺少正式 SQLite 時只降級讀取既有 CSV，不會因打開持倉頁而建立空 `twstock.db`。
 - Windows 一般 read lock 不可取得時，狀態 payload 會帶 `read_mode=immutable_fallback` 與提醒；UpdateView 以黃色「待更新」及 inline `讀取模式`／`提醒` 揭露可能只到最後已提交內容，不把快照假裝成即時讀取。
 - 每日股價分頁的 TPEX 背景補齊會在頁面內顯示 `尚未啟動`／`執行中`／`完成`／`失敗` 與最後更新時間；狀態 JSON 無法建立或讀取時會顯示錯誤並記錄日誌，無法可靠追蹤時不啟動背景程序，避免按鈕已顯示執行中但沒有可查進度的假狀態。日期範圍同步若發生例外也會保留可見日誌。

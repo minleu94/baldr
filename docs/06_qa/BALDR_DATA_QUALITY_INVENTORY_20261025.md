@@ -1062,3 +1062,9 @@ MoneyDJ `broker_flows` 使用啟用追蹤的分點；E／B 是兩個獨立 Top 5
 目前 Position Health 不能隨新 Paper snapshot 一起視為更新。契約要求同一 stable `position_id` 的 snapshot 與 bounded filled-buy evidence、具名 thesis／invalidation contract、決策日以前可得的 PIT condition／Decimal metric artifact，以及驗證過的官方交易日曆；任一缺件都要保留 `unknown`／`degraded`。新版 Paper candidate 沒有同日 Health baseline，也沒有補出缺失的成交 lineage 或 thesis。
 
 這些是 Paper／持倉 UI 與操作流程的來源新鮮度缺口，與正式 ML dataset 是不同資料域；日線／財報 PIT 限制分別見本 inventory 前述章節。後續若建立 Health proposal，限定在隔離 candidate output，先對齊 snapshot hash、position identity、成交 lineage、thesis、來源可得時鐘與 calendar。正式 F: Paper DB 與正式 Health 本次未更新，production scheduler 證據仍不完整，也未讀取或連接真實帳戶資料。
+
+#### 2026-11-07 Paper Portfolio 摘要狀態與新鮮度文案
+
+- Readiness `ready`／`partial` 由 blocker／warning 檢查決定，不判斷資料是否更新至今日。Paper 摘要標籤改為「資料核對（新鮮度請看日期）」，手冊同步要求依 snapshot、benchmark 與成本帳各自日期區間判讀；沒有新增 freshness 推論或改動資料讀取範圍。
+- 受控 Windows Job 最終驗收：Paper readiness 摘要測試 **1 passed**、Update Workbench regression **105 passed**、Update validator **25 passed／4 skipped**、`portfolio_view.py` `py_compile` **passed**。Job limits 讀回為 8 GiB／12 processes；程序樹、child handles 均關閉，Job peak 最高約 1.60 GiB。第一輪的 Paper 測試斷言誤預期 `ready`，但 fixture 因缺 benchmark／成本帳而正確回傳 `partial`；同輪另有一筆 Update test 因暫存路徑過深觸發 Windows 路徑錯誤，validator 預設 log 路徑也遇到權限拒絕。修正斷言並改用系統 temp 與隔離 validator log 位置後完成重跑。原始輸出留在 ignored `.pytest-owned-temp/tasks/baldr-pre-ml-data-readiness-20261105-01/ui_copy_clarity_20261107/`。
+- Repo-scope mypy 檢查 1,167 個來源檔，仍有 3 個既有錯誤：`app_module/task_scheduler_receipt_binding.py:314`、`app_module/gate2_operation_day_package.py:278`、`data_module/portfolio_ml_dataset_assembler.py:3642`；沒有修改上述檔案，也沒有 scoped diagnostic。此文案修正不更新正式 snapshot、ledger 或 Health freshness；既有資料日期與 candidate-only 限制維持不變。

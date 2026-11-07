@@ -256,3 +256,10 @@ Evidence Review「覆盤歷史」現在可在明選既有非正式 working-copy 
 
 - 以 runner 內建 `--verify-scope-relocation` 重新讀回現行 pin，結果 `verified_read_only_relocation_inputs`；seed source 與目前 F 槽 Paper source hash 仍相同，state DB/head、舊 scope manifest、baseline、market file-set 與 output junction 均通過驗證。`activation_written=false`、`scheduler_write_authorized=false`、`formal_credit=false`。受控 Windows Job receipt SHA-256：`f29db25818f7ccd09410be34f8ee94becf7ba1ee138308af1f7aceee64aaca1d`；exit 0、8 GiB／12-process limits 讀回成功、剩餘 PID 0、無強制清理。
 - 此為修正後的即時唯讀 pin recheck，沒有執行 Paper state writer；目前 latest Paper status 仍是修正前 `source path changed`。需要下一次既定自然 Paper 執行驗證實際 writer 路徑，Gate 2 blockers 與前述 Owner review／跨週 Action Item 缺口仍在。
+
+### 2026-11-07 Gate 2 wrapper exit 2 因果複核
+
+- 唯讀核對 2026-11-04 Runbook package 與其 pipeline receipt：子管線 exit code 為 `0`、`pipeline_execution_error=null`；外層 scheduled wrapper 因 Paper daily-status refresh／source／transition 狀態 blocked 而回傳 `2`。阻擋欄位包括 status blocked、日期無效，以及 `writes_market_db`、`auto_rebalance_allowed`、`changes_advice` 不符合安全邊界。wrapper 刻意不沿用舊 baseline，後續 `health_baseline_unreadable` 與 binding／transition blocked 為連鎖結果。
+- 靜態檢視 wrapper 與 `tests/test_scheduled_evidence_pipeline_dry_run_wrapper.py:688-778` 的既有案例：該案例斷言 refresh blocked 時不沿用舊 baseline並回傳 `2`；本次沒有重跑這組 Gate 2 測試。現有證據支持維持 fail-closed 行為；解除阻擋需先取得符合日期、身份與禁止正式寫入／調倉／改 Advice 邊界的 Paper status artifact，及相符且可讀的 baseline，再在隔離目錄驗證。
+- Runbook 的 `scheduler_invocation` 為 `unknown`，因此尚不能歸因為 Task Scheduler 觸發；相關 Task Scheduler history 屬另一個 capture task，不能替代 wrapper 的觸發證據。本次沒有執行管線、讀取正式 DB／raw、觸碰排程或改正式輸出。
+- 唯讀自然證據查詢在 `2026-11-05..2026-11-06` 沒有 event 或 outcome 列；最新已知保存的 decision date 仍是 `2026-11-04`。這只說明該查詢範圍沒有新列，不代表排程目前仍執行或有獲准的正式寫入。

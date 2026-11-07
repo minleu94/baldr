@@ -4130,7 +4130,7 @@ class PortfolioView(QWidget):
             else "無成交紀錄"
         )
         self.paper_readiness_summary_label.setText(
-            f"Paper Portfolio｜狀態：{status_text}\n"
+            f"Paper Portfolio｜資料核對（新鮮度請看日期）：{status_text}\n"
             f"snapshot 區間：{snapshot_range_text}｜"
             f"raw 累積 {result.snapshot_count} 筆｜持倉 {result.latest_position_count} 檔｜"
             f"總值 {total_text}｜現金 {cash_text}\n"

@@ -2905,6 +2905,7 @@ def test_paper_portfolio_readiness_tab_discloses_snapshot_and_missing_benchmark(
     view = make_portfolio_view(tmp_path)
     view.refresh_all()
 
+    assert "資料核對（新鮮度請看日期）：部分可用（資料缺件）（partial）" in view.paper_readiness_summary_label.text()
     assert "snapshot 區間：2026-08-21 → 2026-08-21" in view.paper_readiness_summary_label.text()
     assert "raw 累積 1 筆" in view.paper_readiness_summary_label.text()
     assert "TWD 1,000.00" in view.paper_readiness_summary_label.text()

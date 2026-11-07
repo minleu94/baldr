@@ -827,6 +827,12 @@ Sidecar 實際與 manifest／coverage 一致，含 **12,956 列、1,294 個代�
 
 UI 目前已明確把三大法人與信用資料標成 Candidate Data，並禁止進入 Scoring、Recommendation、Advice 或 Portfolio；TDCC 更新狀態也標明 OpenAPI 只有最新單週、不支援歷史回補。這些畫面可見性不代表資料已具備來源資格或可用作歷史 feature。`industry_indices` 的 UI 另使用目前版本的 `meta_data/companies.csv` 連接公司分類；若要歷史 PIT 分組，還需具有效日與可得日的分類版本。
 
+#### 2026-11-06 大盤與產業指數明細狀態範圍
+
+`market_indices` 與 `industry_indices` 明細中的 `正常` 狀態來自 SQLite 有資料列；服務另以本機日線最新日期作相對新鮮度基準，落後時標為待更新。明細現在直接說明這兩層判讀，並提示官方來源資格及逐列可得時鐘未核實。此 UI 說明沒有改變新鮮度計算，也沒有授予來源或 PIT／ML 資格。
+
+受控 QA：`tests/test_update_view_formatters.py::test_format_index_source_detail_discloses_source_qualification_boundary` **1 passed**；`tests/test_ui_qt_update_view_workbench.py::test_index_source_detail_keeps_qualification_boundary_for_current_and_lagging` **4 passed**；完整 Update View Workbench **109 passed**；`scripts/qa_validate_update_tab.py` **25 passed／4 skipped**；三個修改 Python 檔 `py_compile` 通過。Repo-wide mypy 檢查 1,167 個 source files，仍有 3 個既有錯誤，分別在未修改的 `app_module/task_scheduler_receipt_binding.py:314`、`app_module/gate2_operation_day_package.py:278`、`data_module/portfolio_ml_dataset_assembler.py:3642`。QA 使用 8 GiB／12-process Windows Job 與隔離資料／輸出根；首輪在可用 RAM 低於 8 GiB 時被 guard 拒絕後續 case，記錄保留，記憶體回升後重跑通過，沒有放寬限制；所有已啟動 Job 程序樹及 handles 均關閉。原始收據位於忽略路徑 `.pytest-owned-temp/tasks/baldr-pre-ml-data-readiness-20261105-01/ui_index_detail_20261107/` 與 `ui_index_detail_retry_20261107/`。
+
 MoneyDJ `broker_flows` 使用啟用追蹤的分點；E／B 是兩個獨立 Top 50 榜的 union，榜外欄位為 NULL 表示未觀測，不能補成 0。若安排短期研究，資料集需保留追蹤範圍、觀測遮罩與短歷史標記，不能代表全市場每日籌碼母體。
 
 <a id="2026-11-06-pre-ml-data-readiness"></a>

@@ -826,6 +826,14 @@ def format_source_detail_summary(source: str, detail: Mapping[str, Any]) -> str:
             lines.append(
                 f"新鮮度基準日：{reference_date}（候選最新日：{latest_candidate}）"
             )
+    elif source in {"market", "industry", "market_index", "industry_index"}:
+        lines = [
+            f"最新日期：{latest_date}",
+            f"SQLite 筆數：{total_records:,}",
+            f"狀態：{format_status_token(detail.get('status'))}",
+            "狀態依據：本機筆數；新鮮度另按日線基準日判讀",
+            "官方來源資格與逐列可得時鐘：未核實",
+        ]
     elif source == "scheduler_status":
         scheduler_state = str(
             detail.get("scheduler_state") or detail.get("status") or "unknown"

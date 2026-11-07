@@ -371,6 +371,23 @@ def test_format_source_detail_summary_handles_missing_broker_fields() -> None:
     )
 
 
+def test_format_index_source_detail_discloses_source_qualification_boundary() -> None:
+    for source in ("market", "industry"):
+        summary = format_source_detail_summary(
+            source,
+            {
+                "latest_date": "2026-06-22",
+                "total_records": 10,
+                "status": "ok",
+                "freshness_status": "current",
+            },
+        )
+
+        assert "狀態：正常" in summary
+        assert "狀態依據：本機筆數；新鮮度另按日線基準日判讀" in summary
+        assert "官方來源資格與逐列可得時鐘：未核實" in summary
+
+
 def test_format_source_detail_summary_fail_closes_malformed_counts_and_dates() -> None:
     summary = format_source_detail_summary(
         "broker_branch",

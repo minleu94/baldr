@@ -1419,6 +1419,42 @@ def test_source_detail_check_renders_daily_status_inside_source_page():
     assert "缺漏日期：2026-06-18" in text
 
 
+@pytest.mark.parametrize("source", ["market", "industry"])
+@pytest.mark.parametrize(
+    ("freshness_status", "latest_date", "expected_status"),
+    [
+        ("current", "2026-06-22", "狀態：正常"),
+        ("lagging", "2026-06-19", "狀態：待更新"),
+    ],
+)
+def test_index_source_detail_keeps_qualification_boundary_for_current_and_lagging(
+    source, freshness_status, latest_date, expected_status
+):
+    view = make_view()
+    source_key = {"market": "market_index", "industry": "industry_index"}[source]
+    view._on_source_detail_checked(
+        {
+            "source": source,
+            "status": {
+                source_key: {
+                    "latest_date": latest_date,
+                    "freshness_reference_date": "2026-06-22",
+                    "freshness_status": freshness_status,
+                    "total_records": 10,
+                    "status": "lagging" if freshness_status == "lagging" else "ok",
+                }
+            },
+        }
+    )
+
+    text = getattr(view, f"{source}_detail_status_label").text()
+    assert expected_status in text
+    assert "狀態依據：本機筆數；新鮮度另按日線基準日判讀" in text
+    assert "官方來源資格與逐列可得時鐘：未核實" in text
+    if freshness_status == "lagging":
+        assert "新鮮度基準日：2026-06-22（資料最新日：2026-06-19）" in text
+
+
 def test_source_detail_check_renders_broker_branch_status_inside_source_page():
     view = make_view()
 

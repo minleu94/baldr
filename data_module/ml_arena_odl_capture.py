@@ -20,7 +20,9 @@ from zoneinfo import ZoneInfo
 
 TAIPEI = ZoneInfo("Asia/Taipei")
 UTC = dt.timezone.utc
-SCHEMA_VERSION = "baldr-odl-candidate-capture.v1"
+SCHEMA_VERSION = "baldr-odl-candidate-capture.v2"
+PREVIOUS_SCHEMA_VERSION = "baldr-odl-candidate-capture.v1"
+CALENDAR_ARTIFACT_SCHEMA_VERSION = "baldr-odl-calendar-evidence.v1"
 NORMALIZER_VERSION = "baldr-odl-normalizer.v1"
 FILTER_POLICY_VERSION = "fixed-20-symbol-current-session.v1"
 SYMBOLS = (
@@ -83,7 +85,7 @@ CALENDAR_SPEC = DatasetSpec(
     f"{OPENAPI_BASE}/holidaySchedule/holidaySchedule",
     "",
     "https://www.twse.com.tw/holidaySchedule/holidaySchedule?response=html",
-    "只在記憶體確認本日是否為交易日；不保存行事曆回應。",
+    "保存本次交易日判定使用的解析列與來源收據／雜湊；不保存完整回應本文。",
 )
 ALL_SPECS = (*DATASETS, CALENDAR_SPEC)
 REQUIRED_SOURCE_FIELDS = {
@@ -517,6 +519,43 @@ def _write_source_file(
         _write_json_create_only(run_dir / spec.filename, payload)
 
 
+def _calendar_evidence_payload(
+    receipt: dict[str, Any], rows: list[dict[str, Any]]
+) -> tuple[dict[str, Any], str]:
+    """保留本次交易日判定實際使用的解析列與原始回應收據。"""
+    rows_bytes = json.dumps(
+        rows, ensure_ascii=False, sort_keys=True, separators=(",", ":")
+    ).encode("utf-8")
+    rows_sha256 = _sha256(rows_bytes)
+    payload = {
+        "schema_version": CALENDAR_ARTIFACT_SCHEMA_VERSION,
+        "source_id": CALENDAR_SPEC.dataset_id,
+        "endpoint": CALENDAR_SPEC.endpoint,
+        "catalog_url": CALENDAR_SPEC.data_url,
+        "source_scope": CALENDAR_SPEC.scope,
+        "source_status": receipt.get("status"),
+        "source_available_at_utc": receipt.get("source_available_at_utc"),
+        "source_available_at_reason": receipt.get("source_available_at_reason"),
+        "requested_at_utc": receipt.get("requested_at_utc"),
+        "received_at_utc": receipt.get("received_at_utc"),
+        "http_status": receipt.get("http_status"),
+        "response_bytes": receipt.get("response_bytes"),
+        "response_sha256": receipt.get("response_sha256"),
+        "etag": receipt.get("etag"),
+        "last_modified": receipt.get("last_modified"),
+        "server_date": receipt.get("server_date"),
+        "parsed_row_count": len(rows),
+        "parsed_rows_sha256": rows_sha256,
+        "raw_response_persisted": False,
+        "parsed_rows_semantics": (
+            "Exact parsed JSON rows passed to the trading-calendar coverage and session-open checks; "
+            "original response bytes are represented by response_sha256 and are not persisted."
+        ),
+        "parsed_rows": rows,
+    }
+    return payload, rows_sha256
+
+
 def _create_run_directory(output_root: Path, source_date: dt.date) -> Path:
     root = validate_output_root(output_root)
     root.mkdir(parents=True, exist_ok=True)
@@ -619,6 +658,24 @@ def capture_candidate(source_date: dt.date, output_root: Path = DEFAULT_OUTPUT_R
     stock_receipt = next(item for item in receipts if item["dataset_id"] == stock_spec.dataset_id)
     _write_source_file(run_dir, stock_spec, stock_receipt, normalized_stocks, source_date)
 
+    calendar_payload, calendar_rows_sha256 = _calendar_evidence_payload(
+        calendar_receipt, calendar_rows
+    )
+    calendar_artifact_bytes = _write_json_create_only(
+        run_dir / "trading_calendar.json", calendar_payload
+    )
+    calendar_evidence = {
+        "artifact_filename": "trading_calendar.json",
+        "artifact_schema_version": CALENDAR_ARTIFACT_SCHEMA_VERSION,
+        "artifact_bytes": calendar_artifact_bytes,
+        "source_id": CALENDAR_SPEC.dataset_id,
+        "source_response_sha256": calendar_receipt.get("response_sha256"),
+        "source_received_at_utc": calendar_receipt.get("received_at_utc"),
+        "parsed_row_count": len(calendar_rows),
+        "parsed_rows_sha256": calendar_rows_sha256,
+        "calendar_coverage_status": "current_year_covered",
+    }
+
     degraded_stock_symbols = sorted({
         str(row["symbol"]) for row in normalized_stocks
         if row["candidate_status"] != "candidate"
@@ -672,6 +729,7 @@ def capture_candidate(source_date: dt.date, output_root: Path = DEFAULT_OUTPUT_R
     _write_json_create_only(run_dir / "quality_report.json", {
         "source_date": source_date.isoformat(),
         "decision_at_candidate_utc": decision_at,
+        "trading_calendar_evidence": calendar_evidence,
         "symbol_count_expected": len(SYMBOLS),
         "symbol_count_with_exactly_one_bar": sum(count == 1 for count in count_by_symbol.values()),
         "missing_symbols": missing_symbols,
@@ -692,6 +750,15 @@ def capture_candidate(source_date: dt.date, output_root: Path = DEFAULT_OUTPUT_R
     })
     manifest = {
         "schema_version": SCHEMA_VERSION,
+        "schema_change": {
+            "previous_schema_version": PREVIOUS_SCHEMA_VERSION,
+            "change": "additive trading_calendar.json evidence artifact; existing v1 source fields are retained",
+            "v1_runs_remain_immutable": True,
+            "legacy_readback_policy": (
+                "Existing v1 run directories are not migrated; downstream readers must dispatch by "
+                "manifest.schema_version."
+            ),
+        },
         "run_id": run_dir.name,
         "created_at_utc": _iso_utc(_now_utc()),
         "source_date": source_date.isoformat(),
@@ -716,9 +783,15 @@ def capture_candidate(source_date: dt.date, output_root: Path = DEFAULT_OUTPUT_R
                 "catalog_url": spec.data_url,
                 "license": "Government Open Data License v1" if spec.dataset_id.isdigit() else None,
                 "license_url": LICENSE_URL if spec.dataset_id.isdigit() else None,
+                "artifact_filename": (
+                    "trading_calendar.json"
+                    if spec.dataset_id == CALENDAR_SPEC.dataset_id
+                    else spec.filename
+                ),
             }
             for spec in ALL_SPECS
         ],
+        "trading_calendar_evidence": calendar_evidence,
         "symbol_status": symbol_status,
         "source_errors": run_errors,
         "run_status": "captured_candidate_only" if not run_errors else "captured_degraded_candidate_only",

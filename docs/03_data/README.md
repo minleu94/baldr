@@ -16,6 +16,7 @@
 ## 來源資格、保留與資產盤點
 
 - [ML 競技場前瞻候選資料收集說明](../ML_ARENA_FORWARD_CAPTURE.md)：分開說明官方 TWSE ODL 固定 20 檔候選來源收集與本機 Fubon 候選收集。兩者皆不產生合格特徵／標籤；ODL 來源授權、實際收件時點、09:05 TRI 開盤值與完整公司行動覆蓋分別記錄，不將候選收據升格為競技場輸入。
+- [長歷史 ML 競技場研究候選資料包](ML_ARENA_HISTORICAL_RESEARCH_DATASET.md)：記錄 v2 全體原始來源輸入（2,218 個代號、538 萬日線列）、全體 TWSE T86 原件面板、v12 價量／市場／月營收候選矩陣（529 萬樣本列）、每日流動性 Top-150 清單，以及含 T86、權利事件稽核、benchmark 端點與身份候選欄的 Top-150 父包。最新載入候選為 action-resolved v5：453,450 列、10 個核心特徵完整、439,750 筆成熟 gross 主標籤；85 筆 TWSE 分割／面額標籤與 57 筆 TPEx 嚴格純無償配股標籤已重算併入主標籤，3 筆純配股候選缺端點保留 missing。另有 Top-150 BFI82U 市場法人旁表（3,073 日）及全體觀測代號減資標籤候選附件（31 筆）。也保留 v3 安全隔離版、v4 公司行動重算父包、v10 歷史版、17 檔 v9、T86 與原始 BFI82U 資料包供逐版比較。時間切分可用列內 `decision_at`／`label_available_at`；其他整體缺口為 7,763 筆權利對價未知、缺價個股端點、歷史身份母體、日級可成交狀態、淨成本及季報公告欄位。
 - [第一份 ML 競技場歷史研究資料包](ML_ARENA_FIRST_RESEARCH_DATASET.md)：記錄本機建立的 17 檔／126 日／2,122 列 Colab 載入候選資料、欄位與 T+21 標籤口徑；保留研究代理資料邊界及現行 runner 尚無 real-research 模式的狀態。
 - [Track B 金融資料交付契約](BALDR_TRACK_B_DATA_READINESS_CONTRACT.md)：ML 可用時間／版本／PIT／OOS 與唯讀研究展示邊界；不以工程或排程通過授予金融用途。
 - [TWSE／TPEx 月營收全用途授權與資料資格](MONTHLY_REVENUE_FULL_SCOPE_CONTRACT.md)：Owner 已授全部研究用途；來源、單位、歷史修訂／PIT 與下游 Gate 分別驗證。

@@ -370,7 +370,7 @@ def _prepare_rows(
         if label.get("rights_event_crossed") is True:
             excluded.append(
                 {"sample_id": sample_id, "symbol": symbol, "decision_date": decision_text,
-                 "reason": "unresolved_paid_rights_event_in_holding_window"}
+                 "reason": "unresolved_rights_consideration_unknown_in_holding_window"}
             )
             continue
 
@@ -561,7 +561,7 @@ def _quality_report(summary: Mapping[str, Any], artifact_hashes: Mapping[str, st
 
 - canonical 超額公式固定為「個股毛報酬 bp 減 IR0001 毛報酬 bp」，由未取整的開盤價比率相減後一次 ROUND_HALF_EVEN 到整數 bp。候選包舊標籤有 {summary['candidate_rounding_disagreement_count']} 列因先行取整而差異，最大差距 {summary['candidate_rounding_max_abs_bp']} bp；輸出採本次公式重算。兩個個別報酬欄位各自取整，不可相減重建超額標籤。
 - 個股開盤價採 Fubon `adjusted=true` 歷史序列作為**調整價代理值**；IR0001 採 09:00 一分鐘 K 開盤。標籤可供第一輪探索實驗，不代表已完成正式或完整股東總報酬資格確認。
-- 2313 有償認股權跨越的樣本列排除，避免把認購現金／權利估值問題當作普通現金股利。其他 provider-adjusted 價格窗口保留事件日期供切片。
+- 2313 的 20 列因來源標記 `rights_event_crossed` 而排除；原件沒有提供權利現金對價，不能據此斷定為有償認股。其他 provider-adjusted 價格窗口保留事件日期供切片。
 - 股票群為 2026 年 Taiwan 50／Mid-Cap 100 候選子群中的 17 檔；這不是歷史全市場母體，也不能外推全市場策略表現。
 - 這是可供 Colab 載入的研究候選資料包，不含費用、滑價、漲跌停成交約束；本次只建資料，未執行模型訓練或上傳。
 

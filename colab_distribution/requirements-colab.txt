@@ -1,0 +1,8 @@
+# Baldr ML Arena - Colab Dependencies
+# Note: Google Colab comes with numpy, pandas, scipy, scikit-learn, and xgboost pre-installed.
+# These pinned minimums ensure compatible runtime environments.
+numpy>=1.24.0
+pandas>=2.0.0
+scipy>=1.10.0
+scikit-learn>=1.3.0
+xgboost>=2.0.0

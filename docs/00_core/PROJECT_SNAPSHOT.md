@@ -91,6 +91,8 @@
 
   - **價格標籤與交易日曆核對**：08:30 決策與當日開盤進場的時間慣例吻合；2026 TAIEX 日期與快取日曆 203/203 相符。11/06 已隔離擷取 64 個交易所官方來源回應（63 HTTP 200、1 HTTP 302 本文保留、1,191,640 bytes；64/64 原件 hash／EOF／長度回讀通過）。其中有 1 次手動修正 TPEx 日期格式後的同意圖查詢；沒有自動傳輸重試，但嚴格零重試條件未完全符合。TPEx 年度表 2014–2025 抬頭年份逐年相符但回應 `endDate=20260101`；TWSE RWD 2014–2020 為空、2021–2025 有表列；TWSE OpenAPI 的 `queryYear` 回應則全部是同一份 2026 資料。另保存 TWSE 2019 官方年度日曆 JPG、六個 E-Shop 年度公告頁、三份 TWSE 臨時休市 PDF 及 TPEx 2024 年度／2025 下半年修正版公告與附件。修正後 TPEx 查詢僅查 7/24–25 發文日且為 0 筆，沒有查到 7/23 發出的休市公告；TPEx 臨時休市原件仍缺。2026-11-06 已加入價格標籤逐列 cutoff 修正：股票與 benchmark 路徑的記錄時鐘須符合 training cutoff，未知時鐘的缺價契約 fail closed；Exporter 只傳明示／公告／首次觀測時鐘且不以 event_at 補造；daily_prices eligibility 未提供這些欄位，現行缺價時鐘預期 unknown 並 fail closed；靜態複核已完成，兩個修改檔案 py_compile exit 0，assembler／測試尚未執行；結果仍不具 PIT／ML 資格。價格 spool 仍不保留可按 cutoff 選取的修訂版本，來源時鐘也可能回退 event_at，因此仍不具歷史 PIT／ML 資格。價格標籤及日曆都仍不具 PIT／ML 資格，詳[價格標籤時間、交易日曆與 cutoff 核對](../06_qa/BALDR_DATA_QUALITY_INVENTORY_20261025.md#2026-11-06-price-label-calendar-semantics-audit)與[歷史交易日曆來源試收集](../06_qa/BALDR_DATA_QUALITY_INVENTORY_20261025.md#2026-11-06-historical-trading-calendar-source-capture-pilot)。
 
+  - **2026-11-07 首份 ML 競技場歷史研究資料包**：以本機候選行情、日線資料與月營收建立 17 檔、126 個決策日、2,122 列的 Colab 可載入研究包；T+1 至 T+21 標籤端點均已到期，20 列 2313 有償認股權跨窗樣本另行排除。包含 5 個完整特徵欄位、Purged Walk-Forward 時間欄及品質報告。這讓第一輪探索資料可開始使用，不改變正式來源／全市場資格；Colab runner 尚未提供 real-research 執行模式。詳[第一份 ML 競技場歷史研究資料包](../03_data/ML_ARENA_FIRST_RESEARCH_DATASET.md)。
+
 #### 3. UI/UX 呈現審查（Rounds 1–101）、Opus 修復（M1–M169）與效能非同步載入
 - **UI Presentation Review（Rounds 1–101，截至 2026-11-02）**：
   - 歷經 101 輪逐頁與跨頁窄視窗／DPI／splitter／drawer 響應式審查。

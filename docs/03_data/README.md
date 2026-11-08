@@ -16,6 +16,7 @@
 ## 來源資格、保留與資產盤點
 
 - [ML 競技場前瞻候選資料收集說明](../ML_ARENA_FORWARD_CAPTURE.md)：分開說明官方 TWSE ODL 固定 20 檔候選來源收集與本機 Fubon 候選收集。兩者皆不產生合格特徵／標籤；ODL 來源授權、實際收件時點、09:05 TRI 開盤值與完整公司行動覆蓋分別記錄，不將候選收據升格為競技場輸入。
+- [第一份 ML 競技場歷史研究資料包](ML_ARENA_FIRST_RESEARCH_DATASET.md)：記錄本機建立的 17 檔／126 日／2,122 列 Colab 載入候選資料、欄位與 T+21 標籤口徑；保留研究代理資料邊界及現行 runner 尚無 real-research 模式的狀態。
 - [Track B 金融資料交付契約](BALDR_TRACK_B_DATA_READINESS_CONTRACT.md)：ML 可用時間／版本／PIT／OOS 與唯讀研究展示邊界；不以工程或排程通過授予金融用途。
 - [TWSE／TPEx 月營收全用途授權與資料資格](MONTHLY_REVENUE_FULL_SCOPE_CONTRACT.md)：Owner 已授全部研究用途；來源、單位、歷史修訂／PIT 與下游 Gate 分別驗證。
 - [每日來源版本快照與小時可用性契約](DAILY_SOURCE_SNAPSHOT_CONTRACT.md)：新保存來源的成功批次、小時不提前、用途接受與每日品質驗證；實際接線／QA 狀態另看具名收據。

@@ -444,6 +444,296 @@
         "source_document": "docs/07_guides/manuals/RECOMMENDATION_AND_RESEARCH_LAB.md",
         "source_file": "output/trial/Baldr-Daily-Research-95/TRIAL_GUIDE.md",
         "target_path": "F:/Min/Python/Project/BaldrStorage/repo-output/trial/Baldr-Daily-Research-95/TRIAL_GUIDE.md"
+      },
+      {
+        "source_document": "docs/01_architecture/current/decision_research_portfolio.md",
+        "source_file": "output/tasks/baldr-opus-ux-implementation/QA_RESULTS.md",
+        "target_path": "F:/Min/Python/Project/BaldrStorage/repo-output/tasks/baldr-opus-ux-implementation/QA_RESULTS.md"
+      },
+      {
+        "source_document": "docs/03_data/DAILY_SOURCE_SNAPSHOT_CONTRACT.md",
+        "source_file": "output/tasks/baldr-completion-resume-20261014-01a13cf9/calendar_source_use_review_increment30.md",
+        "target_path": "F:/Min/Python/Project/BaldrStorage/repo-output/tasks/baldr-completion-resume-20261014-01a13cf9/calendar_source_use_review_increment30.md"
+      },
+      {
+        "source_document": "docs/06_qa/BALDR_THEME_DAILY_QA_20261018.md",
+        "source_file": "output/trial/Baldr-Theme-Research-12/DELIVERY_RECEIPT.json",
+        "target_path": "F:/Min/Python/Project/BaldrStorage/repo-output/trial/Baldr-Theme-Research-12/DELIVERY_RECEIPT.json"
+      },
+      {
+        "source_document": "docs/06_qa/BALDR_THEME_DAILY_QA_20261018.md",
+        "source_file": "output/trial/Baldr-Theme-Research-12/KNOWN_ISSUES.md",
+        "target_path": "F:/Min/Python/Project/BaldrStorage/repo-output/trial/Baldr-Theme-Research-12/KNOWN_ISSUES.md"
+      },
+      {
+        "source_document": "docs/06_qa/BALDR_THEME_DAILY_QA_20261018.md",
+        "source_file": "output/trial/Baldr-Theme-Research-12/Launch-Baldr.cmd",
+        "target_path": "F:/Min/Python/Project/BaldrStorage/repo-output/trial/Baldr-Theme-Research-12/Launch-Baldr.cmd"
+      },
+      {
+        "source_document": "docs/06_qa/BALDR_THEME_DAILY_QA_20261018.md",
+        "source_file": "output/trial/Baldr-Theme-Research-12/TRIAL_GUIDE.md",
+        "target_path": "F:/Min/Python/Project/BaldrStorage/repo-output/trial/Baldr-Theme-Research-12/TRIAL_GUIDE.md"
+      },
+      {
+        "source_document": "docs/07_guides/manuals/WATCHLIST_AND_PORTFOLIO.md",
+        "source_file": "output/trial/Baldr-Theme-Research-03/TRIAL_GUIDE.md",
+        "target_path": "F:/Min/Python/Project/BaldrStorage/repo-output/trial/Baldr-Theme-Research-03/TRIAL_GUIDE.md"
+      },
+      {
+        "source_document": "docs/07_guides/TRIAL_VERSION_GUIDE.md",
+        "source_file": "output/tasks/baldr-post-completion-execution/TPEX_20261019_GUIDE.md",
+        "target_path": "F:/Min/Python/Project/BaldrStorage/repo-output/tasks/baldr-post-completion-execution/TPEX_20261019_GUIDE.md"
+      },
+      {
+        "source_document": "docs/07_guides/TRIAL_VERSION_GUIDE.md",
+        "source_file": "output/tasks/baldr-post-completion-execution/TPEX_THEME_20261019_GUIDE.md",
+        "target_path": "F:/Min/Python/Project/BaldrStorage/repo-output/tasks/baldr-post-completion-execution/TPEX_THEME_20261019_GUIDE.md"
+      },
+      {
+        "source_document": "docs/07_guides/TRIAL_VERSION_GUIDE.md",
+        "source_file": "output/trial/Baldr-Daily-Research-143/DELIVERY_RECEIPT.json",
+        "target_path": "F:/Min/Python/Project/BaldrStorage/repo-output/trial/Baldr-Daily-Research-143/DELIVERY_RECEIPT.json"
+      },
+      {
+        "source_document": "docs/07_guides/TRIAL_VERSION_GUIDE.md",
+        "source_file": "output/trial/Baldr-Daily-Research-143/KNOWN_ISSUES.md",
+        "target_path": "F:/Min/Python/Project/BaldrStorage/repo-output/trial/Baldr-Daily-Research-143/KNOWN_ISSUES.md"
+      },
+      {
+        "source_document": "docs/07_guides/TRIAL_VERSION_GUIDE.md",
+        "source_file": "output/trial/Baldr-Daily-Research-143/Launch-Baldr.cmd",
+        "target_path": "F:/Min/Python/Project/BaldrStorage/repo-output/trial/Baldr-Daily-Research-143/Launch-Baldr.cmd"
+      },
+      {
+        "source_document": "docs/07_guides/TRIAL_VERSION_GUIDE.md",
+        "source_file": "output/trial/Baldr-Daily-Research-143/TRIAL_GUIDE.md",
+        "target_path": "F:/Min/Python/Project/BaldrStorage/repo-output/trial/Baldr-Daily-Research-143/TRIAL_GUIDE.md"
+      },
+      {
+        "source_document": "docs/07_guides/TRIAL_VERSION_GUIDE.md",
+        "source_file": "output/trial/Baldr-Theme-Research-02/DELIVERY_RECEIPT.json",
+        "target_path": "F:/Min/Python/Project/BaldrStorage/repo-output/trial/Baldr-Theme-Research-02/DELIVERY_RECEIPT.json"
+      },
+      {
+        "source_document": "docs/07_guides/TRIAL_VERSION_GUIDE.md",
+        "source_file": "output/trial/Baldr-Theme-Research-02/KNOWN_ISSUES.md",
+        "target_path": "F:/Min/Python/Project/BaldrStorage/repo-output/trial/Baldr-Theme-Research-02/KNOWN_ISSUES.md"
+      },
+      {
+        "source_document": "docs/07_guides/TRIAL_VERSION_GUIDE.md",
+        "source_file": "output/trial/Baldr-Theme-Research-02/Launch-Baldr.cmd",
+        "target_path": "F:/Min/Python/Project/BaldrStorage/repo-output/trial/Baldr-Theme-Research-02/Launch-Baldr.cmd"
+      },
+      {
+        "source_document": "docs/07_guides/TRIAL_VERSION_GUIDE.md",
+        "source_file": "output/trial/Baldr-Theme-Research-02/TRIAL_GUIDE.md",
+        "target_path": "F:/Min/Python/Project/BaldrStorage/repo-output/trial/Baldr-Theme-Research-02/TRIAL_GUIDE.md"
+      },
+      {
+        "source_document": "docs/07_guides/TRIAL_VERSION_GUIDE.md",
+        "source_file": "output/trial/Baldr-Theme-Research-03/DELIVERY_RECEIPT.json",
+        "target_path": "F:/Min/Python/Project/BaldrStorage/repo-output/trial/Baldr-Theme-Research-03/DELIVERY_RECEIPT.json"
+      },
+      {
+        "source_document": "docs/07_guides/TRIAL_VERSION_GUIDE.md",
+        "source_file": "output/trial/Baldr-Theme-Research-03/KNOWN_ISSUES.md",
+        "target_path": "F:/Min/Python/Project/BaldrStorage/repo-output/trial/Baldr-Theme-Research-03/KNOWN_ISSUES.md"
+      },
+      {
+        "source_document": "docs/07_guides/TRIAL_VERSION_GUIDE.md",
+        "source_file": "output/trial/Baldr-Theme-Research-03/Launch-Baldr.cmd",
+        "target_path": "F:/Min/Python/Project/BaldrStorage/repo-output/trial/Baldr-Theme-Research-03/Launch-Baldr.cmd"
+      },
+      {
+        "source_document": "docs/07_guides/TRIAL_VERSION_GUIDE.md",
+        "source_file": "output/trial/Baldr-Theme-Research-03/TRIAL_GUIDE.md",
+        "target_path": "F:/Min/Python/Project/BaldrStorage/repo-output/trial/Baldr-Theme-Research-03/TRIAL_GUIDE.md"
+      },
+      {
+        "source_document": "docs/07_guides/TRIAL_VERSION_GUIDE.md",
+        "source_file": "output/trial/Baldr-Theme-Research-04/Launch-Baldr.cmd",
+        "target_path": "F:/Min/Python/Project/BaldrStorage/repo-output/trial/Baldr-Theme-Research-04/Launch-Baldr.cmd"
+      },
+      {
+        "source_document": "docs/07_guides/TRIAL_VERSION_GUIDE.md",
+        "source_file": "output/trial/Baldr-Theme-Research-04/TRIAL_GUIDE.md",
+        "target_path": "F:/Min/Python/Project/BaldrStorage/repo-output/trial/Baldr-Theme-Research-04/TRIAL_GUIDE.md"
+      },
+      {
+        "source_document": "docs/07_guides/TRIAL_VERSION_GUIDE.md",
+        "source_file": "output/trial/Baldr-Theme-Research-05/DELIVERY_RECEIPT.json",
+        "target_path": "F:/Min/Python/Project/BaldrStorage/repo-output/trial/Baldr-Theme-Research-05/DELIVERY_RECEIPT.json"
+      },
+      {
+        "source_document": "docs/07_guides/TRIAL_VERSION_GUIDE.md",
+        "source_file": "output/trial/Baldr-Theme-Research-05/KNOWN_ISSUES.md",
+        "target_path": "F:/Min/Python/Project/BaldrStorage/repo-output/trial/Baldr-Theme-Research-05/KNOWN_ISSUES.md"
+      },
+      {
+        "source_document": "docs/07_guides/TRIAL_VERSION_GUIDE.md",
+        "source_file": "output/trial/Baldr-Theme-Research-05/Launch-Baldr.cmd",
+        "target_path": "F:/Min/Python/Project/BaldrStorage/repo-output/trial/Baldr-Theme-Research-05/Launch-Baldr.cmd"
+      },
+      {
+        "source_document": "docs/07_guides/TRIAL_VERSION_GUIDE.md",
+        "source_file": "output/trial/Baldr-Theme-Research-05/TRIAL_GUIDE.md",
+        "target_path": "F:/Min/Python/Project/BaldrStorage/repo-output/trial/Baldr-Theme-Research-05/TRIAL_GUIDE.md"
+      },
+      {
+        "source_document": "docs/07_guides/TRIAL_VERSION_GUIDE.md",
+        "source_file": "output/trial/Baldr-Theme-Research-06/DELIVERY_RECEIPT.json",
+        "target_path": "F:/Min/Python/Project/BaldrStorage/repo-output/trial/Baldr-Theme-Research-06/DELIVERY_RECEIPT.json"
+      },
+      {
+        "source_document": "docs/07_guides/TRIAL_VERSION_GUIDE.md",
+        "source_file": "output/trial/Baldr-Theme-Research-06/KNOWN_ISSUES.md",
+        "target_path": "F:/Min/Python/Project/BaldrStorage/repo-output/trial/Baldr-Theme-Research-06/KNOWN_ISSUES.md"
+      },
+      {
+        "source_document": "docs/07_guides/TRIAL_VERSION_GUIDE.md",
+        "source_file": "output/trial/Baldr-Theme-Research-06/Launch-Baldr.cmd",
+        "target_path": "F:/Min/Python/Project/BaldrStorage/repo-output/trial/Baldr-Theme-Research-06/Launch-Baldr.cmd"
+      },
+      {
+        "source_document": "docs/07_guides/TRIAL_VERSION_GUIDE.md",
+        "source_file": "output/trial/Baldr-Theme-Research-06/TRIAL_GUIDE.md",
+        "target_path": "F:/Min/Python/Project/BaldrStorage/repo-output/trial/Baldr-Theme-Research-06/TRIAL_GUIDE.md"
+      },
+      {
+        "source_document": "docs/07_guides/TRIAL_VERSION_GUIDE.md",
+        "source_file": "output/trial/Baldr-Theme-Research-07/DELIVERY_RECEIPT.json",
+        "target_path": "F:/Min/Python/Project/BaldrStorage/repo-output/trial/Baldr-Theme-Research-07/DELIVERY_RECEIPT.json"
+      },
+      {
+        "source_document": "docs/07_guides/TRIAL_VERSION_GUIDE.md",
+        "source_file": "output/trial/Baldr-Theme-Research-07/KNOWN_ISSUES.md",
+        "target_path": "F:/Min/Python/Project/BaldrStorage/repo-output/trial/Baldr-Theme-Research-07/KNOWN_ISSUES.md"
+      },
+      {
+        "source_document": "docs/07_guides/TRIAL_VERSION_GUIDE.md",
+        "source_file": "output/trial/Baldr-Theme-Research-07/Launch-Baldr.cmd",
+        "target_path": "F:/Min/Python/Project/BaldrStorage/repo-output/trial/Baldr-Theme-Research-07/Launch-Baldr.cmd"
+      },
+      {
+        "source_document": "docs/07_guides/TRIAL_VERSION_GUIDE.md",
+        "source_file": "output/trial/Baldr-Theme-Research-07/TRIAL_GUIDE.md",
+        "target_path": "F:/Min/Python/Project/BaldrStorage/repo-output/trial/Baldr-Theme-Research-07/TRIAL_GUIDE.md"
+      },
+      {
+        "source_document": "docs/07_guides/TRIAL_VERSION_GUIDE.md",
+        "source_file": "output/trial/Baldr-Theme-Research-08/DELIVERY_RECEIPT.json",
+        "target_path": "F:/Min/Python/Project/BaldrStorage/repo-output/trial/Baldr-Theme-Research-08/DELIVERY_RECEIPT.json"
+      },
+      {
+        "source_document": "docs/07_guides/TRIAL_VERSION_GUIDE.md",
+        "source_file": "output/trial/Baldr-Theme-Research-08/KNOWN_ISSUES.md",
+        "target_path": "F:/Min/Python/Project/BaldrStorage/repo-output/trial/Baldr-Theme-Research-08/KNOWN_ISSUES.md"
+      },
+      {
+        "source_document": "docs/07_guides/TRIAL_VERSION_GUIDE.md",
+        "source_file": "output/trial/Baldr-Theme-Research-08/Launch-Baldr.cmd",
+        "target_path": "F:/Min/Python/Project/BaldrStorage/repo-output/trial/Baldr-Theme-Research-08/Launch-Baldr.cmd"
+      },
+      {
+        "source_document": "docs/07_guides/TRIAL_VERSION_GUIDE.md",
+        "source_file": "output/trial/Baldr-Theme-Research-08/TRIAL_GUIDE.md",
+        "target_path": "F:/Min/Python/Project/BaldrStorage/repo-output/trial/Baldr-Theme-Research-08/TRIAL_GUIDE.md"
+      },
+      {
+        "source_document": "docs/07_guides/TRIAL_VERSION_GUIDE.md",
+        "source_file": "output/trial/Baldr-Theme-Research-09/DELIVERY_RECEIPT.json",
+        "target_path": "F:/Min/Python/Project/BaldrStorage/repo-output/trial/Baldr-Theme-Research-09/DELIVERY_RECEIPT.json"
+      },
+      {
+        "source_document": "docs/07_guides/TRIAL_VERSION_GUIDE.md",
+        "source_file": "output/trial/Baldr-Theme-Research-09/KNOWN_ISSUES.md",
+        "target_path": "F:/Min/Python/Project/BaldrStorage/repo-output/trial/Baldr-Theme-Research-09/KNOWN_ISSUES.md"
+      },
+      {
+        "source_document": "docs/07_guides/TRIAL_VERSION_GUIDE.md",
+        "source_file": "output/trial/Baldr-Theme-Research-09/Launch-Baldr.cmd",
+        "target_path": "F:/Min/Python/Project/BaldrStorage/repo-output/trial/Baldr-Theme-Research-09/Launch-Baldr.cmd"
+      },
+      {
+        "source_document": "docs/07_guides/TRIAL_VERSION_GUIDE.md",
+        "source_file": "output/trial/Baldr-Theme-Research-09/TRIAL_GUIDE.md",
+        "target_path": "F:/Min/Python/Project/BaldrStorage/repo-output/trial/Baldr-Theme-Research-09/TRIAL_GUIDE.md"
+      },
+      {
+        "source_document": "docs/07_guides/TRIAL_VERSION_GUIDE.md",
+        "source_file": "output/trial/Baldr-Theme-Research-10/DELIVERY_RECEIPT.json",
+        "target_path": "F:/Min/Python/Project/BaldrStorage/repo-output/trial/Baldr-Theme-Research-10/DELIVERY_RECEIPT.json"
+      },
+      {
+        "source_document": "docs/07_guides/TRIAL_VERSION_GUIDE.md",
+        "source_file": "output/trial/Baldr-Theme-Research-10/KNOWN_ISSUES.md",
+        "target_path": "F:/Min/Python/Project/BaldrStorage/repo-output/trial/Baldr-Theme-Research-10/KNOWN_ISSUES.md"
+      },
+      {
+        "source_document": "docs/07_guides/TRIAL_VERSION_GUIDE.md",
+        "source_file": "output/trial/Baldr-Theme-Research-10/Launch-Baldr.cmd",
+        "target_path": "F:/Min/Python/Project/BaldrStorage/repo-output/trial/Baldr-Theme-Research-10/Launch-Baldr.cmd"
+      },
+      {
+        "source_document": "docs/07_guides/TRIAL_VERSION_GUIDE.md",
+        "source_file": "output/trial/Baldr-Theme-Research-10/TRIAL_GUIDE.md",
+        "target_path": "F:/Min/Python/Project/BaldrStorage/repo-output/trial/Baldr-Theme-Research-10/TRIAL_GUIDE.md"
+      },
+      {
+        "source_document": "docs/07_guides/TRIAL_VERSION_GUIDE.md",
+        "source_file": "output/trial/Baldr-Theme-Research-11/DELIVERY_RECEIPT.json",
+        "target_path": "F:/Min/Python/Project/BaldrStorage/repo-output/trial/Baldr-Theme-Research-11/DELIVERY_RECEIPT.json"
+      },
+      {
+        "source_document": "docs/07_guides/TRIAL_VERSION_GUIDE.md",
+        "source_file": "output/trial/Baldr-Theme-Research-11/KNOWN_ISSUES.md",
+        "target_path": "F:/Min/Python/Project/BaldrStorage/repo-output/trial/Baldr-Theme-Research-11/KNOWN_ISSUES.md"
+      },
+      {
+        "source_document": "docs/07_guides/TRIAL_VERSION_GUIDE.md",
+        "source_file": "output/trial/Baldr-Theme-Research-11/Launch-Baldr.cmd",
+        "target_path": "F:/Min/Python/Project/BaldrStorage/repo-output/trial/Baldr-Theme-Research-11/Launch-Baldr.cmd"
+      },
+      {
+        "source_document": "docs/07_guides/TRIAL_VERSION_GUIDE.md",
+        "source_file": "output/trial/Baldr-Theme-Research-11/TRIAL_GUIDE.md",
+        "target_path": "F:/Min/Python/Project/BaldrStorage/repo-output/trial/Baldr-Theme-Research-11/TRIAL_GUIDE.md"
+      },
+      {
+        "source_document": "docs/07_guides/TRIAL_VERSION_GUIDE.md",
+        "source_file": "output/trial/Baldr-Theme-Research-12/DELIVERY_RECEIPT.json",
+        "target_path": "F:/Min/Python/Project/BaldrStorage/repo-output/trial/Baldr-Theme-Research-12/DELIVERY_RECEIPT.json"
+      },
+      {
+        "source_document": "docs/07_guides/TRIAL_VERSION_GUIDE.md",
+        "source_file": "output/trial/Baldr-Theme-Research-12/KNOWN_ISSUES.md",
+        "target_path": "F:/Min/Python/Project/BaldrStorage/repo-output/trial/Baldr-Theme-Research-12/KNOWN_ISSUES.md"
+      },
+      {
+        "source_document": "docs/07_guides/TRIAL_VERSION_GUIDE.md",
+        "source_file": "output/trial/Baldr-Theme-Research-12/Launch-Baldr.cmd",
+        "target_path": "F:/Min/Python/Project/BaldrStorage/repo-output/trial/Baldr-Theme-Research-12/Launch-Baldr.cmd"
+      },
+      {
+        "source_document": "docs/07_guides/TRIAL_VERSION_GUIDE.md",
+        "source_file": "output/trial/Baldr-Theme-Research-12/TRIAL_GUIDE.md",
+        "target_path": "F:/Min/Python/Project/BaldrStorage/repo-output/trial/Baldr-Theme-Research-12/TRIAL_GUIDE.md"
+      },
+      {
+        "source_document": "docs/07_guides/TRIAL_VERSION_GUIDE.md",
+        "source_file": "output/trial/Baldr-Theme-Research-13/KNOWN_ISSUES.md",
+        "target_path": "F:/Min/Python/Project/BaldrStorage/repo-output/trial/Baldr-Theme-Research-13/KNOWN_ISSUES.md"
+      },
+      {
+        "source_document": "docs/07_guides/TRIAL_VERSION_GUIDE.md",
+        "source_file": "output/trial/Baldr-Theme-Research-13/Launch-Baldr.cmd",
+        "target_path": "F:/Min/Python/Project/BaldrStorage/repo-output/trial/Baldr-Theme-Research-13/Launch-Baldr.cmd"
+      },
+      {
+        "source_document": "docs/07_guides/TRIAL_VERSION_GUIDE.md",
+        "source_file": "output/trial/Baldr-Theme-Research-13/TRIAL_GUIDE.md",
+        "target_path": "F:/Min/Python/Project/BaldrStorage/repo-output/trial/Baldr-Theme-Research-13/TRIAL_GUIDE.md"
       }
     ]
   }

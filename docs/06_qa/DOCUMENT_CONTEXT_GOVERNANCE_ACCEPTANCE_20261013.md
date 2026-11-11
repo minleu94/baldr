@@ -71,3 +71,15 @@ Raw evidence統一在 `output/tasks/doc-governance-context-20261013-01a137c6/roo
 限定本輪文件與程式查證，不宣稱1,400+全文重讀、全repo links零錯、完整產品或所有API語意已驗。metadata／path分類和AST簽名只能定位；具名receipt須核其source/data/run／環境，不由PASS字樣推定現在版本。owner、自然no-data、host triggers、完整歷史接受及正式ML資格缺證仍待。
 
 安全scoped commit由Root在index與tested bytes一致、link／Coverage／task檢查後建立；本頁不內嵌自身未生成的commit SHA，確切交付SHA見Git log與最終回覆。只納入本輪11檔，未push；raw outputs與歷史原件保留。
+
+## 2026-11-10 document_control 錯誤回報與主控台編碼回歸補驗
+
+此為上述 2026-10-13 治理驗收之後續工程補驗，保留原日期範圍與原測試結論，不回寫成同一輪結果。工作樹中的 `scripts/document_control.py` 現在會捕捉 `Path.resolve()` 遇到 Windows Junction／磁碟讀取錯誤時的 `OSError`，將該路徑留在 link report 的錯誤／未驗證狀態；`argparse --help` 遇到舊主控台無法編碼的繁中時以可見跳脫字元輸出，不因編碼例外中斷。
+
+| 檢查 | 結果 | 原始證據 |
+|---|---|---|
+| `test_unavailable_link_resolution_is_reported_as_unverified` 與 `test_invalid_registry_cannot_suppress_link_errors[empty_source]` | PASS，2 passed | `.codex_task/tasks/nonml/root/single_owned_qa_300fc71dc2154344add3934d5657b21f/receipt.json`，SHA-256 `2b213e319cfee96a934df4540305d29823b6ba6b6f4bcd97b7282ee7a5f9c4b3` |
+| `test_cli_help_handles_legacy_console_encoding` | PASS，1 passed | `.codex_task/tasks/nonml/root/single_owned_qa_97d0531ac7f84c5aabcd91d60b899291/receipt.json`，SHA-256 `c96eda034e14070db79d2ab693d239ccfb9be75a6950d33f59f8c836aeebe064` |
+| 整份 document-control／external-reference 測試套件 | NOT_RUN | 本次只執行上列定向案例；不外推為整份套件通過 |
+
+兩次定向測試各由 root 的 owned Windows Job 順序執行；收據記錄啟動前可用記憶體 16.38 GiB、8 GiB Job memory／12 process 限制 readback 通過、Job 剩餘 PID 0、handles 關閉、mutex 釋放，沒有強制清理。語義已同步至 [PRODUCT_CHANGE_WORKFLOW](../00_core/PRODUCT_CHANGE_WORKFLOW.md)。此補驗不改正式資料、產品 Gate、排程或資料來源接受狀態。

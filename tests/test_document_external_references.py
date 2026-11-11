@@ -72,6 +72,24 @@ def test_unregistered_external_junction_remains_an_error(tmp_path: Path) -> None
     assert report["registered_external_references"] == []
 
 
+def test_unavailable_link_resolution_is_reported_as_unverified(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    root, _, _ = _seed(tmp_path)
+    target = (root / "output/qa/history/receipt.json").absolute()
+    original = Path.resolve
+
+    def resolve(path: Path, *args: object, **kwargs: object) -> Path:
+        if path.absolute() == target:
+            raise OSError("junction temporarily unavailable")
+        return original(path, *args, **kwargs)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(Path, "resolve", resolve)
+    report = dc.link_report(root, ["docs/source.md"])
+
+    assert len(report["errors"]) == 1
+    assert "外部引用連結無效" in report["errors"][0]
+    assert "junction temporarily unavailable" in report["errors"][0]
+
+
 def test_registered_junction_retargeting_is_rejected(tmp_path: Path) -> None:
     root, _, _ = _seed(tmp_path)
     other = tmp_path / "other"
@@ -141,7 +159,7 @@ def test_invalid_registry_cannot_suppress_link_errors(tmp_path: Path, change: st
         entries.clear()
     _write_registry(root, data)
     report = dc.link_report(root, ["docs/source.md"])
-    assert report["errors"] and "冷封存登記無效" in report["errors"][0]
+    assert report["errors"] and "外部引用登記無效" in report["errors"][0]
     assert report["registered_external_references"] == []
 
 

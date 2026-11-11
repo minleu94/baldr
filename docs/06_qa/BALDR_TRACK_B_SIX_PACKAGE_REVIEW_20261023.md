@@ -14,7 +14,7 @@ WP4的8132差異不能標thousand_twd；不同出表日期不能證明曾官方�
 
 ## 精確 repository output 導航登記權威範圍
 
-本表是既有output掛載點中的精確檔案導航，並非冷封存批次，不授金融資格或內容驗真。原37個連結出現位置對應35個唯一文件/目標pair；原重複連結保持。不全面豁免output：未列文件、其他來源文件、掛載漂移、子層link或缺件均拒絕。固定掛載目標為 `F:/Min/Python/Project/BaldrStorage/repo-output`。
+本表是既有output掛載點中的精確檔案導航，並非冷封存批次，不授金融資格或內容驗真。每個來源文件與output檔案均逐對登記；重複連結保留。不全面豁免output：未列文件、其他來源文件、掛載漂移、子層link或缺件均拒絕。固定掛載目標為 `F:/Min/Python/Project/BaldrStorage/repo-output`。
 
 | 精確來源檔案 | 引用文件 | 類型 |
 |---|---|---|
@@ -54,6 +54,64 @@ WP4的8132差異不能標thousand_twd；不同出表日期不能證明曾官方�
 | `output/trial/Baldr-Daily-Research-90/TRIAL_GUIDE.md` | `docs/07_guides/manuals/RECOMMENDATION_AND_RESEARCH_LAB.md` | metadata-only historical navigation |
 | `output/trial/Baldr-Daily-Research-94/TRIAL_GUIDE.md` | `docs/07_guides/manuals/RECOMMENDATION_AND_RESEARCH_LAB.md` | metadata-only historical navigation |
 | `output/trial/Baldr-Daily-Research-95/TRIAL_GUIDE.md` | `docs/07_guides/manuals/RECOMMENDATION_AND_RESEARCH_LAB.md` | metadata-only historical navigation |
+| `output/tasks/baldr-opus-ux-implementation/QA_RESULTS.md` | `docs/01_architecture/current/decision_research_portfolio.md` | metadata-only historical navigation |
+| `output/tasks/baldr-completion-resume-20261014-01a13cf9/calendar_source_use_review_increment30.md` | `docs/03_data/DAILY_SOURCE_SNAPSHOT_CONTRACT.md` | metadata-only historical navigation |
+| `output/trial/Baldr-Theme-Research-12/DELIVERY_RECEIPT.json` | `docs/06_qa/BALDR_THEME_DAILY_QA_20261018.md` | metadata-only historical navigation |
+| `output/trial/Baldr-Theme-Research-12/KNOWN_ISSUES.md` | `docs/06_qa/BALDR_THEME_DAILY_QA_20261018.md` | metadata-only historical navigation |
+| `output/trial/Baldr-Theme-Research-12/Launch-Baldr.cmd` | `docs/06_qa/BALDR_THEME_DAILY_QA_20261018.md` | metadata-only historical navigation |
+| `output/trial/Baldr-Theme-Research-12/TRIAL_GUIDE.md` | `docs/06_qa/BALDR_THEME_DAILY_QA_20261018.md` | metadata-only historical navigation |
+| `output/trial/Baldr-Theme-Research-03/TRIAL_GUIDE.md` | `docs/07_guides/manuals/WATCHLIST_AND_PORTFOLIO.md` | metadata-only historical navigation |
+| `output/tasks/baldr-post-completion-execution/TPEX_20261019_GUIDE.md` | `docs/07_guides/TRIAL_VERSION_GUIDE.md` | metadata-only historical navigation |
+| `output/tasks/baldr-post-completion-execution/TPEX_THEME_20261019_GUIDE.md` | `docs/07_guides/TRIAL_VERSION_GUIDE.md` | metadata-only historical navigation |
+| `output/trial/Baldr-Daily-Research-143/DELIVERY_RECEIPT.json` | `docs/07_guides/TRIAL_VERSION_GUIDE.md` | metadata-only historical navigation |
+| `output/trial/Baldr-Daily-Research-143/KNOWN_ISSUES.md` | `docs/07_guides/TRIAL_VERSION_GUIDE.md` | metadata-only historical navigation |
+| `output/trial/Baldr-Daily-Research-143/Launch-Baldr.cmd` | `docs/07_guides/TRIAL_VERSION_GUIDE.md` | metadata-only historical navigation |
+| `output/trial/Baldr-Daily-Research-143/TRIAL_GUIDE.md` | `docs/07_guides/TRIAL_VERSION_GUIDE.md` | metadata-only historical navigation |
+| `output/trial/Baldr-Theme-Research-02/DELIVERY_RECEIPT.json` | `docs/07_guides/TRIAL_VERSION_GUIDE.md` | metadata-only historical navigation |
+| `output/trial/Baldr-Theme-Research-02/KNOWN_ISSUES.md` | `docs/07_guides/TRIAL_VERSION_GUIDE.md` | metadata-only historical navigation |
+| `output/trial/Baldr-Theme-Research-02/Launch-Baldr.cmd` | `docs/07_guides/TRIAL_VERSION_GUIDE.md` | metadata-only historical navigation |
+| `output/trial/Baldr-Theme-Research-02/TRIAL_GUIDE.md` | `docs/07_guides/TRIAL_VERSION_GUIDE.md` | metadata-only historical navigation |
+| `output/trial/Baldr-Theme-Research-03/DELIVERY_RECEIPT.json` | `docs/07_guides/TRIAL_VERSION_GUIDE.md` | metadata-only historical navigation |
+| `output/trial/Baldr-Theme-Research-03/KNOWN_ISSUES.md` | `docs/07_guides/TRIAL_VERSION_GUIDE.md` | metadata-only historical navigation |
+| `output/trial/Baldr-Theme-Research-03/Launch-Baldr.cmd` | `docs/07_guides/TRIAL_VERSION_GUIDE.md` | metadata-only historical navigation |
+| `output/trial/Baldr-Theme-Research-03/TRIAL_GUIDE.md` | `docs/07_guides/TRIAL_VERSION_GUIDE.md` | metadata-only historical navigation |
+| `output/trial/Baldr-Theme-Research-04/Launch-Baldr.cmd` | `docs/07_guides/TRIAL_VERSION_GUIDE.md` | metadata-only historical navigation |
+| `output/trial/Baldr-Theme-Research-04/TRIAL_GUIDE.md` | `docs/07_guides/TRIAL_VERSION_GUIDE.md` | metadata-only historical navigation |
+| `output/trial/Baldr-Theme-Research-05/DELIVERY_RECEIPT.json` | `docs/07_guides/TRIAL_VERSION_GUIDE.md` | metadata-only historical navigation |
+| `output/trial/Baldr-Theme-Research-05/KNOWN_ISSUES.md` | `docs/07_guides/TRIAL_VERSION_GUIDE.md` | metadata-only historical navigation |
+| `output/trial/Baldr-Theme-Research-05/Launch-Baldr.cmd` | `docs/07_guides/TRIAL_VERSION_GUIDE.md` | metadata-only historical navigation |
+| `output/trial/Baldr-Theme-Research-05/TRIAL_GUIDE.md` | `docs/07_guides/TRIAL_VERSION_GUIDE.md` | metadata-only historical navigation |
+| `output/trial/Baldr-Theme-Research-06/DELIVERY_RECEIPT.json` | `docs/07_guides/TRIAL_VERSION_GUIDE.md` | metadata-only historical navigation |
+| `output/trial/Baldr-Theme-Research-06/KNOWN_ISSUES.md` | `docs/07_guides/TRIAL_VERSION_GUIDE.md` | metadata-only historical navigation |
+| `output/trial/Baldr-Theme-Research-06/Launch-Baldr.cmd` | `docs/07_guides/TRIAL_VERSION_GUIDE.md` | metadata-only historical navigation |
+| `output/trial/Baldr-Theme-Research-06/TRIAL_GUIDE.md` | `docs/07_guides/TRIAL_VERSION_GUIDE.md` | metadata-only historical navigation |
+| `output/trial/Baldr-Theme-Research-07/DELIVERY_RECEIPT.json` | `docs/07_guides/TRIAL_VERSION_GUIDE.md` | metadata-only historical navigation |
+| `output/trial/Baldr-Theme-Research-07/KNOWN_ISSUES.md` | `docs/07_guides/TRIAL_VERSION_GUIDE.md` | metadata-only historical navigation |
+| `output/trial/Baldr-Theme-Research-07/Launch-Baldr.cmd` | `docs/07_guides/TRIAL_VERSION_GUIDE.md` | metadata-only historical navigation |
+| `output/trial/Baldr-Theme-Research-07/TRIAL_GUIDE.md` | `docs/07_guides/TRIAL_VERSION_GUIDE.md` | metadata-only historical navigation |
+| `output/trial/Baldr-Theme-Research-08/DELIVERY_RECEIPT.json` | `docs/07_guides/TRIAL_VERSION_GUIDE.md` | metadata-only historical navigation |
+| `output/trial/Baldr-Theme-Research-08/KNOWN_ISSUES.md` | `docs/07_guides/TRIAL_VERSION_GUIDE.md` | metadata-only historical navigation |
+| `output/trial/Baldr-Theme-Research-08/Launch-Baldr.cmd` | `docs/07_guides/TRIAL_VERSION_GUIDE.md` | metadata-only historical navigation |
+| `output/trial/Baldr-Theme-Research-08/TRIAL_GUIDE.md` | `docs/07_guides/TRIAL_VERSION_GUIDE.md` | metadata-only historical navigation |
+| `output/trial/Baldr-Theme-Research-09/DELIVERY_RECEIPT.json` | `docs/07_guides/TRIAL_VERSION_GUIDE.md` | metadata-only historical navigation |
+| `output/trial/Baldr-Theme-Research-09/KNOWN_ISSUES.md` | `docs/07_guides/TRIAL_VERSION_GUIDE.md` | metadata-only historical navigation |
+| `output/trial/Baldr-Theme-Research-09/Launch-Baldr.cmd` | `docs/07_guides/TRIAL_VERSION_GUIDE.md` | metadata-only historical navigation |
+| `output/trial/Baldr-Theme-Research-09/TRIAL_GUIDE.md` | `docs/07_guides/TRIAL_VERSION_GUIDE.md` | metadata-only historical navigation |
+| `output/trial/Baldr-Theme-Research-10/DELIVERY_RECEIPT.json` | `docs/07_guides/TRIAL_VERSION_GUIDE.md` | metadata-only historical navigation |
+| `output/trial/Baldr-Theme-Research-10/KNOWN_ISSUES.md` | `docs/07_guides/TRIAL_VERSION_GUIDE.md` | metadata-only historical navigation |
+| `output/trial/Baldr-Theme-Research-10/Launch-Baldr.cmd` | `docs/07_guides/TRIAL_VERSION_GUIDE.md` | metadata-only historical navigation |
+| `output/trial/Baldr-Theme-Research-10/TRIAL_GUIDE.md` | `docs/07_guides/TRIAL_VERSION_GUIDE.md` | metadata-only historical navigation |
+| `output/trial/Baldr-Theme-Research-11/DELIVERY_RECEIPT.json` | `docs/07_guides/TRIAL_VERSION_GUIDE.md` | metadata-only historical navigation |
+| `output/trial/Baldr-Theme-Research-11/KNOWN_ISSUES.md` | `docs/07_guides/TRIAL_VERSION_GUIDE.md` | metadata-only historical navigation |
+| `output/trial/Baldr-Theme-Research-11/Launch-Baldr.cmd` | `docs/07_guides/TRIAL_VERSION_GUIDE.md` | metadata-only historical navigation |
+| `output/trial/Baldr-Theme-Research-11/TRIAL_GUIDE.md` | `docs/07_guides/TRIAL_VERSION_GUIDE.md` | metadata-only historical navigation |
+| `output/trial/Baldr-Theme-Research-12/DELIVERY_RECEIPT.json` | `docs/07_guides/TRIAL_VERSION_GUIDE.md` | metadata-only historical navigation |
+| `output/trial/Baldr-Theme-Research-12/KNOWN_ISSUES.md` | `docs/07_guides/TRIAL_VERSION_GUIDE.md` | metadata-only historical navigation |
+| `output/trial/Baldr-Theme-Research-12/Launch-Baldr.cmd` | `docs/07_guides/TRIAL_VERSION_GUIDE.md` | metadata-only historical navigation |
+| `output/trial/Baldr-Theme-Research-12/TRIAL_GUIDE.md` | `docs/07_guides/TRIAL_VERSION_GUIDE.md` | metadata-only historical navigation |
+| `output/trial/Baldr-Theme-Research-13/KNOWN_ISSUES.md` | `docs/07_guides/TRIAL_VERSION_GUIDE.md` | metadata-only historical navigation |
+| `output/trial/Baldr-Theme-Research-13/Launch-Baldr.cmd` | `docs/07_guides/TRIAL_VERSION_GUIDE.md` | metadata-only historical navigation |
+| `output/trial/Baldr-Theme-Research-13/TRIAL_GUIDE.md` | `docs/07_guides/TRIAL_VERSION_GUIDE.md` | metadata-only historical navigation |
 
 ## 驗證與交接
 

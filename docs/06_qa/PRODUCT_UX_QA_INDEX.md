@@ -1,5 +1,11 @@
 # 產品與個股研究 QA 索引
 
+[Paper snapshot freshness（2026-11-08）](BALDR_PAPER_SNAPSHOT_FRESHNESS_20261108.md)：P1-A freshness read model、Portfolio UI 與受控 QA 結果；P1-B 保持靜態核對與資料資格界線。
+
+[月營收／季報缺件呈現（2026-11-08）](BALDR_MONTHLY_REVENUE_STATEMENT_GAPS_20261108.md)：正式 SQLite 限定查詢、expected-period／零列界線及同次推薦執行的基本面來源診斷。
+
+[Baldr 非 ML 資訊呈現清冊（2026-11-08）](BALDR_NON_ML_UI_INFORMATION_INVENTORY_20261108.md)：靜態盤點五組導覽的非 ML 資訊面、Workbench 跨頁附屬卡逐控件、資料服務與缺件呈現；Paper freshness、月營收／季報缺件及後續工作分組仍須依具名現況證據推進，不代表實機驗收或資料修復。
+
 [共用子頁導覽響應式排列（2026-10-29）](BALDR_UI_PRESENTATION_REVIEW_20261028.md#2026-10-29-第七輪共用工作區子頁導覽響應式排列)：寬版單列、中窄版雙欄、極窄版單欄，保留 route 選取。子頁／ProductShell 回歸 24 passed，py_compile 與 targeted mypy 通過；原生 GUI／Owner UAT 待確認。
 
 [個股研究導覽與這檔操作分組（2026-10-29）](BALDR_UI_PRESENTATION_REVIEW_20261028.md#2026-10-29-第六輪個股研究導覽與操作分組)：完整名稱區分頁面導覽和股票操作，寬版保留報告首屏位置、窄版上下排列；相關回歸 14 passed，2 個來源 fixture 因 sandbox `WinError 5` 未能啟動。

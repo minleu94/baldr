@@ -605,7 +605,7 @@ TWSE 官方歷史 TWT85U 另有自 2017-08-11 起的每日檔，但資料商店�
 
 在 Windows Job 中以正式 SQLite `mode=ro`、`PRAGMA query_only=ON` 及唯讀 availability loader 重查現況。正式 mapping 載入 1,834 筆且 diagnostics 為 0；SQLite 有 242,650 筆 `quality=degraded` 且 `announced_date` 為空的月營收列。以 MOPS 正式公告證據、公司／期間、`as_of_date` 與 `target_source_version` 精確連接後，這批缺公告日列目前 **0 筆**有可套用的精確 mapping；資料庫與 mapping CSV 的大小及 mtime 前後一致。另唯讀確認先前修復的 2330／2026-04 列仍為 `announced_date=2026-05-08`、`available_date=2026-05-09`、`quality=observed`、source version `mops-static-snapshot-monthly-revenue-2026-06-16`。因此本次重盤後累計可確認的正式解除為 **1 列**，沒有其他可安全解除的精確月營收列；不能擴用相近日期、公司或 snapshot 版本。
 
-同次唯讀核對 2330／2026-Q2：正式 `fundamental_statement_items` **0 列**；`fundamental_current_observations` 有 **161 列、11 個 source_version**，aggregate feature eligibility **161/161 為 0**。因此雖已有 MOPS 公告 timestamp 與 172 列 T164／PDF 候選內容分類，目前沒有正式季報列可因補公告時間而重算。數值版本橋、單位／period basis、來源條款與 4 個未解列仍未完成，不能把公告事件時間當成財報內容版本或授予 Gate 3／PIT 資格。
+同次唯讀核對 2330／2026-Q2：正式 `fundamental_statement_items` **0 列**；`fundamental_current_observations` 有 **161 列、11 個 source_version**，aggregate feature eligibility **161/161 為 0**。因此雖已有 MOPS 公告 timestamp 與 172 列 T164／PDF 候選內容分類，目前沒有正式季報列可因補公告時間而重算。後續官方完整財報已將原先 4 個現金流差異橋接為合計／淨額；另 14 個候選列仍無獨立 PDF 對應或維持 zero-versus-dash 未決。來源接受與公告／數值版本唯一綁定仍未完成，不能把公告事件時間當成財報內容版本或授予 Gate 3／PIT 資格。
 
 兩項受控讀回的 receipts／原始輸出位於 scratch `owned-validation/mops-monthly-current-audit-20261027/` 與 `owned-validation/mops-q2-formal-current-audit-20261027/`；Jobs 讀回 8 GiB／12 process／kill-on-close，剩餘程序 0。兩次都沒有正式資料寫入。本次盤點把下一步鎖定為取得精確的數值版本認領證據；不再重試不能提供公告或財報版本橋的富邦行情 API。
 
@@ -820,6 +820,10 @@ Sidecar 實際與 manifest／coverage 一致，含 **12,956 列、1,294 個代�
 | `credit_transactions` | 22,163 列、2,219 個代碼－日鍵、10 個日期，2026-08-26–2026-09-08 | 全列 `degraded` 且 `available_date` 為 NULL；同批 `observed_at` 是捕獲時間，不是官方發布時鐘。舊 source register 的 PIT 標記與現有列 evidence 不一致，須先核對登錄與收據。 |
 | `tdcc_shareholding` | 4,047 列、4,047 個代碼，只有 2026-09-04 一期，資料於 2026-09-10 可用 | 是單期候選且目前已舊；決策期別與首次可見日期不同。沒有歷史 endpoint 證據時只能自現有可得時間起累積，不得倒填更早 PIT。 |
 | 公司行動、停復牌及交易限制 | 正式 SQLite 無 `corporate_action_events` 表 | UI 與部分 adapter 有 fail-closed 診斷，但除權息、減資／分割、停復牌、處置／分盤等歷史公告與生效時間沒有可量測的正式 coverage。推薦標籤和回測須保留限制或排除，不能由缺價推斷停牌。 |
+
+#### 2026-11-10 大盤與產業指數最新日及原件對帳
+
+2026-11-10 以唯讀 SQLite Inspector 重新聚合：`industry_indices` 最新資料日為 `20261109`，當日 75 rows／75 個序列；`market_indices` 最新亦為 `20261109`，但只有 1 row。此前 Snapshot 將兩表最新日寫為 2026-11-06，已由此讀回更正。11/09 產業列可綁定本機 TWSE `MI_INDEX?date=20261109&type=IND` 原件：HTTP 200，capture `2026-11-09T12:36:19.828006Z`，raw 28,536 bytes、SHA-256 `4d6feebda5120370ca6dd70c249eae92554bc923499888d7aeefa7a899ece559`；75 列 rowset SHA-256 `28320f51a1cb38f13837deba229abeccb73242dddde5b78538601ef254a24d63`，與 CSV 及 SQLite projection hash 相符，projection marker `9eb4f5425b3812b19396dce6b8c5e9e36937438144acd0d4f6ea867e45ea837d` 綁定上述收據與 rowset。可是 receipt 的 `available_at`／`published_at` 為 null、official availability unknown、formal source eligibility 與 historical PIT 均 false，且來源範圍不含 TPEx／興櫃；此只證明指定日的本機原件與投影一致，不能推論正式欄逐列有可得時鐘或全市場完整。`market_indices` 雖已到同一資料日，仍無相同原件收據綁定。正式資料只讀，沒有回填或變更來源資格。
 
 `industry_indices` 的孤立日期須待 session／來源驗證，不能逕自刪除或補值。三大法人、信用交易、集保與分點資料如要擴充研究，先逐域取得來源用途／條款、官方 publication 或明確觀測 clock、market identity、coverage receipt，再決定是否准入 research-only；在此之前維持 candidate-only。公司行動與交易限制則是推薦標籤及回測的重要前置輸入，先建立事件類型、公告／生效／可得時間契約和來源覆蓋，再重新評估成熟 outcome。
 
@@ -1050,6 +1054,18 @@ MoneyDJ `broker_flows` 使用啟用追蹤的分點；E／B 是兩個獨立 Top 5
 
 原有 19 個 warning windows 的 `corporate_action_source_not_ingested` 與 `trading_restriction_source_not_ingested` 共 **38 個警告仍全數開啟**；警告解除 0、正式 SQLite 寫入 0、outcome 未改、正式來源未接受，PIT／ML 資格不變。receipt 只記錄 2026-11-06 的首次觀測時間，不能回推事件歷史首次可得時間；來源完整性仍未知。本段 TWSE 窄窗口補抓完成時，TPEx 日期篩選窗口仍未採集；其 11395／11396 當前快照在後續批次才保存，不能代替歷史窗口資料。變更交易、全額交割、漲跌停鎖死及其他來源類型仍未完整覆蓋。
 
+### 2026-11-09 TPEx 當前處置快照對正式 outcome windows 交叉核對
+
+重用既有官方 TPEx 政府開放資料 11396 擷取原件（不另發 HTTP 請求），把 8 筆當前處置列與正式 Evidence DB 中 645 筆 H5／H10／H20 outcome target windows 比對。target 覆蓋 215 個事件、日期 2026-08-06 至 2026-10-12；快照列有效期間最早自 2026-10-29 開始、最晚至 2026-11-11。按相同代碼且有效期間與 outcome window 重疊的規則，結果是 **0/645 列、0/215 事件命中**。原件 SHA-256 `93252424908d76d44f20102b427213ae9a7a366eff02ab909b0b9e8f5e27c5bc`，HTTP 200／Date `2026-11-06 12:46:16 GMT`；metadata 為[政府資料開放平台 dataset 11396](https://data.gov.tw/dataset/11396)，請求 URL 為 TPEx 官方處置資訊 CSV。資料集是目前資源快照；歷史涵蓋與逐事件首次可得時間皆未核實。交叉表 `.codex_task/tasks/nonml/root/tpex_disposition_outcome_window_crosswalk_20261109.json` SHA-256 `54d09c9c92351af970f4de2be62ae000625cdd66a34d8aa0c88ed0c62671a197`，並保留目前命中列和比對區間。
+
+**判讀界線**：0 命中只代表目前快照的有效期間晚於 645 列的目標窗口；不能推論歷史窗口沒有事件。原 645 列的公司行動／交易限制來源警告仍保留，38 個來源警告仍全數開啟；本次沒有修改 outcome、正式 DB、PIT 或 ML 資格。TPEx UI 日期區間查詢是另一來源路徑，歷史保留、授權及可得時鐘仍待核，沒有用它或第三方來源替代目前證據。
+
+#### 2026-11-10 TPEx 官方歷史處置頁候選窗口對照
+
+為補足上述「當前 11396 快照 0 命中」不代表歷史無事件的限制，另將 TPEx 官方日期區間頁查詢 `2026-08-06` 至 `2026-10-12` 的完整 rendered text（95,182 UTF-8 bytes）保存在 `.codex_task/tasks/nonml/root/tpex_disposal_outcome_window_candidate_20261110/source_page_complete_rendered.md`，SHA-256 `37d9357380faf35c74ac054c22ff35836d8ea4eea31e581827f87ab08b0f5a04`；官方頁聲明自民國 92/09 起提供處置資料，擷取 `extract_99b4c3c7f34daa62bc92169648a157c2`，日期粒度 UTC 2026-11-09。直接 HTTP 再取原件於 2026-11-09T20:11:16Z 因 DNS 失敗，沒有 status／headers/raw response bytes；該頁文字只作候選歷史證據，不是原始 HTTP custody，也沒有逐事件 contemporaneous available_at。
+
+精確比對 645 個正式 H5／H10／H20 視窗（215 事件、`2026-08-06` 至 `2026-10-12`）後，178 列來源事件中有 **5 個窗口／2 個推薦事件**落入 TPEx 處置有效期間：`3490`（公告 08-19、處置 08-20 至 08-26）命中 H5/H10/H20；`3234`（公告 08-25、處置 08-26 至 09-01）命中 H10/H20，H5 target 08-25 不命中。細節、逐列 outcome ID 與限制見 candidate [crosswalk receipt](../../.codex_task/tasks/nonml/root/tpex_disposal_outcome_window_candidate_20261110/crosswalk_receipt.json)，SHA-256 `5095f6eb1671a0aa25bdd440990b3ac63f4abb97368fadfdb72f41570b1244f19`；HTTP 限制收據 SHA-256 `0ca13f0ff83221f4c5e8baa097457f41a20c9011770545f04f938b0a243ac386`。這只涵蓋 TPEx 處置事件類別，無法證明其他 TPEx 限制、TWSE 限制、停復牌或公司行動的存在／不存在；5 個命中列仍 `ready/degraded` 且公司行動／交易限制警告保持開啟。未更新正式 outcome、未解除警告、未授予 source acceptance 或 PIT。
+
 <a id="2026-11-06-paper與持倉健康coverage"></a>
 
 ### 2026-11-06 Paper 與持倉健康 coverage
@@ -1059,11 +1075,11 @@ MoneyDJ `broker_flows` 使用啟用追蹤的分點；E／B 是兩個獨立 Top 5
 | artifact | 最新 coverage | 狀態與限制 |
 |---|---|---|
 | 正式 F: `paper_portfolio.sqlite` | 27 snapshots（2026-07-12–2026-09-07）、81 position rows；最新 snapshot 3 positions | `source_result_id`、cash、total value 和位置數量／標記價／市值／權重欄位缺值均為 0；但資料停在 9/07。 |
-| Formal Paper trade ledger | 8 events，2026-09-08 單日：6 filled、1 partially-filled、1 rejected | 8 個 `fill_id` 與 8 個 `source_event_id` 唯一。唯一缺值在 rejected row 的 `fill_price` 與 `execution_gap_bp`；沒有 9/08 後的 ledger event。 |
+| Repo 隔離 candidate trade ledger | 8 個候選事件，2026-09-08 單日：6 filled、1 partially-filled、1 rejected | 8 個 `fill_id` 與 8 個 `source_event_id` 唯一；receipt 明示 `candidate_only=true`、`formal_credit=false`、`execution_event_time_proven=false`。唯一缺值在 rejected row 的 `fill_price` 與 `execution_gap_bp`；不能當作正式成交帳本。 |
 | Position-health read model | 最新 `as_of_date=2026-10-20`、6 positions | status=`fresh` 只表示該次 10/20 refresh；`source_available_at=null`，仍有身份未證明、entry lineage 未驗證警告，沒有 11/06 baseline。 |
 | Repo 隔離 Paper candidate | 台北決策日 2026-11-06；repo 副本 46 snapshots、192 position rows，最新 snapshot 6 positions | producer status=`passed`、preopen coverage 與 calendar validation 通過，但 `candidate_only=true`、`formal_credit=false`、`broker_execution=false`、`auto_rebalance_allowed=false`、`writes_D_source=false`。seed source 與現有 F source 的 hash 相符；較早 D source continuity 未證明。 |
 
-此 11/06 candidate 的 snapshot semantics 為 `preopen_t_minus_one_mark_to_market`，T-1 資格診斷日期是 2026-11-05。狀態 artifact 未包含相同 Scheduler instance 的 PID、trigger、time window 與 exit receipt，因此自然排程歸因為 unknown；不能只憑 `status=passed` 宣稱排程已驗收。repo candidate 的 ledger 仍只有 2026-09-08 以前的 8 筆成交。
+此 11/06 candidate 的 snapshot semantics 為 `preopen_t_minus_one_mark_to_market`，T-1 資格診斷日期是 2026-11-05。狀態 artifact 未包含相同 Scheduler instance 的 PID、trigger、time window 與 exit receipt，因此自然排程歸因為 unknown；不能只憑 `status=passed` 宣稱排程已驗收。repo candidate ledger 僅有 2026-09-08 的 8 個隔離候選事件。後續正式 Paper DB 讀回確認預設 execution ledger 路徑不存在且 `PAPER_EXECUTION_LEDGER_DB` 未設定；故不得把這 8 個事件描述為 formal ledger rows，詳見下方 2026-11-09 正式資料讀回。
 
 目前 Position Health 不能隨新 Paper snapshot 一起視為更新。契約要求同一 stable `position_id` 的 snapshot 與 bounded filled-buy evidence、具名 thesis／invalidation contract、決策日以前可得的 PIT condition／Decimal metric artifact，以及驗證過的官方交易日曆；任一缺件都要保留 `unknown`／`degraded`。新版 Paper candidate 沒有同日 Health baseline，也沒有補出缺失的成交 lineage 或 thesis。
 
@@ -1074,3 +1090,210 @@ MoneyDJ `broker_flows` 使用啟用追蹤的分點；E／B 是兩個獨立 Top 5
 - Readiness `ready`／`partial` 由 blocker／warning 檢查決定，不判斷資料是否更新至今日。Paper 摘要標籤改為「資料核對（新鮮度請看日期）」，手冊同步要求依 snapshot、benchmark 與成本帳各自日期區間判讀；沒有新增 freshness 推論或改動資料讀取範圍。
 - 受控 Windows Job 最終驗收：Paper readiness 摘要測試 **1 passed**、Update Workbench regression **105 passed**、Update validator **25 passed／4 skipped**、`portfolio_view.py` `py_compile` **passed**。Job limits 讀回為 8 GiB／12 processes；程序樹、child handles 均關閉，Job peak 最高約 1.60 GiB。第一輪的 Paper 測試斷言誤預期 `ready`，但 fixture 因缺 benchmark／成本帳而正確回傳 `partial`；同輪另有一筆 Update test 因暫存路徑過深觸發 Windows 路徑錯誤，validator 預設 log 路徑也遇到權限拒絕。修正斷言並改用系統 temp 與隔離 validator log 位置後完成重跑。原始輸出留在 ignored `.pytest-owned-temp/tasks/baldr-pre-ml-data-readiness-20261105-01/ui_copy_clarity_20261107/`。
 - Repo-scope mypy 檢查 1,167 個來源檔，仍有 3 個既有錯誤：`app_module/task_scheduler_receipt_binding.py:314`、`app_module/gate2_operation_day_package.py:278`、`data_module/portfolio_ml_dataset_assembler.py:3642`；沒有修改上述檔案，也沒有 scoped diagnostic。此文案修正不更新正式 snapshot、ledger 或 Health freshness；既有資料日期與 candidate-only 限制維持不變。
+
+#### 2026-11-09 3712 官方更正版本正式讀回
+
+對 2026-10-12 MOPS 更正公告取得並驗證 `t05st01` 清單／詳頁原件後，使用精確 raw SHA 綁定的 `formal-availability.v2` mapping，追加 `3712/2026-01` 與 `2026-02` 兩列新來源版本。正式讀回分別為 864,154、424,909（新台幣仟元），公告日 2026-10-12、保守可得日 2026-11-10，品質 `observed`；舊 static snapshot 來源列未覆寫，仍保留原數值與 `degraded`。新版本不授予 2026-11-10 前 PIT 可見性，也沒有把 MOPS 更正詳頁稱為 F22 明細核驗。mapping 備份與 SQLite online backup 已保留；writer 驗證 SQLite 備份 `quick_check=ok`，正式 mapping／DB 逐筆讀回與 Job 收據見 [2026-11-09 月營收／季報缺件呈現](BALDR_MONTHLY_REVENUE_STATEMENT_GAPS_20261108.md#2026-11-09-3712-官方更正版本回填)。
+
+<a id="2026-11-08-2330-q2-官方完整財報數值橋"></a>
+
+#### 2026-11-08 2330／2026-Q2 官方完整財報數值橋
+
+2330/2026-Q2 的 172 列候選曾有四項現金流差異。2026-11-08 改以 TSMC IR 官方完整英文合併財報（65 頁）逐行核對後，四列都找到精確的多行合計／淨額橋：A32230 = 應計費用及其他流動負債 −28,028,952 + 薪資及獎金應付款 +6,087,882 = −21,941,070；A32990 = 應計員工分紅及董事酬勞 +70,327,983 + 其他非流動負債 +102,502,167 = +172,830,150；B09900 = 衍生工具除列 −4,344,665 + PPE 政府補助 +590,398 = −3,754,267；C01200 = 公司債發行 +35,600,000 + 發行交易成本 −36,448 = +35,563,552。以上均為新台幣仟元、2026 上半年累計，與 T164 候選值相等；報表相關現金流明細在官方 PDF 第 7–8 頁。[完整官方財報](https://investor.tsmc.com/sites/ir/financial-report/2026/TSMC%202026Q2%20Consolidated%20Financial%20Statements_E_2.pdf)
+
+此結果將四列的「內容數值差異」由未解更新為 exact aggregate/net reconciliation；它們不是 PDF 單列同名直接對應。特別是 C01200 必須保留交易成本扣除後的淨額語義。後續核對到台積電官方[財報目錄](https://investor.tsmc.com/english/financial-reports) 的 `2026 Six Months` 連至同一份完整英文合併財報（65 頁），且官方[財務日曆](https://investor.tsmc.com/english/financial-calendar)列出 2026-07-16 第二季結果說明會；官方[第二季發布稿](https://investor.tsmc.com/english/encrypt/files/encrypt_file/qr/phase4_reports/2026-07/887682617ea280c69ee0bbec7665804756464837/2Q26%2BEarningsRelease_WoG.pdf)亦標示 2026-07-16。這些網頁證據補強官方來源身分與日期，但 65 頁 PDF bytes／hash 尚未進入本機候選 custody。另有一份官方 IR 四頁財務報表 PDF 的固定下載收據（SHA-256 `a55d6aca73ba6246385d885fbb41a4efa55c92033cb644b48fda671814e0754f`；receipt SHA-256 `ffa03fef8a4dff69e152ee76b7a1ff74d7a3a1a14bb685c625e426be5affaab9`；Last-Modified `2026-07-15T03:22:12Z`），但該四頁候選仍標記 `candidate_only=true`、`source_use_accepted=false`，不能替代完整報表 bytes 或來源接受。完整報表 bytes/hash 與橋接公式／頁碼已於 2026-11-09 後續保存至本機 candidate receipt；candidate disposition、單一 numeric source-version／公告可得時間鏈及來源接受審查仍未完成；正式 `fundamental_statement_items` 不回填，仍為 0，PIT／Gate／ML 資格不變。Paper freshness 仍維持正式 DB 停在 2026-09-07、自然排程證據待核；不可用 candidate snapshot 抵正式資料。
+
+<a id="2026-11-10-2330-q2-current-observations"></a>
+
+#### 2026-11-10 2330／2026-Q2 current-observations 最新版本讀回
+
+以 SQLite Inspector 唯讀重查 `fundamental_current_observations` 的 2330／2026-Q2 rows。歷史版本總計仍為 161 列、11 個來源版本；最新官方 MOPS current-HTML v3 捕獲提供 42 個不同項目：
+
+| 報表 | 最新項目數 | period basis | basis_verified | aggregate_feature_eligible |
+|---|---:|---|---:|---:|
+| 資產負債表 | 16 | `period_end` | 1 | 0/16 |
+| 綜合損益表 | 19 | `year_to_date_cumulative` | 1 | 0/19 |
+| 現金流量表 | 7 | `unknown` | 0 | 0/7 |
+
+最新各來源捕獲時間為 2026-10-05 01:03–01:05 UTC。這 42 個項目可作 current-only 呈現資料的存在證據，但現金流量報表基礎未核，全部 42 列均不具 aggregate feature eligibility；它們不是 172 列 T164 candidate 的逐列版本橋，不能替代正式 `fundamental_statement_items`、歷史 available-at 或 source acceptance。沒有寫入任何資料。
+
+<a id="2026-11-09-formal-non-ml-gap-readback"></a>
+
+### 2026-11-09 正式 SQLite 非 ML 缺口唯讀複核
+
+依 `TWStockConfig` 設定（`DATA_ROOT` 未覆蓋，使用預設 `F:/Min/Python/Project/FA_Data`），以 `mode=ro` 開啟 `F:/Min/Python/Project/FA_Data/sqlite/twstock.db` 並設定 `PRAGMA query_only=ON`。本次讀回為 5,384,328 筆 `daily_prices`，最新日期 `20261106`；其中 1,916 筆四個 OHLC 全空，978 筆另有正成交股數，分布於 308 個代號／470 個日期。`fundamental_monthly_revenues` 有 251,232 筆 observed、719 筆 degraded；719 筆公告日全空。`2330/2026-Q2` 在正式 `fundamental_statement_items` 仍為 0 列、0 個 source version。這些數字與 Snapshot 相符，沒有新增可安全回填的逐鍵原件證據；本次未寫正式產品資料。
+
+以同一受控唯讀腳本續查正式 Paper DB `F:/Min/Python/Project/FA_Data/output/paper_portfolio/paper_portfolio.sqlite`：27 snapshots，最新 `paper-main-20260907` 有 3 筆持倉，`cash=341000.00`、`total_value=487600.00`；預設 ledger `F:/Min/Python/Project/FA_Data/output/paper_execution_eod_replay/paper_trade_ledger.sqlite` 不存在，`PAPER_EXECUTION_LEDGER_DB` 未設定。這支持「正式 Paper 缺新鮮 snapshot 與 formal ledger path」的判讀，但不證明任何排程狀態。第一版擴充查詢因 scratch 腳本未設定 Paper connection 的 row factory 而退出 1，正式資料未變；原收據 `.codex_task/tasks/nonml/root/single_owned_qa_9fa1a6b4d7004cc080f451a0bfb6bd26/receipt.json` SHA-256 `83e85a1586479b6dd3704255ac8070b084e43825fb920a3073253389ce09c0b6` 保留。修正後最新版受控 Job receipt：`.codex_task/tasks/nonml/root/single_owned_qa_a33801e4f35c4ae1ab5b4fb36bae2f0b/receipt.json`，SHA-256 `76dd6d23a7836357fdb6ea91c66f7edac83ce7d487be0dd87db892e745c6d5df`；8 GiB／12 processes 上限讀回通過、剩餘 PID 0、handles 關閉。唯讀 SQL 腳本位於 `.codex_task/tasks/nonml/root/audit_formal_nonml_gaps.py`。本機 `HttpClient` 嘗試取得 TSMC IR PDF 時 DNS 回報 `No such host is known`；網頁 PDF 文字可供人工核值，但未取得本機 PDF bytes／SHA，不能完成 hash-addressed custody 或將候選列升為正式季報。
+
+#### 2026-11-09 OHLC 全空鍵與既存月別原件交叉核對
+
+在上述正式 SQLite 1,916 個四 OHLC 全空鍵之外，另核對既存候選目錄 `output/arena_missing_stock_open_recovery_20261108_v3/`。Root 以唯讀 SQLite Inspector 分兩頁讀回全部 1,916 個 `(日期, 證券代號)` 鍵（第一頁 1,000、第二頁 916；邊界分別從 `20140102/0058` 到 `20261106/5906`），並核對目錄 manifest／計畫原件：`query_plan_v3.csv` SHA-256 `a95810e18873e25b4eb192927bf796165852eafa1f4140f46463cc7ab6424e18`，`run_manifest_v3.json` SHA-256 `baf9b76d9d260af71222f5624485106aa0b08b8fb024e6c2fec525ef237457c1`；完整計畫有 5,184 個 symbol-month query groups。第一版只解析 7 個 JSONL 中 412 個 completed groups，曾報精確鍵交集 0；**該零命中結果已撤回**，因為解析器不支援 TWSE payload 使用的 top-level `fields/data` 結構。故此早期 412-group crosswalk 不能證明無命中或無正值；正確解析的全量結果待下方重算。候選原件採 2026-11-08／09 捕獲時間。
+
+這些回應是 TWSE／TPEx 官方 afterTrading 月表候選，用於查歷史日與代號 OHLC；候選原件不是 formal daily-price custody，捕獲時鐘也不是歷史首次可得時間，尚未核實一般盤／零股 session 語義，故即使日後找到正值也須先做來源與價格口徑審查。本段為當時 412/5,184 groups 的進度紀錄；其餘 4,772 個 group 後續已完成擷取，結果與修正後解析狀態見下方 v3 追查。正式 SQLite 未寫入，產品資料與候選封包未修改。
+
+2026-11-09 的初版 JSONL crosswalk 曾將可解析 response 與正式 1,916 個缺值鍵比對為 0 個精確鍵；**此零命中結論已撤回**：TWSE payload 使用 top-level `fields/data`，舊解析器只支援 `tables[].data`，因此該解析器不能證明無命中或無正 OHLC。用正確 payload shape 重做後，crosswalk `.codex_task/tasks/nonml/root/ohlc_month_query_crosswalk_20261109.json` SHA-256 `69e192121c69247126d56d35df012704c01c958de690e4bda6ee20f89f672a05` 驗證 2,583 個 unique raw response hash，mismatch 0；全部 5,184 query groups 均完成，但這個 query plan 只涵蓋 1,916 正式缺值鍵中的 **6 鍵／12 個 TWSE+TPEx market groups**。這 6 鍵的四 OHLC 原文全為 `--`，沒有正值，且已包含在 1,663 個本機日線 CSV 命中鍵中；相對該 CSV 封存交叉表的新增命中為 0。其餘 1,910 鍵不在此歷史月表 query plan 內，不能據此推論查無來源。正式 SQLite 未寫入。
+
+#### 2026-11-09 推薦 outcome dry-run 嘗試
+
+沿既有 `scripts/calculate_forward_outcomes.py --dry-run --windows 5,10,20,60` 唯讀試算全部推薦事件。受控 Job 在 600 秒期限到達時以 exit `124` 終止；receipt `.codex_task/tasks/nonml/root/single_owned_qa_a8567626c9054dc0a81673ea832b225e/receipt.json` 記錄 Job 剩餘程序為 0、Job／process handles 關閉、mutex 釋放，正式產品未寫入。因子程序未完成，沒有 outcome 計算結果可採用，也沒有新 outcome row。這次範圍包含全部推薦事件與四個 horizons；下一輪應以唯讀查出的 215 個無 outcome event IDs 限定至已成熟 H5/H10/H20，再評估是否可完成候選輸出。此試算不補足公司行動、交易限制或逐列行情來源時鐘；即使候選算出也須保留相應 degraded／unknown，不能當成正式可用績效。
+
+#### 2026-11-09 缺件 recommendation outcomes 隔離候選預覽
+
+以唯讀 Evidence tool 重讀 `recommendation_included`：286 個事件、71 個已有事件含 284 筆 outcome，另有 215 個事件沒有 outcome row。將這 215 個精確 event IDs（allowlist SHA-256 `8bb99f51f59f2e2162ddbe0f45e5477dfd8449cfb5ad1332f9381804a75a8043`）傳入現有 `ForwardPerformanceService`，只試算已成熟 H5／H10／H20；`EvidenceEventRepository(read_only=True)`、`dry_run=True`，沒有 upsert 正式 SQLite。候選 JSON 位於 `.codex_task/tasks/nonml/root/missing_recommendation_outcome_preview_20261109.json`，SHA-256 `c277a333ded111bc832fee657c209f600afb6517daf99d65239f835d857556dc`；受控 Job receipt `.codex_task/tasks/nonml/root/single_owned_qa_db089501c836448f8b12c5e87704a715/receipt.json` SHA-256 `9edb468067c869a2aa9022499c514eee515d71d8707661697a16cd5a953be25f`，內層工作 exit 0、Job PID 清空、handles 關閉、mutex 釋放。Runner 在把中文診斷輸出到 CP1252 主控台時另報 `UnicodeEncodeError`，不影響已完成的內層 receipt 或候選檔；主控台退出碼不作成功證據。
+
+逐列 readback 確認 645 個 `(event_id, window_days)` 唯一組合（H5/H10/H20 各 215），全部有事件收盤與目標收盤、目標日期不晚於 2026-11-09、狀態 `ready`，價格缺失／未成熟／無事件價均為 0。**645 列品質全為 `degraded`**：每列皆警告 `corporate_action_source_not_ingested` 與 `trading_restriction_source_not_ingested`；另 18 列警告缺產業 benchmark。官方成熟日曆是年曆 `annual_plan_only`，未涵蓋臨時休市事件。故這批候選可用於隔離檢查，不等同來源完整、PIT 合格、正式接受或已修復績效標籤。2026-11-09 已依 Owner 對精確 645 列的授權，以 INSERT-only 追加正式 Evidence DB；精確數量與逐列獨立唯讀回讀見[正式 append 收據](../../.codex_task/tasks/nonml/root/recommendation_outcome_append_645_receipt_20261109.json)。追加沒有清除任何來源警告或給予 ML credit。
+
+同日再以相同 215 event ID allowlist 對 H60 單獨執行唯讀 dry-run（資料截點仍為 2026-11-09）。215 筆皆有完整 identity／事件行情，但 outcome 狀態為 `43 ready`、`167 insufficient_future_data`、`5 missing_price`；43 筆品質全部 `degraded` 並同時帶公司行動／交易限制來源未接入警告，其中 4 筆另缺產業基準。H60 隔離候選 `.codex_task/tasks/nonml/root/missing_recommendation_h60_preview_20261109.json` SHA-256 `431ca3c240f663f12bccf1033661433fd06a9099bc49f47dd1e2c8307c675093`；受控 Job 收據 `.codex_task/tasks/nonml/root/single_owned_qa_1d95e6d9e4b041e4b029bd30d8e9973a/receipt.json` SHA-256 `688a5fd292a908d2c07d382a09ffbe92c8e1d2844782861d3d573ebba41ed082`。Job 8 GiB／12-process limits readback 通過、無殘留 process、未強制清理。此 dry-run 沒有寫 Evidence DB、沒有改 outcome、沒有授予 source acceptance 或 ML credit；僅 43 筆 H60 可計算不代表其績效品質已足夠。
+
+#### 2026-11-10 H60 成熟度重新試算（資料截點 2026-11-09）
+
+由於台北日期已進入 2026-11-10，但正式 `daily_prices` 最新日期仍為 2026-11-09，本次以顯式 `data_as_of_date=2026-11-09` 對相同 215 個事件重做只讀 H60 dry-run，避免把尚未有行情的 11/10 當成資料日。結果為 `48 ready`、`167 insufficient_future_data`、`0 missing_price`；48 列全為 `degraded`，皆保留公司行動／交易限制來源未接入警告，其中 4 列缺產業基準。相較 11/09 預覽，事件成熟及可取價格的候選數增加 5 列；這不是正式 outcome 更新，也不代表 source acceptance 或 ML credit。隔離候選 `.codex_task/tasks/nonml/root/missing_recommendation_h60_preview_20261110.json` SHA-256 `a90977cf85e97e8a5059ab7d1905909f5fdd6dd99e723cc3fec20ff10a446f0a`；`formal_database_written=false`、`pit_eligible=false`。本次僅 dry-run，正式 Evidence DB 未寫入。
+
+#### 2026-11-10 H60 成熟度重算（資料截點 2026-11-10）
+
+正式日線已更新至 2026-11-10，故以同一份凍結的 215 個 `recommendation_included` event ID allowlist 執行 H60 唯讀 calculator dry-run，資料截點採 2026-11-10。215 個事件全部掃描，結果為 **63 `ready`、152 `insufficient_future_data`、0 `missing_price`**；63 個 ready 全為 `degraded`，仍各帶 `corporate_action_source_not_ingested` 與 `trading_restriction_source_not_ingested`，另有 5 列缺產業 benchmark。相較 11/09 資料截點的 48 個 ready，新增 15 個已成熟候選；這只更新成熟度／可計算性，沒有清除來源警告、接受來源或授予 ML 資格。隔離候選 `.codex_task/tasks/nonml/root/missing_recommendation_h60_preview_20261110_asof_latest.json` SHA-256 `eaab0ce0b9453334057c71e2cf4003c8741c0a2d6b57ec61ce751e97473bca46`；事件 ID 清單 SHA-256 `8bb99f51f59f2e2162ddbe0f45e5477dfd8449cfb5ad1332f9381804a75a8043`。受控 Job 收據 `.codex_task/tasks/nonml/root/single_owned_qa_6c05797e9daf4eae9da3f583c20f8001/receipt.json` SHA-256 `4171c1b16a64ff0118b93f1a195f78a9fd3f18b904fc0069376e2d20f38b824a`，exit 0、8 GiB／12-process limits readback 通過、Job 無殘留程序且未強制清理。`formal_database_written=false`、`source_acceptance_granted=false`、`pit_eligible=false`；未寫正式 Evidence DB。
+
+<a id="2026-11-09-missing-outcome-official-action-candidate-crosswalk"></a>
+
+#### 2026-11-09 缺件 outcome 與官方公司行動候選窗口對照
+
+以相同 215 event IDs 與 H5/H10/H20/H60 隔離 preview 對照本機官方事件 candidate `events.jsonl` 共 6,222 列，嚴格按相同證券、`event_date < Asia/Taipei(effective_at).date() <= outcome target date` 比對。根據 canonical event／manifest SHA-256（`events.jsonl`：`c506024a48d0fe8f1c143bd6fa21af40ede4df347bade57e6ab6820750495d49`；manifest file：`bea58eb7da141f000fe7c10e2031d69685fb3e71addd140dd1c23e8be8eea45b`），符合窗口共 86 個 event-window candidate rows、涉及 35 個 recommendation events：H5 12、H10 18、H20 21（其中 20 筆 TWT49U、1 筆 TWTAUU）、H60 35（其中 34 筆 TWT49U、1 筆 TWTAUU；H60 為 13 ready、22 insufficient-future-data）。另有 12 個同日生效的候選列（`1339/2026-08-27`、`1453/2026-08-28`、`1709/2026-08-28` 各命中 H5/H10/H20/H60）依現有 `CorporateActionPolicy` 的 start-exclusive 窗口排除；它們不計入 86。
+
+候選交叉表只記錄公司行動候選與 outcome 窗口的日期重疊，不確認收益應如何調整，也不表示候選 source 已被正式接受。這 86 列只涉及 35/215 事件，候選 source 只有 TWSE TWT49U 除權息結果與 TWTAUU 減資結果；本批沒有 disposition／periodic-call-auction／full-delivery／limit-lock 等交易限制證據。事件候選 `available_at` 使用生效日台北日終保守時鐘，捕獲時間晚於多數研究事件；不能回推 source 在歷史 decision time 已可得。故 645 個 H5/H10/H20 outcome 上的 `corporate_action_source_not_ingested`、`trading_restriction_source_not_ingested` 等警告均不解除。645 列已依明確授權 INSERT-only 追加至正式 Evidence DB，獨立唯讀回讀 645/645 筆身份、品質與警告均核實；詳見[正式 append 收據](../../.codex_task/tasks/nonml/root/recommendation_outcome_append_645_receipt_20261109.json)。沒有改變 PIT／正式來源接受或 ML 資格。唯讀 candidate crosswalk `.codex_task/tasks/nonml/root/recommendation_outcome_candidate_action_crosswalk_20261109.json` SHA-256 `b2cab5d30c6f15bdb27fe33b4e444b9784665f019b5709227048710ad73b2cb2`；受控 Job 收據 `.codex_task/tasks/nonml/root/single_owned_qa_8bd282f9337a48019cd6327608b3ac36/receipt.json` SHA-256 `8ebbea29c0db0c5dc26722da3aab635e99fedce69de63f9d1add2b831e56b9cb`。Job 8 GiB／12-process limits readback 通過、無殘留 process、未強制清理。
+
+#### 2026-11-09 正式 SQLite 即時缺口讀回
+
+使用唯讀 SQLite Inspector 重查正式資料：`daily_prices` 有 **1,916** 列四個 OHLC 全為 NULL，其中成交股數大於 0 的 **978** 列；`evidence_events` 中 `recommendation_included` 有 **215** 個事件尚無任何 `evidence_outcomes` row。與既有隔離候選預覽的事件清單一致；本次只核對 aggregate counts，未寫資料、未重算 outcomes，也未改變來源警告。這是 2026-11-09 即時讀回，不能用來推斷 1,916 個鍵都能由本機原件修復；先前已精確核對的 103 鍵仍全無正值 OHLC，另 1,813 鍵尚未在已檢來源中匹配；此數字為正確解析交叉表完成前的狀態，不代表全部可用來源已查無。歷史月表 query groups 後續已全部完成，見下方 v3 記錄。
+
+#### 2026-11-09 duplicated OHLC field check
+
+同日再以唯讀 SQLite 查詢檢查 `daily_prices` 的英文字段 `Open/High/Low/Close/Volume`，四個中文 OHLC 全空的 1,916 列中，英文字段完整 OHLC、任何 OHLC 或 Volume 有值均為 **0**。再以相同日期／證券代號精確連接 `technical_indicators`，1,916 個鍵全數有投影列，但完整 OHLC 與任何 OHLC 值均為 **0**。因此這兩組表內別名／投影沒有可直接恢復的價格；正式行情表未更新。
+
+#### 2026-11-09 歷史月表來源完成查詢 v3
+
+後續受控唯讀 capture 已完成全部 **5,184/5,184** 個歷史月表 query groups；最後 batch receipt `output/arena_missing_stock_open_recovery_20261108_v3/batch_receipts/batch_20261109T075115030811Z.json` SHA-256 `9af02e8f0afb03979d7b0f4ff3f95e357232512cf8a4c2d8e816cccc09aace16` 記錄本批新增 4,772 groups、剩餘 0、正式資料庫未寫入。Query plan `output/arena_missing_stock_open_recovery_20261108_v3/query_plan_v3.csv` SHA-256 `a95810e18873e25b4eb192927bf796165852eafa1f4140f46463cc7ab6424e18`；run manifest `output/arena_missing_stock_open_recovery_20261108_v3/run_manifest_v3.json` SHA-256 `baf9b76d9d260af71222f5624485106aa0b08b8fb024e6c2fec525ef237457c1`。正確解析後的隔離 crosswalk 見上方同日重做結果：2,583 unique raw response hashes 全通過、精確鍵 6、正值 0；6 鍵均已存在於日線 CSV 交叉表，沒有增量回復值。計畫只涵蓋 1,916 個正式缺值鍵中的 6 鍵，其他 1,910 鍵不在該計畫查詢範圍。此 capture 沒有寫正式 DB 或取得歷史 PIT／來源接受資格。
+
+#### 2026-11-09 官方每日行情候選原件交叉核對
+
+再將正式 1,916 個空 OHLC 鍵與 23 組官方 prospectively captured daily source manifests（TWSE／TPEx 共 46 組 raw／receipt）逐列對照。隔離 crosswalk `.codex_task/tasks/nonml/root/ohlc_daily_candidate_crosswalk_20261109.json`（SHA-256 `e582af3b023870095b9679a140f7acaa53d9ab0868427a145ad6ee9c4b51a166`）記錄 46 組 raw 與 46 組 receipt-file hashes 全部吻合、hash mismatch 為 0，並命中 **69 個唯一正式缺值鍵**；69 鍵全來自 TWSE「每日收盤行情（全部）」原件，四個原始欄 `開盤價／最高價／最低價／收盤價` 均為字面 `--`，不是可回填數值；TPEx 此批精確鍵命中為 0。這 69 鍵是既有 99-key 標準 custody 對照範圍的子集，不是新增可修復鍵。candidate 的 `available_at` 只代表抓取／完成時鐘，`historical_pit_eligible=false`、`formal_credit=false`；故它能證明該次官方回應沒有價格，不能代替歷史首次可得時間或正式來源接受。此輪正式 OHLC 可安全回填數仍為 **0**，未寫正式 DB。
+
+#### 2026-11-09 零股時段分流樣本
+
+為釐清「成交量大於 0、一般 OHLC 卻全空」是否為欄位錯漏，透過官方 TWSE 端點做兩鍵研究性核對。`2438/2014-01-02` 的[每日收盤行情（全部）](https://www.twse.com.tw/rwd/zh/afterTrading/MI_INDEX?date=20140102&type=ALL&response=json)列成交股數 `964`、四個一般 OHLC 欄均為 `--`；同日[盤後零股交易行情](https://www.twse.com.tw/rwd/zh/afterTrading/TWT53U?date=20140102&response=json)列成交股數同為 `964`、零股成交價 `2.45`。`1541/2026-09-16` 的一般行情列成交股數 `8,000`、四 OHLC 為 `--`；同日盤後零股列成交股數 `8,000`、零股成交價 `20.65`。這兩個精確鍵證明：至少部分有量缺 OHLC 列其實對應零股成交，價格存在於獨立時段來源；零股單一成交價不是一般盤的 Open／High／Low／Close，不可填入正式一般 OHLC 欄位。此為網頁擷取摘要，未保存原始 response bytes／HTTP receipt，亦未取得可寫入正式庫的來源授權；依既有來源目錄，TWTC7U／TWT53U 屬訂閱型資料產品，故此結果只可收窄根因，不構成 formal source custody、PIT 或正式回填。
+
+#### 2026-11-09 正式日線 CSV 封存交叉核對
+
+再依正式 1,916 個缺值鍵所屬的 **470 個日期**唯讀掃描本機 `FA_Data/daily_price/` 與 `FA_Data/daily_price_tpex/` 日期分片：預期 TWSE／TPEx 共 940 個 date/venue files，現存 929 個，缺 11 個（全為週六 TPEx 檔）。隔離 crosswalk `.codex_task/tasks/nonml/root/ohlc_daily_csv_archive_crosswalk_20261109.json` SHA-256 `52acc7b56e1529b0076d4a26d368f5672b92b572121f71d745b880cc27d25abb` 記錄 929 個已讀 CSV 的 SHA-256 與逐鍵來源欄值；精確 row 命中 **1,663 鍵**、跨市場重複鍵 0，均在 TWSE CSV，TPEx 命中 0。這 1,663 列中 **978 列成交量為正、685 列為零量**；但 1,537 列四 OHLC 欄都是空字串，126 列四欄都是 `--`，任何正值 OHLC 命中與四 OHLC 全正命中均為 0。其餘 253 個正式缺值鍵在可讀同日 CSV 中沒有代碼列；後續以 18 份官方歷史 session 原件逐鍵比對補足這 253 鍵，raw／receipt hash 18/18 一致，但四價仍全無正值。隔離覆蓋摘要 `.codex_task/tasks/nonml/root/ohlc_null_key_source_coverage_summary_20261109.json` SHA-256 `afad884f3dbdee43916a9e24add65c17ad2dff76cf3eefb9192e02a3cf62c6e6` 記錄 CSV 1,663 鍵＋官方 session raw 253 鍵＝正式 allowlist 1,916/1,916；253 鍵都落在 9 個週六日期且正式成交量為零。覆蓋完整不等於正式 source acceptance、upstream custody 或 historical PIT 資格；也不授權刪列或改判休市。
+
+
+<a id="2026-11-10-ohlc-market-index-source-readback"></a>
+
+#### 2026-11-10 OHLC 與市場指數來源讀回
+
+SQLite Inspector 重新唯讀聚合正式 `daily_prices`：**5,386,310 列、2,218 檔，日期範圍 2014-01-02 至 2026-11-09**。四個 OHLC 全為 NULL 的鍵仍為 **1,916**，其中成交股數大於 0 的為 **978**。此為目前正式表的更新截面，較 11/09 記錄的 5,384,328 列／最新日 11/06 新增了後續日線資料；本次只讀、沒有改資料。
+
+對既有來源候選的範圍重核結果：
+
+| 已檢來源 | 精確缺值鍵命中 | 非空 OHLC 可補值 | 限制 |
+|---|---:|---:|---|
+| 本機逐日 CSV 封存 crosswalk | 1,663 | 0 | 全數四價為空字串或 `--` |
+| 官方歷史 session raw／receipt crosswalk | 253 | 0 | 18/18 raw hash 對 receipt；253 鍵皆零量、落在 9 個週六日期；不具 source acceptance／historical PIT 資格 |
+| 官方每日行情候選（46 組 raw／receipt） | 69 | 0 | 69 鍵原始 OHLC 均為 `--`，hash mismatch 0 |
+| 官方歷史月行情 query plan | 6 | 0 | 5,184/5,184 groups 完成、2,583 個 unique raw hashes 驗證；只涵蓋這 6 個缺值鍵 |
+| `technical_indicators` 同日期／代碼精確鍵交叉核對 | 1,916 | 0 | 1,916 鍵皆有對應列，但沒有一列具備完整四價；不能作為 OHLC 回填來源 |
+
+上述本機證據聯集已逐鍵涵蓋 **1,916/1,916** 正式四 OHLC 全空鍵；官方歷史月行情 query plan 命中的 6 鍵已包含在 CSV 集合內，沒有新增覆蓋或正值。此結論只表示目前核過的候選來源都沒有可安全補入的一般 OHLC，並不等於全部官方來源都已查無，也不授權修改正式列。正值零股價、字面 `--`、週六零量及缺檔都不自行轉成價格、休市或刪除決定。
+
+#### 2026-11-10 最新日線截面兩筆全空 OHLC
+
+正式 SQLite 最新資料日已前進至 `2026-11-10`。唯讀 Inspector 聚合為 **5,388,277 列、2,218 檔**；四個 OHLC 全為 NULL 的鍵 **1,918**，其中 **979** 列成交股數大於 0。按資料日切分，2026-11-09 以前仍是 1,916 鍵／978 個正成交量鍵；11/10 日線新增兩鍵：
+
+| 鍵 | 正式日線欄值 | 來源核對／處置 |
+|---|---|---|
+| `1538/2026-11-10` | 成交股數 8、成交筆數 3、成交金額 57；四 OHLC NULL | 本機當日日線 CSV 也為四欄空值，該檔 97,888 bytes、SHA-256 `5D67BC1451B3E43A7312F23272CF1BAE8724F2E712C277453D2EC7EA46EC7BE9`。[TWSE 當日 MI_INDEX 報表](https://www.twse.com.tw/exchangeReport/MI_INDEX?date=20261110&response=html&type=ALLBUT0999)網頁搜尋讀回列出相同成交欄位及 OHLC `--`；但本次沒有保存該次官方 response bytes／receipt，因此只作來源值交叉核對，不能補造一般盤 OHLC。 |
+| `2314/2026-11-10` | 成交股數、成交筆數、成交金額皆為 0；四 OHLC NULL | [TWSE 官方市場公告](https://wwwc.twse.com.tw/IIH2/zh/announce/)（115/11/09，字號 `臺證上一字第1151804570號`）明載台揚普通股自 115/11/10 起暫停交易；[當日 MI_INDEX 報表](https://www.twse.com.tw/exchangeReport/MI_INDEX?date=20261110&response=html&type=ALLBUT0999)搜尋讀回亦為 0/0/0、OHLC `--`。此為暫停交易／零成交，沒有應可回填的成交 OHLC。 |
+
+因此新增兩鍵都沒有可安全回填的四價；1538 保留為「有成交但來源 OHLC 未提供」待處置，2314 保留為官方暫停交易的零成交／無價格觀測。兩者未改正式列、品質或 Universe。報告中截至 11/09 的 1,916 鍵候選來源聯集，不代表涵蓋新資料日；11/10 的兩筆尚未納入 1,916 鍵 historical crosswalk。
+
+另以 [TWSE 盤後零股交易官方頁](https://wwwc.twse.com.tw/en/trading/historical/twt53u.html)查詢 2026-11-10，該頁列出 1538 盤後零股成交股數／筆數／成交金額皆為 0，成交價 `--`。這只排除「盤後零股」作為這 8 股成交的來源解釋；不涵蓋一般盤零股撮合，也不是當日日線原件／收據，故不變更 1538 的待處置狀態或回填判定。
+
+#### 2026-11-10 價格選股五筆 UNKNOWN 名錄與行情來源複核
+
+隔離 P01 價格快照的五筆未知鍵均為 2026-10-16，代碼 `1470`、`1538`、`2321`、`2910`、`5906`；逐列原因是 `price_current_session_missing` 且 `source_close=None`。具名唯讀結果 `output/tasks/baldr-completion-resume-20261014-01a13cf9/p01_full_price_lineage_readonly_v4_result.json` SHA-256 `c1dca8a015cb4e8d74f8d0a7533ea95ae8d1baff06022ceaa1d26f376f5191ff`；結果雖為 `status=pass`，仍明示 `source_use_accepted=false`、`historical_pit_eligible=false`，只驗證 1,951 列研究 cohort 及已知價值的一致性，不裁定五個缺價是否為零成交或當日不可交易。
+
+候選名錄 `output/historical_issuer_denominator_research/2024-Q2-pilot/20261106T064007121Z-6e018d97/candidate_listing_status_rows_2024-06-30.csv` SHA-256 `1c35e14ecedac7d783a1db8031a244ce0656576915e55dcd926bab7116837b33` 以 2026-11-05 現況名錄回推 2024-06-30，將五碼列為 `candidate`，其上市日分別為 1470 `1999-05-21`、1538 `2002-08-26`、2321 `1991-11-08`、2910 `1996-12-30`、5906 `2011-10-24`；同一列均標 `actual_tradability_verified=false`、`formal_database_eligible=false`、`pit_eligible=false`。
+
+另找到非 ML 資料接收任務保存的 TWSE [MI_INDEX 全市場日報原件](https://www.twse.com.tw/rwd/zh/afterTrading/MI_INDEX?response=json&date=20261016&type=ALL)：`output/tasks/baldr-data-intake-20261020/raw/twse_mi_index_20261016.json`，5,306,402 bytes、SHA-256 `716a167a1a26ab40ecb16acf08b0355e604b0f9d1f0f8ff9f73c738544110be2`，HTTP 200；metadata manifest SHA-256 `d9f5b6001116c38c28f3975a79ed350e667c5dfa55cf0d559df6713fa0d34fe3`。它列出該日四個上市代碼：1470 與 2910 成交股數皆為 0；1538 成交股數 1、成交金額 8；2321 成交股數 1,496、成交金額 37,662；四碼的開高低收均為 `--`。Manifest 將捕獲時間記為 `download_timestamp_taipei=2026-10-20T11:23:47.290355-07:00`（欄位名稱與時區 offset 不一致），只能採精確字串作為本機首次觀測時鐘；捕獲晚於 10/16 決策日，不能當作當日 PIT 或發行前可得證據。
+
+進一步讀回正式根的 TPEx [10/16 官方日行情原件](https://www.tpex.org.tw/www/zh-tw/afterTrading/otc?date=2026%2F10%2F16&type=EW&response=json)：`F:\Min\Python\Project\FA_Data\output\scheduled\daily_price_source_custody\tpex\20261016\aca991ce5dfa76c7\raw_response.bin`，146,092 bytes、SHA-256 `aca991ce5dfa76c73c97bea3072b22dd85842f9c975930f4de686188bc6958fd`；同目錄 `receipt.json` SHA-256 `8935ba95b0aad652cb954ac9c3eaeffb0900cfe2727afcdc6d901225a8628368`，HTTP 200、`row_count=865`、source date `2026-10-16`、`available_at=2026-10-16T11:20:42.151874+00:00`（台北 19:20:42）。Receipt 明列 `historical_pit_status=prospective_capture_only`、`formal_source_contract_eligible=false`、`decision_cutoff_comparison=not_declared`。原始 response body 不含 `5906` 或 `台南-KY`；同日正式 TPEx CSV `F:\Min\Python\Project\FA_Data\daily_price_tpex\20261016.csv` 為 79,222 bytes、SHA-256 `f3943c901daf58597f85b834315f790a023d7f14da6403d01aee83f487d2f403`，也沒有 `20261016,5906,` 精確列。相對地，正式 `daily_prices` SQLite 唯讀查詢有 `5906/20261016` 列，成交股數 405、OHLC 均 NULL。這是一個尚未調和的來源鏈差異；現有原件對 5906 的缺列不能證明零成交或不可交易，正式列的 405 也不能反向替代原始行情憑證。其餘四個 TWSE 代碼與官方原件的成交量／空 OHLC 相符。來源接受、成交類別與無價語義仍未裁決，五筆 UNKNOWN 保持原狀，沒有修改正式資料或 Universe。
+
+#### 2026-11-10 CSV 缺 OHLC 鍵與官方日行情收據候選交集
+
+將 CSV 封存 crosswalk 的 1,663 個 `(date, symbol)` 精確鍵與官方日行情候選 crosswalk 的 69 個 raw／receipt hash 已核對鍵做集合交叉：69/69 全包含於 CSV 集合，CSV-only 剩餘 1,594 鍵，官方候選集合沒有新增鍵。前者每列在官方原件的四個一般 OHLC 欄仍為 `--`，故可補值數仍為 0；原件與收據 hash mismatch 均為 0。這修正了「1,663 列全數沒有官方收據」的過寬描述：實際上是 69 鍵有隔離官方 raw／receipt 候選，1,594 鍵只有本機 CSV 證據。
+
+對這 1,594 個 CSV-only 鍵再依年份／日期／成交量分組：分布於 451 個日期，929 列成交量為正、665 列為零或空；OHLC 原文字面為空字串的有 1,468 列，四欄皆為 `--` 的有 126 列。年度鍵數為 2014 年 267、2016 年 37、2017 年 40、2018 年 37、2024 年 89、2025 年 783、2026 年 341；其中 2025 年是最大待查批次。這個分布只協助排序後續官方原件查找，不能由數量推定任一列的市場狀態或可得時間。
+
+交叉來源：`.codex_task/tasks/nonml/root/ohlc_daily_csv_archive_crosswalk_20261109.json`（SHA-256 `52acc7b56e1529b0076d4a26d368f5672b92b572121f71d745b880cc27d25abb`）及 `.codex_task/tasks/nonml/root/ohlc_daily_candidate_crosswalk_20261109.json`（SHA-256 `e582af3b023870095b9679a140f7acaa53d9ab0868427a145ad6ee9c4b51a166`）。這 69 組候選收據的 `available_at` 是本機 response-read 時鐘，不是官方初始公告時鐘；其餘 1,594 鍵還未建立官方原件／收據對應。所有 1,663 列均仍無正值一般 OHLC；正式來源接受、PIT 和資料品質處置未變，未修改正式表。
+
+對 253 個 residual keys 的 9 個日期作精確官方來源核對：`2014-12-27`、`2016-01-30`、`2016-06-04`、`2016-09-10`、`2017-02-18`、`2017-06-03`、`2017-09-30`、`2018-03-31`、`2018-12-22` 全為星期六。更正 TPEx 年度日曆 HTML 列解析後，確認其中 7 日列為補行上班日。進一步逐份讀取隔離 crosswalk 指向的 TWSE／TPEx 歷史日行情原件及收據：兩市場各 9 份，共 **18/18** 原件 SHA-256 與收據宣告值相符，回應日期與請求日期一致，回應狀態均為 `OK`（TPEx JSON 使用小寫 `ok`）；TWSE 九份原件均含當日大盤加權指數、一般股票成交股數及每日收盤行情表。因此九日都有官方市場交易資料，2016-01-30 與 2017-02-18 的直接證據缺口也已閉合。這些原件於 `2026-09-23` 才擷取，明確標記 `historical_pit=false`，可證明歷史市場日期與當日市場統計，不能證明任何更早決策時點已取得該版本。253 個 residual rows 逐列核對均為正式成交量 0；TWSE 16 列的官方 OHLC 為 `--`，TPEx 237 列為 `----`，沒有正 OHLC 候選。故這些是**有效交易日上的零成交／無價格觀測**，不可當休市列刪除，也不可由前後日補造價格；正式來源接受、PIT 及零成交列的品質 disposition 仍待閉合。本次沒有修改 `daily_prices`；253 鍵未回填、未刪除。原件索引與逐鍵 crosswalk：`.codex_task/tasks/nonml/root/ohlc_historical_session_raw_crosswalk_20261109.json`；該試收集的涵蓋邊界見[歷史交易日曆來源試收集](#2026-11-06-historical-trading-calendar-source-capture-pilot)。
+
+另唯讀查詢 `market_indices` 的 2026-11-09 TAIEX row：開盤 40,347.28、最高 42,349.36、最低 40,347.28、收盤 41,661.70、成交量 12,160,730,783；它與正式資料根 `meta_data/market_index.csv` 的同日列相同，該 CSV SHA-256 為 `0339155370D869845A0B5A08D30DAE59B6F4BF0976676781E5B5209B63FDAF8`。之後找到同日 TWSE `MI_INDEX type=ALL` 的 prospective 原始 response 與 HTTP 200 收據：raw 5,562,451 bytes、SHA-256 `2e05ae9b86d1003297a703a4fd8fc6df0f824becf9e382f42fd3888c07c665ad`，擷取完成時間 `2026-11-09T12:20:14.806080Z`。原件的 TAIEX「發行量加權股價指數」收盤值 `41,661.70` 與正式 `收盤指數`、`收盤價` 精確相符；同一原件大盤統計「總計(1~15)」股數也與正式 `成交量` 數字相同，但這是全市場成交股數，與指數專屬成交量的語義尚未裁定。該 type=ALL 指數表沒有 TAIEX 開、高、低欄位，因此只能建立收盤值部分候選綁定，不能解釋正式列完整 OHLC。候選逐欄對照 `.codex_task/tasks/nonml/root/taiex_20261109_type_all_projection_binding_candidate.json` 明確標記 `candidate_partial_binding`、不具 historical PIT／formal source eligibility；未寫 market index DB／CSV 或正式 mapping。11/09 `industry_indices type=IND` 仍是不同 query，不能替代其他指數資料來源憑證。
+
+本專案既有官方大盤月報路徑將 TAIEX 開高低收定義為 TWSE `MI_5MINS_HIST`、成交量定義為 `FMTQIK` 成交股數（見 `data_module/official_market_daily.py`）。Root 使用 `.codex_task/tasks/nonml/root/capture_taiex_20261109_monthly_source_candidate.py` 呼叫 bounded `fetch_official_market_daily` 僅查 2026-11-09 的兩個官方月報，候選輸出根指向 repo output，正式 CSV／DB 寫入路徑未呼叫；請求在 `www.twse.com.tw` DNS 解析階段失敗，因此沒有新增 raw 或 receipt。受控 Job receipt `.codex_task/tasks/nonml/root/single_owned_qa_d87db9211a29448dba64593d762841e4/receipt.json`（1,507 bytes，SHA-256 `f8ed79d07d52cc861bf07f78a2f9b52664954e44f5493870f69f7fe502e02a86`）記錄 exit 1、8 GiB／12-process 限制 readback 通過、剩餘 Job PID 0、未強制清理。重新取得該兩份官方 raw bytes／receipt 仍是完整候選欄位綁定前置條件；本輪不從第三方報價推算／填入 OHLC。
+
+後續以 TWSE 官方頁面的 web readback 讀到 `MI_5MINS_HIST` 115/11/09 row：開 `40,347.28`、高 `42,349.36`、低 `40,347.28`、收 `41,661.70`；同日 `FMTQIK` row 成交股數 `12,160,730,783`、指數收盤 `41,661.70`，五項數值均與正式 TAIEX row 相符。來源頁：[MI_5MINS_HIST 官方歷史月報](https://www.twse.com.tw/indicesReport/MI_5MINS_HIST?date=20261106&response=html)、[FMTQIK 官方市場成交月報](https://www.twse.com.tw/exchangeReport/FMTQIK?response=html)。這讓值層級的候選欄位對照完整，但頁面 readback 不是本機保存的 raw HTTP bytes／receipt，故候選仍標 `candidate_values_confirmed_custody_incomplete`；正式來源接受、正式 mapping 與 DB／CSV 寫入仍未進行。逐欄清單見 `.codex_task/tasks/nonml/root/taiex_20261109_type_all_projection_binding_candidate.json`。
+
+#### 2026-11-10 TAIEX 月報原件與 HTTP 收據補捕
+
+重試本機 bounded capture 後，TWSE `FMTQIK` 與 `MI_5MINS_HIST` 均回 HTTP 200；以隔離 capture manifest／HTTP 收據雜湊重驗原始 response bytes，分別為 1,050 bytes／SHA-256 `d8575f5acf7f51363b1ea9e48144b82d2491f268f289bcd926a22dc612f29dd2` 與 564 bytes／SHA-256 `1ce3e5b50b9311337ba199505a89116426d10a87b6431c22142d4a0c7d5cf83b`。capture manifest SHA-256 `35869183e0ce03d9621da85db167d6861960fe661441ea767098c3cfd9559767`，HTTP 收據 SHA-256 `d068a70012272f676486ef0273fd70a79c7a4feff94f1c3faa125f353d910ccc`，隔離比對 JSON SHA-256 `42ff09f73befbe9ca96a4c40ea3b5f11107eea4418c7ff77c1949dc467b0bc6e`。Decimal 語義比對確認開、高、低、收、成交量 **5/5 數值匹配**正式 `market_indices` 2026-11-09 row；先前字串比較把 `41661.70`／`41661.7` 及整數成交量／浮點呈現誤報成 2 個不匹配，現以新 numeric recheck 保留修正結果。
+
+原件在 2026-11-10 取得（台北時間約 11:50），因此只證明該來源版本至遲此時已可取得；不能回推到 2026-11-09 決策日，也未取得正式 source acceptance、mapping 或 historical PIT eligibility。只新增隔離候選原件／收據與比對結果，未寫正式 CSV／SQLite 或授予 formal credit。
+
+#### 2026-11-10 官方來源缺口調查可重現性複核
+
+針對 TWSE 處置與 2330／2026-Q2 SEC Exhibit 候選，重算原件及收據的檔案大小／SHA-256，並以唯讀正式 SQLite 重現必要列數：TWSE 官方 bounded 回應為 67 筆公告，對 215 個推薦事件的 H5/H10/H20 共 645 列比對，區間內 TWSE 處置命中 0 列；此結論僅限 2026-07-30 至 2026-09-17 的 TWSE 處置來源，不涵蓋 TPEx（已知 5 個命中）或其他交易限制。SEC Exhibit 99.1 對 172 列 T164 候選的分類為 direct 147、code alias 2、aggregates 9、zero-vs-dash 4、no independent row 10；78 列現金流皆為半年累計。SEC 申報日 2026-08-14 證明報告最遲該日公開，不證明 2026-09-07 T164 payload 當時已存在或版本一致。正式 DB 唯讀複核確認 2330／2026-Q2 statement rows 仍為 0，月營收 quality 為 719 degraded／251,232 observed，正式 warnings 未變；候選仍未 source-accepted、未正式回填。
+
+可重現腳本 `.codex_task/tasks/nonml/root/audit_reproducibility_20261109.py`；機器可讀結果 `.codex_task/tasks/nonml/root/audit_reproducibility_manifest_20261109.json`。本次逐一將 manifest 所列 19 個 artifact path 的實際大小與 SHA-256 對照目前磁碟，19/19 相符、0 mismatch；manifest `audit_status=audit_passed_clean`。該 manifest 本身目前為 8,756 bytes，SHA-256 `8e9649d1e95ed1a8ac97864bf4ce2fca4cbc00dee8d0ead0a17a2febfe27ad34`；先前 Gemini 回覆所列 manifest 大小／雜湊已不代表目前檔案，引用時應以本次讀回為準。正式來源接受、季報 mapping／寫入、TPEx 處置來源接線及全域警告解除仍未完成；正式資料未寫入。
+
+#### 2026-11-10 ETF 產業基準缺件唯讀核對
+
+正式 `evidence_outcomes` 與 `evidence_events` 精確連接既有 6 個 ETF 推薦事件，涵蓋 0050（1）、0052（1）、0053（1）、0055（2）、0061（1）共 18 個 H5/H10/H20 outcome。18 列的 `industry_return_bp`、`industry_excess_bp` 均為 NULL，仍保留 `missing_industry_benchmark`、公司行動及交易限制來源警告，品質為 `degraded`。ETF 身分候選 `.codex_task/tasks/nonml/root/industry_benchmark_etf_identity_candidate_20261110.json` 只描述現行 TWSE profile，不構成事件日歷史 benchmark 身分或可得時間證據。
+
+正式 `industry_indices` 表有電子類指數 1,307 列（至 2026-05-11）及金融保險類指數 3,101 列、其中報酬指數 3,097 列（至 2026-11-09）；表內沒有完整來源版本 provenance。現有 ETF underlying index 與這些歷史序列名稱並非全數精確相符，故不能把 0053 的可能相近序列或金融類序列直接推作正式 benchmark；0050、0052、0055、0061 亦缺已核定的歷史精確序列綁定。18 列仍未補值，未變更正式 DB、warnings 或來源接受狀態。
+
+#### 2026-11-10 ETF 指數官方頁面線索唯讀複核
+
+補查發行人及 TWSE 公開頁面後，6 個事件的**目前**指數描述可進一步列為候選對照：0050 為 FTSE TWSE Taiwan 50 Index；0052 為 TWSE Information Technology Index；0053 為 TWSE Electronics Index；0055 為 MSCI Taiwan Financials Index（元大頁列示 2026-09-01 成分調整生效）；0061 透過香港掛牌 2827HK 連結 CSI 300。官方候選頁面：元大 0050 `https://yuantaetfs.com/product/detail/0050/Basic_information`、富邦 0052 `https://www.fubon.com/asset-management/ph/0052/index.html`、元大 0053 `https://www.yuantaetfs.com/product/detail/0053/Basic_information`、元大 0055 `https://www.yuantaetfs.com/product/detail/0055/Basic_information`、元大 0061 `https://www.yuantaetfs.com/product/detail/0061/Basic_information`；TWSE ETF 商品清單 `https://www.twse.com.tw/zh/products/securities/etf/products/list.html` 亦列 0052／0053 標的指數。
+
+TWSE 官方「電子類報酬指數及金融保險類報酬指數」頁 `https://www.twse.com.tw/zh/indices/taiex/eftri.html` 表示歷史資料自 2006-01-02 提供，並有 CSV 下載；這讓 TWSE 類股**報酬指數**成為 0053 的數值調查線索，但不自動等於基金契約在事件日採用的精確 benchmark，也未取得其 raw bytes、HTTP 收據、事件窗完整版本或核准綁定。0050、0052、0055、0061 的指數供應商歷史值／回報版本和可得時鐘亦尚未取得。搜尋引擎擷取內容只用來定位官方候選頁，沒有作為原始資料或正式來源證據。
+
+因此，此輪只縮小了待查指數名稱和候選官方端點，沒有證明 2026-08-03、2026-08-11、2026-09-03 事件日的歷史合約身分、可得時鐘、完整 H5/H10/H20 報酬序列或來源修訂鏈。18 列 `industry_return_bp`／`industry_excess_bp` 仍為 NULL；沒有寫入 DB、產生 mapping、清除 warning、給予 source acceptance 或 PIT 資格。
+
+#### 2026-11-10 reproducibility verifier 強化與輸入雜湊差異
+
+重查原調查 verifier 後發現，舊版只會重新計算 artifact 雜湊並覆寫 manifest，沒有拿既存 manifest 作期望值，也沒有將重建矩陣與已保存 CSV 逐列比較。現已修正 `.codex_task/tasks/nonml/root/audit_reproducibility_20261109.py`：預設對照舊 manifest 的 19 個 artifact 大小／SHA-256、逐列重建 TWSE 645-row matrix 並與保存 CSV 比對、檢查 crosswalk receipt 一致性、比較 SEC 172-row JSON/CSV 全列內容；新 recheck 另存，不覆寫原始 baseline。`py_compile` 與整份唯讀 recheck 均在受控 Windows Job 中通過；recheck JSON 為 `.codex_task/tasks/nonml/root/audit_reproducibility_recheck_20261110T022008Z.json`（10,203 bytes，SHA-256 `c0c0d573369af434fe8666b840d81ef175d664510294183c420f65b856d3af70`），Job receipt `.codex_task/tasks/nonml/root/single_owned_qa_b3bfbf56d3e3482c87820490b5b323d2/receipt.json`（SHA-256 `b488f400cf927364171c36e7136242e26fe2763ad9d3c7417242d13d03af6bcc`）。19/19 artifact 與 baseline 相符；645 列矩陣逐列重建相符；SEC CSV/JSON 172 列亦逐欄相符。
+
+TWSE 對照的當前輸入 preview SHA-256 是 `c277a333ded111bc832fee657c209f600afb6517daf99d65239f835d857556dc`，與前次回報的 `6e07fc545a9caeebad3c2992982d6270929bfbb5b7a70198031d2c659e51c828` 不同；舊 baseline 沒有收錄 preview 雜湊，無法證明兩次使用同一輸入版本。雖然目前 preview 可精確重建已保存的 645 列矩陣，這只證明現有輸入到現有輸出的對應一致，不能補回原始輸入版本鏈。SEC verifier 僅證明分類標籤、期間欄位及 JSON/CSV 內部一致，沒有獨立重算 172 個數值與官方 PDF 的會計對應；仍是候選待審。
+
+本次正式 SQLite 唯讀查詢另確認 645 列全為 `degraded`，645 列仍各帶 `corporate_action_source_not_ingested` 與 `trading_restriction_source_not_ingested`，其中 18 列另帶 `missing_industry_benchmark`；2330／2026-Q2 正式 statement rows 仍為 0，月營收仍為 719 degraded／251,232 observed。故 TWSE 0 命中只限該份 TWSE 處置原件及其日期範圍，不能解除全來源警告；TPEx 5 個已知命中與其他限制來源仍需分別處理。以上僅修正 candidate artifact verifier 與文件，沒有寫入正式資料、mapping 或改變 source acceptance／warnings。
+
+#### 2026-11-10 季報公告來源 loader 修訂鏈保護
+
+`fundamental_statement_availability_sources.py` 現將 MOPS document-listing、T57 與 EZSearch 列為受治理的季報公告可得日來源；每筆都必須綁定精確 `target_source_version`。root 複核補上跨修訂 numeric target-version 衝突拒絕，避免新增來源只通過單筆識別、卻漏掉修訂鏈的同版約束。隔離受控測試 `tests/test_fundamental_statement_availability_sources.py` 為 **16 passed**；來源與測試 `py_compile` 通過，修改來源檔 scoped mypy clean。這只修正候選 loader 契約：2330／2026-Q2 正式季報仍為 0 列，PDF／數值版本 custody、正式 mapping 與 Owner source acceptance 未因此完成，未寫正式資料或解除任何品質狀態。
+#### 2026-11-10 Recommendation outcome warning source audit
+
+對已 append 的 645 個 H5/H10/H20 outcomes，依相同 215 個 recommendation event IDs 唯讀複核公司行動、交易限制與產業 benchmark 警告。結論是目前沒有任何一類全域警告可安全清除；正式 Evidence DB、mapping、`degraded` 品質與 645 列的警告均維持原樣。
+
+- **公司行動**：本機官方候選 `events.jsonl` 共 6,222 列（SHA-256 `c506024a48d0fe8f1c143bd6fa21af40ede4df347bade57e6ab6820750495d49`；manifest SHA-256 `bea58eb7da141f000fe7c10e2031d69685fb3e71addd140dd1c23e8be8eea45b`）。TWT49U 除權息結果對上 50 個 H5/H10/H20 windows，另 9 個同日生效 windows 依 start-exclusive 規則排除；TWTAUU 減資對上 1 個 window。兩者為 result-only 候選，採生效日台北日終作保守時鐘，不能證明公告當時可得或同期版本。
+- **交易限制**：TWSE 2026-07-30 至 09-17 處置查詢取得 67 筆、對 645 windows 為 0 命中；原始回應 SHA-256 `8f6b07b7eed7a0e188d978a74a9a3dbad97172ec9fe75b9e359be3058688ef08`，capture receipt SHA-256 `17352bcf62b57e6ad6b2c37367d8e58a8a1891b3f73729a83e5ad8df30e8383c`，crosswalk summary SHA-256 `6d30f8ccc80ec0b6a216e5e2c9d4b1f7c2cf99a94fbbecd1310a3876aea94abc`。此為 11/09 首次擷取的窄範圍候選，無來源公告時鐘，僅限 TWSE listed disposition 與該日期範圍。TPEx disposal rendered page 候選對上 5 個 windows（3490 三窗、3234 兩窗），頁面文字 SHA-256 `37d9357380faf35c74ac054c22ff35836d8ea4eea31e581827f87ab08b0f5a04`，但非 raw HTTP bytes，沒有同期可得時鐘。TPEx Open Data 11395／11396 11/06 快照 SHA-256 分別為 `46867e92e8748e49b232c68ee47a616539d99c56bb54e9df868d9768990d67e5` 與 `93252424908d76d44f20102b427213ae9a7a366eff02ab909b0b9e8f5e27c5bc`，歷史完整性與逐筆可得時間未驗。停復牌候選覆蓋不完整：TWSE 最晚有效日 2026-08-14，TPEx 最晚 2026-08-03；其後部分 windows 未覆蓋。其他限制類別亦缺完整歷史覆蓋與來源時鐘，故不能由局部零命中推成全域零命中。
+- **產業 benchmark（18 列）**：這 18 列是 6 個事件各自的 H5/H10/H20 視窗：`0050/2026-08-03`（`evt_9bd9051db81e4f6aa43de68f061b8370`）、`0052/2026-08-03`（`evt_6c6a493397b54bcab924444cccc65e0e`）、`0053/2026-08-11`（`evt_c81c94f9183b4725bf43b810126e865a`）、`0055/2026-08-03`（`evt_989e80499ce94b6a9962f57ffb1e68fd`）、`0055/2026-09-03`（`evt_0c0df81d7375479390d7c674353016de`）、`0061/2026-08-03`（`evt_e62048d66cae476296b7f47240ef4422`）。本機 ETF 身分候選 `.codex_task/tasks/nonml/root/industry_benchmark_etf_identity_candidate_20261110.json` SHA-256 `129708d9926d490634e55b42f1f939aab5fa26c28be707b378a30590279290d4` 只記錄目前 TWSE profiles：0050→FTSE TWSE Taiwan 50、0052→TWSE Taiwan Information Technology、0053→Electronic sector index、0055→MSCI Taiwan Financials、0061→CSI 300。現行 profile 不能證明這些標的在事件日的歷史身分、事件日決策可取得的 benchmark 歷史序列或其 source clock；0061 追蹤海外指數，將五檔 ETF 一概當作產業 benchmark 也還需要語義裁決。正式 `industry_indices` 沒有完整精確對應序列。安全關缺至少需要每個事件日有效的標的身分證據、覆蓋 H5/H10/H20 所需交易日的官方 benchmark 原件／完整性清單，以及精確版本在決策時可得的時鐘和已接受的 benchmark 定義；在此之前 18 列缺件維持。
+
+警告解除前置條件：逐類取得完整官方原件與日期覆蓋、核實修訂鏈和可得時鐘、完成來源授權／接受，再依正式規則重算與獨立複核。此輪只讀稽核，未修改 Evidence DB、mapping 或正式資料；645 列仍為 `degraded`，公司行動／交易限制警告全數保留，18 列 benchmark 缺件仍保留，也不取得 PIT 或 ML 資格。
+
+#### 2026-11-10 Evidence outcomes 全體品質總數讀回
+
+SQLite Inspector 以唯讀聚合正式 `evidence_outcomes`：`data_quality=degraded` 共 **785 列**，不是整張表只有先前 append 的 645 列；三個交易日窗口分別 H5 **270**、H10 **257**、H20 **258**。其中 `calculated_at` 為 2026-11-09 的 645 列可精確分成 **215 個事件 × H5/H10/H20 各一列**；另有 2026-11-04 計算的 140 列（H5 55、H10 42、H20 43）。785 列全帶 `corporate_action_source_not_ingested` 及 `trading_restriction_source_not_ingested`；`missing_industry_benchmark` 共 18 列。另有 144 列 `data_quality=missing`，狀態分布為 H5 insufficient_future_data 15／missing_price 1、H10 28／1、H20 insufficient_future_data 28、H60 insufficient_future_data 71。這次是當前全表品質總覽；未寫資料、清警告、改品質或回算 outcomes。
+
+#### 2026-11-10 TPEx 處置資訊官方查詢路徑複核
+
+官方[上櫃處置查詢頁](https://www.tpex.org.tw/zh-tw/announce/market/disposal.html)提供處置日期區間，並可選「全部上櫃有價證券」；頁面說明資料自 2003-09 起提供。另有[每日公布處置資訊 CSV 商品](https://eshop.tpex.org.tw/zh/product/detail/B67FFF1FA60285D9232DE2C017EDA26C)，包含 `DISPOSAL_INFORMATION.CSV`，標示每日 22:00（UTC+8）產製、資料起始日 2019-02-14，歷史資料可按月訂購，頁面標示 NT$3,000／月。官方[OpenAPI](https://www.tpex.org/openapi/)亦列出上櫃歷史停復牌資訊端點；此輪未讀取其契約或擷取資料。這是公開歷史查詢、訂閱 CSV 與 OpenAPI 三種不同取得路徑；現有 5 個 TPEx 處置命中仍只有頁面文字候選／快照，尚未取得完整區間的原始 HTTP bytes、收據及逐筆來源時鐘。這些官方頁面只指出後續可執行查詢入口，不代表完整覆蓋、原始收據、歷史 PIT 或來源接受已完成。

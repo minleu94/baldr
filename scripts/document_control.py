@@ -250,8 +250,10 @@ def link_report(root: Path, paths: list[str]) -> dict[str, Any]:
             if not lexical.is_relative_to(root):
                 errors.append(f"{relative}: 連結越界 {target}")
                 continue
-            candidate = lexical.resolve()
             try:
+                # Junction／磁碟暫時不可用時，resolve 也可能拋 OSError；
+                # 與後續登記檢查使用相同的明確「無法驗證」回報。
+                candidate = lexical.resolve()
                 navigation = external_references.registered_output_reference(root, lexical, candidate, registry, relative)
                 if navigation:
                     output_navigation.append({"source": relative, "link": target, **navigation})
@@ -576,6 +578,17 @@ def bootstrap_plan(root: Path, manifest: dict[str, Any]) -> dict[str, Any]:
 
 
 def main(argv: list[str] | None = None) -> int:
+    # argparse prints localized help before the command's normal JSON output.
+    # On Windows consoles using legacy code pages, let unsupported characters
+    # degrade to visible escapes instead of crashing during ``--help``.
+    for stream_name in ("stdout", "stderr"):
+        stream = getattr(sys, stream_name, None)
+        reconfigure = getattr(stream, "reconfigure", None)
+        if callable(reconfigure):
+            try:
+                reconfigure(errors="backslashreplace")
+            except (OSError, ValueError):
+                pass
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--repo-root", type=Path, default=REPO_ROOT)
     commands = parser.add_subparsers(dest="command", required=True)

@@ -3,8 +3,11 @@ from __future__ import annotations
 import ast
 import hashlib
 import json
+import os
 from pathlib import Path
 import shutil
+import subprocess
+import sys
 from typing import Any
 
 import pytest
@@ -931,3 +934,22 @@ def test_bootstrap_plan_refuses_credentials_as_migratable_assets(tmp_path: Path)
     assert result["ready_for_configuration_review"] is False
     assert "auth.json" not in json.dumps(result)
     assert not any(action.get("asset") == "codex-auth" for action in result["actions"])
+
+
+def test_cli_help_handles_legacy_console_encoding() -> None:
+    environment = os.environ.copy()
+    environment["PYTHONIOENCODING"] = "cp1252:strict"
+
+    result = subprocess.run(
+        [sys.executable, str(REPO_ROOT / "scripts" / "document_control.py"), "--help"],
+        cwd=REPO_ROOT,
+        env=environment,
+        capture_output=True,
+        text=True,
+        encoding="cp1252",
+        check=False,
+    )
+
+    assert result.returncode == 0, result.stderr
+    assert "usage:" in result.stdout
+    assert "\\u" in result.stdout

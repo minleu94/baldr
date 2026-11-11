@@ -73,6 +73,8 @@ G01–G10 的已解範圍與外部證據界線由[結構化 Issue register](DOCU
 
 `check` 將精確登記且 Junction 目標相符的引用另列為 `registered_external_references`，保留 `availability` 與 `content_verified=false`。未登記越界、目標漂移及內部跳脫仍拒絕；登記不等於內容驗證通過。
 
+Windows Junction／磁碟暫不可讀而使路徑 `resolve` 拋出 `OSError` 時，`check` 應回報可讀的驗證錯誤，不讓例外中斷整份報告；該路徑仍視為未驗證，不代表連結可用或目標內容已核驗。若受限主控台無法編碼繁中 CLI 說明，`document_control --help` 以可見跳脫字元輸出不支援字元；JSON／正文文件內容不因此轉碼。
+
 閉環順序為：分類任務 → 最小 Context → 正文／程式／證據 → 授權工作 → 適用 QA → diff／Coverage → 需要時同步章節與狀態 → metadata／link／task check → Root review → scoped commit。實作看 Git／source；WIP 看工作樹與 owner task；QA 看原始 run；產品接受看 Gate。Snapshot 只摘要實質改變，不為每次測試重寫；README 保持穩定使用入口。Graphify 沿[現有指南](DOCUMENTATION_GRAPH_GUIDE.md)供導航，來源版本不符時回 Feature Map／Git，保護原圖及歷史原件。本輪固定五題與驗收見[治理 QA](../06_qa/DOCUMENT_CONTEXT_GOVERNANCE_ACCEPTANCE_20261013.md)。
 
 從 repository 根目錄執行。下面以新的 UI 任務示範；換成自己的 task ID、owner 與修改範圍，既有 ID 不會被覆寫：

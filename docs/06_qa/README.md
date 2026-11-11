@@ -1,5 +1,8 @@
 # QA 證據導覽
 
+- [Paper snapshot freshness（2026-11-08）](BALDR_PAPER_SNAPSHOT_FRESHNESS_20261108.md)：P1-A freshness read model、Portfolio UI 與受控 QA 結果；清楚記錄全 repo mypy／document-control 阻塞及正式資料、自然排程、Owner UAT 未涵蓋項目。
+- [月營收／季報缺件呈現（2026-11-08）](BALDR_MONTHLY_REVENUE_STATEMENT_GAPS_20261108.md)：SQLite 唯讀樣本核對與個股／推薦來源診斷呈現；不更改推薦 eligibility，並記錄待重跑的測試修正。
+- [Baldr 非 ML 資訊呈現清冊（2026-11-08）](BALDR_NON_ML_UI_INFORMATION_INVENTORY_20261108.md)：按五組導覽盤點主要卡片、表格、圖表、資料讀取服務、已知來源缺件及接線界線；含 Workbench 跨頁附屬卡逐控件表與依阻塞／使用者價值排序的工作計畫。此文件是程式靜態盤點，不是實機 UI、正式資料全量稽核或產品驗收。
 - [產業題材頁探索與卡片優先呈現（2026-10-28）](BALDR_THEME_PAGE_EXPLORATION_ORDER_20261028.md)：排行與成員預設卡片、九項指標改以指標卡閱讀，完整表格可切換／展開；主要題材探索及明細前移。題材 UI 61 passed，必要 Workbench UI、Update validator、定向 mypy 與編譯結果及 repo-wide mypy 阻塞均有記錄。
 - [Gate 1 日常 Advice 與保存讀回證據（2026-10-28）](BALDR_GATE1_DAILY_E2E_20261028.md)：隔離 MainWindow／journal readback、busy-close 與 500 筆上限外的歷史查找已通過；凍結資料／策略／Advice policy 的完整推薦至 Advice deterministic replay 也通過。正式來源仍 estimated/missing、research-only 且無 formal credit；Owner 原生 GUI UAT 尚未完成。
 - [2026-10-27 Evidence Review 內保存候選處置與 SQLite WAL 防競態](BALDR_GATE2_WORKING_COPY_AND_GATE3_OBSERVATION_VISIBILITY_20261026.md#2026-10-27-evidence-review-內保存候選處置與-sqlite-wal-防競態)：候選處置可由 UI 綁到明選 working-copy weekly history，完整重驗 SQLite file set 並讀回 ID/hash；Owner UAT 與 Gate 2 真實週期仍未完成。

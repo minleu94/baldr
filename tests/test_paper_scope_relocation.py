@@ -16,6 +16,7 @@ from app_module.paper_scope_relocation import (
     OPERATION_ROOT,
     PHYSICAL_STATE_DB_PATH,
     PHYSICAL_STATE_HEAD_PATH,
+    PHYSICAL_STATE_SEED_MANIFEST_PATH,
     PHYSICAL_REPOSITORY_OUTPUT_ROOT,
     REPOSITORY_OUTPUT_ROOT,
     REPOSITORY_ROOT,
@@ -111,8 +112,8 @@ def _proof() -> dict[str, object]:
         "current_state_head": {
             "sha256": head_sha,
             "path": PHYSICAL_STATE_HEAD_PATH,
-            "target_path": STATE_DB_PATH,
-            "seed_manifest_path": SEED_MANIFEST_PATH,
+            "target_path": PHYSICAL_STATE_DB_PATH,
+            "seed_manifest_path": PHYSICAL_STATE_SEED_MANIFEST_PATH,
             "seed_manifest_file_sha256": seed_sha,
             "target_file_sha256": state_sha,
         },
@@ -165,6 +166,8 @@ def test_accepts_dynamic_same_run_market_fingerprint_without_continuity_claim() 
         (("market_db", "path"), r"F:\elsewhere\twstock.db", "market_identity_mismatch"),
         (("market_db", "pre_fingerprint", "files", 0, "file"), "other.db", "market_pre_fingerprint_file_slots_invalid"),
         (("current_state_head", "path"), STATE_HEAD_PATH, "state_head_path_mismatch"),
+        (("current_state_head", "target_path"), STATE_DB_PATH, "state_head_target_path_mismatch"),
+        (("current_state_head", "seed_manifest_path"), SEED_MANIFEST_PATH, "state_head_seed_manifest_path_mismatch"),
         (("roots", "new_data_root"), SOURCE_DATA_ROOT_D, "root_mapping_mismatch"),
     ],
 )

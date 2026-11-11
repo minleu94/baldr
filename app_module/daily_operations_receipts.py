@@ -118,6 +118,9 @@ _PAPER_RETRY_TERMINAL_PAYLOAD_FIELDS = frozenset(
         "gate_blockers_validation",
     }
 )
+_PAPER_RETRY_FAILURE_DIAGNOSTIC_FIELDS = frozenset(
+    {"exception_type", "errno", "winerror"}
+)
 _PAPER_RETRY_TERMINAL_SUCCESS = frozenset(
     {
         "machine_verified_candidate",
@@ -269,7 +272,11 @@ def _formal_terminal_valid(payload: Mapping[str, Any]) -> bool:
 
 def _paper_retry_terminal_valid(payload: Mapping[str, Any]) -> bool:
     """只接受Paper retry wrapper自有、同次且有界的終態收據。"""
-    if set(payload) != _PAPER_RETRY_TERMINAL_FIELDS:
+    has_failure_diagnostics = "failure_diagnostics" in payload
+    expected_fields = _PAPER_RETRY_TERMINAL_FIELDS | (
+        {"failure_diagnostics"} if has_failure_diagnostics else set()
+    )
+    if set(payload) != expected_fields:
         return False
     if payload.get("task") != "baldr-paper-execution-eod-replay-daily":
         return False
@@ -320,6 +327,11 @@ def _paper_retry_terminal_valid(payload: Mapping[str, Any]) -> bool:
         return False
     if payload.get("financial_qualification_status") != "unknown":
         return False
+    failure_diagnostics = payload.get("failure_diagnostics")
+    if has_failure_diagnostics and (
+        status != "failed" or not _paper_retry_failure_diagnostics_valid(failure_diagnostics)
+    ):
+        return False
     dependency = payload.get("dependency_readiness_status")
     if dependency not in {"passed", "blocked", "not_applicable", "unknown", "failed"}:
         return False
@@ -341,7 +353,15 @@ def _paper_retry_terminal_valid(payload: Mapping[str, Any]) -> bool:
         return False
 
     nested = payload.get("status_payload")
-    if not isinstance(nested, Mapping) or set(nested) != _PAPER_RETRY_TERMINAL_PAYLOAD_FIELDS:
+    expected_nested_fields = _PAPER_RETRY_TERMINAL_PAYLOAD_FIELDS | (
+        {"failure_diagnostics"} if has_failure_diagnostics else set()
+    )
+    if not isinstance(nested, Mapping) or set(nested) != expected_nested_fields:
+        return False
+    if has_failure_diagnostics and (
+        nested.get("failure_diagnostics") != failure_diagnostics
+        or not _paper_retry_failure_diagnostics_valid(nested.get("failure_diagnostics"))
+    ):
         return False
     if (
         nested.get("schema_version") != "paper-execution-retry-terminal-status.v1"
@@ -444,6 +464,26 @@ def _paper_retry_terminal_valid(payload: Mapping[str, Any]) -> bool:
             return False
     elif dependency != "unknown" or gate_blocker_count is not None:
         return False
+    return True
+
+
+def _paper_retry_failure_diagnostics_valid(value: object) -> bool:
+    """只接受不含自由文字的有限例外種類與作業系統數字碼。"""
+
+    if not isinstance(value, Mapping) or set(value) != _PAPER_RETRY_FAILURE_DIAGNOSTIC_FIELDS:
+        return False
+    exception_type = value.get("exception_type")
+    if (
+        not isinstance(exception_type, str)
+        or not exception_type
+        or len(exception_type) > 128
+        or not exception_type.isidentifier()
+    ):
+        return False
+    for field in ("errno", "winerror"):
+        code = value.get(field)
+        if code is not None and (type(code) is not int or abs(code) > 2**31 - 1):
+            return False
     return True
 
 _TRACK_STATUS_KEYS = {
@@ -684,6 +724,11 @@ def adapt_receipt(payload: object) -> dict[str, Any]:
             "shape_only_producer_asserted" if paper_retry_terminal_valid else None
         ),
         "failure_code": source.get("failure_code") if formal_terminal_valid or paper_retry_terminal_valid else None,
+        **(
+            {"failure_diagnostics": source.get("failure_diagnostics")}
+            if paper_retry_terminal_valid and isinstance(source.get("failure_diagnostics"), Mapping)
+            else {}
+        ),
         "blockers": blockers,
         "missing_fields": missing_fields,
         **tracks,

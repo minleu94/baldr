@@ -61,12 +61,33 @@ function New-CmdAction([string]$ScriptPath) {
     return New-ScheduledTaskAction -Execute "cmd.exe" -Argument $arguments
 }
 
+$hiddenTaskNames = @(
+    "baldr-formal-pit-sidecar-postcutoff-daily",
+    "baldr-formal-input-producer-daily",
+    "baldr-v2-2-weekly-collection"
+)
+$hiddenLauncherPythonw = Join-Path $RepoRoot ".venv\Scripts\pythonw.exe"
+$hiddenLauncherScript = Join-Path $RepoRoot "scripts\scheduled\run_scheduled_cmd_hidden.py"
+
+function Get-HiddenActionText([string]$Name) {
+    return "`"$hiddenLauncherScript`" --task $Name"
+}
+
+function New-HiddenScheduledAction([string]$Name) {
+    $arguments = '"' + $hiddenLauncherScript + '" --task ' + $Name
+    return New-ScheduledTaskAction -Execute $hiddenLauncherPythonw -Argument $arguments -WorkingDirectory $RepoRoot
+}
+
 function New-DailyTaskSpec(
     [string]$Name,
     [string]$Description,
     [string]$ScriptPath,
     [string]$At
 ) {
+    $action = "cmd.exe /c `"$ScriptPath`""
+    if ($Name -in $hiddenTaskNames) {
+        $action = "$hiddenLauncherPythonw $(Get-HiddenActionText $Name)"
+    }
     return [ordered]@{
         Name = $Name
         Description = $Description
@@ -75,7 +96,7 @@ function New-DailyTaskSpec(
         Schedule = "DAILY $At"
         At = $At
         DaysOfWeek = $null
-        Action = "cmd.exe /c `"$ScriptPath`""
+        Action = $action
         Enabled = $true
     }
 }
@@ -87,6 +108,10 @@ function New-WeeklyTaskSpec(
     [string]$Day,
     [string]$At
 ) {
+    $action = "cmd.exe /c `"$ScriptPath`""
+    if ($Name -in $hiddenTaskNames) {
+        $action = "$hiddenLauncherPythonw $(Get-HiddenActionText $Name)"
+    }
     return [ordered]@{
         Name = $Name
         Description = $Description
@@ -95,7 +120,7 @@ function New-WeeklyTaskSpec(
         Schedule = "WEEKLY $($Day.ToUpperInvariant()) $At"
         At = $At
         DaysOfWeek = $Day
-        Action = "cmd.exe /c `"$ScriptPath`""
+        Action = $action
         Enabled = $true
     }
 }
@@ -191,6 +216,12 @@ if ($missingScripts.Count -gt 0) {
     }
     throw "Wrapper preflight failed. No scheduled task was registered."
 }
+$hiddenSelectedTasks = @($selectedTasks | Where-Object { $_.Name -in $hiddenTaskNames })
+if ($hiddenSelectedTasks.Count -gt 0 -and
+    (-not (Test-Path -LiteralPath $hiddenLauncherPythonw -PathType Leaf) -or
+     -not (Test-Path -LiteralPath $hiddenLauncherScript -PathType Leaf))) {
+    throw "Hidden launcher preflight failed. No scheduled task was registered."
+}
 
 Write-Host "Forward task: $forwardTaskName"
 Write-Host "  Action: cmd.exe /c `"$forwardTaskScript`""
@@ -249,7 +280,11 @@ foreach ($task in $selectedTasks) {
         }
         continue
     }
-    $action = New-CmdAction $task.ScriptPath
+    $action = if ($task.Name -in $hiddenTaskNames) {
+        New-HiddenScheduledAction $task.Name
+    } else {
+        New-CmdAction $task.ScriptPath
+    }
     if ($task.ScheduleType -eq "Daily") {
         $trigger = New-ScheduledTaskTrigger -Daily -At $task.At
     } else {

@@ -195,10 +195,9 @@ class StockScreener:
                     '評分': score,
                     '推薦理由': reasons
                 }
-                if direction == "strong":
-                    screen_row["行情日"] = pd.Timestamp(
-                        latest_row["日期"]
-                    ).date().isoformat()
+                screen_row["行情日"] = pd.Timestamp(
+                    latest_row["日期"]
+                ).date().isoformat()
                 all_stocks_data.append(screen_row)
                 processed_count += 1
             except Exception as err:

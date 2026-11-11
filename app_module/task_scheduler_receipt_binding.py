@@ -171,8 +171,9 @@ def verify_task_scheduler_receipt_binding(
     )
     if ancestors_invalid and not allow_legacy_time_window_binding:
         return _result("unavailable", "producer_ancestor_process_ids_invalid")
-    receipt_pids = {process_id}
-    receipt_pids.discard(None)
+    receipt_pids: set[int] = set()
+    if process_id is not None:
+        receipt_pids.add(process_id)
     if parent_pid is not None:
         receipt_pids.add(parent_pid)
     receipt_pids.update(value for value in ancestor_pids if value is not None)

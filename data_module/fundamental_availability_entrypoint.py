@@ -130,7 +130,7 @@ def _requires_disclosure_window_check(
     # target version 綁定保存日與詳頁 hash 前綴；availability 必須正好是
     # 保存日的次日，避免把晚到的更正版套回公告日或放寬一般 45 日期限。
     late_detail = re.fullmatch(
-        r"mops-f22-detail-(?P<captured>\d{8})-(?P<digest>[0-9a-f]{16})",
+        r"mops-(?:f22|t05st01)-detail-(?P<captured>\d{8})-(?P<digest>[0-9a-f]{16})",
         str(override.target_source_version or ""),
     )
     if (

@@ -49,6 +49,8 @@ set "PAPER_EXECUTION_SCRIPT=%REPO_ROOT%\scripts\scheduled\run_paper_execution_da
 set "PIT_PREOPEN_SCRIPT=%REPO_ROOT%\scripts\scheduled\run_pit_sector_membership_preopen_capture.cmd"
 set "FORMAL_PIT_SIDECAR_SCRIPT=%REPO_ROOT%\scripts\scheduled\run_formal_pit_sidecar_postcutoff.cmd"
 set "FORMAL_INPUT_SCRIPT=%REPO_ROOT%\scripts\scheduled\run_formal_input_producer_daily.cmd"
+set "PYTHONW=%REPO_ROOT%\.venv\Scripts\pythonw.exe"
+set "HIDDEN_LAUNCHER=%REPO_ROOT%\scripts\scheduled\run_scheduled_cmd_hidden.py"
 set "UPDATE_ACTION=cmd.exe /c ""%UPDATE_SCRIPT%"""
 set "OFFICIAL_EVENTS_ACTION=cmd.exe /c ""%OFFICIAL_EVENTS_SCRIPT%"""
 set "FRESH_ACTION=cmd.exe /c ""%FRESH_SCRIPT%"""
@@ -65,11 +67,11 @@ set "RECOMMENDATION_CALIBRATION_LEARNING_ACTION=cmd.exe /c ""%RECOMMENDATION_CAL
 set "PAPER_PORTFOLIO_ACTION=cmd.exe /c ""%PAPER_PORTFOLIO_SCRIPT%"""
 set "PAPER_EXECUTION_ACTION=cmd.exe /c ""%PAPER_EXECUTION_SCRIPT%"""
 set "PIT_PREOPEN_ACTION=cmd.exe /c ""%PIT_PREOPEN_SCRIPT%"""
-set "FORMAL_PIT_SIDECAR_ACTION=cmd.exe /c ""%FORMAL_PIT_SIDECAR_SCRIPT%"""
-set "FORMAL_INPUT_ACTION=cmd.exe /c ""%FORMAL_INPUT_SCRIPT%"""
+set "FORMAL_PIT_SIDECAR_ACTION=%PYTHONW% %HIDDEN_LAUNCHER% --task %FORMAL_PIT_SIDECAR_TASK%"
+set "FORMAL_INPUT_ACTION=%PYTHONW% %HIDDEN_LAUNCHER% --task %FORMAL_INPUT_TASK%"
 set "WEEKLY_TASK=baldr-v2-2-weekly-collection"
 set "WEEKLY_SCRIPT=%REPO_ROOT%\scripts\scheduled\run_v2_2_weekly_collection.cmd"
-set "WEEKLY_ACTION=cmd.exe /c ""%WEEKLY_SCRIPT%"""
+set "WEEKLY_ACTION=%PYTHONW% %HIDDEN_LAUNCHER% --task %WEEKLY_TASK%"
 set "CHECK_WEEKLY=0"
 if /I "%MODE%"=="dryrun" set "CHECK_WEEKLY=1"
 if /I "%MODE%"=="register-all" set "CHECK_WEEKLY=1"
@@ -183,6 +185,15 @@ if "%WRAPPER_MISSING%"=="1" (
 if /I "%MODE%"=="dryrun" (
   echo Dryrun only. No scheduled task was created.
   exit /b 0
+)
+
+if not exist "%PYTHONW%" (
+  echo Hidden launcher Python missing: %PYTHONW%
+  exit /b 2
+)
+if not exist "%HIDDEN_LAUNCHER%" (
+  echo Hidden launcher missing: %HIDDEN_LAUNCHER%
+  exit /b 2
 )
 
 schtasks.exe /Create /TN "%UPDATE_TASK%" /SC DAILY /ST 04:20 /TR "%UPDATE_ACTION%" /F
@@ -302,7 +313,9 @@ if errorlevel 1 exit /b 2
 
 set "WEEKLY_TASK=baldr-v2-2-weekly-collection"
 set "WEEKLY_SCRIPT=%REPO_ROOT%\scripts\scheduled\run_v2_2_weekly_collection.cmd"
-set "WEEKLY_ACTION=cmd.exe /c ""%WEEKLY_SCRIPT%"""
+set "PYTHONW=%REPO_ROOT%\.venv\Scripts\pythonw.exe"
+set "HIDDEN_LAUNCHER=%REPO_ROOT%\scripts\scheduled\run_scheduled_cmd_hidden.py"
+set "WEEKLY_ACTION=%PYTHONW% %HIDDEN_LAUNCHER% --task %WEEKLY_TASK%"
 
 echo Mode: weekly-register
 echo Task: %WEEKLY_TASK%
@@ -312,6 +325,14 @@ echo   Action: %WEEKLY_ACTION%
 if not exist "%WEEKLY_SCRIPT%" (
   echo Wrapper missing: %WEEKLY_SCRIPT%
   echo Wrapper preflight failed. No scheduled task was created.
+  exit /b 2
+)
+if not exist "%PYTHONW%" (
+  echo Hidden launcher Python missing: %PYTHONW%
+  exit /b 2
+)
+if not exist "%HIDDEN_LAUNCHER%" (
+  echo Hidden launcher missing: %HIDDEN_LAUNCHER%
   exit /b 2
 )
 

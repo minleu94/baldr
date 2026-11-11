@@ -48,6 +48,7 @@ class UniverseService:
         # 儲存在 data_root/backtest/watchlists/
         self.watchlists_dir = config.resolve_output_path('backtest/watchlists')
         self.watchlists_dir.mkdir(parents=True, exist_ok=True)
+        self.last_list_errors: tuple[str, ...] = ()
     
     def save_watchlist(
         self,
@@ -117,6 +118,7 @@ class UniverseService:
             清單列表
         """
         watchlists = []
+        read_errors: list[str] = []
         
         for watchlist_file in self.watchlists_dir.glob("*.json"):
             try:
@@ -132,9 +134,10 @@ class UniverseService:
                     'description': data.get('description', '')
                 })
             except Exception as e:
-                print(f"[UniverseService] 讀取清單失敗 {watchlist_file}: {e}")
+                read_errors.append(f"{watchlist_file.name}:{type(e).__name__}")
                 continue
         
+        self.last_list_errors = tuple(read_errors)
         # 按更新時間排序
         watchlists.sort(key=lambda x: x.get('updated_at', ''), reverse=True)
         return watchlists

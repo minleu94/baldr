@@ -269,6 +269,7 @@ def _summarize_cross_cutting_artifact(
             or payload.get("downstream_eligibility") != "none"
             or payload.get("formal_credit_authorized") is not False
             or payload.get("production_scheduler_allowed") is not False
+            or not isinstance(source_identity, str)
             or not _is_sha256(source_identity)
             or not isinstance(events, list)
             or not events

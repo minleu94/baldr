@@ -24,8 +24,9 @@ STRONG_STOCK_COLUMNS = [
     "評分",
     "推薦理由",
 ]
-STOCK_COLUMNS = [
-    column for column in STRONG_STOCK_COLUMNS if column != "行情日"
+STOCK_COLUMNS = STRONG_STOCK_COLUMNS
+LEGACY_STOCK_COLUMNS = [
+    column for column in STOCK_COLUMNS if column != "行情日"
 ]
 INDUSTRY_COLUMNS = ["排名", "指數名稱", "收盤指數", "漲幅%"]
 TODAY = date.today()
@@ -95,6 +96,7 @@ def test_public_stock_methods_use_injected_provider_and_keep_schema_and_universe
     assert strong.iloc[0]["證券代號"] == "2330"
     assert strong.iloc[0]["行情日"] == TODAY.isoformat()
     assert weak.iloc[0]["證券代號"] == "2317"
+    assert weak.iloc[0]["行情日"] == TODAY.isoformat()
     assert strong.iloc[0]["評分"].startswith("Top")
     assert weak.iloc[0]["評分"].startswith("Bottom")
     assert provider.call_args_list == [
@@ -254,8 +256,8 @@ def test_none_provider_result_uses_explicit_csv_fallback_provider(tmp_path: Path
     strong_industries = screener.get_strong_industries(period="day", top_n=2)
     weak_industries = screener.get_weak_industries(period="day", top_n=2)
 
-    assert list(strong.columns) == STOCK_COLUMNS
-    assert list(weak.columns) == STOCK_COLUMNS
+    assert list(strong.columns) == LEGACY_STOCK_COLUMNS
+    assert list(weak.columns) == LEGACY_STOCK_COLUMNS
     assert strong_universe == weak_universe == 3
     assert strong.iloc[0]["證券代號"] == "2330"
     assert weak.iloc[0]["證券代號"] == "2317"

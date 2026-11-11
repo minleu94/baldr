@@ -93,6 +93,9 @@ class BrokerFlowDashboardSnapshot:
     source_fingerprint: str = ""
     selected_trading_dates: tuple[date, ...] = ()
     query_counts: Mapping[str, int] = field(default_factory=dict)
+    source_event_row_count: int = 0
+    source_stock_count: int = 0
+    source_branch_count: int = 0
 
 
 @dataclass(frozen=True)

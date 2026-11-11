@@ -45,11 +45,18 @@ STATEMENT_AVAILABILITY_COLUMNS = (
     *_OPTIONAL_STATEMENT_AVAILABILITY_COLUMNS,
     *STATEMENT_FORMAL_PROVENANCE_COLUMNS,
 )
+MOPS_STATEMENT_AVAILABILITY_SOURCES = frozenset(
+    {
+        "mops.document_listing.statement_publication",
+        "mops.t57sb01.statement_publication",
+        "mops.ezsearch.statement_publication",
+    }
+)
 STATEMENT_FORMAL_AVAILABILITY_SOURCES = frozenset(
     {
         "manual.statement_available_date_mapping",
         "tej.statement_announcement_pit",
-        "mops.ezsearch.statement_publication",
+        *MOPS_STATEMENT_AVAILABILITY_SOURCES,
     }
 )
 STATEMENT_BASELINE_AVAILABILITY_SOURCES = frozenset(
@@ -114,10 +121,7 @@ def load_statement_availability_overrides(
             )
             continue
 
-        if (
-            source == "mops.ezsearch.statement_publication"
-            and target_source_version is None
-        ):
+        if source in MOPS_STATEMENT_AVAILABILITY_SOURCES and target_source_version is None:
             diagnostics.append(
                 _provenance_diagnostic(
                     "target_source_version_missing",
@@ -440,7 +444,7 @@ def _select_latest_formal_revision(
     target_versions = {
         candidate.target_source_version
         for candidate in candidates
-        if candidate.source == "mops.ezsearch.statement_publication"
+        if candidate.source in MOPS_STATEMENT_AVAILABILITY_SOURCES
     }
     if len(target_versions) > 1:
         return None, (

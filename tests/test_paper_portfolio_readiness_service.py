@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from decimal import Decimal
-from datetime import date
+from datetime import date, datetime
 import json
 from pathlib import Path
 import sqlite3
@@ -12,6 +12,7 @@ from app_module.paper_equal_weight_benchmark_ledger import (
 )
 from app_module.paper_portfolio_daily_runner import PaperPriceObservation
 from app_module.paper_portfolio_readiness_service import (
+    PaperPositionReadModel,
     PaperPortfolioReadinessService,
 )
 import app_module.paper_portfolio_readiness_service as paper_readiness
@@ -22,6 +23,105 @@ from app_module.paper_portfolio_snapshot_repository import (
     PaperPortfolioSnapshotRepository,
 )
 from scripts.inspect_paper_portfolio_readiness import main as inspect_readiness_main
+
+
+def _paper_mark_price_market_db(tmp_path: Path, rows: list[tuple[str, str, float | None]]) -> Path:
+    market_db = tmp_path / "market.sqlite"
+    with sqlite3.connect(market_db) as connection:
+        connection.execute(
+            "CREATE TABLE daily_prices (日期 TEXT, 證券代號 TEXT, 收盤價 REAL)"
+        )
+        connection.executemany(
+            "INSERT INTO daily_prices (日期, 證券代號, 收盤價) VALUES (?, ?, ?)",
+            rows,
+        )
+    return market_db
+
+
+def test_paper_mark_price_reconciliation_matches_same_symbol_and_date(tmp_path: Path) -> None:
+    market_db = _paper_mark_price_market_db(
+        tmp_path, [("20261106", "2330", 100.0)]
+    )
+    position = PaperPositionReadModel(
+        stock_code="2330",
+        quantity=1000,
+        mark_price=Decimal("100"),
+        market_value=Decimal("100000"),
+        weight_bp=10000,
+    )
+
+    status, diagnostics = paper_readiness._paper_mark_price_reconciliation(
+        market_db_path=market_db,
+        personal_paths=None,
+        positions=(position,),
+        mark_data_date="2026-11-06",
+        status_payload={"status": "passed", "candidate_only": True},
+    )
+
+    assert status == "matched"
+    assert "paper_mark_price_snapshot_candidate_only" in diagnostics
+    assert "paper_mark_price_values_match_daily_prices_for_data_date" in diagnostics
+
+
+def test_paper_mark_price_reconciliation_reports_value_mismatch(tmp_path: Path) -> None:
+    market_db = _paper_mark_price_market_db(
+        tmp_path, [("20261106", "2330", 101.0)]
+    )
+    position = PaperPositionReadModel(
+        stock_code="2330",
+        quantity=1000,
+        mark_price=Decimal("100"),
+        market_value=Decimal("100000"),
+        weight_bp=10000,
+    )
+
+    status, diagnostics = paper_readiness._paper_mark_price_reconciliation(
+        market_db_path=market_db,
+        personal_paths=None,
+        positions=(position,),
+        mark_data_date="2026-11-06",
+        status_payload={"status": "passed", "candidate_only": True},
+    )
+
+    assert status == "mismatch"
+    assert "paper_mark_price_value_mismatch:2330" in diagnostics
+
+
+def test_paper_mark_price_reconciliation_keeps_missing_row_unverified(tmp_path: Path) -> None:
+    market_db = _paper_mark_price_market_db(tmp_path, [])
+    position = PaperPositionReadModel(
+        stock_code="2330",
+        quantity=1000,
+        mark_price=Decimal("100"),
+        market_value=Decimal("100000"),
+        weight_bp=10000,
+    )
+
+    status, diagnostics = paper_readiness._paper_mark_price_reconciliation(
+        market_db_path=market_db,
+        personal_paths=None,
+        positions=(position,),
+        mark_data_date="2026-11-06",
+        status_payload={"status": "passed", "candidate_only": True},
+    )
+
+    assert status == "unverified"
+    assert "paper_mark_price_source_row_missing:2330" in diagnostics
+
+
+class _Calendar:
+    def __init__(self, session: str | None = None, error: Exception | None = None) -> None:
+        self.session = session
+        self.error = error
+        self.calls: list[tuple[date, int, dict[str, object]]] = []
+
+    def get_recent_official_trading_days(self, reference_date, count, **kwargs):
+        self.calls.append((reference_date, count, kwargs))
+        if self.error is not None:
+            raise self.error
+        if self.session is None:
+            return []
+        return [{"date_str": self.session, "is_trading_day": True}]
 
 
 def _snapshot(snapshot_id: str, decision_date: str, total_value: str) -> PaperPortfolioSnapshot:
@@ -77,6 +177,168 @@ def test_missing_paper_inputs_are_not_configured_without_creating_files(tmp_path
     assert not (tmp_path / "output" / "paper_portfolio").exists()
     assert result.read_only is True
     assert result.writes_allowed is False
+    assert result.freshness_status == "unverified"
+    assert result.to_dict()["mark_data_freshness_status"] == "unverified"
+
+
+def test_paper_snapshot_freshness_uses_latest_reached_taipei_0830_session() -> None:
+    calendar = _Calendar("2026-11-06")
+    before_cutoff = datetime.fromisoformat("2026-11-09T08:29:59+08:00")
+
+    status, expected, diagnostics = paper_readiness._paper_snapshot_freshness(
+        latest_snapshot_date="2026-11-06",
+        status_payload=None,
+        official_calendar=calendar,
+        now=before_cutoff,
+    )
+
+    assert status == "current"
+    assert expected == "2026-11-06"
+    assert calendar.calls[0][0] == date(2026, 11, 8)
+    assert calendar.calls[0][2]["allow_online_probe"] is False
+    assert "paper_mark_data_freshness_checked_separately" in diagnostics
+
+
+def test_paper_mark_data_freshness_binds_candidate_prices_to_expected_t_minus_one() -> None:
+    positions = (
+        PaperPositionReadModel(
+            stock_code="1325",
+            quantity=1000,
+            mark_price=Decimal("24.7"),
+            market_value=Decimal("24700"),
+            weight_bp=500,
+        ),
+        PaperPositionReadModel(
+            stock_code="1569",
+            quantity=1000,
+            mark_price=Decimal("78.6"),
+            market_value=Decimal("78600"),
+            weight_bp=1000,
+        ),
+    )
+    status, expected, observed, diagnostics = paper_readiness._paper_mark_data_freshness(
+        latest_snapshot_date="2026-11-09",
+        latest_snapshot_id="paper-main-20261109",
+        positions=positions,
+        status_payload={
+            "status": "passed",
+            "candidate_only": True,
+            "snapshot_id": "paper-main-20261109",
+            "decision_date": "2026-11-09",
+            "preopen_coverage": {
+                "status": "passed",
+                "snapshot_id": "paper-main-20261109",
+                "decision_date": "2026-11-09",
+                "snapshot_semantics": "preopen_t_minus_one_mark_to_market",
+            },
+            "diagnostics": [
+                "t_minus_one_visible_price:1325:2026-11-06",
+                "t_minus_one_visible_price:1569:2026-11-06",
+            ],
+        },
+        official_calendar=_Calendar("2026-11-06"),
+    )
+
+    assert status == "candidate_only"
+    assert expected == observed == "2026-11-06"
+    assert "paper_mark_data_candidate_only_not_formal" in diagnostics
+
+
+def test_paper_mark_data_freshness_rejects_stale_or_incomplete_price_dates() -> None:
+    positions = (
+        PaperPositionReadModel(
+            stock_code="1325",
+            quantity=1000,
+            mark_price=Decimal("24.7"),
+            market_value=Decimal("24700"),
+            weight_bp=500,
+        ),
+    )
+    payload = {
+        "status": "passed",
+        "snapshot_id": "paper-main-2026-11-09",
+        "decision_date": "2026-11-09",
+        "diagnostics": ["t_minus_one_visible_price:1325:2026-11-05"],
+    }
+    stale = paper_readiness._paper_mark_data_freshness(
+        latest_snapshot_date="2026-11-09",
+        latest_snapshot_id="paper-main-2026-11-09",
+        positions=positions,
+        status_payload=payload,
+        official_calendar=_Calendar("2026-11-06"),
+    )
+    incomplete = paper_readiness._paper_mark_data_freshness(
+        latest_snapshot_date="2026-11-09",
+        latest_snapshot_id="paper-main-2026-11-09",
+        positions=positions,
+        status_payload={**payload, "diagnostics": []},
+        official_calendar=_Calendar("2026-11-06"),
+    )
+
+    assert stale[:3] == ("stale", "2026-11-06", "2026-11-05")
+    assert incomplete[0] == "unverified"
+    assert incomplete[3] == ("paper_mark_data_symbol_coverage_mismatch",)
+
+
+def test_paper_snapshot_freshness_is_stale_after_expected_session_cutoff() -> None:
+    calendar = _Calendar("2026-11-09")
+
+    status, expected, diagnostics = paper_readiness._paper_snapshot_freshness(
+        latest_snapshot_date="2026-11-06",
+        status_payload=None,
+        official_calendar=calendar,
+        now=datetime.fromisoformat("2026-11-09T08:30:00+08:00"),
+    )
+
+    assert status == "stale"
+    assert expected == "2026-11-09"
+    assert any(item.startswith("paper_snapshot_stale:") for item in diagnostics)
+
+
+def test_paper_snapshot_freshness_is_current_when_cutoff_session_matches() -> None:
+    status, expected, diagnostics = paper_readiness._paper_snapshot_freshness(
+        latest_snapshot_date="2026-11-09",
+        status_payload=None,
+        official_calendar=_Calendar("2026-11-09"),
+        now=datetime.fromisoformat("2026-11-09T08:31:00+08:00"),
+    )
+
+    assert status == "current"
+    assert expected == "2026-11-09"
+    assert "paper_snapshot_matches_expected_session:2026-11-09" in diagnostics
+
+
+def test_paper_snapshot_freshness_fails_closed_for_unknown_calendar_and_candidate() -> None:
+    now = datetime.fromisoformat("2026-11-09T09:00:00+08:00")
+    status, expected, diagnostics = paper_readiness._paper_snapshot_freshness(
+        latest_snapshot_date="2026-11-09",
+        status_payload=None,
+        official_calendar=_Calendar(error=RuntimeError("calendar unavailable")),
+        now=now,
+    )
+    assert status == "unverified"
+    assert expected is None
+    assert any("official_calendar_unresolved" in item for item in diagnostics)
+
+    candidate_status, candidate_expected, candidate_diagnostics = (
+        paper_readiness._paper_snapshot_freshness(
+            latest_snapshot_date="2026-11-09",
+            status_payload={"candidate_only": True},
+            official_calendar=_Calendar("2026-11-09"),
+            now=now,
+        )
+    )
+    assert candidate_status == "candidate_only"
+    assert candidate_expected == "2026-11-09"
+    assert "paper_freshness_candidate_only_not_formal" in candidate_diagnostics
+
+    candidate_unverified, _, _ = paper_readiness._paper_snapshot_freshness(
+        latest_snapshot_date="2026-11-09",
+        status_payload={"candidate_only": True},
+        official_calendar=None,
+        now=now,
+    )
+    assert candidate_unverified == "candidate_only"
 
 
 def test_readiness_reads_snapshots_and_benchmark_without_mutating_databases(tmp_path: Path) -> None:
@@ -559,7 +821,8 @@ def test_readiness_cli_is_read_only_and_returns_machine_payload(tmp_path: Path, 
 
     assert exit_code == 2
     payload = json.loads(capsys.readouterr().out)
-    assert payload["schema_version"] == "paper-portfolio-readiness.v1"
+    assert payload["schema_version"] == "paper-portfolio-readiness.v3"
     assert payload["status"] == "not_configured"
     assert payload["writes_allowed"] is False
+    assert payload["freshness_status"] == "unverified"
     assert not (tmp_path / "output").exists()

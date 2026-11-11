@@ -26,6 +26,7 @@ from data_module.twse_industry_index_capture import (
     rowset_sha256,
     verify_capture_receipt,
     verify_csv_date_projection,
+    verified_industry_projection_captures,
     verified_industry_projection_dates,
 )
 
@@ -634,6 +635,36 @@ def test_batch_only_skips_dates_with_verified_current_projection_marker(tmp_path
         database_path=config.db_file,
         candidate_dates=["2026-09-03"],
     ) == {"2026-09-03"}
+    verified_captures = verified_industry_projection_captures(
+        output_root=config.output_root,
+        csv_path=config.industry_index_file,
+        database_path=config.db_file,
+        candidate_dates=["2026-09-03"],
+    )
+    assert set(verified_captures) == {"2026-09-03"}
+    verified_capture = verified_captures["2026-09-03"]
+    verified_receipt = verify_capture_receipt(capture, config.output_root)
+    assert verified_capture["source_date"] == "2026-09-03"
+    assert verified_capture["receipt_sha256"] == verified_receipt["receipt_sha256"]
+    assert verified_capture["raw_response_sha256"] == verified_receipt["raw_response_sha256"]
+    assert verified_capture["rowset_sha256"] == verified_receipt["rowset_sha256"]
+    assert len(verified_capture["projection_marker_sha256"]) == 64
+    marker_files = list(
+        (config.output_root / "industry_capture" / "twse" / "projection_commits")
+        .glob("*/*.json")
+    )
+    assert len(marker_files) == 1
+    marker_payload = json.loads(marker_files[0].read_text(encoding="utf-8"))
+    assert (
+        verified_capture["projection_marker_sha256"]
+        == marker_payload["content_sha256"]
+    )
+    assert verified_industry_projection_captures(
+        output_root=config.output_root,
+        csv_path=config.industry_index_file,
+        database_path=config.db_file,
+        candidate_dates=["2026-09-04"],
+    ) == {}
 
     monkeypatch.setattr(
         batch_module, "get_trading_days",
@@ -672,6 +703,12 @@ def test_batch_only_skips_dates_with_verified_current_projection_marker(tmp_path
         database_path=config.db_file,
         candidate_dates=["2026-09-03"],
     ) == set()
+    assert verified_industry_projection_captures(
+        output_root=config.output_root,
+        csv_path=config.industry_index_file,
+        database_path=config.db_file,
+        candidate_dates=["2026-09-03"],
+    ) == {}
 
 
 def test_projection_marker_stales_when_captured_csv_row_changes(tmp_path):

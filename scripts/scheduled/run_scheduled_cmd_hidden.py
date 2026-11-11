@@ -1,4 +1,4 @@
-"""以無命令視窗的子程序執行固定四個既有 Task，保存獨立啟動／結束證據。
+"""以無命令視窗的子程序執行固定 Baldr Task，保存獨立啟動／結束證據。
 
 Windows Task 以 pythonw.exe 呼叫本檔；原 CMD、觸發時間、權限與 child
 行為保留。這份收據只證明程序退出，不授予資料、模型或整鏈成功資格。
@@ -19,6 +19,10 @@ TASK_SCRIPTS = {
     "baldr-paper-portfolio-daily": "run_paper_portfolio_daily.cmd",
     "baldr-pit-sector-membership-preopen-capture-daily": "run_pit_sector_membership_preopen_capture.cmd",
     "baldr-ml-allocation-forward-daily": "run_ml_allocation_forward_daily.cmd",
+    "baldr-formal-pit-sidecar-postcutoff-daily": "run_formal_pit_sidecar_postcutoff.cmd",
+    "baldr-formal-input-producer-daily": "run_formal_input_producer_daily.cmd",
+    "baldr-v2-2-weekly-collection": "run_v2_2_weekly_collection.cmd",
+    "baldr-ml-arena-odl-forward-capture": "run_ml_arena_odl_forward_capture.cmd",
 }
 
 

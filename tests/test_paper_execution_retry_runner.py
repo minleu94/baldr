@@ -153,7 +153,7 @@ def test_main_persists_exception_as_terminal_and_persist_failure_is_nonzero(
     monkeypatch.setattr(
         paper_execution_retry_runner,
         "run_scheduled",
-        lambda **_kwargs: (_ for _ in ()).throw(RuntimeError("private detail")),
+        lambda **_kwargs: (_ for _ in ()).throw(OSError(5, "private detail")),
     )
     monkeypatch.setattr(paper_execution_retry_runner, "write_terminal_receipt", persist)
     monkeypatch.setattr(paper_execution_retry_runner, "code_version", lambda _path: "sha256:" + "e" * 64)
@@ -162,6 +162,12 @@ def test_main_persists_exception_as_terminal_and_persist_failure_is_nonzero(
     assert len(persisted) == 1
     assert persisted[0]["status"] == "failed"
     assert persisted[0]["failure_code"] == "paper_execution_failed"
+    assert persisted[0]["failure_diagnostics"] == {
+        "exception_type": "OSError",
+        "errno": 5,
+        "winerror": None,
+    }
+    assert persisted[0]["status_payload"]["failure_diagnostics"] == persisted[0]["failure_diagnostics"]
     assert "private detail" not in json.dumps(persisted[0])
 
     monkeypatch.setattr(

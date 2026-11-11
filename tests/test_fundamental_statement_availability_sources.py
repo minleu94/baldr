@@ -75,6 +75,54 @@ def test_mops_mapping_requires_numeric_statement_target_version():
     )
 
 
+def test_document_listing_mapping_requires_numeric_statement_target_version():
+    row = _formal_row(
+        source="mops.document_listing.statement_publication",
+        target_source_version="",
+    )
+
+    result = load_statement_availability_overrides([row])
+
+    assert result.overrides == {}
+    assert result.diagnostics[0].code == (
+        "fundamental_statement_availability.target_source_version_missing"
+    )
+
+
+def test_t57_mapping_requires_numeric_statement_target_version():
+    row = _formal_row(
+        source="mops.t57sb01.statement_publication",
+        target_source_version="",
+    )
+
+    result = load_statement_availability_overrides([row])
+
+    assert result.overrides == {}
+    assert result.diagnostics[0].code == (
+        "fundamental_statement_availability.target_source_version_missing"
+    )
+
+
+def test_document_listing_and_t57_accept_version_bound_formal_rows():
+    for source in (
+        "mops.document_listing.statement_publication",
+        "mops.t57sb01.statement_publication",
+    ):
+        result = load_statement_availability_overrides(
+            [
+                _formal_row(
+                    source=source,
+                    target_source_version="numeric-statement-v1",
+                )
+            ]
+        )
+
+        override = result.overrides[("2330", "income_statement", "2024-Q1")]
+        assert override.source == source
+        assert override.target_source_version == "numeric-statement-v1"
+        assert result.diagnostics == ()
+
+
 def test_mops_revision_chain_rejects_multiple_numeric_target_versions():
     first = _formal_row(
         source="mops.ezsearch.statement_publication",
@@ -82,6 +130,27 @@ def test_mops_revision_chain_rejects_multiple_numeric_target_versions():
     )
     second = _formal_row(
         source="mops.ezsearch.statement_publication",
+        target_source_version="numeric-v2",
+        source_hash=f"sha256:{'b' * 64}",
+        revision="2",
+        parent_revision="1",
+    )
+
+    result = load_statement_availability_overrides([first, second])
+
+    assert result.overrides == {}
+    assert result.diagnostics[-1].code == (
+        "fundamental_statement_availability.target_source_version_ambiguous"
+    )
+
+
+def test_t57_revision_chain_rejects_multiple_numeric_target_versions():
+    first = _formal_row(
+        source="mops.t57sb01.statement_publication",
+        target_source_version="numeric-v1",
+    )
+    second = _formal_row(
+        source="mops.t57sb01.statement_publication",
         target_source_version="numeric-v2",
         source_hash=f"sha256:{'b' * 64}",
         revision="2",

@@ -138,6 +138,7 @@ class BrokerFlowDashboardQueryService:
                 source_fingerprint=source.source_fingerprint,
                 selected_trading_dates=source.selected_trading_dates,
                 query_counts={"repository": source.query_count, "semantic_batch": 0},
+                source_event_row_count=source.materialized_row_count,
             )
             self._store_dashboard_cache(cache_key, source_version, snapshot)
             return snapshot
@@ -201,6 +202,11 @@ class BrokerFlowDashboardQueryService:
                 "repository": source.query_count,
                 "semantic_batch": semantic_query_count,
             },
+            source_event_row_count=source.materialized_row_count,
+            source_stock_count=len({event.stock_code for event in source.events}),
+            source_branch_count=len(
+                {event.branch_system_key for event in source.events}
+            ),
         )
         self._store_dashboard_cache(cache_key, source_version, snapshot)
         return snapshot

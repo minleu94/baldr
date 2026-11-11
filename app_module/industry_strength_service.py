@@ -7,7 +7,7 @@ watchlist，也不把目前公司分類冒充成歷史 PIT 分類。
 
 from __future__ import annotations
 
-from collections import defaultdict
+from collections import Counter, defaultdict
 from contextlib import closing
 from dataclasses import dataclass
 from datetime import date, datetime
@@ -30,6 +30,9 @@ from data_module.pit_sector_membership_reader import (
     PITMembershipReadResult,
     PITMembershipRow,
     PITSectorMembershipReader,
+)
+from data_module.twse_industry_index_capture import (
+    verified_industry_projection_captures,
 )
 
 
@@ -151,6 +154,7 @@ class IndustryStrengthData:
     mapping_observed_date: date | None = None
     mapping_available_at: str | None = None
     provider_warnings: tuple[str, ...] = ()
+    industry_capture_lineage: dict[str, Any] | None = None
 
 
 class IndustryStrengthDataProvider(Protocol):
@@ -256,10 +260,22 @@ def industry_level(index_name: Any) -> str:
 class SQLiteIndustryStrengthDataProvider:
     """直接以 SQLite mode=ro 取得產業、TAIEX、日價與 current registry。"""
 
-    def __init__(self, db_path: str | Path, companies_path: str | Path | None = None) -> None:
+    def __init__(
+        self,
+        db_path: str | Path,
+        companies_path: str | Path | None = None,
+        *,
+        output_root: str | Path | None = None,
+        industry_csv_path: str | Path | None = None,
+    ) -> None:
         self.db_path = Path(db_path).resolve()
         self.companies_path = (
             Path(companies_path).resolve() if companies_path is not None else None
+        )
+        # 僅讀取既有路徑；不得透過 config helper 建立輸出目錄。
+        self.output_root = Path(output_root).expanduser() if output_root is not None else None
+        self.industry_csv_path = (
+            Path(industry_csv_path).expanduser() if industry_csv_path is not None else None
         )
 
     def latest_available_date(self) -> date | None:
@@ -315,6 +331,7 @@ class SQLiteIndustryStrengthDataProvider:
                 warnings.append(f"industry_strength_sqlite_read_error:{type(exc).__name__}")
 
         companies, mapping_observed_date, mapping_available_at = self._read_companies(warnings)
+        capture_lineage = self._verified_latest_industry_capture(industry, as_of_date, warnings)
         return IndustryStrengthData(
             industry_indices=industry,
             market_indices=market,
@@ -323,7 +340,76 @@ class SQLiteIndustryStrengthDataProvider:
             mapping_observed_date=mapping_observed_date,
             mapping_available_at=mapping_available_at,
             provider_warnings=tuple(warnings),
+            industry_capture_lineage=capture_lineage,
         )
+
+    def _verified_latest_industry_capture(
+        self, industry: pd.DataFrame, as_of_date: date, warnings: list[str]
+    ) -> dict[str, Any] | None:
+        if self.output_root is None or self.industry_csv_path is None or industry.empty:
+            return None
+        dates = [
+            parsed for parsed in (_parse_date(value) for value in industry.get("日期", ()))
+            if parsed is not None and parsed <= as_of_date
+        ]
+        if not dates:
+            return None
+        latest = max(dates)
+        try:
+            verified = verified_industry_projection_captures(
+                output_root=self.output_root,
+                csv_path=self.industry_csv_path,
+                database_path=self.db_path,
+                candidate_dates=[_date_key(latest)],
+            )
+        except (OSError, ValueError, sqlite3.Error) as exc:
+            warnings.append(f"industry_capture_lineage_verification_error:{type(exc).__name__}")
+            return None
+        capture = verified.get(latest.isoformat())
+        if not isinstance(capture, dict):
+            return None
+        # helper 的 SQLite readback 與 provider fetch 是兩個唯讀連線；再將
+        # 同次 fetch 真正消費的日期／名稱／收盤值投影比對，避免並行 writer
+        # 在兩次 read 間替換資料後仍把舊 capture 綁到新摘要。
+        captured_rows = capture.get("rows")
+        if not isinstance(captured_rows, list):
+            return None
+        captured_projection: list[tuple[str, Decimal | None, date]] = []
+        for row in captured_rows:
+            if not isinstance(row, (list, tuple)) or len(row) != 6:
+                return None
+            row_date = _parse_date(row[5])
+            if row_date == latest:
+                captured_projection.append(
+                    (_as_text(row[0]), _to_decimal(row[1]), row_date)
+                )
+        fetched_projection: list[tuple[str, Decimal | None, date]] = []
+        for row in industry.to_dict(orient="records"):
+            row_date = _parse_date(row.get("日期"))
+            if row_date == latest:
+                fetched_projection.append(
+                    (
+                        _as_text(row.get("指數名稱")),
+                        _to_decimal(row.get("收盤指數")),
+                        row_date,
+                    )
+                )
+        if not captured_projection or Counter(captured_projection) != Counter(fetched_projection):
+            return None
+        return {
+            "source_authority": "TWSE",
+            "source_scope": "MI_INDEX type=IND; only the verified captured industry-index rowset",
+            "source_date": latest.isoformat(),
+            "captured_at": capture.get("captured_at"),
+            "receipt_sha256": capture.get("receipt_sha256"),
+            "raw_response_sha256": capture.get("raw_response_sha256"),
+            "rowset_sha256": capture.get("rowset_sha256"),
+            "projection_marker_sha256": capture.get("projection_marker_sha256"),
+            "official_availability_status": "unknown",
+            "available_at": None,
+            "historical_pit_eligible": False,
+            "formal_source_contract_eligible": False,
+        }
 
     def _connect(self) -> sqlite3.Connection:
         connection = sqlite3.connect(f"{self.db_path.as_uri()}?mode=ro", uri=True)
@@ -433,7 +519,12 @@ class IndustryStrengthService:
             registry_path = companies_path or getattr(config, "companies_file", None)
             if registry_path is None:
                 registry_path = Path(config.meta_data_dir) / "companies.csv"
-            provider = SQLiteIndustryStrengthDataProvider(config.db_file, registry_path)
+            provider = SQLiteIndustryStrengthDataProvider(
+                config.db_file,
+                registry_path,
+                output_root=getattr(config, "output_root", None),
+                industry_csv_path=getattr(config, "industry_index_file", None),
+            )
         self.provider = provider
         self.representative_limit = max(1, int(representative_limit))
         self.pit_membership_reader = pit_membership_reader
@@ -898,6 +989,13 @@ class IndustryStrengthService:
             ),
             "data_window_end": effective.isoformat(),
         }
+        capture_lineage = data.industry_capture_lineage
+        if (
+            capture_lineage is not None
+            and capture_lineage.get("source_date") == effective.isoformat()
+            and effective <= requested
+        ):
+            coverage_summary["verified_industry_source_capture"] = dict(capture_lineage)
         if pit_membership is not None:
             coverage_summary["pit_full_symbol_count"] = mapping.get(
                 "full_symbol_count", mapping["unique_code_count"]

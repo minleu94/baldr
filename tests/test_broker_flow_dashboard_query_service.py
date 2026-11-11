@@ -256,6 +256,9 @@ def test_dashboard_service_scans_market_once_then_batches_only_selected_codes():
     assert snapshot.as_of_date == date(2026, 7, 3)
     assert snapshot.source_fingerprint == "fixture-v1"
     assert snapshot.query_counts == {"repository": 2, "semantic_batch": 1}
+    assert snapshot.source_event_row_count == len(events)
+    assert snapshot.source_stock_count == 120
+    assert snapshot.source_branch_count == 6
     assert len(semantic_port.calls) == 1
     selected_codes, semantic_date = semantic_port.calls[0]
     assert len(selected_codes) == 100
@@ -820,6 +823,9 @@ def test_dashboard_service_returns_typed_missing_without_semantic_query():
     assert snapshot.top_signals == ()
     assert snapshot.bottom_signals == ()
     assert snapshot.warnings == ("broker_flows_table_missing",)
+    assert snapshot.source_event_row_count == 0
+    assert snapshot.source_stock_count == 0
+    assert snapshot.source_branch_count == 0
     assert semantic_port.calls == []
 
 

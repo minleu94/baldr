@@ -155,9 +155,27 @@ def plan_monthly_revenue_backfill(
         available_dates=availability_result.overrides,
         source_version=source_version,
     )
+    binding_diagnostics = tuple(
+        SourceDiagnostic(
+            code="fundamental_availability.target_source_version_mismatch",
+            stock_code=record.stock_code,
+            message=(
+                "monthly revenue record source_version does not match its exact "
+                "availability mapping target; "
+                f"period={record.period}; record_source_version={source_version}; "
+                f"target_source_version={availability_result.overrides[(record.stock_code, record.period)].target_source_version}"
+            ),
+        )
+        for record in parse_result.records
+        if (
+            availability_result.overrides[(record.stock_code, record.period)].target_source_version
+            and availability_result.overrides[(record.stock_code, record.period)].target_source_version
+            != source_version
+        )
+    )
     return MonthlyRevenueBackfillPlan(
         records=parse_result.records,
-        diagnostics=parse_result.diagnostics,
+        diagnostics=parse_result.diagnostics + binding_diagnostics,
         raw_row_count=len(raw_rows),
     )
 
@@ -324,7 +342,7 @@ def apply_monthly_revenue_backfill(
         availability_file=availability_file,
         source_version=source_version,
     )
-    if not plan.ready_for_apply:
+    if not plan.formal_apply_eligible:
         return MonthlyRevenueBackfillApplyResult(
             applied=False,
             inserted_count=0,

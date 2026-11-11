@@ -25,6 +25,13 @@ def build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument("--state-db", required=True, help="repository Paper snapshot SQLite")
     parser.add_argument("--status-path", required=True, help="repository Paper daily status JSON")
+    parser.add_argument(
+        "--coverage-status-path",
+        help=(
+            "isolated Paper snapshot-coverage status JSON; defaults to "
+            "<repo-output>/scheduled/paper_portfolio_isolated/latest_status.json"
+        ),
+    )
     parser.add_argument("--output-dir", required=True, help="derived position-health output directory")
     parser.add_argument(
         "--previous-baseline",
@@ -48,6 +55,14 @@ def main(argv: list[str] | None = None) -> int:
     now = scheduled_now()
     observed_at = now.astimezone(timezone.utc)
     output_dir = Path(args.output_dir).expanduser().resolve()
+    coverage_status_path = (
+        Path(args.coverage_status_path).expanduser().resolve()
+        if args.coverage_status_path
+        else Path(args.state_db).expanduser().resolve().parent.parent
+        / "scheduled"
+        / "paper_portfolio_isolated"
+        / "latest_status.json"
+    )
     previous = (
         Path(args.previous_baseline).expanduser().resolve()
         if args.previous_baseline
@@ -58,7 +73,7 @@ def main(argv: list[str] | None = None) -> int:
             state_db_path=args.state_db,
             ledger_db_path=args.ledger_db
             or str(Path(args.state_db).expanduser().resolve().parent.parent / "paper_trade_ledger.sqlite"),
-            coverage_status_path=args.status_path,
+            coverage_status_path=coverage_status_path,
             portfolio_id=args.portfolio_id,
         )
         if args.derive_position_identities
@@ -68,6 +83,7 @@ def main(argv: list[str] | None = None) -> int:
         state_db_path=args.state_db,
         status_path=args.status_path,
         ledger_db_path=args.ledger_db,
+        coverage_status_path=coverage_status_path,
         portfolio_id=args.portfolio_id,
         position_identity_provider=identity_provider,
     ).refresh(

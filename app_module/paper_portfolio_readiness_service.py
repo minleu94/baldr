@@ -9,13 +9,14 @@ service 只讀既有 status JSON／SQLite，將「已累積的 paper snapshot」
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from datetime import date, datetime, timezone
+from datetime import date, datetime, time, timedelta, timezone
 from decimal import Decimal
 import json
 import os
 from pathlib import Path
+import re
 import sqlite3
-from typing import Any, Mapping
+from typing import Any, Mapping, Sequence
 
 from app_module.personal_store_routes import PersonalStoreRoute, PersonalStoreRouteError
 from app_module.personal_data_paths import PersonalDataPaths
@@ -29,10 +30,12 @@ from app_module.paper_daily_status_contract import (
     paper_daily_status_schema_supported,
 )
 from app_module.paper_portfolio_time import paper_portfolio_today
+from app_module.paper_portfolio_time import TAIWAN_MARKET_TIMEZONE
 from app_module.sqlite_read_only import ReadOnlySQLiteManager
+from app_module.paper_equal_weight_benchmark_builder import require_market_separation
 
 
-PAPER_PORTFOLIO_READINESS_SCHEMA_VERSION = "paper-portfolio-readiness.v1"
+PAPER_PORTFOLIO_READINESS_SCHEMA_VERSION = "paper-portfolio-readiness.v3"
 DEFAULT_PORTFOLIO_ID = "paper-main"
 DEFAULT_BENCHMARK_ID = "paper-main-equal"
 DEFAULT_BENCHMARK_LEDGER_FILENAME = "paper_equal_weight_benchmark.sqlite"
@@ -117,12 +120,29 @@ class PaperPortfolioReadinessDTO:
     writes_allowed: bool = False
     broker_execution: bool = False
     auto_rebalance_allowed: bool = False
+    freshness_status: str = "unverified"
+    freshness_expected_date: str | None = None
+    freshness_diagnostics: tuple[str, ...] = ()
+    mark_data_freshness_status: str = "unverified"
+    mark_data_expected_date: str | None = None
+    mark_data_observed_date: str | None = None
+    mark_data_freshness_diagnostics: tuple[str, ...] = ()
+    mark_price_reconciliation_status: str = "unverified"
+    mark_price_reconciliation_diagnostics: tuple[str, ...] = ()
 
     def __post_init__(self) -> None:
         if self.status not in {"ready", "partial", "degraded", "not_configured"}:
             raise ValueError(f"unsupported paper readiness status: {self.status}")
         if self.cost_ledger_status not in {"ready", "partial", "invalid", "missing", "not_configured"}:
             raise ValueError(f"unsupported cost ledger status: {self.cost_ledger_status}")
+        if self.freshness_status not in {"current", "stale", "unverified", "candidate_only"}:
+            raise ValueError(f"unsupported paper snapshot freshness status: {self.freshness_status}")
+        if self.mark_data_freshness_status not in {"current", "stale", "unverified", "candidate_only"}:
+            raise ValueError(f"unsupported paper mark-data freshness status: {self.mark_data_freshness_status}")
+        if self.mark_price_reconciliation_status not in {"matched", "mismatch", "unverified"}:
+            raise ValueError(
+                f"unsupported paper mark-price reconciliation status: {self.mark_price_reconciliation_status}"
+            )
         if self.latest_status == "":
             raise ValueError("latest_status must not be empty")
         for field_name in (
@@ -217,6 +237,15 @@ class PaperPortfolioReadinessDTO:
             "writes_allowed": self.writes_allowed,
             "broker_execution": self.broker_execution,
             "auto_rebalance_allowed": self.auto_rebalance_allowed,
+            "freshness_status": self.freshness_status,
+            "freshness_expected_date": self.freshness_expected_date,
+            "freshness_diagnostics": list(self.freshness_diagnostics),
+            "mark_data_freshness_status": self.mark_data_freshness_status,
+            "mark_data_expected_date": self.mark_data_expected_date,
+            "mark_data_observed_date": self.mark_data_observed_date,
+            "mark_data_freshness_diagnostics": list(self.mark_data_freshness_diagnostics),
+            "mark_price_reconciliation_status": self.mark_price_reconciliation_status,
+            "mark_price_reconciliation_diagnostics": list(self.mark_price_reconciliation_diagnostics),
         }
 
 
@@ -237,12 +266,30 @@ class PaperPortfolioReadinessService:
         route: PersonalStoreRoute | None = None,
         personal_paths: PersonalDataPaths | None = None,
         config: object | None = None,
+        market_db_path: str | Path | None = None,
+        official_calendar: object | None = None,
     ) -> None:
         if route is None and (
             getattr(config, "personal_store_root", None) is not None or getattr(config, "personal_store_mode", None) is not None
         ):
             raise PersonalStoreRouteError("personal_store_selector_required")
         self.custody = PersonalStoreCustody(route, personal_paths)
+        self.official_calendar = official_calendar
+        configured_market_db = market_db_path or getattr(config, "db_file", None)
+        self.market_db_path = Path(configured_market_db) if configured_market_db else None
+        if self.official_calendar is None and config is not None:
+            try:
+                from data_module.official_trading_calendar import OfficialTradingCalendar
+
+                self.official_calendar = OfficialTradingCalendar(
+                    db_path=getattr(config, "db_file", None),
+                    calendar_cache_path=getattr(
+                        config, "official_calendar_cache_path", None
+                    ),
+                )
+            except (OSError, TypeError, ValueError):
+                # Preserve read-only portfolio access; freshness will remain unverified.
+                self.official_calendar = None
         self.route = route
         self.personal_paths = personal_paths
         self.output_root = Path(output_root)
@@ -354,6 +401,35 @@ class PaperPortfolioReadinessService:
         latest_snapshot_id = latest_snapshot["snapshot_id"] if latest_snapshot else None
         latest_total_value = latest_snapshot["total_value"] if latest_snapshot else None
         latest_cash = latest_snapshot["cash"] if latest_snapshot else None
+        freshness_status, freshness_expected_date, freshness_diagnostics = (
+            _paper_snapshot_freshness(
+                latest_snapshot_date=latest_snapshot_date,
+                status_payload=status_payload,
+                official_calendar=self.official_calendar,
+                now=_paper_freshness_now(),
+            )
+        )
+        (
+            mark_data_freshness_status,
+            mark_data_expected_date,
+            mark_data_observed_date,
+            mark_data_freshness_diagnostics,
+        ) = _paper_mark_data_freshness(
+            latest_snapshot_date=latest_snapshot_date,
+            latest_snapshot_id=latest_snapshot_id,
+            positions=latest_positions,
+            status_payload=status_payload,
+            official_calendar=self.official_calendar,
+        )
+        mark_price_reconciliation_status, mark_price_reconciliation_diagnostics = (
+            _paper_mark_price_reconciliation(
+                market_db_path=self.market_db_path,
+                personal_paths=self.personal_paths,
+                positions=latest_positions,
+                mark_data_date=mark_data_observed_date,
+                status_payload=status_payload,
+            )
+        )
 
         self._reconcile_status(
             status_payload,
@@ -444,6 +520,15 @@ class PaperPortfolioReadinessService:
             blockers=unique_blockers,
             warnings=unique_warnings,
             diagnostics=unique_diagnostics,
+            freshness_status=freshness_status,
+            freshness_expected_date=freshness_expected_date,
+            freshness_diagnostics=freshness_diagnostics,
+            mark_data_freshness_status=mark_data_freshness_status,
+            mark_data_expected_date=mark_data_expected_date,
+            mark_data_observed_date=mark_data_observed_date,
+            mark_data_freshness_diagnostics=mark_data_freshness_diagnostics,
+            mark_price_reconciliation_status=mark_price_reconciliation_status,
+            mark_price_reconciliation_diagnostics=mark_price_reconciliation_diagnostics,
         )
 
     def _read_status(
@@ -922,6 +1007,291 @@ def _overall_status(
     if blockers or warnings:
         return "partial"
     return "ready"
+
+
+def _paper_freshness_now() -> datetime:
+    """取得單次 freshness 判讀使用的台北本機時鐘。"""
+
+    return datetime.now(TAIWAN_MARKET_TIMEZONE)
+
+
+def _paper_snapshot_freshness(
+    *,
+    latest_snapshot_date: str | None,
+    status_payload: dict[str, Any] | None,
+    official_calendar: object | None,
+    now: datetime,
+) -> tuple[str, str | None, tuple[str, ...]]:
+    """以 Paper 08:30 cutoff 與離線官方日曆判斷 snapshot 決策日新鮮度。
+
+    這不代表 snapshot 內各持倉標記價格的行情日期新鮮；該資料日目前未
+    保存在 Paper snapshot，因此另由 UI 明示為 unverified。
+    """
+
+    diagnostics: list[str] = ["paper_mark_data_freshness_checked_separately"]
+    candidate_only = status_payload is not None and (
+        status_payload.get("candidate_only") is True
+        or status_payload.get("schema_version") == "paper-portfolio-daily-isolated-scope.v1"
+    )
+    if now.tzinfo is None or now.utcoffset() is None:
+        return "unverified", None, ("paper_freshness_clock_timezone_missing", *diagnostics)
+    local_now = now.astimezone(TAIWAN_MARKET_TIMEZONE)
+    reference_date = local_now.date()
+    cutoff = datetime.combine(
+        reference_date,
+        time(8, 30),
+        tzinfo=TAIWAN_MARKET_TIMEZONE,
+    )
+    if local_now < cutoff:
+        reference_date -= timedelta(days=1)
+    if official_calendar is None:
+        diagnostics.append("paper_freshness_official_calendar_unavailable")
+        return (
+            "candidate_only" if candidate_only else "unverified",
+            None,
+            tuple(diagnostics),
+        )
+    get_recent = getattr(official_calendar, "get_recent_official_trading_days", None)
+    if not callable(get_recent):
+        diagnostics.append("paper_freshness_official_calendar_invalid")
+        return (
+            "candidate_only" if candidate_only else "unverified",
+            None,
+            tuple(diagnostics),
+        )
+    try:
+        sessions = get_recent(
+            reference_date,
+            1,
+            include_reference=True,
+            allow_online_probe=False,
+            max_lookback_days=92,
+        )
+        session = sessions[-1] if isinstance(sessions, (list, tuple)) and sessions else None
+        session_value = session.get("date_str") if isinstance(session, Mapping) else None
+        if not isinstance(session_value, str):
+            session_date = session.get("date") if isinstance(session, Mapping) else None
+            session_value = session_date.isoformat() if isinstance(session_date, date) else None
+        if not isinstance(session_value, str):
+            raise ValueError("official_trading_session_missing")
+        expected = date.fromisoformat(session_value).isoformat()
+    except Exception as exc:  # 日曆來源或離線證據不完整時保持未知
+        diagnostics.append(f"paper_freshness_official_calendar_unresolved:{type(exc).__name__}")
+        return (
+            "candidate_only" if candidate_only else "unverified",
+            None,
+            tuple(diagnostics),
+        )
+
+    if candidate_only:
+        diagnostics.append("paper_freshness_candidate_only_not_formal")
+        return "candidate_only", expected, tuple(diagnostics)
+    if latest_snapshot_date is None:
+        diagnostics.append("paper_freshness_snapshot_missing")
+        return "unverified", expected, tuple(diagnostics)
+    try:
+        actual = date.fromisoformat(latest_snapshot_date).isoformat()
+    except (TypeError, ValueError):
+        diagnostics.append("paper_freshness_snapshot_date_invalid")
+        return "unverified", expected, tuple(diagnostics)
+    if actual > expected:
+        diagnostics.append(f"paper_freshness_snapshot_after_expected:{actual}:{expected}")
+        return "unverified", expected, tuple(diagnostics)
+    if actual == expected:
+        diagnostics.append(f"paper_snapshot_matches_expected_session:{expected}")
+        return "current", expected, tuple(diagnostics)
+    diagnostics.append(f"paper_snapshot_stale:{actual}:expected={expected}")
+    return "stale", expected, tuple(diagnostics)
+
+
+def _paper_mark_data_freshness(
+    *,
+    latest_snapshot_date: str | None,
+    latest_snapshot_id: str | None,
+    positions: Sequence[PaperPositionReadModel],
+    status_payload: dict[str, Any] | None,
+    official_calendar: object | None,
+) -> tuple[str, str | None, str | None, tuple[str, ...]]:
+    """核對 producer status 的逐代碼 T-1 日期，不把 snapshot 日當成行情日。"""
+
+    diagnostics: list[str] = []
+    if not positions:
+        return "unverified", None, None, ("paper_mark_data_positions_missing",)
+    if status_payload is None:
+        return "unverified", None, None, ("paper_mark_data_status_missing",)
+    if (
+        status_payload.get("status") != "passed"
+        or status_payload.get("snapshot_id") != latest_snapshot_id
+        or status_payload.get("decision_date") != latest_snapshot_date
+    ):
+        return "unverified", None, None, ("paper_mark_data_status_identity_mismatch",)
+
+    coverage = status_payload.get("preopen_coverage")
+    if isinstance(coverage, Mapping) and (
+        coverage.get("status") != "passed"
+        or coverage.get("snapshot_id") != latest_snapshot_id
+        or coverage.get("decision_date") != latest_snapshot_date
+        or coverage.get("snapshot_semantics") != "preopen_t_minus_one_mark_to_market"
+    ):
+        return "unverified", None, None, ("paper_mark_data_preopen_coverage_mismatch",)
+
+    decision_date_text = latest_snapshot_date
+    try:
+        decision_date = date.fromisoformat(decision_date_text or "")
+    except ValueError:
+        return "unverified", None, None, ("paper_mark_data_decision_date_invalid",)
+    if official_calendar is None:
+        return "unverified", None, None, ("paper_mark_data_official_calendar_unavailable",)
+    get_recent = getattr(official_calendar, "get_recent_official_trading_days", None)
+    if not callable(get_recent):
+        return "unverified", None, None, ("paper_mark_data_official_calendar_invalid",)
+    try:
+        sessions = get_recent(
+            decision_date - timedelta(days=1),
+            1,
+            include_reference=True,
+            allow_online_probe=False,
+            max_lookback_days=92,
+        )
+        session = sessions[-1] if isinstance(sessions, (list, tuple)) and sessions else None
+        expected = session.get("date_str") if isinstance(session, Mapping) else None
+        if not isinstance(expected, str):
+            value = session.get("date") if isinstance(session, Mapping) else None
+            expected = value.isoformat() if isinstance(value, date) else None
+        if not isinstance(expected, str):
+            raise ValueError("expected_mark_data_session_missing")
+        expected = date.fromisoformat(expected).isoformat()
+    except Exception as exc:
+        return (
+            "unverified",
+            None,
+            None,
+            (f"paper_mark_data_official_calendar_unresolved:{type(exc).__name__}",),
+        )
+
+    raw_diagnostics = status_payload.get("diagnostics")
+    if not isinstance(raw_diagnostics, list):
+        return "unverified", expected, None, ("paper_mark_data_diagnostics_missing",)
+    pattern = re.compile(r"t_minus_one_visible_price:(?P<symbol>\d{4,6}):(?P<date>\d{4}-\d{2}-\d{2})")
+    observed_by_symbol: dict[str, str] = {}
+    for item in raw_diagnostics:
+        if not isinstance(item, str):
+            continue
+        match = pattern.fullmatch(item)
+        if match is None:
+            continue
+        symbol = match.group("symbol")
+        if symbol in observed_by_symbol:
+            return "unverified", expected, None, ("paper_mark_data_duplicate_symbol",)
+        try:
+            observed_by_symbol[symbol] = date.fromisoformat(match.group("date")).isoformat()
+        except ValueError:
+            return "unverified", expected, None, (f"paper_mark_data_date_invalid:{symbol}",)
+
+    position_symbols = {position.stock_code for position in positions}
+    if set(observed_by_symbol) != position_symbols:
+        return "unverified", expected, None, ("paper_mark_data_symbol_coverage_mismatch",)
+    observed_dates = set(observed_by_symbol.values())
+    if len(observed_dates) != 1:
+        return "unverified", expected, None, ("paper_mark_data_session_inconsistent",)
+    observed = next(iter(observed_dates))
+    if observed != expected:
+        diagnostics.append(f"paper_mark_data_session_stale:{observed}:expected={expected}")
+        return "stale", expected, observed, tuple(diagnostics)
+    candidate_only = status_payload.get("candidate_only") is True
+    diagnostics.append("paper_mark_data_session_from_producer_status")
+    if candidate_only:
+        diagnostics.append("paper_mark_data_candidate_only_not_formal")
+        return "candidate_only", expected, observed, tuple(diagnostics)
+    return "current", expected, observed, tuple(diagnostics)
+
+
+def _paper_mark_price_reconciliation(
+    *,
+    market_db_path: Path | None,
+    personal_paths: PersonalDataPaths | None,
+    positions: Sequence[PaperPositionReadModel],
+    mark_data_date: str | None,
+    status_payload: dict[str, Any] | None,
+) -> tuple[str, tuple[str, ...]]:
+    """唯讀比對 Paper 標記價與同代碼、同行情日的 daily_prices 收盤價。
+
+    此檢查只核值與日期；不證明價格來源版本、公告／可得時鐘或來源接受。
+    """
+
+    if not positions:
+        return "unverified", ("paper_mark_price_positions_missing",)
+    if market_db_path is None:
+        return "unverified", ("paper_mark_price_market_database_not_configured",)
+    if not mark_data_date:
+        return "unverified", ("paper_mark_price_data_date_unavailable",)
+    if status_payload is None or status_payload.get("status") != "passed":
+        return "unverified", ("paper_mark_price_runner_status_unverified",)
+    if status_payload.get("candidate_only") is True:
+        scope_diagnostic = "paper_mark_price_snapshot_candidate_only"
+    else:
+        scope_diagnostic = "paper_mark_price_compared_to_formal_market_database_only"
+
+    try:
+        normalized_date = date.fromisoformat(mark_data_date).strftime("%Y%m%d")
+    except (TypeError, ValueError):
+        return "unverified", ("paper_mark_price_data_date_invalid",)
+
+    diagnostics: list[str] = [scope_diagnostic]
+    unresolved = False
+    mismatch = False
+    try:
+        market_path = require_market_separation(market_db_path, personal_paths)
+        manager = ReadOnlySQLiteManager(market_path)
+        with manager.connect() as conn:
+            if not _table_exists(conn, "daily_prices"):
+                return "unverified", ("paper_mark_price_daily_prices_table_missing",)
+            columns = {
+                str(row["name"])
+                for row in conn.execute('PRAGMA table_info("daily_prices")').fetchall()
+            }
+            if not {"日期", "證券代號", "收盤價"}.issubset(columns):
+                return "unverified", ("paper_mark_price_daily_prices_schema_incomplete",)
+            for position in positions:
+                rows = conn.execute(
+                    """SELECT 收盤價 FROM daily_prices
+                       WHERE 證券代號 = ? AND 日期 = ?""",
+                    (position.stock_code, normalized_date),
+                ).fetchall()
+                if not rows:
+                    diagnostics.append(f"paper_mark_price_source_row_missing:{position.stock_code}")
+                    unresolved = True
+                    continue
+                if len(rows) != 1:
+                    diagnostics.append(f"paper_mark_price_source_row_ambiguous:{position.stock_code}")
+                    unresolved = True
+                    continue
+                raw_close = rows[0]["收盤價"]
+                if raw_close is None:
+                    diagnostics.append(f"paper_mark_price_source_close_missing:{position.stock_code}")
+                    unresolved = True
+                    continue
+                try:
+                    source_close = Decimal(str(raw_close))
+                except (ArithmeticError, TypeError, ValueError):
+                    diagnostics.append(f"paper_mark_price_source_close_invalid:{position.stock_code}")
+                    unresolved = True
+                    continue
+                if not source_close.is_finite() or source_close < 0:
+                    diagnostics.append(f"paper_mark_price_source_close_invalid:{position.stock_code}")
+                    unresolved = True
+                elif source_close != position.mark_price:
+                    diagnostics.append(f"paper_mark_price_value_mismatch:{position.stock_code}")
+                    mismatch = True
+    except (FileNotFoundError, OSError, sqlite3.Error, ValueError):
+        return "unverified", ("paper_mark_price_market_database_unavailable_or_unsafe",)
+
+    if mismatch:
+        return "mismatch", tuple(diagnostics)
+    if unresolved:
+        return "unverified", tuple(diagnostics)
+    diagnostics.append("paper_mark_price_values_match_daily_prices_for_data_date")
+    return "matched", tuple(diagnostics)
 
 
 def _table_exists(conn: sqlite3.Connection, table_name: str) -> bool:

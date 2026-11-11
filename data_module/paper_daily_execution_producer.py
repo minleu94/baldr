@@ -1981,12 +1981,22 @@ def _recoverable_calendar_receipt_issue(
         return None
     try:
         source_path_candidate = Path(source_path).expanduser()
-        source_raw = _read_regular_single_link_file(
-            source_path_candidate,
-            label="historical_queue_recommendation",
-            max_bytes=MAX_METADATA_BYTES,
-        )
-        resolved_source = source_path_candidate.resolve(strict=True)
+        try:
+            source_raw = _read_regular_single_link_file(
+                source_path_candidate,
+                label="historical_queue_recommendation",
+                max_bytes=MAX_METADATA_BYTES,
+            )
+            resolved_source = source_path_candidate.resolve(strict=True)
+        except FileNotFoundError:
+            relocated = _locate_pinned_relocated_recommendation_source(
+                result_id=source_result_id,
+                origin_path=source_path_candidate.resolve(),
+                expected_file_hash=source_file_hash,
+            )
+            if relocated is None:
+                return None
+            resolved_source, source_raw = relocated
         if _sha256_bytes(source_raw) != source_file_hash:
             return None
         source_value = json.loads(source_raw.decode("utf-8"))
@@ -2142,6 +2152,18 @@ def _validate_queue_receipt(
     source_path = recommendation_value.get("path")
     if not isinstance(source_path, str) or not source_path.strip():
         return "result_recommendation_path_missing"
+    try:
+        decision_date_value = _strict_date(value.get("decision_date"), "decision_date")
+    except PaperExecutionProducerError:
+        return "decision_date_invalid"
+    if result_value.get("execution_date") != execution_value:
+        return "result_execution_date_mismatch"
+    if result_value.get("decision_date") != recommendation_value.get("decision_date"):
+        return "result_decision_date_mismatch"
+    if recommendation_value.get("decision_date") != decision_date_value.isoformat():
+        return "receipt_recommendation_decision_date_mismatch"
+    if recommendation_value.get("portfolio_id") != portfolio_value:
+        return "receipt_recommendation_portfolio_id_mismatch"
     resolved_source_path = Path(source_path).expanduser().resolve()
     try:
         source_raw = resolved_source_path.read_bytes()
@@ -2152,6 +2174,12 @@ def _validate_queue_receipt(
             expected_file_hash=source_hash,
         )
         if relocated is None:
+            # Only the exact no-fill policy disposition may close without the
+            # lost source bytes; it never selects work or credits a fill.
+            if _is_nonretryable_policy_rejection(value):
+                return _validate_required_candidate_hashes(
+                    value, result_value, require_source_identity=True
+                )
             return "recommendation_source_unreadable:FileNotFoundError"
         resolved_source_path, source_raw = relocated
     try:
@@ -2352,6 +2380,8 @@ def _locate_pinned_relocated_recommendation_source(
 def _validate_required_candidate_hashes(
     value: Mapping[object, object],
     result: Mapping[object, object],
+    *,
+    require_source_identity: bool = False,
 ) -> str | None:
     candidate_hash = value.get("candidate_content_sha256")
     candidate_file_hash = value.get("candidate_file_hash")
@@ -2377,6 +2407,51 @@ def _validate_required_candidate_hashes(
             return "candidate_content_hash_mismatch"
         if _payload_hash(candidate_body) != candidate_hash:
             return "candidate_content_changed"
+        candidate_recommendation = candidate_value.get("recommendation")
+        result_recommendation = result.get("recommendation")
+        if require_source_identity and (
+            not isinstance(candidate_recommendation, Mapping)
+            or not isinstance(result_recommendation, Mapping)
+        ):
+            return "candidate_recommendation_identity_missing"
+        if isinstance(candidate_recommendation, Mapping) and isinstance(
+            result_recommendation, Mapping
+        ):
+            for field in (
+                "result_id",
+                "file_hash",
+                "content_hash",
+                "decision_date",
+                "portfolio_id",
+            ):
+                if candidate_recommendation.get(field) != result_recommendation.get(field):
+                    return f"candidate_recommendation_{field}_mismatch"
+        if require_source_identity:
+            expected_identity = {
+                "result_id": value.get("source_result_id"),
+                "file_hash": value.get("source_file_hash"),
+                "decision_date": value.get("decision_date"),
+                "portfolio_id": value.get("portfolio_id", PAPER_PORTFOLIO_ID),
+            }
+            if not isinstance(candidate_recommendation, Mapping):
+                return "candidate_recommendation_identity_missing"
+            if any(
+                candidate_recommendation.get(field) != expected
+                for field, expected in expected_identity.items()
+            ):
+                return "candidate_source_identity_mismatch"
+            for field in (
+                "status",
+                "decision_date",
+                "execution_date",
+                "portfolio_id",
+                "retryable",
+                "late_replay_policy",
+                "formal_credit",
+                "broker_execution",
+            ):
+                if candidate_value.get(field) != result.get(field):
+                    return f"candidate_{field}_mismatch"
     except (OSError, UnicodeError, json.JSONDecodeError, ValueError, RuntimeError):
         return "candidate_unreadable"
     return None

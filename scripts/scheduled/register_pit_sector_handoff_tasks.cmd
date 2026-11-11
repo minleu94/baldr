@@ -16,8 +16,10 @@ set "SIDECAR_TIME=18:00"
 set "CAPTURE_SCRIPT=%REPO_ROOT%\scripts\scheduled\run_pit_sector_membership_preopen_capture.cmd"
 set "SIDECAR_SCRIPT=%REPO_ROOT%\scripts\scheduled\run_formal_pit_sidecar_postcutoff.cmd"
 set "PAPER_EVENT_CAPTURE_SCRIPT=%REPO_ROOT%\scripts\scheduled\run_paper_event_source_capture_daily.cmd"
+set "PYTHONW=%REPO_ROOT%\.venv\Scripts\pythonw.exe"
+set "HIDDEN_LAUNCHER=%REPO_ROOT%\scripts\scheduled\run_scheduled_cmd_hidden.py"
 set "CAPTURE_ACTION=cmd.exe /c ""%CAPTURE_SCRIPT%"""
-set "SIDECAR_ACTION=cmd.exe /c ""%SIDECAR_SCRIPT%"""
+set "SIDECAR_ACTION=%PYTHONW% %HIDDEN_LAUNCHER% --task %SIDECAR_TASK%"
 if not defined BALDR_SCHTASKS_EXE set "BALDR_SCHTASKS_EXE=schtasks.exe"
 if not defined BALDR_POWERSHELL_EXE set "BALDR_POWERSHELL_EXE=powershell.exe"
 
@@ -46,6 +48,16 @@ if not exist "%CAPTURE_SCRIPT%" (
 )
 if not exist "%SIDECAR_SCRIPT%" (
   echo Wrapper missing: %SIDECAR_SCRIPT%
+  echo Wrapper preflight failed. No scheduled task was created.
+  exit /b 2
+)
+if not exist "%PYTHONW%" (
+  echo Hidden launcher Python missing: %PYTHONW%
+  echo Wrapper preflight failed. No scheduled task was created.
+  exit /b 2
+)
+if not exist "%HIDDEN_LAUNCHER%" (
+  echo Hidden launcher missing: %HIDDEN_LAUNCHER%
   echo Wrapper preflight failed. No scheduled task was created.
   exit /b 2
 )

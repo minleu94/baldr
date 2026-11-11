@@ -26,6 +26,8 @@ def _markdown(payload: dict[str, Any]) -> str:
         f"- latest daily status: `{payload['latest_status']}`",
         f"- raw snapshots: `{payload['snapshot_count']}`",
         f"- latest usable snapshot: `{payload['latest_snapshot_date'] or 'N/A'}`",
+        f"- snapshot freshness: `{payload['freshness_status']}` (expected `{payload['freshness_expected_date'] or 'unknown'}`)",
+        f"- mark-data freshness: `{payload['mark_data_freshness_status']}` (expected `{payload['mark_data_expected_date'] or 'unknown'}`, observed `{payload['mark_data_observed_date'] or 'unknown'}`)",
         f"- latest usable total value: `{payload['latest_total_value'] or 'N/A'}`",
         f"- benchmark observations: `{payload['benchmark_observation_count']}`",
         f"- cost ledger: `{payload['cost_ledger_status']}` ({payload['cost_record_count']} records)",

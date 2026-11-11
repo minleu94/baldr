@@ -116,6 +116,8 @@ def test_stock_screener_uses_sqlite_for_strong_and_weak_stocks_without_indicator
     assert weak_universe == 3
     assert strong.iloc[0]["證券代號"] == "2330"
     assert weak.iloc[0]["證券代號"] == "2317"
+    assert strong.iloc[0]["行情日"] == date(2026, 5, 25).isoformat()
+    assert weak.iloc[0]["行情日"] == date(2026, 5, 25).isoformat()
     assert strong.iloc[0]["評分"].startswith("Top")
     assert weak.iloc[0]["評分"].startswith("Bottom")
 

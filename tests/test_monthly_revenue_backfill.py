@@ -331,6 +331,33 @@ def test_plan_monthly_revenue_backfill_builds_records_from_mapping(tmp_path) -> 
     assert plan.diagnostics == ()
 
 
+def test_plan_monthly_revenue_backfill_rejects_target_version_mismatch(tmp_path) -> None:
+    raw_dir = tmp_path / "financial_data"
+    _write_revenue_csv(raw_dir)
+    availability_file = tmp_path / "monthly_revenue_availability.csv"
+    availability_file.write_text(
+        "stock_code,period,as_of_date,announced_date,available_date,source,source_version,"
+        "target_source_version,availability_contract_version,evidence_class,source_hash,revision,parent_revision\n"
+        "2330,2026-05,2026-05-31,2026-06-10,2026-06-11,"
+        "mops.monthly_revenue_announcement,mops-event-2026-06-10,"
+        "different-financial-data-version,formal-availability.v2,official_announcement,"
+        "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa,1,\n",
+        encoding="utf-8",
+    )
+
+    plan = plan_monthly_revenue_backfill(
+        raw_dir=raw_dir,
+        availability_file=availability_file,
+        source_version="financial-data-csv-monthly-revenue-v1",
+    )
+
+    assert plan.records
+    assert plan.ready_for_apply is False
+    assert [item.code for item in plan.diagnostics] == [
+        "fundamental_availability.target_source_version_mismatch"
+    ]
+
+
 def test_plan_mops_snapshot_monthly_revenue_backfill_preserves_mops_source(
     tmp_path,
 ) -> None:

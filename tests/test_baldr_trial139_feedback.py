@@ -67,6 +67,38 @@ def test_monthly_values_precede_collapsed_custody_without_hiding_missing_stateme
         app.processEvents()
 
 
+def test_fundamental_zero_rows_distinguish_expected_period_from_unknown_gap(app: QApplication) -> None:
+    report = replace(
+        _report_for("2330", "100"),
+        fundamentals=(),
+        sources=(
+            StockReportSourceDTO(
+                source_id="sqlite.fundamental_statement_items",
+                source_label="SQLite 財報項目",
+                status="missing",
+                row_count=0,
+                expected_period="2026-Q2",
+            ),
+            StockReportSourceDTO(
+                source_id="sqlite.fundamental_monthly_revenues",
+                source_label="SQLite 月營收",
+                status="missing",
+                row_count=0,
+            ),
+        ),
+    )
+    view = StockResearchReportView(cast(Any, object()))
+    try:
+        view._render_fundamental(report)
+        messages = "\n".join(label.text() for label in view.findChildren(QLabel))
+        assert "來源回執預期資料期為 2026-Q2" in messages
+        assert "零列不代表該期未申報" in messages
+        assert "來源未提供可核的預期資料期" in messages
+        assert "無法判定特定月份／季度是否缺件" in messages
+    finally:
+        view.close()
+
+
 def test_nested_narrow_price_page_keeps_filters_results_and_code_clear_reachable(
     app: QApplication, exact_price_store: dict[str, Any],
 ) -> None:

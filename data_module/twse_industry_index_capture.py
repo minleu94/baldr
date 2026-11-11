@@ -795,35 +795,41 @@ def recover_industry_capture_receipts_for_csv(
     return recovered
 
 
-def verified_industry_projection_dates(
+def verified_industry_projection_captures(
     *,
     output_root: str | Path,
     csv_path: str | Path,
     database_path: str | Path,
     candidate_dates: Sequence[str],
-) -> set[str]:
-    """Return dates with a valid marker and matching current CSV/SQLite rows."""
+) -> dict[str, dict[str, Any]]:
+    """Return verified captures keyed by source date for the requested dates.
+
+    A result is returned only when the projection marker, its capture receipt
+    and raw response, the current CSV projection, and the current SQLite rows
+    all agree. ``projection_marker_sha256`` is the marker's declared canonical
+    content hash; capture availability and publication clocks remain unknown.
+    """
     import sqlite3
 
     candidates = {_date_key(value) for value in candidate_dates}
     if not candidates:
-        return set()
+        return {}
     configured_root = Path(output_root).expanduser()
     if not configured_root.exists():
-        return set()
+        return {}
     root = configured_root.resolve(strict=True)
     marker_root = root / "industry_capture" / "twse" / "projection_commits"
     if not os.path.lexists(marker_root):
-        return set()
+        return {}
     _assert_no_reparse_descendant(root, marker_root)
     if not marker_root.is_dir():
         raise TwseIndustryIndexCaptureError("projection marker root 不是目錄")
-    verified: set[str] = set()
-    for prefix_dir in marker_root.iterdir():
+    verified: dict[str, dict[str, Any]] = {}
+    for prefix_dir in sorted(marker_root.iterdir(), key=lambda item: item.name):
         _assert_no_reparse_descendant(root, prefix_dir)
         if not prefix_dir.is_dir():
             raise TwseIndustryIndexCaptureError("projection marker prefix 不是目錄")
-        for marker_path in prefix_dir.glob("*.json"):
+        for marker_path in sorted(prefix_dir.glob("*.json"), key=lambda item: item.name):
             try:
                 checked_marker = _assert_no_reparse_descendant(root, marker_path)
                 payload = json.loads(checked_marker.read_text(encoding="utf-8"))
@@ -846,6 +852,16 @@ def verified_industry_projection_dates(
                     continue
                 receipt_summaries = payload.get("capture_receipts")
                 if not isinstance(receipt_summaries, list) or not receipt_summaries:
+                    continue
+                # Projection markers can accumulate over years. Inspect their
+                # declared date keys first so routine consumers only re-hash
+                # the receipts/raw bodies for the exact requested date.
+                declared_dates = {
+                    _date_key(summary.get("source_date"))
+                    for summary in receipt_summaries
+                    if isinstance(summary, dict) and summary.get("source_date")
+                }
+                if not (candidates & declared_dates):
                     continue
                 captures: list[dict[str, Any]] = []
                 for summary in receipt_summaries:
@@ -912,10 +928,45 @@ def verified_industry_projection_dates(
                     continue
                 if canonical_rowset(db_rows) != canonical_rowset(expected_rows):
                     continue
-                verified.update(candidates & set(dates))
+                for source_date, capture in zip(dates, captures):
+                    if source_date not in candidates:
+                        continue
+                    result = {
+                        **capture,
+                        "projection_marker_sha256": declared_hash,
+                    }
+                    existing = verified.get(source_date)
+                    # Multiple valid markers may refer to the same captured
+                    # date (for example after a later CSV append). Select a
+                    # stable, fully verified marker while preserving the
+                    # legacy date API's set-of-valid-dates behaviour.
+                    if (
+                        existing is None
+                        or declared_hash < str(existing.get("projection_marker_sha256", ""))
+                    ):
+                        verified[source_date] = result
             except (OSError, sqlite3.Error, TypeError, ValueError, KeyError, json.JSONDecodeError):
                 continue
     return verified
+
+
+def verified_industry_projection_dates(
+    *,
+    output_root: str | Path,
+    csv_path: str | Path,
+    database_path: str | Path,
+    candidate_dates: Sequence[str],
+) -> set[str]:
+    """Return dates with a valid marker and matching current CSV/SQLite rows."""
+
+    return set(
+        verified_industry_projection_captures(
+            output_root=output_root,
+            csv_path=csv_path,
+            database_path=database_path,
+            candidate_dates=candidate_dates,
+        )
+    )
 
 
 def industry_capture_artifact_dates(
@@ -1166,5 +1217,6 @@ __all__ = [
     "rowset_sha256",
     "verify_capture_receipt",
     "verify_csv_date_projection",
+    "verified_industry_projection_captures",
     "verified_industry_projection_dates",
 ]

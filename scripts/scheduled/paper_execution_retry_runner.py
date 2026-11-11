@@ -14,6 +14,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import re
 import sys
 import tempfile
 import time
@@ -289,6 +290,37 @@ def _adapter_retryable(result: Mapping[str, object]) -> bool:
     return _all_markers_match(values, _RETRYABLE_ADAPTER_MARKERS)
 
 
+def _safe_adapter_blocker_codes(result: Mapping[str, object]) -> list[str]:
+    """只從 adapter blocker 擷取代碼 token，不持久化路徑或自由文字。"""
+
+    raw_values = _object_list(result.get("blockers"))
+    nested = result.get("result")
+    if isinstance(nested, Mapping):
+        raw_values.extend(_object_list(nested.get("blockers")))
+    queue = result.get("queue")
+    if isinstance(queue, Mapping):
+        reason = queue.get("reason")
+        if isinstance(reason, str):
+            raw_values.append(reason)
+
+    codes: list[str] = []
+    for raw_value in raw_values:
+        if not isinstance(raw_value, str):
+            continue
+        for token in re.split(r"[:|]", raw_value):
+            candidate = token.strip()
+            if (
+                len(candidate) <= 64
+                and re.fullmatch(r"[A-Za-z][A-Za-z0-9_]*", candidate)
+                and ("_" in candidate or candidate.endswith(("Error", "Exception")))
+                and candidate not in codes
+            ):
+                codes.append(candidate)
+                if len(codes) >= 16:
+                    return codes
+    return codes
+
+
 def run_scheduled(
     *,
     max_attempts: int = DEFAULT_MAX_ATTEMPTS,
@@ -387,6 +419,7 @@ def run_scheduled(
         result = dict(adapter_runner())
         last_result = result
         record["adapter_status"] = result.get("status")
+        record["adapter_blocker_codes"] = _safe_adapter_blocker_codes(result)
         if str(result.get("status")) in {
             "machine_verified_candidate",
             "no_trade_required_candidate",
@@ -503,6 +536,7 @@ def _terminal_gate_attempts(result: Mapping[str, object]) -> list[dict[str, obje
                 "terminal",
                 "retry_reason",
                 "adapter_status",
+                "adapter_blocker_codes",
             }
         ):
             raise ValueError("paper_terminal_gate_attempt_unknown_fields")
@@ -512,6 +546,18 @@ def _terminal_gate_attempts(result: Mapping[str, object]) -> list[dict[str, obje
             value = record.get(text_field)
             if value is not None and (not isinstance(value, str) or not value or len(value) > 128):
                 raise ValueError("paper_terminal_gate_attempt_text_invalid")
+        blocker_codes = record.get("adapter_blocker_codes")
+        if blocker_codes is not None and (
+            not isinstance(blocker_codes, list)
+            or len(blocker_codes) > 16
+            or any(
+                not isinstance(code, str)
+                or len(code) > 64
+                or re.fullmatch(r"[A-Za-z][A-Za-z0-9_]*", code) is None
+                for code in blocker_codes
+            )
+        ):
+            raise ValueError("paper_terminal_gate_adapter_blocker_codes_invalid")
         raw_blockers = record.get("gate_blockers")
         if raw_blockers is not None:
             if not isinstance(raw_blockers, list):
@@ -564,6 +610,15 @@ def _terminal_gate_attempts(result: Mapping[str, object]) -> list[dict[str, obje
                 "ready": ready if type(ready) is bool else None,
                 "blocker_count": blocker_count if type(blocker_count) is int and blocker_count >= 0 else None,
                 "receipt_ref": receipt_ref,
+                "adapter_status": (
+                    record.get("adapter_status")
+                    if isinstance(record.get("adapter_status"), str)
+                    and len(record["adapter_status"]) <= 128
+                    else None
+                ),
+                "adapter_blocker_codes": (
+                    list(blocker_codes) if isinstance(blocker_codes, list) else []
+                ),
             }
         )
     return summaries
@@ -600,6 +655,16 @@ def _build_terminal_receipt(
         "degraded_runtime_roll_forward": "paper_execution_roll_forward_not_ready",
     }.get(status)
     blockers = [blocker_code] if blocker_code else []
+    raw_failure_diagnostics = result.get("failure_diagnostics")
+    failure_diagnostics: dict[str, object] | None = None
+    if isinstance(raw_failure_diagnostics, Mapping):
+        exception_type = raw_failure_diagnostics.get("exception_type")
+        if isinstance(exception_type, str) and 0 < len(exception_type) <= 128:
+            failure_diagnostics = {
+                "exception_type": exception_type,
+                "errno": _safe_exception_code(raw_failure_diagnostics.get("errno")),
+                "winerror": _safe_exception_code(raw_failure_diagnostics.get("winerror")),
+            }
     started_text = started_at.astimezone(timezone.utc).isoformat(timespec="microseconds").replace("+00:00", "Z")
     completed_text = completed_at.astimezone(timezone.utc).isoformat(timespec="microseconds").replace("+00:00", "Z")
     gate_blocker_count = last_attempt.get("blocker_count") if last_attempt else None
@@ -618,6 +683,8 @@ def _build_terminal_receipt(
         "gate_blocker_count": gate_blocker_count,
         "gate_blockers_validation": "not_copied_or_validated",
     }
+    if failure_diagnostics is not None:
+        status_payload["failure_diagnostics"] = failure_diagnostics
     return {
         "schema_version": "paper-execution-retry-terminal-receipt.v1",
         "task": "baldr-paper-execution-eod-replay-daily",
@@ -629,9 +696,27 @@ def _build_terminal_receipt(
         "failure_code": blocker_code,
         "status": status,
         "blockers": blockers,
+        **({"failure_diagnostics": failure_diagnostics} if failure_diagnostics is not None else {}),
         "financial_qualification_status": "unknown",
         "dependency_readiness_status": dependency_status,
         "status_payload": status_payload,
+    }
+
+
+def _safe_exception_code(value: object) -> int | None:
+    """只保留作業系統數字錯誤碼，不保存例外訊息或路徑。"""
+
+    return value if isinstance(value, int) and not isinstance(value, bool) else None
+
+
+def _failure_diagnostics(error: BaseException) -> dict[str, object]:
+    """建立不含私有訊息的終態診斷欄位。"""
+
+    exception_type = type(error).__name__[:128] or "UnknownException"
+    return {
+        "exception_type": exception_type,
+        "errno": _safe_exception_code(getattr(error, "errno", None)),
+        "winerror": _safe_exception_code(getattr(error, "winerror", None)),
     }
 
 
@@ -646,8 +731,12 @@ def main(argv: Sequence[str] | None = None) -> int:
             retry_delay_seconds=args.retry_delay_seconds,
             gate_output_root=args.gate_output_root,
         )
-    except Exception:  # noqa: BLE001 - 此排程邊界仍需留下終態收據
-        result = {"status": "failed", "blockers": ["paper_execution_failed"]}
+    except Exception as error:  # noqa: BLE001 - 此排程邊界仍需留下終態收據
+        result = {
+            "status": "failed",
+            "blockers": ["paper_execution_failed"],
+            "failure_diagnostics": _failure_diagnostics(error),
+        }
     completed_at = datetime.now(timezone.utc)
     exit_code = _paper_terminal_exit_code(result)
     terminal_root = Path(args.gate_output_root).expanduser().resolve().parent / "terminal_receipts"

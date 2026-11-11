@@ -35,6 +35,7 @@ SCOPE_MANIFEST_PATH = OPERATION_ROOT + r"\paper_portfolio_scope_manifest.json"
 PHYSICAL_REPOSITORY_OUTPUT_ROOT = r"F:\Min\Python\Project\BaldrStorage\repo-output"
 PHYSICAL_PAPER_STATE_ROOT = PHYSICAL_REPOSITORY_OUTPUT_ROOT + r"\paper_execution_eod_replay\paper_portfolio"
 PHYSICAL_STATE_DB_PATH = PHYSICAL_PAPER_STATE_ROOT + r"\paper_portfolio.sqlite"
+PHYSICAL_STATE_SEED_MANIFEST_PATH = PHYSICAL_PAPER_STATE_ROOT + r"\state_seed_manifest.json"
 PHYSICAL_STATE_HEAD_PATH = PHYSICAL_PAPER_STATE_ROOT + r"\state_head_manifest.json"
 
 
@@ -215,8 +216,9 @@ def verify_paper_scope_relocation(proof: Mapping[str, Any]) -> dict[str, Any]:
     head = _hash_record(proof.get("current_state_head"), "current_state_head")
     current_state = _hash_record(proof.get("current_state_db"), "current_state_db")
     _require(_same_path(head.get("path"), PHYSICAL_STATE_HEAD_PATH), "state_head_path_mismatch")
-    _require(_same_path(head.get("target_path"), STATE_DB_PATH), "state_head_target_path_mismatch")
-    _require(_same_path(head.get("seed_manifest_path"), SEED_MANIFEST_PATH), "state_head_seed_manifest_path_mismatch")
+    # state-head 是在 output junction 實際落點寫入；seed target 則保留 repo 邏輯路徑。
+    _require(_same_path(head.get("target_path"), PHYSICAL_STATE_DB_PATH), "state_head_target_path_mismatch")
+    _require(_same_path(head.get("seed_manifest_path"), PHYSICAL_STATE_SEED_MANIFEST_PATH), "state_head_seed_manifest_path_mismatch")
     _require(head.get("seed_manifest_file_sha256", "").lower() == seed["sha256"].lower(), "state_head_seed_manifest_hash_mismatch")
     _require(_same_path(current_state.get("path"), PHYSICAL_STATE_DB_PATH), "current_state_db_path_mismatch")
     _require(head.get("target_file_sha256", "").lower() == current_state["sha256"].lower(), "current_state_head_hash_mismatch")

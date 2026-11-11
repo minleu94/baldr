@@ -11,7 +11,9 @@ set "SCRIPT_DIR=%~dp0"
 for %%I in ("%SCRIPT_DIR%..\..") do set "REPO_ROOT=%%~fI"
 set "FORMAL_INPUT_TASK=baldr-formal-input-producer-daily"
 set "FORMAL_INPUT_SCRIPT=%REPO_ROOT%\scripts\scheduled\run_formal_input_producer_daily.cmd"
-set "FORMAL_INPUT_ACTION=cmd.exe /c ""%FORMAL_INPUT_SCRIPT%"""
+set "PYTHONW=%REPO_ROOT%\.venv\Scripts\pythonw.exe"
+set "HIDDEN_LAUNCHER=%REPO_ROOT%\scripts\scheduled\run_scheduled_cmd_hidden.py"
+set "FORMAL_INPUT_ACTION=%PYTHONW% %HIDDEN_LAUNCHER% --task %FORMAL_INPUT_TASK%"
 set "FORMAL_INPUT_TIME=21:25"
 if not defined BALDR_SCHTASKS_EXE set "BALDR_SCHTASKS_EXE=schtasks.exe"
 if not defined BALDR_POWERSHELL_EXE set "BALDR_POWERSHELL_EXE=powershell.exe"
@@ -35,6 +37,16 @@ echo   Wrapper: %FORMAL_INPUT_SCRIPT%
 
 if not exist "%FORMAL_INPUT_SCRIPT%" (
   echo Wrapper missing: %FORMAL_INPUT_SCRIPT%
+  echo Wrapper preflight failed. No scheduled task was created.
+  exit /b 2
+)
+if not exist "%PYTHONW%" (
+  echo Hidden launcher Python missing: %PYTHONW%
+  echo Wrapper preflight failed. No scheduled task was created.
+  exit /b 2
+)
+if not exist "%HIDDEN_LAUNCHER%" (
+  echo Hidden launcher missing: %HIDDEN_LAUNCHER%
   echo Wrapper preflight failed. No scheduled task was created.
   exit /b 2
 )

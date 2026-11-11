@@ -8,9 +8,11 @@ from app_module.decision_desk_dtos import DecisionDeskQuality
 from app_module.industry_strength_service import (
     IndustryStrengthData,
     IndustryStrengthService,
+    SQLiteIndustryStrengthDataProvider,
     industry_level,
     is_usable_industry_index_name,
 )
+import app_module.industry_strength_service as industry_strength_module
 from app_module.sector_rotation_service import SectorRotationService, SQLiteIndustryIndexSectorRotationProvider
 
 
@@ -388,7 +390,95 @@ def test_industry_strength_aligns_coverage_to_twse_and_reports_mapping_gaps():
     assert "2330" in summary.duplicate_membership_codes
     assert "9999" in summary.ambiguous_membership_codes
     assert "industry_mapping_market_scope_exclusions:1" in summary.warnings
+
+
+def test_industry_strength_exposes_verified_capture_only_for_effective_date():
+    target, data = _industry_strength_data()
+    lineage = {
+        "source_authority": "TWSE",
+        "source_date": target.isoformat(),
+        "captured_at": "2026-06-21T12:00:00+00:00",
+        "receipt_sha256": "a" * 64,
+        "raw_response_sha256": "b" * 64,
+        "rowset_sha256": "c" * 64,
+        "projection_marker_sha256": "d" * 64,
+        "official_availability_status": "unknown",
+        "available_at": None,
+        "historical_pit_eligible": False,
+        "formal_source_contract_eligible": False,
+    }
+    summary = IndustryStrengthService(
+        provider=_IndustryStrengthProvider(replace(data, industry_capture_lineage=lineage), target)
+    ).build_industry_strength(target)
+
+    verified = summary.coverage["verified_industry_source_capture"]
+    assert verified["source_date"] == target.isoformat()
+    assert verified["official_availability_status"] == "unknown"
+    assert verified["historical_pit_eligible"] is False
+    assert verified["available_at"] is None
+
+    mismatched = dict(lineage, source_date=(target - timedelta(days=1)).isoformat())
+    summary_without_match = IndustryStrengthService(
+        provider=_IndustryStrengthProvider(
+            replace(data, industry_capture_lineage=mismatched), target
+        )
+    ).build_industry_strength(target)
+    assert "verified_industry_source_capture" not in summary_without_match.coverage
     assert summary.coverage["mapping_unambiguous_mapped_code_count"] == 2
+
+
+def test_sqlite_provider_requests_capture_for_latest_industry_date_at_or_before_cutoff(
+    monkeypatch,
+):
+    provider = SQLiteIndustryStrengthDataProvider(
+        "unused.db", output_root="unused-output", industry_csv_path="unused.csv"
+    )
+    seen = {}
+
+    def verified(**kwargs):
+        seen.update(kwargs)
+        return {
+            "2026-06-20": {
+                "source_date": "2026-06-20",
+                "captured_at": "2026-06-20T12:00:00+00:00",
+                "receipt_sha256": "a" * 64,
+                "raw_response_sha256": "b" * 64,
+                "rowset_sha256": "c" * 64,
+                "projection_marker_sha256": "d" * 64,
+                "rows": [["半導體類指數", "100", "+", "1", "1.00", "2026-06-20"]],
+            }
+        }
+
+    monkeypatch.setattr(industry_strength_module, "verified_industry_projection_captures", verified)
+    warnings = []
+    lineage = provider._verified_latest_industry_capture(
+        pd.DataFrame(
+            {
+                "日期": ["20260619", "20260620", "20260622"],
+                "指數名稱": ["半導體類指數"] * 3,
+                "收盤指數": ["99", "100", "101"],
+            }
+        ),
+        date(2026, 6, 21),
+        warnings,
+    )
+
+    assert seen["candidate_dates"] == ["20260620"]
+    assert lineage["source_date"] == "2026-06-20"
+    assert lineage["available_at"] is None
+    assert lineage["historical_pit_eligible"] is False
+    assert warnings == []
+
+    changed = pd.DataFrame(
+        {
+            "日期": ["20260620"],
+            "指數名稱": ["半導體類指數"],
+            "收盤指數": ["100.5"],
+        }
+    )
+    assert provider._verified_latest_industry_capture(
+        changed, date(2026, 6, 21), []
+    ) is None
 
 
 def test_industry_strength_requires_taiex_and_does_not_fabricate_relative_rankings():

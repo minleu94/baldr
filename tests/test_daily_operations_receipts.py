@@ -85,6 +85,43 @@ def test_paper_retry_terminal_is_exact_and_keeps_finance_unknown() -> None:
     assert result["failure_code"] == "paper_execution_blocked"
 
 
+def test_paper_retry_failure_diagnostics_are_bounded_and_only_valid_for_failed_status() -> None:
+    payload = _paper_retry_terminal()
+    nested = payload["status_payload"]
+    assert isinstance(nested, dict)
+    diagnostics = {"exception_type": "OSError", "errno": 5, "winerror": None}
+    payload.update(
+        status="failed",
+        failure_code="paper_execution_failed",
+        blockers=["paper_execution_failed"],
+        failure_diagnostics=diagnostics,
+    )
+    nested.update(
+        status="failed",
+        terminal_blocker_code="paper_execution_failed",
+        failure_diagnostics=diagnostics,
+    )
+    result = adapt_receipt(payload)
+    assert result["supported"] is True
+    assert result["failure_diagnostics"] == diagnostics
+
+    payload_with_message = deepcopy(payload)
+    payload_with_message["failure_diagnostics"]["message"] = "private path"
+    payload_with_message["status_payload"]["failure_diagnostics"]["message"] = "private path"
+    assert adapt_receipt(payload_with_message)["supported"] is False
+
+    payload_on_blocked = deepcopy(payload)
+    payload_on_blocked.update(
+        status="blocked",
+        failure_code="paper_execution_blocked",
+        blockers=["paper_execution_blocked"],
+    )
+    payload_on_blocked["status_payload"].update(
+        status="blocked", terminal_blocker_code="paper_execution_blocked"
+    )
+    assert adapt_receipt(payload_on_blocked)["supported"] is False
+
+
 def test_paper_retry_terminal_accepts_success_with_dependency_passed() -> None:
     payload = _paper_retry_terminal()
     nested = payload["status_payload"]

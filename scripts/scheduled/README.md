@@ -49,7 +49,7 @@
 
 ## Runtime 與結果邊界
 
-2026-10-09 的具名設定 QA 記錄四個 deployed task（Direct、Paper Portfolio、PIT sector preopen、ML Allocation Forward）使用 `pythonw.exe → run_scheduled_cmd_hidden.py --task <exact task> → canonical CMD`，其餘 17 個使用 canonical CMD action。新機需核 actual dispatcher mapping、argv、cwd，不把該 QA 當作新機驗收。
+截至 2026-11-11，八個 deployed task（Direct、Paper Portfolio、PIT sector preopen、ML Allocation Forward、Formal PIT sidecar、Formal input producer、V2.2 weekly collection、ML Arena ODL capture）使用 `pythonw.exe → run_scheduled_cmd_hidden.py --task <exact task> → canonical CMD`；其餘 14 個使用 canonical CMD action。隱藏 launcher 只收錄固定 task 名稱與對應 CMD，分別保存 stdout／stderr 與起訖收據並傳回 child exit code。`update_interrupted_tasks_hidden_launcher.ps1` 只更新預期來源的現有 action，拒絕執行中的 task 或不符的既有 action；不改 trigger、principal、settings 或 ACL。新機仍需核對 dispatcher mapping、argv、cwd，不把本機設定當作新機驗收。
 
 桌面 UI 可使用 source 或 portable GUI；schedule wrapper 仍依已核准的 canonical CMD／action 和原子程序列執行。`baldr.exe` 的單 script／module dispatch 不等於完整 CMD wrapper 語意，不能省略多段 child、環境、preflight、timeout、retry 或 flags。搬機時不複製 venv；按[機器啟動 Runbook](../../docs/07_guides/MACHINE_BOOTSTRAP_RUNBOOK.md)重新建立 runtime 並核 paths。
 

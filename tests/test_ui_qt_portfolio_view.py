@@ -2905,7 +2905,7 @@ def test_paper_portfolio_readiness_tab_discloses_snapshot_and_missing_benchmark(
     view = make_portfolio_view(tmp_path)
     view.refresh_all()
 
-    assert "資料核對（新鮮度請看日期）：部分可用（資料缺件）（partial）" in view.paper_readiness_summary_label.text()
+    assert "資料核對：部分可用（資料缺件）（partial）｜snapshot 新鮮度：無法核驗（unverified）" in view.paper_readiness_summary_label.text()
     assert "snapshot 區間：2026-08-21 → 2026-08-21" in view.paper_readiness_summary_label.text()
     assert "raw 累積 1 筆" in view.paper_readiness_summary_label.text()
     assert "TWD 1,000.00" in view.paper_readiness_summary_label.text()
@@ -2914,6 +2914,9 @@ def test_paper_portfolio_readiness_tab_discloses_snapshot_and_missing_benchmark(
     assert "equal_weight_benchmark_db_missing" in view.paper_readiness_detail_label.text()
     assert "snapshot ID、日期、現金與總值已和目前帳本核對一致" in view.paper_readiness_detail_label.text()
     assert "paper_daily_status_state_db_path_rebound_by_snapshot_identity" in view.paper_readiness_detail_label.text()
+    assert "Paper snapshot 新鮮度：無法核驗（unverified）" in view.paper_readiness_detail_label.text()
+    assert "持倉標記行情新鮮度：無法核驗持倉行情新鮮度（unverified）" in view.paper_readiness_detail_label.text()
+    assert "標記價格值核對：無法核對標記價（unverified）" in view.paper_readiness_detail_label.text()
     assert view.paper_snapshot_table.model().rowCount() == 1
 
     view._render_paper_readiness(

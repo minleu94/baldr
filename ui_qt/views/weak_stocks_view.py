@@ -3,6 +3,8 @@
 顯示弱勢股票列表（與強勢股同架構，反向排名）
 """
 
+from datetime import date, datetime
+
 from PySide6.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QLabel, 
     QPushButton, QTableView, QHeaderView, QMessageBox, QSizePolicy
@@ -23,6 +25,10 @@ from ui_qt.widgets.info_button import InfoButton
 from ui_qt.widgets.table_style import apply_financial_table_style, clamp_table_column_widths
 from ui_qt.widgets.layout_helpers import create_scroll_area, ensure_visible_rows
 from ui_qt.shared_market_research_consumer import SharedStockResearchMixin
+from ui_qt.views.stock_screening_quality import (
+    combine_screening_status_levels,
+    screening_quality_presentation,
+)
 
 
 class WeakStocksView(SharedStockResearchMixin, QWidget):
@@ -49,6 +55,18 @@ class WeakStocksView(SharedStockResearchMixin, QWidget):
         self._cached_data = {
             'day': None,  # 緩存本日的數據
             'week': None  # 緩存本周的數據
+        }
+        self._cached_effective_dates: dict[str, date | None] = {
+            'day': None,
+            'week': None,
+        }
+        self._cached_screening_qualities: dict[str, str | None] = {
+            'day': None,
+            'week': None,
+        }
+        self._cached_screening_warnings: dict[str, tuple[str, ...]] = {
+            'day': (),
+            'week': (),
         }
         
         self._setup_ui()
@@ -178,6 +196,7 @@ class WeakStocksView(SharedStockResearchMixin, QWidget):
                 "排名",
                 "證券代號",
                 "證券名稱",
+                "行情日",
                 "收盤價",
                 "跌幅%",
                 "成交量變化率%",
@@ -215,16 +234,46 @@ class WeakStocksView(SharedStockResearchMixin, QWidget):
         df = self._cached_data[period]
         if df is not None:
             self._update_table_with_data(df)
+            quality_suffix, quality_level = screening_quality_presentation(
+                self._cached_screening_qualities[period],
+                self._cached_screening_warnings[period],
+            )
             self._set_status_label(
                 self.status_label,
-                f"已載入快取：{len(df)} 筆",
-                level="success" if len(df) else "warning",
+                f"已載入快取：{len(df)} 筆"
+                + self._effective_date_suffix(self._cached_effective_dates[period])
+                + quality_suffix,
+                level=combine_screening_status_levels(
+                    "success" if len(df) else "warning", quality_level
+                ),
             )
+
+    @staticmethod
+    def _effective_date_suffix(effective_date: date | None) -> str:
+        if effective_date is None or isinstance(effective_date, datetime):
+            return "；資料日未提供"
+        return f"；資料日 {effective_date.isoformat()}"
+
+    @staticmethod
+    def _display_market_date(value: object) -> str:
+        try:
+            if pd.isna(value):
+                return "未提供"
+        except (TypeError, ValueError):
+            pass
+        text = str(value).strip()
+        if not text or text.lower() in {"nan", "nat", "none"}:
+            return "未提供"
+        return text
     
     def _update_table_with_data(self, df: pd.DataFrame):
         """更新表格顯示（內部方法，用於顯示數據）"""
         # 複製 DataFrame 以避免修改原始數據
         df = df.copy()
+        if "行情日" not in df.columns:
+            df["行情日"] = "未提供"
+        else:
+            df["行情日"] = df["行情日"].map(self._display_market_date)
         
         # 重命名欄位以符合弱勢股的語義
         if '漲幅%' in df.columns:
@@ -241,7 +290,7 @@ class WeakStocksView(SharedStockResearchMixin, QWidget):
             df = df.rename(columns={'推薦理由': '弱勢理由'})
         
         # 確保欄位順序正確
-        expected_columns = ['排名', '證券代號', '證券名稱', '收盤價', '跌幅%', '評分', '弱勢理由']
+        expected_columns = ['排名', '證券代號', '證券名稱', '行情日', '收盤價', '跌幅%', '評分', '弱勢理由']
         if '成交量變化率%' in df.columns and '成交量變化率%' not in expected_columns:
             idx = expected_columns.index('跌幅%') + 1
             expected_columns.insert(idx, '成交量變化率%')
@@ -296,11 +345,30 @@ class WeakStocksView(SharedStockResearchMixin, QWidget):
             
             # 調用服務（重新計算）
             dto_method = getattr(self.screening_service, "get_weak_stocks_dto", None)
-            result = (
-                dto_method(period=period, top_n=50).to_legacy()
-                if callable(dto_method)
-                else self.screening_service.get_weak_stocks(period=period, top_n=50)
-            )
+            effective_date: date | None = None
+            quality: str | None = None
+            warnings: tuple[str, ...] = ()
+            if callable(dto_method):
+                screening_dto = dto_method(period=period, top_n=50)
+                candidate_effective_date = getattr(screening_dto, "effective_date", None)
+                if isinstance(candidate_effective_date, date) and not isinstance(
+                    candidate_effective_date, datetime
+                ):
+                    effective_date = candidate_effective_date
+                candidate_quality = getattr(screening_dto, "quality", None)
+                quality = (
+                    None
+                    if candidate_quality is None
+                    else str(getattr(candidate_quality, "value", candidate_quality))
+                )
+                candidate_warnings = getattr(screening_dto, "warnings", ())
+                if isinstance(candidate_warnings, str):
+                    warnings = (candidate_warnings,) if candidate_warnings else ()
+                elif isinstance(candidate_warnings, (tuple, list, set)):
+                    warnings = tuple(str(item) for item in candidate_warnings)
+                result = screening_dto.to_legacy()
+            else:
+                result = self.screening_service.get_weak_stocks(period=period, top_n=50)
             
             # 處理新的返回格式（元組：DataFrame, universe_count）
             if isinstance(result, tuple):
@@ -323,6 +391,9 @@ class WeakStocksView(SharedStockResearchMixin, QWidget):
             
             # 保存到緩存
             self._cached_data[period] = df.copy()
+            self._cached_effective_dates[period] = effective_date
+            self._cached_screening_qualities[period] = quality
+            self._cached_screening_warnings[period] = warnings
             
             # 更新表格顯示
             self._update_table_with_data(df)
@@ -332,13 +403,20 @@ class WeakStocksView(SharedStockResearchMixin, QWidget):
             self.load_btn.setVisible(False)
             if self.watchlist_service:
                 self.add_to_watchlist_btn.setVisible(True)
+            quality_suffix, quality_level = screening_quality_presentation(
+                quality, warnings
+            )
             self._set_status_label(
                 self.status_label,
                 (
                     f"已更新：{len(df)} 筆"
                     + (f"；掃描範圍 {universe_count} 檔" if universe_count > 0 else "")
+                    + self._effective_date_suffix(effective_date)
+                    + quality_suffix
                 ),
-                level="success" if len(df) else "warning",
+                level=combine_screening_status_levels(
+                    "success" if len(df) else "warning", quality_level
+                ),
             )
             
         except Exception as e:

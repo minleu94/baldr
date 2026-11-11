@@ -4767,6 +4767,28 @@ class RecommendationView(QWidget):
             self._set_company_source_details_expanded
         )
         source_heading_row.addWidget(self.company_source_snapshot_details_button)
+        self.current_fundamental_lineage_button = QToolButton()
+        self.current_fundamental_lineage_button.setText("本次基本面資料診斷")
+        self.current_fundamental_lineage_button.setObjectName(
+            "recommendationFundamentalLineageToggle"
+        )
+        self.current_fundamental_lineage_button.setAccessibleName(
+            "展開本次推薦的月營收與財報來源診斷"
+        )
+        self.current_fundamental_lineage_button.setToolTip(
+            "查看本次推薦封存的基本面輸入、來源品質與診斷；只供核對，不會改變分數、門檻或候選資格。"
+        )
+        self.current_fundamental_lineage_button.setCheckable(True)
+        self.current_fundamental_lineage_button.setChecked(False)
+        self.current_fundamental_lineage_button.setAutoRaise(True)
+        self.current_fundamental_lineage_button.setToolButtonStyle(
+            Qt.ToolButtonStyle.ToolButtonTextOnly
+        )
+        self.current_fundamental_lineage_button.toggled.connect(
+            self._set_current_fundamental_lineage_expanded
+        )
+        self.current_fundamental_lineage_button.hide()
+        source_heading_row.addWidget(self.current_fundamental_lineage_button)
         detail_layout.addLayout(source_heading_row)
         self.company_source_summary_label = QLabel(
             "選取一列後，這裡顯示該股票的來源核驗狀態。"
@@ -4817,6 +4839,30 @@ class RecommendationView(QWidget):
             "recommendationCompanySourceDetails"
         )
         detail_layout.addWidget(self.company_source_snapshot_label)
+        self.current_fundamental_lineage_label = QTextBrowser()
+        self.current_fundamental_lineage_label.setObjectName(
+            "recommendationFundamentalLineageDetails"
+        )
+        self.current_fundamental_lineage_label.setReadOnly(True)
+        self.current_fundamental_lineage_label.setOpenLinks(False)
+        self.current_fundamental_lineage_label.setOpenExternalLinks(False)
+        self.current_fundamental_lineage_label.setAccessibleName(
+            "本次月營收與財報來源診斷詳情"
+        )
+        self.current_fundamental_lineage_label.setTextInteractionFlags(
+            Qt.TextInteractionFlag.TextSelectableByMouse
+        )
+        self.current_fundamental_lineage_label.setMaximumHeight(320)
+        self.current_fundamental_lineage_label.setStyleSheet(
+            f"QTextBrowser#recommendationFundamentalLineageDetails {{ "
+            f"background: {MIDNIGHT_ANALYST.surface_2}; "
+            f"color: {MIDNIGHT_ANALYST.text_secondary}; "
+            f"border: 1px solid {MIDNIGHT_ANALYST.border}; "
+            f"border-left: 3px solid {MIDNIGHT_ANALYST.border}; "
+            f"border-radius: {MIDNIGHT_ANALYST.radius_panel}px; padding: 6px; }}"
+        )
+        self.current_fundamental_lineage_label.hide()
+        detail_layout.addWidget(self.current_fundamental_lineage_label)
         self.company_source_technical_details_button = QToolButton()
         self.company_source_technical_details_button.setText("查看技術追溯欄位")
         self.company_source_technical_details_button.setObjectName(
@@ -6629,11 +6675,101 @@ class RecommendationView(QWidget):
             return context.data_snapshot_refs[0].reference_id, ""
         return "", ""
 
+    def _set_current_fundamental_lineage_expanded(self, expanded: bool) -> None:
+        details = getattr(self, "current_fundamental_lineage_label", None)
+        if details is not None:
+            details.setVisible(bool(expanded))
+
+    def _update_current_fundamental_lineage_display(
+        self,
+        execution: RecommendationExecution | None,
+    ) -> None:
+        button = getattr(self, "current_fundamental_lineage_button", None)
+        details_view = getattr(self, "current_fundamental_lineage_label", None)
+        if button is None or details_view is None:
+            return
+        button.setChecked(False)
+        details_view.hide()
+        details_view.clear()
+        if execution is None:
+            button.hide()
+            return
+        matches = tuple(
+            event for event in execution.events
+            if event.event_type == "current_fundamental_lineage"
+        )
+        if len(matches) != 1:
+            button.hide()
+            return
+        event_details = matches[0].details
+        if (
+            not isinstance(event_details, Mapping)
+            or event_details.get("schema_version")
+            != "recommendation-current-fundamental-lineage.v1"
+            or event_details.get("result_id") != execution.result_id
+            or event_details.get("scope") != "natural_current_observation"
+        ):
+            button.hide()
+            return
+
+        requests = event_details.get("requests", ())
+        facts = event_details.get("facts", ())
+        diagnostics = event_details.get("diagnostics", ())
+        if (
+            not isinstance(requests, (tuple, list))
+            or not isinstance(facts, (tuple, list))
+            or not isinstance(diagnostics, (tuple, list))
+            or any(not isinstance(item, Mapping) for item in (*requests, *facts))
+            or any(type(item) is not str for item in diagnostics)
+        ):
+            details_view.setPlainText("本次基本面診斷格式無法核對；不以目前資料補值。")
+            button.show()
+            return
+
+        lines = [
+            "範圍：本次推薦執行封存的即時基本面輸入。",
+            f"請求 {len(requests)} 項；取得觀測 {len(facts)} 列。",
+            "本診斷只說明當次來源與缺件，不改變推薦分數、策略門檻或候選資格。",
+        ]
+        if diagnostics:
+            lines.append("來源診斷：")
+            lines.extend(f"• {item[:500]}" for item in diagnostics[:80])
+            if len(diagnostics) > 80:
+                lines.append(f"另有 {len(diagnostics) - 80} 項診斷未展開。")
+        if facts:
+            lines.append("輸入觀測：")
+            for fact in facts[:80]:
+                fields = (
+                    ("stock_code", "股票"),
+                    ("metric", "指標"),
+                    ("period", "資料期"),
+                    ("quality", "品質"),
+                    ("source", "來源"),
+                    ("source_version", "版本"),
+                    ("availability_basis", "可得依據"),
+                    ("available_date", "可得日"),
+                    ("source_available_at", "來源可得時間"),
+                )
+                parts = [
+                    f"{label} {str(fact[key])[:180]}"
+                    for key, label in fields
+                    if fact.get(key) not in (None, "")
+                ]
+                lines.append("• " + ("；".join(parts) or "觀測欄位不足"))
+            if len(facts) > 80:
+                lines.append(f"另有 {len(facts) - 80} 列觀測未展開。")
+        if not diagnostics and not facts:
+            lines.append("本次沒有封存基本面觀測或來源診斷。")
+        details_view.setPlainText("\n".join(lines))
+        button.show()
+
     def _update_company_source_snapshot_display(
         self,
         execution: RecommendationExecution | None,
     ) -> None:
         """依 sealed event 版本呈現當時的分類來源與行情日期。"""
+
+        self._update_current_fundamental_lineage_display(execution)
 
         label = getattr(self, "company_source_snapshot_label", None)
         if label is None:

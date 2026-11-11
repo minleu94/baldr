@@ -453,6 +453,18 @@ def test_decision_desk_view_renders_comparable_industry_card_and_drills_to_repre
         as_of_date=date(2026, 6, 15),
         quality=DecisionDeskQuality.DEGRADED,
         warnings=("industry_mapping_current_research_only",),
+        coverage={
+            "coverage_denominator": "current_unambiguous_company_registry",
+            "verified_industry_source_capture": {
+                "source_authority": "TWSE",
+                "source_date": "2026-06-15",
+                "captured_at": "2026-06-15T12:00:00+00:00",
+                "receipt_sha256": "a" * 64,
+                "projection_marker_sha256": "b" * 64,
+                "official_availability_status": "unknown",
+                "historical_pit_eligible": False,
+            },
+        },
         source_version="industry-strength.current-research.v1",
         mapping_source_id="meta_data.companies.csv",
         mapping_version="tw-industry-explicit-map.v1",
@@ -500,6 +512,9 @@ def test_decision_desk_view_renders_comparable_industry_card_and_drills_to_repre
 
     assert "可比產業" in view.sector_rotation_value.text()
     assert "current research only" in view.sector_rotation_value.text()
+    assert "完整市場與歷史指數成分分母未知" in view.industry_strength_meta.accessibleDescription()
+    assert "產業指數原始捕獲：TWSE MI_INDEX type=IND" in view.industry_strength_meta.accessibleDescription()
+    assert "官方可得時間未知，非 PIT" in view.industry_strength_meta.accessibleDescription()
     assert view.industry_focus_buttons
     view.industry_focus_buttons[0].click()
 
@@ -617,6 +632,7 @@ def test_industry_strength_chart_separates_groups_distinguishes_unknown_and_zero
     assert "僅供當期研究（非歷史 PIT）" in view.industry_strength_meta.text()
     assert "超額＝產業指數報酬減去 TAIEX 報酬" in view.industry_strength_meta.toolTip()
     assert "可計算報酬的成分股比例" in view.industry_strength_meta.toolTip()
+    assert "覆蓋分母未知" in view.industry_strength_meta.accessibleDescription()
     assert "industry_strength.snapshot" in view.industry_strength_meta.accessibleDescription()
     assert view.industry_strength_leading_button.isEnabled()
     assert view.industry_strength_trailing_button.isEnabled()

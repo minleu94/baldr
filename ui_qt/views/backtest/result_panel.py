@@ -102,14 +102,22 @@ class ResearchHistoryLookupWidget(QWidget):
         if item is None:
             return
         entry = item.data(Qt.ItemDataRole.UserRole)
+        from ui_qt.views.backtest.research_run_evidence_summary import (
+            summarize_research_run_evidence,
+        )
         dialog = QDialog(self)
         dialog.setWindowTitle("原保存 metadata／支援界線")
         dialog.resize(680, 480)
         layout = QVBoxLayout(dialog)
         text = QTextEdit()
         text.setReadOnly(True)
-        text.setPlainText(f"{entry.source_kind}／{entry.run_type}\n{entry.unsupported_reason}\n"
-                          f"metadata hash：{entry.metadata_sha256}\ncontext hash：{entry.context_sha256}\n{entry.metadata_json}")
+        text.setPlainText(
+            f"{entry.source_kind}／{entry.run_type}\n{entry.unsupported_reason}\n"
+            f"--- 保存證據摘要 ---\n"
+            f"{summarize_research_run_evidence(entry.metadata_json)}\n"
+            f"metadata hash：{entry.metadata_sha256}\n"
+            f"context hash：{entry.context_sha256}\n{entry.metadata_json}"
+        )
         layout.addWidget(text)
         buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Close)
         buttons.rejected.connect(dialog.reject)
@@ -129,8 +137,15 @@ class ResearchHistoryLookupWidget(QWidget):
             and self.performance_reader is not None and self.performance_card is not None
         ))
         if entry:
-            self.status.setText(f"{entry.source_kind}／{entry.run_type}｜{entry.start_date}～{entry.end_date}｜"
-                                + (entry.unsupported_reason or "按開啟核對原結果；比較資格仍由原比較入口決定。"))
+            from ui_qt.views.backtest.research_run_evidence_summary import (
+                summarize_research_run_evidence,
+            )
+            self.status.setText(
+                f"{entry.source_kind}／{entry.run_type}｜"
+                f"{entry.start_date or '未知'}～{entry.end_date or '未知'}｜"
+                f"{entry.unsupported_reason or '按開啟核對原結果；比較資格仍由原比較入口決定。'}\n"
+                f"{summarize_research_run_evidence(entry.metadata_json)}"
+            )
             self.status.setToolTip(entry.metadata_json)
 
     def cancel_pending(self):

@@ -46,6 +46,7 @@ class WeakIndustriesView(QWidget):
             'day': None,  # 緩存本日的數據
             'week': None  # 緩存本周的數據
         }
+        self._cached_diagnostics = {'day': None, 'week': None}
         
         self._setup_ui()
         # 不自動計算，等待用戶點擊「載入數據」按鈕或切換到這個 tab
@@ -201,6 +202,35 @@ class WeakIndustriesView(QWidget):
         return f"｜資料日 {data_date}｜來源 {source_id}｜版本 {version}"
 
     @staticmethod
+    def _empty_result_status(df: pd.DataFrame, diagnostics, *, prefix: str) -> tuple[str, str]:
+        if not df.empty:
+            return (
+                f"所選層級目前無可顯示排名（來源結果 {len(df)} 筆）"
+                f"{WeakIndustriesView._data_identity_suffix(df)}",
+                "warning",
+            )
+        quality = str(getattr(diagnostics, "quality", "unknown") or "unknown")
+        labels = {
+            "missing": "來源缺件",
+            "unavailable": "來源不可用",
+            "degraded": "來源品質降級",
+            "estimated": "來源為估算資料",
+            "observed": "本次查詢完成，但無可排名產業",
+        }
+        status = labels.get(quality, "無可排名產業；來源狀態未知")
+        effective_date = getattr(diagnostics, "effective_date", None)
+        data_date = effective_date.isoformat() if effective_date else "未提供"
+        source_id = str(getattr(diagnostics, "source_id", "") or "未知")
+        source_version = str(getattr(diagnostics, "source_version", "") or "未知")
+        warnings = tuple(getattr(diagnostics, "warnings", ()) or ())
+        warning_text = "、".join(str(item) for item in warnings) or "未提供"
+        return (
+            f"{prefix}：{status}｜資料品質 {quality}｜資料日 {data_date}｜"
+            f"來源 {source_id}｜版本 {source_version}｜來源診斷 {warning_text}",
+            "error" if quality in {"missing", "unavailable"} else "warning",
+        )
+
+    @staticmethod
     def _empty_frame() -> pd.DataFrame:
         return pd.DataFrame(columns=["排名", "指數名稱", "收盤指數", "跌幅%"])
     
@@ -226,10 +256,21 @@ class WeakIndustriesView(QWidget):
         df = self._cached_data[period]
         if df is not None:
             visible_df = self._update_table_with_data(df)
+            diagnostics = self._cached_diagnostics.get(period)
+            if visible_df.empty:
+                status, level = self._empty_result_status(
+                    df, diagnostics, prefix="已載入快取"
+                )
+            else:
+                status = (
+                    f"已載入快取：{len(visible_df)} 筆"
+                    f"{self._data_identity_suffix(df)}"
+                )
+                level = "success" if len(visible_df) else "warning"
             self._set_status_label(
                 self.status_label,
-                f"已載入快取：{len(visible_df)} 筆{self._data_identity_suffix(df)}",
-                level="success" if len(visible_df) else "warning",
+                status,
+                level=level,
             )
 
     def _on_level_changed(self, _index: int) -> None:
@@ -380,9 +421,10 @@ class WeakIndustriesView(QWidget):
             
             # 調用服務（重新計算）
             dto_method = getattr(self.screening_service, "get_weak_industries_dto", None)
+            diagnostics = dto_method(period=period, top_n=50) if callable(dto_method) else None
             df = (
-                dto_method(period=period, top_n=50).to_legacy()
-                if callable(dto_method)
+                diagnostics.to_legacy()
+                if diagnostics is not None
                 else self.screening_service.get_weak_industries(period=period, top_n=50)
             )
             
@@ -391,6 +433,7 @@ class WeakIndustriesView(QWidget):
             
             # 保存到緩存
             self._cached_data[period] = df.copy()
+            self._cached_diagnostics[period] = diagnostics
             
             # 更新表格顯示
             visible_df = self._update_table_with_data(df)
@@ -398,11 +441,14 @@ class WeakIndustriesView(QWidget):
             # 更新按鈕狀態
             self.refresh_btn.setVisible(True)
             self.load_btn.setVisible(False)
-            self._set_status_label(
-                self.status_label,
-                f"已更新：{len(visible_df)} 筆{self._data_identity_suffix(df)}",
-                level="success" if len(visible_df) else "warning",
-            )
+            if visible_df.empty:
+                status, level = self._empty_result_status(
+                    df, diagnostics, prefix="已更新"
+                )
+            else:
+                status = f"已更新：{len(visible_df)} 筆{self._data_identity_suffix(df)}"
+                level = "success" if len(visible_df) else "warning"
+            self._set_status_label(self.status_label, status, level=level)
             
         except Exception as e:
             import traceback

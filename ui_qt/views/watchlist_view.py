@@ -723,6 +723,12 @@ class WatchlistView(QWidget):
         list_header_layout.addWidget(self.refresh_universe_btn)
         universe_layout.addLayout(list_header_layout)
 
+        self.universe_state_label = QLabel("尚未載入保存清單。")
+        self.universe_state_label.setProperty("role", "status")
+        self.universe_state_label.setProperty("statusTone", "info")
+        self.universe_state_label.setWordWrap(True)
+        universe_layout.addWidget(self.universe_state_label)
+
         # 右側內部只分割「清單」與「預覽」，而不是再切一個候選池操作欄。
         management_splitter = QSplitter(Qt.Vertical)
         management_splitter.setObjectName("watchlistManagementSplitter")
@@ -3986,6 +3992,7 @@ class WatchlistView(QWidget):
             return
         
         self.universe_list.clear()
+        self.universe_state_label.setText("正在讀取已保存清單…")
         try:
             watchlists = self.universe_service.list_watchlists()
             for watchlist in watchlists:
@@ -3996,6 +4003,28 @@ class WatchlistView(QWidget):
                 item = QListWidgetItem(display_text)
                 item.setData(Qt.UserRole, watchlist_id)
                 self.universe_list.addItem(item)
+
+            read_errors = getattr(self.universe_service, "last_list_errors", ())
+            if read_errors:
+                if watchlists:
+                    self.universe_state_label.setText(
+                        f"部分清單已載入，但另有 {len(read_errors)} 份清單讀取失敗；"
+                        "目前內容不完整，請檢查保存清單檔案。"
+                    )
+                    self.universe_state_label.setProperty("statusTone", "warning")
+                else:
+                    self.universe_state_label.setText(
+                        f"保存清單讀取失敗（{len(read_errors)} 份）；目前無法判定清單是否為空。"
+                    )
+                    self.universe_state_label.setProperty("statusTone", "error")
+            elif not watchlists:
+                self.universe_state_label.setText("尚無已保存清單；這是私人資料尚未建立的狀態。")
+                self.universe_state_label.setProperty("statusTone", "info")
+            else:
+                self.universe_state_label.setText(f"已載入 {len(watchlists)} 份已保存清單。")
+                self.universe_state_label.setProperty("statusTone", "success")
+            self.universe_state_label.style().unpolish(self.universe_state_label)
+            self.universe_state_label.style().polish(self.universe_state_label)
             
             # 顯示刷新成功提示（可選，避免過於頻繁）
             if hasattr(self, '_last_refresh_time'):
@@ -4007,6 +4036,12 @@ class WatchlistView(QWidget):
                 from datetime import datetime
                 self._last_refresh_time = datetime.now()
         except Exception as e:
+            self.universe_state_label.setText(
+                "保存清單讀取失敗；目前空白不代表尚未建立。請重試或查看診斷。"
+            )
+            self.universe_state_label.setProperty("statusTone", "error")
+            self.universe_state_label.style().unpolish(self.universe_state_label)
+            self.universe_state_label.style().polish(self.universe_state_label)
             QMessageBox.warning(self, "錯誤", f"載入選股清單列表失敗：\n{str(e)}")
     
     def refresh_all(self):

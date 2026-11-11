@@ -15,7 +15,10 @@ from ui_qt.models.pandas_table_model import PandasTableModel
 from ui_qt.views.weak_industries_view import WeakIndustriesView
 from ui_qt.views.weak_stocks_view import WeakStocksView
 from ui_qt.views.strong_industries_view import StrongIndustriesView
-from ui_qt.views.strong_stocks_view import StrongStocksView
+from ui_qt.views.strong_stocks_view import (
+    StrongStocksView,
+    _load_strong_stock_screening_result,
+)
 
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
@@ -133,6 +136,147 @@ def test_weak_stocks_show_decline_as_positive_value_with_red_semantic_color():
     assert view.stocks_model.data(decline_index, Qt.ForegroundRole) == QColor(255, 68, 68)
 
 
+def test_weak_stocks_show_screening_dto_effective_date_without_inventing_row_date():
+    app()
+    effective_date = date(2026, 11, 6)
+
+    class _DtoService:
+        @staticmethod
+        def get_weak_stocks_dto(*, period: str, top_n: int):
+            assert period == "day"
+            assert top_n == 50
+            return SimpleNamespace(
+                effective_date=effective_date,
+                to_legacy=lambda: (
+                    pd.DataFrame(
+                        [
+                            {
+                                "排名": 1,
+                                "證券代號": "2330",
+                                "證券名稱": "台積電",
+                                "收盤價": 1000,
+                                "漲幅%": -1.2,
+                                "評分": "Bottom 1%",
+                                "推薦理由": "相對弱勢",
+                            }
+                        ]
+                    ),
+                    20,
+                ),
+            )
+
+    view = WeakStocksView(screening_service=_DtoService())
+    view._refresh_stocks(use_cache=False)
+
+    assert "資料日 2026-11-06" in view.status_label.text()
+    assert view.stocks_model is not None
+    date_index = view.stocks_model.index(0, _column_index(view.stocks_model, "行情日"))
+    assert view.stocks_model.data(date_index, Qt.DisplayRole) == "未提供"
+
+    view._cached_data["day"] = view.stocks_model.getDataFrame().copy()
+    view._cached_effective_dates["day"] = effective_date
+    view._display_cached_data("day")
+    assert "已載入快取：1 筆；資料日 2026-11-06" in view.status_label.text()
+    assert "資料品質：未知（unknown）" in view.status_label.text()
+
+
+def test_stock_views_preserve_degraded_screening_diagnostics_through_cache():
+    app()
+    effective_date = date(2026, 11, 6)
+    warning = "screening_source_clock_unverified"
+    frame = _ScreeningService._stocks()[0]
+
+    class _DtoService:
+        @staticmethod
+        def _dto():
+            return SimpleNamespace(
+                effective_date=effective_date,
+                quality="degraded",
+                warnings=(warning,),
+                to_legacy=lambda: (frame.copy(), 20),
+            )
+
+        def get_strong_stocks_dto(self, *, period: str, top_n: int):
+            return self._dto()
+
+        def get_weak_stocks_dto(self, *, period: str, top_n: int):
+            return self._dto()
+
+    service = _DtoService()
+    strong_payload = _load_strong_stock_screening_result(service, "day")
+    assert strong_payload[2:] == ("degraded", (warning,))
+    strong = StrongStocksView(screening_service=service)
+    strong._apply_screening_result("day", *strong_payload)
+    assert "資料品質：來源品質降級（degraded）" in strong.status_label.text()
+    assert warning in strong.status_label.text()
+    assert "資料日 2026-11-06" in strong.status_label.text()
+    assert "#facc15" in strong.status_label.styleSheet()
+    strong._display_cached_data("day")
+    assert "來源品質降級" in strong.status_label.text()
+    assert "#facc15" in strong.status_label.styleSheet()
+
+    weak = WeakStocksView(screening_service=service)
+    weak._refresh_stocks(use_cache=False)
+    assert "資料品質：來源品質降級（degraded）" in weak.status_label.text()
+    assert warning in weak.status_label.text()
+    assert "資料日 2026-11-06" in weak.status_label.text()
+    assert "#facc15" in weak.status_label.styleSheet()
+    weak._display_cached_data("day")
+    assert "來源品質降級" in weak.status_label.text()
+    assert "#facc15" in weak.status_label.styleSheet()
+
+
+def test_legacy_stock_service_without_quality_is_not_shown_as_verified_success():
+    app()
+    service = _ScreeningService()
+
+    strong_payload = _load_strong_stock_screening_result(service, "day")
+    assert strong_payload[2] is None
+    strong = StrongStocksView(screening_service=service)
+    strong._apply_screening_result("day", *strong_payload)
+    assert "資料品質：未知（unknown）" in strong.status_label.text()
+    assert "#facc15" in strong.status_label.styleSheet()
+
+    weak = WeakStocksView(screening_service=service)
+    weak._refresh_stocks(use_cache=False)
+    assert "資料品質：未知（unknown）" in weak.status_label.text()
+    assert "#facc15" in weak.status_label.styleSheet()
+
+
+def test_stock_views_present_missing_screening_dto_as_source_error():
+    app()
+
+    class _MissingDtoService:
+        @staticmethod
+        def _dto():
+            return SimpleNamespace(
+                effective_date=None,
+                quality="missing",
+                warnings=("screening_source_unavailable",),
+                to_legacy=lambda: (pd.DataFrame(), 0),
+            )
+
+        def get_strong_stocks_dto(self, *, period: str, top_n: int):
+            return self._dto()
+
+        def get_weak_stocks_dto(self, *, period: str, top_n: int):
+            return self._dto()
+
+    service = _MissingDtoService()
+    strong_payload = _load_strong_stock_screening_result(service, "day")
+    strong = StrongStocksView(screening_service=service)
+    strong._apply_screening_result("day", *strong_payload)
+    assert "來源缺件（missing）" in strong.status_label.text()
+    assert "screening_source_unavailable" in strong.status_label.text()
+    assert "#fca5a5" in strong.status_label.styleSheet()
+
+    weak = WeakStocksView(screening_service=service)
+    weak._refresh_stocks(use_cache=False)
+    assert "來源缺件（missing）" in weak.status_label.text()
+    assert "screening_source_unavailable" in weak.status_label.text()
+    assert "#fca5a5" in weak.status_label.styleSheet()
+
+
 def test_weak_industries_show_decline_as_positive_value_with_red_semantic_color():
     app()
     view = WeakIndustriesView(screening_service=object())
@@ -153,6 +297,71 @@ def test_weak_industries_show_decline_as_positive_value_with_red_semantic_color(
     decline_index = view.industries_model.index(0, _column_index(view.industries_model, "跌幅%"))
     assert view.industries_model.data(decline_index, Qt.DisplayRole) == "7.50"
     assert view.industries_model.data(decline_index, Qt.ForegroundRole) == QColor(255, 68, 68)
+
+
+def test_industry_views_keep_empty_result_quality_and_warnings_visible_in_cache():
+    app()
+
+    class _DtoService:
+        @staticmethod
+        def _result(*, quality: str, warning: str):
+            return SimpleNamespace(
+                quality=quality,
+                effective_date=date(2026, 11, 6),
+                source_id="industry_strength.fixture",
+                source_version="fixture-v1",
+                warnings=(warning,),
+                to_legacy=lambda: pd.DataFrame(),
+            )
+
+        def get_strong_industries_dto(self, *, period: str, top_n: int):
+            return self._result(quality="missing", warning="screening_source_unavailable")
+
+        def get_weak_industries_dto(self, *, period: str, top_n: int):
+            return self._result(
+                quality="degraded", warning="industry_strength_no_rankable_industries"
+            )
+
+    strong = StrongIndustriesView(_DtoService())
+    strong._refresh_industries(use_cache=False)
+    assert strong.industries_model is not None
+    assert strong.industries_model.rowCount() == 0
+    assert "來源缺件" in strong.status_label.text()
+    assert "資料品質 missing" in strong.status_label.text()
+    assert "screening_source_unavailable" in strong.status_label.text()
+    strong._display_cached_data("day")
+    assert "已載入快取：來源缺件" in strong.status_label.text()
+
+    weak = WeakIndustriesView(_DtoService())
+    weak._refresh_industries(use_cache=False)
+    assert weak.industries_model is not None
+    assert weak.industries_model.rowCount() == 0
+    assert "來源品質降級" in weak.status_label.text()
+    assert "資料品質 degraded" in weak.status_label.text()
+    assert "industry_strength_no_rankable_industries" in weak.status_label.text()
+    weak._display_cached_data("day")
+    assert "已載入快取：來源品質降級" in weak.status_label.text()
+
+
+def test_legacy_industry_empty_result_is_marked_unknown_instead_of_source_success():
+    app()
+
+    class _EmptyLegacyService(_ScreeningService):
+        @staticmethod
+        def get_strong_industries(*, period: str, top_n: int):
+            return pd.DataFrame()
+
+        @staticmethod
+        def get_weak_industries(*, period: str, top_n: int):
+            return pd.DataFrame()
+
+    for view_type in (StrongIndustriesView, WeakIndustriesView):
+        view = view_type(_EmptyLegacyService())
+        view._refresh_industries(use_cache=False)
+        assert view.industries_model is not None
+        assert view.industries_model.rowCount() == 0
+        assert "來源狀態未知" in view.status_label.text()
+        assert "來源診斷 未提供" in view.status_label.text()
 
 
 def test_market_views_use_empty_models_instead_of_fake_zero_rows():

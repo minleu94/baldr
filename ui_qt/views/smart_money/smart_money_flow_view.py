@@ -1173,14 +1173,43 @@ class SmartMoneyFlowView(QWidget):
         query_label = self._dashboard_query_label(
             self._dashboard_period, self._dashboard_scope
         )
+        coverage = self._dashboard_coverage_summary(snapshot)
+        selected_trading_dates = tuple(
+            getattr(snapshot, "selected_trading_dates", ()) or ()
+        )
+        latest_data_date = (
+            selected_trading_dates[-1].isoformat()
+            if selected_trading_dates
+            else "無可用資料日"
+        )
         self.load_status_label.setText(
-            f"主力資料完成｜{query_label}｜資料日 {snapshot.as_of_date.isoformat()}｜"
-            f"{snapshot.quality}"
+            f"主力資料完成｜{query_label}｜資料日 {latest_data_date}｜"
+            f"{coverage}｜來源品質 {snapshot.quality}"
         )
         self._on_branch_changed()
 
         if self._requested_stock_code:
             self.select_stock(self._requested_stock_code)
+
+    @staticmethod
+    def _dashboard_coverage_summary(snapshot) -> str:
+        expected_dates = {"day": 1, "week": 5, "month": 20}.get(
+            str(getattr(snapshot, "period", ""))
+        )
+        selected_dates = tuple(getattr(snapshot, "selected_trading_dates", ()) or ())
+        expected_label = str(expected_dates) if expected_dates is not None else "未知"
+        date_coverage = f"交易日涵蓋 {len(selected_dates)}/{expected_label}"
+        if selected_dates:
+            date_coverage += (
+                f"（{selected_dates[0].isoformat()} 至 "
+                f"{selected_dates[-1].isoformat()}）"
+            )
+        return (
+            f"{date_coverage}｜來源列 {int(getattr(snapshot, 'source_event_row_count', 0))}"
+            f"／證券 {int(getattr(snapshot, 'source_stock_count', 0))}"
+            f"／分點 {int(getattr(snapshot, 'source_branch_count', 0))}；"
+            "市場完整證券與分點分母未知"
+        )
 
     def _on_scanner_selection_changed(self):
         if self._dashboard_as_of_date is None:

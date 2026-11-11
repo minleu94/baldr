@@ -143,6 +143,10 @@ def test_b07_single_lookup_filter_metadata_and_exact_original_result(tmp_path):
     widget.entries.setCurrentRow(0)
     assert not widget.open_result.isEnabled() and not widget.open_rule.isEnabled()
     assert "research_forward_metadata_only" in widget.status.text()
+    assert "期間 2026-01-02～2026-01-05" in widget.status.text()
+    assert "母體 1 檔（成員完整性未核）" in widget.status.text()
+    assert "歷史 PIT 宣告 未提供／未知" in widget.status.text()
+    assert "樣本／outcome 成熟度未由本 run metadata 核驗" in widget.status.text()
     assert '"run_type":"research_forward"' in widget.status.toolTip()
     assert widget.metadata_button.isEnabled()
     assert inventory(tmp_path) == before

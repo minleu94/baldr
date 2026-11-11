@@ -402,6 +402,54 @@ def test_recommendation_result_change_uses_taiwan_market_direction_colors(qt_app
     view.close()
 
 
+def test_current_fundamental_lineage_is_expandable_and_does_not_change_recommendations(qt_app):
+    execution = _execution("rec-fundamental-lineage")
+    original_items = execution.items
+    event = ExecutionEvent(
+        event_type="current_fundamental_lineage",
+        message="same-invocation current fundamental inputs",
+        occurred_at=datetime(2026, 9, 23, tzinfo=timezone.utc),
+        details={
+            "schema_version": "recommendation-current-fundamental-lineage.v1",
+            "result_id": execution.result_id,
+            "scope": "natural_current_observation",
+            "requests": ({"stock_code": "2330", "metric": "revenue_yoy"},),
+            "facts": ({
+                "stock_code": "2330",
+                "metric": "revenue_yoy",
+                "period": "2026-08",
+                "quality": "degraded",
+                "source": "mops.monthly_revenue_static_snapshot",
+                "source_version": "fixture-v1",
+                "availability_basis": "official_available_date",
+                "available_date": "2026-09-10",
+            },),
+            "diagnostics": ("monthly_revenue_quality_degraded:2330:2026-08",),
+        },
+    )
+    execution = replace(execution, events=(event,))
+    view = _view_with_execution(qt_app, execution)
+    view._update_company_source_snapshot_display(execution)
+
+    toggle = view.findChild(
+        view_module.QToolButton, "recommendationFundamentalLineageToggle"
+    )
+    details = view.findChild(
+        view_module.QTextBrowser, "recommendationFundamentalLineageDetails"
+    )
+    assert toggle is not None and not toggle.isHidden()
+    assert details is not None and details.isHidden()
+    assert view.current_execution.items == original_items
+    toggle.setChecked(True)
+    assert not details.isHidden()
+    assert "品質 degraded" in details.toPlainText()
+    assert "formal_pit" not in details.toPlainText()
+    assert "不改變推薦分數、策略門檻或候選資格" in details.toPlainText()
+    toggle.setChecked(False)
+    assert details.isHidden()
+    view.close()
+
+
 def _save_composition(execution, *, label, notes, query_results):
     receipt, read_model = _readback(execution, label, notes)
     save_service = MagicMock()

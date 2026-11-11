@@ -406,26 +406,47 @@ class ResearchTimelineView(QWidget):
             warning = limit_message + (" " + warning if warning else "")
         query = self.stock_filter.text().strip()
         visible_count = len(self._filtered_entries())
+        read_incomplete = bool(result.warnings)
         if query:
             if self._pending_search_query == query:
-                message = (
-                    f"完整 Journal 歷史中沒有符合「{query}」的研究紀錄。"
-                    if not self._entries
-                    else f"完整 Journal 搜尋「{query}」找到 {visible_count} 筆研究紀錄。"
-                )
+                if read_incomplete:
+                    message = (
+                        f"研究紀錄讀取不完整；目前可讀資料中沒有符合「{query}」的紀錄。"
+                        if not self._entries
+                        else f"研究紀錄讀取不完整；目前可讀資料中「{query}」找到 {visible_count} 筆。"
+                    )
+                else:
+                    message = (
+                        f"完整 Journal 歷史中沒有符合「{query}」的研究紀錄。"
+                        if not self._entries
+                        else f"完整 Journal 搜尋「{query}」找到 {visible_count} 筆研究紀錄。"
+                    )
             elif result.limited:
                 message = (
                     f"目前已載入的最新紀錄中，「{query}」符合 {visible_count} 筆；"
                     "正在搜尋完整 Journal 歷史。"
                 )
             else:
-                message = (
-                    f"完整已載入的研究紀錄中沒有符合「{query}」的資料。"
-                    if visible_count == 0
-                    else f"完整已載入的研究紀錄中，「{query}」符合 {visible_count} 筆。"
-                )
+                if read_incomplete:
+                    message = (
+                        f"研究紀錄讀取不完整；目前可讀資料中沒有符合「{query}」的資料。"
+                        if visible_count == 0
+                        else f"研究紀錄讀取不完整；目前可讀資料中「{query}」符合 {visible_count} 筆。"
+                    )
+                else:
+                    message = (
+                        f"完整已載入的研究紀錄中沒有符合「{query}」的資料。"
+                        if visible_count == 0
+                        else f"完整已載入的研究紀錄中，「{query}」符合 {visible_count} 筆。"
+                    )
         elif not self._entries:
-            message = "目前沒有可查看的研究紀錄。"
+            message = (
+                "研究紀錄讀取不完整，目前沒有可用紀錄；不能判定歷史資料為空。"
+                if read_incomplete
+                else "目前沒有可查看的研究紀錄。"
+            )
+        elif read_incomplete:
+            message = f"研究紀錄讀取不完整；目前可讀取 {len(self._entries)} 筆。"
         else:
             message = f"已讀取 {len(self._entries)} 筆唯讀研究紀錄。"
         if self._selected is not None and not self._selected.result_id:
@@ -527,11 +548,18 @@ class ResearchTimelineView(QWidget):
             return
         query = self.stock_filter.text().strip()
         visible_count = len(self._filtered_entries())
+        read_incomplete = bool(result.warnings)
         if query:
             if searching_full_history:
                 message = (
                     f"目前已載入的最新紀錄中，「{query}」符合 {visible_count} 筆；"
                     "正在搜尋完整 Journal 歷史。"
+                )
+            elif read_incomplete:
+                message = (
+                    f"研究紀錄讀取不完整；目前可讀資料中沒有符合「{query}」的資料。"
+                    if visible_count == 0
+                    else f"研究紀錄讀取不完整；目前可讀資料中「{query}」符合 {visible_count} 筆。"
                 )
             else:
                 message = (
@@ -545,9 +573,17 @@ class ResearchTimelineView(QWidget):
                 "可搜尋完整 Journal 歷史。"
             )
         elif self._entries:
-            message = f"已讀取完整歷史 {len(self._entries)} 筆研究紀錄。"
+            message = (
+                f"研究紀錄讀取不完整；目前可讀取 {len(self._entries)} 筆。"
+                if read_incomplete
+                else f"已讀取完整歷史 {len(self._entries)} 筆研究紀錄。"
+            )
         else:
-            message = "目前沒有可查看的研究紀錄。"
+            message = (
+                "研究紀錄讀取不完整，目前沒有可用紀錄；不能判定歷史資料為空。"
+                if read_incomplete
+                else "目前沒有可查看的研究紀錄。"
+            )
         warning = "；".join(result.warnings)
         if warning:
             message += " " + warning

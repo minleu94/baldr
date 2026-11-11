@@ -1909,6 +1909,26 @@ class DecisionDeskView(QWidget):
         mapping_date = getattr(strength, "mapping_observed_date", None) or "Unknown"
         quality = self._quality_label(strength.quality)
         warning_text = "、".join(str(item) for item in getattr(strength, "warnings", ())[:3]) or "無"
+        coverage_denominator = str(coverage.get("coverage_denominator") or "unknown")
+        if coverage_denominator == "current_unambiguous_company_registry":
+            denominator_detail = (
+                "覆蓋分母：目前可辨識公司分類映射；完整市場與歷史指數成分分母未知。"
+            )
+        elif coverage_denominator == "accepted_pit_membership_rows":
+            denominator_detail = "覆蓋分母：已接受的 PIT 成分列；範圍依該成分來源契約。"
+        else:
+            denominator_detail = "覆蓋分母未知；不能由目前可排名列推估完整市場或歷史成分。"
+        capture = coverage.get("verified_industry_source_capture")
+        if isinstance(capture, dict):
+            capture_detail = (
+                "產業指數原始捕獲：TWSE MI_INDEX type=IND，"
+                f"捕獲時間 {capture.get('captured_at') or 'Unknown'}；"
+                f"收據 SHA-256 {capture.get('receipt_sha256') or 'Unknown'}；"
+                f"投影 SHA-256 {capture.get('projection_marker_sha256') or 'Unknown'}。"
+                "這只核實該日期的產業指數列；官方可得時間未知，非 PIT，TAIEX 未由此收據證明。"
+            )
+        else:
+            capture_detail = "此資料日沒有已核實的 TWSE 產業指數原始捕獲收據。"
         self.industry_strength_meta.setText(
             f"相對 {benchmark} 超額 bp｜資料日 {data_date or 'Unknown'}｜品質 {quality}｜"
             "僅供當期研究（非歷史 PIT）｜5／20 日共用 0 軸與尺度"
@@ -1916,7 +1936,8 @@ class DecisionDeskView(QWidget):
         detail = (
             f"基準：{benchmark}（來源 {getattr(strength, 'benchmark_source_id', None) or 'Unknown'}；"
             f"觀測日 {getattr(strength, 'benchmark_observed_date', None) or 'Unknown'}）｜"
-            f"資料日：{data_date or 'Unknown'}｜摘要覆蓋：{coverage_text}｜品質：{quality}｜警示：{warning_text}｜"
+            f"資料日：{data_date or 'Unknown'}｜摘要覆蓋：{coverage_text}｜{denominator_detail}｜"
+            f"品質：{quality}｜{capture_detail}｜警示：{warning_text}｜"
             f"來源：{source_id}（{source_version}）｜映射：{mapping_version}／觀測日 {mapping_date}｜"
             f"current research only（僅供當期研究）；歷史 PIT：{'可用' if strength.historical_pit_eligible else '不適用'}。"
             "正負表示相對基準超額，不代表股價漲跌；同一選定層級與市場範圍內，5 日與 20 日共用絕對值尺度。"
@@ -1924,6 +1945,8 @@ class DecisionDeskView(QWidget):
         self.industry_strength_meta.setToolTip(
             f"超額＝產業指數報酬減去 {benchmark} 報酬；正值代表領先、負值代表落後。"
             "成分資料覆蓋率是具備期間行情、可計算報酬的成分股比例。"
+            f"{denominator_detail}"
+            f"{capture_detail}"
             "點卡片標題可查看期間明細、品質與來源。此資料僅供當期研究，非歷史 PIT。"
         )
         self.industry_strength_meta.setAccessibleDescription(detail)

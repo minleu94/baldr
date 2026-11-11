@@ -26,22 +26,39 @@ from ui_qt.widgets.info_button import InfoButton
 from ui_qt.widgets.table_style import apply_financial_table_style, clamp_table_column_widths
 from ui_qt.widgets.layout_helpers import create_scroll_area, ensure_visible_rows
 from ui_qt.shared_market_research_consumer import SharedStockResearchMixin
+from ui_qt.views.stock_screening_quality import (
+    combine_screening_status_levels,
+    screening_quality_presentation,
+)
 
 
 def _load_strong_stock_screening_result(
     screening_service: ScreeningService,
     period: str,
-) -> tuple[Any, date | None]:
-    """只在 worker 執行緒讀取強勢股來源並回傳 DTO 資料日。"""
+) -> tuple[Any, date | None, str | None, tuple[str, ...]]:
+    """只在 worker 執行緒讀來源並回傳 DTO 日期與品質診斷。"""
 
     dto_method = getattr(screening_service, "get_strong_stocks_dto", None)
     if callable(dto_method):
         screening_dto = dto_method(period=period, top_n=50)
         effective_date = getattr(screening_dto, "effective_date", None)
-        return screening_dto.to_legacy(), effective_date
+        quality = getattr(screening_dto, "quality", None)
+        warnings = getattr(screening_dto, "warnings", ())
+        if isinstance(warnings, str):
+            warnings = (warnings,)
+        elif not isinstance(warnings, (tuple, list, set)):
+            warnings = ()
+        return (
+            screening_dto.to_legacy(),
+            effective_date,
+            None if quality is None else str(getattr(quality, "value", quality)),
+            tuple(str(item) for item in warnings),
+        )
     return (
         screening_service.get_strong_stocks(period=period, top_n=50),
         None,
+        None,
+        (),
     )
 
 
@@ -73,6 +90,14 @@ class StrongStocksView(SharedStockResearchMixin, QWidget):
         self._cached_effective_dates: dict[str, date | None] = {
             'day': None,
             'week': None,
+        }
+        self._cached_screening_qualities: dict[str, str | None] = {
+            'day': None,
+            'week': None,
+        }
+        self._cached_screening_warnings: dict[str, tuple[str, ...]] = {
+            'day': (),
+            'week': (),
         }
         self._cached_universe_counts: dict[str, int] = {
             'day': 0,
@@ -291,8 +316,18 @@ class StrongStocksView(SharedStockResearchMixin, QWidget):
                 self.status_label,
                 f"已載入快取：{len(df)} 筆"
                 + (f"；掃描範圍 {universe_count} 檔" if universe_count > 0 else "")
-                + self._effective_date_suffix(self._cached_effective_dates[period]),
-                level="success" if len(df) else "warning",
+                + self._effective_date_suffix(self._cached_effective_dates[period])
+                + screening_quality_presentation(
+                    self._cached_screening_qualities[period],
+                    self._cached_screening_warnings[period],
+                )[0],
+                level=combine_screening_status_levels(
+                    "success" if len(df) else "warning",
+                    screening_quality_presentation(
+                        self._cached_screening_qualities[period],
+                        self._cached_screening_warnings[period],
+                    )[1],
+                ),
             )
             self._set_screening_controls_busy(False)
     
@@ -441,10 +476,14 @@ class StrongStocksView(SharedStockResearchMixin, QWidget):
         if not self._screening_request_is_current(request_id, period):
             return
         try:
-            if not isinstance(payload, tuple) or len(payload) != 2:
-                raise TypeError("強勢個股 worker 回傳格式不是 (result, effective_date)")
-            result, effective_date = payload
-            self._apply_screening_result(period, result, effective_date)
+            if not isinstance(payload, tuple) or len(payload) != 4:
+                raise TypeError(
+                    "強勢個股 worker 回傳格式不是 (result, effective_date, quality, warnings)"
+                )
+            result, effective_date, quality, warnings = payload
+            self._apply_screening_result(
+                period, result, effective_date, quality, warnings
+            )
         except Exception as exc:
             import traceback
 
@@ -459,6 +498,8 @@ class StrongStocksView(SharedStockResearchMixin, QWidget):
         period: str,
         result: object,
         effective_date: object,
+        quality: object = None,
+        warnings: object = (),
     ) -> None:
         # 處理新的返回格式（元組：DataFrame, universe_count）
         if isinstance(result, tuple):
@@ -487,19 +528,35 @@ class StrongStocksView(SharedStockResearchMixin, QWidget):
             and not isinstance(effective_date, datetime)
             else None
         )
+        self._cached_screening_qualities[period] = (
+            None if quality is None else str(getattr(quality, "value", quality))
+        )
+        if isinstance(warnings, str):
+            self._cached_screening_warnings[period] = (warnings,) if warnings else ()
+        elif isinstance(warnings, (tuple, list, set)):
+            self._cached_screening_warnings[period] = tuple(str(item) for item in warnings)
+        else:
+            self._cached_screening_warnings[period] = ()
         self._update_table_with_data(df)
         self.refresh_btn.setVisible(True)
         self.load_btn.setVisible(False)
         if self.watchlist_service:
             self.add_to_watchlist_btn.setVisible(True)
+        quality_suffix, quality_level = screening_quality_presentation(
+            self._cached_screening_qualities[period],
+            self._cached_screening_warnings[period],
+        )
         self._set_status_label(
             self.status_label,
             (
                 f"已更新：{len(df)} 筆"
                 + (f"；掃描範圍 {universe_count} 檔" if universe_count > 0 else "")
                 + self._effective_date_suffix(self._cached_effective_dates[period])
+                + quality_suffix
             ),
-            level="success" if len(df) else "warning",
+            level=combine_screening_status_levels(
+                "success" if len(df) else "warning", quality_level
+            ),
         )
         self._set_screening_controls_busy(False)
 

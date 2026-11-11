@@ -22,6 +22,7 @@ from app_module.watchlist_review_state import (
     WatchlistReviewState,
     ReviewStatus,
 )
+from app_module.universe_service import UniverseService
 
 
 def _app() -> QApplication:
@@ -212,6 +213,36 @@ def test_watchlist_load_failure_keeps_candidate_counts_unknown(monkeypatch, tmp_
     assert "0 筆候選列" not in view.stats_label.text()
     view._load_selected_analysis()
     assert "狀態尚未完成讀取" in view.watchlist_focus_summary.conclusion_label.text()
+    view.close()
+
+
+def test_corrupt_saved_watchlist_is_reported_as_incomplete_private_state(monkeypatch, tmp_path: Path):
+    _app()
+    watchlists_dir = tmp_path / "backtest" / "watchlists"
+    watchlists_dir.mkdir(parents=True)
+    (watchlists_dir / "broken.json").write_text("{invalid", encoding="utf-8")
+    (watchlists_dir / "valid.json").write_text(
+        '{"watchlist_id":"valid","name":"可讀清單","codes":["2330"]}',
+        encoding="utf-8",
+    )
+    config = SimpleNamespace(
+        output_root=tmp_path,
+        resolve_output_path=lambda relative: tmp_path / relative,
+    )
+    universe = UniverseService(config)
+    monkeypatch.setattr(
+        "ui_qt.views.watchlist_view.UniverseService",
+        lambda _config: universe,
+    )
+    service = MagicMock()
+    service.get_stocks.return_value = []
+
+    view = WatchlistView(service, config=config)
+
+    assert view.universe_list.count() == 1
+    assert "部分清單已載入" in view.universe_state_label.text()
+    assert "1 份清單讀取失敗" in view.universe_state_label.text()
+    assert universe.last_list_errors == ("broken.json:JSONDecodeError",)
     view.close()
 
 

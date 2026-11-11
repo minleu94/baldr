@@ -882,11 +882,55 @@ def _paper_status_text(value: Any) -> str:
     return f"{label}（{raw_status}）"
 
 
+def _paper_freshness_status_text(value: Any) -> str:
+    """Render Paper snapshot freshness without changing readiness status."""
+
+    raw_status = str(value or "unverified").strip().lower() or "unverified"
+    labels = {
+        "current": "符合最近已到期官方交易日",
+        "stale": "落後最近已到期官方交易日",
+        "candidate_only": "只有隔離候選，未證明正式資料新鮮",
+        "unverified": "無法核驗",
+    }
+    return f"{labels.get(raw_status, raw_status)}（{raw_status}）"
+
+
+def _paper_mark_data_freshness_text(value: Any) -> str:
+    """Render per-position mark-data freshness independently from snapshot freshness."""
+
+    raw_status = str(value or "unverified").strip().lower() or "unverified"
+    labels = {
+        "current": "持倉行情符合預期交易日",
+        "stale": "持倉行情落後預期交易日",
+        "candidate_only": "只有隔離候選，未證明正式行情新鮮",
+        "unverified": "無法核驗持倉行情新鮮度",
+    }
+    return f"{labels.get(raw_status, raw_status)}（{raw_status}）"
+
+
+def _paper_mark_price_reconciliation_text(value: Any) -> str:
+    """Render the read-only Paper mark-price comparison result."""
+
+    raw_status = str(value or "unverified").strip().lower() or "unverified"
+    labels = {
+        "matched": "與本機行情收盤價相符",
+        "mismatch": "與本機行情收盤價不符",
+        "unverified": "無法核對標記價",
+    }
+    return f"{labels.get(raw_status, raw_status)}（{raw_status}）"
+
+
 def _paper_diagnostic_text(value: Any) -> str:
     """將常見 Paper blocker／warning 顯示為可操作說明並保留原碼。"""
 
     raw = str(value or "unknown").strip() or "unknown"
     labels = {
+        "paper_mark_data_session_not_persisted": "Paper snapshot 未保存逐筆標記行情資料日，不能獨立判定行情新鮮度",
+        "paper_freshness_official_calendar_unavailable": "沒有設定官方交易日曆，無法核對預期 Paper snapshot 日期",
+        "paper_freshness_official_calendar_invalid": "官方交易日曆介面無效，無法核對預期 Paper snapshot 日期",
+        "paper_freshness_snapshot_missing": "目前沒有 Paper snapshot 可供新鮮度核對",
+        "paper_freshness_snapshot_date_invalid": "最新 Paper snapshot 日期格式無效",
+        "paper_freshness_candidate_only_not_formal": "目前 Paper status 來自隔離候選，不能授予正式 freshness",
         "paper_weekly_report_boundary_mismatch": "Paper snapshot 與 Equal Weight benchmark 的週報起訖日不一致",
         "paper_weekly_report_not_computable": "週報輸入不完整，尚無法計算",
         "paper_daily_status_state_db_path_rebound_by_snapshot_identity": (
@@ -1539,6 +1583,7 @@ class PortfolioView(QWidget):
         )
         self.paper_readiness_service = paper_readiness_service if paper_readiness_service is not None else PaperPortfolioReadinessService(
             output_root=self.portfolio_service.config.output_root,
+            config=self.portfolio_service.config,
         )
         self.paper_weekly_evidence_service = paper_weekly_evidence_service if paper_weekly_evidence_service is not None else PaperPortfolioWeeklyEvidenceService(
             output_root=self.portfolio_service.config.output_root,
@@ -4130,7 +4175,10 @@ class PortfolioView(QWidget):
             else "無成交紀錄"
         )
         self.paper_readiness_summary_label.setText(
-            f"Paper Portfolio｜資料核對（新鮮度請看日期）：{status_text}\n"
+            f"Paper Portfolio｜資料核對：{status_text}｜snapshot 新鮮度："
+            f"{_paper_freshness_status_text(result.freshness_status)}｜持倉行情："
+            f"{_paper_mark_data_freshness_text(result.mark_data_freshness_status)}｜標記價核對："
+            f"{_paper_mark_price_reconciliation_text(result.mark_price_reconciliation_status)}\n"
             f"snapshot 區間：{snapshot_range_text}｜"
             f"raw 累積 {result.snapshot_count} 筆｜持倉 {result.latest_position_count} 檔｜"
             f"總值 {total_text}｜現金 {cash_text}\n"
@@ -4143,6 +4191,10 @@ class PortfolioView(QWidget):
         )
         details = [
             f"帳戶命名空間：{account_namespace}｜最新 snapshot ID：{result.latest_snapshot_id or '未知'}",
+            f"Paper snapshot 新鮮度：{_paper_freshness_status_text(result.freshness_status)}",
+            f"預期最新 snapshot 日期：{result.freshness_expected_date or '未知'}",
+            f"持倉標記行情新鮮度：{_paper_mark_data_freshness_text(result.mark_data_freshness_status)}",
+            f"標記價格值核對：{_paper_mark_price_reconciliation_text(result.mark_price_reconciliation_status)}",
             f"status：{_paper_status_text(result.latest_status)}",
             f"snapshot 覆蓋：{snapshot_range_text}｜{result.snapshot_count} 筆",
             (
@@ -4167,6 +4219,18 @@ class PortfolioView(QWidget):
             ),
             "研究用途；read_only=true、writes_allowed=false、broker_execution=false、auto_rebalance_allowed=false。",
         ]
+        details.extend(
+            f"新鮮度診斷：{_paper_diagnostic_text(item)}"
+            for item in result.freshness_diagnostics
+        )
+        details.extend(
+            f"持倉行情診斷：{_paper_diagnostic_text(item)}"
+            for item in result.mark_data_freshness_diagnostics
+        )
+        details.extend(
+            f"標記價核對診斷：{_paper_diagnostic_text(item)}"
+            for item in result.mark_price_reconciliation_diagnostics
+        )
         details.extend(f"阻擋：{_paper_diagnostic_text(item)}" for item in result.blockers)
         details.extend(f"警告：{_paper_diagnostic_text(item)}" for item in result.warnings)
         self.paper_readiness_detail_label.setText("\n".join(details))
@@ -6167,6 +6231,12 @@ class PortfolioView(QWidget):
                 self.journal_list.addItem(item)
         except Exception as e:
             logger.error("Failed to load journal entries: %s", e)
+            self.journal_list.clear()
+            item = QListWidgetItem(
+                "覆盤日記讀取失敗；目前無法判定是否已有筆記。請重新整理或檢查診斷。"
+            )
+            item.setFlags(Qt.NoItemFlags)
+            self.journal_list.addItem(item)
 
     def _on_position_selected(self, index):
         """當使用者選中某個持倉部位時，連動右側明細"""

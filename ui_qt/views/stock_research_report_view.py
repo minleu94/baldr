@@ -89,6 +89,7 @@ from app_module.stock_research_report_dtos import (
     StockPositionSnapshotDTO,
     StockPricePointDTO,
     StockResearchReportDTO,
+    StockReportSourceDTO,
     StockTechnicalSnapshotDTO,
     StockTradingRestrictionDTO,
     technical_history_saved_scope_limitation,
@@ -4529,6 +4530,8 @@ class StockResearchReportView(QWidget):
             layout, visual_groups,
             "目前沒有單位與期間基礎足以繪圖的原觀測；可查閱下方原表，不能據此判定營收趨勢。",
         )
+        for message in _fundamental_missing_source_notices(report.sources):
+            layout.addWidget(self._wrapped_label(message))
         represented: set[tuple[str, str, str, str]] = set()
         if report.fundamental_comparisons:
             comparisons = report.fundamental_comparisons
@@ -6758,6 +6761,33 @@ def _metric_text(metric: StockMetricDTO | StockFundamentalObservationDTO) -> str
         value = number + (f" {metric.unit}" if metric.unit else "")
         return f"{value}（{note}）" if note else value
     return note or ("缺值" if isinstance(metric, StockFundamentalObservationDTO) and metric.kind == "monthly_revenue" else "—")
+
+
+def _fundamental_missing_source_notices(
+    sources: Sequence[StockReportSourceDTO],
+) -> tuple[str, ...]:
+    """將基本面來源的零列與特定期別缺件判斷分開呈現。"""
+    notices: list[str] = []
+    source_labels = {
+        "sqlite.fundamental_monthly_revenues": "SQLite 月營收",
+        "sqlite.fundamental_statement_items": "SQLite 財報項目",
+    }
+    for source in sources:
+        label = source_labels.get(source.source_id)
+        if label is None or source.row_count != 0:
+            continue
+        expected = source.expected_period.strip()
+        if expected:
+            notices.append(
+                f"{label}：目前查詢沒有可用列；來源回執預期資料期為 {expected}。"
+                "零列不代表該期未申報，請依來源公告／覆蓋證據核對。"
+            )
+        else:
+            notices.append(
+                f"{label}：目前查詢沒有可用列，且來源未提供可核的預期資料期；"
+                "無法判定特定月份／季度是否缺件。"
+            )
+    return tuple(notices)
 
 
 def _fundamental_basis_tooltip(metric: StockFundamentalObservationDTO) -> str:

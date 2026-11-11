@@ -112,6 +112,10 @@ def _snapshot(
         semantics_by_code={},
         tracked_branches=tracked_branches,
         quality="observed",
+        selected_trading_dates=(as_of_date,),
+        source_event_row_count=1,
+        source_stock_count=1,
+        source_branch_count=1,
     )
 
 
@@ -228,11 +232,62 @@ def test_successful_refresh_replaces_retained_snapshot_date_with_new_date():
 
     assert view.scanner_model.get_signal_at(0).stock_code == "NEW"
     assert (
-        "主力資料完成｜週線 (WEEK)／Top / Bottom 50｜資料日 2026-07-13｜observed"
+        "主力資料完成｜週線 (WEEK)／Top / Bottom 50｜資料日 2026-07-13｜"
+        "交易日涵蓋 1/5（2026-07-13 至 2026-07-13）｜來源列 1／證券 1／分點 1；"
+        "市場完整證券與分點分母未知｜來源品質 observed"
         == view.load_status_label.text()
     )
     assert "前次成功結果" not in view.load_status_label.text()
     assert "分點追蹤載入中" in view.branch_status_label.text()
+
+
+def test_dashboard_status_shows_date_coverage_and_unknown_market_denominator():
+    _app()
+    view = SmartMoneyFlowView(AsyncService(), task_worker_factory=WorkerFactory())
+    snapshot = BrokerFlowDashboardSnapshot(
+        as_of_date=date(2026, 7, 13),
+        period="week",
+        top_signals=(_signal("2330"),),
+        bottom_signals=(),
+        summary=SmartMoneySummaryDTO(),
+        semantics_by_code={},
+        tracked_branches=(),
+        quality="degraded",
+        selected_trading_dates=(date(2026, 7, 8), date(2026, 7, 10)),
+        source_event_row_count=120,
+        source_stock_count=8,
+        source_branch_count=25,
+    )
+
+    view._apply_dashboard_snapshot(snapshot)
+
+    status = view.load_status_label.text()
+    assert "資料日 2026-07-10" in status
+    assert "交易日涵蓋 2/5（2026-07-08 至 2026-07-10）" in status
+    assert "來源列 120／證券 8／分點 25" in status
+    assert "市場完整證券與分點分母未知" in status
+    assert "來源品質 degraded" in status
+
+
+def test_dashboard_status_does_not_mistake_requested_date_for_data_date_when_empty():
+    _app()
+    view = SmartMoneyFlowView(AsyncService(), task_worker_factory=WorkerFactory())
+    snapshot = BrokerFlowDashboardSnapshot(
+        as_of_date=date(2026, 7, 13),
+        period="week",
+        top_signals=(),
+        bottom_signals=(),
+        summary=SmartMoneySummaryDTO(),
+        semantics_by_code={},
+        tracked_branches=(),
+        quality="missing",
+    )
+
+    view._apply_dashboard_snapshot(snapshot)
+
+    assert "資料日 無可用資料日" in view.load_status_label.text()
+    assert "交易日涵蓋 0/5" in view.load_status_label.text()
+    assert "來源列 0／證券 0／分點 0" in view.load_status_label.text()
 
 
 def test_branch_tracker_status_does_not_replace_dashboard_status():

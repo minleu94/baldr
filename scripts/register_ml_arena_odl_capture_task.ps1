@@ -2,6 +2,8 @@ $ErrorActionPreference = "Stop"
 
 $projectRoot = (Resolve-Path (Join-Path $PSScriptRoot "..")).Path
 $pythonExe = Join-Path $projectRoot ".venv\Scripts\python.exe"
+$pythonwExe = Join-Path $projectRoot ".venv\Scripts\pythonw.exe"
+$hiddenLauncher = Join-Path $projectRoot "scripts\scheduled\run_scheduled_cmd_hidden.py"
 $collector = Join-Path $projectRoot "scripts\capture_ml_arena_odl_candidates.py"
 $outputRoot = "C:\Users\archi\.codex\visualizations\2026\11\05\01a1add3-5b4a-7d12-8860-b58d4d000980\baldr_odl_arena_candidate_capture"
 $taskName = "Baldr-ML-Arena-ODL-Forward-Capture"
@@ -11,6 +13,11 @@ if (-not (Test-Path -LiteralPath $pythonExe -PathType Leaf)) {
 }
 if (-not (Test-Path -LiteralPath $collector -PathType Leaf)) {
     throw "Official ODL collector was not found."
+}
+if (-not (Test-Path -LiteralPath $pythonwExe -PathType Leaf) -or
+    -not (Test-Path -LiteralPath $hiddenLauncher -PathType Leaf) -or
+    -not (Test-Path -LiteralPath (Join-Path $PSScriptRoot "scheduled\run_ml_arena_odl_forward_capture.cmd") -PathType Leaf)) {
+    throw "Hidden launcher runtime or fixed CMD was not found."
 }
 if (Get-ScheduledTask -TaskName $taskName -ErrorAction SilentlyContinue) {
     throw "A task named '$taskName' already exists; refusing to replace it."
@@ -33,9 +40,8 @@ while ($startTaipei.DayOfWeek -in @([DayOfWeek]::Saturday, [DayOfWeek]::Sunday))
 $startBoundary = $startTaipei.ToString("yyyy-MM-dd'T'HH:mm:ss", [Globalization.CultureInfo]::InvariantCulture) + "+08:00"
 
 $currentSid = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
-$commandXml = [System.Security.SecurityElement]::Escape($pythonExe)
-$collectorXml = [System.Security.SecurityElement]::Escape($collector)
-$outputRootXml = [System.Security.SecurityElement]::Escape($outputRoot)
+$commandXml = [System.Security.SecurityElement]::Escape($pythonwExe)
+$hiddenLauncherXml = [System.Security.SecurityElement]::Escape($hiddenLauncher)
 $projectRootXml = [System.Security.SecurityElement]::Escape($projectRoot)
 $sidXml = [System.Security.SecurityElement]::Escape($currentSid)
 
@@ -84,7 +90,7 @@ $taskXml = @"
   <Actions Context="Author">
     <Exec>
       <Command>$commandXml</Command>
-      <Arguments>"$collectorXml" --output-root "$outputRootXml"</Arguments>
+      <Arguments>"$hiddenLauncherXml" --task baldr-ml-arena-odl-forward-capture</Arguments>
       <WorkingDirectory>$projectRootXml</WorkingDirectory>
     </Exec>
   </Actions>
@@ -162,13 +168,13 @@ try {
     if ($registeredLogon -ne "InteractiveToken" -or $registeredSid -ne $currentSid -or $effectiveRunLevel -notlike "LeastPrivilege*") {
         throw "Registered task principal was '$registeredUser'/'$registeredLogon'/'$effectiveRunLevel'; expected the current least-privilege interactive user."
     }
-    $expectedArguments = "`"$collector`" --output-root `"$outputRoot`""
+    $expectedArguments = "`"$hiddenLauncher`" --task baldr-ml-arena-odl-forward-capture"
     if ((Compare-Object $expectedDays $registeredDays).Count -ne 0 -or -not $settingsValid `
-        -or $commandNode.InnerText -ne $pythonExe `
+        -or $commandNode.InnerText -ne $pythonwExe `
         -or $registeredArguments.Trim() -ne $expectedArguments.Trim() `
         -or $registeredWorkingDirectory -ne $projectRoot) {
         $dayMismatch = ((Compare-Object $expectedDays $registeredDays).Count -ne 0)
-        $commandMatches = $commandNode.InnerText -eq $pythonExe
+        $commandMatches = $commandNode.InnerText -eq $pythonwExe
         $argumentsMatch = $registeredArguments.Trim() -eq $expectedArguments.Trim()
         $workingDirectoryMatches = $registeredWorkingDirectory -eq $projectRoot
         throw "Read-back mismatch: dayMismatch='$dayMismatch'; settingsValid='$settingsValid' ('$($registeredTask.Settings.MultipleInstances)/$settingsStartWhenAvailable/$settingsRunOnlyIfNetwork/$settingsWakeToRun/$settingsLimit'); commandMatches='$commandMatches'; argumentsMatch='$argumentsMatch'; workdirMatches='$workingDirectoryMatches'; arguments='$registeredArguments'; expected='$expectedArguments'."

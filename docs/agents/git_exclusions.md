@@ -8,6 +8,7 @@
 
 - `.superpowers/`：Superpowers plugin 的本機工作狀態。
 - `/meta_data/`：repo 根目錄下的背景任務狀態與 runtime log；正式資料根目錄 `{DATA_ROOT}/meta_data/` 不在 repo 內，不受此規則影響。
+- `/.codex_task/`：Codex 本機任務目錄，可能包含大型原始來源擷取、資料庫快照、稽核中間檔與候選資料；保留本機供追查，不 stage、不提交。可分享的結論應整理至對應的 `docs/` 權威文件。
 - `**/.tmp.driveupload/`：文件或工具在任意工作目錄建立的雲端上傳暫存目錄。
 - `/.tmp_*/`：repo 根目錄下以 `.tmp_` 開頭的隔離測試／pytest `--basetemp` 輸出；只排除根目錄此命名模式，不涵蓋其他目錄中的同名資料。
 - `/.tmp_gate1_*.py`：repo 根目錄下 Gate 1 當次驗證產生的獨立 runner／retry Python 暫存檔；保留本機供診斷，不提交。此精確前綴不涵蓋其他根目錄 Python source。

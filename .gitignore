@@ -50,6 +50,8 @@ coverage.xml
 docs/agents/shared_state/active_task.yaml
 docs/agents/shared_state/handoff_log.md
 /meta_data/
+# Codex local task captures, audit snapshots, and intermediate deliverables.
+/.codex_task/
 
 # 虛擬環境
 .venv-scrapling/

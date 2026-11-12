@@ -1050,6 +1050,38 @@ def test_industry_strength_all_unknown_group_keeps_metadata_and_partial_unknown_
     assert "資料不足" in chart_text
 
 
+def test_industry_strength_no_rows_shows_explanatory_empty_state_instead_of_blank_chart_area():
+    application = app()
+    base = _snapshot()
+    strength = IndustryStrengthSummary(
+        as_of_date=date(2026, 6, 15),
+        quality=DecisionDeskQuality.DEGRADED,
+        warnings=("insufficient_common_observations",),
+        rows=(),
+        coverage={"shared_axis_days": 0},
+    )
+    snapshot = replace(
+        base,
+        sector_rotation=SectorRotationSummary(
+            as_of_date=date(2026, 6, 15),
+            quality=DecisionDeskQuality.DEGRADED,
+            warnings=("insufficient_common_observations",),
+            leading_sector=None,
+            trailing_sector=None,
+            industry_strength=strength,
+        ),
+    )
+    view = DecisionDeskView(FakeBuilder(snapshot), auto_refresh=False, async_refresh=False)
+    view.refresh_snapshot()
+
+    assert view.industry_strength_group_selector.count() == 0
+    assert view.industry_strength_chart_scroll.isHidden()
+    assert view.industry_strength_representatives.isHidden()
+    assert not view.industry_strength_empty_state.isHidden()
+    assert "沒有可比較的產業資料" in view.industry_strength_empty_state.text()
+    assert "缺少資料不代表表現為 0" in view.industry_strength_empty_state.text()
+
+
 def test_industry_strength_chart_keeps_full_row_viewport_and_representatives_below_at_1280_width():
     application = app()
     base = _snapshot()

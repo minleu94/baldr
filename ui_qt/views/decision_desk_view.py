@@ -2029,10 +2029,24 @@ class DecisionDeskView(QWidget):
         self._industry_strength_navigation_request_id += 1
         strength = getattr(rotation, "industry_strength", None)
         rows = tuple(getattr(strength, "rows", ()) or ()) if strength is not None else ()
-        if strength is None or not rows:
+        if strength is None:
             self._clear_industry_strength_chart(
                 "可比產業資料缺件（Unknown）；此狀態不代表超額表現為 0。"
             )
+            return
+        if not rows:
+            self._clear_industry_strength_chart(
+                "目前來源沒有可比較的產業資料；這不代表產業表現為 0。"
+                "請先核對上方資料日與品質，再重新整理決策摘要。"
+            )
+            self.industry_strength_empty_state.setText(
+                "目前沒有可比較的產業資料；缺少資料不代表表現為 0。"
+                "請核對來源資料日與品質，並在取得可比資料後重新整理。"
+            )
+            self.industry_strength_empty_state.setAccessibleDescription(
+                "來源沒有產業比較資料；沒有資料不等於報酬為零。"
+            )
+            self.industry_strength_empty_state.show()
             return
 
         self.industry_strength_navigation.show()
@@ -2280,6 +2294,16 @@ class DecisionDeskView(QWidget):
         )
         if not rows:
             self.industry_strength_chart_header.clear()
+            self.industry_strength_chart_scroll.hide()
+            self.industry_strength_representatives.hide()
+            self.industry_strength_empty_state.setText(
+                "所選產業群組沒有可比較資料；缺少資料不代表表現為 0。"
+                "請核對來源日期與資料品質，或選擇其他產業群組。"
+            )
+            self.industry_strength_empty_state.setAccessibleDescription(
+                "所選群組沒有可比較資料；沒有資料不等於報酬為零。"
+            )
+            self.industry_strength_empty_state.show()
             return
         selected_exists = any(row.industry_name == self._industry_strength_selected_name for row in rows)
         if not selected_exists:

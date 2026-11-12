@@ -1,5 +1,9 @@
 # 資料、保存與 Runtime
 
+後繼個股價格圖在明確的一般研究脈絡中，以唯讀 SQLite 單一交易讀取有上限的日行情、既存均線與暖機列；只生成記憶體投影，不修改資料庫或保存格式。與原報告重疊列或截止日不一致時拒絕擴充；保存快照不借用目前歷史，新增列的來源品質、可得時間及歷史 PIT 仍未知。工作者取消與結果過期守衛見[UI 與應用流程](application_and_workspaces.md)。
+
+同一讀取快照可另取有上限的 `market_indices` TAIEX 有效觀測日，比較有行情區間內的日期並獨立計算對照身份；這不是完整交易日曆、個股停牌證據或價格列。缺表、無有效列、截斷與無效列分別保留不可用、空或部分狀態；原始價格身份不因對照而改變。顯示缺口不加入價格表、指標輸入或保存來源。個人 Journal 的唯讀旗標沿既有路徑判定並供共用 writer 防護讀取，既有寫入與路徑檢查維持不變。
+
 V2 本機整合候選 `eefd2163ad95` 的啟動設定明選五個 root：隔離 state 的 DATA／OUTPUT／RESEARCH_STATE／THEME_RESEARCH_CATALOG，以及包外既存 R42 `TECHNICAL_UNIVERSE_READ_ROOT`。啟動器只準備四個固定公開樣本；包內不含私人 Journal 或 R42 payload，後者沿四個 index pins 及原 strict parent reader 重核，本機綁定／unknown／PIT=false 不變。QA150啟動正反identity、QA148 frozen原件往返、QA152五空目錄初始化後的路由與材料保持已限定驗證；12檔pin與限制見[V2候選驗收](../../06_qa/BALDR_V2_PRODUCT_ACCEPTANCE_20261020.md#eefd2163-整合候選qa144-起)。既存writer、CAS、正式資料根及私人分區不受遷移。
 
 ## 原價格筆記邏輯刪除（research07）

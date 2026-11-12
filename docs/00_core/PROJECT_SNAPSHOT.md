@@ -1,5 +1,7 @@
 # PROJECT_SNAPSHOT（目前狀態）
 
+**後繼 UI 開發中**：首頁、每日決策、搜尋、題材、選股與個股研究的體驗調整已在工作樹進行；個股互動圖使用離線 Lightweight Charts，隔離合成資料及測試包驗證不代表正式來源、固定發行版本或 Owner UAT 接受。操作與來源限制見[研究手冊](../07_guides/manuals/RECOMMENDATION_AND_RESEARCH_LAB.md#個股研究工作區導覽與操作)。
+
 > **Snapshot 職責與歷史可追溯性聲明（2026-11-04 安全瘦身）**
 > 本檔為 Baldr 現行狀態摘要與風險入口，只保留各主要工作領域的最新有效狀態、已驗收／已實作能力、尚未通過的 Gate、重要限制、下一步，以及通往各權威規格與 QA 證據檔的連結。
 > 瘦身前的逐輪 QA 與中間進度完整原件保留於 Git 歷史（HEAD Commit `1e76f2fdb49e05c4dd378898b851734c2a7e7876`、Blob SHA `daeb931fc104c5f90537058c0fd3ab1188f3de3f`、SHA-256 `73ab53dfd4034e52dca7056fb458029ec1144114a9041a4978725f92719ee721`、UTF-8 `293,496` bytes／`174,950` 字元／`729` 行），可隨時透過 `git show daeb931fc104c5f90537058c0fd3ab1188f3de3f` 完整恢復。

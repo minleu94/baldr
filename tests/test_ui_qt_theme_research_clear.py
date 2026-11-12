@@ -24,6 +24,7 @@ from app_module.theme_research_snapshot import ThemeResearchSnapshot
 from ui_qt.views import industry_theme_map_view as view_module
 from ui_qt.views.industry_theme_map_view import IndustryThemeMapView
 from ui_qt.widgets.theme_research_notes_widget import ThemeResearchNotesWidget
+from ui_qt.widgets.theme_widgets import CollapsibleSectionPanel
 
 
 def app() -> QApplication:
@@ -129,6 +130,33 @@ def _answer_confirmation(monkeypatch, answer):
         SimpleNamespace(StandardButton=QMessageBox.StandardButton, question=question),
     )
     return seen
+
+
+def test_collapsed_notes_keep_draft_protection_and_can_be_reopened(monkeypatch):
+    application = app()
+    view = IndustryThemeMapView()
+    notes = _attach_notes(view)
+    panel = CollapsibleSectionPanel("研究筆記與已保存內容", collapsed=True, parent=view.content)
+    view.content.layout().insertWidget(view.content.layout().count() - 1, panel)
+    panel.content_layout.addWidget(notes)
+    try:
+        _show(view, application)
+        view.set_snapshot(_snapshot())
+        notes.editor.setPlainText("不可遺失的草稿")
+        assert panel.is_collapsed()
+        assert view._notes_editor_context() == (notes, notes.editor)
+        seen = _answer_confirmation(monkeypatch, QMessageBox.StandardButton.No)
+        assert not view.clear_research()
+        assert len(seen) == 1
+        assert notes.editor.toPlainText() == "不可遺失的草稿"
+        panel.toggle_button.click()
+        assert not panel.is_collapsed()
+        assert notes.editor.toPlainText() == "不可遺失的草稿"
+        notes.editor.clear()
+    finally:
+        notes.shutdown()
+        view.shutdown()
+        view.close()
 
 
 def test_clear_research_resets_view_and_discards_confirmed_draft(monkeypatch):

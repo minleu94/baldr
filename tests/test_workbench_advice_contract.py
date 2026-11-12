@@ -167,15 +167,16 @@ def test_candidate_scope_details_remain_reachable_without_source_trace_text():
     dashboard = replace(_dashboard_with_advice(), daily_evidence=daily)
     view = UnifiedDecisionWorkbenchView(dashboard=dashboard, auto_refresh=False)
 
-    assert "來源 ID=candidate-source-1" in view.daily_candidate_detail_label.text()
-    assert "候選資料日=2026-10-27" in view.daily_candidate_detail_label.text()
+    assert "來源識別：已提供" in view.daily_candidate_detail_label.text()
+    assert "候選資料日：2026-10-27" in view.daily_candidate_detail_label.text()
     assert "要求檔數" not in view.daily_candidate_detail_label.text()
-    assert "1 檔" in view.daily_candidate_card.value_label.text()
+    assert "檔數未知" in view.daily_candidate_card.value_label.text()
     assert "1 檔" not in view.daily_state_label.text()
     assert view.daily_detail_button.isEnabled()
     view.daily_detail_button.click()
     details = view.daily_trace_label.text()
     assert "候選來源與範圍" in details
+    assert "candidate-source-1" in view.daily_trace_advanced_text.text()
     assert "要求檔數：4｜降級檔數：1｜缺漏檔數：2" in details
     assert "全市場分母：未提供" in details
     view.close()
@@ -658,10 +659,9 @@ def test_no_eligible_advice_keeps_empty_reason_separate_from_source_warnings() -
     )
 
     assert "本次沒有可顯示的建議" in view.advice_empty_label.text()
-    assert "first_warning" in view.advice_empty_label.text()
-    assert "second_warning" in view.advice_empty_label.text()
+    assert "2 則限制" in view.advice_empty_label.text()
     assert "不會自動補齊缺失資料" in view.advice_empty_label.text()
-    assert "原警告：" in view.advice_warning_status.text()
+    assert "資料與資格限制：" in view.advice_warning_status.text()
     assert "first_warning\n• second_warning" in view.advice_warning_status.text()
     assert "無合格標的" not in view.advice_warning_status.text()
 
@@ -697,13 +697,34 @@ def test_no_eligible_advice_explains_known_warnings_and_escapes_source_text() ->
         auto_refresh=False,
     )
 
-    rendered = view.advice_empty_label.text()
+    rendered = view.advice_warning_status.text()
     assert "缺少合格證據，不能產生 Advice。" in rendered
     assert "缺少已核驗的風險預算，不能提供配置。" in rendered
-    assert "raw &lt;script&gt;alert(1)&lt;/script&gt;" in rendered
-    assert "<script>" not in rendered
-    assert "另有 1 則，請見下方完整原警告。" in rendered
-    assert "raw <script>alert(1)</script>" in view.advice_warning_status.text()
+    assert "raw <script>alert(1)</script>" in rendered
+    assert "fourth_warning" in rendered
+    assert view.advice_warning_status.textFormat() == Qt.PlainText
+    assert "raw <script>alert(1)</script>" in view.advice_warning_status.toolTip()
+    assert "evidence_quality_missing" in view.advice_technical_diagnostics_text.toPlainText()
+
+
+def test_advice_translates_snapshot_restrictions_without_losing_counts_or_raw_evidence() -> None:
+    _app()
+    view = UnifiedDecisionWorkbenchView(auto_refresh=False)
+    original = (
+        "當日候選狀態為「future_blocked」；未注入 Advice。請檢查每日來源日期、品質與保存結果身份。",
+        "完整 cohort identity 的 recommendation_included 事件 71 筆；另有 215 筆不完整 identity 被跳過",
+        "learning projection 尚無 typed verified natural evidence；80% 可靠度未知",
+        "尚未辨識的來源警告",
+    )
+    view._set_advice_state("NO_ELIGIBLE_ADVICE", warnings=original)
+    summary = view.advice_warning_status.text()
+    assert "日期晚於決策日" in summary and "未提供建議" in summary
+    assert "71 筆" in summary and "215 筆" in summary and "已跳過" in summary
+    assert "80% 的可靠度未知" in summary
+    assert "尚未辨識的來源警告" in summary
+    for warning in original:
+        assert warning in view.advice_technical_diagnostics_text.toPlainText()
+    assert view.advice_technical_diagnostics_text.isHidden()
 
 
 def test_advice_selection_card_bounds_height_and_keeps_full_text_reachable() -> None:
@@ -877,8 +898,9 @@ def test_composed_advice_restores_exact_saved_source_and_manual_research_entry()
     assert view.advice_daily_source_button.text() == "今日總覽｜每日來源與排除"
     assert view.advice_source_result_button.text() == "綜合選股｜保存推薦結果"
     assert "result_id=" + result_id in view.advice_daily_source_button.toolTip()
-    assert "來源 ID=daily-source-composed-e2e" in view.daily_candidate_detail_label.text()
-    assert "候選資料日=2026-07-11" in view.daily_candidate_detail_label.text()
+    assert "來源識別：已提供" in view.daily_candidate_detail_label.text()
+    assert "daily-source-composed-e2e" in view.daily_trace_advanced_text.text()
+    assert "候選資料日：2026-07-11" in view.daily_candidate_detail_label.text()
     assert "要求檔數" not in view.daily_candidate_detail_label.text()
     assert not view.advice_research_history_link.isHidden()
     assert "研究紀錄與覆盤" in view.advice_research_history_link.text()

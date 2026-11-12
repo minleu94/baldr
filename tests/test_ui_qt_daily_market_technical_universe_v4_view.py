@@ -231,6 +231,12 @@ def test_real_257_full_store_catalog_query_filters_pages_and_exact_stock_drilldo
     assert view.table.isHidden()
     assert view.empty_results_label.isVisible()
     assert "嚴格核驗保存來源" in view.empty_results_label.text()
+    assert view.sources.currentIndex() == 0
+    assert view.selected_source is None
+    assert not view.load_button.isEnabled()
+    assert "① 查詢保存版本" in view.source_flow_hint.text()
+    assert "明確選擇" in view.source_flow_hint.text()
+    assert "第一筆或最新版本" in view.source_flow_hint.text()
     assert view.empty_results_label.height() <= (
         view.empty_results_label.fontMetrics().height() * 2 + 24
     )
@@ -242,9 +248,12 @@ def test_real_257_full_store_catalog_query_filters_pages_and_exact_stock_drilldo
     _wait(app, lambda: view._worker is None)
     complete_index = _entry_index(view, "complete")
     assert complete_index >= 0, view.status.text()
+    assert view.sources.currentIndex() == 0
+    assert not view.load_button.isEnabled()
     view.sources.setCurrentIndex(complete_index)
     entry = view.selected_source
     assert entry is not None and entry.is_selectable
+    assert view.load_button.isEnabled()
     assert "metadata 尚未完成 strict 核驗" in view.source_pins.text()
     assert entry.population_state == "included"
 
@@ -279,6 +288,28 @@ def test_real_257_full_store_catalog_query_filters_pages_and_exact_stock_drilldo
     assert page.unknown_rule_count == 2
     assert page.matching_count == 257
     assert len(page.rows) == 50
+    assert not view.workflow_has_unapplied_query_changes()
+    assert "MA5／MA20 金叉" in view.workflow_conditions_summary()
+    assert "已核驗" in view.workflow_source_summary()
+    assert "query_identity" not in view.workflow_source_summary()
+    assert "識別" not in view.workflow_source_summary()
+    assert "查詢完成：符合 257 筆" in view.workflow_results_summary()
+    original_stock_filter_parser = view._parse_stock_filter
+    parsed_stock_filter_texts = []
+    view._parse_stock_filter = lambda text: (
+        parsed_stock_filter_texts.append(text), original_stock_filter_parser(text)
+    )[1]
+    view.stock_filter.setText("2330")
+    assert parsed_stock_filter_texts == ["2330"]
+    assert view.workflow_has_unapplied_query_changes()
+    assert "股票：2330" in view.workflow_conditions_summary()
+    for _ in range(10):
+        view.workflow_has_unapplied_query_changes()
+        view.workflow_conditions_summary()
+        view.workflow_results_summary()
+    assert parsed_stock_filter_texts == ["2330"]
+    view.stock_filter.clear()
+    assert not view.workflow_has_unapplied_query_changes()
     assert isinstance(view.table, QTableView)
     assert view.table.model() is view.results_model
     assert view.table.isSortingEnabled() is False

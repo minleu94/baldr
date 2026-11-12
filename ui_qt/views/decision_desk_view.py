@@ -136,11 +136,12 @@ class DecisionDeskView(QWidget):
         if self._closing:
             return
         available_width = self._main_scroll_viewport.width()
+        self._reflow_market_focus_cards(available_width)
         if available_width > 0:
             self.industry_strength_panel.setMaximumWidth(available_width)
-        width = min(
-            self.industry_strength_chart_scroll.viewport().width(),
-            max(0, available_width - 28),
+        # 剛顯示時內層 viewport 仍可能保留舊寬度，先以外層實際可用寬度排欄。
+        width = max(0, available_width - 28) if available_width > 0 else (
+            self.industry_strength_chart_scroll.viewport().width()
         )
         columns = self._industry_strength_columns_for_width(width)
         if columns == self._industry_strength_grid_columns:
@@ -161,6 +162,16 @@ class DecisionDeskView(QWidget):
         self.industry_strength_card_grid.activate()
         self.industry_strength_chart_content.adjustSize()
         self._sync_industry_strength_chart_height()
+
+    def _reflow_market_focus_cards(self, width: int) -> None:
+        columns = 2 if width >= 760 else 1
+        if columns == getattr(self, "_market_focus_columns", 0):
+            return
+        while self.market_focus_grid.count():
+            self.market_focus_grid.takeAt(0)
+        for index, card in enumerate(self.market_focus_cards):
+            self.market_focus_grid.addWidget(card, index // columns, index % columns)
+        self._market_focus_columns = columns
 
     def _setup_ui(self):
         layout = QVBoxLayout(self)
@@ -231,17 +242,17 @@ class DecisionDeskView(QWidget):
         self.decision_date_card.setVisible(False)
         self.generated_at_card.setVisible(False)
 
-        info_group = SectionPanel("總覽")
+        info_group = SectionPanel("保存推薦")
+        self.saved_source_panel = info_group
+        self.saved_source_panel.setObjectName("decisionDeskSavedSourcePanel")
         info_layout = info_group.layout
         status_layout = QHBoxLayout()
         status_layout.addWidget(self.overall_status_label, 1)
         status_layout.addWidget(self.overall_quality_badge, 0)
-        info_layout.addLayout(status_layout)
         metric_layout = QHBoxLayout()
         metric_layout.addWidget(self.decision_date_card)
         metric_layout.addWidget(self.generated_at_card)
         info_layout.addLayout(metric_layout)
-        info_layout.addWidget(self.generated_at_label)
         self.saved_recommendation_label = QLabel("保存推薦：尚未載入")
         self.saved_recommendation_label.setObjectName("decisionDeskSavedRecommendationSummary")
         self.saved_recommendation_label.setTextFormat(Qt.TextFormat.PlainText)
@@ -278,23 +289,34 @@ class DecisionDeskView(QWidget):
         )
         self.saved_recommendation_open_status.setVisible(False)
         info_layout.addWidget(self.saved_recommendation_open_status)
-        info_layout.addWidget(self.warning_summary_label)
-        info_layout.addWidget(self.warning_details_panel)
 
-        self.action_headline_label = QLabel("今日主結論：尚未載入")
+        self.action_headline_label = QLabel("市場結論：尚未載入")
         self.action_headline_label.setWordWrap(True)
         action_font = QFont()
         action_font.setPointSize(14)
         action_font.setBold(True)
         self.action_headline_label.setFont(action_font)
+        self.action_headline_label.setStyleSheet(
+            f"color: {MIDNIGHT_ANALYST.text_primary}; font-size: 16pt; font-weight: 700;"
+        )
+        self.snapshot_date_mismatch_label = QLabel("")
+        self.snapshot_date_mismatch_label.setObjectName("decisionDeskSnapshotDateMismatch")
+        self.snapshot_date_mismatch_label.setWordWrap(True)
+        self.snapshot_date_mismatch_label.setStyleSheet(
+            f"color: {MIDNIGHT_ANALYST.warning}; font-size: 11pt; font-weight: 700;"
+        )
+        self.snapshot_date_mismatch_label.hide()
         self.action_note_label = QLabel("研究模式：以下為市場與籌碼輔助判讀，不是交易建議。")
         self.action_note_label.setWordWrap(True)
         self.action_note_label.setStyleSheet(f"color: {MIDNIGHT_ANALYST.text_secondary};")
-        conclusion_group = SectionPanel("今日主結論")
+        conclusion_group = SectionPanel("市場結論")
         conclusion_group.layout.addWidget(self.action_headline_label)
+        conclusion_group.layout.addWidget(self.snapshot_date_mismatch_label)
+        conclusion_group.layout.addLayout(status_layout)
+        conclusion_group.layout.addWidget(self.generated_at_label)
+        conclusion_group.layout.addWidget(self.warning_summary_label)
+        conclusion_group.layout.addWidget(self.warning_details_panel)
         conclusion_group.layout.addWidget(self.action_note_label)
-        content_layout.addWidget(info_group)
-        # 先顯示資料日期、品質與警示摘要，再呈現今日主結論。
         content_layout.addWidget(conclusion_group)
 
         self.priority_sector_label = QLabel("優先產業：尚未載入")
@@ -305,6 +327,11 @@ class DecisionDeskView(QWidget):
         self.industry_focus_buttons: list[QPushButton] = []
         self.stock_focus_buttons: list[QPushButton] = []
         focus_group = SectionPanel("市場焦點")
+        self.market_focus_grid = QGridLayout()
+        self.market_focus_grid.setContentsMargins(0, 0, 0, 0)
+        self.market_focus_grid.setSpacing(8)
+        self.market_focus_cards: list[QFrame] = []
+        self._market_focus_columns = 0
         for label in (
             self.priority_sector_label,
             self.risk_sector_label,
@@ -312,8 +339,19 @@ class DecisionDeskView(QWidget):
             self.risk_stock_label,
         ):
             label.setWordWrap(True)
-            label.setStyleSheet(f"color: {MIDNIGHT_ANALYST.text_primary}; font-size: 10pt;")
-            focus_group.layout.addWidget(label)
+            label.setStyleSheet(f"color: {MIDNIGHT_ANALYST.text_primary}; font-size: 11pt;")
+            card = QFrame()
+            card.setObjectName("decisionDeskMarketFocusCard")
+            card.setStyleSheet(
+                f"QFrame#decisionDeskMarketFocusCard {{ background: {MIDNIGHT_ANALYST.surface_1}; "
+                f"border: 1px solid {MIDNIGHT_ANALYST.border}; border-radius: 8px; }}"
+            )
+            card_layout = QVBoxLayout(card)
+            card_layout.setContentsMargins(12, 10, 12, 10)
+            card_layout.addWidget(label)
+            self.market_focus_cards.append(card)
+        focus_group.layout.addLayout(self.market_focus_grid)
+        self._reflow_market_focus_cards(1024)
         self.market_data_impact_label.setWordWrap(True)
         self.market_data_impact_label.setStyleSheet(
             f"color: {MIDNIGHT_ANALYST.text_secondary}; font-size: 10pt;"
@@ -335,11 +373,16 @@ class DecisionDeskView(QWidget):
             self.industry_focus_button_container
         )
         self.stock_focus_button_container = QWidget()
-        self.stock_focus_button_layout = QHBoxLayout(self.stock_focus_button_container)
+        self.stock_focus_button_layout = QGridLayout(self.stock_focus_button_container)
         self.stock_focus_button_layout.setContentsMargins(0, 4, 0, 0)
         self.stock_focus_button_layout.setSpacing(6)
+        focus_group.layout.addWidget(self.stock_focus_button_container)
+        self.stock_focus_flow_container = QWidget()
+        self.stock_focus_flow_layout = QHBoxLayout(self.stock_focus_flow_container)
+        self.stock_focus_flow_layout.setContentsMargins(0, 4, 0, 0)
+        self.stock_focus_flow_layout.setSpacing(6)
         self.focus_details_collapsible.content_layout.addWidget(
-            self.stock_focus_button_container
+            self.stock_focus_flow_container
         )
         focus_group.layout.addWidget(self.focus_details_collapsible)
         self.stock_focus_research_button = QPushButton("開啟焦點研究報告")
@@ -547,6 +590,7 @@ class DecisionDeskView(QWidget):
         self.industry_strength_chart_scroll.setObjectName("decisionDeskIndustryStrengthChartScroll")
         self.industry_strength_chart_scroll.setWidgetResizable(True)
         self.industry_strength_chart_scroll.setFrameShape(QScrollArea.NoFrame)
+        self.industry_strength_chart_scroll.setVerticalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         self.industry_strength_chart_scroll.setMinimumHeight(230)
         self.industry_strength_chart_scroll.setMaximumHeight(235)
         self.industry_strength_chart_content = QWidget()
@@ -604,6 +648,7 @@ class DecisionDeskView(QWidget):
         self.industry_strength_empty_state.hide()
         self._clear_industry_strength_chart("尚未載入可比產業資料")
         content_layout.addWidget(self.industry_strength_panel)
+        content_layout.addWidget(info_group)
         sections_layout.addWidget(self._make_section_row("強弱與流動性", self.relative_strength_liquidity_status, self.relative_strength_liquidity_value))
         sections_layout.addWidget(self.relative_strength_codes)
         sections_layout.addWidget(self._make_section_row("Watchlist 提示", self.watchlist_triggers_status, self.watchlist_triggers_value))
@@ -775,11 +820,12 @@ class DecisionDeskView(QWidget):
     def _display_pending_snapshot(self) -> None:
         self._render_saved_recommendation(None)
         self._clear_market_breadth_bar()
+        self.snapshot_date_mismatch_label.hide()
         self.overall_status_label.setText("摘要尚未載入")
         self.generated_at_label.setText(
-            f"本次評估日（台北）：{self.as_of_date.isoformat()}｜"
-            f"快照判讀日：{self.as_of_date.isoformat()}｜產生時間：N/A"
+            f"評估日：{self.as_of_date.isoformat()}｜市場資料日：未知｜建立時間：尚未產生"
         )
+        self.generated_at_label.setToolTip("")
         self.overall_quality_badge.setText("尚未載入")
         self.overall_quality_badge.set_quality("missing")
         self.decision_date_card.value_label.setText(self.as_of_date.isoformat())
@@ -790,7 +836,8 @@ class DecisionDeskView(QWidget):
         )
         self.warning_details_panel.set_collapsed(True)
         self.relative_strength_codes.set_groups(())
-        self.action_headline_label.setText("今日主結論：尚未載入")
+        self.action_headline_label.setText("市場結論：尚未載入")
+        self.action_headline_label.setToolTip("")
         self.action_note_label.setText("研究模式：以下為市場與籌碼輔助判讀，不是交易建議。")
         self.priority_sector_label.setText("優先產業：尚未載入")
         self.risk_sector_label.setText("避開產業 / 風險區：尚未載入")
@@ -825,6 +872,9 @@ class DecisionDeskView(QWidget):
     def _display_loading_snapshot(self) -> None:
         self._render_saved_recommendation(None)
         self._clear_market_breadth_bar()
+        self.snapshot_date_mismatch_label.hide()
+        self.action_headline_label.setText("市場結論：更新中")
+        self.action_headline_label.setToolTip("")
         self.market_breadth_row.hide()
         self._clear_institutional_flow_bar()
         self._clear_industry_strength_chart("載入中；可比產業圖卡已清除舊快照")
@@ -844,6 +894,7 @@ class DecisionDeskView(QWidget):
         self.generated_at_label.setText(
             f"判讀日：{self.as_of_date.isoformat()}｜產生時間：背景載入中"
         )
+        self.generated_at_label.setToolTip("")
         self.generated_at_card.value_label.setText("載入中")
         self.refresh_btn.setEnabled(False)
 
@@ -961,11 +1012,26 @@ class DecisionDeskView(QWidget):
         self._render_industry_strength_chart(snapshot.sector_rotation, snapshot.as_of_date)
         self._render_market_data_visibility(snapshot.market_data_visibility)
         self.overall_status_label.setText("摘要已載入")
+        assessment_day = self.as_of_date.isoformat()
+        snapshot_day = snapshot.as_of_date.isoformat()
+        self.snapshot_date_mismatch_label.setText(
+            f"判讀日期不同：此結論屬於 {snapshot_day} 的快照，本次評估日為 {assessment_day}。"
+        )
+        self.snapshot_date_mismatch_label.setVisible(assessment_day != snapshot_day)
+        assessment_notice = (
+            f"｜本次評估日：{assessment_day}（與快照判讀日不同）"
+            if assessment_day != snapshot_day else ""
+        )
         self.generated_at_label.setText(
-            f"本次評估日（台北）：{self.as_of_date.isoformat()}｜"
-            f"快照判讀日：{snapshot.as_of_date.isoformat()}｜"
+            f"快照判讀日：{snapshot_day}｜"
             f"來源市場資料日：{_market_regime_source_data_date(snapshot.market_regime)}｜"
-            f"產生時間：{snapshot.generated_at.isoformat()}"
+            f"建立時間：{snapshot.generated_at.strftime('%Y-%m-%d %H:%M %z').strip()}"
+            f"{assessment_notice}"
+        )
+        self.generated_at_label.setToolTip(
+            f"本次評估日（台北）：{assessment_day}\n"
+            f"快照判讀日：{snapshot_day}\n"
+            f"原始產生時間：{snapshot.generated_at.isoformat()}"
         )
         self.overall_quality_badge.setText(self._quality_label(snapshot.overall_quality))
         self.overall_quality_badge.set_quality(self._quality_token(snapshot.overall_quality))
@@ -1019,14 +1085,20 @@ class DecisionDeskView(QWidget):
         advancing = breadth.advancing if breadth.advancing is not None else "未提供"
         declining = breadth.declining if breadth.declining is not None else "未提供"
         unchanged = breadth.unchanged if breadth.unchanged is not None else "未提供"
-        breadth_ratio = (
-            breadth.breadth_ratio_bp
-            if breadth.breadth_ratio_bp is not None
-            else "未知"
-        )
+        ratio_bp = breadth.breadth_ratio_bp
+        if breadth.advancing == 0 and breadth.declining == 0:
+            breadth_ratio = "未知（無漲跌家數）"
+        elif type(ratio_bp) is int and 0 <= ratio_bp <= 10000:
+            breadth_ratio = f"{ratio_bp // 100}.{ratio_bp % 100:02d}%"
+        else:
+            breadth_ratio = "未知"
         self.market_breadth_value.setText(
-            f"多方：{advancing}；空方：{declining}；"
-            f"持平：{unchanged}；廣度比率BP：{breadth_ratio}"
+            f"上漲：{advancing} 家；下跌：{declining} 家；"
+            f"平盤：{unchanged} 家；漲跌家數中上漲占比：{breadth_ratio}"
+        )
+        self.market_breadth_value.setToolTip(
+            "上漲占比依來源廣度比率顯示，上漲家數除以上漲與下跌家數之和；不含平盤。"
+            "來源基點值：" + (str(ratio_bp) if ratio_bp is not None else "未知")
         )
         self._render_market_breadth_bar(breadth, snapshot.as_of_date)
 
@@ -1605,10 +1677,14 @@ class DecisionDeskView(QWidget):
     def _render_answer_first_dashboard(self, snapshot: DecisionDeskSnapshot) -> None:
         action = getattr(snapshot, "action_summary", None)
         if action is None:
-            self.action_headline_label.setText("今日主結論：尚未產生")
+            self.action_headline_label.setText("市場結論：尚未產生")
+            self.action_headline_label.setToolTip("")
             self.action_note_label.setText("研究模式：以下為市場與籌碼輔助判讀，不是交易建議。")
         else:
-            self.action_headline_label.setText(action.headline)
+            self.action_headline_label.setText(
+                action.headline.replace("今日主結論", "市場結論").replace("今日", "該日")
+            )
+            self.action_headline_label.setToolTip(f"來源原文：{action.headline}")
             self.action_note_label.setText(action.research_mode_note)
 
         sector_focus = getattr(snapshot, "sector_focus", None)
@@ -1706,20 +1782,31 @@ class DecisionDeskView(QWidget):
         return "；".join(f"{card.stock_code} {card.reason}" for card in cards[:5])
 
     def _set_stock_focus_buttons(self, cards) -> None:
-        while self.stock_focus_button_layout.count():
-            item = self.stock_focus_button_layout.takeAt(0)
-            widget = item.widget()
-            if widget is not None:
-                widget.deleteLater()
+        for button_layout in (self.stock_focus_button_layout, self.stock_focus_flow_layout):
+            while button_layout.count():
+                item = button_layout.takeAt(0)
+                widget = item.widget()
+                if widget is not None:
+                    widget.deleteLater()
         self.stock_focus_buttons = []
         self._stock_focus_research_card = None
-        for card in cards[:6]:
+        for index, card in enumerate(cards[:6]):
             button = QPushButton(str(card.stock_code))
-            button.setToolTip(f"開啟主力流向：{card.stock_code} {card.reason}")
-            button.clicked.connect(lambda checked=False, code=str(card.stock_code): self._navigate_to_smart_money(code))
-            self.stock_focus_button_layout.addWidget(button)
+            button.setAccessibleName(f"開啟 {card.stock_code} 個股研究")
+            button.setToolTip(f"開啟 {card.stock_code} 個股研究：{card.reason}")
+            button.clicked.connect(
+                lambda checked=False, selected=card: self._open_stock_focus_research_card(selected)
+            )
+            self.stock_focus_button_layout.addWidget(button, index // 3, index % 3)
             self.stock_focus_buttons.append(button)
-        self.stock_focus_button_layout.addStretch()
+            if self.navigate_to_smart_money_callback is not None:
+                flow_button = QPushButton(f"{card.stock_code} 主力流向")
+                flow_button.setAccessibleName(f"查看 {card.stock_code} 主力流向")
+                flow_button.clicked.connect(
+                    lambda checked=False, code=str(card.stock_code): self._navigate_to_smart_money(code)
+                )
+                self.stock_focus_flow_layout.addWidget(flow_button)
+        self.stock_focus_flow_layout.addStretch()
         first_card = next(iter(cards[:6]), None)
         self._stock_focus_research_card = first_card
         if first_card is None:
@@ -2176,24 +2263,39 @@ class DecisionDeskView(QWidget):
         self._update_industry_strength_representatives(rows)
 
     def _sync_industry_strength_chart_height(self) -> None:
-        if not self._industry_strength_expanded_name:
-            self.industry_strength_chart_scroll.setMinimumHeight(230)
-            self.industry_strength_chart_scroll.setMaximumHeight(235)
-            return
-        card = self._industry_strength_card_frames.get(
-            self._industry_strength_expanded_name
+        # 由外層頁面捲動所有產業列，避免內層固定高度把下一排切斷。
+        cards = tuple(self._industry_strength_row_widgets.values())
+        columns = max(1, self._industry_strength_grid_columns)
+        width = max(1, self.industry_strength_chart_scroll.viewport().width() - 12)
+        card_width = max(1, (width - (columns - 1) * 8) // columns)
+        heights: list[int] = []
+        for card in cards:
+            layout = card.layout()
+            wrapped_height = layout.totalHeightForWidth(card_width) if layout else -1
+            card_height = max(card.minimumSizeHint().height(), card.sizeHint().height(), wrapped_height)
+            # 展開詳情後僅加大捲動區不保證 grid 會放大該列；顯式保留卡內文字所需高度。
+            if card.minimumHeight() != card_height:
+                card.setMinimumHeight(card_height)
+            heights.append(card_height)
+        row_heights = [max(heights[index:index + columns]) for index in range(0, len(heights), columns)]
+        header = self.industry_strength_chart_header
+        header_height = header.heightForWidth(width) if header.hasHeightForWidth() else header.sizeHint().height()
+        # Grid 的換行高度可能高於各卡提示高度之和，否則隱藏的內層捲軸會裁掉詳情。
+        self.industry_strength_card_grid.invalidate()
+        self.industry_strength_chart_layout.invalidate()
+        content_height = self.industry_strength_chart_layout.totalHeightForWidth(width)
+        height = max(
+            230, content_height + 4,
+            max(0, header_height) + sum(row_heights) + max(0, len(row_heights) - 1) * 8 + 24,
         )
-        if card is None:
-            return
-        card.adjustSize()
-        needed = (
-            card.sizeHint().height()
-            + self.industry_strength_chart_header.sizeHint().height()
-            + 40
-        )
-        height = min(500, max(235, needed))
-        self.industry_strength_chart_scroll.setMinimumHeight(height)
-        self.industry_strength_chart_scroll.setMaximumHeight(height)
+        if self.industry_strength_chart_scroll.minimumHeight() != height:
+            self.industry_strength_chart_scroll.setMinimumHeight(height)
+            self.industry_strength_chart_scroll.setMaximumHeight(height)
+        parent = self.industry_strength_panel.parentWidget()
+        if parent is not None and parent.layout() is not None:
+            parent.layout().activate()
+        self.industry_strength_panel.layout.invalidate()
+        self.industry_strength_panel.layout.activate()
 
     @staticmethod
     def _industry_strength_columns_for_width(width: int) -> int:
@@ -2348,20 +2450,19 @@ class DecisionDeskView(QWidget):
         period_label.setFixedWidth(38)
         summary.addWidget(period_label)
 
-        value_text = self._industry_strength_bp_text(value)
-        value_label = QLabel(value_text if value is not None else "資料不足")
+        if value is None:
+            value_text = "資料不足"
+        elif value == 0:
+            value_text = "與大盤持平"
+        else:
+            absolute = abs(value)
+            direction = "領先" if value > 0 else "落後"
+            value_text = f"{direction} {absolute // 100}.{absolute % 100:02d} 個百分點"
+        value_label = QLabel(value_text)
         value_label.setStyleSheet(
             f"color: {self._industry_strength_direction(value)[1]}; font-size: 11pt; font-weight: 700;"
         )
         summary.addWidget(value_label)
-
-        _, direction_color = self._industry_strength_direction(value)
-        direction_label = QLabel(self._industry_strength_direction_label(value))
-        direction_label.setWordWrap(True)
-        direction_label.setStyleSheet(
-            f"color: {direction_color}; font-size: 9pt; font-weight: 600;"
-        )
-        summary.addWidget(direction_label)
         summary.addStretch(1)
 
         coverage_text = self._industry_strength_coverage_text(coverage)
@@ -2453,7 +2554,7 @@ class DecisionDeskView(QWidget):
         )
         lane.setAccessibleDescription(tooltip.replace("\n", "；"))
         lane.setToolTip(tooltip)
-        for child in (period_label, value_label, direction_label, coverage_label, channel, segment):
+        for child in (period_label, value_label, coverage_label, channel, segment):
             child.setToolTip(tooltip)
             child.setAccessibleDescription(tooltip.replace("\n", "；"))
         return lane
@@ -2686,6 +2787,15 @@ class DecisionDeskView(QWidget):
         card = getattr(self, "_stock_focus_research_card", None)
         if card is None:
             return
+        self._emit_stock_focus_research(card)
+
+    def _open_stock_focus_research_card(self, card: Any) -> None:
+        focus = getattr(self._last_snapshot, "stock_focus", None)
+        if focus is None or card not in (*focus.priority_stocks, *focus.risk_stocks):
+            return
+        self._emit_stock_focus_research(card)
+
+    def _emit_stock_focus_research(self, card: Any) -> None:
         source_data_date = self._focus_stock_data_date(card, self._last_snapshot)
         self.stockResearchRequested.emit(
             ResearchStockContextDTO(

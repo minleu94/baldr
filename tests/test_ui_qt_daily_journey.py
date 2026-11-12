@@ -144,14 +144,34 @@ def test_daily_journey_details_are_collapsed_until_requested_and_evidence_tab_is
     _app()
     view = UnifiedDecisionWorkbenchView(dashboard=_dashboard(), auto_refresh=False)
 
+    assert view.daily_journey_section_title.text() == "今日研究概況"
     assert view.daily_trace_label.isHidden() is True
+    assert view.daily_metrics_layout.count() == 4
+    assert "observed" not in view.daily_industry_card.value_label.text()
+    assert "估算資料" in view.daily_portfolio_card.value_label.text()
+    assert "observed" in view.daily_industry_card.toolTip()
+    assert "estimated" in view.daily_portfolio_card.toolTip()
+    assert "保存的快照，不是即時帳本" in view.daily_portfolio_card.toolTip()
+    assert "machine" not in view.priority_banner.text().lower()
+    assert "DTO" not in view.priority_banner.text()
+    assert "gate" not in view.priority_banner.text().lower()
+    assert "WorkbenchDashboardDTO" in view.priority_banner.toolTip()
+    assert "每週" not in view.summary_detail_labels["waiting"].text()
+    assert "weekly history" in view.summary_blocks["waiting"].toolTip()
+    assert "Action 機器證據" in view.summary_blocks["action"].toolTip()
     assert "sha256:event-1" not in view.daily_candidate_detail_label.text()
-    assert "來源 ID=scheduled-rec-1" in view.daily_candidate_detail_label.text()
+    assert "scheduled-rec-1" not in view.daily_candidate_detail_label.text()
     assert "candidate_degraded" not in view.daily_candidate_detail_label.text()
-    assert "候選資料日=2026-09-14" in view.daily_candidate_detail_label.text()
+    assert "候選資料日：2026-09-14" in view.daily_candidate_detail_label.text()
+    assert "來源品質：" in view.daily_candidate_detail_label.text()
+    assert "來源識別：已提供" in view.daily_candidate_detail_label.text()
     assert "要求檔數" not in view.daily_candidate_detail_label.text()
     assert "全市場分母" not in view.daily_candidate_detail_label.text()
-    assert "合格事件 1 件" in view.daily_evidence_card.value_label.text()
+    assert "主要下一步：" in view.daily_journey_label.text()
+    assert "後續證據：" in view.daily_journey_label.text()
+    assert "學習狀態：" in view.daily_journey_label.text()
+    assert "合格事件 1 件" not in view.daily_journey_label.text()
+    assert "事件：" not in view.daily_journey_label.text()
     assert "recommendation_included" not in view.daily_journey_label.text()
     assert "active pointer" not in view.daily_journey_label.text()
     view.daily_detail_button.click()
@@ -161,6 +181,7 @@ def test_daily_journey_details_are_collapsed_until_requested_and_evidence_tab_is
     assert "sha256:event-1" not in view.daily_trace_label.text()
     assert "border-left" in view.daily_trace_label.text()
     assert "候選來源與範圍" in view.daily_trace_label.text()
+    assert "來源 ID：scheduled-rec-1" in view.daily_trace_label.text()
     assert "要求檔數：120｜降級檔數：2｜缺漏檔數：1" in view.daily_trace_label.text()
     assert "全市場分母：未提供" in view.daily_trace_label.text()
     assert "篩選缺資料：197 筆／197 檔" in view.daily_trace_label.text()
@@ -210,7 +231,40 @@ def test_daily_candidate_disclosure_remains_visible_for_empty_candidate_result()
     )
 
     disclosure = view.daily_candidate_detail_label.text()
+    assert "檔數未知" in view.daily_candidate_card.value_label.text()
     assert "目前無候選列或來源理由可供檢視" in disclosure
-    assert "來源 ID=未提供" in disclosure
+    assert "來源識別：未提供" in disclosure
+    assert "空白不等於沒有候選" in disclosure
     assert "要求檔數" not in disclosure
     assert "全市場分母" not in disclosure
+
+
+def test_stale_candidate_is_plainly_marked_and_unknown_source_stays_unknown() -> None:
+    _app()
+    daily = _dashboard().daily_evidence
+    assert daily is not None
+    stale_daily = replace(
+        daily,
+        status="stale",
+        headline=f"{daily.decision_date}：今日 1 檔研究候選。",
+        candidate_status="stale",
+        candidate_quality="stale",
+        candidate_count=0,
+        candidate_symbols=(),
+    )
+    view = UnifiedDecisionWorkbenchView(
+        dashboard=replace(_dashboard(), daily_evidence=stale_daily),
+        auto_refresh=False,
+    )
+
+    assert "過期" in view.daily_state_label.text()
+    assert "與市場總覽可能使用不同快照" in view.daily_state_label.text()
+    assert "今日" not in view.daily_conclusion_label.text()
+    assert "該日 1 檔" in view.daily_conclusion_label.text()
+    assert view.daily_conclusion_label.text().count(daily.decision_date) == 1
+    assert "今日 1 檔" in view.daily_conclusion_label.toolTip()
+    assert "日期不可用" in view.daily_candidate_card.value_label.text()
+    assert "檔數未知" in view.daily_candidate_card.value_label.text()
+    assert "候選資料日：2026-09-14" in view.daily_candidate_detail_label.text()
+    assert "來源品質：過期" in view.daily_candidate_detail_label.text()
+    assert "unknown" not in view.daily_candidate_detail_label.text().lower()

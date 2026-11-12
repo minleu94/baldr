@@ -157,6 +157,7 @@ from app_module.theme_research_notes import ThemeResearchNoteService
 from app_module.pinned_stock_research_notes import PinnedStockResearchNoteService
 from app_module.stock_research_report_notes import StockResearchReportNoteService
 from ui_qt.widgets.theme_research_notes_widget import ThemeResearchNotesWidget
+from ui_qt.widgets.theme_widgets import CollapsibleSectionPanel
 from ui_qt.views.strong_industries_view import StrongIndustriesView
 from ui_qt.views.weak_industries_view import WeakIndustriesView
 from ui_qt.views.recommendation_view import RecommendationView
@@ -2346,7 +2347,14 @@ class MainWindow(QMainWindow):
                 auto_refresh=False,
             )
             theme_layout = self.industry_theme_map_view.content.layout()
-            theme_layout.insertWidget(theme_layout.count() - 1, self.theme_research_notes_widget)
+            self.theme_research_notes_panel = CollapsibleSectionPanel(
+                "研究筆記與已保存內容", collapsed=True,
+                parent=self.industry_theme_map_view.content,
+            )
+            self.theme_research_notes_panel.setObjectName("industryThemeNotesDisclosure")
+            self.theme_research_notes_panel.toggle_button.setAccessibleName("展開研究筆記與已保存內容")
+            self.theme_research_notes_panel.content_layout.addWidget(self.theme_research_notes_widget)
+            theme_layout.insertWidget(theme_layout.count() - 1, self.theme_research_notes_panel)
             self.industry_theme_map_view.snapshotChanged.connect(self.theme_research_notes_widget.set_snapshot)
             self.theme_research_notes_widget.openSnapshotRequested.connect(self._open_theme_note_snapshot)
             self._configure_product_theme_catalog()

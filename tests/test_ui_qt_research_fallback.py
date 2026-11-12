@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import os
 import sys
+from dataclasses import replace
 from datetime import date, datetime
 from types import SimpleNamespace
 
@@ -18,6 +19,7 @@ from app_module.daily_investment_journey import (
 from app_module.recommendation_learning_evidence_projection_service import (
     LearningHorizonProjection,
     LearningLaneProjection,
+    LearningReliabilityBin,
     RecommendationLearningEvidenceProjection,
 )
 from app_module.workbench_dtos import (
@@ -229,19 +231,19 @@ def test_workbench_surfaces_fallback_summary_and_detail_without_approve_action()
     )
 
     summary = view.daily_journey_label.text()
-    assert "研究 fallback：推薦、來源或成本版本不一致。" in summary
-    assert "下一步：查看來源詳情定位衝突，再重新整理。" in summary
-    assert "下一步：" in summary
-    assert "再看時間：尚無法判定" in summary
+    assert "研究限制：推薦、來源或成本版本不一致。" in summary
+    assert "主要下一步：" in summary
+    assert "再檢視日期：尚未提供" in summary
     assert "目前不能下有效機率、權重或買賣結論" in summary
     assert "批准" not in summary
 
     view.daily_detail_button.click()
-    detail = view.daily_trace_label.text()
-    assert "Research fallback packet（唯讀）" in detail
-    assert "source_owner=未知（既有來源未提供 owner）" in detail
-    assert "owner_known=False" in detail
-    assert "prohibited_actions：" in detail
+    assert not view.daily_trace_advanced_panel.isHidden()
+    detail = view.daily_trace_advanced_text.text()
+    assert "研究備援資料（唯讀）" in detail
+    assert "來源負責方：未知（既有來源未提供 owner）" in detail
+    assert "負責方已確認：False" in detail
+    assert "禁止動作：" in detail
     assert "不可下單" in detail
 
 
@@ -259,12 +261,68 @@ def test_workbench_surfaces_normal_and_missing_fallback_states() -> None:
         dashboard=_dashboard(missing_packet),
         auto_refresh=False,
     )
-    assert "研究 fallback：缺少這次推薦的後續證據。" in missing.daily_journey_label.text()
+    assert "研究限制：缺少這次推薦的後續證據。" in missing.daily_journey_label.text()
     assert "目前不能下有效機率、權重或買賣結論" in missing.daily_journey_label.text()
 
     pending = UnifiedDecisionWorkbenchView(
         dashboard=_dashboard(_packet("pending_natural_evidence")),
         auto_refresh=False,
     )
-    assert "研究 fallback：這次推薦的後續價格觀測尚未成熟。" in pending.daily_journey_label.text()
-    assert "再看時間：尚無法判定" in pending.daily_journey_label.text()
+    assert "研究限制：這次推薦的後續價格觀測尚未成熟。" in pending.daily_journey_label.text()
+    assert "再檢視日期：尚未提供" in pending.daily_journey_label.text()
+
+
+def test_verified_learning_detail_remains_traceable_after_plain_language_summary() -> None:
+    _app()
+    projection = _projection("verified")
+    lane = projection.candidate_lane
+    horizon = LearningHorizonProjection(
+        horizon_days=20,
+        status="matured",
+        reason="verified fixture",
+        matured_sample_count=17,
+        matured_decision_date_count=8,
+        valid_prediction_row_count=19,
+        pending_prediction_row_count=2,
+        pending_prediction_decision_date_count=2,
+    )
+    reliability = LearningReliabilityBin(
+        target="up",
+        lower_probability_bp=8000,
+        upper_probability_bp_exclusive=10000,
+        predicted_probability_bp=8500,
+        matured_actual_up_ratio_bp=7600,
+        sample_count=17,
+        decision_date_count=8,
+        period_start="2026-01-01",
+        period_end="2026-09-14",
+        lane_id=lane.lane_id,
+    )
+    lane = replace(
+        lane,
+        matured_sample_count=17,
+        matured_decision_date_count=8,
+        brier_bp=1234,
+        calibration_gap_bp=900,
+        period_start="2026-01-01",
+        period_end="2026-09-14",
+        horizons=(horizon,),
+        reliability_bins=(reliability,),
+    )
+    projection = replace(projection, candidate_lane=lane, horizons=(horizon,))
+    daily = replace(
+        _dashboard(None).daily_evidence,
+        learning_projection=projection,
+    )
+    dashboard = replace(_dashboard(None), daily_evidence=daily)
+    view = UnifiedDecisionWorkbenchView(dashboard=dashboard, auto_refresh=False)
+
+    assert "已有核驗的自然成熟資料" in view.daily_journey_label.text()
+    assert "17 筆" not in view.daily_journey_label.text()
+    view.daily_detail_button.click()
+    advanced = view.daily_trace_advanced_text.text()
+    assert "樣本=17｜決策日=8" in advanced
+    assert "20 日：成熟 17 筆／8 個決策日" in advanced
+    assert "預測 8000–10000 bp；實際成熟上漲率=7600 bp" in advanced
+    assert "80% 機率可靠度僅能依已核驗、自然成熟的實際結果判讀" in advanced
+    assert "不可用歷史 replay 或尚未成熟預測替代" in advanced

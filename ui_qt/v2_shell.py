@@ -316,32 +316,59 @@ class ProductShell(QWidget):
             previous_menu.deleteLater()
         menu = QMenu(self.search)
         menu.setObjectName("globalSearchResults")
+        general_entries: dict[str, StockSearchEntry | None] = {
+            entry.code: entry for entry in self._stock_directory_entries
+            if query.casefold() in entry.name.casefold() or query == entry.code
+        }
         if query.isascii() and query.isdigit() and 4 <= len(query) <= 6:
-            action = menu.addAction(f"個股 {query}：另開一般可用資料")
-            action.triggered.connect(lambda: self._open_general_stock(query))
-        for entry in tuple(entry for entry in self._stock_directory_entries
-                           if query.casefold() in entry.name.casefold() or query == entry.code)[:20]:
-            action = menu.addAction(f"個股 {entry.code} {entry.name}（{entry.market_label}）：一般可用資料")
-            action.triggered.connect(lambda _checked=False, code=entry.code: self._open_general_stock(code))
+            # 代碼直查不依賴名錄；有名錄時與名稱結果合併成同一個一般查詢入口。
+            general_entries.setdefault(query, None)
+        for code, entry in sorted(general_entries.items())[:20]:
+            description = f"{code} {entry.name}（{entry.market_label}）" if entry else code
+            action = menu.addAction(f"一般查詢（目前可用資料）：{description}")
+            action.triggered.connect(lambda _checked=False, code=code: self._open_general_stock(code))
         view = self.host.industry_theme_map_view
         snapshot = view.snapshot
         matches: set[tuple[str, str]] = set()
-        stocks: set[tuple[str, str]] = set()
+        stocks: dict[tuple[str, str], set[tuple[str, str]]] = {}
         if snapshot is not None:
             identity = snapshot.identity_sha256
             for row in snapshot.mapping:
                 if query.casefold() in (row.chain_name + " " + row.theme_name).casefold():
                     matches.add((row.chain_name, row.theme_name))
                 if query == row.stock_id or query.casefold() in row.stock_name.casefold():
-                    stocks.add((row.stock_id, row.stock_name))
+                    stocks.setdefault((row.stock_id, row.stock_name), set()).add(
+                        (row.chain_name, row.theme_name)
+                    )
+            report = getattr(snapshot, "report", None)
+            data_date = getattr(report, "data_date", None)
+            date_label = data_date.isoformat() if hasattr(data_date, "isoformat") else "未知"
+            version_label = f"題材資料日 {date_label}"
             for code, name in sorted(stocks)[:15]:
-                action = menu.addAction(f"{code} {name}：在原題材版本研究")
-                action.triggered.connect(lambda _checked=False, code=code, identity=identity:
-                                         self._open_theme_stock(code, identity))
+                choices = menu.addMenu(f"題材版本研究（{version_label}）：{code} {name}｜選擇題材")
+                choices.setToolTip("請明選這檔股票所屬的題材，再開啟同版本個股研究。")
+                available_rows = getattr(view, "_rows_by_theme", {})
+                for chain, theme in sorted(stocks[(code, name)])[:30]:
+                    row = available_rows.get((chain, theme))
+                    available = row is not None and code in row.stock_ids
+                    action = choices.addAction(f"{chain}／{theme}" + ("" if available else "（成員資料不可用）"))
+                    action.setEnabled(available)
+                    action.setToolTip(f"題材資料日 {date_label}；版本識別 {identity}")
+                    action.triggered.connect(
+                        lambda _checked=False, code=code, chain=chain, theme=theme, identity=identity:
+                        self._open_theme_stock(code, chain, theme, identity)
+                    )
+                if len(stocks[(code, name)]) > 30:
+                    omitted = choices.addAction("其餘題材請至產業與題材查看")
+                    omitted.setEnabled(False)
             for chain, theme in sorted(matches)[:20]:
-                action = menu.addAction(f"題材：{chain} / {theme}")
+                action = menu.addAction(f"題材版本研究（{version_label}）：{chain} / {theme}")
+                action.setToolTip(f"保留已載入的題材研究版本；版本識別 {identity}")
                 action.triggered.connect(lambda _checked=False, chain=chain, theme=theme, identity=identity:
                                          self._open_theme(chain, theme, identity))
+        elif query.isascii() and query.isdigit() and 4 <= len(query) <= 6:
+            action = menu.addAction("題材版本研究：請先至產業與題材載入版本")
+            action.setEnabled(False)
         if not menu.actions():
             action = menu.addAction("無可用結果；可輸入股票代號，或先在產業與題材載入合法版本。")
             action.setEnabled(False)
@@ -368,10 +395,13 @@ class ProductShell(QWidget):
             return False
         return True
 
-    def _open_theme_stock(self, code: str, identity: str) -> None:
+    def _open_theme_stock(self, code: str, chain: str, theme: str, identity: str) -> None:
         if not self._theme_identity_is_current(identity):
             return
         self.activate_route("themes")
+        if not self.host.industry_theme_map_view.select_global_search_member(chain, theme, code, identity):
+            self.host.statusBar().showMessage("無法核對所選題材與股票；請重新搜尋或在題材頁明選。")
+            return
         self.host._open_theme_research_stock(code)
 
     def _open_theme(self, chain: str, theme: str, identity: str) -> None:

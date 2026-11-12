@@ -7,6 +7,7 @@ import pytest
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
     QApplication,
+    QBoxLayout,
     QComboBox,
     QGridLayout,
     QGroupBox,
@@ -719,6 +720,89 @@ def test_source_preparation_disclosure_preserves_original_controls_and_explicit_
     assert workspace.combo.currentData() == key
 
 
+def test_first_screen_entry_opens_technical_source_preparation_without_selecting_or_running(qtbot):
+    _host, workspace, pages = _workspace(qtbot)
+
+    class _TechnicalPage(_Page):
+        pass
+
+    page = _TechnicalPage("dailyTechnicalV4SourceEntry")
+    page_layout = QVBoxLayout(page)
+    source_group = QGroupBox("已保存來源", page)
+    source_group.setObjectName("screenerSourcePreparation")
+    source_layout = QVBoxLayout(source_group)
+    page.sources = QComboBox(source_group)
+    page.sources.addItem("請明確選擇版本", None)
+    source_layout.addWidget(page.sources)
+    refresh = QPushButton("查詢保存版本", source_group)
+    load = QPushButton("嚴格核驗並讀取", source_group)
+    refresh.clicked.connect(page.run_query)
+    load.clicked.connect(page.run_query)
+    source_layout.addWidget(refresh)
+    source_layout.addWidget(load)
+    page_layout.addWidget(source_group)
+    page.current_query = object()
+    page.workflow_source_summary = lambda: "已核驗：測試來源｜決策日 2026-10-01"
+    page.workflow_conditions_summary = lambda: "MA5／MA20 金叉：符合"
+    pending_query = [False]
+    page.workflow_has_unapplied_query_changes = lambda: pending_query[0]
+    page.workflow_results_summary = lambda: (
+        "條件已變更，尚未查詢；結果表位於下方。"
+        if pending_query[0]
+        else "查詢完成：符合 1 筆；結果表位於下方。"
+    )
+    conditions = QGroupBox("條件控制", page)
+    conditions.setObjectName("screenerAdvancedConditions")
+    conditions_layout = QVBoxLayout(conditions)
+    page.rule_filter_container = QWidget(conditions)
+    conditions_layout.addWidget(page.rule_filter_container)
+    apply_calls = []
+    page.apply_button = QPushButton("套用全域查詢", conditions)
+    page.apply_button.clicked.connect(lambda: apply_calls.append(True))
+    conditions_layout.addWidget(page.apply_button)
+    page_layout.addWidget(conditions)
+    page.table = QTableView(page)
+    page_layout.addWidget(page.table)
+    pages[2].addTab(page, "每日技術規則研究")
+    workspace._CONDITION_RECIPE_SOURCE = (type(page).__module__, type(page).__name__)
+    workspace.sync_sources()
+
+    entry = workspace.technical_source_entry_button
+    assert not entry.isHidden()
+    assert entry.isEnabled()
+    assert "只前往並展開" in entry.toolTip()
+    entry.click()
+
+    preparation = page.findChild(QWidget, "screenerSourcePreparationDisclosure")
+    assert preparation is not None
+    assert not preparation.is_collapsed()
+    assert pages[2].currentWidget() is page
+    assert page.sources.currentData() is None
+    assert "已核驗：測試來源" in workspace.workflow_data_status.text()
+    assert "MA5／MA20 金叉：符合" in workspace.workflow_condition_status.text()
+    assert "查詢完成" in workspace.workflow_results_status.text()
+    assert workspace.workflow_condition_button.isEnabled()
+    workspace.workflow_condition_button.click()
+    conditions_disclosure = page.findChild(
+        QWidget, "screenerAdvancedConditionsDisclosure"
+    )
+    assert conditions_disclosure is not None
+    assert not conditions_disclosure.is_collapsed()
+    assert page.run_count == 0
+
+    pending_query[0] = True
+    workspace.refresh_workflow()
+    assert "尚未查詢" in workspace.workflow_results_status.text()
+    assert "套用全域查詢" in workspace.workflow_results_button.text()
+    workspace.workflow_results_button.click()
+    assert not conditions_disclosure.is_collapsed()
+    assert apply_calls == []
+    assert page.run_count == 0
+    assert workspace.combo.currentData() == next(
+        source.key for source in workspace._sources if source.widget is page
+    )
+
+
 def test_quick_routes_require_exact_mounted_source_class_and_show_missing_reason(qtbot):
     _host, workspace, _pages = _workspace(qtbot)
     assert workspace.source_details.is_collapsed()
@@ -729,11 +813,14 @@ def test_quick_routes_require_exact_mounted_source_class_and_show_missing_reason
     assert not workspace.source_details.is_collapsed()
     assert workspace.combo.currentData() == original_key
     assert all(page.run_count == 0 for page in _pages if isinstance(page, _Page))
-    assert workspace.source_route_group_label.text() == "來源"
-    assert workspace.condition_recipe_group_label.text() == "研究線索篩選"
+    assert "篩選捷徑" in workspace.source_route_group_label.text()
+    assert "非推薦" in workspace.source_route_group_label.text()
+    assert "篩選用，非推薦" in workspace.condition_recipe_group_label.text()
     assert workspace.combo.accessibleName() == "研究線索篩選來源"
     assert workspace.quick_routes.spacing() == 4
-    assert "目前來源與其他條件會保留" in workspace.condition_recipe_hint.text()
+    assert "取代全部技術規則篩選" in workspace.condition_recipe_hint.text()
+    assert "來源、股票與排序等非規則條件保留" in workspace.condition_recipe_hint.text()
+    assert "仍須在來源頁明確按「套用全域查詢」" in workspace.condition_recipe_hint.text()
     assert workspace.quick_routes.indexOf(workspace.condition_recipe_hint) + 1 == (
         workspace.quick_routes.indexOf(workspace.disabled_note)
     )
@@ -748,6 +835,7 @@ def test_quick_routes_require_exact_mounted_source_class_and_show_missing_reason
     assert not revenue.isEnabled()
     assert not composite.isEnabled()
     assert not price.isEnabled()
+    assert not workspace.technical_source_entry_button.isEnabled()
     assert "尚未掛載" in revenue.toolTip()
     assert not workspace.select_recipe("official_technical_revenue")
     assert not workspace.select_recipe("unknown_recipe")
@@ -766,6 +854,19 @@ def test_condition_recipe_shortcuts_reflow_at_three_widths(qtbot):
     for width, expected_columns in ((1200, 3), (800, 2), (390, 1)):
         host.main_splitter.resize(width, 700)
         app.processEvents()
+        workflow_layout = workspace.workflow_panel.layout()
+        assert isinstance(workflow_layout, QBoxLayout)
+        expected_direction = (
+            QBoxLayout.Direction.LeftToRight
+            if width >= 920
+            else QBoxLayout.Direction.TopToBottom
+        )
+        assert workflow_layout.direction() == expected_direction
+        assert all(card.minimumWidth() == 0 for card in (
+            workspace.workflow_data_card,
+            workspace.workflow_condition_card,
+            workspace.workflow_results_card,
+        ))
         layout = workspace.condition_recipe_layout
         assert isinstance(layout, QGridLayout)
         positions = [
@@ -873,7 +974,7 @@ def test_unified_save_filter_preserves_v4_dirty_bookmark_gate(qtbot):
     assert workspace.save_current_filter() is False
 
 
-def test_condition_recipe_routes_without_query_and_keeps_return_source(qtbot):
+def test_condition_recipe_requires_verified_source_and_keeps_return_source(qtbot):
     host, workspace, pages = _workspace(qtbot)
     applied = []
 
@@ -887,12 +988,33 @@ def test_condition_recipe_routes_without_query_and_keeps_return_source(qtbot):
             return True
 
     recipe_page = _RecipePage("dailyTechnicalV4RecipeSource")
+    recipe_page.current_query = None
+    recipe_page._rule_filters = {key: object() for key in workspace.condition_recipe_buttons}
     nested = pages[2]
     nested.addTab(recipe_page, "每日技術規則研究")
     workspace._CONDITION_RECIPE_SOURCE = (
         type(recipe_page).__module__, type(recipe_page).__name__
     )
     workspace.sync_sources()
+    assert all(not item.isEnabled() for item in workspace.condition_recipe_buttons.values())
+    assert "尚未核驗保存來源" in workspace.condition_recipe_state.text()
+    assert "查詢版本" in workspace.condition_recipe_state.text()
+    assert "不會自動核驗" in workspace.condition_recipe_state.text()
+    assert not workspace.condition_recipe_explanation.isHidden()
+    assert "不是完整策略或推薦" in workspace.condition_recipe_explanation.text()
+
+    recipe_page.current_query = SimpleNamespace(
+        decision_date="2026-06-15", method_rule_keys=tuple(workspace.condition_recipe_buttons),
+    )
+    workspace.refresh_workflow()
+    assert "2026-06-15" in workspace.condition_recipe_state.text()
+    assert "取代所有技術規則" in workspace.condition_recipe_state.text()
+    recipe_page.current_query.method_rule_keys = ("macd_golden_cross",)
+    workspace.refresh_workflow()
+    assert workspace.condition_recipe_buttons["macd_golden_cross"].isEnabled()
+    assert not workspace.condition_recipe_buttons["kd_golden_cross"].isEnabled()
+    recipe_page.current_query.method_rule_keys = tuple(workspace.condition_recipe_buttons)
+    workspace.refresh_workflow()
 
     original = next(item for item in workspace._sources if item.widget is pages[3])
     assert workspace.select_source(original.key)
@@ -905,15 +1027,21 @@ def test_condition_recipe_routes_without_query_and_keeps_return_source(qtbot):
     assert nested.currentWidget() is recipe_page
     assert recipe_page.run_count == 0
     assert "尚未查詢" in workspace.disabled_note.text()
+    assert "其他技術規則已清除" in workspace.disabled_note.text()
     assert workspace.disabled_note.property("statusLevel") == "warning"
     assert "#221a10" in workspace.disabled_note.styleSheet()
     workspace._sync_condition_recipe_status()
     assert "尚未查詢" in workspace.disabled_note.text()
     recipe_page._worker = object()
+    workspace.refresh_workflow()
+    assert not button.isEnabled()
+    assert "正在處理" in workspace.condition_recipe_state.text()
     workspace._sync_condition_recipe_status()
     assert "進行中" in workspace.disabled_note.text()
     assert workspace.disabled_note.property("statusLevel") == "info"
     recipe_page._worker = None
+    workspace.refresh_workflow()
+    assert button.isEnabled()
     recipe_page.status.setText(
         "查詢來源或 selection pin 不符；目前已核驗結果保留。"
     )

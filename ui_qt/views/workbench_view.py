@@ -123,6 +123,9 @@ class _ContentSizedAdviceTextBrowser(QTextBrowser):
         self.setMaximumHeight(16777215)
         self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Maximum)
         self._resize_pending = False
+        self._resize_timer = QTimer(self)
+        self._resize_timer.setSingleShot(True)
+        self._resize_timer.timeout.connect(self._fit_document_height)
 
     def setPlainText(self, text: str) -> None:
         super().setPlainText(text)
@@ -140,7 +143,7 @@ class _ContentSizedAdviceTextBrowser(QTextBrowser):
         if self._resize_pending:
             return
         self._resize_pending = True
-        QTimer.singleShot(0, self._fit_document_height)
+        self._resize_timer.start(0)
 
     def _fit_document_height(self) -> None:
         self._resize_pending = False
@@ -1494,8 +1497,8 @@ class UnifiedDecisionWorkbenchView(QWidget):
         for widget in (
             self.daily_investment_journey_panel,
             self.priority_banner,
-            self.summary_row,
             self.advice_panel,
+            self.summary_row,
         ):
             root_content_layout.addWidget(widget)
         root_content_layout.addWidget(self.home_secondary_panel)
@@ -2534,17 +2537,19 @@ class UnifiedDecisionWorkbenchView(QWidget):
         """建立首頁首屏的每日結論與可追溯下鑽入口。"""
 
         panel, self.daily_journey_section_title = self._panel_with_title(
-            "今日投資結論／每日決策旅程"
+            "研究概況"
         )
         self.daily_journey_panel = panel
-        self.daily_conclusion_label = QLabel("今日結論：等待 WorkbenchDashboardDTO。")
+        self.daily_conclusion_label = QLabel("研究狀態：等待工作台資料。")
         conclusion_font = QFont()
         conclusion_font.setPointSize(14)
         conclusion_font.setBold(True)
         self.daily_conclusion_label.setFont(conclusion_font)
         self.daily_conclusion_label.setWordWrap(True)
         self.daily_conclusion_label.setTextInteractionFlags(Qt.TextSelectableByMouse)
-        self.daily_conclusion_label.setStyleSheet(f"color: {MIDNIGHT_ANALYST.text_primary};")
+        self.daily_conclusion_label.setStyleSheet(
+            f"color: {MIDNIGHT_ANALYST.text_primary}; font-size: 14pt; font-weight: 700;"
+        )
         panel.layout.addWidget(self.daily_conclusion_label)
 
         self.daily_state_label = self._make_state_label()
@@ -2614,15 +2619,13 @@ class UnifiedDecisionWorkbenchView(QWidget):
         market_guided_layout.insertWidget(2, self.daily_market_footer_label)
         self.daily_market_kpi_row = market_kpi_row
         self.daily_industry_card = MetricCard("產業", "等待")
-        self.daily_candidate_card = MetricCard("今日候選", "等待")
+        self.daily_candidate_card = MetricCard("研究候選", "等待")
         self.daily_portfolio_card = MetricCard("持倉", "等待")
-        self.daily_evidence_card = MetricCard("證據成熟度", "等待")
         for card in (
             self.daily_market_card,
             self.daily_industry_card,
             self.daily_candidate_card,
             self.daily_portfolio_card,
-            self.daily_evidence_card,
         ):
             card.value_label.setStyleSheet(
                 f"color: {MIDNIGHT_ANALYST.text_primary}; font-size: 11pt; "
@@ -2639,7 +2642,7 @@ class UnifiedDecisionWorkbenchView(QWidget):
         self.daily_candidate_detail_label = QLabel("個股研究候選：等待來源。")
         self.daily_candidate_detail_label.setWordWrap(True)
         self.daily_candidate_detail_label.setTextInteractionFlags(Qt.TextSelectableByMouse)
-        self.daily_candidate_detail_label.setMinimumHeight(48)
+        self.daily_candidate_detail_label.setMinimumHeight(0)
         self.daily_candidate_detail_label.setStyleSheet(
             f"background: {MIDNIGHT_ANALYST.surface_2}; color: {MIDNIGHT_ANALYST.text_secondary}; "
             f"border: 1px solid {MIDNIGHT_ANALYST.border}; "
@@ -2807,7 +2810,8 @@ class UnifiedDecisionWorkbenchView(QWidget):
         self._toggle_daily_detail(False)
         self.daily_trace_advanced_panel.set_collapsed(True)
         if daily is None:
-            self.daily_conclusion_label.setText("今日結論：等待工作台資料載入。")
+            self.daily_conclusion_label.setText("研究狀態：等待工作台資料載入。")
+            self.daily_conclusion_label.setToolTip("")
             self.daily_state_label.setText(
                 "狀態：未知｜決策日：未知｜資料日：未知；尚未取得可用資料，不推定沒有候選或風險。"
             )
@@ -2817,17 +2821,20 @@ class UnifiedDecisionWorkbenchView(QWidget):
                 self.daily_industry_card,
                 self.daily_candidate_card,
                 self.daily_portfolio_card,
-                self.daily_evidence_card,
             ):
                 card.value_label.setText("等待")
             self.daily_market_card.value_label.setText("市場狀態待確認")
+            self.daily_industry_card.setToolTip("產業來源尚未載入；狀態未知。")
+            self.daily_portfolio_card.setToolTip(
+                "持倉來源尚未載入；狀態未知。持倉摘要若有載入，代表保存快照而非即時帳本。"
+            )
             self._render_home_market_metrics(None)
             self.daily_journey_label.setText(
-                "下一步：重新整理既有唯讀來源。UI 不讀 DB、不執行策略、不補值。"
+                "主要下一步：重新整理目前狀態。資料不足與缺值不代表風險已排除。"
             )
             self.daily_candidate_detail_label.setText(
-                "候選來源核對：尚未載入；空白不等於沒有候選。\n"
-                "來源 ID：未提供｜候選資料日：未提供｜品質：未知"
+                "候選資料日：未提供｜來源品質：未知｜來源識別：未提供。"
+                "空白不等於沒有候選；下方可展開來源核對。"
             )
             self._sync_daily_candidate_open_controls()
             self.daily_watchlist_button.setEnabled(False)
@@ -2842,26 +2849,53 @@ class UnifiedDecisionWorkbenchView(QWidget):
             return
 
         tone_status = daily.status
-        self.daily_conclusion_label.setText(f"{daily.decision_date} 今日結論：{daily.headline}")
+        # 此摘要可能同時包含不同來源的資料；整體 stale 不等同市場快照已過期。
+        # 使用中性的標題與來源狀態，避免把保存結果誤認為今天的新結論。
+        headline = str(daily.headline or "未提供")
+        for prefix in (f"{daily.decision_date}：", f"{daily.decision_date}:"):
+            if headline.startswith(prefix):
+                headline = headline[len(prefix):].lstrip()
+                break
+        self.daily_conclusion_label.setText(
+            f"研究狀態｜決策日 {daily.decision_date}：{headline.replace('今日', '該日')}"
+        )
+        self.daily_conclusion_label.setToolTip(f"來源原文：{daily.headline}")
         self.daily_state_label.setText(
-            f"狀態：{display_workbench_value(daily.status)}｜"
+            f"狀態：{_daily_quality_text(daily.status)}｜"
             f"決策日：{daily.decision_date}｜資料日：{daily.data_as_of_date or '未知'}｜"
-            "候選僅供人工研究，非交易指令。"
+            "候選僅供人工研究，非交易指令。\n"
+            "此處與市場總覽可能使用不同快照；日期相同也不能確認為同一份。"
         )
         self._style_daily_state(tone_status)
         self.daily_market_card.value_label.setText(
             _compact_daily_text(_home_market_reason(daily.market_summary))
         )
-        self.daily_industry_card.value_label.setText(_compact_daily_text(daily.industry_summary))
-        self.daily_candidate_card.value_label.setText(
-            f"{daily.candidate_count} 檔\n{_daily_candidate_surface_status(daily)}"
+        self.daily_industry_card.value_label.setText(
+            _daily_summary_surface_text(daily.industry_summary)
         )
-        self.daily_portfolio_card.value_label.setText(_compact_daily_text(daily.portfolio_summary))
-        self.daily_evidence_card.value_label.setText(_daily_evidence_card_text(daily))
+        self.daily_industry_card.setToolTip(
+            f"來源原文：{daily.industry_summary or '未提供'}"
+        )
+        candidate_status = str(daily.candidate_status or "unknown").strip().lower()
+        candidate_count = (
+            f"{daily.candidate_count} 檔"
+            if candidate_status in {"candidate", "candidate_degraded"}
+            else "檔數未知"
+        )
+        self.daily_candidate_card.value_label.setText(
+            f"{candidate_count}\n{_daily_candidate_surface_status(daily)}"
+        )
+        self.daily_portfolio_card.value_label.setText(
+            _daily_summary_surface_text(daily.portfolio_summary)
+        )
+        self.daily_portfolio_card.setToolTip(
+            "持倉狀態來自已保存的快照，不是即時帳本。\n"
+            f"來源原文：{daily.portfolio_summary or '未提供'}"
+        )
         evidence_line = _daily_evidence_surface_line(daily)
-        learning_line = _daily_learning_line(daily.learning, daily.learning_projection)
+        learning_line = _daily_learning_surface_line(daily.learning, daily.learning_projection)
         next_action = _home_next_action(daily.next_action)
-        journey_lines = [f"下一步：{next_action}", evidence_line, learning_line]
+        journey_lines = [f"主要下一步：{next_action}", evidence_line, learning_line]
         fallback_line = _daily_research_fallback_line(daily.research_fallback)
         if fallback_line:
             journey_lines.append(fallback_line)
@@ -2872,10 +2906,10 @@ class UnifiedDecisionWorkbenchView(QWidget):
             else "目前無候選列或來源理由可供檢視。"
         )
         self.daily_candidate_detail_label.setText(
-            f"候選來源核對：來源 ID={daily.candidate_source_id or '未提供'}｜"
-            f"候選資料日={daily.candidate_data_date or '未提供'}｜"
-            f"品質={_daily_quality_text(daily.candidate_quality)}\n"
-            f"{reasons} 候選僅供研究，不代表已驗證、可成交或應下單。"
+            f"候選資料日：{daily.candidate_data_date or '未提供'}｜"
+            f"來源品質：{_daily_quality_text(daily.candidate_quality)}｜"
+            f"來源識別：{'已提供' if daily.candidate_source_id else '未提供'}。\n"
+            f"{reasons} 空白不等於沒有候選。候選僅供研究，不代表已驗證、可成交或應下單。"
         )
         self._sync_daily_candidate_open_controls()
         self.daily_watchlist_button.setEnabled(self.navigate_to_watchlist_callback is not None)
@@ -3171,6 +3205,40 @@ class UnifiedDecisionWorkbenchView(QWidget):
                     f"下一項缺口：{projection.next_gap}；最近評估：{projection.latest_evaluation_label}",
                 )
             )
+            lane = projection.verified_lane
+            if lane is not None:
+                horizon_details = [
+                    f"• {item.horizon_days} 日：成熟 {item.matured_sample_count} 筆／"
+                    f"{item.matured_decision_date_count} 個決策日；"
+                    f"有效預測 {item.valid_prediction_row_count} 筆；"
+                    f"待成熟 {item.pending_prediction_row_count} 筆／"
+                    f"{item.pending_prediction_decision_date_count} 個決策日；"
+                    f"狀態={item.status}；原因={item.reason or '未提供'}"
+                    for item in projection.horizons
+                ] or ["未提供各 horizon 詳細數字。"]
+                reliability_details = [
+                    f"• {item.target}｜預測 {item.lower_probability_bp}–"
+                    f"{item.upper_probability_bp} bp；實際成熟上漲率="
+                    f"{item.matured_actual_up_ratio_bp} bp；樣本={item.sample_count}；"
+                    f"決策日={item.decision_date_count}；狀態={item.status}"
+                    for item in lane.reliability_bins
+                ] or ["未提供已核驗 reliability bins；可靠度未知。"]
+                lines.extend(
+                    (
+                        "已核驗 lane 細節（僅自然成熟驗證資料）",
+                        f"範圍：{lane.label}｜scope={projection.horizon_scope_label or '未知'}｜"
+                        f"樣本={lane.matured_sample_count}｜決策日={lane.matured_decision_date_count}｜"
+                        f"Brier={lane.brier_bp if lane.brier_bp is not None else '未知'} bp｜"
+                        f"校準差距={lane.calibration_gap_bp if lane.calibration_gap_bp is not None else '未知'} bp｜"
+                        f"期間={lane.period_start or '未知'} 至 {lane.period_end or '未知'}",
+                        "各 horizon：",
+                        *horizon_details,
+                        "Reliability bins：",
+                        *reliability_details,
+                        "80% 機率可靠度僅能依已核驗、自然成熟的實際結果判讀；"
+                        "不可用歷史 replay 或尚未成熟預測替代。",
+                    )
+                )
         if daily.research_fallback is not None:
             packet = daily.research_fallback
             lines.extend(
@@ -4376,6 +4444,7 @@ class UnifiedDecisionWorkbenchView(QWidget):
         self.advice_selection_card.setText("所選建議判讀：尚未選取；欄位未提供。")
         self.advice_selection_card.setVisible(False)
         self.advice_warning_status.setText("")
+        self.advice_warning_status.setToolTip("")
         self.advice_summary.setVisible(True)
         self.advice_warning_status.setVisible(True)
         self.nav_to_update_btn.setVisible(True)
@@ -4400,12 +4469,15 @@ class UnifiedDecisionWorkbenchView(QWidget):
         show_technical_diagnostics = state in {
             "WAITING_FOR_ADVICE_DTO",
             "NO_ELIGIBLE_ADVICE",
+            "NO_NEW_POSITION",
             "ADVICE_DTO_ERROR",
         }
         self.advice_technical_diagnostics_button.setVisible(show_technical_diagnostics)
         self.advice_technical_diagnostics_text.setPlainText(
             f"狀態代碼：{state}\n"
-            f"原始診斷：{extra_msg if extra_msg else '來源未提供。'}"
+            f"原始診斷：{extra_msg if extra_msg else '來源未提供。'}\n"
+            + ("原始警告：\n" + "\n".join(f"• {warning}" for warning in warnings)
+               if warnings else "原始警告：未回報。")
         )
         self.advice_technical_diagnostics_text.setVisible(False)
         if state == "WAITING_FOR_ADVICE_DTO":
@@ -4435,19 +4507,8 @@ class UnifiedDecisionWorkbenchView(QWidget):
 
         elif state == "NO_ELIGIBLE_ADVICE":
             if warnings:
-                visible_warnings = tuple(_advice_warning_text(value) for value in warnings)
-                warning_lines = "<br/>".join(
-                    f"• {escape(value)}" for value in visible_warnings[:3]
-                )
-                remaining = len(visible_warnings) - 3
-                remaining_note = (
-                    f"<br/>另有 {remaining} 則，請見下方完整原警告。"
-                    if remaining > 0
-                    else ""
-                )
                 empty_state_text = (
-                    "本次沒有可顯示的建議。資料來源同時回報以下警告，請先按警告檢查資料或資格問題。<br/>"
-                    f"{warning_lines}{remaining_note}<br/>"
+                    f"本次資料來源回報 {len(warnings)} 則限制，請先核對下方每一項。<br/>"
                     "這些警告不會自動補齊缺失資料；請依來源與資料品質限制判斷 Advice。"
                 )
             else:
@@ -4470,9 +4531,14 @@ class UnifiedDecisionWorkbenchView(QWidget):
             self.advice_portfolio_table.setVisible(False)
             self.advice_summary.setText("本次沒有可顯示的建議；請查看來源警告與原因。")
             self.advice_warning_status.setText(
-                "原警告：\n" + "\n".join(f"• {warning}" for warning in warnings)
+                "資料與資格限制：\n"
+                + "\n".join(f"• {_advice_warning_text(warning)}" for warning in warnings)
                 if warnings
                 else "原警告：無原警告回報；這不代表沒有風險。"
+            )
+            self.advice_warning_status.setToolTip(
+                "原始警告：\n" + "\n".join(f"• {warning}" for warning in warnings)
+                if warnings else "未回報原始警告。"
             )
             self.advice_presentation_detail.setPlainText(
                 "本次沒有符合條件的建議；畫面不會自行填入排名、機率或成本後結果。"
@@ -4501,9 +4567,14 @@ class UnifiedDecisionWorkbenchView(QWidget):
             self.advice_empty_widget.setVisible(True)
             self.advice_summary.setText("暫不新增部位｜目前證據不足以支持新增候選。")
             self.advice_warning_status.setText(
-                "原警告：\n" + "\n".join(f"• {warning}" for warning in warnings)
+                "資料與資格限制：\n"
+                + "\n".join(f"• {_advice_warning_text(warning)}" for warning in warnings)
                 if warnings
                 else "原警告：無；拒絕原因仍列於上方。"
+            )
+            self.advice_warning_status.setToolTip(
+                "原始警告：\n" + "\n".join(f"• {warning}" for warning in warnings)
+                if warnings else "未回報原始警告。"
             )
             self.advice_presentation_detail.setPlainText(
                 "共用證據詳情：Advice Policy 已 fail-closed；不補資料、排名、機率或配置。"
@@ -4661,7 +4732,7 @@ class UnifiedDecisionWorkbenchView(QWidget):
         self.advice_summary_hint.setVisible(True)
         self.advice_recommendation_model.set_rows(formal_rows)
         self.advice_candidate_model.set_rows(advice_rows)
-        advice_notices = [f"來源警告：{warning}" for warning in advice.warnings]
+        advice_notices = [f"來源警告：{_advice_warning_text(warning)}" for warning in advice.warnings]
         advice_notices.extend(
             f"共用策略／資格限制：{_advice_warning_text(reason)}"
             for reason in self.advice_candidate_model.common_restrictions
@@ -4670,6 +4741,10 @@ class UnifiedDecisionWorkbenchView(QWidget):
             "\n".join(f"• {notice}" for notice in advice_notices)
             if advice_notices
             else "來源警告：未回報警告；不能因此推定沒有風險。"
+        )
+        self.advice_warning_status.setToolTip(
+            "原始來源警告：\n" + "\n".join(f"• {warning}" for warning in advice.warnings)
+            if advice.warnings else "未回報原始來源警告；不能因此推定沒有風險。"
         )
         self.advice_portfolio_model.set_rows(portfolio_rows)
         self.advice_recommendation_table.setVisible(False)
@@ -6564,8 +6639,12 @@ class UnifiedDecisionWorkbenchView(QWidget):
             if not dashboard.review_items:
                 self._set_review_empty_state(dashboard)
             self.priority_banner.setText(
-                "資料狀態：stale；目前保留最後可信 Workbench DTO。"
-                f"最後成功載入：{last_good_at}。Retry 可重新讀取來源；不把舊資料當成 current。"
+                "資料暫時無法更新：目前顯示最後成功載入的資料。"
+                f"最後成功載入：{last_good_at}。請重新整理後再依目前資料判讀。"
+            )
+            self.priority_banner.setToolTip(
+                f"來源狀態：stale；最後成功載入={last_good_at}；"
+                f"本次載入錯誤={error_message}。舊資料不可視為目前狀態。"
             )
             stale_tone = _workbench_tone(MACHINE_STATUS_STALE)
             self.priority_banner.setStyleSheet(
@@ -6619,11 +6698,19 @@ class UnifiedDecisionWorkbenchView(QWidget):
         self._render_daily_investment_journey(None)
         self._render_position_health(None)
         self._render_today_action_center(None)
+        self.priority_banner.setText(
+            "工作台資料尚未載入；目前無法確認待辦、資料品質或持倉狀態。請重新整理。"
+        )
+        self.priority_banner.setToolTip(
+            f"來源錯誤：{error_message}。尚無可信工作台資料，不推定沒有風險或待辦。"
+        )
         self.boundary_banner.setText(
             "安全邊界：工作台狀態未知；尚無可信 DTO 可顯示。"
             "不會補值、執行策略或把資料問題當成交易結論；請聚焦 Retry。"
         )
-        self._set_summary_placeholder("狀態未知", "尚無可信 Workbench DTO；請聚焦 Retry，Phase gate 不變")
+        self._set_summary_placeholder(
+            "狀態未知", "尚無可信資料；請重新整理，不能據此判定目前狀況。"
+        )
         self.meta_label.setText(f"工作台載入失敗；狀態未知：{error_message}")
         self.evidence_boundary_card.value_label.setText("資料品質未知")
         self.evidence_coverage_card.value_label.setText("WorkbenchSourceService 未回傳 dashboard DTO。")
@@ -6865,19 +6952,43 @@ class UnifiedDecisionWorkbenchView(QWidget):
             1 for item in dashboard.daily_checklist if str(item.status) == "waiting_for_time"
         )
         warning_count = len(dashboard.warnings)
+        original_details = {
+            "review": "今日需人工判讀；已查看只存在本次 UI session",
+            "action": (
+                f"只讀人工佇列；Action 機器證據 {machine_action_count} 筆、"
+                f"背景提示 {machine_background_count} 批；不需人工簽核、不寫 DB、不標記完成"
+            ),
+            "waiting": _format_phase0_ratio_text(dashboard),
+            "warning": "降級、缺口與 replay 限制需人工檢查",
+        }
         self.summary_value_labels["review"].setText(f"{review_count} 筆")
-        self.summary_detail_labels["review"].setText("今日需人工判讀；已查看只存在本次 UI session")
+        self.summary_detail_labels["review"].setText(
+            "需要人工查看；查看狀態只保留在本次畫面。"
+        )
         self.summary_value_labels["action"].setText(f"{action_count} 筆")
         self.summary_detail_labels["action"].setText(
-            f"只讀人工佇列；Action 機器證據 {machine_action_count} 筆、背景提示 {machine_background_count} 批；"
-            "不需人工簽核、不寫 DB、不標記完成"
+            f"另有 {machine_action_count} 項資料提示、{machine_background_count} 項背景狀態。"
         )
         self.summary_value_labels["waiting"].setText(f"{waiting_count} 項")
-        self.summary_detail_labels["waiting"].setText(_format_phase0_ratio_text(dashboard))
+        self.summary_detail_labels["waiting"].setText(
+            "等待資料累積；尚未達到檢查時點。"
+            if waiting_count
+            else "目前沒有等待中的項目。"
+        )
         self.summary_value_labels["warning"].setText(f"{warning_count} 則")
-        self.summary_detail_labels["warning"].setText("降級、缺口與 replay 限制需人工檢查")
+        self.summary_detail_labels["warning"].setText(
+            "資料品質或來源限制需要查看。" if warning_count else "目前沒有已列出的警告。"
+        )
 
         self.summary_blocks["waiting"].setToolTip(_phase0_waiting_tooltip(dashboard))
+        for key in self.summary_blocks:
+            self.summary_blocks[key].setToolTip(
+                self.summary_blocks[key].toolTip()
+                + "\n\n原始欄位說明：\n"
+                + original_details[key]
+                + "\n\n原始工作台摘要：\n"
+                + self._overview_summary_text(dashboard)
+            )
         self._apply_summary_block_style("review", "info" if review_count else "ready")
         self._apply_summary_block_style("action", "warning" if action_count else "ready")
         self._apply_summary_block_style("waiting", "warning" if waiting_count else "ready")
@@ -6910,12 +7021,13 @@ class UnifiedDecisionWorkbenchView(QWidget):
         tone_key = "warning" if warning_count or action_count or waiting_count or machine_background_count else "ready"
         tone = _workbench_tone(tone_key)
         self.priority_banner.setText(
-            "今日重點："
-            f"待判讀 {review_count} | 人工處理 {action_count} | "
-            f"機器證據 {machine_action_count} | "
-            f"背景提示 {machine_background_count} 批 | "
-            f"等待真實時間 {waiting_count} | 警告 {warning_count}。"
-            "右側 Inspector 只顯示既有 DTO 證據，不寫入、不補 gate。"
+            "需要人工查看："
+            f"{review_count} 項｜需要處理：{action_count} 項｜"
+            f"資料提示：{machine_action_count} 項／背景狀態：{machine_background_count} 項｜"
+            f"等待資料：{waiting_count} 項｜品質或來源警告：{warning_count} 項。"
+        )
+        self.priority_banner.setToolTip(
+            "原始工作台摘要與檢查限制：\n" + self._overview_summary_text(dashboard)
         )
         self.priority_banner.setStyleSheet(
             f"background: {tone['bg']}; color: {MIDNIGHT_ANALYST.text_primary}; "
@@ -7145,6 +7257,14 @@ def _home_next_action(value: object) -> str:
     text = " ".join(str(value or "").split())
     for source, target in (
         (
+            "先檢視 Evidence scope、identity 與各 horizon 缺口，再決定是否等待或修復來源。",
+            "查看證據來源與缺漏，再決定等待資料或處理缺件。",
+        ),
+        (
+            "先確認 forward outcome producer 的 scope receipt 與 recommendation event identity。",
+            "先核對推薦結果與後續證據是否來自相同來源。",
+        ),
+        (
             "確認資料日期、scope receipt 與正式 EvidenceEvent table",
             "確認資料日期與推薦來源紀錄",
         ),
@@ -7214,6 +7334,22 @@ def _compact_daily_text(value: str, limit: int = 70) -> str:
     return text[: max(1, limit - 1)] + "…"
 
 
+def _daily_summary_surface_text(value: str) -> str:
+    """將首屏品質標記轉為白話；原始摘要仍由卡片提示與來源詳情保留。"""
+
+    text = " ".join(str(value or "").split())
+    for raw, label in (
+        ("observed", "來源已觀測"),
+        ("estimated", "估算資料"),
+        ("degraded", "資料降級"),
+        ("missing", "資料缺件"),
+        ("stale", "資料過期"),
+        ("unknown", "狀態未知"),
+    ):
+        text = text.replace(raw, label)
+    return _compact_daily_text(text)
+
+
 def _daily_quality_text(value: object) -> str:
     raw = str(value or "unknown").strip().lower()
     return {
@@ -7224,6 +7360,11 @@ def _daily_quality_text(value: object) -> str:
         "missing": "缺漏",
         "stale": "過期",
         "future_blocked": "日期不可用",
+        "waiting_for_time": "等待後續資料",
+        "ready": "可供查看",
+        "candidate": "待人工研究",
+        "candidate_degraded": "資料需複核",
+        "read_failure": "讀取失敗",
         "unknown": "未知",
     }.get(raw, raw)
 
@@ -7266,22 +7407,18 @@ def _daily_evidence_state_parts(daily: WorkbenchDailyEvidence) -> list[str]:
     return parts or ["尚未形成"]
 
 
-def _daily_evidence_card_text(daily: WorkbenchDailyEvidence) -> str:
-    if daily.evidence_event_count == 0:
-        return "合格事件 0 件\n尚無可核對結果"
-    return (
-        f"合格事件 {daily.evidence_event_count} 件\n"
-        f"結果 {daily.outcome_total} 筆｜{'、'.join(_daily_evidence_state_parts(daily))}"
-    )
-
-
 def _daily_evidence_surface_line(daily: WorkbenchDailyEvidence) -> str:
     if daily.evidence_event_count == 0:
-        return "證據：尚無可核對的合格事件；零事件不等於零風險。"
-    return (
-        f"證據：合格事件 {daily.evidence_event_count} 件；結果 {daily.outcome_total} 筆；"
-        f"{'、'.join(_daily_evidence_state_parts(daily))}。"
-    )
+        return "後續證據：尚無可核對結果；不代表零風險。"
+    states = []
+    if daily.outcome_ready > 0:
+        states.append("已有成熟結果")
+    if daily.outcome_pending > 0:
+        states.append("仍待自然成熟")
+    if daily.outcome_missing > 0:
+        states.append("有缺件")
+    state_text = "、".join(states) if states else "成熟度未知"
+    return f"後續證據：{state_text}；數量與來源限制見展開詳情。"
 
 
 def _daily_research_fallback_line(packet: ResearchFallbackPacket | None) -> str:
@@ -7293,22 +7430,14 @@ def _daily_research_fallback_line(packet: ResearchFallbackPacket | None) -> str:
     revisit = packet.revisit_date or "尚無法判定"
     if packet.status == "pending_natural_evidence" and packet.revisit_date:
         revisit = f"{packet.revisit_date}（官方交易日估算）"
-    if packet.status == "blocked_identity_or_cost":
-        next_step = "查看來源詳情定位衝突，再重新整理"
-    elif packet.status == "pending_natural_evidence":
-        next_step = "等待自然交易日資料，再查看證據成熟度"
-    elif packet.status == "pending_capture":
-        next_step = "重新整理每日資料，再查看證據成熟度"
-    elif packet.status == "read_failure":
-        next_step = "重新整理唯讀來源，再查看證據成熟度"
-    else:
-        next_step = "重新整理每日資料，再查看證據成熟度"
-    return "\n".join(
-        (
-            f"研究 fallback：{user_reason}",
-            f"證據追蹤：{next_step}。再看時間：{revisit}。",
-            "目前不能下有效機率、權重或買賣結論。",
-        )
+    revisit_text = (
+        f"預計再檢視：{revisit}。"
+        if packet.revisit_date
+        else "再檢視日期：尚未提供。"
+    )
+    return (
+        f"研究限制：{user_reason} {revisit_text}"
+        "目前不能下有效機率、權重或買賣結論。"
     )
 
 
@@ -7332,39 +7461,26 @@ def _fallback_user_reason(packet: ResearchFallbackPacket) -> str:
     return "目前無法確認缺口。"
 
 
-def _daily_learning_line(learning, projection=None) -> str:
+def _daily_learning_surface_line(learning, projection=None) -> str:
     if projection is not None:
         if projection.verified_lane is not None:
-            lane = projection.verified_lane
-            horizon_text = "、".join(
-                f"{item.horizon_days}日成熟{item.matured_sample_count}筆／{item.matured_decision_date_count}日"
-                for item in projection.horizons
-            ) or "horizon未知"
-            return (
-                f"學習：{lane.label} 已驗證 {lane.matured_sample_count} 筆／"
-                f"{lane.matured_decision_date_count} 個決策日；scope={projection.horizon_scope_label or lane.label}；"
-                f"{horizon_text}；"
-                f"80% reliability 只看已成熟實際比例，最新 {projection.latest_evaluation_label}。"
-            )
+            return "學習狀態：已有核驗的自然成熟資料；適用範圍請展開來源詳情。"
         if projection.data_recorded_status == "recorded":
-            return (
-                f"學習：{projection.cost_lane} 的 prediction capture 已記錄，"
-                f"尚待自然成熟；80% 機率可靠度未知。"
-            )
+            return "學習狀態：已記錄預測資料，仍待自然成熟；可靠度未知。"
         if projection.status == "blocked_provenance":
-            return "學習：provenance 受阻；不顯示可靠度，也不把歷史 replay 當 natural evidence。"
-        return f"學習：{projection.next_gap}"
+            return "學習狀態：來源尚未核對；不以歷史回放代替自然證據。"
+        return "學習狀態：仍有來源缺口；請展開詳情查核。"
     if learning is None:
-        return "學習：來源缺失，不能判定模型狀態。"
+        return "學習狀態：來源缺失，不能判定模型狀態。"
     active_pointer = str(learning.active_pointer_status or "unknown").strip().lower()
     active_sample = learning.active_natural_matured_sample_count
     if active_pointer == "active" and active_sample is not None and active_sample > 0:
-        return "學習：已有自然成熟樣本；模型狀態可進一步複核。"
+        return "學習狀態：已有自然成熟樣本；模型狀態仍需複核。"
     if active_pointer == "rule_only":
-        return "學習：尚待自然成熟樣本；今日候選僅供研究。"
+        return "學習狀態：尚待自然成熟樣本；候選僅供研究。"
     if active_sample == 0:
-        return "學習：目前沒有自然成熟樣本；今日候選僅供研究。"
-    return "學習：模型狀態待複核；今日候選僅供研究。"
+        return "學習狀態：目前沒有自然成熟樣本；候選僅供研究。"
+    return "學習狀態：模型資料尚待複核；候選僅供研究。"
 
 
 def _detail_status(item) -> str:
@@ -7528,7 +7644,26 @@ def _advice_warning_text(value: object) -> str:
         ),
         "candidate_data_date_missing": "候選資料日期缺失，不能用決策日代替。",
         "verified_recommendation_read_missing": "當日候選缺少通過身分核對的保存結果。",
+        "推薦 snapshot 日期晚於決策日，已阻擋使用": "保存推薦的日期晚於決策日，已阻擋使用。",
+        "推薦 snapshot 不是目前決策日，候選只保留為 stale 參考": "保存推薦不是目前決策日的資料，只能作為過期參考。",
+        "候選 result_id 與每日 recommendation event identity 未對上": "候選結果與每日證據的身分未對上，不能視為同一筆。",
+        "隔離 learning receipt 尚無 natural matured sample；不與正式 evidence outcome 混算": "隔離學習資料尚無自然成熟樣本，不與正式證據結果混算。",
+        "learning projection 尚無 typed verified natural evidence；80% 可靠度未知": "尚無通過核驗的自然成熟證據；80% 的可靠度未知。",
+        "learning evidence provenance 未通過；Workbench 不顯示 reliability": "學習證據來源未通過核驗，不能顯示可靠度。",
     }
+    blocked = re.fullmatch(
+        r"當日候選狀態為「(future_blocked|stale)」；未注入 Advice。請檢查每日來源日期、品質與保存結果身份。",
+        raw,
+    )
+    if blocked:
+        date_issue = "日期晚於決策日" if blocked.group(1) == "future_blocked" else "資料已過期"
+        return f"候選{date_issue}，未提供建議；請核對來源日期、品質與保存結果身分。"
+    cohort = re.fullmatch(
+        r"完整 cohort identity 的 recommendation_included 事件 (\d+) 筆；另有 (\d+) 筆不完整 identity 被跳過",
+        raw,
+    )
+    if cohort:
+        return f"身分完整的推薦證據 {cohort.group(1)} 筆；另有 {cohort.group(2)} 筆身分不完整，已跳過。"
     return known.get(raw, raw or "未提供警告內容。")
 
 

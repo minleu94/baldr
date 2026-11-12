@@ -297,7 +297,7 @@ def test_workbench_advice_loading_empty_and_error_states_keep_plain_language_and
     assert "本次沒有可顯示的建議" in empty_text
     assert "NO_ELIGIBLE_ADVICE" not in empty_text
     assert "DTO" not in empty_text
-    assert source_warning in empty_text
+    assert "1 則限制" in empty_text
     assert raw_diagnostic not in empty_text
     assert source_warning in view.advice_warning_status.text()
     assert view.advice_technical_diagnostics_button.isChecked() is False
@@ -307,6 +307,7 @@ def test_workbench_advice_loading_empty_and_error_states_keep_plain_language_and
     empty_diagnostics = view.advice_technical_diagnostics_text.toPlainText()
     assert "狀態代碼：NO_ELIGIBLE_ADVICE" in empty_diagnostics
     assert raw_diagnostic in empty_diagnostics
+    assert source_warning in empty_diagnostics
     assert view.advice_recommendation_model.rowCount() == 0
     assert view.advice_candidate_model.rowCount() == 0
     assert view.advice_portfolio_model.rowCount() == 0
@@ -338,11 +339,21 @@ def test_home_summary_cards_do_not_repeat_unknown_dto_wait_state() -> None:
     try:
         assert view.summary_row.isHidden()
         assert not view.advice_panel.isHidden()
-        assert view.daily_conclusion_label.text() == "今日結論：等待工作台資料載入。"
+        assert view.daily_conclusion_label.text() == "研究狀態：等待工作台資料載入。"
         assert "WorkbenchDashboardDTO" not in view.daily_conclusion_label.text()
 
         view.render_dashboard(_empty_dashboard())
         assert not view.summary_row.isHidden()
+        stale = WorkbenchDailyEvidence(
+            status="stale", decision_date="2026-07-06", data_as_of_date="2026-07-05",
+            headline="既存研究結論", next_action="查看來源", market_summary="未知",
+            industry_summary="未知", stock_summary="未知", watchlist_summary="未知",
+            portfolio_summary="未知",
+        )
+        view.render_dashboard(replace(_empty_dashboard(), daily_evidence=stale))
+        assert view.daily_journey_section_title.text() == "研究概況"
+        assert "2026-07-06" in view.daily_conclusion_label.text()
+        assert "過期" in view.daily_state_label.text()
 
         view._display_exception_dashboard("synthetic refresh failure")
         assert not view.summary_row.isHidden()
@@ -766,9 +777,10 @@ def test_workbench_refresh_preserves_last_good_dashboard_as_stale_and_focuses_re
 
     assert view._dashboard is dashboard
     assert view.review_model.rowCount() == 1
-    assert "stale" in view.priority_banner.text()
+    assert "暫時無法更新" in view.priority_banner.text()
+    assert "stale" in view.priority_banner.toolTip()
     assert "最後成功載入" in view.priority_banner.text()
-    assert "不把舊資料當成 current" in view.priority_banner.text()
+    assert "舊資料不可視為目前狀態" in view.priority_banner.toolTip()
     assert "workbench_source_stale" in view.warning_list.toPlainText()
     assert view.refresh_button.focusPolicy().value != 0
 
@@ -898,7 +910,8 @@ def test_async_workbench_keeps_last_good_data_stale_on_error_and_can_retry() -> 
         _wait_for_workbench_calls(view, service, expected_calls=2)
 
         assert view._dashboard is dashboard
-        assert "stale" in view.priority_banner.text()
+        assert "暫時無法更新" in view.priority_banner.text()
+        assert "stale" in view.priority_banner.toolTip()
         assert "最後成功載入" in view.priority_banner.text()
         assert callback_threads["_on_async_dashboard_error"] == [True]
         assert all(callback_threads["_on_async_dashboard_thread_finished"])
@@ -1231,8 +1244,9 @@ def test_unified_workbench_view_renders_read_only_mvp_shell_and_replay_limits() 
     assert view.summary_value_labels["action"].text() == "1 筆"
     assert view.summary_value_labels["waiting"].text() == "2 項"
     assert view.summary_value_labels["warning"].text() == "3 則"
-    assert "weekly history 0/3" in view.summary_detail_labels["waiting"].text()
-    assert "multi-day dry-run 1/3" in view.summary_detail_labels["waiting"].text()
+    assert "等待資料累積" in view.summary_detail_labels["waiting"].text()
+    assert "weekly history 0/3" in view.summary_blocks["waiting"].toolTip()
+    assert "multi-day dry-run 1/3" in view.summary_blocks["waiting"].toolTip()
     overview_margins = view.overview_layout.contentsMargins()
     assert overview_margins.left() >= 12
     assert overview_margins.top() >= 12
@@ -1474,6 +1488,9 @@ def test_unified_workbench_view_renders_injected_advice_without_source_refresh()
     assert view.advice_section_title.text() == "今日策略建議"
     assert view.advanced_overview_layout.indexOf(view.advice_panel) == -1
     assert not view.advanced_workbench_panel.isAncestorOf(view.advice_panel)
+    home_layout = view.overview_scroll_area.widget().layout()
+    assert home_layout.indexOf(view.priority_banner) < home_layout.indexOf(view.advice_panel)
+    assert home_layout.indexOf(view.advice_panel) < home_layout.indexOf(view.summary_row)
     assert view.paper_account_context_label.isHidden()
     assert not view.advice_summary_hint.isHidden()
     assert view.advice_recommendation_model.columnCount() == 8
@@ -1556,13 +1573,14 @@ def test_unified_workbench_view_renders_injected_advice_without_source_refresh()
     assert view.advice_presentation_detail.isHidden()
     view.advice_presentation_toggle.click()
     expanded = view.advice_presentation_detail.toPlainText()
-    assert "策略版本說明（選填；缺漏不阻擋 Advice）" in expanded
+    assert "策略版本作者說明｜選填；缺漏不阻擋 Advice" in expanded
     assert "動作適合度：不新增部位" in expanded
     assert "缺少合格證據" in view.advice_selection_card.text()
     assert "決策信心不可用" in expanded
     assert "失效條件：未提供" in expanded
     assert "明確未知／未提供欄位仍是限制：流動性狀態" in expanded
-    assert "共用證據詳情（唯讀）" in view.advice_presentation_detail.toPlainText()
+    assert "本筆資料身份（唯讀）" in expanded
+    assert "逐股來源證據｜本筆保存結果" in expanded
     assert view.advice_recommendation_model.rowCount() == 1
 
 
@@ -1682,7 +1700,7 @@ def test_workbench_advice_quick_read_separates_policy_restrictions_from_source_e
     view.advice_recommendation_table.setCurrentIndex(model.index(0, 0))
     assert "理由：符合研究條件" in view.advice_selection_card.text()
     view.advice_presentation_toggle.click()
-    assert "保存來源逐股證據\n• Why Not：結果=未通過" in view.advice_presentation_detail.toPlainText()
+    assert "逐股來源證據｜本筆保存結果\n• Why Not：結果=未通過" in view.advice_presentation_detail.toPlainText()
     assert model.data(risk_index) == "持倉限制待覆核（另 1 項）"
     assert model.data(status_index) == (
         "部分資料｜證據成熟度：未知／未對齊｜流動性 Gate：未知｜成交：未知｜資料日：2026-07-03"
@@ -1837,7 +1855,8 @@ def test_workbench_renders_missing_evidence_refusal_as_explicit_no_new_position(
     assert "缺少合格證據" in view.advice_empty_label.text()
     assert "候選資料日期缺失" in view.advice_empty_label.text()
     assert "不是賣出或清倉指令" in view.advice_empty_label.text()
-    assert view.advice_technical_diagnostics_button.isHidden()
+    assert not view.advice_technical_diagnostics_button.isHidden()
+    assert "candidate_data_date_missing" in view.advice_technical_diagnostics_text.toPlainText()
     assert view.advice_recommendation_table.isHidden()
     assert view.advice_recommendation_model.rowCount() == 0
 
@@ -1897,7 +1916,7 @@ def test_unified_workbench_advice_detail_keeps_probability_and_confidence_unknow
     assert "資料日：2026-07-06" in detail_text
     assert "來源追溯：fixture:advice" in detail_text
     view.advice_presentation_toggle.click()
-    assert "保存來源逐股證據\n• 篩選：階段=legacy:technical_gate" in view.advice_presentation_detail.toPlainText()
+    assert "逐股來源證據｜本筆保存結果\n• 篩選：階段=legacy:technical_gate" in view.advice_presentation_detail.toPlainText()
     assert "保存來源逐股證據：篩選：階段=legacy:technical_gate" in view.advice_selection_card.toolTip()
 
 
@@ -1999,9 +2018,9 @@ def test_unified_workbench_overview_uses_high_contrast_priority_treatments() -> 
         auto_refresh=False,
     )
 
-    assert "今日重點" in view.priority_banner.text()
-    assert "人工處理 1" in view.priority_banner.text()
-    assert "警告 3" in view.priority_banner.text()
+    assert "需要人工查看：1 項" in view.priority_banner.text()
+    assert "需要處理：1 項" in view.priority_banner.text()
+    assert "品質或來源警告：3 項" in view.priority_banner.text()
     assert MIDNIGHT_ANALYST.status_warning in view.priority_banner.styleSheet()
     assert MIDNIGHT_ANALYST.status_error in view.summary_blocks["warning"].styleSheet()
     assert MIDNIGHT_ANALYST.status_info in view.summary_blocks["review"].styleSheet()
@@ -2061,7 +2080,7 @@ def test_unified_workbench_view_keeps_market_batch_outside_human_queue() -> None
     assert view.review_model.rowCount() == 0
     assert "機器狀態待處理" in view.review_empty_state.title_label.text()
     assert "市場批次提示" in view.review_empty_state.body_label.text()
-    assert "背景提示 1 批" in view.priority_banner.text()
+    assert "背景狀態：1 項" in view.priority_banner.text()
     assert MIDNIGHT_ANALYST.status_warning in view.priority_banner.styleSheet()
     assert "空佇列不代表風險已確認" not in view.review_empty_state.body_label.text()
 
@@ -2090,7 +2109,8 @@ def test_unified_workbench_view_does_not_call_machine_only_gaps_confirmed() -> N
     assert view.review_model.rowCount() == 0
     assert "機器狀態待處理" in view.review_empty_state.title_label.text()
     assert "不能解讀為風險已確認" in view.review_empty_state.body_label.text()
-    assert "人工處理 0" in view.priority_banner.text()
+    assert "需要處理：0 項" in view.priority_banner.text()
+    assert "資料提示：1 項" in view.priority_banner.text()
 
 
 def test_unified_workbench_view_routes_action_item_targets_to_legacy_pages() -> None:

@@ -135,8 +135,12 @@ def test_monthly_revenue_summary_uses_latest_period_after_out_of_order_rows():
         view._loaded_request_context = context
         view._render_report(report)
         summary = view.findChild(module.QLabel, "stockResearchSummaryFacetText_營收").text()
-        assert "2026-09" in summary
+        date_text = view.findChild(module.QLabel, "stockResearchSummaryFacetDate_營收").text()
+        state_text = view.findChild(module.QLabel, "stockResearchSummaryFacetState_營收").text()
+        assert "2026-09" in date_text
+        assert state_text == "可供研究判讀"
         assert "1,410.00" in summary
+        assert "2026-09" not in summary
         assert "1325" not in summary
     finally:
         view.close()
@@ -156,8 +160,9 @@ def test_monthly_revenue_summary_keeps_multiple_identity_groups_unknown():
         view._loaded_request_context = context
         view._render_report(report)
         summary = view.findChild(module.QLabel, "stockResearchSummaryFacetText_營收").text()
+        state_text = view.findChild(module.QLabel, "stockResearchSummaryFacetState_營收").text()
         assert "摘要保留未知" in summary
-        assert "待核對" in summary
+        assert state_text == "待核對"
         assert "999" not in summary and "190" not in summary
     finally:
         view.close()
@@ -174,8 +179,12 @@ def test_institutional_summary_selects_all_three_net_fields_from_full_report_fix
         view._loaded_request_context = context
         view._render_report(report)
         summary = view.findChild(module.QLabel, "stockResearchSummaryFacetText_法人").text()
-        for label in ("外資買賣超", "投信買賣超", "自營商買賣超", "資料日 2026-10-21"):
+        date_text = view.findChild(module.QLabel, "stockResearchSummaryFacetDate_法人").text()
+        state_text = view.findChild(module.QLabel, "stockResearchSummaryFacetState_法人").text()
+        for label in ("外資買賣超", "投信買賣超", "自營商買賣超"):
             assert label in summary
+        assert "資料日 2026-10-21" == date_text
+        assert state_text
         credit = view.findChild(module.QLabel, "stockResearchSummaryFacetText_信用").text()
         assert "融資餘額" in credit and "融券餘額" in credit
         tdcc = view.findChild(module.QLabel, "stockResearchSummaryFacetText_集保").text()
@@ -183,6 +192,20 @@ def test_institutional_summary_selects_all_three_net_fields_from_full_report_fix
         assert "小額持有人比例" in tdcc
         assert "分散指標（原基點）" in tdcc
         assert "400" not in tdcc
+        for title in ("營收", "法人", "信用", "集保"):
+            card = view.findChild(module.QGroupBox, f"stockResearchSummaryFacet_{title}")
+            date_label = view.findChild(module.QLabel, f"stockResearchSummaryFacetDate_{title}")
+            state_label = view.findChild(module.QLabel, f"stockResearchSummaryFacetState_{title}")
+            value_label = view.findChild(module.QLabel, f"stockResearchSummaryFacetText_{title}")
+            assert card is not None
+            assert date_label is not None and state_label is not None and value_label is not None
+            card_layout = card.layout()
+            assert card_layout is not None
+            meta_layout = card_layout.itemAt(0).layout()
+            assert meta_layout is not None
+            assert meta_layout.itemAt(0).widget() is date_label
+            assert meta_layout.itemAt(1).widget() is state_label
+            assert card_layout.itemAt(1).widget() is value_label
     finally:
         view.close()
 

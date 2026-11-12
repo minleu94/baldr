@@ -129,6 +129,8 @@ class PersonalJournalJsonlStore(PortfolioJsonlStore):
                  cancel_check: Callable[[], bool] | None = None) -> None:
         self.paths = paths
         self.legacy_read_only = legacy_read_only
+        # 父類寫入檢查使用 read_only；此介面不呼叫父類 constructor。
+        self.read_only = bool(legacy_read_only)
         self.cancel_check = cancel_check
         self.journal_file = paths.read_path(legacy_read_only=legacy_read_only)
         # 不呼叫會建立 portfolio／journal 目錄的父類 constructor。

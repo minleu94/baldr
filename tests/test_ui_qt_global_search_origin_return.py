@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import sys
+from datetime import date
 from types import SimpleNamespace
 
 import pytest
@@ -11,6 +12,7 @@ pytest.importorskip("PySide6")
 from PySide6.QtWidgets import QApplication, QWidget
 
 from app_module.research_session import ResearchStockContextDTO
+from app_module.stock_search_directory import StockSearchEntry
 from ui_qt.main_window_coordinator import ROUTE_BY_ID
 from ui_qt.main import MainWindow
 from ui_qt.v2_shell import ProductShell
@@ -110,6 +112,116 @@ def test_general_global_search_returns_to_exact_origin_route(app: QApplication, 
     shell.deleteLater()
     host.deleteLater()
     app.processEvents()
+
+
+def test_global_search_merges_exact_code_and_directory_and_labels_loaded_theme_version(
+    app: QApplication,
+) -> None:
+    host = _Host("overview")
+    identity = "a" * 64
+    mapping = (
+        SimpleNamespace(stock_id="2330", stock_name="台積電", chain_name="半導體", theme_name="晶圓代工"),
+        SimpleNamespace(stock_id="2330", stock_name="台積電", chain_name="半導體", theme_name="先進封裝"),
+    )
+    host.industry_theme_map_view = SimpleNamespace(
+        snapshot=SimpleNamespace(
+            identity_sha256=identity, mapping=mapping,
+            report=SimpleNamespace(data_date=date(2026, 10, 16)),
+        ),
+        _rows_by_theme={
+            ("半導體", "晶圓代工"): SimpleNamespace(stock_ids=("2330",)),
+            ("半導體", "先進封裝"): SimpleNamespace(stock_ids=("2330",)),
+        },
+    )
+    shell = ProductShell(host)
+    shell._stock_directory_entries = (StockSearchEntry("2330", "台積電", "上市"),)
+
+    shell.search_query("2330")
+
+    labels = [action.text() for action in shell._search_menu.actions()]
+    general = [label for label in labels if label.startswith("一般查詢")]
+    theme = [label for label in labels if label.startswith("題材版本研究")]
+    assert len(general) == 1
+    assert "目前可用資料" in general[0]
+    assert "2330 台積電（上市）" in general[0]
+    assert len(theme) == 1
+    assert "題材資料日 2026-10-16" in theme[0]
+    assert "2330 台積電" in theme[0]
+    theme_menu_action = next(action for action in shell._search_menu.actions()
+                             if action.text().startswith("題材版本研究"))
+    assert {action.text() for action in theme_menu_action.menu().actions()} == {
+        "半導體／晶圓代工", "半導體／先進封裝",
+    }
+    shell.search_query("2330")
+    app.processEvents()
+    repeated_action = next(action for action in shell._search_menu.actions()
+                           if action.text().startswith("題材版本研究"))
+    assert len(repeated_action.menu().actions()) == 2
+
+    shell._search_menu.close()
+    shell.close()
+    host.close()
+    shell.deleteLater()
+    host.deleteLater()
+    app.processEvents()
+
+
+def test_global_search_keeps_exact_code_available_without_directory(app: QApplication) -> None:
+    host = _Host("overview")
+    host.industry_theme_map_view = SimpleNamespace(snapshot=None)
+    shell = ProductShell(host)
+
+    shell.search_query("2330")
+
+    labels = [action.text() for action in shell._search_menu.actions()]
+    assert labels == [
+        "一般查詢（目前可用資料）：2330",
+        "題材版本研究：請先至產業與題材載入版本",
+    ]
+    assert not shell._search_menu.actions()[1].isEnabled()
+    shell._search_menu.close()
+    shell.close()
+    host.close()
+    shell.deleteLater()
+    host.deleteLater()
+    app.processEvents()
+
+
+def test_theme_stock_search_selects_explicit_theme_and_member_before_opening(app: QApplication) -> None:
+    from tests.test_ui_qt_industry_theme_map_view import _snapshot
+    from ui_qt.views.industry_theme_map_view import IndustryThemeMapView
+
+    host = _Host("overview")
+    view = IndustryThemeMapView()
+    view.set_snapshot(_snapshot())
+    host.industry_theme_map_view = view
+    host._open_theme_research_stock = lambda code: MainWindow._open_theme_research_stock(host, code)
+    shell = ProductShell(host)
+    shell.activate_route = lambda _route: None
+    try:
+        shell.search_query("2330")
+        theme_action = next(action for action in shell._search_menu.actions()
+                            if action.text().startswith("題材版本研究"))
+        choices = theme_action.menu().actions()
+        choice = next(action for action in choices if action.text() == "科技鏈／AI")
+        assert choice.isEnabled()
+        assert view.capture_selected_member_navigation("2330") is None
+        choice.trigger()
+        opened = host.stock_research_workspace.report_view.context
+        assert opened is not None and opened.source_kind == "industry_theme_snapshot"
+        assert opened.stock_code == "2330" and opened.source_snapshot_id == "a" * 64
+        assert host._industry_theme_navigation.theme_key == ("科技鏈", "AI")
+        assert host._industry_theme_navigation.origin_stock_code == "2330"
+
+        view.set_snapshot(_snapshot("b" * 64))
+        choice.trigger()
+        assert host.stock_research_workspace.report_view.context is opened
+    finally:
+        shell.close()
+        view.shutdown()
+        view.close()
+        host.close()
+        app.processEvents()
 
 
 def test_main_workspace_refresh_is_skipped_only_for_preserved_return() -> None:

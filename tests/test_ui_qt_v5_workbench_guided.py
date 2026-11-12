@@ -150,7 +150,7 @@ def test_guided_home_keeps_mixed_sources_separate_and_advanced_collapsed() -> No
     assert "2330" in candidate_preview
     assert "2603" in candidate_preview
     assert "原來源說明：未提供個別說明" in candidate_preview
-    assert "候選資料日=2026-07-05" in view.daily_candidate_detail_label.text()
+    assert "候選資料日：2026-07-05" in view.daily_candidate_detail_label.text()
     assert "候選僅供研究" in view.daily_candidate_detail_label.text()
     assert "個股研究候選：2 檔" not in view.daily_candidate_detail_label.text()
     assert "下一步：先查看資料與候選來源" in view.daily_journey_label.text()
@@ -181,8 +181,8 @@ def test_guided_journey_labels_fallback_as_evidence_follow_up() -> None:
     )
 
     journey = view.daily_journey_label.text()
-    assert journey.count("下一步：") == 1
-    assert "證據追蹤：重新整理每日資料，再查看證據成熟度" in journey
+    assert journey.count("主要下一步：") == 1
+    assert "研究限制：缺少這次推薦的後續價格紀錄。" in journey
     assert "目前不能下有效機率、權重或買賣結論。" in journey
 
 

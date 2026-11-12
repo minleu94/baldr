@@ -127,6 +127,27 @@ def test_current_technical_clues_stay_separate_from_saved_reasons_and_h5():
         view.close()
 
 
+def test_current_technical_clues_format_display_but_preserve_raw_evidence():
+    first = "技術觀察：RSI=52.49999673972863（資料日 2026-09-08；來源 sqlite.technical_indicators）"
+    second = "技術觀察：MACD=-48.56645292058829（資料日 2026-09-08；來源 sqlite.technical_indicators）"
+    third = "其他線索 <img src='local'>"
+    report = replace(_report_for("2330", "330"), rule_reasons=(first, second, third))
+    view = _view_for(report, _context("2330", scope="current_stock_research"))
+    try:
+        visible = view.summary_focus.reasons_label.text()
+        assert "RSI 52.50" in visible and "MACD -48.57" in visible
+        assert "資料日 2026-09-08" in visible and "本機技術指標" in visible
+        assert "52.49999673972863" not in visible
+        assert first in view.summary_focus.reasons_label.toolTip()
+        assert second in view.summary_focus.reasons_label.accessibleDescription()
+        assert "&lt;img" in view.summary_focus.reasons_label.toolTip()
+        assert report.rule_reasons == (first, second, third)
+        assert module._display_current_technical_reason("其他來源原始提示") == "其他來源原始提示"
+        assert module._display_current_technical_reason("技術觀察：RSI=NaN（資料日 2026-09-08；來源 x）").startswith("技術觀察：")
+    finally:
+        view.close()
+
+
 def test_query_date_is_not_mislabeled_as_market_data_date():
     query_date = "2026-10-19"
     market_date = "2026-09-23"

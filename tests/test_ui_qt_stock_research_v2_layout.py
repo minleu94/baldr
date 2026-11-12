@@ -272,6 +272,14 @@ def test_overview_shows_same_source_chart_with_evidence_and_clears_on_stock_chan
         assert view.tabs.currentIndex() == 0
         assert view.overview_chart.isVisible()
         assert view.summary_focus.isVisible()
+        assert view.overview_chart.height() >= 320
+        assert view.overview_chart.width() > view.summary_focus.width()
+        assert view.summary_questions_toggle.parentWidget() is view.summary_focus
+        for label in (view.summary_focus.conclusion_label, view.summary_focus.evidence_label,
+                      view.summary_focus.risk_label, view.summary_focus.sufficiency_label,
+                      view.summary_focus.next_step_label):
+            if not label.isHidden() and label.hasHeightForWidth():
+                assert label.height() >= label.heightForWidth(label.width())
         assert view.overview_chart._points == _report().price_points
         assert "2026-10-16" in view.overview_chart_caption.text()
         assert "不是即時報價" in view.overview_chart_caption.text()
@@ -285,6 +293,8 @@ def test_overview_shows_same_source_chart_with_evidence_and_clears_on_stock_chan
         view.resize(740, 850)
         app.processEvents()
         assert view.overview_layout.direction() == QBoxLayout.TopToBottom
+        assert view.summary_facets_layout.itemAtPosition(1, 0) is not None
+        assert view.summary_facets_layout.itemAtPosition(0, 2) is None
         assert view.overview_chart._points == _report().price_points
         loaded = view._loaded_report
 

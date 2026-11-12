@@ -16,7 +16,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from PySide6.QtCore import QPoint, QRect, Qt
 from PySide6.QtTest import QTest
-from PySide6.QtWidgets import QApplication, QGroupBox, QProgressBar, QPushButton
+from PySide6.QtWidgets import QApplication, QGroupBox, QLabel, QProgressBar, QPushButton
 
 from app_module.theme_daily_service import (
     ThemeDailyReport,
@@ -35,6 +35,72 @@ def app():
     if instance is None:
         instance = QApplication(sys.argv)
     return instance
+
+
+def test_empty_catalog_guides_next_action_and_keeps_notes_accessible(tmp_path, monkeypatch):
+    application = app()
+    view = IndustryThemeMapView()
+    notes = QLabel("已保存筆記入口", view.content)
+    view.content.layout().insertWidget(view.content.layout().count() - 1, notes)
+    try:
+        view.resize(1280, 760)
+        view.show()
+        view.configure_catalog_root(tmp_path / "missing")
+        application.processEvents()
+        assert view.empty_version_panel.isVisible()
+        assert "資料夾不存在" in view.empty_version_status.text()
+        assert view.empty_choose_catalog_button.isEnabled()
+        assert not view.empty_refresh_catalog_button.isEnabled()
+        assert view.filter_group.isHidden()
+        assert view.observations_group.isHidden()
+        assert view.ranking_group.isHidden()
+        assert view.comparison_toggle.isHidden()
+        assert notes.isVisible()
+
+        prompts = []
+        monkeypatch.setattr(
+            view_module.QFileDialog, "getExistingDirectory",
+            lambda *_args: prompts.append("選擇版本庫") or "",
+        )
+        view.empty_choose_catalog_button.click()
+        assert prompts == ["選擇版本庫"]
+        assert view.snapshot is None
+
+        view.set_snapshot(_snapshot())
+        application.processEvents()
+        assert view.empty_version_panel.isHidden()
+        assert not view.filter_group.isHidden()
+        assert not view.observations_group.isHidden()
+        assert not view.ranking_group.isHidden()
+        assert notes.isVisible()
+        view.clear_research()
+        application.processEvents()
+        assert view.empty_version_panel.isVisible()
+        assert view.filter_group.isHidden()
+        assert notes.isVisible()
+    finally:
+        view.shutdown()
+        view.close()
+
+
+def test_empty_catalog_shows_failed_version_load_without_opening_diagnostics(monkeypatch):
+    application = app()
+    view = IndustryThemeMapView()
+    try:
+        def fail_render(_snapshot):
+            raise ValueError("合成資料錯誤")
+
+        monkeypatch.setattr(view, "_apply_snapshot", fail_render)
+        view.show()
+        view.set_snapshot(_snapshot())
+        application.processEvents()
+        assert view.empty_version_panel.isVisible()
+        assert "題材版本呈現失敗" in view.empty_version_status.text()
+        assert "沒有沿用舊版本" in view.empty_version_status.text()
+        assert not view.version_more_drawer.isVisible()
+    finally:
+        view.shutdown()
+        view.close()
 
 
 def test_selected_theme_details_share_width_and_explicit_member_action():
@@ -77,9 +143,36 @@ def test_selected_theme_details_share_width_and_explicit_member_action():
     assert view.theme_detail_splitter.orientation() == Qt.Orientation.Vertical
     view.clear_research()
     assert not view.open_member_button.isEnabled()
-    assert "選擇題材" in view.selected_theme_summary.text()
+    assert "明選題材" in view.selected_theme_summary.text()
     view.shutdown()
     view.close()
+
+
+def test_unselected_theme_guides_selection_and_hides_empty_result_controls():
+    application = app()
+    view = IndustryThemeMapView()
+    try:
+        view.set_snapshot(_snapshot())
+        application.processEvents()
+
+        assert "步驟 2" in view.filter_group.title()
+        assert "先載入上方明選版本，再選題材" in view.filter_instruction_label.text()
+        assert "可先選產業鏈縮小清單，再明選題材" in view.selected_theme_summary.text()
+        assert view.theme_filter.currentData() is None
+        assert view.theme_detail_splitter.isHidden()
+        assert view.theme_overlap_toggle.isHidden()
+        assert view.classification_explorer_toggle.isHidden()
+
+        _select_theme(view, "科技鏈", "AI")
+        application.processEvents()
+
+        assert not view.theme_detail_splitter.isHidden()
+        assert not view.theme_overlap_toggle.isHidden()
+        assert not view.classification_explorer_toggle.isHidden()
+        assert "科技鏈／AI" in view.selected_theme_summary.text()
+    finally:
+        view.shutdown()
+        view.close()
 
 
 def test_classification_explorer_is_collapsed_and_focuses_exact_member_row():

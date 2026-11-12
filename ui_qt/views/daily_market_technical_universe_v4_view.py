@@ -9,7 +9,7 @@ from pathlib import Path
 import re
 from typing import Any, cast
 
-from PySide6.QtCore import QModelIndex, QSignalBlocker, Qt, Signal
+from PySide6.QtCore import QModelIndex, QSignalBlocker, QTimer, Qt, Signal
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QBoxLayout,
@@ -866,10 +866,13 @@ class DailyMarketTechnicalUniverseV4View(QWidget):
         self.sources = QComboBox()
         self.sources.setObjectName("dailyMarketTechnicalUniverseV4Sources")
         self.sources.setAccessibleName("已保存的完整技術研究來源")
+        self.sources.addItem("請先查詢保存版本，再明確選擇一筆", None)
         self.refresh_button = QPushButton("查詢保存版本")
         self.refresh_button.setObjectName("dailyMarketTechnicalUniverseV4RefreshSources")
         self.load_button = QPushButton("嚴格核驗並讀取")
         self.load_button.setObjectName("dailyMarketTechnicalUniverseV4LoadSource")
+        self.load_button.setEnabled(False)
+        self.load_button.setToolTip("先查詢並明確選擇一筆可讀取的保存版本。")
         self.more_sources_button = QPushButton("更多版本")
         self.more_sources_button.setObjectName("dailyMarketTechnicalUniverseV4MoreSources")
         self.more_sources_button.setEnabled(False)
@@ -895,6 +898,13 @@ class DailyMarketTechnicalUniverseV4View(QWidget):
         self.source_pins.setWordWrap(True)
         self.source_pins.setTextFormat(Qt.TextFormat.PlainText)
         self.source_pins.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        self.source_flow_hint = QLabel(
+            "載入流程：① 查詢保存版本　② 明確選擇要讀取的版本　③ 按「嚴格核驗並讀取」。"
+            "清單不會替你挑選第一筆或最新版本；metadata 列尚未核驗，核驗成功後才會替換表格。"
+        )
+        self.source_flow_hint.setObjectName("dailyMarketTechnicalUniverseV4SourceFlowHint")
+        self.source_flow_hint.setWordWrap(True)
+        self.source_flow_hint.setAccessibleName("保存來源載入步驟")
         self.verified_pins = QLabel("尚未嚴格核驗查詢來源。")
         self.verified_pins.setObjectName("dailyMarketTechnicalUniverseV4VerifiedPins")
         self.verified_pins.setAccessibleName("目前表格使用的嚴格核驗來源 pin")
@@ -927,6 +937,7 @@ class DailyMarketTechnicalUniverseV4View(QWidget):
         source_layout.addWidget(self.resume_button, 1, 2)
         source_layout.addWidget(self.cancel_button, 1, 3, 1, 3)
         source_layout.addWidget(self.official_publication_status, 2, 0, 1, 6)
+        source_layout.addWidget(self.source_flow_hint, 3, 0, 1, 6)
         source_layout.setColumnStretch(0, 1)
         root.addWidget(source_group)
         root.addWidget(self.source_pins)
@@ -945,6 +956,16 @@ class DailyMarketTechnicalUniverseV4View(QWidget):
         self.stock_filter.setAccessibleName("依股票代碼篩選完整母體")
         self.stock_filter.setPlaceholderText("股票代碼，可用逗號分隔；最多 100,000 檔；空白表示全部")
         self.stock_filter.setMaxLength(_MAX_STOCK_FILTER_TEXT_LENGTH)
+        self._workflow_stock_filter_cached_text = ""
+        self._workflow_stock_filter_cache: tuple[str, ...] = ()
+        self._workflow_stock_filter_parse_pending = False
+        self._workflow_stock_filter_invalid = False
+        self._workflow_stock_filter_differs = False
+        self._workflow_stock_filter_timer = QTimer(self)
+        self._workflow_stock_filter_timer.setSingleShot(True)
+        self._workflow_stock_filter_timer.setInterval(300)
+        self._workflow_stock_filter_timer.timeout.connect(self._parse_workflow_stock_filter)
+        self.stock_filter.textChanged.connect(self._schedule_workflow_stock_filter_parse)
         self.stock_filter.inputRejected.connect(self._on_stock_filter_input_rejected)
         self.stock_filter.textEdited.connect(self._on_stock_filter_text_edited)
         filter_layout.addWidget(QLabel("組合方式"), 0, 0)
@@ -1179,6 +1200,7 @@ class DailyMarketTechnicalUniverseV4View(QWidget):
                 return
             if not append:
                 self.sources.clear()
+                self.sources.addItem("請明確選擇一筆保存版本", None)
             self._catalog_page = value
             for entry in value.rows:
                 self.sources.addItem(self._catalog_label(entry), entry)
@@ -1324,6 +1346,140 @@ class DailyMarketTechnicalUniverseV4View(QWidget):
         self.bookmark_button.setEnabled(False)
         self.status.setText("範本條件已變更；請先成功套用全域查詢，再收藏新條件。")
         return True
+
+    def workflow_has_unapplied_query_changes(self) -> bool:
+        """回報目前控制是否偏離已核驗的查詢；不建立或執行新查詢。"""
+        query = self._query
+        if query is None:
+            return False
+        if self._workflow_stock_filter_parse_pending or self.stock_filter.text() != self._workflow_stock_filter_cached_text:
+            return True
+        if self._workflow_stock_filter_invalid:
+            return True
+        try:
+            rule_filters = self._selected_rule_state_filters()
+        except (TypeError, ValueError):
+            return True
+        try:
+            page_size = int(self.page_size.currentData())
+        except (TypeError, ValueError):
+            return True
+        return bool(
+            self._condition_recipe_dirty
+            or str(self.mode.currentData()) != query.combine_mode
+            or self._workflow_stock_filter_differs
+            or rule_filters != query.rule_state_filters
+            or str(self.sort.currentData()) != query.sort_key
+            or bool(self.descending.currentData()) != query.descending
+            or page_size != query.page_size
+        )
+
+    def workflow_conditions_summary(self) -> str:
+        """供同頁流程摘要使用的可讀條件；不影響 query DTO 或身份。"""
+        rule_text = "；".join(
+            f"{_RULE_LABELS.get(key, key)}：{combo.currentText()}"
+            for key, combo in self._rule_filters.items()
+        ) or "沒有可用規則條件"
+        if self._workflow_stock_filter_parse_pending or self.stock_filter.text() != self._workflow_stock_filter_cached_text:
+            stock_text = "代碼清單更新中…"
+        elif self._workflow_stock_filter_invalid:
+            stock_text = "代碼清單格式待修正"
+        else:
+            stock_codes = self._workflow_stock_filter_cache
+            stock_text = (
+                "全部股票"
+                if not stock_codes
+                else f"{', '.join(stock_codes[:5])}"
+                + (f" 等 {len(stock_codes)} 檔" if len(stock_codes) > 5 else "")
+            )
+        return (
+            f"{rule_text}｜組合：{self.mode.currentText()}｜股票：{stock_text}｜"
+            f"排序：{self.sort.currentText()}（{self.descending.currentText()}）"
+        )
+
+    def _schedule_workflow_stock_filter_parse(self, text: str) -> None:
+        """短清單立即更新；長清單 debounce，避免 GUI 執行緒反覆排序。"""
+        self._workflow_stock_filter_parse_pending = True
+        self._workflow_stock_filter_differs = True
+        if len(text) <= 2048:
+            self._parse_workflow_stock_filter()
+        else:
+            self._workflow_stock_filter_timer.start()
+
+    def _parse_workflow_stock_filter(self) -> None:
+        if self._worker is not None or self._pending is not None:
+            self._workflow_stock_filter_timer.start()
+            return
+        text = self.stock_filter.text()
+        try:
+            parsed = self._parse_stock_filter(text)
+        except (TypeError, ValueError):
+            parsed = ()
+            invalid = True
+        else:
+            invalid = False
+        self._workflow_stock_filter_cached_text = text
+        self._workflow_stock_filter_cache = parsed
+        self._workflow_stock_filter_invalid = invalid
+        self._workflow_stock_filter_parse_pending = False
+        query = self._query
+        self._workflow_stock_filter_differs = bool(
+            invalid or query is None or parsed != query.stock_filter
+        )
+
+    def workflow_source_summary(self) -> str:
+        """顯示已核驗來源與目前候選列，不把候選列當作查詢來源。"""
+        query = self._query
+        candidate = self.selected_source
+        if query is None:
+            if candidate is None:
+                return "尚未載入查詢來源；請查詢清單、明確選列，再嚴格核驗。"
+            return (
+                f"候選列：{candidate.decision_date}｜{candidate.universe_id}｜"
+                "尚未嚴格核驗，不能作為目前查詢來源。"
+            )
+        receipt_label = {
+            "complete": "收錄完整",
+            "partial": "收錄部分資料",
+        }.get(query.receipt_status, "收錄狀態需檢視")
+        verified = (
+            f"已核驗：{query.universe_id}｜版本 {query.population_version}｜"
+            f"決策日 {query.decision_date}｜{receipt_label}"
+        )
+        candidate_matches_query = bool(
+            candidate is not None
+            and query.generation_identity_sha256 == candidate.generation_identity_sha256
+            and query.plan_identity_sha256 == candidate.plan_identity_sha256
+            and query.plan_sha256 == candidate.plan_bytes_sha256
+            and query.receipt_identity_sha256 == candidate.receipt_identity_sha256
+            and query.receipt_sha256 == candidate.receipt_bytes_sha256
+            and query.receipt_status == candidate.source_status
+            and query.cohort_identity_sha256 == candidate.cohort_identity_sha256
+            and query.source_clock_identity_sha256 == candidate.source_clock_identity_sha256
+            and query.method_contracts_sha256 == candidate.method_contracts_sha256
+        )
+        if candidate is not None and not candidate_matches_query:
+            return (
+                verified + f"；新候選列 {candidate.decision_date}｜{candidate.universe_id}"
+                " 尚未核驗，表格仍屬原已核驗來源。"
+            )
+        return verified
+
+    def workflow_results_summary(self) -> str:
+        """顯示查詢／結果狀態及結果表位置，不啟動讀取。"""
+        if self._worker is not None or self._pending is not None:
+            return f"來源作業中：{self._worker_kind or '等待中的工作'}。完成後再查看下方表格。"
+        if self._query is None:
+            return "尚無查詢結果；先完成第 1 步來源核驗，再設定條件與執行。"
+        if self.workflow_has_unapplied_query_changes():
+            return "條件已變更，尚未查詢；前往第 3 步的「套用全域查詢」後，下方表格才會更新。"
+        if self._page is None:
+            return "已核驗來源，尚無結果頁；前往「套用全域查詢」載入結果。"
+        return (
+            f"查詢完成：符合 {self._page.matching_count} 筆；"
+            f"目前第 {self._page.query.page_index + 1}/{self._page.page_count} 頁。"
+            "結果表位於此來源頁下方。"
+        )
 
     def change_page(self, delta: int) -> None:
         base = self._query
@@ -1795,6 +1951,7 @@ class DailyMarketTechnicalUniverseV4View(QWidget):
         worker = TaskWorker(pending.operation)
         self._worker = worker
         self._worker_kind = kind
+        self.load_button.setEnabled(False)
         worker.finished.connect(
             lambda value: pending.apply(value)
             if generation == self._generation and not self._closing
@@ -1820,6 +1977,7 @@ class DailyMarketTechnicalUniverseV4View(QWidget):
             self._worker = None
             self._worker_kind = ""
             self.cancel_button.setEnabled(False)
+            self._show_selected_metadata()
         worker.deleteLater()
         if self._pending is not None and not self._closing:
             pending = self._pending
@@ -1835,6 +1993,9 @@ class DailyMarketTechnicalUniverseV4View(QWidget):
 
     def _show_selected_metadata(self, *_args: object) -> None:
         entry = self.selected_source
+        self.load_button.setEnabled(
+            entry is not None and entry.is_selectable and self._worker is None and not self._closing
+        )
         self.resume_button.setEnabled(
             self.production_request_factory is not None
             and entry is not None
@@ -1842,7 +2003,7 @@ class DailyMarketTechnicalUniverseV4View(QWidget):
             and not self._closing
         )
         if entry is None:
-            self.source_pins.setText("尚未選取 catalog metadata；目前表格來源列於下方。")
+            self.source_pins.setText("尚未明確選取保存版本；目前表格來源列於下方。")
             return
         if entry.metadata_state == "diagnostic":
             self.source_pins.setText(
@@ -2091,7 +2252,15 @@ class DailyMarketTechnicalUniverseV4View(QWidget):
     def _set_filter_controls(self, query: DailyMarketTechnicalUniverseV4Query) -> None:
         self.mode.setCurrentIndex(self.mode.findData(query.combine_mode))
         self._stock_filter_rejected_text = None
-        self.stock_filter.setText(", ".join(query.stock_filter))
+        stock_text = ", ".join(query.stock_filter)
+        self._workflow_stock_filter_timer.stop()
+        with QSignalBlocker(self.stock_filter):
+            self.stock_filter.setText(stock_text)
+        self._workflow_stock_filter_cached_text = stock_text
+        self._workflow_stock_filter_cache = query.stock_filter
+        self._workflow_stock_filter_parse_pending = False
+        self._workflow_stock_filter_invalid = False
+        self._workflow_stock_filter_differs = False
         self.sort.setCurrentIndex(self.sort.findData(query.sort_key))
         self.descending.setCurrentIndex(self.descending.findData(query.descending))
         page_size_index = self.page_size.findData(query.page_size)

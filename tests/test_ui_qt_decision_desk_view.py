@@ -878,6 +878,10 @@ def test_industry_strength_headline_navigation_finds_deep_row_across_groups_in_3
     assert target_row.height() >= target_row.minimumSizeHint().height()
     assert expanded_detail.height() >= expanded_detail.layout().totalHeightForWidth(expanded_detail.width())
     assert view.industry_strength_chart_scroll.verticalScrollBar().maximum() == 0
+    assert (
+        view.industry_strength_chart_content.height()
+        <= viewport.height() + 2
+    )
     target_top = target_row.mapTo(viewport, target_row.rect().topLeft()).y()
     assert target_top >= 0
     assert target_top + target_row.height() <= viewport.height()

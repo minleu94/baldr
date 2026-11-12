@@ -2281,6 +2281,11 @@ class DecisionDeskView(QWidget):
         width = max(1, self.industry_strength_chart_scroll.viewport().width() - 12)
         card_width = max(1, (width - (columns - 1) * 8) // columns)
         heights: list[int] = []
+        self.industry_strength_card_grid.invalidate()
+        self.industry_strength_card_grid.activate()
+        self.industry_strength_chart_layout.invalidate()
+        self.industry_strength_chart_layout.activate()
+        self.industry_strength_chart_content.adjustSize()
         for card in cards:
             layout = card.layout()
             wrapped_height = layout.totalHeightForWidth(card_width) if layout else -1
@@ -2293,9 +2298,10 @@ class DecisionDeskView(QWidget):
         header = self.industry_strength_chart_header
         header_height = header.heightForWidth(width) if header.hasHeightForWidth() else header.sizeHint().height()
         # Grid 的換行高度可能高於各卡提示高度之和，否則隱藏的內層捲軸會裁掉詳情。
-        self.industry_strength_card_grid.invalidate()
-        self.industry_strength_chart_layout.invalidate()
-        content_height = self.industry_strength_chart_layout.totalHeightForWidth(width)
+        content_height = max(
+            self.industry_strength_chart_layout.totalHeightForWidth(width),
+            self.industry_strength_chart_content.sizeHint().height(),
+        )
         height = max(
             230, content_height + 4,
             max(0, header_height) + sum(row_heights) + max(0, len(row_heights) - 1) * 8 + 24,

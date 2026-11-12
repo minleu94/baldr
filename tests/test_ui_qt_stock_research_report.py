@@ -289,6 +289,10 @@ def test_stock_research_overview_chart_uses_six_month_preview_without_trimming_r
         assert "2026-05-12 至 2026-11-12" in view.overview_chart_caption.text()
         assert "2025-01-01 至 2026-11-12" not in view.overview_chart_caption.text()
         assert "摘要預覽限近六個月" in view.overview_chart_caption.text()
+        assert view.overview_open_chart_button.text() == "開啟完整圖表"
+        assert view.overview_open_chart_button.isEnabled()
+        view.overview_open_chart_button.click()
+        assert view.tabs.currentIndex() == 1
 
         short_dates = ("2026-09-01", "2026-10-01", "2026-11-12")
         short_report = _chart_report("2330", "2026-11-12", short_dates)

@@ -154,6 +154,17 @@ def _valid_date(value: str, cutoff: str) -> bool:
     return parsed.isoformat() == value and parsed <= limit
 
 
+def _reference_gap_indicator_note(gap_count: int) -> str:
+    """說明指數參考圖示缺口不會改變個股收盤序列的指標計算。"""
+
+    if gap_count <= 0:
+        return ""
+    return (
+        "RSI／MACD 只按有行情的個股收盤序列計算；跨圖示缺口接續，不插值、不重置；"
+        "缺口日期的指標留白。"
+    )
+
+
 def _build_chart_data(
     payload: StockChartPayloadDTO,
     visible_points: Sequence[StockPricePointDTO],
@@ -566,16 +577,24 @@ class LightweightStockChartWidget(QWidget):
                 "原因未知，非停牌判定且可能漏偵測（圖中留白）"
                 if reference_gaps else ""
             )
+            reference_indicator_text = _reference_gap_indicator_note(reference_gaps)
             compact_reference_gap_text = (
                 f"｜可能缺行情 {reference_gaps} 日；原因未知"
+                if reference_gaps else ""
+            )
+            compact_reference_indicator_text = (
+                "｜RSI／MACD 跨圖示缺口接續、不重置"
                 if reference_gaps else ""
             )
             compact_gap_text = f"｜OHLC 缺 {gaps} 列留白" if gaps else ""
             full_status = (
                 f"本機互動圖表已載入：{mode_text}{gap_text}{reference_gap_text}。台股紅漲綠跌；"
-                "只作呈現，不代表預測或 PIT 資格。"
+                f"{reference_indicator_text}只作呈現，不代表預測或 PIT 資格。"
             )
-            compact_status = f"已載入｜{mode_text}{compact_gap_text}{compact_reference_gap_text}"
+            compact_status = (
+                f"已載入｜{mode_text}{compact_gap_text}{compact_reference_gap_text}"
+                f"{compact_reference_indicator_text}"
+            )
             self._set_status(compact_status)
             self.status_label.setToolTip(full_status)
             self.status_label.setAccessibleDescription(full_status)

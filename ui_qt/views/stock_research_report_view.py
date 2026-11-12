@@ -1850,6 +1850,22 @@ class StockResearchReportView(QWidget):
         self.overview_chart: StockPriceChartWidget | None = None
         self.overview_chart_caption = self._wrapped_label("尚未載入同來源價格。")
         overview_price_layout.addWidget(self.overview_chart_caption)
+        self.overview_open_chart_button = QPushButton("開啟完整圖表")
+        self.overview_open_chart_button.setObjectName(
+            "stockResearchOverviewOpenFullChart"
+        )
+        self.overview_open_chart_button.setAccessibleName(
+            "從個股研究摘要開啟完整價格與技術圖表"
+        )
+        self.overview_open_chart_button.setToolTip(
+            "切到「價格與技術」並定位完整互動圖；不改變本次研究來源。"
+        )
+        self.overview_open_chart_button.clicked.connect(
+            lambda: self.focus_section("main_chart")
+        )
+        overview_price_layout.addWidget(
+            self.overview_open_chart_button, 0, Qt.AlignmentFlag.AlignLeft
+        )
         self.overview_return_label = self._wrapped_label(
             "報酬研究：尚無可核驗估計；不能判定獲利機率。"
         )
@@ -4823,10 +4839,16 @@ class StockResearchReportView(QWidget):
                 if len(gap_dates) > 8:
                     preview += "等"
                 partial = "對照資料不完整；" if extension.comparison_index_status == "partial" else ""
+                indicator_gap_note = (
+                    "可能缺行情日的價格與指標留白；RSI／MACD 只按有行情的收盤序列計算，"
+                    "跨缺口接續，不插值、不重置。"
+                    if gap_dates
+                    else "目前沒有檢出的指數參考缺口；RSI／MACD 只按有行情的收盤序列計算。"
+                )
                 comparison_text = (
                     f"{partial}本機 TAIEX 有紀錄但個股無行情：{len(gap_dates)} 日（{preview}）。"
                     "原因未知，非停牌判定；指數未涵蓋的日期可能漏掉，與個股市場的對應尚未核實。"
-                    "缺口僅作日期對照，指標仍按現有個股價格計算。"
+                    + indicator_gap_note
                 )
                 gap_detail = "、".join(gap_dates[:50]) or "無"
                 if len(gap_dates) > 50:
@@ -4850,6 +4872,10 @@ class StockResearchReportView(QWidget):
                 chart_status_parts.append(
                     f"指數對照出 {len(gap_dates)} 個可能缺行情日；原因未知，不代表停牌"
                 )
+                if gap_dates:
+                    chart_status_parts.append(
+                        "RSI／MACD 按有行情的收盤序列跨缺口接續計算，不插值、不重置；缺口日期留白"
+                    )
             else:
                 chart_status_parts.append("無法完整對照可能缺行情日；圖線可能跨過缺日")
 

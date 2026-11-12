@@ -15,7 +15,11 @@ from app_module.stock_research_chart_payload import (
     StockChartTechnicalPointDTO,
 )
 from app_module.stock_research_report_dtos import StockPricePointDTO
-from ui_qt.widgets.lightweight_stock_chart import _build_chart_data
+from ui_qt.stock_research_chart_indicators import derive_display_indicators
+from ui_qt.widgets.lightweight_stock_chart import (
+    _build_chart_data,
+    _reference_gap_indicator_note,
+)
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -159,6 +163,55 @@ def test_reference_gaps_are_whitespace_and_keep_indicator_dates_aligned() -> Non
     assert data["mode"] == "ohlc_volume"
     assert data["hasData"] is True
     assert all(row["close"] is None or row["close"] != 0 for row in data["rows"])
+
+
+def test_reference_gap_leaves_indicator_hole_but_does_not_reset_close_sequence() -> None:
+    start = date(2026, 1, 1)
+    gap_day = start + timedelta(days=34)
+    observed_days = tuple(
+        start + timedelta(days=index)
+        for index in range(41)
+        if start + timedelta(days=index) != gap_day
+    )
+    points = tuple(
+        _point(day, Decimal(100 + index))
+        for index, day in enumerate(observed_days)
+    )
+    payload = StockChartPayloadDTO(
+        stock_code="2330", cutoff_date=points[-1].data_date,
+        report_as_of=points[-1].data_date, price_points=points,
+    )
+    expected = derive_display_indicators(tuple(point.close_price for point in points))
+
+    data = _build_chart_data(
+        payload, points, points, reference_gap_dates=(gap_day.isoformat(),)
+    )
+    rows_by_date = {row["time"]: row for row in data["rows"]}
+    after_gap_day = gap_day + timedelta(days=1)
+    after_gap_index = next(
+        index for index, point in enumerate(points)
+        if point.data_date == after_gap_day.isoformat()
+    )
+
+    assert all(rows_by_date[gap_day.isoformat()][key] is None for key in (
+        "close", "rsi", "macd", "signal", "histogram",
+    ))
+    assert rows_by_date[after_gap_day.isoformat()]["rsi"] == pytest.approx(
+        float(expected.rsi14[after_gap_index])
+    )
+    assert rows_by_date[after_gap_day.isoformat()]["macd"] == pytest.approx(
+        float(expected.macd[after_gap_index])
+    )
+    assert rows_by_date[after_gap_day.isoformat()]["rsi"] is not None
+    assert rows_by_date[after_gap_day.isoformat()]["macd"] is not None
+
+
+def test_reference_gap_indicator_note_distinguishes_visual_gap_from_reset() -> None:
+    assert _reference_gap_indicator_note(0) == ""
+    note = _reference_gap_indicator_note(2)
+    assert "跨圖示缺口接續" in note
+    assert "不插值、不重置" in note
+    assert "缺口日期的指標留白" in note
 
 
 def test_gap_only_timeline_does_not_count_as_price_data_or_ohlc() -> None:

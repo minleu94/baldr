@@ -170,6 +170,7 @@ def test_exact_code_lists_multitheme_and_locates_before_original_double_click():
 
     assert view.chain_filter.currentData() == "科技鏈"
     assert view.theme_filter.currentText() == "晶圓代工"
+    assert view.filter_group.title() == "步驟 1｜先選產業鏈與題材"
     assert view.member_table.rowCount() == 1
     assert view.member_table.item(0, 0).text() == "2330"
     assert [index.row() for index in view.member_table.selectionModel().selectedRows()] == [0]
@@ -211,6 +212,7 @@ def test_empty_and_unmatched_searches_are_non_actionable_and_codes_are_exact():
     view.set_snapshot(_lookup_snapshot())
     assert view.stock_lookup_input.isEnabled()
     assert "完整四碼" in view.stock_lookup_status_label.text()
+    assert "版本載入後，先選產業鏈" in view.filter_instruction_label.text()
 
     view.stock_lookup_input.setText("233")
     assert view.stock_lookup_results.count() == 1

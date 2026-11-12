@@ -860,12 +860,12 @@ class IndustryThemeMapView(QWidget):
         content_layout.addWidget(self.source_details_button)
         content_layout.addWidget(self.summary_group)
 
-        self.filter_group = QGroupBox("步驟 2｜選產業鏈與題材")
+        self.filter_group = QGroupBox("步驟 1｜先選產業鏈與題材")
         filter_layout = QVBoxLayout(self.filter_group)
         filter_layout.setContentsMargins(10, 6, 10, 6)
         filter_layout.setSpacing(4)
         self.filter_instruction_label = QLabel(
-            "先選產業鏈，再選一個題材；選定後才顯示相關觀察值與成員。"
+            "版本載入後，先選產業鏈，再明選一個題材；選定後才顯示相關觀察值與成員。"
         )
         self.filter_instruction_label.setObjectName("industryThemeSelectionInstructions")
         self.filter_instruction_label.setAccessibleName("題材研究選擇步驟")

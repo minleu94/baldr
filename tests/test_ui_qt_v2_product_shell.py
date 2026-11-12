@@ -403,7 +403,10 @@ def test_global_search_waits_for_explicit_selection_and_shows_disabled_empty_sta
     shell.search.search_button.click()
 
     menu = shell._search_menu
-    general_action = next(action for action in menu.actions() if action.text().startswith("個股 2330"))
+    general_action = next(
+        action for action in menu.actions()
+        if action.text().startswith("開啟一般個股研究：2330")
+    )
     assert host.opened_contexts == []
     general_action.trigger()
     assert len(host.opened_contexts) == 1
@@ -419,9 +422,71 @@ def test_global_search_waits_for_explicit_selection_and_shows_disabled_empty_sta
     shell.search.search_edit.setText("無此題材")
     shell.search.search_button.click()
     empty_menu = shell._search_menu
-    assert len(empty_menu.actions()) == 1
-    assert empty_menu.actions()[0].isEnabled() is False
+    assert any(
+        action.text().startswith("無可用結果") and not action.isEnabled()
+        for action in empty_menu.actions()
+    )
+    assert any(
+        action.text().startswith("前往產業與題材載入版本") and action.isEnabled()
+        for action in empty_menu.actions()
+    )
     assert shell.route_id == "overview"
+
+
+def test_global_search_2330_groups_current_research_and_saved_theme_version(app: QApplication) -> None:
+    host, shell = _make_host(app)
+    host.industry_theme_map_view.snapshot = _ThemeSnapshot(
+        "theme-v1", (_MappingRow("2330", "台積電", "半導體", "晶圓代工"),)
+    )
+    host.industry_theme_map_view._rows_by_theme = {
+        ("半導體", "晶圓代工"): SimpleNamespace(stock_ids=("2330",))
+    }
+    shell.search.search_edit.setText("2330")
+    shell.search.search_button.click()
+
+    menu = shell._search_menu
+    general = next(
+        action for action in menu.actions()
+        if action.text().startswith("開啟一般個股研究：2330")
+    )
+    theme_menu = next(
+        action.menu() for action in menu.actions()
+        if action.menu() is not None and action.text().startswith("另看保存題材版本")
+    )
+    theme_member = next(
+        action for action in theme_menu.actions()
+        if action.text().startswith("2330 台積電｜半導體／晶圓代工")
+    )
+    assert theme_member.isEnabled()
+    assert any(
+        action.isSeparator() and "一般個股研究" in action.text()
+        for action in menu.actions()
+    )
+    assert any(
+        action.isSeparator() and "保存題材版本" in action.text()
+        for action in menu.actions()
+    )
+    assert "不沿用保存題材版本" in general.toolTip()
+    assert "明選題材" in theme_menu.toolTip()
+    assert "返回可回到原搜尋頁面" in theme_menu.toolTip()
+    assert host.opened_contexts == []
+
+    general.trigger()
+    assert getattr(host.opened_contexts[0], "source_kind", None) == "explicit_latest_stock_research"
+
+
+def test_global_search_always_offers_saved_theme_version_entry_without_snapshot(app: QApplication) -> None:
+    _host, shell = _make_host(app)
+    shell.search.search_edit.setText("晶圓代工")
+    shell.search.search_button.click()
+
+    menu = shell._search_menu
+    theme_entry = next(
+        action for action in menu.actions()
+        if action.text().startswith("前往產業與題材載入版本")
+    )
+    assert theme_entry.isEnabled()
+    assert "先到產業與題材載入版本" in theme_entry.toolTip()
 
 
 def test_lookup_landing_hides_old_pinned_report_and_returns_after_new_search(
@@ -451,7 +516,7 @@ def test_lookup_landing_hides_old_pinned_report_and_returns_after_new_search(
     menu = shell._search_menu
     general_action = next(
         action for action in menu.actions()
-        if action.text().startswith("個股 2330")
+        if action.text().startswith("開啟一般個股研究：2330")
     )
     general_action.trigger()
 
@@ -469,7 +534,7 @@ def test_lookup_landing_hides_old_pinned_report_and_returns_after_new_search(
     assert host.report_return_count == 0
 
 
-@pytest.mark.parametrize("query, action_prefix", [("晶圓代工", "題材："), ("2330", "2330 台積電")])
+@pytest.mark.parametrize("query, action_prefix", [("晶圓代工", "半導體／晶圓代工"), ("2330", "2330 台積電")])
 def test_search_action_is_rejected_after_theme_snapshot_identity_changes(
     app: QApplication, query: str, action_prefix: str
 ) -> None:
@@ -477,10 +542,18 @@ def test_search_action_is_rejected_after_theme_snapshot_identity_changes(
     host.industry_theme_map_view.snapshot = _ThemeSnapshot(
         "theme-v1", (_MappingRow("2330", "台積電", "半導體", "晶圓代工"),)
     )
+    host.industry_theme_map_view._rows_by_theme = {
+        ("半導體", "晶圓代工"): SimpleNamespace(stock_ids=("2330",))
+    }
     shell.search.search_edit.setText(query)
     shell.search.search_button.click()
     menu = shell._search_menu
-    stale_action = next(action for action in menu.actions() if action.text().startswith(action_prefix))
+    all_actions = list(menu.actions())
+    all_actions.extend(
+        child for action in menu.actions() if action.menu()
+        for child in action.menu().actions()
+    )
+    stale_action = next(action for action in all_actions if action.text().startswith(action_prefix))
 
     host.industry_theme_map_view.snapshot = _ThemeSnapshot(
         "theme-v2", (_MappingRow("2330", "台積電", "半導體", "晶圓代工"),)

@@ -847,7 +847,7 @@ def test_quick_routes_require_exact_mounted_source_class_and_show_missing_reason
     assert not workspace.source_details.is_collapsed()
     assert workspace.combo.currentData() == original_key
     assert all(page.run_count == 0 for page in _pages if isinstance(page, _Page))
-    assert "篩選捷徑" in workspace.source_route_group_label.text()
+    assert "可用來源" in workspace.source_route_group_label.text()
     assert "非推薦" in workspace.source_route_group_label.text()
     assert "篩選用，非推薦" in workspace.condition_recipe_group_label.text()
     assert workspace.condition_recipe_buttons["ma5_20_golden_cross"].text() == "均線｜MA5 上穿 MA20"
@@ -873,6 +873,12 @@ def test_quick_routes_require_exact_mounted_source_class_and_show_missing_reason
     revenue = workspace.quick_route_buttons["official_technical_revenue"]
     composite = workspace.quick_route_buttons["official_technical_price"]
     price = workspace.quick_route_buttons["price_universe"]
+    assert "可用來源" in workspace.source_route_group_label.text()
+    assert "篩選用，非推薦" in workspace.source_route_group_label.text()
+    assert "官方名單＋技術＋月營收" in revenue.text()
+    assert "官方名單＋技術＋價格" in composite.text()
+    assert revenue.accessibleName() == "開啟官方名單＋技術＋月營收來源頁"
+    assert revenue.minimumHeight() >= 32
     assert not revenue.isEnabled()
     assert not composite.isEnabled()
     assert not price.isEnabled()

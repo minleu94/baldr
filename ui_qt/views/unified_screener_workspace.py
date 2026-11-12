@@ -507,21 +507,36 @@ class UnifiedScreenerWorkspace:
             card.setMinimumWidth(0)
             card.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
             workflow_layout.addWidget(card, 1)
-        self.source_routes = QHBoxLayout()
-        self.source_route_group_label = QLabel("來源篩選捷徑（非推薦）")
+        self.source_routes = QVBoxLayout()
+        self.source_routes.setContentsMargins(4, 2, 4, 2)
+        self.source_routes.setSpacing(4)
+        self.source_route_group_label = QLabel("可用來源（篩選用，非推薦）")
         self.source_route_group_label.setObjectName("unifiedScreenerSourceGroupLabel")
+        self.source_route_group_label.setStyleSheet(
+            f"color: {MIDNIGHT_ANALYST.text_primary}; font-weight: 700;"
+        )
         self.source_routes.addWidget(self.source_route_group_label)
+        source_button_row = QHBoxLayout()
+        source_button_row.setContentsMargins(0, 0, 0, 0)
+        source_button_row.setSpacing(6)
         self.quick_route_buttons: dict[str, QPushButton] = {}
         for key, label in (
-            ("official_technical_revenue", "官方＋技術＋月營收"),
-            ("official_technical_price", "官方＋技術＋價格"),
+            ("official_technical_revenue", "官方名單＋技術＋月營收"),
+            ("official_technical_price", "官方名單＋技術＋價格"),
             ("price_universe", "價格母體"),
         ):
             button = QPushButton(label)
             button.setObjectName(f"unifiedScreenerRoute_{key}")
-            button.setToolTip("開啟既有來源條件頁；這是篩選入口，不是推薦，也不會自動執行查詢。")
+            button.setAccessibleName(f"開啟{label}來源頁")
+            button.setMinimumHeight(32)
+            button.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+            button.setToolTip(
+                f"前往{label}來源頁；需在來源頁明選並核驗保存資料，再自行執行查詢。"
+                "此入口不是推薦，也不會自動套用條件或執行查詢。"
+            )
             self.quick_route_buttons[key] = button
-            self.source_routes.addWidget(button)
+            source_button_row.addWidget(button, 1)
+        self.source_routes.addLayout(source_button_row)
         quick_routes_header = QHBoxLayout()
         self.condition_recipe_group_label = QLabel("研究條件捷徑（篩選用，非推薦）")
         self.condition_recipe_group_label.setObjectName("unifiedScreenerConditionGroupLabel")
@@ -595,7 +610,7 @@ class UnifiedScreenerWorkspace:
         quick_routes_header.addWidget(self.header_more_button)
         self.quick_routes.addLayout(self.condition_recipe_layout)
         self.condition_recipe_explanation = QLabel(
-            "這三項是單一技術條件捷徑，不是完整策略或推薦；可用上方來源選單查看其他篩選方式。"
+            "這三項是單一技術條件捷徑，不是完整策略或推薦；可用上方「研究線索篩選來源」選單查看其他篩選方式。"
         )
         self.condition_recipe_explanation.setObjectName("unifiedScreenerConditionExplanation")
         self.condition_recipe_explanation.setWordWrap(True)
@@ -627,6 +642,7 @@ class UnifiedScreenerWorkspace:
         layout.addWidget(self.entry_guidance)
         layout.addWidget(self.workflow_panel)
         layout.addLayout(self.quick_routes)
+        layout.addLayout(self.source_routes)
         scope_funnel_row = QHBoxLayout()
         scope_funnel_row.setContentsMargins(0, 0, 0, 0)
         scope_funnel_row.setSpacing(8)
@@ -640,7 +656,6 @@ class UnifiedScreenerWorkspace:
             "資料日期、來源版本與可用條件", collapsed=True
         )
         self._compact_disclosure(self.source_details)
-        self.source_details.content_layout.addLayout(self.source_routes)
         self.source_details.content_layout.addWidget(self.banner)
         self.source_details.content_layout.addWidget(self.unavailable_conditions)
         layout.addWidget(self.source_details)

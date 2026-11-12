@@ -649,6 +649,12 @@ class WorkbenchDailyEvidence:
     # 追加在 DTO 尾端，以保留舊 positional caller 的相容性。
     research_fallback: ResearchFallbackPacket | None = None
     candidate_exclusion_summaries: tuple[str, ...] = ()
+    # Exact identity of the persisted Daily Decision snapshot shared with the
+    # Market Overview page. Never infer it from a matching date alone.
+    decision_snapshot_id: str | None = None
+    decision_snapshot_hash: str | None = None
+    decision_snapshot_created_at: str | None = None
+    shared_decision_headline: str | None = None
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "status", str(self.status or "unknown"))
@@ -693,6 +699,16 @@ class WorkbenchDailyEvidence:
             "candidate_exclusion_summaries",
             _normalize_strings(self.candidate_exclusion_summaries),
         )
+        for field_name in (
+            "decision_snapshot_id",
+            "decision_snapshot_hash",
+            "decision_snapshot_created_at",
+            "shared_decision_headline",
+        ):
+            value = getattr(self, field_name)
+            if value is not None:
+                normalized = str(value).strip()
+                object.__setattr__(self, field_name, normalized or None)
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -748,6 +764,10 @@ class WorkbenchDailyEvidence:
             "candidate_exclusion_summaries": list(
                 self.candidate_exclusion_summaries
             ),
+            "decision_snapshot_id": self.decision_snapshot_id,
+            "decision_snapshot_hash": self.decision_snapshot_hash,
+            "decision_snapshot_created_at": self.decision_snapshot_created_at,
+            "shared_decision_headline": self.shared_decision_headline,
             "journey_steps": [item.to_dict() for item in self.journey_steps],
             "warnings": list(self.warnings),
             "diagnostics": list(self.diagnostics),

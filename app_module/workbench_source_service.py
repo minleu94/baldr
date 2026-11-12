@@ -12,7 +12,17 @@ import sqlite3
 import time
 from typing import Any, Callable
 
-from app_module.decision_desk_dtos import DecisionDeskSnapshot, DecisionDeskQuality, RecommendationDeskSummary
+from app_module.decision_desk_dtos import (
+    DecisionDeskActionSummary,
+    DecisionDeskSectorCard,
+    DecisionDeskSectorFocus,
+    DecisionDeskStockCard,
+    DecisionDeskStockFocus,
+    DecisionDeskSnapshot,
+    DecisionDeskQuality,
+    RecommendationDeskSummary,
+    decision_snapshot_headline,
+)
 from app_module.decision_capture_status_reader import read_decision_capture_status
 from app_module.decision_desk_snapshot_storage_dtos import StoredDecisionDeskSnapshot
 from app_module.pre_v2_readiness_service import (
@@ -235,7 +245,7 @@ class WorkbenchSourceService:
         recommendation_read_session = _WorkbenchRecommendationReadSession(
             self.recommendation_queries
         )
-        decision_snapshot, source_diagnostics = self._load_decision_snapshot(
+        decision_snapshot, source_diagnostics, stored_decision_snapshot = self._load_decision_snapshot_with_identity(
             decision_date,
             today=evaluation_date,
         )
@@ -303,6 +313,15 @@ class WorkbenchSourceService:
                 requested_decision_date=dashboard.as_of_date.isoformat(),
             )
         )
+        if daily_evidence is not None and stored_decision_snapshot is not None:
+            shared_headline = decision_snapshot_headline(decision_snapshot)
+            daily_evidence = replace(
+                daily_evidence,
+                decision_snapshot_id=stored_decision_snapshot.snapshot_id,
+                decision_snapshot_hash=stored_decision_snapshot.snapshot_hash,
+                decision_snapshot_created_at=stored_decision_snapshot.created_at,
+                shared_decision_headline=shared_headline,
+            )
         check_read_cancelled()
         advice_dashboard = self._compose_scheduled_candidate_advice(
             recommendation_read_model,
@@ -826,6 +845,22 @@ class WorkbenchSourceService:
         *,
         today: date | None = None,
     ) -> tuple[DecisionDeskSnapshot | None, list[str]]:
+        snapshot, diagnostics, _stored = self._load_decision_snapshot_with_identity(
+            decision_date,
+            today=today,
+        )
+        return snapshot, diagnostics
+
+    def _load_decision_snapshot_with_identity(
+        self,
+        decision_date: str | None,
+        *,
+        today: date | None = None,
+    ) -> tuple[
+        DecisionDeskSnapshot | None,
+        list[str],
+        StoredDecisionDeskSnapshot | None,
+    ]:
         diagnostics: list[str] = []
         today = today or _as_taipei_datetime(self._clock()).date()
         cutoff_date, requested_future_date = _bounded_decision_date(decision_date, today)
@@ -833,7 +868,7 @@ class WorkbenchSourceService:
             with closing(_connect_read_only(self.evidence_db_path)) as conn:
                 if not _table_exists(conn, "decision_desk_snapshots"):
                     diagnostics.append("decision_desk_snapshots_table_missing")
-                    return None, diagnostics
+                    return None, diagnostics, None
                 future_rows = conn.execute(
                     """
                     SELECT DISTINCT decision_date
@@ -866,44 +901,22 @@ class WorkbenchSourceService:
                 ).fetchone()
         except FileNotFoundError as exc:
             diagnostics.append(f"decision_desk_snapshot_db_missing:{exc}")
-            return None, diagnostics
+            return None, diagnostics, None
         except sqlite3.Error as exc:
             check_read_cancelled()
             diagnostics.append(f"decision_desk_snapshot_unavailable:{exc}")
-            return None, diagnostics
+            return None, diagnostics, None
 
         if row is None:
             diagnostics.append("decision_desk_snapshot_missing")
-            return None, diagnostics
+            return None, diagnostics, None
         try:
             stored = _row_to_stored_snapshot(dict(row))
-            snapshot = stored.to_decision_desk_snapshot()
-            payload = stored.metadata_json.get("loop_snapshot")
-            if payload is not None:
-                if not isinstance(payload, dict):
-                    raise ValueError("loop_snapshot 必須為 object")
-                recommendation = payload.get("recommendations")
-                summary = None
-                if recommendation is not None:
-                    if not isinstance(recommendation, dict):
-                        raise ValueError("recommendations 必須為 object")
-                    recommendation_date = date.fromisoformat(recommendation["as_of_date"]) if recommendation.get("as_of_date") else None
-                    if recommendation_date is not None and recommendation_date > snapshot.as_of_date:
-                        raise ValueError("保存推薦日期晚於快照決策日")
-                    summary = RecommendationDeskSummary(
-                        as_of_date=recommendation_date, quality=DecisionDeskQuality(recommendation["quality"]),
-                        warnings=tuple(recommendation.get("warnings", ())), result_id=str(recommendation.get("result_id", "")),
-                        stock_codes=tuple(recommendation.get("stock_codes", ())), profile_id=str(recommendation.get("profile_id", "")),
-                        context=deepcopy(recommendation.get("context", {})),
-                    )
-                lineage = payload.get("source_lineage", {})
-                if not isinstance(lineage, dict):
-                    raise ValueError("source_lineage 必須為 object")
-                snapshot = replace(snapshot, recommendations=summary, source_lineage=deepcopy(lineage))
-            return snapshot, diagnostics
+            snapshot = _stored_decision_snapshot_to_view(stored)
+            return snapshot, diagnostics, stored
         except (KeyError, TypeError, ValueError, json.JSONDecodeError) as exc:
             diagnostics.append(f"decision_desk_snapshot_degraded:{exc}")
-            return None, diagnostics
+            return None, diagnostics, None
 
     def _load_market_data_as_of_dates(
         self,
@@ -1106,6 +1119,122 @@ def _row_to_stored_snapshot(row: dict[str, Any]) -> StoredDecisionDeskSnapshot:
         metadata_json=_json_value(row["metadata_json"], {}),
         snapshot_status=str(row["snapshot_status"]),
         created_at=str(row["created_at"]),
+    )
+
+
+def _stored_decision_snapshot_to_view(
+    stored: StoredDecisionDeskSnapshot,
+) -> DecisionDeskSnapshot:
+    """Restore persisted fields for both Workbench and Daily Decision surfaces."""
+
+    snapshot = stored.to_decision_desk_snapshot()
+    payload = stored.metadata_json.get("loop_snapshot")
+    if payload is None:
+        return snapshot
+    if not isinstance(payload, dict):
+        raise ValueError("loop_snapshot 必須為 object")
+
+    recommendation = payload.get("recommendations")
+    summary = None
+    if recommendation is not None:
+        if not isinstance(recommendation, dict):
+            raise ValueError("recommendations 必須為 object")
+        recommendation_date = (
+            date.fromisoformat(recommendation["as_of_date"])
+            if recommendation.get("as_of_date")
+            else None
+        )
+        if recommendation_date is not None and recommendation_date > snapshot.as_of_date:
+            raise ValueError("保存推薦日期晚於快照決策日")
+        summary = RecommendationDeskSummary(
+            as_of_date=recommendation_date,
+            quality=DecisionDeskQuality(recommendation["quality"]),
+            warnings=tuple(recommendation.get("warnings", ())),
+            result_id=str(recommendation.get("result_id", "")),
+            stock_codes=tuple(recommendation.get("stock_codes", ())),
+            profile_id=str(recommendation.get("profile_id", "")),
+            context=deepcopy(recommendation.get("context", {})),
+        )
+
+    action_payload = payload.get("action_summary")
+    action = None
+    if action_payload is not None:
+        if not isinstance(action_payload, dict):
+            raise ValueError("action_summary 必須為 object")
+        action = DecisionDeskActionSummary(
+            action_level=str(action_payload.get("action_level", "unknown")),
+            headline=str(action_payload.get("headline", "")),
+            research_mode_note=str(action_payload.get("research_mode_note", "")),
+            reasons=tuple(action_payload.get("reasons", ())),
+            warnings=tuple(action_payload.get("warnings", ())),
+        )
+
+    sector_payload = payload.get("sector_focus")
+    sector_focus = None
+    if sector_payload is not None:
+        if not isinstance(sector_payload, dict):
+            raise ValueError("sector_focus 必須為 object")
+
+        def sector_cards(key: str) -> tuple[DecisionDeskSectorCard, ...]:
+            raw_cards = sector_payload.get(key, ())
+            if not isinstance(raw_cards, (list, tuple)):
+                raise ValueError(f"sector_focus.{key} 必須為清單")
+            return tuple(
+                DecisionDeskSectorCard(
+                    sector_name=str(item.get("sector_name", "")),
+                    role=str(item.get("role", "")),
+                    reason=str(item.get("reason", "")),
+                    quality=DecisionDeskQuality(item.get("quality", "missing")),
+                    target_tab=item.get("target_tab"),
+                )
+                for item in raw_cards
+                if isinstance(item, dict)
+            )
+
+        sector_focus = DecisionDeskSectorFocus(
+            priority_sectors=sector_cards("priority_sectors"),
+            risk_sectors=sector_cards("risk_sectors"),
+        )
+
+    stock_payload = payload.get("stock_focus")
+    stock_focus = None
+    if stock_payload is not None:
+        if not isinstance(stock_payload, dict):
+            raise ValueError("stock_focus 必須為 object")
+
+        def stock_cards(key: str) -> tuple[DecisionDeskStockCard, ...]:
+            raw_cards = stock_payload.get(key, ())
+            if not isinstance(raw_cards, (list, tuple)):
+                raise ValueError(f"stock_focus.{key} 必須為清單")
+            return tuple(
+                DecisionDeskStockCard(
+                    stock_code=str(item.get("stock_code", "")),
+                    stock_name=str(item.get("stock_name", "")),
+                    role=str(item.get("role", "")),
+                    reason=str(item.get("reason", "")),
+                    source=str(item.get("source", "")),
+                    drilldown_target=str(item.get("drilldown_target", "smart_money")),
+                    quality=DecisionDeskQuality(item.get("quality", "observed")),
+                )
+                for item in raw_cards
+                if isinstance(item, dict)
+            )
+
+        stock_focus = DecisionDeskStockFocus(
+            priority_stocks=stock_cards("priority_stocks"),
+            risk_stocks=stock_cards("risk_stocks"),
+        )
+
+    lineage = payload.get("source_lineage", {})
+    if not isinstance(lineage, dict):
+        raise ValueError("source_lineage 必須為 object")
+    return replace(
+        snapshot,
+        action_summary=action,
+        sector_focus=sector_focus,
+        stock_focus=stock_focus,
+        recommendations=summary,
+        source_lineage=deepcopy(lineage),
     )
 
 

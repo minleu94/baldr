@@ -23,8 +23,11 @@ from app_module.decision_desk_dtos import (
     DecisionDeskRiskPromptSummary,
     DecisionDeskSnapshot,
     RelativeStrengthLiquiditySummary,
+    decision_snapshot_headline,
 )
 from app_module.decision_desk_service import DecisionDeskSnapshotBuilder
+from app_module.decision_desk_snapshot_repository import DecisionDeskSnapshotRepository
+from app_module.decision_desk_snapshot_storage_dtos import StoredDecisionDeskSnapshot
 from app_module.watchlist_trigger_presentation import format_watchlist_trigger_review
 from app_module.decision_presentation import (
     DecisionPresentationService,
@@ -68,7 +71,7 @@ def _market_regime_source_data_date(section: Any) -> str:
 
 
 class DecisionDeskView(QWidget):
-    """每日決策工作台：只透過 DecisionDeskSnapshotBuilder 取得快照。"""
+    """每日決策工作台：正式入口讀取首頁共用保存版，舊入口可用 builder。"""
 
     stockResearchRequested = Signal(object)
     savedRecommendationRequested = Signal(str)
@@ -83,9 +86,12 @@ class DecisionDeskView(QWidget):
         parent=None,
         presentation_service: DecisionPresentationService | None = None,
         clock: Callable[[], datetime] | None = None,
+        snapshot_repository: DecisionDeskSnapshotRepository | None = None,
     ):
         super().__init__(parent)
         self.decision_desk_builder = decision_desk_builder or DecisionDeskSnapshotBuilder()
+        self.snapshot_repository = snapshot_repository
+        self._last_stored_snapshot: StoredDecisionDeskSnapshot | None = None
         self._clock = clock
         self._historical_date_pinned = as_of_date is not None
         self.as_of_date = (
@@ -201,7 +207,13 @@ class DecisionDeskView(QWidget):
         title_layout.addWidget(InfoButton("market_overview", self))
         title_layout.addStretch()
 
-        self.refresh_btn = QPushButton("更新決策摘要")
+        self.refresh_btn = QPushButton(
+            "重新讀取保存決策" if self.snapshot_repository is not None else "更新決策摘要"
+        )
+        if self.snapshot_repository is not None:
+            self.refresh_btn.setToolTip(
+                "讀取首頁共用的最近保存決策版本；不會即時計算或寫入新快照。"
+            )
         self.refresh_btn.setProperty("variant", "primary")
         self.refresh_btn.clicked.connect(self.refresh_snapshot)
         title_layout.addWidget(self.refresh_btn)
@@ -849,6 +861,7 @@ class DecisionDeskView(QWidget):
             if current_date != self.as_of_date:
                 self.as_of_date = current_date
                 self._last_snapshot = None
+                self._last_stored_snapshot = None
                 self._display_pending_snapshot()
         self._refresh_generation += 1
         if self.async_refresh:
@@ -966,7 +979,12 @@ class DecisionDeskView(QWidget):
         request_date = self.as_of_date
         generation = self._refresh_generation
         self._worker_generation = generation
-        worker = TaskWorker(self.decision_desk_builder.build_snapshot, request_date)
+        worker = TaskWorker(
+            self._read_shared_saved_snapshot
+            if self.snapshot_repository is not None
+            else self.decision_desk_builder.build_snapshot,
+            request_date,
+        )
         self._refresh_worker = worker
         worker.finished.connect(lambda snapshot: self._on_refresh_worker_finished(snapshot, generation, request_date))
         worker.error.connect(lambda error: self._on_refresh_worker_error(error, generation, request_date))
@@ -1002,15 +1020,30 @@ class DecisionDeskView(QWidget):
         if generation is not None and generation != self._worker_generation:
             return
         if (generation is None or generation == self._refresh_generation) and (request_date is None or request_date == self.as_of_date):
-            self._last_snapshot = snapshot
-            self._render_snapshot(snapshot)
+            if self.snapshot_repository is not None:
+                if snapshot is None:
+                    self._last_snapshot = None
+                    self._last_stored_snapshot = None
+                    self._display_missing_shared_snapshot()
+                else:
+                    stored, restored = snapshot
+                    self._last_snapshot = restored
+                    self._last_stored_snapshot = stored
+                    self._render_snapshot(restored, stored_snapshot=stored)
+            else:
+                self._last_snapshot = snapshot
+                self._last_stored_snapshot = None
+                self._render_snapshot(snapshot)
         self._release_refresh_worker()
 
     def _on_refresh_worker_error(self, error_message: str, generation: int | None = None, request_date: date | None = None) -> None:
         if generation is not None and generation != self._worker_generation:
             return
         if (generation is None or generation == self._refresh_generation) and (request_date is None or request_date == self.as_of_date):
-            self._display_exception_snapshot(error_message)
+            if self.snapshot_repository is not None:
+                self._display_missing_shared_snapshot(error_message)
+            else:
+                self._display_exception_snapshot(error_message)
         self._release_refresh_worker()
 
     def _on_refresh_worker_cancelled(self, generation: int | None = None) -> None:
@@ -1052,23 +1085,82 @@ class DecisionDeskView(QWidget):
     def _refresh_snapshot(self) -> None:
         request_date = self.as_of_date
         try:
-            snapshot = self.decision_desk_builder.build_snapshot(request_date)
+            snapshot = (
+                self._read_shared_saved_snapshot(request_date)
+                if self.snapshot_repository is not None
+                else self.decision_desk_builder.build_snapshot(request_date)
+            )
         except Exception as exc:
-            self._display_exception_snapshot(str(exc))
+            if self.snapshot_repository is not None:
+                self._display_missing_shared_snapshot(str(exc))
+            else:
+                self._display_exception_snapshot(str(exc))
             return
 
         if self.as_of_date == request_date:
-            self._last_snapshot = snapshot
-            self._render_snapshot(snapshot)
+            if self.snapshot_repository is not None:
+                if snapshot is None:
+                    self._last_snapshot = None
+                    self._last_stored_snapshot = None
+                    self._display_missing_shared_snapshot()
+                else:
+                    stored, restored = snapshot
+                    self._last_snapshot = restored
+                    self._last_stored_snapshot = stored
+                    self._render_snapshot(restored, stored_snapshot=stored)
+            else:
+                self._last_snapshot = snapshot
+                self._last_stored_snapshot = None
+                self._render_snapshot(snapshot)
 
-    def _render_snapshot(self, snapshot: DecisionDeskSnapshot) -> None:
+    def _read_shared_saved_snapshot(
+        self, requested_date: date
+    ) -> tuple[StoredDecisionDeskSnapshot, DecisionDeskSnapshot] | None:
+        repository = self.snapshot_repository
+        if repository is None:
+            raise RuntimeError("shared_decision_snapshot_repository_required")
+        stored = repository.latest_before_or_on(requested_date.isoformat())
+        if stored is None:
+            return None
+        snapshot = repository.load_loop_snapshot(stored.snapshot_id)
+        if snapshot is None:
+            snapshot = stored.to_decision_desk_snapshot()
+        return stored, snapshot
+
+    def _display_missing_shared_snapshot(self, detail: str = "") -> None:
+        self._display_pending_snapshot()
+        self.overall_status_label.setText("尚無可共用的保存決策")
+        self.generated_at_label.setText(
+            f"保存決策：截至 {self.as_of_date.isoformat()} 尚未找到可用版本\n"
+            "首頁也不會顯示即時重算結論；請先產生並保存決策版本。"
+        )
+        self.action_headline_label.setText("市場結論：尚無可共用的保存快照")
+        self.action_note_label.setText(
+            "此頁只讀取首頁共用的保存決策；目前沒有保存版本，因此不呈現即時重算內容。"
+        )
+        self.warning_summary_label.setText(
+            "保存決策尚未載入；這不代表市場資料為零或沒有風險。"
+            + (f"讀取狀態：{detail}" if detail else "")
+        )
+        self.warning_summary_label.show()
+
+    def _render_snapshot(
+        self,
+        snapshot: DecisionDeskSnapshot,
+        *,
+        stored_snapshot: StoredDecisionDeskSnapshot | None = None,
+    ) -> None:
         self._render_saved_recommendation(snapshot.recommendations)
         self._render_answer_first_dashboard(snapshot)
         self._set_industry_focus_buttons(snapshot.sector_rotation, snapshot.as_of_date)
         self.market_breadth_row.show()
         self._render_industry_strength_chart(snapshot.sector_rotation, snapshot.as_of_date)
         self._render_market_data_visibility(snapshot.market_data_visibility)
-        self.overall_status_label.setText("摘要已載入")
+        self.overall_status_label.setText(
+            "首頁共用保存版已載入"
+            if stored_snapshot is not None
+            else "摘要已載入"
+        )
         assessment_day = self.as_of_date.isoformat()
         snapshot_day = snapshot.as_of_date.isoformat()
         self.snapshot_date_mismatch_label.setText(
@@ -1083,12 +1175,24 @@ class DecisionDeskView(QWidget):
             f"快照判讀日：{snapshot_day}｜結構版本：v{snapshot.schema_version}\n"
             f"來源市場資料日：{_market_regime_source_data_date(snapshot.market_regime)}｜"
             f"建立時間：{snapshot.generated_at.strftime('%Y-%m-%d %H:%M %z').strip()}"
-            f"{assessment_notice}"
+            + (
+                f"\n首頁共用保存 ID：{stored_snapshot.snapshot_id}"
+                if stored_snapshot is not None
+                else "\n即時重建｜非首頁共用保存版"
+            )
+            + f"{assessment_notice}"
         )
         self.generated_at_label.setToolTip(
             f"本次評估日（台北）：{assessment_day}\n"
             f"快照判讀日：{snapshot_day}\n"
             f"原始產生時間：{snapshot.generated_at.isoformat()}"
+            + (
+                f"\n保存快照 ID：{stored_snapshot.snapshot_id}"
+                f"\n保存快照雜湊：{stored_snapshot.snapshot_hash}"
+                f"\n保存時間：{stored_snapshot.created_at}"
+                if stored_snapshot is not None
+                else ""
+            )
         )
         self.overall_quality_badge.setText(self._quality_label(snapshot.overall_quality))
         self.overall_quality_badge.set_quality(self._quality_token(snapshot.overall_quality))
@@ -1725,9 +1829,11 @@ class DecisionDeskView(QWidget):
     def _render_answer_first_dashboard(self, snapshot: DecisionDeskSnapshot) -> None:
         action = getattr(snapshot, "action_summary", None)
         if action is None:
-            self.action_headline_label.setText("市場結論：尚未產生")
+            self.action_headline_label.setText(decision_snapshot_headline(snapshot))
             self.action_headline_label.setToolTip("")
-            self.action_note_label.setText("研究模式：以下為市場與籌碼輔助判讀，不是交易建議。")
+            self.action_note_label.setText(
+                "研究模式：此摘要只由同一份保存快照的市場狀態與廣度欄位整理，不是交易建議。"
+            )
         else:
             self.action_headline_label.setText(
                 action.headline.replace("今日主結論", "市場結論").replace("今日", "該日")

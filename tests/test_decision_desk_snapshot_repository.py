@@ -4,6 +4,7 @@ from dataclasses import replace
 from datetime import date, datetime
 
 from app_module.decision_desk_dtos import (
+    DecisionDeskActionSummary,
     DecisionDeskQuality,
     DecisionDeskRiskPrompt,
     DecisionDeskRiskPromptSummary,
@@ -197,6 +198,25 @@ def test_read_only_repository_never_creates_missing_db_or_schema(tmp_path):
     assert repository.list_snapshots() == []
     assert repository.latest_before_or_on(date(2026, 7, 1)) is None
     assert not missing_db.exists()
+
+
+def test_loop_snapshot_restores_shared_answer_first_payload(tmp_path):
+    repository = DecisionDeskSnapshotRepository(_config(tmp_path))
+    snapshot = replace(
+        _snapshot(),
+        action_summary=DecisionDeskActionSummary(
+            action_level="watch",
+            headline="市場條件尚未確認，維持觀察。",
+            research_mode_note="研究用，不是交易指令。",
+            reasons=("資料來源已保存",),
+        ),
+    )
+    stored = repository.save_loop_snapshot(snapshot)
+
+    restored = repository.load_loop_snapshot(stored.snapshot_id)
+
+    assert restored is not None
+    assert restored.action_summary == snapshot.action_summary
 
 
 def test_industry_strength_payload_roundtrips_through_stored_snapshot():

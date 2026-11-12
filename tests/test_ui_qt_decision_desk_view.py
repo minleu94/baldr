@@ -6,6 +6,7 @@ from dataclasses import replace
 from zoneinfo import ZoneInfo
 
 import sys
+from types import SimpleNamespace
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
@@ -35,6 +36,7 @@ from app_module.decision_desk_dtos import (
     RecommendationDeskSummary,
 )
 from app_module.decision_desk_service import DecisionDeskSnapshotBuilder
+from app_module.decision_desk_snapshot_repository import DecisionDeskSnapshotRepository
 from app_module.exceptions import BacktestCancelledError
 from app_module.market_data_visibility_dtos import (
     CurrentFundamentalObservationsSummary,
@@ -194,6 +196,60 @@ def test_decision_desk_view_initialization_does_not_call_builder():
 
     assert builder.calls == []
     assert "尚未載入" in view.overall_status_label.text()
+
+
+def test_decision_desk_reads_shared_saved_snapshot_without_rebuilding(tmp_path):
+    app()
+    snapshot = replace(
+        _snapshot(),
+        action_summary=DecisionDeskActionSummary(
+            action_level="watch",
+            headline="市場條件尚未確認，維持觀察。",
+            research_mode_note="研究用，不是交易指令。",
+        ),
+    )
+    repository = DecisionDeskSnapshotRepository(
+        SimpleNamespace(db_file=tmp_path / "decision.db")
+    )
+    stored = repository.save_loop_snapshot(snapshot)
+    builder = FakeBuilder(snapshot)
+    view = DecisionDeskView(
+        builder,
+        as_of_date=snapshot.as_of_date,
+        auto_refresh=False,
+        async_refresh=False,
+        snapshot_repository=repository,
+    )
+
+    view.refresh_snapshot()
+
+    assert builder.calls == []
+    assert "首頁共用保存 ID" in view.generated_at_label.text()
+    assert stored.snapshot_id in view.generated_at_label.text()
+    assert "市場條件尚未確認，維持觀察。" in view.action_headline_label.text()
+    assert view.overall_status_label.text() == "首頁共用保存版已載入"
+
+
+def test_decision_desk_missing_shared_snapshot_does_not_render_live_builder(tmp_path):
+    app()
+    snapshot = _snapshot()
+    repository = DecisionDeskSnapshotRepository(
+        SimpleNamespace(db_file=tmp_path / "missing.db")
+    )
+    builder = FakeBuilder(snapshot)
+    view = DecisionDeskView(
+        builder,
+        as_of_date=snapshot.as_of_date,
+        auto_refresh=False,
+        async_refresh=False,
+        snapshot_repository=repository,
+    )
+
+    view.refresh_snapshot()
+
+    assert builder.calls == []
+    assert view.action_headline_label.text() == "市場結論：尚無可共用的保存快照"
+    assert "尚未找到可用版本" in view.generated_at_label.text()
 
 
 def test_decision_desk_default_date_uses_taipei_across_host_midnight(monkeypatch):
@@ -373,6 +429,7 @@ def test_decision_desk_view_refresh_calls_builder_and_renders_snapshot():
     assert builder.calls == [target_date]
     assert view.overall_status_label.text() == "摘要已載入"
     assert "2026-06-15" in view.generated_at_label.text()
+    assert view.action_headline_label.text() == "市場結論：積極研究，市場廣度偏強"
 
 
 def test_decision_desk_shows_mismatched_assessment_and_snapshot_dates():
@@ -392,6 +449,17 @@ def test_decision_desk_shows_mismatched_assessment_and_snapshot_dates():
     view.as_of_date = date(2026, 6, 15)
     view._render_snapshot(_snapshot())
     assert view.snapshot_date_mismatch_label.isHidden()
+    view.close()
+
+
+def test_saved_snapshot_without_action_summary_uses_its_own_market_fields():
+    app()
+    snapshot = replace(_snapshot(), action_summary=None)
+    view = rendered_view(FakeBuilder(snapshot), as_of_date=snapshot.as_of_date)
+
+    assert view.action_headline_label.text() == (
+        "保存市場摘要：風險中性；上漲 120、下跌 80、平盤 20。此摘要不是交易建議。"
+    )
     view.close()
 
 

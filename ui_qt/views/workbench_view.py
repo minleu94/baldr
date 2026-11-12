@@ -1988,30 +1988,31 @@ class UnifiedDecisionWorkbenchView(QWidget):
             self._render_home_candidate_preview(None)
         else:
             rows, warning_text = self._guided_rows_for_dashboard(dashboard)
-            snapshot_date = _optional_date_text(dashboard.snapshot_date)
-            market_date = _optional_date_text(dashboard.market_data_as_of_date)
             evaluation_date = _optional_date_text(dashboard.evaluation_date)
-            freshness_note = "（請確認最新狀態）" if self._dashboard_stale else ""
-            self.guided_date_label.setText(
-                f"保存快照日：{snapshot_date}｜行情截至：{market_date}｜"
-                f"台北評估日：{evaluation_date}｜"
-                f"{_latest_capture_overview_text(dashboard)}{freshness_note}"
-            )
             daily = dashboard.daily_evidence
-            headline = _guided_compact(
-                _home_public_text(getattr(daily, "headline", "")) if daily else "",
-                "市場與資料重點請依下方四列確認。",
-                132,
-            )
-            next_action = _guided_compact(
-                _home_public_text(_home_next_action(getattr(daily, "next_action", "") if daily else "")),
-                "先確認資料狀態，再查看主要重點。",
-                132,
-            )
+            shared_id = getattr(daily, "decision_snapshot_id", None) if daily else None
+            if shared_id:
+                headline = _guided_compact(
+                    _home_public_text(getattr(daily, "shared_decision_headline", "") or ""),
+                    "這份保存決策未包含精簡結論；請開啟市場總覽查看可核證據。",
+                    132,
+                )
+                next_action = "查看與市場總覽相同的保存決策和證據。"
+                created_at = str(getattr(daily, "decision_snapshot_created_at", "") or "")
+                created_display = created_at.replace("T", " ")[:16] or "時間未知"
+                identity_line = (
+                    f"共用決策 ID：{shared_id}｜建立：{created_display}｜"
+                    f"資料日：{getattr(daily, 'data_as_of_date', None) or '未知'}"
+                )
+            else:
+                headline = "目前沒有共用保存決策；舊保存內容不作為今日市場結論。"
+                next_action = "先查看市場總覽的保存決策狀態。"
+                identity_line = "共用決策：尚無可用保存版本｜市場結論：未知"
             self.guided_conclusion_label.setText(f"判讀結論：{headline}")
             self.guided_next_action_label.setText(f"主要下一步：{next_action}")
-            self.guided_conclusion_label.setToolTip(str(getattr(daily, "headline", "") or ""))
-            self.guided_next_action_label.setToolTip(str(getattr(daily, "next_action", "") or ""))
+            self.guided_conclusion_label.setToolTip(identity_line)
+            self.guided_next_action_label.setToolTip(identity_line)
+            self.guided_date_label.setText(f"{identity_line}｜台北評估日：{evaluation_date or '未知'}")
             self._render_home_candidate_preview(daily)
 
         self.guided_summary_model.set_rows(rows)
@@ -2946,14 +2947,9 @@ class UnifiedDecisionWorkbenchView(QWidget):
             return
 
         tone_status = daily.status
-        saved_result_exists = self._daily_saved_result_id() is not None
         self.daily_journey_section_title.setText(
-            "最近保存的判斷"
-            if saved_result_exists
-            else "最近一次判讀（尚無可回訪的保存結果）"
+            "候選與證據追蹤"
         )
-        # 此摘要可能同時包含不同來源的資料；整體 stale 不等同市場快照已過期。
-        # 使用中性的標題與來源狀態，避免把保存結果誤認為今天的新結論。
         headline = str(daily.headline or "未提供")
         for prefix in (f"{daily.decision_date}：", f"{daily.decision_date}:"):
             if headline.startswith(prefix):
@@ -2964,14 +2960,22 @@ class UnifiedDecisionWorkbenchView(QWidget):
             or str(daily.status).strip().lower() in {"stale", "future_blocked"}
         ) else ""
         self.daily_conclusion_label.setText(
-            f"{stale_marker}決策日 {daily.decision_date}｜{headline.replace('今日', '該日')}"
+            f"研究追蹤（非市場結論）｜{stale_marker}決策日 {daily.decision_date}｜"
+            f"{headline.replace('今日', '該日')}"
         )
         self.daily_conclusion_label.setToolTip(f"來源原文：{daily.headline}")
+        shared_snapshot_identity = (
+            f"共用市場決策 ID：{daily.decision_snapshot_id}｜"
+            f"雜湊：{daily.decision_snapshot_hash or '未知'}｜"
+            f"保存時間：{daily.decision_snapshot_created_at or '未知'}"
+            if daily.decision_snapshot_id
+            else "目前沒有可供首頁與市場總覽共用的保存快照。"
+        )
         self.daily_state_label.setText(
             f"狀態：{_daily_quality_text(daily.status)}｜"
             f"決策日：{daily.decision_date}｜資料日：{daily.data_as_of_date or '未知'}｜"
             "候選僅供人工研究，非交易指令。\n"
-            "此處與市場總覽可能使用不同快照；日期相同也不能確認為同一份。"
+            f"{shared_snapshot_identity}"
         )
         self._style_daily_state(tone_status)
         self.daily_market_card.value_label.setText(

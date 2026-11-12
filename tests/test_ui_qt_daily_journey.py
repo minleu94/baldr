@@ -165,7 +165,8 @@ def test_daily_journey_details_are_collapsed_until_requested_and_evidence_tab_is
     _app()
     view = UnifiedDecisionWorkbenchView(dashboard=_dashboard(), auto_refresh=False)
 
-    assert view.daily_journey_section_title.text() == "今日研究概況"
+    assert view.daily_journey_section_title.text() == "候選與證據追蹤"
+    assert "研究追蹤（非市場結論）" in view.daily_conclusion_label.text()
     assert view.daily_trace_label.isHidden() is True
     assert view.daily_metrics_layout.count() == 4
     assert "observed" not in view.daily_industry_card.value_label.text()
@@ -228,6 +229,37 @@ def test_daily_journey_details_are_collapsed_until_requested_and_evidence_tab_is
     assert view.subtabs.tabText(view.subtabs.currentIndex()) == "研究證據"
 
 
+def test_home_market_summary_uses_only_shared_saved_snapshot_identity() -> None:
+    _app()
+    base = _dashboard()
+    assert base.daily_evidence is not None
+    daily = replace(
+        base.daily_evidence,
+        decision_snapshot_id="dds_shared_123",
+        decision_snapshot_hash="sha256:shared",
+        decision_snapshot_created_at="2026-09-14T13:30:00+08:00",
+        shared_decision_headline="市場條件尚未確認，維持觀察。",
+    )
+    view = UnifiedDecisionWorkbenchView(
+        dashboard=replace(base, daily_evidence=daily), auto_refresh=False
+    )
+
+    assert "市場條件尚未確認，維持觀察。" in view.guided_conclusion_label.text()
+    assert "dds_shared_123" in view.guided_date_label.text()
+    assert "dds_shared_123" in view.daily_state_label.text()
+    view.close()
+
+
+def test_home_does_not_promote_daily_evidence_without_shared_identity() -> None:
+    _app()
+    view = UnifiedDecisionWorkbenchView(dashboard=_dashboard(), auto_refresh=False)
+
+    assert "目前沒有共用保存決策" in view.guided_conclusion_label.text()
+    assert "市場可讀；今日 1 檔研究候選" not in view.guided_conclusion_label.text()
+    assert "研究追蹤（非市場結論）" in view.daily_conclusion_label.text()
+    view.close()
+
+
 def test_daily_candidate_disclosure_remains_visible_for_empty_candidate_result() -> None:
     _app()
     daily = _dashboard().daily_evidence
@@ -280,7 +312,7 @@ def test_stale_candidate_is_plainly_marked_and_unknown_source_stays_unknown() ->
     )
 
     assert "過期" in view.daily_state_label.text()
-    assert "與市場總覽可能使用不同快照" in view.daily_state_label.text()
+    assert "目前沒有可供首頁與市場總覽共用的保存快照" in view.daily_state_label.text()
     assert "今日" not in view.daily_conclusion_label.text()
     assert "該日 1 檔" in view.daily_conclusion_label.text()
     assert view.daily_conclusion_label.text().count(daily.decision_date) == 1

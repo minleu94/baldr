@@ -180,6 +180,7 @@ from app_module.decision_desk_service import (
     DecisionDeskSnapshotBuilder,
     SavedRecommendationDeskProvider,
 )
+from app_module.decision_desk_snapshot_repository import DecisionDeskSnapshotRepository
 from app_module.market_data_visibility_service import MarketDataVisibilityService
 from ui_qt.views.decision_desk_view import DecisionDeskView
 from app_module.workbench_source_service import WorkbenchSourceService
@@ -2461,9 +2462,14 @@ class MainWindow(QMainWindow):
             print("[MainWindow] 開始建立每日決策來源...")
             _startup_step("正在建立每日決策")
             try:
+                self.decision_desk_snapshot_repository = DecisionDeskSnapshotRepository(
+                    self.config,
+                    read_only=True,
+                )
                 self.decision_desk_builder = self._create_decision_desk_builder()
                 decision_desk_view = DecisionDeskView(
                     decision_desk_builder=self.decision_desk_builder,
+                    snapshot_repository=self.decision_desk_snapshot_repository,
                     navigate_to_smart_money_callback=self.show_smart_money_flow_for_stock,
                     parent=self,
                 )

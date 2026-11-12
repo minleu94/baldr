@@ -55,7 +55,7 @@ def test_saved_recommendation_loop_survives_workbench_source_reload(tmp_path):
     snapshot = replace(snapshot, source_lineage={**snapshot.source_lineage,
         "portfolio_ledger": {"source_ledger_hash": "sha256:fixture", "candidate_only": True, "quality": "blocked"}})
     repository = DecisionDeskSnapshotRepository(settings)
-    repository.save_loop_snapshot(snapshot)
+    saved = repository.save_loop_snapshot(snapshot)
     before = sha256(settings.db_file.read_bytes()).hexdigest()
     loaded, diagnostics = WorkbenchSourceService(settings)._load_decision_snapshot("2026-05-20")
     assert diagnostics == []
@@ -63,6 +63,15 @@ def test_saved_recommendation_loop_survives_workbench_source_reload(tmp_path):
     assert loaded.source_lineage == snapshot.source_lineage
     assert loaded.recommendations.result_id == "frozen-id"
     assert loaded.recommendations.context["data_fingerprint"] == "sha256:known"
+    loaded_with_identity, identity_diagnostics, reference = (
+        WorkbenchSourceService(settings)._load_decision_snapshot_with_identity("2026-05-20")
+    )
+    assert identity_diagnostics == []
+    assert loaded_with_identity is not None
+    assert reference is not None
+    assert reference.snapshot_id == saved.snapshot_id
+    assert reference.snapshot_hash == saved.snapshot_hash
+    assert loaded_with_identity.action_summary == snapshot.action_summary
     assert sha256(settings.db_file.read_bytes()).hexdigest() == before
 
 

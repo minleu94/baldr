@@ -12,7 +12,16 @@ from typing import Any
 from app_module.decision_desk_snapshot_storage_dtos import StoredDecisionDeskSnapshot
 from app_module.research_run_dtos import canonical_json
 from app_module.evidence_event_service import utc_timestamp
-from app_module.decision_desk_dtos import DecisionDeskSnapshot, RecommendationDeskSummary, DecisionDeskQuality
+from app_module.decision_desk_dtos import (
+    DecisionDeskActionSummary,
+    DecisionDeskQuality,
+    DecisionDeskSectorCard,
+    DecisionDeskSectorFocus,
+    DecisionDeskSnapshot,
+    DecisionDeskStockCard,
+    DecisionDeskStockFocus,
+    RecommendationDeskSummary,
+)
 from app_module.decision_desk_snapshot_storage_dtos import build_stored_decision_desk_snapshot
 
 
@@ -155,7 +164,41 @@ class DecisionDeskSnapshotRepository:
                 stock_codes=tuple(recommendation.get("stock_codes", ())), profile_id=recommendation.get("profile_id", ""),
                 context=deepcopy(recommendation.get("context", {})),
             )
-        return replace(snapshot, recommendations=summary, source_lineage=deepcopy(payload.get("source_lineage", {})))
+        action_payload = payload.get("action_summary")
+        action = None
+        if isinstance(action_payload, dict):
+            action = DecisionDeskActionSummary(
+                action_level=str(action_payload.get("action_level", "unknown")),
+                headline=str(action_payload.get("headline", "")),
+                research_mode_note=str(action_payload.get("research_mode_note", "")),
+                reasons=tuple(action_payload.get("reasons", ())),
+                warnings=tuple(action_payload.get("warnings", ())),
+            )
+
+        sector_payload = payload.get("sector_focus")
+        sector_focus = None
+        if isinstance(sector_payload, dict):
+            sector_focus = DecisionDeskSectorFocus(
+                priority_sectors=_restore_sector_cards(sector_payload.get("priority_sectors")),
+                risk_sectors=_restore_sector_cards(sector_payload.get("risk_sectors")),
+            )
+
+        stock_payload = payload.get("stock_focus")
+        stock_focus = None
+        if isinstance(stock_payload, dict):
+            stock_focus = DecisionDeskStockFocus(
+                priority_stocks=_restore_stock_cards(stock_payload.get("priority_stocks")),
+                risk_stocks=_restore_stock_cards(stock_payload.get("risk_stocks")),
+            )
+
+        return replace(
+            snapshot,
+            recommendations=summary,
+            action_summary=action,
+            sector_focus=sector_focus,
+            stock_focus=stock_focus,
+            source_lineage=deepcopy(payload.get("source_lineage", {})),
+        )
 
     def get_snapshot(self, snapshot_id: str) -> StoredDecisionDeskSnapshot | None:
         return self._fetch_one("snapshot_id = ?", (snapshot_id,))
@@ -271,3 +314,37 @@ class DecisionDeskSnapshotRepository:
             snapshot_status=str(row["snapshot_status"]),
             created_at=str(row["created_at"]),
         )
+
+
+def _restore_sector_cards(raw_cards: Any) -> tuple[DecisionDeskSectorCard, ...]:
+    if not isinstance(raw_cards, (list, tuple)):
+        return ()
+    return tuple(
+        DecisionDeskSectorCard(
+            sector_name=str(item.get("sector_name", "")),
+            role=str(item.get("role", "")),
+            reason=str(item.get("reason", "")),
+            quality=DecisionDeskQuality(item.get("quality", "missing")),
+            target_tab=item.get("target_tab"),
+        )
+        for item in raw_cards
+        if isinstance(item, dict)
+    )
+
+
+def _restore_stock_cards(raw_cards: Any) -> tuple[DecisionDeskStockCard, ...]:
+    if not isinstance(raw_cards, (list, tuple)):
+        return ()
+    return tuple(
+        DecisionDeskStockCard(
+            stock_code=str(item.get("stock_code", "")),
+            stock_name=str(item.get("stock_name", "")),
+            role=str(item.get("role", "")),
+            reason=str(item.get("reason", "")),
+            source=str(item.get("source", "")),
+            drilldown_target=str(item.get("drilldown_target", "smart_money")),
+            quality=DecisionDeskQuality(item.get("quality", "observed")),
+        )
+        for item in raw_cards
+        if isinstance(item, dict)
+    )

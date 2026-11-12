@@ -723,3 +723,29 @@ class DecisionDeskSnapshot:
             "recommendations": self.recommendations.to_dict() if self.recommendations else None,
             "source_lineage": _as_dict(self.source_lineage),
         }
+
+
+def decision_snapshot_headline(snapshot: DecisionDeskSnapshot) -> str:
+    """Return a concise label derived only from fields in the saved snapshot."""
+
+    action = snapshot.action_summary
+    if action is not None and action.headline.strip():
+        return action.headline.strip()
+
+    regime = str(snapshot.market_regime.regime_label or "未知")
+    breadth = snapshot.market_breadth
+    advancing = breadth.advancing if breadth.advancing is not None else "未知"
+    declining = breadth.declining if breadth.declining is not None else "未知"
+    unchanged = breadth.unchanged if breadth.unchanged is not None else "未知"
+    has_evidence = (
+        snapshot.market_regime.regime_label is not None
+        or breadth.advancing is not None
+        or breadth.declining is not None
+        or breadth.unchanged is not None
+    )
+    if not has_evidence:
+        return "保存版尚無可讀市場摘要"
+    return (
+        f"保存市場摘要：{regime}；上漲 {advancing}、下跌 {declining}、"
+        f"平盤 {unchanged}。此摘要不是交易建議。"
+    )

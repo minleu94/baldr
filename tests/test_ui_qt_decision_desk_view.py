@@ -532,9 +532,13 @@ def test_decision_desk_view_renders_answer_first_dashboard():
         label.text()
         for label in view.stock_focus_button_container.findChildren(QLabel, "decisionDeskStockFocusEvidence")
     )
+    meta_text = " ".join(
+        label.text()
+        for label in view.stock_focus_button_container.findChildren(QLabel, "decisionDeskStockFocusMeta")
+    )
     assert "相對強勢名單" in evidence_text
     assert "持倉或觀察清單風險提示" in evidence_text
-    assert "資料日 未提供／未核驗" in evidence_text
+    assert "資料日 未提供／未核驗" in meta_text
     focus_layout = view.market_focus_panel.layout
     assert focus_layout.indexOf(view.market_focus_grid) < focus_layout.indexOf(
         view.stock_focus_heading

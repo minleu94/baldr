@@ -2002,14 +2002,36 @@ class DecisionDeskView(QWidget):
                 "risk": "風險提示",
             }.get(str(getattr(card, "role", "") or "").strip().lower(), "研究焦點")
             detail = QLabel(
-                f"{role_text}｜{getattr(card, 'reason', '') or '理由未提供'}｜"
-                f"品質 {self._quality_label(getattr(card, 'quality', 'UNKNOWN'))}｜"
-                f"來源 {getattr(card, 'source', '') or '未提供'}｜資料日 {date_text}"
+                f"{role_text}｜{getattr(card, 'reason', '') or '理由未提供'}"
             )
             detail.setObjectName("decisionDeskStockFocusEvidence")
             detail.setWordWrap(True)
             detail.setTextFormat(Qt.TextFormat.PlainText)
-            detail.setStyleSheet(f"color: {MIDNIGHT_ANALYST.text_secondary};")
+            detail.setStyleSheet(
+                f"color: {MIDNIGHT_ANALYST.text_primary}; font-size: 10pt; font-weight: 600;"
+            )
+            source_code = str(getattr(card, "source", "") or "").strip()
+            source_name = {
+                "relative_strength": "相對強勢資料",
+                "relative_strength_liquidity": "相對強弱與流動性資料",
+                "watchlist_trigger": "自選清單觸發資料",
+                "portfolio": "持倉風險資料",
+            }.get(source_code, "未提供來源說明")
+            detail.setToolTip(f"來源類型：{source_name}")
+            meta = QLabel(
+                f"品質 {self._quality_label(getattr(card, 'quality', 'UNKNOWN'))}"
+                f"｜資料日 {date_text}"
+            )
+            meta.setObjectName("decisionDeskStockFocusMeta")
+            meta.setWordWrap(True)
+            meta.setStyleSheet(
+                f"color: {MIDNIGHT_ANALYST.text_secondary}; font-size: 9pt;"
+            )
+            detail_layout = QVBoxLayout()
+            detail_layout.setContentsMargins(0, 0, 0, 0)
+            detail_layout.setSpacing(3)
+            detail_layout.addWidget(detail)
+            detail_layout.addWidget(meta)
             button = QPushButton("研究報告")
             button.setProperty("variant", "secondary")
             button.setAccessibleName(f"開啟 {card.stock_code} 個股研究報告")
@@ -2018,7 +2040,7 @@ class DecisionDeskView(QWidget):
                 lambda checked=False, selected=card: self._open_stock_focus_research_card(selected)
             )
             row_layout.addWidget(name)
-            row_layout.addWidget(detail, 1)
+            row_layout.addLayout(detail_layout, 1)
             row_layout.addWidget(button)
             self.stock_focus_button_layout.addWidget(row, index + 1, 0)
             self.stock_focus_buttons.append(button)

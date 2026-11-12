@@ -51,6 +51,7 @@ from ui_qt.views.stock_research_report_view import (
     _historical_portfolio_alert_summary,
     _price_change_text,
     _report_pending_text,
+    _display_current_technical_reason,
     _ml_estimate_summary,
     _current_h20_observation_allows,
     _decimal_text,
@@ -2541,6 +2542,14 @@ def test_ml_panel_displays_integer_bp_h5_and_exact_current_scope() -> None:
     assert "當下技術／Rule 證據（本次查詢日：2026-09-08）" in rule_group_titles
     assert "已保存 Advice 原 Rule 理由（原決策日：2026-09-23）" in rule_group_titles
     view.close()
+
+
+def test_current_technical_reason_uses_readable_precision_and_source_name() -> None:
+    rendered = _display_current_technical_reason(
+        "技術觀察：RSI=52.49999673972863（資料日 2026-11-11；來源 sqlite.technical_indicators）"
+    )
+
+    assert rendered == "RSI 52.50（資料日 2026-11-11；來源 本機技術指標）"
 
 
 def test_shareholding_tier_table_translates_json_to_semantic_rows() -> None:

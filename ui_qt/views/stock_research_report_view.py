@@ -397,10 +397,10 @@ class StockPriceChartWidget(QWidget):
             return "RSI(14)：—；MACD(12,26,9)：—（暖機不足或缺值）"
         rsi, macd, signal, histogram = values
         return (
-            f"RSI(14)：{_chart_exact_decimal_text(rsi)}；"
-            f"MACD(12,26,9)：{_chart_exact_decimal_text(macd)}；"
-            f"訊號線：{_chart_exact_decimal_text(signal)}；"
-            f"柱狀圖：{_chart_exact_decimal_text(histogram)}"
+            f"RSI(14)：{_chart_moving_average_text(rsi)}；"
+            f"MACD(12,26,9)：{_chart_moving_average_text(macd)}；"
+            f"訊號線：{_chart_moving_average_text(signal)}；"
+            f"柱狀圖：{_chart_moving_average_text(histogram)}"
         )
 
     def set_technical_lines(self, lines: Sequence[StockChartTechnicalLineDTO]) -> None:
@@ -6221,7 +6221,10 @@ class StockResearchReportView(QWidget):
             rule_layout.addWidget(
                 self._wrapped_label(
                     _join_or_missing(
-                        current_rule_reasons,
+                        tuple(
+                            _display_current_technical_reason(item)
+                            for item in current_rule_reasons
+                        ),
                         "目前沒有可追溯的當下技術／Rule 理由。",
                     )
                 )

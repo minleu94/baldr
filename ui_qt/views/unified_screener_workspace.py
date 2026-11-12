@@ -526,15 +526,17 @@ class UnifiedScreenerWorkspace:
         self.condition_recipe_layout.setAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop)
         self.condition_recipe_buttons: dict[str, QPushButton] = {}
         for key, label in (
-            ("ma5_20_golden_cross", "MA5／MA20 金叉符合"),
-            ("kd_golden_cross", "K／D 金叉符合"),
-            ("macd_golden_cross", "MACD 金叉符合"),
+            ("ma5_20_golden_cross", "均線｜MA5 上穿 MA20"),
+            ("kd_golden_cross", "KD｜K 上穿 D"),
+            ("macd_golden_cross", "MACD｜快線上穿訊號線"),
         ):
             button = QPushButton(label)
             button.setObjectName(f"unifiedScreenerCondition_{key}")
             button.setMinimumHeight(28)
             button.setSizePolicy(QSizePolicy.Fixed, QSizePolicy.Fixed)
             button.setToolTip(
+                "篩選條件：當日數值由下往上穿越。"
+                "按下只套用這一個條件，不會立即查詢或代表推薦。"
                 "研究篩選捷徑，非推薦；會取代全部技術規則篩選，只保留此規則，並將組合設為 AND。"
                 "來源、股票與排序等非規則條件保留。"
                 "仍需再按來源頁「套用全域查詢」；不代表資料資格或投資建議。"
@@ -879,9 +881,14 @@ class UnifiedScreenerWorkspace:
         "DailyMarketTechnicalUniverseV4View",
     )
     _CONDITION_RECIPE_LABELS = {
-        "ma5_20_golden_cross": "MA5／MA20 金叉符合",
-        "kd_golden_cross": "K／D 金叉符合",
-        "macd_golden_cross": "MACD 金叉符合",
+        "ma5_20_golden_cross": "均線：MA5 上穿 MA20",
+        "kd_golden_cross": "KD：K 上穿 D",
+        "macd_golden_cross": "MACD：快線上穿訊號線",
+    }
+    _CONDITION_RECIPE_DESCRIPTIONS = {
+        "ma5_20_golden_cross": "條件：MA5 由不高於 MA20 轉為高於 MA20。",
+        "kd_golden_cross": "條件：K 值由不高於 D 值轉為高於 D 值。",
+        "macd_golden_cross": "條件：MACD 快線由不高於訊號線轉為高於訊號線。",
     }
 
     def _refresh_quick_routes(self) -> None:
@@ -948,10 +955,13 @@ class UnifiedScreenerWorkspace:
                 and key in keys and key in controls
             )
             button.setEnabled(enabled)
+            description = self._CONDITION_RECIPE_DESCRIPTIONS[key]
             button.setToolTip(
-                "會取代全部技術規則，只保留此規則並設為 AND；來源、股票與排序等非規則條件保留。"
-                "接著仍須按「套用全域查詢」；此捷徑不是推薦。"
-                if enabled else state + " 若來源不支援此規則，該捷徑仍不可用。"
+                description + (
+                    "按下只套用這一個條件，不會立即查詢。它會取代全部技術規則；"
+                    "來源、股票及排序等其他條件保留。仍須按「套用全域查詢」執行，非推薦。"
+                    if enabled else state + " 若來源不支援此規則，該捷徑仍不可用。"
+                )
             )
 
     def open_technical_source_preparation(self) -> bool:

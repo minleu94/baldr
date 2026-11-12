@@ -7,7 +7,7 @@ from types import SimpleNamespace
 import pytest
 from PySide6.QtCore import QTimer
 from PySide6.QtTest import QTest
-from PySide6.QtWidgets import QApplication, QDialog, QLabel, QPushButton, QTableView
+from PySide6.QtWidgets import QApplication, QDialog, QFrame, QLabel, QPushButton, QTableView
 
 from app_module.research_session import ResearchStockContextDTO
 from tests.test_stock_chart_history_projection import CURRENT, _fixture
@@ -67,6 +67,10 @@ def test_chart_history_worker_uses_same_extended_rows_for_chart_and_table(tmp_pa
     assert "指標前置歷史 100 筆" in notice.text()
     calendar_notice = view.findChild(QLabel, "stockResearchChartCalendarLimit")
     assert calendar_notice is not None and "折線可能跨過" in calendar_notice.text()
+    status_summary = view.findChild(QLabel, "stockResearchChartStatusSummary")
+    details = view.findChild(QFrame, "stockResearchChartLimitDetails")
+    assert status_summary is not None and "無法完整對照可能缺行情日" in status_summary.text()
+    assert details is not None and details.is_collapsed()
     assert len(report.price_points) == 3
     view.close()
 
@@ -140,6 +144,9 @@ def test_gap_notice_and_fallback_do_not_add_price_rows(tmp_path, monkeypatch):
         assert view._chart_widget._data["referenceGapDates"] == [gap]
         assert gap not in view._chart_widget._visible_dates
         _wait(lambda: "已載入" in view._chart_widget.status_label.text())
+        assert "可能缺行情 1 日；原因未知" in view._chart_widget.status_label.text()
+        assert "同日本機 TAIEX" in view._chart_widget.status_label.toolTip()
+        assert "可能漏偵測" in view._chart_widget.status_label.accessibleDescription()
         observed_modal = []
 
         def inspect_gap_dialog():

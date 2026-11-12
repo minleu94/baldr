@@ -860,12 +860,12 @@ class IndustryThemeMapView(QWidget):
         content_layout.addWidget(self.source_details_button)
         content_layout.addWidget(self.summary_group)
 
-        self.filter_group = QGroupBox("步驟 2｜明選題材（可先篩選產業鏈）")
+        self.filter_group = QGroupBox("步驟 2｜選產業鏈與題材")
         filter_layout = QVBoxLayout(self.filter_group)
         filter_layout.setContentsMargins(10, 6, 10, 6)
         filter_layout.setSpacing(4)
         self.filter_instruction_label = QLabel(
-            "先載入上方明選版本，再選題材；未選前不顯示空白明細。"
+            "先選產業鏈，再選一個題材；選定後才顯示相關觀察值與成員。"
         )
         self.filter_instruction_label.setObjectName("industryThemeSelectionInstructions")
         self.filter_instruction_label.setAccessibleName("題材研究選擇步驟")
@@ -1019,7 +1019,7 @@ class IndustryThemeMapView(QWidget):
         content_layout.addWidget(self.filter_group)
 
         self.selected_theme_summary = QLabel(
-            "步驟 1：在上方明選已保存版本並載入；接著明選題材，才會顯示指標與成員。"
+            "尚未選擇題材。選定後會顯示這個題材的指標與成員；缺值會標為「未提供」。"
         )
         self.selected_theme_summary.setObjectName("industryThemeSelectedSummary")
         self.selected_theme_summary.setTextFormat(Qt.TextFormat.PlainText)
@@ -1245,7 +1245,7 @@ class IndustryThemeMapView(QWidget):
         self.theme_detail_splitter.setStretchFactor(0, 4)
         self.theme_detail_splitter.setStretchFactor(1, 6)
 
-        # 載入版本後先讓使用者選題材／反查個股並讀取明細，完整圖表與目錄留在後段。
+        # 載入版本後先選題材，再顯示觀察、排行與成員；完整圖表與目錄留在後段。
         exploration_sections = (
             self.filter_group,
             self.selected_theme_summary,
@@ -1257,7 +1257,7 @@ class IndustryThemeMapView(QWidget):
         )
         for offset, widget in enumerate(exploration_sections):
             content_layout.removeWidget(widget)
-            content_layout.insertWidget(2 + offset, widget)
+            content_layout.insertWidget(1 + offset, widget)
 
         content_layout.addStretch(1)
 
@@ -5231,14 +5231,21 @@ class IndustryThemeMapView(QWidget):
         available = self._snapshot is not None and not self._closed
         lookup_available = available and not self._busy
         catalog_scanning = self._catalog_scan_worker is not None
+        selected_theme = (
+            0 < self.theme_filter.currentIndex() < len(self._theme_options)
+            and self._theme_options[self.theme_filter.currentIndex()] is not None
+        )
         self.empty_version_panel.setVisible(not available and not self._closed)
         for widget in (
-            self.overview_label, self.observations_group, self.filter_group,
-            self.selected_theme_summary, self.comparison_toggle, self.return_tiles_toggle,
-            self.turnover_treemap_toggle, self.ranking_group, self.chain_directory_button,
-            self.source_details_button,
+            self.overview_label, self.filter_group, self.selected_theme_summary,
+            self.chain_directory_button, self.source_details_button,
         ):
             widget.setVisible(available)
+        for widget in (
+            self.observations_group, self.comparison_toggle, self.return_tiles_toggle,
+            self.turnover_treemap_toggle, self.ranking_group,
+        ):
+            widget.setVisible(available and selected_theme)
         self.latest_snapshot_button.setEnabled(
             self._catalog_root is not None and self._catalog_root.is_dir()
             and not self._busy and not self._closed and not catalog_scanning
@@ -5304,10 +5311,6 @@ class IndustryThemeMapView(QWidget):
         self.member_view_combo.setEnabled(available and not self._busy)
         self.member_cards_widget.setEnabled(available and not self._busy)
         self.member_table.setEnabled(available and not self._busy)
-        selected_theme = (
-            0 < self.theme_filter.currentIndex() < len(self._theme_options)
-            and self._theme_options[self.theme_filter.currentIndex()] is not None
-        )
         self.classification_explorer_toggle.setEnabled(
             available and not self._busy and selected_theme
         )

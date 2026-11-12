@@ -2540,7 +2540,7 @@ class UnifiedDecisionWorkbenchView(QWidget):
         """建立首頁首屏的每日結論與可追溯下鑽入口。"""
 
         panel, self.daily_journey_section_title = self._panel_with_title(
-            "研究概況"
+            "今日研究概況"
         )
         self.daily_journey_panel = panel
         self.daily_conclusion_label = QLabel("研究狀態：等待工作台資料。")
@@ -2644,6 +2644,42 @@ class UnifiedDecisionWorkbenchView(QWidget):
         self.daily_journey_label = self._make_state_label()
         self.daily_journey_label.setObjectName("dailyJourneySummary")
         panel.layout.addWidget(self.daily_journey_label)
+
+        self.daily_journey_status_cards: dict[str, tuple[QFrame, QLabel]] = {}
+        journey_status_row = QWidget()
+        journey_status_layout = QHBoxLayout(journey_status_row)
+        journey_status_layout.setContentsMargins(0, 0, 0, 0)
+        journey_status_layout.setSpacing(8)
+        for key, title in (
+            ("evidence", "後續證據"),
+            ("learning", "模型資料"),
+            ("fallback", "研究限制"),
+        ):
+            card = QFrame(journey_status_row)
+            card.setObjectName(f"dailyJourneyStatusCard_{key}")
+            card.setStyleSheet(
+                f"QFrame#dailyJourneyStatusCard_{key} {{ background: {MIDNIGHT_ANALYST.surface_2}; "
+                f"border: 1px solid {MIDNIGHT_ANALYST.border}; border-radius: 8px; }}"
+            )
+            card_layout = QVBoxLayout(card)
+            card_layout.setContentsMargins(10, 7, 10, 7)
+            card_layout.setSpacing(3)
+            heading = QLabel(title, card)
+            heading.setStyleSheet(
+                f"color: {MIDNIGHT_ANALYST.text_secondary}; font-size: 9pt; font-weight: 700;"
+            )
+            value = QLabel("尚未載入", card)
+            value.setObjectName(f"dailyJourneyStatus_{key}")
+            value.setWordWrap(True)
+            value.setAccessibleName(title)
+            value.setStyleSheet(
+                f"color: {MIDNIGHT_ANALYST.text_primary}; font-size: 10pt;"
+            )
+            card_layout.addWidget(heading)
+            card_layout.addWidget(value)
+            journey_status_layout.addWidget(card, 1)
+            self.daily_journey_status_cards[key] = (card, value)
+        panel.layout.addWidget(journey_status_row)
 
         self.daily_candidate_detail_label = QLabel("個股研究候選：等待來源。")
         self.daily_candidate_detail_label.setWordWrap(True)
@@ -2838,6 +2874,10 @@ class UnifiedDecisionWorkbenchView(QWidget):
             self.daily_journey_label.setText(
                 "主要下一步：重新整理目前狀態。資料不足與缺值不代表風險已排除。"
             )
+            for _card, value in self.daily_journey_status_cards.values():
+                value.setText("尚未載入；請先確認每日資料。")
+                value.setToolTip(value.text())
+                value.setAccessibleDescription(value.text())
             self.daily_candidate_detail_label.setText(
                 "候選資料日：未提供｜來源品質：未知｜來源識別：未提供。"
                 "空白不等於沒有候選；下方可展開來源核對。"
@@ -2901,11 +2941,18 @@ class UnifiedDecisionWorkbenchView(QWidget):
         evidence_line = _daily_evidence_surface_line(daily)
         learning_line = _daily_learning_surface_line(daily.learning, daily.learning_projection)
         next_action = _home_next_action(daily.next_action)
-        journey_lines = [f"主要下一步：{next_action}", evidence_line, learning_line]
+        journey_lines = [f"主要下一步：{next_action}"]
         fallback_line = _daily_research_fallback_line(daily.research_fallback)
-        if fallback_line:
-            journey_lines.append(fallback_line)
         self.daily_journey_label.setText("\n".join(journey_lines))
+        for key, line in (
+            ("evidence", evidence_line),
+            ("learning", learning_line),
+            ("fallback", fallback_line or "目前沒有額外研究限制。"),
+        ):
+            value = self.daily_journey_status_cards[key][1]
+            value.setText(line)
+            value.setToolTip(line)
+            value.setAccessibleDescription(line)
         reasons = (
             "逐股原始理由請看上方候選列。"
             if daily.candidate_count or daily.candidate_symbols or daily.candidate_reasons

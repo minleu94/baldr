@@ -231,11 +231,12 @@ def test_workbench_surfaces_fallback_summary_and_detail_without_approve_action()
     )
 
     summary = view.daily_journey_label.text()
-    assert "研究限制：推薦、來源或成本版本不一致。" in summary
+    limitation = view.daily_journey_status_cards["fallback"][1].text()
     assert "主要下一步：" in summary
-    assert "再檢視日期：尚未提供" in summary
-    assert "目前不能下有效機率、權重或買賣結論" in summary
-    assert "批准" not in summary
+    assert "研究限制：推薦、來源或成本版本不一致。" in limitation
+    assert "再檢視日期：尚未提供" in limitation
+    assert "目前不能下有效機率、權重或買賣結論" in limitation
+    assert "批准" not in limitation
 
     view.daily_detail_button.click()
     assert not view.daily_trace_advanced_panel.isHidden()
@@ -253,23 +254,23 @@ def test_workbench_surfaces_normal_and_missing_fallback_states() -> None:
         dashboard=_dashboard(None),
         auto_refresh=False,
     )
-    assert "研究 fallback" not in normal.daily_journey_label.text()
-    assert "已有自然成熟樣本" in normal.daily_journey_label.text()
+    assert "研究 fallback" not in normal.daily_journey_status_cards["fallback"][1].text()
+    assert "已有自然成熟樣本" in normal.daily_journey_status_cards["learning"][1].text()
 
     missing_packet = _packet("missing_data")
     missing = UnifiedDecisionWorkbenchView(
         dashboard=_dashboard(missing_packet),
         auto_refresh=False,
     )
-    assert "研究限制：缺少這次推薦的後續證據。" in missing.daily_journey_label.text()
-    assert "目前不能下有效機率、權重或買賣結論" in missing.daily_journey_label.text()
+    assert "研究限制：缺少這次推薦的後續證據。" in missing.daily_journey_status_cards["fallback"][1].text()
+    assert "目前不能下有效機率、權重或買賣結論" in missing.daily_journey_status_cards["fallback"][1].text()
 
     pending = UnifiedDecisionWorkbenchView(
         dashboard=_dashboard(_packet("pending_natural_evidence")),
         auto_refresh=False,
     )
-    assert "研究限制：這次推薦的後續價格觀測尚未成熟。" in pending.daily_journey_label.text()
-    assert "再檢視日期：尚未提供" in pending.daily_journey_label.text()
+    assert "研究限制：這次推薦的後續價格觀測尚未成熟。" in pending.daily_journey_status_cards["fallback"][1].text()
+    assert "再檢視日期：尚未提供" in pending.daily_journey_status_cards["fallback"][1].text()
 
 
 def test_verified_learning_detail_remains_traceable_after_plain_language_summary() -> None:
@@ -317,8 +318,8 @@ def test_verified_learning_detail_remains_traceable_after_plain_language_summary
     dashboard = replace(_dashboard(None), daily_evidence=daily)
     view = UnifiedDecisionWorkbenchView(dashboard=dashboard, auto_refresh=False)
 
-    assert "已有核驗的自然成熟資料" in view.daily_journey_label.text()
-    assert "17 筆" not in view.daily_journey_label.text()
+    assert "已有核驗的自然成熟資料" in view.daily_journey_status_cards["learning"][1].text()
+    assert "17 筆" not in view.daily_journey_status_cards["learning"][1].text()
     view.daily_detail_button.click()
     advanced = view.daily_trace_advanced_text.text()
     assert "樣本=17｜決策日=8" in advanced

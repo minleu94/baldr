@@ -135,7 +135,7 @@ from ui_qt.widgets.layout_helpers import (
     ensure_visible_rows,
     set_scroll_content_constraints,
 )
-from ui_qt.widgets.theme_widgets import StatusBadge
+from ui_qt.widgets.theme_widgets import CollapsibleSectionPanel, StatusBadge
 from ui_qt.widgets.table_style import apply_financial_table_style
 from ui_qt.widgets.v5_research_summary import V5ResearchSummary
 from ui_qt.workers.task_worker import TaskWorker
@@ -4611,6 +4611,8 @@ class StockResearchReportView(QWidget):
             return
 
         self._start_chart_history_read(report, cutoff_date)
+        chart_limit_details: list[QWidget] = []
+        chart_status_parts: list[str] = []
         if extension is not None:
             warmup_count = max(0, len(extension.indicator_source_points) - len(payload.price_points))
             warmup_note = (
@@ -4623,18 +4625,27 @@ class StockResearchReportView(QWidget):
             )
             history_notice.setObjectName("stockResearchExtendedChartStatus")
             history_notice.setToolTip("\n".join(extension.limitations))
-            layout.addWidget(history_notice)
+            chart_limit_details.append(history_notice)
+            chart_status_parts.append(
+                f"較長歷史 {len(payload.price_points)} 筆已與報告重疊日期核對；來源品質與可得時間未知"
+            )
         elif self._chart_history_error:
             history_notice = self._wrapped_label(
                 "較長歷史無法與本次報告核對；目前保留報告原有價格資料。"
             )
             history_notice.setObjectName("stockResearchExtendedChartStatus")
             history_notice.setToolTip(self._chart_history_error)
-            layout.addWidget(history_notice)
+            chart_limit_details.append(history_notice)
+            chart_status_parts.append("較長歷史未通過核對；目前顯示報告原有價格")
         elif self._chart_history_worker is not None:
             history_notice = self._wrapped_label("正在背景核對較長歷史；目前先顯示報告原有資料。")
             history_notice.setObjectName("stockResearchExtendedChartStatus")
-            layout.addWidget(history_notice)
+            chart_limit_details.append(history_notice)
+            chart_status_parts.append("正在核對較長歷史；目前先顯示報告原有價格")
+        else:
+            chart_status_parts.append(
+                f"本次圖表使用報告綁定的 {len(payload.price_points)} 筆價格"
+            )
 
         comparison_text = "本次圖表未對照目前指數資料；無法區分休市與缺行情，折線可能跨過缺日。"
         comparison_details = comparison_text
@@ -4663,11 +4674,21 @@ class StockResearchReportView(QWidget):
             calendar_notice.setObjectName("stockResearchChartCalendarLimit")
             calendar_notice.setToolTip(comparison_details)
             calendar_notice.setAccessibleDescription(comparison_details)
-            layout.addWidget(calendar_notice)
+            chart_limit_details.append(calendar_notice)
+            if extension is not None and extension.comparison_index_status in {"observed", "partial"}:
+                chart_status_parts.append(
+                    f"指數對照出 {len(gap_dates)} 個可能缺行情日；原因未知，不代表停牌"
+                )
+            else:
+                chart_status_parts.append("無法完整對照可能缺行情日；圖線可能跨過缺日")
 
         if technical_history_saved_scope_limitation(report.research_context) is not None:
             if report.saved_technical_chart_json:
-                layout.addWidget(self._wrapped_label("使用原保存版本的價格與MA20／MA60；不讀最新資料補圖。價格未校正，來源可得時間未知不代表PIT。"))
+                chart_limit_details.append(self._wrapped_label(
+                    "使用原保存版本的價格與MA20／MA60；不讀最新資料補圖。"
+                    "價格未校正，來源可得時間未知不代表PIT。"
+                ))
+                chart_status_parts.append("顯示原保存圖表；不以目前行情補值")
             else:
                 is_personal_h20 = report.research_context.get("source_kind") in {
                     "personal_h20_saved_cohort",
@@ -4682,7 +4703,24 @@ class StockResearchReportView(QWidget):
                 )
                 panel = self._missing_panel(missing_text)
                 panel.setObjectName("stockResearchSavedChartMissing")
-                layout.addWidget(panel)
+                chart_limit_details.append(panel)
+                chart_status_parts.append("原保存版本未綁定同版價格圖；未以目前行情代替")
+
+        chart_status = QLabel("資料狀態｜" + "。".join(chart_status_parts) + "。")
+        chart_status.setObjectName("stockResearchChartStatusSummary")
+        chart_status.setProperty("role", "hint")
+        chart_status.setWordWrap(True)
+        layout.addWidget(chart_status)
+        if chart_limit_details:
+            details = CollapsibleSectionPanel(
+                f"來源與缺行情詳情（{len(chart_limit_details)} 項）",
+                collapsed=True,
+            )
+            details.setObjectName("stockResearchChartLimitDetails")
+            details.toggle_button.setAccessibleName("展開圖表來源與缺行情詳情")
+            for detail in chart_limit_details:
+                details.content_layout.addWidget(detail)
+            layout.addWidget(details)
 
         chart: StockPriceChartWidget | LightweightStockChartWidget | None = None
         try:

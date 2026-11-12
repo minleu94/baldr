@@ -816,6 +816,10 @@ def test_quick_routes_require_exact_mounted_source_class_and_show_missing_reason
     assert "篩選捷徑" in workspace.source_route_group_label.text()
     assert "非推薦" in workspace.source_route_group_label.text()
     assert "篩選用，非推薦" in workspace.condition_recipe_group_label.text()
+    assert workspace.condition_recipe_buttons["ma5_20_golden_cross"].text() == "均線｜MA5 上穿 MA20"
+    assert workspace.condition_recipe_buttons["kd_golden_cross"].text() == "KD｜K 上穿 D"
+    assert workspace.condition_recipe_buttons["macd_golden_cross"].text() == "MACD｜快線上穿訊號線"
+    assert "條件：MACD 快線" in workspace.condition_recipe_buttons["macd_golden_cross"].toolTip()
     assert workspace.combo.accessibleName() == "研究線索篩選來源"
     assert workspace.quick_routes.spacing() == 4
     assert "取代全部技術規則篩選" in workspace.condition_recipe_hint.text()
@@ -1020,6 +1024,7 @@ def test_condition_recipe_requires_verified_source_and_keeps_return_source(qtbot
     assert workspace.select_source(original.key)
     button = workspace.condition_recipe_buttons["macd_golden_cross"]
     assert button.isEnabled()
+    assert "按下只套用這一個條件" in button.toolTip()
     button.click()
 
     assert applied == ["macd_golden_cross"]

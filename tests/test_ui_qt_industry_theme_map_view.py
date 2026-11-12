@@ -70,6 +70,11 @@ def test_empty_catalog_guides_next_action_and_keeps_notes_accessible(tmp_path, m
         application.processEvents()
         assert view.empty_version_panel.isHidden()
         assert not view.filter_group.isHidden()
+        assert view.observations_group.isHidden()
+        assert view.ranking_group.isHidden()
+        assert "明選題材" in view.selected_theme_summary.text()
+        _select_theme(view, "科技鏈", "AI")
+        application.processEvents()
         assert not view.observations_group.isHidden()
         assert not view.ranking_group.isHidden()
         assert notes.isVisible()
@@ -156,12 +161,14 @@ def test_unselected_theme_guides_selection_and_hides_empty_result_controls():
         application.processEvents()
 
         assert "步驟 2" in view.filter_group.title()
-        assert "先載入上方明選版本，再選題材" in view.filter_instruction_label.text()
+        assert "先選產業鏈，再選一個題材" in view.filter_instruction_label.text()
         assert "可先選產業鏈縮小清單，再明選題材" in view.selected_theme_summary.text()
         assert view.theme_filter.currentData() is None
         assert view.theme_detail_splitter.isHidden()
         assert view.theme_overlap_toggle.isHidden()
         assert view.classification_explorer_toggle.isHidden()
+        assert view.observations_group.isHidden()
+        assert view.ranking_group.isHidden()
 
         _select_theme(view, "科技鏈", "AI")
         application.processEvents()
@@ -169,6 +176,8 @@ def test_unselected_theme_guides_selection_and_hides_empty_result_controls():
         assert not view.theme_detail_splitter.isHidden()
         assert not view.theme_overlap_toggle.isHidden()
         assert not view.classification_explorer_toggle.isHidden()
+        assert not view.observations_group.isHidden()
+        assert not view.ranking_group.isHidden()
         assert "科技鏈／AI" in view.selected_theme_summary.text()
     finally:
         view.shutdown()
@@ -1821,6 +1830,7 @@ def test_first_screen_return_cards_show_leading_and_lagging_themes_with_member_b
     view = IndustryThemeMapView()
     view.resize(1200, 850)
     view.set_snapshot(_snapshot_with_directional_rankings())
+    _select_theme(view, "鏈A", "題材A")
     view.show()
     app().processEvents()
 
@@ -1870,7 +1880,8 @@ def test_first_screen_return_cards_show_leading_and_lagging_themes_with_member_b
     assert view.observation_cards_layout.getItemPosition(
         view.observation_cards_layout.indexOf(view.observation_cards["return_laggard"])
     ) == (1, 0, 1, 1)
-    assert view.content.layout().itemAt(1).widget() is view.observations_group
+    assert view.content.layout().itemAt(1).widget() is view.filter_group
+    assert view.observations_group.isVisible()
     view.close()
 
 
@@ -1879,9 +1890,12 @@ def test_theme_explorer_and_selected_details_precede_secondary_visualizations():
     view = IndustryThemeMapView()
     layout = view.content.layout()
 
-    assert layout.itemAt(1).widget() is view.observations_group
-    assert layout.indexOf(view.filter_group) == 2
-    assert layout.indexOf(view.selected_theme_summary) == 3
+    assert layout.itemAt(1).widget() is view.filter_group
+    assert layout.indexOf(view.selected_theme_summary) == 2
+    assert layout.indexOf(view.theme_detail_splitter) < layout.indexOf(
+        view.observations_group
+    )
+    assert layout.indexOf(view.observations_group) < layout.indexOf(view.ranking_group)
     assert layout.indexOf(view.theme_detail_splitter) < layout.indexOf(
         view.return_tiles_toggle
     )
@@ -2521,6 +2535,7 @@ def test_directional_projection_rebuilds_after_snapshot_replacement():
     app()
     view = IndustryThemeMapView()
     view.set_snapshot(_snapshot_with_directional_rankings())
+    _select_theme(view, "鏈A", "題材A")
     view.ranking_type_combo.setCurrentIndex(
         view.ranking_type_combo.findData("return")
     )
@@ -2590,6 +2605,7 @@ def test_low_direction_rank_click_selects_original_theme_and_member():
     view = IndustryThemeMapView()
     view.resize(1100, 760)
     view.set_snapshot(_snapshot_with_directional_rankings())
+    _select_theme(view, "鏈A", "題材A")
     view.ranking_type_combo.setCurrentIndex(
         view.ranking_type_combo.findData("return")
     )

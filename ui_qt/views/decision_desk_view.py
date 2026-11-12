@@ -332,6 +332,7 @@ class DecisionDeskView(QWidget):
         self.industry_focus_buttons: list[QPushButton] = []
         self.stock_focus_buttons: list[QPushButton] = []
         focus_group = SectionPanel("市場焦點")
+        self.market_focus_panel = focus_group
         self.market_focus_grid = QGridLayout()
         self.market_focus_grid.setContentsMargins(0, 0, 0, 0)
         self.market_focus_grid.setSpacing(8)
@@ -653,6 +654,12 @@ class DecisionDeskView(QWidget):
         self.industry_strength_empty_state.hide()
         self._clear_industry_strength_chart("尚未載入可比產業資料")
         content_layout.addWidget(self.industry_strength_panel)
+        # 首頁閱讀順序固定為結論、廣度、產業比較、個股焦點。
+        content_layout.removeWidget(self.industry_strength_panel)
+        content_layout.insertWidget(
+            content_layout.indexOf(self.market_breadth_row) + 1,
+            self.industry_strength_panel,
+        )
         content_layout.addWidget(info_group)
         sections_layout.addWidget(self._make_section_row("強弱與流動性", self.relative_strength_liquidity_status, self.relative_strength_liquidity_value))
         sections_layout.addWidget(self.relative_strength_codes)

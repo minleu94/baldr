@@ -182,8 +182,9 @@ def test_guided_journey_labels_fallback_as_evidence_follow_up() -> None:
 
     journey = view.daily_journey_label.text()
     assert journey.count("主要下一步：") == 1
-    assert "研究限制：缺少這次推薦的後續價格紀錄。" in journey
-    assert "目前不能下有效機率、權重或買賣結論。" in journey
+    limitation = view.daily_journey_status_cards["fallback"][1].text()
+    assert "研究限制：缺少這次推薦的後續價格紀錄。" in limitation
+    assert "目前不能下有效機率、權重或買賣結論。" in limitation
 
 
 def test_guided_candidates_selects_action_item_when_review_row_is_absent() -> None:

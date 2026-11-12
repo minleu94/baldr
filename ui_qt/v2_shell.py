@@ -323,9 +323,15 @@ class ProductShell(QWidget):
         if query.isascii() and query.isdigit() and 4 <= len(query) <= 6:
             # 代碼直查不依賴名錄；有名錄時與名稱結果合併成同一個一般查詢入口。
             general_entries.setdefault(query, None)
+        if general_entries:
+            menu.addSection("個股研究｜預設使用目前可用資料")
         for code, entry in sorted(general_entries.items())[:20]:
             description = f"{code} {entry.name}（{entry.market_label}）" if entry else code
-            action = menu.addAction(f"一般查詢（目前可用資料）：{description}")
+            action = menu.addAction(f"開啟一般個股研究：{description}")
+            action.setToolTip(
+                "建議先選這個入口。報告依目前可讀來源組成，各資料日期與限制會在研究頁標示；"
+                "不會沿用保存題材版本。"
+            )
             action.triggered.connect(lambda _checked=False, code=code: self._open_general_stock(code))
         view = self.host.industry_theme_map_view
         snapshot = view.snapshot
@@ -344,14 +350,28 @@ class ProductShell(QWidget):
             data_date = getattr(report, "data_date", None)
             date_label = data_date.isoformat() if hasattr(data_date, "isoformat") else "未知"
             version_label = f"題材資料日 {date_label}"
+            theme_options = None
+            if stocks or matches:
+                menu.addSection(f"題材研究｜保存快照，需自行選定版本與題材（{version_label}）")
+                theme_options = menu.addMenu(
+                    f"另看保存的題材版本（{len(stocks)} 檔股票／{len(matches)} 個題材）"
+                )
+                theme_options.setToolTip(
+                    f"這是已載入的保存快照（{version_label}），與目前個股研究分開；"
+                    "選取題材後才會開啟對應版本。"
+                )
+                theme_options.menuAction().setToolTip(theme_options.toolTip())
             for code, name in sorted(stocks)[:15]:
-                choices = menu.addMenu(f"題材版本研究（{version_label}）：{code} {name}｜選擇題材")
-                choices.setToolTip("請明選這檔股票所屬的題材，再開啟同版本個股研究。")
+                assert theme_options is not None
                 available_rows = getattr(view, "_rows_by_theme", {})
                 for chain, theme in sorted(stocks[(code, name)])[:30]:
                     row = available_rows.get((chain, theme))
                     available = row is not None and code in row.stock_ids
-                    action = choices.addAction(f"{chain}／{theme}" + ("" if available else "（成員資料不可用）"))
+                    action = theme_options.addAction(
+                        f"{code} {name}｜{chain}／{theme}"
+                        + ("" if available else "（成員資料不可用）")
+                    )
+                    action.setToolTip("請明選這檔股票所屬的題材，再開啟同版本個股研究。")
                     action.setEnabled(available)
                     action.setToolTip(f"題材資料日 {date_label}；版本識別 {identity}")
                     action.triggered.connect(
@@ -362,13 +382,16 @@ class ProductShell(QWidget):
                     omitted = choices.addAction("其餘題材請至產業與題材查看")
                     omitted.setEnabled(False)
             for chain, theme in sorted(matches)[:20]:
-                action = menu.addAction(f"題材版本研究（{version_label}）：{chain} / {theme}")
+                assert theme_options is not None
+                action = theme_options.addAction(f"{chain}／{theme}")
                 action.setToolTip(f"保留已載入的題材研究版本；版本識別 {identity}")
                 action.triggered.connect(lambda _checked=False, chain=chain, theme=theme, identity=identity:
                                          self._open_theme(chain, theme, identity))
-        elif query.isascii() and query.isdigit() and 4 <= len(query) <= 6:
-            action = menu.addAction("題材版本研究：請先至產業與題材載入版本")
-            action.setEnabled(False)
+        elif general_entries:
+            menu.addSection("保存題材研究｜選用")
+            action = menu.addAction("前往產業與題材載入研究版本…")
+            action.setToolTip("先載入保存題材版本，再回來搜尋同版本的成員；不影響一般個股研究。")
+            action.triggered.connect(lambda _checked=False: self.activate_route("themes"))
         if not menu.actions():
             action = menu.addAction("無可用結果；可輸入股票代號，或先在產業與題材載入合法版本。")
             action.setEnabled(False)

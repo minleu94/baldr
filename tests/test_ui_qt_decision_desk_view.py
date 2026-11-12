@@ -2146,6 +2146,9 @@ def test_decision_desk_market_breadth_bar_uses_integer_stretches_and_accessible_
     assert main_content_layout.indexOf(view.industry_strength_panel) < main_content_layout.indexOf(
         view.saved_source_panel
     )
+    assert main_content_layout.indexOf(view.industry_strength_panel) < main_content_layout.indexOf(
+        view.market_focus_panel
+    )
     assert not view.warning_summary_label.isHidden()
     segments = [view.market_breadth_bar.findChild(QFrame, f"decisionDeskBreadthSegment{i}") for i in range(3)]
     assert [segment.property("breadthCount") for segment in segments] == [120, 80, 0]

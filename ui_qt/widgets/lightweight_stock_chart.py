@@ -12,7 +12,7 @@ from typing import Any
 
 from PySide6.QtCore import QEvent, QObject, Qt, QUrl, QTimer, Signal, Slot
 from PySide6.QtGui import QColor
-from PySide6.QtWidgets import QLabel, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QLabel, QSizePolicy, QVBoxLayout, QWidget
 
 from app_module.stock_research_chart_payload import StockChartPayloadDTO
 from app_module.stock_research_report_dtos import StockPricePointDTO
@@ -321,8 +321,12 @@ class LightweightStockChartWidget(QWidget):
         layout.setSpacing(4)
         self.status_label = QLabel("尚未載入圖表資料。", self)
         self.status_label.setObjectName("lightweightStockChartStatus")
-        self.status_label.setWordWrap(True)
+        self.status_label.setWordWrap(False)
         self.status_label.setAccessibleName("個股圖表狀態")
+        self.status_label.setSizePolicy(
+            QSizePolicy.Policy.Preferred,
+            QSizePolicy.Policy.Fixed,
+        )
         layout.addWidget(self.status_label)
         self.keyboard_hint_label = QLabel(
             "鍵盤：左右鍵逐日選取，Home／End 首末日，Esc 清除；"
@@ -334,7 +338,6 @@ class LightweightStockChartWidget(QWidget):
         self.keyboard_hint_label.setStyleSheet(
             f"color: {MIDNIGHT_ANALYST.text_secondary}; font-size: 9pt;"
         )
-        layout.addWidget(self.keyboard_hint_label)
         if not HAS_QTWEBENGINE:
             self.web_view = None
             self.fallback_label = QLabel(
@@ -367,9 +370,13 @@ class LightweightStockChartWidget(QWidget):
         self.web_view.installEventFilter(self)
         self.setFocusProxy(self.web_view)
         layout.addWidget(self.web_view, 1)
+        # 操作說明留在圖表下方，避免在研究頁首屏壓縮主要圖形。
+        layout.addWidget(self.keyboard_hint_label)
 
     def _set_status(self, message: str) -> None:
         self.status_label.setText(message)
+        self.status_label.setToolTip(message)
+        self.status_label.setAccessibleDescription(message)
 
     def set_data(
         self,
@@ -534,10 +541,19 @@ class LightweightStockChartWidget(QWidget):
                 "原因未知，非停牌判定且可能漏偵測（圖中留白）"
                 if reference_gaps else ""
             )
-            self._set_status(
+            compact_reference_gap_text = (
+                f"｜可能缺行情 {reference_gaps} 日；原因未知"
+                if reference_gaps else ""
+            )
+            compact_gap_text = f"｜OHLC 缺 {gaps} 列留白" if gaps else ""
+            full_status = (
                 f"本機互動圖表已載入：{mode_text}{gap_text}{reference_gap_text}。台股紅漲綠跌；"
                 "只作呈現，不代表預測或 PIT 資格。"
             )
+            compact_status = f"已載入｜{mode_text}{compact_gap_text}{compact_reference_gap_text}"
+            self._set_status(compact_status)
+            self.status_label.setToolTip(full_status)
+            self.status_label.setAccessibleDescription(full_status)
             if self._pending_visible_range is not None:
                 first_date, last_date = self._pending_visible_range
                 if first_date in self._visible_dates and last_date in self._visible_dates:

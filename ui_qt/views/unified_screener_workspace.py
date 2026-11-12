@@ -400,8 +400,8 @@ class UnifiedScreenerWorkspace:
         self.splitter: QSplitter = getattr(recommendation_view, "main_splitter")
         self.combo = QComboBox()
         self.combo.setObjectName("unifiedScreenerSourceSelector")
-        self.combo.setAccessibleName("選擇研究資料來源")
-        self.source_selector_label = QLabel("選擇研究資料來源（研究篩選用，非推薦）")
+        self.combo.setAccessibleName("選擇其他研究資料來源")
+        self.source_selector_label = QLabel("完整研究來源清單")
         self.source_selector_label.setObjectName("unifiedScreenerSourceSelectorLabel")
         self.source_selector_label.setStyleSheet(
             f"color: {MIDNIGHT_ANALYST.text_primary}; font-weight: 700;"
@@ -470,12 +470,12 @@ class UnifiedScreenerWorkspace:
         self.quick_routes = QVBoxLayout()
         self.quick_routes.setContentsMargins(0, 0, 0, 0)
         self.quick_routes.setSpacing(4)
-        self.technical_source_entry_button = QPushButton("選擇並核驗來源")
+        self.technical_source_entry_button = QPushButton("前往來源核驗區")
         self.technical_source_entry_button.setObjectName("unifiedScreenerTechnicalSourceEntry")
-        self.technical_source_entry_button.setAccessibleName("前往目前來源選擇與核驗控制")
+        self.technical_source_entry_button.setAccessibleName("前往目前來源的核驗控制")
         self.technical_source_entry_button.setMinimumHeight(34)
         self.technical_source_entry_button.setToolTip(
-            "前往目前所選來源的準備區；不會替你選版本、核驗來源或執行查詢。"
+            "展開目前來源的核驗區；不會替你選版本、核驗來源或執行查詢。"
         )
         self.entry_guidance = QLabel(
             "流程：選來源並嚴格核驗 → 設定條件 → 按「執行查詢」查看結果。"
@@ -493,7 +493,7 @@ class UnifiedScreenerWorkspace:
         workflow_layout.setContentsMargins(8, 6, 8, 6)
         workflow_layout.setSpacing(8)
         self.workflow_data_card, self.workflow_data_status = self._workflow_card(
-            "1 資料", "unifiedScreenerWorkflowData", self.technical_source_entry_button
+            "1 選來源與核驗", "unifiedScreenerWorkflowData", self.technical_source_entry_button
         )
         self.workflow_condition_button = QPushButton("設定篩選條件")
         self.workflow_condition_button.setObjectName("unifiedScreenerWorkflowConditionsAction")
@@ -520,7 +520,7 @@ class UnifiedScreenerWorkspace:
         self.source_routes = QVBoxLayout()
         self.source_routes.setContentsMargins(4, 2, 4, 2)
         self.source_routes.setSpacing(4)
-        self.source_route_group_label = QLabel("可用來源（篩選用，非推薦）")
+        self.source_route_group_label = QLabel("主要研究來源（篩選用，非推薦）")
         self.source_route_group_label.setObjectName("unifiedScreenerSourceGroupLabel")
         self.source_route_group_label.setStyleSheet(
             f"color: {MIDNIGHT_ANALYST.text_primary}; font-weight: 700;"
@@ -575,7 +575,7 @@ class UnifiedScreenerWorkspace:
             button.setMinimumHeight(32)
             button.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
             button.setToolTip(
-                f"{description}選擇後仍須在來源頁明確選取並核驗保存資料，再設定條件和執行查詢。"
+                f"{description}選擇後，請到第 1 步明確選取並核驗保存資料，再設定條件和執行查詢。"
                 "此入口只切換研究來源，不代表推薦，也不會自動載入或查詢。"
             )
             status = QLabel("來源尚未掛載")
@@ -693,12 +693,18 @@ class UnifiedScreenerWorkspace:
         layout = QVBoxLayout(self.host)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(2)
-        layout.addWidget(self.source_selector_label)
-        layout.addWidget(self.combo)
-        layout.addWidget(self.source_usage_label)
         layout.addWidget(self.entry_guidance)
         layout.addLayout(self.source_routes)
         layout.addWidget(self.workflow_panel)
+        self.more_source_options = CollapsibleSectionPanel(
+            "其他研究來源（進階）", collapsed=True
+        )
+        self.more_source_options.setObjectName("unifiedScreenerMoreSources")
+        self._compact_disclosure(self.more_source_options)
+        self.more_source_options.content_layout.addWidget(self.source_selector_label)
+        self.more_source_options.content_layout.addWidget(self.combo)
+        self.more_source_options.content_layout.addWidget(self.source_usage_label)
+        layout.addWidget(self.more_source_options)
         layout.addLayout(self.quick_routes)
         scope_funnel_row = QHBoxLayout()
         scope_funnel_row.setContentsMargins(0, 0, 0, 0)
@@ -1056,7 +1062,7 @@ class UnifiedScreenerWorkspace:
             and self._source_preparation_target(active_source) is not None
         )
         self.technical_source_entry_button.setToolTip(
-            "前往目前所選來源的準備區；不會替你選版本、核驗來源或執行查詢。"
+            "展開目前來源的核驗區；不會替你選版本、核驗來源或執行查詢。"
             if active_source is not None
             and not active_source.ml
             and self._source_preparation_target(active_source) is not None
@@ -1078,7 +1084,7 @@ class UnifiedScreenerWorkspace:
             state = "每日技術來源未掛載或目前在模型研究模式；條件捷徑不可用。"
         elif query is None:
             state = (
-                "尚未核驗保存來源；按「選擇並核驗來源」開啟準備區，再查詢版本、明選來源並嚴格核驗。"
+                "尚未核驗保存來源；按「前往來源核驗區」展開準備區，再查詢版本、明選來源並嚴格核驗。"
                 "按鈕只導覽，不會自動核驗或執行查詢。"
             )
         elif busy:

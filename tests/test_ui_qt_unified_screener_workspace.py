@@ -846,24 +846,29 @@ def test_quick_routes_require_exact_mounted_source_class_and_show_missing_reason
     assert workspace.entry_guidance.objectName() == "unifiedScreenerEntryGuidance"
     assert "選來源並嚴格核驗" in workspace.entry_guidance.text()
     assert "按「執行查詢」查看結果" in workspace.entry_guidance.text()
-    assert workspace.technical_source_entry_button.text() == "選擇並核驗來源"
+    assert workspace.technical_source_entry_button.text() == "前往來源核驗區"
     assert workspace.source_details.is_collapsed()
     assert workspace.source_details.title_label.text() == "資料日期、來源版本與可用條件"
     assert workspace.source_details.toggle_button.maximumWidth() > 48
+    assert workspace.more_source_options.title_label.text() == "其他研究來源（進階）"
+    assert workspace.more_source_options.is_collapsed()
+    assert workspace.more_source_options.content_layout.indexOf(workspace.source_selector_label) >= 0
+    assert workspace.more_source_options.content_layout.indexOf(workspace.combo) >= 0
+    assert workspace.host.layout().indexOf(workspace.combo) < 0
     original_key = workspace.combo.currentData()
     workspace.source_details.toggle_button.click()
     assert not workspace.source_details.is_collapsed()
     assert workspace.combo.currentData() == original_key
     assert all(page.run_count == 0 for page in _pages if isinstance(page, _Page))
-    assert "可用來源" in workspace.source_route_group_label.text()
+    assert "主要研究來源" in workspace.source_route_group_label.text()
     assert "非推薦" in workspace.source_route_group_label.text()
     assert "篩選用，非推薦" in workspace.condition_recipe_group_label.text()
     assert workspace.condition_recipe_buttons["ma5_20_golden_cross"].text() == "均線｜MA5 上穿 MA20"
     assert workspace.condition_recipe_buttons["kd_golden_cross"].text() == "KD｜K 上穿 D"
     assert workspace.condition_recipe_buttons["macd_golden_cross"].text() == "MACD｜快線上穿訊號線"
     assert "條件：MACD 快線" in workspace.condition_recipe_buttons["macd_golden_cross"].toolTip()
-    assert workspace.combo.accessibleName() == "選擇研究資料來源"
-    assert workspace.source_selector_label.text() == "選擇研究資料來源（研究篩選用，非推薦）"
+    assert workspace.combo.accessibleName() == "選擇其他研究資料來源"
+    assert workspace.source_selector_label.text() == "完整研究來源清單"
     assert workspace.quick_routes.spacing() == 4
     assert "取代全部技術規則篩選" in workspace.condition_recipe_hint.text()
     assert "來源、股票與排序等非規則條件保留" in workspace.condition_recipe_hint.text()
@@ -880,7 +885,7 @@ def test_quick_routes_require_exact_mounted_source_class_and_show_missing_reason
     revenue = workspace.quick_route_buttons["official_technical_revenue"]
     composite = workspace.quick_route_buttons["official_technical_price"]
     price = workspace.quick_route_buttons["price_universe"]
-    assert "可用來源" in workspace.source_route_group_label.text()
+    assert "主要研究來源" in workspace.source_route_group_label.text()
     assert "篩選用，非推薦" in workspace.source_route_group_label.text()
     assert "月營收研究" in revenue.text()
     assert "股價條件研究" in composite.text()
@@ -1092,7 +1097,7 @@ def test_condition_recipe_requires_verified_source_and_keeps_return_source(qtbot
     assert "查詢版本" in workspace.condition_recipe_state.text()
     assert "不會自動核驗" in workspace.condition_recipe_state.text()
     assert workspace.technical_source_entry_button.isEnabled()
-    assert workspace.technical_source_entry_button.text() == "選擇並核驗來源"
+    assert workspace.technical_source_entry_button.text() == "前往來源核驗區"
     assert workspace.condition_recipe_explanation.isHidden()
     assert "不是完整策略或推薦" in workspace.condition_recipe_explanation.text()
 

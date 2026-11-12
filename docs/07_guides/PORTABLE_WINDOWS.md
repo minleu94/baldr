@@ -1,5 +1,7 @@
 # baldr Windows 可攜版
 
+2026-11-12 UX 後繼候選由固定 commit `fa5fd6dbd58827f1b53cd50c2367ed1b950303bb` 使用專案鎖定 Windows 環境建置，位於 `dist/candidate_fa5fd6dbd588_7146741c/baldr`，版本 `2026.11.12+fa5fd6dbd588`，EXE SHA-256 `e22ebcb34e77386af774588a4ff2e748ff63d09bdd47f4fc34d7f33448a69417`。Python／EXE 固定來源隔離比較通過，收據在本機 `output/qa/baldr_same_version_fa5fd6dbd588_9801cd04/same_version_receipt.json`；首次比較只因 Windows console 編碼失敗，UTF-8 重跑通過。此候選未簽章，尚未完成原生畫面檢查、真人驗收、跨機驗收或完整產品 Gate，不取代既有試用版，也不能視為已發布。
+
 後繼原始碼的個股互動圖依賴隨包 QtWebEngine、離線 Lightweight Charts 腳本與其授權及歸屬文件；建置規格明確收納這些資產。缺件或載入失敗時頁面退回原生圖，不以 CDN 下載補件。固定候選仍使用其原版本；開發工作樹的測試包不得冒充具固定 commit 身份的正式候選。
 
 M156 後繼原始碼也把已驗開發版的標題與底部常駐列縮為日期加「開發版」，原 commit 與 dirty 不再常駐；未核實來源顯簡短警示。詳細建置與路徑仍可由版本標示提示核對。這只改目前原始碼，沒有重建下述固定 EXE、改建置偵測、簽章或正式來源資格。

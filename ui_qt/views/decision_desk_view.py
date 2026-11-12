@@ -222,7 +222,7 @@ class DecisionDeskView(QWidget):
         self.overall_status_label = QLabel("")
         self.generated_at_label = QLabel("")
         self.generated_at_label.setObjectName("decisionDeskSnapshotIdentity")
-        self.generated_at_label.setAccessibleName("Decision Desk 快照日期與結構版本")
+        self.generated_at_label.setAccessibleName("每日決策資料日期與首頁共用版本狀態")
         self.overall_status_label.setWordWrap(True)
         status_font = QFont()
         status_font.setPointSize(13)
@@ -318,6 +318,14 @@ class DecisionDeskView(QWidget):
             "查看快照載入狀態、整體品質與完整警示；不會重新取得資料。"
         )
         self.snapshot_diagnostics_panel.content_layout.addLayout(status_layout)
+        self.snapshot_identity_detail_label = QLabel("快照身份尚未載入。")
+        self.snapshot_identity_detail_label.setObjectName("decisionDeskSnapshotIdentityDetails")
+        self.snapshot_identity_detail_label.setAccessibleName("每日決策快照身份診斷")
+        self.snapshot_identity_detail_label.setTextFormat(Qt.TextFormat.PlainText)
+        self.snapshot_identity_detail_label.setWordWrap(True)
+        self.snapshot_diagnostics_panel.content_layout.addWidget(
+            self.snapshot_identity_detail_label
+        )
         self.snapshot_diagnostics_panel.content_layout.addWidget(self.warning_summary_label)
         self.snapshot_diagnostics_panel.content_layout.addWidget(self.warning_details_panel)
 
@@ -875,10 +883,10 @@ class DecisionDeskView(QWidget):
         self.snapshot_date_mismatch_label.hide()
         self.overall_status_label.setText("摘要尚未載入")
         self.generated_at_label.setText(
-            f"快照判讀日：{self.as_of_date.isoformat()}｜結構版本：未載入\n"
-            "來源市場資料日：未知｜建立時間：尚未產生"
+            "每日決策摘要尚未載入。"
         )
         self.generated_at_label.setToolTip("")
+        self.snapshot_identity_detail_label.setText("快照身份尚未載入。")
         self.overall_quality_badge.setText("尚未載入")
         self.overall_quality_badge.set_quality("missing")
         self.decision_date_card.value_label.setText(self.as_of_date.isoformat())
@@ -961,10 +969,10 @@ class DecisionDeskView(QWidget):
         self.warning_details_panel.set_collapsed(True)
         self.snapshot_diagnostics_panel.set_collapsed(True)
         self.generated_at_label.setText(
-            f"快照判讀日：{self.as_of_date.isoformat()}｜結構版本：待載入\n"
-            "來源市場資料日：背景載入中｜建立時間：背景載入中"
+            "每日決策摘要更新中；完成後顯示市場資料日與版本時點。"
         )
         self.generated_at_label.setToolTip("")
+        self.snapshot_identity_detail_label.setText("正在讀取共用保存版本身份。")
         self.generated_at_card.value_label.setText("載入中")
         self.refresh_btn.setEnabled(False)
 
@@ -1131,8 +1139,11 @@ class DecisionDeskView(QWidget):
         self._display_pending_snapshot()
         self.overall_status_label.setText("尚無可共用的保存決策")
         self.generated_at_label.setText(
-            f"保存決策：截至 {self.as_of_date.isoformat()} 尚未找到可用版本\n"
-            "首頁也不會顯示即時重算結論；請先產生並保存決策版本。"
+            f"截至 {self.as_of_date.isoformat()} 尚無首頁共用保存版本。"
+            "請先產生並保存每日決策。"
+        )
+        self.snapshot_identity_detail_label.setText(
+            "沒有已保存的快照身份；此頁不會改用即時重算內容。"
         )
         self.action_headline_label.setText("市場結論：尚無可共用的保存快照")
         self.action_note_label.setText(
@@ -1168,23 +1179,39 @@ class DecisionDeskView(QWidget):
         )
         self.snapshot_date_mismatch_label.setVisible(assessment_day != snapshot_day)
         assessment_notice = (
-            f"｜本次評估日：{assessment_day}（與快照判讀日不同）"
+            f"（保存版判讀日 {snapshot_day}）"
             if assessment_day != snapshot_day else ""
         )
+        market_data_day = _market_regime_source_data_date(snapshot.market_regime)
+        generated_time = snapshot.generated_at.strftime('%Y-%m-%d %H:%M %z').strip()
         self.generated_at_label.setText(
-            f"快照判讀日：{snapshot_day}｜結構版本：v{snapshot.schema_version}\n"
-            f"來源市場資料日：{_market_regime_source_data_date(snapshot.market_regime)}｜"
-            f"建立時間：{snapshot.generated_at.strftime('%Y-%m-%d %H:%M %z').strip()}"
-            + (
-                f"\n首頁共用保存 ID：{stored_snapshot.snapshot_id}"
+            (
+                f"首頁共用保存版｜市場資料日 {market_data_day}｜建立 {generated_time}"
                 if stored_snapshot is not None
-                else "\n即時重建｜非首頁共用保存版"
+                else f"即時重建（非首頁共用版）｜市場資料日 {market_data_day}｜建立 {generated_time}"
             )
-            + f"{assessment_notice}"
+            + assessment_notice
         )
+        detail_lines = [
+            f"本次評估日：{assessment_day}",
+            f"快照判讀日：{snapshot_day}",
+            f"來源市場資料日：{market_data_day}",
+            f"結構版本：v{snapshot.schema_version}",
+            f"原始產生時間：{snapshot.generated_at.isoformat()}",
+        ]
+        if stored_snapshot is not None:
+            detail_lines.extend((
+                f"保存快照 ID：{stored_snapshot.snapshot_id}",
+                f"保存快照雜湊：{stored_snapshot.snapshot_hash}",
+                f"保存時間：{stored_snapshot.created_at or '未知'}",
+            ))
+        else:
+            detail_lines.append("保存身份：非首頁共用保存版（即時重建）")
+        self.snapshot_identity_detail_label.setText("\n".join(detail_lines))
         self.generated_at_label.setToolTip(
             f"本次評估日（台北）：{assessment_day}\n"
             f"快照判讀日：{snapshot_day}\n"
+            f"結構版本：v{snapshot.schema_version}\n"
             f"原始產生時間：{snapshot.generated_at.isoformat()}"
             + (
                 f"\n保存快照 ID：{stored_snapshot.snapshot_id}"

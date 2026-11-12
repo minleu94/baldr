@@ -224,8 +224,12 @@ def test_decision_desk_reads_shared_saved_snapshot_without_rebuilding(tmp_path):
     view.refresh_snapshot()
 
     assert builder.calls == []
-    assert "首頁共用保存 ID" in view.generated_at_label.text()
-    assert stored.snapshot_id in view.generated_at_label.text()
+    assert view.generated_at_label.text().startswith("首頁共用保存版｜市場資料日")
+    assert "結構版本：" not in view.generated_at_label.text()
+    assert stored.snapshot_id not in view.generated_at_label.text()
+    assert stored.snapshot_id in view.snapshot_identity_detail_label.text()
+    assert stored.snapshot_id in view.generated_at_label.toolTip()
+    assert view.snapshot_diagnostics_panel.is_collapsed()
     assert "市場條件尚未確認，維持觀察。" in view.action_headline_label.text()
     assert view.overall_status_label.text() == "首頁共用保存版已載入"
 
@@ -249,7 +253,7 @@ def test_decision_desk_missing_shared_snapshot_does_not_render_live_builder(tmp_
 
     assert builder.calls == []
     assert view.action_headline_label.text() == "市場結論：尚無可共用的保存快照"
-    assert "尚未找到可用版本" in view.generated_at_label.text()
+    assert "尚無首頁共用保存版本" in view.generated_at_label.text()
 
 
 def test_decision_desk_default_date_uses_taipei_across_host_midnight(monkeypatch):
@@ -325,7 +329,8 @@ def test_default_decision_desk_refresh_recomputes_taipei_date_and_historical_dat
     assert current_view.as_of_date == date(2026, 10, 7)
     assert current_builder.calls == [date(2026, 10, 7)]
     assert "本次評估日（台北）：2026-10-07" in current_view.generated_at_label.toolTip()
-    assert "快照判讀日：2026-10-07" in current_view.generated_at_label.text()
+    assert "市場資料日" in current_view.generated_at_label.text()
+    assert "快照判讀日：2026-10-07" in current_view.snapshot_identity_detail_label.text()
     current_view.close()
 
     historical_calls = []
@@ -435,8 +440,9 @@ def test_decision_desk_view_refresh_calls_builder_and_renders_snapshot():
 def test_decision_desk_shows_mismatched_assessment_and_snapshot_dates():
     app()
     view = rendered_view(FakeBuilder(_snapshot()), as_of_date=date(2026, 6, 16))
-    assert "快照判讀日：2026-06-15" in view.generated_at_label.text()
-    assert "本次評估日：2026-06-16（與快照判讀日不同）" in view.generated_at_label.text()
+    assert "保存版判讀日 2026-06-15" in view.generated_at_label.text()
+    assert "快照判讀日：2026-06-15" in view.snapshot_identity_detail_label.text()
+    assert "本次評估日（台北）：2026-06-16" in view.generated_at_label.toolTip()
     assert "原始產生時間：" in view.generated_at_label.toolTip()
     assert not view.snapshot_date_mismatch_label.isHidden()
     assert "2026-06-15" in view.snapshot_date_mismatch_label.text()
@@ -2309,7 +2315,7 @@ def test_decision_desk_market_breadth_bar_uses_integer_stretches_and_accessible_
     focus_top = view.priority_sector_label.mapTo(
         outer_viewport, view.priority_sector_label.rect().topLeft()
     ).y()
-    assert "來源市場資料日：" in view.generated_at_label.text()
+    assert "市場資料日" in view.generated_at_label.text()
     assert view.warning_summary_label.text().startswith("資料品質：")
     assert overview_top < conclusion_top < row_top
     assert row_top + view.market_breadth_row.height() <= focus_top

@@ -789,17 +789,26 @@ def test_first_screen_entry_opens_technical_source_preparation_without_selecting
     page.apply_button = QPushButton("套用全域查詢", conditions)
     page.apply_button.clicked.connect(lambda: apply_calls.append(True))
     conditions_layout.addWidget(page.apply_button)
+
+    def apply_query() -> None:
+        apply_calls.append(True)
+        page.run_count += 1
+    page.apply_query = apply_query
     page_layout.addWidget(conditions)
     page.table = QTableView(page)
     page_layout.addWidget(page.table)
     pages[2].addTab(page, "每日技術規則研究")
     workspace._CONDITION_RECIPE_SOURCE = (type(page).__module__, type(page).__name__)
+    workspace._QUERY_ACTIONS = {
+        (type(page).__module__, type(page).__name__): ("current_query", "apply_query")
+    }
     workspace.sync_sources()
+    assert workspace.select_widget(page)
 
     entry = workspace.technical_source_entry_button
     assert not entry.isHidden()
     assert entry.isEnabled()
-    assert "只前往並展開" in entry.toolTip()
+    assert "不會替你選版本" in entry.toolTip()
     entry.click()
 
     preparation = page.findChild(QWidget, "screenerSourcePreparationDisclosure")
@@ -822,11 +831,11 @@ def test_first_screen_entry_opens_technical_source_preparation_without_selecting
     pending_query[0] = True
     workspace.refresh_workflow()
     assert "尚未查詢" in workspace.workflow_results_status.text()
-    assert "套用全域查詢" in workspace.workflow_results_button.text()
+    assert workspace.workflow_results_button.text() == "執行查詢"
     workspace.workflow_results_button.click()
     assert not conditions_disclosure.is_collapsed()
-    assert apply_calls == []
-    assert page.run_count == 0
+    assert apply_calls == [True]
+    assert page.run_count == 1
     assert workspace.combo.currentData() == next(
         source.key for source in workspace._sources if source.widget is page
     )
@@ -835,10 +844,9 @@ def test_first_screen_entry_opens_technical_source_preparation_without_selecting
 def test_quick_routes_require_exact_mounted_source_class_and_show_missing_reason(qtbot):
     _host, workspace, _pages = _workspace(qtbot)
     assert workspace.entry_guidance.objectName() == "unifiedScreenerEntryGuidance"
-    assert "前往載入來源" in workspace.entry_guidance.text()
-    assert "查詢版本、明確選取並嚴格核驗" in workspace.entry_guidance.text()
-    assert "具名條件捷徑會套用條件並立即查詢" in workspace.entry_guidance.text()
-    assert workspace.technical_source_entry_button.text() == "前往載入來源"
+    assert "選來源並嚴格核驗" in workspace.entry_guidance.text()
+    assert "按「執行查詢」查看結果" in workspace.entry_guidance.text()
+    assert workspace.technical_source_entry_button.text() == "選擇並核驗來源"
     assert workspace.source_details.is_collapsed()
     assert workspace.source_details.title_label.text() == "資料日期、來源版本與可用條件"
     assert workspace.source_details.toggle_button.maximumWidth() > 48
@@ -854,7 +862,8 @@ def test_quick_routes_require_exact_mounted_source_class_and_show_missing_reason
     assert workspace.condition_recipe_buttons["kd_golden_cross"].text() == "KD｜K 上穿 D"
     assert workspace.condition_recipe_buttons["macd_golden_cross"].text() == "MACD｜快線上穿訊號線"
     assert "條件：MACD 快線" in workspace.condition_recipe_buttons["macd_golden_cross"].toolTip()
-    assert workspace.combo.accessibleName() == "研究線索篩選來源"
+    assert workspace.combo.accessibleName() == "選擇研究資料來源"
+    assert workspace.source_selector_label.text() == "選擇研究資料來源（研究篩選用，非推薦）"
     assert workspace.quick_routes.spacing() == 4
     assert "取代全部技術規則篩選" in workspace.condition_recipe_hint.text()
     assert "來源、股票與排序等非規則條件保留" in workspace.condition_recipe_hint.text()
@@ -867,17 +876,15 @@ def test_quick_routes_require_exact_mounted_source_class_and_show_missing_reason
     assert workspace.disabled_note.property("statusLevel") == "info"
     assert "border-left: 3px solid" in workspace.disabled_note.styleSheet()
     assert all(button.minimumHeight() >= 28 for button in workspace.condition_recipe_buttons.values())
-    assert "先核對來源與資料日期" in workspace.disabled_note.text()
-    assert "具名條件捷徑會套用條件並立即查詢" in workspace.disabled_note.text()
-    assert "手動調整條件後" in workspace.disabled_note.text()
+    assert "條件捷徑會替換技術規則條件" in workspace.disabled_note.text()
     revenue = workspace.quick_route_buttons["official_technical_revenue"]
     composite = workspace.quick_route_buttons["official_technical_price"]
     price = workspace.quick_route_buttons["price_universe"]
     assert "可用來源" in workspace.source_route_group_label.text()
     assert "篩選用，非推薦" in workspace.source_route_group_label.text()
-    assert "官方名單＋技術＋月營收" in revenue.text()
-    assert "官方名單＋技術＋價格" in composite.text()
-    assert revenue.accessibleName() == "開啟官方名單＋技術＋月營收來源頁"
+    assert "月營收研究" in revenue.text()
+    assert "股價條件研究" in composite.text()
+    assert revenue.accessibleName() == "選擇月營收研究｜官方＋技術來源"
     assert revenue.minimumHeight() >= 32
     assert not revenue.isEnabled()
     assert not composite.isEnabled()
@@ -888,7 +895,7 @@ def test_quick_routes_require_exact_mounted_source_class_and_show_missing_reason
     assert not workspace.select_recipe("unknown_recipe")
     assert "題材條件" in workspace.unavailable_conditions.text()
     assert "財報條件" in workspace.unavailable_conditions.text()
-    assert "月營收可由" in workspace.unavailable_conditions.text()
+    assert "月營收條件需選" in workspace.unavailable_conditions.text()
 
 
 def test_condition_recipe_shortcuts_reflow_at_three_widths(qtbot):
@@ -1039,6 +1046,8 @@ def test_condition_recipe_requires_verified_source_and_keeps_return_source(qtbot
             return True
 
     recipe_page = _RecipePage("dailyTechnicalV4RecipeSource")
+    recipe_page.sources = QComboBox(recipe_page)
+    recipe_page.sources.addItem("請明確選擇版本", None)
     recipe_page.current_query = None
     recipe_page._rule_filters = {key: object() for key in workspace.condition_recipe_buttons}
     nested = pages[2]
@@ -1047,12 +1056,13 @@ def test_condition_recipe_requires_verified_source_and_keeps_return_source(qtbot
         type(recipe_page).__module__, type(recipe_page).__name__
     )
     workspace.sync_sources()
+    assert workspace.select_widget(recipe_page)
     assert all(not item.isEnabled() for item in workspace.condition_recipe_buttons.values())
     assert "尚未核驗保存來源" in workspace.condition_recipe_state.text()
     assert "查詢版本" in workspace.condition_recipe_state.text()
     assert "不會自動核驗" in workspace.condition_recipe_state.text()
     assert workspace.technical_source_entry_button.isEnabled()
-    assert workspace.technical_source_entry_button.text() == "前往載入來源"
+    assert workspace.technical_source_entry_button.text() == "選擇並核驗來源"
     assert workspace.condition_recipe_explanation.isHidden()
     assert "不是完整策略或推薦" in workspace.condition_recipe_explanation.text()
 

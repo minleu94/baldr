@@ -1480,9 +1480,9 @@ class DailyMarketTechnicalUniverseV4View(QWidget):
         if self._query is None:
             return "尚無查詢結果；先完成第 1 步來源核驗，再設定條件與執行。"
         if self.workflow_has_unapplied_query_changes():
-            return "條件已變更，尚未查詢；前往第 3 步的「套用全域查詢」後，下方表格才會更新。"
+            return "條件已變更，尚未查詢；按綜合選股上方的「執行查詢」後，結果才會更新。"
         if self._page is None:
-            return "已核驗來源，尚無結果頁；前往「套用全域查詢」載入結果。"
+            return "已核驗來源，尚無結果頁；按綜合選股上方的「執行查詢」載入結果。"
         return (
             f"查詢完成：符合 {self._page.matching_count} 筆；"
             f"目前第 {self._page.query.page_index + 1}/{self._page.page_count} 頁。"

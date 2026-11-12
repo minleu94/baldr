@@ -399,7 +399,18 @@ class UnifiedScreenerWorkspace:
         self.splitter: QSplitter = getattr(recommendation_view, "main_splitter")
         self.combo = QComboBox()
         self.combo.setObjectName("unifiedScreenerSourceSelector")
-        self.combo.setAccessibleName("研究線索篩選來源")
+        self.combo.setAccessibleName("選擇研究資料來源")
+        self.source_selector_label = QLabel("選擇研究資料來源（研究篩選用，非推薦）")
+        self.source_selector_label.setObjectName("unifiedScreenerSourceSelectorLabel")
+        self.source_selector_label.setStyleSheet(
+            f"color: {MIDNIGHT_ANALYST.text_primary}; font-weight: 700;"
+        )
+        self.source_usage_label = QLabel("選擇來源只切換目前頁面；不會載入、核驗或查詢資料。")
+        self.source_usage_label.setObjectName("unifiedScreenerSourceUsage")
+        self.source_usage_label.setWordWrap(True)
+        self.source_usage_label.setStyleSheet(
+            f"color: {MIDNIGHT_ANALYST.text_secondary}; padding-left: 4px;"
+        )
         self.banner = QLabel(
             "研究用｜查詢截至：未提供｜來源識別：未提供｜查詢識別：未提供｜格式：未提供"
         )
@@ -450,8 +461,7 @@ class UnifiedScreenerWorkspace:
         self.funnel_detail_text.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         self.funnel_details.content_layout.addWidget(self.funnel_detail_text)
         self.disabled_note = QLabel(
-            "先核對來源與資料日期。具名條件捷徑會套用條件並立即查詢；手動調整條件後，"
-            "請到來源頁按「套用全域查詢」更新結果。"
+            "條件捷徑會替換技術規則條件並立即執行唯讀查詢；手動調整條件請按上方「執行查詢」。"
         )
         self.disabled_note.setObjectName("unifiedScreenerUsageHint")
         self.disabled_note.setWordWrap(True)
@@ -459,16 +469,16 @@ class UnifiedScreenerWorkspace:
         self.quick_routes = QVBoxLayout()
         self.quick_routes.setContentsMargins(0, 0, 0, 0)
         self.quick_routes.setSpacing(4)
-        self.technical_source_entry_button = QPushButton("前往載入來源")
+        self.technical_source_entry_button = QPushButton("選擇並核驗來源")
         self.technical_source_entry_button.setObjectName("unifiedScreenerTechnicalSourceEntry")
-        self.technical_source_entry_button.setAccessibleName("前往選擇並核驗每日技術研究來源")
+        self.technical_source_entry_button.setAccessibleName("前往目前來源選擇與核驗控制")
         self.technical_source_entry_button.setMinimumHeight(34)
         self.technical_source_entry_button.setToolTip(
-            "只前往並展開保存來源準備區；不會選版本、核驗來源或執行查詢。"
+            "前往目前所選來源的準備區；不會替你選版本、核驗來源或執行查詢。"
         )
         self.entry_guidance = QLabel(
-            "開始：按「前往載入來源」，查詢版本、明確選取並嚴格核驗。"
-            "載入後，具名條件捷徑會套用條件並立即查詢；手動調整請到來源頁執行查詢。"
+            "流程：選來源並嚴格核驗 → 設定條件 → 按「執行查詢」查看結果。"
+            "來源與查詢都只在你按下對應按鈕後執行；結果沿用該來源的資料日期與限制。"
         )
         self.entry_guidance.setObjectName("unifiedScreenerEntryGuidance")
         self.entry_guidance.setWordWrap(True)
@@ -490,11 +500,10 @@ class UnifiedScreenerWorkspace:
         self.workflow_condition_card, self.workflow_condition_status = self._workflow_card(
             "2 條件", "unifiedScreenerWorkflowCondition", self.workflow_condition_button
         )
-        self.workflow_results_button = QPushButton("定位查詢／結果")
+        self.workflow_results_button = QPushButton("執行查詢")
         self.workflow_results_button.setObjectName("unifiedScreenerWorkflowResultsAction")
         self.workflow_results_button.setToolTip(
-            "定位來源頁既有的「套用全域查詢」或結果表。手動調整條件後需自行執行查詢；"
-            "具名條件捷徑會在按下後立即查詢。"
+            "條件有變更時執行目前已核驗來源的唯讀查詢；無變更時定位既有結果。"
         )
         self.workflow_results_card, self.workflow_results_status = self._workflow_card(
             "3 查詢與結果", "unifiedScreenerWorkflowResults", self.workflow_results_button
@@ -521,18 +530,18 @@ class UnifiedScreenerWorkspace:
         source_button_row.setSpacing(6)
         self.quick_route_buttons: dict[str, QPushButton] = {}
         for key, label in (
-            ("official_technical_revenue", "官方名單＋技術＋月營收"),
-            ("official_technical_price", "官方名單＋技術＋價格"),
-            ("price_universe", "價格母體"),
+            ("official_technical_revenue", "月營收研究｜官方＋技術"),
+            ("official_technical_price", "股價條件研究｜官方＋技術"),
+            ("price_universe", "技術價量研究｜價格母體"),
         ):
             button = QPushButton(label)
             button.setObjectName(f"unifiedScreenerRoute_{key}")
-            button.setAccessibleName(f"開啟{label}來源頁")
+            button.setAccessibleName(f"選擇{label}來源")
             button.setMinimumHeight(32)
             button.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
             button.setToolTip(
-                f"前往{label}來源頁；需在來源頁明選並核驗保存資料，再自行執行查詢。"
-                "此入口不是推薦，也不會自動套用條件或執行查詢。"
+                f"選擇{label}；接著在此頁明確選取並核驗保存資料，再設定條件和執行查詢。"
+                "此來源用於研究篩選，不代表推薦。"
             )
             self.quick_route_buttons[key] = button
             source_button_row.addWidget(button, 1)
@@ -610,7 +619,7 @@ class UnifiedScreenerWorkspace:
         quick_routes_header.addWidget(self.header_more_button)
         self.quick_routes.addLayout(self.condition_recipe_layout)
         self.condition_recipe_explanation = QLabel(
-            "這三項是單一技術條件捷徑，不是完整策略或推薦；可用上方「研究線索篩選來源」選單查看其他篩選方式。"
+            "這三項是單一技術條件捷徑，不是完整策略或推薦；可用上方「選擇研究資料來源」切換其他篩選方式。"
         )
         self.condition_recipe_explanation.setObjectName("unifiedScreenerConditionExplanation")
         self.condition_recipe_explanation.setWordWrap(True)
@@ -628,7 +637,7 @@ class UnifiedScreenerWorkspace:
         self.quick_routes.addWidget(self.condition_recipe_hint)
         self.quick_routes.addWidget(self.disabled_note)
         self.unavailable_conditions = QLabel(
-            "尚未接通：題材條件、財報條件、法人條件。月營收可由「官方＋技術＋月營收」來源頁使用。"
+            "尚未接通：題材條件、財報條件、法人條件。月營收條件需選「月營收條件｜官方限制＋技術」來源。"
         )
         self.unavailable_conditions.setObjectName("unifiedScreenerUnavailableConditionDetails")
         self.unavailable_conditions.setWordWrap(True)
@@ -638,11 +647,15 @@ class UnifiedScreenerWorkspace:
         layout = QVBoxLayout(self.host)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(2)
+        layout.addWidget(self.source_selector_label)
         layout.addWidget(self.combo)
+        layout.addWidget(self.source_usage_label)
         layout.addWidget(self.entry_guidance)
         layout.addWidget(self.workflow_panel)
         layout.addLayout(self.quick_routes)
-        layout.addLayout(self.source_routes)
+        self.source_route_group_label.hide()
+        for route_button in self.quick_route_buttons.values():
+            route_button.hide()
         scope_funnel_row = QHBoxLayout()
         scope_funnel_row.setContentsMargins(0, 0, 0, 0)
         scope_funnel_row.setSpacing(8)
@@ -689,7 +702,7 @@ class UnifiedScreenerWorkspace:
             self.open_technical_source_preparation
         )
         self.workflow_condition_button.clicked.connect(self.open_technical_conditions)
-        self.workflow_results_button.clicked.connect(self.locate_technical_query_or_results)
+        self.workflow_results_button.clicked.connect(self.execute_active_query_or_show_results)
         for key, button in self.quick_route_buttons.items():
             button.clicked.connect(lambda _checked=False, route=key: self.select_recipe(route))
         for key, button in self.condition_recipe_buttons.items():
@@ -759,9 +772,10 @@ class UnifiedScreenerWorkspace:
     def _source_label(label: str, widget: QWidget) -> str:
         qualified = (type(widget).__module__, type(widget).__name__)
         exact_labels = {
-            ("ui_qt.views.daily_market_technical_official_disposition_revenue_view", "DailyMarketTechnicalOfficialDispositionRevenueView"): "官方＋技術＋月營收",
-            ("ui_qt.views.daily_market_technical_official_disposition_composite_view_v2", "DailyMarketTechnicalOfficialDispositionCompositeViewV2"): "官方＋技術＋價格",
-            ("ui_qt.views.daily_market_technical_universe_price_view_v1", "DailyMarketTechnicalUniversePriceV1View"): "價格母體",
+            ("ui_qt.views.daily_market_technical_universe_v4_view", "DailyMarketTechnicalUniverseV4View"): "技術規則｜每日保存母體",
+            ("ui_qt.views.daily_market_technical_official_disposition_revenue_view", "DailyMarketTechnicalOfficialDispositionRevenueView"): "月營收條件｜官方限制＋技術",
+            ("ui_qt.views.daily_market_technical_official_disposition_composite_view_v2", "DailyMarketTechnicalOfficialDispositionCompositeViewV2"): "股價條件｜官方限制＋技術",
+            ("ui_qt.views.daily_market_technical_universe_price_view_v1", "DailyMarketTechnicalUniversePriceV1View"): "技術價量｜保存價格母體",
         }
         if qualified in exact_labels:
             return exact_labels[qualified]
@@ -909,6 +923,24 @@ class UnifiedScreenerWorkspace:
         "ui_qt.views.daily_market_technical_universe_v4_view",
         "DailyMarketTechnicalUniverseV4View",
     )
+    _QUERY_ACTIONS = {
+        ("ui_qt.views.daily_market_technical_universe_v4_view", "DailyMarketTechnicalUniverseV4View"): (
+            "current_query",
+            "apply_query",
+        ),
+        ("ui_qt.views.daily_market_technical_universe_price_view_v1", "DailyMarketTechnicalUniversePriceV1View"): (
+            "current_query",
+            "apply_query",
+        ),
+        ("ui_qt.views.daily_market_technical_official_disposition_composite_view_v2", "DailyMarketTechnicalOfficialDispositionCompositeViewV2"): (
+            "_source",
+            "apply_filters",
+        ),
+        ("ui_qt.views.daily_market_technical_official_disposition_revenue_view", "DailyMarketTechnicalOfficialDispositionRevenueView"): (
+            "current_query",
+            "apply_filters",
+        ),
+    }
     _CONDITION_RECIPE_LABELS = {
         "ma5_20_golden_cross": "均線：MA5 上穿 MA20",
         "kd_golden_cross": "KD：K 上穿 D",
@@ -921,6 +953,11 @@ class UnifiedScreenerWorkspace:
     }
 
     def _refresh_quick_routes(self) -> None:
+        recipe_sources = [
+            source for source in self._sources
+            if type(source.widget).__module__ == self._CONDITION_RECIPE_SOURCE[0]
+            and type(source.widget).__name__ == self._CONDITION_RECIPE_SOURCE[1]
+        ]
         for key, (module, class_name) in self._RECIPE_CLASSES.items():
             matches = [
                 source for source in self._sources
@@ -934,19 +971,18 @@ class UnifiedScreenerWorkspace:
                 if len(matches) == 1
                 else f"此來源尚未掛載：{self._RECIPE_LABELS[key]}。"
             )
-        recipe_sources = [
-            source for source in self._sources
-            if (type(source.widget).__module__, type(source.widget).__name__)
-            == self._CONDITION_RECIPE_SOURCE
-            and not source.ml
-        ]
+        active_source = self._source_by_key.get(self._active_key or "")
         self.technical_source_entry_button.setEnabled(
-            len(recipe_sources) == 1 and not self._ml_mode
+            active_source is not None
+            and not active_source.ml
+            and self._source_preparation_target(active_source) is not None
         )
         self.technical_source_entry_button.setToolTip(
-            "只前往並展開保存來源準備區；不會選版本、核驗來源或執行查詢。"
-            if len(recipe_sources) == 1 and not self._ml_mode
-            else "每日技術規則研究來源尚未唯一掛載，或目前在 ML 模式。"
+            "前往目前所選來源的準備區；不會替你選版本、核驗來源或執行查詢。"
+            if active_source is not None
+            and not active_source.ml
+            and self._source_preparation_target(active_source) is not None
+            else "請先選擇一個研究來源；模型研究來源不支援此流程。"
         )
         self._refresh_condition_recipe_availability(recipe_sources)
         self._refresh_save_filter_action()
@@ -964,7 +1000,7 @@ class UnifiedScreenerWorkspace:
             state = "每日技術來源未掛載或目前在模型研究模式；條件捷徑不可用。"
         elif query is None:
             state = (
-                "尚未核驗保存來源；按「前往載入來源」開啟準備區，再查詢版本、明選來源並嚴格核驗。"
+                "尚未核驗保存來源；按「選擇並核驗來源」開啟準備區，再查詢版本、明選來源並嚴格核驗。"
                 "按鈕只導覽，不會自動核驗或執行查詢。"
             )
         elif busy:
@@ -1001,30 +1037,37 @@ class UnifiedScreenerWorkspace:
             )
 
     def open_technical_source_preparation(self) -> bool:
-        """只導覽至每日技術來源準備區並展開，不選版本或啟動讀取。"""
-        matches = [
-            source for source in self._sources
-            if (type(source.widget).__module__, type(source.widget).__name__)
-            == self._CONDITION_RECIPE_SOURCE
-            and not source.ml
-        ]
-        if self._ml_mode or len(matches) != 1 or not self.select_source(matches[0].key):
+        """定位目前來源的準備控制；不替使用者選來源或啟動讀取。"""
+        source = self._source_by_key.get(self._active_key or "")
+        if source is None or source.ml:
             return False
-        preparation = matches[0].widget.findChild(
+        target = self._source_preparation_target(source)
+        if target is None:
+            return False
+        if isinstance(target, CollapsibleSectionPanel) and target.is_collapsed():
+            target.toggle_button.click()
+        self._ensure_source_target_visible(source, target)
+        self.refresh_workflow()
+        return True
+
+    @staticmethod
+    def _source_preparation_target(source: _Source) -> QWidget | None:
+        preparation = source.widget.findChild(
             CollapsibleSectionPanel, "screenerSourcePreparationDisclosure"
         )
-        if preparation is None:
-            return False
-        if preparation.is_collapsed():
-            preparation.toggle_button.click()
-        parent = matches[0].widget.parentWidget()
-        while parent is not None:
-            if isinstance(parent, QScrollArea):
-                parent.ensureWidgetVisible(preparation)
-                break
-            parent = parent.parentWidget()
-        self.refresh_workflow()
-        return not preparation.is_collapsed()
+        if preparation is not None:
+            return preparation
+        for name in (
+            "sources",
+            "refresh_button",
+            "refresh_catalog_button",
+            "catalog_list",
+            "choose_root_button",
+        ):
+            candidate = getattr(source.widget, name, None)
+            if isinstance(candidate, QWidget):
+                return candidate
+        return None
 
     def _active_technical_source(self) -> _Source | None:
         source = self._source_by_key.get(self._active_key or "")
@@ -1049,18 +1092,33 @@ class UnifiedScreenerWorkspace:
         return not panel.is_collapsed()
 
     def open_technical_conditions(self) -> bool:
-        """展開目前技術來源的條件控制，不切來源、不執行查詢。"""
-        source = self._active_technical_source()
-        if source is None or getattr(source.widget, "current_query", None) is None:
+        """定位目前來源的條件控制，不切來源、不執行查詢。"""
+        source = self._source_by_key.get(self._active_key or "")
+        if source is None or not self._source_query_ready(source):
             return False
-        target = getattr(source.widget, "rule_filter_container", None)
-        if not isinstance(target, QWidget):
-            return False
-        result = self._expand_source_section(
-            source, "screenerAdvancedConditionsDisclosure", target
+        view = source.widget
+        target = next(
+            (
+                candidate
+                for candidate in (
+                    getattr(view, "rule_filter_container", None),
+                    getattr(view, "filter_panel", None),
+                    getattr(view, "filter_group", None),
+                )
+                if isinstance(candidate, QWidget)
+            ),
+            None,
         )
+        if target is None:
+            return False
+        panel = view.findChild(
+            CollapsibleSectionPanel, "screenerAdvancedConditionsDisclosure"
+        )
+        if panel is not None and panel.is_collapsed():
+            panel.toggle_button.click()
+        self._ensure_source_target_visible(source, target)
         self.refresh_workflow()
-        return result
+        return True
 
     def locate_technical_query_or_results(self) -> bool:
         """定位既有查詢按鈕或結果表；永不代替使用者按下查詢。"""
@@ -1088,8 +1146,60 @@ class UnifiedScreenerWorkspace:
         self.refresh_workflow()
         return result
 
+    def _source_query_ready(self, source: _Source) -> bool:
+        action = self._QUERY_ACTIONS.get(
+            (type(source.widget).__module__, type(source.widget).__name__)
+        )
+        if action is None:
+            return False
+        value = getattr(source.widget, action[0], None)
+        if callable(value):
+            value = value()
+        return value is not None
+
+    @staticmethod
+    def _ensure_source_target_visible(source: _Source, target: QWidget) -> None:
+        parent = source.widget.parentWidget()
+        while parent is not None:
+            if isinstance(parent, QScrollArea):
+                parent.ensureWidgetVisible(target)
+                break
+            parent = parent.parentWidget()
+
+    def execute_active_query_or_show_results(self) -> bool:
+        """由使用者明確執行已變更的查詢，或定位目前來源的既有結果。"""
+        source = self._source_by_key.get(self._active_key or "")
+        if source is None or source.ml or not self._source_query_ready(source):
+            self.refresh_workflow()
+            return False
+        action = self._QUERY_ACTIONS.get(
+            (type(source.widget).__module__, type(source.widget).__name__)
+        )
+        if action is None:
+            return False
+        query_action = getattr(source.widget, action[1], None)
+        if not callable(query_action):
+            return False
+        pending_reader = getattr(source.widget, "workflow_has_unapplied_query_changes", None)
+        page = getattr(source.widget, "_page", None)
+        has_pending_changes = bool(pending_reader()) if callable(pending_reader) else True
+        if has_pending_changes or page is None:
+            query_action()
+        result_target = next(
+            (
+                candidate
+                for name in ("table", "results_table", "results_view", "result_table")
+                if isinstance(candidate := getattr(source.widget, name, None), QWidget)
+            ),
+            None,
+        )
+        if result_target is not None:
+            self._ensure_source_target_visible(source, result_target)
+        self.refresh_workflow()
+        return True
+
     def refresh_workflow(self) -> None:
-        """同步三步狀態；僅讀既有來源頁控件與查詢結果。"""
+        """同步三步狀態；不替使用者載入來源或執行查詢。"""
         recipe_sources = [
             source for source in self._sources
             if (type(source.widget).__module__, type(source.widget).__name__)
@@ -1097,57 +1207,61 @@ class UnifiedScreenerWorkspace:
         ]
         self._refresh_condition_recipe_availability(recipe_sources)
         active = self._source_by_key.get(self._active_key or "")
-        technical = self._active_technical_source()
         if active is None:
             self.workflow_data_status.setText("目前尚未選取研究來源。")
             self.workflow_condition_status.setText("先選擇資料來源，再查看可用條件。")
-            self.workflow_results_status.setText("查詢結果會顯示在所選來源頁下方。")
-        elif technical is None:
-            self.workflow_data_status.setText(f"目前來源：{active.label}。")
-            self.workflow_condition_status.setText(
-                "此來源沒有接通每日技術規則條件控制；請使用來源頁原有操作。"
-            )
-            self.workflow_results_status.setText("查詢與結果依目前來源頁既有流程。")
+            self.workflow_results_status.setText("完成來源核驗與條件設定後，可在此執行查詢。")
         else:
-            view = technical.widget
+            view = active.widget
             source_reader = getattr(view, "workflow_source_summary", None)
             condition_reader = getattr(view, "workflow_conditions_summary", None)
             pending_reader = getattr(view, "workflow_has_unapplied_query_changes", None)
             result_reader = getattr(view, "workflow_results_summary", None)
-            current_query = getattr(view, "current_query", None)
+            ready = self._source_query_ready(active)
             self.workflow_data_status.setText(
-                source_reader() if callable(source_reader) else "已開啟每日技術規則研究來源。"
+                source_reader()
+                if callable(source_reader)
+                else f"目前來源：{active.label}｜{'已核驗' if ready else '尚未核驗'}"
             )
-            if current_query is None:
-                self.workflow_condition_status.setText("完成來源核驗後，才能設定並查看這些條件。")
-                self.workflow_results_status.setText("先完成第 1 步來源核驗，才可執行查詢。")
+            if not ready:
+                self.workflow_condition_status.setText("先明確選取並核驗來源，才能設定條件。")
+                self.workflow_results_status.setText("完成第 1 步來源核驗後，才能執行查詢。")
             else:
                 conditions = (
                     condition_reader() if callable(condition_reader) else "條件摘要未提供。"
                 )
                 has_changes = bool(pending_reader()) if callable(pending_reader) else False
                 self.workflow_condition_status.setText(
-                    conditions + ("｜有未查詢變更" if has_changes else "｜與目前查詢一致")
+                    conditions + ("｜尚未查詢" if has_changes else "｜按第 3 步執行")
+                    if callable(condition_reader)
+                    else (
+                        "來源已核驗；條件控制在下方。設定後按上方「執行查詢」。"
+                        if has_changes
+                        else "來源已核驗；條件控制在下方，可按上方「執行查詢」。"
+                    )
                 )
                 self.workflow_results_status.setText(
-                    result_reader() if callable(result_reader) else "結果表位於目前來源頁下方。"
+                    result_reader()
+                    if callable(result_reader)
+                    else "查詢完成後，結果會留在本頁目前來源區。"
                 )
         self.workflow_condition_button.setEnabled(
-            technical is not None and getattr(technical.widget, "current_query", None) is not None
+            active is not None and self._source_query_ready(active)
         )
         self.workflow_results_button.setEnabled(
-            technical is not None and getattr(technical.widget, "current_query", None) is not None
+            active is not None and self._source_query_ready(active)
         )
-        if technical is not None:
-            pending_reader = getattr(technical.widget, "workflow_has_unapplied_query_changes", None)
-            if getattr(technical.widget, "current_query", None) is None:
-                self.workflow_results_button.setText("先完成來源核驗")
-            elif callable(pending_reader) and pending_reader():
-                self.workflow_results_button.setText("定位「套用全域查詢」")
-            else:
-                self.workflow_results_button.setText("查看結果表")
+        if active is None or not self._source_query_ready(active):
+            self.workflow_results_button.setText("先核驗來源")
         else:
-            self.workflow_results_button.setText("定位查詢／結果")
+            pending_reader = getattr(
+                active.widget, "workflow_has_unapplied_query_changes", None
+            )
+            self.workflow_results_button.setText(
+                "查看結果"
+                if callable(pending_reader) and not pending_reader()
+                else "執行查詢"
+            )
 
     _BOOKMARK_BUTTON_SOURCES = {
         ("ui_qt.views.daily_market_technical_universe_v4_view", "DailyMarketTechnicalUniverseV4View"): "bookmark_button",
@@ -1404,6 +1518,8 @@ class UnifiedScreenerWorkspace:
         if source.inner_tabs is not None and source.inner_tabs.currentWidget() is not source.widget:
             source.inner_tabs.setCurrentWidget(source.widget)
         self._active_key = source.key
+        self._refresh_quick_routes()
+        self._refresh_source_usage(source)
         self._last_key_by_mode[source.ml] = source.key
         is_saved = source.outer_widget is getattr(self.recommendation_view, "result_panel", None)
         config_scroll = getattr(self.recommendation_view, "config_scroll", None)
@@ -1418,10 +1534,39 @@ class UnifiedScreenerWorkspace:
                 if config_scroll.isVisible():
                     self._previous_splitter_sizes = self.splitter.sizes()
                 config_scroll.hide()
-        self.combo.setToolTip("切換已掛載研究來源；選擇本身不會執行查詢。")
+        self.combo.setToolTip(
+            "切換已掛載研究資料來源；選擇本身不會載入保存版本、核驗來源或執行查詢。"
+        )
         self._set_outer_scroll_policy(source)
         self.refresh_funnel()
         self.refresh_workflow()
+
+    def _refresh_source_usage(self, source: _Source) -> None:
+        qualified = (type(source.widget).__module__, type(source.widget).__name__)
+        guidance = {
+            (
+                "ui_qt.views.daily_market_technical_universe_v4_view",
+                "DailyMarketTechnicalUniverseV4View",
+            ): "查已保存的每日技術規則；先核驗來源，再設定規則狀態與排序。",
+            (
+                "ui_qt.views.daily_market_technical_official_disposition_revenue_view",
+                "DailyMarketTechnicalOfficialDispositionRevenueView",
+            ): "用已保存的官方限制、技術和月營收資料篩選；各資料仍按自己的資料日判讀。",
+            (
+                "ui_qt.views.daily_market_technical_official_disposition_composite_view_v2",
+                "DailyMarketTechnicalOfficialDispositionCompositeViewV2",
+            ): "用已保存的官方限制、技術和價格條件篩選；不代表全市場推薦。",
+            (
+                "ui_qt.views.daily_market_technical_universe_price_view_v1",
+                "DailyMarketTechnicalUniversePriceV1View",
+            ): "在已核驗的價格母體上套用價量條件；結果日期沿用原保存來源。",
+        }
+        self.source_usage_label.setText(
+            guidance.get(
+                qualified,
+                f"目前來源：{source.label}。先核對來源與資料日期，再設定條件。",
+            )
+        )
 
     @staticmethod
     def _compact_disclosure(panel: CollapsibleSectionPanel) -> None:

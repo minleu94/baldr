@@ -268,6 +268,37 @@ def test_stock_research_overview_uses_compact_status_when_same_source_chart_is_u
         view.close()
 
 
+def test_stock_research_overview_chart_uses_six_month_preview_without_trimming_report() -> None:
+    _app()
+    view = StockResearchReportView(SimpleNamespace())
+    view.enable_product_layout()
+    dates = (
+        "2025-01-01",
+        "2026-05-11",
+        "2026-05-12",
+        "2026-11-11",
+        "2026-11-12",
+    )
+    report = _chart_report("2330", "2026-11-12", dates)
+    try:
+        view._render_overview_chart(report)
+
+        assert view.overview_chart is not None
+        assert tuple(point.data_date for point in view.overview_chart._points) == dates[2:]
+        assert tuple(point.data_date for point in report.price_points) == dates
+        assert "2026-05-12 至 2026-11-12" in view.overview_chart_caption.text()
+        assert "摘要預覽限近六個月" in view.overview_chart_caption.text()
+
+        short_dates = ("2026-09-01", "2026-10-01", "2026-11-12")
+        short_report = _chart_report("2330", "2026-11-12", short_dates)
+        short_view_points = stock_research_report_view._stock_chart_preview_points(
+            short_report.price_points
+        )
+        assert tuple(point.data_date for point in short_view_points) == short_dates
+    finally:
+        view.close()
+
+
 def test_stock_research_overview_keeps_research_version_identity_distinct() -> None:
     _app()
     view = StockResearchReportView(SimpleNamespace())

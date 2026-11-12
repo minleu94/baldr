@@ -51,6 +51,8 @@ def test_empty_catalog_guides_next_action_and_keeps_notes_accessible(tmp_path, m
         application.processEvents()
         assert view.version_group.isVisible()
         assert "資料夾不存在" in view.empty_version_status.text()
+        assert view.empty_catalog_action_button.isVisible()
+        assert view.empty_catalog_action_button.isEnabled()
         assert view.choose_catalog_root_button.isEnabled()
         assert not view.refresh_catalog_button.isEnabled()
         assert view.findChild(QGroupBox, "industryThemeEmptyVersionPanel") is None
@@ -65,14 +67,14 @@ def test_empty_catalog_guides_next_action_and_keeps_notes_accessible(tmp_path, m
             view_module.QFileDialog, "getExistingDirectory",
             lambda *_args: prompts.append("選擇版本庫") or "",
         )
-        view.version_more_button.click()
-        view.choose_catalog_root_button.click()
+        view.empty_catalog_action_button.click()
         assert prompts == ["選擇版本庫"]
         assert view.snapshot is None
 
         view.set_snapshot(_snapshot())
         application.processEvents()
         assert view.version_group.isVisible()
+        assert view.empty_catalog_action_button.isHidden()
         assert not view.filter_group.isHidden()
         assert view.observations_group.isHidden()
         assert view.ranking_group.isHidden()

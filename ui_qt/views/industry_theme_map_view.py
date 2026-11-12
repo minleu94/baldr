@@ -406,7 +406,23 @@ class IndustryThemeMapView(QWidget):
         self.empty_version_status.setTextFormat(Qt.TextFormat.PlainText)
         self.empty_version_status.setWordWrap(True)
         self.empty_version_status.setStyleSheet(f"color: {MIDNIGHT_ANALYST.text_secondary};")
-        version_layout.addWidget(self.empty_version_status)
+        empty_catalog_row = QHBoxLayout()
+        empty_catalog_row.setSpacing(8)
+        empty_catalog_row.addWidget(self.empty_version_status, 1)
+        self.empty_catalog_action_button = QPushButton("選擇題材版本庫資料夾…")
+        self.empty_catalog_action_button.setObjectName(
+            "industryThemeEmptyCatalogChooseRoot"
+        )
+        self.empty_catalog_action_button.setAccessibleName(
+            "選擇題材版本庫資料夾並重新掃描"
+        )
+        self.empty_catalog_action_button.setToolTip(
+            "版本庫不存在或沒有可讀版本時，選擇存放已保存題材版本的資料夾。"
+            "選取後仍須明選版本並按「載入所選版本」。"
+        )
+        self.empty_catalog_action_button.clicked.connect(self._choose_catalog_root)
+        empty_catalog_row.addWidget(self.empty_catalog_action_button, 0)
+        version_layout.addLayout(empty_catalog_row)
         scroll_container_layout.addWidget(self.version_group)
 
         self.version_status_label = QLabel("尚未載入題材研究版本。")
@@ -5300,6 +5316,15 @@ class IndustryThemeMapView(QWidget):
         )
         self.version_picker_help_label.setVisible(not available and not self._closed)
         self.empty_version_status.setVisible(not available and not self._closed)
+        show_empty_catalog_action = (
+            not available
+            and not self._closed
+            and not self._busy
+            and not catalog_scanning
+            and not self._catalog_entries
+        )
+        self.empty_catalog_action_button.setVisible(show_empty_catalog_action)
+        self.empty_catalog_action_button.setEnabled(show_empty_catalog_action)
         self.version_status_label.setVisible(available)
         for widget in (
             self.overview_toggle, self.filter_group, self.selected_theme_summary,

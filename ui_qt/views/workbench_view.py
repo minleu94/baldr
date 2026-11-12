@@ -1534,8 +1534,8 @@ class UnifiedDecisionWorkbenchView(QWidget):
 
         for widget in (
             self.home_data_readiness_panel,
-            self.today_action_panel,
             self.daily_investment_journey_panel,
+            self.today_action_panel,
             self.home_secondary_panel,
             self.home_diagnostics_panel,
         ):

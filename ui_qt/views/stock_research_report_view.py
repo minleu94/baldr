@@ -1655,7 +1655,8 @@ class StockResearchReportView(QWidget):
                 chart.setObjectName("stockResearchOverviewChart")
                 self._overview_price_layout.insertWidget(0, chart)
                 self.overview_chart = chart
-            self.overview_chart.set_points(payload.price_points)
+            preview_points = _stock_chart_preview_points(payload.price_points)
+            self.overview_chart.set_points(preview_points)
             self.overview_chart.set_technical_lines(payload.technical_lines)
         except Exception:
             if self.overview_chart is not None:
@@ -1675,10 +1676,11 @@ class StockResearchReportView(QWidget):
         price_source_summary = _stock_chart_price_source_summary(report, payload)
         research_context = f"研究脈絡：{version_identity}"
         self.overview_chart_caption.setText(
-            (_price_chart_range_text(payload.price_points) if payload.price_points
+            (_price_chart_range_text(preview_points) if preview_points
              else "這份研究沒有可核驗價格；不借用最新行情補圖。")
             + f"\n{research_context}。{price_source_summary}。"
-            + "歷史價格，不是即時報價或獲利預測。完整精確數值見價格與技術。"
+            + "摘要預覽限近六個月；歷史價格不是即時報價或獲利預測。"
+            + "完整歷史與精確數值見價格與技術。"
         )
         chart_source_accessible = (
             f"{research_context}。{price_source_summary}。"
@@ -7391,6 +7393,29 @@ def _stock_chart_cutoff_date(
             if pinned_date:
                 return pinned_date
     return str(report.as_of or "").strip() or None
+
+
+def _stock_chart_preview_points(
+    points: Sequence[StockPricePointDTO],
+) -> tuple[StockPricePointDTO, ...]:
+    """摘要圖只畫最新資料日往前六個月；完整資料仍由價格頁呈現。"""
+
+    normalized = tuple(points)
+    if not normalized:
+        return ()
+    try:
+        end = max(date.fromisoformat(point.data_date) for point in normalized)
+    except (TypeError, ValueError):
+        # DTO 投影已驗證日期；若遇到 legacy malformed row，保持來源原貌，
+        # 不丟資料或自行猜測其日期。
+        return normalized
+    month_ordinal = end.year * 12 + end.month - 1 - 6
+    year, month_index = divmod(month_ordinal, 12)
+    month = month_index + 1
+    day = min(end.day, calendar.monthrange(year, month)[1])
+    threshold = date(year, month, day).isoformat()
+    visible = tuple(point for point in normalized if point.data_date >= threshold)
+    return visible or normalized[-1:]
 
 
 def _stock_chart_metadata_text(

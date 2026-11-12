@@ -85,10 +85,10 @@ def test_home_is_status_and_next_action_landing_page() -> None:
         assert visible_widgets.index(view.home_data_readiness_panel) < visible_widgets.index(
             view.today_action_panel
         )
-        assert visible_widgets.index(view.today_action_panel) < visible_widgets.index(
-            view.daily_investment_journey_panel
-        )
         assert visible_widgets.index(view.daily_investment_journey_panel) < visible_widgets.index(
+            view.today_action_panel
+        )
+        assert visible_widgets.index(view.today_action_panel) < visible_widgets.index(
             view.home_secondary_panel
         )
         assert visible_widgets.index(view.home_secondary_panel) < visible_widgets.index(

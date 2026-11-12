@@ -15,6 +15,18 @@ def build_global_stylesheet(tokens: ThemeTokens = MIDNIGHT_ANALYST) -> str:
     QLabel {{
         background: transparent;
     }}
+    QLabel[role="page-title"] {{
+        color: {tokens.text_primary};
+        font-size: 19pt;
+        font-weight: 700;
+        padding-bottom: 5px;
+        border-bottom: 2px solid {tokens.accent};
+    }}
+    QLabel[role="section-title"] {{
+        color: {tokens.text_primary};
+        font-size: 11pt;
+        font-weight: 700;
+    }}
     QToolTip {{
         background: {tokens.surface_1};
         color: {tokens.text_primary};
@@ -134,18 +146,18 @@ def build_global_stylesheet(tokens: ThemeTokens = MIDNIGHT_ANALYST) -> str:
         border-color: {tokens.accent};
     }}
     QGroupBox {{
-        background: {tokens.surface_1};
+        background: {tokens.surface_2};
         border: 1px solid {tokens.border};
         border-radius: {tokens.radius_panel}px;
         margin-top: 12px;
-        padding: 14px 10px 10px 10px;
+        padding: 16px 12px 12px 12px;
         font-weight: 700;
     }}
     QGroupBox::title {{
         subcontrol-origin: margin;
         left: 12px;
         padding: 2px 8px;
-        background: {tokens.surface_1};
+        background: {tokens.surface_2};
         color: {tokens.text_primary};
         border: 1px solid {tokens.border_subtle};
         border-radius: {tokens.radius_badge}px;

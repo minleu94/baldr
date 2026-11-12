@@ -467,8 +467,9 @@ class UnifiedDecisionWorkbenchView(QWidget):
 
         title_layout = QHBoxLayout()
         title = QLabel("今日總覽")
+        title.setProperty("role", "page-title")
         title_font = QFont()
-        title_font.setPointSize(17)
+        title_font.setPointSize(19)
         title_font.setBold(True)
         title.setFont(title_font)
         title.setStyleSheet(f"color: {MIDNIGHT_ANALYST.text_primary};")
@@ -1772,13 +1773,15 @@ class UnifiedDecisionWorkbenchView(QWidget):
         )
         panel.layout.addWidget(self.guided_date_label)
         self.guided_conclusion_label = QLabel("判讀結論：尚未確認。")
+        self.guided_conclusion_label.setProperty("role", "summary")
         conclusion_font = QFont()
-        conclusion_font.setPointSize(14)
+        conclusion_font.setPointSize(16)
         conclusion_font.setBold(True)
         self.guided_conclusion_label.setFont(conclusion_font)
         self.guided_conclusion_label.setWordWrap(True)
         self.guided_conclusion_label.setStyleSheet(
-            f"color: {MIDNIGHT_ANALYST.text_primary};"
+            f"color: {MIDNIGHT_ANALYST.text_primary}; background: {MIDNIGHT_ANALYST.surface_3}; "
+            f"border-left: 4px solid {MIDNIGHT_ANALYST.accent}; border-radius: 8px; padding: 10px 12px;"
         )
         panel.layout.addWidget(self.guided_conclusion_label)
         self.guided_next_action_label = QLabel("主要下一步：重新整理目前狀態。")
@@ -2541,14 +2544,17 @@ class UnifiedDecisionWorkbenchView(QWidget):
         )
         self.daily_journey_panel = panel
         self.daily_conclusion_label = QLabel("研究狀態：等待工作台資料。")
+        self.daily_conclusion_label.setProperty("role", "summary")
         conclusion_font = QFont()
-        conclusion_font.setPointSize(14)
+        conclusion_font.setPointSize(16)
         conclusion_font.setBold(True)
         self.daily_conclusion_label.setFont(conclusion_font)
         self.daily_conclusion_label.setWordWrap(True)
         self.daily_conclusion_label.setTextInteractionFlags(Qt.TextSelectableByMouse)
         self.daily_conclusion_label.setStyleSheet(
-            f"color: {MIDNIGHT_ANALYST.text_primary}; font-size: 14pt; font-weight: 700;"
+            f"color: {MIDNIGHT_ANALYST.text_primary}; background: {MIDNIGHT_ANALYST.surface_3}; "
+            f"border-left: 4px solid {MIDNIGHT_ANALYST.accent}; border-radius: 8px; "
+            "padding: 10px 12px; font-size: 16pt; font-weight: 700;"
         )
         panel.layout.addWidget(self.daily_conclusion_label)
 

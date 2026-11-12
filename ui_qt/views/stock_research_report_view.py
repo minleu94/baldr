@@ -1209,6 +1209,7 @@ class StockResearchReportView(QWidget):
 
         self.identity_label = QLabel("尚未選取股票")
         self.identity_label.setObjectName("stockResearchIdentity")
+        self.identity_label.setProperty("role", "page-title")
         self.identity_label.setStyleSheet(
             "QLabel#stockResearchIdentity { font-size: 18pt; font-weight: 700; }"
         )
@@ -1755,7 +1756,8 @@ class StockResearchReportView(QWidget):
             label.setStyleSheet(f"color: {MIDNIGHT_ANALYST.text_primary}; font-size: 10.5pt;")
         self.summary_focus.conclusion_label.setStyleSheet(
             f"color: {MIDNIGHT_ANALYST.text_primary}; background: {MIDNIGHT_ANALYST.surface_3}; "
-            "border-radius: 5px; padding: 7px; font-size: 12pt; font-weight: 700;"
+            f"border: 1px solid {MIDNIGHT_ANALYST.accent}; border-left: 4px solid {MIDNIGHT_ANALYST.accent}; "
+            "border-radius: 8px; padding: 10px 12px; font-size: 14pt; font-weight: 700;"
         )
         self.summary_focus.next_step_label.setStyleSheet(
             f"color: {MIDNIGHT_ANALYST.accent}; font-size: 10.5pt; font-weight: 700;"

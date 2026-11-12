@@ -192,8 +192,9 @@ class DecisionDeskView(QWidget):
 
         title_layout = QHBoxLayout()
         title = QLabel("每日決策")
+        title.setProperty("role", "page-title")
         title_font = QFont()
-        title_font.setPointSize(17)
+        title_font.setPointSize(19)
         title_font.setBold(True)
         title.setFont(title_font)
         title_layout.addWidget(title)
@@ -291,13 +292,16 @@ class DecisionDeskView(QWidget):
         info_layout.addWidget(self.saved_recommendation_open_status)
 
         self.action_headline_label = QLabel("市場結論：尚未載入")
+        self.action_headline_label.setProperty("role", "summary")
         self.action_headline_label.setWordWrap(True)
         action_font = QFont()
         action_font.setPointSize(14)
         action_font.setBold(True)
         self.action_headline_label.setFont(action_font)
         self.action_headline_label.setStyleSheet(
-            f"color: {MIDNIGHT_ANALYST.text_primary}; font-size: 16pt; font-weight: 700;"
+            f"color: {MIDNIGHT_ANALYST.text_primary}; background: {MIDNIGHT_ANALYST.surface_3}; "
+            f"border-left: 4px solid {MIDNIGHT_ANALYST.accent}; border-radius: 8px; "
+            "padding: 10px 12px; font-size: 16pt; font-weight: 700;"
         )
         self.snapshot_date_mismatch_label = QLabel("")
         self.snapshot_date_mismatch_label.setObjectName("decisionDeskSnapshotDateMismatch")
@@ -310,6 +314,7 @@ class DecisionDeskView(QWidget):
         self.action_note_label.setWordWrap(True)
         self.action_note_label.setStyleSheet(f"color: {MIDNIGHT_ANALYST.text_secondary};")
         conclusion_group = SectionPanel("市場結論")
+        conclusion_group.setObjectName("decisionDeskConclusionPanel")
         conclusion_group.layout.addWidget(self.action_headline_label)
         conclusion_group.layout.addWidget(self.snapshot_date_mismatch_label)
         conclusion_group.layout.addLayout(status_layout)

@@ -68,4 +68,5 @@ MIDNIGHT_ANALYST = ThemeTokens(
     table_hover="#20334a",
     table_selected="#1d4f6b",
     border_subtle="#1f2937",
+    radius_panel=8,
 )

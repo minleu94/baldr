@@ -35,6 +35,7 @@ from tests.test_daily_market_technical_universe_price_query_v1 import _open_sess
 from tests.test_daily_market_technical_universe_v4_bookmark import pinned_bookmark
 import tests.test_daily_market_technical_official_disposition_bundle_v1 as composite_fixtures
 from ui_qt.theme import MIDNIGHT_ANALYST
+from ui_qt.views import unified_screener_workspace as workspace_module
 
 from ui_qt.views.unified_screener_workspace import (
     FunnelMetric,
@@ -122,6 +123,34 @@ def _workspace(qtbot):
     qtbot.addWidget(splitter)
     workspace = UnifiedScreenerWorkspace(host)
     return host, workspace, (saved, daily, nested, price, snapshot, official, composite, h20)
+
+
+def test_research_scope_keeps_date_and_short_identities_visible(qtbot, monkeypatch):
+    _host, workspace, _pages = _workspace(qtbot)
+    source = workspace._sources[0]
+    source_identity = "a" * 64
+    query_identity = "b" * 64
+    monkeypatch.setattr(
+        workspace_module,
+        "project_result_funnel",
+        lambda _view: FunnelProjection(
+            schema="test-v1",
+            data_date="2026-11-12",
+            source_identity=source_identity,
+            query_identity=query_identity,
+            metrics=(),
+            available=True,
+        ),
+    )
+    workspace._active_key = source.key
+
+    workspace.refresh_funnel()
+
+    assert "查詢截至：2026-11-12" in workspace.research_scope.text()
+    assert f"來源識別：{source_identity[:12]}" in workspace.research_scope.text()
+    assert f"查詢識別：{query_identity[:12]}" in workspace.research_scope.text()
+    assert source_identity in workspace.research_scope.toolTip()
+    assert query_identity in workspace.research_scope.toolTip()
 
 
 def _reader_issued_composite_v2_result(tmp_path: Path, monkeypatch):
@@ -806,8 +835,9 @@ def test_first_screen_entry_opens_technical_source_preparation_without_selecting
 def test_quick_routes_require_exact_mounted_source_class_and_show_missing_reason(qtbot):
     _host, workspace, _pages = _workspace(qtbot)
     assert workspace.entry_guidance.objectName() == "unifiedScreenerEntryGuidance"
-    assert "已核驗的每日技術來源" in workspace.entry_guidance.text()
+    assert "前往載入來源" in workspace.entry_guidance.text()
     assert "查詢版本、明確選取並嚴格核驗" in workspace.entry_guidance.text()
+    assert "具名條件捷徑會套用條件並立即查詢" in workspace.entry_guidance.text()
     assert workspace.technical_source_entry_button.text() == "前往載入來源"
     assert workspace.source_details.is_collapsed()
     assert workspace.source_details.title_label.text() == "資料日期、來源版本與可用條件"
@@ -832,11 +862,14 @@ def test_quick_routes_require_exact_mounted_source_class_and_show_missing_reason
     assert workspace.quick_routes.indexOf(workspace.condition_recipe_hint) + 1 == (
         workspace.quick_routes.indexOf(workspace.disabled_note)
     )
+    assert all(button.isHidden() for button in workspace.condition_recipe_buttons.values())
+    assert workspace.condition_recipe_state.isHidden() is False
     assert workspace.disabled_note.property("statusLevel") == "info"
     assert "border-left: 3px solid" in workspace.disabled_note.styleSheet()
     assert all(button.minimumHeight() >= 28 for button in workspace.condition_recipe_buttons.values())
-    assert "先核對所選來源與資料日期" in workspace.disabled_note.text()
-    assert "按「套用全域查詢」更新結果" in workspace.disabled_note.text()
+    assert "先核對來源與資料日期" in workspace.disabled_note.text()
+    assert "具名條件捷徑會套用條件並立即查詢" in workspace.disabled_note.text()
+    assert "手動調整條件後" in workspace.disabled_note.text()
     revenue = workspace.quick_route_buttons["official_technical_revenue"]
     composite = workspace.quick_route_buttons["official_technical_price"]
     price = workspace.quick_route_buttons["price_universe"]
@@ -862,6 +895,9 @@ def test_condition_recipe_shortcuts_reflow_at_three_widths(qtbot):
     for width, expected_columns in ((1200, 3), (800, 2), (390, 1)):
         host.main_splitter.resize(width, 700)
         app.processEvents()
+        # Use the available control width directly; the splitter reserves width for its
+        # source pane, so its total width is not the responsive breakpoint input.
+        workspace._arrange_host_controls(width)
         workflow_layout = workspace.workflow_panel.layout()
         assert isinstance(workflow_layout, QBoxLayout)
         expected_direction = (
@@ -886,7 +922,7 @@ def test_condition_recipe_shortcuts_reflow_at_three_widths(qtbot):
             for index in range(len(workspace.condition_recipe_buttons))
         ]
         assert all(
-            button.width() <= 300
+            button.maximumWidth() <= 300
             and button.sizePolicy().horizontalPolicy() == QSizePolicy.Policy.Fixed
             for button in workspace.condition_recipe_buttons.values()
         )
@@ -1009,7 +1045,9 @@ def test_condition_recipe_requires_verified_source_and_keeps_return_source(qtbot
     assert "尚未核驗保存來源" in workspace.condition_recipe_state.text()
     assert "查詢版本" in workspace.condition_recipe_state.text()
     assert "不會自動核驗" in workspace.condition_recipe_state.text()
-    assert not workspace.condition_recipe_explanation.isHidden()
+    assert workspace.technical_source_entry_button.isEnabled()
+    assert workspace.technical_source_entry_button.text() == "前往載入來源"
+    assert workspace.condition_recipe_explanation.isHidden()
     assert "不是完整策略或推薦" in workspace.condition_recipe_explanation.text()
 
     recipe_page.current_query = SimpleNamespace(
@@ -1018,6 +1056,9 @@ def test_condition_recipe_requires_verified_source_and_keeps_return_source(qtbot
     workspace.refresh_workflow()
     assert "2026-06-15" in workspace.condition_recipe_state.text()
     assert "取代所有技術規則" in workspace.condition_recipe_state.text()
+    assert "按下後會立即查詢" in workspace.condition_recipe_state.text()
+    assert not workspace.condition_recipe_explanation.isHidden()
+    assert not workspace.condition_recipe_buttons["macd_golden_cross"].isHidden()
     recipe_page.current_query.method_rule_keys = ("macd_golden_cross",)
     workspace.refresh_workflow()
     assert workspace.condition_recipe_buttons["macd_golden_cross"].isEnabled()

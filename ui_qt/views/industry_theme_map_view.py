@@ -417,6 +417,15 @@ class IndustryThemeMapView(QWidget):
         empty_layout.addLayout(empty_actions)
         scroll_container_layout.addWidget(self.empty_version_panel)
 
+        self.version_status_label = QLabel("尚未載入題材研究版本。")
+        self.version_status_label.setObjectName("industryThemeLoadedVersionStatus")
+        self.version_status_label.setAccessibleName("目前題材版本與資料日")
+        self.version_status_label.setWordWrap(True)
+        self.version_status_label.setTextFormat(Qt.TextFormat.PlainText)
+        self.version_status_label.setMinimumWidth(0)
+        self.version_status_label.setVisible(False)
+        scroll_container_layout.addWidget(self.version_status_label)
+
         self.content = QWidget()
         content_layout = QVBoxLayout(self.content)
         content_layout.setContentsMargins(10, 4, 10, 10)
@@ -429,7 +438,16 @@ class IndustryThemeMapView(QWidget):
         self.overview_label.setAccessibleName("題材研究短摘要")
         self.overview_label.setWordWrap(True)
         self.overview_label.setTextFormat(Qt.TextFormat.PlainText)
-        content_layout.addWidget(self.overview_label)
+        self.overview_toggle = QPushButton("顯示版本總覽與來源限制（展開）")
+        self.overview_toggle.setObjectName("industryThemeOverviewToggle")
+        self.overview_toggle.setAccessibleName("展開或收合題材版本總覽")
+        self.overview_toggle.setCheckable(True)
+        self.overview_toggle.setChecked(False)
+        self.overview_toggle.setToolTip(
+            "總覽包含版本範圍、映射日期與研究限制；主要流程先選產業鏈與題材。"
+        )
+        self.overview_toggle.toggled.connect(self._toggle_overview)
+        self.overview_label.setVisible(False)
 
         self.comparison_toggle = QPushButton("雙版本題材原值比較（展開）")
         self.comparison_toggle.setObjectName("industryThemeComparisonToggle")
@@ -1263,6 +1281,10 @@ class IndustryThemeMapView(QWidget):
             content_layout.removeWidget(widget)
             content_layout.insertWidget(1 + offset, widget)
 
+        # 版本總覽保留查閱入口，但不插在使用者第一步之前。
+        content_layout.addWidget(self.overview_toggle)
+        content_layout.addWidget(self.overview_label)
+
         content_layout.addStretch(1)
 
         self.content.setMinimumWidth(0)
@@ -1270,6 +1292,17 @@ class IndustryThemeMapView(QWidget):
         self.scroll_area.setWidget(self.scroll_container)
         bind_scroll_area_viewport_width(self.scroll_area, self.scroll_container)
         page_layout.addWidget(self.scroll_area, 1)
+
+    @Slot(bool)
+    def _toggle_overview(self, expanded: bool) -> None:
+        """將版本總覽留在次要區段，不搶先於題材選擇流程。"""
+        self.overview_label.setVisible(
+            expanded and self._snapshot is not None and not self._closed
+        )
+        self.overview_toggle.setText(
+            "收合版本總覽與來源限制" if expanded
+            else "顯示版本總覽與來源限制（展開）"
+        )
 
     @Slot(bool)
     def _toggle_comparison(self, expanded: bool) -> None:
@@ -2264,6 +2297,10 @@ class IndustryThemeMapView(QWidget):
             ascending=True,
         )
         report = snapshot.report
+        self.version_status_label.setText(
+            f"目前版本已載入｜資料日 {report.data_date.isoformat()}｜"
+            f"映射版本 {report.mapping_snapshot_date}｜版本識別 {snapshot.identity_sha256[:12]}"
+        )
         rows = tuple(report.rows)
         self._rows_by_theme = {
             (row.chain_name, row.theme_name): row
@@ -2385,6 +2422,12 @@ class IndustryThemeMapView(QWidget):
         self.overview_label.setText(
             "尚未載入題材研究版本；請先選取本機已保存版本。"
         )
+        self.version_status_label.setText("尚未載入題材研究版本。")
+        overview_blocker = QSignalBlocker(self.overview_toggle)
+        self.overview_toggle.setChecked(False)
+        del overview_blocker
+        self.overview_toggle.setText("顯示版本總覽與來源限制（展開）")
+        self.overview_label.setVisible(False)
         self.summary_label.setText("尚未載入。")
         self.summary_group.setVisible(False)
         self.source_details_button.setChecked(False)
@@ -5243,11 +5286,13 @@ class IndustryThemeMapView(QWidget):
             and self._theme_options[self.theme_filter.currentIndex()] is not None
         )
         self.empty_version_panel.setVisible(not available and not self._closed)
+        self.version_status_label.setVisible(available)
         for widget in (
-            self.overview_label, self.filter_group, self.selected_theme_summary,
+            self.overview_toggle, self.filter_group, self.selected_theme_summary,
             self.chain_directory_button, self.source_details_button,
         ):
             widget.setVisible(available)
+        self.overview_label.setVisible(available and self.overview_toggle.isChecked())
         for widget in (
             self.observations_group, self.comparison_toggle, self.return_tiles_toggle,
             self.turnover_treemap_toggle, self.ranking_group,

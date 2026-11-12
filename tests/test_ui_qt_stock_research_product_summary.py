@@ -56,6 +56,17 @@ def test_quote_header_and_four_summary_facets_keep_original_report_values(monkey
         view.context = context
         view._loaded_request_context = context
         view._render_report(report)
+        summary_layout = view.summary_focus.layout()
+        assert summary_layout.itemAt(0).widget() is view.summary_focus.conclusion_label
+        assert summary_layout.itemAt(1).widget() is view.summary_focus.next_step_label
+        assert summary_layout.itemAt(2).widget() is view.summary_question_group
+        assert summary_layout.itemAt(3).widget() is view.summary_focus.reasons_label
+        question_grid = view.summary_question_group.layout()
+        assert question_grid.itemAtPosition(0, 0).widget() is view.summary_focus.evidence_label
+        assert question_grid.itemAtPosition(0, 1).widget() is view.summary_focus.risk_label
+        assert question_grid.itemAtPosition(1, 0).widget() is view.summary_focus.change_label
+        assert question_grid.itemAtPosition(1, 1).widget() is view.summary_focus.sufficiency_label
+        assert view.summary_questions_toggle.text() == "展開五問證據與限制"
         if report.price_points:
             latest = report.price_points[-1]
             assert latest.data_date in view.quote_summary_label.text()
@@ -208,6 +219,9 @@ def test_institutional_summary_previews_two_fields_and_keeps_all_details_availab
             value_label = view.findChild(module.QLabel, f"stockResearchSummaryFacetText_{title}")
             assert card is not None
             assert date_label is not None and state_label is not None and value_label is not None
+            assert not date_label.isHidden() and not state_label.isHidden()
+            assert f"資料日期／期間：{date_label.text()}" in value_label.toolTip()
+            assert f"資料品質／狀態：{state_label.text()}" in value_label.toolTip()
             card_layout = card.layout()
             assert card_layout is not None
             meta_layout = card_layout.itemAt(0).layout()

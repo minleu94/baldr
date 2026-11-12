@@ -347,6 +347,7 @@ def test_home_summary_cards_do_not_repeat_unknown_dto_wait_state() -> None:
         assert view.summary_row.isHidden()
         assert not view.advice_panel.isHidden()
         assert view.daily_conclusion_label.text() == "研究狀態：等待工作台資料載入。"
+        assert "狀態未知" in view.home_data_state_label.text()
         assert "WorkbenchDashboardDTO" not in view.daily_conclusion_label.text()
 
         view.render_dashboard(_empty_dashboard())
@@ -358,9 +359,10 @@ def test_home_summary_cards_do_not_repeat_unknown_dto_wait_state() -> None:
             portfolio_summary="未知",
         )
         view.render_dashboard(replace(_empty_dashboard(), daily_evidence=stale))
-        assert view.daily_journey_section_title.text() == "最近保存的判斷（資料過期）"
+        assert view.daily_journey_section_title.text() == "最近一次判讀（尚無可回訪的保存結果）"
         assert "2026-07-06" in view.daily_conclusion_label.text()
         assert "過期" in view.daily_state_label.text()
+        assert "已過期" in view.home_data_state_label.text()
 
         view._display_exception_dashboard("synthetic refresh failure")
         assert not view.summary_row.isHidden()
@@ -374,6 +376,7 @@ def test_advice_technical_diagnostics_action_stays_compact_and_left_aligned() ->
     view = UnifiedDecisionWorkbenchView(auto_refresh=False)
     try:
         view._set_advice_state("WAITING_FOR_ADVICE_DTO")
+        view.home_diagnostics_panel.set_collapsed(False)
         view.show()
         for width, height in ((1366, 768), (760, 600)):
             view.resize(width, height)
@@ -801,7 +804,7 @@ def test_home_cards_reflow_without_reading_sources_or_losing_unknown_state() -> 
         source_service=service, dashboard=dashboard, auto_refresh=False,
         navigate_to_stock_research_callback=contexts.append,
     )
-    view.home_secondary_panel.set_collapsed(False)
+    view.home_diagnostics_panel.set_collapsed(False)
     view.resize(1200, 900)
     view.show()
     try:
@@ -819,7 +822,7 @@ def test_home_cards_reflow_without_reading_sources_or_losing_unknown_state() -> 
         assert portfolio.geometry().x() == market.geometry().x()
         assert portfolio.geometry().y() < market.geometry().y()
         assert view.guided_priority_reason_labels["data"].text() == original_text
-        view.home_secondary_panel.set_collapsed(False)
+        view.home_diagnostics_panel.set_collapsed(False)
         view.home_stock_input.setText("2330")
         view.home_stock_search_button.click()
         assert contexts[0].stock_code == "2330"
@@ -1496,8 +1499,15 @@ def test_unified_workbench_view_renders_injected_advice_without_source_refresh()
     assert view.advanced_overview_layout.indexOf(view.advice_panel) == -1
     assert not view.advanced_workbench_panel.isAncestorOf(view.advice_panel)
     home_layout = view.overview_scroll_area.widget().layout()
-    assert home_layout.indexOf(view.priority_banner) < home_layout.indexOf(view.advice_panel)
-    assert home_layout.indexOf(view.advice_panel) < home_layout.indexOf(view.summary_row)
+    assert home_layout.indexOf(view.home_data_readiness_panel) < home_layout.indexOf(
+        view.today_action_panel
+    ) < home_layout.indexOf(view.daily_investment_journey_panel)
+    assert home_layout.indexOf(view.home_diagnostics_panel) > home_layout.indexOf(
+        view.daily_investment_journey_panel
+    )
+    assert view.priority_banner.parentWidget() is view.home_diagnostics_panel.content_widget
+    assert view.advice_panel.parentWidget() is view.home_diagnostics_panel.content_widget
+    assert view.summary_row.parentWidget() is view.home_diagnostics_panel.content_widget
     assert view.paper_account_context_label.isHidden()
     assert not view.advice_summary_hint.isHidden()
     assert view.advice_recommendation_model.columnCount() == 8
@@ -2200,12 +2210,13 @@ def test_workbench_today_action_center_prioritizes_data_and_uses_navigation_only
         navigate_to_recommendation_callback=lambda: clicked.append("recommendation"),
     )
 
-    assert view.today_action_title.text() == "今日行動中心"
+    assert view.today_action_title.text() == "下一步"
     assert "資料待確認" in view.today_action_status_labels["data"].text()
     assert view.primary_action_button.text() == "先確認資料狀態"
     assert "不會自動更新資料" in view.today_action_hint_label.text()
 
-    view.home_secondary_panel.set_collapsed(False)
+    assert view.today_action_destinations.is_collapsed()
+    view.today_action_destinations.set_collapsed(False)
     view.primary_action_button.click()
     view.today_action_buttons["advice"].click()
 
@@ -2221,15 +2232,16 @@ def test_workbench_home_keeps_primary_action_visible_and_collapses_detail_stream
 
     assert view.primary_action_button.text() == "先確認資料狀態"
     home_layout = view.overview_scroll_area.widget().layout()
-    assert home_layout.indexOf(view.daily_investment_journey_panel) < home_layout.indexOf(
+    assert home_layout.indexOf(view.home_data_readiness_panel) < home_layout.indexOf(
         view.today_action_panel
     )
-    assert home_layout.indexOf(view.advice_panel) < home_layout.indexOf(
-        view.today_action_panel
+    assert home_layout.indexOf(view.today_action_panel) < home_layout.indexOf(
+        view.daily_investment_journey_panel
     )
     assert not view.home_secondary_panel.isAncestorOf(view.today_action_panel)
     assert view.home_secondary_panel.is_collapsed()
-    assert view.daily_journey_details_panel.is_collapsed()
+    assert view.home_diagnostics_panel.is_collapsed()
+    assert view.today_action_destinations.is_collapsed()
     assert view.daily_conclusion_label.text() == "研究狀態：等待工作台資料載入。"
 
 
@@ -2249,7 +2261,7 @@ def test_workbench_today_action_center_prioritizes_existing_portfolio_review() -
     assert view.primary_action_button.text() == "先檢查持倉事項"
     assert "只導覽" in view.today_action_hint_label.text()
 
-    view.home_secondary_panel.set_collapsed(False)
+    view.today_action_destinations.set_collapsed(False)
     view.primary_action_button.click()
     view.today_action_buttons["market"].click()
 

@@ -56,7 +56,7 @@ def _keep_qt_application_and_drain_deferred_deletes():
     application.processEvents()
 
 
-def test_home_is_one_visible_page_with_existing_summary_widgets() -> None:
+def test_home_is_status_and_next_action_landing_page() -> None:
     application = _app()
     view = UnifiedDecisionWorkbenchView(auto_refresh=False)
     try:
@@ -68,6 +68,13 @@ def test_home_is_one_visible_page_with_existing_summary_widgets() -> None:
         assert view.subtabs.widget(0) is not None
         assert view.advanced_workbench_panel.is_collapsed()
         assert view.home_secondary_panel.is_collapsed()
+        assert view.home_diagnostics_panel.is_collapsed()
+        assert view.today_action_destinations.is_collapsed()
+        assert "狀態未知" in view.home_data_state_label.text()
+        assert "不推定目前狀態" in view.home_data_date_label.text()
+        assert not view.primary_action_button.isHidden()
+        assert view.primary_action_button.text() == "重新整理目前狀態"
+        assert view.refresh_button.isHidden()
 
         home_layout = home.layout()
         visible_widgets = [
@@ -75,23 +82,28 @@ def test_home_is_one_visible_page_with_existing_summary_widgets() -> None:
             for index in range(home_layout.count())
             if home_layout.itemAt(index).widget() is not None
         ]
-        assert visible_widgets.index(view.daily_investment_journey_panel) < visible_widgets.index(
-            view.advice_panel
-        )
-        assert visible_widgets.index(view.advice_panel) < visible_widgets.index(
+        assert visible_widgets.index(view.home_data_readiness_panel) < visible_widgets.index(
             view.today_action_panel
         )
         assert visible_widgets.index(view.today_action_panel) < visible_widgets.index(
+            view.daily_investment_journey_panel
+        )
+        assert visible_widgets.index(view.daily_investment_journey_panel) < visible_widgets.index(
             view.home_secondary_panel
         )
+        assert visible_widgets.index(view.home_secondary_panel) < visible_widgets.index(
+            view.home_diagnostics_panel
+        )
 
-        for widget in (
-            view.guided_home_panel,
-            view.position_health_panel,
-        ):
-            assert widget.parentWidget() is view.home_secondary_panel.content_widget
+        assert view.guided_home_panel.parentWidget() is view.home_diagnostics_panel.content_widget
+        assert view.position_health_panel.parentWidget() is view.home_secondary_panel.content_widget
         assert view.daily_investment_journey_panel.parentWidget() is home
-        assert view.advanced_workbench_panel.parentWidget() is home
+        assert view.daily_journey_details_panel.parentWidget() is view.home_diagnostics_panel.content_widget
+        assert view.daily_saved_result_row.parentWidget() is view.daily_investment_journey_panel
+        assert view.advanced_workbench_panel.parentWidget() is view.home_diagnostics_panel.content_widget
+        assert view.advice_panel.parentWidget() is view.home_diagnostics_panel.content_widget
+        assert view.summary_row.parentWidget() is view.home_diagnostics_panel.content_widget
+        assert view.priority_banner.parentWidget() is view.home_diagnostics_panel.content_widget
         assert view.advice_history_hint.parentWidget() is view.advice_panel
         assert not view.advice_history_hint.isHidden()
         assert "不隨今日候選更新" in view.advice_history_hint.text()
@@ -119,14 +131,13 @@ def test_home_is_one_visible_page_with_existing_summary_widgets() -> None:
         )
         assert journey_layout.indexOf(view.daily_source_details_row) < journey_layout.indexOf(
             view.home_candidate_selector_row
-        ) < journey_layout.indexOf(view.daily_saved_result_row) < journey_layout.indexOf(
-            view.daily_action_row
-        )
+        ) < journey_layout.indexOf(view.daily_action_row)
+        assert view.daily_journey_panel.layout.indexOf(view.daily_saved_result_row) >= 0
         market_row = view.guided_priority_rows["market"]
         assert view.daily_market_kpi_row.parentWidget() is market_row
         assert view.daily_market_footer_label.parentWidget() is market_row
         assert not market_row.isVisible()
-        view.home_secondary_panel.set_collapsed(False)
+        view.home_diagnostics_panel.set_collapsed(False)
         assert market_row.isVisible()
     finally:
         view.begin_shutdown()
@@ -140,7 +151,7 @@ def test_auxiliary_pages_have_explicit_entry_and_return_without_new_view() -> No
         original_console = view.research_console_view
         assert isinstance(original_console, ResearchConsoleView)
 
-        view.home_secondary_panel.set_collapsed(False)
+        view.home_diagnostics_panel.set_collapsed(False)
         view.home_research_evidence_button.click()
         assert view.subtabs.currentWidget() is original_console
         assert not view.auxiliary_navigation_row.isHidden()
@@ -170,6 +181,7 @@ def test_today_action_cards_use_four_columns_on_desktop_and_reflow_narrow() -> N
     view = UnifiedDecisionWorkbenchView(auto_refresh=False)
     try:
         view.show()
+        view.today_action_destinations.set_collapsed(False)
         application.processEvents()
         for width, expected_rows, expected_columns in (
             (1280, 1, 4),
@@ -195,8 +207,9 @@ def test_waiting_action_center_has_one_refresh_and_compact_destination_actions()
     _app()
     view = UnifiedDecisionWorkbenchView(auto_refresh=False)
     try:
-        assert view.primary_action_button.isHidden()
-        assert not view.refresh_button.isHidden()
+        assert not view.primary_action_button.isHidden()
+        assert view.primary_action_button.text() == "重新整理目前狀態"
+        assert view.refresh_button.isHidden()
         assert {
             key: (button.text(), view._today_action_targets[key])
             for key, button in view.today_action_buttons.items()
@@ -219,14 +232,15 @@ def test_advanced_action_expands_existing_details_in_place() -> None:
     view = UnifiedDecisionWorkbenchView(auto_refresh=False)
     try:
         content = view.overview_scroll_area.widget()
-        assert view.advanced_workbench_panel.parentWidget() is content
+        assert view.advanced_workbench_panel.parentWidget() is view.home_diagnostics_panel.content_widget
         assert view.advanced_workbench_panel.is_collapsed()
-        view.home_secondary_panel.set_collapsed(False)
+        view.home_diagnostics_panel.set_collapsed(False)
         view.home_advanced_button.click()
         assert not view.advanced_workbench_panel.is_collapsed()
         assert view.subtabs.currentIndex() == 0
         assert view.evidence_feed_table.model() is view.evidence_feed_model
         assert view.action_item_table.model() is view.action_item_model
+        assert content.layout().indexOf(view.advanced_workbench_panel) == -1
     finally:
         view.begin_shutdown()
         view.close()

@@ -1741,7 +1741,7 @@ class StockResearchReportView(QWidget):
     def _build_summary_shell(self) -> None:
         layout = self._page_layouts["summary"]
         self._remove_all_content(layout)
-        self.summary_focus = V5ResearchSummary("第一眼先看五個問題")
+        self.summary_focus = V5ResearchSummary("研究結論與下一步")
         self.summary_focus.setAccessibleName("個股研究日常摘要")
         self.summary_focus.setToolTip(
             "摘要只整理報告 DTO 已提供的證據；完整來源、代碼與歷史請開啟進階內容。"
@@ -1761,13 +1761,40 @@ class StockResearchReportView(QWidget):
             "border-radius: 8px; padding: 10px 12px; font-size: 14pt; font-weight: 700;"
         )
         self.summary_focus.next_step_label.setStyleSheet(
-            f"color: {MIDNIGHT_ANALYST.accent}; font-size: 10.5pt; font-weight: 700;"
+            f"color: {MIDNIGHT_ANALYST.accent}; background: {MIDNIGHT_ANALYST.surface_1}; "
+            f"border: 1px solid {MIDNIGHT_ANALYST.border}; border-left: 4px solid {MIDNIGHT_ANALYST.accent}; "
+            "border-radius: 6px; padding: 7px 9px; font-size: 10.5pt; font-weight: 700;"
         )
+        summary_layout = self.summary_focus.layout()
+        for label in (
+            self.summary_focus.evidence_label, self.summary_focus.change_label,
+            self.summary_focus.risk_label, self.summary_focus.sufficiency_label,
+            self.summary_focus.reasons_label, self.summary_focus.next_step_label,
+        ):
+            summary_layout.removeWidget(label)
+        self.summary_question_group = QGroupBox("證據、變化、風險與資料充分性")
+        self.summary_question_group.setObjectName("stockResearchFiveQuestionEvidence")
+        question_grid = QGridLayout(self.summary_question_group)
+        question_grid.setContentsMargins(6, 5, 6, 5)
+        question_grid.setHorizontalSpacing(10)
+        question_grid.setVerticalSpacing(4)
+        question_grid.addWidget(self.summary_focus.evidence_label, 0, 0)
+        question_grid.addWidget(self.summary_focus.risk_label, 0, 1)
+        question_grid.addWidget(self.summary_focus.change_label, 1, 0)
+        question_grid.addWidget(self.summary_focus.sufficiency_label, 1, 1)
+        question_grid.setColumnStretch(0, 1)
+        question_grid.setColumnStretch(1, 1)
+        summary_layout.addWidget(self.summary_focus.next_step_label)
+        summary_layout.addWidget(self.summary_question_group)
+        summary_layout.addWidget(self.summary_focus.reasons_label)
         self.summary_questions_toggle = QToolButton()
         self.summary_questions_toggle.setObjectName("stockResearchFiveQuestionsToggle")
         self.summary_questions_toggle.setText("展開五問證據與限制")
         self.summary_questions_toggle.setAccessibleName("展開完整五問證據與限制")
         self.summary_questions_toggle.setCheckable(True)
+        self.summary_questions_toggle.setToolTip(
+            "卡片內先顯示精簡證據；展開後可閱讀五問的完整證據、變化、風險與限制。"
+        )
         self.summary_questions_toggle.toggled.connect(self._toggle_five_question_details)
         self.summary_focus.layout().addWidget(
             self.summary_questions_toggle, 0, Qt.AlignmentFlag.AlignLeft
@@ -1805,6 +1832,14 @@ class StockResearchReportView(QWidget):
         )
         self.overview_price_status_label.hide()
         layout.addWidget(self.overview_price_status_label)
+        self.summary_facets_heading = QLabel("營收、法人、信用與集保摘要｜日期與品質狀態")
+        self.summary_facets_heading.setObjectName("stockResearchSummaryFacetsHeading")
+        self.summary_facets_heading.setAccessibleName("四項個股研究資料摘要")
+        self.summary_facets_heading.setWordWrap(True)
+        self.summary_facets_heading.setStyleSheet(
+            f"color: {MIDNIGHT_ANALYST.text_primary}; font-weight: 700; padding: 2px 1px;"
+        )
+        layout.addWidget(self.summary_facets_heading)
         self.summary_facets_layout = QGridLayout()
         self.summary_facets_layout.setSpacing(6)
         layout.addLayout(self.summary_facets_layout)
@@ -3520,8 +3555,9 @@ class StockResearchReportView(QWidget):
         date_label.setAccessibleName(f"{title}資料日與期間")
         date_label.setWordWrap(True)
         date_label.setTextFormat(Qt.TextFormat.PlainText)
+        date_label.setToolTip(f"{title}資料日期／期間：{date}")
         date_label.setStyleSheet(
-            f"color: {MIDNIGHT_ANALYST.text_secondary}; font-size: 9pt;"
+            f"color: {MIDNIGHT_ANALYST.text_secondary}; font-size: 9pt; padding: 2px 0;"
         )
         state_label = QLabel(state)
         state_label.setObjectName(f"stockResearchSummaryFacetState_{title}")
@@ -3529,8 +3565,11 @@ class StockResearchReportView(QWidget):
         state_label.setWordWrap(True)
         state_label.setTextFormat(Qt.TextFormat.PlainText)
         state_label.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+        state_label.setToolTip(f"{title}資料狀態：{state}")
         state_label.setStyleSheet(
-            f"color: {MIDNIGHT_ANALYST.text_primary}; font-size: 9pt; font-weight: 600;"
+            f"color: {MIDNIGHT_ANALYST.text_primary}; background: {MIDNIGHT_ANALYST.surface_1}; "
+            f"border: 1px solid {MIDNIGHT_ANALYST.border}; border-radius: 5px; "
+            "padding: 2px 5px; font-size: 9pt; font-weight: 700;"
         )
         meta_row.addWidget(date_label, 1)
         meta_row.addWidget(state_label)
@@ -3544,8 +3583,10 @@ class StockResearchReportView(QWidget):
         label.setStyleSheet(
             f"color: {MIDNIGHT_ANALYST.text_primary}; font-size: 10pt; font-weight: 600;"
         )
-        if tooltip:
-            label.setToolTip(tooltip)
+        label.setToolTip(
+            (f"資料日期／期間：{date}\n資料品質／狀態：{state}\n" + tooltip).strip()
+            if tooltip else f"資料日期／期間：{date}\n資料品質／狀態：{state}"
+        )
         card_layout.addWidget(label)
         action_row = QHBoxLayout()
         action_row.setContentsMargins(0, 0, 0, 0)
@@ -4515,7 +4556,7 @@ class StockResearchReportView(QWidget):
             button = QPushButton(label)
             button.setObjectName(f"stockResearchInteractiveRange{months or 'All'}")
             button.setAccessibleName(
-                "顯示全部已載入歷史圖表" if months is None else f"顯示最近{label}圖表"
+                "顯示本機資料庫可讀取的全部歷史圖表" if months is None else f"顯示最近{label}圖表"
             )
             button.setEnabled(bool(dates))
             button.setCheckable(True)
@@ -4531,7 +4572,12 @@ class StockResearchReportView(QWidget):
             )
             if months == 6:
                 button.setChecked(True)
-            button.setToolTip("只切換已載入的圖表日期；不重新查詢、補值或改動價格資料。")
+            button.setToolTip(
+                "顯示本機 daily_prices 截至本次資料日可讀取的全部日線；不代表資料庫以外的完整性，"
+                "也不判定未出現的日期是休市、停牌或缺行情。"
+                if months is None
+                else "只切換已載入的圖表日期；不重新查詢、補值或改動價格資料。"
+            )
             button.clicked.connect(lambda checked=False, value=months: show_months(value))
             row.addWidget(button)
         row.addStretch(1)
@@ -4710,7 +4756,12 @@ class StockResearchReportView(QWidget):
                     "原因未知，非停牌判定；指數未涵蓋的日期可能漏掉，與個股市場的對應尚未核實。"
                     "缺口僅作日期對照，指標仍按現有個股價格計算。"
                 )
-                comparison_details = comparison_text + "\n對照出的全部日期：" + ("、".join(gap_dates) or "無")
+                gap_detail = "、".join(gap_dates[:50]) or "無"
+                if len(gap_dates) > 50:
+                    gap_detail += f"……另有 {len(gap_dates) - 50} 日"
+                comparison_details = (
+                    comparison_text + f"\n日期清單前 50 筆（共 {len(gap_dates)} 日）：" + gap_detail
+                )
             else:
                 comparison_text = (
                     "本機 TAIEX 指數日期不可用或無有效資料，無法對照可能缺行情的日期；"

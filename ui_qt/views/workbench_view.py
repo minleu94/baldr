@@ -422,6 +422,7 @@ class UnifiedDecisionWorkbenchView(QWidget):
         self._recent_research_widget = widget
         self.home_recent_panel.show()
         widget.show()
+        self._sync_home_tracking_visibility()
 
     def _setup_ui(self) -> None:
         layout = QVBoxLayout(self)
@@ -581,6 +582,7 @@ class UnifiedDecisionWorkbenchView(QWidget):
         content_layout.addWidget(workflow_panel)
 
         self._build_daily_investment_journey(content_layout)
+        self._build_home_data_readiness(content_layout)
         self._build_today_action_center(content_layout)
 
         self.priority_banner = QLabel("")
@@ -1474,8 +1476,8 @@ class UnifiedDecisionWorkbenchView(QWidget):
         root_content_layout.addStretch()
 
         # 將已建立的唯讀摘要元件提升到同一個首頁捲動區，沿用原 DTO 與回呼。
-        # 首屏保留每日資料脈絡與 Advice；導覽、行動中心及持倉健康屬延伸入口，預設收合。
-        # 原本 Advice 排在來源摘要之前，使用者必須往下找推薦是哪個資料日、來源和候選。
+        # 將市場分析和工程診斷從首頁主流程移入明確的進階揭露區。
+        # 首頁主流程只保留資料狀態、唯一下一步、最近判讀與有資料支持的追蹤內容。
         for widget in (
             self.guided_home_panel,
             self.advanced_workbench_panel,
@@ -1494,35 +1496,52 @@ class UnifiedDecisionWorkbenchView(QWidget):
                 break
             root_content_layout.removeItem(item)
         self.home_secondary_panel = CollapsibleSectionPanel(
-            "其他工作區捷徑、最近研究與持倉追蹤", collapsed=True
+            "最近研究與持倉追蹤", collapsed=True
         )
         self.home_secondary_panel.setObjectName("workbenchSecondaryHomeActions")
         self.home_secondary_panel.toggle_button.setAccessibleName(
             "展開其他工作區捷徑、最近研究與持倉追蹤"
         )
         secondary_layout = self.home_secondary_panel.content_layout
-        for widget in (
-            self.guided_home_panel,
-        ):
-            secondary_layout.addWidget(widget)
         secondary_layout.addLayout(self.home_research_actions_layout)
         secondary_layout.addWidget(self.position_health_panel)
 
+        self.home_diagnostics_panel = CollapsibleSectionPanel(
+            "來源、研究與進階診斷", collapsed=True
+        )
+        self.home_diagnostics_panel.setObjectName("workbenchHomeDiagnostics")
+        self.home_diagnostics_panel.toggle_button.setAccessibleName(
+            "展開來源、研究與進階診斷"
+        )
+        diagnostics_layout = self.home_diagnostics_panel.content_layout
+        self.daily_journey_details_panel.setParent(None)
+        self.daily_journey_panel.layout.removeWidget(self.daily_journey_details_panel)
+        diagnostics_layout.addWidget(self.daily_journey_details_panel)
+        self.daily_journey_details_panel.content_layout.removeWidget(
+            self.daily_saved_result_row
+        )
+        self.daily_journey_panel.layout.addWidget(self.daily_saved_result_row)
         for widget in (
-            self.daily_investment_journey_panel,
+            self.guided_home_panel,
             self.priority_banner,
-            self.advice_panel,
             self.summary_row,
+            self.boundary_banner,
+            self.advice_panel,
+            self.advanced_workbench_panel,
+        ):
+            root_content_layout.removeWidget(widget)
+            diagnostics_layout.addWidget(widget)
+
+        for widget in (
+            self.home_data_readiness_panel,
+            self.today_action_panel,
+            self.daily_investment_journey_panel,
+            self.home_secondary_panel,
+            self.home_diagnostics_panel,
         ):
             root_content_layout.addWidget(widget)
-        # 首頁先呈現今日判讀與建議，再提供通往其他工作區的行動捷徑。
-        root_content_layout.insertWidget(
-            root_content_layout.indexOf(self.advice_panel) + 1,
-            self.today_action_panel,
-        )
-        root_content_layout.addWidget(self.home_secondary_panel)
-        root_content_layout.addWidget(self.advanced_workbench_panel)
         root_content_layout.addStretch()
+        self._sync_home_tracking_visibility()
 
         set_scroll_content_constraints(scroll_content)
         scroll_area.setWidget(scroll_content)
@@ -1618,7 +1637,7 @@ class UnifiedDecisionWorkbenchView(QWidget):
             self.auxiliary_page_title.setText(self.subtabs.tabText(index))
 
     def _open_home_advanced(self) -> None:
-        self.home_secondary_panel.set_collapsed(False)
+        self.home_diagnostics_panel.set_collapsed(False)
         self.advanced_workbench_panel.set_collapsed(False)
         self.overview_scroll_area.ensureWidgetVisible(self.advanced_workbench_panel)
 
@@ -2558,7 +2577,7 @@ class UnifiedDecisionWorkbenchView(QWidget):
         """建立首頁首屏的每日結論與可追溯下鑽入口。"""
 
         panel, self.daily_journey_section_title = self._panel_with_title(
-            "今日投資結論"
+            "最近一次判讀"
         )
         self.daily_journey_panel = panel
         self.daily_conclusion_label = QLabel("研究狀態：等待工作台資料。")
@@ -2572,7 +2591,7 @@ class UnifiedDecisionWorkbenchView(QWidget):
         self.daily_conclusion_label.setStyleSheet(
             f"color: {MIDNIGHT_ANALYST.text_primary}; background: {MIDNIGHT_ANALYST.surface_3}; "
             f"border-left: 4px solid {MIDNIGHT_ANALYST.accent}; border-radius: 8px; "
-            "padding: 10px 12px; font-size: 16pt; font-weight: 700;"
+            "padding: 9px 12px; font-size: 14pt; font-weight: 700;"
         )
         panel.layout.addWidget(self.daily_conclusion_label)
 
@@ -2883,7 +2902,7 @@ class UnifiedDecisionWorkbenchView(QWidget):
         self._toggle_daily_detail(False)
         self.daily_trace_advanced_panel.set_collapsed(True)
         if daily is None:
-            self.daily_journey_section_title.setText("今日投資結論")
+            self.daily_journey_section_title.setText("最近一次判讀")
             self.daily_conclusion_label.setText("研究狀態：等待工作台資料載入。")
             self.daily_conclusion_label.setToolTip("")
             self.daily_state_label.setText(
@@ -2927,12 +2946,11 @@ class UnifiedDecisionWorkbenchView(QWidget):
             return
 
         tone_status = daily.status
+        saved_result_exists = self._daily_saved_result_id() is not None
         self.daily_journey_section_title.setText(
-            "最近保存的判斷（資料過期）"
-            if self._dashboard_stale or str(daily.status).strip().lower() in {
-                "stale", "future_blocked"
-            }
-            else "今日投資結論"
+            "最近保存的判斷"
+            if saved_result_exists
+            else "最近一次判讀（尚無可回訪的保存結果）"
         )
         # 此摘要可能同時包含不同來源的資料；整體 stale 不等同市場快照已過期。
         # 使用中性的標題與來源狀態，避免把保存結果誤認為今天的新結論。
@@ -2941,8 +2959,12 @@ class UnifiedDecisionWorkbenchView(QWidget):
             if headline.startswith(prefix):
                 headline = headline[len(prefix):].lstrip()
                 break
+        stale_marker = "資料已過期｜" if (
+            self._dashboard_stale
+            or str(daily.status).strip().lower() in {"stale", "future_blocked"}
+        ) else ""
         self.daily_conclusion_label.setText(
-            f"研究狀態｜決策日 {daily.decision_date}：{headline.replace('今日', '該日')}"
+            f"{stale_marker}決策日 {daily.decision_date}｜{headline.replace('今日', '該日')}"
         )
         self.daily_conclusion_label.setToolTip(f"來源原文：{daily.headline}")
         self.daily_state_label.setText(
@@ -3539,8 +3561,126 @@ class UnifiedDecisionWorkbenchView(QWidget):
         )
         return True
 
+    def _build_home_data_readiness(self, parent_layout: QVBoxLayout) -> None:
+        """首頁只顯示可確認的資料狀態與資料日期，不呈現來源診斷原文。"""
+
+        panel = QFrame()
+        panel.setObjectName("homeDataReadiness")
+        panel.setStyleSheet(
+            f"QFrame#homeDataReadiness {{ background: {MIDNIGHT_ANALYST.surface_2}; "
+            f"border: 1px solid {MIDNIGHT_ANALYST.border}; "
+            f"border-left: 5px solid {MIDNIGHT_ANALYST.status_info}; "
+            f"border-radius: {MIDNIGHT_ANALYST.radius_panel}px; }}"
+        )
+        layout = QVBoxLayout(panel)
+        layout.setContentsMargins(14, 10, 14, 10)
+        layout.setSpacing(4)
+        heading = QLabel("資料狀態")
+        heading.setStyleSheet(
+            f"color: {MIDNIGHT_ANALYST.text_muted}; font-size: 10pt; font-weight: 700;"
+        )
+        self.home_data_state_label = QLabel("未知｜尚未載入可信的工作台資料。")
+        self.home_data_state_label.setObjectName("homeDataState")
+        self.home_data_state_label.setWordWrap(True)
+        self.home_data_state_label.setStyleSheet(
+            f"color: {MIDNIGHT_ANALYST.text_primary}; font-size: 15pt; font-weight: 800;"
+        )
+        self.home_data_date_label = QLabel(
+            "空白或未提供不代表資料為零，也不代表風險已排除。"
+        )
+        self.home_data_date_label.setObjectName("homeDataDate")
+        self.home_data_date_label.setWordWrap(True)
+        self.home_data_date_label.setStyleSheet(
+            f"color: {MIDNIGHT_ANALYST.text_secondary}; font-size: 10pt;"
+        )
+        layout.addWidget(heading)
+        layout.addWidget(self.home_data_state_label)
+        layout.addWidget(self.home_data_date_label)
+        self.home_data_readiness_panel = panel
+        parent_layout.addWidget(panel)
+
+    def _render_home_data_readiness(
+        self,
+        dashboard: WorkbenchDashboardDTO | None,
+        *,
+        stale: bool = False,
+        pending: bool = False,
+        error: str = "",
+        last_loaded: str = "",
+    ) -> None:
+        if dashboard is None:
+            self.home_data_state_label.setText(
+                "狀態未知｜尚未取得可確認的資料。"
+            )
+            detail = "目前沒有可信的工作台資料；不能由空白推定沒有待辦或風險。"
+            if pending:
+                detail = "正在讀取唯讀工作台資料；完成前不推定目前狀態。"
+            if error:
+                detail = f"讀取失敗：{_guided_compact(error, '請重新載入資料。')}"
+            self.home_data_date_label.setText(detail)
+            return
+
+        market_context = (
+            dashboard.market_context
+            if isinstance(dashboard.market_context, dict)
+            else {}
+        )
+        source_status = str(market_context.get("source_status") or "unknown").strip().lower()
+        status_text = {
+            "ready": "資料來源已標示就緒",
+            "available": "資料來源已標示可用",
+            "partial": "資料僅部分可用",
+            "degraded": "資料來源降級",
+            "missing": "資料來源缺件",
+            "blocked": "資料來源受阻",
+            "outage": "資料來源中斷",
+            "error": "資料來源讀取失敗",
+            "unknown": "資料狀態未知",
+        }.get(source_status, f"資料來源狀態：{display_workbench_value(source_status)}")
+        daily_status = str(getattr(dashboard.daily_evidence, "status", "") or "").strip().lower()
+        if daily_status == "stale":
+            status_text = f"{status_text}｜最近保存判讀已過期"
+        if stale:
+            status_text = "資料已過期｜目前畫面保留最後成功讀取結果"
+        elif pending:
+            status_text = "正在更新｜目前仍顯示最後可信結果"
+        self.home_data_state_label.setText(status_text)
+
+        market_date = _optional_date_text(dashboard.market_data_as_of_date)
+        index_date = _optional_date_text(dashboard.market_index_as_of_date)
+        details = [
+            f"個股行情資料日：{market_date}",
+            f"大盤指數資料日：{index_date}",
+        ]
+        warning_count = len(dashboard.warnings)
+        if warning_count:
+            details.append(f"另有 {warning_count} 項來源或品質提醒，詳情可展開查看。")
+        if stale:
+            details.append(
+                f"最後成功載入：{last_loaded or '時間未知'}；請重新整理後再判讀。"
+            )
+        elif pending:
+            details.append("本次更新尚未完成，日期與來源仍以畫面標示為準。")
+        self.home_data_date_label.setText("｜".join(details))
+
+    def _sync_home_tracking_visibility(self) -> None:
+        dashboard = getattr(self, "_dashboard", None)
+        has_current_dashboard = dashboard is not None and not self._dashboard_stale
+        health = getattr(dashboard, "position_health", None) if has_current_dashboard else None
+        has_current_health = bool(
+            health is not None
+            and getattr(health, "is_readable", False)
+            and getattr(health, "positions", ())
+        )
+        has_recent_research = bool(
+            has_current_dashboard and getattr(self, "_recent_research_widget", None) is not None
+        )
+        self.position_health_panel.setVisible(has_current_health)
+        self.home_recent_panel.setVisible(has_recent_research)
+        self.home_secondary_panel.setVisible(has_current_health or has_recent_research)
+
     def _build_today_action_center(self, parent_layout: QVBoxLayout) -> None:
-        """建立首頁的任務導向入口；按鈕只切換既有工作區。"""
+        """建立首頁唯一優先行動；其他工作區入口收在次要區。"""
 
         panel = QFrame()
         panel.setObjectName("todayActionCenter")
@@ -3561,7 +3701,7 @@ class UnifiedDecisionWorkbenchView(QWidget):
         copy_layout = QVBoxLayout()
         copy_layout.setContentsMargins(0, 0, 0, 0)
         copy_layout.setSpacing(2)
-        self.today_action_title = QLabel("今日行動中心")
+        self.today_action_title = QLabel("下一步")
         title_font = QFont()
         title_font.setPointSize(15)
         title_font.setBold(True)
@@ -3625,7 +3765,14 @@ class UnifiedDecisionWorkbenchView(QWidget):
                 target,
             )
             cards_layout.addWidget(card, index // 2, index % 2)
-        layout.addLayout(cards_layout)
+        self.today_action_destinations = CollapsibleSectionPanel(
+            "其他工作區入口", collapsed=True
+        )
+        self.today_action_destinations.toggle_button.setAccessibleName(
+            "展開其他工作區入口"
+        )
+        self.today_action_destinations.content_layout.addLayout(cards_layout)
+        layout.addWidget(self.today_action_destinations)
         self.today_action_panel = panel
         parent_layout.addWidget(panel)
 
@@ -3719,7 +3866,8 @@ class UnifiedDecisionWorkbenchView(QWidget):
             )
             self.primary_action_button.setText("重新整理目前狀態")
             self.primary_action_button.setEnabled(self._today_action_available("refresh"))
-            self.primary_action_button.hide()
+            self.primary_action_button.show()
+            self.refresh_button.hide()
             self._primary_action_target = "refresh"
             for key, status, body, button_text, target in (
                 (
@@ -3881,7 +4029,9 @@ class UnifiedDecisionWorkbenchView(QWidget):
                 target="portfolio_review",
             )
 
-        if source_unavailable:
+        if self._dashboard_stale:
+            primary_label, primary_target = "重新整理目前狀態", "refresh"
+        elif source_unavailable:
             primary_label, primary_target = "先確認資料狀態", "update"
         elif action_count:
             primary_label, primary_target = "先檢查持倉事項", "portfolio_review"
@@ -3904,6 +4054,7 @@ class UnifiedDecisionWorkbenchView(QWidget):
         self.primary_action_button.setText(primary_label)
         self.primary_action_button.setEnabled(self._today_action_available(primary_target))
         self.primary_action_button.show()
+        self.refresh_button.show()
         self._primary_action_target = primary_target
 
     def _today_action_available(self, target: str) -> bool:
@@ -4101,6 +4252,16 @@ class UnifiedDecisionWorkbenchView(QWidget):
             self._display_pending_dashboard()
             self.refresh_button.setEnabled(False)
         else:
+            self._render_home_data_readiness(
+                self._last_good_dashboard,
+                stale=self._dashboard_stale,
+                pending=True,
+                last_loaded=(
+                    self._last_good_dashboard_loaded_at.isoformat()
+                    if self._last_good_dashboard_loaded_at is not None
+                    else "未知"
+                ),
+            )
             self.meta_label.setText(
                 "正在背景重新讀取既有唯讀狀態；目前保留最後可信結果。"
             )
@@ -4278,6 +4439,7 @@ class UnifiedDecisionWorkbenchView(QWidget):
         self._last_good_dashboard_loaded_at = datetime.now().astimezone()
         self._dashboard_stale = False
         self.refresh_button.setEnabled(self.source_service is not None)
+        self._render_home_data_readiness(dashboard)
         self.boundary_banner.setText(
             "安全與唯讀邊界：這裡只整理既有狀態與導覽；不是交易建議，不會寫 DB、執行策略或交易；"
             "Advice 僅呈現已注入 DTO、不執行 Policy；不重算 scoring / portfolio / backtest / lifecycle。"
@@ -4293,6 +4455,7 @@ class UnifiedDecisionWorkbenchView(QWidget):
         self._render_daily_investment_journey(dashboard.daily_evidence)
         self._render_home_market_metrics(dashboard.market_context)
         self._render_position_health(dashboard.position_health)
+        self._sync_home_tracking_visibility()
         self.research_console_view.set_decision_date(dashboard.as_of_date.isoformat())
         self._render_today_action_center(dashboard)
         self.meta_label.setText(
@@ -6653,6 +6816,7 @@ class UnifiedDecisionWorkbenchView(QWidget):
 
     def _display_pending_dashboard(self) -> None:
         self.refresh_button.setEnabled(self.source_service is not None)
+        self._render_home_data_readiness(None, pending=True)
         self.summary_row.hide()
         self._render_guided_home(None)
         self._render_daily_investment_journey(None)
@@ -6741,6 +6905,17 @@ class UnifiedDecisionWorkbenchView(QWidget):
                 else "未知"
             )
             dashboard = self._last_good_dashboard
+            last_good_at = (
+                self._last_good_dashboard_loaded_at.isoformat()
+                if self._last_good_dashboard_loaded_at is not None
+                else "未知"
+            )
+            self._render_home_data_readiness(
+                dashboard,
+                stale=True,
+                error=error_message,
+                last_loaded=last_good_at,
+            )
             context = dashboard.paper_account_context
             self.paper_account_context_table.setRowCount(0)
             self.paper_account_context_table.setVisible(False)
@@ -6760,6 +6935,7 @@ class UnifiedDecisionWorkbenchView(QWidget):
                 self._apply_summary_block_style(key, MACHINE_STATUS_STALE)
             self._render_daily_investment_journey(dashboard.daily_evidence)
             self._render_position_health(dashboard.position_health)
+            self._sync_home_tracking_visibility()
             self.daily_state_label.setText(
                 self.daily_state_label.text()
                 + "｜Workbench source 讀取失敗，本次內容為 stale；請 Retry。"
@@ -6816,6 +6992,7 @@ class UnifiedDecisionWorkbenchView(QWidget):
 
         self._dashboard = None
         self._dashboard_stale = False
+        self._render_home_data_readiness(None, error=error_message)
         self.summary_row.hide()
         self._selected_advice_source_result_id = None
         self._selected_advice_source_stock_code = None
@@ -6827,6 +7004,7 @@ class UnifiedDecisionWorkbenchView(QWidget):
         self._render_guided_home(None)
         self._render_daily_investment_journey(None)
         self._render_position_health(None)
+        self._sync_home_tracking_visibility()
         self._render_today_action_center(None)
         self.priority_banner.setText(
             "工作台資料尚未載入；目前無法確認待辦、資料品質或持倉狀態。請重新整理。"

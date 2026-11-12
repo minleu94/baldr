@@ -422,8 +422,26 @@ def test_decision_desk_view_renders_answer_first_dashboard():
     app().processEvents()
 
     assert "市場結論" in view.action_headline_label.text()
-    assert view.action_headline_label.y() < view.overall_status_label.y()
+    assert view.generated_at_label.objectName() == "decisionDeskSnapshotIdentity"
+    viewport = view.main_scroll_area.viewport()
+    identity_top = view.generated_at_label.mapTo(
+        viewport, view.generated_at_label.rect().topLeft()
+    ).y()
+    conclusion_top = view.action_headline_label.mapTo(
+        viewport, view.action_headline_label.rect().topLeft()
+    ).y()
+    assert identity_top < conclusion_top
     assert view.action_headline_label.fontMetrics().height() > view.generated_at_label.fontMetrics().height()
+    content_layout = view.main_scroll_area.widget().layout()
+    conclusion_panel = view.findChild(QWidget, "decisionDeskConclusionPanel")
+    assert content_layout.indexOf(view.generated_at_label) < content_layout.indexOf(conclusion_panel)
+    assert content_layout.indexOf(conclusion_panel) < content_layout.indexOf(view.market_breadth_row)
+    assert content_layout.indexOf(view.market_breadth_row) < content_layout.indexOf(
+        view.industry_strength_panel
+    )
+    assert content_layout.indexOf(view.industry_strength_panel) < content_layout.indexOf(
+        view.market_focus_panel
+    )
     assert "今日主結論" in view.action_headline_label.toolTip()
     assert "不是交易建議" in view.action_note_label.text()
     assert "漲跌家數中上漲占比：42.00%" in view.market_breadth_value.text()
@@ -432,6 +450,21 @@ def test_decision_desk_view_renders_answer_first_dashboard():
     assert "金融" in view.risk_sector_label.text()
     assert "2330" in view.priority_stock_label.text()
     assert "2603" in view.risk_stock_label.text()
+    assert view.snapshot_diagnostics_panel.is_collapsed()
+    assert view.snapshot_diagnostics_panel.content_widget.isHidden()
+    evidence_rows = view.stock_focus_button_container.findChildren(QFrame, "decisionDeskStockFocusRow")
+    assert len(evidence_rows) == 2
+    evidence_text = " ".join(
+        label.text()
+        for label in view.stock_focus_button_container.findChildren(QLabel, "decisionDeskStockFocusEvidence")
+    )
+    assert "相對強勢名單" in evidence_text
+    assert "持倉或觀察清單風險提示" in evidence_text
+    assert "資料日 未提供／未核驗" in evidence_text
+    focus_layout = view.market_focus_panel.layout
+    assert focus_layout.indexOf(view.market_focus_grid) < focus_layout.indexOf(
+        view.stock_focus_heading
+    ) < focus_layout.indexOf(view.stock_focus_button_container)
     view.close()
 
 
@@ -447,6 +480,7 @@ def test_decision_desk_view_stock_focus_buttons_open_each_research_and_keep_flow
     view.refresh_snapshot()
     contexts: list[object] = []
     view.stockResearchRequested.connect(contexts.append)
+    assert view.stock_focus_buttons[1].text() == "研究報告"
     view.stock_focus_buttons[1].click()
     assert contexts[-1].stock_code == "2603"
     assert contexts[-1].source_kind == "decision_desk"
@@ -455,7 +489,10 @@ def test_decision_desk_view_stock_focus_buttons_open_each_research_and_keep_flow
     flow_buttons = view.stock_focus_flow_container.findChildren(QPushButton)
     next(button for button in flow_buttons if button.text() == "2330 主力流向").click()
     assert called == ["2330"]
-    assert any(button.text() == "2330" for button in view.stock_focus_buttons)
+    assert any(
+        button.accessibleName() == "開啟 2330 個股研究報告"
+        for button in view.stock_focus_buttons
+    )
 
 
 def test_decision_desk_view_focus_opens_shared_stock_research_context():
@@ -469,9 +506,9 @@ def test_decision_desk_view_focus_opens_shared_stock_research_context():
     view.stockResearchRequested.connect(contexts.append)
     view.refresh_snapshot()
 
-    assert view.stock_focus_research_button.isEnabled()
-    assert view.stock_focus_research_button.text() == "開啟 2330 研究報告"
-    view.stock_focus_research_button.click()
+    assert view.stock_focus_research_button.isHidden()
+    assert view.stock_focus_buttons[0].isEnabled()
+    view.stock_focus_buttons[0].click()
 
     assert len(contexts) == 1
     context = contexts[0]
@@ -490,12 +527,12 @@ def test_market_focus_cards_reflow_without_losing_category_text():
         view.show()
         application.processEvents()
         assert view._market_focus_columns == 2
-        assert len(view.market_focus_cards) == 4
+        assert len(view.market_focus_cards) == 2
         assert "半導體" in view.priority_sector_label.text()
         assert "2603" in view.risk_stock_label.text()
         view._reflow_market_focus_cards(650)
         assert view._market_focus_columns == 1
-        assert view.market_focus_grid.getItemPosition(3)[:2] == (3, 0)
+        assert view.market_focus_grid.getItemPosition(1)[:2] == (1, 0)
         assert "2603" in view.risk_stock_label.text()
     finally:
         view.close()
@@ -1172,13 +1209,18 @@ def test_decision_desk_warning_summary_and_collapsible_details_refresh_cleanly()
     summary = view.warning_summary_label.text()
     assert "資料品質：品質降級" in summary
     assert "提示數：2" in summary
-    assert "首條：資料來源需要覆核" in summary
-    # 完整警示入口與摘要同在市場結論區，不必先穿過產業排行。
+    assert "首條：" not in summary
+    assert view.snapshot_diagnostics_panel.is_collapsed()
+    assert view.snapshot_diagnostics_panel.content_widget.isHidden()
+    # 細節只在展開資料診斷後可見；市場結論保持簡潔。
     assert view.warning_details_panel.parentWidget() is view.warning_summary_label.parentWidget()
     assert view.warning_details_panel.is_collapsed()
     assert view.warning_details_panel.content_widget.isHidden()
     assert view.overall_warn_label.toPlainText() == "資料來源需要覆核\n樣本範圍有限"
 
+    view.snapshot_diagnostics_panel.toggle_button.click()
+    assert not view.snapshot_diagnostics_panel.is_collapsed()
+    assert not view.warning_summary_label.isHidden()
     view.warning_details_panel.toggle_button.click()
     assert not view.warning_details_panel.is_collapsed()
     assert not view.warning_details_panel.content_widget.isHidden()
@@ -1190,7 +1232,8 @@ def test_decision_desk_warning_summary_and_collapsible_details_refresh_cleanly()
         warnings=("新警示已取代舊內容",),
     )
     view.refresh_snapshot()
-    assert view.warning_summary_label.text().endswith("首條：新警示已取代舊內容")
+    assert "提示數：1" in view.warning_summary_label.text()
+    assert "新警示已取代舊內容" not in view.warning_summary_label.text()
     assert view.overall_warn_label.toPlainText() == "新警示已取代舊內容"
     assert "資料來源需要覆核" not in view.overall_warn_label.toPlainText()
 
@@ -1203,8 +1246,7 @@ def test_decision_desk_warning_summary_and_collapsible_details_refresh_cleanly()
     summary = view.warning_summary_label.text()
     assert "資料品質：資料缺件" in summary
     assert "提示數：0" in summary
-    assert "未收到額外警示" in summary
-    assert "狀態仍為「資料缺件」" in summary
+    assert "整體品質仍為「資料缺件」" in summary
     assert "目前無警示" not in summary
     assert view.overall_warn_label.toPlainText() == ""
     assert view.warning_list.empty_label.text() == "無警示"
@@ -1385,7 +1427,8 @@ def test_decision_desk_explains_unknown_regime_date_and_degraded_detector():
 
     summary = view.warning_summary_label.text()
     details = view.overall_warn_label.toPlainText()
-    assert "首條：市場情勢：有效資料日未知，無法確認資料日期" in summary
+    assert "提示數：" in summary
+    assert "有效資料日未知" not in summary
     assert "市場情勢：有效資料日未知，無法確認資料日期" in details
     assert "市場情勢：偵測器回報錯誤，結果品質降級" in details
     assert "vendor_specific_diagnostic:keep_raw_detail" in details
@@ -2141,7 +2184,7 @@ def test_decision_desk_market_breadth_bar_uses_integer_stretches_and_accessible_
     ).y()
     assert "來源市場資料日：" in view.generated_at_label.text()
     assert view.warning_summary_label.text().startswith("資料品質：")
-    assert conclusion_top < overview_top < row_top
+    assert overview_top < conclusion_top < row_top
     assert row_top + view.market_breadth_row.height() <= focus_top
     main_content_layout = view.main_scroll_area.widget().layout()
     assert main_content_layout.indexOf(view.market_breadth_row) < main_content_layout.indexOf(
@@ -2153,7 +2196,8 @@ def test_decision_desk_market_breadth_bar_uses_integer_stretches_and_accessible_
     assert main_content_layout.indexOf(view.industry_strength_panel) < main_content_layout.indexOf(
         view.market_focus_panel
     )
-    assert not view.warning_summary_label.isHidden()
+    assert view.snapshot_diagnostics_panel.is_collapsed()
+    assert view.snapshot_diagnostics_panel.content_widget.isHidden()
     segments = [view.market_breadth_bar.findChild(QFrame, f"decisionDeskBreadthSegment{i}") for i in range(3)]
     assert [segment.property("breadthCount") for segment in segments] == [120, 80, 0]
     assert [view.market_breadth_bar_layout.stretch(i) for i in range(3)] == [120, 80, 0]

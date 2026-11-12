@@ -450,7 +450,8 @@ class UnifiedScreenerWorkspace:
         self.funnel_detail_text.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         self.funnel_details.content_layout.addWidget(self.funnel_detail_text)
         self.disabled_note = QLabel(
-            "先核對所選來源與資料日期；條件變更後，在該來源頁按「套用全域查詢」更新結果。"
+            "先核對來源與資料日期。具名條件捷徑會套用條件並立即查詢；手動調整條件後，"
+            "請到來源頁按「套用全域查詢」更新結果。"
         )
         self.disabled_note.setObjectName("unifiedScreenerUsageHint")
         self.disabled_note.setWordWrap(True)
@@ -466,8 +467,8 @@ class UnifiedScreenerWorkspace:
             "只前往並展開保存來源準備區；不會選版本、核驗來源或執行查詢。"
         )
         self.entry_guidance = QLabel(
-            "從已核驗的每日技術來源開始：前往載入區，查詢版本、明確選取並嚴格核驗。"
-            "載入後可用具名條件捷徑，再到來源頁執行查詢。"
+            "開始：按「前往載入來源」，查詢版本、明確選取並嚴格核驗。"
+            "載入後，具名條件捷徑會套用條件並立即查詢；手動調整請到來源頁執行查詢。"
         )
         self.entry_guidance.setObjectName("unifiedScreenerEntryGuidance")
         self.entry_guidance.setWordWrap(True)
@@ -492,7 +493,8 @@ class UnifiedScreenerWorkspace:
         self.workflow_results_button = QPushButton("定位查詢／結果")
         self.workflow_results_button.setObjectName("unifiedScreenerWorkflowResultsAction")
         self.workflow_results_button.setToolTip(
-            "定位來源頁既有的「套用全域查詢」或結果表；不會自動執行查詢。"
+            "定位來源頁既有的「套用全域查詢」或結果表。手動調整條件後需自行執行查詢；"
+            "具名條件捷徑會在按下後立即查詢。"
         )
         self.workflow_results_card, self.workflow_results_status = self._workflow_card(
             "3 查詢與結果", "unifiedScreenerWorkflowResults", self.workflow_results_button
@@ -543,6 +545,7 @@ class UnifiedScreenerWorkspace:
             button = QPushButton(label)
             button.setObjectName(f"unifiedScreenerCondition_{key}")
             button.setMinimumHeight(28)
+            button.setMaximumWidth(300)
             button.setSizePolicy(QSizePolicy.Fixed, QSizePolicy.Fixed)
             button.setToolTip(
                 "篩選條件：當日數值由下往上穿越。"
@@ -943,7 +946,7 @@ class UnifiedScreenerWorkspace:
             or bool(getattr(widget, "_closing", False))
         )
         if self._ml_mode or widget is None:
-            state = "每日技術來源未掛載或目前在模型研究模式，無法使用條件捷徑。"
+            state = "每日技術來源未掛載或目前在模型研究模式；條件捷徑不可用。"
         elif query is None:
             state = (
                 "尚未核驗保存來源；按「前往載入來源」開啟準備區，再查詢版本、明選來源並嚴格核驗。"
@@ -955,9 +958,15 @@ class UnifiedScreenerWorkspace:
             decision_date = str(getattr(query, "decision_date", "") or "未知")
             state = (
                 f"每日技術保存來源已載入，決策日 {decision_date}。捷徑會使用此來源並取代所有技術規則，"
-                "保留非規則條件；按下後仍需執行查詢。"
+                "保留非規則條件；按下後會立即查詢。手動調整規則才需另按來源頁的查詢按鈕。"
             )
         self.condition_recipe_state.setText(state)
+        recipe_section_available = bool(
+            query is not None and not busy and not self._ml_mode
+        )
+        self.condition_recipe_group_label.setVisible(recipe_section_available)
+        self.condition_recipe_explanation.setVisible(recipe_section_available)
+        self.condition_recipe_hint.setVisible(recipe_section_available)
         keys = getattr(query, "method_rule_keys", ()) if query is not None else ()
         controls = getattr(widget, "_rule_filters", {}) if widget is not None else {}
         for key, button in self.condition_recipe_buttons.items():
@@ -966,6 +975,7 @@ class UnifiedScreenerWorkspace:
                 and key in keys and key in controls
             )
             button.setEnabled(enabled)
+            button.setVisible(recipe_section_available)
             description = self._CONDITION_RECIPE_DESCRIPTIONS[key]
             button.setToolTip(
                 description + (
@@ -1631,7 +1641,9 @@ class UnifiedScreenerWorkspace:
         self._sync_condition_recipe_status()
         source = self._source_by_key.get(self._active_key or "")
         if source is None:
-            self.research_scope.setText("研究用｜查詢截至：未提供；逐筆資料日依原表。")
+            self.research_scope.setText(
+                "研究用｜查詢截至：未提供｜來源識別：未提供｜查詢識別：未提供"
+            )
             self.funnel.setText("母體漏斗：未提供")
             self.funnel_detail_text.setText("")
             self._render_funnel_distributions(
@@ -1640,12 +1652,12 @@ class UnifiedScreenerWorkspace:
             self.banner.setText(
                 "研究用｜查詢截至：未提供｜來源識別：未提供｜查詢識別：未提供｜格式：未提供"
             )
+            self.research_scope.setToolTip(self.banner.text())
             return
         view = source.widget
         projection = project_result_funnel(view)
-        self.research_scope.setText(
-            f"研究用｜查詢截至：{projection.data_date or '未提供'}；逐筆資料日依原表。"
-        )
+        source_identity = projection.source_identity or "未提供"
+        query_identity = projection.query_identity or "未提供"
         self.banner.setText(
             "研究用｜查詢截至：{}（逐筆資料日依原表）｜來源識別：{}｜查詢識別：{}｜格式：{}".format(
                 projection.data_date or "未提供",
@@ -1654,6 +1666,11 @@ class UnifiedScreenerWorkspace:
                 projection.schema or "未提供",
             )
         )
+        self.research_scope.setText(
+            f"研究用｜查詢截至：{projection.data_date or '未提供'}｜"
+            f"來源識別：{source_identity[:12]}｜查詢識別：{query_identity[:12]}"
+        )
+        self.research_scope.setToolTip(self.banner.text())
         identity = (
             source.key,
             projection.schema,

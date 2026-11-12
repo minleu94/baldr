@@ -230,6 +230,28 @@ def test_empty_and_unmatched_searches_are_non_actionable_and_codes_are_exact():
     view.shutdown()
 
 
+def test_loaded_version_leads_to_theme_selection_and_keeps_overview_secondary():
+    app()
+    view = IndustryThemeMapView()
+    snapshot = _lookup_snapshot()
+
+    view.set_snapshot(snapshot)
+
+    assert view.version_status_label.text().startswith("目前版本已載入｜資料日 2026-10-16")
+    assert snapshot.identity_sha256[:12] in view.version_status_label.text()
+    assert view.filter_group.title() == "步驟 1｜先選產業鏈與題材"
+    assert view.content.layout().indexOf(view.filter_group) < (
+        view.content.layout().indexOf(view.overview_toggle)
+    )
+    assert not view.overview_toggle.isChecked()
+    assert view.overview_label.isHidden()
+
+    view.overview_toggle.click()
+    assert not view.overview_label.isHidden()
+    assert "資料日：2026-10-16" in view.overview_label.text()
+    view.shutdown()
+
+
 def test_failed_snapshot_reload_clears_prior_lookup_and_selection(monkeypatch):
     application = app()
     view = IndustryThemeMapView()

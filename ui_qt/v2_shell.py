@@ -325,7 +325,8 @@ class ProductShell(QWidget):
             general_entries.setdefault(query, None)
         if general_entries:
             menu.addSection("一般個股研究｜獨立查詢目前可用資料")
-        for code, entry in sorted(general_entries.items())[:20]:
+        general_matches = sorted(general_entries.items())
+        for code, entry in general_matches[:20]:
             description = f"{code} {entry.name}（{entry.market_label}）" if entry else code
             action = menu.addAction(f"開啟一般個股研究：{description}")
             action.setToolTip(
@@ -333,6 +334,11 @@ class ProductShell(QWidget):
                 "此入口不沿用保存題材版本，返回按鈕會回到原搜尋頁面。"
             )
             action.triggered.connect(lambda _checked=False, code=code: self._open_general_stock(code))
+        if len(general_matches) > 20:
+            omitted = menu.addAction(
+                f"一般個股僅顯示前 20 筆，共 {len(general_matches)} 筆；請縮小搜尋範圍。"
+            )
+            omitted.setEnabled(False)
         view = self.host.industry_theme_map_view
         snapshot = view.snapshot
         matches: set[tuple[str, str]] = set()
@@ -361,10 +367,12 @@ class ProductShell(QWidget):
                     "請明選題材後才會開啟該版本的研究；返回可回到原搜尋頁面。"
                 )
                 theme_options.menuAction().setToolTip(theme_options.toolTip())
-            for code, name in sorted(stocks)[:15]:
+            stock_matches = sorted(stocks)
+            for code, name in stock_matches[:15]:
                 assert theme_options is not None
                 available_rows = getattr(view, "_rows_by_theme", {})
-                for chain, theme in sorted(stocks[(code, name)])[:30]:
+                member_themes = sorted(stocks[(code, name)])
+                for chain, theme in member_themes[:30]:
                     row = available_rows.get((chain, theme))
                     available = row is not None and code in row.stock_ids
                     action = theme_options.addAction(
@@ -378,15 +386,33 @@ class ProductShell(QWidget):
                         lambda _checked=False, code=code, chain=chain, theme=theme, identity=identity:
                         self._open_theme_stock(code, chain, theme, identity)
                     )
-                if len(stocks[(code, name)]) > 30:
-                    omitted = theme_options.addAction("其餘題材請至產業與題材查看")
-                    omitted.setEnabled(False)
+                if len(member_themes) > 30:
+                    omitted = theme_options.addAction(
+                        f"{code} 尚有 {len(member_themes) - 30} 個題材未列出；前往產業與題材完整查看。"
+                    )
+                    omitted.triggered.connect(
+                        lambda _checked=False: self.activate_route("themes")
+                    )
+            if len(stock_matches) > 15:
+                omitted = theme_options.addAction(
+                    f"另有 {len(stock_matches) - 15} 檔股票未列出；前往產業與題材完整查看。"
+                )
+                omitted.triggered.connect(
+                    lambda _checked=False: self.activate_route("themes")
+                )
             for chain, theme in sorted(matches)[:20]:
                 assert theme_options is not None
                 action = theme_options.addAction(f"{chain}／{theme}")
                 action.setToolTip(f"保留已載入的題材研究版本；版本識別 {identity}")
                 action.triggered.connect(lambda _checked=False, chain=chain, theme=theme, identity=identity:
                                          self._open_theme(chain, theme, identity))
+            if len(matches) > 20:
+                omitted = theme_options.addAction(
+                    f"另有 {len(matches) - 20} 個題材未列出；前往產業與題材完整查看。"
+                )
+                omitted.triggered.connect(
+                    lambda _checked=False: self.activate_route("themes")
+                )
         else:
             if not general_entries:
                 unavailable = menu.addAction(

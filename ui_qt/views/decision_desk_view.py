@@ -235,8 +235,29 @@ class DecisionDeskView(QWidget):
         self.generated_at_label.setStyleSheet(f"color: {MIDNIGHT_ANALYST.text_muted};")
         content_layout.addWidget(self.generated_at_label)
         self.overall_quality_badge = StatusBadge("", "observed")
-        # 品質與載入狀態只在明確展開診斷時呈現。
         self.overall_quality_badge.setVisible(True)
+        self.warning_count_label = QLabel("提示數：未知")
+        self.warning_count_label.setObjectName("decisionDeskWarningCount")
+        self.warning_count_label.setAccessibleName("每日決策資料限制提示數")
+        self.warning_count_label.setStyleSheet(
+            f"color: {MIDNIGHT_ANALYST.text_secondary}; font-weight: 700;"
+        )
+        self.snapshot_diagnostics_button = QPushButton("查看資料限制")
+        self.snapshot_diagnostics_button.setObjectName("decisionDeskDiagnosticsShortcut")
+        self.snapshot_diagnostics_button.setAccessibleName("查看資料品質與來源限制")
+        self.snapshot_diagnostics_button.setProperty("variant", "secondary")
+        self.snapshot_diagnostics_button.setToolTip(
+            "展開資料品質、來源與完整警示；不會重新取得資料。"
+        )
+        self.snapshot_diagnostics_button.clicked.connect(
+            self._toggle_snapshot_diagnostics
+        )
+        quality_summary_row = QHBoxLayout()
+        quality_summary_row.setSpacing(8)
+        quality_summary_row.addWidget(self.overall_quality_badge)
+        quality_summary_row.addWidget(self.warning_count_label, 1)
+        quality_summary_row.addWidget(self.snapshot_diagnostics_button)
+        content_layout.addLayout(quality_summary_row)
         self.warning_list = WarningList()
         self.overall_warn_label = self.warning_list
         self.warning_summary_label = QLabel(
@@ -264,7 +285,6 @@ class DecisionDeskView(QWidget):
         info_layout = info_group.layout
         status_layout = QHBoxLayout()
         status_layout.addWidget(self.overall_status_label, 1)
-        status_layout.addWidget(self.overall_quality_badge, 0)
         metric_layout = QHBoxLayout()
         metric_layout.addWidget(self.decision_date_card)
         metric_layout.addWidget(self.generated_at_card)
@@ -316,6 +336,9 @@ class DecisionDeskView(QWidget):
         )
         self.snapshot_diagnostics_panel.toggle_button.setToolTip(
             "查看快照載入狀態、整體品質與完整警示；不會重新取得資料。"
+        )
+        self.snapshot_diagnostics_panel.toggle_button.clicked.connect(
+            self._sync_snapshot_diagnostics_shortcut
         )
         self.snapshot_diagnostics_panel.content_layout.addLayout(status_layout)
         self.snapshot_identity_detail_label = QLabel("快照身份尚未載入。")
@@ -877,6 +900,21 @@ class DecisionDeskView(QWidget):
         else:
             self._refresh_snapshot()
 
+    def _toggle_snapshot_diagnostics(self) -> None:
+        """在首屏限制摘要與完整來源診斷之間切換。"""
+
+        collapsed = self.snapshot_diagnostics_panel.is_collapsed()
+        self.snapshot_diagnostics_panel.set_collapsed(not collapsed)
+        self._sync_snapshot_diagnostics_shortcut()
+
+    def _sync_snapshot_diagnostics_shortcut(self) -> None:
+        collapsed = self.snapshot_diagnostics_panel.is_collapsed()
+        action = "查看資料限制" if collapsed else "收合資料限制"
+        self.snapshot_diagnostics_button.setText(action)
+        self.snapshot_diagnostics_button.setAccessibleName(
+            "查看資料品質與來源限制" if collapsed else "收合資料品質與來源限制"
+        )
+
     def _display_pending_snapshot(self) -> None:
         self._render_saved_recommendation(None)
         self._clear_market_breadth_bar()
@@ -889,6 +927,8 @@ class DecisionDeskView(QWidget):
         self.snapshot_identity_detail_label.setText("快照身份尚未載入。")
         self.overall_quality_badge.setText("尚未載入")
         self.overall_quality_badge.set_quality("missing")
+        self.warning_count_label.setText("提示數：未知")
+        self.snapshot_diagnostics_button.setText("查看資料限制")
         self.decision_date_card.value_label.setText(self.as_of_date.isoformat())
         self.generated_at_card.value_label.setText("N/A")
         self.warning_list.set_warnings(())
@@ -897,6 +937,7 @@ class DecisionDeskView(QWidget):
         )
         self.warning_details_panel.set_collapsed(True)
         self.snapshot_diagnostics_panel.set_collapsed(True)
+        self._sync_snapshot_diagnostics_shortcut()
         self.relative_strength_codes.set_groups(())
         self.action_headline_label.setText("市場結論：尚未載入")
         self.action_headline_label.setToolTip("")
@@ -962,12 +1003,15 @@ class DecisionDeskView(QWidget):
         self.overall_status_label.setText("摘要載入中")
         self.overall_quality_badge.setText("載入中")
         self.overall_quality_badge.set_quality("missing")
+        self.warning_count_label.setText("提示數：未知")
+        self.snapshot_diagnostics_button.setText("查看資料限制")
         self.warning_list.set_warnings(())
         self.warning_summary_label.setText(
             "資料品質：更新中｜提示數：未知。新快照載入完成前不保留舊警示。"
         )
         self.warning_details_panel.set_collapsed(True)
         self.snapshot_diagnostics_panel.set_collapsed(True)
+        self._sync_snapshot_diagnostics_shortcut()
         self.generated_at_label.setText(
             "每日決策摘要更新中；完成後顯示市場資料日與版本時點。"
         )
@@ -1153,6 +1197,9 @@ class DecisionDeskView(QWidget):
             "保存決策尚未載入；這不代表市場資料為零或沒有風險。"
             + (f"讀取狀態：{detail}" if detail else "")
         )
+        self.overall_quality_badge.setText("尚無保存版")
+        self.overall_quality_badge.set_quality("missing")
+        self.warning_count_label.setText("提示數：未知")
         self.warning_summary_label.show()
 
     def _render_snapshot(
@@ -1369,6 +1416,7 @@ class DecisionDeskView(QWidget):
             f"{quality_note}。展開完整警示查看來源與限制細節。"
         )
         self.warning_summary_label.setText(warning_summary)
+        self.warning_count_label.setText(f"提示數：{len(warning_lines)}")
 
         self.overall_status_label.setStyleSheet(
             f"background: {MIDNIGHT_ANALYST.surface_2}; color: {MIDNIGHT_ANALYST.text_secondary}; "

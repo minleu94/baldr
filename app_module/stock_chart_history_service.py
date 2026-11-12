@@ -214,6 +214,7 @@ class StockChartHistoryReadService:
                         params += (limit + warmup_points + 1,)
                     raw_rows = connection.execute(sql, params).fetchall()
                     parsed = _parse_price_rows(code, raw_rows)
+                    warmup: tuple[StockChartHistoryPoint, ...]
                     if limit is None:
                         warmup = ()
                         display_points = tuple(parsed)

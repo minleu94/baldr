@@ -526,6 +526,9 @@ def test_decision_desk_view_renders_answer_first_dashboard():
     assert "2603" in view.risk_stock_label.text()
     assert view.snapshot_diagnostics_panel.is_collapsed()
     assert view.snapshot_diagnostics_panel.content_widget.isHidden()
+    assert not view.overall_quality_badge.isHidden()
+    assert view.warning_count_label.text() == "提示數：1"
+    assert view.snapshot_diagnostics_button.text() == "查看資料限制"
     evidence_rows = view.stock_focus_button_container.findChildren(QFrame, "decisionDeskStockFocusRow")
     assert len(evidence_rows) == 2
     evidence_text = " ".join(
@@ -1355,9 +1358,16 @@ def test_decision_desk_warning_summary_and_collapsible_details_refresh_cleanly()
     assert view.warning_details_panel.content_widget.isHidden()
     assert view.overall_warn_label.toPlainText() == "資料來源需要覆核\n樣本範圍有限"
 
+    view.snapshot_diagnostics_button.click()
+    assert not view.snapshot_diagnostics_panel.is_collapsed()
+    assert view.snapshot_diagnostics_button.text() == "收合資料限制"
+    assert not view.warning_summary_label.isHidden()
+    view.snapshot_diagnostics_button.click()
+    assert view.snapshot_diagnostics_panel.is_collapsed()
+    assert view.snapshot_diagnostics_button.text() == "查看資料限制"
     view.snapshot_diagnostics_panel.toggle_button.click()
     assert not view.snapshot_diagnostics_panel.is_collapsed()
-    assert not view.warning_summary_label.isHidden()
+    assert view.snapshot_diagnostics_button.text() == "收合資料限制"
     view.warning_details_panel.toggle_button.click()
     assert not view.warning_details_panel.is_collapsed()
     assert not view.warning_details_panel.content_widget.isHidden()
@@ -1370,6 +1380,7 @@ def test_decision_desk_warning_summary_and_collapsible_details_refresh_cleanly()
     )
     view.refresh_snapshot()
     assert "提示數：1" in view.warning_summary_label.text()
+    assert view.warning_count_label.text() == "提示數：1"
     assert "新警示已取代舊內容" not in view.warning_summary_label.text()
     assert view.overall_warn_label.toPlainText() == "新警示已取代舊內容"
     assert "資料來源需要覆核" not in view.overall_warn_label.toPlainText()

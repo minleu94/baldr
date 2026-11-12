@@ -313,7 +313,11 @@ class WorkbenchSourceService:
                 requested_decision_date=dashboard.as_of_date.isoformat(),
             )
         )
-        if daily_evidence is not None and stored_decision_snapshot is not None:
+        if (
+            daily_evidence is not None
+            and decision_snapshot is not None
+            and stored_decision_snapshot is not None
+        ):
             shared_headline = decision_snapshot_headline(decision_snapshot)
             daily_evidence = replace(
                 daily_evidence,

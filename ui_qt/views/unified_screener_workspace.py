@@ -592,6 +592,37 @@ class UnifiedScreenerWorkspace:
             self.source_route_status_labels[key] = status
             self.source_route_grid.addWidget(card, index // 3, index % 3)
         self.source_routes.addLayout(self.source_route_grid)
+        self.source_recovery_panel = QFrame()
+        self.source_recovery_panel.setObjectName("unifiedScreenerSourceRecovery")
+        self.source_recovery_panel.setFrameShape(QFrame.Shape.StyledPanel)
+        self.source_recovery_panel.setStyleSheet(
+            f"QFrame#unifiedScreenerSourceRecovery {{ background: {MIDNIGHT_ANALYST.surface_2}; "
+            f"border: 1px solid {MIDNIGHT_ANALYST.border}; border-radius: 7px; }}"
+        )
+        recovery_layout = QHBoxLayout(self.source_recovery_panel)
+        recovery_layout.setContentsMargins(8, 6, 8, 6)
+        recovery_layout.setSpacing(8)
+        self.source_recovery_status = QLabel(
+            "主要研究來源尚未掛載；可選擇已載入的研究頁，或先載入每日技術來源。"
+        )
+        self.source_recovery_status.setObjectName("unifiedScreenerSourceRecoveryStatus")
+        self.source_recovery_status.setWordWrap(True)
+        self.source_recovery_status.setStyleSheet(
+            f"color: {MIDNIGHT_ANALYST.text_secondary}; border: 0;"
+        )
+        self.source_recovery_button = QPushButton("前往來源載入／核驗")
+        self.source_recovery_button.setObjectName("unifiedScreenerSourceRecoveryAction")
+        self.source_recovery_button.setAccessibleName(
+            "在綜合選股工作區選擇已載入來源或前往來源核驗"
+        )
+        self.source_recovery_button.setMinimumHeight(34)
+        self.source_recovery_button.setToolTip(
+            "只展開既有來源選擇或核驗控制；不會自動選版本、載入來源或執行查詢。"
+        )
+        self.source_recovery_button.clicked.connect(self._open_source_recovery)
+        recovery_layout.addWidget(self.source_recovery_status, 1)
+        recovery_layout.addWidget(self.source_recovery_button)
+        self.source_routes.addWidget(self.source_recovery_panel)
         quick_routes_header = QHBoxLayout()
         self.condition_recipe_group_label = QLabel("研究條件捷徑（篩選用，非推薦）")
         self.condition_recipe_group_label.setObjectName("unifiedScreenerConditionGroupLabel")
@@ -1068,8 +1099,67 @@ class UnifiedScreenerWorkspace:
             and self._source_preparation_target(active_source) is not None
             else "請先選擇一個研究來源；模型研究來源不支援此流程。"
         )
+        available_quick_routes = any(
+            button.isEnabled() for button in self.quick_route_buttons.values()
+        )
+        if available_quick_routes:
+            self.source_recovery_panel.hide()
+        else:
+            visible_sources = [
+                source for source in self._sources
+                if source.ml == self._ml_mode
+            ]
+            technical_sources = [
+                source for source in self._sources
+                if (type(source.widget).__module__, type(source.widget).__name__)
+                == self._CONDITION_RECIPE_SOURCE
+                and not source.ml
+                and self._source_preparation_target(source) is not None
+            ]
+            self.source_recovery_panel.show()
+            if len(technical_sources) == 1:
+                self.source_recovery_status.setText(
+                    "主要來源捷徑未掛載；可先載入或核驗每日技術來源，再設定條件。"
+                )
+                self.source_recovery_button.setText("前往每日技術來源核驗")
+                self.source_recovery_button.setEnabled(True)
+            elif visible_sources:
+                self.source_recovery_status.setText(
+                    "主要來源捷徑未掛載；可從完整清單選擇目前已載入的研究頁。"
+                )
+                self.source_recovery_button.setText("選擇已載入來源")
+                self.source_recovery_button.setEnabled(True)
+            else:
+                self.source_recovery_status.setText(
+                    "目前沒有已載入的研究來源；請先返回市場探索載入來源頁，再回到這裡篩選。"
+                )
+                self.source_recovery_button.setText("尚無可用來源")
+                self.source_recovery_button.setEnabled(False)
         self._refresh_condition_recipe_availability(recipe_sources)
         self._refresh_save_filter_action()
+
+    def _open_source_recovery(self) -> bool:
+        """導向已掛載的來源準備頁或完整來源清單，不啟動任何讀取。"""
+
+        technical_sources = [
+            source for source in self._sources
+            if (type(source.widget).__module__, type(source.widget).__name__)
+            == self._CONDITION_RECIPE_SOURCE
+            and not source.ml
+            and self._source_preparation_target(source) is not None
+        ]
+        if len(technical_sources) == 1 and not self._ml_mode:
+            if not self.select_source(technical_sources[0].key):
+                return False
+            return self.open_technical_source_preparation()
+
+        if not any(source.ml == self._ml_mode for source in self._sources):
+            return False
+        if self.more_source_options.is_collapsed():
+            self.more_source_options.set_collapsed(False)
+        self.combo.setFocus(Qt.FocusReason.OtherFocusReason)
+        self.refresh_workflow()
+        return True
 
     def _refresh_condition_recipe_availability(self, recipe_sources: list[_Source]) -> None:
         """來源未核驗、忙碌或不支援該規則時，清楚說明並停用捷徑。"""

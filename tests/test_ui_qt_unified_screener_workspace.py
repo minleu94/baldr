@@ -910,6 +910,13 @@ def test_quick_routes_require_exact_mounted_source_class_and_show_missing_reason
     assert not composite.isEnabled()
     assert not price.isEnabled()
     assert not workspace.technical_source_entry_button.isEnabled()
+    assert not workspace.source_recovery_panel.isHidden()
+    assert workspace.source_recovery_button.isEnabled()
+    assert workspace.source_recovery_button.text() == "選擇已載入來源"
+    assert "主要來源捷徑未掛載" in workspace.source_recovery_status.text()
+    workspace.source_recovery_button.click()
+    assert not workspace.more_source_options.is_collapsed()
+    assert workspace.combo.focusPolicy() != Qt.FocusPolicy.NoFocus
     assert "尚未掛載" in revenue.toolTip()
     assert not workspace.select_recipe("official_technical_revenue")
     assert not workspace.select_recipe("unknown_recipe")

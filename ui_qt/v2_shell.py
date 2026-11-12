@@ -324,13 +324,14 @@ class ProductShell(QWidget):
             # 代碼直查不依賴名錄；有名錄時與名稱結果合併成同一個一般查詢入口。
             general_entries.setdefault(query, None)
         if general_entries:
-            menu.addSection("一般個股研究｜獨立查詢目前可用資料")
+            menu.addSection("一般個股研究｜目前可用資料｜建議先選")
         general_matches = sorted(general_entries.items())
         for code, entry in general_matches[:20]:
             description = f"{code} {entry.name}（{entry.market_label}）" if entry else code
             action = menu.addAction(f"開啟一般個股研究：{description}")
             action.setToolTip(
-                "開啟一般個股研究，使用目前可讀來源；各資料日期與限制會在研究頁標示。"
+                "建議先選這個入口：開啟一般個股研究，使用目前可讀來源；"
+                "各資料日期與限制會在研究頁標示。"
                 "此入口不沿用保存題材版本，返回按鈕會回到原搜尋頁面。"
             )
             action.triggered.connect(lambda _checked=False, code=code: self._open_general_stock(code))

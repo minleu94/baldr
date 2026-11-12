@@ -140,7 +140,7 @@ def test_global_search_merges_exact_code_and_directory_and_labels_loaded_theme_v
 
     labels = [action.text() for action in shell._search_menu.actions()]
     general = [label for label in labels if label.startswith("開啟一般個股研究")]
-    theme = [label for label in labels if label.startswith("另看保存的題材版本")]
+    theme = [label for label in labels if label.startswith("另看保存題材版本")]
     assert len(general) == 1
     assert "2330 台積電（上市）" in general[0]
     general_action = next(action for action in shell._search_menu.actions()
@@ -148,7 +148,7 @@ def test_global_search_merges_exact_code_and_directory_and_labels_loaded_theme_v
     assert "建議先選這個入口" in general_action.toolTip()
     assert len(theme) == 1
     theme_menu_action = next(action for action in shell._search_menu.actions()
-                             if action.text().startswith("另看保存的題材版本"))
+                             if action.text().startswith("另看保存題材版本"))
     assert "題材資料日 2026-10-16" in theme_menu_action.toolTip()
     assert {action.text() for action in theme_menu_action.menu().actions()} == {
         "2330 台積電｜半導體／晶圓代工", "2330 台積電｜半導體／先進封裝",
@@ -156,7 +156,7 @@ def test_global_search_merges_exact_code_and_directory_and_labels_loaded_theme_v
     shell.search_query("2330")
     app.processEvents()
     repeated_action = next(action for action in shell._search_menu.actions()
-                           if action.text().startswith("另看保存的題材版本"))
+                           if action.text().startswith("另看保存題材版本"))
     assert len(repeated_action.menu().actions()) == 2
 
     shell._search_menu.close()
@@ -189,12 +189,12 @@ def test_global_search_caps_large_theme_lists_without_breaking_menu(app: QApplic
 
         theme_action = next(
             action for action in shell._search_menu.actions()
-            if action.text().startswith("另看保存的題材版本")
+            if action.text().startswith("另看保存題材版本")
         )
         theme_labels = [action.text() for action in theme_action.menu().actions()]
         assert len(theme_labels) == 31
-        assert theme_labels[-1] == "其餘題材請至產業與題材查看"
-        assert not theme_action.menu().actions()[-1].isEnabled()
+        assert theme_labels[-1].startswith("2330 尚有 1 個題材未列出")
+        assert theme_action.menu().actions()[-1].isEnabled()
     finally:
         shell._search_menu.close()
         shell.close()
@@ -211,10 +211,10 @@ def test_global_search_keeps_exact_code_available_without_directory(app: QApplic
 
     labels = [action.text() for action in shell._search_menu.actions()]
     assert labels == [
-        "個股研究｜預設使用目前可用資料",
+        "一般個股研究｜目前可用資料｜建議先選",
         "開啟一般個股研究：2330",
-        "保存題材研究｜選用",
-        "前往產業與題材載入研究版本…",
+        "保存題材版本｜需先載入並明選",
+        "前往產業與題材載入版本，再搜尋題材／成員…",
     ]
     assert shell._search_menu.actions()[1].isEnabled()
     assert shell._search_menu.actions()[3].isEnabled()
@@ -240,7 +240,7 @@ def test_theme_stock_search_selects_explicit_theme_and_member_before_opening(app
     try:
         shell.search_query("2330")
         theme_action = next(action for action in shell._search_menu.actions()
-                            if action.text().startswith("另看保存的題材版本"))
+                            if action.text().startswith("另看保存題材版本"))
         choices = theme_action.menu().actions()
         choice = next(action for action in choices if action.text().endswith("科技鏈／AI"))
         assert choice.isEnabled()

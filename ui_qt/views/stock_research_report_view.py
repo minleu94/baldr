@@ -37,6 +37,7 @@ from PySide6.QtWidgets import (
     QDialog,
     QBoxLayout,
     QAbstractItemView,
+    QButtonGroup,
     QFrame,
     QGroupBox,
     QGridLayout,
@@ -4462,6 +4463,8 @@ class StockResearchReportView(QWidget):
         current = is_current or (lambda: self._chart_widget is chart)
         row = QHBoxLayout()
         row.addWidget(QLabel("時間範圍"))
+        range_group = QButtonGroup(self)
+        range_group.setExclusive(True)
 
         def show_months(months: int | None) -> None:
             if not current() or not dates:
@@ -4479,11 +4482,23 @@ class StockResearchReportView(QWidget):
             chart.set_visible_dates(first, dates[-1])
 
         for label, months in (("1 個月", 1), ("3 個月", 3), ("6 個月", 6),
-                              ("1 年", 12), ("5 年", 60), ("全部", None)):
+                              ("1 年", 12), ("5 年", 60), ("全部歷史", None)):
             button = QPushButton(label)
             button.setObjectName(f"stockResearchInteractiveRange{months or 'All'}")
-            button.setAccessibleName(f"顯示最近{label}圖表")
+            button.setAccessibleName(
+                "顯示全部已載入歷史圖表" if months is None else f"顯示最近{label}圖表"
+            )
             button.setEnabled(bool(dates))
+            button.setCheckable(True)
+            range_group.addButton(button)
+            button.setStyleSheet(
+                "QPushButton:checked { "
+                f"background-color: {MIDNIGHT_ANALYST.accent}; "
+                f"color: {MIDNIGHT_ANALYST.text_primary}; "
+                f"border: 1px solid {MIDNIGHT_ANALYST.accent}; }}"
+            )
+            if months == 6:
+                button.setChecked(True)
             button.setToolTip("只切換已載入的圖表日期；不重新查詢、補值或改動價格資料。")
             button.clicked.connect(lambda checked=False, value=months: show_months(value))
             row.addWidget(button)

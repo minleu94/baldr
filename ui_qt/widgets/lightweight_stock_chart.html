@@ -9,8 +9,18 @@
     :root { color-scheme: dark; font-family: "Segoe UI", "Noto Sans TC", sans-serif; }
     * { box-sizing: border-box; }
     html, body { width: 100%; height: 100%; margin: 0; overflow: hidden; background: #0b1220; color: #e5e7eb; }
-    #root { width: 100%; height: 100%; display: grid; grid-template-rows: minmax(0, 1fr) 22px; }
+    #root { position: relative; width: 100%; height: 100%; display: grid; grid-template-rows: minmax(0, 1fr) 22px; }
     #chart { width: 100%; height: 100%; min-height: 360px; }
+    #legend { position: absolute; z-index: 5; top: 6px; left: 68px; right: 10px; display: flex;
+      flex-wrap: wrap; gap: 3px 12px; padding: 5px 8px; border: 1px solid #263449;
+      border-radius: 5px; background: rgba(11,18,32,.88); color: #cbd5e1;
+      font-size: 12px; line-height: 1.4; pointer-events: none; }
+    #legend .legend-date { color: #f8fafc; font-weight: 700; }
+    #legend .legend-price { color: #fbbf24; }
+    #legend .legend-volume { color: #94a3b8; }
+    #legend .legend-rsi { color: #c084fc; }
+    #legend .legend-macd { color: #60a5fa; }
+    #legend .legend-signal { color: #fbbf24; }
     #attribution { padding: 2px 8px; color: #94a3b8; font-size: 11px; text-align: right; }
     #error { display: none; position: fixed; inset: 12px; padding: 16px; color: #fecaca; background: #451a1a; white-space: pre-wrap; }
   </style>
@@ -21,6 +31,7 @@
 <body>
   <div id="root">
     <div id="chart" aria-label="個股價格、成交量、RSI 與 MACD"></div>
+    <div id="legend" role="status" aria-live="polite"><span class="legend-date">游標數值</span><span>移至圖表查看選取日期與指標</span></div>
     <div id="attribution">Powered by TradingView Lightweight Charts™</div>
   </div>
   <div id="error"></div>
@@ -49,7 +60,7 @@
         const series = chart.addSeries(library.LineSeries, {
           ...options,
           title: index === all.length - 1 ? options.title : "",
-          lastValueVisible: index === all.length - 1,
+          lastValueVisible: false,
         }, pane);
         series.setData(points);
         return series;
@@ -115,6 +126,36 @@
           });
         }
         const rows = data.rows;
+        const rowsByDate = new Map(rows.map((row) => [row.time, row]));
+        const technicalLinesByDate = new Map((data.technicalLines || []).map((line) => [
+          line.label || line.key,
+          new Map((line.values || []).map((item) => [item.time, item.value])),
+        ]));
+        const legend = document.getElementById("legend");
+        const formatValue = (value, digits = 2) => finite(value)
+          ? value.toLocaleString("zh-TW", { minimumFractionDigits: digits, maximumFractionDigits: digits })
+          : "未提供";
+        const renderLegend = (day) => {
+          const row = rowsByDate.get(day);
+          if (!row || !legend) return;
+          const items = [
+            ["legend-date", `日期 ${day}`],
+            ["legend-price", `開 ${formatValue(row.open)}　高 ${formatValue(row.high)}　低 ${formatValue(row.low)}　收 ${formatValue(row.close)}`],
+            ["legend-volume", `量 ${formatValue(row.volume, 0)}`],
+            ["legend-rsi", `RSI ${formatValue(row.rsi)}`],
+            ["legend-macd", `MACD ${formatValue(row.macd)}`],
+            ["legend-signal", `Signal ${formatValue(row.signal)}`],
+          ];
+          for (const [label, values] of technicalLinesByDate) {
+            items.push(["legend-macd", `${label} ${formatValue(values.get(day))}`]);
+          }
+          legend.replaceChildren(...items.map(([className, text]) => {
+            const item = document.createElement("span");
+            item.className = className;
+            item.textContent = text;
+            return item;
+          }));
+        };
         const candle = window.__baldrCandle;
         const close = window.__baldrClose;
         const volume = window.__baldrVolume;
@@ -165,6 +206,7 @@
             title: line.label || line.key, priceLineVisible: false,
           }, 0));
         }
+        renderLegend(rows.length ? rows[rows.length - 1].time : "");
         const verified = (data.verifiedMarkers || []).map((marker) => ({
           time: marker.time,
           position: marker.kind === "recorded_buy" ? "belowBar" : "aboveBar",
@@ -195,12 +237,21 @@
           new QWebChannel(qt.webChannelTransport, (channel) => {
             const bridge = channel.objects.baldrChartBridge;
             chart.subscribeCrosshairMove((param) => {
-              if (!param || !param.time || !param.sourceEvent) return;
+              if (!param || !param.time) {
+                if (window.__baldrChartRows.length) {
+                  renderLegend(window.__baldrChartRows[window.__baldrChartRows.length - 1].time);
+                }
+                return;
+              }
               let day = param.time;
               if (typeof day === "object" && day.year && day.month && day.day) {
                 day = `${day.year}-${String(day.month).padStart(2, "0")}-${String(day.day).padStart(2, "0")}`;
               }
-              if (typeof day === "string" && window.__baldrChartRows.some((row) => row.time === day)) {
+              if (typeof day === "string" && rowsByDate.has(day)) {
+                renderLegend(day);
+              }
+              if (typeof day === "string" && window.__baldrChartRows.some((row) => row.time === day)
+                  && param.sourceEvent) {
                 bridge.selectDate(day);
               }
             });

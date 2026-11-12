@@ -3,6 +3,8 @@ from decimal import Decimal
 from pathlib import Path
 import os
 import time
+from PySide6.QtCore import QObject, Signal
+from PySide6.QtWidgets import QApplication, QPushButton, QVBoxLayout, QWidget
 
 import pytest
 
@@ -194,6 +196,9 @@ def test_local_html_uses_bundled_v5_3_asset_and_keeps_license_attribution() -> N
     assert "connect-src 'none'" in html
     assert "window.baldrSetData = (data) => start(data)" in html
     assert "window.__baldrChartState = \"ready\"" in html
+    assert 'id="legend" role="status" aria-live="polite"' in html
+    assert "lastValueVisible: false" in html
+    assert "renderLegend(day)" in html
     assert "EMA" not in html and "Wilder" not in html
     module = (ROOT / "ui_qt" / "widgets" / "lightweight_stock_chart.py").read_text(
         encoding="utf-8"
@@ -205,6 +210,48 @@ def test_local_html_uses_bundled_v5_3_asset_and_keeps_license_attribution() -> N
     assert "interceptRequest" in module
     assert "chartFailed = Signal(str)" in module
     assert ".setHtml(" not in module
+
+
+def test_interactive_chart_defaults_to_six_months_and_keeps_all_history() -> None:
+    from ui_qt.views.stock_research_report_view import StockResearchReportView
+
+    application = QApplication.instance() or QApplication([])
+    start = date(2026, 1, 1)
+    dates = (start, date(2026, 4, 1), date(2026, 7, 1), date(2026, 10, 1), date(2026, 12, 1))
+    points = tuple(_point(day, Decimal(100 + index)) for index, day in enumerate(dates))
+    payload = StockChartPayloadDTO(
+        stock_code="2330", cutoff_date=points[-1].data_date,
+        report_as_of=points[-1].data_date, price_points=points,
+    )
+    class _Chart(QObject):
+        chartReady = Signal()
+
+        def __init__(self) -> None:
+            super().__init__()
+            self._visible_dates = frozenset(point.data_date for point in points)
+            self._pending_visible_range: tuple[str, str] | None = None
+
+        def set_visible_dates(self, first_date: str, last_date: str) -> None:
+            self._pending_visible_range = first_date, last_date
+
+    chart = _Chart()
+    container = QWidget()
+    layout = QVBoxLayout(container)
+    StockResearchReportView._add_interactive_chart_controls(
+        container, layout, chart, payload, is_current=lambda: True,
+    )
+    chart.chartReady.emit()
+
+    six_month_button = container.findChild(QPushButton, "stockResearchInteractiveRange6")
+    all_history_button = container.findChild(QPushButton, "stockResearchInteractiveRangeAll")
+    assert six_month_button is not None and six_month_button.isChecked()
+    assert chart._pending_visible_range == ("2026-07-01", "2026-12-01")
+    assert all_history_button is not None and all_history_button.text() == "全部歷史"
+    all_history_button.click()
+    assert all_history_button.isChecked() and not six_month_button.isChecked()
+    assert chart._pending_visible_range == ("2026-01-01", "2026-12-01")
+    container.close()
+    application.processEvents()
 
 
 @pytest.mark.skipif(
@@ -236,6 +283,20 @@ def test_windows_webengine_keyboard_selects_a_visible_date() -> None:
         QTest.qWait(20)
     assert "已載入" in chart.status_label.text()
     assert chart.web_view is not None
+    legend_text: list[str] = []
+    chart.web_view.page().runJavaScript(
+        "document.getElementById('legend').textContent",
+        lambda value: legend_text.append(str(value)),
+    )
+    deadline = time.monotonic() + 5
+    while not legend_text and time.monotonic() < deadline:
+        application.processEvents()
+        QTest.qWait(20)
+    assert legend_text
+    assert "日期 2026-02-09" in legend_text[0]
+    assert "收 139.00" in legend_text[0]
+    assert "RSI" in legend_text[0] and "MACD" in legend_text[0]
+    assert "139.000000" not in legend_text[0]
     target = chart.web_view.focusProxy() or chart.web_view
     target.setFocus()
     QTest.keyClick(target, Qt.Key.Key_Left)

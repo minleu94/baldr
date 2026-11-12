@@ -1161,6 +1161,7 @@ class IndustryThemeMapView(QWidget):
         self.members_group = QGroupBox("題材成員")
         self.members_group.setMinimumWidth(0)
         members_layout = QVBoxLayout(self.members_group)
+        members_layout.setAlignment(Qt.AlignmentFlag.AlignTop)
         member_actions = QHBoxLayout()
         self.member_selection_label = QLabel("先選取一檔成員股票。")
         self.member_selection_label.setTextFormat(Qt.TextFormat.PlainText)
@@ -1210,6 +1211,9 @@ class IndustryThemeMapView(QWidget):
         self.member_cards_widget = QWidget(self.members_group)
         self.member_cards_widget.setObjectName("industryThemeMemberCards")
         self.member_cards_widget.setAccessibleName("題材成員卡片")
+        self.member_cards_widget.setSizePolicy(
+            QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Maximum
+        )
         self.member_cards_layout = QGridLayout(self.member_cards_widget)
         self.member_cards_layout.setContentsMargins(0, 0, 0, 0)
         self.member_cards_layout.setSpacing(6)
@@ -4728,6 +4732,9 @@ class IndustryThemeMapView(QWidget):
             card.setObjectName("industryThemeMemberCard")
             card.setFrameShape(QFrame.Shape.StyledPanel)
             card.setAccessibleName(f"題材成員 {stock_code} {name_item.text()}")
+            card.setSizePolicy(
+                QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Maximum
+            )
             card_layout = QHBoxLayout(card)
             card_layout.setContentsMargins(10, 6, 8, 6)
             card_layout.setSpacing(8)

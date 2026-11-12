@@ -16,7 +16,9 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from PySide6.QtCore import QPoint, QRect, Qt
 from PySide6.QtTest import QTest
-from PySide6.QtWidgets import QApplication, QGroupBox, QLabel, QProgressBar, QPushButton
+from PySide6.QtWidgets import (
+    QApplication, QGroupBox, QLabel, QProgressBar, QPushButton, QSizePolicy,
+)
 
 from app_module.theme_daily_service import (
     ThemeDailyReport,
@@ -1979,6 +1981,11 @@ def test_member_cards_reflow_by_available_width_and_keep_page_members():
 
     assert view.member_table.rowCount() == 50
     assert view.member_cards_layout.count() == 50
+    assert all(
+        card.sizePolicy().verticalPolicy() == QSizePolicy.Policy.Maximum
+        for card in view._member_card_frames
+    )
+    assert all(card.height() < 220 for card in view._member_card_frames)
 
     view.member_cards_widget.resize(550, 500)
     view._arrange_member_cards()

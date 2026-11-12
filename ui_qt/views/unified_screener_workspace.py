@@ -11,6 +11,7 @@ from PySide6.QtGui import QColor, QPainter, QStandardItemModel
 from PySide6.QtWidgets import (
     QComboBox,
     QBoxLayout,
+    QFrame,
     QGridLayout,
     QGroupBox,
     QAbstractButton,
@@ -525,27 +526,72 @@ class UnifiedScreenerWorkspace:
             f"color: {MIDNIGHT_ANALYST.text_primary}; font-weight: 700;"
         )
         self.source_routes.addWidget(self.source_route_group_label)
-        source_button_row = QHBoxLayout()
-        source_button_row.setContentsMargins(0, 0, 0, 0)
-        source_button_row.setSpacing(6)
+        self.source_route_grid = QGridLayout()
+        self.source_route_grid.setContentsMargins(0, 0, 0, 0)
+        self.source_route_grid.setHorizontalSpacing(8)
+        self.source_route_grid.setVerticalSpacing(8)
+        self.source_route_cards: dict[str, QFrame] = {}
+        self.source_route_description_labels: dict[str, QLabel] = {}
+        self.source_route_status_labels: dict[str, QLabel] = {}
         self.quick_route_buttons: dict[str, QPushButton] = {}
-        for key, label in (
-            ("official_technical_revenue", "月營收研究｜官方＋技術"),
-            ("official_technical_price", "股價條件研究｜官方＋技術"),
-            ("price_universe", "技術價量研究｜價格母體"),
-        ):
+        for index, (key, label, description) in enumerate((
+            (
+                "official_technical_revenue",
+                "月營收研究｜官方＋技術",
+                "適合把月營收變化與技術條件一起篩選；來源包含官方限制資料。",
+            ),
+            (
+                "official_technical_price",
+                "股價條件研究｜官方＋技術",
+                "適合搭配股價區間、技術條件與官方限制資料，縮小研究範圍。",
+            ),
+            (
+                "price_universe",
+                "技術價量研究｜價格母體",
+                "適合只用保存的價格資料與技術條件；不含月營收或官方限制資料。",
+            ),
+        )):
+            card = QFrame()
+            card.setObjectName(f"unifiedScreenerRouteCard_{key}")
+            card.setFrameShape(QFrame.Shape.StyledPanel)
+            card.setStyleSheet(
+                f"QFrame#unifiedScreenerRouteCard_{key} {{ background: {MIDNIGHT_ANALYST.surface_1}; "
+                f"border: 1px solid {MIDNIGHT_ANALYST.border}; border-radius: 7px; }}"
+            )
+            card_layout = QVBoxLayout(card)
+            card_layout.setContentsMargins(8, 7, 8, 7)
+            card_layout.setSpacing(4)
+            description_label = QLabel(description)
+            description_label.setObjectName(f"unifiedScreenerRouteDescription_{key}")
+            description_label.setWordWrap(True)
+            description_label.setStyleSheet(
+                f"color: {MIDNIGHT_ANALYST.text_secondary}; border: 0;"
+            )
+            card_layout.addWidget(description_label)
             button = QPushButton(label)
             button.setObjectName(f"unifiedScreenerRoute_{key}")
             button.setAccessibleName(f"選擇{label}來源")
+            button.setAccessibleDescription(description)
             button.setMinimumHeight(32)
             button.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
             button.setToolTip(
-                f"選擇{label}；接著在此頁明確選取並核驗保存資料，再設定條件和執行查詢。"
-                "此來源用於研究篩選，不代表推薦。"
+                f"{description}選擇後仍須在來源頁明確選取並核驗保存資料，再設定條件和執行查詢。"
+                "此入口只切換研究來源，不代表推薦，也不會自動載入或查詢。"
             )
+            status = QLabel("來源尚未掛載")
+            status.setObjectName(f"unifiedScreenerRouteStatus_{key}")
+            status.setWordWrap(True)
+            status.setStyleSheet(
+                f"color: {MIDNIGHT_ANALYST.text_secondary}; font-size: 11px; border: 0;"
+            )
+            card_layout.addWidget(button)
+            card_layout.addWidget(status)
             self.quick_route_buttons[key] = button
-            source_button_row.addWidget(button, 1)
-        self.source_routes.addLayout(source_button_row)
+            self.source_route_cards[key] = card
+            self.source_route_description_labels[key] = description_label
+            self.source_route_status_labels[key] = status
+            self.source_route_grid.addWidget(card, index // 3, index % 3)
+        self.source_routes.addLayout(self.source_route_grid)
         quick_routes_header = QHBoxLayout()
         self.condition_recipe_group_label = QLabel("研究條件捷徑（篩選用，非推薦）")
         self.condition_recipe_group_label.setObjectName("unifiedScreenerConditionGroupLabel")
@@ -651,11 +697,9 @@ class UnifiedScreenerWorkspace:
         layout.addWidget(self.combo)
         layout.addWidget(self.source_usage_label)
         layout.addWidget(self.entry_guidance)
+        layout.addLayout(self.source_routes)
         layout.addWidget(self.workflow_panel)
         layout.addLayout(self.quick_routes)
-        self.source_route_group_label.hide()
-        for route_button in self.quick_route_buttons.values():
-            route_button.hide()
         scope_funnel_row = QHBoxLayout()
         scope_funnel_row.setContentsMargins(0, 0, 0, 0)
         scope_funnel_row.setSpacing(8)
@@ -719,6 +763,7 @@ class UnifiedScreenerWorkspace:
         self._arrange_host_controls(self.host.width())
 
     def _arrange_host_controls(self, width: int) -> None:
+        self._arrange_source_route_cards(width)
         self._arrange_condition_recipe_buttons(width)
         direction = (
             QBoxLayout.Direction.LeftToRight
@@ -729,6 +774,22 @@ class UnifiedScreenerWorkspace:
             self.workflow_panel.layout().setDirection(direction)
         self.sync_sources()
         self._timer.start()
+
+    def _arrange_source_route_cards(self, width: int) -> None:
+        """Keep the three source choices readable at desktop and narrow widths."""
+
+        columns = 3 if width >= 1080 else 2 if width >= 620 else 1
+        if columns == getattr(self, "_source_route_columns", None):
+            return
+        self._source_route_columns = columns
+        layout = self.source_route_grid
+        while layout.count():
+            layout.takeAt(0)
+        for column in range(3):
+            layout.setColumnStretch(column, 1 if column < columns else 0)
+        for index, card in enumerate(self.source_route_cards.values()):
+            card.setMinimumWidth(0)
+            layout.addWidget(card, index // columns, index % columns)
 
     def _arrange_condition_recipe_buttons(self, width: int) -> None:
         """依來源工作區寬度換列，保持研究捷徑緊湊並靠左排列。"""
@@ -965,7 +1026,24 @@ class UnifiedScreenerWorkspace:
                 and type(source.widget).__name__ == class_name
             ]
             button = self.quick_route_buttons[key]
-            button.setEnabled(len(matches) == 1 and not matches[0].ml)
+            available = len(matches) == 1 and not matches[0].ml
+            button.setEnabled(available)
+            if available:
+                self.source_route_status_labels[key].setText(
+                    "來源已掛載；選取後仍要明選並核驗資料，才可查詢。"
+                )
+            elif len(matches) > 1:
+                self.source_route_status_labels[key].setText(
+                    "找到多個相同來源，為避免選錯，請從上方來源清單明選。"
+                )
+            elif len(matches) == 1:
+                self.source_route_status_labels[key].setText(
+                    "此來源目前屬模型研究，不能由一般選股流程使用。"
+                )
+            else:
+                self.source_route_status_labels[key].setText(
+                    "此來源尚未掛載；可從上方來源清單選擇已提供的研究來源。"
+                )
             button.setToolTip(
                 "開啟既有來源條件頁；這是篩選入口，不是推薦，也不會自動執行查詢。"
                 if len(matches) == 1

@@ -3631,15 +3631,15 @@ class UnifiedDecisionWorkbenchView(QWidget):
         )
         source_status = str(market_context.get("source_status") or "unknown").strip().lower()
         status_text = {
-            "ready": "資料來源已標示就緒",
-            "available": "資料來源已標示可用",
-            "partial": "資料僅部分可用",
-            "degraded": "資料來源降級",
-            "missing": "資料來源缺件",
-            "blocked": "資料來源受阻",
-            "outage": "資料來源中斷",
-            "error": "資料來源讀取失敗",
-            "unknown": "資料狀態未知",
+            "ready": "市場行情來源：已讀取",
+            "available": "市場行情來源：可用",
+            "partial": "市場行情資料：部分可用",
+            "degraded": "市場行情來源：品質降級",
+            "missing": "市場行情來源：缺件",
+            "blocked": "市場行情來源：受阻",
+            "outage": "市場行情來源：中斷",
+            "error": "市場行情來源：讀取失敗",
+            "unknown": "市場行情來源狀態：未知",
         }.get(source_status, f"資料來源狀態：{display_workbench_value(source_status)}")
         daily_status = str(getattr(dashboard.daily_evidence, "status", "") or "").strip().lower()
         if daily_status == "stale":

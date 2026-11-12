@@ -359,7 +359,7 @@ def test_home_summary_cards_do_not_repeat_unknown_dto_wait_state() -> None:
             portfolio_summary="未知",
         )
         view.render_dashboard(replace(_empty_dashboard(), daily_evidence=stale))
-        assert view.daily_journey_section_title.text() == "最近一次判讀（尚無可回訪的保存結果）"
+        assert view.daily_journey_section_title.text() == "候選與證據追蹤"
         assert "2026-07-06" in view.daily_conclusion_label.text()
         assert "過期" in view.daily_state_label.text()
         assert "已過期" in view.home_data_state_label.text()
@@ -367,6 +367,20 @@ def test_home_summary_cards_do_not_repeat_unknown_dto_wait_state() -> None:
         view._display_exception_dashboard("synthetic refresh failure")
         assert not view.summary_row.isHidden()
         assert view._dashboard_stale
+    finally:
+        _dispose_workbench_view(view)
+
+
+def test_home_ready_label_is_scoped_to_market_source_when_stock_date_is_unknown() -> None:
+    app()
+    view = UnifiedDecisionWorkbenchView(auto_refresh=False)
+    try:
+        ready_without_stock_date = replace(
+            _empty_dashboard(), market_context={"source_status": "ready"}
+        )
+        view.render_dashboard(ready_without_stock_date)
+        assert view.home_data_state_label.text() == "市場行情來源：已讀取"
+        assert "個股行情資料日：未知" in view.home_data_date_label.text()
     finally:
         _dispose_workbench_view(view)
 

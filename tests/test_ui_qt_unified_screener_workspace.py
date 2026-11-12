@@ -886,6 +886,21 @@ def test_quick_routes_require_exact_mounted_source_class_and_show_missing_reason
     assert "股價條件研究" in composite.text()
     assert revenue.accessibleName() == "選擇月營收研究｜官方＋技術來源"
     assert revenue.minimumHeight() >= 32
+    assert not revenue.isHidden()
+    assert not composite.isHidden()
+    assert not price.isHidden()
+    assert "月營收變化與技術條件" in workspace.source_route_description_labels[
+        "official_technical_revenue"
+    ].text()
+    assert "股價區間、技術條件與官方限制" in workspace.source_route_description_labels[
+        "official_technical_price"
+    ].text()
+    assert "不含月營收或官方限制資料" in workspace.source_route_description_labels[
+        "price_universe"
+    ].text()
+    assert "尚未掛載" in workspace.source_route_status_labels[
+        "official_technical_revenue"
+    ].text()
     assert not revenue.isEnabled()
     assert not composite.isEnabled()
     assert not price.isEnabled()
@@ -896,6 +911,21 @@ def test_quick_routes_require_exact_mounted_source_class_and_show_missing_reason
     assert "題材條件" in workspace.unavailable_conditions.text()
     assert "財報條件" in workspace.unavailable_conditions.text()
     assert "月營收條件需選" in workspace.unavailable_conditions.text()
+
+
+def test_source_route_cards_reflow_at_three_widths(qtbot):
+    _host, workspace, _pages = _workspace(qtbot)
+
+    for width, expected_columns in ((1200, 3), (800, 2), (390, 1)):
+        workspace._arrange_source_route_cards(width)
+        positions = [
+            workspace.source_route_grid.getItemPosition(
+                workspace.source_route_grid.indexOf(card)
+            )[:2]
+            for card in workspace.source_route_cards.values()
+        ]
+        assert all(column < expected_columns for _row, column in positions)
+        assert len({row for row, _column in positions}) == (3 + expected_columns - 1) // expected_columns
 
 
 def test_condition_recipe_shortcuts_reflow_at_three_widths(qtbot):

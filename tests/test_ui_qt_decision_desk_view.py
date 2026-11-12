@@ -10,7 +10,7 @@ from types import SimpleNamespace
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import QPoint, Qt
 from PySide6.QtWidgets import QApplication, QLabel, QFrame, QPushButton, QScrollArea, QWidget
 
 from app_module.decision_desk_dtos import (
@@ -1175,6 +1175,16 @@ def test_industry_strength_chart_keeps_full_row_viewport_and_representatives_bel
                     ),
                 ),
             ),
+            *(IndustryStrengthRow(
+                industry_name=f"產業{index}",
+                index_name=f"產業指數{index}",
+                industry_level="leaf",
+                market_scope="twse",
+                excess_5d_bp=100 - index,
+                excess_20d_bp=250 - index,
+                coverage_5d_bp=10000,
+                coverage_20d_bp=10000,
+            ) for index in range(2, 9)),
         ),
     )
     snapshot = replace(
@@ -1202,6 +1212,13 @@ def test_industry_strength_chart_keeps_full_row_viewport_and_representatives_bel
     assert first_industry_row is not None
     assert first_industry_row.height() <= viewport.height()
     assert view._industry_strength_grid_columns == 3
+    cards = tuple(view._industry_strength_row_widgets.values())
+    assert len(cards) == 8
+    assert cards[3].mapTo(view.industry_strength_chart_content, QPoint(0, 0)).y() > (
+        cards[0].mapTo(view.industry_strength_chart_content, QPoint(0, 0)).y()
+    )
+    assert view.industry_strength_chart_scroll.verticalScrollBar().maximum() == 0
+    assert viewport.height() >= view.industry_strength_chart_content.sizeHint().height() - 2
     assert view.industry_strength_representatives.isVisible()
     assert (
         view.industry_strength_representatives.geometry().top()
@@ -1211,9 +1228,19 @@ def test_industry_strength_chart_keeps_full_row_viewport_and_representatives_bel
     view.resize(800, 760)
     application.processEvents()
     assert view._industry_strength_grid_columns == 2
+    assert view.industry_strength_chart_scroll.verticalScrollBar().maximum() == 0
+    assert (
+        view.industry_strength_chart_scroll.viewport().height()
+        >= view.industry_strength_chart_content.sizeHint().height() - 2
+    )
     view.resize(600, 760)
     application.processEvents()
     assert view._industry_strength_grid_columns == 1
+    assert view.industry_strength_chart_scroll.verticalScrollBar().maximum() == 0
+    assert (
+        view.industry_strength_chart_scroll.viewport().height()
+        >= view.industry_strength_chart_content.sizeHint().height() - 2
+    )
 
     view.close()
 

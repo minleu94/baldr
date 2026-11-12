@@ -266,6 +266,111 @@ def test_stock_research_overview_uses_compact_status_when_same_source_chart_is_u
         view.close()
 
 
+def test_stock_research_overview_keeps_research_version_identity_distinct() -> None:
+    _app()
+    view = StockResearchReportView(SimpleNamespace())
+    try:
+        assert view._overview_version_identity() == "原研究版本未知"
+        view.context = ResearchStockContextDTO(
+            stock_code="2330",
+            source_kind="explicit_latest_stock_research",
+            source_label="目前個股研究",
+        )
+        assert view._overview_version_identity() == "目前一般個股研究"
+        view.context = ResearchStockContextDTO(
+            stock_code="2330",
+            source_kind="industry_theme_snapshot",
+            source_label="自選題材版本",
+        )
+        assert view._overview_version_identity() == "題材版本"
+        view._saved_snapshot_only = True
+        assert view._overview_version_identity() == "已保存報告版本"
+    finally:
+        view.close()
+
+
+def test_stock_research_overview_separates_research_context_from_price_source() -> None:
+    _app()
+    view = StockResearchReportView(SimpleNamespace())
+    view.enable_product_layout()
+    view._active_code = "2330"
+    view.context = ResearchStockContextDTO(
+        stock_code="2330",
+        source_kind="industry_theme_snapshot",
+        source_label="題材研究清單",
+    )
+    report = _chart_report(
+        "2330",
+        "2026-09-08",
+        ("2026-09-04", "2026-09-07", "2026-09-08"),
+    )
+    try:
+        view._render_overview_chart(report)
+        assert view.overview_price_group.title() == "價格走勢｜本報告價格資料"
+        caption = view.overview_chart_caption.text()
+        assert "研究脈絡：題材版本" in caption
+        assert "價格來源／資料日期：每日價格" in caption
+        assert "2026-09-04 至 2026-09-08" in caption
+        assert "報告來源欄位可對應" in caption
+        assert "來源可得時間未知，不能推定歷史 PIT" in caption
+        assert "指紋" not in caption
+        assert "題材研究清單" not in caption
+        assert "price_hash_status=unknown" in view.overview_chart.toolTip()
+        assert "精確指紋可由價格明細資料列提示查閱" in view.overview_chart.toolTip()
+
+        long_source_label = "每日價格來源" * 20
+        long_source_report = replace(
+            report,
+            sources=(replace(report.sources[0], source_label=long_source_label),),
+        )
+        view._render_overview_chart(long_source_report)
+        bounded_label = stock_research_report_view._bounded_display_label(
+            long_source_label
+        )
+        assert bounded_label in view.overview_chart_caption.text()
+        assert long_source_label not in view.overview_chart_caption.text()
+
+        unlinked_report = _report_for("2330", "100")
+        view._render_overview_chart(unlinked_report)
+        assert "價格來源／資料日期：fixture.price" in view.overview_chart_caption.text()
+        assert "來源欄位尚未完整核對" in view.overview_chart_caption.text()
+        assert "來源可得時間未知，不能推定歷史 PIT" in view.overview_chart_caption.text()
+    finally:
+        view.close()
+
+
+def test_stock_research_five_question_rounds_change_for_display_and_keeps_exact_accessible() -> None:
+    _app()
+    view = StockResearchReportView(SimpleNamespace())
+    view.enable_product_layout()
+    report = _report_for("2330", "100")
+    point = replace(
+        report.price_points[-1],
+        change=Decimal("12345678901234567890.123456789"),
+    )
+    report = replace(report, price_points=(point,))
+    view._loaded_report = report
+    try:
+        display_text = _price_change_text(report.price_points)
+        assert display_text == (
+            "最新一日漲跌：+12,345,678,901,234,567,890.12 TWD（資料日 2026-09-08）。"
+        )
+        view._set_five_question_summary(
+            evidence="證據",
+            change=display_text,
+            risk="風險",
+            sufficiency="限制",
+            conclusion="摘要",
+            next_step="檢視原始明細",
+        )
+        assert ".12 TWD" in view.summary_focus.change_label.text()
+        assert "12,345,678,901,234,567,890.123456789" in (
+            view.summary_focus.change_label.accessibleDescription()
+        )
+    finally:
+        view.close()
+
+
 def test_stock_research_overview_return_label_with_h5_notes_shows_total_estimate_count() -> None:
     _app()
     view = StockResearchReportView(SimpleNamespace())

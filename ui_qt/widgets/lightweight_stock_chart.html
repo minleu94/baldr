@@ -1,0 +1,225 @@
+<!doctype html>
+<html lang="zh-Hant" data-chart-state="pending">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self' qrc: data: blob:; script-src 'self' qrc: 'unsafe-inline'; style-src 'self' 'unsafe-inline'; connect-src 'none'; img-src 'self' data:; object-src 'none'; frame-src 'none'; base-uri 'none'">
+  <title>Baldr 個股互動圖表</title>
+  <style>
+    :root { color-scheme: dark; font-family: "Segoe UI", "Noto Sans TC", sans-serif; }
+    * { box-sizing: border-box; }
+    html, body { width: 100%; height: 100%; margin: 0; overflow: hidden; background: #0b1220; color: #e5e7eb; }
+    #root { width: 100%; height: 100%; display: grid; grid-template-rows: minmax(0, 1fr) 22px; }
+    #chart { width: 100%; height: 100%; min-height: 360px; }
+    #attribution { padding: 2px 8px; color: #94a3b8; font-size: 11px; text-align: right; }
+    #error { display: none; position: fixed; inset: 12px; padding: 16px; color: #fecaca; background: #451a1a; white-space: pre-wrap; }
+  </style>
+  <!-- Offline local bundle; license and notice are shipped in ui_qt/assets. -->
+  <script src="../assets/lightweight-charts.standalone.production.js"></script>
+  <script src="qrc:///qtwebchannel/qwebchannel.js"></script>
+</head>
+<body>
+  <div id="root">
+    <div id="chart" aria-label="個股價格、成交量、RSI 與 MACD"></div>
+    <div id="attribution">Powered by TradingView Lightweight Charts™</div>
+  </div>
+  <div id="error"></div>
+  <script>
+    "use strict";
+    const root = document.documentElement;
+    const finite = (value) => typeof value === "number" && Number.isFinite(value);
+
+    function contiguous(values, rows) {
+      const segments = [];
+      let active = [];
+      values.forEach((value, index) => {
+        if (!finite(value)) {
+          if (active.length) segments.push(active);
+          active = [];
+        } else {
+          active.push({ time: rows[index].time, value });
+        }
+      });
+      if (active.length) segments.push(active);
+      return segments;
+    }
+
+    function addSegmentedLines(chart, library, values, rows, options, pane) {
+      return contiguous(values, rows).map((points, index, all) => {
+        const series = chart.addSeries(library.LineSeries, {
+          ...options,
+          title: index === all.length - 1 ? options.title : "",
+          lastValueVisible: index === all.length - 1,
+        }, pane);
+        series.setData(points);
+        return series;
+      });
+    }
+
+    function start(data) {
+      const error = document.getElementById("error");
+      try {
+        const library = window.LightweightCharts;
+        if (!library || !library.createChart) throw new Error("本機圖表函式庫未載入。");
+        if (!data || !Array.isArray(data.rows)) throw new Error("圖表資料 DTO 無效。");
+        let chart = window.__baldrChart;
+        if (!chart) {
+          chart = library.createChart(document.getElementById("chart"), {
+            autoSize: true,
+            layout: {
+              background: { type: library.ColorType.Solid, color: "#0b1220" },
+              textColor: "#cbd5e1", attributionLogo: true,
+              panes: { separatorColor: "#334155", separatorHoverColor: "#64748b" },
+            },
+            grid: { vertLines: { color: "#172033" }, horzLines: { color: "#172033" } },
+            rightPriceScale: { borderColor: "#334155" },
+            timeScale: { borderColor: "#334155", timeVisible: false, rightOffset: 4 },
+            crosshair: { mode: library.CrosshairMode.Normal },
+            handleScroll: { mouseWheel: true, pressedMouseMove: true, horzTouchDrag: true },
+            handleScale: { mouseWheel: true, pinch: true, axisPressedMouseMove: true },
+          });
+          chart.addPane(true);
+          chart.addPane(true);
+          chart.addPane(true);
+          window.__baldrCandle = chart.addSeries(library.CandlestickSeries, {
+            upColor: "#ef4444", downColor: "#22c55e",
+            borderUpColor: "#ef4444", borderDownColor: "#22c55e",
+            wickUpColor: "#f87171", wickDownColor: "#4ade80", priceLineVisible: false,
+          }, 0);
+          window.__baldrClose = chart.addSeries(library.LineSeries, {
+            color: "rgba(0,0,0,0)", lineWidth: 2, title: "", priceLineVisible: false,
+            lastValueVisible: false,
+          }, 0);
+          window.__baldrVolume = chart.addSeries(library.HistogramSeries, {
+            priceFormat: { type: "volume" }, priceScaleId: "right",
+            lastValueVisible: false, priceLineVisible: false, title: "成交量",
+          }, 1);
+          window.__baldrRsi30 = chart.addSeries(library.LineSeries, {
+            color: "#475569", lineWidth: 1, lineStyle: library.LineStyle.Dashed,
+            priceLineVisible: false, lastValueVisible: false,
+          }, 2);
+          window.__baldrRsi70 = chart.addSeries(library.LineSeries, {
+            color: "#475569", lineWidth: 1, lineStyle: library.LineStyle.Dashed,
+            priceLineVisible: false, lastValueVisible: false,
+          }, 2);
+          window.__baldrHistogram = chart.addSeries(library.HistogramSeries, {
+            priceLineVisible: false, lastValueVisible: false, title: "MACD 柱狀圖",
+          }, 3);
+          window.__baldrCandleMarkers = library.createSeriesMarkers(window.__baldrCandle, []);
+          window.__baldrCloseMarkers = library.createSeriesMarkers(window.__baldrClose, []);
+          window.__baldrDynamicSeries = [];
+          window.__baldrChart = chart;
+          const panes = chart.panes();
+          [5, 1.1, 1.4, 1.5].forEach((factor, index) => {
+            if (panes[index]) panes[index].setStretchFactor(factor);
+          });
+        }
+        const rows = data.rows;
+        const candle = window.__baldrCandle;
+        const close = window.__baldrClose;
+        const volume = window.__baldrVolume;
+        candle.setData(rows.map((row) => (
+          [row.open, row.high, row.low, row.close].every(finite)
+            ? { time: row.time, open: row.open, high: row.high, low: row.low, close: row.close }
+            : { time: row.time }
+        )));
+        close.setData(rows.map((row) => finite(row.close)
+          ? { time: row.time, value: row.close } : { time: row.time }));
+        close.applyOptions({ visible: data.mode === "close" });
+        const selectionSeries = data.mode === "close" ? close : candle;
+        window.__baldrSelectionSeries = selectionSeries;
+        volume.setData(rows.map((row) => finite(row.volume) && finite(row.close) && finite(row.open)
+          ? { time: row.time, value: row.volume,
+              color: row.close >= row.open ? "rgba(239,68,68,.64)" : "rgba(34,197,94,.64)" }
+          : { time: row.time }));
+        const segmented = window.__baldrDynamicSeries;
+        segmented.forEach((series) => chart.removeSeries(series));
+        segmented.length = 0;
+        // 收盤資料不完整時以獨立連續區段顯示，避免跨缺值連線。
+        if (data.mode === "close") {
+          segmented.push(...addSegmentedLines(chart, library, rows.map((row) => row.close), rows, {
+            color: "#60a5fa", lineWidth: 2, title: "收盤", priceLineVisible: false,
+          }, 0));
+        }
+        segmented.push(...addSegmentedLines(chart, library, rows.map((row) => row.rsi), rows, {
+          color: "#c084fc", lineWidth: 2, title: "RSI(14)", priceLineVisible: false,
+        }, 2));
+        window.__baldrRsi30.setData(rows.map((row) => finite(row.rsi)
+          ? { time: row.time, value: 30 } : { time: row.time }));
+        window.__baldrRsi70.setData(rows.map((row) => finite(row.rsi)
+          ? { time: row.time, value: 70 } : { time: row.time }));
+        window.__baldrHistogram.setData(rows.map((row) => finite(row.histogram)
+          ? { time: row.time, value: row.histogram,
+              color: row.histogram >= 0 ? "rgba(239,68,68,.72)" : "rgba(34,197,94,.72)" }
+          : { time: row.time }));
+        segmented.push(...addSegmentedLines(chart, library, rows.map((row) => row.macd), rows, {
+          color: "#60a5fa", lineWidth: 2, title: "MACD", priceLineVisible: false,
+        }, 3));
+        segmented.push(...addSegmentedLines(chart, library, rows.map((row) => row.signal), rows, {
+          color: "#fbbf24", lineWidth: 1, title: "Signal", priceLineVisible: false,
+        }, 3));
+        const maColors = { "MA20": "#fbbf24", "MA60": "#60a5fa" };
+        for (const line of (data.technicalLines || [])) {
+          segmented.push(...addSegmentedLines(chart, library, line.values.map((item) => item.value), rows, {
+            color: maColors[line.key] || "#a78bfa", lineWidth: 2,
+            title: line.label || line.key, priceLineVisible: false,
+          }, 0));
+        }
+        const verified = (data.verifiedMarkers || []).map((marker) => ({
+          time: marker.time,
+          position: marker.kind === "recorded_buy" ? "belowBar" : "aboveBar",
+          shape: marker.kind === "recorded_buy" ? "arrowUp"
+            : marker.kind === "recorded_sell" ? "arrowDown" : "circle",
+          color: marker.kind === "recorded_buy" ? "#ef4444"
+            : marker.kind === "recorded_sell" ? "#22c55e" : "#c084fc",
+          text: marker.label,
+        }));
+        window.__baldrCandleMarkers.setMarkers(data.mode === "close" ? [] : verified);
+        window.__baldrCloseMarkers.setMarkers(data.mode === "close" ? verified : []);
+        chart.timeScale().fitContent();
+        window.baldrSetVisibleDates = (first, last) => {
+          if (typeof first !== "string" || typeof last !== "string" || first > last) return;
+          if (first === last) {
+            const index = rows.findIndex((row) => row.time === first);
+            if (index >= 0) chart.timeScale().setVisibleLogicalRange({ from: index - 1, to: index + 1 });
+          } else chart.timeScale().setVisibleRange({ from: first, to: last });
+        };
+        window.__baldrChartRows = rows;
+        window.baldrSelectDate = (day) => {
+          const row = rows.find((item) => item.time === day);
+          if (!row || !finite(row.close)) return;
+          chart.setCrosshairPosition(row.close, day, selectionSeries);
+        };
+        window.baldrClearSelection = () => chart.clearCrosshairPosition();
+        if (!window.__baldrChannelBound && window.QWebChannel && window.qt && qt.webChannelTransport) {
+          new QWebChannel(qt.webChannelTransport, (channel) => {
+            const bridge = channel.objects.baldrChartBridge;
+            chart.subscribeCrosshairMove((param) => {
+              if (!param || !param.time || !param.sourceEvent) return;
+              let day = param.time;
+              if (typeof day === "object" && day.year && day.month && day.day) {
+                day = `${day.year}-${String(day.month).padStart(2, "0")}-${String(day.day).padStart(2, "0")}`;
+              }
+              if (typeof day === "string" && window.__baldrChartRows.some((row) => row.time === day)) {
+                bridge.selectDate(day);
+              }
+            });
+            window.__baldrChannelBound = true;
+          });
+        }
+        root.dataset.chartState = "ready";
+        window.__baldrChartState = "ready";
+        error.style.display = "none";
+        return "ready";
+      } catch (exception) {
+        root.dataset.chartState = "error";
+        window.__baldrChartState = "error";
+        error.style.display = "block";
+        error.textContent = String(exception && exception.stack || exception);
+        return "error";
+      }
+    }
+    window.baldrSetData = (data) => start(data);
+  </script>
+</body>
+</html>

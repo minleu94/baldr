@@ -13,6 +13,18 @@ dependency_lock = root / 'packaging' / 'windows-dependencies.lock.json'
 if not build_metadata.is_file() or not dependency_lock.is_file():
     raise ValueError('請透過 build_windows.py --commit 建置，需固定來源與依賴 metadata')
 datas += [(str(build_metadata), '.'), (str(dependency_lock), 'packaging')]
+# 明確收納 Lightweight Charts 離線資產及授權，不依賴測試暫存目錄。
+chart_assets = (
+    'ui_qt/assets/lightweight-charts.standalone.production.js',
+    'ui_qt/assets/lightweight-charts.LICENSE',
+    'ui_qt/assets/lightweight-charts.NOTICE',
+    'ui_qt/widgets/lightweight_stock_chart.html',
+)
+for relative_path in chart_assets:
+    source_path = root / relative_path
+    if not source_path.is_file():
+        raise ValueError(f'Lightweight Charts asset 缺件：{source_path}')
+    datas.append((str(source_path), str(Path(relative_path).parent)))
 # 保存原計算來源供research fingerprint讀取，沿application_build metadata核hash。
 for kernel_name in ('technical_indicators.py', 'indicator_kernels.py'):
     kernel = root / 'analysis_module' / 'technical_analysis' / kernel_name

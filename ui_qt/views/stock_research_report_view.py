@@ -3544,6 +3544,11 @@ class StockResearchReportView(QWidget):
                 (revenue.source_id,) if revenue is not None else (),
             ),
             state=_daily_status_text(revenue.quality) if revenue is not None else "待核對" if revenue_ambiguous else "缺件",
+            tone=(
+                "warning" if revenue_ambiguous
+                else _quality_tone(revenue.quality) if revenue is not None
+                else "missing"
+            ),
             target="fundamental",
             tooltip=(status_detail(revenue.quality) if revenue is not None else
                      "月營收有多個無法合併的來源／版本／市場／單位組別。" if revenue_ambiguous else ""),
@@ -3582,6 +3587,7 @@ class StockResearchReportView(QWidget):
                     report.sources, (tier.source_id,) if tier is not None else (),
                 ),
                 state=_daily_status_text(tier.quality) if tier is not None else "缺件",
+                tone=_quality_tone(tier.quality) if tier is not None else "missing",
                 target="flows",
                 tooltip=status_detail(tier.quality) if tier is not None else "",
             )
@@ -3590,7 +3596,8 @@ class StockResearchReportView(QWidget):
 
     def _add_summary_facet(
         self, layout: QGridLayout, title: str, *, value: str,
-        date: str, frequency: str = "未知", state: str, target: str, tooltip: str = "",
+        date: str, frequency: str = "未知", state: str, target: str,
+        tone: str = "info", tooltip: str = "",
     ) -> None:
         card = QGroupBox(title)
         card.setObjectName(f"stockResearchSummaryFacet_{title}")
@@ -3617,9 +3624,17 @@ class StockResearchReportView(QWidget):
         state_label.setTextFormat(Qt.TextFormat.PlainText)
         state_label.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
         state_label.setToolTip(f"{title}資料狀態：{state}")
+        tone = tone if tone in {"observed", "warning", "missing", "info"} else "info"
+        tone_color = {
+            "observed": MIDNIGHT_ANALYST.status_success,
+            "warning": MIDNIGHT_ANALYST.status_warning,
+            "missing": MIDNIGHT_ANALYST.status_error,
+            "info": MIDNIGHT_ANALYST.status_info,
+        }[tone]
+        state_label.setProperty("qualityTone", tone)
         state_label.setStyleSheet(
-            f"color: {MIDNIGHT_ANALYST.text_primary}; background: {MIDNIGHT_ANALYST.surface_1}; "
-            f"border: 1px solid {MIDNIGHT_ANALYST.border}; border-radius: 5px; "
+            f"color: {tone_color}; background: {MIDNIGHT_ANALYST.surface_1}; "
+            f"border: 1px solid {tone_color}; border-radius: 5px; "
             "padding: 2px 5px; font-size: 9pt; font-weight: 700;"
         )
         meta_row.addWidget(date_label, 1)
@@ -3682,7 +3697,9 @@ class StockResearchReportView(QWidget):
         self._add_summary_facet(
             layout, title, value=value, date=date,
             frequency=_source_frequency_text(sources, tuple(item.source_id for item in metrics)),
-            state=state, tooltip=tooltip,
+            state=state,
+            tone=_summary_facet_quality_tone(metrics, required_keys),
+            tooltip=tooltip,
             target=target,
         )
 
@@ -7132,6 +7149,25 @@ def _quality_tone(value: str) -> str:
     if token in {"missing", "error", "failed", "unavailable"}:
         return "missing"
     return "info"
+
+
+def _summary_facet_quality_tone(
+    metrics: Sequence[StockMetricDTO], required_keys: Sequence[str],
+) -> str:
+    """Highlight partial/degraded summary evidence without changing its values."""
+    if not metrics:
+        return "missing"
+    available = tuple(item for item in metrics if item.value is not None)
+    if not available:
+        return "missing"
+    missing_required = any(
+        not any(item.key == key and item.value is not None for item in metrics)
+        for key in required_keys
+    )
+    tones = {_quality_tone(item.quality) for item in available}
+    if missing_required or len(available) < len(metrics) or tones & {"warning", "missing"}:
+        return "warning"
+    return "info" if "info" in tones else "observed"
 
 
 def _decimal_text(value: Decimal | None) -> str:

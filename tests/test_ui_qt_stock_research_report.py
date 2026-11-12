@@ -461,6 +461,21 @@ def test_stock_research_summary_facets_keep_date_frequency_and_quality_visible()
             assert state_label is not None and state_label.text()
         tdcc_state = view.findChild(QLabel, "stockResearchSummaryFacetState_集保")
         assert tdcc_state is not None and "降級" in tdcc_state.text()
+        assert tdcc_state.property("qualityTone") == "warning"
+        assert MIDNIGHT_ANALYST.status_warning in tdcc_state.styleSheet()
+        revenue_state = view.findChild(QLabel, "stockResearchSummaryFacetState_營收")
+        assert revenue_state is not None
+        assert revenue_state.property("qualityTone") == "observed"
+        assert MIDNIGHT_ANALYST.status_success in revenue_state.styleSheet()
+
+        view._add_summary_facet(
+            view.summary_facets_layout, "缺件測試", value="未提供",
+            date="資料日未知", state="缺件", tone="missing", target="flows",
+        )
+        missing_state = view.findChild(QLabel, "stockResearchSummaryFacetState_缺件測試")
+        assert missing_state is not None and missing_state.text() == "缺件"
+        assert missing_state.property("qualityTone") == "missing"
+        assert MIDNIGHT_ANALYST.status_error in missing_state.styleSheet()
     finally:
         view.close()
 

@@ -1,6 +1,6 @@
 # baldr Windows 可攜版
 
-2026-11-12 UX 後繼候選由固定 commit `fa5fd6dbd58827f1b53cd50c2367ed1b950303bb` 使用專案鎖定 Windows 環境建置，位於 `dist/candidate_fa5fd6dbd588_7146741c/baldr`，版本 `2026.11.12+fa5fd6dbd588`，EXE SHA-256 `e22ebcb34e77386af774588a4ff2e748ff63d09bdd47f4fc34d7f33448a69417`。Python／EXE 固定來源隔離比較通過，收據在本機 `output/qa/baldr_same_version_fa5fd6dbd588_9801cd04/same_version_receipt.json`；首次比較只因 Windows console 編碼失敗，UTF-8 重跑通過。使用者核准後曾嘗試原生啟動，但未出現可檢查的 Baldr 視窗；事件記錄讀取受系統權限阻擋，故原生檢查未通過也未完成。此候選未簽章，尚未真人驗收、跨機驗收或通過完整產品 Gate，不取代既有試用版，也不能視為已發布。
+2026-11-12 UX 後繼候選由固定 commit `fa5fd6dbd58827f1b53cd50c2367ed1b950303bb` 使用專案鎖定 Windows 環境建置，位於 `dist/candidate_fa5fd6dbd588_7146741c/baldr`，版本 `2026.11.12+fa5fd6dbd588`，EXE SHA-256 `e22ebcb34e77386af774588a4ff2e748ff63d09bdd47f4fc34d7f33448a69417`。Python／EXE 固定來源隔離比較通過，收據在本機 `output/qa/baldr_same_version_fa5fd6dbd588_9801cd04/same_version_receipt.json`；首次比較只因 Windows console 編碼失敗，UTF-8 重跑通過。使用者核准後曾從檔案總管開啟，Windows inventory 確認 Baldr 主視窗運行；無障礙樹可讀到新版首頁、過期保存判讀、行情資料日和共用快照身份。這次只完成首頁部分檢查，其他頁面仍未完整真人驗收。後續搜尋截斷提示已在 `abd26bb8a` 更新，但此候選早於該 commit，不包含該修改；需用鎖定依賴重建後才可提供含最新程式碼的候選。候選未簽章、尚未跨機驗收或通過完整產品 Gate，不取代既有試用版，也不能視為已發布。
 
 後繼原始碼的個股互動圖依賴隨包 QtWebEngine、離線 Lightweight Charts 腳本與其授權及歸屬文件；建置規格明確收納這些資產。缺件或載入失敗時頁面退回原生圖，不以 CDN 下載補件。固定候選仍使用其原版本；開發工作樹的測試包不得冒充具固定 commit 身份的正式候選。
 

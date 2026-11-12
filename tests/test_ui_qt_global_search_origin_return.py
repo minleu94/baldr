@@ -167,6 +167,41 @@ def test_global_search_merges_exact_code_and_directory_and_labels_loaded_theme_v
     app.processEvents()
 
 
+def test_global_search_caps_large_theme_lists_without_breaking_menu(app: QApplication) -> None:
+    host = _Host("overview")
+    mapping = tuple(
+        SimpleNamespace(
+            stock_id="2330", stock_name="台積電", chain_name="半導體",
+            theme_name=f"題材 {index:02d}",
+        )
+        for index in range(31)
+    )
+    host.industry_theme_map_view = SimpleNamespace(
+        snapshot=SimpleNamespace(
+            identity_sha256="a" * 64, mapping=mapping,
+            report=SimpleNamespace(data_date=date(2026, 10, 16)),
+        ),
+        _rows_by_theme={},
+    )
+    shell = ProductShell(host)
+    try:
+        shell.search_query("2330")
+
+        theme_action = next(
+            action for action in shell._search_menu.actions()
+            if action.text().startswith("另看保存的題材版本")
+        )
+        theme_labels = [action.text() for action in theme_action.menu().actions()]
+        assert len(theme_labels) == 31
+        assert theme_labels[-1] == "其餘題材請至產業與題材查看"
+        assert not theme_action.menu().actions()[-1].isEnabled()
+    finally:
+        shell._search_menu.close()
+        shell.close()
+        host.close()
+        app.processEvents()
+
+
 def test_global_search_keeps_exact_code_available_without_directory(app: QApplication) -> None:
     host = _Host("overview")
     host.industry_theme_map_view = SimpleNamespace(snapshot=None)

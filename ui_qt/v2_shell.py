@@ -379,7 +379,7 @@ class ProductShell(QWidget):
                         self._open_theme_stock(code, chain, theme, identity)
                     )
                 if len(stocks[(code, name)]) > 30:
-                    omitted = choices.addAction("其餘題材請至產業與題材查看")
+                    omitted = theme_options.addAction("其餘題材請至產業與題材查看")
                     omitted.setEnabled(False)
             for chain, theme in sorted(matches)[:20]:
                 assert theme_options is not None

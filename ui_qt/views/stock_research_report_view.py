@@ -3476,18 +3476,21 @@ class StockResearchReportView(QWidget):
             self.summary_facets_layout, "法人", institutional_net, "flows",
             missing_text="法人買賣超欄位缺件",
             required_keys=("foreign_investor_net", "investment_trust_net", "dealer_net"),
+            compact=True,
         )
         credit_balances = _flow_facet_summary_metrics("信用", report.credit)
         self._add_metric_summary_facet(
             self.summary_facets_layout, "信用", credit_balances, "flows",
             missing_text="融資／融券餘額缺件",
             required_keys=("margin_balance", "short_balance"),
+            compact=True,
         )
         tiers = _flow_facet_summary_metrics("集保", report.shareholding)
         if tiers:
             self._add_metric_summary_facet(
                 self.summary_facets_layout, "集保", tiers, "flows",
                 required_keys=("large_holder_ratio_bp", "retail_holder_ratio_bp", "dispersion_index_bp"),
+                compact=True,
             )
         else:
             tier = next((item for item in report.shareholding if item.key == "shareholding_tiers"), None)
@@ -3567,9 +3570,10 @@ class StockResearchReportView(QWidget):
     def _add_metric_summary_facet(
         self, layout: QGridLayout, title: str, metrics: Sequence[StockMetricDTO],
         target: str, *, missing_text: str = "目前缺件", required_keys: Sequence[str] = (),
+        compact: bool = False,
     ) -> None:
         value, date, state, tooltip = _summary_metric_payload(
-            metrics, missing_text, include_all=bool(required_keys),
+            metrics, missing_text, include_all=bool(required_keys) and not compact,
         )
         missing_keys = tuple(key for key in required_keys if not any(item.key == key for item in metrics))
         if missing_keys and metrics:

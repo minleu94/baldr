@@ -79,13 +79,15 @@ def test_home_is_one_visible_page_with_existing_summary_widgets() -> None:
             view.advice_panel
         )
         assert visible_widgets.index(view.advice_panel) < visible_widgets.index(
+            view.today_action_panel
+        )
+        assert visible_widgets.index(view.today_action_panel) < visible_widgets.index(
             view.home_secondary_panel
         )
 
         for widget in (
             view.guided_home_panel,
             view.position_health_panel,
-            view.today_action_panel,
         ):
             assert widget.parentWidget() is view.home_secondary_panel.content_widget
         assert view.daily_investment_journey_panel.parentWidget() is home
@@ -111,7 +113,7 @@ def test_home_is_one_visible_page_with_existing_summary_widgets() -> None:
         assert view.daily_detail_button.arrowType() == Qt.ArrowType.RightArrow
         assert view.daily_detail_button.parentWidget() is view.daily_source_details_row
         assert view.daily_action_layout.indexOf(view.daily_detail_button) == -1
-        journey_layout = view.daily_investment_journey_panel.layout
+        journey_layout = view.daily_journey_details_panel.content_layout
         assert journey_layout.indexOf(view.daily_candidate_detail_label) < journey_layout.indexOf(
             view.daily_source_details_row
         )

@@ -358,7 +358,7 @@ def test_home_summary_cards_do_not_repeat_unknown_dto_wait_state() -> None:
             portfolio_summary="未知",
         )
         view.render_dashboard(replace(_empty_dashboard(), daily_evidence=stale))
-        assert view.daily_journey_section_title.text() == "今日研究概況"
+        assert view.daily_journey_section_title.text() == "最近保存的判斷（資料過期）"
         assert "2026-07-06" in view.daily_conclusion_label.text()
         assert "過期" in view.daily_state_label.text()
 
@@ -1840,7 +1840,12 @@ def test_workbench_renders_missing_evidence_refusal_as_explicit_no_new_position(
         refusal_reasons=("evidence_quality_missing",),
         risk_reasons=("evidence_quality_missing",),
         data_quality="MISSING",
-        warnings=("candidate_data_date_missing",),
+        warnings=(
+            "candidate_data_date_missing",
+            "推薦 snapshot 不是目前決策日，候選只保留為 stale 參考",
+            "候選 result_id 與每日 recommendation event identity 未對上",
+            "learning projection 尚無 typed verified natural evidence；80% 可靠度未知",
+        ),
         source_trace=("AdviceComposer.refusal",),
     )
     advice = AdviceDashboardDTO(
@@ -1861,7 +1866,14 @@ def test_workbench_renders_missing_evidence_refusal_as_explicit_no_new_position(
     assert "本次結論：暫不新增部位" in view.advice_empty_label.text()
     assert "缺少合格證據" in view.advice_empty_label.text()
     assert "候選資料日期缺失" in view.advice_empty_label.text()
+    assert "另有 2 項限制" in view.advice_empty_label.text()
+    assert "保存推薦不是目前決策日的資料" in view.advice_empty_label.text()
+    assert "候選結果與每日證據的身分未對上" not in view.advice_empty_label.text()
     assert "不是賣出或清倉指令" in view.advice_empty_label.text()
+    assert view.advice_warning_toggle.text() == "查看資料與資格限制（4）"
+    assert view.advice_warning_status.isHidden()
+    view.advice_warning_toggle.click()
+    assert "保存推薦不是目前決策日的資料" in view.advice_warning_status.text()
     assert not view.advice_technical_diagnostics_button.isHidden()
     assert "candidate_data_date_missing" in view.advice_technical_diagnostics_text.toPlainText()
     assert view.advice_recommendation_table.isHidden()
@@ -2209,8 +2221,11 @@ def test_workbench_home_keeps_primary_action_visible_and_collapses_detail_stream
 
     assert view.primary_action_button.text() == "先確認資料狀態"
     home_layout = view.overview_scroll_area.widget().layout()
-    assert home_layout.indexOf(view.today_action_panel) < home_layout.indexOf(
-        view.daily_investment_journey_panel
+    assert home_layout.indexOf(view.daily_investment_journey_panel) < home_layout.indexOf(
+        view.today_action_panel
+    )
+    assert home_layout.indexOf(view.advice_panel) < home_layout.indexOf(
+        view.today_action_panel
     )
     assert not view.home_secondary_panel.isAncestorOf(view.today_action_panel)
     assert view.home_secondary_panel.is_collapsed()

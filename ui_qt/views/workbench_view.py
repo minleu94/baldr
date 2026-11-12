@@ -1508,7 +1508,6 @@ class UnifiedDecisionWorkbenchView(QWidget):
         secondary_layout.addLayout(self.home_research_actions_layout)
         secondary_layout.addWidget(self.position_health_panel)
 
-        root_content_layout.addWidget(self.today_action_panel)
         for widget in (
             self.daily_investment_journey_panel,
             self.priority_banner,
@@ -1516,6 +1515,11 @@ class UnifiedDecisionWorkbenchView(QWidget):
             self.summary_row,
         ):
             root_content_layout.addWidget(widget)
+        # 首頁先呈現今日判讀與建議，再提供通往其他工作區的行動捷徑。
+        root_content_layout.insertWidget(
+            root_content_layout.indexOf(self.advice_panel) + 1,
+            self.today_action_panel,
+        )
         root_content_layout.addWidget(self.home_secondary_panel)
         root_content_layout.addWidget(self.advanced_workbench_panel)
         root_content_layout.addStretch()
@@ -2554,7 +2558,7 @@ class UnifiedDecisionWorkbenchView(QWidget):
         """建立首頁首屏的每日結論與可追溯下鑽入口。"""
 
         panel, self.daily_journey_section_title = self._panel_with_title(
-            "今日研究概況"
+            "今日投資結論"
         )
         self.daily_journey_panel = panel
         self.daily_conclusion_label = QLabel("研究狀態：等待工作台資料。")
@@ -2879,6 +2883,7 @@ class UnifiedDecisionWorkbenchView(QWidget):
         self._toggle_daily_detail(False)
         self.daily_trace_advanced_panel.set_collapsed(True)
         if daily is None:
+            self.daily_journey_section_title.setText("今日投資結論")
             self.daily_conclusion_label.setText("研究狀態：等待工作台資料載入。")
             self.daily_conclusion_label.setToolTip("")
             self.daily_state_label.setText(
@@ -2922,6 +2927,13 @@ class UnifiedDecisionWorkbenchView(QWidget):
             return
 
         tone_status = daily.status
+        self.daily_journey_section_title.setText(
+            "最近保存的判斷（資料過期）"
+            if self._dashboard_stale or str(daily.status).strip().lower() in {
+                "stale", "future_blocked"
+            }
+            else "今日投資結論"
+        )
         # 此摘要可能同時包含不同來源的資料；整體 stale 不等同市場快照已過期。
         # 使用中性的標題與來源狀態，避免把保存結果誤認為今天的新結論。
         headline = str(daily.headline or "未提供")
@@ -4645,13 +4657,18 @@ class UnifiedDecisionWorkbenchView(QWidget):
 
         elif state == "NO_NEW_POSITION":
             reason_text = escape(extra_msg or "缺少可用拒絕理由。")
-            warning_lines = "<br/>".join(
+            visible_warning_lines = "<br/>".join(
                 f"• {escape(_advice_warning_text(value))}"
-                for value in warnings[:3]
+                for value in warnings[:2]
             )
             warning_note = (
-                f"<br/>來源警告：<br/>{warning_lines}"
-                if warning_lines
+                "<br/>需核對的資料限制：<br/>"
+                f"{visible_warning_lines}"
+                + (
+                    f"<br/>另有 {len(warnings) - 2} 項限制，按「查看資料與資格限制」展開。"
+                    if len(warnings) > 2 else ""
+                )
+                if warnings
                 else ""
             )
             self.advice_empty_label.setText(

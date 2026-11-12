@@ -168,7 +168,7 @@ def test_monthly_revenue_summary_keeps_multiple_identity_groups_unknown():
         view.close()
 
 
-def test_institutional_summary_selects_all_three_net_fields_from_full_report_fixture():
+def test_institutional_summary_previews_two_fields_and_keeps_all_details_available():
     from tests.opus_ux_review_fixture import full_research_report
 
     report = full_research_report()
@@ -181,8 +181,13 @@ def test_institutional_summary_selects_all_three_net_fields_from_full_report_fix
         summary = view.findChild(module.QLabel, "stockResearchSummaryFacetText_法人").text()
         date_text = view.findChild(module.QLabel, "stockResearchSummaryFacetDate_法人").text()
         state_text = view.findChild(module.QLabel, "stockResearchSummaryFacetState_法人").text()
-        for label in ("外資買賣超", "投信買賣超", "自營商買賣超"):
+        for label in ("外資買賣超", "投信買賣超"):
             assert label in summary
+        assert "另有 1 項原值" in summary
+        tooltip = view.findChild(
+            module.QLabel, "stockResearchSummaryFacetText_法人"
+        ).toolTip()
+        assert "自營商買賣超" in tooltip
         assert "資料日 2026-10-21" == date_text
         assert state_text
         credit = view.findChild(module.QLabel, "stockResearchSummaryFacetText_信用").text()
@@ -190,7 +195,11 @@ def test_institutional_summary_selects_all_three_net_fields_from_full_report_fix
         tdcc = view.findChild(module.QLabel, "stockResearchSummaryFacetText_集保").text()
         assert "大額持有人比例" in tdcc
         assert "小額持有人比例" in tdcc
-        assert "分散指標（原基點）" in tdcc
+        assert "另有 1 項原值" in tdcc
+        tdcc_tooltip = view.findChild(
+            module.QLabel, "stockResearchSummaryFacetText_集保"
+        ).toolTip()
+        assert "分散指標（原基點）" in tdcc_tooltip
         assert "400" not in tdcc
         for title in ("營收", "法人", "信用", "集保"):
             card = view.findChild(module.QGroupBox, f"stockResearchSummaryFacet_{title}")

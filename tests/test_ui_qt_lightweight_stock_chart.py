@@ -251,6 +251,8 @@ def test_interactive_chart_defaults_to_six_months_and_keeps_all_history() -> Non
     assert six_month_button is not None and six_month_button.isChecked()
     assert chart._pending_visible_range == ("2026-07-01", "2026-12-01")
     assert all_history_button is not None and all_history_button.text() == "全部歷史"
+    assert "本機資料庫可讀取" in all_history_button.accessibleName()
+    assert "可讀取的全部日線" in all_history_button.toolTip()
     all_history_button.click()
     assert all_history_button.isChecked() and not six_month_button.isChecked()
     assert chart._pending_visible_range == ("2026-01-01", "2026-12-01")

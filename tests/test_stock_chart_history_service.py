@@ -15,7 +15,7 @@ from app_module.sqlite_read_only import ReadOperationCancelled
 _CURRENT_SCOPE = {"ml_scope_mode": "current_stock_research"}
 
 
-def _database(path, rows: int = 40) -> None:
+def _database(path, rows: int = 40, *, start: date = date(2020, 1, 1)) -> None:
     with sqlite3.connect(path) as conn:
         conn.execute(
             """CREATE TABLE daily_prices (
@@ -31,7 +31,6 @@ def _database(path, rows: int = 40) -> None:
                 PRIMARY KEY (證券代號, 日期)
             )"""
         )
-        start = date(2020, 1, 1)
         for offset in range(rows):
             day = start + timedelta(days=offset)
             close = Decimal("100") + offset
@@ -76,7 +75,22 @@ def test_reads_display_history_and_separate_warmup_without_pit_claim(tmp_path):
     assert len(result.points[0].technical_row_identity_sha256) == 64
 
 
-def test_caps_display_history_at_1500(tmp_path):
+def test_default_reads_all_available_history_through_cutoff(tmp_path):
+    db_path = tmp_path / "market.sqlite"
+    _database(db_path, rows=1505)
+
+    result = StockChartHistoryReadService(db_path).read_history(
+        "2330", research_context=_CURRENT_SCOPE, saved_projection_snapshot=False,
+        cutoff_date="2026-11-11"
+    )
+
+    assert len(result.points) == 1505
+    assert result.warmup_points == ()
+    assert result.points[0].data_date == "2020-01-01"
+    assert result.points[-1].data_date == "2024-02-13"
+
+
+def test_explicit_display_limit_remains_available(tmp_path):
     db_path = tmp_path / "market.sqlite"
     _database(db_path, rows=1505)
 
@@ -87,13 +101,50 @@ def test_caps_display_history_at_1500(tmp_path):
 
     assert len(result.points) == 1500
     assert len(result.warmup_points) == 5
-    assert result.points[-1].data_date == "2024-02-13"
+
+
+def test_full_history_comparison_includes_dates_past_previous_index_cap(tmp_path):
+    db_path = tmp_path / "market.sqlite"
+    row_count = 5010
+    start = date(2010, 1, 1)
+    _database(db_path, rows=row_count, start=start)
+    missing_day = start + timedelta(days=5005)
+    with sqlite3.connect(db_path) as conn:
+        conn.execute(
+            """CREATE TABLE market_indices (
+                日期 TEXT, 指數名稱 TEXT, 收盤指數 REAL
+            )"""
+        )
+        conn.executemany(
+            "INSERT INTO market_indices VALUES (?, ?, ?)",
+            [
+                ((start + timedelta(days=offset)).strftime("%Y%m%d"), "TAIEX", 10000.0)
+                for offset in range(row_count)
+            ],
+        )
+        conn.execute(
+            "DELETE FROM daily_prices WHERE 證券代號 = ? AND 日期 = ?",
+            ("2330", missing_day.strftime("%Y%m%d")),
+        )
+        conn.execute(
+            "DELETE FROM technical_indicators WHERE 證券代號 = ? AND 日期 = ?",
+            ("2330", missing_day.strftime("%Y%m%d")),
+        )
+
+    result = StockChartHistoryReadService(db_path).read_history(
+        "2330", research_context=_CURRENT_SCOPE, saved_projection_snapshot=False,
+        cutoff_date=(start + timedelta(days=row_count - 1)).isoformat(),
+    )
+
+    assert len(result.points) == row_count - 1
+    assert result.comparison_index_status == "observed"
+    assert result.comparison_gap_dates == (missing_day.isoformat(),)
 
 
 @pytest.mark.parametrize(
     ("kwargs", "code"),
     [
-        ({"limit": 1501}, "invalid_limit"),
+        ({"limit": 50001}, "invalid_limit"),
         ({"warmup_points": 99}, "invalid_warmup"),
         ({"warmup_points": 251}, "invalid_warmup"),
         ({"cutoff_date": "not-a-date"}, "invalid_cutoff"),
@@ -301,14 +352,14 @@ def test_index_comparison_unavailable_empty_and_bounded_partial_states(tmp_path)
     with sqlite3.connect(db_path) as conn:
         _index_table(conn)
     assert service.read_history("2330", **kwargs).comparison_index_status == "empty"
-    # 5001 raw scoped rows trigger partial; invalid values are ignored, not coerced to zero.
+    # 5001 duplicate rows fall within the visible date range; duplicates do not imply partial data.
     with sqlite3.connect(db_path) as conn:
         conn.executemany(
             'INSERT INTO market_indices VALUES (?, ?, ?)',
             [("20200102", "TAIEX", 100 + i) for i in range(5001)],
         )
     result = service.read_history("2330", **kwargs)
-    assert result.comparison_index_status == "partial"
+    assert result.comparison_index_status == "observed"
     assert result.comparison_index_dates == ("2020-01-02",)
 
 

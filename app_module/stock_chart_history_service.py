@@ -1,4 +1,4 @@
-"""個股圖表專用的有界、唯讀長歷史價格讀取。"""
+"""個股圖表專用的唯讀長歷史價格讀取。"""
 
 from __future__ import annotations
 
@@ -28,12 +28,10 @@ from app_module.stock_research_report_dtos import (
 
 _TAIPEI: Final = ZoneInfo("Asia/Taipei")
 _SOURCE_ID: Final = "sqlite.daily_prices"
-_MAX_DISPLAY_POINTS: Final = 1500
+_MAX_EXPLICIT_LIMIT: Final = 50000
 _MAX_WARMUP_POINTS: Final = 250
 _MIN_WARMUP_POINTS: Final = 100
 _DEFAULT_WARMUP_POINTS: Final = 250
-_MAX_COMPARISON_INDEX_ROWS: Final = 5000
-_MAX_COMPARISON_GAP_DATES: Final = 1500
 
 
 class _TechnicalFields(TypedDict, total=False):
@@ -110,15 +108,16 @@ class StockChartHistoryReadService:
         research_context: Mapping[str, object] | None,
         saved_projection_snapshot: bool,
         cutoff_date: date | str | None = None,
-        limit: int = _MAX_DISPLAY_POINTS,
+        limit: int | None = None,
         warmup_points: int = _DEFAULT_WARMUP_POINTS,
         cancel_callback: Callable[[], bool] | None = None,
     ) -> StockChartHistoryResult:
-        """讀取 cutoff 前最多 `limit` 列，另帶最多 `warmup_points` 前置列。
+        """讀取截止日前的圖表歷史；`limit=None` 代表全部可讀列。
 
-        `limit` 上限 1500；warmup 預設 250，且至少 100 筆，供 RSI(14)/
-        MACD(12,26,9) 圖表計算使用。此有限暖機不保證遞迴指標完全收斂；
-        暖機列不得被當成額外顯示歷史或 PIT 證據。
+        明確傳入 `limit` 時最多讀 50,000 筆，另帶最多 `warmup_points` 前置列。
+        全歷史模式會顯示所有來源列，不另切暖機列。有限暖機預設 250 且至少
+        100 筆，供 RSI(14)/MACD(12,26,9) 計算；有限暖機不保證遞迴指標完全
+        收斂。暖機列不得被當成額外顯示歷史或 PIT 證據。
         """
 
         code = str(stock_code or "").strip()
@@ -153,8 +152,12 @@ class StockChartHistoryReadService:
                 "scope_unrecognized",
                 "只接受明示 current_stock_research 或 explicit_latest_stock_research 範圍",
             )
-        if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= _MAX_DISPLAY_POINTS:
-            raise StockChartHistoryReadError("invalid_limit", "limit 必須介於 1 至 1500")
+        if limit is not None and (
+            isinstance(limit, bool)
+            or not isinstance(limit, int)
+            or not 1 <= limit <= _MAX_EXPLICIT_LIMIT
+        ):
+            raise StockChartHistoryReadError("invalid_limit", "limit 必須為 None 或介於 1 至 50000")
         if (
             isinstance(warmup_points, bool)
             or not isinstance(warmup_points, int)
@@ -203,16 +206,22 @@ class StockChartHistoryReadService:
                         f"SELECT {', '.join(selections)}, {date_sql} AS raw_date "
                         f"FROM daily_prices WHERE {code_sql} = ? "
                         f"AND NULLIF(TRIM(CAST({date_sql} AS TEXT)), '') IS NOT NULL "
-                        f"AND {date_key} <= ? ORDER BY {date_key} DESC LIMIT ?"
+                        f"AND {date_key} <= ? ORDER BY {date_key} DESC"
                     )
-                    raw_rows = connection.execute(
-                        sql, (code, cutoff.strftime("%Y%m%d"), limit + warmup_points + 1)
-                    ).fetchall()
+                    params: tuple[object, ...] = (code, cutoff.strftime("%Y%m%d"))
+                    if limit is not None:
+                        sql += " LIMIT ?"
+                        params += (limit + warmup_points + 1,)
+                    raw_rows = connection.execute(sql, params).fetchall()
                     parsed = _parse_price_rows(code, raw_rows)
-                    if len(parsed) > limit + warmup_points:
-                        parsed = parsed[-(limit + warmup_points):]
-                    warmup = tuple(parsed[:-limit])
-                    display_points = tuple(parsed[-limit:])
+                    if limit is None:
+                        warmup = ()
+                        display_points = tuple(parsed)
+                    else:
+                        if len(parsed) > limit + warmup_points:
+                            parsed = parsed[-(limit + warmup_points):]
+                        warmup = tuple(parsed[:-limit])
+                        display_points = tuple(parsed[-limit:])
                     technical_rows = _read_technical_rows(
                         connection, code, cutoff, display_points
                     )
@@ -247,7 +256,7 @@ class StockChartHistoryReadService:
             limitations=(
                 "daily_prices 未提供列級 available_at；可得時間未知，歷史 PIT 不合格。",
                 "daily_prices 沒有列級品質／來源接受欄位；來源品質保持 unknown，僅另列 OHLC 欄位完整度。",
-                "暖機最多採 250 筆；缺值後會由圖表重新暖機，但有限歷史不保證 RSI/MACD 遞迴結果完全收斂。",
+                "限量歷史讀取時暖機最多採 250 筆；缺值後由圖表重新暖機，有限歷史不保證 RSI/MACD 遞迴結果完全收斂。",
                 "價格資料只供此圖表讀取結果；不回填或改寫保存研究結果、codec 或 hash。",
                 "MA20／MA60 只投影同一 SQLite 讀取快照中價格日期相符的既有 technical_indicators 列，不新增計算；缺列或缺欄維持 None。",
                 "technical_indicators 的 available_at 欄即使存在也只是原始欄值，未核可得時間語義，不構成 PIT 證據。",
@@ -284,12 +293,11 @@ def _read_comparison_index(
         'SELECT "日期" AS raw_date, "收盤指數" AS close_index FROM "market_indices" '
         'WHERE "指數名稱" = ? AND '
         f'{_date_key_expr(chr(34) + "日期" + chr(34))} BETWEEN ? AND ? '
-        f'ORDER BY {_date_key_expr(chr(34) + "日期" + chr(34))}, "日期" LIMIT ?'
+        f'ORDER BY {_date_key_expr(chr(34) + "日期" + chr(34))}, "日期"'
     )
-    # LIMIT 5001 讓超出上限可明確標為 partial。
-    rows = connection.execute(sql, ("TAIEX", first.replace("-", ""), last.replace("-", ""), _MAX_COMPARISON_INDEX_ROWS + 1)).fetchall()
-    truncated = len(rows) > _MAX_COMPARISON_INDEX_ROWS
-    rows = rows[:_MAX_COMPARISON_INDEX_ROWS]
+    rows = connection.execute(
+        sql, ("TAIEX", first.replace("-", ""), last.replace("-", ""))
+    ).fetchall()
     dates: set[str] = set()
     invalid = False
     for row in rows:
@@ -304,9 +312,7 @@ def _read_comparison_index(
     observed = tuple(sorted(dates))
     price_dates = {point.data_date for point in price_points}
     gaps = tuple(day for day in observed if day not in price_dates)
-    too_many_gaps = len(gaps) > _MAX_COMPARISON_GAP_DATES
-    gaps = gaps[:_MAX_COMPARISON_GAP_DATES]
-    status = "partial" if truncated or too_many_gaps or invalid else "observed"
+    status = "partial" if invalid else "observed"
     return status, observed, gaps
 
 

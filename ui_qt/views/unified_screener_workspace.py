@@ -458,12 +458,22 @@ class UnifiedScreenerWorkspace:
         self.quick_routes = QVBoxLayout()
         self.quick_routes.setContentsMargins(0, 0, 0, 0)
         self.quick_routes.setSpacing(4)
-        self.technical_source_entry_button = QPushButton("選擇並核驗資料")
+        self.technical_source_entry_button = QPushButton("前往載入來源")
         self.technical_source_entry_button.setObjectName("unifiedScreenerTechnicalSourceEntry")
         self.technical_source_entry_button.setAccessibleName("前往選擇並核驗每日技術研究來源")
         self.technical_source_entry_button.setMinimumHeight(34)
         self.technical_source_entry_button.setToolTip(
             "只前往並展開保存來源準備區；不會選版本、核驗來源或執行查詢。"
+        )
+        self.entry_guidance = QLabel(
+            "從已核驗的每日技術來源開始：前往載入區，查詢版本、明確選取並嚴格核驗。"
+            "載入後可用具名條件捷徑，再到來源頁執行查詢。"
+        )
+        self.entry_guidance.setObjectName("unifiedScreenerEntryGuidance")
+        self.entry_guidance.setWordWrap(True)
+        self.entry_guidance.setAccessibleName("綜合選股開始方式")
+        self.entry_guidance.setStyleSheet(
+            f"color: {MIDNIGHT_ANALYST.text_primary}; font-weight: 600; padding: 2px 4px;"
         )
         self.workflow_panel = QGroupBox("選股流程")
         self.workflow_panel.setObjectName("unifiedScreenerWorkflow")
@@ -536,17 +546,17 @@ class UnifiedScreenerWorkspace:
             button.setSizePolicy(QSizePolicy.Fixed, QSizePolicy.Fixed)
             button.setToolTip(
                 "篩選條件：當日數值由下往上穿越。"
-                "按下只套用這一個條件，不會立即查詢或代表推薦。"
+                "按下會套用這一個條件並查詢已核驗來源，不代表推薦。"
                 "研究篩選捷徑，非推薦；會取代全部技術規則篩選，只保留此規則，並將組合設為 AND。"
                 "來源、股票與排序等非規則條件保留。"
-                "仍需再按來源頁「套用全域查詢」；不代表資料資格或投資建議。"
+                "結果出現在下方表格；不代表資料資格或投資建議。"
             )
             self.condition_recipe_buttons[key] = button
             self.condition_recipe_layout.addWidget(button, 0, len(self.condition_recipe_buttons) - 1)
         self.condition_recipe_hint = QLabel(
             "每個捷徑會取代全部技術規則篩選，只保留所選規則並設為 AND；"
             "來源、股票與排序等非規則條件保留。這不是推薦。"
-            "套用後仍須在來源頁明確按「套用全域查詢」，結果才會更新。"
+            "按下後會使用目前已核驗的來源執行查詢，結果顯示於下方表格。"
         )
         self.condition_recipe_hint.setObjectName("unifiedScreenerConditionRecipeHint")
         self.condition_recipe_hint.setWordWrap(True)
@@ -611,6 +621,7 @@ class UnifiedScreenerWorkspace:
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(2)
         layout.addWidget(self.combo)
+        layout.addWidget(self.entry_guidance)
         layout.addWidget(self.workflow_panel)
         layout.addLayout(self.quick_routes)
         scope_funnel_row = QHBoxLayout()
@@ -935,8 +946,8 @@ class UnifiedScreenerWorkspace:
             state = "每日技術來源未掛載或目前在模型研究模式，無法使用條件捷徑。"
         elif query is None:
             state = (
-                "尚未核驗保存來源；按「選擇並核驗資料」後，請查詢版本、明選來源並嚴格核驗。"
-                "按鈕只開啟準備區，不會自動核驗。"
+                "尚未核驗保存來源；按「前往載入來源」開啟準備區，再查詢版本、明選來源並嚴格核驗。"
+                "按鈕只導覽，不會自動核驗或執行查詢。"
             )
         elif busy:
             state = "來源正在處理，完成後才能使用條件捷徑。"
@@ -958,8 +969,8 @@ class UnifiedScreenerWorkspace:
             description = self._CONDITION_RECIPE_DESCRIPTIONS[key]
             button.setToolTip(
                 description + (
-                    "按下只套用這一個條件，不會立即查詢。它會取代全部技術規則；"
-                    "來源、股票及排序等其他條件保留。仍須按「套用全域查詢」執行，非推薦。"
+                    "按下會套用這一個條件並查詢已核驗來源。它會取代全部技術規則；"
+                    "來源、股票及排序等其他條件保留。結果顯示於下方，非推薦。"
                     if enabled else state + " 若來源不支援此規則，該捷徑仍不可用。"
                 )
             )
@@ -1198,7 +1209,7 @@ class UnifiedScreenerWorkspace:
         return True
 
     def apply_condition_recipe(self, key: str) -> bool:
-        """定位既有技術來源並只套條件；明確保留查詢由使用者啟動。"""
+        """定位既有已核驗技術來源，套用明選條件並啟動查詢。"""
         if key not in self._CONDITION_RECIPE_LABELS:
             return False
         matches = [
@@ -1210,18 +1221,18 @@ class UnifiedScreenerWorkspace:
         ]
         if len(matches) != 1 or not self.select_source(matches[0].key):
             return False
-        apply_recipe = getattr(matches[0].widget, "apply_condition_recipe", None)
+        apply_recipe = getattr(matches[0].widget, "apply_condition_recipe_and_query", None)
         if not callable(apply_recipe) or not apply_recipe(key):
             self.disabled_note.setText(
                 "請先在每日技術規則研究頁嚴格核驗並載入保存來源，並等待背景工作完成。"
-                "範本只替換規則條件；其他條件與來源保留，尚未查詢。"
+                "捷徑只替換規則條件；其他條件與來源保留。"
             )
             self._set_usage_note(self.disabled_note, "warning")
             return False
         self.disabled_note.setText(
             f"已套用條件：{self._CONDITION_RECIPE_LABELS[key]}。"
             "其他技術規則已清除、組合設為 AND；非規則條件與保存來源保留。"
-            "尚未查詢。請按來源頁「套用全域查詢」。"
+            "已開始查詢；完成後查看下方結果表。"
             "此條件不代表資料資格或投資建議。"
         )
         self._set_usage_note(self.disabled_note, "warning")

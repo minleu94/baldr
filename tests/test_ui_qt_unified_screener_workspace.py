@@ -805,6 +805,10 @@ def test_first_screen_entry_opens_technical_source_preparation_without_selecting
 
 def test_quick_routes_require_exact_mounted_source_class_and_show_missing_reason(qtbot):
     _host, workspace, _pages = _workspace(qtbot)
+    assert workspace.entry_guidance.objectName() == "unifiedScreenerEntryGuidance"
+    assert "已核驗的每日技術來源" in workspace.entry_guidance.text()
+    assert "查詢版本、明確選取並嚴格核驗" in workspace.entry_guidance.text()
+    assert workspace.technical_source_entry_button.text() == "前往載入來源"
     assert workspace.source_details.is_collapsed()
     assert workspace.source_details.title_label.text() == "資料日期、來源版本與可用條件"
     assert workspace.source_details.toggle_button.maximumWidth() > 48
@@ -824,7 +828,7 @@ def test_quick_routes_require_exact_mounted_source_class_and_show_missing_reason
     assert workspace.quick_routes.spacing() == 4
     assert "取代全部技術規則篩選" in workspace.condition_recipe_hint.text()
     assert "來源、股票與排序等非規則條件保留" in workspace.condition_recipe_hint.text()
-    assert "仍須在來源頁明確按「套用全域查詢」" in workspace.condition_recipe_hint.text()
+    assert "按下後會使用目前已核驗的來源執行查詢" in workspace.condition_recipe_hint.text()
     assert workspace.quick_routes.indexOf(workspace.condition_recipe_hint) + 1 == (
         workspace.quick_routes.indexOf(workspace.disabled_note)
     )
@@ -983,11 +987,12 @@ def test_condition_recipe_requires_verified_source_and_keeps_return_source(qtbot
     applied = []
 
     class _RecipePage(_Page):
-        def apply_condition_recipe(self, key):
+        def apply_condition_recipe_and_query(self, key):
             applied.append(key)
             self._condition_recipe_dirty = True
+            self.run_count += 1
             self.status = QLabel(
-                "範本條件已變更；請先成功套用全域查詢，再收藏新條件。"
+                "條件已套用，正在查詢核驗來源；完成後查看結果表。"
             )
             return True
 
@@ -1024,19 +1029,19 @@ def test_condition_recipe_requires_verified_source_and_keeps_return_source(qtbot
     assert workspace.select_source(original.key)
     button = workspace.condition_recipe_buttons["macd_golden_cross"]
     assert button.isEnabled()
-    assert "按下只套用這一個條件" in button.toolTip()
+    assert "並查詢已核驗來源" in button.toolTip()
     button.click()
 
     assert applied == ["macd_golden_cross"]
     assert host.result_source_tabs.currentWidget() is pages[1]
     assert nested.currentWidget() is recipe_page
-    assert recipe_page.run_count == 0
-    assert "尚未查詢" in workspace.disabled_note.text()
+    assert recipe_page.run_count == 1
+    assert "已開始查詢" in workspace.disabled_note.text()
     assert "其他技術規則已清除" in workspace.disabled_note.text()
     assert workspace.disabled_note.property("statusLevel") == "warning"
     assert "#221a10" in workspace.disabled_note.styleSheet()
     workspace._sync_condition_recipe_status()
-    assert "尚未查詢" in workspace.disabled_note.text()
+    assert "已開始查詢" in workspace.disabled_note.text()
     recipe_page._worker = object()
     workspace.refresh_workflow()
     assert not button.isEnabled()
@@ -1151,6 +1156,23 @@ def test_v4_condition_recipe_changes_only_rule_controls_and_never_queries(qtbot)
         view, "ma5_20_golden_cross"
     )
     assert (mode.currentData(), tuple(combo.currentData() for combo in rule_filters.values())) == before
+
+
+def test_explicit_recipe_and_query_shortcut_delegates_to_existing_readonly_query():
+    from ui_qt.views.daily_market_technical_universe_v4_view import (
+        DailyMarketTechnicalUniverseV4View,
+    )
+
+    calls = []
+    view = SimpleNamespace(
+        status=SimpleNamespace(setText=lambda _text: None),
+        apply_condition_recipe=lambda key: calls.append(("recipe", key)) or True,
+        apply_query=lambda: calls.append(("query",)),
+    )
+    assert DailyMarketTechnicalUniverseV4View.apply_condition_recipe_and_query(
+        view, "macd_golden_cross"
+    )
+    assert calls == [("recipe", "macd_golden_cross"), ("query",)]
 
 
 def _pending_recipe_view(qtbot):

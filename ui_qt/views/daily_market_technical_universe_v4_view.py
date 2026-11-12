@@ -1347,6 +1347,14 @@ class DailyMarketTechnicalUniverseV4View(QWidget):
         self.status.setText("範本條件已變更；請先成功套用全域查詢，再收藏新條件。")
         return True
 
+    def apply_condition_recipe_and_query(self, recipe_key: str) -> bool:
+        """明確套用單一篩選捷徑並啟動既有唯讀查詢。"""
+        if not self.apply_condition_recipe(recipe_key):
+            return False
+        self.status.setText("條件已套用，正在查詢核驗來源；完成後查看結果表。")
+        self.apply_query()
+        return True
+
     def workflow_has_unapplied_query_changes(self) -> bool:
         """回報目前控制是否偏離已核驗的查詢；不建立或執行新查詢。"""
         query = self._query

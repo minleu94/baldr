@@ -4706,6 +4706,7 @@ class MainWindow(QMainWindow):
                 or (daily.candidate_source_id or daily.candidate_result_id or "") != context.source_id
                 or (daily.candidate_source_snapshot_id or "") != context.source_snapshot_id
                 or daily.decision_date != context.decision_date
+                or not (daily.candidate_data_date or "").strip()
                 or (daily.candidate_data_date or "") != context.data_date
             ):
                 self.statusBar().showMessage("首頁原候選已改變或不可讀；未改選其他結果，請回首頁重新明選。", 10000)

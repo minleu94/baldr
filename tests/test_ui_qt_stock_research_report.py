@@ -772,7 +772,7 @@ def test_report_view_reads_real_service_and_renders_missing_ml(tmp_path: Path) -
     assert price_table.model().rowCount() == 1
     assert price_table.model().columnCount() == 6
     assert price_table.model().index(0, 0).data() == "2026-09-08"
-    assert price_table.model().index(0, 1).data() == "100"
+    assert price_table.model().index(0, 1).data() == "100.00"
     assert chart.grab().isNull() is False
     view.tabs.setCurrentIndex(0)
     view.resize(1280, 760)
@@ -1534,7 +1534,7 @@ def test_price_projection_drives_exact_table_and_native_chart_at_cutoff() -> Non
     assert model.rowCount() == 2
     assert model.columnCount() == 6
     assert model.index(0, 0).data() == "2026-09-07"
-    assert model.index(0, 1).data() == "11.456789123456789123"
+    assert model.index(0, 1).data() == "11.46"
     assert model.index(0, 2).data() == "—（未提供）"
     assert model.index(0, 3).data() == "—（未提供）"
     assert model.index(0, 5).data() == "9,876,543,211"
@@ -1543,6 +1543,7 @@ def test_price_projection_drives_exact_table_and_native_chart_at_cutoff() -> Non
     assert "高 11.987654321987654321" in exact_details
     assert "低 11.111111111111111111" in exact_details
     assert "成交額 123,456,790.123456789" in exact_details
+    assert "收 11.456789123456789123" in exact_details
     incomplete_details = model.index(1, 1).data(Qt.ToolTipRole)
     assert "OHLC 完整度：缺件（缺開盤價）" in incomplete_details
     assert "資料列品質：observed（與 OHLC 欄位完整度分開判讀）" in incomplete_details
@@ -1613,7 +1614,8 @@ def test_native_chart_failure_keeps_projected_exact_price_table(
     table = _price_page_table(view)
     assert table is not None and table.model() is not None
     assert table.model().rowCount() == 1
-    assert table.model().index(0, 1).data() == "10.456789123456789123"
+    assert table.model().index(0, 1).data() == "10.46"
+    assert "收 10.456789123456789123" in table.model().index(0, 1).data(Qt.ToolTipRole)
     view.close()
 
 

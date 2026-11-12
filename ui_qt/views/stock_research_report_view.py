@@ -4965,10 +4965,10 @@ class StockResearchReportView(QWidget):
         rows = tuple(
             (
                 point.data_date,
-                _chart_exact_decimal_text(point.close_price),
+                _chart_price_display_text(point.close_price),
                 moving_average("MA20", point.data_date),
                 moving_average("MA60", point.data_date),
-                _chart_exact_decimal_text(point.change),
+                _chart_price_display_text(point.change),
                 _chart_integer_text(point.volume),
             )
             for point in table_points
@@ -7064,6 +7064,12 @@ def _chart_moving_average_text(value: Decimal | None) -> str:
     except InvalidOperation:
         return "—（無法顯示）"
     return format(rounded, ",.2f")
+
+
+def _chart_price_display_text(value: Decimal | None) -> str:
+    """價格表用兩位小數快速掃讀；資料列提示仍保留完整 Decimal 原值。"""
+
+    return _chart_moving_average_text(value)
 
 
 def _chart_grid_tick_values(

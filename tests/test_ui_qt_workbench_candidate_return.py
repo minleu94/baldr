@@ -95,6 +95,18 @@ def test_returns_to_workbench_only_for_the_same_open_daily_candidate() -> None:
     assert events == [("workspace", "workbench")]
 
 
+@pytest.mark.parametrize("missing_date", [None, "", "   "])
+def test_rejects_return_when_candidate_and_context_dates_are_both_missing(
+    missing_date: str | None,
+) -> None:
+    host, events = _host(daily=replace(_daily(), candidate_data_date=missing_date))
+    context = replace(_context(), data_date="")
+
+    MainWindow._return_to_research_source(host, context)
+
+    _assert_rejected(events)
+
+
 @pytest.mark.parametrize("outcome", [True, False, "error"])
 def test_saved_result_bridge_switches_workspace_only_after_exact_read_is_queued(outcome) -> None:
     host, events = _host()

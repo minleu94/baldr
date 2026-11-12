@@ -115,6 +115,31 @@ def test_history_table_uses_same_exact_projection_even_when_chart_fails(app, mon
     view.close()
 
 
+def test_history_table_compacts_price_values_but_keeps_exact_source_tooltip(app):
+    points = tuple(
+        replace(
+            point,
+            close_price=Decimal("3.123456789") if point.data_date == "2026-09-04" else point.close_price,
+            change=Decimal("-0.123456789") if point.data_date == "2026-09-04" else point.change,
+        )
+        for point in _prices()
+    )
+    report = StockResearchReportDTO("2330", as_of="2026-09-04", price_points=points)
+    view = StockResearchReportView(SimpleNamespace())
+    view._active_code = "2330"
+    view._render_price(report)
+
+    table = view.findChild(QTableView, "stockResearchPriceHistoryTable")
+    assert table is not None
+    model = table.model()
+    assert model.index(0, 1).data() == "3.12"
+    assert model.index(0, 4).data() == "-0.12"
+    tooltip = model.index(0, 1).data(Qt.ToolTipRole)
+    assert "收 3.123456789" in tooltip
+    assert "漲跌 -0.123456789" in tooltip
+    view.close()
+
+
 def test_snapshot_only_does_not_draw_or_construct_history_table(app):
     report = StockResearchReportDTO("2330", as_of="2026-09-04", price_points=_prices())
     view = StockResearchReportView(SimpleNamespace())

@@ -31,7 +31,7 @@
 <body>
   <div id="root">
     <div id="chart" aria-label="個股價格、成交量、RSI 與 MACD"></div>
-    <div id="legend" role="status" aria-live="polite"><span class="legend-date">游標數值</span><span>移至圖表查看選取日期與指標</span></div>
+    <div id="legend" role="group" aria-label="目前游標日期的價格與指標數值"><span class="legend-date">游標數值</span><span>移至圖表查看選取日期與指標</span></div>
     <div id="attribution">Powered by TradingView Lightweight Charts™</div>
   </div>
   <div id="error"></div>
@@ -236,6 +236,21 @@
         if (!window.__baldrChannelBound && window.QWebChannel && window.qt && qt.webChannelTransport) {
           new QWebChannel(qt.webChannelTransport, (channel) => {
             const bridge = channel.objects.baldrChartBridge;
+            const toIsoDate = (value) => {
+              if (typeof value === "string") return value;
+              if (finite(value)) return new Date(value * 1000).toISOString().slice(0, 10);
+              if (value && value.year && value.month && value.day) {
+                return `${value.year}-${String(value.month).padStart(2, "0")}-${String(value.day).padStart(2, "0")}`;
+              }
+              return "";
+            };
+            chart.timeScale().subscribeVisibleTimeRangeChange((range) => {
+              if (!range) {
+                bridge.reportVisibleDateRange("", "");
+                return;
+              }
+              bridge.reportVisibleDateRange(toIsoDate(range.from), toIsoDate(range.to));
+            });
             chart.subscribeCrosshairMove((param) => {
               if (!param || !param.time) {
                 if (window.__baldrChartRows.length) {

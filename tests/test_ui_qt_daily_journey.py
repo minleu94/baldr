@@ -140,6 +140,27 @@ def test_daily_candidate_opens_direct_stock_research_context_without_watchlist_m
     assert watchlist_calls == ["watchlist"]
 
 
+def test_candidate_without_its_own_data_date_cannot_borrow_workbench_or_decision_date() -> None:
+    _app()
+    contexts: list[ResearchStockContextDTO] = []
+    daily = _dashboard().daily_evidence
+    assert daily is not None
+    missing_candidate_date = replace(daily, candidate_data_date=None)
+    view = UnifiedDecisionWorkbenchView(
+        dashboard=replace(_dashboard(), daily_evidence=missing_candidate_date),
+        auto_refresh=False,
+        navigate_to_stock_research_callback=lambda context: contexts.append(context),
+    )
+
+    assert view.daily_candidate_detail_label.text().startswith("候選資料日：未提供")
+    assert "候選資料日期未提供" in view.daily_candidate_detail_label.text()
+    assert "資料日期未提供" in view.daily_candidate_card.value_label.text()
+    assert view.daily_candidate_button.isEnabled() is False
+    assert view._open_daily_candidate_research() is False
+    assert contexts == []
+    view.close()
+
+
 def test_daily_journey_details_are_collapsed_until_requested_and_evidence_tab_is_reachable() -> None:
     _app()
     view = UnifiedDecisionWorkbenchView(dashboard=_dashboard(), auto_refresh=False)

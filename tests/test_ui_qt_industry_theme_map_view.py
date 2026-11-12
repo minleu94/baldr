@@ -2749,6 +2749,10 @@ def test_version_and_filter_more_drawers_and_zero_right_clipping():
         assert view.version_more_button.text() == "⋯"
         assert not view.version_more_button.isChecked()
         assert view.version_more_drawer.isHidden()
+        assert view.latest_snapshot_button.isVisible()
+        version_controls_layout = view.version_group.layout().itemAt(0).layout()
+        assert version_controls_layout is not None
+        assert version_controls_layout.indexOf(view.latest_snapshot_button) >= 0
         assert not view.clear_research_button.isVisible()
         assert not view.status_label.isVisible()
 
@@ -2756,7 +2760,6 @@ def test_version_and_filter_more_drawers_and_zero_right_clipping():
         application.processEvents()
         assert view.version_more_button.isChecked()
         assert view.version_more_drawer.isVisible()
-        assert view.latest_snapshot_button.isVisible()
         assert view.refresh_catalog_button.isVisible()
         assert view.choose_catalog_root_button.isVisible()
         assert view.clear_research_button.isVisible()

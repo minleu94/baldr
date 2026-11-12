@@ -4462,16 +4462,19 @@ class StockResearchReportView(QWidget):
         dates = tuple(point.data_date for point in payload.price_points)
         current = is_current or (lambda: self._chart_widget is chart)
         row = QHBoxLayout()
-        row.addWidget(QLabel("時間範圍"))
+        range_label = QLabel("時間範圍")
+        range_label.setToolTip("手動縮放或平移到自訂範圍時，期間按鈕會取消選取。")
+        row.addWidget(range_label)
         range_group = QButtonGroup(self)
         range_group.setExclusive(True)
+        button_ranges: dict[QPushButton, tuple[str, str]] = {}
 
-        def show_months(months: int | None) -> None:
-            if not current() or not dates:
-                return
+        def visible_dates_for(months: int | None) -> tuple[str, str] | None:
+            if not dates:
+                return None
             end = date.fromisoformat(dates[-1])
             if months is None:
-                first = dates[0]
+                return dates[0], dates[-1]
             else:
                 ordinal = max(12, end.year * 12 + end.month - 1 - months)
                 year, month_index = divmod(ordinal, 12)
@@ -4479,7 +4482,29 @@ class StockResearchReportView(QWidget):
                 day = min(end.day, calendar.monthrange(year, month)[1])
                 threshold = date(year, month, day).isoformat()
                 first = next((item for item in dates if item >= threshold), dates[0])
-            chart.set_visible_dates(first, dates[-1])
+            return first, dates[-1]
+
+        def show_months(months: int | None) -> None:
+            visible = visible_dates_for(months)
+            if not current() or visible is None:
+                return
+            chart.set_visible_dates(*visible)
+
+        def sync_range_buttons(first_date: str, last_date: str) -> None:
+            if not current():
+                return
+            matching = next(
+                (button for button, date_range in button_ranges.items()
+                 if date_range == (first_date, last_date)),
+                None,
+            )
+            if matching is not None:
+                matching.setChecked(True)
+                return
+            range_group.setExclusive(False)
+            for button in range_group.buttons():
+                button.setChecked(False)
+            range_group.setExclusive(True)
 
         for label, months in (("1 個月", 1), ("3 個月", 3), ("6 個月", 6),
                               ("1 年", 12), ("5 年", 60), ("全部歷史", None)):
@@ -4491,6 +4516,9 @@ class StockResearchReportView(QWidget):
             button.setEnabled(bool(dates))
             button.setCheckable(True)
             range_group.addButton(button)
+            visible = visible_dates_for(months)
+            if visible is not None:
+                button_ranges[button] = visible
             button.setStyleSheet(
                 "QPushButton:checked { "
                 f"background-color: {MIDNIGHT_ANALYST.accent}; "
@@ -4510,6 +4538,7 @@ class StockResearchReportView(QWidget):
             expand.clicked.connect(lambda checked=False: on_expand())
             row.addWidget(expand)
         layout.addLayout(row)
+        chart.visibleDateRangeChanged.connect(sync_range_buttons)
         chart.chartReady.connect(lambda: show_months(6))
 
     def _open_interactive_chart_window(

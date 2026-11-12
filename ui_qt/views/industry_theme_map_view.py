@@ -301,6 +301,15 @@ class IndustryThemeMapView(QWidget):
         self.open_snapshot_button.clicked.connect(self._load_selected_catalog_version)
         version_controls.addWidget(self.open_snapshot_button)
 
+        self.latest_snapshot_button = QPushButton("載入最新可讀")
+        self.latest_snapshot_button.setObjectName("industryThemeLoadLatestButton")
+        self.latest_snapshot_button.setAccessibleName("載入最新可讀價量題材版本")
+        self.latest_snapshot_button.setToolTip(
+            "依資料日與保存時間載入版本庫中最新且完整通過既有 reader 的 price-v1。"
+        )
+        self.latest_snapshot_button.clicked.connect(self.load_latest_snapshot)
+        version_controls.addWidget(self.latest_snapshot_button)
+
         self.version_more_button = create_more_actions_button(
             "展開或收合版本庫位置、載入最新可讀、更新清單、清除研究與核驗狀態",
             object_name="industryThemeVersionMoreButton",
@@ -318,15 +327,6 @@ class IndustryThemeMapView(QWidget):
 
         version_actions = QHBoxLayout()
         version_actions.setSpacing(6)
-        self.latest_snapshot_button = QPushButton("載入最新可讀")
-        self.latest_snapshot_button.setObjectName("industryThemeLoadLatestButton")
-        self.latest_snapshot_button.setAccessibleName("載入最新可讀價量題材版本")
-        self.latest_snapshot_button.setToolTip(
-            "依資料日與保存時間載入版本庫中最新且完整通過既有 reader 的 price-v1。"
-        )
-        self.latest_snapshot_button.clicked.connect(self.load_latest_snapshot)
-        version_actions.addWidget(self.latest_snapshot_button)
-
         self.refresh_catalog_button = QPushButton("更新清單")
         self.refresh_catalog_button.setObjectName("industryThemeRefreshCatalogButton")
         self.refresh_catalog_button.setAccessibleName("重新掃描題材已保存版本")

@@ -196,9 +196,12 @@ def test_local_html_uses_bundled_v5_3_asset_and_keeps_license_attribution() -> N
     assert "connect-src 'none'" in html
     assert "window.baldrSetData = (data) => start(data)" in html
     assert "window.__baldrChartState = \"ready\"" in html
-    assert 'id="legend" role="status" aria-live="polite"' in html
+    assert 'id="legend" role="group"' in html
+    assert "aria-live" not in html
     assert "lastValueVisible: false" in html
     assert "renderLegend(day)" in html
+    assert "subscribeVisibleTimeRangeChange" in html
+    assert "reportVisibleDateRange" in html
     assert "EMA" not in html and "Wilder" not in html
     module = (ROOT / "ui_qt" / "widgets" / "lightweight_stock_chart.py").read_text(
         encoding="utf-8"
@@ -225,6 +228,7 @@ def test_interactive_chart_defaults_to_six_months_and_keeps_all_history() -> Non
     )
     class _Chart(QObject):
         chartReady = Signal()
+        visibleDateRangeChanged = Signal(str, str)
 
         def __init__(self) -> None:
             super().__init__()
@@ -250,6 +254,10 @@ def test_interactive_chart_defaults_to_six_months_and_keeps_all_history() -> Non
     all_history_button.click()
     assert all_history_button.isChecked() and not six_month_button.isChecked()
     assert chart._pending_visible_range == ("2026-01-01", "2026-12-01")
+    chart.visibleDateRangeChanged.emit("2026-09-01", "2026-12-01")
+    assert not any(button.isChecked() for button in container.findChildren(QPushButton))
+    chart.visibleDateRangeChanged.emit("2026-07-01", "2026-12-01")
+    assert six_month_button.isChecked() and not all_history_button.isChecked()
     container.close()
     application.processEvents()
 

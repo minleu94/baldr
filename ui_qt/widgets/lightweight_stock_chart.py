@@ -88,6 +88,7 @@ class _ChartBridge(QObject):
         super().__init__(owner)
         self._owner = owner
         self._last_emitted_date = ""
+        self._last_emitted_visible_range: tuple[str, str] | None = None
         self._pending_date = ""
         self._timer = QTimer(self)
         self._timer.setSingleShot(True)
@@ -114,6 +115,23 @@ class _ChartBridge(QObject):
             self._last_emitted_date = self._pending_date
             self._owner.dateSelected.emit(self._pending_date)
         self._pending_date = ""
+
+    @Slot(str, str)
+    def reportVisibleDateRange(self, first_date: str, last_date: str) -> None:  # noqa: N802
+        visible_dates = self._owner._chart_dates
+        if (
+            first_date == last_date == ""
+            or first_date in visible_dates
+            and last_date in visible_dates
+            and first_date <= last_date
+        ):
+            visible_range = (first_date, last_date)
+        else:
+            visible_range = ("", "")
+        if visible_range == self._last_emitted_visible_range:
+            return
+        self._last_emitted_visible_range = visible_range
+        self._owner.visibleDateRangeChanged.emit(*visible_range)
 
 
 def _as_display_float(value: Decimal | int | None) -> float | None:
@@ -272,6 +290,7 @@ class LightweightStockChartWidget(QWidget):
     """
 
     dateSelected = Signal(str)
+    visibleDateRangeChanged = Signal(str, str)
     chartFailed = Signal(str)
     chartReady = Signal()
 
@@ -280,6 +299,7 @@ class LightweightStockChartWidget(QWidget):
         self._payload: StockChartPayloadDTO | None = None
         self._visible_points: tuple[StockPricePointDTO, ...] = ()
         self._visible_dates: frozenset[str] = frozenset()
+        self._chart_dates: frozenset[str] = frozenset()
         self._indicator_source_points: tuple[StockPricePointDTO, ...] = ()
         self._data: dict[str, Any] = {"rows": [], "hasData": False}
         self._selected_index = -1
@@ -425,9 +445,14 @@ class LightweightStockChartWidget(QWidget):
             point.data_date for point in self._visible_points
             if _valid_date(point.data_date, payload.cutoff_date)
         )
+        self._chart_dates = frozenset(
+            str(row["time"]) for row in self._data.get("rows", ())
+            if isinstance(row, dict) and isinstance(row.get("time"), str)
+        )
         self._selected_index = -1
         if hasattr(self, "_chart_bridge"):
             self._chart_bridge._last_emitted_date = ""
+            self._chart_bridge._last_emitted_visible_range = None
             self._chart_bridge._pending_date = ""
             self._chart_bridge._timer.stop()
         if self.web_view is None:

@@ -2963,6 +2963,11 @@ class UnifiedDecisionWorkbenchView(QWidget):
             f"來源品質：{_daily_quality_text(daily.candidate_quality)}｜"
             f"來源識別：{'已提供' if daily.candidate_source_id else '未提供'}。\n"
             f"{reasons} 空白不等於沒有候選。候選僅供研究，不代表已驗證、可成交或應下單。"
+            + (
+                "候選資料日期未提供；為保留原來源時點，不能開啟這筆個股研究。"
+                if daily.candidate_symbols and not daily.candidate_data_date
+                else ""
+            )
         )
         self._sync_daily_candidate_open_controls()
         self.daily_watchlist_button.setEnabled(self.navigate_to_watchlist_callback is not None)
@@ -3014,7 +3019,7 @@ class UnifiedDecisionWorkbenchView(QWidget):
             "read_failure",
             "stale",
             "future_blocked",
-        }:
+        } or not str(daily.candidate_data_date or "").strip():
             return ()
         symbols = (str(symbol).strip() for symbol in daily.candidate_symbols)
         return tuple(dict.fromkeys(symbol for symbol in symbols if symbol))
@@ -3083,6 +3088,8 @@ class UnifiedDecisionWorkbenchView(QWidget):
             "future_blocked",
         }:
             button_text = "候選資料日期不可用"
+        elif daily is not None and daily.candidate_symbols and not daily.candidate_data_date:
+            button_text = "候選資料日期未提供"
         elif options:
             button_text = "請先選擇研究股票"
         else:
@@ -3387,7 +3394,7 @@ class UnifiedDecisionWorkbenchView(QWidget):
             ResearchStockContextDTO(
                 stock_code=stock_code,
                 decision_date=daily.decision_date,
-                data_date=daily.candidate_data_date or daily.data_as_of_date or daily.decision_date,
+                data_date=daily.candidate_data_date or "",
                 result_id=daily.candidate_result_id or "",
                 source_id=daily.candidate_source_id or daily.candidate_result_id or "",
                 source_snapshot_id=daily.candidate_source_snapshot_id or "",
@@ -7424,6 +7431,8 @@ def _daily_quality_text(value: object) -> str:
 
 def _daily_candidate_surface_status(daily: WorkbenchDailyEvidence) -> str:
     status = str(daily.candidate_status or "unknown").strip().lower()
+    if status in {"candidate", "candidate_degraded"} and not daily.candidate_data_date:
+        return "資料日期未提供"
     if status == "candidate":
         return "待研究"
     if status == "candidate_degraded":

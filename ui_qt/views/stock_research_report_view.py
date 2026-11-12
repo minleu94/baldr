@@ -1673,7 +1673,9 @@ class StockResearchReportView(QWidget):
         self.overview_chart.show()
         self.overview_price_status_label.hide()
         self.overview_price_group.show()
-        price_source_summary = _stock_chart_price_source_summary(report, payload)
+        price_source_summary = _stock_chart_price_source_summary(
+            report, payload, points=preview_points
+        )
         research_context = f"研究脈絡：{version_identity}"
         self.overview_chart_caption.setText(
             (_price_chart_range_text(preview_points) if preview_points
@@ -7469,8 +7471,12 @@ def _bounded_display_label(value: str, *, limit: int = 40) -> str:
 def _stock_chart_price_source_summary(
     report: StockResearchReportDTO,
     payload: StockChartPayloadDTO,
+    *,
+    points: Sequence[StockPricePointDTO] | None = None,
 ) -> str:
     """摘要只呈現報告價格列的來源欄位與投影核對狀態。"""
+
+    displayed_points = tuple(payload.price_points if points is None else points)
 
     source_labels = {
         str(source.source_id).strip(): str(source.source_label).strip()
@@ -7480,7 +7486,7 @@ def _stock_chart_price_source_summary(
     source_ids = tuple(
         dict.fromkeys(
             str(point.source_id or "").strip()
-            for point in payload.price_points
+            for point in displayed_points
             if str(point.source_id or "").strip()
         )
     )
@@ -7492,14 +7498,14 @@ def _stock_chart_price_source_summary(
         source_text = "、".join(visible_sources)
         if len(source_ids) > 2:
             source_text += f"、另有 {len(source_ids) - 2} 個來源"
-        if any(not str(point.source_id or "").strip() for point in payload.price_points):
+        if any(not str(point.source_id or "").strip() for point in displayed_points):
             source_text += "；另有資料列未提供來源 ID"
     else:
         source_text = "未知（價格列未提供來源 ID）"
 
     dates = tuple(
         str(point.data_date or "未知")
-        for point in payload.price_points
+        for point in displayed_points
         if point.data_date
     )
     date_text = (

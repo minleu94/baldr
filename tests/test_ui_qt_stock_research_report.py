@@ -287,6 +287,7 @@ def test_stock_research_overview_chart_uses_six_month_preview_without_trimming_r
         assert tuple(point.data_date for point in view.overview_chart._points) == dates[2:]
         assert tuple(point.data_date for point in report.price_points) == dates
         assert "2026-05-12 至 2026-11-12" in view.overview_chart_caption.text()
+        assert "2025-01-01 至 2026-11-12" not in view.overview_chart_caption.text()
         assert "摘要預覽限近六個月" in view.overview_chart_caption.text()
 
         short_dates = ("2026-09-01", "2026-10-01", "2026-11-12")

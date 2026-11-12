@@ -2964,18 +2964,17 @@ class UnifiedDecisionWorkbenchView(QWidget):
             f"{headline.replace('今日', '該日')}"
         )
         self.daily_conclusion_label.setToolTip(f"來源原文：{daily.headline}")
-        shared_snapshot_identity = (
-            f"共用市場決策 ID：{daily.decision_snapshot_id}｜"
-            f"雜湊：{daily.decision_snapshot_hash or '未知'}｜"
-            f"保存時間：{daily.decision_snapshot_created_at or '未知'}"
+        created_at = str(daily.decision_snapshot_created_at or "")
+        created_display = created_at.replace("T", " ")[:16] or "時間未知"
+        shared_snapshot_status = (
+            f"與每日決策共用保存版｜保存時間 {created_display}"
             if daily.decision_snapshot_id
-            else "目前沒有可供首頁與市場總覽共用的保存快照。"
+            else "目前沒有首頁與每日決策共用的保存版本。"
         )
         self.daily_state_label.setText(
             f"狀態：{_daily_quality_text(daily.status)}｜"
             f"決策日：{daily.decision_date}｜資料日：{daily.data_as_of_date or '未知'}｜"
-            "候選僅供人工研究，非交易指令。\n"
-            f"{shared_snapshot_identity}"
+            f"候選僅供人工研究，非交易指令。\n{shared_snapshot_status}"
         )
         self._style_daily_state(tone_status)
         self.daily_market_card.value_label.setText(
@@ -3307,6 +3306,13 @@ class UnifiedDecisionWorkbenchView(QWidget):
             f"事件類型：{daily.evidence_event_type}；要求 cohort 身份：{daily.evidence_require_cohort_identity}",
             f"事件 ID（最多顯示 20 筆）：{', '.join(daily.evidence_event_ids[:20]) or '無'}",
         ]
+        if daily.decision_snapshot_id:
+            lines.extend((
+                "首頁／每日決策共用快照身份",
+                f"保存快照 ID：{daily.decision_snapshot_id}",
+                f"保存快照雜湊：{daily.decision_snapshot_hash or '未知'}",
+                f"保存時間：{daily.decision_snapshot_created_at or '未知'}",
+            ))
         if daily.learning is not None:
             learning = daily.learning
             lines.extend(

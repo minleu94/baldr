@@ -229,7 +229,7 @@ def test_daily_journey_details_are_collapsed_until_requested_and_evidence_tab_is
     assert view.subtabs.tabText(view.subtabs.currentIndex()) == "研究證據"
 
 
-def test_home_market_summary_uses_only_shared_saved_snapshot_identity() -> None:
+def test_home_market_summary_keeps_shared_identity_compact_and_traceable() -> None:
     _app()
     base = _dashboard()
     assert base.daily_evidence is not None
@@ -246,7 +246,12 @@ def test_home_market_summary_uses_only_shared_saved_snapshot_identity() -> None:
 
     assert "市場條件尚未確認，維持觀察。" in view.guided_conclusion_label.text()
     assert "dds_shared_123" in view.guided_date_label.text()
-    assert "dds_shared_123" in view.daily_state_label.text()
+    assert "dds_shared_123" not in view.daily_state_label.text()
+    assert "與每日決策共用保存版" in view.daily_state_label.text()
+    assert "保存時間 2026-09-14 13:30" in view.daily_state_label.text()
+    assert "保存快照 ID：dds_shared_123" in view.daily_trace_advanced_text.text()
+    assert "保存快照雜湊：sha256:shared" in view.daily_trace_advanced_text.text()
+    assert view.daily_trace_advanced_panel.is_collapsed()
     view.close()
 
 
@@ -312,7 +317,7 @@ def test_stale_candidate_is_plainly_marked_and_unknown_source_stays_unknown() ->
     )
 
     assert "過期" in view.daily_state_label.text()
-    assert "目前沒有可供首頁與市場總覽共用的保存快照" in view.daily_state_label.text()
+    assert "目前沒有首頁與每日決策共用的保存版本" in view.daily_state_label.text()
     assert "今日" not in view.daily_conclusion_label.text()
     assert "該日 1 檔" in view.daily_conclusion_label.text()
     assert view.daily_conclusion_label.text().count(daily.decision_date) == 1

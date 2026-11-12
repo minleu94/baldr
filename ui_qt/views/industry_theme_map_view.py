@@ -267,11 +267,19 @@ class IndustryThemeMapView(QWidget):
         scroll_container_layout.setContentsMargins(0, 0, 0, 0)
         scroll_container_layout.setSpacing(6)
 
-        self.version_group = QGroupBox("選擇已保存的題材版本")
+        self.version_group = QGroupBox("題材版本與瀏覽")
         self.version_group.setObjectName("industryThemeVersionPicker")
         version_layout = QVBoxLayout(self.version_group)
         version_layout.setContentsMargins(10, 6, 10, 6)
         version_layout.setSpacing(4)
+
+        self.version_picker_help_label = QLabel(
+            "選擇已核驗版本並按「載入所選版本」；載入後再選產業鏈、題材與股票。"
+        )
+        self.version_picker_help_label.setObjectName("industryThemeVersionPickerHelp")
+        self.version_picker_help_label.setWordWrap(True)
+        self.version_picker_help_label.setStyleSheet(f"color: {MIDNIGHT_ANALYST.text_secondary};")
+        version_layout.addWidget(self.version_picker_help_label)
 
         version_controls = QHBoxLayout()
         version_controls.setSpacing(6)
@@ -390,32 +398,14 @@ class IndustryThemeMapView(QWidget):
         self.version_more_drawer.setVisible(False)
         self.version_more_button.toggled.connect(self.version_more_drawer.setVisible)
         version_layout.addWidget(self.version_more_drawer)
-        scroll_container_layout.addWidget(self.version_group)
-
-        self.empty_version_panel = QGroupBox("開始瀏覽產業與題材")
-        self.empty_version_panel.setObjectName("industryThemeEmptyVersionPanel")
-        empty_layout = QVBoxLayout(self.empty_version_panel)
         self.empty_version_status = QLabel("尚未載入題材研究版本。")
         self.empty_version_status.setObjectName("industryThemeEmptyVersionStatus")
+        self.empty_version_status.setAccessibleName("題材版本選擇狀態")
         self.empty_version_status.setTextFormat(Qt.TextFormat.PlainText)
         self.empty_version_status.setWordWrap(True)
-        empty_layout.addWidget(self.empty_version_status)
-        empty_help = QLabel("先選擇已保存的題材版本並載入；載入後再挑選產業鏈、題材與股票。")
-        empty_help.setWordWrap(True)
-        empty_layout.addWidget(empty_help)
-        empty_actions = QHBoxLayout()
-        self.empty_choose_catalog_button = QPushButton("選擇題材版本庫資料夾…")
-        self.empty_choose_catalog_button.setObjectName("industryThemeEmptyChooseCatalog")
-        self.empty_choose_catalog_button.setToolTip("選擇已有題材版本的資料夾；不建立或修改版本。")
-        self.empty_choose_catalog_button.clicked.connect(self.choose_catalog_root_button.click)
-        empty_actions.addWidget(self.empty_choose_catalog_button)
-        self.empty_refresh_catalog_button = QPushButton("重新掃描版本庫")
-        self.empty_refresh_catalog_button.setObjectName("industryThemeEmptyRefreshCatalog")
-        self.empty_refresh_catalog_button.clicked.connect(self.refresh_catalog_button.click)
-        empty_actions.addWidget(self.empty_refresh_catalog_button)
-        empty_actions.addStretch(1)
-        empty_layout.addLayout(empty_actions)
-        scroll_container_layout.addWidget(self.empty_version_panel)
+        self.empty_version_status.setStyleSheet(f"color: {MIDNIGHT_ANALYST.text_secondary};")
+        version_layout.addWidget(self.empty_version_status)
+        scroll_container_layout.addWidget(self.version_group)
 
         self.version_status_label = QLabel("尚未載入題材研究版本。")
         self.version_status_label.setObjectName("industryThemeLoadedVersionStatus")
@@ -1805,12 +1795,33 @@ class IndustryThemeMapView(QWidget):
                 f"選擇版本（{len(result.entries)} 個已核驗）", None
             )
             for index, entry in enumerate(result.entries):
-                kind = "價量" if entry.schema == "baldr.theme_research_snapshot.v1" else "法人流向"
+                kind = (
+                    "價量研究" if entry.schema == "baldr.theme_research_snapshot.v1"
+                    else "法人流向（櫃買）"
+                )
+                mapping = entry.snapshot.mapping
+                covered_themes = len({(row.chain_name, row.theme_name) for row in mapping})
+                covered_stocks = len({row.stock_id for row in mapping})
+                warning_count = len(entry.snapshot.report.warnings)
+                quality = "已核驗／無提醒" if warning_count == 0 else f"已核驗／{warning_count} 項提醒"
                 label = (
-                    f"{entry.data_date.isoformat()}　{kind}　"
-                    f"{entry.identity_sha256[:10]}"
+                    f"{entry.data_date.isoformat()}｜{kind}｜"
+                    f"{covered_themes} 個題材／{covered_stocks} 檔股票｜{quality}"
                 )
                 self.catalog_version_combo.addItem(label, index)
+                details = (
+                    f"資料日：{entry.data_date.isoformat()}\n"
+                    f"版本類型：{kind}\n"
+                    f"映射涵蓋：{covered_themes} 個產業鏈／題材組合、{covered_stocks} 檔股票\n"
+                    f"讀取品質：已通過完整版本 reader；{warning_count} 項資料提醒\n"
+                    f"保存時間：{entry.saved_completed_at.isoformat()}\n"
+                    f"版本識別：{entry.identity_sha256}"
+                )
+                self.catalog_version_combo.setItemData(
+                    self.catalog_version_combo.count() - 1,
+                    details,
+                    Qt.ItemDataRole.ToolTipRole,
+                )
         del blocker
         if not result.entries:
             if result.limited:
@@ -5285,7 +5296,8 @@ class IndustryThemeMapView(QWidget):
             0 < self.theme_filter.currentIndex() < len(self._theme_options)
             and self._theme_options[self.theme_filter.currentIndex()] is not None
         )
-        self.empty_version_panel.setVisible(not available and not self._closed)
+        self.version_picker_help_label.setVisible(not available and not self._closed)
+        self.empty_version_status.setVisible(not available and not self._closed)
         self.version_status_label.setVisible(available)
         for widget in (
             self.overview_toggle, self.filter_group, self.selected_theme_summary,
@@ -5321,8 +5333,6 @@ class IndustryThemeMapView(QWidget):
             self._catalog_root is not None and self._catalog_root.is_dir()
             and not self._busy and not self._closed and not catalog_scanning
         )
-        self.empty_choose_catalog_button.setEnabled(self.choose_catalog_root_button.isEnabled())
-        self.empty_refresh_catalog_button.setEnabled(self.refresh_catalog_button.isEnabled())
         if self._busy:
             empty_status = "正在讀取所選版本；完成後才顯示題材與成員。"
         elif catalog_scanning:

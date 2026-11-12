@@ -49,10 +49,11 @@ def test_empty_catalog_guides_next_action_and_keeps_notes_accessible(tmp_path, m
         view.show()
         view.configure_catalog_root(tmp_path / "missing")
         application.processEvents()
-        assert view.empty_version_panel.isVisible()
+        assert view.version_group.isVisible()
         assert "資料夾不存在" in view.empty_version_status.text()
-        assert view.empty_choose_catalog_button.isEnabled()
-        assert not view.empty_refresh_catalog_button.isEnabled()
+        assert view.choose_catalog_root_button.isEnabled()
+        assert not view.refresh_catalog_button.isEnabled()
+        assert view.findChild(QGroupBox, "industryThemeEmptyVersionPanel") is None
         assert view.filter_group.isHidden()
         assert view.observations_group.isHidden()
         assert view.ranking_group.isHidden()
@@ -64,13 +65,14 @@ def test_empty_catalog_guides_next_action_and_keeps_notes_accessible(tmp_path, m
             view_module.QFileDialog, "getExistingDirectory",
             lambda *_args: prompts.append("選擇版本庫") or "",
         )
-        view.empty_choose_catalog_button.click()
+        view.version_more_button.click()
+        view.choose_catalog_root_button.click()
         assert prompts == ["選擇版本庫"]
         assert view.snapshot is None
 
         view.set_snapshot(_snapshot())
         application.processEvents()
-        assert view.empty_version_panel.isHidden()
+        assert view.version_group.isVisible()
         assert not view.filter_group.isHidden()
         assert view.observations_group.isHidden()
         assert view.ranking_group.isHidden()
@@ -82,7 +84,7 @@ def test_empty_catalog_guides_next_action_and_keeps_notes_accessible(tmp_path, m
         assert notes.isVisible()
         view.clear_research()
         application.processEvents()
-        assert view.empty_version_panel.isVisible()
+        assert view.version_group.isVisible()
         assert view.filter_group.isHidden()
         assert notes.isVisible()
     finally:
@@ -101,10 +103,54 @@ def test_empty_catalog_shows_failed_version_load_without_opening_diagnostics(mon
         view.show()
         view.set_snapshot(_snapshot())
         application.processEvents()
-        assert view.empty_version_panel.isVisible()
+        assert view.version_group.isVisible()
         assert "題材版本呈現失敗" in view.empty_version_status.text()
         assert "沒有沿用舊版本" in view.empty_version_status.text()
         assert not view.version_more_drawer.isVisible()
+    finally:
+        view.shutdown()
+        view.close()
+
+
+def test_catalog_choices_show_scope_quality_and_load_only_after_explicit_action(monkeypatch):
+    application = app()
+    view = IndustryThemeMapView()
+    snapshot = _snapshot()
+    entry = SimpleNamespace(
+        schema="baldr.theme_research_snapshot.v1",
+        data_date=snapshot.report.data_date,
+        saved_completed_at=datetime(2026, 10, 16, 8, 30, tzinfo=timezone.utc),
+        identity_sha256=snapshot.identity_sha256,
+        manifest_path=Path("theme-manifest.json"),
+        snapshot=snapshot,
+    )
+    result = SimpleNamespace(
+        entries=(entry,), candidate_count=1, verified_count=1,
+        rejections=(), limited=False, limit_reason=None,
+    )
+    loaded = []
+    monkeypatch.setattr(view, "load_snapshot", lambda *args, **kwargs: loaded.append((args, kwargs)))
+    try:
+        view._render_catalog_version_list(result)
+        view._update_controls()
+        application.processEvents()
+        label = view.catalog_version_combo.itemText(1)
+        assert "2026-10-16" in label
+        assert "價量研究" in label
+        assert "個題材／" in label
+        assert "檔股票" in label
+        assert "已核驗／" in label
+        tooltip = view.catalog_version_combo.itemData(1, Qt.ItemDataRole.ToolTipRole)
+        assert "讀取品質：已通過完整版本 reader" in tooltip
+        assert snapshot.identity_sha256 in tooltip
+
+        view.catalog_version_combo.setCurrentIndex(1)
+        assert loaded == []
+        assert view.snapshot is None
+        view.open_snapshot_button.click()
+        assert len(loaded) == 1
+        assert loaded[0][0][0] == entry.manifest_path
+        assert loaded[0][1]["expected_identity_sha256"] == entry.identity_sha256
     finally:
         view.shutdown()
         view.close()
@@ -162,8 +208,8 @@ def test_unselected_theme_guides_selection_and_hides_empty_result_controls():
         view.set_snapshot(_snapshot())
         application.processEvents()
 
-        assert "步驟 2" in view.filter_group.title()
-        assert "先選產業鏈，再選一個題材" in view.filter_instruction_label.text()
+        assert "步驟 1" in view.filter_group.title()
+        assert "先選產業鏈，再明選一個題材" in view.filter_instruction_label.text()
         assert "可先選產業鏈縮小清單，再明選題材" in view.selected_theme_summary.text()
         assert view.theme_filter.currentData() is None
         assert view.theme_detail_splitter.isHidden()
@@ -2750,7 +2796,7 @@ def test_version_and_filter_more_drawers_and_zero_right_clipping():
         assert not view.version_more_button.isChecked()
         assert view.version_more_drawer.isHidden()
         assert view.latest_snapshot_button.isVisible()
-        version_controls_layout = view.version_group.layout().itemAt(0).layout()
+        version_controls_layout = view.version_group.layout().itemAt(1).layout()
         assert version_controls_layout is not None
         assert version_controls_layout.indexOf(view.latest_snapshot_button) >= 0
         assert not view.clear_research_button.isVisible()

@@ -1133,6 +1133,9 @@ class StockResearchReportView(QWidget):
         self._chart_interactive_failed_request_id: int | None = None
         self._chart_interactive_error = ""
         self._summary_question_full_text: dict[str, str] = {}
+        self._responsive_summary_timer = QTimer(self)
+        self._responsive_summary_timer.setSingleShot(True)
+        self._responsive_summary_timer.timeout.connect(self._arrange_responsive_summary)
         self._setup_ui()
         if context is not None and context.stock_code:
             self.set_context(context)
@@ -1463,6 +1466,7 @@ class StockResearchReportView(QWidget):
             QBoxLayout.TopToBottom if self.width() < 900 else QBoxLayout.LeftToRight
         )
         self._arrange_summary_facets()
+        self._arrange_summary_questions()
         self.identity_quote_layout.setDirection(
             QBoxLayout.TopToBottom if self.width() < 900 else QBoxLayout.LeftToRight
         )
@@ -1484,12 +1488,24 @@ class StockResearchReportView(QWidget):
                     self._quote_summary_plain_text
                 ) + 8
             )
+        # Qt 會在此 resizeEvent 後才完成子版面幾何更新；使用視窗持有的 timer，
+        # 避免 widget 關閉後仍執行無 owner 的 static singleShot callback。
+        self._responsive_summary_timer.start(0)
+
+    def _arrange_responsive_summary(self) -> None:
+        self._arrange_summary_facets()
+        self._arrange_summary_questions()
 
     def _arrange_summary_facets(self) -> None:
         layout = getattr(self, "summary_facets_layout", None)
         if layout is None or not layout.count():
             return
-        columns = 4 if self.width() >= 1100 else 2 if self.width() >= 650 else 1
+        container = layout.parentWidget()
+        available_width = container.width() if container is not None else self.width()
+        margins = layout.contentsMargins()
+        available_width -= margins.left() + margins.right()
+        # 卡片需要足夠空間同時閱讀日期／頻率、品質狀態與原值。
+        columns = 4 if available_width >= 1440 else 2 if available_width >= 720 else 1
         if getattr(self, "_summary_facet_columns", None) == columns:
             return
         cards = []
@@ -1500,6 +1516,25 @@ class StockResearchReportView(QWidget):
         for index, card in enumerate(cards):
             layout.addWidget(card, index // columns, index % columns)
         self._summary_facet_columns = columns
+
+    def _arrange_summary_questions(self) -> None:
+        grid = getattr(self, "_summary_question_grid", None)
+        labels = getattr(self, "_summary_question_labels", ())
+        if grid is None or not labels:
+            return
+        available_width = self.summary_question_group.width()
+        if available_width <= 1:
+            available_width = self.summary_focus.width()
+        columns = 2 if available_width >= 720 else 1
+        if getattr(self, "_summary_question_columns", None) == columns:
+            return
+        while grid.count():
+            grid.takeAt(0)
+        for index, label in enumerate(labels):
+            grid.addWidget(label, index // columns, index % columns)
+        grid.setColumnStretch(0, 1)
+        grid.setColumnStretch(1, 1 if columns == 2 else 0)
+        self._summary_question_columns = columns
 
     def _set_quote_summary(
         self,
@@ -1778,12 +1813,15 @@ class StockResearchReportView(QWidget):
         question_grid.setContentsMargins(6, 5, 6, 5)
         question_grid.setHorizontalSpacing(10)
         question_grid.setVerticalSpacing(4)
-        question_grid.addWidget(self.summary_focus.evidence_label, 0, 0)
-        question_grid.addWidget(self.summary_focus.risk_label, 0, 1)
-        question_grid.addWidget(self.summary_focus.change_label, 1, 0)
-        question_grid.addWidget(self.summary_focus.sufficiency_label, 1, 1)
-        question_grid.setColumnStretch(0, 1)
-        question_grid.setColumnStretch(1, 1)
+        self._summary_question_grid = question_grid
+        self._summary_question_labels = (
+            self.summary_focus.evidence_label,
+            self.summary_focus.risk_label,
+            self.summary_focus.change_label,
+            self.summary_focus.sufficiency_label,
+        )
+        self._summary_question_columns = None
+        self._arrange_summary_questions()
         summary_layout.addWidget(self.summary_focus.next_step_label)
         summary_layout.addWidget(self.summary_question_group)
         summary_layout.addWidget(self.summary_focus.reasons_label)
@@ -3501,6 +3539,10 @@ class StockResearchReportView(QWidget):
                 f"資料日 {revenue.as_of_date or '未知'}"
                 + (f"｜期間 {revenue.period}" if revenue.period else "")
             ) if revenue is not None else "來源／期間待核對" if revenue_ambiguous else "資料日未知",
+            frequency=_source_frequency_text(
+                report.sources,
+                (revenue.source_id,) if revenue is not None else (),
+            ),
             state=_daily_status_text(revenue.quality) if revenue is not None else "待核對" if revenue_ambiguous else "缺件",
             target="fundamental",
             tooltip=(status_detail(revenue.quality) if revenue is not None else
@@ -3511,6 +3553,7 @@ class StockResearchReportView(QWidget):
             self.summary_facets_layout, "法人", institutional_net, "flows",
             missing_text="法人買賣超欄位缺件",
             required_keys=("foreign_investor_net", "investment_trust_net", "dealer_net"),
+            sources=report.sources,
             compact=True,
         )
         credit_balances = _flow_facet_summary_metrics("信用", report.credit)
@@ -3518,6 +3561,7 @@ class StockResearchReportView(QWidget):
             self.summary_facets_layout, "信用", credit_balances, "flows",
             missing_text="融資／融券餘額缺件",
             required_keys=("margin_balance", "short_balance"),
+            sources=report.sources,
             compact=True,
         )
         tiers = _flow_facet_summary_metrics("集保", report.shareholding)
@@ -3525,6 +3569,7 @@ class StockResearchReportView(QWidget):
             self._add_metric_summary_facet(
                 self.summary_facets_layout, "集保", tiers, "flows",
                 required_keys=("large_holder_ratio_bp", "retail_holder_ratio_bp", "dispersion_index_bp"),
+                sources=report.sources,
                 compact=True,
             )
         else:
@@ -3533,14 +3578,19 @@ class StockResearchReportView(QWidget):
                 self.summary_facets_layout, "集保",
                 value="級距原表可查" if tier is not None else "目前缺件",
                 date=(tier.data_as_of or "資料日未知") if tier is not None else "資料日未知",
+                frequency=_source_frequency_text(
+                    report.sources, (tier.source_id,) if tier is not None else (),
+                ),
                 state=_daily_status_text(tier.quality) if tier is not None else "缺件",
                 target="flows",
                 tooltip=status_detail(tier.quality) if tier is not None else "",
             )
+        self._summary_facet_columns = None
+        self._arrange_summary_facets()
 
     def _add_summary_facet(
         self, layout: QGridLayout, title: str, *, value: str,
-        date: str, state: str, target: str, tooltip: str = "",
+        date: str, frequency: str = "未知", state: str, target: str, tooltip: str = "",
     ) -> None:
         card = QGroupBox(title)
         card.setObjectName(f"stockResearchSummaryFacet_{title}")
@@ -3550,12 +3600,13 @@ class StockResearchReportView(QWidget):
         meta_row = QHBoxLayout()
         meta_row.setContentsMargins(0, 0, 0, 0)
         meta_row.setSpacing(4)
-        date_label = QLabel(date)
+        date_with_frequency = f"{date}｜頻率 {frequency}"
+        date_label = QLabel(date_with_frequency)
         date_label.setObjectName(f"stockResearchSummaryFacetDate_{title}")
-        date_label.setAccessibleName(f"{title}資料日與期間")
+        date_label.setAccessibleName(f"{title}資料日、期間與頻率")
         date_label.setWordWrap(True)
         date_label.setTextFormat(Qt.TextFormat.PlainText)
-        date_label.setToolTip(f"{title}資料日期／期間：{date}")
+        date_label.setToolTip(f"{title}資料日期／期間：{date}；頻率：{frequency}")
         date_label.setStyleSheet(
             f"color: {MIDNIGHT_ANALYST.text_secondary}; font-size: 9pt; padding: 2px 0;"
         )
@@ -3584,8 +3635,8 @@ class StockResearchReportView(QWidget):
             f"color: {MIDNIGHT_ANALYST.text_primary}; font-size: 10pt; font-weight: 600;"
         )
         label.setToolTip(
-            (f"資料日期／期間：{date}\n資料品質／狀態：{state}\n" + tooltip).strip()
-            if tooltip else f"資料日期／期間：{date}\n資料品質／狀態：{state}"
+            (f"資料日期／期間：{date}\n資料頻率：{frequency}\n資料品質／狀態：{state}\n" + tooltip).strip()
+            if tooltip else f"資料日期／期間：{date}\n資料頻率：{frequency}\n資料品質／狀態：{state}"
         )
         card_layout.addWidget(label)
         action_row = QHBoxLayout()
@@ -3604,14 +3655,12 @@ class StockResearchReportView(QWidget):
         button.clicked.connect(lambda _checked=False, key=target: self.focus_section(key))
         action_row.addWidget(button)
         card_layout.addLayout(action_row)
-        index = layout.count()
-        columns = 4 if self.width() >= 1100 else 2 if self.width() >= 650 else 1
-        layout.addWidget(card, index // columns, index % columns)
+        layout.addWidget(card, layout.count(), 0)
 
     def _add_metric_summary_facet(
         self, layout: QGridLayout, title: str, metrics: Sequence[StockMetricDTO],
         target: str, *, missing_text: str = "目前缺件", required_keys: Sequence[str] = (),
-        compact: bool = False,
+        sources: Sequence[StockReportSourceDTO] = (), compact: bool = False,
     ) -> None:
         value, date, state, tooltip = _summary_metric_payload(
             metrics, missing_text, include_all=bool(required_keys) and not compact,
@@ -3631,7 +3680,9 @@ class StockResearchReportView(QWidget):
             value += "\n缺件：" + "、".join(labels.get(key, key) for key in missing_keys)
             state = "部分缺件"
         self._add_summary_facet(
-            layout, title, value=value, date=date, state=state, tooltip=tooltip,
+            layout, title, value=value, date=date,
+            frequency=_source_frequency_text(sources, tuple(item.source_id for item in metrics)),
+            state=state, tooltip=tooltip,
             target=target,
         )
 
@@ -6893,6 +6944,35 @@ def _daily_status_text(value: object) -> str:
     raw = getattr(value, "value", value)
     token = str(raw if raw is not None else "unknown").strip() or "unknown"
     return label if label != token else "狀態待確認"
+
+
+def _source_frequency_text(
+    sources: Sequence[StockReportSourceDTO], source_ids: Sequence[str],
+) -> str:
+    """只在來源身份與頻率唯一時顯示頻率；缺資料不推測更新週期。"""
+    requested_ids = {str(source_id).strip() for source_id in source_ids if str(source_id).strip()}
+    matched = tuple(source for source in sources if source.source_id in requested_ids)
+    frequencies = {source.frequency.strip() for source in matched if source.frequency.strip()}
+    if len(requested_ids) > 1 or len(frequencies) > 1:
+        return "待核對"
+    if not frequencies:
+        return "未知"
+    raw = next(iter(frequencies))
+    normalized = raw.casefold().replace("_", "-").replace(" ", "-")
+    labels = {
+        "daily": "每日",
+        "day": "每日",
+        "weekly": "每週",
+        "week": "每週",
+        "monthly": "每月",
+        "month": "每月",
+        "quarterly": "每季",
+        "quarter": "每季",
+        "yearly": "每年",
+        "annual": "每年",
+        "year": "每年",
+    }
+    return labels.get(normalized, raw)
 
 
 def _summary_metric_payload(

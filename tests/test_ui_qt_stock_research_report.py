@@ -27,6 +27,7 @@ from app_module.watchlist_analysis_service import WatchlistAnalysisDTO
 from app_module.stock_research_report_dtos import (
     StockAdviceSnapshotDTO,
     StockEvidenceEventDTO,
+    StockFundamentalObservationDTO,
     StockMarketStatusEvidenceDTO,
     StockMarketStatusSnapshotDTO,
     StockMetricDTO,
@@ -367,6 +368,99 @@ def test_stock_research_five_question_rounds_change_for_display_and_keeps_exact_
         assert "12,345,678,901,234,567,890.123456789" in (
             view.summary_focus.change_label.accessibleDescription()
         )
+    finally:
+        view.close()
+
+
+def test_stock_research_summary_prioritizes_conclusion_and_next_step() -> None:
+    _app()
+    view = StockResearchReportView(SimpleNamespace())
+    view.enable_product_layout()
+    try:
+        layout = view.summary_focus.layout()
+        assert layout.itemAt(0).widget() is view.summary_focus.conclusion_label
+        assert layout.itemAt(1).widget() is view.summary_focus.next_step_label
+        assert layout.itemAt(2).widget() is view.summary_question_group
+    finally:
+        view.close()
+
+
+def test_stock_research_summary_reflows_questions_and_facets_by_available_width() -> None:
+    _app()
+    view = StockResearchReportView(SimpleNamespace())
+    view.enable_product_layout()
+    try:
+        view._render_summary_facets(_report_for("2330", "100"))
+        view.resize(680, 900)
+        view.show()
+        _app().processEvents()
+        view._arrange_summary_questions()
+        view._arrange_summary_facets()
+        assert view._summary_question_columns == 1
+        assert view._summary_facet_columns == 1
+
+        view.resize(1000, 900)
+        _app().processEvents()
+        view._arrange_summary_facets()
+        assert view._summary_facet_columns == 2
+
+        view.resize(1700, 900)
+        _app().processEvents()
+        view._arrange_summary_facets()
+        assert view._summary_facet_columns == 4
+    finally:
+        view.close()
+
+
+def test_stock_research_summary_facets_keep_date_frequency_and_quality_visible() -> None:
+    _app()
+    view = StockResearchReportView(SimpleNamespace())
+    view.enable_product_layout()
+    report = replace(
+        _report_for("2330", "100"),
+        sources=(
+            StockReportSourceDTO("revenue", "月營收", frequency="monthly"),
+            StockReportSourceDTO("institutional", "法人", frequency="daily"),
+            StockReportSourceDTO("credit", "信用", frequency="daily"),
+            StockReportSourceDTO("tdcc", "集保", frequency="weekly"),
+        ),
+        fundamentals=(StockFundamentalObservationDTO(
+            kind="monthly_revenue", label="月營收", metric_name="revenue",
+            market="twse", period="2026-08", as_of_date="2026-08-31",
+            value=Decimal("100"), unit="TWD", source_id="revenue",
+            source_version="v1", period_basis="monthly_revenue", basis_verified=True,
+            quality="observed",
+        ),),
+        institutional=tuple(StockMetricDTO(
+            key=key, label=key, value=Decimal("1"), unit="股", data_as_of="2026-09-08",
+            source_id="institutional", quality="observed",
+        ) for key in ("foreign_investor_net", "investment_trust_net", "dealer_net")),
+        credit=tuple(StockMetricDTO(
+            key=key, label=key, value=Decimal("1"), unit="股", data_as_of="2026-09-08",
+            source_id="credit", quality="observed",
+        ) for key in ("margin_balance", "short_balance")),
+        shareholding=tuple(StockMetricDTO(
+            key=key, label=key, value=Decimal("1"), unit="bp", data_as_of="2026-09-04",
+            source_id="tdcc", quality="degraded",
+        ) for key in (
+            "large_holder_ratio_bp", "retail_holder_ratio_bp", "dispersion_index_bp",
+        )),
+    )
+    try:
+        view._render_summary_facets(report)
+        for title, date, frequency in (
+            ("營收", "資料日 2026-08-31", "每月"),
+            ("法人", "資料日 2026-09-08", "每日"),
+            ("信用", "資料日 2026-09-08", "每日"),
+            ("集保", "資料日 2026-09-04", "每週"),
+        ):
+            date_label = view.findChild(QLabel, f"stockResearchSummaryFacetDate_{title}")
+            state_label = view.findChild(QLabel, f"stockResearchSummaryFacetState_{title}")
+            assert date_label is not None and date in date_label.text()
+            assert frequency in date_label.text()
+            assert state_label is not None and state_label.text()
+        tdcc_state = view.findChild(QLabel, "stockResearchSummaryFacetState_集保")
+        assert tdcc_state is not None and "降級" in tdcc_state.text()
     finally:
         view.close()
 

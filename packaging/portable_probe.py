@@ -101,8 +101,21 @@ def main() -> None:
             window._select_main_workspace(key); app.processEvents()
             assert window.workspace_stack.currentWidget() is widget
         assert (resource_root/'ui_qt/app_icon.png').is_file()
-        assert identity.display_text in window.windowTitle()
-        assert identity.display_text == window.findChild(QLabel, 'baldrBuildIdentity').text()
+        identity_label = window.findChild(QLabel, 'baldrBuildIdentity')
+        assert identity_label is not None
+        if identity.channel in {'development', 'release'} and identity.source_commit != 'unknown':
+            channel_label = '開發版' if identity.channel == 'development' else '發布版'
+            expected_identity = f"{identity.version.partition('+')[0]}｜{channel_label}"
+        else:
+            expected_identity = '未核實版本｜請檢查程式來源'
+        assert identity_label.text() == expected_identity
+        assert window.windowTitle() == f'baldr · {expected_identity}'
+        identity_tooltip = identity_label.toolTip()
+        assert f'版本：{identity.version}' in identity_tooltip
+        assert f'通道：{identity.channel}' in identity_tooltip
+        assert f'來源 commit：{identity.source_commit}' in identity_tooltip
+        assert f"含未提交變更：{'是' if identity.dirty else '否'}" in identity_tooltip
+        assert f"依賴鎖 SHA-256：{identity.dependency_lock_sha256 or '未知'}" in identity_tooltip
         QTimer.singleShot(1000,window.close)
         QTimer.singleShot(20000,app.quit)
         assert app.exec()==0

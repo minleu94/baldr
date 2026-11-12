@@ -666,10 +666,23 @@ class UnifiedDecisionWorkbenchView(QWidget):
             f"color: {MIDNIGHT_ANALYST.text_secondary}; padding: 2px 4px;"
         )
         self.advice_summary_hint.setVisible(False)
+        self._advice_warning_collapsed_text = "查看資料與資格限制"
+        self.advice_warning_toggle = QToolButton(advice_panel)
+        self.advice_warning_toggle.setObjectName("adviceWarningDetailsToggle")
+        self.advice_warning_toggle.setText(self._advice_warning_collapsed_text)
+        self.advice_warning_toggle.setCheckable(True)
+        self.advice_warning_toggle.setAutoRaise(True)
+        self.advice_warning_toggle.setToolButtonStyle(
+            Qt.ToolButtonStyle.ToolButtonTextBesideIcon
+        )
+        self.advice_warning_toggle.setArrowType(Qt.ArrowType.RightArrow)
+        self.advice_warning_toggle.setAccessibleName("展開資料與資格限制")
+        self.advice_warning_toggle.toggled.connect(self._toggle_advice_warning_status)
         self.advice_warning_status = self._make_state_label()
         self.advice_warning_status.setObjectName("adviceWarningStatus")
         self.advice_warning_status.setTextFormat(Qt.PlainText)
         self.advice_warning_status.setTextInteractionFlags(Qt.TextSelectableByMouse)
+        self.advice_warning_status.setVisible(False)
         self.advice_recommendation_table = self._make_table(self.advice_recommendation_model)
         self.advice_candidate_table = self._make_table(self.advice_candidate_model)
         self.advice_portfolio_table = self._make_table(self.advice_portfolio_model)
@@ -712,6 +725,7 @@ class UnifiedDecisionWorkbenchView(QWidget):
         advice_panel.layout.addWidget(self.advice_summary_metrics)
         advice_panel.layout.addWidget(self.advice_summary)
         advice_panel.layout.addWidget(self.advice_summary_hint)
+        advice_panel.layout.addWidget(self.advice_warning_toggle)
         advice_panel.layout.addWidget(self.advice_warning_status)
         self.paper_account_context_label = self._make_state_label()
         self.paper_account_context_label.setObjectName("paperAccountContextLabel")
@@ -4505,8 +4519,20 @@ class UnifiedDecisionWorkbenchView(QWidget):
         self.advice_selection_card.setVisible(False)
         self.advice_warning_status.setText("")
         self.advice_warning_status.setToolTip("")
+        self.advice_warning_toggle.blockSignals(True)
+        self.advice_warning_toggle.setChecked(False)
+        self.advice_warning_toggle.blockSignals(False)
+        self._advice_warning_collapsed_text = (
+            f"查看資料與資格限制（{len(warnings)}）"
+            if warnings else "查看資料與資格限制"
+        )
+        self.advice_warning_toggle.setText(self._advice_warning_collapsed_text)
+        self.advice_warning_toggle.setVisible(
+            state not in {"WAITING_FOR_ADVICE_DTO", "ADVICE_DTO_ERROR"}
+            and (bool(warnings) or state in {"NO_ELIGIBLE_ADVICE", "NO_NEW_POSITION"})
+        )
         self.advice_summary.setVisible(True)
-        self.advice_warning_status.setVisible(True)
+        self.advice_warning_status.setVisible(False)
         self.nav_to_update_btn.setVisible(True)
         self.nav_to_recommend_btn.setVisible(True)
         self.advice_recommendation_table.setVisible(False)
@@ -4663,6 +4689,20 @@ class UnifiedDecisionWorkbenchView(QWidget):
         elif state == "READY":
             self.advice_empty_widget.setVisible(False)
             self.advice_summary_hint.setVisible(True)
+
+    def _toggle_advice_warning_status(self, expanded: bool) -> None:
+        self.advice_warning_status.setVisible(bool(expanded))
+        self.advice_warning_toggle.setArrowType(
+            Qt.ArrowType.DownArrow if expanded else Qt.ArrowType.RightArrow
+        )
+        self.advice_warning_toggle.setText(
+            "收合資料與資格限制"
+            if expanded
+            else self._advice_warning_collapsed_text
+        )
+        self.advice_warning_toggle.setAccessibleName(
+            "收合資料與資格限制" if expanded else "展開資料與資格限制"
+        )
 
     def _toggle_advice_technical_diagnostics(self, expanded: bool) -> None:
         self.advice_technical_diagnostics_text.setVisible(expanded)

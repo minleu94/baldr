@@ -300,6 +300,13 @@ def test_workbench_advice_loading_empty_and_error_states_keep_plain_language_and
     assert "1 則限制" in empty_text
     assert raw_diagnostic not in empty_text
     assert source_warning in view.advice_warning_status.text()
+    assert view.advice_warning_toggle.text() == "查看資料與資格限制（1）"
+    assert view.advice_warning_status.isHidden()
+    view.advice_warning_toggle.click()
+    assert not view.advice_warning_status.isHidden()
+    assert view.advice_warning_toggle.text() == "收合資料與資格限制"
+    view.advice_warning_toggle.click()
+    assert view.advice_warning_status.isHidden()
     assert view.advice_technical_diagnostics_button.isChecked() is False
     assert view.advice_technical_diagnostics_text.isHidden()
 
@@ -351,7 +358,7 @@ def test_home_summary_cards_do_not_repeat_unknown_dto_wait_state() -> None:
             portfolio_summary="未知",
         )
         view.render_dashboard(replace(_empty_dashboard(), daily_evidence=stale))
-        assert view.daily_journey_section_title.text() == "研究概況"
+        assert view.daily_journey_section_title.text() == "今日研究概況"
         assert "2026-07-06" in view.daily_conclusion_label.text()
         assert "過期" in view.daily_state_label.text()
 

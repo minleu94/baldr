@@ -2200,6 +2200,24 @@ def test_workbench_today_action_center_prioritizes_data_and_uses_navigation_only
     assert clicked == ["update", "recommendation"]
 
 
+def test_workbench_home_keeps_primary_action_visible_and_collapses_detail_stream() -> None:
+    app()
+    view = UnifiedDecisionWorkbenchView(
+        dashboard=_empty_dashboard(),
+        auto_refresh=False,
+    )
+
+    assert view.primary_action_button.text() == "先確認資料狀態"
+    home_layout = view.overview_scroll_area.widget().layout()
+    assert home_layout.indexOf(view.today_action_panel) < home_layout.indexOf(
+        view.daily_investment_journey_panel
+    )
+    assert not view.home_secondary_panel.isAncestorOf(view.today_action_panel)
+    assert view.home_secondary_panel.is_collapsed()
+    assert view.daily_journey_details_panel.is_collapsed()
+    assert view.daily_conclusion_label.text() == "研究狀態：等待工作台資料載入。"
+
+
 def test_workbench_today_action_center_prioritizes_existing_portfolio_review() -> None:
     app()
     clicked: list[str] = []

@@ -1506,9 +1506,9 @@ class UnifiedDecisionWorkbenchView(QWidget):
         ):
             secondary_layout.addWidget(widget)
         secondary_layout.addLayout(self.home_research_actions_layout)
-        for widget in (self.today_action_panel, self.position_health_panel):
-            secondary_layout.addWidget(widget)
+        secondary_layout.addWidget(self.position_health_panel)
 
+        root_content_layout.addWidget(self.today_action_panel)
         for widget in (
             self.daily_investment_journey_panel,
             self.priority_banner,
@@ -2575,6 +2575,19 @@ class UnifiedDecisionWorkbenchView(QWidget):
         self.daily_state_label = self._make_state_label()
         panel.layout.addWidget(self.daily_state_label)
 
+        self.daily_journey_details_panel = CollapsibleSectionPanel(
+            "市場數據、候選與證據詳情", collapsed=True
+        )
+        self.daily_journey_details_panel.setObjectName("dailyJourneyDetails")
+        self.daily_journey_details_panel.toggle_button.setAccessibleName(
+            "展開市場數據、候選與證據詳情"
+        )
+        self.daily_journey_details_panel.toggle_button.setToolTip(
+            "展開市場廣度、產業與候選摘要，以及來源證據；診斷資料仍在進階追蹤。"
+        )
+        panel.layout.addWidget(self.daily_journey_details_panel)
+        journey_details_layout = self.daily_journey_details_panel.content_layout
+
         metrics_row = QWidget()
         self.daily_metrics_layout = QHBoxLayout(metrics_row)
         self.daily_metrics_layout.setContentsMargins(0, 0, 0, 0)
@@ -2653,11 +2666,11 @@ class UnifiedDecisionWorkbenchView(QWidget):
             )
             card.value_label.setWordWrap(True)
             self.daily_metrics_layout.addWidget(card, 1)
-        panel.layout.addWidget(metrics_row)
+        journey_details_layout.addWidget(metrics_row)
 
         self.daily_journey_label = self._make_state_label()
         self.daily_journey_label.setObjectName("dailyJourneySummary")
-        panel.layout.addWidget(self.daily_journey_label)
+        journey_details_layout.addWidget(self.daily_journey_label)
 
         self.daily_journey_status_cards: dict[str, tuple[QFrame, QLabel]] = {}
         journey_status_row = QWidget()
@@ -2693,7 +2706,7 @@ class UnifiedDecisionWorkbenchView(QWidget):
             card_layout.addWidget(value)
             journey_status_layout.addWidget(card, 1)
             self.daily_journey_status_cards[key] = (card, value)
-        panel.layout.addWidget(journey_status_row)
+        journey_details_layout.addWidget(journey_status_row)
 
         self.daily_candidate_detail_label = QLabel("個股研究候選：等待來源。")
         self.daily_candidate_detail_label.setWordWrap(True)
@@ -2704,7 +2717,7 @@ class UnifiedDecisionWorkbenchView(QWidget):
             f"border: 1px solid {MIDNIGHT_ANALYST.border}; "
             f"border-radius: {MIDNIGHT_ANALYST.radius_panel}px; padding: 8px;"
         )
-        panel.layout.addWidget(self.daily_candidate_detail_label)
+        journey_details_layout.addWidget(self.daily_candidate_detail_label)
 
         source_details_row = QWidget()
         self.daily_source_details_row = source_details_row
@@ -2735,7 +2748,7 @@ class UnifiedDecisionWorkbenchView(QWidget):
         self.daily_detail_button.toggled.connect(self._toggle_daily_detail)
         source_details_layout.addWidget(self.daily_detail_button)
         source_details_layout.addStretch(1)
-        panel.layout.addWidget(source_details_row)
+        journey_details_layout.addWidget(source_details_row)
 
         candidate_selector_row = QWidget()
         self.home_candidate_selector_row = candidate_selector_row
@@ -2756,7 +2769,7 @@ class UnifiedDecisionWorkbenchView(QWidget):
         )
         candidate_selector_layout.addWidget(candidate_selector_label)
         candidate_selector_layout.addWidget(self.daily_candidate_selector, 1)
-        panel.layout.addWidget(candidate_selector_row)
+        journey_details_layout.addWidget(candidate_selector_row)
 
         actions_row = QWidget()
         self.daily_action_row = actions_row
@@ -2798,7 +2811,7 @@ class UnifiedDecisionWorkbenchView(QWidget):
         saved_result_layout.addWidget(self.daily_saved_result_button)
         saved_result_layout.addStretch(1)
         self.daily_saved_result_row.hide()
-        panel.layout.addWidget(self.daily_saved_result_row)
+        journey_details_layout.addWidget(self.daily_saved_result_row)
         self.daily_watchlist_button = QPushButton("查看既有觀察清單")
         self.daily_watchlist_button.setProperty("variant", "secondary")
         self.daily_watchlist_button.setAccessibleName("查看既有觀察清單")
@@ -2831,13 +2844,13 @@ class UnifiedDecisionWorkbenchView(QWidget):
         ):
             self.daily_action_layout.addWidget(button)
         self.daily_action_layout.addStretch()
-        panel.layout.addWidget(actions_row)
+        journey_details_layout.addWidget(actions_row)
 
         self.daily_trace_label = self._make_detail_box()
         self.daily_trace_label.setObjectName("dailyJourneyTrace")
         self.daily_trace_label.setTextFormat(Qt.RichText)
         self.daily_trace_label.setVisible(False)
-        panel.layout.addWidget(self.daily_trace_label)
+        journey_details_layout.addWidget(self.daily_trace_label)
         self.daily_trace_advanced_panel = CollapsibleSectionPanel(
             "進階追蹤：來源 ID、事件與診斷", collapsed=True
         )
@@ -2849,7 +2862,7 @@ class UnifiedDecisionWorkbenchView(QWidget):
             self.daily_trace_advanced_text
         )
         self.daily_trace_advanced_panel.setVisible(False)
-        panel.layout.addWidget(self.daily_trace_advanced_panel)
+        journey_details_layout.addWidget(self.daily_trace_advanced_panel)
         panel.setObjectName("dailyInvestmentJourney")
         self.daily_investment_journey_panel = panel
         parent_layout.addWidget(panel)

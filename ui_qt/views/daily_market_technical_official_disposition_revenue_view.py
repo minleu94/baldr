@@ -139,6 +139,14 @@ from ui_qt.technical_official_revenue_research_presenter_v2 import (
     revenue_row_cells_v2,
 )
 from ui_qt.views.revenue_stock_research_origin import RevenueStockResearchOrigin
+from ui_qt.views.screener_workflow_contract import (
+    ScreenerQueryState,
+    ScreenerSourceState,
+    ScreenerWorkflowStage,
+    ScreenerVersionIdentity,
+    ScreenerWorkflowSnapshot,
+)
+from ui_qt.widgets.theme_widgets import CollapsibleSectionPanel
 
 _RecipeBase = DailyMarketTechnicalOfficialDispositionRevenueSavedRecipeV1 | DailyMarketTechnicalOfficialDispositionRevenueSavedRecipeV2
 _Recipe = _RecipeBase | DailyMarketTechnicalOfficialDispositionRevenueArchivedSavedRecipeV3
@@ -293,6 +301,14 @@ class _Conditions:
     condition_combine_mode: Literal["AND", "OR"]
     unknown_policy: UnknownPolicy
     sort_clauses: tuple[DailyMarketTechnicalOfficialDispositionMaSortClauseV1, ...]
+
+
+def _date_label(value: object) -> str | None:
+    isoformat = getattr(value, "isoformat", None)
+    if callable(isoformat):
+        rendered = isoformat()
+        return rendered if isinstance(rendered, str) and rendered else None
+    return value if isinstance(value, str) and value else None
 
 
 @dataclass(frozen=True, slots=True)
@@ -769,7 +785,14 @@ class DailyMarketTechnicalOfficialDispositionRevenueView(QWidget):
         self._worker_kind = ""
         self._worker_apply: Callable[[object], None] | None = None
         self._closing = False
+        self._workflow_source_state = "not_loaded"
+        self._workflow_query_state = "not_ready"
+        self._workflow_query_in_flight = False
+        self._workflow_control_baseline: tuple[_Conditions, int] | None = None
+        self._workflow_conditions_dirty: bool | None = None
+        self._workflow_source_context_baseline: tuple[str | None, ...] | None = None
         self._build_ui()
+        self._connect_workflow_dirty_signals()
         self._set_status(
             "每日來源設定已載入；請明示 F17 保存資料夾、版本參照保存資料夾與 operation 暫存資料夾，再選保存版本核驗。"
             if self.daily_source_config_v2 is not None else
@@ -805,6 +828,259 @@ class DailyMarketTechnicalOfficialDispositionRevenueView(QWidget):
     @property
     def comparison_basket(self) -> tuple[tuple[str, int], ...]:
         return tuple((item.stock_code, item.page_index) for item in self._basket)
+
+    def screener_workflow_snapshot(self) -> ScreenerWorkflowSnapshot:
+        """將本頁現有權威狀態投影給共用選股工作區。"""
+
+        result, source, page = self._result, self._source, self._page
+        selected: ScreenerVersionIdentity | None = None
+        index = self.catalog_list.currentRow()
+        if 0 <= index < len(self._catalog_entries):
+            metadata = self._catalog_entries[index].metadata
+            if metadata is not None:
+                # 候選只具 F17 metadata 身份；月營收 exact pin 尚未核驗，
+                # 因此不提供可與完整結果版本比較的 identity。
+                selected = ScreenerVersionIdentity(
+                    label="保存候選（月營收版本待核對）",
+                    decision_date=_date_label(metadata.decision_date_label),
+                    identity=None,
+                )
+
+        result_version: ScreenerVersionIdentity | None = None
+        quality: str | None = None
+        if result is not None and source is not None and page is not None:
+            query = result.query
+            f17_query = query.ma_query.f17_query
+            data_date = _date_label(getattr(f17_query, "decision_date", None))
+            source_identity = self._source_identity_sha256()
+            result_version = ScreenerVersionIdentity(
+                label="已核驗月營收研究版本",
+                decision_date=data_date,
+                identity=source_identity,
+            )
+            quality = "月營收可得時間未知；僅供目前研究"
+        source_state = self._workflow_source_state
+        if result_version is not None:
+            source_state = (
+                "degraded"
+                if getattr(result, "result_status", None) != "complete"
+                or getattr(result, "official_source_coverage_status", None) != "complete"
+                else "verified"
+            )
+
+        conditions_summary = self._workflow_conditions_summary_from_controls()
+        conditions_changed = (
+            self._workflow_conditions_dirty
+            if result is not None and self._workflow_control_baseline is not None
+            else None
+        )
+
+        query_state = self._workflow_query_state
+        visible_count = getattr(getattr(result, "counts", None), "visible_count", None)
+        visible_summary = (
+            f"政策後可見 {visible_count} 檔"
+            if type(visible_count) is int and visible_count >= 0
+            else "政策後可見筆數未提供"
+        )
+        data_date = result_version.decision_date if result_version is not None else None
+        results_summary = (
+            f"決策日 {data_date or '未提供'}；{visible_summary}。"
+            "依當次未知政策，結果可能含無法判定的股票。"
+            "月營收可得時間未知；僅供目前研究。"
+            if result_version is not None
+            else "尚無已核驗查詢結果。"
+        )
+        if result_version is not None:
+            source_summary = f"結果沿用已核驗版本；決策日 {result_version.decision_date or '未提供'}。"
+        else:
+            source_summary = "目前沒有已核驗版本。"
+        current_source_context = self._workflow_source_context()
+        if (
+            result_version is not None
+            and self._workflow_source_context_baseline is not None
+            and current_source_context != self._workflow_source_context_baseline
+        ):
+            source_summary += "來源模式或外部路徑已變更；目前仍顯示原結果。"
+        if selected is not None:
+            source_summary += (
+                f" 選取候選：決策日 {selected.decision_date or '未提供'}；"
+                "月營收版本尚未核對。"
+            )
+        return ScreenerWorkflowSnapshot(
+            source_state=cast(ScreenerSourceState, source_state),
+            source_summary=source_summary,
+            workflow_mode="configure_then_verify_query",
+            result_version=result_version,
+            selected_version=selected,
+            quality=quality,
+            conditions_summary=conditions_summary,
+            conditions_changed=conditions_changed,
+            query_state=cast(ScreenerQueryState, query_state),
+            results_summary=results_summary,
+        )
+
+    def screener_workflow_target(self, stage: ScreenerWorkflowStage) -> QWidget | None:
+        if stage == "source":
+            return self.catalog_list if self._catalog_entries else self.choose_root_button
+        if stage == "conditions":
+            return self.yoy_filter_enabled
+        if stage == "results":
+            return self.results_table
+        return None
+
+    def screener_workflow_open(self, stage: ScreenerWorkflowStage) -> bool:
+        """只展開並定位既有控件；不選取候選、不核驗也不執行查詢。"""
+
+        target = self.screener_workflow_target(stage)
+        if target is None:
+            return False
+        if stage == "source":
+            self._expand_workflow_section("screenerSourcePreparationDisclosure")
+            self.source_setup_toggle.setChecked(True)
+        elif stage == "conditions":
+            self._expand_workflow_section("screenerAdvancedConditionsDisclosure")
+            self.query_controls_toggle.setChecked(True)
+        elif stage == "results":
+            self.results_stack.setCurrentIndex(0)
+        target.setFocus()
+        self.page_scroll.ensureWidgetVisible(target)
+        return True
+
+    def _expand_workflow_section(self, object_name: str) -> None:
+        panel = self.findChild(CollapsibleSectionPanel, object_name)
+        if panel is not None and panel.is_collapsed():
+            panel.toggle_button.click()
+
+    def _workflow_conditions_summary_from_controls(self) -> str:
+        groups: list[str] = []
+        if any(check.isChecked() for checks in self.rule_state_checks.values() for check in checks.values()):
+            groups.append("技術條件")
+        if any(check.isChecked() for check in self.ma_state_checks.values()):
+            groups.append("四均線")
+        if self.yoy_filter_enabled.isChecked():
+            threshold = self.yoy_threshold_input.text().strip()
+            groups.append(f"月營收 YoY ≥ {threshold}%" if threshold else "月營收 YoY 門檻待填")
+        policy_labels = {
+            "include": "群組整體判讀未知時依政策納入；外層限制仍適用",
+            "exclude": "群組整體判讀未知時依政策排除；外層限制仍適用",
+            "only": "僅納入群組整體判讀未知；外層限制仍適用",
+        }
+        policy = self.unknown_policy_box.currentData()
+        policy_text = policy_labels.get(policy, "資料狀態政策待確認")
+        group_text = "、".join(groups) if groups else "未啟用條件群組"
+        combine = self.condition_combine_box.currentData()
+        return (
+            f"{group_text}；群組合併 {combine}；{policy_text}。"
+            "詳細規則與外層限制可在本頁檢視。"
+        )
+
+    def screener_workflow_execute(self) -> bool:
+        """只在現有 exact 核驗結果仍有完整查詢設定時重查。"""
+
+        if (
+            self._closing
+            or not self._can_start()
+            or self._source is None
+            or self._recipe is None
+            or self._query is None
+            or self._result is None
+            or self._page is None
+        ):
+            self._set_status("目前沒有可沿用的已核驗來源；請在來源頁明確選取並核驗候選。")
+            return False
+        if self._source.mode in ("daily_v2", "daily_archived_v3"):
+            if (
+                self.daily_source_config_v2 is None
+                or self.daily_source_config_v2.use_archived_sources
+                != (self._source.mode == "daily_archived_v3")
+                or self.monthly_artifact_root is None
+                or self.operation_root_parent is None
+                or not self.monthly_artifact_root.is_dir()
+                or not self.operation_root_parent.is_dir()
+                or not Path(self._source.bundle_output_root).is_dir()
+                or (
+                    self.daily_source_config_v2.reader is None
+                    and self.daily_source_config_v2.exact_reader_factory is None
+                )
+            ):
+                self._set_status("每日來源的 exact reader 或暫存設定目前不可用，未執行查詢。")
+                return False
+        elif (
+            self.monthly_reference_path is None
+            or self.operation_root_parent is None
+            or not self.monthly_reference_path.is_file()
+            or not self.operation_root_parent.is_dir()
+            or not Path(self._source.bundle_output_root).is_dir()
+        ):
+            self._set_status("月營收參照或 operation 暫存設定目前不可用，未執行查詢。")
+            return False
+        self.apply_filters()
+        return self._workflow_query_in_flight
+
+    def _begin_workflow_query(self) -> None:
+        self._workflow_query_in_flight = True
+        self._workflow_query_state = "running"
+        if self._result is None:
+            self._workflow_source_state = "loading"
+
+    def _connect_workflow_dirty_signals(self) -> None:
+        for check in self.scope_checks.values():
+            check.stateChanged.connect(self._mark_workflow_conditions_dirty)
+        for checks in self.rule_state_checks.values():
+            for check in checks.values():
+                check.stateChanged.connect(self._mark_workflow_conditions_dirty)
+        for check in (
+            self.market_filter_enabled,
+            self.disposal_filter_enabled,
+            self.stock_filter_enabled,
+            self.yoy_filter_enabled,
+            *self.market_checks.values(),
+            *self.disposal_checks.values(),
+            *self.ma_state_checks.values(),
+        ):
+            check.stateChanged.connect(self._mark_workflow_conditions_dirty)
+        for combo in (self.technical_combine_box, self.condition_combine_box, self.unknown_policy_box):
+            combo.currentIndexChanged.connect(self._mark_workflow_conditions_dirty)
+        self.stock_code_input.textChanged.connect(self._mark_workflow_conditions_dirty)
+        self.stock_code_input.inputRejected.connect(self._mark_workflow_conditions_dirty)
+        self.yoy_threshold_input.textChanged.connect(self._mark_workflow_conditions_dirty)
+        self.page_size_box.valueChanged.connect(self._mark_workflow_conditions_dirty)
+
+    def _mark_workflow_conditions_dirty(self, *_args: object) -> None:
+        if self._workflow_control_baseline is not None:
+            self._workflow_conditions_dirty = True
+
+    def _capture_workflow_control_baseline(self) -> None:
+        try:
+            self._workflow_control_baseline = (
+                self._read_conditions(),
+                self.page_size_box.value(),
+            )
+        except (TypeError, ValueError):
+            self._workflow_control_baseline = None
+            self._workflow_conditions_dirty = None
+        else:
+            self._workflow_conditions_dirty = False
+
+    def _workflow_source_context(self) -> tuple[str | None, ...] | None:
+        if self._source is None:
+            return None
+        daily_config = self.daily_source_config_v2
+        if daily_config is None:
+            configured_mode = "legacy_v1"
+        else:
+            configured_mode = "daily_archived_v3" if daily_config.use_archived_sources else "daily_v2"
+        return (
+            self._source.mode,
+            self._source.bundle_identity_sha256,
+            self._source.manifest_sha256,
+            self._source.bundle_output_root,
+            str(self.bundle_output_root) if self.bundle_output_root is not None else None,
+            str(self.monthly_reference_path) if self.monthly_reference_path is not None else None,
+            str(self.monthly_artifact_root) if self.monthly_artifact_root is not None else None,
+            str(self.operation_root_parent) if self.operation_root_parent is not None else None,
+            configured_mode,
+        )
 
     def _build_ui(self) -> None:
         outer = QVBoxLayout(self)
@@ -1259,6 +1535,8 @@ class DailyMarketTechnicalOfficialDispositionRevenueView(QWidget):
         field_box.currentIndexChanged.connect(
             lambda _index, f=field_box, d=direction_box: self._sync_stock_sort_direction(f, d)
         )
+        field_box.currentIndexChanged.connect(self._mark_workflow_conditions_dirty)
+        direction_box.currentIndexChanged.connect(self._mark_workflow_conditions_dirty)
         row_layout.addWidget(field_box, 0, 0)
         row_layout.addWidget(direction_box, 0, 1)
         row_layout.addWidget(remove_button, 0, 2)
@@ -1279,6 +1557,7 @@ class DailyMarketTechnicalOfficialDispositionRevenueView(QWidget):
             return
         if controls not in self.sort_rows:
             return
+        self._mark_workflow_conditions_dirty()
         self.sort_rows.remove(controls)
         self.sort_rows_layout.removeWidget(controls[3])
         controls[3].deleteLater()
@@ -1288,6 +1567,7 @@ class DailyMarketTechnicalOfficialDispositionRevenueView(QWidget):
         if len(self.sort_rows) >= 34:
             self._set_status("排序欄已達方法上限。")
             return
+        self._mark_workflow_conditions_dirty()
         self._add_sort_clause_row("stock_code", "asc")
 
     def _refresh_policy_controls(self, *_args: object) -> None:
@@ -1468,6 +1748,9 @@ class DailyMarketTechnicalOfficialDispositionRevenueView(QWidget):
         self.catalog_list.blockSignals(False)
 
     def open_selected_candidate(self) -> None:
+        if not self._can_start():
+            self._set_status("已有背景工作或畫面正在關閉，暫時不能核驗來源。")
+            return
         index = self.catalog_list.currentRow()
         if not 0 <= index < len(self._catalog_entries):
             self._set_status("請明確選取一個可嘗試核驗的 F17 保存版本。")
@@ -1502,9 +1785,11 @@ class DailyMarketTechnicalOfficialDispositionRevenueView(QWidget):
             if artifact_root is None:
                 self._set_status("需選擇每日版本參照保存資料夾，且須與來源及 operation 資料夾分開。")
                 return
-            self._start_v2_open("核驗每日快照並執行全母體查詢", lambda cancel: _open_daily_v2(
+            accepted = self._start_v2_open("核驗每日快照並執行全母體查詢", lambda cancel: _open_daily_v2(
                 source, conditions, config, operation_parent, artifact_root, page_size, cancel,
             ))
+            if accepted:
+                self._begin_workflow_query()
             return
 
         def task(cancel_callback: Callable[[], object] | None = None) -> _OpenedQuery:
@@ -1524,7 +1809,8 @@ class DailyMarketTechnicalOfficialDispositionRevenueView(QWidget):
                 cancel_callback=cancel_callback,
             )
 
-        self._start_task("核驗雙來源並執行全母體查詢", task, self._apply_opened_query)
+        if self._start_task("核驗雙來源並執行全母體查詢", task, self._apply_opened_query):
+            self._begin_workflow_query()
 
     def _read_conditions(self) -> _Conditions:
         scopes = tuple(scope for scope in _SCOPE_ORDER if self.scope_checks[scope].isChecked())
@@ -1612,6 +1898,9 @@ class DailyMarketTechnicalOfficialDispositionRevenueView(QWidget):
         )
 
     def apply_filters(self) -> None:
+        if not self._can_start():
+            self._set_status("已有背景工作或畫面正在關閉，暫時不能查詢。")
+            return
         if self.operation_root_parent is None:
             self._set_status("需選擇已存在的 operation 暫存父資料夾。")
             return
@@ -1639,7 +1928,8 @@ class DailyMarketTechnicalOfficialDispositionRevenueView(QWidget):
                 if cancel():
                     raise ValueError("technical_official_revenue_view_cancelled")
                 return _open_daily_v2(source, conditions, config, parent, artifact_root, page_size, cancel, reader=reader)
-            self._start_v2_open("沿同一每日 cohort 重新查詢", open_filtered)
+            if self._start_v2_open("沿同一每日 cohort 重新查詢", open_filtered):
+                self._begin_workflow_query()
             return
 
         def task(cancel_callback: Callable[[], object] | None = None) -> _OpenedQuery:
@@ -1652,7 +1942,8 @@ class DailyMarketTechnicalOfficialDispositionRevenueView(QWidget):
                 cancel_callback=cancel_callback,
             )
 
-        self._start_task("沿保存雙來源重新核驗並全域查詢", task, self._apply_opened_query)
+        if self._start_task("沿保存雙來源重新核驗並全域查詢", task, self._apply_opened_query):
+            self._begin_workflow_query()
 
     def clear_filters(self) -> None:
         for check in self.scope_checks.values():
@@ -1771,6 +2062,14 @@ class DailyMarketTechnicalOfficialDispositionRevenueView(QWidget):
         self._result = value.result
         self._page_request = value.page_request
         self._page = value.page
+        self._workflow_source_state = (
+            "degraded"
+            if value.result.result_status != "complete"
+            or value.result.official_source_coverage_status != "complete"
+            else "verified"
+        )
+        self._workflow_query_state = "complete"
+        self._workflow_query_in_flight = False
         self._selected_row = None
         self._clear_basket()
         self._apply_query_controls(value.query, value.page_request)
@@ -1788,6 +2087,9 @@ class DailyMarketTechnicalOfficialDispositionRevenueView(QWidget):
             "每日 cohort 小時已核驗；官方與整體 F17 可用時間仍未知、current-only、非歷史 PIT。"
             if value.source.mode in ("daily_v2", "daily_archived_v3") else "來源已 exact 核驗；官方／月營收可用時間仍未知、current-only、非歷史 PIT。"
         )
+        # 只有整個結果投影與控制項回填成功後才更新基準；失敗／取消保留舊基準。
+        self._workflow_source_context_baseline = self._workflow_source_context()
+        self._capture_workflow_control_baseline()
 
     def _render_page(self, *, replace_table: bool = True) -> None:
         page = self._page
@@ -2238,6 +2540,7 @@ class DailyMarketTechnicalOfficialDispositionRevenueView(QWidget):
         return self._start_v2_open("核驗收藏原封存快照與固定版本", open_saved, project_saved)
 
     def _page_size_changed(self, _value: int) -> None:
+        self._mark_workflow_conditions_dirty()
         if self._basket:
             self._clear_basket()
 
@@ -2248,6 +2551,12 @@ class DailyMarketTechnicalOfficialDispositionRevenueView(QWidget):
         self._result = None
         self._page_request = None
         self._page = None
+        self._workflow_source_state = "not_loaded"
+        self._workflow_query_state = "not_ready"
+        self._workflow_query_in_flight = False
+        self._workflow_control_baseline = None
+        self._workflow_conditions_dirty = None
+        self._workflow_source_context_baseline = None
         self._selected_row = None
         self._clear_basket()
         self.results_stack.setCurrentIndex(0)
@@ -2331,10 +2640,10 @@ class DailyMarketTechnicalOfficialDispositionRevenueView(QWidget):
             return False
         return True
 
-    def _start_task(self, kind: str, task: Callable[..., object], apply: Callable[[object], None]) -> None:
+    def _start_task(self, kind: str, task: Callable[..., object], apply: Callable[[object], None]) -> bool:
         if not self._can_start():
             self._set_status("已有背景工作；請等待或合作取消後再操作。")
-            return
+            return False
         self._revision += 1
         token = self._revision
         worker = TaskWorker(task)
@@ -2354,6 +2663,7 @@ class DailyMarketTechnicalOfficialDispositionRevenueView(QWidget):
         self._set_controls_busy(True)
         self._set_status(f"背景工作中：{kind}…")
         worker.start()
+        return True
 
     def _set_controls_busy(self, busy: bool) -> None:
         for widget in (
@@ -2389,6 +2699,7 @@ class DailyMarketTechnicalOfficialDispositionRevenueView(QWidget):
 
     def _task_finished(self, token: int, value: object) -> None:
         kind, apply = self._worker_kind, self._worker_apply
+        workflow_query = self._workflow_query_in_flight
         if self._finish_task(token):
             try:
                 if apply is not None:
@@ -2396,21 +2707,42 @@ class DailyMarketTechnicalOfficialDispositionRevenueView(QWidget):
                 self.operationSettled.emit(kind, True)
             except Exception as exc:
                 self._set_status(f"結果未套用，保留目前已核內容：{exc}")
+                if workflow_query:
+                    self._workflow_query_in_flight = False
+                    self._workflow_query_state = "failed"
+                    if self._result is None:
+                        self._workflow_source_state = "failed"
                 self.operationSettled.emit(kind, False)
+            else:
+                if workflow_query and self._workflow_query_state == "running":
+                    self._workflow_query_in_flight = False
+                    self._workflow_query_state = "complete"
         else:
             self.operationSettled.emit(kind, False)
 
     def _task_error(self, token: int, message: str) -> None:
         kind = self._worker_kind
+        workflow_query = self._workflow_query_in_flight
         if self._finish_task(token):
             first_line = message.splitlines()[0] if message else "背景工作失敗"
             self._set_status(f"{kind} 失敗；保留目前已核結果：{first_line}")
+            if workflow_query:
+                self._workflow_query_in_flight = False
+                self._workflow_query_state = "failed"
+                if self._result is None:
+                    self._workflow_source_state = "failed"
         self.operationSettled.emit(kind, False)
 
     def _task_cancelled(self, token: int) -> None:
         kind = self._worker_kind
+        workflow_query = self._workflow_query_in_flight
         if self._finish_task(token):
             self._set_status(f"{kind} 已取消；目前結果維持不變。")
+            if workflow_query:
+                self._workflow_query_in_flight = False
+                self._workflow_query_state = "cancelled"
+                if self._result is None:
+                    self._workflow_source_state = "cancelled"
         self.operationSettled.emit(kind, False)
 
     def cancel_current_operation(self) -> None:

@@ -32,8 +32,10 @@ from ui_qt.views.daily_market_technical_universe_price_view_v1 import (
     DailyMarketTechnicalUniversePriceV1View,
     _parse_stock_filter,
 )
+from ui_qt.views.screener_workflow_contract import same_screener_version
 from ui_qt.views.recommendation_view import _CurrentPageSizeTabWidget
 from ui_qt.widgets.layout_helpers import create_scroll_area
+from ui_qt.widgets.theme_widgets import CollapsibleSectionPanel
 import ui_qt.views.daily_market_technical_universe_price_view_v1 as price_view_module
 
 
@@ -278,6 +280,159 @@ def test_narrow_result_area_keeps_price_apply_reachable_and_inputs_on_resize(
         view.begin_shutdown()
         _wait(app, lambda: view.workers_remaining == 0, timeout_seconds=15)
         host.close()
+
+
+def test_screener_workflow_requires_strict_source_and_open_only_reveals_controls(
+    app: QApplication,
+    exact_price_store: dict[str, Any],
+) -> None:
+    view = DailyMarketTechnicalUniversePriceV1View(exact_price_store["store_root"])
+    panel = CollapsibleSectionPanel("收合的來源區", collapsed=True)
+    panel.content_layout.addWidget(view)
+    panel.show()
+    app.processEvents()
+    try:
+        view.refresh_sources()
+        _wait(app, lambda: not view.busy)
+        view.sources.setCurrentIndex(_entry_index(view, "complete"))
+
+        snapshot = view.screener_workflow_snapshot()
+        assert snapshot.source_state == "unknown"
+        assert snapshot.result_version is None
+        assert snapshot.selected_version is not None
+        assert snapshot.query_state == "not_ready"
+        assert "尚未核驗" in (snapshot.quality or "")
+
+        selected_index = view.sources.currentIndex()
+        assert view.screener_workflow_open("source") is True
+        assert panel.is_collapsed() is False
+        panel.set_collapsed(True)
+        view.query_controls_toggle.setChecked(False)
+        assert view.screener_workflow_open("conditions") is True
+        assert panel.is_collapsed() is False
+        assert view.sources.currentIndex() == selected_index
+        assert view.current_query is None
+        assert view.busy is False
+        assert view.controls_group.isVisible()
+        assert view.screener_workflow_execute() is False
+        assert view.busy is False
+    finally:
+        view.begin_shutdown()
+        panel.close()
+
+
+def test_screener_workflow_keeps_old_result_when_candidate_differs(
+    app: QApplication,
+    exact_price_store: dict[str, Any],
+) -> None:
+    view = DailyMarketTechnicalUniversePriceV1View(exact_price_store["store_root"])
+    view.show()
+    app.processEvents()
+    try:
+        view.refresh_sources()
+        _wait(app, lambda: not view.busy)
+        original_index = _entry_index(view, "complete")
+        assert original_index >= 0
+        original_entry = view.sources.itemData(original_index)
+        view.sources.setCurrentIndex(original_index)
+        view.load_selected_source()
+        _wait(app, lambda: not view.busy)
+        assert view.current_page is not None
+        same_source_snapshot = view.screener_workflow_snapshot()
+        assert same_source_snapshot.result_version is not None
+        assert same_source_snapshot.selected_version is not None
+        assert same_screener_version(
+            same_source_snapshot.result_version, same_source_snapshot.selected_version
+        ) is True
+
+        # 相同資料日的另一組候選 pins 不能被日期當作相同版本。
+        candidate = replace(
+            original_entry,
+            generation_name="candidate-with-different-identity",
+            generation_identity_sha256="f" * 64,
+        )
+        view.sources.addItem(view._catalog_label(candidate), candidate)
+        view.sources.setCurrentIndex(view.sources.count() - 1)
+        view.minimum.setText("123")
+
+        snapshot = view.screener_workflow_snapshot()
+        assert snapshot.result_version is not None
+        assert snapshot.selected_version is not None
+        assert snapshot.result_version.decision_date == snapshot.selected_version.decision_date
+        assert same_screener_version(snapshot.result_version, snapshot.selected_version) is False
+        assert snapshot.source_state == "verified"
+        assert snapshot.conditions_changed is True
+        assert snapshot.query_state == "needs_query"
+        assert snapshot.source_summary == "保存價格母體研究"
+        assert snapshot.quality == "母體完整；來源可得時間未知，僅供目前研究，非歷史 PIT。"
+        assert "通過篩選" in snapshot.results_summary
+        assert "價格層：符合" in snapshot.results_summary
+        assert "未知價格納入" in snapshot.results_summary
+        assert "結果可能含資料不足的股票" in snapshot.results_summary
+        assert "個股行情日見各列" in snapshot.results_summary
+        assert snapshot.result_version.decision_date not in snapshot.results_summary
+        assert "價格範圍" in snapshot.conditions_summary
+        assert view.current_query is not None
+        assert view.current_query.source.generation_identity_sha256 == original_entry.generation_identity_sha256
+        assert view.screener_workflow_execute() is True
+        _wait(app, lambda: not view.busy)
+        assert view.current_query is not None
+        assert view.current_query.source.generation_identity_sha256 == original_entry.generation_identity_sha256
+        assert view.current_page is not None
+        assert view.screener_workflow_snapshot().query_state == "complete"
+    finally:
+        view.begin_shutdown()
+        view.close()
+        app.processEvents()
+
+
+def test_screener_workflow_cancel_keeps_dirty_conditions_and_old_result(
+    app: QApplication,
+    exact_price_store: dict[str, Any],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    view = DailyMarketTechnicalUniversePriceV1View(exact_price_store["store_root"])
+    view.show()
+    app.processEvents()
+    started = Event()
+
+    def wait_for_cancel(
+        _session: object,
+        _inputs: object,
+        _page_size: int,
+        cancel_callback: Any = None,
+    ) -> object:
+        started.set()
+        while cancel_callback is not None and not cancel_callback():
+            time.sleep(0.005)
+        raise InterruptedError("test_query_cancelled")
+
+    monkeypatch.setattr(price_view_module, "_read_query", wait_for_cancel)
+    try:
+        view.refresh_sources()
+        _wait(app, lambda: not view.busy)
+        view.sources.setCurrentIndex(_entry_index(view, "complete"))
+        view.load_selected_source()
+        _wait(app, lambda: not view.busy)
+        old_page = view.current_page
+        assert old_page is not None
+
+        view.minimum.setText("123")
+        assert view.screener_workflow_snapshot().conditions_changed is True
+        view.apply_query()
+        assert started.wait(5.0)
+        view.cancel()
+        _wait(app, lambda: view._worker is None)
+        snapshot = view.screener_workflow_snapshot()
+
+        assert snapshot.source_state == "verified"
+        assert snapshot.query_state == "cancelled"
+        assert snapshot.conditions_changed is True
+        assert view.current_page is old_page
+    finally:
+        view.begin_shutdown()
+        _wait(app, lambda: view._worker is None)
+        view.close()
         app.processEvents()
 
 

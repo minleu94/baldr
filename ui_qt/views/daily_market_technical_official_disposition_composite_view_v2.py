@@ -102,6 +102,15 @@ from ui_qt.technical_official_composite_research_presenter_v2 import (
     present_composite_page_v2,
     present_composite_row_v2,
 )
+from ui_qt.views.screener_workflow_contract import (
+    ScreenerQueryState,
+    ScreenerSourceState,
+    ScreenerVersionIdentity,
+    ScreenerWorkflowSnapshot,
+    ScreenerWorkflowStage,
+    same_screener_version,
+)
+from ui_qt.widgets.theme_widgets import CollapsibleSectionPanel
 from ui_qt.workers.task_worker import TaskWorker
 
 
@@ -194,6 +203,14 @@ class _ConditionsV2:
     unknown_price_policy: Literal["include", "exclude", "only"]
     sort_field: str
     sort_direction: Literal["asc", "desc"]
+
+
+@dataclass(frozen=True, slots=True)
+class _WorkflowInputBaselineV2:
+    query_identity_sha256: str
+    conditions: _ConditionsV2
+    page_size: int
+    source_identity: str
 
 
 @dataclass(frozen=True, slots=True)
@@ -436,8 +453,13 @@ class DailyMarketTechnicalOfficialDispositionCompositeViewV2(QWidget):
         self._busy_token = 0
         self._worker_kind = ""
         self._worker_apply: Callable[[object], None] | None = None
+        self._workflow_query_outcome: ScreenerQueryState = "not_ready"
+        self._workflow_query_operation_active = False
+        self._workflow_input_baseline: _WorkflowInputBaselineV2 | None = None
+        self._workflow_conditions_dirty: bool | None = None
         self._closing = False
         self._build_ui()
+        self._connect_workflow_condition_signals()
         self._set_status(
             "尚未選擇保存來源資料夾；候選只列 metadata，尚未核驗。"
             if self.bundle_output_root is None
@@ -471,6 +493,228 @@ class DailyMarketTechnicalOfficialDispositionCompositeViewV2(QWidget):
     @property
     def active_worker(self) -> TaskWorker | None:
         return self._busy_worker
+
+    @staticmethod
+    def _workflow_identity(source: _SourceChoiceV2 | None) -> str | None:
+        if source is None:
+            return None
+        return "|".join((
+            str(Path(source.output_root)),
+            source.bundle_identity_sha256,
+            source.manifest_sha256,
+        ))
+
+    def _connect_workflow_condition_signals(self) -> None:
+        """追蹤所有影響 V2 查詢的控制；snapshot 不需反覆解析代碼或 Decimal 輸入。"""
+        checkboxes = (
+            *self.scope_checks.values(),
+            *(check for group in self.rule_state_checks.values() for check in group.values()),
+            *self.ma_state_checks.values(),
+            *self.kdj_state_checks.values(),
+            *self.market_checks.values(),
+            *self.disposal_checks.values(),
+            self.market_enabled,
+            self.disposal_enabled,
+            self.stock_filter_enabled,
+            self.price_min_inclusive,
+            self.price_max_inclusive,
+        )
+        for checkbox in checkboxes:
+            checkbox.toggled.connect(lambda *_args: self._mark_workflow_conditions_changed())
+
+        edits = (
+            self.stock_code_input,
+            self.bandwidth_min_input,
+            self.bandwidth_max_input,
+            self.atr14_min_input,
+            self.atr14_max_input,
+            self.price_min_input,
+            self.price_max_input,
+        )
+        for edit in edits:
+            edit.textChanged.connect(lambda *_args: self._mark_workflow_conditions_changed())
+        self.stock_code_input.inputRejected.connect(
+            lambda *_args: self._mark_workflow_conditions_changed()
+        )
+
+        combos = (
+            self.technical_combine_box,
+            self.combine_box,
+            self.unknown_box,
+            self.unknown_price_box,
+            self.sort_field_box,
+            self.sort_direction_box,
+        )
+        for combo in combos:
+            combo.currentIndexChanged.connect(
+                lambda *_args: self._mark_workflow_conditions_changed()
+            )
+        self.page_size_box.valueChanged.connect(
+            lambda *_args: self._mark_workflow_conditions_changed()
+        )
+
+    def _mark_workflow_conditions_changed(self) -> None:
+        if self._workflow_input_baseline is not None:
+            self._workflow_conditions_dirty = True
+
+    def _record_workflow_input_baseline(
+        self,
+        *,
+        query_identity_sha256: str,
+        page_size: int,
+        source: _SourceChoiceV2,
+    ) -> None:
+        try:
+            source_identity = self._workflow_identity(source)
+            if source_identity is None:
+                raise ValueError("composite_view_v2_workflow_source_identity_missing")
+            # 成功套用後只讀一次 canonical UI controls；snapshot polling 不重新解析大代碼清單。
+            conditions = self._read_conditions()
+        except Exception:
+            # 基準讀取失敗不回滾或否定已套用的 reader-verified 結果。
+            self._workflow_input_baseline = None
+            self._workflow_conditions_dirty = None
+            return
+        self._workflow_input_baseline = _WorkflowInputBaselineV2(
+            query_identity_sha256=query_identity_sha256,
+            conditions=conditions,
+            page_size=page_size,
+            source_identity=source_identity,
+        )
+        self._workflow_conditions_dirty = False
+
+    def _workflow_candidate_version(self) -> ScreenerVersionIdentity | None:
+        index = self.catalog_list.currentRow()
+        if not 0 <= index < len(self._catalog_entries):
+            return None
+        metadata = self._catalog_entries[index].metadata
+        if metadata is None:
+            return None
+        source = _SourceChoiceV2(
+            str(self.bundle_output_root) if self.bundle_output_root is not None else "",
+            metadata.bundle_identity_sha256,
+            metadata.manifest_sha256,
+        )
+        return ScreenerVersionIdentity(
+            label=f"保存版本 {metadata.decision_date_label.isoformat()}",
+            decision_date=metadata.decision_date_label.isoformat(),
+            identity=self._workflow_identity(source),
+        )
+
+    def screener_workflow_snapshot(self) -> ScreenerWorkflowSnapshot:
+        """以來源 owner 狀態投影工作區摘要，候選身份與已核結果分開回報。"""
+        selected = self._workflow_candidate_version()
+        result_version: ScreenerVersionIdentity | None = None
+        if self._source is not None and self._result is not None:
+            try:
+                decision_date = self._result.query.base_query.f17_query.decision_date.isoformat()
+            except (AttributeError, TypeError, ValueError):
+                decision_date = None
+            result_version = ScreenerVersionIdentity(
+                label=f"已核結果 {decision_date or '日期未知'}",
+                decision_date=decision_date,
+                identity=self._workflow_identity(self._source),
+            )
+
+        if self._closing:
+            source_state: ScreenerSourceState = "unknown"
+        elif self._busy_worker is not None:
+            source_state = "loading"
+        elif result_version is not None:
+            source_state = (
+                "degraded"
+                if self._result is not None
+                and (
+                    self._result.result_status != "complete"
+                    or self._result.official_source_coverage_status != "complete"
+                )
+                else "verified"
+            )
+        elif self._workflow_query_outcome == "failed":
+            source_state = "failed"
+        elif self._workflow_query_outcome == "cancelled":
+            source_state = "cancelled"
+        elif self.bundle_output_root is None:
+            source_state = "not_loaded"
+        else:
+            source_state = "unknown"
+
+        query_state = self._workflow_query_outcome
+        if query_state == "complete" and self._result is not None and self._workflow_input_baseline is None:
+            query_state = "unknown"
+        elif query_state == "not_ready" and selected is not None:
+            query_state = "needs_query"
+        elif query_state == "complete" and self._workflow_conditions_dirty:
+            query_state = "needs_query"
+        elif query_state == "complete" and selected is not None and result_version is not None:
+            same_version = same_screener_version(result_version, selected)
+            if same_version is False:
+                query_state = "needs_query"
+            elif same_version is None:
+                query_state = "unknown"
+
+        results_summary = "尚無已核複合查詢結果。"
+        if self._result is not None:
+            results_summary = (
+                f"通過篩選：{self._result.visible_count} 檔；"
+                "依當次未知政策，結果可能含無法判定的股票。"
+                "最終五態分布可在來源結果查看。"
+            )
+        conditions_summary = (
+            "技術、均線、KD、波動及價格條件；資料未知時依所選政策處理。"
+        )
+        return ScreenerWorkflowSnapshot(
+            source_state=source_state,
+            source_summary="官方市場、技術指標與價格條件研究",
+            workflow_mode="configure_then_verify_query",
+            result_version=result_version,
+            selected_version=selected,
+            quality=(
+                "官方資料可得時間未知；不具歷史 PIT 資格。"
+                if result_version is not None else None
+            ),
+            conditions_summary=conditions_summary,
+            conditions_changed=(
+                self._workflow_conditions_dirty
+                if self._workflow_input_baseline is not None else None
+            ),
+            query_state=query_state,
+            results_summary=results_summary,
+        )
+
+    def screener_workflow_target(self, stage: ScreenerWorkflowStage) -> QWidget | None:
+        if stage == "source":
+            return self.catalog_list
+        if stage == "conditions":
+            return self.price_min_input
+        if stage == "results":
+            return self.results_table
+        return None
+
+    def screener_workflow_open(self, stage: ScreenerWorkflowStage) -> bool:
+        """只定位既有控制，不選取候選、不核驗來源，也不送出查詢。"""
+        target = self.screener_workflow_target(stage)
+        if target is None or self._closing:
+            return False
+        ancestor = target.parentWidget()
+        while ancestor is not None and ancestor is not self:
+            if isinstance(ancestor, CollapsibleSectionPanel) and ancestor.is_collapsed():
+                ancestor.set_collapsed(False)
+            ancestor = ancestor.parentWidget()
+        self.page_scroll.ensureWidgetVisible(target)
+        target.setFocus(Qt.FocusReason.OtherFocusReason)
+        return True
+
+    def screener_workflow_execute(self) -> bool:
+        """只對已核來源重用既有條件查詢入口。"""
+        if self._closing or self._busy_worker is not None:
+            self._set_status("來源研究目前不可執行：畫面正在關閉或已有背景工作。")
+            return False
+        if self._source is None or self._result is None or self._projection_group_session is None:
+            self._set_status("來源尚未核驗；請在來源視圖明確選取並核驗保存版本。")
+            return False
+        self.apply_filters()
+        return self._busy_worker is not None
 
     def _set_root_label(self, root: str | Path | None) -> None:
         if root is None:
@@ -935,6 +1179,9 @@ class DailyMarketTechnicalOfficialDispositionCompositeViewV2(QWidget):
             return False
         self.bundle_output_root = candidate
         self._set_root_label(candidate)
+        self._workflow_input_baseline = None
+        self._workflow_conditions_dirty = None
+        self._workflow_query_outcome = "not_ready"
         self._catalog_cursor = None
         self._catalog_entries = ()
         self.catalog_list.clear()
@@ -1052,7 +1299,12 @@ class DailyMarketTechnicalOfficialDispositionCompositeViewV2(QWidget):
                 cancel_callback=cancel_callback,
             )
 
-        self._start_task("精確核驗並執行 V2 全域複合查詢", task, self._apply_opened_query)
+        self._start_task(
+            "精確核驗並執行 V2 全域複合查詢",
+            task,
+            self._apply_opened_query,
+            query_operation=True,
+        )
 
     def apply_filters(self) -> None:
         if self._source is None:
@@ -1121,6 +1373,11 @@ class DailyMarketTechnicalOfficialDispositionCompositeViewV2(QWidget):
         self.results_stack.setCurrentIndex(0)
         self.page_size_box.setValue(value.page_size)
         self._apply_query_controls(result.query)
+        self._record_workflow_input_baseline(
+            query_identity_sha256=result.query.query_identity_sha256,
+            page_size=value.page_size,
+            source=value.source,
+        )
         self._render_page()
         self._set_result_actions_enabled(True)
         self._set_status(
@@ -1429,7 +1686,12 @@ class DailyMarketTechnicalOfficialDispositionCompositeViewV2(QWidget):
         def task(cancel_callback: Callable[[], object] | None = None) -> _RestoredBookmarkV2:
             return _restore_bookmark_v2(envelope, cancel_callback=cancel_callback)
 
-        self._start_task("saved pins fresh exact 重開 V2 複合收藏", task, self._apply_restored_bookmark)
+        self._start_task(
+            "saved pins fresh exact 重開 V2 複合收藏",
+            task,
+            self._apply_restored_bookmark,
+            query_operation=True,
+        )
         return True
 
     def _apply_restored_bookmark(self, value: object) -> None:
@@ -1446,12 +1708,19 @@ class DailyMarketTechnicalOfficialDispositionCompositeViewV2(QWidget):
             raise ValueError("technical_official_composite_view_v2_restore_basket_missing")
         bookmark = context.bookmark
         f17 = bookmark.query.base_query.f17_query
-        self._source = _SourceChoiceV2(
+        restored_root = Path(f17.bundle_output_root)
+        if self.bundle_output_root != restored_root:
+            self._catalog_cursor = None
+            self._catalog_entries = ()
+            self.catalog_list.clear()
+            self.next_catalog_button.setEnabled(False)
+        source_choice = _SourceChoiceV2(
             f17.bundle_output_root,
             f17.bundle_identity_sha256,
             f17.expected_manifest_sha256,
         )
-        self.bundle_output_root = Path(self._source.output_root)
+        self._source = source_choice
+        self.bundle_output_root = restored_root
         self._set_root_label(self.bundle_output_root)
         self._projection_group_session = value.projection_group_session
         self._restore_context = context
@@ -1469,6 +1738,11 @@ class DailyMarketTechnicalOfficialDispositionCompositeViewV2(QWidget):
         ]
         self.page_size_box.setValue(self._page_size)
         self._apply_query_controls(result.query)
+        self._record_workflow_input_baseline(
+            query_identity_sha256=result.query.query_identity_sha256,
+            page_size=self._page_size,
+            source=source_choice,
+        )
         self.results_stack.setCurrentIndex(0)
         self._render_page()
         if not self.select_stock_code(context.selected.selection.stock_code):
@@ -1715,7 +1989,14 @@ class DailyMarketTechnicalOfficialDispositionCompositeViewV2(QWidget):
                 self._live_workers.discard(worker)
         return False
 
-    def _start_task(self, kind: str, task: Callable[..., object], apply: Callable[[object], None]) -> None:
+    def _start_task(
+        self,
+        kind: str,
+        task: Callable[..., object],
+        apply: Callable[[object], None],
+        *,
+        query_operation: bool = False,
+    ) -> None:
         self._invalidate_scroll_restore_v2("V2 收藏捲動恢復已被新的研究操作取代。")
         if not self._can_start():
             self._set_status("已有背景工作；請等待或取消後再操作。")
@@ -1728,6 +2009,9 @@ class DailyMarketTechnicalOfficialDispositionCompositeViewV2(QWidget):
         self._busy_token = token
         self._worker_kind = kind
         self._worker_apply = apply
+        self._workflow_query_operation_active = query_operation
+        if self._workflow_query_operation_active:
+            self._workflow_query_outcome = "running"
         _WORKERS_V2.add(worker)
         worker.finished.connect(lambda value, current=token: self._task_finished(current, value))
         worker.error.connect(lambda message, current=token: self._task_error(current, message))
@@ -1771,11 +2055,17 @@ class DailyMarketTechnicalOfficialDispositionCompositeViewV2(QWidget):
             try:
                 if apply is not None:
                     apply(value)
+                if self._workflow_query_operation_active:
+                    self._workflow_query_outcome = "complete"
+                    self._workflow_query_operation_active = False
                 pending = self._pending_scroll_restore
                 if pending is not None and pending.generation == token:
                     return
                 self.operationSettled.emit(kind, True)
             except Exception as exc:
+                if self._workflow_query_operation_active:
+                    self._workflow_query_outcome = "failed"
+                    self._workflow_query_operation_active = False
                 self._set_status(f"V2 結果未套用，保留目前已核結果：{exc}")
                 self.operationSettled.emit(kind, False)
         else:
@@ -1783,14 +2073,24 @@ class DailyMarketTechnicalOfficialDispositionCompositeViewV2(QWidget):
 
     def _task_error(self, token: int, message: str) -> None:
         kind = self._worker_kind
-        if self._finish_task(token):
+        current_operation = token == self._busy_token
+        finished = self._finish_task(token)
+        if current_operation and self._workflow_query_operation_active:
+            self._workflow_query_outcome = "failed"
+            self._workflow_query_operation_active = False
+        if finished:
             code = message.splitlines()[0] if message else "unknown"
             self._set_status(f"{kind} 失敗；目前完整 V2 結果維持不變：{code}")
         self.operationSettled.emit(kind, False)
 
     def _task_cancelled(self, token: int) -> None:
         kind = self._worker_kind
-        if self._finish_task(token):
+        current_operation = token == self._busy_token
+        finished = self._finish_task(token)
+        if current_operation and self._workflow_query_operation_active:
+            self._workflow_query_outcome = "cancelled"
+            self._workflow_query_operation_active = False
+        if finished:
             self._set_status(f"{kind} 已取消；沒有套用部分 V2 結果。")
         self.operationSettled.emit(kind, False)
 

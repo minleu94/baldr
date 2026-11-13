@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from dataclasses import replace
 from types import SimpleNamespace
 from pathlib import Path
 
@@ -43,6 +44,10 @@ from ui_qt.views.unified_screener_workspace import (
     _FUNNEL_DISTRIBUTION_STATES,
     UnifiedScreenerWorkspace,
     project_result_funnel,
+)
+from ui_qt.views.screener_workflow_contract import (
+    ScreenerVersionIdentity,
+    ScreenerWorkflowSnapshot,
 )
 
 
@@ -841,11 +846,94 @@ def test_first_screen_entry_opens_technical_source_preparation_without_selecting
     )
 
 
+def test_provider_workflow_keeps_result_and_selected_versions_distinct(qtbot):
+    _host, workspace, pages = _workspace(qtbot)
+
+    class _ProviderPage(_Page):
+        def __init__(self):
+            super().__init__("providerSource")
+            self.target = QWidget(self)
+            self.opened = []
+            self.snapshot = ScreenerWorkflowSnapshot(
+                source_state="verified", source_summary="已核驗保存來源",
+                workflow_mode="configure_then_verify_query",
+                result_version=ScreenerVersionIdentity("11/10 版", "2026-11-10", "old"),
+                selected_version=ScreenerVersionIdentity("11/11 版", "2026-11-11", "new"),
+                quality="未知", conditions_summary="價格條件",
+                conditions_changed=None, query_state="unknown", results_summary="通過篩選 42 檔",
+            )
+
+        def screener_workflow_snapshot(self):
+            return self.snapshot
+
+        def screener_workflow_target(self, stage):
+            return self.target
+
+        def screener_workflow_open(self, stage):
+            self.opened.append(stage)
+            return True
+
+        def screener_workflow_execute(self):
+            self.run_count += 1
+            return True
+
+    page = _ProviderPage()
+    pages[2].addTab(page, "測試來源")
+    workspace._RECIPE_CLASSES = {
+        **workspace._RECIPE_CLASSES,
+        "price_universe": (type(page).__module__, type(page).__name__),
+    }
+    workspace.sync_sources()
+    assert workspace.select_recipe("price_universe")
+    assert workspace.source_route_choices.isHidden()
+    assert "目前研究資料" in workspace.source_route_group_label.text()
+    assert workspace.source_choices_toggle.text() == "更換研究資料"
+    assert page.run_count == 0
+    workspace.source_choices_toggle.click()
+    assert not workspace.source_route_choices.isHidden()
+    assert "結果使用：11/10 版" in workspace.workflow_data_status.text()
+    assert "決策日 2026-11-10" in workspace.workflow_data_status.text()
+    assert "來源狀態：保存來源已核驗" in workspace.workflow_data_status.text()
+    assert "清單選取：11/11 版" in workspace.workflow_data_status.text()
+    assert "選取版本與目前結果不同" in workspace.workflow_data_status.text()
+    assert workspace.technical_source_entry_button.text() == "前往核驗所選版本（2026-11-11）"
+    assert "條件變更狀態未知" in workspace.workflow_condition_status.text()
+    assert workspace.workflow_results_button.text() == "用目前結果版本重新查詢（2026-11-10）"
+    workspace.workflow_condition_button.click()
+    assert page.opened == ["conditions"]
+    assert page.run_count == 0
+    workspace.workflow_results_button.click()
+    assert page.run_count == 1
+    page.snapshot = replace(
+        page.snapshot,
+        selected_version=ScreenerVersionIdentity("候選版", "2026-11-10", None),
+        query_state="cancelled", results_summary="已取消；原結果保留。",
+    )
+    workspace.refresh_workflow()
+    assert "無法確認選取版本是否與結果相同" in workspace.workflow_data_status.text()
+    assert "本次操作已取消；下方保留原結果" in workspace.workflow_results_status.text()
+    assert "已取消；原結果保留" in workspace.workflow_results_status.text()
+    assert workspace.workflow_results_button.isEnabled()
+    page.snapshot = replace(
+        page.snapshot, source_state="not_loaded", result_version=None,
+        query_state="not_ready", conditions_changed=None,
+    )
+    workspace.refresh_workflow()
+    assert workspace.workflow_condition_button.isEnabled()
+    assert workspace.workflow_results_button.text() == "前往核驗所選版本"
+    workspace.workflow_results_button.click()
+    assert page.opened[-1] == "source"
+    assert page.run_count == 1
+    page.snapshot = replace(page.snapshot, workflow_mode="verify_then_query")
+    workspace.refresh_workflow()
+    assert not workspace.workflow_condition_button.isEnabled()
+
+
 def test_quick_routes_require_exact_mounted_source_class_and_show_missing_reason(qtbot):
     _host, workspace, _pages = _workspace(qtbot)
     assert workspace.entry_guidance.objectName() == "unifiedScreenerEntryGuidance"
-    assert "選來源並嚴格核驗" in workspace.entry_guidance.text()
-    assert "按「執行查詢」查看結果" in workspace.entry_guidance.text()
+    assert "選研究資料" in workspace.entry_guidance.text()
+    assert "各來源的核驗順序不同" in workspace.entry_guidance.text()
     assert workspace.technical_source_entry_button.text() == "前往來源核驗區"
     assert workspace.source_details.is_collapsed()
     assert workspace.source_details.title_label.text() == "資料日期、來源版本與可用條件"

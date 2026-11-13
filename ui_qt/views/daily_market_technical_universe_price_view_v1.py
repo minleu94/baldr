@@ -69,7 +69,15 @@ from ui_qt.models.saved_research_page_table_model import (
     SavedResearchPageTableModel,
     SavedResearchTableRow,
 )
+from ui_qt.views.screener_workflow_contract import (
+    ScreenerQueryState,
+    ScreenerSourceState,
+    ScreenerWorkflowSnapshot,
+    ScreenerVersionIdentity,
+    ScreenerWorkflowStage,
+)
 from ui_qt.widgets.layout_helpers import create_more_actions_button
+from ui_qt.widgets.theme_widgets import CollapsibleSectionPanel
 from ui_qt.workers.task_worker import TaskWorker
 
 
@@ -500,6 +508,161 @@ class DailyMarketTechnicalUniversePriceV1View(QWidget):
     def workers_remaining(self) -> int:
         return int(self._worker is not None and self._worker.isRunning())
 
+    def _result_version(self) -> ScreenerVersionIdentity | None:
+        state = self._state
+        if state is None:
+            return None
+        source = state.query.source
+        return ScreenerVersionIdentity(
+            label="已載入結果",
+            decision_date=source.decision_date.isoformat(),
+            identity=source.source_identity_sha256,
+        )
+
+    def _selected_version(
+        self, result_version: ScreenerVersionIdentity | None,
+    ) -> ScreenerVersionIdentity | None:
+        entry = self.selected_source
+        if entry is None or not entry.is_selectable:
+            return None
+        candidate_identity: str | None = None
+        if self._state is not None and result_version is not None:
+            source = self._state.query.source
+            result_pins = (
+                source.generation_identity_sha256,
+                source.plan_identity_sha256,
+                source.plan_sha256,
+                source.receipt_identity_sha256,
+                source.receipt_sha256,
+            )
+            candidate_pins = (
+                entry.generation_identity_sha256,
+                entry.plan_identity_sha256,
+                entry.plan_bytes_sha256,
+                entry.receipt_identity_sha256,
+                entry.receipt_bytes_sha256,
+            )
+            if _source_matches_entry(self._state.query, entry):
+                candidate_identity = result_version.identity
+            elif all(isinstance(pin, str) and pin for pin in (*result_pins, *candidate_pins)):
+                if candidate_pins != result_pins:
+                    candidate_identity = "candidate-pins:" + ":".join(cast(tuple[str, ...], candidate_pins))
+        return ScreenerVersionIdentity(
+            label="所選版本候選",
+            decision_date=entry.decision_date.isoformat() if entry.decision_date is not None else None,
+            identity=candidate_identity,
+        )
+
+    def screener_workflow_snapshot(self) -> ScreenerWorkflowSnapshot:
+        result_version = self._result_version()
+        selected_version = self._selected_version(result_version)
+        entry = self.selected_source
+        busy_kind = self._worker_kind if self._worker is not None else ""
+        if result_version is not None:
+            source_state = (
+                "verified"
+                if self._state is not None
+                and self._state.query.source.receipt_status == "complete"
+                and self._state.page.full_population_complete
+                else "degraded"
+            )
+        elif busy_kind == "source_read":
+            source_state = "loading"
+        elif selected_version is not None or entry is not None:
+            source_state = "unknown"
+        else:
+            source_state = "not_loaded"
+
+        conditions_summary = "技術規則、股票/子集、價格範圍、未知價格政策、排序與每頁筆數由下方控制。"
+        conditions_changed = self._workflow_conditions_dirty if self._state is not None else None
+        if self._worker is not None:
+            query_state = "running"
+        elif self._workflow_operation_state == "running":
+            query_state = "running"
+        elif self._workflow_operation_state in {"failed", "cancelled"}:
+            query_state = cast(Literal["failed", "cancelled"], self._workflow_operation_state)
+        elif self._state is None:
+            query_state = "not_ready"
+        elif conditions_changed is True:
+            query_state = "needs_query"
+        elif self._workflow_operation_state == "complete":
+            query_state = "complete"
+        else:
+            query_state = "unknown"
+
+        quality: str | None
+        if result_version is not None:
+            population = "母體完整" if self._state.page.full_population_complete else "母體未完整"
+            quality = f"{population}；來源可得時間未知，僅供目前研究，非歷史 PIT。"
+        elif entry is not None:
+            quality = "來源尚未核驗；可得時間與 PIT 資格未知。"
+        else:
+            quality = None
+
+        if self._state is None:
+            results_summary = "尚無查詢結果；先明選保存批次並完成嚴格核驗。"
+        else:
+            page = self._state.page
+            prices = page.price_counts
+            price_policy = {
+                "include": "未知價格納入",
+                "exclude": "未知價格排除",
+                "only": "僅列未知價格",
+            }[self._state.query.unknown_price_policy]
+            results_summary = (
+                f"通過篩選 {page.matching_count} 檔；"
+                f"價格層：符合 {prices.pass_count}、未知 {prices.unknown_count}，{price_policy}。"
+                "技術規則若設定納入未知，結果可能含資料不足的股票。"
+                "個股行情日見各列。"
+            )
+        if busy_kind and busy_kind not in {"query", "source_read"}:
+            results_summary += " 目前另有背景工作進行中。"
+        return ScreenerWorkflowSnapshot(
+            source_state=cast(ScreenerSourceState, source_state),
+            source_summary="保存價格母體研究",
+            workflow_mode="verify_then_query",
+            result_version=result_version,
+            selected_version=selected_version,
+            quality=quality,
+            conditions_summary=conditions_summary,
+            conditions_changed=conditions_changed,
+            query_state=cast(ScreenerQueryState, query_state),
+            results_summary=results_summary,
+        )
+
+    def screener_workflow_target(self, stage: ScreenerWorkflowStage) -> QWidget | None:
+        if stage == "source":
+            return self.findChild(QGroupBox, "screenerSourcePreparation")
+        if stage == "conditions":
+            return self.controls_group
+        if stage == "results":
+            return self.table if self.current_page is not None else self.result_guidance
+        return None
+
+    def screener_workflow_open(self, stage: ScreenerWorkflowStage) -> bool:
+        target = self.screener_workflow_target(stage)
+        if target is None:
+            return False
+        if stage == "conditions":
+            self.query_controls_toggle.setChecked(True)
+        elif stage == "source":
+            self.source_details_toggle.setChecked(True)
+        ancestor = target.parentWidget()
+        while ancestor is not None:
+            if isinstance(ancestor, CollapsibleSectionPanel) and ancestor.is_collapsed():
+                ancestor.toggle_button.click()
+            ancestor = ancestor.parentWidget()
+        target.setFocus(Qt.FocusReason.OtherFocusReason)
+        return True
+
+    def screener_workflow_execute(self) -> bool:
+        """明確重查目前 view state 所綁定的已核驗來源，不採用候選 metadata。"""
+
+        if self._state is None or self._worker is not None or self._closing:
+            return False
+        self.apply_query()
+        return self._worker is not None and self._worker_kind == "query"
+
     def set_source_read_scope_factory(
         self,
         factory: Callable[[], AbstractContextManager[None]] | None,
@@ -517,6 +680,8 @@ class DailyMarketTechnicalUniversePriceV1View(QWidget):
         self._closing = False
         self._pending: _QueuedOperation | None = None
         self._state: _PriceViewState | None = None
+        self._workflow_operation_state: str | None = None
+        self._workflow_conditions_dirty = False
         self._catalog_page: DailyMarketTechnicalUniverseV4CatalogPage | None = None
         self._catalog_cursor: str | None = None
         self._rule_filters: dict[str, QComboBox] = {}
@@ -651,6 +816,7 @@ class DailyMarketTechnicalUniversePriceV1View(QWidget):
         self.query_controls_toggle.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
         root.addWidget(self.query_controls_toggle)
         self.controls_group = QGroupBox("步驟 2：篩選股票與價格條件")
+        self.controls_group.setObjectName("screenerAdvancedConditions")
         controls = QGridLayout(self.controls_group)
         self.combine_mode = QComboBox()
         self.combine_mode.setObjectName("dailyMarketTechnicalPriceV1CombineMode")
@@ -859,15 +1025,23 @@ class DailyMarketTechnicalUniversePriceV1View(QWidget):
             self.minimum,
             self.maximum,
         ):
+            line_edit.textChanged.connect(self._mark_workflow_conditions_dirty)
             line_edit.textEdited.connect(
                 lambda *_args: self._clear_pending_bookmark_scroll_restore()
             )
+        for combo in (
+            self.combine_mode,
+            self.unknown_policy,
+            self.page_size,
+        ):
+            combo.currentIndexChanged.connect(self._mark_workflow_conditions_dirty)
         for check_box in (
             self.eligible_stock_filter_enabled,
             self.minimum_inclusive,
             self.maximum_inclusive,
             self.descending,
         ):
+            check_box.toggled.connect(self._mark_workflow_conditions_dirty)
             check_box.clicked.connect(
                 lambda *_args: self._clear_pending_bookmark_scroll_restore()
             )
@@ -1140,7 +1314,7 @@ class DailyMarketTechnicalUniversePriceV1View(QWidget):
         return self._start(
             f"返回 {selection.stock_code} 原價格查詢",
             lambda cancel_callback=None: _restore_selection(selection, cancel_callback),
-            lambda value: self._apply_state(value, selected_code=selection.stock_code),
+            lambda value: self._apply_restored_state(value, selection.stock_code),
             kind="origin_restore",
         )
 
@@ -1163,7 +1337,7 @@ class DailyMarketTechnicalUniversePriceV1View(QWidget):
                 selection,
                 cancel_callback,
             ),
-            lambda value: self._apply_state(value, selected_code=selection.stock_code),
+            lambda value: self._apply_restored_state(value, selection.stock_code),
             kind="origin_restore",
         )
 
@@ -1181,6 +1355,8 @@ class DailyMarketTechnicalUniversePriceV1View(QWidget):
         self._clear_pending_bookmark_scroll_restore()
         if self._worker is None:
             return
+        if self._worker_kind in {"query", "source_read"}:
+            self._workflow_operation_state = "cancelled"
         self._generation += 1
         self._pending = None
         self._worker.cancel(cooperative=True, wait=False)
@@ -1366,14 +1542,26 @@ class DailyMarketTechnicalUniversePriceV1View(QWidget):
             Qt.ArrowType.DownArrow if expanded else Qt.ArrowType.RightArrow
         )
 
+    def _mark_workflow_conditions_dirty(self, *_args: object) -> None:
+        self._workflow_conditions_dirty = True
+
     def _apply_interactive_state(self, value: object) -> None:
         if not self._apply_state(value):
+            self._workflow_operation_state = "failed"
             return
+        self._workflow_operation_state = "complete"
+        self._workflow_conditions_dirty = False
         self.query_controls_toggle.setChecked(False)
         self.result_details_toggle.setChecked(False)
         state = self._state
         generation = self._generation
         QTimer.singleShot(0, lambda: self._reveal_interactive_results(state, generation))
+
+    def _apply_restored_state(self, value: object, stock_code: str) -> None:
+        if not self._apply_state(value, selected_code=stock_code):
+            return
+        self._workflow_operation_state = "complete"
+        self._workflow_conditions_dirty = False
 
     def _reveal_interactive_results(
         self, state: _PriceViewState | None, generation: int
@@ -1621,10 +1809,10 @@ class DailyMarketTechnicalUniversePriceV1View(QWidget):
             messages.append("排除理由：" + "；".join(f"{code}：{reason}" for code, reason in self._state.result.exclusion_reasons))
         self.summary.setText("\n".join(messages))
         if page.matching_count == 0:
-            self.page_label.setText("0 筆符合｜0 頁")
+            self.page_label.setText("通過篩選 0 筆｜0 頁")
         else:
             self.page_label.setText(
-                f"第 {page.request.page_index + 1}/{page.page_count} 頁｜符合 {page.matching_count} 筆"
+                f"第 {page.request.page_index + 1}/{page.page_count} 頁｜通過篩選 {page.matching_count} 筆"
             )
 
     def _show_verified_pins(self, query: DailyMarketTechnicalUniversePriceQueryV1) -> None:
@@ -1653,6 +1841,7 @@ class DailyMarketTechnicalUniversePriceV1View(QWidget):
             combo.setObjectName(f"dailyMarketTechnicalPriceV1Filter_{key}")
             for option_label, option in _FILTER_OPTIONS:
                 combo.addItem(option_label, option)
+            combo.currentIndexChanged.connect(self._mark_workflow_conditions_dirty)
             self._rule_filter_entries.append((label, combo))
             self._rule_filters[key] = combo
         self._arrange_rule_filters()
@@ -1953,6 +2142,8 @@ class DailyMarketTechnicalUniversePriceV1View(QWidget):
         next_view_state = _PriceViewState(session, query, result, request, page)
         if not self._apply_state(next_view_state, selected_code=bookmark.stock_code):
             return False
+        self._workflow_operation_state = "complete"
+        self._workflow_conditions_dirty = False
         self.sources.setCurrentIndex(-1)
         self._basket = list(bookmark.comparison_selections)
         self._render_basket_label()
@@ -2119,6 +2310,8 @@ class DailyMarketTechnicalUniversePriceV1View(QWidget):
         self._clear_pending_bookmark_scroll_restore()
         if self._closing:
             return False
+        if kind in {"query", "source_read"}:
+            self._workflow_operation_state = "running"
         self._generation += 1
         generation = self._generation
         pending = _QueuedOperation(name, operation, apply, kind)
@@ -2177,6 +2370,8 @@ class DailyMarketTechnicalUniversePriceV1View(QWidget):
     ) -> None:
         if self._closing or self._worker is not worker or self._generation != generation:
             return
+        if pending.kind in {"query", "source_read"}:
+            self._workflow_operation_state = "failed"
         first_line = message.splitlines()[0] if message.splitlines() else "worker_error"
         self.status.setText(f"{pending.name}失敗：{first_line}；原已核驗結果保留。")
         if pending.kind == "query":
@@ -2191,6 +2386,8 @@ class DailyMarketTechnicalUniversePriceV1View(QWidget):
     ) -> None:
         if self._closing or self._worker is not worker or self._generation != generation:
             return
+        if pending.kind in {"query", "source_read"}:
+            self._workflow_operation_state = "cancelled"
         self.status.setText(f"{pending.name}已取消；原已核驗結果保留。")
         if pending.kind == "query":
             self._restore_controls_from_state()

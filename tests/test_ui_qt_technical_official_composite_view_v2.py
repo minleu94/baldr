@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 from decimal import Decimal
 from pathlib import Path
 import sys
@@ -20,7 +21,16 @@ for _import_path in (str(_REPO), str(_REPO / "tests")):
 
 from PySide6.QtCore import Qt
 from PySide6.QtTest import QTest
-from PySide6.QtWidgets import QApplication, QBoxLayout, QLabel, QSizePolicy
+from PySide6.QtWidgets import (
+    QApplication,
+    QBoxLayout,
+    QCheckBox,
+    QComboBox,
+    QLabel,
+    QLineEdit,
+    QSizePolicy,
+    QSpinBox,
+)
 import app_module.daily_market_technical_official_disposition_composite_bookmark_v2 as bookmark_v2
 import app_module.daily_market_technical_official_disposition_query_reader_v1 as query_reader
 from app_module.daily_market_technical_official_disposition_composite_bookmark_storage_v2 import (
@@ -49,6 +59,8 @@ from ui_qt.views.daily_market_technical_official_disposition_composite_view_v2 i
     _SourceChoiceV2,
     _execute_fresh_query_v2,
 )
+from ui_qt.views.unified_screener_workspace import UnifiedScreenerWorkspace
+from ui_qt.widgets.theme_widgets import CollapsibleSectionPanel
 from ui_qt.main import _drain_qt_deferred_deletes
 
 
@@ -127,6 +139,206 @@ def _open_selected_bundle(
     view.open_selected_candidate()
     kind, succeeded = _wait_for_settled(app, events, previous)
     assert kind == "精確核驗並執行 V2 全域複合查詢" and succeeded
+
+
+def test_v2_workflow_snapshot_keeps_new_candidate_separate_from_old_verified_result(
+    app: QApplication,
+    bundle_fixture: _BundleFixture,
+    tmp_path: Path,
+) -> None:
+    view = DailyMarketTechnicalOfficialDispositionCompositeViewV2(bundle_fixture.bundle_root)
+    events: list[tuple[str, bool]] = []
+    view.operationSettled.connect(lambda kind, success: events.append((kind, success)))
+    try:
+        _open_selected_bundle(app, view, events)
+        old_result = view.current_result
+        old_page = view.current_page
+        assert old_result is not None
+        assert old_page is not None
+        old_baseline = view._workflow_input_baseline
+        assert old_baseline is not None
+        assert old_baseline.query_identity_sha256 == old_result.query.query_identity_sha256
+        assert old_baseline.conditions == view._read_conditions()
+        assert old_baseline.page_size == old_page.page_size
+        assert view.screener_workflow_snapshot().conditions_changed is False
+
+        def assert_dirty_after_change(change, restore) -> None:
+            view._workflow_conditions_dirty = False
+            change()
+            assert view.screener_workflow_snapshot().conditions_changed is True
+            restore()
+            view._workflow_conditions_dirty = False
+
+        tracked_checkboxes = (
+            *view.scope_checks.values(),
+            *(check for group in view.rule_state_checks.values() for check in group.values()),
+            *view.ma_state_checks.values(),
+            *view.kdj_state_checks.values(),
+            *view.market_checks.values(),
+            *view.disposal_checks.values(),
+            view.market_enabled,
+            view.disposal_enabled,
+            view.stock_filter_enabled,
+            view.price_min_inclusive,
+            view.price_max_inclusive,
+        )
+        for checkbox in tracked_checkboxes:
+            assert isinstance(checkbox, QCheckBox)
+            previous = checkbox.isChecked()
+            assert_dirty_after_change(
+                lambda control=checkbox, value=previous: control.setChecked(not value),
+                lambda control=checkbox, value=previous: control.setChecked(value),
+            )
+        tracked_edits = (
+            view.stock_code_input,
+            view.bandwidth_min_input,
+            view.bandwidth_max_input,
+            view.atr14_min_input,
+            view.atr14_max_input,
+            view.price_min_input,
+            view.price_max_input,
+        )
+        for edit in tracked_edits:
+            assert isinstance(edit, QLineEdit)
+            previous = edit.text()
+            assert_dirty_after_change(
+                lambda control=edit, value=previous: control.setText(value + "x"),
+                lambda control=edit, value=previous: control.setText(value),
+            )
+        tracked_combos = (
+            view.technical_combine_box,
+            view.combine_box,
+            view.unknown_box,
+            view.unknown_price_box,
+            view.sort_field_box,
+            view.sort_direction_box,
+        )
+        for combo in tracked_combos:
+            assert isinstance(combo, QComboBox)
+            previous = combo.currentIndex()
+            alternate = (previous + 1) % combo.count()
+            assert_dirty_after_change(
+                lambda control=combo, value=alternate: control.setCurrentIndex(value),
+                lambda control=combo, value=previous: control.setCurrentIndex(value),
+            )
+        page_size = view.page_size_box.value()
+        page_size_alternate = page_size + 1 if page_size < view.page_size_box.maximum() else page_size - 1
+        assert isinstance(view.page_size_box, QSpinBox)
+        assert_dirty_after_change(
+            lambda: view.page_size_box.setValue(page_size_alternate),
+            lambda: view.page_size_box.setValue(page_size),
+        )
+
+        view.price_min_input.setText("not-a-decimal")
+        changed_snapshot = view.screener_workflow_snapshot()
+        assert changed_snapshot.conditions_changed is True
+        assert changed_snapshot.query_state == "needs_query"
+        original_entry = view._catalog_entries[0]
+        metadata = original_entry.metadata
+        assert metadata is not None
+        alternate_metadata = replace(metadata, manifest_sha256="a" * 64)
+        view._catalog_entries = (replace(original_entry, metadata=alternate_metadata),)
+
+        snapshot = view.screener_workflow_snapshot()
+        assert snapshot.workflow_mode == "configure_then_verify_query"
+        expected_state = (
+            "verified" if old_result.result_status == "complete"
+            and old_result.official_source_coverage_status == "complete" else "degraded"
+        )
+        assert snapshot.source_state == expected_state
+        assert snapshot.result_version is not None
+        assert snapshot.selected_version is not None
+        assert snapshot.result_version.identity != snapshot.selected_version.identity
+        assert snapshot.result_version.decision_date == old_result.query.base_query.f17_query.decision_date.isoformat()
+        assert snapshot.query_state == "needs_query"
+        assert snapshot.results_summary == (
+            f"通過篩選：{old_result.visible_count} 檔；依當次未知政策，結果可能含無法判定的股票。最終五態分布可在來源結果查看。"
+        )
+        view._worker_kind = "精確核驗並執行 V2 全域複合查詢"
+        view._workflow_query_operation_active = True
+        view._busy_token = 777
+        view._revision = 778
+        view._task_cancelled(777)
+        after_cancel = view.screener_workflow_snapshot()
+        assert after_cancel.source_state == expected_state
+        assert after_cancel.query_state == "cancelled"
+        assert after_cancel.result_version == snapshot.result_version
+        assert after_cancel.conditions_changed is True
+        assert view._workflow_input_baseline is old_baseline
+        assert view.current_result is old_result
+        view._workflow_query_operation_active = True
+        view._busy_token = 779
+        view._revision = 780
+        view._task_error(779, "synthetic_query_error")
+        after_failure = view.screener_workflow_snapshot()
+        assert after_failure.source_state == expected_state
+        assert after_failure.query_state == "failed"
+        assert after_failure.result_version == snapshot.result_version
+        assert after_failure.conditions_changed is True
+        assert view._workflow_input_baseline is old_baseline
+        assert view.current_result is old_result
+        view._workflow_query_outcome = "complete"
+        assert view._source is not None
+        view._record_workflow_input_baseline(
+            query_identity_sha256=old_result.query.query_identity_sha256,
+            page_size=old_page.page_size,
+            source=view._source,
+        )
+        malformed_baseline_snapshot = view.screener_workflow_snapshot()
+        assert view.current_result is old_result
+        assert view._workflow_input_baseline is None
+        assert malformed_baseline_snapshot.conditions_changed is None
+        assert malformed_baseline_snapshot.query_state == "unknown"
+        switched_root = tmp_path / "different-source-root"
+        switched_root.mkdir()
+        assert view.set_bundle_output_root(switched_root)
+        switched_snapshot = view.screener_workflow_snapshot()
+        assert view._workflow_input_baseline is None
+        assert switched_snapshot.conditions_changed is None
+        assert switched_snapshot.result_version is None
+        assert view.current_result is None
+    finally:
+        _close_view_and_wait_for_native_workers(app, view)
+
+
+def test_v2_workflow_allows_condition_setup_before_verification_and_open_never_queries(
+    app: QApplication,
+    bundle_fixture: _BundleFixture,
+) -> None:
+    view = DailyMarketTechnicalOfficialDispositionCompositeViewV2(bundle_fixture.bundle_root)
+    view.show()
+    app.processEvents()
+    try:
+        UnifiedScreenerWorkspace._adapt_source_preparation(view)
+        source_disclosure = view.findChild(
+            CollapsibleSectionPanel, "screenerSourcePreparationDisclosure"
+        )
+        conditions_disclosure = view.findChild(
+            CollapsibleSectionPanel, "screenerAdvancedConditionsDisclosure"
+        )
+        assert source_disclosure is not None and source_disclosure.is_collapsed()
+        assert conditions_disclosure is not None and conditions_disclosure.is_collapsed()
+        snapshot = view.screener_workflow_snapshot()
+        assert snapshot.workflow_mode == "configure_then_verify_query"
+        assert snapshot.source_state == "unknown"
+        assert snapshot.selected_version is None
+        assert snapshot.result_version is None
+        assert snapshot.conditions_changed is None
+        assert snapshot.query_state == "not_ready"
+        view.price_min_input.setText("10.25")
+        assert view.screener_workflow_target("conditions") is view.price_min_input
+        assert view.screener_workflow_open("source")
+        assert not source_disclosure.is_collapsed()
+        assert view.screener_workflow_open("conditions")
+        assert not conditions_disclosure.is_collapsed()
+        assert view.price_min_input.text() == "10.25"
+        assert view._source is None
+        assert view.current_result is None
+        assert view.active_worker is None
+        assert not view.screener_workflow_execute()
+        assert view.active_worker is None
+    finally:
+        _close_view_and_wait_for_native_workers(app, view)
 
 
 def test_v2_unsupported_saved_multisort_is_rejected_before_any_view_state_changes(
@@ -385,6 +597,11 @@ def test_v2_view_runs_real_two_parent_257_cohort_f07_sort_pages_and_restores_boo
         restored_page = view.current_page
         assert restored is not None and restored_page is not None
         assert restored.query.to_json() == saved_query_json
+        restored_workflow = view.screener_workflow_snapshot()
+        assert restored_workflow.conditions_changed is False
+        assert restored_workflow.query_state == "complete"
+        assert view._workflow_input_baseline is not None
+        assert view._workflow_input_baseline.query_identity_sha256 == restored.query.query_identity_sha256
         assert restored.source_pins == saved_pins
         assert restored_page.page_index == second_index
         assert view._selected_row is not None

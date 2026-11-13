@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+from datetime import date
 from pathlib import Path
 from threading import get_ident
 import time
@@ -49,6 +50,7 @@ from ui_qt.views.daily_market_technical_official_disposition_revenue_view import
     _parse_stock_codes,
 )
 from ui_qt.views import daily_market_technical_official_disposition_revenue_view as revenue_view_module
+from ui_qt.widgets.theme_widgets import CollapsibleSectionPanel
 
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
@@ -104,6 +106,213 @@ def _click_stock(
         pos=rectangle.center(),
     )
     app.processEvents()
+
+
+def test_screener_workflow_snapshot_keeps_verified_result_separate_from_new_candidate(
+    app: QApplication,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    view = DailyMarketTechnicalOfficialDispositionRevenueView()
+    decision_date = date(2026, 11, 10)
+    query = SimpleNamespace(
+        ma_query=SimpleNamespace(
+            f17_query=SimpleNamespace(decision_date=decision_date),
+        ),
+    )
+    view._source = SimpleNamespace(
+        mode="daily_archived_v3",
+        bundle_output_root="C:/saved-source",
+        bundle_identity_sha256="a" * 64,
+        manifest_sha256="b" * 64,
+    )
+    view._page = SimpleNamespace(source_pins=())
+    view._result = SimpleNamespace(
+        query=query,
+        counts=SimpleNamespace(visible_count=17),
+        result_status="complete",
+        official_source_coverage_status="complete",
+    )
+    view._workflow_query_state = "failed"
+    candidate_metadata = SimpleNamespace(
+        decision_date_label=decision_date,
+        bundle_identity_sha256="c" * 64,
+        manifest_sha256="d" * 64,
+    )
+    view._catalog_entries = (SimpleNamespace(metadata=candidate_metadata),)
+    view.catalog_list.addItem("同資料日的新候選")
+    view.catalog_list.setCurrentRow(0)
+    view._capture_workflow_control_baseline()
+    view._workflow_source_context_baseline = view._workflow_source_context()
+    assert view._workflow_conditions_dirty is False
+    assert view._workflow_control_baseline is not None
+    assert view._workflow_control_baseline[1] == view.page_size_box.value()
+    view.yoy_threshold_input.setText("尚未核驗的輸入")
+    view.monthly_artifact_root = Path("C:/changed-artifact-root")
+    monkeypatch.setattr(
+        view,
+        "_read_conditions",
+        lambda: pytest.fail("snapshot polling must not reparse control inputs"),
+    )
+
+    snapshot = view.screener_workflow_snapshot()
+
+    assert snapshot.source_state == "verified"
+    assert snapshot.query_state == "failed"
+    assert snapshot.result_version is not None
+    assert snapshot.result_version.decision_date == "2026-11-10"
+    assert snapshot.result_version.identity is not None
+    assert snapshot.conditions_changed is True
+    assert snapshot.selected_version is not None
+    assert snapshot.selected_version.identity is None
+    assert snapshot.selected_version.decision_date == snapshot.result_version.decision_date
+    assert "月營收版本尚未核對" in snapshot.source_summary
+    assert "外部路徑已變更" in snapshot.source_summary
+    assert snapshot.quality == "月營收可得時間未知；僅供目前研究"
+    assert "政策後可見 17 檔" in snapshot.results_summary
+    assert "結果可能含無法判定的股票" in snapshot.results_summary
+    assert "daily_archived_v3" not in snapshot.results_summary
+    assert "row scope" not in snapshot.conditions_summary
+    assert view.begin_shutdown()
+    view.close()
+
+
+def test_screener_workflow_allows_condition_setup_before_source_verification(
+    app: QApplication,
+) -> None:
+    view = DailyMarketTechnicalOfficialDispositionRevenueView()
+    view.yoy_filter_enabled.setChecked(True)
+    view.yoy_threshold_input.setText("10.5")
+
+    snapshot = view.screener_workflow_snapshot()
+
+    assert snapshot.workflow_mode == "configure_then_verify_query"
+    assert snapshot.source_state == "not_loaded"
+    assert snapshot.result_version is None
+    assert snapshot.query_state == "not_ready"
+    assert "月營收 YoY ≥ 10.5%" in snapshot.conditions_summary
+    assert "群組整體判讀未知時依政策納入；外層限制仍適用" in snapshot.conditions_summary
+    assert view.begin_shutdown()
+    view.close()
+
+
+def test_screener_workflow_tracks_page_size_and_dynamic_sort_changes(
+    app: QApplication,
+) -> None:
+    view = DailyMarketTechnicalOfficialDispositionRevenueView()
+    view._capture_workflow_control_baseline()
+    assert view._workflow_conditions_dirty is False
+
+    view.page_size_box.setValue(view.page_size_box.value() - 1)
+    assert view._workflow_conditions_dirty is True
+
+    view._capture_workflow_control_baseline()
+    field_box, direction_box, _remove, _widget = view.sort_rows[0]
+    field_box.setCurrentIndex(field_box.findData("decision_date"))
+    assert view._workflow_conditions_dirty is True
+
+    view._capture_workflow_control_baseline()
+    view.add_sort_clause()
+    assert view._workflow_conditions_dirty is True
+    assert view.begin_shutdown()
+    view.close()
+
+
+def test_screener_workflow_failure_and_cancellation_keep_prior_baseline(
+    app: QApplication,
+) -> None:
+    view = DailyMarketTechnicalOfficialDispositionRevenueView()
+    view._capture_workflow_control_baseline()
+    baseline = view._workflow_control_baseline
+    assert baseline is not None
+
+    view._revision = 1
+    view._busy_token = 1
+    view._worker_kind = "workflow query"
+    view._workflow_query_in_flight = True
+    view._workflow_query_state = "running"
+    view._task_error(1, "simulated failure")
+    assert view._workflow_control_baseline is baseline
+    assert view._workflow_conditions_dirty is False
+    assert view._workflow_query_state == "failed"
+
+    view._revision = 2
+    view._busy_token = 2
+    view._worker_kind = "workflow query"
+    view._workflow_query_in_flight = True
+    view._workflow_query_state = "running"
+    view._task_cancelled(2)
+    assert view._workflow_control_baseline is baseline
+    assert view._workflow_conditions_dirty is False
+    assert view._workflow_query_state == "cancelled"
+    assert view.begin_shutdown()
+    view.close()
+
+
+def test_screener_workflow_rejected_start_does_not_leave_query_running(
+    app: QApplication,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    view = DailyMarketTechnicalOfficialDispositionRevenueView(operation_root_parent=tmp_path)
+    view._source = _SourceChoice("bundle", "a" * 64, "b" * 64, "reference")
+    view._result = SimpleNamespace()
+    view._workflow_source_state = "verified"
+    view._workflow_query_state = "complete"
+    monkeypatch.setattr(view, "_start_task", lambda *_args: False)
+
+    view.apply_filters()
+
+    assert view._workflow_query_in_flight is False
+    assert view._workflow_query_state == "complete"
+    assert view._workflow_source_state == "verified"
+    assert view.begin_shutdown()
+    view.close()
+
+
+def test_screener_workflow_stale_token_does_not_change_current_query_state(
+    app: QApplication,
+) -> None:
+    view = DailyMarketTechnicalOfficialDispositionRevenueView()
+    view._revision = 2
+    view._busy_token = 2
+    view._workflow_query_in_flight = True
+    view._workflow_query_state = "running"
+
+    view._task_error(1, "stale failure")
+
+    assert view._workflow_query_in_flight is True
+    assert view._workflow_query_state == "running"
+    assert view.begin_shutdown()
+    view.close()
+
+
+def test_screener_workflow_open_only_expands_existing_controls(
+    app: QApplication,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    view = DailyMarketTechnicalOfficialDispositionRevenueView()
+    source_disclosure = CollapsibleSectionPanel("來源準備", collapsed=True, parent=view)
+    source_disclosure.setObjectName("screenerSourcePreparationDisclosure")
+    conditions_disclosure = CollapsibleSectionPanel("進階條件", collapsed=True, parent=view)
+    conditions_disclosure.setObjectName("screenerAdvancedConditionsDisclosure")
+    calls: list[str] = []
+    monkeypatch.setattr(view, "open_selected_candidate", lambda: calls.append("verify"))
+    monkeypatch.setattr(view, "apply_filters", lambda: calls.append("query"))
+
+    assert view.screener_workflow_open("source")
+    assert calls == []
+    assert not source_disclosure.is_collapsed()
+    assert view.source_setup_toggle.isChecked()
+    assert view.catalog_list.currentRow() == -1
+    view.query_controls_toggle.setChecked(False)
+    assert view.screener_workflow_open("conditions")
+    assert not conditions_disclosure.is_collapsed()
+    assert view.query_controls_toggle.isChecked()
+    assert view.screener_workflow_snapshot().query_state == "not_ready"
+    assert not view.screener_workflow_execute()
+    assert calls == []
+    assert view.begin_shutdown()
+    view.close()
 
 
 @pytest.mark.parametrize("width", (460, 800))

@@ -898,6 +898,8 @@ class DailyMarketTechnicalOfficialDispositionCompositeViewV2(QWidget):
         self.results_stack.addWidget(detail_panel)
         body.addWidget(self.results_stack, 1)
         self.results_stack.setVisible(False)
+        self.empty_page_spacer = QWidget()
+        body.addWidget(self.empty_page_spacer, 1)
 
         self.status_label = QLabel("")
         self.status_label.setWordWrap(True)
@@ -1441,12 +1443,14 @@ class DailyMarketTechnicalOfficialDispositionCompositeViewV2(QWidget):
             self.counts_label.setText("尚未核驗保存來源。")
             self.page_label.setText("第 0 / 0 頁；本頁 0 列")
             self.results_stack.setVisible(False)
+            self.empty_page_spacer.setVisible(True)
             self.empty_results_hint.setText("尚無查詢結果；請先選擇來源並執行查詢。")
             self.empty_results_hint.setVisible(True)
             return
         self.empty_results_hint.setText("目前沒有符合所選政策與條件的股票。")
         self.empty_results_hint.setVisible(not page.rows)
         self.results_stack.setVisible(bool(page.rows) or bool(self._basket))
+        self.empty_page_spacer.setVisible(not page.rows and not self._basket)
         self.results_table.setVisible(bool(page.rows))
         presentation = present_composite_page_v2(result, page)
         self.counts_label.setText(format_composite_counts_v2(result))

@@ -929,6 +929,35 @@ def test_provider_workflow_keeps_result_and_selected_versions_distinct(qtbot):
     assert not workspace.workflow_condition_button.isEnabled()
 
 
+@pytest.mark.parametrize("source_name", ("composite", "revenue"))
+def test_real_sources_keep_empty_preparation_section_compact(qtbot, source_name):
+    from ui_qt.views.daily_market_technical_official_disposition_composite_view_v2 import (
+        DailyMarketTechnicalOfficialDispositionCompositeViewV2,
+    )
+    from ui_qt.views.daily_market_technical_official_disposition_revenue_view import (
+        DailyMarketTechnicalOfficialDispositionRevenueView,
+    )
+
+    host, workspace, pages = _workspace(qtbot)
+    view = (
+        DailyMarketTechnicalOfficialDispositionCompositeViewV2()
+        if source_name == "composite"
+        else DailyMarketTechnicalOfficialDispositionRevenueView()
+    )
+    pages[2].addTab(view, source_name)
+    host.main_splitter.resize(1280, 720)
+    host.main_splitter.show()
+    workspace.sync_sources()
+    assert workspace.select_widget(view)
+    QApplication.processEvents()
+    preparation = view.findChild(QWidget, "screenerSourcePreparationDisclosure")
+    assert preparation is not None
+    assert preparation.is_collapsed()
+    assert preparation.height() <= preparation.sizeHint().height() + 12
+    assert view.results_stack.isHidden()
+    assert not view.empty_page_spacer.isHidden()
+
+
 def test_quick_routes_require_exact_mounted_source_class_and_show_missing_reason(qtbot):
     _host, workspace, _pages = _workspace(qtbot)
     assert workspace.entry_guidance.objectName() == "unifiedScreenerEntryGuidance"

@@ -160,6 +160,7 @@ def test_v2_workflow_snapshot_keeps_new_candidate_separate_from_old_verified_res
         assert old_page is not None
         assert view.results_stack.isHidden() is (not bool(old_page.rows))
         assert view.empty_results_hint.isHidden() is bool(old_page.rows)
+        assert view.empty_page_spacer.isHidden() is bool(old_page.rows)
         assert view.screener_workflow_target("results") is (
             view.results_table if old_page.rows else view.empty_results_hint
         )

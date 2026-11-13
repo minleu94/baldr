@@ -1336,6 +1336,8 @@ class DailyMarketTechnicalOfficialDispositionRevenueView(QWidget):
         self.results_stack.addWidget(detail_panel)
         body.addWidget(self.results_stack, 1)
         self.results_stack.setVisible(False)
+        self.empty_page_spacer = QWidget()
+        body.addWidget(self.empty_page_spacer, 1)
 
         self.status_label = QLabel("")
         self.status_label.setObjectName("technicalOfficialRevenueStatus")
@@ -2101,6 +2103,7 @@ class DailyMarketTechnicalOfficialDispositionRevenueView(QWidget):
         has_rows = page is not None and bool(page.rows)
         self.empty_results_hint.setVisible(page is not None and not has_rows)
         self.results_stack.setVisible(has_rows or bool(self._basket))
+        self.empty_page_spacer.setVisible(not has_rows and not self._basket)
         self.results_table.setVisible(has_rows)
         if replace_table:
             self.table_model.replace_page(
@@ -2575,6 +2578,7 @@ class DailyMarketTechnicalOfficialDispositionRevenueView(QWidget):
         self.table_model.replace_page(())
         self.empty_results_hint.setVisible(False)
         self.results_stack.setVisible(False)
+        self.empty_page_spacer.setVisible(True)
         self._set_result_actions_enabled(False)
 
     def _set_result_actions_enabled(self, enabled: bool) -> None:

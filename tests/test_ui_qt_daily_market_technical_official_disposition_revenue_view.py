@@ -202,6 +202,7 @@ def test_empty_result_hides_table_but_preserves_zero_result_explanation(app: QAp
     view._render_page(replace_table=False)
     assert view.results_stack.isHidden()
     assert not view.empty_results_hint.isHidden()
+    assert not view.empty_page_spacer.isHidden()
     assert "沒有符合" in view.empty_results_hint.text()
     assert view.screener_workflow_target("results") is view.empty_results_hint
     view._clear_issued_state()
@@ -653,6 +654,7 @@ def test_real_reader_worker_page_basket_detail_bookmark_and_fresh_restore(
         assert original_result is not None and original_page_zero is not None
         assert not view.results_stack.isHidden()
         assert not view.results_table.isHidden()
+        assert view.empty_page_spacer.isHidden()
         assert view.empty_results_hint.isHidden()
         assert original_result.counts.declared_count == 258
         assert original_result.counts.visible_count == 258

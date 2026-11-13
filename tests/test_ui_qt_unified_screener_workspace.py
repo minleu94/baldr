@@ -898,11 +898,24 @@ def test_provider_workflow_keeps_result_and_selected_versions_distinct(qtbot):
     assert "來源狀態：保存來源已核驗" in workspace.workflow_data_status.text()
     assert "清單選取：11/11 版" in workspace.workflow_data_status.text()
     assert "選取版本與目前結果不同" in workspace.workflow_data_status.text()
+    assert workspace.workflow_panel.isHidden()
+    assert not workspace.workflow_compact_bar.isHidden()
+    assert "選取版本與目前結果不同" in workspace.workflow_compact_summary.text()
+    assert "條件變更狀態未知" in workspace.workflow_compact_summary.text()
+    assert "通過篩選 42 檔" in workspace.workflow_compact_summary.text()
+    workspace.workflow_compact_results_button.click()
+    assert page.opened == ["results"]
+    assert page.run_count == 0
+    workspace.workflow_expand_button.click()
+    assert not workspace.workflow_panel.isHidden()
+    assert workspace.workflow_compact_bar.isHidden()
+    workspace.workflow_collapse_button.click()
+    assert workspace.workflow_panel.isHidden()
     assert workspace.technical_source_entry_button.text() == "前往核驗所選版本（2026-11-11）"
     assert "條件變更狀態未知" in workspace.workflow_condition_status.text()
     assert workspace.workflow_results_button.text() == "用目前結果版本重新查詢（2026-11-10）"
     workspace.workflow_condition_button.click()
-    assert page.opened == ["conditions"]
+    assert page.opened == ["results", "conditions"]
     assert page.run_count == 0
     workspace.workflow_results_button.click()
     assert page.run_count == 1
@@ -915,6 +928,8 @@ def test_provider_workflow_keeps_result_and_selected_versions_distinct(qtbot):
     assert "無法確認選取版本是否與結果相同" in workspace.workflow_data_status.text()
     assert "本次操作已取消；下方保留原結果" in workspace.workflow_results_status.text()
     assert "已取消；原結果保留" in workspace.workflow_results_status.text()
+    assert "無法確認選取版本是否與結果相同" in workspace.workflow_compact_summary.text()
+    assert "本次操作已取消；下方保留原結果" in workspace.workflow_compact_summary.text()
     assert workspace.workflow_results_button.isEnabled()
     page.snapshot = replace(
         page.snapshot, source_state="not_loaded", result_version=None,
@@ -1011,6 +1026,16 @@ def test_real_composite_source_workspace_tracks_verified_result(qtbot, bundle_fi
     assert f"通過篩選：{result.visible_count} 檔" in workspace.workflow_results_status.text()
     assert "可得時間未知" in workspace.workflow_data_status.text()
     assert workspace.workflow_results_button.text() == "查看目前結果"
+    QApplication.processEvents()
+    assert not workspace.workflow_compact_bar.isHidden()
+    assert "可得時間未知" in workspace.workflow_compact_summary.text()
+    compact_height = workspace.scroll.viewport().height()
+    workspace.workflow_expand_button.click()
+    QApplication.processEvents()
+    expanded_height = workspace.scroll.viewport().height()
+    assert compact_height > expanded_height
+    workspace.workflow_collapse_button.click()
+    QApplication.processEvents()
     workspace.workflow_results_button.click()
     QApplication.processEvents()
     top_left = view.results_table.mapTo(host.result_scroll.viewport(), QPoint(0, 0))
@@ -1065,6 +1090,9 @@ def test_real_revenue_source_workspace_tracks_verified_result(
     assert f"政策後可見 {result.counts.visible_count} 檔" in workspace.workflow_results_status.text()
     assert "可得時間未知" in workspace.workflow_data_status.text()
     assert workspace.workflow_results_button.text() == "查看目前結果"
+    assert not workspace.workflow_compact_bar.isHidden()
+    assert "無法確認選取版本是否與結果相同" in workspace.workflow_compact_summary.text()
+    assert "可得時間未知" in workspace.workflow_compact_summary.text()
     workspace.workflow_results_button.click()
     QApplication.processEvents()
     top_left = view.results_table.mapTo(host.result_scroll.viewport(), QPoint(0, 0))

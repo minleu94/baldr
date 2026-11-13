@@ -493,6 +493,32 @@ class UnifiedScreenerWorkspace:
         )
         self.workflow_panel = QGroupBox("選股流程")
         self.workflow_panel.setObjectName("unifiedScreenerWorkflow")
+        self.workflow_compact_bar = QWidget()
+        self.workflow_compact_bar.setObjectName("unifiedScreenerCompactWorkflow")
+        compact_layout = QVBoxLayout(self.workflow_compact_bar)
+        compact_layout.setContentsMargins(4, 2, 4, 2)
+        compact_layout.setSpacing(3)
+        self.workflow_compact_summary = QLabel()
+        self.workflow_compact_summary.setObjectName("unifiedScreenerCompactSummary")
+        self.workflow_compact_summary.setWordWrap(True)
+        self.workflow_compact_summary.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        compact_layout.addWidget(self.workflow_compact_summary)
+        compact_actions = QHBoxLayout()
+        self.workflow_expand_button = QPushButton("展開選股步驟與條件")
+        self.workflow_expand_button.setObjectName("unifiedScreenerExpandWorkflow")
+        self.workflow_expand_button.clicked.connect(self._expand_compact_workflow)
+        compact_actions.addWidget(self.workflow_expand_button)
+        self.workflow_compact_results_button = QPushButton("查看目前結果")
+        self.workflow_compact_results_button.setObjectName("unifiedScreenerCompactResults")
+        self.workflow_compact_results_button.clicked.connect(self._show_compact_results)
+        compact_actions.addWidget(self.workflow_compact_results_button)
+        compact_actions.addStretch(1)
+        compact_layout.addLayout(compact_actions)
+        self.workflow_compact_bar.hide()
+        self.workflow_collapse_button = QPushButton("收合步驟，增加結果空間")
+        self.workflow_collapse_button.setObjectName("unifiedScreenerCollapseWorkflow")
+        self.workflow_collapse_button.clicked.connect(self._collapse_compact_workflow)
+        self.workflow_collapse_button.hide()
         workflow_layout = QBoxLayout(QBoxLayout.Direction.LeftToRight, self.workflow_panel)
         workflow_layout.setContentsMargins(8, 6, 8, 6)
         workflow_layout.setSpacing(8)
@@ -742,7 +768,9 @@ class UnifiedScreenerWorkspace:
         layout.setSpacing(2)
         layout.addWidget(self.entry_guidance)
         layout.addLayout(self.source_routes)
+        layout.addWidget(self.workflow_compact_bar)
         layout.addWidget(self.workflow_panel)
+        layout.addWidget(self.workflow_collapse_button)
         self.more_source_options = CollapsibleSectionPanel(
             "其他研究來源（進階）", collapsed=True
         )
@@ -782,6 +810,7 @@ class UnifiedScreenerWorkspace:
         self._source_by_key: dict[str, _Source] = {}
         self._connected_inner_tabs: set[int] = set()
         self._active_key: str | None = None
+        self._compact_result_key: tuple[str, str | None, str | None] | None = None
         self._connected_operation_signals: set[int] = set()
         self._invalidated_source_widgets: set[int] = set()
         self._condition_recipe_pending_widget: QWidget | None = None
@@ -842,6 +871,44 @@ class UnifiedScreenerWorkspace:
             if expanded or source is None
             else f"目前研究資料：{source.label}（篩選用，非推薦）"
         )
+
+    def _expand_compact_workflow(self) -> None:
+        """保留目前結果，重新顯示來源、條件與查詢操作。"""
+        self.workflow_compact_bar.hide()
+        self.workflow_panel.show()
+        self.entry_guidance.show()
+        self.workflow_collapse_button.setVisible(self._compact_result_key is not None)
+
+    def _collapse_compact_workflow(self) -> None:
+        self.workflow_panel.hide()
+        self.entry_guidance.hide()
+        self.workflow_collapse_button.hide()
+        self.workflow_compact_bar.show()
+
+    def _show_compact_results(self) -> None:
+        source = self._source_by_key.get(self._active_key or "")
+        if source is not None:
+            self._open_provider_stage(source, "results")
+
+    def _refresh_compact_workflow(self, source: _Source, snapshot: ScreenerWorkflowSnapshot) -> None:
+        version = snapshot.result_version
+        if version is None:
+            self._compact_result_key = None
+            self._expand_compact_workflow()
+            return
+        key = (source.key, version.identity, version.decision_date)
+        if key != self._compact_result_key:
+            self._compact_result_key = key
+            self._collapse_compact_workflow()
+        # 完整保留影響判讀的狀態、版本差異、條件及結果限制。
+        self.workflow_compact_summary.setText("\n".join(
+            part.replace("\n", "｜") for part in (
+                self.workflow_data_status.text(),
+                self.workflow_condition_status.text(),
+                self.workflow_results_status.text(),
+            ) if part
+        ))
+        self.workflow_compact_summary.setStyleSheet(self.workflow_data_status.styleSheet())
 
     def _arrange_source_route_cards(self, width: int) -> None:
         """Keep the three source choices readable at desktop and narrow widths."""
@@ -1487,7 +1554,10 @@ class UnifiedScreenerWorkspace:
             snapshot = self._provider_snapshot(active)
             if snapshot is not None:
                 self._render_provider_workflow(active, snapshot)
+                self._refresh_compact_workflow(active, snapshot)
                 return
+        self._compact_result_key = None
+        self._expand_compact_workflow()
         self.workflow_data_status.setStyleSheet("")
         self.technical_source_entry_button.setText("前往來源核驗區")
         self.workflow_data_card.setTitle("1 選來源與核驗")

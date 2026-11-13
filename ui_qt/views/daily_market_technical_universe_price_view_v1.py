@@ -645,6 +645,15 @@ class DailyMarketTechnicalUniversePriceV1View(QWidget):
             return False
         if stage == "conditions":
             self.query_controls_toggle.setChecked(True)
+        elif stage == "results" and self.current_page is not None:
+            for name in (
+                "screenerSourcePreparationDisclosure",
+                "screenerAdvancedConditionsDisclosure",
+            ):
+                panel = self.findChild(CollapsibleSectionPanel, name)
+                if panel is not None and not panel.is_collapsed():
+                    panel.set_collapsed(True)
+            self.query_controls_toggle.setChecked(False)
         ancestor = target.parentWidget()
         while ancestor is not None:
             if isinstance(ancestor, CollapsibleSectionPanel) and ancestor.is_collapsed():

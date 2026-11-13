@@ -5,7 +5,7 @@ from types import SimpleNamespace
 from pathlib import Path
 
 import pytest
-from PySide6.QtCore import Qt
+from PySide6.QtCore import QSize, Qt
 from PySide6.QtWidgets import (
     QApplication,
     QBoxLayout,
@@ -96,9 +96,11 @@ def _workspace(qtbot):
     saved = _Page("savedStrategySource")
     daily = QWidget()
     daily.setObjectName("dailyMarketResearch")
+    daily_layout = QVBoxLayout(daily)
+    daily_layout.setContentsMargins(0, 0, 0, 0)
     nested = QTabWidget(daily)
     nested.setObjectName("dailyMarketResearchSections")
-    nested.setGeometry(0, 0, 400, 300)
+    daily_layout.addWidget(nested, 1)
     daily.research_sections = nested
     price = _Page("priceSource")
     price_layout = QVBoxLayout(price)
@@ -903,12 +905,19 @@ def test_provider_workflow_keeps_result_and_selected_versions_distinct(qtbot):
     assert "選取版本與目前結果不同" in workspace.workflow_compact_summary.text()
     assert "條件變更狀態未知" in workspace.workflow_compact_summary.text()
     assert "通過篩選 42 檔" in workspace.workflow_compact_summary.text()
+    assert "資料與版本" in workspace.workflow_compact_summary.text()
+    assert workspace.more_source_options.isHidden()
+    assert workspace.funnel_details.isHidden()
+    assert workspace.source_details.isHidden()
     workspace.workflow_compact_results_button.click()
     assert page.opened == ["results"]
     assert page.run_count == 0
     workspace.workflow_expand_button.click()
     assert not workspace.workflow_panel.isHidden()
     assert workspace.workflow_compact_bar.isHidden()
+    assert not workspace.more_source_options.isHidden()
+    assert not workspace.funnel_details.isHidden()
+    assert not workspace.source_details.isHidden()
     workspace.workflow_collapse_button.click()
     assert workspace.workflow_panel.isHidden()
     assert workspace.technical_source_entry_button.text() == "前往核驗所選版本（2026-11-11）"
@@ -998,6 +1007,7 @@ def test_real_price_source_result_action_reveals_table(qtbot, exact_price_store)
     workspace.refresh_workflow()
     workspace.workflow_results_button.click()
     QApplication.processEvents()
+    assert host.main_splitter.size() == QSize(1280, 720)
     top_left = view.table.mapTo(host.result_scroll.viewport(), QPoint(0, 0))
     assert host.result_scroll.viewport().rect().contains(top_left)
 
@@ -1038,8 +1048,17 @@ def test_real_composite_source_workspace_tracks_verified_result(qtbot, bundle_fi
     QApplication.processEvents()
     workspace.workflow_results_button.click()
     QApplication.processEvents()
+    assert host.main_splitter.size() == QSize(1280, 720)
     top_left = view.results_table.mapTo(host.result_scroll.viewport(), QPoint(0, 0))
     assert host.result_scroll.viewport().rect().contains(top_left)
+    table_top = view.results_table.viewport().mapTo(host.main_splitter, QPoint(0, 0)).y()
+    table_bottom = table_top + view.results_table.viewport().height()
+    outer_top = host.result_scroll.viewport().mapTo(host.main_splitter, QPoint(0, 0)).y()
+    outer_bottom = outer_top + host.result_scroll.viewport().height()
+    inner_top = view.page_scroll.viewport().mapTo(host.main_splitter, QPoint(0, 0)).y()
+    inner_bottom = inner_top + view.page_scroll.viewport().height()
+    visible_height = min(table_bottom, outer_bottom, inner_bottom, host.main_splitter.height()) - max(table_top, outer_top, inner_top, 0)
+    assert visible_height >= 10 * view.results_table.verticalHeader().defaultSectionSize()
     assert view.current_result is result
     view.price_min_input.setText("100")
     workspace.refresh_workflow()
@@ -1095,8 +1114,32 @@ def test_real_revenue_source_workspace_tracks_verified_result(
     assert "可得時間未知" in workspace.workflow_compact_summary.text()
     workspace.workflow_results_button.click()
     QApplication.processEvents()
+    assert host.main_splitter.size() == QSize(1280, 720)
     top_left = view.results_table.mapTo(host.result_scroll.viewport(), QPoint(0, 0))
     assert host.result_scroll.viewport().rect().contains(top_left)
+    table_top = view.results_table.viewport().mapTo(host.main_splitter, QPoint(0, 0)).y()
+    table_bottom = table_top + view.results_table.viewport().height()
+    outer_top = host.result_scroll.viewport().mapTo(host.main_splitter, QPoint(0, 0)).y()
+    outer_bottom = outer_top + host.result_scroll.viewport().height()
+    inner_top = view.page_scroll.viewport().mapTo(host.main_splitter, QPoint(0, 0)).y()
+    inner_bottom = inner_top + view.page_scroll.viewport().height()
+    visible_height = min(table_bottom, outer_bottom, inner_bottom, host.main_splitter.height()) - max(table_top, outer_top, inner_top, 0)
+    assert visible_height >= 10 * view.results_table.verticalHeader().defaultSectionSize(), (
+        f"table={table_top}:{table_bottom}, outer={outer_top}:{outer_bottom}, "
+        f"inner={inner_top}:{inner_bottom}, host={host.main_splitter.size()}, "
+        f"compact={workspace.workflow_compact_bar.size()}, scroll={workspace.scroll.size()}"
+    )
+    assert len(outcomes) == 2
+    workspace.workflow_expand_button.click()
+    workspace.workflow_condition_button.click()
+    QApplication.processEvents()
+    assert view.query_controls_toggle.isChecked()
+    assert len(outcomes) == 2
+    workspace.workflow_collapse_button.click()
+    workspace.workflow_compact_results_button.click()
+    QApplication.processEvents()
+    assert not view.query_controls_toggle.isChecked()
+    assert len(outcomes) == 2
     assert view.current_result is result
     view.yoy_threshold_input.setText("20")
     workspace.refresh_workflow()

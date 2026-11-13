@@ -949,6 +949,11 @@ class DailyMarketTechnicalOfficialDispositionRevenueView(QWidget):
             self._expand_workflow_section("screenerAdvancedConditionsDisclosure")
             self.query_controls_toggle.setChecked(True)
         elif stage == "results":
+            if self._page is not None and self._page.rows:
+                self._collapse_workflow_section("screenerSourcePreparationDisclosure")
+                self._collapse_workflow_section("screenerAdvancedConditionsDisclosure")
+                self.source_setup_toggle.setChecked(False)
+                self.query_controls_toggle.setChecked(False)
             self.results_stack.setCurrentIndex(0)
         target.setFocus()
         self.page_scroll.ensureWidgetVisible(target)
@@ -958,6 +963,11 @@ class DailyMarketTechnicalOfficialDispositionRevenueView(QWidget):
         panel = self.findChild(CollapsibleSectionPanel, object_name)
         if panel is not None and panel.is_collapsed():
             panel.toggle_button.click()
+
+    def _collapse_workflow_section(self, object_name: str) -> None:
+        panel = self.findChild(CollapsibleSectionPanel, object_name)
+        if panel is not None and not panel.is_collapsed():
+            panel.set_collapsed(True)
 
     def _workflow_conditions_summary_from_controls(self) -> str:
         groups: list[str] = []
@@ -1269,7 +1279,7 @@ class DailyMarketTechnicalOfficialDispositionRevenueView(QWidget):
         results_layout = QVBoxLayout(results_panel)
         self.results_table = QTableView()
         self.results_table.setObjectName("technicalOfficialRevenueTable")
-        self.results_table.setMinimumHeight(270)
+        self.results_table.setMinimumHeight(350)
         self.results_table.setSelectionBehavior(QTableView.SelectionBehavior.SelectRows)
         self.results_table.setSelectionMode(QTableView.SelectionMode.SingleSelection)
         self.results_table.setAlternatingRowColors(True)

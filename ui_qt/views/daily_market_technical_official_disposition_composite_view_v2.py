@@ -697,6 +697,15 @@ class DailyMarketTechnicalOfficialDispositionCompositeViewV2(QWidget):
         target = self.screener_workflow_target(stage)
         if target is None or self._closing:
             return False
+        if stage == "results" and self._page is not None and self._page.rows:
+            for name in (
+                "screenerSourcePreparationDisclosure",
+                "screenerAdvancedConditionsDisclosure",
+            ):
+                panel = self.findChild(CollapsibleSectionPanel, name)
+                if panel is not None and not panel.is_collapsed():
+                    panel.set_collapsed(True)
+            self.results_stack.setCurrentIndex(0)
         ancestor = target.parentWidget()
         while ancestor is not None and ancestor is not self:
             if isinstance(ancestor, CollapsibleSectionPanel) and ancestor.is_collapsed():
@@ -850,7 +859,7 @@ class DailyMarketTechnicalOfficialDispositionCompositeViewV2(QWidget):
         self.results_table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
         self.results_table.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
         self.results_table.setSortingEnabled(False)
-        self.results_table.setMinimumHeight(240)
+        self.results_table.setMinimumHeight(350)
         self.results_model = SavedResearchPageTableModel[
             DailyMarketTechnicalOfficialDispositionCompositeResultRowV2
         ](

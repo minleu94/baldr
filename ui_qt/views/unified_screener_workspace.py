@@ -4,11 +4,13 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from collections.abc import Mapping
+from html import escape
 from typing import Any, Callable, cast
 
 from PySide6.QtCore import QEvent, QObject, QPoint, QSignalBlocker, Qt, QTimer
 from PySide6.QtGui import QColor, QPainter, QStandardItemModel
 from PySide6.QtWidgets import (
+    QApplication,
     QComboBox,
     QBoxLayout,
     QFrame,
@@ -495,15 +497,19 @@ class UnifiedScreenerWorkspace:
         self.workflow_panel.setObjectName("unifiedScreenerWorkflow")
         self.workflow_compact_bar = QWidget()
         self.workflow_compact_bar.setObjectName("unifiedScreenerCompactWorkflow")
-        compact_layout = QVBoxLayout(self.workflow_compact_bar)
-        compact_layout.setContentsMargins(4, 2, 4, 2)
-        compact_layout.setSpacing(3)
+        compact_layout = QBoxLayout(
+            QBoxLayout.Direction.LeftToRight, self.workflow_compact_bar
+        )
+        compact_layout.setContentsMargins(6, 3, 6, 3)
+        compact_layout.setSpacing(8)
         self.workflow_compact_summary = QLabel()
         self.workflow_compact_summary.setObjectName("unifiedScreenerCompactSummary")
         self.workflow_compact_summary.setWordWrap(True)
         self.workflow_compact_summary.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
-        compact_layout.addWidget(self.workflow_compact_summary)
+        compact_layout.addWidget(self.workflow_compact_summary, 1)
         compact_actions = QHBoxLayout()
+        compact_actions.setContentsMargins(0, 0, 0, 0)
+        compact_actions.setSpacing(6)
         self.workflow_expand_button = QPushButton("展開選股步驟與條件")
         self.workflow_expand_button.setObjectName("unifiedScreenerExpandWorkflow")
         self.workflow_expand_button.clicked.connect(self._expand_compact_workflow)
@@ -512,8 +518,7 @@ class UnifiedScreenerWorkspace:
         self.workflow_compact_results_button.setObjectName("unifiedScreenerCompactResults")
         self.workflow_compact_results_button.clicked.connect(self._show_compact_results)
         compact_actions.addWidget(self.workflow_compact_results_button)
-        compact_actions.addStretch(1)
-        compact_layout.addLayout(compact_actions)
+        compact_layout.addLayout(compact_actions, 0)
         self.workflow_compact_bar.hide()
         self.workflow_collapse_button = QPushButton("收合步驟，增加結果空間")
         self.workflow_collapse_button.setObjectName("unifiedScreenerCollapseWorkflow")
@@ -680,10 +685,22 @@ class UnifiedScreenerWorkspace:
         self.condition_recipe_layout.setVerticalSpacing(2)
         self.condition_recipe_layout.setAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop)
         self.condition_recipe_buttons: dict[str, QPushButton] = {}
-        for key, label in (
-            ("ma5_20_golden_cross", "均線｜MA5 上穿 MA20"),
-            ("kd_golden_cross", "KD｜K 上穿 D"),
-            ("macd_golden_cross", "MACD｜快線上穿訊號線"),
+        for key, label, condition_meaning in (
+            (
+                "ma5_20_golden_cross",
+                "均線｜MA5 上穿 MA20",
+                "條件：5 日均線由下往上穿過 20 日均線。",
+            ),
+            (
+                "kd_golden_cross",
+                "KD｜K 上穿 D",
+                "條件：KD 指標的 K 線由下往上穿過 D 線。",
+            ),
+            (
+                "macd_golden_cross",
+                "MACD｜快線上穿訊號線",
+                "條件：MACD 快線由下往上穿過訊號線。",
+            ),
         ):
             button = QPushButton(label)
             button.setObjectName(f"unifiedScreenerCondition_{key}")
@@ -691,7 +708,7 @@ class UnifiedScreenerWorkspace:
             button.setMaximumWidth(300)
             button.setSizePolicy(QSizePolicy.Fixed, QSizePolicy.Fixed)
             button.setToolTip(
-                "篩選條件：當日數值由下往上穿越。"
+                f"{condition_meaning}"
                 "按下會套用這一個條件並查詢已核驗來源，不代表推薦。"
                 "研究篩選捷徑，非推薦；會取代全部技術規則篩選，只保留此規則，並將組合設為 AND。"
                 "來源、股票與排序等非規則條件保留。"
@@ -763,6 +780,10 @@ class UnifiedScreenerWorkspace:
 
         self.host = QWidget(self.tabs.parentWidget())
         self.host.setObjectName("unifiedScreenerSourceHost")
+        self.host.setMinimumHeight(0)
+        self.host.setSizePolicy(
+            QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Ignored
+        )
         layout = QVBoxLayout(self.host)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(2)
@@ -780,7 +801,9 @@ class UnifiedScreenerWorkspace:
         self.more_source_options.content_layout.addWidget(self.combo)
         self.more_source_options.content_layout.addWidget(self.source_usage_label)
         layout.addWidget(self.more_source_options)
-        layout.addLayout(self.quick_routes)
+        self.quick_routes_container = QWidget()
+        self.quick_routes_container.setLayout(self.quick_routes)
+        layout.addWidget(self.quick_routes_container)
         scope_funnel_row = QHBoxLayout()
         scope_funnel_row.setContentsMargins(0, 0, 0, 0)
         scope_funnel_row.setSpacing(8)
@@ -801,6 +824,10 @@ class UnifiedScreenerWorkspace:
         index = self.splitter.indexOf(self.scroll)
         if index < 0:
             raise ValueError("RecommendationView.result_scroll is not in main_splitter")
+        self.scroll.setMinimumHeight(0)
+        self.scroll.setSizePolicy(
+            QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Ignored
+        )
         self.splitter.replaceWidget(index, self.host)
         layout.addWidget(self.scroll, 1)
         bind_scroll_area_viewport_width(self.scroll, self.tabs)
@@ -842,7 +869,12 @@ class UnifiedScreenerWorkspace:
         )
         self.host.installEventFilter(self._quick_routes_resize_filter)
         self._condition_recipe_columns: int | None = None
-        self._arrange_host_controls(self.host.width())
+        initial_width = (
+            self.host.width()
+            if self.host.isVisible()
+            else max(self.splitter.width(), 1200)
+        )
+        self._arrange_host_controls(initial_width)
         self.sync_sources()
         self._timer.start()
 
@@ -856,6 +888,9 @@ class UnifiedScreenerWorkspace:
         )
         if self.workflow_panel.layout().direction() != direction:
             self.workflow_panel.layout().setDirection(direction)
+        compact_layout = self.workflow_compact_bar.layout()
+        if isinstance(compact_layout, QBoxLayout) and compact_layout.direction() != direction:
+            compact_layout.setDirection(direction)
 
     def _set_source_choices_expanded(self, expanded: bool) -> None:
         """選好來源後保留摘要，讓結果與條件取得更多空間。"""
@@ -877,13 +912,29 @@ class UnifiedScreenerWorkspace:
         self.workflow_compact_bar.hide()
         self.workflow_panel.show()
         self.entry_guidance.show()
+        self.more_source_options.show()
+        self.quick_routes_container.show()
+        self.research_scope.show()
+        self.funnel.show()
+        self.funnel_details.show()
+        self.source_details.show()
         self.workflow_collapse_button.setVisible(self._compact_result_key is not None)
 
     def _collapse_compact_workflow(self) -> None:
+        if self.source_choices_toggle.isChecked():
+            self.source_choices_toggle.setChecked(False)
+        else:
+            self._set_source_choices_expanded(False)
         self.workflow_panel.hide()
         self.entry_guidance.hide()
         self.workflow_collapse_button.hide()
         self.workflow_compact_bar.show()
+        self.more_source_options.hide()
+        self.quick_routes_container.hide()
+        self.research_scope.hide()
+        self.funnel.hide()
+        self.funnel_details.hide()
+        self.source_details.hide()
 
     def _show_compact_results(self) -> None:
         source = self._source_by_key.get(self._active_key or "")
@@ -901,14 +952,16 @@ class UnifiedScreenerWorkspace:
             self._compact_result_key = key
             self._collapse_compact_workflow()
         # 完整保留影響判讀的狀態、版本差異、條件及結果限制。
-        self.workflow_compact_summary.setText("\n".join(
-            part.replace("\n", "｜") for part in (
-                self.workflow_data_status.text(),
-                self.workflow_condition_status.text(),
-                self.workflow_results_status.text(),
-            ) if part
-        ))
-        self.workflow_compact_summary.setStyleSheet(self.workflow_data_status.styleSheet())
+        data = escape(self.workflow_data_status.text().replace("\n", "｜"))
+        conditions = escape(self.workflow_condition_status.text().replace("\n", "｜"))
+        results = escape(self.workflow_results_status.text().replace("\n", "｜"))
+        data_color = MIDNIGHT_ANALYST.warning if self.workflow_data_status.styleSheet() else MIDNIGHT_ANALYST.text_primary
+        self.workflow_compact_summary.setText(
+            f'<b>資料與版本</b>　<span style="color:{data_color}">{data}</span><br>'
+            f'<b>條件</b>　{conditions}<br>'
+            f'<b>結果</b>　{results}'
+        )
+        self.workflow_compact_summary.setStyleSheet("")
 
     def _arrange_source_route_cards(self, width: int) -> None:
         """Keep the three source choices readable at desktop and narrow widths."""
@@ -1467,6 +1520,8 @@ class UnifiedScreenerWorkspace:
         target_reader = getattr(source.widget, "screener_workflow_target", None)
         if not callable(opener) or not callable(target_reader) or not opener(stage):
             return False
+        if stage == "results" and self._compact_result_key is not None:
+            self._collapse_compact_workflow()
         target = target_reader(stage)
         if isinstance(target, QWidget):
             self._ensure_source_target_visible(source, target, align_top=stage == "results")
@@ -1474,18 +1529,48 @@ class UnifiedScreenerWorkspace:
         return True
 
     @staticmethod
+    def _activate_widget_hierarchy(target: QWidget) -> None:
+        chain: list[QWidget] = []
+        current: QWidget | None = target
+        while current is not None:
+            chain.append(current)
+            current = current.parentWidget()
+        for widget in reversed(chain):
+            layout = widget.layout()
+            if layout is not None:
+                layout.activate()
+            if isinstance(widget, QScrollArea):
+                scroll_widget = widget.widget()
+                if scroll_widget is not None:
+                    scroll_layout = scroll_widget.layout()
+                    if scroll_layout is not None:
+                        scroll_layout.activate()
+                    QApplication.sendEvent(
+                        scroll_widget, QEvent(QEvent.Type.LayoutRequest)
+                    )
+                    if scroll_layout is not None:
+                        scroll_layout.activate()
+
+    @staticmethod
     def _ensure_source_target_visible(source: _Source, target: QWidget, *, align_top: bool = False) -> None:
+        UnifiedScreenerWorkspace._activate_widget_hierarchy(target)
         if align_top:
             # 結果表可能比可視區高，Qt 預設置中會把表頭捲出畫面。
             # 由內向外處理各層捲動區，保留可讀的表頭與首列。
             parent = target.parentWidget()
             while parent is not None:
                 if isinstance(parent, QScrollArea):
-                    parent.ensureWidgetVisible(target, 0, 0)
-                    viewport = parent.viewport()
-                    top = target.mapTo(viewport, QPoint(0, 0)).y()
-                    bar = parent.verticalScrollBar()
-                    bar.setValue(bar.value() + top)
+                    if (
+                        parent.verticalScrollBarPolicy()
+                        == Qt.ScrollBarPolicy.ScrollBarAlwaysOff
+                    ):
+                        parent.verticalScrollBar().setValue(0)
+                    else:
+                        parent.ensureWidgetVisible(target, 0, 0)
+                        viewport = parent.viewport()
+                        top = target.mapTo(viewport, QPoint(0, 0)).y()
+                        bar = parent.verticalScrollBar()
+                        bar.setValue(bar.value() + top)
                 parent = parent.parentWidget()
             return
         parent = source.widget.parentWidget()
@@ -2125,6 +2210,7 @@ class UnifiedScreenerWorkspace:
             for source in self._sources
         ):
             self.refresh_funnel()
+            self.refresh_workflow()
 
     def _source_operation_state(self, widget: QWidget) -> str:
         if id(widget) in self._invalidated_source_widgets:

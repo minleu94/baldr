@@ -6,7 +6,7 @@ from dataclasses import dataclass
 from collections.abc import Mapping
 from typing import Any, Callable, cast
 
-from PySide6.QtCore import QEvent, QObject, QSignalBlocker, Qt, QTimer
+from PySide6.QtCore import QEvent, QObject, QPoint, QSignalBlocker, Qt, QTimer
 from PySide6.QtGui import QColor, QPainter, QStandardItemModel
 from PySide6.QtWidgets import (
     QComboBox,
@@ -1402,12 +1402,25 @@ class UnifiedScreenerWorkspace:
             return False
         target = target_reader(stage)
         if isinstance(target, QWidget):
-            self._ensure_source_target_visible(source, target)
+            self._ensure_source_target_visible(source, target, align_top=stage == "results")
         self.refresh_workflow()
         return True
 
     @staticmethod
-    def _ensure_source_target_visible(source: _Source, target: QWidget) -> None:
+    def _ensure_source_target_visible(source: _Source, target: QWidget, *, align_top: bool = False) -> None:
+        if align_top:
+            # 結果表可能比可視區高，Qt 預設置中會把表頭捲出畫面。
+            # 由內向外處理各層捲動區，保留可讀的表頭與首列。
+            parent = target.parentWidget()
+            while parent is not None:
+                if isinstance(parent, QScrollArea):
+                    parent.ensureWidgetVisible(target, 0, 0)
+                    viewport = parent.viewport()
+                    top = target.mapTo(viewport, QPoint(0, 0)).y()
+                    bar = parent.verticalScrollBar()
+                    bar.setValue(bar.value() + top)
+                parent = parent.parentWidget()
+            return
         parent = source.widget.parentWidget()
         while parent is not None:
             if isinstance(parent, QScrollArea):

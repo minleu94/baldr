@@ -988,6 +988,7 @@ def test_real_price_source_result_action_reveals_table(qtbot, exact_price_store)
 
 
 def test_real_composite_source_workspace_tracks_verified_result(qtbot, bundle_fixture):
+    from PySide6.QtCore import QPoint
     from tests.test_ui_qt_technical_official_composite_view_v2 import _open_selected_bundle
     from ui_qt.views.daily_market_technical_official_disposition_composite_view_v2 import (
         DailyMarketTechnicalOfficialDispositionCompositeViewV2,
@@ -1009,6 +1010,12 @@ def test_real_composite_source_workspace_tracks_verified_result(qtbot, bundle_fi
     assert "結果使用：已核結果" in workspace.workflow_data_status.text()
     assert f"通過篩選：{result.visible_count} 檔" in workspace.workflow_results_status.text()
     assert "可得時間未知" in workspace.workflow_data_status.text()
+    assert workspace.workflow_results_button.text() == "查看目前結果"
+    workspace.workflow_results_button.click()
+    QApplication.processEvents()
+    top_left = view.results_table.mapTo(host.result_scroll.viewport(), QPoint(0, 0))
+    assert host.result_scroll.viewport().rect().contains(top_left)
+    assert view.current_result is result
     view.price_min_input.setText("100")
     workspace.refresh_workflow()
     assert "條件曾變更" in workspace.workflow_condition_status.text()
@@ -1018,6 +1025,7 @@ def test_real_composite_source_workspace_tracks_verified_result(qtbot, bundle_fi
 def test_real_revenue_source_workspace_tracks_verified_result(
     qtbot, bundle_fixture, monthly_source_reference, tmp_path,
 ):
+    from PySide6.QtCore import QPoint
     from tests.test_ui_qt_daily_market_technical_official_disposition_revenue_view import (
         _wait_for_operation,
     )
@@ -1053,6 +1061,12 @@ def test_real_revenue_source_workspace_tracks_verified_result(
     assert "結果使用" in workspace.workflow_data_status.text()
     assert f"政策後可見 {result.counts.visible_count} 檔" in workspace.workflow_results_status.text()
     assert "可得時間未知" in workspace.workflow_data_status.text()
+    assert workspace.workflow_results_button.text() == "查看目前結果"
+    workspace.workflow_results_button.click()
+    QApplication.processEvents()
+    top_left = view.results_table.mapTo(host.result_scroll.viewport(), QPoint(0, 0))
+    assert host.result_scroll.viewport().rect().contains(top_left)
+    assert view.current_result is result
     view.yoy_threshold_input.setText("20")
     workspace.refresh_workflow()
     assert "條件曾變更" in workspace.workflow_condition_status.text()

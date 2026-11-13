@@ -1244,6 +1244,12 @@ class DailyMarketTechnicalOfficialDispositionRevenueView(QWidget):
         self.summary_label.setObjectName("technicalOfficialRevenueCounts")
         self.summary_label.setWordWrap(True)
         body.addWidget(self.summary_label)
+        self.counts_details = CollapsibleSectionPanel("查看完整母體與條件統計", collapsed=True)
+        self.counts_details_label = QLabel("")
+        self.counts_details_label.setWordWrap(True)
+        self.counts_details.content_layout.addWidget(self.counts_details_label)
+        self.counts_details.setVisible(False)
+        body.addWidget(self.counts_details)
         self.empty_results_hint = QLabel("目前沒有符合所選政策與條件的股票。")
         self.empty_results_hint.setWordWrap(True)
         self.empty_results_hint.setVisible(False)
@@ -1742,7 +1748,7 @@ class DailyMarketTechnicalOfficialDispositionRevenueView(QWidget):
                 label = (
                     f"{metadata.decision_date_label.isoformat()}｜宣告 {metadata.declared_count}、"
                     f"納入 {metadata.included_count}、排除 {metadata.excluded_count}｜"
-                    f"來源覆蓋標示 {metadata.source_coverage_status_label}｜尚未核驗"
+                    f"來源覆蓋標示 {metadata.source_coverage_status_label}｜候選資訊"
                 )
             item = QListWidgetItem(label)
             item.setData(Qt.ItemDataRole.UserRole, index)
@@ -2084,7 +2090,22 @@ class DailyMarketTechnicalOfficialDispositionRevenueView(QWidget):
             summary = format_technical_official_revenue_counts_v2(value.result.counts, result_status=value.result.result_status, official_coverage_status=value.result.official_source_coverage_status)
         else:
             summary = format_technical_official_revenue_counts_v1(value.result.counts, result_status=value.result.result_status, official_coverage_status=value.result.official_source_coverage_status)
-        self.summary_label.setText(summary)
+        limitations = []
+        if value.result.result_status != "complete":
+            limitations.append("資料未完整")
+        if value.result.official_source_coverage_status != "complete":
+            limitations.append("官方來源覆蓋受限")
+        limitations.append(
+            "月營收批次時點已核驗；官方與整體來源可得時間未知，僅供目前研究，非歷史 PIT"
+            if value.source.mode in ("daily_v2", "daily_archived_v3")
+            else "官方與月營收資料可得時間未知，僅供目前研究，非歷史 PIT"
+        )
+        self.summary_label.setText(
+            f"通過篩選 {value.result.counts.visible_count} 檔；依未知政策可能包含無法判定的股票。"
+            + "｜".join(limitations)
+        )
+        self.counts_details_label.setText(summary)
+        self.counts_details.setVisible(True)
         self.results_stack.setCurrentIndex(0)
         self._render_page(replace_table=False)
         self.query_controls_toggle.setChecked(False)
@@ -2575,6 +2596,7 @@ class DailyMarketTechnicalOfficialDispositionRevenueView(QWidget):
         self.detail_text.clear()
         self.audit_text.clear()
         self.summary_label.setText("尚無已核驗查詢結果。")
+        self.counts_details.setVisible(False)
         self.table_model.replace_page(())
         self.empty_results_hint.setVisible(False)
         self.results_stack.setVisible(False)

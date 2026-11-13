@@ -52,9 +52,12 @@ def test_successful_query_collapses_condition_controls(monkeypatch: pytest.Monke
     monkeypatch.setattr(revenue_view_module, "_project_revenue_page_table_rows", lambda _rows: ())
     monkeypatch.setattr(revenue_view_module, "format_technical_official_revenue_counts_v1", lambda *_args, **_kwargs: "摘要")
     opened = _OpenedQuery(
-        cast(Any, SimpleNamespace(mode="legacy")), cast(Any, object()), cast(Any, object()),
         cast(Any, SimpleNamespace(
-            counts=object(), result_status="unknown", official_source_coverage_status="unknown",
+            mode="legacy_v1", bundle_identity_sha256="a" * 64,
+            manifest_sha256="b" * 64, bundle_output_root="C:/test-source",
+        )), cast(Any, object()), cast(Any, object()),
+        cast(Any, SimpleNamespace(
+            counts=SimpleNamespace(visible_count=0), result_status="unknown", official_source_coverage_status="unknown",
         )), cast(Any, object()),
         cast(Any, SimpleNamespace(rows=(), page_index=0, page_count=1)),
     )
@@ -154,6 +157,9 @@ def test_original_view_daily_actor_pages_bookmark_exact_reopen_and_shutdown(
         assert not view.filter_panel.isHidden()
         result = view.current_result
         assert result is not None and result.counts.declared_count == 258
+        assert "月營收批次時點已核驗" in view.summary_label.text()
+        assert "整體來源可得時間未知" in view.summary_label.text()
+        assert view.counts_details.is_collapsed()
         assert result.counts.visible_count == 258
         assert result.scope == "current_only" and result.availability_status == "unknown"
         assert result.historical_pit_eligible is False

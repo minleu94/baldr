@@ -635,7 +635,7 @@ def test_real_reader_worker_page_basket_detail_bookmark_and_fresh_restore(
             status_label=view.status_label,
         )
         assert view.catalog_list.count() == 1
-        assert "尚未核驗" in view.catalog_list.item(0).text()
+        assert "候選資訊" in view.catalog_list.item(0).text()
         view.catalog_list.setCurrentRow(0)
         view.open_selected_candidate()
         open_worker_errors: list[str] = []
@@ -652,6 +652,12 @@ def test_real_reader_worker_page_basket_detail_bookmark_and_fresh_restore(
         original_result = view.current_result
         original_page_zero = view.current_page
         assert original_result is not None and original_page_zero is not None
+        assert f"通過篩選 {original_result.counts.visible_count} 檔" in view.summary_label.text()
+        assert "可得時間未知" in view.summary_label.text()
+        assert "可能包含無法判定" in view.summary_label.text()
+        assert view.counts_details.is_collapsed()
+        assert "月營收來源" in view.counts_details_label.text()
+        assert "尚未核驗" not in view.catalog_list.item(0).text()
         assert not view.results_stack.isHidden()
         assert not view.results_table.isHidden()
         assert view.empty_page_spacer.isHidden()

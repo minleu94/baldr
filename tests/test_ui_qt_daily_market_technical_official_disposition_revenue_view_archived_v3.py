@@ -84,6 +84,9 @@ def test_original_view_archived_bookmark_reopens_after_mutable_sources_and_origi
         result = view.current_result
         recipe = view.current_recipe
         assert result is not None and result.counts.declared_count == result.counts.visible_count == 258
+        assert "月營收批次時點已核驗" in view.summary_label.text()
+        assert "整體來源可得時間未知" in view.summary_label.text()
+        assert view.counts_details.is_collapsed()
         assert type(recipe) is DailyMarketTechnicalOfficialDispositionRevenueArchivedSavedRecipeV3
         assert result.scope == "current_only" and result.availability_status == "unknown"
         assert result.historical_pit_eligible is False and selection_calls == [selection_calls[0]]

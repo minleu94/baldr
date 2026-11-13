@@ -2249,6 +2249,29 @@ def test_context_path_keeps_daily_summary_compact_and_full_trace_in_advanced_sou
     view.close()
 
 
+@pytest.mark.parametrize("source_kind,source_label", [
+    ("official_price_saved_selection", "股價條件選股決策日 2026-11-04；個股行情另讀，來源可得時間未知"),
+    ("official_revenue_saved_selection", "月營收選股決策日 2026-11-04；個股行情另讀，來源可得時間未知"),
+])
+def test_screener_origin_remains_visible_and_chart_is_current(source_kind, source_label) -> None:
+    context = ResearchStockContextDTO(
+        stock_code="2330", source_kind=source_kind, source_label=source_label,
+        source_workspace="recommendation", ml_scope_mode="current_stock_research",
+    )
+    view = StockResearchReportView(SimpleNamespace(), context)
+    view.show()
+    _app().processEvents()
+    assert view.header_details.isHidden()
+    assert view.screener_origin_notice.isVisible()
+    assert source_label in view.screener_origin_notice.text()
+    assert "未以目前資料重新驗證原選股結果" in view.screener_origin_notice.text()
+    assert view._overview_version_identity() == "目前一般個股研究（非原選股版本行情）"
+    view.context = ResearchStockContextDTO(stock_code="2330", source_kind="explicit_latest_stock_research")
+    view._render_context_path()
+    assert view.screener_origin_notice.isHidden()
+    view.close()
+
+
 def test_current_ml_scope_switch_keeps_exact_saved_advice_identity() -> None:
     app = _app()
     saved = ResearchStockContextDTO(

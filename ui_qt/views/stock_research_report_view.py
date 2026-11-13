@@ -1316,6 +1316,19 @@ class StockResearchReportView(QWidget):
         self.header_details_toggle.toggled.connect(self.header_details.setVisible)
         self.header_details.hide()
 
+        self.screener_origin_notice = QLabel("")
+        self.screener_origin_notice.setObjectName("stockResearchScreenerOriginNotice")
+        self.screener_origin_notice.setAccessibleName("選股來源與目前個股資料的差異")
+        self.screener_origin_notice.setWordWrap(True)
+        self.screener_origin_notice.setTextInteractionFlags(Qt.TextSelectableByMouse)
+        self.screener_origin_notice.setStyleSheet(
+            f"color: {MIDNIGHT_ANALYST.text_primary}; "
+            f"background: {MIDNIGHT_ANALYST.surface_2}; "
+            f"border-left: 4px solid {MIDNIGHT_ANALYST.accent}; padding: 7px;"
+        )
+        self.screener_origin_notice.hide()
+        root.addWidget(self.screener_origin_notice)
+
         self.daily_market_research_condition_label = QLabel("")
         self.daily_market_research_condition_label.setObjectName(
             "stockResearchDailyMarketCondition"
@@ -1710,6 +1723,8 @@ class StockResearchReportView(QWidget):
             return "題材版本"
         if source_kind == "explicit_latest_stock_research":
             return "目前一般個股研究"
+        if source_kind in {"official_revenue_saved_selection", "official_price_saved_selection"}:
+            return "目前一般個股研究（非原選股版本行情）"
         if context is None or not source_kind:
             return "原研究版本未知"
         source_label = str(getattr(context, "source_label", "") or "").strip()
@@ -2430,6 +2445,7 @@ class StockResearchReportView(QWidget):
 
         context = self.context
         if context is None:
+            self.screener_origin_notice.hide()
             visible = "來源：未標示｜決策日：未知｜資料日：未知｜沒有可返回來源"
             full_trace = (
                 "研究路徑：" + format_research_workflow_path() + "\n" + visible
@@ -2439,6 +2455,14 @@ class StockResearchReportView(QWidget):
             self.context_path_label.setAccessibleDescription(full_trace)
             self.summary_source_trace_label.setText("完整來源 trace：\n" + full_trace)
             return
+        if context.source_kind in {"official_revenue_saved_selection", "official_price_saved_selection"}:
+            self.screener_origin_notice.setText(
+                f"原選股來源：{context.source_label or '選股日期未知'}。"
+                "下方個股報告使用另讀的資料，未以目前資料重新驗證原選股結果。"
+            )
+            self.screener_origin_notice.show()
+        else:
+            self.screener_origin_notice.hide()
         source = context.source_label or context.source_id or "未標示"
         return_text = "可返回來源" if context.has_source else "沒有可返回來源"
         ml_scope_text = (

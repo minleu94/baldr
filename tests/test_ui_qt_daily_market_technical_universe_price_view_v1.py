@@ -294,6 +294,9 @@ def test_screener_workflow_requires_strict_source_and_open_only_reveals_controls
     try:
         view.refresh_sources()
         _wait(app, lambda: not view.busy)
+        assert view.sources.currentIndex() == -1
+        assert view.selected_source is None
+        assert not view.load_source_button.isEnabled()
         view.sources.setCurrentIndex(_entry_index(view, "complete"))
 
         snapshot = view.screener_workflow_snapshot()
@@ -306,6 +309,7 @@ def test_screener_workflow_requires_strict_source_and_open_only_reveals_controls
         selected_index = view.sources.currentIndex()
         assert view.screener_workflow_open("source") is True
         assert panel.is_collapsed() is False
+        assert not view.source_details_toggle.isChecked()
         panel.set_collapsed(True)
         view.query_controls_toggle.setChecked(False)
         assert view.screener_workflow_open("conditions") is True

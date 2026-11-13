@@ -645,8 +645,6 @@ class DailyMarketTechnicalUniversePriceV1View(QWidget):
             return False
         if stage == "conditions":
             self.query_controls_toggle.setChecked(True)
-        elif stage == "source":
-            self.source_details_toggle.setChecked(True)
         ancestor = target.parentWidget()
         while ancestor is not None:
             if isinstance(ancestor, CollapsibleSectionPanel) and ancestor.is_collapsed():
@@ -741,6 +739,7 @@ class DailyMarketTechnicalUniversePriceV1View(QWidget):
         self.sources = QComboBox()
         self.sources.setObjectName("dailyMarketTechnicalPriceV1Sources")
         self.sources.setAccessibleName("價格研究來源批次")
+        self.sources.setPlaceholderText("請選擇要核驗的版本")
         self.sources.setToolTip("先按查詢版本取得保存批次；選批次後仍須嚴格核驗，才能篩選其中的股票。")
         self.sources.setMinimumContentsLength(12)
         self.sources.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
@@ -1429,9 +1428,14 @@ class DailyMarketTechnicalUniversePriceV1View(QWidget):
             return
         self._catalog_page = value
         self._catalog_cursor = value.next_cursor
-        self.sources.clear()
-        for entry in value.rows:
-            self.sources.addItem(self._catalog_label(entry), entry)
+        previous_signal_state = self.sources.blockSignals(True)
+        try:
+            self.sources.clear()
+            for entry in value.rows:
+                self.sources.addItem(self._catalog_label(entry), entry)
+            self.sources.setCurrentIndex(-1)
+        finally:
+            self.sources.blockSignals(previous_signal_state)
         self.more_sources_button.setEnabled(value.next_cursor is not None and not self._closing)
         if not value.scan_complete:
             self.status.setText("來源清單掃描尚未完成；目前只顯示有界診斷列，不能宣稱完整。")
@@ -1454,8 +1458,15 @@ class DailyMarketTechnicalUniversePriceV1View(QWidget):
             return
         self._catalog_page = value
         self._catalog_cursor = value.next_cursor
-        for entry in value.rows:
-            self.sources.addItem(self._catalog_label(entry), entry)
+        had_selection = self.sources.currentIndex() >= 0
+        previous_signal_state = self.sources.blockSignals(True)
+        try:
+            for entry in value.rows:
+                self.sources.addItem(self._catalog_label(entry), entry)
+            if not had_selection:
+                self.sources.setCurrentIndex(-1)
+        finally:
+            self.sources.blockSignals(previous_signal_state)
         self.more_sources_button.setEnabled(value.next_cursor is not None and not self._closing)
         self.status.setText(f"再讀得 {len(value.rows)} 列 metadata；每列仍須 strict 核驗後才能查詢。")
 

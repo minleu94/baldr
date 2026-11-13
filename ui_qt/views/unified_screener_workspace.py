@@ -1220,6 +1220,9 @@ class UnifiedScreenerWorkspace:
         recipe_section_available = bool(
             query is not None and not busy and not self._ml_mode
         )
+        active = self._source_by_key.get(getattr(self, "_active_key", None) or "")
+        is_other_provider = active is not None and self._provider_snapshot(active) is not None
+        self.condition_recipe_state.setVisible(not is_other_provider or recipe_section_available)
         self.condition_recipe_group_label.setVisible(recipe_section_available)
         self.condition_recipe_explanation.setVisible(recipe_section_available)
         self.condition_recipe_hint.setVisible(recipe_section_available)

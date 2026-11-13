@@ -885,6 +885,7 @@ def test_provider_workflow_keeps_result_and_selected_versions_distinct(qtbot):
     }
     workspace.sync_sources()
     assert workspace.select_recipe("price_universe")
+    assert workspace.condition_recipe_state.isHidden()
     assert workspace.source_route_choices.isHidden()
     assert "目前研究資料" in workspace.source_route_group_label.text()
     assert workspace.source_choices_toggle.text() == "更換研究資料"
@@ -956,6 +957,33 @@ def test_real_sources_keep_empty_preparation_section_compact(qtbot, source_name)
     assert preparation.height() <= preparation.sizeHint().height() + 12
     assert view.results_stack.isHidden()
     assert not view.empty_page_spacer.isHidden()
+
+
+def test_real_price_source_result_action_reveals_table(qtbot, exact_price_store):
+    from PySide6.QtCore import QPoint
+    from tests.test_ui_qt_daily_market_technical_universe_price_view_v1 import _entry_index, _wait
+    from ui_qt.views.daily_market_technical_universe_price_view_v1 import (
+        DailyMarketTechnicalUniversePriceV1View,
+    )
+
+    host, workspace, pages = _workspace(qtbot)
+    view = DailyMarketTechnicalUniversePriceV1View(exact_price_store["store_root"])
+    pages[2].addTab(view, "價格研究")
+    host.main_splitter.resize(1280, 720)
+    host.main_splitter.show()
+    workspace.sync_sources()
+    assert workspace.select_widget(view)
+    view.refresh_sources()
+    _wait(QApplication.instance(), lambda: not view.busy)
+    view.sources.setCurrentIndex(_entry_index(view, "complete"))
+    view.load_selected_source()
+    _wait(QApplication.instance(), lambda: not view.busy)
+    assert view.current_page is not None and view.current_page.rows
+    workspace.refresh_workflow()
+    workspace.workflow_results_button.click()
+    QApplication.processEvents()
+    top_left = view.table.mapTo(host.result_scroll.viewport(), QPoint(0, 0))
+    assert host.result_scroll.viewport().rect().contains(top_left)
 
 
 def test_quick_routes_require_exact_mounted_source_class_and_show_missing_reason(qtbot):

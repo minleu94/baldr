@@ -486,6 +486,48 @@ def test_revenue_page_projection_matches_six_column_model_contract(
     assert model.data(model.index(0, 5), Qt.ItemDataRole.ToolTipRole) == projected[0].tooltips[5]
 
 
+@pytest.mark.parametrize(
+    ("state", "growth", "expected_state", "expected_growth"),
+    [
+        ("observed", "22.006875%", "已取得", "約 22.01%"),
+        ("unknown", "未知", "未知", "未知"),
+        ("blocked", "-0.0001%", "受阻", "介於 -0.01% 和 0%"),
+        ("observed", "0.0001%", "已取得", "介於 0% 和 0.01%"),
+    ],
+)
+def test_revenue_projection_formats_display_without_losing_precision(
+    monkeypatch: pytest.MonkeyPatch,
+    state: str,
+    growth: str,
+    expected_state: str,
+    expected_growth: str,
+) -> None:
+    source_row = SimpleNamespace(stock_code="2330")
+    monkeypatch.setattr(
+        revenue_view_module, "revenue_row_cells_v1",
+        lambda _row: ("2330", "符合", "未知", state, growth, "符合"),
+    )
+    monkeypatch.setattr(revenue_view_module, "_row_detail", lambda _row: "原始事實")
+
+    row = _project_revenue_page_table_rows(cast(Any, (source_row,)))[0]
+    assert row.cells[3:5] == (expected_state, expected_growth)
+    assert growth in row.tooltips[4]
+    assert row.source_row is source_row
+
+
+def test_revenue_detail_actions_precede_saved_facts(app: QApplication) -> None:
+    view = DailyMarketTechnicalOfficialDispositionRevenueView()
+    detail_layout = view.detail_text.parentWidget().layout()
+    assert detail_layout is not None
+    action_layout = detail_layout.itemAt(0).layout()
+    assert action_layout is not None
+    assert action_layout.indexOf(view.open_stock_research_button) >= 0
+    assert action_layout.indexOf(view.return_button) >= 0
+    assert detail_layout.indexOf(view.detail_text) > 0
+    assert view.begin_shutdown()
+    view.close()
+
+
 def test_failed_open_page_projection_preserves_current_view_state(app: QApplication) -> None:
     view = DailyMarketTechnicalOfficialDispositionRevenueView()
     sentinel_source = object()

@@ -336,10 +336,26 @@ def _project_revenue_page_table_rows(
         cells = revenue_row_cells_v2(row) if type(row) is DailyMarketTechnicalOfficialDispositionRevenueResultRowV2 else revenue_row_cells_v1(row)
         if type(cells) is not tuple or len(cells) != len(_REVENUE_TABLE_HEADERS):
             raise ValueError("technical_official_revenue_view_table_projection_invalid")
+        raw_cells = cells
+        status_labels = {"observed": "已取得", "unknown": "未知", "blocked": "受阻"}
+        display_status = status_labels.get(cells[3], cells[3])
+        display_growth = cells[4]
+        if display_growth.endswith("%"):
+            try:
+                growth = Decimal(display_growth[:-1])
+                if growth.is_finite():
+                    rounded = f"{growth:.2f}"
+                    if growth != 0 and Decimal(rounded) == 0:
+                        display_growth = "介於 0% 和 0.01%" if growth > 0 else "介於 -0.01% 和 0%"
+                    else:
+                        display_growth = f"{'約 ' if Decimal(rounded) != growth else ''}{rounded}%"
+            except InvalidOperation:
+                pass
+        cells = (*cells[:3], display_status, display_growth, cells[5])
         details = _row_detail(row)
         tooltips = tuple(
-            f"{header}：{cell}\n\n雙擊查看完整已保存事實。\n{details}"
-            for header, cell in zip(_REVENUE_TABLE_HEADERS, cells)
+            f"{header}：{raw_cell}\n\n雙擊查看完整已保存事實。\n{details}"
+            for header, raw_cell in zip(_REVENUE_TABLE_HEADERS, raw_cells)
         )
         projected.append(SavedResearchTableRow(row.stock_code, row, cells, tooltips))
     return tuple(projected)
@@ -1316,6 +1332,15 @@ class DailyMarketTechnicalOfficialDispositionRevenueView(QWidget):
 
         detail_panel = QWidget()
         detail_layout = QVBoxLayout(detail_panel)
+        self.return_button = QPushButton("返回原研究結果頁")
+        self.return_button.clicked.connect(self.return_to_results)
+        self.open_stock_research_button = QPushButton("開啟一般個股研究")
+        self.open_stock_research_button.setObjectName("openRevenueStockResearch")
+        self.open_stock_research_button.clicked.connect(self.request_stock_research)
+        detail_actions = QHBoxLayout()
+        detail_actions.addWidget(self.open_stock_research_button)
+        detail_actions.addWidget(self.return_button)
+        detail_layout.addLayout(detail_actions)
         self.detail_text = QPlainTextEdit()
         self.detail_text.setObjectName("technicalOfficialRevenueDetail")
         self.detail_text.setReadOnly(True)
@@ -1330,15 +1355,6 @@ class DailyMarketTechnicalOfficialDispositionRevenueView(QWidget):
         self.audit_text.setMinimumHeight(260)
         self.audit_text.setVisible(False)
         detail_layout.addWidget(self.audit_text, 1)
-        self.return_button = QPushButton("返回原研究結果頁")
-        self.return_button.clicked.connect(self.return_to_results)
-        self.open_stock_research_button = QPushButton("開啟一般個股研究")
-        self.open_stock_research_button.setObjectName("openRevenueStockResearch")
-        self.open_stock_research_button.clicked.connect(self.request_stock_research)
-        detail_actions = QHBoxLayout()
-        detail_actions.addWidget(self.open_stock_research_button)
-        detail_actions.addWidget(self.return_button)
-        detail_layout.addLayout(detail_actions)
         self.results_stack.addWidget(detail_panel)
         body.addWidget(self.results_stack, 1)
         self.results_stack.setVisible(False)

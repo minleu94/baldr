@@ -130,6 +130,7 @@ def test_revenue_view_rejects_origin_when_current_snapshot_identity_changes(
         else:
             state.page.rows = (SimpleNamespace(stock_code="2330", row_identity_sha256="c" * 64),)
     assert not view.restore_stock_research_origin(origin)
+    assert view.stock_research_origin_decision_date(origin) is None
 
 
 @pytest.mark.parametrize("state_name", ["busy", "closing"])
@@ -150,6 +151,7 @@ def test_revenue_view_rejects_origin_when_busy_or_closing(
         view._closing = True
     assert view.create_stock_research_origin() is None
     assert not view.restore_stock_research_origin(origin)
+    assert view.stock_research_origin_decision_date(origin) is None
 
 
 def _main_host(view: object) -> SimpleNamespace:
@@ -176,7 +178,10 @@ def _main_host(view: object) -> SimpleNamespace:
 def test_main_adapter_maps_origin_identity_only_and_rejects_stale_or_closing() -> None:
     _app()
     origin = _origin()
-    view = SimpleNamespace(create_stock_research_origin=lambda: origin)
+    view = SimpleNamespace(
+        create_stock_research_origin=lambda: origin,
+        stock_research_origin_decision_date=lambda _origin: "2026-11-04",
+    )
     host = _main_host(view)
     MainWindow._open_revenue_stock_research(host, origin)
     assert len(host.opened) == 1
@@ -188,6 +193,8 @@ def test_main_adapter_maps_origin_identity_only_and_rejects_stale_or_closing() -
     assert context.source_snapshot_hash == origin.origin_sha256
     assert context.result_id == origin.origin_sha256
     assert context.decision_date == "" and context.data_date == ""
+    assert "月營收選股決策日 2026-11-04" in context.source_label
+    assert "個股行情另讀" in context.source_label
     assert not hasattr(context, "revenue_fact")
     assert not hasattr(context, "price")
 
@@ -198,6 +205,18 @@ def test_main_adapter_maps_origin_identity_only_and_rejects_stale_or_closing() -
     host._shutdown_close_requested = True
     MainWindow._open_revenue_stock_research(host, origin)
     assert len(host.opened) == 1
+
+
+def test_main_adapter_displays_unknown_origin_date() -> None:
+    _app()
+    origin = _origin()
+    view = SimpleNamespace(
+        create_stock_research_origin=lambda: origin,
+        stock_research_origin_decision_date=lambda _origin: None,
+    )
+    host = _main_host(view)
+    MainWindow._open_revenue_stock_research(host, origin)
+    assert "月營收選股決策日 未知" in host.opened[0].source_label
 
 
 def test_main_return_uses_real_tabs_and_refuses_mismatched_origin() -> None:

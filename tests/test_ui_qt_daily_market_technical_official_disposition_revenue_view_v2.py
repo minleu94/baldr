@@ -174,6 +174,9 @@ def test_original_view_daily_actor_pages_bookmark_exact_reopen_and_shutdown(
         view.stockResearchRequested.connect(origins.append)
         origin = view.create_stock_research_origin()
         assert origin is not None
+        version = view.screener_workflow_snapshot().result_version
+        assert version is not None and version.decision_date is not None
+        assert view.stock_research_origin_decision_date(origin) == version.decision_date
         view.open_stock_research_button.click()
         assert origins == [origin]
         assert view.restore_stock_research_origin(origin)

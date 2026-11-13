@@ -3804,6 +3804,7 @@ class MainWindow(QMainWindow):
                 or type(value) is not RevenueStockResearchOrigin or view is None
                 or view.create_stock_research_origin() != value):
             return
+        decision_date = view.stock_research_origin_decision_date(value) or "未知"
         context = ResearchStockContextDTO(
             stock_code=value.stock_code,
             result_id=value.origin_sha256,
@@ -3811,7 +3812,7 @@ class MainWindow(QMainWindow):
             source_snapshot_hash=value.origin_sha256,
             source_id="official_monthly_revenue.saved_selection",
             source_kind="official_revenue_saved_selection",
-            source_label="月營收原已核選取／一般個股研究（行情與日期另讀）",
+            source_label=f"月營收選股決策日 {decision_date}；個股行情另讀，來源可得時間未知",
             source_workspace="recommendation",
             ml_scope_mode="current_stock_research",
         )

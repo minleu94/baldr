@@ -2280,6 +2280,13 @@ class DailyMarketTechnicalOfficialDispositionRevenueView(QWidget):
         row = self._selected_row
         return None if row is None else self._origin_for_row(row)
 
+    def stock_research_origin_decision_date(self, origin: object) -> str | None:
+        """取得同一已核結果的決策日；不是月營收或個股行情的資料日。"""
+        if type(origin) is not RevenueStockResearchOrigin or self.create_stock_research_origin() != origin:
+            return None
+        version = self.screener_workflow_snapshot().result_version
+        return version.decision_date if version is not None else None
+
     def request_stock_research(self) -> None:
         origin = self.create_stock_research_origin()
         if origin is None:

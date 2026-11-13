@@ -1059,6 +1059,9 @@ def test_real_revenue_source_workspace_tracks_verified_result(
     result = view.current_result
     assert result is not None
     assert "結果使用" in workspace.workflow_data_status.text()
+    assert workspace.workflow_data_status.text().count("決策日 2026-10-07") == 2
+    assert "月營收版本待核對" in workspace.workflow_data_status.text()
+    assert "無法確認選取版本是否與結果相同" in workspace.workflow_data_status.text()
     assert f"政策後可見 {result.counts.visible_count} 檔" in workspace.workflow_results_status.text()
     assert "可得時間未知" in workspace.workflow_data_status.text()
     assert workspace.workflow_results_button.text() == "查看目前結果"

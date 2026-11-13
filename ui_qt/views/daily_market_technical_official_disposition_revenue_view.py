@@ -810,9 +810,9 @@ class DailyMarketTechnicalOfficialDispositionRevenueView(QWidget):
         self._build_ui()
         self._connect_workflow_dirty_signals()
         self._set_status(
-            "每日來源設定已載入；請明示 F17 保存資料夾、版本參照保存資料夾與 operation 暫存資料夾，再選保存版本核驗。"
+            "每日來源設定已載入；請選擇官方與技術保存資料、版本參照及查詢暫存資料夾，再選保存版本核驗。"
             if self.daily_source_config_v2 is not None else
-            "候選清單只讀保存來源 manifest，尚未核驗。請選擇保存資料夾與月營收 V2 參照。"
+            "來源清單只顯示候選資訊，尚未核驗。請選擇保存資料夾與月營收參照檔。"
             if self.bundle_output_root is None or self.monthly_reference_path is None
             else "來源僅為明示路徑；按更新清單並選取保存版本後才進行核驗。"
         )
@@ -906,10 +906,7 @@ class DailyMarketTechnicalOfficialDispositionRevenueView(QWidget):
             if result_version is not None
             else "尚無已核驗查詢結果。"
         )
-        if result_version is not None:
-            source_summary = f"結果沿用已核驗版本；決策日 {result_version.decision_date or '未提供'}。"
-        else:
-            source_summary = "目前沒有已核驗版本。"
+        source_summary = "" if result_version is not None else "目前沒有已核驗版本。"
         current_source_context = self._workflow_source_context()
         if (
             result_version is not None
@@ -917,11 +914,6 @@ class DailyMarketTechnicalOfficialDispositionRevenueView(QWidget):
             and current_source_context != self._workflow_source_context_baseline
         ):
             source_summary += "來源模式或外部路徑已變更；目前仍顯示原結果。"
-        if selected is not None:
-            source_summary += (
-                f" 選取候選：決策日 {selected.decision_date or '未提供'}；"
-                "月營收版本尚未核對。"
-            )
         return ScreenerWorkflowSnapshot(
             source_state=cast(ScreenerSourceState, source_state),
             source_summary=source_summary,
@@ -1156,10 +1148,10 @@ class DailyMarketTechnicalOfficialDispositionRevenueView(QWidget):
         self.root_label = QLabel(str(self.bundle_output_root) if self.bundle_output_root else "尚未選擇")
         self.root_label.setObjectName("technicalOfficialRevenueBundleRoot")
         self.root_label.setWordWrap(True)
-        self.monthly_reference_label = QLabel(str(self.monthly_reference_path) if self.monthly_reference_path else "尚未選擇月營收 V2 參照")
+        self.monthly_reference_label = QLabel(str(self.monthly_reference_path) if self.monthly_reference_path else "尚未選擇月營收來源參照檔")
         self.monthly_reference_label.setObjectName("technicalOfficialRevenueMonthlyReference")
         self.monthly_reference_label.setWordWrap(True)
-        self.operation_root_label = QLabel(str(self.operation_root_parent) if self.operation_root_parent else "尚未選擇 operation 暫存父資料夾")
+        self.operation_root_label = QLabel(str(self.operation_root_parent) if self.operation_root_parent else "尚未選擇查詢暫存資料夾")
         self.operation_root_label.setObjectName("technicalOfficialRevenueOperationRoot")
         self.operation_root_label.setWordWrap(True)
         source_setup_layout.addWidget(self.root_label)
@@ -1172,11 +1164,11 @@ class DailyMarketTechnicalOfficialDispositionRevenueView(QWidget):
         self.monthly_artifact_label.setWordWrap(True)
         source_setup_layout.addWidget(self.monthly_artifact_label)
         source_actions = QGridLayout()
-        self.choose_root_button = QPushButton("選擇 F17 保存來源資料夾")
+        self.choose_root_button = QPushButton("選擇官方與技術保存資料夾")
         self.choose_root_button.clicked.connect(self.choose_bundle_output_root)
-        self.choose_reference_button = QPushButton("選擇月營收 V2 參照")
+        self.choose_reference_button = QPushButton("選擇月營收來源參照檔")
         self.choose_reference_button.clicked.connect(self.choose_monthly_reference)
-        self.choose_operation_root_button = QPushButton("選擇 operation 暫存資料夾")
+        self.choose_operation_root_button = QPushButton("選擇查詢暫存資料夾")
         self.choose_operation_root_button.clicked.connect(self.choose_operation_root_parent)
         self.choose_artifact_root_button = QPushButton("選擇研究保存資料夾" if archive_mode else "選擇每日快照參照保存資料夾")
         self.choose_artifact_root_button.clicked.connect(self.choose_monthly_artifact_root)
@@ -1481,14 +1473,14 @@ class DailyMarketTechnicalOfficialDispositionRevenueView(QWidget):
     def _refresh_source_setup_summary(self) -> None:
         missing: list[str] = []
         if self.bundle_output_root is None:
-            missing.append("F17 保存來源")
+            missing.append("官方與技術保存資料")
         if self.operation_root_parent is None:
-            missing.append("operation 暫存位置")
+            missing.append("查詢暫存資料夾")
         if self.daily_source_config_v2 is not None:
             if self.monthly_artifact_root is None:
                 missing.append("研究／快照參照保存位置")
         elif self.monthly_reference_path is None:
-            missing.append("月營收 V2 參照")
+            missing.append("月營收來源參照檔")
         if missing:
             self.source_setup_summary.setText(
                 "尚缺「" + "、".join(missing) + "」；展開來源設定完成路徑選擇。"
@@ -1616,7 +1608,7 @@ class DailyMarketTechnicalOfficialDispositionRevenueView(QWidget):
             self._set_status("背景工作中或畫面正在關閉，暫時不能更換來源。")
             return
         selected = QFileDialog.getExistingDirectory(
-            self, "選擇已保存的 F17 bundle 資料夾", str(self.bundle_output_root or ""),
+            self, "選擇官方與技術保存資料夾", str(self.bundle_output_root or ""),
             QFileDialog.Option.ShowDirsOnly,
         )
         if selected:
@@ -1625,7 +1617,7 @@ class DailyMarketTechnicalOfficialDispositionRevenueView(QWidget):
     def set_bundle_output_root(self, root: str | Path) -> bool:
         candidate = Path(root)
         if not self._can_start() or not candidate.is_absolute() or not candidate.is_dir():
-            self._set_status("F17 保存來源必須是已存在的絕對資料夾，且目前沒有背景工作。")
+            self._set_status("官方與技術保存資料夾必須存在，且目前沒有背景工作。")
             return False
         self.bundle_output_root = candidate
         self.root_label.setText(str(candidate))
@@ -1634,7 +1626,7 @@ class DailyMarketTechnicalOfficialDispositionRevenueView(QWidget):
         self._catalog_entries = ()
         self.catalog_list.clear()
         self._clear_issued_state()
-        self._set_status("來源資料夾已更新；metadata 尚未核驗。請更新清單並明確選取版本。")
+        self._set_status("來源資料夾已更新；資料尚未核驗。請更新清單並明確選取版本。")
         return True
 
     def choose_monthly_reference(self) -> None:
@@ -1642,7 +1634,7 @@ class DailyMarketTechnicalOfficialDispositionRevenueView(QWidget):
             self._set_status("背景工作中或畫面正在關閉，暫時不能更換月營收參照。")
             return
         selected, _filter = QFileDialog.getOpenFileName(
-            self, "選擇月營收 V2 保存參照", str(self.monthly_reference_path or ""),
+            self, "選擇月營收來源參照檔", str(self.monthly_reference_path or ""),
             "JSON (*.json);;All files (*.*)",
         )
         if selected:
@@ -1657,15 +1649,15 @@ class DailyMarketTechnicalOfficialDispositionRevenueView(QWidget):
         self.monthly_reference_label.setText(str(candidate))
         self._refresh_source_setup_summary()
         self._clear_issued_state()
-        self._set_status("已選擇月營收 V2 參照；內容與封存來源仍待 exact 核驗。")
+        self._set_status("已選擇月營收參照檔；內容與保存來源仍待核驗。")
         return True
 
     def choose_operation_root_parent(self) -> None:
         if not self._can_start():
-            self._set_status("背景工作中或畫面正在關閉，暫時不能更換 operation 暫存父資料夾。")
+            self._set_status("背景工作中或畫面正在關閉，暫時不能更換查詢暫存資料夾。")
             return
         selected = QFileDialog.getExistingDirectory(
-            self, "選擇已存在的 operation 暫存父資料夾", str(self.operation_root_parent or ""),
+            self, "選擇已存在的查詢暫存資料夾", str(self.operation_root_parent or ""),
             QFileDialog.Option.ShowDirsOnly,
         )
         if selected:
@@ -2129,7 +2121,7 @@ class DailyMarketTechnicalOfficialDispositionRevenueView(QWidget):
             self.select_stock_code(value.selected_stock_code)
         self._set_status(
             "每日 cohort 小時已核驗；官方與整體 F17 可用時間仍未知、current-only、非歷史 PIT。"
-            if value.source.mode in ("daily_v2", "daily_archived_v3") else "來源已 exact 核驗；官方／月營收可用時間仍未知、current-only、非歷史 PIT。"
+            if value.source.mode in ("daily_v2", "daily_archived_v3") else "來源版本已核驗；官方與月營收資料可用時間未知，僅供目前研究，不能用於歷史回測。"
         )
         # 只有整個結果投影與控制項回填成功後才更新基準；失敗／取消保留舊基準。
         self._workflow_source_context_baseline = self._workflow_source_context()

@@ -1572,7 +1572,7 @@ class UnifiedScreenerWorkspace:
             "cancelled": "來源處理已取消",
             "unknown": "來源狀態未知",
         }.get(snapshot.source_state, "來源狀態未知")
-        lines = [snapshot.source_summary, f"來源狀態：{source_status}"]
+        lines = [part for part in (snapshot.source_summary, f"來源狀態：{source_status}") if part]
         version_warning = False
         if snapshot.result_version is not None:
             lines.append(f"結果使用：{version_text(snapshot.result_version)}")

@@ -165,7 +165,7 @@ def test_screener_workflow_snapshot_keeps_verified_result_separate_from_new_cand
     assert snapshot.selected_version is not None
     assert snapshot.selected_version.identity is None
     assert snapshot.selected_version.decision_date == snapshot.result_version.decision_date
-    assert "月營收版本尚未核對" in snapshot.source_summary
+    assert "月營收版本待核對" in snapshot.selected_version.label
     assert "外部路徑已變更" in snapshot.source_summary
     assert snapshot.quality == "月營收可得時間未知；僅供目前研究"
     assert "政策後可見 17 檔" in snapshot.results_summary
@@ -181,6 +181,9 @@ def test_screener_workflow_allows_condition_setup_before_source_verification(
 ) -> None:
     view = DailyMarketTechnicalOfficialDispositionRevenueView()
     assert view.results_stack.isHidden()
+    assert view.choose_root_button.text() == "選擇官方與技術保存資料夾"
+    assert view.choose_reference_button.text() == "選擇月營收來源參照檔"
+    assert view.choose_operation_root_button.text() == "選擇查詢暫存資料夾"
     view.yoy_filter_enabled.setChecked(True)
     view.yoy_threshold_input.setText("10.5")
 

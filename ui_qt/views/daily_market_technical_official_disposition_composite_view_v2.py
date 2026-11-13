@@ -423,6 +423,7 @@ class DailyMarketTechnicalOfficialDispositionCompositeViewV2(QWidget):
 
     bookmarkPrepared = Signal(object)
     operationSettled = Signal(str, bool)
+    stockResearchRequested = Signal(object)
 
     def __init__(
         self,
@@ -865,6 +866,8 @@ class DailyMarketTechnicalOfficialDispositionCompositeViewV2(QWidget):
         row_actions = QGridLayout()
         self.detail_button = QPushButton("查看保存事實與原因")
         self.detail_button.clicked.connect(self.show_selected_detail)
+        self.open_stock_research_button = QPushButton("開啟一般個股研究")
+        self.open_stock_research_button.clicked.connect(self.request_stock_research)
         self.add_comparison_button = QPushButton("加入比較籃")
         self.add_comparison_button.clicked.connect(self.add_selected_to_comparison)
         self.remove_comparison_button = QPushButton("從比較籃移除")
@@ -875,6 +878,7 @@ class DailyMarketTechnicalOfficialDispositionCompositeViewV2(QWidget):
         self.bookmark_button.clicked.connect(self.prepare_bookmark)
         for index, button in enumerate((
             self.detail_button,
+            self.open_stock_research_button,
             self.add_comparison_button,
             self.remove_comparison_button,
             self.compare_button,
@@ -1533,6 +1537,37 @@ class DailyMarketTechnicalOfficialDispositionCompositeViewV2(QWidget):
         self.audit_text.setPlainText(json.dumps(row.to_dict(), ensure_ascii=False, indent=2, default=str))
         self.results_stack.setCurrentIndex(1)
 
+    def create_stock_research_origin(self) -> DailyMarketTechnicalOfficialDispositionCompositeSelectionV2 | None:
+        """只沿目前已核結果頁的選取建立返回身份，不執行查詢。"""
+        result, page, row = self._result, self._page, self._selected_row
+        if not self._can_start() or result is None or page is None or row is None:
+            return None
+        try:
+            selection = DailyMarketTechnicalOfficialDispositionCompositeSelectionV2.from_real_row_context(
+                result, page, row.stock_code,
+            )
+            if selection.row_identity_sha256 != row.row_identity_sha256:
+                return None
+            return selection
+        except (TypeError, ValueError):
+            return None
+
+    def request_stock_research(self) -> None:
+        origin = self.create_stock_research_origin()
+        if origin is None:
+            self._set_status("請先選取目前已核驗結果中的股票；來源或頁面忙碌時無法開啟。")
+            return
+        self.stockResearchRequested.emit(origin)
+
+    def restore_stock_research_origin(self, origin: object) -> bool:
+        if type(origin) is not DailyMarketTechnicalOfficialDispositionCompositeSelectionV2:
+            return False
+        current = self.create_stock_research_origin()
+        if current is None or current != origin:
+            return False
+        self.results_stack.setCurrentIndex(0)
+        return self.select_stock_code(origin.stock_code)
+
     def return_to_results(self) -> None:
         selection, result, page, row = (
             self._detail_selection, self._result, self._detail_page, self._detail_row,
@@ -1998,7 +2033,7 @@ class DailyMarketTechnicalOfficialDispositionCompositeViewV2(QWidget):
 
     def _set_result_actions_enabled(self, enabled: bool) -> None:
         for widget in (
-            self.detail_button, self.add_comparison_button, self.remove_comparison_button,
+            self.detail_button, self.open_stock_research_button, self.add_comparison_button, self.remove_comparison_button,
             self.bookmark_button,
         ):
             widget.setEnabled(enabled)

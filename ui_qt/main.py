@@ -3794,6 +3794,47 @@ class MainWindow(QMainWindow):
         self.technical_official_composite_price_research_view = composite_price_view
         recommendation.result_source_tabs.addTab(composite_price_view, "官方條件與價格研究")
         composite_price_view.bookmarkPrepared.connect(self._save_composite_research_bookmark)
+        composite_price_view.stockResearchRequested.connect(self._open_composite_price_stock_research)
+
+    def _open_composite_price_stock_research(self, value: object) -> None:
+        """由同一已核選股列開一般個股研究；行情與來源事實保持分離。"""
+        from app_module.daily_market_technical_official_disposition_composite_bookmark_v2 import (
+            DailyMarketTechnicalOfficialDispositionCompositeSelectionV2,
+        )
+
+        view = getattr(self, "technical_official_composite_price_research_view", None)
+        if (getattr(self, "_shutdown_close_requested", False)
+                or type(value) is not DailyMarketTechnicalOfficialDispositionCompositeSelectionV2
+                or view is None or view.create_stock_research_origin() != value):
+            return
+        version = view.screener_workflow_snapshot().result_version
+        date_label = (version.decision_date if version is not None else None) or "未知"
+        context = ResearchStockContextDTO(
+            stock_code=value.stock_code,
+            result_id=value.selection_identity_sha256,
+            source_snapshot_id=value.query_identity_sha256,
+            source_snapshot_hash=value.selection_identity_sha256,
+            source_id="official_price.saved_selection",
+            source_kind="official_price_saved_selection",
+            source_label=f"股價條件選股決策日 {date_label}；個股行情另讀，來源可得時間未知",
+            source_workspace="recommendation",
+            ml_scope_mode="current_stock_research",
+        )
+        self._official_price_research_origin = (context, value)
+        self._open_stock_research_context(context)
+
+    def _return_to_composite_price_stock_research(self, context: ResearchStockContextDTO) -> bool:
+        origin = getattr(self, "_official_price_research_origin", None)
+        view = getattr(self, "technical_official_composite_price_research_view", None)
+        if (origin is None or origin[0] != context or view is None
+                or not view.restore_stock_research_origin(origin[1])):
+            self.statusBar().showMessage("原股價條件來源、查詢或選取已改變；未以同股其他結果替代。")
+            return False
+        self._select_main_workspace("recommendation")
+        tabs = self.recommendation_view.result_source_tabs
+        with QSignalBlocker(tabs):
+            tabs.setCurrentWidget(view)
+        return True
 
     def _open_revenue_stock_research(self, value: object) -> None:
         """由明選的月營收原結果開一般個股報告；不搬入財務值或行情。"""
@@ -4697,6 +4738,9 @@ class MainWindow(QMainWindow):
             return
         if context.source_kind == "official_revenue_saved_selection":
             self._return_to_revenue_stock_research(context)
+            return
+        if context.source_kind == "official_price_saved_selection":
+            self._return_to_composite_price_stock_research(context)
             return
         if context.source_kind == "scheduled_recommendation" and context.source_workspace == "workbench":
             workbench = getattr(self, "workbench_view", None)

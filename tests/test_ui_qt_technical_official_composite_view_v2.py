@@ -7,6 +7,7 @@ from decimal import Decimal
 from pathlib import Path
 import sys
 import time
+from types import SimpleNamespace
 from typing import cast
 
 import pytest
@@ -30,6 +31,8 @@ from PySide6.QtWidgets import (
     QLineEdit,
     QSizePolicy,
     QSpinBox,
+    QTabWidget,
+    QWidget,
 )
 import app_module.daily_market_technical_official_disposition_composite_bookmark_v2 as bookmark_v2
 import app_module.daily_market_technical_official_disposition_query_reader_v1 as query_reader
@@ -61,7 +64,7 @@ from ui_qt.views.daily_market_technical_official_disposition_composite_view_v2 i
 )
 from ui_qt.views.unified_screener_workspace import UnifiedScreenerWorkspace
 from ui_qt.widgets.theme_widgets import CollapsibleSectionPanel
-from ui_qt.main import _drain_qt_deferred_deletes
+from ui_qt.main import MainWindow, _drain_qt_deferred_deletes
 
 
 pytest_plugins = (
@@ -139,6 +142,57 @@ def _open_selected_bundle(
     view.open_selected_candidate()
     kind, succeeded = _wait_for_settled(app, events, previous)
     assert kind == "精確核驗並執行 V2 全域複合查詢" and succeeded
+
+
+def test_v2_real_result_opens_and_returns_to_exact_stock_origin(
+    app: QApplication, bundle_fixture: _BundleFixture,
+) -> None:
+    view = DailyMarketTechnicalOfficialDispositionCompositeViewV2(bundle_fixture.bundle_root)
+    events: list[tuple[str, bool]] = []
+    view.operationSettled.connect(lambda kind, success: events.append((kind, success)))
+    tabs = QTabWidget()
+    tabs.addTab(QWidget(), "其他")
+    tabs.addTab(view, "股價條件")
+    opened: list[object] = []
+    host = SimpleNamespace(
+        technical_official_composite_price_research_view=view,
+        _shutdown_close_requested=False,
+        _open_stock_research_context=opened.append,
+        recommendation_view=SimpleNamespace(result_source_tabs=tabs),
+        _select_main_workspace=lambda _name: None,
+        statusBar=lambda: SimpleNamespace(showMessage=lambda _message: None),
+    )
+    view.stockResearchRequested.connect(lambda origin: MainWindow._open_composite_price_stock_research(host, origin))
+    try:
+        _open_selected_bundle(app, view, events)
+        deadline = time.monotonic() + 30.0
+        while not view._can_start() and time.monotonic() < deadline:
+            app.processEvents()
+            time.sleep(0.005)
+        assert view._can_start()
+        page = view.current_page
+        assert page is not None and len(page.rows) >= 2
+        assert view.select_stock_code(page.rows[0].stock_code)
+        origin = view.create_stock_research_origin()
+        assert origin is not None
+        view.open_stock_research_button.click()
+        assert len(opened) == 1
+        context = opened[0]
+        assert context.stock_code == origin.stock_code
+        assert context.source_snapshot_hash == origin.selection_identity_sha256
+        assert context.decision_date == "" and context.data_date == ""
+        assert f"股價條件選股決策日 {view.screener_workflow_snapshot().result_version.decision_date}" in context.source_label
+        assert "個股行情另讀" in context.source_label
+        tabs.setCurrentIndex(0)
+        assert MainWindow._return_to_composite_price_stock_research(host, context)
+        assert tabs.currentWidget() is view
+        assert view.select_stock_code(page.rows[1].stock_code)
+        assert not view.restore_stock_research_origin(origin)
+        assert not MainWindow._return_to_composite_price_stock_research(host, context)
+        assert len(opened) == 1
+    finally:
+        _close_view_and_wait_for_native_workers(app, view)
+        tabs.close()
 
 
 def test_v2_workflow_snapshot_keeps_new_candidate_separate_from_old_verified_result(

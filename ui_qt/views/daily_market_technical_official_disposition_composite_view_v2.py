@@ -688,7 +688,7 @@ class DailyMarketTechnicalOfficialDispositionCompositeViewV2(QWidget):
         if stage == "conditions":
             return self.price_min_input
         if stage == "results":
-            return self.results_table
+            return self.results_table if self._page is not None and self._page.rows else self.empty_results_hint
         return None
 
     def screener_workflow_open(self, stage: ScreenerWorkflowStage) -> bool:
@@ -817,12 +817,15 @@ class DailyMarketTechnicalOfficialDispositionCompositeViewV2(QWidget):
         body.addLayout(action_row)
         self._arrange_query_actions()
 
+        self.empty_results_hint = QLabel("尚無查詢結果；請先選擇來源並執行查詢。")
+        self.empty_results_hint.setWordWrap(True)
+        body.addWidget(self.empty_results_hint)
         self.results_stack = QStackedWidget()
         result_panel = QWidget()
         result_layout = QVBoxLayout(result_panel)
         self.counts_label = QLabel("尚未核驗保存來源。")
         self.counts_label.setWordWrap(True)
-        result_layout.addWidget(self.counts_label)
+        body.addWidget(self.counts_label)
         nav = QHBoxLayout()
         self.previous_page_button = QPushButton("上一頁")
         self.previous_page_button.clicked.connect(lambda: self.navigate_page(self._page_index() - 1))
@@ -894,6 +897,7 @@ class DailyMarketTechnicalOfficialDispositionCompositeViewV2(QWidget):
         detail_layout.addWidget(self.back_button)
         self.results_stack.addWidget(detail_panel)
         body.addWidget(self.results_stack, 1)
+        self.results_stack.setVisible(False)
 
         self.status_label = QLabel("")
         self.status_label.setWordWrap(True)
@@ -1436,7 +1440,14 @@ class DailyMarketTechnicalOfficialDispositionCompositeViewV2(QWidget):
             self.results_model.replace_page(())
             self.counts_label.setText("尚未核驗保存來源。")
             self.page_label.setText("第 0 / 0 頁；本頁 0 列")
+            self.results_stack.setVisible(False)
+            self.empty_results_hint.setText("尚無查詢結果；請先選擇來源並執行查詢。")
+            self.empty_results_hint.setVisible(True)
             return
+        self.empty_results_hint.setText("目前沒有符合所選政策與條件的股票。")
+        self.empty_results_hint.setVisible(not page.rows)
+        self.results_stack.setVisible(bool(page.rows) or bool(self._basket))
+        self.results_table.setVisible(bool(page.rows))
         presentation = present_composite_page_v2(result, page)
         self.counts_label.setText(format_composite_counts_v2(result))
         table_rows: list[SavedResearchTableRow[DailyMarketTechnicalOfficialDispositionCompositeResultRowV2]] = []

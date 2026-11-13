@@ -150,11 +150,19 @@ def test_v2_workflow_snapshot_keeps_new_candidate_separate_from_old_verified_res
     events: list[tuple[str, bool]] = []
     view.operationSettled.connect(lambda kind, success: events.append((kind, success)))
     try:
+        assert view.results_stack.isHidden()
+        assert not view.empty_results_hint.isHidden()
+        assert view.screener_workflow_target("results") is view.empty_results_hint
         _open_selected_bundle(app, view, events)
         old_result = view.current_result
         old_page = view.current_page
         assert old_result is not None
         assert old_page is not None
+        assert view.results_stack.isHidden() is (not bool(old_page.rows))
+        assert view.empty_results_hint.isHidden() is bool(old_page.rows)
+        assert view.screener_workflow_target("results") is (
+            view.results_table if old_page.rows else view.empty_results_hint
+        )
         old_baseline = view._workflow_input_baseline
         assert old_baseline is not None
         assert old_baseline.query_identity_sha256 == old_result.query.query_identity_sha256

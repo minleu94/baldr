@@ -180,6 +180,7 @@ def test_screener_workflow_allows_condition_setup_before_source_verification(
     app: QApplication,
 ) -> None:
     view = DailyMarketTechnicalOfficialDispositionRevenueView()
+    assert view.results_stack.isHidden()
     view.yoy_filter_enabled.setChecked(True)
     view.yoy_threshold_input.setText("10.5")
 
@@ -191,6 +192,21 @@ def test_screener_workflow_allows_condition_setup_before_source_verification(
     assert snapshot.query_state == "not_ready"
     assert "月營收 YoY ≥ 10.5%" in snapshot.conditions_summary
     assert "群組整體判讀未知時依政策納入；外層限制仍適用" in snapshot.conditions_summary
+    assert view.begin_shutdown()
+    view.close()
+
+
+def test_empty_result_hides_table_but_preserves_zero_result_explanation(app: QApplication) -> None:
+    view = DailyMarketTechnicalOfficialDispositionRevenueView()
+    view._page = cast(Any, SimpleNamespace(rows=(), page_count=0, page_index=0))
+    view._render_page(replace_table=False)
+    assert view.results_stack.isHidden()
+    assert not view.empty_results_hint.isHidden()
+    assert "沒有符合" in view.empty_results_hint.text()
+    assert view.screener_workflow_target("results") is view.empty_results_hint
+    view._clear_issued_state()
+    assert view.results_stack.isHidden()
+    assert view.empty_results_hint.isHidden()
     assert view.begin_shutdown()
     view.close()
 
@@ -349,6 +365,7 @@ def test_revenue_view_fits_narrow_and_wide_windows(
 
     # 明細與稽核欄都以實際可捲動文字編輯器呈現；確認最後一行能被
     # Ctrl+End 帶入外層頁面 viewport，而非只檢查控件高度或按鈕尺寸。
+    view.results_stack.setVisible(True)
     view.results_stack.setCurrentIndex(1)
     app.processEvents()
     detail_tail = "DETAIL-END-SENTINEL"
@@ -538,6 +555,7 @@ def test_real_reader_worker_page_basket_detail_bookmark_and_fresh_restore(
     view.page_size_box.setValue(128)
     view.show()
     app.processEvents()
+    assert view.results_stack.isHidden()
 
     outcomes: list[tuple[str, bool]] = []
     view.operationSettled.connect(lambda kind, success: outcomes.append((kind, success)))
@@ -633,6 +651,9 @@ def test_real_reader_worker_page_basket_detail_bookmark_and_fresh_restore(
         original_result = view.current_result
         original_page_zero = view.current_page
         assert original_result is not None and original_page_zero is not None
+        assert not view.results_stack.isHidden()
+        assert not view.results_table.isHidden()
+        assert view.empty_results_hint.isHidden()
         assert original_result.counts.declared_count == 258
         assert original_result.counts.visible_count == 258
         assert original_result.scope == "current_only"

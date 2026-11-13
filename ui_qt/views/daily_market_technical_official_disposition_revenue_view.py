@@ -925,7 +925,7 @@ class DailyMarketTechnicalOfficialDispositionRevenueView(QWidget):
         if stage == "conditions":
             return self.yoy_filter_enabled
         if stage == "results":
-            return self.results_table
+            return self.results_table if self._page is not None and self._page.rows else self.empty_results_hint
         return None
 
     def screener_workflow_open(self, stage: ScreenerWorkflowStage) -> bool:
@@ -1244,6 +1244,10 @@ class DailyMarketTechnicalOfficialDispositionRevenueView(QWidget):
         self.summary_label.setObjectName("technicalOfficialRevenueCounts")
         self.summary_label.setWordWrap(True)
         body.addWidget(self.summary_label)
+        self.empty_results_hint = QLabel("目前沒有符合所選政策與條件的股票。")
+        self.empty_results_hint.setWordWrap(True)
+        self.empty_results_hint.setVisible(False)
+        body.addWidget(self.empty_results_hint)
 
         self.results_stack = QStackedWidget()
         self.results_stack.setObjectName("technicalOfficialRevenueResultsStack")
@@ -1331,6 +1335,7 @@ class DailyMarketTechnicalOfficialDispositionRevenueView(QWidget):
         detail_layout.addLayout(detail_actions)
         self.results_stack.addWidget(detail_panel)
         body.addWidget(self.results_stack, 1)
+        self.results_stack.setVisible(False)
 
         self.status_label = QLabel("")
         self.status_label.setObjectName("technicalOfficialRevenueStatus")
@@ -2093,6 +2098,10 @@ class DailyMarketTechnicalOfficialDispositionRevenueView(QWidget):
 
     def _render_page(self, *, replace_table: bool = True) -> None:
         page = self._page
+        has_rows = page is not None and bool(page.rows)
+        self.empty_results_hint.setVisible(page is not None and not has_rows)
+        self.results_stack.setVisible(has_rows or bool(self._basket))
+        self.results_table.setVisible(has_rows)
         if replace_table:
             self.table_model.replace_page(
                 _project_revenue_page_table_rows(page.rows if page is not None else None)
@@ -2564,6 +2573,8 @@ class DailyMarketTechnicalOfficialDispositionRevenueView(QWidget):
         self.audit_text.clear()
         self.summary_label.setText("尚無已核驗查詢結果。")
         self.table_model.replace_page(())
+        self.empty_results_hint.setVisible(False)
+        self.results_stack.setVisible(False)
         self._set_result_actions_enabled(False)
 
     def _set_result_actions_enabled(self, enabled: bool) -> None:

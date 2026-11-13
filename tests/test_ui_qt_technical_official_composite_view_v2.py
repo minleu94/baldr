@@ -158,6 +158,8 @@ def test_v2_workflow_snapshot_keeps_new_candidate_separate_from_old_verified_res
         old_page = view.current_page
         assert old_result is not None
         assert old_page is not None
+        assert "候選資訊" in view.catalog_list.currentItem().text()
+        assert "尚未核驗" not in view.catalog_list.currentItem().text()
         assert view.results_stack.isHidden() is (not bool(old_page.rows))
         assert view.empty_results_hint.isHidden() is bool(old_page.rows)
         assert view.empty_page_spacer.isHidden() is bool(old_page.rows)
@@ -538,10 +540,13 @@ def test_v2_view_runs_real_two_parent_257_cohort_f07_sort_pages_and_restores_boo
         assert result.visible_count == len(expected_order)
         assert page0.page_index == 0 and page0.page_count >= 2
         assert tuple(row.stock_code for row in page0.rows) == expected_order[:page0.page_size]
-        assert "四群原複合結果" in view.counts_label.text()
-        assert "F07 價格列" in view.counts_label.text()
-        assert "最終複合結果" in view.counts_label.text()
-        assert "F07 gate 後全域可見" in view.page_label.text()
+        assert f"通過篩選 {result.visible_count} 檔" in view.counts_label.text()
+        assert "可得時間未知" in view.counts_label.text()
+        assert view.counts_details.is_collapsed()
+        assert "四群原複合結果" in view.counts_details_label.text()
+        assert "F07 價格列" in view.counts_details_label.text()
+        assert "最終複合結果" in view.counts_details_label.text()
+        assert "通過篩選" in view.page_label.text()
 
         first_code = page0.rows[0].stock_code
         assert view.select_stock_code(first_code)

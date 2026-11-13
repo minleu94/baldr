@@ -826,6 +826,12 @@ class DailyMarketTechnicalOfficialDispositionCompositeViewV2(QWidget):
         self.counts_label = QLabel("尚未核驗保存來源。")
         self.counts_label.setWordWrap(True)
         body.addWidget(self.counts_label)
+        self.counts_details = CollapsibleSectionPanel("查看完整母體與條件統計", collapsed=True)
+        self.counts_details_label = QLabel("")
+        self.counts_details_label.setWordWrap(True)
+        self.counts_details.content_layout.addWidget(self.counts_details_label)
+        self.counts_details.setVisible(False)
+        body.addWidget(self.counts_details)
         nav = QHBoxLayout()
         self.previous_page_button = QPushButton("上一頁")
         self.previous_page_button.clicked.connect(lambda: self.navigate_page(self._page_index() - 1))
@@ -847,7 +853,7 @@ class DailyMarketTechnicalOfficialDispositionCompositeViewV2(QWidget):
         self.results_model = SavedResearchPageTableModel[
             DailyMarketTechnicalOfficialDispositionCompositeResultRowV2
         ](
-            ("代碼", "範圍", "技術", "四均線", "KDJ", "波動", "四群結果", "F07 價格閘門", "最終 AND"),
+            ("代碼", "範圍", "技術", "四均線", "KDJ", "波動", "四群結果", "價格條件", "整體判讀"),
             maximum_page_size=DAILY_MARKET_TECHNICAL_OFFICIAL_DISPOSITION_COMPOSITE_MAX_PAGE_SIZE,
             parent=self.results_table,
         )
@@ -1264,7 +1270,7 @@ class DailyMarketTechnicalOfficialDispositionCompositeViewV2(QWidget):
             else:
                 label = (
                     f"{metadata.decision_date_label.isoformat()}｜宣告 {metadata.declared_count}、"
-                    f"納入 {metadata.included_count}、排除 {metadata.excluded_count}｜尚未核驗"
+                    f"納入 {metadata.included_count}、排除 {metadata.excluded_count}｜候選資訊"
                 )
             item = QListWidgetItem(label)
             item.setData(Qt.ItemDataRole.UserRole, index)
@@ -1441,6 +1447,7 @@ class DailyMarketTechnicalOfficialDispositionCompositeViewV2(QWidget):
         if page is None or result is None:
             self.results_model.replace_page(())
             self.counts_label.setText("尚未核驗保存來源。")
+            self.counts_details.setVisible(False)
             self.page_label.setText("第 0 / 0 頁；本頁 0 列")
             self.results_stack.setVisible(False)
             self.empty_page_spacer.setVisible(True)
@@ -1453,7 +1460,18 @@ class DailyMarketTechnicalOfficialDispositionCompositeViewV2(QWidget):
         self.empty_page_spacer.setVisible(not page.rows and not self._basket)
         self.results_table.setVisible(bool(page.rows))
         presentation = present_composite_page_v2(result, page)
-        self.counts_label.setText(format_composite_counts_v2(result))
+        limitations = []
+        if result.result_status != "complete":
+            limitations.append("資料未完整")
+        if result.official_source_coverage_status != "complete":
+            limitations.append("官方來源覆蓋受限")
+        limitations.append("官方資料可得時間未知，僅供目前研究，非歷史 PIT")
+        self.counts_label.setText(
+            f"通過篩選 {result.visible_count} 檔；依未知政策可能包含無法判定的股票。"
+            + "｜".join(limitations)
+        )
+        self.counts_details_label.setText(format_composite_counts_v2(result))
+        self.counts_details.setVisible(True)
         table_rows: list[SavedResearchTableRow[DailyMarketTechnicalOfficialDispositionCompositeResultRowV2]] = []
         for row, row_view in zip(page.rows, presentation.rows, strict=True):
             truths = {name: _TRUTH_LABELS[truth] for name, truth, _active in row_view.four_group_truths}
@@ -1473,7 +1491,7 @@ class DailyMarketTechnicalOfficialDispositionCompositeViewV2(QWidget):
         self.results_model.replace_page(tuple(table_rows))
         self.page_label.setText(
             f"第 {page.page_index + 1} / {page.page_count} 頁；本頁 {len(page.rows)} 列／"
-            f"每頁 {page.page_size} 列；F07 gate 後全域可見 {result.visible_count} 列"
+            f"每頁 {page.page_size} 列；通過篩選 {result.visible_count} 檔"
         )
         self.previous_page_button.setEnabled(page.page_index > 0)
         self.next_page_button.setEnabled(page.page_index + 1 < page.page_count)

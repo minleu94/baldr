@@ -27,6 +27,7 @@ from PySide6.QtWidgets import (
 pytest_plugins = (
     "test_daily_market_technical_official_disposition_composite_query_v2",
     "test_daily_market_technical_universe_price_query_v1",
+    "test_daily_market_technical_official_disposition_revenue_source_v1",
 )
 
 from app_module.daily_market_technical_universe_price_query_v1 import (
@@ -984,6 +985,78 @@ def test_real_price_source_result_action_reveals_table(qtbot, exact_price_store)
     QApplication.processEvents()
     top_left = view.table.mapTo(host.result_scroll.viewport(), QPoint(0, 0))
     assert host.result_scroll.viewport().rect().contains(top_left)
+
+
+def test_real_composite_source_workspace_tracks_verified_result(qtbot, bundle_fixture):
+    from tests.test_ui_qt_technical_official_composite_view_v2 import _open_selected_bundle
+    from ui_qt.views.daily_market_technical_official_disposition_composite_view_v2 import (
+        DailyMarketTechnicalOfficialDispositionCompositeViewV2,
+    )
+
+    host, workspace, pages = _workspace(qtbot)
+    view = DailyMarketTechnicalOfficialDispositionCompositeViewV2(bundle_fixture.bundle_root)
+    pages[2].addTab(view, "股價條件")
+    host.main_splitter.resize(1280, 720)
+    host.main_splitter.show()
+    workspace.sync_sources()
+    assert workspace.select_widget(view)
+    outcomes = []
+    view.operationSettled.connect(lambda kind, success: outcomes.append((kind, success)))
+    _open_selected_bundle(QApplication.instance(), view, outcomes)
+    workspace.refresh_workflow()
+    result = view.current_result
+    assert result is not None
+    assert "結果使用：已核結果" in workspace.workflow_data_status.text()
+    assert f"通過篩選：{result.visible_count} 檔" in workspace.workflow_results_status.text()
+    assert "可得時間未知" in workspace.workflow_data_status.text()
+    view.price_min_input.setText("100")
+    workspace.refresh_workflow()
+    assert "條件曾變更" in workspace.workflow_condition_status.text()
+    assert view.current_result is result
+
+
+def test_real_revenue_source_workspace_tracks_verified_result(
+    qtbot, bundle_fixture, monthly_source_reference, tmp_path,
+):
+    from tests.test_ui_qt_daily_market_technical_official_disposition_revenue_view import (
+        _wait_for_operation,
+    )
+    from ui_qt.views.daily_market_technical_official_disposition_revenue_view import (
+        DailyMarketTechnicalOfficialDispositionRevenueView,
+    )
+
+    reference_path = tmp_path / "reference.json"
+    reference_path.write_text(monthly_source_reference.to_json(), encoding="utf-8")
+    operations = tmp_path / "operations"
+    operations.mkdir()
+    host, workspace, pages = _workspace(qtbot)
+    view = DailyMarketTechnicalOfficialDispositionRevenueView(
+        bundle_output_root=bundle_fixture.bundle_root,
+        monthly_reference_path=reference_path,
+        operation_root_parent=operations,
+    )
+    pages[2].addTab(view, "月營收")
+    host.main_splitter.resize(1280, 720)
+    host.main_splitter.show()
+    workspace.sync_sources()
+    assert workspace.select_widget(view)
+    outcomes = []
+    view.operationSettled.connect(lambda kind, success: outcomes.append((kind, success)))
+    view.refresh_catalog()
+    _wait_for_operation(QApplication.instance(), outcomes, 0, expected_kind="盤點保存來源 metadata")
+    view.catalog_list.setCurrentRow(0)
+    view.open_selected_candidate()
+    _wait_for_operation(QApplication.instance(), outcomes, 1, expected_kind="核驗雙來源並執行全母體查詢")
+    workspace.refresh_workflow()
+    result = view.current_result
+    assert result is not None
+    assert "結果使用" in workspace.workflow_data_status.text()
+    assert f"政策後可見 {result.counts.visible_count} 檔" in workspace.workflow_results_status.text()
+    assert "可得時間未知" in workspace.workflow_data_status.text()
+    view.yoy_threshold_input.setText("20")
+    workspace.refresh_workflow()
+    assert "條件曾變更" in workspace.workflow_condition_status.text()
+    assert view.current_result is result
 
 
 def test_quick_routes_require_exact_mounted_source_class_and_show_missing_reason(qtbot):

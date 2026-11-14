@@ -3,12 +3,13 @@
 from datetime import date, datetime, timezone
 from typing import Any, Callable
 
-from PySide6.QtCore import QEvent, QObject, QPoint, QTimer, Qt, Signal
-from PySide6.QtGui import QFont
+from PySide6.QtCore import QEvent, QObject, QPoint, QRectF, QSize, QTimer, Qt, Signal
+from PySide6.QtGui import QColor, QFont, QPainter, QPen
 from PySide6.QtWidgets import (
     QWidget,
     QVBoxLayout,
     QHBoxLayout,
+    QBoxLayout,
     QLabel,
     QPushButton,
     QScrollArea,
@@ -70,6 +71,152 @@ def _market_regime_source_data_date(section: Any) -> str:
     return source_data_date_text(raw_value, cutoff=section_as_of_date)
 
 
+class _DecisionBreadthDonutWidget(QWidget):
+    """以同一分類總和繪製市場廣度環狀圖；缺漏或未載入時維持未知。"""
+
+    def __init__(self, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self._advancing: int | None = None
+        self._declining: int | None = None
+        self._unchanged: int | None = None
+        self._quality: str = "missing"
+        self.setMinimumSize(118, 118)
+        self.setMaximumSize(140, 140)
+        self.setSizePolicy(QSizePolicy.Fixed, QSizePolicy.Fixed)
+        self.setAccessibleName("每日決策市場廣度環狀圖")
+
+    def sizeHint(self) -> QSize:  # noqa: N802
+        return QSize(124, 124)
+
+    def set_counts(
+        self,
+        advancing: int | None,
+        declining: int | None,
+        unchanged: int | None,
+        *,
+        quality: str = "observed",
+    ) -> None:
+        valid = (
+            type(advancing) is int
+            and advancing >= 0
+            and type(declining) is int
+            and declining >= 0
+            and type(unchanged) is int
+            and unchanged >= 0
+            and (advancing + declining + unchanged) > 0
+        )
+        if valid:
+            self._advancing = advancing
+            self._declining = declining
+            self._unchanged = unchanged
+            total = advancing + declining + unchanged
+            self.setToolTip(
+                f"總計 {total:,} 家｜上漲 {advancing:,} 家｜下跌 {declining:,} 家｜平盤 {unchanged:,} 家（品質：{quality}）"
+            )
+        else:
+            self._advancing = None
+            self._declining = None
+            self._unchanged = None
+            self.setToolTip("市場廣度家數未知或未載入；不以 0 代替。")
+        self._quality = str(quality or "missing")
+        self.update()
+
+    def paintEvent(self, _event) -> None:  # noqa: N802
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.Antialiasing, True)
+        side = min(self.width(), self.height()) - 14
+        if side <= 16:
+            return
+        rect = QRectF(
+            (self.width() - side) / 2.0,
+            (self.height() - side) / 2.0,
+            side,
+            side,
+        )
+        ring_width = max(11.0, side * 0.17)
+        base_pen = QPen(QColor(MIDNIGHT_ANALYST.surface_3), ring_width)
+        base_pen.setCapStyle(Qt.FlatCap)
+        painter.setPen(base_pen)
+        painter.drawEllipse(rect)
+
+        total = 0
+        if (
+            self._advancing is not None
+            and self._declining is not None
+            and self._unchanged is not None
+        ):
+            total = self._advancing + self._declining + self._unchanged
+
+        if total > 0:
+            start_angle_16 = 90 * 16
+            for count, color_hex in (
+                (self._advancing or 0, MIDNIGHT_ANALYST.market_up),
+                (self._declining or 0, MIDNIGHT_ANALYST.market_down),
+                (self._unchanged or 0, MIDNIGHT_ANALYST.market_flat),
+            ):
+                if count <= 0:
+                    continue
+                span_16 = -int(round((count / total) * 360.0 * 16.0))
+                if span_16 == 0:
+                    continue
+                seg_pen = QPen(QColor(color_hex), ring_width)
+                seg_pen.setCapStyle(Qt.FlatCap)
+                painter.setPen(seg_pen)
+                painter.drawArc(rect, start_angle_16, span_16)
+                start_angle_16 += span_16
+
+        painter.setPen(QColor(MIDNIGHT_ANALYST.text_primary))
+        primary_font = QFont(self.font())
+        primary_font.setPointSize(10)
+        primary_font.setBold(True)
+        painter.setFont(primary_font)
+        painter.drawText(
+            rect.adjusted(0, -10, 0, 0),
+            Qt.AlignCenter,
+            f"{total:,} 家" if total > 0 else "未知",
+        )
+        painter.setPen(QColor(MIDNIGHT_ANALYST.text_muted))
+        sub_font = QFont(self.font())
+        sub_font.setPointSize(8)
+        painter.setFont(sub_font)
+        painter.drawText(
+            rect.adjusted(0, 14, 0, 12),
+            Qt.AlignCenter,
+            "總計" if total > 0 else "尚未載入",
+        )
+
+
+class _FocusGridPanel(QFrame):
+    """兩欄／單欄響應式焦點卡片，維持 layout 項目順序供外部檢索。"""
+
+    def __init__(self, title: str, parent=None) -> None:
+        super().__init__(parent)
+        self.setObjectName("sectionPanel")
+        self.setStyleSheet(
+            f"QFrame#sectionPanel {{ background-color: {MIDNIGHT_ANALYST.surface_1}; "
+            f"border: 1px solid {MIDNIGHT_ANALYST.border}; "
+            f"border-radius: {MIDNIGHT_ANALYST.radius_panel}px; }}"
+        )
+        self.layout = QGridLayout(self)
+        self.layout.setContentsMargins(14, 12, 14, 12)
+        self.layout.setSpacing(10)
+        self.layout.setColumnStretch(0, 1)
+        self.layout.setColumnStretch(1, 1)
+        self.header_layout = QHBoxLayout()
+        self.header_layout.setContentsMargins(0, 0, 0, 2)
+        self.title_label = QLabel(title)
+        title_font = QFont()
+        title_font.setPointSize(13)
+        title_font.setBold(True)
+        self.title_label.setFont(title_font)
+        self.title_label.setStyleSheet(
+            f"color: {MIDNIGHT_ANALYST.text_primary}; border: none; background: transparent;"
+        )
+        self.header_layout.addWidget(self.title_label)
+        self.header_layout.addStretch()
+        self.layout.addLayout(self.header_layout, 0, 0, 1, 2)
+
+
 class DecisionDeskView(QWidget):
     """每日決策工作台：正式入口讀取首頁共用保存版，舊入口可用 builder。"""
 
@@ -125,11 +272,11 @@ class DecisionDeskView(QWidget):
             self.refresh_snapshot()
 
     def eventFilter(self, watched: QObject, event: QEvent) -> bool:  # noqa: N802 - Qt override
+        card_viewport = getattr(self, "_industry_strength_card_viewport", None)
+        main_viewport = getattr(self, "_main_scroll_viewport", None)
         if (
-            (
-                watched is self._industry_strength_card_viewport
-                or watched is self._main_scroll_viewport
-            )
+            watched is not None
+            and (watched is card_viewport or watched is main_viewport)
             and event.type() == QEvent.Type.Resize
             and not getattr(self, "_industry_strength_reflow_pending", False)
         ):
@@ -141,14 +288,68 @@ class DecisionDeskView(QWidget):
         self._industry_strength_reflow_pending = False
         if self._closing:
             return
-        available_width = self._main_scroll_viewport.width()
+        main_viewport = getattr(self, "_main_scroll_viewport", None)
+        available_width = main_viewport.width() if main_viewport is not None else self.width()
+        row_count = len(getattr(self, "_industry_strength_rows", ()))
+        is_wide_split = available_width >= 960 and row_count <= 4
+        if (
+            hasattr(self, "_main_content_layout")
+            and getattr(self, "_middle_pair_side_by_side", None) is not is_wide_split
+        ):
+            self._middle_pair_side_by_side = is_wide_split
+            content_layout = self._main_content_layout
+            tail = getattr(self, "_content_tail_widgets", ())
+            for widget in (self.market_breadth_row, self.industry_strength_panel, *tail):
+                content_layout.removeWidget(widget)
+            if is_wide_split:
+                content_layout.addWidget(self.market_breadth_row, 4, 0, 1, 1)
+                content_layout.addWidget(self.industry_strength_panel, 4, 1, 1, 1)
+                tail_start = 5
+            else:
+                content_layout.addWidget(self.market_breadth_row, 4, 0, 1, 2)
+                content_layout.addWidget(self.industry_strength_panel, 5, 0, 1, 2)
+                tail_start = 6
+            for offset, widget in enumerate(tail, start=tail_start):
+                content_layout.addWidget(widget, offset, 0, 1, 2)
+        is_focus_wide = available_width >= 960
+        if (
+            hasattr(self, "market_focus_panel")
+            and getattr(self, "_focus_pair_side_by_side", None) is not is_focus_wide
+        ):
+            self._focus_pair_side_by_side = is_focus_wide
+            focus_layout = self.market_focus_panel.layout
+            focus_layout.removeItem(self.market_focus_grid)
+            for widget in (
+                self.stock_focus_heading,
+                self.stock_focus_button_container,
+                self.focus_details_collapsible,
+                self.market_focus_actions,
+            ):
+                focus_layout.removeWidget(widget)
+            if is_focus_wide:
+                focus_layout.addLayout(self.market_focus_grid, 1, 0, 2, 1)
+                focus_layout.addWidget(self.stock_focus_heading, 1, 1, 1, 1)
+                focus_layout.addWidget(self.stock_focus_button_container, 2, 1, 1, 1)
+                focus_layout.addWidget(self.focus_details_collapsible, 3, 0, 1, 2)
+                focus_layout.addWidget(self.market_focus_actions, 4, 0, 1, 2)
+            else:
+                focus_layout.addLayout(self.market_focus_grid, 1, 0, 1, 2)
+                focus_layout.addWidget(self.stock_focus_heading, 2, 0, 1, 2)
+                focus_layout.addWidget(self.stock_focus_button_container, 3, 0, 1, 2)
+                focus_layout.addWidget(self.focus_details_collapsible, 4, 0, 1, 2)
+                focus_layout.addWidget(self.market_focus_actions, 5, 0, 1, 2)
         self._reflow_market_focus_cards(available_width)
-        if available_width > 0:
-            self.industry_strength_panel.setMaximumWidth(available_width)
-        # 剛顯示時內層 viewport 仍可能保留舊寬度，先以外層實際可用寬度排欄。
-        width = max(0, available_width - 28) if available_width > 0 else (
-            self.industry_strength_chart_scroll.viewport().width()
-        )
+        if is_wide_split:
+            self.industry_strength_panel.setMaximumWidth(16777215)
+            panel_width = self.industry_strength_panel.width()
+            effective_panel = panel_width if panel_width > 200 else max(380, available_width // 2 - 16)
+            width = max(0, effective_panel - 28)
+        else:
+            if available_width > 0:
+                self.industry_strength_panel.setMaximumWidth(available_width)
+            width = max(0, available_width - 28) if available_width > 0 else (
+                self.industry_strength_chart_scroll.viewport().width()
+            )
         columns = self._industry_strength_columns_for_width(width)
         if columns == self._industry_strength_grid_columns:
             self._sync_industry_strength_chart_height()
@@ -192,9 +393,11 @@ class DecisionDeskView(QWidget):
         scroll_area.setVerticalScrollBarPolicy(Qt.ScrollBarAsNeeded)
         scroll_area.setFrameShape(QScrollArea.NoFrame)
         scroll_content = QWidget()
-        content_layout = QVBoxLayout(scroll_content)
+        content_layout = QGridLayout(scroll_content)
         content_layout.setSpacing(10)
         content_layout.setContentsMargins(0, 0, 0, 0)
+        content_layout.setColumnStretch(0, 1)
+        content_layout.setColumnStretch(1, 1)
 
         title_layout = QHBoxLayout()
         title = QLabel("每日決策")
@@ -207,6 +410,16 @@ class DecisionDeskView(QWidget):
         title_layout.addWidget(InfoButton("market_overview", self))
         title_layout.addStretch()
 
+        self.snapshot_staleness_badge = StatusBadge("尚未載入", "off")
+        self.snapshot_staleness_badge.setObjectName("decisionDeskSnapshotStalenessBadge")
+        title_layout.addWidget(self.snapshot_staleness_badge)
+
+        self.decision_limits_header_button = QPushButton("資料限制")
+        self.decision_limits_header_button.setObjectName("decisionDeskHeaderLimitsButton")
+        self.decision_limits_header_button.setProperty("variant", "secondary")
+        self.decision_limits_header_button.clicked.connect(self._open_data_limits_drawer)
+        title_layout.addWidget(self.decision_limits_header_button)
+
         self.refresh_btn = QPushButton(
             "重新讀取保存決策" if self.snapshot_repository is not None else "更新決策摘要"
         )
@@ -217,7 +430,7 @@ class DecisionDeskView(QWidget):
         self.refresh_btn.setProperty("variant", "primary")
         self.refresh_btn.clicked.connect(self.refresh_snapshot)
         title_layout.addWidget(self.refresh_btn)
-        content_layout.addLayout(title_layout)
+        content_layout.addLayout(title_layout, 0, 0, 1, 2)
 
         self.overall_status_label = QLabel("")
         self.generated_at_label = QLabel("")
@@ -233,7 +446,7 @@ class DecisionDeskView(QWidget):
         self.generated_at_label.setFont(generated_font)
         self.generated_at_label.setWordWrap(True)
         self.generated_at_label.setStyleSheet(f"color: {MIDNIGHT_ANALYST.text_muted};")
-        content_layout.addWidget(self.generated_at_label)
+        content_layout.addWidget(self.generated_at_label, 1, 0, 1, 2)
         self.overall_quality_badge = StatusBadge("", "observed")
         self.overall_quality_badge.setVisible(True)
         self.warning_count_label = QLabel("提示數：未知")
@@ -257,7 +470,7 @@ class DecisionDeskView(QWidget):
         quality_summary_row.addWidget(self.overall_quality_badge)
         quality_summary_row.addWidget(self.warning_count_label, 1)
         quality_summary_row.addWidget(self.snapshot_diagnostics_button)
-        content_layout.addLayout(quality_summary_row)
+        content_layout.addLayout(quality_summary_row, 2, 0, 1, 2)
         self.warning_list = WarningList()
         self.overall_warn_label = self.warning_list
         self.warning_summary_label = QLabel(
@@ -376,10 +589,37 @@ class DecisionDeskView(QWidget):
         self.action_note_label.setStyleSheet(f"color: {MIDNIGHT_ANALYST.text_secondary};")
         conclusion_group = SectionPanel("市場結論")
         conclusion_group.setObjectName("decisionDeskConclusionPanel")
+        self.conclusion_group = conclusion_group
+        conclusion_meta_strip = QFrame()
+        conclusion_meta_strip.setObjectName("decisionDeskConclusionMetaStrip")
+        conclusion_meta_strip.setStyleSheet(
+            f"QFrame#decisionDeskConclusionMetaStrip {{ background: {MIDNIGHT_ANALYST.surface_2}; "
+            f"border: 1px solid {MIDNIGHT_ANALYST.border}; border-radius: 6px; }}"
+        )
+        meta_strip_layout = QHBoxLayout(conclusion_meta_strip)
+        meta_strip_layout.setContentsMargins(10, 6, 10, 6)
+        meta_strip_layout.setSpacing(12)
+        self.conclusion_snapshot_date_label = QLabel("快照狀態：尚未載入")
+        self.conclusion_snapshot_date_label.setStyleSheet(
+            f"color: {MIDNIGHT_ANALYST.text_secondary}; font-size: 9.5pt; font-weight: 700; border: none;"
+        )
+        self.conclusion_regime_chip = QLabel("盤勢狀態：未知")
+        self.conclusion_regime_chip.setStyleSheet(
+            f"color: {MIDNIGHT_ANALYST.text_primary}; font-size: 9.5pt; font-weight: 700; border: none;"
+        )
+        self.conclusion_quality_chip = QLabel("資料品質：未知")
+        self.conclusion_quality_chip.setStyleSheet(
+            f"color: {MIDNIGHT_ANALYST.text_muted}; font-size: 9pt; font-weight: 600; border: none;"
+        )
+        meta_strip_layout.addWidget(self.conclusion_snapshot_date_label)
+        meta_strip_layout.addWidget(self.conclusion_regime_chip)
+        meta_strip_layout.addStretch()
+        meta_strip_layout.addWidget(self.conclusion_quality_chip)
+        conclusion_group.layout.addWidget(conclusion_meta_strip)
         conclusion_group.layout.addWidget(self.action_headline_label)
         conclusion_group.layout.addWidget(self.snapshot_date_mismatch_label)
         conclusion_group.layout.addWidget(self.action_note_label)
-        content_layout.addWidget(conclusion_group)
+        content_layout.addWidget(conclusion_group, 3, 0, 1, 2)
 
         self.priority_sector_label = QLabel("優先產業：尚未載入")
         self.risk_sector_label = QLabel("避開產業 / 風險區：尚未載入")
@@ -388,7 +628,7 @@ class DecisionDeskView(QWidget):
         self.market_data_impact_label = QLabel("資料影響：尚未確認")
         self.industry_focus_buttons: list[QPushButton] = []
         self.stock_focus_buttons: list[QPushButton] = []
-        focus_group = SectionPanel("產業與個股焦點")
+        focus_group = _FocusGridPanel("產業與個股焦點")
         self.market_focus_panel = focus_group
         self.market_focus_grid = QGridLayout()
         self.market_focus_grid.setContentsMargins(0, 0, 0, 0)
@@ -404,14 +644,13 @@ class DecisionDeskView(QWidget):
             card = QFrame()
             card.setObjectName("decisionDeskMarketFocusCard")
             card.setStyleSheet(
-                f"QFrame#decisionDeskMarketFocusCard {{ background: {MIDNIGHT_ANALYST.surface_1}; "
+                f"QFrame#decisionDeskMarketFocusCard {{ background: {MIDNIGHT_ANALYST.surface_2}; "
                 f"border: 1px solid {MIDNIGHT_ANALYST.border}; border-radius: 8px; }}"
             )
             card_layout = QVBoxLayout(card)
             card_layout.setContentsMargins(12, 10, 12, 10)
             card_layout.addWidget(label)
             self.market_focus_cards.append(card)
-        focus_group.layout.addLayout(self.market_focus_grid)
         self._reflow_market_focus_cards(1024)
         self.market_data_impact_label.setWordWrap(True)
         self.market_data_impact_label.setStyleSheet(
@@ -424,7 +663,6 @@ class DecisionDeskView(QWidget):
         self.stock_focus_heading.setStyleSheet(
             f"color: {MIDNIGHT_ANALYST.text_primary}; font-weight: 700;"
         )
-        focus_group.layout.addWidget(self.stock_focus_heading)
         self.focus_details_collapsible = CollapsibleSectionPanel(
             "其他研究入口",
             collapsed=True,
@@ -447,7 +685,6 @@ class DecisionDeskView(QWidget):
         self.stock_focus_empty_label.setObjectName("decisionDeskStockFocusEmpty")
         self.stock_focus_empty_label.setProperty("role", "muted")
         self.stock_focus_button_layout.addWidget(self.stock_focus_empty_label, 0, 0)
-        focus_group.layout.addWidget(self.stock_focus_button_container)
         self.stock_focus_flow_container = QWidget()
         self.stock_focus_flow_layout = QHBoxLayout(self.stock_focus_flow_container)
         self.stock_focus_flow_layout.setContentsMargins(0, 4, 0, 0)
@@ -455,7 +692,6 @@ class DecisionDeskView(QWidget):
         self.focus_details_collapsible.content_layout.addWidget(
             self.stock_focus_flow_container
         )
-        focus_group.layout.addWidget(self.focus_details_collapsible)
         self.stock_focus_research_button = QPushButton("開啟焦點研究報告")
         self.stock_focus_research_button.setProperty("variant", "secondary")
         self.stock_focus_research_button.setAccessibleName("開啟市場焦點個股研究報告")
@@ -498,8 +734,13 @@ class DecisionDeskView(QWidget):
         )
         market_focus_actions_layout.addWidget(self.market_details_button)
         market_focus_actions_layout.addStretch(1)
-        focus_group.layout.addWidget(self.market_focus_actions)
-        content_layout.addWidget(focus_group)
+        self._focus_pair_side_by_side = True
+        focus_group.layout.addLayout(self.market_focus_grid, 1, 0, 2, 1)
+        focus_group.layout.addWidget(self.stock_focus_heading, 1, 1, 1, 1)
+        focus_group.layout.addWidget(self.stock_focus_button_container, 2, 1, 1, 1)
+        focus_group.layout.addWidget(self.focus_details_collapsible, 3, 0, 1, 2)
+        focus_group.layout.addWidget(self.market_focus_actions, 4, 0, 1, 2)
+        focus_group.layout.setRowStretch(2, 1)
         advanced_layout = self.advanced_market_panel.content_layout
 
         self.presentation_contract_label = QLabel("尚未載入共用呈現契約。")
@@ -607,11 +848,57 @@ class DecisionDeskView(QWidget):
         breadth_layout = breadth_row.layout()
         assert isinstance(breadth_layout, QVBoxLayout)
         breadth_layout.addWidget(self.market_breadth_bar)
+        self.breadth_visual_container = QWidget()
+        self.breadth_visual_container.setObjectName("decisionDeskBreadthVisualContainer")
+        breadth_visual_layout = QHBoxLayout(self.breadth_visual_container)
+        breadth_visual_layout.setContentsMargins(0, 6, 0, 4)
+        breadth_visual_layout.setSpacing(14)
+        self.market_breadth_donut = _DecisionBreadthDonutWidget()
+        breadth_visual_layout.addWidget(self.market_breadth_donut, 0, Qt.AlignVCenter)
+
+        breakdown_frame = QFrame()
+        breakdown_frame.setStyleSheet(
+            f"background: {MIDNIGHT_ANALYST.surface_2}; border: 1px solid {MIDNIGHT_ANALYST.border_subtle}; "
+            "border-radius: 6px;"
+        )
+        breakdown_grid = QGridLayout(breakdown_frame)
+        breakdown_grid.setContentsMargins(10, 8, 10, 8)
+        breakdown_grid.setHorizontalSpacing(14)
+        breakdown_grid.setVerticalSpacing(5)
+        self.breadth_breakdown_counts: dict[str, QLabel] = {}
+        self.breadth_breakdown_pcts: dict[str, QLabel] = {}
+        for row_idx, (key, title_txt, dot_color) in enumerate((
+            ("up", "■ 上漲家數", MIDNIGHT_ANALYST.market_up),
+            ("down", "■ 下跌家數", MIDNIGHT_ANALYST.market_down),
+            ("flat", "■ 平盤家數", MIDNIGHT_ANALYST.market_flat),
+            ("total", "合計", MIDNIGHT_ANALYST.text_primary),
+        )):
+            name_lbl = QLabel(title_txt)
+            name_lbl.setStyleSheet(
+                f"color: {dot_color if key != 'total' else MIDNIGHT_ANALYST.text_primary}; "
+                f"font-size: 9.5pt; font-weight: {'800' if key == 'total' else '700'}; border: none;"
+            )
+            cnt_lbl = QLabel("未知")
+            cnt_lbl.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
+            cnt_lbl.setStyleSheet(
+                f"color: {MIDNIGHT_ANALYST.text_primary}; font-size: 9.5pt; font-weight: 700; border: none;"
+            )
+            pct_lbl = QLabel("—")
+            pct_lbl.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
+            pct_lbl.setStyleSheet(
+                f"color: {MIDNIGHT_ANALYST.text_secondary}; font-size: 9.5pt; font-weight: 600; border: none;"
+            )
+            breakdown_grid.addWidget(name_lbl, row_idx, 0)
+            breakdown_grid.addWidget(cnt_lbl, row_idx, 1)
+            breakdown_grid.addWidget(pct_lbl, row_idx, 2)
+            self.breadth_breakdown_counts[key] = cnt_lbl
+            self.breadth_breakdown_pcts[key] = pct_lbl
+        breadth_visual_layout.addWidget(breakdown_frame, 1)
+        breadth_layout.addWidget(self.breadth_visual_container)
         breadth_layout.addWidget(self.market_breadth_legend)
         breadth_layout.addWidget(self.market_breadth_caption)
         self.market_breadth_legend.hide()
         self.market_breadth_caption.hide()
-        content_layout.insertWidget(content_layout.indexOf(focus_group), breadth_row)
         sections_layout.addWidget(self._make_section_row("產業輪動", self.sector_rotation_status, self.sector_rotation_value))
         self.industry_strength_panel = SectionPanel("可比產業超額表現")
         self.industry_strength_panel.setObjectName("decisionDeskIndustryStrengthPanel")
@@ -651,13 +938,48 @@ class DecisionDeskView(QWidget):
         self.industry_strength_navigation_status.setWordWrap(True)
         navigation_layout.addWidget(self.industry_strength_navigation_status, 1)
         self.industry_strength_panel.layout.addWidget(self.industry_strength_navigation)
+        self.industry_strength_empty_callout = QFrame()
+        self.industry_strength_empty_callout.setObjectName("decisionDeskIndustryStrengthEmptyCallout")
+        self.industry_strength_empty_callout.setStyleSheet(
+            f"QFrame#decisionDeskIndustryStrengthEmptyCallout {{ background: #221a10; "
+            f"border: 1px solid #92400e; border-radius: {MIDNIGHT_ANALYST.radius_panel}px; }}"
+        )
+        callout_layout = QHBoxLayout(self.industry_strength_empty_callout)
+        callout_layout.setContentsMargins(14, 14, 14, 14)
+        callout_layout.setSpacing(14)
+        callout_icon = QLabel("資料\n缺件")
+        callout_icon.setAlignment(Qt.AlignCenter)
+        callout_icon.setFixedSize(56, 56)
+        callout_icon.setStyleSheet(
+            f"background: #1a140c; color: {MIDNIGHT_ANALYST.status_warning}; "
+            f"border: 2px solid {MIDNIGHT_ANALYST.status_warning}; border-radius: 10px; "
+            "font-size: 9.5pt; font-weight: 800;"
+        )
+        callout_text_col = QVBoxLayout()
+        callout_text_col.setSpacing(6)
+        callout_title = QLabel("資料缺件，原因待查")
+        callout_title.setStyleSheet(
+            f"color: {MIDNIGHT_ANALYST.status_warning}; font-size: 11.5pt; font-weight: 800; border: none;"
+        )
         self.industry_strength_empty_state = QLabel("")
         self.industry_strength_empty_state.setObjectName("decisionDeskIndustryStrengthEmptyState")
         self.industry_strength_empty_state.setWordWrap(True)
         self.industry_strength_empty_state.setStyleSheet(
-            f"color: {MIDNIGHT_ANALYST.text_secondary}; font-size: 9pt;"
+            f"color: {MIDNIGHT_ANALYST.text_secondary}; font-size: 9.5pt; border: none;"
         )
-        self.industry_strength_panel.layout.addWidget(self.industry_strength_empty_state)
+        self.industry_strength_limits_button = QPushButton("查看資料限制 →")
+        self.industry_strength_limits_button.setObjectName("decisionDeskIndustryStrengthLimitsButton")
+        self.industry_strength_limits_button.setProperty("variant", "primary")
+        self.industry_strength_limits_button.clicked.connect(self._open_data_limits_drawer)
+        callout_text_col.addWidget(callout_title)
+        callout_text_col.addWidget(self.industry_strength_empty_state)
+        callout_text_col.addWidget(
+            self.industry_strength_limits_button, 0, Qt.AlignLeft
+        )
+        callout_layout.addWidget(callout_icon, 0, Qt.AlignVCenter)
+        callout_layout.addLayout(callout_text_col, 1)
+        self.industry_strength_empty_callout.hide()
+        self.industry_strength_panel.layout.addWidget(self.industry_strength_empty_callout)
         self.industry_strength_chart_scroll = QScrollArea()
         self.industry_strength_chart_scroll.setObjectName("decisionDeskIndustryStrengthChartScroll")
         self.industry_strength_chart_scroll.setWidgetResizable(True)
@@ -719,14 +1041,18 @@ class DecisionDeskView(QWidget):
         self._industry_strength_navigation_request_id = 0
         self.industry_strength_empty_state.hide()
         self._clear_industry_strength_chart("尚未載入可比產業資料")
-        content_layout.addWidget(self.industry_strength_panel)
-        # 首頁閱讀順序固定為結論、廣度、產業比較、個股焦點。
-        content_layout.removeWidget(self.industry_strength_panel)
-        content_layout.insertWidget(
-            content_layout.indexOf(self.market_breadth_row) + 1,
-            self.industry_strength_panel,
+        self._main_content_layout = content_layout
+        self._middle_pair_side_by_side = True
+        self._content_tail_widgets = (
+            focus_group,
+            info_group,
+            self.advanced_market_panel,
+            self.snapshot_diagnostics_panel,
         )
-        content_layout.addWidget(info_group)
+        content_layout.addWidget(self.market_breadth_row, 4, 0, 1, 1)
+        content_layout.addWidget(self.industry_strength_panel, 4, 1, 1, 1)
+        content_layout.addWidget(focus_group, 5, 0, 1, 2)
+        content_layout.addWidget(info_group, 6, 0, 1, 2)
         sections_layout.addWidget(self._make_section_row("強弱與流動性", self.relative_strength_liquidity_status, self.relative_strength_liquidity_value))
         sections_layout.addWidget(self.relative_strength_codes)
         sections_layout.addWidget(self._make_section_row("Watchlist 提示", self.watchlist_triggers_status, self.watchlist_triggers_value))
@@ -734,12 +1060,12 @@ class DecisionDeskView(QWidget):
         sections_layout.addWidget(self._make_section_row("風險提示", self.risk_prompts_status, self.risk_prompts_value))
         advanced_layout.addWidget(sections_group)
         advanced_layout.addStretch()
-        content_layout.addWidget(self.advanced_market_panel)
+        content_layout.addWidget(self.advanced_market_panel, 7, 0, 1, 2)
         self.snapshot_diagnostics_panel.content_layout.addWidget(
             self.market_data_impact_label
         )
-        content_layout.addWidget(self.snapshot_diagnostics_panel)
-        content_layout.addStretch()
+        content_layout.addWidget(self.snapshot_diagnostics_panel, 8, 0, 1, 2)
+        content_layout.setRowStretch(10, 1)
 
         set_scroll_content_constraints(scroll_content)
         scroll_area.setWidget(scroll_content)
@@ -792,6 +1118,11 @@ class DecisionDeskView(QWidget):
         row_layout.addWidget(value_label)
         return row
 
+    def _open_data_limits_drawer(self) -> None:
+        if hasattr(self, "snapshot_diagnostics_panel"):
+            self.snapshot_diagnostics_panel.set_collapsed(False)
+            self.main_scroll_area.ensureWidgetVisible(self.snapshot_diagnostics_panel)
+
     def _clear_market_breadth_bar(self) -> None:
         while self.market_breadth_bar_layout.count():
             item = self.market_breadth_bar_layout.takeAt(0)
@@ -804,13 +1135,20 @@ class DecisionDeskView(QWidget):
         self.market_breadth_legend.hide()
         self.market_breadth_caption.clear()
         self.market_breadth_caption.hide()
+        if hasattr(self, "market_breadth_donut"):
+            self.market_breadth_donut.set_counts(None, None, None)
+        if hasattr(self, "breadth_breakdown_counts"):
+            for key in ("up", "down", "flat", "total"):
+                self.breadth_breakdown_counts[key].setText("未知")
+                self.breadth_breakdown_pcts[key].setText("—")
 
     def _render_market_breadth_bar(self, breadth: Any, snapshot_date: date) -> None:
         self._clear_market_breadth_bar()
         counts = (breadth.advancing, breadth.declining, breadth.unchanged)
         if any(type(count) is not int or count < 0 for count in counts):
             return
-        if sum(counts) <= 0:
+        total_count = sum(counts)
+        if total_count <= 0:
             return
         quality = getattr(breadth.quality, "value", breadth.quality)
         if str(quality).upper() not in {"OBSERVED", "ESTIMATED", "DEGRADED"}:
@@ -835,12 +1173,28 @@ class DecisionDeskView(QWidget):
             segment.setProperty("breadthCount", count)
             segment.setProperty("breadthStretch", count)
             segment.setAccessibleName(f"{label} {count} 家")
-            segment.setToolTip(f"{label}：{count} 家")
+            segment.setToolTip(f"{label}：{count} 家 ({count * 100.0 / total_count:.2f}%)")
             segment.setStyleSheet(f"background-color: {color}; border-radius: 3px;")
-            segment.setMinimumHeight(12)
+            segment.setMinimumHeight(14)
             if count == 0:
                 segment.setFixedWidth(0)
             self.market_breadth_bar_layout.addWidget(segment, count)
+
+        if hasattr(self, "market_breadth_donut"):
+            self.market_breadth_donut.set_counts(
+                counts[0], counts[1], counts[2], quality=str(quality)
+            )
+        if hasattr(self, "breadth_breakdown_counts"):
+            pcts = tuple(c * 100.0 / total_count for c in counts)
+            for key, cnt, pct in (
+                ("up", counts[0], pcts[0]),
+                ("down", counts[1], pcts[1]),
+                ("flat", counts[2], pcts[2]),
+            ):
+                self.breadth_breakdown_counts[key].setText(f"{cnt:,} 家")
+                self.breadth_breakdown_pcts[key].setText(f"{pct:.2f}%")
+            self.breadth_breakdown_counts["total"].setText(f"{total_count:,} 家")
+            self.breadth_breakdown_pcts["total"].setText("100.00%")
 
         self.market_breadth_bar.setAccessibleDescription(
             f"上漲 {counts[0]} 家、下跌 {counts[1]} 家、平盤 {counts[2]} 家"
@@ -1902,6 +2256,7 @@ class DecisionDeskView(QWidget):
         self.institutional_flow_bar.show()
 
     def _render_answer_first_dashboard(self, snapshot: DecisionDeskSnapshot) -> None:
+        self._sync_decision_header_summary(snapshot)
         action = getattr(snapshot, "action_summary", None)
         if action is None:
             self.action_headline_label.setText(decision_snapshot_headline(snapshot))
@@ -1943,6 +2298,47 @@ class DecisionDeskView(QWidget):
                 snapshot=snapshot,
             )
         self._render_presentation_contract(snapshot)
+
+    def _sync_decision_header_summary(self, snapshot: DecisionDeskSnapshot) -> None:
+        reference_date = self.as_of_date
+        snap_date = getattr(snapshot, "as_of_date", None)
+        if hasattr(self, "snapshot_staleness_badge"):
+            if type(snap_date) is not date:
+                self.snapshot_staleness_badge.setText("快照日期未知")
+                self.snapshot_staleness_badge.set_quality("off")
+            elif snap_date < reference_date:
+                self.snapshot_staleness_badge.setText(f"⚠ 保存快照 {snap_date.isoformat()} 已過期")
+                self.snapshot_staleness_badge.set_quality("warning")
+            else:
+                self.snapshot_staleness_badge.setText(f"保存快照 {snap_date.isoformat()}")
+                self.snapshot_staleness_badge.set_quality("ready")
+        if hasattr(self, "decision_limits_header_button"):
+            warnings = self._collect_warnings(snapshot)
+            self.decision_limits_header_button.setText(
+                f"資料限制 ({len(warnings)})" if warnings else "資料限制"
+            )
+        if hasattr(self, "conclusion_snapshot_date_label"):
+            sd_txt = snap_date.isoformat() if type(snap_date) is date else "未知"
+            suffix = "（非今日結論）" if type(snap_date) is date and snap_date < reference_date else ""
+            self.conclusion_snapshot_date_label.setText(f"快照日：{sd_txt}{suffix}")
+        if hasattr(self, "conclusion_regime_chip"):
+            regime = getattr(snapshot, "market_regime", None)
+            regime_label = str(getattr(regime, "regime_label", "") or "").strip() or "未知"
+            meta = getattr(regime, "meta", None) if regime is not None else None
+            bench = None
+            if isinstance(meta, dict):
+                for key in ("taiex_close", "benchmark_close", "index_close", "close"):
+                    if meta.get(key) is not None:
+                        bench = meta.get(key)
+                        break
+            if bench is not None:
+                self.conclusion_regime_chip.setText(f"盤勢：{regime_label}｜基準 {bench}")
+            else:
+                self.conclusion_regime_chip.setText(f"盤勢：{regime_label}")
+        if hasattr(self, "conclusion_quality_chip"):
+            self.conclusion_quality_chip.setText(
+                f"整體品質：{self._quality_label(snapshot.overall_quality)}"
+            )
 
     def _render_presentation_contract(self, snapshot: DecisionDeskSnapshot) -> None:
         focus = getattr(snapshot, "stock_focus", None)
@@ -2182,8 +2578,12 @@ class DecisionDeskView(QWidget):
         )
         self.industry_strength_empty_state.clear()
         self.industry_strength_empty_state.hide()
+        if hasattr(self, "industry_strength_empty_callout"):
+            self.industry_strength_empty_callout.hide()
         self.industry_strength_chart_scroll.hide()
         self.industry_strength_representatives.hide()
+        if hasattr(self, "_main_content_layout"):
+            self._reflow_industry_strength_cards()
 
     @staticmethod
     def _clear_layout_widgets(layout) -> None:
@@ -2236,6 +2636,12 @@ class DecisionDeskView(QWidget):
             self._clear_industry_strength_chart(
                 "可比產業資料缺件（Unknown）；此狀態不代表超額表現為 0。"
             )
+            self.industry_strength_empty_state.setText(
+                "目前缺少可比產業基準或必要資料，暫無法評估產業超額表現；此狀態不代表超額表現為 0。"
+            )
+            self.industry_strength_empty_state.show()
+            if hasattr(self, "industry_strength_empty_callout"):
+                self.industry_strength_empty_callout.show()
             return
         if not rows:
             self._clear_industry_strength_chart(
@@ -2250,6 +2656,8 @@ class DecisionDeskView(QWidget):
                 "來源沒有產業比較資料；沒有資料不等於報酬為零。"
             )
             self.industry_strength_empty_state.show()
+            if hasattr(self, "industry_strength_empty_callout"):
+                self.industry_strength_empty_callout.show()
             return
 
         self.industry_strength_navigation.show()
@@ -2348,6 +2756,8 @@ class DecisionDeskView(QWidget):
         self.industry_strength_panel.setAccessibleDescription(detail)
         self.industry_strength_chart_scroll.show()
         self.industry_strength_empty_state.hide()
+        if hasattr(self, "industry_strength_empty_callout"):
+            self.industry_strength_empty_callout.hide()
         self._render_selected_industry_strength_group()
 
     def _resolve_industry_strength_headline_target(self, headline) -> tuple[tuple[str, str], Any] | None:

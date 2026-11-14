@@ -495,6 +495,7 @@ class UnifiedScreenerWorkspace:
         )
         self.workflow_panel = QGroupBox("選股流程")
         self.workflow_panel.setObjectName("unifiedScreenerWorkflow")
+        self.workflow_panel.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Maximum)
         self.workflow_compact_bar = QWidget()
         self.workflow_compact_bar.setObjectName("unifiedScreenerCompactWorkflow")
         compact_layout = QBoxLayout(
@@ -554,7 +555,9 @@ class UnifiedScreenerWorkspace:
             workflow_layout.addWidget(card, 1)
         self.source_routes = QVBoxLayout()
         self.source_routes.setContentsMargins(4, 2, 4, 2)
-        self.source_routes.setSpacing(4)
+        self.source_routes.setSpacing(6)
+        self.step_progress_header = self._build_step_progress_header()
+        self.source_routes.addWidget(self.step_progress_header)
         self.source_route_group_label = QLabel("主要研究來源（篩選用，非推薦）")
         self.source_route_group_label.setObjectName("unifiedScreenerSourceGroupLabel")
         self.source_route_group_label.setStyleSheet(
@@ -634,11 +637,15 @@ class UnifiedScreenerWorkspace:
             self.source_route_cards[key] = card
             self.source_route_description_labels[key] = description_label
             self.source_route_status_labels[key] = status
+            self._decorate_source_route_card(key, card, card_layout, button, description_label, status)
             self.source_route_grid.addWidget(card, index // 3, index % 3)
         self.source_route_choices = QWidget()
         self.source_route_choices.setObjectName("unifiedScreenerSourceChoices")
+        self.source_route_choices.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Minimum)
         self.source_route_choices.setLayout(self.source_route_grid)
         self.source_routes.addWidget(self.source_route_choices)
+        self.welcome_hero = self._build_welcome_hero()
+        self.source_routes.addWidget(self.welcome_hero)
         self.source_recovery_panel = QFrame()
         self.source_recovery_panel.setObjectName("unifiedScreenerSourceRecovery")
         self.source_recovery_panel.setFrameShape(QFrame.Shape.StyledPanel)
@@ -877,6 +884,17 @@ class UnifiedScreenerWorkspace:
         self._arrange_host_controls(initial_width)
         self.sync_sources()
         self._timer.start()
+        self._update_step_progress_header(1)
+        self._sync_welcome_hero_visibility()
+        active_source = (
+            self._source_by_key.get(self._active_key or "")
+            if hasattr(self, "_source_by_key")
+            else None
+        )
+        if active_source is not None:
+            updater = getattr(active_source.widget, "_update_empty_state_panel", None)
+            if callable(updater):
+                updater()
 
     def _arrange_host_controls(self, width: int) -> None:
         self._arrange_source_route_cards(width)
@@ -888,6 +906,8 @@ class UnifiedScreenerWorkspace:
         )
         if self.workflow_panel.layout().direction() != direction:
             self.workflow_panel.layout().setDirection(direction)
+            self.workflow_panel.layout().invalidate()
+            self.workflow_panel.updateGeometry()
         compact_layout = self.workflow_compact_bar.layout()
         if isinstance(compact_layout, QBoxLayout) and compact_layout.direction() != direction:
             compact_layout.setDirection(direction)
@@ -896,6 +916,16 @@ class UnifiedScreenerWorkspace:
         """選好來源後保留摘要，讓結果與條件取得更多空間。"""
 
         self.source_route_choices.setVisible(expanded)
+        self._sync_welcome_hero_visibility()
+        active_source = (
+            self._source_by_key.get(self._active_key or "")
+            if hasattr(self, "_source_by_key")
+            else None
+        )
+        if active_source is not None:
+            updater = getattr(active_source.widget, "_update_empty_state_panel", None)
+            if callable(updater):
+                updater()
         self.source_choices_toggle.setText("收合來源選擇" if expanded else "更換研究資料")
         self.source_choices_toggle.setAccessibleName(
             "收合主要研究來源選擇" if expanded else "展開並更換研究資料"
@@ -919,6 +949,18 @@ class UnifiedScreenerWorkspace:
         self.funnel_details.show()
         self.source_details.show()
         self.workflow_collapse_button.setVisible(self._compact_result_key is not None)
+        if hasattr(self, "step_progress_header"):
+            self.step_progress_header.show()
+        self._sync_welcome_hero_visibility()
+        active_source = (
+            self._source_by_key.get(self._active_key or "")
+            if hasattr(self, "_source_by_key")
+            else None
+        )
+        if active_source is not None:
+            updater = getattr(active_source.widget, "_update_empty_state_panel", None)
+            if callable(updater):
+                updater()
 
     def _collapse_compact_workflow(self) -> None:
         if self.source_choices_toggle.isChecked():
@@ -935,6 +977,244 @@ class UnifiedScreenerWorkspace:
         self.funnel.hide()
         self.funnel_details.hide()
         self.source_details.hide()
+        if hasattr(self, "step_progress_header"):
+            self.step_progress_header.hide()
+        if hasattr(self, "welcome_hero"):
+            self.welcome_hero.hide()
+
+    def _build_step_progress_header(self) -> QFrame:
+        header = QFrame()
+        header.setObjectName("unifiedScreenerStepProgressHeader")
+        header.setFrameShape(QFrame.Shape.StyledPanel)
+        header.setStyleSheet(
+            f"QFrame#unifiedScreenerStepProgressHeader {{ background: {MIDNIGHT_ANALYST.surface_1}; "
+            f"border: 1px solid {MIDNIGHT_ANALYST.border}; border-radius: 7px; }}"
+        )
+        layout = QHBoxLayout(header)
+        layout.setContentsMargins(12, 6, 12, 6)
+        layout.setSpacing(10)
+        self.step_badges: dict[int, QLabel] = {}
+        self.step_connectors: list[QFrame] = []
+        steps = (
+            (1, "① 選研究資料"),
+            (2, "② 設條件"),
+            (3, "③ 查看結果"),
+        )
+        for idx, (step_num, text) in enumerate(steps):
+            badge = QLabel(text, header)
+            badge.setObjectName(f"unifiedScreenerStepBadge_{step_num}")
+            badge.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            self.step_badges[step_num] = badge
+            layout.addWidget(badge, 0)
+            if idx < len(steps) - 1:
+                line = QFrame(header)
+                line.setObjectName(f"unifiedScreenerStepConnector_{step_num}")
+                line.setFixedHeight(1)
+                line.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+                line.setStyleSheet(f"background: {MIDNIGHT_ANALYST.border}; border: 0;")
+                self.step_connectors.append(line)
+                layout.addWidget(line, 1)
+        self.step_badge_1 = self.step_badges[1]
+        self.step_badge_2 = self.step_badges[2]
+        self.step_badge_3 = self.step_badges[3]
+        return header
+
+    def _update_step_progress_header(self, active_step: int) -> None:
+        if not hasattr(self, "step_badges"):
+            return
+        for step_num, badge in self.step_badges.items():
+            if step_num == active_step:
+                badge.setStyleSheet(
+                    f"color: {MIDNIGHT_ANALYST.accent}; background: {MIDNIGHT_ANALYST.surface_2}; "
+                    f"border: 1px solid {MIDNIGHT_ANALYST.accent}; border-radius: 10px; "
+                    "padding: 2px 10px; font-size: 12px; font-weight: 700;"
+                )
+            elif step_num < active_step:
+                badge.setStyleSheet(
+                    f"color: {MIDNIGHT_ANALYST.text_primary}; background: {MIDNIGHT_ANALYST.surface_1}; "
+                    f"border: 1px solid {MIDNIGHT_ANALYST.border}; border-radius: 10px; "
+                    "padding: 2px 10px; font-size: 12px; font-weight: 600;"
+                )
+            else:
+                badge.setStyleSheet(
+                    f"color: {MIDNIGHT_ANALYST.text_muted}; background: transparent; "
+                    "border: 1px solid transparent; padding: 2px 10px; font-size: 12px; font-weight: 500;"
+                )
+        for idx, line in enumerate(self.step_connectors, start=1):
+            color = MIDNIGHT_ANALYST.accent if active_step > idx else MIDNIGHT_ANALYST.border
+            line.setStyleSheet(f"background: {color}; border: 0;")
+
+    def _build_welcome_hero(self) -> QFrame:
+        hero = QFrame()
+        hero.setObjectName("unifiedScreenerWelcomeHero")
+        hero.setFrameShape(QFrame.Shape.StyledPanel)
+        hero.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Minimum)
+        hero.setStyleSheet(
+            f"QFrame#unifiedScreenerWelcomeHero {{ background: {MIDNIGHT_ANALYST.surface_1}; "
+            f"border: 1px solid {MIDNIGHT_ANALYST.border}; border-radius: 8px; }}"
+        )
+        layout = QVBoxLayout(hero)
+        layout.setContentsMargins(16, 10, 16, 10)
+        layout.setSpacing(4)
+        self.welcome_hero_badge = QLabel("☑ ───\n☐ ───\n☐  ⌕", hero)
+        self.welcome_hero_badge.setObjectName("unifiedScreenerWelcomeHeroBadge")
+        self.welcome_hero_badge.setFixedSize(48, 40)
+        self.welcome_hero_badge.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.welcome_hero_badge.setStyleSheet(
+            f"background: {MIDNIGHT_ANALYST.surface_2}; border: 1px solid {MIDNIGHT_ANALYST.accent}; "
+            f"border-radius: 8px; color: {MIDNIGHT_ANALYST.accent}; font-size: 11px; font-weight: 700;"
+        )
+        self.welcome_hero_title = QLabel("選擇研究資料後開始", hero)
+        self.welcome_hero_title.setObjectName("unifiedScreenerWelcomeHeroTitle")
+        self.welcome_hero_title.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.welcome_hero_title.setStyleSheet(
+            f"color: {MIDNIGHT_ANALYST.text_primary}; font-size: 15px; font-weight: 700; border: 0;"
+        )
+        self.welcome_hero_subtitle = QLabel(
+            "請從上方選擇一種研究資料（如：月營收研究、股價條件或技術價量），接著設定篩選條件，即可進行選股並查看結果。",
+            hero,
+        )
+        self.welcome_hero_subtitle.setObjectName("unifiedScreenerWelcomeHeroSubtitle")
+        self.welcome_hero_subtitle.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.welcome_hero_subtitle.setWordWrap(True)
+        self.welcome_hero_subtitle.setStyleSheet(
+            f"color: {MIDNIGHT_ANALYST.text_secondary}; font-size: 12px; border: 0;"
+        )
+        layout.addWidget(self.welcome_hero_badge, 0, Qt.AlignmentFlag.AlignHCenter)
+        layout.addWidget(self.welcome_hero_title)
+        layout.addWidget(self.welcome_hero_subtitle)
+        return hero
+
+    def _decorate_source_route_card(
+        self,
+        key: str,
+        card: QFrame,
+        card_layout: QVBoxLayout,
+        button: QPushButton,
+        description_label: QLabel,
+        status: QLabel,
+    ) -> None:
+        route_symbols = {
+            "official_technical_revenue": "▊▋",
+            "official_technical_price": "┼╂",
+            "price_universe": "╱╲",
+        }
+        card.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Minimum)
+        while card_layout.count():
+            card_layout.takeAt(0)
+        card_layout.setContentsMargins(10, 8, 10, 8)
+        card_layout.setSpacing(5)
+        top_row = QHBoxLayout()
+        top_row.setContentsMargins(0, 0, 0, 0)
+        top_row.setSpacing(10)
+        icon_badge = QLabel(route_symbols.get(key, "◈"), card)
+        icon_badge.setObjectName(f"unifiedScreenerRouteIcon_{key}")
+        icon_badge.setFixedSize(40, 40)
+        icon_badge.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        icon_badge.setStyleSheet(
+            f"background: {MIDNIGHT_ANALYST.surface_2}; border: 1px solid {MIDNIGHT_ANALYST.border}; "
+            f"border-radius: 8px; color: {MIDNIGHT_ANALYST.accent}; font-size: 14px; font-weight: 700;"
+        )
+        top_row.addWidget(icon_badge, 0, Qt.AlignmentFlag.AlignTop)
+        info_col = QVBoxLayout()
+        info_col.setContentsMargins(0, 0, 0, 0)
+        info_col.setSpacing(3)
+        title_row = QHBoxLayout()
+        title_row.setContentsMargins(0, 0, 0, 0)
+        title_row.setSpacing(4)
+        button.setStyleSheet(
+            f"QPushButton#unifiedScreenerRoute_{key} {{ text-align: left; font-weight: 700; font-size: 13px; "
+            f"padding: 4px 8px; background: {MIDNIGHT_ANALYST.surface_2}; border: 1px solid {MIDNIGHT_ANALYST.border}; "
+            f"border-radius: 5px; color: {MIDNIGHT_ANALYST.text_primary}; }} "
+            f"QPushButton#unifiedScreenerRoute_{key}:hover {{ border-color: {MIDNIGHT_ANALYST.accent}; }}"
+        )
+        chevron = QLabel("›", card)
+        chevron.setStyleSheet(
+            f"color: {MIDNIGHT_ANALYST.text_muted}; font-size: 16px; font-weight: 700; border: 0;"
+        )
+        title_row.addWidget(button, 1)
+        title_row.addWidget(chevron, 0)
+        info_col.addLayout(title_row)
+        description_label.setSizePolicy(
+            QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Minimum
+        )
+        description_label.setStyleSheet(
+            f"color: {MIDNIGHT_ANALYST.text_secondary}; font-size: 12px; border: 0;"
+        )
+        info_col.addWidget(description_label)
+        top_row.addLayout(info_col, 1)
+        card_layout.addLayout(top_row)
+        status.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Minimum)
+        card_layout.addWidget(status)
+
+    def _sync_welcome_hero_visibility(self) -> None:
+        if not hasattr(self, "welcome_hero"):
+            return
+        active = self._source_by_key.get(self._active_key or "") if hasattr(self, "_source_by_key") else None
+        ready = self._source_query_ready(active) if active is not None else False
+        snapshot = self._provider_snapshot(active) if active is not None else None
+        has_result = snapshot is not None and snapshot.result_version is not None
+        saved_panel = getattr(self.recommendation_view, "result_panel", None)
+        on_saved_placeholder = active is None or (
+            saved_panel is not None and active.outer_widget is saved_panel
+        )
+        show_welcome = (
+            self.source_choices_toggle.isChecked()
+            and on_saved_placeholder
+            and self._compact_result_key is None
+            and not ready
+            and not has_result
+            and not getattr(self, "_ml_mode", False)
+        )
+        self.welcome_hero.setVisible(show_welcome)
+        if hasattr(self, "workflow_panel"):
+            self.workflow_panel.setVisible(
+                (not show_welcome) and self.workflow_compact_bar.isHidden()
+            )
+            self.workflow_panel.layout().invalidate()
+            self.workflow_panel.updateGeometry()
+
+    def _refresh_mockup4_chrome(
+        self,
+        active: _Source | None,
+        snapshot: ScreenerWorkflowSnapshot | None,
+    ) -> None:
+        if snapshot is not None:
+            if snapshot.result_version is not None and snapshot.conditions_changed is False:
+                active_step = 3
+            elif snapshot.source_state in ("verified", "degraded") or snapshot.result_version is not None:
+                active_step = 2
+            else:
+                active_step = 1
+        elif active is None or not self._source_query_ready(active):
+            active_step = 1
+        else:
+            pending_reader = getattr(active.widget, "workflow_has_unapplied_query_changes", None)
+            active_step = 3 if (callable(pending_reader) and not pending_reader()) else 2
+        self._update_step_progress_header(active_step)
+        active_identity = (
+            (type(active.widget).__module__, type(active.widget).__name__)
+            if active is not None
+            else None
+        )
+        for key, card in self.source_route_cards.items():
+            is_selected = active_identity == self._RECIPE_CLASSES.get(key) and not self.source_choices_toggle.isChecked()
+            border_color = MIDNIGHT_ANALYST.accent if is_selected else MIDNIGHT_ANALYST.border
+            border_width = 2 if is_selected else 1
+            card.setStyleSheet(
+                f"QFrame#unifiedScreenerRouteCard_{key} {{ background: {MIDNIGHT_ANALYST.surface_1}; "
+                f"border: {border_width}px solid {border_color}; border-radius: 8px; }}"
+            )
+        self._sync_welcome_hero_visibility()
+        active_source = (
+            self._source_by_key.get(self._active_key or "")
+            if hasattr(self, "_source_by_key")
+            else None
+        )
+        if active_source is not None:
+            updater = getattr(active_source.widget, "_update_empty_state_panel", None)
+            if callable(updater):
+                updater()
 
     def _show_compact_results(self) -> None:
         source = self._source_by_key.get(self._active_key or "")
@@ -1001,6 +1281,8 @@ class UnifiedScreenerWorkspace:
         card_layout.setContentsMargins(6, 5, 6, 5)
         card_layout.setSpacing(4)
         status = QLabel("尚未載入目前流程狀態。")
+        card.setMinimumHeight(112)
+        card.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
         status.setObjectName(object_name + "Status")
         status.setWordWrap(True)
         status.setMinimumHeight(38)
@@ -1640,6 +1922,7 @@ class UnifiedScreenerWorkspace:
             if snapshot is not None:
                 self._render_provider_workflow(active, snapshot)
                 self._refresh_compact_workflow(active, snapshot)
+                self._refresh_mockup4_chrome(active, snapshot)
                 return
         self._compact_result_key = None
         self._expand_compact_workflow()
@@ -1702,6 +1985,8 @@ class UnifiedScreenerWorkspace:
                 if callable(pending_reader) and not pending_reader()
                 else "執行查詢"
             )
+
+        self._refresh_mockup4_chrome(active, None)
 
     def _render_provider_workflow(
         self, source: _Source, snapshot: ScreenerWorkflowSnapshot

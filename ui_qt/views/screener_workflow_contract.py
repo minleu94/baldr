@@ -2,10 +2,14 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Literal, Protocol
 
-from PySide6.QtWidgets import QWidget
+from PySide6.QtCore import Qt
+from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QPushButton, QSizePolicy, QVBoxLayout, QWidget
+
+from ui_qt.theme import MIDNIGHT_ANALYST
 
 
 ScreenerWorkflowStage = Literal["source", "conditions", "results"]
@@ -81,3 +85,158 @@ class ScreenerWorkflowProvider(Protocol):
     def screener_workflow_execute(self) -> bool:
         """重查目前結果綁定的已核驗來源，不以候選 metadata 替換。"""
         ...
+
+
+@dataclass(slots=True)
+class ScreenerEmptyStateWidgets:
+    """綜合選股來源頁共用的誠實空態面板元件集合。"""
+
+    card: QFrame
+    icon_badge: QLabel
+    title_label: QLabel
+    description_label: QLabel
+    cta_button: QPushButton
+    footer: QFrame
+    warning_label: QLabel
+    source_meta_label: QLabel
+
+
+def build_screener_empty_state_panel(
+    container: QWidget,
+    *,
+    object_name: str,
+    icon_symbol: str,
+    cta_callback: Callable[[], object],
+) -> ScreenerEmptyStateWidgets:
+    """在既有的空態佔位容器內建立專業且誠實的無結果引導卡與警語列。"""
+
+    container.setObjectName(object_name)
+    root = QVBoxLayout(container)
+    root.setContentsMargins(4, 6, 4, 4)
+    root.setSpacing(6)
+
+    card = QFrame(container)
+    card.setObjectName("screenerEmptyStateCard")
+    card.setFrameShape(QFrame.Shape.StyledPanel)
+    card.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
+    card.setStyleSheet(
+        f"QFrame#screenerEmptyStateCard {{ background: {MIDNIGHT_ANALYST.surface_1}; "
+        f"border: 1px solid {MIDNIGHT_ANALYST.border}; border-radius: 8px; }}"
+    )
+    card_layout = QVBoxLayout(card)
+    card_layout.setContentsMargins(16, 14, 16, 14)
+    card_layout.setSpacing(8)
+
+    icon_badge = QLabel(icon_symbol, card)
+    icon_badge.setObjectName("screenerEmptyStateIcon")
+    icon_badge.setFixedSize(48, 48)
+    icon_badge.setAlignment(Qt.AlignmentFlag.AlignCenter)
+    icon_badge.setStyleSheet(
+        f"background: {MIDNIGHT_ANALYST.surface_2}; border: 1px solid {MIDNIGHT_ANALYST.border}; "
+        f"border-radius: 24px; color: {MIDNIGHT_ANALYST.text_secondary}; font-size: 15px; font-weight: 700;"
+    )
+
+    title_label = QLabel("尚無結果", card)
+    title_label.setObjectName("screenerEmptyStateTitle")
+    title_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+    title_label.setStyleSheet(
+        f"color: {MIDNIGHT_ANALYST.text_primary}; font-size: 15px; font-weight: 700; border: 0;"
+    )
+
+    description_label = QLabel("", card)
+    description_label.setObjectName("screenerEmptyStateDescription")
+    description_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+    description_label.setWordWrap(True)
+    description_label.setStyleSheet(
+        f"color: {MIDNIGHT_ANALYST.text_secondary}; font-size: 12px; border: 0;"
+    )
+
+    cta_button = QPushButton("選擇並核驗資料 →", card)
+    cta_button.setObjectName("screenerEmptyStateAction")
+    cta_button.setMinimumHeight(34)
+    cta_button.setStyleSheet(
+        f"QPushButton#screenerEmptyStateAction {{ background: {MIDNIGHT_ANALYST.accent}; "
+        f"color: {MIDNIGHT_ANALYST.app_bg}; border: 0; border-radius: 6px; "
+        "font-size: 13px; font-weight: 700; padding: 6px 18px; }} "
+        f"QPushButton#screenerEmptyStateAction:hover {{ background: {MIDNIGHT_ANALYST.accent_hover}; }}"
+    )
+    cta_button.clicked.connect(lambda _checked=False: cta_callback())
+
+    card_layout.addWidget(icon_badge, 0, Qt.AlignmentFlag.AlignHCenter)
+    card_layout.addWidget(title_label)
+    card_layout.addWidget(description_label)
+    card_layout.addWidget(cta_button, 0, Qt.AlignmentFlag.AlignHCenter)
+    root.addWidget(card, 1)
+
+    footer = QFrame(container)
+    footer.setObjectName("screenerEmptyStateFooter")
+    footer.setFrameShape(QFrame.Shape.StyledPanel)
+    footer.setStyleSheet(
+        f"QFrame#screenerEmptyStateFooter {{ background: {MIDNIGHT_ANALYST.surface_1}; "
+        f"border: 1px solid {MIDNIGHT_ANALYST.border}; border-radius: 6px; }}"
+    )
+    footer_layout = QHBoxLayout(footer)
+    footer_layout.setContentsMargins(10, 5, 10, 5)
+    footer_layout.setSpacing(8)
+    warning_label = QLabel("⚠ 提醒：資料尚未核驗前，篩選結果可能不完整或不準確。", footer)
+    warning_label.setObjectName("screenerEmptyStateWarning")
+    warning_label.setWordWrap(True)
+    warning_label.setStyleSheet(f"color: {MIDNIGHT_ANALYST.warning}; font-size: 11px; border: 0;")
+    source_meta_label = QLabel("", footer)
+    source_meta_label.setObjectName("screenerEmptyStateSourceMeta")
+    source_meta_label.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+    source_meta_label.setWordWrap(True)
+    source_meta_label.setStyleSheet(
+        f"color: {MIDNIGHT_ANALYST.text_secondary}; font-size: 11px; border: 0;"
+    )
+    footer_layout.addWidget(warning_label, 1)
+    footer_layout.addWidget(source_meta_label, 0)
+    root.addWidget(footer, 0)
+
+    return ScreenerEmptyStateWidgets(
+        card=card,
+        icon_badge=icon_badge,
+        title_label=title_label,
+        description_label=description_label,
+        cta_button=cta_button,
+        footer=footer,
+        warning_label=warning_label,
+        source_meta_label=source_meta_label,
+    )
+
+
+def update_screener_empty_state_panel(
+    widgets: ScreenerEmptyStateWidgets,
+    *,
+    source_name: str,
+    verified: bool,
+    decision_date: str | None = None,
+) -> None:
+    """依來源是否已核驗誠實更新無結果卡片與底部限制列，不預填假日期或假狀態。"""
+
+    if not verified:
+        widgets.title_label.setText("尚無結果")
+        widgets.description_label.setText(
+            f"請先選擇並核驗「{source_name}」資料，確認資料可用後再進行篩選。"
+        )
+        widgets.cta_button.setText("選擇並核驗資料 →")
+        widgets.warning_label.setText("⚠ 提醒：資料尚未核驗前，篩選結果可能不完整或不準確。")
+        widgets.warning_label.setStyleSheet(
+            f"color: {MIDNIGHT_ANALYST.warning}; font-size: 11px; border: 0;"
+        )
+        widgets.source_meta_label.setText(f"資料來源：{source_name}（尚未核驗版本）")
+        return
+
+    widgets.title_label.setText("目前沒有符合條件的股票")
+    widgets.description_label.setText(
+        "已核驗來源在目前篩選條件與未知資料政策下沒有符合標的；可調整篩選條件或切換來源版本後重新查詢。"
+    )
+    widgets.cta_button.setText("調整篩選條件 →")
+    widgets.warning_label.setText(
+        "已核驗目前保存版本；未知資料政策與資料可得時間限制仍依原表列示。"
+    )
+    widgets.warning_label.setStyleSheet(
+        f"color: {MIDNIGHT_ANALYST.text_secondary}; font-size: 11px; border: 0;"
+    )
+    date_part = decision_date or "日期未知"
+    widgets.source_meta_label.setText(f"資料來源：{source_name}（資料日 {date_part}）")

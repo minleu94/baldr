@@ -103,12 +103,15 @@ from ui_qt.technical_official_composite_research_presenter_v2 import (
     present_composite_row_v2,
 )
 from ui_qt.views.screener_workflow_contract import (
+    ScreenerEmptyStateWidgets,
     ScreenerQueryState,
     ScreenerSourceState,
     ScreenerVersionIdentity,
     ScreenerWorkflowSnapshot,
     ScreenerWorkflowStage,
+    build_screener_empty_state_panel,
     same_screener_version,
+    update_screener_empty_state_panel,
 )
 from ui_qt.widgets.theme_widgets import CollapsibleSectionPanel
 from ui_qt.workers.task_worker import TaskWorker
@@ -918,6 +921,7 @@ class DailyMarketTechnicalOfficialDispositionCompositeViewV2(QWidget):
         body.addWidget(self.results_stack, 1)
         self.results_stack.setVisible(False)
         self.empty_page_spacer = QWidget()
+        self._init_empty_state_panel()
         body.addWidget(self.empty_page_spacer, 1)
 
         self.status_label = QLabel("")
@@ -1466,11 +1470,13 @@ class DailyMarketTechnicalOfficialDispositionCompositeViewV2(QWidget):
             self.empty_page_spacer.setVisible(True)
             self.empty_results_hint.setText("尚無查詢結果；請先選擇來源並執行查詢。")
             self.empty_results_hint.setVisible(True)
+            self._update_empty_state_panel()
             return
         self.empty_results_hint.setText("目前沒有符合所選政策與條件的股票。")
         self.empty_results_hint.setVisible(not page.rows)
         self.results_stack.setVisible(bool(page.rows) or bool(self._basket))
         self.empty_page_spacer.setVisible(not page.rows and not self._basket)
+        self._update_empty_state_panel()
         self.results_table.setVisible(bool(page.rows))
         presentation = present_composite_page_v2(result, page)
         limitations = []
@@ -2206,6 +2212,37 @@ class DailyMarketTechnicalOfficialDispositionCompositeViewV2(QWidget):
 
     def _set_status(self, message: str) -> None:
         self.status_label.setText(message)
+
+    def _init_empty_state_panel(self) -> None:
+        self._empty_state_widgets: ScreenerEmptyStateWidgets = build_screener_empty_state_panel(
+            self.empty_page_spacer,
+            object_name="screenerCompositeEmptyStateHost",
+            icon_symbol="┼╂ ⌕",
+            cta_callback=self._on_empty_state_cta_clicked,
+        )
+        self._update_empty_state_panel()
+
+    def _on_empty_state_cta_clicked(self) -> None:
+        stage: ScreenerWorkflowStage = "conditions" if self._page is not None and self._result is not None else "source"
+        self.screener_workflow_open(stage)
+
+    def _update_empty_state_panel(self) -> None:
+        widgets = getattr(self, "_empty_state_widgets", None)
+        if widgets is None:
+            return
+        verified = self._page is not None and self._result is not None
+        decision_date: str | None = None
+        if verified and self._result is not None:
+            try:
+                decision_date = self._result.query.base_query.f17_query.decision_date.isoformat()
+            except (AttributeError, TypeError, ValueError):
+                decision_date = None
+        update_screener_empty_state_panel(
+            widgets,
+            source_name="股價條件研究",
+            verified=verified,
+            decision_date=decision_date,
+        )
 
 
 __all__ = ["DailyMarketTechnicalOfficialDispositionCompositeViewV2"]

@@ -140,11 +140,14 @@ from ui_qt.technical_official_revenue_research_presenter_v2 import (
 )
 from ui_qt.views.revenue_stock_research_origin import RevenueStockResearchOrigin
 from ui_qt.views.screener_workflow_contract import (
+    ScreenerEmptyStateWidgets,
     ScreenerQueryState,
     ScreenerSourceState,
     ScreenerWorkflowStage,
     ScreenerVersionIdentity,
     ScreenerWorkflowSnapshot,
+    build_screener_empty_state_panel,
+    update_screener_empty_state_panel,
 )
 from ui_qt.widgets.theme_widgets import CollapsibleSectionPanel
 
@@ -1361,6 +1364,7 @@ class DailyMarketTechnicalOfficialDispositionRevenueView(QWidget):
         body.addWidget(self.results_stack, 1)
         self.results_stack.setVisible(False)
         self.empty_page_spacer = QWidget()
+        self._init_empty_state_panel()
         body.addWidget(self.empty_page_spacer, 1)
 
         self.status_label = QLabel("")
@@ -2143,6 +2147,7 @@ class DailyMarketTechnicalOfficialDispositionRevenueView(QWidget):
         self.empty_results_hint.setVisible(page is not None and not has_rows)
         self.results_stack.setVisible(has_rows or bool(self._basket))
         self.empty_page_spacer.setVisible(not has_rows and not self._basket)
+        self._update_empty_state_panel()
         self.results_table.setVisible(has_rows)
         if replace_table:
             self.table_model.replace_page(
@@ -2626,6 +2631,7 @@ class DailyMarketTechnicalOfficialDispositionRevenueView(QWidget):
         self.empty_results_hint.setVisible(False)
         self.results_stack.setVisible(False)
         self.empty_page_spacer.setVisible(True)
+        self._update_empty_state_panel()
         self._set_result_actions_enabled(False)
 
     def _set_result_actions_enabled(self, enabled: bool) -> None:
@@ -2842,6 +2848,37 @@ class DailyMarketTechnicalOfficialDispositionRevenueView(QWidget):
             super().closeEvent(event)
         else:
             event.ignore()
+
+    def _init_empty_state_panel(self) -> None:
+        self._empty_state_widgets: ScreenerEmptyStateWidgets = build_screener_empty_state_panel(
+            self.empty_page_spacer,
+            object_name="screenerRevenueEmptyStateHost",
+            icon_symbol="▊▋ ⌕",
+            cta_callback=self._on_empty_state_cta_clicked,
+        )
+        self._update_empty_state_panel()
+
+    def _on_empty_state_cta_clicked(self) -> None:
+        stage: ScreenerWorkflowStage = "conditions" if self._page is not None and self._result is not None else "source"
+        self.screener_workflow_open(stage)
+
+    def _update_empty_state_panel(self) -> None:
+        widgets = getattr(self, "_empty_state_widgets", None)
+        if widgets is None:
+            return
+        verified = self._page is not None and self._result is not None
+        decision_date: str | None = None
+        if verified and self._result is not None:
+            try:
+                decision_date = self._result.query.ma_query.f17_query.decision_date.isoformat()
+            except (AttributeError, TypeError, ValueError):
+                decision_date = None
+        update_screener_empty_state_panel(
+            widgets,
+            source_name="月營收研究",
+            verified=verified,
+            decision_date=decision_date,
+        )
 
 
 __all__ = ["DailyMarketTechnicalOfficialDispositionRevenueView"]

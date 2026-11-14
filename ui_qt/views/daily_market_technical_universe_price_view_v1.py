@@ -70,11 +70,14 @@ from ui_qt.models.saved_research_page_table_model import (
     SavedResearchTableRow,
 )
 from ui_qt.views.screener_workflow_contract import (
+    ScreenerEmptyStateWidgets,
     ScreenerQueryState,
     ScreenerSourceState,
     ScreenerWorkflowSnapshot,
     ScreenerVersionIdentity,
     ScreenerWorkflowStage,
+    build_screener_empty_state_panel,
+    update_screener_empty_state_panel,
 )
 from ui_qt.widgets.layout_helpers import create_more_actions_button
 from ui_qt.widgets.theme_widgets import CollapsibleSectionPanel
@@ -967,6 +970,16 @@ class DailyMarketTechnicalUniversePriceV1View(QWidget):
         self.summary.setWordWrap(True)
         self.summary.setTextFormat(Qt.TextFormat.PlainText)
         root.addWidget(self.summary)
+        self._empty_panel_shown = False
+        self.empty_state_container = QWidget()
+        self._empty_state_widgets: ScreenerEmptyStateWidgets = build_screener_empty_state_panel(
+            self.empty_state_container,
+            object_name="screenerPriceEmptyStateHost",
+            icon_symbol="╱╲ ⌕",
+            cta_callback=self._on_empty_state_cta_clicked,
+        )
+        self.empty_state_container.setVisible(False)
+        root.addWidget(self.empty_state_container, 0)
         self.table = QTableView()
         self.table.setObjectName("dailyMarketTechnicalPriceV1Table")
         self.table.setAccessibleName("全域價格排序後的已保存技術研究頁面")
@@ -1078,6 +1091,7 @@ class DailyMarketTechnicalUniversePriceV1View(QWidget):
                 lambda *_args: self._clear_pending_bookmark_scroll_restore()
             )
         self._set_enabled_state()
+        self._update_empty_state_panel()
 
     def refresh_sources(self) -> None:
         self._catalog_cursor = None
@@ -1768,6 +1782,7 @@ class DailyMarketTechnicalUniversePriceV1View(QWidget):
         source = self._state.query.source if self._state is not None else None
         if source is None:
             self.results_model.replace_page(())
+            self._update_empty_state_panel()
             return
         expected_keys = source.method_rule_keys
         rows: list[SavedResearchTableRow[DailyMarketTechnicalUniversePriceRowV1]] = []
@@ -1828,6 +1843,7 @@ class DailyMarketTechnicalUniversePriceV1View(QWidget):
         if self._state.result.exclusion_reasons:
             messages.append("排除理由：" + "；".join(f"{code}：{reason}" for code, reason in self._state.result.exclusion_reasons))
         self.summary.setText("\n".join(messages))
+        self._update_empty_state_panel()
         if page.matching_count == 0:
             self.page_label.setText("通過篩選 0 筆｜0 頁")
         else:
@@ -2286,13 +2302,16 @@ class DailyMarketTechnicalUniversePriceV1View(QWidget):
 
     def showEvent(self, event: object) -> None:  # noqa: N802 - Qt callback name.
         super().showEvent(event)  # type: ignore[arg-type]
+        self._empty_panel_shown = True
         self._layout_price_controls()
+        self._update_empty_state_panel()
         if self._pending_bookmark_scroll_restore is not None:
             self._schedule_bookmark_scroll_restore()
 
     def resizeEvent(self, event: object) -> None:  # noqa: N802 - Qt callback name.
         super().resizeEvent(event)  # type: ignore[arg-type]
         self._layout_price_controls()
+        self._update_empty_state_panel()
         if self._pending_bookmark_scroll_restore is not None:
             self._schedule_bookmark_scroll_restore()
 
@@ -2433,6 +2452,36 @@ class DailyMarketTechnicalUniversePriceV1View(QWidget):
             self._set_enabled_state()
             if not self._closing and self._pending_bookmark_scroll_restore is not None:
                 self._schedule_bookmark_scroll_restore()
+
+    def _on_empty_state_cta_clicked(self) -> None:
+        stage: ScreenerWorkflowStage = "conditions" if self._state is not None else "source"
+        self.screener_workflow_open(stage)
+
+    def _update_empty_state_panel(self) -> None:
+        widgets = getattr(self, "_empty_state_widgets", None)
+        if widgets is None:
+            return
+        state = self._state
+        has_rows = state is not None and bool(state.page.rows)
+        in_workspace = (
+            self.findChild(CollapsibleSectionPanel, "screenerSourcePreparationDisclosure")
+            is not None
+        )
+        self.empty_state_container.setVisible((not has_rows) and in_workspace)
+        if has_rows or not in_workspace:
+            return
+        verified = state is not None
+        decision_date = (
+            state.query.source.decision_date.isoformat()
+            if state is not None
+            else None
+        )
+        update_screener_empty_state_panel(
+            widgets,
+            source_name="技術價量研究",
+            verified=verified,
+            decision_date=decision_date,
+        )
 
     def closeEvent(self, event: object) -> None:  # noqa: N802 - Qt callback name.
         self.begin_shutdown()

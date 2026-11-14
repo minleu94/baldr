@@ -15,11 +15,13 @@ from PySide6.QtCore import (
     QItemSelectionModel,
     QModelIndex,
     QObject,
+    QRectF,
+    QSize,
     Signal,
     QTimer,
     Qt,
 )
-from PySide6.QtGui import QFont, QMouseEvent
+from PySide6.QtGui import QBrush, QColor, QFont, QMouseEvent, QPainter, QPen
 from PySide6.QtWidgets import (
     QFrame,
     QBoxLayout,
@@ -161,6 +163,138 @@ class _ContentSizedAdviceTextBrowser(QTextBrowser):
         if target_height != self.minimumHeight():
             self.setMinimumHeight(target_height)
             self.content_height_changed.emit()
+
+
+class _HomeBreadthDonutWidget(QWidget):
+    """以同一分類分母繪製市場廣度環狀圖；缺少資料時明確顯示未知，不補零。"""
+
+    def __init__(self, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self._advancing: int | None = None
+        self._declining: int | None = None
+        self._unchanged: int | None = None
+        self._quality: str = "missing"
+        self.setMinimumSize(112, 112)
+        self.setMaximumSize(136, 136)
+        self.setSizePolicy(QSizePolicy.Fixed, QSizePolicy.Fixed)
+        self.setAccessibleName("今日總覽市場廣度環狀圖")
+
+    def sizeHint(self) -> QSize:  # noqa: N802
+        return QSize(120, 120)
+
+    def set_counts(
+        self,
+        advancing: int | None,
+        declining: int | None,
+        unchanged: int | None,
+        *,
+        quality: str = "observed",
+    ) -> None:
+        valid = (
+            type(advancing) is int
+            and advancing >= 0
+            and type(declining) is int
+            and declining >= 0
+            and type(unchanged) is int
+            and unchanged >= 0
+            and (advancing + declining + unchanged) > 0
+        )
+        if valid:
+            self._advancing = advancing
+            self._declining = declining
+            self._unchanged = unchanged
+            total = advancing + declining + unchanged
+            self.setToolTip(
+                f"分類股票合計 {total:,} 家：上漲 {advancing:,} 家｜"
+                f"下跌 {declining:,} 家｜平盤 {unchanged:,} 家（品質：{quality}）"
+            )
+        else:
+            self._advancing = None
+            self._declining = None
+            self._unchanged = None
+            self.setToolTip("市場廣度尚未載入完整分類家數；不以 0 代替未知。")
+        self._quality = str(quality or "missing")
+        self.update()
+
+    def paintEvent(self, _event) -> None:  # noqa: N802
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.Antialiasing, True)
+        side = min(self.width(), self.height()) - 14
+        if side <= 16:
+            return
+        rect = QRectF(
+            (self.width() - side) / 2.0,
+            (self.height() - side) / 2.0,
+            side,
+            side,
+        )
+        ring_pen_width = max(10.0, side * 0.16)
+        base_pen = QPen(QColor(MIDNIGHT_ANALYST.surface_3), ring_pen_width)
+        base_pen.setCapStyle(Qt.FlatCap)
+        painter.setPen(base_pen)
+        painter.drawEllipse(rect)
+
+        total = 0
+        if (
+            self._advancing is not None
+            and self._declining is not None
+            and self._unchanged is not None
+        ):
+            total = self._advancing + self._declining + self._unchanged
+
+        if total > 0:
+            segments = (
+                (self._advancing or 0, MIDNIGHT_ANALYST.market_up),
+                (self._declining or 0, MIDNIGHT_ANALYST.market_down),
+                (self._unchanged or 0, MIDNIGHT_ANALYST.market_flat),
+            )
+            start_angle_16 = 90 * 16
+            for count, color_hex in segments:
+                if count <= 0:
+                    continue
+                span_16 = -int(round((count / total) * 360.0 * 16.0))
+                if span_16 == 0:
+                    continue
+                seg_pen = QPen(QColor(color_hex), ring_pen_width)
+                seg_pen.setCapStyle(Qt.FlatCap)
+                painter.setPen(seg_pen)
+                painter.drawArc(rect, start_angle_16, span_16)
+                start_angle_16 += span_16
+
+        painter.setPen(QColor(MIDNIGHT_ANALYST.text_primary))
+        primary_font = QFont(self.font())
+        primary_font.setPointSize(10)
+        primary_font.setBold(True)
+        painter.setFont(primary_font)
+        center_text = f"{total:,} 家" if total > 0 else "未知"
+        painter.drawText(
+            rect.adjusted(0, -10, 0, 0),
+            Qt.AlignCenter,
+            center_text,
+        )
+        painter.setPen(QColor(MIDNIGHT_ANALYST.text_muted))
+        sub_font = QFont(self.font())
+        sub_font.setPointSize(8)
+        painter.setFont(sub_font)
+        sub_text = "分類合計" if total > 0 else "尚未載入"
+        painter.drawText(
+            rect.adjusted(0, 14, 0, 12),
+            Qt.AlignCenter,
+            sub_text,
+        )
+
+
+class _HomeResponsiveResizeFilter(QObject):
+    """在工作台寬度改變時切換 Hero 與底部三欄的水平／垂直堆疊方向。"""
+
+    def __init__(self, view: "UnifiedDecisionWorkbenchView") -> None:
+        super().__init__(view)
+        self._view = view
+
+    def eventFilter(self, watched: QObject, event: QEvent) -> bool:  # noqa: N802
+        if event.type() == QEvent.Type.Resize:
+            self._view._sync_home_visual_orientation()
+        return False
 from ui_qt.widgets.table_style import apply_financial_table_style
 from ui_qt.widgets.theme_widgets import (
     CollapsibleSectionPanel,
@@ -395,6 +529,7 @@ class UnifiedDecisionWorkbenchView(QWidget):
         else:
             lines.append("尚無完整漲跌幅可供比較；請到題材頁查看原缺件。")
         self.home_theme_observation_label.setText("\n".join(lines))
+        self._render_home_theme_highlight_card(snapshot)
 
     def mount_recent_research_widget(
         self,
@@ -1532,6 +1667,16 @@ class UnifiedDecisionWorkbenchView(QWidget):
             root_content_layout.removeWidget(widget)
             diagnostics_layout.addWidget(widget)
 
+        today_layout = (
+            self.today_action_panel.layout()
+            if callable(getattr(self.today_action_panel, "layout", None))
+            else self.today_action_panel.layout
+        )
+        assert isinstance(today_layout, QVBoxLayout)
+        self._build_home_bottom_trio(today_layout)
+        self._home_responsive_filter = _HomeResponsiveResizeFilter(self)
+        self.overview_scroll_area.viewport().installEventFilter(self._home_responsive_filter)
+        self.installEventFilter(self._home_responsive_filter)
         for widget in (
             self.home_data_readiness_panel,
             self.daily_investment_journey_panel,
@@ -2598,6 +2743,7 @@ class UnifiedDecisionWorkbenchView(QWidget):
 
         self.daily_state_label = self._make_state_label()
         panel.layout.addWidget(self.daily_state_label)
+        self._build_home_hero_visuals(panel.layout)
 
         self.daily_journey_details_panel = CollapsibleSectionPanel(
             "市場數據、候選與證據詳情", collapsed=True
@@ -3584,16 +3730,20 @@ class UnifiedDecisionWorkbenchView(QWidget):
         )
         layout = QVBoxLayout(panel)
         layout.setContentsMargins(14, 10, 14, 10)
-        layout.setSpacing(4)
-        heading = QLabel("資料狀態")
+        layout.setSpacing(6)
+        top_row = QHBoxLayout()
+        top_row.setSpacing(10)
+        heading_box = QVBoxLayout()
+        heading_box.setSpacing(2)
+        heading = QLabel("今日總覽")
         heading.setStyleSheet(
-            f"color: {MIDNIGHT_ANALYST.text_muted}; font-size: 10pt; font-weight: 700;"
+            f"color: {MIDNIGHT_ANALYST.text_primary}; font-size: 14pt; font-weight: 800; border: none;"
         )
         self.home_data_state_label = QLabel("未知｜尚未載入可信的工作台資料。")
         self.home_data_state_label.setObjectName("homeDataState")
         self.home_data_state_label.setWordWrap(True)
         self.home_data_state_label.setStyleSheet(
-            f"color: {MIDNIGHT_ANALYST.text_primary}; font-size: 15pt; font-weight: 800;"
+            f"color: {MIDNIGHT_ANALYST.text_secondary}; font-size: 10pt; font-weight: 700; border: none;"
         )
         self.home_data_date_label = QLabel(
             "空白或未提供不代表資料為零，也不代表風險已排除。"
@@ -3601,11 +3751,33 @@ class UnifiedDecisionWorkbenchView(QWidget):
         self.home_data_date_label.setObjectName("homeDataDate")
         self.home_data_date_label.setWordWrap(True)
         self.home_data_date_label.setStyleSheet(
-            f"color: {MIDNIGHT_ANALYST.text_secondary}; font-size: 10pt;"
+            f"color: {MIDNIGHT_ANALYST.text_muted}; font-size: 9pt; border: none;"
         )
-        layout.addWidget(heading)
-        layout.addWidget(self.home_data_state_label)
-        layout.addWidget(self.home_data_date_label)
+        heading_box.addWidget(heading)
+        heading_box.addWidget(self.home_data_state_label)
+        heading_box.addWidget(self.home_data_date_label)
+        top_row.addLayout(heading_box, 1)
+
+        strip = QWidget()
+        strip.setObjectName("homeTopStatusStrip")
+        strip_layout = QHBoxLayout(strip)
+        strip_layout.setContentsMargins(0, 0, 0, 0)
+        strip_layout.setSpacing(6)
+        self.home_top_pill_decision = self._make_home_status_pill("保存決策：未知", "unknown")
+        self.home_top_pill_decision.setObjectName("homeTopPillDecision")
+        self.home_top_pill_market = self._make_home_status_pill("市場資料：未知", "unknown")
+        self.home_top_pill_market.setObjectName("homeTopPillMarket")
+        self.home_top_pill_stock = self._make_home_status_pill("個股資料：未知", "unknown")
+        self.home_top_pill_stock.setObjectName("homeTopPillStock")
+        for pill in (
+            self.home_top_pill_decision,
+            self.home_top_pill_market,
+            self.home_top_pill_stock,
+        ):
+            strip_layout.addWidget(pill)
+        top_row.addWidget(strip, 0, Qt.AlignTop | Qt.AlignRight)
+
+        layout.addLayout(top_row)
         self.home_data_readiness_panel = panel
         parent_layout.addWidget(panel)
 
@@ -4430,6 +4602,814 @@ class UnifiedDecisionWorkbenchView(QWidget):
         if target:
             self.navigate_to_drilldown_target(target)
 
+    @staticmethod
+    def _home_pill_style(tone: str) -> str:
+        tones = {
+            "ready": (MIDNIGHT_ANALYST.status_success, "#0b2624", "#17665e"),
+            "info": (MIDNIGHT_ANALYST.status_info, "#0b1c27", "#075985"),
+            "warning": (MIDNIGHT_ANALYST.status_warning, "#221a10", "#92400e"),
+            "error": (MIDNIGHT_ANALYST.status_error, "#27162d", "#8b3da0"),
+            "unknown": (MIDNIGHT_ANALYST.text_muted, MIDNIGHT_ANALYST.surface_1, MIDNIGHT_ANALYST.border),
+        }
+        fg, bg, bd = tones.get(tone, tones["unknown"])
+        return (
+            f"background: {bg}; color: {fg}; border: 1px solid {bd}; "
+            "border-radius: 6px; padding: 4px 10px; font-size: 9.5pt; font-weight: 700;"
+        )
+
+    def _make_home_status_pill(self, text: str, tone: str = "unknown") -> QLabel:
+        pill = QLabel(text)
+        pill.setAlignment(Qt.AlignCenter)
+        pill.setStyleSheet(self._home_pill_style(tone))
+        return pill
+
+    def _set_home_status_pill(self, pill: QLabel, text: str, tone: str) -> None:
+        pill.setText(text)
+        pill.setStyleSheet(self._home_pill_style(tone))
+
+    def _build_home_hero_visuals(self, parent_layout: QVBoxLayout) -> None:
+        """建立符合設計階層的首頁雙欄 Hero：左側可用度與下一步，右側市場結論與廣度圖。"""
+
+        split = QWidget()
+        split.setObjectName("homeHeroSplitWidget")
+        split_layout = QBoxLayout(QBoxLayout.LeftToRight, split)
+        split_layout.setContentsMargins(0, 4, 0, 2)
+        split_layout.setSpacing(12)
+        self.home_hero_split_widget = split
+        self.home_hero_split_layout = split_layout
+
+        # ---- 左欄：資料可用度總覽 + 今日建議下一步 ----
+        left_col = QWidget()
+        left_col.setObjectName("homeHeroLeftColumn")
+        left_col.setMinimumWidth(260)
+        left_col.setMaximumWidth(380)
+        left_layout = QVBoxLayout(left_col)
+        left_layout.setContentsMargins(0, 0, 0, 0)
+        left_layout.setSpacing(10)
+        self.home_hero_left_column = left_col
+
+        avail_card = QFrame()
+        avail_card.setObjectName("homeAvailabilityCard")
+        avail_card.setStyleSheet(
+            f"QFrame#homeAvailabilityCard {{ background: {MIDNIGHT_ANALYST.surface_2}; "
+            f"border: 1px solid {MIDNIGHT_ANALYST.border}; "
+            f"border-radius: {MIDNIGHT_ANALYST.radius_panel}px; }}"
+        )
+        avail_layout = QVBoxLayout(avail_card)
+        avail_layout.setContentsMargins(12, 10, 12, 10)
+        avail_layout.setSpacing(6)
+        avail_header = QHBoxLayout()
+        avail_title = QLabel("資料可用度總覽")
+        avail_title.setStyleSheet(
+            f"color: {MIDNIGHT_ANALYST.text_primary}; font-size: 11pt; font-weight: 800; border: none;"
+        )
+        avail_header.addWidget(avail_title)
+        avail_header.addWidget(
+            InfoButton("只彙總目前實際載入的快照與資料日期；未知或空白不會推定為完整。")
+        )
+        avail_header.addStretch()
+        avail_layout.addLayout(avail_header)
+
+        self.home_avail_index_row = self._make_home_avail_row("大盤指數：未知")
+        self.home_avail_decision_row = self._make_home_avail_row("保存決策：尚未載入")
+        self.home_avail_stock_row = self._make_home_avail_row("個股資料：未知")
+        for row in (
+            self.home_avail_index_row,
+            self.home_avail_decision_row,
+            self.home_avail_stock_row,
+        ):
+            avail_layout.addWidget(row)
+        left_layout.addWidget(avail_card)
+
+        next_card = QFrame()
+        next_card.setObjectName("homeNextStepCard")
+        next_card.setStyleSheet(
+            f"QFrame#homeNextStepCard {{ background: {MIDNIGHT_ANALYST.surface_2}; "
+            f"border: 1px solid {MIDNIGHT_ANALYST.border}; "
+            f"border-radius: {MIDNIGHT_ANALYST.radius_panel}px; }}"
+        )
+        next_layout = QVBoxLayout(next_card)
+        next_layout.setContentsMargins(12, 10, 12, 10)
+        next_layout.setSpacing(6)
+        next_title = QLabel("今日建議下一步")
+        next_title.setStyleSheet(
+            f"color: {MIDNIGHT_ANALYST.text_primary}; font-size: 11pt; font-weight: 800; border: none;"
+        )
+        next_layout.addWidget(next_title)
+
+        btn_style = (
+            f"QPushButton {{ text-align: left; padding: 7px 10px; "
+            f"background: {MIDNIGHT_ANALYST.surface_1}; color: {MIDNIGHT_ANALYST.text_primary}; "
+            f"border: 1px solid {MIDNIGHT_ANALYST.border}; border-radius: 6px; font-weight: 600; }}"
+            f"QPushButton:hover {{ border-color: {MIDNIGHT_ANALYST.accent}; background: {MIDNIGHT_ANALYST.surface_3}; }}"
+            f"QPushButton:disabled {{ color: {MIDNIGHT_ANALYST.text_muted}; }}"
+        )
+        self.home_next_step_1_btn = QPushButton("1. 檢視市場結論與每日決策")
+        self.home_next_step_1_btn.setObjectName("homeNextStep1Button")
+        self.home_next_step_1_btn.setStyleSheet(btn_style)
+        self.home_next_step_1_btn.clicked.connect(
+            lambda: self.navigate_to_drilldown_target("daily_decision")
+        )
+        self.home_next_step_2_btn = QPushButton("2. 檢查個股資料狀態與更新")
+        self.home_next_step_2_btn.setObjectName("homeNextStep2Button")
+        self.home_next_step_2_btn.setStyleSheet(btn_style)
+        self.home_next_step_2_btn.clicked.connect(self._open_home_next_step_2)
+        next_layout.addWidget(self.home_next_step_1_btn)
+        next_layout.addWidget(self.home_next_step_2_btn)
+        left_layout.addWidget(next_card)
+        left_layout.addStretch()
+
+        # ---- 右欄：市場結論與廣度圖 ----
+        right_card = QFrame()
+        right_card.setObjectName("homeMarketConclusionHero")
+        right_card.setStyleSheet(
+            f"QFrame#homeMarketConclusionHero {{ background: {MIDNIGHT_ANALYST.surface_2}; "
+            f"border: 1px solid {MIDNIGHT_ANALYST.border}; "
+            f"border-radius: {MIDNIGHT_ANALYST.radius_panel}px; }}"
+        )
+        right_layout = QVBoxLayout(right_card)
+        right_layout.setContentsMargins(14, 12, 14, 12)
+        right_layout.setSpacing(8)
+        self.home_hero_right_card = right_card
+
+        hero_header = QHBoxLayout()
+        hero_header.setSpacing(8)
+        hero_title = QLabel("市場結論")
+        hero_title.setStyleSheet(
+            f"color: {MIDNIGHT_ANALYST.text_primary}; font-size: 13pt; font-weight: 800; border: none;"
+        )
+        self.home_hero_date_pill = self._make_home_status_pill("尚未載入", "unknown")
+        self.home_hero_date_pill.setObjectName("homeHeroDatePill")
+        self.home_open_daily_decision_btn = QPushButton("查看每日決策 →")
+        self.home_open_daily_decision_btn.setObjectName("homeOpenDailyDecisionButton")
+        self.home_open_daily_decision_btn.setProperty("variant", "primary")
+        self.home_open_daily_decision_btn.setMinimumHeight(30)
+        self.home_open_daily_decision_btn.clicked.connect(
+            lambda: self.navigate_to_drilldown_target("daily_decision")
+        )
+        hero_header.addWidget(hero_title)
+        hero_header.addWidget(self.home_hero_date_pill)
+        hero_header.addStretch()
+        hero_header.addWidget(self.home_open_daily_decision_btn)
+        right_layout.addLayout(hero_header)
+
+        self.home_hero_regime_summary_label = QLabel(
+            "尚未載入市場結論；空白不代表無風險（此摘要非交易建議）。"
+        )
+        self.home_hero_regime_summary_label.setObjectName("homeHeroRegimeSummary")
+        self.home_hero_regime_summary_label.setWordWrap(True)
+        self.home_hero_regime_summary_label.setStyleSheet(
+            f"color: {MIDNIGHT_ANALYST.text_primary}; font-size: 10.5pt; font-weight: 600; border: none;"
+        )
+        right_layout.addWidget(self.home_hero_regime_summary_label)
+
+        visual_row = QFrame()
+        visual_row.setObjectName("homeMarketVisualRow")
+        visual_row.setStyleSheet(
+            f"QFrame#homeMarketVisualRow {{ background: {MIDNIGHT_ANALYST.surface_1}; "
+            f"border: 1px solid {MIDNIGHT_ANALYST.border_subtle}; border-radius: 6px; }}"
+        )
+        visual_layout = QBoxLayout(QBoxLayout.LeftToRight, visual_row)
+        visual_layout.setContentsMargins(12, 10, 12, 10)
+        visual_layout.setSpacing(14)
+        self.home_market_visual_row = visual_row
+        self.home_market_visual_layout = visual_layout
+
+        # 市場廣度子面板
+        breadth_panel = QWidget()
+        breadth_layout = QVBoxLayout(breadth_panel)
+        breadth_layout.setContentsMargins(0, 0, 0, 0)
+        breadth_layout.setSpacing(8)
+        breadth_heading = QLabel("市場廣度概況")
+        breadth_heading.setStyleSheet(
+            f"color: {MIDNIGHT_ANALYST.text_primary}; font-size: 10pt; font-weight: 800; border: none;"
+        )
+        breadth_layout.addWidget(breadth_heading)
+
+        self.home_breadth_bar_frame = QFrame()
+        self.home_breadth_bar_frame.setObjectName("homeBreadthStackedBar")
+        self.home_breadth_bar_frame.setMinimumHeight(24)
+        self.home_breadth_bar_frame.setMaximumHeight(26)
+        self.home_breadth_bar_frame.setStyleSheet(
+            f"background: {MIDNIGHT_ANALYST.surface_2}; border: 1px solid {MIDNIGHT_ANALYST.border}; border-radius: 5px;"
+        )
+        bar_layout = QHBoxLayout(self.home_breadth_bar_frame)
+        bar_layout.setContentsMargins(2, 2, 2, 2)
+        bar_layout.setSpacing(2)
+        self.home_breadth_bar_layout = bar_layout
+        self.home_breadth_seg_up = QLabel("")
+        self.home_breadth_seg_up.setAlignment(Qt.AlignCenter)
+        self.home_breadth_seg_up.setStyleSheet(
+            f"background: {MIDNIGHT_ANALYST.market_up}; color: #ffffff; font-size: 8.5pt; font-weight: 700; border-radius: 3px;"
+        )
+        self.home_breadth_seg_down = QLabel("")
+        self.home_breadth_seg_down.setAlignment(Qt.AlignCenter)
+        self.home_breadth_seg_down.setStyleSheet(
+            f"background: {MIDNIGHT_ANALYST.market_down}; color: #052e16; font-size: 8.5pt; font-weight: 700; border-radius: 3px;"
+        )
+        self.home_breadth_seg_flat = QLabel("")
+        self.home_breadth_seg_flat.setAlignment(Qt.AlignCenter)
+        self.home_breadth_seg_flat.setStyleSheet(
+            f"background: {MIDNIGHT_ANALYST.surface_3}; color: {MIDNIGHT_ANALYST.text_secondary}; font-size: 8pt; font-weight: 700; border-radius: 3px;"
+        )
+        self.home_breadth_unknown_label = QLabel("漲跌家數：未知（尚未載入完整分類資料）")
+        self.home_breadth_unknown_label.setAlignment(Qt.AlignCenter)
+        self.home_breadth_unknown_label.setStyleSheet(
+            f"color: {MIDNIGHT_ANALYST.text_muted}; font-size: 8.5pt; border: none;"
+        )
+        bar_layout.addWidget(self.home_breadth_seg_up)
+        bar_layout.addWidget(self.home_breadth_seg_down)
+        bar_layout.addWidget(self.home_breadth_seg_flat)
+        bar_layout.addWidget(self.home_breadth_unknown_label)
+        breadth_layout.addWidget(self.home_breadth_bar_frame)
+
+        donut_row = QHBoxLayout()
+        donut_row.setSpacing(12)
+        self.home_breadth_donut = _HomeBreadthDonutWidget()
+        donut_row.addWidget(self.home_breadth_donut, 0, Qt.AlignVCenter)
+        legend_col = QVBoxLayout()
+        legend_col.setSpacing(4)
+        self.home_breadth_up_legend = QLabel("● 上漲家數：未知")
+        self.home_breadth_up_legend.setStyleSheet(
+            f"color: {MIDNIGHT_ANALYST.market_up}; font-size: 9.5pt; font-weight: 700; border: none;"
+        )
+        self.home_breadth_down_legend = QLabel("● 下跌家數：未知")
+        self.home_breadth_down_legend.setStyleSheet(
+            f"color: {MIDNIGHT_ANALYST.market_down}; font-size: 9.5pt; font-weight: 700; border: none;"
+        )
+        self.home_breadth_flat_legend = QLabel("● 平盤家數：未知")
+        self.home_breadth_flat_legend.setStyleSheet(
+            f"color: {MIDNIGHT_ANALYST.text_secondary}; font-size: 9.5pt; font-weight: 600; border: none;"
+        )
+        legend_col.addStretch()
+        legend_col.addWidget(self.home_breadth_up_legend)
+        legend_col.addWidget(self.home_breadth_down_legend)
+        legend_col.addWidget(self.home_breadth_flat_legend)
+        legend_col.addStretch()
+        donut_row.addLayout(legend_col, 1)
+        breadth_layout.addLayout(donut_row)
+        visual_layout.addWidget(breadth_panel, 6)
+
+        # 市場結構與今日候補摘要子面板（誠實呈現 DTO，不繪製假盤中曲線）
+        stats_panel = QFrame()
+        stats_panel.setObjectName("homeMarketStatsPanel")
+        stats_panel.setStyleSheet(
+            f"QFrame#homeMarketStatsPanel {{ background: {MIDNIGHT_ANALYST.surface_2}; "
+            f"border: 1px solid {MIDNIGHT_ANALYST.border}; border-radius: 6px; }}"
+        )
+        stats_layout = QVBoxLayout(stats_panel)
+        stats_layout.setContentsMargins(10, 8, 10, 8)
+        stats_layout.setSpacing(5)
+        stats_heading = QLabel("市場結構與研究候補")
+        stats_heading.setStyleSheet(
+            f"color: {MIDNIGHT_ANALYST.text_primary}; font-size: 10pt; font-weight: 800; border: none;"
+        )
+        self.home_hero_stats_primary = QLabel("基準／盤勢：未知")
+        self.home_hero_stats_primary.setWordWrap(True)
+        self.home_hero_stats_primary.setStyleSheet(
+            f"color: {MIDNIGHT_ANALYST.text_primary}; font-size: 11pt; font-weight: 800; border: none;"
+        )
+        self.home_hero_stats_secondary = QLabel("研究候補與歷史證據：尚未載入")
+        self.home_hero_stats_secondary.setWordWrap(True)
+        self.home_hero_stats_secondary.setStyleSheet(
+            f"color: {MIDNIGHT_ANALYST.text_secondary}; font-size: 9pt; border: none;"
+        )
+        stats_note = QLabel("不產生盤中曲線；基準點位或家數缺值一律顯示未知。")
+        stats_note.setWordWrap(True)
+        stats_note.setStyleSheet(
+            f"color: {MIDNIGHT_ANALYST.text_muted}; font-size: 8pt; border: none;"
+        )
+        stats_layout.addWidget(stats_heading)
+        stats_layout.addWidget(self.home_hero_stats_primary)
+        stats_layout.addWidget(self.home_hero_stats_secondary)
+        stats_layout.addStretch()
+        stats_layout.addWidget(stats_note)
+        visual_layout.addWidget(stats_panel, 5)
+
+        right_layout.addWidget(visual_row, 1)
+
+        split_layout.addWidget(left_col, 4)
+        split_layout.addWidget(right_card, 8)
+        parent_layout.addWidget(split)
+
+    def _make_home_avail_row(self, text: str) -> QLabel:
+        label = QLabel(text)
+        label.setWordWrap(True)
+        label.setStyleSheet(
+            f"background: {MIDNIGHT_ANALYST.surface_1}; color: {MIDNIGHT_ANALYST.text_secondary}; "
+            f"border: 1px solid {MIDNIGHT_ANALYST.border}; border-radius: 5px; "
+            "padding: 5px 8px; font-size: 9.5pt; font-weight: 600;"
+        )
+        return label
+
+    def _set_home_avail_row(self, label: QLabel, text: str, tone: str) -> None:
+        colors = {
+            "ready": (MIDNIGHT_ANALYST.status_success, "#0b2624", "#17665e"),
+            "info": (MIDNIGHT_ANALYST.status_info, "#0b1c27", "#075985"),
+            "warning": (MIDNIGHT_ANALYST.status_warning, "#221a10", "#92400e"),
+            "unknown": (MIDNIGHT_ANALYST.text_secondary, MIDNIGHT_ANALYST.surface_1, MIDNIGHT_ANALYST.border),
+        }
+        fg, bg, bd = colors.get(tone, colors["unknown"])
+        label.setText(text)
+        label.setStyleSheet(
+            f"background: {bg}; color: {fg}; border: 1px solid {bd}; "
+            "border-radius: 5px; padding: 5px 8px; font-size: 9.5pt; font-weight: 700;"
+        )
+
+    def _open_home_next_step_2(self) -> None:
+        if self.navigate_to_update_callback is not None:
+            self.navigate_to_drilldown_target("update")
+            return
+        if self.navigate_to_industry_themes_callback is not None:
+            self._open_home_industry_themes()
+            return
+        self._toggle_home_full_diagnostics()
+
+    def _toggle_home_full_diagnostics(self) -> None:
+        secondary_collapsed = self.home_secondary_panel.is_collapsed()
+        target_collapsed = not secondary_collapsed
+        self.home_secondary_panel.set_collapsed(target_collapsed)
+        self.home_diagnostics_panel.set_collapsed(target_collapsed)
+        if hasattr(self, "home_toggle_diag_btn"):
+            self.home_toggle_diag_btn.setText(
+                "收合完整研究明細與診斷" if not target_collapsed else "展開完整研究明細與診斷"
+            )
+
+    def _build_home_bottom_trio(self, parent_layout: QVBoxLayout) -> None:
+        """在 today_action_panel 頂部建立三欄聚焦區（保留原操作鈕與抽屜契約）。"""
+
+        trio = QWidget()
+        trio.setObjectName("homeBottomTrioWidget")
+        trio_layout = QBoxLayout(QBoxLayout.LeftToRight, trio)
+        trio_layout.setContentsMargins(0, 0, 0, 8)
+        trio_layout.setSpacing(12)
+        self.home_bottom_trio_widget = trio
+        self.home_bottom_trio_layout = trio_layout
+
+        # 1. 自選觀察 / 研究候選
+        watch_card = QFrame()
+        watch_card.setObjectName("homeWatchlistSummaryCard")
+        watch_card.setStyleSheet(
+            f"QFrame#homeWatchlistSummaryCard {{ background: {MIDNIGHT_ANALYST.surface_2}; "
+            f"border: 1px solid {MIDNIGHT_ANALYST.border}; border-radius: {MIDNIGHT_ANALYST.radius_panel}px; }}"
+        )
+        watch_layout = QVBoxLayout(watch_card)
+        watch_layout.setContentsMargins(12, 10, 12, 10)
+        watch_layout.setSpacing(6)
+        w_head = QHBoxLayout()
+        w_title = QLabel("自選與候選觀察")
+        w_title.setStyleSheet(
+            f"color: {MIDNIGHT_ANALYST.text_primary}; font-size: 11pt; font-weight: 800; border: none;"
+        )
+        self.home_watchlist_count_label = QLabel("尚未載入")
+        self.home_watchlist_count_label.setStyleSheet(
+            f"color: {MIDNIGHT_ANALYST.text_muted}; font-size: 9pt; border: none;"
+        )
+        w_head.addWidget(w_title)
+        w_head.addWidget(self.home_watchlist_count_label)
+        w_head.addStretch()
+        watch_layout.addLayout(w_head)
+
+        self.home_watchlist_rows_container = QWidget()
+        self.home_watchlist_rows_layout = QVBoxLayout(self.home_watchlist_rows_container)
+        self.home_watchlist_rows_layout.setContentsMargins(0, 0, 0, 0)
+        self.home_watchlist_rows_layout.setSpacing(4)
+        watch_layout.addWidget(self.home_watchlist_rows_container, 1)
+
+        # 2. 產業與題材焦點（與 set_theme_research_snapshot 同步）
+        theme_card = QFrame()
+        theme_card.setObjectName("homeThemeHighlightCard")
+        theme_card.setStyleSheet(
+            f"QFrame#homeThemeHighlightCard {{ background: {MIDNIGHT_ANALYST.surface_2}; "
+            f"border: 1px solid {MIDNIGHT_ANALYST.border}; border-radius: {MIDNIGHT_ANALYST.radius_panel}px; }}"
+        )
+        theme_layout = QVBoxLayout(theme_card)
+        theme_layout.setContentsMargins(12, 10, 12, 10)
+        theme_layout.setSpacing(6)
+        t_head = QHBoxLayout()
+        t_title = QLabel("產業與題材焦點")
+        t_title.setStyleSheet(
+            f"color: {MIDNIGHT_ANALYST.text_primary}; font-size: 11pt; font-weight: 800; border: none;"
+        )
+        self.home_theme_card_date_label = QLabel("未載入版本")
+        self.home_theme_card_date_label.setStyleSheet(
+            f"color: {MIDNIGHT_ANALYST.text_muted}; font-size: 9pt; border: none;"
+        )
+        t_open_btn = QPushButton("前往題材 →")
+        t_open_btn.setObjectName("homeOpenThemeFocusButton")
+        t_open_btn.setProperty("variant", "ghost")
+        t_open_btn.clicked.connect(self._open_home_industry_themes)
+        t_head.addWidget(t_title)
+        t_head.addWidget(self.home_theme_card_date_label)
+        t_head.addStretch()
+        t_head.addWidget(t_open_btn)
+        theme_layout.addLayout(t_head)
+
+        self.home_theme_rows_container = QWidget()
+        self.home_theme_rows_layout = QVBoxLayout(self.home_theme_rows_container)
+        self.home_theme_rows_layout.setContentsMargins(0, 0, 0, 0)
+        self.home_theme_rows_layout.setSpacing(4)
+        theme_layout.addWidget(self.home_theme_rows_container, 1)
+
+        # 3. 次要操作
+        sec_card = QFrame()
+        sec_card.setObjectName("homeSecondaryActionsCard")
+        sec_card.setStyleSheet(
+            f"QFrame#homeSecondaryActionsCard {{ background: {MIDNIGHT_ANALYST.surface_2}; "
+            f"border: 1px solid {MIDNIGHT_ANALYST.border}; border-radius: {MIDNIGHT_ANALYST.radius_panel}px; }}"
+        )
+        sec_layout = QVBoxLayout(sec_card)
+        sec_layout.setContentsMargins(12, 10, 12, 10)
+        sec_layout.setSpacing(8)
+        sec_title = QLabel("次要操作")
+        sec_title.setStyleSheet(
+            f"color: {MIDNIGHT_ANALYST.text_primary}; font-size: 11pt; font-weight: 800; border: none;"
+        )
+        sec_layout.addWidget(sec_title)
+
+        tile_style = (
+            f"QPushButton {{ text-align: left; padding: 9px 12px; "
+            f"background: {MIDNIGHT_ANALYST.surface_1}; color: {MIDNIGHT_ANALYST.text_primary}; "
+            f"border: 1px solid {MIDNIGHT_ANALYST.border}; border-radius: 6px; font-weight: 700; }}"
+            f"QPushButton:hover {{ border-color: {MIDNIGHT_ANALYST.accent}; background: {MIDNIGHT_ANALYST.surface_3}; }}"
+            f"QPushButton:disabled {{ color: {MIDNIGHT_ANALYST.text_muted}; }}"
+        )
+        self.home_goto_watchlist_btn = QPushButton("檢視自選 →\n進入自選與研究名單")
+        self.home_goto_watchlist_btn.setObjectName("homeGotoWatchlistButton")
+        self.home_goto_watchlist_btn.setStyleSheet(tile_style)
+        self.home_goto_watchlist_btn.clicked.connect(
+            lambda: self.navigate_to_drilldown_target("watchlist")
+        )
+        self.home_goto_data_status_btn = QPushButton("資料狀態 →\n檢視各資料來源與限制")
+        self.home_goto_data_status_btn.setObjectName("homeGotoDataStatusButton")
+        self.home_goto_data_status_btn.setStyleSheet(tile_style)
+        self.home_goto_data_status_btn.clicked.connect(
+            lambda: self.navigate_to_drilldown_target("update")
+        )
+        self.home_toggle_diag_btn = QPushButton("展開完整研究明細與診斷")
+        self.home_toggle_diag_btn.setObjectName("homeToggleFullDiagnosticsButton")
+        self.home_toggle_diag_btn.setProperty("variant", "ghost")
+        self.home_toggle_diag_btn.clicked.connect(self._toggle_home_full_diagnostics)
+        sec_layout.addWidget(self.home_goto_watchlist_btn)
+        sec_layout.addWidget(self.home_goto_data_status_btn)
+        sec_layout.addWidget(self.home_toggle_diag_btn)
+        sec_layout.addStretch()
+
+        trio_layout.addWidget(watch_card, 4)
+        trio_layout.addWidget(theme_card, 4)
+        trio_layout.addWidget(sec_card, 3)
+        parent_layout.insertWidget(0, trio)
+        self._render_home_theme_highlight_card(self._theme_research_snapshot)
+
+    def _sync_home_visual_orientation(self) -> None:
+        width = self.overview_scroll_area.viewport().width()
+        if width <= 0:
+            width = self.width()
+        narrow = width < 960
+        if hasattr(self, "home_hero_split_layout"):
+            self.home_hero_split_layout.setDirection(
+                QBoxLayout.TopToBottom if narrow else QBoxLayout.LeftToRight
+            )
+            self.home_hero_left_column.setMaximumWidth(16777215 if narrow else 380)
+        if hasattr(self, "home_market_visual_layout"):
+            self.home_market_visual_layout.setDirection(
+                QBoxLayout.TopToBottom if width < 780 else QBoxLayout.LeftToRight
+            )
+        if hasattr(self, "home_bottom_trio_layout"):
+            self.home_bottom_trio_layout.setDirection(
+                QBoxLayout.TopToBottom if narrow else QBoxLayout.LeftToRight
+            )
+
+    @staticmethod
+    def _clear_vbox(layout: QVBoxLayout) -> None:
+        while layout.count():
+            item = layout.takeAt(0)
+            widget = item.widget()
+            if widget is not None:
+                widget.deleteLater()
+
+    def _render_home_theme_highlight_card(
+        self, snapshot: ThemeResearchSnapshot | None
+    ) -> None:
+        if not hasattr(self, "home_theme_rows_layout"):
+            return
+        self._clear_vbox(self.home_theme_rows_layout)
+        if snapshot is None:
+            self.home_theme_card_date_label.setText("未載入版本")
+            empty = QLabel("尚未載入題材版本；請前往「產業與題材」選取本機保存版本。")
+            empty.setWordWrap(True)
+            empty.setStyleSheet(f"color: {MIDNIGHT_ANALYST.text_muted}; font-size: 9.5pt; border: none;")
+            self.home_theme_rows_layout.addWidget(empty)
+            self.home_theme_rows_layout.addStretch()
+            return
+
+        self.home_theme_card_date_label.setText(f"資料日 {snapshot.report.data_date.isoformat()}")
+        presentation = build_theme_research_presentation(snapshot)
+        leaders = list(presentation.return_leaders[:4])
+        if not leaders:
+            leaders = list(snapshot.report.rows[:4])
+        if not leaders:
+            empty = QLabel("目前版本尚無題材摘要列。")
+            empty.setWordWrap(True)
+            empty.setStyleSheet(f"color: {MIDNIGHT_ANALYST.text_muted}; font-size: 9.5pt; border: none;")
+            self.home_theme_rows_layout.addWidget(empty)
+            self.home_theme_rows_layout.addStretch()
+            return
+
+        for row in leaders:
+            line = QFrame()
+            line.setStyleSheet(
+                f"background: {MIDNIGHT_ANALYST.surface_1}; border: 1px solid {MIDNIGHT_ANALYST.border_subtle}; "
+                "border-radius: 5px;"
+            )
+            row_layout = QHBoxLayout(line)
+            row_layout.setContentsMargins(8, 5, 8, 5)
+            row_layout.setSpacing(8)
+            name = QLabel(f"{row.theme_name}")
+            name.setStyleSheet(f"color: {MIDNIGHT_ANALYST.text_primary}; font-size: 9.5pt; font-weight: 700; border: none;")
+            name.setToolTip(f"{row.chain_name}／{row.theme_name}")
+            ret = getattr(row, "mean_return_pct", None)
+            if isinstance(ret, (int, float)):
+                ret_text = f"{ret:+.2f}%"
+                ret_color = (
+                    MIDNIGHT_ANALYST.market_up
+                    if ret > 0
+                    else MIDNIGHT_ANALYST.market_down
+                    if ret < 0
+                    else MIDNIGHT_ANALYST.market_flat
+                )
+            else:
+                ret_text = "未知"
+                ret_color = MIDNIGHT_ANALYST.text_muted
+            ret_lbl = QLabel(ret_text)
+            ret_lbl.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
+            ret_lbl.setMinimumWidth(56)
+            ret_lbl.setStyleSheet(f"color: {ret_color}; font-size: 9.5pt; font-weight: 700; border: none;")
+            cov_lbl = QLabel(f"覆蓋 {row.coverage.returns}/{row.coverage.members}")
+            cov_lbl.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
+            cov_lbl.setStyleSheet(f"color: {MIDNIGHT_ANALYST.text_muted}; font-size: 8.5pt; border: none;")
+            row_layout.addWidget(name, 1)
+            row_layout.addWidget(ret_lbl)
+            row_layout.addWidget(cov_lbl)
+            self.home_theme_rows_layout.addWidget(line)
+        self.home_theme_rows_layout.addStretch()
+
+    def _render_home_redesign_widgets(
+        self, dashboard: WorkbenchDashboardDTO | None
+    ) -> None:
+        if not hasattr(self, "home_top_pill_decision"):
+            return
+
+        if dashboard is None:
+            self._set_home_status_pill(self.home_top_pill_decision, "保存決策：尚未載入", "unknown")
+            self._set_home_status_pill(self.home_top_pill_market, "市場資料：未知", "unknown")
+            self._set_home_status_pill(self.home_top_pill_stock, "個股資料：未知", "unknown")
+            self._set_home_avail_row(self.home_avail_index_row, "大盤指數：未知 ？", "unknown")
+            self._set_home_avail_row(self.home_avail_decision_row, "保存決策：尚未載入 ？", "unknown")
+            self._set_home_avail_row(self.home_avail_stock_row, "個股資料：未知 ？", "unknown")
+            self._set_home_status_pill(self.home_hero_date_pill, "尚未載入", "unknown")
+            self.home_hero_regime_summary_label.setText(
+                "尚未載入市場結論；空白不代表無風險（此摘要非交易建議）。"
+            )
+            self._render_home_breadth_visuals(None)
+            self.home_hero_stats_primary.setText("基準／盤勢：未知")
+            self.home_hero_stats_secondary.setText("研究候補與歷史證據：尚未載入")
+            self._render_home_watchlist_preview_card(None)
+            self._sync_home_next_step_buttons()
+            self._sync_home_visual_orientation()
+            return
+
+        ref_date = dashboard.evaluation_date or dashboard.as_of_date
+        snap_date = dashboard.snapshot_date
+        if snap_date is None:
+            self._set_home_status_pill(self.home_top_pill_decision, "保存決策：尚未產生", "warning")
+            self._set_home_avail_row(self.home_avail_decision_row, "保存決策：尚未產生 ⚠", "warning")
+            self._set_home_status_pill(self.home_hero_date_pill, "尚未產生保存結論", "warning")
+        elif snap_date < ref_date or self._dashboard_stale:
+            sd = snap_date.isoformat()
+            self._set_home_status_pill(self.home_top_pill_decision, f"⚠ 保存決策 {sd} 已過期", "warning")
+            self._set_home_avail_row(self.home_avail_decision_row, f"保存決策：{sd} 已過期 ⚠", "warning")
+            self._set_home_status_pill(self.home_hero_date_pill, f"{sd} 快照（非今日）", "warning")
+        else:
+            sd = snap_date.isoformat()
+            self._set_home_status_pill(self.home_top_pill_decision, f"✓ 保存決策 {sd}", "ready")
+            self._set_home_avail_row(self.home_avail_decision_row, f"保存決策：{sd} ✓", "ready")
+            self._set_home_status_pill(self.home_hero_date_pill, f"{sd}", "ready")
+
+        mkt_idx_date = dashboard.market_index_as_of_date
+        if mkt_idx_date is not None:
+            md = mkt_idx_date.isoformat()
+            tone = "ready" if mkt_idx_date >= ref_date else "info"
+            self._set_home_status_pill(self.home_top_pill_market, f"市場資料：{md}", tone)
+            self._set_home_avail_row(self.home_avail_index_row, f"大盤指數：{md} ✓", tone)
+        else:
+            self._set_home_status_pill(self.home_top_pill_market, "市場資料：未知", "unknown")
+            self._set_home_avail_row(self.home_avail_index_row, "大盤指數：未知 ？", "unknown")
+
+        stk_date = dashboard.market_data_as_of_date
+        if stk_date is not None:
+            st = stk_date.isoformat()
+            self._set_home_status_pill(self.home_top_pill_stock, f"個股資料：{st}", "info")
+            self._set_home_avail_row(self.home_avail_stock_row, f"個股資料：{st} ✓", "info")
+        else:
+            self._set_home_status_pill(self.home_top_pill_stock, "個股資料：未知", "unknown")
+            self._set_home_avail_row(self.home_avail_stock_row, "個股資料：未知 ？", "unknown")
+
+        mc = dashboard.market_context if isinstance(dashboard.market_context, Mapping) else {}
+        regime = mc.get("market_regime") if isinstance(mc.get("market_regime"), Mapping) else {}
+        breadth = mc.get("market_breadth") if isinstance(mc.get("market_breadth"), Mapping) else {}
+        regime_label = str(regime.get("regime_label") or "").strip()
+        adv = breadth.get("advancing")
+        dec = breadth.get("declining")
+        unc = breadth.get("unchanged")
+        valid_counts = (
+            type(adv) is int and adv >= 0
+            and type(dec) is int and dec >= 0
+            and type(unc) is int and unc >= 0
+            and (adv + dec + unc) > 0
+        )
+        prefix = f"{regime_label}｜" if regime_label else "市場狀態：未知｜"
+        if valid_counts:
+            self.home_hero_regime_summary_label.setText(
+                f"{prefix}上漲 {adv:,} 家、下跌 {dec:,} 家、平盤 {unc:,} 家（此摘要非交易建議）"
+            )
+        else:
+            self.home_hero_regime_summary_label.setText(
+                f"{prefix}完整漲跌家數未知（空白不代表為零，此摘要非交易建議）"
+            )
+
+        self._render_home_breadth_visuals(breadth)
+
+        # 右側市場結構與候補（僅讀真實欄位）
+        meta = regime.get("meta") if isinstance(regime.get("meta"), Mapping) else {}
+        bench_close = None
+        for key in ("taiex_close", "benchmark_close", "index_close", "close"):
+            if meta.get(key) is not None:
+                bench_close = meta.get(key)
+                break
+        if bench_close is not None:
+            self.home_hero_stats_primary.setText(
+                f"{regime_label or '盤勢'}｜基準收盤 {bench_close}"
+            )
+        elif regime_label:
+            self.home_hero_stats_primary.setText(
+                f"盤勢判定：{regime_label}（基準點位未提供）"
+            )
+        else:
+            self.home_hero_stats_primary.setText("基準／盤勢：未知")
+
+        daily = dashboard.daily_evidence
+        bp = breadth.get("breadth_ratio_bp")
+        bp_text = f"{bp / 100.0:.1f}%" if type(bp) is int else "未知"
+        if daily is not None:
+            self.home_hero_stats_secondary.setText(
+                f"廣度多方比：{bp_text}\n"
+                f"今日研究候補：{daily.candidate_count} 檔（{display_workbench_value(daily.candidate_status)}）\n"
+                f"證據追蹤：已成熟 {daily.outcome_ready}／總計 {daily.outcome_total}"
+            )
+        else:
+            self.home_hero_stats_secondary.setText(
+                f"廣度多方比：{bp_text}\n今日研究候補與證據追蹤：尚未載入"
+            )
+
+        self._render_home_watchlist_preview_card(dashboard)
+        self._sync_home_next_step_buttons()
+        self._sync_home_visual_orientation()
+
+    def _render_home_breadth_visuals(self, breadth: Mapping[str, Any] | None) -> None:
+        if not isinstance(breadth, Mapping):
+            self.home_breadth_donut.set_counts(None, None, None)
+            self.home_breadth_seg_up.hide()
+            self.home_breadth_seg_down.hide()
+            self.home_breadth_seg_flat.hide()
+            self.home_breadth_unknown_label.show()
+            self.home_breadth_up_legend.setText("● 上漲家數：未知")
+            self.home_breadth_down_legend.setText("● 下跌家數：未知")
+            self.home_breadth_flat_legend.setText("● 平盤家數：未知")
+            return
+        adv = breadth.get("advancing")
+        dec = breadth.get("declining")
+        unc = breadth.get("unchanged")
+        quality = str(breadth.get("quality") or "unknown")
+        valid = (
+            type(adv) is int and adv >= 0
+            and type(dec) is int and dec >= 0
+            and type(unc) is int and unc >= 0
+            and (adv + dec + unc) > 0
+        )
+        if not valid:
+            self.home_breadth_donut.set_counts(None, None, None, quality=quality)
+            self.home_breadth_seg_up.hide()
+            self.home_breadth_seg_down.hide()
+            self.home_breadth_seg_flat.hide()
+            self.home_breadth_unknown_label.show()
+            self.home_breadth_up_legend.setText("● 上漲家數：未知")
+            self.home_breadth_down_legend.setText("● 下跌家數：未知")
+            self.home_breadth_flat_legend.setText("● 平盤家數：未知")
+            return
+        total = adv + dec + unc
+        adv_pct = adv * 100.0 / total
+        dec_pct = dec * 100.0 / total
+        unc_pct = unc * 100.0 / total
+        self.home_breadth_unknown_label.hide()
+        for seg, count, pct, label_text in (
+            (self.home_breadth_seg_up, adv, adv_pct, f"漲 {adv_pct:.1f}%"),
+            (self.home_breadth_seg_down, dec, dec_pct, f"跌 {dec_pct:.1f}%"),
+            (self.home_breadth_seg_flat, unc, unc_pct, f"平 {unc_pct:.1f}%"),
+        ):
+            if count > 0:
+                seg.setVisible(True)
+                seg.setText(label_text if pct >= 12.0 else "")
+                seg.setToolTip(f"{label_text or f'{pct:.1f}%'}（{count:,} 家）")
+                self.home_breadth_bar_layout.setStretchFactor(seg, max(1, count))
+            else:
+                seg.setVisible(False)
+        self.home_breadth_donut.set_counts(adv, dec, unc, quality=quality)
+        self.home_breadth_up_legend.setText(f"● 上漲 {adv:,} 家 ({adv_pct:.1f}%)")
+        self.home_breadth_down_legend.setText(f"● 下跌 {dec:,} 家 ({dec_pct:.1f}%)")
+        self.home_breadth_flat_legend.setText(f"● 平盤 {unc:,} 家 ({unc_pct:.1f}%)")
+
+    def _render_home_watchlist_preview_card(
+        self, dashboard: WorkbenchDashboardDTO | None
+    ) -> None:
+        self._clear_vbox(self.home_watchlist_rows_layout)
+        rows: list[tuple[str, str, str]] = []
+        if dashboard is not None:
+            advice = dashboard.advice_dashboard
+            recs = tuple(getattr(advice, "recommendations", ())) if advice is not None else ()
+            for item in recs[:4]:
+                code = str(getattr(item, "stock_code", "") or getattr(item, "code", "")).strip()
+                name = str(getattr(item, "stock_name", "") or "").strip()
+                action = str(getattr(item, "action", "") or getattr(item, "status", "研究結果")).strip()
+                if code:
+                    rows.append((code, name or "Advice 結果", action))
+            if not rows and dashboard.daily_evidence is not None:
+                daily = dashboard.daily_evidence
+                status_text = display_workbench_value(daily.candidate_status)
+                for code in daily.candidate_symbols[:4]:
+                    rows.append((str(code), f"候補 ({daily.candidate_data_date or '未記日'})", status_text))
+            if not rows and isinstance(dashboard.portfolio_watchlist_summary, Mapping):
+                trig = dashboard.portfolio_watchlist_summary.get("watchlist_triggers")
+                if isinstance(trig, Mapping):
+                    for t_item in tuple(trig.get("triggers") or ())[:4]:
+                        if isinstance(t_item, Mapping):
+                            code = str(t_item.get("stock_code") or "").strip()
+                            msg = str(t_item.get("trigger_reason") or t_item.get("summary") or "觸發條件").strip()
+                            if code:
+                                rows.append((code, msg, str(t_item.get("status") or "觀察")))
+        if not rows:
+            self.home_watchlist_count_label.setText("0 檔")
+            empty = QLabel("尚未載入自選股或今日候選列（空白不代表沒有風險，請至「自選與名單」檢視）。")
+            empty.setWordWrap(True)
+            empty.setStyleSheet(f"color: {MIDNIGHT_ANALYST.text_muted}; font-size: 9pt; border: none;")
+            self.home_watchlist_rows_layout.addWidget(empty)
+            self.home_watchlist_rows_layout.addStretch()
+            return
+        self.home_watchlist_count_label.setText(f"顯示 {len(rows)} 檔")
+        for code, title_text, state_text in rows:
+            line = QFrame()
+            line.setStyleSheet(
+                f"background: {MIDNIGHT_ANALYST.surface_1}; border: 1px solid {MIDNIGHT_ANALYST.border_subtle}; "
+                "border-radius: 5px;"
+            )
+            rl = QHBoxLayout(line)
+            rl.setContentsMargins(8, 5, 8, 5)
+            rl.setSpacing(8)
+            c_lbl = QLabel(code)
+            c_lbl.setMinimumWidth(48)
+            c_lbl.setStyleSheet(f"color: {MIDNIGHT_ANALYST.accent}; font-size: 9.5pt; font-weight: 800; border: none;")
+            n_lbl = QLabel(title_text)
+            n_lbl.setStyleSheet(f"color: {MIDNIGHT_ANALYST.text_primary}; font-size: 9pt; border: none;")
+            s_lbl = QLabel(state_text)
+            s_lbl.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
+            s_lbl.setStyleSheet(f"color: {MIDNIGHT_ANALYST.text_secondary}; font-size: 8.5pt; font-weight: 600; border: none;")
+            rl.addWidget(c_lbl)
+            rl.addWidget(n_lbl, 1)
+            rl.addWidget(s_lbl)
+            self.home_watchlist_rows_layout.addWidget(line)
+        self.home_watchlist_rows_layout.addStretch()
+
+    def _sync_home_next_step_buttons(self) -> None:
+        if hasattr(self, "home_open_daily_decision_btn"):
+            has_dd = self.navigate_to_daily_decision_callback is not None
+            self.home_open_daily_decision_btn.setEnabled(has_dd)
+            self.home_next_step_1_btn.setEnabled(has_dd)
+        if hasattr(self, "home_next_step_2_btn"):
+            has_upd_or_theme = (
+                self.navigate_to_update_callback is not None
+                or self.navigate_to_industry_themes_callback is not None
+                or True
+            )
+            self.home_next_step_2_btn.setEnabled(has_upd_or_theme)
+        if hasattr(self, "home_goto_watchlist_btn"):
+            self.home_goto_watchlist_btn.setEnabled(
+                self.navigate_to_watchlist_callback is not None
+            )
+        if hasattr(self, "home_goto_data_status_btn"):
+            self.home_goto_data_status_btn.setEnabled(
+                self.navigate_to_update_callback is not None
+            )
+
     def render_dashboard(self, dashboard: WorkbenchDashboardDTO) -> None:
         self._dashboard = dashboard
         self.summary_row.show()
@@ -4468,6 +5448,7 @@ class UnifiedDecisionWorkbenchView(QWidget):
         self._sync_home_tracking_visibility()
         self.research_console_view.set_decision_date(dashboard.as_of_date.isoformat())
         self._render_today_action_center(dashboard)
+        self._render_home_redesign_widgets(dashboard)
         self.meta_label.setText(
             f"工作台 as_of={dashboard.as_of_date.isoformat()} | "
             f"保存快照日={_optional_date_text(dashboard.snapshot_date)} | "
@@ -6832,6 +7813,7 @@ class UnifiedDecisionWorkbenchView(QWidget):
         self._render_daily_investment_journey(None)
         self._render_position_health(None)
         self._render_today_action_center(None)
+        self._render_home_redesign_widgets(None)
         self._sync_daily_candidate_advice_control()
         self.boundary_banner.setText(
             "安全邊界：正在等待既有工作台狀態；不會將缺資料解讀為可交易結果。"

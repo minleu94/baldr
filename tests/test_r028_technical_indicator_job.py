@@ -16,6 +16,7 @@ from pathlib import Path
 import tempfile
 from types import SimpleNamespace
 from typing import Any
+from zipfile import ZipFile
 
 import pytest
 import pandas as pd
@@ -49,7 +50,7 @@ def _method_node(path: Path, *, class_name: str, method_name: str) -> ast.Functi
     )
 
 
-def test_production_job_run_preserves_verified_candidate_method() -> None:
+def test_production_job_run_preserves_candidate_except_grouped_price_fix() -> None:
     historical_candidate = _method_node(
         REPOSITORY_ROOT
         / "scripts"
@@ -65,10 +66,25 @@ def test_production_job_run_preserves_verified_candidate_method() -> None:
         method_name="run",
     )
 
-    assert ast.dump(production_job, include_attributes=False) == ast.dump(
-        historical_candidate,
-        include_attributes=False,
-    )
+    class ApplyPriceNormalization(ast.NodeTransformer):
+        """歷史候選只加入明確核准的價格解析，其餘方法仍須一致。"""
+
+        changes = 0
+
+        def visit_Assign(self, node: ast.Assign) -> ast.AST:
+            self.generic_visit(node)
+            if ast.unparse(node) == "stock_data[col] = pd.to_numeric(stock_data[col], errors='coerce')":
+                assert isinstance(node.value, ast.Call)
+                node.value.args[0] = ast.parse(
+                    "_normalize_technical_price_input(stock_data[col], col)", mode="eval"
+                ).body
+                self.changes += 1
+            return node
+
+    transformer = ApplyPriceNormalization()
+    expected = transformer.visit(historical_candidate)
+    assert transformer.changes == 1
+    assert ast.dump(production_job, include_attributes=False) == ast.dump(expected, include_attributes=False)
     assert TECHNICAL_INDICATOR_JOB_PORT_NAMES == (
         "config",
         "get_indicator_latest_date",
@@ -661,15 +677,64 @@ def test_r028_gate_rejects_tampered_facade_or_job_load_evidence(
     assert evidence.verdict == "FAIL"
 
 
-def test_r028_gate_incomplete_wrapper_evidence_is_not_a_pass() -> None:
-    from scripts.experiments.r028.logical_time_gate import (
-        GATE_INPUT_SCHEMA,
-        evaluate_r028_logical_time_revision,
+def _incomplete_r028_payload(gate: Any) -> dict[str, Any]:
+    return {
+        "schema": gate.GATE_INPUT_SCHEMA,
+        "manifest": None,
+        "workers": None,
+        "negative_controls": None,
+    }
+
+
+def test_r028_gate_rejects_changed_production_source_against_frozen_pin() -> None:
+    from scripts.experiments.r028 import logical_time_gate as gate
+
+    result = gate.evaluate_r028_logical_time_revision(_incomplete_r028_payload(gate))
+
+    assert result["verdict"] == "FAIL"
+    assert result["r028_unlocked"] is False
+    assert any(
+        issue["path"] == "static_manifest.approved.job.source"
+        for issue in result["r028_migration_provenance"]["issues"]
     )
 
-    result = evaluate_r028_logical_time_revision(
+
+def test_r028_gate_incomplete_wrapper_evidence_is_not_a_pass(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from scripts.experiments.r028 import logical_time_gate as gate
+
+    # 僅使用附帶的歷史 Git blob，原 gate 仍會驗證各份完整 bytes 與方法 AST。
+    # 來源 commit d77ba23fd；不可用目前生產檔或重新計算 pin 冒認歷史版本。
+    fixture_files = (
+        'scripts/experiments/r028/frozen_baseline/manifest.json',
+        'scripts/experiments/r028/frozen_baseline/app_module/update_service.py',
+        'scripts/experiments/r027/candidate_technical_indicator_job.py',
+        'app_module/update_service.py',
+        'app_module/__init__.py',
+        'scripts/experiments/r027/logical_publication_phase_port.py',
+        'scripts/experiments/r027/observation_clock.py',
+        'scripts/experiments/r027/run_experiment.py',
+        'app_module/technical_indicator_job.py',
+    )
+    archive = REPOSITORY_ROOT / 'tests/fixtures/r028/r028_pinned_sources_d77ba23fd.zip'
+    with ZipFile(archive) as fixture:
+        assert set(fixture.namelist()) == set(fixture_files)
+        for relative in fixture_files:
+            destination = tmp_path / relative
+            destination.parent.mkdir(parents=True, exist_ok=True)
+            destination.write_bytes(fixture.read(relative))
+    raw = (tmp_path / 'app_module/technical_indicator_job.py').read_bytes()
+    assert 'sha256:' + hashlib.sha256(raw).hexdigest() == gate.PRODUCTION_JOB_SHA256
+    monkeypatch.setattr(gate, 'REPOSITORY_ROOT', tmp_path)
+    monkeypatch.setattr(
+        gate, 'BASELINE_SOURCE_MANIFEST_PATH',
+        tmp_path / 'scripts/experiments/r028/frozen_baseline/manifest.json',
+    )
+
+    result = gate.evaluate_r028_logical_time_revision(
         {
-            "schema": GATE_INPUT_SCHEMA,
+            "schema": gate.GATE_INPUT_SCHEMA,
             "manifest": None,
             "workers": None,
             "negative_controls": None,
@@ -678,6 +743,8 @@ def test_r028_gate_incomplete_wrapper_evidence_is_not_a_pass() -> None:
 
     assert result["verdict"] == "INCONCLUSIVE"
     assert result["r028_unlocked"] is False
+    assert result["r028_migration_provenance"]["verdict"] == "INCONCLUSIVE"
+    assert any(issue["path"] == "manifest" for issue in result["r028_migration_provenance"]["issues"])
 
 
 def test_r028_gate_requires_worker_command_and_rejects_extra_arguments(

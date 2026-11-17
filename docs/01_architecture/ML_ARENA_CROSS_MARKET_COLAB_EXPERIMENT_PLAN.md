@@ -1,6 +1,8 @@
 # 跨市場競技場與 Colab 實驗計畫
 
-> 狀態：2026-11-11 首輪 E0–E3 本機資料整備完成（標記為 **`exploratory / not PIT`**）。已完成所有 9 類剩餘公司行動／開盤端點缺口之官方來源查證，產出整合候選旁表 **`v6`**（`5,940` 列）、**交付物 A（`E0–E3 v5` 本機探索輸入包）** 與 **交付物 B（來源與缺口證據包 `v1`）**，所有 8 份不可變基線（含 `v8`、`E0–E3 v4`、`v4`、`4743 v2`、`audit 144`、`v5`、`recon v1`、`v12`）均維持不變。`E0–E3 v5` 保持固定 `453,450` 列、30 個特徵與 `3,023` 個決策日不變，依 `sample_id` 併入 `v6` 後 `scoped_label_candidate = 445,867`、`unresolved_sample = 7,583`、`formal label-eligible = 0`、`historical_pit_qualified = false`、`2025 = development_only`、`holdout = unavailable`。未啟動訓練、上傳或正式資料寫入；產品方向與正式資格仍以 [Product Roadmap](../00_core/PRODUCT_ROADMAP_POST_REFACTOR.md) 與 [競技場規格](RESEARCH_ML_WORKFLOW_ROUTING_ARENA_SPECIFICATION.md) 為準。
+> **執行現況（2026-11-15 核對）**：合成示範及真實歷史資料 E0–E3 v5／v7、P1 routing、年度／季度 cadence 均有已保存的 Colab 研究報告；[執行紀錄與 hash](../06_qa/ML_ARENA_RUN_EVIDENCE_RECONCILIATION_20261115.md)記載範圍及限制。均為 R-lane 探索，正式標籤合格列 0、歷史 PIT 不合格、holdout unavailable、淨報酬 unknown；不代表正式採用或獨立方法驗證。下文各版的未訓練／未上傳敘述只指當次資料建置，不否定後續研究執行。
+
+> **2026-11-11 資料整備時點**：九類剩餘缺口完成當次官方來源查證，產出 5,940 列 scoped label 旁表 v6、E0–E3 v5 輸入與證據包，保留不可變基線。v5 有 453,450 列、445,867 scoped label candidates、7,583 unresolved；該次資料建置本身未訓練或上傳。產品方向與正式資格仍以 [Product Roadmap](../00_core/PRODUCT_ROADMAP_POST_REFACTOR.md) 與 [競技場規格](RESEARCH_ML_WORKFLOW_ROUTING_ARENA_SPECIFICATION.md) 為準。
 
 > 2026-11-09 設計更新後資料複核：首輪 E0–E3 仍是同一台股樣本上的跨市場特徵消融，無須把後續 W1–W6 的專用輸入加入首輪矩陣。此前發現的 7 筆 `5314`／2025-03-31 TPEx 面額變更標籤已用精確 `0.05` 價格尺度因子按 `sample_id` 接入 v4；原成熟時間保留，v3 仍作不可變歷史父版。全域公司行動覆蓋與 label-comparability gate 仍未通過，eligible labels 仍為 0；詳[v4 輸入包與獨立讀回](../03_data/ML_ARENA_HISTORICAL_RESEARCH_DATASET.md#2026-11-09-e0e3-跨市場-arena-輸入包-v4)及[TPEx 重算候選旁表](../03_data/ML_ARENA_HISTORICAL_RESEARCH_DATASET.md#2026-11-09-tpex-面額變更標籤重算候選旁表-v1)。
 
@@ -10,7 +12,7 @@
 
 目前 Yahoo 的 `^GSPC`、`^IXIC`、`^SOX`、`^DJI`、`^RUT` 是本機隔離快照，歷史首次可得時間、修訂與用途權利未證明，標示 `pit_eligibility=ineligible`；不具歷史 PIT 資格，也未取得上傳 Drive／Colab 的權利證據。2026-11-09 已建立日期級 E1–E3 特徵旁表與共同樣本報告；這只支持帶明確假設的回溯探索。詳[來源資料報告](../03_data/YAHOO_INDEX_HISTORICAL_RESEARCH_DATASET_20261108.md)。台股 [v8 Top-150 候選包](../03_data/ML_ARENA_HISTORICAL_RESEARCH_DATASET.md)有 453,450 列，其中 439,927 列具成熟的 scoped-action 候選目標值；公司行動來源完整性及標籤價格可比性仍未通過，不能把這個數字稱為已確認的總報酬標籤。v4 輸入包將 439,927 列標成 `paired_e0_e3_feature_candidate`，並明列 `paired_e0_e3_label_eligible` 為 0；配對只表示資料欄位齊全，不表示標籤合格。樣本含 0050 ETF 415 列；E0–E3 日期旁表交集為 439,927 列，其中 0050 有 388 個成熟共同樣本。歷史身分、可成交狀態、成本與 TAIEX TRI 開盤 proxy 仍有限制，不能稱普通股專用或全市場淨績效。詳[v4 的分類與獨立讀回](../03_data/ML_ARENA_HISTORICAL_RESEARCH_DATASET.md#2026-11-09-e0e3-跨市場-arena-輸入包-v4)。
 
-現有 Colab runner **僅支援 synthetic-demo 訓練**；v7、v8 各有固定 hash 的唯讀結構驗證器，不重建特徵、不授權訓練。v8 驗證器已在本機讀回固定 ZIP，87 項封裝、矩陣、核心特徵與時間／標籤檢查通過。E0–E3 v4 已在本機建置及獨立逐列讀回：453,450 筆樣本、30 個特徵、439,927 筆配對特徵候選、0 筆標籤合格；7 個 5314 目標採用精確面額修正，其餘模型值與成熟時間沿用 v3。五份 raw-path／action／event／halt companions 仍以 hash 綁定。loader／builder 不切分、不訓練，尚未整合到 Colab runner；評估、訓練指標與 checkpoint 仍待實作。任何驗證 PASS 都不代表來源權利、歷史 PIT、標籤資格或雲端用途已核准。參見[Colab 現況](../../colab_distribution/README_COLAB.md)。不能將合成示範中的 W1/W2/W3 當成本規格同名工作流。
+工作樹 runner 已列合成、E0–E3 v5／v7、P1 routing 及 cadence 探索模式，並有實際保存報告；各次執行版本與證據見[紀錄對照](../06_qa/ML_ARENA_RUN_EVIDENCE_RECONCILIATION_20261115.md)。v7、v8 的固定 hash 唯讀結構驗證器仍只核封裝與列內條件；v8 曾在本機通過 87 項檢查。任何驗證 PASS 或已執行都不代表來源權利、歷史 PIT、標籤資格或雲端用途已核准。不能將合成示範中的 W1/W2/W3 當成本規格同名工作流；Top-150 v7 和 E0–E3 v7 亦為不同包。
 
 ## 2. 資格分流與停止條件
 
@@ -63,9 +65,9 @@
 | 工作 | 狀態 | 阻塞範圍 |
 |---|---|---|
 | E0–E3 本機候選資料包 | **`v5`（交付物 A）已封裝並通過獨立讀回**（`453,450` 列、`30` 特徵逐位元不變；承襲 `v4` `439,927` 列並併入 `v6` 旁表 `5,940` 列達 **`445,867` scoped candidate**，餘 `7,583` 列嚴格標為 `unresolved_sample`）；隨附 **交付物 B 來源與缺口證據包 v1**。`v4` 等既有基線原封保留。 | 本機探索資料包交付完成；只能按 **`R exploratory / not PIT`** 使用，`2025 = development_only`、`holdout = unavailable`。 |
-| 真實資料 R-lane 實驗執行 | repo runner 仍是 synthetic-only，真實資料 folds、評分、checkpoint 與實驗契約未驗收。 | 阻塞用 repo 現有 runner 執行並產出可重現的 R-lane scorecard；不影響本機候選資料包。 |
+| 真實資料 R-lane 實驗執行 | E0–E3 v5／v7、routing、cadence 已保存研究報告；逐折方法、來源權利及全部結果尚未由本次盤點獨立驗收。 | 可追溯為有限探索；不能升格正式結果或假稱仍未執行。 |
 | 正式 label/P-lane | 453,450 個特徵候選列（含 445,867 個 scoped label candidate）中，**`label-eligible` 仍為 `0`**；全域行動來源覆蓋、歷史 PIT 與標籤可比性均 `false`。 | 阻塞正式標籤／P-lane 結論；R-lane 候選比較只能明確標示為探索敏感度。 |
-| 後續 W1–W6 | BFI 盤中時間、W5 歷史市值、W3 風險標籤、W6 成熟 OOF 輸入仍缺。 | 不阻塞首輪 E0–E3 特徵消融；只阻塞相應後續工作流。 |
+| W1–W6 | 已有 routing 候選輸入與探索報告；BFI 盤中時間、歷史市值等來源仍有資格／覆蓋限制，P1 明示排除 BFI 與 Yahoo。 | 探索已執行；不表示完整來源或正式資格已通過。 |
 | 投組淨績效 | 公司行動調整後每日價格、可交易／成交／成本與 benchmark 開盤口徑未閉環。 | 阻塞 P1 淨績效、drawdown 與 MDD；不阻塞特徵矩陣或資料載入檢查。 |
 | Top-150 外推 | 母體不是歷史台灣 50／中型 100 成分名單，0050 排除敏感度仍需預註冊。 | 不阻塞 Top-150 限定探索；阻塞市場代表性主張。 |
 
@@ -99,7 +101,7 @@ Google 的 [Colab FAQ](https://research.google.com/colaboratory/faq.html) 說明
 
 | 方式 | 適用與限制 | 本機現況／下一步 |
 |---|---|---|
-| [Google Colab CLI](https://github.com/googlecolab/google-colab-cli) | 官方 CLI 可建立遠端 runtime、執行程式與管理檔案；完成認證後，日常流程可用命令驅動，無須模擬點擊。官方目前只支援 Linux／macOS；runtime／額度仍受可用性限制。 | 本機為 Windows，尚無 `colab` 命令；可先唯讀確認是否有可用 WSL Linux 或其他 Linux 主機。本次 WSL 清單命令回報 access denied，故是否存在可用 distro 未知。CLI、認證與雲端 session 均未配置或驗證。 |
+| [Google Colab CLI](https://github.com/googlecolab/google-colab-cli) | 可命令驅動遠端 runtime，實際版本、runtime／額度仍須核對。 | P1 交接記錄 WSL CLI 建立兩個 Colab session，透過本機同步路徑保存並續跑；該次 VM Drive FUSE 未掛載。目前登入、版本與 session 狀態未重查。 |
 | [Google Colab MCP](https://github.com/googlecolab/colab-mcp) | 本地 agent 與瀏覽器中 Colab session 的橋接，不必以 UI 自動化逐個操作 cell，但仍依賴瀏覽器 session；客戶端需支援 `notifications/tools/list_changed`，官方列 Gemini CLI、Claude Code、Windsurf，未列 Codex，Codex 相容性須實測。 | 本 session 未提供 Colab MCP 工具；本機有 `uv`／`uvx`，但沒有檢驗 MCP 安裝、Python ≥3.13、授權或連線。不得把工具存在與 account 能用混為一談。 |
 | 既有 notebook 手動操作 | 需在瀏覽器開啟 notebook 與操作，作相容性 fallback | 目前可供合成示範，真實資料 runner 仍缺；不代表已完成遠端自動執行。 |
 
@@ -120,10 +122,10 @@ Notebook、CLI 輸出、日誌、錯誤訊息與自動保存的 cell output 皆�
 | 階段 | 交付 | 通過條件／目前狀態 |
 |---|---|---|
 | 0 治理 | 來源／衍生／雲端權利矩陣、歷史區間使用清冊、時鐘及版本清冊 | 有具名依據；目前 Yahoo 時鐘、授權與雲端用途未證明 |
-| 1 工程 | 合成 fixture、as-of join、切分及計算器測試，Colab smoke 與中斷續跑 | 假日、DST、提早收盤、晚到／修訂、缺值、同日洩漏及 identity mismatch 均可重現拒絕或正確處理；目前待實作 |
-| 2 資料與 runner | 各來源可使用性報告、凍結台股 v8／美股旁表、真實資料 runner | v8、Yahoo sidecar v1、action/label disposition v3 與 E0–E3 v4 已 hash-pin；v4 獨立讀回 453,450 列、30 個特徵欄、439,927 筆 E0–E3 paired feature candidates、0 筆 label-eligible，並按 `sample_id` 接入 7 筆 5314 精確面額修正候選，保留成熟時間及來源 audit。全域公司行動來源覆蓋與 label-comparability 仍 false；不得把配對候選稱為合格標籤。全樣本納入／裁決 audit 與 Yahoo 來源追溯表不進模型特徵；raw path、action、TWSE、halt/resume companions 分別 hash-pin，但仍不具還原總報酬、每日可交易或成本資格。v8 固定 ZIP 的獨立 validator 已本機 87/87 項通過。Yahoo availability、日曆與 max-age 仍未知；Colab real-data runner／訓練流程仍待實作。validator 不等於來源、PIT、標籤或訓練資格 |
-| 3 預註冊與實驗 | 版本化配置、E0–E3 配對結果與全數失敗紀錄 | 相同有效樣本及 folds、時間隔離與主要指標可獨立重算；目前 not run |
-| 4 決策與複核 | 原始 scorecard、限制、獨立驗證意見 | 審核是否值得進入路由研究；無權自動升格正式決策 |
+| 1 工程 | 合成 fixture、as-of join、切分及計算器測試，Colab smoke 與中斷續跑 | 合成及真實資料 smoke 有保存報告；P1 交接記錄一次跨 session 恢復及 seed mismatch 拒絕。假日、DST、提早收盤、晚到／修訂等完整情境尚未由本次獨立驗證。 |
+| 2 資料與 runner | 各來源可使用性報告、凍結輸入與真實資料 runner | v4 曾獨立讀回 453,450 列、30 特徵、0 正式合格標籤；v8 validator 87/87。後續 v5／v7 runner 和探索報告已存在；來源權利、Yahoo availability、日曆與 max-age、公司行動覆蓋及標籤可比性仍待各自核對。validator 不授來源、PIT 或正式資格。 |
+| 3 預註冊與實驗 | 版本化配置、E0–E3 配對結果與全數失敗紀錄 | 已保存 v5／v7 探索報告；預註冊時序、共同樣本、fold 與主要指標仍須獨立重算核對，不能標成正式驗收。 |
+| 4 決策與複核 | 原始 scorecard、限制、獨立驗證意見 | routing 探索已有報告；仍須按來源資格及實驗證據獨立複核，無權自動升格正式決策。 |
 
 **獨立驗證者檢查清單**：
 

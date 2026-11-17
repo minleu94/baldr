@@ -32,6 +32,38 @@ from baldr_arena.arena_offline_skeleton import (
     validate_synthetic_bundle,
 )
 from baldr_arena.purged_walk_forward import PurgedWalkForwardSplitter
+from baldr_arena.cross_market_v5_loader import (
+    EXPECTED_BUNDLE_V5_SHA256,
+    load_cross_market_v5_bundle,
+)
+from baldr_arena.cross_market_v7_loader import (
+    EXPECTED_BUNDLE_V7_SHA256,
+    load_cross_market_v7_bundle,
+)
+from baldr_arena.e0_e3_experiment_runner import (
+    get_optional_gpu_extra_model,
+    get_preregistered_cpu_models,
+    run_e0_e3_walk_forward_experiment,
+    run_real_data_smoke_test,
+)
+from baldr_arena.e0_e3_v7_experiment_runner import (
+    DEFAULT_V7_RUN_ID,
+    compare_include_vs_exclude_905_reports,
+    get_v7_corrected_cpu_models,
+    get_v7_optional_gpu_extra_model,
+    run_v7_e0_e3_walk_forward_experiment,
+    run_v7_real_data_smoke_test,
+)
+from baldr_arena.w_routing_v7_loader import (
+    EXPECTED_COMPANION_BUNDLE_SHA256,
+    load_routing_v7_bundles,
+)
+from baldr_arena.w_routing_v7_runner import (
+    DEFAULT_ROUTING_V7_RUN_ID,
+    run_routing_cadence_experiment,
+    run_routing_v7_full_experiment,
+    run_routing_v7_smoke_test,
+)
 
 
 def get_runtime_environment_info() -> Dict[str, Any]:
@@ -212,15 +244,381 @@ def run_experiment(
     return scorecard
 
 
+def run_real_v5_mode(
+    *,
+    mode: str,
+    bundle_zip_path: str,
+    expected_sha256: str = EXPECTED_BUNDLE_V5_SHA256,
+    checkpoint_dir: str = "e0_e3_checkpoints",
+    output_scorecard: str = "e0_e3_experiment_report.json",
+    seed: int = 42,
+    include_gpu_extra: bool = False,
+    run_sensitivity: bool = False,
+) -> Dict[str, Any]:
+    """執行真實資料包 v5 之 smoke test 或首輪 E0–E3 預註冊 Walk-Forward 同場比較。"""
+    print("=" * 72)
+    print(f"Baldr ML Arena - Real-Data E0-E3 Runner (mode={mode})")
+    print("=" * 72)
+
+    t0 = time.perf_counter()
+    dataset = load_cross_market_v5_bundle(
+        bundle_zip_path,
+        expected_bundle_sha256=expected_sha256,
+        verify_audit_sample_ids=True,
+    )
+    load_sec = round(time.perf_counter() - t0, 3)
+    s = dataset.summary
+    print(f"[Verified] Bundle SHA-256: {s.bundle_sha256}")
+    print(f"[Verified] Schema: {s.schema_version} | Load Time: {load_sec}s")
+    print(
+        f"[Verified] Four-State Counts: feature_candidate={s.feature_candidate_present_rows}, "
+        f"scoped_candidate={s.scoped_label_candidate_present_rows}, "
+        f"unresolved={s.unresolved_sample_rows}, formal_eligible={s.formal_label_eligible_rows}"
+    )
+    print(
+        f"[Verified] Late Maturity Exception Preserved: "
+        f"{[f'{x.sample_id} ({x.label_available_at})' for x in s.late_maturity_exceptions]}"
+    )
+
+    if mode == "real-v5-smoke":
+        smoke_dir = Path(checkpoint_dir)
+        smoke_report = run_real_data_smoke_test(
+            dataset,
+            smoke_output_dir=smoke_dir,
+            seed=seed,
+        )
+        out_path = Path(output_scorecard)
+        out_path.parent.mkdir(parents=True, exist_ok=True)
+        out_path.write_text(json.dumps(smoke_report, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+        print(f"[Smoke Passed] Report saved to: {out_path.resolve()}")
+        return smoke_report
+
+    if mode != "real-v5-e0e3":
+        raise ValueError(f"Unsupported real-v5 mode: {mode}")
+
+    models = list(get_preregistered_cpu_models(seed=seed))
+    env_info = get_runtime_environment_info()
+    if include_gpu_extra and env_info.get("cuda_available"):
+        print("[GPU Extra] CUDA detected; appending XGBoost_GPU_Extra as an explicit extra comparison.")
+        models.append(get_optional_gpu_extra_model(seed=seed))
+
+    primary_report = run_e0_e3_walk_forward_experiment(
+        dataset,
+        checkpoint_dir=checkpoint_dir,
+        model_specs=models,
+        exclude_symbol_0050=False,
+        exclude_late_maturity_exception=False,
+        universe_filter_tag="scoped_445867_full",
+        seed=seed,
+    )
+
+    if run_sensitivity:
+        base_ckpt = Path(checkpoint_dir)
+        print("[Sensitivity 1/2] Running E0-E3 excluding 0050 (445,479 rows)...")
+        no_0050_report = run_e0_e3_walk_forward_experiment(
+            dataset,
+            checkpoint_dir=base_ckpt.parent / f"{base_ckpt.name}_no_0050",
+            model_specs=get_preregistered_cpu_models(seed=seed),
+            exclude_symbol_0050=True,
+            exclude_late_maturity_exception=False,
+            universe_filter_tag="scoped_445479_no_0050",
+            seed=seed,
+        )
+        print("[Sensitivity 2/2] Running E0-E3 excluding observed-4763-2025-06-16 (445,866 rows)...")
+        no_late_4763_report = run_e0_e3_walk_forward_experiment(
+            dataset,
+            checkpoint_dir=base_ckpt.parent / f"{base_ckpt.name}_no_late_4763",
+            model_specs=get_preregistered_cpu_models(seed=seed),
+            exclude_symbol_0050=False,
+            exclude_late_maturity_exception=True,
+            universe_filter_tag="scoped_445866_no_late_4763",
+            seed=seed,
+        )
+        primary_report["sensitivity_checks"] = {
+            "exclude_symbol_0050": {
+                "common_scoped_rows_used": no_0050_report["split_audit"]["common_scoped_rows_used"],
+                "excluded_0050_scoped_rows": no_0050_report["split_audit"]["excluded_0050_scoped_rows"],
+                "checkpoint_execution": no_0050_report["checkpoint_execution"],
+                "evaluation_periods": no_0050_report["evaluation_periods"],
+            },
+            "exclude_late_maturity_4763": {
+                "common_scoped_rows_used": no_late_4763_report["split_audit"]["common_scoped_rows_used"],
+                "excluded_late_4763_rows": no_late_4763_report["split_audit"]["excluded_late_4763_rows"],
+                "checkpoint_execution": no_late_4763_report["checkpoint_execution"],
+                "evaluation_periods": no_late_4763_report["evaluation_periods"],
+            },
+        }
+
+    out_path = Path(output_scorecard)
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    out_path.write_text(json.dumps(primary_report, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    print(f"[Completed] Saved full E0-E3 experiment report to: {out_path.resolve()}")
+    return primary_report
+
+
+def run_real_v7_mode(
+    *,
+    mode: str,
+    bundle_zip_path: str,
+    expected_sha256: str = EXPECTED_BUNDLE_V7_SHA256,
+    run_id: str = DEFAULT_V7_RUN_ID,
+    checkpoint_dir: str = "e0_e3_v7_checkpoints",
+    output_scorecard: str = "e0_e3_v7_experiment_report.json",
+    seed: int = 42,
+    include_gpu_extra: bool = False,
+    run_sensitivity: bool = False,
+) -> Dict[str, Any]:
+    """執行真實資料包 v7 之 smoke test 或修正版 E0–E3 Walk-Forward 同場比較。"""
+    print("=" * 72)
+    print(f"Baldr ML Arena - Real-Data E0-E3 v7 Runner (mode={mode}, run_id={run_id})")
+    print("=" * 72)
+
+    t0 = time.perf_counter()
+    dataset = load_cross_market_v7_bundle(
+        bundle_zip_path,
+        expected_bundle_sha256=expected_sha256,
+        verify_audit_sample_ids=True,
+    )
+    load_sec = round(time.perf_counter() - t0, 3)
+    s = dataset.summary
+    print(f"[Verified] Bundle SHA-256: {s.bundle_sha256}")
+    print(f"[Verified] Schema: {s.schema_version} | Load Time: {load_sec}s")
+    print(
+        f"[Verified] Four-State Counts: feature_candidate={s.feature_candidate_present_rows}, "
+        f"scoped_candidate={s.scoped_label_candidate_present_rows}, "
+        f"unresolved={s.unresolved_sample_rows}, formal_eligible={s.formal_label_eligible_rows}, "
+        f"factor_one_905_rows={s.factor_one_905_rows}"
+    )
+    print(
+        f"[Verified] Late Maturity Exception Preserved: "
+        f"{[f'{x.sample_id} ({x.label_available_at})' for x in s.late_maturity_exceptions]}"
+    )
+
+    if mode == "real-v7-smoke":
+        smoke_dir = Path(checkpoint_dir)
+        smoke_report = run_v7_real_data_smoke_test(
+            dataset,
+            smoke_output_dir=smoke_dir,
+            run_id=f"{run_id}_smoke",
+            seed=seed,
+        )
+        out_path = Path(output_scorecard)
+        out_path.parent.mkdir(parents=True, exist_ok=True)
+        out_path.write_text(json.dumps(smoke_report, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+        print(f"[v7 Smoke Passed] Report saved to: {out_path.resolve()}")
+        return smoke_report
+
+    if mode != "real-v7-e0e3":
+        raise ValueError(f"Unsupported real-v7 mode: {mode}")
+
+    models = list(get_v7_corrected_cpu_models(seed=seed))
+    env_info = get_runtime_environment_info()
+    if include_gpu_extra and env_info.get("cuda_available"):
+        print("[GPU Extra] CUDA detected; appending XGBoost_GPU_Extra as an explicit extra comparison.")
+        models.append(get_v7_optional_gpu_extra_model(seed=seed))
+
+    primary_report = run_v7_e0_e3_walk_forward_experiment(
+        dataset,
+        checkpoint_dir=checkpoint_dir,
+        run_id=run_id,
+        model_specs=models,
+        exclude_905_factor_one_labels=False,
+        exclude_symbol_0050=False,
+        exclude_late_maturity_exception=False,
+        candidate_universe_policy="full_top150_candidates_460950",
+        label_availability_policy="include_all_scoped_454426",
+        seed=seed,
+    )
+
+    if run_sensitivity:
+        base_ckpt = Path(checkpoint_dir)
+        print("[Sensitivity 1/3] Running E0-E3 v7 excluding 905 factor-1 assumed rows (recomputed_202312_hole_endpoint_v12_contract)...")
+        no_905_report = run_v7_e0_e3_walk_forward_experiment(
+            dataset,
+            checkpoint_dir=base_ckpt.parent / f"{base_ckpt.name}_exclude_905",
+            run_id=f"{run_id}_exclude_905",
+            model_specs=models,
+            exclude_905_factor_one_labels=True,
+            exclude_symbol_0050=False,
+            exclude_late_maturity_exception=False,
+            candidate_universe_policy="full_top150_candidates_460950",
+            label_availability_policy="exclude_905_factor_one_453521",
+            seed=seed,
+        )
+        print("[Sensitivity 2/3] Running E0-E3 v7 excluding symbol 0050...")
+        no_0050_report = run_v7_e0_e3_walk_forward_experiment(
+            dataset,
+            checkpoint_dir=base_ckpt.parent / f"{base_ckpt.name}_exclude_0050",
+            run_id=f"{run_id}_exclude_0050",
+            model_specs=get_v7_corrected_cpu_models(seed=seed),
+            exclude_905_factor_one_labels=False,
+            exclude_symbol_0050=True,
+            exclude_late_maturity_exception=False,
+            candidate_universe_policy="exclude_0050_candidates_460509",
+            label_availability_policy="include_all_scoped_no_0050_454038",
+            seed=seed,
+        )
+        print("[Sensitivity 3/3] Running E0-E3 v7 excluding observed-4763-2025-06-16...")
+        no_late_4763_report = run_v7_e0_e3_walk_forward_experiment(
+            dataset,
+            checkpoint_dir=base_ckpt.parent / f"{base_ckpt.name}_exclude_late_4763",
+            run_id=f"{run_id}_exclude_late_4763",
+            model_specs=get_v7_corrected_cpu_models(seed=seed),
+            exclude_905_factor_one_labels=False,
+            exclude_symbol_0050=False,
+            exclude_late_maturity_exception=True,
+            candidate_universe_policy="full_top150_candidates_460950",
+            label_availability_policy="exclude_late_4763_454425",
+            seed=seed,
+        )
+        primary_report["factor_one_905_comparison"] = compare_include_vs_exclude_905_reports(
+            primary_report,
+            no_905_report,
+        )
+        primary_report["sensitivity_checks"] = {
+            "exclude_factor_one_assumed_905": {
+                "run_id": no_905_report["run_id"],
+                "split_audit": no_905_report["split_audit"],
+                "checkpoint_execution": no_905_report["checkpoint_execution"],
+                "evaluation_periods": no_905_report["evaluation_periods"],
+            },
+            "exclude_symbol_0050": {
+                "run_id": no_0050_report["run_id"],
+                "split_audit": no_0050_report["split_audit"],
+                "checkpoint_execution": no_0050_report["checkpoint_execution"],
+                "evaluation_periods": no_0050_report["evaluation_periods"],
+            },
+            "exclude_late_maturity_4763": {
+                "run_id": no_late_4763_report["run_id"],
+                "split_audit": no_late_4763_report["split_audit"],
+                "checkpoint_execution": no_late_4763_report["checkpoint_execution"],
+                "evaluation_periods": no_late_4763_report["evaluation_periods"],
+            },
+        }
+
+    out_path = Path(output_scorecard)
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    out_path.write_text(json.dumps(primary_report, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    print(f"[Completed] Saved full E0-E3 v7 experiment report to: {out_path.resolve()}")
+    return primary_report
+
+
+def run_routing_v7_mode(
+    *,
+    mode: str,
+    bundle_root: str,
+    run_id: str,
+    checkpoint_dir: str,
+    output_scorecard: str,
+    cadence: str = "both",
+    seed: int = 42,
+    run_sensitivity: bool = False,
+) -> Dict[str, Any]:
+    """Execute P1 Workflow Topologies Routing Arena on verified v7 + W1..W5 companion packs."""
+    print(f"[Load] Verifying & loading v7 + companion packs from: {bundle_root}")
+    routing_data = load_routing_v7_bundles(bundle_root, expected_hashes=EXPECTED_COMPANION_BUNDLE_SHA256)
+    print(
+        f"[Loaded] rows={len(routing_data.v7.all_sample_ids):,}, "
+        f"features={len(routing_data.routing_feature_names)}, "
+        f"w3_usable={int(routing_data.all_w3_risk20_usable_mask.sum()):,}"
+    )
+
+    if mode in ("real-routing-v7-smoke", "real-cadence-v7-smoke"):
+        smoke_rep = run_routing_v7_smoke_test(
+            routing_data,
+            smoke_output_dir=checkpoint_dir,
+            run_id=run_id,
+            seed=seed,
+        )
+        out_path = Path(output_scorecard)
+        out_path.parent.mkdir(parents=True, exist_ok=True)
+        out_path.write_text(json.dumps(smoke_rep, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+        print(f"[Completed] Saved routing smoke report to: {out_path.resolve()}")
+        return smoke_rep
+
+    primary_report = run_routing_cadence_experiment(
+        routing_data,
+        checkpoint_dir=checkpoint_dir,
+        run_id=run_id,
+        cadence=cadence,
+        seed=seed,
+    )
+    if run_sensitivity:
+        base_ckpt = Path(checkpoint_dir)
+        print("[Sensitivity 1/2] Running routing arena excluding 905 factor-1 assumed rows...")
+        no_905 = run_routing_v7_full_experiment(
+            routing_data,
+            checkpoint_dir=base_ckpt / "sensitivity_exclude_905",
+            run_id=f"{run_id}_exclude_905",
+            cadence="annual",
+            seed=seed,
+            exclude_905_factor_one_labels=True,
+        )
+        print("[Sensitivity 2/2] Running routing arena excluding symbol 0050...")
+        no_0050 = run_routing_v7_full_experiment(
+            routing_data,
+            checkpoint_dir=base_ckpt / "sensitivity_exclude_0050",
+            run_id=f"{run_id}_exclude_0050",
+            cadence="annual",
+            seed=seed,
+            exclude_symbol_0050=True,
+        )
+        primary_report["sensitivity_checks"] = {
+            "exclude_factor_one_assumed_905": {
+                "run_id": no_905["run_id"],
+                "split_audit": no_905["split_audit"],
+                "evaluation_periods": no_905["evaluation_periods"],
+            },
+            "exclude_symbol_0050": {
+                "run_id": no_0050["run_id"],
+                "split_audit": no_0050["split_audit"],
+                "evaluation_periods": no_0050["evaluation_periods"],
+            },
+        }
+
+    out_path = Path(output_scorecard)
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    out_path.write_text(json.dumps(primary_report, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    print(f"[Completed] Saved routing v7 cadence report to: {out_path.resolve()}")
+    return primary_report
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    out_path.write_text(json.dumps(primary_report, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    print(f"[Completed] Saved routing v7 report to: {out_path.resolve()}")
+    return primary_report
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description="Run Baldr ML Arena offline experiment")
     parser.add_argument(
         "--mode",
-        choices=["synthetic-demo"],
+        choices=[
+            "synthetic-demo",
+            "real-v5-smoke",
+            "real-v5-e0e3",
+            "real-v7-smoke",
+            "real-v7-e0e3",
+            "real-routing-v7-smoke",
+            "real-routing-v7",
+            "real-cadence-v7-smoke",
+            "real-cadence-v7",
+        ],
         required=True,
-        help="Explicitly opt into synthetic demo training; real bundles are validate-only elsewhere.",
+        help="Execution mode.",
     )
-    parser.add_argument("--data-path", "-d", type=str, default=None, help="Path to a synthetic bundle JSON")
+    parser.add_argument("--data-path", "-d", type=str, default=None, help="Path to synthetic JSON or real v5/v7 bundle ZIP")
+    parser.add_argument("--bundle-root", type=str, default="output", help="Directory holding v7 & W1..W5 companion ZIPs")
+    parser.add_argument(
+        "--expected-sha256",
+        type=str,
+        default=None,
+        help="Expected SHA-256 for real v5 or v7 input bundle ZIP",
+    )
+    parser.add_argument(
+        "--run-id",
+        type=str,
+        default=DEFAULT_V7_RUN_ID,
+        help="Explicit run ID for v7 experiment checkpoint identity",
+    )
     parser.add_argument(
         "--device",
         type=str,
@@ -233,7 +631,7 @@ def main() -> None:
         nargs="+",
         default=["all"],
         choices=["all", "linear", "cascading", "tree"],
-        help="Workflows to run",
+        help="Workflows to run (synthetic-demo mode)",
     )
     parser.add_argument("--checkpoint-dir", "-c", type=str, default=None, help="Directory to store fold checkpoints")
     parser.add_argument("--output-scorecard", "-o", type=str, default="arena_scorecard.json", help="Output JSON path")
@@ -241,8 +639,76 @@ def main() -> None:
     parser.add_argument("--test-dates", type=int, default=5, help="Test dates per fold")
     parser.add_argument("--n-estimators", type=int, default=50, help="Number of estimators for tree model")
     parser.add_argument("--max-depth", type=int, default=4, help="Max depth for tree model")
+    parser.add_argument("--seed", type=int, default=42, help="Random seed for preregistered models and bootstrap")
+    parser.add_argument(
+        "--include-gpu-extra",
+        action="store_true",
+        help="Include XGBoost_GPU_Extra as an explicit additional comparison when CUDA is available",
+    )
+    parser.add_argument(
+        "--cadence",
+        type=str,
+        default="both",
+        choices=["annual", "quarterly", "both"],
+        help="Model update cadence for routing experiment (annual, quarterly, or both)",
+    )
+    parser.add_argument(
+        "--run-sensitivity",
+        action="store_true",
+        help="Run sensitivity checks excluding 0050 and excluding observed-4763-2025-06-16",
+    )
 
     args = parser.parse_args()
+    if args.mode in ("real-v5-smoke", "real-v5-e0e3"):
+        if not args.data_path:
+            raise ValueError("--data-path is required for real-v5-smoke and real-v5-e0e3 modes.")
+        run_real_v5_mode(
+            mode=args.mode,
+            bundle_zip_path=args.data_path,
+            expected_sha256=args.expected_sha256 or EXPECTED_BUNDLE_V5_SHA256,
+            checkpoint_dir=args.checkpoint_dir or ("e0_e3_smoke_out" if args.mode == "real-v5-smoke" else "e0_e3_checkpoints"),
+            output_scorecard=args.output_scorecard,
+            seed=args.seed,
+            include_gpu_extra=args.include_gpu_extra,
+            run_sensitivity=args.run_sensitivity,
+        )
+        return
+
+    if args.mode in ("real-v7-smoke", "real-v7-e0e3"):
+        if not args.data_path:
+            raise ValueError("--data-path is required for real-v7-smoke and real-v7-e0e3 modes.")
+        run_real_v7_mode(
+            mode=args.mode,
+            bundle_zip_path=args.data_path,
+            expected_sha256=args.expected_sha256 or EXPECTED_BUNDLE_V7_SHA256,
+            run_id=args.run_id,
+            checkpoint_dir=args.checkpoint_dir or ("e0_e3_v7_smoke_out" if args.mode == "real-v7-smoke" else "e0_e3_v7_checkpoints"),
+            output_scorecard=args.output_scorecard,
+            seed=args.seed,
+            include_gpu_extra=args.include_gpu_extra,
+            run_sensitivity=args.run_sensitivity,
+        )
+        return
+
+    if args.mode in ("real-routing-v7-smoke", "real-routing-v7", "real-cadence-v7-smoke", "real-cadence-v7"):
+        routing_run_id = (
+            DEFAULT_ROUTING_V7_RUN_ID
+            if args.run_id == DEFAULT_V7_RUN_ID
+            else args.run_id
+        )
+        run_routing_v7_mode(
+            mode=args.mode,
+            bundle_root=args.bundle_root,
+            run_id=routing_run_id,
+            checkpoint_dir=args.checkpoint_dir
+            or ("routing_v7_smoke_out" if "smoke" in args.mode else "routing_v7_checkpoints"),
+            output_scorecard=args.output_scorecard,
+            cadence=args.cadence,
+            seed=args.seed,
+            run_sensitivity=args.run_sensitivity,
+        )
+        return
+
     run_experiment(
         mode=args.mode,
         data_path=args.data_path,

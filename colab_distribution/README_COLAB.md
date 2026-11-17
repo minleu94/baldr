@@ -2,9 +2,9 @@
 
 本指南為 Baldr 離線機器學習競技場移轉至 Google Colab Pro 執行與結果保存之標準作業手冊。
 
-> **現況與待設計分界**：本頁現有 notebook／runner 是合成示範，真實資料只有指定格式的唯讀結構驗證。本機 E0-E3 輸入包 v4 以 v3 為不可變父版，按 `sample_id` 接入 7 筆 5314 精確面額修正；453,450 列、30 個特徵、439,927 個配對特徵候選不變，`paired_e0_e3_label_eligible` 仍為 0。稽核欄不加入模型特徵。loader／builder 沒有訓練、fold、評分或 checkpoint 功能，也尚未整合進 notebook／runner；細節見[跨市場競技場與 Colab 實驗計畫](../docs/01_architecture/ML_ARENA_CROSS_MARKET_COLAB_EXPERIMENT_PLAN.md)。
+> **現況與判讀**：工作樹 runner 已提供合成示範、E0–E3 v5／v7、P1 routing 與 cadence 的真實資料探索模式；已有對應 Colab 報告與 checkpoint，見[執行紀錄對照](../docs/06_qa/ML_ARENA_RUN_EVIDENCE_RECONCILIATION_20261115.md)。它們屬 R-lane 探索，不是正式資格或未觸碰盲測。固定 v4 的 `paired_e0_e3_label_eligible=0`，後繼報告也標示正式標籤合格列 0、歷史 PIT 不合格、淨績效未知；不同 v7 包的名稱不可混用。各來源及衍生資料的雲端用途仍須另核證據。部分程式與本說明為未提交工作樹，實際 notebook／部署版本須按 hash 核對。
 
-> **免模擬點擊的候選入口**：Google [Colab CLI](https://github.com/googlecolab/google-colab-cli) 可命令驅動雲端 runtime，但官方目前不支援原生 Windows；WSL／Linux、登入及 session 尚未驗證。Google [Colab MCP](https://github.com/googlecolab/colab-mcp) 橋接瀏覽器中的 Colab session，Codex 相容與連線尚未驗證。兩者都不代表已取得資料上雲權利或已支援真實資料訓練；詳見[遠端操控選項](../docs/01_architecture/ML_ARENA_CROSS_MARKET_COLAB_EXPERIMENT_PLAN.md#61-遠端操控選項與本機資源界線)。
+> **免模擬點擊入口**：P1 執行交接記錄經 WSL／Colab CLI 使用兩個雲端 session 與本機 Drive 同步路徑續跑；VM 內 Drive FUSE 掛載當次未使用。該次紀錄不保證現在的登入或 session 狀態。Google [Colab MCP](https://github.com/googlecolab/colab-mcp) 的 Codex 相容性仍待驗證；工具可用不代表已取得資料上雲權利。
 
 ---
 
@@ -21,9 +21,12 @@
 | `validate_arena_v8_zip.py` | `colab_distribution/validate_arena_v8_zip.py` | 與固定 v8 資料 ZIP 放在同一個工作目錄 | 固定 v8 ZIP 的 hash、CRC、artifact、矩陣 projection、核心特徵與時間／標籤契約唯讀檢查；不訓練 |
 | v8 開盤回補候選 ZIP | `output/ml_arena_liquid150_open_recovered_20261109_v8/arena_liquid150_full_candidate_matrix_v8.zip` | 本次未建立 Drive 副本 | 含 105 筆新標籤與原件稽核旁表；本機 v8 validator 87 項檢查通過，仍沒有 real-data trainer |
 | E0-E3 Arena 輸入包 v3 | `output/ml_arena_cross_market_e0_e3_input_bundle_20261109_v3/arena_cross_market_e0_e3_input_bundle_v3.zip` | 本次未建立 Drive 副本 | SHA-256 `36d4686b1f0ad37f915c949bcd68886aedd7ce56fa1441318b68bee67e14e3de`；453,450 個樣本、30 個特徵、439,927 個 paired feature candidates、0 個 label-eligible rows；含 TPEx resolution audit 與 5 份 companion hash，不是合格訓練或投組績效資料 |
-| E0-E3 Arena 輸入包 v4（目前候選版） | `output/ml_arena_cross_market_e0_e3_input_bundle_20261109_v4/arena_cross_market_e0_e3_input_bundle_v4.zip` | 本次未建立 Drive 副本 | SHA-256 `a5d41503ebf2c871fb8a8e56f52ee1c6174efff44f1621f206f11f7951b36104`；453,450 列、30 個特徵、439,927 個 paired feature candidates；7 筆 5314 修正已接入、0 個 label-eligible rows。2,008 個雙端有價缺標籤窗口已與封存來源精確對帳，0 命中；權利欄位 audit 的 7,690 個未知樣本／505 個事件也沒有可直接重算條款。仍無真實資料訓練 runner；不代表沒有公司行動或可訓練 |
+| E0-E3 Arena 輸入包 v4（歷史候選版） | `output/ml_arena_cross_market_e0_e3_input_bundle_20261109_v4/arena_cross_market_e0_e3_input_bundle_v4.zip` | 本次未建立 Drive 副本 | SHA-256 `a5d41503ebf2c871fb8a8e56f52ee1c6174efff44f1621f206f11f7951b36104`；453,450 列、30 個特徵、439,927 個 paired feature candidates；7 筆 5314 修正已接入、0 個 label-eligible rows |
+| E0-E3 Arena 輸入包 v5（首輪探索固定版） | `output/ml_arena_cross_market_e0_e3_input_bundle_20261111_v5/arena_cross_market_e0_e3_input_bundle_v5.zip` | `MyDrive/Colab Notebooks/arena_cross_market_e0_e3_input_bundle_v5.zip` | SHA-256 `69255f81af7db5f4b0bf038bb9cfbb2f2e0740260d919271aad0af0d4ba5da74`；453,450 列、30 個特徵、445,867 列 scoped 探索候選標籤、7,583 列未解、0 列正式 `label-eligible`；保留 `observed-4763-2025-06-16` (`2025-07-15T23:59:59+08:00`) 較晚成熟時間戳 |
+| E0-E3 Arena 輸入包 v7（方法論修正版探索輸入） | `output/ml_arena_cross_market_e0_e3_input_bundle_20261111_v7/arena_cross_market_e0_e3_input_bundle_v7.zip` | `MyDrive/Colab Notebooks/arena_cross_market_e0_e3_input_bundle_v7.zip` | SHA-256 `f4eaa4ff83353ae39ca513021276411f61f0c5151ba05113497e67b64846ac6b`；460,950 列、30 個特徵、3,073 個決策日（`2014-04-08..2026-11-06`）、454,426 列 scoped 候選、6,524 列未解、0 列正式 `label-eligible`；含 905 列 `recomputed_202312_hole_endpoint_v12_contract` 因子 1 假設標籤，並保留 `observed-4763-2025-06-16` 晚熟時間戳 |
+| `baldr_arena_package.zip` | `colab_distribution/baldr_arena_package.zip` | `MyDrive/Colab Notebooks/baldr_arena_package.zip` | 含 `cross_market_v5_loader.py`、`cross_market_v7_loader.py`、`e0_e3_experiment_runner.py`、`e0_e3_v7_experiment_runner.py`、`w_routing_v7_loader.py`、`w_routing_v7_runner.py`、`run_arena_experiment.py`（支援 `synthetic-demo`、`real-v5-smoke`、`real-v5-e0e3`、`real-v7-smoke`、`real-v7-e0e3`、`real-routing-v7-smoke`、`real-routing-v7`） |
 
-> **新增的本機資料準備產物**：`output/ml_arena_cross_market_yahoo_features_20261109_v1/arena_cross_market_yahoo_features_v1.zip` 含 3,023 個決策日的 Yahoo E1-E3 特徵旁表及 E0-E3 共同樣本報告；E0-E3 v4 將它與 v8、action/label disposition v3 及 5314 修正候選組成 hash-pinned 輸入包。輸入包尚未建立 Drive 副本。Yahoo 特徵是 date-aligned exploratory / not-PIT，439,927 筆配對候選中 0 筆通過標籤可比性 gate；目前 notebook 仍無真實資料訓練模式。詳細欄位、hash 與限制見[Yahoo 旁表報告](../docs/03_data/YAHOO_INDEX_HISTORICAL_RESEARCH_DATASET_20261108.md#2026-11-09-e0-e3-yahoo-指數特徵旁表)與[v4 資料包報告](../docs/03_data/ML_ARENA_HISTORICAL_RESEARCH_DATASET.md#2026-11-09-e0e3-跨市場-arena-輸入包-v4)。
+> **歷史資料準備產物**：Yahoo E1–E3 旁表與 v4 為 2026-11-09 凍結候選；當時有 439,927 筆配對特徵候選、0 筆通過標籤可比性 gate。後續 v5／v7 已產生探索報告，並不改變 v4 或補足 Yahoo 歷史時鐘與用途資格。詳細欄位與限制見[Yahoo 旁表報告](../docs/03_data/YAHOO_INDEX_HISTORICAL_RESEARCH_DATASET_20261108.md#2026-11-09-e0-e3-yahoo-指數特徵旁表)與[v4 資料包報告](../docs/03_data/ML_ARENA_HISTORICAL_RESEARCH_DATASET.md#2026-11-09-e0e3-跨市場-arena-輸入包-v4)。
 
 ---
 
@@ -55,13 +58,83 @@
 
 1. **合成示範 checkpoint**：程式以 workflow／fold 名稱定位 JSON，先寫同目錄暫存檔再替換目標；該操作不保證 Drive 掛載的跨系統持久性，runtime 中斷仍可能失去未回存資料。
 2. **合成示範恢復限制**：目前依 workflow／fold ID 讀取既有檔案，不能據此宣稱已核對資料、程式、環境與設定的完整 identity。設定、程式或資料改變時使用新的 checkpoint 目錄，不重用舊成果。
-3. **真實研究的目標設計，尚未實作**：逐折保存含 manifest、內容 hash 及 identity 的不可變單一歸檔；同 session 重讀只屬初步檢查。Drive `flush_and_unmount()` 可作候選但可能失敗且會卸載；在新 session 重取與驗證資料、程式、環境、配置、fold 及 seed 後才復用，失敗則保留證據、不宣稱已備份。另見[Colab 執行設計](../docs/01_architecture/ML_ARENA_CROSS_MARKET_COLAB_EXPERIMENT_PLAN.md#6-colab-執行設計待實作)。
+3. **真實研究 checkpoint**：P1 交接記錄一次跨 session 封包讀回、56/56 復用、單折重建與 seed 不符拒絕；該次未使用 VM Drive FUSE。這不證明所有封包及中斷情境均通過；後續仍需核對資料、程式、環境、配置、fold、seed 和保存的 hash，失敗時保留證據。完整設計與未驗項見[Colab 執行設計](../docs/01_architecture/ML_ARENA_CROSS_MARKET_COLAB_EXPERIMENT_PLAN.md#6-colab-執行設計待實作)。
 
 ---
 
 ## 4. 真實資料接入狀態與安全邊界
 
-目前 `run_arena_experiment.py` 只訓練合成示範資料，必須明確傳入 `--mode synthetic-demo`。若漏傳模式或指定的資料檔不存在，程式會直接失敗，不會靜默改用合成資料。真實資料另走 `validate_real_bundle.py` 的唯讀驗證路徑；它不訓練、不產生 scorecard 或 checkpoints。
+工作樹 `run_arena_experiment.py` 提供下列示範與探索模式；各輸入版本和執行資格須分別核對，不以驗證器 PASS 推定正式資格：
+- `--mode synthetic-demo`：合成示範資料集訓練。
+- `--mode real-v5-smoke`：載入並驗證固定版本 `arena_cross_market_e0_e3_input_bundle_v5.zip`（SHA-256 `69255f81af7db5f4b0bf038bb9cfbb2f2e0740260d919271aad0af0d4ba5da74`），核對 `observed-4763-2025-06-16` (`2025-07-15T23:59:59+08:00`) 晚熟時間戳邊界，並執行單折 (`fold-2024`) 真實資料 Smoke Test 與 Checkpoint 身分防誤用測試。
+- `--mode real-v5-e0e3`：在 445,867 列共同 scoped 探索候選樣本（排除 7,583 列未解樣本，`formal label-eligible = 0`，`2025 = development_only`，`holdout = unavailable`）上執行 E0–E3 預註冊 Purged Walk-Forward 同場比較（CPU `Ridge` 與 `HistGradientBoosting`，以及 CUDA 可用時之選配 `XGBoost_GPU_Extra` 附加對照）。
+
+```bash
+# 1. 真實資料 v5 Smoke Test
+python run_arena_experiment.py --mode real-v5-smoke \
+  --data-path /content/baldr_arena_run/input/arena_cross_market_e0_e3_input_bundle_v5.zip \
+  --expected-sha256 69255f81af7db5f4b0bf038bb9cfbb2f2e0740260d919271aad0af0d4ba5da74 \
+  --checkpoint-dir /content/baldr_arena_run/e0_e3_smoke_out \
+  --output-scorecard /content/baldr_arena_run/e0_e3_smoke_out/real_data_smoke_report.json
+
+# 2. 首輪 E0-E3 預註冊 Walk-Forward 實驗（含 0050 與 4763 晚熟列敏感度檢查）
+python run_arena_experiment.py --mode real-v5-e0e3 \
+  --data-path /content/baldr_arena_run/input/arena_cross_market_e0_e3_input_bundle_v5.zip \
+  --expected-sha256 69255f81af7db5f4b0bf038bb9cfbb2f2e0740260d919271aad0af0d4ba5da74 \
+  --checkpoint-dir /content/baldr_arena_run/e0_e3_checkpoints \
+  --output-scorecard /content/baldr_arena_run/e0_e3_experiment_report.json \
+  --include-gpu-extra \
+  --run-sensitivity
+
+# 3. 修正版真實資料 v7 Smoke Test（先對每日完整 150 檔候選排名選 Top-20、關閉 HGB 隨機 early stopping、初始訓練滿五年）
+python run_arena_experiment.py --mode real-v7-smoke \
+  --data-path /content/baldr_arena_run/input/arena_cross_market_e0_e3_input_bundle_v7.zip \
+  --expected-sha256 f4eaa4ff83353ae39ca513021276411f61f0c5151ba05113497e67b64846ac6b \
+  --run-id baldr_e0e3_v7_corrected_20261111_r1 \
+  --checkpoint-dir /content/baldr_arena_run/e0_e3_v7_smoke_out \
+  --output-scorecard /content/baldr_arena_run/e0_e3_v7_smoke_out/real_data_v7_smoke_report.json
+
+# 4. 修正版 E0-E3 v7 Walk-Forward 實驗（含 905 筆因子 1 假設標籤包含 vs. 排除比較、保存逐股 predictions/*.csv.gz）
+python run_arena_experiment.py --mode real-v7-e0e3 \
+  --data-path /content/baldr_arena_run/input/arena_cross_market_e0_e3_input_bundle_v7.zip \
+  --expected-sha256 f4eaa4ff83353ae39ca513021276411f61f0c5151ba05113497e67b64846ac6b \
+  --run-id baldr_e0e3_v7_corrected_20261111_r1 \
+  --checkpoint-dir /content/baldr_arena_run/e0_e3_v7_checkpoints \
+  --output-scorecard /content/baldr_arena_run/e0_e3_v7_experiment_report.json \
+  --include-gpu-extra \
+  --run-sensitivity
+
+# 5. P1 Workflow Topologies Routing Arena Smoke Test（v7 + W1..W5 companion packs，排除 PIT 未合格 BFI82U 與 Yahoo 美股）
+python run_arena_experiment.py --mode real-routing-v7-smoke \
+  --bundle-root /content/baldr_arena_run/input \
+  --run-id baldr_p1_workflow_routing_v7_20261112_r1 \
+  --checkpoint-dir /content/baldr_arena_run/routing_smoke_out \
+  --output-scorecard /content/baldr_arena_run/routing_smoke_out/routing_v7_smoke_report.json
+
+# 6. P1 Workflow Topologies Routing Arena 完整 Walk-Forward 實驗（C0, C1, W1, W3, W4, W5, W2_OOF, W6_OOF）
+python run_arena_experiment.py --mode real-routing-v7 \
+  --bundle-root /content/baldr_arena_run/input \
+  --run-id baldr_p1_workflow_routing_v7_20261112_r1 \
+  --checkpoint-dir /content/baldr_arena_run/routing_ckpts \
+  --output-scorecard /content/baldr_arena_run/routing_v7_experiment_report.json \
+  --run-sensitivity
+
+# 7. P1 Cadence Routing Arena Smoke Test（年度與季度單折快速冒煙測試）
+python run_arena_experiment.py --mode real-cadence-v7-smoke \
+  --bundle-root /content/baldr_arena_run/input \
+  --run-id baldr_p1_cadence_routing_v7_20261114_r1 \
+  --checkpoint-dir /content/baldr_arena_run/cadence_smoke_out \
+  --output-scorecard /content/baldr_arena_run/cadence_smoke_out/cadence_v7_smoke_report.json
+
+# 8. P1 Cadence Routing Arena 完整 Walk-Forward 實驗（年度 vs. 季度更新頻率公平對照，涵蓋 8 系統 × 1,216 日，含配對分解與敏感度檢查）
+python run_arena_experiment.py --mode real-cadence-v7 \
+  --bundle-root /content/baldr_arena_run/input \
+  --cadence both \
+  --run-id baldr_p1_cadence_routing_v7_20261114_r1 \
+  --checkpoint-dir /content/baldr_arena_run/routing_ckpts \
+  --output-scorecard /content/baldr_arena_run/cadence_out/routing_cadence_experiment_report.json \
+  --run-sensitivity
+```
 
 ### v7 Top-150 ZIP：Colab 唯讀結構驗證
 
@@ -76,7 +149,7 @@ python validate_arena_v7_zip.py \
 
 驗證器會比對 v7 固定 ZIP SHA-256 `85d20ba6ba82a7e67197571bd3311799c5b3993189f44616173736418d7dcc0c`，檢查 ZIP CRC、manifest/member 雜湊、453,450 列精簡／完整矩陣欄位及逐列契約欄位一致、10 個核心特徵、15:00+08 決策時間、T+1/T+21 session 索引、標籤成熟時刻與 73 列文件補證 sidecar。報告路徑必須事先不存在；工具不會解壓檔案、寫資料庫、連網、訓練或上傳。
 
-`VALIDATE_ONLY_PASS` 只表示這個固定 ZIP 的封裝和列內契約通過檢查。v7 是本機觀測 Top-150 候選，身份主檔仍未補齊；已知含 0050 ETF 的 415 列，不能稱為普通股專用資料包。驗證器也不核驗來源文件真偽、重建特徵或授予訓練資格。Repo 的 `run_arena_experiment.py` 仍只有合成資料訓練路徑；本節只提供真實資料 ZIP 的唯讀檢查，沒有 real-data training runner。
+`VALIDATE_ONLY_PASS` 只表示這個固定 Top-150 v7 ZIP 的封裝和列內契約通過檢查。它含 0050 ETF 的 415 列，不能稱為普通股專用；驗證器不核驗來源真偽、重建特徵或授予訓練資格。本節驗證器不訓練；後來的 E0–E3 v7 是不同版本及格式，須使用其對應 runner 與 hash。
 
 ### v8 Top-150 開盤回補候選資料包
 
@@ -94,7 +167,7 @@ TWSE TWTB8U／TWTCAU 參考事件另有本機 crosswalk v3：`output/ml_arena_li
 
 本機資料包為 `output/ml_arena_liquid150_open_recovered_20261109_v8/arena_liquid150_full_candidate_matrix_v8.zip`，SHA-256 `f2c7c8dd0163dddd9200c3645e5eeae2ff30812215838fc734f265477ed4b103`。v8 由 v7 衍生，新增 105 筆 gross 標籤，仍有 2,683 筆標籤缺值；2,008 筆雖有雙端開盤，因列出的行動來源沒有匹配事件而保留缺值。封裝同時保存查詢回應 journal、端點候選、因子來源檔與稽核 manifest。
 
-建置收據 `output/ml_arena_liquid150_open_recovered_20261109_v8/build_receipt.json` 記錄 ZIP CRC、453,450 列完整／精簡矩陣 projection、105 筆標籤讀回及 v7 核心特徵／非目標串流一致。v8 固定版另由 `validate_arena_v8_zip.py` 核對 SHA-256 `f2c7c8dd0163dddd9200c3645e5eeae2ff30812215838fc734f265477ed4b103`、ZIP／artifact 完整性、53 欄 compact 對 120 欄 full 的逐列投影、10 個核心特徵、決策時間、交易日序列、標籤狀態及成熟時間；2026-11-09 本機讀回 87/87 項通過。`validate_arena_v7_zip.py` 的預期 SHA 固定為 v7，不能用來驗證 v8。`run_arena_experiment.py` 仍只有 `synthetic-demo` 訓練模式；v8 是資料候選包，並未在 Colab 訓練或上傳。
+建置收據 `output/ml_arena_liquid150_open_recovered_20261109_v8/build_receipt.json` 記錄 ZIP CRC、453,450 列完整／精簡矩陣 projection、105 筆標籤讀回及 v7 核心特徵／非目標串流一致。v8 固定版另由 `validate_arena_v8_zip.py` 核對 SHA-256 `f2c7c8dd0163dddd9200c3645e5eeae2ff30812215838fc734f265477ed4b103`、ZIP／artifact 完整性、53 欄 compact 對 120 欄 full 的逐列投影、10 個核心特徵、決策時間、交易日序列、標籤狀態及成熟時間；2026-11-09 本機讀回 87/87 項通過。`validate_arena_v7_zip.py` 的預期 SHA 固定為 v7，不能用來驗證 v8。v8 資料整備當次未訓練或上傳；後續 E0–E3 v5／v7 探索實驗另見[執行紀錄對照](../docs/06_qa/ML_ARENA_RUN_EVIDENCE_RECONCILIATION_20261115.md)。
 
 取得資料來源與衍生資料的外部傳輸／雲端處理權限後，才可在 Colab runtime 執行同一份唯讀驗證器；驗證報告路徑必須事先不存在：
 

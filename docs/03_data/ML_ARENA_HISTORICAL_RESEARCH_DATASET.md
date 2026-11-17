@@ -1,5 +1,7 @@
 # 長歷史 ML 競技場研究候選資料包
 
+> **後續執行現況（2026-11-15 核對）**：本文按資料包建立時間保存「當次未訓練／未上傳」的歷史敘述。後續 E0–E3 v5／v7、P1 routing 與 cadence 已產生 Colab 探索報告；不同包的 v7 不是同一檔。結果仍為 not-PIT、正式標籤合格列 0、holdout unavailable、淨績效 unknown，詳[執行紀錄對照](../06_qa/ML_ARENA_RUN_EVIDENCE_RECONCILIATION_20261115.md)。工作樹 runner 已提供真實資料探索模式；本文舊版 synthetic-only 狀態只適用原記錄時點。資料補入正式庫不會改變既有固定包。
+
 > 狀態：全體本機 observed-symbol 特徵／標籤矩陣為 v12；Top-150 直接載入候選最新版本為 v8。v12 涵蓋 2,218 個本機觀測代號、5,293,734 列樣本，其中 2,215 個代號有矩陣列；價量＋市場寬度候選 4,379,192 列。v7 父包與 v3–v6 歷史版本均保留。v8 只把 105 筆通過端點／行動因子條件的候選標籤補入；它不是全公司行動覆蓋或歷史全市場可交易母體。
 
 ## 目前產物
@@ -28,7 +30,7 @@ v8 T86 收集涵蓋 2014-01-02 至 2026-11-06 的 3,133/3,133 個 TWSE 交易日
 | `daily_prices` | 5,384,328 列、2,218 個本機觀測代號；2014-01-02–2026-11-06 | 原始 OHLCV、成交額與價差；不含 DB 預算技術指標。開高低收各有 1,916 個 SQL NULL，另各有 15,445 個空白／`--` 佔位值。 |
 | TAIEX `market_indices` | 3,133 日；2014-01-02–2026-11-06 | OHLC／成交量可用；`漲跌點數` 與 `漲跌百分比` 欄全數 NULL。 |
 | 月營收 | 251,949 列、1,867 個來源鍵；2014-04–2026-09 | 保留 `announced_date`、`available_date`、source version、quality；719 列缺 `announced_date`。 |
-| 季報／基本面項目 | 1,645,555 列、1,567 個來源鍵；2014-Q2–2024-Q1 | 原始 period、available date、source version 與 quality 都隨列保存；1,645,555 列均缺 `announced_date`。 |
+| 季報／基本面項目 | 1,703,143 列；2014-Q2–2026-Q2 | 舊資料 1,645,555 列仍缺 `announced_date` 且為 degraded；另有 2330／2026-Q2 的 166 列及 Round6 57,422 列 PDF-bound `observed` 項目，其中最新統計含 344 列英文附件代碼／金額 alias、37 列 aggregate 與 2 列缺碼 direct 唯一裁決；其他來源分類、basis、PDF SHA、T57 listing SHA 與可得日見具名 QA。不推定為歷史 T164 PIT，亦尚未併入 arena 矩陣。 |
 | 個股法人 | 229,472 列；2026-08-26–2026-09-08，共 10 日 | 保留各法人買賣欄、日期、source version、quality、`observed_at`；所有 229,472 列缺 `available_date`。37,519 是表內不同 `stock_code` 字串數，不代表驗證過的股票檔數。 |
 | 融資融券 | 22,163 列；同為 10 日 | 所有列缺 `available_date`；`financing` 與 `securities_lending` 各 22,163 列為 NULL。 |
 | TDCC 持股級距 | 4,047 列；2026-09-04 單日 | 所有列 `quality=degraded`；保留原始級距、available／observed 欄位，不供長歷史特徵。 |
@@ -74,7 +76,7 @@ Colab 離線包位於 `output/ml_arena_observed_population_20261108_v10/arena_ob
 
 主特徵與兩組月營收欄位列在 ZIP `manifest.json` 的 `feature_id_sets`；決策時間為每日 15:00+08:00。總報酬 benchmark 開盤由官方 TRI 收盤與 TAIEX 同日 OHLC 推導，是開盤代理，不是官方直接提供的開盤欄。缺值留空，不以 0 代替。
 
-**仍缺的資料欄位／範圍**：公司行動目前僅涵蓋 manifest 列出的除權息與減資結果；股票分割／反向分割及面額變更未納入，因此標籤仍屬事件來源範圍受限的候選。交易成本、滑價、停牌／漲跌停成交可行性欄位未建。季報原始公告時間全缺、未併入矩陣；個股法人長歷史目前只有 T86 原件 sidecar，既有來源只有近期 10 個交易日且缺 `available_date`。月營收 719 列缺公告日，嚴格 available-date 口徑可用列數較少。歷史上市櫃存活／下市母體也未由本機 2,218 個代號代替。
+**仍缺的資料欄位／範圍**：公司行動目前僅涵蓋 manifest 列出的除權息與減資結果；股票分割／反向分割及面額變更未納入，因此標籤仍屬事件來源範圍受限的候選。交易成本、滑價、停牌／漲跌停成交可行性欄位未建。舊歷史季報列仍缺公告時間；2330／2026-Q2 的 166 筆及 Round6 的 57,422 筆 PDF-bound 正式項目尚未併入或驗證這份矩陣，不能視為既有 arena 特徵已補齊。Round6 另有 2,092 列 canonical direct／sign-difference 列項因代碼或精確映射不足而隔離（1,859 direct、233 sign-difference），另有 802 列符號差異替代 basis 未選；另有 1,086 列 alias 隔離、4,874 列 canonical aggregate 隔離；zero_vs_dash 與 unprinted/note-only 列項也仍待逐類處理；2,716 列 alias 已依官方 PDF 科目代碼／列項金額證據回填。個股法人長歷史目前只有 T86 原件 sidecar，既有來源只有近期 10 個交易日且缺 `available_date`。月營收 719 列缺公告日，嚴格 available-date 口徑可用列數較少。歷史上市櫃存活／下市母體也未由本機 2,218 個代號代替。
 
 本次只產生資料包與完成讀回 QA，未訓練、未上傳 Colab／Drive、未寫正式資料庫，也未呼叫 Gemini／AGY。
 
@@ -101,7 +103,7 @@ Colab 離線包位於 `output/ml_arena_observed_population_20261108_v10/arena_ob
 **目前仍缺的欄位／可選資料組**：
 
 - 月營收嚴格特徵 `monthly_revenue_yoy_bp` 在 5,123,481 列為 missing；公告日代理特徵在 941,251 列為 missing。核心價量組不依賴月營收，因此可先用 4,379,192 列跑第一階段候選實驗。
-- T86 長歷史原件已隨 ZIP 封存，但還沒有併入逐股矩陣特徵；季報原件的 1,645,555 列均缺公告日，尚無可用季報特徵。融資融券只有近期 10 日且多個欄位為 NULL；TDCC 為 degraded 單日；分點資料缺可用來源時鐘且數值有大量 NULL；估值只有零星期間。
+- T86 長歷史原件已隨 ZIP 封存，但還沒有併入逐股矩陣特徵；舊季報原件的 1,645,555 列（2014-Q2–2024-Q1）均缺公告日。另有 2330／2026-Q2 的 166 筆及 Round6 的 57,422 筆 T57 PDF-bound 項目已進正式基本面表，但沒有加入本 v12 矩陣或驗證為 arena 特徵；Round6 另有 1,859 列 direct 項目缺穩定代碼映射或 PDF 逐列證據待核。融資融券只有近期 10 日且多個欄位為 NULL；TDCC 為 degraded 單日；分點資料缺可用來源時鐘且數值有大量 NULL；估值只有零星期間。
 - 公司行動來源未含股票分割／反向分割與面額變更；4 個 TWSE 減資鍵有重複來源列歧義，影響列不給調整因子；9 個標準化事件列無可用因子。65,759 列持有窗樣本因權利現金對價未知而不產生標籤。這些排除已反映在 `label_status`，不會偽裝成 0 報酬。
 - 母體尚未按台灣 50／中型 100 歷史成分篩選，也未建立歷史下市櫃完整名錄。第一場可直接用 20 日平均成交金額作逐日流動性排序或篩選；篩選規則需在競技場實驗設定中明列。
 
@@ -262,7 +264,7 @@ v6 從 v5 完整矩陣重建精簡檔，避免精簡與完整矩陣標籤不一�
 | 標的身份與種類 | v7 身份旁表有 453,450 列；現況名錄與決策日掛牌日期匹配 431,896 列、1,049 個代號。已確認 0050 ETF 有 415 列（2025-01-10–2026-11-06）。另保存 2014–2026 官方終止事件候選包，共 210 筆事件，其中 2014–2023 為 179 筆。 | 缺完整 `market/venue`、`issuer_episode_id`、`security_type` 及歷史市場有效起訖日；沒有涵蓋全部 1,126 個代號的普通股／ETF／ETN 官方分類清冊。終止事件不含完整掛牌起始、轉板、重新掛牌與代碼重用沿革。 | 核心價量欄可作本機觀測流動證券研究；目前不能稱為上市普通股資料包。僅剔除已知 0050 也不能證明其餘代號都是普通股。 |
 | 逐日交易狀態 | 價格列與成交金額可供流動性排序。 | 缺停牌／復牌、漲跌停鎖死、日內不可成交與委託可成交欄位；2024-Q2–2026-Q3 季度名錄只是候選身份，不是日級交易狀態。 | 毛報酬標籤不等於可實際成交的績效。 |
 | 成本與淨績效 | 只有 gross 報酬及 `cost_policy_status`／`execution_feasibility_status`。 | 手續費、交易稅、滑價、最低費與實際成交限制尚無版本化欄位。 | 可比較 gross 預測；淨報酬與可成交績效仍未知。 |
-| 季報基本面 | 2014-Q2–2024-Q1 原始項目 1,645,555 列。 | 全數缺 `announced_date`，尚未建立逐值版本／公告事件特徵。 | 第一場先排除季報欄位。 |
+| 季報基本面 | 舊歷史原始項目 1,645,555 列（2014-Q2–2024-Q1）；另有 2330／2026-Q2 的 166 筆及 Round6 的 57,422 筆 T57 PDF-bound 項目。 | 舊歷史列仍缺 `announced_date`；新 PDF-bound 列未加入或驗證 arena 特徵包，且不宣稱 T164 歷史 PIT。 | 第一場仍先排除季報欄位。 |
 
 ### Top-150 逐欄覆蓋數
 
@@ -916,3 +918,17 @@ TWSE TWT49U 的 2017-12-08 列記載 3016 嘉晶前收盤 NT$31.90、參考價 N
    - **`arena_rights_label_candidates_20261111_v6.zip`**：`711,868` bytes，SHA-256 `899762d79ce7850ec979b70cb157584dcd8132ca41f69e07746fec4a2024b01a`；共 **`5,940` 列**唯一 `sample_id`（`v5` 繼承 `1,988` + `v6` 淨新增 `3,952`，含 `7,690` 範圍解出 `3,949` 與 Bucket 9 `3` 列）；在 `7,690` 母體權利未知列對帳 `5,937 + 1,753 = 7,690`，在 `7,700`（`7,697` + Bucket 9 `3`）配對粒度對帳 `1,988 + 3,959 + 1,753 = 7,700`；`5,940/5,940` 列通過 `Decimal prec=50` 重算與 `T+21 09:05+08:00` 成熟時間查核。
    - **交付物 A — `output/ml_arena_cross_market_e0_e3_input_bundle_20261111_v5/arena_cross_market_e0_e3_input_bundle_v5.zip`**：`52,403,419` bytes，SHA-256 `69255f81af7db5f4b0bf038bb9cfbb2f2e0740260d919271aad0af0d4ba5da74`；`453,450` 列、決策日 `2014-04-08` 至 `2026-11-06`（`3,023` 日）、`1,126` 標的、固定 `30` 特徵（與 `v4` 逐位元雜湊 `f1ae5eb578ccee63091f70e68b26d28bd10f585cdc819ae28fb955df480c7feb` 完全一致，`0` 缺值、`model_matrix` 含 `0` 個 audit 欄）；四態清晰切分：**`feature_candidate = 453,450`、`scoped_label_candidate = 445,867`、`unresolved_sample = 7,583`（rights 阻塞 `1,753` + zero-event `2,008` + incomplete `607` + Bucket 7 `65` + 尾端未成熟 `3,150`）、正式 `label-eligible = 0`**；`historical_pit_qualified = false`、`global_source_action_coverage_complete = false`、`label_comparability_gate_passed = false`、`2025 = development_only`、`holdout = unavailable`。
    - **交付物 B — `output/arena_e0_e3_source_and_gap_evidence_20261111_v1.zip`**：`37,250,244` bytes，SHA-256 `f15ce9a94928a900961e21df59946521a357407c9e8b9364ece6e428aa58bd20`；封存 **`1,247` 份**官方 HTTP 原始回應、`520` 列逐事件處置表、`83` 查詢鍵開盤處置表、Bucket 7/8/9 清冊、`1,264` 成員全量 SHA-256 及讀回收據。獨立控制讀回腳本 `scripts/research/verify_e0_e3_deliverables_readback_v1.py` 透過 `run_controlled_arena_builder.py`（最大工作記憶體 8 GiB，實測峰值 `91.2 MiB`）確認全數 `9` 份基線與 `3` 份新產物 ZIP CRC、成員 SHA-256、粒度守恆與特徵一致性均為 `passed`，獨立收據存於 `output/tasks/baldr-arena-data-completion-20261108-01/evidence/e0_e3_deliverables_readback_v1.json`。
+
+### 2026-11-15 非 ML 共用資料更新與競技場差異
+
+本節記錄共用資料端更新後，哪些資料仍未進入既有競技場固定候選包；不改寫任何舊封包或標籤：
+
+- **正式共用資料已補**：2024 年初七個部分交易日新增 `7,063` 個 TWSE 日價鍵，正式寫入與逐鍵讀回記錄見 [2024 年初部分日行情回補 QA](../06_qa/BALDR_2024_TWSE_PARTIAL_PRICE_RECOVERY_20261113.md)。同期 `companies.csv` 由三份官方 TWSE／TPEx 現況清冊刷新為 `2,368` 個唯一代號，source sidecar 為 `captured`，但明確限定 `current_classification_only`、`pit_eligible=false`。兩者都沒有補出歷史掛牌／轉市場 episode 或歷史可交易分母。
+- **既有競技場候選包狀態**：工作區已有 E0–E3 v7（`460,950` 列、`3,073` 決策日）及 W3/W4/W5 v2、W2/W6 v3 交付包；本次沒有重建或訓練。2024 年原始行情已在候選來源包中處理，但正式 `daily_prices` 後續回補不會自動更新 ZIP；來源一致性仍須以包內 raw custody、候選 ZIP hash 與正式 DB 各自核對。這些包仍是 exploratory／not PIT，label-eligible 仍為 0。
+- **非 ML 月營收更新**：正式庫已追加 5 筆 2026-09 F22 更正版、6825／7867 的 2026-09、2026-10 共4個新期間版本，以及7848自2025-07至2026-10的16個官方F22期間；7848列依 `available_date=2026-11-17` 才可見，不會回填既有 arena 歷史列，也沒有重建營收特徵矩陣。正式庫仍有719列缺 `announced_date`，其來源時鐘未由靜態快照推定。
+- **當期月營收現況觀測**：2026-10 MOPS 官方快照另有 1,859 個 revenue observations 與 1,849 個同比比較值，已追加至 `fundamental_current_observations`；其 source/capture clock 為 2026-11-15 台北時間，`aggregate_feature_eligible=false`、`formal_pit_eligible=false`。固定競技場資料包不讀取這次現況追加；正式歷史月營收表的 2026-10 現有3筆具 F22 公告版本的 issuer keys（6825、7867、7848），7848的公告時鐘與詳頁另依16期候選逐列綁定；不得把現況觀測當作歷史特徵或標籤。
+- **季報 shared-data 更新**：2026-11-15 2330／2026-Q2 的 166 列項目依官方 MOPS T57 中英文 PDF 與公告清冊寫入 `fundamental_statement_items`，其中 137 列為原先直接核對項目、1 列 `7050` 依報表符號裁決，7 列依附註十九映射資本公積項目，另 12 列依主表／現金流合計、2 列依報表代碼映射、1 列英文版直接毛利及 6 列現金流小計／重複映射；`announced_date=2026-08-14`、`available_date=2026-08-15`、`quality=observed`。另 172 列 T164/XBRL observations 保留於 `fundamental_current_observations`，本期共 333 列；這 172 列皆 `basis_verified=false`、`aggregate_feature_eligible=false`，其餘 6 個候選未升格。T164 同期 HTTP body 未取得，正式 rows 綁定 T57 PDF source versions，其中附註映射使用獨立 mapping version。固定 arena 包沒有讀取或重建，未訓練模型。詳[季報資料 QA](../06_qa/BALDR_2330_Q2_CURRENT_SNAPSHOT_20261115.md)。
+- **仍待 ML arena 範圍處理**：完整歷史 security type／issuer episode 與普通股 universe、其餘公司行動權利條款與可比標籤、逐日可成交狀態、成本模型、TAIEX TRI 開盤 proxy，以及付費／授權基準仍未解。這些是獨立 gate，不能由目前名錄刷新或日價回補推得通過。
+- **獨立 Forward H60 證據**：截至 2026-11-13 有 72/215 個 H60 端點成熟；三批 dry-run 候選保留公司行動／交易限制 warning，但缺 cohort identity、來源可得時間與一致 snapshot 證據，因此正式 outcome DB 新增為 0。這不是競技場標籤；詳 [H60 到期候選重核 QA](../06_qa/BALDR_FORWARD_OUTCOME_H60_MATURITY_20261114.md)。
+
+以上更新將非 ML 共用資料的實際新增與競技場 ML 資格分開記錄；固定包的歷史 hash／樣本／特徵不因正式資料更新自動變更。

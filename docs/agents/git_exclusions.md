@@ -14,6 +14,7 @@
 - `/.tmp_gate1_*.py`：repo 根目錄下 Gate 1 當次驗證產生的獨立 runner／retry Python 暫存檔；保留本機供診斷，不提交。此精確前綴不涵蓋其他根目錄 Python source。
 - `/.pytest-owned-temp/`、`/.q/`：repo 根目錄下由 pytest／QA 執行建立的專用 `--basetemp` 輸出，包含 fixture JSON、SQLite、HTML 與診斷日誌；測試可重新生成，不提交。保留本機輸出供當次診斷，若要清理須先確認不再需要。
 - `/.tf_*/`、`/.tc1/`、`/.tc2/`：2026-09-27 R031 QA runner 產生的根目錄短 TEMP／C1 隔離輸出；這些精確前綴與目錄只供該次 QA 暫存，不涵蓋其他根目錄來源或一般新建 source files。
+- `/.chart-*/`：2026-11-11 圖表離線 POC 與 PyInstaller 打包探針（`.chart-poc-*`、`.chart-full-*`）產生的本機建置暫存與工作目錄，包含大量解壓 Python runtime/DLL；保留本機，不 stage、不提交。
 - `/.t/`：repo 根目錄下的本機 QA 暫存（例如 capture、full-stack、OS temp 與 replay diagnostics）。只忽略此根目錄，不要刪除或提交其內容；來源不明時先保留並查明 owner。
 - `/.obsidian/`、`/Untitled.canvas`：本機 Obsidian 設定與根目錄 Canvas 的單一本機排除項；不使用全域 `*.canvas` 規則，以免排除其他可供專案共用的白板。移機時先確認實際存在的設定與檔案，再決定是否另行備份。
 - `docs/agents/shared_state/active_task.yaml`：Agent 本機任務交接狀態；各工作階段可自行更新，不應提交。

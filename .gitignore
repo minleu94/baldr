@@ -41,6 +41,9 @@ coverage.xml
 /.tc1/
 /.tc2/
 
+# Chart probe and full frozen build temporary artifacts
+/.chart-*/
+
 # 本機 Obsidian 工作區狀態與這份單次草稿白板。
 /.obsidian/
 /docs/.obsidian/

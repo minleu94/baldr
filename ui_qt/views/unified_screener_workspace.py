@@ -936,6 +936,10 @@ class UnifiedScreenerWorkspace:
             if expanded or source is None
             else f"目前研究資料：{source.label}（篩選用，非推薦）"
         )
+        if not expanded and source is not None:
+            snapshot = self._provider_snapshot(source)
+            if snapshot is not None and snapshot.result_version is None:
+                self._refresh_compact_workflow(source, snapshot)
 
     def _expand_compact_workflow(self) -> None:
         """保留目前結果，重新顯示來源、條件與查詢操作。"""
@@ -1095,9 +1099,9 @@ class UnifiedScreenerWorkspace:
         status: QLabel,
     ) -> None:
         route_symbols = {
-            "official_technical_revenue": "▊▋",
-            "official_technical_price": "┼╂",
-            "price_universe": "╱╲",
+            "official_technical_revenue": "營收",
+            "official_technical_price": "股價",
+            "price_universe": "技術",
         }
         card.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Minimum)
         while card_layout.count():
@@ -1107,7 +1111,7 @@ class UnifiedScreenerWorkspace:
         top_row = QHBoxLayout()
         top_row.setContentsMargins(0, 0, 0, 0)
         top_row.setSpacing(10)
-        icon_badge = QLabel(route_symbols.get(key, "◈"), card)
+        icon_badge = QLabel(route_symbols.get(key, "研究"), card)
         icon_badge.setObjectName(f"unifiedScreenerRouteIcon_{key}")
         icon_badge.setFixedSize(40, 40)
         icon_badge.setAlignment(Qt.AlignmentFlag.AlignCenter)
@@ -1225,8 +1229,26 @@ class UnifiedScreenerWorkspace:
         version = snapshot.result_version
         if version is None:
             self._compact_result_key = None
-            self._expand_compact_workflow()
+            is_revenue = (
+                (type(source.widget).__module__, type(source.widget).__name__)
+                == self._RECIPE_CLASSES.get("official_technical_revenue")
+            )
+            if is_revenue and not self.source_choices_toggle.isChecked():
+                if getattr(self, "_compact_initial_source", None) != source.key:
+                    self._compact_initial_source = source.key
+                    self._collapse_compact_workflow()
+                self.workflow_compact_results_button.hide()
+                self.workflow_compact_summary.setText(
+                    f"<b>研究資料</b>　{escape(self.workflow_data_status.text())}<br>"
+                    f"<b>條件</b>　{escape(self.workflow_condition_status.text())}"
+                )
+            else:
+                self._compact_initial_source = None
+                self.workflow_compact_results_button.show()
+                self._expand_compact_workflow()
             return
+        self._compact_initial_source = None
+        self.workflow_compact_results_button.show()
         key = (source.key, version.identity, version.decision_date)
         if key != self._compact_result_key:
             self._compact_result_key = key

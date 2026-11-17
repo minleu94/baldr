@@ -5,6 +5,7 @@ from html import escape
 from pathlib import Path
 from collections.abc import Callable, Mapping
 from datetime import date, datetime, timedelta, timezone
+from decimal import Decimal
 from math import ceil
 from typing import cast
 from zoneinfo import ZoneInfo
@@ -219,7 +220,8 @@ class _HomeBreadthDonutWidget(QWidget):
     def paintEvent(self, _event) -> None:  # noqa: N802
         painter = QPainter(self)
         painter.setRenderHint(QPainter.Antialiasing, True)
-        side = min(self.width(), self.height()) - 14
+        # 畫筆以路徑為中心延伸，須把半個線寬與反鋸齒邊距留在元件內。
+        side = (min(self.width(), self.height()) - 4.0) / 1.16
         if side <= 16:
             return
         rect = QRectF(
@@ -2758,6 +2760,12 @@ class UnifiedDecisionWorkbenchView(QWidget):
         panel.layout.addWidget(self.daily_journey_details_panel)
         journey_details_layout = self.daily_journey_details_panel.content_layout
 
+        # 長篇研究追蹤保留於詳情；首屏使用帶日期的市場卡片。
+        panel.layout.removeWidget(self.daily_conclusion_label)
+        panel.layout.removeWidget(self.daily_state_label)
+        journey_details_layout.addWidget(self.daily_conclusion_label)
+        journey_details_layout.addWidget(self.daily_state_label)
+
         metrics_row = QWidget()
         self.daily_metrics_layout = QHBoxLayout(metrics_row)
         self.daily_metrics_layout.setContentsMargins(0, 0, 0, 0)
@@ -5129,7 +5137,10 @@ class UnifiedDecisionWorkbenchView(QWidget):
             name.setStyleSheet(f"color: {MIDNIGHT_ANALYST.text_primary}; font-size: 9.5pt; font-weight: 700; border: none;")
             name.setToolTip(f"{row.chain_name}／{row.theme_name}")
             ret = getattr(row, "mean_return_pct", None)
-            if isinstance(ret, (int, float)):
+            coverage = row.coverage
+            if (isinstance(ret, Decimal) and ret.is_finite()
+                    and type(coverage.members) is int and coverage.members > 0
+                    and coverage.returns == coverage.members):
                 ret_text = f"{ret:+.2f}%"
                 ret_color = (
                     MIDNIGHT_ANALYST.market_up
@@ -5215,7 +5226,11 @@ class UnifiedDecisionWorkbenchView(QWidget):
             self._set_home_status_pill(self.home_top_pill_stock, "個股資料：未知", "unknown")
             self._set_home_avail_row(self.home_avail_stock_row, "個股資料：未知 ？", "unknown")
 
-        mc = dashboard.market_context if isinstance(dashboard.market_context, Mapping) else {}
+        mc = (
+            dashboard.market_context
+            if snap_date is not None and isinstance(dashboard.market_context, Mapping)
+            else {}
+        )
         regime = mc.get("market_regime") if isinstance(mc.get("market_regime"), Mapping) else {}
         breadth = mc.get("market_breadth") if isinstance(mc.get("market_breadth"), Mapping) else {}
         regime_label = str(regime.get("regime_label") or "").strip()

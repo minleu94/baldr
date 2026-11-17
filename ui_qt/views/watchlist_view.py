@@ -360,7 +360,7 @@ class WatchlistView(QWidget):
         candidate_hint.setProperty("role", "muted")
         candidate_hint.setObjectName("watchlistCandidateHint")
         self.candidate_hint = candidate_hint
-        candidate_layout.addWidget(candidate_hint)
+        drawer_layout.addWidget(candidate_hint)
 
         self.source_link_hint = QLabel(
             "「推薦來源」用來找回當時的推薦理由與後續結果，不是評分或買賣訊號。"
@@ -368,14 +368,14 @@ class WatchlistView(QWidget):
         )
         self.source_link_hint.setWordWrap(True)
         self.source_link_hint.setProperty("role", "muted")
-        candidate_layout.addWidget(self.source_link_hint)
+        drawer_layout.addWidget(self.source_link_hint)
 
         self.watchlist_focus_summary = V5ResearchSummary("目前候選池重點")
         self.watchlist_focus_summary.setAccessibleName("候選池日常摘要")
         self.watchlist_focus_summary.setToolTip(
             "先看候選池狀態、來源可追溯性與下一步；完整研究內容由進階入口開啟。"
         )
-        candidate_layout.addWidget(self.watchlist_focus_summary)
+        drawer_layout.addWidget(self.watchlist_focus_summary)
 
         # 操作區留在候選池內，讓使用者不必在三個區塊間來回尋找。
         watchlist_ops_group = QGroupBox("候選池操作")

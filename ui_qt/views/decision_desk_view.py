@@ -124,7 +124,8 @@ class _DecisionBreadthDonutWidget(QWidget):
     def paintEvent(self, _event) -> None:  # noqa: N802
         painter = QPainter(self)
         painter.setRenderHint(QPainter.Antialiasing, True)
-        side = min(self.width(), self.height()) - 14
+        # 畫筆向路徑兩側延伸，外緣也必須留在可繪製區域內。
+        side = (min(self.width(), self.height()) - 4.0) / 1.17
         if side <= 16:
             return
         rect = QRectF(
@@ -1683,7 +1684,7 @@ class DecisionDeskView(QWidget):
             breadth_ratio = "未知"
         self.market_breadth_value.setText(
             f"上漲：{advancing} 家；下跌：{declining} 家；"
-            f"平盤：{unchanged} 家；漲跌家數中上漲占比：{breadth_ratio}"
+            f"平盤：{unchanged} 家；漲跌家數中上漲占比：{breadth_ratio}（不含平盤）"
         )
         self.market_breadth_value.setToolTip(
             "上漲占比依來源廣度比率顯示，上漲家數除以上漲與下跌家數之和；不含平盤。"

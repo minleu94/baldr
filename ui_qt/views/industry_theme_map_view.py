@@ -3369,7 +3369,12 @@ class IndustryThemeMapView(QWidget):
             up_n = down_n = flat_n = unk_n = 0
             for tname in themes:
                 row = self._rows_by_theme.get((directory.chain_name, tname))
+                coverage = getattr(row, "coverage", None)
+                members = getattr(coverage, "members", None)
+                returns = getattr(coverage, "returns", None)
                 val = getattr(row, "mean_return_pct", None) if row is not None else None
+                if type(members) is not int or members <= 0 or returns != members:
+                    val = None
                 if val is None or (isinstance(val, Decimal) and not val.is_finite()):
                     unk_n += 1
                 elif val > 0:
@@ -3380,7 +3385,7 @@ class IndustryThemeMapView(QWidget):
                     flat_n += 1
             meta_label = QLabel(
                 f"{len(themes)} 個題材｜{len(set(directory.stock_ids))} 檔成員"
-                f"（漲 {up_n} / 跌 {down_n} / 未知 {unk_n}）",
+                f"｜題材平均漲跌：漲 {up_n} / 跌 {down_n} / 平 {flat_n} / 未知 {unk_n}",
                 card,
             )
             meta_label.setWordWrap(True)
@@ -3398,7 +3403,12 @@ class IndustryThemeMapView(QWidget):
             pills_grid.setSpacing(4)
             for idx, tname in enumerate(themes[:4]):
                 row = self._rows_by_theme.get((directory.chain_name, tname))
+                coverage = getattr(row, "coverage", None)
+                members = getattr(coverage, "members", None)
+                returns = getattr(coverage, "returns", None)
                 val = getattr(row, "mean_return_pct", None) if row is not None else None
+                if type(members) is not int or members <= 0 or returns != members:
+                    val = None
                 if val is None or (isinstance(val, Decimal) and not val.is_finite()):
                     ret_str = "未知"
                     color = MIDNIGHT_ANALYST.text_secondary

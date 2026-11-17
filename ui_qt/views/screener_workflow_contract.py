@@ -239,4 +239,4 @@ def update_screener_empty_state_panel(
         f"color: {MIDNIGHT_ANALYST.text_secondary}; font-size: 11px; border: 0;"
     )
     date_part = decision_date or "日期未知"
-    widgets.source_meta_label.setText(f"資料來源：{source_name}（資料日 {date_part}）")
+    widgets.source_meta_label.setText(f"資料來源：{source_name}（決策日 {date_part}；各項資料日依來源顯示）")

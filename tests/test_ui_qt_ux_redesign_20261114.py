@@ -143,6 +143,7 @@ def _sample_workbench_dashboard(*, with_breadth: bool) -> WorkbenchDashboardDTO:
         as_of_date=date(2026, 11, 4),
         generated_at=datetime(2026, 11, 4, 15, 0, 0),
         source_mode="read_only_sources",
+        snapshot_date=date(2026, 11, 4),
         access_boundary=WorkbenchAccessBoundary(),
         status_strip=(),
         review_items=(),
@@ -376,6 +377,16 @@ def test_page1_workbench_mockup1_chrome_and_honest_unknown_breadth() -> None:
     assert "836" in populated_view.home_breadth_up_legend.text()
     assert "970" in populated_view.home_breadth_down_legend.text()
     assert "168" in populated_view.home_breadth_flat_legend.text()
+
+    # 有市場數字但沒有保存版身份時，不得把它當作共用快照顯示。
+    from dataclasses import replace
+
+    no_snapshot = replace(_sample_workbench_dashboard(with_breadth=True), snapshot_date=None)
+    unbound_view = UnifiedDecisionWorkbenchView(dashboard=no_snapshot, auto_refresh=False)
+    unbound_view.show()
+    app.processEvents()
+    assert not unbound_view.home_breadth_unknown_label.isHidden()
+    assert "未知" in unbound_view.home_breadth_up_legend.text()
 
 
 def test_page2_decision_desk_mockup2_stale_badge_and_empty_industry_callout() -> None:

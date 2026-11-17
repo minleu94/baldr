@@ -25,6 +25,7 @@ from app_module.watchlist_service import WatchlistService
 from ui_qt.widgets.info_button import InfoButton
 from ui_qt.widgets.table_style import apply_financial_table_style, clamp_table_column_widths
 from ui_qt.widgets.layout_helpers import create_scroll_area, ensure_visible_rows
+from ui_qt.widgets.ranking_top_bars_card import RankingTopBarsPreviewCard
 from ui_qt.shared_market_research_consumer import SharedStockResearchMixin
 from ui_qt.views.stock_screening_quality import (
     combine_screening_status_levels,
@@ -218,7 +219,16 @@ class StrongStocksView(SharedStockResearchMixin, QWidget):
         search_layout.addStretch()
         main_layout.addLayout(search_layout)
         main_layout.addWidget(self.source_scope_label)
-        
+
+        # 前 5 名強勢個股視覺橫條預覽（紅漲搭配百分比與評分）
+        self.top_bars_preview_card = RankingTopBarsPreviewCard(
+            title="前 5 名強勢個股視覺排行",
+            direction="strong",
+            entity_kind="stock",
+            parent=self,
+        )
+        main_layout.addWidget(self.top_bars_preview_card)
+
         # 表格
         self.stocks_table = QTableView()
         self.stocks_table.doubleClicked.connect(lambda _index: self.open_shared_selected_stock())
@@ -359,6 +369,8 @@ class StrongStocksView(SharedStockResearchMixin, QWidget):
         self._watch_stocks_model_layout(self.stocks_model)
         self._search_result_loaded = True
         self._apply_stocks_search()
+        if hasattr(self, "top_bars_preview_card"):
+            self.top_bars_preview_card.update_from_dataframe(df)
         
         # 連接選擇事件
         if self.stocks_table.selectionModel():
@@ -589,6 +601,8 @@ class StrongStocksView(SharedStockResearchMixin, QWidget):
         self._watch_stocks_model_layout(self.stocks_model)
         self._search_result_loaded = False
         self._apply_stocks_search()
+        if hasattr(self, "top_bars_preview_card"):
+            self.top_bars_preview_card.set_empty("載入失敗；已清除前次排行預覽。")
         self.universe_label.setText("Universe: unavailable")
         self.refresh_btn.setVisible(False)
         self.load_btn.setVisible(True)
@@ -672,6 +686,8 @@ class StrongStocksView(SharedStockResearchMixin, QWidget):
         self._watch_stocks_model_layout(self.stocks_model)
         self._search_result_loaded = False
         self._apply_stocks_search()
+        if hasattr(self, "top_bars_preview_card"):
+            self.top_bars_preview_card.set_empty()
         self.stocks_table.resizeColumnsToContents()
         clamp_table_column_widths(self.stocks_table)
         self.universe_label.setText("Universe: -")

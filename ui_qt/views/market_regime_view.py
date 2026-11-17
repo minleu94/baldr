@@ -227,6 +227,40 @@ class MarketRegimeView(QWidget):
         self.layer1_description.setFont(desc_font)
         self.layer1_description.setStyleSheet(f"color: {COLOR_TEXT_SECONDARY}; padding-top: 12px; line-height: 1.4;")  # 增加與上方間距
         layer1_layout.addWidget(self.layer1_description)
+
+        # 大盤指標與規則體質摘要條（資料日期、大盤收盤、MA20/60、ADX/RSI）
+        self.regime_metrics_strip = QFrame(layer1_widget)
+        self.regime_metrics_strip.setObjectName("marketRegimeMetricsStrip")
+        self.regime_metrics_strip.setStyleSheet(
+            f"QFrame#marketRegimeMetricsStrip {{"
+            f" background-color: {MIDNIGHT_ANALYST.surface_2};"
+            f" border: 1px solid {MIDNIGHT_ANALYST.border};"
+            f" border-radius: {MIDNIGHT_ANALYST.radius_panel}px;"
+            "}"
+        )
+        metrics_row = QHBoxLayout(self.regime_metrics_strip)
+        metrics_row.setContentsMargins(10, 6, 10, 6)
+        metrics_row.setSpacing(10)
+        self._regime_metric_labels: dict[str, QLabel] = {}
+        for mkey, mtitle in (
+            ("date", "資料日期"),
+            ("close", "大盤收盤"),
+            ("ma", "MA20／MA60"),
+            ("adx_rsi", "ADX／RSI"),
+        ):
+            cell = QVBoxLayout()
+            cell.setSpacing(1)
+            mt = QLabel(mtitle, self.regime_metrics_strip)
+            mt.setStyleSheet(f"font-size: 10px; color: {MIDNIGHT_ANALYST.text_muted};")
+            mv = QLabel("待檢測", self.regime_metrics_strip)
+            mv.setObjectName(f"marketRegimeMetricValue_{mkey}")
+            mv.setStyleSheet(f"font-size: 12px; font-weight: bold; color: {MIDNIGHT_ANALYST.text_primary};")
+            mv.setWordWrap(True)
+            cell.addWidget(mt)
+            cell.addWidget(mv)
+            metrics_row.addLayout(cell, 1)
+            self._regime_metric_labels[mkey] = mv
+        layer1_layout.addWidget(self.regime_metrics_strip)
         
         layer1_layout.addStretch()
         layer1_widget.setLayout(layer1_layout)
@@ -633,6 +667,7 @@ class MarketRegimeView(QWidget):
         )
         self.layer1_confidence.clear()
         self.layer1_description.setText("正在讀取市場資料並檢測。")
+        self._update_regime_metrics_strip(None, state_text="檢測中…")
         self._clear_layer2_conditions("檢測中；上一輪來源條件已清除。")
         self._clear_layer3()
         self.strategy_text.clear()
@@ -640,6 +675,41 @@ class MarketRegimeView(QWidget):
             "風險與限制：檢測進行中，完成前請勿使用上一輪分類判讀。"
         )
         self.market_next_step_label.setText("下一步：等待市場資料與規則檢測完成。")
+
+    def _update_regime_metrics_strip(
+        self,
+        regime_result: RegimeResultDTO | None,
+        *,
+        state_text: str = "待檢測",
+    ) -> None:
+        labels = getattr(self, "_regime_metric_labels", None)
+        if not labels:
+            return
+        if regime_result is None:
+            for lbl in labels.values():
+                lbl.setText(state_text)
+            return
+        details = regime_result.details if isinstance(regime_result.details, dict) else {}
+        date_str = source_data_date_text(details.get("date"))
+        labels["date"].setText(date_str)
+
+        def _fmt_num(val: Any) -> str:
+            if val is None or isinstance(val, bool):
+                return "未知"
+            try:
+                f = float(val)
+            except (TypeError, ValueError):
+                return "未知"
+            return f"{f:,.2f}" if math.isfinite(f) else "未知"
+
+        close_val = _fmt_num(details.get("close"))
+        labels["close"].setText(close_val)
+        ma20_val = _fmt_num(details.get("ma20"))
+        ma60_val = _fmt_num(details.get("ma60"))
+        labels["ma"].setText(f"{ma20_val}／{ma60_val}")
+        adx_val = _fmt_num(details.get("adx") if details.get("adx") is not None else details.get("adx_value"))
+        rsi_val = _fmt_num(details.get("rsi"))
+        labels["adx_rsi"].setText(f"{adx_val}／{rsi_val}")
 
     def _render_regime_detection(
         self,
@@ -649,6 +719,7 @@ class MarketRegimeView(QWidget):
         """只在 UI thread 呈現已完成的服務結果。"""
         self._clear_regime_error_diagnostic()
         self._update_layer1(regime_result)
+        self._update_regime_metrics_strip(regime_result)
         self._update_layer2(regime_result)
         self._update_layer3(regime_result)
         self.layer3_group.show()
@@ -696,6 +767,7 @@ class MarketRegimeView(QWidget):
         self.layer1_description.setStyleSheet(f"color: {COLOR_TEXT_SECONDARY}; padding-top: 5px; line-height: 1.4;")
         self.layer1_description.setTextFormat(Qt.TextFormat.PlainText)
         self.layer1_description.setText("來源或檢測失敗；本次市場分類未知。")
+        self._update_regime_metrics_strip(None, state_text="檢測失敗")
         self._clear_layer2_conditions("本次來源或檢測失敗，沒有可用的條件狀態。")
         self.layer3_group.setChecked(False)
         self.layer3_group.hide()

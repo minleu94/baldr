@@ -9,6 +9,7 @@ from typing import Any
 
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
+    QButtonGroup,
     QComboBox,
     QHBoxLayout,
     QLabel,
@@ -17,10 +18,12 @@ from PySide6.QtWidgets import (
     QStackedWidget,
     QTableWidget,
     QTableWidgetItem,
+    QToolButton,
     QVBoxLayout,
     QTabWidget,
     QWidget,
 )
+from ui_qt.theme import MIDNIGHT_ANALYST
 
 
 def _text(value: Any) -> str:
@@ -140,11 +143,53 @@ class BacktestProductLayout:
 
         self.result_toolbar = QWidget(panel)
         self.result_toolbar.setObjectName("backtestResultNavigationToolbar")
-        result_toolbar_layout = QHBoxLayout(self.result_toolbar)
+        result_toolbar_outer = QVBoxLayout(self.result_toolbar)
+        result_toolbar_outer.setContentsMargins(0, 0, 0, 0)
+        result_toolbar_outer.setSpacing(6)
+
+        self.quick_category_bar = QWidget(self.result_toolbar)
+        self.quick_category_bar.setObjectName("backtestQuickCategoryBar")
+        quick_bar_layout = QHBoxLayout(self.quick_category_bar)
+        quick_bar_layout.setContentsMargins(0, 0, 0, 0)
+        quick_bar_layout.setSpacing(6)
+        self._quick_category_group = QButtonGroup(self.quick_category_bar)
+        self._quick_category_group.setExclusive(True)
+        self._quick_category_buttons: dict[str, QToolButton] = {}
+        for ckey, clabel in (
+            ("summary", "實驗摘要"),
+            ("charts", "權益與圖表"),
+            ("trades", "交易明細"),
+            ("diagnostics", "風險與診斷"),
+            ("history", "研究歷史"),
+        ):
+            btn = QToolButton(self.quick_category_bar)
+            btn.setObjectName(f"backtestQuickCategoryBtn_{ckey}")
+            btn.setText(clabel)
+            btn.setCheckable(True)
+            btn.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextOnly)
+            btn.setStyleSheet(
+                f"QToolButton {{ padding: 4px 10px; border-radius: 5px;"
+                f" background-color: {MIDNIGHT_ANALYST.surface_2};"
+                f" border: 1px solid {MIDNIGHT_ANALYST.border};"
+                f" color: {MIDNIGHT_ANALYST.text_secondary}; font-weight: 600; }}"
+                f"QToolButton:checked {{ background-color: {MIDNIGHT_ANALYST.accent};"
+                f" border-color: {MIDNIGHT_ANALYST.accent}; color: #0b1220; }}"
+            )
+            btn.clicked.connect(
+                lambda _checked=False, category=ckey: self._select_quick_category(category)
+            )
+            self._quick_category_group.addButton(btn)
+            self._quick_category_buttons[ckey] = btn
+            quick_bar_layout.addWidget(btn)
+        quick_bar_layout.addStretch(1)
+        result_toolbar_outer.addWidget(self.quick_category_bar)
+
+        result_toolbar_layout = QHBoxLayout()
         result_toolbar_layout.setContentsMargins(0, 0, 0, 0)
         result_toolbar_layout.setSpacing(8)
         result_toolbar_layout.addWidget(self.navigator, 1)
         result_toolbar_layout.addWidget(self.assumption_details_button)
+        result_toolbar_outer.addLayout(result_toolbar_layout)
 
         self.stack = QStackedWidget(panel)
         self.stack.setObjectName("backtestProductResultStack")
@@ -337,7 +382,48 @@ class BacktestProductLayout:
         self.navigator.setCurrentIndex(index)
         if index >= 0 and target in self._routes:
             self._apply_route(self._routes[target])
+        self._sync_quick_category_buttons(target if isinstance(target, str) else None)
         self._transitioning = False
+
+    def _category_for_route_key(self, route_key: str | None) -> str | None:
+        if not route_key:
+            return None
+        for prefix in ("summary", "charts", "trades", "diagnostics", "history"):
+            if route_key == prefix or route_key.startswith(f"{prefix}/"):
+                return prefix
+        if route_key in {"open_positions", "daily_signals"}:
+            return "trades"
+        return None
+
+    def _select_quick_category(self, category: str) -> None:
+        if not self._routes:
+            return
+        matching = next(
+            (key for key in self._routes if self._category_for_route_key(key) == category),
+            None,
+        )
+        if matching is not None:
+            self.select_result(matching)
+        self._sync_quick_category_buttons(matching or self.navigator.currentData())
+
+    def _sync_quick_category_buttons(self, route_key: str | None) -> None:
+        buttons = getattr(self, "_quick_category_buttons", None)
+        if not buttons:
+            return
+        active_cat = self._category_for_route_key(route_key)
+        available = {
+            cat
+            for key in self._routes
+            if (cat := self._category_for_route_key(key)) is not None
+        }
+        group = getattr(self, "_quick_category_group", None)
+        if group is not None:
+            group.setExclusive(False)
+        for cat, btn in buttons.items():
+            btn.setVisible(cat in available or cat == active_cat)
+            btn.setChecked(cat == active_cat)
+        if group is not None:
+            group.setExclusive(True)
 
     def _current_route_key(self) -> str | None:
         if self.stack.currentWidget() is self.open_positions_page:
@@ -366,6 +452,7 @@ class BacktestProductLayout:
         self.navigator.blockSignals(True)
         self.navigator.setCurrentIndex(index)
         self.navigator.blockSignals(False)
+        self._sync_quick_category_buttons(path_key)
         self._transitioning = False
         return applied and index >= 0
 

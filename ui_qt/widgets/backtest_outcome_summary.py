@@ -6,7 +6,7 @@ from typing import Any
 
 from PySide6.QtCore import Qt, QRectF, QPointF
 from PySide6.QtGui import QColor, QPainter, QPainterPath, QPen
-from PySide6.QtWidgets import QGridLayout, QGroupBox, QLabel, QVBoxLayout, QWidget, QSizePolicy, QToolTip
+from PySide6.QtWidgets import QFrame, QGridLayout, QGroupBox, QHBoxLayout, QLabel, QVBoxLayout, QWidget, QSizePolicy, QToolTip
 
 from ui_qt.theme import MIDNIGHT_ANALYST
 from app_module.single_backtest_metrics_contract import (
@@ -100,23 +100,59 @@ class BacktestOutcomeSummary(QWidget):
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Minimum)
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
-        layout.setSpacing(4)
+        layout.setSpacing(6)
+        self.identity_bar = QFrame(self)
+        self.identity_bar.setObjectName("backtestResultIdentityBar")
+        self.identity_bar.setStyleSheet(
+            f"QFrame#backtestResultIdentityBar {{"
+            f" background-color: {MIDNIGHT_ANALYST.surface_2};"
+            f" border: 1px solid {MIDNIGHT_ANALYST.border};"
+            f" border-radius: {MIDNIGHT_ANALYST.radius_panel}px;"
+            "}"
+        )
+        identity_layout = QHBoxLayout(self.identity_bar)
+        identity_layout.setContentsMargins(10, 6, 10, 6)
+        identity_layout.setSpacing(8)
+        self.identity_status_label = QLabel(
+            "基準比較口徑：顯示策略原保存淨值曲線（未載入同期間大盤基準時不虛構比較線）",
+            self.identity_bar,
+        )
+        self.identity_status_label.setObjectName("backtestResultIdentityStatus")
+        self.identity_status_label.setWordWrap(True)
+        self.identity_status_label.setStyleSheet(
+            f"font-size: 11px; color: {MIDNIGHT_ANALYST.text_secondary};"
+        )
+        identity_layout.addWidget(self.identity_status_label, 1)
+        layout.addWidget(self.identity_bar)
+
         self.context = QLabel()
         self.context.setWordWrap(True)
         self.context.setTextFormat(Qt.TextFormat.PlainText)
+        self.context.setStyleSheet(
+            f"color: {MIDNIGHT_ANALYST.text_primary}; font-size: 12px; font-weight: 600;"
+        )
         layout.addWidget(self.context)
         self.grid = QGridLayout()
         self.grid.setContentsMargins(0, 0, 0, 0)
-        self.grid.setSpacing(6)
+        self.grid.setSpacing(8)
         layout.addLayout(self.grid)
         self.cards: list[QGroupBox] = []
         self.values: dict[str, QLabel] = {}
         for key, title in (("return", "原總報酬"), ("drawdown", "原最大回撤"), ("trades", "完成進出場配對"), ("cost", "原成本假設")):
             card = QGroupBox(title, self)
+            card.setObjectName(f"backtestOutcomeCard_{key}")
             card.setMinimumWidth(0)
-            card.setMinimumHeight(78)
+            card.setMinimumHeight(82)
+            card.setStyleSheet(
+                f"QGroupBox#backtestOutcomeCard_{key} {{"
+                f" background-color: {MIDNIGHT_ANALYST.surface_2};"
+                f" border: 1px solid {MIDNIGHT_ANALYST.border};"
+                f" border-radius: {MIDNIGHT_ANALYST.radius_panel}px;"
+                f" margin-top: 8px; padding-top: 8px;"
+                "}"
+            )
             card_layout = QVBoxLayout(card)
-            card_layout.setContentsMargins(8, 10, 8, 6)
+            card_layout.setContentsMargins(10, 10, 10, 8)
             value = QLabel("未提供")
             value.setObjectName(f"backtestOutcome_{key}")
             value.setTextFormat(Qt.TextFormat.PlainText)

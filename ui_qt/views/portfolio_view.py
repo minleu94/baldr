@@ -17,7 +17,7 @@ from uuid import uuid4
 
 from PySide6.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QBoxLayout, QLabel, QPushButton,
-    QTableView, QMessageBox, QDialog, QDialogButtonBox, QLineEdit,
+    QTableView, QMessageBox, QDialog, QDialogButtonBox, QLineEdit, QButtonGroup,
     QTextEdit, QListWidget, QListWidgetItem, QHeaderView, QMenu,
     QAbstractItemView, QGroupBox, QSplitter, QComboBox, QDateEdit,
     QDoubleSpinBox, QSpinBox, QFormLayout, QGridLayout, QTabWidget, QFrame, QScrollArea, QFileDialog,
@@ -1692,6 +1692,15 @@ class PortfolioView(QWidget):
         self.portfolio_account_selector.addItem("使用者聲明研究帳", "user_declared")
         self.portfolio_account_selector.addItem("Paper 模擬帳", "paper")
         account_row.addWidget(self.portfolio_account_selector)
+        self.account_basis_pill = QLabel("口徑：毛額未扣費稅｜未知不填 0")
+        self.account_basis_pill.setObjectName("portfolioAccountBasisPill")
+        self.account_basis_pill.setStyleSheet(
+            f"font-size: 11px; padding: 2px 8px; border-radius: 4px;"
+            f" border: 1px solid {MIDNIGHT_ANALYST.border};"
+            f" background-color: {MIDNIGHT_ANALYST.surface_2};"
+            f" color: {MIDNIGHT_ANALYST.text_secondary};"
+        )
+        account_row.addWidget(self.account_basis_pill)
         account_row.addStretch()
         main_layout.addLayout(account_row)
         self.portfolio_account_context_label = QLabel("三帳獨立；不合併總值，手動登錄不代表券商成交已核驗。")
@@ -2007,6 +2016,51 @@ class PortfolioView(QWidget):
         left_title.setFont(left_title_font)
         left_layout.addWidget(left_title)
 
+        # 持倉快篩與狀態膠囊工具列（位於 position_focus_label 上方，維持 focus_label < positions_table 順序）
+        self.positions_filter_bar = QWidget(left_widget)
+        self.positions_filter_bar.setObjectName("portfolioTableFilterRow")
+        filter_row_layout = QHBoxLayout(self.positions_filter_bar)
+        filter_row_layout.setContentsMargins(0, 0, 0, 0)
+        filter_row_layout.setSpacing(6)
+        self.positions_filter_input = QLineEdit(self.positions_filter_bar)
+        self.positions_filter_input.setObjectName("portfolioPositionsFilterInput")
+        self.positions_filter_input.setPlaceholderText("快篩代號或名稱（例如：2330、台積）")
+        self.positions_filter_input.setClearButtonEnabled(True)
+        self.positions_filter_input.textChanged.connect(self._apply_positions_filter)
+        filter_row_layout.addWidget(self.positions_filter_input, 2)
+
+        self._positions_filter_mode = "all"
+        self._positions_filter_group = QButtonGroup(self.positions_filter_bar)
+        self._positions_filter_group.setExclusive(True)
+        self._positions_filter_buttons: dict[str, QToolButton] = {}
+        for fkey, flabel in (
+            ("all", "全部"),
+            ("profit", "帳面獲利"),
+            ("loss", "帳面虧損"),
+            ("unknown", "未知／缺價"),
+        ):
+            fbtn = QToolButton(self.positions_filter_bar)
+            fbtn.setObjectName(f"portfolioPositionsFilterBtn_{fkey}")
+            fbtn.setText(flabel)
+            fbtn.setCheckable(True)
+            fbtn.setChecked(fkey == "all")
+            fbtn.setToolButtonStyle(Qt.ToolButtonTextOnly)
+            fbtn.setSizePolicy(QSizePolicy.Maximum, QSizePolicy.Fixed)
+            fbtn.clicked.connect(
+                lambda _checked=False, mode=fkey: self._set_positions_filter_mode(mode)
+            )
+            self._positions_filter_group.addButton(fbtn)
+            self._positions_filter_buttons[fkey] = fbtn
+            filter_row_layout.addWidget(fbtn)
+
+        self.positions_filter_count_label = QLabel("", self.positions_filter_bar)
+        self.positions_filter_count_label.setObjectName("portfolioPositionsFilterCount")
+        self.positions_filter_count_label.setStyleSheet(
+            f"font-size: 11px; color: {MIDNIGHT_ANALYST.text_secondary};"
+        )
+        filter_row_layout.addWidget(self.positions_filter_count_label)
+        left_layout.addWidget(self.positions_filter_bar)
+
         self.position_focus_label = QLabel(
             "選取一筆持倉後，這裡會先摘要原持倉數值、報價日期與可精確對應的 Health 狀態。"
         )
@@ -2054,6 +2108,157 @@ class PortfolioView(QWidget):
         self.positions_table.customContextMenuRequested.connect(self._show_position_context_menu)
 
         left_layout.addWidget(self.positions_table, stretch=1)
+
+        # 選中持倉個股快速檢視與行動主卡（對齊持倉管理右側視角）
+        self.selected_stock_inspector_card = QFrame(left_widget)
+        self.selected_stock_inspector_card.setObjectName("portfolioSelectedStockInspectorCard")
+        self.selected_stock_inspector_card.setMinimumWidth(0)
+        self.selected_stock_inspector_card.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
+        self.selected_stock_inspector_card.setStyleSheet(
+            f"QFrame#portfolioSelectedStockInspectorCard {{"
+            f" background-color: {MIDNIGHT_ANALYST.surface_2};"
+            f" border: 1px solid {MIDNIGHT_ANALYST.border};"
+            f" border-radius: {MIDNIGHT_ANALYST.radius_panel}px;"
+            "}"
+        )
+        inspector_root = QVBoxLayout(self.selected_stock_inspector_card)
+        inspector_root.setContentsMargins(12, 10, 12, 10)
+        inspector_root.setSpacing(8)
+
+        insp_header = QHBoxLayout()
+        insp_header.setSpacing(8)
+        self.inspector_stock_title = QLabel("尚未選取持倉部位", self.selected_stock_inspector_card)
+        self.inspector_stock_title.setObjectName("portfolioInspectorStockTitle")
+        self.inspector_stock_title.setStyleSheet(
+            f"font-size: 14px; font-weight: bold; color: {MIDNIGHT_ANALYST.text_primary};"
+        )
+        insp_header.addWidget(self.inspector_stock_title)
+
+        self.inspector_account_badge = QLabel("手動登錄帳", self.selected_stock_inspector_card)
+        self.inspector_account_badge.setObjectName("portfolioInspectorAccountBadge")
+        self.inspector_account_badge.setStyleSheet(
+            f"font-size: 10px; font-weight: bold; padding: 2px 6px; border-radius: 4px;"
+            f" border: 1px solid {MIDNIGHT_ANALYST.accent};"
+            f" background-color: {MIDNIGHT_ANALYST.surface_1}; color: {MIDNIGHT_ANALYST.accent};"
+        )
+        insp_header.addWidget(self.inspector_account_badge)
+
+        self.inspector_freshness_badge = QLabel("報價狀態未知", self.selected_stock_inspector_card)
+        self.inspector_freshness_badge.setObjectName("portfolioInspectorFreshnessBadge")
+        self.inspector_freshness_badge.setStyleSheet(
+            f"font-size: 10px; font-weight: bold; padding: 2px 6px; border-radius: 4px;"
+            f" border: 1px solid {MIDNIGHT_ANALYST.border};"
+            f" background-color: {MIDNIGHT_ANALYST.surface_1}; color: {MIDNIGHT_ANALYST.text_secondary};"
+        )
+        insp_header.addWidget(self.inspector_freshness_badge)
+        insp_header.addStretch(1)
+
+        self.inspector_open_research_btn = QPushButton("開啟個股研究報告 →", self.selected_stock_inspector_card)
+        self.inspector_open_research_btn.setObjectName("portfolioInspectorOpenResearchBtn")
+        self.inspector_open_research_btn.setProperty("variant", "primary")
+        self.inspector_open_research_btn.setEnabled(False)
+        self.inspector_open_research_btn.clicked.connect(self._open_selected_stock_research)
+        insp_header.addWidget(self.inspector_open_research_btn)
+        inspector_root.addLayout(insp_header)
+
+        self._inspector_body_layout = QBoxLayout(QBoxLayout.LeftToRight)
+        self._inspector_body_layout.setSpacing(12)
+
+        insp_left = QFrame(self.selected_stock_inspector_card)
+        insp_left.setMinimumWidth(0)
+        insp_left.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
+        insp_left.setStyleSheet(
+            f"background-color: {MIDNIGHT_ANALYST.surface_1};"
+            f" border: 1px solid {MIDNIGHT_ANALYST.border};"
+            f" border-radius: {MIDNIGHT_ANALYST.radius_panel}px;"
+        )
+        insp_left_v = QVBoxLayout(insp_left)
+        insp_left_v.setContentsMargins(10, 8, 10, 8)
+        insp_left_v.setSpacing(6)
+
+        price_pnl_row = QHBoxLayout()
+        price_pnl_row.setSpacing(12)
+        self.inspector_price_value = QLabel("目前價格：尚未選取", insp_left)
+        self.inspector_price_value.setObjectName("portfolioInspectorPriceValue")
+        self.inspector_price_value.setStyleSheet(
+            f"font-size: 16px; font-weight: bold; color: {MIDNIGHT_ANALYST.text_primary}; border: 0px;"
+        )
+        self.inspector_pnl_value = QLabel("未實現損益（毛額）：尚未選取", insp_left)
+        self.inspector_pnl_value.setObjectName("portfolioInspectorPnlValue")
+        self.inspector_pnl_value.setStyleSheet(
+            f"font-size: 13px; font-weight: bold; color: {MIDNIGHT_ANALYST.text_secondary}; border: 0px;"
+        )
+        price_pnl_row.addWidget(self.inspector_price_value)
+        price_pnl_row.addWidget(self.inspector_pnl_value)
+        price_pnl_row.addStretch(1)
+        insp_left_v.addLayout(price_pnl_row)
+
+        metrics_grid = QGridLayout()
+        metrics_grid.setSpacing(6)
+        self._inspector_metric_values: dict[str, QLabel] = {}
+        for idx, (mkey, mtitle) in enumerate((
+            ("shares", "持有股數"),
+            ("avg_cost", "平均成本"),
+            ("invested", "投入金額（毛額）"),
+            ("realized", "已實現損益（毛額）"),
+            ("action", "動作適合度"),
+            ("health", "Position Health"),
+        )):
+            row, col = divmod(idx, 3)
+            cell_t = QLabel(mtitle, insp_left)
+            cell_t.setStyleSheet(f"font-size: 10px; color: {MIDNIGHT_ANALYST.text_muted}; border: 0px;")
+            cell_v = QLabel("—", insp_left)
+            cell_v.setObjectName(f"portfolioInspectorMetric_{mkey}")
+            cell_v.setStyleSheet(f"font-size: 12px; font-weight: bold; color: {MIDNIGHT_ANALYST.text_primary}; border: 0px;")
+            cell_v.setWordWrap(True)
+            cell_box = QVBoxLayout()
+            cell_box.setSpacing(1)
+            cell_box.addWidget(cell_t)
+            cell_box.addWidget(cell_v)
+            metrics_grid.addLayout(cell_box, row, col)
+            self._inspector_metric_values[mkey] = cell_v
+        insp_left_v.addLayout(metrics_grid)
+
+        insp_right = QFrame(self.selected_stock_inspector_card)
+        insp_right.setMinimumWidth(0)
+        insp_right.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
+        insp_right.setStyleSheet(
+            f"background-color: {MIDNIGHT_ANALYST.surface_1};"
+            f" border: 1px solid {MIDNIGHT_ANALYST.border};"
+            f" border-radius: {MIDNIGHT_ANALYST.radius_panel}px;"
+        )
+        insp_right_v = QVBoxLayout(insp_right)
+        insp_right_v.setContentsMargins(10, 8, 10, 8)
+        insp_right_v.setSpacing(6)
+
+        self.inspector_source_context_label = QLabel(
+            "報價日期與來源脈絡：請從上方持倉表選取任一列。",
+            insp_right,
+        )
+        self.inspector_source_context_label.setObjectName("portfolioInspectorSourceContext")
+        self.inspector_source_context_label.setWordWrap(True)
+        self.inspector_source_context_label.setStyleSheet(
+            f"font-size: 11px; color: {MIDNIGHT_ANALYST.text_primary}; border: 0px;"
+        )
+        insp_right_v.addWidget(self.inspector_source_context_label)
+
+        self.inspector_chart_boundary_note = QLabel(
+            "走勢說明：持倉頁專注於部位成本、毛額損益與出場檢核，不繪製盤中或模擬走勢；"
+            "點選上方「開啟個股研究報告 →」即可查看完整日線 K 線與基本面。",
+            insp_right,
+        )
+        self.inspector_chart_boundary_note.setObjectName("portfolioInspectorChartBoundary")
+        self.inspector_chart_boundary_note.setWordWrap(True)
+        self.inspector_chart_boundary_note.setStyleSheet(
+            f"font-size: 10px; color: {MIDNIGHT_ANALYST.text_muted}; border: 0px;"
+        )
+        insp_right_v.addWidget(self.inspector_chart_boundary_note)
+        insp_right_v.addStretch(1)
+
+        self._inspector_body_layout.addWidget(insp_left, 3)
+        self._inspector_body_layout.addWidget(insp_right, 2)
+        inspector_root.addLayout(self._inspector_body_layout)
+        left_layout.addWidget(self.selected_stock_inspector_card)
 
         position_detail_group = QGroupBox("選中持倉｜共用證據詳情")
         position_detail_group.setObjectName("portfolioDecisionPresentation")
@@ -2835,6 +3040,17 @@ class PortfolioView(QWidget):
         self.portfolio_account_context_label.setText(
             account_label or "帳本未知；不能判讀總值。"
         )
+        if hasattr(self, "account_basis_pill"):
+            basis_map = {
+                "manual": "口徑：手動登錄毛額（未扣費稅）｜未知不填 0",
+                "user_declared": "口徑：使用者聲明研究帳（未核成交）｜未知不填 0",
+                "paper": "口徑：Paper 模擬帳（依原收據）｜未知不填 0",
+            }
+            self.account_basis_pill.setText(
+                basis_map.get(account, "口徑：帳本未知｜未知不填 0")
+                if isinstance(account, str)
+                else "口徑：帳本未知｜未知不填 0"
+            )
         self._toggle_advanced_portfolio(
             self._v2_section_enabled or account != "manual"
         )
@@ -2918,7 +3134,8 @@ class PortfolioView(QWidget):
                 return False
             self._last_v2_tab_by_section[section] = tab_key
             self._set_v2_identity_banner(section, account)
-            self._set_portfolio_splitter_default_sizes()
+            if hasattr(self, "_set_portfolio_splitter_default_sizes"):
+                self._set_portfolio_splitter_default_sizes()
             self.v2SectionChanged.emit(section)
             return True
         finally:
@@ -2978,7 +3195,8 @@ class PortfolioView(QWidget):
             )
             return
         self._last_v2_tab_by_section[section] = tab_key
-        self._set_portfolio_splitter_default_sizes()
+        if hasattr(self, "_set_portfolio_splitter_default_sizes"):
+            self._set_portfolio_splitter_default_sizes()
 
     def _toggle_advanced_portfolio(self, expanded: bool) -> None:
         """切換持倉進階工作區；不改變任何既有資料或 identity。"""
@@ -3134,6 +3352,214 @@ class PortfolioView(QWidget):
         # 持倉表欄位包含來源、快照與 identity 欄；全寬仍可能不足以顯示末欄。
         # 保留水平捲動讓欄位可達，避免 AlwaysOff 造成資料被裁切。
         self.positions_table.setHorizontalScrollBarPolicy(Qt.ScrollBarAsNeeded)
+        if hasattr(self, "_inspector_body_layout"):
+            self._inspector_body_layout.setDirection(
+                QBoxLayout.TopToBottom if narrow else QBoxLayout.LeftToRight
+            )
+
+    def _set_positions_filter_mode(self, mode: str) -> None:
+        self._positions_filter_mode = mode
+        if hasattr(self, "_positions_filter_buttons"):
+            btn = self._positions_filter_buttons.get(mode)
+            if btn is not None and not btn.isChecked():
+                btn.setChecked(True)
+        self._apply_positions_filter()
+
+    def _apply_positions_filter(self, *_args: Any) -> None:
+        """依關鍵字與損益／報價狀態篩選 positions_table 顯示列，不修改 model 資料。"""
+
+        if not hasattr(self, "positions_table") or not self.positions_model:
+            return
+        df = self.positions_model.getDataFrame()
+        total = len(df)
+        if total == 0 or (total == 1 and str(df.iloc[0].get("證券代號", "")) == "-"):
+            if hasattr(self, "positions_filter_count_label"):
+                self.positions_filter_count_label.setText("")
+            return
+        query = (
+            self.positions_filter_input.text().strip().lower()
+            if hasattr(self, "positions_filter_input")
+            else ""
+        )
+        mode = getattr(self, "_positions_filter_mode", "all")
+        visible = 0
+        for row in range(total):
+            series = df.iloc[row]
+            code = str(series.get("證券代號", "") or "")
+            name = str(series.get("證券名稱", "") or "")
+            raw_pnl = series.get("未實現損益（毛額，未扣費稅）")
+            quote_status = str(series.get("行情日期狀態", "") or "")
+            matches_query = (not query) or (query in code.lower()) or (query in name.lower())
+            matches_mode = True
+            if mode in {"profit", "loss"}:
+                try:
+                    pnl_num = (
+                        raw_pnl
+                        if isinstance(raw_pnl, Decimal)
+                        else Decimal(str(raw_pnl))
+                    )
+                    if isinstance(raw_pnl, bool) or not pnl_num.is_finite():
+                        matches_mode = False
+                    else:
+                        matches_mode = pnl_num > 0 if mode == "profit" else pnl_num < 0
+                except (InvalidOperation, TypeError, ValueError):
+                    matches_mode = False
+            elif mode == "unknown":
+                is_numeric = False
+                if not isinstance(raw_pnl, bool) and raw_pnl not in (None, "", "-"):
+                    try:
+                        is_numeric = Decimal(str(raw_pnl)).is_finite()
+                    except (InvalidOperation, TypeError, ValueError):
+                        is_numeric = False
+                matches_mode = (
+                    (not is_numeric)
+                    or "未知" in quote_status
+                    or "過期" in quote_status
+                    or "未核實" in quote_status
+                )
+            show_row = matches_query and matches_mode
+            self.positions_table.setRowHidden(row, not show_row)
+            if show_row:
+                visible += 1
+        if hasattr(self, "positions_filter_count_label"):
+            self.positions_filter_count_label.setText(f"顯示 {visible}/{total} 檔")
+
+    @staticmethod
+    def _to_finite_decimal(value: object) -> Decimal | None:
+        if value is None or isinstance(value, bool):
+            return None
+        try:
+            dec = value if isinstance(value, Decimal) else Decimal(str(value))
+        except (InvalidOperation, TypeError, ValueError):
+            return None
+        if not dec.is_finite():
+            return None
+        return dec
+
+    def _sync_selected_stock_inspector(self) -> None:
+        """同步選中持倉個股快速檢視與行動主卡；不對缺值補零，不觸發計算。"""
+
+        if not hasattr(self, "selected_stock_inspector_card"):
+            return
+        position = self._selected_position_for_current_row()
+        account_label_map = {
+            "manual": "真實／手動登錄帳（未核券商成交）",
+            "user_declared": "使用者聲明研究帳",
+            "paper": "Paper 模擬帳",
+        }
+        acct_key = self.portfolio_account_selector.currentData() if hasattr(self, "portfolio_account_selector") else "manual"
+        self.inspector_account_badge.setText(account_label_map.get(acct_key, "手動登錄帳"))
+
+        if position is None:
+            self.inspector_stock_title.setText("尚未選取持倉部位")
+            self.inspector_freshness_badge.setText("請先點選表格列")
+            self.inspector_freshness_badge.setStyleSheet(
+                f"font-size: 10px; font-weight: bold; padding: 2px 6px; border-radius: 4px;"
+                f" border: 1px solid {MIDNIGHT_ANALYST.border};"
+                f" background-color: {MIDNIGHT_ANALYST.surface_1}; color: {MIDNIGHT_ANALYST.text_secondary};"
+            )
+            self.inspector_open_research_btn.setEnabled(False)
+            self.inspector_price_value.setText("目前價格：尚未選取")
+            self.inspector_pnl_value.setText("未實現損益（毛額）：尚未選取")
+            self.inspector_pnl_value.setStyleSheet(
+                f"font-size: 13px; font-weight: bold; color: {MIDNIGHT_ANALYST.text_secondary}; border: 0px;"
+            )
+            for lbl in self._inspector_metric_values.values():
+                lbl.setText("—")
+            self.inspector_source_context_label.setText("報價日期與來源脈絡：點選上方持倉部位列即可預覽核心數據與研究入口。")
+            return
+
+        code = str(getattr(position, "stock_code", "") or "未知")
+        name = str(getattr(position, "stock_name", "") or "名稱未提供")
+        self.inspector_stock_title.setText(f"{code} {name}")
+        self.inspector_open_research_btn.setEnabled(bool(code and code != "未知"))
+
+        price = self._to_finite_decimal(getattr(position, "current_price", None))
+        if price is not None:
+            self.inspector_price_value.setText(f"目前價格：TWD {price:,.2f}")
+        else:
+            self.inspector_price_value.setText("目前價格：未知（無報價不補 0）")
+
+        pnl = self._to_finite_decimal(getattr(position, "unrealized_pnl", None))
+        pnl_pct = self._to_finite_decimal(getattr(position, "unrealized_pnl_pct", None))
+        if pnl is not None:
+            pct_part = f" ({(pnl_pct * Decimal(100)):+.2f}%)" if pnl_pct is not None else ""
+            if pnl > 0:
+                arrow, color = "▲ ", MIDNIGHT_ANALYST.market_up
+            elif pnl < 0:
+                arrow, color = "▼ ", MIDNIGHT_ANALYST.market_down
+            else:
+                arrow, color = "", MIDNIGHT_ANALYST.market_flat
+            self.inspector_pnl_value.setText(
+                f"未實現（毛額）：{arrow}{pnl:+,.2f}{pct_part}"
+            )
+            self.inspector_pnl_value.setStyleSheet(
+                f"font-size: 13px; font-weight: bold; color: {color}; border: 0px;"
+            )
+        else:
+            self.inspector_pnl_value.setText("未實現（毛額）：未知（缺現價）")
+            self.inspector_pnl_value.setStyleSheet(
+                f"font-size: 13px; font-weight: bold; color: {MIDNIGHT_ANALYST.text_muted}; border: 0px;"
+            )
+
+        raw_quote_date = getattr(position, "quote_data_date", None)
+        quote_date = (
+            raw_quote_date
+            if isinstance(raw_quote_date, str) and raw_quote_date.strip()
+            else (self._cached_position_quote_date(position, code) or "未知")
+        )
+        raw_fresh = str(getattr(position, "quote_freshness_status", "") or "").strip().lower()
+        fresh_text = _quote_freshness_status_text(raw_fresh)
+        fresh_fg = (
+            MIDNIGHT_ANALYST.status_success if raw_fresh == "current"
+            else MIDNIGHT_ANALYST.status_warning if raw_fresh in {"stale", "unverified", ""}
+            else MIDNIGHT_ANALYST.status_error
+        )
+        self.inspector_freshness_badge.setText(f"{fresh_text}｜{quote_date}")
+        self.inspector_freshness_badge.setStyleSheet(
+            f"font-size: 10px; font-weight: bold; padding: 2px 6px; border-radius: 4px;"
+            f" border: 1px solid {fresh_fg};"
+            f" background-color: {MIDNIGHT_ANALYST.surface_1}; color: {fresh_fg};"
+        )
+
+        health = self._health_for_position(position)
+        presentation = self._presentation_for_position(position, code)
+        qty_dec = self._to_finite_decimal(getattr(position, "quantity", None))
+        avg_cost_dec = self._to_finite_decimal(getattr(position, "average_cost", None))
+        invested_dec = self._to_finite_decimal(getattr(position, "invested_amount", None))
+        realized_dec = self._to_finite_decimal(getattr(position, "realized_pnl", None))
+        self._inspector_metric_values["shares"].setText(
+            (f"{int(qty_dec):,} 股" if qty_dec == qty_dec.to_integral_value() else f"{qty_dec:,f} 股")
+            if qty_dec is not None
+            else "未知"
+        )
+        self._inspector_metric_values["avg_cost"].setText(
+            f"TWD {avg_cost_dec:,.2f}" if avg_cost_dec is not None else "未知"
+        )
+        self._inspector_metric_values["invested"].setText(
+            f"TWD {invested_dec:,.2f}" if invested_dec is not None else "未知"
+        )
+        self._inspector_metric_values["realized"].setText(
+            f"TWD {realized_dec:+,.2f}" if realized_dec is not None else "未知"
+        )
+        self._inspector_metric_values["action"].setText(
+            health.display_action if health is not None else position_health_action_label("WATCH")
+        )
+        self._inspector_metric_values["health"].setText(
+            f"{health.source_status} ({health.decision_date})" if health is not None else "未精確對應"
+        )
+
+        source_type = str(getattr(position, "source_type", "") or "未提供")
+        source_id = str(getattr(position, "source_id", "") or "未提供")
+        invalid_text = (
+            "；".join(presentation.invalidation_conditions[:2])
+            if presentation is not None and presentation.invalidation_conditions
+            else "未提供"
+        )
+        self.inspector_source_context_label.setText(
+            f"報價資料日：{quote_date}｜來源：{source_type} / {source_id}\n"
+            f"失效條件：{invalid_text}"
+        )
 
     def _arrange_portfolio_dashboard(self) -> None:
         """依可用寬度重排摘要卡，避免窄窗把四項核心數值壓成一列。"""
@@ -5622,6 +6048,11 @@ class PortfolioView(QWidget):
                 )
 
             self.positions_table.setModel(self.positions_model)
+            sel_model = self.positions_table.selectionModel()
+            if sel_model is not None:
+                sel_model.selectionChanged.connect(
+                    lambda *_args: self._sync_selected_stock_inspector()
+                )
             self.positions_table.resizeColumnsToContents()
             clamp_table_column_widths(self.positions_table)
             # 空帳仍保留零列模型與上方明確空狀態摘要；隱藏空表以免佔用首屏高度。
@@ -5643,6 +6074,7 @@ class PortfolioView(QWidget):
                 self.positions_table.setMinimumHeight(0)
                 self.positions_table.setMaximumHeight(16777215)
                 ensure_visible_rows(self.positions_table, 2)
+            self._apply_positions_filter()
             self._render_selected_position_presentation()
 
             # 設定 Tooltip 提示以符合條件監控體驗
@@ -5881,6 +6313,7 @@ class PortfolioView(QWidget):
         code = str(self.selected_stock_code or "").strip()
         selected_position = self._selected_position_for_current_row()
         self._render_selected_position_focus(selected_position)
+        self._sync_selected_stock_inspector()
         presentation = self._presentation_for_position(selected_position, code)
         health = self._health_for_position(selected_position)
         health_text = (

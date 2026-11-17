@@ -1,5 +1,5 @@
 ﻿from PySide6.QtWidgets import (
-    QWidget, QVBoxLayout, QHBoxLayout, QSplitter,
+    QWidget, QVBoxLayout, QHBoxLayout, QBoxLayout, QSplitter,
     QTextEdit, QLabel, QListWidget, QGroupBox, QListWidgetItem, QSizePolicy,
     QScrollArea, QFrame, QPushButton, QComboBox, QProgressBar
 )
@@ -156,6 +156,65 @@ class RuntimeView(QWidget):
         info_btn = InfoButton("runtime_observatory", self)
         title_layout.addWidget(info_btn)
         main_layout.addLayout(title_layout)
+
+        # 三域健康度總覽卡：第一眼區分「日常排程」、「資料保存位置」與「治理 Runtime」
+        self.overview_hero_card = QFrame(content_widget)
+        self.overview_hero_card.setObjectName("runtimeOverviewHeroCard")
+        self.overview_hero_card.setMinimumWidth(0)
+        self.overview_hero_card.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
+        self.overview_hero_card.setStyleSheet(
+            f"QFrame#runtimeOverviewHeroCard {{"
+            f" background-color: {MIDNIGHT_ANALYST.surface_2};"
+            f" border: 1px solid {MIDNIGHT_ANALYST.border};"
+            f" border-radius: {MIDNIGHT_ANALYST.radius_panel}px;"
+            "}"
+        )
+        self._runtime_hero_layout = QBoxLayout(QBoxLayout.LeftToRight, self.overview_hero_card)
+        self._runtime_hero_layout.setContentsMargins(8, 8, 8, 8)
+        self._runtime_hero_layout.setSpacing(8)
+        self._runtime_domain_widgets: dict[str, dict[str, QLabel]] = {}
+        for dkey, dtitle in (
+            ("schedule", "日常營運排程（已保存）"),
+            ("storage", "資料與保存位置"),
+            ("governance", "治理 Runtime"),
+        ):
+            box = QFrame(self.overview_hero_card)
+            box.setObjectName(f"runtimeDomainCard_{dkey}")
+            box.setMinimumWidth(0)
+            box.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
+            box.setStyleSheet(
+                f"QFrame#runtimeDomainCard_{dkey} {{"
+                f" background-color: {MIDNIGHT_ANALYST.surface_1};"
+                f" border: 1px solid {MIDNIGHT_ANALYST.border};"
+                f" border-radius: {MIDNIGHT_ANALYST.radius_panel}px;"
+                "}"
+            )
+            box_l = QVBoxLayout(box)
+            box_l.setContentsMargins(8, 6, 8, 6)
+            box_l.setSpacing(2)
+            t_lbl = QLabel(dtitle, box)
+            t_lbl.setStyleSheet(
+                f"font-size: 11px; font-weight: bold; color: {MIDNIGHT_ANALYST.text_secondary};"
+            )
+            t_lbl.setWordWrap(True)
+            v_lbl = QLabel("尚未讀取", box)
+            v_lbl.setObjectName(f"runtimeDomainValue_{dkey}")
+            v_lbl.setStyleSheet(
+                f"font-size: 13px; font-weight: bold; color: {MIDNIGHT_ANALYST.text_primary};"
+            )
+            v_lbl.setWordWrap(True)
+            d_lbl = QLabel("尚未取得觀測資料", box)
+            d_lbl.setObjectName(f"runtimeDomainDetail_{dkey}")
+            d_lbl.setStyleSheet(
+                f"font-size: 10px; color: {MIDNIGHT_ANALYST.text_muted};"
+            )
+            d_lbl.setWordWrap(True)
+            box_l.addWidget(t_lbl)
+            box_l.addWidget(v_lbl)
+            box_l.addWidget(d_lbl)
+            self._runtime_hero_layout.addWidget(box, 1)
+            self._runtime_domain_widgets[dkey] = {"value": v_lbl, "detail": d_lbl}
+        main_layout.addWidget(self.overview_hero_card)
 
         self.impact_label = QLabel()
         self.impact_label.setWordWrap(True)
@@ -472,6 +531,20 @@ class RuntimeView(QWidget):
             + "\n下一步：先核對日常工作與資料日期；有未知或異常時展開明細。"
             + "本頁不啟動更新或修復；需要更新時到「數據更新」檢查。"
         )
+        if hasattr(self, "_runtime_domain_widgets"):
+            mapping = (
+                ("schedule", self._user_observations.get("operations", "")),
+                ("storage", self._user_observations.get("environment", "")),
+                ("governance", self._user_observations.get("governance", "")),
+            )
+            for key, raw_text in mapping:
+                widgets = self._runtime_domain_widgets.get(key)
+                if not widgets:
+                    continue
+                head, _, tail = raw_text.partition("；")
+                short_status = head.split("：", 1)[-1].strip() if "：" in head else (head or "未知")
+                widgets["value"].setText(short_status[:48])
+                widgets["detail"].setText(tail.strip() or raw_text)
 
     @staticmethod
     def _safe_capture_code(value: object) -> str | None:
@@ -881,6 +954,10 @@ class RuntimeView(QWidget):
             return
 
         desired_orientation = Qt.Vertical if self.width() < 720 else Qt.Horizontal
+        if hasattr(self, "_runtime_hero_layout"):
+            hero_dir = QBoxLayout.TopToBottom if self.width() < 720 else QBoxLayout.LeftToRight
+            if self._runtime_hero_layout.direction() != hero_dir:
+                self._runtime_hero_layout.setDirection(hero_dir)
         if splitter.orientation() != desired_orientation:
             splitter.setOrientation(desired_orientation)
             splitter.updateGeometry()

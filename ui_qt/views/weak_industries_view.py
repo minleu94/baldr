@@ -18,6 +18,7 @@ from ui_qt.widgets.info_button import InfoButton
 from ui_qt.widgets.table_style import apply_financial_table_style
 from app_module.research_session import ResearchStockContextDTO
 from ui_qt.widgets.layout_helpers import create_scroll_area, ensure_visible_rows
+from ui_qt.widgets.ranking_top_bars_card import RankingTopBarsPreviewCard
 
 
 class WeakIndustriesView(QWidget):
@@ -142,7 +143,16 @@ class WeakIndustriesView(QWidget):
             QSizePolicy.Policy.Minimum,
         )
         main_layout.addWidget(self.controls_scroll_area)
-        
+
+        # 前 5 名弱勢產業視覺橫條預覽
+        self.top_bars_preview_card = RankingTopBarsPreviewCard(
+            title="前 5 名弱勢產業視覺排行",
+            direction="weak",
+            entity_kind="industry",
+            parent=self,
+        )
+        main_layout.addWidget(self.top_bars_preview_card)
+
         # 表格
         self.industries_table = QTableView()
         apply_financial_table_style(self.industries_table)
@@ -343,7 +353,9 @@ class WeakIndustriesView(QWidget):
         if available_columns:
             self.industries_model.setVisibleColumns(available_columns)
         self.industries_table.setModel(self.industries_model)
-        
+        if hasattr(self, "top_bars_preview_card"):
+            self.top_bars_preview_card.update_from_dataframe(df)
+
         # 調整列寬
         self.industries_table.resizeColumnsToContents()
         return df
@@ -458,6 +470,8 @@ class WeakIndustriesView(QWidget):
                 self._empty_frame(), red_positive_columns={'跌幅%'}
             )
             self.industries_table.setModel(self.industries_model)
+            if hasattr(self, "top_bars_preview_card"):
+                self.top_bars_preview_card.set_empty("載入失敗；已清除前次排行預覽。")
             self._reset_representative_selector()
             self.refresh_btn.setVisible(False)
             self.load_btn.setVisible(True)
@@ -474,6 +488,8 @@ class WeakIndustriesView(QWidget):
             self._empty_frame(), red_positive_columns={'跌幅%'}
         )
         self.industries_table.setModel(self.industries_model)
+        if hasattr(self, "top_bars_preview_card"):
+            self.top_bars_preview_card.set_empty()
         self.industries_table.resizeColumnsToContents()
         self._set_status_label(
             self.status_label,

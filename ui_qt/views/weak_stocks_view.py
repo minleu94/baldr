@@ -24,6 +24,7 @@ from app_module.watchlist_service import WatchlistService
 from ui_qt.widgets.info_button import InfoButton
 from ui_qt.widgets.table_style import apply_financial_table_style, clamp_table_column_widths
 from ui_qt.widgets.layout_helpers import create_scroll_area, ensure_visible_rows
+from ui_qt.widgets.ranking_top_bars_card import RankingTopBarsPreviewCard
 from ui_qt.shared_market_research_consumer import SharedStockResearchMixin
 from ui_qt.views.stock_screening_quality import (
     combine_screening_status_levels,
@@ -154,7 +155,16 @@ class WeakStocksView(SharedStockResearchMixin, QWidget):
         )
         main_layout.addWidget(self.controls_scroll_area)
         main_layout.addWidget(self.source_scope_label)
-        
+
+        # 前 5 名弱勢個股視覺橫條預覽（綠跌搭配跌幅與評分）
+        self.top_bars_preview_card = RankingTopBarsPreviewCard(
+            title="前 5 名弱勢個股視覺排行",
+            direction="weak",
+            entity_kind="stock",
+            parent=self,
+        )
+        main_layout.addWidget(self.top_bars_preview_card)
+
         # 表格
         self.stocks_table = QTableView()
         self.stocks_table.doubleClicked.connect(lambda _index: self.open_shared_selected_stock())
@@ -306,6 +316,8 @@ class WeakStocksView(SharedStockResearchMixin, QWidget):
         # 更新模型
         self.stocks_model = PandasTableModel(df, red_positive_columns={'跌幅%'})
         self.stocks_table.setModel(self.stocks_model)
+        if hasattr(self, "top_bars_preview_card"):
+            self.top_bars_preview_card.update_from_dataframe(df)
         
         # 連接選擇事件
         if self.stocks_table.selectionModel():
@@ -425,6 +437,8 @@ class WeakStocksView(SharedStockResearchMixin, QWidget):
             QMessageBox.critical(self, "錯誤", f"刷新弱勢股失敗：{e}\n\n（詳細錯誤請查看日誌）")
             self.stocks_model = PandasTableModel(self._empty_frame(), red_positive_columns={'跌幅%'})
             self.stocks_table.setModel(self.stocks_model)
+            if hasattr(self, "top_bars_preview_card"):
+                self.top_bars_preview_card.set_empty("載入失敗；已清除前次排行預覽。")
             self.refresh_btn.setVisible(False)
             self.load_btn.setVisible(True)
             if self.watchlist_service:
@@ -501,6 +515,8 @@ class WeakStocksView(SharedStockResearchMixin, QWidget):
         """顯示空狀態（提示用戶載入數據）"""
         self.stocks_model = PandasTableModel(self._empty_frame(), red_positive_columns={'跌幅%'})
         self.stocks_table.setModel(self.stocks_model)
+        if hasattr(self, "top_bars_preview_card"):
+            self.top_bars_preview_card.set_empty()
         self.stocks_table.resizeColumnsToContents()
         clamp_table_column_widths(self.stocks_table)
         self._set_status_label(

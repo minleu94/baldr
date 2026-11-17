@@ -11,6 +11,8 @@ from PySide6.QtCore import QPointF, Qt, Signal
 from PySide6.QtGui import QColor, QPainter, QPainterPath, QPen
 from PySide6.QtWidgets import (
     QComboBox,
+    QFrame,
+    QGridLayout,
     QHBoxLayout,
     QLabel,
     QPushButton,
@@ -385,6 +387,40 @@ class TaiexHistoryView(QWidget):
         self.selection_label = QLabel("選取日期：尚未選取")
         self.selection_label.setObjectName("TaiexHistorySelection")
         root.addWidget(self.selection_label)
+
+        # 加權指數摘要卡片列（最新收盤、單日變動、開高低量、資料範圍／品質）
+        self.hero_strip = QFrame(self)
+        self.hero_strip.setObjectName("taiexHistoryHeroStrip")
+        self.hero_strip.setStyleSheet(
+            f"QFrame#taiexHistoryHeroStrip {{"
+            f" background-color: {MIDNIGHT_ANALYST.surface_2};"
+            f" border: 1px solid {MIDNIGHT_ANALYST.border};"
+            f" border-radius: {MIDNIGHT_ANALYST.radius_panel}px;"
+            "}"
+        )
+        hero_grid = QGridLayout(self.hero_strip)
+        hero_grid.setContentsMargins(10, 6, 10, 6)
+        hero_grid.setHorizontalSpacing(10)
+        hero_grid.setVerticalSpacing(2)
+        self._hero_values: dict[str, QLabel] = {}
+        for idx, (hkey, htitle, init_val) in enumerate((
+            ("close", "最新收盤指數", "尚未載入"),
+            ("change", "單日變動（較前筆）", "—"),
+            ("ohlc", "開／高／低／收", "—"),
+            ("scope", "資料範圍與品質", "等待讀取"),
+        )):
+            ht = QLabel(htitle, self.hero_strip)
+            ht.setStyleSheet(f"font-size: 10px; font-weight: bold; color: {MIDNIGHT_ANALYST.text_muted};")
+            hv = QLabel(init_val, self.hero_strip)
+            hv.setObjectName(f"taiexHeroValue_{hkey}")
+            hv.setWordWrap(True)
+            hv.setStyleSheet(f"font-size: 13px; font-weight: bold; color: {MIDNIGHT_ANALYST.text_primary};")
+            hero_grid.addWidget(ht, 0, idx)
+            hero_grid.addWidget(hv, 1, idx)
+            hero_grid.setColumnStretch(idx, 1)
+            self._hero_values[hkey] = hv
+        root.addWidget(self.hero_strip)
+
         self.chart = TaiexHistoryChart(self)
         self.chart.dateSelected.connect(self._on_date_selected)
         root.addWidget(self.chart, 1)
@@ -409,6 +445,7 @@ class TaiexHistoryView(QWidget):
         self.metadata_label.setText(
             f"來源：{SOURCE_ID}；可得時間：未知；歷史 PIT：未建立；成交量單位：原欄位單位未核"
         )
+        self._reset_hero_strip("歷史指數載入中…", "請稍候")
         self.status_label.setText("歷史指數載入中…")
         self.status_label.setToolTip("")
         self.status_label.setAccessibleDescription("歷史指數資料載入中。")
@@ -468,8 +505,68 @@ class TaiexHistoryView(QWidget):
             self.status_label.setText(f"來源不可用；{count_detail}。請檢查來源狀態後重新整理。")
         elif not bars or not any(bar.close is not None for bar in bars):
             self.status_label.setText(f"{quality_label}；{count_detail}；沒有可顯示的收盤值，缺值保留未知。")
+            self._reset_hero_strip("無收盤資料", quality_label)
         else:
             self.status_label.setText(f"{quality_label}；{count_detail}；顯示 SQLite 現存觀測值。")
+            self._update_hero_strip(bars, quality_label, requested_count)
+
+    def _reset_hero_strip(self, close_text: str, scope_text: str) -> None:
+        if not hasattr(self, "_hero_values"):
+            return
+        self._hero_values["close"].setText(close_text)
+        self._hero_values["change"].setText("—")
+        self._hero_values["change"].setStyleSheet(
+            f"font-size: 13px; font-weight: bold; color: {MIDNIGHT_ANALYST.text_primary};"
+        )
+        self._hero_values["ohlc"].setText("—")
+        self._hero_values["scope"].setText(scope_text)
+
+    def _update_hero_strip(
+        self,
+        bars: tuple[TaiexHistoryBarDTO, ...],
+        quality_label: str,
+        requested_count: int,
+        selected_date: str = "",
+    ) -> None:
+        if not hasattr(self, "_hero_values") or not bars:
+            return
+        target_idx = len(bars) - 1
+        if selected_date:
+            for idx, bar in enumerate(bars):
+                if bar.trade_date.isoformat() == selected_date:
+                    target_idx = idx
+                    break
+        bar = bars[target_idx]
+        prev = bars[target_idx - 1] if target_idx > 0 else None
+        close_str = _decimal_text(bar.close) if bar.close is not None else "未知"
+        self._hero_values["close"].setText(f"{close_str} ({bar.trade_date.isoformat()})")
+
+        if bar.close is not None and prev is not None and prev.close is not None and prev.close != 0:
+            delta = bar.close - prev.close
+            pct = (delta / prev.close) * Decimal("100")
+            if delta > 0:
+                arrow, color = "▲ ", MIDNIGHT_ANALYST.market_up
+            elif delta < 0:
+                arrow, color = "▼ ", MIDNIGHT_ANALYST.market_down
+            else:
+                arrow, color = "", MIDNIGHT_ANALYST.market_flat
+            self._hero_values["change"].setText(f"{arrow}{delta:+,.2f} ({pct:+.2f}%)")
+            self._hero_values["change"].setStyleSheet(
+                f"font-size: 13px; font-weight: bold; color: {color};"
+            )
+        else:
+            self._hero_values["change"].setText("未提供前筆（不推算）")
+            self._hero_values["change"].setStyleSheet(
+                f"font-size: 13px; font-weight: bold; color: {MIDNIGHT_ANALYST.text_muted};"
+            )
+
+        self._hero_values["ohlc"].setText(
+            f"開 {_decimal_text(bar.open)}／高 {_decimal_text(bar.high)}／"
+            f"低 {_decimal_text(bar.low)}／收 {close_str}"
+        )
+        self._hero_values["scope"].setText(
+            f"{quality_label}｜顯示 {len(bars)}/{requested_count} 日"
+        )
 
     def _on_history_error(self, message: str, request_id: int) -> None:
         if request_id != self._active_request_id:
@@ -479,6 +576,7 @@ class TaiexHistoryView(QWidget):
         self.refresh_button.setEnabled(True)
         self.chart.set_empty_state(ERROR_CHART_HINT)
         self.selection_label.setText("選取日期：尚未選取")
+        self._reset_hero_strip("來源讀取失敗", "讀取失敗")
         self.status_label.setText("歷史指數載入失敗；請重新整理或檢查來源。")
         self.status_label.setToolTip("")
         self.status_label.setAccessibleDescription("歷史指數來源讀取失敗。")
@@ -492,6 +590,7 @@ class TaiexHistoryView(QWidget):
         self.refresh_button.setEnabled(True)
         self.chart.set_empty_state(CANCELLED_CHART_HINT)
         self.selection_label.setText("選取日期：尚未選取")
+        self._reset_hero_strip("讀取已取消", "已取消")
         self.warning_label.clear()
         self.status_label.setText("歷史指數讀取已取消；可重新整理。")
         self.status_label.setToolTip("")
@@ -501,6 +600,11 @@ class TaiexHistoryView(QWidget):
         self.selection_label.setText(
             f"選取日期：{selected_date or '尚未選取'}"
         )
+        if self._current_result is not None and selected_date:
+            bars = tuple(self._current_result.bars[-self._selected_session_count:])
+            if bars:
+                qlabel = QUALITY_LABELS.get(self._current_result.quality.casefold(), "狀態未知")
+                self._update_hero_strip(bars, qlabel, self._selected_session_count, selected_date=selected_date)
 
     def _release_worker(self, worker: TaskWorker) -> None:
         if worker in self._workers:

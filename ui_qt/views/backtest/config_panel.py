@@ -4,7 +4,7 @@
 """
 
 from PySide6.QtWidgets import (
-    QWidget, QVBoxLayout, QHBoxLayout, QLabel,
+    QWidget, QVBoxLayout, QHBoxLayout, QFrame, QLabel,
     QPushButton, QGroupBox, QProgressBar,
     QLineEdit, QDoubleSpinBox, QComboBox,
     QFormLayout, QSpinBox, QCheckBox, QSizePolicy, QToolButton
@@ -121,6 +121,33 @@ class BacktestConfigPanel(QWidget):
         mode_group.setLayout(mode_layout)
         config_layout.addWidget(mode_group)
         self.research_lab_mode_combo.currentIndexChanged.connect(self._on_research_lab_mode_changed)
+
+        # 目前回測設定脈絡卡：第一眼看懂模式、標的、區間與交易成本口徑
+        self.config_quick_context_card = QFrame(self)
+        self.config_quick_context_card.setObjectName("backtestConfigQuickContextCard")
+        self.config_quick_context_card.setStyleSheet(
+            f"QFrame#backtestConfigQuickContextCard {{"
+            f" background-color: {MIDNIGHT_ANALYST.surface_2};"
+            f" border: 1px solid {MIDNIGHT_ANALYST.border};"
+            f" border-radius: {MIDNIGHT_ANALYST.radius_panel}px;"
+            "}"
+        )
+        qctx_layout = QVBoxLayout(self.config_quick_context_card)
+        qctx_layout.setContentsMargins(10, 8, 10, 8)
+        qctx_layout.setSpacing(3)
+        qctx_title = QLabel("目前設定摘要（待執行參數）", self.config_quick_context_card)
+        qctx_title.setStyleSheet(
+            f"font-size: 11px; font-weight: bold; color: {MIDNIGHT_ANALYST.accent};"
+        )
+        self.config_quick_context_label = QLabel("尚未讀取設定", self.config_quick_context_card)
+        self.config_quick_context_label.setObjectName("backtestConfigQuickContextLabel")
+        self.config_quick_context_label.setWordWrap(True)
+        self.config_quick_context_label.setStyleSheet(
+            f"font-size: 11px; color: {MIDNIGHT_ANALYST.text_primary};"
+        )
+        qctx_layout.addWidget(qctx_title)
+        qctx_layout.addWidget(self.config_quick_context_label)
+        config_layout.addWidget(self.config_quick_context_card)
 
         registry_error = getattr(self.parent_view, "research_run_service_error", None)
         if registry_error:
@@ -560,6 +587,28 @@ class BacktestConfigPanel(QWidget):
         self.parent_view._populate_strategy_combo()
         self.parent_view._on_strategy_changed()
         self._update_strategy_guided_summary()
+        for control in (
+            self.stock_mode_combo,
+            self.stock_code_input,
+            self.watchlist_combo,
+            self.start_date,
+            self.end_date,
+            self.strategy_combo,
+            self.research_lab_mode_combo,
+            self.capital_input,
+            self.fee_bps_input,
+            self.slippage_bps_input,
+            self.execution_price_combo,
+        ):
+            if hasattr(control, "textChanged"):
+                control.textChanged.connect(self._update_config_quick_context)
+            elif hasattr(control, "dateChanged"):
+                control.dateChanged.connect(self._update_config_quick_context)
+            elif hasattr(control, "valueChanged"):
+                control.valueChanged.connect(self._update_config_quick_context)
+            elif hasattr(control, "currentTextChanged"):
+                control.currentTextChanged.connect(self._update_config_quick_context)
+        self._update_config_quick_context()
 
         # ========== 參數最佳化區塊 ==========
         if self.parent_view.optimizer_service:
@@ -995,8 +1044,35 @@ class BacktestConfigPanel(QWidget):
         if recommendation_group is not None:
             self._set_visibility_if_widget(recommendation_group, is_replay)
 
+    def _update_config_quick_context(self, *_args) -> None:
+        """即時同步目前回測設定摘要卡（模式、標的、日期區間與成本口徑）。"""
+
+        label = getattr(self, "config_quick_context_label", None)
+        if label is None:
+            return
+        mode_text = self.research_lab_mode_combo.currentText().strip() or "未選擇"
+        stock_mode = self.stock_mode_combo.currentText().strip() if hasattr(self, "stock_mode_combo") else "單一股票"
+        if stock_mode == "單一股票":
+            code = self.stock_code_input.text().strip() if hasattr(self, "stock_code_input") else ""
+            target_text = f"單股 {code}" if code else "單股（尚未輸入代號）"
+        else:
+            wl = self.watchlist_combo.currentText().strip() if hasattr(self, "watchlist_combo") else ""
+            target_text = f"清單「{wl or '未選'}」"
+        start_str = self.start_date.date().toString("yyyy-MM-dd") if hasattr(self, "start_date") else "未知"
+        end_str = self.end_date.date().toString("yyyy-MM-dd") if hasattr(self, "end_date") else "未知"
+        strategy_name = self.strategy_combo.currentText().strip() if hasattr(self, "strategy_combo") else "未選擇"
+        fee_bps = self.fee_bps_input.value() if hasattr(self, "fee_bps_input") else 0.0
+        slip_bps = self.slippage_bps_input.value() if hasattr(self, "slippage_bps_input") else 0.0
+        capital = self.capital_input.value() if hasattr(self, "capital_input") else 0.0
+        label.setText(
+            f"模式：{mode_text}｜標的：{target_text}\n"
+            f"策略：{strategy_name}｜區間：{start_str} ～ {end_str}\n"
+            f"資金：${capital:,.0f}｜成本：手續費 {fee_bps:g} bps + 滑價 {slip_bps:g} bps"
+        )
+
     def _update_risk_assumption_summary(self, *_args) -> None:
         """以目前控制項值更新白話成本／資金摘要；只做呈現格式化。"""
+        self._update_config_quick_context()
 
         label = getattr(self, "risk_assumption_summary", None)
         if label is None:

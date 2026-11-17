@@ -8,7 +8,9 @@ from PySide6.QtCore import QSize, Qt
 from PySide6.QtWidgets import (
     QButtonGroup,
     QComboBox,
+    QFrame,
     QHBoxLayout,
+    QLabel,
     QLayout,
     QSizePolicy,
     QTabWidget,
@@ -16,6 +18,7 @@ from PySide6.QtWidgets import (
     QVBoxLayout,
     QWidget,
 )
+from ui_qt.theme import MIDNIGHT_ANALYST
 
 
 _REQUIRED_WIDGET_KEYS = frozenset(
@@ -128,7 +131,11 @@ class MarketAnalysisWorkspace(QWidget):
 
         self.controls_bar = QWidget(self)
         self.controls_bar.setObjectName("MarketAnalysisControls")
-        controls = QHBoxLayout(self.controls_bar)
+        controls_outer = QVBoxLayout(self.controls_bar)
+        controls_outer.setContentsMargins(0, 0, 0, 0)
+        controls_outer.setSpacing(6)
+
+        controls = QHBoxLayout()
         controls.setContentsMargins(0, 0, 0, 0)
         controls.setSpacing(8)
         controls.addWidget(self.primary_view_selector)
@@ -136,6 +143,70 @@ class MarketAnalysisWorkspace(QWidget):
         controls.addWidget(self.direction_buttons["strong"])
         controls.addWidget(self.direction_buttons["weak"])
         controls.addStretch(1)
+        controls_outer.addLayout(controls)
+
+        self.subpage_role_bar = QFrame(self.controls_bar)
+        self.subpage_role_bar.setObjectName("marketAnalysisSubpageRoleBar")
+        self.subpage_role_bar.setStyleSheet(
+            f"QFrame#marketAnalysisSubpageRoleBar {{"
+            f" background-color: {MIDNIGHT_ANALYST.surface_2};"
+            f" border: 1px solid {MIDNIGHT_ANALYST.border};"
+            f" border-radius: {MIDNIGHT_ANALYST.radius_panel}px;"
+            "}"
+        )
+        role_bar_layout = QVBoxLayout(self.subpage_role_bar)
+        role_bar_layout.setContentsMargins(10, 6, 10, 6)
+        role_bar_layout.setSpacing(4)
+
+        pills_row = QHBoxLayout()
+        pills_row.setSpacing(6)
+        self._quick_nav_group = QButtonGroup(self.subpage_role_bar)
+        self._quick_nav_group.setExclusive(True)
+        self._quick_nav_buttons: dict[str, QToolButton] = {}
+        quick_order = (
+            ("summary", "市場總覽"),
+            ("index", "大盤狀態"),
+            ("taiex_history", "加權走勢"),
+            ("cohort", "母體盤勢"),
+            ("strong_stocks", "強勢個股"),
+            ("weak_stocks", "弱勢個股"),
+            ("strong_industries", "強勢產業"),
+            ("weak_industries", "弱勢產業"),
+            ("flow", "部分樣本流向"),
+        )
+        for qkey, qlabel in quick_order:
+            if qkey not in self._widgets:
+                continue
+            qbtn = QToolButton(self.subpage_role_bar)
+            qbtn.setObjectName(f"marketAnalysisQuickPill_{qkey}")
+            qbtn.setText(qlabel)
+            qbtn.setCheckable(True)
+            qbtn.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextOnly)
+            qbtn.setStyleSheet(
+                f"QToolButton {{ padding: 3px 9px; border-radius: 5px;"
+                f" background-color: {MIDNIGHT_ANALYST.surface_1};"
+                f" border: 1px solid {MIDNIGHT_ANALYST.border};"
+                f" color: {MIDNIGHT_ANALYST.text_secondary}; font-weight: 600; font-size: 11px; }}"
+                f"QToolButton:checked {{ background-color: {MIDNIGHT_ANALYST.accent};"
+                f" border-color: {MIDNIGHT_ANALYST.accent}; color: #0b1220; }}"
+            )
+            qbtn.clicked.connect(
+                lambda _checked=False, target=qkey: self.select_view(target)
+            )
+            self._quick_nav_group.addButton(qbtn)
+            self._quick_nav_buttons[qkey] = qbtn
+            pills_row.addWidget(qbtn)
+        pills_row.addStretch(1)
+        role_bar_layout.addLayout(pills_row)
+
+        self.subpage_role_label = QLabel("", self.subpage_role_bar)
+        self.subpage_role_label.setObjectName("marketAnalysisSubpageRoleLabel")
+        self.subpage_role_label.setWordWrap(True)
+        self.subpage_role_label.setStyleSheet(
+            f"font-size: 11px; color: {MIDNIGHT_ANALYST.text_secondary};"
+        )
+        role_bar_layout.addWidget(self.subpage_role_label)
+        controls_outer.addWidget(self.subpage_role_bar)
 
         layout = QVBoxLayout(self)
         layout.setSizeConstraint(QLayout.SizeConstraint.SetNoConstraint)
@@ -234,6 +305,31 @@ class MarketAnalysisWorkspace(QWidget):
         if show_direction:
             direction = "strong" if key.startswith("strong_") else "weak"
             self.direction_buttons[direction].setChecked(True)
+        nav_group = getattr(self, "_quick_nav_group", None)
+        nav_buttons = getattr(self, "_quick_nav_buttons", {})
+        if nav_group is not None and nav_buttons:
+            nav_group.setExclusive(False)
+            for bkey, btn in nav_buttons.items():
+                btn.setChecked(bkey == key)
+            nav_group.setExclusive(True)
+        role_label = getattr(self, "subpage_role_label", None)
+        if role_label is not None:
+            role_label.setText(self._role_description_for_key(key))
+
+    @staticmethod
+    def _role_description_for_key(key: str) -> str:
+        descriptions = {
+            "summary": "市場總覽（每日決策）：顯示已保存的決策快照、市場廣度、產業比較與研究名單；與即時盤中分開判讀。",
+            "index": "大盤狀態檢測：依本地大盤指數計算技術規則分類（Trend／Breakout／Reversion），需點擊『檢測市場狀態』才會重算，不等同每日決策。",
+            "taiex_history": "加權指數走勢：檢視 SQLite 既有 TAIEX 日線 OHLC 與成交量（原欄位單位未核），不推算未來報酬。",
+            "cohort": "母體盤勢：呈現固定成分母體當期強弱分布，不混用全域排行。",
+            "strong_stocks": "強勢個股：依選取時間範圍呈現本機篩選結果前段班，須手動點擊『載入數據』。",
+            "weak_stocks": "弱勢個股：依選取時間範圍呈現本機篩選跌幅前段班，須手動點擊『載入數據』。",
+            "strong_industries": "強勢產業：檢視產業指數與成分表現排名（非固定研究 cohort），不含未來績效預測。",
+            "weak_industries": "弱勢產業：檢視相對落後之產業指數表現，須手動點擊『載入數據』。",
+            "flow": "部分樣本流向（分點籌碼）：顯示已納管追蹤分點之買賣超觀測，不代表全市場所有券商總計。",
+        }
+        return descriptions.get(key, "市場分析子頁：依各自資料來源獨立呈現，不混用快照日期。")
 
     @staticmethod
     def _set_combo_data(combo: QComboBox, value: str | None) -> None:

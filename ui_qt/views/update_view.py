@@ -21,6 +21,7 @@ from pathlib import Path
 import json
 from hashlib import sha256
 import os
+import sqlite3
 import subprocess
 import sys
 import inspect
@@ -1198,6 +1199,9 @@ class UpdateView(QWidget):
         _set_update_status_tone(self.data_update_action_summary_label, "info")
         all_layout.addWidget(self.data_update_action_summary_label)
 
+        # 核心資料與版本總覽列 + 領域狀態與下一步雙欄 + 檢視步驟鏈（對應資料更新與狀態首屏）
+        self._build_update_overview_dashboard(all_page, all_layout)
+
         # 數據狀態卡片網格（精美 StatusCard 呈現，取代原先 status_group 內多個 TextEdit）
         # 我們將它們宣告為 class member，使底層 _on_status_checked 能直接使用
         self.daily_status_text = StatusCard("每日股票數據", "", self)
@@ -1665,6 +1669,522 @@ class UpdateView(QWidget):
         self.nav_list.setCurrentRow(0)
 
     @staticmethod
+    def _create_core_domain_card(
+        key: str,
+        title: str,
+        parent: QWidget,
+    ) -> dict[str, Any]:
+        """建立核心資料領域高對比摘要卡（純展示投影，不儲存或修改狀態）。"""
+
+        frame = QFrame(parent)
+        frame.setObjectName(f"updateCoreCard_{key}")
+        frame.setMinimumWidth(0)
+        frame.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
+        frame.setStyleSheet(
+            f"QFrame#updateCoreCard_{key} {{"
+            f" background-color: {MIDNIGHT_ANALYST.surface_2};"
+            f" border: 1px solid {MIDNIGHT_ANALYST.border};"
+            f" border-radius: {MIDNIGHT_ANALYST.radius_panel}px;"
+            "}"
+        )
+        vbox = QVBoxLayout(frame)
+        vbox.setContentsMargins(10, 8, 10, 8)
+        vbox.setSpacing(4)
+
+        top_row = QHBoxLayout()
+        top_row.setSpacing(6)
+        title_lbl = QLabel(title, frame)
+        title_lbl.setStyleSheet(
+            f"font-size: 12px; font-weight: bold; color: {MIDNIGHT_ANALYST.text_primary};"
+        )
+        title_lbl.setMinimumWidth(0)
+        badge_lbl = QLabel("尚未檢查", frame)
+        badge_lbl.setObjectName(f"updateCoreCardBadge_{key}")
+        badge_lbl.setStyleSheet(
+            f"font-size: 10px; font-weight: bold; padding: 2px 6px;"
+            f" border-radius: 4px; background-color: {MIDNIGHT_ANALYST.surface_3};"
+            f" color: {MIDNIGHT_ANALYST.text_secondary};"
+        )
+        badge_lbl.setSizePolicy(QSizePolicy.Maximum, QSizePolicy.Fixed)
+        top_row.addWidget(title_lbl, 1)
+        top_row.addWidget(badge_lbl, 0)
+        vbox.addLayout(top_row)
+
+        date_lbl = QLabel("資料日：未知", frame)
+        date_lbl.setObjectName(f"updateCoreCardDate_{key}")
+        date_lbl.setStyleSheet(
+            f"font-size: 15px; font-weight: bold; color: {MIDNIGHT_ANALYST.text_primary};"
+        )
+        date_lbl.setWordWrap(True)
+        date_lbl.setMinimumWidth(0)
+        vbox.addWidget(date_lbl)
+
+        detail_lbl = QLabel("等待檢查狀態", frame)
+        detail_lbl.setObjectName(f"updateCoreCardDetail_{key}")
+        detail_lbl.setStyleSheet(
+            f"font-size: 11px; color: {MIDNIGHT_ANALYST.text_secondary};"
+        )
+        detail_lbl.setWordWrap(True)
+        detail_lbl.setMinimumWidth(0)
+        vbox.addWidget(detail_lbl)
+
+        return {
+            "frame": frame,
+            "title": title_lbl,
+            "badge": badge_lbl,
+            "date": date_lbl,
+            "detail": detail_lbl,
+        }
+
+    def _build_update_overview_dashboard(
+        self,
+        all_page: QWidget,
+        all_layout: QVBoxLayout,
+    ) -> None:
+        """在六張詳細卡片上方建立四象限核心狀態卡、領域表、下一步與步驟鏈。"""
+
+        hero_container = QWidget(all_page)
+        hero_container.setObjectName("updateCoreDomainHeroRow")
+        hero_container.setMinimumWidth(0)
+        hero_container.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
+        self._core_cards_layout = QGridLayout(hero_container)
+        self._core_cards_layout.setContentsMargins(0, 0, 0, 0)
+        self._core_cards_layout.setSpacing(10)
+
+        self._core_domain_cards = {
+            "market": self._create_core_domain_card("market", "最新行情（股價／大盤）", hero_container),
+            "industry": self._create_core_domain_card("industry", "產業指數與技術指標", hero_container),
+            "decision": self._create_core_domain_card("decision", "每日決策快照（唯讀）", hero_container),
+            "theme": self._create_core_domain_card("theme", "產業題材版本（唯讀）", hero_container),
+        }
+        self._core_card_widgets = [
+            card["frame"] for card in self._core_domain_cards.values()
+        ]
+        self._reflow_grid(self._core_cards_layout, self._core_card_widgets, columns=4)
+        all_layout.addWidget(hero_container)
+
+        # 中段雙欄：左為領域狀態表，右為下一步引導
+        matrix_row = QWidget(all_page)
+        matrix_row.setObjectName("updateDomainMatrixRow")
+        matrix_row.setMinimumWidth(0)
+        matrix_row.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
+        self._domain_matrix_layout = QBoxLayout(QBoxLayout.LeftToRight, matrix_row)
+        self._domain_matrix_layout.setContentsMargins(0, 0, 0, 0)
+        self._domain_matrix_layout.setSpacing(10)
+
+        matrix_left = QFrame(matrix_row)
+        matrix_left.setObjectName("updateDomainOverviewCard")
+        matrix_left.setMinimumWidth(0)
+        matrix_left.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
+        matrix_left.setStyleSheet(
+            f"QFrame#updateDomainOverviewCard {{"
+            f" background-color: {MIDNIGHT_ANALYST.surface_2};"
+            f" border: 1px solid {MIDNIGHT_ANALYST.border};"
+            f" border-radius: {MIDNIGHT_ANALYST.radius_panel}px;"
+            "}"
+        )
+        left_vbox = QVBoxLayout(matrix_left)
+        left_vbox.setContentsMargins(10, 8, 10, 8)
+        left_vbox.setSpacing(6)
+        matrix_title = QLabel("資料領域狀態對照（區分「實際資料日」與「檢查／排程時間」）", matrix_left)
+        matrix_title.setStyleSheet(
+            f"font-size: 12px; font-weight: bold; color: {MIDNIGHT_ANALYST.text_primary};"
+        )
+        matrix_title.setWordWrap(True)
+        left_vbox.addWidget(matrix_title)
+
+        self.domain_overview_table = QTableWidget(4, 4, matrix_left)
+        self.domain_overview_table.setObjectName("updateDomainOverviewTable")
+        self.domain_overview_table.setHorizontalHeaderLabels(
+            ("資料領域", "實際資料日", "狀態與時間基準", "建議下一步")
+        )
+        self.domain_overview_table.setEditTriggers(QAbstractItemView.NoEditTriggers)
+        self.domain_overview_table.setSelectionBehavior(QAbstractItemView.SelectRows)
+        self.domain_overview_table.setSelectionMode(QAbstractItemView.SingleSelection)
+        self.domain_overview_table.setAlternatingRowColors(True)
+        self.domain_overview_table.verticalHeader().setVisible(False)
+        self.domain_overview_table.verticalHeader().setSectionResizeMode(
+            QHeaderView.ResizeToContents
+        )
+        self.domain_overview_table.setWordWrap(True)
+        self.domain_overview_table.setTextElideMode(Qt.ElideNone)
+        dom_header = self.domain_overview_table.horizontalHeader()
+        dom_header.setSectionResizeMode(0, QHeaderView.ResizeToContents)
+        dom_header.setSectionResizeMode(1, QHeaderView.ResizeToContents)
+        dom_header.setSectionResizeMode(2, QHeaderView.Stretch)
+        dom_header.setSectionResizeMode(3, QHeaderView.Stretch)
+        self.domain_overview_table.setMinimumHeight(205)
+        self.domain_overview_table.setMaximumHeight(265)
+        self.domain_overview_table.setVerticalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        left_vbox.addWidget(self.domain_overview_table)
+
+        self.domain_honest_history_note = QLabel(
+            "覆蓋說明：目前系統未保存逐日 30 天更新成功矩陣，故不繪製假熱力方格；"
+            "「排程執行失敗或未產生快照」不等同基礎股價損壞。"
+        )
+        self.domain_honest_history_note.setProperty("role", "muted")
+        self.domain_honest_history_note.setStyleSheet("font-size: 11px;")
+        self.domain_honest_history_note.setWordWrap(True)
+        left_vbox.addWidget(self.domain_honest_history_note)
+
+        self.next_step_card = QFrame(matrix_row)
+        self.next_step_card.setObjectName("updateNextStepActionCard")
+        self.next_step_card.setMinimumWidth(0)
+        self.next_step_card.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
+        self.next_step_card.setStyleSheet(
+            f"QFrame#updateNextStepActionCard {{"
+            f" background-color: {MIDNIGHT_ANALYST.surface_2};"
+            f" border: 1px solid {MIDNIGHT_ANALYST.border};"
+            f" border-radius: {MIDNIGHT_ANALYST.radius_panel}px;"
+            "}"
+        )
+        right_vbox = QVBoxLayout(self.next_step_card)
+        right_vbox.setContentsMargins(10, 8, 10, 8)
+        right_vbox.setSpacing(6)
+        next_title = QLabel("下一步與獨立流程邊界", self.next_step_card)
+        next_title.setStyleSheet(
+            f"font-size: 12px; font-weight: bold; color: {MIDNIGHT_ANALYST.text_primary};"
+        )
+        right_vbox.addWidget(next_title)
+
+        self.next_step_guidance_label = QLabel(
+            "建議先點擊「檢查數據狀態」讀取各來源實際資料日，再依需要執行快速更新或檢視排程紀錄。",
+            self.next_step_card,
+        )
+        self.next_step_guidance_label.setObjectName("updateNextStepGuidanceLabel")
+        self.next_step_guidance_label.setWordWrap(True)
+        self.next_step_guidance_label.setStyleSheet(
+            f"font-size: 11px; color: {MIDNIGHT_ANALYST.text_secondary};"
+        )
+        right_vbox.addWidget(self.next_step_guidance_label)
+
+        self.overview_check_status_shortcut_btn = QPushButton("立即檢查資料狀態", self.next_step_card)
+        self.overview_check_status_shortcut_btn.setObjectName("updateOverviewCheckStatusShortcut")
+        self.overview_check_status_shortcut_btn.setProperty("variant", "primary")
+        self.overview_check_status_shortcut_btn.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
+        self.overview_check_status_shortcut_btn.clicked.connect(self._check_data_status)
+        right_vbox.addWidget(self.overview_check_status_shortcut_btn)
+
+        self.overview_jump_scheduler_btn = QPushButton("查看排程狀態與紀錄 →", self.next_step_card)
+        self.overview_jump_scheduler_btn.setObjectName("updateOverviewJumpSchedulerButton")
+        self.overview_jump_scheduler_btn.setProperty("variant", "secondary")
+        self.overview_jump_scheduler_btn.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
+        self.overview_jump_scheduler_btn.clicked.connect(
+            lambda: self._jump_to_nav_key("scheduler_status")
+        )
+        right_vbox.addWidget(self.overview_jump_scheduler_btn)
+
+        boundary_note = QLabel(
+            "獨立保護：行情更新只寫入價格／籌碼表，不會自動重算每日決策快照或觸發未授權排程。",
+            self.next_step_card,
+        )
+        boundary_note.setProperty("role", "muted")
+        boundary_note.setWordWrap(True)
+        boundary_note.setStyleSheet("font-size: 10px;")
+        right_vbox.addWidget(boundary_note)
+        right_vbox.addStretch(1)
+
+        self._domain_matrix_layout.addWidget(matrix_left, 5)
+        self._domain_matrix_layout.addWidget(self.next_step_card, 2)
+        all_layout.addWidget(matrix_row)
+
+        # 三步檢查與更新步驟鏈
+        self.step_chain_card = QFrame(all_page)
+        self.step_chain_card.setObjectName("updateStepChainCard")
+        self.step_chain_card.setMinimumWidth(0)
+        self.step_chain_card.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
+        self.step_chain_card.setStyleSheet(
+            f"QFrame#updateStepChainCard {{"
+            f" background-color: {MIDNIGHT_ANALYST.surface_2};"
+            f" border: 1px solid {MIDNIGHT_ANALYST.border};"
+            f" border-radius: {MIDNIGHT_ANALYST.radius_panel}px;"
+            "}"
+        )
+        chain_vbox = QVBoxLayout(self.step_chain_card)
+        chain_vbox.setContentsMargins(10, 8, 10, 8)
+        chain_vbox.setSpacing(6)
+        chain_title = QLabel(
+            "建議核對順序（人工分項檢查；箭頭僅表建議步驟，並非自動串接管線）",
+            self.step_chain_card,
+        )
+        chain_title.setStyleSheet(
+            f"font-size: 12px; font-weight: bold; color: {MIDNIGHT_ANALYST.text_primary};"
+        )
+        chain_title.setWordWrap(True)
+        chain_vbox.addWidget(chain_title)
+
+        steps_row = QHBoxLayout()
+        steps_row.setSpacing(8)
+        self._step_chain_labels: dict[str, QLabel] = {}
+        for idx, (skey, stitle) in enumerate((
+            ("step1", "① 基礎行情與大盤日線"),
+            ("step2", "② 產業指數、指標與月營收"),
+            ("step3", "③ 排程與決策／題材快照（唯讀）"),
+        )):
+            if idx > 0:
+                arrow = QLabel("➔", self.step_chain_card)
+                arrow.setStyleSheet(
+                    f"font-size: 14px; font-weight: bold; color: {MIDNIGHT_ANALYST.accent};"
+                )
+                arrow.setSizePolicy(QSizePolicy.Fixed, QSizePolicy.Fixed)
+                steps_row.addWidget(arrow)
+            step_box = QFrame(self.step_chain_card)
+            step_box.setMinimumWidth(0)
+            step_box.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
+            step_box.setStyleSheet(
+                f"background-color: {MIDNIGHT_ANALYST.surface_1};"
+                f" border: 1px solid {MIDNIGHT_ANALYST.border};"
+                f" border-radius: {MIDNIGHT_ANALYST.radius_panel}px;"
+            )
+            step_layout = QVBoxLayout(step_box)
+            step_layout.setContentsMargins(8, 6, 8, 6)
+            step_layout.setSpacing(2)
+            head = QLabel(stitle, step_box)
+            head.setStyleSheet(
+                f"font-size: 11px; font-weight: bold; color: {MIDNIGHT_ANALYST.text_primary};"
+            )
+            head.setWordWrap(True)
+            body = QLabel("待檢查", step_box)
+            body.setObjectName(f"updateStepChainBody_{skey}")
+            body.setStyleSheet(
+                f"font-size: 11px; color: {MIDNIGHT_ANALYST.text_secondary};"
+            )
+            body.setWordWrap(True)
+            step_layout.addWidget(head)
+            step_layout.addWidget(body)
+            steps_row.addWidget(step_box, 1)
+            self._step_chain_labels[skey] = body
+        chain_vbox.addLayout(steps_row)
+        all_layout.addWidget(self.step_chain_card)
+
+        self._sync_update_overview_dashboard(None)
+
+    def _jump_to_nav_key(self, target_key: str) -> None:
+        """從導引按鈕切換到左側指定導覽項目。"""
+        for idx, (key, _label) in enumerate(getattr(self, "_nav_items", ())):
+            if key == target_key:
+                self.nav_list.setCurrentRow(idx)
+                break
+
+    def _read_decision_and_theme_readonly_summary(self) -> dict[str, Any]:
+        """以唯讀方式讀取決策快照與題材研究版本摘要；路徑不存在時回傳未連接。"""
+
+        result: dict[str, Any] = {
+            "decision_date": None,
+            "decision_rows": None,
+            "decision_status": "尚未產生或未連接（唯讀）",
+            "theme_version": None,
+            "theme_status": "請至「產業與題材」頁核對版本",
+        }
+        config = getattr(self.update_service, "config", None)
+        db_file = getattr(config, "db_file", None)
+        if isinstance(db_file, (str, Path)):
+            db_path = Path(db_file)
+            if db_path.exists() and db_path.is_file():
+                try:
+                    conn = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True)
+                    try:
+                        cur = conn.cursor()
+                        has_tbl = cur.execute(
+                            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='decision_desk_snapshots'"
+                        ).fetchone()
+                        if has_tbl:
+                            row = cur.execute(
+                                'SELECT MAX("decision_date"), COUNT(*) FROM "decision_desk_snapshots"'
+                            ).fetchone()
+                            if row and row[0]:
+                                result["decision_date"] = str(row[0])
+                                result["decision_rows"] = int(row[1] or 0)
+                                result["decision_status"] = "已讀取保存快照"
+                    finally:
+                        conn.close()
+                except Exception:
+                    result["decision_status"] = "唯讀檢查失敗"
+        return result
+
+    @staticmethod
+    def _apply_core_badge(badge: QLabel, text: str, level: str) -> None:
+        palette = {
+            "success": (MIDNIGHT_ANALYST.status_success, "#0b2624"),
+            "warning": (MIDNIGHT_ANALYST.status_warning, "#221a10"),
+            "error": (MIDNIGHT_ANALYST.status_error, "#27162d"),
+            "info": (MIDNIGHT_ANALYST.status_info, "#0b1c27"),
+            "muted": (MIDNIGHT_ANALYST.text_secondary, MIDNIGHT_ANALYST.surface_3),
+        }
+        fg, bg = palette.get(level, palette["muted"])
+        badge.setText(text)
+        badge.setStyleSheet(
+            f"font-size: 10px; font-weight: bold; padding: 2px 6px;"
+            f" border-radius: 4px; border: 1px solid {fg};"
+            f" background-color: {bg}; color: {fg};"
+        )
+
+    def _sync_update_overview_dashboard(
+        self,
+        status: Dict[str, Any] | None,
+        *,
+        error_msg: str = "",
+    ) -> None:
+        """依最近一次狀態檢查結果同步四象限摘要卡、領域狀態表與步驟鏈。"""
+
+        if not hasattr(self, "_core_domain_cards"):
+            return
+
+        payload = status if isinstance(status, dict) else {}
+        ro_meta = self._read_decision_and_theme_readonly_summary()
+
+        def _entry_summary(key: str) -> tuple[str, str, int, str]:
+            raw = payload.get(key)
+            if not isinstance(raw, dict):
+                return ("未知", "error" if error_msg else "muted", 0, "尚未檢查")
+            latest = str(raw.get("latest_date") or "").strip() or "未知"
+            cnt = _safe_nonnegative_int(raw.get("total_records"))
+            st = str(raw.get("status") or "").strip().lower()
+            if st in {"ok", "current", "passed", "success", "completed"}:
+                return (latest, "success", cnt, "已檢查")
+            if st.startswith("error") or st in {"failed", "failure", "invalid", "blocked"}:
+                return (latest, "error", cnt, format_status_token(st))
+            if st in {"stale", "degraded", "partial"}:
+                return (latest, "warning", cnt, format_status_token(st))
+            return (latest, "info" if payload else "muted", cnt, format_status_token(st) if st else "未知")
+
+        daily_d, daily_lv, daily_cnt, daily_st = _entry_summary("daily_data")
+        mkt_d, mkt_lv, mkt_cnt, _ = _entry_summary("market_index")
+        ind_d, ind_lv, ind_cnt, _ = _entry_summary("industry_index")
+        tech_d, tech_lv, tech_cnt, _ = _entry_summary("technical_indicators")
+
+        badge_text_map = {
+            "success": "已檢查",
+            "warning": "已落後／部分",
+            "error": "檢查異常",
+            "info": "已讀取",
+            "muted": "待檢查",
+        }
+
+        # Card 1: 行情
+        c_mkt = self._core_domain_cards["market"]
+        if error_msg:
+            c_mkt["date"].setText("檢查失敗")
+            c_mkt["detail"].setText(f"錯誤：{error_msg[:80]}")
+            self._apply_core_badge(c_mkt["badge"], "異常", "error")
+        else:
+            c_mkt["date"].setText(f"股價：{daily_d}")
+            c_mkt["detail"].setText(f"大盤指數：{mkt_d}｜筆數 {daily_cnt:,}／{mkt_cnt:,}")
+            lv = "error" if "error" in (daily_lv, mkt_lv) else ("warning" if "warning" in (daily_lv, mkt_lv) else daily_lv)
+            self._apply_core_badge(c_mkt["badge"], badge_text_map.get(lv, "待檢查"), lv)
+
+        # Card 2: 產業與技術
+        c_ind = self._core_domain_cards["industry"]
+        if error_msg:
+            c_ind["date"].setText("檢查失敗")
+            c_ind["detail"].setText("請先排除上方資料庫或網路檢查錯誤")
+            self._apply_core_badge(c_ind["badge"], "異常", "error")
+        else:
+            c_ind["date"].setText(f"產業：{ind_d}")
+            c_ind["detail"].setText(f"技術指標：{tech_d}｜筆數 {ind_cnt:,}／{tech_cnt:,}")
+            lv2 = "error" if "error" in (ind_lv, tech_lv) else ("warning" if "warning" in (ind_lv, tech_lv) else ind_lv)
+            self._apply_core_badge(c_ind["badge"], badge_text_map.get(lv2, "待檢查"), lv2)
+
+        # Card 3: 每日決策快照（唯讀）
+        c_dec = self._core_domain_cards["decision"]
+        dec_date = ro_meta.get("decision_date")
+        dec_rows = ro_meta.get("decision_rows")
+        if dec_date:
+            is_behind = daily_d not in {"未知", ""} and str(dec_date).replace("-", "") < str(daily_d).replace("-", "")
+            c_dec["date"].setText(f"快照日：{dec_date}")
+            c_dec["detail"].setText(
+                f"已保存 {dec_rows:,} 筆｜"
+                + ("落後目前股價資料日（不自動重算）" if is_behind else "與行情更新獨立保存")
+            )
+            self._apply_core_badge(c_dec["badge"], "已過期" if is_behind else "已保存", "warning" if is_behind else "info")
+        else:
+            c_dec["date"].setText("未連結快照")
+            c_dec["detail"].setText(str(ro_meta.get("decision_status") or "尚未產生"))
+            self._apply_core_badge(c_dec["badge"], "唯讀未知", "muted")
+
+        # Card 4: 產業題材版本（唯讀）
+        c_thm = self._core_domain_cards["theme"]
+        c_thm["date"].setText("依研究快照版本")
+        c_thm["detail"].setText("題材分類為獨立研究版本，不隨每日行情更新自動覆寫")
+        self._apply_core_badge(c_thm["badge"], "獨立版本", "info")
+
+        # 領域狀態對照表
+        timeline = payload.get("data_update_timeline")
+        timeline = timeline if isinstance(timeline, dict) else {}
+        timeline_st = str(timeline.get("status") or "unknown").strip().lower()
+        checked_at = timeline.get("last_success_at") or timeline.get("checked_at") or "尚未讀取"
+        table_rows = [
+            (
+                "每日股價與大盤",
+                daily_d if not error_msg else "檢查異常",
+                f"來源狀態：{daily_st}｜收據完成時間：{checked_at}",
+                "點選「快速更新」補齊最近行情" if daily_lv != "success" else "行情已檢視，可核對下方卡片",
+            ),
+            (
+                "產業指數與技術指標",
+                ind_d if not error_msg else "檢查異常",
+                f"技術指標資料日：{tech_d}",
+                "若落後於股價日，請從左側進入分項維護",
+            ),
+            (
+                "每日決策快照（獨立）",
+                dec_date or "未知／未產生",
+                "唯讀核對：決策結論僅在產出快照當下固定",
+                "至「市場分析→每日決策」檢視快照原因",
+            ),
+            (
+                "產業題材版本（獨立）",
+                "由題材頁載入版本決定",
+                "不與每日行情混用時間基準",
+                "至「產業與題材」查看版本與資料日期",
+            ),
+        ]
+        for r, cols in enumerate(table_rows):
+            for c, val in enumerate(cols):
+                item = QTableWidgetItem(val)
+                item.setToolTip(val)
+                self.domain_overview_table.setItem(r, c, item)
+        self.domain_overview_table.resizeRowsToContents()
+        rows_h = sum(
+            self.domain_overview_table.rowHeight(i)
+            for i in range(self.domain_overview_table.rowCount())
+        )
+        hdr_h = max(28, self.domain_overview_table.horizontalHeader().sizeHint().height())
+        fitted_h = max(190, min(280, hdr_h + rows_h + 10))
+        self.domain_overview_table.setMinimumHeight(fitted_h)
+        self.domain_overview_table.setMaximumHeight(fitted_h)
+
+        # 下一步引導
+        if error_msg:
+            self.next_step_guidance_label.setText(
+                f"上輪狀態檢查失敗（{error_msg[:90]}）；建議先查看排程狀態與日誌再重試。"
+            )
+        elif timeline_st in {"failed", "failure", "error", "blocked", "stale"}:
+            self.next_step_guidance_label.setText(
+                "偵測到排程更新未完整完成或已過期；基礎股價未必損壞，請點下方按鈕檢查排程原因。"
+            )
+        elif daily_lv == "success" and mkt_lv == "success":
+            self.next_step_guidance_label.setText(
+                f"已讀取基礎行情（最新資料日 {daily_d}）；如需更新缺漏天數可執行快速更新，或查看排程紀錄。"
+            )
+        else:
+            self.next_step_guidance_label.setText(
+                "請先按「立即檢查資料狀態」確認目前 SQLite 與本地來源資料日。"
+            )
+
+        # 步驟鏈
+        if "step1" in getattr(self, "_step_chain_labels", {}):
+            self._step_chain_labels["step1"].setText(
+                f"股價 {daily_d}｜大盤 {mkt_d}" if not error_msg else "檢查異常，待重試"
+            )
+            self._step_chain_labels["step2"].setText(
+                f"產業 {ind_d}｜技術 {tech_d}" if not error_msg else "待步驟①恢復"
+            )
+            self._step_chain_labels["step3"].setText(
+                f"決策快照 {dec_date or '未連結'}｜排程 {format_status_token(timeline_st)}"
+            )
+
+    @staticmethod
     def _reflow_grid(
         layout: QGridLayout,
         widgets: list[QWidget],
@@ -1701,6 +2221,10 @@ class UpdateView(QWidget):
             self.nav_list.setMaximumHeight(self._nav_visible_rows_height)
             self.nav_list.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
             self.content_stack.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
+            if hasattr(self, "_core_cards_layout"):
+                self._reflow_grid(self._core_cards_layout, self._core_card_widgets, columns=2)
+            if hasattr(self, "_domain_matrix_layout"):
+                self._domain_matrix_layout.setDirection(QBoxLayout.TopToBottom)
             self._reflow_grid(self._cards_layout, self._status_cards, columns=2)
             self._reflow_grid(self._candidate_layout, self._candidate_cards, columns=1)
             self._actions_layout.setDirection(QBoxLayout.TopToBottom)
@@ -1712,6 +2236,10 @@ class UpdateView(QWidget):
             self.nav_list.setMaximumHeight(16777215)
             self.nav_list.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Expanding)
             self.content_stack.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Expanding)
+            if hasattr(self, "_core_cards_layout"):
+                self._reflow_grid(self._core_cards_layout, self._core_card_widgets, columns=4)
+            if hasattr(self, "_domain_matrix_layout"):
+                self._domain_matrix_layout.setDirection(QBoxLayout.LeftToRight)
             self._reflow_grid(self._cards_layout, self._status_cards, columns=3)
             self._reflow_grid(self._candidate_layout, self._candidate_cards, columns=3)
             self._actions_layout.setDirection(QBoxLayout.LeftToRight)
@@ -5279,6 +5807,7 @@ class UpdateView(QWidget):
         self._render_program_readiness(status.get("program_readiness"))
         self._render_p0_source_control_status(status.get("p0_source_control"))
         self._render_update_impact(status)
+        self._sync_update_overview_dashboard(status)
         for table, column, identity in selections:
             for row in range(table.rowCount()):
                 item = table.item(row, column)
@@ -5292,6 +5821,7 @@ class UpdateView(QWidget):
         self.check_status_btn.setEnabled(True)
         self.check_status_btn.setText("檢查數據狀態")
         self._render_update_impact({"data_update_timeline": {"status": "error"}})
+        self._sync_update_overview_dashboard(None, error_msg=error_msg)
         for attr in (
             "daily_status_text",
             "market_status_text",

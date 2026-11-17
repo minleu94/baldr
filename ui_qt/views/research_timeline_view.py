@@ -10,12 +10,15 @@ from PySide6.QtCore import QSignalBlocker, QTimer, Qt, Signal
 from PySide6.QtWidgets import (
     QBoxLayout,
     QComboBox,
+    QFrame,
     QGridLayout,
     QGroupBox,
+    QHBoxLayout,
     QHeaderView,
     QLabel,
     QLineEdit,
     QPushButton,
+    QSizePolicy,
     QSplitter,
     QTableWidget,
     QTableWidgetItem,
@@ -24,6 +27,7 @@ from PySide6.QtWidgets import (
     QVBoxLayout,
     QWidget,
 )
+from ui_qt.theme import MIDNIGHT_ANALYST
 
 from app_module.dtos.decision_continuity_dtos import DecisionContinuityRevision
 from app_module.research_session.session_dtos import ResearchStockContextDTO
@@ -186,21 +190,122 @@ class ResearchTimelineView(QWidget):
         detail_title = QLabel("所選紀錄與延伸操作", detail)
         detail_title.setObjectName("researchTimelineDetailHeading")
         detail_layout.addWidget(detail_title)
-        self.detail_label = QLabel("選取一筆研究紀錄", detail)
+
+        # 結構化紀錄標頭主卡（代號徽章 + 來源類型 + 首行結論 + 回訪原版本主按鈕）
+        self.detail_header_card = QFrame(detail)
+        self.detail_header_card.setObjectName("researchTimelineDetailHeaderCard")
+        self.detail_header_card.setStyleSheet(
+            f"QFrame#researchTimelineDetailHeaderCard {{"
+            f" background-color: {MIDNIGHT_ANALYST.surface_2};"
+            f" border: 1px solid {MIDNIGHT_ANALYST.border};"
+            f" border-radius: {MIDNIGHT_ANALYST.radius_panel}px;"
+            "}"
+        )
+        header_vbox = QVBoxLayout(self.detail_header_card)
+        header_vbox.setContentsMargins(10, 8, 10, 8)
+        header_vbox.setSpacing(6)
+
+        header_top = QHBoxLayout()
+        header_top.setSpacing(8)
+        self.detail_stock_badge = QLabel("未選取", self.detail_header_card)
+        self.detail_stock_badge.setObjectName("researchTimelineDetailStockBadge")
+        self.detail_stock_badge.setStyleSheet(
+            f"font-size: 14px; font-weight: bold; color: {MIDNIGHT_ANALYST.text_primary};"
+        )
+        header_top.addWidget(self.detail_stock_badge)
+
+        self.detail_source_badge = QLabel("研究紀錄", self.detail_header_card)
+        self.detail_source_badge.setObjectName("researchTimelineDetailSourceBadge")
+        self.detail_source_badge.setStyleSheet(
+            f"font-size: 10px; font-weight: bold; padding: 2px 6px; border-radius: 4px;"
+            f" border: 1px solid {MIDNIGHT_ANALYST.accent};"
+            f" background-color: {MIDNIGHT_ANALYST.surface_1}; color: {MIDNIGHT_ANALYST.accent};"
+        )
+        header_top.addWidget(self.detail_source_badge)
+
+        self.detail_headline_label = QLabel("請先從左側研究紀錄清單選取一筆紀錄", self.detail_header_card)
+        self.detail_headline_label.setObjectName("researchTimelineDetailHeadline")
+        self.detail_headline_label.setWordWrap(True)
+        self.detail_headline_label.setStyleSheet(
+            f"font-size: 12px; color: {MIDNIGHT_ANALYST.text_secondary};"
+        )
+        header_top.addWidget(self.detail_headline_label, 1)
+
+        self.open_original_button = QPushButton("回訪原版本", self.detail_header_card)
+        self.open_original_button.setObjectName("researchTimelineOpenOriginal")
+        self.open_original_button.setProperty("variant", "primary")
+        self.open_original_button.setAccessibleName("回訪所選筆記保存時的原版本")
+        self.open_original_button.setEnabled(False)
+        header_top.addWidget(self.open_original_button)
+        header_vbox.addLayout(header_top)
+
+        self.detail_label = QLabel("選取一筆研究紀錄", self.detail_header_card)
         self.detail_label.setObjectName("researchTimelineDetailMetadata")
         self.detail_label.setTextFormat(Qt.TextFormat.PlainText)
         self.detail_label.setWordWrap(True)
+        self.detail_label.setStyleSheet(
+            f"font-size: 11px; color: {MIDNIGHT_ANALYST.text_secondary};"
+        )
+        header_vbox.addWidget(self.detail_label)
+
+        self.detail_boundary_note = QLabel(
+            "歷史保存紀錄｜原文與快照日獨立保存，不自動混入目前即時股價；需對照目前資料請展開下方延伸核對。",
+            self.detail_header_card,
+        )
+        self.detail_boundary_note.setObjectName("researchTimelineBoundaryNote")
+        self.detail_boundary_note.setWordWrap(True)
+        self.detail_boundary_note.setStyleSheet(
+            f"font-size: 10px; color: {MIDNIGHT_ANALYST.text_muted};"
+        )
+        header_vbox.addWidget(self.detail_boundary_note)
+        detail_layout.addWidget(self.detail_header_card)
+
+        content_heading = QLabel("當時保存之研究結論與依據原文", detail)
+        content_heading.setObjectName("researchTimelineContentHeading")
+        content_heading.setStyleSheet(
+            f"font-size: 12px; font-weight: bold; color: {MIDNIGHT_ANALYST.text_primary};"
+        )
+        detail_layout.addWidget(content_heading)
+
         self.original_text = QTextEdit(detail)
         self.original_text.setObjectName("researchTimelineOriginalText")
         self.original_text.setReadOnly(True)
         self.original_text.setAccessibleName("所選研究紀錄內容（唯讀）")
-        self.open_original_button = QPushButton("回訪原版本", detail)
-        self.open_original_button.setObjectName("researchTimelineOpenOriginal")
-        self.open_original_button.setAccessibleName("回訪所選筆記保存時的原版本")
-        self.open_original_button.setEnabled(False)
-        detail_layout.addWidget(self.detail_label)
         detail_layout.addWidget(self.original_text, 1)
-        detail_layout.addWidget(self.open_original_button)
+
+        # 後續追蹤與原版本連結雙卡摘要（不展開折疊區即可一目了然）
+        self.follow_up_summary_card = QFrame(detail)
+        self.follow_up_summary_card.setObjectName("researchTimelineFollowUpSummaryCard")
+        self.follow_up_summary_card.setStyleSheet(
+            f"QFrame#researchTimelineFollowUpSummaryCard {{"
+            f" background-color: {MIDNIGHT_ANALYST.surface_2};"
+            f" border: 1px solid {MIDNIGHT_ANALYST.border};"
+            f" border-radius: {MIDNIGHT_ANALYST.radius_panel}px;"
+            "}"
+        )
+        fu_grid = QGridLayout(self.follow_up_summary_card)
+        fu_grid.setContentsMargins(10, 6, 10, 6)
+        fu_grid.setHorizontalSpacing(12)
+        fu_grid.setVerticalSpacing(2)
+        fu_t1 = QLabel("後續追蹤狀態（Forward Journey）", self.follow_up_summary_card)
+        fu_t1.setStyleSheet(f"font-size: 10px; font-weight: bold; color: {MIDNIGHT_ANALYST.text_muted};")
+        self.follow_up_journey_status_label = QLabel("未連結／待選取", self.follow_up_summary_card)
+        self.follow_up_journey_status_label.setObjectName("researchTimelineFollowUpJourneyStatus")
+        self.follow_up_journey_status_label.setWordWrap(True)
+        self.follow_up_journey_status_label.setStyleSheet(f"font-size: 11px; color: {MIDNIGHT_ANALYST.text_primary};")
+        fu_t2 = QLabel("原版本與延伸核對關聯", self.follow_up_summary_card)
+        fu_t2.setStyleSheet(f"font-size: 10px; font-weight: bold; color: {MIDNIGHT_ANALYST.text_muted};")
+        self.follow_up_link_status_label = QLabel("待選取紀錄", self.follow_up_summary_card)
+        self.follow_up_link_status_label.setObjectName("researchTimelineFollowUpLinkStatus")
+        self.follow_up_link_status_label.setWordWrap(True)
+        self.follow_up_link_status_label.setStyleSheet(f"font-size: 11px; color: {MIDNIGHT_ANALYST.text_primary};")
+        fu_grid.addWidget(fu_t1, 0, 0)
+        fu_grid.addWidget(fu_t2, 0, 1)
+        fu_grid.addWidget(self.follow_up_journey_status_label, 1, 0)
+        fu_grid.addWidget(self.follow_up_link_status_label, 1, 1)
+        fu_grid.setColumnStretch(0, 1)
+        fu_grid.setColumnStretch(1, 1)
+        detail_layout.addWidget(self.follow_up_summary_card)
         self.follow_up_toggle = QToolButton(detail)
         self.follow_up_toggle.setObjectName("researchTimelineFollowUpToggle")
         self.follow_up_toggle.setText("展開延伸核對與後續結果　▸")
@@ -620,8 +725,13 @@ class ResearchTimelineView(QWidget):
             entry is not None and entry.kind != "decision" and not self._closing
         )
         if entry is None:
+            self.detail_stock_badge.setText("未選取")
+            self.detail_source_badge.setText("研究紀錄")
+            self.detail_headline_label.setText("請先從左側研究紀錄清單選取一筆紀錄")
             self.detail_label.setText("選取一筆研究紀錄")
             self.open_original_button.setEnabled(False)
+            self.follow_up_journey_status_label.setText("待選取紀錄")
+            self.follow_up_link_status_label.setText("待選取紀錄")
             if self.journey_widget is not None:
                 self.journey_widget.set_context(None)
                 self.journey_widget.hide()
@@ -631,15 +741,33 @@ class ResearchTimelineView(QWidget):
             return
         revision = entry.revision_of or "此筆為修訂根"
         stock = entry.stock_code or "不適用"
+        kind_label = _KIND_LABELS.get(entry.kind, entry.kind)
+        first_line = next((ln.strip() for ln in (entry.text or "").splitlines() if ln.strip()), "（無內容標題）")
+        if len(first_line) > 72:
+            first_line = first_line[:71] + "…"
+        self.detail_stock_badge.setText(stock)
+        self.detail_source_badge.setText(kind_label)
+        self.detail_headline_label.setText(first_line)
         data_date = entry.data_date or "原件未提供資料日"
         source_identity = entry.source_identity or "未提供來源 identity"
         displayed_identity = source_identity[:12] + "…" if len(source_identity) == 64 else source_identity
         self.detail_label.setText(
-            f"{_KIND_LABELS.get(entry.kind, entry.kind)}｜{stock}｜保存時間 {entry.recorded_at or '未知'}\n"
+            f"{kind_label}｜{stock}｜保存時間 {entry.recorded_at or '未知'}\n"
             f"來源資料日 {data_date}｜來源版本 {displayed_identity}｜前版 {revision}"
         )
         self.detail_label.setToolTip(f"完整來源版本：{source_identity}")
-        self.open_original_button.setEnabled(entry.kind in {"price", "report", "theme"})
+        can_revisit = entry.kind in {"price", "report", "theme"}
+        self.open_original_button.setEnabled(can_revisit)
+        if entry.result_id and entry.stock_code and entry.kind != "decision":
+            self.follow_up_journey_status_label.setText(f"已連結（result ID: {entry.result_id[:18]}）")
+        elif entry.kind == "decision":
+            self.follow_up_journey_status_label.setText("研究決定歷史｜不另綁定後續漲跌結果")
+        else:
+            self.follow_up_journey_status_label.setText("尚無自然成熟後續連結（僅保存當時紀錄）")
+        if can_revisit:
+            self.follow_up_link_status_label.setText(f"可回訪原版本（{kind_label}）")
+        else:
+            self.follow_up_link_status_label.setText("純文字／決定紀錄（無獨立原版本頁面）")
         if entry.kind == "decision" and isinstance(
             entry.reference, DecisionContinuityRevision
         ):

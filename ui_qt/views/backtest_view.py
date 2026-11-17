@@ -128,9 +128,9 @@ class BacktestView(QWidget):
 
     resultPresented = Signal(object)
 
-    # 一般寬度並列；中等視窗一次顯示一個完整面板，極窄內容改上下流。
+    # 約 960px 以上保留設定與結果並列；中等視窗一次顯示一個完整面板。
     RESPONSIVE_BREAKPOINT = 680
-    SINGLE_PANE_BREAKPOINT = 1150
+    SINGLE_PANE_BREAKPOINT = 960
 
     preset_service: Optional[PresetService]
     universe_service: Optional[UniverseService]

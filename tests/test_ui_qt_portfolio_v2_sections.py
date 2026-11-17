@@ -146,7 +146,8 @@ def test_account_selector_routes_hidden_declared_and_paper_tabs_to_their_section
     assert host._current_v2_section == "paper"
     assert _visible_tab_keys(host) == set(PortfolioView._V2_SECTION_TAB_KEYS["paper"])
     assert host.portfolio_detail_tabs.currentWidget() is host._portfolio_detail_tab_widgets["paper"]
-    assert "Paper 模擬，不會下單" in host.portfolio_v2_identity_banner.text()
+    assert "Paper 模擬" in host.portfolio_v2_identity_banner.text()
+    assert "不會下單" in host.portfolio_v2_identity_banner.text()
     assert host.write_calls == 0
 
 

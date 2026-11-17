@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import pytest
-from PySide6.QtWidgets import QApplication, QTabWidget, QWidget
+from PySide6.QtWidgets import QApplication, QTabWidget, QVBoxLayout, QWidget
 
 from ui_qt.views.market_analysis_workspace import MarketAnalysisWorkspace
 
@@ -187,3 +187,38 @@ def test_taiex_history_is_an_optional_overview_leaf(app: QApplication) -> None:
     assert workspace.select_view("index")
     assert tabs.currentWidget() is pages["index"]
     assert tabs.count() == original_count
+
+
+def test_quick_navigation_wraps_at_narrow_width_and_keeps_selection_accessible(
+    app: QApplication,
+) -> None:
+    workspace, tabs, pages = _make_workspace(include_taiex_history=True)
+    assert workspace.select_view("taiex_history")
+    host = QWidget()
+    layout = QVBoxLayout(host)
+    layout.addWidget(workspace)
+    host.resize(1280, 720)
+    host.show()
+
+    app.processEvents()
+    wide_columns = workspace._quick_nav_columns
+    wide_positions = [
+        workspace._quick_nav_layout.getItemPosition(index)
+        for index in range(workspace._quick_nav_layout.count())
+    ]
+    assert wide_columns > 1
+    assert max(row for row, _column, _row_span, _column_span in wide_positions) <= 1
+
+    host.resize(360, 720)
+    app.processEvents()
+    narrow_columns = workspace._quick_nav_columns
+    narrow_positions = [
+        workspace._quick_nav_layout.getItemPosition(index)
+        for index in range(workspace._quick_nav_layout.count())
+    ]
+    assert narrow_columns < wide_columns
+    assert max(row for row, _column, _row_span, _column_span in narrow_positions) > 1
+    assert workspace._quick_nav_buttons["taiex_history"].isChecked()
+    assert workspace._quick_nav_buttons["taiex_history"].accessibleName() == "加權走勢"
+    assert tabs.currentWidget() is pages["taiex_history"]
+    host.close()

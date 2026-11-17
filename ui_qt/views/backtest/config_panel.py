@@ -44,7 +44,8 @@ RESEARCH_LAB_MODE_HINTS = {
 class BacktestConfigPanel(QWidget):
     """回測配置面板 (左側控制面板)"""
 
-    CONTROL_MIN_WIDTH = 320
+    # 主視窗桌面版優先留出結果／圖表空間；超長選項仍可在控件內查看。
+    CONTROL_MIN_WIDTH = 260
 
     def __init__(self, parent_view, parent=None):
         """初始化配置面板
@@ -653,7 +654,7 @@ class BacktestConfigPanel(QWidget):
             optimization_layout.addWidget(self.optimizer_runtime_hint)
 
             self.optimization_params_widget = QWidget()
-            self.optimization_params_widget.setMinimumWidth(420)
+            self.optimization_params_widget.setMinimumWidth(320)
             self.optimization_params_layout = QFormLayout(self.optimization_params_widget)
             optimization_layout.addWidget(self.optimization_params_widget)
 
@@ -768,7 +769,7 @@ class BacktestConfigPanel(QWidget):
 
         # ========== 推薦回放設定 ==========
         self.recommendation_portfolio_group = QGroupBox("推薦回放設定")
-        self.recommendation_portfolio_group.setMinimumWidth(420)
+        self.recommendation_portfolio_group.setMinimumWidth(320)
         self.recommendation_portfolio_group.setCheckable(True)
         self.recommendation_portfolio_group.setChecked(False)
         recommendation_portfolio_layout = QVBoxLayout()

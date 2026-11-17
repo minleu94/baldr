@@ -7,6 +7,7 @@ from ui_qt.research_display import research_saved_time
 from typing import Any, Callable, Protocol
 
 from PySide6.QtCore import QSignalBlocker, QTimer, Qt, Signal
+from PySide6.QtGui import QColor
 from PySide6.QtWidgets import (
     QBoxLayout,
     QComboBox,
@@ -260,7 +261,7 @@ class ResearchTimelineView(QWidget):
         header_vbox.addWidget(self.detail_boundary_note)
         detail_layout.addWidget(self.detail_header_card)
 
-        content_heading = QLabel("當時保存之研究結論與依據原文", detail)
+        content_heading = QLabel("原研究內容與來源依據", detail)
         content_heading.setObjectName("researchTimelineContentHeading")
         content_heading.setStyleSheet(
             f"font-size: 12px; font-weight: bold; color: {MIDNIGHT_ANALYST.text_primary};"
@@ -305,7 +306,8 @@ class ResearchTimelineView(QWidget):
         fu_grid.addWidget(self.follow_up_link_status_label, 1, 1)
         fu_grid.setColumnStretch(0, 1)
         fu_grid.setColumnStretch(1, 1)
-        detail_layout.addWidget(self.follow_up_summary_card)
+        # 追蹤摘要固定留在原文上方，長筆記不會把來源與回訪狀態推到視線之外。
+        detail_layout.insertWidget(2, self.follow_up_summary_card)
         self.follow_up_toggle = QToolButton(detail)
         self.follow_up_toggle.setObjectName("researchTimelineFollowUpToggle")
         self.follow_up_toggle.setText("展開延伸核對與後續結果　▸")
@@ -610,7 +612,18 @@ class ResearchTimelineView(QWidget):
                 item = QTableWidgetItem(value)
                 item.setToolTip(value)
                 item.setData(Qt.UserRole, identity)
+                if column == 0:
+                    font = item.font()
+                    font.setBold(True)
+                    item.setFont(font)
+                    item.setForeground(QColor(MIDNIGHT_ANALYST.accent))
+                elif column == 2:
+                    font = item.font()
+                    font.setBold(True)
+                    item.setFont(font)
+                    item.setForeground(QColor(MIDNIGHT_ANALYST.text_primary))
                 self.entries_table.setItem(row, column, item)
+            self.entries_table.setRowHeight(row, 42)
             if identity == previous:
                 restore_row = row
         if restore_row >= 0:
@@ -759,11 +772,11 @@ class ResearchTimelineView(QWidget):
         can_revisit = entry.kind in {"price", "report", "theme"}
         self.open_original_button.setEnabled(can_revisit)
         if entry.result_id and entry.stock_code and entry.kind != "decision":
-            self.follow_up_journey_status_label.setText(f"已連結（result ID: {entry.result_id[:18]}）")
+            self.follow_up_journey_status_label.setText(f"已記錄結果 ID（{entry.result_id[:18]}）；後續結果待核對")
         elif entry.kind == "decision":
             self.follow_up_journey_status_label.setText("研究決定歷史｜不另綁定後續漲跌結果")
         else:
-            self.follow_up_journey_status_label.setText("尚無自然成熟後續連結（僅保存當時紀錄）")
+            self.follow_up_journey_status_label.setText("未提供結果 ID；後續結果狀態未知")
         if can_revisit:
             self.follow_up_link_status_label.setText(f"可回訪原版本（{kind_label}）")
         else:

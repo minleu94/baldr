@@ -1128,7 +1128,7 @@ class UpdateView(QWidget):
         all_page.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
         self.all_page = all_page
         all_layout = QVBoxLayout(all_page)
-        all_layout.setSpacing(15)
+        all_layout.setSpacing(8)
         all_layout.setContentsMargins(0, 0, 0, 0)
 
         # 頂部標題列
@@ -1201,6 +1201,17 @@ class UpdateView(QWidget):
 
         # 核心資料與版本總覽列 + 領域狀態與下一步雙欄 + 檢視步驟鏈（對應資料更新與狀態首屏）
         self._build_update_overview_dashboard(all_page, all_layout)
+        # 先讓使用者看到四個資料域，再提供檢查／更新；保留完整操作摘要。
+        all_layout.removeWidget(action_group)
+        all_layout.removeWidget(self.data_update_action_summary_label)
+        hero = all_page.findChild(QWidget, "updateCoreDomainHeroRow")
+        if hero is not None:
+            hero_index = all_layout.indexOf(hero)
+            all_layout.insertWidget(hero_index + 1, action_group)
+            all_layout.insertWidget(hero_index + 2, self.data_update_action_summary_label)
+        else:
+            all_layout.addWidget(action_group)
+            all_layout.addWidget(self.data_update_action_summary_label)
 
         # 數據狀態卡片網格（精美 StatusCard 呈現，取代原先 status_group 內多個 TextEdit）
         # 我們將它們宣告為 class member，使底層 _on_status_checked 能直接使用
@@ -1815,7 +1826,8 @@ class UpdateView(QWidget):
         dom_header.setSectionResizeMode(3, QHeaderView.Stretch)
         self.domain_overview_table.setMinimumHeight(205)
         self.domain_overview_table.setMaximumHeight(265)
-        self.domain_overview_table.setVerticalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        # 長文字／高 DPI 超過表格高度時仍可捲動，不能把資料列裁掉。
+        self.domain_overview_table.setVerticalScrollBarPolicy(Qt.ScrollBarAsNeeded)
         left_vbox.addWidget(self.domain_overview_table)
 
         self.domain_honest_history_note = QLabel(
@@ -1990,12 +2002,14 @@ class UpdateView(QWidget):
                         ).fetchone()
                         if has_tbl:
                             row = cur.execute(
-                                'SELECT MAX("decision_date"), COUNT(*) FROM "decision_desk_snapshots"'
+                                'SELECT MAX("decision_date"), COUNT(*) FROM "decision_desk_snapshots" '
+                                'WHERE "snapshot_status" = ? AND "decision_date" <= ?',
+                                ("active", datetime.now(timezone(timedelta(hours=8))).date().isoformat()),
                             ).fetchone()
                             if row and row[0]:
                                 result["decision_date"] = str(row[0])
                                 result["decision_rows"] = int(row[1] or 0)
-                                result["decision_status"] = "已讀取保存快照"
+                                result["decision_status"] = "已讀取有效保存快照"
                     finally:
                         conn.close()
                 except Exception:
@@ -2040,10 +2054,17 @@ class UpdateView(QWidget):
             latest = str(raw.get("latest_date") or "").strip() or "未知"
             cnt = _safe_nonnegative_int(raw.get("total_records"))
             st = str(raw.get("status") or "").strip().lower()
-            if st in {"ok", "current", "passed", "success", "completed"}:
-                return (latest, "success", cnt, "已檢查")
+            freshness = str(raw.get("freshness_status") or "").strip().lower()
             if st.startswith("error") or st in {"failed", "failure", "invalid", "blocked"}:
                 return (latest, "error", cnt, format_status_token(st))
+            if freshness in {"stale", "lagging", "partial", "degraded"}:
+                return (latest, "warning", cnt, format_status_token(freshness))
+            if freshness in {"failed", "error", "blocked", "invalid"}:
+                return (latest, "error", cnt, format_status_token(freshness))
+            if st in {"ok", "current", "passed", "success", "completed"}:
+                if freshness == "current" or st == "current":
+                    return (latest, "success", cnt, "已檢查")
+                return (latest, "info", cnt, "已檢查；新鮮度未確認")
             if st in {"stale", "degraded", "partial"}:
                 return (latest, "warning", cnt, format_status_token(st))
             return (latest, "info" if payload else "muted", cnt, format_status_token(st) if st else "未知")
@@ -2070,7 +2091,8 @@ class UpdateView(QWidget):
         else:
             c_mkt["date"].setText(f"股價：{daily_d}")
             c_mkt["detail"].setText(f"大盤指數：{mkt_d}｜筆數 {daily_cnt:,}／{mkt_cnt:,}")
-            lv = "error" if "error" in (daily_lv, mkt_lv) else ("warning" if "warning" in (daily_lv, mkt_lv) else daily_lv)
+            lv = next((level for level in ("error", "warning", "muted", "info", "success")
+                       if level in (daily_lv, mkt_lv)), "muted")
             self._apply_core_badge(c_mkt["badge"], badge_text_map.get(lv, "待檢查"), lv)
 
         # Card 2: 產業與技術
@@ -2082,7 +2104,8 @@ class UpdateView(QWidget):
         else:
             c_ind["date"].setText(f"產業：{ind_d}")
             c_ind["detail"].setText(f"技術指標：{tech_d}｜筆數 {ind_cnt:,}／{tech_cnt:,}")
-            lv2 = "error" if "error" in (ind_lv, tech_lv) else ("warning" if "warning" in (ind_lv, tech_lv) else ind_lv)
+            lv2 = next((level for level in ("error", "warning", "muted", "info", "success")
+                        if level in (ind_lv, tech_lv)), "muted")
             self._apply_core_badge(c_ind["badge"], badge_text_map.get(lv2, "待檢查"), lv2)
 
         # Card 3: 每日決策快照（唯讀）
@@ -2096,7 +2119,7 @@ class UpdateView(QWidget):
                 f"已保存 {dec_rows:,} 筆｜"
                 + ("落後目前股價資料日（不自動重算）" if is_behind else "與行情更新獨立保存")
             )
-            self._apply_core_badge(c_dec["badge"], "已過期" if is_behind else "已保存", "warning" if is_behind else "info")
+            self._apply_core_badge(c_dec["badge"], "落後股價日" if is_behind else "已保存", "warning" if is_behind else "info")
         else:
             c_dec["date"].setText("未連結快照")
             c_dec["detail"].setText(str(ro_meta.get("decision_status") or "尚未產生"))

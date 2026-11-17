@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import os
+import sqlite3
 import sys
 from dataclasses import dataclass
 from datetime import date, datetime, timezone
@@ -125,6 +126,21 @@ def test_update_and_runtime_views_show_core_domain_overview_and_honest_boundarie
     assert "尚未" not in uview._core_domain_cards["market"]["badge"].text()
     assert uview.domain_overview_table.item(0, 1).text() == "2026-11-13"
     assert "2026-11-13" in uview._step_chain_labels["step1"].text()
+
+    stale = _FakeUpdateSvc(cfg).check_data_overview()
+    stale["daily_data"]["freshness_status"] = "stale"
+    uview._sync_update_overview_dashboard(stale)
+    assert "落後" in uview._core_domain_cards["market"]["badge"].text()
+
+    cfg.db_file.parent.mkdir(parents=True, exist_ok=True)
+    with sqlite3.connect(cfg.db_file) as conn:
+        conn.execute("CREATE TABLE decision_desk_snapshots (decision_date TEXT, snapshot_status TEXT)")
+        conn.executemany("INSERT INTO decision_desk_snapshots VALUES (?, ?)", [
+            ("2000-01-01", "active"), ("2001-01-01", "archived"), ("2999-01-01", "active"),
+        ])
+    saved = uview._read_decision_and_theme_readonly_summary()
+    assert saved["decision_date"] == "2000-01-01"
+    assert saved["decision_rows"] == 1
 
     uview.overview_jump_scheduler_btn.click()
     current_row = uview.nav_list.currentRow()
@@ -274,14 +290,13 @@ def test_portfolio_view_filter_and_selected_stock_inspector_preserve_invariants(
         condition_monitor=_Cond(),
         async_refresh=False,
     )
-    # 嚴守既有版面順序不變量
+    # 日常操作與選中個股優先，其後才是較長的整體摘要。
     scroll_layout = view.portfolio_advanced_scroll.widget().layout()
     pos_idx = scroll_layout.indexOf(view.manual_account_panel)
     active_idx = scroll_layout.indexOf(view.active_positions_summary_label)
     dist_idx = scroll_layout.indexOf(view.floating_pnl_distribution_group)
-    assert pos_idx == active_idx + 1
-    assert dist_idx == pos_idx + 1
-    daily_layout = view.manual_account_panel.layout()
+    assert pos_idx < active_idx < dist_idx
+    daily_layout = view.manual_positions_list_panel.layout()
     assert daily_layout.indexOf(view.position_focus_label) < daily_layout.indexOf(view.positions_table)
 
     # 測試快篩按鈕與搜尋框
@@ -310,6 +325,13 @@ def test_portfolio_view_filter_and_selected_stock_inspector_preserve_invariants(
     view.positions_table.selectRow(2)
     assert "未知（無報價不補 0）" in view.inspector_price_value.text()
     assert "未知（缺現價）" in view.inspector_pnl_value.text()
+    # 篩選後再排序時，隱藏的是不符合的股票，而非排序前的列號。
+    view.positions_filter_input.setText("2454")
+    view.positions_model.sort(0, Qt.SortOrder.DescendingOrder)
+    frame = view.positions_model.getDataFrame()
+    visible = [str(frame.iloc[i]["證券代號"]) for i in range(len(frame))
+               if not view.positions_table.isRowHidden(i)]
+    assert visible == ["2454"]
     view.close()
 
 
@@ -376,14 +398,14 @@ def test_research_timeline_detail_header_and_followup_summary_cards(app: QApplic
     assert view.detail_stock_badge.text() == "2330"
     assert view.detail_source_badge.text() == "報告判斷"
     assert "研究標題第一行" in view.detail_headline_label.text()
-    assert "已連結" in view.follow_up_journey_status_label.text()
+    assert "後續結果待核對" in view.follow_up_journey_status_label.text()
     assert "可回訪原版本" in view.follow_up_link_status_label.text()
     assert view.open_original_button.isEnabled()
 
     view.entries_table.selectRow(1)
     assert view.detail_stock_badge.text() == "2454"
     assert view.detail_source_badge.text() == "手動筆記"
-    assert "尚無自然成熟後續連結" in view.follow_up_journey_status_label.text()
+    assert "後續結果狀態未知" in view.follow_up_journey_status_label.text()
     assert "無獨立原版本頁面" in view.follow_up_link_status_label.text()
     assert not view.open_original_button.isEnabled()
     view.close()
@@ -469,6 +491,27 @@ def test_market_analysis_subpages_and_top_bars_cards(app: QApplication) -> None:
     assert strong_s.top_bars_preview_card._rows_container.isVisible() or not strong_s.top_bars_preview_card.empty_label.isVisible()
     assert "2330 台積電" in strong_s.top_bars_preview_card._row_widgets[0]["name"].text()
     assert "▲ +3.45%" in strong_s.top_bars_preview_card._row_widgets[0]["pct"].text()
+
+    # 搜尋只影響目前清單，但圖表也必須反映同一批可見股票。
+    strong_s._update_table_with_data(stock_df)
+    strong_s.stocks_search_input.setText("2454")
+    assert "2454" in strong_s.top_bars_preview_card._row_widgets[0]["name"].text()
+    assert "符合 1 檔" in strong_s.top_bars_preview_card.meta_badge.text()
+    strong_s.stocks_search_input.setText("不存在")
+    assert "沒有符合" in strong_s.top_bars_preview_card.empty_label.text()
+    strong_s.stocks_search_input.clear()
+
+    strong_s.top_bars_preview_card.update_from_dataframe(pd.DataFrame([
+        {"排名": 1, "證券代號": "2330", "漲幅%": -2, "評分": 0},
+        {"排名": 2, "證券代號": "2454", "漲幅%": 0, "評分": 0},
+        {"排名": 3, "證券代號": "2317", "漲幅%": float("inf")},
+    ]))
+    slots = strong_s.top_bars_preview_card._row_widgets
+    assert "▼ -2.00%" in slots[0]["pct"].text()
+    assert MIDNIGHT_ANALYST.market_down in slots[0]["pct"].styleSheet()
+    assert slots[1]["bar"].value() == 0
+    assert slots[2]["pct"].text() == "未知"
+    assert "評分 0" in slots[0]["score"].text()
 
     weak_df = pd.DataFrame([
         {"排名": 1, "證券代號": "2618", "證券名稱": "長榮航", "跌幅%": "4.20", "評分": "35"},

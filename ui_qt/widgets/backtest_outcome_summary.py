@@ -40,7 +40,7 @@ class OriginalEquityPreview(QWidget):
     def __init__(self, parent: QWidget) -> None:
         super().__init__(parent)
         self.points: tuple[tuple[str, Decimal | None], ...] = ()
-        self.setFixedHeight(122)
+        self.setFixedHeight(98)
         self.setMouseTracking(True)
         self.setAccessibleName("同筆原結果的權益曲線預覽")
 
@@ -142,7 +142,7 @@ class BacktestOutcomeSummary(QWidget):
             card = QGroupBox(title, self)
             card.setObjectName(f"backtestOutcomeCard_{key}")
             card.setMinimumWidth(0)
-            card.setMinimumHeight(82)
+            card.setMinimumHeight(68)
             card.setStyleSheet(
                 f"QGroupBox#backtestOutcomeCard_{key} {{"
                 f" background-color: {MIDNIGHT_ANALYST.surface_2};"
@@ -177,7 +177,8 @@ class BacktestOutcomeSummary(QWidget):
 
     def resizeEvent(self, event) -> None:  # noqa: N802 - Qt override
         super().resizeEvent(event)
-        columns = 4 if self.width() >= 850 else 2 if self.width() >= 440 else 1
+        # 桌面結果欄約 700–800px 時，KPI 同列呈現並保留原權益圖首屏空間。
+        columns = 4 if self.width() >= 680 else 2 if self.width() >= 440 else 1
         for card in self.cards:
             self.grid.removeWidget(card)
         for index, card in enumerate(self.cards):

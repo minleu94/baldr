@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from typing import Any
+import math
 
 import pandas as pd
 from PySide6.QtCore import Qt, Signal
@@ -28,7 +29,7 @@ def _parse_numeric(value: Any) -> float | None:
         num = float(text)
     except ValueError:
         return None
-    return num if pd.notna(num) else None
+    return num if math.isfinite(num) else None
 
 
 class RankingTopBarsPreviewCard(QFrame):
@@ -221,7 +222,12 @@ class RankingTopBarsPreviewCard(QFrame):
         ]
         max_abs = max(raw_vals) if raw_vals else 0.0
 
-        self.meta_badge.setText(scope_note or f"顯示前 {len(top_df)} 名｜共 {len(df)} 筆")
+        metric_note = pct_col or "漲跌欄位未提供"
+        self.meta_badge.setText(
+            f"{scope_note}｜{metric_note}" if scope_note
+            else f"前 {len(top_df)} 名／共 {len(df)} 筆｜{metric_note}"
+        )
+        self.meta_badge.setToolTip("長條長度以本組前五列的最大絕對值為比例基準；不代表全市場排名或共同尺度。")
         self.empty_label.hide()
         self._rows_container.show()
 
@@ -247,22 +253,29 @@ class RankingTopBarsPreviewCard(QFrame):
 
             pct_num = _parse_numeric(series.get(pct_col)) if pct_col else None
             if pct_num is not None:
-                if self._direction == "strong":
-                    display_num = pct_num
-                    pct_text = f"▲ {display_num:+.2f}%" if display_num >= 0 else f"{display_num:+.2f}%"
-                else:
-                    # 弱勢跌幅表可能以正百分比儲存在「跌幅%」欄
-                    signed = -abs(pct_num) if pct_col == "跌幅%" else pct_num
-                    pct_text = f"▼ {signed:+.2f}%"
-                ratio = min(1000, max(40, round(abs(pct_num) / max_abs * 1000))) if max_abs > 0 else 500
+                # 只有明示「跌幅」的欄位代表正數跌幅；其他欄位保留原符號。
+                signed = -abs(pct_num) if pct_col and "跌幅" in pct_col else pct_num
+                color = (MIDNIGHT_ANALYST.market_up if signed > 0 else
+                         MIDNIGHT_ANALYST.market_down if signed < 0 else MIDNIGHT_ANALYST.text_secondary)
+                arrow = "▲ " if signed > 0 else "▼ " if signed < 0 else ""
+                pct_text = f"{arrow}{signed:+.2f}%"
+                slot["pct"].setStyleSheet(f"font-size: 12px; font-weight: bold; color: {color};")
+                slot["bar"].setStyleSheet(
+                    f"QProgressBar {{ border: 1px solid {MIDNIGHT_ANALYST.border};"
+                    f" border-radius: 3px; background-color: {MIDNIGHT_ANALYST.surface_1}; }}"
+                    f"QProgressBar::chunk {{ background-color: {color}; border-radius: 2px; }}"
+                )
+                ratio = min(1000, max(0, round(abs(pct_num) / max_abs * 1000))) if max_abs > 0 else 0
                 slot["bar"].setValue(ratio)
             else:
                 pct_text = "未知"
+                slot["pct"].setStyleSheet(f"font-size: 12px; color: {MIDNIGHT_ANALYST.text_secondary};")
                 slot["bar"].setValue(0)
             slot["pct"].setText(pct_text)
 
             if score_col and score_col in series.index:
-                sval = str(series.get(score_col) or "").strip()
+                raw_score = series.get(score_col)
+                sval = str(raw_score).strip() if pd.notna(raw_score) else ""
                 slot["score"].setText(f"{score_col} {sval}" if sval and sval != "-" else f"{score_col} 未知")
             else:
                 slot["score"].setText("")

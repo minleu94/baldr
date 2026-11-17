@@ -180,6 +180,17 @@ def test_view_preserves_full_original_and_emits_only_selected_saved_entry():
     assert view.original_text.toPlainText() == original
     assert "來源資料日 2026-10-18" in view.detail_label.text()
     assert "前版 prior-note" in view.detail_label.text()
+    assert view.detail_label.toolTip() == "完整來源版本：saved-source-identity"
+    assert "已記錄結果 ID" in view.follow_up_journey_status_label.text()
+    assert "後續結果待核對" in view.follow_up_journey_status_label.text()
+    detail_layout = view.follow_up_summary_card.parentWidget().layout()
+    assert detail_layout.indexOf(view.follow_up_summary_card) < detail_layout.indexOf(
+        view.findChild(QLabel, "researchTimelineContentHeading")
+    )
+    source_item = view.entries_table.item(0, 0)
+    saved_time_item = view.entries_table.item(0, 2)
+    assert source_item is not None and source_item.font().bold()
+    assert saved_time_item is not None and saved_time_item.font().bold()
     assert view.open_original_button.isEnabled()
     emitted: list[object] = []
     view.openOriginalRequested.connect(emitted.append)
@@ -189,6 +200,8 @@ def test_view_preserves_full_original_and_emits_only_selected_saved_entry():
     view.source_filter.setCurrentIndex(view.source_filter.findData("manual"))
     assert view.entries_table.rowCount() == 1
     assert view.original_text.toPlainText() == "一般筆記"
+    assert "未提供結果 ID" in view.follow_up_journey_status_label.text()
+    assert "狀態未知" in view.follow_up_journey_status_label.text()
     assert not view.open_original_button.isEnabled()
     view.open_original_button.click()
     assert emitted == [report]

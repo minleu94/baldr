@@ -926,7 +926,7 @@ def test_portfolio_selected_position_shows_shared_decision_presentation(tmp_path
     view.refresh_all()
     assert "尚未選取持倉列" in view.position_focus_label.text()
     assert view.select_stock("2317") is True
-    daily_layout = view.manual_account_panel.layout()
+    daily_layout = view.manual_positions_list_panel.layout()
     assert daily_layout is not None
     assert daily_layout.indexOf(view.position_focus_label) < daily_layout.indexOf(view.positions_table)
     assert view.position_focus_label.textFormat() == Qt.PlainText
@@ -1425,7 +1425,7 @@ def test_stress_splitter_default_keeps_vertical_ratio_and_position_selection(tmp
     view.close()
 
 
-def test_daily_positions_panel_precedes_compact_distribution_after_summary(tmp_path):
+def test_daily_positions_workspace_precedes_details_and_keeps_summary(tmp_path):
     view = make_portfolio_view(tmp_path)
     content = view.portfolio_advanced_scroll.widget()
     assert content is not None
@@ -1435,11 +1435,21 @@ def test_daily_positions_panel_precedes_compact_distribution_after_summary(tmp_p
     positions_index = layout.indexOf(view.manual_account_panel)
     active_summary_index = layout.indexOf(view.active_positions_summary_label)
     distribution_index = layout.indexOf(view.floating_pnl_distribution_group)
-    assert positions_index == active_summary_index + 1
-    assert distribution_index == positions_index + 1
+    assert positions_index < layout.indexOf(view.portfolio_focus_summary)
+    assert active_summary_index < distribution_index
     assert distribution_index < layout.indexOf(view.portfolio_refresh_status_label)
     assert positions_index < layout.indexOf(view.toggle_advanced_portfolio_btn)
     assert view.main_splitter.indexOf(view.manual_account_panel) == -1
+    daily_layout = view.manual_positions_list_panel.layout()
+    assert daily_layout.indexOf(view.position_focus_label) < daily_layout.indexOf(view.positions_table)
+    assert view.positions_workspace_layout.indexOf(view.manual_positions_list_panel) >= 0
+    assert view.positions_workspace_layout.indexOf(view.selected_stock_inspector_card) >= 0
+    assert view.inspector_account_badge.wordWrap()
+    assert view.inspector_freshness_badge.wordWrap()
+    assert view.inspector_price_value.wordWrap()
+    assert view.inspector_pnl_value.wordWrap()
+    assert view.inspector_metrics_grid.columnCount() == 2
+    assert "不提供盤中／模擬走勢" in view.inspector_chart_boundary_note.text()
     assert view.main_splitter.indexOf(view.paper_health_group) >= 0
     assert view.main_splitter.indexOf(view.portfolio_detail_tabs) >= 0
     assert view.position_action_layout.indexOf(view.btn_record_trade) >= 0

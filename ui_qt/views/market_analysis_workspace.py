@@ -4,11 +4,12 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 
-from PySide6.QtCore import QSize, Qt
+from PySide6.QtCore import QSize, Qt, QTimer
 from PySide6.QtWidgets import (
     QButtonGroup,
     QComboBox,
     QFrame,
+    QGridLayout,
     QHBoxLayout,
     QLabel,
     QLayout,
@@ -158,8 +159,10 @@ class MarketAnalysisWorkspace(QWidget):
         role_bar_layout.setContentsMargins(10, 6, 10, 6)
         role_bar_layout.setSpacing(4)
 
-        pills_row = QHBoxLayout()
-        pills_row.setSpacing(6)
+        pills_row = QGridLayout()
+        pills_row.setContentsMargins(0, 0, 0, 0)
+        pills_row.setHorizontalSpacing(6)
+        pills_row.setVerticalSpacing(4)
         self._quick_nav_group = QButtonGroup(self.subpage_role_bar)
         self._quick_nav_group.setExclusive(True)
         self._quick_nav_buttons: dict[str, QToolButton] = {}
@@ -180,8 +183,11 @@ class MarketAnalysisWorkspace(QWidget):
             qbtn = QToolButton(self.subpage_role_bar)
             qbtn.setObjectName(f"marketAnalysisQuickPill_{qkey}")
             qbtn.setText(qlabel)
+            qbtn.setAccessibleName(qlabel)
             qbtn.setCheckable(True)
             qbtn.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextOnly)
+            qbtn.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Fixed)
+            qbtn.setMinimumWidth(0)
             qbtn.setStyleSheet(
                 f"QToolButton {{ padding: 3px 9px; border-radius: 5px;"
                 f" background-color: {MIDNIGHT_ANALYST.surface_1};"
@@ -195,8 +201,8 @@ class MarketAnalysisWorkspace(QWidget):
             )
             self._quick_nav_group.addButton(qbtn)
             self._quick_nav_buttons[qkey] = qbtn
-            pills_row.addWidget(qbtn)
-        pills_row.addStretch(1)
+        self._quick_nav_layout = pills_row
+        self._quick_nav_columns = 0
         role_bar_layout.addLayout(pills_row)
 
         self.subpage_role_label = QLabel("", self.subpage_role_bar)
@@ -234,6 +240,40 @@ class MarketAnalysisWorkspace(QWidget):
             self.controls_bar.hide()
         else:
             self._sync_controls_for_key(current_key)
+        self._relayout_quick_nav()
+
+    def resizeEvent(self, event) -> None:  # noqa: N802 - Qt 覆寫
+        super().resizeEvent(event)
+        self._relayout_quick_nav()
+        # 父層 layout 可能在此事件之後才把新幾何傳到子容器；再於事件佇列
+        # 末端讀一次 workspace 實際寬度，確保首個 show/resize 不停在舊欄數。
+        QTimer.singleShot(0, self._relayout_quick_nav)
+
+    def _relayout_quick_nav(self) -> None:
+        """依按鈕自然寬度換行，避免窄視窗把入口裁出可視區。"""
+        layout = getattr(self, "_quick_nav_layout", None)
+        buttons = list(getattr(self, "_quick_nav_buttons", {}).values())
+        if layout is None or not buttons:
+            return
+        # 取目前 workspace 寬度；resizeEvent 發生時子容器的 layout 幾何可能尚未更新。
+        available = max(1, self.contentsRect().width() - 20)
+        spacing = layout.horizontalSpacing()
+        chosen = 1
+        for columns in range(len(buttons), 0, -1):
+            widths = [0] * columns
+            for index, button in enumerate(buttons):
+                column = index % columns
+                widths[column] = max(widths[column], button.sizeHint().width())
+            if sum(widths) + spacing * (columns - 1) <= available:
+                chosen = columns
+                break
+        if chosen == self._quick_nav_columns:
+            return
+        while layout.count():
+            layout.takeAt(0)
+        for index, button in enumerate(buttons):
+            layout.addWidget(button, index // chosen, index % chosen)
+        self._quick_nav_columns = chosen
 
     @staticmethod
     def _label_for_key(key: str) -> str:

@@ -13,11 +13,12 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 import pytest
 import pandas as pd
-from PySide6.QtCore import QCoreApplication, QEvent, QPoint, Qt
+from PySide6.QtCore import QCoreApplication, QEvent, QPoint, QSignalBlocker, Qt
 from PySide6.QtGui import QFont, QStandardItem, QStandardItemModel
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QApplication,
+    QComboBox,
     QHeaderView,
     QHBoxLayout,
     QListView,
@@ -99,6 +100,29 @@ def _delete_new_top_level_widgets(
     QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
 
 
+def _is_result_item_view(item_view: QAbstractItemView) -> bool:
+    """排除下拉選單內部的彈出清單；它們不是回測結果表。"""
+    if isinstance(item_view, QHeaderView) or not isinstance(item_view, (QTableView, QListView)):
+        return False
+    parent = item_view.parent()
+    while parent is not None:
+        if isinstance(parent, QComboBox):
+            return False
+        parent = parent.parent()
+    return True
+
+
+def test_result_view_detection_excludes_combo_popup(qt_app: QApplication) -> None:
+    combo = QComboBox()
+    results = QListWidget()
+    try:
+        assert not _is_result_item_view(combo.view())
+        assert _is_result_item_view(results)
+    finally:
+        combo.close()
+        results.close()
+
+
 def _populate_item_view(item_view: QAbstractItemView) -> None:
     """用合成資料驗證空表預留列高、實際資料與捲動行為。"""
     row_count = 40
@@ -123,9 +147,14 @@ def _populate_item_view(item_view: QAbstractItemView) -> None:
         return
 
     if isinstance(item_view, QListWidget):
-        item_view.clear()
-        for row in range(row_count):
-            item_view.addItem(f"合成清單項目 {row + 1:02d} — 長名稱水平檢視")
+        # 幾何測試填入的假列沒有 Registry identity；不要讓它們觸發真實選取 slot。
+        blocker = QSignalBlocker(item_view)
+        try:
+            item_view.clear()
+            for row in range(row_count):
+                item_view.addItem(f"合成清單項目 {row + 1:02d} — 長名稱水平檢視")
+        finally:
+            del blocker
         item_view.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
         return
 
@@ -171,9 +200,28 @@ def _populate_item_view(item_view: QAbstractItemView) -> None:
             item_view.setColumnWidth(column, 220)
 
 
+def _populate_registry_entries(registry_widget: QWidget, count: int = 12) -> None:
+    """經 Registry 原 renderer 放入具備 identity 的純合成 run metadata。"""
+    from app_module.research_run_dtos import ResearchRunMetadataDTO
+
+    entries = [
+        ResearchRunMetadataDTO(
+            run_id=f"geometry-run-{index:02d}",
+            run_name=f"幾何檢查 {index:02d}",
+            run_type="single_backtest",
+            strategy_id=f"geometry_strategy_{index:02d}",
+            created_at=f"2026-11-{(index % 28) + 1:02d}T09:00:00+08:00",
+        )
+        for index in range(count)
+    ]
+    request_id = registry_widget.begin_run_list_request()
+    registry_widget.apply_run_list_response(request_id, entries)
+
+
 def _assert_first_five_rows_and_scroll_to_sixth(
     qt_app: QApplication,
     item_view: QAbstractItemView,
+    context: str = "",
 ) -> None:
     model = item_view.model()
     assert model is not None
@@ -183,7 +231,12 @@ def _assert_first_five_rows_and_scroll_to_sixth(
         row_count = model.rowCount(item_view.rootIndex())
         if row_count == 0:
             row_count = model.rowCount()
-    assert row_count >= 6
+    assert row_count >= 6, (
+        f"可視結果檢查的模型列數不足：context={context!r}, "
+        f"objectName={item_view.objectName()!r}, "
+        f"view={type(item_view).__name__}, model={type(model).__name__}, "
+        f"row_count={row_count}"
+    )
 
     original_minimum = item_view.minimumHeight()
     original_maximum = item_view.maximumHeight()
@@ -253,6 +306,7 @@ def _assert_first_five_rows_and_scroll_to_sixth(
 def test_backtest_shell_keeps_controls_and_results_usable(
     qt_app: QApplication,
     test_config,
+    monkeypatch: pytest.MonkeyPatch,
     window_size: tuple[int, int],
     expected_orientation: Qt.Orientation,
     navigation_width: int,
@@ -289,6 +343,13 @@ def test_backtest_shell_keeps_controls_and_results_usable(
     assert view.config_scroll.width() > 0
     assert view.result_panel.width() > 0
     assert view.config_scroll.horizontalScrollBarPolicy() == Qt.ScrollBarPolicy.ScrollBarAsNeeded
+
+    # 首次顯示 Registry 頁的背景 refresh 會讀取真實服務；此幾何案例改用
+    # DTO 合成列經原 renderer 呈現，refresh 行為由 Registry 專屬測試覆蓋。
+    registry_widget = getattr(view, "run_registry_compare_widget", None)
+    if registry_widget is not None:
+        monkeypatch.setattr(registry_widget, "refresh_runs_async", lambda *_args: None)
+        _populate_registry_entries(registry_widget)
 
     if expected_orientation == Qt.Orientation.Vertical:
         if window_size[0] < 700:
@@ -341,7 +402,9 @@ def test_backtest_shell_keeps_controls_and_results_usable(
         content = result_panel.result_tab_content_widget(key)
         assert content is not None
         for item_view in content.findChildren(QAbstractItemView):
-            if isinstance(item_view, QHeaderView) or not isinstance(item_view, (QTableView, QListView)):
+            if not _is_result_item_view(item_view):
+                continue
+            if registry_widget is not None and item_view is registry_widget.run_list:
                 continue
             _populate_item_view(item_view)
     qt_app.processEvents()
@@ -367,26 +430,34 @@ def test_backtest_shell_keeps_controls_and_results_usable(
             assert result_panel.focus_result_tab(key) is True
             qt_app.processEvents()
             for item_view in content.findChildren(QAbstractItemView):
-                if isinstance(item_view, QHeaderView) or not isinstance(item_view, (QTableView, QListView)):
+                if not _is_result_item_view(item_view):
+                    continue
+                if registry_widget is not None and item_view is registry_widget.run_list:
                     continue
                 _populate_item_view(item_view)
             qt_app.processEvents()
             for item_view in content.findChildren(QAbstractItemView):
-                if isinstance(item_view, QHeaderView) or not isinstance(item_view, (QTableView, QListView)):
+                if not _is_result_item_view(item_view):
                     continue
                 if item_view.isVisible():
                     assert item_view.height() >= item_view.minimumHeight()
-                    _assert_first_five_rows_and_scroll_to_sixth(qt_app, item_view)
+                    _assert_first_five_rows_and_scroll_to_sixth(
+                        qt_app, item_view, context=f"tab={key}"
+                    )
 
             if key == "recommendation" and hasattr(result_panel, "portfolio_detail_tabs"):
                 for detail_index in range(result_panel.portfolio_detail_tabs.count()):
                     result_panel.portfolio_detail_tabs.setCurrentIndex(detail_index)
                     qt_app.processEvents()
                     for item_view in content.findChildren(QAbstractItemView):
-                        if isinstance(item_view, QHeaderView) or not isinstance(item_view, (QTableView, QListView)):
+                        if not _is_result_item_view(item_view):
                             continue
                         if item_view.isVisible():
-                            _assert_first_five_rows_and_scroll_to_sixth(qt_app, item_view)
+                            _assert_first_five_rows_and_scroll_to_sixth(
+                                qt_app,
+                                item_view,
+                                context=f"tab=recommendation/detail={detail_index}",
+                            )
 
     # Semantic keys still resolve to wrapped pages after tab-content wrapping.
     summary_index = view.result_tabs.indexOf(result_panel._result_tab_widgets["summary"])
@@ -396,6 +467,9 @@ def test_backtest_shell_keeps_controls_and_results_usable(
     assert result_panel.focus_result_tab("summary") is True
     qt_app.processEvents()
     assert view.result_tabs.currentIndex() == summary_index
+    # 真正載入交易紀錄會同時設定模型及顯示狀態；合成模型需走相同入口。
+    result_panel.set_trades_table_model(view.trades_table.model())
+    qt_app.processEvents()
     assert view.trades_table.isVisible()
     assert view.trades_table.height() >= view.trades_table.minimumHeight()
     assert view.result_panel._result_tab_widgets["legacy"] is not None
@@ -407,13 +481,13 @@ def test_backtest_shell_keeps_controls_and_results_usable(
     QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
     qt_app.processEvents()
 
-@pytest.mark.parametrize("window_width", [900, 1024, 1280])
+@pytest.mark.parametrize("window_width", [900, 1024])
 def test_windowed_backtest_switches_full_width_settings_and_summary(
     qt_app: QApplication,
     test_config,
     window_width: int,
 ) -> None:
-    """一般視窗只顯示一個完整面板，摘要與設定可往返且可捲動。"""
+    """中等視窗只顯示一個完整面板，摘要與設定可往返且可捲動。"""
     host = QMainWindow()
     shell = QWidget()
     layout = QHBoxLayout(shell)
@@ -432,7 +506,6 @@ def test_windowed_backtest_switches_full_width_settings_and_summary(
     host.setFixedSize(window_width, 768)
     host.show()
     qt_app.processEvents()
-
     assert isinstance(view.backtest_splitter, QSplitter)
     assert view.backtest_splitter.orientation() == Qt.Orientation.Horizontal
     assert view.config_scroll.isVisible()
@@ -459,6 +532,45 @@ def test_windowed_backtest_switches_full_width_settings_and_summary(
     assert not view.result_panel.isVisible()
     assert view.backtest_splitter.orientation() == Qt.Orientation.Horizontal
     assert view.config_scroll.width() >= view.width() - 30
+
+    host.close()
+    host.deleteLater()
+    QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+    qt_app.processEvents()
+
+
+def test_1280_window_keeps_backtest_settings_and_results_side_by_side(
+    qt_app: QApplication,
+    test_config,
+) -> None:
+    """1280px shell 扣除側欄後仍並列顯示設定與結果。"""
+    host = QMainWindow()
+    shell = QWidget()
+    layout = QHBoxLayout(shell)
+    layout.setContentsMargins(0, 0, 0, 0)
+    layout.setSpacing(0)
+    navigation = QWidget()
+    navigation.setFixedWidth(184)
+    layout.addWidget(navigation)
+    view = BacktestView(
+        backtest_service=MagicMock(),
+        config=test_config,
+        batch_backtest_service=MagicMock(),
+    )
+    layout.addWidget(view, stretch=1)
+    host.setCentralWidget(shell)
+    host.setFixedSize(1280, 768)
+    host.show()
+    qt_app.processEvents()
+
+    assert view.width() >= BacktestView.SINGLE_PANE_BREAKPOINT
+    assert view.backtest_splitter.orientation() == Qt.Orientation.Horizontal
+    assert view.config_scroll.isVisible()
+    assert view.result_panel.isVisible()
+    assert view.config_scroll.width() < view.width() - 30
+    assert view.result_panel.width() > 0
+    assert view.config_scroll.horizontalScrollBar().maximum() > 0
+    assert view.config_panel_collapse_btn.text() == "收合左側設定"
 
     host.close()
     host.deleteLater()

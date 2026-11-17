@@ -220,9 +220,9 @@ class StrongStocksView(SharedStockResearchMixin, QWidget):
         main_layout.addLayout(search_layout)
         main_layout.addWidget(self.source_scope_label)
 
-        # 前 5 名強勢個股視覺橫條預覽（紅漲搭配百分比與評分）
+        # 清單排序與搜尋可能改變列順序，圖表呈現目前可見前五列。
         self.top_bars_preview_card = RankingTopBarsPreviewCard(
-            title="前 5 名強勢個股視覺排行",
+            title="目前清單前 5 列",
             direction="strong",
             entity_kind="stock",
             parent=self,
@@ -369,8 +369,6 @@ class StrongStocksView(SharedStockResearchMixin, QWidget):
         self._watch_stocks_model_layout(self.stocks_model)
         self._search_result_loaded = True
         self._apply_stocks_search()
-        if hasattr(self, "top_bars_preview_card"):
-            self.top_bars_preview_card.update_from_dataframe(df)
         
         # 連接選擇事件
         if self.stocks_table.selectionModel():
@@ -782,6 +780,18 @@ class StrongStocksView(SharedStockResearchMixin, QWidget):
 
         for row, matches_query in enumerate(matches):
             self.stocks_table.setRowHidden(row, not matches_query)
+
+        if hasattr(self, "top_bars_preview_card"):
+            # 預覽與目前可見的表格列同步，包括搜尋和排序；保留原始排名。
+            visible_frame = frame.iloc[[i for i, match in enumerate(matches) if match]]
+            if visible_frame.empty:
+                self.top_bars_preview_card.set_empty("目前搜尋條件沒有符合的股票。" if query else "目前清單沒有可顯示的股票。")
+                self.top_bars_preview_card.meta_badge.setText("無符合資料" if query else "已載入空清單")
+            else:
+                self.top_bars_preview_card.update_from_dataframe(
+                    visible_frame,
+                    scope_note=f"目前清單前 {min(5, len(visible_frame))} 列／符合 {len(visible_frame)} 檔",
+                )
 
         matching_count = sum(matches)
         if not query:

@@ -2000,12 +2000,12 @@ class PortfolioView(QWidget):
         self._portfolio_programmatic_splitter_update = False
         main_splitter.splitterMoved.connect(self._on_portfolio_splitter_moved)
 
-        # 日常持倉列表與操作；完成建構後全寬放在狀態卡下方。
+        # 日常持倉列表與操作；寬版清單旁顯示選中個股快覽。
         left_widget = QWidget()
         self.manual_account_panel = left_widget
-        # 全寬日常區仍保留窄版 lower bound；不足寬度時由表格水平捲動承接欄位，
+        # 寬版工作區中的清單保留彈性；不足寬度時由表格水平捲動承接欄位，
         # 不把操作按鈕壓成半個字，也不以固定高度撐大視窗。
-        left_widget.setMinimumWidth(360)
+        left_widget.setMinimumWidth(0)
         left_layout = QVBoxLayout(left_widget)
         left_layout.setSpacing(8)
         left_layout.setContentsMargins(0, 0, 0, 0)
@@ -2125,40 +2125,49 @@ class PortfolioView(QWidget):
         inspector_root.setContentsMargins(12, 10, 12, 10)
         inspector_root.setSpacing(8)
 
-        insp_header = QHBoxLayout()
-        insp_header.setSpacing(8)
+        insp_header = QVBoxLayout()
+        insp_header.setSpacing(6)
+        insp_header_title_row = QHBoxLayout()
+        insp_header_title_row.setSpacing(8)
         self.inspector_stock_title = QLabel("尚未選取持倉部位", self.selected_stock_inspector_card)
         self.inspector_stock_title.setObjectName("portfolioInspectorStockTitle")
+        self.inspector_stock_title.setWordWrap(True)
         self.inspector_stock_title.setStyleSheet(
             f"font-size: 14px; font-weight: bold; color: {MIDNIGHT_ANALYST.text_primary};"
         )
-        insp_header.addWidget(self.inspector_stock_title)
-
-        self.inspector_account_badge = QLabel("手動登錄帳", self.selected_stock_inspector_card)
-        self.inspector_account_badge.setObjectName("portfolioInspectorAccountBadge")
-        self.inspector_account_badge.setStyleSheet(
-            f"font-size: 10px; font-weight: bold; padding: 2px 6px; border-radius: 4px;"
-            f" border: 1px solid {MIDNIGHT_ANALYST.accent};"
-            f" background-color: {MIDNIGHT_ANALYST.surface_1}; color: {MIDNIGHT_ANALYST.accent};"
-        )
-        insp_header.addWidget(self.inspector_account_badge)
-
-        self.inspector_freshness_badge = QLabel("報價狀態未知", self.selected_stock_inspector_card)
-        self.inspector_freshness_badge.setObjectName("portfolioInspectorFreshnessBadge")
-        self.inspector_freshness_badge.setStyleSheet(
-            f"font-size: 10px; font-weight: bold; padding: 2px 6px; border-radius: 4px;"
-            f" border: 1px solid {MIDNIGHT_ANALYST.border};"
-            f" background-color: {MIDNIGHT_ANALYST.surface_1}; color: {MIDNIGHT_ANALYST.text_secondary};"
-        )
-        insp_header.addWidget(self.inspector_freshness_badge)
-        insp_header.addStretch(1)
+        insp_header_title_row.addWidget(self.inspector_stock_title, 1)
 
         self.inspector_open_research_btn = QPushButton("開啟個股研究報告 →", self.selected_stock_inspector_card)
         self.inspector_open_research_btn.setObjectName("portfolioInspectorOpenResearchBtn")
         self.inspector_open_research_btn.setProperty("variant", "primary")
         self.inspector_open_research_btn.setEnabled(False)
         self.inspector_open_research_btn.clicked.connect(self._open_selected_stock_research)
-        insp_header.addWidget(self.inspector_open_research_btn)
+        insp_header_title_row.addWidget(self.inspector_open_research_btn)
+        insp_header.addLayout(insp_header_title_row)
+
+        insp_header_status_row = QHBoxLayout()
+        insp_header_status_row.setSpacing(6)
+
+        self.inspector_account_badge = QLabel("手動登錄帳", self.selected_stock_inspector_card)
+        self.inspector_account_badge.setObjectName("portfolioInspectorAccountBadge")
+        self.inspector_account_badge.setWordWrap(True)
+        self.inspector_account_badge.setStyleSheet(
+            f"font-size: 10px; font-weight: bold; padding: 2px 6px; border-radius: 4px;"
+            f" border: 1px solid {MIDNIGHT_ANALYST.accent};"
+            f" background-color: {MIDNIGHT_ANALYST.surface_1}; color: {MIDNIGHT_ANALYST.accent};"
+        )
+        insp_header_status_row.addWidget(self.inspector_account_badge, 1)
+
+        self.inspector_freshness_badge = QLabel("報價狀態未知", self.selected_stock_inspector_card)
+        self.inspector_freshness_badge.setObjectName("portfolioInspectorFreshnessBadge")
+        self.inspector_freshness_badge.setWordWrap(True)
+        self.inspector_freshness_badge.setStyleSheet(
+            f"font-size: 10px; font-weight: bold; padding: 2px 6px; border-radius: 4px;"
+            f" border: 1px solid {MIDNIGHT_ANALYST.border};"
+            f" background-color: {MIDNIGHT_ANALYST.surface_1}; color: {MIDNIGHT_ANALYST.text_secondary};"
+        )
+        insp_header_status_row.addWidget(self.inspector_freshness_badge, 1)
+        insp_header.addLayout(insp_header_status_row)
         inspector_root.addLayout(insp_header)
 
         self._inspector_body_layout = QBoxLayout(QBoxLayout.LeftToRight)
@@ -2176,15 +2185,17 @@ class PortfolioView(QWidget):
         insp_left_v.setContentsMargins(10, 8, 10, 8)
         insp_left_v.setSpacing(6)
 
-        price_pnl_row = QHBoxLayout()
-        price_pnl_row.setSpacing(12)
+        price_pnl_row = QVBoxLayout()
+        price_pnl_row.setSpacing(4)
         self.inspector_price_value = QLabel("目前價格：尚未選取", insp_left)
         self.inspector_price_value.setObjectName("portfolioInspectorPriceValue")
+        self.inspector_price_value.setWordWrap(True)
         self.inspector_price_value.setStyleSheet(
             f"font-size: 16px; font-weight: bold; color: {MIDNIGHT_ANALYST.text_primary}; border: 0px;"
         )
         self.inspector_pnl_value = QLabel("未實現損益（毛額）：尚未選取", insp_left)
         self.inspector_pnl_value.setObjectName("portfolioInspectorPnlValue")
+        self.inspector_pnl_value.setWordWrap(True)
         self.inspector_pnl_value.setStyleSheet(
             f"font-size: 13px; font-weight: bold; color: {MIDNIGHT_ANALYST.text_secondary}; border: 0px;"
         )
@@ -2195,6 +2206,7 @@ class PortfolioView(QWidget):
 
         metrics_grid = QGridLayout()
         metrics_grid.setSpacing(6)
+        self.inspector_metrics_grid = metrics_grid
         self._inspector_metric_values: dict[str, QLabel] = {}
         for idx, (mkey, mtitle) in enumerate((
             ("shares", "持有股數"),
@@ -2204,12 +2216,13 @@ class PortfolioView(QWidget):
             ("action", "動作適合度"),
             ("health", "Position Health"),
         )):
-            row, col = divmod(idx, 3)
+            # 右欄只有約 40% 寬度；兩欄可讓 TWD 長金額完整顯示，不切斷數字。
+            row, col = divmod(idx, 2)
             cell_t = QLabel(mtitle, insp_left)
             cell_t.setStyleSheet(f"font-size: 10px; color: {MIDNIGHT_ANALYST.text_muted}; border: 0px;")
             cell_v = QLabel("—", insp_left)
             cell_v.setObjectName(f"portfolioInspectorMetric_{mkey}")
-            cell_v.setStyleSheet(f"font-size: 12px; font-weight: bold; color: {MIDNIGHT_ANALYST.text_primary}; border: 0px;")
+            cell_v.setStyleSheet(f"font-size: 11px; font-weight: bold; color: {MIDNIGHT_ANALYST.text_primary}; border: 0px;")
             cell_v.setWordWrap(True)
             cell_box = QVBoxLayout()
             cell_box.setSpacing(1)
@@ -2243,8 +2256,7 @@ class PortfolioView(QWidget):
         insp_right_v.addWidget(self.inspector_source_context_label)
 
         self.inspector_chart_boundary_note = QLabel(
-            "走勢說明：持倉頁專注於部位成本、毛額損益與出場檢核，不繪製盤中或模擬走勢；"
-            "點選上方「開啟個股研究報告 →」即可查看完整日線 K 線與基本面。",
+            "不提供盤中／模擬走勢；完整日線 K 線與基本面請開啟個股研究報告。",
             insp_right,
         )
         self.inspector_chart_boundary_note.setObjectName("portfolioInspectorChartBoundary")
@@ -2258,7 +2270,7 @@ class PortfolioView(QWidget):
         self._inspector_body_layout.addWidget(insp_left, 3)
         self._inspector_body_layout.addWidget(insp_right, 2)
         inspector_root.addLayout(self._inspector_body_layout)
-        left_layout.addWidget(self.selected_stock_inspector_card)
+        # 快覽移到日常工作區右側；窄版會在 _apply_responsive_layout 改為上下排列。
 
         position_detail_group = QGroupBox("選中持倉｜共用證據詳情")
         position_detail_group.setObjectName("portfolioDecisionPresentation")
@@ -2991,17 +3003,29 @@ class PortfolioView(QWidget):
         main_splitter.addWidget(paper_health_group)
         main_splitter.addWidget(right_widget)
 
-        # 初始比例由 _apply_responsive_layout 依實際 pane 寬度設定；保留
+        # 日常清單與快覽共享一個響應式工作區；保留
         # QSplitter 自身的 handle 供使用者調整進階證據區，不用 stretch factor 抵銷。
         main_splitter.setSizes([720, 480])
-        positions_index = main_layout.indexOf(self.active_positions_summary_label)
+        positions_workspace = QWidget(page_content)
+        positions_workspace.setObjectName("portfolioPositionsWorkspace")
+        positions_workspace.setMinimumWidth(0)
+        positions_workspace.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
+        positions_workspace_layout = QBoxLayout(
+            QBoxLayout.LeftToRight, positions_workspace
+        )
+        positions_workspace_layout.setContentsMargins(0, 0, 0, 0)
+        positions_workspace_layout.setSpacing(10)
+        positions_workspace_layout.addWidget(left_widget, 3)
+        positions_workspace_layout.addWidget(self.selected_stock_inspector_card, 2)
+        self.positions_workspace = positions_workspace
+        self.positions_workspace_layout = positions_workspace_layout
+        self.manual_positions_list_panel = left_widget
+        self.manual_account_panel = positions_workspace
+
+        positions_index = main_layout.indexOf(self.portfolio_focus_summary)
         if positions_index < 0:
-            raise RuntimeError("portfolio_active_positions_summary_missing")
-        if main_layout.indexOf(self.floating_pnl_distribution_group) != positions_index + 1:
-            raise RuntimeError("portfolio_floating_pnl_distribution_layout_missing")
-        main_layout.insertWidget(positions_index + 1, left_widget)
-        if main_layout.indexOf(self.floating_pnl_distribution_group) != positions_index + 2:
-            raise RuntimeError("portfolio_floating_pnl_distribution_order_invalid")
+            raise RuntimeError("portfolio_focus_summary_missing")
+        main_layout.insertWidget(positions_index, positions_workspace)
         if (
             self.position_health_exact_scope_factory is not None
             and self.saved_health_selection_store is not None
@@ -3326,7 +3350,7 @@ class PortfolioView(QWidget):
         # 持倉區是全寬直列；展開進階後操作較多，中等寬度仍直列，避免按鈕文字被擠壓。
         action_narrow = narrow or (
             bool(getattr(self, "_advanced_details_visible", False))
-            and self.manual_account_panel.width() < 1100
+            and self.manual_positions_list_panel.width() < 1100
         )
         if (
             not force
@@ -3354,6 +3378,10 @@ class PortfolioView(QWidget):
         self.positions_table.setHorizontalScrollBarPolicy(Qt.ScrollBarAsNeeded)
         if hasattr(self, "_inspector_body_layout"):
             self._inspector_body_layout.setDirection(
+                QBoxLayout.TopToBottom if narrow else QBoxLayout.LeftToRight
+            )
+        if hasattr(self, "positions_workspace_layout"):
+            self.positions_workspace_layout.setDirection(
                 QBoxLayout.TopToBottom if narrow else QBoxLayout.LeftToRight
             )
 
@@ -3423,6 +3451,15 @@ class PortfolioView(QWidget):
                 visible += 1
         if hasattr(self, "positions_filter_count_label"):
             self.positions_filter_count_label.setText(f"顯示 {visible}/{total} 檔")
+        selection = self.positions_table.selectionModel()
+        if selection is not None and any(
+            self.positions_table.isRowHidden(index.row()) for index in selection.selectedRows()
+        ):
+            selection.clearSelection()
+            self.selected_stock_code = ""
+            if hasattr(self, "btn_stock_research"):
+                self.btn_stock_research.setEnabled(False)
+            self._render_selected_position_presentation()
 
     @staticmethod
     def _to_finite_decimal(value: object) -> Decimal | None:
@@ -6048,6 +6085,8 @@ class PortfolioView(QWidget):
                 )
 
             self.positions_table.setModel(self.positions_model)
+            # 排序會重排 model，但 QTableView 隱藏狀態按列號保存，必須依新順序重篩。
+            self.positions_model.layoutChanged.connect(self._apply_positions_filter)
             sel_model = self.positions_table.selectionModel()
             if sel_model is not None:
                 sel_model.selectionChanged.connect(

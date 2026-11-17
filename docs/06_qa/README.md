@@ -1,5 +1,17 @@
 # QA 證據導覽
 
+- [ML 競技場既有執行紀錄對照（2026-11-15）](ML_ARENA_RUN_EVIDENCE_RECONCILIATION_20261115.md)：區分合成示範及 E0–E3、路由、更新頻率的已保存研究報告；列私有同步原件 hash、PIT／標籤／holdout／權利界線，未重算結果。
+- [Round6 官方季報 PDF 列項回填（2026-11-15）](BALDR_ROUND6_QUARTERLY_STATEMENT_BACKFILL_20261115.md)：936 個官方對帳鍵中，52,335 列 direct、396 列缺碼唯一映射 direct、1,793 列精確符號差異、34 列缺碼符號幾何列、2,372 列中文 PDF 同列 alias、344 列英文附件代碼／金額同列 alias、7 列 sign-label alias、102 列 candidate-only AIA 幾何項目、19 列欄位幾何補件、17 列期別／欄位順序補件及 37 列合計／小計已寫入正式基本面表（Round6 累計 57,422 列）。17 列與 19 列均 12 欄逐列讀回通過；本次再新增 2 列 direct 缺碼唯一裁決。另有 1,086 列 alias、4,874 列 canonical aggregate 與 233 列 canonical 符號差異候選隔離；PDF 時鐘不推定為 T164 歷史 PIT，arena package 未更新。
+- [2330／2026-Q2 季報資料 QA（2026-11-15）](BALDR_2330_Q2_CURRENT_SNAPSHOT_20261115.md)：172 列 T164 current-only observations 與 166 列官方 T57 PDF 主表／附註映射項目分軌保存（含 7050 符號裁決、7 列附註十九及 20 列合計／代碼映射，另含英文 PDF 直接列 5900）；正式列 available_date=2026-08-15，其餘 6 列仍未升格，競技場包未更新。
+- [MOPS 月營收更正版與新掛牌公司追加（2026-11-14–16）](MONTHLY_REVENUE_F22_REVISION_RECOVERY_20261114.md)：五個更正版、6825／7867 新掛牌資料與 7848 自 2025-07 至 2026-10 的16個 F22 期間；含 available-date firewall、正式資料讀回及3份 DB 備份輪替紀錄。7848 的 post-open 現況名錄刷新仍待完成；不代表全月營收公告時鐘缺口、ML eligibility 或 arena 固定包已更新。
+- 同一份 QA 也記錄 2026-11-15 TWSE／TPEx 現況公司名錄刷新、Scrapling 原件、完整公司名錄來源 sidecar 與 current-only／PIT=false 限制。
+- 同一份 QA 另記錄 2026-10 全市場 MOPS current snapshot 的 1,859 個現況營收列、3,708 列現況觀測寫入、OpenAPI 交叉核對及 PIT／ML 排除界線。
+- [Forward outcome H60 到期候選重核（2026-11-14）](BALDR_FORWARD_OUTCOME_H60_MATURITY_20261114.md)：72 筆成熟候選分批 dry-run、來源收據讀回及 cohort／來源警告；正式 outcome DB 未寫入。
+- [Forward outcome H5 到期補算（2026-11-15）](BALDR_FORWARD_OUTCOME_H5_MATURITY_20261115.md)：兩批共 15 筆事件經官方收盤交叉核對後受控更新；維持 degraded、交易限制與來源資格警告。
+- [Forward outcome H10 到期補算（2026-11-15）](BALDR_FORWARD_OUTCOME_H10_MATURITY_20261115.md)：Round 13 受控更新 16 筆成熟事件；TWSE／TPEx OHLC 逐欄交叉核對，保留來源警告與 ML 排除。
+- [TWSE 產業指數來源對帳與異常日校正（2026-11-15）](BALDR_INDUSTRY_INDEX_69DAY_RECONCILIATION_20261115.md)：5,037 個來源對應列完成官方核對、修正 2026-07-30 一筆漲跌欄位；另依官方休市日與空白 MI_INDEX 回應，清除 2017-05-01 的 67 筆異常列。均保留事後來源與非 PIT 限制。
+- [2024 年初 TWSE 部分日回補（2026-11-13）](BALDR_2024_TWSE_PARTIAL_PRICE_RECOVERY_20261113.md)：正式價格 7,063 鍵受控新增與讀回、技指前後影子差異、備份回復及競技場固定來源限制。
+
 - [Paper snapshot freshness（2026-11-08）](BALDR_PAPER_SNAPSHOT_FRESHNESS_20261108.md)：P1-A freshness read model、Portfolio UI 與受控 QA 結果；清楚記錄全 repo mypy／document-control 阻塞及正式資料、自然排程、Owner UAT 未涵蓋項目。
 - [月營收／季報缺件呈現（2026-11-08）](BALDR_MONTHLY_REVENUE_STATEMENT_GAPS_20261108.md)：SQLite 唯讀樣本核對與個股／推薦來源診斷呈現；不更改推薦 eligibility，並記錄待重跑的測試修正。
 - [Baldr 非 ML 資訊呈現清冊（2026-11-08）](BALDR_NON_ML_UI_INFORMATION_INVENTORY_20261108.md)：按五組導覽盤點主要卡片、表格、圖表、資料讀取服務、已知來源缺件及接線界線；含 Workbench 跨頁附屬卡逐控件表與依阻塞／使用者價值排序的工作計畫。此文件是程式靜態盤點，不是實機 UI、正式資料全量稽核或產品驗收。

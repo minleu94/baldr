@@ -814,7 +814,7 @@ Sidecar 實際與 manifest／coverage 一致，含 **12,956 列、1,294 個代�
 | 資料域 | 保存覆蓋 | 目前可用範圍與限制 |
 |---|---|---|
 | `market_indices` | 3,132 列、3,132 個日期、1 個指數，2014-01-02–2026-11-05；日期重複數 0 | 已供 UI／Core Lane 使用；表無逐列來源版本與 availability clock，不能由最新日期推論完整歷史 PIT。 |
-| `industry_indices` | 214,075 列、3,133 個日期、79 個歷史名稱，2014-01-02–2026-11-05；最近 9 個存檔日期均為 75 個名稱，`日期 × 指數名稱` 重複數 0 | 有一個日期 2017-05-01 的 67 個名稱不在 `market_indices` 或 `daily_prices` 日期中，需用交易日曆與來源原件確認是合法 session 還是資料異常。無逐列來源時鐘與 PIT 成分名稱版本。 |
+| `industry_indices` | 214,458 列、3,138 個日期、79 個名稱，2014-01-02–2026-11-13；`日期 × 指數名稱` 重複數 0 | 曾有 2017-05-01 的 67 列；官方 TWSE MI_INDEX 當日回應為空、TPEx 官方年曆列為勞動節休市，已按精確備份與候選收據清理。全表仍無逐列來源時鐘與 PIT 成分名稱版本；其他日期／名稱完整性未由此校正推定。詳[產業指數對帳與異常日校正](BALDR_INDUSTRY_INDEX_69DAY_RECONCILIATION_20261115.md)。 |
 | `broker_flows` | 1,285,752 列、2,256 檔、258 個日期、51 個分點，2025-10-24–2026-11-05 | 現有約一年短史可供隔離研究；不能當成長期 ML panel。來源須按分點資料路徑獨立重新驗證，不能因可讀取就視為 source accepted。 |
 | `institutional_flows` | 229,472 列、37,519 個代碼－日鍵、10 個日期，2026-08-26–2026-09-08 | 全列 `degraded` 且 `available_date` 為 NULL；`observed_at` 只有一次批次捕獲時間，並非官方發布時間。資料仍為 candidate-only。 |
 | `credit_transactions` | 22,163 列、2,219 個代碼－日鍵、10 個日期，2026-08-26–2026-09-08 | 全列 `degraded` 且 `available_date` 為 NULL；同批 `observed_at` 是捕獲時間，不是官方發布時鐘。舊 source register 的 PIT 標記與現有列 evidence 不一致，須先核對登錄與收據。 |

@@ -734,6 +734,11 @@
         "source_document": "docs/07_guides/TRIAL_VERSION_GUIDE.md",
         "source_file": "output/trial/Baldr-Theme-Research-13/TRIAL_GUIDE.md",
         "target_path": "F:/Min/Python/Project/BaldrStorage/repo-output/trial/Baldr-Theme-Research-13/TRIAL_GUIDE.md"
+      },
+      {
+        "source_document": "docs/03_data/ML_ARENA_HISTORICAL_RESEARCH_DATASET.md",
+        "source_file": "output/tasks/baldr-arena-data-completion-20261108-01/evidence/v7_6472_candidate_overlap_reconciliation.json",
+        "target_path": "F:/Min/Python/Project/BaldrStorage/repo-output/tasks/baldr-arena-data-completion-20261108-01/evidence/v7_6472_candidate_overlap_reconciliation.json"
       }
     ]
   }

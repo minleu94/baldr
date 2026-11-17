@@ -6,6 +6,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Callable, Dict, List, Optional
 
+from utils.numeric_text import normalize_grouped_numeric_text
+
 if TYPE_CHECKING:
     from data_module.config import TWStockConfig
 
@@ -28,6 +30,17 @@ TECHNICAL_INDICATOR_JOB_PORT_NAMES = (
     "get_indicator_latest_date",
     "run_process_pool",
 )
+
+
+def _normalize_technical_price_input(values: Any, column: str) -> Any:
+    """只正規化合法千分位行情價格，保留不合法內容交由原轉型拒絕。"""
+    from pandas.api.types import is_numeric_dtype
+
+    if column not in {'開盤價', '最高價', '最低價', '收盤價'}:
+        return values
+    if is_numeric_dtype(values.dtype):
+        return values
+    return values.map(normalize_grouped_numeric_text)
 
 
 @dataclass(frozen=True, slots=True)
@@ -299,7 +312,7 @@ class TechnicalIndicatorJob:
             ]
             for col in numeric_cols:
                 if col in stock_data.columns:
-                    stock_data[col] = pd.to_numeric(stock_data[col], errors='coerce')
+                    stock_data[col] = pd.to_numeric(_normalize_technical_price_input(stock_data[col], col), errors='coerce')
 
             validate_excluded_price_frame(revision_database, stock_data)
 

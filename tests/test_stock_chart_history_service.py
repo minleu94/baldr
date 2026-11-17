@@ -3,6 +3,7 @@ from __future__ import annotations
 from datetime import date, timedelta
 from decimal import Decimal
 import sqlite3
+from types import SimpleNamespace
 
 import pytest
 
@@ -11,8 +12,47 @@ from app_module.stock_chart_history_service import (
     StockChartHistoryReadService,
 )
 from app_module.sqlite_read_only import ReadOperationCancelled
+from app_module.stock_research_report_service import StockResearchReportReadService
+from ui_qt.stock_research_chart_indicators import derive_display_indicators
 
 _CURRENT_SCOPE = {"ml_scope_mode": "current_stock_research"}
+
+
+def test_grouped_prices_match_report_and_preserve_real_gaps(tmp_path):
+    db_path = tmp_path / "market.sqlite"
+    _database(db_path, rows=40)
+    with sqlite3.connect(db_path) as conn:
+        conn.execute(
+            'UPDATE daily_prices SET 開盤價=?, 最高價=?, 最低價=?, 收盤價=? WHERE 日期=?',
+            ("1,000.00", "1,010.00", "997.00", "1,005.00", "20200120"),
+        )
+        conn.execute(
+            'UPDATE daily_prices SET 收盤價=? WHERE 日期=?', ("1,00.00", "20200126"),
+        )
+        conn.execute('UPDATE daily_prices SET 收盤價=NULL WHERE 日期=?', ("20200128",))
+
+    history = StockChartHistoryReadService(db_path).read_history(
+        "2330", research_context=_CURRENT_SCOPE, saved_projection_snapshot=False,
+        cutoff_date="2020-02-09",
+    )
+    report_points, _, _ = StockResearchReportReadService(
+        SimpleNamespace(db_file=db_path)
+    )._read_prices("2330", date(2020, 2, 9))
+    points = {point.data_date: point for point in history.points}
+    report = {point.data_date: point for point in report_points}
+    grouped = points["2020-01-20"]
+    assert (grouped.open_price, grouped.high_price, grouped.low_price, grouped.close_price) == (
+        Decimal("1000.00"), Decimal("1010.00"), Decimal("997.00"), Decimal("1005.00")
+    )
+    assert grouped.ohlc_completeness == "complete"
+    assert report["2020-01-20"].close_price == grouped.close_price
+    assert report["2020-01-20"].source_snapshot_hash == grouped.row_identity_sha256
+    assert points["2020-01-26"].close_price is None
+    assert points["2020-01-28"].close_price is None
+    assert report["2020-01-26"].close_price is None
+    indicators = derive_display_indicators(tuple(point.close_price for point in history.points))
+    assert indicators.rsi14[19] is not None
+    assert indicators.rsi14[25] is None
 
 
 def _database(path, rows: int = 40, *, start: date = date(2020, 1, 1)) -> None:

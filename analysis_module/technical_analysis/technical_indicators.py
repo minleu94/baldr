@@ -14,6 +14,7 @@ from analysis_module.technical_analysis.technical_date_support import (
     safe_convert_technical_dates,
 )
 from analysis_module.technical_analysis.indicator_kernels import clean_price_values
+from utils.numeric_text import normalize_grouped_numeric_text
 
 
 CAUSAL_INDICATOR_COLUMNS = (
@@ -332,7 +333,7 @@ class TechnicalIndicatorCalculator:
             price_columns = ['開盤價', '最高價', '最低價', '收盤價', '最後揭示買價', '最後揭示賣價']
             for col in price_columns:
                 if col in df.columns:
-                    df[col] = df[col].apply(lambda x: str(x).replace(',', '') if isinstance(x, str) else x)
+                    df[col] = df[col].map(normalize_grouped_numeric_text)
                     df[col] = pd.to_numeric(df[col], errors='coerce')
             
             # 處理成交量欄位
@@ -383,7 +384,7 @@ class TechnicalIndicatorCalculator:
             price_columns = ['開盤價', '最高價', '最低價', '收盤價']
             for col in price_columns:
                 if col in df.columns:
-                    df[col] = pd.to_numeric(df[col].replace('--', np.nan), errors='coerce')
+                    df[col] = pd.to_numeric(df[col].map(normalize_grouped_numeric_text), errors='coerce')
             
             # 3. 處理成交量
             volume_columns = ['成交股數', '成交筆數', '成交金額']

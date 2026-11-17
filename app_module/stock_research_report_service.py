@@ -21,6 +21,8 @@ from pathlib import Path
 from typing import Any
 from zoneinfo import ZoneInfo
 
+from utils.numeric_text import normalize_grouped_numeric_text
+
 from app_module.advice_composer import AdviceComposer
 from app_module.advice_dtos import AdviceMode
 from app_module.advice_policy import AdvicePolicy
@@ -1307,10 +1309,10 @@ class StockResearchReportReadService:
             points.append(
                 StockPricePointDTO(
                     data_date=data_date,
-                    open_price=_decimal(row["open_price"]),
-                    high_price=_decimal(row["high_price"]),
-                    low_price=_decimal(row["low_price"]),
-                    close_price=_decimal(row["close_price"]),
+                    open_price=_decimal(normalize_grouped_numeric_text(row["open_price"])),
+                    high_price=_decimal(normalize_grouped_numeric_text(row["high_price"])),
+                    low_price=_decimal(normalize_grouped_numeric_text(row["low_price"])),
+                    close_price=_decimal(normalize_grouped_numeric_text(row["close_price"])),
                     volume=_integer(row["volume"]),
                     turnover=_decimal(row["turnover"]),
                     change=change,
@@ -1318,10 +1320,10 @@ class StockResearchReportReadService:
                     source_snapshot_hash=_price_row_fingerprint(
                         code=code,
                         data_date=data_date,
-                        open_price=_decimal(row["open_price"]),
-                        high_price=_decimal(row["high_price"]),
-                        low_price=_decimal(row["low_price"]),
-                        close_price=_decimal(row["close_price"]),
+                        open_price=_decimal(normalize_grouped_numeric_text(row["open_price"])),
+                        high_price=_decimal(normalize_grouped_numeric_text(row["high_price"])),
+                        low_price=_decimal(normalize_grouped_numeric_text(row["low_price"])),
+                        close_price=_decimal(normalize_grouped_numeric_text(row["close_price"])),
                         volume=_integer(row["volume"]),
                         turnover=_decimal(row["turnover"]),
                     ),

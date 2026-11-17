@@ -14,6 +14,8 @@ from pathlib import Path
 from typing import Final, TypedDict
 from zoneinfo import ZoneInfo
 
+from utils.numeric_text import normalize_grouped_numeric_text
+
 from app_module.sqlite_read_only import (
     ReadOnlySQLiteManager,
     cooperative_read_cancellation,
@@ -353,7 +355,7 @@ def _parse_price_rows(stock_code: str, raw_rows: list[sqlite3.Row]) -> list[Stoc
             )
         seen_dates.add(day_text)
         open_price, high_price, low_price, close_price = (
-            _decimal(row[key])
+            _decimal(normalize_grouped_numeric_text(row[key]))
             for key in ("open_price", "high_price", "low_price", "close_price")
         )
         volume = _integer(row["volume"])

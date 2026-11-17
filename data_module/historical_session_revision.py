@@ -12,6 +12,7 @@ from pathlib import Path
 import stat
 from typing import Any
 
+from data_module.price_change_direction import classify_twse_raw_change_marker
 from data_module.contracts.source_revision import (
     SourceEvidenceNamespaceV1,
     SourceEvidencePresenceV1,
@@ -20,6 +21,44 @@ from data_module.contracts.source_revision import (
 )
 
 RECEIPT_DIR = Path('output/scheduled/historical_session_repair_receipts')
+_PARTIAL_TWSE_SCOPE = 'partial-day-twse-only-insert-7063'
+_DIRECTION_COLUMNS = ('漲跌(+/-)', '漲跌', '涨跌')
+
+
+def _partial_twse_direction(value: object) -> str:
+    """保留四種來源狀態；無法辨識的值不得冒認為 X 或空白。"""
+    if value is None or str(value).strip() in {'', 'nan', 'NaN', '<NA>', 'NaT'}:
+        return 'blank'
+    if not isinstance(value, str):
+        raise ValueError('部分日歷史行情方向格式不符')
+    direction = classify_twse_raw_change_marker(value)
+    if direction == 'unknown':
+        raise ValueError('部分日歷史行情方向未知，拒絕重匯')
+    return direction
+
+
+def _validate_partial_twse_direction(
+    key: tuple[str, str], row: Mapping[str, object], canonical: Mapping[str, object], *, protected: bool,
+) -> None:
+    """驗證部分日修訂的方向別名與非負原始價差。"""
+    expected = _partial_twse_direction(canonical.get('漲跌'))
+    raw_amount = canonical.get('漲跌價差')
+    try:
+        amount = None if raw_amount is None else Decimal(str(raw_amount))
+    except InvalidOperation as exc:
+        raise ValueError('部分日歷史行情原始價差格式不符') from exc
+    if amount is not None and (not amount.is_finite() or amount < 0):
+        raise ValueError('部分日歷史行情原始價差不可為負或非有限值')
+    if expected in {'advancing', 'declining'} and (amount is None or amount <= 0):
+        raise ValueError('部分日歷史行情方向與價差衝突')
+    if expected in {'blank', 'non_comparable'} and amount is not None and amount != 0:
+        raise ValueError('部分日歷史行情方向與價差衝突')
+    available = tuple(column for column in _DIRECTION_COLUMNS if column in row)
+    if protected and not available:
+        raise ValueError(f'替換資料缺少歷史漲跌方向欄位：{key}')
+    for column in available:
+        if _partial_twse_direction(row[column]) != expected:
+            raise ValueError(f'重匯會覆蓋已核驗的歷史漲跌方向：{key}/{column}')
 
 
 def _root(database_path: Path) -> Path:
@@ -374,6 +413,8 @@ def validate_session_replacement(
             raise ValueError('匯入來源缺少已補回的歷史股票／交易日，拒絕清除')
         for k in set(expected) & set(incoming):
             row = incoming[k]
+            if plan.get('scope') == _PARTIAL_TWSE_SCOPE:
+                _validate_partial_twse_direction(k, row, expected[k], protected=k in protected)
             for column in ('成交股數', '成交筆數', '成交金額', '開盤價', '最高價', '最低價', '收盤價', '漲跌價差'):
                 if column not in row:
                     if k in protected:

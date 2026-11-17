@@ -9,6 +9,7 @@ import os
 import re
 import socket
 import urllib.error
+import urllib.parse
 import urllib.request
 import uuid
 from dataclasses import dataclass
@@ -23,7 +24,7 @@ UTC = dt.timezone.utc
 SCHEMA_VERSION = "baldr-odl-candidate-capture.v2"
 PREVIOUS_SCHEMA_VERSION = "baldr-odl-candidate-capture.v1"
 CALENDAR_ARTIFACT_SCHEMA_VERSION = "baldr-odl-calendar-evidence.v1"
-NORMALIZER_VERSION = "baldr-odl-normalizer.v1"
+NORMALIZER_VERSION = "baldr-odl-normalizer.v2"
 FILTER_POLICY_VERSION = "fixed-20-symbol-current-session.v1"
 SYMBOLS = (
     "2308", "2313", "2317", "2327", "2330", "2337", "2344", "2345",
@@ -82,9 +83,9 @@ DATASETS = (
 CALENDAR_SPEC = DatasetSpec(
     "twse-trading-calendar",
     "有價證券集中交易市場開休市日期",
-    f"{OPENAPI_BASE}/holidaySchedule/holidaySchedule",
+    "https://www.twse.com.tw/rwd/zh/holidaySchedule/holidaySchedule",
     "",
-    "https://www.twse.com.tw/holidaySchedule/holidaySchedule?response=html",
+    "https://accessibility.twse.com.tw/zh/trading/holiday.html",
     "保存本次交易日判定使用的解析列與來源收據／雜湊；不保存完整回應本文。",
 )
 ALL_SPECS = (*DATASETS, CALENDAR_SPEC)
@@ -180,6 +181,31 @@ def _json_rows(payload: Any) -> list[dict[str, Any]]:
     raise CaptureError("來源 JSON schema 不是預期的物件列清單")
 
 
+def _calendar_rows(payload: Any) -> list[dict[str, Any]]:
+    """將 TWSE 年度行事曆的欄位／陣列列正規化為可稽核資料列。"""
+    if not isinstance(payload, dict) or payload.get("stat") != "ok":
+        raise CaptureError("TWSE 官方行事曆回應狀態無效")
+    fields = payload.get("fields")
+    values = payload.get("data")
+    if not isinstance(fields, list) or not isinstance(values, list):
+        raise CaptureError("TWSE 官方行事曆欄位或資料列無效")
+    field_map = {"日期": "Date", "名稱": "Name", "說明": "Description"}
+    normalized_fields = [field_map.get(str(field), str(field)) for field in fields]
+    if not {"Date", "Name", "Description"}.issubset(normalized_fields):
+        raise CaptureError("TWSE 官方行事曆欄位不符合預期")
+    rows: list[dict[str, Any]] = []
+    for values_row in values:
+        if not isinstance(values_row, list) or len(values_row) != len(normalized_fields):
+            raise CaptureError("TWSE 官方行事曆資料列長度不符合欄位")
+        row = dict(zip(normalized_fields, values_row))
+        parsed_date = normalize_tw_date(_text_field(row, "Date"))
+        if parsed_date is None:
+            raise CaptureError("TWSE 官方行事曆包含無效日期")
+        row["Weekday"] = "一二三四五六日"[parsed_date.weekday()]
+        rows.append(row)
+    return rows
+
+
 def _schema_status(spec: DatasetSpec, rows: list[dict[str, Any]]) -> tuple[str, list[str]]:
     if not rows:
         return "no_sample_rows", []
@@ -269,11 +295,41 @@ def _fetch(
         "server_date": None,
         "error_class": None,
     }
-    request = urllib.request.Request(spec.endpoint, headers={"User-Agent": USER_AGENT, "Accept": "application/json"})
+    if spec.dataset_id == CALENDAR_SPEC.dataset_id:
+        requested_date = f"{dt.datetime.now(TAIPEI).year}0101"
+        request_body = urllib.parse.urlencode({
+            "response": "json",
+            "date": requested_date,
+        }).encode("ascii")
+        receipt["request_method"] = "POST"
+        receipt["request_parameters"] = {
+            "response": "json",
+            "date": requested_date,
+        }
+        request = urllib.request.Request(
+            spec.endpoint,
+            data=request_body,
+            headers={
+                "User-Agent": USER_AGENT,
+                "Accept": "application/json",
+                "Content-Type": "application/x-www-form-urlencoded",
+                "Referer": "https://accessibility.twse.com.tw/zh/trading/holiday.html",
+            },
+        )
+    else:
+        request = urllib.request.Request(
+            spec.endpoint,
+            headers={"User-Agent": USER_AGENT, "Accept": "application/json"},
+        )
     try:
         with urllib.request.urlopen(request, timeout=HTTP_TIMEOUT_SECONDS) as response:
             final_host = (response.geturl().split("/", 3)[2]).casefold()
-            if final_host != "openapi.twse.com.tw":
+            expected_host = (
+                "www.twse.com.tw"
+                if spec.dataset_id == CALENDAR_SPEC.dataset_id
+                else "openapi.twse.com.tw"
+            )
+            if final_host != expected_host:
                 raise CaptureError("來源重新導向至非預期主機")
             body = response.read(max_bytes + 1)
             received = _now_utc()
@@ -287,7 +343,11 @@ def _fetch(
             raise CaptureError("來源回應超出剩餘位元組預算")
         receipt["response_sha256"] = _sha256(body)
         decoded = json.loads(body.decode("utf-8-sig"))
-        rows = _json_rows(decoded)
+        rows = (
+            _calendar_rows(decoded)
+            if spec.dataset_id == CALENDAR_SPEC.dataset_id
+            else _json_rows(decoded)
+        )
         receipt["status"] = "received"
         receipt["row_count_in_full_response"] = len(rows)
         return receipt, rows
@@ -838,7 +898,7 @@ def run_preflight(output_root: Path = DEFAULT_OUTPUT_ROOT) -> dict[str, Any]:
             )
         results.append({
             "dataset_id": spec.dataset_id,
-            "endpoint_host": "openapi.twse.com.tw",
+            "endpoint_host": urllib.parse.urlsplit(spec.endpoint).hostname,
             "status": receipt["status"],
             "row_count": len(rows),
             "error_class": receipt.get("error_class"),

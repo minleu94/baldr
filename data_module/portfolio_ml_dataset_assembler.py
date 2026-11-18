@@ -1409,7 +1409,7 @@ class PortfolioMLDatasetAssembler:
         writers: "_TrainingShardWriterRegistry",
         cutoff: datetime,
         benchmark_entity_id: str,
-        benchmark_returns: Mapping[tuple[str, int], tuple[int, str, str]],
+        benchmark_returns: Mapping[tuple[str, int], tuple[int, str, str, tuple[str, ...]] | tuple[int, str, str]],
         eligible_dates: tuple[str, ...],
         portfolio_state_replay: Any,
         years: tuple[int, ...],
@@ -3221,7 +3221,7 @@ def _build_label_spool(
     progress_callback: Callable[[str], None] | None = None,
 ) -> tuple[
     tuple[str, ...],
-    dict[tuple[str, int], tuple[int, str, str]],
+    dict[tuple[str, int], tuple[int, str, str, tuple[str, ...]]],
 ]:
     benchmark_rows = tuple(
         connection.execute(

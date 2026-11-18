@@ -1816,6 +1816,69 @@ def test_broker_branch_files_sync_allows_same_key_with_different_trade_type(tmp_
     ]
 
 
+@pytest.mark.parametrize('source', ['broker_branch', 'broker_branch_files'])
+def test_broker_sync_preserves_other_keys_and_unobserved_metrics(tmp_path, monkeypatch, source):
+    from data_module.db_manager import DBManager
+
+    config = _sqlite_config(tmp_path)
+    db = DBManager(config)
+    with db.connect() as conn:
+        conn.executemany(
+            'INSERT INTO broker_flows (分點名稱, 證券代號, 日期, trade_type, 買進股數, '
+            '買進金額千元, lots_observed, amount_observed) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+            [('甲', '2330', '20260616', None, 1000, 100, 1, 1),
+             ('乙', '2330', '20260616', '買超', 2000, 200, 1, 1)],
+        )
+    service = UpdateService(config)
+    incoming = pd.DataFrame([{'分點名稱': '甲', '證券代號': '2330', '日期': '20260616',
+                              'trade_type': None, '買進股數': 3000, '買進金額千元': None,
+                              'lots_observed': True, 'amount_observed': False}])
+    loader = '_load_broker_branch_files_for_sqlite' if source.endswith('_files') else '_load_broker_branch_csv_for_sqlite'
+    monkeypatch.setattr(service, loader, lambda *args: incoming.copy())
+
+    assert service.sync_source_to_sqlite(source)['success'] is True
+    assert service.sync_source_to_sqlite(source)['success'] is True
+    with db.connect() as conn:
+        rows = [tuple(row) for row in conn.execute(
+            'SELECT 分點名稱, 買進股數, 買進金額千元, lots_observed, amount_observed '
+            'FROM broker_flows ORDER BY 分點名稱')]
+    assert rows == [('乙', 2000, 200, 1, 1), ('甲', 3000, 100, 1, 1)]
+
+
+def test_broker_sync_rolls_back_on_ambiguous_existing_key(tmp_path):
+    from data_module.db_manager import DBManager
+
+    config = _sqlite_config(tmp_path)
+    db = DBManager(config)
+    with db.connect() as conn:
+        conn.executemany(
+            'INSERT INTO broker_flows (分點名稱, 證券代號, 日期, trade_type, 買進股數) VALUES (?, ?, ?, ?, ?)',
+            [('甲', '2330', '20260616', None, 1), ('甲', '2330', '20260616', None, 2)],
+        )
+    frame = pd.DataFrame([
+        {'分點名稱': '乙', '證券代號': '2317', '日期': '20260616', 'trade_type': '買超',
+         '買進股數': 3, 'lots_observed': True},
+        {'分點名稱': '甲', '證券代號': '2330', '日期': '20260616', 'trade_type': None,
+         '買進股數': 4, 'lots_observed': True},
+    ])
+    with pytest.raises(ValueError, match='重複鍵'):
+        UpdateService(config)._upsert_broker_flows(db, frame)
+    with db.connect() as conn:
+        assert conn.execute('SELECT COUNT(*) FROM broker_flows').fetchone()[0] == 2
+
+
+def test_broker_sync_reports_unreadable_daily_file(tmp_path):
+    config = _sqlite_config(tmp_path)
+    daily = config.broker_flow_dir / 'branch' / 'daily'
+    daily.mkdir(parents=True)
+    (daily / '20260616.csv').write_bytes(b'\xff\xfe\xff')
+    result = UpdateService(config).sync_source_to_sqlite(
+        'broker_branch_files', '2026-06-16', '2026-06-16'
+    )
+    assert result['success'] is False
+    assert '券商分點檔案讀取失敗' in result['message']
+
+
 def test_broker_branch_sqlite_loader_infers_missing_metric_ranks(tmp_path):
     config = _config(tmp_path)
     branch_dir = config.broker_flow_dir / "8450_845B"

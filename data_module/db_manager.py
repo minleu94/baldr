@@ -159,6 +159,8 @@ class DBManager:
                     amount_observed INTEGER,
                     lots_rank INTEGER,
                     amount_rank INTEGER,
+                    observed_at TEXT,
+                    available_date TEXT,
                     PRIMARY KEY (分點名稱, 證券代號, 日期, trade_type)
                 );
             """)

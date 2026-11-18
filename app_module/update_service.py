@@ -1143,6 +1143,8 @@ class UpdateService :
                 db .ensure_broker_flows_trade_type_primary_key ()
             if normalized =='daily_price_files':
                 success =self ._upsert_sqlite_rows (db ,table_name ,df )
+            elif table_name == 'broker_flows':
+                success = self._upsert_broker_flows(db, df)
             elif replace_table :
                 success =self ._replace_sqlite_table (db ,table_name ,df )
             elif delete_date_keys :
@@ -2524,8 +2526,8 @@ class UpdateService :
                     if '日期'not in df .columns :
                         df ['日期']=date_key
                     frames .append (df )
-                except Exception :
-                    continue
+                except Exception as exc :
+                    raise ValueError(f'券商分點檔案讀取失敗: {path}') from exc
 
         if not frames :
             return pd .DataFrame ()
@@ -2700,7 +2702,7 @@ class UpdateService :
         '買進金額千元','賣出金額千元','買賣超金額千元'
         ]
 
-        grouped =df_dup .groupby (key_cols ,as_index =False )
+        grouped =df_dup .groupby (key_cols ,as_index =False, dropna=False )
         for key_vals ,group in grouped :
             name_series =group ['證券名稱'].dropna ()
             name_series =name_series [name_series .astype (str ).str .strip ()!='']
@@ -2782,6 +2784,75 @@ class UpdateService :
 
     def _date_key (self ,value :Any )->str :
         return update_data_normalization .date_key (value )
+
+    def _upsert_broker_flows(self, db: Any, df: Any) -> bool:
+        """逐完整鍵合併來源，保留未出現在本批的資料及未觀測的度量。"""
+        import pandas as pd
+
+        keys = ('分點名稱', '證券代號', '日期', 'trade_type')
+        numeric_groups = {
+            'lots_observed': ('買進股數', '賣出股數', '買賣超股數', 'lots_rank'),
+            'amount_observed': ('買進金額千元', '賣出金額千元', '買賣超金額千元', 'amount_rank'),
+        }
+        from zoneinfo import ZoneInfo
+
+        frame = self._normalize_sqlite_dates(df).copy()
+        now_taipei = datetime.now(ZoneInfo('Asia/Taipei'))
+        if 'observed_at' not in frame.columns:
+            frame['observed_at'] = now_taipei.isoformat(timespec='seconds')
+        if 'available_date' not in frame.columns:
+            # 以本機實際觀測日為基準，絕不倒填歷史可得日，避免未來函數
+            obs_date = now_taipei.date()
+            if now_taipei.hour < 15:
+                obs_date = obs_date
+            frame['available_date'] = obs_date.isoformat()
+        for key in keys:
+            if key not in frame.columns:
+                raise ValueError(f'券商分點同步缺少欄位：{key}')
+        for key in keys[:3]:
+            if frame[key].isna().any() or frame[key].astype(str).str.strip().eq('').any():
+                raise ValueError(f'券商分點同步的 {key} 不可為空')
+        if frame.duplicated(subset=list(keys)).any():
+            raise ValueError('券商分點同步包含重複鍵')
+
+        db.ensure_columns('broker_flows', list(frame.columns))
+        records = frame.astype(object).where(pd.notna(frame), None).to_dict(orient='records')
+        where = ' AND '.join(f'"{key}" IS ?' for key in keys)
+        with db.connect() as conn:
+            conn.execute('BEGIN IMMEDIATE')
+            for incoming in records:
+                values = tuple(incoming[key] for key in keys)
+                existing_rows = conn.execute(
+                    f'SELECT rowid, * FROM broker_flows WHERE {where}', values
+                ).fetchall()
+                if len(existing_rows) > 1:
+                    raise ValueError(f'券商分點資料庫含重複鍵：{values}')
+                if not existing_rows:
+                    columns = tuple(incoming)
+                    quoted = ', '.join(f'"{column}"' for column in columns)
+                    placeholders = ', '.join('?' for _ in columns)
+                    conn.execute(
+                        f'INSERT INTO broker_flows ({quoted}) VALUES ({placeholders})',
+                        tuple(incoming[column] for column in columns),
+                    )
+                    continue
+                existing = dict(existing_rows[0])
+                updates: dict[str, Any] = {}
+                if incoming.get('證券名稱'):
+                    updates['證券名稱'] = incoming['證券名稱']
+                for observed, columns in numeric_groups.items():
+                    if incoming.get(observed):
+                        updates[observed] = 1
+                        for column in columns:
+                            if incoming.get(column) is not None:
+                                updates[column] = incoming[column]
+                if updates:
+                    assignments = ', '.join(f'"{column}" = ?' for column in updates)
+                    conn.execute(
+                        f'UPDATE broker_flows SET {assignments} WHERE rowid = ?',
+                        (*updates.values(), existing['rowid']),
+                    )
+        return True
 
     def _replace_sqlite_dates (self ,db :Any ,table_name :str ,df :Any )->bool :
         if df .empty :

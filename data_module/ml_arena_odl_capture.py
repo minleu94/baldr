@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import datetime as dt
+import csv
 import hashlib
+import io
 import json
 import os
 import re
@@ -21,11 +23,13 @@ from zoneinfo import ZoneInfo
 
 TAIPEI = ZoneInfo("Asia/Taipei")
 UTC = dt.timezone.utc
-SCHEMA_VERSION = "baldr-odl-candidate-capture.v2"
-PREVIOUS_SCHEMA_VERSION = "baldr-odl-candidate-capture.v1"
-CALENDAR_ARTIFACT_SCHEMA_VERSION = "baldr-odl-calendar-evidence.v1"
-NORMALIZER_VERSION = "baldr-odl-normalizer.v2"
-FILTER_POLICY_VERSION = "fixed-20-symbol-current-session.v1"
+SCHEMA_VERSION = "baldr-odl-candidate-capture.v6"
+PREVIOUS_SCHEMA_VERSION = "baldr-odl-candidate-capture.v5"
+BREADTH_INPUT_SCHEMA_VERSION = "baldr-odl-market-breadth-inputs.v1"
+CALENDAR_ARTIFACT_SCHEMA_VERSION = "baldr-odl-calendar-evidence.v2"
+NORMALIZER_VERSION = "baldr-odl-normalizer.v3"
+FILTER_POLICY_VERSION = "fixed-20-symbol-latest-common-session.v2"
+MAX_MARKET_DATA_SESSION_LAG = 1
 SYMBOLS = (
     "2308", "2313", "2317", "2327", "2330", "2337", "2344", "2345",
     "2367", "2368", "2383", "2408", "2454", "3017", "3037", "3189",
@@ -37,8 +41,12 @@ DEFAULT_ALLOWED_ROOT = Path(
 DEFAULT_OUTPUT_ROOT = DEFAULT_ALLOWED_ROOT / "baldr_odl_arena_candidate_capture"
 OPENAPI_BASE = "https://openapi.twse.com.tw/v1"
 LICENSE_URL = "https://data.gov.tw/license"
+DATA_PROVIDER = "金融監督管理委員會證券期貨局"
+DATA_OPERATOR = "臺灣證券交易所（TWSE）"
 MAX_RESPONSE_BYTES = 5 * 1024 * 1024
 MAX_TOTAL_RESPONSE_BYTES = 15 * 1024 * 1024
+MAX_BREADTH_PROJECTION_ROWS = 5000
+MAX_BREADTH_PROJECTION_BYTES = 2 * 1024 * 1024
 HTTP_TIMEOUT_SECONDS = 15
 USER_AGENT = "Baldr-Research-ODL-Candidate-Capture/1.0"
 
@@ -57,17 +65,17 @@ DATASETS = (
     DatasetSpec(
         "11549", "上市個股日成交資訊", f"{OPENAPI_BASE}/exchangeReport/STOCK_DAY_ALL",
         "listed_stock_daily_bars.json", "https://data.gov.tw/dataset/11549",
-        "只保存固定 20 檔與指定交易日列；完整回應只計算雜湊，不落盤。",
+        "固定 20 檔保存日 OHLCV；另保存最新共同市場資料日的 Code／ClosingPrice 精簡投影供本機候選 breadth 重算；完整回應不落盤。",
     ),
     DatasetSpec(
         "11755", "發行量加權股價指數歷史資料", f"{OPENAPI_BASE}/indicesReport/MI_5MINS_HIST",
         "taiex_price_index.json", "https://data.gov.tw/dataset/11755",
-        "只保存指定交易日的大盤價格指數 OHLC 列。",
+        "只保存最新共同市場資料日的大盤價格指數 OHLC 列。",
     ),
     DatasetSpec(
         "11871", "發行量加權股價報酬指數", f"{OPENAPI_BASE}/indicesReport/MFI94U",
         "taiex_total_return_index.json", "https://data.gov.tw/dataset/11871",
-        "只保存指定交易日的官方報酬指數原始列；不推算 09:05 指數值。",
+        "只保存最新共同市場資料日的官方報酬指數原始列；不推算 09:05 指數值。",
     ),
     DatasetSpec(
         "89748", "上市股票除權除息預告表", f"{OPENAPI_BASE}/exchangeReport/TWT48U_ALL",
@@ -81,12 +89,12 @@ DATASETS = (
     ),
 )
 CALENDAR_SPEC = DatasetSpec(
-    "twse-trading-calendar",
+    "11761",
     "有價證券集中交易市場開休市日期",
-    "https://www.twse.com.tw/rwd/zh/holidaySchedule/holidaySchedule",
+    "https://www.twse.com.tw/holidaySchedule/holidaySchedule?response=open_data",
     "",
-    "https://accessibility.twse.com.tw/zh/trading/holiday.html",
-    "保存本次交易日判定使用的解析列與來源收據／雜湊；不保存完整回應本文。",
+    "https://data.gov.tw/dataset/11761",
+    "僅讀取資料集 11761 授權的指定年度 CSV；保存解析列與來源收據／雜湊，不保存完整回應本文。",
 )
 ALL_SPECS = (*DATASETS, CALENDAR_SPEC)
 REQUIRED_SOURCE_FIELDS = {
@@ -95,7 +103,7 @@ REQUIRED_SOURCE_FIELDS = {
     "11871": {"Date", "TAIEXTotalReturnIndex"},
     "89748": {"Date", "Code", "CashDividend", "StockDividendRatio", "SubscriptionRatio", "SubscriptionPricePerShare"},
     "11677": {"Code", "TradingHaltDate", "TradingHaltTime", "TradingResumptionDate", "TradingResumptionTime"},
-    "twse-trading-calendar": {"Date", "Name", "Weekday", "Description"},
+    "11761": {"Date", "Name", "Weekday", "Description"},
 }
 
 
@@ -113,6 +121,17 @@ def _now_utc() -> dt.datetime:
 
 def _iso_utc(value: dt.datetime) -> str:
     return value.astimezone(UTC).isoformat(timespec="microseconds").replace("+00:00", "Z")
+
+
+def _attribution_text(spec: DatasetSpec, year: int) -> str:
+    if not spec.dataset_id.isdigit():
+        return f"資料來源：{DATA_OPERATOR}官方行事曆；取得年份：{year}。"
+    return (
+        f"提供機關：{DATA_PROVIDER}；資料來源／維運：{DATA_OPERATOR}；取得年份：{year}；"
+        f"資料集：{spec.title}（data.gov.tw dataset ID {spec.dataset_id}；"
+        "目錄未提供獨立資料版本）；本資料依政府資料開放授權條款－第1版提供；"
+        f"授權網址：{LICENSE_URL}"
+    )
 
 
 def _is_reparse_point(path: Path) -> bool:
@@ -206,6 +225,33 @@ def _calendar_rows(payload: Any) -> list[dict[str, Any]]:
     return rows
 
 
+def _calendar_csv_rows(body: bytes) -> list[dict[str, Any]]:
+    """Parse the licensed data.gov.tw 11761 CSV distribution."""
+    field_map = {"日期": "Date", "名稱": "Name", "星期": "Weekday", "說明": "Description"}
+    try:
+        reader = csv.DictReader(io.StringIO(body.decode("utf-8-sig", errors="strict"), newline=""))
+        if not reader.fieldnames or not {"日期", "名稱", "星期", "說明"}.issubset(reader.fieldnames):
+            raise CaptureError("政府資料開放平臺 11761 日曆 CSV 欄位不符合預期")
+        rows: list[dict[str, Any]] = []
+        for source_row in reader:
+            if None in source_row or any(value is None for value in source_row.values()):
+                raise CaptureError("政府資料開放平臺 11761 日曆 CSV 欄位列數不一致")
+            row = {field_map[key]: str(source_row[key]).strip() for key in field_map}
+            parsed_date = normalize_tw_date(row["Date"])
+            if parsed_date is None:
+                raise CaptureError("政府資料開放平臺 11761 日曆 CSV 包含無效日期")
+            expected_weekday = "一二三四五六日"[parsed_date.weekday()]
+            if row["Weekday"] != expected_weekday:
+                raise CaptureError("政府資料開放平臺 11761 日曆 CSV 星期與日期不一致")
+            row["Date"] = parsed_date.isoformat()
+            rows.append(row)
+        if not rows:
+            raise CaptureError("政府資料開放平臺 11761 日曆 CSV 沒有資料列")
+        return rows
+    except UnicodeDecodeError as exc:
+        raise CaptureError("政府資料開放平臺 11761 日曆 CSV 不是 UTF-8") from exc
+
+
 def _schema_status(spec: DatasetSpec, rows: list[dict[str, Any]]) -> tuple[str, list[str]]:
     if not rows:
         return "no_sample_rows", []
@@ -276,11 +322,7 @@ def _fetch(
         "catalog_url": spec.data_url,
         "license": "Government Open Data License v1" if spec.dataset_id.isdigit() else None,
         "license_url": LICENSE_URL if spec.dataset_id.isdigit() else None,
-        "attribution": (
-            f"資料來源：臺灣證券交易所（TWSE），政府資料開放授權條款第 1 版，資料集 {spec.dataset_id}。"
-            if spec.dataset_id.isdigit()
-            else "資料來源：臺灣證券交易所官方行事曆。"
-        ),
+        "attribution": _attribution_text(spec, started.astimezone(TAIPEI).year),
         "requested_at_utc": _iso_utc(started),
         "source_available_at_utc": None,
         "source_available_at_reason": "catalog does not specify an exact publication timestamp; retain actual local receipt only",
@@ -297,23 +339,17 @@ def _fetch(
     }
     if spec.dataset_id == CALENDAR_SPEC.dataset_id:
         requested_date = f"{dt.datetime.now(TAIPEI).year}0101"
-        request_body = urllib.parse.urlencode({
-            "response": "json",
-            "date": requested_date,
-        }).encode("ascii")
-        receipt["request_method"] = "POST"
+        request_url = f"{spec.endpoint}&date={requested_date}"
+        receipt["request_method"] = "GET"
         receipt["request_parameters"] = {
-            "response": "json",
+            "response": "open_data",
             "date": requested_date,
         }
         request = urllib.request.Request(
-            spec.endpoint,
-            data=request_body,
+            request_url,
             headers={
                 "User-Agent": USER_AGENT,
-                "Accept": "application/json",
-                "Content-Type": "application/x-www-form-urlencoded",
-                "Referer": "https://accessibility.twse.com.tw/zh/trading/holiday.html",
+                "Accept": "text/csv",
             },
         )
     else:
@@ -342,12 +378,11 @@ def _fetch(
         if len(body) > max_bytes:
             raise CaptureError("來源回應超出剩餘位元組預算")
         receipt["response_sha256"] = _sha256(body)
-        decoded = json.loads(body.decode("utf-8-sig"))
-        rows = (
-            _calendar_rows(decoded)
-            if spec.dataset_id == CALENDAR_SPEC.dataset_id
-            else _json_rows(decoded)
-        )
+        if spec.dataset_id == CALENDAR_SPEC.dataset_id:
+            rows = _calendar_csv_rows(body)
+        else:
+            decoded = json.loads(body.decode("utf-8-sig"))
+            rows = _json_rows(decoded)
         receipt["status"] = "received"
         receipt["row_count_in_full_response"] = len(rows)
         return receipt, rows
@@ -374,6 +409,69 @@ def _date_rows(rows: Iterable[dict[str, Any]], target_date: dt.date) -> list[dic
         if row_date == target_date:
             output.append(row)
     return output
+
+
+def _latest_common_market_date(
+    capture_date: dt.date,
+    stock_rows: Iterable[dict[str, Any]],
+    price_index_rows: Iterable[dict[str, Any]],
+    total_return_rows: Iterable[dict[str, Any]],
+) -> dt.date | None:
+    """選出三個價格來源共同具備的最新資料日，不把收件日當作行情日期。"""
+    date_sets = []
+    for rows in (stock_rows, price_index_rows, total_return_rows):
+        dates = {
+            value
+            for row in rows
+            if (value := normalize_tw_date(_text_field(row, "Date", "date", "日期"))) is not None
+            and value <= capture_date
+        }
+        date_sets.append(dates)
+    shared_dates = set.intersection(*date_sets) if date_sets else set()
+    return max(shared_dates) if shared_dates else None
+
+
+def _latest_market_date_on_or_before(
+    capture_date: dt.date, rows: Iterable[dict[str, Any]]
+) -> dt.date | None:
+    dates = [
+        value
+        for row in rows
+        if (value := normalize_tw_date(_text_field(row, "Date", "date", "日期"))) is not None
+        and value <= capture_date
+    ]
+    return max(dates) if dates else None
+
+
+def _future_market_dates(
+    capture_date: dt.date, rows: Iterable[dict[str, Any]]
+) -> list[str]:
+    return sorted({
+        value.isoformat()
+        for row in rows
+        if (value := normalize_tw_date(_text_field(row, "Date", "date", "日期"))) is not None
+        and value > capture_date
+    })
+
+
+def _market_session_lag(
+    capture_date: dt.date,
+    market_data_date: dt.date | None,
+    calendar_rows: list[dict[str, Any]],
+) -> int | None:
+    """依官方行事曆計算行情日到收件日之間跨過的交易日數。"""
+    if market_data_date is None or market_data_date > capture_date:
+        return None
+    lag = 0
+    current = market_data_date + dt.timedelta(days=1)
+    while current <= capture_date:
+        status = _calendar_trading_status(current, calendar_rows)
+        if status is None:
+            return None
+        if status:
+            lag += 1
+        current += dt.timedelta(days=1)
+    return lag
 
 
 def _calendar_covers_year(target_year: int, rows: list[dict[str, Any]]) -> bool:
@@ -420,7 +518,7 @@ def _not_requested_receipt(spec: DatasetSpec, reason: str) -> dict[str, Any]:
         "catalog_url": spec.data_url,
         "license": "Government Open Data License v1" if spec.dataset_id.isdigit() else None,
         "license_url": LICENSE_URL if spec.dataset_id.isdigit() else None,
-        "attribution": f"資料來源：臺灣證券交易所（TWSE），政府資料開放授權條款第 1 版，資料集 {spec.dataset_id}." if spec.dataset_id.isdigit() else "資料來源：臺灣證券交易所官方行事曆。",
+        "attribution": _attribution_text(spec, dt.datetime.now(TAIPEI).year),
         "requested_at_utc": None,
         "source_available_at_utc": None,
         "source_available_at_reason": "not requested",
@@ -470,12 +568,12 @@ def _symbol_rows(rows: Iterable[dict[str, Any]]) -> list[dict[str, Any]]:
     return result
 
 
-def _normalize_stock_row(row: dict[str, Any], source_date: dt.date) -> dict[str, Any]:
+def _normalize_stock_row(row: dict[str, Any], market_data_date: dt.date) -> dict[str, Any]:
     code = _text_field(row, "Code", "code", "證券代號", "股票代號", "股票代碼")
     raw_date = _text_field(row, "Date", "date", "日期")
     reasons: list[str] = []
-    if normalize_tw_date(raw_date) != source_date:
-        reasons.append("source_date_mismatch")
+    if normalize_tw_date(raw_date) != market_data_date:
+        reasons.append("market_data_date_mismatch")
     if code not in SYMBOLS:
         reasons.append("symbol_outside_registered_cohort")
     fields = {
@@ -509,13 +607,82 @@ def _normalize_stock_row(row: dict[str, Any], source_date: dt.date) -> dict[str,
         if normalized[name] is not None and Decimal(normalized[name]) < 0:
             reasons.append(f"negative_{name}")
     return {
-        "effective_date": source_date.isoformat(),
+        "effective_date": market_data_date.isoformat(),
         "symbol": code,
         "name": _text_field(row, "Name", "name", "證券名稱", "名稱"),
         **normalized,
         "raw_source_row": row,
         "candidate_status": "candidate" if not reasons else "degraded",
         "degraded_reasons": reasons,
+    }
+
+
+def _market_breadth_input_rows(
+    rows: Iterable[dict[str, Any]], market_data_date: dt.date | None
+) -> list[dict[str, Any]]:
+    """只投影市場日、代碼與收盤價，供本機 60MA breadth 候選重算。"""
+    if market_data_date is None:
+        return []
+    projected: list[dict[str, Any]] = []
+    for row in rows:
+        if normalize_tw_date(_text_field(row, "Date", "date", "日期")) != market_data_date:
+            continue
+        symbol = _text_field(row, "Code", "code", "證券代號", "股票代號", "股票代碼")
+        if not symbol:
+            continue
+        raw_close = _text_field(row, "ClosingPrice", "Close", "收盤價")
+        close = _as_decimal_text(raw_close)
+        valid = close is not None and Decimal(close) > 0
+        projected.append({
+            "effective_date": market_data_date.isoformat(),
+            "symbol": symbol,
+            "close": close if valid else None,
+            "candidate_status": "candidate" if valid else "degraded",
+            "degraded_reason": None if valid else "missing_or_invalid_or_nonpositive_close",
+        })
+    return projected
+
+
+def _market_breadth_input_payload(
+    receipt: dict[str, Any],
+    rows: list[dict[str, Any]],
+    source_date: dt.date,
+    market_data_date: dt.date | None,
+) -> dict[str, Any]:
+    projected = _market_breadth_input_rows(rows, market_data_date)
+    projected_bytes = json.dumps(
+        projected, ensure_ascii=False, sort_keys=True, separators=(",", ":")
+    ).encode("utf-8")
+    symbols = [str(row["symbol"]) for row in projected]
+    valid_count = sum(row["candidate_status"] == "candidate" for row in projected)
+    symbol_counts: dict[str, int] = {}
+    for symbol in symbols:
+        symbol_counts[symbol] = symbol_counts.get(symbol, 0) + 1
+    duplicates = sorted(symbol for symbol, count in symbol_counts.items() if count > 1)
+    return {
+        "schema_version": BREADTH_INPUT_SCHEMA_VERSION,
+        "dataset_id": "11549",
+        "catalog_url": receipt.get("catalog_url"),
+        "license": receipt.get("license"),
+        "license_url": receipt.get("license_url"),
+        "attribution": receipt.get("attribution"),
+        "capture_session_date": source_date.isoformat(),
+        "market_data_date": market_data_date.isoformat() if market_data_date else None,
+        "received_at_utc": receipt.get("received_at_utc"),
+        "source_available_at_utc": receipt.get("source_available_at_utc"),
+        "full_response_sha256": receipt.get("response_sha256"),
+        "full_response_persisted": False,
+        "projection_scope": "all dataset 11549 rows for the latest common market data date; Code and ClosingPrice only",
+        "projection_rows": projected,
+        "projection_rows_sha256": _sha256(projected_bytes),
+        "projection_row_count": len(projected),
+        "valid_close_row_count": valid_count,
+        "duplicate_symbol_count": len(duplicates),
+        "duplicate_symbols": duplicates,
+        "candidate_only": True,
+        "feature_eligible": False,
+        "training_eligible": False,
+        "formal_eligible": False,
     }
 
 
@@ -549,6 +716,7 @@ def _write_source_file(
     receipt: dict[str, Any],
     selected: list[dict[str, Any]],
     source_date: dt.date,
+    market_data_date: dt.date | None,
 ) -> None:
     payload = {
         "schema_version": SCHEMA_VERSION,
@@ -557,7 +725,11 @@ def _write_source_file(
         "dataset_id": spec.dataset_id,
         "catalog_url": spec.data_url,
         "source_date": source_date.isoformat(),
+        "market_data_date": market_data_date.isoformat() if market_data_date else None,
         "scope": spec.scope,
+        "license": receipt.get("license") or ("Government Open Data License v1" if spec.dataset_id.isdigit() else None),
+        "license_url": receipt.get("license_url") or (LICENSE_URL if spec.dataset_id.isdigit() else None),
+        "attribution": receipt.get("attribution") or _attribution_text(spec, source_date.year),
         "received_at_utc": receipt.get("received_at_utc"),
         "source_available_at_utc": receipt.get("source_available_at_utc"),
         "response_sha256": receipt.get("response_sha256"),
@@ -593,6 +765,11 @@ def _calendar_evidence_payload(
         "endpoint": CALENDAR_SPEC.endpoint,
         "catalog_url": CALENDAR_SPEC.data_url,
         "source_scope": CALENDAR_SPEC.scope,
+        "license": receipt.get("license") or "Government Open Data License v1",
+        "license_url": receipt.get("license_url") or LICENSE_URL,
+        "attribution": receipt.get("attribution") or _attribution_text(
+            CALENDAR_SPEC, dt.datetime.now(TAIPEI).year
+        ),
         "source_status": receipt.get("status"),
         "source_available_at_utc": receipt.get("source_available_at_utc"),
         "source_available_at_reason": receipt.get("source_available_at_reason"),
@@ -657,7 +834,7 @@ def capture_candidate(source_date: dt.date, output_root: Path = DEFAULT_OUTPUT_R
         remaining_bytes = MAX_TOTAL_RESPONSE_BYTES - total_response_bytes
         if remaining_bytes <= 0:
             receipt = _not_requested_receipt(spec, "TotalResponseBudgetExceeded")
-            rows = []
+            rows: list[dict[str, Any]] = []
         else:
             receipt, rows = _fetch(spec, min(MAX_RESPONSE_BYTES, remaining_bytes))
         receipts.append(receipt)
@@ -675,9 +852,47 @@ def capture_candidate(source_date: dt.date, output_root: Path = DEFAULT_OUTPUT_R
         run_errors = []
 
     stock_spec, taiex_spec, tri_spec, action_spec, suspension_spec = DATASETS
-    stock_rows = _date_rows(all_rows[stock_spec.dataset_id], source_date)
+    latest_market_dates = {
+        spec.dataset_id: _latest_market_date_on_or_before(
+            source_date, all_rows[spec.dataset_id]
+        )
+        for spec in (stock_spec, taiex_spec, tri_spec)
+    }
+    market_data_dates_by_source = {
+        dataset_id: value.isoformat() if value else None
+        for dataset_id, value in latest_market_dates.items()
+    }
+    future_market_dates_by_source = {
+        spec.dataset_id: _future_market_dates(
+            source_date, all_rows[spec.dataset_id]
+        )
+        for spec in (stock_spec, taiex_spec, tri_spec)
+    }
+    if any(future_market_dates_by_source.values()):
+        run_errors.append("future_market_data_date_in_source_response")
+    market_data_date = _latest_common_market_date(
+        source_date,
+        all_rows[stock_spec.dataset_id],
+        all_rows[taiex_spec.dataset_id],
+        all_rows[tri_spec.dataset_id],
+    )
+    market_data_lag_sessions = _market_session_lag(
+        source_date, market_data_date, calendar_rows
+    )
+    if market_data_date is None:
+        run_errors.append("no_common_stock_and_index_market_data_date")
+    elif market_data_lag_sessions is None or market_data_lag_sessions > MAX_MARKET_DATA_SESSION_LAG:
+        run_errors.append("market_data_lag_unknown_or_exceeds_one_session")
+
+    stock_rows = (
+        _date_rows(all_rows[stock_spec.dataset_id], market_data_date)
+        if market_data_date is not None else []
+    )
     stock_selected = _symbol_rows(stock_rows)
-    normalized_stocks = [_normalize_stock_row(row, source_date) for row in stock_selected]
+    normalized_stocks = (
+        [_normalize_stock_row(row, market_data_date) for row in stock_selected]
+        if market_data_date else []
+    )
     count_by_symbol: dict[str, int] = {symbol: 0 for symbol in SYMBOLS}
     for row in normalized_stocks:
         if row["symbol"] in count_by_symbol:
@@ -703,8 +918,14 @@ def capture_candidate(source_date: dt.date, output_root: Path = DEFAULT_OUTPUT_R
     if unverified_empty_schemas:
         run_errors.append("empty_action_or_suspension_schema:" + ",".join(unverified_empty_schemas))
 
-    price_index_rows = _date_rows(all_rows[taiex_spec.dataset_id], source_date)
-    tri_rows = _date_rows(all_rows[tri_spec.dataset_id], source_date)
+    price_index_rows = (
+        _date_rows(all_rows[taiex_spec.dataset_id], market_data_date)
+        if market_data_date is not None else []
+    )
+    tri_rows = (
+        _date_rows(all_rows[tri_spec.dataset_id], market_data_date)
+        if market_data_date is not None else []
+    )
     action_rows = _symbol_rows(all_rows[action_spec.dataset_id])
     suspension_rows = _symbol_rows(all_rows[suspension_spec.dataset_id])
     for spec, selected in (
@@ -714,9 +935,33 @@ def capture_candidate(source_date: dt.date, output_root: Path = DEFAULT_OUTPUT_R
         (suspension_spec, suspension_rows),
     ):
         receipt = next(item for item in receipts if item["dataset_id"] == spec.dataset_id)
-        _write_source_file(run_dir, spec, receipt, selected, source_date)
+        artifact_market_date = (
+            market_data_date
+            if spec.dataset_id in {"11549", "11755", "11871"}
+            else None
+        )
+        _write_source_file(
+            run_dir, spec, receipt, selected, source_date, artifact_market_date
+        )
     stock_receipt = next(item for item in receipts if item["dataset_id"] == stock_spec.dataset_id)
-    _write_source_file(run_dir, stock_spec, stock_receipt, normalized_stocks, source_date)
+    _write_source_file(run_dir, stock_spec, stock_receipt, normalized_stocks, source_date, market_data_date)
+    breadth_input_payload = _market_breadth_input_payload(
+        stock_receipt, all_rows[stock_spec.dataset_id], source_date, market_data_date
+    )
+    breadth_input_bytes = 0
+    breadth_encoded_bytes = len((json.dumps(
+        breadth_input_payload, ensure_ascii=False, indent=2, sort_keys=True
+    ) + "\n").encode("utf-8"))
+    breadth_scope_within_bounds = (
+        breadth_input_payload["projection_row_count"] <= MAX_BREADTH_PROJECTION_ROWS
+        and breadth_encoded_bytes <= MAX_BREADTH_PROJECTION_BYTES
+    )
+    if not breadth_scope_within_bounds:
+        run_errors.append("market_breadth_projection_exceeds_storage_bound")
+    if stock_receipt.get("status") == "received" and breadth_scope_within_bounds:
+        breadth_input_bytes = _write_json_create_only(
+            run_dir / "market_breadth_inputs.json", breadth_input_payload
+        )
 
     calendar_payload, calendar_rows_sha256 = _calendar_evidence_payload(
         calendar_receipt, calendar_rows
@@ -788,6 +1033,10 @@ def capture_candidate(source_date: dt.date, output_root: Path = DEFAULT_OUTPUT_R
     _write_json_create_only(run_dir / "source_receipts.json", receipts)
     _write_json_create_only(run_dir / "quality_report.json", {
         "source_date": source_date.isoformat(),
+        "market_data_date": market_data_date.isoformat() if market_data_date else None,
+        "market_data_lag_sessions": market_data_lag_sessions,
+        "market_data_latest_dates_by_source": market_data_dates_by_source,
+        "future_market_dates_by_source": future_market_dates_by_source,
         "decision_at_candidate_utc": decision_at,
         "trading_calendar_evidence": calendar_evidence,
         "symbol_count_expected": len(SYMBOLS),
@@ -796,6 +1045,13 @@ def capture_candidate(source_date: dt.date, output_root: Path = DEFAULT_OUTPUT_R
         "duplicate_symbols": duplicate_symbols,
         "degraded_stock_symbols": degraded_stock_symbols,
         "daily_bar_rows": len(normalized_stocks),
+        "market_breadth_input_rows": breadth_input_payload["projection_row_count"],
+        "market_breadth_input_valid_close_rows": breadth_input_payload["valid_close_row_count"],
+        "market_breadth_input_duplicate_symbol_count": breadth_input_payload["duplicate_symbol_count"],
+        "market_breadth_input_artifact_bytes": breadth_input_bytes,
+        "market_breadth_input_within_storage_bound": breadth_scope_within_bounds,
+        "market_breadth_computed": False,
+        "market_breadth_feature_eligible": False,
         "taiex_price_index_rows": len(price_index_rows),
         "taiex_price_index_valid": price_index_valid,
         "taiex_price_index_degraded_reasons": price_index_reasons,
@@ -812,19 +1068,24 @@ def capture_candidate(source_date: dt.date, output_root: Path = DEFAULT_OUTPUT_R
         "schema_version": SCHEMA_VERSION,
         "schema_change": {
             "previous_schema_version": PREVIOUS_SCHEMA_VERSION,
-            "change": "additive trading_calendar.json evidence artifact; existing v1 source fields are retained",
-            "v1_runs_remain_immutable": True,
+            "change": "preserve v5 capture receipts and selected sources; add a compact all-symbol Code/ClosingPrice projection for the latest common date to support local candidate-only market breadth reconstruction",
+            "prior_capture_runs_remain_immutable": True,
             "legacy_readback_policy": (
-                "Existing v1 run directories are not migrated; downstream readers must dispatch by "
+                "Existing v1/v2/v3/v4/v5 run directories are not migrated; downstream readers must dispatch by "
                 "manifest.schema_version."
             ),
         },
         "run_id": run_dir.name,
         "created_at_utc": _iso_utc(_now_utc()),
         "source_date": source_date.isoformat(),
+        "capture_session_date": source_date.isoformat(),
+        "market_data_date": market_data_date.isoformat() if market_data_date else None,
+        "market_data_lag_sessions": market_data_lag_sessions,
+        "market_data_latest_dates_by_source": market_data_dates_by_source,
+        "future_market_dates_by_source": future_market_dates_by_source,
         "source_timezone": "Asia/Taipei",
         "decision_at_candidate_utc": decision_at,
-        "decision_at_policy": "max actual receipt time among current source responses; this is not a 15:00 decision claim",
+        "decision_at_policy": "max actual receipt time among current source responses; market_data_date is recorded separately and may be the prior session; this is not a 15:00 decision claim",
         "universe_kind": "fixed_research_only_20_symbol_cohort",
         "symbols": list(SYMBOLS),
         "candidate_only": True,
@@ -856,11 +1117,27 @@ def capture_candidate(source_date: dt.date, output_root: Path = DEFAULT_OUTPUT_R
         "source_errors": run_errors,
         "run_status": "captured_candidate_only" if not run_errors else "captured_degraded_candidate_only",
         "raw_full_responses_persisted": False,
-        "raw_response_handling": "Full responses are restricted to in-memory hashing because they contain symbols outside the authorized cohort; only selected rows and full-response SHA-256 receipts are persisted.",
+        "raw_response_handling": "Full response bytes are not persisted. Existing selected source files retain only the fixed cohort; the separate 11549 breadth-input artifact retains only Code and ClosingPrice projections for the latest common market date, with the original full-response hash and receipt.",
+        "candidate_feature_inputs": [{
+            "feature_id": "market_breadth_60ma_bp",
+            "artifact_filename": "market_breadth_inputs.json",
+            "artifact_schema_version": BREADTH_INPUT_SCHEMA_VERSION,
+            "source_dataset_id": "11549",
+            "projection_row_count": breadth_input_payload["projection_row_count"],
+            "valid_close_row_count": breadth_input_payload["valid_close_row_count"],
+            "max_projection_rows": MAX_BREADTH_PROJECTION_ROWS,
+            "max_artifact_bytes": MAX_BREADTH_PROJECTION_BYTES,
+            "artifact_bytes": breadth_input_bytes,
+            "artifact_written": bool(breadth_input_bytes),
+            "projection_rows_sha256": breadth_input_payload["projection_rows_sha256"],
+            "candidate_only": True,
+            "computed_feature": False,
+        }],
         "not_qualified_reasons": [
             "Daily ODL catalogs do not provide a proven exact intraday 09:05 TAIEX TRI receipt.",
             "Verified free ODL feeds do not establish a complete dividends, capital reduction, par-value change, and merger event ledger.",
             "The official TAIEX TRI endpoint's daily row is not treated as an opening TRI observation.",
+            "The latest common stock/index market_data_date can precede the capture session; the collector does not infer that those values existed at the earlier session close.",
             "Historical features, labels, prices, and decision timestamps are not calculated or promoted by this capture tool.",
         ],
     }
@@ -881,7 +1158,7 @@ def run_preflight(output_root: Path = DEFAULT_OUTPUT_ROOT) -> dict[str, Any]:
         remaining_bytes = MAX_TOTAL_RESPONSE_BYTES - total_response_bytes
         if remaining_bytes <= 0:
             receipt = _not_requested_receipt(spec, "TotalResponseBudgetExceeded")
-            rows = []
+            rows: list[dict[str, Any]] = []
         else:
             receipt, rows = _fetch(spec, min(MAX_RESPONSE_BYTES, remaining_bytes))
         total_response_bytes += int(receipt.get("response_bytes") or 0)

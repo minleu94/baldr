@@ -1121,18 +1121,19 @@ def capture_open_phase(
                     event_overflow_detected = True
                     event_count_dropped += 1
 
+        active_ws: Any = ws_stock
         try:
             execute_bounded_request(
-                lambda: ws_stock.on("message", on_index_message),
+                lambda: active_ws.on("message", on_index_message),
                 timeout_seconds=WEBSOCKET_OPERATION_TIMEOUT_SECONDS,
             )
             execute_bounded_request(
-                ws_stock.connect,
+                active_ws.connect,
                 timeout_seconds=WEBSOCKET_OPERATION_TIMEOUT_SECONDS,
             )
             stream_started_at_str = datetime.datetime.now(datetime.timezone.utc).isoformat()
             execute_bounded_request(
-                lambda: ws_stock.subscribe({"channel": "indices", "symbol": "IR0001"}),
+                lambda: active_ws.subscribe({"channel": "indices", "symbol": "IR0001"}),
                 timeout_seconds=WEBSOCKET_OPERATION_TIMEOUT_SECONDS,
             )
             ws_status = "streaming"

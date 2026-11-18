@@ -1,6 +1,10 @@
 from types import SimpleNamespace
 
-from ui_qt.views.update.source_update_coordinator import SourceUpdateRequest
+from ui_qt.views.update.source_update_coordinator import (
+    SourceUpdateRequest,
+    run_broker_branch_merge_and_sync,
+    run_daily_merge_and_sync,
+)
 
 
 class _Service:
@@ -156,3 +160,104 @@ def test_daily_source_update_stops_after_explicit_twse_failure() -> None:
         ("更新 TWSE 每日股價", 15),
         ("TWSE 每日股價更新失敗，已停止後續寫入", 30),
     ]
+
+
+def test_daily_sync_failure_stops_indicator_write() -> None:
+    service = _Service()
+    service.sync_source_to_sqlite = lambda *_args: {'success': False, 'message': '寫入失敗'}
+    result = SourceUpdateRequest('daily', '2026-07-01', '2026-07-10').execute(
+        service,
+        update_tpex_daily_prices=lambda *_: {'success': True},
+        tpex_warning_messages=lambda _: [],
+    )
+    assert result['success'] is False
+    assert any('寫入失敗' in warning for warning in result['warnings'])
+    assert not any(call[0] == 'indicators' for call in service.calls)
+
+
+def test_industry_pending_capture_syncs_in_csv_mode() -> None:
+    service = _Service()
+    service.config = SimpleNamespace(use_sqlite=False)
+    service._pending_industry_capture_manifests = ['capture.json']
+    service.update_industry = lambda *_: {'success': True, 'capture_manifests': ['capture.json']}
+    result = SourceUpdateRequest('industry', '2026-07-01', '2026-07-10').execute(
+        service,
+        update_tpex_daily_prices=lambda *_: {'success': True},
+        tpex_warning_messages=lambda _: [],
+    )
+    assert result['success'] is True
+    assert ('sync', 'industry_index', None, None) in service.calls
+
+
+def test_subtab_sources_sync_sqlite_when_enabled() -> None:
+    service = _Service()
+    service.config = SimpleNamespace(use_sqlite=True)
+    service.update_industry = lambda start, end: (
+        service.calls.append(("industry", start, end))
+        or {
+            "success": False,
+            "partial_capture": True,
+            "captured_markets": ["TWSE"],
+            "message": "industry partial",
+        }
+    )
+    service.update_broker_branch = lambda start_date, end_date: (
+        service.calls.append(("broker_branch", start_date, end_date))
+        or {"success": True, "message": "broker ok", "updated_dates": [end_date]}
+    )
+
+    mkt_result = SourceUpdateRequest("market", "2026-07-01", "2026-07-10").execute(
+        service,
+        update_tpex_daily_prices=lambda s, e: {"success": True},
+        tpex_warning_messages=lambda _r: [],
+    )
+    assert mkt_result["success"] is True
+    assert ("sync", "market_index", None, None) in service.calls
+
+    ind_result = SourceUpdateRequest("industry", "2026-07-01", "2026-07-10").execute(
+        service,
+        update_tpex_daily_prices=lambda s, e: {"success": True},
+        tpex_warning_messages=lambda _r: [],
+    )
+    assert ind_result["partial_capture"] is True
+    assert ("sync", "industry_index", None, None) in service.calls
+
+    brk_result = SourceUpdateRequest("broker_branch", "2026-07-01", "2026-07-10").execute(
+        service,
+        update_tpex_daily_prices=lambda s, e: {"success": True},
+        tpex_warning_messages=lambda _r: [],
+    )
+    assert brk_result["success"] is True
+    assert ("sync", "broker_branch_files", "2026-07-01", "2026-07-10") in service.calls
+
+
+def test_merge_and_sync_helpers_respect_no_op_and_preserve_progress() -> None:
+    service = _Service()
+    service.config = SimpleNamespace(use_sqlite=True)
+    service.merge_daily_data = lambda *, force_all=False, progress_callback=None, cancel_callback=None: (
+        progress_callback("寫入每日整合檔", 42) if progress_callback else None,
+        service.calls.append(("merge_daily", force_all)),
+        {"success": True, "no_op": not force_all, "total_records": 100},
+    )[-1]
+    service.merge_broker_branch_data = lambda *, progress_callback=None, cancel_callback=None: (
+        service.calls.append(("merge_broker",)),
+        {"success": True, "total_records": 25},
+    )[-1]
+
+    progress: list[tuple[str, int]] = []
+    no_op_result = run_daily_merge_and_sync(
+        service,
+        force_all=False,
+        progress_callback=lambda m, p: progress.append((m, p)),
+    )
+    assert no_op_result["sqlite_sync"]["table"] == "daily_prices"
+    assert ("寫入每日整合檔", 42) in progress
+    assert ("sync", "daily_price_files", None, None) in service.calls
+
+    force_result = run_daily_merge_and_sync(service, force_all=True)
+    assert force_result["sqlite_sync"]["table"] == "daily_prices"
+    assert ("sync", "daily_price_files", None, None) in service.calls
+
+    broker_result = run_broker_branch_merge_and_sync(service)
+    assert broker_result["sqlite_sync"]["table"] == "broker_flows"
+    assert ("sync", "broker_branch", None, None) in service.calls

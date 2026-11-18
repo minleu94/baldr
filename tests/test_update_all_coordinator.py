@@ -202,3 +202,24 @@ def test_update_all_stops_before_writes_when_initial_status_has_nested_error() -
     assert result["status_failures"][0]["source"] == "daily_data"
     assert calls == []
     assert service.calls == []
+
+
+def test_safe_update_does_not_double_sync_daily_data_after_merge() -> None:
+    service = _Service(use_sqlite=False)
+    result = run_update_all(
+        mode="safe",
+        start_date="2026-07-01",
+        end_date="2026-07-10",
+        update_service=service,
+        get_overview_status=lambda: {"success": True},
+        update_tpex_daily_prices=lambda start, end, skipped_dates=None: {"success": True},
+        run_incremental_technical=lambda callback: {"success": True},
+        tpex_warning_messages=lambda result: [],
+    )
+
+    assert result["success"] is True
+    assert ("sync_source_to_sqlite", "daily_price_files", "2026-07-01", "2026-07-10") in service.calls
+    assert not any(
+        call[:2] == ("sync_source_to_sqlite", "daily_data")
+        for call in service.calls
+    )

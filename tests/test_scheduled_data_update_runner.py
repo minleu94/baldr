@@ -424,7 +424,7 @@ def test_explicit_calendar_override_fails_closed_but_legacy_uses_default(
         reference_date=date(2026, 9, 29),
     )
     assert legacy_calendar.calendar_cache_path == default_calendar_root
-    assert legacy_calendar.temporary_closure_path is None
+    assert legacy_calendar.temporary_closure_path == default_calendar_root
     assert legacy_allow_online is True
 
 
@@ -936,6 +936,16 @@ def _patch_verified_technical_reuse_for_metadata_unit_test(monkeypatch) -> None:
     from data_module import recommendation_calibration_source_contract as source_contract
 
     monkeypatch.setattr(
+        runner,
+        "refresh_twse_temporary_closure_events",
+        lambda **_kwargs: {
+            "status": "verified_cache",
+            "network_attempts": 0,
+            "events": [],
+            "errors": [],
+        },
+    )
+    monkeypatch.setattr(
         source_contract,
         "reuse_verified_technical_computation_receipt",
         lambda **_kwargs: {
@@ -1442,10 +1452,10 @@ def _seed_industry_runner_files(config: TWStockConfig) -> None:
     "batch_mode",
     ["partial_return", "exception_after_capture", "exception_without_capture"],
 )
-def test_quick_runner_scoped_syncs_partial_industry_capture_but_stays_failed(
+def test_quick_runner_preserves_industry_partial_status_and_syncs_only_verified_dates(
     tmp_path, monkeypatch, batch_mode,
 ) -> None:
-    """The runner publishes successful captured dates before terminal failure."""
+    """只有具備可驗證原件的部分批次才容許其他資料繼續更新。"""
 
     _patch_isolated_industry_runner(monkeypatch, trading_dates=["2026-09-03", "2026-09-04"])
     data_root = tmp_path / "qa-data"
@@ -1521,7 +1531,11 @@ def test_quick_runner_scoped_syncs_partial_industry_capture_but_stays_failed(
             return super().sync_industry_index_captures_to_sqlite(*args, **kwargs)
 
         def update_broker_branch(self, *_args, **_kwargs):
-            raise AssertionError("steps after partial industry failure must not run")
+            assert batch_mode != "exception_without_capture"
+            return {"success": True}
+
+        def check_technical_indicator_latest_coverage(self):
+            return {"success": True, "is_current": True}
 
     import importlib.util
 
@@ -1616,20 +1630,20 @@ def test_quick_runner_scoped_syncs_partial_industry_capture_but_stays_failed(
 
     terminal = json.loads(status_path.read_text(encoding="utf-8"))
     steps = {item["name"]: item for item in terminal["steps"]}
-    assert exit_code == 1
-    assert terminal["status"] == "failed"
     assert terminal["run_id"] != "stale-success-run"
-    assert steps["update_industry_index"]["status"] == "failed"
     scoped_calls = service_state["scoped_calls"]
     assert isinstance(scoped_calls, list)
     update_result = steps["update_industry_index"]["result"]
     assert update_result["success"] is False
-    assert "sync_industry_index_to_sqlite" not in steps
-    assert "update_broker_branch" not in steps
-    assert "calculate_technical_indicators" not in steps
     assert service_state["generic_industry"] == 0
 
     if batch_mode == "exception_without_capture":
+        assert exit_code == 1
+        assert terminal["status"] == "failed"
+        assert steps["update_industry_index"]["status"] == "failed"
+        assert "sync_industry_index_to_sqlite" not in steps
+        assert "update_broker_branch" not in steps
+        assert "calculate_technical_indicators" not in steps
         assert update_result["partial"] is False
         assert update_result["capture_manifests"] == []
         assert update_result["updated_dates"] == []
@@ -1650,6 +1664,11 @@ def test_quick_runner_scoped_syncs_partial_industry_capture_but_stays_failed(
         ]
         return
 
+    assert exit_code == 0
+    assert terminal["status"] == "passed_with_warnings"
+    assert steps["update_industry_index"]["status"] == "warning"
+    assert steps["sync_industry_index_to_sqlite"]["status"] == "skipped"
+    assert steps["update_broker_branch"]["status"] == "passed"
     assert update_result["partial"] is True
     assert update_result["updated_dates"] == ["2026-09-03"]
     if batch_mode == "exception_after_capture":

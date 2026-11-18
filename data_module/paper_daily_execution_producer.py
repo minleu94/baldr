@@ -30,7 +30,7 @@ from pathlib import Path
 import re
 import sqlite3
 import tempfile
-from typing import Any
+from typing import Any, TypeGuard
 from zoneinfo import ZoneInfo
 
 from app_module.execution_slippage_model import TaiwanStockTickSlippageModel
@@ -5077,7 +5077,7 @@ def _sha256_bytes(value: bytes) -> str:
     return "sha256:" + hashlib.sha256(value).hexdigest()
 
 
-def _is_sha256(value: object) -> bool:
+def _is_sha256(value: object) -> TypeGuard[str]:
     if not isinstance(value, str) or len(value) != len("sha256:") + 64:
         return False
     if not value.startswith("sha256:"):

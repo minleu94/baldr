@@ -617,6 +617,46 @@ def test_legacy_statement_and_valuation_values_require_verified_units(
         assert "1 列舊財報／估值" in "；".join(source.limitations)
 
 
+def test_statement_display_requires_a_pdf_bound_source_version(tmp_path: Path) -> None:
+    config = _config(tmp_path)
+    pdf_versions = (
+        "mops-t57-round6-pdf-direct-v1|evidence_index_sha256=" + "a" * 64,
+        "mops-t57-ai1-2330-2026q2-direct-v1|pdf_sha256="
+        + "b" * 64 + "|listing_sha256=" + "c" * 64,
+    )
+    with sqlite3.connect(config.db_file) as conn:
+        conn.executemany(
+            "INSERT INTO fundamental_statement_items VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            [
+                (
+                    "2330", "income", "2026-Q2", "2026-06-30", "2026-08-12",
+                    "2026-08-13", label, label, "900", "financial_data.income_statement_csv",
+                    version, "observed",
+                )
+                for label, version in zip(
+                    ("round6", "issuer_pdf", "legacy", "unbound"),
+                    (*pdf_versions, "csv-v1", "mops-t57-round6-pdf-direct-v1"),
+                    strict=True,
+                )
+            ],
+        )
+    service = StockResearchReportReadService(config)
+    report = service.read_report("2330", as_of_date="2026-08-13")
+    rows = {row.label: row for row in report.fundamentals}
+    for label in ("round6", "issuer_pdf"):
+        row = rows[label]
+        assert row.value == Decimal("900")
+        assert row.quality == "observed"
+        assert row.unit == ""
+        assert row.value_text == "此列未附已核實單位"
+        assert not row.aggregate_feature_eligible
+        assert not row.formal_pit_eligible
+    for label in ("legacy", "unbound"):
+        assert rows[label].value is None
+        assert rows[label].quality == "degraded"
+    assert not service.read_report("2330", as_of_date="2026-08-12").fundamentals
+
+
 def test_global_current_receipt_does_not_make_lagging_stock_fresh(tmp_path: Path) -> None:
     config = _config(tmp_path)
     with sqlite3.connect(config.db_file) as conn:

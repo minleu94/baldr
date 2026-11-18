@@ -99,6 +99,8 @@ TWSE／TPEX 與其他明示來源
 
 UpdateView 的「全庫 OHLC 檢查」是分開的人工唯讀資料流：只有使用者明確點擊時，才由 application 層讀取目前 SQLite `daily_prices` 的全部已存在列並投影 OHLC 非 NULL 完整度、各欄缺值筆數及檢查時間。這個全表掃描不屬於輕量 Overview、一般狀態檢查、freshness 或排程，不寫入資料庫、不改變 freshness／排程狀態；它只描述現存列的欄位存在度，不證明數值有效、市場覆蓋、來源資格或歷史 PIT。
 
+資料更新的券商分點 CSV 投影以分點、證券、日期及買賣方向逐鍵合併 SQLite，保留來源批次未包含的鍵與未觀測度量；資料庫同鍵重複時整批交易回滾。每日股價手動合併後以日檔逐鍵同步，安全更新則沿用前段區間日檔同步，不再以整份歷史資料按日期重寫。
+
 配置研究封存的個股路徑共用 Main 注入的 scenario workspace，以帳種、portfolio、artifact 三項參照讀取原帳戶投影；不經目前手動持倉補值。已保存情境可明確追加 typed reference 至既有 Registry SQLite 的獨立配置研究表，正常 Registry 選列以引用 SHA 及原件重新交叉核對再回 Portfolio；不假造回測 metadata 或改舊 run。canonical hash、來源及原時鐘守衛見[決策／研究／持倉分冊](current/decision_research_portfolio.md)。
 
 ## 儲存與排程

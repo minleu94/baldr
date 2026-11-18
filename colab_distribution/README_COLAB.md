@@ -8,6 +8,25 @@
 
 ---
 
+## E0 v2 私有歷史開發研究
+
+專案 Owner 已授權固定 20 檔歷史開發包與既有 overlay 用於其個人 Colab Pro。以下模式限已授權的 E0 v2 歷史資料，輸入為原始固定 ZIP、外部 SHA-256 和同版 evidence 目錄。
+
+```bash
+python run_arena_experiment.py --mode e0-v2-train --personal-research \
+  --data-path e0_fixed20_dev_bundle_v1.zip --evidence-dir evidence \
+  --expected-sha256 afd9a2da3384be435b4c8a8aafc36567b20a6635a00f569e8d150fbb5a5f58ff \
+  --test-years 2020 2021 2022 2023 2024 2025 2026 --top-n 5 \
+  --run-id baldr_e0_fixed20_owner_private_20261117_r2 \
+  --checkpoint-dir results/checkpoints --output-scorecard results/seven_fold_scorecard.json
+```
+
+歷史盤後日線採 Owner 指定的決策截點可得假設，模型輸入的時鐘不得晚於決策。固定包使用台北 15:00。MOPS 以官方發言秒數及更正時間判定可得性，擷取時間留作稽核；此價格比較使用既有 180 筆標籤 overlay。標籤成熟取 T+21 台北 09:05 與包內可得時計、可辨識的已核公告條件時間之最大值。預測持有窗必須在測試起點前結束，標籤亦須早於首次測試決策。已知缺權利對價和缺開盤逐列排除；未成熟測試尾列照實計入缺標籤率。
+
+報表會記載 `personal_research_only`、`dev_research_eligible`、`gross_return_with_TRI_open_proxy`，2025／2026 為開發期，正式資格與 final holdout 各自驗收。欲續跑，保留相同資料、證據、程式、執行環境、run ID、fold、模型與 seed。若輸入 hash 或 checkpoint 身分不符，請先核對來源，確認版本更換時改用新 checkpoint 目錄。
+
+擴大至歷史成交額 Top-50／150 時，使用獨立固定的完整 E0 v2 原包與 v4 相容證據封包。2024 回補資料部分列沒有原始基準欄；私有研究 loader 只對 `2024_full_affected_recovery_v2` 同鍵且雜湊驗證的 overlay 接受其 TRI 開盤代理 bp。擴大母體比較將當日排名入圍的缺標籤鍵保留在選股分母，逐列列出排除與未成熟筆數，選股不遞補。
+
 ## 1. 檔案清單與 Google Drive 對應
 
 | 檔案名稱 | 本地存放位置 | Google Drive 對應路徑 | 用途 |
@@ -25,6 +44,9 @@
 | E0-E3 Arena 輸入包 v5（首輪探索固定版） | `output/ml_arena_cross_market_e0_e3_input_bundle_20261111_v5/arena_cross_market_e0_e3_input_bundle_v5.zip` | `MyDrive/Colab Notebooks/arena_cross_market_e0_e3_input_bundle_v5.zip` | SHA-256 `69255f81af7db5f4b0bf038bb9cfbb2f2e0740260d919271aad0af0d4ba5da74`；453,450 列、30 個特徵、445,867 列 scoped 探索候選標籤、7,583 列未解、0 列正式 `label-eligible`；保留 `observed-4763-2025-06-16` (`2025-07-15T23:59:59+08:00`) 較晚成熟時間戳 |
 | E0-E3 Arena 輸入包 v7（方法論修正版探索輸入） | `output/ml_arena_cross_market_e0_e3_input_bundle_20261111_v7/arena_cross_market_e0_e3_input_bundle_v7.zip` | `MyDrive/Colab Notebooks/arena_cross_market_e0_e3_input_bundle_v7.zip` | SHA-256 `f4eaa4ff83353ae39ca513021276411f61f0c5151ba05113497e67b64846ac6b`；460,950 列、30 個特徵、3,073 個決策日（`2014-04-08..2026-11-06`）、454,426 列 scoped 候選、6,524 列未解、0 列正式 `label-eligible`；含 905 列 `recomputed_202312_hole_endpoint_v12_contract` 因子 1 假設標籤，並保留 `observed-4763-2025-06-16` 晚熟時間戳 |
 | `baldr_arena_package.zip` | `colab_distribution/baldr_arena_package.zip` | `MyDrive/Colab Notebooks/baldr_arena_package.zip` | 含 `cross_market_v5_loader.py`、`cross_market_v7_loader.py`、`e0_e3_experiment_runner.py`、`e0_e3_v7_experiment_runner.py`、`w_routing_v7_loader.py`、`w_routing_v7_runner.py`、`run_arena_experiment.py`（支援 `synthetic-demo`、`real-v5-smoke`、`real-v5-e0e3`、`real-v7-smoke`、`real-v7-e0e3`、`real-routing-v7-smoke`、`real-routing-v7`） |
+| `baldr_arena_package_e0_candidate_audit_v1.zip` | `colab_distribution/baldr_arena_package_e0_candidate_audit_v1.zip` | 未上傳；來源與衍生資料的雲端權利待核 | 獨立版本化的程式包，新增 `e0-candidate-audit` 唯讀模式；不含 E0 行情資料或 sidecar，不訓練模型。完整使用限制見同包 `E0_CANDIDATE_AUDIT_README.md` |
+| `baldr_arena_package_e0_candidate_audit_v4.zip` | `colab_distribution/baldr_arena_package_e0_candidate_audit_v4.zip` | 未上傳；E0 歷史資料與旁表權利未核，僅本機執行 | E0 v2 read-only adapter v4；ZIP 根目錄含 `run_arena_experiment.py`。在 label-end filtering 與 20-session purge 後強制保留至少 1,250 個訓練日期。v3 曾在設定 1,250 時只保留 1,229 日，不能用該 preview 滿足門檻。v4 實際讀 E0 得 1,250 train dates／183,495 rows、63 日 mechanical preview；正式合格仍 0、未訓練。見 [`E0_CANDIDATE_AUDIT_README_v4.md`](E0_CANDIDATE_AUDIT_README_v4.md)。 |
+| `baldr_arena_package_e0_v2_runner_v5.zip` | `colab_distribution/baldr_arena_package_e0_v2_runner_v5.zip` | 已於 Colab VM 驗證合成資料 (`e0-v2-synthetic-smoke`)；E0 v2 真實資料權利未核前僅本機執行 | SHA-256 `26ee486144a5967221e95b8f6f67712305aba8c7793992386b6c8bef2df87837`（code-only，117,778 bytes）；含 `e0_v2_experiment_runner.py`，支援 `e0-v2-synthetic-smoke` 與 `e0-v2-train`（`EqualWeight_Baseline`、`Momentum20_Simple_Rule`、`Ridge`、`HistGradientBoosting`）。 |
 
 > **歷史資料準備產物**：Yahoo E1–E3 旁表與 v4 為 2026-11-09 凍結候選；當時有 439,927 筆配對特徵候選、0 筆通過標籤可比性 gate。後續 v5／v7 已產生探索報告，並不改變 v4 或補足 Yahoo 歷史時鐘與用途資格。詳細欄位與限制見[Yahoo 旁表報告](../docs/03_data/YAHOO_INDEX_HISTORICAL_RESEARCH_DATASET_20261108.md#2026-11-09-e0-e3-yahoo-指數特徵旁表)與[v4 資料包報告](../docs/03_data/ML_ARENA_HISTORICAL_RESEARCH_DATASET.md#2026-11-09-e0e3-跨市場-arena-輸入包-v4)。
 
@@ -68,6 +90,7 @@
 - `--mode synthetic-demo`：合成示範資料集訓練。
 - `--mode real-v5-smoke`：載入並驗證固定版本 `arena_cross_market_e0_e3_input_bundle_v5.zip`（SHA-256 `69255f81af7db5f4b0bf038bb9cfbb2f2e0740260d919271aad0af0d4ba5da74`），核對 `observed-4763-2025-06-16` (`2025-07-15T23:59:59+08:00`) 晚熟時間戳邊界，並執行單折 (`fold-2024`) 真實資料 Smoke Test 與 Checkpoint 身分防誤用測試。
 - `--mode real-v5-e0e3`：在 445,867 列共同 scoped 探索候選樣本（排除 7,583 列未解樣本，`formal label-eligible = 0`，`2025 = development_only`，`holdout = unavailable`）上執行 E0–E3 預註冊 Purged Walk-Forward 同場比較（CPU `Ridge` 與 `HistGradientBoosting`，以及 CUDA 可用時之選配 `XGBoost_GPU_Extra` 附加對照）。
+- `--mode e0-candidate-audit`：只對 E0 v2 候選 ZIP 與 hash-pinned overlay 執行 schema／sample-key／feature 檢查及 purged chronological split 預覽；目前支援原始 1,988 筆及補回 `6139:2024-01-24` 的 15 筆、`3035:2024-03-12` 的 20 筆 overlay，總計 2,023 筆。輸出 receipt，不訓練、不比較模型；正式合格列仍為 0。程式包不含資料；雲端權利核實前只在本機執行。
 
 ```bash
 # 1. 真實資料 v5 Smoke Test
@@ -134,6 +157,25 @@ python run_arena_experiment.py --mode real-cadence-v7 \
   --checkpoint-dir /content/baldr_arena_run/routing_ckpts \
   --output-scorecard /content/baldr_arena_run/cadence_out/routing_cadence_experiment_report.json \
   --run-sensitivity
+
+# 9. E0 v2 候選包唯讀檢查（僅本機；不得在來源與衍生資料雲端權利確認前上傳）
+python run_arena_experiment.py --mode e0-candidate-audit \
+  --data-path /approved/local/path/arena_first_price_e0_candidate_v2.zip \
+  --evidence-dir /approved/local/path/first_arena_subsample_20261117_v4 \
+  --output-scorecard /approved/local/path/readonly_audit_receipt.json
+
+# 10. E0 v2 合成資料驗證（可於 Colab VM 執行，驗證讀包、切分、基準、模型與 checkpoint）
+python run_arena_experiment.py --mode e0-v2-synthetic-smoke \
+  --checkpoint-dir /content/e0_v2_ckpts \
+  --output-scorecard /content/colab_synthetic_smoke_scorecard.json
+
+# 11. E0 v2 真實資料開發探索（目前僅本機，formal_eligible=0、2025=development_only）
+python run_arena_experiment.py --mode e0-v2-train \
+  --data-path /approved/local/path/arena_first_price_e0_candidate_v2.zip \
+  --evidence-dir /approved/local/path/first_arena_subsample_20261117_v4 \
+  --expected-sha256 363c6cf849e9c469b99c51670835672a3aa4a1a05354f9e712c21a688344c55e \
+  --checkpoint-dir /approved/local/path/e0_v2_ckpts \
+  --output-scorecard /approved/local/path/e0_v2_full_7fold_scorecard.json
 ```
 
 ### v7 Top-150 ZIP：Colab 唯讀結構驗證

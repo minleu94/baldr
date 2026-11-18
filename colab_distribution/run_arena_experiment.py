@@ -64,6 +64,13 @@ from baldr_arena.w_routing_v7_runner import (
     run_routing_v7_full_experiment,
     run_routing_v7_smoke_test,
 )
+from baldr_arena.e0_candidate_v2_readonly_adapter import audit_candidate_bundle
+from baldr_arena.e0_v2_experiment_runner import (
+    DEFAULT_E0_V2_RUN_ID,
+    DEFAULT_E0_V2_TEST_YEARS,
+    generate_synthetic_e0_v2_bundle,
+    run_e0_v2_experiment,
+)
 
 
 def get_runtime_environment_info() -> Dict[str, Any]:
@@ -601,11 +608,24 @@ def main() -> None:
             "real-routing-v7",
             "real-cadence-v7-smoke",
             "real-cadence-v7",
+            "e0-candidate-audit",
+            "e0-v2-synthetic-smoke",
+            "e0-v2-train",
         ],
         required=True,
         help="Execution mode.",
     )
+    parser.add_argument("--limit-folds", type=int, default=None, help="Limit number of outer folds (e.g. 1 for dev fold)")
+    parser.add_argument("--test-years", nargs="+", default=None, help="Explicit outer test years for E0 v2 runner")
+    parser.add_argument("--min-train-years", type=float, default=5.0, help="Minimum training span in years for E0 v2 runner")
+    parser.add_argument("--top-n", type=int, default=20, help="Top-N portfolio size for E0 v2 evaluation")
     parser.add_argument("--data-path", "-d", type=str, default=None, help="Path to synthetic JSON or real v5/v7 bundle ZIP")
+    parser.add_argument("--evidence-dir", type=str, default=None, help="Versioned local E0 v2 candidate overlay directory (read-only)")
+    parser.add_argument("--personal-research", action="store_true",
+                        help="Use the owner-authorized historical PIT policy for private E0 v2 development")
+    parser.add_argument("--audit-min-train-dates", type=int, default=1250, help="Training-date count for E0 split preview only")
+    parser.add_argument("--audit-test-dates", type=int, default=63, help="Test-date count for E0 split preview only")
+    parser.add_argument("--audit-purge-trading-days", type=int, default=20, help="Purge gap for E0 split preview only")
     parser.add_argument("--bundle-root", type=str, default="output", help="Directory holding v7 & W1..W5 companion ZIPs")
     parser.add_argument(
         "--expected-sha256",
@@ -659,6 +679,60 @@ def main() -> None:
     )
 
     args = parser.parse_args()
+    if args.mode == "e0-candidate-audit":
+        if not args.data_path or not args.evidence_dir:
+            raise ValueError("--data-path and --evidence-dir are required for e0-candidate-audit mode.")
+        receipt = audit_candidate_bundle(
+            data_path=args.data_path,
+            evidence_dir=args.evidence_dir,
+            minimum_train_dates=args.audit_min_train_dates,
+            test_date_count=args.audit_test_dates,
+            purge_trading_days=args.audit_purge_trading_days,
+        )
+        output_path = Path(args.output_scorecard)
+        output_path.parent.mkdir(parents=True, exist_ok=True)
+        output_path.write_text(json.dumps(receipt, indent=2, sort_keys=True), encoding="utf-8")
+        print(json.dumps(receipt, indent=2, sort_keys=True))
+        print(f"Saved read-only E0 candidate audit receipt to: {output_path.resolve()}")
+        return
+    if args.mode == "e0-v2-synthetic-smoke":
+        syn_dir = Path(args.checkpoint_dir or "e0_v2_synthetic_smoke") / "synthetic_bundle"
+        syn_data, syn_ev = generate_synthetic_e0_v2_bundle(syn_dir, num_dates=220, num_symbols=25, seed=args.seed)
+        report = run_e0_v2_experiment(
+            data_path=syn_data,
+            evidence_dir=syn_ev,
+            checkpoint_dir=args.checkpoint_dir or "e0_v2_synthetic_smoke",
+            output_scorecard=args.output_scorecard,
+            run_id=f"{args.run_id}_syn" if args.run_id != DEFAULT_V7_RUN_ID else f"{DEFAULT_E0_V2_RUN_ID}_syn",
+            test_years=("2023",),
+            min_train_dates=60,
+            min_train_years=0.1,
+            top_n=10,
+            seed=args.seed,
+            limit_folds=args.limit_folds,
+        )
+        print(f"[Completed] Saved E0 v2 synthetic smoke scorecard to: {Path(args.output_scorecard).resolve()}")
+        return
+    if args.mode == "e0-v2-train":
+        if not args.data_path or not args.evidence_dir:
+            raise ValueError("--data-path and --evidence-dir are required for e0-v2-train mode.")
+        run_e0_v2_experiment(
+            data_path=args.data_path,
+            evidence_dir=args.evidence_dir,
+            checkpoint_dir=args.checkpoint_dir or "e0_v2_checkpoints",
+            output_scorecard=args.output_scorecard,
+            run_id=DEFAULT_E0_V2_RUN_ID if args.run_id == DEFAULT_V7_RUN_ID else args.run_id,
+            expected_sha256=args.expected_sha256,
+            test_years=tuple(args.test_years) if args.test_years else DEFAULT_E0_V2_TEST_YEARS,
+            min_train_dates=args.min_train_dates if args.min_train_dates != 55 else 1200,
+            min_train_years=args.min_train_years,
+            top_n=args.top_n,
+            seed=args.seed,
+            limit_folds=args.limit_folds,
+            personal_research=args.personal_research,
+        )
+        print(f"[Completed] Saved E0 v2 experiment scorecard to: {Path(args.output_scorecard).resolve()}")
+        return
     if args.mode in ("real-v5-smoke", "real-v5-e0e3"):
         if not args.data_path:
             raise ValueError("--data-path is required for real-v5-smoke and real-v5-e0e3 modes.")

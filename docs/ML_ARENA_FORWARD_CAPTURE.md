@@ -6,18 +6,18 @@ This document specifies two isolated prospective candidate-capture workflows for
 
 ## 1A. Official TWSE Open Data Candidate Capture
 
-The separate CLI `scripts/capture_ml_arena_odl_candidates.py` captures current-session public source receipts for the fixed 20-symbol research cohort listed in this document. It does not change the Fubon collector or the formal database.
+The separate CLI `scripts/capture_ml_arena_odl_candidates.py` captures public source receipts for the fixed 20-symbol research cohort listed in this document. It does not change the Fubon collector or the formal database.
 
 | Dataset | Government catalog / TWSE endpoint | Persisted scope |
 |---|---|---|
-| Listed daily stock OHLCV | [11549](https://data.gov.tw/dataset/11549) / `exchangeReport/STOCK_DAY_ALL` | Only the registered 20 symbols for the requested current session |
-| TAIEX price index OHLC | [11755](https://data.gov.tw/dataset/11755) / `indicesReport/MI_5MINS_HIST` | Current-session price-index row |
-| TAIEX total-return index | [11871](https://data.gov.tw/dataset/11871) / `indicesReport/MFI94U` | Current-session daily TRI row |
+| Listed daily stock OHLCV | [11549](https://data.gov.tw/dataset/11549) / `exchangeReport/STOCK_DAY_ALL` | Registered 20 symbols retain OHLCV; schema v6 also persists a compact `Code`/`ClosingPrice` projection for all rows on the latest common market-data session for local candidate-only breadth reconstruction |
+| TAIEX price index OHLC | [11755](https://data.gov.tw/dataset/11755) / `indicesReport/MI_5MINS_HIST` | Latest common market-data-session price-index row |
+| TAIEX total-return index | [11871](https://data.gov.tw/dataset/11871) / `indicesReport/MFI94U` | Latest common market-data-session daily TRI row |
 | Listed ex-right/ex-dividend preview | [89748](https://data.gov.tw/dataset/89748) / `exchangeReport/TWT48U_ALL` | Rows for the registered 20 symbols |
 | Listed trading-suspension snapshot | [11677](https://data.gov.tw/en/datasets/11677) / `exchangeReport/TWTAWU` | Rows for the registered 20 symbols |
-| TWSE market calendar | [`holidaySchedule/holidaySchedule`](https://openapi.twse.com.tw/v1/holidaySchedule/holidaySchedule) | Checked in memory to skip weekends and listed holidays; the calendar response is not saved |
+| TWSE market calendar | [11761](https://data.gov.tw/dataset/11761) / `holidaySchedule/holidaySchedule?response=open_data&date=YYYY0101` | Current-year CSV parsed in memory; only the parsed calendar rows, source receipt, and response hash are saved in `trading_calendar.json` |
 
-These catalog entries list the Government Open Data License v1. The collector records dataset ID, catalog URL, license and attribution, actual local receipt time, available HTTP version headers, and SHA-256 of the full response. Since broad endpoint responses contain other symbols outside the authorized cohort, their bodies are only held in memory for filtering and hashing; only selected rows for the 20 symbols, the market index rows, and source receipts are written to disk. No API key or login is used.
+All six catalog entries list the Government Open Data License v1. The license permits reproduction, distribution, public transmission, adaptation, and sublicensing, subject to the required attribution. The collector records dataset ID, catalog URL, license, provider, collection year, full dataset title, and the fact that the catalog publishes no independent data release version. Selected source files carry the attribution and license URL with their rows so a future bundle can preserve them. The collector also records actual local receipt time, available HTTP version headers, and SHA-256 of the full response. Full response bytes are not persisted. For 11549, schema v6 additionally retains only the date/stock-code/normalized-close projection needed for local candidate breadth calculations; it does not retain names, OHLCV details, or the complete source rows. No API key or login is used.
 
 The executable command is:
 
@@ -27,21 +27,23 @@ The executable command is:
 .\.venv\Scripts\python.exe scripts\capture_ml_arena_odl_candidates.py
 ```
 
-`--preflight` checks the approved local candidate destination and the five market-data endpoints plus the official session-calendar endpoint without saving source data. A collection run is permitted only for the current Taipei date after 16:30 and only when the current-year calendar is available and does not list a closure. The candidate `decision_at` is the latest actual receipt across the captured source responses; it is **not asserted to be 15:00**. Each feed's source publication timestamp is unknown unless supplied by the source, so `source_available_at` remains null and is not fabricated from the request time.
+`--preflight` checks the approved local candidate destination and all six licensed data.gov.tw dataset endpoints without saving source data. The calendar request selects the current ROC year using the dataset 11761 CSV distribution. A collection run is permitted only for the current Taipei date after 16:30 and only when the current-year calendar is available and does not list a closure. Dataset 11549 is listed as updating daily ([official catalog](https://data.gov.tw/dataset/11549)); observed receipts show the latest completed session may be published the following morning. The collector therefore selects the latest date shared by all three stock/index feeds on or before the capture date. It records `capture_session_date`, `market_data_date`, per-source latest dates, and market-session lag separately. More than one session of lag, a future date, or no common date leaves the run degraded. The candidate `decision_at` is the latest actual receipt across captured sources; it is **not asserted to be 15:00**. Each feed's original publication time is unknown unless supplied by that source, so `source_available_at` remains null and is not fabricated from the request time.
 
 Every run is create-only under `C:\Users\archi\.codex\visualizations\2026\11\05\01a1add3-5b4a-7d12-8860-b58d4d000980\baldr_odl_arena_candidate_capture`. Per-response limits are 5 MiB and the aggregate response budget is 15 MiB; requests stop when that budget is exhausted. The manifest fixes `candidate_only=true`, `feature_eligible=false`, `label_eligible=false`, `training_eligible=false`, and `formal_oos_allowed=false`. Missing/invalid fields stay null and receive a degraded reason. The collector does not calculate features, price adjustments, returns, or labels.
 
-Selected source rows and their hashes are saved so the candidate artifact can be checked for later local changes. The full response hash records which broad public response was received, but the full response body is deliberately not stored, so that hash cannot independently reconstruct the full response. The normalizer and filter-policy versions are stored beside each filtered dataset.
+Selected source rows and their hashes are saved so the candidate artifact can be checked for later local changes. The full response hash records which broad public response was received, but the full response body is deliberately not stored, so that hash cannot independently reconstruct the full response. The normalizer and filter-policy versions are stored beside each filtered dataset. Schema v4 adds separate capture-session and market-data dates. Schema v5 preserves that split and carries the complete available attribution and license fields into each filtered source file; calendar evidence schema v2 carries the same attribution with the parsed calendar rows. Earlier v1/v2/v3/v4 run directories and calendar evidence v1 artifacts remain immutable.
 
 ### Qualification boundary
 
 - Daily TAIEX TRI is not treated as a 09:05 opening observation. This pipeline does not reconstruct an opening TRI or assign a training label.
 - `TWT48U_ALL` is an irregularly updated preview. Current free ODL evidence does not establish a complete event ledger for cash/stock distributions, capital reductions, par-value changes, and mergers. A missing event row is not proof that a 20-session window was action-free.
 - The fixed 20-symbol cohort is a pre-registered research cohort, not a daily historical Taiwan 50/Mid-Cap 100 membership file or a survivorship-free market universe.
+- A 2026-11-17 Taipei-time diagnostic received dataset 11549 at 10:59 with 20/20 cohort rows dated 2026-11-16; datasets 11755 and 11871 also had 2026-11-16 as their latest date. The source response bodies were not persisted. This confirms an observed one-session publication lag for that probe, not the exact time each value first became available. See `output/tasks/nonml-data-completion-20261114/odl_publication_lag_probe_20261117.json`.
 - The registration helper creates a local scheduler only after the network/output preflight passes. Its weekday 17:20 Asia/Taipei trigger disables catch-up, battery wake, and overlapping runs, skips official holidays using the current-year TWSE calendar, and has a five-minute execution limit. It uses the current user's interactive token without a stored password, so the user must be logged in and the computer must be awake and on AC power. The task is considered configured only after its registered XML and next run time are read back and verified.
-- As of 2026-11-08 Taipei time, `Baldr-ML-Arena-ODL-Forward-Capture` is registered and enabled (`Ready`); the next run is 2026-11-09 17:20 +08:00. The Pacific host serializes that instant as `2026-11-09T01:20:00-08:00`; Task Scheduler read-back verified the same UTC instant and Taipei next-run time. Microsoft's [StartBoundary contract](https://learn.microsoft.com/en-us/windows/win32/api/taskschd/nf-taskschd-itrigger-get_startboundary) specifies that an explicit offset is used regardless of host timezone and daylight saving. The principal is the current user with `InteractiveToken` and least privilege; no password is stored.
-- The schedule is active, but it has not captured a trading-day dataset yet. No raw market data was saved during the endpoint preflights.
+- As of 2026-11-17 01:54 America/Los_Angeles, `Baldr-ML-Arena-ODL-Forward-Capture` remains enabled (`Ready`); the 2026-11-17 01:20 natural run exited 0 and produced a v5 capture with 1,390 rows / 322,464 response bytes from 11549, but only the fixed 20 stock bars were retained. The next run remains 2026-11-18 01:20 America/Los_Angeles (17:20 +08:00 Taipei). The collector source is now schema v6 with breadth-input projection v1; no v6 natural capture exists yet. The 2026-11-17 v5 capture is not rewritten. Microsoft's [StartBoundary contract](https://learn.microsoft.com/en-us/windows/win32/api/taskschd/nf-taskschd-itrigger-get_startboundary) specifies that an explicit offset is used regardless of host timezone and daylight saving. The principal is the current user with `InteractiveToken` and least privilege; no password is stored.
+- Prior candidate capture directories contain no qualified bars or labels; calendar preflight success is not a completed data capture. No raw market data was saved during preflight.
 - ODL license coverage for these named datasets does not extend to Fubon data, paid TWSE E-Shop files, or unrelated sources. No Colab/Drive/Gemini transfer is performed by this collector.
+- The data.gov.tw catalog identifies the Securities and Futures Bureau as provider for these datasets; attribution therefore names that provider and TWSE as source/operator, records the collection year and dataset ID/title, and says when the catalog supplies no data-release version. Source files and the calendar artifact carry the attribution. The license supports cloud transfer of those licensed dataset contents with attribution, but it does not cover the historical E0 bundle or non-ODL sources.
 
 ### Candidate artifact layout
 
@@ -51,13 +53,14 @@ capture_odl_<YYYYMMDD>_<UTC timestamp>_<id>/
   quality_report.json
   source_receipts.json
   listed_stock_daily_bars.json
+  market_breadth_inputs.json  # schema v6: compact Code/ClosingPrice projection only
   taiex_price_index.json
   taiex_total_return_index.json
   ex_right_preview.json
   suspension_snapshot.json
 ```
 
-Each source file contains only selected rows and their source hash/receipt metadata. `quality_report.json` reports missing/duplicate symbols and source rows; a complete snapshot still has zero qualified features and labels.
+Each source file contains only selected rows and their source hash/receipt metadata. `market_breadth_inputs.json` is a separate candidate input projection: at most 5,000 rows and 2 MiB per capture, carrying only stock code, normalized closing price, effective date, row status, source receipt and hashes. Full 11549 response bytes are not stored. A complete snapshot still has zero qualified features and labels; the input artifact does not calculate 60MA breadth until a versioned cross-capture builder is used.
 
 ---
 

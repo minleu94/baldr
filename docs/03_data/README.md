@@ -15,7 +15,8 @@
 
 ## 來源資格、保留與資產盤點
 
-- [ML 競技場前瞻候選資料收集說明](../ML_ARENA_FORWARD_CAPTURE.md)：分開說明官方 TWSE ODL 固定 20 檔候選來源收集與本機 Fubon 候選收集。兩者皆不產生合格特徵／標籤；ODL 來源授權、實際收件時點、09:05 TRI 開盤值與完整公司行動覆蓋分別記錄，不將候選收據升格為競技場輸入。
+- [非 ML 公開資料補齊清單（2026-11-17）](NON_ML_PUBLIC_DATA_COMPLETION_REGISTER_20261117.md)：按專案目前使用的資料家族列正式覆蓋、明確缺口、免費來源、候選／例外狀態、產品影響與更新頻率；包括與第一場 Arena 的資料分工及本輪候選收據。
+- [ML 競技場前瞻候選資料收集說明](../ML_ARENA_FORWARD_CAPTURE.md)：分開說明官方 TWSE ODL 固定 20 檔行情候選與本機 Fubon 候選收集。ODL schema v6 另以每次 5,000 列／2 MiB 上限保存 11549 Code／ClosingPrice breadth 輸入投影；這尚非已計算或合格特徵。兩路徑皆不產生合格標籤；來源授權、實際收件時點、09:05 TRI 開盤值與完整公司行動覆蓋分別記錄，不將候選收據升格為正式競技場輸入。
 - [Yahoo Finance 海外指數日線研究候選資料](YAHOO_INDEX_HISTORICAL_RESEARCH_DATASET_20261108.md)：2026-11-08 擷取五個美國指數各 3,232 列的 2014-01-02 至 2026-11-06 日線，保存 CSV 與隔離 SQLite；授權未確認，缺歷史發布／修訂時間，標示 PIT-ineligible，不可接入正式決策。
 - [E0-E3 跨市場 Arena 輸入包 v4](ML_ARENA_HISTORICAL_RESEARCH_DATASET.md#2026-11-09-e0e3-跨市場-arena-輸入包-v4)：本機 hash-pinned R-lane 候選包，453,450 樣本／30 個特徵／3,023 決策日；439,927 個特徵配對候選，label-eligible 為 0。7 筆 5314 精確面額修正已按 `sample_id` 接入，父 v3 不變。另已完成 2,008 個雙端有開盤缺標籤窗口的封存來源精確對帳，0 命中；不代表無公司行動。權利欄位 audit 顯示 7,690 個樣本／7,697 個事件配對／505 個事件仍無法直接重算標籤；MOPS 旁表找到 8050 一事件的 149,253 股員工酬勞轉增資候選證據，及 3363／2023 現金增資的公告條款與 TPEx 事件逐項相符，兩者均未併入父包或新增合格標籤。詳[權利事件欄位對帳](ML_ARENA_HISTORICAL_RESEARCH_DATASET.md#2026-11-09-權利對價未知事件的原件欄位對帳)與[MOPS 權利條款候選旁表](ML_ARENA_HISTORICAL_RESEARCH_DATASET.md#2026-11-09-tpex-mops-權利條款原件候選旁表-v1)。
 - [TPEx MOPS 權利條款原件候選旁表 v1](ML_ARENA_HISTORICAL_RESEARCH_DATASET.md#2026-11-09-tpex-mops-權利條款原件候選旁表-v1)：保存 8050、5609、5274 的 3 個年度列表與 4 份公告明細，並映射 24 個 v8 樣本－事件配對；8050 的員工股數有來源證據但股數來源有細微差異，5609／5274 員工股數仍未解。父 v8／E0–E3 v4 與標籤成熟時間均未更改，沒有新增合格標籤。

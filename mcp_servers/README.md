@@ -14,7 +14,7 @@
 已使用絕對 Python / script 路徑註冊於：
 
 - Codex：`C:\Users\archi\.codex\config.toml`
-- Antigravity：`C:\Users\archi\.gemini\config\mcp_config.json`
+- Antigravity：專案 Workspace Plugin `.agents\plugins\technical-analysis-tools\mcp_config.json`（已從全域 `~/.gemini/config/mcp_config.json` 移入專案）
 
 設定異動後必須重啟對應應用。舊 session 不會熱載入新增 MCP 工具。
 

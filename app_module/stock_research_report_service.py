@@ -16,6 +16,7 @@ from decimal import Decimal, InvalidOperation, ROUND_HALF_EVEN
 import inspect
 import json
 import os
+import re
 import sqlite3
 from pathlib import Path
 from typing import Any
@@ -112,6 +113,11 @@ _MONTHLY_REVENUE_THOUSAND_TWD_SOURCES = frozenset(
         "mops.monthly_revenue_static_snapshot",
         "mops.monthly_revenue_f22_detail_revision",
     }
+)
+_PDF_BOUND_STATEMENT_VERSION = re.compile(
+    r"(?:mops-t57-round6-[a-z0-9-]+\|evidence_index_sha256=[0-9a-f]{64}"
+    r"|mops-t57-ai[1a]-[a-z0-9-]+\|pdf_sha256=[0-9a-f]{64}"
+    r"\|listing_sha256=[0-9a-f]{64})"
 )
 
 
@@ -1675,6 +1681,7 @@ class StockResearchReportReadService:
                 available_at = _iso_date(row["available_at"])
                 data_as_of = _iso_date(row["as_of_date"]) or _iso_date(row["period"])
                 quality = _quality(row["quality"])
+                source_version = str(row["source_version"] or "")
                 raw_value = _decimal(row["value"])
                 value = raw_value
                 value_text = "" if raw_value is not None else str(row["value"] or "")
@@ -1699,6 +1706,24 @@ class StockResearchReportReadService:
                         quality = _worst_quality((quality, ReportQuality.DEGRADED.value))
                         aggregate_eligible = False
                         formal_pit_eligible = False
+                elif (
+                    kind == "statement_item"
+                    and quality == ReportQuality.OBSERVED.value
+                    and raw_value is not None
+                    and str(row["source"] or "") in {
+                        "MOPS_T57",
+                        "financial_data.balance_sheet_csv",
+                        "financial_data.cash_flows_statement_csv",
+                        "financial_data.income_statement_csv",
+                    }
+                    and _PDF_BOUND_STATEMENT_VERSION.fullmatch(source_version)
+                ):
+                    # Round6／T57 PDF-bound observed 列已核實數值與版本，但舊表 schema 未單獨列示單位與期間基準；
+                    # 保留原數值與 observed 品質供研究查閱，不推定單位或授予彙總／正式 PIT 資格。
+                    value = raw_value
+                    value_text = "此列未附已核實單位"
+                    aggregate_eligible = False
+                    formal_pit_eligible = False
                 elif kind in {"statement_item", "valuation"}:
                     # 舊表沒有單位／欄位基準欄，也無法由來源名稱推定金額、
                     # 每股值或比率。原 row 留在庫內；報告只保留來源與期間。
@@ -1720,7 +1745,7 @@ class StockResearchReportReadService:
                         value_text=value_text,
                         unit=unit,
                         source_id=source_id,
-                        source_version=str(row["source_version"] or ""),
+                        source_version=source_version,
                         metric_name=str(row["metric_name"] or row["item_label"] or ""),
                         market=str(row["market"] or ""),
                         source_snapshot_hash=str(row["source_snapshot_hash"] or ""),
@@ -2419,6 +2444,11 @@ class StockResearchReportReadService:
                 "tdcc": {"sqlite.tdcc_shareholding"},
             }
             for kind, observation in current_result.observations.items():
+                result_key = result_keys[kind]
+                existing_rows = result.get(result_key, ())
+                existing_date = existing_rows[0].data_as_of if existing_rows else ""
+                if existing_date and observation.data_as_of and existing_date > observation.data_as_of:
+                    continue
                 metric_rows: list[StockMetricDTO] = []
                 for key, raw_value in observation.values.items():
                     unit = {

@@ -385,3 +385,34 @@ def test_recent_official_sessions_skip_holiday_and_weekend(tmp_path):
 
     assert [record["date_str"] for record in records] == ["2026-02-27"]
     assert records[0]["evidence"]["reason_code"] == "twse_holiday_schedule_open"
+
+
+def test_rwd_fallback_when_openapi_rolls_over_to_next_year(tmp_path):
+    openapi_2027 = _official_response(
+        [{"Name": "元旦", "Date": "1160101", "Description": "依規定放假1日。"}]
+    )
+    rwd_2026 = _official_response(
+        {
+            "stat": "ok",
+            "queryYear": 2026,
+            "fields": ["日期", "名稱", "說明"],
+            "total": 1,
+            "data": [["2026-01-01", "中華民國開國紀念日", "依規定放假1日。"]],
+        }
+    )
+
+    def _fake_request(url, params=None, **_kwargs):
+        if "openapi.twse.com.tw" in url:
+            return openapi_2027
+        assert params == {"date": "20260101", "response": "json"}
+        return rwd_2026
+
+    with patch("data_module.official_trading_calendar.safe_request", side_effect=_fake_request):
+        calendar = OfficialTradingCalendar(tmp_path / "missing.db")
+        records = calendar.require_trading_days_in_range(
+            date(2026, 11, 16),
+            date(2026, 11, 18),
+        )
+
+    assert [r["is_trading_day"] for r in records] == [True, True, True]
+    assert records[0]["evidence"]["mode"] == "live_official_calendar_rwd"

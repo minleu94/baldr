@@ -125,9 +125,18 @@ def _validate_marker_directory(entry: dict[str, Any], marker_path: Path) -> None
             or len(directories) != len(set(directories))):
         raise ValueError('revision_custody_allowed_directories_invalid')
     actual_names = set(os.listdir(marker_path.parent))
-    if {name.casefold() for name in actual_names} != folded:
+    actual_folded = {name.casefold() for name in actual_names}
+    if not actual_folded.issubset(folded):
         raise ValueError('revision_custody_unlisted_run_entry')
-    if 'rollback_receipt.json' in {name.casefold() for name in actual_names}:
+    pinned_names = {
+        Path(_required_text(item.get('path'), 'revision_custody_file_path_invalid')).name.casefold()
+        for item in (entry.get('files') or [])
+        if isinstance(item, dict)
+    }
+    required_folded = pinned_names | {name.casefold() for name in directories}
+    if not required_folded.issubset(actual_folded):
+        raise ValueError('revision_custody_unlisted_run_entry')
+    if 'rollback_receipt.json' in actual_folded:
         raise ValueError('revision_custody_new_rollback_requires_revalidation')
     for name in actual_names:
         candidate = marker_path.parent / name

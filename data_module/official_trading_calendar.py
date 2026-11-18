@@ -26,6 +26,9 @@ from data_module.official_phase3c_fetcher import safe_request
 from data_module.official_trading_calendar_cache import (
     OfficialCalendarCacheError,
     OfficialCalendarCacheExpired,
+    OfficialCalendarYearMismatch,
+    TWSE_HOLIDAY_SCHEDULE_URL,
+    TWSE_RWD_HOLIDAY_SCHEDULE_URL,
     TWSE_TEMPORARY_CLOSURE_POLICY_URL,
     VerifiedOfficialCalendarCache,
     VerifiedTemporaryClosureCache,
@@ -45,9 +48,7 @@ logger = logging.getLogger(__name__)
 # 使用模組載入時保存的型別與時鐘，確保後續每次讀取仍核對真實 UTC 現在。
 _CLOCK_VALIDATION_DATETIME = datetime
 
-HOLIDAY_SCHEDULE_URL = (
-    "https://openapi.twse.com.tw/v1/holidaySchedule/holidaySchedule"
-)
+HOLIDAY_SCHEDULE_URL = TWSE_HOLIDAY_SCHEDULE_URL
 _OFFICIAL_OPEN_MARKERS = (
     "開始交易",
     "最後交易",
@@ -539,14 +540,30 @@ class OfficialTradingCalendar:
                 timeout_seconds=8,
                 max_attempts=1,
             )
-            payload = response.json()
-            if not isinstance(payload, list) or not payload:
-                raise ValueError("TWSE holidaySchedule 必須回傳非空 array")
-
-            schedule = parse_twse_annual_schedule(
-                payload,
-                expected_year=calendar_year,
-            )
+            used_url = HOLIDAY_SCHEDULE_URL
+            used_params = {"queryYear": str(calendar_year - 1911)}
+            used_mode = "live_official_calendar"
+            try:
+                schedule = parse_twse_annual_schedule(
+                    response.json(),
+                    expected_year=calendar_year,
+                    endpoint=used_url,
+                )
+            except OfficialCalendarYearMismatch:
+                used_url = TWSE_RWD_HOLIDAY_SCHEDULE_URL
+                used_params = {"date": f"{calendar_year}0101", "response": "json"}
+                response = safe_request(
+                    used_url,
+                    params=used_params,
+                    timeout_seconds=8,
+                    max_attempts=1,
+                )
+                schedule = parse_twse_annual_schedule(
+                    response.json(),
+                    expected_year=calendar_year,
+                    endpoint=used_url,
+                )
+                used_mode = "live_official_calendar_rwd"
             response_content = getattr(response, "content", b"")
             source_hash = None
             if isinstance(response_content, bytes) and response_content:
@@ -554,9 +571,9 @@ class OfficialTradingCalendar:
 
                 source_hash = "sha256:" + hashlib.sha256(response_content).hexdigest()
             evidence = {
-                "mode": "live_official_calendar",
-                "source": HOLIDAY_SCHEDULE_URL,
-                "request_params": {"queryYear": str(calendar_year - 1911)},
+                "mode": used_mode,
+                "source": used_url,
+                "request_params": used_params,
                 "source_hash": source_hash,
                 "validated_at": operation.observation.effective_at.isoformat(),
                 "calendar_observation": operation.observation.to_dict(),

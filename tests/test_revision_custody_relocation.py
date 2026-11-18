@@ -313,3 +313,28 @@ def test_source_locator_rejects_present_origin_and_duplicate_profile_keys(
                         _digest(profile_path.read_bytes()))
     with pytest.raises(ValueError, match='duplicate_key'):
         custody.locate_revision_source(source_origin, source_sha256)
+
+
+def test_unpinned_allowed_backup_absent_is_accepted_while_pinned_file_required(
+    accepted: dict[str, object], monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    marker_path = accepted['marker_path']
+    database = accepted['database']
+    profile = accepted['profile']
+    assert isinstance(marker_path, Path) and isinstance(database, Path) and isinstance(profile, dict)
+    backup_file = marker_path.parent / 'sqlite_before.db'
+    backup_file.write_bytes(b'unpinned backup')
+    profile['entries'][0]['allowed_names'].append('sqlite_before.db')
+    _store_profile(accepted, monkeypatch)
+    assert custody.verified_revision_database(database, marker_path) == accepted['original'].resolve()  # type: ignore[union-attr]
+    backup_file.unlink()
+    assert custody.verified_revision_database(database, marker_path) == accepted['original'].resolve()  # type: ignore[union-attr]
+    pinned_other = marker_path.parent / 'plan.json'
+    pinned_other.write_bytes(b'{}')
+    profile['entries'][0]['allowed_names'].append('plan.json')
+    profile['entries'][0]['files'].append(_file_pin(pinned_other, b'{}'))
+    _store_profile(accepted, monkeypatch)
+    assert custody.verified_revision_database(database, marker_path) == accepted['original'].resolve()  # type: ignore[union-attr]
+    pinned_other.unlink()
+    with pytest.raises(ValueError, match='unlisted_run_entry'):
+        custody.verified_revision_database(database, marker_path)

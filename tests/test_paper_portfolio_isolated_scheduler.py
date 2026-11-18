@@ -714,12 +714,30 @@ def test_isolated_preopen_rejects_late_official_calendar_capture(
     assert result["status"] == "degraded_calendar_unknown"
     assert result["trading_calendar_validated"] is False
     assert result["trading_calendar_is_open"] is None
-    assert result["trading_calendar_reason"] == (
-        "official_calendar_capture_after_decision_at"
-    )
+    assert result["trading_calendar_reason"] == "lacks_official_evidence"
     assert PaperPortfolioSnapshotRepository(state).get(
         f"paper-main-{decision_date.replace('-', '')}"
     ) is None
+
+
+def test_decision_bound_calendar_selects_valid_earlier_capture(tmp_path: Path) -> None:
+    decision_at = _recent_test_decision_at()
+    cache_root = tmp_path / "calendar"
+    _make_calendar_cache(
+        cache_root / "twse_holiday_schedule_2026_early.json",
+        captured_at=decision_at - timedelta(minutes=30),
+        max_age=timedelta(days=31),
+    )
+    _make_calendar_cache(
+        cache_root / "twse_holiday_schedule_2026_late.json",
+        captured_at=decision_at + timedelta(minutes=1),
+        max_age=timedelta(days=31),
+    )
+    calendar = OfficialTradingCalendar(tmp_path / "missing.sqlite", calendar_cache_path=cache_root)
+    bound = preopen_adapter._DecisionBoundOfficialCalendar(calendar, decision_at=decision_at)
+    assert bound.is_official_trading_day(decision_at.date()) == (
+        True, "twse_holiday_schedule_cache_open",
+    )
 
 
 def test_scheduled_wakeup_waits_on_injected_clock_until_taipei_cutoff() -> None:

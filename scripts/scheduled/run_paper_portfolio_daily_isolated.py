@@ -29,7 +29,10 @@ ROOT = Path(os.path.abspath(__file__)).parents[2]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from data_module.official_trading_calendar import OfficialTradingCalendar  # noqa: E402
+from data_module.official_trading_calendar import (  # noqa: E402
+    CalendarObservationClock,
+    OfficialTradingCalendar,
+)
 from app_module.paper_daily_status_contract import (  # noqa: E402
     PAPER_DAILY_STATUS_SCHEMA_VERSION,
 )
@@ -115,17 +118,17 @@ class _DecisionBoundOfficialCalendar:
     ) -> tuple[bool | None, str]:
         # Wrapper 對 Paper producer 固定使用已保存的 official cache；若 cache
         # 不可用，不能在 08:30 之後用 live response 補成因果日曆。
-        is_trading_day, reason = self._delegate.is_official_trading_day(
-            target_date,
-            allow_online_probe=False,
-        )
-        if target_date.weekday() >= 5:
-            return is_trading_day, reason
-        evidence_for = getattr(self._delegate, "evidence_for", None)
-        if not callable(evidence_for):
-            return None, "official_calendar_evidence_missing"
         try:
-            evidence = evidence_for(target_date)
+            with self._delegate.read_operation(
+                observation_clock=CalendarObservationClock.historical_as_of(self._decision_at),
+                allow_online_probe=False,
+            ) as operation:
+                is_trading_day, reason = operation.is_official_trading_day(target_date)
+                if target_date.weekday() >= 5:
+                    return is_trading_day, reason
+                if is_trading_day is None:
+                    return None, reason
+                evidence = operation.evidence_for(target_date)
         except Exception as error:  # noqa: BLE001 - producer must fail closed
             return None, f"official_calendar_evidence_exception:{type(error).__name__}"
         if not isinstance(evidence, Mapping):

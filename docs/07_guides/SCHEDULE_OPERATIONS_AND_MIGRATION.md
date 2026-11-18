@@ -68,6 +68,12 @@ Prompt 文字寫著某模型不代表實際 execution model；heartbeat 對話 m
 
 每日 Quick Update 與 freshness probe 必須以同一官方交易日證據判定最近交易日：例行 probe 會同時讀取年度休市表及共置的 TWSE 臨時休市 sidecar。若 freshness 顯示行情過舊，先對照兩份 status 的 `calendar_resolution`／`official_calendar` 與 sidecar 證據；不要因單一 freshness 狀態就重抓或回補正式行情。正式更新與 SQLite 寫入仍只由 Quick Update 的既有 writer 負責，freshness probe 本身唯讀。
 
+年度快取擷取與前瞻 refresh 在 TWSE OpenAPI 回傳其他年度時，改用官方 RWD 查詢指定年度。請在 refresh 終態核對所選快取的年度、來源網址、雜湊、擷取及到期時間。OpenAPI 格式錯誤或 RWD 驗證失敗時維持 blocked。Paper 仍須使用在該次 cutoff 前已擷取的證據。
+
+Paper 盤前讀取以決策時間重驗日曆快取並選擇當時有效的最新版本。若決策前沒有有效快取，狀態維持未知，須查當日 cutoff 前的來源收據；後來擷取的快取不能補成當時證據。
+
+歷史事件的 TWT49U 年度查詢迄日、原件內列序可隨擷取改變。同一事件的名稱變動須核對兩次官方查詢均涵蓋事件日期、經濟欄位一致，且新版有較晚的原件觀測時間。可接受的名稱修訂以新版觀測時間追加，兩份原件各保留自身網址、列序及雜湊。若事件經濟欄位變動或原件證據不足，歷史發布仍維持阻擋。
+
 Windows task 啟動順序不代表上游成功或來源已完成。`IgnoreNew` 僅限制同一 task；跨 task 需沿 immutable receipt、run／date、lock、source identity 及 consumer readback 確認依賴，不以時間間隔替代。
 
 排錯先核[10/13晨間／晚間查核](../06_qa/BALDR_SCHEDULE_REPORT_REPAIR_20261013.md)及[唯讀稽核](BALDR_SCHEDULED_AUDIT_RUNBOOK.md)。現行consumer把刷新前inspection與刷新終態分開，Evidence把identity與not-passed分開；H20每日及manifest只在同一read operation共用完整binding，終態重驗後才發布reference，不跨operation保存快取。期限、Task配置與automation通知規則不因此改變。失敗來源與missed Paper session仍按原owner處理，不刪收據或重建歷史。

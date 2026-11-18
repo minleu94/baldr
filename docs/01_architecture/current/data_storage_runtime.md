@@ -20,6 +20,8 @@ Research Timeline refresh 在四個正式 lane 共用同一個 `JournalService` 
 
 ## 資料路徑與來源
 
+TWSE 年度休市表快取保留實際回應的端點、原始 bytes、雜湊與到期時間。OpenAPI 回傳其他年度時，擷取器改查官方 RWD 指定年度，讀取端依原端點重驗格式及年度。TWT49U 歷史發布將查詢迄日及列序當作原件定位資訊，僅允許同一官方年度範圍內、經濟欄位相同且具有較晚觀測時間的名稱修訂。新舊版本各自綁定原件，保留各自可得時間。
+
 Track B 的 [金融資料交付契約](../../03_data/BALDR_TRACK_B_DATA_READINESS_CONTRACT.md) 分列來源／版本／custody、可得時間／cutoff、coverage／品質及 consumer 身份。三份歷史修訂的 relocation helper 只沿外部固定 profile 定位舊DB身份；對當前DB dev/ino、原根缺失、plain parents、原修訂檔 pins及語義audit重驗，返回前再核身份。錯日排除原archive與兩份市場來源亦以精確origin＋SHA定位；不泛化D/F alias、不改原件、不提升PIT。未知marker／rollback／新增run項目或替換DB維持拒絕。Formal scheduled wrapper另保存create-only terminal與分階段attempt log，financial track固定unknown；latest仍為locator。實際定向QA、自然時點與限制見 [10/22 Track B](../../06_qa/BALDR_TRACK_B_DATA_OPERATIONS_20261022.md)。
 後繼全用途月營收分支把capture、append-only候選版本歸檔、資格原件reader與下游研究service分開。市場＋代碼＋期別保留，不將無market的舊歷史表默默遷移；新歸檔實際落盤小時參與版本可見下界，不能倒填舊cutoff。舊daily snapshot／series的用途與PIT旗標保持，歷史MOPS使用獨立source與尚未建立的授權狀態。歷史靜態彙總頁的頁首「出表日期」是整份報表日期觀測，不是逐公司公告 timestamp；capture 明示 availability_at 未知與 historical PIT false，availability mapping builder 亦拒絕把此類報表日期當公司月營收公告時間。詳[全用途契約](../../03_data/MONTHLY_REVENUE_FULL_SCOPE_CONTRACT.md)、[月營收管線操作](../../07_guides/MONTHLY_REVENUE_RESEARCH_PIPELINE.md)及[驗收](../../06_qa/MONTHLY_REVENUE_FULL_SCOPE_ACCEPTANCE_20261021.md)。
 

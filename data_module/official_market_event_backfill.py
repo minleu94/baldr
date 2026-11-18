@@ -28,7 +28,7 @@ import shutil
 import ssl
 import time as time_module
 from typing import Any, Callable, Mapping, Protocol, Sequence
-from urllib.parse import urlencode, urljoin, urlparse
+from urllib.parse import parse_qs, urlencode, urljoin, urlparse
 from urllib.error import HTTPError
 from urllib.request import HTTPSHandler, HTTPRedirectHandler, Request, build_opener
 from uuid import uuid4
@@ -53,6 +53,7 @@ _UTC = timezone.utc
 _SHA256_PREFIX = "sha256:"
 _RESULT_AVAILABLE_TIME = time(23, 59, 59)
 _TWT49U_SOURCE_ID = "twse.TWT49U.ex_right_dividend_result"
+_TWT49U_ENDPOINT = "https://www.twse.com.tw/exchangeReport/TWT49U"
 _TWT49U_DISPLAY_NAME_FIELD = "股票名稱"
 _REVISION_KIND_SOURCE_CONTENT = "source_content"
 _REVISION_KIND_DISPLAY_NAME_ONLY = "display_name_only"
@@ -144,7 +145,7 @@ OFFICIAL_MARKET_ENDPOINTS: tuple[OfficialMarketEndpoint, ...] = (
         source_id="twse.TWT49U.ex_right_dividend_result",
         source_version="twse-TWT49U-range.v1",
         venue="TWSE",
-        endpoint_url="https://www.twse.com.tw/exchangeReport/TWT49U",
+        endpoint_url=_TWT49U_ENDPOINT,
         license_url=TWSE_LICENSE_URL,
         parser_id="twse_twt49u.v1",
         request_mode="twse_date_range",
@@ -1884,15 +1885,21 @@ def _display_name_only_revision(
         "formal_trading_restriction_allowed",
         "formal_label_ledger_allowed",
         "source_year",
-        "source_url",
         "license_url",
         "event_chain_id",
         "predecessor_event_id",
-        "source_row_ordinal",
     )
     if any(
         getattr(current, field_name) != getattr(prior, field_name)
         for field_name in immutable_fields
+    ):
+        return None
+    if (
+        current.source_url != prior.source_url
+        or current.source_row_ordinal != prior.source_row_ordinal
+    ) and not (
+        _twt49u_annual_range_covers_event(current)
+        and _twt49u_annual_range_covers_event(prior)
     ):
         return None
     current_record = dict(current.source_record)
@@ -1948,15 +1955,39 @@ def _same_revision_identity(
         "formal_trading_restriction_allowed",
         "formal_label_ledger_allowed",
         "source_year",
-        "source_url",
         "license_url",
         "event_chain_id",
         "predecessor_event_id",
     )
-    return all(
+    same_source = current.source_url == prior.source_url or (
+        current.source_id == prior.source_id == _TWT49U_SOURCE_ID
+        and _twt49u_annual_range_covers_event(current)
+        and _twt49u_annual_range_covers_event(prior)
+    )
+    return same_source and all(
         getattr(current, field_name) == getattr(prior, field_name)
         for field_name in immutable_fields
     )
+
+
+def _twt49u_annual_range_covers_event(event: CanonicalMarketEvent) -> bool:
+    """逐年查詢的迄日及回應列序屬於原件定位，會隨擷取批次改變。"""
+    source_url = urlparse(event.source_url)
+    if source_url._replace(query="").geturl() != _TWT49U_ENDPOINT:
+        return False
+    params = parse_qs(source_url.query, keep_blank_values=True)
+    end_values = params.pop("endDate", [])
+    if params != {
+        "response": ["json"],
+        "startDate": [f"{event.source_year:04d}0101"],
+    } or len(end_values) != 1 or not re.fullmatch(r"[0-9]{8}", end_values[0]):
+        return False
+    try:
+        end_date = datetime.strptime(end_values[0], "%Y%m%d").date()
+        effective_date = date.fromisoformat(event.effective_at[:10])
+    except ValueError:
+        return False
+    return effective_date.year == end_date.year == event.source_year and effective_date <= end_date
 
 
 def _link_event_revisions(

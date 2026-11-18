@@ -20,6 +20,8 @@
 
 ## 2026-10-03 freshness 與隔離候選操作補充
 
+若年度快取過期且 TWSE OpenAPI 回的是其他年度，擷取器會改查官方 RWD 指定年度並核對回應格式、年度及列數。年度休市表涵蓋計畫休市，臨時休市仍依官方公告證據。快取與自然排程的讀回位置見[排程操作與移機](../07_guides/SCHEDULE_OPERATIONS_AND_MIGRATION.md)。
+
 更新頁的 Formal／Candidate 狀態分別對應正式 SQLite 與隔離 Candidate DB；`FORMAL_AVAILABLE`／`CANDIDATE_AVAILABLE` 是狀態 token，不是同一資料集的兩種名稱。freshness receipt 綁定 `DATA_ROOT`、SQLite／Candidate DB 路徑、cutoff 與各來源實際期別。本文此段記錄 2026-10-03 的實作邊界：每日發布截止欄位為 **04:30 America/Los_Angeles**；對應台北時間為夏令時間期間同日 19:30、標準時間期間同日 20:30。此日期化記錄本身不核定現行政策；更新頁顯示的台灣市場日期是另一個欄位語意。截止前檢查的 `expected_wait` 若到查詢時已跨過 cutoff，必須重新執行唯讀 freshness probe，狀態先標 unknown／needs_revalidation，不自行推定 current 或 stale。
 
 更新頁「取消目前工作」採合作式停止，於檔案／日期／transaction 安全邊界生效。已安全提交的部分資料可保留，但本輪仍應明示取消或失敗並重新檢查，不可標為完整成功。TDCC 是週候選、只對應官方最近一個每週最後營業日；資料 rows 與 checkpoint 同 transaction，完全相同自然鍵可冪等重試，衝突或未完成 transaction 仍須診斷。MOPS 月營收抓取取消可以保留完整 raw HTML，未完成 candidate CSV 不發布；「已解析資料」數量不表示候選列已可用。詳細 UI 操作與安全邊界見[完整手冊第 4 節](../07_guides/APPLICATION_MANUAL.md)。
@@ -119,11 +121,13 @@ python scripts/merge_daily_data.py
 
 1. 更新 TWSE `daily_price/YYYYMMDD.csv` 與 TPEX `daily_price_tpex/YYYYMMDD.csv` 後，一併同步到 `daily_prices`。
 2. 更新 `market_index.csv` / `industry_index.csv` 後，同步到 `market_indices` / `industry_indices`。
-3. 合併 `stock_data_whole.csv` 後，再以合併結果同步 `daily_prices`。
-4. 合併券商分點 `merged.csv` 後，同步到 `broker_flows`。
+3. 合併 `stock_data_whole.csv`；`daily_prices` 已在步驟 1 以區間日檔逐鍵同步，不重複全歷史寫入。
+4. 合併券商分點 `merged.csv` 後，按分點、證券、日期與買賣方向逐鍵同步到 `broker_flows`，不刪除本批未包含的紀錄；未觀測的金額或股數保留既有值。
 5. 技術指標計算完成後，同步到 `technical_indicators`。
 
 同步方向固定為 CSV → SQLite，不會用 SQLite 反向覆蓋 CSV。若其中任一同步步驟失敗，安全更新會停止並顯示失敗步驟，避免 UI 狀態與資料庫內容繼續分岔。
+
+手動合併每日股價時，合併檔即使無新資料，也會嘗試以可用日檔逐鍵同步 SQLite；這不代表缺少的日檔已補齊。券商來源檔案讀取失敗或資料庫中同鍵有重複列時，同步失敗，不以部分來源刪除其他資料；請先檢查失敗訊息並重新核對來源。
 
 快速／安全一鍵更新會先執行一次更新前資料狀態檢查；若總覽 payload 內任一核心資料源明確回報 `error`／`failed`／`exception`，流程會在任何下載、合併或 SQLite 寫入前停止，並列出失敗資料源。`lagging`、`empty`、`unavailable` 等可診斷狀態不會被誤當成寫入錯誤，但完成後仍會由最後狀態檢查判定是否成功。
 

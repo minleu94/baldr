@@ -16,6 +16,8 @@ from data_module.official_trading_calendar import (
 )
 from data_module.official_trading_calendar_cache import (
     OfficialCalendarCacheError,
+    TWSE_HOLIDAY_SCHEDULE_URL,
+    TWSE_RWD_HOLIDAY_SCHEDULE_URL,
     TWSE_NEWS_CONTENT_URL,
     TWSE_NEWS_DETAIL_URL,
     TWSE_NEWS_LIST_URL,
@@ -477,6 +479,48 @@ def test_cache_capture_cli_is_bounded_and_create_only(tmp_path: Path) -> None:
             "--confirm-network",
         ]
     ) == 2
+
+
+@pytest.mark.parametrize("malformed", [False, True])
+def test_cache_capture_cli_falls_back_after_openapi_year_rollover(
+    tmp_path: Path, malformed: bool
+) -> None:
+    output = tmp_path / "output" / "calendar.json"
+    output.parent.mkdir()
+    payloads = (
+        _official_payload(2027),
+        {
+            "stat": "ok",
+            "queryYear": 2026,
+            "fields": ["日期", "名稱", "說明"],
+            "data": [["2026-01-01", "元旦", "休市"]],
+            "total": 2 if malformed else 1,
+        },
+    )
+    responses = [
+        SimpleNamespace(content=json.dumps(payload).encode(), status_code=200)
+        for payload in payloads
+    ]
+    with patch(
+        "scripts.capture_official_trading_calendar_cache.ROOT", tmp_path
+    ), patch(
+        "scripts.capture_official_trading_calendar_cache.safe_request",
+        side_effect=responses,
+    ) as request:
+        result = main(["--year", "2026", "--output", str(output), "--confirm-network"])
+
+    assert [call.args[0] for call in request.call_args_list] == [
+        TWSE_HOLIDAY_SCHEDULE_URL, TWSE_RWD_HOLIDAY_SCHEDULE_URL,
+    ]
+    assert request.call_args.kwargs["params"] == {"date": "20260101", "response": "json"}
+    if malformed:
+        assert result == 2
+        assert not output.exists()
+    else:
+        assert result == 0
+        loaded = load_verified_twse_calendar_cache(output, calendar_year=2026)
+        assert loaded.schedule[date(2026, 1, 1)] is False
+        assert loaded.evidence["source_hash"] == bytes_hash(responses[1].content)
 
 
 def test_refresh_reuses_valid_cache_without_network(tmp_path: Path) -> None:

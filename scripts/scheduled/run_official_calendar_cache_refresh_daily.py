@@ -288,7 +288,7 @@ def _run_capture(
         return {
             "status": "refresh_blocked",
             "refresh_attempted": True,
-            "network_attempts": 1,
+            "network_attempts": None,
             "reason": "official_calendar_capture_timeout",
             "capture_path": str(output),
             "capture_stdout_tail": str(error.stdout or "")[-1_000:],
@@ -296,10 +296,11 @@ def _run_capture(
         }
     stdout = completed.stdout or ""
     stderr = completed.stderr or ""
-    child_payload = _last_json_line(stdout)
+    child_payload = _last_json_line(stdout) or _last_json_line(stderr)
+    attempt_count = child_payload.get("network_attempts") if child_payload else None
     result: dict[str, object] = {
         "refresh_attempted": True,
-        "network_attempts": 1,
+        "network_attempts": attempt_count,
         "capture_path": str(output),
         "capture_returncode": int(completed.returncode),
         "capture_stdout_sha256": hashlib.sha256(stdout.encode("utf-8")).hexdigest(),
@@ -335,6 +336,7 @@ def _run_capture(
             }
         )
         return result
+    source = child_payload.get("source")
     try:
         result.update(
             {
@@ -343,7 +345,7 @@ def _run_capture(
                 "cache_content_sha256": child_payload.get("content_sha256"),
                 "captured_at": child_payload.get("captured_at_utc"),
                 "expires_at": child_payload.get("expires_at_utc"),
-                "source_hash": child_payload.get("source_sha256"),
+                "source_hash": source.get("response_sha256") if isinstance(source, Mapping) else None,
             }
         )
     except OSError as error:

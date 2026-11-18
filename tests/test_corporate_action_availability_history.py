@@ -30,9 +30,11 @@ class _OfficialFixtureFetcher:
         *,
         overrides: dict[str, bytes] | None = None,
         retrieved_at: str = "2026-07-30T16:00:00+00:00",
+        query_end_date: date | None = None,
     ) -> None:
         self._overrides = overrides or {}
         self._retrieved_at = retrieved_at
+        self._query_end_date = query_end_date
         self.calls: list[tuple[str, int]] = []
 
     def fetch(
@@ -58,7 +60,9 @@ class _OfficialFixtureFetcher:
             payload = (
                 _OFFICIAL_FIXTURE_ROOT / fixture_by_parser[parser_id]
             ).read_bytes()
-        parameters = getattr(endpoint, "parameters_for_year")(request_year)
+        parameters = endpoint.parameters_for_year(
+            request_year, query_end_date=self._query_end_date
+        )
         return RawOfficialResponse(
             endpoint=endpoint,
             request_year=request_year,
@@ -154,6 +158,7 @@ def _twt49u_builder(
     *,
     now: datetime,
     retrieved_at: str = "2026-07-30T16:00:00+00:00",
+    query_end_date: date | None = None,
 ) -> OfficialMarketEventBackfillBuilder:
     endpoint = next(
         item
@@ -165,6 +170,7 @@ def _twt49u_builder(
         fetcher=_OfficialFixtureFetcher(
             overrides={"twse_twt49u.v1": payload},
             retrieved_at=retrieved_at,
+            query_end_date=query_end_date,
         ),
         now=lambda: now,
         sleep=lambda _: None,
@@ -994,8 +1000,9 @@ def test_official_backfill_is_append_only_across_exact_replay(
     assert second.publication_directory.exists()
 
 
+@pytest.mark.parametrize("extended_query", [False, True])
 def test_twt49u_name_only_revision_preserves_raw_lineage_and_readers(
-    tmp_path: Path,
+    tmp_path: Path, extended_query: bool,
 ) -> None:
     output_root = tmp_path / "release_v4"
     request = OfficialMarketEventBackfillRequest(
@@ -1014,6 +1021,7 @@ def test_twt49u_name_only_revision_preserves_raw_lineage_and_readers(
         original_payload,
         now=datetime(2026, 9, 6, 12, tzinfo=timezone.utc),
         retrieved_at="2026-09-06T11:50:30+00:00",
+        query_end_date=date(2025, 12, 20) if extended_query else None,
     ).build(request)
     second = _twt49u_builder(
         revised_payload,
@@ -1037,6 +1045,7 @@ def test_twt49u_name_only_revision_preserves_raw_lineage_and_readers(
     assert original["natural_key"] == revised["natural_key"]
     assert original["security_name"] == "沛爾生醫-創"
     assert revised["security_name"] == "沛爾生醫*-創"
+    assert (original["source_url"] != revised["source_url"]) == extended_query
     assert original["revision_id"] == (
         "sha256:8b4e6154f61ced9a11c94960de30360190d8279af162066a4002845bcfe01e88"
     )

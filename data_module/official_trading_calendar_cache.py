@@ -39,6 +39,9 @@ OFFICIAL_CALENDAR_CACHE_SCHEMA_VERSION = "official-trading-calendar-cache.v1"
 TWSE_HOLIDAY_SCHEDULE_URL = (
     "https://openapi.twse.com.tw/v1/holidaySchedule/holidaySchedule"
 )
+TWSE_RWD_HOLIDAY_SCHEDULE_URL = (
+    "https://www.twse.com.tw/rwd/zh/holidaySchedule/holidaySchedule"
+)
 DEFAULT_CACHE_MAX_AGE = timedelta(days=7)
 MAX_CACHE_BYTES = 16 * 1024 * 1024
 MAX_REFRESH_ATTEMPTS = 2
@@ -80,6 +83,10 @@ class OfficialCalendarCacheError(ValueError):
 
 class OfficialCalendarCacheExpired(OfficialCalendarCacheError):
     """The cache was validly captured but is outside its freshness window."""
+
+
+class OfficialCalendarYearMismatch(OfficialCalendarCacheError):
+    """TWSE returned a schedule for a different year."""
 
 
 @dataclass(frozen=True)
@@ -124,6 +131,23 @@ def bytes_hash(raw: bytes) -> str:
     return "sha256:" + hashlib.sha256(raw).hexdigest()
 
 
+def _expected_annual_source_spec(
+    calendar_year: int,
+    *,
+    endpoint: str | None = None,
+) -> tuple[str, dict[str, str], str]:
+    """回傳指定年度官方行事曆端點的 (endpoint, request_params, request_url)。"""
+
+    resolved_endpoint = endpoint or TWSE_HOLIDAY_SCHEDULE_URL
+    if resolved_endpoint == TWSE_HOLIDAY_SCHEDULE_URL:
+        params = {"queryYear": str(calendar_year - 1911)}
+    elif resolved_endpoint == TWSE_RWD_HOLIDAY_SCHEDULE_URL:
+        params = {"date": f"{calendar_year}0101", "response": "json"}
+    else:
+        raise OfficialCalendarCacheError("calendar cache source endpoint is invalid")
+    return resolved_endpoint, params, resolved_endpoint + "?" + urlencode(params)
+
+
 def build_twse_calendar_cache(
     *,
     calendar_year: int,
@@ -133,6 +157,7 @@ def build_twse_calendar_cache(
     response_status: int,
     response_headers: Mapping[str, object] | None = None,
     response_url: str | None = None,
+    endpoint: str | None = None,
     max_age: timedelta = DEFAULT_CACHE_MAX_AGE,
 ) -> dict[str, object]:
     """Build a full-year cache from one bounded official response.
@@ -170,18 +195,26 @@ def build_twse_calendar_cache(
         raise OfficialCalendarCacheError(
             "official holidaySchedule response must be UTF-8 JSON"
         ) from error
-    schedule = parse_twse_annual_schedule(payload_value, expected_year=calendar_year)
     source_hash = bytes_hash(raw_response)
     expires = captured + max_age
     headers = _selected_headers(response_headers or {})
-    request_url = TWSE_HOLIDAY_SCHEDULE_URL + "?" + urlencode(
-        {"queryYear": str(calendar_year - 1911)}
+    resolved_endpoint = endpoint or (
+        TWSE_RWD_HOLIDAY_SCHEDULE_URL
+        if isinstance(payload_value, Mapping)
+        else TWSE_HOLIDAY_SCHEDULE_URL
+    )
+    resolved_endpoint, request_params, request_url = _expected_annual_source_spec(
+        calendar_year,
+        endpoint=resolved_endpoint,
     )
     observed_response_url = request_url if response_url is None else str(response_url)
     if observed_response_url != request_url:
         raise OfficialCalendarCacheError(
             "official response final URL does not match the requested annual endpoint"
         )
+    schedule = parse_twse_annual_schedule(
+        payload_value, expected_year=calendar_year, endpoint=resolved_endpoint
+    )
 
     days: list[dict[str, object]] = []
     current = date(calendar_year, 1, 1)
@@ -233,10 +266,10 @@ def build_twse_calendar_cache(
     }
     source: dict[str, object] = {
         "provider": "TWSE",
-        "endpoint": TWSE_HOLIDAY_SCHEDULE_URL,
+        "endpoint": resolved_endpoint,
         "request_url": request_url,
         "response_url": observed_response_url,
-        "request_params": {"queryYear": str(calendar_year - 1911)},
+        "request_params": request_params,
         "http_status": response_status,
         "response_headers": headers,
         "response_sha256": source_hash,
@@ -270,6 +303,48 @@ def build_twse_calendar_cache(
     }
     body["content_sha256"] = payload_hash(body)
     return body
+
+
+def capture_twse_calendar_cache(
+    *,
+    calendar_year: int,
+    requested_at: datetime,
+    clock: Callable[[], datetime],
+    request_fn: Callable[..., Any],
+    timeout_seconds: int = 8,
+    max_age: timedelta = DEFAULT_CACHE_MAX_AGE,
+    allow_year_fallback: bool = True,
+) -> dict[str, object]:
+    """以官方 OpenAPI 擷取；只有回傳不同年份時才改查指定年度 RWD。"""
+    _validate_year(calendar_year)
+    for endpoint in (TWSE_HOLIDAY_SCHEDULE_URL, TWSE_RWD_HOLIDAY_SCHEDULE_URL):
+        _, params, _ = _expected_annual_source_spec(calendar_year, endpoint=endpoint)
+        response = request_fn(
+            endpoint, params=params, timeout_seconds=timeout_seconds, max_attempts=1
+        )
+        captured_at = clock()
+        raw_response = getattr(response, "content", None)
+        if not isinstance(raw_response, bytes) or not raw_response:
+            raise OfficialCalendarCacheError(
+                "official response did not expose non-empty response bytes"
+            )
+        response_url = getattr(response, "url", None)
+        try:
+            return build_twse_calendar_cache(
+                calendar_year=calendar_year,
+                raw_response=raw_response,
+                requested_at=requested_at,
+                captured_at=captured_at,
+                response_status=int(getattr(response, "status_code", 0)),
+                response_headers=getattr(response, "headers", {}),
+                response_url=response_url if isinstance(response_url, str) else None,
+                endpoint=endpoint,
+                max_age=max_age,
+            )
+        except OfficialCalendarYearMismatch:
+            if not allow_year_fallback or endpoint == TWSE_RWD_HOLIDAY_SCHEDULE_URL:
+                raise
+    raise AssertionError("annual calendar endpoint list is empty")
 
 
 def write_twse_calendar_cache(
@@ -743,42 +818,26 @@ def refresh_twse_calendar_cache(
             "retained_previous_cache": False,
         }
 
-    if request_fn is None:
-        request_fn = safe_request
+    request = request_fn or safe_request
     errors: list[str] = []
     attempts = 0
-    for attempts in range(1, max_attempts + 1):
-        requested_at = observed
+
+    def counted_request(*args: Any, **kwargs: Any) -> Any:
+        nonlocal attempts
+        attempts += 1
+        return request(*args, **kwargs)
+
+    while attempts < max_attempts:
         try:
-            response = request_fn(
-                TWSE_HOLIDAY_SCHEDULE_URL,
-                params={"queryYear": str(calendar_year - 1911)},
-                timeout_seconds=8,
-                max_attempts=1,
-            )
-            raw_response = getattr(response, "content", None)
-            if not isinstance(raw_response, bytes) or not raw_response:
-                raise OfficialCalendarCacheError(
-                    "official response did not expose non-empty response bytes"
-                )
-            captured_at = _require_aware(clock(), "captured_at")
-            if captured_at < requested_at:
-                raise OfficialCalendarCacheError(
-                    "captured_at cannot precede requested_at"
-                )
-            response_url = getattr(response, "url", None)
-            if not isinstance(response_url, str):
-                response_url = None
-            cache = build_twse_calendar_cache(
+            cache = capture_twse_calendar_cache(
                 calendar_year=calendar_year,
-                raw_response=raw_response,
-                requested_at=requested_at,
-                captured_at=captured_at,
-                response_status=int(getattr(response, "status_code", 0)),
-                response_headers=getattr(response, "headers", {}),
-                response_url=response_url,
+                requested_at=observed,
+                clock=clock,
+                request_fn=counted_request,
                 max_age=max_age,
+                allow_year_fallback=attempts + 1 < max_attempts,
             )
+            captured_at = _parse_timestamp(cache["captured_at_utc"], "captured_at_utc")
             path = _new_refresh_cache_path(resolved_root, calendar_year, captured_at)
             file_hash = write_twse_calendar_cache(
                 path,
@@ -1197,14 +1256,15 @@ def load_verified_twse_calendar_cache(
     source = payload.get("source")
     if not isinstance(source, Mapping):
         raise OfficialCalendarCacheError("calendar cache source metadata is missing")
-    if source.get("provider") != "TWSE" or source.get(
-        "endpoint"
-    ) != TWSE_HOLIDAY_SCHEDULE_URL:
+    endpoint_value = source.get("endpoint")
+    if source.get("provider") != "TWSE" or not isinstance(endpoint_value, str):
         raise OfficialCalendarCacheError("calendar cache source endpoint is invalid")
-    expected_params = {"queryYear": str(calendar_year - 1911)}
+    _, expected_params, expected_url = _expected_annual_source_spec(
+        calendar_year,
+        endpoint=endpoint_value,
+    )
     if source.get("request_params") != expected_params:
         raise OfficialCalendarCacheError("calendar cache query year is invalid")
-    expected_url = TWSE_HOLIDAY_SCHEDULE_URL + "?" + urlencode(expected_params)
     if source.get("request_url") != expected_url:
         raise OfficialCalendarCacheError("calendar cache request URL is invalid")
     response_url = source.get("response_url")
@@ -1240,6 +1300,7 @@ def load_verified_twse_calendar_cache(
     schedule = parse_twse_annual_schedule(
         raw_payload,
         expected_year=calendar_year,
+        endpoint=endpoint_value,
     )
 
     coverage = payload.get("coverage")
@@ -1382,37 +1443,89 @@ def parse_twse_annual_schedule(
     payload: object,
     *,
     expected_year: int,
+    endpoint: str | None = None,
 ) -> dict[date, bool]:
     """Parse and validate the annual TWSE holiday schedule payload."""
 
     _validate_year(expected_year)
-    if not isinstance(payload, list) or not payload:
+    if endpoint == TWSE_HOLIDAY_SCHEDULE_URL and not isinstance(payload, list):
+        raise OfficialCalendarCacheError("TWSE OpenAPI schedule must be an array")
+    if endpoint == TWSE_RWD_HOLIDAY_SCHEDULE_URL and not isinstance(payload, Mapping):
+        raise OfficialCalendarCacheError("TWSE RWD schedule must be an object")
+    schedule: dict[date, bool] = {}
+    parsed_year: int | None = None
+    if isinstance(payload, Mapping):
+        if str(payload.get("stat", "")).upper() != "OK":
+            raise OfficialCalendarCacheError(
+                "TWSE holidaySchedule RWD payload stat is not OK"
+            )
+        rows = payload.get("data")
+        if (
+            not isinstance(rows, list)
+            or not rows
+            or payload.get("fields") != ["日期", "名稱", "說明"]
+            or payload.get("total") != len(rows)
+        ):
+            raise OfficialCalendarCacheError(
+                "TWSE holidaySchedule RWD fields or row count is invalid"
+            )
+        for index, raw_row in enumerate(rows):
+            if (
+                not isinstance(raw_row, list)
+                or len(raw_row) != 3
+                or not all(isinstance(cell, str) for cell in raw_row)
+            ):
+                raise OfficialCalendarCacheError(
+                    f"TWSE holidaySchedule RWD row {index} is invalid"
+                )
+            try:
+                row_date = date.fromisoformat(str(raw_row[0]).strip())
+            except ValueError as error:
+                raise OfficialCalendarCacheError(
+                    f"TWSE holidaySchedule RWD row {index} has invalid date"
+                ) from error
+            if parsed_year is None:
+                parsed_year = row_date.year
+            elif row_date.year != parsed_year:
+                raise OfficialCalendarCacheError(
+                    "TWSE holidaySchedule contains multiple years"
+                )
+            description = " ".join(
+                str(cell) for cell in raw_row[1:] if cell is not None
+            )
+            schedule[row_date] = schedule.get(row_date, False) or any(
+                marker in description for marker in _OPEN_MARKERS
+            )
+        if payload.get("queryYear") != parsed_year:
+            raise OfficialCalendarCacheError(
+                "TWSE holidaySchedule RWD queryYear does not match its rows"
+            )
+    elif isinstance(payload, list) and payload:
+        for index, raw_row in enumerate(payload):
+            if not isinstance(raw_row, Mapping) or "Date" not in raw_row:
+                raise OfficialCalendarCacheError(
+                    f"TWSE holidaySchedule row {index} lacks Date"
+                )
+            row_date = _parse_roc_date(raw_row["Date"], index=index)
+            if parsed_year is None:
+                parsed_year = row_date.year
+            elif row_date.year != parsed_year:
+                raise OfficialCalendarCacheError(
+                    "TWSE holidaySchedule contains multiple years"
+                )
+            description = " ".join(
+                str(raw_row.get(field, ""))
+                for field in ("Name", "Description")
+            )
+            schedule[row_date] = schedule.get(row_date, False) or any(
+                marker in description for marker in _OPEN_MARKERS
+            )
+    else:
         raise OfficialCalendarCacheError(
             "TWSE holidaySchedule payload must be a non-empty array"
         )
-    schedule: dict[date, bool] = {}
-    parsed_year: int | None = None
-    for index, raw_row in enumerate(payload):
-        if not isinstance(raw_row, Mapping) or "Date" not in raw_row:
-            raise OfficialCalendarCacheError(
-                f"TWSE holidaySchedule row {index} lacks Date"
-            )
-        row_date = _parse_roc_date(raw_row["Date"], index=index)
-        if parsed_year is None:
-            parsed_year = row_date.year
-        elif row_date.year != parsed_year:
-            raise OfficialCalendarCacheError(
-                "TWSE holidaySchedule contains multiple years"
-            )
-        description = " ".join(
-            str(raw_row.get(field, ""))
-            for field in ("Name", "Description")
-        )
-        schedule[row_date] = schedule.get(row_date, False) or any(
-            marker in description for marker in _OPEN_MARKERS
-        )
     if parsed_year != expected_year:
-        raise OfficialCalendarCacheError(
+        raise OfficialCalendarYearMismatch(
             f"TWSE holidaySchedule year mismatch: {parsed_year} != {expected_year}"
         )
     return schedule

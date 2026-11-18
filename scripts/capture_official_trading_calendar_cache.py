@@ -1,7 +1,8 @@
 """Capture one bounded TWSE annual calendar response into repo output.
 
-The command is an explicit source-maintenance operation.  It performs one
-official GET only after ``--confirm-network``, records the response bytes and
+The command is an explicit source-maintenance operation. After
+``--confirm-network`` it makes one OpenAPI GET and, on a year mismatch,
+one official RWD GET. It records the accepted response bytes and
 headers, and creates an immutable cache file under the repository ``output``
 tree.  It never writes the market database, a formal clock, or a Paper ledger.
 """
@@ -22,9 +23,7 @@ if str(ROOT) not in sys.path:
 
 from data_module.official_phase3c_fetcher import safe_request  # noqa: E402
 from data_module.official_trading_calendar_cache import (  # noqa: E402
-    OfficialCalendarCacheError,
-    TWSE_HOLIDAY_SCHEDULE_URL,
-    build_twse_calendar_cache,
+    capture_twse_calendar_cache,
     write_twse_calendar_cache,
 )
 
@@ -41,7 +40,7 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--confirm-network",
         action="store_true",
-        help="明確允許對 TWSE 官方 annual holidaySchedule 發出一次 bounded GET。",
+        help="允許向 TWSE 查詢年度休市表；OpenAPI 回錯年份時改用官方 RWD 查一次。",
     )
     return parser
 
@@ -63,38 +62,32 @@ def main(argv: Sequence[str] | None = None) -> int:
         return 2
 
     requested_at = datetime.now(timezone.utc)
-    try:
-        response = safe_request(
-            TWSE_HOLIDAY_SCHEDULE_URL,
-            params={"queryYear": str(args.year - 1911)},
-            timeout_seconds=10,
-            max_attempts=1,
+    network_attempts = 0
+
+    def counted_request(
+        url: str, *, params: dict[str, str], timeout_seconds: int, max_attempts: int
+    ):
+        nonlocal network_attempts
+        network_attempts += 1
+        return safe_request(
+            url, params=params, timeout_seconds=timeout_seconds, max_attempts=max_attempts
         )
-        raw_response = getattr(response, "content", None)
-        if not isinstance(raw_response, bytes) or not raw_response:
-            raise OfficialCalendarCacheError(
-                "official response did not expose non-empty response bytes"
-            )
-        captured_at = datetime.now(timezone.utc)
-        response_url = getattr(response, "url", None)
-        if not isinstance(response_url, str):
-            response_url = None
-        cache = build_twse_calendar_cache(
+
+    try:
+        cache = capture_twse_calendar_cache(
             calendar_year=args.year,
-            raw_response=raw_response,
             requested_at=requested_at,
-            captured_at=captured_at,
-            response_status=int(getattr(response, "status_code", 0)),
-            response_headers=getattr(response, "headers", {}),
-            response_url=response_url,
+            clock=lambda: datetime.now(timezone.utc),
+            request_fn=counted_request,
+            timeout_seconds=10,
         )
         file_hash = write_twse_calendar_cache(
             output,
             cache,
             allowed_root=allowed_root,
         )
-    except (OSError, RuntimeError, ValueError, OfficialCalendarCacheError) as error:
-        _print_blocked(f"{type(error).__name__}: {error}")
+    except (OSError, RuntimeError, ValueError) as error:
+        _print_blocked(f"{type(error).__name__}: {error}", network_attempts=network_attempts)
         return 2
 
     print(
@@ -103,6 +96,8 @@ def main(argv: Sequence[str] | None = None) -> int:
                 "status": "official_calendar_cache_captured",
                 "path": str(output),
                 "file_sha256": file_hash,
+                "content_sha256": cache["content_sha256"],
+                "network_attempts": network_attempts,
                 "schema_version": cache["schema_version"],
                 "calendar_year": cache["calendar_year"],
                 "coverage": cache["coverage"],
@@ -123,12 +118,13 @@ def main(argv: Sequence[str] | None = None) -> int:
     return 0
 
 
-def _print_blocked(reason: str) -> None:
+def _print_blocked(reason: str, *, network_attempts: int = 0) -> None:
     print(
         json.dumps(
             {
                 "status": "blocked",
                 "reason": reason,
+                "network_attempts": network_attempts,
                 "candidate_only": True,
                 "formal_clock_created": False,
                 "formal_paths_written": False,

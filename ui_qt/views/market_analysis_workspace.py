@@ -7,19 +7,24 @@ from collections.abc import Mapping
 from PySide6.QtCore import QSize, Qt, QTimer
 from PySide6.QtWidgets import (
     QButtonGroup,
+    QBoxLayout,
     QComboBox,
     QFrame,
     QGridLayout,
     QHBoxLayout,
     QLabel,
     QLayout,
+    QScrollArea,
     QSizePolicy,
     QTabWidget,
     QToolButton,
     QVBoxLayout,
     QWidget,
 )
+from app_module.regime_service import RegimeService
 from ui_qt.theme import MIDNIGHT_ANALYST
+from ui_qt.views.market_regime_view import MarketRegimeView
+from ui_qt.views.taiex_history_view import TaiexHistoryView
 
 
 _REQUIRED_WIDGET_KEYS = frozenset(
@@ -47,6 +52,76 @@ _CATEGORY_BY_KEY = {
 }
 
 
+class MarketIndexPage(QWidget):
+    """加權走勢與手動狀態檢測並列，各自揭露資料日期。"""
+
+    def __init__(self, history: QWidget, regime: QWidget) -> None:
+        super().__init__()
+        self.setObjectName("MarketIndexPage")
+        self.history = history
+        self._chart_date = ""
+        self._regime_date = ""
+        root = QVBoxLayout(self)
+        root.setContentsMargins(0, 0, 0, 0)
+        self.date_note = QLabel(self)
+        self.date_note.setWordWrap(True)
+        self.date_note.setStyleSheet(f"color: {MIDNIGHT_ANALYST.warning}; padding: 4px 8px;")
+        root.addWidget(self.date_note)
+        self.date_note.hide()
+        scroll = QScrollArea(self)
+        scroll.setWidgetResizable(True)
+        content = QWidget()
+        self.panels = QBoxLayout(QBoxLayout.Direction.LeftToRight, content)
+        self.panels.setContentsMargins(0, 0, 0, 0)
+        self.panels.addWidget(history, 3)
+        self.panels.addWidget(regime, 2)
+        regime.setMinimumHeight(480)
+        scroll.setWidget(content)
+        root.addWidget(scroll, 1)
+        # QTabWidget 移除非當前分頁時，子頁會保留顯式隱藏狀態。
+        history.show()
+        regime.show()
+        if isinstance(history, TaiexHistoryView):
+            history.effectiveDateChanged.connect(self._history_date_changed)
+        if isinstance(regime, MarketRegimeView):
+            if isinstance(regime.regime_service, RegimeService):
+                regime.regime_service = regime.regime_service.for_taiex_research()
+            regime.effectiveDateChanged.connect(self._regime_date_changed)
+
+    def showEvent(self, event) -> None:  # noqa: N802 - Qt 覆寫
+        super().showEvent(event)
+        if isinstance(self.history, TaiexHistoryView):
+            self.history.load_data_if_needed()
+
+    def resizeEvent(self, event) -> None:  # noqa: N802 - Qt 覆寫
+        super().resizeEvent(event)
+        direction = (
+            QBoxLayout.Direction.TopToBottom
+            if event.size().width() < 1000
+            else QBoxLayout.Direction.LeftToRight
+        )
+        self.panels.setDirection(direction)
+
+    def _history_date_changed(self, value: str) -> None:
+        self._chart_date = value
+        self._update_date_note()
+
+    def _regime_date_changed(self, value: str) -> None:
+        self._regime_date = value
+        self._update_date_note()
+
+    def _update_date_note(self) -> None:
+        if self._regime_date and self._chart_date != self._regime_date:
+            chart = self._chart_date or "未確認"
+            self.date_note.setText(
+                f"請分開判讀｜走勢資料日 {chart}，狀態檢測資料日 {self._regime_date}。"
+                "如需核對，請重新整理走勢或重新檢測。"
+            )
+            self.date_note.show()
+        else:
+            self.date_note.hide()
+
+
 class MarketAnalysisWorkspace(QWidget):
     """以單一選擇列呈現原有市場分析 widgets，不複製資料或頁面。"""
 
@@ -56,7 +131,7 @@ class MarketAnalysisWorkspace(QWidget):
         ("industries", "產業排行"),
         ("flow", "部分樣本流向"),
     )
-    _OVERVIEW_KEYS = ("summary", "index", "taiex_history", "cohort")
+    _OVERVIEW_KEYS = ("summary", "index", "cohort")
 
     def minimumSizeHint(self) -> QSize:  # noqa: N802 - Qt 覆寫
         """原頁面由其表格／捲動區承接高度，不讓隱藏分頁撐大桌面視窗。"""
@@ -92,6 +167,24 @@ class MarketAnalysisWorkspace(QWidget):
             if widget in self._key_by_widget:
                 raise ValueError("每個市場分析 widget 只能對應一個 key")
             self._key_by_widget[widget] = key
+
+        history = self._widgets.pop("taiex_history", None)
+        self._has_combined_index = history is not None
+        if history is not None:
+            regime = self._widgets["index"]
+            active = legacy_tabs.currentWidget()
+            position = min(legacy_tabs.indexOf(history), legacy_tabs.indexOf(regime))
+            for pane in (history, regime):
+                legacy_tabs.removeTab(legacy_tabs.indexOf(pane))
+                self._key_by_widget[pane] = "index"
+            page = MarketIndexPage(history, regime)
+            legacy_tabs.insertTab(position, page, "大盤走勢與狀態")
+            self._widgets["index"] = page
+            self._key_by_widget[page] = "index"
+            if active is history or active is regime:
+                legacy_tabs.setCurrentWidget(page)
+            elif active is not None:
+                legacy_tabs.setCurrentWidget(active)
 
         self.setObjectName("MarketAnalysisWorkspace")
         self.setSizePolicy(
@@ -168,9 +261,8 @@ class MarketAnalysisWorkspace(QWidget):
         self._quick_nav_buttons: dict[str, QToolButton] = {}
         quick_order = (
             ("summary", "市場總覽"),
-            ("index", "大盤狀態"),
-            ("taiex_history", "加權走勢"),
-            ("cohort", "母體盤勢"),
+            ("index", "大盤走勢與狀態" if history is not None else "大盤狀態"),
+            ("cohort", "研究樣本盤勢"),
             ("strong_stocks", "強勢個股"),
             ("weak_stocks", "弱勢個股"),
             ("strong_industries", "強勢產業"),
@@ -279,9 +371,8 @@ class MarketAnalysisWorkspace(QWidget):
     def _label_for_key(key: str) -> str:
         return {
             "summary": "市場總覽",
-            "index": "市場指數",
-            "taiex_history": "加權指數走勢",
-            "cohort": "母體盤勢",
+            "index": "大盤走勢與狀態",
+            "cohort": "研究樣本盤勢",
         }[key]
 
     def _available_overview_key(self) -> str:
@@ -360,9 +451,8 @@ class MarketAnalysisWorkspace(QWidget):
     def _role_description_for_key(key: str) -> str:
         descriptions = {
             "summary": "市場總覽（每日決策）：顯示已保存的決策快照、市場廣度、產業比較與研究名單；與即時盤中分開判讀。",
-            "index": "大盤狀態檢測：依本地大盤指數計算技術規則分類（Trend／Breakout／Reversion），需點擊『檢測市場狀態』才會重算，不等同每日決策。",
-            "taiex_history": "加權指數走勢：檢視 SQLite 既有 TAIEX 日線 OHLC 與成交量（原欄位單位未核），不推算未來報酬。",
-            "cohort": "母體盤勢：呈現固定成分母體當期強弱分布，不混用全域排行。",
+            "index": "查看台股加權指數日線，並按「檢測市場狀態」查看技術規則判讀。請核對兩區各自的資料日。",
+            "cohort": "查看已核驗的研究名單中，有多少股票符合固定技術條件。統計範圍限該名單，請先確認來源版本。",
             "strong_stocks": "強勢個股：依選取時間範圍呈現本機篩選結果前段班，須手動點擊『載入數據』。",
             "weak_stocks": "弱勢個股：依選取時間範圍呈現本機篩選跌幅前段班，須手動點擊『載入數據』。",
             "strong_industries": "強勢產業：檢視產業指數與成分表現排名（非固定研究 cohort），不含未來績效預測。",
@@ -390,6 +480,8 @@ class MarketAnalysisWorkspace(QWidget):
     def select_view(self, key: str) -> bool:
         """切換至既有 view；未映射的 key 不改變目前頁面。"""
 
+        if key == "taiex_history" and self._has_combined_index:
+            key = "index"
         widget = self._widgets.get(key)
         if widget is None:
             return False

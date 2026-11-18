@@ -82,9 +82,44 @@ from ui_qt.views.update.update_formatters import (
     get_update_type_name,
     tpex_warning_messages,
 )
+from data_module.phase3c_backfill_runner import configured_candidate_db_path
 from ui_qt.views.update.worker_coordinator import WorkerCoordinator
 from ui_qt.views.update.update_all_coordinator import run_update_all
-from ui_qt.views.update.source_update_coordinator import SourceUpdateRequest
+from ui_qt.views.update.source_update_coordinator import (
+    SourceUpdateRequest,
+    run_broker_branch_merge_and_sync,
+    run_daily_merge_and_sync,
+)
+
+
+class CurrentPageStackedWidget(QStackedWidget):
+    """依目前顯示分頁計算尺寸提示，避免短子分頁底下殘留過長空白捲動區。"""
+
+    def __init__(self, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self.currentChanged.connect(self._on_page_changed)
+
+    def _on_page_changed(self, _index: int) -> None:
+        self.updateGeometry()
+        parent = self.parentWidget()
+        if parent is not None:
+            parent.updateGeometry()
+
+    def _current_page_size(self, *, minimum: bool) -> Any:
+        page = self.currentWidget()
+        if page is None:
+            return super().minimumSizeHint() if minimum else super().sizeHint()
+        page_size = page.minimumSizeHint() if minimum else page.sizeHint()
+        page_layout = page.layout()
+        if page_layout is not None and page_layout.hasHeightForWidth() and page.width() > 0:
+            page_size.setHeight(max(page_size.height(), page_layout.totalHeightForWidth(page.width())))
+        return page_size
+
+    def sizeHint(self):  # noqa: N802 - Qt override
+        return self._current_page_size(minimum=False)
+
+    def minimumSizeHint(self):  # noqa: N802 - Qt override
+        return self._current_page_size(minimum=True)
 
 
 _DAILY_OHLC_SCOPE_LIMITATION = (
@@ -545,6 +580,7 @@ class UpdateView(QWidget):
         self._shutdown_requested = False
         self._institutional_daily_worker: TaskWorker | None = None
         self._daily_ohlc_worker: TaskWorker | None = None
+        self._status_check_worker: TaskWorker | None = None
 
         self._setup_ui()
 
@@ -1029,33 +1065,11 @@ class UpdateView(QWidget):
 
     def _setup_ui(self):
         """設置 UI"""
-        # 最外層主布局。Update 內容遠超過窄視窗高度，使用唯讀 scroll
-        # shell 保留完整來源頁與日誌，而不把主視窗鎖在所有子元件的尺寸提示。
+        # 最外層主布局：左側導覽列固定、右側上方為分頁內容捲動區，
+        # 右側下方固定停駐共用進度條、取消鈕、SQLite 同步狀態與日誌主控台。
         outer_layout = QVBoxLayout(self)
-        outer_layout.setContentsMargins(0, 0, 0, 0)
-        outer_layout.setSpacing(0)
-
-        self.content_scroll = QScrollArea(self)
-        self.content_scroll.setObjectName("updateContentScroll")
-        self.content_scroll.setFrameShape(QFrame.NoFrame)
-        self.content_scroll.setWidgetResizable(True)
-        self.content_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
-        self.content_scroll.setVerticalScrollBarPolicy(Qt.ScrollBarAsNeeded)
-        self.content_scroll.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Expanding)
-
-        content_widget = QWidget()
-        content_widget.setObjectName("updateContentWidget")
-        content_widget.setMinimumWidth(0)
-        content_widget.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
-        self.content_widget = content_widget
-        outer_layout.addWidget(self.content_scroll)
-        self.content_scroll.setWidget(content_widget)
-        bind_scroll_area_viewport_width(self.content_scroll, content_widget)
-
-        main_layout = QVBoxLayout(content_widget)
-        main_layout.setSpacing(12)
-        main_layout.setContentsMargins(15, 15, 15, 15)
-        set_scroll_content_constraints(content_widget)
+        outer_layout.setContentsMargins(12, 12, 12, 12)
+        outer_layout.setSpacing(8)
 
         # 1. 隱藏的 Radio Buttons（保留底層代碼的屬性相容性，使之不受改動影響）
         self.hidden_widget = QWidget()
@@ -1075,7 +1089,7 @@ class UpdateView(QWidget):
         hidden_layout.addWidget(self.industry_radio)
         hidden_layout.addWidget(self.broker_branch_radio)
         self.hidden_widget.setVisible(False)
-        main_layout.addWidget(self.hidden_widget)
+        outer_layout.addWidget(self.hidden_widget)
 
         # 2. 隱藏的全域日期變數（使底層一鍵更新/單項更新抓取 UI 輸入的邏輯直接生效）
         self.end_date = QDateEdit()
@@ -1087,7 +1101,7 @@ class UpdateView(QWidget):
 
         # 3. 左右分欄的導覽區域
         workbench_layout = QHBoxLayout()
-        workbench_layout.setSpacing(15)
+        workbench_layout.setSpacing(12)
         self.workbench_layout = workbench_layout
 
         # 左側導覽列
@@ -1113,14 +1127,54 @@ class UpdateView(QWidget):
             ("scheduler_status", "排程狀態"),
             ("db_inspector", "SQLite 資料檢視"),
         ]
-        for _, label in self._nav_items:
+        nav_group_tips = {
+            "all": "【總覽】全域狀態檢查、快速／安全更新與 Gate 缺口總覽",
+            "daily": "【核心正式資料】TWSE + TPEX 每日股價維護、合併與 OHLC 檢查",
+            "market": "【核心正式資料】加權與大盤指數下載並同步至 market_indices",
+            "industry": "【核心正式資料】產業分類指數下載並同步至 industry_indices",
+            "broker_branch": "【核心正式資料】MoneyDJ 追蹤分點下載、合併與同步至 broker_flows",
+            "technical": "【核心正式資料】計算個股技術指標並同步至 technical_indicators",
+            "monthly_revenue": "【核心／現況資料】MOPS 月營收候選抓取、檢查、寫入與現況研究",
+            "institutional_flow": "【候選研究資料 (隔離)】三大法人 Candidate DB 更新與固定批次檢視",
+            "credit_transaction": "【候選研究資料 (隔離)】信用交易 Candidate DB 更新",
+            "tdcc_shareholding": "【候選研究資料 (隔離)】集保股權最新週快照 Candidate DB 更新",
+            "scheduler_status": "【維運與檢視】唯讀排程狀態與 artifact 觀測",
+            "db_inspector": "【維運與檢視】唯讀 SQLite 資料表內容檢視",
+        }
+        for key, label in self._nav_items:
             self.nav_list.addItem(label)
+            item = self.nav_list.item(self.nav_list.count() - 1)
+            if item is not None and key in nav_group_tips:
+                item.setToolTip(nav_group_tips[key])
         self._nav_visible_rows_height = ensure_visible_rows(self.nav_list, 5)
 
+        # 右側主容器：上方可捲動分頁區 + 下方固定進度／日誌停駐區
+        right_pane = QWidget(self)
+        right_pane.setObjectName("updateRightPane")
+        right_pane.setMinimumWidth(0)
+        right_pane.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Expanding)
+        right_layout = QVBoxLayout(right_pane)
+        right_layout.setContentsMargins(0, 0, 0, 0)
+        right_layout.setSpacing(8)
+
+        self.content_scroll = QScrollArea(right_pane)
+        self.content_scroll.setObjectName("updateContentScroll")
+        self.content_scroll.setFrameShape(QFrame.NoFrame)
+        self.content_scroll.setWidgetResizable(True)
+        self.content_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        self.content_scroll.setVerticalScrollBarPolicy(Qt.ScrollBarAsNeeded)
+        self.content_scroll.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Expanding)
+
         # 右側堆疊視窗
-        self.content_stack = QStackedWidget()
+        self.content_stack = CurrentPageStackedWidget()
+        self.content_stack.setObjectName("updateContentWidget")
         self.content_stack.setMinimumWidth(0)
-        self.content_stack.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Expanding)
+        self.content_stack.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
+        self.content_widget = self.content_stack
+        self.content_scroll.setWidget(self.content_stack)
+        bind_scroll_area_viewport_width(self.content_scroll, self.content_stack)
+        set_scroll_content_constraints(self.content_stack)
+        right_layout.addWidget(self.content_scroll, stretch=1)
 
         # 建立看板（全部資料）頁面
         all_page = QWidget()
@@ -1128,8 +1182,8 @@ class UpdateView(QWidget):
         all_page.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
         self.all_page = all_page
         all_layout = QVBoxLayout(all_page)
-        all_layout.setSpacing(8)
-        all_layout.setContentsMargins(0, 0, 0, 0)
+        all_layout.setSpacing(6)
+        all_layout.setContentsMargins(0, 0, 4, 4)
 
         # 頂部標題列
         title_layout = QHBoxLayout()
@@ -1146,7 +1200,7 @@ class UpdateView(QWidget):
         all_layout.addLayout(title_layout)
 
         # 看板說明
-        desc_label = QLabel("此處提供整個系統的資料狀態概覽。您可以點選下方一鍵安全更新來同步最新資料，或點選左側進行個別資料維護。")
+        desc_label = QLabel("此處提供整個系統的資料狀態概覽。您可以點選下方一鍵快速／安全更新同步最新資料，或點選左側進行個別資料維護。")
         desc_label.setProperty("role", "muted")
         desc_label.setStyleSheet("font-size: 12px;")
         desc_label.setWordWrap(True)
@@ -1176,15 +1230,56 @@ class UpdateView(QWidget):
         _set_update_status_tone(self.update_impact_label, "info")
         all_layout.addWidget(self.update_impact_label)
 
-        # 立即操作列固定在標題下方；狀態表與治理診斷再往下排列，避免
-        # 使用者必須捲到頁尾才能檢查或啟動更新。
+        # 立即操作列固定在摘要下方；內含共享更新日期區間與四顆主要操作按鈕。
         action_group = QGroupBox("立即操作")
         action_group.setObjectName("updateImmediateActions")
         _set_update_group_tone(action_group, "info")
-        actions_layout = QHBoxLayout(action_group)
-        actions_layout.setContentsMargins(10, 8, 10, 8)
+        action_group_vbox = QVBoxLayout(action_group)
+        action_group_vbox.setContentsMargins(10, 8, 10, 8)
+        action_group_vbox.setSpacing(8)
+
+        all_date_row = QHBoxLayout()
+        all_date_row.setSpacing(6)
+        all_date_title = QLabel("更新範圍（全頁連動）:", action_group)
+        all_date_title.setProperty("role", "muted")
+        all_date_title.setStyleSheet("font-size: 11px;")
+        self.all_end_date = QDateEdit(action_group)
+        self.all_end_date.setDate(self._default_taiwan_market_qdate(self.all_end_date))
+        self._configure_date_edit(self.all_end_date)
+        self.all_end_date.setToolTip(
+            "設定快速／安全更新與各子分頁共用的截止日期，修改後與左側各分頁同步連動。"
+        )
+        all_today_btn = QPushButton("今日", action_group)
+        all_today_btn.setMaximumWidth(52)
+        all_today_btn.setToolTip("將共用結束日期設定為台灣市場今日。")
+        all_today_btn.clicked.connect(lambda _checked=False: self._set_shared_end_date_today("all"))
+        self.all_lookback = QSpinBox(action_group)
+        self.all_lookback.setRange(1, 365)
+        self.all_lookback.setValue(10)
+        self.all_lookback.setSuffix(" 個工作日")
+        self.all_lookback.setToolTip(
+            "設定從結束日期往前推算的工作日天數（週一至週五），快速／安全更新與各分頁同步使用此範圍。"
+        )
+        self.all_date_range_preview_label = QLabel("", action_group)
+        self.all_date_range_preview_label.setProperty("role", "muted")
+        self.all_date_range_preview_label.setStyleSheet("font-size: 11px;")
+        self.all_date_range_preview_label.setWordWrap(True)
+        self.all_end_date.dateChanged.connect(lambda _d: self._sync_dates("all"))
+        self.all_lookback.valueChanged.connect(lambda _v: self._sync_dates("all"))
+
+        all_date_row.addWidget(all_date_title)
+        all_date_row.addWidget(self.all_end_date)
+        all_date_row.addWidget(self._create_calendar_button(self.all_end_date))
+        all_date_row.addWidget(all_today_btn)
+        all_date_row.addWidget(self.all_lookback)
+        all_date_row.addWidget(self.all_date_range_preview_label, 1)
+        action_group_vbox.addLayout(all_date_row)
+
+        actions_layout = QHBoxLayout()
+        actions_layout.setContentsMargins(0, 0, 0, 0)
         actions_layout.setSpacing(10)
         self._actions_layout = actions_layout
+        action_group_vbox.addLayout(actions_layout)
         all_layout.addWidget(action_group)
 
         self.data_update_action_summary_label = QLabel(
@@ -1483,7 +1578,7 @@ class UpdateView(QWidget):
         self.quick_update_all_btn.setProperty("variant", "secondary")
         self.quick_update_all_btn.setToolTip(
             "【快速更新 (跳過大型合併)】\n"
-            "速度優先。TWSE 每日股價、TPEX 每日股價與券商分點都更新結束日前最近 10 個工作日。\n"
+            "速度優先。TWSE 每日股價、TPEX 每日股價與券商分點皆依上方工作日區間更新（預設最近 10 個工作日）。\n"
             "TPEX 使用官方歷史查詢 endpoint，會先跳過本機已有 CSV，只補缺少日期。\n"
             "資料會直接增量同步 SQLite，但跳過 stock_data_whole 與分點 merged.csv 的大型合併重寫。"
         )
@@ -1491,19 +1586,17 @@ class UpdateView(QWidget):
 
         self.safe_update_all_btn = QPushButton("安全更新 (完整 CSV + SQLite)")
         self.safe_update_all_btn.setMinimumHeight(45)
-        self.safe_update_all_btn.setProperty("variant", "primary")
+        self.safe_update_all_btn.setProperty("variant", "secondary")
         self.safe_update_all_btn.setToolTip(
             "【安全更新 (完整 CSV + SQLite)】\n"
-            "備份完整性優先。TWSE 每日股價與 TPEX 每日股價會依上方日期範圍檢查並補齊缺少 CSV。\n"
-            "券商分點會依上方日期範圍更新目前啟用的追蹤分點。\n"
-            "完成下載後會重建每日股價大表與分點 merged.csv，再同步寫入 SQLite。\n"
-            "此流程耗時較長，但能保證 CSV 歷史資料庫的完整備份。"
+            "TWSE／TPEX 每日股價與券商分點依上方工作日區間補齊，"
+            "每日股價以日檔同步 SQLite，並重建每日股價大表與分點 merged.csv。"
         )
         self.safe_update_all_btn.clicked.connect(self._execute_safe_update_all)
 
         self.check_status_btn = QPushButton("檢查數據狀態")
         self.check_status_btn.setMinimumHeight(45)
-        self.check_status_btn.setProperty("variant", "ghost")
+        self.check_status_btn.setProperty("variant", "primary")
         self.check_status_btn.setToolTip(
             "【檢查數據狀態】\n"
             "查詢並重新偵測 SQLite 資料庫與本地 Raw 原始檔案的最新交易日與總記錄數，\n"
@@ -1598,22 +1691,21 @@ class UpdateView(QWidget):
         self.nav_list.currentRowChanged.connect(self._on_nav_changed)
 
         workbench_layout.addWidget(self.nav_list)
-        workbench_layout.addWidget(self.content_stack, stretch=1)
-        main_layout.addLayout(workbench_layout, stretch=1)
+        workbench_layout.addWidget(right_pane, stretch=1)
+        outer_layout.addLayout(workbench_layout, stretch=1)
 
-        # 4. 底部全域共享的進度條與日誌 console
-        # 進度文字與進度條
+        # 4. 右側欄底部全域共享的進度條與日誌 console（固定在滾動內容下方）
         self.progress_label = QLabel("")
         self.progress_label.setProperty("role", "muted")
         self.progress_label.setStyleSheet("font-size: 12px;")
         self.progress_label.setVisible(False)
-        main_layout.addWidget(self.progress_label)
+        right_layout.addWidget(self.progress_label)
 
         self.progress_bar = QProgressBar()
         self.progress_bar.setRange(0, 100)
         self.progress_bar.setValue(0)
         self.progress_bar.setVisible(False)
-        main_layout.addWidget(self.progress_bar)
+        right_layout.addWidget(self.progress_bar)
 
         self.cancel_update_btn = QPushButton("取消目前工作", self)
         self.cancel_update_btn.setObjectName("cancel_update_btn")
@@ -1625,16 +1717,17 @@ class UpdateView(QWidget):
             "不會強制終止正在使用 SQLite／檔案資源的執行緒。"
         )
         self.cancel_update_btn.clicked.connect(self._request_current_worker_cancel)
-        main_layout.addWidget(self.cancel_update_btn)
+        right_layout.addWidget(self.cancel_update_btn)
 
         self.sqlite_sync_status_label = QLabel("SQLite 同步：尚未執行", self)
         self.sqlite_sync_status_label.setWordWrap(True)
         self.sqlite_sync_status_label.setStyleSheet("font-size: 11px;")
         _set_update_status_tone(self.sqlite_sync_status_label, "info")
-        main_layout.addWidget(self.sqlite_sync_status_label)
+        right_layout.addWidget(self.sqlite_sync_status_label)
 
         # 日誌 Console
-        log_group = QGroupBox("日誌主控台")
+        self.log_group = QGroupBox("日誌主控台")
+        log_group = self.log_group
         _set_update_group_tone(log_group)
         log_layout = QVBoxLayout(log_group)
         log_layout.setContentsMargins(10, 2, 10, 6)
@@ -1664,7 +1757,7 @@ class UpdateView(QWidget):
         log_group_minimum = log_group.minimumSizeHint().height()
         log_group.setMinimumHeight(log_group_minimum)
         log_group.setMaximumHeight(max(118, log_group_minimum))
-        main_layout.addWidget(log_group)
+        right_layout.addWidget(log_group)
 
         # 初始化各資料區塊的顯示 (卡片)
         self.daily_status_text.setPlainText("點擊「檢查數據狀態」以查看數據狀態")
@@ -1677,6 +1770,7 @@ class UpdateView(QWidget):
         self.credit_status_text.setPlainText("點擊「檢查數據狀態」以查看數據狀態")
         self.tdcc_status_text.setPlainText("點擊「檢查數據狀態」以查看數據狀態")
 
+        self._refresh_date_range_preview()
         self.nav_list.setCurrentRow(0)
 
     @staticmethod
@@ -1824,8 +1918,8 @@ class UpdateView(QWidget):
         dom_header.setSectionResizeMode(1, QHeaderView.ResizeToContents)
         dom_header.setSectionResizeMode(2, QHeaderView.Stretch)
         dom_header.setSectionResizeMode(3, QHeaderView.Stretch)
-        self.domain_overview_table.setMinimumHeight(205)
-        self.domain_overview_table.setMaximumHeight(265)
+        self.domain_overview_table.setMinimumHeight(132)
+        self.domain_overview_table.setMaximumHeight(260)
         # 長文字／高 DPI 超過表格高度時仍可捲動，不能把資料列裁掉。
         self.domain_overview_table.setVerticalScrollBarPolicy(Qt.ScrollBarAsNeeded)
         left_vbox.addWidget(self.domain_overview_table)
@@ -1860,7 +1954,7 @@ class UpdateView(QWidget):
         right_vbox.addWidget(next_title)
 
         self.next_step_guidance_label = QLabel(
-            "建議先點擊「檢查數據狀態」讀取各來源實際資料日，再依需要執行快速更新或檢視排程紀錄。",
+            "建議先點擊上方「檢查數據狀態」讀取各來源實際資料日，再依需要執行快速／安全更新或檢視排程紀錄。",
             self.next_step_card,
         )
         self.next_step_guidance_label.setObjectName("updateNextStepGuidanceLabel")
@@ -1869,13 +1963,6 @@ class UpdateView(QWidget):
             f"font-size: 11px; color: {MIDNIGHT_ANALYST.text_secondary};"
         )
         right_vbox.addWidget(self.next_step_guidance_label)
-
-        self.overview_check_status_shortcut_btn = QPushButton("立即檢查資料狀態", self.next_step_card)
-        self.overview_check_status_shortcut_btn.setObjectName("updateOverviewCheckStatusShortcut")
-        self.overview_check_status_shortcut_btn.setProperty("variant", "primary")
-        self.overview_check_status_shortcut_btn.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
-        self.overview_check_status_shortcut_btn.clicked.connect(self._check_data_status)
-        right_vbox.addWidget(self.overview_check_status_shortcut_btn)
 
         self.overview_jump_scheduler_btn = QPushButton("查看排程狀態與紀錄 →", self.next_step_card)
         self.overview_jump_scheduler_btn.setObjectName("updateOverviewJumpSchedulerButton")
@@ -1967,7 +2054,7 @@ class UpdateView(QWidget):
             steps_row.addWidget(step_box, 1)
             self._step_chain_labels[skey] = body
         chain_vbox.addLayout(steps_row)
-        all_layout.addWidget(self.step_chain_card)
+        self._add_update_details(all_layout, self.step_chain_card, "建議核對順序")
 
         self._sync_update_overview_dashboard(None)
 
@@ -2045,7 +2132,15 @@ class UpdateView(QWidget):
             return
 
         payload = status if isinstance(status, dict) else {}
-        ro_meta = self._read_decision_and_theme_readonly_summary()
+        has_checked = bool(payload or error_msg)
+        if has_checked:
+            ro_meta = self._read_decision_and_theme_readonly_summary()
+        else:
+            ro_meta = {
+                "decision_date": None,
+                "decision_rows": 0,
+                "decision_status": "請先點擊上方「檢查數據狀態」同步唯讀快照資訊",
+            }
 
         def _entry_summary(key: str) -> tuple[str, str, int, str]:
             raw = payload.get(key)
@@ -2073,6 +2168,7 @@ class UpdateView(QWidget):
         mkt_d, mkt_lv, mkt_cnt, _ = _entry_summary("market_index")
         ind_d, ind_lv, ind_cnt, _ = _entry_summary("industry_index")
         tech_d, tech_lv, tech_cnt, _ = _entry_summary("technical_indicators")
+        rev_d, _, _, _ = _entry_summary("monthly_revenue")
 
         badge_text_map = {
             "success": "已檢查",
@@ -2112,7 +2208,11 @@ class UpdateView(QWidget):
         c_dec = self._core_domain_cards["decision"]
         dec_date = ro_meta.get("decision_date")
         dec_rows = ro_meta.get("decision_rows")
-        if dec_date:
+        if not has_checked:
+            c_dec["date"].setText("待檢查")
+            c_dec["detail"].setText(str(ro_meta.get("decision_status") or "待檢查"))
+            self._apply_core_badge(c_dec["badge"], "待檢查", "muted")
+        elif dec_date:
             is_behind = daily_d not in {"未知", ""} and str(dec_date).replace("-", "") < str(daily_d).replace("-", "")
             c_dec["date"].setText(f"快照日：{dec_date}")
             c_dec["detail"].setText(
@@ -2127,9 +2227,14 @@ class UpdateView(QWidget):
 
         # Card 4: 產業題材版本（唯讀）
         c_thm = self._core_domain_cards["theme"]
-        c_thm["date"].setText("依研究快照版本")
-        c_thm["detail"].setText("題材分類為獨立研究版本，不隨每日行情更新自動覆寫")
-        self._apply_core_badge(c_thm["badge"], "獨立版本", "info")
+        if not has_checked:
+            c_thm["date"].setText("待檢查")
+            c_thm["detail"].setText("題材分類為獨立研究版本，不隨每日行情更新自動覆寫")
+            self._apply_core_badge(c_thm["badge"], "待檢查", "muted")
+        else:
+            c_thm["date"].setText("依研究快照版本")
+            c_thm["detail"].setText("題材分類為獨立研究版本，不隨每日行情更新自動覆寫")
+            self._apply_core_badge(c_thm["badge"], "獨立版本", "info")
 
         # 領域狀態對照表
         timeline = payload.get("data_update_timeline")
@@ -2173,7 +2278,7 @@ class UpdateView(QWidget):
             for i in range(self.domain_overview_table.rowCount())
         )
         hdr_h = max(28, self.domain_overview_table.horizontalHeader().sizeHint().height())
-        fitted_h = max(190, min(280, hdr_h + rows_h + 10))
+        fitted_h = max(132, min(260, hdr_h + rows_h + 6))
         self.domain_overview_table.setMinimumHeight(fitted_h)
         self.domain_overview_table.setMaximumHeight(fitted_h)
 
@@ -2192,7 +2297,7 @@ class UpdateView(QWidget):
             )
         else:
             self.next_step_guidance_label.setText(
-                "請先按「立即檢查資料狀態」確認目前 SQLite 與本地來源資料日。"
+                "請先按上方「檢查數據狀態」確認目前 SQLite 與本地來源資料日。"
             )
 
         # 步驟鏈
@@ -2201,7 +2306,7 @@ class UpdateView(QWidget):
                 f"股價 {daily_d}｜大盤 {mkt_d}" if not error_msg else "檢查異常，待重試"
             )
             self._step_chain_labels["step2"].setText(
-                f"產業 {ind_d}｜技術 {tech_d}" if not error_msg else "待步驟①恢復"
+                f"產業 {ind_d}｜技術 {tech_d}｜月營收 {rev_d}" if not error_msg else "待步驟①恢復"
             )
             self._step_chain_labels["step3"].setText(
                 f"決策快照 {dec_date or '未連結'}｜排程 {format_status_token(timeline_st)}"
@@ -2492,6 +2597,18 @@ class UpdateView(QWidget):
             # 操作列與狀態摘要優先，長篇治理說明／CLI 只放在後方，避免
             # 使用者進入子頁仍必須捲到頁尾才能按下更新或檢查。
             layout.addWidget(op_group)
+            if (
+                key in {"institutional_flow", "credit_transaction", "tdcc_shareholding"}
+                and configured_candidate_db_path() is None
+            ):
+                candidate_path_warn = QLabel(
+                    "提示：目前尚未設定有效的 PHASE3C_CANDIDATE_DB_PATH（.db 路徑），"
+                    "執行「更新至最新候選／抓取最新週候選」前請先配置隔離 Candidate DB。"
+                )
+                candidate_path_warn.setWordWrap(True)
+                candidate_path_warn.setStyleSheet("font-size: 11px;")
+                _set_update_status_tone(candidate_path_warn, "warning")
+                layout.addWidget(candidate_path_warn)
             # 候選資料源與排程頁也要有自己的唯讀狀態摘要；只更新頂部
             # 卡片／載入一次 raw JSON，會讓使用者無法判斷檢查是否完成。
             if key in {
@@ -2655,6 +2772,16 @@ class UpdateView(QWidget):
             button_layout = QHBoxLayout(op_group)
             button_layout.setSpacing(10)
 
+            monthly_check_btn = QPushButton("檢查此資料源狀態")
+            monthly_check_btn.setObjectName("monthly_revenue_check_btn")
+            monthly_check_btn.setMinimumHeight(35)
+            monthly_check_btn.setProperty("variant", "ghost")
+            monthly_check_btn.setToolTip("檢查本地與 SQLite 中目前月營收記錄筆數、最新年月與 PIT 狀態。")
+            monthly_check_btn.clicked.connect(
+                lambda _checked=False, source=key: self._check_source_detail(source, force=True)
+            )
+            button_layout.addWidget(monthly_check_btn)
+
             self.monthly_revenue_fetch_btn = QPushButton("抓取最新候選快照")
             self.monthly_revenue_fetch_btn.setObjectName("monthly_revenue_fetch_btn")
             self.monthly_revenue_fetch_btn.setMinimumHeight(35)
@@ -2742,11 +2869,11 @@ class UpdateView(QWidget):
             lookback_spin = QSpinBox()
             lookback_spin.setRange(1, 365)
             lookback_spin.setValue(10)
-            lookback_spin.setSuffix(" 天")
+            lookback_spin.setSuffix(" 個工作日")
             lookback_spin.setToolTip(
-                "【最近範圍】\n"
-                "設定從「結束日期」往前推算的查找天數。\n"
-                "例如設定 10 天，代表下載或檢查結束日期前 10 天內的所有交易日資料。"
+                "【最近範圍（工作日）】\n"
+                "設定從「結束日期」往前推算的工作日數量（自動略過週六、週日，含結束日共 N 個工作日）。\n"
+                "當您在「全部資料」或任一分頁修改時，全部與各分頁區間會同步聯動更新。"
             )
 
             end_date_row = QHBoxLayout()
@@ -2813,8 +2940,16 @@ class UpdateView(QWidget):
         # 操作按鈕面板
         op_group = QGroupBox("數據操作")
         _set_update_group_tone(op_group)
-        button_layout = QHBoxLayout(op_group)
-        button_layout.setSpacing(10)
+        if key == "daily":
+            op_vbox = QVBoxLayout(op_group)
+            op_vbox.setSpacing(8)
+            button_layout = QHBoxLayout()
+            button_layout.setSpacing(10)
+            daily_row2_layout = QHBoxLayout()
+            daily_row2_layout.setSpacing(10)
+        else:
+            button_layout = QHBoxLayout(op_group)
+            button_layout.setSpacing(10)
 
         check_btn = QPushButton("檢查此資料源狀態")
         check_btn.setMinimumHeight(35)
@@ -2831,16 +2966,43 @@ class UpdateView(QWidget):
             update_btn = QPushButton("手動下載此資料源")
             setattr(self, f"{key}_update_btn", update_btn)
             update_btn.setMinimumHeight(35)
-            update_btn.setToolTip(
-                f"【手動下載此資料源】\n"
-                f"依據上方設定的日期範圍，手動向 API/網頁端發出下載請求，將原始 CSV 檔案下載至本地 raw/ 目錄。\n"
-                f"每日股價手動下載會跑 TWSE 日期範圍，TPEX 則改為區間流程嘗試抓取每個交易日；若 API 只回傳最近交易日，會自動以回應日覆蓋對應檔案。\n"
-                f"提交後會自動同步 daily_price / daily_price_tpex 到 SQLite，並進行增量技術指標計算。"
-            )
+            update_tooltips = {
+                "daily": (
+                    "【手動下載此資料源（每日股價）】\n"
+                    "依上方工作日區間同時抓取 TWSE 與 TPEX 單日 CSV 至 raw/daily_price/ 與 daily_price_tpex/，\n"
+                    "同步 daily_prices 後增量計算技術指標。"
+                ),
+                "market": (
+                    "【手動下載此資料源（大盤指數）】\n"
+                    "依上方工作日區間下載大盤指數 CSV 至 raw/market_index/，\n"
+                    "並在 SQLite 模式下同步寫入 market_indices 資料表。"
+                ),
+                "industry": (
+                    "【手動下載此資料源（產業指數）】\n"
+                    "依上方工作日區間下載產業指數 CSV 至 raw/industry/，\n"
+                    "並在 SQLite 模式下同步寫入 industry_indices 資料表（支援部分市場成功寫入）。"
+                ),
+                "broker_branch": (
+                    "【手動下載此資料源（券商分點）】\n"
+                    "依上方工作日區間下載目前啟用的追蹤分點至 raw/broker_flow/，\n"
+                    "並在 SQLite 模式下同步寫入 broker_flows 資料表。"
+                ),
+            }
+            update_btn.setToolTip(update_tooltips[key])
             update_btn.setProperty("variant", "primary")
             update_btn.clicked.connect(lambda _checked=False, k=key: self._dispatch_update(k))
             button_layout.addWidget(update_btn)
             if key == "daily":
+                self.daily_tab_check_ohlc_btn = QPushButton("全庫 OHLC 檢查")
+                self.daily_tab_check_ohlc_btn.setObjectName("daily_tab_check_ohlc_btn")
+                self.daily_tab_check_ohlc_btn.setMinimumHeight(35)
+                self.daily_tab_check_ohlc_btn.setProperty("variant", "ghost")
+                self.daily_tab_check_ohlc_btn.setToolTip(
+                    "檢查 SQLite daily_prices 已存在資料列的 OHLC 欄位是否為 NULL（與首頁共用流程）；不檢查 CSV、零值或缺少的資料列。"
+                )
+                self.daily_tab_check_ohlc_btn.clicked.connect(self._check_daily_prices_ohlc_completeness)
+                button_layout.addWidget(self.daily_tab_check_ohlc_btn)
+
                 self.tpex_background_btn = QPushButton("背景補齊 TPEX + 技術指標")
                 self.tpex_background_btn.setMinimumHeight(35)
                 self.tpex_background_btn.setToolTip(
@@ -2850,7 +3012,7 @@ class UpdateView(QWidget):
                 )
                 self.tpex_background_btn.setProperty("variant", "warning")
                 self.tpex_background_btn.clicked.connect(self._execute_background_tpex_refresh)
-                button_layout.addWidget(self.tpex_background_btn)
+                daily_row2_layout.addWidget(self.tpex_background_btn)
 
                 self.tpex_background_status_btn = QPushButton("檢查背景任務狀態")
                 self.tpex_background_status_btn.setMinimumHeight(35)
@@ -2860,7 +3022,7 @@ class UpdateView(QWidget):
                 )
                 self.tpex_background_status_btn.setProperty("variant", "ghost")
                 self.tpex_background_status_btn.clicked.connect(self._show_tpex_background_status)
-                button_layout.addWidget(self.tpex_background_status_btn)
+                daily_row2_layout.addWidget(self.tpex_background_status_btn)
 
         if key == "daily":
             self.merge_btn = QPushButton("合併每日股價")
@@ -2868,20 +3030,19 @@ class UpdateView(QWidget):
             self.merge_btn.setProperty("variant", "success")
             self.merge_btn.setToolTip(
                 "【合併每日股價】\n"
-                "將本地 daily_price/ 與 daily_price_tpex/ 目錄下下載好的單日股價 CSV 檔案，\n"
-                "增量同步寫入至 SQLite 資料庫的 daily_prices 表中，\n"
-                "以便大盤檢測、策略推薦與回測引擎能夠讀取到最新數據。"
+                "將本地 daily_price/ 與 daily_price_tpex/ 目錄下下載好的單日股價 CSV 檔案合併為 stock_data_whole.csv，\n"
+                "並同步增量寫入 SQLite 資料庫的 daily_prices 表中。"
             )
             self.merge_btn.clicked.connect(self._execute_merge)
-            button_layout.addWidget(self.merge_btn)
+            daily_row2_layout.addWidget(self.merge_btn)
         elif key == "broker_branch":
             self.merge_broker_branch_btn = QPushButton("合併券商分點")
             self.merge_broker_branch_btn.setMinimumHeight(35)
             self.merge_broker_branch_btn.setProperty("variant", "success")
             self.merge_broker_branch_btn.setToolTip(
                 "【合併券商分點】\n"
-                "將本地 broker_flow/ 內目前啟用的追蹤分點買賣超 CSV 數據進行增量合併，\n"
-                "並同步寫入至 SQLite 資料庫的 broker_flows 表中，供主力流向分析使用。"
+                "將本地 broker_flow/ 內目前啟用的追蹤分點買賣超 CSV 數據進行增量合併為 merged.csv，\n"
+                "並同步寫入 SQLite 資料庫的 broker_flows 表中，供主力流向分析使用。"
             )
             self.merge_broker_branch_btn.clicked.connect(self._execute_merge_broker_branch)
             button_layout.addWidget(self.merge_broker_branch_btn)
@@ -2910,9 +3071,32 @@ class UpdateView(QWidget):
         export_btn.clicked.connect(lambda _checked=False, source=key: self._execute_export_csv(source))
         button_layout.addWidget(export_btn)
         button_layout.addStretch()
-        layout.addWidget(op_group)
+        if key == "daily":
+            daily_row2_layout.addStretch()
+            op_vbox.addLayout(button_layout)
+            op_vbox.addLayout(daily_row2_layout)
+            daily_role_hint = QLabel(
+                "分工說明：「手動下載此資料源」抓取 TWSE 和 TPEX、同步日價並增量計算技術指標；"
+                "「背景補齊 TPEX + 技術指標」僅補齊 TPEX，並以獨立程序同步日價和計算技術指標。"
+            )
+            daily_role_hint.setWordWrap(True)
+            daily_role_hint.setProperty("role", "muted")
+            daily_role_hint.setStyleSheet("font-size: 11px;")
+            op_vbox.addWidget(daily_role_hint)
+        else:
+            layout.addWidget(op_group)
 
         if key == "daily":
+            layout.addWidget(op_group)
+            self.daily_tab_ohlc_status_label = QLabel(
+                "OHLC 完整度檢查：尚未執行。",
+                self,
+            )
+            self.daily_tab_ohlc_status_label.setObjectName("daily_tab_ohlc_status_label")
+            self.daily_tab_ohlc_status_label.setWordWrap(True)
+            _set_update_status_tone(self.daily_tab_ohlc_status_label, "info")
+            layout.addWidget(self.daily_tab_ohlc_status_label)
+
             self.tpex_background_status_label = QLabel(
                 "TPEX 背景任務：尚未啟動｜尚未產生狀態檔",
                 self,
@@ -2930,7 +3114,7 @@ class UpdateView(QWidget):
             danger_layout = QVBoxLayout(danger_group)
             danger_layout.setSpacing(6)
 
-            danger_desc = QLabel("注意：強制重新合併將完全忽略現有合併結果，並重新讀取 daily_price/ 底下的所有 CSV 檔案寫入資料庫。\n此操作耗時較長，通常僅在資料庫損毀或修復資料時使用。")
+            danger_desc = QLabel("強制重新合併會忽略既有合併結果並重建股價合併 CSV，再將可用日檔逐鍵同步至 SQLite。此操作可能耗時較長，不能保證修復缺失的來源資料。")
             danger_desc.setProperty("role", "muted")
             danger_desc.setStyleSheet("font-size: 11px;")
             danger_desc.setWordWrap(True)
@@ -2940,9 +3124,8 @@ class UpdateView(QWidget):
             self.force_merge_btn.setProperty("variant", "danger")
             self.force_merge_btn.setToolTip(
                 "【強制重新合併所有每日股價】\n"
-                "高風險操作！忽略資料庫中已有的合併狀態，全量掃描並重新將\n"
-                "raw/daily_price/ 底下的所有歷史股價 CSV 檔案重新寫入資料庫的 daily_prices 表。\n"
-                "可能需要非常長的時間，通常僅在資料庫損毀或需要完全修復重整數據時使用。"
+                "重建合併 CSV，並將可用日檔逐鍵同步到 daily_prices。\n"
+                "不會重建 SQLite 索引，也不能保證補齊缺少的日檔。"
             )
             self.force_merge_btn.clicked.connect(self._execute_force_merge)
 
@@ -3723,6 +3906,18 @@ class UpdateView(QWidget):
             )
             self._sync_dates(source_name)
 
+    def _refresh_date_range_preview(self) -> None:
+        """重新整理全部資料分頁的工作日更新區間預覽。"""
+        preview = getattr(self, "all_date_range_preview_label", None)
+        if preview is None or not hasattr(self, "end_date") or not hasattr(self, "lookback_days"):
+            return
+        try:
+            start_date, end_date = self._get_selected_date_range()
+            lookback_days = int(self.lookback_days.value())
+            preview.setText(f"區間：{start_date} ～ {end_date}（最近 {lookback_days} 個工作日）")
+        except Exception:
+            preview.setText("")
+
     def _sync_dates(self, source_name: str):
         """同步不同分頁的日期範圍元件"""
         try:
@@ -3736,11 +3931,17 @@ class UpdateView(QWidget):
             target_days = lookback_widget.value()
 
             # 同步全域變數 (供底層業務代碼使用)
-            self.end_date.setDate(target_date)
-            self.lookback_days.setValue(target_days)
+            if self.end_date is not end_date_widget:
+                self.end_date.blockSignals(True)
+                self.end_date.setDate(target_date)
+                self.end_date.blockSignals(False)
+            if self.lookback_days is not lookback_widget:
+                self.lookback_days.blockSignals(True)
+                self.lookback_days.setValue(target_days)
+                self.lookback_days.blockSignals(False)
 
-            # 同步其他分頁的元件
-            for name in ["daily", "market", "industry", "broker_branch"]:
+            # 同步其他分頁（包含「全部資料」）的元件
+            for name in ["all", "daily", "market", "industry", "broker_branch"]:
                 if name == source_name:
                     continue
 
@@ -3756,6 +3957,7 @@ class UpdateView(QWidget):
                     other_days.blockSignals(True)
                     other_days.setValue(target_days)
                     other_days.blockSignals(False)
+            self._refresh_date_range_preview()
         except Exception as exc:
             self._log(f"日期範圍同步失敗（{source_name}）：{exc}")
 
@@ -3786,6 +3988,12 @@ class UpdateView(QWidget):
         self.content_stack.setCurrentIndex(row)
         key = self._nav_items[row][0]
 
+        show_footer = key != "db_inspector"
+        if hasattr(self, "sqlite_sync_status_label"):
+            self.sqlite_sync_status_label.setVisible(show_footer)
+        if hasattr(self, "log_group"):
+            self.log_group.setVisible(show_footer)
+
         if key == "daily":
             self.daily_radio.setChecked(True)
         elif key == "market":
@@ -3806,7 +4014,11 @@ class UpdateView(QWidget):
             self._check_source_detail(key)
 
     def _check_data_status(self):
-        """檢查數據狀態"""
+        """檢查數據狀態（防止重複點擊重入）"""
+        if self._status_check_worker is not None:
+            is_running = getattr(self._status_check_worker, "isRunning", None)
+            if callable(is_running) and is_running():
+                return
         try:
             self.check_status_btn.setEnabled(False)
             self.check_status_btn.setText("檢查中...")
@@ -3816,12 +4028,18 @@ class UpdateView(QWidget):
                 return self._get_overview_status()
 
             worker = self._start_worker(TaskWorker(check_task))
+            self._status_check_worker = worker
             worker.finished.connect(self._on_status_checked)
             worker.error.connect(self._on_status_error)
+            if hasattr(worker, "cancelled"):
+                worker.cancelled.connect(
+                    lambda: self._on_status_error("狀態檢查已取消")
+                )
             self._attach_worker_cleanup(worker)
             worker.start()
 
         except Exception as e:
+            self._status_check_worker = None
             QMessageBox.critical(self, "錯誤", f"檢查數據狀態失敗：\n{str(e)}")
             self.check_status_btn.setEnabled(True)
             self.check_status_btn.setText("檢查數據狀態")
@@ -3835,11 +4053,31 @@ class UpdateView(QWidget):
 
         self.check_daily_ohlc_btn.setEnabled(False)
         self.check_daily_ohlc_btn.setText("檢查中…")
-        self.daily_ohlc_check_status_label.setText(
+        daily_btn = getattr(self, "daily_tab_check_ohlc_btn", None)
+        if daily_btn is not None:
+            daily_btn.setEnabled(False)
+            daily_btn.setText("檢查中…")
+
+        running_text = (
             "狀態：全庫檢查執行中；尚未取得結果。\n"
             f"{_DAILY_OHLC_SCOPE_LIMITATION}"
         )
+        self.daily_ohlc_check_status_label.setText(running_text)
         _set_update_status_tone(self.daily_ohlc_check_status_label, "info")
+        daily_lbl = getattr(self, "daily_tab_ohlc_status_label", None)
+        if daily_lbl is not None:
+            daily_lbl.setText(running_text)
+            _set_update_status_tone(daily_lbl, "info")
+
+        if not self._has_active_write_worker() and not self.has_running_background_process():
+            self._active_update_operation = "全庫 OHLC 檢查"
+            self._active_update_start_date = ""
+            self._active_update_end_date = ""
+            self._render_manual_update_summary(
+                "running",
+                message="正在執行全庫 daily_prices OHLC 欄位檢查…",
+            )
+        self._log("開始執行全庫 daily_prices OHLC 欄位檢查")
 
         check_method = getattr(
             self.update_service, "check_daily_prices_ohlc_completeness", None
@@ -3873,18 +4111,30 @@ class UpdateView(QWidget):
         self._daily_ohlc_worker = None
         self.check_daily_ohlc_btn.setEnabled(True)
         self.check_daily_ohlc_btn.setText("全庫 OHLC 檢查")
+        daily_btn = getattr(self, "daily_tab_check_ohlc_btn", None)
+        if daily_btn is not None:
+            daily_btn.setEnabled(True)
+            daily_btn.setText("全庫 OHLC 檢查")
 
     def _render_daily_ohlc_check_unknown(
         self, reason: str, *, checked_at: str = "未知（未提供）"
     ) -> None:
-        self.daily_ohlc_check_status_label.setText(
+        unknown_text = (
             "狀態：未知\n"
             f"檢查時間：{checked_at}\n"
             "範圍：SQLite daily_prices 全表既有列（列數未知）\n"
             f"原因：{reason}\n"
             f"{_DAILY_OHLC_SCOPE_LIMITATION}"
         )
+        self.daily_ohlc_check_status_label.setText(unknown_text)
         _set_update_status_tone(self.daily_ohlc_check_status_label, "warning")
+        daily_lbl = getattr(self, "daily_tab_ohlc_status_label", None)
+        if daily_lbl is not None:
+            daily_lbl.setText(unknown_text)
+            _set_update_status_tone(daily_lbl, "warning")
+        if getattr(self, "_active_update_operation", "") == "全庫 OHLC 檢查":
+            self._render_manual_update_summary("failed", message=f"未知（{reason}）")
+        self._log(f"全庫 OHLC 檢查未知：{reason}")
 
     @staticmethod
     def _daily_ohlc_count(value: Any) -> int | None:
@@ -4050,6 +4300,22 @@ class UpdateView(QWidget):
         else:
             self.daily_ohlc_check_status_label.setText(text)
             _set_update_status_tone(self.daily_ohlc_check_status_label, tone)
+            daily_lbl = getattr(self, "daily_tab_ohlc_status_label", None)
+            if daily_lbl is not None:
+                daily_lbl.setText(text)
+                _set_update_status_tone(daily_lbl, tone)
+            first_line = text.splitlines()[0].strip() if text else "完成"
+            summary_status = (
+                "success"
+                if tone == "success"
+                else ("failed" if tone == "error" else "partial")
+            )
+            if getattr(self, "_active_update_operation", "") == "全庫 OHLC 檢查":
+                self._render_manual_update_summary(
+                    summary_status,
+                    message=f"{first_line}（詳見分頁與技術狀態列）",
+                )
+            self._log(f"全庫 OHLC 檢查完成：{first_line}")
         self._finish_daily_ohlc_check()
 
     def _on_daily_ohlc_check_error(self, error_msg: str) -> None:
@@ -5727,7 +5993,7 @@ class UpdateView(QWidget):
             card.setPlainText(self._format_status_card_text(key, value))
 
     @staticmethod
-    def _add_update_details(layout: QVBoxLayout, group: QGroupBox, title: str) -> QPushButton:
+    def _add_update_details(layout: QVBoxLayout, group: QWidget, title: str) -> QPushButton:
         """只收合呈現；既有阻擋條件與操作 callback 保留。"""
         button = QPushButton(f"展開：{title}")
         button.setCheckable(True)
@@ -5780,6 +6046,7 @@ class UpdateView(QWidget):
 
     def _on_status_checked(self, status: Dict[str, Any]):
         """數據狀態檢查完成"""
+        self._status_check_worker = None
         self.check_status_btn.setEnabled(True)
         self.check_status_btn.setText("檢查數據狀態")
         selections = []
@@ -5841,6 +6108,7 @@ class UpdateView(QWidget):
 
     def _on_status_error(self, error_msg: str):
         """數據狀態檢查出錯"""
+        self._status_check_worker = None
         self.check_status_btn.setEnabled(True)
         self.check_status_btn.setText("檢查數據狀態")
         self._render_update_impact({"data_update_timeline": {"status": "error"}})
@@ -6322,10 +6590,8 @@ class UpdateView(QWidget):
         cancellation_callback=None,
     ) -> Dict[str, Any]:
         """執行保守的一鍵安全更新流程，供 UI worker 與測試共用，保持向後相容"""
-        use_sqlite = getattr(self.update_service.config, "use_sqlite", False)
-        mode = "quick" if use_sqlite else "safe"
         return self._run_update_all(
-            mode=mode,
+            mode="safe",
             progress_callback=progress_callback,
             cancellation_callback=cancellation_callback,
         )
@@ -6492,15 +6758,9 @@ class UpdateView(QWidget):
         self._active_update_type = update_type
         self._active_update_operation = self._get_update_type_name(str(update_type))
 
-        # 獲取查找範圍
-        end_date = self.end_date.date().toString("yyyy-MM-dd")
+        # 獲取查找範圍（與快速／安全更新一致，採工作日區間）
+        start_date, end_date = self._get_selected_date_range()
         lookback_days = self.lookback_days.value()
-
-        # 計算開始日期（從結束日期往前推）
-        from datetime import datetime, timedelta
-        end_date_obj = datetime.strptime(end_date, "%Y-%m-%d")
-        start_date_obj = end_date_obj - timedelta(days=lookback_days)
-        start_date = start_date_obj.strftime("%Y-%m-%d")
         self._active_update_start_date = start_date
         self._active_update_end_date = end_date
 
@@ -6526,7 +6786,7 @@ class UpdateView(QWidget):
         # 清空日誌
         self.log_text.clear()
         self._log(f"開始更新 {self._get_update_type_name(update_type)}")
-        self._log(f"查找範圍：{start_date} 至 {end_date}（最近 {lookback_days} 天）")
+        self._log(f"查找範圍：{start_date} 至 {end_date}（最近 {lookback_days} 個工作日）")
         self._log(f"說明：系統會在該範圍內查找缺失的日期並下載，合併時會合併所有數據")
 
         # 創建 Worker 任務
@@ -6679,15 +6939,18 @@ class UpdateView(QWidget):
         """執行強制重新合併所有數據"""
         if self._reject_busy_write("強制合併每日資料"):
             return
-        data_root = getattr(getattr(self, "config", None), "data_root", None) or "{DATA_ROOT}"
+        data_root = (
+            getattr(getattr(self.update_service, "config", None), "data_root", None)
+            or getattr(getattr(self, "config", None), "data_root", None)
+            or "{DATA_ROOT}"
+        )
         msg_box = QMessageBox(self)
         msg_box.setIcon(QMessageBox.Warning)
         msg_box.setWindowTitle("確認強制合併")
-        msg_box.setText("強制重新合併所有每日股價會重建 SQLite 匯入與索引。")
+        msg_box.setText("強制重新合併會重建股價合併 CSV，並同步可用日檔。")
         msg_box.setInformativeText(
-            "此操作會重新讀取 CSV 並重建每日股價相關 SQLite 資料，可能需要較長時間。"
-            f"\n\n強制合併是針對 SQLite 資料庫重新進行 CSV 匯入與索引建立，"
-            f"不應亦不會修改或刪除 {data_root} 底下的 raw CSV 原始檔案，以保障資料安全性。"
+            "此操作會重新讀取日檔並逐鍵同步 SQLite，可能需要較長時間；不會重建索引。"
+            f"\n\n不會修改或刪除 {data_root} 底下的 raw CSV 原始檔案。"
             "\n\n建議在執行前確認近期備份狀態；若只是測試取消流程，請按「取消」。"
         )
         cancel_button = msg_box.addButton("取消", QMessageBox.RejectRole)
@@ -6703,6 +6966,9 @@ class UpdateView(QWidget):
         """執行合併操作（內部方法）"""
         if self._reject_busy_write("強制合併每日資料" if force_all else "合併每日資料"):
             return
+        self._active_update_operation = "強制重新合併每日股價" if force_all else "合併每日股價"
+        self._active_update_start_date = ""
+        self._active_update_end_date = ""
         # 禁用按鈕
         if force_all:
             self.force_merge_btn.setEnabled(False)
@@ -6719,8 +6985,10 @@ class UpdateView(QWidget):
         self.progress_label.setVisible(True)
         if force_all:
             self.progress_label.setText("正在強制重新合併所有每日股票數據...")
+            self._render_manual_update_summary("running", message="正在強制重新合併每日股價…", progress=0)
         else:
             self.progress_label.setText("正在合併每日股票數據...")
+            self._render_manual_update_summary("running", message="正在合併每日股價…", progress=0)
 
         # 清空日誌
         self.log_text.clear()
@@ -6735,30 +7003,12 @@ class UpdateView(QWidget):
             logger = logging.getLogger(__name__)
             try:
                 logger.info(f"[UpdateView] 開始執行合併任務: force_all={force_all}")
-                kwargs: dict[str, Any] = {"force_all": force_all}
-                if cancel_callback is not None:
-                    try:
-                        parameters = inspect.signature(self.update_service.merge_daily_data).parameters.values()
-                    except (TypeError, ValueError):
-                        parameters = ()
-                    if any(
-                        parameter.name in {"cancel_callback", "cancellation_callback"}
-                        or parameter.kind is inspect.Parameter.VAR_KEYWORD
-                        for parameter in parameters
-                    ):
-                        kwargs["cancel_callback"] = cancel_callback
-                if progress_callback is not None:
-                    try:
-                        parameters = inspect.signature(self.update_service.merge_daily_data).parameters.values()
-                    except (TypeError, ValueError):
-                        parameters = ()
-                    if any(
-                        parameter.name == "progress_callback"
-                        or parameter.kind is inspect.Parameter.VAR_KEYWORD
-                        for parameter in parameters
-                    ):
-                        kwargs["progress_callback"] = progress_callback
-                result = self.update_service.merge_daily_data(**kwargs)
+                result = run_daily_merge_and_sync(
+                    self.update_service,
+                    force_all=force_all,
+                    progress_callback=progress_callback,
+                    cancellation_callback=cancel_callback,
+                )
                 logger.info(f"[UpdateView] 合併任務完成: success={result.get('success', False)}")
                 return result
             except Exception as e:
@@ -6780,20 +7030,27 @@ class UpdateView(QWidget):
         """每日資料合併進度更新。"""
 
         displayed = self._set_progress(message, progress)
+        self._render_manual_update_summary("running", message=message, progress=displayed)
         self._log(f"[每日合併 {displayed}%] {message}")
 
     def _on_merge_finished(self, result: Dict[str, Any]):
         """合併完成"""
         self._invalidate_detail_cache()
+        if result.get("sqlite_sync") is not None:
+            self._set_sqlite_sync_status(result.get("sqlite_sync"))
         # 恢復按鈕
         self.merge_btn.setEnabled(True)
-        self.merge_btn.setText("合併每日數據")
+        self.merge_btn.setText("合併每日股價")
         self.force_merge_btn.setEnabled(True)
-        self.force_merge_btn.setText("強制重新合併")
+        self.force_merge_btn.setText("強制重新合併所有每日股價")
 
         # 隱藏進度條
         self.progress_bar.setVisible(False)
         self.progress_label.setVisible(False)
+        self._render_manual_update_summary(
+            "success" if result.get("success", False) else "failed",
+            result=result,
+        )
 
         # 顯示結果
         if result.get('success', False):
@@ -6839,13 +7096,14 @@ class UpdateView(QWidget):
 
         # 恢復按鈕
         self.merge_btn.setEnabled(True)
-        self.merge_btn.setText("合併每日數據")
+        self.merge_btn.setText("合併每日股價")
         self.force_merge_btn.setEnabled(True)
-        self.force_merge_btn.setText("強制重新合併")
+        self.force_merge_btn.setText("強制重新合併所有每日股價")
 
         # 隱藏進度條
         self.progress_bar.setVisible(False)
         self.progress_label.setVisible(False)
+        self._render_manual_update_summary("error", message=error_msg)
 
         # 顯示錯誤
         self._log(f"錯誤：{error_msg}")
@@ -6877,6 +7135,10 @@ class UpdateView(QWidget):
         if reply != QMessageBox.Yes:
             return
 
+        self._active_update_operation = "合併券商分點"
+        self._active_update_start_date = ""
+        self._active_update_end_date = ""
+
         # 禁用按鈕
         self.merge_broker_branch_btn.setEnabled(False)
         self.merge_broker_branch_btn.setText("合併中...")
@@ -6888,6 +7150,7 @@ class UpdateView(QWidget):
         self.progress_bar.setValue(0)
         self.progress_label.setVisible(True)
         self.progress_label.setText("正在合併券商分點資料...")
+        self._render_manual_update_summary("running", message="正在合併券商分點資料…", progress=0)
 
         # 清空日誌
         self.log_text.clear()
@@ -6899,30 +7162,11 @@ class UpdateView(QWidget):
             logger = logging.getLogger(__name__)
             try:
                 logger.info(f"[UpdateView] 開始執行券商分點資料合併任務")
-                kwargs: dict[str, Any] = {}
-                if cancel_callback is not None:
-                    try:
-                        parameters = inspect.signature(self.update_service.merge_broker_branch_data).parameters.values()
-                    except (TypeError, ValueError):
-                        parameters = ()
-                    if any(
-                        parameter.name in {"cancel_callback", "cancellation_callback"}
-                        or parameter.kind is inspect.Parameter.VAR_KEYWORD
-                        for parameter in parameters
-                    ):
-                        kwargs["cancel_callback"] = cancel_callback
-                if progress_callback is not None:
-                    try:
-                        parameters = inspect.signature(self.update_service.merge_broker_branch_data).parameters.values()
-                    except (TypeError, ValueError):
-                        parameters = ()
-                    if any(
-                        parameter.name == "progress_callback"
-                        or parameter.kind is inspect.Parameter.VAR_KEYWORD
-                        for parameter in parameters
-                    ):
-                        kwargs["progress_callback"] = progress_callback
-                result = self.update_service.merge_broker_branch_data(**kwargs)
+                result = run_broker_branch_merge_and_sync(
+                    self.update_service,
+                    progress_callback=progress_callback,
+                    cancellation_callback=cancel_callback,
+                )
                 logger.info(f"[UpdateView] 券商分點資料合併任務完成: success={result.get('success', False)}")
                 return result
             except Exception as e:
@@ -6943,18 +7187,25 @@ class UpdateView(QWidget):
         """券商分點合併進度更新。"""
 
         displayed = self._set_progress(message, progress)
+        self._render_manual_update_summary("running", message=message, progress=displayed)
         self._log(f"[券商分點合併 {displayed}%] {message}")
 
     def _on_merge_broker_branch_finished(self, result: Dict[str, Any]):
         """券商分點資料合併完成"""
         self._invalidate_detail_cache()
+        if result.get("sqlite_sync") is not None:
+            self._set_sqlite_sync_status(result.get("sqlite_sync"))
         # 恢復按鈕
         self.merge_broker_branch_btn.setEnabled(True)
-        self.merge_broker_branch_btn.setText("合併券商分點資料")
+        self.merge_broker_branch_btn.setText("合併券商分點")
 
         # 隱藏進度條
         self.progress_bar.setVisible(False)
         self.progress_label.setVisible(False)
+        self._render_manual_update_summary(
+            "success" if result.get("success", False) else "failed",
+            result=result,
+        )
 
             # 顯示結果
         if result.get('success', False):
@@ -6996,11 +7247,12 @@ class UpdateView(QWidget):
         self._invalidate_detail_cache()
         # 恢復按鈕
         self.merge_broker_branch_btn.setEnabled(True)
-        self.merge_broker_branch_btn.setText("合併券商分點資料")
+        self.merge_broker_branch_btn.setText("合併券商分點")
 
         # 隱藏進度條
         self.progress_bar.setVisible(False)
         self.progress_label.setVisible(False)
+        self._render_manual_update_summary("error", message=error_msg)
 
         # 顯示錯誤
         self._log(f"錯誤：{error_msg}")
@@ -7058,6 +7310,10 @@ class UpdateView(QWidget):
         if reply != QMessageBox.Yes:
             return
 
+        self._active_update_operation = "計算技術指標"
+        self._active_update_start_date = ""
+        self._active_update_end_date = ""
+
         # 禁用按鈕
         self.calculate_tech_btn.setEnabled(False)
         self.calculate_tech_btn.setText("計算中...")
@@ -7074,6 +7330,11 @@ class UpdateView(QWidget):
         self.log_text.clear()
         mode_text = "強制全量更新" if force_all else "增量更新"
         stock_text = f"股票：{target_stock}" if target_stock else "股票：全部"
+        self._render_manual_update_summary(
+            "running",
+            message=f"正在計算技術指標（{mode_text}，{stock_text}）…",
+            progress=0,
+        )
         self._log(f"開始計算技術指標（{mode_text}，{stock_text}）")
 
         # 創建 Worker 任務（使用 ProgressTaskWorker 支持進度回調）
@@ -7126,6 +7387,7 @@ class UpdateView(QWidget):
     def _on_tech_progress(self, message: str, progress: int):
         """技術指標計算進度更新"""
         displayed = self._set_progress(message, progress)
+        self._render_manual_update_summary("running", message=message, progress=displayed)
         self._log(f"[進度 {displayed}%] {message}")
 
     def _on_tech_calculate_finished(self, result: Dict[str, Any]):
@@ -7138,6 +7400,10 @@ class UpdateView(QWidget):
         # 隱藏進度條
         self.progress_bar.setVisible(False)
         self.progress_label.setVisible(False)
+        self._render_manual_update_summary(
+            "success" if result.get("success", False) else "failed",
+            result=result,
+        )
 
         # 顯示結果
         if result.get('success', False):
@@ -7170,10 +7436,13 @@ class UpdateView(QWidget):
             )
 
             QMessageBox.information(self, "計算完成", detail_message)
+            self._check_source_detail("technical", force=True)
+            self._check_data_status()
         else:
             message = result.get('message', '計算失敗')
             self._log(f"計算失敗：{message}")
             QMessageBox.warning(self, "計算失敗", message)
+            self._check_source_detail("technical", force=True)
 
     def _on_tech_calculate_error(self, error_msg: str):
         """技術指標計算出錯"""
@@ -7185,6 +7454,7 @@ class UpdateView(QWidget):
         # 隱藏進度條
         self.progress_bar.setVisible(False)
         self.progress_label.setVisible(False)
+        self._render_manual_update_summary("error", message=error_msg)
 
         # 顯示錯誤
         self._log(f"錯誤：{error_msg}")

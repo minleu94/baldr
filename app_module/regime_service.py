@@ -57,6 +57,23 @@ class RegimeService:
                 history_path = Path(config.resolve_output_path("")) / "regime_history.json"
                 self._regime_history_store = RegimeHistoryStore(history_path)
     
+    def for_taiex_research(self) -> "RegimeService":
+        """提供手動研究頁的獨立狀態，輸入只接受明示的加權指數。"""
+        provider = self.market_frame_provider
+
+        def taiex_frame() -> pd.DataFrame:
+            if provider is None:
+                raise ValueError("加權指數來源未設定")
+            frame = provider()
+            if "指數名稱" not in frame.columns:
+                raise ValueError("來源沒有指數名稱，無法確認為 TAIEX")
+            rows = frame.loc[frame["指數名稱"].eq("TAIEX")].copy()
+            if rows.empty:
+                raise ValueError("來源沒有 TAIEX 行情")
+            return rows
+
+        return RegimeService(self.config, market_frame_provider=taiex_frame)
+
     def detect_regime(
         self,
         date: str = None,

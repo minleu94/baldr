@@ -1,17 +1,22 @@
 """完整已保存 H20 母體的研究列表與 exact 返回；主工作區由中央接線。"""
 from __future__ import annotations
 
+from decimal import Decimal
+
 from PySide6.QtCore import Qt, Signal
-from PySide6.QtGui import QCloseEvent, QTextOption
+from PySide6.QtGui import QCloseEvent, QColor, QTextOption
 from PySide6.QtWidgets import (
-    QAbstractItemView, QComboBox, QLabel, QPlainTextEdit, QPushButton,
-    QTableWidget, QTableWidgetItem, QVBoxLayout, QSizePolicy, QWidget,
+    QAbstractItemView, QBoxLayout, QComboBox, QFrame, QHBoxLayout, QHeaderView,
+    QLabel, QPlainTextEdit, QPushButton, QSizePolicy, QTableWidget,
+    QTableWidgetItem, QVBoxLayout, QWidget,
 )
 
 from app_module.recommendation.personal_h20_research_cohort import (
     PersonalH20ResearchCohort, PersonalH20ResearchRow, PersonalH20ResearchSelection,
     sort_personal_h20_research_rows,
 )
+from ui_qt.theme import MIDNIGHT_ANALYST
+from ui_qt.widgets.theme_widgets import CollapsibleSectionPanel
 
 
 class PersonalH20ResearchWidget(QWidget):
@@ -23,8 +28,37 @@ class PersonalH20ResearchWidget(QWidget):
         self._cohort: PersonalH20ResearchCohort | None = None
         self._closing = False
         self._bookmark_busy = False
+
+        header_card = QFrame(self)
+        header_card.setObjectName("personalH20HeaderCard")
+        header_card.setStyleSheet(
+            f"QFrame#personalH20HeaderCard {{ background: {MIDNIGHT_ANALYST.surface_2}; "
+            f"border: 1px solid {MIDNIGHT_ANALYST.border}; "
+            f"border-radius: {MIDNIGHT_ANALYST.radius_panel}px; }}"
+        )
+        header_layout = QVBoxLayout(header_card)
+        header_layout.setContentsMargins(12, 10, 12, 10)
+        header_layout.setSpacing(6)
+
         self.summary_label = QLabel("請讀取明確指定的原保存 H20 manifest。")
         self.summary_label.setWordWrap(True)
+        self.summary_label.setStyleSheet(
+            f"color: {MIDNIGHT_ANALYST.text_primary}; font-size: 10.5pt; font-weight: 700;"
+        )
+        header_layout.addWidget(self.summary_label)
+
+        self.limit_label = QLabel(
+            "H20 gross 是未扣成本的20交易日模型預測毛報酬，不是勝率或機率，也不是實際報酬。\n"
+            "效果尚未成熟；成本後有效性未證明。高預測不代表值得買，不授自動交易。"
+        )
+        self.limit_label.setWordWrap(True)
+        self.limit_label.setStyleSheet(
+            f"color: {MIDNIGHT_ANALYST.warning}; background: {MIDNIGHT_ANALYST.surface_1}; "
+            f"border: 1px solid {MIDNIGHT_ANALYST.border}; border-left: 4px solid {MIDNIGHT_ANALYST.warning}; "
+            "border-radius: 5px; padding: 6px 10px; font-size: 9pt;"
+        )
+        header_layout.addWidget(self.limit_label)
+
         self.error_detail_heading = QLabel("本次核驗錯誤明細（完整文字，可選取複製）")
         self.error_detail_heading.setWordWrap(True)
         self.error_detail_heading.setVisible(False)
@@ -36,8 +70,14 @@ class PersonalH20ResearchWidget(QWidget):
         self.error_detail.setWordWrapMode(QTextOption.WrapMode.WrapAtWordBoundaryOrAnywhere)
         self.error_detail.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.error_detail.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
-        self.error_detail.setMinimumHeight(96)
+        self.error_detail.setMinimumHeight(80)
         self.error_detail.setVisible(False)
+        header_layout.addWidget(self.error_detail_heading)
+        header_layout.addWidget(self.error_detail)
+
+        self.scope_section = CollapsibleSectionPanel(
+            "來源身份與 SHA256 指紋（點擊展開檢視或複製）", collapsed=True, parent=self
+        )
         self.scope_heading = QLabel("來源身份（完整內容，可選取複製）")
         self.scope_heading.setWordWrap(True)
         self.scope_text = QPlainTextEdit("尚無已核保存母體")
@@ -49,30 +89,95 @@ class PersonalH20ResearchWidget(QWidget):
         self.scope_text.setWordWrapMode(QTextOption.WrapMode.WrapAtWordBoundaryOrAnywhere)
         self.scope_text.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.scope_text.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
-        self.scope_text.setMinimumHeight(96)
-        self.limit_label = QLabel("H20 gross 是未扣成本的20交易日預測，不是勝率或機率。\n"
-            "效果尚未成熟；成本後有效性未證明。高預測不代表值得買，不授自動交易。")
-        self.limit_label.setWordWrap(True)
-        self.sort_combo = QComboBox()
+        self.scope_text.setMinimumHeight(76)
+        self.scope_section.content_layout.addWidget(self.scope_heading)
+        self.scope_section.content_layout.addWidget(self.scope_text)
+        header_layout.addWidget(self.scope_section)
+
+        # 中段：左側全寬排序表 + 右側選中個股核驗檢視卡
+        self._body_split = QBoxLayout(QBoxLayout.Direction.LeftToRight)
+        self._body_split.setSpacing(10)
+
+        left_card = QFrame(self)
+        left_card.setObjectName("personalH20TableCard")
+        left_card.setStyleSheet(
+            f"QFrame#personalH20TableCard {{ background: {MIDNIGHT_ANALYST.surface_2}; "
+            f"border: 1px solid {MIDNIGHT_ANALYST.border}; "
+            f"border-radius: {MIDNIGHT_ANALYST.radius_panel}px; }}"
+        )
+        left_layout = QVBoxLayout(left_card)
+        left_layout.setContentsMargins(10, 10, 10, 10)
+        left_layout.setSpacing(8)
+
+        sort_row = QHBoxLayout()
+        sort_row.setSpacing(8)
+        sort_label = QLabel("排序方向：", left_card)
+        self.sort_combo = QComboBox(left_card)
         self.sort_combo.addItems(["預測毛報酬由高到低", "預測毛報酬由低到高"])
-        self.table = QTableWidget(0, 7)
-        self.table.setHorizontalHeaderLabels(["股票", "H20 毛報酬（bp）", "狀態", "決策日", "來源日", "特徵截至", "原因"])
+        direction_legend = QLabel("紅正／綠負（僅為模型 20 日未扣成本預測）", left_card)
+        direction_legend.setStyleSheet(f"color: {MIDNIGHT_ANALYST.text_muted}; font-size: 8.5pt;")
+        sort_row.addWidget(sort_label)
+        sort_row.addWidget(self.sort_combo)
+        sort_row.addStretch(1)
+        sort_row.addWidget(direction_legend)
+        left_layout.addLayout(sort_row)
+
+        self.table = QTableWidget(0, 8, left_card)
+        self.table.setHorizontalHeaderLabels(
+            ["股票", "H20 毛報酬（bp）", "換算 20 日毛報酬（未扣成本預測）", "狀態", "決策日", "來源日", "特徵截至", "原因"]
+        )
         self.table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
         self.table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
         self.table.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
         self.table.setSortingEnabled(False)
-        self.diagnostic_text = QPlainTextEdit()
+        self.table.horizontalHeader().setStretchLastSection(True)
+        self.table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Interactive)
+        self.table.setAlternatingRowColors(True)
+        left_layout.addWidget(self.table, 1)
+
+        right_card = QFrame(self)
+        right_card.setObjectName("personalH20InspectorCard")
+        right_card.setStyleSheet(
+            f"QFrame#personalH20InspectorCard {{ background: {MIDNIGHT_ANALYST.surface_2}; "
+            f"border: 1px solid {MIDNIGHT_ANALYST.border}; "
+            f"border-radius: {MIDNIGHT_ANALYST.radius_panel}px; }}"
+        )
+        right_layout = QVBoxLayout(right_card)
+        right_layout.setContentsMargins(12, 10, 12, 10)
+        right_layout.setSpacing(8)
+        inspector_title = QLabel("選股預測核驗與缺失原因", right_card)
+        inspector_title.setStyleSheet(f"color: {MIDNIGHT_ANALYST.text_primary}; font-size: 10.5pt; font-weight: 700;")
+        right_layout.addWidget(inspector_title)
+
+        self.diagnostic_text = QPlainTextEdit(right_card)
         self.diagnostic_text.setObjectName("personalH20RowDiagnostic")
         self.diagnostic_text.setReadOnly(True)
-        self.diagnostic_text.setPlaceholderText("選取一列可查看完整來源核驗原因與修復前置條件。")
+        self.diagnostic_text.setPlaceholderText("於左側點選一列股票，查看完整來源核驗狀態、預測數值與缺失前置條件。")
         self.diagnostic_text.setMaximumBlockCount(80)
-        self.research_button = QPushButton("研究選取股票")
+        right_layout.addWidget(self.diagnostic_text, 1)
+
+        actions_row = QHBoxLayout()
+        actions_row.setSpacing(8)
+        self.research_button = QPushButton("研究選取股票", right_card)
+        self.research_button.setProperty("variant", "primary")
         self.research_button.setEnabled(False)
-        self.bookmark_button = QPushButton("收藏原保存 H20 研究")
+        self.bookmark_button = QPushButton("收藏原保存 H20 研究", right_card)
+        self.bookmark_button.setProperty("variant", "secondary")
         self.bookmark_button.setAccessibleName("收藏所選原保存 H20 研究")
         self.bookmark_button.setEnabled(False)
-        self.bookmark_status_label = QLabel("收藏會保存此版本的來源身份；不保存交易建議或重新計算預測。")
+        actions_row.addWidget(self.research_button)
+        actions_row.addWidget(self.bookmark_button)
+        actions_row.addStretch(1)
+        right_layout.addLayout(actions_row)
+
+        self.bookmark_status_label = QLabel("收藏只保存此版本的來源身份；不保存交易建議或重算預測。", right_card)
         self.bookmark_status_label.setWordWrap(True)
+        self.bookmark_status_label.setStyleSheet(f"color: {MIDNIGHT_ANALYST.text_muted}; font-size: 8.5pt;")
+        right_layout.addWidget(self.bookmark_status_label)
+
+        self._body_split.addWidget(left_card, 3)
+        self._body_split.addWidget(right_card, 2)
+
         for label in (
             self.summary_label,
             self.error_detail_heading,
@@ -84,29 +189,23 @@ class PersonalH20ResearchWidget(QWidget):
             label_policy.setHorizontalPolicy(QSizePolicy.Policy.Ignored)
             label.setSizePolicy(label_policy)
             label.setMinimumWidth(0)
-        error_detail_policy = self.error_detail.sizePolicy()
-        error_detail_policy.setHorizontalPolicy(QSizePolicy.Policy.Ignored)
-        self.error_detail.setSizePolicy(error_detail_policy)
-        self.error_detail.setMinimumWidth(0)
-        scope_policy = self.scope_text.sizePolicy()
-        scope_policy.setHorizontalPolicy(QSizePolicy.Policy.Ignored)
-        self.scope_text.setSizePolicy(scope_policy)
-        self.scope_text.setMinimumWidth(0)
+        for text_edit in (self.error_detail, self.scope_text, self.diagnostic_text):
+            policy = text_edit.sizePolicy()
+            policy.setHorizontalPolicy(QSizePolicy.Policy.Ignored)
+            text_edit.setSizePolicy(policy)
+            text_edit.setMinimumWidth(0)
         self.table.setMinimumWidth(0)
         self.table.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
         table_policy = self.table.sizePolicy()
         table_policy.setHorizontalPolicy(QSizePolicy.Policy.Ignored)
         self.table.setSizePolicy(table_policy)
-        self.diagnostic_text.setMinimumWidth(0)
-        diagnostic_policy = self.diagnostic_text.sizePolicy()
-        diagnostic_policy.setHorizontalPolicy(QSizePolicy.Policy.Ignored)
-        self.diagnostic_text.setSizePolicy(diagnostic_policy)
+
         layout = QVBoxLayout(self)
-        for widget in (self.summary_label, self.error_detail_heading, self.error_detail,
-                       self.scope_heading, self.scope_text, self.limit_label, self.sort_combo,
-                       self.table, self.diagnostic_text, self.research_button, self.bookmark_button,
-                       self.bookmark_status_label):
-            layout.addWidget(widget)
+        layout.setContentsMargins(8, 8, 8, 8)
+        layout.setSpacing(8)
+        layout.addWidget(header_card, 0)
+        layout.addLayout(self._body_split, 1)
+
         widget_policy = self.sizePolicy()
         widget_policy.setHorizontalPolicy(QSizePolicy.Policy.Ignored)
         self.setSizePolicy(widget_policy)
@@ -116,6 +215,12 @@ class PersonalH20ResearchWidget(QWidget):
         self.table.itemDoubleClicked.connect(self._request_item)
         self.research_button.clicked.connect(self._request_current)
         self.bookmark_button.clicked.connect(self._request_bookmark)
+
+    def resizeEvent(self, event) -> None:  # noqa: N802
+        super().resizeEvent(event)
+        self._body_split.setDirection(
+            QBoxLayout.Direction.TopToBottom if self.width() < 860 else QBoxLayout.Direction.LeftToRight
+        )
 
     def clear_error_summary_text(self) -> None:
         """清除舊錯誤並隱藏明細，避免一般狀態留下空白區域。"""
@@ -149,10 +254,14 @@ class PersonalH20ResearchWidget(QWidget):
             raise ValueError("personal_h20_research_widget_complete_cohort_required")
         sort_personal_h20_research_rows(cohort)
         self._cohort = cohort
-        self.summary_label.setText(f"已保存 H20 研究母體：{len(cohort.symbols)} 股｜決策日 {cohort.decision_date}\n"
-            "排序僅涵蓋此原 manifest 成員；缺件保留未知，不代表全市場。")
-        self.scope_text.setPlainText(f"模型 {cohort.candidate_id}｜cycle {cohort.cycle_id}\n"
-            f"contract {cohort.contract_hash}\nmanifest {cohort.manifest_path}\nraw pin {cohort.manifest_sha256}")
+        self.summary_label.setText(
+            f"已保存 H20 研究母體：{len(cohort.symbols)} 股｜決策日 {cohort.decision_date}"
+            f"｜模型 {cohort.candidate_id}｜排序僅涵蓋此原 manifest 成員，缺件保留未知（不代表全市場）。"
+        )
+        self.scope_text.setPlainText(
+            f"模型 {cohort.candidate_id}｜cycle {cohort.cycle_id}\n"
+            f"contract {cohort.contract_hash}\nmanifest {cohort.manifest_path}\nraw pin {cohort.manifest_sha256}"
+        )
         self._render()
 
     def _selection(self, row: PersonalH20ResearchRow) -> PersonalH20ResearchSelection:
@@ -162,6 +271,19 @@ class PersonalH20ResearchWidget(QWidget):
             cohort.contract_hash, cohort.cycle_id, row.symbol, row.sample_id,
             row.prediction_id, row.capture_sha256)
 
+    @staticmethod
+    def _format_bp_percent(bp: int | None) -> tuple[str, str]:
+        if bp is None or isinstance(bp, bool):
+            return "未知（不補0）", MIDNIGHT_ANALYST.text_muted
+        pct = Decimal(bp).scaleb(-2)
+        color = (
+            MIDNIGHT_ANALYST.market_up if bp > 0
+            else MIDNIGHT_ANALYST.market_down if bp < 0
+            else MIDNIGHT_ANALYST.market_flat
+        )
+        arrow = "▲ " if bp > 0 else "▼ " if bp < 0 else ""
+        return f"{arrow}{pct:+.2f}%", color
+
     def _render(self, *_args: object) -> None:
         if self._closing or self._cohort is None:
             return
@@ -170,17 +292,29 @@ class PersonalH20ResearchWidget(QWidget):
         rows = sort_personal_h20_research_rows(self._cohort, descending=self.sort_combo.currentIndex() == 0)
         self.table.setRowCount(len(rows))
         for index, row in enumerate(rows):
-            values = (row.symbol, str(row.gross_return_bp) if row.gross_return_bp is not None else "—",
-                "可核原預測" if row.status == "available" else "未知", row.decision_date,
-                row.source_date or "未知", row.feature_as_of_date or "未知", row.reason)
+            bp_text = str(row.gross_return_bp) if row.gross_return_bp is not None else "—"
+            pct_text, pct_color = self._format_bp_percent(row.gross_return_bp)
+            status_text = "可核原預測" if row.status == "available" else "未知"
+            values = (
+                row.symbol, bp_text, pct_text, status_text, row.decision_date,
+                row.source_date or "未知", row.feature_as_of_date or "未知", row.reason,
+            )
             for column, value in enumerate(values):
                 item = QTableWidgetItem(value)
                 item.setData(Qt.ItemDataRole.UserRole, self._selection(row))
                 item.setData(Qt.ItemDataRole.UserRole + 1, row)
-                item.setToolTip(f"sample {row.sample_id}\nprediction {row.prediction_id}\n"
+                if column == 2:
+                    item.setForeground(QColor(pct_color))
+                    item.setTextAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+                elif column == 1:
+                    item.setTextAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+                item.setToolTip(
+                    f"sample {row.sample_id}\nprediction {row.prediction_id}\n"
                     f"capture {row.capture_path}\nraw {row.capture_sha256}\n"
-                    f"完整原因：{row.reason or '原 reader 未提供文字原因'}")
+                    f"完整原因：{row.reason or '原 reader 未提供文字原因'}"
+                )
                 self.table.setItem(index, column, item)
+        self.table.resizeColumnsToContents()
         self.table.setCurrentItem(None)
         self.research_button.setEnabled(False)
         self.bookmark_button.setEnabled(False)
@@ -223,9 +357,15 @@ class PersonalH20ResearchWidget(QWidget):
     @staticmethod
     def _row_diagnostic(row: PersonalH20ResearchRow) -> str:
         """呈現可複製的原保存 reader 原因與修復前置條件。"""
+        pct_text = (
+            f"{Decimal(row.gross_return_bp).scaleb(-2):+.2f}%（{row.gross_return_bp} bp；未扣成本模型預測，非實際報酬或勝率）"
+            if row.gross_return_bp is not None and not isinstance(row.gross_return_bp, bool)
+            else "未知（不以 0 填補）"
+        )
         lines = [
             f"股票：{row.symbol}",
             f"狀態：{'原保存預測已核驗' if row.status == 'available' else '未知；研究操作停用'}",
+            f"20 日模型預測毛報酬：{pct_text}",
             f"決策日：{row.decision_date}",
             f"來源日：{row.source_date or '未知'}",
             f"特徵截至：{row.feature_as_of_date or '未知'}",

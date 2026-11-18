@@ -16,19 +16,30 @@ class _VisibleState:
     def setVisible(self, visible: bool) -> None:
         self.visible = visible
 
+    def setEnabled(self, enabled: bool) -> None:
+        self.enabled = enabled
+
+    def setToolTip(self, text: str) -> None:
+        self.tooltip = text
+
 
 class _UpdateViewHarness:
     _monthly_revenue_diagnostic_display = staticmethod(
         UpdateView._monthly_revenue_diagnostic_display
     )
+    _invalidate_monthly_revenue_preview = UpdateView._invalidate_monthly_revenue_preview
 
     def __init__(self) -> None:
         self.progress_bar = _VisibleState()
         self.progress_label = _VisibleState()
+        self.monthly_revenue_apply_btn = _VisibleState()
         self.logs: list[str] = []
         self.summaries: list[dict[str, Any]] = []
         self.enabled_states: list[bool] = []
         self.cache_invalidations = 0
+
+    def _monthly_revenue_input_signature(self) -> None:
+        return None
 
     def _invalidate_detail_cache(self) -> None:
         self.cache_invalidations += 1

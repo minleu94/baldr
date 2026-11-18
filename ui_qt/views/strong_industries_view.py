@@ -144,9 +144,9 @@ class StrongIndustriesView(QWidget):
         )
         main_layout.addWidget(self.controls_scroll_area)
 
-        # 前 5 名強勢產業視覺橫條預覽
+        # 清單篩選與排序可能改變列順序，圖表呈現目前可見前五列。
         self.top_bars_preview_card = RankingTopBarsPreviewCard(
-            title="前 5 名強勢產業視覺排行",
+            title="目前清單前 5 列",
             direction="strong",
             entity_kind="industry",
             parent=self,
@@ -341,12 +341,26 @@ class StrongIndustriesView(QWidget):
         if available_columns:
             self.industries_model.setVisibleColumns(available_columns)
         self.industries_table.setModel(self.industries_model)
+        self._sync_top_bars_preview()
         if hasattr(self, "top_bars_preview_card"):
-            self.top_bars_preview_card.update_from_dataframe(df)
+            model = self.industries_model
+            self.top_bars_preview_card.watch_table_model(
+                model,
+                self._sync_top_bars_preview,
+                is_current=lambda source_model=model: self.industries_model is source_model,
+            )
 
         # 調整列寬
         self.industries_table.resizeColumnsToContents()
         return df
+
+    def _sync_top_bars_preview(self) -> None:
+        if hasattr(self, "top_bars_preview_card"):
+            self.top_bars_preview_card.sync_from_table_model(
+                self.industries_model,
+                unit_label="類",
+                empty_message="所選層級目前沒有可顯示的產業。",
+            )
 
     def _select_representative_row(self, index) -> None:
         if self.industries_model is None or not index.isValid():

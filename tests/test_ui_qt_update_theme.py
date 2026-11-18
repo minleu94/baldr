@@ -24,8 +24,8 @@ def test_update_view_subpages_use_shared_theme_roles_instead_of_local_light_styl
 
     assert view.nav_list.objectName() == "updateNavigation"
     assert view.quick_update_all_btn.property("variant") == "secondary"
-    assert view.safe_update_all_btn.property("variant") == "primary"
-    assert view.check_status_btn.property("variant") == "ghost"
+    assert view.safe_update_all_btn.property("variant") == "secondary"
+    assert view.check_status_btn.property("variant") == "primary"
 
     groups = view.findChildren(QGroupBox)
     assert groups

@@ -96,8 +96,7 @@ class BacktestConfigPanel(QWidget):
             f"color: {MIDNIGHT_ANALYST.text_secondary}; font-size: 12px;"
         )
         self.config_guided_summary_label = QLabel(
-            "先填必填項：標的／清單、日期、策略。資金與成本假設會保留在畫面上；"
-            "進階風控、參數、最佳化與驗證可按下方展開。"
+            "必填：標的／清單、日期與策略；資金成本保留於畫面，進階風控可按下方展開。"
         )
         self.config_guided_summary_label.setWordWrap(True)
         self.config_guided_summary_label.setAccessibleName("回測設定白話摘要")
@@ -922,7 +921,11 @@ class BacktestConfigPanel(QWidget):
         self.parallel_checkbox.setVisible(False)
 
         execution_group = QGroupBox("執行與下一步")
+        self.execution_group = execution_group
+        self._config_layout = config_layout
         execution_layout = QVBoxLayout()
+        execution_layout.setContentsMargins(8, 6, 8, 6)
+        execution_layout.setSpacing(6)
         execution_layout.addWidget(self.parallel_checkbox)
         self.execution_intent_label = QLabel()
         self.execution_intent_label.setWordWrap(True)

@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, Callable
 import math
 
 import pandas as pd
@@ -30,6 +30,10 @@ def _parse_numeric(value: Any) -> float | None:
     except ValueError:
         return None
     return num if math.isfinite(num) else None
+
+
+def _field_text(value: Any) -> str:
+    return str(value).strip() if pd.notna(value) else ""
 
 
 class RankingTopBarsPreviewCard(QFrame):
@@ -173,39 +177,86 @@ class RankingTopBarsPreviewCard(QFrame):
         )
         self.empty_label.show()
 
+    _PCT_COLUMNS = (
+        "漲幅%",
+        "跌幅%",
+        "漲跌幅%",
+        "漲跌%",
+        "5日漲幅%",
+        "20日漲幅%",
+        "5日跌幅%",
+        "20日跌幅%",
+        "5日超額%",
+        "20日超額%",
+        "原漲幅%",
+    )
+
+    def watch_table_model(
+        self,
+        model: Any,
+        on_changed: Callable[[], None],
+        *,
+        is_current: Callable[[], bool],
+    ) -> None:
+        """在目前表格模型排序或結構改變時同步更新預覽。"""
+
+        if model is None or not hasattr(model, "layoutChanged"):
+            return
+        model.layoutChanged.connect(
+            lambda *_args: on_changed() if is_current() else None
+        )
+
+    def sync_from_table_model(
+        self,
+        model: Any,
+        *,
+        unit_label: str = "筆",
+        empty_message: str | None = None,
+        empty_badge: str = "已載入空清單",
+    ) -> None:
+        """依目前表格模型的可見排序列更新前五列預覽。"""
+
+        if model is None or not hasattr(model, "getDataFrame"):
+            self.set_empty(empty_message)
+            return
+        frame = model.getDataFrame()
+        if frame is None or frame.empty:
+            self.set_empty(empty_message or f"目前清單沒有可顯示的資料。")
+            self.meta_badge.setText(empty_badge)
+            return
+        preferred_pct_col: str | None = None
+        sort_col = getattr(model, "_sort_column", -1)
+        visible_cols = getattr(model, "_visible_columns", ())
+        if isinstance(sort_col, int) and 0 <= sort_col < len(visible_cols):
+            candidate = str(visible_cols[sort_col])
+            if candidate in self._PCT_COLUMNS:
+                preferred_pct_col = candidate
+        scope_note = f"目前清單前 {min(5, len(frame))} 列／共 {len(frame)} {unit_label}"
+        self.update_from_dataframe(
+            frame,
+            scope_note=scope_note,
+            preferred_pct_col=preferred_pct_col,
+        )
+
     def update_from_dataframe(
         self,
         df: pd.DataFrame | None,
         *,
         scope_note: str = "",
+        preferred_pct_col: str | None = None,
     ) -> None:
         if df is None or df.empty:
             self.set_empty("已查詢，但目前條件下沒有可繪製的前 5 名資料。")
             return
-        if "排名" in df.columns and str(df.iloc[0].get("排名", "")).strip() in {"-", ""}:
+        if "排名" in df.columns and _field_text(df.iloc[0].get("排名")) == "-":
             self.set_empty()
             return
 
         top_df = df.head(5)
-        pct_col = next(
-            (
-                c
-                for c in (
-                    "漲幅%",
-                    "跌幅%",
-                    "漲跌幅%",
-                    "漲跌%",
-                    "5日漲幅%",
-                    "20日漲幅%",
-                    "5日跌幅%",
-                    "20日跌幅%",
-                    "5日超額%",
-                    "20日超額%",
-                )
-                if c in top_df.columns
-            ),
-            None,
-        )
+        if preferred_pct_col and preferred_pct_col in top_df.columns:
+            pct_col = preferred_pct_col
+        else:
+            pct_col = next((c for c in self._PCT_COLUMNS if c in top_df.columns), None)
         score_col = next(
             (c for c in ("評分", "5日超額%", "20日超額%", "相對大盤bp", "超額bp", "收盤價", "收盤指數") if c in top_df.columns),
             None,
@@ -236,19 +287,20 @@ class RankingTopBarsPreviewCard(QFrame):
                 slot["row"].hide()
                 continue
             series = top_df.iloc[idx]
-            rank_val = str(series.get("排名", idx + 1)).strip() or str(idx + 1)
+            rank_val = next((value for key in ("排名", "原排名", "原始名次")
+                             if (value := _field_text(series.get(key))) not in {"", "-"}), "")
             if self._entity_kind == "stock":
-                code = str(series.get("證券代號", "") or "").strip()
-                name = str(series.get("證券名稱", "") or "").strip()
+                code = _field_text(series.get("證券代號"))
+                name = _field_text(series.get("證券名稱"))
                 label = f"{code} {name}".strip() or "未知標的"
             else:
                 label = str(
-                    series.get("指數名稱")
-                    or series.get("產業名稱")
-                    or series.get("產業")
+                    _field_text(series.get("指數名稱"))
+                    or _field_text(series.get("產業名稱"))
+                    or _field_text(series.get("產業"))
                     or "未知產業"
                 ).strip()
-            slot["rank"].setText(f"#{rank_val}")
+            slot["rank"].setText(f"#{rank_val}" if rank_val else "—")
             slot["name"].setText(label)
 
             pct_num = _parse_numeric(series.get(pct_col)) if pct_col else None

@@ -305,15 +305,6 @@ def run_update_all(
                     ),
                 ),
                 (
-                    "同步合併每日資料至 SQLite",
-                    62,
-                    lambda: _invoke_with_optional_cancellation(
-                        update_service.sync_source_to_sqlite,
-                        "daily_data",
-                        cancellation_callback=cancellation_callback,
-                    ),
-                ),
-                (
                     "合併券商分點",
                     69,
                     lambda: _invoke_with_optional_progress(

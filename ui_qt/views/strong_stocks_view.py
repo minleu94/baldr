@@ -788,9 +788,17 @@ class StrongStocksView(SharedStockResearchMixin, QWidget):
                 self.top_bars_preview_card.set_empty("目前搜尋條件沒有符合的股票。" if query else "目前清單沒有可顯示的股票。")
                 self.top_bars_preview_card.meta_badge.setText("無符合資料" if query else "已載入空清單")
             else:
+                preferred_pct_col = None
+                sort_col = getattr(model, "_sort_column", -1)
+                visible_cols = getattr(model, "_visible_columns", ())
+                if isinstance(sort_col, int) and 0 <= sort_col < len(visible_cols):
+                    candidate = str(visible_cols[sort_col])
+                    if candidate in getattr(self.top_bars_preview_card, "_PCT_COLUMNS", ()):
+                        preferred_pct_col = candidate
                 self.top_bars_preview_card.update_from_dataframe(
                     visible_frame,
                     scope_note=f"目前清單前 {min(5, len(visible_frame))} 列／符合 {len(visible_frame)} 檔",
+                    preferred_pct_col=preferred_pct_col,
                 )
 
         matching_count = sum(matches)

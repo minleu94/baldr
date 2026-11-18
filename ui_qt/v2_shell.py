@@ -106,6 +106,9 @@ class ProductShell(QWidget):
             return
         if isinstance(value, tuple) and all(isinstance(entry, StockSearchEntry) for entry in value):
             self._stock_directory_entries = tuple(entry for entry in value if isinstance(entry, StockSearchEntry))
+            refresh = getattr(self.host, "_refresh_stock_lookup_watchlist", None)
+            if callable(refresh):
+                refresh()
 
     def _maybe_load_theme_catalog(self) -> None:
         view = self.host.industry_theme_map_view
@@ -245,9 +248,17 @@ class ProductShell(QWidget):
             if callable(select):
                 select(route_id)
         elif route_id in {"backtests", "performance"}:
-            panel = getattr(host.backtest_view, "result_panel", None)
-            if route_id == "performance" and panel is not None:
-                panel.focus_result_tab("registry")
+            bv = getattr(host, "backtest_view", None)
+            panel = getattr(bv, "result_panel", None)
+            set_collapsed = getattr(bv, "_set_config_panel_collapsed", None)
+            if route_id == "performance":
+                if callable(set_collapsed):
+                    set_collapsed(True)
+                if panel is not None:
+                    panel.focus_result_tab("registry")
+            elif route_id == "backtests":
+                if callable(set_collapsed):
+                    set_collapsed(False)
         elif route_id == "storage":
             view = getattr(host, "storage_overview_view", None)
             if view is not None:
@@ -269,6 +280,9 @@ class ProductShell(QWidget):
         elif route_id == "lookup":
             landing = getattr(host, "stock_lookup_landing", None)
             if landing is not None:
+                refresh_lookup = getattr(host, "_refresh_stock_lookup_watchlist", None)
+                if callable(refresh_lookup):
+                    refresh_lookup()
                 landing.query_edit.setFocus()
 
     def return_to_source(self) -> None:

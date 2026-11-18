@@ -7,8 +7,10 @@ from typing import Any, Callable
 
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (
+    QCheckBox,
     QComboBox,
     QFormLayout,
+    QFrame,
     QGroupBox,
     QHBoxLayout,
     QLabel,
@@ -21,6 +23,7 @@ from PySide6.QtWidgets import (
     QVBoxLayout,
     QWidget,
 )
+from ui_qt.theme import MIDNIGHT_ANALYST
 from ui_qt.widgets.theme_widgets import CollapsibleSectionPanel
 from ui_qt.workers.task_worker import TaskWorker
 
@@ -107,7 +110,12 @@ class StrategyLibraryView(QWidget):
         self.search_edit = QLineEdit()
         self.search_edit.setPlaceholderText("搜尋策略名稱、ID 或說明")
         self.strategy_list = QListWidget()
+        self.strategy_list.setSpacing(3)
+        self.strategy_list.setStyleSheet(
+            f"QListWidget::item {{ padding: 6px 8px; border-bottom: 1px solid {MIDNIGHT_ANALYST.border}; }}"
+        )
         left = QWidget()
+        left.setMinimumWidth(280)
         left_layout = QVBoxLayout(left)
         left_layout.setContentsMargins(0, 0, 0, 0)
         left_layout.addWidget(QLabel("已登記策略｜家族欄位未提供時不推定分類"))
@@ -139,6 +147,29 @@ class StrategyLibraryView(QWidget):
         self.retry_versions_button.clicked.connect(self._retry_saved_versions)
         version_status_row.addWidget(self.retry_versions_button)
         detail_layout.addLayout(version_status_row)
+        self.completeness_card = QFrame()
+        self.completeness_card.setObjectName("strategyCompletenessCard")
+        self.completeness_card.setStyleSheet(
+            f"QFrame#strategyCompletenessCard {{ background: {MIDNIGHT_ANALYST.surface_2}; "
+            f"border: 1px solid {MIDNIGHT_ANALYST.border}; border-radius: 6px; }}"
+        )
+        comp_layout = QVBoxLayout(self.completeness_card)
+        comp_layout.setContentsMargins(10, 8, 10, 8)
+        comp_layout.setSpacing(4)
+        self.completeness_summary_label = QLabel("請選取策略以檢核欄位完整度與影響範圍。")
+        self.completeness_summary_label.setObjectName("strategyCompletenessSummary")
+        self.completeness_summary_label.setWordWrap(True)
+        self.completeness_summary_label.setStyleSheet(
+            f"color: {MIDNIGHT_ANALYST.text_secondary}; font-size: 9pt;"
+        )
+        self.show_missing_fields_toggle = QCheckBox("展開未提供欄位明細")
+        self.show_missing_fields_toggle.setObjectName("strategyShowMissingFieldsToggle")
+        self.show_missing_fields_toggle.setChecked(False)
+        self.show_missing_fields_toggle.toggled.connect(lambda _c: self._sync_missing_row_visibility())
+        comp_layout.addWidget(self.completeness_summary_label)
+        comp_layout.addWidget(self.show_missing_fields_toggle)
+        detail_layout.addWidget(self.completeness_card)
+
         strategy_content_group = QGroupBox("策略內容與風險")
         self.strategy_content_group = strategy_content_group
         self.details = QFormLayout(strategy_content_group)
@@ -203,6 +234,7 @@ class StrategyLibraryView(QWidget):
         detail_pane_layout.setSpacing(6)
         detail_pane_layout.addWidget(detail_scroll, stretch=1)
         self.select_button = QPushButton("以此設定回測")
+        self.select_button.setProperty("variant", "primary")
         self.select_button.setEnabled(False)
         self.select_button.setToolTip("明確選取後只回傳策略 ID 與版本，不會執行回測或保存資料。")
         select_action_row = QHBoxLayout()
@@ -243,7 +275,7 @@ class StrategyLibraryView(QWidget):
         self.strategy_list.clear()
         for strategy_id, meta in strategies.items():
             label = str(meta.get("name") or strategy_id)
-            item = QListWidgetItem(f"{label}  ·  {strategy_id}")
+            item = QListWidgetItem(f"{label}\n{strategy_id}")
             item.setData(Qt.ItemDataRole.UserRole, strategy_id)
             item.setToolTip(_plain(meta.get("description")))
             self.strategy_list.addItem(item)
@@ -578,6 +610,8 @@ class StrategyLibraryView(QWidget):
         }
         for key, value in values.items():
             self.detail_labels[key].setText(_plain(value))
+        self._update_completeness_summary(values)
+        self._sync_missing_row_visibility()
         selectable = self._choice_can_apply(choice)
         self.select_button.setEnabled(selectable)
         self.select_button.setToolTip(
@@ -591,6 +625,62 @@ class StrategyLibraryView(QWidget):
         self.version_combo.setEnabled(False)
         for label in self.detail_labels.values():
             label.setText("未提供")
+        self.completeness_summary_label.setText("尚未載入策略欄位完整度。")
+        self._sync_missing_row_visibility()
+
+    def _update_completeness_summary(self, values: dict[str, Any]) -> None:
+        """清楚區分已定義項目與影響回測或判讀的缺漏欄位。"""
+        field_titles = {
+            "family": "策略家族",
+            "entry": "入場條件",
+            "exit": "出場條件",
+            "regime": "適用情境",
+            "risk_description": "風險與限制",
+            "required_features": "必要資料",
+            "data_assumptions": "資料假設",
+            "cost": "成本假設",
+            "qualification": "來源資格",
+        }
+        present = [
+            title for key, title in field_titles.items()
+            if _plain(values.get(key)) != "未提供"
+        ]
+        missing_rule = [
+            title for key, title in (
+                ("family", "策略家族"), ("entry", "入場條件"), ("exit", "出場條件"),
+                ("regime", "適用情境"), ("risk_description", "風險與限制"),
+            )
+            if _plain(values.get(key)) == "未提供"
+        ]
+        missing_bt = [
+            title for key, title in (
+                ("required_features", "必要資料"), ("data_assumptions", "資料假設"),
+                ("cost", "成本假設"), ("qualification", "來源資格"),
+            )
+            if _plain(values.get(key)) == "未提供"
+        ]
+        lines = []
+        if present:
+            lines.append("已提供：" + "、".join(present))
+        if missing_rule:
+            lines.append("判讀未提供（預設收合，不推定分類）：" + "、".join(missing_rule))
+        if missing_bt:
+            lines.append("影響回測／資格判讀之缺漏：" + "、".join(missing_bt) + "（前往回測前請依實際參數設定與檢查）。")
+        if not missing_rule and not missing_bt:
+            lines.append("所有核心說明與回測假設欄位均已提供。")
+        self.completeness_summary_label.setText("\n".join(lines))
+
+    def _sync_missing_row_visibility(self) -> None:
+        show_all = self.show_missing_fields_toggle.isChecked()
+        always_visible = {"strategy_id", "description", "qualification", "validation_status"}
+        for form in (self.details, self.qualification_details):
+            for key, label in self.detail_labels.items():
+                field_title_widget = form.labelForField(label)
+                if field_title_widget is None:
+                    continue
+                visible = show_all or (key in always_visible) or (label.text() != "未提供")
+                field_title_widget.setVisible(visible)
+                label.setVisible(visible)
 
     def _emit_selected_strategy(self) -> None:
         index = self.version_combo.currentIndex()

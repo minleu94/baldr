@@ -1513,7 +1513,10 @@ class WatchlistView(QWidget):
             status = getter()
         except Exception as exc:
             self.storage_status_label.setText(
-                f"觀察清單儲存狀態讀取失敗：{(str(exc).splitlines() or [type(exc).__name__])[0]}"
+                "觀察清單儲存狀態：目前無法確認儲存庫狀態（仍可瀏覽目前清單）。"
+            )
+            detail = (str(exc).splitlines() or [type(exc).__name__])[0]
+            self.storage_status_label.setToolTip(f"詳細狀態：{type(exc).__name__}: {detail}"
             )
             self.upgrade_storage_btn.setVisible(False)
             return

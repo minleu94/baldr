@@ -837,6 +837,14 @@ class SharedStockResearchMixin:
         self.stocks_table.setSortingEnabled(False)
         self.stocks_model = PandasTableModel(frame)
         self.stocks_table.setModel(self.stocks_model)
+        if hasattr(self, "top_bars_preview_card"):
+            if frame.empty:
+                self.top_bars_preview_card.set_empty("共用研究來源目前沒有可顯示的股票。")
+            else:
+                self.top_bars_preview_card.update_from_dataframe(
+                    frame,
+                    scope_note=f"共用快照前 {min(5, len(frame))} 列／共 {len(frame)} 檔",
+                )
         self.stocks_table.resizeColumnsToContents()
         summary, audit = shared_market_research_summary(read)
         self.source_scope_label.setText(
@@ -880,3 +888,5 @@ class SharedStockResearchMixin:
             pd.DataFrame(columns=SHARED_MARKET_COLUMNS)
         )
         self.stocks_table.setModel(self.stocks_model)
+        if hasattr(self, "top_bars_preview_card"):
+            self.top_bars_preview_card.set_empty()

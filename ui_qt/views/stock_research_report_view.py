@@ -26,6 +26,12 @@ from ui_qt.stock_research_visuals import (
     ResearchVisualGroup, fundamental_visuals, metric_visuals, flow_visuals, shareholding_tier_visuals,
 )
 from ui_qt.widgets.research_metric_chart import ResearchMetricChart
+from ui_qt.widgets.stock_research_tab_cards import (
+    FlowsVisualDashboard,
+    FundamentalPairedComparisonCard,
+    FundamentalSummaryStrip,
+    TechnicalDiagnosticsPanel,
+)
 from ui_qt.stock_research_chart_indicators import (
     DisplayIndicatorSeries,
     derive_display_indicators,
@@ -216,6 +222,7 @@ class StockReportTableModel(QAbstractTableModel):
         *,
         tooltips: Sequence[Sequence[str]] | None = None,
         numeric_columns: Sequence[int] = (),
+        foregrounds: Sequence[Sequence[str | None]] | None = None,
     ) -> None:
         super().__init__(parent)
         self._columns = tuple(columns)
@@ -226,6 +233,11 @@ class StockReportTableModel(QAbstractTableModel):
             else ()
         )
         self._numeric_columns = frozenset(int(column) for column in numeric_columns)
+        self._foregrounds = (
+            tuple(tuple(cell for cell in row) for row in foregrounds)
+            if foregrounds is not None
+            else ()
+        )
 
     def rowCount(self, parent: QModelIndex = QModelIndex()) -> int:  # noqa: N802
         return 0 if parent.isValid() else len(self._rows)
@@ -252,6 +264,10 @@ class StockReportTableModel(QAbstractTableModel):
             if index.column() in self._numeric_columns:
                 return Qt.AlignRight | Qt.AlignVCenter
             return Qt.AlignLeft | Qt.AlignVCenter
+        if role == Qt.ForegroundRole and index.row() < len(self._foregrounds):
+            fg_row = self._foregrounds[index.row()]
+            if index.column() < len(fg_row) and fg_row[index.column()]:
+                return QColor(str(fg_row[index.column()]))
         return None
 
     def headerData(
@@ -1083,6 +1099,7 @@ class StockResearchReportView(QWidget):
     rankBookmarkRequested = Signal(object)
     latestResearchRequested = Signal(object)
     readyToClose = Signal()
+    personalH20Requested = Signal(object)
 
     def __init__(
         self,
@@ -1224,6 +1241,16 @@ class StockResearchReportView(QWidget):
         self.identity_quote_layout.setContentsMargins(0, 0, 0, 0)
         self.identity_quote_layout.setSpacing(8)
         self.identity_quote_layout.addWidget(self.identity_label, 1)
+        self.context_scope_badge = QLabel("研究來源待載入｜行情日未知", self.identity_quote_row)
+        self.context_scope_badge.setObjectName("stockResearchContextScopeBadge")
+        self.context_scope_badge.setTextFormat(Qt.TextFormat.PlainText)
+        self.context_scope_badge.setWordWrap(True)
+        self.context_scope_badge.setStyleSheet(
+            f"color: {MIDNIGHT_ANALYST.text_secondary}; background: {MIDNIGHT_ANALYST.surface_2}; "
+            f"border: 1px solid {MIDNIGHT_ANALYST.border}; border-radius: 5px; "
+            "padding: 2px 8px; font-size: 8.5pt; font-weight: 600;"
+        )
+        self.identity_quote_layout.addWidget(self.context_scope_badge, 0, Qt.AlignmentFlag.AlignVCenter)
         self.quote_panel = QWidget(self.identity_quote_row)
         self.quote_panel.setObjectName("stockResearchQuotePanel")
         quote_layout = QVBoxLayout(self.quote_panel)
@@ -1262,19 +1289,44 @@ class StockResearchReportView(QWidget):
         self.section_selector = QComboBox(self.section_navigation_row)
         self.section_selector.setObjectName("stockResearchSectionSelector")
         self.section_selector.setAccessibleName("個股研究章節選擇")
-        for key, title in (
-            ("summary", "摘要／五問"),
-            ("price", "價格與技術"),
-            ("fundamental", "基本面與營收"),
-            ("flows", "籌碼與產業事件"),
-            ("position", "持倉與風險"),
-            ("decision", "Rule、ML 與歷史證據"),
-        ):
+        self._section_pill_buttons: dict[str, QPushButton] = {}
+        self._section_pill_bar = QWidget(self.section_navigation_row)
+        self._section_pill_bar.setObjectName("stockResearchSectionPillBar")
+        self._section_pill_bar.setMinimumWidth(0)
+        self._section_pill_bar.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
+        pill_layout = QHBoxLayout(self._section_pill_bar)
+        pill_layout.setContentsMargins(0, 0, 0, 0)
+        pill_layout.setSpacing(6)
+        section_specs = (
+            ("summary", "① 摘要與五問"),
+            ("price", "② 價格與技術"),
+            ("fundamental", "③ 基本面與營收"),
+            ("flows", "④ 籌碼與事件"),
+            ("position", "⑤ 持倉與退出"),
+            ("decision", "⑥ 策略／ML與稽核"),
+        )
+        for key, title in section_specs:
             self.section_selector.addItem(title, key)
+            pill = QPushButton(title, self._section_pill_bar)
+            pill.setObjectName(f"stockResearchSectionPill_{key}")
+            pill.setCheckable(True)
+            pill.setStyleSheet(
+                f"QPushButton {{ background: {MIDNIGHT_ANALYST.surface_2}; color: {MIDNIGHT_ANALYST.text_secondary}; "
+                f"border: 1px solid {MIDNIGHT_ANALYST.border}; border-radius: 12px; padding: 3px 11px; font-size: 9pt; }}"
+                f"QPushButton:hover {{ border-color: {MIDNIGHT_ANALYST.accent}; color: {MIDNIGHT_ANALYST.text_primary}; }}"
+                f"QPushButton:checked {{ background: {MIDNIGHT_ANALYST.surface_3}; color: {MIDNIGHT_ANALYST.text_primary}; "
+                f"border: 1.5px solid {MIDNIGHT_ANALYST.accent}; font-weight: 700; }}"
+            )
+            pill.clicked.connect(lambda _c=False, k=key: self.focus_section(k))
+            self._section_pill_buttons[key] = pill
+            pill_layout.addWidget(pill)
+        pill_layout.addStretch(1)
         self.section_selector.currentIndexChanged.connect(
             self._select_section_from_combo
         )
-        section_navigation_layout.addWidget(self.section_selector, 1)
+        section_navigation_layout.addWidget(self.section_selector, 0)
+        section_navigation_layout.addWidget(self._section_pill_bar, 1)
+        self._section_pill_bar.hide()
         self.main_chart_button = QPushButton("主圖", self.section_navigation_row)
         self.main_chart_button.setObjectName("stockResearchMainChartShortcut")
         self.main_chart_button.setAccessibleName("定位個股研究主圖")
@@ -1442,13 +1494,21 @@ class StockResearchReportView(QWidget):
             # 合併同一組操作，讓首屏高度留給圖表與證據，不建立第二套導航。
             root = self.layout()
             if root is not None:
-                root.setContentsMargins(8, 6, 8, 6)
-                root.setSpacing(4)
+                root.setContentsMargins(8, 4, 8, 4)
+                root.setSpacing(3)
             # 公司身份與報價同列；窄版會在 resizeEvent 改為直向排列。
             self.identity_label.setWordWrap(True)
+            self.identity_label.setStyleSheet(
+                "QLabel#stockResearchIdentity { font-size: 16pt; font-weight: 700; }"
+            )
+            self.quote_close_label.setStyleSheet(
+                "QLabel#stockResearchQuoteClose { font-size: 19pt; font-weight: 700; }"
+            )
             section_layout = self.section_navigation_row.layout()
             if isinstance(section_layout, QHBoxLayout):
-                section_layout.setStretch(section_layout.indexOf(self.section_selector), 1)
+                section_layout.setStretch(section_layout.indexOf(self._section_pill_bar), 1)
+            self.section_selector.hide()
+            self._section_pill_bar.show()
             self._rank_action_row.removeWidget(self.open_latest_rank_research_button)
             self._navigation_row.addWidget(self.open_latest_rank_research_button)
             QWidget.setTabOrder(self.return_button, self.open_latest_rank_research_button)
@@ -1517,8 +1577,8 @@ class StockResearchReportView(QWidget):
         available_width = container.width() if container is not None else self.width()
         margins = layout.contentsMargins()
         available_width -= margins.left() + margins.right()
-        # 卡片需要足夠空間同時閱讀日期／頻率、品質狀態與原值。
-        columns = 4 if available_width >= 1440 else 2 if available_width >= 720 else 1
+        # 卡片需要足夠空間同時閱讀日期／頻率、品質狀態與原值；1280 寬以上桌面版單列四卡入鏡。
+        columns = 4 if available_width >= 1100 else 2 if available_width >= 700 else 1
         if getattr(self, "_summary_facet_columns", None) == columns:
             return
         cards = []
@@ -1666,7 +1726,7 @@ class StockResearchReportView(QWidget):
                 chart.setMinimumHeight(320)
                 chart.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
                 chart.setObjectName("stockResearchOverviewChart")
-                self._overview_price_layout.insertWidget(0, chart)
+                self._overview_price_layout.insertWidget(1, chart, 1)
                 self.overview_chart = chart
             preview_points = _stock_chart_preview_points(payload.price_points)
             self.overview_chart.set_points(preview_points)
@@ -1694,8 +1754,10 @@ class StockResearchReportView(QWidget):
             (_price_chart_range_text(preview_points) if preview_points
              else "這份研究沒有可核驗價格；不借用最新行情補圖。")
             + f"\n{research_context}。{price_source_summary}。"
-            + "摘要預覽限近六個月；歷史價格不是即時報價或獲利預測。"
-            + "完整歷史與精確數值見價格與技術。"
+            + "摘要預覽限近六個月；歷史價格不是即時報價，完整歷史與指標見「開啟完整圖表」。"
+        )
+        self.overview_chart_caption.setToolTip(
+            f"{research_context}。{price_source_summary}。"
         )
         chart_source_accessible = (
             f"{research_context}。{price_source_summary}。"
@@ -1731,6 +1793,10 @@ class StockResearchReportView(QWidget):
         if source_label:
             return f"原研究來源：{_bounded_display_label(source_label)}"
         return "原研究版本未知"
+
+    @property
+    def loaded_request_context(self) -> ResearchStockContextDTO | None:
+        return self._loaded_request_context
 
     def focus_section(self, key: str) -> bool:
         """切到既有報告章節；main_chart 另定位同頁主圖。"""
@@ -1770,6 +1836,11 @@ class StockResearchReportView(QWidget):
         blocker = QSignalBlocker(self.section_selector)
         self.section_selector.setCurrentIndex(index)
         del blocker
+        active_key = str(self.section_selector.itemData(index) or "")
+        for key, pill in getattr(self, "_section_pill_buttons", {}).items():
+            pill_blocker = QSignalBlocker(pill)
+            pill.setChecked(key == active_key)
+            del pill_blocker
 
     def _create_page(self, page_id: str, title: str) -> None:
         inner = QWidget()
@@ -1800,7 +1871,8 @@ class StockResearchReportView(QWidget):
         self.summary_focus.setToolTip(
             "摘要只整理報告 DTO 已提供的證據；完整來源、代碼與歷史請開啟進階內容。"
         )
-        self.summary_focus.layout().setSpacing(7)
+        self.summary_focus.layout().setSpacing(5)
+        self.summary_focus.layout().setContentsMargins(8, 8, 8, 8)
         for label in (
             self.summary_focus.conclusion_label, self.summary_focus.evidence_label,
             self.summary_focus.change_label, self.summary_focus.risk_label,
@@ -1808,16 +1880,33 @@ class StockResearchReportView(QWidget):
             self.summary_focus.next_step_label,
         ):
             label.setTextFormat(Qt.TextFormat.PlainText)
-            label.setStyleSheet(f"color: {MIDNIGHT_ANALYST.text_primary}; font-size: 10.5pt;")
+            label.setStyleSheet(f"color: {MIDNIGHT_ANALYST.text_primary}; font-size: 9.5pt;")
+        for label in (
+            self.summary_focus.evidence_label,
+            self.summary_focus.risk_label,
+            self.summary_focus.change_label,
+            self.summary_focus.sufficiency_label,
+        ):
+            label.setMinimumWidth(0)
+            label.setStyleSheet(
+                f"color: {MIDNIGHT_ANALYST.text_primary}; background: {MIDNIGHT_ANALYST.surface_1}; "
+                f"border: 1px solid {MIDNIGHT_ANALYST.border}; border-radius: 6px; "
+                "padding: 4px 6px; font-size: 9pt;"
+            )
+        self.summary_focus.risk_label.setStyleSheet(
+            f"color: {MIDNIGHT_ANALYST.text_primary}; background: {MIDNIGHT_ANALYST.surface_1}; "
+            f"border: 1px solid {MIDNIGHT_ANALYST.warning}; border-left: 3px solid {MIDNIGHT_ANALYST.warning}; "
+            "border-radius: 6px; padding: 4px 6px; font-size: 9pt;"
+        )
         self.summary_focus.conclusion_label.setStyleSheet(
             f"color: {MIDNIGHT_ANALYST.text_primary}; background: {MIDNIGHT_ANALYST.surface_3}; "
             f"border: 1px solid {MIDNIGHT_ANALYST.accent}; border-left: 4px solid {MIDNIGHT_ANALYST.accent}; "
-            "border-radius: 8px; padding: 10px 12px; font-size: 14pt; font-weight: 700;"
+            "border-radius: 8px; padding: 8px 10px; font-size: 12pt; font-weight: 700;"
         )
         self.summary_focus.next_step_label.setStyleSheet(
             f"color: {MIDNIGHT_ANALYST.accent}; background: {MIDNIGHT_ANALYST.surface_1}; "
             f"border: 1px solid {MIDNIGHT_ANALYST.border}; border-left: 4px solid {MIDNIGHT_ANALYST.accent}; "
-            "border-radius: 6px; padding: 7px 9px; font-size: 10.5pt; font-weight: 700;"
+            "border-radius: 6px; padding: 5px 8px; font-size: 9.5pt; font-weight: 700;"
         )
         summary_layout = self.summary_focus.layout()
         for label in (
@@ -1861,11 +1950,18 @@ class StockResearchReportView(QWidget):
         self.overview_price_group = QGroupBox("價格走勢｜本報告價格資料")
         self.overview_price_group.setObjectName("stockResearchOverviewPrice")
         overview_price_layout = QVBoxLayout(self.overview_price_group)
+        overview_price_layout.setContentsMargins(8, 8, 8, 8)
+        overview_price_layout.setSpacing(6)
         self._overview_price_layout = overview_price_layout
         self.overview_chart: StockPriceChartWidget | None = None
+        chart_header_row = QHBoxLayout()
+        chart_header_row.setContentsMargins(0, 0, 0, 0)
+        chart_header_row.setSpacing(8)
         self.overview_chart_caption = self._wrapped_label("尚未載入同來源價格。")
-        overview_price_layout.addWidget(self.overview_chart_caption)
+        self.overview_chart_caption.setStyleSheet(f"color: {MIDNIGHT_ANALYST.text_secondary}; font-size: 9pt;")
+        chart_header_row.addWidget(self.overview_chart_caption, 1)
         self.overview_open_chart_button = QPushButton("開啟完整圖表")
+        self.overview_open_chart_button.setProperty("variant", "secondary")
         self.overview_open_chart_button.setObjectName(
             "stockResearchOverviewOpenFullChart"
         )
@@ -1878,15 +1974,14 @@ class StockResearchReportView(QWidget):
         self.overview_open_chart_button.clicked.connect(
             lambda: self.focus_section("main_chart")
         )
-        overview_price_layout.addWidget(
-            self.overview_open_chart_button, 0, Qt.AlignmentFlag.AlignLeft
-        )
+        chart_header_row.addWidget(self.overview_open_chart_button, 0, Qt.AlignmentFlag.AlignTop)
+        overview_price_layout.addLayout(chart_header_row)
         self.overview_return_label = self._wrapped_label(
             "報酬研究：尚無可核驗估計；不能判定獲利機率。"
         )
         self.overview_return_label.setObjectName("stockResearchOverviewReturn")
+        self.overview_return_label.setStyleSheet(f"color: {MIDNIGHT_ANALYST.text_secondary}; font-size: 9pt;")
         overview_price_layout.addWidget(self.overview_return_label)
-        overview_price_layout.addStretch()
         self.overview_price_group.hide()
         self.overview_layout.addWidget(self.overview_price_group, 3)
         self.overview_layout.addWidget(self.summary_focus, 2)
@@ -1958,6 +2053,12 @@ class StockResearchReportView(QWidget):
         self.personal_h20_label.setObjectName("stockResearchPersonalH20")
         self.personal_h20_label.setWordWrap(True)
         self.personal_h20_label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        self.personal_h20_load_button = QPushButton("核驗此股 H20 保存預測")
+        self.personal_h20_load_button.setObjectName("stockResearchLoadPersonalH20")
+        self.personal_h20_load_button.setToolTip("核驗可能需要讀取大型保存來源；不會重新訓練模型。")
+        self.personal_h20_load_button.setEnabled(False)
+        self.personal_h20_load_button.clicked.connect(self._request_personal_h20)
+        layout.addWidget(self.personal_h20_load_button)
 
         self.market_status_group = QGroupBox("當下上市／交易狀態（不作建議或排名）")
         self.market_status_group.setObjectName("stockResearchMarketStatusGroup")
@@ -2145,6 +2246,13 @@ class StockResearchReportView(QWidget):
     def set_stock_codes(self, stock_codes: Sequence[str]) -> None:
         self.stock_codes = tuple(str(code).strip() for code in stock_codes if str(code).strip())
         self._set_navigation_state()
+
+    def _request_personal_h20(self) -> None:
+        report = self._loaded_report
+        if (report is not None and not self._closing
+                and self._completed_report_request_id == self._request_id
+                and report.stock_code == self._active_code):
+            self.personalH20Requested.emit(report)
 
     def set_context(self, context: ResearchStockContextDTO) -> None:
         if self._saved_snapshot_only:
@@ -2675,6 +2783,7 @@ class StockResearchReportView(QWidget):
         self._request_id += 1
         self._reset_chart_history()
         self._completed_report_request_id = None
+        self.personal_h20_load_button.setEnabled(False)
         request_id = self._request_id
         self._active_code = code
         self.stock_search.setText(code)
@@ -3111,6 +3220,7 @@ class StockResearchReportView(QWidget):
         self._completed_report_request_id = None
         self._clear_saved_advice_summary()
         self._personal_h20_evidence = None
+        self.personal_h20_load_button.setEnabled(False)
         self.clear_personal_h20_price_chart()
         self.personal_h20_label.setToolTip("")
         self.personal_h20_label.setText("個人 H20 模型：等待此股受驗預測")
@@ -3146,6 +3256,7 @@ class StockResearchReportView(QWidget):
         )
         self._toggle_five_question_details(False)
         self._set_quote_summary("未知", "未知", "未知")
+        self.context_scope_badge.setText("研究來源待載入｜行情日未知")
         self.summary_questions_toggle.setChecked(False)
         self.header_details_toggle.setChecked(False)
         self.query_as_of_label.setText("本次研究查詢日（as_of）：未知")
@@ -3178,6 +3289,7 @@ class StockResearchReportView(QWidget):
         self._clear_saved_advice_summary()
         self.identity_label.setText(f"{code}｜尚無可用報告")
         self._set_quote_summary("未知", "未知", "未知")
+        self.context_scope_badge.setText("研究來源待載入｜行情日未知")
         self.personal_h20_label.setText("個人 H20 模型：目前無法核驗本股")
         self.query_as_of_label.setText("本次研究查詢日（as_of）：未知")
         self._set_five_question_summary(
@@ -3472,6 +3584,13 @@ class StockResearchReportView(QWidget):
         self._loaded_report = report
         self._personal_h20_evidence = None
         self.personal_h20_label.setText("個人 H20 模型：等待此股受驗預測")
+        self.personal_h20_load_button.setEnabled(True)
+        self.personal_h20_load_button.setVisible(
+            not self._saved_snapshot_only
+            and getattr(self.context, "source_kind", "") not in {
+                "personal_h20_research_bookmark", "personal_h20_saved_cohort",
+            }
+        )
         self._rendered_report_tabs = {"summary"}
         position_layout = self._reset_page("position")
         position_layout.addWidget(
@@ -3510,6 +3629,11 @@ class StockResearchReportView(QWidget):
             )
         else:
             self._set_quote_summary("未知", "未知", "未知")
+        latest_price_date = (report.price_points[-1].data_date if report.price_points else None) or "未知"
+        identity = self._overview_version_identity()
+        if identity == "目前一般個股研究":
+            identity = "一般個股查詢（非即時報價）"
+        self.context_scope_badge.setText(f"{identity}｜行情日 {latest_price_date}")
         self._render_market_status(report.market_status)
         self._render_official_attention(report.official_attention)
         self._summary_values["latest_price"].setText(_latest_price_text(report.price_points))
@@ -5119,10 +5243,11 @@ class StockResearchReportView(QWidget):
         history_label.setToolTip("\n".join(payload.limitations))
         layout.addWidget(history_label)
         if payload.price_points:
+            self._add_technical_metric_cards(layout, technical, latest_close=payload.price_points[-1].close_price)
             self._add_price_technical_table(layout, payload)
         else:
             layout.addWidget(self._missing_panel("沒有可顯示的價格資料；每日行情欄位未提供。"))
-        self._add_technical_metric_cards(layout, technical)
+            self._add_technical_metric_cards(layout, technical)
         layout.addStretch()
 
     def _add_price_technical_table(
@@ -5139,17 +5264,29 @@ class StockResearchReportView(QWidget):
             return _chart_moving_average_text(point.value if point is not None else None)
 
         table_points = tuple(reversed(payload.table_rows))
-        rows = tuple(
-            (
+        rows = []
+        foregrounds: list[tuple[str | None, ...]] = []
+        for point in table_points:
+            chg = point.change
+            if chg is not None and chg > 0:
+                chg_txt = f"▲ +{_chart_price_display_text(chg)}"
+                chg_fg: str | None = MIDNIGHT_ANALYST.market_up
+            elif chg is not None and chg < 0:
+                chg_txt = f"▼ {_chart_price_display_text(chg)}"
+                chg_fg = MIDNIGHT_ANALYST.market_down
+            else:
+                chg_txt = _chart_price_display_text(chg)
+                chg_fg = None
+            rows.append((
                 point.data_date,
                 _chart_price_display_text(point.close_price),
                 moving_average("MA20", point.data_date),
                 moving_average("MA60", point.data_date),
-                _chart_price_display_text(point.change),
+                chg_txt,
                 _chart_integer_text(point.volume),
-            )
-            for point in table_points
-        )
+            ))
+            foregrounds.append((None, None, None, None, chg_fg, None))
+        rows_tuple = tuple(rows)
         row_tooltips = []
         for point in table_points:
             details = [
@@ -5190,26 +5327,31 @@ class StockResearchReportView(QWidget):
         table = self._add_table(
             group_layout,
             ("資料日", "收盤", "MA20", "MA60", "漲跌", "成交量"),
-            rows,
+            rows_tuple,
             390,
             tooltips=tuple(row_tooltips),
             object_name="stockResearchPriceHistoryTable",
             numeric_columns=(1, 2, 3, 4, 5),
-            max_visible_rows=12,
+            max_visible_rows=6,
             balanced_columns=True,
+            foregrounds=tuple(foregrounds),
         )
-        table.setMaximumHeight(420)
+        table.setMaximumHeight(280)
         layout.addWidget(group)
 
     def _add_technical_metric_cards(
-        self, layout: QVBoxLayout, technical: StockTechnicalSnapshotDTO | None
+        self,
+        layout: QVBoxLayout,
+        technical: StockTechnicalSnapshotDTO | None,
+        *,
+        latest_close: Decimal | None = None,
     ) -> None:
         if technical is None:
             layout.addWidget(self._missing_panel("截至日期沒有可核對的技術指標快照。"))
             return
         indicators = tuple(getattr(technical, "indicators", ()) or ())
         group = QGroupBox(
-            f"最新技術指標快覽｜資料日 {technical.data_date or '未知'}"
+            f"結構化技術指標診斷｜資料日 {technical.data_date or '未知'}"
         )
         group.setObjectName("stockResearchTechnicalMetricCards")
         group.setToolTip(
@@ -5218,63 +5360,26 @@ class StockResearchReportView(QWidget):
             f"可得時間：{technical.available_at or '未知'}；"
             f"品質：{technical.quality or '未知'}。"
         )
-        cards_layout = QGridLayout(group)
-        cards_layout.setContentsMargins(8, 8, 8, 8)
-        cards_layout.setHorizontalSpacing(8)
-        cards_layout.setVerticalSpacing(8)
-        columns = 2 if self.width() < 840 else 3
-        for index, metric in enumerate(indicators):
-            card = QFrame(group)
-            card.setObjectName("stockResearchTechnicalMetricCard")
-            card.setFrameShape(QFrame.Shape.StyledPanel)
-            card.setStyleSheet(
-                f"QFrame#stockResearchTechnicalMetricCard {{ background: {MIDNIGHT_ANALYST.surface_2}; "
-                f"border: 1px solid {MIDNIGHT_ANALYST.border}; border-radius: 6px; }}"
-            )
-            card.setAccessibleName(f"技術指標 {metric.label} 卡片")
-            card.setToolTip(
-                f"指標代碼：{metric.key or '未提供'}；來源：{metric.source_id or technical.source_id or '未知'}；"
-                f"資料日：{metric.data_as_of or technical.data_date or '未知'}；"
-                f"可得時間：{metric.available_at or technical.available_at or '未知'}；"
-                f"品質：{metric.quality or '未知'}；"
-                f"原始數值：{_chart_exact_decimal_text(metric.value)}。"
-            )
-            card_layout = QVBoxLayout(card)
-            card_layout.setContentsMargins(10, 7, 10, 7)
-            card_layout.setSpacing(3)
-            name_label = QLabel(metric.label or metric.key)
-            name_label.setObjectName("stockResearchTechnicalMetricName")
-            name_label.setStyleSheet(f"color: {MIDNIGHT_ANALYST.text_secondary};")
-            value_label = QLabel(_technical_metric_text(metric))
-            value_label.setObjectName("stockResearchTechnicalMetricValue")
-            value_label.setWordWrap(True)
-            value_label.setStyleSheet(
-                f"color: {MIDNIGHT_ANALYST.text_primary}; font-weight: 700;"
-            )
-            status_label = QLabel(
-                f"{metric.data_as_of or technical.data_date or '日期未提供'}  ·  "
-                f"{_quality_label(metric.quality)}"
-            )
-            status_label.setObjectName("stockResearchTechnicalMetricStatus")
-            status_label.setWordWrap(True)
-            status_label.setStyleSheet(f"color: {MIDNIGHT_ANALYST.text_muted};")
-            card_layout.addWidget(name_label)
-            card_layout.addWidget(value_label)
-            card_layout.addWidget(status_label)
-            cards_layout.addWidget(card, index // columns, index % columns)
+        group_layout = QVBoxLayout(group)
+        group_layout.setContentsMargins(8, 8, 8, 8)
+        group_layout.setSpacing(6)
         if not indicators:
             empty = self._wrapped_label("本次快照未提供可顯示的指標列。")
             empty.setObjectName("stockResearchTechnicalMetricCardsEmpty")
-            cards_layout.addWidget(empty, 0, 0)
+            group_layout.addWidget(empty)
+        else:
+            panel = TechnicalDiagnosticsPanel(
+                technical,
+                latest_close,
+                quality_label_fn=_quality_label,
+                exact_text_fn=_chart_exact_decimal_text,
+                metric_text_fn=_technical_metric_text,
+                parent=group,
+            )
+            group_layout.addWidget(panel)
         limitations = technical.limitations
         if limitations:
-            cards_layout.addWidget(
-                self._wrapped_label(_join_or_missing(limitations, "")),
-                max(1, (len(indicators) + columns - 1) // columns),
-                0,
-                1,
-                columns,
-            )
+            group_layout.addWidget(self._wrapped_label(_join_or_missing(limitations, "")))
         layout.addWidget(group)
 
     def _add_chart_marker_details(
@@ -5327,25 +5432,48 @@ class StockResearchReportView(QWidget):
     def _render_fundamental(self, report: StockResearchReportDTO) -> None:
         layout = self._reset_page("fundamental")
         layout.addWidget(self._section_heading("基本面／營收財報", report, "fundamental"))
-        visual_groups = fundamental_visuals(report)
-        visible_visual_groups = self._add_research_visuals(
-            layout, visual_groups,
-            "目前沒有單位與期間基礎足以繪圖的原觀測；可查閱下方原表，不能據此判定營收趨勢。",
-        )
         for message in _fundamental_missing_source_notices(report.sources):
             layout.addWidget(self._wrapped_label(message))
+
+        latest_rev, rev_ambiguous = _latest_monthly_revenue_observation(report.fundamentals)
+        valuations = tuple(item for item in report.fundamentals if item.kind == "valuation")
+        layout.addWidget(
+            FundamentalSummaryStrip(
+                latest_revenue=latest_rev,
+                revenue_text=_metric_text(latest_rev) if latest_rev is not None else "目前缺件",
+                revenue_ambiguous=rev_ambiguous,
+                comparisons=report.fundamental_comparisons,
+                valuations=valuations,
+                comparison_value_fn=_comparison_value_text,
+                parent=self,
+            )
+        )
+
+        visual_groups = fundamental_visuals(report)
+        visual_split = QHBoxLayout()
+        visual_split.setSpacing(8)
+        left_visual_col = QVBoxLayout()
+        left_visual_col.setContentsMargins(0, 0, 0, 0)
+        visible_visual_groups = self._add_research_visuals(
+            left_visual_col, visual_groups,
+            "目前沒有單位與期間基礎足以繪圖的原觀測；可查閱下方原表，不能據此判定營收趨勢。",
+        )
+        visual_split.addLayout(left_visual_col, 3)
+
         represented: set[tuple[str, str, str, str]] = set()
         if report.fundamental_comparisons:
             comparisons = report.fundamental_comparisons
-            first = comparisons[0]
-            layout.addWidget(self._wrapped_label(
-                f"半年比較：{first.current_period}／{first.prior_period}；本版比較可用時間：{first.available_at}。"
-                "營收看同比%，利潤率看百分點差；只供目前研究。"))
-            comparison_rows = tuple((item.label, _comparison_value_text(item.current_value, item.value_unit),
-                _comparison_value_text(item.prior_value, item.value_unit), _comparison_value_text(item.change_value, item.change_unit)) for item in comparisons)
-            comparison_tips = tuple(tuple(item.note for _ in range(4)) for item in comparisons)
-            self._add_table(layout, ("項目", first.current_period, first.prior_period, "同比變化"), comparison_rows, 220, tooltips=comparison_tips)
+            visual_split.addWidget(
+                FundamentalPairedComparisonCard(
+                    comparisons,
+                    comparison_value_fn=_comparison_value_text,
+                    parent=self,
+                ),
+                2,
+            )
             represented = {(item.current_source_id, item.current_source_version, item.metric_name, item.current_period) for item in comparisons}
+        layout.addLayout(visual_split)
+
         source_details = QWidget()
         source_details.setObjectName("fundamentalSourceDetails")
         source_layout = QVBoxLayout(source_details)
@@ -5372,7 +5500,6 @@ class StockResearchReportView(QWidget):
         remaining = tuple(item for item in report.fundamentals if (item.source_id, item.source_version, item.metric_name, item.period) not in represented)
         monthly = tuple(item for item in remaining if item.kind == "monthly_revenue")
         if monthly:
-            layout.addWidget(self._wrapped_label("月營收（目前研究；與半年財報分開）"))
             monthly_table_layout = layout
             monthly_table_details: QWidget | None = None
             if _monthly_revenue_rows_have_visible_chart(monthly, visible_visual_groups):
@@ -5432,12 +5559,23 @@ class StockResearchReportView(QWidget):
             )
             for item in remaining
         )
+        raw_drawer = CollapsibleSectionPanel(
+            f"展開完整財報原表、可得時間與口徑稽核（{len(rows)} 筆）",
+            collapsed=True,
+        )
+        raw_drawer.setObjectName("fundamentalRawDetailsDrawer")
+        if report.fundamental_comparisons:
+            first = report.fundamental_comparisons[0]
+            comparison_rows = tuple((item.label, _comparison_value_text(item.current_value, item.value_unit),
+                _comparison_value_text(item.prior_value, item.value_unit), _comparison_value_text(item.change_value, item.change_unit)) for item in report.fundamental_comparisons)
+            comparison_tips = tuple(tuple(item.note for _ in range(4)) for item in report.fundamental_comparisons)
+            self._add_table(raw_drawer.content_layout, ("項目", first.current_period, first.prior_period, "同比變化"), comparison_rows, 200, tooltips=comparison_tips)
         if rows:
-            self._add_table(layout, ("類型", "項目", "期間", "資料日", "公告日", "資料可得時間", "值", "品質", "版本"),
-                rows, 420, tooltips=value_tooltips)
-        layout.addWidget(source_toggle)
-        layout.addWidget(source_details)
-        layout.addWidget(
+            self._add_table(raw_drawer.content_layout, ("類型", "項目", "期間", "資料日", "公告日", "資料可得時間", "值", "品質", "版本"),
+                rows, 360, tooltips=value_tooltips)
+        raw_drawer.content_layout.addWidget(source_toggle)
+        raw_drawer.content_layout.addWidget(source_details)
+        raw_drawer.content_layout.addWidget(
             self._wrapped_label(
                 "已核單位的金額才顯示幣別及原披露單位；百萬元整數不表示個位元精度。來源單位未核或金額無法解析時，值欄明示不可用，原件仍保留。"
                 "值欄提示說明期間基礎、基礎核實與特徵彙總資格。"
@@ -5447,6 +5585,7 @@ class StockResearchReportView(QWidget):
                 "現況快照沒有原公告日，不作歷史回測證據；各項資料日期可能不同。"
             )
         )
+        layout.addWidget(raw_drawer)
         layout.addStretch()
 
     def _render_flows(self, report: StockResearchReportDTO) -> None:
@@ -5494,6 +5633,42 @@ class StockResearchReportView(QWidget):
             (*primary_groups, *secondary_groups),
             "目前沒有同日、同來源且已知單位的籌碼數值可繪圖；原表仍可查。",
         )
+        detail_tabs = QTabWidget(detail_panel)
+        detail_tabs.setObjectName("stockResearchFlowDetailTabs")
+
+        inst_tab = QWidget()
+        inst_tab_layout = QVBoxLayout(inst_tab)
+        inst_tab_layout.setContentsMargins(4, 4, 4, 4)
+        inst_tab_layout.addWidget(
+            self._render_metric_group(
+                "法人資料",
+                report.institutional,
+                missing_text="目前沒有法人資料；不補零。",
+            )
+        )
+        detail_tabs.addTab(inst_tab, "法人原表")
+
+        cred_tab = QWidget()
+        cred_tab_layout = QVBoxLayout(cred_tab)
+        cred_tab_layout.setContentsMargins(4, 4, 4, 4)
+        cred_tab_layout.addWidget(
+            self._render_metric_group(
+                "信用資料",
+                report.credit,
+                missing_text="目前沒有信用資料；不補零。",
+            )
+        )
+        detail_tabs.addTab(cred_tab, "信用原表")
+
+        tdcc_tab = QWidget()
+        tdcc_tab_layout = QVBoxLayout(tdcc_tab)
+        tdcc_tab_layout.setContentsMargins(4, 4, 4, 4)
+        tdcc_tab_layout.addWidget(self._render_shareholding_group(report.shareholding))
+        detail_tabs.addTab(tdcc_tab, "集保級距")
+
+        branch_tab = QWidget()
+        branch_tab_layout = QVBoxLayout(branch_tab)
+        branch_tab_layout.setContentsMargins(4, 4, 4, 4)
         if report.flows:
             rows = tuple(
                 (
@@ -5509,34 +5684,25 @@ class StockResearchReportView(QWidget):
                 for flow in report.flows
             )
             self._add_table(
-                detail_layout,
+                branch_tab_layout,
                 ("日期", "分點", "買進股數", "賣出股數", "買賣超股數", "淨額千元", "類型", "品質"),
                 rows,
-                350,
+                320,
             )
         else:
-            detail_layout.addWidget(self._missing_panel("目前無可用分點籌碼資料；可至「資料與更新」檢查分點更新狀態。"))
+            branch_tab_layout.addWidget(self._missing_panel("目前無可用分點籌碼資料；可至「資料與更新」檢查分點更新狀態。"))
+        detail_tabs.addTab(branch_tab, "分點明細")
 
-        detail_layout.addWidget(
-            self._render_metric_group(
-                "法人資料",
-                report.institutional,
-                missing_text="目前沒有法人資料；不補零。",
-            )
-        )
-        detail_layout.addWidget(
-            self._render_metric_group(
-                "信用資料",
-                report.credit,
-                missing_text="目前沒有信用資料；不補零。",
-            )
-        )
-        detail_layout.addWidget(self._render_shareholding_group(report.shareholding))
-
+        events_tab = QWidget()
+        events_tab_layout = QVBoxLayout(events_tab)
+        events_tab_layout.setContentsMargins(4, 4, 4, 4)
         events = QGroupBox("產業／事件證據")
         event_layout = QVBoxLayout(events)
         self._add_event_table(event_layout, report.events)
-        detail_layout.addWidget(events)
+        events_tab_layout.addWidget(events)
+        detail_tabs.addTab(events_tab, "事件證據")
+
+        detail_layout.addWidget(detail_tabs)
         detail_layout.addStretch()
 
         scroll = self.findChild(QScrollArea, "stockResearchScroll_flows")
@@ -5545,18 +5711,18 @@ class StockResearchReportView(QWidget):
             if isinstance(scroll, QScrollArea):
                 scroll.ensureWidgetVisible(detail_panel)
 
-        facets = QHBoxLayout()
-        facets.setSpacing(6)
-        self._add_flow_facet(facets, "法人", report.institutional, section="flows", opener=open_details)
-        self._add_flow_facet(facets, "信用", report.credit, section="flows", opener=open_details)
-        self._add_flow_facet(facets, "集保", report.shareholding, section="flows", opener=open_details)
-        branch_value = "無分點資料" if not report.flows else f"原順序 {len(report.flows)} 列"
-        branch_date = (report.flows[0].data_date or "資料日未知") if report.flows else "未知"
-        self._add_flow_facet(facets, "分點", (), section="flows", opener=open_details,
-                             value_override=branch_value, date_override=branch_date,
-                             state_override=_daily_status_text(report.flows[0].quality) if report.flows else "缺件",
-                             tooltip_override=status_detail(report.flows[0].quality) if report.flows else "")
-        layout.addLayout(facets)
+        dashboard = FlowsVisualDashboard(
+            institutional=report.institutional,
+            credit=report.credit,
+            shareholding=report.shareholding,
+            flows=report.flows,
+            events=report.events,
+            metric_text_fn=_ownership_metric_text,
+            daily_status_fn=_daily_status_text,
+            opener=open_details,
+            parent=self,
+        )
+        layout.addWidget(dashboard)
         details_toggle = QToolButton()
         details_toggle.setObjectName("stockResearchFlowDetailsToggle")
         details_toggle.setText("展開詳細圖表與原表")
@@ -5862,8 +6028,38 @@ class StockResearchReportView(QWidget):
             self._wrapped_label("僅整理本次持倉讀取值與既有狀態；缺值維持未提供，不推導交易動作。")
         )
         layout.addWidget(summary)
-        group = QGroupBox("持倉成本／損益／曝險")
-        group_layout = QVBoxLayout(group)
+        health_exit_row = QHBoxLayout()
+        health_exit_row.setSpacing(8)
+        health = QGroupBox(
+            "持倉健康狀態｜"
+            + _position_read_status(
+                position.health_label or position.health_status,
+                raw_value=position.health_status,
+            )
+        )
+        health_layout = QVBoxLayout(health)
+        health_layout.addWidget(self._wrapped_label(_join_or_missing(position.health_reasons, "沒有持倉健康狀態理由。")))
+        health_exit_row.addWidget(health, 1)
+        exit_group = QGroupBox(
+            f"退出分析｜{_position_read_status(position.exit_status)}"
+        )
+        exit_layout = QVBoxLayout(exit_group)
+        exit_layout.addWidget(self._wrapped_label(_join_or_missing(position.exit_reasons, "目前沒有可用的持倉退出分析；不推導賣出動作。")))
+        exit_details = (
+            ("退出分析來源", position.exit_source_id or "未提供"),
+            ("退出分析可得時間", position.exit_available_at or "未提供"),
+            ("研究用途限定", "是" if position.exit_research_only else "否"),
+            ("允許自動動作", "是" if position.exit_auto_action_allowed else "否"),
+        )
+        exit_layout.addWidget(self._wrapped_label("；".join(f"{label}：{value}" for label, value in exit_details)))
+        health_exit_row.addWidget(exit_group, 1)
+        layout.addLayout(health_exit_row)
+
+        pos_drawer = CollapsibleSectionPanel(
+            "展開持倉原始欄位、成本明細與健康來源追蹤（13 欄）",
+            collapsed=True,
+        )
+        pos_drawer.setObjectName("stockPositionRawDetailsDrawer")
         rows = (
             ("持倉狀態", "持有中" if position.is_holding else "非持倉"),
             ("持倉讀取日", position.position_as_of or "—"),
@@ -5879,35 +6075,12 @@ class StockResearchReportView(QWidget):
             ("來源", position.source_type or position.source_id or "—"),
             ("最後交易日", position.last_trade_date or "—"),
         )
-        self._add_table(group_layout, ("欄位", "值"), rows, 300)
-        layout.addWidget(group)
-        health = QGroupBox(
-            "持倉健康狀態｜"
-            + _position_read_status(
-                position.health_label or position.health_status,
-                raw_value=position.health_status,
-            )
-        )
-        health_layout = QVBoxLayout(health)
-        health_layout.addWidget(self._wrapped_label(_join_or_missing(position.health_reasons, "沒有持倉健康狀態理由。")))
+        self._add_table(pos_drawer.content_layout, ("欄位", "值"), rows, 300)
         if position.health_status:
-            health_layout.addWidget(self._wrapped_label("原始狀態碼：" + position.health_status))
+            pos_drawer.content_layout.addWidget(self._wrapped_label("原始狀態碼：" + position.health_status))
         if position.health_source_trace:
-            health_layout.addWidget(self._wrapped_label("健康狀態來源追蹤：" + "；".join(position.health_source_trace)))
-        layout.addWidget(health)
-        exit_group = QGroupBox(
-            f"退出分析｜{_position_read_status(position.exit_status)}"
-        )
-        exit_layout = QVBoxLayout(exit_group)
-        exit_layout.addWidget(self._wrapped_label(_join_or_missing(position.exit_reasons, "目前沒有可用的持倉退出分析；不推導賣出動作。")))
-        exit_details = (
-            ("退出分析來源", position.exit_source_id or "未提供"),
-            ("退出分析可得時間", position.exit_available_at or "未提供"),
-            ("研究用途限定", "是" if position.exit_research_only else "否"),
-            ("允許自動動作", "是" if position.exit_auto_action_allowed else "否"),
-        )
-        exit_layout.addWidget(self._wrapped_label("；".join(f"{label}：{value}" for label, value in exit_details)))
-        layout.addWidget(exit_group)
+            pos_drawer.content_layout.addWidget(self._wrapped_label("健康狀態來源追蹤：" + "；".join(position.health_source_trace)))
+        layout.addWidget(pos_drawer)
         if position.limitations:
             layout.addWidget(self._missing_panel(_join_or_missing(position.limitations, "")))
         layout.addStretch()
@@ -6454,10 +6627,6 @@ class StockResearchReportView(QWidget):
             audit_layout.addWidget(self._wrapped_label("ML 原始限制：" + "；".join(ml.limitations)))
         elif ml.status == "degraded":
             ml_layout.addWidget(self._wrapped_label("ML 品質降級：原因未提供。"))
-        layout.removeWidget(rule_group)
-        audit_layout.addWidget(rule_group)
-        layout.removeWidget(advice_group)
-        audit_layout.addWidget(advice_group)
         rec = report.advice.recommendation
         advice_text = (
             f"原保存 Advice（決策 {rec.decision_date or '未提供'}｜資料 {rec.data_as_of_date or '未提供'}）："
@@ -6709,6 +6878,7 @@ class StockResearchReportView(QWidget):
         numeric_columns: Sequence[int] = (),
         max_visible_rows: int | None = 15,
         balanced_columns: bool = False,
+        foregrounds: Sequence[Sequence[str | None]] | None = None,
     ) -> QTableView:
         table = QTableView()
         apply_financial_table_style(table)
@@ -6719,6 +6889,7 @@ class StockResearchReportView(QWidget):
                 table,
                 tooltips=tooltips,
                 numeric_columns=numeric_columns,
+                foregrounds=foregrounds,
             )
         )
         if object_name:

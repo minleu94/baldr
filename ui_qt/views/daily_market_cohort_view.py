@@ -183,13 +183,13 @@ class DailyMarketCohortView(QWidget):
         self._capability_table: QTableWidget | None = None
         layout = QVBoxLayout(self)
         title_layout = QHBoxLayout()
-        title = QLabel("研究母體盤勢")
+        title = QLabel("研究樣本盤勢")
         title_layout.addWidget(title)
         title_layout.addStretch()
         title_layout.addWidget(InfoButton("daily_market_cohort", self))
         layout.addLayout(title_layout)
         self.scope_label = QLabel(
-            "最多 16 檔具名研究母體；此頁不是全市場廣度或原強弱排名。"
+            "查看研究名單內最多 16 檔股票，並比較它們符合固定技術條件的情況。"
         )
         self.scope_label.setWordWrap(True)
         layout.addWidget(self.scope_label)

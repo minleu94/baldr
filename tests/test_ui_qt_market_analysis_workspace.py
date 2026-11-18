@@ -1,9 +1,11 @@
 from __future__ import annotations
 
 import pytest
-from PySide6.QtWidgets import QApplication, QTabWidget, QVBoxLayout, QWidget
+import pandas as pd
+from PySide6.QtWidgets import QApplication, QBoxLayout, QTabWidget, QVBoxLayout, QWidget
 
-from ui_qt.views.market_analysis_workspace import MarketAnalysisWorkspace
+from ui_qt.views.market_analysis_workspace import MarketAnalysisWorkspace, MarketIndexPage
+from app_module.regime_service import RegimeService
 
 
 class _MarketPage(QWidget):
@@ -173,20 +175,30 @@ def test_cohort_is_optional_and_unknown_mapping_keys_are_rejected(app: QApplicat
         )
 
 
-def test_taiex_history_is_an_optional_overview_leaf(app: QApplication) -> None:
+def test_taiex_history_and_regime_share_a_single_route(app: QApplication) -> None:
     workspace, tabs, pages = _make_workspace(include_taiex_history=True)
-    assert workspace.overview_selector.itemText(
-        workspace.overview_selector.findData("taiex_history")
-    ) == "加權指數走勢"
-    original_count = tabs.count()
-
+    assert workspace.overview_selector.findData("taiex_history") == -1
     assert workspace.select_view("taiex_history")
-    assert tabs.currentWidget() is pages["taiex_history"]
+    page = tabs.currentWidget()
+    assert page.isAncestorOf(pages["taiex_history"])
+    assert page.isAncestorOf(pages["index"])
     assert workspace.primary_view_selector.currentData() == "overview"
-    assert workspace.overview_selector.currentData() == "taiex_history"
-    assert workspace.select_view("index")
-    assert tabs.currentWidget() is pages["index"]
-    assert tabs.count() == original_count
+    assert workspace.overview_selector.currentData() == "index"
+    assert workspace.select_widget(pages["index"])
+    assert tabs.currentWidget() is page
+    assert tabs.count() == len(pages) - 1
+
+
+def test_manual_index_detection_only_uses_explicit_taiex() -> None:
+    frame = pd.DataFrame({"指數名稱": ["TAIEX", "OTHER"], "收盤價": [100, 200]})
+    original = RegimeService(None, market_frame_provider=lambda: frame)
+    scoped = original.for_taiex_research()
+    assert scoped.market_frame_provider is not None
+    assert scoped.market_frame_provider()["收盤價"].tolist() == [100]
+    assert len(frame) == 2
+    frame.drop(columns="指數名稱", inplace=True)
+    with pytest.raises(ValueError, match="無法確認為 TAIEX"):
+        scoped.market_frame_provider()
 
 
 def test_quick_navigation_wraps_at_narrow_width_and_keeps_selection_accessible(
@@ -201,6 +213,13 @@ def test_quick_navigation_wraps_at_narrow_width_and_keeps_selection_accessible(
     host.show()
 
     app.processEvents()
+    page = tabs.currentWidget()
+    assert isinstance(page, MarketIndexPage)
+    assert page.panels.direction() == QBoxLayout.Direction.LeftToRight
+    assert pages["taiex_history"].isVisible()
+    assert pages["index"].isVisible()
+    assert pages["taiex_history"].width() > 0
+    assert pages["index"].width() > 0
     wide_columns = workspace._quick_nav_columns
     wide_positions = [
         workspace._quick_nav_layout.getItemPosition(index)
@@ -211,6 +230,7 @@ def test_quick_navigation_wraps_at_narrow_width_and_keeps_selection_accessible(
 
     host.resize(360, 720)
     app.processEvents()
+    assert page.panels.direction() == QBoxLayout.Direction.TopToBottom
     narrow_columns = workspace._quick_nav_columns
     narrow_positions = [
         workspace._quick_nav_layout.getItemPosition(index)
@@ -218,7 +238,14 @@ def test_quick_navigation_wraps_at_narrow_width_and_keeps_selection_accessible(
     ]
     assert narrow_columns < wide_columns
     assert max(row for row, _column, _row_span, _column_span in narrow_positions) > 1
-    assert workspace._quick_nav_buttons["taiex_history"].isChecked()
-    assert workspace._quick_nav_buttons["taiex_history"].accessibleName() == "加權走勢"
-    assert tabs.currentWidget() is pages["taiex_history"]
+    assert workspace._quick_nav_buttons["index"].isChecked()
+    assert workspace._quick_nav_buttons["index"].accessibleName() == "大盤走勢與狀態"
+    assert tabs.currentWidget().isAncestorOf(pages["taiex_history"])
+    assert workspace.select_view("cohort")
+    assert workspace._quick_nav_buttons["cohort"].text() == "研究樣本盤勢"
+    assert "統計範圍限該名單" in workspace.subpage_role_label.text()
+    assert workspace.select_view("index")
+    app.processEvents()
+    assert pages["taiex_history"].isVisible()
+    assert pages["index"].isVisible()
     host.close()

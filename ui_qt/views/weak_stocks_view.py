@@ -156,9 +156,9 @@ class WeakStocksView(SharedStockResearchMixin, QWidget):
         main_layout.addWidget(self.controls_scroll_area)
         main_layout.addWidget(self.source_scope_label)
 
-        # 前 5 名弱勢個股視覺橫條預覽（綠跌搭配跌幅與評分）
+        # 清單排序可能改變列順序，圖表呈現目前可見前五列。
         self.top_bars_preview_card = RankingTopBarsPreviewCard(
-            title="前 5 名弱勢個股視覺排行",
+            title="目前清單前 5 列",
             direction="weak",
             entity_kind="stock",
             parent=self,
@@ -316,8 +316,14 @@ class WeakStocksView(SharedStockResearchMixin, QWidget):
         # 更新模型
         self.stocks_model = PandasTableModel(df, red_positive_columns={'跌幅%'})
         self.stocks_table.setModel(self.stocks_model)
+        self._sync_top_bars_preview()
         if hasattr(self, "top_bars_preview_card"):
-            self.top_bars_preview_card.update_from_dataframe(df)
+            model = self.stocks_model
+            self.top_bars_preview_card.watch_table_model(
+                model,
+                self._sync_top_bars_preview,
+                is_current=lambda source_model=model: self.stocks_model is source_model,
+            )
         
         # 連接選擇事件
         if self.stocks_table.selectionModel():
@@ -507,6 +513,14 @@ class WeakStocksView(SharedStockResearchMixin, QWidget):
                 logger.error(f"[WeakStocksView] 加入觀察清單失敗: {e}\n{traceback.format_exc()}")
                 QMessageBox.critical(self, "錯誤", f"加入觀察清單失敗：{e}\n\n（詳細錯誤請查看日誌）")
     
+    def _sync_top_bars_preview(self) -> None:
+        if hasattr(self, "top_bars_preview_card"):
+            self.top_bars_preview_card.sync_from_table_model(
+                self.stocks_model,
+                unit_label="檔",
+                empty_message="目前清單沒有可顯示的股票。",
+            )
+
     def _on_selection_changed(self):
         """表格選擇改變"""
         pass

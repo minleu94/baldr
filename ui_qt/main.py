@@ -980,6 +980,10 @@ class MainWindow(QMainWindow):
                     and getattr(selection, "symbol", None) == report.stock_code):
                 view.set_personal_h20_evidence(evidence)
             return
+        existing_worker = getattr(self, "_personal_h20_worker", None)
+        if existing_worker is not None and existing_worker.isRunning():
+            self.statusBar().showMessage("H20 保存來源仍在核驗或安全收尾，請稍候。")
+            return
         self._clear_personal_h20_product()
         generation = self._personal_h20_generation
         market_root = Path(self.config.data_root)
@@ -998,6 +1002,10 @@ class MainWindow(QMainWindow):
             sqlite_read_root=sqlite_read_root, require_sqlite_copy=True,
             progress_callback=lambda message: worker.progress.emit(message, 0))
         self._personal_h20_worker = worker
+        button = getattr(view, "personal_h20_load_button", None)
+        if button is not None:
+            button.setEnabled(False)
+            view.personal_h20_label.setText("個人 H20 模型：正在背景核驗保存來源。")
 
         def current() -> bool:
             return (generation == self._personal_h20_generation and not view._closing
@@ -1021,6 +1029,9 @@ class MainWindow(QMainWindow):
                 stock_code=report.stock_code, status="unavailable", reason=str(message)))
             self.statusBar().showMessage("此股 H20 保存來源讀取失敗；摘要已列原因，未使用其他日期預測。")
         worker.error.connect(failed)
+        worker.native_thread_finished.connect(
+            lambda: button.setEnabled(True) if button is not None and current() else None
+        )
         worker.native_thread_finished.connect(
             lambda: setattr(self, "_personal_h20_worker", None)
             if getattr(self, "_personal_h20_worker", None) is worker else None)
@@ -2837,7 +2848,13 @@ class MainWindow(QMainWindow):
                 self._handle_personal_h20_context_changed
             )
             self.stock_research_workspace.report_view.reportLoaded.connect(
+                self._offer_personal_h20_product
+            )
+            self.stock_research_workspace.report_view.personalH20Requested.connect(
                 self._load_personal_h20_product
+            )
+            self.stock_research_workspace.report_view.reportLoaded.connect(
+                self._record_stock_lookup_recent_report
             )
             self.stock_research_workspace.personalH20SavedRecheckRequested.connect(
                 self._recheck_personal_h20_saved_evidence
@@ -2923,6 +2940,8 @@ class MainWindow(QMainWindow):
             self.tabs = workspace_stack
             self.product_shell = ProductShell(self, stock_directory=Path(self.config.meta_data_dir) / "companies.csv")
             self.stock_lookup_landing.searchRequested.connect(self.product_shell.search_query)
+            self.stock_lookup_landing.stockSelected.connect(self.product_shell._open_general_stock)
+            self._refresh_stock_lookup_watchlist()
             market_tabs.currentChanged.connect(lambda _index: self.product_shell.market_section_changed())
             recommendation.result_source_tabs.currentChanged.connect(
                 lambda _index: self.product_shell.research_section_changed()
@@ -3643,6 +3662,76 @@ class MainWindow(QMainWindow):
         self._industry_theme_origin = resolved
         return resolved
 
+    def _refresh_stock_lookup_watchlist(self) -> None:
+        landing = getattr(self, "stock_lookup_landing", None)
+        if landing is None or not hasattr(landing, "set_watchlist_entries"):
+            return
+        service = getattr(self, "watchlist_service", None)
+        if service is None or not callable(getattr(service, "get_stocks", None)):
+            landing.set_watchlist_entries(())
+            return
+        try:
+            entries = service.get_stocks()
+        except Exception as exc:
+            landing.set_watchlist_entries(
+                (),
+                error_message=str(exc).splitlines()[0] if str(exc) else type(exc).__name__,
+            )
+            return
+        directory = getattr(getattr(self, "product_shell", None), "_stock_directory_entries", ())
+        known_names: dict[str, set[str]] = {}
+        for entry in directory:
+            code = str(getattr(entry, "code", "") or "").strip()
+            name = str(getattr(entry, "name", "") or "").strip()
+            if code and name and name != code:
+                known_names.setdefault(code, set()).add(name)
+        for code, name, _date in getattr(landing, "_recent_entries", ()):
+            if code and name and name != code:
+                known_names.setdefault(code, set()).add(name)
+        projected = []
+        for entry in entries or ():
+            if not isinstance(entry, dict):
+                projected.append(entry)
+                continue
+            code = str(entry.get("stock_code") or entry.get("code") or "").strip()
+            name = str(entry.get("stock_name") or entry.get("name") or "").strip()
+            candidates = known_names.get(code, set())
+            if (not name or name == code or name.casefold() in {"none", "nan"}) and len(candidates) == 1:
+                entry = {**entry, "stock_name": next(iter(candidates))}
+            projected.append(entry)
+        landing.set_watchlist_entries(projected)
+
+    def _offer_personal_h20_product(self, report: object) -> None:
+        """一般報告不自動複製大型保存來源；明選 H20 保存來源仍依原契約核驗。"""
+        workspace = getattr(self, "stock_research_workspace", None)
+        view = getattr(workspace, "report_view", None)
+        context = getattr(view, "_loaded_request_context", None)
+        if getattr(context, "source_kind", None) in {
+            "personal_h20_research_bookmark", "personal_h20_saved_cohort",
+        }:
+            self._load_personal_h20_product(report)
+        elif view is not None and getattr(view, "_loaded_report", None) is report:
+            view.personal_h20_label.setText("個人 H20 模型：尚未核驗；可按下方按鈕讀取保存預測。")
+
+    def _record_stock_lookup_recent_report(self, report: object) -> None:
+        landing = getattr(self, "stock_lookup_landing", None)
+        if landing is None or not hasattr(landing, "record_recent_query"):
+            return
+        context = self.stock_research_workspace.report_view.loaded_request_context
+        if context is None or context.source_kind != "explicit_latest_stock_research":
+            return
+        code = str(getattr(report, "stock_code", "") or "").strip()
+        if not code:
+            return
+        name = str(getattr(report, "stock_name", "") or "").strip()
+        points = getattr(report, "price_points", ()) or ()
+        data_date = (
+            str(getattr(points[-1], "data_date", "") or "").strip()
+            if points
+            else ""
+        )
+        landing.record_recent_query(code, name, data_date=data_date)
+
     def _open_stock_research_context(self, value: object) -> None:
         self._historical_research_return = None
         self._timeline_pending_price_entry = None
@@ -4010,7 +4099,7 @@ class MainWindow(QMainWindow):
         cohort_view = DailyMarketCohortView(daily, open_list, parent=self)
         cohort_view.stockResearchRequested.connect(self._open_stock_research_context)
         self.daily_market_cohort_view = cohort_view
-        market_tabs.addTab(cohort_view, "研究母體盤勢")
+        market_tabs.addTab(cohort_view, "研究樣本盤勢")
         market_tabs.currentChanged.connect(
             lambda index: cohort_view.on_first_open()
             if market_tabs.widget(index) is cohort_view else None

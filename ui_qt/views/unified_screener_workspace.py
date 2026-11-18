@@ -1255,7 +1255,7 @@ class UnifiedScreenerWorkspace:
             self._collapse_compact_workflow()
         # 完整保留影響判讀的狀態、版本差異、條件及結果限制。
         data = escape(self.workflow_data_status.text().replace("\n", "｜"))
-        conditions = escape(self.workflow_condition_status.text().replace("\n", "｜"))
+        conditions = escape(self.workflow_condition_status.text().replace("詳細規則與外層限制可在本頁檢視。", "").strip().replace("\n", "｜"))
         results = escape(self.workflow_results_status.text().replace("\n", "｜"))
         data_color = MIDNIGHT_ANALYST.warning if self.workflow_data_status.styleSheet() else MIDNIGHT_ANALYST.text_primary
         self.workflow_compact_summary.setText(

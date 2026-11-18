@@ -775,7 +775,23 @@ class BacktestView(QWidget):
         config_container_layout.addWidget(self.config_panel)
         config_scroll.setWidget(config_container)
         self.config_scroll = config_scroll
-        splitter.addWidget(config_scroll)
+        self.config_pane = QWidget()
+        self.config_pane.setObjectName("backtestConfigPane")
+        self.config_pane.setMinimumWidth(0)
+        config_pane_layout = QVBoxLayout(self.config_pane)
+        config_pane_layout.setContentsMargins(0, 0, 0, 0)
+        config_pane_layout.setSpacing(6)
+        config_pane_layout.addWidget(config_scroll, 1)
+        self.execution_dock = QWidget(self.config_pane)
+        self.execution_dock.setObjectName("backtestExecutionDock")
+        self.execution_dock.setMinimumWidth(0)
+        self.execution_dock.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Maximum)
+        self.execution_dock_layout = QVBoxLayout(self.execution_dock)
+        self.execution_dock_layout.setContentsMargins(0, 0, 0, 0)
+        self.execution_dock_layout.setSpacing(0)
+        config_pane_layout.addWidget(self.execution_dock, 0)
+        splitter.addWidget(self.config_pane)
+        self._sync_execution_dock(self.width() < self.RESPONSIVE_BREAKPOINT)
 
         # 右側：結果面板
         self.result_panel = BacktestResultPanel(self)
@@ -858,7 +874,11 @@ class BacktestView(QWidget):
         )
         self.config_scroll.setMinimumWidth(0)
         self.config_scroll.setMaximumWidth(16777215 if narrow or single_pane else 560)
+        self.config_pane.setMinimumWidth(0)
+        self.config_pane.setMaximumWidth(16777215 if narrow or single_pane else 560)
+        self.config_pane.setVisible(not self._config_panel_collapsed)
         self.config_scroll.setVisible(not self._config_panel_collapsed)
+        self._sync_execution_dock(narrow)
         self.result_panel.setVisible(not single_pane or self._config_panel_collapsed)
         self.config_panel_expand_btn.setVisible(self._config_panel_collapsed)
         self.config_panel_expand_btn.setText("編輯回測設定" if single_pane else "展開左側設定")
@@ -917,13 +937,39 @@ class BacktestView(QWidget):
             result_size = max(1, usable - config_size)
         self.backtest_splitter.setSizes([config_size, result_size])
 
+    def _sync_execution_dock(self, narrow: bool) -> None:
+        """桌面並排時將執行與下一步固定在左側滾動設定區下方，絕不遮蓋設定欄位。"""
+        panel = getattr(self, "config_panel", None)
+        execution_group = getattr(panel, "execution_group", None)
+        config_layout = getattr(panel, "_config_layout", None)
+        if execution_group is None or config_layout is None:
+            return
+        if narrow:
+            self.execution_dock.hide()
+            if execution_group.parentWidget() is not panel:
+                self.execution_dock_layout.removeWidget(execution_group)
+                execution_group.setParent(panel)
+                insert_index = max(0, config_layout.count() - 1)
+                config_layout.insertWidget(insert_index, execution_group)
+                execution_group.show()
+        else:
+            if execution_group.parentWidget() is not self.execution_dock:
+                config_layout.removeWidget(execution_group)
+                execution_group.setParent(self.execution_dock)
+                self.execution_dock_layout.addWidget(execution_group)
+                execution_group.show()
+            self.execution_dock.setVisible(not self._config_panel_collapsed)
+
     def _toggle_config_panel_collapsed(self) -> None:
         self._set_config_panel_collapsed(not self._config_panel_collapsed)
 
     def _set_config_panel_collapsed(self, collapsed: bool) -> None:
         self._config_panel_collapsed = bool(collapsed)
         single_pane = self.RESPONSIVE_BREAKPOINT <= self.width() < self.SINGLE_PANE_BREAKPOINT
+        self.config_pane.setVisible(not self._config_panel_collapsed)
         self.config_scroll.setVisible(not self._config_panel_collapsed)
+        if hasattr(self, "execution_dock"):
+            self._sync_execution_dock(self.width() < self.RESPONSIVE_BREAKPOINT)
         self.result_panel.setVisible(not single_pane or self._config_panel_collapsed)
         self.config_panel_expand_btn.setVisible(self._config_panel_collapsed)
         self.config_panel_expand_btn.setText("編輯回測設定" if single_pane else "展開左側設定")

@@ -93,8 +93,17 @@ class _DummyRecommendationView(_DummyView):
 class _RecordedDecisionDeskView(_DummyView):
     instances: list["_RecordedDecisionDeskView"] = []
 
-    def __init__(self, decision_desk_builder, as_of_date=None, navigate_to_smart_money_callback=None, parent=None):
+    def __init__(
+        self,
+        decision_desk_builder,
+        as_of_date=None,
+        navigate_to_smart_money_callback=None,
+        parent=None,
+        *,
+        snapshot_repository=None,
+    ):
         self.decision_desk_builder = decision_desk_builder
+        self.snapshot_repository = snapshot_repository
         self.as_of_date = as_of_date
         self.navigate_to_smart_money_callback = navigate_to_smart_money_callback
         super().__init__(parent=parent)
@@ -313,6 +322,8 @@ def _build_main_window(*, regime_service=None, portfolio_service=None, config=No
     # Keep this integration fixture isolated from any configured personal journal.
     main_window._test_journal_temp = TemporaryDirectory(prefix="baldr_main_fixture_")
     fixture_root = Path(main_window._test_journal_temp.name)
+    if not hasattr(main_window.config, "db_file"):
+        main_window.config.db_file = fixture_root / "not-used.db"
     if not hasattr(main_window.config, "output_root"):
         main_window.config.output_root = fixture_root / "output"
     if not hasattr(main_window.config, "data_root"):
@@ -450,29 +461,24 @@ def test_market_exploration_lazy_loading_uses_widget_identity_after_overview_ins
 
     expected_tabs = (
         "市場總覽",
-        "大盤指數",
-        "加權指數走勢",
+        "大盤走勢與狀態",
         "強勢個股",
         "弱勢個股",
         "強勢產業",
         "弱勢產業",
         "主力流向",
         "產業與題材",
-        "研究母體盤勢",
+        "研究樣本盤勢",
     )
     assert tuple(
         target_window.market_tabs.tabText(index)
         for index in range(target_window.market_tabs.count())
     ) == expected_tabs
-    assert target_window.market_tabs.widget(expected_tabs.index("研究母體盤勢")) is (
+    assert target_window.market_tabs.widget(expected_tabs.index("研究樣本盤勢")) is (
         target_window.daily_market_cohort_view
     )
-    assert target_window.market_tabs.widget(expected_tabs.index("加權指數走勢")) is (
-        target_window.taiex_history_view
-    )
-
-    history_loads: list[bool] = []
-    target_window.taiex_history_view.load_data_if_needed = lambda: history_loads.append(True)
+    index_page = target_window.market_tabs.widget(expected_tabs.index("大盤走勢與狀態"))
+    assert index_page.isAncestorOf(target_window.taiex_history_view)
 
     for label in expected_tabs:
         index = expected_tabs.index(label)
@@ -481,7 +487,6 @@ def test_market_exploration_lazy_loading_uses_widget_identity_after_overview_ins
     for label in ("強勢個股", "弱勢個股", "強勢產業", "弱勢產業", "主力流向"):
         widget = target_window.market_tabs.widget(expected_tabs.index(label))
         assert widget.load_data_if_needed_calls == 1
-    assert history_loads == [True]
 
 
 def test_main_window_adds_unified_decision_workbench_tab(monkeypatch, tmp_path):

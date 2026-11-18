@@ -2425,7 +2425,6 @@ def test_safe_update_all_skips_technical_when_current():
         "sync_source_to_sqlite",
         "update_broker_branch",
         "merge_daily_data",
-        "sync_source_to_sqlite",
         "merge_broker_branch_data",
         "sync_source_to_sqlite",
         "check_data_overview",
@@ -2439,7 +2438,7 @@ def test_safe_update_all_skips_technical_when_current():
     assert ("sync_source_to_sqlite", "daily_price_files", daily_call[1], daily_call[2]) in view.update_service.calls
     assert ("sync_source_to_sqlite", "market_index", None, None) in view.update_service.calls
     assert ("sync_source_to_sqlite", "industry_index", None, None) in view.update_service.calls
-    assert ("sync_source_to_sqlite", "daily_data", None, None) in view.update_service.calls
+    assert ("sync_source_to_sqlite", "daily_data", None, None) not in view.update_service.calls
     assert ("sync_source_to_sqlite", "broker_branch", None, None) in view.update_service.calls
     assert not any(call[0] == "calculate_technical_indicators" for call in view.update_service.calls)
     assert result["completed_steps"][-2]["result"]["skipped"] is True
@@ -2638,7 +2637,6 @@ def test_safe_update_all_continues_but_reports_failure_when_tpex_fails_after_tws
         "sync_source_to_sqlite",
         "update_broker_branch",
         "merge_daily_data",
-        "sync_source_to_sqlite",
         "merge_broker_branch_data",
         "sync_source_to_sqlite",
         "check_data_overview",
@@ -2660,9 +2658,9 @@ def test_manual_daily_update_also_fetches_tpex_daily_price(monkeypatch):
 
     view._execute_update()
 
-    assert ("update_daily", "2026-06-06", "2026-06-16") in view.update_service.calls
+    assert ("update_daily", "2026-06-03", "2026-06-16") in view.update_service.calls
     assert any(
-        call[:3] == ("update_tpex_daily_price_range", "2026-06-06", "2026-06-16")
+        call[:3] == ("update_tpex_daily_price_range", "2026-06-03", "2026-06-16")
         for call in view.update_service.calls
     )
 
@@ -3023,14 +3021,13 @@ def test_safe_update_all_runs_conservative_sequence_sqlite():
         "update_industry",
         "sync_source_to_sqlite",
         "update_broker_branch",
-        "sync_source_to_sqlite",  # broker_branch_files 同步
+        "merge_daily_data",
+        "merge_broker_branch_data",
+        "sync_source_to_sqlite",
         "check_data_overview",
         "check_data_overview",
     ]
-    # 驗證同步的來源為 broker_branch_files
-    assert ("sync_source_to_sqlite", "broker_branch_files", "2026-05-23", "2026-06-02") in view.update_service.calls or any(
-        call[0] == "sync_source_to_sqlite" and call[1] == "broker_branch_files" for call in view.update_service.calls
-    )
+    assert ("sync_source_to_sqlite", "broker_branch", None, None) in view.update_service.calls
 
 
 class FakeInspectorService:
@@ -3443,3 +3440,153 @@ def test_stale_worker_result_is_ignored():
     assert widget.preview_model is None
 
 
+
+
+def test_all_tab_date_controls_sync_across_subtabs_and_execute_update_uses_business_days(monkeypatch):
+    from ui_qt.views import update_view
+
+    monkeypatch.setattr(update_view, "ProgressTaskWorker", SynchronousTaskWorker)
+    monkeypatch.setattr(QMessageBox, "information", lambda *args, **kwargs: QMessageBox.Ok)
+    monkeypatch.setattr(QMessageBox, "warning", lambda *args, **kwargs: QMessageBox.Ok)
+
+    view = make_view()
+    view.all_end_date.setDate(QDate(2026, 6, 16))
+    view.all_lookback.setValue(10)
+
+    assert view.daily_end_date.date() == QDate(2026, 6, 16)
+    assert view.market_end_date.date() == QDate(2026, 6, 16)
+    assert view.industry_lookback.value() == 10
+    assert view.broker_branch_lookback.value() == 10
+    assert "2026-06-03 ～ 2026-06-16" in view.all_date_range_preview_label.text()
+
+    view.market_radio.setChecked(True)
+    view._execute_update()
+    assert ("update_market", "2026-06-03", "2026-06-16") in view.update_service.calls
+
+
+def test_daily_tab_has_ohlc_entry_and_ohlc_check_updates_summary_and_log(monkeypatch):
+    from ui_qt.views import update_view
+
+    class OhlcService(FakeUpdateService):
+        def check_daily_prices_ohlc_completeness(self):
+            return {
+                "scope": "all_existing_rows_in_sqlite_daily_prices",
+                "basis": "non_null_presence_only",
+                "read_only": True,
+                "status": "complete",
+                "checked_at": "2026-11-17T12:00:00+08:00",
+                "total_records": 100,
+                "complete_records": 100,
+                "partial_records": 0,
+                "all_ohlc_null_records": 0,
+                "missing_field_counts": {"open": 0, "high": 0, "low": 0, "close": 0},
+            }
+
+    monkeypatch.setattr(update_view, "TaskWorker", SynchronousTaskWorker)
+    view = make_view_with_service(OhlcService())
+    assert hasattr(view, "daily_tab_check_ohlc_btn")
+    assert hasattr(view, "daily_tab_ohlc_status_label")
+
+    view.daily_tab_check_ohlc_btn.click()
+
+    assert "全庫 OHLC 檢查" in view.data_update_action_summary_label.text()
+    assert "狀態：" in view.daily_tab_ohlc_status_label.text()
+    assert "100" in view.daily_ohlc_check_status_label.text()
+    assert "全庫 OHLC 檢查完成" in view.log_text.toPlainText()
+
+
+def test_check_data_status_guards_reentrant_and_hero_cards_start_unchecked():
+    view = make_view()
+    for card in view._core_domain_cards.values():
+        assert card["badge"].text() == "待檢查"
+
+    class RunningDummyWorker:
+        def isRunning(self):
+            return True
+
+    called = []
+    view._status_check_worker = RunningDummyWorker()
+    view._start_worker = lambda *args, **kwargs: called.append(True)
+    view._check_data_status()
+    assert called == []
+
+
+def test_ohlc_check_does_not_replace_running_update_summary(monkeypatch):
+    from ui_qt.views import update_view
+
+    monkeypatch.setattr(update_view, 'TaskWorker', SynchronousTaskWorker)
+    view = make_view()
+    view._active_update_operation = '安全更新'
+    view._active_update_start_date = '2026-06-01'
+    view._active_update_end_date = '2026-06-10'
+    view._render_manual_update_summary('running', message='下載中', progress=30)
+    original = view.data_update_action_summary_label.text()
+    monkeypatch.setattr(view, '_has_active_write_worker', lambda: True)
+    view.update_service.check_daily_prices_ohlc_completeness = lambda: {'status': 'unavailable'}
+    view._check_daily_prices_ohlc_completeness()
+    assert view.data_update_action_summary_label.text() == original
+    assert view._active_update_operation == '安全更新'
+    assert '全庫 OHLC 檢查未知' in view.log_text.toPlainText()
+
+
+def test_monthly_revenue_has_check_button_and_nav_hides_footer_on_db_inspector():
+    view = make_view()
+    monthly_page = view.content_stack.widget(6)
+    assert any(
+        btn.text() == "檢查此資料源狀態"
+        for btn in monthly_page.findChildren(QPushButton)
+    )
+
+    view.nav_list.setCurrentRow(11)
+    assert view.sqlite_sync_status_label.isHidden() is True
+    assert view.log_group.isHidden() is True
+
+    view.nav_list.setCurrentRow(0)
+    assert view.sqlite_sync_status_label.isHidden() is False
+    assert view.log_group.isHidden() is False
+
+
+def test_merge_and_tech_calc_restore_button_labels_and_refresh_status(monkeypatch):
+    from ui_qt.views import update_view
+
+    class MergeTechService(FakeUpdateService):
+        def merge_daily_data(self, force_all=False, progress_callback=None, cancel_callback=None):
+            self.calls.append(("merge_daily_data", force_all))
+            return {"success": True, "no_op": False, "total_records": 20, "merged_files": 1}
+
+        def merge_broker_branch_data(self, progress_callback=None, cancel_callback=None):
+            self.calls.append(("merge_broker_branch_data",))
+            return {"success": True, "total_records": 8, "merged_branches": ["9200"]}
+
+        def calculate_technical_indicators(
+            self,
+            target_stock=None,
+            force_all=False,
+            start_date=None,
+            lookback_days=120,
+            progress_callback=None,
+            cancel_callback=None,
+        ):
+            self.calls.append(("calculate_technical_indicators", target_stock, force_all))
+            return {"success": True, "total_stocks": 1, "success_count": 1, "fail_count": 0}
+
+    monkeypatch.setattr(update_view, "ProgressTaskWorker", SynchronousTaskWorker)
+    monkeypatch.setattr(update_view, "TaskWorker", SynchronousTaskWorker)
+    monkeypatch.setattr(QMessageBox, "information", lambda *args, **kwargs: QMessageBox.Ok)
+    monkeypatch.setattr(QMessageBox, "question", lambda *args, **kwargs: QMessageBox.Yes)
+
+    svc = MergeTechService()
+    svc.config.use_sqlite = True
+    view = make_view_with_service(svc)
+    view._do_merge(force_all=False)
+    assert view.merge_btn.text() == "合併每日股價"
+    assert view.force_merge_btn.text() == "強制重新合併所有每日股價"
+    assert ("sync_source_to_sqlite", "daily_price_files", None, None) in view.update_service.calls
+
+    view._execute_merge_broker_branch()
+    assert view.merge_broker_branch_btn.text() == "合併券商分點"
+    assert ("sync_source_to_sqlite", "broker_branch", None, None) in view.update_service.calls
+
+    view._execute_calculate_technical_indicators()
+    assert view.calculate_tech_btn.text() == "計算技術指標"
+    assert "計算技術指標" in view.data_update_action_summary_label.text()

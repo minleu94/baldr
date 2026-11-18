@@ -359,7 +359,7 @@ def test_home_summary_cards_do_not_repeat_unknown_dto_wait_state() -> None:
             portfolio_summary="未知",
         )
         view.render_dashboard(replace(_empty_dashboard(), daily_evidence=stale))
-        assert view.daily_journey_section_title.text() == "候選與證據追蹤"
+        assert view.daily_journey_section_title.text() == "最近保存的市場判讀"
         assert "2026-07-06" in view.daily_conclusion_label.text()
         assert "過期" in view.daily_state_label.text()
         assert "已過期" in view.home_data_state_label.text()

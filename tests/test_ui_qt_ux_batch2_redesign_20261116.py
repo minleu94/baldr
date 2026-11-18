@@ -16,6 +16,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 import pandas as pd
 import pytest
 from PySide6.QtCore import Qt
+from PySide6.QtTest import QSignalSpy
 from PySide6.QtWidgets import QApplication, QLabel, QPushButton, QTabWidget, QWidget
 
 from app_module.decision_desk_dtos import (
@@ -456,19 +457,24 @@ def test_market_analysis_subpages_and_top_bars_cards(app: QApplication) -> None:
 
     changes: list[int] = []
     tabs.currentChanged.connect(changes.append)
+    history_date = QSignalSpy(taiex_v.effectiveDateChanged)
+    ws.resize(1180, 700)
+    ws.show()
     assert ws.select_view("taiex_history")
     assert len(changes) == 1
-    assert "加權指數走勢" in ws.subpage_role_label.text()
-    assert ws._quick_nav_buttons["taiex_history"].isChecked()
+    assert "台股加權指數" in ws.subpage_role_label.text()
+    assert ws._quick_nav_buttons["index"].isChecked()
 
-    # TaiexHistoryView Hero Strip 驗證 + 禁用詞檢查
-    taiex_v._on_history_loaded(
-        TaiexHistoryDTO(date(2026, 11, 13), bars[-1].trade_date, bars, "complete", ()),
-        taiex_v._active_request_id,
-    )
+    assert taiex_v.isVisible()
+    assert regime_v.isVisible()
+    assert history_date.count() >= 2 or history_date.wait(3000)
     assert "22680 (2026-11-13)" in taiex_v._hero_values["close"].text()
     assert "▲" in taiex_v._hero_values["change"].text()
     assert "信心" not in taiex_v.metadata_label.text() and "報酬" not in taiex_v.metadata_label.text()
+    regime_v.effectiveDateChanged.emit("2026-11-12")
+    date_note = tabs.currentWidget().findChildren(QLabel)
+    assert any("走勢資料日 2026-11-13，狀態檢測資料日 2026-11-12" in label.text()
+               for label in date_note)
 
     # MarketRegimeView 摘要橫幅更新
     regime_v._render_regime_detection(
@@ -481,6 +487,7 @@ def test_market_analysis_subpages_and_top_bars_cards(app: QApplication) -> None:
     assert regime_v._regime_metric_labels["date"].text() == "2026-11-13"
     assert "22,680.00" in regime_v._regime_metric_labels["close"].text()
     assert "31.50／62.10" == regime_v._regime_metric_labels["adx_rsi"].text()
+    ws.hide()
 
     # 強弱勢個股與產業視覺排行預覽卡
     stock_df = pd.DataFrame([

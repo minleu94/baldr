@@ -61,6 +61,8 @@ def test_quote_header_and_four_summary_facets_keep_original_report_values(monkey
         assert summary_layout.itemAt(1).widget() is view.summary_focus.next_step_label
         assert summary_layout.itemAt(2).widget() is view.summary_question_group
         assert summary_layout.itemAt(3).widget() is view.summary_focus.reasons_label
+        view.summary_question_group.resize(800, view.summary_question_group.height())
+        view._arrange_summary_questions()
         question_grid = view.summary_question_group.layout()
         assert question_grid.itemAtPosition(0, 0).widget() is view.summary_focus.evidence_label
         assert question_grid.itemAtPosition(0, 1).widget() is view.summary_focus.risk_label
@@ -86,7 +88,7 @@ def test_quote_header_and_four_summary_facets_keep_original_report_values(monkey
 
         view._render_flows(full_research_report())
         for name in ("法人", "信用", "集保", "分點"):
-            assert view.findChild(module.QGroupBox, f"stockResearchFacet_{name}") is not None
+            assert view.findChild(module.QWidget, f"stockResearchFacet_{name}") is not None
         flow_institutional = view.findChild(
             module.QLabel, "stockResearchFacetSummary_法人"
         ).text()
@@ -199,7 +201,7 @@ def test_institutional_summary_previews_two_fields_and_keeps_all_details_availab
             module.QLabel, "stockResearchSummaryFacetText_法人"
         ).toolTip()
         assert "自營商買賣超" in tooltip
-        assert "資料日 2026-10-21" == date_text
+        assert date_text == "資料日 2026-10-21｜頻率 未知"
         assert state_text
         credit = view.findChild(module.QLabel, "stockResearchSummaryFacetText_信用").text()
         assert "融資餘額" in credit and "融券餘額" in credit
@@ -220,7 +222,7 @@ def test_institutional_summary_previews_two_fields_and_keeps_all_details_availab
             assert card is not None
             assert date_label is not None and state_label is not None and value_label is not None
             assert not date_label.isHidden() and not state_label.isHidden()
-            assert f"資料日期／期間：{date_label.text()}" in value_label.toolTip()
+            assert f"資料日期／期間：{date_label.text().split('｜頻率 ')[0]}" in value_label.toolTip()
             assert f"資料品質／狀態：{state_label.text()}" in value_label.toolTip()
             card_layout = card.layout()
             assert card_layout is not None

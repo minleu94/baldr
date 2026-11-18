@@ -599,7 +599,7 @@ class UnifiedDecisionWorkbenchView(QWidget):
         scroll_content = QWidget()
         scroll_content.setMinimumWidth(0)
         content_layout = QVBoxLayout(scroll_content)
-        content_layout.setSpacing(10)
+        content_layout.setSpacing(6)
         content_layout.setContentsMargins(0, 0, 0, 0)
         root_content_layout = content_layout
 
@@ -1633,11 +1633,11 @@ class UnifiedDecisionWorkbenchView(QWidget):
                 break
             root_content_layout.removeItem(item)
         self.home_secondary_panel = CollapsibleSectionPanel(
-            "最近研究與持倉追蹤", collapsed=True
+            "自選、題材與持倉追蹤", collapsed=True
         )
         self.home_secondary_panel.setObjectName("workbenchSecondaryHomeActions")
         self.home_secondary_panel.toggle_button.setAccessibleName(
-            "展開其他工作區捷徑、最近研究與持倉追蹤"
+            "展開自選、題材、其他工作區捷徑與持倉追蹤"
         )
         secondary_layout = self.home_secondary_panel.content_layout
         secondary_layout.addLayout(self.home_research_actions_layout)
@@ -1669,20 +1669,14 @@ class UnifiedDecisionWorkbenchView(QWidget):
             root_content_layout.removeWidget(widget)
             diagnostics_layout.addWidget(widget)
 
-        today_layout = (
-            self.today_action_panel.layout()
-            if callable(getattr(self.today_action_panel, "layout", None))
-            else self.today_action_panel.layout
-        )
-        assert isinstance(today_layout, QVBoxLayout)
-        self._build_home_bottom_trio(today_layout)
+        self._build_home_bottom_trio(secondary_layout)
         self._home_responsive_filter = _HomeResponsiveResizeFilter(self)
         self.overview_scroll_area.viewport().installEventFilter(self._home_responsive_filter)
         self.installEventFilter(self._home_responsive_filter)
         for widget in (
             self.home_data_readiness_panel,
-            self.daily_investment_journey_panel,
             self.today_action_panel,
+            self.daily_investment_journey_panel,
             self.home_secondary_panel,
             self.home_diagnostics_panel,
         ):
@@ -2725,7 +2719,7 @@ class UnifiedDecisionWorkbenchView(QWidget):
         """建立首頁首屏的每日結論與可追溯下鑽入口。"""
 
         panel, self.daily_journey_section_title = self._panel_with_title(
-            "最近一次判讀"
+            "最近保存的市場判讀"
         )
         self.daily_journey_panel = panel
         self.daily_conclusion_label = QLabel("研究狀態：等待工作台資料。")
@@ -3057,7 +3051,6 @@ class UnifiedDecisionWorkbenchView(QWidget):
         self._toggle_daily_detail(False)
         self.daily_trace_advanced_panel.set_collapsed(True)
         if daily is None:
-            self.daily_journey_section_title.setText("最近一次判讀")
             self.daily_conclusion_label.setText("研究狀態：等待工作台資料載入。")
             self.daily_conclusion_label.setToolTip("")
             self.daily_state_label.setText(
@@ -3101,9 +3094,6 @@ class UnifiedDecisionWorkbenchView(QWidget):
             return
 
         tone_status = daily.status
-        self.daily_journey_section_title.setText(
-            "候選與證據追蹤"
-        )
         headline = str(daily.headline or "未提供")
         for prefix in (f"{daily.decision_date}：", f"{daily.decision_date}:"):
             if headline.startswith(prefix):
@@ -3737,15 +3727,15 @@ class UnifiedDecisionWorkbenchView(QWidget):
             f"border-radius: {MIDNIGHT_ANALYST.radius_panel}px; }}"
         )
         layout = QVBoxLayout(panel)
-        layout.setContentsMargins(14, 10, 14, 10)
-        layout.setSpacing(6)
+        layout.setContentsMargins(12, 8, 12, 8)
+        layout.setSpacing(4)
         top_row = QHBoxLayout()
         top_row.setSpacing(10)
         heading_box = QVBoxLayout()
         heading_box.setSpacing(2)
-        heading = QLabel("今日總覽")
+        heading = QLabel("資料可用與決策就緒度")
         heading.setStyleSheet(
-            f"color: {MIDNIGHT_ANALYST.text_primary}; font-size: 14pt; font-weight: 800; border: none;"
+            f"color: {MIDNIGHT_ANALYST.text_primary}; font-size: 12pt; font-weight: 700; border: none;"
         )
         self.home_data_state_label = QLabel("未知｜尚未載入可信的工作台資料。")
         self.home_data_state_label.setObjectName("homeDataState")
@@ -3867,7 +3857,6 @@ class UnifiedDecisionWorkbenchView(QWidget):
         )
         self.position_health_panel.setVisible(has_current_health)
         self.home_recent_panel.setVisible(has_recent_research)
-        self.home_secondary_panel.setVisible(has_current_health or has_recent_research)
 
     def _build_today_action_center(self, parent_layout: QVBoxLayout) -> None:
         """建立首頁唯一優先行動；其他工作區入口收在次要區。"""
@@ -4934,9 +4923,7 @@ class UnifiedDecisionWorkbenchView(QWidget):
         self._toggle_home_full_diagnostics()
 
     def _toggle_home_full_diagnostics(self) -> None:
-        secondary_collapsed = self.home_secondary_panel.is_collapsed()
-        target_collapsed = not secondary_collapsed
-        self.home_secondary_panel.set_collapsed(target_collapsed)
+        target_collapsed = not self.home_diagnostics_panel.is_collapsed()
         self.home_diagnostics_panel.set_collapsed(target_collapsed)
         if hasattr(self, "home_toggle_diag_btn"):
             self.home_toggle_diag_btn.setText(
@@ -4944,7 +4931,7 @@ class UnifiedDecisionWorkbenchView(QWidget):
             )
 
     def _build_home_bottom_trio(self, parent_layout: QVBoxLayout) -> None:
-        """在 today_action_panel 頂部建立三欄聚焦區（保留原操作鈕與抽屜契約）。"""
+        """在追蹤區呈現候選、題材與捷徑。"""
 
         trio = QWidget()
         trio.setObjectName("homeBottomTrioWidget")
@@ -4965,7 +4952,7 @@ class UnifiedDecisionWorkbenchView(QWidget):
         watch_layout.setContentsMargins(12, 10, 12, 10)
         watch_layout.setSpacing(6)
         w_head = QHBoxLayout()
-        w_title = QLabel("自選與候選觀察")
+        w_title = QLabel("候選與自選觸發")
         w_title.setStyleSheet(
             f"color: {MIDNIGHT_ANALYST.text_primary}; font-size: 11pt; font-weight: 800; border: none;"
         )
@@ -5373,8 +5360,8 @@ class UnifiedDecisionWorkbenchView(QWidget):
                             if code:
                                 rows.append((code, msg, str(t_item.get("status") or "觀察")))
         if not rows:
-            self.home_watchlist_count_label.setText("0 檔")
-            empty = QLabel("尚未載入自選股或今日候選列（空白不代表沒有風險，請至「自選與名單」檢視）。")
+            self.home_watchlist_count_label.setText("暫無摘要")
+            empty = QLabel("此處顯示工作台的候選或自選觸發；完整清單請開啟「自選與名單」。")
             empty.setWordWrap(True)
             empty.setStyleSheet(f"color: {MIDNIGHT_ANALYST.text_muted}; font-size: 9pt; border: none;")
             self.home_watchlist_rows_layout.addWidget(empty)

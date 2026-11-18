@@ -329,6 +329,8 @@ class TaiexHistoryChart(QWidget):
 class TaiexHistoryView(QWidget):
     """注入唯讀 reader，首次進入時背景載入有限 TAIEX 歷史原值。"""
 
+    effectiveDateChanged = Signal(str)
+
     def __init__(
         self,
         reader: Callable[..., TaiexHistoryDTO],
@@ -347,7 +349,7 @@ class TaiexHistoryView(QWidget):
         root = QVBoxLayout(self)
         root.setContentsMargins(12, 10, 12, 10)
         root.setSpacing(8)
-        heading = QLabel("TAIEX 歷史走勢")
+        heading = QLabel("台股加權指數（TAIEX）走勢")
         heading.setObjectName("TaiexHistoryTitle")
         heading.setStyleSheet(f"font-size: 16pt; font-weight: 600; color: {MIDNIGHT_ANALYST.text_primary};")
         root.addWidget(heading)
@@ -439,6 +441,7 @@ class TaiexHistoryView(QWidget):
         request_id = self._active_request_id
         self._loaded = False
         self._current_result = None
+        self.effectiveDateChanged.emit("")
         self.chart.set_empty_state(LOADING_CHART_HINT)
         self.selection_label.setText("選取日期：尚未選取")
         self.warning_label.clear()
@@ -470,6 +473,7 @@ class TaiexHistoryView(QWidget):
         self.refresh_button.setEnabled(True)
         self._current_result = result
         self._render_current_period()
+        self.effectiveDateChanged.emit(result.effective_date.isoformat() if result.effective_date else "")
 
     def _on_period_changed(self, _index: int) -> None:
         value = self.period_selector.currentData()

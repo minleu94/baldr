@@ -2452,12 +2452,49 @@ class PortfolioView(QWidget):
         paper_layout.setSpacing(10)
 
         paper_intro = QLabel(
-            "這裡顯示排程 Paper Portfolio 的已保存 snapshot 與 Equal Weight 狀態。\n"
-            "只讀既有 status／ledger，不建立資料庫、不補值，也不代表實盤績效。"
+            "Paper 模擬帳獨立於真實／手動登錄帳：只讀既有 status／ledger，不自動下單、不建資料庫、也不代表實盤績效。"
         )
         paper_intro.setWordWrap(True)
-        paper_intro.setStyleSheet(f"color: {MIDNIGHT_ANALYST.text_secondary};")
+        paper_intro.setStyleSheet(f"color: {MIDNIGHT_ANALYST.text_secondary}; font-size: 9pt;")
         paper_layout.addWidget(paper_intro)
+
+        self.paper_status_cards = QFrame()
+        self.paper_status_cards.setObjectName("paperStatusCards")
+        self.paper_status_cards.setStyleSheet(
+            f"QFrame#paperStatusCards {{ background-color: {MIDNIGHT_ANALYST.surface_2}; "
+            f"border: 1px solid {MIDNIGHT_ANALYST.border}; "
+            f"border-radius: {MIDNIGHT_ANALYST.radius_panel}px; }}"
+        )
+        paper_cards_layout = QHBoxLayout(self.paper_status_cards)
+        paper_cards_layout.setContentsMargins(8, 8, 8, 8)
+        paper_cards_layout.setSpacing(8)
+        self._paper_card_labels: dict[str, QLabel] = {}
+        for ckey, ctitle, cinit in (
+            ("state", "目前狀態", "尚未讀取"),
+            ("missing", "缺漏與限制", "尚未檢查"),
+            ("next", "建議下一步", "點下方「重新讀取 Paper 狀態」檢核既有紀錄。"),
+        ):
+            card = QFrame(self.paper_status_cards)
+            card.setObjectName(f"paperStatusCard_{ckey}")
+            card.setStyleSheet(
+                f"QFrame#paperStatusCard_{ckey} {{ background-color: {MIDNIGHT_ANALYST.surface_1}; "
+                f"border: 1px solid {MIDNIGHT_ANALYST.border}; border-radius: 6px; }}"
+            )
+            cl = QVBoxLayout(card)
+            cl.setContentsMargins(8, 6, 8, 6)
+            cl.setSpacing(2)
+            ct = QLabel(ctitle, card)
+            ct.setStyleSheet(f"color: {MIDNIGHT_ANALYST.text_secondary}; font-size: 10px; font-weight: bold;")
+            cv = QLabel(cinit, card)
+            cv.setObjectName(f"paperStatusCardValue_{ckey}")
+            cv.setWordWrap(True)
+            cv.setStyleSheet(f"color: {MIDNIGHT_ANALYST.text_primary}; font-size: 11px;")
+            cl.addWidget(ct)
+            cl.addWidget(cv)
+            cl.addStretch(1)
+            paper_cards_layout.addWidget(card, 1)
+            self._paper_card_labels[ckey] = cv
+        paper_layout.addWidget(self.paper_status_cards)
 
         # 右側 Paper pane 約佔分割區四成；兩欄保留操作文字，避免高 DPI 壓成殘字。
         paper_controls = QGridLayout()
@@ -4601,6 +4638,10 @@ class PortfolioView(QWidget):
             self.paper_snapshot_empty_label.setText("Paper snapshot 讀取失敗，無法顯示持倉。")
             self.paper_snapshot_empty_label.show()
             self.paper_snapshot_empty_filler.show()
+            if hasattr(self, "_paper_card_labels"):
+                self._paper_card_labels["state"].setText("無法讀取（不等於持倉 0 檔）")
+                self._paper_card_labels["missing"].setText("Paper 狀態或資料庫讀取失敗")
+                self._paper_card_labels["next"].setText("展開下方完整診斷查看錯誤後再重讀。")
 
     def _set_paper_diagnostics_expanded(self, expanded: bool) -> None:
         self.paper_diagnostics_panel.setVisible(expanded)
@@ -4652,6 +4693,39 @@ class PortfolioView(QWidget):
         self.paper_identity_label.setText(
             f"帳戶命名空間：{account_namespace}｜最新 snapshot ID：{result.latest_snapshot_id or '未知'}"
         )
+        if hasattr(self, "_paper_card_labels"):
+            if result.status == "not_configured":
+                state_summary = "尚未配置來源（不推定為持倉 0 檔）"
+            elif result.snapshot_count == 0:
+                state_summary = f"{status_text}｜尚無 snapshot（非 0 持倉）"
+            else:
+                state_summary = (
+                    f"{status_text}｜持倉 {result.latest_position_count} 檔"
+                    f"｜總值 {total_text}"
+                )
+            missing_parts = []
+            if result.snapshot_count == 0:
+                missing_parts.append("Paper snapshot 尚未建立或路徑未設定")
+            elif result.freshness_status != "current":
+                missing_parts.append(f"snapshot 新鮮度：{_paper_freshness_status_text(result.freshness_status)}")
+            if not result.benchmark_observation_count:
+                missing_parts.append("尚無 Equal Weight 基準")
+            if result.cost_record_count == 0:
+                missing_parts.append("尚無 Paper 成交／成本紀錄")
+            if result.weekly_report_status in {"missing", "not_computable", "not_configured", "unavailable"}:
+                missing_parts.append(f"週報：{weekly_status_text}")
+            next_parts = []
+            if result.snapshot_count == 0:
+                next_parts.append("先確認 Paper snapshot 設定或重讀狀態")
+            if result.cost_record_count == 0:
+                next_parts.append("需要登記模擬成交時，可先匯出範本再「匯入 Paper 成交 CSV」")
+            if not result.benchmark_observation_count:
+                next_parts.append("有 snapshot 後可用「預覽／更新 Equal Weight」建立基準")
+            if not next_parts:
+                next_parts.append("點「計算最近週報」或檢視下方明細表。")
+            self._paper_card_labels["state"].setText(state_summary)
+            self._paper_card_labels["missing"].setText("；".join(missing_parts) if missing_parts else "核心 snapshot 與成本帳已就緒。")
+            self._paper_card_labels["next"].setText("；".join(next_parts))
         details = [
             f"帳戶命名空間：{account_namespace}｜最新 snapshot ID：{result.latest_snapshot_id or '未知'}",
             f"Paper snapshot 新鮮度：{_paper_freshness_status_text(result.freshness_status)}",
@@ -6094,6 +6168,10 @@ class PortfolioView(QWidget):
                 )
             self.positions_table.resizeColumnsToContents()
             clamp_table_column_widths(self.positions_table)
+            if "行情日期狀態" in self.positions_model._visible_columns:
+                quote_status_col = self.positions_model._visible_columns.index("行情日期狀態")
+                if self.positions_table.columnWidth(quote_status_col) < 220:
+                    self.positions_table.setColumnWidth(quote_status_col, 220)
             # 空帳仍保留零列模型與上方明確空狀態摘要；隱藏空表以免佔用首屏高度。
             self.positions_table.setVisible(bool(positions))
             # 少量持倉時表格不占用大片空白，讓下方操作與證據更容易到達。

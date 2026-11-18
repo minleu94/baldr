@@ -8,7 +8,7 @@ from PySide6.QtWidgets import (
     QPushButton, QTextEdit, QPlainTextEdit, QGroupBox, QSplitter,
     QScrollArea, QFrame
 )
-from PySide6.QtCore import Qt
+from PySide6.QtCore import Qt, Signal
 from PySide6.QtGui import QFont
 from typing import Optional, Dict, Any
 from html import escape
@@ -74,6 +74,7 @@ COLOR_BORDER = MIDNIGHT_ANALYST.border
 
 
 class MarketRegimeView(QWidget):
+    effectiveDateChanged = Signal(str)
     """大盤指數視圖"""
 
     LAYER1_2_STACK_BREAKPOINT = 820
@@ -658,6 +659,7 @@ class MarketRegimeView(QWidget):
 
     def _clear_regime_result_for_loading(self) -> None:
         """移除上次結果，避免檢測期間被誤認為目前資料。"""
+        self.effectiveDateChanged.emit("")
         self._clear_regime_error_diagnostic()
         self.layer3_group.setChecked(False)
         self.layer3_group.hide()
@@ -720,6 +722,7 @@ class MarketRegimeView(QWidget):
         self._clear_regime_error_diagnostic()
         self._update_layer1(regime_result)
         self._update_regime_metrics_strip(regime_result)
+        self.effectiveDateChanged.emit(source_data_date_text(regime_result.details.get("date")))
         self._update_layer2(regime_result)
         self._update_layer3(regime_result)
         self.layer3_group.show()
@@ -727,6 +730,7 @@ class MarketRegimeView(QWidget):
         self.market_risk_label.setText(
             "風險與限制：規則匹配度不是勝率；此分類只描述原資料的規則狀態，"
             "不代表個股安全、未來方向或交易資格。"
+            "來源：sqlite.market_indices（TAIEX）｜品質：依本機已讀觀測列計算，未附獨立 PIT 時鐘。"
         )
         if source_data_date_text(regime_result.details.get("date")) == "未知":
             self.market_risk_label.setText(
@@ -761,6 +765,7 @@ class MarketRegimeView(QWidget):
 
     def _show_regime_error(self, message: str) -> None:
         """顯示中性失敗摘要，並把原始診斷留在收合的純文字區。"""
+        self.effectiveDateChanged.emit("")
         self.layer1_status.setText("檢測失敗")
         self.layer1_status.setStyleSheet(f"color: {COLOR_TAG_DEFAULT}; padding: 5px 0;")
         self.layer1_confidence.setText("")

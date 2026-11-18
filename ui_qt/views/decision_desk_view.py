@@ -792,6 +792,20 @@ class DecisionDeskView(QWidget):
         visibility_cards.addWidget(self.revenue_visibility_card)
         visibility_cards.addWidget(self.institutional_visibility_card)
         self.visibility_section.layout.addLayout(visibility_cards)
+
+        visibility_secondary_cards = QHBoxLayout()
+        self.quarterly_visibility_card = MetricCard("季財報項目", "尚未載入")
+        self.credit_visibility_card = MetricCard("信用交易", "尚未載入")
+        self.tdcc_visibility_card = MetricCard("集保股權分散", "尚未載入")
+        self.broker_visibility_card = MetricCard("券商分點", "尚未載入")
+        for secondary_card in (
+            self.quarterly_visibility_card,
+            self.credit_visibility_card,
+            self.tdcc_visibility_card,
+            self.broker_visibility_card,
+        ):
+            visibility_secondary_cards.addWidget(secondary_card)
+        self.visibility_section.layout.addLayout(visibility_secondary_cards)
         self.visibility_sources_label = QLabel("來源狀態：尚未載入")
         self.visibility_sources_label.setWordWrap(True)
         self.visibility_sources_label.setTextInteractionFlags(Qt.TextSelectableByMouse)
@@ -1962,6 +1976,13 @@ class DecisionDeskView(QWidget):
             )
             self.revenue_visibility_card.value_label.setText("尚未匯入（0 筆）")
             self.institutional_visibility_card.value_label.setText("尚未匯入（0 筆）")
+            for secondary_card in (
+                self.quarterly_visibility_card,
+                self.credit_visibility_card,
+                self.tdcc_visibility_card,
+                self.broker_visibility_card,
+            ):
+                secondary_card.value_label.setText("尚未匯入（0 筆）")
             self.visibility_sources_label.setText(
                 f"來源狀態：{self._visibility_quality_label('MISSING')}"
             )
@@ -2032,6 +2053,31 @@ class DecisionDeskView(QWidget):
             )
         self.institutional_visibility_card.value_label.setText(institutional_text)
         self._render_institutional_flow_bar(institutional, summary.as_of_date)
+
+        status_by_id = {status.source_id: status for status in summary.source_statuses}
+        for source_id, card in (
+            ("fundamental_statement_items", self.quarterly_visibility_card),
+            ("credit_transactions", self.credit_visibility_card),
+            ("tdcc_shareholding", self.tdcc_visibility_card),
+            ("broker_flows", self.broker_visibility_card),
+        ):
+            st = status_by_id.get(source_id)
+            if st is None:
+                card.value_label.setText("未提供")
+                continue
+            presence = getattr(st, "current_unknown_availability_presence", None)
+            if st.row_count == 0 and presence is not None and presence.row_count > 0:
+                card.value_label.setText(
+                    f"{presence.latest_observation_date or '未確認'}｜{presence.stock_count:,} 檔\n"
+                    f"待補可得日｜{presence.row_count:,} 列"
+                )
+            elif st.row_count == 0:
+                card.value_label.setText("尚未匯入（0 筆）")
+            else:
+                card.value_label.setText(
+                    f"{st.latest_observation_date or '未確認'}｜{st.stock_count:,} 檔\n"
+                    f"{self._visibility_quality_label(st.quality)}｜{st.row_count:,} 列"
+                )
 
         source_lines: list[str] = []
         for status in summary.source_statuses:

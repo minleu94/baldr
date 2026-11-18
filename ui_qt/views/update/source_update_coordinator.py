@@ -90,6 +90,213 @@ def _map_nested_progress(
     return report
 
 
+def _build_sqlite_sync_payload(
+    sqlite_result: Any,
+    *,
+    source: str,
+    table: str,
+) -> dict[str, Any]:
+    """將 sync_source_to_sqlite 回傳正規化為 UI 可讀的結構化摘要。"""
+    if isinstance(sqlite_result, dict):
+        payload = dict(sqlite_result)
+        payload.setdefault("source", source)
+        payload.setdefault("table", table)
+        return payload
+    return {
+        "success": bool(sqlite_result),
+        "source": source,
+        "table": table,
+        "synced_records": 0,
+        "message": str(sqlite_result),
+    }
+
+
+def _sync_sqlite_after_source_update(
+    update_service: Any,
+    result: dict[str, Any],
+    *,
+    source: str,
+    table: str,
+    start_date: str | None = None,
+    end_date: str | None = None,
+    progress_callback: ProgressCallback | None = None,
+    progress_percentage: int = 75,
+    progress_message: str = "",
+    cancellation_callback: CancellationCallback | None = None,
+) -> tuple[dict[str, Any], bool]:
+    """在單一來源下載或合併完成後，視設定增量同步至對應 SQLite 資料表。"""
+    has_industry_captures = bool(
+        source == "industry_index"
+        and getattr(update_service, "_pending_industry_capture_manifests", None)
+    )
+    if not bool(getattr(getattr(update_service, "config", None), "use_sqlite", False)) and not has_industry_captures:
+        return result, False
+    sync_method = getattr(update_service, "sync_source_to_sqlite", None)
+    if not callable(sync_method):
+        return result, False
+    if progress_callback and progress_message:
+        progress_callback(progress_message, progress_percentage)
+    if cancellation_callback is not None and cancellation_callback():
+        return {
+            "success": False,
+            "cancelled": True,
+            "message": f"已取消：{progress_message or source}",
+            "updated_dates": list(result.get("updated_dates", [])),
+            "failed_dates": list(result.get("failed_dates", [])),
+        }, True
+
+    if start_date is not None and end_date is not None:
+        sync_args: tuple[Any, ...] = (source, start_date, end_date)
+    else:
+        try:
+            positional = [
+                p
+                for p in inspect.signature(sync_method).parameters.values()
+                if p.kind in (
+                    inspect.Parameter.POSITIONAL_ONLY,
+                    inspect.Parameter.POSITIONAL_OR_KEYWORD,
+                )
+            ]
+        except (TypeError, ValueError):
+            positional = []
+        if len(positional) >= 3:
+            sync_args = (source, None, None)
+        else:
+            sync_args = (source,)
+    sqlite_result = _invoke_with_optional_cancellation(
+        sync_method,
+        *sync_args,
+        cancellation_callback=cancellation_callback,
+    )
+    sqlite_sync = _build_sqlite_sync_payload(
+        sqlite_result, source=source, table=table
+    )
+    result["sqlite_sync"] = sqlite_sync
+    if isinstance(sqlite_result, dict) and sqlite_result.get("cancelled"):
+        return sqlite_result, True
+
+    warnings = list(result.get("warnings", []))
+    if not sqlite_sync.get("success", True):
+        result["success"] = False
+        warnings.append(
+            f"同步 {source} 到 SQLite 失敗: {sqlite_sync.get('message', 'unknown error')}"
+        )
+    else:
+        result["synced_records"] = int(result.get("synced_records", 0)) + int(
+            sqlite_sync.get("synced_records", 0) or 0
+        )
+    if warnings:
+        result["warnings"] = list(dict.fromkeys(warnings))
+    return result, False
+
+
+def _normalize_operation_result(result: Any, *, default_message: str) -> dict[str, Any]:
+    """確保單一來源／合併回傳可安全附加同步摘要。"""
+    if isinstance(result, dict):
+        return dict(result)
+    return {"success": bool(result), "message": default_message}
+
+
+def _wrap_merge_progress(progress_callback: ProgressCallback | None) -> ProgressCallback | None:
+    """保留合併原始百分比回報，只將 100% 留給後續 SQLite 同步收尾。"""
+    if progress_callback is None:
+        return None
+
+    def report_merge(message: str, percentage: int) -> None:
+        pct = max(0, int(percentage))
+        progress_callback(message, 95 if pct >= 100 else pct)
+
+    return report_merge
+
+
+def run_daily_merge_and_sync(
+    update_service: Any,
+    *,
+    force_all: bool = False,
+    progress_callback: ProgressCallback | None = None,
+    cancellation_callback: CancellationCallback | None = None,
+) -> dict[str, Any]:
+    """合併每日股價 CSV，並以日檔逐鍵同步 SQLite。"""
+    if cancellation_callback is not None and cancellation_callback():
+        return {
+            "success": False,
+            "cancelled": True,
+            "message": "已取消：每日股價合併尚未開始",
+            "merged_files": 0,
+            "total_records": 0,
+        }
+    merge_progress = _wrap_merge_progress(progress_callback)
+    raw_result = _invoke_with_optional_progress(
+        update_service.merge_daily_data,
+        force_all=force_all,
+        progress_callback=merge_progress,
+        cancellation_callback=cancellation_callback,
+    )
+    result = _normalize_operation_result(raw_result, default_message="每日股價合併完成")
+    if result.get("cancelled") or not result.get("success", False):
+        return result
+
+    result, cancelled = _sync_sqlite_after_source_update(
+        update_service,
+        result,
+        source="daily_price_files",
+        table="daily_prices",
+        progress_callback=progress_callback,
+        progress_percentage=96,
+        progress_message="同步每日股價至 SQLite",
+        cancellation_callback=cancellation_callback,
+    )
+    if cancelled:
+        return result
+    if progress_callback and result.get("success", False):
+        progress_callback("每日股價合併與 SQLite 同步完成", 100)
+    return result
+
+
+def run_broker_branch_merge_and_sync(
+    update_service: Any,
+    *,
+    progress_callback: ProgressCallback | None = None,
+    cancellation_callback: CancellationCallback | None = None,
+) -> dict[str, Any]:
+    """合併券商分點 CSV，並在啟用 SQLite 時同步至 broker_flows。"""
+    if cancellation_callback is not None and cancellation_callback():
+        return {
+            "success": False,
+            "cancelled": True,
+            "message": "已取消：券商分點合併尚未開始",
+            "merged_branches": [],
+            "merged_files": 0,
+            "new_records": 0,
+            "total_records": 0,
+        }
+    merge_progress = _wrap_merge_progress(progress_callback)
+    raw_result = _invoke_with_optional_progress(
+        update_service.merge_broker_branch_data,
+        progress_callback=merge_progress,
+        cancellation_callback=cancellation_callback,
+    )
+    result = _normalize_operation_result(raw_result, default_message="券商分點合併完成")
+    if result.get("cancelled") or not result.get("success", False):
+        return result
+
+    result, cancelled = _sync_sqlite_after_source_update(
+        update_service,
+        result,
+        source="broker_branch",
+        table="broker_flows",
+        progress_callback=progress_callback,
+        progress_percentage=96,
+        progress_message="同步券商分點至 SQLite",
+        cancellation_callback=cancellation_callback,
+    )
+    if cancelled:
+        return result
+    if progress_callback and result.get("success", False):
+        progress_callback("券商分點合併與 SQLite 同步完成", 100)
+    return result
+
+
 @dataclass(frozen=True)
 class SourceUpdateRequest:
     update_type: str
@@ -122,28 +329,114 @@ class SourceUpdateRequest:
                 cancellation_callback=cancellation_callback,
             )
         if self.update_type == "market":
-            return _invoke_with_optional_cancellation(
-                update_service.update_market,
-                self.start_date,
-                self.end_date,
+            return self._execute_download_and_sync(
+                update_service,
+                download_fn=lambda: _invoke_with_optional_cancellation(
+                    update_service.update_market,
+                    self.start_date,
+                    self.end_date,
+                    cancellation_callback=cancellation_callback,
+                ),
+                download_label="更新大盤指數資料",
+                sync_source="market_index",
+                sync_table="market_indices",
+                sync_label="同步大盤指數至 SQLite",
+                progress_callback=progress_callback,
                 cancellation_callback=cancellation_callback,
             )
         if self.update_type == "industry":
-            return _invoke_with_optional_cancellation(
-                update_service.update_industry,
-                self.start_date,
-                self.end_date,
+            return self._execute_download_and_sync(
+                update_service,
+                download_fn=lambda: _invoke_with_optional_cancellation(
+                    update_service.update_industry,
+                    self.start_date,
+                    self.end_date,
+                    cancellation_callback=cancellation_callback,
+                ),
+                download_label="更新產業指數資料",
+                sync_source="industry_index",
+                sync_table="industry_indices",
+                sync_label="同步產業指數至 SQLite",
+                sync_on_partial_captures=True,
+                progress_callback=progress_callback,
                 cancellation_callback=cancellation_callback,
             )
         if self.update_type == "broker_branch":
-            return _invoke_with_optional_progress(
-                update_service.update_broker_branch,
-                start_date=self.start_date,
-                end_date=self.end_date,
+            nested_progress = _map_nested_progress(progress_callback, 15, 75)
+            return self._execute_download_and_sync(
+                update_service,
+                download_fn=lambda: _invoke_with_optional_progress(
+                    update_service.update_broker_branch,
+                    start_date=self.start_date,
+                    end_date=self.end_date,
+                    progress_callback=nested_progress,
+                    cancellation_callback=cancellation_callback,
+                ),
+                download_label="更新券商分點資料",
+                sync_source="broker_branch_files",
+                sync_table="broker_flows",
+                sync_label="同步券商分點至 SQLite",
+                sync_start_date=self.start_date,
+                sync_end_date=self.end_date,
                 progress_callback=progress_callback,
                 cancellation_callback=cancellation_callback,
             )
         raise ValueError(f"未知的更新類型：{self.update_type}")
+
+    @staticmethod
+    def _execute_download_and_sync(
+        update_service: Any,
+        *,
+        download_fn: Callable[[], Any],
+        download_label: str,
+        sync_source: str,
+        sync_table: str,
+        sync_label: str,
+        sync_start_date: str | None = None,
+        sync_end_date: str | None = None,
+        sync_on_partial_captures: bool = False,
+        progress_callback: ProgressCallback | None = None,
+        cancellation_callback: CancellationCallback | None = None,
+    ) -> dict[str, Any]:
+        """執行單一來源下載，並在完成或具備有效 capture 時同步 SQLite。"""
+        if progress_callback:
+            progress_callback(download_label, 15)
+        raw_result = download_fn()
+        result = _normalize_operation_result(raw_result, default_message=f"{download_label}完成")
+        if result.get("cancelled"):
+            return result
+        original_success = bool(result.get("success", False))
+        has_partial_captures = bool(
+            sync_on_partial_captures
+            and (
+                result.get("capture_manifests")
+                or result.get("partial_capture")
+                or result.get("captured_markets")
+            )
+        )
+        if not original_success and not has_partial_captures:
+            return result
+
+        result, cancelled = _sync_sqlite_after_source_update(
+            update_service,
+            result,
+            source=sync_source,
+            table=sync_table,
+            start_date=sync_start_date,
+            end_date=sync_end_date,
+            progress_callback=progress_callback,
+            progress_percentage=78,
+            progress_message=sync_label,
+            cancellation_callback=cancellation_callback,
+        )
+        if cancelled:
+            return result
+        # 若原本為 partial capture 失敗批次，不能因為已投影成功日期就把整批標成成功。
+        if not original_success:
+            result["success"] = False
+        elif progress_callback and result.get("success", False):
+            progress_callback(f"{download_label}完成", 100)
+        return result
 
     def _execute_daily(
         self,
@@ -244,30 +537,25 @@ class SourceUpdateRequest:
         )
         # 保留結構化同步結果，讓 UI 不必只從自然語言 message 猜測
         # SQLite 是否真的完成，以及實際寫入了多少筆。
-        if isinstance(sqlite_result, dict):
-            sqlite_sync = dict(sqlite_result)
-            sqlite_sync.setdefault("source", "daily_price_files")
-            sqlite_sync.setdefault("table", "daily_prices")
-        else:
-            sqlite_sync = {
-                "success": bool(sqlite_result),
-                "source": "daily_price_files",
-                "table": "daily_prices",
-                "synced_records": 0,
-                "message": str(sqlite_result),
-            }
+        sqlite_sync = _build_sqlite_sync_payload(
+            sqlite_result,
+            source="daily_price_files",
+            table="daily_prices",
+        )
         result["sqlite_sync"] = sqlite_sync
         if isinstance(sqlite_result, dict) and sqlite_result.get("cancelled"):
             return sqlite_result
-        if not sqlite_result.get("success", True):
+        if not sqlite_sync.get("success", True):
             result["success"] = False
             warnings.append(
                 "同步 daily_price_files 到 SQLite 失敗: "
-                f"{sqlite_result.get('message', 'unknown error')}"
+                f"{sqlite_sync.get('message', 'unknown error')}"
             )
+            result["warnings"] = list(dict.fromkeys(warnings))
+            return result
         else:
             result["synced_records"] = int(result.get("synced_records", 0)) + int(
-                sqlite_result.get("synced_records", 0)
+                sqlite_sync.get("synced_records", 0) or 0
             )
 
         if progress_callback:

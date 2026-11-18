@@ -371,8 +371,16 @@ def test_page1_workbench_mockup1_chrome_and_honest_unknown_breadth() -> None:
         dashboard=_sample_workbench_dashboard(with_breadth=True),
         auto_refresh=False,
     )
+    populated_view.resize(1180, 700)
     populated_view.show()
     app.processEvents()
+    viewport = populated_view.overview_scroll_area.viewport()
+    donut = populated_view.home_breadth_donut
+    assert donut.isVisible()
+    assert viewport.rect().contains(donut.mapTo(viewport, donut.rect().bottomRight()))
+    assert not populated_view.home_bottom_trio_widget.isVisible()
+    populated_view.home_secondary_panel.toggle_button.click()
+    assert populated_view.home_bottom_trio_widget.isVisible()
     assert populated_view.home_breadth_unknown_label.isHidden()
     assert "836" in populated_view.home_breadth_up_legend.text()
     assert "970" in populated_view.home_breadth_down_legend.text()

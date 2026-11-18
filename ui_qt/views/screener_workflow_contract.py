@@ -157,7 +157,7 @@ def build_screener_empty_state_panel(
     cta_button.setStyleSheet(
         f"QPushButton#screenerEmptyStateAction {{ background: {MIDNIGHT_ANALYST.accent}; "
         f"color: {MIDNIGHT_ANALYST.app_bg}; border: 0; border-radius: 6px; "
-        "font-size: 13px; font-weight: 700; padding: 6px 18px; }} "
+        "font-size: 13px; font-weight: 700; padding: 6px 18px; } "
         f"QPushButton#screenerEmptyStateAction:hover {{ background: {MIDNIGHT_ANALYST.accent_hover}; }}"
     )
     cta_button.clicked.connect(lambda _checked=False: cta_callback())

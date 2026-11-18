@@ -15,7 +15,7 @@ from ui_qt.widgets.layout_helpers import (
     ensure_visible_rows,
     set_scroll_content_constraints,
 )
-from ui_qt.widgets.theme_widgets import EmptyStatePanel
+from ui_qt.widgets.theme_widgets import CollapsibleSectionPanel, EmptyStatePanel
 from ui_qt.theme import MIDNIGHT_ANALYST
 from app_module.dtos.runtime_dtos import (
     RuntimeStateSnapshotDTO,
@@ -216,13 +216,17 @@ class RuntimeView(QWidget):
             self._runtime_domain_widgets[dkey] = {"value": v_lbl, "detail": d_lbl}
         main_layout.addWidget(self.overview_hero_card)
 
+        self.impact_disclosure = CollapsibleSectionPanel(
+            "唯讀影響摘要與完整來源說明（點擊展開）", collapsed=True, parent=content_widget
+        )
         self.impact_label = QLabel()
         self.impact_label.setWordWrap(True)
         self.impact_label.setTextFormat(Qt.PlainText)
         self.impact_label.setMinimumWidth(0)
         self.impact_label.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
         self.impact_label.setTextInteractionFlags(Qt.TextSelectableByMouse)
-        main_layout.addWidget(self.impact_label)
+        self.impact_disclosure.content_layout.addWidget(self.impact_label)
+        main_layout.addWidget(self.impact_disclosure)
         self._refresh_user_summary()
 
         self.scope_label = QLabel(
@@ -366,6 +370,17 @@ class RuntimeView(QWidget):
         self.operations_distribution_bar.hide()
         operations_layout.addWidget(self.operations_distribution_bar)
         operations_layout.addWidget(self.operations_state_filter)
+        self.operations_empty_label = QLabel(
+            "尚未讀取已保存排程狀態；上方卡片與此區僅顯示 OUTPUT_ROOT/scheduled 保存檔，不代表排程成功或失敗。"
+        )
+        self.operations_empty_label.setObjectName("runtimeOperationsEmptyLabel")
+        self.operations_empty_label.setWordWrap(True)
+        self.operations_empty_label.setStyleSheet(
+            f"color: {MIDNIGHT_ANALYST.text_muted}; background: {MIDNIGHT_ANALYST.surface_1}; "
+            f"border: 1px solid {MIDNIGHT_ANALYST.border}; border-radius: 6px; padding: 8px 10px;"
+        )
+        operations_layout.addWidget(self.operations_empty_label)
+        self.operations_list.hide()
         operations_layout.addWidget(self.operations_list)
         self.operations_details = QWidget()
         operations_details_layout = QVBoxLayout(self.operations_details)
@@ -849,6 +864,10 @@ class RuntimeView(QWidget):
 
         total_count = len(self._scheduled_operations)
         visible_count = len(visible_operations)
+        has_rows = total_count > 0
+        if hasattr(self, "operations_empty_label"):
+            self.operations_empty_label.setVisible(not has_rows)
+            self.operations_list.setVisible(has_rows)
         self.operations_summary_label.setText(
             f"{self._operations_overall_summary}｜目前顯示 {visible_count}/{total_count} 項"
         )

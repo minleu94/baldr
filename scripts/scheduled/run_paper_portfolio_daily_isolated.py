@@ -14,6 +14,7 @@ from __future__ import annotations
 import argparse
 from collections.abc import Mapping
 from collections.abc import Callable
+from contextlib import closing
 from datetime import date, datetime, time as datetime_time, timezone
 import hashlib
 import json
@@ -617,10 +618,13 @@ def _observe_market(path: Path) -> dict[str, object]:
     """以 query-only 開啟市場 SQLite，並比對同次讀取前後的檔案組指紋。"""
 
     resolved = _resolved(path)
-    before = fingerprint_sqlite_file_set(resolved)
     try:
-        with sqlite3.connect(f"file:{resolved.as_posix()}?mode=ro", uri=True) as connection:
+        with closing(sqlite3.connect(f"file:{resolved.as_posix()}?mode=ro", uri=True)) as connection:
             connection.execute("PRAGMA query_only=ON")
+            connection.execute("BEGIN")
+            # SQLite 首次讀取可建立空 WAL 與 SHM，先開啟讀取快照再取指紋。
+            connection.execute("PRAGMA schema_version").fetchone()
+            before = fingerprint_sqlite_file_set(resolved)
             tables = {
                 str(row[0])
                 for row in connection.execute(
@@ -629,9 +633,9 @@ def _observe_market(path: Path) -> dict[str, object]:
             }
             if "daily_prices" not in tables:
                 raise RuntimeError("isolated Paper market source lacks daily_prices")
+            after = fingerprint_sqlite_file_set(resolved)
     except sqlite3.Error as error:
         raise RuntimeError(f"isolated Paper market source read failed:{type(error).__name__}") from error
-    after = fingerprint_sqlite_file_set(resolved)
     before_content = persistent_sqlite_fingerprint(before)
     after_content = persistent_sqlite_fingerprint(after)
     if before_content != after_content:

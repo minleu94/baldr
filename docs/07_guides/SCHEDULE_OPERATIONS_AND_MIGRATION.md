@@ -1,5 +1,7 @@
 # Windows／Codex 排程運維與搬機指南
 
+Paper 狀態移機可用 `scripts/scheduled/run_paper_portfolio_daily_isolated.py --verify-scope-relocation` 檢查 F: 來源。驗證先固定唯讀 SQLite 快照，再比對市場主檔、journal 與 WAL 的內容指紋。SQLite 開啟時可能建立空 WAL 與 SHM 作讀取協調。若指紋仍有差異，查核同時執行的市場更新並保留原收據；`verified_read_only_relocation_inputs` 只確認來源核對，排程啟用及自然執行各有獨立收據。
+
 ## Direct 昂貴重跑暫停（2026-10-14）
 
 依 owner 明確授權，待10/13 10:00 PDT的Direct流程自然結束後，於10/14 01:07 PDT停用 `\baldr-ml-direct-chain-maintainer`，保留原每日10:00 trigger與action；目前 `Enabled=false`，不再每日自動建置／訓練。其他20個Windows Task與晨晚唯讀稽核automation保留。新機不得把這個owner停用狀態當成缺件而自行重新啟用。

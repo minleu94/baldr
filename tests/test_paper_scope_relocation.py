@@ -259,6 +259,24 @@ def test_market_observation_accepts_read_only_query_with_live_wal_sidecars(tmp_p
         writer.close()
 
 
+def test_market_observation_accepts_wal_database_without_open_connections(tmp_path) -> None:
+    import sqlite3
+    from contextlib import closing
+
+    db_path = tmp_path / "closed-wal.sqlite"
+    with closing(sqlite3.connect(db_path)) as writer:
+        writer.execute("PRAGMA journal_mode=WAL")
+        writer.execute("CREATE TABLE daily_prices (code TEXT)")
+        writer.commit()
+    assert not Path(f"{db_path}-wal").exists()
+    original_bytes = db_path.read_bytes()
+
+    observation = runner._observe_market(db_path)
+
+    assert observation["pre_content_fingerprint"] == observation["post_content_fingerprint"]
+    assert db_path.read_bytes() == original_bytes
+
+
 def test_relocation_activation_is_create_only_and_keeps_legacy_bytes(tmp_path, monkeypatch) -> None:
     proof = _proof()
     second_live_proof = deepcopy(proof)

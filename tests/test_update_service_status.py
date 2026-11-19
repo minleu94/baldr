@@ -2,7 +2,7 @@
 import json
 import warnings
 import sqlite3
-from datetime import timedelta
+from datetime import datetime, timedelta
 
 import pandas as pd
 import pytest
@@ -1837,8 +1837,22 @@ def test_broker_sync_preserves_other_keys_and_unobserved_metrics(tmp_path, monke
     monkeypatch.setattr(service, loader, lambda *args: incoming.copy())
 
     assert service.sync_source_to_sqlite(source)['success'] is True
+    with db.connect() as conn:
+        observed_at, available_date = conn.execute(
+            "SELECT observed_at, available_date FROM broker_flows WHERE 分點名稱 = '甲'"
+        ).fetchone()
+        assert datetime.fromisoformat(observed_at).utcoffset() == timedelta(hours=8)
+        assert available_date == (datetime.fromisoformat(observed_at).date() + timedelta(days=1)).isoformat()
+        assert tuple(conn.execute(
+            "SELECT observed_at, available_date FROM broker_flows WHERE 分點名稱 = '乙'"
+        ).fetchone()) == (None, None)
+        conn.execute("UPDATE broker_flows SET observed_at = '2026-07-01T18:00:00+08:00', "
+                     "available_date = '2026-07-02' WHERE 分點名稱 = '甲'")
     assert service.sync_source_to_sqlite(source)['success'] is True
     with db.connect() as conn:
+        assert tuple(conn.execute(
+            "SELECT observed_at, available_date FROM broker_flows WHERE 分點名稱 = '甲'"
+        ).fetchone()) == ('2026-07-01T18:00:00+08:00', '2026-07-02')
         rows = [tuple(row) for row in conn.execute(
             'SELECT 分點名稱, 買進股數, 買進金額千元, lots_observed, amount_observed '
             'FROM broker_flows ORDER BY 分點名稱')]

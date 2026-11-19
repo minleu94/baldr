@@ -259,6 +259,7 @@ class FundamentalSQLiteProvider:
                      AND m.item_code = f.item_code
                      AND m.materialized_source_version = f.source_version
                     WHERE f.stock_code = ? AND f.available_date <= ?
+                      AND f.source NOT GLOB 'mops.current_statement_html.*'
                     ORDER BY f.period ASC, f.statement_type ASC, f.item_code ASC,
                              f.source_version ASC
                     """,
@@ -273,11 +274,13 @@ class FundamentalSQLiteProvider:
                            {_statement_sidecar_select(set())}
                     FROM fundamental_statement_items
                     WHERE stock_code = ? AND available_date <= ?
+                      AND source NOT GLOB 'mops.current_statement_html.*'
                     ORDER BY period ASC, statement_type ASC, item_code ASC, source_version ASC
                     """,
                     (stock_code, decision_date.isoformat()),
                 ).fetchall()
 
+        # 現況 HTML 的觀測日可供展示，但不能使現況列進入歷史因子。
         valid_records: list[StatementItemRecord] = []
         for row in rows:
             eval_res = self.firewall.evaluate_pit_availability(

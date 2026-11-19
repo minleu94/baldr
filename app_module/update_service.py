@@ -2798,14 +2798,9 @@ class UpdateService :
 
         frame = self._normalize_sqlite_dates(df).copy()
         now_taipei = datetime.now(ZoneInfo('Asia/Taipei'))
-        if 'observed_at' not in frame.columns:
-            frame['observed_at'] = now_taipei.isoformat(timespec='seconds')
-        if 'available_date' not in frame.columns:
-            # 以本機實際觀測日為基準，絕不倒填歷史可得日，避免未來函數
-            obs_date = now_taipei.date()
-            if now_taipei.hour < 15:
-                obs_date = obs_date
-            frame['available_date'] = obs_date.isoformat()
+        frame['observed_at'] = now_taipei.isoformat(timespec='seconds')
+        # 日期粒度的讀者只能從下一個曆日起看到這次同步的版本。
+        frame['available_date'] = (now_taipei.date() + timedelta(days=1)).isoformat()
         for key in keys:
             if key not in frame.columns:
                 raise ValueError(f'券商分點同步缺少欄位：{key}')
@@ -2846,7 +2841,14 @@ class UpdateService :
                         for column in columns:
                             if incoming.get(column) is not None:
                                 updates[column] = incoming[column]
+                updates = {
+                    column: value
+                    for column, value in updates.items()
+                    if existing[column] != value
+                }
                 if updates:
+                    updates['observed_at'] = incoming['observed_at']
+                    updates['available_date'] = incoming['available_date']
                     assignments = ', '.join(f'"{column}" = ?' for column in updates)
                     conn.execute(
                         f'UPDATE broker_flows SET {assignments} WHERE rowid = ?',

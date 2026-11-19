@@ -340,7 +340,7 @@ class DBManager:
                 # 處理欄位名稱有括號或特殊字元，使用雙引號包裹以保安全
                 # 預設新增的技術指標皆為 REAL 類型，非技術指標做類型判斷
                 col_type = "REAL"
-                if col in ['日期', '證券代號', '證券名稱', '漲跌', 'trade_type']:
+                if col in ['日期', '證券代號', '證券名稱', '漲跌', 'trade_type', 'observed_at', 'available_date']:
                     col_type = "TEXT"
                 elif col in [
                     '成交股數', '成交筆數', '成交金額',

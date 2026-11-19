@@ -20,6 +20,10 @@ Research Timeline refresh 在四個正式 lane 共用同一個 `JournalService` 
 
 ## 資料路徑與來源
 
+券商分點同步依分點、股票、交易日及榜單類型合併。新增或內容變更時列的 `observed_at` 記錄台北同步時間，`available_date` 為次一曆日。相同列重試保留既有時間，舊列缺值表示未知。這兩欄描述目前 SQLite 列版本的本機時間，歷史版本、上游發布時間與 PIT 資格仍待來源驗證。
+
+歷史基本面因子讀取會排除 `mops.current_statement_html.*` 來源，即使舊匯入已在 `fundamental_statement_items` 填入日期。這批來源的現況資料與期間基礎沿 `fundamental_current_observations` 供個股研究查閱。
+
 TWSE 年度休市表快取保留實際回應的端點、原始 bytes、雜湊與到期時間。OpenAPI 回傳其他年度時，擷取器改查官方 RWD 指定年度，讀取端依原端點重驗格式及年度。TWT49U 歷史發布將查詢迄日及列序當作原件定位資訊，僅允許同一官方年度範圍內、經濟欄位相同且具有較晚觀測時間的名稱修訂。新舊版本各自綁定原件，保留各自可得時間。
 
 Track B 的 [金融資料交付契約](../../03_data/BALDR_TRACK_B_DATA_READINESS_CONTRACT.md) 分列來源／版本／custody、可得時間／cutoff、coverage／品質及 consumer 身份。三份歷史修訂的 relocation helper 只沿外部固定 profile 定位舊DB身份；對當前DB dev/ino、原根缺失、plain parents、原修訂檔 pins及語義audit重驗，返回前再核身份。錯日排除原archive與兩份市場來源亦以精確origin＋SHA定位；不泛化D/F alias、不改原件、不提升PIT。未知marker／rollback／新增run項目或替換DB維持拒絕。Formal scheduled wrapper另保存create-only terminal與分階段attempt log，financial track固定unknown；latest仍為locator。實際定向QA、自然時點與限制見 [10/22 Track B](../../06_qa/BALDR_TRACK_B_DATA_OPERATIONS_20261022.md)。

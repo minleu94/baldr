@@ -1726,6 +1726,28 @@ class PortfolioView(QWidget):
         self.portfolio_focus_summary.setToolTip(
             "先看持倉狀態、已知原因或缺件與下一步；交易歷史、日誌、Paper、Stress 等由進階入口開啟。"
         )
+        focus_details_toggle = QToolButton(self.portfolio_focus_summary)
+        focus_details_toggle.setObjectName("portfolioFocusDetailsToggle")
+        focus_details_toggle.setText("展開五問明細")
+        focus_details_toggle.setCheckable(True)
+        focus_details_toggle.setChecked(False)
+        self._portfolio_focus_detail_labels = (
+            self.portfolio_focus_summary.evidence_label,
+            self.portfolio_focus_summary.change_label,
+            self.portfolio_focus_summary.risk_label,
+            self.portfolio_focus_summary.sufficiency_label,
+            self.portfolio_focus_summary.reasons_label,
+        )
+        for lbl in self._portfolio_focus_detail_labels:
+            lbl.setVisible(False)
+
+        def _toggle_focus_details(checked: bool) -> None:
+            for lbl in self._portfolio_focus_detail_labels:
+                lbl.setVisible(checked)
+            focus_details_toggle.setText("收合五問明細" if checked else "展開五問明細")
+
+        focus_details_toggle.toggled.connect(_toggle_focus_details)
+        self.portfolio_focus_summary.layout().addWidget(focus_details_toggle)
         main_layout.addWidget(self.portfolio_focus_summary)
 
         self.portfolio_compact_context_label = QLabel()

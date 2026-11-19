@@ -2913,6 +2913,7 @@ def test_paper_portfolio_readiness_tab_discloses_snapshot_and_missing_benchmark(
     )
 
     view = make_portfolio_view(tmp_path)
+    view.paper_readiness_service.official_calendar = None
     view.refresh_all()
 
     assert "資料核對：部分可用（資料缺件）（partial）｜snapshot 新鮮度：無法核驗（unverified）" in view.paper_readiness_summary_label.text()

@@ -54,6 +54,7 @@ def fundamental_visuals(report: StockResearchReportDTO) -> tuple[ResearchVisualG
             ),
         ))
     series: dict[tuple[str, ...], list[StockFundamentalObservationDTO]] = defaultdict(list)
+    comparator_series: dict[tuple[str, ...], dict[str, StockFundamentalObservationDTO]] = defaultdict(dict)
     represented = {(c.current_source_id, c.current_source_version, c.metric_name, c.current_period)
                    for c in report.fundamental_comparisons}
     for item in report.fundamentals:
@@ -64,8 +65,20 @@ def fundamental_visuals(report: StockResearchReportDTO) -> tuple[ResearchVisualG
         # 不把期間基礎未核的數字畫成可比較序列；原表仍完整保留。
         if not item.basis_verified or item.period_basis == "unknown":
             continue
+        is_comparator = item.kind == "monthly_revenue" and item.metric_name == "revenue_yoy_comparator"
+        if is_comparator:
+            comp_key = (item.kind, item.source_id, item.metric_name, item.unit, item.period_basis, item.market)
+            existing = comparator_series[comp_key].get(item.period)
+            if existing is None or (item.observed_at, item.source_version) > (
+                existing.observed_at, existing.source_version
+            ):
+                comparator_series[comp_key][item.period] = item
+            continue
         key = (item.kind, item.source_id, item.source_version, item.metric_name, item.unit, item.period_basis, item.market)
         series[key].append(item)
+
+    primary_rev: list[ResearchVisualGroup] = []
+    other_groups: list[ResearchVisualGroup] = []
     for key, items in series.items():
         if len({item.period for item in items}) != len(items):
             continue
@@ -87,9 +100,27 @@ def fundamental_visuals(report: StockResearchReportDTO) -> tuple[ResearchVisualG
             ),
         )
         if key[0] == "monthly_revenue":
-            groups.insert(0, group)
+            primary_rev.append(group)
         else:
-            groups.append(group)
+            other_groups.append(group)
+
+    primary_rev.sort(key=lambda g: len(g.points), reverse=True)
+    for comp_key, by_period in comparator_series.items():
+        ordered = sorted(by_period.values(), key=lambda item: item.period)
+        if not any(_number(item.value) is not None for item in ordered):
+            continue
+        other_groups.append(ResearchVisualGroup(
+            "去年同期月營收比較參考",
+            comp_key[3],
+            tuple(ResearchMetricBar(item.period, _number(item.value),
+                  f"資料日 {item.as_of_date or '未提供'}｜可用 {item.available_at or '未知'}｜來源版本 {item.source_version or '未提供'}")
+                  for item in ordered[-12:]),
+            f"整併同類比較參考共 {len(ordered)} 期（近 {min(12, len(ordered))} 期）；完整逐筆明細保留於下方原表。",
+            "column",
+            detail_note=f"市場 {comp_key[5] or '未提供'}｜來源 {comp_key[1]}｜期間基礎 {comp_key[4]}。",
+        ))
+    groups.extend(primary_rev)
+    groups.extend(other_groups)
     return tuple(groups)
 
 

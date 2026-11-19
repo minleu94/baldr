@@ -7,7 +7,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Callable
 
-from PySide6.QtCore import QEvent, QObject, QRect, Qt, QSignalBlocker, Signal, Slot
+from PySide6.QtCore import QEvent, QObject, QRect, Qt, QSignalBlocker, QTimer, Signal, Slot
 from PySide6.QtGui import QFont, QFontMetrics
 from PySide6.QtWidgets import (
     QAbstractItemView,
@@ -3269,8 +3269,10 @@ class IndustryThemeMapView(QWidget):
     def _relayout_visual_chain_cards(self, width: int = 0) -> None:
         if not hasattr(self, "visual_chain_grid"):
             return
-        host_width = width if width > 0 else self.visual_chain_grid_host.width()
-        if host_width <= 0:
+        host_width = width if width > 120 else self.visual_chain_grid_host.width()
+        if host_width <= 120 and hasattr(self, "visual_explorer_card"):
+            host_width = self.visual_explorer_card.width()
+        if host_width <= 120:
             avail = max(0, self.width() - 40)
             host_width = int(avail * 0.65) if self.width() >= 860 else avail
         columns = 2 if host_width >= 520 else 1
@@ -3284,6 +3286,16 @@ class IndustryThemeMapView(QWidget):
         for idx, card in enumerate(cards):
             self.visual_chain_grid.addWidget(card, idx // columns, idx % columns)
         self._visual_chain_columns = columns
+        QTimer.singleShot(0, self._sync_visual_chain_columns_deferred)
+
+    def _sync_visual_chain_columns_deferred(self) -> None:
+        if self._closed or not hasattr(self, "visual_chain_grid_host"):
+            return
+        w = self.visual_chain_grid_host.width()
+        if w > 120:
+            expected = 2 if w >= 520 else 1
+            if expected != self._visual_chain_columns and self._visual_chain_cards:
+                self._relayout_visual_chain_cards(w)
 
     def _render_exploration_visuals(self) -> None:
         if not hasattr(self, "visual_chain_grid"):

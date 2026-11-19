@@ -488,13 +488,18 @@ class FundamentalSummaryStrip(QWidget):
         l3.setSpacing(3)
         l3.addWidget(_muted_label("估值與資料口徑狀態", c3))
         if valuations:
-            val_lines = " ｜ ".join(
-                f"{getattr(v, 'label', '')}: {getattr(v, 'value_text', '') or _fmt_num(_safe_decimal(getattr(v, 'value', None)))}"
-                for v in valuations[:3]
-            )
-            val_lbl = QLabel(val_lines, c3)
+            deduped: list[str] = []
+            seen_labels: set[str] = set()
+            for v in valuations:
+                lbl = str(getattr(v, "label", "") or getattr(v, "metric_name", "") or "").strip()
+                if lbl in seen_labels:
+                    continue
+                seen_labels.add(lbl)
+                vtxt = getattr(v, "value_text", "") or _fmt_num(_safe_decimal(getattr(v, "value", None)))
+                deduped.append(f"{lbl}: {vtxt}")
+            val_lbl = QLabel("\n".join(deduped[:3]), c3)
             val_lbl.setWordWrap(True)
-            val_lbl.setStyleSheet(f"color: {MIDNIGHT_ANALYST.text_primary}; font-size: 9.5pt; font-weight: 700; border: none;")
+            val_lbl.setStyleSheet(f"color: {MIDNIGHT_ANALYST.text_primary}; font-size: 9pt; font-weight: 700; border: none;")
             l3.addWidget(val_lbl)
         else:
             val_lbl = QLabel("估值欄位：目前來源未提供（不補 0）", c3)

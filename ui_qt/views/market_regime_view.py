@@ -4,9 +4,9 @@
 """
 
 from PySide6.QtWidgets import (
-    QWidget, QVBoxLayout, QHBoxLayout, QBoxLayout, QLabel,
+    QWidget, QVBoxLayout, QHBoxLayout, QBoxLayout, QGridLayout, QLabel,
     QPushButton, QTextEdit, QPlainTextEdit, QGroupBox, QSplitter,
-    QScrollArea, QFrame
+    QScrollArea, QFrame, QSizePolicy, QDialog, QDialogButtonBox
 )
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtGui import QFont
@@ -89,6 +89,7 @@ class MarketRegimeView(QWidget):
         super().__init__(parent)
         self.regime_service = regime_service
         self._regime_worker: TaskWorker | None = None
+        self._last_regime_result: RegimeResultDTO | None = None
         self._regime_request_id = 0
         self._regime_view_closing = False
         
@@ -152,6 +153,8 @@ class MarketRegimeView(QWidget):
         
         # 使用垂直分割器來分割市場狀態和策略建議（50/50）
         splitter = QSplitter(Qt.Vertical)
+        splitter.setChildrenCollapsible(False)
+        self._main_splitter = splitter
         
         # 上半部分：市場狀態顯示（三層資訊架構）
         status_group = QGroupBox("市場狀態")
@@ -179,6 +182,10 @@ class MarketRegimeView(QWidget):
         
         # Layer 1 + Layer 2: 寬版並排；窄版改為由上而下，避免來源條件被擠窄。
         layer1_2_container = QWidget()
+        layer1_2_container.setSizePolicy(
+            QSizePolicy.Policy.Expanding,
+            QSizePolicy.Policy.Minimum,
+        )
         self.layer1_2_container = layer1_2_container
         layer1_2_layout = QBoxLayout(QBoxLayout.Direction.LeftToRight)
         self.layer1_2_layout = layer1_2_layout
@@ -232,6 +239,11 @@ class MarketRegimeView(QWidget):
         # 大盤指標與規則體質摘要條（資料日期、大盤收盤、MA20/60、ADX/RSI）
         self.regime_metrics_strip = QFrame(layer1_widget)
         self.regime_metrics_strip.setObjectName("marketRegimeMetricsStrip")
+        self.regime_metrics_strip.setFixedHeight(128)
+        self.regime_metrics_strip.setSizePolicy(
+            QSizePolicy.Policy.Expanding,
+            QSizePolicy.Policy.Fixed,
+        )
         self.regime_metrics_strip.setStyleSheet(
             f"QFrame#marketRegimeMetricsStrip {{"
             f" background-color: {MIDNIGHT_ANALYST.surface_2};"
@@ -239,28 +251,35 @@ class MarketRegimeView(QWidget):
             f" border-radius: {MIDNIGHT_ANALYST.radius_panel}px;"
             "}"
         )
-        metrics_row = QHBoxLayout(self.regime_metrics_strip)
-        metrics_row.setContentsMargins(10, 6, 10, 6)
-        metrics_row.setSpacing(10)
+        metrics_row = QGridLayout(self.regime_metrics_strip)
+        metrics_row.setContentsMargins(10, 8, 10, 8)
+        metrics_row.setHorizontalSpacing(10)
+        metrics_row.setVerticalSpacing(6)
         self._regime_metric_labels: dict[str, QLabel] = {}
-        for mkey, mtitle in (
+        self._regime_metric_cells: list[QWidget] = []
+        for idx, (mkey, mtitle) in enumerate((
             ("date", "資料日期"),
             ("close", "大盤收盤"),
             ("ma", "MA20／MA60"),
             ("adx_rsi", "ADX／RSI"),
-        ):
-            cell = QVBoxLayout()
-            cell.setSpacing(1)
-            mt = QLabel(mtitle, self.regime_metrics_strip)
-            mt.setStyleSheet(f"font-size: 10px; color: {MIDNIGHT_ANALYST.text_muted};")
-            mv = QLabel("待檢測", self.regime_metrics_strip)
+        )):
+            cell_widget = QWidget(self.regime_metrics_strip)
+            cell = QVBoxLayout(cell_widget)
+            cell.setContentsMargins(0, 0, 0, 0)
+            cell.setSpacing(2)
+            mt = QLabel(mtitle, cell_widget)
+            mt.setStyleSheet(f"font-size: 10px; color: {MIDNIGHT_ANALYST.text_muted}; border: none;")
+            mv = QLabel("待檢測", cell_widget)
             mv.setObjectName(f"marketRegimeMetricValue_{mkey}")
-            mv.setStyleSheet(f"font-size: 12px; font-weight: bold; color: {MIDNIGHT_ANALYST.text_primary};")
+            mv.setStyleSheet(f"font-size: 12px; font-weight: bold; color: {MIDNIGHT_ANALYST.text_primary}; border: none;")
             mv.setWordWrap(True)
             cell.addWidget(mt)
             cell.addWidget(mv)
-            metrics_row.addLayout(cell, 1)
+            metrics_row.addWidget(cell_widget, 0, idx)
+            metrics_row.setColumnStretch(idx, 1)
             self._regime_metric_labels[mkey] = mv
+            self._regime_metric_cells.append(cell_widget)
+        self._regime_metrics_grid = metrics_row
         layer1_layout.addWidget(self.regime_metrics_strip)
         
         layer1_layout.addStretch()
@@ -405,6 +424,20 @@ class MarketRegimeView(QWidget):
         layer3_layout = QVBoxLayout()
         layer3_layout.setContentsMargins(15, 12, 15, 12)
         layer3_layout.setSpacing(6)
+
+        self.layer3_toolbar = QWidget(layer3_group)
+        layer3_toolbar_layout = QHBoxLayout(self.layer3_toolbar)
+        layer3_toolbar_layout.setContentsMargins(0, 0, 0, 0)
+        layer3_toolbar_layout.setSpacing(8)
+        layer3_hint = QLabel("可向右捲動各分組，或開啟獨立視窗一次檢視全部指標。")
+        layer3_hint.setStyleSheet(f"font-size: 11px; color: {MIDNIGHT_ANALYST.text_muted};")
+        layer3_toolbar_layout.addWidget(layer3_hint, 1)
+        self.layer3_popout_btn = QPushButton("完整檢視全部指標 ↗", self.layer3_toolbar)
+        self.layer3_popout_btn.setObjectName("marketRegimeLayer3PopoutBtn")
+        self.layer3_popout_btn.clicked.connect(self._open_layer3_dialog)
+        layer3_toolbar_layout.addWidget(self.layer3_popout_btn)
+        layer3_layout.addWidget(self.layer3_toolbar)
+        self.layer3_toolbar.hide()
         
         # 不使用 ScrollArea，直接使用 Widget（內容不多，可以並排顯示）
         self.layer3_content = QWidget()
@@ -474,6 +507,7 @@ class MarketRegimeView(QWidget):
         self.layer3_scroll_area.hide()
         
         status_group.setLayout(status_layout)
+        self._status_group = status_group
         splitter.addWidget(status_group)
         
         # 下半部分：策略建議（深色主題，移除白底）
@@ -519,6 +553,7 @@ class MarketRegimeView(QWidget):
         """)
         strategy_layout.addWidget(self.strategy_text)
         strategy_group.setLayout(strategy_layout)
+        self._strategy_group = strategy_group
         splitter.addWidget(strategy_group)
         
         # 設置分割器比例為 50/50
@@ -549,20 +584,33 @@ class MarketRegimeView(QWidget):
         )
         spacing = 14 if stacked else 25
         first_stretch, second_stretch = (1, 1) if stacked else (3, 2)
-        if (
+        if not (
             layout.direction() == direction
             and layout.spacing() == spacing
             and layout.stretch(0) == first_stretch
             and layout.stretch(1) == second_stretch
         ):
-            return
+            layout.setDirection(direction)
+            layout.setSpacing(spacing)
+            layout.setStretch(0, first_stretch)
+            layout.setStretch(1, second_stretch)
+            layout.invalidate()
+            container.updateGeometry()
 
-        layout.setDirection(direction)
-        layout.setSpacing(spacing)
-        layout.setStretch(0, first_stretch)
-        layout.setStretch(1, second_stretch)
-        layout.invalidate()
-        container.updateGeometry()
+        grid = getattr(self, "_regime_metrics_grid", None)
+        cells = getattr(self, "_regime_metric_cells", ())
+        if grid is not None and cells:
+            cols = 2 if self.width() < 760 else 4
+            if getattr(self, "_regime_metrics_cols", None) != cols:
+                self._regime_metrics_cols = cols
+                for i, cell_widget in enumerate(cells):
+                    grid.removeWidget(cell_widget)
+                    grid.addWidget(cell_widget, i // cols, i % cols)
+                for c in range(4):
+                    grid.setColumnStretch(c, 1 if c < cols else 0)
+                if hasattr(self, "regime_metrics_strip"):
+                    self.regime_metrics_strip.setFixedHeight(128 if cols == 2 else 60)
+                    self.regime_metrics_strip.updateGeometry()
 
     def set_shared_research_source(self, source_view: object | None) -> None:
         self.shared_research_consumer.set_source(source_view)
@@ -1015,6 +1063,7 @@ class MarketRegimeView(QWidget):
         """更新 Layer 3：技術細節層（所有指標與數值）"""
         # 清除舊內容
         self._clear_layer3()
+        self._last_regime_result = regime_result
         
         details = regime_result.details
         
@@ -1115,7 +1164,7 @@ class MarketRegimeView(QWidget):
         # 1. 價格與均線
         price_group = QGroupBox("價格與均線")
         price_group.setStyleSheet(groupbox_style)
-        price_group.setMinimumWidth(150)  # 設置最小寬度
+        price_group.setMinimumWidth(185)  # 設置最小寬度避免單位換行
         price_layout = QVBoxLayout()
         price_layout.setContentsMargins(8, 6, 8, 6)
         price_layout.setSpacing(4)
@@ -1133,7 +1182,7 @@ class MarketRegimeView(QWidget):
         # 2. 趨勢指標
         trend_group = QGroupBox("趨勢指標")
         trend_group.setStyleSheet(groupbox_style)
-        trend_group.setMinimumWidth(150)
+        trend_group.setMinimumWidth(175)
         trend_help = "ADX 衡量趨勢強度，不代表方向；+DI 高於 -DI 表示上行力量較強，反之偏弱。單一指標不可作為買賣訊號。"
         trend_group.setToolTip(trend_help)
         trend_layout = QVBoxLayout()
@@ -1266,6 +1315,7 @@ class MarketRegimeView(QWidget):
     
     def _clear_layer3(self):
         """清除 Layer 3 的內容"""
+        self._last_regime_result = None
         while self.layer3_layout.count():
             item = self.layer3_layout.takeAt(0)
             if item.widget():
@@ -1281,6 +1331,87 @@ class MarketRegimeView(QWidget):
         self._update_layer3_visibility()
     
     def _update_layer3_visibility(self):
-        """更新 Layer 3 的可見性"""
-        self.layer3_scroll_area.setVisible(self.layer3_group.isChecked())
+        """更新 Layer 3 的可見性，並避免展開後擠壓上方指標摘要。"""
+        checked = self.layer3_group.isChecked()
+        self.layer3_scroll_area.setVisible(checked)
+        if hasattr(self, "layer3_toolbar"):
+            self.layer3_toolbar.setVisible(checked)
+        status_group = getattr(self, "_status_group", None)
+        strategy_group = getattr(self, "_strategy_group", None)
+        splitter = getattr(self, "_main_splitter", None)
+        if status_group is not None and strategy_group is not None and splitter is not None:
+            if checked:
+                status_min = max(480, status_group.sizeHint().height())
+                strategy_min = max(220, strategy_group.minimumSizeHint().height())
+                status_group.setMinimumHeight(status_min)
+                splitter.setMinimumHeight(status_min + strategy_min + 24)
+                splitter.setSizes([status_min, strategy_min])
+            else:
+                status_group.setMinimumHeight(0)
+                splitter.setMinimumHeight(0)
+                splitter.setSizes([1, 1])
+
+    def _open_layer3_dialog(self) -> None:
+        """以獨立視窗完整格狀顯示所有技術細節分組，免去窄欄水平捲動。"""
+        result = self._last_regime_result
+        if result is None:
+            return
+        dialog = QDialog(self)
+        dialog.setWindowTitle("大盤市場狀態 — 技術細節完整檢視")
+        dialog.resize(860, 560)
+        dialog.setStyleSheet(f"background-color: {COLOR_BG_DARK}; color: {COLOR_TEXT_PRIMARY};")
+        root = QVBoxLayout(dialog)
+        root.setContentsMargins(14, 14, 14, 14)
+        root.setSpacing(10)
+
+        header = QLabel(
+            f"狀態分類：{result.regime}｜資料日：{source_data_date_text(result.details.get('date'))}"
+            "（規則匹配度與原數值僅供研究對照，非交易建議）"
+        )
+        header.setWordWrap(True)
+        header.setStyleSheet(f"font-size: 12px; color: {COLOR_TEXT_SECONDARY};")
+        root.addWidget(header)
+
+        scroll_host = QWidget(dialog)
+        grid = QGridLayout(scroll_host)
+        grid.setContentsMargins(0, 0, 0, 0)
+        grid.setHorizontalSpacing(12)
+        grid.setVerticalSpacing(12)
+
+        sections: list[QGroupBox] = []
+        for idx in range(self.layer3_layout.count()):
+            item = self.layer3_layout.itemAt(idx)
+            widget = item.widget() if item is not None else None
+            if isinstance(widget, QGroupBox):
+                sections.append(widget)
+
+        for pos, src_group in enumerate(sections):
+            card = QGroupBox(src_group.title(), scroll_host)
+            card.setStyleSheet(src_group.styleSheet())
+            card_layout = QVBoxLayout(card)
+            card_layout.setContentsMargins(10, 10, 10, 10)
+            card_layout.setSpacing(6)
+            for child in src_group.findChildren(QLabel):
+                lbl = QLabel(child.text(), card)
+                lbl.setTextFormat(child.textFormat())
+                lbl.setWordWrap(True)
+                lbl.setStyleSheet(child.styleSheet())
+                if child.toolTip():
+                    lbl.setToolTip(child.toolTip())
+                card_layout.addWidget(lbl)
+            card_layout.addStretch(1)
+            grid.addWidget(card, pos // 3, pos % 3)
+
+        for col in range(3):
+            grid.setColumnStretch(col, 1)
+
+        scroll = create_scroll_area(scroll_host, object_name="marketRegimeLayer3DialogScroll")
+        root.addWidget(scroll, 1)
+
+        buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Close, dialog)
+        buttons.rejected.connect(dialog.reject)
+        buttons.accepted.connect(dialog.accept)
+        root.addWidget(buttons)
+        dialog.exec()
+        dialog.deleteLater()
 

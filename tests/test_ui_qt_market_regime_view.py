@@ -6,7 +6,7 @@ import time
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from PySide6.QtCore import Qt
-from PySide6.QtWidgets import QBoxLayout, QApplication, QFrame, QLabel, QWidget
+from PySide6.QtWidgets import QBoxLayout, QApplication, QDialog, QFrame, QGroupBox, QLabel, QScrollArea, QWidget
 
 from app_module.dtos import RegimeResultDTO
 from ui_qt.theme import MIDNIGHT_ANALYST
@@ -623,4 +623,33 @@ def test_market_regime_discards_worker_result_during_main_shutdown():
         _wait_for(application, lambda: view._regime_worker is None)
         view.close()
         parent.close()
+        application.processEvents()
+
+
+def test_market_regime_popout_displays_current_groups_and_clears_on_reload(monkeypatch):
+    application = app()
+    service = _ControlledAsyncRegimeService()
+    view = MarketRegimeView(service)
+    displayed_groups = []
+
+    def inspect_dialog(dialog):
+        scroll = dialog.findChild(QScrollArea, "marketRegimeLayer3DialogScroll")
+        assert scroll is not None
+        displayed_groups.extend(group.title() for group in scroll.findChildren(QGroupBox))
+        return 0
+
+    monkeypatch.setattr(QDialog, "exec", inspect_dialog)
+    try:
+        view._update_layer3(service.result)
+        view.layer3_group.setChecked(True)
+        view.layer3_popout_btn.click()
+        assert "價格與均線" in displayed_groups
+        assert "趨勢指標" in displayed_groups
+
+        displayed_groups.clear()
+        view._clear_regime_result_for_loading()
+        view._open_layer3_dialog()
+        assert displayed_groups == []
+    finally:
+        view.close()
         application.processEvents()

@@ -119,6 +119,8 @@ def test_ready_partial_missing_and_unavailable_states(app: QApplication) -> None
     view._on_history_loaded(_result((), quality="unavailable"), request_id=0)
     assert "來源不可用" in view.status_label.text()
     assert view.chart.empty_state_message.startswith("歷史指數來源不可用")
+    assert view._hero_values["close"].text() == "來源不可用"
+    assert view._hero_values["volume"].text() == "—"
 
     view._on_history_error("C:\\private\\market.db read failed\ntraceback details", request_id=0)
     assert view.status_label.text().startswith("歷史指數載入失敗")
@@ -164,6 +166,23 @@ def test_candle_direction_colors_require_complete_ohlc(app: QApplication) -> Non
     assert _bar_direction_color(_bar(21, open_value="101", close="100")) == MIDNIGHT_ANALYST.market_down
     assert _bar_direction_color(_bar(22, open_value="100", close="100")) == MIDNIGHT_ANALYST.market_flat
     assert _bar_direction_color(_bar(23, high=None, close="101")) == MIDNIGHT_ANALYST.accent
+
+
+def test_hover_selection_and_escape_keep_summary_in_sync(app: QApplication) -> None:
+    result = _result((_bar(20, volume=None), _bar(21, volume=0), _bar(22, volume=1234)), quality="partial")
+    view = TaiexHistoryView(lambda _date, **_kwargs: result)
+    view._on_history_loaded(result, request_id=0)
+    assert "資料品質：部分" in view.metadata_label.text()
+    assert view._hero_values["volume"].text() == "1,234"
+
+    view.chart._select_index(1)
+    assert view._hero_values["volume"].text() == "0"
+    view.chart.barHovered.emit(0)
+    assert view._hero_values["volume"].text() == "未提供"
+    view.chart.barHovered.emit(-1)
+    assert view._hero_values["volume"].text() == "0"
+    view.chart.keyPressEvent(QKeyEvent(QKeyEvent.Type.KeyPress, Qt.Key.Key_Escape, Qt.KeyboardModifier.NoModifier))
+    assert view._hero_values["volume"].text() == "1,234"
 
 
 def test_refresh_clears_old_series_selection_and_late_result_is_ignored(app: QApplication) -> None:

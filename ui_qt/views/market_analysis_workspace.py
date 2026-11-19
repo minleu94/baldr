@@ -73,6 +73,7 @@ class MarketIndexPage(QWidget):
         content = QWidget()
         self.panels = QBoxLayout(QBoxLayout.Direction.LeftToRight, content)
         self.panels.setContentsMargins(0, 0, 0, 0)
+        self.panels.setSpacing(8)
         self.panels.addWidget(history, 3)
         self.panels.addWidget(regime, 2)
         regime.setMinimumHeight(480)

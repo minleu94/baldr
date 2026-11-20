@@ -16,7 +16,7 @@ from pathlib import Path, PurePosixPath
 import sqlite3
 import stat
 import tempfile
-from typing import Any, Mapping, Sequence
+from typing import Any, Iterable, Mapping, Sequence
 from zoneinfo import ZoneInfo
 
 import numpy as np
@@ -865,8 +865,13 @@ def load_verified_current_restated_outcome_artifact(
     row_path = _resolve_pinned_artifact_file(
         artifact_root, row_file_pin, repository_root=repository_root
     )
-    rows = _read_jsonl_rows(row_path, expected_count=_exact_int(manifest.get("observation_count"), "observation_count"))
-    sample_count = len(rows)
+    sample_count = _exact_int(manifest.get("observation_count"), "observation_count")
+    rows = _read_jsonl_rows(
+        row_path,
+        expected_count=sample_count,
+        expected_bytes=_exact_int(row_file_pin.get("bytes"), "observations_metadata.bytes"),
+        expected_sha256=_hash_pin(row_file_pin.get("sha256"), "observations_metadata.sha256"),
+    )
     feature_count = len(feature_registry)
     if values.shape != (sample_count, feature_count):
         raise CurrentRestatedOutcomeStoreError("feature values array shape mismatch")
@@ -1335,7 +1340,11 @@ def _build_benchmark_outcomes(
         (*row[:3], available, *row[4:]) for row in shifted_price_rows
     ]
     label_math._insert_prices(connection, normalized_price_rows)
-    label_math._insert_price_availability_gaps(connection, shifted_gap_rows)
+    # 重述來源與缺價聲明在同次驗證後才可用，沿用本批保守時鐘；
+    # 不把今日觀測追認成歷史事件當日即可取得。
+    label_math._insert_price_availability_gaps(
+        connection, [(*row, available) for row in shifted_gap_rows]
+    )
     try:
         label_math._build_label_spool(
             connection=connection,
@@ -2841,16 +2850,26 @@ def _write_jsonl(path: Path, rows: Sequence[Mapping[str, Any]]) -> dict[str, Any
     return {"path": path.name, "bytes": path.stat().st_size, "sha256": digest.hexdigest(), "row_count": count}
 
 
-def _read_jsonl_rows(path: Path, *, expected_count: int) -> tuple[dict[str, Any], ...]:
-    rows: list[dict[str, Any]] = []
+def _read_jsonl_rows(
+    path: Path, *, expected_count: int, expected_bytes: int, expected_sha256: str
+) -> Iterable[dict[str, Any]]:
+    count = 0
+    byte_count = 0
+    digest = hashlib.sha256()
     with path.open("rb") as stream:
         for line_no, raw in enumerate(stream, start=1):
+            byte_count += len(raw)
+            digest.update(raw)
             if not raw.strip():
                 raise CurrentRestatedOutcomeStoreError(f"blank observations metadata row {line_no}")
-            rows.append(_load_object(raw, f"observations metadata {line_no}"))
-    if len(rows) != expected_count:
+            count += 1
+            if count > expected_count:
+                raise CurrentRestatedOutcomeStoreError("observations metadata count mismatch")
+            yield _load_object(raw, f"observations metadata {line_no}")
+    if count != expected_count:
         raise CurrentRestatedOutcomeStoreError("observations metadata count mismatch")
-    return tuple(rows)
+    if byte_count != expected_bytes or digest.hexdigest() != expected_sha256:
+        raise CurrentRestatedOutcomeStoreError("observations metadata bytes changed during reading")
 
 
 def _write_json(path: Path, payload: Mapping[str, Any]) -> _CapturedFile:
@@ -3065,7 +3084,7 @@ def _parse_folds(
 
 def _rebuild_verified_observations(
     *,
-    rows: tuple[dict[str, Any], ...],
+    rows: Iterable[dict[str, Any]],
     values: np.ndarray[Any, Any],
     missing: np.ndarray[Any, Any],
     quality: np.ndarray[Any, Any],
@@ -3087,6 +3106,13 @@ def _rebuild_verified_observations(
     result: list[CurrentRestatedOutcomeObservationV1] = []
     seen_sample_ids: set[str] = set()
     seen_symbol_dates: set[tuple[str, date]] = set()
+    stock_refs: dict[tuple[str, date], set[tuple[str, str, str, date]]] = {}
+    benchmark_refs: dict[date, set[tuple[str, str, str, date]]] = {}
+    for key in raw_source_rows:
+        if key[0] in {"daily_prices", "technical_indicators"}:
+            stock_refs.setdefault((key[2].split("|", 1)[0], key[3]), set()).add(key)
+        elif key[0] == "market_indices" and key[2] == benchmark_entity_id:
+            benchmark_refs.setdefault(key[3], set()).add(key)
     for index, row in enumerate(rows):
         event_date = _iso_date(row.get("event_date"), "observation.event_date")
         symbol = row.get("symbol")
@@ -3167,18 +3193,7 @@ def _rebuild_verified_observations(
                     source_row_hash=source_hash,
                 )
             )
-        expected_ref_keys = {
-            key
-            for key in raw_source_rows
-            if key[3] == event_date
-            and (
-                (
-                    key[0] in {"daily_prices", "technical_indicators"}
-                    and key[2].split("|", 1)[0] == symbol
-                )
-                or (key[0] == "market_indices" and key[2] == benchmark_entity_id)
-            )
-        }
+        expected_ref_keys = stock_refs.get(identity_key, set()) | benchmark_refs.get(event_date, set())
         if raw_ref_keys != expected_ref_keys:
             raise CurrentRestatedOutcomeStoreError("observation source-row references omit or add raw rows")
         typed_source_rows = tuple(

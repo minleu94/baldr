@@ -19,11 +19,13 @@ from data_module.portfolio_ml_current_restated_outcome_store import (
     PortfolioMLCurrentRestatedOutcomeStoreBuilder,
     _assert_outcome_cost_difference,
     _build_research_folds,
+    _build_benchmark_outcomes,
     _fold_payload,
     _is_reviewed_daily_technical_derivation,
     _outcome_cost_contract_payload,
     _parse_outcome_cost_contract,
     _parse_folds,
+    _read_jsonl_rows,
     load_verified_current_restated_outcome_artifact,
 )
 from data_module.ml_pit_year_shard_exporter import (
@@ -39,6 +41,24 @@ from tests.ml_research_test_support import (
 pytestmark = pytest.mark.usefixtures("synthetic_ml_capacity")
 
 
+def test_metadata_stream_checks_count_and_blank_lines(tmp_path: Path) -> None:
+    path = tmp_path / "observations.jsonl"
+    path.write_text('{"id":1}\n{"id":2}\n', encoding="utf-8")
+    raw = path.read_bytes()
+    pin = dict(expected_bytes=len(raw), expected_sha256=hashlib.sha256(raw).hexdigest())
+    rows = _read_jsonl_rows(path, expected_count=2, **pin)
+    assert not isinstance(rows, (list, tuple))
+    assert list(rows) == [{"id": 1}, {"id": 2}]
+    for count in (1, 3):
+        with pytest.raises(CurrentRestatedOutcomeStoreError, match="count mismatch"):
+            list(_read_jsonl_rows(path, expected_count=count, **pin))
+    with pytest.raises(CurrentRestatedOutcomeStoreError, match="bytes changed"):
+        list(_read_jsonl_rows(path, expected_count=2, **dict(pin, expected_sha256="0" * 64)))
+    path.write_text('{"id":1}\n\n', encoding="utf-8")
+    with pytest.raises(CurrentRestatedOutcomeStoreError, match="blank observations"):
+        list(_read_jsonl_rows(path, expected_count=2, **pin))
+
+
 def _calendar(start: date, count: int) -> tuple[date, ...]:
     days: list[date] = []
     candidate = start
@@ -47,6 +67,23 @@ def _calendar(start: date, count: int) -> tuple[date, ...]:
             days.append(candidate)
         candidate += timedelta(days=1)
     return tuple(days)
+
+
+def test_outcome_missing_price_contract_keeps_gap_and_current_availability() -> None:
+    calendar = _calendar(date(2024, 1, 1), 75)
+    rows = [
+        (scope, symbol, day.isoformat(), "", 100, 1, 110, 1, 90, 1, 100, 1, "a" * 64)
+        for day in calendar
+        for scope, symbol in (("stock", "2330"), ("market", "TAIEX"))
+    ]
+    available = datetime(2026, 11, 19, 13, 0, tzinfo=timezone.utc)
+    common = dict(price_rows=rows, target_symbols=("2330",), benchmark_entity_id="TAIEX", input_available_at=available)
+    no_gaps, _ = _build_benchmark_outcomes(gap_rows=[], **common)
+    gaps, _ = _build_benchmark_outcomes(
+        gap_rows=[("stock", "2330", calendar[2].isoformat(), "a" * 64)], **common
+    )
+    assert ("2330", calendar[0]) in no_gaps
+    assert ("2330", calendar[0]) not in gaps
 
 
 def _make_database(path: Path, calendar: tuple[date, ...]) -> None:

@@ -60,7 +60,9 @@ _MAX_CURRENT_RESTATED_RAW_SHARD_BYTES = 32 * 1024 * 1024
 _MAX_CURRENT_RESTATED_RAW_ROWS = 1_000_000
 _MAX_CURRENT_RESTATED_BENCHMARK_ROWS = 100_000
 _MAX_CURRENT_RESTATED_RAW_ROW_BYTES = 1 * 1024 * 1024
-_MAX_CURRENT_RESTATED_RAW_DATASET_CONTENT_BYTES = 2 * 1024 * 1024 * 1024
+# 年度歷史已超過原本 2 GiB 總量；逐列串流，並保留列長、筆數與壓縮檔上限。
+_LEGACY_MAX_CURRENT_RESTATED_RAW_DATASET_CONTENT_BYTES = 2 * 1024 * 1024 * 1024
+_MAX_CURRENT_RESTATED_RAW_DATASET_CONTENT_BYTES = 4 * 1024 * 1024 * 1024
 _MAX_MODEL_FIT_AUDIT_BYTES = 64 * 1024 * 1024
 
 
@@ -3030,7 +3032,6 @@ def _verify_current_restated_raw_source_scan(value: Any) -> None:
     expected_budgets = {
         "maximum_jsonl_row_bytes": _MAX_CURRENT_RESTATED_RAW_ROW_BYTES,
         "maximum_compressed_shard_bytes": _MAX_CURRENT_RESTATED_RAW_SHARD_BYTES,
-        "maximum_decompressed_dataset_bytes": _MAX_CURRENT_RESTATED_RAW_DATASET_CONTENT_BYTES,
         "maximum_raw_rows": _MAX_CURRENT_RESTATED_RAW_ROWS,
         "maximum_benchmark_rows": _MAX_CURRENT_RESTATED_BENCHMARK_ROWS,
     }
@@ -3039,6 +3040,14 @@ def _verify_current_restated_raw_source_scan(value: Any) -> None:
             raise CurrentRestatedResearchError(
                 f"raw-source scan resource budget is invalid: {name}"
             )
+    declared_content_budget = scan.get("maximum_decompressed_dataset_bytes")
+    if type(declared_content_budget) is not int or declared_content_budget not in {
+        _LEGACY_MAX_CURRENT_RESTATED_RAW_DATASET_CONTENT_BYTES,
+        _MAX_CURRENT_RESTATED_RAW_DATASET_CONTENT_BYTES,
+    }:
+        raise CurrentRestatedResearchError(
+            "raw-source scan resource budget is invalid: maximum_decompressed_dataset_bytes"
+        )
     integer_fields = (
         "declared_row_count",
         "actual_row_count",
@@ -3069,7 +3078,7 @@ def _verify_current_restated_raw_source_scan(value: Any) -> None:
         or manifest_rows != declared_rows
         or actual_rows > _MAX_CURRENT_RESTATED_RAW_ROWS
         or benchmark_rows > _MAX_CURRENT_RESTATED_BENCHMARK_ROWS
-        or decompressed_bytes > _MAX_CURRENT_RESTATED_RAW_DATASET_CONTENT_BYTES
+        or decompressed_bytes > declared_content_budget
         or maximum_row_bytes > _MAX_CURRENT_RESTATED_RAW_ROW_BYTES
         or maximum_compressed_bytes > _MAX_CURRENT_RESTATED_RAW_SHARD_BYTES
     ):
@@ -3114,7 +3123,7 @@ def _verify_current_restated_raw_source_scan(value: Any) -> None:
             shard_declared_rows != shard_actual_rows
             or shard_actual_rows > _MAX_CURRENT_RESTATED_RAW_ROWS
             or shard_compressed_bytes > _MAX_CURRENT_RESTATED_RAW_SHARD_BYTES
-            or shard_decompressed_bytes > _MAX_CURRENT_RESTATED_RAW_DATASET_CONTENT_BYTES
+            or shard_decompressed_bytes > declared_content_budget
             or shard_max_row_bytes > _MAX_CURRENT_RESTATED_RAW_ROW_BYTES
             or shard_benchmark_rows > _MAX_CURRENT_RESTATED_BENCHMARK_ROWS
         ):

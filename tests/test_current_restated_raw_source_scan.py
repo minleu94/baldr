@@ -252,6 +252,14 @@ def test_reader_streams_full_raw_row_inventory_above_old_cap(
     assert scan["maximum_raw_rows"] == 1_000_000
     assert scan["maximum_benchmark_rows"] == 100_000
     research_bridge._verify_current_restated_raw_source_scan(scan)
+    legacy_scan = dict(scan, maximum_decompressed_dataset_bytes=2 * 1024**3)
+    research_bridge._verify_current_restated_raw_source_scan(legacy_scan)
+    legacy_over_budget = dict(legacy_scan, decompressed_byte_count=2 * 1024**3 + 1)
+    with pytest.raises(ValueError, match="resource metrics"):
+        research_bridge._verify_current_restated_raw_source_scan(legacy_over_budget)
+    invalid_budget = dict(scan, maximum_decompressed_dataset_bytes=8 * 1024**3)
+    with pytest.raises(ValueError, match="resource budget"):
+        research_bridge._verify_current_restated_raw_source_scan(invalid_budget)
 
     over_semantic_limit = dict(scan)
     over_semantic_limit["benchmark_row_count"] = 100_001

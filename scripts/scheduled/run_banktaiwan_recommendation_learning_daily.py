@@ -1526,7 +1526,8 @@ def _publish_child_stdout_artifact(
             "observed_size_bytes": len(stdout_bytes),
             "size_limit_bytes": _MAX_CHILD_CLI_STDOUT_ARTIFACT_BYTES,
         }
-    temp_path = target.with_name(f".{target.name}.{secrets.token_hex(16)}.tmp")
+    # 暫存名稱不重複拼入 run_id，避免 Windows 深層路徑超過長度上限。
+    temp_path = target.with_name(f".stdout-{secrets.token_hex(16)}.tmp")
     temp_created = False
     try:
         root = paths.operational_root.resolve(strict=True)
@@ -2501,7 +2502,28 @@ def _verify_child_terminal_readback(
             return {"status": "failed", "reason": f"child_run_receipt_{field}_mismatch"}
     run_scope = child_payload.get("run_scope")
     if type(run_scope) is str and run_scope.strip():
-        if receipt.get("run_scope") != run_scope or receipt_path.parent.name != run_scope:
+        from ml_module.recommendation_calibration_learning_runner import (
+            _safe_run_scope,
+            _scoped_run_dir,
+        )
+
+        scope_dir = _scoped_run_dir(runs_root, decision_date.isoformat(), run_scope)
+        is_final = receipt_path == scope_dir / "run_receipt.json"
+        attempt_id = receipt.get("attempt_id")
+        expected_attempt_id = "attempt-" + hashlib.sha256(
+            f"{run_id}|{run_status}|{receipt.get('reason')}|{receipt.get('dataset_hash')}".encode("utf-8")
+        ).hexdigest()[:24]
+        is_attempt = (
+            type(attempt_id) is str
+            and re.fullmatch(r"attempt-[0-9a-f]{24}", attempt_id) is not None
+            and attempt_id == expected_attempt_id
+            and receipt_path == scope_dir / "attempts" / f"{attempt_id}.json"
+        )
+        if (
+            _safe_run_scope(run_scope) != run_scope
+            or receipt.get("run_scope") != run_scope
+            or not (is_final or is_attempt)
+        ):
             return {"status": "failed", "reason": "child_run_receipt_run_scope_mismatch"}
 
     summary_receipt_fields = (

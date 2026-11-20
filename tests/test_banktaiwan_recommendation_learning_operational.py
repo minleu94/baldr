@@ -1197,6 +1197,48 @@ def test_operational_task_rejects_child_run_failure_with_zero_exit_and_retries(
     assert attempts == 2
 
 
+@pytest.mark.parametrize("wrong_scope_directory", [False, True])
+def test_child_attempt_readback_accepts_only_exact_shortened_scope(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, wrong_scope_directory: bool
+) -> None:
+    from ml_module.recommendation_calibration_learning_runner import _scoped_run_dir
+
+    args = _fixture_args(tmp_path)
+    _open_calendar(monkeypatch)
+
+    def child(paths: object, day: date, scenario: object, child_args: Namespace) -> dict[str, object]:
+        result = _successful_child(paths, day, scenario, child_args, run_status="failed_training")  # type: ignore[arg-type]
+        payload = result["child_payload"]
+        assert isinstance(payload, dict) and isinstance(payload["run"], dict)
+        run = payload["run"]
+        old_path = Path(str(run["receipt_path"]))
+        receipt = json.loads(old_path.read_text(encoding="utf-8"))
+        scope = "long-scope-" + "a" * 150
+        runs_root = paths.lane_learning_root / "runs"  # type: ignore[attr-defined]
+        scope_dir = _scoped_run_dir(runs_root, day.isoformat(), scope)
+        assert scope_dir.name.startswith("scope-")
+        if wrong_scope_directory:
+            scope_dir = scope_dir.parent / "scope-0000000000000000"
+        attempt_id = "attempt-" + hashlib.sha256(
+            f"{run['run_id']}|{run['status']}|{receipt['reason']}|{receipt['dataset_hash']}".encode("utf-8")
+        ).hexdigest()[:24]
+        new_path = scope_dir / "attempts" / f"{attempt_id}.json"
+        new_path.parent.mkdir(parents=True)
+        receipt.update(run_scope=scope, receipt_path=str(new_path), attempt_id=attempt_id)
+        new_path.write_text(json.dumps(receipt), encoding="utf-8")
+        payload["run_scope"] = scope
+        run["receipt_path"] = str(new_path)
+        return result
+
+    code, result = operational.run_once(args, child_runner=child)
+    assert code == 2
+    if wrong_scope_directory:
+        assert result["reason"] == "child_terminal_readback_failed:child_run_receipt_run_scope_mismatch"
+    else:
+        assert result["child_invocation"]["terminal_readback"]["status"] == "verified"
+        assert result["reason"].startswith("child_run_failed:failed_training:")
+
+
 def test_operational_task_rejects_child_summary_that_differs_from_run_receipt(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,

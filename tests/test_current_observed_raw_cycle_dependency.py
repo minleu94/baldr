@@ -76,6 +76,7 @@ def _terminal_fixture(
     run_id: str = RAW_RUN_ID,
     source_date: str = SOURCE_DATE,
     status: str = "completed",
+    completed_at: str | None = None,
 ) -> tuple[Path, str]:
     terminal = research_root / "current_stock_cycles" / "2026-09-29" / run_id / "terminal_receipt.json"
     raw = _write_json(
@@ -86,6 +87,7 @@ def _terminal_fixture(
             "raw_run_id": run_id,
             "cycle_id": run_id,
             "source_date": source_date,
+            **({"completed_at": completed_at} if completed_at is not None else {}),
         },
     )
     return terminal, "sha256:" + hashlib.sha256(raw).hexdigest()
@@ -367,15 +369,15 @@ def test_wait_times_out_typed_and_stops_at_taipei_decision_date_boundary(
             {date(2026, 10, 4): "2026-10-02"},
             "2026-10-02",
         ),
-        # Before the shared 04:30 Pacific cutoff, Monday is still pinned to Friday.
+        # Before 20:20 Taipei, Monday is still pinned to Friday.
         (
-            datetime(2026, 10, 5, 4, 29, tzinfo=ZoneInfo("America/Los_Angeles")),
+            datetime(2026, 10, 5, 5, 19, tzinfo=ZoneInfo("America/Los_Angeles")),
             {date(2026, 10, 4): "2026-10-02"},
             "2026-10-02",
         ),
         # After cutoff, the verified calendar may include Monday's completed session.
         (
-            datetime(2026, 10, 5, 4, 31, tzinfo=ZoneInfo("America/Los_Angeles")),
+            datetime(2026, 10, 5, 5, 21, tzinfo=ZoneInfo("America/Los_Angeles")),
             {date(2026, 10, 5): "2026-10-05"},
             "2026-10-05",
         ),
@@ -592,6 +594,32 @@ def test_pacific_started_at_is_converted_to_taipei_decision_date_without_string_
     assert isinstance(result, dependency.CurrentObservedRawCyclePin)
     assert result.source_date == "2026-10-02"
     assert result.raw_run_id == "raw-pit-20261004T061213000000Z-1234-aabbccddeeff"
+
+
+@pytest.mark.parametrize(
+    ("completed_at", "reason"),
+    [
+        ("2026-09-29T20:20:30+08:00", None),
+        ("2026-09-30T08:31:00+08:00", "current_stock_cycle_completion_outside_observation_window"),
+        (None, "current_stock_cycle_completion_clock_unverified"),
+    ],
+)
+def test_morning_uses_last_session_only_after_verified_terminal(tmp_path: Path, completed_at, reason) -> None:
+    output_root = tmp_path / "data" / "output"
+    research_root = tmp_path / "repo" / "output" / "ml_research"
+    terminal, sha256 = _terminal_fixture(research_root, completed_at=completed_at)
+    payload = _raw_status(output_root, terminal, sha256, started_at="2026-09-29T20:20:00+08:00")
+    _write_json(_status_path(output_root), payload)
+    clock = _FakeClock(datetime(2026, 9, 30, 8, 30, tzinfo=dependency.TAIPEI))
+
+    result = _wait(output_root, research_root, clock=clock)
+
+    if reason is None:
+        assert isinstance(result, dependency.CurrentObservedRawCyclePin)
+        assert result.source_date == SOURCE_DATE
+    else:
+        assert isinstance(result, dependency.CurrentObservedRawCycleBlocked)
+        assert result.reason == reason
 
 
 def test_learning_arguments_keep_shadow_snapshot_root_separate_from_raw_root(

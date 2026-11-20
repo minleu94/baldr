@@ -1,7 +1,7 @@
-"""Bounded same-day dependency barrier for the current-observed G6 lane.
+"""Bounded dependency barrier for the current-observed G6 lane.
 
-The mutable ``latest_status.json`` is used only to discover one raw run. Once a
-same-day run id is observed, the barrier never follows a later pointer. The
+The mutable ``latest_status.json`` is used only to discover one raw run. Once an
+eligible run id is observed, the barrier never follows a later pointer. The
 returned immutable terminal pin is passed to the learning consumer, which
 revalidates the full source/model lineage before use.
 """
@@ -48,7 +48,7 @@ _DEFAULT_CALENDAR_ROOT = (
 
 @dataclass(frozen=True)
 class CurrentObservedRawCyclePin:
-    """Exact same-day raw run and immutable current-stock-cycle terminal."""
+    """Exact raw run and immutable current-stock-cycle terminal."""
 
     raw_run_id: str
     source_date: str
@@ -162,7 +162,7 @@ def expected_current_observed_source_date(
     """Resolve the raw cycle's latest session under the shared daily cutoff.
 
     The raw producer may publish the decision date itself after the project's
-    04:30 America/Los_Angeles cutoff. The learning feature ``as_of`` date is a
+    20:20 Asia/Taipei cutoff. The learning feature ``as_of`` date is a
     separate T-1 contract and must not be used to identify the G6 raw cycle.
     Exchange closures are resolved only through the verified offline calendar.
     """
@@ -221,9 +221,10 @@ def wait_for_current_observed_raw_cycle(
     now_provider: Callable[[], datetime] | None = None,
     progress_callback: Callable[[Mapping[str, Any]], None] | None = None,
 ) -> CurrentObservedRawCyclePin | CurrentObservedRawCycleBlocked:
-    """Wait for exactly one same-day raw run and its verified immutable cycle.
+    """Wait for one raw run and its verified immutable cycle.
 
-    A run id is pinned as soon as a valid same-day raw status appears. Any later
+    A prior-session run needs a verified completion clock before it can be reused.
+    A run id is pinned as soon as an eligible raw status appears. Any later
     pointer change blocks immediately; the barrier never follows a newer run.
     The wait is bounded by both the caller's pipeline deadline and its own cap.
     """
@@ -288,6 +289,9 @@ def wait_for_current_observed_raw_cycle(
         return blocked("current_stock_cycle_wait_budget_exhausted_before_start")
     if started_clock.astimezone(TAIPEI).date() != decision_date:
         return blocked("current_stock_cycle_wait_started_after_decision_date")
+    source_session = date.fromisoformat(expected_source_date)
+    if source_session > decision_date:
+        return blocked("current_stock_cycle_source_session_after_decision_date")
 
     while monotonic() < deadline:
         now = clock()
@@ -322,11 +326,14 @@ def wait_for_current_observed_raw_cycle(
             started_at = _parse_aware_datetime(raw_payload.get("started_at"))
             if type(run_id_value) is not str or not run_id_value.strip() or started_at is None:
                 last_reason = "canonical_raw_status_run_identity_incomplete"
-            elif started_at.astimezone(TAIPEI).date() != decision_date:
+            elif not source_session <= started_at.astimezone(TAIPEI).date() <= decision_date:
                 if pinned_run_id is not None:
                     return blocked("canonical_raw_status_start_date_changed_after_pin")
                 last_reason = "current_day_raw_run_not_yet_observed"
             else:
+                prior_run = started_at.astimezone(TAIPEI).date() < decision_date
+                if prior_run and raw_payload.get("status") == "running" and pinned_run_id is None:
+                    return blocked("prior_session_raw_run_not_completed")
                 run_id = run_id_value.strip()
                 if pinned_run_id is None:
                     pinned_run_id = run_id
@@ -444,6 +451,11 @@ def wait_for_current_observed_raw_cycle(
                         or completed_clock.astimezone(TAIPEI).date() != decision_date
                     ):
                         return blocked("current_stock_cycle_wait_crossed_decision_date")
+                    terminal_completed_at = _parse_aware_datetime(terminal_payload.get("completed_at"))
+                    if terminal_completed_at is None and (prior_run or terminal_payload.get("completed_at") is not None):
+                        return blocked("current_stock_cycle_completion_clock_unverified")
+                    if terminal_completed_at is not None and not started_at <= terminal_completed_at <= completed_clock:
+                        return blocked("current_stock_cycle_completion_outside_observation_window")
                     return CurrentObservedRawCyclePin(
                         raw_run_id=run_id,
                         source_date=expected_source_date,

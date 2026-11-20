@@ -1,5 +1,7 @@
 # UI 與應用流程
 
+個股研究的一般報告可延遲讀取保存推薦來源，正式來源清單由背景 worker 查詢並依目前報告物件核對結果；失敗不視為空清單，重載清除舊快取。保存快照沿原 DTO。長期財報與籌碼的候選查詢尚未完成來源、單位及可得時間資格核對，現有頁面沿受控報告 DTO 顯示。
+
 後繼原始碼的個股價格頁以背景唯讀服務在同一 SQLite 交易內取得最多 1,500 筆行情與額外暖機列；投影必須比對原報告的股票、截止日、來源、重疊行情及技術列，失配不擴充。保存快照及帶保存身份的研究不讀取這份目前歷史。圖表使用隨包離線 Lightweight Charts，圖表及表格共用同一投影；來源品質、可得時間與歷史 PIT 不因補入而升格。QtWebEngine 或圖表資產失敗時保留原生圖及價格表；切股、關閉及遲到的背景結果沿 request identity 守衛。這是後繼開發狀態，不代表固定發行版或正式來源驗收。
 
 首頁的 `DailyInvestmentJourneyService` 從 `config.output_root/scheduled/recommendation_snapshot/latest_status.json` 讀排程指標，再經原推薦 query 核對保存的 execution、cohort 與身份。明確 `scheduled_snapshot` 的 canonical 結果，決策日沿 `canonical_scheduled_decision_date()` 核對自然時鐘與 cutoff 契約，行情截止日另保留為 `candidate_data_date`。無效契約不退回同日猜測，未標記排程的舊結果保留原 as-of 比對；過時與未來來源仍沿既有拒絕／回訪規則。這項 reader 修正不改 producer、保存格式或金融資格。

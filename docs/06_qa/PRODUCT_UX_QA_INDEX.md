@@ -1,5 +1,7 @@
 # 產品與個股研究 QA 索引
 
+[三個研究工作區複核（2026-11-19）](BALDR_WORKSPACE_GEMINI_REVIEW_20261119.md)：選股、持倉、Paper 資料身分與受控驗證，含效能與原生桌面驗收限制。
+
 [第二批工作區 UI 複核（2026-11-16）](BALDR_UX_BATCH2_REVIEW_20261116.md)：資料更新、持倉、回測、研究時間軸及市場分析的受控測試與版面複核；全專案 mypy 有範圍外錯誤，原生圖形驅動與使用者操作未驗。
 
 [Paper snapshot freshness（2026-11-08）](BALDR_PAPER_SNAPSHOT_FRESHNESS_20261108.md)：P1-A freshness read model、Portfolio UI 與受控 QA 結果；P1-B 保持靜態核對與資料資格界線。

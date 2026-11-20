@@ -975,7 +975,7 @@ class DailyMarketTechnicalUniversePriceV1View(QWidget):
         self._empty_state_widgets: ScreenerEmptyStateWidgets = build_screener_empty_state_panel(
             self.empty_state_container,
             object_name="screenerPriceEmptyStateHost",
-            icon_symbol="╱╲ ⌕",
+            icon_symbol="",
             cta_callback=self._on_empty_state_cta_clicked,
         )
         self.empty_state_container.setVisible(False)

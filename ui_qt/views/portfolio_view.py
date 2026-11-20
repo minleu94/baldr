@@ -9,9 +9,11 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date, datetime
 from decimal import Decimal, InvalidOperation, ROUND_HALF_UP, localcontext
+from contextlib import closing
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 import json
+import sqlite3
 import pandas as pd
 from uuid import uuid4
 
@@ -23,8 +25,9 @@ from PySide6.QtWidgets import (
     QDoubleSpinBox, QSpinBox, QFormLayout, QGridLayout, QTabWidget, QFrame, QScrollArea, QFileDialog,
     QSizePolicy, QToolButton, QProgressBar
 )
-from PySide6.QtCore import Qt, Signal, QSize, QDate, QTimer, QModelIndex
-from PySide6.QtGui import QFont, QColor, QPalette, QBrush
+from PySide6.QtCore import Qt, Signal, QSize, QDate, QTimer, QModelIndex, QRectF
+from PySide6.QtGui import QFont, QColor, QPalette, QBrush, QPainter, QPen, QPainterPath
+from app_module.sqlite_read_only import configure_read_only_connection
 
 from ui_qt.models.pandas_table_model import PandasTableModel
 from ui_qt.widgets.layout_helpers import (
@@ -69,6 +72,7 @@ from ui_qt.theme import MIDNIGHT_ANALYST
 from ui_qt.status_vocabulary import status_detail, status_label
 from ui_qt.widgets.info_button import InfoButton
 from ui_qt.widgets.table_style import apply_financial_table_style, clamp_table_column_widths
+from ui_qt.widgets.theme_widgets import CollapsibleSectionPanel
 from ui_qt.widgets.v5_research_summary import V5ResearchSummary
 from ui_qt.workers.task_worker import TaskWorker
 from app_module.strategy_version_service import StrategyVersionService
@@ -1471,6 +1475,294 @@ def _load_trade_history_frame(
     return pd.DataFrame(rows, columns=_TRADE_HISTORY_COLUMNS)
 
 
+def _read_paper_nav_series(
+    state_db_path: str | Path | None,
+    portfolio_id: str | None = None,
+    latest_date: str | None = None,
+) -> list[tuple[str, Decimal]]:
+    """只讀既有 Paper snapshot DB 的 decision_date 與 total_value 序列；不存在或缺表時回傳空串列。"""
+    if not state_db_path or not portfolio_id or not latest_date:
+        return []
+    path = Path(state_db_path)
+    if not path.is_file():
+        return []
+    try:
+        conn = sqlite3.connect(f"file:{path.resolve().as_posix()}?mode=ro", uri=True)
+    except sqlite3.Error:
+        return []
+    try:
+        configure_read_only_connection(conn)
+        table_row = conn.execute(
+            "SELECT name FROM sqlite_master WHERE type='table' AND name='paper_portfolio_snapshots'"
+        ).fetchone()
+        if table_row is None:
+            return []
+        rows = conn.execute(
+            "SELECT decision_date, total_value FROM paper_portfolio_snapshots "
+            "WHERE portfolio_id = ? AND decision_date <= ? ORDER BY decision_date ASC, snapshot_id ASC",
+            (portfolio_id, latest_date),
+        ).fetchall()
+        out: dict[str, Decimal] = {}
+        for d_raw, v_raw in rows:
+            if str(d_raw) in out:
+                return []
+            try:
+                val = Decimal(str(v_raw))
+            except (InvalidOperation, ValueError):
+                continue
+            if val.is_finite():
+                out[str(d_raw)[:10]] = val
+        return sorted(out.items(), key=lambda item: item[0])
+    except sqlite3.Error:
+        return []
+    finally:
+        conn.close()
+
+
+def _read_benchmark_nav_series(
+    benchmark_db_path: str | Path | None,
+    benchmark_id: str | None = None,
+    latest_date: str | None = None,
+) -> list[tuple[str, Decimal]]:
+    """只讀既有 Equal Weight benchmark DB 的 decision_date 與 total_value 序列；不建立檔案。"""
+    if not benchmark_db_path or not benchmark_id or not latest_date:
+        return []
+    path = Path(benchmark_db_path)
+    if not path.is_file():
+        return []
+    try:
+        conn = sqlite3.connect(f"file:{path.resolve().as_posix()}?mode=ro", uri=True)
+    except sqlite3.Error:
+        return []
+    try:
+        configure_read_only_connection(conn)
+        table_row = conn.execute(
+            "SELECT name FROM sqlite_master WHERE type='table' AND name='paper_equal_weight_benchmark'"
+        ).fetchone()
+        if table_row is None:
+            return []
+        rows = conn.execute(
+            "SELECT decision_date, total_value FROM paper_equal_weight_benchmark "
+            "WHERE benchmark_id = ? AND decision_date <= ? ORDER BY decision_date ASC",
+            (benchmark_id, latest_date),
+        ).fetchall()
+        out: dict[str, Decimal] = {}
+        for d_raw, v_raw in rows:
+            try:
+                val = Decimal(str(v_raw))
+            except (InvalidOperation, ValueError):
+                continue
+            if val.is_finite():
+                out[str(d_raw)[:10]] = val
+        return sorted(out.items(), key=lambda item: item[0])
+    except sqlite3.Error:
+        return []
+    finally:
+        conn.close()
+
+
+def _read_baseline_target_weights_bp(
+    baseline_path: str | Path | None,
+    *,
+    state_db_path: str | Path | None = None,
+    portfolio_id: str | None = None,
+    snapshot_id: str | None = None,
+    snapshot_date: str | None = None,
+) -> dict[str, int] | None:
+    """只讀 baseline JSON 的 allocations 目標權重(bp)；無法核對或無設定時回傳 None。"""
+    if not baseline_path or not state_db_path or not portfolio_id or not snapshot_id or not snapshot_date:
+        return None
+    path = Path(baseline_path)
+    if not path.is_file():
+        return None
+    try:
+        payload = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    if not isinstance(payload, dict):
+        return None
+    source_id = payload.get("source_result_id")
+    baseline_date = payload.get("decision_date")
+    if not isinstance(source_id, str) or not source_id or not isinstance(baseline_date, str):
+        return None
+    try:
+        if date.fromisoformat(baseline_date).isoformat() != baseline_date or baseline_date > snapshot_date:
+            return None
+        db_path = Path(state_db_path)
+        if not db_path.is_file():
+            return None
+        with closing(sqlite3.connect(f"file:{db_path.resolve().as_posix()}?mode=ro", uri=True)) as conn:
+            configure_read_only_connection(conn)
+            row = conn.execute(
+                "SELECT source_result_id, decision_date FROM paper_portfolio_snapshots "
+                "WHERE portfolio_id = ? AND snapshot_id = ?",
+                (portfolio_id, snapshot_id),
+            ).fetchone()
+        if row is None or row[0] != source_id or row[1] != snapshot_date:
+            return None
+    except (ValueError, sqlite3.Error, OSError):
+        return None
+    allocations = payload.get("allocations")
+    if not isinstance(allocations, list) or not allocations:
+        return None
+    weights: dict[str, int] = {}
+    for row in allocations:
+        if not isinstance(row, dict):
+            continue
+        code = str(row.get("stock_code") or "").strip()
+        raw_bp = row.get("target_weight_bp", row.get("weight_bp"))
+        if not code or code in weights or isinstance(raw_bp, bool) or not isinstance(raw_bp, int) or not 0 <= raw_bp <= 10000:
+            return None
+        weights[code] = raw_bp
+    return weights or None
+
+
+class _PaperNavComparisonWidget(QFrame):
+    """以真實既有 Paper snapshot 與 Equal Weight benchmark 繪製相對報酬對照圖。"""
+
+    def __init__(self, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self.setObjectName("paperNavComparisonWidget")
+        self.setMinimumHeight(138)
+        self.setMaximumHeight(180)
+        self.setStyleSheet(
+            f"QFrame#paperNavComparisonWidget {{ background-color: {MIDNIGHT_ANALYST.surface_2}; "
+            f"border: 1px solid {MIDNIGHT_ANALYST.border}; border-radius: 6px; }}"
+        )
+        self._paper_pct: list[tuple[str, Decimal]] = []
+        self._bench_pct: list[tuple[str, Decimal]] = []
+        self._empty_reason = "尚未讀取 Paper snapshot 與 Equal Weight 基準序列；缺件不推算、不補零。"
+
+    def set_series(
+        self,
+        paper_series: list[tuple[str, Decimal]],
+        bench_series: list[tuple[str, Decimal]],
+        *,
+        empty_reason: str = "",
+    ) -> None:
+        paper_by_date = dict(paper_series)
+        bench_by_date = dict(bench_series)
+        common_dates = sorted(paper_by_date.keys() & bench_by_date.keys())
+        paper_series = [(day, paper_by_date[day]) for day in common_dates]
+        bench_series = [(day, bench_by_date[day]) for day in common_dates]
+        def _to_pct(raw: list[tuple[str, Decimal]]) -> list[tuple[str, Decimal]]:
+            if len(raw) < 2:
+                return []
+            base = raw[0][1]
+            if base <= Decimal("0"):
+                return []
+            return [
+                (d, ((v - base) / base * Decimal("100")).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP))
+                for d, v in raw
+            ]
+
+        self._paper_pct = _to_pct(paper_series)
+        self._bench_pct = _to_pct(bench_series)
+        if not self._paper_pct or not self._bench_pct:
+            self._paper_pct = []
+            self._bench_pct = []
+            self._empty_reason = empty_reason or (
+                f"可對齊的共同日期不足或起始值無效（共同 {len(common_dates)} 日）；缺件不推算、不補零。"
+            )
+        else:
+            self._empty_reason = ""
+        self.update()
+
+    def paintEvent(self, event) -> None:  # noqa: N802
+        super().paintEvent(event)
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        rect = self.rect().adjusted(10, 8, -10, -8)
+
+        painter.setPen(QColor(MIDNIGHT_ANALYST.text_primary))
+        title_font = QFont(painter.font())
+        title_font.setPointSize(9)
+        title_font.setBold(True)
+        painter.setFont(title_font)
+        painter.drawText(rect.x(), rect.y() + 12, "淨值變化（同起點 %，未調整資金流）")
+
+        if not self._paper_pct and not self._bench_pct:
+            body_font = QFont(painter.font())
+            body_font.setPointSize(9)
+            body_font.setBold(False)
+            painter.setFont(body_font)
+            painter.setPen(QColor(MIDNIGHT_ANALYST.text_secondary))
+            painter.drawText(
+                QRectF(rect.x(), rect.y() + 24, rect.width(), max(32, rect.height() - 28)),
+                Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter | Qt.TextFlag.TextWordWrap,
+                self._empty_reason,
+            )
+            return
+
+        # 統一對齊日期軸，只在繪圖邊界轉為 float。
+        all_dates = sorted({d for d, _ in self._paper_pct} | {d for d, _ in self._bench_pct})
+        if len(all_dates) < 2:
+            return
+        date_to_idx = {d: i for i, d in enumerate(all_dates)}
+        all_vals = [float(v) for _, v in self._paper_pct] + [float(v) for _, v in self._bench_pct] + [0.0]
+        v_min = min(all_vals)
+        v_max = max(all_vals)
+        if abs(v_max - v_min) < 1e-6:
+            v_min -= 1.0
+            v_max += 1.0
+
+        plot = QRectF(rect.x() + 46, rect.y() + 26, max(40.0, rect.width() - 56), max(40.0, rect.height() - 48))
+
+        def _xy(date_str: str, val_dec: Decimal) -> tuple[float, float]:
+            idx = date_to_idx[date_str]
+            x = plot.left() + (idx / max(1, len(all_dates) - 1)) * plot.width()
+            ratio = (float(val_dec) - v_min) / (v_max - v_min)
+            y = plot.bottom() - ratio * plot.height()
+            return x, y
+
+        # 0% 基準虛線
+        zero_ratio = (0.0 - v_min) / (v_max - v_min)
+        zero_y = plot.bottom() - zero_ratio * plot.height()
+        painter.setPen(QPen(QColor(MIDNIGHT_ANALYST.border), 1, Qt.PenStyle.DashLine))
+        painter.drawLine(int(plot.left()), int(zero_y), int(plot.right()), int(zero_y))
+
+        # 軸刻度與起訖日期
+        small_font = QFont(painter.font())
+        small_font.setPointSize(8)
+        small_font.setBold(False)
+        painter.setFont(small_font)
+        painter.setPen(QColor(MIDNIGHT_ANALYST.text_muted))
+        painter.drawText(rect.x(), int(plot.top() + 8), f"{v_max:+.1f}%")
+        painter.drawText(rect.x(), int(plot.bottom()), f"{v_min:+.1f}%")
+        painter.drawText(int(plot.left()), int(rect.bottom() - 2), all_dates[0])
+        painter.drawText(int(max(plot.left() + 80, plot.right() - 72)), int(rect.bottom() - 2), all_dates[-1])
+
+        def _draw_series(series: list[tuple[str, Decimal]], color_hex: str) -> None:
+            if len(series) < 2:
+                return
+            path = QPainterPath()
+            for idx, (d_str, val_dec) in enumerate(series):
+                px, py = _xy(d_str, val_dec)
+                if idx == 0:
+                    path.moveTo(px, py)
+                else:
+                    path.lineTo(px, py)
+            painter.setPen(QPen(QColor(color_hex), 2.0))
+            painter.drawPath(path)
+
+        _draw_series(self._bench_pct, "#F59E0B")
+        _draw_series(self._paper_pct, "#38BDF8")
+
+        # 右上角實數圖例
+        legend_parts = []
+        if self._paper_pct:
+            legend_parts.append(f"Paper {self._paper_pct[-1][1]:+}%")
+        if self._bench_pct:
+            legend_parts.append(f"EW {self._bench_pct[-1][1]:+}%")
+        if legend_parts:
+            painter.setPen(QColor(MIDNIGHT_ANALYST.text_primary))
+            painter.drawText(
+                QRectF(rect.x(), rect.y(), rect.width(), 18),
+                Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter,
+                " ｜ ".join(legend_parts),
+            )
+
+
 class PortfolioView(QWidget):
     """持倉管理與交易日誌主 UI 視圖"""
 
@@ -1671,27 +1963,23 @@ class PortfolioView(QWidget):
         main_layout.setContentsMargins(12, 12, 12, 12)
         self.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Expanding)
 
-        # 標題列（標題 + InfoButton）
-        title_layout = QHBoxLayout()
+        # 標題列（標題 + 分帳選擇 + 口徑徽章 + InfoButton）
+        title_layout = QBoxLayout(QBoxLayout.LeftToRight)
+        self.portfolio_title_layout = title_layout
         title = QLabel("持倉與覆盤管理")
         title_font = QFont()
         title_font.setPointSize(14)
         title_font.setBold(True)
         title.setFont(title_font)
         title_layout.addWidget(title)
-        title_layout.addStretch()
-        info_btn = InfoButton("portfolio", self)
-        title_layout.addWidget(info_btn)
-        main_layout.addLayout(title_layout)
-
-        account_row = QHBoxLayout()
-        account_row.addWidget(QLabel("分帳查看"))
+        title_layout.addSpacing(12)
+        title_layout.addWidget(QLabel("分帳："))
         self.portfolio_account_selector = QComboBox()
         self.portfolio_account_selector.setAccessibleName("持倉分帳選擇")
         self.portfolio_account_selector.addItem("真實／手動登錄帳（未核券商成交）", "manual")
         self.portfolio_account_selector.addItem("使用者聲明研究帳", "user_declared")
         self.portfolio_account_selector.addItem("Paper 模擬帳", "paper")
-        account_row.addWidget(self.portfolio_account_selector)
+        title_layout.addWidget(self.portfolio_account_selector)
         self.account_basis_pill = QLabel("口徑：毛額未扣費稅｜未知不填 0")
         self.account_basis_pill.setObjectName("portfolioAccountBasisPill")
         self.account_basis_pill.setStyleSheet(
@@ -1700,12 +1988,16 @@ class PortfolioView(QWidget):
             f" background-color: {MIDNIGHT_ANALYST.surface_2};"
             f" color: {MIDNIGHT_ANALYST.text_secondary};"
         )
-        account_row.addWidget(self.account_basis_pill)
-        account_row.addStretch()
-        main_layout.addLayout(account_row)
+        title_layout.addWidget(self.account_basis_pill)
+        title_layout.addStretch()
+        info_btn = InfoButton("portfolio", self)
+        title_layout.addWidget(info_btn)
+        main_layout.addLayout(title_layout)
+
         self.portfolio_account_context_label = QLabel("三帳獨立；不合併總值，手動登錄不代表券商成交已核驗。")
         self.portfolio_account_context_label.setWordWrap(True)
         self.portfolio_account_context_label.setTextInteractionFlags(Qt.TextSelectableByMouse)
+        self.portfolio_account_context_label.setVisible(False)
         main_layout.addWidget(self.portfolio_account_context_label)
         self.portfolio_v2_identity_banner = QLabel()
         self.portfolio_v2_identity_banner.setObjectName("portfolioV2IdentityBanner")
@@ -1744,6 +2036,7 @@ class PortfolioView(QWidget):
         def _toggle_focus_details(checked: bool) -> None:
             for lbl in self._portfolio_focus_detail_labels:
                 lbl.setVisible(checked)
+            self.portfolio_account_context_label.setVisible(checked)
             focus_details_toggle.setText("收合五問明細" if checked else "展開五問明細")
 
         focus_details_toggle.toggled.connect(_toggle_focus_details)
@@ -2310,7 +2603,7 @@ class PortfolioView(QWidget):
         position_detail_layout.addWidget(self.position_presentation_label)
         left_layout.addWidget(position_detail_group)
 
-        # 左側底部操作按鈕
+        # 左側底部操作按鈕：主要 2 顆 + 更多操作（收合其餘 4 顆，減少按鈕視覺雜訊）
         btn_layout = QHBoxLayout()
         self.position_action_layout = btn_layout
         self.btn_record_trade = QPushButton("手動記錄交易")
@@ -2328,15 +2621,30 @@ class PortfolioView(QWidget):
         self.btn_stock_research.clicked.connect(self._open_selected_stock_research)
         btn_layout.addWidget(self.btn_stock_research)
 
+        self.btn_more_actions = QPushButton("更多操作")
+        self.btn_more_actions.setObjectName("portfolioMoreActionsButton")
+        self.btn_more_actions.setProperty("variant", "secondary")
+        self.btn_more_actions.setCheckable(True)
+        self.btn_more_actions.setChecked(False)
+        btn_layout.addWidget(self.btn_more_actions)
+        btn_layout.addStretch()
+        left_layout.addLayout(btn_layout)
+
+        self.portfolio_secondary_actions_bar = QWidget()
+        self.portfolio_secondary_actions_bar.setObjectName("portfolioSecondaryActionsBar")
+        sec_layout = QHBoxLayout(self.portfolio_secondary_actions_bar)
+        sec_layout.setContentsMargins(0, 0, 0, 0)
+        sec_layout.setSpacing(6)
+
         self.btn_import_trades = QPushButton("匯入交易 CSV")
         self.btn_import_trades.setProperty("variant", "secondary")
         self.btn_import_trades.setToolTip("先唯讀預覽與驗證；二次確認後才會寫入交易紀錄。")
         self.btn_import_trades.clicked.connect(self._show_import_trades_dialog)
-        btn_layout.addWidget(self.btn_import_trades)
+        sec_layout.addWidget(self.btn_import_trades)
 
         self.btn_add_journal = QPushButton("新增日記")
         self.btn_add_journal.clicked.connect(self._show_add_journal_dialog)
-        btn_layout.addWidget(self.btn_add_journal)
+        sec_layout.addWidget(self.btn_add_journal)
 
         self.btn_refresh = QPushButton("整理刷新")
         self.btn_refresh.setAccessibleName("重新整理持倉資料")
@@ -2345,16 +2653,20 @@ class PortfolioView(QWidget):
         )
         self.btn_refresh.setToolTip("背景讀取既有持倉資料；不會寫入交易或資料庫。")
         self.btn_refresh.clicked.connect(self.refresh_all)
-        btn_layout.addWidget(self.btn_refresh)
+        sec_layout.addWidget(self.btn_refresh)
 
         # 🗑️ 清空全體數據按鈕
         self.btn_clear_all = QPushButton("清空全體數據")
         self.btn_clear_all.setProperty("variant", "danger")
         self.btn_clear_all.clicked.connect(self._show_clear_all_dialog)
-        btn_layout.addWidget(self.btn_clear_all)
-
-        btn_layout.addStretch()
-        left_layout.addLayout(btn_layout)
+        sec_layout.addWidget(self.btn_clear_all)
+        sec_layout.addStretch()
+        self.portfolio_secondary_actions_bar.setVisible(False)
+        self.btn_more_actions.toggled.connect(self.portfolio_secondary_actions_bar.setVisible)
+        self.btn_more_actions.toggled.connect(
+            lambda expanded: self.btn_more_actions.setText("收合操作" if expanded else "更多操作")
+        )
+        left_layout.addWidget(self.portfolio_secondary_actions_bar)
 
         # Right Panel: 歷史明細與日記
         right_widget = QTabWidget()
@@ -2473,12 +2785,21 @@ class PortfolioView(QWidget):
         paper_layout.setContentsMargins(10, 10, 10, 10)
         paper_layout.setSpacing(10)
 
+        paper_header_row = QHBoxLayout()
+        paper_header_row.setContentsMargins(0, 0, 0, 0)
+        paper_header_row.setSpacing(8)
         paper_intro = QLabel(
             "Paper 模擬帳獨立於真實／手動登錄帳：只讀既有 status／ledger，不自動下單、不建資料庫、也不代表實盤績效。"
         )
         paper_intro.setWordWrap(True)
         paper_intro.setStyleSheet(f"color: {MIDNIGHT_ANALYST.text_secondary}; font-size: 9pt;")
-        paper_layout.addWidget(paper_intro)
+        paper_header_row.addWidget(paper_intro, 1)
+        self.btn_switch_to_allocation = QPushButton("切換至配置研究封存 →")
+        self.btn_switch_to_allocation.setObjectName("paperSwitchToAllocationButton")
+        self.btn_switch_to_allocation.setProperty("variant", "secondary")
+        self.btn_switch_to_allocation.clicked.connect(lambda: self._set_portfolio_detail_tab("allocation"))
+        paper_header_row.addWidget(self.btn_switch_to_allocation, 0)
+        paper_layout.addLayout(paper_header_row)
 
         self.paper_status_cards = QFrame()
         self.paper_status_cards.setObjectName("paperStatusCards")
@@ -2624,7 +2945,51 @@ class PortfolioView(QWidget):
         )
         self.paper_snapshot_empty_filler.hide()
         paper_layout.addWidget(self.paper_snapshot_empty_filler, 1)
-        right_widget.addTab(paper_tab, "Paper Portfolio")
+
+        self.paper_nav_comparison_widget = _PaperNavComparisonWidget(paper_tab)
+        paper_layout.addWidget(self.paper_nav_comparison_widget)
+
+        self.paper_weight_comparison_label = QLabel(
+            "目標／實際權重對照：尚未讀取 Paper snapshot 與 baseline allocations。"
+        )
+        self.paper_weight_comparison_label.setObjectName("paperWeightComparisonSummary")
+        self.paper_weight_comparison_label.setWordWrap(True)
+        self.paper_weight_comparison_label.setStyleSheet(
+            f"color: {MIDNIGHT_ANALYST.text_secondary}; font-size: 11px; padding: 2px 4px;"
+        )
+        paper_layout.addWidget(self.paper_weight_comparison_label)
+
+        # 以既有快照與週報元件組成雙欄，不另行推算缺少的權重或績效。
+        paper_columns = QBoxLayout(QBoxLayout.LeftToRight)
+        paper_columns.setSpacing(10)
+        self.paper_workspace_columns = paper_columns
+        paper_positions = QGroupBox("模擬持倉與快照")
+        paper_positions_layout = QVBoxLayout(paper_positions)
+        paper_positions_layout.addWidget(self.paper_snapshot_empty_label)
+        paper_positions_layout.addWidget(self.paper_snapshot_table, 1)
+        paper_positions_layout.addWidget(self.paper_snapshot_empty_filler, 1)
+        paper_evidence = QGroupBox("週報摘要與來源診斷")
+        paper_evidence_layout = QVBoxLayout(paper_evidence)
+        for widget in (
+            self.paper_readiness_summary_label,
+            self.paper_identity_label,
+            self.paper_weekly_summary_label,
+            self.paper_diagnostics_toggle,
+            self.paper_diagnostics_panel,
+        ):
+            paper_evidence_layout.addWidget(widget)
+        paper_evidence_layout.addStretch(1)
+        paper_columns.addWidget(paper_positions, 55)
+        paper_columns.addWidget(paper_evidence, 45)
+        paper_layout.addLayout(paper_columns, 1)
+        paper_scroll = QScrollArea()
+        paper_scroll.setWidgetResizable(True)
+        paper_scroll.setFrameShape(QFrame.NoFrame)
+        paper_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        paper_scroll.setVerticalScrollBarPolicy(Qt.ScrollBarAsNeeded)
+        paper_scroll.setMinimumSize(0, 0)
+        paper_scroll.setWidget(paper_tab)
+        right_widget.addTab(paper_scroll, "Paper Portfolio")
 
         self.portfolio_research_scenario_widget = PortfolioResearchScenarioWidget(
             workspace=self.portfolio_research_workspace,
@@ -3038,18 +3403,46 @@ class PortfolioView(QWidget):
 
         right_widget.addTab(chip_tab, "籌碼監控")
 
+        # Right Tab 8: 資料稽核 (Data Audit & Isolation)
+        audit_tab = QWidget()
+        audit_tab.setObjectName("portfolioDataAuditTab")
+        audit_layout = QVBoxLayout(audit_tab)
+        audit_layout.setContentsMargins(10, 10, 10, 10)
+        audit_layout.setSpacing(8)
+        audit_group = QGroupBox("帳本隔離與資料稽核口徑")
+        audit_group_layout = QVBoxLayout(audit_group)
+        audit_group_layout.setSpacing(6)
+        self.audit_account_basis_label = QLabel(
+            "帳本隔離規則：真實／手動帳、使用者聲明研究帳、Paper 模擬帳各自獨立計價；缺件顯示未知，不補零、不跨帳合併。"
+        )
+        self.audit_account_basis_label.setObjectName("portfolioAuditAccountBasis")
+        self.audit_account_basis_label.setWordWrap(True)
+        self.audit_account_basis_label.setTextInteractionFlags(Qt.TextSelectableByMouse)
+        audit_group_layout.addWidget(self.audit_account_basis_label)
+        self.audit_freshness_label = QLabel(
+            "此處為帳本隔離說明；逐筆來源、日期與缺漏請至所選帳本的持倉明細，或 Paper 頁展開「來源與完整診斷」。"
+        )
+        self.audit_freshness_label.setObjectName("portfolioAuditFreshness")
+        self.audit_freshness_label.setWordWrap(True)
+        self.audit_freshness_label.setTextInteractionFlags(Qt.TextSelectableByMouse)
+        audit_group_layout.addWidget(self.audit_freshness_label)
+        audit_layout.addWidget(audit_group)
+        audit_layout.addStretch(1)
+        right_widget.addTab(audit_tab, "資料稽核")
+
         # V2 分區導覽依 widget 身分篩選現有分頁，保留實體物件以免重建頁面或改動服務。
         self._portfolio_detail_tab_widgets = {
             "transactions": history_tab,
             "journal": journal_tab,
             "declared": user_declared_tab,
-            "paper": paper_tab,
+            "paper": paper_scroll,
             "allocation": self.portfolio_research_scenario_scroll,
             "stress": stress_tab,
             "monitor": monitor_tab,
             "lifecycle": lifecycle_tab,
             "chip": chip_tab,
         }
+        self._audit_tab_widget = audit_tab
         self._portfolio_detail_tab_sections = {
             tab_key: section
             for section, tab_keys in self._V2_SECTION_TAB_KEYS.items()
@@ -3085,6 +3478,37 @@ class PortfolioView(QWidget):
         if positions_index < 0:
             raise RuntimeError("portfolio_focus_summary_missing")
         main_layout.insertWidget(positions_index, positions_workspace)
+        # 四組主題導覽列（「交易與覆盤」、「健康與監控」、「情境壓力」、「資料稽核」），不改變 main_splitter 子層結構。
+        self.portfolio_detail_group_bar = QFrame(page_content)
+        self.portfolio_detail_group_bar.setObjectName("portfolioDetailGroupBar")
+        self.portfolio_detail_group_bar.setStyleSheet(
+            f"QFrame#portfolioDetailGroupBar {{ background-color: {MIDNIGHT_ANALYST.surface_1}; "
+            f"border: 1px solid {MIDNIGHT_ANALYST.border}; border-radius: 6px; }}"
+        )
+        group_bar_layout = QGridLayout(self.portfolio_detail_group_bar)
+        group_bar_layout.setContentsMargins(6, 4, 6, 4)
+        group_bar_layout.setHorizontalSpacing(6)
+        group_bar_layout.setVerticalSpacing(4)
+        self._detail_group_buttons: dict[str, QPushButton] = {}
+        for idx, (gkey, gtitle) in enumerate((
+            ("trade_review", "交易與覆盤"),
+            ("health_monitor", "健康與監控"),
+            ("stress", "情境壓力"),
+            ("audit", "資料稽核"),
+        )):
+            gbtn = QPushButton(gtitle, self.portfolio_detail_group_bar)
+            gbtn.setObjectName(f"portfolioDetailGroupBtn_{gkey}")
+            gbtn.setCheckable(True)
+            gbtn.setMinimumHeight(26)
+            gbtn.setMinimumWidth(0)
+            gbtn.clicked.connect(lambda _checked=False, k=gkey: self._activate_portfolio_detail_group(k))
+            group_bar_layout.addWidget(gbtn, 0, idx)
+            group_bar_layout.setColumnStretch(idx, 1)
+            self._detail_group_buttons[gkey] = gbtn
+        self._detail_group_bar_layout = group_bar_layout
+        self._sync_detail_group_availability()
+        main_layout.addWidget(self.portfolio_detail_group_bar)
+        main_layout.addWidget(main_splitter, 1)
         if (
             self.position_health_exact_scope_factory is not None
             and self.saved_health_selection_store is not None
@@ -3098,8 +3522,13 @@ class PortfolioView(QWidget):
             self.position_health_saved_panel.setAccessibleName(
                 "已保存 Position Health exact 評估回訪面板"
             )
-            main_layout.addWidget(self.position_health_saved_panel)
-        main_layout.addWidget(main_splitter, 1)
+            saved_health_drawer = CollapsibleSectionPanel(
+                "已保存健康評估（Paper 主帳戶快照，展開檢視）",
+                collapsed=True,
+            )
+            saved_health_drawer.setObjectName("portfolioSavedHealthDrawer")
+            saved_health_drawer.content_layout.addWidget(self.position_health_saved_panel)
+            main_layout.addWidget(saved_health_drawer)
         set_scroll_content_constraints(page_content)
         self._portfolio_advanced_widgets = (
             self.portfolio_detail_tabs,
@@ -3208,6 +3637,9 @@ class PortfolioView(QWidget):
                     self.portfolio_detail_tabs.setTabVisible(index, tab_key in allowed)
 
             self._current_v2_section = section
+            sync_groups = getattr(self, "_sync_detail_group_availability", None)
+            if callable(sync_groups):
+                sync_groups()
             tab_key = preferred_tab
             if tab_key not in allowed:
                 tab_key = self._last_v2_tab_by_section.get(section)
@@ -3243,13 +3675,102 @@ class PortfolioView(QWidget):
         self.portfolio_v2_identity_banner.show()
 
     def _set_portfolio_detail_tab(self, tab_key: str) -> bool:
-        widget = self._portfolio_detail_tab_widgets.get(tab_key)
+        if tab_key == "audit":
+            widget = getattr(self, "_audit_tab_widget", None)
+        else:
+            widget = self._portfolio_detail_tab_widgets.get(tab_key)
         if widget is None or self.portfolio_detail_tabs.indexOf(widget) < 0:
             return False
+        idx = self.portfolio_detail_tabs.indexOf(widget)
+        if idx >= 0 and not self.portfolio_detail_tabs.isTabVisible(idx):
+            self.portfolio_detail_tabs.setTabVisible(idx, True)
         self.portfolio_detail_tabs.setCurrentWidget(widget)
+        sync = getattr(self, "_sync_detail_group_buttons", None)
+        if callable(sync):
+            sync(tab_key)
         return True
 
+    def _activate_portfolio_detail_group(self, group_key: str) -> None:
+        account = (
+            self.portfolio_account_selector.currentData()
+            if hasattr(self, "portfolio_account_selector")
+            else "manual"
+        )
+        if group_key == "trade_review":
+            if account == "user_declared":
+                target = "declared"
+            elif getattr(self, "_current_v2_section", None) == "journal":
+                target = "journal"
+            else:
+                target = "transactions"
+        elif group_key == "health_monitor":
+            target = "monitor"
+        elif group_key == "stress":
+            target = "stress"
+        elif group_key == "audit":
+            target = "audit"
+        else:
+            return
+        if self._v2_section_enabled and target != "audit":
+            allowed = self._V2_SECTION_TAB_KEYS.get(self._current_v2_section, ())
+            if target not in allowed:
+                return
+        self._set_portfolio_detail_tab(target)
+
+    def _sync_detail_group_buttons(self, tab_key: str | None) -> None:
+        buttons = getattr(self, "_detail_group_buttons", None)
+        if not buttons:
+            return
+        group_map = {
+            "transactions": "trade_review",
+            "journal": "trade_review",
+            "declared": "trade_review",
+            "monitor": "health_monitor",
+            "chip": "health_monitor",
+            "lifecycle": "health_monitor",
+            "stress": "stress",
+            "audit": "audit",
+        }
+        active_group = group_map.get(tab_key or "", "")
+        for gkey, btn in buttons.items():
+            btn.setChecked(gkey == active_group)
+
+    def _sync_detail_group_availability(self) -> None:
+        """不因點選分組而暗中切換至另一分帳。"""
+        buttons = getattr(self, "_detail_group_buttons", {})
+        if not self._v2_section_enabled:
+            for button in buttons.values():
+                button.setEnabled(True)
+            return
+        allowed = self._V2_SECTION_TAB_KEYS.get(self._current_v2_section, ())
+        targets = {
+            "trade_review": any(key in allowed for key in ("transactions", "journal", "declared")),
+            "health_monitor": "monitor" in allowed,
+            "stress": "stress" in allowed,
+            "audit": True,
+        }
+        for key, button in buttons.items():
+            button.setEnabled(targets.get(key, False))
+            button.setToolTip("" if button.isEnabled() else "此功能位於其他投資分區，請先使用主導覽切換。")
+
     def _on_portfolio_detail_tab_changed(self, index: int) -> None:
+        if index >= 0 and hasattr(self, "portfolio_detail_tabs"):
+            widget = self.portfolio_detail_tabs.widget(index)
+            sync = getattr(self, "_sync_detail_group_buttons", None)
+            if widget is getattr(self, "_audit_tab_widget", None):
+                if callable(sync):
+                    sync("audit")
+                return
+            current_key = next(
+                (
+                    key
+                    for key, candidate in self._portfolio_detail_tab_widgets.items()
+                    if candidate is widget
+                ),
+                None,
+            )
+            if callable(sync):
+                sync(current_key)
         if not self._v2_section_enabled or self._v2_section_transition or index < 0:
             return
         widget = self.portfolio_detail_tabs.widget(index)
@@ -3295,6 +3816,8 @@ class PortfolioView(QWidget):
 
         expanded = bool(getattr(self, "_advanced_details_visible", False))
         manual = self.portfolio_account_selector.currentData() == "manual"
+        if hasattr(self, "portfolio_detail_group_bar"):
+            self.portfolio_detail_group_bar.setVisible(expanded)
         for widget in (
             self.card_net_val, self.card_invested, self.card_pnl, self.card_positions,
             self.active_positions_summary_label,
@@ -3369,8 +3892,12 @@ class PortfolioView(QWidget):
                 current_widget = self.portfolio_detail_tabs.currentWidget()
                 stress_widget = self._portfolio_detail_tab_widgets.get("stress")
                 is_stress = current_widget is stress_widget
-                first_ratio = 0.30 if is_stress else 0.60
-                first_minimum = 240 if is_stress else 360
+                is_paper = current_widget in (
+                    self._portfolio_detail_tab_widgets.get("paper"),
+                    self._portfolio_detail_tab_widgets.get("allocation"),
+                )
+                first_ratio = 0.30 if is_stress or is_paper else 0.60
+                first_minimum = 240 if is_stress or is_paper else 360
                 first = max(first_minimum, round(total * first_ratio))
                 first = min(first, max(1, total - 240))
                 sizes = [first, max(1, total - first)]
@@ -3394,7 +3921,25 @@ class PortfolioView(QWidget):
         if not hasattr(self, "main_splitter"):
             return
         self._arrange_portfolio_dashboard()
+        title_direction = QBoxLayout.TopToBottom if self.width() < 700 else QBoxLayout.LeftToRight
+        if self.portfolio_title_layout.direction() != title_direction:
+            self.portfolio_title_layout.setDirection(title_direction)
         narrow = self.width() < 900
+        if hasattr(self, "_detail_group_bar_layout") and hasattr(self, "_detail_group_buttons"):
+            cols = 2 if self.width() < 600 else 4
+            if getattr(self, "_detail_group_bar_cols", None) != cols:
+                self._detail_group_bar_cols = cols
+                for idx, btn in enumerate(self._detail_group_buttons.values()):
+                    self._detail_group_bar_layout.addWidget(btn, idx // cols, idx % cols)
+                for col_idx in range(4):
+                    self._detail_group_bar_layout.setColumnStretch(col_idx, 1 if col_idx < cols else 0)
+        if hasattr(self, "paper_workspace_columns"):
+            paper_direction = (
+                QBoxLayout.TopToBottom if self.portfolio_detail_tabs.width() < 850
+                else QBoxLayout.LeftToRight
+            )
+            if self.paper_workspace_columns.direction() != paper_direction:
+                self.paper_workspace_columns.setDirection(paper_direction)
         desired_orientation = Qt.Vertical if narrow else Qt.Horizontal
         orientation_changed = self.main_splitter.orientation() != desired_orientation
         if orientation_changed:
@@ -4647,6 +5192,8 @@ class PortfolioView(QWidget):
         except Exception as exc:
             logger.error("Failed to load paper portfolio readiness: %s", exc)
             self._paper_readiness = None
+            self.paper_nav_comparison_widget.set_series([], [], empty_reason="Paper 狀態讀取失敗，無法核對淨值對照。")
+            self.paper_weight_comparison_label.setText("目標／實際權重未知：Paper 狀態讀取失敗。")
             self.paper_readiness_summary_label.setText("Paper Portfolio 狀態讀取失敗；未修改任何資料。")
             account_namespace = getattr(self.paper_readiness_service, "portfolio_id", None) or "未知"
             self.paper_identity_label.setText(
@@ -4794,17 +5341,59 @@ class PortfolioView(QWidget):
         details.extend(f"警告：{_paper_diagnostic_text(item)}" for item in result.warnings)
         self.paper_readiness_detail_label.setText("\n".join(details))
 
-        rows = [
-            {
-                "日期": result.latest_snapshot_date or "N/A",
-                "證券代號": item.stock_code,
-                "股數": item.quantity,
-                "標記價格": str(item.mark_price),
-                "市值": str(item.market_value),
-                "權重(bp)": item.weight_bp,
-            }
-            for item in result.latest_positions
-        ]
+        paper_series = _read_paper_nav_series(
+            result.state_db_path,
+            portfolio_id=account_namespace if account_namespace != "未知" else None,
+            latest_date=result.latest_snapshot_date,
+        )
+        bench_series = _read_benchmark_nav_series(result.benchmark_db_path, result.benchmark_id, result.latest_snapshot_date)
+        empty_chart_reason = ""
+        if result.status == "not_configured":
+            empty_chart_reason = "Paper 來源尚未設定；缺件不推算淨值走勢，也不補零。"
+        elif len(paper_series) < 2 and len(bench_series) < 2:
+            empty_chart_reason = (
+                f"尚無足夠雙序列資料（Paper snapshot {len(paper_series)} 筆／Equal Weight {len(bench_series)} 筆）；"
+                "至少需 2 個交易日才繪製累計報酬對照。"
+            )
+        self.paper_nav_comparison_widget.set_series(
+            paper_series,
+            bench_series,
+            empty_reason=empty_chart_reason,
+        )
+
+        target_weights_bp = _read_baseline_target_weights_bp(
+            result.baseline_path, state_db_path=result.state_db_path,
+            portfolio_id=account_namespace if account_namespace != "未知" else None,
+            snapshot_id=result.latest_snapshot_id, snapshot_date=result.latest_snapshot_date,
+        )
+        if target_weights_bp:
+            self.paper_weight_comparison_label.setText(
+                f"參考目標／實際權重：baseline 與快照的推薦來源一致（{len(target_weights_bp)} 檔）；"
+                "尚未驗證此基準是否由該快照採用，僅供參考；未列標的顯示「未知」。"
+            )
+        else:
+            self.paper_weight_comparison_label.setText(
+                "目標／實際權重對照：目標權重未知（缺少基準、快照來源不一致或無法核對）；實際權重依最新 snapshot，不補零。"
+            )
+
+        columns = ["日期", "證券代號", "股數", "標記價格", "市值", "實際權重(bp)", "參考目標(bp)", "相對參考差距(bp)"]
+        rows = []
+        for item in result.latest_positions:
+            target_bp = target_weights_bp.get(item.stock_code) if target_weights_bp else None
+            target_text = str(target_bp) if target_bp is not None else "未知"
+            diff_text = f"{item.weight_bp - target_bp:+d}" if target_bp is not None else "未知"
+            rows.append(
+                {
+                    "日期": result.latest_snapshot_date or "N/A",
+                    "證券代號": item.stock_code,
+                    "股數": item.quantity,
+                    "標記價格": str(item.mark_price),
+                    "市值": str(item.market_value),
+                    "實際權重(bp)": item.weight_bp,
+                    "參考目標(bp)": target_text,
+                    "相對參考差距(bp)": diff_text,
+                }
+            )
         if not rows:
             if result.snapshot_count == 0:
                 empty_text = (
@@ -4823,10 +5412,9 @@ class PortfolioView(QWidget):
             self.paper_snapshot_table.hide()
             self.paper_snapshot_empty_filler.show()
             self.paper_snapshot_table.setModel(
-                PandasTableModel(pd.DataFrame(columns=["日期", "證券代號", "股數", "標記價格", "市值", "權重(bp)"]))
+                PandasTableModel(pd.DataFrame(columns=columns))
             )
             return
-        columns = ["日期", "證券代號", "股數", "標記價格", "市值", "權重(bp)"]
         self.paper_snapshot_empty_label.hide()
         self.paper_snapshot_empty_filler.hide()
         self.paper_snapshot_table.show()

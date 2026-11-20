@@ -127,7 +127,7 @@ def build_screener_empty_state_panel(
     card_layout.setContentsMargins(16, 14, 16, 14)
     card_layout.setSpacing(8)
 
-    icon_badge = QLabel(icon_symbol, card)
+    icon_badge = QLabel("", card)
     icon_badge.setObjectName("screenerEmptyStateIcon")
     icon_badge.setFixedSize(48, 48)
     icon_badge.setAlignment(Qt.AlignmentFlag.AlignCenter)
@@ -135,6 +135,8 @@ def build_screener_empty_state_panel(
         f"background: {MIDNIGHT_ANALYST.surface_2}; border: 1px solid {MIDNIGHT_ANALYST.border}; "
         f"border-radius: 24px; color: {MIDNIGHT_ANALYST.text_secondary}; font-size: 15px; font-weight: 700;"
     )
+    # 空態已有文字與操作指引，避免以字元拼貼充當圖示。
+    icon_badge.hide()
 
     title_label = QLabel("尚無結果", card)
     title_label.setObjectName("screenerEmptyStateTitle")

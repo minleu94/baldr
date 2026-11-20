@@ -2881,7 +2881,7 @@ class DailyMarketTechnicalOfficialDispositionRevenueView(QWidget):
         self._empty_state_widgets: ScreenerEmptyStateWidgets = build_screener_empty_state_panel(
             self.empty_page_spacer,
             object_name="screenerRevenueEmptyStateHost",
-            icon_symbol="營收",
+            icon_symbol="",
             cta_callback=self._on_empty_state_cta_clicked,
         )
         self._update_empty_state_panel()

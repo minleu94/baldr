@@ -49,6 +49,8 @@ from ui_qt.views.unified_screener_workspace import (
 from ui_qt.views.screener_workflow_contract import (
     ScreenerVersionIdentity,
     ScreenerWorkflowSnapshot,
+    build_screener_empty_state_panel,
+    update_screener_empty_state_panel,
 )
 
 
@@ -345,6 +347,28 @@ def test_source_selection_keeps_original_tabs_and_does_not_run_queries(qtbot):
     assert host.result_scroll.verticalScrollBarPolicy() == Qt.ScrollBarPolicy.ScrollBarAsNeeded
 
 
+def test_empty_state_keeps_action_and_status_without_decorative_glyphs(qtbot):
+    app = QApplication.instance() or QApplication([])
+    container = QWidget()
+    qtbot.addWidget(container)
+    actions = []
+    widgets = build_screener_empty_state_panel(
+        container, object_name="testEmptyState", icon_symbol="┼╂ ⌕",
+        cta_callback=lambda: actions.append("clicked"),
+    )
+    container.show()
+    app.processEvents()
+    assert widgets.icon_badge.isHidden()
+    assert widgets.icon_badge.text() == ""
+    update_screener_empty_state_panel(widgets, source_name="股價條件", verified=False)
+    assert widgets.title_label.text() == "尚無結果"
+    widgets.cta_button.click()
+    assert actions == ["clicked"]
+    update_screener_empty_state_panel(widgets, source_name="股價條件", verified=True)
+    assert widgets.title_label.text() == "目前沒有符合條件的股票"
+    assert widgets.icon_badge.isHidden()
+
+
 def test_external_navigation_updates_combo_and_keeps_original_callback_surface(qtbot):
     host, workspace, pages = _workspace(qtbot)
     _saved, _daily, _nested, _price, _snapshot, official, _composite, _h20 = pages
@@ -497,8 +521,12 @@ def test_funnel_distribution_bars_clear_on_busy_failure_and_no_result(
     assert len(workspace.funnel_distribution_rows.findChildren(
         QWidget, "unifiedScreenerDistributionBar"
     )) == 1
+    first_inline = workspace.inline_funnel_bar_slot.itemAt(0).widget()
+    workspace.refresh_funnel()
+    assert workspace.inline_funnel_bar_slot.itemAt(0).widget() is first_inline
 
     workspace._on_source_operation_settled(page, "查詢", False)
+    assert workspace.inline_funnel_bar_slot.count() == 0
     assert workspace.funnel_distribution_rows.findChildren(
         QWidget, "unifiedScreenerDistributionBar"
     ) == []
@@ -510,6 +538,7 @@ def test_funnel_distribution_bars_clear_on_busy_failure_and_no_result(
 
     page.busy = True
     workspace.refresh_funnel()
+    assert workspace.inline_funnel_bar_slot.count() == 0
     assert workspace.funnel_distribution_rows.findChildren(
         QWidget, "unifiedScreenerDistributionBar"
     ) == []

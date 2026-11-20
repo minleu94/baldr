@@ -721,6 +721,13 @@ class UnifiedScreenerWorkspace:
                 "來源、股票與排序等非規則條件保留。"
                 "結果出現在下方表格；不代表資料資格或投資建議。"
             )
+            button.setStyleSheet(
+                f"QPushButton#unifiedScreenerCondition_{key} {{"
+                f" background: {MIDNIGHT_ANALYST.surface_2}; color: {MIDNIGHT_ANALYST.text_primary};"
+                f" border: 1px solid {MIDNIGHT_ANALYST.border}; border-radius: 14px; padding: 3px 12px; font-size: 11.5px; font-weight: 600; }}"
+                f"QPushButton#unifiedScreenerCondition_{key}:hover:enabled {{ border-color: {MIDNIGHT_ANALYST.accent}; color: {MIDNIGHT_ANALYST.accent}; }}"
+                f"QPushButton#unifiedScreenerCondition_{key}:disabled {{ color: {MIDNIGHT_ANALYST.text_muted}; border-color: {MIDNIGHT_ANALYST.border_subtle}; }}"
+            )
             self.condition_recipe_buttons[key] = button
             self.condition_recipe_layout.addWidget(button, 0, len(self.condition_recipe_buttons) - 1)
         self.condition_recipe_hint = QLabel(
@@ -807,26 +814,90 @@ class UnifiedScreenerWorkspace:
         self.more_source_options.content_layout.addWidget(self.source_selector_label)
         self.more_source_options.content_layout.addWidget(self.combo)
         self.more_source_options.content_layout.addWidget(self.source_usage_label)
-        layout.addWidget(self.more_source_options)
         self.quick_routes_container = QWidget()
         self.quick_routes_container.setLayout(self.quick_routes)
-        layout.addWidget(self.quick_routes_container)
         scope_funnel_row = QHBoxLayout()
         scope_funnel_row.setContentsMargins(0, 0, 0, 0)
         scope_funnel_row.setSpacing(8)
         self.research_scope = QLabel("研究用｜查詢截至：未提供；逐筆資料日依原表。")
         self.research_scope.setWordWrap(True)
+        self.research_scope.setStyleSheet(f"color: {MIDNIGHT_ANALYST.text_secondary}; font-size: 11px;")
         scope_funnel_row.addWidget(self.research_scope, 1)
-        scope_funnel_row.addWidget(self.funnel, 0)
-        layout.addLayout(scope_funnel_row)
-        layout.addWidget(self.funnel_details)
+        self.inline_funnel_host = QWidget()
+        self.inline_funnel_host.setObjectName("unifiedScreenerInlineFunnelHost")
+        inline_funnel_layout = QHBoxLayout(self.inline_funnel_host)
+        inline_funnel_layout.setContentsMargins(0, 0, 0, 0)
+        inline_funnel_layout.setSpacing(6)
+        self.inline_funnel_bar_slot = QHBoxLayout()
+        self.inline_funnel_bar_slot.setContentsMargins(0, 0, 0, 0)
+        inline_funnel_layout.addLayout(self.inline_funnel_bar_slot)
+        inline_funnel_layout.addWidget(self.funnel, 0)
+        scope_funnel_row.addWidget(self.inline_funnel_host, 0)
         self.source_details = CollapsibleSectionPanel(
             "資料日期、來源版本與可用條件", collapsed=True
         )
         self._compact_disclosure(self.source_details)
         self.source_details.content_layout.addWidget(self.banner)
         self.source_details.content_layout.addWidget(self.unavailable_conditions)
-        layout.addWidget(self.source_details)
+
+        # 寬視窗採「左側條件與操作／右側漏斗與結果」雙欄配置，窄視窗自動改為上下堆疊。
+        self._workspace_body = QWidget()
+        self._workspace_body.setObjectName("unifiedScreenerWorkspaceBody")
+        self._workspace_body_layout = QBoxLayout(QBoxLayout.Direction.LeftToRight, self._workspace_body)
+        self._workspace_body_layout.setContentsMargins(0, 2, 0, 0)
+        self._workspace_body_layout.setSpacing(10)
+
+        self._screener_left_panel = QFrame()
+        self._screener_left_panel.setObjectName("unifiedScreenerLeftPanel")
+        self._screener_left_panel.setFrameShape(QFrame.Shape.StyledPanel)
+        self._screener_left_panel.setStyleSheet(
+            f"QFrame#unifiedScreenerLeftPanel {{ background: {MIDNIGHT_ANALYST.surface_1}; "
+            f"border: 1px solid {MIDNIGHT_ANALYST.border}; border-radius: 8px; }}"
+        )
+        self._screener_left_panel.setSizePolicy(
+            QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Preferred
+        )
+        left_panel_layout = QVBoxLayout(self._screener_left_panel)
+        left_panel_layout.setContentsMargins(10, 8, 10, 8)
+        left_panel_layout.setSpacing(6)
+        left_panel_title = QLabel("步驟 2｜篩選條件與操作")
+        left_panel_title.setObjectName("unifiedScreenerLeftPanelTitle")
+        left_panel_title.setStyleSheet(
+            f"color: {MIDNIGHT_ANALYST.text_primary}; font-weight: 700; font-size: 13px; border: 0;"
+        )
+        left_panel_layout.addWidget(left_panel_title)
+        left_panel_layout.addWidget(self.quick_routes_container)
+
+        left_actions_row = QHBoxLayout()
+        left_actions_row.setContentsMargins(0, 2, 0, 2)
+        left_actions_row.setSpacing(6)
+        self.left_open_conditions_button = QPushButton("展開詳細條件")
+        self.left_open_conditions_button.setObjectName("unifiedScreenerLeftOpenConditions")
+        self.left_open_conditions_button.setMinimumHeight(30)
+        self.left_open_conditions_button.clicked.connect(self.workflow_condition_button.click)
+        self.left_run_query_button = QPushButton("執行查詢 / 看結果")
+        self.left_run_query_button.setObjectName("unifiedScreenerLeftRunQuery")
+        self.left_run_query_button.setProperty("variant", "primary")
+        self.left_run_query_button.setMinimumHeight(30)
+        self.left_run_query_button.clicked.connect(self.workflow_results_button.click)
+        left_actions_row.addWidget(self.left_open_conditions_button, 1)
+        left_actions_row.addWidget(self.left_run_query_button, 1)
+        left_panel_layout.addLayout(left_actions_row)
+        left_panel_layout.addWidget(self.more_source_options)
+        left_panel_layout.addWidget(self.source_details)
+        left_panel_layout.addStretch(1)
+
+        self._screener_right_panel = QWidget()
+        self._screener_right_panel.setObjectName("unifiedScreenerRightPanel")
+        self._screener_right_panel.setSizePolicy(
+            QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding
+        )
+        right_panel_layout = QVBoxLayout(self._screener_right_panel)
+        right_panel_layout.setContentsMargins(0, 0, 0, 0)
+        right_panel_layout.setSpacing(4)
+        right_panel_layout.addLayout(scope_funnel_row)
+        right_panel_layout.addWidget(self.funnel_details)
+
         # 保留原結果捲動區與分頁物件；選擇器放在捲動區上方，不另包捲動區。
         index = self.splitter.indexOf(self.scroll)
         if index < 0:
@@ -836,7 +907,13 @@ class UnifiedScreenerWorkspace:
             QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Ignored
         )
         self.splitter.replaceWidget(index, self.host)
-        layout.addWidget(self.scroll, 1)
+        right_panel_layout.addWidget(self.scroll, 1)
+
+        self._workspace_body_layout.addWidget(self._screener_left_panel, 0)
+        self._workspace_body_layout.addWidget(self._screener_right_panel, 1)
+        layout.addWidget(self._workspace_body, 1)
+        self._wide_two_column_active: bool | None = None
+        self._arranging_host_controls = False
         bind_scroll_area_viewport_width(self.scroll, self.tabs)
         self.tabs.tabBar().hide()
 
@@ -897,20 +974,44 @@ class UnifiedScreenerWorkspace:
                 updater()
 
     def _arrange_host_controls(self, width: int) -> None:
-        self._arrange_source_route_cards(width)
-        self._arrange_condition_recipe_buttons(width)
-        direction = (
-            QBoxLayout.Direction.LeftToRight
-            if width >= 920
-            else QBoxLayout.Direction.TopToBottom
-        )
-        if self.workflow_panel.layout().direction() != direction:
-            self.workflow_panel.layout().setDirection(direction)
-            self.workflow_panel.layout().invalidate()
-            self.workflow_panel.updateGeometry()
-        compact_layout = self.workflow_compact_bar.layout()
-        if isinstance(compact_layout, QBoxLayout) and compact_layout.direction() != direction:
-            compact_layout.setDirection(direction)
+        if getattr(self, "_arranging_host_controls", False):
+            return
+        self._arranging_host_controls = True
+        try:
+            self._arrange_source_route_cards(width)
+            self._arrange_condition_recipe_buttons(width)
+            direction = (
+                QBoxLayout.Direction.LeftToRight
+                if width >= 920
+                else QBoxLayout.Direction.TopToBottom
+            )
+            if self.workflow_panel.layout().direction() != direction:
+                self.workflow_panel.layout().setDirection(direction)
+                self.workflow_panel.layout().invalidate()
+                self.workflow_panel.updateGeometry()
+            compact_layout = self.workflow_compact_bar.layout()
+            if isinstance(compact_layout, QBoxLayout) and compact_layout.direction() != direction:
+                compact_layout.setDirection(direction)
+            wide_two_col = width >= 1040
+            if getattr(self, "_wide_two_column_active", None) != wide_two_col:
+                self._wide_two_column_active = wide_two_col
+                body_direction = (
+                    QBoxLayout.Direction.LeftToRight
+                    if wide_two_col
+                    else QBoxLayout.Direction.TopToBottom
+                )
+                if self._workspace_body_layout.direction() != body_direction:
+                    self._workspace_body_layout.setDirection(body_direction)
+                    self._workspace_body_layout.invalidate()
+                target_max = 400 if wide_two_col else 16777215
+                if self._screener_left_panel.maximumWidth() != target_max:
+                    self._screener_left_panel.setMaximumWidth(target_max)
+                target_min = 320 if wide_two_col else 0
+                if self._screener_left_panel.minimumWidth() != target_min:
+                    self._screener_left_panel.setMinimumWidth(target_min)
+                self._workspace_body.updateGeometry()
+        finally:
+            self._arranging_host_controls = False
 
     def _set_source_choices_expanded(self, expanded: bool) -> None:
         """選好來源後保留摘要，讓結果與條件取得更多空間。"""
@@ -1060,7 +1161,7 @@ class UnifiedScreenerWorkspace:
         layout = QVBoxLayout(hero)
         layout.setContentsMargins(16, 10, 16, 10)
         layout.setSpacing(4)
-        self.welcome_hero_badge = QLabel("☑ ───\n☐ ───\n☐  ⌕", hero)
+        self.welcome_hero_badge = QLabel("", hero)
         self.welcome_hero_badge.setObjectName("unifiedScreenerWelcomeHeroBadge")
         self.welcome_hero_badge.setFixedSize(48, 40)
         self.welcome_hero_badge.setAlignment(Qt.AlignmentFlag.AlignCenter)
@@ -1068,6 +1169,7 @@ class UnifiedScreenerWorkspace:
             f"background: {MIDNIGHT_ANALYST.surface_2}; border: 1px solid {MIDNIGHT_ANALYST.accent}; "
             f"border-radius: 8px; color: {MIDNIGHT_ANALYST.accent}; font-size: 11px; font-weight: 700;"
         )
+        self.welcome_hero_badge.hide()
         self.welcome_hero_title = QLabel("選擇研究資料後開始", hero)
         self.welcome_hero_title.setObjectName("unifiedScreenerWelcomeHeroTitle")
         self.welcome_hero_title.setAlignment(Qt.AlignmentFlag.AlignCenter)
@@ -1146,6 +1248,7 @@ class UnifiedScreenerWorkspace:
             f"color: {MIDNIGHT_ANALYST.text_secondary}; font-size: 12px; border: 0;"
         )
         info_col.addWidget(description_label)
+        description_label.hide()
         top_row.addLayout(info_col, 1)
         card_layout.addLayout(top_row)
         status.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Minimum)
@@ -1268,7 +1371,7 @@ class UnifiedScreenerWorkspace:
     def _arrange_source_route_cards(self, width: int) -> None:
         """Keep the three source choices readable at desktop and narrow widths."""
 
-        columns = 3 if width >= 1080 else 2 if width >= 620 else 1
+        columns = 3 if width >= 820 else 2 if width >= 540 else 1
         if columns == getattr(self, "_source_route_columns", None):
             return
         self._source_route_columns = columns
@@ -2645,6 +2748,7 @@ class UnifiedScreenerWorkspace:
         self._sync_condition_recipe_status()
         source = self._source_by_key.get(self._active_key or "")
         if source is None:
+            self._set_inline_funnel_bar(None, None)
             self.research_scope.setText(
                 "研究用｜查詢截至：未提供｜來源識別：未提供｜查詢識別：未提供"
             )
@@ -2684,6 +2788,7 @@ class UnifiedScreenerWorkspace:
         )
         operation_state = self._source_operation_state(view)
         if operation_state in {"busy", "failed"}:
+            self._set_inline_funnel_bar(None, None)
             self._render_funnel_distributions(
                 (), identity=identity, state=operation_state
             )
@@ -2694,6 +2799,7 @@ class UnifiedScreenerWorkspace:
             )
             return
         if not projection.available:
+            self._set_inline_funnel_bar(None, None)
             unavailable = "母體漏斗：未提供（此來源尚無已核結果計數）"
             self.funnel.setText("母體漏斗：未提供")
             self.funnel_detail_text.setText(unavailable)
@@ -2746,6 +2852,34 @@ class UnifiedScreenerWorkspace:
                 break
         summary.append("更多計數可展開")
         self.funnel.setText("｜".join(summary))
+        first_bar_metric = next(
+            (
+                (metric, counts)
+                for metric in projection.metrics
+                if (counts := _complete_funnel_distribution(metric)) is not None
+                and metric.denominator is not None
+                and metric.denominator > 0
+            ),
+            None,
+        )
+        self._set_inline_funnel_bar(identity, first_bar_metric)
+
+    def _set_inline_funnel_bar(self, identity, metric_and_counts) -> None:
+        signature = (identity, metric_and_counts)
+        if signature == getattr(self, "_inline_funnel_signature", None):
+            return
+        self._inline_funnel_signature = signature
+        while self.inline_funnel_bar_slot.count():
+            item = self.inline_funnel_bar_slot.takeAt(0)
+            widget = item.widget()
+            if widget is not None:
+                widget.hide()
+                widget.deleteLater()
+        if metric_and_counts is not None:
+            metric, counts = metric_and_counts
+            bar = _FunnelDistributionBar(metric, counts, self.inline_funnel_host)
+            bar.setFixedWidth(130)
+            self.inline_funnel_bar_slot.addWidget(bar)
 
     @staticmethod
     def _format_count(value: int | None) -> str:

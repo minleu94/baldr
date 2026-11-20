@@ -2,7 +2,13 @@
 
 在「探索與研究 → 市場分析」的「TAIEX 歷史走勢」，摘要預設顯示最新資料日的開高低收、成交量及相對前一筆顯示日的變動。滑過圖表或用方向鍵選取其他日期可查看該筆，離開圖表會回到已選日期，未選時回到最新一筆。圖下方列出來源、資料品質、顯示筆數及成交量單位限制；讀取失敗可按「重新整理」。同區的「大盤指數」完成檢測後，可展開「技術細節」並按「完整檢視全部指標」；數值供市場規則研究。
 
+「綜合選股」尚無結果時，依空態文字選擇並核驗研究資料；來源已核驗但沒有符合條件的股票時，可按「調整篩選條件」。空態及產業題材的未選取提示以文字說明目前狀態。
+
+Paper 頁面的快照與週報在空間足夠時並列，窄欄改為上下排列；缺少的權重與績效不會以示意值補上。
+
 在「持倉管理」的手動登錄帳，按「展開五問明細」可查看證據、變動、風險、資料充分度與原因。正式記帳前先在「當前持倉部位」與「交易歷史」核對手動帳是否已有測試交易。手動登錄交易會保存到目前設定的私人帳，Paper 模擬快照走獨立儲存路徑。個股研究的「基本面／營收財報」可看到去年同期月營收比較參考圖，逐期原值與來源版本仍可在明細核對。
+
+開發版持倉頁的「更多操作」可展開交易匯入、日記與整理刷新；已保存健康評估在主工作區下方展開。個股研究的「策略／ML」頁會讀取此股可選的保存推薦來源，讀取失敗時畫面提示無法判定清單是否為空，重新載入報告可再試。財報和籌碼的圖卡沿已載入報告的來源、期間與品質呈現；新增的長期歷史視圖仍待逐筆核實單位、版本與資料可得時間。
 
 2026-11-17 後繼原始碼 UI/UX 改版（五階段日常研究、選股、回測與維運優化，尚未納入既有固定 EXE）：
 
@@ -111,6 +117,8 @@ Workbench 不會要求連接真實帳戶，也不會因缺少帳戶或風險預�
 回測成功時，摘要先讀「閱讀順序」提示，再看原報酬、最大回撤、完成配對與成本假設卡；詳細摘要與交易明細接在下方。回測失敗時，提示改為先看停止原因與錯誤訊息，並明示本次沒有可判讀或可保存的績效，空明細也不代表零交易；摘要保留停止原因及不能保存的狀態。結果頁選單與「來源與假設」共用一列；展開後在該列下方顯示本次結果原始來源與運算假設。這些假設來自所選結果，不採用尚未保存的即時設定；切換至不適用的結果頁時，來源／假設入口會隱藏。
 
 M158／M159 後繼原始碼：在回測結果的「原報告基準比較」看 Sharpe 時，短值前的「約」表示顯示精度有捨入；極小非零用科學記號，滑鼠提示或輔助技術可讀原值，未知及原缺件原因不可當 0。手動帳的「未實現損益家數」在完整持倉表和操作列下方，按正紅／負綠／零／未知中性查看同一快照的等權檔數；行情狀態、資料日、現價或損益不合格歸未知。1280×760 首屏先保留記錄交易與個股研究操作，往下捲看圖卡；條長只代表家數比例，不代表資金權重、投資報酬、風險或交易訊號。固定舊 EXE、正式資料與 Owner UAT 未驗；詳[回測手冊](manuals/RECOMMENDATION_AND_RESEARCH_LAB.md)及[持倉手冊](manuals/WATCHLIST_AND_PORTFOLIO.md#持倉管理)。
+
+2026-11-19 後繼原始碼：綜合選股寬視窗改採「左側步驟 2 條件與操作／右側漏斗與結果」雙欄配置（窄視窗自動上下堆疊）；持倉管理提供四組導覽與只讀資料稽核頁，其他分區的功能須先從主導覽切換。Paper 的淨值圖只比較同帳戶、指定基準的共同日期及共同起點，未調整資金流；目標權重須核對 baseline 與快照來源，缺件顯示未知。另清理介面中裝飾性 emoji 圖示。
 
 在「策略實驗室 → 回測分析 → 研究歷史查找」選取 run 後，狀態會摘要原 metadata 保存的期間、母體數、成本欄位、來源 fingerprint／cutoff、歷史 PIT 宣告及 baseline 欄位；缺欄、互相衝突與未核驗的 outcome maturity 會明示未知。摘要只描述原保存欄位，不代表資料來源已接受、成本已實際扣除、母體完整或回測有效；按「查看保存 metadata 與原因」仍可讀原始保存內容。
 
@@ -699,6 +707,8 @@ M149 後，在「市場探索 → 市場總覽 → 每日決策 → 總覽」可
 | `[Main] Crash diagnostics: ...` | 此行只列出異常診斷日誌位置，不表示已發生崩潰。`INFO` 是啟動紀錄；關閉後退出碼 0 表示程序正常結束。若有 Traceback 或非零退出碼，保留同次完整紀錄再排查。 |
 
 排程排錯時先核 exact run／日期／root／hash，再核是否達到成功條件。Evidence 的 `scheduled_recommendation_status_not_passed:blocked` 表示推薦身分可辨但整體狀態未通過，pipeline仍不啟動；真正身分錯誤另列identity mismatch。日曆 `refreshed` 要讀同次刷新後終態，不能借刷新前inspection。Paper官方NULL open只允許原來源、原執行日內的有界retry；跨日仍保留missed session，不能用後日價格補成交。ML Forward shared-lock preflight尚未啟動時沒有maturity cutoff，但parent仍失敗；G9/H20終態核驗失敗或逾時不能當自然累積成功。操作與具名驗收見[雙報告修正QA](../06_qa/BALDR_SCHEDULE_REPORT_REPAIR_20261013.md)及[排程運維](SCHEDULE_OPERATIONS_AND_MIGRATION.md)。
+
+Evidence 將有效的 `watchlist_trigger_risk_alert:<股票代號>` 保留為風險提醒與 evidence 事件；提醒本身不代表觀察清單快照品質失敗。來源降級、缺資料及無法辨識的警告仍阻擋 readiness，須查看同次來源收據。
 
 受控 Evidence dry-run 可用 `--recommendation-source-root <canonical-output-root>` 綁定原推薦快照，同時把 `--output-root` 與 `--status-path` 指向互不重疊的 scratch；行情原始 custody 預設沿用 `--recommendation-source-root`；若行情證據另在其他目錄，再以 `--market-quote-custody-root <market-custody-root>` 指定唯讀根，該根含 `scheduled/daily_price_source_custody`。不要讓 dry-run 輸出 scratch 同時充當行情證據來源。工作資料庫與 `--data-root` 依受控流程使用 working-copy。來源根是唯讀輸入，輸出根會建立 run、report、receipt 與 dry-run scratch。來源與輸出根重疊時命令拒絕執行；不得複製或改寫來源 `latest_status.json` 以通過身分驗證。受控流程要帶入手動 Watchlist 時，另指定 `--watchlist-source-root <canonical-output-root>`；wrapper 只接受 `watchlist/default.json` 的舊式 JSON 清單，先核對來源檔是一般檔案與合法 JSON，再以不可覆寫方式複製到 scratch 並讀回比對 SHA。來源根必須與 scratch 不重疊；若該根已啟用 SQLite Watchlist repository，命令拒絕以可能過期的 JSON 代替。receipt 記錄來源／副本 SHA 與項目數；未指定時不建立或推定 Watchlist 來源。需要納入 Paper 證據時，另以 `--paper-evidence-source-root <paper-source-root>` 指定唯讀輸入；未指定時，receipt 會明示本次 `not_configured_for_controlled_replay`，不把空 scratch 誤標成正式 Paper 缺件。Evidence Review 的「每日排程證據狀態」另以「主要缺口與下一步」卡摘要已知 blocker 的處理方向；原始診斷仍在明細中，未知診斷不會被改寫成已解決。報告中的 `market_breadth_source_declared_non_comparable_exclusions` 是來源已明確標記不可比並排除的筆數，分類為 advisory 並保留來源排除記錄；它不表示該列方向已知或改列成上漲／下跌／平盤。`market_breadth_skipped_rows` 仍是未知方向列數，屬 warning，須按原始診斷檢查。這些驗證只提供該次 dry-run 證據，不會建立人工 review、scheduler approval 或 Gate credit。覆盤歷史的 Action Item 追蹤需先明選已 checkpoint、操作期間沒有其他寫入者的非正式 working-copy DB，再選獨立 JSON 投影檔；按「檢視／更新 Action Items…」可查看來源身分與完整處置歷程，並依 `open → reviewed / dismissed / follow_up` 等允許轉移追加人工狀態。來源 DB 以唯讀方式開啟，處置者姓名與角色為自我聲明；事件只更新 append-only 狀態投影，不回寫 SQLite、Owner 核准投影或 Gate 資格。完整操作與可用狀態轉移見[每週 Evidence Review Runbook](V2_2_WEEKLY_REVIEW_RUNBOOK.md#3-每週固定操作順序)。
 

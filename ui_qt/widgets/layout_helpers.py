@@ -184,9 +184,11 @@ class _ViewportWidthBinder(QObject):
             viewport = scroll_area.viewport()
             width = viewport.width() if viewport is not None else 0
             if width >= 200:
-                content.setMaximumWidth(width)
+                if content.maximumWidth() != width:
+                    content.setMaximumWidth(width)
             else:
-                content.setMaximumWidth(16777215)
+                if content.maximumWidth() != 16777215:
+                    content.setMaximumWidth(16777215)
         except RuntimeError:
             return
 

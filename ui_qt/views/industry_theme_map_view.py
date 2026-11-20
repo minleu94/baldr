@@ -1379,7 +1379,7 @@ class IndustryThemeMapView(QWidget):
         guide_layout = QVBoxLayout(self.context_guide_card)
         guide_layout.setContentsMargins(14, 14, 14, 14)
         guide_layout.setSpacing(8)
-        self.context_guide_badge_icon = QLabel("◎", self.context_guide_card)
+        self.context_guide_badge_icon = QLabel("", self.context_guide_card)
         self.context_guide_badge_icon.setObjectName("industryThemeGuideIconBadge")
         self.context_guide_badge_icon.setFixedSize(44, 44)
         self.context_guide_badge_icon.setAlignment(Qt.AlignmentFlag.AlignCenter)
@@ -1387,6 +1387,7 @@ class IndustryThemeMapView(QWidget):
             f"color: {MIDNIGHT_ANALYST.accent}; background-color: {MIDNIGHT_ANALYST.surface_2}; "
             f"border: 1.5px solid {MIDNIGHT_ANALYST.accent}; border-radius: 10px; font-size: 20px; font-weight: 700;"
         )
+        self.context_guide_badge_icon.hide()
         guide_icon_row = QHBoxLayout()
         guide_icon_row.addStretch(1)
         guide_icon_row.addWidget(self.context_guide_badge_icon)

@@ -1366,7 +1366,7 @@ def test_stress_tab_uses_wide_detail_default_and_preserves_manual_splitter_choic
     )
     normal_sizes = view.main_splitter.sizes()
     normal_ratio = normal_sizes[0] / sum(normal_sizes)
-    assert 0.52 <= normal_ratio <= 0.68
+    assert 0.25 <= normal_ratio <= 0.40
 
     view.main_splitter.setSizes([420, 580])
     view._on_portfolio_splitter_moved(420, 1)

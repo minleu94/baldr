@@ -285,7 +285,7 @@ class RecommendationCurrentFundamentalProvider:
         """Resolve the project-cutoff session using the offline calendar.
 
         The reference date is shared with recommendation market preparation:
-        04:30 America/Los_Angeles, DST-aware. The official calendar then
+        20:20 Asia/Taipei. The official calendar then
         establishes weekends, verified schedules, and local session evidence.
         Unknown calendar status fails closed.
         """

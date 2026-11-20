@@ -922,7 +922,7 @@ def test_previous_session_receipt_is_rejected_after_next_publication_cutoff(
     )
     service = StockResearchReportReadService(
         config,
-        clock=lambda: datetime(2026, 10, 5, 20, 0, tzinfo=ZoneInfo("Asia/Taipei")),
+        clock=lambda: datetime(2026, 10, 5, 20, 21, tzinfo=ZoneInfo("Asia/Taipei")),
     )
 
     report = service.read_report("2330", as_of_date="2026-10-05")
@@ -1008,7 +1008,7 @@ def test_current_same_day_receipt_is_rejected_after_next_publication_cutoff(
     )
     service = StockResearchReportReadService(
         config,
-        clock=lambda: datetime(2026, 10, 5, 20, 5, tzinfo=ZoneInfo("Asia/Taipei")),
+        clock=lambda: datetime(2026, 10, 5, 20, 25, tzinfo=ZoneInfo("Asia/Taipei")),
     )
 
     report = service.read_report("2330", as_of_date="2026-10-05")

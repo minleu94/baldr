@@ -9,7 +9,7 @@ from zoneinfo import ZoneInfo
 
 TAIPEI = ZoneInfo("Asia/Taipei")
 PACIFIC = ZoneInfo("America/Los_Angeles")
-_PUBLICATION_CUTOFF = time(4, 30)
+_PUBLICATION_CUTOFF = time(20, 20)
 
 
 @dataclass(frozen=True, slots=True)
@@ -22,18 +22,15 @@ class ProjectMarketSessionBoundary:
 
 
 def project_market_publication_cutoff(taipei_date: date) -> datetime:
-    """Return 04:30 America/Los_Angeles for a Taipei decision date.
+    """Return Taipei 20:20 in Pacific time, respecting Pacific DST.
 
-    The date conversion deliberately uses a same-date 23:00 Taipei anchor so
-    the Pacific calendar date is resolved with the zone's actual DST rules.
+    This is an eligibility boundary, not proof that any source was captured;
+    callers must still verify actual source availability and its timestamps.
     """
 
     if type(taipei_date) is not date:
         raise TypeError("taipei_date must be a date")
-    pacific_date = datetime.combine(taipei_date, time(23), TAIPEI).astimezone(
-        PACIFIC
-    ).date()
-    return datetime.combine(pacific_date, _PUBLICATION_CUTOFF, PACIFIC)
+    return datetime.combine(taipei_date, _PUBLICATION_CUTOFF, TAIPEI).astimezone(PACIFIC)
 
 
 def resolve_project_market_session_boundary(

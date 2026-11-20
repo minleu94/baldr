@@ -1196,7 +1196,7 @@ def test_pe_uses_shared_project_publication_cutoff_not_intraday_close(
     )
     at_project_cutoff, cutoff_diagnostics = provider.load_pe(
         stock_code="2330",
-        cutoff_at=datetime(2026, 10, 2, 19, 30, tzinfo=taipei),
+        cutoff_at=datetime(2026, 10, 2, 20, 20, tzinfo=taipei),
         expected_market_date=date(2026, 10, 2),
     )
 
@@ -1246,7 +1246,7 @@ def test_stale_quote_and_matching_stale_pe_are_rejected_by_calendar_gate(
             Decimal("18.00"),
         ),
         (
-            datetime(2026, 10, 5, 20, 0, tzinfo=ZoneInfo("Asia/Taipei")),
+            datetime(2026, 10, 5, 20, 20, tzinfo=ZoneInfo("Asia/Taipei")),
             date(2026, 10, 5),
             Decimal("25.00"),
         ),
@@ -1468,7 +1468,7 @@ def test_explicit_missing_calendar_cache_fails_closed_without_default_fallback(
     )
 
     assert provider._latest_official_session(
-        datetime(2026, 10, 12, 12, 0, tzinfo=UTC)
+        datetime(2026, 10, 12, 12, 20, tzinfo=UTC)
     ) == (
         None,
         "official_trading_calendar_unresolved:2026-10-12:"

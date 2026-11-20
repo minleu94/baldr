@@ -1443,6 +1443,8 @@ def _build_operational_source_statuses(
     )
     if statement_status == "stale":
         _append_warning(warnings, "quarterly_statement_expected_period_not_available")
+    elif statement_status == "partial":
+        _append_warning(warnings, "source_freshness_degraded:fundamental.quarterly_statements")
     source_statuses.append(
         _source_status(
             source_id="fundamental.quarterly_statements",

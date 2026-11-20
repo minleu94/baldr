@@ -451,6 +451,9 @@ def test_statement_freshness_uses_due_window_without_claiming_scope_or_pit(
     statement = _source(payload, "fundamental.quarterly_statements")
     assert statement["expected_period"] == "2026-Q2"
     assert statement["freshness_status"] == expected_status
+    assert (
+        "source_freshness_degraded:fundamental.quarterly_statements" in payload["warnings"]
+    ) is (expected_status == "partial")
     assert statement["coverage"]["period_scope_completeness_verified"] is False
     assert statement["coverage"]["issuer_specific_deadline_exceptions_evaluated"] is False
     assert statement["coverage"]["non_weekend_holiday_adjustments_evaluated"] is False

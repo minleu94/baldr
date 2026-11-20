@@ -11,6 +11,7 @@ import pytest
 from data_module import daily_price_revision_relocation as relocation
 from data_module.daily_price_revision_write_guard import DailyPriceRevisionWriteGuard, DailyPriceRevisionWriteError
 from data_module.ml_daily_price_revision_gate import REPAIR_RECEIPT_RELATIVE_DIR, REPAIR_SCHEMA
+from data_module import ml_daily_price_revision_gate as revision_gate
 
 
 def _write(path: Path, value: object) -> str:
@@ -78,6 +79,21 @@ def test_exact_acceptance_preserves_old_receipt_and_rejects_old_prices(accepted)
     with pytest.raises(DailyPriceRevisionWriteError, match='缺少已修訂'):
         guard.prepare_frame(good.iloc[:0], replace_all=True)
     assert receipt.read_bytes() == before
+
+
+def test_research_revision_pair_uses_verified_relocation_and_rejects_changed_proof(accepted) -> None:
+    database, _, receipt, binding = accepted
+    pending = receipt.with_name('pending.json')
+    def captured(path: Path):
+        raw = path.read_bytes()
+        return revision_gate._CapturedDailyRepairReceipt(
+            path=path, payload=json.loads(raw), sha256=hashlib.sha256(raw).hexdigest(),
+            bytes=len(raw), mtime_ns=path.stat().st_mtime_ns,
+        )
+    revision_gate._validate_completed_daily_repair_pair(captured(pending), captured(receipt), database_path=database)
+    binding.write_bytes(binding.read_bytes() + b' ')
+    with pytest.raises(revision_gate.DailyPriceSourceRevisionError, match='relocation could not be verified'):
+        revision_gate._validate_completed_daily_repair_pair(captured(pending), captured(receipt), database_path=database)
 
 
 @pytest.mark.parametrize('change', ['binding', 'pending', 'proof', 'replaced_database', 'other_database', 'old_exists', 'rollback'])

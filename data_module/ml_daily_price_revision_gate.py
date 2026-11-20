@@ -1684,13 +1684,24 @@ def _validate_completed_daily_repair_pair(
         daily_price_revision_write_guard._verify_payload_hash(
             final_capture.payload, final_path
         )
+        receipt_database = database_path.resolve()
+        declared_database = final_capture.payload.get("db_path")
+        if isinstance(declared_database, str) and Path(declared_database).resolve() != receipt_database:
+            from data_module.daily_price_revision_relocation import verified_original_database
+
+            try:
+                receipt_database = verified_original_database(receipt_database, final_path)
+            except (OSError, ValueError, KeyError, TypeError) as exc:
+                raise DailyPriceSourceRevisionError(
+                    f"daily-price repair relocation could not be verified: {exc}"
+                ) from exc
         daily_price_revision_write_guard._scope_from_receipt(
-            final_capture.payload, database_path.resolve(), final_path
+            final_capture.payload, receipt_database, final_path
         )
         daily_price_revision_write_guard._validate_completed_pending(
             pending_capture.payload,
             final_capture.payload,
-            database_path.resolve(),
+            receipt_database,
             pending_path,
         )
     except daily_price_revision_write_guard.DailyPriceRevisionWriteError as exc:

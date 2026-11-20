@@ -318,6 +318,27 @@ def _encode_dynamic(value: object, path: str) -> object:
     raise ExecutionCodecError(f"{path} runtime type 不在 codec allowlist")
 
 
+_TYPE_HINTS_CACHE: dict[type[object], dict[str, object]] = {}
+_DECLARED_FIELDS_CACHE: dict[type[object], dict[str, Any]] = {}
+
+
+def _record_schema(
+    record_type: type[object],
+    wire_id: str,
+) -> tuple[dict[str, object], dict[str, Any]]:
+    annotations = _TYPE_HINTS_CACHE.get(record_type)
+    declared_fields = _DECLARED_FIELDS_CACHE.get(record_type)
+    if annotations is None or declared_fields is None:
+        try:
+            annotations = get_type_hints(record_type)
+        except (NameError, TypeError) as exc:
+            raise ExecutionCodecError(f"{wire_id} 的 annotations 無法解析") from exc
+        declared_fields = {item.name: item for item in fields(cast(Any, record_type))}
+        _TYPE_HINTS_CACHE[record_type] = annotations
+        _DECLARED_FIELDS_CACHE[record_type] = declared_fields
+    return annotations, declared_fields
+
+
 def _decode_record(value: object, expected_type: type[object], path: str) -> object:
     if type(value) is not dict or set(value) != {_TAG_RECORD, "fields"}:
         raise ExecutionCodecError(f"{path} 必須是 typed record")
@@ -333,11 +354,7 @@ def _decode_record(value: object, expected_type: type[object], path: str) -> obj
     if type(raw_fields) is not dict:
         raise ExecutionCodecError(f"{path}.fields 必須是 object")
 
-    try:
-        annotations = get_type_hints(record_type)
-    except (NameError, TypeError) as exc:
-        raise ExecutionCodecError(f"{wire_id} 的 annotations 無法解析") from exc
-    declared_fields = {item.name: item for item in fields(cast(Any, record_type))}
+    annotations, declared_fields = _record_schema(record_type, wire_id)
     unknown_fields = set(raw_fields) - set(declared_fields)
     if unknown_fields:
         raise ExecutionCodecError(

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from datetime import datetime, timezone
+import hashlib
 import sqlite3
 from typing import Callable, Iterator
 
@@ -72,9 +73,18 @@ class ExecutionMetadataError(ExecutionPersistenceError):
     """execution index 存在，但其可變 metadata 讀寫不完整。"""
 
 
+_VERIFIED_ENVELOPE_CACHE: dict[tuple[str, str | None], ExecutionReadEnvelope] = {}
+_MAX_VERIFIED_ENVELOPE_CACHE = 256
+
+
 def _decode_canonical_execution(
     raw_payload: bytes, *, expected_result_id: str | None = None
 ) -> ExecutionReadEnvelope:
+    payload_sha = hashlib.sha256(raw_payload).hexdigest()
+    cache_key = (payload_sha, expected_result_id)
+    cached = _VERIFIED_ENVELOPE_CACHE.get(cache_key)
+    if cached is not None:
+        return cached
     try:
         envelope = decode_execution_envelope(raw_payload)
     except ExecutionCodecError as exc:
@@ -86,6 +96,9 @@ def _decode_canonical_execution(
         raise ExecutionArtifactIntegrityError(
             "artifact 內 result_id 與 opaque index identity 不符"
         )
+    if len(_VERIFIED_ENVELOPE_CACHE) >= _MAX_VERIFIED_ENVELOPE_CACHE:
+        _VERIFIED_ENVELOPE_CACHE.clear()
+    _VERIFIED_ENVELOPE_CACHE[cache_key] = envelope
     return envelope
 
 

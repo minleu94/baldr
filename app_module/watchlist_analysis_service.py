@@ -3,9 +3,11 @@ from dataclasses import dataclass
 from collections.abc import Mapping
 from datetime import date, datetime, timezone
 from zoneinfo import ZoneInfo
+from typing import cast
 
 from app_module.recommendation.contracts import ExecutionStatus, ReferenceKind
 from app_module.recommendation.queries import RecommendationExecutionReadModel
+from decision_module.recommendation.contracts import RecommendationItem
 from app_module.saved_recommendation_queries import (
     build_recommendation_execution_queries,
     execution_result_config,
@@ -97,7 +99,14 @@ class WatchlistAnalysisService:
                 return None
         return result
 
-    def fetch(self, stock_code: str, source_id: str, as_of_date: date) -> WatchlistAnalysisDTO:
+    def fetch(
+        self,
+        stock_code: str,
+        source_id: str,
+        as_of_date: date,
+        *,
+        _prefetched_result: RecommendationExecutionReadModel | None = None,
+    ) -> WatchlistAnalysisDTO:
         source_key = str(source_id or "").strip()
         if not source_key:
             return WatchlistAnalysisDTO(
@@ -108,7 +117,7 @@ class WatchlistAnalysisService:
                     "請回到推薦分析保存結果，或明確選擇原始推薦來源。"
                 ),
             )
-        result = self.queries.get(source_key)
+        result = _prefetched_result if _prefetched_result is not None else self.queries.get(source_key)
         if result is None:
             if not (self.runs_dir / "recommendation_runs.db").is_file():
                 return WatchlistAnalysisDTO(stock_code, "missing", message="尚無已保存推薦分析；可到推薦分析產生並保存結果。")
@@ -271,12 +280,13 @@ class WatchlistAnalysisService:
                     score_percentile_bp = recommendation.score_percentile_bp
                     ranking_method = str(recommendation.ranking_method or "")
                 else:
-                    total_score = recommendation.rule_score
-                    close_price = recommendation.close_price
-                    reasons = recommendation.reason_text or "; ".join(recommendation.reasons)
-                    sample_size = calibration.sample_size if calibration is not None else recommendation.eligible_universe_size
-                    score_percentile_bp = recommendation.score_percentile_bp
-                    ranking_method = recommendation.ranking_method or ""
+                    item = cast(RecommendationItem, recommendation)
+                    total_score = item.rule_score
+                    close_price = item.close_price
+                    reasons = item.reason_text or "; ".join(item.reasons)
+                    sample_size = calibration.sample_size if calibration is not None else item.eligible_universe_size
+                    score_percentile_bp = item.score_percentile_bp
+                    ranking_method = item.ranking_method or ""
                 return WatchlistAnalysisDTO(
                     stock_code, "saved", cutoff, result.result_id,
                     "" if total_score is None else str(total_score),
@@ -377,7 +387,7 @@ class WatchlistAnalysisService:
             }
             if code:
                 cutoff = as_of_date or self._today_taipei()
-                analysis = self.fetch(code, result_id, cutoff)
+                analysis = self.fetch(code, result_id, cutoff, _prefetched_result=item)
                 if analysis.result_id != result_id or analysis.stock_code != code:
                     continue
                 if analysis.status == "saved":

@@ -8,7 +8,7 @@ from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
 from enum import Enum
 from types import MappingProxyType
-from typing import TypeAlias, TypeVar, cast
+from typing import Any, TypeAlias, TypeVar, cast
 from zoneinfo import ZoneInfo
 
 from data_module.contracts.market import AvailabilityStatus, SourceRef
@@ -129,7 +129,7 @@ def _freeze_value(value: object, field_path: str, active: set[int] | None = None
             if not changes:
                 return value
             try:
-                return replace(value, **changes)
+                return replace(cast(Any, value), **changes)
             except (TypeError, ValueError) as exc:
                 raise TypeError(f"{field_path} 無法重建 frozen dataclass") from exc
         finally:

@@ -875,14 +875,14 @@ def test_r012_artifact_id_mismatch_unknown_revision_and_untrusted_index_name_fai
     unknown_id = "r012-unknown-revision"
     unknown_path = store.artifact_root / store.artifact_name_for(unknown_id)
     document = _envelope(encode_execution(_execution(unknown_id)))
-    document["schema_revision"] = 3
+    document["schema_revision"] = 999
     unknown = _rehash_envelope(document)
     metadata = ArtifactIndexMetadata(
         result_id=unknown_id,
         payload_hash=str(document["payload_hash"]),
         artifact_sha256="sha256:" + hashlib.sha256(unknown).hexdigest(),
         schema_version="recommendation-execution.v1",
-        schema_revision=3,
+        schema_revision=999,
         label="unknown revision",
         notes="",
         persisted_at=datetime.now(timezone.utc).isoformat(),

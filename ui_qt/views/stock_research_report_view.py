@@ -3227,6 +3227,7 @@ class StockResearchReportView(QWidget):
         self._chart_viewport = ChartViewportState()
         self._chart_widget = None
         self._loaded_report = None
+        self._deferred_saved_source_options: dict[tuple[str, str], tuple[StockSavedSourceOptionDTO, ...]] = {}
         if self.overview_chart is not None:
             try:
                 self.overview_chart.set_points(())
@@ -3581,6 +3582,7 @@ class StockResearchReportView(QWidget):
 
     def _render_report(self, report: StockResearchReportDTO) -> None:
         self._clear_saved_advice_summary()
+        self._deferred_saved_source_options = {}
         self._loaded_report = report
         self._personal_h20_evidence = None
         self.personal_h20_label.setText("個人 H20 模型：等待此股受驗預測")
@@ -6367,18 +6369,154 @@ class StockResearchReportView(QWidget):
             f"公告參照：{evidence.notice_reference or '未提供'}"
         )
 
+    def _resolve_saved_source_options(
+        self,
+        report: StockResearchReportDTO,
+    ) -> tuple[StockSavedSourceOptionDTO, ...]:
+        if report.saved_source_options:
+            return report.saved_source_options
+        cache = getattr(self, "_deferred_saved_source_options", None)
+        if cache is None:
+            cache = {}
+            self._deferred_saved_source_options = cache
+        key = (report.stock_code, report.as_of)
+        return cache.get(key, ())
+
+    def _populate_saved_source_combo(
+        self,
+        options: Sequence[StockSavedSourceOptionDTO],
+        *,
+        loading: bool = False,
+        error: bool = False,
+    ) -> None:
+        combo = getattr(self, "saved_source_combo", None)
+        status_lbl = getattr(self, "saved_source_status_label", None)
+        use_btn = getattr(self, "use_saved_source_button", None)
+        if combo is None:
+            return
+        combo.clear()
+        if error:
+            combo.addItem("讀取失敗，請重新載入報告後再試", None)
+            combo.setEnabled(False)
+            if use_btn is not None:
+                use_btn.setEnabled(False)
+            if status_lbl is not None:
+                status_lbl.setText("無法讀取保存推薦來源，尚不能判定清單是否為空。")
+                status_lbl.setStyleSheet(f"color: {MIDNIGHT_ANALYST.warning}; font-size: 11px;")
+            return
+        if loading:
+            combo.addItem("正在背景掃描此股可用的已保存推薦來源…", None)
+            combo.setEnabled(False)
+            if use_btn is not None:
+                use_btn.setEnabled(False)
+            if status_lbl is not None:
+                status_lbl.setText("狀態：正在背景讀取並核對包含此股的已保存推薦結果（頁面已先顯示，不卡操作）…")
+                status_lbl.setStyleSheet(f"color: {MIDNIGHT_ANALYST.accent}; font-size: 11px; font-weight: 600;")
+            return
+        combo.setEnabled(True)
+        if use_btn is not None:
+            use_btn.setEnabled(True)
+        combo.addItem("請明確選擇；不自動套用最新結果", None)
+        for option in options:
+            combo.addItem(
+                f"{option.label}｜決策 {option.decision_date or '未知'}｜資料 {option.data_date or '未知'}",
+                option.result_id,
+            )
+        if status_lbl is not None:
+            if options:
+                status_lbl.setText(f"✓ 已完成掃描：共 {len(options)} 筆包含此股的已保存推薦來源可供選擇")
+                status_lbl.setStyleSheet(f"color: {MIDNIGHT_ANALYST.text_secondary}; font-size: 11px;")
+            else:
+                status_lbl.setText("已完成掃描：目前無包含此股的已保存推薦來源（可點下方前往推薦分析建立並保存）")
+                status_lbl.setStyleSheet(f"color: {MIDNIGHT_ANALYST.text_muted}; font-size: 11px;")
+
+    def _ensure_saved_source_options_loaded(self, report: StockResearchReportDTO) -> None:
+        if report.saved_source_options:
+            self._populate_saved_source_combo(report.saved_source_options, loading=False)
+            return
+        if self._saved_snapshot_only:
+            self._populate_saved_source_combo((), error=True)
+            self.saved_source_status_label.setText("此保存快照未提供可選來源清單。")
+            return
+        cache = getattr(self, "_deferred_saved_source_options", None)
+        if cache is None:
+            cache = {}
+            self._deferred_saved_source_options = cache
+        key = (report.stock_code, report.as_of)
+        if key in cache:
+            self._populate_saved_source_combo(cache[key], loading=False)
+            return
+        reader = getattr(self.service, "read_saved_source_options", None)
+        if not callable(reader):
+            self._populate_saved_source_combo((), error=True)
+            return
+
+        # 保存資料庫的單一檔案也可能包含大量結果，正式來源一律背景讀取。
+        runs_dir = getattr(getattr(self.service, "watchlist_analysis_service", None), "runs_dir", None)
+        if runs_dir is None:
+            try:
+                opts_sync = tuple(reader(report.stock_code, as_of_date=report.as_of or None))
+            except Exception:  # noqa: BLE001
+                self._populate_saved_source_combo((), error=True)
+                return
+            cache[key] = opts_sync
+            self._populate_saved_source_combo(opts_sync, loading=False)
+            return
+
+        self._populate_saved_source_combo((), loading=True)
+        holder: list[TaskWorker] = []
+        request_id = self._request_id
+
+        def _job() -> tuple[StockSavedSourceOptionDTO, ...]:
+            w = holder[0] if holder else None
+            parameters = inspect.signature(reader).parameters.values()
+            if any(
+                parameter.name == "cancel_callback"
+                or parameter.kind is inspect.Parameter.VAR_KEYWORD
+                for parameter in parameters
+            ):
+                return tuple(
+                    reader(
+                        report.stock_code,
+                        as_of_date=report.as_of or None,
+                        cancel_callback=lambda: bool(self._closing or (w is not None and w.is_cancelled())),
+                    )
+                )
+            return tuple(reader(report.stock_code, as_of_date=report.as_of or None))
+
+        worker = TaskWorker(_job)
+        holder.append(worker)
+
+        def _on_done(result: object) -> None:
+            opts = tuple(result) if isinstance(result, (tuple, list)) else ()
+            if self._loaded_report is report and self._request_id == request_id:
+                cache[key] = opts
+                self._populate_saved_source_combo(opts, loading=False)
+
+        def _on_err(_msg: str) -> None:
+            if self._loaded_report is report and self._request_id == request_id:
+                self._populate_saved_source_combo((), error=True)
+
+        self._workers.add(worker)
+        worker.finished.connect(_on_done)
+        worker.error.connect(_on_err)
+        worker.native_thread_finished.connect(lambda item=worker: self._worker_finished(item))
+        worker.start()
+
     def _render_decision(self, report: StockResearchReportDTO) -> None:
         layout = self._reset_page("decision")
         source_group = QGroupBox("明確選擇此股的保存推薦來源")
         source_layout = QVBoxLayout(source_group)
+        self.saved_source_status_label = QLabel("", source_group)
+        self.saved_source_status_label.setObjectName("stockResearchSavedSourceStatus")
+        self.saved_source_status_label.setWordWrap(True)
+        source_layout.addWidget(self.saved_source_status_label)
         self.saved_source_combo = QComboBox()
         self.saved_source_combo.setObjectName("stockResearchSavedSource")
-        self.saved_source_combo.addItem("請明確選擇；不自動套用最新結果", None)
-        for option in report.saved_source_options:
-            self.saved_source_combo.addItem(f"{option.label}｜決策 {option.decision_date or '未知'}｜資料 {option.data_date or '未知'}", option.result_id)
         self.use_saved_source_button = QPushButton("載入選定來源")
         self.use_saved_source_button.setObjectName("stockResearchUseSavedSource")
         self.use_saved_source_button.clicked.connect(self._use_saved_source)
+        self._ensure_saved_source_options_loaded(report)
         self.create_analysis_button = QPushButton(f"前往推薦分析，分析 {report.stock_code} 並保存")
         self.create_analysis_button.setObjectName("stockResearchCreateAnalysis")
         self.create_analysis_button.clicked.connect(lambda: self.createAnalysisRequested.emit(self._active_code))
@@ -6718,7 +6856,7 @@ class StockResearchReportView(QWidget):
         if report is None or report.stock_code != self._active_code:
             return
         selected_id = self.saved_source_combo.currentData()
-        option = next((item for item in report.saved_source_options if item.result_id == selected_id), None)
+        option = next((item for item in self._resolve_saved_source_options(report) if item.result_id == selected_id), None)
         if option is None:
             self._set_status("請先明確選取保存來源。", "warning")
             return
@@ -7272,7 +7410,10 @@ def _latest_monthly_revenue_observation(
     fundamentals: Sequence[StockFundamentalObservationDTO],
 ) -> tuple[StockFundamentalObservationDTO | None, bool]:
     """只取單一、已核期間基礎組別中 YYYY-MM 最大的原觀測。"""
-    monthly_rows = tuple(item for item in fundamentals if item.kind == "monthly_revenue")
+    monthly_rows = tuple(
+        item for item in fundamentals
+        if item.kind == "monthly_revenue" and item.metric_name != "revenue_yoy_comparator"
+    )
     if not monthly_rows:
         return None, False
     candidates = tuple(
@@ -7290,12 +7431,12 @@ def _latest_monthly_revenue_observation(
         and item.period[5:].isdigit()
         and 1 <= int(item.period[5:]) <= 12
     )
-    if len(candidates) != len(monthly_rows):
+    if not candidates:
         return None, True
-    groups: dict[tuple[str, str, str, str, str, str], list[StockFundamentalObservationDTO]] = {}
+    groups: dict[tuple[str, str, str, str, str], list[StockFundamentalObservationDTO]] = {}
     for item in candidates:
         identity = (
-            item.metric_name, item.source_id, item.source_version,
+            item.metric_name, item.source_id,
             item.market, item.unit, item.period_basis,
         )
         groups.setdefault(identity, []).append(item)
@@ -8401,6 +8542,13 @@ def _read_report_with_context_cutoff(
         or parameter.kind is inspect.Parameter.VAR_KEYWORD
         for parameter in parameters
     )
+    accepts_deferred_sources = any(
+        parameter.name == "include_saved_source_options"
+        or parameter.kind is inspect.Parameter.VAR_KEYWORD
+        for parameter in parameters
+    )
+    if accepts_deferred_sources:
+        kwargs["include_saved_source_options"] = False
     if current_ml_scope:
         if not accepts_cutoff:
             raise TypeError("研究報告 service 不接受明確的當下觀測 cutoff")

@@ -426,6 +426,12 @@ def _tdcc_capture_order(path: Path) -> tuple[str, str]:
     return "00000000T000000000000Z", path.name
 
 
+_VERIFIED_TDCC_REPLAY_CACHE: dict[
+    tuple[str, str, str, str],
+    tuple[dict[str, dict[str, Any]], dict[str, list[dict[str, Any]]]],
+] = {}
+
+
 def _read_tdcc_manifest(
     manifest_path: Path,
     *,
@@ -495,14 +501,16 @@ def _read_tdcc_manifest(
         raise ValueError("TDCC tier artifact manifest binding is missing")
     tier_path = manifest_path.parent / tier_name
     tier_bytes = _read_bounded(tier_path, limit=MAX_TDCC_ARTIFACT_BYTES)
-    if _digest(tier_bytes) != str(artifacts.get(tier_name, "")).lower():
+    tier_sha = _digest(tier_bytes)
+    if tier_sha != str(artifacts.get(tier_name, "")).lower():
         raise ValueError("TDCC tier artifact hash mismatch")
     if not tier_name.endswith("_tiers.csv"):
         raise ValueError("TDCC full tier artifact name is invalid")
     aggregate_name = tier_name.removesuffix("_tiers.csv") + "_aggregate.csv"
     aggregate_path = manifest_path.parent / aggregate_name
     aggregate_bytes = _read_bounded(aggregate_path, limit=MAX_TDCC_ARTIFACT_BYTES)
-    if _digest(aggregate_bytes) != str(artifacts.get(aggregate_name, "")).lower():
+    agg_sha = _digest(aggregate_bytes)
+    if agg_sha != str(artifacts.get(aggregate_name, "")).lower():
         raise ValueError("TDCC aggregate artifact hash mismatch")
     # Pin the readback clock after all source bytes have been read and hashed.
     read_at = readback_clock()
@@ -523,40 +531,53 @@ def _read_tdcc_manifest(
         # Legacy captures only have a pre-request clock. It is never treated
         # as completion; observing the pinned artifact happens at local readback.
         observed_clock = read_at
-    replay = normalize_tdcc_payload(raw_bytes, observed_at=observed_clock)
-    if replay.source_payload_sha256 != raw_sha or replay.report_date != report_date.isoformat():
-        raise ValueError("TDCC replay identity differs from manifest")
-    try:
-        artifact_tiers = list(csv.DictReader(tier_bytes.decode("utf-8-sig").splitlines()))
-        artifact_aggregates = list(csv.DictReader(aggregate_bytes.decode("utf-8-sig").splitlines()))
-    except (UnicodeDecodeError, csv.Error) as exc:
-        raise ValueError("TDCC artifact CSV is invalid") from exc
-    if len(artifact_tiers) != len(replay.tier_rows):
-        raise ValueError("TDCC tier artifact row count differs from raw replay")
-    replay_tier_map = { (str(row["symbol"]), str(row["tier"])): row for row in replay.tier_rows }
-    artifact_tier_map = { (str(row.get("symbol", "")), str(row.get("tier", ""))): row for row in artifact_tiers }
-    if len(artifact_tier_map) != len(artifact_tiers) or set(replay_tier_map) != set(artifact_tier_map):
-        raise ValueError("TDCC tier artifact keys differ from raw replay")
-    if any(_same_stable_tier_fields(replay_tier_map[key]) != _same_stable_tier_fields(artifact_tier_map[key]) for key in replay_tier_map):
-        raise ValueError("TDCC tier artifact stable values differ from raw replay")
-    aggregate_map = {str(row.get("symbol", "")): row for row in artifact_aggregates}
-    if len(aggregate_map) != len(artifact_aggregates):
-        raise ValueError("TDCC aggregate artifact contains duplicate symbols")
-    replay_aggregate = {str(row["symbol"]): row for row in replay.aggregate_rows}
-    if set(replay_aggregate) != set(aggregate_map):
-        raise ValueError("TDCC aggregate artifact keys differ from raw replay")
-    for symbol, expected in replay_aggregate.items():
-        actual = aggregate_map[symbol]
-        for field in ("report_date", "source_version", "source_payload_sha256", "large_holder_ratio_bp", "retail_holder_ratio_bp", "dispersion_index_bp", "candidate_status"):
-            if str(actual.get(field, "")) != str(expected.get(field, "")):
-                raise ValueError("TDCC aggregate artifact values differ from raw replay")
+
+    tdcc_cache_key = (raw_sha, tier_sha, agg_sha, report_date.isoformat())
+    cached_tdcc = _VERIFIED_TDCC_REPLAY_CACHE.get(tdcc_cache_key)
+    if cached_tdcc is not None:
+        replay_aggregate, tiers_by_symbol = cached_tdcc
+    else:
+        replay = normalize_tdcc_payload(raw_bytes, observed_at=observed_clock)
+        if replay.source_payload_sha256 != raw_sha or replay.report_date != report_date.isoformat():
+            raise ValueError("TDCC replay identity differs from manifest")
+        try:
+            artifact_tiers = list(csv.DictReader(tier_bytes.decode("utf-8-sig").splitlines()))
+            artifact_aggregates = list(csv.DictReader(aggregate_bytes.decode("utf-8-sig").splitlines()))
+        except (UnicodeDecodeError, csv.Error) as exc:
+            raise ValueError("TDCC artifact CSV is invalid") from exc
+        if len(artifact_tiers) != len(replay.tier_rows):
+            raise ValueError("TDCC tier artifact row count differs from raw replay")
+        replay_tier_map = { (str(row["symbol"]), str(row["tier"])): row for row in replay.tier_rows }
+        artifact_tier_map = { (str(row.get("symbol", "")), str(row.get("tier", ""))): row for row in artifact_tiers }
+        if len(artifact_tier_map) != len(artifact_tiers) or set(replay_tier_map) != set(artifact_tier_map):
+            raise ValueError("TDCC tier artifact keys differ from raw replay")
+        if any(_same_stable_tier_fields(replay_tier_map[key]) != _same_stable_tier_fields(artifact_tier_map[key]) for key in replay_tier_map):
+            raise ValueError("TDCC tier artifact stable values differ from raw replay")
+        aggregate_map = {str(row.get("symbol", "")): row for row in artifact_aggregates}
+        if len(aggregate_map) != len(artifact_aggregates):
+            raise ValueError("TDCC aggregate artifact contains duplicate symbols")
+        replay_aggregate = {str(row["symbol"]): row for row in replay.aggregate_rows}
+        if set(replay_aggregate) != set(aggregate_map):
+            raise ValueError("TDCC aggregate artifact keys differ from raw replay")
+        for symbol, expected in replay_aggregate.items():
+            actual = aggregate_map[symbol]
+            for field in ("report_date", "source_version", "source_payload_sha256", "large_holder_ratio_bp", "retail_holder_ratio_bp", "dispersion_index_bp", "candidate_status"):
+                if str(actual.get(field, "")) != str(expected.get(field, "")):
+                    raise ValueError("TDCC aggregate artifact values differ from raw replay")
+        tiers_by_symbol = {}
+        for item in replay.tier_rows:
+            tiers_by_symbol.setdefault(str(item["symbol"]), []).append(item)
+        if len(_VERIFIED_TDCC_REPLAY_CACHE) >= 4:
+            _VERIFIED_TDCC_REPLAY_CACHE.clear()
+        _VERIFIED_TDCC_REPLAY_CACHE[tdcc_cache_key] = (replay_aggregate, tiers_by_symbol)
+
     row = replay_aggregate.get(stock_code)
     if row is None:
         return None
     if row.get("candidate_status") != "shadow_ready":
         raise ValueError("TDCC target stock is quarantined by source reconciliation")
     tiers = sorted(
-        (item for item in replay.tier_rows if str(item["symbol"]) == stock_code),
+        tiers_by_symbol.get(stock_code, ()),
         key=lambda item: int(item["tier"]),
     )
     if len(tiers) != 17 or [int(item["tier"]) for item in tiers] != list(range(1, 18)):

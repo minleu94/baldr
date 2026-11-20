@@ -284,6 +284,7 @@ class StockResearchReportReadService:
         as_of_date: date | str | None = None,
         context: object | None = None,
         cancel_callback: Callable[[], bool] | None = None,
+        include_saved_source_options: bool = True,
     ) -> StockResearchReportDTO:
         """讀取一份完整投影；每一個資料區塊都有限制筆數且可被取消。"""
 
@@ -1113,14 +1114,16 @@ class StockResearchReportReadService:
                 )
             )
 
-        source_options = []
-        if self.watchlist_analysis_service is not None:
+        source_options: list[StockSavedSourceOptionDTO] = []
+        if include_saved_source_options and self.watchlist_analysis_service is not None:
             try:
-                for option in self.watchlist_analysis_service.list_saved_sources(code)[:30]:
-                    self._check_cancel(cancel_callback)
-                    selected = self.watchlist_analysis_service.fetch(code, option["result_id"], cutoff)
-                    if selected.status == "saved" or (selected.status == "not_in_result" and selected.reasons):
-                        source_options.append(StockSavedSourceOptionDTO(option["result_id"], option.get("result_name") or option["result_id"], selected.decision_date, selected.data_date))
+                source_options.extend(
+                    self.read_saved_source_options(
+                        code,
+                        as_of_date=cutoff,
+                        cancel_callback=cancel_callback,
+                    )
+                )
             except StockResearchReportCancelled:
                 raise
             except Exception as exc:
@@ -1260,6 +1263,230 @@ class StockResearchReportReadService:
             official_attention=official_attention,
             fundamental_comparisons=fundamental_comparisons,
         )
+
+    def read_saved_source_options(
+        self,
+        stock_code: str,
+        *,
+        as_of_date: date | str | None = None,
+        cancel_callback: Callable[[], bool] | None = None,
+    ) -> tuple[StockSavedSourceOptionDTO, ...]:
+        """讀取指定股票與查詢日內可選的已保存推薦來源（不重做第三次 fetch）。"""
+        if self.watchlist_analysis_service is None:
+            return ()
+        code = _normalize_stock_code(stock_code)
+        cutoff = _coerce_date(as_of_date) or self.clock().astimezone(_TAIPEI).date()
+        self._check_cancel(cancel_callback)
+        list_sources = self.watchlist_analysis_service.list_saved_sources
+        parameters = inspect.signature(list_sources).parameters.values()
+        if any(
+            parameter.name == "as_of_date"
+            or parameter.kind is inspect.Parameter.VAR_KEYWORD
+            for parameter in parameters
+        ):
+            listed = self.watchlist_analysis_service.list_saved_sources(
+                code,
+                as_of_date=cutoff,
+            )
+        else:
+            listed = self.watchlist_analysis_service.list_saved_sources(code)
+        options: list[StockSavedSourceOptionDTO] = []
+        for option in listed[:30]:
+            self._check_cancel(cancel_callback)
+            result_id = str(option.get("result_id") or "").strip()
+            if not result_id:
+                continue
+            label = str(option.get("result_name") or result_id)
+            if "decision_date" in option or "data_date" in option:
+                options.append(
+                    StockSavedSourceOptionDTO(
+                        result_id,
+                        label,
+                        str(option.get("decision_date") or ""),
+                        str(option.get("data_date") or ""),
+                    )
+                )
+            else:
+                selected = self.watchlist_analysis_service.fetch(code, result_id, cutoff)
+                if selected.status == "saved" or (
+                    selected.status == "not_in_result" and selected.reasons
+                ):
+                    options.append(
+                        StockSavedSourceOptionDTO(
+                            result_id,
+                            label,
+                            selected.decision_date,
+                            selected.data_date,
+                        )
+                    )
+        return tuple(options)
+
+    def _read_flows_history_candidate_unqualified(
+        self,
+        stock_code: str,
+        *,
+        as_of_date: date | str | None = None,
+        limit: int = 60,
+    ) -> dict[str, tuple[dict[str, object], ...]]:
+        """候選查詢，來源時間及數值口徑尚未驗收，不供產品呈現。"""
+        empty: dict[str, tuple[dict[str, object], ...]] = {
+            "institutional": (),
+            "credit": (),
+            "shareholding": (),
+            "broker_summary": (),
+        }
+        if self.db is None:
+            return empty
+        code = _normalize_stock_code(stock_code)
+        cutoff = _coerce_date(as_of_date) or self.clock().astimezone(_TAIPEI).date()
+        cutoff_key = _date_key(cutoff)
+        out: dict[str, tuple[dict[str, object], ...]] = dict(empty)
+
+        def _query_rows(table: str, cols_sql: str, row_limit: int) -> tuple[dict[str, object], ...]:
+            columns = self._columns(table)
+            if not columns or "stock_code" not in columns or "decision_date" not in columns:
+                return ()
+            avail_filter = (
+                f" AND (available_date IS NULL OR TRIM(CAST(available_date AS TEXT)) = '' OR {_date_key_expr('available_date')} <= ?)"
+                if "available_date" in columns
+                else ""
+            )
+            params: list[object] = [code, cutoff_key]
+            if avail_filter:
+                params.append(cutoff_key)
+            params.append(row_limit)
+            sql = (
+                f"SELECT {cols_sql} FROM {self._table(table)} "
+                f"WHERE stock_code = ? AND {_date_key_expr('decision_date')} <= ?{avail_filter} "
+                f"ORDER BY {_date_key_expr('decision_date')} DESC LIMIT ?"
+            )
+            try:
+                rows = self._query(sql, tuple(params))
+            except Exception:  # noqa: BLE001
+                return ()
+            result = [dict(row) for row in reversed(rows)]
+            return tuple(result)
+
+        out["institutional"] = _query_rows(
+            "institutional_flows",
+            "decision_date, foreign_investor_net, investment_trust_net, dealer_net, quality",
+            limit,
+        )
+        out["credit"] = _query_rows(
+            "credit_transactions",
+            "decision_date, margin_balance, short_balance, quality",
+            limit,
+        )
+        out["shareholding"] = _query_rows(
+            "tdcc_shareholding",
+            "decision_date, large_holder_ratio_bp, retail_holder_ratio_bp, dispersion_index_bp, shareholding_tiers, quality",
+            24,
+        )
+        broker_cols = self._columns("broker_flows")
+        if broker_cols and "證券代號" in broker_cols and "日期" in broker_cols and "分點名稱" in broker_cols and "買賣超股數" in broker_cols:
+            cutoff_compact = cutoff.strftime("%Y%m%d")
+            avail_b = (
+                f" AND (available_date IS NULL OR TRIM(CAST(available_date AS TEXT)) = '' OR {_date_key_expr('available_date')} <= ?)"
+                if "available_date" in broker_cols
+                else ""
+            )
+            params_b: list[object] = [code, cutoff_compact]
+            if avail_b:
+                params_b.append(cutoff_key)
+            sql_b = (
+                f"SELECT 分點名稱 AS branch_name, "
+                f"SUM(COALESCE(買進股數, 0)) AS buy_shares, "
+                f"SUM(COALESCE(賣出股數, 0)) AS sell_shares, "
+                f"SUM(COALESCE(買賣超股數, 0)) AS net_shares "
+                f"FROM {self._table('broker_flows')} "
+                f"WHERE 證券代號 = ? AND 日期 IN ("
+                f"  SELECT DISTINCT 日期 FROM {self._table('broker_flows')} "
+                f"  WHERE 證券代號 = ? AND 日期 <= ?{avail_b} "
+                f"  ORDER BY 日期 DESC LIMIT 20"
+                f") GROUP BY 分點名稱"
+            )
+            try:
+                rows_b = self._query(sql_b, tuple([code, *params_b]))
+                out["broker_summary"] = tuple(dict(r) for r in rows_b)
+            except Exception:  # noqa: BLE001
+                out["broker_summary"] = ()
+        return out
+
+    def _read_fundamentals_history_candidate_unqualified(
+        self,
+        stock_code: str,
+        *,
+        as_of_date: date | str | None = None,
+    ) -> dict[str, tuple[dict[str, object], ...]]:
+        """候選查詢，來源單位、期間基礎及可得時間尚未驗收。"""
+        empty: dict[str, tuple[dict[str, object], ...]] = {
+            "monthly_revenues": (),
+            "statement_items": (),
+        }
+        if self.db is None:
+            return empty
+        code = _normalize_stock_code(stock_code)
+        cutoff = _coerce_date(as_of_date) or self.clock().astimezone(_TAIPEI).date()
+        cutoff_key = _date_key(cutoff)
+        out: dict[str, tuple[dict[str, object], ...]] = dict(empty)
+
+        rev_cols = self._columns("fundamental_monthly_revenues")
+        if rev_cols and "stock_code" in rev_cols and "period" in rev_cols and "revenue" in rev_cols:
+            avail_filter = (
+                f" AND (available_date IS NULL OR TRIM(CAST(available_date AS TEXT)) = '' OR {_date_key_expr('available_date')} <= ?)"
+                if "available_date" in rev_cols
+                else ""
+            )
+            params: list[object] = [code]
+            if avail_filter:
+                params.append(cutoff_key)
+            params.append(48)
+            sql = (
+                f"SELECT period, revenue, announced_date, available_date, source, source_version, quality "
+                f"FROM {self._table('fundamental_monthly_revenues')} "
+                f"WHERE stock_code = ?{avail_filter} "
+                f"ORDER BY period DESC LIMIT ?"
+            )
+            try:
+                rows = self._query(sql, tuple(params))
+                out["monthly_revenues"] = tuple(dict(r) for r in reversed(rows))
+            except Exception:  # noqa: BLE001
+                out["monthly_revenues"] = ()
+
+        stmt_cols = self._columns("fundamental_statement_items")
+        if stmt_cols and "stock_code" in stmt_cols and "period" in stmt_cols and "item_name" in stmt_cols:
+            avail_filter = (
+                f" AND (available_date IS NULL OR TRIM(CAST(available_date AS TEXT)) = '' OR {_date_key_expr('available_date')} <= ?)"
+                if "available_date" in stmt_cols
+                else ""
+            )
+            target_items = (
+                "營業收入", "營業收入合計", "income_statement:年初累計:營業收入",
+                "營業毛利（毛損）", "營業毛利（毛損）淨額", "income_statement:年初累計:營業毛利（毛損）", "income_statement:年初累計:營業毛利（毛損）淨額",
+                "營業利益（損失）", "income_statement:年初累計:營業利益（損失）",
+                "本期淨利（淨損）", "本期淨利(淨損)", "繼續營業單位本期淨利（淨損）", "income_statement:年初累計:本期淨利（淨損）",
+                "基本每股盈餘（元）", "基本每股盈餘", "income_statement:年初累計:基本每股盈餘（元）",
+                "營業活動之淨現金流入（流出）", "營業活動之淨現金流入(流出)",
+                "cash_flows_statement:年初累計:營業活動之淨現金流入（流出）",
+                "cash_flows_statement:本期（期間基礎未明示）:營業活動之淨現金流入（流出）",
+            )
+            placeholders = ",".join("?" for _ in target_items)
+            params_s: list[object] = [code, *target_items]
+            if avail_filter:
+                params_s.append(cutoff_key)
+            params_s.append(240)
+            sql_s = (
+                f"SELECT period, item_name, value, available_date, source, quality "
+                f"FROM {self._table('fundamental_statement_items')} "
+                f"WHERE stock_code = ? AND item_name IN ({placeholders}){avail_filter} "
+                f"ORDER BY period DESC LIMIT ?"
+            )
+            try:
+                rows_s = self._query(sql_s, tuple(params_s))
+                out["statement_items"] = tuple(dict(r) for r in reversed(rows_s))
+            except Exception:  # noqa: BLE001
+                out["statement_items"] = ()
+        return out
 
     def _read_prices(
         self,

@@ -2272,6 +2272,45 @@ def test_screener_origin_remains_visible_and_chart_is_current(source_kind, sourc
     view.close()
 
 
+def test_saved_source_read_failure_is_not_reported_as_empty() -> None:
+    _app()
+
+    def fail_reader(*_args, **_kwargs):
+        raise OSError("synthetic failure")
+
+    view = StockResearchReportView(SimpleNamespace(read_saved_source_options=fail_reader))
+    report = _report_for("1477", "123")
+    try:
+        view._loaded_report = report
+        view._render_decision(report)
+        assert "無法讀取" in view.saved_source_status_label.text()
+        assert not view.saved_source_combo.isEnabled()
+        assert (report.stock_code, report.as_of) not in view._deferred_saved_source_options
+    finally:
+        view.close()
+
+
+def test_saved_snapshot_does_not_load_current_source_options() -> None:
+    _app()
+    calls = []
+
+    def reader(*args, **kwargs):
+        calls.append((args, kwargs))
+        return ()
+
+    view = StockResearchReportView(SimpleNamespace(read_saved_source_options=reader))
+    report = _report_for("1477", "123")
+    try:
+        view._saved_snapshot_only = True
+        view._loaded_report = report
+        view._render_decision(report)
+        assert calls == []
+        assert "保存快照未提供" in view.saved_source_status_label.text()
+        assert not view.saved_source_combo.isEnabled()
+    finally:
+        view.close()
+
+
 def test_current_ml_scope_switch_keeps_exact_saved_advice_identity() -> None:
     app = _app()
     saved = ResearchStockContextDTO(

@@ -1019,7 +1019,7 @@ def _split_warning_and_advisory_counts(value: Any) -> tuple[dict[str, int], dict
 
 def _canonical_advisory_token(token: str) -> str | None:
     normalized = token
-    for prefix in ("portfolio_alerts:", "risk_prompts:", "relative_strength_liquidity:", "market_breadth:"):
+    for prefix in ("portfolio_alerts:", "risk_prompts:", "relative_strength_liquidity:", "market_breadth:", "watchlist_triggers:"):
         if normalized.startswith(prefix):
             normalized = normalized.removeprefix(prefix)
             break
@@ -1038,6 +1038,10 @@ def _canonical_advisory_token(token: str) -> str | None:
         return normalized
     if normalized.startswith("risk_prompt_source_quality:") and normalized.endswith(":estimated"):
         return normalized
+    if normalized.startswith("watchlist_trigger_risk_alert:"):
+        code = normalized.removeprefix("watchlist_trigger_risk_alert:")
+        if code and code.isascii() and code.isalnum() and 4 <= len(code) <= 6:
+            return normalized
     return None
 
 

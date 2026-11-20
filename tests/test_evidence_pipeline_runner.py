@@ -19,6 +19,7 @@ from app_module.evidence_pipeline_runner import (
     _forward_summary_markdown_json,
     _advisory_count,
     _split_warning_and_advisory_counts,
+    _transient_capture_ready,
     write_pipeline_report,
 )
 from app_module.evidence_pipeline_runner_dtos import (
@@ -536,6 +537,33 @@ def test_warning_split_normalizes_stored_estimated_advisory_but_preserves_missin
         "portfolio_alerts_chip_estimated:2330": 1,
     }
     assert warnings == {"risk_prompts:risk_prompt_source_quality:portfolio_alerts:missing": 1}
+
+
+def test_watchlist_risk_alert_is_preserved_without_blocking_a_valid_snapshot() -> None:
+    alert = "watchlist_trigger_risk_alert:1721"
+    assert _transient_capture_ready({"quality": "estimated", "warnings": [alert]})
+    warnings, advisories = _split_warning_and_advisory_counts([f"watchlist_triggers:{alert}"])
+    assert warnings == {}
+    assert advisories == {alert: 1}
+    assert not _transient_capture_ready({"quality": "estimated", "warnings": [alert, "watchlist_trigger_data_insufficient:1721"]})
+    assert not _transient_capture_ready({"quality": "degraded", "warnings": [alert]})
+    assert not _transient_capture_ready({"quality": "estimated", "warnings": ["watchlist_trigger_risk_alert:"]})
+
+
+def test_watchlist_risk_alert_reconciles_same_day_transient_coverage(tmp_path: Path) -> None:
+    runner = EvidencePipelineRunner(_config(tmp_path))
+    runner._transient_decision_desk_snapshot = SimpleNamespace(
+        decision_date="2026-11-19",
+        watchlist_trigger_json={"quality": "estimated", "as_of_date": "2026-11-19", "warnings": ["watchlist_trigger_risk_alert:1721"]},
+        portfolio_alert_json={"quality": "observed", "as_of_date": "2026-11-19", "warnings": [], "attributions": []},
+        risk_prompt_json={"quality": "observed", "as_of_date": "2026-11-19", "warnings": []},
+        metadata_json={},
+    )
+    request = EvidencePipelineRunRequest(decision_date="2026-11-19", sources=("watchlist-trigger",))
+    result = runner._reconciled_source_coverage({"blocking_gaps": ["watchlist_trigger_snapshot_quality_not_ready"], "recommendation_persisted_available": True}, request)
+    assert result["watchlist_trigger_capture_ready"] is True
+    assert "watchlist_trigger_snapshot_quality_not_ready" not in result["blocking_gaps"]
+    assert "watchlist_trigger_not_ready" not in runner._blocking_gaps_for_request(result, request)
 
 
 def test_forward_summary_reports_source_warning_counts_without_unclassified_remainder() -> None:

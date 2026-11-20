@@ -2140,6 +2140,30 @@ def test_projection_observations_symlink_is_rejected_when_supported(
         )
 
 
+def test_capture_validation_accepts_configured_output_junction_and_rejects_other_root(
+    request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import subprocess
+
+    base = _short_ml_hook_test_root(request)
+    repo = base / "repo"
+    storage = base / "storage"
+    repo.mkdir()
+    storage.mkdir()
+    result = subprocess.run(["cmd", "/c", "mklink", "/J", str(repo / "output"), str(storage)], capture_output=True)
+    if result.returncode:
+        pytest.skip("junction unavailable")
+    monkeypatch.setattr(runner, "REPO_ROOT", repo)
+    capture = _make_daily_price_capture_fixture(repo)
+    for key in ("candidate_path", "candidate_capture_receipt_path", "candidate_directory"):
+        capture[key] = str(Path(str(capture[key])).resolve())
+    pins = runner._validate_daily_price_capture_for_projection(capture, source_date="2026-08-12")
+    assert pins["manifest_relative_path"].startswith("output/ml_prospective_daily_price_candidates/")
+    capture["candidate_path"] = str(base / "other" / "manifest.json")
+    with pytest.raises(ValueError, match="manifest path drifted"):
+        runner._validate_daily_price_capture_for_projection(capture, source_date="2026-08-12")
+
+
 def test_daily_capture_pin_drift_skips_projection_and_preserves_hold(
     request: pytest.FixtureRequest,
     monkeypatch: pytest.MonkeyPatch,

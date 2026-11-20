@@ -590,11 +590,17 @@ def project_daily_source_rows(
     repo = repo_input.resolve(strict=True)
     research_root = get_ml_research_root(repository_root=repo)
     input_manifest_path = Path(os.path.abspath(str(candidate_manifest_path.expanduser())))
-    _reject_link_components(input_manifest_path, repo, "input candidate manifest")
+    capture_root = (repo / "output" / "ml_prospective_daily_price_candidates").resolve(strict=True)
+    lexical_capture_root = repo / "output" / "ml_prospective_daily_price_candidates"
+    if input_manifest_path.is_relative_to(lexical_capture_root):
+        input_manifest_path = capture_root / input_manifest_path.relative_to(lexical_capture_root)
+    _reject_link_components(input_manifest_path, capture_root, "input candidate manifest")
     try:
-        input_manifest_path.resolve(strict=True).relative_to(repo)
+        capture_relative = input_manifest_path.relative_to(capture_root)
+        input_manifest_path.resolve(strict=True).relative_to(capture_root)
     except (OSError, ValueError) as error:
-        raise MLSourceRowProjectionError("input candidate must be inside this repository") from error
+        raise MLSourceRowProjectionError("input candidate must be inside the configured capture root") from error
+    input_manifest_relative = (Path("output") / "ml_prospective_daily_price_candidates" / capture_relative).as_posix()
     input_root = input_manifest_path.parent.resolve(strict=True)
     _path_date, _date_compact = _date_key(input_manifest_path.parent.parent.name)
     observed_at = _aware_utc((now_provider or _now_utc)(), "projection.observed_at")
@@ -838,7 +844,7 @@ def project_daily_source_rows(
             "projection_started_at": started_at,
             "verification_completed_at": input_verified_at.isoformat(),
             "input_candidate_id": candidate_id,
-            "input_manifest_path": input_manifest_path.relative_to(repo).as_posix(),
+            "input_manifest_path": input_manifest_relative,
             "input_manifest_sha256": manifest_hash,
             "input_capture_receipt_sha256": _sha256_text(capture_receipt_bytes),
             "source_date": source_date,
@@ -932,7 +938,7 @@ def project_daily_source_rows(
         "scope": "single-day official source rows only",
         "input_candidate": {
             "candidate_id": candidate_id,
-            "manifest_path": input_manifest_path.relative_to(repo).as_posix(),
+            "manifest_path": input_manifest_relative,
             "manifest_sha256": manifest_hash,
             "capture_receipt_sha256": _sha256_text(capture_receipt_bytes),
             "capture_receipt_available_at": capture_receipt.get("candidate_available_at"),

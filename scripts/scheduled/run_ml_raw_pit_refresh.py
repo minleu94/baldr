@@ -485,11 +485,15 @@ def _assert_unlinked_path(
         except ValueError:
             # External storage is valid only when the central boundary
             # identifies it as the configured active research write root.
-            resolve_ml_research_output_path(
-                root_abs,
-                repository_root=repository_root,
-                access="write",
-            )
+            capture_root = (REPO_ROOT / "output" / "ml_prospective_daily_price_candidates").resolve()
+            if not root_abs.is_relative_to(capture_root):
+                resolve_ml_research_output_path(
+                    root_abs,
+                    repository_root=repository_root,
+                    access="write",
+                )
+            elif root_abs != capture_root:
+                _assert_unlinked_path(root_abs, root=capture_root, label=f"{label} allowed root")
         else:
             _assert_unlinked_path(
                 root_abs,
@@ -720,7 +724,7 @@ def _validate_daily_price_capture_for_projection(
     candidate_id = capture.get("candidate_id")
     if not isinstance(candidate_id, str) or re.fullmatch(r"[0-9a-f]{64}", candidate_id) is None:
         raise ValueError("daily price capture candidate id is invalid")
-    candidate_root = REPO_ROOT / "output" / "ml_prospective_daily_price_candidates"
+    candidate_root = (REPO_ROOT / "output" / "ml_prospective_daily_price_candidates").resolve(strict=True)
     manifest_path_value = capture.get("candidate_path")
     receipt_path_value = capture.get("candidate_capture_receipt_path")
     directory_value = capture.get("candidate_directory")
@@ -742,7 +746,7 @@ def _validate_daily_price_capture_for_projection(
 
     manifest_bytes = _read_unlinked_bounded_file(
         manifest_path,
-        root=candidate_root,
+        root=candidate_dir,
         max_bytes=_DAILY_SOURCE_ROW_CAPTURE_MANIFEST_MAX_BYTES,
         label="daily price capture manifest",
     )
@@ -776,7 +780,7 @@ def _validate_daily_price_capture_for_projection(
 
     receipt_bytes = _read_unlinked_bounded_file(
         Path(str(receipt_path_value)),
-        root=candidate_root,
+        root=candidate_dir,
         max_bytes=MAX_DAILY_PRICE_CAPTURE_RECEIPT_BYTES,
         label="daily price capture receipt",
     )
@@ -876,7 +880,7 @@ def _validate_daily_price_capture_for_projection(
         "candidate_id": candidate_id,
         "source_date": source_date,
         "manifest_path": str(manifest_path.resolve(strict=True)),
-        "manifest_relative_path": manifest_path.resolve(strict=True).relative_to(REPO_ROOT).as_posix(),
+        "manifest_relative_path": (Path("output") / "ml_prospective_daily_price_candidates" / source_date / candidate_id / "manifest.json").as_posix(),
         "manifest_sha256": manifest_sha,
         "capture_receipt_path": str(Path(str(receipt_path_value)).resolve(strict=True)),
         "capture_receipt_sha256": receipt_sha,
@@ -1168,9 +1172,7 @@ def _validate_and_write_projection_terminal_receipt(
             "candidate_id": input_pins["candidate_id"],
             "manifest_path": input_pins["manifest_relative_path"],
             "manifest_sha256": input_pins["manifest_sha256"],
-            "capture_receipt_path": str(
-                Path(input_pins["capture_receipt_path"]).relative_to(REPO_ROOT).as_posix()
-            ),
+            "capture_receipt_path": str(Path(input_pins["manifest_relative_path"]).with_name("capture_receipt.json").as_posix()),
             "capture_receipt_sha256": input_pins["capture_receipt_sha256"],
             "candidate_available_at": input_pins["candidate_available_at"],
             "source_pins": input_pins["source_pins"],

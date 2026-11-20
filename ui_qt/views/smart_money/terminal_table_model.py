@@ -267,7 +267,7 @@ class TerminalTableModel(QAbstractTableModel):
                 _format_data_quality_coverage(obs_cnt, est_cnt, unavail_cnt)
             )
 
-            tooltip_lines.append("💡 MoneyDJ 榜單特性說明：")
+            tooltip_lines.append("• MoneyDJ 榜單特性說明：")
             tooltip_lines.append("• MoneyDJ 分點買賣包含張數榜 (c=E) 與金額榜 (c=B)，均僅取前 50 名。")
             tooltip_lines.append("• 真實：事件進入張數榜，有真實張數。")
             tooltip_lines.append("• 估算：事件僅入金額榜，由收盤價精確估算張數。")
@@ -460,7 +460,7 @@ class BranchTrackerTableModel(QAbstractTableModel):
                 _format_data_quality_coverage(obs_cnt, est_cnt, unavail_cnt)
             )
 
-            tooltip_lines.append("💡 MoneyDJ 榜單特性說明：")
+            tooltip_lines.append("• MoneyDJ 榜單特性說明：")
             tooltip_lines.append("• MoneyDJ 分點買賣包含張數榜 (c=E) 與金額榜 (c=B)，均僅取前 50 名。")
             tooltip_lines.append("• 真實：事件進入張數榜，有真實張數。")
             tooltip_lines.append("• 估算：事件僅入金額榜，由收盤價精確估算張數。")

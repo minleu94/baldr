@@ -8,12 +8,12 @@ TECHNICAL_DESCRIPTIONS = {
         'short_label': '趨勢方向',
         'category': 'Trend',
         'system_role': '加分指標',
-        'role_icon': '📊',
+        'role_icon': '',
         'tags': ['趨勢', '方向'],
         'tooltip_lines': [
             '移動平均線：判斷股價的趨勢方向',
             '通常代表：股價是否處於上升或下降趨勢',
-            '系統角色：📊 分數加權依據（用於計算 IndicatorScore）',
+            '系統角色：分數加權依據（用於計算 IndicatorScore）',
             '注意：均線有滯後性，適合趨勢明確的市場'
         ]
     },
@@ -21,12 +21,12 @@ TECHNICAL_DESCRIPTIONS = {
         'short_label': '趨勢強度',
         'category': 'Trend',
         'system_role': '加分指標',
-        'role_icon': '📊',
+        'role_icon': '',
         'tags': ['趨勢', '強度'],
         'tooltip_lines': [
             'ADX（平均趨向指標）：衡量趨勢的強度，而非方向',
             '通常代表：市場是否處於強趨勢或盤整狀態',
-            '系統角色：📊 分數加權依據（用於計算 IndicatorScore）',
+            '系統角色：分數加權依據（用於計算 IndicatorScore）',
             '注意：ADX 不告訴你方向，只看強度'
         ]
     },
@@ -34,12 +34,12 @@ TECHNICAL_DESCRIPTIONS = {
         'short_label': '趨勢 + 動能',
         'category': 'Trend',
         'system_role': '加分指標',
-        'role_icon': '📊',
+        'role_icon': '',
         'tags': ['趨勢', '動能', '反轉'],
         'tooltip_lines': [
             'MACD（指數平滑異同移動平均線）：結合趨勢和動能',
             '通常代表：趨勢轉換的訊號，當 MACD 線穿越訊號線時可能出現轉折',
-            '系統角色：📊 分數加權依據（用於計算 IndicatorScore）',
+            '系統角色：分數加權依據（用於計算 IndicatorScore）',
             '注意：在盤整市場容易產生假訊號'
         ]
     },
@@ -47,12 +47,12 @@ TECHNICAL_DESCRIPTIONS = {
         'short_label': '超買超賣 / 動能',
         'category': 'Momentum',
         'system_role': '加分指標',
-        'role_icon': '📊',
+        'role_icon': '',
         'tags': ['動能', '反轉'],
         'tooltip_lines': [
             'RSI（相對強弱指標）：衡量股價動能和超買超賣狀態',
             '通常代表：RSI > 70 可能超買，RSI < 30 可能超賣，但強勢股可能長期超買',
-            '系統角色：📊 分數加權依據（用於計算 IndicatorScore）',
+            '系統角色：分數加權依據（用於計算 IndicatorScore）',
             '注意：單獨使用 RSI 容易誤判，需配合趨勢指標'
         ]
     },
@@ -60,12 +60,12 @@ TECHNICAL_DESCRIPTIONS = {
         'short_label': '超買超賣 / 動能',
         'category': 'Momentum',
         'system_role': '加分指標',
-        'role_icon': '📊',
+        'role_icon': '',
         'tags': ['動能', '反轉'],
         'tooltip_lines': [
             'KD（隨機指標）：類似 RSI，判斷超買超賣和動能',
             '通常代表：K 值和 D 值在 80 以上可能超買，20 以下可能超賣',
-            '系統角色：📊 分數加權依據（用於計算 IndicatorScore）',
+            '系統角色：分數加權依據（用於計算 IndicatorScore）',
             '注意：在強趨勢中可能長期超買或超賣'
         ]
     },
@@ -73,12 +73,12 @@ TECHNICAL_DESCRIPTIONS = {
         'short_label': '波動 / 區間',
         'category': 'Volatility',
         'system_role': '加分指標',
-        'role_icon': '📊',
+        'role_icon': '',
         'tags': ['波動', '盤整', '反轉'],
         'tooltip_lines': [
             '布林通道：顯示股價的波動區間和相對位置',
             '通常代表：股價觸及上軌可能超買，觸及下軌可能超賣；通道收窄表示波動降低',
-            '系統角色：📊 分數加權依據（用於計算 IndicatorScore）',
+            '系統角色：分數加權依據（用於計算 IndicatorScore）',
             '注意：在強趨勢中，股價可能沿著通道邊緣持續移動'
         ]
     },
@@ -86,12 +86,12 @@ TECHNICAL_DESCRIPTIONS = {
         'short_label': '波動 / 風險',
         'category': 'Volatility',
         'system_role': '輔助判斷',
-        'role_icon': '🧭',
+        'role_icon': '',
         'tags': ['波動', '風險'],
         'tooltip_lines': [
             'ATR（平均真實波幅）：衡量股價的波動程度',
             '通常代表：ATR 值高表示波動大、風險高；ATR 值低表示波動小、風險低',
-            '系統角色：🧭 市場狀態輔助判斷（用於標準化參數和風險評估）',
+            '系統角色：市場狀態輔助判斷（用於標準化參數和風險評估）',
             '注意：ATR 不判斷方向，只看波動大小'
         ]
     }
@@ -103,12 +103,12 @@ PATTERN_DESCRIPTIONS = {
         'short_label': '反轉',
         'category': 'Reversal',
         'system_role': '加分指標',
-        'role_icon': '📊',
+        'role_icon': '',
         'tags': ['反轉', '底部'],
         'tooltip_lines': [
             'W 底：股價形成兩個低點，通常出現在下跌趨勢末端',
             '通常代表：空頭力量衰竭，可能出現反轉上漲',
-            '系統角色：📊 分數加權依據（用於計算 PatternScore）',
+            '系統角色：分數加權依據（用於計算 PatternScore）',
             '注意：需配合成交量確認，第二個低點成交量應較小'
         ]
     },
@@ -116,12 +116,12 @@ PATTERN_DESCRIPTIONS = {
         'short_label': '反轉',
         'category': 'Reversal',
         'system_role': '加分指標',
-        'role_icon': '📊',
+        'role_icon': '',
         'tags': ['反轉', '底部'],
         'tooltip_lines': [
             '頭肩底：三個低點，中間最低（頭），兩側較高（肩）',
             '通常代表：強烈的看漲反轉訊號，通常出現在長期下跌後',
-            '系統角色：📊 分數加權依據（用於計算 PatternScore）',
+            '系統角色：分數加權依據（用於計算 PatternScore）',
             '注意：需等待頸線突破確認，否則可能失敗'
         ]
     },
@@ -129,12 +129,12 @@ PATTERN_DESCRIPTIONS = {
         'short_label': '反轉',
         'category': 'Reversal',
         'system_role': '加分指標',
-        'role_icon': '📊',
+        'role_icon': '',
         'tags': ['反轉', '底部'],
         'tooltip_lines': [
             '雙底：股價兩次觸及相同或相近的低點',
             '通常代表：空頭力量在該價位受阻，可能反轉上漲',
-            '系統角色：📊 分數加權依據（用於計算 PatternScore）',
+            '系統角色：分數加權依據（用於計算 PatternScore）',
             '注意：需配合成交量和其他指標確認'
         ]
     },
@@ -142,12 +142,12 @@ PATTERN_DESCRIPTIONS = {
         'short_label': '反轉',
         'category': 'Reversal',
         'system_role': '加分指標',
-        'role_icon': '📊',
+        'role_icon': '',
         'tags': ['反轉', '底部'],
         'tooltip_lines': [
             'V 形反轉：股價快速下跌後快速反彈，形成 V 字形',
             '通常代表：急跌後的快速反彈，通常伴隨重大消息或情緒轉換',
-            '系統角色：📊 分數加權依據（用於計算 PatternScore）',
+            '系統角色：分數加權依據（用於計算 PatternScore）',
             '注意：V 形反轉可能不穩定，需配合其他指標確認'
         ]
     },
@@ -155,12 +155,12 @@ PATTERN_DESCRIPTIONS = {
         'short_label': '反轉',
         'category': 'Reversal',
         'system_role': '加分指標',
-        'role_icon': '📊',
+        'role_icon': '',
         'tags': ['反轉', '底部'],
         'tooltip_lines': [
             '圓底：股價緩慢下跌後緩慢上漲，形成圓弧形',
             '通常代表：長期底部形成，通常出現在長期下跌後',
-            '系統角色：📊 分數加權依據（用於計算 PatternScore）',
+            '系統角色：分數加權依據（用於計算 PatternScore）',
             '注意：圓底形成時間較長，需耐心等待確認'
         ]
     },
@@ -168,12 +168,12 @@ PATTERN_DESCRIPTIONS = {
         'short_label': '上漲延續',
         'category': 'Continuation',
         'system_role': '加分指標',
-        'role_icon': '📊',
+        'role_icon': '',
         'tags': ['延續', '趨勢'],
         'tooltip_lines': [
             '旗形：上漲後的小幅整理，通常伴隨成交量萎縮',
             '通常代表：上漲趨勢中的短暫休息，整理後通常繼續上漲',
-            '系統角色：📊 分數加權依據（用於計算 PatternScore）',
+            '系統角色：分數加權依據（用於計算 PatternScore）',
             '注意：需確認整理期間成交量萎縮，突破時放量'
         ]
     },
@@ -181,12 +181,12 @@ PATTERN_DESCRIPTIONS = {
         'short_label': '上漲延續',
         'category': 'Continuation',
         'system_role': '加分指標',
-        'role_icon': '📊',
+        'role_icon': '',
         'tags': ['延續', '趨勢'],
         'tooltip_lines': [
             '楔形：股價在兩條收斂的趨勢線間波動',
             '通常代表：上升楔形可能延續上漲，下降楔形可能反轉',
-            '系統角色：📊 分數加權依據（用於計算 PatternScore）',
+            '系統角色：分數加權依據（用於計算 PatternScore）',
             '注意：楔形方向需配合其他指標確認'
         ]
     },
@@ -194,12 +194,12 @@ PATTERN_DESCRIPTIONS = {
         'short_label': '盤整 / 區間',
         'category': 'Consolidation',
         'system_role': '加分指標',
-        'role_icon': '📊',
+        'role_icon': '',
         'tags': ['盤整', '區間'],
         'tooltip_lines': [
             '矩形：股價在上下兩條水平線間波動',
             '通常代表：多空力量平衡，股價在區間內盤整',
-            '系統角色：📊 分數加權依據（用於計算 PatternScore）',
+            '系統角色：分數加權依據（用於計算 PatternScore）',
             '注意：矩形突破方向需配合其他指標判斷'
         ]
     },
@@ -207,12 +207,12 @@ PATTERN_DESCRIPTIONS = {
         'short_label': '盤整 / 區間',
         'category': 'Consolidation',
         'system_role': '加分指標',
-        'role_icon': '📊',
+        'role_icon': '',
         'tags': ['盤整', '區間'],
         'tooltip_lines': [
             '三角形：股價波動範圍逐漸收窄，形成三角形',
             '通常代表：多空力量逐漸平衡，準備選擇方向',
-            '系統角色：📊 分數加權依據（用於計算 PatternScore）',
+            '系統角色：分數加權依據（用於計算 PatternScore）',
             '注意：三角形突破方向需配合成交量和趨勢指標確認'
         ]
     },
@@ -220,12 +220,12 @@ PATTERN_DESCRIPTIONS = {
         'short_label': '下跌訊號',
         'category': 'Bearish',
         'system_role': '加分指標',
-        'role_icon': '📊',
+        'role_icon': '',
         'tags': ['下跌', '頂部'],
         'tooltip_lines': [
             '頭肩頂：三個高點，中間最高（頭），兩側較低（肩）',
             '通常代表：強烈的看跌反轉訊號，通常出現在長期上漲後',
-            '系統角色：📊 分數加權依據（用於計算 PatternScore，通常為負分）',
+            '系統角色：分數加權依據（用於計算 PatternScore，通常為負分）',
             '注意：需等待頸線跌破確認，否則可能失敗'
         ]
     },
@@ -233,12 +233,12 @@ PATTERN_DESCRIPTIONS = {
         'short_label': '下跌訊號',
         'category': 'Bearish',
         'system_role': '加分指標',
-        'role_icon': '📊',
+        'role_icon': '',
         'tags': ['下跌', '頂部'],
         'tooltip_lines': [
             '雙頂：股價兩次觸及相同或相近的高點',
             '通常代表：多頭力量在該價位受阻，可能反轉下跌',
-            '系統角色：📊 分數加權依據（用於計算 PatternScore，通常為負分）',
+            '系統角色：分數加權依據（用於計算 PatternScore，通常為負分）',
             '注意：需配合成交量和其他指標確認'
         ]
     },
@@ -246,12 +246,12 @@ PATTERN_DESCRIPTIONS = {
         'short_label': '下跌訊號',
         'category': 'Bearish',
         'system_role': '加分指標',
-        'role_icon': '📊',
+        'role_icon': '',
         'tags': ['下跌', '頂部'],
         'tooltip_lines': [
             '圓頂：股價緩慢上漲後緩慢下跌，形成圓弧形',
             '通常代表：長期頂部形成，通常出現在長期上漲後',
-            '系統角色：📊 分數加權依據（用於計算 PatternScore，通常為負分）',
+            '系統角色：分數加權依據（用於計算 PatternScore，通常為負分）',
             '注意：圓頂形成時間較長，需耐心等待確認'
         ]
     }

@@ -5126,7 +5126,7 @@ class RecommendationView(QWidget):
         current_regime_name = regime_names.get(self.current_regime, self.current_regime)
 
         suggestion_text = (
-            f"<b>💡 根據當前市場狀態（{current_regime_name}，"
+            f"<b>根據當前市場狀態（{current_regime_name}，"
             f"Regime 判讀信心 {confidence:.0%}）</b><br/>"
         )
         suggestion_text += (
@@ -5656,7 +5656,7 @@ class RecommendationView(QWidget):
         # 計算策略傾向
         if not selected_indicators and not selected_patterns:
             tendency_text = "請選擇技術指標和圖形模式"
-            tendency_icon = "❓"
+            tendency_icon = ""
             tendency_color = "#666666"
         else:
             # 統計各類別數量

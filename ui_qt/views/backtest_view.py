@@ -1364,7 +1364,7 @@ class BacktestView(QWidget):
         # 1. 尚無完成配對，不代表沒有買入；缺成交／分數觀測時不推論門檻原因。
         if report.total_trades == 0 and (fill_count != 0 or terminal_position != 0 or not score_known):
             guides.append(
-                "\n💡 === 診斷：尚無已完成交易 ===\n"
+                "\n=== 診斷：尚無已完成交易 ===\n"
                 "已完成進出場配對數為 0，不能據此判定沒有成交。\n"
                 "若仍有持股，期末權益包含未平倉估值，不是已實現損益。\n"
                 "請核對分數可用性與成交明細；配對樣本不足不能作為完整績效或升級依據。"
@@ -1376,7 +1376,7 @@ class BacktestView(QWidget):
             threshold_mode = score_diag['threshold_mode']
 
             no_trade_msg = (
-                "\n💡 === 診斷建議：尚無已完成交易 ===\n"
+                "\n=== 診斷建議：尚無已完成交易 ===\n"
                 "已完成進出場配對數為 0；本輪明示未有實際成交。\n"
             )
 
@@ -1417,7 +1417,7 @@ class BacktestView(QWidget):
         # 2. SOP FAIL / 交易量不足 (1-9次交易)
         elif 0 < report.total_trades < 10:
             insufficient_msg = (
-                f"\n💡 === 診斷建議：SOP 驗證不通過 (樣本數不足) ===\n"
+                f"\n=== 診斷建議：SOP 驗證不通過 (樣本數不足) ===\n"
                 f"原因：目前交易次數為 {report.total_trades} 次，低於 SOP 最低要求的 10 次交易樣本。\n"
                 f"提示：\n"
                 f"  - 您仍可透過右鍵點擊下方交易明細，將個別交易「記錄到持倉管理」中。\n"
@@ -1431,7 +1431,7 @@ class BacktestView(QWidget):
         # 3. Walk-forward 未執行 (當前報告非 WF 且未提供 WF 結果)
         if not report.details.get('walkforward_results'):
             wf_not_run_msg = (
-                "\n💡 === 診斷建議：Walk-forward 驗證未執行 ===\n"
+                "\n=== 診斷建議：Walk-forward 驗證未執行 ===\n"
                 "提示：此策略版本目前尚未通過 Walk-forward 滾動驗證，可能存在過擬合風險。\n"
                 "建議操作：\n"
                 "  - 勾選左側「進階驗證：Walk-forward 驗證」並執行，以確認策略在測試集(Out-of-Sample)的真實表現與魯棒性。"
@@ -1942,7 +1942,7 @@ class BacktestView(QWidget):
             # 追加顯示 Metadata / 備註
             notes = loaded_data.get("notes", "")
             if notes and hasattr(self, "portfolio_summary_text"):
-                self.portfolio_summary_text.append(f"\n📝 歷史備註：\n{notes}")
+                self.portfolio_summary_text.append(f"\n歷史備註：\n{notes}")
 
             # 載入歷史回測後，禁用保存（因為已經存過了），啟用刪除
             self.save_portfolio_result_btn.setEnabled(False)
@@ -2504,7 +2504,7 @@ class BacktestView(QWidget):
             try:
                 default_watchlist = self.watchlist_service.get_default_watchlist()
                 if default_watchlist and len(default_watchlist.items) > 0:
-                    display_name = f"📋 {default_watchlist.name} ({len(default_watchlist.items)}檔)"
+                    display_name = f"{default_watchlist.name} ({len(default_watchlist.items)}檔)"
                     self.watchlist_combo.addItem(display_name, "watchlist_default")
             except:
                 pass

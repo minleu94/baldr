@@ -17,7 +17,7 @@ import gzip
 import hashlib
 import json
 import os
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 import re
 import sqlite3
 import subprocess
@@ -1611,6 +1611,33 @@ def _verify_reusable_b_semantics(
     return actual
 
 
+def _resolve_cycle_index_terminal(entry: Mapping[str, Any], *, cycles_root: Path) -> Path:
+    """定位索引所指的收據；舊路徑搬遷必須逐檔核對雜湊。"""
+    value = entry.get("terminal_receipt_path")
+    if not isinstance(value, str) or not value:
+        raise _InvalidEvidence("current-stock research cycle index terminal path is missing")
+    root = cycles_root.resolve(strict=True)
+    candidate = Path(value).resolve(strict=False)
+    try:
+        candidate.relative_to(root)
+        return candidate
+    except ValueError as exc:
+        legacy_root = PureWindowsPath(r"D:\Min\Python\Project\FA_ML_Research\current_stock_cycles")
+        try:
+            relative = PureWindowsPath(value).relative_to(legacy_root)
+            if ".." in relative.parts or not relative.parts:
+                raise ValueError("invalid legacy path")
+            relocated = root.joinpath(*relative.parts).resolve(strict=True)
+            relocated.relative_to(root)
+            pin = _pin_regular_file(relocated, label="relocated cycle terminal")
+            expected = _sha256_pin(entry.get("terminal_receipt_sha256"), "indexed terminal SHA")
+            if "sha256:" + pin["sha256"] != expected:
+                raise ValueError("relocated terminal SHA differs")
+            return relocated
+        except (OSError, ValueError, _WaitingForSource) as relocation_error:
+            raise _InvalidEvidence("current-stock research cycle index path escaped its root") from relocation_error
+
+
 def _read_cycle_reuse_index(index_path: Path, *, cycles_root: Path) -> list[dict[str, Any]]:
     if not index_path.exists():
         if index_path.is_symlink():
@@ -1639,12 +1666,7 @@ def _read_cycle_reuse_index(index_path: Path, *, cycles_root: Path) -> list[dict
             raise _InvalidEvidence("current-stock research cycle index run id is invalid")
         if not isinstance(terminal_path_value, str) or not terminal_path_value:
             raise _InvalidEvidence("current-stock research cycle index terminal path is missing")
-        terminal_path = Path(terminal_path_value).resolve(strict=False)
-        cycles_root_resolved = cycles_root.resolve(strict=True)
-        try:
-            terminal_path.relative_to(cycles_root_resolved)
-        except ValueError as exc:
-            raise _InvalidEvidence("current-stock research cycle index path escaped its root") from exc
+        terminal_path = _resolve_cycle_index_terminal(entry, cycles_root=cycles_root)
         canonical_terminal = os.path.normcase(os.path.abspath(str(terminal_path)))
         if run_id in run_ids or canonical_terminal in terminal_paths:
             raise _InvalidEvidence("current-stock research cycle index contains a duplicate run/path")
@@ -1671,7 +1693,7 @@ def _verify_cycle_reuse_target(
     current_b_semantic_identity: Mapping[str, str],
     repository_root: Path,
 ) -> dict[str, Any]:
-    terminal_path = Path(str(entry.get("terminal_receipt_path"))).resolve(strict=True)
+    terminal_path = _resolve_cycle_index_terminal(entry, cycles_root=cycles_root).resolve(strict=True)
     terminal_path = resolve_ml_research_output_path(
         terminal_path, repository_root=repository_root
     )

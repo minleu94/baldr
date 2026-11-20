@@ -25,6 +25,46 @@ from scripts.scheduled import current_stock_research_cycle as cycle
 from tests.ml_research_test_support import install_test_revision_gate, write_snapshot_context_receipt
 
 
+def test_cycle_index_validates_relocated_legacy_terminal_without_rewriting(tmp_path: Path) -> None:
+    cycles = tmp_path / "current_stock_cycles"
+    terminal = cycles / "2026-10-20" / "abc" / "terminal_receipt.json"
+    terminal.parent.mkdir(parents=True)
+    terminal.write_bytes(b'{"status":"completed"}')
+    entry = {
+        "schema_version": "current-stock-research-cycle-index.v1",
+        "sequence": 1,
+        "raw_run_id": "recovery-raw-20261020T120000000000Z",
+        "source_date": "2026-10-20",
+        "reuse_key_sha256": "a" * 64,
+        "terminal_receipt_path": r"D:\Min\Python\Project\FA_ML_Research\current_stock_cycles\2026-10-20\abc\terminal_receipt.json",
+        "terminal_receipt_sha256": "sha256:" + hashlib.sha256(terminal.read_bytes()).hexdigest(),
+    }
+    entry["entry_sha256"] = cycle._cycle_index_entry_digest(entry)
+    index = cycles / "cycle_index.jsonl"
+    original = cycle._canonical_json_bytes(entry) + b"\n"
+    index.write_bytes(original)
+    assert cycle._read_cycle_reuse_index(index, cycles_root=cycles) == [entry]
+    assert cycle._resolve_cycle_index_terminal(entry, cycles_root=cycles) == terminal.resolve()
+    assert index.read_bytes() == original
+    terminal.write_bytes(b"modified")
+    with pytest.raises(cycle._InvalidEvidence, match="index path escaped"):
+        cycle._read_cycle_reuse_index(index, cycles_root=cycles)
+
+
+def test_cycle_index_rejects_unrecognised_external_path(tmp_path: Path) -> None:
+    cycles = tmp_path / "current_stock_cycles"
+    cycles.mkdir()
+    entry = {"schema_version": "current-stock-research-cycle-index.v1", "sequence": 1,
+             "raw_run_id": "recovery-raw-20261020T120000000000Z", "source_date": "2026-10-20",
+             "reuse_key_sha256": "a" * 64, "terminal_receipt_path": r"D:\other\terminal.json",
+             "terminal_receipt_sha256": "sha256:" + "a" * 64}
+    entry["entry_sha256"] = cycle._cycle_index_entry_digest(entry)
+    index = cycles / "cycle_index.jsonl"
+    index.write_bytes(cycle._canonical_json_bytes(entry) + b"\n")
+    with pytest.raises(cycle._InvalidEvidence, match="index path escaped"):
+        cycle._read_cycle_reuse_index(index, cycles_root=cycles)
+
+
 def _child_result(
     *, returncode: int, stdout: bytes = b"", stderr: bytes = b""
 ) -> subprocess.CompletedProcess[bytes]:

@@ -74,7 +74,15 @@ class ScoringEngine:
                 missing.append(label)
         return tuple(missing)
     
-    def calculate_total_score(self, df: pd.DataFrame, config: Dict, regime: str = None, regime_match: bool = None) -> pd.DataFrame:
+    def calculate_total_score(
+        self,
+        df: pd.DataFrame,
+        config: Dict,
+        regime: str = None,
+        regime_match: bool = None,
+        *,
+        latest_only: bool = False,
+    ) -> pd.DataFrame:
         """計算總分（含 Regime Match Factor）
         
         TotalScore = (W_pattern * PatternScore + W_indicator * IndicatorScore + W_volume * VolumeScore) / 10000
@@ -85,6 +93,8 @@ class ScoringEngine:
             config: 策略配置字典
             regime: 市場狀態（'Trend' | 'Reversion' | 'Breakout'）
             regime_match: 股票行為是否匹配市場狀態（True/False），如果為None則自動判斷
+            latest_only: 若為 True，只計算會影響最後一列（iloc[-1]）的尾段型態視窗，
+                與全歷史計算在最後一列保持數學等價。
             
         Returns:
             DataFrame: 添加了各項分數和總分的DataFrame
@@ -109,7 +119,7 @@ class ScoringEngine:
         
         # 2. 計算各項分數 (0-100)
         indicator_score = self.calculate_indicator_score(df_result, config, regime=regime)
-        pattern_score = self.calculate_pattern_score(df_result, config)
+        pattern_score = self.calculate_pattern_score(df_result, config, latest_only=latest_only)
         volume_score = self.calculate_volume_score(df_result, config)
 
         df_result['IndicatorScore'] = indicator_score
@@ -750,10 +760,18 @@ class ScoringEngine:
         
         return score.clip(0, 100)
     
-    def calculate_pattern_score(self, df: pd.DataFrame, config: Dict) -> pd.Series:
+    def calculate_pattern_score(
+        self,
+        df: pd.DataFrame,
+        config: Dict,
+        *,
+        latest_only: bool = False,
+    ) -> pd.Series:
         """計算圖形模式分數（0-100）
         
         PatternScore = 50.0 + Σ (BaseScore(pattern) - 50.0) * decay(age)
+        當 ``latest_only=True`` 時，僅計算 ``t >= n_bars - 20``，因 20 日衰減窗以外的
+        歷史確認點對最後一列（``iloc[-1]``）貢獻恆為 0，可避免無效重算。
         """
         pattern_types = config.get('patterns', {}).get('selected', [])
         
@@ -829,7 +847,9 @@ class ScoringEngine:
         ]
         
         # 滾動歷史識別：在每一個時間點 t，我們只使用截止到 t 的資料子集，徹底杜絕圖形識別本身使用未來資料
-        for t in range(n_bars):
+        # 若呼叫端只讀取最後一列，僅需從 max(0, n_bars - 20) 開始，20 日衰減窗外對最後一列貢獻恆為 0
+        start_t = max(0, n_bars - 20) if latest_only else 0
+        for t in range(start_t, n_bars):
             sub_df = df.iloc[:t+1]
             sub_prices = sub_df[close_col].values if close_col is not None else None
             if sub_prices is None:

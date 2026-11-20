@@ -374,7 +374,15 @@ class StrategyConfigurator:
             
             # 3. 使用統一打分模型計算總分（含 Regime Match Factor）
             regime = config.get('regime', None)
-            df = self.scoring_engine.calculate_total_score(df, config, regime=regime)
+            score_fn = self.scoring_engine.calculate_total_score
+            import inspect
+            params = inspect.signature(score_fn).parameters
+            if 'latest_only' in params or any(
+                p.kind == inspect.Parameter.VAR_KEYWORD for p in params.values()
+            ):
+                df = score_fn(df, config, regime=regime, latest_only=True)
+            else:
+                df = score_fn(df, config, regime=regime)
             
             # ✅ 記錄分數計算結果
             if len(df) > 0:

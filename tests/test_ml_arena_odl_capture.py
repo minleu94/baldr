@@ -1,10 +1,53 @@
 from __future__ import annotations
 
 import datetime as dt
+import hashlib
 import json
 from zoneinfo import ZoneInfo
 
 from data_module import ml_arena_odl_capture as capture
+
+
+def test_tri_decode_failure_saves_bounded_exact_body_only_for_capture(tmp_path, monkeypatch) -> None:
+    class FakeResponse:
+        status = 200
+        headers = {}
+        body = b"<html>temporary upstream error</html>"
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_args):
+            return None
+
+        def geturl(self):
+            return capture.DATASETS[2].endpoint
+
+        def read(self, limit):
+            return self.body[:limit]
+
+    monkeypatch.setattr(capture.urllib.request, "urlopen", lambda *_args, **_kwargs: FakeResponse())
+    receipt, rows = capture._fetch(capture.DATASETS[2], failure_output_dir=tmp_path)
+    diagnostic = receipt["decode_failure_diagnostic"]
+    assert receipt["status"] == "failed" and receipt["error_class"] == "JSONDecodeError"
+    assert rows == []
+    assert diagnostic["status"] == "saved"
+    assert (tmp_path / diagnostic["path"]).read_bytes() == FakeResponse.body
+    assert diagnostic["sha256"] == receipt["response_sha256"] == hashlib.sha256(FakeResponse.body).hexdigest()
+
+    preflight, _ = capture._fetch(capture.DATASETS[2])
+    assert "decode_failure_diagnostic" not in preflight
+
+    collision, _ = capture._fetch(capture.DATASETS[2], failure_output_dir=tmp_path)
+    assert collision["decode_failure_diagnostic"]["status"] == "save_failed"
+    assert (tmp_path / diagnostic["path"]).read_bytes() == FakeResponse.body
+
+    FakeResponse.body = b"x" * (capture.MAX_TRI_DECODE_DIAGNOSTIC_BYTES + 1)
+    large_dir = tmp_path / "large"
+    large_dir.mkdir()
+    large, _ = capture._fetch(capture.DATASETS[2], failure_output_dir=large_dir)
+    assert large["decode_failure_diagnostic"]["status"] == "not_saved"
+    assert list(large_dir.iterdir()) == []
 
 
 def test_calendar_rows_normalize_official_field_array_payload() -> None:
@@ -214,7 +257,11 @@ def test_capture_persists_latest_common_session_without_formal_credit(tmp_path, 
         }],
     }
 
-    def fake_fetch(spec, _max_bytes=capture.MAX_RESPONSE_BYTES):
+    diagnostic_roots = []
+
+    def fake_fetch(spec, _max_bytes=capture.MAX_RESPONSE_BYTES, *, failure_output_dir=None):
+        if spec.dataset_id == "11871":
+            diagnostic_roots.append(failure_output_dir)
         rows = response_rows[spec.dataset_id]
         return ({
             "dataset_id": spec.dataset_id,
@@ -227,8 +274,11 @@ def test_capture_persists_latest_common_session_without_formal_credit(tmp_path, 
             "error_class": None,
         }, rows)
 
+    real_fetch = capture._fetch
     monkeypatch.setattr(capture, "_fetch", fake_fetch)
     run_dir, manifest = capture.capture_candidate(dt.date(2026, 11, 17), output_root)
+    assert diagnostic_roots == [run_dir]
+    assert manifest["raw_full_responses_persisted"] is False
 
     stock_artifact = json.loads((run_dir / "listed_stock_daily_bars.json").read_text(encoding="utf-8"))
     calendar_artifact = json.loads((run_dir / "trading_calendar.json").read_text(encoding="utf-8"))
@@ -283,4 +333,42 @@ def test_capture_persists_latest_common_session_without_formal_credit(tmp_path, 
     assert manifest["candidate_feature_inputs"][0]["computed_feature"] is False
     assert quality["daily_bar_rows"] == len(capture.SYMBOLS)
     assert quality["market_data_lag_sessions"] == 1
+
+    class BadTriResponse:
+        status = 200
+        headers = {}
+        body = b"<html>upstream temporarily unavailable</html>"
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_args):
+            return None
+
+        def geturl(self):
+            return capture.DATASETS[2].endpoint
+
+        def read(self, limit):
+            return self.body[:limit]
+
+    monkeypatch.setattr(capture.urllib.request, "urlopen", lambda *_args, **_kwargs: BadTriResponse())
+
+    def fetch_with_bad_tri(spec, max_bytes=capture.MAX_RESPONSE_BYTES, *, failure_output_dir=None):
+        if spec.dataset_id == "11871":
+            return real_fetch(spec, max_bytes, failure_output_dir=failure_output_dir)
+        return fake_fetch(spec, max_bytes, failure_output_dir=failure_output_dir)
+
+    monkeypatch.setattr(capture, "_fetch", fetch_with_bad_tri)
+    failed_dir, failed_manifest = capture.capture_candidate(dt.date(2026, 11, 17), output_root)
+    failed_receipts = json.loads((failed_dir / "source_receipts.json").read_text(encoding="utf-8"))
+    failed_quality = json.loads((failed_dir / "quality_report.json").read_text(encoding="utf-8"))
+    tri_receipt = next(item for item in failed_receipts if item["dataset_id"] == "11871")
+    diagnostic = tri_receipt["decode_failure_diagnostic"]
+    assert (failed_dir / diagnostic["path"]).read_bytes() == BadTriResponse.body
+    assert diagnostic["sha256"] == tri_receipt["response_sha256"]
+    assert failed_manifest["raw_full_responses_persisted"] is True
+    assert failed_manifest["run_status"] == "captured_degraded_candidate_only"
+    assert "no_common_stock_and_index_market_data_date" in failed_manifest["source_errors"]
+    assert failed_manifest["market_data_date"] is None
+    assert failed_quality["daily_bar_rows"] == 0
 

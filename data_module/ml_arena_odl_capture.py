@@ -45,6 +45,7 @@ DATA_PROVIDER = "金融監督管理委員會證券期貨局"
 DATA_OPERATOR = "臺灣證券交易所（TWSE）"
 MAX_RESPONSE_BYTES = 5 * 1024 * 1024
 MAX_TOTAL_RESPONSE_BYTES = 15 * 1024 * 1024
+MAX_TRI_DECODE_DIAGNOSTIC_BYTES = 4096
 MAX_BREADTH_PROJECTION_ROWS = 5000
 MAX_BREADTH_PROJECTION_BYTES = 2 * 1024 * 1024
 HTTP_TIMEOUT_SECONDS = 15
@@ -313,6 +314,8 @@ def _as_decimal_text(value: Any) -> str | None:
 def _fetch(
     spec: DatasetSpec,
     max_bytes: int = MAX_RESPONSE_BYTES,
+    *,
+    failure_output_dir: Path | None = None,
 ) -> tuple[dict[str, Any], list[dict[str, Any]]]:
     started = _now_utc()
     receipt: dict[str, Any] = {
@@ -399,6 +402,24 @@ def _fetch(
             if isinstance(exc, CaptureError) and "位元組預算" in str(exc)
             else type(exc).__name__
         )
+        if isinstance(exc, json.JSONDecodeError) and spec.dataset_id == "11871" and failure_output_dir is not None:
+            diagnostic: dict[str, Any] = {"status": "not_saved", "max_bytes": MAX_TRI_DECODE_DIAGNOSTIC_BYTES}
+            if receipt.get("http_status") == 200 and 0 < len(body) <= MAX_TRI_DECODE_DIAGNOSTIC_BYTES:
+                diagnostic_path = failure_output_dir / "tri_json_decode_failure.bin"
+                try:
+                    with diagnostic_path.open("xb") as handle:
+                        handle.write(body)
+                        handle.flush()
+                        os.fsync(handle.fileno())
+                    saved = diagnostic_path.read_bytes()
+                    if saved != body:
+                        raise OSError("diagnostic readback mismatch")
+                    diagnostic.update(status="saved", path=diagnostic_path.name, bytes=len(saved), sha256=_sha256(saved))
+                except OSError as write_error:
+                    diagnostic.update(status="save_failed", error_class=type(write_error).__name__)
+            else:
+                diagnostic["reason"] = "non_200_empty_or_exceeds_diagnostic_limit"
+            receipt["decode_failure_diagnostic"] = diagnostic
         return receipt, []
 
 
@@ -836,7 +857,10 @@ def capture_candidate(source_date: dt.date, output_root: Path = DEFAULT_OUTPUT_R
             receipt = _not_requested_receipt(spec, "TotalResponseBudgetExceeded")
             rows: list[dict[str, Any]] = []
         else:
-            receipt, rows = _fetch(spec, min(MAX_RESPONSE_BYTES, remaining_bytes))
+            if spec.dataset_id == "11871":
+                receipt, rows = _fetch(spec, min(MAX_RESPONSE_BYTES, remaining_bytes), failure_output_dir=run_dir)
+            else:
+                receipt, rows = _fetch(spec, min(MAX_RESPONSE_BYTES, remaining_bytes))
         receipts.append(receipt)
         total_response_bytes += int(receipt.get("response_bytes") or 0)
         schema_status, missing_fields = _schema_status(spec, rows) if receipt.get("status") == "received" else ("not_checked", [])
@@ -1116,8 +1140,12 @@ def capture_candidate(source_date: dt.date, output_root: Path = DEFAULT_OUTPUT_R
         "symbol_status": symbol_status,
         "source_errors": run_errors,
         "run_status": "captured_candidate_only" if not run_errors else "captured_degraded_candidate_only",
-        "raw_full_responses_persisted": False,
-        "raw_response_handling": "Full response bytes are not persisted. Existing selected source files retain only the fixed cohort; the separate 11549 breadth-input artifact retains only Code and ClosingPrice projections for the latest common market date, with the original full-response hash and receipt.",
+        "raw_full_responses_persisted": any(
+            isinstance(item.get("decode_failure_diagnostic"), dict)
+            and item["decode_failure_diagnostic"].get("status") == "saved"
+            for item in receipts
+        ),
+        "raw_response_handling": "Successful full responses are not persisted. A TRI HTTP 200 JSON decode failure may retain its exact response up to 4096 bytes as diagnostic evidence, bound to the source receipt; it is not market data. Existing selected source files retain only the fixed cohort; the separate 11549 breadth-input artifact retains only Code and ClosingPrice projections for the latest common market date.",
         "candidate_feature_inputs": [{
             "feature_id": "market_breadth_60ma_bp",
             "artifact_filename": "market_breadth_inputs.json",

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from dataclasses import replace
 from datetime import date, datetime, timezone
 from hashlib import sha256
 import json
@@ -11,10 +12,13 @@ from data_module.mops_daily_research_freshness import (
     DIAGNOSTICS_SCHEMA_VERSION,
     SANITIZED_PROJECTION_SCHEMA_VERSION,
     run_mops_daily_freshness_diagnostics,
+    _verified_official_empty,
 )
 from data_module.mops_ezsearch_statement_availability import (
+    MOPS_EZSEARCH_QUERY_URL,
     MOPS_MARKETS,
     MOPS_STATEMENT_ITEMS,
+    MOPSQueryAttempt,
     MOPSQueryResult,
 )
 
@@ -176,6 +180,52 @@ def test_non_success_source_status_is_capture_failure_not_empty_success(
     assert res.run_status == "capture_failed"
     projection = json.loads(res.sanitized_projection_path.read_text(encoding="utf-8"))
     assert projection["blockers"] == ["mops_capture_failed"]
+
+
+def test_exact_official_empty_is_preserved_and_unverified_fail_stays_blocked(tmp_path: Path) -> None:
+    raw = '\n{"data":[],"message":["查無公告資料"],"status":"fail"}\n'.encode('utf-8')
+    canonical = json.dumps(json.loads(raw), ensure_ascii=False, sort_keys=True, separators=(',', ':')).encode('utf-8')
+    results = _full_success_matrix(0)
+    first = results[0]
+    attempt = MOPSQueryAttempt(
+        attempt_number=1, started_at_utc='2026-07-28T04:00:00+00:00',
+        completed_at_utc='2026-07-28T04:00:01+00:00', source_status='fail',
+        http_status=200, response_url=MOPS_EZSEARCH_QUERY_URL,
+        raw_body_prefix=raw, raw_body_bytes_read=len(raw), raw_body_hash_scope='full_body',
+        raw_body_sha256=sha256(raw).hexdigest(),
+    )
+    results[0] = MOPSQueryResult(
+        market=first.market, announcement_item=first.announcement_item, rows=(),
+        response_sha256=sha256(canonical).hexdigest(), source_status='fail',
+        query_start_date=date(2026, 7, 27), query_end_date=date(2026, 7, 28),
+        attempts=(attempt,),
+    )
+    res = run_mops_daily_freshness_diagnostics(
+        start_date=date(2026, 7, 27), end_date=date(2026, 7, 28),
+        output_root=tmp_path, query_results=results, captured_at='2026-07-28T12:00:00+08:00',
+    )
+    assert res.run_status == 'observed_empty'
+    artifact = json.loads(res.artifact_path.read_text(encoding='utf-8'))
+    assert artifact['query_manifest'][0]['source_status'] == 'fail'
+    proof = artifact['query_matrix_diagnostics']['verified_official_empty_evidence'][0]
+    import base64
+    assert base64.b64decode(proof['raw_body_base64']) == raw
+    assert proof['raw_body_sha256'] == sha256(raw).hexdigest()
+    assert artifact['safety_boundary']['formal_oos_allowed'] is False
+    for altered in (
+        replace(attempt, http_status=503),
+        replace(attempt, response_url='https://example.com/'),
+        replace(attempt, raw_body_sha256='0' * 64),
+        replace(attempt, raw_body_hash_scope='prefix'),
+        replace(attempt, raw_body_prefix=b'{"status":"fail"}'),
+    ):
+        assert not _verified_official_empty(
+            replace(results[0], attempts=(altered,)),
+            start_date=date(2026, 7, 27), end_date=date(2026, 7, 28),
+        )
+    assert not _verified_official_empty(
+        results[0], start_date=date(2026, 7, 26), end_date=date(2026, 7, 28),
+    )
 
 
 @pytest.mark.parametrize(

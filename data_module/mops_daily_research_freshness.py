@@ -8,6 +8,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from datetime import date, datetime, timezone
 from hashlib import sha256
+import base64
 import json
 import os
 from pathlib import Path
@@ -16,6 +17,7 @@ from typing import Any, Mapping, Sequence
 
 from data_module.config import TWStockConfig
 from data_module.mops_ezsearch_statement_availability import (
+    MOPS_EZSEARCH_QUERY_URL,
     MOPS_EZSEARCH_URL,
     MOPS_MARKETS,
     MOPS_STATEMENT_AVAILABILITY_SOURCE,
@@ -166,7 +168,7 @@ def run_mops_daily_freshness_diagnostics(
 
     # 3. 檢查矩陣完整性與每筆 query manifest 的 fail-closed contract。
     try:
-        matrix_diagnostics = _validate_query_matrix(actual_results)
+        matrix_diagnostics = _validate_query_matrix(actual_results, start_date=start_date, end_date=end_date)
     except ValueError as exc:
         return _write_failure_run(
             safe_root=safe_root,
@@ -831,6 +833,9 @@ def _parse_iso_timestamp(text: str) -> datetime:
 
 def _validate_query_matrix(
     results: Sequence[MOPSQueryResult],
+    *,
+    start_date: date,
+    end_date: date,
 ) -> dict[str, Any]:
     expected_keys = {
         (market, item)
@@ -838,6 +843,8 @@ def _validate_query_matrix(
         for item in MOPS_STATEMENT_ITEMS
     }
     actual_keys: list[tuple[str, str]] = []
+    official_empty_keys: list[str] = []
+    official_empty_evidence: list[dict[str, Any]] = []
     for result in results:
         key = (result.market, result.announcement_item)
         if result.market not in MOPS_MARKETS:
@@ -847,7 +854,18 @@ def _validate_query_matrix(
                 f"unsupported MOPS statement item: {result.announcement_item}"
             )
         if result.source_status != "success":
-            raise ValueError(f"MOPS query returned non-success status for {key}")
+            if not _verified_official_empty(result, start_date=start_date, end_date=end_date):
+                raise ValueError(f"MOPS query returned non-success status for {key}")
+            official_empty_keys.append(f"{result.market}:{result.announcement_item}")
+            attempt = result.attempts[0]
+            official_empty_evidence.append({
+                "market": result.market, "announcement_item": result.announcement_item,
+                "query_start_date": start_date.isoformat(), "query_end_date": end_date.isoformat(),
+                "response_url": attempt.response_url, "http_status": attempt.http_status,
+                "completed_at_utc": attempt.completed_at_utc,
+                "raw_body_sha256": attempt.raw_body_sha256,
+                "raw_body_base64": base64.b64encode(attempt.raw_body_prefix).decode("ascii"),
+            })
         if not _SHA256_PATTERN.fullmatch(result.response_sha256):
             raise ValueError(f"MOPS query response SHA-256 is invalid for {key}")
         if len(result.rows) >= 1000:
@@ -868,7 +886,39 @@ def _validate_query_matrix(
         "actual_query_count": len(results),
         "missing_keys": missing_keys,
         "duplicate_keys": duplicate_keys,
+        "verified_official_empty_keys": sorted(official_empty_keys),
+        "verified_official_empty_evidence": official_empty_evidence,
     }
+
+
+def _verified_official_empty(result: MOPSQueryResult, *, start_date: date, end_date: date) -> bool:
+    """只接受可重驗原文的官方無公告，不將一般 fail 當成空成功。"""
+    if (result.source_status != "fail" or result.rows or result.query_start_date != start_date
+        or result.query_end_date != end_date or len(result.attempts) != 1):
+        return False
+    attempt = result.attempts[0]
+    raw = attempt.raw_body_prefix
+    if (attempt.http_status != 200 or attempt.source_status != "fail"
+        or attempt.response_url != MOPS_EZSEARCH_QUERY_URL
+        or attempt.raw_body_hash_scope != "full_body" or not raw or len(raw) > 4096
+        or len(raw) != attempt.raw_body_bytes_read
+        or sha256(raw).hexdigest() != attempt.raw_body_sha256):
+        return False
+    try:
+        def unique_pairs(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+            value: dict[str, Any] = {}
+            for key, item in pairs:
+                if key in value:
+                    raise ValueError("duplicate_json_key")
+                value[key] = item
+            return value
+        payload = json.loads(raw.decode("utf-8-sig"), object_pairs_hook=unique_pairs)
+    except (ValueError, UnicodeError):
+        return False
+    if payload != {"data": [], "message": ["查無公告資料"], "status": "fail"}:
+        return False
+    canonical = json.dumps(payload, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+    return sha256(canonical.encode("utf-8")).hexdigest() == result.response_sha256
 
 
 def _comparison_identity(

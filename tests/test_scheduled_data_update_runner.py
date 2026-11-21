@@ -1266,6 +1266,31 @@ def test_quick_update_reports_candidate_step_when_candidate_path_is_configured(
     assert [record["status"] for record in history_records] == ["running", "passed"]
 
 
+def test_tdcc_retry_uses_prior_official_session_and_existing_candidate(tmp_path: Path) -> None:
+    import sqlite3
+
+    candidate = tmp_path / "candidate.sqlite"
+    with sqlite3.connect(candidate) as connection:
+        connection.execute("CREATE TABLE tdcc_shareholding (decision_date TEXT)")
+        connection.execute("INSERT INTO tdcc_shareholding VALUES ('2026-11-06')")
+    records = [
+        {"date_str": "2026-11-12", "is_trading_day": True},
+        {"date_str": "2026-11-13", "is_trading_day": True},
+        {"date_str": "2026-11-19", "is_trading_day": True},
+    ]
+    due, reason = runner._tdcc_retry_due(run_date=date(2026, 11, 19), candidate_db_path=candidate, calendar_records=records)
+    assert due is True and "prior_session=20261113" in reason
+    with sqlite3.connect(candidate) as connection:
+        connection.execute("INSERT INTO tdcc_shareholding VALUES ('2026-11-13')")
+    due, _ = runner._tdcc_retry_due(run_date=date(2026, 11, 19), candidate_db_path=candidate, calendar_records=records)
+    assert due is False
+    with sqlite3.connect(candidate) as connection:
+        connection.execute("INSERT INTO tdcc_shareholding VALUES ('2027-01-01')")
+    assert runner._tdcc_retry_due(run_date=date(2026, 11, 19), candidate_db_path=candidate, calendar_records=records) == (False, "candidate_date_in_future")
+    assert runner._tdcc_retry_due(run_date=date(2026, 11, 19), candidate_db_path=candidate, calendar_records=records[-1:]) == (False, "prior_official_session_unavailable")
+    assert runner._tdcc_retry_due(run_date=date(2026, 11, 23), candidate_db_path=None, calendar_records=[]) == (True, "scheduled_monday")
+
+
 def test_quick_update_releases_capacity_reservation_after_service_exception(
     tmp_path, monkeypatch
 ) -> None:

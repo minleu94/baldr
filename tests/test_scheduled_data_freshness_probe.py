@@ -2,9 +2,11 @@ from __future__ import annotations
 
 import json
 import hashlib
+import os
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 import sqlite3
+import subprocess
 
 import pytest
 
@@ -1313,6 +1315,41 @@ def test_quick_status_link_is_rejected_before_read(tmp_path):
 
     assert binding["binding_status"] == "unverified"
     assert binding["binding_reason"] == "receipt_path_contains_link"
+
+
+def test_quick_receipt_reader_allows_only_configured_repository_output_junction(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    if os.name != "nt":
+        pytest.skip("repository output mount-point junction requires Windows")
+    repository = tmp_path / "repo"
+    repository.mkdir()
+    storage = tmp_path / "owner-configured-storage"
+    completed = subprocess.run(
+        ["cmd.exe", "/d", "/c", "mklink", "/J", str(repository / "output"), str(storage)],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        check=False,
+    )
+    if completed.returncode != 0:
+        output = f"{completed.stdout}\n{completed.stderr}".casefold()
+        if any(marker in output for marker in ("access is denied", "privilege", "requires elevation")):
+            pytest.skip(f"junction creation unavailable: {output.strip()}")
+        pytest.fail(f"junction command failed: {output.strip()}")
+
+    logical_path = repository / "output" / "research" / "capture.json"
+    physical_path = storage / "research" / "capture.json"
+    physical_path.parent.mkdir(parents=True)
+    physical_path.write_bytes(b'{"status":"captured"}\n')
+    monkeypatch.setattr(probe, "REPO_ROOT", repository)
+
+    resolved = probe._assert_quick_receipt_path_no_link(logical_path)
+
+    assert resolved == physical_path.resolve()
+    assert probe._read_bounded_regular_file(logical_path, max_bytes=1024) == physical_path.read_bytes()
 
 
 def test_freshness_wrapper_passes_canonical_quick_status_path():

@@ -41,6 +41,11 @@ from app_module.update_status_history import (
 )
 from scripts.scheduled.scheduled_clock import scheduled_now
 from scripts.scheduled.daily_operations_receipt import code_version, write_terminal_receipt
+from runtime.repository_output import (
+    RepositoryOutputBoundaryError,
+    is_repository_output_path,
+    resolve_repository_output_path,
+)
 
 
 DAILY_DATA_CUTOFF_TIMEZONE = "America/Los_Angeles"
@@ -107,6 +112,16 @@ def _stat_identity(info: os.stat_result) -> tuple[int, int, int, int, int]:
 
 def _assert_quick_receipt_path_no_link(path: Path) -> Path:
     absolute = Path(os.path.abspath(os.fspath(path)))
+    try:
+        if is_repository_output_path(absolute, repository_root=REPO_ROOT):
+            # The configured repository output mount is the only permitted
+            # reparse point; the shared boundary resolver rejects inner links.
+            return resolve_repository_output_path(
+                absolute,
+                repository_root=REPO_ROOT,
+            )
+    except RepositoryOutputBoundaryError as exc:
+        raise _QuickReceiptReadError("receipt_path_contains_link") from exc
     for candidate in reversed([*absolute.parents, absolute]):
         try:
             info = candidate.lstat()
@@ -1569,7 +1584,7 @@ def _phase3c_candidate_statuses(
                     }
                 ),
             ),
-            "baldr-data-update-quick-daily",
+            "baldr-data-update-quick-daily + baldr-credit-candidate-preopen-retry",
         ),
         (
             "tdcc_shareholding",
@@ -1582,7 +1597,7 @@ def _phase3c_candidate_statuses(
                     }
                 ),
             ),
-            "baldr-data-update-quick-daily (Monday latest snapshot only)",
+            "baldr-data-update-quick-daily (Monday or verified prior-week stale retry)",
         ),
     )
     statuses: list[dict[str, Any]] = []

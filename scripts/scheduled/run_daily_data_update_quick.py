@@ -49,6 +49,46 @@ from scripts.scheduled.scheduled_clock import scheduled_now
 StepAction = Callable[[], dict[str, Any]]
 
 
+def _tdcc_retry_due(
+    *, run_date: date, candidate_db_path: Path | None, calendar_records: list[dict[str, Any]],
+) -> tuple[bool, str]:
+    """週一照常抓；其餘日僅在已知前週官方 session 的候選資料落後時補試。"""
+    if run_date.weekday() == 0:
+        return True, "scheduled_monday"
+    if candidate_db_path is None or not candidate_db_path.is_file():
+        return False, "candidate_database_unavailable"
+    week_start = run_date - timedelta(days=run_date.weekday())
+    sessions: list[date] = []
+    for item in calendar_records:
+        if item.get("is_trading_day") is not True:
+            continue
+        try:
+            day = date.fromisoformat(str(item.get("date_str")))
+        except ValueError:
+            return False, "official_calendar_invalid"
+        if day < week_start:
+            sessions.append(day)
+    if not sessions:
+        return False, "prior_official_session_unavailable"
+    expected = max(sessions).strftime("%Y%m%d")
+    try:
+        uri = candidate_db_path.resolve(strict=True).as_uri() + "?mode=ro"
+        with sqlite3.connect(uri, uri=True) as connection:
+            connection.execute("PRAGMA query_only=ON")
+            row = connection.execute(
+                'SELECT MAX(REPLACE("decision_date", \'-\', \'\')) FROM tdcc_shareholding'
+            ).fetchone()
+        latest = None if not row or row[0] is None else str(row[0])
+        if latest is not None and (len(latest) != 8 or not latest.isdigit()):
+            return False, "candidate_date_invalid"
+        if latest is not None:
+            if datetime.strptime(latest, "%Y%m%d").date() > run_date:
+                return False, "candidate_date_in_future"
+    except (OSError, ValueError, sqlite3.Error):
+        return False, "candidate_database_unreadable"
+    return (latest is None or latest < expected), f"prior_session={expected};latest={latest or 'none'}"
+
+
 def _parse_date(value: object) -> datetime | None:
     if value is None:
         return None
@@ -744,8 +784,23 @@ def _publish_quick_daily_price_source_bundle(
             and candidate.get("schema_version") == schema_version
         ):
             descriptors[source_id] = candidate
-    if not descriptors:
-        return {"status": "unknown", "reason_code": "captured_publication_descriptors_missing"}
+    required_source_ids = {source_id for source_id, _ in expected.values()}
+    if set(descriptors) != required_source_ids:
+        missing = sorted(required_source_ids - set(descriptors))
+        return {
+            "status": "unknown",
+            "reason_code": "market_publication_descriptors_missing:" + ",".join(missing),
+        }
+    index_steps = [step for step in steps if step.get("name") == "sync_market_index_to_sqlite"]
+    index_result = index_steps[0].get("result") if len(index_steps) == 1 else None
+    index_observation = index_result.get("row_evidence") if isinstance(index_result, Mapping) else None
+    if not isinstance(index_observation, Mapping) or index_observation.get("status") != "captured":
+        return {"status": "unknown", "reason_code": "taiex_publication_descriptor_missing"}
+    normalized_index = {
+        "status": "captured",
+        "relative_path": index_observation.get("relative_path"),
+        "sha256": index_observation.get("sha256"),
+    }
     try:
         from data_module.daily_price_source_bundle import (
             publish_daily_price_source_bundle,
@@ -759,6 +814,7 @@ def _publish_quick_daily_price_source_bundle(
             completed_at=completed_at.isoformat(),
             quick_status=quick_status,
             descriptors=descriptors,
+            taiex_observation=normalized_index,
         )
     except Exception as exc:  # noqa: BLE001 - bundle 是觀測索引，不改核心更新結果
         return {
@@ -1839,6 +1895,8 @@ def main(argv: list[str] | None = None) -> int:
             name="sync_broker_branch_to_sqlite",
             action=lambda: service.sync_source_to_sqlite("broker_branch_files", start_date, end_date),
         )
+    tdcc_refresh_due = run_date.weekday() == 0
+    tdcc_due_reason = "scheduled_monday" if tdcc_refresh_due else "candidate_update_not_run"
     if args.skip_candidate_update:
         steps.append(
             {
@@ -1870,6 +1928,10 @@ def main(argv: list[str] | None = None) -> int:
                 }
             )
         else:
+            tdcc_refresh_due, tdcc_due_reason = _tdcc_retry_due(
+                run_date=run_date, candidate_db_path=candidate_db_path,
+                calendar_records=calendar_records,
+            )
             failed = _run_step(
                 steps=steps,
                 name="update_phase3c_candidate_sources",
@@ -1878,17 +1940,22 @@ def main(argv: list[str] | None = None) -> int:
                     end_date=end_date,
                     sources=(
                         ("institutional", "credit", "tdcc")
-                        if run_date.weekday() == 0
+                        if tdcc_refresh_due
                         else ("institutional", "credit")
                     ),
-                    include_latest_tdcc_snapshot=run_date.weekday() == 0,
+                    include_latest_tdcc_snapshot=tdcc_refresh_due,
                     allow_online_calendar_probe=allow_calendar_online_probe,
                     calendar=calendar,
                     progress_callback=None,
                 ),
                 warning_only=True,
             )
-    if run_date.weekday() == 0:
+            steps[-1]["tdcc_schedule"] = {
+                "include_latest_snapshot": tdcc_refresh_due,
+                "reason": tdcc_due_reason,
+                "retry_scope": "latest_candidate_only",
+            }
+    if tdcc_refresh_due:
         if _candidate_tdcc_capture_ready(steps):
             capture_started_at = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%fZ")
             tdcc_capture_id = f"{capture_started_at}-quick-{run_id}-{uuid4().hex}"

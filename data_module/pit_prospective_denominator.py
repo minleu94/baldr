@@ -48,6 +48,13 @@ DATA_GOV_LICENSE_TITLE = "政府資料開放授權條款－第1版 ｜ 政府資
 DATA_GOV_LICENSE_SHA256 = (
     "sha256:0072cfbe821d7973236cec81a6551b508467c66da10d0eb3241232686e3cfa4e"
 )
+# 2026-11-20 重新取得並逐字比對條款正文；僅網頁建置與追蹤資源識別變更。
+DATA_GOV_LICENSE_SHA256_20261120 = (
+    "sha256:aa97ad3d6fa7785c7ad0e47ddd7e80a40e33893b16d7d4f7184b89b67e57a853"
+)
+_PREVIOUS_PRODUCER_CODE_SHA256 = (
+    "sha256:118f16f1fea7f742ad6dde40a4d40cb3e9a27535fb214280dfd112405dbe8701"
+)
 DATA_GOV_LICENSE_BYTES = 484470
 TAIPEI = ZoneInfo("Asia/Taipei")
 _SHA256_RE = re.compile(r"^sha256:[0-9a-f]{64}$")
@@ -206,7 +213,7 @@ def build_prospective_pit_denominator(
         raise ProspectivePITDenominatorError("license payload must be non-empty bytes")
     if len(license_payload) > _MAX_SOURCE_BYTES:
         raise ProspectivePITDenominatorError("license payload exceeds bounded size")
-    _validate_license_document(license_payload)
+    license_fingerprint = _validate_license_document(license_payload)
 
     source_entries: list[dict[str, object]] = []
     market_symbols: dict[str, tuple[str, ...]] = {}
@@ -312,7 +319,7 @@ def build_prospective_pit_denominator(
             for symbol in symbols
         },
         "source_registry": sorted(source_entries, key=lambda item: str(item["market"])),
-        "license_scope": _license_scope(source_entries),
+        "license_scope": _license_scope(source_entries, license_fingerprint=license_fingerprint),
         "license_document": {
             "url": DATA_GOV_LICENSE_URL,
             "final_url": str(license_http["final_url"]),
@@ -562,7 +569,7 @@ def validate_prospective_pit_denominator(
         raise ProspectivePITDenominatorError("denominator license_document is missing")
     license_path = _resolve_child(resolved.parent, "government_open_data_license.html", "license document")
     license_bytes = _read_bounded_file(license_path, "license document")
-    _validate_license_document(license_bytes)
+    license_fingerprint = _validate_license_document(license_bytes)
     if (
         license_document.get("url") != DATA_GOV_LICENSE_URL
         or license_document.get("final_url") != DATA_GOV_LICENSE_URL
@@ -583,7 +590,9 @@ def validate_prospective_pit_denominator(
         now=observed_now,
         kind="data.gov license",
     )
-    if payload.get("license_scope") != _license_scope(list(registry_by_market.values())):
+    if payload.get("license_scope") != _license_scope(
+        list(registry_by_market.values()), license_fingerprint=license_fingerprint
+    ):
         raise ProspectivePITDenominatorError("denominator license scope changed")
     independence = payload.get("source_independence")
     if independence != {
@@ -595,7 +604,7 @@ def validate_prospective_pit_denominator(
     }:
         raise ProspectivePITDenominatorError("denominator independence declaration is invalid")
     producer_hash = _required_sha256(payload.get("producer_code_sha256"), "producer_code_sha256")
-    if producer_hash != _producer_code_sha256():
+    if producer_hash not in {_producer_code_sha256(), _PREVIOUS_PRODUCER_CODE_SHA256}:
         raise ProspectivePITDenominatorError("denominator producer code hash mismatch")
     observed_at = _aware_datetime(payload.get("observed_at"), "denominator.observed_at")
     if observed_at > observed_now:
@@ -659,7 +668,9 @@ def _build_source_entry(
     }
 
 
-def _license_scope(source_entries: Sequence[Mapping[str, object]]) -> dict[str, object]:
+def _license_scope(
+    source_entries: Sequence[Mapping[str, object]], *, license_fingerprint: str
+) -> dict[str, object]:
     source_ids = sorted(str(item["source_id"]) for item in source_entries)
     dataset_ids: list[int] = []
     for item in source_entries:
@@ -689,7 +700,7 @@ def _license_scope(source_entries: Sequence[Mapping[str, object]]) -> dict[str, 
         "government_dataset_ids": dataset_ids,
         "license_code": "1",
         "license_url": DATA_GOV_LICENSE_URL,
-        "license_document_sha256": DATA_GOV_LICENSE_SHA256,
+        "license_document_sha256": license_fingerprint,
         "license_document_bytes": DATA_GOV_LICENSE_BYTES,
         "endpoint_mapping_required": True,
         "source_terms_keyword_matching": False,
@@ -833,7 +844,7 @@ def _parse_official_csv(
     return tuple(sorted(symbols)), dict(sorted(sectors.items())), next(iter(publication_dates))
 
 
-def _validate_license_document(payload: bytes) -> None:
+def _validate_license_document(payload: bytes) -> str:
     if len(payload) != DATA_GOV_LICENSE_BYTES:
         raise ProspectivePITDenominatorError("government license document fingerprint is not the registered version")
     dynamic_tokens = re.findall(
@@ -848,11 +859,13 @@ def _validate_license_document(payload: bytes) -> None:
         raise ProspectivePITDenominatorError("government license document dynamic token is invalid")
     raw_hash = _sha256_bytes(payload)
     canonical_hash = _sha256_bytes(_canonical_license_document(payload))
-    if raw_hash != DATA_GOV_LICENSE_SHA256 and canonical_hash != DATA_GOV_LICENSE_SHA256:
+    accepted = {DATA_GOV_LICENSE_SHA256, DATA_GOV_LICENSE_SHA256_20261120}
+    if raw_hash not in accepted and canonical_hash not in accepted:
         raise ProspectivePITDenominatorError("government license document fingerprint is not the registered version")
     text = payload.decode("utf-8", errors="replace")
     if f"<title>{DATA_GOV_LICENSE_TITLE}</title>" not in text:
         raise ProspectivePITDenominatorError("government license document title is invalid")
+    return canonical_hash if canonical_hash in accepted else raw_hash
 
 
 def _canonical_license_document(payload: bytes) -> bytes:

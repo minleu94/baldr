@@ -13,10 +13,12 @@ import argparse
 from datetime import date, datetime, timezone
 import json
 from pathlib import Path
+import socket
 import sys
 import tempfile
+import time
 from typing import Any
-from urllib.error import HTTPError
+from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
@@ -125,8 +127,19 @@ def _fetch_one(
             "Accept-Language": "zh-TW,zh;q=0.9,en;q=0.7",
         },
     )
+    dns_retry_count = 0
     try:
-        with opener(request, timeout=timeout_seconds) as response:
+        try:
+            response_context = opener(request, timeout=timeout_seconds)
+        except URLError as error:
+            # 僅重試 DNS 查詢失敗；HTTP 與內容驗證錯誤維持阻擋，
+            # 不重用第一次嘗試的回應。
+            if isinstance(error, HTTPError) or not isinstance(error.reason, socket.gaierror):
+                raise
+            dns_retry_count = 1
+            time.sleep(1.0)
+            response_context = opener(request, timeout=timeout_seconds)
+        with response_context as response:
             body = response.read(MAX_BYTES + 1)
             if not isinstance(body, bytes):
                 body = bytes(body)
@@ -151,11 +164,14 @@ def _fetch_one(
                 "http_date": http_date or None,
                 "http_last_modified": last_modified or None,
                 "captured_at": completed_at,
+                "dns_retry_count": dns_retry_count,
             }
     except HTTPError as error:
-        raise RuntimeError(f"{kind} HTTP {error.code}") from error
+        raise RuntimeError(f"{kind} HTTP {error.code}; dns_retries={dns_retry_count}") from error
     except Exception as error:
-        raise RuntimeError(f"{kind} failed: {type(error).__name__}: {error}") from error
+        raise RuntimeError(
+            f"{kind} failed: {type(error).__name__}: {error}; dns_retries={dns_retry_count}"
+        ) from error
 
 
 def _require_output_root(path: Path) -> None:

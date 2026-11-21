@@ -64,14 +64,14 @@ def test_natural_capture_taxonomy_validation_uses_post_capture_clock_and_nonzero
 def test_postcutoff_history_calendar_cannot_probe_network(tmp_path, monkeypatch):
     calls = []
 
-    def classify(self, target_date, allow_online_probe=True):
-        calls.append(allow_online_probe)
+    def classify(self, target_date, allow_online_probe=True, *, observation_clock=None):
+        calls.append((allow_online_probe, observation_clock))
         return None, "missing_official_cache"
 
     monkeypatch.setattr(sidecar_runner.OfficialTradingCalendar, "is_official_trading_day", classify)
     calendar = sidecar_runner._OfflinePITHistoryCalendar(db_path=tmp_path / "market.db")
     assert calendar.is_official_trading_day(date(2026, 9, 29)) == (None, "missing_official_cache")
-    assert calls == [False]
+    assert calls == [(False, None)]
 
 
 def test_scheduled_taxonomy_config_is_live_bounded_and_never_formally_self_accepted():

@@ -295,6 +295,39 @@ def test_license_fingerprint_canonicalizes_only_one_cloudflare_email_token(
         denominator._validate_license_document(bad_payload)
 
 
+def test_reviewed_license_revision_is_pinned_and_tampering_is_rejected(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    arguments = _inputs(monkeypatch)
+    revision = bytes(arguments["license_payload"]).replace(b"<html>", b"<htmL>")
+    revision_hash = "sha256:" + hashlib.sha256(revision).hexdigest()
+    monkeypatch.setattr(denominator, "DATA_GOV_LICENSE_SHA256_20261120", revision_hash)
+    arguments["license_payload"] = revision
+    arguments["output_dir"] = tmp_path / "reviewed-revision"
+    result = build_prospective_pit_denominator(**arguments)
+    assert result["license_scope"]["license_document_sha256"] == revision_hash
+    validate_prospective_pit_denominator(tmp_path / "reviewed-revision" / "denominator.json", now=NOW)
+    tampered = revision.replace(b"test-license", b"test-licensE")
+    with pytest.raises(ProspectivePITDenominatorError, match="license document fingerprint"):
+        denominator._validate_license_document(tampered)
+
+
+def test_previous_producer_hash_remains_valid_but_unknown_hash_is_rejected(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    arguments = _inputs(monkeypatch)
+    arguments["output_dir"] = tmp_path / "legacy-producer"
+    monkeypatch.setattr(denominator, "_producer_code_sha256", lambda: "sha256:" + "a" * 64)
+    monkeypatch.setattr(denominator, "_PREVIOUS_PRODUCER_CODE_SHA256", "sha256:" + "a" * 64)
+    build_prospective_pit_denominator(**arguments)
+    monkeypatch.setattr(denominator, "_producer_code_sha256", lambda: "sha256:" + "b" * 64)
+    path = tmp_path / "legacy-producer" / "denominator.json"
+    validate_prospective_pit_denominator(path, now=NOW)
+    monkeypatch.setattr(denominator, "_PREVIOUS_PRODUCER_CODE_SHA256", "sha256:" + "c" * 64)
+    with pytest.raises(ProspectivePITDenominatorError, match="producer code hash mismatch"):
+        validate_prospective_pit_denominator(path, now=NOW)
+
+
 def test_denominator_rejects_coverage_start_before_latest_capture(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,

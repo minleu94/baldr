@@ -358,6 +358,42 @@ def _isolate_environment(monkeypatch, tmp_path: Path) -> None:
         "_run_recommendation_body_result",
         _fake_recommendation_body_result,
     )
+    quick_observation = {
+        "status": "ready", "reason": "fixture_bundle_pinned",
+        "source_consumption_proven": False, "historical_pit_eligible": False,
+        "training_eligible": False,
+        "quick_run_id": "quick-fixture", "completed_at": "2026-09-21T16:00:00+00:00",
+        "reference": {"relative_path": "scheduled/daily_price_source_bundles/runs/quick-fixture/example.json",
+                      "sha256": "sha256:" + "a" * 64},
+        "source_date": "20260921",
+        "source_families": ["tpex.daily_close_quotes", "twse.mi_index.daily_price", "twse.taiex.market_index"],
+        "database_identity": {"device": 1, "inode": 2},
+    }
+    monkeypatch.setattr(
+        run_scheduled_recommendation_snapshot,
+        "_observe_quick_source_bundle_before_invocation",
+        lambda **_: dict(quick_observation),
+    )
+
+    def verify_quick(**kwargs):
+        assert kwargs["data_as_of_date"] == "2026-09-21"
+        assert "2330" in kwargs["requested_symbols"]
+        return {
+            "quick_run_id": "quick-fixture",
+            "bundle_reference": dict(quick_observation["reference"]),
+            "source_date": "20260921",
+            "database_identity": dict(quick_observation["database_identity"]),
+            "verified_stock_row_count": len(kwargs["requested_symbols"]),
+            "verified_index_source_date": "20260921",
+            "source_families": list(quick_observation["source_families"]),
+            "source_consumption_proven": True,
+        }
+
+    monkeypatch.setattr(
+        run_scheduled_recommendation_snapshot,
+        "_verify_quick_bundle_consumed_by_recommendation",
+        verify_quick,
+    )
     clock_reads = 0
 
     def scheduled_clock() -> datetime:
@@ -592,6 +628,9 @@ def test_scheduled_recommendation_snapshot_saves_result_and_status(
     assert payload["auto_trading"] is False
     assert payload["lifecycle_action"] is False
     assert payload["confirm"] is False
+    assert payload["quick_bundle_observation"]["source_consumption_proven"] is True
+    assert payload["quick_bundle_observation"]["consumption_identity"]["quick_run_id"] == "quick-fixture"
+    assert payload["quick_bundle_observation"]["historical_pit_eligible"] is False
     assert payload["evidence_identity"]["strategy_version_id"] == "scheduled-recommendation-default-v1"
     assert payload["evidence_identity"]["cost_model_id"] == "gross-close-to-close-no-cost-v1"
     assert payload["evidence_identity"]["benchmark_id"] == "TAIEX"
@@ -622,6 +661,8 @@ def test_scheduled_recommendation_snapshot_saves_result_and_status(
     assert result_config["universe_id"] == saved.context.universe_identity.universe_id
     assert result_config["cost_model_id"] == saved.context.evidence_identity.cost_model_id
     assert result_config["decision_date"] == "2026-09-22"
+    assert result_config["quick_bundle_consumption"]["quick_run_id"] == "quick-fixture"
+    assert result_config["quick_bundle_consumption"]["source_consumption_proven"] is True
     assert saved.context.created_at == _CREATED_AT
     assert saved.context.available_at == _AVAILABLE_AT
     assert saved.context.decision_at == _DECISION_AT
@@ -635,6 +676,43 @@ def test_scheduled_recommendation_snapshot_saves_result_and_status(
     )
     assert len(capture_event.details["screening_matrix"]) == 2
     assert capture_event.details["why_not_payload"]
+
+
+def test_recommendation_snapshot_fails_closed_before_execution_without_quick_sources(
+    tmp_path: Path, monkeypatch,
+) -> None:
+    monkeypatch.setattr(
+        run_scheduled_recommendation_snapshot,
+        "_observe_quick_source_bundle_before_invocation",
+        lambda **_: {
+            "status": "unknown", "reason": "quick_bundle_missing_required_market_or_index_source",
+            "source_consumption_proven": False, "historical_pit_eligible": False,
+            "training_eligible": False,
+        },
+    )
+    def forbidden(*_args, **_kwargs):
+        raise AssertionError("推薦不可在 Quick 來源缺件時執行")
+    monkeypatch.setattr(run_scheduled_recommendation_snapshot.RecommendationService,
+                        "execute_recommendation", forbidden)
+    output_root = tmp_path / "output"
+    result = run_scheduled_recommendation_snapshot.main([
+        "--data-root", str(tmp_path / "data"), "--output-root", str(output_root),
+        "--max-stocks", "25", "--top-n", "5",
+    ])
+    payload = json.loads((output_root / "scheduled" / "recommendation_snapshot" / "latest_status.json").read_text(encoding="utf-8"))
+    assert result == 1
+    assert payload["status"] == "failed"
+    assert "quick_bundle_required_sources_not_ready" in payload["error"]
+
+
+def test_quick_bundle_consumption_accepts_typed_context_iso_date_string() -> None:
+    assert run_scheduled_recommendation_snapshot._format_recommendation_as_of_date(
+        "2026-09-21"
+    ) == "20260921"
+    with pytest.raises(ValueError, match="recommendation_as_of_date_invalid"):
+        run_scheduled_recommendation_snapshot._format_recommendation_as_of_date(
+            "2026-9-21"
+        )
 
 
 def test_paper_frozen_export_is_opt_in_verified_and_create_only(

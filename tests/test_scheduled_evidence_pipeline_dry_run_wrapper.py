@@ -247,6 +247,25 @@ def test_blocked_snapshot_reports_dependency_without_claiming_engineering_failur
     assert observed["writes_evidence_db"] is False
 
 
+def test_failed_snapshot_status_is_reported_before_success_only_identity_fields(
+    tmp_path, monkeypatch,
+):
+    now, path, payload, _ = _binding_fixture(tmp_path, monkeypatch)
+    payload.update({
+        "status": "failed",
+        "writes_recommendation_result": False,
+        "writes_evidence_db": False,
+    })
+    path.write_text(json.dumps(payload), encoding="utf-8")
+    with pytest.raises(
+        ValueError,
+        match="scheduled_recommendation_status_not_passed:failed",
+    ):
+        run_scheduled_evidence_pipeline_dry_run._scheduled_recommendation_binding(
+            tmp_path, decision_date="2026-09-29", observed_at=now,
+        )
+
+
 @pytest.mark.parametrize("changes", [
     {"decision_date": "2026-09-28"}, {"status": "running"},
     {"writes_recommendation_result": False}, {"output_root": "other-root"},

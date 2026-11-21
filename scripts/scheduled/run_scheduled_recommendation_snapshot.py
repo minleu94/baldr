@@ -8,6 +8,7 @@ from decimal import Decimal
 import hashlib
 import json
 import os
+import sqlite3
 import sys
 import tempfile
 from pathlib import Path
@@ -167,6 +168,189 @@ def _canonical_json_sha256(value: Mapping[str, Any]) -> str:
     return "sha256:" + hashlib.sha256(_canonical_json(value).encode("utf-8")).hexdigest()
 
 
+def _observe_quick_source_bundle_before_invocation(
+    *, output_root: Path, data_root: Path, database_path: Path, invocation_started_at: datetime,
+) -> dict[str, Any]:
+    """記錄執行前的 Quick 索引，不能把同時存在說成推薦已消費。"""
+    result: dict[str, Any] = {
+        "schema_version": "recommendation-quick-bundle-observation.v1",
+        "status": "unknown", "source_consumption_proven": False,
+        "historical_pit_eligible": False, "training_eligible": False,
+        "invocation_started_at": invocation_started_at.isoformat(),
+    }
+    try:
+        if invocation_started_at.tzinfo is None or invocation_started_at.utcoffset() is None:
+            raise ValueError("invocation clock must be timezone-aware")
+        from data_module.daily_price_source_bundle import load_daily_price_source_bundle
+
+        loaded = load_daily_price_source_bundle(
+            output_root=output_root, data_root=data_root, database_path=database_path,
+        )
+        observed_at = datetime.now(timezone.utc)
+        if observed_at < invocation_started_at.astimezone(timezone.utc):
+            return {**result, "reason": "bundle_observation_clock_precedes_invocation_start"}
+        result["observation_completed_at"] = observed_at.isoformat()
+        if loaded.get("status") != "captured":
+            return {**result, "reason": str(loaded.get("reason_code") or "bundle_not_available")}
+        bundle = loaded.get("bundle")
+        reference = loaded.get("reference")
+        descriptors = loaded.get("descriptors")
+        if not isinstance(bundle, Mapping) or not isinstance(reference, Mapping) or not isinstance(descriptors, Mapping):
+            raise ValueError("bundle readback is incomplete")
+        completed = datetime.fromisoformat(str(bundle.get("completed_at") or "").replace("Z", "+00:00"))
+        if completed.tzinfo is None or completed.utcoffset() is None:
+            raise ValueError("bundle completion clock is not timezone-aware")
+        if completed.astimezone(timezone.utc) > invocation_started_at.astimezone(timezone.utc):
+            return {**result, "reason": "bundle_completed_after_invocation_started"}
+        if bundle.get("quick_execution_passed") is not True:
+            return {**result, "reason": "quick_bundle_execution_not_passed"}
+        required_families = {
+            "twse.mi_index.daily_price", "tpex.daily_close_quotes", "twse.taiex.market_index",
+        }
+        if set(str(key) for key in descriptors) != required_families:
+            return {**result, "reason": "quick_bundle_missing_required_market_or_index_source"}
+        source_date = loaded.get("latest_common_source_date")
+        if not isinstance(source_date, str) or len(source_date) != 8 or not source_date.isdigit():
+            return {**result, "reason": "quick_bundle_has_no_common_source_date"}
+        return {
+            **result, "status": "ready", "reason": "immutable_bundle_pinned_before_recommendation",
+            "quick_run_id": bundle.get("quick_run_id"), "completed_at": completed.isoformat(),
+            "reference": dict(reference), "source_date": source_date,
+            "source_families": sorted(str(key) for key in descriptors),
+            "database_identity": dict(bundle.get("database_identity", {})),
+            "bundle_schema_version": str(bundle.get("schema_version") or ""),
+        }
+    except (OSError, RuntimeError, TypeError, ValueError) as error:
+        return {**result, "reason": f"bundle_observation_failed:{type(error).__name__}"}
+
+
+def _verify_quick_bundle_consumed_by_recommendation(
+    *,
+    observation: Mapping[str, Any],
+    output_root: Path,
+    data_root: Path,
+    database_path: Path,
+    data_as_of_date: date | str,
+    requested_symbols: tuple[str, ...],
+) -> dict[str, Any]:
+    """重驗同一 Quick bundle 的兩市個股列與大盤列確為推薦讀取日期。"""
+    if observation.get("status") != "ready":
+        raise ValueError("quick_bundle_preflight_not_ready")
+    source_day = str(observation.get("source_date") or "")
+    if source_day != _format_recommendation_as_of_date(data_as_of_date):
+        raise ValueError("recommendation_as_of_date_differs_from_quick_bundle")
+    descriptor = {
+        "status": "captured", "schema_version": str(observation.get("bundle_schema_version") or ""),
+        "quick_run_id": observation.get("quick_run_id"),
+        "reference": dict(observation.get("reference") or {}),
+    }
+    from data_module.daily_price_source_bundle import BUNDLE_SCHEMA, load_daily_price_source_bundle
+
+    if descriptor["schema_version"] != BUNDLE_SCHEMA:
+        raise ValueError("quick_bundle_schema_version_mismatch")
+
+    loaded = load_daily_price_source_bundle(
+        output_root=output_root, data_root=data_root, database_path=database_path,
+        descriptor=descriptor,
+    )
+    if loaded.get("status") != "captured" or loaded.get("reference") != descriptor["reference"]:
+        raise ValueError("pinned_quick_bundle_readback_failed")
+    if loaded.get("latest_common_source_date") != source_day:
+        raise ValueError("pinned_quick_bundle_common_date_changed")
+    descriptors = loaded.get("descriptors")
+    rows_by_source = loaded.get("publication_rows_by_source")
+    if not isinstance(descriptors, Mapping) or not isinstance(rows_by_source, Mapping):
+        raise ValueError("pinned_quick_bundle_publication_projection_missing")
+    twse_rows = rows_by_source.get("twse.mi_index.daily_price")
+    tpex_rows = rows_by_source.get("tpex.daily_close_quotes")
+    if not isinstance(twse_rows, list) or not isinstance(tpex_rows, list):
+        raise ValueError("pinned_quick_bundle_two_market_rows_missing")
+    twse_codes = {
+        str(row.get("stock_code")) for row in twse_rows
+        if isinstance(row, Mapping) and str(row.get("source_date", "")).replace("-", "").replace("/", "") == source_day
+    }
+    tpex_codes = {
+        str(row.get("stock_code")) for row in tpex_rows
+        if isinstance(row, Mapping) and str(row.get("source_date", "")).replace("-", "").replace("/", "") == source_day
+    }
+    if not requested_symbols or len(requested_symbols) != len(set(requested_symbols)):
+        raise ValueError("recommendation_requested_symbol_identity_invalid")
+    overlap = twse_codes & tpex_codes
+    if overlap or not set(requested_symbols) <= (twse_codes | tpex_codes):
+        raise ValueError("quick_bundle_does_not_cover_recommendation_cohort")
+    compact = source_day
+    iso_day = f"{source_day[:4]}-{source_day[4:6]}-{source_day[6:8]}"
+    placeholders = ",".join("?" for _ in requested_symbols)
+    uri = database_path.resolve(strict=True).as_uri() + "?mode=ro"
+    with sqlite3.connect(uri, uri=True, timeout=10) as connection:
+        connection.row_factory = sqlite3.Row
+        connection.execute("PRAGMA query_only=ON")
+        connection.execute("BEGIN")
+        fetched = [dict(row) for row in connection.execute(
+            f'SELECT * FROM daily_prices WHERE "日期" IN (?, ?) '
+            f'AND "證券代號" IN ({placeholders}) ORDER BY "證券代號"',
+            (compact, iso_day, *requested_symbols),
+        ).fetchall()]
+    fetched_by_code = {str(row.get("證券代號", "")).strip(): row for row in fetched}
+    if len(fetched_by_code) != len(fetched) or set(fetched_by_code) != set(requested_symbols):
+        raise ValueError("quick_bundle_sqlite_cohort_rows_missing_or_ambiguous")
+    from data_module.twse_daily_price_publication import verify_fetched_daily_price_rows as verify_twse
+    from data_module.tpex_daily_price_publication import verify_fetched_daily_price_rows as verify_tpex
+
+    verification: list[Mapping[str, object]] = []
+    for source_id, codes, verifier in (
+        ("twse.mi_index.daily_price", twse_codes, verify_twse),
+        ("tpex.daily_close_quotes", tpex_codes, verify_tpex),
+    ):
+        selected = [fetched_by_code[code] for code in requested_symbols if code in codes]
+        results = verifier(
+            output_root=output_root, data_root=data_root, database_path=database_path,
+            descriptor=descriptors.get(source_id), fetched_rows=selected,
+        )
+        if len(results) != len(selected) or any(
+            item.get("status") != "source_identity_bound" for item in results
+        ):
+            raise ValueError(f"quick_bundle_{source_id}_sqlite_readback_failed")
+        verification.extend(results)
+    index_descriptor = descriptors.get("twse.taiex.market_index")
+    from data_module.taiex_market_index_publication import read_taiex_market_index_evidence
+
+    index_result = read_taiex_market_index_evidence(
+        output_root=output_root, data_root=data_root, database_path=database_path,
+        descriptor=index_descriptor, source_date=iso_day,
+    )
+    if index_result.status != "attested" or index_result.row is None:
+        raise ValueError("quick_bundle_taiex_sqlite_readback_failed")
+    bundle = loaded.get("bundle")
+    if not isinstance(bundle, Mapping) or bundle.get("database_identity") != observation.get("database_identity"):
+        raise ValueError("quick_bundle_database_identity_changed")
+    return {
+        "quick_run_id": observation["quick_run_id"],
+        "bundle_reference": dict(observation["reference"]),
+        "source_date": source_day,
+        "database_identity": dict(bundle["database_identity"]),
+        "verified_stock_row_count": len(verification),
+        "verified_index_source_date": index_result.row.source_date,
+        "source_families": list(observation["source_families"]),
+        "source_consumption_proven": True,
+    }
+
+
+def _format_recommendation_as_of_date(value: date | str) -> str:
+    """將 typed recommendation context 的日期正規化為 Quick source key。"""
+    if isinstance(value, str):
+        try:
+            parsed = date.fromisoformat(value)
+        except ValueError:
+            raise ValueError("recommendation_as_of_date_invalid") from None
+        if parsed.isoformat() != value:
+            raise ValueError("recommendation_as_of_date_invalid")
+        return parsed.strftime("%Y%m%d")
+    if isinstance(value, date):
+        return value.strftime("%Y%m%d")
+    raise ValueError("recommendation_as_of_date_invalid")
+
+
 def _load_json_object(value: str, field_name: str) -> dict[str, Any]:
     payload = json.loads(value)
     if not isinstance(payload, Mapping):
@@ -238,6 +422,10 @@ def _build_scheduled_postprocess_callback(
     decision_date: str,
     max_stocks: int,
     top_n: int,
+    quick_bundle_observation: Mapping[str, Any] | None = None,
+    output_root: Path | None = None,
+    data_root: Path | None = None,
+    database_path: Path | None = None,
 ):
     """從 execute 同步 private capture 建立 scheduled post-run facts。"""
 
@@ -279,6 +467,23 @@ def _build_scheduled_postprocess_callback(
         if _canonical_json(legacy_cohort_payload) != _canonical_json(cohort_payload):
             raise ValueError("legacy/typed snapshot cohort v1 parity mismatch")
         cohort = snapshot_cohort_from_body_result(body_result)
+        quick_consumption: dict[str, Any] | None = None
+        if quick_bundle_observation is not None:
+            if output_root is None or data_root is None or database_path is None:
+                raise ValueError("quick_bundle_consumption_roots_missing")
+            requested_symbols = tuple(
+                str(symbol) for symbol in cohort_payload.get("requested_symbols", [])
+            )
+            if typed_context.as_of_date is None:
+                raise ValueError("recommendation_as_of_date_missing_for_quick_bundle_binding")
+            quick_consumption = _verify_quick_bundle_consumed_by_recommendation(
+                observation=quick_bundle_observation,
+                output_root=output_root,
+                data_root=data_root,
+                database_path=database_path,
+                data_as_of_date=typed_context.as_of_date,
+                requested_symbols=requested_symbols,
+            )
 
         typed_temporal_values = {
             "data_as_of_date": typed_context.as_of_date,
@@ -404,6 +609,8 @@ def _build_scheduled_postprocess_callback(
                 ),
             }
         )
+        if quick_consumption is not None:
+            result_config["quick_bundle_consumption"] = quick_consumption
         if evidence.industry_benchmark_id is not None:
             result_config["industry_benchmark_id"] = evidence.industry_benchmark_id
 
@@ -1691,6 +1898,15 @@ def main(argv: list[str] | None = None) -> int:
             current_fundamental_source_root
         )
         config = TWStockConfig(data_root=data_root, output_root=output_root)
+        payload["quick_bundle_observation"] = _observe_quick_source_bundle_before_invocation(
+            output_root=current_fundamental_source_root, data_root=data_root,
+            database_path=Path(config.db_file), invocation_started_at=now,
+        )
+        if payload["quick_bundle_observation"].get("status") != "ready":
+            raise RuntimeError(
+                "quick_bundle_required_sources_not_ready:"
+                + str(payload["quick_bundle_observation"].get("reason") or "unknown")
+            )
         recommendation_config = _scheduled_default_config()
         runtime_config = _runtime_config(recommendation_config)
         raw_caller_config = _canonical_json(recommendation_config)
@@ -1717,6 +1933,10 @@ def main(argv: list[str] | None = None) -> int:
                 decision_date=decision_date,
                 max_stocks=args.max_stocks,
                 top_n=args.top_n,
+                quick_bundle_observation=payload["quick_bundle_observation"],
+                output_root=current_fundamental_source_root,
+                data_root=data_root,
+                database_path=Path(config.db_file),
             ),
             created_at=datetime.fromisoformat(checked_at),
         )
@@ -1724,6 +1944,24 @@ def main(argv: list[str] | None = None) -> int:
             raise RuntimeError(
                 f"recommendation_execution_not_completed:{execution.status.value}"
             )
+        if (
+            execution.context.result_config_snapshot is None
+            or not isinstance(
+                _load_json_object(
+                    execution.context.result_config_snapshot.raw_result_config_json,
+                    "quick_bundle_consumption_result_config",
+                ).get("quick_bundle_consumption"), Mapping
+            )
+        ):
+            raise RuntimeError("recommendation_quick_bundle_consumption_not_proven")
+        payload["quick_bundle_observation"] = {
+            **payload["quick_bundle_observation"],
+            "source_consumption_proven": True,
+            "consumption_identity": _load_json_object(
+                execution.context.result_config_snapshot.raw_result_config_json,
+                "quick_bundle_consumption_result_config",
+            )["quick_bundle_consumption"],
+        }
 
         composition = build_recommendation_composition(config)
         result_name = f"Scheduled recommendation snapshot {decision_date}"

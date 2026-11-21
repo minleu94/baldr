@@ -186,7 +186,7 @@ def test_clock_bound_rule_universe_missing_t1_history_fails_closed(
     with pytest.raises(
         ManualRuleOnlyDecisionError,
         match="clock_bound_rule_universe_incomplete_t1_history",
-    ):
+    ) as error:
         produce_manual_rule_only_decision(
             development_output_root=root,
             market_db=db_path,
@@ -195,7 +195,67 @@ def test_clock_bound_rule_universe_missing_t1_history_fails_closed(
             observed_at=_observed_at(),
             eligible_symbols=("2317", "9999"),
         )
+    assert error.value.universe_diagnostics == {
+        "schema_version": "rule-universe-incomplete-diagnostics.v1",
+        "requested_count": 2,
+        "missing_count": 1,
+        "source_window_end": "2026-07-25",
+        "sample_limit": 50,
+        "sample_truncated": False,
+        "items": [{"symbol": "9999", "reason": "no_source_rows"}],
+    }
     assert not (root / "formal_rule_only_manual").exists()
+
+
+def test_universe_diagnostics_distinguish_missing_rows_and_insufficient_history(tmp_path: Path) -> None:
+    db_path = _daily_price_db(tmp_path)
+    with sqlite3.connect(db_path) as connection:
+        connection.execute(
+            'UPDATE daily_prices SET "收盤價" = NULL WHERE "證券代號" = ? AND "日期" >= ?',
+            ("2330", "20260720"),
+        )
+    window = load_read_only_daily_price_window(db_path, decision_session=date(2026, 8, 7))
+    with pytest.raises(ManualRuleOnlyDecisionError) as error:
+        rank_rule_only_candidates(window, eligible_symbols=("2317", "2330", "9999"))
+    diagnostics = error.value.universe_diagnostics
+    assert diagnostics is not None
+    assert diagnostics["missing_count"] == 2
+    assert diagnostics["items"] == [
+        {"symbol": "2330", "reason": "fewer_than_20_observed_rows", "observed_rows": 19, "last_observed_date": "2026-07-19"},
+        {"symbol": "9999", "reason": "no_source_rows"},
+    ]
+
+
+def test_universe_diagnostics_bound_missing_symbol_sample(tmp_path: Path) -> None:
+    window = load_read_only_daily_price_window(
+        _daily_price_db(tmp_path), decision_session=date(2026, 8, 7)
+    )
+    missing = tuple(str(9000 + item) for item in range(51))
+    with pytest.raises(ManualRuleOnlyDecisionError) as error:
+        rank_rule_only_candidates(window, eligible_symbols=missing)
+    diagnostics = error.value.universe_diagnostics
+    assert diagnostics is not None
+    assert diagnostics["missing_count"] == 51
+    assert diagnostics["sample_truncated"] is True
+    assert len(diagnostics["items"]) == 50
+    assert diagnostics["items"][0]["symbol"] == "9000"
+    assert diagnostics["items"][-1]["symbol"] == "9049"
+
+
+def test_universe_diagnostics_marks_invalid_value_without_filling_it(tmp_path: Path) -> None:
+    db_path = _daily_price_db(tmp_path)
+    with sqlite3.connect(db_path) as connection:
+        connection.execute(
+            'UPDATE daily_prices SET "成交股數" = -1 WHERE "證券代號" = ? AND "日期" = ?',
+            ("2330", "20260725"),
+        )
+    window = load_read_only_daily_price_window(db_path, decision_session=date(2026, 8, 7))
+    with pytest.raises(ManualRuleOnlyDecisionError) as error:
+        rank_rule_only_candidates(window, eligible_symbols=("2317", "2330"))
+    assert error.value.universe_diagnostics is not None
+    assert error.value.universe_diagnostics["items"] == [
+        {"symbol": "2330", "reason": "invalid_observed_input", "error_code": "candidate_volume_negative"}
+    ]
 
 
 def test_non_trade_rows_are_not_forward_filled_but_valid_history_is_replayed(

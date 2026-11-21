@@ -122,6 +122,9 @@ def _patch_real_source_checks(
     symbols: tuple[str, ...],
 ) -> None:
     monkeypatch.setattr(
+        producer, "_latest_prior_official_session", lambda **_kwargs: date(2026, 9, 7)
+    )
+    monkeypatch.setattr(
         producer,
         "_load_owner_acceptance",
         lambda _path, _clock: (
@@ -173,6 +176,10 @@ def _patch_policy_and_calendar_only(monkeypatch: pytest.MonkeyPatch) -> None:
     """Keep the market window and ranking on the real SQLite implementation."""
 
     monkeypatch.setattr(
+        producer, "_latest_prior_official_session", lambda **_kwargs: date(2026, 8, 25)
+    )
+
+    monkeypatch.setattr(
         producer,
         "formal_schedule_day_state",
         lambda **_kwargs: (True, "test_verified_open"),
@@ -206,6 +213,10 @@ def _patch_policy_and_calendar_only(monkeypatch: pytest.MonkeyPatch) -> None:
 
 def _patch_frozen_machine_policy(monkeypatch: pytest.MonkeyPatch) -> None:
     """Use the real frozen Rule champion score identity for E2E decision tests."""
+
+    monkeypatch.setattr(
+        producer, "_latest_prior_official_session", lambda **_kwargs: date(2026, 8, 25)
+    )
 
     score_hash = (
         "sha256:1a11086fb3551ba24acb58e4f880eafa49c1e49fc87187ff8e7be02999e891c4"
@@ -305,6 +316,7 @@ def test_machine_bundle_binds_current_window_policy_and_receipt(
     assert validated["machine_review_identity"] == producer.MACHINE_REVIEW_IDENTITY
     receipt_path = Path(str(result["machine_revalidation_receipt"]))
     receipt = json.loads(receipt_path.read_text(encoding="utf-8"))
+    assert receipt["prior_official_session"] == "2026-09-07"
     assert receipt["machine_review_identity"] == producer.MACHINE_REVIEW_IDENTITY
     assert receipt["source_window_hash"] == SOURCE_HASH
     assert receipt["parent_policy"]["clock_manifest_path"] == str(clock_path)
@@ -659,6 +671,66 @@ def test_persisted_window_rejects_future_or_duplicate_records(
         )
 
 
+def test_preopen_rejects_market_window_older_than_last_official_session(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _write_baseline(tmp_path)
+    _patch_real_source_checks(monkeypatch, symbols=("1101", "2330", "6505"))
+    monkeypatch.setattr(
+        producer,
+        "load_read_only_daily_price_window",
+        lambda *_args, **_kwargs: SimpleNamespace(
+            source_hash=SOURCE_HASH,
+            data_as_of_date="2026-09-04",
+            max_available_timestamp="2026-09-04T18:10:20+00:00",
+            session_dates=["2026-09-04"],
+        ),
+    )
+    market_db = tmp_path / "readonly-market.sqlite"
+    market_db.write_bytes(b"readonly market fixture")
+    with pytest.raises(producer.FormalRuleSourceProducerError, match="rule_market_window_not_latest_official_session"):
+        producer.produce_current_rule_source_bundle(
+            output_root=tmp_path / "publication" / "rule_source",
+            market_db=market_db,
+            baseline_root=tmp_path / "baseline",
+            calendar_cache_root=tmp_path / "calendar",
+            now=PREOPEN,
+        )
+    assert not (tmp_path / "publication" / "rule_source").exists()
+
+
+def test_previous_session_uses_offline_official_calendar_across_weekend(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    calls: list[tuple[date, bool, bool]] = []
+
+    class Calendar:
+        def __init__(self, **_kwargs: object) -> None:
+            pass
+
+        def get_recent_official_trading_days(
+            self, target: date, count: int, *, include_reference: bool, allow_online_probe: bool
+        ) -> list[dict[str, object]]:
+            assert count == 1
+            calls.append((target, include_reference, allow_online_probe))
+            return [{"date_str": "2026-11-20"}]
+
+    evidence_days: list[date] = []
+    monkeypatch.setattr(producer, "OfficialTradingCalendar", Calendar)
+    monkeypatch.setattr(
+        producer,
+        "_official_calendar_evidence",
+        lambda **kwargs: evidence_days.append(kwargs["target_day"]) or dict(CALENDAR),
+    )
+    assert producer._latest_prior_official_session(
+        market_db=tmp_path / "market.db",
+        calendar_cache_root=tmp_path / "calendar",
+        target_day=date(2026, 11, 23),
+    ) == date(2026, 11, 20)
+    assert calls == [(date(2026, 11, 23), False, False)]
+    assert evidence_days == [date(2026, 11, 20)]
+
+
 def test_same_day_bundle_is_not_created_after_preopen_cutoff(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -827,6 +899,38 @@ def test_scheduled_rule_wrapper_creates_preopen_then_reuses_postopen(
     status_path = output_root / "scheduler" / "rule_source_latest_status.json"
     persisted = json.loads(status_path.read_text(encoding="utf-8"))
     assert persisted["status"] == "rule_source_bundle_reused"
+
+
+def test_scheduled_rule_wrapper_preserves_bounded_universe_diagnostics(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from development_module.manual_rule_only_decision import ManualRuleOnlyDecisionError
+
+    output_root = tmp_path / "publication" / "rule_source"
+    monkeypatch.setenv("FORMAL_DAILY_RULE_SOURCE_ROOT", str(output_root))
+    monkeypatch.setattr(producer, "formal_schedule_day_state", lambda **_kwargs: (True, "open"))
+    monkeypatch.setattr(producer, "load_optional_formal_runtime_config", lambda **_kwargs: None)
+    monkeypatch.setattr(producer, "_validated_repo_output_root", lambda output, _repo: output)
+    monkeypatch.setattr(producer, "_normalise_observed", lambda _value: (PREOPEN, PREOPEN.astimezone(producer._TAIPEI)))
+    details = {
+        "schema_version": "rule-universe-incomplete-diagnostics.v1",
+        "requested_count": 2,
+        "missing_count": 1,
+        "items": [{"symbol": "5371", "reason": "fewer_than_20_observed_rows"}],
+    }
+
+    def fail(**_kwargs: object) -> object:
+        raise ManualRuleOnlyDecisionError(
+            "clock_bound_rule_universe_incomplete_t1_history", universe_diagnostics=details
+        )
+
+    monkeypatch.setattr(producer, "produce_current_rule_source_bundle", fail)
+    status, exit_code = producer.run_from_environment()
+    assert exit_code == 2
+    assert status["rule_universe_diagnostics"] == details
+    saved = json.loads((output_root / "scheduler" / "rule_source_latest_status.json").read_text(encoding="utf-8"))
+    assert saved["rule_universe_diagnostics"] == details
+    assert "clock_bound_rule_universe_incomplete_t1_history" in saved["blockers"][0]
 
 
 def test_existing_bundle_child_tamper_is_rejected_on_retry(

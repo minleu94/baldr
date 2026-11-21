@@ -28,7 +28,7 @@ import sys
 from typing import Any
 from zoneinfo import ZoneInfo
 
-from data_module.official_trading_calendar import OfficialTradingCalendar
+from data_module.official_trading_calendar import OfficialTradingCalendar, OfficialTradingCalendarError
 from data_module.formal_schedule_gate import formal_schedule_day_state
 from data_module.formal_runtime_config import (
     FORMAL_RUNTIME_CONFIG_ENV,
@@ -594,6 +594,35 @@ def _official_calendar_evidence(
     }
 
 
+def _latest_prior_official_session(
+    *, market_db: Path, calendar_cache_root: Path, target_day: date
+) -> date:
+    """依離線官方日曆解析決策日前最近的交易日。"""
+
+    calendar = OfficialTradingCalendar(
+        db_path=market_db,
+        calendar_cache_path=calendar_cache_root,
+        temporary_closure_path=calendar_cache_root,
+    )
+    try:
+        records = calendar.get_recent_official_trading_days(
+            target_day, 1, include_reference=False, allow_online_probe=False
+        )
+        if len(records) != 1 or not isinstance(records[0].get("date_str"), str):
+            raise ValueError("prior session is missing")
+        prior_day = date.fromisoformat(str(records[0]["date_str"]))
+        if prior_day >= target_day:
+            raise ValueError("prior session is not before the decision")
+        _official_calendar_evidence(
+            market_db=market_db, calendar_cache_root=calendar_cache_root, target_day=prior_day
+        )
+        return prior_day
+    except (OfficialTradingCalendarError, TypeError, ValueError) as error:
+        raise FormalRuleSourceProducerError(
+            f"prior_official_session_unavailable:{type(error).__name__}"
+        ) from error
+
+
 def _read_current_rule_window(
     market_db: Path,
     *,
@@ -1040,6 +1069,18 @@ def validate_machine_revalidation_bundle(
         raise FormalRuleSourceProducerError(
             "machine_revalidation_receipt_data_as_of_mismatch"
         )
+    recorded_prior = receipt.get("prior_official_session")
+    identity_prior = identity.get("prior_official_session")
+    if recorded_prior is not None or identity_prior is not None:
+        if (
+            not isinstance(recorded_prior, str)
+            or recorded_prior != identity_prior
+            or recorded_prior != identity.get("data_as_of_date")
+            or recorded_prior >= decision_session_raw
+        ):
+            raise FormalRuleSourceProducerError(
+                "machine_revalidation_prior_official_session_mismatch"
+            )
     if identity.get("decision_session") != decision_session_raw:
         raise FormalRuleSourceProducerError(
             "machine_revalidation_identity_decision_session_mismatch"
@@ -1697,6 +1738,14 @@ def produce_current_rule_source_bundle(
         observed_utc=observed_utc,
         symbols=symbols,
     )
+    prior_session = _latest_prior_official_session(
+        market_db=market_path, calendar_cache_root=cache_root, target_day=target_day
+    )
+    if str(window.data_as_of_date) != prior_session.isoformat():
+        raise FormalRuleSourceProducerError(
+            "rule_market_window_not_latest_official_session:"
+            f"observed={window.data_as_of_date};expected={prior_session.isoformat()}"
+        )
     source_window_hash = str(window.source_hash)
     # Real loader results carry the complete T-1 records, so new captures
     # persist an immutable bounded replay source.  Focused legacy callers may
@@ -1785,6 +1834,7 @@ def produce_current_rule_source_bundle(
         "universe_hash": universe_hash,
         "symbols": list(symbols),
         "data_as_of_date": str(window.data_as_of_date),
+        "prior_official_session": prior_session.isoformat(),
         "decision_session": target_day.isoformat(),
         "session_dates": list(window.session_dates),
         "source_window_hash": source_window_hash,
@@ -1841,6 +1891,7 @@ def produce_current_rule_source_bundle(
         ),
         "source_window_hash": source_window_hash,
         "data_as_of_date": str(window.data_as_of_date),
+        "prior_official_session": prior_session.isoformat(),
         "decision_session": target_day.isoformat(),
         "max_available_timestamp": str(window.max_available_timestamp),
         "source_session_dates": list(window.session_dates),
@@ -2051,6 +2102,9 @@ def run_from_environment() -> tuple[dict[str, object], int]:
                 f"{str(error).splitlines()[0][:240]}"
             ],
         }
+        diagnostics = getattr(error, "universe_diagnostics", None)
+        if isinstance(diagnostics, Mapping):
+            status["rule_universe_diagnostics"] = dict(diagnostics)
         exit_code = 2
     status["exit_code"] = exit_code
     status["status_path"] = str(status_path)

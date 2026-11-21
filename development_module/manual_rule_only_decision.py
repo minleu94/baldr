@@ -77,6 +77,12 @@ _RULE_CONFIGURATION: dict[str, object] = {
 class ManualRuleOnlyDecisionError(ValueError):
     """A fail-closed validation error safe to present to an operator."""
 
+    def __init__(
+        self, message: str, *, universe_diagnostics: Mapping[str, object] | None = None
+    ) -> None:
+        super().__init__(message)
+        self.universe_diagnostics = universe_diagnostics
+
 
 @dataclass(frozen=True)
 class RuleOnlyCandidate:
@@ -268,6 +274,7 @@ def rank_rule_only_candidates(
         rows_by_symbol[symbol].append(normalized)
 
     candidates: list[RuleOnlyCandidate] = []
+    unavailable: dict[str, dict[str, object]] = {}
     for symbol, rows in rows_by_symbol.items():
         if eligible_set and symbol not in eligible_set:
             continue
@@ -279,6 +286,7 @@ def rank_rule_only_candidates(
         # decision session; requiring a same-day row would silently change the
         # frozen universe and turn ordinary coverage gaps into universe drift.
         if not ordered_rows or str(ordered_rows[-1]["日期"]) > window.data_as_of_date:
+            unavailable[symbol] = {"symbol": symbol, "reason": "source_date_out_of_scope"}
             continue
         # A no-trade row can legitimately carry no close.  It is not an
         # observation and must not be forward-filled or otherwise imputed;
@@ -294,18 +302,43 @@ def rank_rule_only_candidates(
             and str(row.get("成交股數")).strip()
         )
         if len(observed_rows) < 20:
+            unavailable[symbol] = {
+                "symbol": symbol,
+                "reason": "fewer_than_20_observed_rows",
+                "observed_rows": len(observed_rows),
+                "last_observed_date": str(observed_rows[-1]["日期"]) if observed_rows else None,
+            }
             continue
         try:
             candidates.append(_candidate_from_rows(symbol, observed_rows[-20:]))
-        except ManualRuleOnlyDecisionError:
+        except ManualRuleOnlyDecisionError as error:
             # A malformed security row must never be substituted with a value.
+            unavailable[symbol] = {
+                "symbol": symbol,
+                "reason": "invalid_observed_input",
+                "error_code": str(error)[:120],
+            }
             continue
 
     if normalized_eligible is not None:
         candidate_symbols = {candidate.symbol for candidate in candidates}
         if candidate_symbols != set(normalized_eligible):
+            missing = sorted(set(normalized_eligible) - candidate_symbols)
+            details = [
+                unavailable.get(symbol, {"symbol": symbol, "reason": "no_source_rows"})
+                for symbol in missing[:50]
+            ]
             raise ManualRuleOnlyDecisionError(
-                "clock_bound_rule_universe_incomplete_t1_history"
+                "clock_bound_rule_universe_incomplete_t1_history",
+                universe_diagnostics={
+                    "schema_version": "rule-universe-incomplete-diagnostics.v1",
+                    "requested_count": len(normalized_eligible),
+                    "missing_count": len(missing),
+                    "source_window_end": window.data_as_of_date,
+                    "sample_limit": 50,
+                    "sample_truncated": len(missing) > len(details),
+                    "items": details,
+                },
             )
     if not candidates:
         raise ManualRuleOnlyDecisionError("no_complete_rule_only_candidate")

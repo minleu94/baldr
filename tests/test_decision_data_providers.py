@@ -346,6 +346,79 @@ def test_default_composition_uses_read_only_index_and_recommendation_readers(
     )
 
 
+def test_recommendation_market_read_preserves_seven_missing_price_rows(
+    tmp_path, monkeypatch
+) -> None:
+    from app_module.recommendation.input_preparation import prepare_recommendation_market
+    from app_module.recommendation_market_data_provider import (
+        DefaultRecommendationMarketDataProvider,
+    )
+
+    dates = pd.date_range("2026-06-01", periods=80, freq="D")
+    rows = []
+    missing_indexes = set(range(45, 52))
+    for index, date_value in enumerate(dates):
+        price = 100.0 + index
+        missing = index in missing_indexes
+        rows.append(
+            {
+                "日期": date_value.strftime("%Y%m%d"),
+                "證券代號": "1341",
+                "證券名稱": "測試股票",
+                "開盤價": None if missing else price - 0.5,
+                "最高價": None if missing else price + 1.0,
+                "最低價": None if missing else price - 1.0,
+                "收盤價": None if missing else price,
+                "成交股數": 1000 + index,
+                "成交金額": 100000 + index,
+                "MA20": None if missing else price - 2.0,
+                "MA60": None if missing else price - 5.0,
+                "MACD": None if missing else 1.0,
+                "MACD_signal": None if missing else 0.5,
+                "ADX": None if missing else 20.0,
+            }
+        )
+    source = pd.DataFrame(rows)
+
+    class FixtureDB:
+        def __init__(self, _config):
+            pass
+
+        def execute_query(self, query, params=()):
+            if "MAX(日期)" in query:
+                return pd.DataFrame({"max_date": [source["日期"].max()]})
+            assert params
+            return source.copy(deep=True)
+
+    monkeypatch.setattr("data_module.db_manager.DBManager", FixtureDB)
+    config = SimpleNamespace(
+        use_sqlite=True,
+        db_file=tmp_path / "read-only-test.sqlite",
+        stock_data_file=tmp_path / "missing-primary.csv",
+        all_stocks_data_file=tmp_path / "missing-backup.csv",
+    )
+    provider = DefaultRecommendationMarketDataProvider(config)
+
+    loaded = provider()
+    prepared = prepare_recommendation_market(
+        source_frame=loaded,
+        cutoff=None,
+        market_data_provider=provider,
+        decision_date=dates[-1].strftime("%Y-%m-%d"),
+    )
+
+    missing_dates = set(dates[list(missing_indexes)])
+    loaded_gap = loaded[loaded["日期"].isin(missing_dates)]
+    prepared_gap = prepared.frame[prepared.frame["日期"].isin(missing_dates)]
+    assert len(loaded_gap) == len(prepared_gap) == 7
+    for frame in (loaded_gap, prepared_gap):
+        for column in ("開盤價", "最高價", "最低價", "收盤價"):
+            assert frame[column].isna().all(), column
+        for column in ("MA20", "MA60", "MACD", "MACD_signal", "ADX"):
+            assert frame[column].isna().all(), column
+        assert "漲幅%" not in frame.columns
+
+
 def test_mainwindow_offscreen_startup_keeps_configured_sqlite_unchanged(
     tmp_path,
 ) -> None:

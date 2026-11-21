@@ -28,6 +28,20 @@ class DecisionQualityDashboardService:
         self.backend = backend
 
     def load_dashboard(self, request: DecisionQualityDashboardRequest) -> DecisionQualityDashboardResult:
+        source_diagnostic = _readonly_repository_source_diagnostic(self.backend)
+        if source_diagnostic is not None:
+            return DecisionQualityDashboardResult(
+                request=request,
+                cards=_cards_from_reviews_and_rows((), ()),
+                rows=(),
+                empty_state_message=(
+                    "SQLite 證據資料庫或資料表目前不可用；本頁以唯讀方式檢查，不會建立資料庫或初始化 schema。"
+                ),
+                limitations=PROCESS_REVIEW_LIMITATIONS,
+                diagnostics=(source_diagnostic,),
+                review_count=0,
+                source_available=False,
+            )
         try:
             reviews = tuple(
                 self.backend.list_reviews(
@@ -98,6 +112,25 @@ def _readonly_source_diagnostic(error: BaseException) -> str | None:
     if isinstance(error, FileNotFoundError):
         return "sqlite_database_missing"
     if isinstance(error, sqlite3.OperationalError) and "no such table" in str(error).casefold():
+        return "sqlite_evidence_table_missing"
+    return None
+
+
+def _readonly_repository_source_diagnostic(backend: Any) -> str | None:
+    """Distinguish unavailable read-only review storage from a valid empty result."""
+
+    repository = getattr(backend, "repository", None)
+    db_path = getattr(repository, "db_path", None)
+    table_exists = getattr(repository, "_table_exists", None)
+    if db_path is None or not callable(table_exists):
+        return None
+    path = Path(db_path)
+    if not path.is_file():
+        return "sqlite_database_missing"
+    if not all(
+        table_exists(table)
+        for table in ("decision_quality_reviews", "decision_quality_items")
+    ):
         return "sqlite_evidence_table_missing"
     return None
 

@@ -110,6 +110,25 @@ def test_kernel_keeps_gap_and_warmup_missing_including_atr_and_adx() -> None:
     assert pd.notna(result.loc[68, "ADX"])
 
 
+def test_seven_consecutive_missing_ohlc_rows_stay_unknown_and_restart_warmup() -> None:
+    source = _ohlc(160)
+    price_columns = ["開盤價", "最高價", "最低價", "收盤價"]
+    source.loc[70:76, price_columns] = np.nan
+    before = source.copy(deep=True)
+
+    result = calculate_causal_indicators(source)
+
+    pd.testing.assert_frame_equal(source, before)
+    for column in CAUSAL_INDICATOR_COLUMNS:
+        assert result.loc[70:76, column].isna().all(), column
+    assert result.loc[77:95, "MA20"].isna().all()
+    assert pd.notna(result.loc[96, "MA20"])
+    assert result.loc[77:135, "MA60"].isna().all()
+    assert pd.notna(result.loc[136, "MA60"])
+    assert result.loc[77:103, "ADX"].isna().all()
+    assert pd.notna(result.loc[104, "ADX"])
+
+
 @pytest.mark.parametrize("bad_row", [{"開盤價": 0.0}, {"最高價": 99.0}])
 def test_kernel_rejects_nonpositive_or_inconsistent_ohlc(bad_row: dict[str, float]) -> None:
     source = _ohlc(5)

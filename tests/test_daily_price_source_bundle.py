@@ -35,6 +35,7 @@ def _publish_fixture(
     *,
     sources: tuple[str, ...] = ("twse.mi_index.daily_price", "tpex.daily_close_quotes"),
     quick_status: str = "passed",
+    include_taiex: bool = False,
 ) -> tuple[Path, Path, Path, dict[str, Any]]:
     output = tmp_path / "output"
     data = tmp_path / "data"
@@ -75,6 +76,26 @@ def _publish_fixture(
             "sha256": digest,
             "row_count": 1,
         }
+    taiex_observation = None
+    if include_taiex:
+        index_body = {
+            "schema_version": "twse-taiex-market-index-row-evidence.v1",
+            "index_name": "TAIEX",
+            "database_identity_sha256": hashlib.sha256(str(database.resolve()).casefold().encode("utf-8")).hexdigest(),
+            "csv_sha256": "b" * 64,
+            "csv_byte_count": 1,
+            "source_published_at": None,
+            "historical_pit": False,
+            "captures": [{"source_date": "20261022", "manifest_path": "fixture/manifest.json",
+                          "manifest_sha256": "c" * 64, "first_observed_at": "2026-10-22T16:01:00+00:00"}],
+        }
+        index_raw = _canonical(index_body)
+        index_sha = hashlib.sha256(index_raw).hexdigest()
+        index_relative = f"scheduled/taiex_market_index_evidence/{index_sha}.json"
+        index_path = output / Path(*index_relative.split("/"))
+        index_path.parent.mkdir(parents=True, exist_ok=True)
+        index_path.write_bytes(index_raw)
+        taiex_observation = {"status": "captured", "relative_path": index_relative, "sha256": index_sha}
     bundle = publish_daily_price_source_bundle(
         output_root=output,
         data_root=data,
@@ -83,6 +104,7 @@ def _publish_fixture(
         completed_at="2026-10-22T16:02:03+08:00",
         quick_status=quick_status,
         descriptors=descriptors,
+        taiex_observation=taiex_observation,
     )
     return output, data, database, bundle
 
@@ -119,6 +141,70 @@ def test_bundle_round_trip_uses_exact_captured_source_families_and_latest_locato
     )
     assert latest["status"] == "captured"
     assert latest["reference"] == descriptor["reference"]
+
+
+def test_bundle_binds_taiex_sidecar_and_reports_common_source_date(tmp_path: Path) -> None:
+    output, data, database, descriptor = _publish_fixture(tmp_path, include_taiex=True)
+    loaded = load_daily_price_source_bundle(
+        output_root=output, data_root=data, database_path=database, descriptor=descriptor,
+    )
+    assert loaded["status"] == "captured"
+    assert loaded["latest_common_source_date"] == "20261022"
+    assert loaded["descriptors"]["twse.taiex.market_index"]["source_dates"] == ["20261022"]
+
+
+def test_bundle_reader_rejects_changed_taiex_sidecar(tmp_path: Path) -> None:
+    output, data, database, descriptor = _publish_fixture(tmp_path, include_taiex=True)
+    bundle_path = output / Path(*descriptor["reference"]["relative_path"].split("/"))
+    bundle = json.loads(bundle_path.read_text(encoding="utf-8"))
+    taiex_path = output / Path(*bundle["taiex_observation"]["relative_path"].split("/"))
+    taiex_path.write_bytes(taiex_path.read_bytes() + b" ")
+    loaded = load_daily_price_source_bundle(
+        output_root=output, data_root=data, database_path=database, descriptor=descriptor,
+    )
+    assert loaded["status"] == "unknown"
+    assert loaded["source_use_accepted"] is False
+
+
+def test_quick_runner_requires_both_market_publications_and_taiex(monkeypatch, tmp_path):
+    from scripts.scheduled import run_daily_data_update_quick as quick_runner
+    calls = []
+    def publish(**kwargs):
+        calls.append(kwargs)
+        return {"status": "captured", "reference": {"relative_path": "bundle.json", "sha256": "a" * 64}}
+    monkeypatch.setattr(source_bundle_module, "publish_daily_price_source_bundle", publish)
+    steps = [
+        {"name": "sync_daily_prices_to_sqlite", "result": {
+            "row_evidence": {"status": "captured", "schema_version": _FAMILIES["twse.mi_index.daily_price"][0],
+                             "relative_path": "scheduled/twse_daily_price_sqlite_publication/aa/" + "a" * 64 + ".json",
+                             "sha256": "sha256:" + "a" * 64, "row_count": 1},
+            "tpex_row_evidence": {"status": "captured", "schema_version": _FAMILIES["tpex.daily_close_quotes"][0],
+                                  "relative_path": "scheduled/tpex_daily_price_sqlite_publication/bb/" + "b" * 64 + ".json",
+                                  "sha256": "sha256:" + "b" * 64, "row_count": 1},
+        }},
+        {"name": "sync_market_index_to_sqlite", "result": {"row_evidence": {
+            "status": "captured", "relative_path": "scheduled/taiex_market_index_evidence/" + "c" * 64 + ".json",
+            "sha256": "c" * 64,
+        }}},
+    ]
+    result = quick_runner._publish_quick_daily_price_source_bundle(
+        output_root=tmp_path / "output", data_root=tmp_path / "data", database_path=tmp_path / "db",
+        run_id="quick-run", completed_at=datetime(2026, 11, 19, 20, 40, tzinfo=timezone.utc),
+        quick_status="passed", steps=steps,
+    )
+    assert result["status"] == "captured", result
+    assert set(calls[0]["descriptors"]) == set(_FAMILIES)
+    assert calls[0]["taiex_observation"]["sha256"] == "c" * 64
+
+    calls.clear()
+    incomplete = quick_runner._publish_quick_daily_price_source_bundle(
+        output_root=tmp_path / "output", data_root=tmp_path / "data", database_path=tmp_path / "db",
+        run_id="quick-incomplete", completed_at=datetime(2026, 11, 19, 20, 40, tzinfo=timezone.utc),
+        quick_status="passed", steps=steps[:1],
+    )
+    assert incomplete["status"] == "unknown"
+    assert incomplete["reason_code"] == "taiex_publication_descriptor_missing"
+    assert calls == []
 
 
 def test_quick_execution_status_does_not_claim_natural_success(
@@ -347,14 +433,26 @@ def test_quick_helper_bundles_only_captured_sync_descriptors(
             {
                 "name": "sync_daily_prices_to_sqlite",
                 "result": {
-                    "row_evidence": {"status": "unknown"},
+                    "row_evidence": {
+                        "status": "captured",
+                        "schema_version": _FAMILIES["twse.mi_index.daily_price"][0],
+                        "relative_path": "scheduled/twse_daily_price_sqlite_publication/bb/" + "b" * 64 + ".json",
+                        "sha256": "sha256:" + "b" * 64,
+                        "row_count": 1,
+                    },
                     "tpex_row_evidence": captured,
                 },
-            }
+            },
+            {"name": "sync_market_index_to_sqlite", "result": {"row_evidence": {
+                "status": "captured",
+                "relative_path": "scheduled/taiex_market_index_evidence/" + "c" * 64 + ".json",
+                "sha256": "c" * 64,
+            }}},
         ],
     )
-    assert result["status"] == "captured"
-    assert set(observed["descriptors"]) == {"tpex.daily_close_quotes"}
+    assert result["status"] == "captured", result
+    assert set(observed["descriptors"]) == {"twse.mi_index.daily_price", "tpex.daily_close_quotes"}
+    assert observed["taiex_observation"]["sha256"] == "c" * 64
     assert observed["quick_status"] == "failed"
 
 

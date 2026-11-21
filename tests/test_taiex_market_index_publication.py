@@ -2,8 +2,9 @@
 
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import datetime, timedelta
 from decimal import Decimal
+import hashlib
 import importlib.util
 import json
 from pathlib import Path
@@ -20,6 +21,9 @@ from data_module.official_market_daily import OfficialMarketDailyError
 from data_module.official_trading_calendar import OfficialTradingCalendar
 from data_module.taiex_market_index_publication import (
     _normal_date_key,
+    ObservedTaiexCapturePin,
+    read_observed_taiex_capture,
+    read_observed_taiex_window,
     read_taiex_market_index_evidence,
 )
 from scripts.scheduled import run_daily_data_update_quick as quick_runner
@@ -127,6 +131,91 @@ def _read_evidence(config: TWStockConfig, result: dict[str, object], source_date
         descriptor=descriptor if isinstance(descriptor, dict) else None,
         source_date=source_date,
     )
+
+
+def test_observed_capture_survives_csv_update_and_respects_decision_time(tmp_path: Path) -> None:
+    config = _config(tmp_path)
+    captures: list[Path] = []
+    assert _loader(config).update_market_index("2026-05-28", capture_manifests=captures)
+    manifest = captures[0]
+    digest = hashlib.sha256(manifest.read_bytes()).hexdigest()
+    payload = json.loads(manifest.read_bytes())
+    observed = datetime.fromisoformat(payload["captured_at"])
+    config.market_index_file.write_text("日後更新的 CSV", encoding="utf-8")
+    kwargs = dict(data_root=config.data_root, manifest_path=manifest,
+                  manifest_sha256=digest, source_date="2026-05-28")
+    row = read_observed_taiex_capture(**kwargs, decision_at=observed + timedelta(seconds=1))
+    assert row.close == Decimal("20000.50")
+    assert row.volume == 1234
+    assert row.historical_pit is False
+    with pytest.raises(ValueError, match="晚於決策"):
+        read_observed_taiex_capture(**kwargs, decision_at=observed - timedelta(microseconds=1))
+    with pytest.raises(ValueError, match="帶時區"):
+        read_observed_taiex_capture(**kwargs, decision_at=observed.replace(tzinfo=None))
+    with pytest.raises(ValueError, match="SHA-256 不符"):
+        read_observed_taiex_capture(**{**kwargs, "manifest_sha256": "0" * 64}, decision_at=observed)
+    with pytest.raises(ValueError, match="來源日期不符"):
+        read_observed_taiex_capture(**{**kwargs, "source_date": "2026-05-27"}, decision_at=observed)
+    report = manifest.parent / payload["reports"][0]["file"]
+    report.write_bytes(report.read_bytes() + b" ")
+    with pytest.raises(ValueError, match="hash 或長度不符"):
+        read_observed_taiex_capture(**kwargs, decision_at=observed + timedelta(seconds=1))
+
+
+def test_observed_capture_rejects_report_after_manifest_time(tmp_path: Path) -> None:
+    config = _config(tmp_path)
+    captures: list[Path] = []
+    assert _loader(config).update_market_index("2026-05-28", capture_manifests=captures)
+    manifest = captures[0]
+    payload = json.loads(manifest.read_bytes())
+    observed = datetime.fromisoformat(payload["captured_at"])
+    payload["reports"][0]["captured_at"] = (observed + timedelta(seconds=1)).isoformat()
+    manifest.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
+    digest = hashlib.sha256(manifest.read_bytes()).hexdigest()
+    with pytest.raises(ValueError, match="晚於來源完成"):
+        read_observed_taiex_capture(data_root=config.data_root, manifest_path=manifest,
+                                    manifest_sha256=digest, source_date="20260528",
+                                    decision_at=observed + timedelta(seconds=2))
+
+
+def test_observed_capture_requires_daily_project_cutoff_even_if_source_arrived_early(tmp_path: Path) -> None:
+    config = _config(tmp_path)
+    captures: list[Path] = []
+    assert _loader(config).update_market_index("2026-05-28", capture_manifests=captures)
+    manifest = captures[0]
+    payload = json.loads(manifest.read_bytes())
+    payload['captured_at'] = '2026-05-28T12:19:00+00:00'
+    for report in payload['reports']:
+        report['captured_at'] = '2026-05-28T12:18:00+00:00'
+    manifest.write_text(json.dumps(payload, ensure_ascii=False), encoding='utf-8')
+    digest = hashlib.sha256(manifest.read_bytes()).hexdigest()
+    args = dict(data_root=config.data_root, manifest_path=manifest,
+                manifest_sha256=digest, source_date='20260528')
+    with pytest.raises(ValueError, match='20:20'):
+        read_observed_taiex_capture(**args, decision_at=datetime.fromisoformat('2026-05-28T12:19:59+00:00'))
+    result = read_observed_taiex_capture(**args, decision_at=datetime.fromisoformat('2026-05-28T12:20:00+00:00'))
+    assert result.source_date == '20260528' and result.historical_pit is False
+
+
+def test_observed_window_fails_closed_on_missing_duplicate_and_late_source(tmp_path: Path) -> None:
+    config = _config(tmp_path)
+    captures: list[Path] = []
+    assert _loader(config).update_market_index("2026-05-28", capture_manifests=captures)
+    manifest = captures[0]
+    digest = hashlib.sha256(manifest.read_bytes()).hexdigest()
+    observed = datetime.fromisoformat(json.loads(manifest.read_bytes())["captured_at"])
+    pin = ObservedTaiexCapturePin("20260528", manifest, digest, observed + timedelta(seconds=1))
+    rows = read_observed_taiex_window(data_root=config.data_root, required_dates=["2026-05-28"], captures=[pin])
+    assert [row.source_date for row in rows] == ["20260528"]
+    with pytest.raises(ValueError, match="missing=.*20260529"):
+        read_observed_taiex_window(data_root=config.data_root, required_dates=["20260528", "20260529"], captures=[pin])
+    with pytest.raises(ValueError, match="來源日期重複"):
+        read_observed_taiex_window(data_root=config.data_root, required_dates=["20260528"], captures=[pin, pin])
+    with pytest.raises(ValueError, match="遞增且唯一"):
+        read_observed_taiex_window(data_root=config.data_root, required_dates=["20260529", "20260528"], captures=[pin])
+    early = ObservedTaiexCapturePin("20260528", manifest, digest, observed - timedelta(seconds=1))
+    with pytest.raises(ValueError, match="來源日期驗證失敗:20260528"):
+        read_observed_taiex_window(data_root=config.data_root, required_dates=["20260528"], captures=[early])
 
 
 def test_explicit_capture_publishes_taiex_row_and_preserves_siblings_and_history(
@@ -244,7 +333,7 @@ def test_quick_runner_real_update_service_captures_and_publishes_taiex(
         "2026-05-28", "2026-05-28", capture_manifests=captures,
     )
     assert updated["success"] is True
-    assert updated["updated_dates"] == []
+    assert updated["updated_dates"] == ["2026-05-28"]
     assert len(captures) == 1
 
     result = quick_runner._sync_market_index_for_run(
@@ -402,6 +491,9 @@ def test_unproven_partial_update_never_syncs_or_publishes_evidence(tmp_path: Pat
     config = _config(tmp_path)
     captures: list[Path] = []
     assert _loader(config).update_market_index("2026-05-28", capture_manifests=captures) is True
+    manifest = json.loads(captures[0].read_bytes())
+    raw = captures[0].parent / manifest["reports"][0]["file"]
+    raw.write_bytes(raw.read_bytes() + b" ")
 
     result = UpdateService(config).publish_taiex_market_index(
         capture_manifests=captures,

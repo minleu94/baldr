@@ -319,6 +319,36 @@ def test_twse_response_projects_observed_rows_only_after_sqlite_readback(
     assert not_observed.reason_code == "key_not_observed"
 
 
+@pytest.mark.parametrize(('cast_value', 'expected_status'), [(1.0, 'attested'), (1.5, 'unknown')])
+def test_evidence_accepts_only_exact_numeric_dtype_conversion(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, cast_value: float, expected_status: str,
+) -> None:
+    """跨日合併造成 int→float 等值轉型可驗證，數值變動仍必須拒絕。"""
+    original = UpdateService._load_daily_price_files_for_sqlite
+
+    def changed_loader(self, *args, **kwargs):
+        frame = original(self, *args, **kwargs)
+        frame['最後揭示買量'] = frame['最後揭示買量'].astype(float)
+        frame.loc[frame['證券代號'] == '2330', '最後揭示買量'] = cast_value
+        return frame
+
+    monkeypatch.setattr(UpdateService, '_load_daily_price_files_for_sqlite', changed_loader)
+    config, result, _ = _download_and_sync(tmp_path, monkeypatch, rows=[_row('2330', '台積電')])
+    assert result['success'] is True
+    assert _read_row(config, result, symbol='2330').status == expected_status
+
+
+def test_merged_scalar_equality_keeps_null_text_and_large_integer_boundaries() -> None:
+    from data_module.twse_daily_price_publication import _values_equal_in_merged_frame
+
+    assert _values_equal_in_merged_frame(None, float('nan'))
+    assert _values_equal_in_merged_frame(1, 1.0)
+    assert not _values_equal_in_merged_frame(1, '1')
+    assert not _values_equal_in_merged_frame(True, 1)
+    assert not _values_equal_in_merged_frame(9007199254740993, float(9007199254740993))
+    assert not _values_equal_in_merged_frame(None, 0)
+
+
 def test_legacy_or_skipped_csv_sync_does_not_mint_new_evidence(tmp_path: Path) -> None:
     config = _config(tmp_path)
     config.daily_price_dir.mkdir(parents=True, exist_ok=True)

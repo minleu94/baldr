@@ -293,6 +293,7 @@ def publish_daily_price_source_bundle(
     completed_at: str,
     quick_status: str,
     descriptors: Mapping[str, object],
+    taiex_observation: Mapping[str, object] | None = None,
 ) -> dict[str, object]:
     """以 Quick 本輪實際 captured publication descriptor 建立唯讀 bundle。"""
     output = _root(output_root)
@@ -338,6 +339,49 @@ def publish_daily_price_source_bundle(
             )
         ):
             raise DailyPriceSourceBundleError("publication_qualification_invalid")
+    normalized_taiex: dict[str, object] | None = None
+    if taiex_observation is not None:
+        if taiex_observation.get("status") != "captured":
+            raise DailyPriceSourceBundleError("taiex_observation_not_captured")
+        relative = taiex_observation.get("relative_path")
+        digest = taiex_observation.get("sha256")
+        pure = PurePosixPath(relative) if isinstance(relative, str) else None
+        if (
+            pure is None or pure.is_absolute() or "\\" in str(relative)
+            or any(part in {"", ".", ".."} for part in pure.parts)
+            or pure.parts[:2] != ("scheduled", "taiex_market_index_evidence")
+            or not isinstance(digest, str) or re.fullmatch(r"[0-9a-f]{64}", digest) is None
+            or pure.name != f"{digest}.json"
+        ):
+            raise DailyPriceSourceBundleError("taiex_observation_identity_invalid")
+        index_relative, index_raw = _relative_file(output, pure.as_posix(), MAX_PUBLICATION_BYTES)
+        index_payload = _strict_json(index_raw)
+        if (
+            type(index_payload) is not dict
+            or hashlib.sha256(index_raw).hexdigest() != digest
+            or index_payload.get("schema_version") != "twse-taiex-market-index-row-evidence.v1"
+            or index_payload.get("index_name") != "TAIEX"
+            or index_payload.get("historical_pit") is not False
+            or index_payload.get("source_published_at") is not None
+            or index_payload.get("database_identity_sha256")
+            != hashlib.sha256(str(Path(database_path).resolve()).casefold().encode("utf-8")).hexdigest()
+        ):
+            raise DailyPriceSourceBundleError("taiex_observation_pin_mismatch")
+        captures = index_payload.get("captures")
+        if not isinstance(captures, list) or not captures:
+            raise DailyPriceSourceBundleError("taiex_observation_captures_missing")
+        source_dates = sorted({str(item.get("source_date")) for item in captures if isinstance(item, Mapping)})
+        if len(source_dates) != len(captures) or any(
+            len(day) != 8 or not day.isdigit() for day in source_dates
+        ):
+            raise DailyPriceSourceBundleError("taiex_observation_dates_invalid")
+        normalized_taiex = {
+            "status": "captured",
+            "schema_version": "twse-taiex-market-index-row-evidence.v1",
+            "relative_path": index_relative,
+            "sha256": digest,
+            "source_dates": source_dates,
+        }
     body: dict[str, object] = {
         "schema_version": BUNDLE_SCHEMA,
         "quick_run_id": run_id,
@@ -348,6 +392,7 @@ def publish_daily_price_source_bundle(
         "database_relative_path": database_relative,
         "database_identity": database_identity,
         "publications": publications,
+        "taiex_observation": normalized_taiex,
         "formal_source_contract_eligible": False,
         "pit_eligible": False,
         "training_eligible": False,
@@ -471,12 +516,16 @@ def load_daily_price_source_bundle(
         payload = _strict_json(raw[:-1] if raw.endswith(b"\n") else raw)
         if type(payload) is not dict or _canonical(payload) + b"\n" != raw:
             raise DailyPriceSourceBundleError("bundle_json_not_canonical")
-        if set(payload) != {
+        base_bundle_fields = {
             "schema_version", "quick_run_id", "quick_status", "natural_success",
             "quick_execution_passed",
             "completed_at", "database_relative_path", "database_identity",
             "publications", "formal_source_contract_eligible", "pit_eligible",
             "training_eligible",
+        }
+        if frozenset(payload) not in {
+            frozenset(base_bundle_fields),
+            frozenset(base_bundle_fields | {"taiex_observation"}),
         }:
             raise DailyPriceSourceBundleError("bundle_schema_invalid")
         if (
@@ -511,6 +560,7 @@ def load_daily_price_source_bundle(
             raise DailyPriceSourceBundleError("bundle_publications_invalid")
         source_ids: list[str] = []
         descriptors_by_source: dict[str, dict[str, object]] = {}
+        publication_rows_by_source: dict[str, list[dict[str, object]]] = {}
         for publication in publications:
             if type(publication) is not dict or set(publication) != {
                 "source_id", "schema_version", "relative_path", "sha256", "row_count"
@@ -582,6 +632,54 @@ def load_daily_price_source_bundle(
                 "sha256": publication["sha256"],
                 "row_count": publication["row_count"],
             }
+            publication_rows_by_source[source_id] = [
+                dict(row) for row in publication_payload["rows"] if isinstance(row, Mapping)
+            ]
+        taiex = payload.get("taiex_observation")
+        common_dates: set[str] | None = None
+        for source_id in ("twse.mi_index.daily_price", "tpex.daily_close_quotes"):
+            publication = descriptors_by_source.get(source_id)
+            if not isinstance(publication, Mapping):
+                common_dates = set()
+                break
+            publication_path = output.joinpath(*PurePosixPath(str(publication["relative_path"])).parts)
+            publication_payload = _strict_json(_read_bounded_regular_file_no_follow(
+                publication_path, maximum_bytes=MAX_PUBLICATION_BYTES
+            ))
+            rows = publication_payload.get("rows") if isinstance(publication_payload, Mapping) else None
+            dates = {
+                str(row.get("source_date", "")).replace("-", "").replace("/", "")
+                for row in rows if isinstance(row, Mapping)
+            } if isinstance(rows, list) else set()
+            common_dates = dates if common_dates is None else common_dates & dates
+        if taiex is not None:
+            if (
+                not isinstance(taiex, Mapping)
+                or set(taiex) != {"status", "schema_version", "relative_path", "sha256", "source_dates"}
+                or taiex.get("status") != "captured"
+                or taiex.get("schema_version") != "twse-taiex-market-index-row-evidence.v1"
+                or not isinstance(taiex.get("source_dates"), list)
+            ):
+                raise DailyPriceSourceBundleError("bundle_taiex_observation_schema_invalid")
+            index_relative, index_raw = _relative_file(output, taiex.get("relative_path"), MAX_PUBLICATION_BYTES)
+            index_payload = _strict_json(index_raw)
+            if (
+                hashlib.sha256(index_raw).hexdigest() != taiex.get("sha256")
+                or not isinstance(index_payload, Mapping)
+                or index_payload.get("schema_version") != taiex.get("schema_version")
+                or index_payload.get("database_identity_sha256")
+                != hashlib.sha256(str(Path(database_path).resolve()).casefold().encode("utf-8")).hexdigest()
+                or taiex.get("relative_path") != index_relative
+            ):
+                raise DailyPriceSourceBundleError("bundle_taiex_observation_pin_invalid")
+            captures = index_payload.get("captures")
+            actual_dates = sorted({str(item.get("source_date")) for item in captures if isinstance(item, Mapping)}) if isinstance(captures, list) else []
+            if actual_dates != taiex.get("source_dates"):
+                raise DailyPriceSourceBundleError("bundle_taiex_observation_dates_mismatch")
+            if common_dates is not None:
+                common_dates &= set(actual_dates)
+            descriptors_by_source["twse.taiex.market_index"] = dict(taiex)
+        latest_common = max(common_dates) if common_dates else None
         if len(source_ids) != len(set(source_ids)):
             raise DailyPriceSourceBundleError("bundle_source_family_duplicate")
         final_database_relative, final_database_identity = _database_identity(
@@ -597,7 +695,9 @@ def load_daily_price_source_bundle(
             "schema_version": BUNDLE_SCHEMA,
             "reference": {"relative_path": relative, "sha256": digest},
             "descriptors": descriptors_by_source,
+            "publication_rows_by_source": publication_rows_by_source,
             "bundle": payload,
+            "latest_common_source_date": latest_common,
             "source_use_accepted": False,
             "source_published_at": None,
             "available_at": None,

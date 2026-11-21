@@ -62,6 +62,114 @@ class TaiexMarketIndexEvidence:
 
 
 @dataclass(frozen=True)
+class ObservedTaiexCapture:
+    """原件按取得時點讀回；不代表當時 SQLite 或正式歷史 PIT 已獲認可。"""
+
+    source_date: str
+    first_observed_at: str
+    manifest_sha256: str
+    close: Decimal
+    opening: Decimal
+    high: Decimal
+    low: Decimal
+    volume: int
+    historical_pit: bool = False
+
+
+@dataclass(frozen=True)
+class ObservedTaiexCapturePin:
+    """某來源日的原件身分及該列要接受的決策時間。"""
+
+    source_date: str
+    manifest_path: Path
+    manifest_sha256: str
+    decision_at: datetime
+
+
+def read_observed_taiex_capture(
+    *, data_root: Path, manifest_path: Path, manifest_sha256: str,
+    source_date: str, decision_at: datetime,
+) -> ObservedTaiexCapture:
+    """依外部固定雜湊讀原件；任何來源晚於決策時間即拒絕。"""
+    if not isinstance(decision_at, datetime) or decision_at.tzinfo is None or decision_at.utcoffset() is None:
+        raise ValueError("decision_at 必須帶時區")
+    if not isinstance(manifest_sha256, str) or len(manifest_sha256) != 64 or any(
+        character not in "0123456789abcdef" for character in manifest_sha256
+    ):
+        raise ValueError("manifest SHA-256 必須為小寫十六進位")
+    capture = _verified_capture(Path(manifest_path), Path(data_root))
+    if capture.manifest_sha256 != manifest_sha256:
+        raise ValueError("manifest SHA-256 不符")
+    if capture.source_date != _normal_date_key(source_date):
+        raise ValueError("來源日期不符")
+    from data_module.market_session_policy import resolve_project_market_session_boundary
+
+    source_day = datetime.strptime(capture.source_date, "%Y%m%d").date()
+    if source_day > resolve_project_market_session_boundary(decision_at).calendar_end_date:
+        raise ValueError("當日行情尚未達台北 20:20 資料時間界線")
+    observed = datetime.fromisoformat(capture.captured_at)
+    if observed > decision_at:
+        raise ValueError("來源取得時間晚於決策")
+    for report in capture.reports:
+        report_at = datetime.fromisoformat(str(report["captured_at"]))
+        if report_at > observed or report_at > decision_at:
+            raise ValueError("原始報表取得時間晚於來源完成或決策")
+    from zoneinfo import ZoneInfo
+
+    if datetime.strptime(capture.source_date, "%Y%m%d").date() > observed.astimezone(ZoneInfo("Asia/Taipei")).date():
+        raise ValueError("來源日期晚於實際取得日")
+    # 讀取 raw 後重新固定 manifest bytes，避免驗證期間檔案被替換。
+    if _sha256(Path(manifest_path).read_bytes()) != manifest_sha256:
+        raise ValueError("manifest 在讀取期間變動")
+    row = capture.row
+    return ObservedTaiexCapture(
+        source_date=capture.source_date,
+        first_observed_at=capture.captured_at,
+        manifest_sha256=manifest_sha256,
+        close=Decimal(str(row["收盤價"])),
+        opening=Decimal(str(row["開盤價"])),
+        high=Decimal(str(row["最高價"])),
+        low=Decimal(str(row["最低價"])),
+        volume=int(row["成交量"]),
+    )
+
+
+def read_observed_taiex_window(
+    *, data_root: Path, required_dates: Sequence[str],
+    captures: Sequence[ObservedTaiexCapturePin],
+) -> tuple[ObservedTaiexCapture, ...]:
+    """逐日用各自決策時鐘讀原件；缺列或日期重複不輸出部分視窗。"""
+    normalized_dates = tuple(_normal_date_key(day) for day in required_dates)
+    if not normalized_dates or tuple(sorted(set(normalized_dates))) != normalized_dates:
+        raise ValueError("必要來源日期須非空、遞增且唯一")
+    pins: dict[str, ObservedTaiexCapturePin] = {}
+    for pin in captures:
+        if not isinstance(pin, ObservedTaiexCapturePin):
+            raise TypeError("來源 pin 型別不符")
+        day = _normal_date_key(pin.source_date)
+        if day in pins:
+            raise ValueError(f"來源日期重複:{day}")
+        pins[day] = pin
+    if set(pins) != set(normalized_dates):
+        missing = sorted(set(normalized_dates) - set(pins))
+        extra = sorted(set(pins) - set(normalized_dates))
+        raise ValueError(f"來源日期集合不符:missing={missing},extra={extra}")
+    rows = []
+    for day in normalized_dates:
+        pin = pins[day]
+        try:
+            row = read_observed_taiex_capture(
+                data_root=data_root, manifest_path=pin.manifest_path,
+                manifest_sha256=pin.manifest_sha256, source_date=day,
+                decision_at=pin.decision_at,
+            )
+        except (OSError, ValueError, TypeError) as exc:
+            raise ValueError(f"來源日期驗證失敗:{day}:{type(exc).__name__}") from exc
+        rows.append(row)
+    return tuple(rows)
+
+
+@dataclass(frozen=True)
 class _VerifiedCapture:
     source_date: str
     row: Mapping[str, str | int]

@@ -820,6 +820,14 @@ def _values_equal_for_sqlite(expected: object, actual: object) -> bool:
     return expected == actual
 
 
+def _values_equal_in_merged_frame(expected: object, actual: object) -> bool:
+    """只允許缺值一致或精確等值的數字型別轉換，不改變來源 hash。"""
+
+    if _is_missing_scalar(expected) or _is_missing_scalar(actual):
+        return _is_missing_scalar(expected) and _is_missing_scalar(actual)
+    return _values_equal_for_sqlite(expected, actual)
+
+
 def _is_missing_scalar(value: object) -> bool:
     if value is None:
         return True
@@ -992,6 +1000,17 @@ def publish_sqlite_row_evidence(
             or not isinstance(observed_rows, list)
         ):
             continue
+        try:
+            csv_bytes = _read_evidence_relative(data, manifest.get("csv_relative_path"))
+            if _sha256(csv_bytes) != manifest.get("csv_sha256"):
+                continue
+            source_columns, source_rows = _parse_csv_projection(csv_bytes, source_date)
+            if list(source_columns) != projection_columns:
+                continue
+            source_counts = Counter(str(row.get("證券代號") or "") for row in source_rows)
+            source_by_code = {str(row.get("證券代號") or ""): row for row in source_rows}
+        except (DailyPriceEvidenceError, OSError, ValueError):
+            continue
         manifest_paths[str(descriptor["relative_path"])] = dict(descriptor)
         for observed in observed_rows:
             if not isinstance(observed, Mapping):
@@ -1006,10 +1025,18 @@ def publish_sqlite_row_evidence(
             if counts.get(key, 0) != 1:
                 continue
             frame_row = frame_rows.get(key)
-            if frame_row is None:
+            source_row = source_by_code.get(stock_code)
+            if frame_row is None or source_row is None or source_counts[stock_code] != 1:
+                continue
+            if any(column not in frame_row or column not in source_row for column in projection_columns):
                 continue
             try:
-                if _row_hash(frame_row, projection_columns) != projection_hash:
+                if _row_hash(source_row, projection_columns) != projection_hash:
+                    continue
+                if any(
+                    not _values_equal_in_merged_frame(source_row.get(column), frame_row.get(column))
+                    for column in projection_columns
+                ):
                     continue
                 db_row = _atomic_row_readback(
                     database_path=database,

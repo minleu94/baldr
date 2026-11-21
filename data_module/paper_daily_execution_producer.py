@@ -1982,6 +1982,9 @@ def _recoverable_calendar_receipt_issue(
     try:
         source_path_candidate = Path(source_path).expanduser()
         try:
+            # 先辨識真正不存在的舊路徑；安全讀取器會將缺檔包成
+            # CaptureValidationError，否則精確 pin 的搬遷備援永不會執行。
+            source_path_candidate.lstat()
             source_raw = _read_regular_single_link_file(
                 source_path_candidate,
                 label="historical_queue_recommendation",
@@ -2114,7 +2117,13 @@ def _validate_queue_receipt(
         and result.get("status") == "blocked"
         and result.get("ledger") is None
         and isinstance(result.get("queue"), Mapping)
-        and str(result["queue"].get("reason", "")).startswith("pending_execution_receipt_invalid:")
+        and (
+            str(result["queue"].get("reason", "")).startswith("pending_execution_receipt_invalid:")
+            or re.fullmatch(
+                r"pending_execution_session_missed:\d{4}-\d{2}-\d{2}",
+                str(result["queue"].get("reason", "")),
+            ) is not None
+        )
         and result.get("blockers") == [result["queue"].get("reason")]
     ):
         # 沒有選中來源的診斷不建立待執行 identity；原始錯誤收據仍逐筆驗證。
@@ -2219,6 +2228,8 @@ def _validate_queue_receipt(
         return "result_execution_date_mismatch"
     if result_value.get("decision_date") != recommendation_value.get("decision_date"):
         return "result_decision_date_mismatch"
+    if state == "rejected" and result_value.get("status") == "missed_session_no_fill":
+        return _validate_missed_session_disposition(path, value)
     if _is_nonretryable_policy_rejection(value):
         return _validate_required_candidate_hashes(value, result_value)
     if state == "superseded":
@@ -2290,6 +2301,111 @@ def _validate_queue_receipt(
     return None
 
 
+def _validate_missed_session_disposition(path: Path, value: Mapping[object, object]) -> str | None:
+    """驗證無成交結案：同來源舊 receipt、已過 session 與唯讀帳本均須一致。"""
+    result = value.get("result")
+    if not isinstance(result, Mapping):
+        return "missed_disposition_result_missing"
+    if (value.get("queue_state") != "rejected" or value.get("ledger") is not None
+            or value.get("append_requested") is not False or result.get("ledger") is not None
+            or result.get("formal_credit") is not False or result.get("broker_execution") is not False
+            or result.get("fills") != [] or result.get("reason") != "missed_session_no_fill"):
+        return "missed_disposition_safety_invalid"
+    reference = result.get("prior_receipt")
+    if not isinstance(reference, Mapping):
+        return "missed_disposition_prior_missing"
+    name, digest = reference.get("name"), reference.get("sha256")
+    if (not isinstance(name, str) or Path(name).name != name or not _is_sha256(digest)
+            or name == path.name):
+        return "missed_disposition_prior_invalid"
+    prior_path = path.parent / name
+    try:
+        if prior_path.is_symlink():
+            return "missed_disposition_prior_invalid"
+        prior_bytes = _read_regular_single_link_file(
+            prior_path.resolve(strict=True), label="missed_prior_receipt", max_bytes=MAX_METADATA_BYTES,
+        )
+        if _sha256_bytes(prior_bytes) != digest:
+            return "missed_disposition_prior_hash_mismatch"
+        prior = json.loads(prior_bytes.decode("utf-8"))
+        if not isinstance(prior, Mapping):
+            return "missed_disposition_prior_invalid"
+        if prior.get("queue_state") not in (PAPER_EXECUTION_PENDING_QUEUE_STATES | PAPER_EXECUTION_LEGACY_PENDING_QUEUE_STATES):
+            return "missed_disposition_prior_not_pending"
+        if _validate_queue_receipt(prior_path, prior) is not None:
+            return "missed_disposition_prior_not_verified"
+        for field in ("portfolio_id", "source_file_hash", "source_result_id", "decision_date", "execution_date"):
+            if prior.get(field) != value.get(field):
+                return "missed_disposition_identity_mismatch"
+        prior_at = _aware_datetime(prior.get("recorded_at"), "prior.recorded_at")
+        recorded_at = _aware_datetime(value.get("recorded_at"), "disposition.recorded_at")
+        execution_day = _strict_date(value.get("execution_date"), "execution_date")
+        if recorded_at <= prior_at or recorded_at.astimezone(TAIPEI).date() <= execution_day:
+            return "missed_disposition_clock_invalid"
+        ledger_path = path.parent.parent / "paper_trade_ledger.sqlite"
+        if not ledger_path.is_file() or ledger_path.is_symlink():
+            return "missed_disposition_ledger_missing"
+        with sqlite3.connect(ledger_path.resolve().as_uri() + "?mode=ro", uri=True) as connection:
+            connection.execute("PRAGMA query_only=ON")
+            connection.execute("BEGIN")
+            for table in ("paper_trade_ledger", "paper_trade_transitions", "paper_trade_daily_operations"):
+                count = connection.execute(
+                    f'SELECT COUNT(*) FROM "{table}" WHERE event_date=? AND portfolio_id=?',
+                    (execution_day.isoformat(), value.get("portfolio_id")),
+                ).fetchone()[0]
+                if count != 0:
+                    return "missed_disposition_ledger_not_empty"
+            connection.rollback()
+    except (OSError, UnicodeError, json.JSONDecodeError, sqlite3.Error, ValueError, TypeError, PaperExecutionProducerError):
+        return "missed_disposition_evidence_invalid"
+    return None
+
+
+def persist_missed_session_disposition(
+    prior_receipt_path: Path,
+) -> Path:
+    """追加無成交終態；只寫同一 receipt root，不寫交易帳本或原收據。"""
+    candidate = prior_receipt_path.expanduser()
+    if candidate.is_symlink():
+        raise PaperExecutionProducerError("missed disposition prior receipt is a symlink")
+    prior_path = candidate.resolve(strict=True)
+    prior_bytes = _read_regular_single_link_file(
+        prior_path, label="missed_prior_receipt", max_bytes=MAX_METADATA_BYTES,
+    )
+    prior = json.loads(prior_bytes.decode("utf-8"))
+    if not isinstance(prior, Mapping) or _validate_queue_receipt(prior_path, prior) is not None:
+        raise PaperExecutionProducerError("missed disposition prior receipt invalid")
+    prior_result = prior.get("result")
+    if not isinstance(prior_result, Mapping) or not isinstance(prior_result.get("recommendation"), Mapping):
+        raise PaperExecutionProducerError("missed disposition source identity missing")
+    now = datetime.now(timezone.utc)
+    body: dict[str, object] = {
+        "schema_version": PAPER_EXECUTION_RECEIPT_SCHEMA_VERSION,
+        "recorded_at": now.isoformat(), "status": "missed_session_no_fill", "queue_state": "rejected",
+        **{field: prior.get(field) for field in ("portfolio_id", "source_file_hash", "source_result_id", "decision_date", "execution_date")},
+        "candidate_content_sha256": None, "candidate_file_hash": None, "candidate_path": None,
+        "append_requested": False, "ledger": None,
+        "result": {
+            "status": "missed_session_no_fill", "reason": "missed_session_no_fill",
+            "decision_date": prior.get("decision_date"), "execution_date": prior.get("execution_date"),
+            "recommendation": dict(prior_result["recommendation"]),
+            "prior_receipt": {"name": prior_path.name, "sha256": _sha256_bytes(prior_bytes)},
+            "fills": [], "ledger": None, "formal_credit": False, "broker_execution": False,
+        },
+    }
+    body["content_sha256"] = _payload_hash(body)
+    candidate_path = prior_path.parent / "paper_execution_disposition_validation.json"
+    error = _validate_queue_receipt(candidate_path, body)
+    if error is not None:
+        raise PaperExecutionProducerError(f"missed disposition validation failed:{error}")
+    stem = "paper_execution_missed_" + str(prior.get("execution_date")) + "_" + now.strftime("%Y%m%dT%H%M%S%fZ")
+    path = _write_receipt_payload(prior_path.parent, body, stem=stem)
+    error = _validate_queue_receipt(path, json.loads(path.read_bytes()))
+    if error is not None:
+        raise PaperExecutionProducerError(f"missed disposition readback failed:{error}")
+    return path
+
+
 def _locate_pinned_relocated_recommendation_source(
     *,
     result_id: str,
@@ -2316,7 +2432,10 @@ def _locate_pinned_relocated_recommendation_source(
         == "tier1_independent_pre_migration_file_sha256"
     ]
     if len(matches) != 1:
-        return None
+        return _locate_pinned_paper_20261012_source(
+            result_id=result_id, origin_path=origin_path,
+            expected_file_hash=expected_file_hash,
+        )
     runs_root = Path(str(matches[0]["current_path"])).parent.resolve()
     database_path = runs_root / "recommendation_runs.db"
     if not database_path.is_file():
@@ -2375,6 +2494,45 @@ def _locate_pinned_relocated_recommendation_source(
     ):
         return None
     return located.current_path, located.raw_payload
+
+
+def _locate_pinned_paper_20261012_source(
+    *, result_id: str, origin_path: Path, expected_file_hash: str,
+) -> tuple[Path, bytes] | None:
+    """僅定位 10/12 舊 Paper 收據中由搬遷前文件獨立固定的來源。"""
+    expected_id = "rec_4dec7fb1fb9443bc956e243cccc3f9f5"
+    expected_hash = "sha256:3217b90caba33a8eddb14d30a4c153b952ee70e330241c1aa49ec4976556269e"
+    expected_origin = Path(
+        r"D:\Min\Python\Project\FA_Data\output\recommendation\runs\paper_frozen_rec_4dec7fb1fb9443bc956e243cccc3f9f5.json"
+    )
+    if (result_id != expected_id or expected_file_hash != expected_hash
+            or origin_path != expected_origin):
+        return None
+    receipt = (Path(__file__).resolve().parents[1] / "output/paper_execution_eod_replay/receipts"
+               / "paper_execution_2026-10-12_3217b90caba33a8e_20261012T130117301757Z.json")
+    current = Path(
+        r"F:\Min\Python\Project\FA_Data\output\recommendation\runs\paper_frozen_rec_4dec7fb1fb9443bc956e243cccc3f9f5.json"
+    )
+    try:
+        # receipt 的 byte hash 在 10/12 Git 文件中獨立記錄，早於 10/20 搬遷。
+        receipt_bytes = _read_regular_single_link_file(
+            receipt.resolve(strict=True), label="paper_20261012_receipt", max_bytes=MAX_METADATA_BYTES,
+        )
+        if _sha256_bytes(receipt_bytes) != "sha256:c69d061bc2db1696fbeb6f254907c8b39b48b878edb892c75d99bf19017183ed":
+            return None
+        value = json.loads(receipt_bytes.decode("utf-8"))
+        if (not isinstance(value, Mapping) or value.get("source_result_id") != expected_id
+                or value.get("source_file_hash") != expected_hash
+                or value.get("result", {}).get("recommendation", {}).get("path") != str(expected_origin)):
+            return None
+        raw = _read_regular_single_link_file(
+            current, label="paper_20261012_relocated_source", max_bytes=MAX_METADATA_BYTES,
+        )
+        if _sha256_bytes(raw) != expected_hash:
+            return None
+        return current.resolve(strict=True), raw
+    except (OSError, ValueError, TypeError, AttributeError, CaptureValidationError):
+        return None
 
 
 def _validate_required_candidate_hashes(

@@ -909,6 +909,16 @@ def _verify_and_activate_relocated_scope(
     return scope_path, _file_hash(scope_path) if scope_path.is_file() else scope_payload["content_sha256"], verified
 
 
+def verify_existing_scope_relocation(paths: Mapping[str, Path]) -> dict[str, object]:
+    """唯讀重驗既有 D→F scope activation，不建立或更新 activation receipt。"""
+
+    _scope_path, _scope_hash, verification = _verify_and_activate_relocated_scope(
+        paths,
+        write_activation=False,
+    )
+    return verification
+
+
 def _blocked_result(
     *,
     paths: Mapping[str, Path] | None,

@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import hashlib
 import os
+from contextlib import closing
 from datetime import datetime, timezone
 from pathlib import Path
 import sqlite3
@@ -16,6 +17,7 @@ from data_module.paper_daily_execution_producer import (
     _prepare_output_root,
 )
 from scripts.scheduled import run_paper_execution_daily_isolated as isolated
+from scripts.scheduled import run_paper_portfolio_daily_isolated as preopen
 from scripts.scheduled import paper_portfolio_state_isolation
 from scripts.scheduled.paper_portfolio_state_isolation import (
     ensure_repo_state_from_readonly_source,
@@ -165,6 +167,106 @@ def test_paper_seed_allows_only_exact_content_verified_source_relocation(
     )
     assert result["status"] == "existing_verified"
     assert result["source_path_validation"] == "relocated_exact_content_match"
+
+
+@pytest.mark.parametrize("proof_valid", (True, False))
+def test_eod_seed_relocation_requires_verified_preopen_scope_proof(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    proof_valid: bool,
+) -> None:
+    repo, operation_root = _patch_scope_paths(monkeypatch, tmp_path)
+    data_root = isolated.DEFAULT_DATA_ROOT
+    current_source = (
+        data_root / "output" / "paper_portfolio" / "paper_portfolio.sqlite"
+    )
+    original_source = (
+        tmp_path / "original-source" / "paper_portfolio.sqlite"
+    )
+    original_source.parent.mkdir(parents=True)
+    with closing(sqlite3.connect(original_source)) as connection:
+        connection.execute("CREATE TABLE paper_portfolio_positions (snapshot_id TEXT)")
+        connection.execute("CREATE TABLE paper_portfolio_snapshots (snapshot_id TEXT)")
+        connection.commit()
+    monkeypatch.setattr(paper_portfolio_state_isolation.os, "link", os.rename)
+    ensure_repo_state_from_readonly_source(
+        source=original_source,
+        target=isolated.STATE_DB,
+        manifest_path=isolated.STATE_SEED_MANIFEST,
+        observed_at=datetime.now(timezone.utc),
+    )
+    current_source.parent.mkdir(parents=True)
+    original_source.replace(current_source)
+    monkeypatch.setattr(isolated, "SOURCE_STATE_DB", current_source)
+
+    market_db = isolated.MARKET_DB
+    market_db.parent.mkdir(parents=True)
+    with closing(sqlite3.connect(market_db)) as connection:
+        connection.execute("CREATE TABLE daily_prices (日期 TEXT)")
+        connection.commit()
+    recommendation_root = isolated.RECOMMENDATION_ROOT
+    recommendation_root.mkdir(parents=True)
+
+    relocation_paths = {
+        "operation_root": operation_root,
+        "state_db": isolated.STATE_DB,
+        "state_seed_manifest": isolated.STATE_SEED_MANIFEST,
+        "source_data_root": data_root,
+        "source_state_db": current_source,
+        "source_baseline": (
+            data_root / "output" / "paper_portfolio" / "baseline_20260712.json"
+        ),
+        "market_db": market_db,
+    }
+    monkeypatch.setattr(preopen, "_validate_scope", lambda: relocation_paths)
+    verification = {
+        "status": "verified_relocation_inputs" if proof_valid else "blocked",
+        "formal_credit": False,
+        "scheduler_write_authorized": False,
+        "continuity_claims": {
+            "seed_source_state_bytes_match_current_F_source": proof_valid,
+            "baseline_bytes_continuity_from_D": "unproven_no_old_D_hash",
+            "market_database_bytes_continuity_from_D": "unproven_no_old_D_hash",
+        },
+    }
+    monkeypatch.setattr(
+        preopen,
+        "verify_existing_scope_relocation",
+        lambda paths: verification,
+    )
+
+    if proof_valid:
+        result = isolated._scope_preflight()
+        assert result["state_seed"]["source_path_validation"] == (
+            "relocated_exact_content_match"
+        )
+    else:
+        with pytest.raises(RuntimeError, match="relocation proof is not verified"):
+            isolated._scope_preflight()
+
+
+def test_eod_relocation_proof_rejects_path_binding_drift(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    expected_source = isolated._resolved(isolated.SOURCE_STATE_DB)
+    paths = {
+        "operation_root": isolated._resolved(isolated.OPERATIONAL_ROOT),
+        "state_db": isolated._resolved(isolated.STATE_DB),
+        "state_seed_manifest": isolated._resolved(isolated.STATE_SEED_MANIFEST),
+        "source_data_root": isolated._resolved(isolated.DEFAULT_DATA_ROOT),
+        "source_state_db": expected_source.parent / "other.sqlite",
+        "source_baseline": isolated._resolved(
+            isolated.DEFAULT_DATA_ROOT
+            / "output"
+            / "paper_portfolio"
+            / "baseline_20260712.json"
+        ),
+        "market_db": isolated._resolved(isolated.MARKET_DB),
+    }
+    monkeypatch.setattr(preopen, "_validate_scope", lambda: paths)
+
+    with pytest.raises(RuntimeError, match="path binding mismatch:source_state_db"):
+        isolated._verify_content_verified_seed_source_relocation()
 
 
 @pytest.mark.parametrize("include_event_capture_root", (False, True))

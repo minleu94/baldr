@@ -814,6 +814,67 @@ def _sqlite_source_observation(
     }
 
 
+def _verify_content_verified_seed_source_relocation() -> bool:
+    """唯讀重驗既有盤前 D→F proof，且確認兩個 adapter 綁定相同路徑。"""
+
+    from scripts.scheduled import run_paper_portfolio_daily_isolated as preopen
+
+    paths = preopen._validate_scope()
+    expected_paths = {
+        "operation_root": OPERATIONAL_ROOT,
+        "state_db": STATE_DB,
+        "state_seed_manifest": STATE_SEED_MANIFEST,
+        "source_data_root": DEFAULT_DATA_ROOT,
+        "source_state_db": SOURCE_STATE_DB,
+        "source_baseline": DEFAULT_DATA_ROOT
+        / "output"
+        / "paper_portfolio"
+        / "baseline_20260712.json",
+        "market_db": MARKET_DB,
+    }
+    for name, expected in expected_paths.items():
+        if paths.get(name) != _resolved(expected):
+            raise RuntimeError(
+                f"Paper state relocation path binding mismatch:{name}"
+            )
+
+    verification = preopen.verify_existing_scope_relocation(paths)
+    claims = verification.get("continuity_claims")
+    if (
+        verification.get("status") != "verified_relocation_inputs"
+        or verification.get("formal_credit") is not False
+        or verification.get("scheduler_write_authorized") is not False
+        or not isinstance(claims, Mapping)
+        or claims.get("seed_source_state_bytes_match_current_F_source") is not True
+        or claims.get("baseline_bytes_continuity_from_D")
+        != "unproven_no_old_D_hash"
+        or claims.get("market_database_bytes_continuity_from_D")
+        != "unproven_no_old_D_hash"
+    ):
+        raise RuntimeError("Paper state source relocation proof is not verified")
+    return True
+
+
+def _verify_repository_state_seed() -> dict[str, object]:
+    """驗 seed；只有既有 relocation proof 通過後才容許精確內容搬遷。"""
+
+    seed_kwargs = {
+        "target": _resolved(STATE_DB),
+        "manifest_path": _resolved(STATE_SEED_MANIFEST),
+        "source": _resolved(SOURCE_STATE_DB),
+    }
+    try:
+        return verify_repo_state_seed(**seed_kwargs)
+    except RuntimeError as error:
+        if str(error) != "Paper state seed source path changed":
+            raise
+    _verify_content_verified_seed_source_relocation()
+    return verify_repo_state_seed(
+        **seed_kwargs,
+        allow_content_verified_source_relocation=True,
+    )
+
+
 def _scope_preflight() -> dict[str, object]:
     """驗證 source／target 路徑，且拒絕 D ledger 作為 writer target。"""
 
@@ -839,11 +900,7 @@ def _scope_preflight() -> dict[str, object]:
         raise RuntimeError("isolated Paper ledger target is not a file")
     if not recommendation_root.is_dir():
         raise RuntimeError(f"isolated Paper recommendation root is missing:{recommendation_root}")
-    state_seed = verify_repo_state_seed(
-        target=state,
-        manifest_path=_resolved(STATE_SEED_MANIFEST),
-        source=_resolved(SOURCE_STATE_DB),
-    )
+    state_seed = _verify_repository_state_seed()
     state_observation = _sqlite_source_observation(
         state,
         required_tables={"paper_portfolio_snapshots", "paper_portfolio_positions"},

@@ -420,13 +420,17 @@ def verify_repo_state_seed(
     target: Path,
     manifest_path: Path,
     source: Path | None = None,
+    allow_content_verified_source_relocation: bool = False,
 ) -> dict[str, object]:
-    """驗證既有 repository state 的 immutable seed manifest，不讀取 D source。"""
+    """驗證既有 immutable seed；搬遷例外僅可在呼叫端驗證移機收據後使用。"""
 
     return _validate_existing(
         target=target,
         manifest_path=manifest_path,
         expected_source=source,
+        allow_content_verified_source_relocation=(
+            allow_content_verified_source_relocation
+        ),
     )
 
 

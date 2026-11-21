@@ -1569,6 +1569,61 @@ def test_scoped_queue_still_validates_every_queue_receipt_and_pattern_is_fixed(
         )
 
 
+@pytest.mark.parametrize(
+    ("result_id", "origin", "file_hash"),
+    [
+        ("other", r"D:\Min\Python\Project\FA_Data\output\recommendation\runs\paper_frozen_rec_4dec7fb1fb9443bc956e243cccc3f9f5.json", "sha256:3217b90caba33a8eddb14d30a4c153b952ee70e330241c1aa49ec4976556269e"),
+        ("rec_4dec7fb1fb9443bc956e243cccc3f9f5", r"D:\other.json", "sha256:3217b90caba33a8eddb14d30a4c153b952ee70e330241c1aa49ec4976556269e"),
+        ("rec_4dec7fb1fb9443bc956e243cccc3f9f5", r"D:\Min\Python\Project\FA_Data\output\recommendation\runs\paper_frozen_rec_4dec7fb1fb9443bc956e243cccc3f9f5.json", "sha256:" + "0" * 64),
+    ],
+)
+def test_paper_20261012_relocation_rejects_other_identities_without_file_io(
+    result_id: str, origin: str, file_hash: str, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def unexpected_read(*_args, **_kwargs):
+        raise AssertionError("不符固定身分時不可讀檔")
+
+    monkeypatch.setattr(paper_producer, "_read_regular_single_link_file", unexpected_read)
+    assert paper_producer._locate_pinned_paper_20261012_source(
+        result_id=result_id, origin_path=Path(origin), expected_file_hash=file_hash,
+    ) is None
+
+
+def test_calendar_failure_uses_pinned_source_only_when_original_missing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    fixture = _queue_fixture_with_calendar_failure_and_processed_receipt(tmp_path)
+    failed_path = Path(str(fixture["failed_receipt_path"]))
+    receipt = _receipt_payload(failed_path)
+    source_path = Path(str(receipt["result"]["recommendation"]["path"]))
+    source_bytes = source_path.read_bytes()
+    missing = tmp_path / "missing-origin" / source_path.name
+    receipt["result"]["recommendation"]["path"] = str(missing)
+    body = dict(receipt)
+    body.pop("content_sha256")
+    receipt["content_sha256"] = paper_producer._payload_hash(body)
+    calls = []
+
+    def locate(**kwargs):
+        calls.append(kwargs)
+        return source_path, source_bytes
+
+    monkeypatch.setattr(paper_producer, "_locate_pinned_relocated_recommendation_source", locate)
+    issue = paper_producer._recoverable_calendar_receipt_issue(
+        failed_path, receipt, validation_error="execution_date_missing", diagnostic="fixture",
+    )
+    assert issue is not None
+    assert len(calls) == 1 and calls[0]["expected_file_hash"] == receipt["source_file_hash"]
+    monkeypatch.setattr(paper_producer, "_locate_pinned_relocated_recommendation_source", lambda **_: None)
+    assert paper_producer._recoverable_calendar_receipt_issue(
+        failed_path, receipt, validation_error="execution_date_missing", diagnostic="fixture",
+    ) is None
+    monkeypatch.setattr(paper_producer, "_locate_pinned_relocated_recommendation_source", lambda **_: (source_path, b"wrong"))
+    assert paper_producer._recoverable_calendar_receipt_issue(
+        failed_path, receipt, validation_error="execution_date_missing", diagnostic="fixture",
+    ) is None
+
+
 def test_later_processed_source_resolves_old_calendar_failure_with_auditable_noop(
     tmp_path: Path,
 ) -> None:
@@ -2500,6 +2555,52 @@ def test_pending_execution_session_missed_blocks_cross_day_source_switch(
     assert receipt_path.read_bytes() == receipt_bytes
 
 
+def test_missed_session_disposition_is_auditable_and_requires_empty_ledger(tmp_path: Path) -> None:
+    input_root = tmp_path / "inputs"
+    input_root.mkdir()
+    input_paths = _paths(input_root)
+    recommendation_root = tmp_path / "recommendation-queue"
+    recommendation_root.mkdir()
+    (recommendation_root / "original.json").write_bytes(input_paths.recommendation_json.read_bytes())
+    receipts = tmp_path / "receipts"
+    ledger_path = tmp_path / "paper_trade_ledger.sqlite"
+    PaperTradeLedgerRepository(ledger_path)
+    paths = PaperExecutionPaths(
+        recommendation_json=tmp_path / "unused.json", state_db=input_paths.state_db,
+        market_db=input_paths.market_db, output_root=tmp_path / "candidate", ledger_db=ledger_path,
+    )
+    waiting = run_paper_execution_daily_from_queue(
+        paths, recommendation_root=recommendation_root, receipt_root=receipts,
+        now=NOW, calendar=_open_calendar(), confirm_append=True,
+    )
+    prior_path = Path(str(waiting["operational_receipt"]["path"]))
+    before = prior_path.read_bytes()
+    disposition = paper_producer.persist_missed_session_disposition(prior_path)
+    assert prior_path.read_bytes() == before
+    payload = _receipt_payload(disposition)
+    assert payload["queue_state"] == "rejected"
+    assert payload["result"]["fills"] == [] and payload["ledger"] is None
+    assert paper_producer._validate_queue_receipt(disposition, payload) is None
+    altered = json.loads(json.dumps(payload))
+    altered["result"]["prior_receipt"]["sha256"] = "sha256:" + "0" * 64
+    altered.pop("content_sha256")
+    altered["content_sha256"] = paper_producer._payload_hash(altered)
+    assert paper_producer._validate_queue_receipt(disposition, altered) == "missed_disposition_prior_hash_mismatch"
+    early = dict(payload)
+    early["recorded_at"] = NOW.isoformat()
+    early.pop("content_sha256")
+    early["content_sha256"] = paper_producer._payload_hash(early)
+    assert paper_producer._validate_queue_receipt(disposition, early) == "missed_disposition_clock_invalid"
+    with sqlite3.connect(ledger_path) as connection:
+        connection.execute("DROP TABLE paper_trade_daily_operations")
+        connection.execute("CREATE TABLE paper_trade_daily_operations (event_date TEXT, portfolio_id TEXT)")
+        connection.execute("INSERT INTO paper_trade_daily_operations VALUES (?, ?)", (payload["execution_date"], payload["portfolio_id"]))
+    assert paper_producer._validate_queue_receipt(disposition, payload) == "missed_disposition_ledger_not_empty"
+    with sqlite3.connect(ledger_path) as connection:
+        connection.execute("DROP TABLE paper_trade_daily_operations")
+    assert paper_producer._validate_queue_receipt(disposition, payload) == "missed_disposition_evidence_invalid"
+
+
 def test_missing_queue_root_is_blocked_and_persists_failed_receipt(
     tmp_path: Path,
 ) -> None:
@@ -2608,6 +2709,9 @@ def test_queue_selection_status_is_safe_allowlist_only(
     receipt = result["operational_receipt"]
     assert isinstance(receipt, dict)
     assert receipt["queue_state"] == expected_queue_state
+    if reason == "pending_execution_session_missed:2026-09-07":
+        receipt_path = Path(str(receipt["path"]))
+        assert paper_producer._validate_queue_receipt(receipt_path, _receipt_payload(receipt_path)) is None
     assert not (tmp_path / "ledger.sqlite").exists()
 
 

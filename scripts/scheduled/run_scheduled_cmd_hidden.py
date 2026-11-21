@@ -23,6 +23,8 @@ TASK_SCRIPTS = {
     "baldr-formal-input-producer-daily": "run_formal_input_producer_daily.cmd",
     "baldr-v2-2-weekly-collection": "run_v2_2_weekly_collection.cmd",
     "baldr-ml-arena-odl-forward-capture": "run_ml_arena_odl_forward_capture.cmd",
+    "baldr-credit-candidate-preopen-retry": "run_credit_preopen_retry.cmd",
+    "baldr-valuation-preopen-retry": "run_valuation_preopen_retry.cmd",
 }
 
 

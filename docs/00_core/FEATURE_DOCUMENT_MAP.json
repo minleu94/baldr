@@ -2627,17 +2627,65 @@
           "path": "docs/07_guides/SCHEDULE_OPERATIONS_AND_MIGRATION.md"
         },
         {
+          "path": "docs/07_guides/BALDR_SCHEDULED_AUDIT_RUNBOOK.md"
+        },
+        {
+          "path": "docs/07_guides/MACHINE_BOOTSTRAP_RUNBOOK.md"
+        },
+        {
           "path": "docs/06_qa/BALDR_SCHEDULE_REPORT_REPAIR_20261013.md"
         }
       ],
       "code": [
         {
           "path": "scripts/inspect_scheduled_task_registration.py"
+        },
+        {
+          "path": "scripts/scheduled/register_baldr_scheduled_tasks.ps1"
+        },
+        {
+          "path": "scripts/scheduled/register_baldr_scheduled_tasks.cmd"
+        },
+        {
+          "path": "scripts/scheduled/run_credit_preopen_retry.py"
+        },
+        {
+          "path": "scripts/scheduled/register_credit_preopen_retry.ps1"
+        },
+        {
+          "path": "scripts/scheduled/run_valuation_preopen_retry.py"
+        },
+        {
+          "path": "scripts/scheduled/register_valuation_preopen_retry.ps1"
         }
       ],
       "tests": [
         {
           "path": "tests/test_scheduled_data_update_runner.py",
+          "contains": [
+            "def test_"
+          ]
+        },
+        {
+          "path": "tests/test_inspect_scheduled_task_registration.py",
+          "contains": [
+            "def test_"
+          ]
+        },
+        {
+          "path": "tests/test_scheduled_cmd_scripts_task_names.py",
+          "contains": [
+            "def test_"
+          ]
+        },
+        {
+          "path": "tests/test_credit_preopen_retry.py",
+          "contains": [
+            "def test_"
+          ]
+        },
+        {
+          "path": "tests/test_valuation_preopen_retry.py",
           "contains": [
             "def test_"
           ]

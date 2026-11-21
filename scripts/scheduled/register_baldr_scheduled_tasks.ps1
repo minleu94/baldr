@@ -1,299 +1,361 @@
 param(
-    [ValidateSet('DryRun', 'Register', 'WeeklyRegister', 'RegisterAll')][string]$Mode = 'DryRun',
-    [string]$RepoRoot = (Resolve-Path (Join-Path $PSScriptRoot "..\..")).Path,
-    [string]$UpdateAt = "04:20",
-    [string]$OfficialEventsAt = "04:50",
-    [string]$FreshnessAt = "05:00",
-    [string]$MLRawPitRefreshAt = "05:05",
-    [string]$MLDirectChainMaintainerAt = "10:00",
-    [string]$RecommendationAt = "05:10",
-    [string]$EvidenceAt = "05:15",
-    [string]$MLPromotionEvidenceAt = "05:17",
-    [string]$MLPromotionAuthorityAt = "05:18",
-    [string]$MLAllocationAt = "05:20",
-    [string]$DecisionEvidenceAt = "05:25",
-    [string]$ForwardOutcomeAt = "05:40",
-    [string]$RecommendationCalibrationLearningAt = "05:45",
-    # By default the dedicated updater installs a timezone-aware Taipei
-    # 08:25 trigger. This legacy-named parameter remains an explicit custom
-    # Windows-user-local HH:mm override for callers that request one.
-    [string]$PaperPortfolioAt,
-    [string]$PaperPortfolioExecutionTimeLimitOverride,
-    # Paper EOD runs after the 04:20 update and 05:00 freshness receipt. The
-    # adapter itself keeps the Taipei date/cutoff guard and bounded retry.
-    [string]$PaperExecutionAt = "06:00",
-    [string]$PitPreopenAt = "16:00",
-    [string]$FormalPitSidecarAt = "18:00",
-    # 21:25 Pacific maps to 12:25 Taipei in PDT and 13:25 in PST; both are
-    # inside the 09:00-13:30 Taiwan Rule capture window.
-    [string]$FormalInputAt = "21:25",
-    [ValidateSet('Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday')]
-    [string]$WeeklyDay = "Sunday",
-    [string]$WeeklyAt = "18:00"
+    [ValidateSet('DryRun', 'Register', 'WeeklyRegister', 'RegisterAll')]
+    [string]$Mode = 'DryRun',
+    [string]$RepoRoot = (Resolve-Path (Join-Path $PSScriptRoot "..\.." )).Path,
+    [string]$CreatePrincipalSid = '',
+    [switch]$PlanOnly
 )
 
-$ErrorActionPreference = "Stop"
+$ErrorActionPreference = 'Stop'
+$RepoRoot = (Resolve-Path -LiteralPath $RepoRoot).Path
+$Python = Join-Path $RepoRoot '.venv\Scripts\python.exe'
+$Inspector = Join-Path $RepoRoot 'scripts\inspect_scheduled_task_registration.py'
+$HiddenLauncher = Join-Path $RepoRoot 'scripts\scheduled\run_scheduled_cmd_hidden.py'
+$Pythonw = Join-Path $RepoRoot '.venv\Scripts\pythonw.exe'
 
-if (-not [string]::IsNullOrWhiteSpace($PaperPortfolioAt) -and
-    $PaperPortfolioAt -notmatch '^([01][0-9]|2[0-3]):[0-5][0-9]$') {
-    throw "PaperPortfolioAt is a custom Windows-user-local time and must use HH:mm."
+function Read-StaticPlan {
+    if (-not (Test-Path -LiteralPath $Python -PathType Leaf) -or
+        -not (Test-Path -LiteralPath $Inspector -PathType Leaf)) {
+        throw 'Registrar plan preflight failed: repository Python or read-only inventory is missing.'
+    }
+    $rendered = & $Python $Inspector '--registration-plan-json'
+    if ($LASTEXITCODE -ne 0) {
+        throw 'Registrar plan export failed; no Scheduler changes were made.'
+    }
+    $plan = ($rendered -join [Environment]::NewLine) | ConvertFrom-Json
+    if ($plan.schema_version -ne 'baldr-scheduled-task-registration-plan.v1' -or
+        $plan.timezone -ne 'Asia/Taipei' -or $plan.fixed_offset -ne '+08:00' -or
+        @($plan.tasks).Count -ne 24) {
+        throw 'Registrar plan contract mismatch; no Scheduler changes were made.'
+    }
+    return $plan
 }
-if (-not [string]::IsNullOrWhiteSpace($PaperPortfolioExecutionTimeLimitOverride)) {
-    try {
-        if ([System.Xml.XmlConvert]::ToTimeSpan($PaperPortfolioExecutionTimeLimitOverride).TotalSeconds -le 0) {
-            throw 'duration_must_be_positive'
+
+function Get-SelectedPlan([object]$Plan, [string]$SelectedMode) {
+    $tasks = @($Plan.tasks)
+    if ($SelectedMode -eq 'WeeklyRegister') {
+        return @($tasks | Where-Object { $_.schedule -like 'WEEKLY *' })
+    }
+    if ($SelectedMode -eq 'Register') {
+        return @($tasks | Where-Object { $_.schedule -notlike 'WEEKLY *' })
+    }
+    return $tasks
+}
+
+function Get-StartBoundary([string]$Schedule) {
+    if ($Schedule -match '^DAILY (?<time>\d{2}:\d{2})(?: (?<offset>[+-]\d{2}:\d{2}))?$') {
+        $time = $Matches.time
+        $offset = $Matches.offset
+    } elseif ($Schedule -match '^WEEKLY (?<days>[A-Z,]+) (?<time>\d{2}:\d{2})(?: (?<offset>[+-]\d{2}:\d{2}))?$') {
+        $time = $Matches.time
+        $offset = $Matches.offset
+    } else {
+        throw "Unsupported schedule in static plan: $Schedule"
+    }
+    if ($offset) {
+        if ($offset -ne '+08:00') {
+            throw "Only the fixed Taipei +08:00 offset is supported: $Schedule"
+        }
+        $date = [DateTime]::UtcNow.AddHours(8).ToString('yyyy-MM-dd')
+        return "${date}T${time}:00+08:00"
+    }
+    $date = (Get-Date).ToString('yyyy-MM-dd')
+    return "${date}T${time}:00"
+}
+
+function Get-ActionPlan([object]$Task) {
+    $wrapper = Join-Path $RepoRoot ([string]$Task.wrapper_path)
+    if (-not (Test-Path -LiteralPath $wrapper -PathType Leaf)) {
+        throw "Wrapper preflight failed for $($Task.name): expected repository wrapper is missing."
+    }
+    if ($Task.action_mode -eq 'hidden') {
+        if (-not (Test-Path -LiteralPath $Pythonw -PathType Leaf) -or
+            -not (Test-Path -LiteralPath $HiddenLauncher -PathType Leaf)) {
+            throw "Hidden launcher preflight failed for $($Task.name)."
+        }
+        return [ordered]@{
+            executable = $Pythonw
+            arguments = ('"{0}" --task {1}' -f $HiddenLauncher, $Task.name)
+            working_directory = $RepoRoot
         }
     }
-    catch {
-        throw "PaperPortfolioExecutionTimeLimitOverride must be a positive ISO-8601 duration."
-    }
-}
-
-if ($Mode -ne 'DryRun') {
-    $localTimeZone = [TimeZoneInfo]::Local.Id
-    if ($localTimeZone -ne 'Pacific Standard Time') {
-        throw "Registration blocked: Windows timezone must be Pacific Standard Time; detected '$localTimeZone'."
-    }
-}
-
-function New-CmdAction([string]$ScriptPath) {
-    $arguments = "/c `"$ScriptPath`""
-    return New-ScheduledTaskAction -Execute "cmd.exe" -Argument $arguments
-}
-
-$hiddenTaskNames = @(
-    "baldr-formal-pit-sidecar-postcutoff-daily",
-    "baldr-formal-input-producer-daily",
-    "baldr-v2-2-weekly-collection"
-)
-$hiddenLauncherPythonw = Join-Path $RepoRoot ".venv\Scripts\pythonw.exe"
-$hiddenLauncherScript = Join-Path $RepoRoot "scripts\scheduled\run_scheduled_cmd_hidden.py"
-
-function Get-HiddenActionText([string]$Name) {
-    return "`"$hiddenLauncherScript`" --task $Name"
-}
-
-function New-HiddenScheduledAction([string]$Name) {
-    $arguments = '"' + $hiddenLauncherScript + '" --task ' + $Name
-    return New-ScheduledTaskAction -Execute $hiddenLauncherPythonw -Argument $arguments -WorkingDirectory $RepoRoot
-}
-
-function New-DailyTaskSpec(
-    [string]$Name,
-    [string]$Description,
-    [string]$ScriptPath,
-    [string]$At
-) {
-    $action = "cmd.exe /c `"$ScriptPath`""
-    if ($Name -in $hiddenTaskNames) {
-        $action = "$hiddenLauncherPythonw $(Get-HiddenActionText $Name)"
-    }
     return [ordered]@{
-        Name = $Name
-        Description = $Description
-        ScriptPath = $ScriptPath
-        ScheduleType = "Daily"
-        Schedule = "DAILY $At"
-        At = $At
-        DaysOfWeek = $null
-        Action = $action
-        Enabled = $true
+        executable = 'cmd.exe'
+        arguments = ('/c "{0}"' -f $wrapper)
+        working_directory = $RepoRoot
     }
 }
 
-function New-WeeklyTaskSpec(
-    [string]$Name,
-    [string]$Description,
-    [string]$ScriptPath,
-    [string]$Day,
-    [string]$At
-) {
-    $action = "cmd.exe /c `"$ScriptPath`""
-    if ($Name -in $hiddenTaskNames) {
-        $action = "$hiddenLauncherPythonw $(Get-HiddenActionText $Name)"
+function Invoke-Readback([string[]]$TaskNames) {
+    $arguments = @($Inspector, '--repo-root', $RepoRoot)
+    foreach ($taskName in $TaskNames) {
+        $arguments += @('--task-name', $taskName)
     }
-    return [ordered]@{
-        Name = $Name
-        Description = $Description
-        ScriptPath = $ScriptPath
-        ScheduleType = "Weekly"
-        Schedule = "WEEKLY $($Day.ToUpperInvariant()) $At"
-        At = $At
-        DaysOfWeek = $Day
-        Action = $action
-        Enabled = $true
+    $rendered = & $Python @arguments
+    $exitCode = $LASTEXITCODE
+    if (-not $rendered) {
+        throw "Read-only Scheduler readback returned no report (exit $exitCode)."
     }
+    $report = ($rendered -join [Environment]::NewLine) | ConvertFrom-Json
+    return $report
 }
 
-$updateScript = Join-Path $RepoRoot "scripts\scheduled\run_daily_data_update_quick.cmd"
-$officialEventsScript = Join-Path $RepoRoot "scripts\scheduled\run_official_market_event_backfill.cmd"
-$freshnessScript = Join-Path $RepoRoot "scripts\scheduled\run_daily_data_freshness_check.cmd"
-$mlRawPitRefreshScript = Join-Path $RepoRoot "scripts\scheduled\run_ml_raw_pit_refresh.cmd"
-$mlDirectChainMaintainerScript = Join-Path $RepoRoot "scripts\scheduled\run_ml_direct_chain_maintenance.cmd"
-$recommendationScript = Join-Path $RepoRoot "scripts\scheduled\run_recommendation_snapshot.cmd"
-$evidenceScript = Join-Path $RepoRoot "scripts\scheduled\run_evidence_pipeline_dry_run.cmd"
-$mlPromotionEvidenceScript = Join-Path $RepoRoot "scripts\scheduled\run_ml_promotion_evidence.cmd"
-$mlAllocationScript = Join-Path $RepoRoot "scripts\scheduled\run_ml_allocation_copilot.cmd"
-$mlPromotionAuthorityScript = Join-Path $RepoRoot "scripts\scheduled\run_ml_promotion_authority.cmd"
-$decisionEvidenceScript = Join-Path $RepoRoot "scripts\scheduled\run_decision_evidence_capture.cmd"
-$forwardOutcomeScript = Join-Path $RepoRoot "scripts\scheduled\run_forward_outcomes_daily.cmd"
-$recommendationCalibrationLearningScript = Join-Path $RepoRoot "scripts\scheduled\run_recommendation_calibration_learning.cmd"
-$paperPortfolioScript = Join-Path $RepoRoot "scripts\scheduled\run_paper_portfolio_daily.cmd"
-$paperPortfolioRegistrationScript = Join-Path $RepoRoot "scripts\scheduled\register_paper_portfolio_task.cmd"
-$paperExecutionScript = Join-Path $RepoRoot "scripts\scheduled\run_paper_execution_daily_isolated.cmd"
-$pitPreopenScript = Join-Path $RepoRoot "scripts\scheduled\run_pit_sector_membership_preopen_capture.cmd"
-$formalPitSidecarScript = Join-Path $RepoRoot "scripts\scheduled\run_formal_pit_sidecar_postcutoff.cmd"
-$formalInputScript = Join-Path $RepoRoot "scripts\scheduled\run_formal_input_producer_daily.cmd"
-$pitRegistrationScript = Join-Path $RepoRoot "scripts\scheduled\register_pit_sector_handoff_tasks.cmd"
-$weeklyScript = Join-Path $RepoRoot "scripts\scheduled\run_v2_2_weekly_collection.cmd"
-# baldr-ml-allocation-forward-daily is intentionally not part of $dailyTasks.
-# It is managed by the dedicated pinned UTF-16 XML plan and action
-# scripts\scheduled\run_ml_allocation_forward_daily.cmd; generic aggregate
-# registration must not replace its principal, battery policy, or release pin.
-$forwardTaskName = "baldr-ml-allocation-forward-daily"
-$forwardTaskScript = Join-Path $RepoRoot "scripts\scheduled\run_ml_allocation_forward_daily.cmd"
-
-$paperPortfolioDisplayTime = if ([string]::IsNullOrWhiteSpace($PaperPortfolioAt)) { "08:25" } else { $PaperPortfolioAt }
-$paperPortfolioDisplaySchedule = if ([string]::IsNullOrWhiteSpace($PaperPortfolioAt)) {
-    "DAILY Asia/Taipei 08:25 (+08:00)"
-} else {
-    "DAILY custom user-local $PaperPortfolioAt"
-}
-$dailyTasks = @(
-    (New-DailyTaskSpec "baldr-data-update-quick-daily" "Non-UI baldr quick market data update." $updateScript $UpdateAt),
-    (New-DailyTaskSpec "baldr-official-market-events-daily" "Append-only official market event publication." $officialEventsScript $OfficialEventsAt),
-    (New-DailyTaskSpec "baldr-data-freshness-check-daily" "Read-only baldr data freshness check." $freshnessScript $FreshnessAt),
-    (New-DailyTaskSpec "baldr-ml-raw-pit-refresh-daily" "Automatic immutable full-market raw PIT publication after data freshness proof." $mlRawPitRefreshScript $MLRawPitRefreshAt),
-    (New-DailyTaskSpec "baldr-ml-direct-chain-maintainer" "Automatic fail-closed Direct v4 to OOC v5 process-custody maintainer." $mlDirectChainMaintainerScript $MLDirectChainMaintainerAt),
-    (New-DailyTaskSpec "baldr-recommendation-snapshot-daily" "Research-only baldr recommendation snapshot." $recommendationScript $RecommendationAt),
-    (New-DailyTaskSpec "baldr-evidence-pipeline-dry-run-daily" "Dry-run baldr evidence pipeline report." $evidenceScript $EvidenceAt),
-    (New-DailyTaskSpec "baldr-ml-promotion-evidence-daily" "Unsigned formal OOC/replay/shadow promotion evidence builder." $mlPromotionEvidenceScript $MLPromotionEvidenceAt),
-    (New-DailyTaskSpec "baldr-ml-promotion-authority-daily" "Independent DPAPI-protected machine promotion authority for the next decision session." $mlPromotionAuthorityScript $MLPromotionAuthorityAt),
-    (New-DailyTaskSpec "baldr-ml-allocation-copilot-daily" "Fail-closed baldr ML allocation co-pilot promotion evaluation." $mlAllocationScript $MLAllocationAt),
-    (New-DailyTaskSpec "baldr-decision-evidence-capture-daily" "Idempotent Decision Desk snapshot and evidence event capture." $decisionEvidenceScript $DecisionEvidenceAt),
-    (New-DailyTaskSpec "baldr-forward-outcomes-daily" "Bounded close-to-close forward research outcome writer." $forwardOutcomeScript $ForwardOutcomeAt),
-    (New-DailyTaskSpec "baldr-recommendation-calibration-learning-daily" "Bounded daily recommendation calibration shadow loop after forward outcome source." $recommendationCalibrationLearningScript $RecommendationCalibrationLearningAt),
-    (New-DailyTaskSpec "baldr-paper-execution-eod-replay-daily" "Delayed EOD Paper execution after same-day update/freshness proof; bounded same-source retry." $paperExecutionScript $PaperExecutionAt),
-    (New-DailyTaskSpec "baldr-paper-portfolio-daily" "Taipei 08:25 wake-up; Taipei 08:30 guarded repository-only Paper valuation." $paperPortfolioScript $paperPortfolioDisplayTime),
-    (New-DailyTaskSpec "baldr-pit-sector-membership-preopen-capture-daily" "Candidate-only official PIT sector membership capture before Taipei open." $pitPreopenScript $PitPreopenAt),
-    (New-DailyTaskSpec "baldr-formal-pit-sidecar-postcutoff-daily" "Candidate-only PIT sidecar capture after Taipei cutoff." $formalPitSidecarScript $FormalPitSidecarAt),
-    (New-DailyTaskSpec "baldr-formal-input-producer-daily" "Bounded machine Rule, causal Paper ledger, and current PIT input handoff with durable receipts." $formalInputScript $FormalInputAt)
-)
-$paperTaskSpec = $dailyTasks | Where-Object { $_.Name -eq "baldr-paper-portfolio-daily" } | Select-Object -First 1
-$paperTaskSpec.Schedule = $paperPortfolioDisplaySchedule
-$weeklyTasks = @(
-    (New-WeeklyTaskSpec "baldr-v2-2-weekly-collection" "Append-only weekly evidence collection with automatic maturity revalidation." $weeklyScript $WeeklyDay $WeeklyAt)
-)
-$allTasks = @($dailyTasks) + @($weeklyTasks)
-
-$selectedTasks = @(
-    switch ($Mode) {
-        "DryRun" { $allTasks }
-        "Register" { $dailyTasks }
-        "WeeklyRegister" { $weeklyTasks }
-        "RegisterAll" { $allTasks }
-    }
-)
-
-foreach ($task in $selectedTasks) {
-    Write-Host "Task: $($task.Name)"
-    Write-Host "  Schedule: $($task.Schedule)"
-    Write-Host "  Action: $($task.Action)"
-    Write-Host "  Description: $($task.Description)"
-    Write-Host "  Enabled: $($task.Enabled)"
-}
-if (-not [string]::IsNullOrWhiteSpace($PaperPortfolioExecutionTimeLimitOverride)) {
-    Write-Host "Paper Portfolio explicit ExecutionTimeLimit override: $PaperPortfolioExecutionTimeLimitOverride"
-}
-
-$missingScripts = @(
-    $selectedTasks |
-        Where-Object { -not (Test-Path -LiteralPath $_.ScriptPath -PathType Leaf) }
-)
-if ($missingScripts.Count -gt 0) {
-    foreach ($task in $missingScripts) {
-        Write-Host "Wrapper missing: $($task.ScriptPath)"
-    }
-    throw "Wrapper preflight failed. No scheduled task was registered."
-}
-$hiddenSelectedTasks = @($selectedTasks | Where-Object { $_.Name -in $hiddenTaskNames })
-if ($hiddenSelectedTasks.Count -gt 0 -and
-    (-not (Test-Path -LiteralPath $hiddenLauncherPythonw -PathType Leaf) -or
-     -not (Test-Path -LiteralPath $hiddenLauncherScript -PathType Leaf))) {
-    throw "Hidden launcher preflight failed. No scheduled task was registered."
-}
-
-Write-Host "Forward task: $forwardTaskName"
-Write-Host "  Action: cmd.exe /c `"$forwardTaskScript`""
-Write-Host "  Registration: dedicated pinned XML plan; aggregate path leaves it unchanged."
-
-if ($Mode -eq "DryRun") {
-    Write-Host "DryRun only. No scheduled task was registered. Use RegisterAll for the aggregate set; the forward task still requires its dedicated XML plan."
-    return
-}
-
-$settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -MultipleInstances IgnoreNew
-$pitTasksRegistered = $false
-
-foreach ($task in $selectedTasks) {
-    if ($task.Name -in @(
-        "baldr-pit-sector-membership-preopen-capture-daily",
-        "baldr-formal-pit-sidecar-postcutoff-daily"
-    )) {
-        if (-not $pitTasksRegistered) {
-            # The dedicated path distinguishes an existing task from a query
-            # error and changes only the trigger/action, preserving principal
-            # and host power settings just like the Paper Portfolio path.
-            & $pitRegistrationScript register
-            if ($LASTEXITCODE -ne 0) {
-                throw "PIT handoff dedicated registration failed with exit code $LASTEXITCODE."
+function Get-TaskOperation([object]$Task, [object]$Current) {
+    $action = Get-ActionPlan $Task
+    $startBoundary = Get-StartBoundary ([string]$Task.schedule)
+    if ($PlanOnly) {
+        $targetEnabled = if ($Task.enabled_policy -eq 'disabled') { $false } else { $null }
+        $operation = 'create_or_update'
+        $currentStatus = 'not_queried'
+    } else {
+        $currentStatus = [string]$Current.status
+        if ($currentStatus -eq 'missing') {
+            $operation = 'create'
+            $targetEnabled = [bool]$Task.create_enabled
+        } elseif ($currentStatus -eq 'available') {
+            $operation = 'update'
+            if ($Task.enabled_policy -eq 'disabled') {
+                $targetEnabled = $false
+            } elseif ($Current.enabled -is [bool]) {
+                $targetEnabled = [bool]$Current.enabled
+            } else {
+                $targetEnabled = $null
             }
-            $pitTasksRegistered = $true
+            $configurationMatches = (
+                $Current.schedule_matches -eq $true -and
+                $Current.action_matches_wrapper -eq $true -and
+                $Current.working_directory_matches_repo_root -eq $true
+            )
+            if ($configurationMatches -and
+                ($Task.enabled_policy -ne 'disabled' -or $Current.enabled -eq $false)) {
+                $operation = 'unchanged'
+            }
+        } else {
+            $operation = 'blocked_unknown'
+            $targetEnabled = $null
         }
-        continue
     }
-    if ($task.Name -eq "baldr-paper-portfolio-daily") {
-        # The dedicated COM updater applies the timezone-aware default and
-        # preserves the current principal/settings. A custom local time is
-        # passed only when the caller explicitly supplies the legacy param.
-        $paperRegistrationArgs = @('register')
-        if (-not [string]::IsNullOrWhiteSpace($PaperPortfolioAt)) {
-            $paperRegistrationArgs += $PaperPortfolioAt
-        } elseif (-not [string]::IsNullOrWhiteSpace($PaperPortfolioExecutionTimeLimitOverride)) {
-            $paperRegistrationArgs += ''
-        }
-        if (-not [string]::IsNullOrWhiteSpace($PaperPortfolioExecutionTimeLimitOverride)) {
-            $paperRegistrationArgs += $PaperPortfolioExecutionTimeLimitOverride
-        }
-        & $paperPortfolioRegistrationScript @paperRegistrationArgs
-        if ($LASTEXITCODE -ne 0) {
-            throw "Paper Portfolio dedicated registration failed with exit code $LASTEXITCODE."
-        }
-        continue
-    }
-    if ($task.Name -eq "baldr-paper-execution-eod-replay-daily") {
-        # Existing Paper EOD task is updated through its dedicated safe path;
-        # it preserves identity/settings and also owns the dependency gate.
-        & (Join-Path $RepoRoot "scripts\scheduled\register_paper_execution_task.cmd") register
-        if ($LASTEXITCODE -ne 0) {
-            throw "Paper EOD dedicated registration failed with exit code $LASTEXITCODE."
-        }
-        continue
-    }
-    $action = if ($task.Name -in $hiddenTaskNames) {
-        New-HiddenScheduledAction $task.Name
-    } else {
-        New-CmdAction $task.ScriptPath
-    }
-    if ($task.ScheduleType -eq "Daily") {
-        $trigger = New-ScheduledTaskTrigger -Daily -At $task.At
-    } else {
-        $trigger = New-ScheduledTaskTrigger -Weekly -WeeksInterval 1 -DaysOfWeek $task.DaysOfWeek -At $task.At
-    }
-    Register-ScheduledTask -TaskName $task.Name -Action $action -Trigger $trigger -Settings $settings -Description $task.Description -Force | Out-Null
-    if (-not $task.Enabled) {
-        Disable-ScheduledTask -TaskName $task.Name | Out-Null
+    return [pscustomobject]@{
+        name = [string]$Task.name
+        schedule = [string]$Task.schedule
+        wrapper_path = [string]$Task.wrapper_path
+        action_mode = [string]$Task.action_mode
+        action = $action
+        enabled_policy = [string]$Task.enabled_policy
+        operation = $operation
+        current_status = $currentStatus
+        current_enabled = if ($PlanOnly) { $null } else { $Current.enabled }
+        target_enabled = $targetEnabled
+        start_boundary = $startBoundary
     }
 }
 
-Write-Host "Registered $($selectedTasks.Count) scheduled task(s) in mode $Mode."
+function Get-WeekdayMask([string]$Schedule) {
+    if ($Schedule -notmatch '^WEEKLY (?<days>[A-Z,]+) ') {
+        throw "Weekly task has invalid days: $Schedule"
+    }
+    $bits = @{ SUN = 1; MON = 2; TUE = 4; WED = 8; THU = 16; FRI = 32; SAT = 64 }
+    $mask = 0
+    foreach ($day in $Matches.days.Split(',')) {
+        if (-not $bits.ContainsKey($day)) { throw "Unsupported weekday '$day' in $Schedule" }
+        $mask = $mask -bor $bits[$day]
+    }
+    return $mask
+}
+
+function Remove-CollectionItems($Collection) {
+    while ($Collection.Count -gt 0) { $Collection.Remove(1) }
+}
+
+function New-ManagedDefinition($Service, $ExistingTask, [object]$Operation) {
+    if ($null -ne $ExistingTask) {
+        $definition = $ExistingTask.Definition
+        if ([int]$definition.Principal.LogonType -in @(1, 6)) {
+            throw "Password-capable task '$($Operation.name)' cannot be safely updated without an owner supplied credential."
+        }
+    } else {
+        $definition = $Service.NewTask(0)
+        $definition.RegistrationInfo.Description = "Baldr scheduled wrapper: $($Operation.name)"
+        $definition.Principal.UserId = $CreatePrincipalSid
+        $definition.Principal.LogonType = 3
+        $definition.Principal.RunLevel = 0
+        $definition.Settings.AllowDemandStart = $true
+        $definition.Settings.DisallowStartIfOnBatteries = $true
+        $definition.Settings.StopIfGoingOnBatteries = $true
+        $definition.Settings.StartWhenAvailable = $false
+        $definition.Settings.MultipleInstances = 2
+        $definition.Settings.ExecutionTimeLimit = 'PT2H'
+        $definition.Settings.RestartCount = 0
+        $definition.Settings.RestartInterval = 'PT0S'
+    }
+
+    Remove-CollectionItems $definition.Triggers
+    Remove-CollectionItems $definition.Actions
+    if ($Operation.schedule -like 'DAILY *') {
+        $trigger = $definition.Triggers.Create(2)
+        $trigger.DaysInterval = 1
+    } else {
+        $trigger = $definition.Triggers.Create(3)
+        $trigger.DaysOfWeek = Get-WeekdayMask $Operation.schedule
+        $trigger.WeeksInterval = 1
+    }
+    $trigger.StartBoundary = $Operation.start_boundary
+    $trigger.Enabled = $true
+    $trigger.RandomDelay = 'PT0S'
+
+    $action = $definition.Actions.Create(0)
+    $action.Id = 'BaldrCanonicalWrapper'
+    $action.Path = $Operation.action.executable
+    $action.Arguments = $Operation.action.arguments
+    $action.WorkingDirectory = $Operation.action.working_directory
+    return $definition
+}
+
+function Test-Readback([object]$Report, [object[]]$Operations) {
+    if (-not $Report.configuration_ready) { return $false }
+    $byName = @{}
+    foreach ($item in $Report.tasks) { $byName[[string]$item.name] = $item }
+    foreach ($operation in $Operations) {
+        if (-not $byName.ContainsKey($operation.name)) { return $false }
+        $actual = $byName[$operation.name]
+        if ($actual.status -ne 'available' -or
+            $actual.schedule_matches -ne $true -or
+            $actual.action_matches_wrapper -ne $true -or
+            $actual.working_directory_matches_repo_root -ne $true) { return $false }
+        if ($null -ne $operation.target_enabled -and
+            $actual.enabled -ne $operation.target_enabled) { return $false }
+    }
+    return $true
+}
+
+function Write-Json([object]$Value) {
+    $Value | ConvertTo-Json -Depth 10
+}
+
+try {
+    if ($PlanOnly -and $Mode -ne 'DryRun') {
+        throw '-PlanOnly is available only with -Mode DryRun.'
+    }
+    $staticPlan = Read-StaticPlan
+    $selected = @(Get-SelectedPlan $staticPlan $Mode)
+    if ($selected.Count -eq 0) { throw "No tasks selected for mode '$Mode'." }
+    $selectedNames = @($selected | ForEach-Object { [string]$_.name })
+
+    $currentByName = @{}
+    $readback = $null
+    if (-not $PlanOnly) {
+        $readback = Invoke-Readback $selectedNames
+        foreach ($item in $readback.tasks) { $currentByName[[string]$item.name] = $item }
+    }
+    $operations = @(
+        foreach ($task in $selected) {
+            if ($PlanOnly) {
+                Get-TaskOperation $task $null
+            } elseif ($currentByName.ContainsKey([string]$task.name)) {
+                Get-TaskOperation $task $currentByName[[string]$task.name]
+            } else {
+                Get-TaskOperation $task ([pscustomobject]@{ status = 'unknown' })
+            }
+        }
+    )
+    $unknown = @($operations | Where-Object { $_.operation -eq 'blocked_unknown' })
+    $missing = @($operations | Where-Object { $_.operation -eq 'create' })
+    $unqualifiedLocal = @($selected | Where-Object { $_.schedule -notmatch '\+08:00$' })
+    $safeToApply = ($unknown.Count -eq 0 -and
+        ($missing.Count -eq 0 -or $CreatePrincipalSid -match '^S-1-(?:\d+-){2,}\d+$'))
+    if ($Mode -ne 'DryRun' -and $unqualifiedLocal.Count -gt 0 -and
+        [TimeZoneInfo]::Local.Id -ne 'Pacific Standard Time') {
+        $safeToApply = $false
+    }
+
+    if ($Mode -eq 'DryRun' -or $PlanOnly) {
+        Write-Json ([ordered]@{
+            status = 'dry_run'
+            mode = $Mode
+            writes_performed = $false
+            readback_performed = (-not $PlanOnly)
+            readback = $readback
+            safe_to_apply = $safeToApply
+            create_principal_required_for = @($missing | ForEach-Object { $_.name })
+            tasks = $operations
+        })
+        return
+    }
+
+    if (-not $safeToApply) {
+        throw 'Registration preflight blocked: unknown task readback, missing explicit create principal SID, or non-Pacific host for local-time tasks. No Scheduler changes were made.'
+    }
+    if ($unqualifiedLocal.Count -gt 0 -and [TimeZoneInfo]::Local.Id -ne 'Pacific Standard Time') {
+        throw "Registration requires Pacific Standard Time for host-local tasks; detected '$([TimeZoneInfo]::Local.Id)'."
+    }
+    if ($CreatePrincipalSid -and $CreatePrincipalSid -notmatch '^S-1-(?:\d+-){2,}\d+$') {
+        throw 'CreatePrincipalSid must be a numeric Windows SID.'
+    }
+
+    $service = New-Object -ComObject Schedule.Service
+    $service.Connect()
+    $folder = $service.GetFolder('\')
+    $registeredTasks = @{}
+    $collection = $folder.GetTasks(0)
+    for ($index = 1; $index -le $collection.Count; $index++) {
+        $currentTask = $collection.Item($index)
+        $registeredTasks[[string]$currentTask.Name] = $currentTask
+    }
+
+    $definitions = @()
+    foreach ($operation in $operations | Where-Object { $_.operation -in @('create', 'update') }) {
+        $existing = if ($registeredTasks.ContainsKey($operation.name)) {
+            $registeredTasks[$operation.name]
+        } else { $null }
+        $definition = New-ManagedDefinition $service $existing $operation
+        $definitions += [pscustomobject]@{
+            operation = $operation
+            existing = $existing
+            definition = $definition
+        }
+    }
+
+    $registrationErrors = @()
+    foreach ($entry in $definitions) {
+        $operation = $entry.operation
+        try {
+            if ($null -eq $entry.existing) {
+                $registered = $folder.RegisterTaskDefinition(
+                    $operation.name, $entry.definition, 6,
+                    $CreatePrincipalSid, $null, 3, $null
+                )
+            } else {
+                $principal = $entry.definition.Principal
+                $registered = $folder.RegisterTaskDefinition(
+                    $operation.name, $entry.definition, 6,
+                    $principal.UserId, $null, [int]$principal.LogonType, $null
+                )
+            }
+            $registered.Enabled = [bool]$operation.target_enabled
+        } catch {
+            $registrationErrors += [pscustomobject]@{
+                task = $operation.name
+                error_type = $_.Exception.GetType().Name
+            }
+        }
+    }
+
+    $postReadback = Invoke-Readback $selectedNames
+    $readbackPassed = (Test-Readback $postReadback $operations)
+    $result = [ordered]@{
+        status = if ($registrationErrors.Count -eq 0 -and $readbackPassed) { 'passed' } else { 'failed' }
+        mode = $Mode
+        writes_performed = ($definitions.Count -gt 0)
+        registration_attempt_count = $definitions.Count
+        registration_errors = $registrationErrors
+        readback_performed = $true
+        readback_passed = $readbackPassed
+        readback = $postReadback
+        tasks = $operations
+    }
+    Write-Json $result
+    if ($registrationErrors.Count -gt 0 -or -not $readbackPassed) { exit 2 }
+} catch {
+    [Console]::Error.WriteLine("Baldr scheduled task registrar failed: {0}" -f $_.Exception.Message)
+    exit 2
+}

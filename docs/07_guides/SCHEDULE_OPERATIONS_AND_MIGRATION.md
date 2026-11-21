@@ -11,7 +11,7 @@ Paper 狀態移機可用 `scripts/scheduled/run_paper_portfolio_daily_isolated.p
 ## 每日營運唯讀狀態（2026-10-21）
 
 10/22 的新自然結果與修訂 custody／Formal 終態增量見 [Track B 觀測](../06_qa/BALDR_TRACK_B_DATA_OPERATIONS_20261022.md)：21項XML無差異，Direct保持停用；Freshness／Evidence終態已自然產生，但Quick仍有新修訂身份失敗，不能沿用昨日修復便宣稱恢復。51份Codex設定與既有after全bytes hash一致；匹配Baldr／repo／資料根者48份（含2 ACTIVE），其他設定亦未改。沒有新增heartbeat或第二個producer。
-目前 Windows inventory 為 21 個具名 task；`baldr-ml-direct-chain-maintainer` 預期維持停用，不能因盤點到 21 項就推定它應啟用。逐機實際 Enabled、LastRun、NextRun 與 DST／時區讀回仍須以該機唯讀稽核為準；未取得可核的執行用量時，記為 `UNOBSERVABLE`，不可推定為零或已完成。
+repo 靜態期望 inventory 為24個具名 Windows task；2026-10-21主機讀回曾為21/21，2026-11-20當次讀回曾為23項，不能把靜態增加推定成目前主機已註冊24項。`baldr-ml-direct-chain-maintainer`、`baldr-decision-evidence-capture-daily`、`baldr-forward-outcomes-daily` 預期維持停用，不可因 inventory 數量推定應啟用。逐機實際 Enabled、LastRun、NextRun 與 DST／時區讀回仍須以該機唯讀稽核為準；未取得可核的執行用量時，記為 `UNOBSERVABLE`，不可推定為零或已完成。
 
 `scripts/audit_daily_operations.py <manifest> --snapshot-sha256 <外部固定SHA-256> --receipt-root <收據根目錄>` 是每日六狀態觀察 CLI。它只對雜湊固定的 manifest 和有界收據唯讀分類，狀態為 `HEALTHY`、`DEGRADED`、`BLOCKED_SOURCE`、`STALE`、`EXECUTION_FAILED`、`UNKNOWN`；沒有可驗證輸入時維持 `UNKNOWN`，不代表 task 已缺失或執行成功。CLI 不讀回 Windows task 設定，也不建立排程證據；輸出不能代替 exact task、自然 run、DST／offset 或下游 readback 核對。
 
@@ -40,33 +40,40 @@ Paper 狀態移機可用 `scripts/scheduled/run_paper_portfolio_daily_isolated.p
 
 Prompt 文字寫著某模型不代表實際 execution model；heartbeat 對話 metadata 也不是下一輪已接受模型的證據。變更使用該平台支援的 UI／API，保留 owner、timezone、通知、effort、cwd 與 enabled 狀態。不得直接修改 Codex 對話資料庫或執行中的 turn。
 
-## Windows 21 個任務的文件化基準
+## Windows 24 個任務的文件化基準
 
-下表逐項對照 `scripts/inspect_scheduled_task_registration.py` 的 `EXPECTED_TASKS`（21 個完整 ID 與預期 trigger）及 `TASK_WRAPPER_PATHS`（21 個 canonical CMD 路徑），並保留 2026-10-06 文件化用途。這是 repo 靜態契約／文件基準，不是任何 Windows 主機的 scheduler readback。Checker 的 19 個一般 Pacific 時間字串不包含 timezone；`Pacific Standard Time` 是目前註冊契約與文件基準，兩個 offset 任務則在 checker 字串中明列 `+08:00`。新機仍須讀 XML、principal、trigger、timezone／offset 與實際 UTC／本地 `NextRun`，不可由此表推定已註冊或自然 run 通過。
+下表逐項對照 `scripts/inspect_scheduled_task_registration.py` 的 `EXPECTED_TASKS`（24 個完整 ID 與預期 trigger）及 `TASK_WRAPPER_PATHS`（24 個 canonical CMD 路徑）。這是 repo 靜態契約／文件基準，不是任何 Windows 主機的 scheduler readback。20項 trigger 明列固定台北 `+08:00`；另4項使用主機 local time（3個預期停用的每日 task 與1個 Pacific 週日收集）。新機仍須讀 XML、principal、trigger、timezone／offset 與實際 UTC／本地 `NextRun`，不可由此表推定已註冊或自然 run 通過。
 
 | 完整 Task ID | 預期 trigger／timezone | canonical wrapper | Lane／用途 |
 |---|---:|---|---|
-| `baldr-data-update-quick-daily` | DAILY 04:20 · Pacific local | `scripts/scheduled/run_daily_data_update_quick.cmd` | Quick 行情與 SQLite 增量、近期研究資料 child |
-| `baldr-official-market-events-daily` | DAILY 04:50 · Pacific local | `scripts/scheduled/run_official_market_event_backfill.cmd` | 官方事件 append-only 回填 |
-| `baldr-data-freshness-check-daily` | DAILY 05:00 · Pacific local | `scripts/scheduled/run_daily_data_freshness_check.cmd` | 唯讀檢查行情與來源新鮮度 |
-| `baldr-ml-raw-pit-refresh-daily` | DAILY 05:05 · Pacific local | `scripts/scheduled/run_ml_raw_pit_refresh.cmd` | 通過 freshness／revision gate 後更新 PIT |
-| `baldr-recommendation-snapshot-daily` | DAILY 05:10 · Pacific local | `scripts/scheduled/run_recommendation_snapshot.cmd` | 保存推薦研究與候選快照 |
-| `baldr-evidence-pipeline-dry-run-daily` | DAILY 05:15 · Pacific local | `scripts/scheduled/run_evidence_pipeline_dry_run.cmd` | 唯讀 Evidence dry-run |
-| `baldr-ml-promotion-evidence-daily` | DAILY 05:17 · Pacific local | `scripts/scheduled/run_ml_promotion_evidence.cmd` | 核 promotion evidence 與同源 lineage |
-| `baldr-ml-promotion-authority-daily` | DAILY 05:18 · Pacific local | `scripts/scheduled/run_ml_promotion_authority.cmd` | 讀相容 evidence／本機 authority |
-| `baldr-ml-allocation-copilot-daily` | DAILY 05:20 · Pacific local | `scripts/scheduled/run_ml_allocation_copilot.cmd` | 缺資格時維持 rule-only 的配置研究 |
+| `baldr-data-update-quick-daily` | DAILY 20:20 +08:00 · Asia/Taipei | `scripts/scheduled/run_daily_data_update_quick.cmd` | Quick 行情與 SQLite 增量、近期研究資料 child |
+| `baldr-credit-candidate-preopen-retry` | DAILY 07:45 +08:00 · Asia/Taipei | `scripts/scheduled/run_credit_preopen_retry.cmd` | 只補最近官方交易日缺少的雙市場信用交易 candidate；已齊不連網 |
+| `baldr-valuation-preopen-retry` | DAILY 07:50 +08:00 · Asia/Taipei | `scripts/scheduled/run_valuation_preopen_retry.cmd` | 只對前一交易日估值缺口補試；已有同日 coverage 時保持 `already_current` |
+| `baldr-ml-arena-odl-forward-capture` | WEEKLY MON–FRI 17:20 +08:00 · Asia/Taipei | `scripts/scheduled/run_ml_arena_odl_forward_capture.cmd` | ODL 原始來源 candidate capture，不啟動 Colab |
+| `baldr-official-market-events-daily` | DAILY 20:50 +08:00 · Asia/Taipei | `scripts/scheduled/run_official_market_event_backfill.cmd` | 官方事件 append-only 回填 |
+| `baldr-data-freshness-check-daily` | DAILY 21:00 +08:00 · Asia/Taipei | `scripts/scheduled/run_daily_data_freshness_check.cmd` | 唯讀檢查行情與來源新鮮度 |
+| `baldr-ml-raw-pit-refresh-daily` | DAILY 21:05 +08:00 · Asia/Taipei | `scripts/scheduled/run_ml_raw_pit_refresh.cmd` | 通過 freshness／revision gate 後更新 PIT |
+| `baldr-recommendation-snapshot-daily` | DAILY 21:10 +08:00 · Asia/Taipei | `scripts/scheduled/run_recommendation_snapshot.cmd` | 保存推薦研究與候選快照 |
+| `baldr-evidence-pipeline-dry-run-daily` | DAILY 21:15 +08:00 · Asia/Taipei | `scripts/scheduled/run_evidence_pipeline_dry_run.cmd` | 唯讀 Evidence dry-run |
+| `baldr-ml-promotion-evidence-daily` | DAILY 21:17 +08:00 · Asia/Taipei | `scripts/scheduled/run_ml_promotion_evidence.cmd` | 核 promotion evidence 與同源 lineage |
+| `baldr-ml-promotion-authority-daily` | DAILY 21:18 +08:00 · Asia/Taipei | `scripts/scheduled/run_ml_promotion_authority.cmd` | 讀相容 evidence／本機 authority |
+| `baldr-ml-allocation-copilot-daily` | DAILY 21:20 +08:00 · Asia/Taipei | `scripts/scheduled/run_ml_allocation_copilot.cmd` | 缺資格時維持 rule-only 的配置研究 |
 | `baldr-decision-evidence-capture-daily` | DAILY 05:25 · Pacific local | `scripts/scheduled/run_decision_evidence_capture.cmd` | 保存決策摘要與 evidence event |
 | `baldr-ml-direct-chain-maintainer` | DAILY 10:00 · Pacific local | `scripts/scheduled/run_ml_direct_chain_maintenance.cmd` | Direct／OOC／release custody chain |
 | `baldr-forward-outcomes-daily` | DAILY 05:40 · Pacific local | `scripts/scheduled/run_forward_outcomes_daily.cmd` | 有界 forward outcomes writer |
-| `baldr-recommendation-calibration-learning-daily` | DAILY 05:45 · Pacific local | `scripts/scheduled/run_recommendation_calibration_learning.cmd` | 推薦 capture／outcome／learning shadow |
-| `baldr-recommendation-calibration-learning-banktaiwan-shadow-daily` | DAILY 05:50 · Pacific local | `scripts/scheduled/run_banktaiwan_recommendation_learning_daily.cmd` | 同源 BankTaiwan 成本 shadow lane |
-| `baldr-paper-execution-eod-replay-daily` | DAILY 06:00 · Pacific local | `scripts/scheduled/run_paper_execution_daily_isolated.cmd` | EOD Paper replay 與 bounded dependency gate |
-| `baldr-pit-sector-membership-preopen-capture-daily` | DAILY 16:00 · Pacific local | `scripts/scheduled/run_pit_sector_membership_preopen_capture.cmd` | PIT 產業成分盤前 capture |
+| `baldr-recommendation-calibration-learning-daily` | DAILY 21:45 +08:00 · Asia/Taipei | `scripts/scheduled/run_recommendation_calibration_learning.cmd` | 推薦 capture／outcome／learning shadow |
+| `baldr-recommendation-calibration-learning-banktaiwan-shadow-daily` | DAILY 21:50 +08:00 · Asia/Taipei | `scripts/scheduled/run_banktaiwan_recommendation_learning_daily.cmd` | 同源 BankTaiwan 成本 shadow lane |
+| `baldr-paper-execution-eod-replay-daily` | DAILY 22:00 +08:00 · Asia/Taipei | `scripts/scheduled/run_paper_execution_daily_isolated.cmd` | EOD Paper replay 與 bounded dependency gate |
+| `baldr-pit-sector-membership-preopen-capture-daily` | DAILY 08:00 +08:00 · Asia/Taipei | `scripts/scheduled/run_pit_sector_membership_preopen_capture.cmd` | PIT 產業成分盤前 capture |
 | `baldr-paper-portfolio-daily` | DAILY 08:25 +08:00 · Asia/Taipei | `scripts/scheduled/run_paper_portfolio_daily.cmd` | Paper preopen snapshot；08:30 guard |
 | `baldr-ml-allocation-forward-daily` | DAILY 08:25 +08:00 · Asia/Taipei | `scripts/scheduled/run_ml_allocation_forward_daily.cmd` | Forward candidate-only shadow；08:30 cutoff／08:35 deadline |
-| `baldr-formal-pit-sidecar-postcutoff-daily` | DAILY 18:00 · Pacific local | `scripts/scheduled/run_formal_pit_sidecar_postcutoff.cmd` | cutoff 後 PIT sidecar／Paper event capture |
-| `baldr-formal-input-producer-daily` | DAILY 21:25 · Pacific local | `scripts/scheduled/run_formal_input_producer_daily.cmd` | Rule、Paper、PIT candidate handoff |
+| `baldr-formal-pit-sidecar-postcutoff-daily` | DAILY 10:00 +08:00 · Asia/Taipei | `scripts/scheduled/run_formal_pit_sidecar_postcutoff.cmd` | cutoff 後 PIT sidecar／Paper event capture |
+| `baldr-formal-input-producer-daily` | DAILY 13:25 +08:00 · Asia/Taipei | `scripts/scheduled/run_formal_input_producer_daily.cmd` | Rule、Paper、PIT candidate handoff |
 | `baldr-v2-2-weekly-collection` | WEEKLY SUN 18:00 · Pacific local | `scripts/scheduled/run_v2_2_weekly_collection.cmd` | Weekly collection 及有界研究 children |
+
+2026-11-20 將 15 個啟用中的每日資料鏈 trigger 固定為台北時間，保留原冬令下一次觸發瞬間、執行順序、action 與其他設定；Pacific 夏令時間因此會比舊本地 trigger 晚一小時。原三個停用 task 及每週收集未變更。原 XML 與逐項回讀見 output/tasks/schedule-readiness-20261120/timezone-before-20261120/；自然執行另驗。
+
+信用交易盤前補試由 `scripts/scheduled/register_credit_preopen_retry.ps1` 獨立 create-only 註冊，不覆蓋同名 task；使用互動登入、有限權限、IgnoreNew、10 分鐘上限及 hidden launcher。觸發固定台北 07:45，Pacific 冬令為前日 15:45、夏令為前日 16:45；Windows XML 的 offset 可能以主機本地 offset 表示，須依實際瞬間換算。2026-11-20 手動啟動同次業務 receipt 為 `already_current`、無網路擷取；首次自然觸發及資料缺口分支仍須分別驗證。作業僅更新指定 candidate DB，不寫正式行情 DB。
 
 每日 Quick Update 與 freshness probe 必須以同一官方交易日證據判定最近交易日：例行 probe 會同時讀取年度休市表及共置的 TWSE 臨時休市 sidecar。若 freshness 顯示行情過舊，先對照兩份 status 的 `calendar_resolution`／`official_calendar` 與 sidecar 證據；不要因單一 freshness 狀態就重抓或回補正式行情。正式更新與 SQLite 寫入仍只由 Quick Update 的既有 writer 負責，freshness probe 本身唯讀。
 
@@ -86,16 +93,16 @@ Windows task 啟動順序不代表上游成功或來源已完成。`IgnoreNew` �
 
 | 用途 | 文件化週期 | 時區 | 操作界線 |
 |---|---:|---|---|
-| 晨間 report | 每日 05:30 | `America/Los_Angeles` | 彙整已存在 evidence；不啟動 producer 或修復來源 |
-| 晚間／Paper report | 每日 06:20 | `America/Los_Angeles` | 核對已存在 Paper／排程 evidence；不寫帳本、不啟動排程 |
+| 晨間 report | 每日 06:30 | `America/Los_Angeles` | 彙整已存在 evidence；不啟動 producer 或修復來源 |
+| 晚間／Paper report | 每日 07:20 | `America/Los_Angeles` | 核對已存在 Paper／排程 evidence；不寫帳本、不啟動排程 |
 
 這是文件化基準，不表示目標 thread 或本機 automation 現況已讀回。Heartbeat 對話通常保存 cadence／target，而 prompt 的模型文字不是實際模型設定。兩份 report 都不能代替 Windows producer trigger 或自然執行期限。
 
-10/22後續已由native `read_thread`讀回兩個既有target的具名heartbeat終態：兩者均在18:09 UTC開始，分別18:18:20／18:19:31完成，turn status completed、error=null且automation ID吻合。這是本次監測執行證據；與文件化05:30／06:20 Pacific查核時間不同，平台未暴露dispatch原因，不能據此調cadence、聲稱準時或推定producer成功。具名turn／config pins與原始監測結果見[Track B驗收](../06_qa/BALDR_TRACK_B_DATA_OPERATIONS_20261022.md)。
+10/22後續已由native `read_thread`讀回兩個既有target的具名heartbeat終態：兩者均在18:09 UTC開始，分別18:18:20／18:19:31完成，turn status completed、error=null且automation ID吻合。這是當次監測執行證據；當時基準為05:30／06:20 Pacific，平台未暴露dispatch原因，不能據此聲稱準時或推定producer成功。2026-11-20 為避免夏令早於已固定台北時間的工作而改為06:30／07:20，保留目標對話及 ACTIVE；配置已讀回，自然執行仍待驗證。具名turn／config pins與原始監測結果見[Track B驗收](../06_qa/BALDR_TRACK_B_DATA_OPERATIONS_20261022.md)。
 
 ## 時區、offset 與 DST
 
-多數 Windows task 依 `Pacific Standard Time` 本地時鐘執行，隨 DST 變化；Generic registrar 在現有文件化契約中只接受 Windows Pacific 時區，不要把台北時間改寫成一個固定 Pacific 鐘點。Paper Portfolio 與 ML forward 兩者於 Taipei 08:25（UTC 00:25）offset 喚醒；其時區換算是 PDT 前一日 17:25／PST 前一日 16:25。這是鐘點換算，不是 seasonal Task QA 或自然 run 證據。
+有4項 Windows task 使用主機 local time，其餘20項明列固定台北 `+08:00`；不要把 fixed-offset trigger 換算成 Pacific 鐘點來寫回設定。Paper Portfolio 與 ML forward 兩者於 Taipei 08:25（UTC 00:25）喚醒；其時區換算是 PDT 前一日 17:25／PST 前一日 16:25。這是鐘點換算，不是 seasonal Task QA 或自然 run 證據。Registrar 遇到沒有 offset 的 local-time task，僅允許在 Pacific 主機套用；實際讀回仍由唯讀 inspector 核對。
 
 2026-10-21 的兩份 XML 有界模擬分類為 `CONFIG_SIMULATION_VERIFIED; NATURAL_POST_DST_UNOBSERVED`。它確認 StartBoundary 帶固定 `-07:00` 的配置模擬仍映射 UTC 00:25，但 2026-11-01 後自然 NextRun 尚未觀察；先前 COM late-bound `GetRunTimes` 的 `MissingMemberException` 原樣保留，不當作成功查詢。切換後須唯讀確認 Task Scheduler UI 的「Synchronize across time zones」和實際 Last／NextRun，不改 trigger。
 
@@ -103,9 +110,11 @@ Paper 流程再等真實台北 08:30 guard；ML forward 在 08:30 cutoff 前不�
 
 ## 登記器範圍與 runtime
 
-Aggregate registrar 只覆蓋它定義的子集，不代表完整 21-task inventory；它不註冊 ML forward 專用 XML，也不包含 BankTaiwan recommendation shadow lane。Paper Portfolio、PIT sector capture 與部分 Direct／Forward 入口亦有專屬 wrapper、preflight 或 dispatcher 契約，需按各自 lane 核驗，不能以 aggregate 的成功代替。
+`register_baldr_scheduled_tasks.ps1` 的 aggregate plan 直接由 `inspect_scheduled_task_registration.py --registration-plan-json` 輸出完整24項靜態 inventory，包含 ML forward、BankTaiwan shadow、07:45 credit 與07:50 valuation。`Register` 選22項非 weekly task，`WeeklyRegister` 選2項 weekly task，`RegisterAll` 選24項；這些是套用範圍，不是目前主機狀態。Paper Portfolio、PIT sector capture 與部分 Direct／Forward 入口仍有專屬 wrapper、preflight 或 dispatcher 契約，排程業務狀態須沿各自 lane 核對，不能以 registrar 成功代替。
 
-`scripts/scheduled/register_baldr_scheduled_tasks.cmd` 是舊批次入口：它仍把 `baldr-ml-direct-chain-maintainer` 顯示及建立為 05:30，和 checker `EXPECTED_TASKS`、現行 `register_baldr_scheduled_tasks.ps1` 的 10:00 基準衝突。移機註冊不要使用這個舊 `.cmd`。對 PowerShell registrar 支援的子集，先唯讀查詢現有設定並逐項核對完整 desired-versus-observed 差異；其 dry-run 輸出不能取代完整差異審查，也未在此證明 writer 冪等。只有差異、專用 lane 與帳戶／action 已核實、完整變更清冊已獲授權後才可註冊，之後立即精確讀回。
+Aggregate registrar 已改為安全 create/update。預設 `-Mode DryRun` 先以唯讀 inspector 讀回所選 task，再顯示 `unchanged`／`update`／`create`／blocked 計畫；`-PlanOnly` 僅讀 repo 靜態 inventory、不查詢 Scheduler、不寫入，而且只允許搭配 `DryRun`。台北 trigger 使用含 `+08:00` 的 boundary；沒有 offset 的 local-time task 要求 Pacific 主機。更新沿用既有 principal 與 settings，只替換 canonical action／trigger；啟用狀態原則上保留，三個預期停用 task 會強制維持 disabled。新增 task 必須明示數字 Windows SID 並使用互動登入；未知 readback、非 Pacific local-time host、缺 SID 或 password-capable principal 均在寫入前阻擋。套用後再由唯讀 inspector readback，核 action、schedule、working directory 與三項停用狀態。
+
+在已有明確 owner 核准的變更清冊後，才使用 `register`、`weekly-register` 或 `register-all` 套用；不要把預設 `DryRun` 的 readback 或 `-PlanOnly` 的靜態計畫當寫入驗收。離線檢視24項計畫可用 `powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\scheduled\register_baldr_scheduled_tasks.ps1 -Mode DryRun -PlanOnly`。本次 Registrar 驗收只跑 plan-only 與隔離測試（44 passed），沒有修改主機 Task Scheduler；新機仍需另核配置 readback、自然 run 及下游 consumer。
 
 在 2026-10-09 具名設定 QA 的回讀範圍內，Direct、Paper Portfolio、PIT sector preopen 和 ML Allocation Forward 四項使用 `pythonw.exe → run_scheduled_cmd_hidden.py --task <exact task> → canonical CMD`；另外 17 項使用 canonical CMD action。這是該次 QA 記錄，不是新機讀回結果。source GUI 和 portable GUI 都有各自設定流程；更換 GUI 不會自動將排程 wrapper 從 CMD／Python 換成 EXE。
 
@@ -144,6 +153,8 @@ Manifest 公版欄位與範例見 [`examples/machine_bootstrap_manifest.example.
 開發來源的詳細欄位另會顯示「時間用途」與「共用資源等待」。即使同次 `passed`、snapshot 已保存、Evidence 已寫入，若顯示「收盤後研究；不具開盤前或自然證據資格」，這份結果只能依研究用途閱讀；等候時間用來定位排程衝突，不能改寫結果的可得時間或成熟資格。10/15 的唯讀核對正是此情形：05:25 啟動的擷取等鎖約70分鐘，06:35 以 `eod_research` 完成；同時段 Raw/PIT 的 current-stock cycle 用相同共用鎖，Raw/PIT 父 run 最終仍被歷史來源版本守衛擋下。兩個 Task 的 LastResult=0 均不取代各自終態。具名來源 SHA、收據與受影響驗證見[Increment91 QA](../06_qa/BALDR_DATA_POLICY_IMPLEMENTATION_20261014.md)；固定試用版90尚未包含此開發來源畫面，正式 Task 未更動。
 
 對 Paper／Forward，保留其共同 08:25 wakeup 與 08:30 readiness/cutoff 的不同角色；未到 cutoff、holiday、`waiting_for_taipei_cutoff` 或 `completed_with_pending` 不能結案成成功或自然成熟。對 recommendation learning、Forward outcome、promotion 與 model shadow，source／樣本不完整或未到 maturity 保持 pending，不從工程試跑、舊 latest 或離線 replay 增授自然 credit。Forward horizon 若只缺少晚於 calendar cache as-of 年度的官方市場行事曆，應標成等待未來官方行事曆／`insufficient_future_data`；不得推測該年度休市或交易日，亦不得當作 matured outcome。當前或過去年份行事曆缺失仍 fail closed，須查明來源。
+
+G9 recommendation snapshot 在完整篩選非空 cohort 且 `eligible_symbols=[]` 時，可記錄 `recommendation_learning.status=no_work`：需同時驗證 requested／eligible／missing／degraded／excluded 的名單與計數、canonical cohort hash、當次 stdout SHA、result ID、決策日期及既有 G6 terminal pin。這是無候選時不啟動 learning child 的正常終態，G9 parent 以 `passed_with_warnings` 收尾；空名單缺乏完整 cohort／hash／同次 identity 證據仍維持失敗，非空 cohort 仍走原 learning 與 readback 路徑。
 
 ### 精確重算既有 Forward outcome
 

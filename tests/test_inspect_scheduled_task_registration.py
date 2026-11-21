@@ -12,6 +12,8 @@ from zoneinfo import ZoneInfo
 import pytest
 
 from scripts.inspect_scheduled_task_registration import (
+    HIDDEN_LAUNCHER_TASKS,
+    INTENTIONALLY_DISABLED_TASKS,
     EXPECTED_TASKS,
     TASK_WRAPPER_PATHS,
     _action_matches_wrapper,
@@ -33,9 +35,22 @@ def test_direct_expected_schedule_matches_deployed_ten_am_window() -> None:
     assert direct["schedule"] == "DAILY 10:00"
 
 
+def test_com_task_path_matching_ignores_windows_task_name_case() -> None:
+    from scripts.inspect_scheduled_task_registration import _merge_com_details
+
+    item = {"task_path": "\\baldr-ml-arena-odl-forward-capture", "status": "unknown"}
+    report = {"status": "available", "tasks": [
+        {"task_path": "\\Baldr-ML-Arena-ODL-Forward-Capture", "status": "available", "enabled": True},
+    ]}
+    _merge_com_details([item], report, ROOT)
+    assert item["status"] == "available" and item["com_query_status"] == "available"
+
+
 @pytest.mark.parametrize("task", (
     "baldr-ml-direct-chain-maintainer", "baldr-paper-portfolio-daily",
     "baldr-pit-sector-membership-preopen-capture-daily", "baldr-ml-allocation-forward-daily",
+    "baldr-ml-arena-odl-forward-capture", "baldr-credit-candidate-preopen-retry",
+    "baldr-valuation-preopen-retry",
 ))
 def test_deployed_hidden_action_resolves_to_fixed_original_wrapper(task: str) -> None:
     launcher = ROOT / "scripts/scheduled/run_scheduled_cmd_hidden.py"
@@ -121,7 +136,7 @@ def _com_task_rows(repo_root: Path, *, missing: set[str] | None = None) -> list[
                 "status": "available",
                 "state": "ready",
                 "state_code": 3,
-                "enabled": True,
+                "enabled": name not in INTENTIONALLY_DISABLED_TASKS,
                 "last_run_time": "2026-10-02T04:00:00-07:00",
                 "last_task_result": 0,
                 "last_task_result_hex": "0x00000000",
@@ -162,9 +177,12 @@ def _com_task_rows(repo_root: Path, *, missing: set[str] | None = None) -> list[
 def _com_runner(*, rows: list[dict[str, object]] | None = None, status: str = "available"):
     def run(command, **kwargs):
         paths = json.loads(command[command.index("--task-paths-json") + 1])
-        assert len(paths) == len(EXPECTED_TASKS)
+        assert 0 < len(paths) <= len(EXPECTED_TASKS)
         assert all(path.startswith("\\baldr-") for path in paths)
-        payload = {"schema_version": COM_SCHEMA, "status": status, "tasks": rows or []}
+        default_rows = _com_task_rows(ROOT)
+        by_path = {row["task_path"].casefold(): row for row in default_rows}
+        selected_rows = [by_path[path.casefold()] for path in paths if path.casefold() in by_path]
+        payload = {"schema_version": COM_SCHEMA, "status": status, "tasks": rows if rows is not None else selected_rows}
         if status != "available":
             payload["error"] = "access_denied"
         return SimpleNamespace(returncode=0 if status == "available" else 2, stdout=json.dumps(payload), stderr="")
@@ -222,19 +240,66 @@ def test_inspector_uses_exact_root_paths_and_com_fields_for_configuration_readba
     assert taipei_task["schedule_matches"] is True
     assert taipei_task["start_boundary"] == "2026-10-03T08:25:00+08:00"
     assert taipei_task["com_start_boundary"] == "2026-10-02T17:25:00-07:00"
+    assert report["all_intentionally_disabled_tasks_stay_disabled"] is True
+    assert report["disabled_policy_mismatch_count"] == 0
+
+
+def test_task_subset_readback_checks_the_three_intentionally_disabled_states() -> None:
+    selected = "baldr-decision-evidence-capture-daily"
+    rows = _com_task_rows(ROOT)
+    rows = [row for row in rows if row["task_path"].casefold() == f"\\{selected}".casefold()]
+    rows[0]["enabled"] = True
+    report = inspect_scheduled_task_registration(
+        runner=lambda command, **kwargs: SimpleNamespace(
+            returncode=0, stdout=f"Task To Run: cmd.exe /c \"{ROOT / TASK_WRAPPER_PATHS[selected]}\"\n", stderr=""
+        ),
+        com_runner=_com_runner(rows=rows),
+        repo_root=ROOT,
+        task_names=[selected],
+    )
+
+    assert report["task_count"] == 1
+    assert report["disabled_policy_mismatch_count"] == 1
+    assert report["all_intentionally_disabled_tasks_stay_disabled"] is False
+    assert report["configuration_ready"] is False
+
+
+def test_registration_plan_exports_fixed_offset_actions_and_disabled_policy() -> None:
+    from scripts.inspect_scheduled_task_registration import build_registration_plan
+
+    plan = build_registration_plan()
+    assert len(plan["tasks"]) == len(EXPECTED_TASKS) == 24
+    assert set(HIDDEN_LAUNCHER_TASKS) == {
+        item["name"] for item in plan["tasks"] if item["action_mode"] == "hidden"
+    }
+    assert {item["name"] for item in plan["tasks"] if item["enabled_policy"] == "disabled"} == set(
+        INTENTIONALLY_DISABLED_TASKS
+    )
+    assert all(
+        item["schedule"].endswith("+08:00")
+        for item in plan["tasks"]
+        if "+08:00" in item["schedule"]
+    )
+
+
+def test_task_subset_rejects_unconfigured_names() -> None:
+    with pytest.raises(ValueError, match="unknown scheduled task"):
+        inspect_scheduled_task_registration(task_names=["\u005cunknown"])
 
 
 def test_query_cmd_delegates_to_inspector_without_a_duplicate_task_list() -> None:
     text = (ROOT / "scripts/scheduled/query_baldr_scheduled_tasks.cmd").read_text(encoding="utf-8")
     names = [spec["name"] for spec in EXPECTED_TASKS]
 
-    assert len(names) == len(set(names)) == 21
+    assert len(names) == len(set(names)) == 24
     assert set(names) == set(TASK_WRAPPER_PATHS)
     assert "inspect_scheduled_task_registration.py" in text
     assert "--repo-root" in text
     assert "set TASKS=" not in text
-    assert next(spec["schedule"] for spec in EXPECTED_TASKS if spec["name"].endswith("banktaiwan-shadow-daily")) == "DAILY 05:50"
+    assert next(spec["schedule"] for spec in EXPECTED_TASKS if spec["name"].endswith("banktaiwan-shadow-daily")) == "DAILY 21:50 +08:00"
     assert next(spec["schedule"] for spec in EXPECTED_TASKS if spec["name"] == "baldr-paper-portfolio-daily") == "DAILY 08:25 +08:00"
+    assert next(spec["schedule"] for spec in EXPECTED_TASKS if spec["name"] == "baldr-credit-candidate-preopen-retry") == "DAILY 07:45 +08:00"
+    assert next(spec["schedule"] for spec in EXPECTED_TASKS if spec["name"] == "baldr-ml-arena-odl-forward-capture") == "WEEKLY MON,TUE,WED,THU,FRI 17:20 +08:00"
 
 
 def test_schtasks_query_error_remains_unknown_until_com_confirms_presence_or_absence() -> None:

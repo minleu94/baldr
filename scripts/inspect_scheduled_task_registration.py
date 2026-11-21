@@ -27,27 +27,30 @@ if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
 EXPECTED_TASKS: tuple[dict[str, str], ...] = (
-    {"name": "baldr-data-update-quick-daily", "schedule": "DAILY 04:20", "required": "true"},
-    {"name": "baldr-official-market-events-daily", "schedule": "DAILY 04:50", "required": "true"},
-    {"name": "baldr-data-freshness-check-daily", "schedule": "DAILY 05:00", "required": "true"},
-    {"name": "baldr-ml-raw-pit-refresh-daily", "schedule": "DAILY 05:05", "required": "true"},
-    {"name": "baldr-recommendation-snapshot-daily", "schedule": "DAILY 05:10", "required": "true"},
-    {"name": "baldr-evidence-pipeline-dry-run-daily", "schedule": "DAILY 05:15", "required": "true"},
-    {"name": "baldr-ml-promotion-evidence-daily", "schedule": "DAILY 05:17", "required": "true"},
-    {"name": "baldr-ml-promotion-authority-daily", "schedule": "DAILY 05:18", "required": "true"},
-    {"name": "baldr-ml-allocation-copilot-daily", "schedule": "DAILY 05:20", "required": "true"},
+    {"name": "baldr-data-update-quick-daily", "schedule": "DAILY 20:20 +08:00", "required": "true"},
+    {"name": "baldr-official-market-events-daily", "schedule": "DAILY 20:50 +08:00", "required": "true"},
+    {"name": "baldr-data-freshness-check-daily", "schedule": "DAILY 21:00 +08:00", "required": "true"},
+    {"name": "baldr-ml-raw-pit-refresh-daily", "schedule": "DAILY 21:05 +08:00", "required": "true"},
+    {"name": "baldr-recommendation-snapshot-daily", "schedule": "DAILY 21:10 +08:00", "required": "true"},
+    {"name": "baldr-evidence-pipeline-dry-run-daily", "schedule": "DAILY 21:15 +08:00", "required": "true"},
+    {"name": "baldr-ml-promotion-evidence-daily", "schedule": "DAILY 21:17 +08:00", "required": "true"},
+    {"name": "baldr-ml-promotion-authority-daily", "schedule": "DAILY 21:18 +08:00", "required": "true"},
+    {"name": "baldr-ml-allocation-copilot-daily", "schedule": "DAILY 21:20 +08:00", "required": "true"},
     {"name": "baldr-decision-evidence-capture-daily", "schedule": "DAILY 05:25", "required": "true"},
     {"name": "baldr-ml-direct-chain-maintainer", "schedule": "DAILY 10:00", "required": "true"},
     {"name": "baldr-forward-outcomes-daily", "schedule": "DAILY 05:40", "required": "true"},
-    {"name": "baldr-recommendation-calibration-learning-daily", "schedule": "DAILY 05:45", "required": "true"},
-    {"name": "baldr-recommendation-calibration-learning-banktaiwan-shadow-daily", "schedule": "DAILY 05:50", "required": "true"},
-    {"name": "baldr-paper-execution-eod-replay-daily", "schedule": "DAILY 06:00", "required": "true"},
-    {"name": "baldr-pit-sector-membership-preopen-capture-daily", "schedule": "DAILY 16:00", "required": "true"},
+    {"name": "baldr-recommendation-calibration-learning-daily", "schedule": "DAILY 21:45 +08:00", "required": "true"},
+    {"name": "baldr-recommendation-calibration-learning-banktaiwan-shadow-daily", "schedule": "DAILY 21:50 +08:00", "required": "true"},
+    {"name": "baldr-paper-execution-eod-replay-daily", "schedule": "DAILY 22:00 +08:00", "required": "true"},
+    {"name": "baldr-pit-sector-membership-preopen-capture-daily", "schedule": "DAILY 08:00 +08:00", "required": "true"},
     {"name": "baldr-paper-portfolio-daily", "schedule": "DAILY 08:25 +08:00", "required": "true"},
     {"name": "baldr-ml-allocation-forward-daily", "schedule": "DAILY 08:25 +08:00", "required": "true"},
-    {"name": "baldr-formal-pit-sidecar-postcutoff-daily", "schedule": "DAILY 18:00", "required": "true"},
-    {"name": "baldr-formal-input-producer-daily", "schedule": "DAILY 21:25", "required": "true"},
+    {"name": "baldr-formal-pit-sidecar-postcutoff-daily", "schedule": "DAILY 10:00 +08:00", "required": "true"},
+    {"name": "baldr-formal-input-producer-daily", "schedule": "DAILY 13:25 +08:00", "required": "true"},
     {"name": "baldr-v2-2-weekly-collection", "schedule": "WEEKLY SUN 18:00", "required": "true"},
+    {"name": "baldr-ml-arena-odl-forward-capture", "schedule": "WEEKLY MON,TUE,WED,THU,FRI 17:20 +08:00", "required": "true"},
+    {"name": "baldr-credit-candidate-preopen-retry", "schedule": "DAILY 07:45 +08:00", "required": "true"},
+    {"name": "baldr-valuation-preopen-retry", "schedule": "DAILY 07:50 +08:00", "required": "true"},
 )
 
 TASK_WRAPPER_PATHS: dict[str, str] = {
@@ -72,7 +75,57 @@ TASK_WRAPPER_PATHS: dict[str, str] = {
     "baldr-formal-input-producer-daily": "scripts/scheduled/run_formal_input_producer_daily.cmd",
     "baldr-ml-direct-chain-maintainer": "scripts/scheduled/run_ml_direct_chain_maintenance.cmd",
     "baldr-v2-2-weekly-collection": "scripts/scheduled/run_v2_2_weekly_collection.cmd",
+    "baldr-ml-arena-odl-forward-capture": "scripts/scheduled/run_ml_arena_odl_forward_capture.cmd",
+    "baldr-credit-candidate-preopen-retry": "scripts/scheduled/run_credit_preopen_retry.cmd",
+    "baldr-valuation-preopen-retry": "scripts/scheduled/run_valuation_preopen_retry.cmd",
 }
+
+# Registrar 只透過此唯讀 inventory 匯出 task plan；既有三項 Owner 停用狀態
+# 是硬性 disabled policy。其餘 task 更新時保留現況，create 時才預設啟用。
+INTENTIONALLY_DISABLED_TASKS = frozenset({
+    "baldr-decision-evidence-capture-daily",
+    "baldr-forward-outcomes-daily",
+    "baldr-ml-direct-chain-maintainer",
+})
+HIDDEN_LAUNCHER_TASKS = frozenset({
+    "baldr-formal-pit-sidecar-postcutoff-daily",
+    "baldr-formal-input-producer-daily",
+    "baldr-v2-2-weekly-collection",
+    "baldr-ml-direct-chain-maintainer",
+    "baldr-paper-portfolio-daily",
+    "baldr-pit-sector-membership-preopen-capture-daily",
+    "baldr-ml-allocation-forward-daily",
+    "baldr-ml-arena-odl-forward-capture",
+    "baldr-credit-candidate-preopen-retry",
+    "baldr-valuation-preopen-retry",
+})
+
+
+def build_registration_plan() -> dict[str, Any]:
+    """Export the exact static contract consumed by the safe PowerShell registrar."""
+
+    return {
+        "schema_version": "baldr-scheduled-task-registration-plan.v1",
+        "timezone": "Asia/Taipei",
+        "fixed_offset": "+08:00",
+        "tasks": [
+            {
+                "name": spec["name"],
+                "schedule": spec["schedule"],
+                "wrapper_path": TASK_WRAPPER_PATHS[spec["name"]],
+                "action_mode": (
+                    "hidden" if spec["name"] in HIDDEN_LAUNCHER_TASKS else "cmd"
+                ),
+                "enabled_policy": (
+                    "disabled"
+                    if spec["name"] in INTENTIONALLY_DISABLED_TASKS
+                    else "preserve"
+                ),
+                "create_enabled": spec["name"] not in INTENTIONALLY_DISABLED_TASKS,
+            }
+            for spec in EXPECTED_TASKS
+        ],
+    }
 
 _SAFE_SUMMARY_KEYS = (
     "status",
@@ -121,8 +174,9 @@ def inspect_scheduled_task_registration(
     com_runner=None,
     com_python_executable: str | None = None,
     repo_root: str | Path | None = None,
+    task_names: Sequence[str] | None = None,
 ) -> dict[str, Any]:
-    """Query every expected task and return a redacted, deterministic summary.
+    """Query selected expected tasks and return a redacted summary.
 
     ``runner`` remains the existing schtasks test/API seam. When callers inject
     it, COM is opt-in via ``com_runner``; normal CLI runs query COM once to add
@@ -131,11 +185,22 @@ def inspect_scheduled_task_registration(
 
     if timeout_seconds < 1 or timeout_seconds > 120:
         raise ValueError("timeout_seconds must be between 1 and 120")
+    known_names = {spec["name"] for spec in EXPECTED_TASKS}
+    requested_names = tuple(dict.fromkeys(task_names or ()))
+    unknown_names = set(requested_names) - known_names
+    if unknown_names:
+        raise ValueError(f"unknown scheduled task name(s): {', '.join(sorted(unknown_names))}")
+    selected_specs = tuple(
+        spec for spec in EXPECTED_TASKS
+        if not requested_names or spec["name"] in requested_names
+    )
+    if not selected_specs:
+        raise ValueError("at least one known task must be selected")
     command = executable or os.environ.get("BALDR_SCHTASKS_EXE", DEFAULT_EXECUTABLE)
     resolved_repo_root = _resolve_repo_root(repo_root)
     run = runner or subprocess.run
     task_results: list[dict[str, Any]] = []
-    for spec in EXPECTED_TASKS:
+    for spec in selected_specs:
         name = spec["name"]
         task_path = f"\\{name}"
         query = [command, "/Query", "/TN", task_path, "/V", "/FO", "LIST"]
@@ -200,11 +265,19 @@ def inspect_scheduled_task_registration(
         com_report = _query_com(
             runner=com_runner or subprocess.run,
             executable=com_python_executable,
-            task_paths=[f"\\{item['name']}" for item in EXPECTED_TASKS],
+            task_paths=[f"\\{item['name']}" for item in selected_specs],
             timeout_seconds=min(max(timeout_seconds, 1), DEFAULT_COM_TIMEOUT_SECONDS),
         )
         _merge_com_details(task_results, com_report, resolved_repo_root)
 
+    for item in task_results:
+        must_be_disabled = item["name"] in INTENTIONALLY_DISABLED_TASKS
+        item["enabled_policy"] = "disabled" if must_be_disabled else "preserve"
+        item["enabled_matches_policy"] = (
+            (not item["enabled"])
+            if must_be_disabled and isinstance(item.get("enabled"), bool)
+            else None
+        )
     available_count = sum(item["status"] == "available" for item in task_results)
     confirmed_missing_count = sum(item["status"] == "missing" for item in task_results)
     unknown_count = sum(item["status"] == "unknown" for item in task_results)
@@ -237,6 +310,16 @@ def inspect_scheduled_task_registration(
     all_actions_observed = action_unobserved_count == 0
     all_schedules_match = schedule_mismatch_count == 0
     all_schedules_observed = schedule_unobserved_count == 0
+    disabled_policy_unobserved_count = sum(
+        item["name"] in INTENTIONALLY_DISABLED_TASKS
+        and not isinstance(item.get("enabled"), bool)
+        for item in task_results
+    )
+    disabled_policy_mismatch_count = sum(
+        item["name"] in INTENTIONALLY_DISABLED_TASKS
+        and item.get("enabled") is True
+        for item in task_results
+    )
     return {
         "schema_version": SCHEMA_VERSION,
         "captured_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
@@ -261,6 +344,12 @@ def inspect_scheduled_task_registration(
         "schedule_unobserved_count": schedule_unobserved_count,
         "all_schedules_observed": all_schedules_observed,
         "all_schedules_match": all_schedules_match,
+        "disabled_policy_mismatch_count": disabled_policy_mismatch_count,
+        "disabled_policy_unobserved_count": disabled_policy_unobserved_count,
+        "all_intentionally_disabled_tasks_stay_disabled": (
+            disabled_policy_mismatch_count == 0
+            and disabled_policy_unobserved_count == 0
+        ),
         "working_directory_mismatch_count": working_directory_mismatch_count,
         "working_directory_unobserved_count": working_directory_unobserved_count,
         "all_working_directories_match": (
@@ -274,6 +363,8 @@ def inspect_scheduled_task_registration(
             and all_actions_match
             and all_schedules_observed
             and all_schedules_match
+            and disabled_policy_mismatch_count == 0
+            and disabled_policy_unobserved_count == 0
             and working_directory_mismatch_count == 0
             and working_directory_unobserved_count == 0
         ),
@@ -470,10 +561,12 @@ def _schedule_matches(
     if "com_random_delay" in summary and not _is_zero_duration(summary.get("com_random_delay")):
         return False
     parts = expected_schedule.split()
-    if len(parts) != 2 and len(parts) != 3:
+    if len(parts) not in {2, 3, 4}:
         return None
     expected_type = parts[0].lower()
-    expected_offset = parts[-1] if len(parts) == 3 and parts[-1].startswith(("+", "-")) else None
+    expected_offset = parts[-1] if parts[-1].startswith(("+", "-")) else None
+    if len(parts) == 4 and (expected_type != "weekly" or expected_offset is None):
+        return None
     expected_time = parts[-2] if expected_offset else parts[-1]
     start_boundary = summary.get("start_boundary") if summary else None
     if isinstance(start_boundary, str):
@@ -500,9 +593,9 @@ def _schedule_matches(
             and interval_matches
         )
         if expected_type == "weekly":
-            expected_day = parts[1].upper()
-            observed_days = str(summary.get("days", "")).upper()
-            matches = matches and expected_day in observed_days
+            expected_days = set(parts[1].upper().split(","))
+            observed_days = set(re.findall(r"MON|TUE|WED|THU|FRI|SAT|SUN", str(summary.get("days", "")).upper()))
+            matches = matches and expected_days == observed_days
         if expected_offset:
             if (
                 not matches
@@ -563,9 +656,9 @@ def _schedule_matches(
     if observed_time is None or observed_time != expected_time:
         return False
     if expected_type == "weekly":
-        expected_day = parts[1].upper()
-        observed_days = (summary.get("days") or "").upper()
-        if expected_day not in observed_days:
+        expected_days = set(parts[1].upper().split(","))
+        observed_days = set(re.findall(r"MON|TUE|WED|THU|FRI|SAT|SUN", str(summary.get("days") or "").upper()))
+        if expected_days != observed_days:
             return False
     return True
 
@@ -637,12 +730,12 @@ def _merge_com_details(
                 item["status"] = "unknown"
         return
     com_tasks = {
-        value.get("task_path"): value
+        str(value.get("task_path")).casefold(): value
         for value in com_report.get("tasks", [])
         if isinstance(value, Mapping) and isinstance(value.get("task_path"), str)
     }
     for item in task_results:
-        detail = com_tasks.get(item["task_path"])
+        detail = com_tasks.get(str(item["task_path"]).casefold())
         item["com_query_status"] = (
             str(detail.get("status")) if detail is not None else "unknown"
         )
@@ -861,17 +954,29 @@ def build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument("--repo-root", type=Path, help="repository root used to verify scheduled wrapper files")
     parser.add_argument("--output", type=Path, help="optional JSON output path")
+    parser.add_argument(
+        "--task-name", action="append", default=None,
+        help="inspect one expected task; repeat to select a safe registration subset",
+    )
+    parser.add_argument(
+        "--registration-plan-json", action="store_true",
+        help="emit the static read-only registrar contract without querying Scheduler",
+    )
     return parser
 
 
 def main(argv: Sequence[str] | None = None) -> int:
     _configure_utf8_stdio()
     args = build_parser().parse_args(argv)
+    if args.registration_plan_json:
+        print(json.dumps(build_registration_plan(), ensure_ascii=False, indent=2, sort_keys=True))
+        return 0
     report = inspect_scheduled_task_registration(
         executable=args.executable,
         timeout_seconds=args.timeout_seconds,
         com_python_executable=args.com_python_executable,
         repo_root=args.repo_root,
+        task_names=args.task_name,
     )
     rendered = json.dumps(report, ensure_ascii=False, indent=2, sort_keys=True) + "\n"
     if args.output is not None:

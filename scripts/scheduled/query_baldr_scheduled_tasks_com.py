@@ -252,14 +252,18 @@ def query_tasks(
         root_folder = service.GetFolder("\\")
         registered_tasks = root_folder.GetTasks(TASK_ENUM_HIDDEN)
         by_path: dict[str, Any] = {}
+        requested = {path.casefold() for path in paths}
         for index in range(1, int(registered_tasks.Count) + 1):
             task = registered_tasks.Item(index)
             path = str(task.Path)
-            if path in paths:
-                by_path[path] = task
+            normalized = path.casefold()
+            if normalized in requested:
+                if normalized in by_path:
+                    raise ValueError("case-insensitive task path collision")
+                by_path[normalized] = task
         rows: list[dict[str, object]] = []
         for path in paths:
-            task = by_path.get(path)
+            task = by_path.get(path.casefold())
             if task is None:
                 rows.append({"task_path": path, "status": "missing"})
                 continue

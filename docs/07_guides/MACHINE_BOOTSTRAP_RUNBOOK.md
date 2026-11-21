@@ -127,7 +127,7 @@ owner核准新設定後，讓GUI使用新 `OUTPUT_ROOT` 與同一已核 `TECHNIC
 5. **列出排程期望**：每列含 id、platform、明確的 `desired_enabled`、timezone 和 `trigger`；Windows schedule 還要核 canonical wrapper，依平台填 argv、working directory、notification、model／effort 或 target thread。Fresh 預設先保持 writer 關閉，直到新機帳戶與來源都核對完成、且獲得啟用範圍授權。
 6. **建立並查看唯讀計畫**：依工具介面呼叫 `scripts/document_control.py bootstrap-plan --manifest <私有清冊路徑>`，並確認 `repo_root` 完全等於實際 repository root。輸出含 errors、actions、`mutations=[]` 和 `natural_run=not_verified`；它不安裝 runtime、不搬資料、不註冊 Task。另唯讀確認 `output/tasks/` 中本任務既有 task 狀態與實際位置；修正錯誤／pending 後重新產生 plan。
 7. **完成 GUI 基本讀取**：先確認程式呈現的實際 roots、資料日期、status 和 warnings。安裝完成只證明環境／路徑已設定；若資料尚未授權或缺件，保持明確的 empty／pending 狀態。
-8. **依整體 scope 完成設定**：plan-only 在具體清冊交付；已授權 configure／restore-and-enable 時，逐項保存 before 定義，完成環境與目的地設定，再以現行 PS1／專用註冊流程建立停用 task。aggregate 未涵蓋的任務另依專用入口處理，不能只跑一次 aggregate 就結案。舊 `.cmd` registrar 的 Direct lane trigger 與現行定義不同，不作移機入口，詳見[排程指南](SCHEDULE_OPERATIONS_AND_MIGRATION.md)。
+8. **依整體 scope 完成設定**：plan-only 在具體清冊交付；已授權 configure／restore-and-enable 時，逐項保存 before 定義，完成環境與目的地設定，再依24項靜態 inventory 及核准清冊操作安全 Registrar 或專用註冊流程。預設 `DryRun` 有主機唯讀 readback；`-PlanOnly` 僅輸出 repo 靜態計畫、不碰 Scheduler。Registrar 的新增一般 task 預設啟用、三個既定停用項強制停用；建立須提供數字 Windows SID。只在核准的新增 enabled 狀態、principal 與 trigger 均明確時才套用；完成後逐項 readback。舊主機實際 task 數必須現場唯讀盤點，不能以 repo inventory 取代，詳見[排程指南](SCHEDULE_OPERATIONS_AND_MIGRATION.md)。
 9. **讀回並依原狀啟用**：configure 保持停用；restore-and-enable 僅在帳戶、來源、上游與 writer 前提皆成立後啟用核准清冊內原已啟用項目。每項核 action／argv／cwd／trigger／principal／enabled／NextRun，保存 before／after。已授權的精確範圍內持續完成，不逐 Task 重問；scope 外差異另確認。自然 run 與下游接受仍需依下方分階段驗收留下真實證據。
 
 ## Owner-migration：接手舊環境
@@ -138,7 +138,7 @@ owner核准新設定後，讓GUI使用新 `OUTPUT_ROOT` 與同一已核 `TECHNIC
 
 1. 指定 owner、舊機、新機和本次移交日期；列出舊機 repository／runtime、所有 roots、私人 Paper／持倉、Model registry／lineage、輸出及保留期限。
 2. 匯出或備份舊機清冊、重要設定與 Task 定義 XML，另外記錄 Codex heartbeat 的 prompt、目標、時區、週期及 enabled 狀態。保留原匯出來源和 SHA，將適用排程正規化為 `baldr-machine-inventory.v1`；manifest `source_inventory` 填清冊 path／SHA-256。備份文件需移除密碼、token 和 credential material。
-3. 盤點 21 個 Windows tasks 和兩個 Codex heartbeat；用既有唯讀方式記錄實際 action、argv、working directory、trigger／offset、principal、enabled、LastRun／LastResult 與 NextRun。查詢權限不足記 unknown，不猜成 missing 或 disabled。清冊需涵蓋適用 Windows task 與 Codex 排程的狀態、通知、timezone、model／effort 和 heartbeat target；缺項不能由新機預設補猜。
+3. 以 repo 目前24項 Windows 靜態期望 inventory 作核對，再用既有唯讀方式完整盤點該機實際 task catalog，記錄 action、argv、working directory、trigger／offset、principal、enabled、LastRun／LastResult 與 NextRun；不得假定實際數量等於靜態基準。另盤點兩個 Codex heartbeat。查詢權限不足記 unknown，不猜成 missing 或 disabled。清冊需涵蓋適用 Windows task 與 Codex 排程的狀態、通知、timezone、model／effort 和 heartbeat target；缺項不能由新機預設補猜。
 4. 先暫停舊機所有要移交的 writer；留下停止時間和可核對證據。唯讀 heartbeat、唯讀稽核及使用者 GUI 需依 owner 的來源寫入契約判斷是否屬 writer。`old_machine_writer_stopped` 是布林欄位；為 false 或缺少停止證據時都停止移機啟用階段，不把未知硬填 true。
 5. 保留舊機可回滾材料與本機資料，不先刪除舊根或重建資料庫。備份成功不等於資料可直接搬入新機。
 
@@ -173,9 +173,9 @@ Manifest 欄位按[JSON Schema](../../examples/machine_bootstrap_manifest.schema
 
 ## 時區、offset 與 cutoff
 
-大部分 Windows tasks 使用 `Pacific Standard Time` 本地時間，會隨 DST 改變；Paper Portfolio 與 ML forward 兩個 offset 任務都在台北 08:25（UTC 00:25）喚醒。其換算為 PDT 前一日 17:25／PST 前一日 16:25。這只是時區換算，不是季節 Task QA 或自然執行證據。兩個任務內部再等真實台北 08:30；Paper 有 08:30 guard，ML forward 有 08:30 cutoff 與 08:35 deadline。
+repo 目前24項靜態計畫中，20項 trigger 明列台北 `+08:00`，4項依主機 local time（3個預期停用每日 task 與1個 Pacific 週日收集）。Paper Portfolio 與 ML forward 是固定 `+08:00` 的兩項任務，均在台北 08:25（UTC 00:25）喚醒，換算為 PDT 前一日 17:25／PST 前一日 16:25。這只是時區換算，不是季節 Task QA 或自然執行證據。兩個任務內部再等真實台北 08:30；Paper 有 08:30 guard，ML forward 有 08:30 cutoff 與 08:35 deadline。
 
-移機時核對 Task XML 的 offset、trigger 與新機所見的實際 UTC／本地 `NextRun`，並分別確認 Paper 08:25 喚醒與 08:30 guard、ML forward 08:30 cutoff 與 08:35 deadline。Windows 本地時鐘時間、觸發 offset 和產品 cutoff 是不同欄位；DST 切換前後都需以新機讀回值核驗。具體 21 task 表及兩個 Codex heartbeat 時區見[排程運維與搬機指南](SCHEDULE_OPERATIONS_AND_MIGRATION.md)。
+移機時核對 Task XML 的 offset、trigger 與新機所見的實際 UTC／本地 `NextRun`，並分別確認 Paper 08:25 喚醒與 08:30 guard、ML forward 08:30 cutoff 與 08:35 deadline。Windows 本地時鐘時間、觸發 offset 和產品 cutoff 是不同欄位；DST 切換前後都需以新機讀回值核驗。24項靜態 task 表及兩個 Codex heartbeat 時區見[排程運維與搬機指南](SCHEDULE_OPERATIONS_AND_MIGRATION.md)。
 
 ## 分階段驗收：設定完成不等於自然 run
 

@@ -1,19 +1,39 @@
 # baldr 全排程唯讀稽核 Runbook
 
-2026-10-14 owner已在本輪自然退出後停用Direct每日重跑：`\baldr-ml-direct-chain-maintainer` 預期 `Enabled=false`，原10:00 trigger/action保留。現行 inventory 為21個具名 Windows task，仍須逐項唯讀核對；不要把Direct已授權停用判成意外缺件或自行重新啟用。其餘20項與晨晚automation依各自證據判讀。停用不等於本輪fit成功或自然累積恢復；詳見[排程運維指南](SCHEDULE_OPERATIONS_AND_MIGRATION.md)。
+2026-10-14 owner已在本輪自然退出後停用Direct每日重跑：`\baldr-ml-direct-chain-maintainer` 預期 `Enabled=false`，原10:00 trigger/action保留。2026-11-20 當次主機唯讀回讀為23個具名 Windows task；repo 靜態期望 inventory 後續已增至24項（含07:50 valuation preopen retry），此輪沒有重新讀回主機。Direct、Decision Evidence capture 與 Forward Outcomes 仍依既有授權停用。停用不等於本輪 fit 成功或自然累積恢復；詳見[排程運維指南](SCHEDULE_OPERATIONS_AND_MIGRATION.md)。
 
 人類另行授權的修正重跑應獨立列 producer 收據與資料寫入範圍；手動執行不代表 Scheduler Last／Result 恢復。Forward／Decision 的手動 `--reservation-wait-seconds` 僅限定等待，不豁免鎖或來源资格；唯讀 audit 不使用它啟動 producer。台北10/14盤前具名重跑、恢复及未解除阻塞見[10/13修復報告](../06_qa/BALDR_SCHEDULE_REPORT_REPAIR_20261013.md)。
 
-本 Runbook 核對既有排程設定與同次執行證據；它不註冊、啟用、停用、手動觸發任務，不啟動 producer、訓練、重建資料或寫入 Task／Codex automation。完整 21-task 文件化時點見[排程運維與搬機指南](SCHEDULE_OPERATIONS_AND_MIGRATION.md)，新機接手見[機器啟動 Runbook](MACHINE_BOOTSTRAP_RUNBOOK.md)。
+本 Runbook 核對既有排程設定與同次執行證據；它不註冊、啟用、停用、手動觸發任務，不啟動 producer、訓練、重建資料或寫入 Task／Codex automation。完整具名基準見[排程運維與搬機指南](SCHEDULE_OPERATIONS_AND_MIGRATION.md)，新機接手見[機器啟動 Runbook](MACHINE_BOOTSTRAP_RUNBOOK.md)。
 
-本機兩個 operational heartbeat 的文件化時間為 America/Los_Angeles 05:30 晨報與 06:20 晚間／Paper 報告。它們僅彙整已有證據，不等於 Windows producer trigger、完成期限或自然執行證據；實際 automation／thread 狀態需另行唯讀讀回。
+本機兩個 operational heartbeat 的文件化時間為 America/Los_Angeles 06:30 晨報與 07:20 晚間／Paper 報告。它們僅彙整已有證據，不等於 Windows producer trigger、完成期限或自然執行證據；實際 automation／thread 狀態需另行唯讀讀回。
+
+**2026-11-20 排程與資料鏈工程修復**：Recommendation 的 typed-date status identity 已正規化，Evidence 仍要求上游通過後才保存；Paper EOD 已修復隔離 seed 的內容驗證搬遷 scope；Quick／Freshness 已修復允許的 repo/output junction 與 research observation manifest status 綁定。相關隔離測試分別為 84 passed／1 skipped、39 passed、92 passed／2 skipped。未重跑或改寫舊失敗收據；Evidence、Paper EOD、Quick/Freshness 修復後自然消費仍待下次排程收據，Quick 11/20 的 credit、Q3 與 availability unknown 警告維持原狀。
+
+同次 G6→G9→Bank 查核確認 2026-09-23 大盤 revision 仍阻擋歷史 PIT，2026-05-20 個股 revision 缺少可驗證的當時 `available_at`；同次 G6 raw capture 不符合 formal contract，既有 G9 未 pin 該 G6，Bank 另有技術來源與公司行動資格缺口。未接線或降低 gate，須由 Owner 選定 revision-aware PIT、隔離 current-observed T+1 研究契約，或提供逐版本可得證據。
+
+**2026-11-20 隔離盤後研究契約 `research_post_close_2100_t1`**：Owner 已核准以台北當日 21:00（`+08:00`）作為當日資料可得截止，涵蓋 Quick 約 20:20 完成後的保守窗口。G6 只在明確傳入 `--source-policy research_post_close_2100_t1`、prospective capture 與 `--project-daily-source-rows` 時啟用研究側路；G6 同次 terminal 必須保留 2026-09-23 大盤 revision 與 2026-05-20 個股修訂的 custody receipt、run ID 與 SHA，並固定 `formal_pit=false`、`promotion_eligible=false`。未驗證當時 `available_at`，亦不回填該時點。G9 pipeline 同樣須明確帶 `--source-policy research_post_close_2100_t1`，再將精確 G6 raw run／terminal path／SHA 傳入 learning child；此 lane 僅規劃次一官方交易日 09:00 開盤入場，且需次日 Quick 原件後才可計算開盤至收盤毛報酬，不查當日收盤作 entry、不執行 formal PIT replay 或 training。Bank shadow wrapper 明確帶相同 `--source-policy`，核對 G9 immutable research receipt、相同 G6 terminal pin 及決策 cutoff；完成只標示 `completed_with_advisories`，`gross_return_no_cost=true`，並保留技術來源與公司行動調整未完整驗證警告，不得解讀為正式淨報酬。
+
+隔離 CLI 入口如下，三者須同決策日依序使用；G6、G9、Bank 的正式 PIT／Promotion Gate 沒有改動，未帶 source policy 的舊路徑仍 fail-closed：
+
+```powershell
+.\.venv\Scripts\python.exe scripts\scheduled\run_ml_raw_pit_refresh.py --capture-prospective-daily-price-candidate --project-daily-source-rows --source-policy research_post_close_2100_t1
+.\.venv\Scripts\python.exe scripts\scheduled\run_daily_recommendation_learning_pipeline.py --source-policy research_post_close_2100_t1
+.\.venv\Scripts\python.exe scripts\scheduled\run_banktaiwan_recommendation_learning_daily.py --source-policy research_post_close_2100_t1
+```
+
+這是明確 opt-in 的隔離研究入口，並非已更新的 Windows Task Scheduler 設定或自然執行證據。只能在台北 21:00 後啟動；錯過當日 G6 同次 terminal、G9 snapshot／receipt、精確日期或 SHA 時阻擋，不以舊失敗收據或不同手動 run 替代。Bank 的研究 outcome 尚不含成本、完整技術來源資格或完整公司行動調整資格；自然排程及正式用途仍待各自證據與 owner gate。
+
+**2026-11-21 G9 零入選 no-work 終態**：Recommendation snapshot 若完整篩選了非空 requested cohort、`eligible_symbols=[]`，分類集合與計數完整分割 requested symbols，且 canonical `cohort_hash`、result ID、當次 stdout SHA、決策日期及 G6 terminal pin 均核對通過，G9 將 learning step 記為 `no_work` 並以 `passed_with_warnings` 結束，不啟動無候選的 learning child。空名單本身不構成成功證據；缺少篩選 cohort、計數不一致、hash 不符或當次綁定缺件仍 fail-closed。非空名單照常進入既有同次 snapshot identity／hash 驗證與 learning 流程。
+
+Registrar 現依唯讀 inspector 的24項靜態 inventory 產生 plan，20項明示固定台北 `+08:00`，三個既定停用任務為 required-disabled。預設 `DryRun` 會讀回主機；`-PlanOnly` 只輸出靜態計畫、不查 Scheduler、不寫入。Item 5 只完成 plan-only／隔離測試，未改主機 Task Scheduler；實際移機仍須 owner 授權、逐項讀回與寫入後驗證。1341 缺價讀取與指標重暖機防線及唯讀來源診斷共54項測試通過，正式歷史價格未回填。Item 1–6 修改 Python 檔與對應回歸的最終 bounded QA 為 `py_compile` 通過、313 passed／3 skipped；document-control check 通過。這是工程／隔離驗證，不代表自然排程驗收或來源資格升格。
 
 ## 1. 查詢範圍與限制
 
 10/22 新自然觀測與工程修復見 [Track B 驗收](../06_qa/BALDR_TRACK_B_DATA_OPERATIONS_20261022.md)。Freshness／Evidence 的 create-only 終態已自然產生；Quick 本輪仍在另一份 excluded revision 的舊資料庫身份拒絕，不能宣稱上游恢復。新三-family custody profile 只定位精確原 hash 鏈及18份來源；原件沒有逐檔搬遷 SHA PASS，不得以新語義核驗冒稱該證據。原 revision、歷史 PIT、用途與寫入守衛保持。
 
 Formal input 新終態為 `formal-input-producer-terminal-receipt.v1`，latest 的 `terminal_receipt` 只定位原 bytes。核相同 UUID、task、UTC started/completed、code SHA、nested 原 producer schema/status/exit、blockers 與外部 receipt SHA；attempts 的前置 phase 不代表 terminal 已持久化，必須另核 final phase。收據或 log 持久化失敗仍非零；金融資格不由該 envelope 升格。舊 run 不補造新終態；新的自然 run 另行核驗。CLI manifest 的 receipt path 必須在明示 root 內且為相對路徑，SHA 使用不含前綴的64位hex，不能直接把latest的絕對 locator當接受。
-既有唯讀檢查器 `scripts/inspect_scheduled_task_registration.py` 預設 stdout 模式一次盤點預期的 21 個 baldr tasks，包括完整 task path、State、Enabled、LastRun、LastTaskResult、NextRun、action、arguments、working directory、trigger、timeout、IgnoreNew／retry 與電源條件。使用前核對當下程式入口和其設定的 EXPECTED_TASKS；不要拿本文件表格代替主機查詢。
+既有唯讀檢查器 `scripts/inspect_scheduled_task_registration.py` 預設 stdout 模式一次盤點預期的 24 個 baldr tasks，包括完整 task path、State、Enabled、LastRun、LastTaskResult、NextRun、action、arguments、working directory、trigger、timeout、IgnoreNew／retry 與電源條件。使用前核對當下程式入口和其設定的 EXPECTED_TASKS；不要拿本文件表格代替主機查詢。
 
 一般 sandbox 的 CIM access denied、COM unknown、schtasks network／path 錯誤只代表查詢受限。保留錯誤並將相應欄位標為 `unknown`；不得改 ACL、principal、系統服務或權限，也不能把 query failure 推成 task missing。`confirmed_missing=0` 也不表示所有 task 已存在。
 
@@ -54,7 +74,7 @@ Paper Portfolio 與 ML forward 於台北 08:25（UTC 00:25）offset 喚醒，PDT
 
 Pacific Task 隨 DST 改變本地鐘點所代表的 UTC 時間；台北 offset lane 則依固定 UTC offset 執行。每次 DST 切換、搬機或時區設定改動後，必須以該機 Task XML 和實際 UTC／本地 `NextRun` 確認；沒有讀回資料時記 `UNOBSERVABLE`，不可用手算換算填成已驗收。
 
-晨間 05:30 report 早於 05:40 Forward、05:45 learning、05:50 Bank 和 06:00 EOD；只可報告這些尚未到期或上一個已驗 terminal 的實際狀態。06:20 report 也不保證長時間 G6／G9 chain 已完成；timeout、仍活躍 child 或 heartbeat 過期分別報告，不能以放寬檢查時間掩蓋。timeout、retry、電源條件及 cutoff 以當次實際 argv／Task XML 為準。
+06:30 Pacific 晨報與 07:20 Pacific Paper 報告在夏令及冬令均晚於各自主要 Windows 工作的預定啟動時刻，但不保證長時間 G6／G9 chain 已完成；timeout、仍活躍 child 或 heartbeat 過期分別報告。timeout、retry、電源條件及 cutoff 以當次實際 argv／Task XML 為準；新的 heartbeat 自然執行仍待驗證。
 
 跨 task 依賴透過同次 source identity、receipt、lock、terminal 和 consumer readback 來判斷，不能因排程時間前後相接就推定上游完成。`Task Ready`、`LastTaskResult=0`、process exit 0、單一 status file 存在、heartbeat 回報和人工執行成功各是不同證據。
 
@@ -82,7 +102,7 @@ Pacific Task 隨 DST 改變本地鐘點所代表的 UTC 時間；台北 offset l
 
 稽核時將Task真正`LastRunTime`／result與producer run／時間／外部SHA交叉核對；可變latest的裸`passed`缺乏同次身分時保持unknown，不當自然恢復。PowerShell讀JSON日期須保留字串或轉為同型別ticks比較，避免DateTime反序列化造成假差異。測試pipeline必須在fixture及外層runner隔離DATA_ROOT、OUTPUT_ROOT、CURRENT_OBSERVED_SOURCE_OUTPUT_ROOT；若發現正式metadata受測試污染，先保存原貌與SHA、定位非自然run及影響，不刪改history或藉新測試重播正式writer。人工cache修復需另有精確授權、不可變原件SHA與無活writer的前置核驗，另存修復收據且不當自然執行；具名案例見[Track B驗收](../06_qa/BALDR_TRACK_B_DATA_OPERATIONS_20261022.md#1320-後續唯讀核對與-qa-隔離修復)。
 
-每份 audit 至少包含日期／時區、21 tasks 的查詢覆蓋、read failure／unknown、兩個 heartbeat 讀回狀態（若有）、新增／恢復／持續 blocker、exact run／receipt／hash、下游結果和下一步 owner。只對新失敗、恢復、完成、超期或需要人處理的差異詳報；例行休市、正常週頻等待、自然成熟等待和既有人工待審依 notification 契約處理。
+每份 audit 至少包含日期／時區、24 項 repo inventory 的查詢覆蓋、read failure／unknown、兩個 heartbeat 讀回狀態（若有）、新增／恢復／持續 blocker、exact run／receipt／hash、下游結果和下一步 owner。只對新失敗、恢復、完成、超期或需要人處理的差異詳報；例行休市、正常週頻等待、自然成熟等待和既有人工待審依 notification 契約處理。
 
 這項稽核不得自行 HTTP 抓資料、執行 writer／producer／訓練、修改 DB／sidecar／repo output、改 Task／Codex automation／credentials／ACL、交易、promotion、commit 或 push。發現需要修正時，留下具體 affected run、原始 blocker、驗收條件與所需 owner；若另獲明確授權再以獨立 scope 修正。
 
@@ -96,11 +116,93 @@ ML raw 每run診斷位於有效 OUTPUT_ROOT 的 scheduled/ml_raw_pit_refresh/lau
 
 BankTaiwan 的大型 child stdout 仍受 16 MiB artifact 上限約束，不截取前綴冒充原件。Wrapper 可從最後 64 KiB 的唯一 `BALDR-CHILD-TERMINAL-V1` locator，驗證固定 lane 路徑下、不超過 512 KiB 的 `banktaiwan-child-terminal-control.v1` create-only 收據：外部 SHA、invocation nonce、parent run、日期、cost、DB／output root 與 snapshot result／cohort／invocation bytes 必須同次相符；還須通過原 child immutable run receipt 讀回及分類器。完整 stdout／stderr 診斷仍在該次日誌，不能以控制投影或 Task result 授金融資格。沒有 marker、錯路徑、hash／nonce 不符或 child exit 非零均保持拒絕。
 
+Bank 讀回 child 收據時，依 learning runner 的同一規則計算當日 scope 目錄；路徑過長時可能是 scope 雜湊目錄。除正式 run receipt 外，亦可讀取該目錄下身分相符的不可變 attempt receipt；目錄、attempt ID、日期、成本與 receipt 內容不符仍拒絕。驗證通過只代表正確辨識 child 結果，資料依賴失敗仍不得訓練。
+
 Forward 新 run 的實際 fetch 觀測位於 `scheduled/forward_outcomes/source_observations/runs/<run_id>/manifest.json`，相對路徑與 SHA 見同次收據的 `source_observation`。超限或保存失敗會在 outcome upsert 前拒絕；不清理舊產物、不替舊 outcome 補 lineage。觀測時間不是官方 availability，PIT／training 仍為 false；格式與有界保留條件見 [Track B 交付契約](../03_data/BALDR_TRACK_B_DATA_READINESS_CONTRACT.md)。
 
 Quick後續會另保存本輪`daily_price_source_bundle`，只引用當次sync的captured publication；核`scheduled/daily_price_source_bundles/runs/<quick_run_id>/<SHA>.json`及收據reference，不把latest locator或`quick_execution_passed`當自然執行證明。Forward讀來源根仍是config設定，artifact output root可獨立；逐列來源身份binding存在時收據為v2，須同時核rows與bindings各自SHA及chunk位置。缺件回unknown、PIT／training=false；仍須原Quick／Raw PIT／金融Gate，不能因來源身份吻合放行下游或追補舊結果。
 
 Paper EOD retry wrapper 的新自然 run 另產 `paper-execution-retry-terminal-receipt.v1`，預設位於 repo output 的 `paper_execution_eod_replay/terminal_receipts/<UUID>.json`，同目錄 `latest_terminal.json` 只作 locator。自訂 `--gate-output-root` 時，terminal 置於該 gate 目錄同父的 `terminal_receipts`，不落回正式預設根。核 terminal 的外部 SHA、同 UUID／UTC start/end／task／exit、scheduler 時窗及精確 schema，再依原 gate 引用核內容；adapter 對 gate ref 僅作 `shape_only_producer_asserted`，不冒稱已讀原 gate。原大型 blockers 仍在各次 immutable gate，terminal 只留有界摘要與計數；financial 永遠 unknown，保存或 locator 失敗均非零，不新增 retry。
+
+季報有本期資料但 issuer coverage、逐列可得日期或 PIT 尚未驗證時，Freshness 保留 `partial`，並在總警告列出 `source_freshness_degraded:fundamental.quarterly_statements`。Paper EOD 以此識別季報屬非 EOD 來源，仍須核對兩市原始日行情、SQLite 行情及其他同日檢查。若遇到 `freshness_lane_noncurrent_source_unattributed`，查當次 Freshness 原件是否有對應來源警告，再用新自然收據驗證修復。
+
+每日行情候選的 `output` 若為指向 F 槽的 junction，候選驗證與逐列投影使用該既定根的實際路徑讀取，並以 `output/ml_prospective_daily_price_candidates/...` 保存可重現的相對身分；仍逐檔核對範圍、連結、SHA、兩市場收據與取得時間。當日收盤資料只能在實際收件與驗證之後用於相應決策，不回推為當日盤前資料。歷史版本缺少當時原件的部分仍依來源資格獨立判讀。
+
+盤前 G6 研究依賴以已驗官方日曆判定上一交易日。前一交易日啟動的工作可沿用同次完成收據，必須核對 run ID、行情日、SHA 與有時區的完成時間。完成時間晚於查核時刻或無法證明時保留阻塞。資料原件收件時間和研究產物完成時間分別記錄。晚間排程仍由現行入口的觸發時間與原件可得時間共同決定。
+
+PIT 盤前分母抓取的單一 HTTP 請求若因 DNS 查詢失敗（`URLError` 包含 `gaierror`），間隔一秒最多重試一次；HTTP 錯誤、其他連線錯誤和來源驗證失敗不在此策略重試。成功回應仍以完整讀取後的真實時間記錄並通過原有驗證，失敗保留錯誤與重試次數；不同市場來源不補造或合併。此變更已做隔離測試，下一次自然排程仍須確認，並不能改寫 2026-11-20 的失敗收據。
+
+2026-11-19 Quick 的 TWSE SQLite 來源收據為 `no_unambiguous_readback_rows`；以同次來源及現存 CSV 重建發現，多日合併將買賣量整數轉成等值 float，使型別敏感的 projection hash 全部不符。修正後先重驗原 CSV 與原 projection hash，再對合併資料逐欄比較精確數值，最後仍核 SQLite readback；值不同、文字型別混用、來源重複與不明資料持續拒絕。隔離複製資料庫重建 1,099 列收據，1341／2330 讀回 attested；這份收據的產生時間是修正後，不能冒稱原 Quick 同次成功或授予歷史 PIT。需驗下一次自然 Quick 的同次 terminal 與來源收據。
+
+`data_module/odd_lot_structural_evidence.py` 提供離線候選核對：逐日比對 TWSE 全市場日線、盤中及盤後零股的來源日期、股數、筆數、金額、body hash 與實際取得時間，且三個來源都須在決策前取得；失敗維持 unknown。它本身不驗證呼叫端的 capture receipt 權威、未連接推薦資料流程，也不授予正式或歷史 PIT 資格。1341 的七日共 21 份來源已重新擷取並保存於隔離 custody，驗證收據和 raw hash 後，七筆均只在實際擷取之後為候選、在更早決策時保持 unknown；來源擷取與 consumer 驗證尚未接入正式排程。要啟用仍須安全綁定來源收據、足夠歷史視窗、正式整合與回歸，不可直接填補缺價或改寫舊推薦。
+
+2026-11-20 Bank 隔離執行中的 `source_preflight_failed:DailyPriceSourceRevisionError`，其「formal market source revision」訊息對應大盤指數修訂守衛，不是單指 2026-05-20 個股行情修訂。大盤修訂 receipt 位於資料根目錄 `output/scheduled/formal_market_repair_receipts/20260923_run01/receipt.json`，SHA-256 `c3b7625f10f7a7a4c4784ce6d385911f86f8a4fb2762b66253ff81294f10a58e`；計畫範圍是 2014-01-02 至 2026-09-23，來源政策為僅採實際擷取時點，未授歷史 PIT。修復或查核時需分別核對大盤與個股來源版本、決策時點和 Bank 的其他來源合約；不可只因某個 producer exit 0 就判定 Bank 恢復。
+
+大盤逐日原件現在另可用 `read_observed_taiex_capture` 按外部 manifest SHA、來源日期與帶時區的決策時間讀回：重新檢查兩份原始報表、來源內容及時間，不依賴後續變更的整份 CSV。這只返回原件觀測值，並非證明過去某次決策已使用該值、當時 SQLite 已核可或歷史 PIT 合格；既有 current-row reader 的 CSV／SQLite drift 驗證不變。11/18、11/19 真實原件隔日讀回與早於擷取時間拒絕已通過隔離驗證；這條新讀取路徑尚未接入 Bank 或其正式來源合約。
+
+`read_observed_taiex_window` 進一步要求明確逐日 pin 與各自決策時間，缺日期、重複或任何一日驗證失敗均不輸出部分區間。11/09–11/19 九個指定來源日的隔離盤點中，11/16 原件到台北 11/18 06:21 才取得，晚於隔日 11/17 08:30；其餘八個在「次一曆日 08:30」之前取得且原文與 manifest 自身雜湊可核，但並未核官方交易日及當時外部 pin／實際消費，不能據此授歷史 PIT 或判 Bank 恢復。
+
+11/16 欠抓的原因可追至當日 Quick log（資料根目錄 `output/scheduled/data_update_quick/20261116_data_update_quick.log`，SHA-256 `c66c0fee5ba23911f0dbc5dd8f305d443ac0c34f09f46ab0b4a082d4f8d16988`）：官方年度日曆來源返回 2027，但 2026 快取已過期，排程在進入更新前失敗。年度日曆 RWD 備援修正及 11/16、11/17 事後補入見[非 ML 公開資料補齊 QA](../06_qa/NON_ML_PUBLIC_DATA_COMPLETION_QA_20261118.md)。後補資料保留真實取得時間；日曆修正不改寫 11/16 原始失敗。
+
+2026-11-20 台北 10:00 自然 sidecar task exit 2，當次 status 為缺少正式位置的當日 denominator。同 task 的 Paper 開盤來源子程序另回 `waiting_for_frozen_recommendation`，原因包括三份舊 pending receipt，不能把整個 exit 2 歸給 Paper。隔離測試使用 08:00 archive 與 08:11 手動分母可產生 1,996 列候選 sidecar，但 preopen taxonomy 缺失使整體仍 blocked，不是自然成功。Paper queue 的兩份 9/7 舊日曆失敗已查到 tier-1 原件，修正缺檔例外包裝造成 pin fallback 未執行的程式錯誤；兩份實際收據現在可進入原有後續 processed 證據核對，10/12 來源搬遷與完整 queue 仍待驗。
+
+後續以 10/12 前已提交的 QA 文件所固定 receipt SHA 與其來源 hash，對該唯一 frozen recommendation 新增窄幅 D→F 定位；不建立通用磁碟別名。隔離複本實測 9/7 兩份收據與 9/8 已處理結果、來源及 ledger readback 相符；10/12 receipt 亦通過來源驗證。無來源的舊「錯過 session」診斷不再衍生虛假缺 source blocker，原 10/12 待處理事件仍被保留並回報 `pending_execution_session_missed:2026-10-12`，不能補造成交或直接宣稱 queue 已恢復。共 88 個定向測試通過；自然 Paper source capture 尚未重新驗收。
+
+2026-11-20 唯讀隔離帳本核對：`paper_trade_ledger.sqlite` 的 `paper_trade_ledger`、`paper_trade_transitions`、`paper_trade_daily_operations` 三表，10/12 均沒有列。此範圍只證明該隔離 Paper 帳本的現況，不證券商或其他帳本；舊 10/12 blocker 為當日 1435 開盤價缺值。下一步需設計可重驗、具原來源身分且明示 no-fill 的過期結案收據，讓未來 session 可繼續，並保留舊 pending、無正式成交與不回填邊界；不得將零列本身當成已完成結案。
+
+上述 no-fill 機制已完成：結案 receipt 每次讀回都重驗原 pending receipt、推薦身分與日程，並以 SQLite 唯讀交易確認對應 portfolio/session 的 ledger、transition、daily operation 均無列；已過執行日、無 ledger append／broker／formal credit 才可作 rejected 終態。10/12 收據已按此追加於 repo Paper receipt root，檔案 SHA-256 `e73f5ea16d7620fd6247ef9ddf80e6104c793c484ee4382408c1e38ee7be3458`，原收據與帳本主檔 hash 不變。89 個測試與隔離 queue 讀回通過。11/20 台北 10:16 手動 source capture 以原 frozen recommendation 成功保存官方來源，manifest SHA-256 `615d4e3fe299c8a02a80c24433f30cd45aa9db2590affaa731b76071bb8b63ff`，且 durable readback 成功；這是 10:16 實際擷取、不是 09:00 成交或自然 10:00 run 成功。PIT sidecar 及後續 EOD 同次驗收仍各自待處理。
+
+TDCC candidate 過去只在週一抓最新週，若週一 Quick 在來源步驟之前失敗，本週後續不會自動補試。Quick 現在仍保留週一例行擷取；其他日子在已驗官方日曆能識別前週最後交易日、且既有 candidate DB 的最新 TDCC 日期落後時才補試，缺 DB／無法判斷日曆時保留原因，不猜日期。11/20 台北 10:24 將官方最新 11/13 snapshot 的 4,125 筆補入獨立 candidate DB，逐筆 reconciliation、unique keys、SUCCESS checkpoint 及 observation 讀回通過；可得時間為本次實際取得，不是 11/13 歷史 PIT。dry-run 亦由既有工具建立一份 candidate backfill summary，未寫正式行情 DB。99 測試通過、1 skipped；下一次自然 Quick 與 freshness 尚待核對。
+
+11/19 信用交易在 Quick 執行時雙市場來源尚未就緒；11/20 台北 10:28 手動補入 candidate DB，上市 1,311、上櫃 923，共 2,234 唯一鍵，兩市場來源、checkpoint 與 observation 已讀回，實際取得時間保留在 11/20。已新增固定台北 07:45 的 `baldr-credit-candidate-preopen-retry`：只在前一官方 session 的 candidate 缺漏時補試；已齊不連網，資料來源不齊或 checkpoint 與列數不符不報成功。手動 Scheduler 同次 terminal exit 0、業務 receipt `already_current`；非自然觸發，下一自然 run 另驗。當次唯讀 registration checker 含 ODL 與 credit 任務，23 項 action／trigger 可讀且符合；後續 repo 靜態期望已增至24項，valuation retry 主機狀態須另行唯讀 readback。這不代表業務狀態全部通過。
+
+ODL 總報酬指數若 HTTP 200 但 JSON 解析失敗，正式候選收集可保存不超過 4096 bytes 的同次錯誤回應，檔名與 SHA 見 source receipt；寫入失敗或超限仍保留失敗，不以錯誤內容作行情。11/19 當次沒有原文，不能事後補稱已查驗。此新診斷行為尚待自然 run 驗證。
+
+MOPS 每日人工研究查詢的來源狀態 `fail` 通常仍阻擋。只有官方 URL、HTTP 200、完整原文及 hash、空 data、「查無公告資料」訊息和查詢日期均吻合，才記錄為該 market/item 的已驗證無公告；原始 status 保持 `fail`，原文與 hash 保存於隔離診斷，不表示該公司未申報或財報數值可用。2026-11-20 單項實測得到此回應；先前完整矩陣另遇 ReadTimeout，後續手動獨立重跑 11/19 單日 16 組 query 全數核對、24 公告且 8 組官方無公告。該輪缺多日 baseline，仍不得進正式 PIT 或 production scheduler。
+
+依使用者授權，11/20 台北 11:19 將上市／上櫃官方估值重新擷取並以 create-only 追加到 `FA_Data/output/current_valuation`；兩市場資料日皆為 11/19，分別 1,087／894 個唯一代碼。現況 provider 以 2330、6488 真實讀回兩市場 coverage ready；逐欄缺值仍保留。此為手動追加，實際可得時點是 11/20 11:19，不改寫 11/19 自然 wrapper 的收據、不表示歷史 PIT，後續自然擷取仍須另驗。
+
+新增 `baldr-valuation-preopen-retry` 固定台北 07:50：由已驗官方日曆決定前一交易日，以現況 provider 檢查上市與上櫃來源日期；雙市場已齊即不連網，缺少或落後才補試官方來源。來源損壞、日期超前、日曆不明或補試後未同時符合目標日皆 blocked；補試保留原件、實際取得時間及獨立收據，不改正式 SQLite 或回填歷史 PIT。手動測試為 `already_current`，自然觸發及來源延遲時的真實補試仍待驗證。
+
+`data_module/odd_lot_custody_binding.py` 可用外部提供的清單 hash 重驗隔離候選的收據、原件、來源身分與完成時刻，完成時間晚於決策時拒絕。這個外部 pin 必須由未來接入的可信執行收據提供；自行即時計算清單 hash 的探針只驗證內部一致性，不能證明正式綁定。該讀回尚未接到推薦排程。
+
+隔離零股研究候選現在也套用共用的台北 20:20 日行情時間邊界：當天更早的決策不得使用當日行情。到達該時間只解除時鐘限制，仍不證明個別來源已取得；原件的真實取得時間及外部 pin 仍須另驗。這項保護不改寫正式行情、不消除既有 cohort partial，也不代表推薦排程已接入候選。
+
+已觀測大盤原件的研究讀取器也套用相同時間邊界，即使官方資料更早取得也不得於當日 20:20 前使用；仍需逐份驗證原件 hash 與實際取得時間。此讀取器尚未接入 Bank 的歷史回放或解除其來源修訂阻擋。
+
+Bank 的 current-observed 研究輸入改從同次 G9 的 terminal receipt 取得 G6 run、來源根與 terminal SHA；來源日期及 snapshot 綁定不符、收據缺失或等待未完成時不提供 pin，也不改用可變的 latest 身分。下游仍重新核 raw 狀態、原件、日期與實際可得時間；輸入指紋記錄此 pin，避免不同輸入誤用同日既有結果。這不解除歷史來源修訂或正式 PIT 阻擋，須另驗自然排程的 G6→G9→Bank 同次收據。
+
+舊 current-observed 研究使用當日收盤價作為起算價，但 10/06、10/12、10/14、10/15 四份本機輸入分別在當日台北 21:37、21:42、21:40、21:37 才保存，晚於當日 13:30 收盤；不能視為當時已凍結的自然決策或可成交績效。排程 learning 路徑現拒絕將收盤後輸入配當日收盤價建立新 capture，也會在該路徑產生 outcome／hook／fit 前拒絕舊不合時序輸入；原件保留。這項檢查尚未覆蓋所有獨立 consumer，亦尚未完成盤後決策使用下一交易日入場的新契約。先前相關測試失敗已釐清：日曆改以觀測當時時鐘讀既有離線 cache，測試修正台北 20:20 的 UTC 換算與 personal 中央 lane 呼叫，並確認觀測後才取得的日曆被拒；本輪三個相關測試檔 127 passed、1 skipped，初次失敗記錄仍保留。這不是整條自然鏈的驗收。
+
+同一時序檢查已延伸到獨立 current-observed outcome 建立、既有 outcome 讀回與 personal H20 input port；原始 input capture 的 custody reader 仍可供稽核，不能因讀到檔案就授自然績效。相關六個測試檔 129 passed、1 skipped；其中 source batching／SQLite 複本 fixture 僅為測試其獨立責任而明示隔離時序檢查，另以未繞過的測試驗收 outcome 建立、outcome 讀回與 personal input 的盤後拒絕。完整 consumer 清冊、次交易日 entry／label 與自然鏈仍待驗收。
+
+`data_module/after_close_research_entry_plan.py` 是未接線的研究候選：按台北 20:20 邊界、來源可得時鐘及決策當時離線官方日曆，規劃下一官方 session；未知中間日期不跳過，需後續重驗臨時休市與成交能力。單一大盤來源入口會以外部給定 manifest SHA 重讀兩份官方原件並核來源取得時間，不自動授予其他來源資格。11/19 真實推薦決策與單一大盤來源探針，原件可在決策時間讀回，預定 11/20 09:00；未證明推薦實際消費該來源、無成交價格或訓練資格，亦未接 Bank／排程。隔離與真實日曆探針通過，不等同次日成交。
+
+2026-11-20 工程接線更新：Quick bundle 現在可同次固定 TWSE、TPEx 與 TAIEX 的來源 publication 身分；推薦排程在執行前要求同次已完成且三來源齊備，並在 postprocess 將推薦 cohort 實際 SQLite 行情與 TAIEX readback 對回該 bundle，結果設定保存消費證明。Learning 的盤後 current-observed capture 在台北 20:20 後可依同次 Quick TAIEX 原件及當時離線官方日曆建立 T+1 研究計畫；到計畫交易日再要求新 Quick 三來源齊備，驗證個股與大盤當日開盤至收盤毛報酬並保存不可覆寫 outcome。以上均為工程／研究證據，不證明可成交或真實填單，不授歷史 PIT、正式訓練資格或自然排程驗收；報酬不含成本，須另以後續自然收據驗證。
+
+11/19 Quick 同次行情 bundle 經正式唯讀 loader 驗證可讀，但該 bundle 只有 TPEx publication，沒有 TWSE publication；它在推薦執行前完成，不足以單憑時間證明推薦消費該 bundle。當次推薦 canonical artifact 紀錄 `DefaultRecommendationMarketDataProvider` 的行情日及 frame fingerprint，未包含該 bundle hash，亦未綁定已核對的 TAIEX manifest；目前不能把單一來源探針升格為推薦 cohort 的完整來源證據。Quick 的 TWSE 證據產生器後續修正仍須自然執行驗收。
+
+推薦排程新增 `quick_bundle_observation`：在呼叫推薦前以嚴格 loader 讀取當時來源 root 的 Quick bundle，記錄 bundle 身分、來源種類、完成與實際讀取時鐘；若不存在、驗證失敗或 bundle 完成時間晚於 invocation 起始則為 unknown。此欄只表示讀到索引，固定 `source_consumption_proven=false`，不保證推薦 frame 與 bundle 相同，也不改 cohort 品質或授歷史 PIT／訓練。11/20 用 11/19 的決策時鐘事後探針只讀到 TPEx；讀取時刻為 11/20，不能補稱 11/19 有這份觀測記錄。後續自然 run 須核同次 receipt，完整來源／frame 綁定仍待完成。
+
+11/19 唯一推薦標的 1521 的收盤價 24.45，與保留的同日 TWSE 原始回應及隔離複本核對一致；原始回應於台北 20:20:23 取得，早於當次推薦 21:10。列級 publication 是 11/20 才在隔離環境重建，不能回填成 11/19 當次證據；一致的單一價格也不能證明全部歷史資料、指標或整批來源均在決策前可得。
+
+`app_module/recommendation/odd_lot_candidate_history.py` 為隔離研究建立證據綁定的行情 prefix：每一缺價列須完整匹配三來源及本地股數／筆數／金額，部分缺價、未證實缺口、錯誤預期行情日或異常 OHLC 均拒絕。對 1341 的真實 80 列，以同次收據核對後保留 73 個有效價格，使用排程策略設定隔離試算可產生五項指標及有限分數；它不是正式推薦，原行情歷史來源可得時間尚未完整驗證，亦未接入排程。
+
+2026-11-20 09:27 Asia/Taipei 後查 TWSE `STOCK_DAY` 的 1341 逐月資料，完整保存五份來源與取得時間；與目前 SQLite 最後 80 列的 OHLC、股數、筆數及金額逐欄比較 80/80 一致。此結果證明新擷取資料與當前 DB 一致，不能證明各列當年或擷取以前已可得；來源候選清單的受信 pin、決策綁定及推薦產品接線仍待完成。
+
+同日 09:30 Asia/Taipei 隔離 probe 使用固定來源清單 hash 重驗兩組來源，在來源完成後凍結當次候選時間，重讀並比對同一批 DB 列，再用排程策略測試：80/80 與官方來源一致，排除七個有零股證據的缺價候選後保留 73 筆，五個必要指標及 score 均可產生。此僅驗單一 symbol 的現在時候選，不能替代同次全 cohort、自然排程、歷史 PIT 或正式 consumer 的來源綁定。
+
+同日 200 檔隔離對照以既有基準與候選各跑一次；候選保留原股票順序，只替換 1341 的已核對歷史。兩次各 200 檔，cohort coverage 從 partial 變 complete，篩選狀態僅 1341 改變。首次候選 probe 把 1341 移至名單尾部，導致母體改變並被判失敗；修正順序後才使用新結果。這是獨立 research 檢查，不是自然排程、正式建議、歷史 PIT 或訓練驗收；其他股票的數值或完整輸出並未因篩選狀態相同而被宣稱逐欄相等。
+
+決策所用的市場日邊界固定為台北時間 20:20，夏令與冬令時間均相同；當日資料仍要在原件實際取得、驗證完成後才可使用。Freshness 報告另有 Pacific 04:30 的排程稽核時限，不能將它當作資料實際可得時間或決策市場日邊界。重述研究 raw-source scan 使用逐列讀取，年度原件解壓總量上限為 4 GiB，逐列、筆數、壓縮檔與 SHA 限制仍適用；舊版 2 GiB 收據依其自身上限驗證。
+
+盤前 Rule source 首建時，日線視窗最後日期還須等於離線官方日曆確認的上一交易日；過舊或日曆不明仍阻擋。2026-11-20 盤前原固定名單中的 5371 因官方股份轉換停止交易，實測為唯一不足 20 筆的成員。使用者已確認未來以 3718 接替，新版 1,932 檔名單、原 parent 與官方公告 SHA 留在 `FA_Data/output/formal_prospective/clock-20261123-owner-5371-to-3718`，依 clock 契約自 2026-11-23 起生效；原名單不覆寫，兩代碼歷史價格不拼接。模擬讀回不代表自然盤前 producer 已成功，當天若上一交易日行情尚未完成仍須阻擋。
+
+Rule source 若因固定名單歷史不足而阻擋，新的同次 status 會在 `rule_universe_diagnostics` 列出缺口總數、最近來源日及最多 50 筆代碼／原因；`sample_truncated=true` 表示清單未列全。沒有來源列、有效觀測不足與已觀測值不合法分開記錄，不能把缺列直接判為停牌或下市；必須查官方事件原件。既有 blocker 和 fail-closed 行為不變，舊收據不會被回填。
+
+G6 研究索引中的舊 D 槽路徑保留原貌；現行讀取只對既定舊研究根下的項目核 F 槽同相對路徑與原始 terminal SHA，缺檔、連結或雜湊不符仍拒絕。日價修訂收據的搬遷核對使用既有固定證據；收據或搬遷身分不符時不能以路徑替換繞過。這些檢查不賦予歷史 PIT 資格。
+
+重述研究的缺價聲明與該批來源一樣，以完成來源驗證的時間作為可得時間；缺價窗口仍阻止對應報酬計算。檢查結果 artifact 時須同時核原始資料與缺價證據，不能將當次處理時間回填成歷史決策時間。
 
 10/22 舊 Paper gate 沒有 producer run ID／起訖時間。Reader 可在固定 raw SHA、exact schema、來源 stale、write=false 及 scheduler 五分鐘時間關聯成立時，顯示具名 BLOCKED_SOURCE；明示 `scheduler_time_correlated_not_producer_run_id` 與 blockers 未逐條驗證。整體仍 EXECUTION_FAILED，financial／observability仍UNKNOWN；不將這項舊 gate 投影當新 terminal 自然驗收。
 
@@ -122,4 +224,8 @@ Legacy清冊16/28/44僅聲明分層，不要求查詢總121以湊成功。普通
 
 搬遷不得用D→F文字替換授來源身份。repo/output既有掛載點的別名僅限同實體、具名路徑欄位且下層無新連結；不存在的舊D來源需獨立遷移custody，不能以F檔存在替代。Formal taxonomy同日有多來源時必須明選root，禁止默選第一個。
 
+PIT 分母的政府授權文件只接受已逐一核對並登記的完整文件指紋；2026-11-20 已核對新增的網頁建置版本，條款正文與舊版一致。新產物記錄當次實際匹配的指紋及原始回應 SHA；未知版本、條款改動、來源 metadata 或 URL 不符仍拒絕。舊分母收據可依既定前版 producer 雜湊驗證，不回寫原收據。當日隔離重抓可用來查錯，不代表自然盤前排程成功。
+
 Weekly除了raw bytes／sidecar核對，core stdout、record、payload、monthly status selected dates、artifact query dates及每query manifest必須完全相同期別。原10/19真區間10/12..18，舊Gemini package文字10/09..15不作事實。sii/F26逾時無raw，仍5/6partial；月營收parity不能替代公告query。保留原件，另建修正審核包，不重跑producer偽造自然成功。
+
+2026-11-20：Quick、Evidence、G6／G9／Bank 及盤前／盤後交接等 15 個啟用中的每日排程已固定台北時間；Quick 為 20:20，Evidence 為 21:15。Windows 在 Pacific 夏令時間會顯示不同本地時刻，應依含 offset 的 trigger 換算；排程註冊相符不等於自然業務成功，須核同次收據。原三個停用項及週收集未變更。

@@ -115,6 +115,13 @@ def test_successful_com_enumeration_marks_only_unreturned_exact_root_paths_missi
     assert calls == [TASK_ENUM_HIDDEN]
 
 
+def test_com_enumeration_matches_task_paths_case_insensitively() -> None:
+    service_factory, _ = _service_for([_task(PAPER_PATH.upper())])
+    result = query_tasks([PAPER_PATH], service_factory=service_factory)
+    assert result["status"] == "available"
+    assert result["tasks"][0]["status"] == "available"
+
+
 def test_hidden_existing_allowlisted_task_is_not_confirmed_missing() -> None:
     hidden_task = _task()
     service_factory, calls = _service_for([hidden_task])

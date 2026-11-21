@@ -33,7 +33,14 @@ from data_module.ml_research_direct_ooc_adapter import DAILY_PRICE_FEATURE_IDS
 from data_module.ml_daily_price_revision_gate import (
     CurrentRestatedContractNotConnectedError,
     _source_context_scan_revision_namespace_inventory,
+    check_daily_price_source_revision,
     load_verified_current_restated_source_context,
+)
+from data_module.research_post_close_2100_t1 import (
+    SOURCE_POLICY as RESEARCH_POST_CLOSE_POLICY,
+    policy_fields as research_policy_fields,
+    require_after_cutoff as require_research_after_cutoff,
+    validate_approved_revision_scope,
 )
 from data_module.ml_research_output_boundary import (
     get_ml_research_root,
@@ -2593,6 +2600,8 @@ def run_current_stock_research_cycle(
     release_root: Path,
     repository_root: Path = REPOSITORY_ROOT,
     research_output_root: Path | None = None,
+    source_policy: str | None = None,
+    research_decision_date: date | None = None,
     now_provider: Callable[[], datetime] | None = None,
     status_callback: Callable[[Mapping[str, Any]], None] | None = None,
     child_runner: Callable[..., subprocess.CompletedProcess[Any]] | None = None,
@@ -2614,6 +2623,12 @@ def run_current_stock_research_cycle(
         raise ValueError("source_date must be an ISO date") from exc
     if normalized_date != source_date:
         raise ValueError("source_date must be canonical ISO date text")
+    policy_decision_date = research_decision_date or date.fromisoformat(normalized_date)
+    if type(policy_decision_date) is not date:
+        raise TypeError("research_decision_date must be a date")
+    research_mode_fields = research_policy_fields(
+        source_policy, decision_date=policy_decision_date
+    )
 
     repo = repository_root.resolve(strict=True)
     active_research_root = get_ml_research_root(repository_root=repo)
@@ -2670,6 +2685,8 @@ def run_current_stock_research_cycle(
     started_at = (now_provider or _utc_now)()
     if started_at.tzinfo is None or started_at.utcoffset() is None:
         raise ValueError("cycle clock must be timezone-aware")
+    if source_policy == RESEARCH_POST_CLOSE_POLICY:
+        require_research_after_cutoff(started_at, policy_decision_date)
     state: dict[str, Any] = {
         "cycle_id": raw_run_id,
         "raw_run_id": raw_run_id,
@@ -2682,6 +2699,22 @@ def run_current_stock_research_cycle(
         "release_root": str(release_root.resolve()),
         "stage": "started",
         "status": "running",
+        **research_mode_fields,
+        **(
+            {
+                "research_only": True,
+                "historical_pit_eligible": False,
+                "formal_training_eligible": False,
+                "formal_training_allowed": False,
+                "formal_oos_allowed": False,
+                "formal_credit": False,
+                "promotion_eligible": False,
+                "production_alpha_bp": 0,
+                "production_action_allowed": False,
+            }
+            if source_policy == RESEARCH_POST_CLOSE_POLICY
+            else {}
+        ),
         "next_action": "verify_same_run_b_terminal",
         "same_run_pins": {"research_output_root": str(research_root)},
         "events": [],
@@ -2695,10 +2728,21 @@ def run_current_stock_research_cycle(
             "raw_run_id": raw_run_id,
             "cycle_storage_key": storage_key,
             "source_date": normalized_date,
+            "decision_date": policy_decision_date.isoformat(),
             "started_at": state["started_at"],
             "cycle_output_root": state["cycle_output_root"],
             "research_only": True,
             "formal_credit": False,
+            **research_mode_fields,
+            **(
+                {
+                    "promotion_eligible": False,
+                    "formal_training_allowed": False,
+                    "historical_pit_eligible": False,
+                }
+                if source_policy == RESEARCH_POST_CLOSE_POLICY
+                else {}
+            ),
         },
     )
 
@@ -2836,6 +2880,7 @@ def run_current_stock_research_cycle(
             "schema_version": "current-stock-research-cycle-scope.v1",
             "raw_run_id": raw_run_id,
             "source_date": normalized_date,
+            "decision_date": policy_decision_date.isoformat(),
             "current_symbols": list(symbols),
             "watchlist_symbols": list(scope["watchlist_symbols"]),
             "holding_symbols": list(scope["holding_symbols"]),
@@ -3017,6 +3062,21 @@ def run_current_stock_research_cycle(
             decision_at=snapshot_completed,
             training_as_of=snapshot_completed,
         )
+        approved_revision_states: tuple[dict[str, str], ...] = ()
+        if source_policy == RESEARCH_POST_CLOSE_POLICY:
+            revision_summary = check_daily_price_source_revision(
+                database_path=source_database,
+                decision_date=snapshot_completed,
+                allow_source_revision_research=True,
+            )
+            if not isinstance(revision_summary, Mapping):
+                raise _InvalidEvidence("approved source-revision custody summary is missing")
+            approved_revision_states = validate_approved_revision_scope(revision_summary)
+            if (
+                revision_summary.get("source_revision_evidence_sha256")
+                != verified_context.source_revision_evidence_sha256
+            ):
+                raise _InvalidEvidence("source-revision custody summary differs from verified context")
         context_fit_freeze = _context_fit_freeze(
             snapshot_completed,
             verified_context.revision_dependencies_verified_at,
@@ -3049,6 +3109,22 @@ def run_current_stock_research_cycle(
                 "snapshot_completed_at": snapshot_completed.isoformat(),
                 "revision_dependencies_verified_at": verified_context.revision_dependencies_verified_at.isoformat(),
                 "current_restated_training_as_of": context_fit_freeze.isoformat(),
+                **(
+                    {
+                        "source_revision_evidence_sha256": verified_context.source_revision_evidence_sha256,
+                        "revision_dependency_bundle_sha256": verified_context.revision_dependency_bundle_sha256,
+                        "revision_namespace_bundle_sha256": verified_context.revision_namespace_bundle_sha256,
+                        "source_revision_evidence_namespaces": list(verified_context.source_revision_evidence_namespaces),
+                        "source_revision_evidence_files": [
+                            {"namespace": namespace, "role_id": role_id, "sha256": sha256}
+                            for namespace, role_id, sha256 in verified_context.source_revision_evidence_files
+                        ],
+                        "approved_revision_states": [dict(item) for item in approved_revision_states],
+                        "historical_decision_time_available_verified": False,
+                    }
+                    if source_policy == RESEARCH_POST_CLOSE_POLICY
+                    else {}
+                ),
             }
         )
         event(
@@ -3099,6 +3175,8 @@ def run_current_stock_research_cycle(
             "--heavy-lock-path",
             str(lock_path),
         ]
+        if source_policy is not None:
+            raw_command.extend(["--source-policy", source_policy])
         event("raw_publication", "running", "run_existing_current_restated_annual_raw_cli")
         raw_cli = run_cycle_child_json(
             raw_command,
@@ -3112,6 +3190,14 @@ def run_current_stock_research_cycle(
             or raw_cli.get("data_temporality") != "current_restated_research"
             or raw_cli.get("formal_oos_allowed") is not False
             or raw_cli.get("production_alpha_bp") != 0
+            or (
+                source_policy == RESEARCH_POST_CLOSE_POLICY
+                and (
+                    raw_cli.get("source_policy") != RESEARCH_POST_CLOSE_POLICY
+                    or raw_cli.get("formal_pit") is not False
+                    or raw_cli.get("promotion_eligible") is not False
+                )
+            )
         ):
             raise _InvalidEvidence("annual raw CLI output is not a research-only current-restated publication")
         raw_manifest_path = _require_run_path(

@@ -47,6 +47,10 @@ from data_module.ml_daily_price_revision_gate import (
     VerifiedCurrentRestatedSourceContext,
     check_daily_price_source_revision,
 )
+from data_module.research_post_close_2100_t1 import (
+    SOURCE_POLICY as RESEARCH_POST_CLOSE_POLICY,
+    policy_fields as research_policy_fields,
+)
 from data_module.ml_price_availability_contract import (
     PRICE_AVAILABILITY_CONTRACT_VERSION,
     build_price_unavailable_research_contract,
@@ -187,6 +191,8 @@ class PITYearShardBuildRequest:
     allow_source_revision_research: bool = False
     # 唯一可啟用 current-restated raw profile 的已驗證原始 DB / snapshot custody。
     current_restated_source_context: VerifiedCurrentRestatedSourceContext | None = None
+    # Explicit label for the isolated G6→G9 post-close research lane.
+    source_policy: str | None = None
 
     def __post_init__(self) -> None:
         if not str(self.decision_at).strip():
@@ -226,6 +232,9 @@ class PITYearShardBuildRequest:
                 raise ValueError(
                     "current-restated source context requires research-only mode"
                 )
+        research_policy_fields(self.source_policy)
+        if self.source_policy is not None and self.current_restated_source_context is None:
+            raise ValueError("source_policy requires verified current-restated research custody")
         if self.source_revision_receipt_path is not None:
             object.__setattr__(
                 self,
@@ -940,6 +949,7 @@ class PITYearShardExporter:
                 allow_source_revision_research=request.allow_source_revision_research,
                 dataset_ids=active_dataset_ids,
                 current_restated_context=current_restated_context,
+                source_policy=request.source_policy,
             )
             generated_at = (
                 datetime.now(timezone.utc).isoformat()
@@ -959,6 +969,10 @@ class PITYearShardExporter:
                     {"generated_at": generated_at}
                     if generated_at is not None
                     else {}
+                ),
+                **research_policy_fields(
+                    request.source_policy,
+                    decision_date=decision.date() if request.source_policy is not None else None,
                 ),
             }
             publication_id = (
@@ -1146,6 +1160,12 @@ class PITYearShardExporter:
                     publication_manifest.setdefault(
                         "historical_pit_eligible", False
                     )
+            publication_manifest.update(
+                research_policy_fields(
+                    request.source_policy,
+                    decision_date=decision.date() if request.source_policy is not None else None,
+                )
+            )
             publication_manifest["safety"] = {
                 "formal_dataset": not request.allow_source_revision_research,
                 "research_only": request.allow_source_revision_research,
@@ -1153,6 +1173,11 @@ class PITYearShardExporter:
                 "formal_oos_allowed": False,
                 "production_alpha_bp": 0,
                 "raw_float_persistence_allowed": False,
+                **(
+                    {"formal_pit": False, "promotion_eligible": False}
+                    if request.source_policy == RESEARCH_POST_CLOSE_POLICY
+                    else {}
+                ),
             }
             publication_manifest["manifest_hash"] = _sha256_json(
                 publication_manifest
@@ -2000,6 +2025,7 @@ class PITYearShardExporter:
         allow_source_revision_research: bool = False,
         dataset_ids: tuple[DatasetId, ...] = _DATASET_IDS,
         current_restated_context: VerifiedCurrentRestatedSourceContext | None = None,
+        source_policy: str | None = None,
     ) -> dict[DatasetId, dict[str, Any]]:
         result: dict[DatasetId, dict[str, Any]] = {}
         for dataset_id in dataset_ids:
@@ -2075,6 +2101,10 @@ class PITYearShardExporter:
                     int(shard["stale_value_count"]) for shard in shard_payloads
                 ),
                 "shards": shard_payloads,
+                **research_policy_fields(
+                    source_policy,
+                    decision_date=decision.date() if source_policy is not None else None,
+                ),
                 "safety": {
                     "formal_dataset": (not allow_source_revision_research) and (dataset_id != "research_shadow_all_fields"),
                     "research_only": allow_source_revision_research or (dataset_id == "research_shadow_all_fields"),
@@ -2090,6 +2120,11 @@ class PITYearShardExporter:
                     ),
                     "formal_oos_allowed": False,
                     "production_alpha_bp": 0,
+                    **(
+                        {"formal_pit": False, "promotion_eligible": False}
+                        if source_policy == RESEARCH_POST_CLOSE_POLICY
+                        else {}
+                    ),
                 },
                 "training_adapter": {
                     **(

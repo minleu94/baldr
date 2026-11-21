@@ -378,6 +378,23 @@ def test_builds_verified_late_obtained_source_and_keeps_training_gates_closed(
         )
 
 
+def test_formal_pit_gate_keeps_null_available_at_repair_fail_closed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    paths = _fixture(tmp_path, monkeypatch)
+    final_receipt = json.loads(paths["final"].read_text(encoding="utf-8"))
+    assert final_receipt["source_date"] == "20260520"
+    assert final_receipt["available_at"] is None
+    assert final_receipt["historical_decision_time_available"] is False
+    with pytest.raises(DailyPriceSourceRevisionError, match="blocks this PIT prefix"):
+        check_daily_price_source_revision(
+            database_path=paths["database"],
+            decision_date="2026-05-21",
+            symbols=("0050",),
+            explicit_path=paths["final"],
+        )
+
+
 def test_recovery_or_verifier_evidence_mismatch_fails_closed(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ):

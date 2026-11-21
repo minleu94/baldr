@@ -257,6 +257,12 @@ def _parser() -> argparse.ArgumentParser:
         ),
     )
     parser.add_argument(
+        "--source-policy",
+        choices=("research_post_close_2100_t1",),
+        default=None,
+        help="僅為 G6 current-stock research cycle 啟用隔離盤後研究政策；正式 raw PIT gate 不變。",
+    )
+    parser.add_argument(
         "--research-output-root",
         type=Path,
         help=(
@@ -2227,6 +2233,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     args = parser.parse_args(argv)
     if args.project_daily_source_rows and not args.capture_prospective_daily_price_candidate:
         parser.error("--project-daily-source-rows requires --capture-prospective-daily-price-candidate")
+    if args.source_policy is not None and not args.project_daily_source_rows:
+        parser.error("--source-policy requires --project-daily-source-rows")
     if args.batch_size <= 0 or args.batch_size > 100_000:
         raise ValueError("batch-size must be within 1..100000")
     if args.minimum_free_space_bytes <= 0:
@@ -2570,6 +2578,10 @@ def main(argv: Sequence[str] | None = None) -> int:
                                 release_root=release_root,
                                 repository_root=REPO_ROOT,
                                 research_output_root=research_output_root,
+                                source_policy=args.source_policy,
+                                research_decision_date=started_at.astimezone(
+                                    ZoneInfo("Asia/Taipei")
+                                ).date(),
                                 status_callback=_write_current_stock_cycle_status,
                                 reservation=lock,
                             )

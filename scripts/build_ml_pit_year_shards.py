@@ -5,7 +5,7 @@ from __future__ import annotations
 import argparse
 from collections.abc import Mapping
 from dataclasses import asdict
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 import json
 import os
 from pathlib import Path
@@ -36,6 +36,9 @@ from data_module.ml_storage_capacity import (  # noqa: E402
     release_heavy_chain_reservation,
     resolve_heavy_chain_lock_path,
     validate_heavy_chain_reservation_handoff,
+)
+from data_module.research_post_close_2100_t1 import (  # noqa: E402
+    policy_fields as research_policy_fields,
 )
 
 
@@ -376,6 +379,12 @@ def build_parser() -> argparse.ArgumentParser:
             "必須提供下列 snapshot、receipt、SHA、原始 DB 與 aware source-selection cutoff。"
         ),
     )
+    parser.add_argument(
+        "--source-policy",
+        choices=("research_post_close_2100_t1",),
+        default=None,
+        help="只為同次 current-restated 隔離研究 manifest 標記明確來源契約。",
+    )
     parser.add_argument("--snapshot-database", type=Path)
     parser.add_argument("--snapshot-receipt", type=Path)
     parser.add_argument("--expected-snapshot-database-sha256")
@@ -465,6 +474,7 @@ def main(argv: list[str] | None = None) -> int:
                     or args.current_restated_research
                 ),
                 current_restated_source_context=source_context,
+                source_policy=args.source_policy,
             )
         )
     except DailyPriceSourceQualityError as exc:
@@ -535,6 +545,14 @@ def main(argv: list[str] | None = None) -> int:
         ),
         "formal_oos_allowed": False,
         "production_alpha_bp": 0,
+        **research_policy_fields(
+            args.source_policy,
+            decision_date=(
+                date.fromisoformat(str(args.decision_at)[:10])
+                if args.source_policy is not None
+                else None
+            ),
+        ),
     }
     print(
         json.dumps(

@@ -1,5 +1,17 @@
 # PROJECT_SNAPSHOT（目前狀態）
 
+**2026-11-21 G9 零入選推薦終態**：修正 G9 將合法 `eligible_symbols=[]` 誤判為 stdout cohort 格式錯誤的問題。只有 requested cohort 非空、分類清冊與計數一致且 canonical `cohort_hash` 驗證通過，並綁定同次 result ID／stdout SHA／決策日及 G6 terminal pin 時，才以 `no_work`／`passed_with_warnings` 正常結案、不啟動 learning child；非空名單仍走既有 hash 與 identity 驗證。修改檔 `py_compile` 通過，parser 與 Recommendation snapshot 回歸測試 28 passed；未觸發自然排程。
+
+**2026-11-20 G6→G9→Bank 隔離盤後研究通道**：Owner 已核准 `research_post_close_2100_t1`。新增台北 21:00 `+08:00` 截止、T+1 次交易日 09:00 開盤 entry 與 G6→G9→Bank 同次 raw run／terminal SHA 綁定；僅研究側可消費有 repair/custody receipt 的 2026-09-23 大盤修訂及 2026-05-20 個股修訂，沒有推定或補造歷史 `available_at`。輸出標記 `formal_pit=false`、`promotion_eligible=false`；Bank 保留 `gross_return_no_cost=true`、技術來源與公司行動未完整驗證警告，不表示正式淨報酬。正式 PIT／Promotion Gate 保持 fail-closed。修改檔 `py_compile` 通過，隔離研究及相關回歸測試 201 passed／4 skipped；自然同次資料鏈仍待驗收。詳[排程稽核 Runbook](../07_guides/BALDR_SCHEDULED_AUDIT_RUNBOOK.md)與[每日來源契約](../03_data/DAILY_SOURCE_SNAPSHOT_CONTRACT.md)。
+
+**2026-11-20 排程與資料鏈工程修復**：Evidence／Recommendation typed-date identity、Paper EOD relocation scope preflight、Quick／Freshness junction 與 research manifest status 綁定已修並完成隔離驗收（84 passed／1 skipped、39 passed、92 passed／2 skipped）。Aggregate Registrar 現依唯讀 inventory 支援 24 項、20 個明示 `+08:00` offset，三個既定停用項仍強制停用；44 項測試通過，但僅做 plan-only，未寫主機 Scheduler。Recommendation 與技術指標七筆連續缺價保留 unknown、跨缺口重新暖機；只讀來源診斷測試亦通過（54 passed），正式 1341 歷史價未回填。本輪整合 bounded regression 為 313 passed／3 skipped，修改檔 `py_compile` 與 document-control check 通過。修復後自然排程均待實際收據；Quick 既有品質警告保留，G6→G9→Bank 仍待 Owner 裁決來源契約。詳[排程稽核 Runbook](../07_guides/BALDR_SCHEDULED_AUDIT_RUNBOOK.md)。
+
+**2026-11-20 信用交易候選與盤前補試**：11/19 兩市候選資料已於台北 11/20 10:28 補入並讀回 2,234 筆，保留實際取得時間、非歷史 PIT；另新增台北 07:45 信用交易 candidate 輕量補試，缺前一官方交易日時才抓，手動 Scheduler 執行 `already_current`／exit 0，自然 run 待驗。當次只讀盤點 23 個具名 Windows tasks 的 action／trigger 均符合；repo 靜態期望後增至24項，valuation retry 的主機狀態須另行唯讀讀回。ODL 上次 exit 3 等業務問題不因此解除。詳[排程稽核 Runbook](../07_guides/BALDR_SCHEDULED_AUDIT_RUNBOOK.md)。
+
+**2026-11-20 台北盤前排程複核**：08:00 Rule source 自然 run 因舊固定名單 5371 缺 T-1 歷史而阻擋；櫃買中心證實其已停止交易並以股份轉換由 3718 接續。使用者已授權未來替換，保留原名單與公告，新的 1,932 檔 owner baseline 自 11/23 生效，僅完成隔離與模擬讀回，尚待自然 run。Rule source 新增離線官方前一交易日檢查，舊日期不能冒充 T-1。同期 PIT 盤前自然 run 因 TPEx DNS 失敗；政府授權頁新版經原件比對後加入精確指紋，隔離實抓 1,996 檔分母通過，但不視為自然 run 成功。08:30 Paper 自然 snapshot 通過且使用 11/19 價格；ML Forward 自然 run 因舊 release 涉及 2026-05-20 來源修訂而維持隔離。G6 研究鏈手動全程通過，G9／Bank 仍須自然同次上游與來源資格；詳[排程稽核 Runbook](../07_guides/BALDR_SCHEDULED_AUDIT_RUNBOOK.md)。
+
+**2026-11-19 個股研究與選股介面複核中**：已修正選股流程展開、漏斗圖條更新及保存推薦來源讀取狀態，保留 Paper 狀態摘要。新增長期財報及籌碼圖的原候選查詢缺乏完整單位、來源與可得時間資格，一般頁面暫沿已核報告 DTO 呈現；既有原值表可用。受控測試與未完成範圍見本機 `output/tasks/gemini-ui-review-20261119/`。
+
 **2026-11-18 Gemini 交接複核**：正式與隔離 Paper 帳本逐列一致，共 52 筆快照與 228 筆部位。五個維運工作最近一次 Windows 執行碼皆為 0；同日受控 Evidence dry-run 的業務狀態仍為 `degraded`，Paper 截點缺可用日曆原件，健康基線缺五檔。正式 SQLite 唯讀確認 2024 年初補價範圍無缺少技指列，`company_master` 有 1,952 筆現況資料，Q3 有 64,977 筆 MOPS 現況來源列。歷史因子讀取已隔離這批 Q3 來源，分點同步已補列版本時間。詳[交接複核與驗證](../06_qa/NON_ML_PUBLIC_DATA_COMPLETION_QA_20261118.md#gemini-交接複核)。
 
 **2026-11-18 非 ML 公開資料補齊與更新鏈修復**：修復 `OfficialTradingCalendar`（TWSE OpenAPI 切至 2027 後改查官方 RWD 2026 年度端點）、`revision_custody_relocation.py`（允許未固定 hash 之 `sqlite_before.db` 備份檔缺席同時維持全部 SHA-256 固定 JSON 與未列舉檔案拒絕）及 `StockResearchReportReadService`（不以較舊候選覆蓋較新 SQLite TDCC 列）；透過正常 `UpdateService` 鏈將 `daily_prices`（`5,405,195` 列）、`technical_indicators`（`5,397,970` 列）、`market_indices`（`3,140` 列）、`industry_indices`（`214,608` 列）與 `broker_flows`（`1,340,753` 列）更新至 **`2026-11-17`**。另正式補入 `institutional_flows`（`+1,089,738` 列至 `11/17`）、`credit_transactions`（`+99,921` 列至 `11/17`）、`tdcc_shareholding`（`+40,837` 列，11 週至 `11/13`）與 `fundamental_current_observations` `2026-Q3`（`+79,498` 列、1,973 檔）；籌碼與 Q3 現況仍保留 `degraded`／非歷史 PIT 邊界。2024 年初補價 1,009 檔技指全範圍影子比對完成，因 120 日增量暖機與全前綴口徑差異未盲目覆寫；`twstock.db` `quick_check=ok`，相關 QA 與單元測試通過。詳[非 ML 公開資料補齊 QA](../06_qa/NON_ML_PUBLIC_DATA_COMPLETION_QA_20261118.md)。
@@ -305,3 +317,5 @@
 - **外部缺件各自隔離判定**：TPEx 年度日曆授權、TPEx 法人 API、官方文件／單位／用途、歷史 PIT、真 N、完整雙策略績效、Native／EXE 及 Paper／forward 自然成熟分別獨立判定（Owner 已裁決延後之 11 項 P0 外部來源見 [Owner 決策表](PRODUCT_ROADMAP_POST_REFACTOR.md#21-owner-decisions-and-remaining-external-dependencies)）。
 - **排程與正式資料保護**：正式 `FA_Data` 的排程寫入執行紀錄仍為 `0`；Task Scheduler 中工程 capture 時間窗的存在，不等於正式 writer 已核准或啟用。未經 Owner 明確授權，禁止啟用無人值守正式寫入排程。
 - **冷歸檔與 `output/` 連結邊界**：本檔保留之 `../../output/...` 試用包與任務收據連結全數登記於 `docs/03_data/COLD_ARCHIVE_REFERENCE_REGISTRY.json`，實體位於 `BaldrStorage/repo-output` NTFS junction，僅供具名重現與稽核追溯，不作為日常新增知識的存放處。\n
+
+2026-11-20：Quick、Evidence、G6／G9／Bank 及盤前／盤後交接等 15 個啟用中的每日排程已固定台北時間；Quick 為 20:20，Evidence 為 21:15。Windows 在 Pacific 夏令時間會顯示不同本地時刻，應依含 offset 的 trigger 換算；排程註冊相符不等於自然業務成功，須核同次收據。原三個停用項及週收集未變更。

@@ -1,5 +1,9 @@
 # 每日來源版本快照與小時可用性契約
 
+## G6→G9→Bank 盤後隔離研究（2026-11-20）
+
+`research_post_close_2100_t1` 是明確 opt-in 的隔離研究契約：決策須在台北當日 21:00（`+08:00`）或之後；G6 僅接受具 verified repair/custody evidence 的 2026-09-23 大盤修訂與 2026-05-20 個股修訂，並在同次 terminal／manifest 綁定來源證據 SHA。這不修改一般來源的 `available_at`，不推造修訂當時的可得時間，也不放寬 formal PIT 或 Promotion Gate。G9／Bank 收據及其研究輸出固定標示 `source_policy="research_post_close_2100_t1"`、`formal_pit=false`、`promotion_eligible=false`，綁同次 G6 raw run ID 與 terminal SHA。績效只能等次一官方交易日 09:00 開盤資料後評估；Bank 標示 `gross_return_no_cost=true` 並保留技術來源與公司行動調整未完整驗證警告，不可當正式淨報酬。操作入口與自然驗收限制見[排程稽核 Runbook](../07_guides/BALDR_SCHEDULED_AUDIT_RUNBOOK.md)。
+
 本契約落實使用者於 2026-10-13（台北 10/14）採納的每日固定抓取政策，適用 P00／P03 的新保存來源及已接受的指定研究用途。施工順序仍由[原產品補完計畫](../superpowers/plans/baldr_product_completion_plan_20261006.md#95-資料阻塞分流與下一批交付2026-10-14-調整)管理，實際驗證看[本輪 QA](../06_qa/BALDR_DATA_POLICY_IMPLEMENTATION_20261014.md)。本頁不授正式資料寫入、排程變更、歷史回補或交易。
 
 ## 2024 年初 TWSE 部分日回補（2026-11-13）

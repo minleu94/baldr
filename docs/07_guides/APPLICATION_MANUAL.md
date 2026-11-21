@@ -415,6 +415,8 @@ MainWindow 的 Portfolio 頁會在背景讀取交易歷史並於 GUI 執行緒�
 
 持倉表「行情日期狀態」與監看價格的日期狀態會翻譯已知原碼並保留括號原碼。符合預期交易日只說明日期判定；缺來源、快照身分或估值日期時仍依畫面限制判讀，不視為新鮮報價證明。細節見[觀察清單與持倉](manuals/WATCHLIST_AND_PORTFOLIO.md#持倉管理)。固定試用 EXE 尚未包含此文字修改。
 
+現況官方估值的盤前補試在台北時間 07:50 檢查前一交易日上市及上櫃資料；若兩市場都已齊全便不重新下載。缺少或延遲時會嘗試追加官方原件，仍以實際取得時間判讀，資料異常或補試失敗不會顯示為已就緒。手動補試已驗，首次自然排程仍待核對；不代表歷史 PIT 已補齊。
+
 ### 1.3 入口及共通狀態
 
 主要工作區包括 Decision Workbench、Market Explorer、Recommendation、Backtest、Watchlist、Stock Research、Portfolio、Data Update 和 Runtime。不同入口可能讀不同的資料根、來源版本或帳本；以畫面明示的日期、來源、帳戶及狀態為準，不按股票代號或最新檔名猜配。
@@ -708,7 +710,17 @@ M149 後，在「市場探索 → 市場總覽 → 每日決策 → 總覽」可
 
 排程排錯時先核 exact run／日期／root／hash，再核是否達到成功條件。Evidence 的 `scheduled_recommendation_status_not_passed:blocked` 表示推薦身分可辨但整體狀態未通過，pipeline仍不啟動；真正身分錯誤另列identity mismatch。日曆 `refreshed` 要讀同次刷新後終態，不能借刷新前inspection。Paper官方NULL open只允許原來源、原執行日內的有界retry；跨日仍保留missed session，不能用後日價格補成交。ML Forward shared-lock preflight尚未啟動時沒有maturity cutoff，但parent仍失敗；G9/H20終態核驗失敗或逾時不能當自然累積成功。操作與具名驗收見[雙報告修正QA](../06_qa/BALDR_SCHEDULE_REPORT_REPAIR_20261013.md)及[排程運維](SCHEDULE_OPERATIONS_AND_MIGRATION.md)。
 
+Paper 已錯過的 session 可用追加的 `missed_session_no_fill` 收據結案：需先核對同一原始推薦及 pending 收據、確定原執行日已過，並唯讀確認該 Paper 帳本當日沒有成交、轉換或操作。讀回時仍會重驗原收據及帳本；任何來源不符或帳本出現該日資料都保持阻擋。此結案不建立成交、不寫帳本、不改原收據，也不代表正式交易或補跑過去的 session。實際排程成功與否仍看新一輪同次收據。
+
+Quick 的集保 candidate 更新每週一抓取最新快照；若前週資料仍缺，後續執行會依官方交易日與 candidate 目前資料日期補試。來源不可用或日曆無法確認時不猜測，應查看 Quick 步驟的 `tdcc_schedule` 原因與 freshness 報告。後補資料只從實際取得後可用，不會自動取得歷史 PIT 資格。
+
+信用交易有獨立的盤前 candidate 補試：每天台北 07:45 檢查上一個官方交易日，兩市場資料與成功 checkpoint 齊全就不連網；缺漏時只重試該日。查看 `output/scheduled/credit_candidate_preopen_retry` 中同次收據及 hidden launcher 終態；`already_current` 是已齊、`captured` 是本次補入、`blocked` 則應讀原因。任務需使用者登入且符合電源條件；排程未執行時不推定資料已更新。
+
 Evidence 將有效的 `watchlist_trigger_risk_alert:<股票代號>` 保留為風險提醒與 evidence 事件；提醒本身不代表觀察清單快照品質失敗。來源降級、缺資料及無法辨識的警告仍阻擋 readiness，須查看同次來源收據。
+
+盤前規則的日線視窗必須到官方日曆確認的上一交易日；較舊資料會提示阻擋。中光電 5371 依使用者確認及官方股份轉換公告，在未來名單以 3718 接替，新版本自 2026-11-23 生效；舊名單與兩代碼的歷史價格各自保留。先前失敗的排程不因此變成成功，須查新交易日的同次 Rule source 與 Evidence 收據。詳見[排程稽核 Runbook](BALDR_SCHEDULED_AUDIT_RUNBOOK.md)。
+
+若 Rule source 顯示固定名單歷史不足，可在同次狀態的 `rule_universe_diagnostics` 查看缺口數與代碼範例。範例最多列 50 檔；若標示已截斷，不能把畫面上的清單當作全部缺口。缺少行情不自動表示停牌或下市，應再核對官方資料。
 
 受控 Evidence dry-run 可用 `--recommendation-source-root <canonical-output-root>` 綁定原推薦快照，同時把 `--output-root` 與 `--status-path` 指向互不重疊的 scratch；行情原始 custody 預設沿用 `--recommendation-source-root`；若行情證據另在其他目錄，再以 `--market-quote-custody-root <market-custody-root>` 指定唯讀根，該根含 `scheduled/daily_price_source_custody`。不要讓 dry-run 輸出 scratch 同時充當行情證據來源。工作資料庫與 `--data-root` 依受控流程使用 working-copy。來源根是唯讀輸入，輸出根會建立 run、report、receipt 與 dry-run scratch。來源與輸出根重疊時命令拒絕執行；不得複製或改寫來源 `latest_status.json` 以通過身分驗證。受控流程要帶入手動 Watchlist 時，另指定 `--watchlist-source-root <canonical-output-root>`；wrapper 只接受 `watchlist/default.json` 的舊式 JSON 清單，先核對來源檔是一般檔案與合法 JSON，再以不可覆寫方式複製到 scratch 並讀回比對 SHA。來源根必須與 scratch 不重疊；若該根已啟用 SQLite Watchlist repository，命令拒絕以可能過期的 JSON 代替。receipt 記錄來源／副本 SHA 與項目數；未指定時不建立或推定 Watchlist 來源。需要納入 Paper 證據時，另以 `--paper-evidence-source-root <paper-source-root>` 指定唯讀輸入；未指定時，receipt 會明示本次 `not_configured_for_controlled_replay`，不把空 scratch 誤標成正式 Paper 缺件。Evidence Review 的「每日排程證據狀態」另以「主要缺口與下一步」卡摘要已知 blocker 的處理方向；原始診斷仍在明細中，未知診斷不會被改寫成已解決。報告中的 `market_breadth_source_declared_non_comparable_exclusions` 是來源已明確標記不可比並排除的筆數，分類為 advisory 並保留來源排除記錄；它不表示該列方向已知或改列成上漲／下跌／平盤。`market_breadth_skipped_rows` 仍是未知方向列數，屬 warning，須按原始診斷檢查。這些驗證只提供該次 dry-run 證據，不會建立人工 review、scheduler approval 或 Gate credit。覆盤歷史的 Action Item 追蹤需先明選已 checkpoint、操作期間沒有其他寫入者的非正式 working-copy DB，再選獨立 JSON 投影檔；按「檢視／更新 Action Items…」可查看來源身分與完整處置歷程，並依 `open → reviewed / dismissed / follow_up` 等允許轉移追加人工狀態。來源 DB 以唯讀方式開啟，處置者姓名與角色為自我聲明；事件只更新 append-only 狀態投影，不回寫 SQLite、Owner 核准投影或 Gate 資格。完整操作與可用狀態轉移見[每週 Evidence Review Runbook](V2_2_WEEKLY_REVIEW_RUNBOOK.md#3-每週固定操作順序)。
 
@@ -886,3 +898,5 @@ Guided 與 Professional 共用 Advice composer、政策與 DTO；模式描述設
 每日候選若整體 cohort 顯示 `degraded`，Workbench 會保留整體缺漏警告，並在來源結果、execution ID、cohort hash 與股票名單都精確核對時逐檔顯示同一 canonical cohort 的資料品質。其他資料已觀測的股票不會只因同批另一檔缺漏而一起降級；該檔自身為降級／缺失、或逐股品質無法精確核對時，仍以研究或未知呈現，不視為資料完整、策略通過或來源已接受。
 
 </details>
+
+2026-11-20：Quick、Evidence、G6／G9／Bank 及盤前／盤後交接等 15 個啟用中的每日排程已固定台北時間；Quick 為 20:20，Evidence 為 21:15。Windows 在 Pacific 夏令時間會顯示不同本地時刻，應依含 offset 的 trigger 換算；排程註冊相符不等於自然業務成功，須核同次收據。原三個停用項及週收集未變更。

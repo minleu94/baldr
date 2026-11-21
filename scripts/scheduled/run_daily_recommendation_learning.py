@@ -14,7 +14,7 @@ from __future__ import annotations
 import argparse
 import base64
 from dataclasses import replace
-from datetime import date, datetime, timedelta, timezone
+from datetime import date, datetime, time, timedelta, timezone
 from decimal import Decimal, InvalidOperation
 import hashlib
 import json
@@ -25,6 +25,7 @@ import sqlite3
 import stat
 import sys
 from typing import Any, Mapping, cast
+from uuid import uuid4
 from zoneinfo import ZoneInfo
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -136,12 +137,20 @@ from data_module.ml_historical_snapshot_provider import (  # noqa: E402
 from data_module.ml_daily_price_revision_gate import (  # noqa: E402
     DailyPriceSourceRevisionError,
 )
+from data_module.research_post_close_2100_t1 import (  # noqa: E402
+    BANK_WARNINGS,
+    SOURCE_POLICY as RESEARCH_POST_CLOSE_POLICY,
+    cutoff_at as research_cutoff_at,
+    policy_fields as research_policy_fields,
+    require_after_cutoff as require_research_after_cutoff,
+    validate_terminal_binding as validate_research_terminal_binding,
+)
 from data_module.natural_maturity_session_resolver import (  # noqa: E402
     NATURAL_MATURITY_SESSION_RESOLVER_ID,
     NATURAL_MATURITY_SESSION_RESOLVER_VERSION,
     NaturalMaturitySessionResolver,
 )
-from data_module.official_trading_calendar import OfficialTradingCalendar  # noqa: E402
+from data_module.official_trading_calendar import CalendarObservationClock, OfficialTradingCalendar  # noqa: E402
 from scripts.scheduled.current_observed_raw_cycle_dependency import (  # noqa: E402
     expected_current_observed_source_date,
 )
@@ -180,6 +189,7 @@ from ml_module.recommendation_calibration_evidence import (  # noqa: E402
     _verify_capture_payload,
     _write_json_once,
     _normalized_sha256_hex,
+    require_current_observed_causal_entry,
     verify_current_observed_input_capture,
     verify_current_observed_official_calendar_evidence,
 )
@@ -574,6 +584,12 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--current-observed-expected-raw-run-id", default=None)
     parser.add_argument("--current-observed-expected-cycle-terminal", type=Path, default=None)
     parser.add_argument("--current-observed-expected-cycle-terminal-sha256", default=None)
+    parser.add_argument(
+        "--current-observed-source-policy",
+        choices=(RESEARCH_POST_CLOSE_POLICY,),
+        default=None,
+        help="只執行隔離的 21:00／T+1 開盤研究通道，不執行正式 PIT replay/training。",
+    )
     parser.add_argument(
         "--snapshot-result-id",
         default=None,
@@ -2369,7 +2385,53 @@ def main(argv: list[str] | None = None) -> int:
         temporary_closure_path=args.temporary_closure_cache_path,
         snapshot_cohort=snapshot_cohort,
         snapshot_source_binding=snapshot_source_binding,
+        source_policy=args.current_observed_source_policy,
     )
+    if args.current_observed_source_policy == RESEARCH_POST_CLOSE_POLICY:
+        payload, lane_code = _run_research_post_close_2100_t1(
+            args=args,
+            config=config,
+            learning_output_root=learning_output_root,
+            market_output_root=source_artifact_root,
+            source_db=source_db,
+            decision_date=decision_day,
+            observed_at=checked_clock,
+            symbols=symbols,
+            symbol_source=symbol_source,
+            feature_snapshot=current_observed_feature_snapshot,
+            snapshot_source_binding=snapshot_source_binding,
+            cost_scenario=cost_scenario,
+        )
+        if any(value is not None for value in parent_terminal_fields):
+            try:
+                terminal_control = _write_parent_terminal_control_receipt(
+                    payload=payload,
+                    receipt_path=args.parent_terminal_receipt,
+                    invocation_nonce=args.parent_invocation_nonce,
+                    parent_run_id=args.parent_run_id,
+                    output_root=learning_output_root,
+                    source_db=source_db,
+                )
+            except (OSError, TypeError, ValueError) as exc:
+                print(json.dumps({
+                    "schema_version": "daily-recommendation-learning-terminal-control.v1",
+                    "status": "blocked",
+                    "reason": "parent_terminal_control_receipt_write_failed",
+                    "error": type(exc).__name__,
+                    **research_policy_fields(
+                        RESEARCH_POST_CLOSE_POLICY, decision_date=decision_day
+                    ),
+                    "formal_order_allowed": False,
+                    "shadow_only": True,
+                }, ensure_ascii=False, sort_keys=True))
+                return 2
+        print(json.dumps(payload, ensure_ascii=False, sort_keys=True))
+        if any(value is not None for value in parent_terminal_fields):
+            print(
+                "BALDR-CHILD-TERMINAL-V1 "
+                + json.dumps(terminal_control, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+            )
+        return lane_code
     official_event_binding: dict[str, object] | None = None
     if args.official_event_binding_mode == "last_good_fallback":
         official_event_binding = {
@@ -2481,6 +2543,11 @@ def main(argv: list[str] | None = None) -> int:
             captured_at=checked_clock,
             cost_scenario=cost_scenario,
             fixed_round_trip_cost_bp=effective_fixed_cost,
+            market_output_root=source_artifact_root,
+            data_root=config.data_root,
+            database_path=config.db_file,
+            calendar_cache_path=args.calendar_cache_path,
+            temporary_closure_path=args.temporary_closure_cache_path,
         )
         rule_only_current_natural_research: dict[str, Any] = {
             "status": "pending",
@@ -2621,6 +2688,11 @@ def main(argv: list[str] | None = None) -> int:
                     captured_at=checked_clock,
                     cost_scenario=cost_scenario,
                     fixed_round_trip_cost_bp=effective_fixed_cost,
+                    market_output_root=source_artifact_root,
+                    data_root=config.data_root,
+                    database_path=config.db_file,
+                    calendar_cache_path=args.calendar_cache_path,
+                    temporary_closure_path=args.temporary_closure_cache_path,
                 )
                 current_binding, current_binding_reason = _capture_source_contract_binding(
                     source_contract_audit
@@ -3161,7 +3233,9 @@ def main(argv: list[str] | None = None) -> int:
     capture_failure, capture_recoverable = _capture_dependency_failure(capture_result)
     current_observed_natural_lane = _run_current_observed_natural_research_lane(
         learning_output_root=learning_output_root,
+        market_output_root=source_artifact_root,
         data_root=config.data_root,
+        market_database_path=config.db_file,
         source_db=source_db,
         source_contract_audit=source_contract_audit,
         current_feature_snapshot=current_observed_feature_snapshot,
@@ -3597,6 +3671,9 @@ def _parent_terminal_child_projection(payload: Mapping[str, Any]) -> dict[str, o
             "schema_version", "decision_date", "decision_timezone", "cost_scenario_hash",
             "symbol_source", "run_scope", "capture_scope", "experiment_scope", "recoverable",
             "formal_order_allowed", "shadow_only", "error", "decision", "decision_reason",
+            "source_policy", "formal_pit", "promotion_eligible", "formal_run_status",
+            "formal_training_performed", "gross_return_no_cost", "research_receipt_path",
+            "research_receipt_sha256",
         ),
     )
     projection: dict[str, object] = {
@@ -3608,6 +3685,18 @@ def _parent_terminal_child_projection(payload: Mapping[str, Any]) -> dict[str, o
         "challenger": record("challenger", pointer_fields),
         "natural_evidence": record("natural_evidence", evidence_fields),
         "active_model_natural_evidence": record("active_model_natural_evidence", evidence_fields),
+        "after_close_research_entry": (
+            _terminal_projection_fields(
+                payload.get("after_close_research_entry"),
+                (
+                    "status", "reason", "source_policy", "formal_pit",
+                    "promotion_eligible", "gross_return_no_cost",
+                    "decision_cutoff_at", "source_availability_cutoff_at",
+                ),
+            )
+            if isinstance(payload.get("after_close_research_entry"), Mapping)
+            else {}
+        ),
         "terminal_projection": {"schema_version": "banktaiwan-child-projection.v1"},
     }
     required = ("run_id", "status", "receipt_path")
@@ -3700,6 +3789,7 @@ def _resolve_current_observed_learning_dates(
     source_db: Path,
     calendar_cache_path: Path,
     temporary_closure_path: Path | None,
+    source_policy: str | None = None,
 ) -> tuple[str, str, Mapping[str, Any] | None]:
     """Resolve the G6 source cycle separately from the prior feature session."""
 
@@ -3709,6 +3799,7 @@ def _resolve_current_observed_learning_dates(
         source_db=source_db,
         calendar_cache_path=calendar_cache_path,
         temporary_closure_path=temporary_closure_path,
+        source_policy=source_policy,
     )
     if date.fromisoformat(source_cycle_date) > decision_date:
         raise ValueError("current-observed raw source date is after the decision date")
@@ -3723,6 +3814,7 @@ def _resolve_current_observed_learning_dates(
         1,
         include_reference=True,
         allow_online_probe=False,
+        observation_clock=CalendarObservationClock.historical_as_of(observed_at),
     )[-1]
     feature_as_of = str(feature_session["date_str"])
     if date.fromisoformat(feature_as_of) >= decision_date:
@@ -3733,6 +3825,7 @@ def _resolve_current_observed_learning_dates(
         1,
         include_reference=True,
         allow_online_probe=False,
+        observation_clock=CalendarObservationClock.historical_as_of(observed_at),
     )[-1]
     decision_session_evidence: Mapping[str, Any] | None = None
     if (
@@ -3863,6 +3956,7 @@ def _current_observed_feature_snapshot_for_learning(
     temporary_closure_path: Path | None = None,
     snapshot_cohort: Mapping[str, Any] | None = None,
     snapshot_source_binding: Mapping[str, Any] | None = None,
+    source_policy: str | None = None,
 ) -> dict[str, Any]:
     """Build a current-only feature snapshot from one exact successful G6 cycle.
 
@@ -3899,6 +3993,12 @@ def _current_observed_feature_snapshot_for_learning(
         return pending("current_observation_clock_is_future")
     if observed_at.astimezone(TAIPEI).date() != decision_date:
         return pending("current_observation_date_differs_from_decision_date")
+    try:
+        research_policy_fields(source_policy)
+        if source_policy == RESEARCH_POST_CLOSE_POLICY:
+            require_research_after_cutoff(observed_at, decision_date)
+    except (TypeError, ValueError):
+        return pending("research_post_close_2100_t1_cutoff_not_reached")
     raw_symbols = tuple(str(item).strip() for item in symbols if str(item).strip())
     normalized_symbols = tuple(sorted(set(raw_symbols)))
     if len(raw_symbols) != len(normalized_symbols):
@@ -3929,6 +4029,7 @@ def _current_observed_feature_snapshot_for_learning(
                 source_db=Path(getattr(config, "db_file")),
                 calendar_cache_path=calendar_path,
                 temporary_closure_path=closure_path,
+                source_policy=source_policy,
             )
         )
     except (IndexError, OSError, RuntimeError, TypeError, ValueError) as exc:
@@ -4089,6 +4190,17 @@ def _current_observed_feature_snapshot_for_learning(
 
     if terminal_research_root is None:
         return pending("current_stock_cycle_terminal_has_no_approved_research_root")
+
+    if source_policy == RESEARCH_POST_CLOSE_POLICY:
+        try:
+            validate_research_terminal_binding(
+                terminal_payload,
+                raw_run_id=source_raw_run_id,
+                source_date=source_cycle_date,
+                decision_date=decision_date,
+            )
+        except (TypeError, ValueError):
+            return pending("current_stock_cycle_terminal_research_policy_or_custody_invalid")
 
     if capacity_block_exception and child_status == "completed":
         if not current_stock_research_capacity_passed(
@@ -4292,18 +4404,7 @@ def _current_observed_feature_snapshot_for_learning(
             failed_batch_symbols=list(symbol_batches[len(child_snapshots)]),
             completed_batch_count=len(child_snapshots),
         )
-    full_entry_observation = _read_current_observed_entry_prices(
-        snapshot_database=snapshot_database,
-        expected_database_sha256=str(context.snapshot_database_sha256),
-        decision_date=decision_date,
-        cycle_source_date=source_cycle_date,
-        decision_session_evidence=(
-            decision_session_evidence
-            if source_cycle_date == decision_date.isoformat()
-            else None
-        ),
-        symbols=normalized_symbols,
-        source_pins={
+    source_pins = {
             "cycle_id": source_cycle_id,
             "raw_run_id": source_raw_run_id,
             "cycle_terminal_path": str(terminal_path),
@@ -4315,8 +4416,40 @@ def _current_observed_feature_snapshot_for_learning(
             "source_context_envelope_path": str(pins["source_context_envelope_path"]),
             "source_context_envelope_sha256": "sha256:" + str(context_envelope_sha),
             "local_observed_at": str(pins["snapshot_completed_at"]),
-        },
-    )
+        }
+    if source_policy == RESEARCH_POST_CLOSE_POLICY:
+        full_entry_observation = {
+            "schema_version": "recommendation-current-observed-entry-observation.v1",
+            "status": "pending",
+            "reason": "same_day_close_entry_forbidden_use_next_session_open",
+            "decision_date": decision_date.isoformat(),
+            "cycle_source_date": source_cycle_date,
+            "source_database_path": str(snapshot_database.resolve()),
+            "source_database_sha256": str(context.snapshot_database_sha256),
+            "local_observed_at": source_pins["local_observed_at"],
+            "source_available_at": None,
+            "historical_pit_eligible": False,
+            "formal_training_allowed": False,
+            "current_restated": True,
+            "research_only": True,
+            "missing_symbols": list(normalized_symbols),
+            "entry_price_pin_by_symbol": {},
+            "benchmark_entry_price_pin": None,
+        }
+    else:
+        full_entry_observation = _read_current_observed_entry_prices(
+            snapshot_database=snapshot_database,
+            expected_database_sha256=str(context.snapshot_database_sha256),
+            decision_date=decision_date,
+            cycle_source_date=source_cycle_date,
+            decision_session_evidence=(
+                decision_session_evidence
+                if source_cycle_date == decision_date.isoformat()
+                else None
+            ),
+            symbols=normalized_symbols,
+            source_pins=source_pins,
+        )
     if len(symbol_batches) > 1:
         for batch_index, (batch_symbols, child_snapshot) in enumerate(
             zip(symbol_batches, child_snapshots, strict=True)
@@ -4912,7 +5045,8 @@ def _run_personal_h20_central_natural_lane(
                                                  expected_raw_run_id=expected_raw_run_id)
         audit["personal_h20_daily"] = daily
         natural = _run_current_observed_natural_research_lane(
-            learning_output_root=lane_root, data_root=config.data_root, source_db=source_db,
+            learning_output_root=lane_root, market_output_root=source_artifact_root,
+            data_root=config.data_root, market_database_path=getattr(config, "db_file", None), source_db=source_db,
             source_contract_audit=audit, current_feature_snapshot=snapshot,
             decision_date=decision_date, evaluation_at=observed_at,
             fixed_round_trip_cost_bp=fixed_round_trip_cost_bp, cost_scenario=cost_scenario,
@@ -5203,6 +5337,344 @@ def _current_observed_capture_inputs(
     return tuple(inputs)
 
 
+def _run_research_post_close_2100_t1(
+    *,
+    args: argparse.Namespace,
+    config: TWStockConfig,
+    learning_output_root: Path,
+    market_output_root: Path,
+    source_db: Path,
+    decision_date: date,
+    observed_at: datetime,
+    symbols: tuple[str, ...],
+    symbol_source: str,
+    feature_snapshot: Mapping[str, Any],
+    snapshot_source_binding: Mapping[str, Any] | None,
+    cost_scenario: RecommendationCostScenario,
+) -> tuple[dict[str, Any], int]:
+    """Write one isolated G9 T+1 plan/outcome without entering formal replay."""
+    mode_fields = research_policy_fields(
+        RESEARCH_POST_CLOSE_POLICY, decision_date=decision_date
+    )
+    try:
+        require_research_after_cutoff(observed_at, decision_date)
+    except ValueError as exc:
+        lane: dict[str, Any] = {
+            "status": "blocked",
+            "reason": str(exc),
+            **mode_fields,
+        }
+    else:
+        expected_raw_run_id = getattr(args, "current_observed_expected_raw_run_id", None)
+        expected_terminal_sha = getattr(
+            args, "current_observed_expected_cycle_terminal_sha256", None
+        )
+        if (
+            feature_snapshot.get("status") != "captured"
+            or feature_snapshot.get("raw_run_id") != expected_raw_run_id
+            or feature_snapshot.get("cycle_terminal_sha256") != expected_terminal_sha
+            or feature_snapshot.get("decision_date") != decision_date.isoformat()
+            or feature_snapshot.get("entry_observation", {}).get("status") != "pending"
+            or feature_snapshot.get("entry_observation", {}).get("reason")
+            != "same_day_close_entry_forbidden_use_next_session_open"
+        ):
+            lane = {
+                "status": "blocked",
+                "reason": "g9_feature_snapshot_or_same_run_g6_binding_invalid",
+                **mode_fields,
+            }
+        else:
+            lane = _run_after_close_research_entry_lane(
+                learning_output_root=learning_output_root,
+                market_output_root=market_output_root,
+                data_root=config.data_root,
+                database_path=config.db_file,
+                source_db=source_db,
+                calendar_cache_path=args.calendar_cache_path,
+                temporary_closure_path=args.temporary_closure_cache_path,
+                decision_date=decision_date,
+                observed_at=observed_at,
+                feature_snapshot=feature_snapshot,
+                source_policy=RESEARCH_POST_CLOSE_POLICY,
+            )
+
+    succeeded = lane.get("status") in {"planned", "observed"}
+    lane_status = str(lane.get("status") or "blocked")
+    run_id = "research-post-close-" + uuid4().hex
+    receipt_root = (
+        learning_output_root.resolve()
+        / "recommendation_learning"
+        / RESEARCH_POST_CLOSE_POLICY
+        / "runs"
+    )
+    receipt_root.mkdir(parents=True, exist_ok=True)
+    receipt_path = receipt_root / f"{decision_date.isoformat()}-{run_id}.json"
+    warnings = list(BANK_WARNINGS)
+    warnings.append("formal_pit_training_not_run_in_isolated_research_mode")
+    body: dict[str, Any] = {
+        "schema_version": "g9-research-post-close-2100-t1-receipt.v1",
+        "run_id": run_id,
+        "status": lane_status,
+        "decision_date": decision_date.isoformat(),
+        "decision_timezone": "Asia/Taipei",
+        **mode_fields,
+        "gross_return_no_cost": True,
+        "gross_return_is_not_formal_net_return": True,
+        "formal_training_performed": False,
+        "model_training_performed": False,
+        "formal_run_status": "not_run_by_policy",
+        "formal_gate_status": "not_evaluated_for_isolated_lane",
+        "formal_order_allowed": False,
+        "shadow_only": True,
+        "warnings": warnings,
+        "symbol_source": symbol_source,
+        "symbols": list(symbols),
+        "cost_scenario_hash": cost_scenario.scenario_hash,
+        "receipt_path": str(receipt_path.resolve()),
+        "g6_raw_run_id": feature_snapshot.get("raw_run_id"),
+        "g6_cycle_id": feature_snapshot.get("cycle_id"),
+        "g6_source_date": feature_snapshot.get("cycle_source_date"),
+        "g6_cycle_terminal_path": feature_snapshot.get("cycle_terminal_path"),
+        "g6_cycle_terminal_sha256": feature_snapshot.get("cycle_terminal_sha256"),
+        "g6_source_context_envelope_sha256": feature_snapshot.get(
+            "source_context_envelope_sha256"
+        ),
+        "feature_snapshot_sha256": feature_snapshot.get("content_sha256"),
+        "snapshot_source_binding": (
+            dict(snapshot_source_binding)
+            if isinstance(snapshot_source_binding, Mapping)
+            else None
+        ),
+        "after_close_research_entry": lane,
+        "created_at": observed_at.isoformat(),
+        "formal_pit": False,
+        "promotion_eligible": False,
+    }
+    body["content_sha256"] = _source_contract_hash_payload(body)
+    encoded = (json.dumps(body, ensure_ascii=False, sort_keys=True, indent=2) + "\n").encode("utf-8")
+    with receipt_path.open("xb") as stream:
+        stream.write(encoded)
+        stream.flush()
+        os.fsync(stream.fileno())
+    receipt_sha = "sha256:" + hashlib.sha256(encoded).hexdigest()
+    status = "passed_with_warnings" if succeeded else "blocked"
+    run_summary = {
+        "run_id": run_id,
+        "status": "not_run_by_policy",
+        "reason": "isolated_research_does_not_run_formal_pit_or_training",
+        "receipt_path": str(receipt_path.resolve()),
+        "latest_status_path": None,
+        "dataset_id": None,
+        "dataset_hash": None,
+        "candidate_id": None,
+        "candidate_root": None,
+        "training_lineage_manifest_hash": None,
+        "training_lineage_manifest_path": None,
+        "training_lineage_status": "not_run",
+        "decision": "retain_current",
+        "decision_reason": "promotion_ineligible_isolated_research",
+    }
+    payload = {
+        "schema_version": "daily-recommendation-learning-cli-result.v3",
+        "status": status,
+        "decision": "retain_current",
+        "decision_reason": "isolated_t1_research_written" if succeeded else str(lane.get("reason")),
+        "decision_date": decision_date.isoformat(),
+        "decision_timezone": "Asia/Taipei",
+        "output_root": str(learning_output_root.resolve()),
+        "symbol_source": symbol_source,
+        "symbols": list(symbols),
+        "run_scope": RESEARCH_POST_CLOSE_POLICY,
+        "capture_scope": RESEARCH_POST_CLOSE_POLICY,
+        "experiment_scope": RESEARCH_POST_CLOSE_POLICY,
+        "cost_scenario_hash": cost_scenario.scenario_hash,
+        "run": run_summary,
+        "dependencies": {
+            "data_status": "not_run_by_policy",
+            "outcome_status": "not_run_by_policy",
+            "drift_status": "not_checked",
+            "recovery_policy": "isolated_research_receipt",
+        },
+        "live_capture": {
+            "status": lane_status,
+            "reason": lane.get("reason"),
+            "capture_path": str(receipt_path.resolve()),
+        },
+        "active_pointer": {"status": "not_changed"},
+        "challenger": {"status": "not_changed"},
+        "natural_evidence": {"status": "not_run"},
+        "active_model_natural_evidence": {"status": "not_run"},
+        "after_close_research_entry": lane,
+        "research_receipt_path": str(receipt_path.resolve()),
+        "research_receipt_sha256": receipt_sha,
+        "formal_run_status": "not_run_by_policy",
+        "formal_pit": False,
+        "promotion_eligible": False,
+        "formal_training_performed": False,
+        "gross_return_no_cost": True,
+        "warnings": warnings,
+        "blockers": [] if succeeded else [str(lane.get("reason") or "research_lane_not_ready")],
+        "formal_order_allowed": False,
+        "shadow_only": True,
+    }
+    return payload, 0 if succeeded else 2
+
+
+def _run_after_close_research_entry_lane(
+    *, learning_output_root: Path, market_output_root: Path, data_root: Path,
+    database_path: Path, source_db: Path, calendar_cache_path: Path | None,
+    temporary_closure_path: Path | None, decision_date: date,
+    observed_at: datetime, feature_snapshot: Mapping[str, Any],
+    source_policy: str | None = None,
+) -> dict[str, Any]:
+    """保存盤後 T+1 計畫，並在次交易日 Quick 證據可用後計算開盤至收盤報酬。"""
+    if observed_at.tzinfo is None or observed_at.utcoffset() is None:
+        return {"status": "pending", "reason": "after_close_observation_clock_invalid"}
+    mode_fields = research_policy_fields(
+        source_policy, decision_date=decision_date if source_policy else None
+    )
+    if source_policy == RESEARCH_POST_CLOSE_POLICY:
+        try:
+            require_research_after_cutoff(observed_at, decision_date)
+        except ValueError:
+            return {
+                "status": "pending",
+                "reason": "research_post_close_2100_t1_cutoff_not_reached",
+                **mode_fields,
+            }
+    elif observed_at.astimezone(TAIPEI) < datetime.combine(decision_date, time(20, 20), TAIPEI):
+        return {"status": "pending", "reason": "after_close_cutoff_not_reached"}
+    lane_root = learning_output_root.resolve() / "recommendation_learning"
+    if source_policy == RESEARCH_POST_CLOSE_POLICY:
+        lane_root = lane_root / RESEARCH_POST_CLOSE_POLICY
+    plan_root = lane_root / "after_close_research_entry_plans"
+    result: dict[str, Any] = {"status": "pending", "reason": "no_after_close_plan_due",
+                              "plans_written": [], "outcomes": [], **mode_fields}
+    if source_policy == RESEARCH_POST_CLOSE_POLICY:
+        result.update({"gross_return_no_cost": True, "warnings": list(BANK_WARNINGS)})
+    if plan_root.exists():
+        if not _path_is_plain(plan_root, directory=True):
+            return {"status": "blocked", "reason": "after_close_plan_root_unsafe"}
+        plan_files = sorted(plan_root.glob("*.json"), key=lambda item: item.name)
+        if len(plan_files) > 512:
+            return {"status": "blocked", "reason": "after_close_plan_scan_bound_exceeded"}
+        from data_module.after_close_research_entry_plan import consume_after_close_entry_plan
+        for plan_path in plan_files:
+            if not _path_is_plain(plan_path, directory=False):
+                return {"status": "blocked", "reason": "after_close_plan_file_unsafe"}
+            try:
+                plan = json.loads(plan_path.read_text(encoding="utf-8"))
+                if not isinstance(plan, Mapping) or plan.get("schema_version") != "after-close-research-entry-plan.v1":
+                    continue
+                plan_body = {key: value for key, value in plan.items() if key != "content_sha256"}
+                if plan.get("content_sha256") != _source_contract_hash_payload(plan_body):
+                    return {"status": "blocked", "reason": "after_close_plan_content_hash_mismatch"}
+                if plan.get("planned_entry_date") != decision_date.isoformat():
+                    continue
+                outcome = consume_after_close_entry_plan(
+                    plan=plan, output_root=market_output_root, data_root=data_root,
+                    database_path=database_path, evaluation_at=observed_at,
+                    source_policy=source_policy,
+                )
+                if outcome.get("status") == "observed":
+                    outcome_body = {
+                        **outcome,
+                        "plan_path": str(plan_path.resolve()),
+                        "plan_sha256": _sha256_file(plan_path),
+                    }
+                    outcome_body["content_sha256"] = _source_contract_hash_payload(outcome_body)
+                    outcome_dir = lane_root / "after_close_research_outcomes"
+                    bundle_ref = outcome.get("quick_bundle_reference")
+                    bundle_sha = str(bundle_ref.get("sha256", "")) if isinstance(bundle_ref, Mapping) else ""
+                    outcome_path = outcome_dir / f"{_sha256_file(plan_path)[7:39]}-{bundle_sha[-16:]}.json"
+                    _write_json_once(outcome_path, outcome_body)
+                    outcome = {
+                        **outcome,
+                        "outcome_path": str(outcome_path.resolve()),
+                        "outcome_sha256": _sha256_file(outcome_path),
+                    }
+                result["outcomes"].append({"plan_path": str(plan_path), **outcome})
+            except (OSError, RuntimeError, TypeError, ValueError, sqlite3.Error) as exc:
+                result["outcomes"].append({
+                    "plan_path": str(plan_path), "status": "blocked",
+                    "reason": f"after_close_plan_consumer_failed:{type(exc).__name__}",
+                })
+    if (
+        feature_snapshot.get("status") == "captured"
+        and feature_snapshot.get("decision_date") == decision_date.isoformat()
+        and _is_sha256_text(feature_snapshot.get("content_sha256"))
+        and isinstance(feature_snapshot.get("symbols"), list)
+        and feature_snapshot.get("symbols")
+    ):
+        calendar_path, closure_path = _natural_maturity_calendar_paths(
+            calendar_cache_path=calendar_cache_path,
+            temporary_closure_path=temporary_closure_path,
+        )
+        calendar = OfficialTradingCalendar(
+            db_path=source_db, calendar_cache_path=calendar_path,
+            temporary_closure_path=closure_path,
+        )
+        from data_module.after_close_research_entry_plan import plan_from_latest_quick_bundle
+        source_session_date = date.fromisoformat(
+            str(feature_snapshot.get("cycle_source_date") or decision_date.isoformat())
+        )
+        plan = plan_from_latest_quick_bundle(
+            decision_at=observed_at, source_date=source_session_date,
+            output_root=market_output_root, data_root=data_root,
+            database_path=database_path, calendar=calendar,
+            source_policy=source_policy,
+        )
+        if plan.get("status") == "planned":
+            symbols = sorted({str(item).strip() for item in feature_snapshot["symbols"] if str(item).strip()})
+            if not symbols or len(symbols) != len(feature_snapshot["symbols"]):
+                return {**result, "status": "blocked", "reason": "after_close_feature_cohort_invalid"}
+            plan_body = {
+                **plan,
+                "symbols": symbols,
+                "feature_snapshot_sha256": feature_snapshot["content_sha256"],
+                "feature_snapshot_cycle_id": feature_snapshot.get("cycle_id"),
+                "decision_at": observed_at.isoformat(),
+                "entry_basis": "next_official_session_open",
+                "return_basis": "same_session_open_to_close_gross",
+                "research_only": True, "historical_pit_eligible": False,
+                "formal_training_allowed": False, "order_created": False,
+                "g6_raw_run_id": feature_snapshot.get("raw_run_id"),
+                "g6_cycle_id": feature_snapshot.get("cycle_id"),
+                "g6_cycle_terminal_path": feature_snapshot.get("cycle_terminal_path"),
+                "g6_cycle_terminal_sha256": feature_snapshot.get("cycle_terminal_sha256"),
+                **mode_fields,
+                **(
+                    {"gross_return_no_cost": True, "warnings": list(BANK_WARNINGS)}
+                    if source_policy == RESEARCH_POST_CLOSE_POLICY
+                    else {}
+                ),
+            }
+            plan_digest = _source_contract_hash_payload(plan_body)
+            plan_payload = {**plan_body, "content_sha256": plan_digest}
+            cycle_token = hashlib.sha256(
+                str(feature_snapshot.get("cycle_id") or "").encode("utf-8")
+            ).hexdigest()[:20]
+            plan_path = plan_root / f"{decision_date.isoformat()}-{cycle_token}-{plan_digest[7:39]}.json"
+            _write_json_once(plan_path, plan_payload)
+            result["plans_written"].append({
+                "path": str(plan_path.resolve()), "sha256": _sha256_file(plan_path),
+                "planned_entry_date": plan_payload["planned_entry_date"],
+            })
+    if result["plans_written"]:
+        result.update({"status": "planned", "reason": "after_close_t1_plan_saved"})
+    elif any(item.get("status") == "observed" for item in result["outcomes"]):
+        result.update({"status": "observed", "reason": "after_close_t1_return_observed"})
+    elif result["outcomes"]:
+        result.update({"status": "pending", "reason": "after_close_t1_outcome_pending"})
+    if source_policy == RESEARCH_POST_CLOSE_POLICY:
+        result["source_policy"] = RESEARCH_POST_CLOSE_POLICY
+        result["formal_pit"] = False
+        result["promotion_eligible"] = False
+        result["gross_return_no_cost"] = True
+        result["warnings"] = list(BANK_WARNINGS)
+    return result
+
+
 def _persist_current_observed_input_capture(
     *,
     output_root: Path,
@@ -5211,6 +5683,11 @@ def _persist_current_observed_input_capture(
     captured_at: datetime,
     cost_scenario: RecommendationCostScenario,
     fixed_round_trip_cost_bp: int | None,
+    market_output_root: Path | None = None,
+    data_root: Path | None = None,
+    database_path: Path | None = None,
+    calendar_cache_path: Path | None = None,
+    temporary_closure_path: Path | None = None,
 ) -> dict[str, Any]:
     """Persist a no-model feature/entry observation for future natural labels."""
 
@@ -5245,6 +5722,46 @@ def _persist_current_observed_input_capture(
             return {"status": "blocked", "reason": "current_observed_v2_scope_mode_invalid"}
     elif feature_schema_version != CURRENT_OBSERVED_FEATURE_SNAPSHOT_V1:
         return {"status": "blocked", "reason": "current_observed_feature_snapshot_schema_unsupported"}
+    if (
+        captured_at.tzinfo is None
+        or captured_at.utcoffset() is None
+        or captured_at.astimezone(TAIPEI).date() != decision_date
+    ):
+        return {"status": "blocked", "reason": "current_input_capture_clock_invalid"}
+    # 當日收盤價是研究結果的起點時，事後才完成的輸入不可假裝在收盤前已凍結。
+    # 盤後決策須另接下一交易日的入場與標籤契約，不能借用當日收盤價。
+    if captured_at.astimezone(TAIPEI) >= datetime.combine(
+        decision_date, _CURRENT_RESEARCH_MARKET_CLOSE, tzinfo=TAIPEI
+    ):
+        after_close_entry: dict[str, Any] = {
+            "status": "pending", "reason": "after_close_quick_bundle_roots_unavailable",
+        }
+        if market_output_root is not None and data_root is not None and database_path is not None:
+            try:
+                after_close_entry = _run_after_close_research_entry_lane(
+                    learning_output_root=Path(output_root),
+                    market_output_root=market_output_root,
+                    data_root=data_root,
+                    database_path=database_path,
+                    source_db=Path(str(feature_snapshot.get("snapshot_database_path") or database_path)),
+                    calendar_cache_path=calendar_cache_path,
+                    temporary_closure_path=temporary_closure_path,
+                    decision_date=decision_date,
+                    observed_at=captured_at,
+                    feature_snapshot=feature_snapshot,
+                )
+            except (OSError, RuntimeError, TypeError, ValueError, sqlite3.Error) as exc:
+                after_close_entry = {
+                    "status": "blocked",
+                    "reason": f"after_close_research_entry_lane_failed:{type(exc).__name__}",
+                }
+        return {
+            "status": "pending",
+            "reason": "same_day_close_precedes_research_capture",
+            "capture_eligible": False,
+            "next_action": "build_next_session_entry_for_after_close_decision",
+            "after_close_research_entry": after_close_entry,
+        }
     entry_observation = feature_snapshot.get("entry_observation")
     if not isinstance(entry_observation, Mapping):
         return {"status": "blocked", "reason": "same_date_entry_observation_missing"}
@@ -5258,12 +5775,6 @@ def _persist_current_observed_input_capture(
             "missing_symbols": list(entry_observation.get("missing_symbols", [])),
             "cycle_id": feature_snapshot.get("cycle_id"),
         }
-    if (
-        captured_at.tzinfo is None
-        or captured_at.utcoffset() is None
-        or captured_at.astimezone(TAIPEI).date() != decision_date
-    ):
-        return {"status": "blocked", "reason": "current_input_capture_clock_invalid"}
     capture_rows = feature_snapshot.get("rows")
     entry_by_symbol = entry_observation.get("entry_price_pin_by_symbol")
     benchmark_pin = entry_observation.get("benchmark_entry_price_pin")
@@ -5445,6 +5956,11 @@ def _path_is_plain(path: Path, *, directory: bool) -> bool:
     return stat.S_ISDIR(info.st_mode) if directory else stat.S_ISREG(info.st_mode)
 
 
+def _assert_current_capture_precedes_same_day_close(capture: Mapping[str, Any]) -> None:
+    """舊同日收盤起算契約不得接收收盤後才凍結的研究輸入。"""
+    require_current_observed_causal_entry(capture)
+
+
 def _current_observed_outcome_samples(
     *,
     capture: Mapping[str, Any],
@@ -5468,6 +5984,7 @@ def _current_observed_outcome_samples(
         or outcome.get("capture_sha256") != capture.get("capture_sha256")
     ):
         raise ValueError("current-observed outcome/capture identity or qualification differs")
+    _assert_current_capture_precedes_same_day_close(capture)
     raw_outcomes = outcome.get("outcomes")
     capture_rows_raw = capture.get("rows")
     if not isinstance(raw_outcomes, list) or not isinstance(capture_rows_raw, list):
@@ -5831,6 +6348,7 @@ def _current_observed_natural_research_fit(
                 expected_sha256=capture_sha256,
                 source_binding_verifier=verify_saved_scheduled_snapshot_source_binding,
             )
+            _assert_current_capture_precedes_same_day_close(capture)
             capture_date = str(capture.get("decision_date") or "")
             if capture_date != capture_path.parent.parent.name:
                 raise ValueError("capture path date does not match capture payload")
@@ -6065,7 +6583,9 @@ def _current_observed_natural_research_fit(
 def _run_current_observed_natural_research_lane(
     *,
     learning_output_root: Path,
+    market_output_root: Path | None = None,
     data_root: Path,
+    market_database_path: Path | None = None,
     source_db: Path,
     source_contract_audit: Mapping[str, Any],
     current_feature_snapshot: Mapping[str, Any],
@@ -6128,6 +6648,11 @@ def _run_current_observed_natural_research_lane(
                 captured_at=evaluation_at,
                 cost_scenario=cost_scenario,
                 fixed_round_trip_cost_bp=fixed_round_trip_cost_bp,
+                market_output_root=market_output_root,
+                data_root=data_root,
+                database_path=market_database_path,
+                calendar_cache_path=calendar_cache_path,
+                temporary_closure_path=temporary_closure_path,
             )
         except (OSError, RuntimeError, TypeError, ValueError, sqlite3.Error) as exc:
             input_capture = {

@@ -33,6 +33,13 @@ from app_module.recommendation_learning_paths import (
     resolve_recommendation_learning_output_root,
 )
 from data_module.official_trading_calendar import OfficialTradingCalendar
+from data_module.research_post_close_2100_t1 import (
+    BANK_WARNINGS,
+    SOURCE_POLICY as RESEARCH_POST_CLOSE_POLICY,
+    cutoff_at as research_cutoff_at,
+    policy_fields as research_policy_fields,
+    require_after_cutoff as require_research_after_cutoff,
+)
 from ml_module.recommendation_cost_scenario import (
     RecommendationCostScenario,
     build_banktaiwan_cost_scenario,
@@ -569,6 +576,7 @@ def _verify_current_pipeline_terminal_receipt(
     output_root: Path,
     projection: Mapping[str, Any],
     run_id: str,
+    receipt_raw: bytes | None = None,
 ) -> str | None:
     pipeline_root, status_path, _projection_path = _pipeline_paths(output_root)
     receipt_path = pipeline_root / "runs" / run_id / "receipt.json"
@@ -578,10 +586,8 @@ def _verify_current_pipeline_terminal_receipt(
             _read_regular_file_no_follow,
         )
 
-        raw = _read_regular_file_no_follow(
-            receipt_path,
-            output_root,
-            max_bytes=_MAX_PIPELINE_TERMINAL_RECEIPT_BYTES,
+        raw = receipt_raw if receipt_raw is not None else _read_regular_file_no_follow(
+            receipt_path, output_root, max_bytes=_MAX_PIPELINE_TERMINAL_RECEIPT_BYTES,
         )
     except (ExecutionArtifactIntegrityError, OSError):
         return "recommendation_pipeline_terminal_receipt_unreadable"
@@ -633,6 +639,102 @@ def _verify_current_pipeline_terminal_receipt(
         if projection_step.get(key) != receipt_step.get(key):
             return "recommendation_pipeline_terminal_receipt_snapshot_binding_mismatch"
     return None
+
+
+def _current_observed_pin_from_snapshot(
+    *, output_root: Path, snapshot: SnapshotSummary | None,
+    source_policy: str | None = None,
+) -> dict[str, str] | None:
+    """只重用此 snapshot 的 G9 收據記錄的同次 G6 身分。
+
+    Learning child 仍獨立核對 raw 狀態、terminal 原件、來源日期及取得時間。
+    舊收據、缺件或驗證失敗時不提供 pin，也不以可變的 latest 補代。
+    """
+    if snapshot is None:
+        return None
+    projection = snapshot.pipeline_status_payload
+    if _validate_current_pipeline_projection(
+        projection, output_root=output_root,
+        decision_date=date.fromisoformat(snapshot.decision_date),
+        run_id=snapshot.pipeline_run_id,
+    ) is not None:
+        return None
+    receipt_path = (
+        _pipeline_paths(output_root)[0] / "runs" / snapshot.pipeline_run_id / "receipt.json"
+    )
+    try:
+        from app_module.recommendation.queries import (
+            ExecutionArtifactIntegrityError, _read_regular_file_no_follow,
+        )
+
+        raw = _read_regular_file_no_follow(
+            receipt_path, output_root, max_bytes=_MAX_PIPELINE_TERMINAL_RECEIPT_BYTES,
+        )
+        if _verify_current_pipeline_terminal_receipt(
+            output_root=output_root, projection=projection,
+            run_id=snapshot.pipeline_run_id, receipt_raw=raw,
+        ) is not None:
+            return None
+        receipt = json.loads(raw.decode("utf-8"))
+        steps = receipt.get("steps")
+        step = steps.get("current_observed_source_cycle_wait") if isinstance(steps, Mapping) else None
+        if not isinstance(step, Mapping) or step.get("status") != "completed":
+            return None
+        if source_policy == RESEARCH_POST_CLOSE_POLICY:
+            expected_cutoff = research_cutoff_at(
+                date.fromisoformat(snapshot.decision_date)
+            ).isoformat()
+            if (
+                receipt.get("source_policy") != RESEARCH_POST_CLOSE_POLICY
+                or receipt.get("formal_pit") is not False
+                or receipt.get("promotion_eligible") is not False
+                or receipt.get("decision_date") != snapshot.decision_date
+                or receipt.get("decision_cutoff_at") != expected_cutoff
+                or step.get("source_policy") != RESEARCH_POST_CLOSE_POLICY
+                or step.get("formal_pit") is not False
+                or step.get("promotion_eligible") is not False
+                or step.get("decision_cutoff_at") != expected_cutoff
+            ):
+                return None
+        elif step.get("source_policy") is not None:
+            return None
+        source_root = receipt.get("current_observed_source_output_root")
+        raw_run_id = step.get("raw_run_id")
+        terminal_path = step.get("terminal_receipt_path")
+        terminal_sha256 = step.get("terminal_receipt_sha256")
+        source_date = step.get("source_date")
+        if (
+            any(type(value) is not str or not value.strip() for value in
+                (source_root, raw_run_id, terminal_path, source_date))
+            or not _is_sha256_text(terminal_sha256)
+            or step.get("expected_source_date") != source_date
+            or not Path(source_root).is_absolute()
+            or not Path(terminal_path).is_absolute()
+            or date.fromisoformat(source_date) > date.fromisoformat(snapshot.decision_date)
+        ):
+            return None
+        result = {
+            "source_output_root": str(Path(source_root).resolve()),
+            "raw_run_id": raw_run_id,
+            "terminal_path": str(Path(terminal_path).resolve()),
+            "terminal_sha256": terminal_sha256,
+            "source_date": source_date,
+            "pipeline_receipt_sha256": "sha256:" + hashlib.sha256(raw).hexdigest(),
+        }
+        if source_policy == RESEARCH_POST_CLOSE_POLICY:
+            result.update(
+                {
+                    "source_policy": RESEARCH_POST_CLOSE_POLICY,
+                    "formal_pit": "false",
+                    "promotion_eligible": "false",
+                    "decision_cutoff_at": str(receipt.get("decision_cutoff_at") or ""),
+                }
+            )
+            if not result["decision_cutoff_at"]:
+                return None
+        return result
+    except (ExecutionArtifactIntegrityError, OSError, RuntimeError, TypeError, ValueError, UnicodeError, json.JSONDecodeError, AttributeError):
+        return None
 
 
 def _validate_current_pipeline_projection(
@@ -1946,6 +2048,14 @@ def _is_sha256_text(value: object) -> bool:
     )
 
 
+def _has_bank_research_warnings(value: object) -> bool:
+    return (
+        isinstance(value, (list, tuple))
+        and all(type(item) is str for item in value)
+        and set(BANK_WARNINGS) <= set(value)
+    )
+
+
 def _same_resolved_path(value: object, expected: Path) -> bool:
     if type(value) is not str or not value.strip():
         return False
@@ -2139,12 +2249,14 @@ def build_input_fingerprint(
     history_start_date: str,
     max_decision_dates: int,
     calendar_identity: Mapping[str, Any],
+    current_observed_pin: Mapping[str, str] | None = None,
+    source_policy: str | None = None,
 ) -> str:
     """以 immutable input identity 判斷同日重跑是否可安全 reuse。"""
 
     return _hash_payload(
         {
-            "schema_version": "banktaiwan-operational-input-fingerprint.v3",
+            "schema_version": "banktaiwan-operational-input-fingerprint.v4",
             "decision_date": decision_date.isoformat(),
             "decision_timezone": "Asia/Taipei",
             "replay_scope": {
@@ -2154,6 +2266,8 @@ def build_input_fingerprint(
                 "fixed_round_trip_cost_bp": 50,
             },
             "official_calendar": dict(calendar_identity),
+            "current_observed_g9_pin": dict(current_observed_pin) if current_observed_pin else None,
+            "source_policy": source_policy,
             "snapshot": (
                 {
                     "result_id": snapshot.result_id,
@@ -2423,6 +2537,7 @@ def _verify_child_terminal_readback(
     paths: OperationalPaths,
     decision_date: date,
     scenario: RecommendationCostScenario,
+    expected_g6_pin: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
     """驗證本次 child stdout 與 lane 內不可變 run/attempt receipt 同一。"""
 
@@ -2438,6 +2553,91 @@ def _verify_child_terminal_readback(
         return {"status": "failed", "reason": "child_shadow_flag_invalid"}
     if child_payload.get("cost_scenario_hash") != scenario.scenario_hash:
         return {"status": "failed", "reason": "child_cost_scenario_mismatch"}
+
+    if child_payload.get("source_policy") == RESEARCH_POST_CLOSE_POLICY:
+        run_value = child_payload.get("run")
+        run = run_value if isinstance(run_value, Mapping) else {}
+        lane_value = child_payload.get("after_close_research_entry")
+        lane = lane_value if isinstance(lane_value, Mapping) else {}
+        receipt_path_value = child_payload.get("research_receipt_path")
+        receipt_sha = child_payload.get("research_receipt_sha256")
+        receipt_root = paths.lane_learning_root / RESEARCH_POST_CLOSE_POLICY / "runs"
+        if (
+            child_payload.get("formal_pit") is not False
+            or child_payload.get("promotion_eligible") is not False
+            or child_payload.get("formal_run_status") != "not_run_by_policy"
+            or child_payload.get("formal_training_performed") is not False
+            or child_payload.get("gross_return_no_cost") is not True
+            or not _has_bank_research_warnings(child_payload.get("warnings"))
+            or run.get("status") != "not_run_by_policy"
+            or lane.get("source_policy") != RESEARCH_POST_CLOSE_POLICY
+            or lane.get("status") not in {"planned", "observed"}
+            or lane.get("formal_pit") is not False
+            or lane.get("promotion_eligible") is not False
+            or lane.get("gross_return_no_cost") is not True
+            or not _has_bank_research_warnings(lane.get("warnings"))
+            or type(receipt_path_value) is not str
+            or not _is_sha256_text(receipt_sha)
+        ):
+            return {"status": "failed", "reason": "research_post_close_child_contract_invalid"}
+        receipt_path = Path(receipt_path_value)
+        if (
+            not receipt_path.is_absolute()
+            or not receipt_path.is_relative_to(receipt_root)
+            or run.get("receipt_path") != receipt_path_value
+        ):
+            return {"status": "failed", "reason": "research_post_close_receipt_path_invalid"}
+        try:
+            from app_module.recommendation.queries import (
+                ExecutionArtifactIntegrityError,
+                _read_regular_file_no_follow,
+            )
+
+            raw = _read_regular_file_no_follow(
+                receipt_path, paths.lane_learning_root, max_bytes=_MAX_CHILD_RUN_RECEIPT_BYTES
+            )
+            receipt = json.loads(raw.decode("utf-8"))
+        except (ExecutionArtifactIntegrityError, OSError, RuntimeError, UnicodeError, ValueError, json.JSONDecodeError):
+            return {"status": "failed", "reason": "research_post_close_receipt_unreadable"}
+        if (
+            not isinstance(receipt, Mapping)
+            or "sha256:" + hashlib.sha256(raw).hexdigest() != receipt_sha
+            or receipt.get("schema_version") != "g9-research-post-close-2100-t1-receipt.v1"
+            or receipt.get("run_id") != run.get("run_id")
+            or receipt.get("receipt_path") != str(receipt_path)
+            or receipt.get("decision_date") != decision_date.isoformat()
+            or receipt.get("cost_scenario_hash") != scenario.scenario_hash
+            or receipt.get("source_policy") != RESEARCH_POST_CLOSE_POLICY
+            or receipt.get("formal_pit") is not False
+            or receipt.get("promotion_eligible") is not False
+            or receipt.get("gross_return_no_cost") is not True
+            or not _has_bank_research_warnings(receipt.get("warnings"))
+            or receipt.get("after_close_research_entry") != dict(lane)
+            or receipt.get("content_sha256")
+            != _hash_payload({key: value for key, value in receipt.items() if key != "content_sha256"})
+        ):
+            return {"status": "failed", "reason": "research_post_close_receipt_identity_or_hash_mismatch"}
+        if isinstance(expected_g6_pin, Mapping) and (
+            receipt.get("g6_raw_run_id") != expected_g6_pin.get("raw_run_id")
+            or receipt.get("g6_source_date") != expected_g6_pin.get("source_date")
+            or receipt.get("g6_cycle_terminal_path") != expected_g6_pin.get("terminal_path")
+            or receipt.get("g6_cycle_terminal_sha256") != expected_g6_pin.get("terminal_sha256")
+            or receipt.get("decision_cutoff_at") != expected_g6_pin.get("decision_cutoff_at")
+        ):
+            return {"status": "failed", "reason": "research_post_close_g6_pin_mismatch"}
+        if not isinstance(expected_g6_pin, Mapping):
+            return {"status": "failed", "reason": "research_post_close_g6_pin_missing"}
+        return {
+            "status": "verified",
+            "schema_version": "g9-research-post-close-2100-t1-receipt.v1",
+            "run_id": run.get("run_id"),
+            "run_status": "not_run_by_policy",
+            "decision_date": decision_date.isoformat(),
+            "receipt_path": str(receipt_path),
+            "receipt_sha256": receipt_sha,
+            "cost_scenario_hash": scenario.scenario_hash,
+            "source_policy": RESEARCH_POST_CLOSE_POLICY,
+        }
 
     run_value = child_payload.get("run")
     if not isinstance(run_value, Mapping):
@@ -2623,6 +2823,18 @@ def _child_command(
             str(snapshot.invocation_output_path),
         ]
     )
+    pin = getattr(args, "current_observed_g9_pin", None)
+    if pin is not None:
+        command.extend(
+            [
+                "--current-observed-source-output-root", pin["source_output_root"],
+                "--current-observed-expected-raw-run-id", pin["raw_run_id"],
+                "--current-observed-expected-cycle-terminal", pin["terminal_path"],
+                "--current-observed-expected-cycle-terminal-sha256", pin["terminal_sha256"],
+            ]
+        )
+        if pin.get("source_policy") == RESEARCH_POST_CLOSE_POLICY:
+            command.extend(["--current-observed-source-policy", RESEARCH_POST_CLOSE_POLICY])
     if parent_terminal_receipt_path is not None:
         if parent_invocation_nonce is None or parent_run_id is None:
             raise OperationalLaneError("child terminal control identity is incomplete")
@@ -2906,6 +3118,34 @@ def _child_classification(child_result: Mapping[str, Any]) -> tuple[str, str, bo
     run = run_value if isinstance(run_value, Mapping) else {}
     run_status = run.get("status")
     run_reason = str(run.get("reason") or "").strip()
+    if child.get("source_policy") == RESEARCH_POST_CLOSE_POLICY:
+        lane_value = child.get("after_close_research_entry")
+        lane = lane_value if isinstance(lane_value, Mapping) else {}
+        if (
+            child.get("formal_pit") is not False
+            or child.get("promotion_eligible") is not False
+            or child.get("formal_run_status") != "not_run_by_policy"
+            or child.get("formal_training_performed") is not False
+            or child.get("gross_return_no_cost") is not True
+            or not _has_bank_research_warnings(child.get("warnings"))
+            or lane.get("source_policy") != RESEARCH_POST_CLOSE_POLICY
+            or lane.get("formal_pit") is not False
+            or lane.get("promotion_eligible") is not False
+            or lane.get("gross_return_no_cost") is not True
+            or not _has_bank_research_warnings(lane.get("warnings"))
+        ):
+            return "failed_dependency", "research_post_close_child_policy_invalid", True
+        if lane.get("status") not in {"planned", "observed"}:
+            return (
+                "failed_dependency",
+                f"research_post_close_lane_not_ready:{lane.get('status') or 'unknown'}",
+                True,
+            )
+        return (
+            "completed_with_advisories",
+            f"research_post_close_2100_t1_{lane.get('status')}",
+            False,
+        )
     if run_status in _CHILD_RUN_FAILURE_STATUSES:
         return (
             "failed_dependency",
@@ -3229,6 +3469,14 @@ def _compact_child_payload_summary(
                 "formal_order_allowed",
                 "shadow_only",
                 "error",
+                "source_policy",
+                "formal_pit",
+                "promotion_eligible",
+                "formal_run_status",
+                "formal_training_performed",
+                "gross_return_no_cost",
+                "research_receipt_path",
+                "research_receipt_sha256",
             ),
         ),
         "run": run,
@@ -3245,6 +3493,14 @@ def _compact_child_payload_summary(
         ),
         "active_model_natural_evidence": _summary_record(
             child_payload.get("active_model_natural_evidence"), kind="evidence"
+        ),
+        "after_close_research_entry": _typed_summary_fields(
+            child_payload.get("after_close_research_entry"),
+            (
+                "status", "reason", "source_policy", "formal_pit",
+                "promotion_eligible", "gross_return_no_cost",
+                "decision_cutoff_at", "source_availability_cutoff_at",
+            ),
         ),
     }
     if isinstance(terminal_control, Mapping):
@@ -3788,6 +4044,12 @@ def _run_locked(
         is_trading_day=official_day,
         reason=calendar_reason,
     )
+    current_observed_pin = _current_observed_pin_from_snapshot(
+        output_root=paths.snapshot_output_root,
+        snapshot=snapshot,
+        source_policy=getattr(args, "source_policy", None),
+    )
+    setattr(args, "current_observed_g9_pin", current_observed_pin)
     fingerprint = build_input_fingerprint(
         paths=paths,
         decision_date=decision_date,
@@ -3796,6 +4058,8 @@ def _run_locked(
         history_start_date=str(args.history_start_date),
         max_decision_dates=int(args.max_decision_dates),
         calendar_identity=calendar_identity,
+        current_observed_pin=current_observed_pin,
+        source_policy=getattr(args, "source_policy", None),
     )
     existing, _existing_read_error = _read_bounded_snapshot_status(
         paths.latest_status_path,
@@ -3829,7 +4093,23 @@ def _run_locked(
         scenario=scenario,
         input_fingerprint=fingerprint,
     )
+    if getattr(args, "source_policy", None) == RESEARCH_POST_CLOSE_POLICY:
+        base.update(research_policy_fields(RESEARCH_POST_CLOSE_POLICY, decision_date=decision_date))
+        base.update({"gross_return_no_cost": True, "warnings": list(BANK_WARNINGS)})
+        if current_observed_pin is None:
+            base.update(
+                {
+                    "status": "failed_dependency",
+                    "reason": "exact_g9_research_post_close_g6_pin_unavailable",
+                    "recoverable": True,
+                    "formal_order_allowed": False,
+                    "shadow_only": True,
+                    "broker_action": False,
+                }
+            )
+            return 2, _persist_terminal(paths=paths, payload=base, run_id=run_id)
     base["upstream_projection_wait"] = upstream_wait_audit
+    base["current_observed_g9_pin"] = current_observed_pin
     base.update(
         {
             "run_id": run_id,
@@ -4044,6 +4324,7 @@ def _run_locked(
         paths=paths,
         decision_date=decision_date,
         scenario=scenario,
+        expected_g6_pin=getattr(args, "current_observed_g9_pin", None),
     )
     if child_result.get("child_payload_source") == "verified_child_terminal_control_receipt":
         terminal_control = child_result.get("terminal_control")
@@ -4206,6 +4487,25 @@ def run_once(
             "broker_action": False,
         }
         return 2, payload
+    if getattr(args, "source_policy", None) == RESEARCH_POST_CLOSE_POLICY:
+        try:
+            require_research_after_cutoff(clock(), decision_date)
+        except ValueError as exc:
+            return 2, {
+                "schema_version": OPERATION_SCHEMA_VERSION,
+                "status": "failed_dependency",
+                "task": TASK_NAME,
+                "decision_date": decision_date.isoformat(),
+                "reason": str(exc),
+                **research_policy_fields(
+                    RESEARCH_POST_CLOSE_POLICY, decision_date=decision_date
+                ),
+                "gross_return_no_cost": True,
+                "warnings": list(BANK_WARNINGS),
+                "formal_order_allowed": False,
+                "shadow_only": True,
+                "broker_action": False,
+            }
     lock = OperationalRunLock(paths.lock_path)
     try:
         lock.acquire()
@@ -4337,6 +4637,12 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--source-artifact-root", type=Path, default=None)
     parser.add_argument("--source-db", type=Path, default=None)
     parser.add_argument("--decision-date", default=None)
+    parser.add_argument(
+        "--source-policy",
+        choices=(RESEARCH_POST_CLOSE_POLICY,),
+        default=None,
+        help="沿用同次 G9 G6 pin 執行 21:00／T+1 開盤隔離研究 shadow。",
+    )
     parser.add_argument("--history-start-date", default="2014-01-01")
     parser.add_argument("--max-decision-dates", type=int, default=100)
     parser.add_argument("--cost-policy-estimate-date", default=DEFAULT_POLICY_ESTIMATE_DATE)

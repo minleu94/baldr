@@ -9,7 +9,12 @@ import pytest
 from scripts import audit_scheduled_research_acquisition as audit
 
 
-def monthly_fixture(monkeypatch, tmp_path):
+def monthly_fixture(
+    monkeypatch,
+    tmp_path,
+    *,
+    manifest_status="research_observation_only_created",
+):
     files = {}
     for relative in ['candidate.csv', 'availability.csv', 'source/capture_run.json', 'full_source_scope_manifest.json', 'source/twse.json', 'source/tpex.json']:
         path = tmp_path / relative
@@ -17,8 +22,31 @@ def monthly_fixture(monkeypatch, tmp_path):
         raw = b'original artifact'
         path.write_bytes(raw)
         files[relative] = {'bytes': len(raw), 'sha256': hashlib.sha256(raw).hexdigest()}
-    manifest = {'schema_version': 'monthly-revenue-research-candidate.v1', 'status': 'research_only_candidate_created', 'run_id': 'child', 'candidate_period': '2026-08', 'source_row_count': 1978, 'candidate_file': 'candidate.csv', 'availability_file': 'availability.csv', 'readback': {'files': files}}
-    manifest.update({flag: False for flag in ['auto_apply', 'formal_apply_authorized', 'historical_pit_credit', 'writes_formal_data', 'writes_formal_database']})
+    manifest = {
+        'schema_version': 'monthly-revenue-research-candidate.v1',
+        'status': manifest_status,
+        'run_id': 'child',
+        'candidate_period': '2026-08',
+        'source_row_count': 1978,
+        'candidate_file': 'candidate.csv',
+        'availability_file': 'availability.csv',
+        'readback': {'files': files},
+    }
+    manifest.update({flag: False for flag in [
+        'auto_apply', 'owner_acceptance', 'formal_apply_authorized',
+        'historical_pit_credit', 'writes_formal_data', 'writes_formal_database',
+    ]})
+    if manifest_status == 'research_observation_only_created':
+        manifest.update({
+            'availability_status': 'not_emitted_no_issuer_period_announcement_evidence',
+            'availability_row_count': 0,
+            'units': {
+                'source_api_unit_explicit': False,
+                'formal_unit_contract_accepted': False,
+                'source_fields_preserved_without_conversion': True,
+            },
+        })
+        manifest['readback']['status'] = 'verified'
     raw = json.dumps(manifest).encode()
     (tmp_path / 'manifest.json').write_bytes(raw)
     sources = {venue: {'requested_url': url, 'http_status': 200, 'status': 'captured', 'content_sha256': files['source/'+venue+'.json']['sha256']} for venue, url in audit.MONTHLY_URLS.items()}
@@ -31,13 +59,48 @@ def monthly_fixture(monkeypatch, tmp_path):
     return quick
 
 
-def test_monthly_readback_preserves_qualification_limit(monkeypatch, tmp_path):
-    quick = monthly_fixture(monkeypatch, tmp_path)
+@pytest.mark.parametrize(
+    'manifest_status',
+    ['research_only_candidate_created', 'research_observation_only_created'],
+)
+def test_monthly_readback_preserves_qualification_limit(
+    monkeypatch,
+    tmp_path,
+    manifest_status,
+):
+    quick = monthly_fixture(
+        monkeypatch,
+        tmp_path,
+        manifest_status=manifest_status,
+    )
     result = audit.audit_monthly(quick, now=datetime.now(timezone.utc))
     assert result['status'] == 'captured_verified'
     assert result['verified_artifact_count'] == 6
     assert result['child_records_parent_sha256'] is False
     assert result['formal_database_updated'] is False
+
+
+def test_monthly_observation_only_rejects_owner_acceptance_promotion(
+    monkeypatch,
+    tmp_path,
+):
+    quick = monthly_fixture(monkeypatch, tmp_path)
+    child_path = tmp_path / 'child.json'
+    child = json.loads(child_path.read_text(encoding='utf-8'))
+    result = child['research_capture']['result']
+    manifest_path = Path(result['run_root']) / result['candidate_manifest_file']
+    manifest = json.loads(manifest_path.read_text(encoding='utf-8'))
+    manifest['owner_acceptance'] = True
+    raw = json.dumps(manifest).encode()
+    manifest_path.write_bytes(raw)
+    result['candidate_manifest_sha256'] = hashlib.sha256(raw).hexdigest()
+    child_path.write_text(json.dumps(child), encoding='utf-8')
+
+    with pytest.raises(
+        ValueError,
+        match='monthly_qualification_boundary_changed:owner_acceptance',
+    ):
+        audit.audit_monthly(quick, now=datetime.now(timezone.utc))
 
 
 def test_changed_monthly_entity_rejected(monkeypatch, tmp_path):

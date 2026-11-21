@@ -1822,6 +1822,8 @@ def _write_producer_terminal_snapshot_source(
     completed_at: datetime,
     parent_status: str = "passed_with_warnings",
     corrupt_projection_hash: bool = False,
+    current_observed_step: dict[str, object] | None = None,
+    current_observed_root: Path | None = None,
 ) -> dict[str, object]:
     """Use the producer's real projection/terminal-receipt builders in tests."""
     from scripts.scheduled import run_daily_recommendation_learning_pipeline as pipeline
@@ -1893,6 +1895,9 @@ def _write_producer_terminal_snapshot_source(
             },
         },
     }
+    if current_observed_step is not None:
+        full_status["steps"]["current_observed_source_cycle_wait"] = current_observed_step
+        full_status["current_observed_source_output_root"] = str(current_observed_root.resolve())
     receipt_path = invocation_dir / "receipt.json"
     full_status["terminal_receipt_path"] = str(receipt_path.resolve())
     full_status["terminal_receipt_sha256"] = pipeline._write_terminal_receipt(
@@ -1915,6 +1920,89 @@ def _write_producer_terminal_snapshot_source(
         "invocation_path": invocation_path,
         "result_id": result_id,
     }
+
+
+@pytest.mark.parametrize("bad", [None, "blocked", "date", "hash", "receipt_identity"])
+def test_bank_reuses_only_matching_g9_g6_terminal_pin(
+    tmp_path: Path, bad: str | None,
+) -> None:
+    args = _fixture_args(tmp_path)
+    decision_date = date.fromisoformat(args.decision_date)
+    started = datetime.fromisoformat("2026-09-22T05:45:00+08:00")
+    run_id = _producer_run_id(decision_date, started)
+    source_root = tmp_path / "g6-root"
+    terminal = tmp_path / "research" / "g6-terminal.json"
+    step = {
+        "status": "blocked" if bad == "blocked" else "completed",
+        "raw_run_id": "raw-pit-example",
+        "source_date": "2026-09-21",
+        "expected_source_date": "2026-09-20" if bad == "date" else "2026-09-21",
+        "terminal_receipt_path": str(terminal.resolve()),
+        "terminal_receipt_sha256": "bad" if bad == "hash" else "sha256:" + "a" * 64,
+    }
+    produced = _write_producer_terminal_snapshot_source(
+        args, run_id=run_id, completed_at=started + timedelta(minutes=1),
+        current_observed_step=step, current_observed_root=source_root,
+    )
+    if bad == "receipt_identity":
+        receipt_path = produced["receipt_path"]
+        receipt = json.loads(receipt_path.read_text(encoding="utf-8"))
+        receipt["run_id"] = "different-run"
+        receipt_path.write_text(json.dumps(receipt), encoding="utf-8")
+    paths, resolved_date, scenario = operational._common_args(args)
+    snapshot, reason = operational.load_same_day_snapshot(
+        output_root=paths.snapshot_output_root, decision_date=resolved_date,
+    )
+    assert snapshot is not None, reason
+    pin = operational._current_observed_pin_from_snapshot(
+        output_root=paths.snapshot_output_root, snapshot=snapshot,
+    )
+    if bad is not None:
+        assert pin is None
+        return
+    assert pin is not None
+    assert pin["raw_run_id"] == "raw-pit-example"
+    assert pin["source_output_root"] == str(source_root.resolve())
+    args.current_observed_g9_pin = pin
+    command = operational._child_command(
+        paths=paths, decision_date=resolved_date, scenario=scenario,
+        args=args, snapshot=snapshot,
+    )
+    assert command[command.index("--current-observed-expected-raw-run-id") + 1] == pin["raw_run_id"]
+    assert command[command.index("--current-observed-expected-cycle-terminal-sha256") + 1] == pin["terminal_sha256"]
+    assert command[command.index("--current-observed-source-output-root") + 1] == pin["source_output_root"]
+
+
+def test_bank_run_once_passes_g9_pin_to_child_and_records_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    args = _fixture_args(tmp_path)
+    _open_calendar(monkeypatch)
+    decision_date = date.fromisoformat(args.decision_date)
+    started = datetime.fromisoformat("2026-09-22T05:45:00+08:00")
+    run_id = _producer_run_id(decision_date, started)
+    source_root = tmp_path / "g6-root"
+    _write_producer_terminal_snapshot_source(
+        args, run_id=run_id, completed_at=started + timedelta(minutes=1),
+        current_observed_root=source_root,
+        current_observed_step={
+            "status": "completed", "raw_run_id": "raw-pit-example",
+            "source_date": "2026-09-21", "expected_source_date": "2026-09-21",
+            "terminal_receipt_path": str((tmp_path / "terminal.json").resolve()),
+            "terminal_receipt_sha256": "sha256:" + "a" * 64,
+        },
+    )
+    observed: dict[str, object] = {}
+
+    def child(paths: operational.OperationalPaths, day: date, scenario: object, child_args: Namespace) -> dict[str, object]:
+        observed.update(child_args.current_observed_g9_pin)
+        return _successful_child(paths, day, scenario, child_args)
+
+    code, payload = operational.run_once(args, child_runner=child)
+    assert code == 0
+    assert observed["raw_run_id"] == "raw-pit-example"
+    assert payload["current_observed_g9_pin"] == observed
+    assert payload["formal_order_allowed"] is False
 
 
 def _write_producer_running_status(

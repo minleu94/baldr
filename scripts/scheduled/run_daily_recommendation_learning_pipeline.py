@@ -43,6 +43,11 @@ _QUICK_LOCK_RELEASE_POLL_SECONDS = 0.25
 from app_module.recommendation.queries import _read_regular_file_no_follow  # noqa: E402
 from app_module.recommendation.persistence import ExecutionArtifactIntegrityError  # noqa: E402
 from data_module.ml_research_output_boundary import get_ml_research_root  # noqa: E402
+from data_module.research_post_close_2100_t1 import (  # noqa: E402
+    SOURCE_POLICY as RESEARCH_POST_CLOSE_POLICY,
+    policy_fields as research_policy_fields,
+    require_after_cutoff as require_research_after_cutoff,
+)
 from data_module.ml_storage_capacity import (  # noqa: E402
     acquire_heavy_chain_reservation,
     heavy_chain_lock_path,
@@ -136,6 +141,12 @@ def build_parser() -> argparse.ArgumentParser:
         type=float,
         default=15.0,
         help="poll interval for the exact G6 raw/cycle terminal barrier",
+    )
+    parser.add_argument(
+        "--source-policy",
+        choices=(RESEARCH_POST_CLOSE_POLICY,),
+        default=None,
+        help="啟用 21:00 台北時間截止與 T+1 開盤 entry 的隔離研究鏈。",
     )
     parser.add_argument(
         "--child-timeout-seconds",
@@ -271,6 +282,10 @@ def _terminal_receipt_projection(payload: Mapping[str, Any]) -> dict[str, Any]:
                 "child_stdout_artifact_size": value.get("child_stdout_artifact_size"),
                 "child_stdout_sha256": value.get("child_stdout_sha256"),
                 "official_invocation_binding_error": value.get("official_invocation_binding_error"),
+                "source_policy": value.get("source_policy"),
+                "formal_pit": value.get("formal_pit"),
+                "promotion_eligible": value.get("promotion_eligible"),
+                "decision_cutoff_at": value.get("decision_cutoff_at"),
             }
             official_binding = value.get("official_invocation_binding")
             if isinstance(official_binding, Mapping):
@@ -327,6 +342,10 @@ def _terminal_receipt_projection(payload: Mapping[str, Any]) -> dict[str, Any]:
         "current_observed_wait_max_seconds": payload.get(
             "current_observed_wait_max_seconds"
         ),
+        "source_policy": payload.get("source_policy"),
+        "formal_pit": payload.get("formal_pit"),
+        "promotion_eligible": payload.get("promotion_eligible"),
+        "decision_cutoff_at": payload.get("decision_cutoff_at"),
         "terminal": True,
     }
 
@@ -772,6 +791,110 @@ def _tail(text: str, limit: int = 6000) -> str:
     return text[-limit:] if len(text) > limit else text
 
 
+def _verified_zero_eligible_snapshot_cohort(cohort: object) -> bool:
+    """只接受完整、分類計數一致且 canonical hash 相符的零入選 cohort。"""
+    if not isinstance(cohort, Mapping):
+        return False
+    if cohort.get("schema_version") != "scheduled-recommendation-snapshot-cohort.v1":
+        return False
+
+    def symbol_set(field: str) -> set[str] | None:
+        values = cohort.get(field)
+        if not isinstance(values, list) or any(
+            type(value) is not str or not value.strip() or value != value.strip()
+            for value in values
+        ):
+            return None
+        if values != sorted(set(values)):
+            return None
+        return set(values)
+
+    requested = symbol_set("requested_symbols")
+    eligible = symbol_set("eligible_symbols")
+    missing = symbol_set("missing_symbols")
+    degraded = symbol_set("degraded_symbols")
+    excluded = symbol_set("excluded_symbols")
+    if (
+        requested is None
+        or not requested
+        or eligible != set()
+        or missing is None
+        or degraded is None
+        or excluded is None
+    ):
+        return False
+
+    counts = {
+        name: cohort.get(f"{name}_count")
+        for name in ("requested", "eligible", "missing", "degraded", "excluded")
+    }
+    if any(type(value) is not int or value < 0 for value in counts.values()):
+        return False
+    if (
+        counts["requested"] != len(requested)
+        or counts["eligible"] != 0
+        or counts["missing"] != len(missing)
+        or counts["degraded"] != len(degraded)
+        or counts["excluded"] != len(excluded)
+    ):
+        return False
+    if (
+        missing & degraded
+        or missing & excluded
+        or degraded & excluded
+        or missing | degraded | excluded != requested
+    ):
+        return False
+
+    coverage = cohort.get("coverage_by_symbol")
+    if (
+        not isinstance(coverage, Mapping)
+        or set(coverage) != requested
+        or any(not isinstance(value, Mapping) for value in coverage.values())
+    ):
+        return False
+    for field in (
+        "eligible_definition",
+        "missing_definition",
+        "degraded_definition",
+        "excluded_definition",
+    ):
+        if type(cohort.get(field)) is not str or not cohort[field].strip():
+            return False
+
+    supplied_hash = cohort.get("cohort_hash")
+    if not _is_sha256_text(supplied_hash):
+        return False
+    body = dict(cohort)
+    body.pop("cohort_hash", None)
+    expected_hash = "sha256:" + hashlib.sha256(
+        json.dumps(
+            body,
+            ensure_ascii=False,
+            sort_keys=True,
+            separators=(",", ":"),
+        ).encode("utf-8")
+    ).hexdigest()
+    return supplied_hash == expected_hash
+
+
+def _snapshot_no_work_terminal_eligible(
+    snapshot_status: Mapping[str, Any] | None,
+    *,
+    explicit_symbols: Sequence[str],
+    snapshot_binding_ready: bool,
+) -> bool:
+    """確認自動 cohort 為零入選且仍綁定本次 snapshot invocation。"""
+    return (
+        not explicit_symbols
+        and snapshot_binding_ready
+        and isinstance(snapshot_status, Mapping)
+        and _verified_zero_eligible_snapshot_cohort(
+            snapshot_status.get("snapshot_cohort")
+        )
+    )
+
+
 def _snapshot_child_payload_from_stdout(
     raw_stdout: bytes,
 ) -> tuple[dict[str, Any] | None, str | None]:
@@ -824,10 +947,11 @@ def _snapshot_child_payload_from_stdout(
         eligible_symbols = cohort.get("eligible_symbols")
         if (
             not isinstance(eligible_symbols, list)
-            or not eligible_symbols
             or any(type(symbol) is not str or not symbol.strip() for symbol in eligible_symbols)
         ):
             return None, "snapshot_child_stdout_cohort_symbols_invalid"
+        if not eligible_symbols and not _verified_zero_eligible_snapshot_cohort(cohort):
+            return None, "snapshot_child_stdout_zero_eligible_cohort_invalid"
     return payload, None
 
 
@@ -860,6 +984,46 @@ def _official_child_payload_from_stdout(
     if any(type(payload.get(key)) is not str or not payload[key].strip() for key in required_text):
         return None, "official_child_stdout_publication_binding_missing"
     return payload, None
+
+
+def _post_close_learning_payload_from_stdout(raw_stdout: bytes) -> dict[str, Any]:
+    """讀取隔離 G9 research receipt；formal PIT／training 必須明確未執行。"""
+    try:
+        text = raw_stdout.decode("utf-8")
+    except UnicodeDecodeError as exc:
+        raise ValueError("G9 post-close child stdout is not UTF-8") from exc
+    decoder = json.JSONDecoder()
+    position = 0
+    matches: list[dict[str, Any]] = []
+    while position < len(text):
+        start = text.find("{", position)
+        if start < 0:
+            break
+        try:
+            value, end = decoder.raw_decode(text, start)
+        except json.JSONDecodeError:
+            position = start + 1
+            continue
+        position = end
+        if isinstance(value, dict) and value.get("source_policy") == RESEARCH_POST_CLOSE_POLICY:
+            matches.append(value)
+    if len(matches) != 1:
+        raise ValueError("G9 post-close child stdout is missing or ambiguous")
+    payload = matches[0]
+    lane = payload.get("after_close_research_entry")
+    if (
+        payload.get("status") != "passed_with_warnings"
+        or payload.get("formal_pit") is not False
+        or payload.get("promotion_eligible") is not False
+        or not isinstance(lane, Mapping)
+        or lane.get("source_policy") != RESEARCH_POST_CLOSE_POLICY
+        or lane.get("status") not in {"planned", "observed"}
+        or payload.get("formal_run_status") != "not_run_by_policy"
+        or payload.get("formal_training_performed") is not False
+        or payload.get("gross_return_no_cost") is not True
+    ):
+        raise ValueError("G9 post-close child did not preserve its isolated T+1 contract")
+    return payload
 
 
 def _unique_json_object(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
@@ -1345,6 +1509,15 @@ def _run_child(
                     f"snapshot_child_stdout_artifact_invalid:{type(exc).__name__}"
                 )
         child_status_source = "invocation_stdout_json"
+    elif name == "recommendation_learning" and (
+        "--current-observed-source-policy" in arguments
+    ):
+        child_status_source = "invocation_stdout_json"
+        try:
+            child_status = _post_close_learning_payload_from_stdout(stdout_bytes)
+        except (TypeError, ValueError) as exc:
+            child_status = None
+            snapshot_receipt_error = f"post_close_learning_stdout_invalid:{type(exc).__name__}"
     else:
         child_status = _read_json(status_file)
     child_status_name = (
@@ -1695,6 +1868,26 @@ def main(argv: list[str] | None = None) -> int:
     current_observed_source_output_root = configured_current_source_root.expanduser().resolve()
     source_db = (args.source_db or data_root / "sqlite" / "twstock.db").expanduser().resolve()
     decision_date = datetime.now(TAIPEI).date().isoformat()
+    mode_fields = research_policy_fields(
+        args.source_policy,
+        decision_date=date.fromisoformat(decision_date) if args.source_policy else None,
+    )
+    if args.source_policy == RESEARCH_POST_CLOSE_POLICY:
+        try:
+            require_research_after_cutoff(
+                datetime.now(TAIPEI), date.fromisoformat(decision_date)
+            )
+        except ValueError as exc:
+            print(json.dumps({
+                "schema_version": "daily-recommendation-learning-pipeline.v1",
+                "task": TASK_NAME,
+                "status": "blocked",
+                "reason": str(exc),
+                **mode_fields,
+                "formal_order_allowed": False,
+                "shadow_only": True,
+            }, ensure_ascii=False, sort_keys=True))
+            return 2
     run_root = output_root / "scheduled" / "recommendation_calibration_learning"
     status_path = run_root / "latest_status.json"
     log_path = run_root / f"{decision_date.replace('-', '')}_pipeline.log"
@@ -1742,6 +1935,7 @@ def main(argv: list[str] | None = None) -> int:
     )
     payload["pipeline_timeout_seconds"] = args.pipeline_timeout_seconds
     payload["current_observed_wait_max_seconds"] = args.current_observed_wait_max_seconds
+    payload.update(mode_fields)
     _write_json(status_path, payload)
 
     pipeline_deadline = time.monotonic() + args.pipeline_timeout_seconds
@@ -1810,6 +2004,7 @@ def main(argv: list[str] | None = None) -> int:
                 source_db=source_db,
                 calendar_cache_path=args.calendar_cache_path,
                 temporary_closure_path=args.temporary_closure_path,
+                source_policy=args.source_policy,
             )
             # The wait must leave one bounded child slot for Quick, one for
             # learning, and the existing terminal receipt flush reserve.
@@ -1841,6 +2036,7 @@ def main(argv: list[str] | None = None) -> int:
                 max_wait_seconds=bounded_wait_seconds,
                 poll_seconds=float(args.current_observed_wait_poll_seconds),
                 progress_callback=save_dependency_wait_progress,
+                source_policy=args.source_policy,
             )
             if isinstance(source_cycle_result, CurrentObservedRawCyclePin):
                 source_cycle_pin = source_cycle_result
@@ -2239,6 +2435,11 @@ def main(argv: list[str] | None = None) -> int:
                     else False
                 )
             )
+            snapshot_no_work = _snapshot_no_work_terminal_eligible(
+                snapshot_status,
+                explicit_symbols=args.symbols,
+                snapshot_binding_ready=snapshot_binding_ready,
+            )
             if (
                 snapshot_step.get("status") not in acceptable_snapshot_statuses
                 or not isinstance(snapshot_status, Mapping)
@@ -2261,6 +2462,36 @@ def main(argv: list[str] | None = None) -> int:
                         "status": "blocked",
                         "reason": "exact_current_observed_g6_cycle_not_available",
                         "raw_cycle_dependency": source_cycle_step,
+                    }
+                elif snapshot_no_work:
+                    reason = "verified_snapshot_has_zero_eligible_symbols"
+                    payload["warnings"].append(
+                        "recommendation_learning_not_started_no_eligible_symbols"
+                    )
+                    payload["steps"]["recommendation_learning"] = {
+                        "status": "no_work",
+                        "reason": reason,
+                        "requested_count": coverage.get("requested_count"),
+                        "eligible_count": 0,
+                        "snapshot_result_id": snapshot_result_id,
+                        "snapshot_cohort_hash": snapshot_cohort_hash,
+                        "snapshot_invocation_output_sha256": (
+                            snapshot_invocation_output_sha256
+                        ),
+                        "snapshot_invocation_output_path": (
+                            snapshot_invocation_output_path
+                        ),
+                        "current_observed_g6_raw_run_id": source_cycle_pin.raw_run_id,
+                        "current_observed_g6_terminal_sha256": (
+                            source_cycle_pin.terminal_sha256
+                        ),
+                    }
+                    payload["learning_latest_status"] = {
+                        "status": "not_started_no_work",
+                        "reason": reason,
+                        "run_id": run_id,
+                        "snapshot_result_id": snapshot_result_id,
+                        "snapshot_cohort_hash": snapshot_cohort_hash,
                     }
                 else:
                     learning_arguments = _learning_child_arguments(
@@ -2385,8 +2616,21 @@ def main(argv: list[str] | None = None) -> int:
     payload["warnings"] = list(dict.fromkeys(str(item) for item in payload["warnings"]))
     payload["blockers"] = list(dict.fromkeys(str(item) for item in payload["blockers"]))
     learning_step = payload["steps"].get("recommendation_learning")
-    if not payload["blockers"] and isinstance(learning_step, Mapping) and learning_step.get("status") in {"passed", "passed_with_warnings"}:
-        payload["status"] = "passed_with_warnings" if payload["warnings"] else "passed"
+    learning_no_work = (
+        isinstance(learning_step, Mapping)
+        and learning_step.get("status") == "no_work"
+        and learning_step.get("reason") == "verified_snapshot_has_zero_eligible_symbols"
+    )
+    learning_succeeded = (
+        isinstance(learning_step, Mapping)
+        and learning_step.get("status") in {"passed", "passed_with_warnings"}
+    )
+    if not payload["blockers"] and (learning_succeeded or learning_no_work):
+        payload["status"] = (
+            "passed_with_warnings"
+            if payload["warnings"] or learning_no_work
+            else "passed"
+        )
     else:
         payload["status"] = "failed"
     payload["completed_at"] = datetime.now(TAIPEI).isoformat(timespec="seconds")

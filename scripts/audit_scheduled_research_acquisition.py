@@ -103,15 +103,48 @@ def audit_monthly(quick_path: Path, *, now: datetime) -> dict[str, Any]:
     manifest, manifest_sha = _object(_member(root, result["candidate_manifest_file"]))
     if manifest_sha != result.get("candidate_manifest_sha256"):
         raise ValueError("monthly_manifest_hash_mismatch")
-    if manifest.get("schema_version") != "monthly-revenue-research-candidate.v1" or manifest.get("status") != "research_only_candidate_created":
+    manifest_status = manifest.get("status")
+    if (
+        manifest.get("schema_version") != "monthly-revenue-research-candidate.v1"
+        or manifest_status
+        not in {
+            "research_only_candidate_created",
+            "research_observation_only_created",
+        }
+    ):
         raise ValueError("monthly_manifest_schema_mismatch")
     if manifest.get("run_id") != result.get("run_id") or manifest.get("candidate_period") != result.get("candidate_period"):
         raise ValueError("monthly_capture_manifest_identity_mismatch")
-    for flag in ("auto_apply", "formal_apply_authorized", "historical_pit_credit", "writes_formal_data", "writes_formal_database"):
+    for flag in (
+        "auto_apply",
+        "owner_acceptance",
+        "formal_apply_authorized",
+        "historical_pit_credit",
+        "writes_formal_data",
+        "writes_formal_database",
+    ):
         if manifest.get(flag) is not False:
             raise ValueError("monthly_qualification_boundary_changed:" + flag)
+    if manifest_status == "research_observation_only_created":
+        units = manifest.get("units")
+        if (
+            manifest.get("availability_status")
+            != "not_emitted_no_issuer_period_announcement_evidence"
+            or manifest.get("availability_row_count") != 0
+            or not isinstance(units, dict)
+            or units.get("source_api_unit_explicit") is not False
+            or units.get("formal_unit_contract_accepted") is not False
+            or units.get("source_fields_preserved_without_conversion") is not True
+        ):
+            raise ValueError("monthly_observation_only_contract_changed")
     readback = manifest.get("readback")
-    if not isinstance(readback, dict):
+    if (
+        not isinstance(readback, dict)
+        or (
+            manifest_status == "research_observation_only_created"
+            and readback.get("status") != "verified"
+        )
+    ):
         raise ValueError("monthly_readback_missing")
     files = readback.get("files")
     required = {manifest.get("candidate_file"), manifest.get("availability_file"), "source/capture_run.json", "full_source_scope_manifest.json", "source/twse.json", "source/tpex.json"}

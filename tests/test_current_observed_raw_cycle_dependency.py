@@ -420,6 +420,7 @@ def test_source_date_resolution_uses_shared_cutoff_and_verified_calendar(
             *,
             include_reference: bool,
             allow_online_probe: bool,
+            observation_clock: object,
         ) -> list[dict[str, object]]:
             assert count == 1
             assert include_reference is True
@@ -485,6 +486,7 @@ def test_producer_to_waiter_date_matrix_accepts_exact_completed_source_session(
             *,
             include_reference: bool,
             allow_online_probe: bool,
+            observation_clock: object,
         ) -> list[dict[str, object]]:
             assert reference_date == calendar_end
             assert count == 1 and include_reference and not allow_online_probe

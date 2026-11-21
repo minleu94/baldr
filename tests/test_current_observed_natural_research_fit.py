@@ -883,6 +883,26 @@ def test_fit_receipt_reverification_threads_explicit_custody_port(monkeypatch):
     assert refs and rows
 
 
+def test_after_close_capture_cannot_create_current_observed_outcome(monkeypatch, tmp_path):
+    from ml_module import recommendation_calibration_evidence as evidence
+    from ml_module import recommendation_natural_outcome_service as outcome
+    from tests.test_recommendation_natural_outcomes_current_observed_batches import (
+        _v2_capture, _write_capture, CAPTURE_DATE,
+    )
+    capture = _v2_capture(17)
+    capture_path = _write_capture(tmp_path, capture)
+    monkeypatch.setattr(evidence, "verify_current_observed_input_capture", lambda *_a, **_k: dict(capture))
+    service = outcome.RecommendationNaturalOutcomeService.__new__(outcome.RecommendationNaturalOutcomeService)
+    receipt_path = tmp_path / "recommendation_learning" / "current_observed_outcomes" / CAPTURE_DATE.isoformat() / "clock.json"
+    receipt = service.build_current_observed_outcomes_for_capture(
+        capture_path, required_source_contract={}, evaluation_at=datetime.now(timezone.utc), output_path=receipt_path,
+    )
+    assert receipt["status"] == "blocked"
+    assert receipt["reason"] == "current_observed_input_capture_verification_failed"
+    assert any("same-day close precedes" in item for item in receipt["diagnostics"])
+    assert not receipt["outcomes"]
+
+
 def test_outcome_builder_and_readback_thread_custody_port(monkeypatch, tmp_path):
     """原有 bounded market/session fixture；僅驗新的 port 傳遞與缺口拒絕。"""
     from ml_module import recommendation_calibration_evidence as evidence
@@ -890,6 +910,8 @@ def test_outcome_builder_and_readback_thread_custody_port(monkeypatch, tmp_path)
     from tests.test_recommendation_natural_outcomes_current_observed_batches import (
         _v2_capture, _write_capture, _run_loader, CAPTURE_DATE,
     )
+    # 這個 fixture 專測 custody port 傳遞；合成盤後時鐘由時序守衛專測覆蓋。
+    monkeypatch.setattr(evidence, "require_current_observed_causal_entry", lambda _capture: None)
     capture = _v2_capture(17)
     capture_path = _write_capture(tmp_path, capture)
     seen = []

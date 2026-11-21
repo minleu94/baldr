@@ -614,6 +614,7 @@ class RecommendationNaturalOutcomeService:
         capture: dict[str, Any] = {}
         try:
             from ml_module.recommendation_calibration_evidence import (
+                require_current_observed_causal_entry,
                 verify_current_observed_input_capture,
             )
 
@@ -629,6 +630,7 @@ class RecommendationNaturalOutcomeService:
             if not isinstance(capture_value, Mapping):
                 raise ValueError("current-observed input capture verifier returned no payload")
             capture = dict(capture_value)
+            require_current_observed_causal_entry(capture)
             self._validate_current_observed_input_capture(
                 capture,
                 capture_file_sha256=capture_file_sha256,
@@ -5100,7 +5102,7 @@ def verify_current_observed_outcome_receipt(
     if capture_sha256 != payload.get("capture_sha256"):
         raise ValueError("current-observed outcome input capture file hash mismatch")
 
-    from ml_module.recommendation_calibration_evidence import verify_current_observed_input_capture
+    from ml_module.recommendation_calibration_evidence import require_current_observed_causal_entry, verify_current_observed_input_capture
 
     capture_options: dict[str, Any] = {
         "expected_sha256": capture_sha256,
@@ -5113,6 +5115,7 @@ def verify_current_observed_outcome_receipt(
     if not isinstance(capture_value, Mapping):
         raise ValueError("current-observed input capture verifier returned no payload")
     capture = dict(capture_value)
+    require_current_observed_causal_entry(capture)
     expected_receipt_schema = (
         "recommendation-current-observed-natural-outcome-receipt.v2"
         if capture.get("schema_version") == "recommendation-current-observed-input-capture.v2"

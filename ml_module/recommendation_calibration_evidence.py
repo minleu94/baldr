@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import base64
 from dataclasses import dataclass
-from datetime import date, datetime, timezone
+from datetime import date, datetime, time, timezone
 from decimal import Decimal, InvalidOperation
 import hashlib
 import json
@@ -2581,6 +2581,22 @@ def _verify_current_observed_source_contract_binding(
                     "current-observed capture row differs from frozen feature values or source lineage"
                 )
     return contract_payload
+
+
+def require_current_observed_causal_entry(capture: Mapping[str, Any]) -> None:
+    """舊同日收盤起算契約只接受收盤前已凍結的研究輸入。"""
+    try:
+        captured = datetime.fromisoformat(str(capture.get("captured_at") or "").replace("Z", "+00:00"))
+        decision = date.fromisoformat(str(capture.get("decision_date") or ""))
+        if captured.tzinfo is None or captured.utcoffset() is None:
+            raise ValueError("capture clock is naive")
+        close = datetime.combine(decision, time(13, 30), tzinfo=ZoneInfo("Asia/Taipei"))
+        if captured.astimezone(ZoneInfo("Asia/Taipei")).date() != decision:
+            raise ValueError("capture date differs from decision")
+    except (TypeError, ValueError, OverflowError) as exc:
+        raise ValueError("current-observed capture clock cannot establish entry order") from exc
+    if captured.astimezone(timezone.utc) >= close.astimezone(timezone.utc):
+        raise ValueError("same-day close precedes current-observed research capture")
 
 
 def verify_current_observed_input_capture(

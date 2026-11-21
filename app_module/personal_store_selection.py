@@ -42,7 +42,10 @@ def resolve_personal_store_selection(config: Any) -> PersonalStoreSelection:
     root = getattr(config, "personal_store_root", None)
     raw_mode = getattr(config, "personal_store_mode", None)
     output = Path(config.output_root)
-    market = Path(getattr(config, "db_file", Path(config.data_root) / "sqlite" / "twstock.db"))
+    market_db = getattr(config, "db_file", None)
+    if market_db is None:
+        market_db = Path(config.data_root) / "sqlite" / "twstock.db"
+    market = Path(market_db)
     if root is None and raw_mode is None:
         return PersonalStoreSelection(PersonalStoreMode.LEGACY_COMPAT, None, output, market)
     if root is None or raw_mode is None:

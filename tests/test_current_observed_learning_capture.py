@@ -74,7 +74,7 @@ def _pins(
 
 
 def _open_session_evidence(day: date, tmp_path: Path) -> dict[str, object]:
-    from data_module.official_trading_calendar import OfficialTradingCalendar
+    from data_module.official_trading_calendar import CalendarObservationClock, OfficialTradingCalendar
     from data_module.official_trading_calendar_cache import (
         build_twse_calendar_cache,
         write_twse_calendar_cache,
@@ -115,7 +115,13 @@ def _open_session_evidence(day: date, tmp_path: Path) -> dict[str, object]:
         tmp_path / "unused-market.sqlite",
         calendar_cache_path=cache_dir,
     )
-    evidence = calendar.evidence_for(day)
+    with calendar.read_operation(
+        observation_clock=CalendarObservationClock.historical_as_of(
+            datetime.combine(day, datetime.min.time(), tzinfo=timezone.utc)
+        ),
+        allow_online_probe=False,
+    ) as operation:
+        evidence = operation.evidence_for(day)
     assert evidence["mode"] == "hash_bound_official_calendar_cache"
     return evidence
 
@@ -691,17 +697,16 @@ def test_daily_main_rule_only_pointer_allows_current_capture_but_blocks_formal_l
 ) -> None:
     from types import SimpleNamespace
     import scripts.scheduled.run_daily_recommendation_learning as daily_learning
-    import scripts.scheduled.personal_h20_daily_hook as personal_hook
 
     personal_calls = []
 
-    def _personal_dispatch(config_path, binding, **kwargs):
-        # 原 entry 尚未保存時就已進入此獨立 port；不呼真模型或 fit。
+    def _personal_dispatch(**kwargs):
+        # 中央母體是獨立 lane，不呼真模型或 fit。
         assert capture_calls == []
-        personal_calls.append((config_path, kwargs))
+        personal_calls.append(kwargs)
         return {"status": "synthetic_port_received", "effective_model_run": False}
 
-    monkeypatch.setattr(personal_hook, "run_personal_h20_for_current_cycle", _personal_dispatch)
+    monkeypatch.setattr(daily_learning, "_run_personal_h20_central_natural_lane", _personal_dispatch)
 
     monkeypatch.setattr(
         daily_learning,
@@ -843,8 +848,8 @@ def test_daily_main_rule_only_pointer_allows_current_capture_but_blocks_formal_l
     assert len(current_source_calls) == 1
     assert len(personal_calls) == int(personal_enabled)
     if personal_enabled:
-        assert personal_calls[0][1]["expected_raw_run_id"] == "raw-current-20261005"
-        assert payload["live_capture"]["current_observed_input_capture"]["personal_h20_daily"]["status"] == "synthetic_port_received"
+        assert personal_calls[0]["expected_raw_run_id"] == "raw-current-20261005"
+        assert payload["personal_h20_natural_lane"]["status"] == "synthetic_port_received"
     assert current_source_calls[0]["canonical_output_root"] == canonical_raw_output_root.resolve()
     assert current_source_calls[0]["expected_raw_run_id"] == "raw-current-20261005"
     assert current_source_calls[0]["expected_cycle_terminal_path"] == (
@@ -1233,13 +1238,13 @@ def test_current_feature_snapshot_requires_exact_waited_g6_identity(tmp_path: Pa
     [
         (
             date(2026, 10, 5),
-            datetime(2026, 10, 5, 11, 29, tzinfo=timezone.utc),
+            datetime(2026, 10, 5, 12, 19, tzinfo=timezone.utc),
             "2026-10-02",
             "2026-10-02",
         ),
         (
             date(2026, 10, 5),
-            datetime(2026, 10, 5, 11, 31, tzinfo=timezone.utc),
+            datetime(2026, 10, 5, 12, 21, tzinfo=timezone.utc),
             "2026-10-05",
             "2026-10-02",
         ),
@@ -1252,13 +1257,13 @@ def test_current_feature_snapshot_requires_exact_waited_g6_identity(tmp_path: Pa
         # The Pacific cutoff is PST after the November DST transition.
         (
             date(2026, 11, 2),
-            datetime(2026, 11, 2, 12, 29, tzinfo=timezone.utc),
+            datetime(2026, 11, 2, 12, 19, tzinfo=timezone.utc),
             "2026-10-30",
             "2026-10-30",
         ),
         (
             date(2026, 11, 2),
-            datetime(2026, 11, 2, 12, 31, tzinfo=timezone.utc),
+            datetime(2026, 11, 2, 12, 21, tzinfo=timezone.utc),
             "2026-11-02",
             "2026-10-30",
         ),
@@ -1303,7 +1308,7 @@ def test_g6_source_date_respects_official_closure_after_cutoff(tmp_path: Path) -
 
     cache_dir = tmp_path / "official" / "calendar"
     cache_dir.mkdir(parents=True)
-    captured_at = datetime.now(timezone.utc) - timedelta(minutes=30)
+    captured_at = datetime(2026, 10, 4, 0, 0, tzinfo=timezone.utc)
     raw_response = json.dumps(
         [
             {
@@ -1352,6 +1357,29 @@ def test_g6_source_date_fails_closed_when_official_calendar_is_missing(tmp_path:
             observed_at=datetime(2026, 10, 5, 11, 31, tzinfo=timezone.utc),
             source_db=tmp_path / "calendar-only.sqlite",
             calendar_cache_path=missing_calendar,
+            temporary_closure_path=None,
+        )
+
+
+def test_g6_date_resolution_rejects_calendar_captured_after_observation(tmp_path: Path) -> None:
+    from data_module.official_trading_calendar_cache import build_twse_calendar_cache, write_twse_calendar_cache
+
+    cache_dir = tmp_path / "official" / "calendar"
+    cache_dir.mkdir(parents=True)
+    observed = datetime(2026, 10, 5, 12, 21, tzinfo=timezone.utc)
+    captured = observed + timedelta(minutes=1)
+    raw = json.dumps([{"Date": "1150101", "Name": "New Year's Day",
+                       "Weekday": "Thursday", "Description": "Market closed"}]).encode()
+    cache = build_twse_calendar_cache(
+        calendar_year=2026, raw_response=raw, requested_at=captured - timedelta(seconds=1),
+        captured_at=captured, response_status=200,
+        response_url="https://openapi.twse.com.tw/v1/holidaySchedule/holidaySchedule?queryYear=115",
+    )
+    write_twse_calendar_cache(cache_dir / "twse_holiday_schedule_2026_fixture.json", cache, allowed_root=tmp_path)
+    with pytest.raises(RuntimeError, match="official trading calendar unresolved"):
+        _resolve_current_observed_learning_dates(
+            decision_date=date(2026, 10, 5), observed_at=observed,
+            source_db=tmp_path / "calendar-only.sqlite", calendar_cache_path=cache_dir,
             temporary_closure_path=None,
         )
 
@@ -1406,6 +1434,7 @@ def _current_outcome_fixture() -> tuple[dict[str, object], dict[str, object]]:
         "capture_id": "capture-20260901-a",
         "capture_sha256": "sha256:" + "b" * 64,
         "decision_date": "2026-09-01",
+        "captured_at": "2026-09-01T12:00:00+08:00",
         "rows": [capture_row],
         "fixed_round_trip_cost_bp": 80,
         "cost_scenario": scenario.metadata(),
@@ -1455,6 +1484,42 @@ def _current_outcome_fixture() -> tuple[dict[str, object], dict[str, object]]:
         "outcomes": [outcome_row],
     }
     return capture, outcome
+
+
+@pytest.mark.parametrize("captured_at", [
+    "2026-09-01T13:30:00+08:00",
+    "2026-09-01T21:10:00+08:00",
+    "2026-09-01T13:29:00",
+    "",
+])
+def test_current_observed_outcome_rejects_unproven_or_after_close_capture(captured_at: str) -> None:
+    capture, outcome = _current_outcome_fixture()
+    capture["captured_at"] = captured_at
+    with pytest.raises(ValueError, match="entry order|close precedes"):
+        _current_observed_outcome_samples(
+            capture=capture, outcome=outcome, training_as_of=date(2026, 10, 3),
+            feature_count=len(capture["rows"][0]["feature_values"]),
+        )
+
+
+def test_after_close_current_input_is_not_saved_with_same_day_close(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import scripts.scheduled.run_daily_recommendation_learning as learning
+    monkeypatch.setattr(learning, "_capture_source_contract_binding", lambda _audit: (
+        {"binding_mode": "current_observed", "current_observed_feature_snapshot": {
+            "schema_version": learning.CURRENT_OBSERVED_FEATURE_SNAPSHOT_V1,
+            "entry_observation": {"status": "captured"},
+        }}, None,
+    ))
+    result = learning._persist_current_observed_input_capture(
+        output_root=tmp_path, source_contract_audit={}, decision_date=date(2026, 9, 1),
+        captured_at=datetime(2026, 9, 1, 21, 10, tzinfo=TAIPEI),
+        cost_scenario=None, fixed_round_trip_cost_bp=None,
+    )
+    assert result["status"] == "pending"
+    assert result["reason"] == "same_day_close_precedes_research_capture"
+    assert not list(tmp_path.iterdir())
 
 
 def test_verified_current_observed_outcome_becomes_only_null_baseline_research_sample() -> None:

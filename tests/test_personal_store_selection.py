@@ -36,6 +36,14 @@ def test_legacy_readonly_selection_never_has_writer(tmp_path):
     assert not config.data_root.exists()
 
 
+def test_explicit_market_db_path_does_not_require_data_root():
+    config = SimpleNamespace(db_file="C:/isolated/market.sqlite", output_root="C:/isolated/output")
+
+    selected = resolve_personal_store_selection(config)
+
+    assert selected.market_db_path.as_posix() == "C:/isolated/market.sqlite"
+
+
 @pytest.mark.parametrize("root,mode", [(None,"personal"),("selected",None),("selected","invented")])
 def test_partial_selection_fails_before_config_creates_directories(tmp_path, root, mode):
     with pytest.raises(PersonalStoreRouteError):

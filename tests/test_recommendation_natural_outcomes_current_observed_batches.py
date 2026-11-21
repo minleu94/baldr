@@ -695,6 +695,8 @@ def test_v2_public_builder_blocks_failed_or_inconsistent_shard_with_zero_rows(
     wrong_scope_ordinal: int | None,
     missing_hash_ordinal: int | None,
 ) -> None:
+    # 此測試只覆核分批 source 失敗，不以合成時鐘驗證時序守衛。
+    monkeypatch.setattr(evidence, "require_current_observed_causal_entry", lambda _capture: None)
     capture = _v2_capture(symbol_count)
     capture_path = _write_capture(tmp_path, capture)
     monkeypatch.setattr(
@@ -854,6 +856,8 @@ def test_v2_receipt_round_trip_and_batch_tampering_are_detected(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    # 此合成 fixture 用來測試 receipt/hash；時序守衛另有不繞過的測試。
+    monkeypatch.setattr(evidence, "require_current_observed_causal_entry", lambda _capture: None)
     capture = _v2_capture(17)
     capture_path = _write_capture(tmp_path, capture)
     monkeypatch.setattr(

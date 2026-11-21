@@ -388,6 +388,17 @@ def test_scheduled_outcome_port_forwards_operation_resolver(
     assert "source_binding_verifier" in received
 
 
+def test_personal_input_port_rejects_after_close_legacy_capture(monkeypatch, tmp_path: Path) -> None:
+    from ml_module import recommendation_calibration_evidence as evidence
+    from scripts.scheduled.run_personal_current_observed_h20_daily import _input_port
+
+    monkeypatch.setattr(evidence, "verify_current_observed_input_capture", lambda *_args, **_kwargs: {
+        "decision_date": "2026-10-05", "captured_at": "2026-10-05T21:00:00+08:00",
+    })
+    with pytest.raises(ValueError, match="same-day close precedes"):
+        _input_port(tmp_path / "capture.json", "sha256:" + "a" * 64)
+
+
 def test_saved_outcome_receipt_reverifies_source_through_same_private_copy(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -402,6 +413,10 @@ def test_saved_outcome_receipt_reverifies_source_through_same_private_copy(
         verify_current_observed_outcome_receipt,
     )
     from tests import test_recommendation_natural_outcomes_current_observed_batches as fixtures
+
+    # 專測 SQLite 私有副本讀回，合成 fixture 的盤後時序由獨立測試檢查。
+    real_causal_check = evidence.require_current_observed_causal_entry
+    monkeypatch.setattr(evidence, "require_current_observed_causal_entry", lambda _capture: None)
 
     database_path = tmp_path / "pinned-current.sqlite"
     original_write_bytes = Path.write_bytes
@@ -444,6 +459,12 @@ def test_saved_outcome_receipt_reverifies_source_through_same_private_copy(
         output_path=output_path,
     )
     assert receipt["status"] == "matured"
+    with monkeypatch.context() as causal_guard:
+        causal_guard.setattr(evidence, "require_current_observed_causal_entry", real_causal_check)
+        with pytest.raises(ValueError, match="same-day close precedes"):
+            verify_current_observed_outcome_receipt(
+                output_path, expected_sha256=receipt["receipt_file_sha256"], capture_path=capture_path,
+            )
 
     database_sha256 = _sha256_file(database_path)
     assert values["snapshot"]["snapshot_database_path"] == str(database_path.resolve())

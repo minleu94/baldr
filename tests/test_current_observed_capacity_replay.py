@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import base64
 from copy import deepcopy
-from datetime import date, datetime, timedelta, timezone
+from datetime import date, datetime, time, timedelta, timezone
 import hashlib
 import json
 from pathlib import Path
@@ -22,8 +22,8 @@ from ml_module.recommendation_cost_scenario import build_legacy_cost_scenario
 TAIPEI = ZoneInfo("Asia/Taipei")
 DECISION_DATE = date(2026, 10, 5)
 DECISION_DATE_TEXT = DECISION_DATE.isoformat()
-OBSERVED_AT = datetime(2026, 10, 5, 20, 0, tzinfo=TAIPEI)
-CAPTURED_AT = datetime(2026, 10, 5, 20, 1, tzinfo=TAIPEI)
+OBSERVED_AT = datetime(2026, 10, 5, 21, 0, tzinfo=TAIPEI)
+CAPTURED_AT = datetime(2026, 10, 5, 21, 1, tzinfo=TAIPEI)
 
 
 def _sha256_file(path: Path) -> str:
@@ -315,14 +315,18 @@ def _fixture(
         },
     }
     learning_output_root = tmp_path.parent / f"l-{hashlib.sha256(str(tmp_path).encode()).hexdigest()[:8]}"
-    persisted = daily_learning._persist_current_observed_input_capture(
+    # 僅建立舊格式封存 fixture，供 capacity/custody 的讀回測試；
+    # 真實盤後寫入須被獨立時序守衛拒絕，不因此 fixture 授自然資格。
+    with monkeypatch.context() as legacy_fixture:
+        legacy_fixture.setattr(daily_learning, "_CURRENT_RESEARCH_MARKET_CLOSE", time(23, 59))
+        persisted = daily_learning._persist_current_observed_input_capture(
         output_root=learning_output_root,
         source_contract_audit=audit,
         decision_date=DECISION_DATE,
         captured_at=CAPTURED_AT,
         cost_scenario=build_legacy_cost_scenario(80),
         fixed_round_trip_cost_bp=80,
-    )
+        )
     assert persisted.get("status") == "captured", str(persisted.get("diagnostic") or persisted)
     capture_path = Path(str(persisted["capture_path"]))
     captured = dict(

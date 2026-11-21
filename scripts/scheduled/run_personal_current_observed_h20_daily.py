@@ -144,7 +144,7 @@ def _input_port(
     *,
     read_session_resolver: SQLiteReadSessionResolver | None = None,
 ) -> Mapping[str, Any]:
-    from ml_module.recommendation_calibration_evidence import verify_current_observed_input_capture
+    from ml_module.recommendation_calibration_evidence import require_current_observed_causal_entry, verify_current_observed_input_capture
     from app_module.recommendation.scheduled_snapshot_source_custody import verify_scheduled_snapshot_source_binding_artifacts
     options: dict[str, Any] = {
         "expected_sha256": pin,
@@ -152,7 +152,9 @@ def _input_port(
     }
     if read_session_resolver is not None:
         options["read_session_resolver"] = read_session_resolver
-    return verify_current_observed_input_capture(path, **options)
+    capture = verify_current_observed_input_capture(path, **options)
+    require_current_observed_causal_entry(capture)
+    return capture
 
 
 def _outcome_port(

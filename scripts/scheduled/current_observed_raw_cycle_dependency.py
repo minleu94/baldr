@@ -29,8 +29,15 @@ from data_module.current_observed_capacity_eligibility import (
     classify_current_observed_raw_status,
     current_stock_research_capacity_passed,
 )
-from data_module.official_trading_calendar import OfficialTradingCalendar
+from data_module.official_trading_calendar import CalendarObservationClock, OfficialTradingCalendar
 from data_module.market_session_policy import resolve_project_market_session_boundary
+from data_module.research_post_close_2100_t1 import (
+    SOURCE_POLICY as RESEARCH_POST_CLOSE_POLICY,
+    cutoff_at as research_cutoff_at,
+    policy_fields as research_policy_fields,
+    require_after_cutoff as require_research_after_cutoff,
+    validate_terminal_binding as validate_research_terminal_binding,
+)
 
 
 TAIPEI = ZoneInfo("Asia/Taipei")
@@ -62,9 +69,12 @@ class CurrentObservedRawCyclePin:
     wait_completed_at: str
     wait_deadline_at: str
     wait_seconds: float
+    source_policy: str | None = None
+    decision_date: str | None = None
+    decision_cutoff_at: str | None = None
 
     def learning_arguments(self, *, source_output_root: Path) -> list[str]:
-        return [
+        arguments = [
             "--current-observed-source-output-root",
             str(source_output_root),
             "--current-observed-expected-raw-run-id",
@@ -74,9 +84,12 @@ class CurrentObservedRawCyclePin:
             "--current-observed-expected-cycle-terminal-sha256",
             self.terminal_sha256,
         ]
+        if self.source_policy is not None:
+            arguments.extend(["--current-observed-source-policy", self.source_policy])
+        return arguments
 
     def as_step(self) -> dict[str, Any]:
-        return {
+        result = {
             "status": "completed",
             "raw_run_id": self.raw_run_id,
             "source_date": self.source_date,
@@ -92,6 +105,15 @@ class CurrentObservedRawCyclePin:
             "wait_seconds": self.wait_seconds,
             "next_action": "run_learning_with_exact_g6_terminal_pins",
         }
+        if self.source_policy is not None:
+            result.update(
+                research_policy_fields(
+                    self.source_policy,
+                    decision_date=date.fromisoformat(str(self.decision_date)),
+                )
+            )
+            result["decision_cutoff_at"] = self.decision_cutoff_at
+        return result
 
 
 @dataclass(frozen=True)
@@ -158,6 +180,7 @@ def expected_current_observed_source_date(
     source_db: Path,
     calendar_cache_path: Path | None = None,
     temporary_closure_path: Path | None = None,
+    source_policy: str | None = None,
 ) -> str:
     """Resolve the raw cycle's latest session under the shared daily cutoff.
 
@@ -171,6 +194,10 @@ def expected_current_observed_source_date(
         raise ValueError("current-observed source date clock must be timezone-aware")
     if observed_at.astimezone(TAIPEI).date() != decision_date:
         raise ValueError("current-observed source date clock differs from Taipei decision date")
+    if source_policy == RESEARCH_POST_CLOSE_POLICY:
+        require_research_after_cutoff(observed_at, decision_date)
+    else:
+        research_policy_fields(source_policy)
     boundary = resolve_project_market_session_boundary(observed_at)
 
     configured_calendar = calendar_cache_path
@@ -202,6 +229,7 @@ def expected_current_observed_source_date(
         1,
         include_reference=True,
         allow_online_probe=False,
+        observation_clock=CalendarObservationClock.historical_as_of(observed_at),
     )[-1]
     return str(latest_session["date_str"])
 
@@ -220,6 +248,7 @@ def wait_for_current_observed_raw_cycle(
     sleep: Callable[[float], None] = time.sleep,
     now_provider: Callable[[], datetime] | None = None,
     progress_callback: Callable[[Mapping[str, Any]], None] | None = None,
+    source_policy: str | None = None,
 ) -> CurrentObservedRawCyclePin | CurrentObservedRawCycleBlocked:
     """Wait for one raw run and its verified immutable cycle.
 
@@ -242,6 +271,7 @@ def wait_for_current_observed_raw_cycle(
     if started_clock.tzinfo is None or started_clock.utcoffset() is None:
         raise ValueError("current-observed wait clock must be timezone-aware")
     started_text = started_clock.isoformat(timespec="seconds")
+    research_policy_fields(source_policy)
     deadline_clock = started_clock.astimezone(timezone.utc) + timedelta(
         seconds=max(0.0, deadline - started_mono)
     )
@@ -289,6 +319,11 @@ def wait_for_current_observed_raw_cycle(
         return blocked("current_stock_cycle_wait_budget_exhausted_before_start")
     if started_clock.astimezone(TAIPEI).date() != decision_date:
         return blocked("current_stock_cycle_wait_started_after_decision_date")
+    if source_policy == RESEARCH_POST_CLOSE_POLICY:
+        try:
+            require_research_after_cutoff(started_clock, decision_date)
+        except ValueError:
+            return blocked("research_post_close_2100_t1_wait_started_before_cutoff")
     source_session = date.fromisoformat(expected_source_date)
     if source_session > decision_date:
         return blocked("current_stock_cycle_source_session_after_decision_date")
@@ -409,6 +444,18 @@ def wait_for_current_observed_raw_cycle(
                         or terminal_payload.get("source_date") != expected_source_date
                     ):
                         return blocked("pinned_raw_run_cycle_terminal_identity_mismatch")
+                    if source_policy == RESEARCH_POST_CLOSE_POLICY:
+                        try:
+                            validate_research_terminal_binding(
+                                terminal_payload,
+                                raw_run_id=run_id,
+                                source_date=expected_source_date,
+                                decision_date=decision_date,
+                            )
+                        except (TypeError, ValueError):
+                            return blocked("pinned_g6_terminal_research_policy_or_custody_invalid")
+                        if child.get("source_policy") != RESEARCH_POST_CLOSE_POLICY:
+                            return blocked("pinned_raw_status_research_policy_mismatch")
                     if classify_current_observed_raw_status(raw_payload) == "blocked_insufficient_storage":
                         formal_output_root = raw_payload.get("output_root")
                         if type(formal_output_root) is not str or not formal_output_root.strip():
@@ -469,6 +516,13 @@ def wait_for_current_observed_raw_cycle(
                         wait_completed_at=completed_clock.isoformat(timespec="seconds"),
                         wait_deadline_at=deadline_text,
                         wait_seconds=max(0.0, monotonic() - started_mono),
+                        source_policy=source_policy,
+                        decision_date=decision_date.isoformat(),
+                        decision_cutoff_at=(
+                            research_cutoff_at(decision_date).isoformat()
+                            if source_policy == RESEARCH_POST_CLOSE_POLICY
+                            else None
+                        ),
                     )
 
         if progress_callback is not None:

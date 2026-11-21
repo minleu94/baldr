@@ -1,0 +1,15 @@
+[mcp_servers.twstock-context]
+enabled = true
+
+[mcp_servers.twstock-sqlite-inspector]
+enabled = true
+
+[mcp_servers.twstock-git-assistant]
+enabled = true
+
+[mcp_servers.twstock-evidence-access]
+enabled = true
+
+# 需要外部 Yahoo Finance 探測時再臨時改為 true，避免日常排程與本機任務每輪載入大量工具 schema
+[mcp_servers.yahoo-finance]
+enabled = false

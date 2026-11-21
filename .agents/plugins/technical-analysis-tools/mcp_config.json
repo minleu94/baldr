@@ -1,0 +1,67 @@
+{
+    "mcpServers": {
+        "twstock-context": {
+            "command": "c:\\Projects\\PythonProjects\\technical_analysis\\.venv\\Scripts\\python.exe",
+            "args": [
+                "c:\\Projects\\PythonProjects\\technical_analysis\\mcp_servers\\project_context_server.py"
+            ],
+            "cwd": "c:\\Projects\\PythonProjects\\technical_analysis",
+            "env": {
+                "PYTHONPATH": "c:\\Projects\\PythonProjects\\technical_analysis",
+                "FASTMCP_SHOW_SERVER_BANNER": "false",
+                "FASTMCP_LOG_LEVEL": "ERROR",
+                "FASTMCP_LOG_ENABLED": "false"
+            }
+        },
+        "twstock-sqlite-inspector": {
+            "command": "c:\\Projects\\PythonProjects\\technical_analysis\\.venv\\Scripts\\python.exe",
+            "args": [
+                "c:\\Projects\\PythonProjects\\technical_analysis\\mcp_servers\\sqlite_server.py"
+            ],
+            "cwd": "c:\\Projects\\PythonProjects\\technical_analysis",
+            "env": {
+                "PYTHONPATH": "c:\\Projects\\PythonProjects\\technical_analysis",
+                "FASTMCP_SHOW_SERVER_BANNER": "false",
+                "FASTMCP_LOG_LEVEL": "ERROR",
+                "FASTMCP_LOG_ENABLED": "false"
+            }
+        },
+        "twstock-git-assistant": {
+            "command": "c:\\Projects\\PythonProjects\\technical_analysis\\.venv\\Scripts\\python.exe",
+            "args": [
+                "c:\\Projects\\PythonProjects\\technical_analysis\\mcp_servers\\git_server.py"
+            ],
+            "cwd": "c:\\Projects\\PythonProjects\\technical_analysis",
+            "env": {
+                "PYTHONPATH": "c:\\Projects\\PythonProjects\\technical_analysis",
+                "FASTMCP_SHOW_SERVER_BANNER": "false",
+                "FASTMCP_LOG_LEVEL": "ERROR",
+                "FASTMCP_LOG_ENABLED": "false"
+            }
+        },
+        "twstock-evidence-access": {
+            "command": "c:\\Projects\\PythonProjects\\technical_analysis\\.venv\\Scripts\\python.exe",
+            "args": [
+                "c:\\Projects\\PythonProjects\\technical_analysis\\mcp_servers\\evidence_access_server.py"
+            ],
+            "cwd": "c:\\Projects\\PythonProjects\\technical_analysis",
+            "env": {
+                "PYTHONPATH": "c:\\Projects\\PythonProjects\\technical_analysis",
+                "FASTMCP_SHOW_SERVER_BANNER": "false",
+                "FASTMCP_LOG_LEVEL": "ERROR",
+                "FASTMCP_LOG_ENABLED": "false"
+            }
+        },
+        "yahoo-finance": {
+            "command": "c:\\Projects\\PythonProjects\\technical_analysis\\.venv\\Scripts\\python.exe",
+            "args": [
+                "-m",
+                "mcp_server_yfinance"
+            ],
+            "cwd": "C:\\Windows\\Temp",
+            "env": {
+                "FINMIND_TOKEN": ""
+            }
+        }
+    }
+}

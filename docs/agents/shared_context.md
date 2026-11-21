@@ -29,7 +29,7 @@
 ## Python 驗證程序與資源
 
 - 同一任務一次只執行一組 Python 重型驗證；在授權的多 Agent 任務中，subagent 只做靜態閱讀與候選編輯，pytest、mypy、compile、產品 import 與 QA 子程序由 root 序列執行。
-- Windows 驗證使用可讀回上限的 Job、kill-on-close 與同工作區執行鎖。受控補完預設全 Job committed memory 上限 8 GiB、最多 12 個程序，啟動前至少保留 8 GiB 可用 RAM；不得默默放寬資源上限或原驗收門檻。
+- Windows 驗證使用可讀回上限的 Job、kill-on-close 與同工作區執行鎖。受控補完預設全 Job committed memory 上限 8 GiB、最多 12 個程序，啟動前至少保留 8 GiB 可用 RAM；不得默默放寬資源上限或原驗收門檻。執行單次或批次 `py_compile`／`pytest`／`mypy` 時，優先直接呼叫共用執行器 `.\.venv\Scripts\python.exe scripts\run_bounded_qa.py --output-dir <dir> --compile <files> -- -m pytest <args>`（或 `--case`），避免在任務目錄重複生成單次 `*_qa.py` 樣板腳本。
 - 工具等待逾時或輸出中斷時，追蹤同一 session／Job，不另開同一驗證。開始下一輪前確認前一輪 terminal、Job 剩餘程序為 0、process／Job handles 關閉及執行鎖釋放。
 - 異常與取消時回收該次 Job 的整棵 owned process tree。以 PID、建立時間、來源、父系與 Job membership 判定所有權；PID 可能重用，不得全機終止 Python 或清除其他專案、IDE、MCP 服務。只有確認屬於本任務的殘留程序才可回收。正常 QA 若依賴強制清除才排空，不算成功。
 

@@ -35,6 +35,7 @@ from PySide6.QtWidgets import (
     QPushButton,
     QPlainTextEdit,
     QScrollArea,
+    QSizePolicy,
     QSpinBox,
     QSplitter,
     QStackedWidget,
@@ -1143,16 +1144,29 @@ class DailyMarketTechnicalOfficialDispositionRevenueView(QWidget):
         source_box = QGroupBox("明示保存來源")
         source_box.setObjectName("screenerSourcePreparation")
         source_layout = QVBoxLayout(source_box)
+        source_layout.setContentsMargins(8, 6, 8, 6)
+        source_layout.setSpacing(4)
+        source_header_row = QHBoxLayout()
+        source_header_row.setContentsMargins(0, 0, 0, 0)
+        source_header_row.setSpacing(8)
         self.source_setup_summary = QLabel()
         self.source_setup_summary.setObjectName("technicalOfficialRevenueSourceSetupSummary")
         self.source_setup_summary.setWordWrap(True)
-        source_layout.addWidget(self.source_setup_summary)
+        source_header_row.addWidget(self.source_setup_summary, 1)
+        self.source_catalog_toggle = QToolButton()
+        self.source_catalog_toggle.setObjectName("technicalOfficialRevenueSourceCatalogToggle")
+        self.source_catalog_toggle.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
+        self.source_catalog_toggle.setCheckable(True)
+        self.source_catalog_toggle.setChecked(True)
+        self.source_catalog_toggle.setAccessibleName("展開或收合保存來源版本清單")
+        source_header_row.addWidget(self.source_catalog_toggle, 0)
         self.source_setup_toggle = QToolButton()
         self.source_setup_toggle.setObjectName("technicalOfficialRevenueSourceSetupToggle")
         self.source_setup_toggle.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
         self.source_setup_toggle.setCheckable(True)
         self.source_setup_toggle.setAccessibleName("展開或收合來源路徑設定")
-        source_layout.addWidget(self.source_setup_toggle)
+        source_header_row.addWidget(self.source_setup_toggle, 0)
+        source_layout.addLayout(source_header_row)
         self.source_setup_panel = QWidget()
         self.source_setup_panel.setObjectName("technicalOfficialRevenueSourceSetupPanel")
         source_setup_layout = QVBoxLayout(self.source_setup_panel)
@@ -1214,6 +1228,11 @@ class DailyMarketTechnicalOfficialDispositionRevenueView(QWidget):
         self._set_source_setup_expanded(not required_paths_present)
         self._refresh_source_setup_summary()
 
+        self.source_catalog_panel = QWidget()
+        self.source_catalog_panel.setObjectName("technicalOfficialRevenueSourceCatalogPanel")
+        catalog_panel_layout = QVBoxLayout(self.source_catalog_panel)
+        catalog_panel_layout.setContentsMargins(0, 0, 0, 0)
+        catalog_panel_layout.setSpacing(4)
         catalog_actions = QHBoxLayout()
         self.refresh_catalog_button = QPushButton("更新保存來源清單")
         self.refresh_catalog_button.clicked.connect(self.refresh_catalog)
@@ -1225,52 +1244,61 @@ class DailyMarketTechnicalOfficialDispositionRevenueView(QWidget):
         ):
             catalog_actions.addWidget(button)
         catalog_actions.addStretch(1)
-        source_layout.addLayout(catalog_actions)
+        catalog_panel_layout.addLayout(catalog_actions)
         self.catalog_list = QListWidget()
         self.catalog_list.setObjectName("technicalOfficialRevenueCatalog")
-        self.catalog_list.setMinimumHeight(105)
-        self.catalog_list.setMaximumHeight(115)
-        source_layout.addWidget(self.catalog_list)
+        self.catalog_list.setMinimumHeight(90)
+        self.catalog_list.setMaximumHeight(220)
+        catalog_panel_layout.addWidget(self.catalog_list)
         self.open_candidate_button = QPushButton("核驗所選 F17 版本並執行全母體查詢")
-        self.open_candidate_button.setMinimumHeight(36)
+        self.open_candidate_button.setMinimumHeight(34)
         self.open_candidate_button.clicked.connect(self.open_selected_candidate)
-        source_layout.addWidget(self.open_candidate_button)
+        catalog_panel_layout.addWidget(self.open_candidate_button)
+        source_layout.addWidget(self.source_catalog_panel)
+        self.source_catalog_toggle.toggled.connect(self._set_source_catalog_expanded)
+        self._set_source_catalog_expanded(True)
         body.addWidget(source_box)
 
-        # 條件與結果並排，讓使用者設定後可在同一視野查看結果。
+        # Phase 1 彈性雙向工作區：QSplitter 分隔左側條件抽屜（可拖寬與一鍵收合）＋右側全高結果與判讀區。
         workspace = QWidget()
         workspace.setObjectName("revenueConditionsResultsWorkspace")
-        workspace_layout = QHBoxLayout(workspace)
+        workspace_layout = QVBoxLayout(workspace)
         workspace_layout.setContentsMargins(0, 0, 0, 0)
-        conditions_scroll = QScrollArea()
-        conditions_scroll.setObjectName("revenueConditionsScroll")
-        conditions_scroll.setWidgetResizable(True)
-        conditions_scroll.setMinimumWidth(250)
-        conditions_scroll.setMaximumWidth(420)
+        workspace_layout.setSpacing(0)
+        self.workspace_splitter = QSplitter(Qt.Orientation.Horizontal, workspace)
+        self.workspace_splitter.setObjectName("revenueWorkspaceSplitter")
+        self.workspace_splitter.setChildrenCollapsible(False)
+        self.conditions_scroll = QScrollArea()
+        self.conditions_scroll.setObjectName("revenueConditionsScroll")
+        self.conditions_scroll.setWidgetResizable(True)
+        self.conditions_scroll.setMinimumWidth(220)
+        self.conditions_scroll.setMaximumWidth(600)
         conditions_body = QWidget()
         conditions_layout = QVBoxLayout(conditions_body)
         conditions_layout.setContentsMargins(4, 4, 4, 4)
-        conditions_scroll.setWidget(conditions_body)
+        self.conditions_scroll.setWidget(conditions_body)
         results_body = QWidget()
-        results_body.setMinimumWidth(0)
+        results_body.setMinimumWidth(280)
         results_column = QVBoxLayout(results_body)
         results_column.setContentsMargins(4, 4, 4, 4)
-        workspace_layout.addWidget(conditions_scroll, 2)
-        workspace_layout.addWidget(results_body, 3)
+        self.workspace_splitter.addWidget(self.conditions_scroll)
+        self.workspace_splitter.addWidget(results_body)
+        self.workspace_splitter.setStretchFactor(0, 0)
+        self.workspace_splitter.setStretchFactor(1, 1)
+        self.workspace_splitter.setSizes([310, 900])
+        workspace_layout.addWidget(self.workspace_splitter, 1)
         body.addWidget(workspace, 1)
 
         self.filter_panel = self._build_filter_panel()
         self.query_controls_toggle = QToolButton()
         self.query_controls_toggle.setObjectName("technicalOfficialRevenueQueryControlsToggle")
-        self.query_controls_toggle.setText("收合查詢條件")
+        self.query_controls_toggle.setText("◀ 收合條件欄")
         self.query_controls_toggle.setAccessibleName("收合全母體查詢條件")
         self.query_controls_toggle.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
         self.query_controls_toggle.setCheckable(True)
         self.query_controls_toggle.setChecked(True)
-        conditions_layout.addWidget(self.query_controls_toggle)
         conditions_layout.addWidget(self.filter_panel)
         self.query_controls_toggle.toggled.connect(self._set_query_controls_expanded)
-        self._set_query_controls_expanded(True)
         action_row = QHBoxLayout()
         action_row.setSpacing(6)
         self.apply_query_button = QPushButton("套用條件查詢")
@@ -1289,10 +1317,16 @@ class DailyMarketTechnicalOfficialDispositionRevenueView(QWidget):
         conditions_layout.addLayout(action_row)
         conditions_layout.addStretch()
 
+        results_header_bar = QHBoxLayout()
+        results_header_bar.setContentsMargins(0, 0, 0, 0)
+        results_header_bar.setSpacing(8)
+        results_header_bar.addWidget(self.query_controls_toggle, 0)
         self.summary_label = QLabel("尚無已核驗查詢結果。")
         self.summary_label.setObjectName("technicalOfficialRevenueCounts")
         self.summary_label.setWordWrap(True)
-        results_column.addWidget(self.summary_label)
+        results_header_bar.addWidget(self.summary_label, 1)
+        results_column.addLayout(results_header_bar)
+        self._set_query_controls_expanded(True)
         self.counts_details = CollapsibleSectionPanel("查看完整母體與條件統計", collapsed=True)
         self.counts_details_label = QLabel("")
         self.counts_details_label.setWordWrap(True)
@@ -1310,7 +1344,10 @@ class DailyMarketTechnicalOfficialDispositionRevenueView(QWidget):
         results_layout = QVBoxLayout(results_panel)
         self.results_table = QTableView()
         self.results_table.setObjectName("technicalOfficialRevenueTable")
-        self.results_table.setMinimumHeight(350)
+        self.results_table.setMinimumHeight(335)
+        self.results_table.setSizePolicy(
+            QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding
+        )
         self.results_table.setSelectionBehavior(QTableView.SelectionBehavior.SelectRows)
         self.results_table.setSelectionMode(QTableView.SelectionMode.SingleSelection)
         self.results_table.setAlternatingRowColors(True)
@@ -1322,7 +1359,7 @@ class DailyMarketTechnicalOfficialDispositionRevenueView(QWidget):
         self.results_table.setModel(self.table_model)
         self.results_table.clicked.connect(self._table_selection_changed)
         self.results_table.doubleClicked.connect(lambda _index: self.show_selected_detail())
-        results_layout.addWidget(self.results_table)
+        results_layout.addWidget(self.results_table, 1)
         page_actions = QGridLayout()
         self.previous_page_button = QPushButton("上一頁")
         self.previous_page_button.clicked.connect(lambda: self.navigate_page(self._page_index() - 1))
@@ -1356,7 +1393,7 @@ class DailyMarketTechnicalOfficialDispositionRevenueView(QWidget):
             self.compare_button,
             self.bookmark_button,
         )):
-            actions.addWidget(widget, idx // 2, idx % 2)
+            actions.addWidget(widget, idx // 3, idx % 3)
         results_layout.addLayout(actions)
         self.basket_label = QLabel("比較籃：0／5")
         self.basket_label.setWordWrap(True)
@@ -1374,20 +1411,31 @@ class DailyMarketTechnicalOfficialDispositionRevenueView(QWidget):
         detail_actions.addWidget(self.open_stock_research_button)
         detail_actions.addWidget(self.return_button)
         detail_layout.addLayout(detail_actions)
+        self.detail_splitter = QSplitter(Qt.Orientation.Vertical, detail_panel)
+        self.detail_splitter.setObjectName("technicalOfficialRevenueDetailSplitter")
+        self.detail_splitter.setChildrenCollapsible(False)
         self.detail_text = QPlainTextEdit()
         self.detail_text.setObjectName("technicalOfficialRevenueDetail")
         self.detail_text.setReadOnly(True)
-        self.detail_text.setMinimumHeight(420)
-        detail_layout.addWidget(self.detail_text, 1)
+        self.detail_text.setMinimumHeight(120)
+        self.detail_splitter.addWidget(self.detail_text)
+        audit_container = QWidget()
+        audit_layout = QVBoxLayout(audit_container)
+        audit_layout.setContentsMargins(0, 0, 0, 0)
+        audit_layout.setSpacing(4)
         self.audit_toggle = QCheckBox("展開完整來源欄位 JSON（稽核用）")
         self.audit_toggle.toggled.connect(self._set_audit_visible)
-        detail_layout.addWidget(self.audit_toggle)
+        audit_layout.addWidget(self.audit_toggle)
         self.audit_text = QPlainTextEdit()
         self.audit_text.setObjectName("technicalOfficialRevenueAudit")
         self.audit_text.setReadOnly(True)
-        self.audit_text.setMinimumHeight(260)
+        self.audit_text.setMinimumHeight(100)
         self.audit_text.setVisible(False)
-        detail_layout.addWidget(self.audit_text, 1)
+        audit_layout.addWidget(self.audit_text, 1)
+        self.detail_splitter.addWidget(audit_container)
+        self.detail_splitter.setStretchFactor(0, 2)
+        self.detail_splitter.setStretchFactor(1, 1)
+        detail_layout.addWidget(self.detail_splitter, 1)
         self.results_stack.addWidget(detail_panel)
         results_column.addWidget(self.results_stack, 1)
         self.results_stack.setVisible(False)
@@ -1532,6 +1580,15 @@ class DailyMarketTechnicalOfficialDispositionRevenueView(QWidget):
                 "必要路徑已提供。來源清單仍須明選版本並核驗後才能查詢。"
             )
 
+    def _set_source_catalog_expanded(self, expanded: bool) -> None:
+        self.source_catalog_panel.setVisible(expanded)
+        self.source_catalog_toggle.setText(
+            "收合版本清單" if expanded else "切換來源版本"
+        )
+        self.source_catalog_toggle.setArrowType(
+            Qt.ArrowType.DownArrow if expanded else Qt.ArrowType.RightArrow
+        )
+
     def _set_source_setup_expanded(self, expanded: bool) -> None:
         self.source_setup_panel.setVisible(expanded)
         self.source_setup_toggle.setText(
@@ -1543,14 +1600,16 @@ class DailyMarketTechnicalOfficialDispositionRevenueView(QWidget):
 
     def _set_query_controls_expanded(self, expanded: bool) -> None:
         self.filter_panel.setVisible(expanded)
+        if hasattr(self, "conditions_scroll"):
+            self.conditions_scroll.setVisible(expanded)
         self.query_controls_toggle.setText(
-            "收合查詢條件" if expanded else "修改全母體查詢條件"
+            "◀ 收合條件欄" if expanded else "▶ 展開條件欄"
         )
         self.query_controls_toggle.setAccessibleName(
             "收合全母體查詢條件" if expanded else "展開並修改全母體查詢條件"
         )
         self.query_controls_toggle.setArrowType(
-            Qt.ArrowType.DownArrow if expanded else Qt.ArrowType.RightArrow
+            Qt.ArrowType.LeftArrow if expanded else Qt.ArrowType.RightArrow
         )
 
     @staticmethod
@@ -2159,6 +2218,7 @@ class DailyMarketTechnicalOfficialDispositionRevenueView(QWidget):
         self.results_stack.setCurrentIndex(0)
         self._render_page(replace_table=False)
         self.query_controls_toggle.setChecked(False)
+        self.source_catalog_toggle.setChecked(False)
         if value.selected_stock_code:
             self.select_stock_code(value.selected_stock_code)
         self._set_status(

@@ -32,6 +32,10 @@ from ui_qt.widgets.stock_research_tab_cards import (
     FundamentalSummaryStrip,
     TechnicalDiagnosticsPanel,
 )
+from ui_qt.widgets.stock_research_deep_visuals import (
+    FlowsDeepDashboardWidget,
+    FundamentalDeepDashboardWidget,
+)
 from ui_qt.stock_research_chart_indicators import (
     DisplayIndicatorSeries,
     derive_display_indicators,
@@ -5437,44 +5441,57 @@ class StockResearchReportView(QWidget):
         for message in _fundamental_missing_source_notices(report.sources):
             layout.addWidget(self._wrapped_label(message))
 
-        latest_rev, rev_ambiguous = _latest_monthly_revenue_observation(report.fundamentals)
         valuations = tuple(item for item in report.fundamentals if item.kind == "valuation")
-        layout.addWidget(
-            FundamentalSummaryStrip(
-                latest_revenue=latest_rev,
-                revenue_text=_metric_text(latest_rev) if latest_rev is not None else "目前缺件",
-                revenue_ambiguous=rev_ambiguous,
-                comparisons=report.fundamental_comparisons,
-                valuations=valuations,
-                comparison_value_fn=_comparison_value_text,
-                parent=self,
+        sql_monthly_rows: tuple[dict[str, object], ...] = ()
+        sql_statement_rows: tuple[dict[str, object], ...] = ()
+        hist_reader = getattr(self.service, "_read_fundamentals_history_candidate_unqualified", None)
+        if callable(hist_reader) and getattr(report, "stock_code", ""):
+            try:
+                as_of = report.market_snapshot.data_date if getattr(report, "market_snapshot", None) else None
+                hist = hist_reader(report.stock_code, as_of_date=as_of)
+                if isinstance(hist, dict):
+                    sql_monthly_rows = tuple(hist.get("monthly_revenues", ()) or ())
+                    sql_statement_rows = tuple(hist.get("statement_items", ()) or ())
+            except Exception:  # noqa: BLE001
+                pass
+
+        if report.fundamentals or sql_monthly_rows or sql_statement_rows:
+            layout.addWidget(
+                FundamentalDeepDashboardWidget(
+                    fundamentals=report.fundamentals,
+                    valuations=valuations,
+                    sql_monthly_rows=sql_monthly_rows,
+                    sql_statement_rows=sql_statement_rows,
+                    parent=self,
+                )
             )
-        )
+        else:
+            latest_rev, rev_ambiguous = _latest_monthly_revenue_observation(report.fundamentals)
+            layout.addWidget(
+                FundamentalSummaryStrip(
+                    latest_revenue=latest_rev,
+                    revenue_text=_metric_text(latest_rev) if latest_rev is not None else "目前缺件",
+                    revenue_ambiguous=rev_ambiguous,
+                    comparisons=report.fundamental_comparisons,
+                    valuations=valuations,
+                    comparison_value_fn=_comparison_value_text,
+                    parent=self,
+                )
+            )
 
         visual_groups = fundamental_visuals(report)
-        visual_split = QHBoxLayout()
-        visual_split.setSpacing(8)
-        left_visual_col = QVBoxLayout()
-        left_visual_col.setContentsMargins(0, 0, 0, 0)
-        visible_visual_groups = self._add_research_visuals(
-            left_visual_col, visual_groups,
-            "目前沒有單位與期間基礎足以繪圖的原觀測；可查閱下方原表，不能據此判定營收趨勢。",
-        )
-        visual_split.addLayout(left_visual_col, 3)
-
         represented: set[tuple[str, str, str, str]] = set()
         if report.fundamental_comparisons:
             comparisons = report.fundamental_comparisons
-            visual_split.addWidget(
+            layout.addWidget(
                 FundamentalPairedComparisonCard(
                     comparisons,
                     comparison_value_fn=_comparison_value_text,
                     parent=self,
-                ),
-                2,
+                )
             )
             represented = {(item.current_source_id, item.current_source_version, item.metric_name, item.current_period) for item in comparisons}
-        layout.addLayout(visual_split)
+        visible_visual_groups: tuple[ResearchVisualGroup, ...] = ()
 
         source_details = QWidget()
         source_details.setObjectName("fundamentalSourceDetails")
@@ -5713,17 +5730,48 @@ class StockResearchReportView(QWidget):
             if isinstance(scroll, QScrollArea):
                 scroll.ensureWidgetVisible(detail_panel)
 
-        dashboard = FlowsVisualDashboard(
-            institutional=report.institutional,
-            credit=report.credit,
-            shareholding=report.shareholding,
-            flows=report.flows,
-            events=report.events,
-            metric_text_fn=_ownership_metric_text,
-            daily_status_fn=_daily_status_text,
-            opener=open_details,
-            parent=self,
-        )
+        flows_reader = getattr(self.service, "_read_flows_history_candidate_unqualified", None)
+        inst_history: tuple[dict[str, object], ...] = ()
+        credit_history: tuple[dict[str, object], ...] = ()
+        shareholding_history: tuple[dict[str, object], ...] = ()
+        broker_summary: tuple[dict[str, object], ...] = ()
+        if callable(flows_reader) and getattr(report, "stock_code", ""):
+            try:
+                as_of = report.market_snapshot.data_date if getattr(report, "market_snapshot", None) else None
+                fhist = flows_reader(report.stock_code, as_of_date=as_of)
+                if isinstance(fhist, dict):
+                    inst_history = tuple(fhist.get("institutional", ()) or ())
+                    credit_history = tuple(fhist.get("credit", ()) or ())
+                    shareholding_history = tuple(fhist.get("shareholding", ()) or ())
+                    broker_summary = tuple(fhist.get("broker_summary", ()) or ())
+            except Exception:  # noqa: BLE001
+                pass
+
+        if inst_history or credit_history or shareholding_history or broker_summary:
+            price_points = getattr(report, "price_points", ()) or ()
+            dashboard = FlowsDeepDashboardWidget(
+                price_points=price_points,
+                inst_history=inst_history,
+                credit_history=credit_history,
+                shareholding_history=shareholding_history,
+                broker_summary=broker_summary,
+                flows=report.flows,
+                events=report.events,
+                opener=open_details,
+                parent=self,
+            )
+        else:
+            dashboard = FlowsVisualDashboard(
+                institutional=report.institutional,
+                credit=report.credit,
+                shareholding=report.shareholding,
+                flows=report.flows,
+                events=report.events,
+                metric_text_fn=_ownership_metric_text,
+                daily_status_fn=_daily_status_text,
+                opener=open_details,
+                parent=self,
+            )
         layout.addWidget(dashboard)
         details_toggle = QToolButton()
         details_toggle.setObjectName("stockResearchFlowDetailsToggle")

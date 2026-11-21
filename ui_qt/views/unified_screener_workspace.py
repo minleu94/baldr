@@ -23,6 +23,7 @@ from PySide6.QtWidgets import (
     QVBoxLayout,
     QHBoxLayout,
     QPushButton,
+    QToolButton,
     QWidget,
     QScrollArea,
 )
@@ -515,6 +516,11 @@ class UnifiedScreenerWorkspace:
         self.workflow_expand_button.setObjectName("unifiedScreenerExpandWorkflow")
         self.workflow_expand_button.clicked.connect(self._expand_compact_workflow)
         compact_actions.addWidget(self.workflow_expand_button)
+        self.workflow_compact_conditions_button = QPushButton("條件欄")
+        self.workflow_compact_conditions_button.setObjectName("unifiedScreenerCompactConditions")
+        self.workflow_compact_conditions_button.setToolTip("展開或收合目前來源的左側條件抽屜")
+        self.workflow_compact_conditions_button.clicked.connect(self.open_technical_conditions)
+        compact_actions.addWidget(self.workflow_compact_conditions_button)
         self.workflow_compact_results_button = QPushButton("查看目前結果")
         self.workflow_compact_results_button.setObjectName("unifiedScreenerCompactResults")
         self.workflow_compact_results_button.clicked.connect(self._show_compact_results)
@@ -526,8 +532,8 @@ class UnifiedScreenerWorkspace:
         self.workflow_collapse_button.clicked.connect(self._collapse_compact_workflow)
         self.workflow_collapse_button.hide()
         workflow_layout = QBoxLayout(QBoxLayout.Direction.LeftToRight, self.workflow_panel)
-        workflow_layout.setContentsMargins(8, 6, 8, 6)
-        workflow_layout.setSpacing(8)
+        workflow_layout.setContentsMargins(6, 4, 6, 4)
+        workflow_layout.setSpacing(6)
         self.workflow_data_card, self.workflow_data_status = self._workflow_card(
             "1 選來源與核驗", "unifiedScreenerWorkflowData", self.technical_source_entry_button
         )
@@ -555,7 +561,7 @@ class UnifiedScreenerWorkspace:
             workflow_layout.addWidget(card, 1)
         self.source_routes = QVBoxLayout()
         self.source_routes.setContentsMargins(4, 2, 4, 2)
-        self.source_routes.setSpacing(6)
+        self.source_routes.setSpacing(4)
         self.step_progress_header = self._build_step_progress_header()
         self.source_routes.addWidget(self.step_progress_header)
         self.source_route_group_label = QLabel("主要研究來源（篩選用，非推薦）")
@@ -575,8 +581,8 @@ class UnifiedScreenerWorkspace:
         self.source_routes.addLayout(source_route_header)
         self.source_route_grid = QGridLayout()
         self.source_route_grid.setContentsMargins(0, 0, 0, 0)
-        self.source_route_grid.setHorizontalSpacing(8)
-        self.source_route_grid.setVerticalSpacing(8)
+        self.source_route_grid.setHorizontalSpacing(6)
+        self.source_route_grid.setVerticalSpacing(6)
         self.source_route_cards: dict[str, QFrame] = {}
         self.source_route_description_labels: dict[str, QLabel] = {}
         self.source_route_status_labels: dict[str, QLabel] = {}
@@ -606,8 +612,8 @@ class UnifiedScreenerWorkspace:
                 f"border: 1px solid {MIDNIGHT_ANALYST.border}; border-radius: 7px; }}"
             )
             card_layout = QVBoxLayout(card)
-            card_layout.setContentsMargins(8, 7, 8, 7)
-            card_layout.setSpacing(4)
+            card_layout.setContentsMargins(8, 5, 8, 5)
+            card_layout.setSpacing(2)
             description_label = QLabel(description)
             description_label.setObjectName(f"unifiedScreenerRouteDescription_{key}")
             description_label.setWordWrap(True)
@@ -840,12 +846,12 @@ class UnifiedScreenerWorkspace:
         self.source_details.content_layout.addWidget(self.banner)
         self.source_details.content_layout.addWidget(self.unavailable_conditions)
 
-        # 寬視窗採「左側條件與操作／右側漏斗與結果」雙欄配置，窄視窗自動改為上下堆疊。
+        # 方案 A 單一主工作區：頂部為緊湊上下文與來源/條件捷徑導覽，下方 100% 寬度交給單一主畫面（左條件抽屜＋右全高結果區），消除外層與內層疊床架屋的雙重左欄。
         self._workspace_body = QWidget()
         self._workspace_body.setObjectName("unifiedScreenerWorkspaceBody")
-        self._workspace_body_layout = QBoxLayout(QBoxLayout.Direction.LeftToRight, self._workspace_body)
+        self._workspace_body_layout = QBoxLayout(QBoxLayout.Direction.TopToBottom, self._workspace_body)
         self._workspace_body_layout.setContentsMargins(0, 2, 0, 0)
-        self._workspace_body_layout.setSpacing(10)
+        self._workspace_body_layout.setSpacing(6)
 
         self._screener_left_panel = QFrame()
         self._screener_left_panel.setObjectName("unifiedScreenerLeftPanel")
@@ -855,37 +861,59 @@ class UnifiedScreenerWorkspace:
             f"border: 1px solid {MIDNIGHT_ANALYST.border}; border-radius: 8px; }}"
         )
         self._screener_left_panel.setSizePolicy(
-            QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Preferred
+            QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Maximum
         )
         left_panel_layout = QVBoxLayout(self._screener_left_panel)
-        left_panel_layout.setContentsMargins(10, 8, 10, 8)
-        left_panel_layout.setSpacing(6)
-        left_panel_title = QLabel("步驟 2｜篩選條件與操作")
+        left_panel_layout.setContentsMargins(8, 4, 8, 4)
+        left_panel_layout.setSpacing(3)
+
+        top_context_row = QHBoxLayout()
+        top_context_row.setContentsMargins(0, 0, 0, 0)
+        top_context_row.setSpacing(8)
+        left_panel_title = QLabel("篩選條件捷徑與來源工具")
         left_panel_title.setObjectName("unifiedScreenerLeftPanelTitle")
         left_panel_title.setStyleSheet(
-            f"color: {MIDNIGHT_ANALYST.text_primary}; font-weight: 700; font-size: 13px; border: 0;"
+            f"color: {MIDNIGHT_ANALYST.text_primary}; font-weight: 700; font-size: 12.5px; border: 0;"
         )
-        left_panel_layout.addWidget(left_panel_title)
-        left_panel_layout.addWidget(self.quick_routes_container)
-
-        left_actions_row = QHBoxLayout()
-        left_actions_row.setContentsMargins(0, 2, 0, 2)
-        left_actions_row.setSpacing(6)
-        self.left_open_conditions_button = QPushButton("展開詳細條件")
+        top_context_row.addWidget(left_panel_title)
+        top_context_row.addStretch(1)
+        self.shortcut_drawer_toggle = QToolButton()
+        self.shortcut_drawer_toggle.setObjectName("unifiedScreenerShortcutDrawerToggle")
+        self.shortcut_drawer_toggle.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
+        self.shortcut_drawer_toggle.setCheckable(True)
+        self.shortcut_drawer_toggle.setChecked(True)
+        self.shortcut_drawer_toggle.setAccessibleName("展開或收合篩選捷徑與來源工具")
+        self.shortcut_drawer_toggle.toggled.connect(self._set_shortcut_drawer_expanded)
+        top_context_row.addWidget(self.shortcut_drawer_toggle, 0)
+        self.left_open_conditions_button = QPushButton("展開／收合條件欄")
         self.left_open_conditions_button.setObjectName("unifiedScreenerLeftOpenConditions")
-        self.left_open_conditions_button.setMinimumHeight(30)
+        self.left_open_conditions_button.setMinimumHeight(28)
         self.left_open_conditions_button.clicked.connect(self.workflow_condition_button.click)
         self.left_run_query_button = QPushButton("執行查詢 / 看結果")
         self.left_run_query_button.setObjectName("unifiedScreenerLeftRunQuery")
         self.left_run_query_button.setProperty("variant", "primary")
-        self.left_run_query_button.setMinimumHeight(30)
+        self.left_run_query_button.setMinimumHeight(28)
         self.left_run_query_button.clicked.connect(self.workflow_results_button.click)
-        left_actions_row.addWidget(self.left_open_conditions_button, 1)
-        left_actions_row.addWidget(self.left_run_query_button, 1)
-        left_panel_layout.addLayout(left_actions_row)
-        left_panel_layout.addWidget(self.more_source_options)
-        left_panel_layout.addWidget(self.source_details)
-        left_panel_layout.addStretch(1)
+        top_context_row.addWidget(self.left_open_conditions_button, 0)
+        top_context_row.addWidget(self.left_run_query_button, 0)
+        left_panel_layout.addLayout(top_context_row)
+
+        self._screener_tools_body = QWidget(self._screener_left_panel)
+        self._screener_tools_body.setObjectName("unifiedScreenerToolsBody")
+        tools_body_layout = QVBoxLayout(self._screener_tools_body)
+        tools_body_layout.setContentsMargins(0, 0, 0, 0)
+        tools_body_layout.setSpacing(3)
+        tools_body_layout.addWidget(self.quick_routes_container)
+
+        aux_disclosures_row = QBoxLayout(QBoxLayout.Direction.LeftToRight)
+        aux_disclosures_row.setContentsMargins(0, 0, 0, 0)
+        aux_disclosures_row.setSpacing(8)
+        aux_disclosures_row.addWidget(self.more_source_options, 1)
+        aux_disclosures_row.addWidget(self.source_details, 1)
+        self._aux_disclosures_layout = aux_disclosures_row
+        tools_body_layout.addLayout(aux_disclosures_row)
+        left_panel_layout.addWidget(self._screener_tools_body)
+        self._set_shortcut_drawer_expanded(True)
 
         self._screener_right_panel = QWidget()
         self._screener_right_panel.setObjectName("unifiedScreenerRightPanel")
@@ -992,24 +1020,9 @@ class UnifiedScreenerWorkspace:
             compact_layout = self.workflow_compact_bar.layout()
             if isinstance(compact_layout, QBoxLayout) and compact_layout.direction() != direction:
                 compact_layout.setDirection(direction)
-            wide_two_col = width >= 1040
-            if getattr(self, "_wide_two_column_active", None) != wide_two_col:
-                self._wide_two_column_active = wide_two_col
-                body_direction = (
-                    QBoxLayout.Direction.LeftToRight
-                    if wide_two_col
-                    else QBoxLayout.Direction.TopToBottom
-                )
-                if self._workspace_body_layout.direction() != body_direction:
-                    self._workspace_body_layout.setDirection(body_direction)
-                    self._workspace_body_layout.invalidate()
-                target_max = 400 if wide_two_col else 16777215
-                if self._screener_left_panel.maximumWidth() != target_max:
-                    self._screener_left_panel.setMaximumWidth(target_max)
-                target_min = 320 if wide_two_col else 0
-                if self._screener_left_panel.minimumWidth() != target_min:
-                    self._screener_left_panel.setMinimumWidth(target_min)
-                self._workspace_body.updateGeometry()
+            aux_layout = getattr(self, "_aux_disclosures_layout", None)
+            if isinstance(aux_layout, QBoxLayout) and aux_layout.direction() != direction:
+                aux_layout.setDirection(direction)
         finally:
             self._arranging_host_controls = False
 
@@ -1042,11 +1055,21 @@ class UnifiedScreenerWorkspace:
             if snapshot is not None and snapshot.result_version is None:
                 self._refresh_compact_workflow(source, snapshot)
 
+    def _set_shortcut_drawer_expanded(self, expanded: bool) -> None:
+        self._screener_tools_body.setVisible(expanded)
+        self.shortcut_drawer_toggle.setText(
+            "收合捷徑工具" if expanded else "展開捷徑工具"
+        )
+        self.shortcut_drawer_toggle.setArrowType(
+            Qt.ArrowType.DownArrow if expanded else Qt.ArrowType.RightArrow
+        )
+
     def _expand_compact_workflow(self) -> None:
         """保留目前結果，重新顯示來源、條件與查詢操作。"""
         self.workflow_compact_bar.hide()
         self.workflow_panel.show()
         self.entry_guidance.show()
+        self._screener_left_panel.show()
         self.more_source_options.show()
         self.quick_routes_container.show()
         self.research_scope.show()
@@ -1076,6 +1099,7 @@ class UnifiedScreenerWorkspace:
         self.entry_guidance.hide()
         self.workflow_collapse_button.hide()
         self.workflow_compact_bar.show()
+        self._screener_left_panel.hide()
         self.more_source_options.hide()
         self.quick_routes_container.hide()
         self.research_scope.hide()

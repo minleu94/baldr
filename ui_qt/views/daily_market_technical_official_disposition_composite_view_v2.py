@@ -36,8 +36,10 @@ from PySide6.QtWidgets import (
     QScrollArea,
     QSizePolicy,
     QSpinBox,
+    QSplitter,
     QStackedWidget,
     QTableView,
+    QToolButton,
     QVBoxLayout,
     QWidget,
 )
@@ -700,7 +702,10 @@ class DailyMarketTechnicalOfficialDispositionCompositeViewV2(QWidget):
         target = self.screener_workflow_target(stage)
         if target is None or self._closing:
             return False
-        if stage == "results" and self._page is not None and self._page.rows:
+        if stage == "conditions":
+            if hasattr(self, "query_controls_toggle"):
+                self.query_controls_toggle.setChecked(True)
+        elif stage == "results" and self._page is not None and self._page.rows:
             for name in (
                 "screenerSourcePreparationDisclosure",
                 "screenerAdvancedConditionsDisclosure",
@@ -708,6 +713,8 @@ class DailyMarketTechnicalOfficialDispositionCompositeViewV2(QWidget):
                 panel = self.findChild(CollapsibleSectionPanel, name)
                 if panel is not None and not panel.is_collapsed():
                     panel.set_collapsed(True)
+            if hasattr(self, "query_controls_toggle"):
+                self.query_controls_toggle.setChecked(False)
             self.results_stack.setCurrentIndex(0)
         ancestor = target.parentWidget()
         while ancestor is not None and ancestor is not self:
@@ -773,35 +780,94 @@ class DailyMarketTechnicalOfficialDispositionCompositeViewV2(QWidget):
         source_box = QGroupBox("已保存來源（需明確選取）")
         source_box.setObjectName("screenerSourcePreparation")
         source_layout = QVBoxLayout(source_box)
+        source_layout.setContentsMargins(8, 6, 8, 6)
+        source_layout.setSpacing(4)
+        source_header_row = QHBoxLayout()
+        source_header_row.setContentsMargins(0, 0, 0, 0)
+        source_header_row.setSpacing(8)
         self.root_label = QLabel()
         self.root_label.setWordWrap(True)
         self.root_label.setMinimumWidth(0)
         self.root_label.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
         self._set_root_label(self.bundle_output_root)
+        source_header_row.addWidget(self.root_label, 1)
+        self.source_catalog_toggle = QToolButton()
+        self.source_catalog_toggle.setObjectName("technicalOfficialCompositeV2SourceCatalogToggle")
+        self.source_catalog_toggle.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
+        self.source_catalog_toggle.setCheckable(True)
+        self.source_catalog_toggle.setChecked(True)
+        self.source_catalog_toggle.setAccessibleName("展開或收合保存來源版本清單")
+        source_header_row.addWidget(self.source_catalog_toggle, 0)
+        source_layout.addLayout(source_header_row)
+        self.source_catalog_panel = QWidget()
+        self.source_catalog_panel.setObjectName("technicalOfficialCompositeV2SourceCatalogPanel")
+        catalog_panel_layout = QVBoxLayout(self.source_catalog_panel)
+        catalog_panel_layout.setContentsMargins(0, 0, 0, 0)
+        catalog_panel_layout.setSpacing(4)
         self.choose_root_button = QPushButton("選擇保存來源資料夾")
         self.choose_root_button.clicked.connect(self.choose_bundle_output_root)
         self.refresh_catalog_button = QPushButton("更新來源清單")
         self.refresh_catalog_button.clicked.connect(self.refresh_catalog)
         self.next_catalog_button = QPushButton("下一頁候選")
         self.next_catalog_button.clicked.connect(self.load_next_catalog_page)
-        source_layout.addWidget(self.root_label)
         source_actions = QGridLayout()
         for index, button in enumerate((
             self.choose_root_button, self.refresh_catalog_button, self.next_catalog_button,
         )):
             source_actions.addWidget(button, index // 2, index % 2)
-        source_layout.addLayout(source_actions)
+        catalog_panel_layout.addLayout(source_actions)
         self.catalog_list = QListWidget()
         self.catalog_list.setMinimumHeight(90)
-        self.catalog_list.setMaximumHeight(115)
-        source_layout.addWidget(self.catalog_list)
+        self.catalog_list.setMaximumHeight(220)
+        catalog_panel_layout.addWidget(self.catalog_list)
         self.open_candidate_button = QPushButton("核驗並開啟所選保存版本")
         self.open_candidate_button.clicked.connect(self.open_selected_candidate)
-        source_layout.addWidget(self.open_candidate_button)
+        catalog_panel_layout.addWidget(self.open_candidate_button)
+        source_layout.addWidget(self.source_catalog_panel)
+        self.source_catalog_toggle.toggled.connect(self._set_source_catalog_expanded)
+        self._set_source_catalog_expanded(True)
         body.addWidget(source_box)
 
+        # Phase 1 彈性雙向工作區：QSplitter 分隔左側條件抽屜（可拖寬與一鍵收合）＋右側全高結果與判讀區。
+        workspace = QWidget()
+        workspace.setObjectName("compositeV2ConditionsResultsWorkspace")
+        workspace_layout = QVBoxLayout(workspace)
+        workspace_layout.setContentsMargins(0, 0, 0, 0)
+        workspace_layout.setSpacing(0)
+        self.workspace_splitter = QSplitter(Qt.Orientation.Horizontal, workspace)
+        self.workspace_splitter.setObjectName("compositeV2WorkspaceSplitter")
+        self.workspace_splitter.setChildrenCollapsible(False)
+        self.conditions_scroll = QScrollArea()
+        self.conditions_scroll.setObjectName("compositeV2ConditionsScroll")
+        self.conditions_scroll.setWidgetResizable(True)
+        self.conditions_scroll.setMinimumWidth(220)
+        self.conditions_scroll.setMaximumWidth(620)
+        conditions_body = QWidget()
+        conditions_layout = QVBoxLayout(conditions_body)
+        conditions_layout.setContentsMargins(4, 4, 4, 4)
+        self.conditions_scroll.setWidget(conditions_body)
+        results_body = QWidget()
+        results_body.setMinimumWidth(280)
+        results_column = QVBoxLayout(results_body)
+        results_column.setContentsMargins(4, 4, 4, 4)
+        self.workspace_splitter.addWidget(self.conditions_scroll)
+        self.workspace_splitter.addWidget(results_body)
+        self.workspace_splitter.setStretchFactor(0, 0)
+        self.workspace_splitter.setStretchFactor(1, 1)
+        self.workspace_splitter.setSizes([320, 900])
+        workspace_layout.addWidget(self.workspace_splitter, 1)
+        body.addWidget(workspace, 1)
+
         self.filter_panel = self._build_filter_panel()
-        body.addWidget(self.filter_panel)
+        self.query_controls_toggle = QToolButton()
+        self.query_controls_toggle.setObjectName("technicalOfficialCompositeV2QueryControlsToggle")
+        self.query_controls_toggle.setText("◀ 收合條件欄")
+        self.query_controls_toggle.setAccessibleName("收合全母體查詢條件")
+        self.query_controls_toggle.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
+        self.query_controls_toggle.setCheckable(True)
+        self.query_controls_toggle.setChecked(True)
+        self.query_controls_toggle.toggled.connect(self._set_query_controls_expanded)
+        conditions_layout.addWidget(self.filter_panel)
         action_row = QBoxLayout(QBoxLayout.Direction.LeftToRight)
         action_row.setObjectName("technicalOfficialCompositeV2QueryActions")
         action_row.setSpacing(6)
@@ -820,31 +886,39 @@ class DailyMarketTechnicalOfficialDispositionCompositeViewV2(QWidget):
             self.clear_filters_button,
             self.cancel_button,
         ):
-            button.setMinimumHeight(36)
+            button.setMinimumHeight(34)
             button.setSizePolicy(
                 QSizePolicy.Policy.Fixed,
                 QSizePolicy.Policy.Fixed,
             )
             action_row.addWidget(button)
         action_row.addStretch(1)
-        body.addLayout(action_row)
+        conditions_layout.addLayout(action_row)
+        conditions_layout.addStretch(1)
         self._arrange_query_actions()
 
-        self.empty_results_hint = QLabel("尚無查詢結果；請先選擇來源並執行查詢。")
-        self.empty_results_hint.setWordWrap(True)
-        body.addWidget(self.empty_results_hint)
-        self.results_stack = QStackedWidget()
-        result_panel = QWidget()
-        result_layout = QVBoxLayout(result_panel)
+        results_header_bar = QHBoxLayout()
+        results_header_bar.setContentsMargins(0, 0, 0, 0)
+        results_header_bar.setSpacing(8)
+        results_header_bar.addWidget(self.query_controls_toggle, 0)
         self.counts_label = QLabel("尚未核驗保存來源。")
         self.counts_label.setWordWrap(True)
-        body.addWidget(self.counts_label)
+        results_header_bar.addWidget(self.counts_label, 1)
+        results_column.addLayout(results_header_bar)
+        self._set_query_controls_expanded(True)
+
         self.counts_details = CollapsibleSectionPanel("查看完整母體與條件統計", collapsed=True)
         self.counts_details_label = QLabel("")
         self.counts_details_label.setWordWrap(True)
         self.counts_details.content_layout.addWidget(self.counts_details_label)
         self.counts_details.setVisible(False)
-        body.addWidget(self.counts_details)
+        results_column.addWidget(self.counts_details)
+        self.empty_results_hint = QLabel("尚無查詢結果；請先選擇來源並執行查詢。")
+        self.empty_results_hint.setWordWrap(True)
+        results_column.addWidget(self.empty_results_hint)
+        self.results_stack = QStackedWidget()
+        result_panel = QWidget()
+        result_layout = QVBoxLayout(result_panel)
         nav = QHBoxLayout()
         self.previous_page_button = QPushButton("上一頁")
         self.previous_page_button.clicked.connect(lambda: self.navigate_page(self._page_index() - 1))
@@ -862,7 +936,10 @@ class DailyMarketTechnicalOfficialDispositionCompositeViewV2(QWidget):
         self.results_table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
         self.results_table.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
         self.results_table.setSortingEnabled(False)
-        self.results_table.setMinimumHeight(350)
+        self.results_table.setMinimumHeight(335)
+        self.results_table.setSizePolicy(
+            QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding
+        )
         self.results_model = SavedResearchPageTableModel[
             DailyMarketTechnicalOfficialDispositionCompositeResultRowV2
         ](
@@ -874,7 +951,7 @@ class DailyMarketTechnicalOfficialDispositionCompositeViewV2(QWidget):
         self.results_table.selectionModel().selectionChanged.connect(
             lambda _selected, _deselected: self._table_selection_changed()
         )
-        result_layout.addWidget(self.results_table)
+        result_layout.addWidget(self.results_table, 1)
         row_actions = QGridLayout()
         self.detail_button = QPushButton("查看保存事實與原因")
         self.detail_button.clicked.connect(self.show_selected_detail)
@@ -896,7 +973,7 @@ class DailyMarketTechnicalOfficialDispositionCompositeViewV2(QWidget):
             self.compare_button,
             self.bookmark_button,
         )):
-            row_actions.addWidget(button, index // 2, index % 2)
+            row_actions.addWidget(button, index // 3, index % 3)
         result_layout.addLayout(row_actions)
         self.basket_label = QLabel("比較籃：0 檔")
         self.basket_label.setWordWrap(True)
@@ -906,23 +983,29 @@ class DailyMarketTechnicalOfficialDispositionCompositeViewV2(QWidget):
         detail_panel = QWidget()
         detail_layout = QVBoxLayout(detail_panel)
         detail_layout.addWidget(QLabel("同一 V2 已核列的保存事實；返回後保留原頁與選取。"))
+        self.detail_splitter = QSplitter(Qt.Orientation.Vertical, detail_panel)
+        self.detail_splitter.setObjectName("technicalOfficialCompositeV2DetailSplitter")
+        self.detail_splitter.setChildrenCollapsible(False)
         self.detail_text = QPlainTextEdit()
         self.detail_text.setReadOnly(True)
-        self.detail_text.setMinimumHeight(280)
-        detail_layout.addWidget(self.detail_text, 1)
+        self.detail_text.setMinimumHeight(120)
+        self.detail_splitter.addWidget(self.detail_text)
         self.audit_text = QPlainTextEdit()
         self.audit_text.setReadOnly(True)
-        self.audit_text.setMinimumHeight(240)
-        detail_layout.addWidget(self.audit_text, 1)
+        self.audit_text.setMinimumHeight(100)
+        self.detail_splitter.addWidget(self.audit_text)
+        self.detail_splitter.setStretchFactor(0, 2)
+        self.detail_splitter.setStretchFactor(1, 1)
+        detail_layout.addWidget(self.detail_splitter, 1)
         self.back_button = QPushButton("返回原結果頁")
         self.back_button.clicked.connect(self.return_to_results)
         detail_layout.addWidget(self.back_button)
         self.results_stack.addWidget(detail_panel)
-        body.addWidget(self.results_stack, 1)
+        results_column.addWidget(self.results_stack, 1)
         self.results_stack.setVisible(False)
         self.empty_page_spacer = QWidget()
         self._init_empty_state_panel()
-        body.addWidget(self.empty_page_spacer, 1)
+        results_column.addWidget(self.empty_page_spacer, 1)
 
         self.status_label = QLabel("")
         self.status_label.setWordWrap(True)
@@ -930,6 +1013,29 @@ class DailyMarketTechnicalOfficialDispositionCompositeViewV2(QWidget):
         self.next_catalog_button.setEnabled(False)
         self.cancel_button.setEnabled(False)
         self._set_result_actions_enabled(False)
+
+    def _set_source_catalog_expanded(self, expanded: bool) -> None:
+        self.source_catalog_panel.setVisible(expanded)
+        self.source_catalog_toggle.setText(
+            "收合版本清單" if expanded else "切換來源版本"
+        )
+        self.source_catalog_toggle.setArrowType(
+            Qt.ArrowType.DownArrow if expanded else Qt.ArrowType.RightArrow
+        )
+
+    def _set_query_controls_expanded(self, expanded: bool) -> None:
+        self.filter_panel.setVisible(expanded)
+        if hasattr(self, "conditions_scroll"):
+            self.conditions_scroll.setVisible(expanded)
+        self.query_controls_toggle.setText(
+            "◀ 收合條件欄" if expanded else "▶ 展開條件欄"
+        )
+        self.query_controls_toggle.setAccessibleName(
+            "收合全母體查詢條件" if expanded else "展開並修改全母體查詢條件"
+        )
+        self.query_controls_toggle.setArrowType(
+            Qt.ArrowType.LeftArrow if expanded else Qt.ArrowType.RightArrow
+        )
 
     def _build_filter_panel(self) -> QWidget:
         panel = QGroupBox("四群條件、F07 價格閘門、全域排序與分頁")
@@ -1408,6 +1514,7 @@ class DailyMarketTechnicalOfficialDispositionCompositeViewV2(QWidget):
             source=value.source,
         )
         self._render_page()
+        self.source_catalog_toggle.setChecked(False)
         self._set_result_actions_enabled(True)
         self._set_status(
             "已沿明選來源完成 V2 全母體查詢；official available_at 未知，歷史 PIT 不適用。"
@@ -1828,6 +1935,7 @@ class DailyMarketTechnicalOfficialDispositionCompositeViewV2(QWidget):
         )
         self.results_stack.setCurrentIndex(0)
         self._render_page()
+        self.source_catalog_toggle.setChecked(False)
         if not self.select_stock_code(context.selected.selection.stock_code):
             raise ValueError("technical_official_composite_view_v2_restore_selection_missing")
         self._set_result_actions_enabled(True)

@@ -1756,3 +1756,104 @@ def test_failed_or_cancelled_recipe_query_keeps_bookmark_locked(qtbot, outcome):
     operation_count = len(operations)
     DailyMarketTechnicalUniverseV4View.prepare_bookmark(view)
     assert len(operations) == operation_count
+
+
+def test_scheme_a_single_main_workspace_eliminates_nested_left_columns_and_collapses_condition_drawer(qtbot):
+    from ui_qt.views.daily_market_technical_official_disposition_composite_view_v2 import (
+        DailyMarketTechnicalOfficialDispositionCompositeViewV2,
+    )
+    from ui_qt.views.daily_market_technical_official_disposition_revenue_view import (
+        DailyMarketTechnicalOfficialDispositionRevenueView,
+    )
+
+    host, workspace, pages = _workspace(qtbot)
+    revenue_view = DailyMarketTechnicalOfficialDispositionRevenueView()
+    composite_view = DailyMarketTechnicalOfficialDispositionCompositeViewV2()
+    pages[2].addTab(revenue_view, "月營收")
+    pages[2].addTab(composite_view, "股價條件")
+    host.main_splitter.resize(1280, 760)
+    host.main_splitter.show()
+    workspace.sync_sources()
+
+    # 外層不再於寬視窗切出獨立左欄，讓下方來源工作區擁有 100% 寬度
+    assert workspace._workspace_body_layout.direction() == QBoxLayout.Direction.TopToBottom
+    workspace._arrange_host_controls(1280)
+    assert workspace._workspace_body_layout.direction() == QBoxLayout.Direction.TopToBottom
+
+    for view in (revenue_view, composite_view):
+        assert workspace.select_widget(view)
+        QApplication.processEvents()
+        assert hasattr(view, "conditions_scroll")
+        assert hasattr(view, "query_controls_toggle")
+        # 透過步驟 2 展開條件抽屜後，左側條件抽屜完整顯示
+        workspace.workflow_condition_button.click()
+        QApplication.processEvents()
+        assert view.query_controls_toggle.isChecked()
+        assert not view.conditions_scroll.isHidden()
+        assert "收合條件欄" in view.query_controls_toggle.text()
+
+        # 收合左側條件抽屜時，整個條件捲動欄完全隱藏，按鈕仍留在右側結果標頭列供隨時展開
+        view.query_controls_toggle.setChecked(False)
+        QApplication.processEvents()
+        assert view.conditions_scroll.isHidden()
+        assert not view.query_controls_toggle.isHidden()
+        assert "展開條件欄" in view.query_controls_toggle.text()
+
+        # 重新展開條件抽屜
+        view.query_controls_toggle.setChecked(True)
+        QApplication.processEvents()
+        assert not view.conditions_scroll.isHidden()
+        assert "收合條件欄" in view.query_controls_toggle.text()
+
+
+def test_phase1_phase2_flexible_splitters_catalog_drawer_and_compact_chrome(qtbot):
+    from PySide6.QtWidgets import QSplitter
+    from ui_qt.views.daily_market_technical_official_disposition_composite_view_v2 import (
+        DailyMarketTechnicalOfficialDispositionCompositeViewV2,
+    )
+    from ui_qt.views.daily_market_technical_official_disposition_revenue_view import (
+        DailyMarketTechnicalOfficialDispositionRevenueView,
+    )
+
+    host, workspace, pages = _workspace(qtbot)
+    revenue_view = DailyMarketTechnicalOfficialDispositionRevenueView()
+    composite_view = DailyMarketTechnicalOfficialDispositionCompositeViewV2()
+    pages[2].addTab(revenue_view, "月營收")
+    pages[2].addTab(composite_view, "股價條件")
+    host.main_splitter.resize(1280, 760)
+    host.main_splitter.show()
+    workspace.sync_sources()
+
+    # Phase 2: 捷徑與來源工具抽屜可一鍵收合，且緊湊狀態列提供直接切換條件欄按鈕
+    assert hasattr(workspace, "shortcut_drawer_toggle")
+    assert hasattr(workspace, "workflow_compact_conditions_button")
+    assert not workspace._screener_tools_body.isHidden()
+    workspace.shortcut_drawer_toggle.setChecked(False)
+    QApplication.processEvents()
+    assert workspace._screener_tools_body.isHidden()
+    assert "展開捷徑工具" in workspace.shortcut_drawer_toggle.text()
+    workspace.shortcut_drawer_toggle.setChecked(True)
+    QApplication.processEvents()
+    assert not workspace._screener_tools_body.isHidden()
+
+    # Phase 1: Revenue 與 Composite V2 皆具備可拖曳雙向 QSplitter、可收合版本清單與解除寫死最小高度
+    for view in (revenue_view, composite_view):
+        assert workspace.select_widget(view)
+        QApplication.processEvents()
+        assert isinstance(view.workspace_splitter, QSplitter)
+        assert isinstance(view.detail_splitter, QSplitter)
+        assert view.results_table.minimumHeight() <= 335
+        assert view.detail_text.minimumHeight() <= 140
+        assert view.audit_text.minimumHeight() <= 120
+        assert view.catalog_list.maximumHeight() >= 200
+        assert view.source_catalog_toggle.isChecked()
+        assert not view.source_catalog_panel.isHidden()
+        view.source_catalog_toggle.setChecked(False)
+        QApplication.processEvents()
+        assert view.source_catalog_panel.isHidden()
+        assert "切換來源版本" in view.source_catalog_toggle.text()
+        workspace.workflow_compact_conditions_button.click()
+        QApplication.processEvents()
+        assert view.query_controls_toggle.isChecked()
+
+

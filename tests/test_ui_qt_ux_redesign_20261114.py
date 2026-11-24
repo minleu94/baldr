@@ -378,6 +378,8 @@ def test_page1_workbench_mockup1_chrome_and_honest_unknown_breadth() -> None:
     donut = populated_view.home_breadth_donut
     assert donut.isVisible()
     assert viewport.rect().contains(donut.mapTo(viewport, donut.rect().bottomRight()))
+    assert populated_view.home_bottom_trio_widget.isVisible()
+    populated_view.home_secondary_panel.toggle_button.click()
     assert not populated_view.home_bottom_trio_widget.isVisible()
     populated_view.home_secondary_panel.toggle_button.click()
     assert populated_view.home_bottom_trio_widget.isVisible()

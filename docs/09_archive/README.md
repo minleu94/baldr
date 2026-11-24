@@ -1,7 +1,7 @@
 # 歸檔文檔目錄
 
 > **歷史記錄和總結文檔（歸檔）**
-> **最後整理**：2026-11-02
+> **最後整理**：2026-11-23
 
 本目錄包含歷史記錄、總結報告等歸檔文檔。這些文檔主要用於記錄歷史，不影響日常使用。
 歸檔文件中的狀態、下一步、Phase 或完成度描述，若與 Snapshot、6M Roadmap、版本 Roadmap 或 Architecture 衝突，一律以 active authority 為準。
@@ -18,8 +18,8 @@
 | 根目錄外部來源研究與舊 runbook | [2026-11-02 根目錄文件整理](root_document_archive_20261102/README.md)：集中索引、來源 hash 與現行狀態邊界。 |
 | 產品落差、程式規模、七庫比較與 Regime ML 研究 | [2026-10-12 研究基線](product_research_baseline_20261012/README.md)；固定來源版本，重構前沿用並做增量確認。 |
 | 架構與券商分點歷史原件 | [目標架構封存包](target_architecture_2026_09_22/README.md)、[券商分點封存包](broker_branch/README.md)。 |
-| 歷史 QA／完成收據 | [封存文件清單](#archive-document-catalog)；仍有待驗收或 Gate 的 QA 從[現行 QA 導覽](../06_qa/README.md)進入。 |
-| 舊 plan/spec 與執行脈絡 | [開發計畫與規格追溯](#archive-plans-and-specs)；目前明確進行中的 plan 看 [Superpowers README](../superpowers/README.md)。 |
+| 歷史 QA／完成收據 | [封存文件清單](#archive-document-catalog) 及 `qa_2026_06_to_10/`（2026-11-23 封存 169 份無入站引用之 2026-06～10 舊 QA）；仍有待驗收或 Gate 的 QA 從[現行 QA 導覽](../06_qa/README.md)進入。 |
+| 舊 plan/spec 與執行脈絡 | [開發計畫與規格追溯](#archive-plans-and-specs) 及 `superpowers/`（2026-11-23 補封存 147 份無入站引用之舊 plan/spec）；目前明確進行中的 plan 看 [Superpowers README](../superpowers/README.md)。 |
 | 舊提示詞、重建命令與日期化快照 | [Archive 根層直開風險導覽](#2026-10-10-archive-root-direct-open-review)。 |
 | 2026-10-15 交付重規劃前的狀態與逐輪紀錄 | [Snapshot 歷史](PROJECT_SNAPSHOT_20261015_BEFORE_DELIVERY_REPLAN.md)；現況與交付順序回 Snapshot／原補完計畫。 |
 | 2026-10-06 文件入口整理前的快照 | [治理入口原文快照](#governance-entry-snapshots)。 |

@@ -194,9 +194,9 @@ class DecisionDeskSnapshotRepository:
         return replace(
             snapshot,
             recommendations=summary,
-            action_summary=action,
-            sector_focus=sector_focus,
-            stock_focus=stock_focus,
+            action_summary=action or snapshot.action_summary,
+            sector_focus=sector_focus or snapshot.sector_focus,
+            stock_focus=stock_focus or snapshot.stock_focus,
             source_lineage=deepcopy(payload.get("source_lineage", {})),
         )
 

@@ -31,6 +31,8 @@ from ui_qt.workers.task_worker import TaskWorker
 
 
 MAX_VISIBLE_BARS = 120
+MA_WARMUP_BARS = 60
+MAX_FETCH_BARS = MAX_VISIBLE_BARS + MA_WARMUP_BARS
 SOURCE_ID = "sqlite.market_indices:TAIEX"
 TAIPEI_TIMEZONE = ZoneInfo("Asia/Taipei")
 SESSION_WINDOWS = (20, 60, 120)
@@ -80,9 +82,29 @@ def _bounded_warning_text(lines: Sequence[str], *, limit: int = 480) -> str:
 
 
 def _read_history(reader: Callable[..., TaiexHistoryDTO], as_of_date: date) -> TaiexHistoryDTO:
-    """在 worker 中呼叫注入的唯讀 reader。"""
+    """在 worker 中呼叫注入的唯讀 reader（多讀 60 筆供 MA60 暖機計算）。"""
 
-    return reader(as_of_date, max_sessions=MAX_VISIBLE_BARS)
+    return reader(as_of_date, max_sessions=MAX_FETCH_BARS)
+
+
+def _compute_moving_average_series(
+    bars: Sequence[TaiexHistoryBarDTO], window: int
+) -> tuple[Decimal | None, ...]:
+    """依收盤價序列計算移動平均（使用 Decimal，資料不足時回傳 None）。"""
+    if window <= 0 or not bars:
+        return ()
+    result: list[Decimal | None] = []
+    for idx in range(len(bars)):
+        if idx + 1 < window:
+            result.append(None)
+            continue
+        window_closes = [bars[j].close for j in range(idx - window + 1, idx + 1)]
+        if any(c is None for c in window_closes):
+            result.append(None)
+            continue
+        total = sum((c for c in window_closes if c is not None), Decimal("0"))
+        result.append(total / Decimal(window))
+    return tuple(result)
 
 
 class TaiexHistoryChart(QWidget):
@@ -94,6 +116,8 @@ class TaiexHistoryChart(QWidget):
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self._bars: tuple[TaiexHistoryBarDTO, ...] = ()
+        self._ma20: tuple[Decimal | None, ...] = ()
+        self._ma60: tuple[Decimal | None, ...] = ()
         self._selected_index: int | None = None
         self._hover_index: int | None = None
         self._mode = "empty"
@@ -127,6 +151,8 @@ class TaiexHistoryChart(QWidget):
     def set_empty_state(self, message: str) -> None:
         QToolTip.hideText()
         self._bars = ()
+        self._ma20 = ()
+        self._ma60 = ()
         self._selected_index = None
         self._hover_index = None
         self._mode = "empty"
@@ -138,10 +164,18 @@ class TaiexHistoryChart(QWidget):
     def clear(self, message: str = EMPTY_CHART_HINT) -> None:
         self.set_empty_state(message)
 
-    def set_bars(self, bars: Sequence[TaiexHistoryBarDTO]) -> None:
+    def set_bars(
+        self,
+        bars: Sequence[TaiexHistoryBarDTO],
+        *,
+        ma20: Sequence[Decimal | None] = (),
+        ma60: Sequence[Decimal | None] = (),
+    ) -> None:
         QToolTip.hideText()
         visible = tuple(bars[-MAX_VISIBLE_BARS:])
         self._bars = visible
+        self._ma20 = tuple(ma20[-len(visible):]) if ma20 else ()
+        self._ma60 = tuple(ma60[-len(visible):]) if ma60 else ()
         self._selected_index = None
         self._hover_index = None
         self._mode = "ohlc" if visible and all(_has_ohlc(bar) for bar in visible) else "close"
@@ -245,6 +279,8 @@ class TaiexHistoryChart(QWidget):
         values = [bar.close for bar in self._bars if bar.close is not None]
         if self._mode == "ohlc":
             values.extend(value for bar in self._bars for value in (bar.high, bar.low) if value is not None)
+        values.extend(v for v in self._ma20 if v is not None)
+        values.extend(v for v in self._ma60 if v is not None)
         low_value, high_value = min(values), max(values)
         numeric_low, numeric_high = float(low_value), float(high_value)
         span = numeric_high - numeric_low
@@ -294,6 +330,27 @@ class TaiexHistoryChart(QWidget):
                     path.moveTo(point)
                     started = True
             painter.drawPath(path)
+
+        for ma_series, ma_color in ((self._ma20, "#f59e0b"), (self._ma60, "#a855f7")):
+            if not ma_series:
+                continue
+            ma_path = QPainterPath()
+            ma_started = False
+            for index in range(min(count, len(ma_series))):
+                ma_val = ma_series[index]
+                if ma_val is None:
+                    ma_started = False
+                    continue
+                pt = QPointF(x_for(index), y(ma_val))
+                if ma_started:
+                    ma_path.lineTo(pt)
+                else:
+                    ma_path.moveTo(pt)
+                    ma_started = True
+            if ma_started:
+                painter.setPen(QPen(QColor(ma_color), 1.6))
+                painter.setBrush(Qt.BrushStyle.NoBrush)
+                painter.drawPath(ma_path)
 
         for index in {self._hover_index, self._selected_index} - {None}:
             bar = self._bars[index]
@@ -346,6 +403,8 @@ class TaiexHistoryView(QWidget):
         self._loaded = False
         self._current_result: TaiexHistoryDTO | None = None
         self._selected_session_count = MAX_VISIBLE_BARS
+        self._visible_ma20: tuple[Decimal | None, ...] = ()
+        self._visible_ma60: tuple[Decimal | None, ...] = ()
         self._setup_ui()
 
     def _setup_ui(self) -> None:
@@ -410,6 +469,8 @@ class TaiexHistoryView(QWidget):
             ("close", "指數（日期）", "尚未載入", 1),
             ("change", "單日變動（較前筆）", "—", 1),
             ("ohlc", "開／高／低／收", "—", 2),
+            ("ma20", "MA20（月線）", "—", 1),
+            ("ma60", "MA60（季線）", "—", 1),
             ("volume", "成交量", "—", 1),
         )):
             ht = QLabel(htitle, self.hero_strip)
@@ -507,8 +568,13 @@ class TaiexHistoryView(QWidget):
         if result is None:
             return
         requested_count = self._selected_session_count
-        bars = tuple(result.bars[-requested_count:])
-        self.chart.set_bars(bars)
+        all_bars = tuple(result.bars)
+        full_ma20 = _compute_moving_average_series(all_bars, 20)
+        full_ma60 = _compute_moving_average_series(all_bars, 60)
+        bars = tuple(all_bars[-requested_count:])
+        self._visible_ma20 = tuple(full_ma20[-len(bars):]) if bars else ()
+        self._visible_ma60 = tuple(full_ma60[-len(bars):]) if bars else ()
+        self.chart.set_bars(bars, ma20=self._visible_ma20, ma60=self._visible_ma60)
         effective = result.effective_date.isoformat() if result.effective_date else "未知"
         quality_code = result.quality
         quality_label = QUALITY_LABELS.get(quality_code.casefold(), "狀態未知")
@@ -544,6 +610,10 @@ class TaiexHistoryView(QWidget):
             f"font-size: 13px; font-weight: bold; color: {MIDNIGHT_ANALYST.text_primary};"
         )
         self._hero_values["ohlc"].setText("—")
+        if "ma20" in self._hero_values:
+            self._hero_values["ma20"].setText("—")
+        if "ma60" in self._hero_values:
+            self._hero_values["ma60"].setText("—")
         self._hero_values["volume"].setText("—")
 
     def _update_hero_strip(
@@ -630,6 +700,31 @@ class TaiexHistoryView(QWidget):
         )
         volume_text = "未提供" if bar.volume is None else f"{bar.volume:,}"
         self._hero_values["volume"].setText(volume_text)
+        for ma_key, ma_series, line_color in (
+            ("ma20", getattr(self, "_visible_ma20", ()), "#f59e0b"),
+            ("ma60", getattr(self, "_visible_ma60", ()), "#a855f7"),
+        ):
+            lbl = self._hero_values.get(ma_key)
+            if lbl is None:
+                continue
+            ma_val = ma_series[target_idx] if target_idx < len(ma_series) else None
+            if ma_val is None:
+                lbl.setText("樣本不足")
+                lbl.setStyleSheet(f"font-size: 11px; font-weight: bold; color: {MIDNIGHT_ANALYST.text_muted};")
+            elif bar.close is not None and ma_val != 0:
+                ma_rounded = ma_val.quantize(Decimal("0.001"))
+                bias_pct = ((bar.close - ma_val) / ma_val) * Decimal("100")
+                bias_color = MIDNIGHT_ANALYST.market_up if bias_pct >= 0 else MIDNIGHT_ANALYST.market_down
+                lbl.setTextFormat(Qt.TextFormat.RichText)
+                lbl.setText(
+                    f"<span style='color:{line_color};'>{ma_rounded:,.3f}</span>"
+                    f"<br/><span style='font-size:10px; color:{bias_color};'>乖離 {bias_pct:+.2f}%</span>"
+                )
+            else:
+                ma_rounded = ma_val.quantize(Decimal("0.001"))
+                lbl.setTextFormat(Qt.TextFormat.PlainText)
+                lbl.setText(f"{ma_rounded:,.3f}")
+                lbl.setStyleSheet(f"font-size: 12px; font-weight: bold; color: {line_color};")
 
     def _on_history_error(self, message: str, request_id: int) -> None:
         if request_id != self._active_request_id:

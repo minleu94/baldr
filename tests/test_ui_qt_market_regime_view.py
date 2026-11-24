@@ -376,12 +376,11 @@ def test_market_regime_detection_shows_technical_details():
     app()
     view = MarketRegimeView(FakeRegimeService())
 
-    view.layer3_group.setChecked(True)
     view._detect_regime()
 
-    assert view.layer3_group.isChecked() is True
-    assert view.layer3_content.isHidden() is False
-    assert "已展開" in view.layer3_group.title()
+    assert view.layer3_group.isCheckable() is False
+    assert view.visual_indicators_panel.isHidden() is False
+    assert view.layer3_scroll_area.isHidden() is True
     assert view.layer3_layout.count() > 1
 
     layer3_text = []

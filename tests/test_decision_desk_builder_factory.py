@@ -64,6 +64,22 @@ class _FakeMarketBreadthService:
         )
 
 
+class _FakeIndustryStrengthService:
+    def __init__(self, config: TWStockConfig, **kwargs) -> None:
+        self.config = config
+        self.kwargs = kwargs
+
+    def build_snapshot(self, as_of_date: date) -> SectorRotationSummary:
+        return SectorRotationSummary(
+            as_of_date=as_of_date,
+            quality=DecisionDeskQuality.OBSERVED,
+            warnings=(),
+            leading_sector="半導體",
+            trailing_sector="航運",
+            rotation_intensity_bp=1200,
+        )
+
+
 class _FakeSectorRotationService:
     def __init__(self, provider: object, *, cadence=None) -> None:
         self.provider = provider
@@ -144,6 +160,7 @@ def test_service_backed_builder_factory_wires_non_ui_decision_desk_services(
     monkeypatch.setattr(factory, "RegimeService", _FakeRegimeService)
     monkeypatch.setattr(factory, "MarketBreadthService", _FakeMarketBreadthService)
     monkeypatch.setattr(factory, "SQLiteDailyPriceMarketBreadthProvider", _FakeProvider)
+    monkeypatch.setattr(factory, "IndustryStrengthService", _FakeIndustryStrengthService)
     monkeypatch.setattr(factory, "SectorRotationService", _FakeSectorRotationService)
     monkeypatch.setattr(factory, "SQLiteIndustryIndexSectorRotationProvider", _FakeProvider)
     monkeypatch.setattr(factory, "RelativeStrengthLiquidityService", _FakeRelativeStrengthLiquidityService)

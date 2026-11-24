@@ -175,19 +175,38 @@ class StoredDecisionDeskSnapshot:
         )
 
     def to_decision_desk_snapshot(self) -> DecisionDeskSnapshot:
+        from app_module.decision_desk_dashboard_service import DecisionDeskDashboardComposer
+
         generated_at = _parse_datetime(self.metadata_json.get("generated_at") or self.created_at)
+        market_regime = _market_regime(self.market_regime_json)
+        market_breadth = _market_breadth(self.market_breadth_json)
+        sector_rotation = _sector_rotation(self.sector_rotation_json)
+        relative_strength_liquidity = _relative_strength_liquidity(self.relative_strength_liquidity_json)
+        watchlist_triggers = _watchlist_trigger(self.watchlist_trigger_json)
+        portfolio_alerts = _portfolio_alert(self.portfolio_alert_json)
+        composed = DecisionDeskDashboardComposer().compose(
+            market_regime=market_regime,
+            market_breadth=market_breadth,
+            sector_rotation=sector_rotation,
+            relative_strength_liquidity=relative_strength_liquidity,
+            watchlist_triggers=watchlist_triggers,
+            portfolio_alerts=portfolio_alerts,
+        )
         return DecisionDeskSnapshot(
             as_of_date=date.fromisoformat(self.as_of_date),
             generated_at=generated_at,
             schema_version=int(self.metadata_json.get("schema_version") or 1),
             overall_quality=_quality(self.data_quality),
-            market_regime=_market_regime(self.market_regime_json),
-            market_breadth=_market_breadth(self.market_breadth_json),
-            sector_rotation=_sector_rotation(self.sector_rotation_json),
-            relative_strength_liquidity=_relative_strength_liquidity(self.relative_strength_liquidity_json),
-            watchlist_triggers=_watchlist_trigger(self.watchlist_trigger_json),
-            portfolio_alerts=_portfolio_alert(self.portfolio_alert_json),
+            market_regime=market_regime,
+            market_breadth=market_breadth,
+            sector_rotation=sector_rotation,
+            relative_strength_liquidity=relative_strength_liquidity,
+            watchlist_triggers=watchlist_triggers,
+            portfolio_alerts=portfolio_alerts,
             risk_prompts=_risk_prompt(self.risk_prompt_json),
+            action_summary=composed.action_summary,
+            sector_focus=composed.sector_focus,
+            stock_focus=composed.stock_focus,
             warnings=_warnings(self.warnings_json),
             source_lineage=deepcopy(self.metadata_json.get("source_lineage") or {}),
         )

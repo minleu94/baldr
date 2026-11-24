@@ -83,7 +83,7 @@ _CAPTURE_STATUS_SCHEMA = "decision-evidence-capture.v1"
 _CAPTURE_STATUS_TASK = "baldr-decision-evidence-capture-daily"
 _CAPTURE_STATUS_MAX_BYTES = 1024 * 1024
 _CAPTURE_RUN_ID_RE = re.compile(r"[A-Za-z0-9._-]{1,128}\Z", re.ASCII)
-_MARKET_DATE_QUERY_MAX_SECONDS = 2.0
+_MARKET_DATE_QUERY_MAX_SECONDS = 5.0
 
 
 class _WorkbenchRecommendationReadSession:
@@ -1030,18 +1030,20 @@ def _latest_market_table_date(
 
     conn.set_progress_handler(abort_bounded_read, 1000)
     try:
-        for length, pattern, cutoff, compact in (
-            (
-                10,
-                "[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]",
-                evaluation_date.isoformat(),
-                False,
-            ),
+        for length, pattern, lower_bound, cutoff, compact in (
             (
                 8,
                 "[0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]",
+                "00000000",
                 evaluation_date.strftime("%Y%m%d"),
                 True,
+            ),
+            (
+                10,
+                "[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]",
+                "0000-00-00",
+                evaluation_date.isoformat(),
+                False,
             ),
         ):
             if time.monotonic() >= deadline:
@@ -1049,8 +1051,13 @@ def _latest_market_table_date(
                 # trustworthy latest date. Fail closed if both encodings did
                 # not complete within the shared budget.
                 return None
-            predicates = [*where_parts, '"日期" <= ?', 'LENGTH("日期") = ?', '"日期" GLOB ?']
-            query_parameters = [*parameters, cutoff, length, pattern]
+            predicates = [
+                *where_parts,
+                '"日期" BETWEEN ? AND ?',
+                'LENGTH("日期") = ?',
+                '"日期" GLOB ?',
+            ]
+            query_parameters = [*parameters, lower_bound, cutoff, length, pattern]
             row = conn.execute(
                 f'SELECT MAX("日期") AS latest_date FROM "{table_name}" '
                 f'WHERE {" AND ".join(predicates)}',
@@ -1232,6 +1239,20 @@ def _stored_decision_snapshot_to_view(
     lineage = payload.get("source_lineage", {})
     if not isinstance(lineage, dict):
         raise ValueError("source_lineage 必須為 object")
+    if action is None or sector_focus is None or stock_focus is None:
+        from app_module.decision_desk_dashboard_service import DecisionDeskDashboardComposer
+
+        composed = DecisionDeskDashboardComposer().compose(
+            market_regime=snapshot.market_regime,
+            market_breadth=snapshot.market_breadth,
+            sector_rotation=snapshot.sector_rotation,
+            relative_strength_liquidity=snapshot.relative_strength_liquidity,
+            watchlist_triggers=snapshot.watchlist_triggers,
+            portfolio_alerts=snapshot.portfolio_alerts,
+        )
+        action = action or composed.action_summary
+        sector_focus = sector_focus or composed.sector_focus
+        stock_focus = stock_focus or composed.stock_focus
     return replace(
         snapshot,
         action_summary=action,

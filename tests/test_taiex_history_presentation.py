@@ -275,9 +275,9 @@ def test_invalid_input_date_and_session_limit_are_rejected(tmp_path) -> None:
 
     with pytest.raises(ValueError, match="datetime.date"):
         reader.read(datetime(2026, 10, 22))
-    with pytest.raises(ValueError, match="1 到 120"):
-        reader.read(date(2026, 10, 22), max_sessions=121)
-    with pytest.raises(ValueError, match="1 到 120"):
+    with pytest.raises(ValueError, match="1 到 180"):
+        reader.read(date(2026, 10, 22), max_sessions=181)
+    with pytest.raises(ValueError, match="1 到 180"):
         reader.read(date(2026, 10, 22), max_sessions=True)
 
 

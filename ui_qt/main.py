@@ -3830,6 +3830,13 @@ class MainWindow(QMainWindow):
             DailyRevenueSourceConfigV2,
         )
         from data_module.recommendation_current_fundamental_provider import RecommendationCurrentFundamentalProvider
+        from data_module.official_trading_calendar import OfficialTradingCalendar
+        calendar_db = Path(self.config.db_file)
+        calendar_cache_path = self.config.official_calendar_cache_path
+
+        def owner_calendar_factory() -> OfficialTradingCalendar:
+            return OfficialTradingCalendar(db_path=calendar_db, calendar_cache_path=calendar_cache_path)
+
         provider = getattr(getattr(getattr(self, "recommendation_service", None), "recommendation_input_preparer", None), "current_fundamental_provider", None)
         daily_reader = getattr(self, "daily_monthly_revenue_research_reader", None)
         daily_factory = getattr(self, "daily_monthly_revenue_research_reader_factory", None)
@@ -3854,10 +3861,14 @@ class MainWindow(QMainWindow):
                 provider=provider, protected_roots=(Path(self.config.data_root), Path(self.config.output_root)), reader=daily_reader,
                 reader_factory=daily_factory, exact_reader_factory=getattr(self, "daily_monthly_revenue_research_exact_reader_factory", None),
                 use_archived_sources=True, source_roots_provider=source_roots_for_archived_research,
+                formal_monthly_quality_database=Path(self.config.db_file),
+                owner_calendar_factory=owner_calendar_factory,
             )
         revenue_view = DailyMarketTechnicalOfficialDispositionRevenueView(
             getattr(self.config, "technical_official_disposition_read_root", None),
             parent=recommendation, daily_source_config_v2=daily_config,
+            formal_monthly_quality_database=Path(self.config.db_file),
+            owner_calendar_factory=owner_calendar_factory,
         )
         self.technical_official_revenue_research_view = revenue_view
         recommendation.result_source_tabs.addTab(revenue_view, "均線／月營收／官方對照研究")

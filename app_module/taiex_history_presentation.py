@@ -73,14 +73,14 @@ class TaiexHistoryReader:
     def read(self, as_of_date: date, max_sessions: int = 60) -> TaiexHistoryDTO:
         """讀取截至指定觀測日的最近 N 個不同日期；不推定資料可得時間。
 
-        ``max_sessions`` 僅接受 1 至 120 的整數。無效參數會明確拒絕。
+        ``max_sessions`` 僅接受 1 至 180 的整數（含 MA60 暖機所需前 60 日）。無效參數會明確拒絕。
         日期欄僅支援資料契約中的 YYYYMMDD 與 YYYY-MM-DD 表示。
         """
 
         if type(as_of_date) is not date:
             raise ValueError("as_of_date 必須是 datetime.date")
-        if type(max_sessions) is not int or not 1 <= max_sessions <= 120:
-            raise ValueError("max_sessions 必須介於 1 到 120")
+        if type(max_sessions) is not int or not 1 <= max_sessions <= 180:
+            raise ValueError("max_sessions 必須介於 1 到 180")
         if self._db_path is None:
             return self._unavailable(as_of_date, "market_indices_db_path_unavailable")
 

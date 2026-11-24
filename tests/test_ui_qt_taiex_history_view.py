@@ -84,7 +84,7 @@ def test_initial_and_lazy_loading_states_use_injected_reader(app: QApplication) 
     app.processEvents()
     assert len(calls) == 1
     assert calls[0][0] == datetime.now(ZoneInfo("Asia/Taipei")).date()
-    assert calls[0][1] == MAX_VISIBLE_BARS
+    assert calls[0][1] == 180
     assert view.status_label.text().startswith("完整")
     assert "最近 20 個資料日；實際顯示 1 筆" in view.status_label.text()
     assert SOURCE_ID in view.metadata_label.text()
@@ -233,7 +233,7 @@ def test_period_selector_slices_same_loaded_dto_and_clears_tooltip(app: QApplica
 
     def reader(as_of_date: date, *, max_sessions: int = 60) -> TaiexHistoryDTO:
         calls.append(as_of_date)
-        assert max_sessions == MAX_VISIBLE_BARS
+        assert max_sessions == 180
         return _result(bars)
 
     view = TaiexHistoryView(reader)

@@ -2253,7 +2253,7 @@ def test_workbench_home_keeps_primary_action_visible_and_collapses_detail_stream
         view.daily_investment_journey_panel
     )
     assert not view.home_secondary_panel.isAncestorOf(view.today_action_panel)
-    assert view.home_secondary_panel.is_collapsed()
+    assert not view.home_secondary_panel.is_collapsed()
     assert view.home_diagnostics_panel.is_collapsed()
     assert view.today_action_destinations.is_collapsed()
     assert view.daily_conclusion_label.text() == "研究狀態：等待工作台資料載入。"

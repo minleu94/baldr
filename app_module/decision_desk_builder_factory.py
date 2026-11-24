@@ -146,28 +146,24 @@ def build_service_backed_decision_desk_snapshot_builder(
         ),
     )
     active_pit_reader = pit_membership_reader or _configured_pit_reader(config)
-    if active_pit_reader is not None:
-        sector_rotation_service = _try_create(
-            "IndustryStrengthService",
-            lambda: IndustryStrengthService(
-                config,
-                pit_membership_reader=active_pit_reader,
-                **(
-                    {"pit_market_scope": getattr(config, "pit_market_scope")}
-                    if getattr(config, "pit_market_scope", None)
-                    else {}
-                ),
+    sector_rotation_service = _try_create(
+        "IndustryStrengthService",
+        lambda: IndustryStrengthService(
+            config,
+            **(
+                {
+                    "pit_membership_reader": active_pit_reader,
+                    **(
+                        {"pit_market_scope": getattr(config, "pit_market_scope")}
+                        if getattr(config, "pit_market_scope", None)
+                        else {}
+                    ),
+                }
+                if active_pit_reader is not None
+                else {}
             ),
-        )
-    else:
-        # PIT is opt-in.  Preserve the existing current-research Decision Desk
-        # section when no explicit PIT artifact has been configured.
-        sector_rotation_service = _try_create(
-            "SectorRotationService",
-            lambda: SectorRotationService(
-                SQLiteIndustryIndexSectorRotationProvider(config.db_file), cadence=cadence
-            ),
-        )
+        ),
+    )
     if sector_rotation_service is None:
         sector_rotation_service = _try_create(
             "SectorRotationService",

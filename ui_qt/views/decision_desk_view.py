@@ -1,6 +1,7 @@
 """每日決策工作台 View."""
 
 from datetime import date, datetime, timezone
+import html
 from typing import Any, Callable
 
 from PySide6.QtCore import QEvent, QObject, QPoint, QRectF, QSize, QTimer, Qt, Signal
@@ -218,6 +219,16 @@ class _FocusGridPanel(QFrame):
         self.layout.addLayout(self.header_layout, 0, 0, 1, 2)
 
 
+class _ChartContentWidget(QWidget):
+    """回報同步後的實際高度，避免 QVBoxLayout/QGridLayout 在窄預設寬度 240px 下膨脹 sizeHint。"""
+
+    def sizeHint(self) -> QSize:
+        hint = super().sizeHint()
+        if self.minimumHeight() > 0:
+            return QSize(hint.width(), self.minimumHeight())
+        return hint
+
+
 class DecisionDeskView(QWidget):
     """每日決策工作台：正式入口讀取首頁共用保存版，舊入口可用 builder。"""
 
@@ -291,7 +302,9 @@ class DecisionDeskView(QWidget):
             return
         main_viewport = getattr(self, "_main_scroll_viewport", None)
         available_width = main_viewport.width() if main_viewport is not None else self.width()
-        row_count = len(getattr(self, "_industry_strength_rows", ()))
+        row_count = len(getattr(self, "_industry_strength_row_widgets", ())) or len(
+            getattr(self, "_industry_strength_rows", ())
+        )
         is_wide_split = available_width >= 960 and row_count <= 4
         if (
             hasattr(self, "_main_content_layout")
@@ -353,7 +366,7 @@ class DecisionDeskView(QWidget):
             )
         columns = self._industry_strength_columns_for_width(width)
         if columns == self._industry_strength_grid_columns:
-            self._sync_industry_strength_chart_height()
+            self._sync_industry_strength_chart_height(target_width=width)
             return
         cards = tuple(self._industry_strength_row_widgets.values())
         while self.industry_strength_card_grid.count():
@@ -369,7 +382,7 @@ class DecisionDeskView(QWidget):
         self._industry_strength_grid_columns = columns
         self.industry_strength_card_grid.activate()
         self.industry_strength_chart_content.adjustSize()
-        self._sync_industry_strength_chart_height()
+        self._sync_industry_strength_chart_height(target_width=width)
 
     def _reflow_market_focus_cards(self, width: int) -> None:
         columns = 2 if width >= 760 else 1
@@ -570,24 +583,24 @@ class DecisionDeskView(QWidget):
         self.action_headline_label.setProperty("role", "summary")
         self.action_headline_label.setWordWrap(True)
         action_font = QFont()
-        action_font.setPointSize(14)
+        action_font.setPointSize(12)
         action_font.setBold(True)
         self.action_headline_label.setFont(action_font)
         self.action_headline_label.setStyleSheet(
             f"color: {MIDNIGHT_ANALYST.text_primary}; background: {MIDNIGHT_ANALYST.surface_3}; "
-            f"border-left: 4px solid {MIDNIGHT_ANALYST.accent}; border-radius: 8px; "
-            "padding: 10px 12px; font-size: 16pt; font-weight: 700;"
+            f"border-left: 4px solid {MIDNIGHT_ANALYST.accent}; border-radius: 6px; "
+            "padding: 6px 10px; font-size: 12pt; font-weight: 700;"
         )
         self.snapshot_date_mismatch_label = QLabel("")
         self.snapshot_date_mismatch_label.setObjectName("decisionDeskSnapshotDateMismatch")
         self.snapshot_date_mismatch_label.setWordWrap(True)
         self.snapshot_date_mismatch_label.setStyleSheet(
-            f"color: {MIDNIGHT_ANALYST.warning}; font-size: 11pt; font-weight: 700;"
+            f"color: {MIDNIGHT_ANALYST.warning}; font-size: 9.5pt; font-weight: 600;"
         )
         self.snapshot_date_mismatch_label.hide()
         self.action_note_label = QLabel("研究模式：以下為市場與籌碼輔助判讀，不是交易建議。")
         self.action_note_label.setWordWrap(True)
-        self.action_note_label.setStyleSheet(f"color: {MIDNIGHT_ANALYST.text_secondary};")
+        self.action_note_label.setStyleSheet(f"color: {MIDNIGHT_ANALYST.text_muted}; font-size: 9pt;")
         conclusion_group = SectionPanel("市場結論")
         conclusion_group.setObjectName("decisionDeskConclusionPanel")
         self.conclusion_group = conclusion_group
@@ -598,7 +611,7 @@ class DecisionDeskView(QWidget):
             f"border: 1px solid {MIDNIGHT_ANALYST.border}; border-radius: 6px; }}"
         )
         meta_strip_layout = QHBoxLayout(conclusion_meta_strip)
-        meta_strip_layout.setContentsMargins(10, 6, 10, 6)
+        meta_strip_layout.setContentsMargins(10, 4, 10, 4)
         meta_strip_layout.setSpacing(12)
         self.conclusion_snapshot_date_label = QLabel("快照狀態：尚未載入")
         self.conclusion_snapshot_date_label.setStyleSheet(
@@ -616,6 +629,7 @@ class DecisionDeskView(QWidget):
         meta_strip_layout.addWidget(self.conclusion_regime_chip)
         meta_strip_layout.addStretch()
         meta_strip_layout.addWidget(self.conclusion_quality_chip)
+        conclusion_meta_strip.hide()
         conclusion_group.layout.addWidget(conclusion_meta_strip)
         conclusion_group.layout.addWidget(self.action_headline_label)
         conclusion_group.layout.addWidget(self.snapshot_date_mismatch_label)
@@ -636,21 +650,27 @@ class DecisionDeskView(QWidget):
         self.market_focus_grid.setSpacing(8)
         self.market_focus_cards: list[QFrame] = []
         self._market_focus_columns = 0
-        for label in (
-            self.priority_sector_label,
-            self.risk_sector_label,
+        for idx, (label, border_accent) in enumerate(
+            (
+                (self.priority_sector_label, MIDNIGHT_ANALYST.accent),
+                (self.risk_sector_label, MIDNIGHT_ANALYST.status_warning),
+            )
         ):
             label.setWordWrap(True)
-            label.setStyleSheet(f"color: {MIDNIGHT_ANALYST.text_primary}; font-size: 11pt;")
+            label.setTextFormat(Qt.TextFormat.RichText)
+            label.setAlignment(Qt.AlignTop | Qt.AlignLeft)
+            label.setStyleSheet(f"color: {MIDNIGHT_ANALYST.text_primary}; font-size: 10.5pt; border: none;")
             card = QFrame()
             card.setObjectName("decisionDeskMarketFocusCard")
             card.setStyleSheet(
                 f"QFrame#decisionDeskMarketFocusCard {{ background: {MIDNIGHT_ANALYST.surface_2}; "
-                f"border: 1px solid {MIDNIGHT_ANALYST.border}; border-radius: 8px; }}"
+                f"border: 1px solid {MIDNIGHT_ANALYST.border}; "
+                f"border-left: 3px solid {border_accent}; border-radius: 8px; }}"
             )
             card_layout = QVBoxLayout(card)
-            card_layout.setContentsMargins(12, 10, 12, 10)
+            card_layout.setContentsMargins(14, 12, 14, 12)
             card_layout.addWidget(label)
+            card_layout.addStretch(1)
             self.market_focus_cards.append(card)
         self._reflow_market_focus_cards(1024)
         self.market_data_impact_label.setWordWrap(True)
@@ -1002,13 +1022,16 @@ class DecisionDeskView(QWidget):
         self.industry_strength_chart_scroll.setVerticalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         self.industry_strength_chart_scroll.setMinimumHeight(230)
         self.industry_strength_chart_scroll.setMaximumHeight(235)
-        self.industry_strength_chart_content = QWidget()
+        self.industry_strength_chart_content = _ChartContentWidget()
         self.industry_strength_chart_layout = QVBoxLayout(self.industry_strength_chart_content)
         self.industry_strength_chart_layout.setContentsMargins(0, 0, 0, 0)
         self.industry_strength_chart_layout.setSpacing(6)
         self.industry_strength_chart_header = QLabel("")
         self.industry_strength_chart_header.setObjectName("decisionDeskIndustryStrengthChartHeader")
         self.industry_strength_chart_header.setWordWrap(True)
+        self.industry_strength_chart_header.setSizePolicy(
+            QSizePolicy.Preferred, QSizePolicy.Fixed
+        )
         self.industry_strength_chart_header.setStyleSheet(
             f"color: {MIDNIGHT_ANALYST.text_secondary}; font-size: 9pt;"
         )
@@ -1041,6 +1064,7 @@ class DecisionDeskView(QWidget):
         self.industry_strength_representatives_layout.setContentsMargins(0, 4, 0, 0)
         self.industry_strength_representatives_layout.setSpacing(6)
         self.industry_strength_panel.layout.addWidget(self.industry_strength_representatives)
+        self.industry_strength_panel.layout.addStretch(1)
         self._industry_strength_rows: tuple[Any, ...] = ()
         self._industry_strength_as_of_date = self.as_of_date
         self._industry_strength_summary = None
@@ -2324,10 +2348,14 @@ class DecisionDeskView(QWidget):
             self.risk_sector_label.setText("避開產業 / 風險區：尚未產生")
         else:
             self.priority_sector_label.setText(
-                "優先產業：" + self._format_sector_cards(sector_focus.priority_sectors)
+                self._format_sector_cards_html(
+                    "▲ 優先產業", sector_focus.priority_sectors, MIDNIGHT_ANALYST.accent
+                )
             )
             self.risk_sector_label.setText(
-                "避開產業 / 風險區：" + self._format_sector_cards(sector_focus.risk_sectors)
+                self._format_sector_cards_html(
+                    "▼ 避開產業 / 風險區", sector_focus.risk_sectors, MIDNIGHT_ANALYST.status_warning
+                )
             )
 
         stock_focus = getattr(snapshot, "stock_focus", None)
@@ -2451,6 +2479,26 @@ class DecisionDeskView(QWidget):
         return "；".join(f"{card.sector_name}（{card.reason}）" for card in cards[:5])
 
     @staticmethod
+    def _format_sector_cards_html(title: str, cards, accent_color: str) -> str:
+        header = (
+            f"<div style='color: {accent_color}; font-size: 9.5pt; font-weight: 700; "
+            f"margin-bottom: 6px;'>{html.escape(title)}</div>"
+        )
+        if not cards:
+            return header + f"<span style='color: {MIDNIGHT_ANALYST.text_muted};'>無</span>"
+        items: list[str] = []
+        for card in cards[:5]:
+            name = html.escape(str(getattr(card, "sector_name", "") or ""))
+            reason = html.escape(str(getattr(card, "reason", "") or ""))
+            items.append(
+                f"<div style='margin-bottom: 6px;'>"
+                f"<div style='color: {MIDNIGHT_ANALYST.text_primary}; font-size: 12pt; font-weight: 700;'>{name}</div>"
+                f"<div style='color: {MIDNIGHT_ANALYST.text_secondary}; font-size: 9pt; margin-top: 2px;'>{reason}</div>"
+                f"</div>"
+            )
+        return header + "".join(items)
+
+    @staticmethod
     def _format_stock_cards(cards) -> str:
         if not cards:
             return "無"
@@ -2470,20 +2518,34 @@ class DecisionDeskView(QWidget):
         visible_cards = tuple(cards[:6])
         self.stock_focus_empty_label.setVisible(not visible_cards)
         for index, card in enumerate(visible_cards):
+            role_key = str(getattr(card, "role", "") or "").strip().lower()
+            is_risk = role_key == "risk"
+            role_border = MIDNIGHT_ANALYST.status_warning if is_risk else MIDNIGHT_ANALYST.accent
+            role_detail_color = MIDNIGHT_ANALYST.status_warning if is_risk else "#93c5fd"
             row = QFrame()
             row.setObjectName("decisionDeskStockFocusRow")
             row.setStyleSheet(
                 f"QFrame#decisionDeskStockFocusRow {{ background: {MIDNIGHT_ANALYST.surface_1}; "
-                f"border: 1px solid {MIDNIGHT_ANALYST.border}; border-radius: 6px; }}"
+                f"border: 1px solid {MIDNIGHT_ANALYST.border}; "
+                f"border-left: 3px solid {role_border}; border-radius: 6px; }}"
             )
             row_layout = QHBoxLayout(row)
             row_layout.setContentsMargins(10, 6, 8, 6)
             row_layout.setSpacing(10)
-            name = QLabel(f"{card.stock_code} {card.stock_name}".strip())
+            stock_code = str(getattr(card, "stock_code", "") or "").strip()
+            stock_name = str(getattr(card, "stock_name", "") or "").strip()
+            display_name = (
+                stock_code
+                if not stock_name or stock_name == stock_code
+                else f"{stock_code} {stock_name}"
+            )
+            name = QLabel(display_name)
             name.setObjectName("decisionDeskStockFocusIdentity")
-            name.setMinimumWidth(120)
-            name.setStyleSheet(f"color: {MIDNIGHT_ANALYST.text_primary}; font-weight: 700;")
-            name.setAccessibleName(f"焦點股票 {card.stock_code} {card.stock_name}".strip())
+            name.setMinimumWidth(100)
+            name.setStyleSheet(
+                f"color: {MIDNIGHT_ANALYST.text_primary}; font-size: 10.5pt; font-weight: 700; border: none;"
+            )
+            name.setAccessibleName(f"焦點股票 {stock_code} {stock_name}".strip())
             effective_date = self._focus_stock_data_date(
                 card, snapshot if snapshot is not None else self._last_snapshot
             )
@@ -2491,7 +2553,7 @@ class DecisionDeskView(QWidget):
             role_text = {
                 "priority": "優先研究",
                 "risk": "風險提示",
-            }.get(str(getattr(card, "role", "") or "").strip().lower(), "研究焦點")
+            }.get(role_key, "研究焦點")
             detail = QLabel(
                 f"{role_text}｜{getattr(card, 'reason', '') or '理由未提供'}"
             )
@@ -2499,7 +2561,7 @@ class DecisionDeskView(QWidget):
             detail.setWordWrap(True)
             detail.setTextFormat(Qt.TextFormat.PlainText)
             detail.setStyleSheet(
-                f"color: {MIDNIGHT_ANALYST.text_primary}; font-size: 10pt; font-weight: 600;"
+                f"color: {role_detail_color}; font-size: 9.5pt; font-weight: 600; border: none;"
             )
             source_code = str(getattr(card, "source", "") or "").strip()
             source_name = {
@@ -2516,7 +2578,7 @@ class DecisionDeskView(QWidget):
             meta.setObjectName("decisionDeskStockFocusMeta")
             meta.setWordWrap(True)
             meta.setStyleSheet(
-                f"color: {MIDNIGHT_ANALYST.text_secondary}; font-size: 9pt;"
+                f"color: {MIDNIGHT_ANALYST.text_muted}; font-size: 8.5pt; border: none;"
             )
             detail_layout = QVBoxLayout()
             detail_layout.setContentsMargins(0, 0, 0, 0)
@@ -3036,11 +3098,13 @@ class DecisionDeskView(QWidget):
                     button.setChecked(False)
         self._update_industry_strength_representatives(rows)
 
-    def _sync_industry_strength_chart_height(self) -> None:
+    def _sync_industry_strength_chart_height(self, *, target_width: int | None = None) -> None:
         # 由外層頁面捲動所有產業列，避免內層固定高度把下一排切斷。
         cards = tuple(self._industry_strength_row_widgets.values())
         columns = max(1, self._industry_strength_grid_columns)
-        width = max(1, self.industry_strength_chart_scroll.viewport().width() - 12)
+        viewport_width = self.industry_strength_chart_scroll.viewport().width()
+        effective_width = target_width if (target_width is not None and target_width > 0) else viewport_width
+        width = max(1, effective_width - 12)
         card_width = max(1, (width - (columns - 1) * 8) // columns)
         heights: list[int] = []
         self.industry_strength_card_grid.invalidate()
@@ -3049,25 +3113,26 @@ class DecisionDeskView(QWidget):
         self.industry_strength_chart_layout.activate()
         self.industry_strength_chart_content.adjustSize()
         for card in cards:
+            card.setMinimumHeight(0)
             layout = card.layout()
             wrapped_height = layout.totalHeightForWidth(card_width) if layout else -1
             card_height = max(card.minimumSizeHint().height(), card.sizeHint().height(), wrapped_height)
             # 展開詳情後僅加大捲動區不保證 grid 會放大該列；顯式保留卡內文字所需高度。
-            if card.minimumHeight() != card_height:
-                card.setMinimumHeight(card_height)
+            card.setMinimumHeight(card_height)
             heights.append(card_height)
         row_heights = [max(heights[index:index + columns]) for index in range(0, len(heights), columns)]
         header = self.industry_strength_chart_header
         header_height = header.heightForWidth(width) if header.hasHeightForWidth() else header.sizeHint().height()
-        # Grid 的換行高度可能高於各卡提示高度之和，否則隱藏的內層捲軸會裁掉詳情。
-        content_height = max(
-            self.industry_strength_chart_layout.totalHeightForWidth(width),
-            self.industry_strength_chart_content.sizeHint().height(),
+        header_height = max(20, header_height)
+        header.setFixedHeight(header_height)
+        expected_grid_height = (
+            header_height + sum(row_heights) + max(0, len(row_heights) - 1) * 8 + 24
         )
-        height = max(
-            230, content_height + 4,
-            max(0, header_height) + sum(row_heights) + max(0, len(row_heights) - 1) * 8 + 24,
-        )
+        min_floor = 120 if len(cards) <= 2 else 230
+        height = max(min_floor, expected_grid_height)
+        if self.industry_strength_chart_content.minimumHeight() != height:
+            self.industry_strength_chart_content.setMinimumHeight(height)
+            self.industry_strength_chart_content.setMaximumHeight(height)
         if self.industry_strength_chart_scroll.minimumHeight() != height:
             self.industry_strength_chart_scroll.setMinimumHeight(height)
             self.industry_strength_chart_scroll.setMaximumHeight(height)

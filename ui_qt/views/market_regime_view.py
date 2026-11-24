@@ -8,8 +8,8 @@ from PySide6.QtWidgets import (
     QPushButton, QTextEdit, QPlainTextEdit, QGroupBox, QSplitter,
     QScrollArea, QFrame, QSizePolicy, QDialog, QDialogButtonBox
 )
-from PySide6.QtCore import Qt, Signal
-from PySide6.QtGui import QFont
+from PySide6.QtCore import Qt, QTimer, Signal
+from PySide6.QtGui import QColor, QFont, QPainter, QPen
 from typing import Optional, Dict, Any
 from html import escape
 import math
@@ -73,6 +73,63 @@ COLOR_TEXT_TITLE = MIDNIGHT_ANALYST.text_secondary
 COLOR_BORDER = MIDNIGHT_ANALYST.border
 
 
+class _MAPositionGaugeWidget(QWidget):
+    """以水平位階尺視覺化呈現收盤價與 MA20 / MA60 的相對距離。"""
+
+    def __init__(self, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self._close: float | None = None
+        self._ma20: float | None = None
+        self._ma60: float | None = None
+        self.setFixedHeight(18)
+
+    def set_values(
+        self,
+        *,
+        close: float | None,
+        ma20: float | None,
+        ma60: float | None,
+    ) -> None:
+        self._close = close
+        self._ma20 = ma20
+        self._ma60 = ma60
+        self.update()
+
+    def paintEvent(self, _event) -> None:  # noqa: N802 - Qt override
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        w = max(40, self.width())
+        h = self.height()
+        track_y = h // 2
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.setBrush(QColor(MIDNIGHT_ANALYST.surface_1))
+        painter.drawRoundedRect(4, track_y - 4, w - 8, 8, 4, 4)
+
+        pts = [v for v in (self._close, self._ma20, self._ma60) if v is not None and math.isfinite(v)]
+        if len(pts) < 2:
+            painter.end()
+            return
+        lo = min(pts) * 0.985
+        hi = max(pts) * 1.015
+        span = max(1e-6, hi - lo)
+        to_x = lambda v: int(10 + ((v - lo) / span) * max(10, w - 20))
+
+        if self._ma60 is not None:
+            mx = to_x(self._ma60)
+            painter.setPen(QPen(QColor("#a855f7"), 2.5))
+            painter.drawLine(mx, 3, mx, h - 3)
+        if self._ma20 is not None:
+            mx = to_x(self._ma20)
+            painter.setPen(QPen(QColor("#f59e0b"), 2.5))
+            painter.drawLine(mx, 3, mx, h - 3)
+        if self._close is not None:
+            cx = to_x(self._close)
+            painter.setPen(QPen(QColor("#ffffff"), 1.5))
+            painter.setBrush(QColor(MIDNIGHT_ANALYST.accent))
+            painter.drawEllipse(cx - 5, track_y - 5, 10, 10)
+        painter.end()
+
+
 class MarketRegimeView(QWidget):
     effectiveDateChanged = Signal(str)
     """大盤指數視圖"""
@@ -92,7 +149,8 @@ class MarketRegimeView(QWidget):
         self._last_regime_result: RegimeResultDTO | None = None
         self._regime_request_id = 0
         self._regime_view_closing = False
-        
+        self._auto_detected = False
+
         self._setup_ui()
         self.shared_research_consumer = SharedMarketResearchConsumer(self)
         self.shared_research_consumer.sourceChanged.connect(
@@ -104,7 +162,19 @@ class MarketRegimeView(QWidget):
         self.shared_research_consumer.failed.connect(
             self._on_shared_research_failure
         )
-        # 不自動計算，等待用戶點擊「檢測市場狀態」按鈕
+
+    def showEvent(self, event) -> None:  # noqa: N802 - Qt override
+        super().showEvent(event)
+        if (
+            not self._auto_detected
+            and self._last_regime_result is None
+            and self.layer1_status.text() == "尚未檢測"
+            and self._regime_worker is None
+            and not self._is_shutting_down()
+            and isinstance(self.regime_service, RegimeService)
+        ):
+            self._auto_detected = True
+            QTimer.singleShot(0, self._start_regime_detection)
     
     def _setup_ui(self):
         """設置 UI"""
@@ -113,10 +183,10 @@ class MarketRegimeView(QWidget):
         page_layout.setSpacing(0)
         page_content = QWidget()
         main_layout = QVBoxLayout(page_content)
-        main_layout.setSpacing(8)  # 減少間距
-        main_layout.setContentsMargins(10, 10, 10, 10)  # 減少邊距
+        main_layout.setSpacing(6)
+        main_layout.setContentsMargins(6, 4, 6, 4)
         
-        # 標題列（標題 + InfoButton）
+        # 標題列（標題 + 重新檢測按鈕 + InfoButton，省去額外按鈕列空間）
         title_layout = QHBoxLayout()
         title = QLabel("大盤指數")
         title_font = QFont()
@@ -125,31 +195,25 @@ class MarketRegimeView(QWidget):
         title.setFont(title_font)
         title_layout.addWidget(title)
         title_layout.addStretch()
-        info_btn = InfoButton("market_regime", self)
-        title_layout.addWidget(info_btn)
-        main_layout.addLayout(title_layout)
-        
-        # 檢測按鈕
-        button_layout = QHBoxLayout()
-        button_layout.addStretch()
-        
-        detect_btn = QPushButton("檢測市場狀態")
-        detect_btn.setMinimumHeight(35)  # 稍微減小按鈕高度
-        detect_btn.setObjectName("MarketRegimeDetectButton")
-        detect_btn.setAccessibleName("檢測市場狀態")
-        detect_btn.clicked.connect(self._start_regime_detection)
-        self.detect_btn = detect_btn
-        button_layout.addWidget(detect_btn)
 
         self.regime_loading_label = QLabel("")
         self.regime_loading_label.setObjectName("MarketRegimeLoadingStatus")
         self.regime_loading_label.setAccessibleName("市場狀態檢測狀態")
         self.regime_loading_label.setAccessibleDescription("尚未檢測。")
         self.regime_loading_label.setWordWrap(True)
-        button_layout.addWidget(self.regime_loading_label)
-        
-        button_layout.addStretch()
-        main_layout.addLayout(button_layout)
+        title_layout.addWidget(self.regime_loading_label)
+
+        detect_btn = QPushButton("檢測市場狀態")
+        detect_btn.setMinimumHeight(30)
+        detect_btn.setObjectName("MarketRegimeDetectButton")
+        detect_btn.setAccessibleName("檢測市場狀態")
+        detect_btn.clicked.connect(self._start_regime_detection)
+        self.detect_btn = detect_btn
+        title_layout.addWidget(detect_btn)
+
+        info_btn = InfoButton("market_regime", self)
+        title_layout.addWidget(info_btn)
+        main_layout.addLayout(title_layout)
         
         # 使用垂直分割器來分割市場狀態和策略建議（50/50）
         splitter = QSplitter(Qt.Vertical)
@@ -163,22 +227,22 @@ class MarketRegimeView(QWidget):
                 background-color: {COLOR_BG_DARK};
                 border: 1px solid {COLOR_BORDER};
                 border-radius: {MIDNIGHT_ANALYST.radius_panel}px;
-                margin-top: 12px;
-                padding: 14px 10px 10px 10px;
+                margin-top: 8px;
+                padding: 10px 6px 6px 6px;
             }}
             QGroupBox::title {{
                 background-color: {COLOR_BG_DARK};
                 color: {COLOR_TEXT_TITLE};
                 subcontrol-origin: margin;
-                left: 15px;
-                padding: 2px 8px;
+                left: 12px;
+                padding: 1px 6px;
                 border: 1px solid {MIDNIGHT_ANALYST.border_subtle};
                 border-radius: {MIDNIGHT_ANALYST.radius_badge}px;
             }}
         """)
         status_layout = QVBoxLayout()
-        status_layout.setContentsMargins(16, 12, 16, 14)  # 縮小 top margin，減少留白
-        status_layout.setSpacing(15)
+        status_layout.setContentsMargins(10, 8, 10, 8)
+        status_layout.setSpacing(6)
         
         # Layer 1 + Layer 2: 寬版並排；窄版改為由上而下，避免來源條件被擠窄。
         layer1_2_container = QWidget()
@@ -205,35 +269,38 @@ class MarketRegimeView(QWidget):
         layer1_layout.addWidget(self.layer1_title)
         self.layer1_title.hide()  # 完全隱藏
         
-        # 市場狀態（唯一視覺錨點 - 最大字級、粗體、分類色）
+        # 市場狀態 + 信心度並排成單行，緊接簡短說明（最多兩行，不浪費垂直空間）
+        layer1_top_row = QHBoxLayout()
+        layer1_top_row.setContentsMargins(0, 0, 0, 0)
+        layer1_top_row.setSpacing(10)
+
         self.layer1_status = QLabel("尚未檢測")
         status_font = QFont()
-        status_font.setPointSize(24)  # 增大字級，成為唯一主角
+        status_font.setPointSize(16)
         status_font.setBold(True)
         self.layer1_status.setFont(status_font)
         self.layer1_status.setStyleSheet(f"color: {COLOR_TAG_DEFAULT}; padding: 0; margin: 0;")
-        layer1_layout.addWidget(self.layer1_status)
-        
-        # 信心度（緊貼市場狀態，作為修飾語，不獨立成段）
+        layer1_top_row.addWidget(self.layer1_status)
+
         self.layer1_confidence = QLabel("")
-        self.layer1_confidence.setTextFormat(Qt.RichText)  # 支持 HTML 格式
+        self.layer1_confidence.setTextFormat(Qt.RichText)
         confidence_font = QFont()
-        confidence_font.setPointSize(11)  # 比市場狀態小，但清晰可見
-        confidence_font.setBold(False)  # 不加粗，降低視覺權重
+        confidence_font.setPointSize(10)
+        confidence_font.setBold(False)
         self.layer1_confidence.setFont(confidence_font)
-        self.layer1_confidence.setStyleSheet("padding: 2px 0 0 0; margin: 0;")  # 緊貼上方
+        self.layer1_confidence.setStyleSheet("padding: 0; margin: 0;")
         self.layer1_confidence.setToolTip(
             "規則匹配度是 detector 對目前資料符合規則的程度，不是未來勝率或成功機率。"
         )
-        layer1_layout.addWidget(self.layer1_confidence)
-        
-        # 簡短描述（視覺降級，作為輔助資訊）
+        layer1_top_row.addWidget(self.layer1_confidence, 1)
+        layer1_layout.addLayout(layer1_top_row)
+
         self.layer1_description = QLabel("")
         self.layer1_description.setWordWrap(True)
         desc_font = QFont()
-        desc_font.setPointSize(10)
+        desc_font.setPointSize(9.5)
         self.layer1_description.setFont(desc_font)
-        self.layer1_description.setStyleSheet(f"color: {COLOR_TEXT_SECONDARY}; padding-top: 12px; line-height: 1.4;")  # 增加與上方間距
+        self.layer1_description.setStyleSheet(f"color: {COLOR_TEXT_SECONDARY}; padding-top: 2px;")
         layer1_layout.addWidget(self.layer1_description)
 
         # 大盤指標與規則體質摘要條（資料日期、大盤收盤、MA20/60、ADX/RSI）
@@ -280,6 +347,7 @@ class MarketRegimeView(QWidget):
             self._regime_metric_labels[mkey] = mv
             self._regime_metric_cells.append(cell_widget)
         self._regime_metrics_grid = metrics_row
+        self.regime_metrics_strip.hide()
         layer1_layout.addWidget(self.regime_metrics_strip)
         
         layer1_layout.addStretch()
@@ -292,15 +360,15 @@ class MarketRegimeView(QWidget):
         layer2_widget.setStyleSheet(f"background-color: {COLOR_BG_DARK};")
         layer2_layout = QVBoxLayout()
         layer2_layout.setContentsMargins(0, 0, 0, 0)
-        layer2_layout.setSpacing(8)  # 減少間距，視覺降級
+        layer2_layout.setSpacing(4)
         
-        # 標題：判斷摘要（視覺降級，存在感降低）
+        # 標題：判斷摘要（緊湊單行）
         layer2_title = QLabel("判斷摘要")
         layer2_title_font = QFont()
-        layer2_title_font.setPointSize(9)  # 比市場狀態標題更小
-        layer2_title_font.setBold(False)  # 不加粗
+        layer2_title_font.setPointSize(9)
+        layer2_title_font.setBold(False)
         layer2_title.setFont(layer2_title_font)
-        layer2_title.setStyleSheet(f"color: {COLOR_TEXT_TERTIARY}; padding-bottom: 8px; border-bottom: 1px solid {COLOR_BORDER};")
+        layer2_title.setStyleSheet(f"color: {COLOR_TEXT_TERTIARY}; padding-bottom: 2px; border-bottom: 1px solid {COLOR_BORDER};")
         layer2_layout.addWidget(layer2_title)
         
         # 判斷摘要內容（字級比市場結論小，行距略小）
@@ -319,7 +387,7 @@ class MarketRegimeView(QWidget):
 
         self.layer2_conditions_layout = QVBoxLayout()
         self.layer2_conditions_layout.setContentsMargins(0, 0, 0, 0)
-        self.layer2_conditions_layout.setSpacing(6)
+        self.layer2_conditions_layout.setSpacing(3)
         self.layer2_condition_rows: list[tuple[QFrame, QLabel, QLabel]] = []
         for index in range(3):
             row = QFrame()
@@ -333,8 +401,8 @@ class MarketRegimeView(QWidget):
                 f"border-radius: {MIDNIGHT_ANALYST.radius_badge}px; }}"
             )
             row_layout = QHBoxLayout(row)
-            row_layout.setContentsMargins(7, 5, 7, 5)
-            row_layout.setSpacing(8)
+            row_layout.setContentsMargins(6, 3, 6, 3)
+            row_layout.setSpacing(6)
             status_label = QLabel("")
             status_label.setObjectName(f"marketRegimeConditionStatus_{index}")
             status_label.setAlignment(Qt.AlignCenter)
@@ -372,58 +440,32 @@ class MarketRegimeView(QWidget):
         layer1_2_container.setLayout(layer1_2_layout)
         self._sync_layer1_2_layout()
         status_layout.addWidget(layer1_2_container)
-        self.market_risk_label = QLabel(
-            "風險與限制：尚未檢測；資料不足不能當成安全訊號。"
-        )
-        self.market_next_step_label = QLabel(
-            "下一步：檢測市場狀態，核對資料日與依據後再查看產業或個股。"
-        )
-        for label in (self.market_risk_label, self.market_next_step_label):
-            label.setWordWrap(True)
-            label.setTextFormat(Qt.PlainText)
-            label.setTextInteractionFlags(Qt.TextSelectableByMouse)
-            status_layout.addWidget(label)
         
-        # Layer 3: 技術細節層（Advanced / Research Layer）- 可折疊
-        layer3_group = QGroupBox("技術細節（收合）")  # 初始狀態顯示「收合」
-        layer3_group.setCheckable(True)
-        layer3_group.setChecked(False)  # 預設收合
+        # Layer 3: 技術體質視覺化（常駐縱向顯示，免手動展開或水平捲動）
+        layer3_group = QGroupBox("技術體質視覺化")
+        layer3_group.setCheckable(False)
         layer3_group.toggled.connect(self._on_layer3_toggled)
         layer3_group.setStyleSheet(f"""
             QGroupBox {{
                 background-color: {COLOR_BG_DARK};
                 border: 1px solid {COLOR_BORDER};
                 border-radius: {MIDNIGHT_ANALYST.radius_panel}px;
-                margin-top: 12px;
-                padding: 16px 10px 10px 10px;
+                margin-top: 6px;
+                padding: 10px 6px 6px 6px;
             }}
             QGroupBox::title {{
                 background-color: {COLOR_BG_DARK};
                 color: {COLOR_TEXT_TITLE};
                 subcontrol-origin: margin;
-                left: 15px;
-                padding: 2px 8px;
+                left: 12px;
+                padding: 1px 6px;
                 border: 1px solid {MIDNIGHT_ANALYST.border_subtle};
                 border-radius: {MIDNIGHT_ANALYST.radius_badge}px;
             }}
-            QGroupBox::indicator {{
-                width: 16px;
-                height: 16px;
-            }}
-            QGroupBox::indicator:unchecked {{
-                border: 2px solid {COLOR_TEXT_SECONDARY};
-                background-color: {COLOR_BG_DARK};
-                border-radius: 3px;
-            }}
-            QGroupBox::indicator:checked {{
-                border: 2px solid {COLOR_TAG_TREND};
-                background-color: {COLOR_TAG_TREND};
-                border-radius: 3px;
-            }}
         """)
         layer3_layout = QVBoxLayout()
-        layer3_layout.setContentsMargins(15, 12, 15, 12)
-        layer3_layout.setSpacing(6)
+        layer3_layout.setContentsMargins(8, 6, 8, 6)
+        layer3_layout.setSpacing(4)
 
         self.layer3_toolbar = QWidget(layer3_group)
         layer3_toolbar_layout = QHBoxLayout(self.layer3_toolbar)
@@ -438,6 +480,10 @@ class MarketRegimeView(QWidget):
         layer3_toolbar_layout.addWidget(self.layer3_popout_btn)
         layer3_layout.addWidget(self.layer3_toolbar)
         self.layer3_toolbar.hide()
+
+        self.visual_indicators_panel = self._build_visual_indicators_panel(layer3_group)
+        layer3_layout.addWidget(self.visual_indicators_panel)
+        self.visual_indicators_panel.hide()
         
         # 不使用 ScrollArea，直接使用 Widget（內容不多，可以並排顯示）
         self.layer3_content = QWidget()
@@ -500,10 +546,22 @@ class MarketRegimeView(QWidget):
             f"color: {COLOR_TEXT_SECONDARY}; border-top: 1px solid {COLOR_BORDER}; padding-top: 8px;"
         )
         status_layout.addWidget(self.shared_research_summary_label)
+
+        self.market_risk_label = QLabel(
+            "風險與限制：尚未檢測；資料不足不能當成安全訊號。"
+        )
+        self.market_next_step_label = QLabel(
+            "下一步：檢測市場狀態，核對資料日與依據後再查看產業或個股。"
+        )
+        for label in (self.market_risk_label, self.market_next_step_label):
+            label.setWordWrap(True)
+            label.setTextFormat(Qt.PlainText)
+            label.setTextInteractionFlags(Qt.TextSelectableByMouse)
+            label.setStyleSheet(f"color: {COLOR_TEXT_TERTIARY}; font-size: 9pt;")
+            status_layout.addWidget(label)
         
         # 保存 layer3_group 的引用，以便控制顯示/隱藏
         self.layer3_group = layer3_group
-        # 初始狀態：收合；展開時水平捲動區仍保留五個以上細節分組的自然寬度。
         self.layer3_scroll_area.hide()
         
         status_group.setLayout(status_layout)
@@ -773,6 +831,7 @@ class MarketRegimeView(QWidget):
         self.effectiveDateChanged.emit(source_data_date_text(regime_result.details.get("date")))
         self._update_layer2(regime_result)
         self._update_layer3(regime_result)
+        self._update_visual_indicators(regime_result)
         self.layer3_group.show()
         self._update_layer3_visibility()
         self.market_risk_label.setText(
@@ -785,8 +844,7 @@ class MarketRegimeView(QWidget):
                 self.market_risk_label.text() + " 資料日未知，請先核對來源。"
             )
         self.market_next_step_label.setText(
-            "下一步：核對上方資料日與判斷依據，再到產業或個股研究檢查同來源理由與反證；"
-            "需要原數值時展開技術細節。"
+            "下一步：核對上方資料日、判斷摘要與視覺化技術指標，再切至產業或個股研究。"
         )
 
         if strategy_config:
@@ -896,13 +954,16 @@ class MarketRegimeView(QWidget):
             self.regime_loading_label.setAccessibleDescription("市場狀態檢測已結束。")
 
     def _is_shutting_down(self) -> bool:
-        if self._regime_view_closing:
-            return True
-        ancestor = self.parentWidget()
-        while ancestor is not None:
-            if getattr(ancestor, "_shutdown_close_requested", False):
+        try:
+            if self._regime_view_closing:
                 return True
-            ancestor = ancestor.parentWidget()
+            ancestor = self.parentWidget()
+            while ancestor is not None:
+                if getattr(ancestor, "_shutdown_close_requested", False):
+                    return True
+                ancestor = ancestor.parentWidget()
+        except RuntimeError:
+            return True
         return False
 
     def closeEvent(self, event) -> None:  # noqa: N802 - Qt override
@@ -974,7 +1035,52 @@ class MarketRegimeView(QWidget):
         }.get(regime_result.regime, "市場分類未知；請核對來源與技術細節。")
 
     def _update_layer2(self, regime_result: RegimeResultDTO):
-        """逐條呈現來源布林狀態；缺件維持未知，不轉成反證或總分。"""
+        """逐條呈現來源布林狀態（若來源僅提供數值則依實際數值推導）；缺件維持未知。"""
+        details = regime_result.details if isinstance(regime_result.details, dict) else {}
+
+        def _finite(key: str) -> float | None:
+            val = details.get(key)
+            if val is None or isinstance(val, bool) or not isinstance(val, (Real, Decimal)):
+                return None
+            f = float(val)
+            return f if math.isfinite(f) else None
+
+        def _derive_condition(key: str) -> bool | None:
+            raw = details.get(key)
+            if isinstance(raw, bool):
+                return raw
+            close_v = _finite("close")
+            ma20_v = _finite("ma20")
+            ma60_v = _finite("ma60")
+            slope_v = _finite("ma20_slope")
+            adx_v = _finite("adx") if _finite("adx") is not None else _finite("adx_value")
+            pdi_v = _finite("plus_di")
+            mdi_v = _finite("minus_di")
+            bb_v = _finite("bb_bandwidth")
+            rsi_v = _finite("rsi")
+            if key == "close_above_ma60" and close_v is not None and ma60_v is not None:
+                return close_v > ma60_v
+            if key == "ma20_slope_positive" and slope_v is not None:
+                return slope_v > 0
+            if key == "plus_di_above_minus_di" and pdi_v is not None and mdi_v is not None:
+                return pdi_v > mdi_v
+            if key == "adx_low" and adx_v is not None:
+                return adx_v < 25.0
+            if key == "bandwidth_compressed" and bb_v is not None:
+                return bb_v < 10.0
+            if key == "price_in_range" and close_v is not None and ma20_v is not None:
+                if ma60_v is not None:
+                    return min(ma20_v, ma60_v) <= close_v <= max(ma20_v, ma60_v)
+                return abs(close_v - ma20_v) <= abs(ma20_v) * 0.05
+            if key == "rsi_oversold" and rsi_v is not None:
+                return rsi_v <= 30.0
+            return None
+
+        reversion_third = (
+            ("rsi_oversold", "動能符合超賣條件", "動能未符合超賣條件")
+            if ("rsi_oversold" in details or _finite("rsi") is not None)
+            else ("plus_di_above_minus_di", "+DI 高於 -DI（多方占優）", "+DI 未高於 -DI（空方主導）")
+        )
         conditions = {
             "Trend": (
                 ("close_above_ma60", "價格在中長期均線之上", "價格未在中長期均線之上"),
@@ -989,7 +1095,7 @@ class MarketRegimeView(QWidget):
             "Reversion": (
                 ("price_in_range", "價格在均線區間內", "價格未在均線區間內"),
                 ("adx_low", "趨勢強度較低", "趨勢強度未符合低值條件"),
-                ("rsi_oversold", "動能符合超賣條件", "動能未符合超賣條件"),
+                reversion_third,
             ),
         }.get(regime_result.regime, ())
         self._clear_layer2_conditions(
@@ -998,21 +1104,30 @@ class MarketRegimeView(QWidget):
         lines = []
         status_names = {True: "符合", False: "未符合"}
         for index, (key, positive, negative) in enumerate(conditions[:3]):
-            value = regime_result.details.get(key)
+            value = _derive_condition(key)
             if value is True:
                 text = positive
                 status = status_names[True]
+                badge_fg, badge_border = "#34d399", "#059669"
             elif value is False:
                 text = negative
                 status = status_names[False]
+                badge_fg, badge_border = MIDNIGHT_ANALYST.status_warning, "#92400e"
             else:
                 text = positive + "：未知（來源未提供）"
                 status = "未知"
+                badge_fg, badge_border = MIDNIGHT_ANALYST.text_muted, MIDNIGHT_ANALYST.border
             lines.append("• " + escape(text))
             row, status_label, condition_label = self.layer2_condition_rows[index]
             row.setProperty("condition_key", key)
             status_label.setObjectName(f"marketRegimeConditionStatus_{key}")
             status_label.setText(status)
+            status_label.setStyleSheet(
+                f"color: {badge_fg}; font-weight: 700; "
+                f"background-color: {MIDNIGHT_ANALYST.surface_1}; "
+                f"border: 1px solid {badge_border}; "
+                f"border-radius: {MIDNIGHT_ANALYST.radius_badge}px; padding: 2px 4px;"
+            )
             status_label.setAccessibleName(f"{text}狀態")
             status_label.setAccessibleDescription(f"來源條件狀態：{status}")
             condition_label.setObjectName(f"marketRegimeConditionText_{key}")
@@ -1058,6 +1173,236 @@ class MarketRegimeView(QWidget):
         self.layer2_empty_label.setVisible(bool(message))
         self.layer2_label.setText("")
         self.layer2_label.setAccessibleDescription(message)
+
+    def _build_visual_indicators_panel(self, parent: QWidget) -> QWidget:
+        """建立常駐展開的技術指標視覺化儀表（均線位階、ADX 強度、+DI/-DI 對比、斜率與帶寬）。"""
+        panel = QWidget(parent)
+        panel.setObjectName("marketRegimeVisualGaugesPanel")
+        grid = QGridLayout(panel)
+        grid.setContentsMargins(0, 0, 0, 0)
+        grid.setHorizontalSpacing(6)
+        grid.setVerticalSpacing(6)
+
+        card_style = (
+            f"QFrame#marketRegimeGaugeCard {{ background-color: {MIDNIGHT_ANALYST.surface_2}; "
+            f"border: 1px solid {MIDNIGHT_ANALYST.border}; "
+            f"border-radius: {MIDNIGHT_ANALYST.radius_panel}px; }}"
+        )
+
+        # 1. 均線位階尺（全寬）
+        ma_card = QFrame(panel)
+        ma_card.setObjectName("marketRegimeGaugeCard")
+        ma_card.setStyleSheet(card_style)
+        ma_lay = QVBoxLayout(ma_card)
+        ma_lay.setContentsMargins(8, 5, 8, 5)
+        ma_lay.setSpacing(2)
+        ma_top = QHBoxLayout()
+        ma_title = QLabel("1. 均線位階（收盤 vs MA20/60）", ma_card)
+        ma_title.setStyleSheet(f"font-size: 10.5px; font-weight: 700; color: {COLOR_TEXT_PRIMARY}; border: none;")
+        self._viz_ma_status = QLabel("—", ma_card)
+        self._viz_ma_status.setStyleSheet(f"font-size: 10.5px; color: {COLOR_TEXT_SECONDARY}; border: none;")
+        ma_top.addWidget(ma_title)
+        ma_top.addStretch()
+        ma_top.addWidget(self._viz_ma_status)
+        ma_lay.addLayout(ma_top)
+        self._viz_ma_gauge = _MAPositionGaugeWidget(ma_card)
+        ma_lay.addWidget(self._viz_ma_gauge)
+        self._viz_ma_hint = QLabel("", ma_card)
+        self._viz_ma_hint.setWordWrap(True)
+        self._viz_ma_hint.setStyleSheet(f"font-size: 9.5px; color: {COLOR_TEXT_TERTIARY}; border: none;")
+        ma_lay.addWidget(self._viz_ma_hint)
+        grid.addWidget(ma_card, 0, 0, 1, 2)
+
+        # 2. 趨勢強度 (ADX)（左半）
+        adx_card = QFrame(panel)
+        adx_card.setObjectName("marketRegimeGaugeCard")
+        adx_card.setStyleSheet(card_style)
+        adx_lay = QVBoxLayout(adx_card)
+        adx_lay.setContentsMargins(8, 5, 8, 5)
+        adx_lay.setSpacing(3)
+        adx_top = QHBoxLayout()
+        adx_title = QLabel("2. 趨勢強度 ADX", adx_card)
+        adx_title.setStyleSheet(f"font-size: 10.5px; font-weight: 700; color: {COLOR_TEXT_PRIMARY}; border: none;")
+        self._viz_adx_val = QLabel("—", adx_card)
+        self._viz_adx_val.setStyleSheet(f"font-size: 10.5px; font-weight: 700; color: {COLOR_TEXT_PRIMARY}; border: none;")
+        adx_top.addWidget(adx_title)
+        adx_top.addStretch()
+        adx_top.addWidget(self._viz_adx_val)
+        adx_lay.addLayout(adx_top)
+        adx_track = QFrame(adx_card)
+        adx_track.setFixedHeight(8)
+        adx_track.setStyleSheet(
+            f"background-color: {MIDNIGHT_ANALYST.surface_1}; border: 1px solid {MIDNIGHT_ANALYST.border}; border-radius: 4px;"
+        )
+        adx_track_lay = QHBoxLayout(adx_track)
+        adx_track_lay.setContentsMargins(0, 0, 0, 0)
+        adx_track_lay.setSpacing(0)
+        self._viz_adx_fill = QFrame(adx_track)
+        self._viz_adx_fill.setStyleSheet(f"background-color: {MIDNIGHT_ANALYST.accent}; border-radius: 3px; border: none;")
+        self._viz_adx_rest = QWidget(adx_track)
+        adx_track_lay.addWidget(self._viz_adx_fill, 0)
+        adx_track_lay.addWidget(self._viz_adx_rest, 100)
+        self._viz_adx_track_lay = adx_track_lay
+        adx_lay.addWidget(adx_track)
+        adx_scale = QLabel("0 盤整 ｜ 20 門檻 ｜ 25+ 強趨勢", adx_card)
+        adx_scale.setStyleSheet(f"font-size: 9.5px; color: {COLOR_TEXT_TERTIARY}; border: none;")
+        adx_lay.addWidget(adx_scale)
+        grid.addWidget(adx_card, 1, 0)
+
+        # 3. 多空力道對比 (+DI vs -DI)（右半）
+        di_card = QFrame(panel)
+        di_card.setObjectName("marketRegimeGaugeCard")
+        di_card.setStyleSheet(card_style)
+        di_lay = QVBoxLayout(di_card)
+        di_lay.setContentsMargins(8, 5, 8, 5)
+        di_lay.setSpacing(3)
+        di_top = QHBoxLayout()
+        di_title = QLabel("3. 多空對比 +DI/-DI", di_card)
+        di_title.setStyleSheet(f"font-size: 10.5px; font-weight: 700; color: {COLOR_TEXT_PRIMARY}; border: none;")
+        self._viz_di_summary = QLabel("—", di_card)
+        self._viz_di_summary.setStyleSheet(f"font-size: 10.5px; color: {COLOR_TEXT_SECONDARY}; border: none;")
+        di_top.addWidget(di_title)
+        di_top.addStretch()
+        di_top.addWidget(self._viz_di_summary)
+        di_lay.addLayout(di_top)
+        di_track = QFrame(di_card)
+        di_track.setFixedHeight(8)
+        di_track.setStyleSheet(
+            f"background-color: {MIDNIGHT_ANALYST.surface_1}; border: 1px solid {MIDNIGHT_ANALYST.border}; border-radius: 4px;"
+        )
+        di_track_lay = QHBoxLayout(di_track)
+        di_track_lay.setContentsMargins(0, 0, 0, 0)
+        di_track_lay.setSpacing(0)
+        self._viz_plus_bar = QFrame(di_track)
+        self._viz_plus_bar.setStyleSheet(f"background-color: {MIDNIGHT_ANALYST.market_up}; border: none; border-top-left-radius: 3px; border-bottom-left-radius: 3px;")
+        self._viz_minus_bar = QFrame(di_track)
+        self._viz_minus_bar.setStyleSheet(f"background-color: {MIDNIGHT_ANALYST.market_down}; border: none; border-top-right-radius: 3px; border-bottom-right-radius: 3px;")
+        di_track_lay.addWidget(self._viz_plus_bar, 50)
+        di_track_lay.addWidget(self._viz_minus_bar, 50)
+        self._viz_di_track_lay = di_track_lay
+        di_lay.addWidget(di_track)
+        di_lbl_row = QHBoxLayout()
+        self._viz_plus_lbl = QLabel("+DI —", di_card)
+        self._viz_plus_lbl.setStyleSheet(f"font-size: 9.5px; color: {MIDNIGHT_ANALYST.market_up}; border: none;")
+        self._viz_minus_lbl = QLabel("-DI —", di_card)
+        self._viz_minus_lbl.setStyleSheet(f"font-size: 9.5px; color: {MIDNIGHT_ANALYST.market_down}; border: none;")
+        di_lbl_row.addWidget(self._viz_plus_lbl)
+        di_lbl_row.addStretch()
+        di_lbl_row.addWidget(self._viz_minus_lbl)
+        di_lay.addLayout(di_lbl_row)
+        grid.addWidget(di_card, 1, 1)
+
+        # 4. 月線斜率 & 布林帶寬（全寬雙欄）
+        sb_card = QFrame(panel)
+        sb_card.setObjectName("marketRegimeGaugeCard")
+        sb_card.setStyleSheet(card_style)
+        sb_lay = QGridLayout(sb_card)
+        sb_lay.setContentsMargins(8, 5, 8, 5)
+        sb_lay.setHorizontalSpacing(10)
+        sb_lay.setVerticalSpacing(1)
+        s_title = QLabel("4. 月線斜率（MA20）", sb_card)
+        s_title.setStyleSheet(f"font-size: 10px; color: {COLOR_TEXT_TERTIARY}; border: none;")
+        b_title = QLabel("5. 布林帶寬（波動）", sb_card)
+        b_title.setStyleSheet(f"font-size: 10px; color: {COLOR_TEXT_TERTIARY}; border: none;")
+        self._viz_slope_val = QLabel("—", sb_card)
+        self._viz_slope_val.setStyleSheet(f"font-size: 12px; font-weight: 700; color: {COLOR_TEXT_PRIMARY}; border: none;")
+        self._viz_bb_val = QLabel("—", sb_card)
+        self._viz_bb_val.setStyleSheet(f"font-size: 12px; font-weight: 700; color: {COLOR_TEXT_PRIMARY}; border: none;")
+        self._viz_slope_hint = QLabel("—", sb_card)
+        self._viz_slope_hint.setStyleSheet(f"font-size: 9.5px; color: {COLOR_TEXT_SECONDARY}; border: none;")
+        self._viz_bb_hint = QLabel("—", sb_card)
+        self._viz_bb_hint.setStyleSheet(f"font-size: 9.5px; color: {COLOR_TEXT_SECONDARY}; border: none;")
+        sb_lay.addWidget(s_title, 0, 0)
+        sb_lay.addWidget(b_title, 0, 1)
+        sb_lay.addWidget(self._viz_slope_val, 1, 0)
+        sb_lay.addWidget(self._viz_bb_val, 1, 1)
+        sb_lay.addWidget(self._viz_slope_hint, 2, 0)
+        sb_lay.addWidget(self._viz_bb_hint, 2, 1)
+        sb_lay.setColumnStretch(0, 1)
+        sb_lay.setColumnStretch(1, 1)
+        grid.addWidget(sb_card, 2, 0, 1, 2)
+
+        grid.setColumnStretch(0, 1)
+        grid.setColumnStretch(1, 1)
+        return panel
+
+    def _update_visual_indicators(self, regime_result: RegimeResultDTO) -> None:
+        details = regime_result.details if isinstance(regime_result.details, dict) else {}
+
+        def _f(key: str) -> float | None:
+            val = details.get(key)
+            if val is None or isinstance(val, bool) or not isinstance(val, (Real, Decimal)):
+                return None
+            out = float(val)
+            return out if math.isfinite(out) else None
+
+        close_v = _f("close")
+        ma20_v = _f("ma20")
+        ma60_v = _f("ma60")
+        self._viz_ma_gauge.set_values(close=close_v, ma20=ma20_v, ma60=ma60_v)
+        if close_v is not None and ma20_v is not None and ma60_v is not None:
+            if close_v > ma20_v and close_v > ma60_v:
+                self._viz_ma_status.setText("收盤位於月/季線上方")
+            elif close_v < ma20_v and close_v < ma60_v:
+                self._viz_ma_status.setText("收盤位於月/季線下方")
+            else:
+                self._viz_ma_status.setText("收盤介於月/季線之間")
+            self._viz_ma_hint.setText(
+                f"藍點 收盤 {close_v:,.0f}｜黃線 MA20 {ma20_v:,.0f}｜紫線 MA60 {ma60_v:,.0f}"
+            )
+        else:
+            self._viz_ma_status.setText("均線資料不足")
+            self._viz_ma_hint.setText("來源未提供完整收盤與 MA20/MA60。")
+
+        adx_v = _f("adx") if _f("adx") is not None else _f("adx_value")
+        if adx_v is not None:
+            desc = "強趨勢" if adx_v >= 25 else "溫和趨勢" if adx_v >= 20 else "盤整低強度"
+            self._viz_adx_val.setText(f"{adx_v:.1f}（{desc}）")
+            fill_pct = max(2, min(100, int(round((adx_v / 60.0) * 100))))
+            self._viz_adx_track_lay.setStretch(0, fill_pct)
+            self._viz_adx_track_lay.setStretch(1, 100 - fill_pct)
+        else:
+            self._viz_adx_val.setText("未知")
+            self._viz_adx_track_lay.setStretch(0, 0)
+            self._viz_adx_track_lay.setStretch(1, 100)
+
+        pdi_v = _f("plus_di")
+        mdi_v = _f("minus_di")
+        if pdi_v is not None and mdi_v is not None and (pdi_v + mdi_v) > 0:
+            total = pdi_v + mdi_v
+            p_pct = max(5, min(95, int(round((pdi_v / total) * 100))))
+            self._viz_di_track_lay.setStretch(0, p_pct)
+            self._viz_di_track_lay.setStretch(1, 100 - p_pct)
+            self._viz_plus_lbl.setText(f"多方 +DI {pdi_v:.1f}")
+            self._viz_minus_lbl.setText(f"空方 -DI {mdi_v:.1f}")
+            self._viz_di_summary.setText("多方力道占優" if pdi_v >= mdi_v else "空方力道占優")
+        else:
+            self._viz_di_track_lay.setStretch(0, 50)
+            self._viz_di_track_lay.setStretch(1, 50)
+            self._viz_plus_lbl.setText("多方 +DI 未知")
+            self._viz_minus_lbl.setText("空方 -DI 未知")
+            self._viz_di_summary.setText("未知")
+
+        slope_v = _f("ma20_slope")
+        if slope_v is not None:
+            arrow = "↗ " if slope_v > 0 else "↘ " if slope_v < 0 else "→ "
+            scol = MIDNIGHT_ANALYST.market_up if slope_v >= 0 else MIDNIGHT_ANALYST.market_down
+            self._viz_slope_val.setText(f"{arrow}{slope_v:+.2f}%")
+            self._viz_slope_val.setStyleSheet(f"font-size: 13px; font-weight: 700; color: {scol}; border: none;")
+            self._viz_slope_hint.setText("月線翻揚向上" if slope_v > 0 else "月線持續下彎" if slope_v < 0 else "月線走平")
+        else:
+            self._viz_slope_val.setText("未知")
+            self._viz_slope_hint.setText("—")
+
+        bb_v = _f("bb_bandwidth")
+        if bb_v is not None:
+            self._viz_bb_val.setText(f"{bb_v:.2f}%")
+            self._viz_bb_hint.setText(
+                "波動壓縮（蓄勢中）" if bb_v <= 10 else "波動放大（發散中）" if bb_v >= 20 else "波動正常區間"
+            )
+        else:
+            self._viz_bb_val.setText("未知")
+            self._viz_bb_hint.setText("—")
 
     def _update_layer3(self, regime_result: RegimeResultDTO):
         """更新 Layer 3：技術細節層（所有指標與數值）"""
@@ -1331,18 +1676,20 @@ class MarketRegimeView(QWidget):
         self._update_layer3_visibility()
     
     def _update_layer3_visibility(self):
-        """更新 Layer 3 的可見性，並避免展開後擠壓上方指標摘要。"""
-        checked = self.layer3_group.isChecked()
-        self.layer3_scroll_area.setVisible(checked)
+        """更新 Layer 3 的可見性：直接縱向顯示視覺化儀表，隱藏冗餘橫向卡片與工具列。"""
+        visible = self._last_regime_result is not None
+        self.layer3_scroll_area.hide()
         if hasattr(self, "layer3_toolbar"):
-            self.layer3_toolbar.setVisible(checked)
+            self.layer3_toolbar.hide()
+        if hasattr(self, "visual_indicators_panel"):
+            self.visual_indicators_panel.setVisible(visible)
         status_group = getattr(self, "_status_group", None)
         strategy_group = getattr(self, "_strategy_group", None)
         splitter = getattr(self, "_main_splitter", None)
         if status_group is not None and strategy_group is not None and splitter is not None:
-            if checked:
-                status_min = max(480, status_group.sizeHint().height())
-                strategy_min = max(220, strategy_group.minimumSizeHint().height())
+            if visible:
+                status_min = max(420, status_group.sizeHint().height())
+                strategy_min = max(180, strategy_group.minimumSizeHint().height())
                 status_group.setMinimumHeight(status_min)
                 splitter.setMinimumHeight(status_min + strategy_min + 24)
                 splitter.setSizes([status_min, strategy_min])

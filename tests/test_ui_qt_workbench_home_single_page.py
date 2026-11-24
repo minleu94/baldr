@@ -67,7 +67,7 @@ def test_home_is_status_and_next_action_landing_page() -> None:
         assert view.subtabs.tabBar().isHidden()
         assert view.subtabs.widget(0) is not None
         assert view.advanced_workbench_panel.is_collapsed()
-        assert view.home_secondary_panel.is_collapsed()
+        assert not view.home_secondary_panel.is_collapsed()
         assert view.home_diagnostics_panel.is_collapsed()
         assert view.today_action_destinations.is_collapsed()
         assert "狀態未知" in view.home_data_state_label.text()
@@ -92,7 +92,7 @@ def test_home_is_status_and_next_action_landing_page() -> None:
             view.home_secondary_panel
         )
         assert view.home_secondary_panel.isAncestorOf(view.home_bottom_trio_widget)
-        assert not view.home_bottom_trio_widget.isVisible()
+        assert view.home_bottom_trio_widget.isVisible()
         assert view.home_watchlist_count_label.text() == "暫無摘要"
         assert visible_widgets.index(view.home_secondary_panel) < visible_widgets.index(
             view.home_diagnostics_panel

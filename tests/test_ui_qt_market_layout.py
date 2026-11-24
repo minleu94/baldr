@@ -353,33 +353,21 @@ def test_market_regime_keeps_layer_three_and_long_warning_reachable(
     view._update_layer1(dto)
     view._update_layer2(dto)
     view._update_layer3(dto)
+    view._update_visual_indicators(dto)
     view.strategy_text.setPlainText(
         "長文字風險與策略限制\n\n" + "使用者必須能閱讀完整的策略條件與資料限制。" * 80
     )
-    view.layer3_group.setChecked(True)
+    view.layer3_group.show()
+    view.visual_indicators_panel.show()
     qt_app.processEvents()
 
     assert isinstance(view.page_scroll_area, QScrollArea)
-    assert isinstance(view.layer3_scroll_area, QScrollArea)
-    assert view.layer3_scroll_area.verticalScrollBarPolicy() == Qt.ScrollBarPolicy.ScrollBarAsNeeded
     assert view.strategy_text.minimumHeight() >= 160
-    assert view.layer3_scroll_area.minimumHeight() >= 200
+    assert not view.visual_indicators_panel.isHidden()
     assert len(view.layer3_content.findChildren(QWidget)) >= 10
     if size[0] < 700:
         assert view.page_scroll_area.verticalScrollBar().maximum() > 0
-        assert view.layer3_scroll_area.horizontalScrollBar().maximum() > 0
-        horizontal = view.layer3_scroll_area.horizontalScrollBar()
-        horizontal.setValue(horizontal.maximum())
-        qt_app.processEvents()
-        raw_group = next(
-            group
-            for group in view.layer3_content.findChildren(QWidget)
-            if getattr(group, "title", lambda: "")() == "原始資料"
-        )
-        raw_origin = raw_group.mapTo(view.layer3_scroll_area.viewport(), QPoint(0, 0))
-        assert view.layer3_scroll_area.viewport().rect().intersects(
-            raw_group.rect().translated(raw_origin)
-        )
+        assert view.page_scroll_area.horizontalScrollBar().maximum() == 0
 
     host.close()
     host.deleteLater()

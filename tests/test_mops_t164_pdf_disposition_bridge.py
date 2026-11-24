@@ -299,5 +299,3 @@ def test_cli_refuses_to_overwrite_candidate_input(tmp_path, capsys):
     assert validate_cli(arguments) == 2
     assert bundle["candidate_path"].read_bytes() == original_candidate
     assert "must not overlap" in capsys.readouterr().out
-
-\n

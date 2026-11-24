@@ -5,6 +5,8 @@ pytest 契約，也不保證可直接執行。
 
 ## 已整併移除的診斷
 
+2026-11-23 移除 7 支已無法匯入現行模組之歷史手動腳本（`legacy_advanced_patterns_check.py`、`legacy_extended_patterns_check.py`、`legacy_math_analyzer_check.py`、`legacy_optimized_patterns_check.py`、`legacy_pattern_parameter_tuning_check.py`、`legacy_signal_combiner_check.py`、`legacy_twse_api_check.py`）與 `tests/scripts/` 6 支已停用連網／寫入風險腳本，並同步更新 `qa/full_app_healthcheck/test_inventory.py`。
+
 2026-09-07 移除 `legacy_diagnostics/` 的七份一次性腳本及重複 README：
 四份硬編碼 CSV 欄位列印、兩份外部 API／正式目錄診斷，以及引用已不存在
 `test_data_module` 的 runner。它們不是自動化測試，也沒有產品呼叫者。

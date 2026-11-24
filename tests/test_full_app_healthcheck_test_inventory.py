@@ -62,7 +62,7 @@ def test_retired_diagnostics_are_absent_from_inventory_and_filesystem():
 def test_safety_guardrails_reject_unauthorized_categories():
     # manual, scripts, write-risk, manual-only, legacy diagnostics should all be rejected
     rejected_paths = (
-        "tests/manual/legacy_advanced_patterns_check.py",
+        "tests/manual/legacy_api_endpoints_check.py",
         "tests/scripts/test_all_branches_one_day.py",
         "tests/test_fundamental_migration.py",
         "tests/e2e/test_data_path_isolation.py",
@@ -114,7 +114,7 @@ def test_inventory_exposes_bridge_candidate_and_reject_sets():
         "tests/test_ui_qt_watchlist_candidate_pool_copy_text.py",
     }
     assert "tests/test_ui_qt_recommendation_portfolio_results.py" in get_candidate_bridge_files()
-    assert "tests/manual/legacy_advanced_patterns_check.py" in get_bridge_rejected_files()
+    assert "tests/manual/legacy_api_endpoints_check.py" in get_bridge_rejected_files()
     assert "write-risk-dry-run-required" in BRIDGE_REJECTED_CATEGORIES
 
 
@@ -173,7 +173,7 @@ def test_inventory_exposes_pytest_collection_statuses():
         assert get_category(path) == "governance-doc-tooling"
         assert is_collected_by_default_pytest(path)
     assert get_pytest_collection_status("tests/conftest.py") == "support"
-    assert get_pytest_collection_status("tests/manual/legacy_advanced_patterns_check.py") == "not-collected"
+    assert get_pytest_collection_status("tests/manual/legacy_api_endpoints_check.py") == "not-collected"
     assert get_pytest_collection_status("tests/ml_teacher_fixture.py") == "support"
     assert (
         get_pytest_collection_status("tests/fixtures/portfolio_ml_ooc_support.py")
@@ -188,7 +188,7 @@ def test_inventory_exposes_pytest_collection_statuses():
 
 def test_inventory_can_query_category_groups():
     assert len(get_files_by_category("healthcheck-runner-owned")) == 29
-    assert len(get_files_by_category("legacy-or-low-priority")) == 3
+    assert len(get_files_by_category("legacy-or-low-priority")) == 2
 
     assert "tests/test_pattern_analysis/test_flag_pattern_robustness.py" in get_files_by_category(
         "service-oracle-research-backtest"

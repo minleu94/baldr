@@ -1,5 +1,7 @@
 # PROJECT_SNAPSHOT（目前狀態）
 
+**2026-11-23 綜合選股介面改版進行中**：固定摘要、互斥面板、寬窄組合清單及個股詳情閱讀已接線；技術母體可由使用者明確啟動同一 strict session 的三組聯集。依 Owner 核准採 T+1 09:00（+08:00）可得研究假設，須先核對交易日曆且不可早用；此假設不是歷史來源可得時間實證或 PIT 升格。技術來源隔離 fixture 已驗聯集與組合跳轉。原生月營收查詢改用正式表的決策日 as-of 最新合格月份及去年同期，與保存研究快照分列來源；品質及快照身分綁定全母體查詢、分頁與保存重開。五檔正式 DB 唯讀樣本中，1101、2330 使用 2026-09，7848 使用 2026-10；另兩檔因去年同期缺件為未知，這不是完整 UAT。月營收來源已接入 Owner 的 T+1 09:00 研究時鐘，最終回歸進行中；正式 ML 時鐘仍為 08:30，研究口徑及月營收訓練母體尚待獨立接線驗證。最新完整回歸與範圍見本機 `output/tasks/screener-lenses-20261123/`；實際 Owner UAT 未完成。此工作尚未結案。
+
 **2026-11-21 G9 零入選推薦終態**：修正 G9 將合法 `eligible_symbols=[]` 誤判為 stdout cohort 格式錯誤的問題。只有 requested cohort 非空、分類清冊與計數一致且 canonical `cohort_hash` 驗證通過，並綁定同次 result ID／stdout SHA／決策日及 G6 terminal pin 時，才以 `no_work`／`passed_with_warnings` 正常結案、不啟動 learning child；非空名單仍走既有 hash 與 identity 驗證。修改檔 `py_compile` 通過，parser 與 Recommendation snapshot 回歸測試 28 passed；未觸發自然排程。
 
 **2026-11-20 G6→G9→Bank 隔離盤後研究通道**：Owner 已核准 `research_post_close_2100_t1`。新增台北 21:00 `+08:00` 截止、T+1 次交易日 09:00 開盤 entry 與 G6→G9→Bank 同次 raw run／terminal SHA 綁定；僅研究側可消費有 repair/custody receipt 的 2026-09-23 大盤修訂及 2026-05-20 個股修訂，沒有推定或補造歷史 `available_at`。輸出標記 `formal_pit=false`、`promotion_eligible=false`；Bank 保留 `gross_return_no_cost=true`、技術來源與公司行動未完整驗證警告，不表示正式淨報酬。正式 PIT／Promotion Gate 保持 fail-closed。修改檔 `py_compile` 通過，隔離研究及相關回歸測試 201 passed／4 skipped；自然同次資料鏈仍待驗收。詳[排程稽核 Runbook](../07_guides/BALDR_SCHEDULED_AUDIT_RUNBOOK.md)與[每日來源契約](../03_data/DAILY_SOURCE_SNAPSHOT_CONTRACT.md)。

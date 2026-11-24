@@ -9,6 +9,7 @@ from typing import Literal, Protocol
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QPushButton, QSizePolicy, QVBoxLayout, QWidget
 
+from app_module.screener_lens_projection import LensResult
 from ui_qt.theme import MIDNIGHT_ANALYST
 
 
@@ -29,6 +30,7 @@ class ScreenerVersionIdentity:
     label: str
     decision_date: str | None
     identity: str | None
+    data_date: str | None = None
 
 
 def same_screener_version(
@@ -47,6 +49,8 @@ def same_screener_version(
     if result.identity != selected.identity:
         return False
     if result.decision_date and selected.decision_date and result.decision_date != selected.decision_date:
+        return None
+    if result.data_date and selected.data_date and result.data_date != selected.data_date:
         return None
     return True
 
@@ -84,6 +88,35 @@ class ScreenerWorkflowProvider(Protocol):
 
     def screener_workflow_execute(self) -> bool:
         """重查目前結果綁定的已核驗來源，不以候選 metadata 替換。"""
+        ...
+
+
+class ScreenerLensResultsProvider(Protocol):
+    """來源 owner 對已完成且已核實的全母體組合結果提供非阻塞讀取。"""
+
+    def screener_lens_cache_identity(self) -> str | None:
+        """同步回傳已完成組合快取身份；快取內容或來源版本變動時必須改變。
+
+        尚未套用的控制項變動不改寫舊快取身份，讓使用者仍可閱讀上次結果。
+        """
+        ...
+
+    def screener_lens_cached_results(self) -> tuple[LensResult, ...] | None:
+        """只讀已完成結果，不啟動核驗、查詢或背景工作。"""
+        ...
+
+    def screener_lens_select_cached(self, lens_id: str) -> bool:
+        """只切換精確同版本的已完成結果；無結果時拒絕而不重新查詢。"""
+        ...
+
+
+class ScreenerWorkflowContextProvider(Protocol):
+    """沿用既有導覽方式的來源，提供不帶動作的摘要與候選計數。"""
+
+    def screener_workflow_context_snapshot(self) -> ScreenerWorkflowSnapshot:
+        ...
+
+    def screener_workflow_candidate_count(self) -> int | None:
         ...
 
 

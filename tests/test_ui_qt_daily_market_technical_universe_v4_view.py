@@ -289,6 +289,13 @@ def test_real_257_full_store_catalog_query_filters_pages_and_exact_stock_drilldo
     assert page.matching_count == 257
     assert len(page.rows) == 50
     assert not view.workflow_has_unapplied_query_changes()
+    context = view.screener_workflow_context_snapshot()
+    assert context.source_state == "verified"
+    assert context.result_version is not None
+    assert context.result_version.decision_date == query.decision_date.isoformat()
+    assert "可得時間未知" in context.quality
+    assert view.screener_workflow_candidate_count() == 257
+    assert view.screener_workflow_lens_count("ma5_20_golden_cross") is None
     assert "MA5／MA20 金叉" in view.workflow_conditions_summary()
     assert "已核驗" in view.workflow_source_summary()
     assert "query_identity" not in view.workflow_source_summary()
@@ -302,6 +309,7 @@ def test_real_257_full_store_catalog_query_filters_pages_and_exact_stock_drilldo
     view.stock_filter.setText("2330")
     assert parsed_stock_filter_texts == ["2330"]
     assert view.workflow_has_unapplied_query_changes()
+    assert view.screener_workflow_candidate_count() is None
     assert "股票：2330" in view.workflow_conditions_summary()
     for _ in range(10):
         view.workflow_has_unapplied_query_changes()

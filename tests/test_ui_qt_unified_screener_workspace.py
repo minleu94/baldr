@@ -5,7 +5,7 @@ from types import SimpleNamespace
 from pathlib import Path
 
 import pytest
-from PySide6.QtCore import QSize, Qt
+from PySide6.QtCore import QSize, Qt, Signal
 from PySide6.QtWidgets import (
     QApplication,
     QBoxLayout,
@@ -133,6 +133,443 @@ def _workspace(qtbot):
     qtbot.addWidget(splitter)
     workspace = UnifiedScreenerWorkspace(host)
     return host, workspace, (saved, daily, nested, price, snapshot, official, composite, h20)
+
+
+def test_lens_rail_resizes_and_selecting_recipe_does_not_query(qtbot, monkeypatch):
+    class RecipePage(_Page):
+        def __init__(self):
+            super().__init__("recipePage")
+            self.current_query = SimpleNamespace(method_rule_keys=("ma5_20_golden_cross",))
+            self._rule_filters = {"ma5_20_golden_cross": object()}
+            self._worker = None
+            self._pending = None
+            self._closing = False
+            self.chosen = None
+
+        def apply_condition_recipe(self, key):
+            self.chosen = key
+            return True
+
+    host, workspace, pages = _workspace(qtbot)
+    recipe = RecipePage()
+    pages[2].addTab(recipe, "技術規則")
+    monkeypatch.setattr(workspace, "_CONDITION_RECIPE_SOURCE", (type(recipe).__module__, type(recipe).__name__))
+    workspace.sync_sources()
+    assert workspace.select_widget(recipe)
+    workspace._arrange_host_controls(1200)
+    assert workspace.lens_rail.stack.currentWidget() is workspace.lens_rail.list_widget
+    workspace._arrange_host_controls(700)
+    assert workspace.lens_rail.stack.currentWidget() is workspace.lens_rail.combo
+    workspace._select_lens("ma5_20_golden_cross")
+    assert recipe.chosen == "ma5_20_golden_cross"
+    assert recipe.run_count == 0
+    assert workspace.lens_rail.current_key == "ma5_20_golden_cross"
+    host.main_splitter.close()
+
+
+def test_header_drawers_are_exclusive_and_refresh_preserves_result_position(qtbot):
+    class ProviderPage(_Page):
+        def __init__(self):
+            super().__init__("providerDrawer")
+            box = QVBoxLayout(self)
+            self.filter_panel = QGroupBox("篩選條件")
+            box.addWidget(self.filter_panel)
+            self.snapshot = ScreenerWorkflowSnapshot(
+                source_state="verified", source_summary="來源已核驗",
+                workflow_mode="configure_then_verify_query",
+                result_version=ScreenerVersionIdentity("結果", "2026-11-20", "v1"),
+                selected_version=None, quality="資料時間未知", conditions_summary="條件",
+                conditions_changed=True, query_state="complete", results_summary="結果",
+            )
+
+        def screener_workflow_snapshot(self):
+            return self.snapshot
+
+        def screener_workflow_execute(self):
+            self.run_count += 1
+            return True
+
+    host, workspace, pages = _workspace(qtbot)
+    page = ProviderPage()
+    pages[2].addTab(page, "測試來源")
+    workspace.sync_sources()
+    assert workspace.select_widget(page)
+    host.main_splitter.resize(1200, 720)
+    host.main_splitter.show()
+    QApplication.processEvents()
+    result_geometry = workspace._screener_right_panel.geometry()
+    header_height = workspace.context_header.height()
+    assert "尚未套用" in workspace.context_header.notice_label.accessibleName()
+    workspace.context_header.conditions_button.click()
+    QApplication.processEvents()
+    assert workspace.drawer.active_page == "conditions"
+    assert page.filter_panel.parentWidget() is not page
+    assert workspace._screener_right_panel.geometry() == result_geometry
+    workspace.context_header.funnel_button.click()
+    QApplication.processEvents()
+    assert workspace.drawer.active_page == "funnel"
+    assert page.filter_panel.parentWidget() is page
+    assert page.run_count == 0
+    page.snapshot = replace(page.snapshot, result_version=ScreenerVersionIdentity("結果", "2026-11-21", "v2"))
+    workspace.refresh_workflow()
+    workspace.refresh_funnel()
+    assert workspace.drawer.active_page == "funnel"
+    assert workspace._screener_right_panel.geometry() == result_geometry
+    assert workspace.context_header.height() == header_height
+    assert page.run_count == 0
+    workspace.context_header.query_button.click()
+    assert page.run_count == 1
+
+
+def test_drawer_fallback_reveals_original_nested_conditions(qtbot):
+    class NestedProvider(_Page):
+        def __init__(self):
+            super().__init__("nestedProvider")
+            outer = QVBoxLayout(self)
+            self.inner = QScrollArea()
+            self.inner.setWidgetResizable(True)
+            content = QWidget()
+            grid = QGridLayout(content)
+            spacer = QWidget()
+            spacer.setFixedHeight(700)
+            grid.addWidget(spacer, 0, 0)
+            self.filter_panel = QGroupBox("篩選條件")
+            grid.addWidget(self.filter_panel, 1, 0)
+            self.inner.setWidget(content)
+            outer.addWidget(self.inner)
+
+        def screener_workflow_snapshot(self):
+            return ScreenerWorkflowSnapshot(
+                source_state="verified", source_summary="已核驗", workflow_mode="configure_then_verify_query",
+                result_version=ScreenerVersionIdentity("來源", "2026-11-20", "pin"),
+                selected_version=None, quality=None, conditions_summary="條件", conditions_changed=False,
+                query_state="complete", results_summary="結果",
+            )
+
+        def screener_workflow_open(self, stage):
+            return stage == "conditions"
+
+        def screener_workflow_target(self, stage):
+            return self.filter_panel if stage == "conditions" else None
+
+    host, workspace, pages = _workspace(qtbot)
+    page = NestedProvider()
+    pages[2].addTab(page, "巢狀來源")
+    host.main_splitter.resize(900, 600)
+    host.main_splitter.show()
+    workspace.sync_sources()
+    assert workspace.select_widget(page)
+    QApplication.processEvents()
+    workspace.context_header.conditions_button.click()
+    assert workspace.drawer._borrowed is None
+    assert workspace._drawer_fallback_button.isVisible()
+    workspace._drawer_fallback_button.click()
+    QApplication.processEvents()
+    assert workspace.drawer.isHidden()
+    assert page.inner.verticalScrollBar().value() > 0
+    assert page.run_count == 0
+    host.main_splitter.close()
+
+
+def test_sync_sources_restores_borrowed_conditions_before_switching_source(qtbot):
+    host, workspace, pages = _workspace(qtbot)
+    page = _Page("borrowedConditions")
+    layout = QVBoxLayout(page)
+    page.filter_panel = QGroupBox("篩選條件")
+    layout.addWidget(page.filter_panel)
+    pages[2].addTab(page, "有條件的來源")
+    workspace.sync_sources()
+    assert workspace.select_widget(page)
+    workspace.context_header.conditions_button.click()
+    assert page.filter_panel.parentWidget() is not page
+    pages[2].blockSignals(True)
+    pages[2].setCurrentWidget(pages[3])
+    pages[2].blockSignals(False)
+    workspace.sync_sources()
+    assert workspace.drawer.active_page == ""
+    assert page.filter_panel.parentWidget() is page
+    assert page.run_count == 0
+    host.main_splitter.close()
+
+
+def test_sync_replaces_source_with_same_key_and_restores_its_controls(qtbot):
+    host, workspace, pages = _workspace(qtbot)
+    old = _Page("replacedSource")
+    old.filter_panel = QGroupBox("舊條件")
+    QVBoxLayout(old).addWidget(old.filter_panel)
+    nested = pages[2]
+    nested.addTab(old, "相同名稱")
+    workspace.sync_sources()
+    assert workspace.select_widget(old)
+    old_key = workspace._active_key
+    workspace.context_header.conditions_button.click()
+    assert old.filter_panel.parentWidget() is not old
+    replacement = _Page("replacedSource")
+    replacement.filter_panel = QGroupBox("新條件")
+    QVBoxLayout(replacement).addWidget(replacement.filter_panel)
+    nested.blockSignals(True)
+    index = nested.indexOf(old)
+    nested.removeTab(index)
+    nested.insertTab(index, replacement, "相同名稱")
+    nested.setCurrentWidget(replacement)
+    nested.blockSignals(False)
+    workspace.sync_sources()
+    assert workspace._active_key == old_key
+    assert workspace.drawer.active_page == ""
+    assert old.filter_panel.parentWidget() is old
+    assert replacement.filter_panel.parentWidget() is replacement
+    host.main_splitter.close()
+
+
+def test_revenue_threshold_does_not_claim_unverified_quality_count(qtbot):
+    class RevenuePage(_Page):
+        def __init__(self):
+            super().__init__("revenueCount")
+            self._result = SimpleNamespace(
+                query=SimpleNamespace(minimum_yoy_percent="10"),
+                counts=SimpleNamespace(predicate_match_count=42),
+            )
+
+        def screener_workflow_snapshot(self):
+            return ScreenerWorkflowSnapshot(
+                source_state="verified", source_summary="來源已核驗",
+                workflow_mode="configure_then_verify_query",
+                result_version=ScreenerVersionIdentity("結果", "2026-11-20", "v1"),
+                selected_version=None, quality="未知", conditions_summary="月營收",
+                conditions_changed=False, query_state="complete", results_summary="結果",
+            )
+
+    host, workspace, pages = _workspace(qtbot)
+    page = RevenuePage()
+    pages[2].addTab(page, "月營收")
+    workspace._RECIPE_CLASSES = {
+        **workspace._RECIPE_CLASSES,
+        "official_technical_revenue": (type(page).__module__, type(page).__name__),
+    }
+    workspace.sync_sources()
+    assert workspace.select_widget(page)
+    current = next(item for item in workspace.lens_rail._items if item.key == "current")
+    assert current.count_text == "月營收逐列品質待核對"
+    assert "42" not in current.count_text
+    host.main_splitter.close()
+
+
+def test_preview_does_not_interrupt_an_existing_source_operation(qtbot):
+    class PreviewPage(_Page):
+        stockPreviewReady = Signal(object, object)
+
+        def __init__(self):
+            super().__init__("previewPage")
+            self.table = QTableView(self)
+            QVBoxLayout(self).addWidget(self.table)
+            self._worker = None
+            self._pending = None
+            self._worker_kind = ""
+            self.preview_count = 0
+
+        def open_selected_preview(self):
+            self.preview_count += 1
+
+    host, workspace, pages = _workspace(qtbot)
+    page = PreviewPage()
+    pages[2].addTab(page, "預覽來源")
+    workspace._RECIPE_CLASSES = {
+        **workspace._RECIPE_CLASSES,
+        "price_universe": (type(page).__module__, type(page).__name__),
+    }
+    workspace.sync_sources()
+    assert workspace.select_widget(page)
+    host.main_splitter.show()
+    QApplication.processEvents()
+    page._worker = object()
+    page._worker_kind = "query"
+    workspace._request_native_preview(page)
+    assert page.preview_count == 0
+    page._worker_kind = "stock_preview"
+    page._pending = SimpleNamespace(kind="query")
+    workspace._request_native_preview(page)
+    assert page.preview_count == 0
+    page._worker = None
+    page._pending = None
+    workspace._request_native_preview(page)
+    assert page.preview_count == 1
+    host.main_splitter.close()
+
+
+def test_changed_native_result_marks_old_detail_without_collapsing(qtbot):
+    host, workspace, pages = _workspace(qtbot)
+    page = pages[3]
+    page.current_query = "new query"
+    page.current_page = object()
+    workspace.native_detail_layout.addWidget(QLabel("舊個股"))
+    workspace._native_detail_source = page
+    workspace._native_detail_query = "old query"
+    workspace._native_detail_page = object()
+    workspace.native_results.setCurrentIndex(1)
+    workspace._on_native_result_reset(page)
+    assert workspace.native_results.currentIndex() == 1
+    assert "來源結果已變更" in workspace._native_detail_notice.text()
+    assert workspace.native_detail_layout.count() == 2
+    host.main_splitter.close()
+
+
+@pytest.mark.parametrize("width,height", [(1280, 720), (1024, 576), (853, 480), (640, 720)])
+def test_list_remains_visible_at_scaled_and_split_window_sizes(qtbot, width, height):
+    host, workspace, pages = _workspace(qtbot)
+    assert workspace.select_widget(pages[3])
+    host.main_splitter.resize(width, height)
+    host.main_splitter.show()
+    QApplication.processEvents()
+    workspace._arrange_host_controls(width)
+    QApplication.processEvents()
+    table = pages[3].findChild(QTableView)
+    assert table is not None and table.isVisible()
+    assert table.viewport().height() >= 10 * table.verticalHeader().defaultSectionSize()
+    assert not workspace.context_header.notice_label.isHidden()
+    if width < 900:
+        assert workspace.lens_rail.stack.currentWidget() is workspace.lens_rail.combo
+        assert workspace.lens_rail.height() <= workspace.lens_rail.combo.sizeHint().height() + 15
+    host.main_splitter.close()
+
+
+def test_combined_panel_accepts_only_source_bound_complete_cache_and_invalidates(qtbot):
+    from app_module.screener_lens_projection import LensCandidate, LensResult, LensSourcePin
+
+    class CachedProvider(_Page):
+        def __init__(self):
+            super().__init__("cachedProvider")
+            self.revision = "r1"
+            self.selected = []
+            self.snapshot = ScreenerWorkflowSnapshot(
+                source_state="verified", source_summary="已核驗", workflow_mode="verify_then_query",
+                result_version=ScreenerVersionIdentity("結果", "2026-11-20", "pin", "2026-11-19"),
+                selected_version=None, quality="已核對", conditions_summary="條件",
+                conditions_changed=False, query_state="complete", results_summary="結果",
+            )
+            pin = LensSourcePin("技術來源", "pin", "2026-11-20", "2026-11-19")
+            self.results = (
+                LensResult("ma", "均線", "q1", pin, (LensCandidate("2330", "match"),), 1, 1, True, True, True),
+                LensResult("kd", "KD", "q2", pin, (LensCandidate("2330", "match"),), 1, 1, True, True, True),
+            )
+
+        def screener_workflow_snapshot(self):
+            return self.snapshot
+
+        def screener_lens_cache_identity(self):
+            return self.revision
+
+        def screener_lens_cached_results(self):
+            return self.results
+
+        def screener_lens_select_cached(self, key):
+            self.selected.append(key)
+            return True
+
+    host, workspace, pages = _workspace(qtbot)
+    provider = CachedProvider()
+    pages[2].addTab(provider, "測試來源")
+    workspace.sync_sources()
+    assert workspace.select_widget(provider)
+    assert "資料日：2026-11-19" in workspace.context_header.date_label.toolTip()
+    workspace._select_lens("all")
+    assert workspace.result_pages.currentWidget() is workspace.combined_panel
+    assert workspace.combined_panel.model.rowCount() == 1
+    assert workspace.combined_panel.model.data(workspace.combined_panel.model.index(0, 1)) == "2/2"
+    provider.snapshot = replace(provider.snapshot, result_version=replace(provider.snapshot.result_version, data_date=None))
+    workspace.refresh_workflow()
+    assert "資料日：2026-11-19" in workspace.context_header.date_label.toolTip()
+    assert provider.run_count == 0
+    workspace.combined_panel.table.setCurrentIndex(workspace.combined_panel.model.index(0, 0))
+    workspace.combined_panel.lens_buttons.itemAt(0).widget().click()
+    assert provider.selected == ["ma"]
+    assert workspace.result_pages.currentWidget() is workspace.scroll
+    assert provider.run_count == 0
+    workspace._select_lens("all")
+    workspace.combined_panel.table.setCurrentIndex(workspace.combined_panel.model.index(0, 0))
+    provider.snapshot = replace(provider.snapshot, conditions_changed=True, query_state="needs_query")
+    workspace.refresh_workflow()
+    workspace.refresh_funnel()
+    assert workspace.combined_panel.model.rowCount() == 1
+    assert workspace.combined_panel.table.currentIndex().row() == 0
+    assert not workspace.combined_panel.detail.isHidden()
+    assert "保留上次結果" in workspace.combined_panel.status.text()
+    assert next(item for item in workspace.lens_rail._items if item.key == "all").count_text == "上次符合 1 檔"
+    old_projection = workspace._combined_projection
+    workspace._select_lens("current")
+    workspace._select_lens("all")
+    assert workspace._combined_projection is old_projection
+    assert workspace.combined_panel.model.rowCount() == 1
+    assert workspace.combined_panel.table.currentIndex().row() == 0
+    assert not workspace.combined_panel.detail.isHidden()
+    assert "保留上次結果" in workspace.combined_panel.status.text()
+    assert provider.run_count == 0
+    provider.snapshot = replace(provider.snapshot, conditions_changed=False, query_state="complete")
+    workspace.refresh_workflow()
+    assert "保留上次結果" not in workspace.combined_panel.status.text()
+    provider.snapshot = replace(provider.snapshot, result_version=replace(provider.snapshot.result_version, data_date="2026-11-18"))
+    workspace.refresh_workflow()
+    assert workspace.combined_panel.model.rowCount() == 0
+    assert "不可彙整" in workspace.combined_panel.status.text()
+    provider.snapshot = replace(provider.snapshot, result_version=replace(provider.snapshot.result_version, data_date="2026-11-19"))
+    workspace._select_lens("all")
+    assert workspace.combined_panel.model.rowCount() == 1
+    provider.revision = "r2"
+    workspace.refresh_workflow()
+    assert workspace.combined_panel.model.rowCount() == 0
+    assert "不可彙整" in workspace.combined_panel.status.text()
+
+
+def test_lens_rail_excludes_source_routes_and_never_switches_source(qtbot, monkeypatch):
+    class TechnicalPage(_Page):
+        pass
+
+    host, workspace, pages = _workspace(qtbot)
+    other_source = pages[0]
+    technical_source = TechnicalPage("technicalPage")
+    pages[2].addTab(technical_source, "技術母體")
+    monkeypatch.setattr(workspace, "_CONDITION_RECIPE_SOURCE", (
+        type(technical_source).__module__, type(technical_source).__name__,
+    ))
+    workspace.sync_sources()
+    assert workspace.select_widget(other_source)
+    active = workspace._active_key
+    workspace.refresh_workflow()
+    keys = [item.key for item in workspace.lens_rail._items]
+    assert not set(workspace._RECIPE_CLASSES) & set(keys)
+    workspace._select_lens("ma5_20_golden_cross")
+    assert workspace._active_key == active
+    assert workspace._source_by_key[active].widget is other_source
+    host.main_splitter.close()
+
+
+def test_combined_panel_refuses_unknown_time_without_running_query(qtbot):
+    from app_module.screener_lens_projection import LensCandidate, LensResult, LensSourcePin
+
+    class TimeUnknownProvider(_Page):
+        def screener_workflow_snapshot(self):
+            return ScreenerWorkflowSnapshot(
+                source_state="verified", source_summary="已核驗", workflow_mode="verify_then_query",
+                result_version=ScreenerVersionIdentity("結果", "2026-11-20", "pin"),
+                selected_version=None, quality="可得時間未知", conditions_summary="條件",
+                conditions_changed=False, query_state="complete", results_summary="結果",
+            )
+
+        def screener_lens_cache_identity(self):
+            return "r1"
+
+        def screener_lens_cached_results(self):
+            pin = LensSourcePin("來源", "pin", "2026-11-20", "2026-11-19")
+            return (LensResult("ma", "均線", "q1", pin, (LensCandidate("2330", "match"),), 1, 1, True, True, False),)
+
+    _host, workspace, pages = _workspace(qtbot)
+    provider = TimeUnknownProvider("timeUnknown")
+    pages[2].addTab(provider, "測試來源")
+    workspace.sync_sources()
+    assert workspace.select_widget(provider)
+    workspace._select_lens("all")
+    assert workspace.combined_panel.model.rowCount() == 0
+    assert "可得時間" in workspace.combined_panel.status.text()
+    assert provider.run_count == 0
 
 
 def test_research_scope_keeps_date_and_short_identities_visible(qtbot, monkeypatch):
@@ -655,7 +1092,7 @@ def test_ml_mode_isolates_h20_source_and_never_merges_its_counts(qtbot):
     assert not workspace.combo.model().item(workspace.combo.findData("__unwired_institutional__")).isEnabled()
 
 
-def test_real_v4_saved_query_keeps_identity_after_controls_are_collapsed(qtbot, pinned_bookmark):
+def test_real_v4_saved_query_keeps_identity_after_controls_are_collapsed(qtbot, pinned_bookmark, monkeypatch):
     import time
     from app_module.daily_market_technical_universe_v4_bookmark import (
         read_daily_market_technical_universe_v4_bookmark,
@@ -671,11 +1108,13 @@ def test_real_v4_saved_query_keeps_identity_after_controls_are_collapsed(qtbot, 
             time.sleep(0.005)
         assert predicate(), "原保存查詢未在期限內讀回"
 
-    _host, workspace, pages = _workspace(qtbot)
+    host, workspace, pages = _workspace(qtbot)
     saved = pinned_bookmark["bookmark"]
     state = read_daily_market_technical_universe_v4_bookmark(saved)
     view = DailyMarketTechnicalUniverseV4View(saved.origin_query.store_output_root)
     pages[2].addTab(view, "原技術來源")
+    host.main_splitter.resize(1280, 720)
+    host.main_splitter.show()
     workspace.sync_sources()
     key = next(item.key for item in workspace._sources if item.widget is view)
     assert workspace.select_source(key)
@@ -710,6 +1149,15 @@ def test_real_v4_saved_query_keeps_identity_after_controls_are_collapsed(qtbot, 
     assert view._selected_row().stock_code == saved.selected_stock_code
     assert view.apply_button.parentWidget() is advanced.parentWidget()
     assert not view.apply_button.isHidden()
+    original_page = view.current_page
+    view.table.clicked.emit(view.table.currentIndex())
+    wait_for(lambda: view._worker is None and workspace.native_results.currentIndex() == 1)
+    assert workspace._native_detail_source is view
+    assert saved.selected_stock_code in workspace.native_detail_host.findChild(QLabel).text()
+    workspace.native_detail_host.findChild(QPushButton).click()
+    assert workspace.native_results.currentIndex() == 0
+    assert view.current_page is original_page
+    assert view._selected_row().stock_code == saved.selected_stock_code
     original_query = view.current_query
     assert view.apply_condition_recipe("macd_golden_cross")
     assert view.current_query is original_query
@@ -719,6 +1167,29 @@ def test_real_v4_saved_query_keeps_identity_after_controls_are_collapsed(qtbot, 
     assert view.current_query.generation_identity_sha256 == saved.origin_query.generation_identity_sha256
     assert view.current_query.stock_filter == saved.origin_query.stock_filter
     assert view.current_query.rule_state_filters != saved.origin_query.rule_state_filters
+    macd_query = view.current_query
+    macd_count = view.screener_workflow_lens_count("macd_golden_cross")
+    assert type(macd_count) is int
+    assert view.apply_condition_recipe("kd_golden_cross")
+    view.apply_button.click()
+    wait_for(lambda: view._worker is None and not view._condition_recipe_dirty)
+    kd_count = view.screener_workflow_lens_count("kd_golden_cross")
+    assert type(kd_count) is int
+    assert view.screener_workflow_lens_count("macd_golden_cross") == macd_count
+    monkeypatch.setattr(view, "_start", lambda *_args, **_kwargs: pytest.fail("不應重新查詢已完成組合"))
+    workspace._select_lens("macd_golden_cross")
+    assert view.current_query == macd_query
+    assert view._worker is None
+    assert view.screener_workflow_lens_count("kd_golden_cross") == kd_count
+    workspace._select_lens("all")
+    assert "一鍵查詢各組合" in workspace.combined_panel.status.text()
+    assert view._worker is None
+    view.stock_filter.setText("1234")
+    assert view.screener_workflow_lens_count("macd_golden_cross") is None
+    assert not view.screener_workflow_select_cached_lens("kd_golden_cross")
+    view._show_page(state.origin_page)
+    assert view._read_session is None
+    assert not view._lens_results
     view.begin_shutdown()
 
 
@@ -929,6 +1400,10 @@ def test_provider_workflow_keeps_result_and_selected_versions_distinct(qtbot):
     assert "來源狀態：保存來源已核驗" in workspace.workflow_data_status.text()
     assert "清單選取：11/11 版" in workspace.workflow_data_status.text()
     assert "選取版本與目前結果不同" in workspace.workflow_data_status.text()
+    # 新工作區不因結果到達而自動收合；明確使用舊流程控制時仍可操作。
+    assert workspace.drawer.isHidden()
+    assert "條件變更狀態未知" in workspace.context_header.notice_label.accessibleName()
+    workspace._collapse_compact_workflow()
     assert workspace.workflow_panel.isHidden()
     assert not workspace.workflow_compact_bar.isHidden()
     assert "選取版本與目前結果不同" in workspace.workflow_compact_summary.text()
@@ -945,7 +1420,11 @@ def test_provider_workflow_keeps_result_and_selected_versions_distinct(qtbot):
     assert not workspace.workflow_panel.isHidden()
     assert workspace.workflow_compact_bar.isHidden()
     assert not workspace.more_source_options.isHidden()
+    assert workspace.funnel_details.isHidden()
+    workspace.context_header.funnel_button.click()
+    assert workspace.drawer.active_page == "funnel"
     assert not workspace.funnel_details.isHidden()
+    workspace.drawer.close_panel()
     assert not workspace.source_details.isHidden()
     workspace.workflow_collapse_button.click()
     assert workspace.workflow_panel.isHidden()
@@ -1039,22 +1518,207 @@ def test_real_price_source_result_action_reveals_table(qtbot, exact_price_store)
     assert host.main_splitter.size() == QSize(1280, 720)
     top_left = view.table.mapTo(host.result_scroll.viewport(), QPoint(0, 0))
     assert host.result_scroll.viewport().rect().contains(top_left)
+    page = view.current_page
+    first = page.rows[0].technical_row.stock_code
+    assert view.select_stock_code(first)
+    view.table.clicked.emit(view.table.currentIndex())
+    _wait(QApplication.instance(), lambda: not view.busy)
+    QApplication.processEvents()
+    assert workspace.native_results.currentIndex() == 1
+    assert workspace._native_detail_source is view
+    assert view.current_page is page
+    assert workspace.native_detail_host.findChild(QPushButton, "priceStockOpenLatestResearch") is not None
+    detail = workspace.native_detail_layout.itemAt(0).widget()
+    workspace._return_native_detail(view, object())
+    assert workspace.native_results.currentIndex() == 1
+    host.main_splitter.resize(1500, 720)
+    QApplication.processEvents()
+    assert workspace.native_results.width() >= 760
+    assert workspace.result_pages.isVisible() and detail.isVisible()
+    host.main_splitter.resize(640, 720)
+    QApplication.processEvents()
+    assert workspace.native_results.width() < 760
+    assert workspace.result_pages.isHidden() and detail.isVisible()
+    assert view.current_page is page
+    detail.return_button.click()
+    assert workspace.native_results.currentIndex() == 0
+    assert not workspace.result_pages.isHidden()
+    assert view.current_page is page
+    assert view._selected_row().technical_row.stock_code == first
+    host.main_splitter.resize(1280, 720)
+    QApplication.processEvents()
+    view.table.clicked.emit(view.table.currentIndex())
+    assert view._worker is not None
+    assert workspace.select_widget(pages[0])
+    _wait(QApplication.instance(), lambda: not view.busy)
+    assert workspace.native_results.currentIndex() == 0
+    assert workspace._native_detail_source is None
+
+
+def _apply_optional_screener_theme():
+    import os
+    if os.environ.get("SCREENER_APPLY_THEME") == "1":
+        from PySide6.QtGui import QFont
+        from ui_qt.theme import build_global_stylesheet
+        from ui_qt.theme.fonts import preferred_qt_chinese_font_family, register_qt_chinese_fonts
+        app = QApplication.instance() or QApplication([])
+        app.setStyle("Fusion")
+        family = preferred_qt_chinese_font_family(register_qt_chinese_fonts())
+        if family:
+            app.setFont(QFont(family, app.font().pointSize()))
+        app.setStyleSheet(build_global_stylesheet())
+
+
+def test_scaled_price_source_keeps_ten_rows_of_viewport(qtbot, exact_price_store):
+    import os
+    from PySide6.QtCore import QPoint
+    from PySide6.QtTest import QTest
+    from tests.test_ui_qt_daily_market_technical_universe_price_view_v1 import _entry_index, _wait
+    from ui_qt.views.daily_market_technical_universe_price_view_v1 import DailyMarketTechnicalUniversePriceV1View
+
+    scale = float(os.environ.get("QT_SCALE_FACTOR", "1"))
+    physical_width = int(os.environ.get("SCREENER_TEST_PHYSICAL_WIDTH", "1280"))
+    physical_height = int(os.environ.get("SCREENER_TEST_PHYSICAL_HEIGHT", "720"))
+    _apply_optional_screener_theme()
+    host, workspace, pages = _workspace(qtbot)
+    view = DailyMarketTechnicalUniversePriceV1View(exact_price_store["store_root"])
+    pages[2].addTab(view, "價格研究")
+    host.main_splitter.resize(round(physical_width / scale), round(physical_height / scale))
+    host.main_splitter.show()
+    workspace.sync_sources()
+    assert workspace.select_widget(view)
+    view.refresh_sources()
+    _wait(QApplication.instance(), lambda: not view.busy)
+    view.sources.setCurrentIndex(_entry_index(view, "complete"))
+    view.load_selected_source()
+    _wait(QApplication.instance(), lambda: not view.busy)
+    workspace.refresh_workflow()
+    workspace.workflow_results_button.click()
+    QApplication.processEvents()
+    QTest.qWait(50)
+    assert abs(host.main_splitter.devicePixelRatioF() - scale) < 0.01
+    assert host.main_splitter.height() == round(physical_height / scale)
+    table_top = view.table.viewport().mapTo(host.main_splitter, QPoint(0, 0)).y()
+    table_bottom = table_top + view.table.viewport().height()
+    outer_top = host.result_scroll.viewport().mapTo(host.main_splitter, QPoint(0, 0)).y()
+    outer_bottom = outer_top + host.result_scroll.viewport().height()
+    visible = min(table_bottom, outer_bottom, host.main_splitter.height()) - max(table_top, outer_top, 0)
+    assert table_top <= outer_top + view.table.horizontalHeader().height() + 30
+    capture_path = os.environ.get("SCREENER_CAPTURE_PATH")
+    if capture_path:
+        assert host.main_splitter.grab().save(capture_path)
+    assert visible >= 10 * view.table.verticalHeader().defaultSectionSize(), (
+        f"table={table_top}:{table_bottom}, outer={outer_top}:{outer_bottom}, "
+        f"bar={host.result_scroll.verticalScrollBar().value()}/{host.result_scroll.verticalScrollBar().maximum()}, "
+        f"tab={workspace.tabs.size()}/{workspace.tabs.minimumSizeHint()}"
+    )
+    assert "非推薦" in workspace.context_header.notice_label.text()
+    table_position = view.table.mapTo(host.main_splitter, QPoint(0, 0))
+    scroll_position = host.result_scroll.verticalScrollBar().value()
+    current_query = view.current_query
+    workspace.context_header.conditions_button.click()
+    QApplication.processEvents()
+    QTest.qWait(50)
+    assert workspace.drawer.active_page == "conditions"
+    assert workspace.drawer._borrowed is not None
+    assert view.current_query == current_query and not view.busy
+    assert view.table.mapTo(host.main_splitter, QPoint(0, 0)) == table_position
+    assert host.result_scroll.verticalScrollBar().value() == scroll_position
+    workspace.drawer.close_panel()
+    QApplication.processEvents()
+    QTest.qWait(50)
+    assert view.table.mapTo(host.main_splitter, QPoint(0, 0)) == table_position
+    assert host.result_scroll.verticalScrollBar().value() == scroll_position
+    advanced = view.findChild(QWidget, "screenerAdvancedConditionsDisclosure")
+    assert advanced is not None
+    advanced.set_collapsed(False)
+    view.query_controls_toggle.setChecked(True)
+    QApplication.processEvents()
+    host.result_scroll.ensureWidgetVisible(view.table, 0, 0)
+    QTest.qWait(50)
+    assert view.controls_group.isVisible()
+    expanded_table_position = view.table.mapTo(host.main_splitter, QPoint(0, 0))
+    expanded_scroll_position = host.result_scroll.verticalScrollBar().value()
+    workspace.context_header.conditions_button.click()
+    QApplication.processEvents()
+    QTest.qWait(50)
+    assert workspace.drawer._borrowed is not None
+    assert view.table.mapTo(host.main_splitter, QPoint(0, 0)) == expanded_table_position
+    assert host.result_scroll.verticalScrollBar().value() == expanded_scroll_position
+    workspace.drawer.close_panel()
+    QApplication.processEvents()
+    QTest.qWait(50)
+    assert view.table.mapTo(host.main_splitter, QPoint(0, 0)) == expanded_table_position
+    assert host.result_scroll.verticalScrollBar().value() == expanded_scroll_position
+    host.main_splitter.close()
+
+
+def test_revenue_result_alignment_inside_nested_scroll(qtbot):
+    from PySide6.QtCore import QPoint
+    from ui_qt.views.daily_market_technical_official_disposition_revenue_view import DailyMarketTechnicalOfficialDispositionRevenueView
+
+    _apply_optional_screener_theme()
+    host, workspace, pages = _workspace(qtbot)
+    view = DailyMarketTechnicalOfficialDispositionRevenueView()
+    pages[2].addTab(view, "月營收")
+    host.main_splitter.resize(853, 480)
+    host.main_splitter.show()
+    workspace.sync_sources()
+    assert workspace.select_widget(view)
+    assert view.status_label.parentWidget() is view.page_body
+    assert not view.status_label.isHidden()
+    view.source_setup_toggle.setChecked(False)
+    view.query_controls_toggle.setChecked(False)
+    view.results_stack.show()
+    view.empty_page_spacer.hide()
+    QApplication.processEvents()
+    view.page_body.setMinimumHeight(0)
+    source = next(item for item in workspace._sources if item.widget is view)
+    workspace._ensure_source_target_visible(source, view.results_table, align_top=True)
+    QApplication.processEvents()
+    table_top = view.results_table.viewport().mapTo(host.main_splitter, QPoint()).y()
+    table_bottom = table_top + view.results_table.viewport().height()
+    inner_top = view.page_scroll.viewport().mapTo(host.main_splitter, QPoint()).y()
+    inner_bottom = inner_top + view.page_scroll.viewport().height()
+    visible = min(table_bottom, inner_bottom, host.main_splitter.height()) - max(table_top, inner_top, 0)
+    bar = view.page_scroll.verticalScrollBar()
+    parent = view.page_scroll
+    ancestry = []
+    while parent is not None:
+        ancestry.append(f"{parent.metaObject().className()}:{parent.objectName()}:{parent.geometry()}")
+        parent = parent.parentWidget()
+    assert bar.maximum() > 0
+    assert visible >= 10 * view.results_table.verticalHeader().defaultSectionSize(), (
+        f"table={table_top}:{table_bottom}, inner={inner_top}:{inner_bottom}, "
+        f"bar={bar.value()}/{bar.maximum()}, body={view.page_body.size()}, "
+        f"result={view.results_stack.size()}, table_visible={view.results_table.isVisible()}, "
+        f"ancestry={ancestry}"
+    )
+    host.main_splitter.close()
 
 
 def test_real_composite_source_workspace_tracks_verified_result(qtbot, bundle_fixture):
+    import os
     from PySide6.QtCore import QPoint
+    from PySide6.QtTest import QTest
     from tests.test_ui_qt_technical_official_composite_view_v2 import _open_selected_bundle
     from ui_qt.views.daily_market_technical_official_disposition_composite_view_v2 import (
         DailyMarketTechnicalOfficialDispositionCompositeViewV2,
     )
 
+    _apply_optional_screener_theme()
     host, workspace, pages = _workspace(qtbot)
     view = DailyMarketTechnicalOfficialDispositionCompositeViewV2(bundle_fixture.bundle_root)
     pages[2].addTab(view, "股價條件")
-    host.main_splitter.resize(1280, 720)
+    scale = float(os.environ.get("SCREENER_TEST_PHYSICAL_SCALE", "1"))
+    target_size = QSize(round(1280 / scale), round(720 / scale))
+    host.main_splitter.resize(target_size)
     host.main_splitter.show()
+    assert abs(host.main_splitter.devicePixelRatioF() - scale) < 0.01
     workspace.sync_sources()
     assert workspace.select_widget(view)
+    assert view.status_label.parentWidget() is view.page_scroll.widget()
+    assert not view.status_label.isHidden()
     outcomes = []
     view.operationSettled.connect(lambda kind, success: outcomes.append((kind, success)))
     _open_selected_bundle(QApplication.instance(), view, outcomes)
@@ -1066,18 +1730,19 @@ def test_real_composite_source_workspace_tracks_verified_result(qtbot, bundle_fi
     assert "可得時間未知" in workspace.workflow_data_status.text()
     assert workspace.workflow_results_button.text() == "查看目前結果"
     QApplication.processEvents()
-    assert not workspace.workflow_compact_bar.isHidden()
+    assert workspace.drawer.isHidden()
     assert "可得時間未知" in workspace.workflow_compact_summary.text()
-    compact_height = workspace.scroll.viewport().height()
-    workspace.workflow_expand_button.click()
+    before_geometry = workspace.scroll.geometry()
+    workspace.context_header.source_button.click()
     QApplication.processEvents()
-    expanded_height = workspace.scroll.viewport().height()
-    assert compact_height > expanded_height
-    workspace.workflow_collapse_button.click()
+    assert workspace.drawer.active_page == "source"
+    assert workspace.scroll.geometry() == before_geometry
+    workspace.drawer.close_panel()
     QApplication.processEvents()
     workspace.workflow_results_button.click()
     QApplication.processEvents()
-    assert host.main_splitter.size() == QSize(1280, 720)
+    QTest.qWait(50)
+    assert host.main_splitter.size() == target_size
     top_left = view.results_table.mapTo(host.result_scroll.viewport(), QPoint(0, 0))
     assert host.result_scroll.viewport().rect().contains(top_left)
     table_top = view.results_table.viewport().mapTo(host.main_splitter, QPoint(0, 0)).y()
@@ -1098,7 +1763,9 @@ def test_real_composite_source_workspace_tracks_verified_result(qtbot, bundle_fi
 def test_real_revenue_source_workspace_tracks_verified_result(
     qtbot, bundle_fixture, monthly_source_reference, tmp_path,
 ):
+    import os
     from PySide6.QtCore import QPoint
+    from PySide6.QtTest import QTest
     from tests.test_ui_qt_daily_market_technical_official_disposition_revenue_view import (
         _wait_for_operation,
     )
@@ -1110,6 +1777,7 @@ def test_real_revenue_source_workspace_tracks_verified_result(
     reference_path.write_text(monthly_source_reference.to_json(), encoding="utf-8")
     operations = tmp_path / "operations"
     operations.mkdir()
+    _apply_optional_screener_theme()
     host, workspace, pages = _workspace(qtbot)
     view = DailyMarketTechnicalOfficialDispositionRevenueView(
         bundle_output_root=bundle_fixture.bundle_root,
@@ -1117,8 +1785,11 @@ def test_real_revenue_source_workspace_tracks_verified_result(
         operation_root_parent=operations,
     )
     pages[2].addTab(view, "月營收")
-    host.main_splitter.resize(1280, 720)
+    scale = float(os.environ.get("SCREENER_TEST_PHYSICAL_SCALE", "1"))
+    target_size = QSize(round(1280 / scale), round(720 / scale))
+    host.main_splitter.resize(target_size)
     host.main_splitter.show()
+    assert abs(host.main_splitter.devicePixelRatioF() - scale) < 0.01
     workspace.sync_sources()
     assert workspace.select_widget(view)
     outcomes = []
@@ -1138,12 +1809,16 @@ def test_real_revenue_source_workspace_tracks_verified_result(
     assert f"政策後可見 {result.counts.visible_count} 檔" in workspace.workflow_results_status.text()
     assert "可得時間未知" in workspace.workflow_data_status.text()
     assert workspace.workflow_results_button.text() == "查看目前結果"
-    assert not workspace.workflow_compact_bar.isHidden()
+    assert workspace.drawer.isHidden()
     assert "無法確認選取版本是否與結果相同" in workspace.workflow_compact_summary.text()
     assert "可得時間未知" in workspace.workflow_compact_summary.text()
+    assert workspace.workflow_results_button.isEnabled()
     workspace.workflow_results_button.click()
+    assert workspace._pending_reveal is not None
     QApplication.processEvents()
-    assert host.main_splitter.size() == QSize(1280, 720)
+    assert workspace._pending_reveal is None
+    QTest.qWait(50)
+    assert host.main_splitter.size() == target_size
     top_left = view.results_table.mapTo(host.result_scroll.viewport(), QPoint(0, 0))
     assert host.result_scroll.viewport().rect().contains(top_left)
     table_top = view.results_table.viewport().mapTo(host.main_splitter, QPoint(0, 0)).y()
@@ -1156,18 +1831,22 @@ def test_real_revenue_source_workspace_tracks_verified_result(
     assert visible_height >= 10 * view.results_table.verticalHeader().defaultSectionSize(), (
         f"table={table_top}:{table_bottom}, outer={outer_top}:{outer_bottom}, "
         f"inner={inner_top}:{inner_bottom}, host={host.main_splitter.size()}, "
-        f"compact={workspace.workflow_compact_bar.size()}, scroll={workspace.scroll.size()}"
+        f"compact={workspace.workflow_compact_bar.size()}, scroll={workspace.scroll.size()}, "
+        f"bar={view.page_scroll.verticalScrollBar().value()}/{view.page_scroll.verticalScrollBar().maximum()}, "
+        f"body={view.page_body.size()}, body_hint={view.page_body.minimumSizeHint()}, "
+        f"body_min={view.page_body.minimumSize()}, body_layout={view.page_body.layout().minimumSize()}, "
+        f"split={view.workspace_splitter.size()}/{view.workspace_splitter.minimumSizeHint()}, "
+        f"result={view.results_stack.size()}/{view.results_stack.minimumSizeHint()}"
     )
     assert len(outcomes) == 2
-    workspace.workflow_expand_button.click()
-    workspace.workflow_condition_button.click()
+    workspace.context_header.conditions_button.click()
     QApplication.processEvents()
-    assert view.query_controls_toggle.isChecked()
+    assert workspace.drawer.active_page == "conditions"
+    assert workspace.drawer.conditions_layout.indexOf(view.filter_panel) >= 0
     assert len(outcomes) == 2
-    workspace.workflow_collapse_button.click()
-    workspace.workflow_compact_results_button.click()
+    workspace.drawer.close_panel()
     QApplication.processEvents()
-    assert not view.query_controls_toggle.isChecked()
+    assert workspace.drawer.active_page == ""
     assert len(outcomes) == 2
     assert view.current_result is result
     view.yoy_threshold_input.setText("20")

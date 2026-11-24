@@ -37,7 +37,6 @@ from PySide6.QtWidgets import (
     QSizePolicy,
     QSpinBox,
     QSplitter,
-    QStackedWidget,
     QTableView,
     QToolButton,
     QVBoxLayout,
@@ -116,6 +115,7 @@ from ui_qt.views.screener_workflow_contract import (
     update_screener_empty_state_panel,
 )
 from ui_qt.widgets.theme_widgets import CollapsibleSectionPanel
+from ui_qt.widgets.screener_responsive_results import ScreenerResponsiveResults
 from ui_qt.workers.task_worker import TaskWorker
 
 
@@ -916,7 +916,7 @@ class DailyMarketTechnicalOfficialDispositionCompositeViewV2(QWidget):
         self.empty_results_hint = QLabel("尚無查詢結果；請先選擇來源並執行查詢。")
         self.empty_results_hint.setWordWrap(True)
         results_column.addWidget(self.empty_results_hint)
-        self.results_stack = QStackedWidget()
+        self.results_stack = ScreenerResponsiveResults()
         result_panel = QWidget()
         result_layout = QVBoxLayout(result_panel)
         nav = QHBoxLayout()
@@ -951,6 +951,7 @@ class DailyMarketTechnicalOfficialDispositionCompositeViewV2(QWidget):
         self.results_table.selectionModel().selectionChanged.connect(
             lambda _selected, _deselected: self._table_selection_changed()
         )
+        self.results_table.clicked.connect(lambda _index: self.show_selected_detail())
         result_layout.addWidget(self.results_table, 1)
         row_actions = QGridLayout()
         self.detail_button = QPushButton("查看保存事實與原因")

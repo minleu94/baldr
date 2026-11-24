@@ -17,6 +17,7 @@ from PySide6.QtCore import QModelIndex, Qt, Signal
 from ui_qt.widgets.layout_helpers import (
     bind_scroll_area_viewport_width,
     create_more_actions_button,
+    set_scroll_content_constraints,
 )
 from PySide6.QtGui import QCloseEvent
 from PySide6.QtWidgets import (
@@ -38,7 +39,6 @@ from PySide6.QtWidgets import (
     QSizePolicy,
     QSpinBox,
     QSplitter,
-    QStackedWidget,
     QTableView,
     QToolButton,
     QVBoxLayout,
@@ -151,6 +151,7 @@ from ui_qt.views.screener_workflow_contract import (
     update_screener_empty_state_panel,
 )
 from ui_qt.widgets.theme_widgets import CollapsibleSectionPanel
+from ui_qt.widgets.screener_responsive_results import ScreenerResponsiveResults
 
 _RecipeBase = DailyMarketTechnicalOfficialDispositionRevenueSavedRecipeV1 | DailyMarketTechnicalOfficialDispositionRevenueSavedRecipeV2
 _Recipe = _RecipeBase | DailyMarketTechnicalOfficialDispositionRevenueArchivedSavedRecipeV3
@@ -174,12 +175,36 @@ class DailyRevenueSourceConfigV2:
     use_archived_sources: bool = False
     source_roots: tuple[Path, ...] = ()
     source_roots_provider: Callable[[], tuple[Path, ...]] | None = None
+    formal_monthly_quality_database: Path | None = None
+    owner_calendar_factory: Callable[[], object] | None = None
 
 
-def _row_detail(row: _Row) -> str:
+def _row_detail(row: _Row, clock: tuple[str, str, str | None] | None = None) -> str:
     if type(row) is DailyMarketTechnicalOfficialDispositionRevenueResultRowV2:
-        return format_technical_official_revenue_research_row_v2(row)
-    return format_technical_official_revenue_research_row_v1(row)
+        original = format_technical_official_revenue_research_row_v2(row)
+    else:
+        original = format_technical_official_revenue_research_row_v1(row)
+    formal = row.formal_monthly_fact
+    if formal is None:
+        return original
+    current, prior = formal.current, formal.comparator
+    versions = "、".join(f"{source}｜{version}" for source, version in current.source_versions) if current else "未知"
+    prior_versions = "、".join(f"{source}｜{version}" for source, version in prior.source_versions) if prior else "未知"
+    return (
+        f"本次篩選使用正式月營收；決策日：{row.formal_monthly_decision_date or '未知'}\n"
+        + (f"Owner 核准 T+1 09:00 +08:00 可得研究假設：{clock[2]}；非歷史 PIT\n"
+           if clock is not None and clock[0] == "owner_t_plus_one" else "")
+        +
+        f"狀態：{formal.state}；當期期別：{current.period if current else '未知'}；"
+        f"可得日：{current.available_date if current else '未知'}\n"
+        f"當期營收（TWD）：{current.revenue_twd if current and current.revenue_twd is not None else '未知'}\n"
+        f"去年同期：{prior.period if prior else '未知'}；"
+        f"營收（TWD）：{prior.revenue_twd if prior and prior.revenue_twd is not None else '未知'}；"
+        f"可得日：{prior.available_date if prior else '未知'}\n"
+        f"年增率：{str(formal.growth_percent) + '%' if formal.growth_percent is not None else '未知'}\n"
+        f"當期正式來源與版本：{versions}\n去年同期來源與版本：{prior_versions}\n{formal.reason}\n\n"
+        "以下為研究快照保存事實，不是本次正式營收條件的數值：\n" + original
+    )
 
 
 _STATES: tuple[MaState, ...] = ("match", "no_match", "unknown")
@@ -324,6 +349,8 @@ class _OpenedQuery:
     page_request: _PageRequest
     page: _Page
     selected_stock_code: str | None = None
+    formal_quality_counts: tuple[tuple[str, int], ...] | None = None
+    formal_clock: tuple[str, str, str | None] | None = None
 
 
 def _project_revenue_page_table_rows(
@@ -340,6 +367,12 @@ def _project_revenue_page_table_rows(
         cells = revenue_row_cells_v2(row) if type(row) is DailyMarketTechnicalOfficialDispositionRevenueResultRowV2 else revenue_row_cells_v1(row)
         if type(cells) is not tuple or len(cells) != len(_REVENUE_TABLE_HEADERS):
             raise ValueError("technical_official_revenue_view_table_projection_invalid")
+        formal = row.formal_monthly_fact
+        if formal is not None:
+            period = formal.current.period if formal.current else "期別未知"
+            formal_state = {"observed": "可計算", "degraded": "降級", "unknown": "未知"}[formal.state]
+            formal_growth = f"{formal.growth_percent}%" if formal.growth_percent is not None else "未知"
+            cells = (*cells[:3], f"正式 {period}／{formal_state}", formal_growth, cells[5])
         raw_cells = cells
         status_labels = {"observed": "已取得", "unknown": "未知", "blocked": "受阻"}
         display_status = status_labels.get(cells[3], cells[3])
@@ -472,6 +505,8 @@ def _open_from_bundle(
     *,
     page_index: int,
     page_size: int,
+    formal_monthly_quality_database: Path | None = None,
+    owner_calendar_factory: Callable[[], object] | None = None,
     cancel_callback: Callable[[], object] | None,
 ) -> _OpenedQuery:
     from app_module.daily_market_technical_official_disposition_revenue_source_v1 import (
@@ -499,6 +534,8 @@ def _open_from_bundle(
         sort_clauses=conditions.sort_clauses,
         page_index=page_index,
         page_size=page_size,
+        formal_monthly_quality_database=formal_monthly_quality_database,
+        owner_trading_calendar=owner_calendar_factory() if owner_calendar_factory is not None else None,
         cancel_callback=cancel_callback,
     )
     try:
@@ -516,6 +553,8 @@ def _open_from_bundle(
             exact.result,
             exact.page_request,
             exact.page,
+            formal_quality_counts=exact.result.monthly_formal_quality_counts,
+            formal_clock=exact.result.monthly_formal_clock,
         )
         if cancel_callback is not None:
             cancelled = cancel_callback()
@@ -532,11 +571,15 @@ def _open_from_recipe(
     recipe: DailyMarketTechnicalOfficialDispositionRevenueSavedRecipeV1,
     operation_parent: Path,
     *,
+    formal_monthly_quality_database: Path | None = None,
+    owner_calendar_factory: Callable[[], object] | None = None,
     cancel_callback: Callable[[], object] | None,
 ) -> _OpenedQuery:
     exact = reopen_daily_market_technical_official_disposition_revenue_from_recipe_v1(
         recipe,
         operation_root=_new_operation_root(operation_parent, cancel_callback),
+        formal_monthly_quality_database=formal_monthly_quality_database,
+        owner_trading_calendar=owner_calendar_factory() if owner_calendar_factory is not None else None,
         cancel_callback=cancel_callback,
     )
     try:
@@ -552,6 +595,8 @@ def _open_from_recipe(
             exact.result,
             exact.page_request,
             exact.page,
+            formal_quality_counts=exact.result.monthly_formal_quality_counts,
+            formal_clock=exact.result.monthly_formal_clock,
         )
         if cancel_callback is not None:
             cancelled = cancel_callback()
@@ -568,11 +613,15 @@ def _restore_bookmark(
     bookmark: DailyMarketTechnicalOfficialDispositionRevenueBookmarkV1,
     operation_parent: Path,
     *,
+    formal_monthly_quality_database: Path | None = None,
+    owner_calendar_factory: Callable[[], object] | None = None,
     cancel_callback: Callable[[], object] | None,
 ) -> _OpenedQuery:
     exact = reopen_daily_market_technical_official_disposition_revenue_from_recipe_v1(
         bookmark.saved_recipe,
         operation_root=_new_operation_root(operation_parent, cancel_callback),
+        formal_monthly_quality_database=formal_monthly_quality_database,
+        owner_trading_calendar=owner_calendar_factory() if owner_calendar_factory is not None else None,
         cancel_callback=cancel_callback,
     )
     try:
@@ -590,6 +639,8 @@ def _restore_bookmark(
             exact.page_request,
             exact.page,
             bookmark.selected_stock_code,
+            exact.result.monthly_formal_quality_counts,
+            exact.result.monthly_formal_clock,
         )
         if cancel_callback is not None:
             cancelled = cancel_callback()
@@ -700,6 +751,8 @@ def _project_exact_v2(handle: ClosableHandle, cancel: Callable[[], bool], select
                       exact.f17_query.expected_manifest_sha256, exact.monthly_reference.to_json(),
                       "daily_archived_v3" if type(exact) is DailyMarketTechnicalOfficialDispositionRevenueArchivedExactReadV3 else "daily_v2"),
         exact.saved_recipe, exact.query, exact.result, exact.request, page, selected,
+        exact.result.monthly_formal_quality_counts,
+        exact.result.monthly_formal_clock,
     )
 
 
@@ -734,7 +787,9 @@ def _open_daily_v2(
         ma_states=conditions.ma_states, minimum_yoy_percent=conditions.minimum_yoy_percent,
         condition_combine_mode=conditions.condition_combine_mode, unknown_policy=conditions.unknown_policy,
         sort_clauses=tuple(DailyMarketTechnicalOfficialDispositionRevenueSortClauseV2(item.field, item.direction) for item in conditions.sort_clauses),
-        page_index=0, page_size=page_size, cancel_callback=cancel,
+        page_index=0, page_size=page_size, formal_monthly_quality_database=config.formal_monthly_quality_database,
+        owner_trading_calendar=config.owner_calendar_factory() if config.owner_calendar_factory is not None else None,
+        cancel_callback=cancel,
     )
 
 
@@ -779,12 +834,20 @@ class DailyMarketTechnicalOfficialDispositionRevenueView(QWidget):
         *,
         daily_source_config_v2: DailyRevenueSourceConfigV2 | None = None,
         monthly_artifact_root: str | Path | None = None,
+        formal_monthly_quality_database: str | Path | None = None,
+        owner_calendar_factory: Callable[[], object] | None = None,
     ) -> None:
         super().__init__(parent)
         self.bundle_output_root = Path(bundle_output_root) if bundle_output_root is not None else None
         self.monthly_reference_path = Path(monthly_reference_path) if monthly_reference_path is not None else None
         self.operation_root_parent = Path(operation_root_parent) if operation_root_parent is not None else None
         self.daily_source_config_v2 = daily_source_config_v2
+        self.formal_monthly_quality_database = (
+            Path(formal_monthly_quality_database) if formal_monthly_quality_database is not None
+            else (daily_source_config_v2.formal_monthly_quality_database if daily_source_config_v2 is not None else None)
+        )
+        self.owner_calendar_factory = (owner_calendar_factory if owner_calendar_factory is not None
+                                       else daily_source_config_v2.owner_calendar_factory if daily_source_config_v2 is not None else None)
         self.monthly_artifact_root = Path(monthly_artifact_root) if monthly_artifact_root is not None else None
         self._source_actor_v2: RevenueSourceActorV2 | None = None
         self._v2_busy = False
@@ -794,9 +857,12 @@ class DailyMarketTechnicalOfficialDispositionRevenueView(QWidget):
         self._recipe: _Recipe | None = None
         self._query: _Query | None = None
         self._result: _Result | None = None
+        self._formal_quality_counts: tuple[tuple[str, int], ...] | None = None
+        self._formal_clock: tuple[str, str, str | None] | None = None
         self._page_request: _PageRequest | None = None
         self._page: _Page | None = None
         self._selected_row: _Row | None = None
+        self._detail_view_scroll = 0
         self._basket: list[_BasketItem] = []
         self._busy_worker: TaskWorker | None = None
         self._live_workers: set[TaskWorker] = set()
@@ -875,10 +941,21 @@ class DailyMarketTechnicalOfficialDispositionRevenueView(QWidget):
             source_identity = self._source_identity_sha256()
             result_version = ScreenerVersionIdentity(
                 label="已核驗月營收研究版本",
-                decision_date=data_date,
+                decision_date=self._formal_clock[1] if self._formal_clock is not None else data_date,
                 identity=source_identity,
+                data_date=data_date,
             )
             quality = "月營收可得時間未知；僅供目前研究"
+            if "monthly_formal_quality_identity_sha256" in dict(getattr(result, "source_pins", ())):
+                quality_counts = self._formal_quality_counts
+                if isinstance(quality_counts, tuple):
+                    by_quality = dict(quality_counts)
+                    quality = (f"正式營收可計算 {by_quality.get('observed', 0)}、降級 {by_quality.get('degraded', 0)}、"
+                               f"未知 {by_quality.get('unknown', 0)}；整體來源時間未知")
+                else:
+                    quality = "正式月營收已按決策日核對；整體來源時間仍未知"
+                if self._formal_clock is not None and self._formal_clock[0] == "owner_t_plus_one":
+                    quality += "；Owner 核准 T+1 09:00 可得研究假設，非歷史 PIT"
         source_state = self._workflow_source_state
         if result_version is not None:
             source_state = (
@@ -906,7 +983,7 @@ class DailyMarketTechnicalOfficialDispositionRevenueView(QWidget):
         results_summary = (
             f"決策日 {data_date or '未提供'}；{visible_summary}。"
             "依當次未知政策，結果可能含無法判定的股票。"
-            "月營收可得時間未知；僅供目前研究。"
+            f"{quality or '來源可得時間未知，僅供目前研究'}。"
             if result_version is not None
             else "尚無已核驗查詢結果。"
         )
@@ -1113,6 +1190,7 @@ class DailyMarketTechnicalOfficialDispositionRevenueView(QWidget):
         self.page_body.setObjectName("technicalOfficialRevenuePageBody")
         body = QVBoxLayout(self.page_body)
         body.setContentsMargins(5, 6, 5, 6)
+        set_scroll_content_constraints(self.page_body)
         self.page_scroll.setWidget(self.page_body)
         bind_scroll_area_viewport_width(self.page_scroll, self.page_body)
         outer.addWidget(self.page_scroll, 1)
@@ -1338,7 +1416,7 @@ class DailyMarketTechnicalOfficialDispositionRevenueView(QWidget):
         self.empty_results_hint.setVisible(False)
         results_column.addWidget(self.empty_results_hint)
 
-        self.results_stack = QStackedWidget()
+        self.results_stack = ScreenerResponsiveResults()
         self.results_stack.setObjectName("technicalOfficialRevenueResultsStack")
         results_panel = QWidget()
         results_layout = QVBoxLayout(results_panel)
@@ -1358,7 +1436,7 @@ class DailyMarketTechnicalOfficialDispositionRevenueView(QWidget):
         )
         self.results_table.setModel(self.table_model)
         self.results_table.clicked.connect(self._table_selection_changed)
-        self.results_table.doubleClicked.connect(lambda _index: self.show_selected_detail())
+        self.results_table.clicked.connect(lambda _index: self.show_selected_detail())
         results_layout.addWidget(self.results_table, 1)
         page_actions = QGridLayout()
         self.previous_page_button = QPushButton("上一頁")
@@ -1928,6 +2006,8 @@ class DailyMarketTechnicalOfficialDispositionRevenueView(QWidget):
                 operation_parent,
                 page_index=0,
                 page_size=page_size,
+                formal_monthly_quality_database=self.formal_monthly_quality_database,
+                owner_calendar_factory=self.owner_calendar_factory,
                 cancel_callback=cancel_callback,
             )
 
@@ -2061,6 +2141,8 @@ class DailyMarketTechnicalOfficialDispositionRevenueView(QWidget):
                 parent,
                 page_index=0,
                 page_size=page_size,
+                formal_monthly_quality_database=self.formal_monthly_quality_database,
+                owner_calendar_factory=self.owner_calendar_factory,
                 cancel_callback=cancel_callback,
             )
 
@@ -2182,6 +2264,8 @@ class DailyMarketTechnicalOfficialDispositionRevenueView(QWidget):
         self._recipe = value.recipe
         self._query = value.query
         self._result = value.result
+        self._formal_quality_counts = value.formal_quality_counts
+        self._formal_clock = value.formal_clock
         self._page_request = value.page_request
         self._page = value.page
         self._workflow_source_state = (
@@ -2209,6 +2293,18 @@ class DailyMarketTechnicalOfficialDispositionRevenueView(QWidget):
             if value.source.mode in ("daily_v2", "daily_archived_v3")
             else "官方與月營收資料可得時間未知，僅供目前研究，非歷史 PIT"
         )
+        if "monthly_formal_quality_identity_sha256" in dict(getattr(value.result, "source_pins", ())):
+            limitations.append("正式 degraded 月營收列已排除；門檻啟用時僅納入 observed 且決策日前可得的列")
+            if self._formal_clock is not None and self._formal_clock[0] == "owner_t_plus_one":
+                limitations.append(f"Owner 核准 T+1 09:00 +08:00 可得研究假設：{self._formal_clock[2]}，非歷史 PIT")
+            quality_counts = self._formal_quality_counts
+            if isinstance(quality_counts, tuple):
+                by_quality = dict(quality_counts)
+                limitations.append(
+                    f"正式月營收：可計算 {by_quality.get('observed', 0)}、"
+                    f"降級 {by_quality.get('degraded', 0)}、未知 {by_quality.get('unknown', 0)}"
+                    "；各股期別可能不同"
+                )
         self.summary_label.setText(
             f"通過篩選 {value.result.counts.visible_count} 檔；依未知政策可能包含無法判定的股票。"
             + "｜".join(limitations)
@@ -2314,7 +2410,9 @@ class DailyMarketTechnicalOfficialDispositionRevenueView(QWidget):
         if row is None:
             self._set_status("請先選取目前頁面的一檔股票。")
             return
-        self.detail_text.setPlainText(_row_detail(row))
+        if self.results_stack.currentIndex() != 1:
+            self._detail_view_scroll = self.page_scroll.verticalScrollBar().value()
+        self.detail_text.setPlainText(_row_detail(row, self._formal_clock))
         self.audit_text.setPlainText(json.dumps(row.to_dict(), ensure_ascii=False, indent=2, sort_keys=True))
         self.audit_toggle.setChecked(False)
         self.results_stack.setCurrentIndex(1)
@@ -2445,6 +2543,7 @@ class DailyMarketTechnicalOfficialDispositionRevenueView(QWidget):
 
     def return_to_results(self) -> None:
         self.results_stack.setCurrentIndex(0)
+        self.page_scroll.verticalScrollBar().setValue(self._detail_view_scroll)
 
     def add_selected_to_comparison(self) -> None:
         row = self._selected_row
@@ -2533,7 +2632,7 @@ class DailyMarketTechnicalOfficialDispositionRevenueView(QWidget):
             card_layout.addWidget(QLabel(row.stock_code))
             text = QPlainTextEdit(card)
             text.setReadOnly(True)
-            text.setPlainText(_row_detail(row))
+            text.setPlainText(_row_detail(row, self._formal_clock))
             card_layout.addWidget(text, 1)
             split.addWidget(card)
         layout.addWidget(split, 1)
@@ -2612,7 +2711,10 @@ class DailyMarketTechnicalOfficialDispositionRevenueView(QWidget):
         parent = self.operation_root_parent
 
         def task(cancel_callback: Callable[[], object] | None = None) -> _OpenedQuery:
-            return _restore_bookmark(bookmark, parent, cancel_callback=cancel_callback)
+            return _restore_bookmark(bookmark, parent,
+                                     formal_monthly_quality_database=self.formal_monthly_quality_database,
+                                     owner_calendar_factory=self.owner_calendar_factory,
+                                     cancel_callback=cancel_callback)
 
         self._start_task("依收藏固定雙來源重新核驗", task, self._apply_opened_query)
         return True
@@ -2650,6 +2752,8 @@ class DailyMarketTechnicalOfficialDispositionRevenueView(QWidget):
                 artifact_id=f"ui-{uuid4().hex}", protected_roots=config.protected_roots,
                 expected_descriptor_sha256=bookmark.artifact_descriptor_external_sha256,
                 expected_monthly_source_reference_sha256=bookmark.monthly_source_reference_external_sha256,
+                formal_monthly_quality_database=config.formal_monthly_quality_database,
+                owner_trading_calendar=config.owner_calendar_factory() if config.owner_calendar_factory is not None else None,
                 cancel_callback=cancel,
             )
         def project_saved(handle: ClosableHandle, cancel: Callable[[], bool]) -> _OpenedQuery:
@@ -2680,7 +2784,9 @@ class DailyMarketTechnicalOfficialDispositionRevenueView(QWidget):
                 expected_archive_descriptor_sha256=bookmark.archive_artifact_descriptor_external_sha256,
                 expected_archive_reference_sha256=bookmark.archive_reference_external_sha256,
                 expected_monthly_source_reference_sha256=bookmark.original_monthly_source_reference_external_sha256,
-                protected_roots=config.protected_roots, cancel_callback=cancel,
+                protected_roots=config.protected_roots, formal_monthly_quality_database=config.formal_monthly_quality_database,
+                owner_trading_calendar=config.owner_calendar_factory() if config.owner_calendar_factory is not None else None,
+                cancel_callback=cancel,
             )
         def project_saved(handle: ClosableHandle, cancel: Callable[[], bool]) -> _OpenedQuery:
             exact = _exact_v2(handle)
@@ -2700,6 +2806,8 @@ class DailyMarketTechnicalOfficialDispositionRevenueView(QWidget):
         self._recipe = None
         self._query = None
         self._result = None
+        self._formal_quality_counts = None
+        self._formal_clock = None
         self._page_request = None
         self._page = None
         self._workflow_source_state = "not_loaded"
@@ -2881,6 +2989,14 @@ class DailyMarketTechnicalOfficialDispositionRevenueView(QWidget):
         workflow_query = self._workflow_query_in_flight
         if self._finish_task(token):
             first_line = message.splitlines()[0] if message else "背景工作失敗"
+            if "saved_recipe_formal_quality_database_required" in message:
+                first_line = "此保存結果需要原本的正式月營收品質資料庫，請確認資料來源設定。"
+            elif "saved_recipe_formal_quality_changed_or_unbound" in message:
+                first_line = "正式月營收資料或時間口徑與保存結果不一致，無法重開；請重新查詢。"
+            elif "owner_t_plus_one_not_yet_available" in message:
+                first_line = "尚未到下一交易日 09:00，Owner 核准的研究口徑暫不可用。"
+            elif "owner_t_plus_one_calendar_" in message or "owner_t_plus_one_source_not_trading_day" in message:
+                first_line = "無法以官方交易日曆確認來源日與下一交易日，暫不套用 T+1 研究口徑。"
             self._set_status(f"{kind} 失敗；保留目前已核結果：{first_line}")
             if workflow_query:
                 self._workflow_query_in_flight = False

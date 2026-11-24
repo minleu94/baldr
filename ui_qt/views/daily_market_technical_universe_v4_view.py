@@ -4,10 +4,13 @@ from __future__ import annotations
 
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, replace
+from datetime import datetime
+import hashlib
 import json
 from pathlib import Path
 import re
 from typing import Any, cast
+from zoneinfo import ZoneInfo
 
 from PySide6.QtCore import QModelIndex, QSignalBlocker, QTimer, Qt, Signal
 from PySide6.QtWidgets import (
@@ -33,6 +36,10 @@ from app_module.daily_market_technical_parent_v4_query import (
     DailyMarketTechnicalRuleStateFilterV4,
     RuleState,
 )
+from app_module.screener_lens_projection import LensCandidate, LensResult, LensSourcePin
+from app_module.screener_owner_time_policy import owner_t_plus_one_cutoff
+from data_module.config import TWStockConfig
+from data_module.official_trading_calendar import OfficialTradingCalendar
 from app_module.daily_market_technical_universe_v4_catalog import (
     DAILY_MARKET_TECHNICAL_UNIVERSE_V4_CATALOG_DEFAULT_LIMIT,
     DailyMarketTechnicalUniverseV4Catalog,
@@ -83,6 +90,12 @@ from ui_qt.widgets.daily_market_technical_v4_production_setup import (
     DailyMarketTechnicalV4DeferredProductionSetup,
 )
 from ui_qt.widgets.layout_helpers import create_more_actions_button
+from ui_qt.views.screener_workflow_contract import (
+    ScreenerQueryState,
+    ScreenerSourceState,
+    ScreenerVersionIdentity,
+    ScreenerWorkflowSnapshot,
+)
 
 
 _STATE_LABELS: dict[str, str] = {
@@ -156,6 +169,26 @@ class _QueryReadResult:
     @property
     def page(self) -> DailyMarketTechnicalUniverseV4Page | None:
         return self.selection_page.page
+
+
+@dataclass(slots=True)
+class _CachedLensResult:
+    """來源擁有的已完成單規則結果與該名單閱讀位置。"""
+
+    result: _QueryReadResult
+    page: DailyMarketTechnicalUniverseV4Page | None
+    selected_code: str | None = None
+    vertical_scroll: int = 0
+    horizontal_scroll: int = 0
+
+
+@dataclass(frozen=True, slots=True)
+class _LensBatch:
+    source_context: tuple[object, ...]
+    session: DailyMarketTechnicalUniverseV4ReadSession
+    results: tuple[LensResult, ...]
+    pages: tuple[_QueryReadResult, ...]
+    identity: str
 
 
 @dataclass(frozen=True, slots=True)
@@ -325,6 +358,80 @@ def _read_query_page(
             _read_operation_cancellation_capability
         ),
     )
+
+
+def _read_lens_batch(
+    base: DailyMarketTechnicalUniverseV4Query,
+    session: DailyMarketTechnicalUniverseV4ReadSession,
+    source_clock: dict[str, object] | None,
+    calendar: OfficialTradingCalendar,
+    *,
+    cancel_callback: Callable[[], bool] | None = None,
+    _read_operation_cancellation_capability: object | None = None,
+) -> _LensBatch:
+    """一個已核 session 產生三個完整三態組合，不改來源或正式資料。"""
+    if not session.matches_source(base) or base.receipt_status != "complete" or session.source_counts.pending_count:
+        raise ValueError("組合來源未完成核驗")
+    cutoff = None
+    for allow_online in (False, True):
+        try:
+            with calendar.read_operation(allow_online_probe=allow_online) as operation:
+                def check(day: object) -> bool | None:
+                    state, _reason = operation.is_official_trading_day(cast(Any, day))
+                    return state
+                cutoff = owner_t_plus_one_cutoff(
+                    base.decision_date, is_trading_day=check,
+                    observed_at=datetime.now(ZoneInfo("Asia/Taipei")),
+                )
+            break
+        except ValueError as exc:
+            if allow_online or str(exc) != "owner_t_plus_one_calendar_unknown":
+                raise
+    if cutoff is None:
+        raise ValueError("owner_t_plus_one_calendar_unknown")
+    keys = ("ma5_20_golden_cross", "kd_golden_cross", "macd_golden_cross")
+    if any(key not in base.method_rule_keys for key in keys):
+        raise ValueError("來源缺少內建規則")
+    identity = f"{base.generation_identity_sha256}:{base.source_clock_identity_sha256}"
+    pin = LensSourcePin("每日技術母體", identity, cutoff.date().isoformat(),
+                        base.decision_date.isoformat(), base.decision_date.isoformat(),
+                        "owner_t_plus_one")
+    all_query = session.create_query(stock_filter=base.stock_filter, page_size=base.page_size,
+                                     cancel_callback=cancel_callback)
+    universe = session.select_stock_codes(all_query, cancel_callback=cancel_callback).stock_codes
+    pages: list[_QueryReadResult] = []
+    results: list[LensResult] = []
+    for key in keys:
+        if _cancelled(cancel_callback):
+            raise ValueError("technical_universe_v4_query_cancelled")
+        filters = (DailyMarketTechnicalRuleStateFilterV4(rule_key=key, states=("match",)),)
+        result = _read_query_page(
+            base, rule_state_filters=filters, combine_mode="AND", stock_filter=base.stock_filter,
+            sort_key=base.sort_key, descending=base.descending, page_index=0,
+            page_size=base.page_size, read_session=session, cancel_callback=cancel_callback,
+            _read_operation_cancellation_capability=_read_operation_cancellation_capability,
+        )
+        result = replace(result, source_clock=source_clock)
+        unknown_query = session.create_query(
+            rule_state_filters=(DailyMarketTechnicalRuleStateFilterV4(rule_key=key, states=("unknown",)),),
+            stock_filter=base.stock_filter, page_size=base.page_size, cancel_callback=cancel_callback,
+        )
+        unknown = set(session.select_stock_codes(unknown_query, cancel_callback=cancel_callback).stock_codes)
+        matching = set(result.selection.stock_codes)
+        if matching & unknown or not matching.issubset(universe) or not unknown.issubset(universe):
+            raise ValueError("組合母體不一致")
+        candidates = tuple(LensCandidate(
+            code, "match" if code in matching else "unknown" if code in unknown else "no_match",
+            reasons=(f"已保存規則：{_RULE_LABELS[key]}符合",) if code in matching else (),
+            warnings=("Owner 核准 T+1 09:00（+08:00）可得研究假設；歷史可得時間未知",),
+        ) for code in universe)
+        results.append(LensResult(key, _RULE_LABELS[key], result.query.query_identity_sha256,
+                                  pin, candidates, len(candidates), len(matching), True, True, True))
+        pages.append(result)
+    cache_body = "|".join((session.read_session_identity_sha256, cutoff.isoformat(),
+                           *(page.selection.selection_identity_sha256 for page in pages)))
+    return _LensBatch(DailyMarketTechnicalUniverseV4View._lens_context(base), session,
+                      tuple(results), tuple(pages), hashlib.sha256(cache_body.encode()).hexdigest())
 
 
 def _read_selected_stock(
@@ -781,11 +888,13 @@ class DailyMarketTechnicalUniverseV4View(QWidget):
     """固定 full-N source 的 metadata 列表、strict query、分頁與原來源個股入口。"""
 
     stockSelected = Signal(object)
+    stockPreviewReady = Signal(object)
     comparisonReady = Signal(object)
     bookmarkPrepared = Signal(object)
     cancelRequested = Signal()
     productionFinished = Signal(object)
     officialBundleProduced = Signal(object)
+    lensCacheSettled = Signal(bool, str)
 
     @property
     def current_query(self) -> DailyMarketTechnicalUniverseV4Query | None:
@@ -821,6 +930,10 @@ class DailyMarketTechnicalUniverseV4View(QWidget):
         self._read_session: DailyMarketTechnicalUniverseV4ReadSession | None = None
         self._selection_query: DailyMarketTechnicalUniverseV4Query | None = None
         self._selection: DailyMarketTechnicalUniverseV4ReadSelection | None = None
+        self._lens_result_context: tuple[object, ...] | None = None
+        self._lens_results: dict[str, _CachedLensResult] = {}
+        self._lens_batch: _LensBatch | None = None
+        self._lens_batch_success = False
         self._source_clock: dict[str, object] | None = None
         self._source_cursor: str | None = None
         self._catalog_page: DailyMarketTechnicalUniverseV4CatalogPage | None = None
@@ -1382,6 +1495,200 @@ class DailyMarketTechnicalUniverseV4View(QWidget):
             or page_size != query.page_size
         )
 
+    def screener_workflow_context_snapshot(self) -> ScreenerWorkflowSnapshot:
+        """提供既有來源狀態的唯讀摘要，不執行讀取、核驗或查詢。"""
+        query = self._query
+        selected = self._selection
+        busy = self._worker is not None or self._pending is not None
+        version = None
+        if query is not None and self._read_session is not None and self._read_session.matches_source(query):
+            version = ScreenerVersionIdentity(
+                "已核驗每日技術來源", query.decision_date.isoformat(),
+                f"{query.generation_identity_sha256}:{query.source_clock_identity_sha256}",
+            )
+        state = "loading" if busy else (
+            "verified" if version is not None and query is not None and query.receipt_status == "complete"
+            else "degraded" if version is not None else "not_loaded"
+        )
+        changed = self.workflow_has_unapplied_query_changes() if query is not None else None
+        query_state = "running" if busy else (
+            "needs_query" if changed else "complete" if version is not None and selected is not None else "not_ready"
+        )
+        return ScreenerWorkflowSnapshot(
+            source_state=cast(ScreenerSourceState, state),
+            source_summary=self.workflow_source_summary(),
+            workflow_mode="verify_then_query",
+            result_version=version,
+            selected_version=None,
+            quality=("Owner 核准 T+1 09:00（+08:00）研究假設；原始可得時間未知，非歷史 PIT。"
+                     if self.screener_lens_cache_identity() is not None else
+                     "來源可得時間未知；僅供目前研究，非歷史 PIT。" if version is not None else None),
+            conditions_summary=self.workflow_conditions_summary() if query is not None else "尚未設定已核驗來源。",
+            conditions_changed=changed,
+            query_state=cast(ScreenerQueryState, query_state),
+            results_summary=self.workflow_results_summary(),
+        )
+
+    def screener_workflow_candidate_count(self) -> int | None:
+        """讀取來源選取的全母體計數；不把未知規則結果稱為符合。"""
+        if (self._selection is None or self._query is None or self._selection_query is None
+                or self._worker is not None or self._pending is not None
+                or self.workflow_has_unapplied_query_changes()
+                or not _same_query_selection_spec(self._selection_query, self._query)):
+            return None
+        value = self._selection.matching_count
+        return value if type(value) is int and value >= 0 else None
+
+    def screener_lens_unavailable_reason(self) -> str:
+        return "請明確按一鍵查詢各組合；採 Owner 核准 T+1 研究假設。"
+
+    def screener_lens_cache_identity(self) -> str | None:
+        batch, query = self._lens_batch, self._query
+        if (batch is None or query is None or batch.session is not self._read_session
+                or batch.source_context != self._lens_context(query)
+                or not batch.session.matches_source(query)):
+            return None
+        return batch.identity
+
+    def screener_lens_cached_results(self) -> tuple[LensResult, ...] | None:
+        return self._lens_batch.results if self.screener_lens_cache_identity() is not None and self._lens_batch else None
+
+    def screener_lens_select_cached(self, lens_id: str) -> bool:
+        return self.screener_workflow_select_cached_lens(lens_id)
+
+    def screener_lens_prepare(self) -> bool:
+        """僅在使用者按下一鍵查詢時啟動，沿已核 session 在背景計算。"""
+        base, session = self._query, self._read_session
+        if (base is None or session is None or self._worker is not None or self._pending is not None
+                or self._closing or self.workflow_has_unapplied_query_changes()
+                or not session.matches_source(base)):
+            return False
+        config = TWStockConfig()
+        calendar = OfficialTradingCalendar(db_path=config.db_file,
+                                           calendar_cache_path=config.official_calendar_cache_path)
+        self._lens_batch_success = False
+        self._start("一鍵查詢各組合", lambda cancel_callback=None, _read_operation_cancellation_capability=None:
+                    _read_lens_batch(base, session, self._source_clock, calendar,
+                                     cancel_callback=cancel_callback,
+                                     _read_operation_cancellation_capability=_read_operation_cancellation_capability),
+                    self._apply_lens_batch, kind="lens_batch")
+        return True
+
+    def _apply_lens_batch(self, value: object) -> None:
+        if (not isinstance(value, _LensBatch) or self._query is None
+                or value.session is not self._read_session
+                or value.source_context != self._lens_context(self._query)):
+            self.status.setText("組合來源或範圍已改變；請重新查詢。")
+            return
+        self._lens_result_context = value.source_context
+        self._lens_results = {result.lens_id: _CachedLensResult(page, page.page)
+                              for result, page in zip(value.results, value.pages, strict=True)}
+        self._lens_batch = value
+        self._lens_batch_success = True
+        self.status.setText("各組合查詢完成；採 Owner 核准 T+1 09:00（+08:00）研究假設。")
+
+    def screener_workflow_lens_count(self, lens_id: str) -> int | None:
+        """只讀同來源、相同股票範圍的已完成單規則計數。"""
+        query = self._query
+        if (query is not None and self._lens_result_context == self._lens_context(query)
+                and (self._worker is None or self._worker_kind == "stock_preview")
+                and self._pending is None
+                and not self._workflow_stock_filter_parse_pending
+                and not self._workflow_stock_filter_invalid
+                and self.stock_filter.text() == self._workflow_stock_filter_cached_text
+                and self._workflow_stock_filter_cache == query.stock_filter):
+            cached = self._lens_results.get(lens_id)
+            if (cached is not None and cached.result.read_session is self._read_session
+                    and cached.result.read_session.matches_source(query)):
+                return cached.result.selection.matching_count
+        if (query is None or query.receipt_status != "complete" or self._read_session is None
+                or self._read_session.source_counts.pending_count != 0
+                or query.combine_mode != "AND" or len(query.rule_state_filters) != 1):
+            return None
+        rule = query.rule_state_filters[0]
+        if rule.rule_key != lens_id or rule.states != ("match",):
+            return None
+        return self.screener_workflow_candidate_count()
+
+    @staticmethod
+    def _lens_context(query: DailyMarketTechnicalUniverseV4Query) -> tuple[object, ...]:
+        return (
+            query.store_output_root, query.generation_identity_sha256,
+            query.plan_identity_sha256, query.plan_sha256, query.receipt_identity_sha256,
+            query.receipt_sha256, query.cohort_identity_sha256,
+            query.source_clock_identity_sha256, query.method_contracts_sha256,
+            query.universe_id, query.population_version, query.decision_date, query.stock_filter,
+        )
+
+    @staticmethod
+    def _single_lens_key(query: DailyMarketTechnicalUniverseV4Query) -> str | None:
+        if query.combine_mode != "AND" or len(query.rule_state_filters) != 1:
+            return None
+        rule = query.rule_state_filters[0]
+        return rule.rule_key if rule.states == ("match",) else None
+
+    def _capture_cached_lens_position(self) -> None:
+        query = self._query
+        if query is None or self._lens_result_context != self._lens_context(query):
+            return
+        lens_id = self._single_lens_key(query)
+        cached = self._lens_results.get(lens_id) if lens_id is not None else None
+        if (cached is None or cached.result.read_session is not self._read_session
+                or not cached.result.read_session.matches_source(query)
+                or not _same_query_selection_spec(cached.result.selection_query, query)):
+            return
+        cached.page = self._page
+        selected = self._selected_row()
+        cached.selected_code = selected.stock_code if selected is not None else None
+        cached.vertical_scroll = self.table.verticalScrollBar().value()
+        cached.horizontal_scroll = self.table.horizontalScrollBar().value()
+
+    def _remember_lens_result(self, value: _QueryReadResult) -> None:
+        query = value.query
+        lens_id = self._single_lens_key(query)
+        if (lens_id is None or query.receipt_status != "complete"
+                or value.read_session.source_counts.pending_count != 0
+                or (value.page is not None and not value.page.is_complete)):
+            return
+        context = self._lens_context(query)
+        if context != self._lens_result_context:
+            self._lens_results.clear()
+            self._lens_result_context = context
+        self._lens_results[lens_id] = _CachedLensResult(value, value.page)
+        self._capture_cached_lens_position()
+
+    def screener_workflow_select_cached_lens(self, lens_id: str) -> bool:
+        """切換來源自身已核對的完整單組結果，不執行讀取或查詢。"""
+        query = self._query
+        if (query is None or self._worker is not None or self._pending is not None
+                or self.screener_workflow_lens_count(lens_id) is None):
+            return False
+        cached = self._lens_results.get(lens_id)
+        if (cached is None or cached.result.read_session is not self._read_session
+                or not cached.result.read_session.matches_source(query)
+                or (cached.page is not None and not _same_query_selection_spec(
+                    cached.result.selection_query, cached.page.query))):
+            return False
+        self._capture_cached_lens_position()
+        if cached.page is None:
+            if not self._apply_query_result(cached.result, source_clock=cached.result.source_clock):
+                return False
+        else:
+            self._show_page(
+                cached.page, source_clock=cached.result.source_clock,
+                read_session=cached.result.read_session,
+                selection_query=cached.result.selection_query,
+                selection=cached.result.selection,
+                selected_stock_code=cached.selected_code,
+            )
+        self._condition_recipe_dirty = False
+        self._set_page_controls()
+        self.table.doItemsLayout()
+        self.table.verticalScrollBar().setValue(cached.vertical_scroll)
+        self.table.horizontalScrollBar().setValue(cached.horizontal_scroll)
+        self.status.setText("已切換到同一來源的已完成組合；沒有重新查詢。")
+        return True
+
     def workflow_conditions_summary(self) -> str:
         """供同頁流程摘要使用的可讀條件；不影響 query DTO 或身份。"""
         rule_text = "；".join(
@@ -1523,6 +1830,16 @@ class DailyMarketTechnicalUniverseV4View(QWidget):
         )
 
     def open_selected_stock(self) -> None:
+        self._open_selected_stock(preview=False)
+
+    def open_selected_preview(self) -> None:
+        """唯讀預覽所選股票；不取消其他類型的來源工作。"""
+        if (self._closing or (self._worker is not None and self._worker_kind != "stock_preview")
+                or (self._pending is not None and self._pending.kind != "stock_preview")):
+            return
+        self._open_selected_stock(preview=True)
+
+    def _open_selected_stock(self, *, preview: bool) -> None:
         query = self._query
         row = self._selected_row()
         if query is None or row is None:
@@ -1541,7 +1858,8 @@ class DailyMarketTechnicalUniverseV4View(QWidget):
                 selection=selection,
                 cancel_callback=cancel_callback,
             ),
-            self._emit_selected_stock,
+            self._emit_selected_preview if preview else self._emit_selected_stock,
+            kind="stock_preview" if preview else "read",
         )
 
     def add_selected_to_comparison(self) -> None:
@@ -1982,10 +2300,13 @@ class DailyMarketTechnicalUniverseV4View(QWidget):
 
     def _release(self, worker: TaskWorker) -> None:
         if self._worker is worker:
+            was_lens_batch = self._worker_kind == "lens_batch"
             self._worker = None
             self._worker_kind = ""
             self.cancel_button.setEnabled(False)
             self._show_selected_metadata()
+            if was_lens_batch:
+                self.lensCacheSettled.emit(self._lens_batch_success, self.status.text())
         worker.deleteLater()
         if self._pending is not None and not self._closing:
             pending = self._pending
@@ -1994,6 +2315,13 @@ class DailyMarketTechnicalUniverseV4View(QWidget):
 
     def _show_worker_error(self, name: str, message: str) -> None:
         first_line = message.splitlines()[0] if message.splitlines() else "worker_error"
+        if name == "一鍵查詢各組合":
+            explanations = {
+                "owner_t_plus_one_calendar_unknown": "無法核對下一交易日，請檢查官方日曆或網路。",
+                "owner_t_plus_one_not_yet_available": "尚未到下一交易日 09:00，請稍後再查。",
+                "owner_t_plus_one_source_not_trading_day": "來源日期不是已確認的交易日。",
+            }
+            first_line = next((text for code, text in explanations.items() if code in message), first_line)
         self.status.setText(f"{name}失敗：{first_line}；目前已核驗結果保留。")
 
     def _show_worker_cancelled(self, name: str) -> None:
@@ -2075,6 +2403,10 @@ class DailyMarketTechnicalUniverseV4View(QWidget):
         ):
             self.status.setText("查詢來源或 selection pin 不符；目前已核驗結果保留。")
             return False
+        self._capture_cached_lens_position()
+        if any(item.result.read_session is not value.read_session for item in self._lens_results.values()):
+            self._lens_results.clear()
+            self._lens_result_context = None
         if page is None or page.matching_count == 0:
             previous_query = self._query
             same_source = (
@@ -2111,6 +2443,7 @@ class DailyMarketTechnicalUniverseV4View(QWidget):
             )
             self._set_page_controls()
             self.status.setText("篩選完成：0 筆；可修改條件重新查詢。")
+            self._remember_lens_result(value)
             return True
         self._show_page(
             page,
@@ -2119,6 +2452,7 @@ class DailyMarketTechnicalUniverseV4View(QWidget):
             selection_query=value.selection_query,
             selection=value.selection,
         )
+        self._remember_lens_result(value)
         return True
 
     def _show_page(
@@ -2132,6 +2466,9 @@ class DailyMarketTechnicalUniverseV4View(QWidget):
         selected_stock_code: str | None = None,
     ) -> None:
         previous_query = self._query
+        if read_session is not self._read_session:
+            self._lens_results.clear()
+            self._lens_result_context = None
         same_source = (
             previous_query is not None
             and self._same_source_pins(previous_query, page.query)
@@ -2471,6 +2808,22 @@ class DailyMarketTechnicalUniverseV4View(QWidget):
         self.status.setText(
             f"已核驗 {row.stock_code} 原保存證據；個股畫面收到來源 query、row 與 strict snapshot。"
         )
+
+    def _emit_selected_preview(self, value: object) -> None:
+        if not isinstance(value, tuple) or len(value) != 3:
+            return
+        query, row, stock = value
+        selected = self._selected_row()
+        if (not isinstance(query, DailyMarketTechnicalUniverseV4Query)
+                or not isinstance(row, DailyMarketTechnicalParentV4Row)
+                or not isinstance(stock, DailyMarketTechnicalUniverseV4Stock)
+                or query != self._query or stock.origin_query != query
+                or selected is None or selected.stock_code != row.stock_code
+                or selected.snapshot_identity_sha256 != row.snapshot_identity_sha256
+                or stock.snapshot.snapshot_identity_sha256 != row.snapshot_identity_sha256):
+            self.status.setText("個股預覽的來源或選取已改變；未套用晚到結果。")
+            return
+        self.stockPreviewReady.emit(value)
 
     @staticmethod
     def _parse_stock_filter(text: str) -> tuple[str, ...]:

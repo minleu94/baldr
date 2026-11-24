@@ -35,11 +35,11 @@ def test_source_and_query_panels_collapse_without_clearing_values() -> None:
         view.query_controls_toggle.click()
         assert view.filter_panel.isHidden()
         assert view.stock_code_input.text() == "2330"
-        assert view.query_controls_toggle.text() == "修改全母體查詢條件"
+        assert view.query_controls_toggle.text() == "▶ 展開條件欄"
         view.query_controls_toggle.click()
         assert not view.filter_panel.isHidden()
         assert view.stock_code_input.text() == "2330"
-        assert view.query_controls_toggle.text() == "收合查詢條件"
+        assert view.query_controls_toggle.text() == "◀ 收合條件欄"
     finally:
         view.close()
         app.processEvents()
@@ -65,7 +65,7 @@ def test_successful_query_collapses_condition_controls(monkeypatch: pytest.Monke
         view._apply_opened_query(opened)
         assert view.query_controls_toggle.isChecked() is False
         assert view.filter_panel.isHidden()
-        assert view.query_controls_toggle.text() == "修改全母體查詢條件"
+        assert view.query_controls_toggle.text() == "▶ 展開條件欄"
     finally:
         view.close()
         app.processEvents()

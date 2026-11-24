@@ -482,6 +482,7 @@ class DailyMarketTechnicalUniversePriceV1View(QWidget):
     """F07 價格範圍、三態篩選、全域排序與 exact drill-down。"""
 
     stockSelected = Signal(object, object)
+    stockPreviewReady = Signal(object, object)
     comparisonReady = Signal(object)
     bookmarkPrepared = Signal(object)
     cancelRequested = Signal()
@@ -1907,8 +1908,18 @@ class DailyMarketTechnicalUniversePriceV1View(QWidget):
             self._controls_viewport = viewport
             if viewport is not None:
                 viewport.installEventFilter(self)
-        # 巢狀研究頁由外層捲動保留自然高度；獨立視圖仍保留零尺寸延後還原。
-        self.table.setMinimumHeight(240 if viewport is not None else 0)
+        # 巢狀研究頁由外層捲動保留十列高度；獨立視圖仍保留零尺寸延後還原。
+        table_minimum = 0
+        if viewport is not None:
+            table_minimum = (
+                10 * self.table.verticalHeader().defaultSectionSize()
+                + self.table.horizontalHeader().sizeHint().height()
+                + self.table.horizontalScrollBar().sizeHint().height()
+                + 2 * self.table.frameWidth()
+            )
+            # 將結果定位到頂端時，表格自然填滿主要閱讀區，避免上方操作列擠佔名單。
+            table_minimum = max(table_minimum, viewport.height() - 40)
+        self.table.setMinimumHeight(table_minimum)
         if viewport is not None:
             set_scroll_content_constraints(self)
             set_scroll_content_constraints(self.controls_group)
@@ -1994,7 +2005,14 @@ class DailyMarketTechnicalUniversePriceV1View(QWidget):
         self._on_row_activated(index)
         return self._worker is not None
 
-    def _on_row_activated(self, index: QModelIndex) -> None:
+    def open_selected_preview(self) -> None:
+        """唯讀預覽目前選列，不中斷其他類型的來源工作。"""
+        if (self._closing or (self._worker is not None and self._worker_kind != "stock_preview")
+                or (self._pending is not None and self._pending.kind != "stock_preview")):
+            return
+        self._on_row_activated(self.table.currentIndex(), preview=True)
+
+    def _on_row_activated(self, index: QModelIndex, *, preview: bool = False) -> None:
         state = self._state
         if state is None or not index.isValid():
             return
@@ -2022,8 +2040,8 @@ class DailyMarketTechnicalUniversePriceV1View(QWidget):
                 code,
                 cancel_callback,
             ),
-            lambda value: self._apply_stock(value, state, selection),
-            kind="stock",
+            lambda value: self._apply_stock(value, state, selection, preview=preview),
+            kind="stock_preview" if preview else "stock",
         )
 
     def _apply_stock(
@@ -2031,6 +2049,8 @@ class DailyMarketTechnicalUniversePriceV1View(QWidget):
         value: object,
         origin: _PriceViewState,
         selection: DailyMarketTechnicalUniversePriceSelectionV1,
+        *,
+        preview: bool = False,
     ) -> None:
         if not isinstance(value, DailyMarketTechnicalUniversePriceStockV1):
             self.status.setText("個股重開回傳格式不符；目前表格保留。")
@@ -2065,7 +2085,10 @@ class DailyMarketTechnicalUniversePriceV1View(QWidget):
         if page_selection.to_dict() != selection.to_dict():
             self.status.setText("個股來源 selection 已變更；晚到結果未送出。")
             return
-        self.stockSelected.emit(value, selection)
+        if preview:
+            self.stockPreviewReady.emit(value, selection)
+        else:
+            self.stockSelected.emit(value, selection)
         self.status.setText(f"已核驗 {value.stock_code} 的原價格來源 snapshot，可供外層開啟個股研究。")
 
     def _on_table_current_changed(self, current: QModelIndex, _previous: QModelIndex) -> None:

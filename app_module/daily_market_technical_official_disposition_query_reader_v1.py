@@ -11,6 +11,12 @@ import hashlib
 import json
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal, NoReturn, cast
+from zoneinfo import ZoneInfo
+
+from app_module.screener_formal_monthly_index import (
+    FormalMonthlyYoYFact, FormalMonthlyYoYSnapshot, read_formal_monthly_yoy_snapshot,
+)
+from app_module.screener_owner_time_policy import OwnerApprovedResearchCutoff
 
 if TYPE_CHECKING:
     from app_module.daily_market_monthly_revenue_yoy_index_v2 import (
@@ -1102,6 +1108,12 @@ class DailyMarketTechnicalOfficialDispositionReadSessionV1:
     _monthly_yoy_index_session_v2: DailyMarketMonthlyRevenueYoyIndexSessionV2 | None = field(
         default=None, repr=False, compare=False,
     )
+    _monthly_quality_snapshot: FormalMonthlyYoYSnapshot | None = field(
+        default=None, repr=False, compare=False,
+    )
+    _monthly_owner_approval: OwnerApprovedResearchCutoff | None = field(
+        default=None, repr=False, compare=False,
+    )
     _projection_group_session: DailyMarketTechnicalUniverseProjectionGroupSessionV2 | None = field(
         default=None, repr=False, compare=False,
     )
@@ -1189,6 +1201,111 @@ class DailyMarketTechnicalOfficialDispositionReadSessionV1:
             ):
                 _fail("monthly_revenue_v2_index_session_source_mismatch")
             monthly_v2.index.require_reader_issued(monthly_v2)
+
+        quality = self._monthly_quality_snapshot
+        if quality is None and self._monthly_owner_approval is not None:
+            _fail("monthly_quality_owner_approval_unexpected")
+        if quality is not None:
+            quality.validate_identity()
+            active_monthly = monthly_session if monthly_session is not None else monthly_v2
+            if active_monthly is None:
+                _fail("monthly_quality_index_unavailable")
+            active_index = active_monthly.index
+            expected_day = self.query.decision_cutoff.astimezone(ZoneInfo("Asia/Taipei")).date()
+            if quality.availability_basis == "owner_t_plus_one":
+                approval = self._monthly_owner_approval
+                if quality.owner_cutoff_at is None or type(approval) is not OwnerApprovedResearchCutoff:
+                    _fail("monthly_quality_owner_cutoff_missing")
+                approval.__post_init__()
+                approved_cutoff = datetime.fromisoformat(quality.owner_cutoff_at)
+                expected_day = approved_cutoff.astimezone(ZoneInfo("Asia/Taipei")).date()
+                if (expected_day <= self.query.decision_date or approval.source_date != self.query.decision_date
+                        or approval.decision_at != approved_cutoff):
+                    _fail("monthly_quality_owner_cutoff_not_after_source")
+            elif self._monthly_owner_approval is not None:
+                _fail("monthly_quality_owner_approval_unexpected")
+            if (
+                quality.decision_date != expected_day.isoformat()
+                or tuple(row.stock_code for row in quality.facts) != active_index.declared_stock_codes
+            ):
+                _fail("monthly_quality_scope_mismatch")
+
+    def with_formal_monthly_quality(
+        self, database_path: str | Path, *, owner_approval: OwnerApprovedResearchCutoff | None = None,
+        cancel_callback: Callable[[], object] | None = None,
+    ) -> DailyMarketTechnicalOfficialDispositionReadSessionV1:
+        """綁定正式逐列品質快照；不改寫來源，也不將研究假設升格為歷史 PIT。"""
+        _validate_cancel_callback(cancel_callback)
+        _check_cancel(cancel_callback)
+        self.__post_init__()
+        active_monthly = self._monthly_yoy_index_session or self._monthly_yoy_index_session_v2
+        if active_monthly is None:
+            _fail("monthly_quality_index_unavailable")
+        if owner_approval is not None:
+            if type(owner_approval) is not OwnerApprovedResearchCutoff:
+                _fail("monthly_quality_owner_approval_invalid")
+            owner_approval.__post_init__()
+            if owner_approval.source_date != self.query.decision_date:
+                _fail("monthly_quality_owner_source_date_mismatch")
+        owner_cutoff_at = owner_approval.decision_at if owner_approval is not None else None
+        decision_day = (owner_cutoff_at.astimezone(ZoneInfo("Asia/Taipei")).date() if owner_cutoff_at is not None
+                        and owner_cutoff_at.tzinfo is not None and owner_cutoff_at.utcoffset() is not None
+                        else self.query.decision_cutoff.astimezone(ZoneInfo("Asia/Taipei")).date())
+        snapshot = read_formal_monthly_yoy_snapshot(
+            database_path, decision_date=decision_day, owner_cutoff_at=owner_cutoff_at,
+            stock_codes=active_monthly.index.declared_stock_codes,
+            check_cancel=lambda: _check_cancel(cancel_callback),
+        )
+        return replace(self, _monthly_quality_snapshot=snapshot, _monthly_owner_approval=owner_approval)
+
+    def _monthly_quality_allows(self, stock_code: str, *, threshold_applied: bool) -> bool:
+        snapshot = self._monthly_quality_snapshot
+        if snapshot is None:
+            return True
+        position = bisect_left(snapshot.facts, stock_code, key=lambda row: row.stock_code)
+        if position >= len(snapshot.facts) or snapshot.facts[position].stock_code != stock_code:
+            return False
+        state = snapshot.facts[position].state
+        return state == "observed" if threshold_applied else state != "degraded"
+
+    def _formal_monthly_fact(self, stock_code: str) -> FormalMonthlyYoYFact | None:
+        snapshot = self._monthly_quality_snapshot
+        if snapshot is None:
+            return None
+        position = bisect_left(snapshot.facts, stock_code, key=lambda row: row.stock_code)
+        if position >= len(snapshot.facts) or snapshot.facts[position].stock_code != stock_code:
+            return None
+        return snapshot.facts[position]
+
+    def _formal_monthly_truth(self, stock_code: str, minimum: Decimal) -> ConditionTruth:
+        monthly = self._formal_monthly_fact(stock_code)
+        if monthly is None or monthly.state != "observed" or monthly.growth_percent is None:
+            return "unknown"
+        return "match" if monthly.growth_percent >= minimum else "no_match"
+
+    @property
+    def monthly_formal_clock(self) -> tuple[str, str, str | None] | None:
+        snapshot = self._monthly_quality_snapshot
+        if snapshot is None:
+            return None
+        snapshot.validate_identity()
+        return snapshot.availability_basis, snapshot.decision_date, snapshot.owner_cutoff_at
+
+    @property
+    def monthly_formal_quality_counts(self) -> tuple[tuple[str, int], ...] | None:
+        snapshot = self._monthly_quality_snapshot
+        if snapshot is None:
+            return None
+        snapshot.validate_identity()
+        return tuple((state, sum(row.state == state for row in snapshot.facts))
+                     for state in ("observed", "degraded", "unknown"))
+
+    def monthly_formal_quality_for_stock(self, stock_code: str) -> FormalMonthlyYoYFact | None:
+        snapshot = self._monthly_quality_snapshot
+        if snapshot is None:
+            return None
+        snapshot.validate_identity()
+        return self._formal_monthly_fact(stock_code)
 
     @staticmethod
     def _selection_query_spec_identity(
@@ -1716,6 +1833,8 @@ class DailyMarketTechnicalOfficialDispositionReadSessionV1:
                 ma_truth = _ma_condition_truth(ma_query, fact, ma_entry)
                 if query.minimum_yoy_percent is None:
                     revenue_truth = "not_applicable"
+                elif self._monthly_quality_snapshot is not None:
+                    revenue_truth = self._formal_monthly_truth(fact.stock_code, query.minimum_yoy_percent)
                 else:
                     revenue_truth = cast(
                         ConditionTruth,
@@ -1735,7 +1854,8 @@ class DailyMarketTechnicalOfficialDispositionReadSessionV1:
                     active_truths,
                     query.condition_combine_mode,
                 )
-            hard_eligible = outer.filter_membership and technical_stock_match
+            hard_eligible = (outer.filter_membership and technical_stock_match
+                             and self._monthly_quality_allows(fact.stock_code, threshold_applied=query.minimum_yoy_percent is not None))
             if hard_eligible:
                 hard_eligible_count += 1
                 eligible_truth_counts[composite_truth] += 1
@@ -1786,7 +1906,9 @@ class DailyMarketTechnicalOfficialDispositionReadSessionV1:
                 for clause in query.sort_clauses:
                     value: SortValue | None
                     if clause.field == "monthly_revenue_yoy_percent":
-                        value = monthly_entry.projected_fact.growth_percent
+                        formal = self._formal_monthly_fact(fact.stock_code)
+                        value = (monthly_entry.projected_fact.growth_percent if self._monthly_quality_snapshot is None
+                                 else formal.growth_percent if formal is not None else None)
                     elif clause.field == "ma_alignment_state":
                         value = (
                             ma_entry.ma_state
@@ -2045,6 +2167,8 @@ class DailyMarketTechnicalOfficialDispositionReadSessionV1:
                 ma_truth = _ma_condition_truth(ma_query, fact, ma_entry)
                 if result.query.minimum_yoy_percent is None:
                     revenue_truth = "not_applicable"
+                elif self._monthly_quality_snapshot is not None:
+                    revenue_truth = self._formal_monthly_truth(fact.stock_code, result.query.minimum_yoy_percent)
                 else:
                     revenue_truth = cast(ConditionTruth, evaluate_monthly_revenue_yoy_min(
                         monthly_entry.projected_fact,
@@ -2058,7 +2182,8 @@ class DailyMarketTechnicalOfficialDispositionReadSessionV1:
                 if active_groups[2]:
                     active_truths.append(revenue_truth)
                 composite_truth = combine_truth_v1(active_truths, result.query.condition_combine_mode)
-            hard_eligible = outer.filter_membership and technical_stock_match
+            hard_eligible = (outer.filter_membership and technical_stock_match
+                             and self._monthly_quality_allows(fact.stock_code, threshold_applied=result.query.minimum_yoy_percent is not None))
             if not hard_eligible:
                 _fail("revenue_page_row_not_hard_eligible")
             if not any(active_groups):
@@ -2087,7 +2212,9 @@ class DailyMarketTechnicalOfficialDispositionReadSessionV1:
             for clause in result.query.sort_clauses:
                 value: SortValue | None
                 if clause.field == "monthly_revenue_yoy_percent":
-                    value = monthly_entry.projected_fact.growth_percent
+                    formal = self._formal_monthly_fact(fact.stock_code)
+                    value = (monthly_entry.projected_fact.growth_percent if self._monthly_quality_snapshot is None
+                             else formal.growth_percent if formal is not None else None)
                 elif clause.field == "ma_alignment_state":
                     value = ma_entry.ma_state if ma_entry is not None and ma_entry.ma_state != "unknown" else None
                 else:
@@ -2110,7 +2237,7 @@ class DailyMarketTechnicalOfficialDispositionReadSessionV1:
             )
             if regenerated != key:
                 _fail("revenue_page_sort_key_changed")
-            row_identity = _sha256_json({
+            row_identity_payload: dict[str, object] = {
                 "schema_version": "daily-market-technical-official-disposition-revenue-result-row.v1",
                 "fact_row_sha256": key.fact_row_sha256,
                 "technical_snapshot_identity_sha256": key.technical_snapshot_identity_sha256,
@@ -2129,7 +2256,14 @@ class DailyMarketTechnicalOfficialDispositionReadSessionV1:
                 "official_available_at": None,
                 "monthly_official_available_at": None,
                 "historical_pit_eligible": False,
-            })
+            }
+            formal_fact = self._formal_monthly_fact(fact.stock_code)
+            formal_date = self._monthly_quality_snapshot.decision_date if self._monthly_quality_snapshot is not None else None
+            if formal_fact is not None:
+                row_identity_payload["schema_version"] = "daily-market-technical-official-disposition-revenue-formal-result-row.v1"
+                row_identity_payload["formal_monthly_fact_sha256"] = formal_fact.identity_sha256
+                row_identity_payload["formal_monthly_decision_date"] = formal_date
+            row_identity = _sha256_json(row_identity_payload)
             rows.append(DailyMarketTechnicalOfficialDispositionRevenueResultRowV1(
                 fact_row=fact,
                 technical_row=technical_row,
@@ -2143,6 +2277,8 @@ class DailyMarketTechnicalOfficialDispositionReadSessionV1:
                 hard_filter_match=hard_eligible,
                 included_by_unknown_policy=included_by_unknown_policy,
                 row_identity_sha256=row_identity,
+                formal_monthly_fact=formal_fact,
+                formal_monthly_decision_date=formal_date,
             ))
         _check_cancel(cancel_callback)
         page = _issue_page_v1(result=result, request=request, rows=tuple(rows))
@@ -2430,6 +2566,8 @@ class DailyMarketTechnicalOfficialDispositionReadSessionV1:
                 ma_truth = _ma_condition_truth(ma_query, fact, ma_entry)
                 if query.minimum_yoy_percent is None:
                     revenue_truth = "not_applicable"
+                elif self._monthly_quality_snapshot is not None:
+                    revenue_truth = self._formal_monthly_truth(fact.stock_code, query.minimum_yoy_percent)
                 else:
                     revenue_truth = cast(
                         ConditionTruth,
@@ -2449,7 +2587,8 @@ class DailyMarketTechnicalOfficialDispositionReadSessionV1:
                     active_truths,
                     query.condition_combine_mode,
                 )
-            hard_eligible = outer.filter_membership and technical_stock_match
+            hard_eligible = (outer.filter_membership and technical_stock_match
+                             and self._monthly_quality_allows(fact.stock_code, threshold_applied=query.minimum_yoy_percent is not None))
             if hard_eligible:
                 hard_eligible_count += 1
                 eligible_truth_counts[composite_truth] += 1
@@ -2500,7 +2639,9 @@ class DailyMarketTechnicalOfficialDispositionReadSessionV1:
                 for clause in query.sort_clauses:
                     value: SortValue | None
                     if clause.field == "monthly_revenue_yoy_percent":
-                        value = monthly_entry.projected_fact.growth_percent
+                        formal = self._formal_monthly_fact(fact.stock_code)
+                        value = (monthly_entry.projected_fact.growth_percent if self._monthly_quality_snapshot is None
+                                 else formal.growth_percent if formal is not None else None)
                     elif clause.field == "ma_alignment_state":
                         value = (
                             ma_entry.ma_state
@@ -2761,6 +2902,8 @@ class DailyMarketTechnicalOfficialDispositionReadSessionV1:
                 ma_truth = _ma_condition_truth(ma_query, fact, ma_entry)
                 if result.query.minimum_yoy_percent is None:
                     revenue_truth = "not_applicable"
+                elif self._monthly_quality_snapshot is not None:
+                    revenue_truth = self._formal_monthly_truth(fact.stock_code, result.query.minimum_yoy_percent)
                 else:
                     revenue_truth = cast(ConditionTruth, evaluate_monthly_revenue_yoy_min_v2(
                         monthly_entry.projected_fact,
@@ -2774,7 +2917,8 @@ class DailyMarketTechnicalOfficialDispositionReadSessionV1:
                 if active_groups[2]:
                     active_truths.append(revenue_truth)
                 composite_truth = combine_truth_v1(active_truths, result.query.condition_combine_mode)
-            hard_eligible = outer.filter_membership and technical_stock_match
+            hard_eligible = (outer.filter_membership and technical_stock_match
+                             and self._monthly_quality_allows(fact.stock_code, threshold_applied=result.query.minimum_yoy_percent is not None))
             if not hard_eligible:
                 _fail("revenue_page_row_not_hard_eligible")
             if not any(active_groups):
@@ -2803,7 +2947,9 @@ class DailyMarketTechnicalOfficialDispositionReadSessionV1:
             for clause in result.query.sort_clauses:
                 value: SortValue | None
                 if clause.field == "monthly_revenue_yoy_percent":
-                    value = monthly_entry.projected_fact.growth_percent
+                    formal = self._formal_monthly_fact(fact.stock_code)
+                    value = (monthly_entry.projected_fact.growth_percent if self._monthly_quality_snapshot is None
+                             else formal.growth_percent if formal is not None else None)
                 elif clause.field == "ma_alignment_state":
                     value = ma_entry.ma_state if ma_entry is not None and ma_entry.ma_state != "unknown" else None
                 else:
@@ -2826,7 +2972,7 @@ class DailyMarketTechnicalOfficialDispositionReadSessionV1:
             )
             if regenerated != key:
                 _fail("revenue_page_sort_key_changed")
-            row_identity = _sha256_json({
+            row_identity_payload: dict[str, object] = {
                 "schema_version": "daily-market-technical-official-disposition-revenue-result-row.v2",
                 "fact_row_sha256": key.fact_row_sha256,
                 "technical_snapshot_identity_sha256": key.technical_snapshot_identity_sha256,
@@ -2845,7 +2991,14 @@ class DailyMarketTechnicalOfficialDispositionReadSessionV1:
                 "official_available_at": None,
                 "monthly_official_available_at": None,
                 "historical_pit_eligible": False,
-            })
+            }
+            formal_fact = self._formal_monthly_fact(fact.stock_code)
+            formal_date = self._monthly_quality_snapshot.decision_date if self._monthly_quality_snapshot is not None else None
+            if formal_fact is not None:
+                row_identity_payload["schema_version"] = "daily-market-technical-official-disposition-revenue-formal-result-row.v2"
+                row_identity_payload["formal_monthly_fact_sha256"] = formal_fact.identity_sha256
+                row_identity_payload["formal_monthly_decision_date"] = formal_date
+            row_identity = _sha256_json(row_identity_payload)
             rows.append(DailyMarketTechnicalOfficialDispositionRevenueResultRowV2(
                 fact_row=fact,
                 technical_row=technical_row,
@@ -2859,6 +3012,8 @@ class DailyMarketTechnicalOfficialDispositionReadSessionV1:
                 hard_filter_match=hard_eligible,
                 included_by_unknown_policy=included_by_unknown_policy,
                 row_identity_sha256=row_identity,
+                formal_monthly_fact=formal_fact,
+                formal_monthly_decision_date=formal_date,
             ))
         _check_cancel(cancel_callback)
         page = _issue_page_v2(result=result, request=request, rows=tuple(rows))
@@ -3938,7 +4093,10 @@ def _revenue_query_source_pins(
     # 本身的 identity 與 JSON，避免改動既有 F17/MA query 身分。
     by_name["decision_cutoff"] = decision_cutoff_utc.isoformat()
     by_name["monthly_yoy_cutoff"] = monthly_cutoff_utc.isoformat()
-    return tuple((name, by_name[name]) for name in _SOURCE_PIN_KEYS)
+    canonical = tuple((name, by_name[name]) for name in _SOURCE_PIN_KEYS)
+    if read_session._monthly_quality_snapshot is not None:
+        canonical += (("monthly_formal_quality_identity_sha256", read_session._monthly_quality_snapshot.content_identity_sha256),)
+    return canonical
 
 
 def _revenue_query_source_pins_v2(
@@ -4019,7 +4177,10 @@ def _revenue_query_source_pins_v2(
     # 本身的 identity 與 JSON，避免改動既有 F17/MA query 身分。
     by_name["decision_cutoff"] = decision_cutoff_utc.isoformat()
     by_name["monthly_yoy_cutoff"] = monthly_cutoff_utc.isoformat()
-    return tuple((name, by_name[name]) for name in _SOURCE_PIN_KEYS)
+    canonical = tuple((name, by_name[name]) for name in _SOURCE_PIN_KEYS)
+    if read_session._monthly_quality_snapshot is not None:
+        canonical += (("monthly_formal_quality_identity_sha256", read_session._monthly_quality_snapshot.content_identity_sha256),)
+    return canonical
 
 
 def _revenue_source_cutoff_utc(value: object, error_code: str) -> datetime:

@@ -152,7 +152,7 @@ def _parse_json(raw: str | bytes) -> object:
 def _row_fact_context(row: DailyMarketTechnicalOfficialDispositionRevenueResultRowV1) -> dict[str, object]:
     """保留跨 operation 穩定的實際來源事實；不把 operation SHA 當永久來源 pin。"""
 
-    return {
+    context: dict[str, object] = {
         "stock_code": row.stock_code,
         "f17_fact": row.fact_row.to_dict(),
         "technical_row": None if row.technical_row is None else row.technical_row.to_dict(),
@@ -180,6 +180,10 @@ def _row_fact_context(row: DailyMarketTechnicalOfficialDispositionRevenueResultR
         "monthly_availability_status": "unknown",
         "historical_pit_eligible": False,
     }
+    if row.formal_monthly_fact is not None:
+        context["formal_monthly_fact"] = row.formal_monthly_fact.to_dict()
+        context["formal_monthly_decision_date"] = row.formal_monthly_decision_date
+    return context
 
 
 def _bookmark_body(
@@ -267,6 +271,13 @@ class DailyMarketTechnicalOfficialDispositionRevenueBookmarkV1:
         context = _parse_json(self.selected_fact_context_json)
         if not isinstance(context, Mapping) or context.get("stock_code") != self.selected_stock_code:
             _fail("fact_context_invalid")
+        formal = context.get("formal_monthly_fact")
+        if ((recipe.monthly_formal_quality_identity_sha256 is not None) != isinstance(formal, Mapping)
+                or (isinstance(formal, Mapping) and (
+                    formal.get("stock_code") != self.selected_stock_code
+                    or type(context.get("formal_monthly_decision_date")) is not str
+                ))):
+            _fail("formal_fact_context_invalid")
         if _sha256(context) != self.selected_fact_context_identity_sha256:
             _fail("fact_context_identity_mismatch")
         body = _bookmark_body(

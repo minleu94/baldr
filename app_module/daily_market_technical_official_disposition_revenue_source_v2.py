@@ -468,6 +468,7 @@ class DailyMarketTechnicalOfficialDispositionRevenueSavedRecipeV2:
     page_index: int
     page_size: int
     recipe_identity_sha256: str
+    monthly_formal_quality_identity_sha256: str | None = None
 
     @classmethod
     def from_exact_read(
@@ -487,6 +488,9 @@ class DailyMarketTechnicalOfficialDispositionRevenueSavedRecipeV2:
             request=request,
             reference=reference,
             artifact_descriptor=descriptor,
+            monthly_formal_quality_identity_sha256=dict(exact_read.result.source_pins).get(
+                "monthly_formal_quality_identity_sha256"
+            ),
         )
 
     @classmethod
@@ -498,10 +502,13 @@ class DailyMarketTechnicalOfficialDispositionRevenueSavedRecipeV2:
         request: DailyMarketTechnicalOfficialDispositionRevenuePageRequestV2,
         reference: DailyMarketMonthlyRevenueSourceReferenceV3,
         artifact_descriptor: DailyMarketMonthlyRevenueReferenceArtifactDescriptorV3,
+        monthly_formal_quality_identity_sha256: str | None = None,
     ) -> DailyMarketTechnicalOfficialDispositionRevenueSavedRecipeV2:
         pin = reference.cohort_pin
         body: dict[str, object] = {
-            "schema_version": DAILY_MARKET_TECHNICAL_OFFICIAL_DISPOSITION_REVENUE_RECIPE_SCHEMA_V2,
+            "schema_version": ("daily-market-technical-official-disposition-revenue-recipe-quality.v1"
+                               if monthly_formal_quality_identity_sha256 is not None
+                               else DAILY_MARKET_TECHNICAL_OFFICIAL_DISPOSITION_REVENUE_RECIPE_SCHEMA_V2),
             "f17_query_json": f17_query.to_json(),
             "revenue_query_json": query.to_json(),
             "page_request_json": request.to_json(),
@@ -520,6 +527,10 @@ class DailyMarketTechnicalOfficialDispositionRevenueSavedRecipeV2:
             "page_index": request.page_index,
             "page_size": request.page_size,
         }
+        if monthly_formal_quality_identity_sha256 is not None:
+            body["monthly_formal_quality_identity_sha256"] = _require_sha(
+                monthly_formal_quality_identity_sha256, "saved_recipe_quality_identity_invalid"
+            )
         return cls.from_dict({**body, "recipe_identity_sha256": _json_sha256(body)})
 
     def to_dict(self) -> dict[str, object]:
@@ -549,10 +560,13 @@ class DailyMarketTechnicalOfficialDispositionRevenueSavedRecipeV2:
             "minimum_yoy_percent", "sort_clauses", "page_index", "page_size",
             "recipe_identity_sha256",
         }
-        if not isinstance(value, Mapping) or set(value) != expected:
+        if not isinstance(value, Mapping):
             _fail("saved_recipe_fields_invalid")
         payload = dict(value)
-        if payload.get("schema_version") != DAILY_MARKET_TECHNICAL_OFFICIAL_DISPOSITION_REVENUE_RECIPE_SCHEMA_V2:
+        quality_schema = payload.get("schema_version") == "daily-market-technical-official-disposition-revenue-recipe-quality.v1"
+        if set(payload) != (expected | {"monthly_formal_quality_identity_sha256"} if quality_schema else expected):
+            _fail("saved_recipe_fields_invalid")
+        if not quality_schema and payload.get("schema_version") != DAILY_MARKET_TECHNICAL_OFFICIAL_DISPOSITION_REVENUE_RECIPE_SCHEMA_V2:
             _fail("saved_recipe_schema_unsupported")
         sort_raw = payload.get("sort_clauses")
         if (
@@ -596,6 +610,10 @@ class DailyMarketTechnicalOfficialDispositionRevenueSavedRecipeV2:
             page_index=cast(int, payload.get("page_index")),
             page_size=cast(int, payload.get("page_size")),
             recipe_identity_sha256=_require_sha(payload.get("recipe_identity_sha256"), "saved_recipe_identity_invalid"),
+            monthly_formal_quality_identity_sha256=(
+                _require_sha(payload.get("monthly_formal_quality_identity_sha256"), "saved_recipe_quality_identity_invalid")
+                if quality_schema else None
+            ),
         )
         _validate_recipe_v2(recipe)
         body = _recipe_body_v2(recipe)
@@ -613,8 +631,10 @@ class DailyMarketTechnicalOfficialDispositionRevenueSavedRecipeV2:
 
 
 def _recipe_body_v2(recipe: DailyMarketTechnicalOfficialDispositionRevenueSavedRecipeV2) -> dict[str, object]:
-    return {
-        "schema_version": DAILY_MARKET_TECHNICAL_OFFICIAL_DISPOSITION_REVENUE_RECIPE_SCHEMA_V2,
+    body: dict[str, object] = {
+        "schema_version": ("daily-market-technical-official-disposition-revenue-recipe-quality.v1"
+                           if recipe.monthly_formal_quality_identity_sha256 is not None
+                           else DAILY_MARKET_TECHNICAL_OFFICIAL_DISPOSITION_REVENUE_RECIPE_SCHEMA_V2),
         "f17_query_json": recipe.f17_query_json,
         "revenue_query_json": recipe.revenue_query_json,
         "page_request_json": recipe.page_request_json,
@@ -633,6 +653,11 @@ def _recipe_body_v2(recipe: DailyMarketTechnicalOfficialDispositionRevenueSavedR
         "page_index": recipe.page_index,
         "page_size": recipe.page_size,
     }
+    if recipe.monthly_formal_quality_identity_sha256 is not None:
+        body["monthly_formal_quality_identity_sha256"] = _require_sha(
+            recipe.monthly_formal_quality_identity_sha256, "saved_recipe_quality_identity_invalid"
+        )
+    return body
 
 
 def _validate_recipe_v2(recipe: DailyMarketTechnicalOfficialDispositionRevenueSavedRecipeV2) -> None:
@@ -1038,6 +1063,8 @@ def open_daily_market_technical_official_disposition_revenue_bundle_source_v2(
     sort_clauses: Sequence[DailyMarketTechnicalOfficialDispositionRevenueSortClauseV2] = (),
     page_index: int = 0,
     page_size: int = 50,
+    formal_monthly_quality_database: str | Path | None = None,
+    owner_trading_calendar: object | None = None,
     cancel_callback: Callable[[], object] | None = None,
 ) -> DailyMarketTechnicalOfficialDispositionRevenueExactReadV2:
     """先 exact-open F17，再以同一 cutoff 選定並驗證完整 daily cohort。"""
@@ -1132,6 +1159,8 @@ def open_daily_market_technical_official_disposition_revenue_bundle_source_v2(
             ),
             saved_query=None,
             saved_request=None,
+            formal_monthly_quality_database=formal_monthly_quality_database,
+            owner_trading_calendar=owner_trading_calendar,
             cancel_callback=cancel_callback,
             page_index=page_index,
             page_size=page_size,
@@ -1152,12 +1181,16 @@ def reopen_daily_market_technical_official_disposition_revenue_from_recipe_v2(
     expected_descriptor_sha256: str,
     expected_monthly_source_reference_sha256: str,
     protected_roots: Sequence[Path],
+    formal_monthly_quality_database: str | Path | None = None,
+    owner_trading_calendar: object | None = None,
     cancel_callback: Callable[[], object] | None = None,
 ) -> DailyMarketTechnicalOfficialDispositionRevenueExactReadV2:
     """由外部固定的 descriptor/reference SHA exact reopen，不重選批次。"""
 
     _poll_cancel(cancel_callback)
     recipe = _parse_recipe_v2(saved_recipe)
+    if recipe.monthly_formal_quality_identity_sha256 is not None and formal_monthly_quality_database is None:
+        _fail("saved_recipe_formal_quality_database_required")
     descriptor_sha = _require_sha(expected_descriptor_sha256, "external_descriptor_sha_invalid")
     reference_sha = _require_sha(expected_monthly_source_reference_sha256, "external_reference_sha_invalid")
     if (
@@ -1250,6 +1283,8 @@ def reopen_daily_market_technical_official_disposition_revenue_from_recipe_v2(
             ),
             saved_query=saved_query,
             saved_request=saved_request,
+            formal_monthly_quality_database=formal_monthly_quality_database,
+            owner_trading_calendar=owner_trading_calendar,
             cancel_callback=cancel_callback,
             page_index=saved_request.page_index,
             page_size=saved_request.page_size,
@@ -1327,6 +1362,8 @@ def _open_and_publish_v2(
     recipe_inputs: tuple[Sequence[str] | None, Decimal | None, Literal["AND", "OR"], Literal["include", "exclude", "only"], Sequence[DailyMarketTechnicalOfficialDispositionRevenueSortClauseV2]],
     saved_query: DailyMarketTechnicalOfficialDispositionRevenueQueryV2 | None,
     saved_request: DailyMarketTechnicalOfficialDispositionRevenuePageRequestV2 | None,
+    formal_monthly_quality_database: str | Path | None = None,
+    owner_trading_calendar: object | None = None,
     cancel_callback: Callable[[], object] | None,
     page_index: int,
     page_size: int,
@@ -1339,6 +1376,8 @@ def _open_and_publish_v2(
         DailyMarketTechnicalOfficialDispositionQueryReaderV1Error,
     )
 
+    if owner_trading_calendar is not None and formal_monthly_quality_database is None:
+        _fail("owner_calendar_requires_formal_monthly_database")
     _poll_cancel(cancel_callback)
     index_session: DailyMarketMonthlyRevenueYoyIndexSessionV2 | None = None
     try:
@@ -1446,6 +1485,23 @@ def _open_and_publish_v2(
             index_session,
             cancel_callback=cancel_callback,
         )
+        if saved_recipe is not None and saved_recipe.monthly_formal_quality_identity_sha256 is not None and formal_monthly_quality_database is None:
+            _fail("saved_recipe_formal_quality_database_required")
+        if formal_monthly_quality_database is not None:
+            approval = None
+            if owner_trading_calendar is not None:
+                from app_module.screener_owner_time_policy import approve_owner_t_plus_one_cutoff
+                approval = approve_owner_t_plus_one_cutoff(
+                    f17_query.decision_date, calendar=owner_trading_calendar, observed_at=datetime.now(timezone.utc),
+                )
+            bound_session = bound_session.with_formal_monthly_quality(
+                formal_monthly_quality_database, owner_approval=approval, cancel_callback=cancel_callback,
+            )
+            quality_snapshot = bound_session._monthly_quality_snapshot
+            if quality_snapshot is None:
+                _fail("formal_quality_snapshot_unavailable")
+            if saved_recipe is not None and saved_recipe.monthly_formal_quality_identity_sha256 != quality_snapshot.content_identity_sha256:
+                _fail("saved_recipe_formal_quality_changed_or_unbound")
         ma_states, minimum_yoy, combine_mode, policy, clauses = recipe_inputs
         query = bound_session.create_revenue_query_v2(
             ma_states=ma_states,

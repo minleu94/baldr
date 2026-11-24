@@ -11,6 +11,7 @@ import json
 import re
 from typing import TYPE_CHECKING, Any, Literal, NoReturn, cast
 
+from app_module.screener_formal_monthly_index import FormalMonthlyYoYFact
 from app_module.daily_market_monthly_revenue_yoy_index_v2 import (
     DailyMarketMonthlyRevenueYoyIndexSessionV2,
     DailyMarketMonthlyRevenueYoyIndexEntryV2,
@@ -899,6 +900,8 @@ class DailyMarketTechnicalOfficialDispositionRevenueResultRowV2:
     hard_filter_match: bool
     included_by_unknown_policy: bool
     row_identity_sha256: str
+    formal_monthly_fact: FormalMonthlyYoYFact | None = None
+    formal_monthly_decision_date: str | None = None
 
     def __post_init__(self) -> None:
         if (
@@ -915,6 +918,10 @@ class DailyMarketTechnicalOfficialDispositionRevenueResultRowV2:
             or (self.technical_row is not None and self.technical_row.stock_code != code)
             or (self.ma_entry is not None and self.ma_entry.stock_code != code)
             or self.monthly_entry.stock_code != code
+            or (self.formal_monthly_fact is not None and (
+                type(self.formal_monthly_fact) is not FormalMonthlyYoYFact or self.formal_monthly_fact.stock_code != code
+            ))
+            or ((self.formal_monthly_fact is None) != (self.formal_monthly_decision_date is None))
             or any(value not in _TRUTH_ORDER for value in (
                 self.technical_condition_truth,
                 self.ma_condition_truth,
@@ -926,6 +933,13 @@ class DailyMarketTechnicalOfficialDispositionRevenueResultRowV2:
         ):
             _fail("result_row_invalid")
         _require_sha(self.row_identity_sha256, "result_row_identity_invalid")
+        if self.formal_monthly_decision_date is not None:
+            try:
+                parsed_date = date.fromisoformat(self.formal_monthly_decision_date)
+            except (TypeError, ValueError):
+                _fail("result_row_formal_date_invalid")
+            if parsed_date.isoformat() != self.formal_monthly_decision_date:
+                _fail("result_row_formal_date_invalid")
 
     @property
     def stock_code(self) -> str:
@@ -936,7 +950,7 @@ class DailyMarketTechnicalOfficialDispositionRevenueResultRowV2:
         return self.monthly_entry.projected_fact
 
     def to_dict(self) -> dict[str, object]:
-        return {
+        payload: dict[str, object] = {
             "stock_code": self.stock_code,
             "fact_row": self.fact_row.to_dict(),
             "technical_row": None if self.technical_row is None else self.technical_row.to_dict(),
@@ -963,6 +977,10 @@ class DailyMarketTechnicalOfficialDispositionRevenueResultRowV2:
             "historical_pit_eligible": False,
             "row_identity_sha256": self.row_identity_sha256,
         }
+        if self.formal_monthly_fact is not None:
+            payload["formal_monthly_fact"] = self.formal_monthly_fact.to_dict()
+            payload["formal_monthly_decision_date"] = self.formal_monthly_decision_date
+        return payload
 
 
 def _rows_sha_v2(rows: Sequence[DailyMarketTechnicalOfficialDispositionRevenueResultRowV2]) -> str:
@@ -998,7 +1016,7 @@ def _source_pins_match_query_v2(
     query: DailyMarketTechnicalOfficialDispositionRevenueQueryV2,
     source_pins: tuple[tuple[str, str], ...],
 ) -> bool:
-    if type(source_pins) is not tuple or len(source_pins) != len(_SOURCE_PIN_KEYS_V2):
+    if type(source_pins) is not tuple or len(source_pins) not in {len(_SOURCE_PIN_KEYS_V2), len(_SOURCE_PIN_KEYS_V2) + 1}:
         return False
     if any(
         type(pair) is not tuple
@@ -1009,9 +1027,13 @@ def _source_pins_match_query_v2(
         for pair in source_pins
     ):
         return False
-    if tuple(pair[0] for pair in source_pins) != _SOURCE_PIN_KEYS_V2:
+    keys = tuple(pair[0] for pair in source_pins)
+    if keys not in (_SOURCE_PIN_KEYS_V2, (*_SOURCE_PIN_KEYS_V2, "monthly_formal_quality_identity_sha256")):
         return False
     pins = dict(source_pins)
+    quality_identity = pins.get("monthly_formal_quality_identity_sha256")
+    if quality_identity is not None and _SHA256_RE.fullmatch(quality_identity) is None:
+        return False
     expected = {
         "monthly_yoy_read_session_identity_sha256": query.monthly_yoy_read_session_identity_sha256,
         "monthly_yoy_index_identity_sha256": query.monthly_yoy_index_identity_sha256,
@@ -1096,6 +1118,21 @@ class DailyMarketTechnicalOfficialDispositionRevenueVerifiedQueryResultV2:
     @property
     def matching_count(self) -> int:
         return self.counts.visible_count
+
+    @property
+    def monthly_formal_clock(self) -> tuple[str, str, str | None] | None:
+        _validate_result_v2(self)
+        return cast(Any, getattr(self._read_session, "monthly_formal_clock", None))
+
+    @property
+    def monthly_formal_quality_counts(self) -> tuple[tuple[str, int], ...] | None:
+        _validate_result_v2(self)
+        return cast(Any, getattr(self._read_session, "monthly_formal_quality_counts", None))
+
+    def monthly_formal_quality_for_stock(self, stock_code: str) -> object | None:
+        _validate_result_v2(self)
+        reader = getattr(self._read_session, "monthly_formal_quality_for_stock", None)
+        return cast(Any, reader)(stock_code) if callable(reader) else None
 
     def read_page(
         self,

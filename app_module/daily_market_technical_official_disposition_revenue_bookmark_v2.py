@@ -172,7 +172,7 @@ def _row_fact_context_v2(
 ) -> dict[str, object]:
     """保存穩定來源事實；reference/operation/query/page SHA 屬發行錨點。"""
 
-    return {
+    context: dict[str, object] = {
         "stock_code": row.stock_code,
         "f17_fact": row.fact_row.to_dict(),
         "technical_row": None if row.technical_row is None else row.technical_row.to_dict(),
@@ -217,6 +217,10 @@ def _row_fact_context_v2(
         "monthly_availability_status": "cohort_hour_bound",
         "historical_pit_eligible": False,
     }
+    if row.formal_monthly_fact is not None:
+        context["formal_monthly_fact"] = row.formal_monthly_fact.to_dict()
+        context["formal_monthly_decision_date"] = row.formal_monthly_decision_date
+    return context
 
 
 def _bookmark_body_v2(
@@ -259,8 +263,10 @@ def _validate_context_v2(
     *,
     stock_code: str,
     monthly_reference: DailyMarketMonthlyRevenueSourceReferenceV3,
+    require_formal: bool = False,
 ) -> dict[str, object]:
     value = _parse_json(raw)
+    formal = value.get("formal_monthly_fact") if isinstance(value, Mapping) else None
     required = {
         "stock_code", "f17_fact", "technical_row", "ma_entry", "monthly_source_fact",
         "monthly_projected_fact", "monthly_source_content_identity_sha256",
@@ -275,7 +281,7 @@ def _validate_context_v2(
     }
     if (
         not isinstance(value, Mapping)
-        or set(value) != required
+        or set(value) != (required | {"formal_monthly_fact", "formal_monthly_decision_date"} if require_formal else required)
         or value.get("stock_code") != stock_code
         or value.get("monthly_source_content_identity_sha256")
         != monthly_reference.source_content_identity_sha256
@@ -301,6 +307,8 @@ def _validate_context_v2(
         or value.get("hard_filter_match") is not True
         or type(value.get("included_by_unknown_policy")) is not bool
         or not isinstance(value.get("filter_evaluation"), Mapping)
+        or (require_formal and (not isinstance(formal, Mapping) or formal.get("stock_code") != stock_code
+                                or type(value.get("formal_monthly_decision_date")) is not str))
     ):
         _fail("fact_context_invalid")
     return dict(value)
@@ -390,6 +398,7 @@ class DailyMarketTechnicalOfficialDispositionRevenueBookmarkV2:
             self.selected_fact_context_json,
             stock_code=code,
             monthly_reference=source_reference,
+            require_formal=recipe.monthly_formal_quality_identity_sha256 is not None,
         )
         if _canonical_bytes(context).decode("utf-8") != self.selected_fact_context_json:
             _fail("fact_context_noncanonical")

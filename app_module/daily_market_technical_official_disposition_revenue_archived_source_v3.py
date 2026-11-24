@@ -265,7 +265,9 @@ def reopen_daily_market_technical_official_disposition_revenue_archived_from_rec
     monthly_reference_artifact_root: Path, artifact_id: str,
     archived_reference_artifact_root: Path, expected_archive_descriptor_sha256: str,
     expected_archive_reference_sha256: str, expected_monthly_source_reference_sha256: str,
-    protected_roots: Sequence[Path], cancel_callback: Callable[[], object] | None = None,
+    protected_roots: Sequence[Path], formal_monthly_quality_database: str | Path | None = None,
+    owner_trading_calendar: object | None = None,
+    cancel_callback: Callable[[], object] | None = None,
 ) -> DailyMarketTechnicalOfficialDispositionRevenueArchivedExactReadV3:
     _poll_cancel(cancel_callback)
     if type(saved_recipe) is DailyMarketTechnicalOfficialDispositionRevenueArchivedSavedRecipeV3:
@@ -275,6 +277,8 @@ def reopen_daily_market_technical_official_disposition_revenue_archived_from_rec
     else:
         _fail("archived_recipe_type_invalid")
     base = recipe.base_recipe
+    if base.monthly_formal_quality_identity_sha256 is not None and formal_monthly_quality_database is None:
+        _fail("saved_recipe_formal_quality_database_required")
     if (expected_archive_descriptor_sha256 != recipe.archive_artifact_descriptor_external_sha256
             or expected_archive_reference_sha256 != recipe.archive_reference_external_sha256
             or expected_monthly_source_reference_sha256 != base.monthly_source_reference_external_sha256):
@@ -320,6 +324,8 @@ def reopen_daily_market_technical_official_disposition_revenue_archived_from_rec
                        old_query.unknown_policy, old_query.sort_clauses),
         saved_query=old_query, saved_request=old_request, cancel_callback=cancel_callback,
         page_index=base.page_index, page_size=base.page_size, saved_recipe=base,
+        formal_monthly_quality_database=formal_monthly_quality_database,
+        owner_trading_calendar=owner_trading_calendar,
         archived_reference=archive, expected_archive_reference_sha256=expected_archive_reference_sha256)
     try:
         # 完整 consumer 與 V3 發行已成功；後到取消不撤銷此 token。

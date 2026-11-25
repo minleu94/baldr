@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 from datetime import date, datetime, timezone
 from decimal import Decimal, InvalidOperation
 import hashlib
@@ -10,7 +11,7 @@ import os
 from pathlib import Path
 import re
 import stat
-from typing import Any, Mapping, Sequence
+from typing import Any, Callable, Mapping, Sequence
 from zoneinfo import ZoneInfo
 
 from ml_module.current_observed_feature_snapshot_composer import ScheduledSnapshotSourceBindingVerifier
@@ -68,6 +69,17 @@ _VERIFIED_OUTCOME_STATUSES = frozenset(
 _TAIPEI = ZoneInfo("Asia/Taipei")
 
 
+@dataclass(frozen=True, slots=True)
+class VerifiedNaturalResearchCandidate:
+    """篩選可見欄位；不提供未來報酬、標籤或成本結果。"""
+
+    row_id: str
+    symbol: str
+    decision_date: str
+    feature_as_of_date: str
+    feature_available_at: str | None
+
+
 def fit_current_observed_natural_research(
     *,
     learning_output_root: Path,
@@ -80,6 +92,10 @@ def fit_current_observed_natural_research(
     source_identity: Mapping[str, Any],
     data_root: Path | None = None,
     source_binding_verifier: ScheduledSnapshotSourceBindingVerifier | None = None,
+    _verified_sample_selector: Callable[
+        [tuple[VerifiedNaturalResearchCandidate, ...]],
+        tuple[tuple[str, ...], Mapping[str, Any]],
+    ] | None = None,
 ) -> Mapping[str, Any]:
     """以已驗證的 current-observed 自然結果訓練隔離研究候選。
 
@@ -145,6 +161,33 @@ def fit_current_observed_natural_research(
         source_binding_verifier=source_binding_verifier,
     )
     _verify_sample_receipt_binding(ordered_samples, verified_refs, receipt_rows)
+    selection_evidence: dict[str, Any] | None = None
+    if _verified_sample_selector is not None:
+        original_samples = ordered_samples
+        candidate_rows: list[VerifiedNaturalResearchCandidate] = []
+        for row in original_samples:
+            available = receipt_rows[row.row_id].get("feature_available_at")
+            candidate_rows.append(VerifiedNaturalResearchCandidate(
+                row_id=row.row_id, symbol=row.symbol, decision_date=row.decision_date,
+                feature_as_of_date=row.feature_as_of_date,
+                feature_available_at=available if type(available) is str else None,
+            ))
+        candidates = tuple(candidate_rows)
+        selected_ids, selection = _verified_sample_selector(candidates)
+        if (type(selected_ids) is not tuple or not isinstance(selection, Mapping)
+                or any(type(row_id) is not str for row_id in selected_ids)):
+            raise ValueError("verified research sample selector returned an invalid result")
+        selected_id_set = set(selected_ids)
+        if (len(selected_id_set) != len(selected_ids)
+                or selected_ids != tuple(row.row_id for row in original_samples if row.row_id in selected_id_set)):
+            raise ValueError("verified research sample selection must be an unchanged ordered subset")
+        selection_evidence = _canonical_mapping(selection, "research_sample_selection")
+        ordered_samples = tuple(row for row in original_samples if row.row_id in selected_id_set)
+        sample_diagnostics = _validate_samples(
+            ordered_samples, training_as_of=training_as_of, scenario=scenario,
+            fixed_round_trip_cost_bp=fixed_round_trip_cost_bp, feature_count=len(feature_names),
+        )
+        sample_diagnostics["research_sample_selection"] = selection_evidence
     isolated_output_root = _isolated_output_root(
         learning_output_root,
         data_root=data_root,
@@ -152,7 +195,12 @@ def fit_current_observed_natural_research(
     isolated_learning_root = isolated_output_root / "recommendation_learning"
 
     refs_hash = _hash_payload(list(verified_refs))
-    fit_scope = "current_observed_natural_" + refs_hash.removeprefix("sha256:")[:24]
+    scope_hash = (refs_hash if selection_evidence is None else _hash_payload({
+        "outcome_receipt_refs_sha256": refs_hash,
+        "research_sample_selection": selection_evidence,
+        "selected_row_ids": [row.row_id for row in ordered_samples],
+    }))
+    fit_scope = "current_observed_natural_" + scope_hash.removeprefix("sha256:")[:24]
     min_rows = config.minimum_training_rows
     if len(ordered_samples) < min_rows:
         return _pending_result(
@@ -224,6 +272,9 @@ def fit_current_observed_natural_research(
             "promotion_credit_created": False,
         },
     }
+    if selection_evidence is not None:
+        dataset_quality["source_contract"]["research_sample_selection"] = selection_evidence
+        dataset_quality["source_contract"]["research_selection_scope_sha256"] = scope_hash
     lineage_sources = {"natural": ordered_samples}
     # Recheck the requested path immediately before the runner can create it.
     isolated_output_root = _isolated_output_root(learning_output_root, data_root=data_root)
@@ -301,6 +352,12 @@ def fit_current_observed_natural_research(
             or set(groups) != {"natural"}
         ):
             raise RuntimeError("persisted training lineage lost the current-observed research-only contract")
+        if selection_evidence is not None:
+            lineage_source = lineage_quality.get("source_contract")
+            if (not isinstance(lineage_source, Mapping)
+                    or lineage_source.get("research_sample_selection") != selection_evidence
+                    or lineage_source.get("research_selection_scope_sha256") != scope_hash):
+                raise RuntimeError("persisted training lineage lost the verified research selection")
     if run_receipt is None:
         raise RuntimeError("isolated research runner did not persist a readable run receipt")
     if (

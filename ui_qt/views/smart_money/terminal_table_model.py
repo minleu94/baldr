@@ -5,15 +5,16 @@ Terminal Table Model
 已優化：支援欄位點擊排序與滑鼠懸浮 (ToolTip) 近期趨勢數值顯示。
 """
 
-from typing import List, Any
+from typing import List, Any, Sequence
 from PySide6.QtCore import Qt, QAbstractTableModel, QModelIndex
-from decision_module.flow_contracts import FlowSignalDTO
+from decision_module.flow_contracts import BranchFlowAggregation, FlowSignalDTO
 
 # 自定義 Role 用於傳遞特定結構給 Delegate
 ROLE_INTENSITY = Qt.UserRole + 1
 ROLE_SPARKLINE = Qt.UserRole + 2
 ROLE_BADGES = Qt.UserRole + 3
 ROLE_SCORE = Qt.UserRole + 4
+ROLE_NET_VOLUME = Qt.UserRole + 5
 
 _SCORE_DEFINITION = (
     "買方主力規則分數，範圍 0–100；賣方列不計買方分數，通常為 0。不是勝率或機率。"
@@ -96,10 +97,11 @@ class TerminalTableModel(QAbstractTableModel):
         super().__init__(parent)
         self.signals = signals
         self.semantics_by_code = semantics_by_code or {}
+        self.net_scale = max((abs(row.aggregation.total_net_qty) for row in signals), default=0)
 
         # 定義欄位 (Column) 映射
         self.headers = [
-            "分數", "股票", "淨量", "集中度", "語意狀態", "5/20/60 日診斷", "信號 (Badges)", "近期趨勢 (Trend)"
+            "分數", "股票", "淨買賣超", "集中度", "語意狀態", "5/20/60 日診斷", "信號", "近期趨勢"
         ]
 
     @staticmethod
@@ -197,6 +199,8 @@ class TerminalTableModel(QAbstractTableModel):
             return signal.signal_tags
         if role == ROLE_SCORE:
             return signal.smart_money_score
+        if role == ROLE_NET_VOLUME and col == 2:
+            return signal.aggregation.total_net_qty, self.net_scale
 
         if role in (Qt.AccessibleTextRole, Qt.StatusTipRole):
             return self._accessible_cell_text(signal, semantic, col)
@@ -208,9 +212,10 @@ class TerminalTableModel(QAbstractTableModel):
                 return f"{signal.smart_money_score:.1f}{suffix}"
             elif col == 1:
                 suffix = " (金額估算)" if getattr(signal, 'has_estimated_lots', False) else ""
-                return f"{signal.stock_name} ({signal.stock_code}){suffix}"
+                return f"{signal.stock_code}  {signal.stock_name}{suffix}"
             elif col == 2:
-                return f"{signal.aggregation.total_net_qty:,}"
+                net = signal.aggregation.total_net_qty
+                return f"{net:+,}" if net else "0"
             elif col == 3:
                 return f"{signal.branch_concentration:.0%}"
             elif col == 4:
@@ -232,7 +237,7 @@ class TerminalTableModel(QAbstractTableModel):
 
         # -- 滑鼠懸浮提示 (ToolTip) --
         if role == Qt.ToolTipRole:
-            tooltip_lines = []
+            tooltip_lines = [f"{signal.stock_name}（{signal.stock_code}）"]
             if semantic is not None:
                 tooltip_lines.append(f"語意狀態：{semantic.primary_state}")
                 flags = "、".join(semantic.semantic_flags) if semantic.semantic_flags else "無"
@@ -330,7 +335,100 @@ class TerminalTableModel(QAbstractTableModel):
         self.layoutChanged.emit()
 
 
-from decision_module.flow_contracts import BranchFlowAggregation
+class StockBranchDetailTableModel(QAbstractTableModel):
+    """個股分點明細保留整數張數，繪圖共用本次結果的零軸尺度。"""
+
+    HEADERS = ("分點名稱", "買進張數", "賣出張數", "淨買賣超")
+    QUANTITY_FIELDS = ("total_buy_qty", "total_sell_qty", "total_net_qty")
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.rows: list[BranchFlowAggregation] = []
+        self.net_scale = 0
+        self._sort_column = 3
+        self._sort_order = Qt.SortOrder.DescendingOrder
+
+    def set_rows(self, rows: Sequence[BranchFlowAggregation]) -> None:
+        if not rows and not self.rows:
+            return
+        self.beginResetModel()
+        self.rows = list(rows)
+        self.net_scale = max(
+            (abs(row.total_net_qty) for row in rows
+             if row.usable_event_count > 0 and row.total_net_qty is not None), default=0,
+        )
+        self._sort_rows()
+        self.endResetModel()
+
+    def rowCount(self, parent=QModelIndex()) -> int:
+        return 0 if parent.isValid() else len(self.rows)
+
+    def columnCount(self, parent=QModelIndex()) -> int:
+        return 0 if parent.isValid() else len(self.HEADERS)
+
+    def headerData(self, section, orientation, role=Qt.DisplayRole):
+        if orientation == Qt.Orientation.Horizontal and role == Qt.DisplayRole:
+            return self.HEADERS[section] if 0 <= section < len(self.HEADERS) else None
+        return None
+
+    def get_row(self, index: QModelIndex) -> BranchFlowAggregation | None:
+        if index.isValid() and 0 <= index.row() < len(self.rows):
+            return self.rows[index.row()]
+        return None
+
+    def data(self, index, role=Qt.DisplayRole):
+        row = self.get_row(index)
+        if row is None:
+            return None
+        column = index.column()
+        if role == Qt.TextAlignmentRole:
+            alignment = Qt.AlignmentFlag.AlignLeft if column == 0 else Qt.AlignmentFlag.AlignRight
+            return int(alignment | Qt.AlignmentFlag.AlignVCenter)
+        if role == ROLE_NET_VOLUME and column == 3:
+            net = self._quantity(row, column)
+            return (net, self.net_scale) if net is not None else None
+        if role not in (Qt.DisplayRole, Qt.AccessibleTextRole, Qt.ToolTipRole):
+            return None
+        if column == 0:
+            return row.branch_display_name
+        value = self._quantity(row, column)
+        if value is None:
+            return "張數未知" if column == 3 else "—"
+        text = f"{value:+,}" if column == 3 and value else f"{value:,}"
+        if not row.has_estimated_lots:
+            return text
+        return f"≈{text}" if role == Qt.DisplayRole and column < 3 else f"{text}（估）"
+
+    def sort(self, column, order=Qt.SortOrder.AscendingOrder):
+        if not 0 <= column < self.columnCount():
+            return
+        self._sort_column, self._sort_order = column, order
+        if self.rows:
+            self.beginResetModel()
+            self._sort_rows()
+            self.endResetModel()
+
+    def _sort_rows(self) -> None:
+        column = self._sort_column
+        reverse = self._sort_order == Qt.SortOrder.DescendingOrder
+        if column == 0:
+            self.rows.sort(key=lambda row: row.branch_display_name, reverse=reverse)
+            return
+        known: list[tuple[int, BranchFlowAggregation]] = []
+        unknown: list[BranchFlowAggregation] = []
+        for row in self.rows:
+            value = self._quantity(row, column)
+            if value is None:
+                unknown.append(row)
+            else:
+                known.append((value, row))
+        known.sort(key=lambda item: item[0], reverse=reverse)
+        self.rows[:] = [*(row for _, row in known), *unknown]
+
+    def _quantity(self, row: BranchFlowAggregation, column: int) -> int | None:
+        if row.usable_event_count <= 0:
+            return None
+        return getattr(row, self.QUANTITY_FIELDS[column - 1])
 from collections import defaultdict
 
 class BranchTrackerTableModel(QAbstractTableModel):
@@ -342,7 +440,8 @@ class BranchTrackerTableModel(QAbstractTableModel):
         super().__init__(parent)
         # 依淨買賣超降序排序
         self.aggregations = sorted(aggregations, key=lambda x: x.total_net_qty, reverse=True)
-        self.headers = ["淨量分數", "股票", "買進", "賣出", "信號 (Badges)", "近期趨勢 (Trend)"]
+        self.net_scale = max((abs(row.total_net_qty) for row in aggregations), default=0)
+        self.headers = ["淨買賣超", "股票", "買進張數", "賣出張數", "信號", "近期趨勢"]
 
     def rowCount(self, parent=QModelIndex()) -> int:
         if parent.isValid(): return 0
@@ -355,7 +454,9 @@ class BranchTrackerTableModel(QAbstractTableModel):
     @staticmethod
     def _branch_badges(agg: BranchFlowAggregation) -> list[str]:
         net = agg.total_net_qty
-        badges = ["買進 (BUY)" if net > 0 else "賣出 (SELL)"]
+        if agg.unavailable_event_count and not agg.usable_event_count:
+            return ["張數未知"]
+        badges = ["買超" if net > 0 else "賣超" if net < 0 else "持平"]
         if abs(net) >= 1000:
             badges.append("強大 (STRONG)")
         elif abs(net) >= 500:
@@ -364,6 +465,8 @@ class BranchTrackerTableModel(QAbstractTableModel):
 
     def _accessible_cell_text(self, agg: BranchFlowAggregation, col: int) -> str:
         stock = f"{getattr(agg, 'stock_name', '')}（{getattr(agg, 'stock_code', '')}）"
+        if col in (0, 2, 3) and agg.unavailable_event_count and not agg.usable_event_count:
+            return "張數未知"
         if col == 0:
             return f"淨量：{_format_accessible_number(getattr(agg, 'total_net_qty', None))}"
         if col == 1:
@@ -408,19 +511,11 @@ class BranchTrackerTableModel(QAbstractTableModel):
             return agg.sparkline_data
 
         if role == ROLE_BADGES:
-            return agg.sparkline_details # 這裡原先是手動計算的 tags，我們改用我們在 service 計算好且儲存在 DTO 的
-            # 等等，先前 BranchTrackerTableModel 有自己計算 ROLE_BADGES:
-            # badges = []
-            # if net > 0: badges.append("BUY")
-            # else: badges.append("SELL")
-            # ...
-            # 我們應該保留這個手動計算，或者在 service 做。原本的代碼：
-            badges = []
-            if net > 0: badges.append("買進 (BUY)")
-            else: badges.append("賣出 (SELL)")
-            if abs(net) >= 1000: badges.append("強大 (STRONG)")
-            elif abs(net) >= 500: badges.append("中等 (MED)")
-            return badges
+            return self._branch_badges(agg)
+
+        quantity_unknown = agg.unavailable_event_count > 0 and agg.usable_event_count <= 0
+        if role == ROLE_NET_VOLUME and col == 0:
+            return None if quantity_unknown else (net, self.net_scale)
 
         if role == ROLE_SCORE:
             return min(abs(net) / 10, 100.0)
@@ -429,11 +524,13 @@ class BranchTrackerTableModel(QAbstractTableModel):
             return self._accessible_cell_text(agg, col)
 
         if role == Qt.DisplayRole:
+            if quantity_unknown and col in (0, 2, 3):
+                return "張數未知" if col == 0 else "—"
             if col == 0:
-                return f"{net:,}"
+                return f"{net:+,}" if net else "0"
             elif col == 1:
                 suffix = " (金額估算)" if getattr(agg, 'has_estimated_lots', False) else ""
-                return f"{agg.stock_name} ({agg.stock_code}){suffix}"
+                return f"{agg.stock_code}  {agg.stock_name}{suffix}"
             elif col == 2:
                 return f"{agg.total_buy_qty:,}"
             elif col == 3:
@@ -450,7 +547,7 @@ class BranchTrackerTableModel(QAbstractTableModel):
 
         # -- 滑鼠懸浮提示 (ToolTip) --
         if role == Qt.ToolTipRole:
-            tooltip_lines = []
+            tooltip_lines = [f"{agg.stock_name}（{agg.stock_code}）"]
 
             # 計算並顯示資料品質覆蓋率
             obs_cnt = getattr(agg, 'observed_event_count', 0)

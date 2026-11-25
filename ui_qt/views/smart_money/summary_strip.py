@@ -78,7 +78,7 @@ class SummaryStrip(QWidget):
 
     def _relayout_summary_cards(self) -> None:
         width = self.width()
-        columns = 4 if width >= 1080 else 2 if width >= 420 else 1
+        columns = 4 if width >= 900 else 2 if width >= 420 else 1
         if columns == self._summary_column_count:
             return
         for card in self._summary_cards:
@@ -129,13 +129,13 @@ class SummaryStrip(QWidget):
         if regime_text == "Bullish Flow":
             display_text = "偏多流向 (Bullish)"
             style = (
-                "color: #10b981; font-size: 15px; font-weight: bold; "
+                "color: #fda4af; font-size: 15px; font-weight: bold; "
                 f"font-family: '{self._font_family}';"
             )
         elif regime_text == "Bearish Flow":
             display_text = "偏空流向 (Bearish)"
             style = (
-                "color: #f43f5e; font-size: 15px; font-weight: bold; "
+                "color: #86efac; font-size: 15px; font-weight: bold; "
                 f"font-family: '{self._font_family}';"
             )
         elif regime_text == "Neutral":

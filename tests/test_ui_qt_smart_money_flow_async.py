@@ -161,13 +161,14 @@ def test_dashboard_refresh_failure_keeps_previous_rows_and_identifies_their_date
     view.period_combo.setCurrentIndex(2)
     refresh_worker = factory.workers[-1]
     assert "主力資料更新中" in view.load_status_label.text()
+    assert "保留前次｜資料日 2026-07-10" in view.load_status_label.text()
     assert (
         "目前選擇「月線 (MONTH)／Top / Bottom 50」"
-        in view.load_status_label.text()
+        in view.load_status_label.toolTip()
     )
     assert (
         "前次成功結果「週線 (WEEK)／Top / Bottom 50」（資料日：2026-07-10）"
-        in view.load_status_label.text()
+        in view.load_status_label.toolTip()
     )
     assert view.scanner_model.rowCount() == previous_row_count
 
@@ -175,10 +176,11 @@ def test_dashboard_refresh_failure_keeps_previous_rows_and_identifies_their_date
 
     assert view.scanner_model.rowCount() == previous_row_count
     assert view.scanner_model.get_signal_at(0).stock_code == "2330"
-    assert "主力資料更新失敗：database unavailable" in view.load_status_label.text()
+    assert "主力資料更新失敗｜保留前次" in view.load_status_label.text()
+    assert "主力資料更新失敗：database unavailable" in view.load_status_label.toolTip()
     assert (
         "前次成功結果「週線 (WEEK)／Top / Bottom 50」（資料日：2026-07-10）"
-        in view.load_status_label.text()
+        in view.load_status_label.toolTip()
     )
 
 
@@ -190,18 +192,18 @@ def test_scope_change_failure_identifies_previous_dashboard_scope():
 
     view.scope_combo.setCurrentIndex(view.scope_combo.findData("all"))
     refresh_worker = factory.workers[-1]
-    assert "目前選擇「週線 (WEEK)／全部」" in view.load_status_label.text()
+    assert "目前選擇「週線 (WEEK)／全部」" in view.load_status_label.toolTip()
     assert (
         "前次成功結果「週線 (WEEK)／Top / Bottom 50」"
-        in view.load_status_label.text()
+        in view.load_status_label.toolTip()
     )
 
     refresh_worker.error.emit("scope refresh failed")
 
-    assert "主力資料更新失敗：scope refresh failed" in view.load_status_label.text()
+    assert "主力資料更新失敗：scope refresh failed" in view.load_status_label.toolTip()
     assert (
         "前次成功結果「週線 (WEEK)／Top / Bottom 50」"
-        in view.load_status_label.text()
+        in view.load_status_label.toolTip()
     )
 
 
@@ -213,8 +215,8 @@ def test_initial_dashboard_failure_does_not_claim_that_old_data_is_visible():
     view._refresh_data()
     factory.workers[-1].error.emit("database unavailable")
 
-    assert "主力資料載入失敗：database unavailable" == view.load_status_label.text()
-    assert "前次成功結果" not in view.load_status_label.text()
+    assert view.load_status_label.text() == "主力資料載入失敗"
+    assert view.load_status_label.toolTip() == "主力資料載入失敗：database unavailable"
     assert view.scanner_row_count_label.text() == "尚未載入"
 
 
@@ -235,9 +237,12 @@ def test_successful_refresh_replaces_retained_snapshot_date_with_new_date():
         "主力資料完成｜週線 (WEEK)／Top / Bottom 50｜資料日 2026-07-13｜"
         "交易日涵蓋 1/5（2026-07-13 至 2026-07-13）｜來源列 1／證券 1／分點 1；"
         "市場完整證券與分點分母未知｜來源品質 observed"
-        == view.load_status_label.text()
+        == view.load_status_label.toolTip()
     )
-    assert "前次成功結果" not in view.load_status_label.text()
+    assert "保留前次" not in view.load_status_label.text()
+    assert "前次成功結果" not in view.load_status_label.toolTip()
+    assert "branch" not in view._workers
+    view.tab_widget.setCurrentIndex(1)
     assert "分點追蹤載入中" in view.branch_status_label.text()
 
 
@@ -253,6 +258,7 @@ def test_dashboard_status_shows_date_coverage_and_unknown_market_denominator():
         semantics_by_code={},
         tracked_branches=(),
         quality="degraded",
+        warnings=("source coverage is incomplete",),
         selected_trading_dates=(date(2026, 7, 8), date(2026, 7, 10)),
         source_event_row_count=120,
         source_stock_count=8,
@@ -263,10 +269,15 @@ def test_dashboard_status_shows_date_coverage_and_unknown_market_denominator():
 
     status = view.load_status_label.text()
     assert "資料日 2026-07-10" in status
-    assert "交易日涵蓋 2/5（2026-07-08 至 2026-07-10）" in status
-    assert "來源列 120／證券 8／分點 25" in status
-    assert "市場完整證券與分點分母未知" in status
+    assert "交易日涵蓋 2/5" in status
+    assert "市場分母未知" in status
     assert "來源品質 degraded" in status
+    assert "來源列" not in status
+    details = view.load_status_label.toolTip()
+    assert "交易日涵蓋 2/5（2026-07-08 至 2026-07-10）" in details
+    assert "來源列 120／證券 8／分點 25" in details
+    assert "市場完整證券與分點分母未知" in details
+    assert "source coverage is incomplete" in details
 
 
 def test_dashboard_status_does_not_mistake_requested_date_for_data_date_when_empty():
@@ -287,7 +298,10 @@ def test_dashboard_status_does_not_mistake_requested_date_for_data_date_when_emp
 
     assert "資料日 無可用資料日" in view.load_status_label.text()
     assert "交易日涵蓋 0/5" in view.load_status_label.text()
-    assert "來源列 0／證券 0／分點 0" in view.load_status_label.text()
+    assert "來源列 0／證券 0／分點 0" in view.load_status_label.toolTip()
+    view._refresh_data()
+    assert "保留前次｜資料日 無可用資料日" in view.load_status_label.text()
+    assert "2026-07-13" not in view.load_status_label.toolTip()
 
 
 def test_branch_tracker_status_does_not_replace_dashboard_status():
@@ -297,6 +311,8 @@ def test_branch_tracker_status_does_not_replace_dashboard_status():
 
     view._apply_dashboard_snapshot(_snapshot("2330"))
     dashboard_status = view.load_status_label.text()
+    assert not factory.workers
+    view.tab_widget.setCurrentIndex(1)
     branch_worker = factory.workers[-1]
     branch_worker.finished.emit(BrokerFlowBranchTrackerSnapshot(
         as_of_date=date(2026, 7, 10),
@@ -308,6 +324,9 @@ def test_branch_tracker_status_does_not_replace_dashboard_status():
 
     assert view.load_status_label.text() == dashboard_status
     assert "Branch A｜週線 (WEEK)｜資料日 2026-07-10｜observed｜1 檔" == view.branch_status_label.text()
+    view.tab_widget.setCurrentIndex(0)
+    view.tab_widget.setCurrentIndex(1)
+    assert factory.workers == [branch_worker]
 
 
 def test_branch_change_clears_old_rows_and_reports_failure_locally():
@@ -318,6 +337,7 @@ def test_branch_change_clears_old_rows_and_reports_failure_locally():
         "2330",
         tracked_branches=(("branch-a", "Branch A"), ("branch-b", "Branch B")),
     ))
+    view.tab_widget.setCurrentIndex(1)
     first_branch_worker = factory.workers[-1]
     first_branch_worker.finished.emit(BrokerFlowBranchTrackerSnapshot(
         as_of_date=date(2026, 7, 10), period="week", branch_system_key="branch-a",
@@ -393,10 +413,11 @@ def test_unknown_taiwan_market_date_keeps_previous_snapshot_date_visible(monkeyp
 
     assert len(factory.workers) == previous_worker_count
     assert view.scanner_model.get_signal_at(0).stock_code == "2330"
-    assert "主力資料日期無法取得：Taiwan clock unavailable" in view.load_status_label.text()
+    assert "主力資料日期無法取得｜保留前次" in view.load_status_label.text()
+    assert "主力資料日期無法取得：Taiwan clock unavailable" in view.load_status_label.toolTip()
     assert (
         "前次成功結果「週線 (WEEK)／Top / Bottom 50」（資料日：2026-07-10）"
-        in view.load_status_label.text()
+        in view.load_status_label.toolTip()
     )
 
 
@@ -537,7 +558,7 @@ def test_empty_degraded_and_failed_detail_states_are_explicit():
     worker.error.emit("sqlite read failed\ntraceback detail")
     assert view.detail_table.model().rowCount() == 0
     assert "2330｜資料日 2026-07-10｜分點明細載入失敗" in view.detail_status_label.text()
-    assert view.detail_label.text() == "分點買賣明細 (BRANCH DRILL-DOWN)"
+    assert view.detail_label.text() == "分點買賣明細"
     assert "sqlite read failed" in view.detail_status_label.toolTip()
 
 

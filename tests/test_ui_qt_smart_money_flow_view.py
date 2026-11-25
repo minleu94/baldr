@@ -7,9 +7,7 @@ from types import SimpleNamespace
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from PySide6.QtCore import QItemSelectionModel, Qt
-from PySide6.QtGui import QFont
 from PySide6.QtWidgets import QApplication, QHeaderView
-import pandas as pd
 
 from decision_module.flow_contracts import (
     BranchFlowAggregation,
@@ -18,11 +16,12 @@ from decision_module.flow_contracts import (
     SmartMoneySummaryDTO,
     StockFlowAggregation,
 )
-from ui_qt.models.pandas_table_model import PandasTableModel
 from ui_qt.views.smart_money.smart_money_flow_view import SmartMoneyFlowView
 from ui_qt.views.smart_money.summary_strip import SummaryStrip
 from ui_qt.views.smart_money.terminal_table_model import (
+    ROLE_NET_VOLUME,
     BranchTrackerTableModel,
+    StockBranchDetailTableModel,
     TerminalTableModel,
 )
 from app_module.broker_flow_dashboard_dtos import BrokerFlowStockDetailSnapshot
@@ -278,12 +277,9 @@ def test_smart_money_flow_detail_double_click_switches_to_branch_tracker():
     for branch in branches:
         view.branch_combo.addItem(branch["display_name"], branch["system_key"])
 
-    view.detail_table.setModel(PandasTableModel(pd.DataFrame([{
-        "分點名稱": "富邦-仁愛",
-        "買進張數": "100",
-        "賣出張數": "20",
-        "淨買賣超": "+80",
-    }])))
+    detail = _branch_detail("富邦-仁愛", 100, 20, 80)
+    detail.branch_system_key = "fubon_renai"
+    view._detail_model.set_rows((detail,))
 
     index = view.detail_table.model().index(0, 0)
     view._drill_down_branch_from_detail(index)
@@ -329,13 +325,13 @@ def test_smart_money_table_model_renders_semantic_state_and_diagnostics():
         model.index(0, concentration_col), Qt.AccessibleTextRole
     )
     assert view.scanner_table.columnWidth(concentration_col) <= 70
-    assert view.scanner_table.columnWidth(semantic_col) <= 86
+    assert view.scanner_table.columnWidth(semantic_col) <= 132
     header = view.scanner_table.horizontalHeader()
-    trend_col = headers.index("近期趨勢 (Trend)")
-    badges_col = headers.index("信號 (Badges)")
+    trend_col = headers.index("近期趨勢")
+    badges_col = headers.index("信號")
     assert header.sectionResizeMode(diagnostic_col) == QHeaderView.ResizeMode.Interactive
     assert header.sectionResizeMode(trend_col) == QHeaderView.ResizeMode.Interactive
-    assert view.scanner_table.columnWidth(trend_col) == 190
+    assert view.scanner_table.columnWidth(trend_col) >= 120
     assert view.scanner_table.columnWidth(diagnostic_col) <= 420
     assert view.scanner_table.columnWidth(badges_col) <= 280
     total_column_width = sum(
@@ -389,10 +385,12 @@ def test_smart_money_scanner_width_measurements_are_reused_until_model_or_font_c
     qt_app.processEvents()
     assert counts == {"text": 6, "badges": 2}
 
-    updated_font = QFont(view.scanner_table.font())
-    updated_font.setPointSizeF(updated_font.pointSizeF() + 1.0)
-    view.scanner_table.setFont(updated_font)
+    table = view.scanner_table
+    previous_height = table.fontMetrics().height()
+    # 其他市場頁回歸可能已套用全域字級，在同一張表明確覆寫字級。
+    table.setStyleSheet(f"{table.styleSheet()}\nQTableView {{ font-size: {previous_height + 2}px; }}")
     qt_app.processEvents()
+    assert table.fontMetrics().height() > previous_height
     view._fit_scanner_diagnostic_column()
     assert counts == {"text": 9, "badges": 3}
 
@@ -497,7 +495,7 @@ def test_smart_money_search_empty_states_and_hidden_selection_are_distinct():
     )
     view._requested_stock_code = "2330"
     view.detail_status_label.setText("2330｜載入中")
-    view.detail_table.setModel(PandasTableModel(pd.DataFrame([{"分點名稱": "測試"}])))
+    view._detail_model.set_rows((_branch_detail("測試", 100, 20, 80),))
 
     view.scanner_search_input.setText("沒有這檔")
 
@@ -507,6 +505,24 @@ def test_smart_money_search_empty_states_and_hidden_selection_are_distinct():
     assert view._requested_stock_code is None
     assert view.detail_table.model().rowCount() == 0
     assert "搜尋已隱藏 台積電（2330）" in view.detail_status_label.text()
+
+
+def test_detail_bars_share_integer_scale_and_preserve_zero_and_unknown_when_sorted():
+    app()
+    model = StockBranchDetailTableModel()
+    unknown = _branch_detail("未知", 0, 0, 0)
+    unknown.usable_event_count = 0
+    unknown.unavailable_event_count = 1
+    model.set_rows((unknown, _branch_detail("賣超", 1, 301, -300),
+                    _branch_detail("持平", 50, 50, 0), _branch_detail("買超", 1200, 0, 1200)))
+    assert [model.index(i, 3).data(ROLE_NET_VOLUME) for i in range(4)] == [
+        [1200, 1200], [0, 1200], [-300, 1200], None,
+    ]
+    model.sort(3, Qt.SortOrder.AscendingOrder)
+    assert [model.index(i, 3).data() for i in range(4)] == ["-300", "0", "+1,200", "張數未知"]
+    tracker = BranchTrackerTableModel([unknown])
+    assert tracker.index(0, 0).data() == "張數未知"
+    assert tracker.index(0, 0).data(ROLE_NET_VOLUME) is None
 
 
 def test_smart_money_quality_tooltip_keeps_unknown_counts_and_quality_caveats():

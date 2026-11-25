@@ -5,16 +5,16 @@ Smart Money Flow - Terminal Style Scanner 主視圖
 """
 
 import inspect
-import pandas as pd
 from datetime import date
+from html import escape
 from PySide6.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QLabel,
     QPushButton, QTableView, QMessageBox, QLineEdit,
-    QTabWidget, QSplitter, QComboBox, QHeaderView, QFrame, QSizePolicy,
+    QSplitter, QComboBox, QHeaderView, QFrame, QSizePolicy,
     QGridLayout,
 )
 from PySide6.QtCore import (
-    QEvent, QItemSelectionModel, QModelIndex, QSortFilterProxyModel, QTimer, Qt,
+    QEvent, QItemSelectionModel, QModelIndex, QPoint, QSignalBlocker, QSortFilterProxyModel, QTimer, Qt,
 )
 from PySide6.QtGui import QColor
 
@@ -28,12 +28,15 @@ from ui_qt.views.smart_money.terminal_table_model import (
     ROLE_BADGES,
     TerminalTableModel,
     BranchTrackerTableModel,
+    StockBranchDetailTableModel,
 )
 from ui_qt.views.smart_money.terminal_delegate import TerminalScannerDelegate
 from ui_qt.views.smart_money.detail_table_delegate import DetailTableDelegate
-from ui_qt.models.pandas_table_model import PandasTableModel # 給 Detail Table 用
 from ui_qt.workers.task_worker import TaskWorker
-from ui_qt.widgets.layout_helpers import create_scroll_area, ensure_visible_rows
+from ui_qt.theme import MIDNIGHT_ANALYST
+from ui_qt.widgets.layout_helpers import CurrentPageSizeTabWidget, create_scroll_area, ensure_visible_rows
+from ui_qt.widgets.table_style import apply_financial_table_style
+from ui_qt.widgets.theme_widgets import ChevronComboBox, EmptyStatePanel
 
 
 class SmartMoneyScannerProxyModel(QSortFilterProxyModel):
@@ -138,12 +141,21 @@ class SmartMoneyFlowView(QWidget):
         self._dashboard_period: str | None = None
         self._dashboard_scope: str | None = None
         self._branch_request_context: tuple[str, str, date] | None = None
+        self._branch_selection_key: str | None = None
         self._requested_stock_code: str | None = None
         self._scanner_source_model: TerminalTableModel | None = None
         self._scanner_has_result = False
         self._scanner_width_cache_model: object | None = None
         self._scanner_width_cache_font_signature: tuple[str, float, int, int] | None = None
         self._scanner_width_cache: tuple[int, int, int, int] | None = None
+        self._smart_money_narrow: bool | None = None
+        self._fit_timer = QTimer(self)
+        self._fit_timer.setSingleShot(True)
+        self._fit_timer.timeout.connect(self._fit_table_layouts)
+        self._detail_reveal_timer = QTimer(self)
+        self._detail_reveal_timer.setSingleShot(True)
+        self._detail_reveal_timer.timeout.connect(self._reveal_narrow_detail_rows)
+        self._detail_scroll_pending = False
 
         # 色彩設定 (更為精緻的深藍黑背景)
         palette = self.palette()
@@ -158,8 +170,7 @@ class SmartMoneyFlowView(QWidget):
                 color: #f1f5f9;
                 border: 1px solid #334155;
                 border-radius: 6px;
-                padding: 5px 10px;
-                min-width: 90px;
+                padding: 5px 23px 5px 10px;
             }
             QComboBox::drop-down {
                 border: none;
@@ -177,12 +188,10 @@ class SmartMoneyFlowView(QWidget):
                 border: 1px solid #334155;
                 border-radius: 6px;
                 padding: 5px 10px;
-                min-width: 150px;
             }
         """)
 
         self._setup_ui()
-        self.installEventFilter(self)
 
     def _setup_ui(self):
         page_layout = QVBoxLayout(self)
@@ -190,44 +199,50 @@ class SmartMoneyFlowView(QWidget):
         page_layout.setSpacing(0)
         page_content = QWidget()
         main_layout = QVBoxLayout(page_content)
-        main_layout.setSpacing(0)
-        main_layout.setContentsMargins(0, 0, 0, 0)
+        main_layout.setSpacing(5)
+        main_layout.setContentsMargins(8, 6, 8, 8)
 
         # --- Top: Summary Strip ---
         self.summary_strip = SummaryStrip(self)
-        main_layout.addWidget(self.summary_strip)
 
         # --- Controls Bar ---
         control_widget = QWidget()
         self.control_widget = control_widget
-        control_widget.setStyleSheet("background-color: #0f172a; border-bottom: 1px solid #1e293b;")
-        control_layout = QGridLayout(control_widget)
-        self.control_layout = control_layout
-        control_layout.setContentsMargins(14, 8, 14, 8)
-        control_layout.setHorizontalSpacing(8)
-        control_layout.setVerticalSpacing(6)
+        control_widget.setObjectName("brokerFlowControls")
+        control_widget.setStyleSheet(
+            f"QWidget#brokerFlowControls {{ background: {MIDNIGHT_ANALYST.surface_1};"
+            f" border: 1px solid {MIDNIGHT_ANALYST.border}; border-radius: 8px; }}"
+        )
+        control_layout = QVBoxLayout(control_widget)
+        control_layout.setContentsMargins(10, 6, 10, 8)
+        control_layout.setSpacing(6)
+        self.control_layout = QGridLayout()
+        control_layout.addLayout(self.control_layout)
+        self.control_layout.setHorizontalSpacing(8)
+        self.control_layout.setVerticalSpacing(5)
 
-        self.control_title_label = QLabel("主力流向掃描器")
+        self.control_title_label = QLabel("券商分點買賣超")
+        self.control_title_label.setWordWrap(True)
         self.control_title_label.setStyleSheet(
-            "color: #f1f5f9; font-weight: bold; font-size: 14px;"
+            f"color: {MIDNIGHT_ANALYST.text_primary}; font-weight: 700; font-size: 14pt;"
         )
 
         self.control_info_button = InfoButton("smart_money_flow", self)
 
         self.period_label = QLabel("週期")
         self.period_label.setStyleSheet("color: #94a3b8; font-weight: bold;")
-        self.period_combo = QComboBox()
+        self.period_combo = ChevronComboBox()
         self.period_combo.addItems(["日線 (DAY)", "週線 (WEEK)", "月線 (MONTH)"])
         self.period_combo.setCurrentIndex(1)
         self.period_combo.currentIndexChanged.connect(self._on_period_changed)
-        self.scope_label = QLabel("顯示範圍")
+        self.scope_label = QLabel("範圍")
         self.scope_label.setStyleSheet("color: #94a3b8; font-weight: bold;")
-        self.scope_combo = QComboBox()
+        self.scope_combo = ChevronComboBox()
         self.scope_combo.addItem("Top / Bottom 50", "top_bottom_50")
         self.scope_combo.addItem("Top 50 買超", "top50")
         self.scope_combo.addItem("Bottom 50 賣超", "bottom50")
         self.scope_combo.addItem("全部", "all")
-        self.scope_combo.setToolTip("主表預設顯示買超前 50 與賣超前 50；Summary Strip 仍以全市場訊號為統計母體。")
+        self.scope_combo.setToolTip("主表預設顯示買超前 50 與賣超前 50。摘要涵蓋本次掃描的分點樣本。")
         self.scope_combo.currentIndexChanged.connect(lambda _idx=False: self._on_scope_changed())
         self.search_label = QLabel("搜尋")
         self.search_label.setStyleSheet("color: #94a3b8; font-weight: bold;")
@@ -241,8 +256,6 @@ class SmartMoneyFlowView(QWidget):
             "只搜尋目前主表範圍內的股票代號或名稱；不會搜尋全市場或重新讀取資料。"
         )
         self.scanner_search_input.setClearButtonEnabled(True)
-        self.scanner_search_input.setMinimumWidth(110)
-        self.scanner_search_input.setMaximumWidth(190)
         self.scanner_search_input.textChanged.connect(self._on_scanner_search_changed)
         self.scanner_row_count_label = QLabel("尚未載入")
         self.scanner_row_count_label.setAccessibleName("主表顯示筆數")
@@ -266,14 +279,25 @@ class SmartMoneyFlowView(QWidget):
         )
         self.scanner_quality_label.setStyleSheet("color: #94a3b8; margin-left: 6px;")
         self.scanner_quality_label.setWordWrap(True)
-        self.scanner_quality_label.setMaximumWidth(240)
+        self.scanner_row_count_label.setWordWrap(True)
 
         self.chart_label = QLabel("趨勢圖")
         self.chart_label.setStyleSheet("color: #94a3b8; font-weight: bold;")
-        self.chart_combo = QComboBox()
-        self.chart_combo.addItems(["直方 (BAR)", "折線 (LINE)", "面積 (AREA)"])
+        self.chart_combo = ChevronComboBox()
+        self.chart_combo.addItem("柱狀", "bar")
+        self.chart_combo.addItem("折線", "line")
+        self.chart_combo.addItem("面積", "area")
         self.chart_combo.setCurrentIndex(0)
         self.chart_combo.currentIndexChanged.connect(self._on_chart_changed)
+        self.density_label = QLabel("版面")
+        self.density_label.setStyleSheet(f"color: {MIDNIGHT_ANALYST.text_secondary}; font-weight: 700;")
+        self.density_combo = ChevronComboBox()
+        self.density_combo.addItem("自動", "auto")
+        self.density_combo.addItem("精簡", "compact")
+        self.density_combo.addItem("完整", "full")
+        self.density_combo.setAccessibleName("分點表格版面")
+        self.density_combo.setToolTip("自動依表格寬度顯示欄位。精簡顯示主要欄位，完整可水平捲動查看所有欄位。")
+        self.density_combo.currentIndexChanged.connect(self._apply_table_density)
         # 按鈕美化
         self.refresh_btn = QPushButton("開始掃描")
         self.refresh_btn.setStyleSheet("""
@@ -302,7 +326,7 @@ class SmartMoneyFlowView(QWidget):
         )
         self.load_status_label.setTextFormat(Qt.TextFormat.PlainText)
         self.load_status_label.setWordWrap(True)
-        self.load_status_label.setStyleSheet("color: #94a3b8; margin-left: 8px;")
+        self.load_status_label.setStyleSheet("color: #94a3b8;")
 
         if self.watchlist_service:
             self.add_watchlist_btn = QPushButton("+ 觀察清單")
@@ -323,36 +347,61 @@ class SmartMoneyFlowView(QWidget):
                 }
             """)
             self.add_watchlist_btn.clicked.connect(self._add_to_watchlist)
+        self._filter_grid = QGridLayout()
+        self._filter_grid.setSpacing(6)
+        control_layout.addLayout(self._filter_grid)
+        self._filter_groups = []
+        for label, control in (
+            (self.period_label, self.period_combo),
+            (self.scope_label, self.scope_combo),
+            (self.search_label, self.scanner_search_input),
+            (self.chart_label, self.chart_combo),
+            (self.density_label, self.density_combo),
+        ):
+            group = QWidget(control_widget)
+            pair = QHBoxLayout(group)
+            pair.setContentsMargins(0, 0, 0, 0)
+            pair.setSpacing(4)
+            label.setBuddy(control)
+            if isinstance(control, QComboBox):
+                control.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
+                control.setMinimumContentsLength(3)
+            pair.addWidget(label)
+            pair.addWidget(control, 1)
+            self._filter_groups.append(group)
         self._control_layout_widgets = [
-            self.control_title_label,
-            self.control_info_button,
-            self.period_label,
-            self.period_combo,
-            self.scope_label,
-            self.scope_combo,
-            self.search_label,
-            self.scanner_search_input,
-            self.scanner_row_count_label,
-            self.scanner_quality_label,
-            self.chart_label,
-            self.chart_combo,
-            self.refresh_btn,
+            self.control_title_label, self.control_info_button, self.refresh_btn, *self._filter_groups,
         ]
         if self.watchlist_service:
             self._control_layout_widgets.append(self.add_watchlist_btn)
-        self._control_layout_mode: str | None = None
+        self._control_layout_mode: tuple[int, bool] | None = None
         self._apply_control_layout(force=True)
         main_layout.addWidget(control_widget)
-        main_layout.addWidget(self.load_status_label)
+        main_layout.addWidget(self.summary_strip)
+        self._status_grid = QGridLayout()
+        self._status_grid.setContentsMargins(8, 0, 8, 0)
+        self._status_grid.setSpacing(4)
+        self._status_grid.setColumnStretch(0, 1)
+        self._scanner_status = QWidget()
+        scanner_status_layout = QHBoxLayout(self._scanner_status)
+        scanner_status_layout.setContentsMargins(0, 0, 0, 0)
+        scanner_status_layout.setSpacing(4)
+        scanner_status_layout.addWidget(self.scanner_row_count_label)
+        scanner_status_layout.addWidget(self.scanner_quality_label)
+        self._status_grid.addWidget(self.load_status_label, 0, 0)
+        self._status_grid.addWidget(self._scanner_status, 0, 1)
+        self._status_is_stacked = False
+        self._scanner_status.hide()
+        main_layout.addLayout(self._status_grid)
 
         # --- Body: Tabs ---
-        self.tab_widget = QTabWidget()
+        self.tab_widget = CurrentPageSizeTabWidget()
         self.tab_widget.setStyleSheet("""
             QTabWidget::pane { border: 1px solid #1e293b; background-color: #0b0f19; }
-            QTabBar::tab { background: #0f172a; color: #94a3b8; padding: 10px 24px; font-weight: bold; border-right: 1px solid #1e293b; }
-            QTabBar::tab:selected { background: #0b0f19; color: #3b82f6; border-bottom: 2px solid #3b82f6; }
+            QTabBar::tab { background: #101722; color: #a8b3c2; padding: 6px 12px; font-weight: bold; border-right: 1px solid #2a3548; }
+            QTabBar::tab:selected { background: #182231; color: #4fb7e5; border-bottom: 2px solid #4fb7e5; }
         """)
-        main_layout.addWidget(self.tab_widget)
+        main_layout.addWidget(self.tab_widget, 1)
 
         # === Tab 1: Stock Overview ===
         tab1 = QWidget()
@@ -361,7 +410,14 @@ class SmartMoneyFlowView(QWidget):
 
         # 改為左右分欄 (Qt.Horizontal)
         self.splitter = QSplitter(Qt.Horizontal)
-        self.splitter.setStyleSheet("QSplitter::handle { background-color: #1e293b; width: 4px; }")
+        self.splitter.setHandleWidth(6)
+        self.splitter.setStyleSheet(f"QSplitter::handle {{ background: {MIDNIGHT_ANALYST.border}; }}")
+
+        scanner_pane = QWidget()
+        scanner_layout = QVBoxLayout(scanner_pane)
+        scanner_layout.setContentsMargins(0, 0, 0, 0)
+        self.scanner_empty_state = EmptyStatePanel("尚未掃描分點資料", "按「開始掃描」載入目前週期的買賣超。")
+        scanner_layout.addWidget(self.scanner_empty_state)
 
         # Master: Terminal Scanner Table
         self.scanner_table = QTableView()
@@ -379,44 +435,26 @@ class SmartMoneyFlowView(QWidget):
         )
         self.scanner_table.setSortingEnabled(True)
         self.scanner_table.setMinimumWidth(0)
+        self.scanner_table.setSelectionMode(QTableView.SelectionMode.SingleSelection)
+        apply_financial_table_style(self.scanner_table)
         self.scanner_table.horizontalHeader().setStretchLastSection(False)
+        self.scanner_table.horizontalHeader().setMinimumSectionSize(48)
         self.scanner_table.verticalHeader().setVisible(False)
         self.scanner_table.setShowGrid(False)
-        self.scanner_table.setStyleSheet("""
-            QTableView {
-                background-color: #0b0f19;
-                color: #e2e8f0;
-                gridline-color: #1e293b;
-                border: 1px solid #1e293b;
-                border-radius: 8px;
-            }
-            QHeaderView::section {
-                background-color: #111827;
-                color: #94a3b8;
-                border: none;
-                border-bottom: 2px solid #3b82f6;
-                font-family: 'Segoe UI', Arial;
-                font-weight: bold;
-                padding: 8px;
-            }
-            QTableView::item:selected {
-                background-color: transparent;
-            }
-        """)
 
         # 套用自定義委派
         self.delegate = TerminalScannerDelegate(self.scanner_table)
         self.scanner_table.setItemDelegate(self.delegate)
         # 增加 Row Height 以容納 Badges 與 Sparklines
-        self.scanner_table.verticalHeader().setDefaultSectionSize(48)
-        ensure_visible_rows(self.scanner_table, rows=5)
-
-        self.splitter.addWidget(self.scanner_table)
+        scanner_layout.addWidget(self.scanner_table, 1)
+        scanner_layout.addStretch(0)
+        self.scanner_table.hide()
+        self.splitter.addWidget(scanner_pane)
 
         # Detail: Drill-down Card Panel (高質感卡片化與左右排版)
         detail_widget = QFrame()
         detail_widget.setObjectName("DetailCardFrame")
-        detail_widget.setMinimumWidth(240)
+        detail_widget.setMinimumWidth(0)
         detail_widget.setStyleSheet("""
             QFrame#DetailCardFrame {
                 background-color: #0f172a;
@@ -425,8 +463,7 @@ class SmartMoneyFlowView(QWidget):
             }
         """)
         detail_layout = QVBoxLayout(detail_widget)
-        detail_layout.setContentsMargins(15, 15, 15, 15)
-        detail_layout.setSpacing(12)
+        self._detail_panel_layout = detail_layout
 
         # 1. 股票摘要與雷達訊號原因卡片
         self.detail_sub_card = QFrame()
@@ -442,13 +479,12 @@ class SmartMoneyFlowView(QWidget):
             }
         """)
         sub_card_layout = QVBoxLayout(self.detail_sub_card)
-        sub_card_layout.setContentsMargins(14, 12, 14, 12)
-        sub_card_layout.setSpacing(6)
+        self._stock_summary_layout = sub_card_layout
 
         self.sub_card_title = QLabel("未選取股票")
         self.sub_card_title.setStyleSheet("color: #ffffff; font-size: 14px; font-weight: bold;")
 
-        self.sub_card_stats = QLabel("請從左側表格點選股票以查看主力分點進出明細與原因")
+        self.sub_card_stats = QLabel("選取股票後查看分點買賣與訊號原因。")
         self.sub_card_stats.setStyleSheet("color: #94a3b8; font-size: 12px; line-height: 1.5;")
         self.sub_card_stats.setWordWrap(True)
 
@@ -457,16 +493,17 @@ class SmartMoneyFlowView(QWidget):
         detail_layout.addWidget(self.detail_sub_card)
 
         # 2. 分點明細表標題
-        self.detail_label = QLabel("分點買賣明細 (BRANCH DRILL-DOWN)")
+        self.detail_label = QLabel("分點買賣明細")
         self.detail_label.setStyleSheet("color: #94a3b8; font-size: 11px; font-weight: bold; letter-spacing: 0.5px;")
         detail_layout.addWidget(self.detail_label)
 
-        self.detail_status_label = QLabel("選取股票後查看分點資料")
+        self.detail_status_label = QLabel()
         self.detail_status_label.setAccessibleName("個股分點明細狀態")
         self.detail_status_label.setAccessibleDescription(
             "顯示目前選取股票、資料日，以及分點明細的載入或結果狀態。"
         )
         self.detail_status_label.setWordWrap(True)
+        self.detail_status_label.setTextFormat(Qt.TextFormat.PlainText)
         self.detail_status_label.setStyleSheet("color: #94a3b8; font-size: 11px;")
         detail_layout.addWidget(self.detail_status_label)
 
@@ -477,50 +514,33 @@ class SmartMoneyFlowView(QWidget):
         self.detail_table.setTabKeyNavigation(True)
         self.detail_table.setAccessibleName("個股分點明細")
         self.detail_table.setAccessibleDescription("使用方向鍵或 Tab 瀏覽分點買賣明細。")
-        self.detail_table.installEventFilter(self)
-        self.detail_table.setSortingEnabled(True)
+        apply_financial_table_style(self.detail_table)
         self.detail_table.setShowGrid(False)
         self.detail_table.horizontalHeader().setStretchLastSection(False)
+        self.detail_table.horizontalHeader().setMinimumSectionSize(48)
         self.detail_table.horizontalHeader().setSectionResizeMode(QHeaderView.Interactive)
         self.detail_table.verticalHeader().setVisible(False)
-        self.detail_table.verticalHeader().setDefaultSectionSize(38)
-        ensure_visible_rows(self.detail_table, rows=5)
-        self.detail_table.setStyleSheet("""
-            QTableView {
-                background-color: #0b0f19;
-                color: #e2e8f0;
-                border: 1px solid #1e293b;
-                border-radius: 6px;
-            }
-            QHeaderView::section {
-                background-color: #111827;
-                color: #94a3b8;
-                border: none;
-                border-bottom: 2px solid #10b981;
-                font-family: 'Segoe UI', Arial;
-                font-weight: bold;
-                padding: 6px;
-            }
-            QTableView::item:selected {
-                background-color: transparent;
-            }
-        """)
 
         self.detail_delegate = DetailTableDelegate(self.detail_table)
         self.detail_table.setItemDelegate(self.detail_delegate)
         self.detail_table.doubleClicked.connect(self._drill_down_branch_from_detail)
+        self._detail_model = StockBranchDetailTableModel(self.detail_table)
+        self.detail_table.setModel(self._detail_model)
+        self.detail_table.horizontalHeader().setSortIndicator(3, Qt.SortOrder.DescendingOrder)
+        self.detail_table.setSortingEnabled(True)
+        self.detail_table.hide()
+        self.detail_label.hide()
+        self.detail_status_label.hide()
 
-        detail_layout.addWidget(self.detail_table)
+        detail_layout.addWidget(self.detail_table, 1)
+        detail_layout.addStretch(0)
         self.splitter.addWidget(detail_widget)
 
         # 設定比例：主表依內容貼合寬度，右側明細保留較大的預設閱讀空間。
         self.splitter.setCollapsible(0, False)
         self.splitter.setCollapsible(1, False)
-        self.splitter.setSizes([980, 360])
-        self.splitter.setStretchFactor(0, 2)
-        self.splitter.setStretchFactor(1, 1)
         tab1_layout.addWidget(self.splitter)
-        self.tab_widget.addTab(tab1, "個股資金流向 (STOCK OVERVIEW)")
+        self.tab_widget.addTab(tab1, "依個股查分點")
 
         # === Tab 2: Branch Tracker ===
         tab2 = QWidget()
@@ -531,12 +551,16 @@ class SmartMoneyFlowView(QWidget):
         b_control_widget.setStyleSheet("background-color: #0f172a; border-radius: 8px; margin-bottom: 8px;")
         b_control_layout = QHBoxLayout(b_control_widget)
         b_control_layout.setContentsMargins(15, 10, 15, 10)
-        b_control_layout.addWidget(QLabel("追蹤券商分點:", styleSheet="color: #94a3b8; font-weight: bold;"))
+        branch_label = QLabel("券商分點", styleSheet="color: #94a3b8; font-weight: bold;")
+        b_control_layout.addWidget(branch_label)
 
-        self.branch_combo = QComboBox()
-        self.branch_combo.setMinimumWidth(280)
+        self.branch_combo = ChevronComboBox()
+        self.branch_combo.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
+        self.branch_combo.setMinimumContentsLength(7)
+        self.branch_combo.setAccessibleName("選擇券商分點")
+        branch_label.setBuddy(self.branch_combo)
         self.branch_combo.currentIndexChanged.connect(self._on_branch_changed)
-        b_control_layout.addWidget(self.branch_combo)
+        b_control_layout.addWidget(self.branch_combo, 1)
         b_control_layout.addStretch()
         tab2_layout.addWidget(b_control_widget)
 
@@ -558,139 +582,211 @@ class SmartMoneyFlowView(QWidget):
         self.branch_table.setAccessibleDescription(
             "使用方向鍵或 Tab 瀏覽股票；信號與近期趨勢提供文字數值替代。"
         )
-        self.branch_table.setSortingEnabled(True)
+        apply_financial_table_style(self.branch_table)
         self.branch_table.horizontalHeader().setStretchLastSection(False)
+        self.branch_table.horizontalHeader().setMinimumSectionSize(48)
         self.branch_table.verticalHeader().setVisible(False)
         self.branch_table.setShowGrid(False)
-        self.branch_table.setStyleSheet(self.scanner_table.styleSheet())
-        self.branch_table.verticalHeader().setDefaultSectionSize(48)
-        ensure_visible_rows(self.branch_table, rows=5)
-
-        self.branch_delegate = TerminalScannerDelegate(self.branch_table)
+        self.branch_table.setSortingEnabled(True)
+        self.branch_table.horizontalHeader().setSortIndicator(0, Qt.SortOrder.DescendingOrder)
+        self.branch_delegate = TerminalScannerDelegate(
+            self.branch_table, badges_column=4, trend_column=5, net_column=0,
+        )
         self.branch_table.setItemDelegate(self.branch_delegate)
-        tab2_layout.addWidget(self.branch_table)
+        self.branch_table.hide()
+        tab2_layout.addWidget(self.branch_table, 1)
+        tab2_layout.addStretch(0)
 
-        self.tab_widget.addTab(tab2, "分點進出追蹤 (BRANCH TRACKER)")
+        self.tab_widget.addTab(tab2, "依分點查股票")
+        self.tab_widget.currentChanged.connect(self._on_result_tab_changed)
+        for table in (self.scanner_table, self.detail_table, self.branch_table):
+            table.viewport().installEventFilter(self)
+            table.installEventFilter(self)
 
         self._on_chart_changed()
-        self._smart_money_narrow: bool | None = None
+        self._apply_table_density()
         self._apply_responsive_layout(force=True)
         self.page_scroll_area = create_scroll_area(
             page_content, object_name="smartMoneyPageScrollArea"
         )
+        self.page_scroll_area.verticalScrollBar().rangeChanged.connect(self._scroll_to_narrow_detail_rows)
         page_layout.addWidget(self.page_scroll_area)
 
     def resizeEvent(self, event):
         super().resizeEvent(event)
         self._apply_responsive_layout()
+        self._queue_table_fit()
 
     def eventFilter(self, watched, event):  # noqa: N802 - Qt override
-        if watched is self and event.type() == QEvent.Type.Resize:
-            self._apply_responsive_layout()
-        elif watched is getattr(self, "detail_table", None) and event.type() == QEvent.Type.Resize:
-            QTimer.singleShot(0, self._fit_detail_table_columns)
+        if event.type() == QEvent.Type.Resize:
+            self._queue_table_fit()
+        elif event.type() == QEvent.Type.FontChange:
+            self._apply_table_density()
         return super().eventFilter(watched, event)
 
     def _apply_responsive_layout(self, *, force: bool = False) -> None:
         self._apply_control_layout()
-        if not hasattr(self, "splitter"):
-            return
+        self._layout_status_summary()
         narrow = self.width() < self.RESPONSIVE_BREAKPOINT
         if not force and narrow == self._smart_money_narrow:
             return
-        self.splitter.setOrientation(
-            Qt.Orientation.Vertical if narrow else Qt.Orientation.Horizontal
-        )
-        self.splitter.setSizes([560, 360] if narrow else [980, 360])
         self._smart_money_narrow = narrow
+        self.splitter.setOrientation(Qt.Orientation.Vertical if narrow else Qt.Orientation.Horizontal)
+        padding = 8 if narrow else 15
+        self._detail_panel_layout.setContentsMargins(padding, padding, padding, padding)
+        self._detail_panel_layout.setSpacing(5 if narrow else 12)
+        card_padding = 6 if narrow else 12
+        self._stock_summary_layout.setContentsMargins(12, card_padding, 12, card_padding)
+        self._stock_summary_layout.setSpacing(3 if narrow else 6)
+        selection = self.scanner_table.selectionModel().selectedRows()
+        if selection:
+            signal = self._scanner_proxy_model.get_signal_at(selection[0].row())
+            if signal is not None:
+                self._render_stock_summary(signal)
+        self.splitter.setStretchFactor(0, 0 if narrow else 1)
+        self.splitter.setStretchFactor(1, 1 if narrow else 0)
+        if narrow:
+            if self._detail_model.rowCount():
+                self._detail_reveal_timer.start(0)
+            else:
+                detail_pane = self.splitter.widget(1)
+                self.splitter.setSizes([self.height(), detail_pane.minimumSizeHint().height()])
+        else:
+            self._detail_scroll_pending = False
+            self.splitter.setMinimumHeight(0)
+            self.splitter.setSizes([max(600, self.width() - 476), 450])
+
+    def _reveal_narrow_detail_rows(self) -> None:
+        if not self._smart_money_narrow or not self.detail_table.isVisible() or not self._detail_model.rowCount():
+            return
+        content = self.page_scroll_area.widget()
+        scanner_pane = self.splitter.widget(0)
+        detail_pane = self.splitter.widget(1)
+        scanner_height = scanner_pane.minimumSizeHint().height()
+        detail_minimum = max(
+            detail_pane.minimumSizeHint().height(),
+            detail_pane.layout().totalHeightForWidth(detail_pane.width()),
+        )
+        handle = self.splitter.handleWidth()
+        self.splitter.setMinimumHeight(scanner_height + handle + detail_minimum)
+        detail_height = max(detail_minimum, self.splitter.height() - scanner_height - handle)
+        self.splitter.setSizes([scanner_height, detail_height])
+        content.layout().activate()
+        page = self.tab_widget.currentWidget()
+        page.layout().activate()
+        detail_pane.layout().activate()
+        # 若這次配置讓頁面變高，捲軸範圍更新後會再試一次。
+        self._detail_scroll_pending = True
+        QTimer.singleShot(0, self, self._scroll_to_narrow_detail_rows)
+
+    def _scroll_to_narrow_detail_rows(self) -> None:
+        if not self._detail_scroll_pending or not self.detail_table.isVisible():
+            return
+        table = self.detail_table
+        last_row = min(3, self._detail_model.rowCount()) - 1
+        first = table.visualRect(self._detail_model.index(0, 0))
+        last = table.visualRect(self._detail_model.index(last_row, 0))
+        area = self.page_scroll_area
+        content = area.widget()
+        top = table.viewport().mapTo(content, first.topLeft()).y()
+        bottom = table.viewport().mapTo(content, last.bottomLeft()).y()
+        scroll_bar = area.verticalScrollBar()
+        min_scroll = max(0, bottom + 1 - area.viewport().height())
+        max_scroll = max(0, top - 6)
+        if min_scroll <= scroll_bar.value() <= max_scroll:
+            self._detail_scroll_pending = False
+            return
+        scroll_bar.setValue(min(max(scroll_bar.value(), min_scroll + 6), max_scroll))
+        self._detail_scroll_pending = scroll_bar.value() < min_scroll
+
+    def _layout_status_summary(self) -> None:
+        metrics = self.load_status_label.fontMetrics()
+        labels_width = sum(
+            metrics.horizontalAdvance(label.text())
+            for label in (self.load_status_label, self.scanner_row_count_label, self.scanner_quality_label)
+        )
+        stacked = not self._scanner_status.isHidden() and labels_width + 44 > self.width()
+        self.scanner_row_count_label.setWordWrap(stacked)
+        self.scanner_quality_label.setWordWrap(stacked)
+        if stacked == self._status_is_stacked:
+            return
+        self._status_is_stacked = stacked
+        self._status_grid.removeWidget(self.load_status_label)
+        self._status_grid.removeWidget(self._scanner_status)
+        if stacked:
+            self._status_grid.addWidget(self.load_status_label, 0, 0, 1, 2)
+            self._status_grid.addWidget(self._scanner_status, 1, 0, 1, 2, Qt.AlignmentFlag.AlignLeft)
+        else:
+            self._status_grid.addWidget(self.load_status_label, 0, 0)
+            self._status_grid.addWidget(self._scanner_status, 0, 1)
 
     def _apply_control_layout(self, *, force: bool = False) -> None:
-        layout = getattr(self, "control_layout", None)
-        if layout is None or not hasattr(self, "control_title_label"):
-            return
         width = self.width()
-        mode = "wide" if width >= 1450 else "medium" if width >= 1050 else "compact"
+        columns = 5 if width >= 1200 else 3 if width >= 750 else 2 if width >= 475 else 1
+        mode = (columns, width < 520)
         if not force and mode == self._control_layout_mode:
             return
-        while layout.count():
-            item = layout.takeAt(0)
-            if item.widget() is not None:
-                layout.removeWidget(item.widget())
-        for column in range(14):
-            layout.setColumnStretch(column, 0)
-
-        title = self.control_title_label
-        info = self.control_info_button
-        period_label, period = self.period_label, self.period_combo
-        scope_label, scope = self.scope_label, self.scope_combo
-        search_label, search = self.search_label, self.scanner_search_input
-        row_count, quality = self.scanner_row_count_label, self.scanner_quality_label
-        chart_label, chart = self.chart_label, self.chart_combo
-        refresh = self.refresh_btn
-        watchlist = getattr(self, "add_watchlist_btn", None)
-
-        if mode == "wide":
-            row = 0
-            controls = (
-                title, info, period_label, period, scope_label, scope,
-                search_label, search, row_count, quality,
-                chart_label, chart, refresh, watchlist,
-            )
-            column = 0
-            for widget in controls:
-                if widget is not None:
-                    layout.addWidget(widget, row, column)
-                    column += 1
-        elif mode == "medium":
-            layout.addWidget(title, 0, 0)
-            layout.addWidget(info, 0, 1)
-            layout.setColumnStretch(2, 1)
-            layout.addWidget(refresh, 0, 3)
-            if watchlist is not None:
-                layout.addWidget(watchlist, 0, 4)
-            for column, widget in enumerate(
-                (period_label, period, scope_label, scope, search_label,
-                 search, chart_label, chart, row_count, quality)
-            ):
-                layout.addWidget(widget, 1, column)
-        else:
-            layout.addWidget(title, 0, 0)
-            layout.addWidget(info, 0, 1)
-            layout.setColumnStretch(2, 1)
-            layout.addWidget(refresh, 0, 3)
-            if watchlist is not None:
-                layout.addWidget(watchlist, 0, 4)
-            for column, widget in enumerate(
-                (period_label, period, scope_label, scope, chart_label, chart)
-            ):
-                layout.addWidget(widget, 1, column)
-            for column, widget in enumerate((search_label, search, row_count, quality)):
-                layout.addWidget(widget, 2, column)
-
         self._control_layout_mode = mode
+        while self.control_layout.count():
+            self.control_layout.takeAt(0)
+        title, info, refresh = self.control_title_label, self.control_info_button, self.refresh_btn
+        self.control_layout.addWidget(title, 0, 0, 1, 2)
+        self.control_layout.addWidget(info, 0, 2)
+        self.control_layout.setColumnStretch(1, 1)
+        button_row = int(width < 520)
+        self.control_layout.addWidget(refresh, button_row, 3)
+        watchlist = getattr(self, "add_watchlist_btn", None)
+        if watchlist is not None:
+            self.control_layout.addWidget(watchlist, button_row, 4)
+        for column in range(len(self._filter_groups)):
+            self._filter_grid.setColumnStretch(column, int(column < columns))
+        for index, group in enumerate(self._filter_groups):
+            self._filter_grid.removeWidget(group)
+            self._filter_grid.addWidget(group, index // columns, index % columns)
+
+    def _queue_table_fit(self) -> None:
+        if not self._fit_timer.isActive():
+            self._fit_timer.start(0)
+
+    def _fit_table_layouts(self) -> None:
+        self._fit_scanner_diagnostic_column()
+        self._fit_detail_table_columns()
+        self._fit_branch_table_columns()
+
+    def _apply_table_density(self) -> None:
+        compact = self.density_combo.currentData() == "compact"
+        for table in (self.scanner_table, self.detail_table, self.branch_table):
+            height = max(28 if compact else 36, table.fontMetrics().height() + (12 if compact else 18))
+            table.verticalHeader().setDefaultSectionSize(height)
+            ensure_visible_rows(table, rows=5)
+        self._queue_table_fit()
+
+    def _on_result_tab_changed(self, index: int) -> None:
+        scanning = index == 0
+        self.scope_combo.setEnabled(scanning and "dashboard" not in self._workers)
+        self.scanner_search_input.setEnabled(scanning)
+        self._scanner_status.setVisible(scanning and self._scanner_has_result)
+        self._layout_status_summary()
+        watchlist = getattr(self, "add_watchlist_btn", None)
+        if watchlist is not None:
+            watchlist.setEnabled(scanning)
+        if not scanning:
+            self._detail_scroll_pending = False
+            self._on_branch_changed()
+        self._queue_table_fit()
 
     def _get_current_period_val(self) -> str:
-        idx = self.period_combo.currentIndex()
-        if idx == 0: return 'day'
-        if idx == 2: return 'month'
-        return 'week'
+        return ("day", "week", "month")[self.period_combo.currentIndex()]
 
     def _on_period_changed(self):
         self._refresh_data()
 
     def _on_chart_changed(self):
-        chart_text = self.chart_combo.currentText()
-        if "BAR" in chart_text:
-            chart_type = 'bar'
-        elif "LINE" in chart_text:
-            chart_type = 'line'
-        else:
-            chart_type = 'area'
-
+        chart_type = self.chart_combo.currentData()
         self.delegate.chart_type = chart_type
         self.branch_delegate.chart_type = chart_type
-        self.scanner_table.viewport().update()
-        self.branch_table.viewport().update()
+        current_table = self.scanner_table if self.tab_widget.currentIndex() == 0 else self.branch_table
+        current_table.viewport().update()
 
     def _on_scope_changed(self):
         if self._data_loaded or self._all_scanner_signals:
@@ -725,10 +821,13 @@ class SmartMoneyFlowView(QWidget):
     def _apply_scanner_signals(self, signals, *, semantics_by_code=None):
         filtered_signals = self._filter_scanner_signals(signals)
         semantics_by_code = semantics_by_code or {}
+        old_model = self._scanner_source_model
         self._scanner_source_model = TerminalTableModel(
-            filtered_signals, semantics_by_code=semantics_by_code
+            filtered_signals, parent=self, semantics_by_code=semantics_by_code,
         )
         self._scanner_proxy_model.setSourceModel(self._scanner_source_model)
+        if old_model is not None:
+            old_model.deleteLater()
         self._scanner_proxy_model.set_search_text(self.scanner_search_input.text())
         self.scanner_model = self._scanner_proxy_model
         self._scanner_has_result = True
@@ -739,26 +838,15 @@ class SmartMoneyFlowView(QWidget):
         self._update_scanner_search_summary()
 
         scanner_header = self.scanner_table.horizontalHeader()
-        scanner_header.setStretchLastSection(False)
         scanner_header.setSectionResizeMode(QHeaderView.Interactive)
-        scanner_widths = {
-            0: 64,   # 分數
-            1: 180,  # 股票
-            2: 82,   # 淨量
-            3: 68,   # 集中度
-            4: 78,   # 語意狀態
-            6: 150,  # Badges
-            7: 190,  # Trend
-        }
-        for col, width in scanner_widths.items():
-            scanner_header.setSectionResizeMode(col, QHeaderView.Interactive)
-            self.scanner_table.setColumnWidth(col, width)
-        scanner_header.setSectionResizeMode(5, QHeaderView.Interactive)
         self._fit_scanner_diagnostic_column()
 
+        self._cancel_request("detail")
+        self._clear_stock_detail()
         self.sub_card_title.setText("未選取股票")
-        self.sub_card_stats.setText("請從左側表格點選股票以查看主力分點進出明細與原因")
-        self.detail_table.setModel(PandasTableModel(pd.DataFrame(columns=['分點名稱', '買進張數', '賣出張數', '淨買賣超'])))
+        self.sub_card_stats.setText("選取股票後查看分點買賣與訊號原因。")
+        self.detail_label.hide()
+        self.detail_status_label.hide()
 
     def _update_scanner_search_summary(self) -> None:
         source_model = self._scanner_source_model
@@ -779,6 +867,17 @@ class SmartMoneyFlowView(QWidget):
         else:
             count_text = f"顯示 {scope_count} 檔"
         self.scanner_row_count_label.setText(count_text)
+        scanning = self.tab_widget.currentIndex() == 0
+        self._scanner_status.setVisible(scanning)
+        self.scanner_table.setVisible(matching_count > 0)
+        self.scanner_empty_state.setVisible(matching_count == 0)
+        if matching_count == 0:
+            self.scanner_empty_state.title_label.setText(
+                "目前範圍沒有符合的股票" if query else "此範圍沒有可顯示的股票"
+            )
+            self.scanner_empty_state.body_label.setText(
+                "修改搜尋文字，或切換掃描範圍。" if query else "可調整週期或掃描範圍後重試。"
+            )
 
         estimated_rows = 0
         unavailable_rows = 0
@@ -814,6 +913,7 @@ class SmartMoneyFlowView(QWidget):
             f"品質：估算 {estimated_rows}／張數未知 {unavailable_rows}／"
             f"未分類 {unclassified_rows}"
         )
+        self._layout_status_summary()
 
     def _on_scanner_search_changed(self, text: str) -> None:
         selection = self.scanner_table.selectionModel().selectedRows()
@@ -830,26 +930,16 @@ class SmartMoneyFlowView(QWidget):
 
     def _clear_hidden_scanner_selection(self, signal) -> None:
         self._requested_stock_code = None
-        self._request_ids["detail"] += 1
-        worker = self._workers.pop("detail", None)
-        if worker is not None:
-            worker.cancel(cooperative=True, wait=False)
-            self._retired_workers.append(worker)
+        self._cancel_request("detail")
         self._clear_stock_detail()
-        self.detail_label.setText("分點買賣明細 (BRANCH DRILL-DOWN)")
+        self.detail_label.hide()
         self.detail_status_label.setText(
             f"搜尋已隱藏 {signal.stock_name}（{signal.stock_code}）；調整搜尋或重新選股以查看分點資料。"
         )
         self.detail_status_label.setToolTip("")
+        self.detail_status_label.show()
         self.sub_card_title.setText("未選取股票")
-        self.sub_card_stats.setText("請從左側表格點選股票以查看主力分點進出明細與原因")
-
-    def resizeEvent(self, event):
-        super().resizeEvent(event)
-        if hasattr(self, "scanner_table") and self.scanner_table.model() is not None:
-            self._fit_scanner_diagnostic_column()
-        if hasattr(self, "detail_table") and self.detail_table.model() is not None:
-            self._fit_detail_table_columns()
+        self.sub_card_stats.setText("選取股票後查看分點買賣與訊號原因。")
 
     def _fit_scanner_diagnostic_column(self):
         model = self.scanner_table.model()
@@ -860,12 +950,6 @@ class SmartMoneyFlowView(QWidget):
             self._scanner_width_cache = None
             return
 
-        concentration_col = 3
-        semantic_col = 4
-        diagnostic_col = 5
-        badges_col = 6
-        trend_col = 7
-
         font_metrics = self.scanner_table.fontMetrics()
         (
             concentration_width,
@@ -873,28 +957,49 @@ class SmartMoneyFlowView(QWidget):
             badges_width,
             diagnostic_content_width,
         ) = self._scanner_column_content_widths(content_model, font_metrics)
-        trend_width = 190
-        self.scanner_table.setColumnWidth(concentration_col, concentration_width)
-        self.scanner_table.setColumnWidth(semantic_col, semantic_width)
-        self.scanner_table.setColumnWidth(badges_col, badges_width)
-        self.scanner_table.setColumnWidth(trend_col, trend_width)
-
-        left_and_middle_width = sum(
-            self.scanner_table.columnWidth(col)
-            for col in range(model.columnCount())
-            if col != diagnostic_col
+        widths = (
+            max(52, font_metrics.horizontalAdvance("100.0*") + 20),
+            max(120, font_metrics.horizontalAdvance("2330 台積電") + 24),
+            max(100, font_metrics.horizontalAdvance("淨買賣超") + 26),
+            concentration_width, semantic_width, diagnostic_content_width, badges_width, 140,
         )
-        viewport_width = max(0, self.scanner_table.viewport().width() - 18)
-        diagnostic_available_width = max(220, viewport_width - left_and_middle_width)
-        diagnostic_width = min(diagnostic_content_width, diagnostic_available_width)
-        self.scanner_table.setColumnWidth(diagnostic_col, diagnostic_width)
-
-        total_column_width = sum(
-            self.scanner_table.columnWidth(col)
-            for col in range(model.columnCount())
+        self._fit_result_columns(
+            self.scanner_table, widths, core=(0, 1, 2), optional=(3, 4, 7, 6, 5), compact_columns=(3, 4),
         )
-        preferred_table_width = total_column_width + 24
-        self.scanner_table.setMaximumWidth(max(920, preferred_table_width))
+
+    def _fit_branch_table_columns(self) -> None:
+        if self.branch_table.isHidden() or self.branch_table.model() is None:
+            return
+        metrics = self.branch_table.fontMetrics()
+        lot_width = max(88, metrics.horizontalAdvance("買進張數") + 22)
+        widths = (max(106, lot_width), max(150, metrics.horizontalAdvance("2330 台積電") + 24),
+                  lot_width, lot_width, 150, 150)
+        self._fit_result_columns(
+            self.branch_table, widths, core=(0, 1, 2, 3), optional=(5, 4),
+            grow=(2, 4, 1, 1, 1, 2),
+        )
+
+    def _fit_result_columns(self, table, widths, *, core, optional, compact_columns=(), grow=None) -> None:
+        mode = self.density_combo.currentData()
+        available = max(0, table.viewport().width() - 2)
+        visible = set(core)
+        used = sum(widths[col] for col in core)
+        candidates = compact_columns if mode == "compact" else optional
+        for col in candidates:
+            if mode == "full" or used + widths[col] <= available:
+                visible.add(col)
+                used += widths[col]
+        grow = grow or tuple(int(col == 1) for col in range(len(widths)))
+        weight = sum(grow[col] for col in visible)
+        extra = max(available - used, 0)
+        for col, base in enumerate(widths):
+            hidden = col not in visible
+            if table.isColumnHidden(col) != hidden:
+                table.setColumnHidden(col, hidden)
+            if not hidden:
+                width = base + extra * grow[col] // weight
+                if table.columnWidth(col) != width:
+                    table.setColumnWidth(col, width)
 
     def _scanner_column_content_widths(
         self, model, font_metrics
@@ -915,7 +1020,7 @@ class SmartMoneyFlowView(QWidget):
                     model, 3, minimum=54, maximum=70, padding=18
                 ),
                 self._fit_text_column_width(
-                    model, 4, minimum=66, maximum=86, padding=18
+                    model, 4, minimum=80, maximum=132, padding=24
                 ),
                 self._fit_badges_column_width(model, 6, font_metrics),
                 self._fit_text_column_width(
@@ -930,7 +1035,8 @@ class SmartMoneyFlowView(QWidget):
         font_metrics = self.scanner_table.fontMetrics()
         header_text = str(model.headerData(column, Qt.Horizontal) or "")
         content_width = font_metrics.horizontalAdvance(header_text) + padding
-        for row in range(model.rowCount()):
+        row_count = model.rowCount()
+        for row in range(0, row_count, max(1, (row_count + 95) // 96)):
             text = str(model.data(model.index(row, column), Qt.DisplayRole) or "")
             content_width = max(content_width, font_metrics.horizontalAdvance(text) + padding)
         return min(max(content_width, minimum), maximum)
@@ -938,7 +1044,8 @@ class SmartMoneyFlowView(QWidget):
     def _fit_badges_column_width(self, model, column: int, font_metrics) -> int:
         header_text = str(model.headerData(column, Qt.Horizontal) or "")
         content_width = font_metrics.horizontalAdvance(header_text) + 24
-        for row in range(model.rowCount()):
+        row_count = model.rowCount()
+        for row in range(0, row_count, max(1, (row_count + 95) // 96)):
             badges = model.data(model.index(row, column), ROLE_BADGES) or []
             if not badges:
                 continue
@@ -950,27 +1057,17 @@ class SmartMoneyFlowView(QWidget):
         return min(max(content_width, 128), 280)
 
     def _drill_down_branch_from_detail(self, index):
-        if not index.isValid() or self.detail_table.model() is None:
-            return
-        model = self.detail_table.model()
-        if not hasattr(model, "getDataFrame"):
-            return
-        df = model.getDataFrame()
-        if index.row() >= len(df) or "分點名稱" not in df.columns:
+        branch = self._detail_model.get_row(index)
+        if branch is None:
             return
 
-        branch_name = str(df.iloc[index.row()].get("分點名稱", "")).strip()
-        if not branch_name:
-            return
-
-        match_idx = self.branch_combo.findText(branch_name)
+        match_idx = self.branch_combo.findData(branch.branch_system_key)
         if match_idx < 0:
-            QMessageBox.warning(self, "找不到分點", f"分點追蹤清單中找不到「{branch_name}」。")
+            QMessageBox.warning(self, "找不到分點", f"追蹤清單中找不到「{branch.branch_display_name}」。")
             return
 
-        self.tab_widget.setCurrentIndex(1)
         self.branch_combo.setCurrentIndex(match_idx)
-        self._on_branch_changed()
+        self.tab_widget.setCurrentIndex(1)
 
     def _period_display_label(self, period):
         return {
@@ -1001,10 +1098,36 @@ class SmartMoneyFlowView(QWidget):
         previous_query = self._dashboard_query_label(
             self._dashboard_period, self._dashboard_scope
         )
+        dates = getattr(snapshot, "selected_trading_dates", ()) or ()
+        data_date = dates[-1].isoformat() if dates else "無可用資料日"
         return (
             f"畫面仍顯示前次成功結果「{previous_query}」"
-            f"（資料日：{snapshot.as_of_date.isoformat()}）"
+            f"（資料日：{data_date}）"
         )
+
+    def _set_dashboard_status(self, message: str, error: str = "", *, complete: bool = False) -> None:
+        snapshot = self._dashboard_snapshot
+        headline = message
+        diagnostic = f"{message}：{error}" if error else message
+        if snapshot is not None:
+            brief, evidence = self._dashboard_coverage_summary(snapshot)
+            if complete:
+                query = self._dashboard_query_label(self._dashboard_period, self._dashboard_scope)
+                headline = brief
+                diagnostic = f"{diagnostic}｜{query}｜{evidence}"
+            else:
+                headline = f"{message}｜保留前次｜{brief}"
+                diagnostic = (
+                    f"{diagnostic}｜目前選擇「{self._current_dashboard_query_label()}」；"
+                    f"{self._retained_dashboard_notice()}\n{evidence}"
+                )
+            warnings = getattr(snapshot, "warnings", ())
+            if warnings:
+                diagnostic += "\n" + "\n".join(warnings)
+        self.load_status_label.setText(headline)
+        self.load_status_label.setToolTip(diagnostic)
+        self.load_status_label.setAccessibleDescription(diagnostic)
+        self._layout_status_summary()
 
     def _refresh_data(self):
         try:
@@ -1012,26 +1135,12 @@ class SmartMoneyFlowView(QWidget):
         except Exception as exc:
             # Do not start a request with the workstation's local date. Keep an
             # already-rendered snapshot intact, but make the failed refresh clear.
-            previous = self._workers.get("dashboard")
-            if previous is not None:
-                previous.cancel(cooperative=True, wait=False)
-                self._retired_workers.append(previous)
-            self._request_ids["dashboard"] += 1
-            self._workers.pop("dashboard", None)
+            self._cancel_request("dashboard")
             self.refresh_btn.setEnabled(True)
             self.period_combo.setEnabled(True)
-            self.scope_combo.setEnabled(True)
+            self.scope_combo.setEnabled(self.tab_widget.currentIndex() == 0)
             detail = str(exc).strip().splitlines()
-            retained_notice = self._retained_dashboard_notice()
-            retained_suffix = (
-                f"｜目前選擇「{self._current_dashboard_query_label()}」；{retained_notice}"
-                if retained_notice
-                else ""
-            )
-            self.load_status_label.setText(
-                f"主力資料日期無法取得：{detail[0] if detail else type(exc).__name__}"
-                f"{retained_suffix}"
-            )
+            self._set_dashboard_status("主力資料日期無法取得", detail[0] if detail else type(exc).__name__)
             return
 
         query = BrokerFlowDashboardQuery(
@@ -1043,14 +1152,12 @@ class SmartMoneyFlowView(QWidget):
         self.refresh_btn.setEnabled(False)
         self.period_combo.setEnabled(False)
         self.scope_combo.setEnabled(False)
-        retained_notice = self._retained_dashboard_notice()
-        loading_status = "主力資料更新中…" if retained_notice else "主力資料載入中…"
-        retained_suffix = (
-            f"｜目前選擇「{self._current_dashboard_query_label()}」；{retained_notice}"
-            if retained_notice
-            else ""
+        self._set_dashboard_status(
+            "主力資料更新中…" if self._dashboard_snapshot is not None else "主力資料載入中…"
         )
-        self.load_status_label.setText(f"{loading_status}{retained_suffix}")
+        if not self._scanner_has_result:
+            self.scanner_empty_state.title_label.setText("正在掃描分點資料")
+            self.scanner_empty_state.body_label.setText("完成後即可搜尋股票並查看分點明細。")
         self._start_request(
             "dashboard",
             lambda: self.flow_service.load_dashboard_snapshot(query),
@@ -1059,12 +1166,15 @@ class SmartMoneyFlowView(QWidget):
             ),
         )
 
-    def _start_request(self, kind, task, on_success):
-        previous = self._workers.get(kind)
-        if previous is not None:
-            previous.cancel(cooperative=True, wait=False)
-            self._retired_workers.append(previous)
+    def _cancel_request(self, kind) -> None:
         self._request_ids[kind] += 1
+        previous = self._workers.pop(kind, None)
+        if previous is not None:
+            self._retired_workers.append(previous)
+            previous.cancel(cooperative=True, wait=False)
+
+    def _start_request(self, kind, task, on_success):
+        self._cancel_request(kind)
         request_id = self._request_ids[kind]
         worker = self._task_worker_factory(task)
         self._workers[kind] = worker
@@ -1098,24 +1208,20 @@ class SmartMoneyFlowView(QWidget):
         if kind == "dashboard":
             self.refresh_btn.setEnabled(True)
             self.period_combo.setEnabled(True)
-            self.scope_combo.setEnabled(True)
+            self.scope_combo.setEnabled(self.tab_widget.currentIndex() == 0)
 
     def _show_request_error(self, kind, message):
         error_lines = str(message).strip().splitlines()
         error_summary = error_lines[0] if error_lines else "未知錯誤"
         if kind == "dashboard":
-            retained_notice = self._retained_dashboard_notice()
-            action = "更新" if retained_notice else "載入"
-            retained_suffix = (
-                f"｜目前選擇「{self._current_dashboard_query_label()}」；{retained_notice}"
-                if retained_notice
-                else ""
-            )
-            self.load_status_label.setText(
-                f"主力資料{action}失敗：{error_summary}{retained_suffix}"
-            )
+            action = "更新" if self._dashboard_snapshot is not None else "載入"
+            self._set_dashboard_status(f"主力資料{action}失敗", error_summary)
+            if not self._scanner_has_result:
+                self.scanner_empty_state.title_label.setText("分點資料暫時無法載入")
+                self.scanner_empty_state.body_label.setText("可按「開始掃描」重試。")
             return
         if kind == "branch":
+            self._branch_selection_key = None
             context = self._branch_request_context
             if context is None:
                 prefix = "分點追蹤"
@@ -1130,7 +1236,7 @@ class SmartMoneyFlowView(QWidget):
             return
         if kind == "detail":
             self._clear_stock_detail()
-            self.detail_label.setText("分點買賣明細 (BRANCH DRILL-DOWN)")
+            self.detail_label.setText("分點買賣明細")
             stock_code = self._requested_stock_code or "目前選取股票"
             as_of_date = (
                 self._dashboard_as_of_date.isoformat()
@@ -1142,7 +1248,7 @@ class SmartMoneyFlowView(QWidget):
             )
             self.detail_status_label.setToolTip(str(message).strip())
             return
-        self.load_status_label.setText(f"載入失敗：{error_summary}")
+        self._set_dashboard_status("載入失敗", error_summary)
 
     def _apply_dashboard_snapshot(self, snapshot, *, scope=None):
         self._dashboard_snapshot = snapshot
@@ -1159,57 +1265,45 @@ class SmartMoneyFlowView(QWidget):
             semantics_by_code=snapshot.semantics_by_code,
         )
         current_branch = self.branch_combo.currentData()
-        self.branch_combo.blockSignals(True)
-        self.branch_combo.clear()
-        selected_index = 0
-        for index, (system_key, display_name) in enumerate(snapshot.tracked_branches):
-            self.branch_combo.addItem(display_name, system_key)
-            if system_key == current_branch:
-                selected_index = index
-        if snapshot.tracked_branches:
-            self.branch_combo.setCurrentIndex(selected_index)
-        self.branch_combo.blockSignals(False)
+        with QSignalBlocker(self.branch_combo):
+            self.branch_combo.clear()
+            selected_index = 0
+            for index, (system_key, display_name) in enumerate(snapshot.tracked_branches):
+                self.branch_combo.addItem(display_name, system_key)
+                if system_key == current_branch:
+                    selected_index = index
+            if snapshot.tracked_branches:
+                self.branch_combo.setCurrentIndex(selected_index)
         self._data_loaded = True
-        query_label = self._dashboard_query_label(
-            self._dashboard_period, self._dashboard_scope
-        )
-        coverage = self._dashboard_coverage_summary(snapshot)
-        selected_trading_dates = tuple(
-            getattr(snapshot, "selected_trading_dates", ()) or ()
-        )
-        latest_data_date = (
-            selected_trading_dates[-1].isoformat()
-            if selected_trading_dates
-            else "無可用資料日"
-        )
-        self.load_status_label.setText(
-            f"主力資料完成｜{query_label}｜資料日 {latest_data_date}｜"
-            f"{coverage}｜來源品質 {snapshot.quality}"
-        )
+        self._set_dashboard_status("主力資料完成", complete=True)
+        self._reset_branch_tracker()
         self._on_branch_changed()
 
         if self._requested_stock_code:
             self.select_stock(self._requested_stock_code)
 
     @staticmethod
-    def _dashboard_coverage_summary(snapshot) -> str:
+    def _dashboard_coverage_summary(snapshot) -> tuple[str, str]:
         expected_dates = {"day": 1, "week": 5, "month": 20}.get(
             str(getattr(snapshot, "period", ""))
         )
         selected_dates = tuple(getattr(snapshot, "selected_trading_dates", ()) or ())
         expected_label = str(expected_dates) if expected_dates is not None else "未知"
-        date_coverage = f"交易日涵蓋 {len(selected_dates)}/{expected_label}"
+        data_date = selected_dates[-1].isoformat() if selected_dates else "無可用資料日"
+        coverage = f"資料日 {data_date}｜交易日涵蓋 {len(selected_dates)}/{expected_label}"
+        brief = f"{coverage}｜來源品質 {snapshot.quality}｜市場分母未知"
         if selected_dates:
-            date_coverage += (
+            coverage += (
                 f"（{selected_dates[0].isoformat()} 至 "
                 f"{selected_dates[-1].isoformat()}）"
             )
-        return (
-            f"{date_coverage}｜來源列 {int(getattr(snapshot, 'source_event_row_count', 0))}"
+        evidence = (
+            f"{coverage}｜來源列 {int(getattr(snapshot, 'source_event_row_count', 0))}"
             f"／證券 {int(getattr(snapshot, 'source_stock_count', 0))}"
             f"／分點 {int(getattr(snapshot, 'source_branch_count', 0))}；"
-            "市場完整證券與分點分母未知"
+            f"市場完整證券與分點分母未知｜來源品質 {snapshot.quality}"
         )
+        return brief, evidence
 
     def _on_scanner_selection_changed(self):
         if self._dashboard_as_of_date is None:
@@ -1223,8 +1317,10 @@ class SmartMoneyFlowView(QWidget):
         if not signal:
             return
         self._requested_stock_code = signal.stock_code
+        self._render_stock_summary(signal)
+        self._load_stock_detail(signal.stock_code)
 
-        # 1. 更新股票摘要卡片
+    def _render_stock_summary(self, signal) -> None:
         self.sub_card_title.setText(f"{signal.stock_name} ({signal.stock_code})")
 
         warning_html = ""
@@ -1234,31 +1330,33 @@ class SmartMoneyFlowView(QWidget):
         stats_html = warning_html + (
             f"<span style='color:#94a3b8;'>主力分數：</span><b><font color='#ffffff'>{signal.smart_money_score:.1f}</font></b>"
             f" &nbsp;&nbsp;|&nbsp;&nbsp; "
-            f"<span style='color:#94a3b8;'>籌碼集中度：</span><b><font color='#ffffff'>{signal.branch_concentration:.0%}</font></b><br/>"
+            f"<span style='color:#94a3b8;'>籌碼集中度：</span><b><font color='#ffffff'>{signal.branch_concentration:.0%}</font></b>"
         )
         if signal.explainable_reasons:
-            stats_html += "<br/><b><span style='color:#3b82f6;'>訊號解析原因：</span></b><br/>"
-            for reason in signal.explainable_reasons:
-                stats_html += f"• {reason}<br/>"
+            reasons = [escape(str(reason)) for reason in signal.explainable_reasons]
+            heading = "<b><span style='color:#75cdf5;'>訊號原因</span></b>"
+            if self._smart_money_narrow:
+                stats_html += f"<br/>{heading}　" + " · ".join(reasons)
+            else:
+                stats_html += f"<br/><br/>{heading}<br/>" + "<br/>".join(f"• {reason}" for reason in reasons)
         self.sub_card_stats.setText(stats_html)
 
-        # 2. 載入 Detail
-        period = self._get_current_period_val()
+    def _load_stock_detail(self, stock_code: str) -> None:
         as_of_date = self._dashboard_as_of_date
-        dashboard_snapshot = self._dashboard_snapshot
+        if as_of_date is None:
+            return
+        period = self._dashboard_period or self._get_current_period_val()
         self._clear_stock_detail()
-        self.detail_label.setText("分點買賣明細 (BRANCH DRILL-DOWN)｜載入中…")
+        self.detail_label.setText("分點買賣明細｜載入中…")
+        self.detail_label.show()
         self.detail_status_label.setText(
-            f"{signal.stock_code}｜資料日 {as_of_date.isoformat()}｜"
-            "分點明細載入中…"
+            f"{stock_code}｜資料日 {as_of_date.isoformat()}｜分點明細載入中…"
         )
         self.detail_status_label.setToolTip("")
-        detail_task = self._stock_detail_task(
-            signal.stock_code, period, as_of_date, dashboard_snapshot
-        )
+        self.detail_status_label.show()
         self._start_request(
             "detail",
-            detail_task,
+            self._stock_detail_task(stock_code, period, as_of_date, self._dashboard_snapshot),
             self._apply_stock_detail,
         )
 
@@ -1284,41 +1382,10 @@ class SmartMoneyFlowView(QWidget):
         return lambda: loader(stock_code, period, as_of_date)
 
     def _apply_stock_detail(self, snapshot):
-        self.detail_label.setText("分點買賣明細 (BRANCH DRILL-DOWN)")
+        self.detail_label.setText("分點買賣明細")
         details = snapshot.rows
-
-        # 先按淨買賣超數值進行數值排序 (None 視為極小)
-        details_sorted = sorted(
-            details,
-            key=lambda x: x.total_net_qty if x.total_net_qty is not None else -99999999,
-            reverse=True
-        )
-
-        data = []
-        for d in details_sorted:
-            if d.usable_event_count == 0:
-                buy_val = "—"
-                sell_val = "—"
-                net_val = "不可用"
-            else:
-                if d.has_estimated_lots:
-                    buy_val = f"{d.total_buy_qty:,}*(估)" if d.total_buy_qty is not None else "—"
-                    sell_val = f"{d.total_sell_qty:,}*(估)" if d.total_sell_qty is not None else "—"
-                    net_val = f"{d.total_net_qty:+,}*(估)" if d.total_net_qty is not None else "0*(估)"
-                else:
-                    buy_val = f"{d.total_buy_qty:,}" if d.total_buy_qty is not None else "—"
-                    sell_val = f"{d.total_sell_qty:,}" if d.total_sell_qty is not None else "—"
-                    net_val = f"{d.total_net_qty:+,}" if d.total_net_qty is not None else "0"
-
-            data.append({
-                '分點名稱': d.branch_display_name,
-                '買進張數': buy_val,
-                '賣出張數': sell_val,
-                '淨買賣超': net_val
-            })
-
-        df_detail = pd.DataFrame(data) if data else pd.DataFrame(columns=['分點名稱', '買進張數', '賣出張數', '淨買賣超'])
-        self.detail_table.setModel(PandasTableModel(df_detail))
+        self._detail_model.set_rows(details)
+        self.detail_table.setVisible(bool(details))
         self._fit_detail_table_columns()
         status_prefix = (
             f"{snapshot.stock_code}｜資料日 {snapshot.as_of_date.isoformat()}｜品質 {snapshot.quality}"
@@ -1326,6 +1393,8 @@ class SmartMoneyFlowView(QWidget):
         self.detail_status_label.setToolTip("\n".join(snapshot.warnings))
         if details:
             self.detail_status_label.setText(f"{status_prefix}｜{len(details)} 個分點")
+            if self._smart_money_narrow:
+                self._detail_reveal_timer.start(0)
         elif snapshot.quality in {"missing", "unavailable"}:
             self.detail_status_label.setText(
                 f"{status_prefix}｜來源資料不可用，無法確認是否有分點交易"
@@ -1338,72 +1407,71 @@ class SmartMoneyFlowView(QWidget):
             self.detail_status_label.setText(f"{status_prefix}｜本次沒有可呈現的分點資料")
 
     def _clear_stock_detail(self):
-        self.detail_table.setModel(
-            PandasTableModel(
-                pd.DataFrame(columns=['分點名稱', '買進張數', '賣出張數', '淨買賣超'])
-            )
-        )
+        self._detail_reveal_timer.stop()
+        self._detail_scroll_pending = False
+        if self.splitter.minimumHeight():
+            self.splitter.setMinimumHeight(0)
+        self._detail_model.set_rows(())
+        self.detail_table.hide()
 
     def _fit_detail_table_columns(self):
-        model = self.detail_table.model()
-        if model is None or model.columnCount() == 0:
+        if self.detail_table.isHidden():
             return
+        viewport_width = max(0, self.detail_table.viewport().width() - 2)
+        metrics = self.detail_table.fontMetrics()
+        base_widths = (96, 76, 76, 128)
+        widths = [
+            max(base, metrics.horizontalAdvance(header) + 18)
+            for base, header in zip(base_widths, self._detail_model.HEADERS)
+        ]
+        extra = max(0, viewport_width - sum(widths))
+        widths[0] += extra * 2 // 3
+        widths[3] += extra - extra * 2 // 3
+        changed = False
+        for column, width in enumerate(widths):
+            if self.detail_table.columnWidth(column) != width:
+                self.detail_table.setColumnWidth(column, width)
+                changed = True
+        if changed:
+            self.detail_table.updateGeometries()
 
-        header = self.detail_table.horizontalHeader()
-        header.setStretchLastSection(False)
-        header.setSectionResizeMode(QHeaderView.Interactive)
+    def _set_branch_model(self, rows) -> None:
+        previous = self.branch_table.model()
+        model = BranchTrackerTableModel(list(rows), self.branch_table)
+        self.branch_table.setModel(model)
+        if previous is not None:
+            previous.deleteLater()
+        self.branch_table.horizontalHeader().setSectionResizeMode(QHeaderView.Interactive)
+        self.branch_table.setVisible(bool(rows))
+        self._fit_branch_table_columns()
 
-        viewport_width = max(0, self.detail_table.viewport().width() - 18)
-        if viewport_width <= 0:
-            return
-
-        column_count = min(model.columnCount(), 4)
-        font_metrics = self.detail_table.fontMetrics()
-        minimums = [98, 56, 56, 128]
-        paddings = [16, 12, 12, 56]
-        desired_widths = []
-        for col in range(column_count):
-            header_text = str(model.headerData(col, Qt.Horizontal) or "")
-            content_width = font_metrics.horizontalAdvance(header_text) + paddings[col]
-            for row in range(model.rowCount()):
-                text = str(model.data(model.index(row, col), Qt.DisplayRole) or "")
-                content_width = max(content_width, font_metrics.horizontalAdvance(text) + paddings[col])
-            desired_widths.append(max(minimums[col], content_width))
-
-        total_desired = sum(desired_widths)
-        if total_desired < viewport_width:
-            extra = viewport_width - total_desired
-            weights = [2, 1, 1, 3]
-            total_weight = sum(weights[:column_count])
-            widths = [
-                desired_widths[col] + int(extra * weights[col] / total_weight)
-                for col in range(column_count)
-            ]
-            widths[-1] += viewport_width - sum(widths)
-        else:
-            widths = desired_widths
-            overflow = total_desired - viewport_width
-            for col in (0, 1, 2, 3):
-                if col >= column_count or overflow <= 0:
-                    break
-                reducible = max(0, widths[col] - minimums[col])
-                reduction = min(reducible, overflow)
-                widths[col] -= reduction
-                overflow -= reduction
-
-        for col, width in enumerate(widths):
-            self.detail_table.setColumnWidth(col, max(48, width))
+    def _reset_branch_tracker(self) -> None:
+        self._cancel_request("branch")
+        self._branch_selection_key = None
+        self._branch_request_context = None
+        self._set_branch_model(())
+        self.branch_status_label.setToolTip("")
+        self.branch_status_label.setText(
+            "選取分點後可查看其買賣超股票。"
+            if self.branch_combo.count() else "此快照未提供可追蹤分點。"
+        )
 
     def _on_branch_changed(self):
         branch_key = self.branch_combo.currentData()
-        if not branch_key or self._dashboard_as_of_date is None:
+        if (
+            self.tab_widget.currentIndex() != 1
+            or not branch_key
+            or self._dashboard_as_of_date is None
+            or branch_key == self._branch_selection_key
+        ):
             return
 
-        period = self._get_current_period_val()
+        period = self._dashboard_period or self._get_current_period_val()
         as_of_date = self._dashboard_as_of_date
         branch_name = self.branch_combo.currentText()
+        self._branch_selection_key = branch_key
         self._branch_request_context = (branch_name, period, as_of_date)
-        self.branch_table.setModel(BranchTrackerTableModel([]))
+        self._set_branch_model(())
         self.branch_status_label.setToolTip("")
         self.branch_status_label.setText(
             f"{branch_name}｜{self._period_display_label(period)}｜"
@@ -1411,33 +1479,18 @@ class SmartMoneyFlowView(QWidget):
         )
         self._start_request(
             "branch",
-            lambda: self.flow_service.load_branch_tracker(
-                branch_key, period, as_of_date
-            ),
+            lambda: self.flow_service.load_branch_tracker(branch_key, period, as_of_date),
             self._apply_branch_tracker,
         )
 
     def _apply_branch_tracker(self, snapshot):
         branch_flows = snapshot.rows
-
-        self.branch_model = BranchTrackerTableModel(branch_flows)
-        self.branch_table.setModel(self.branch_model)
-
-        # 調整欄寬
-        branch_header = self.branch_table.horizontalHeader()
-        branch_header.setStretchLastSection(False)
-        branch_header.setSectionResizeMode(QHeaderView.Interactive)
-        self.branch_table.setColumnWidth(0, 110) # 淨量分數
-        self.branch_table.setColumnWidth(1, 160) # 股票
-        self.branch_table.setColumnWidth(2, 90)  # 買進
-        self.branch_table.setColumnWidth(3, 90)  # 賣出
-        self.branch_table.setColumnWidth(4, 200) # Badges
-        self.branch_table.setColumnWidth(5, 150) # Sparkline
+        self._set_branch_model(branch_flows)
         self.branch_status_label.setToolTip("\n".join(snapshot.warnings))
         self.branch_status_label.setText(
             f"{self.branch_combo.currentText()}｜{self._period_display_label(snapshot.period)}｜"
             f"資料日 {snapshot.as_of_date.isoformat()}｜{snapshot.quality}｜"
-            f"{len(branch_flows)} 檔"
+            + (f"{len(branch_flows)} 檔" if branch_flows else "沒有可顯示的股票資料")
         )
 
     def _add_to_watchlist(self):
@@ -1469,7 +1522,7 @@ class SmartMoneyFlowView(QWidget):
                 QMessageBox.critical(self, "錯誤", f"加入觀察清單失敗：\n{str(e)}")
 
     def load_data_if_needed(self):
-        if not self._data_loaded:
+        if not self._data_loaded and "dashboard" not in self._workers:
             self._refresh_data()
 
     @staticmethod
@@ -1497,6 +1550,7 @@ class SmartMoneyFlowView(QWidget):
         stock_code = str(stock_code).strip()
         if not stock_code:
             return
+        self.tab_widget.setCurrentIndex(0)
         self._requested_stock_code = stock_code
         self.load_data_if_needed()
         if self._dashboard_as_of_date is None:
@@ -1505,7 +1559,6 @@ class SmartMoneyFlowView(QWidget):
         if source_model is None:
             return
 
-        stock_code = str(stock_code).strip()
         row_idx = -1
         for r in range(source_model.rowCount()):
             sig = source_model.get_signal_at(r)
@@ -1524,31 +1577,14 @@ class SmartMoneyFlowView(QWidget):
                 )
             selection_model = self.scanner_table.selectionModel()
             if selection_model and view_index.isValid():
-                selection_model.select(
-                    view_index,
-                    QItemSelectionModel.ClearAndSelect | QItemSelectionModel.Rows
-                )
+                with QSignalBlocker(selection_model):
+                    selection_model.setCurrentIndex(
+                        view_index, QItemSelectionModel.ClearAndSelect | QItemSelectionModel.Rows,
+                    )
                 self.scanner_table.scrollTo(view_index)
                 self._on_scanner_selection_changed()
         else:
             self.scanner_table.clearSelection()
             self.sub_card_title.setText(stock_code)
-            self.sub_card_stats.setText("此股票未列入目前掃描榜；未提供榜單分數，仍可查看分點資料。")
-            self._clear_stock_detail()
-            self.detail_label.setText("分點買賣明細 (BRANCH DRILL-DOWN)｜載入中…")
-            self.detail_status_label.setText(
-                f"{stock_code}｜資料日 {self._dashboard_as_of_date.isoformat()}｜"
-                "分點明細載入中…"
-            )
-            self.detail_status_label.setToolTip("")
-            period = self._get_current_period_val()
-            as_of_date = self._dashboard_as_of_date
-            dashboard_snapshot = self._dashboard_snapshot
-            detail_task = self._stock_detail_task(
-                stock_code, period, as_of_date, dashboard_snapshot
-            )
-            self._start_request(
-                "detail",
-                detail_task,
-                self._apply_stock_detail,
-            )
+            self.sub_card_stats.setText("此股票在目前榜單範圍外，可查看分點明細。")
+            self._load_stock_detail(stock_code)

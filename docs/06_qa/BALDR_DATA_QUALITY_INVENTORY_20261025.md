@@ -1,5 +1,13 @@
 # Baldr 本機資料品質唯讀盤點（2026-10-25）
 
+### 2026-11-23 綜合選股的月營收逐列品質
+
+正式表唯讀 as-of 診斷以 2026-11-23 為決策日，1,870 個代碼中 1,835 個當期及去年同期可計算、7 個當期或比較期為 degraded、28 個未知；期別與分母限定於該次診斷，不代表全部歷史 degraded 股票數。綜合選股以正式 `available_date` 選期、排除 degraded，並分開呈現保存研究快照與正式來源；Owner 核准技術資料 T+1 09:00 可得為研究假設，日曆未核實或時間未到不套用。全量指定 pytest 218 passed，更新頁 QA 24 passed／4 skipped；歷史 PIT、真人 UAT 與訓練母體排除尚未完成。正式資料無回寫。詳細原始證據與狀態見本機 `output/tasks/screener-lenses-20261123/`。
+
+隔離研究訓練現可明選逐日 T+1 母體，單月口徑的同次唯讀診斷為 1,863 observed 可用、7 degraded、0 unknown；這與上段要求去年同期的 YoY 診斷分母相同、計算資格不同。交易日判定使用 `OfficialTradingCalendar` 的市場指數 DB 證據及週末規則；年度官方日曆證據本次未提供，trace 如實保留。合成收據搭配實際研究 learner 已驗來源時間、排除與 lineage；不等於正式 ML 訓練、歷史 PIT 或真實資料模型驗收。
+
+正式月營收唯讀多日 session 的限域診斷涵蓋 1,870 檔、200 個曆日，因來源變化僅需 11 次完整投影，另對 5 個日期在同一交易內逐日重讀一致，耗時 11.1 秒；合成 WAL 並發測試確認讀取期間外部更新不會混入同批。此效能與一致性結果不證明當時數值版本可用或歷史 PIT。另查 `observed` 列有 3,688 筆本機建立日期晚於 `available_date`；Owner 已授權 `available_date` 作研究口徑，這個授權不等於正式歷史 PIT 實證。
+
 <a id="2026-10-26-mops-q2-announcement-event-pit-projection"></a>
 
 ### 2026-10-26 MOPS Q2 公告事件到季報候選 PIT 日期投影

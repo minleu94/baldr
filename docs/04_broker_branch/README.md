@@ -6,6 +6,7 @@
 
 ## 目前安全狀態與操作入口
 
+- 市場分析的「券商分點買賣超」可依個股或分點檢視已追蹤來源。買賣超零軸、張數品質及資料涵蓋的判讀見[市場研究操作手冊](../07_guides/manuals/DATA_AND_MARKET_RESEARCH.md#券商分點買賣超)。
 - **[手動整合檢查指南（停止執行）](BROKER_BRANCH_TESTING_AND_TROUBLESHOOTING.md)**：本頁是安全導引；2025 年長篇指南已封存。
   - 三支 `tests/scripts/` 手動整合腳本仍暫停：`project_root` 指向 `tests/`，腳本會連網並可能寫入 `DATA_ROOT`，全分點腳本使用 `force_all=True`。它們不是預設 pytest。修正 root 並確認隔離 `DATA_ROOT` 前請勿執行。分類看 [tests_readme](../07_guides/tests_readme.md)，現行操作看 [APPLICATION_MANUAL](../07_guides/APPLICATION_MANUAL.md)。
 

@@ -1,5 +1,11 @@
 # 月營收全用途研究管線（後繼 Source）
 
+綜合選股另外唯讀正式月營收的逐列品質與 `available_date`，以決策日時點最新可得月份及去年同期計算；不同期別的既有研究快照仍分開顯示。當期或比較期 degraded 排除；啟用年增率門檻時需兩期 observed 才能計算。Owner 核准 T+1 09:00 是研究時間假設，不修改來源、回填或歷史 PIT 資格。現況自然結果的隔離研究訓練入口可明選此逐日母體；既有正式訓練母體尚未接線。操作見[綜合選股](APPLICATION_MANUAL.md)。
+
+工程端可用 `app_module.owner_research_training_fit.fit_owner_t_plus_one_natural_research_from_database`，提供正式月營收資料庫、交易日曆、完整樣本及可重新核驗的自然結果收據；入口會依樣本建立各日母體，以單一 SQLite 唯讀交易固定來源，讀取完成後才設定評估時間，並選擇 `observed_monthly` 或 `observed_yoy`。也可先以 `app_module.owner_research_training_universe.read_owner_research_training_universes` 固定逐日母體，再交給 `fit_owner_t_plus_one_natural_research`；不同批次的來源不得混用。它不抓資料、不建立原始收據，也不啟用排程；日曆未知、樣本清冊不符、特徵來源日不符或原收據的特徵觀測晚於 09:00 時拒絕。資料庫實際讀取的開始與完成時間另行保存，評估時間早於讀取完成時拒絕，不把 Owner 假設的歷史決策時間當作本機捕獲時間。降級／未知列在擬合前排除；單月 observed 缺去年同期時不能用於 YoY。研究來源 lineage 會保留月營收逐列事實、日曆判定、每組排除及身分，並維持不具正式訓練、歷史 PIT 或晉升資格。
+
+獨立的 `app_module.owner_research_allocation_teacher.build_owner_research_teacher_targets` 可在建立配置研究共同標籤前，用完整候選清冊排除當日降級／未知股票；被排除股票若已在原持倉中則拒絕處理。該介面不核驗原始 outcome 收據、未接入正式 Portfolio assembler 或訓練輸出，使用前仍須由呼叫端核驗來源與整條資料流程。
+
 Owner 已授兩具名OpenData來源全部研究用途；此頁說明新Source的工程入口，不代表既有固定RC已包含，亦不代表全部金融Gate已通。實際範圍看[驗收](../06_qa/MONTHLY_REVENUE_FULL_SCOPE_ACCEPTANCE_20261021.md)，授權／單位／PIT契約看[全用途契約](../03_data/MONTHLY_REVENUE_FULL_SCOPE_CONTRACT.md)。Native停止保持，這些CLI不操作桌面或券商，不修改正式SQLite／資金／排程。
 
 依 2026-10-28 Owner 研究取用指示，不能只因 MOPS／TWSE／TPEx 端點條款或自動化授權尚未裁定，就停止明確要求的公開資料研究取用；此為執行流程指示，不代表來源接受或法律裁定。依一般公開存取方式取得原件並記錄 URL、擷取時間、response metadata、bytes 與 SHA。不得繞過登入、CAPTCHA 或其他技術存取限制。取得、公告 timestamp、數值版本橋、PIT 與下游 Gate 是分開狀態，依[全用途契約](../03_data/MONTHLY_REVENUE_FULL_SCOPE_CONTRACT.md#owner-研究取用指示2026-10-28)判讀。

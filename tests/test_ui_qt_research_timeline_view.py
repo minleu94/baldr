@@ -477,7 +477,10 @@ def test_auto_refresh_can_be_disabled_and_ready_emits_the_same_read_result():
 def test_select_entry_requires_exact_current_object_and_clears_filters():
     _app()
     target = _entry("report", "same-record", "本次保存判斷")
-    other = _entry("manual", "other-record", "另一筆研究")
+    other = replace(
+        _entry("manual", "other-record", "另一筆研究\n第二行保留於原文"),
+        recorded_at="2026-10-18T16:30:00+08:00",
+    )
     result = ResearchTimelineReadResult((target, other))
     view = ResearchTimelineView(_Reader(result), auto_refresh=False)
     view._receive(view._generation, result)
@@ -495,6 +498,8 @@ def test_select_entry_requires_exact_current_object_and_clears_filters():
     assert view.source_filter.currentData() == "all"
     assert view.stock_filter.text() == ""
     assert view.entries_table.rowCount() == 2
+    assert view.entries_table.group_days == {0: "2026-10-19（台北）", 1: "2026-10-18（台北）"}
+    assert view.entries_table.item(1, 3).text() == "另一筆研究"
     assert view._selected is target
     assert view.original_text.toPlainText() == "本次保存判斷"
     view.close()
@@ -720,4 +725,18 @@ def test_leaving_timeline_invalidates_response_for_same_selected_entry():
     assert not view.set_evidence_comparison(entry, comparison, expected_revision=revision)
     assert not view._comparison_loading
     assert view.compare_evidence_button.isEnabled()
+    view.close()
+
+
+def test_date_grouped_timeline_paint_event_renders_without_error():
+    application = _app()
+    entry = _entry("manual", "manual-paint", "繪製日期分組與摘要列")
+    result = ResearchTimelineReadResult((entry,))
+    view = ResearchTimelineView(_Reader(result), auto_refresh=False)
+    view.resize(900, 600)
+    view.show()
+    view._receive(view._generation, result)
+    application.processEvents()
+    pixmap = view.entries_table.viewport().grab()
+    assert not pixmap.isNull()
     view.close()

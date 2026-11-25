@@ -4,10 +4,11 @@ from __future__ import annotations
 
 from ui_qt.research_display import research_saved_time
 
+from datetime import datetime
 from typing import Any, Callable, Protocol
 
-from PySide6.QtCore import QSignalBlocker, QTimer, Qt, Signal
-from PySide6.QtGui import QColor
+from PySide6.QtCore import QModelIndex, QRect, QSignalBlocker, QTimer, Qt, Signal
+from PySide6.QtGui import QColor, QFont, QPainter, QPaintEvent
 from PySide6.QtWidgets import (
     QBoxLayout,
     QComboBox,
@@ -21,6 +22,8 @@ from PySide6.QtWidgets import (
     QPushButton,
     QSizePolicy,
     QSplitter,
+    QStyledItemDelegate,
+    QStyleOptionViewItem,
     QTableWidget,
     QTableWidgetItem,
     QToolButton,
@@ -50,6 +53,94 @@ _KIND_LABELS = {
     "report": "報告判斷",
     "theme": "題材研究",
 }
+
+
+class _TimelineEntryDelegate(QStyledItemDelegate):
+    def initStyleOption(self, option: QStyleOptionViewItem, index: QModelIndex) -> None:  # noqa: N802
+        super().initStyleOption(option, index)
+        if index.column() == 2 and option.text.endswith("（台北）"):
+            option.text = option.text[11:16]
+
+    def paint(self, painter: QPainter, option: QStyleOptionViewItem, index: QModelIndex) -> None:
+        table = self.parent()
+        assert isinstance(table, _DateGroupedTimeline)
+        entry_option = QStyleOptionViewItem(option)
+        head = table.group_height if index.row() in table.group_days else 0
+        tail = table.summary_height if table.isColumnHidden(3) else 0
+        entry_option.rect = option.rect.adjusted(0, head, 0, -tail)
+        super().paint(painter, entry_option, index)
+
+
+class _DateGroupedTimeline(QTableWidget):
+    """日期分組是一個視覺標頭，原列索引與選取身份保持一對一。"""
+
+    def __init__(self, parent: QWidget) -> None:
+        super().__init__(0, 4, parent)
+        self.group_days: dict[int, str] = {}
+        self.setItemDelegate(_TimelineEntryDelegate(self))
+        self.setShowGrid(False)
+
+    @property
+    def group_height(self) -> int:
+        return self.fontMetrics().height() + 9
+
+    @property
+    def summary_height(self) -> int:
+        return self.fontMetrics().height() + 5
+
+    def set_date_groups(self, groups: dict[int, str]) -> None:
+        self.group_days = groups
+        self._resize_grouped_rows()
+
+    def _resize_grouped_rows(self) -> None:
+        for row in range(self.rowCount()):
+            height = max(34, self.fontMetrics().height() + 12)
+            if row in self.group_days:
+                height += self.group_height
+            if self.isColumnHidden(3):
+                height += self.summary_height
+            self.setRowHeight(row, height)
+
+    def paintEvent(self, event: QPaintEvent) -> None:  # noqa: N802 - Qt 覆寫
+        super().paintEvent(event)
+        first = self.rowAt(max(0, event.rect().top()))
+        if first < 0:
+            return
+        painter = QPainter(self.viewport())
+        try:
+            painter.setClipRect(event.rect())
+            width = self.viewport().width()
+            for row in range(first, self.rowCount()):
+                top = self.rowViewportPosition(row)
+                if top > event.rect().bottom():
+                    break
+                day = self.group_days.get(row)
+                if day is not None:
+                    painter.save()
+                    band = QRect(0, top, width, self.group_height)
+                    painter.fillRect(band, QColor(MIDNIGHT_ANALYST.surface_3))
+                    painter.fillRect(QRect(0, top, 3, self.group_height), QColor(MIDNIGHT_ANALYST.accent))
+                    painter.setPen(QColor(MIDNIGHT_ANALYST.border))
+                    painter.drawLine(0, top + self.group_height - 1, width, top + self.group_height - 1)
+                    day_font = QFont(painter.font())
+                    day_font.setBold(True)
+                    painter.setFont(day_font)
+                    painter.setPen(QColor(MIDNIGHT_ANALYST.accent))
+                    painter.drawText(band.adjusted(10, 0, -8, 0), Qt.AlignVCenter, day)
+                    painter.restore()
+                summary = self.item(row, 3)
+                if self.isColumnHidden(3) and summary is not None:
+                    band = QRect(0, top + self.rowHeight(row) - self.summary_height, width, self.summary_height)
+                    selected = self.selectionModel()
+                    if selected is not None and selected.isRowSelected(row, QModelIndex()):
+                        painter.fillRect(band, self.palette().highlight())
+                        painter.setPen(self.palette().highlightedText().color())
+                    else:
+                        painter.setPen(QColor(MIDNIGHT_ANALYST.text_secondary))
+                    title = self.fontMetrics().elidedText(summary.text(), Qt.ElideRight, max(0, width - 20))
+                    painter.drawText(band.adjusted(10, 0, -8, 1), Qt.AlignVCenter, title)
+        finally:
+            painter.end()
 
 
 class ResearchTimelineReadPort(Protocol):
@@ -170,7 +261,7 @@ class ResearchTimelineView(QWidget):
         entries_title = QLabel("研究紀錄清單", entries_panel)
         entries_title.setObjectName("researchTimelineEntriesHeading")
         entries_layout.addWidget(entries_title)
-        self.entries_table = QTableWidget(0, 4, entries_panel)
+        self.entries_table = _DateGroupedTimeline(entries_panel)
         self.entries_table.setObjectName("researchTimelineEntries")
         self.entries_table.setHorizontalHeaderLabels(("來源", "股票", "保存時間", "原文摘要"))
         self.entries_table.setSelectionBehavior(QTableWidget.SelectRows)
@@ -182,7 +273,7 @@ class ResearchTimelineView(QWidget):
         header = self.entries_table.horizontalHeader()
         header.setSectionResizeMode(0, QHeaderView.ResizeMode.ResizeToContents)
         header.setSectionResizeMode(1, QHeaderView.ResizeMode.ResizeToContents)
-        self.entries_table.setColumnWidth(2, 175)
+        self.entries_table.setColumnWidth(2, 92)
         header.setStretchLastSection(True)
         entries_layout.addWidget(self.entries_table, 1)
         detail = QWidget(self.splitter)
@@ -435,6 +526,7 @@ class ResearchTimelineView(QWidget):
         # 詳情面板已完整顯示所選原文；中窄清單保留來源、股票與保存時間，
         # 不讓摘要欄把表格撐出水平捲軸。
         self.entries_table.setColumnHidden(3, compact_list)
+        self.entries_table._resize_grouped_rows()
         self._timeline_layout_mode = mode
 
     def resizeEvent(self, event: Any) -> None:  # noqa: N802 - Qt覆寫方法
@@ -603,11 +695,25 @@ class ResearchTimelineView(QWidget):
         self.entries_table.setRowCount(0)
         visible = self._filtered_entries()
         restore_row = -1
+        groups: dict[int, str] = {}
+        previous_day = ""
         for row, entry in enumerate(visible):
             self.entries_table.insertRow(row)
             identity = (entry.kind, entry.record_id)
-            summary = entry.text.replace("\n", " ↵ ")[:160]
-            values = (_KIND_LABELS.get(entry.kind, entry.kind), entry.stock_code, research_saved_time(entry.recorded_at), summary)
+            summary = next((line.strip() for line in entry.text.splitlines() if line.strip()), "原文未提供")
+            saved_at = research_saved_time(entry.recorded_at)
+            if saved_at.endswith("（台北）"):
+                day = saved_at[:10] + "（台北）"
+            else:
+                try:
+                    stamp = datetime.fromisoformat(entry.recorded_at)
+                    day = f"{stamp.date().isoformat()}（時區未提供）"
+                except (TypeError, ValueError):
+                    day = "保存日期未知"
+            if day != previous_day:
+                groups[row] = day
+                previous_day = day
+            values = (_KIND_LABELS.get(entry.kind, entry.kind), entry.stock_code, saved_at, summary)
             for column, value in enumerate(values):
                 item = QTableWidgetItem(value)
                 item.setToolTip(value)
@@ -623,11 +729,14 @@ class ResearchTimelineView(QWidget):
                     item.setFont(font)
                     item.setForeground(QColor(MIDNIGHT_ANALYST.text_primary))
                 self.entries_table.setItem(row, column, item)
-            self.entries_table.setRowHeight(row, 42)
             if identity == previous:
                 restore_row = row
+        self.entries_table.set_date_groups(groups)
         if restore_row >= 0:
             self.entries_table.selectRow(restore_row)
+            item = self.entries_table.item(restore_row, 0)
+            if item is not None:
+                self.entries_table.scrollToItem(item)
         elif visible:
             self.entries_table.selectRow(0)
         else:

@@ -3,6 +3,7 @@
 提供強勢股/產業篩選的業務邏輯
 """
 
+from dataclasses import dataclass
 from datetime import date, datetime
 from typing import Any, Optional
 
@@ -15,6 +16,18 @@ from decision_module.stock_screener import StockScreener
 from decision_module.industry_mapper import IndustryMapper
 from app_module.dtos.market_loop_dtos import ScreeningResultDTO
 from app_module.industry_strength_service import IndustryStrengthService
+
+
+@dataclass(frozen=True)
+class StrengthBoardSnapshotDTO:
+    """單次查詢產出的全市場強弱個股與強弱產業整合結果。"""
+
+    period: str
+    top_n: int
+    strong_stocks: ScreeningResultDTO
+    weak_stocks: ScreeningResultDTO
+    strong_industries: ScreeningResultDTO
+    weak_industries: ScreeningResultDTO
 
 
 class ScreeningService:
@@ -240,6 +253,182 @@ class ScreeningService:
             top_n=top_n,
             decision_date=self._resolve_decision_date(decision_date, as_of_date),
         )
+
+    def get_strength_board_snapshot(
+        self,
+        period: str = "day",
+        top_n: int = 20,
+        min_volume: Optional[int] = None,
+        decision_date: date | datetime | str | None = None,
+        *,
+        as_of_date: date | datetime | str | None = None,
+    ) -> StrengthBoardSnapshotDTO:
+        """單次讀取個股與產業資料框並同時計算強勢／弱勢排行，減少重複 IO 與記憶體複製。"""
+
+        resolved_date = self._resolve_decision_date(decision_date, as_of_date)
+        strong_stocks, weak_stocks = self._get_stock_pair_dto(
+            period=period,
+            top_n=top_n,
+            min_volume=min_volume,
+            decision_date=resolved_date,
+        )
+        strong_industries, weak_industries = self._get_industry_pair_dto(
+            period=period,
+            top_n=top_n,
+            decision_date=resolved_date,
+        )
+        return StrengthBoardSnapshotDTO(
+            period=period,
+            top_n=top_n,
+            strong_stocks=strong_stocks,
+            weak_stocks=weak_stocks,
+            strong_industries=strong_industries,
+            weak_industries=weak_industries,
+        )
+
+    def _get_stock_pair_dto(
+        self,
+        *,
+        period: str,
+        top_n: int,
+        min_volume: Optional[int],
+        decision_date: date | None,
+    ) -> tuple[ScreeningResultDTO, ScreeningResultDTO]:
+        frame = self._load_screening_frame("stocks", period)
+        if frame is None:
+            return (
+                self._get_stock_dto(
+                    direction="strong",
+                    period=period,
+                    top_n=top_n,
+                    min_volume=min_volume,
+                    decision_date=decision_date,
+                ),
+                self._get_stock_dto(
+                    direction="weak",
+                    period=period,
+                    top_n=top_n,
+                    min_volume=min_volume,
+                    decision_date=decision_date,
+                ),
+            )
+        filtered, effective, quality, warnings = self._freeze_frame(frame, decision_date)
+        if filtered.empty or effective is None:
+            return (
+                self._missing_screening_dto(
+                    "stocks", "strong", period, decision_date, "screening_missing_or_future_only"
+                ),
+                self._missing_screening_dto(
+                    "stocks", "weak", period, decision_date, "screening_missing_or_future_only"
+                ),
+            )
+        base_frame = filtered.reset_index(drop=True)
+        builder = getattr(self.stock_screener, "_build_stock_screen_from_frame")
+        out: list[ScreeningResultDTO] = []
+        for direction in ("strong", "weak"):
+            try:
+                res = builder(base_frame, period, top_n, min_volume, direction)
+                out.append(
+                    ScreeningResultDTO.from_legacy(
+                        res,
+                        result_kind="stocks",
+                        direction=direction,
+                        period=period,
+                        decision_date=decision_date,
+                        effective_date=effective,
+                        quality=quality,
+                        warnings=warnings,
+                        source_id="screening.stock_screener",
+                    )
+                )
+            except Exception as exc:  # noqa: BLE001
+                out.append(
+                    self._missing_screening_dto(
+                        "stocks", direction, period, decision_date, f"screening_error:{exc}"
+                    )
+                )
+        return (out[0], out[1])
+
+    def _get_industry_pair_dto(
+        self,
+        *,
+        period: str,
+        top_n: int,
+        decision_date: date | None,
+    ) -> tuple[ScreeningResultDTO, ScreeningResultDTO]:
+        iss = self.industry_strength_service
+        if iss is not None:
+            pair_fn = getattr(iss, "build_screening_pair", None)
+            if callable(pair_fn):
+                try:
+                    return pair_fn(period=period, top_n=top_n, decision_date=decision_date)
+                except Exception as exc:  # noqa: BLE001
+                    err = f"industry_strength_error:{type(exc).__name__}"
+                    return (
+                        self._missing_screening_dto(
+                            "industries", "strong", period, decision_date, err
+                        ),
+                        self._missing_screening_dto(
+                            "industries", "weak", period, decision_date, err
+                        ),
+                    )
+            return (
+                self._get_industry_dto(
+                    direction="strong", period=period, top_n=top_n, decision_date=decision_date
+                ),
+                self._get_industry_dto(
+                    direction="weak", period=period, top_n=top_n, decision_date=decision_date
+                ),
+            )
+        frame = self._load_screening_frame("industries", period)
+        if frame is None:
+            return (
+                self._get_industry_dto(
+                    direction="strong", period=period, top_n=top_n, decision_date=decision_date
+                ),
+                self._get_industry_dto(
+                    direction="weak", period=period, top_n=top_n, decision_date=decision_date
+                ),
+            )
+        filtered, effective, quality, warnings = self._freeze_frame(frame, decision_date)
+        if filtered.empty or effective is None:
+            return (
+                self._missing_screening_dto(
+                    "industries", "strong", period, decision_date, "screening_missing_or_future_only"
+                ),
+                self._missing_screening_dto(
+                    "industries", "weak", period, decision_date, "screening_missing_or_future_only"
+                ),
+            )
+        base_frame = filtered.reset_index(drop=True)
+        builder = getattr(self.stock_screener, "_build_industry_screen_from_frame")
+        eligible = self._industry_universe(filtered, effective)
+        out: list[ScreeningResultDTO] = []
+        for direction in ("strong", "weak"):
+            try:
+                res = builder(base_frame, top_n, direction)
+                out.append(
+                    ScreeningResultDTO.from_legacy(
+                        res,
+                        result_kind="industries",
+                        direction=direction,
+                        period=period,
+                        decision_date=decision_date,
+                        effective_date=effective,
+                        quality=quality,
+                        warnings=warnings,
+                        source_id="screening.stock_screener",
+                        ranking_method="legacy-industry-screener",
+                        eligible_universe_size=eligible,
+                    )
+                )
+            except Exception as exc:  # noqa: BLE001
+                out.append(
+                    self._missing_screening_dto(
+                        "industries", direction, period, decision_date, f"screening_error:{exc}"
+                    )
+                )
+        return (out[0], out[1])
 
     def _get_stock_dto(
         self,

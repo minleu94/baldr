@@ -102,6 +102,7 @@ class LensResult:
     # True 表示符合來源實證或明示的 Owner 研究口徑；不代表歷史 PIT 已核驗。
     availability_verified: bool
     revenue_threshold_applied: bool = False
+    revenue_quality_filter_applied: bool = False
 
     def __post_init__(self) -> None:
         _identifier(self.lens_id, "lens_id")
@@ -124,7 +125,7 @@ class LensResult:
             raise LensProjectionError("candidates:count_mismatch")
         if any(type(value) is not bool for value in (
             self.complete, self.source_verified, self.availability_verified,
-            self.revenue_threshold_applied,
+            self.revenue_threshold_applied, self.revenue_quality_filter_applied,
         )):
             raise LensProjectionError("result_flags:invalid")
         codes = tuple(candidate.stock_code for candidate in self.candidates)
@@ -160,6 +161,7 @@ class CombinedLensProjection:
     lens_counts: tuple[tuple[str, int], ...]
     lens_labels: tuple[tuple[str, str], ...]
     candidates: tuple[CombinedCandidate, ...]
+    revenue_quality_checked_for_matches: bool = False
 
 
 def project_combined_lenses(results: tuple[LensResult, ...]) -> CombinedLensProjection:
@@ -175,6 +177,13 @@ def project_combined_lenses(results: tuple[LensResult, ...]) -> CombinedLensProj
     unknowns: dict[str, list[str]] = {}
     lens_counts: list[tuple[str, int]] = []
     universe = {candidate.stock_code for candidate in results[0].candidates}
+    # 同一個合併母體只要任一來源已明示降級，不能靠其他組合繞回聯集。
+    degraded_codes = {
+        candidate.stock_code
+        for result in results
+        for candidate in result.candidates
+        if candidate.revenue_quality == "degraded"
+    }
     for result in results:
         if not result.complete:
             raise LensProjectionError("results:incomplete")
@@ -193,10 +202,10 @@ def project_combined_lenses(results: tuple[LensResult, ...]) -> CombinedLensProj
                 continue
             if candidate.truth != "match":
                 continue
-            if result.revenue_threshold_applied:
-                if candidate.revenue_quality == "degraded":
-                    unknowns.setdefault(candidate.stock_code, []).append(result.lens_name)
-                    continue
+            if candidate.stock_code in degraded_codes:
+                unknowns.setdefault(candidate.stock_code, []).append(result.lens_name)
+                continue
+            if result.revenue_threshold_applied or result.revenue_quality_filter_applied:
                 if candidate.revenue_quality != "observed" or candidate.revenue_available_date is None:
                     raise LensProjectionError("revenue:quality_or_availability_unknown")
                 if _date(candidate.revenue_available_date, "revenue_available_date") > _date(source.decision_date, "decision_date"):
@@ -211,5 +220,8 @@ def project_combined_lenses(results: tuple[LensResult, ...]) -> CombinedLensProj
                           len(results), tuple(groups), tuple(unknowns.get(code, ())))
         for code, groups in hits.items()
     ), key=lambda candidate: (-candidate.hit_count, candidate.stock_code)))
-    return CombinedLensProjection(source, tuple(lens_counts),
-                                  tuple((result.lens_id, result.lens_name) for result in results), candidates)
+    return CombinedLensProjection(
+        source, tuple(lens_counts),
+        tuple((result.lens_id, result.lens_name) for result in results), candidates,
+        all(result.revenue_threshold_applied or result.revenue_quality_filter_applied for result in results),
+    )

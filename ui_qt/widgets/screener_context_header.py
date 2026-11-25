@@ -97,9 +97,10 @@ class ScreenerContextHeader(QFrame):
     def set_status(
         self, *, source: str, decision_date: str | None, data_date: str | None,
         source_state: str, quality: str | None, conditions_changed: bool | None,
+        data_date_label: str = "資料日",
     ) -> None:
         self.source_label.set_full_text(f"研究來源：{source}")
-        self.date_label.set_full_text(f"決策日：{decision_date or '未知'}｜資料日：{data_date or '未知'}")
+        self.date_label.set_full_text(f"決策日：{decision_date or '未知'}｜{data_date_label}：{data_date or '未知'}")
         self.status_label.set_full_text(f"{source_state}｜品質：{quality or '未知'}")
         warning = (
             "條件已變更，尚未套用"

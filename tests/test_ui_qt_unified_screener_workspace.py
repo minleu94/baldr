@@ -1092,11 +1092,13 @@ def test_ml_mode_isolates_h20_source_and_never_merges_its_counts(qtbot):
     assert not workspace.combo.model().item(workspace.combo.findData("__unwired_institutional__")).isEnabled()
 
 
-def test_real_v4_saved_query_keeps_identity_after_controls_are_collapsed(qtbot, pinned_bookmark, monkeypatch):
+def test_real_v4_saved_query_keeps_identity_after_controls_are_collapsed(qtbot, pinned_bookmark, monkeypatch, tmp_path):
+    import sqlite3
     import time
     from app_module.daily_market_technical_universe_v4_bookmark import (
         read_daily_market_technical_universe_v4_bookmark,
     )
+    import ui_qt.views.daily_market_technical_universe_v4_view as view_module
     from ui_qt.views.daily_market_technical_universe_v4_view import DailyMarketTechnicalUniverseV4View
 
     def wait_for(predicate):
@@ -1149,11 +1151,57 @@ def test_real_v4_saved_query_keeps_identity_after_controls_are_collapsed(qtbot, 
     assert view._selected_row().stock_code == saved.selected_stock_code
     assert view.apply_button.parentWidget() is advanced.parentWidget()
     assert not view.apply_button.isHidden()
+    assert view.table.isHidden()
+    view.open_selected_stock()
+    assert view._worker is None
+    previews = []
+    view.stockPreviewReady.connect(previews.append)
+    view._emit_selected_preview((saved.origin_query, view._selected_row(), state.selected_stock))
+    assert previews == []
+    database = tmp_path / "formal-monthly.sqlite"
+    with sqlite3.connect(database) as connection:
+        connection.execute("CREATE TABLE fundamental_monthly_revenues (stock_code TEXT, period TEXT, available_date TEXT, quality TEXT, revenue TEXT, source TEXT, source_version TEXT)")
+        connection.executemany("INSERT INTO fundamental_monthly_revenues VALUES (?, ?, ?, ?, ?, ?, ?)", [
+            (row.stock_code, "2026-09", "2026-10-05", "observed", "100", "mops.monthly_revenue_static_snapshot", "v1")
+            for row in state.origin_page.rows
+        ])
+
+    class Calendar:
+        def __init__(self, **_kwargs):
+            pass
+
+        def read_operation(self, **_kwargs):
+            return self
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_args):
+            return False
+
+        def is_official_trading_day(self, day):
+            return day.weekday() < 5, "fixture_calendar"
+
+    monkeypatch.setattr(view_module, "TWStockConfig", lambda: SimpleNamespace(
+        db_file=database, official_calendar_cache_path=tmp_path / "calendar.json"))
+    monkeypatch.setattr(view_module, "OfficialTradingCalendar", Calendar)
+    view.apply_query()
+    wait_for(lambda: view._worker is None and view._manual_quality is not None)
+    assert not view.table.isHidden()
+    assert view.current_query.generation_identity_sha256 == saved.origin_query.generation_identity_sha256
+    selected = next(index for index, row in enumerate(view.current_page.rows) if row.stock_code == saved.selected_stock_code)
+    view.table.selectRow(selected)
+    QApplication.processEvents()
     original_page = view.current_page
     view.table.clicked.emit(view.table.currentIndex())
     wait_for(lambda: view._worker is None and workspace.native_results.currentIndex() == 1)
     assert workspace._native_detail_source is view
     assert saved.selected_stock_code in workspace.native_detail_host.findChild(QLabel).text()
+    from ui_qt.views.daily_market_technical_stock_v4_view import DailyMarketTechnicalStockV4View
+    detail = workspace.native_detail_host.findChild(DailyMarketTechnicalStockV4View)
+    assert "期別：2026-09" in detail.evidence.toPlainText()
+    assert "可得日：2026-10-05" in detail.evidence.toPlainText()
+    assert view._manual_quality.monthly_quality.identity_sha256 in detail.evidence.toPlainText()
     workspace.native_detail_host.findChild(QPushButton).click()
     assert workspace.native_results.currentIndex() == 0
     assert view.current_page is original_page
@@ -1165,7 +1213,8 @@ def test_real_v4_saved_query_keeps_identity_after_controls_are_collapsed(qtbot, 
     view.apply_button.click()
     wait_for(lambda: view._worker is None and not view._condition_recipe_dirty)
     assert view.current_query.generation_identity_sha256 == saved.origin_query.generation_identity_sha256
-    assert view.current_query.stock_filter == saved.origin_query.stock_filter
+    assert view.stock_filter.text() == ""
+    assert set(view.current_query.stock_filter) == {row.stock_code for row in state.origin_page.rows}
     assert view.current_query.rule_state_filters != saved.origin_query.rule_state_filters
     macd_query = view.current_query
     macd_count = view.screener_workflow_lens_count("macd_golden_cross")
@@ -2339,6 +2388,10 @@ def _pending_recipe_view(qtbot):
         _parse_stock_filter=lambda _text: (),
         _stock_filter_rejected_text=None,
         _read_session=object(),
+        _quality_required=False,
+        _lens_batch=None,
+        _manual_quality=None,
+        _quality_basket_allowed=lambda: True,
         _comparison_basket=[],
         _selected_row=lambda: SimpleNamespace(stock_code="2330"),
         table=table,

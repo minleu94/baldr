@@ -27,6 +27,7 @@ def test_union_deduplicates_and_does_not_treat_unknown_as_match(pin: LensSourceP
     first = _result(pin, "a", LensCandidate("2330", "match"), LensCandidate("2317", "unknown"), LensCandidate("1101", "match"))
     second = _result(pin, "b", LensCandidate("2330", "match"), LensCandidate("2317", "match"), LensCandidate("1101", "not_evaluated"))
     combined = project_combined_lenses((first, second))
+    assert combined.revenue_quality_checked_for_matches is False
     assert combined.lens_counts == (("a", 2), ("b", 2))
     assert [(row.stock_code, row.hit_count, row.lens_total) for row in combined.candidates] == [
         ("2330", 2, 2), ("1101", 1, 2), ("2317", 1, 2),
@@ -60,8 +61,11 @@ def test_rejects_incomplete_unverified_or_time_unknown_results(
 def test_revenue_degraded_excluded_and_late_or_unknown_availability_rejected(pin: LensSourcePin) -> None:
     base = replace(_result(pin, "a", LensCandidate("2330", "match", "observed", "2026-11-19"), LensCandidate("2317", "match", "degraded")), revenue_threshold_applied=True)
     projection = project_combined_lenses((base,))
+    assert projection.revenue_quality_checked_for_matches is True
     assert projection.lens_counts == (("a", 1),)
     assert [row.stock_code for row in projection.candidates] == ["2330"]
+    unchecked = _result(pin, "b", LensCandidate("2330", "match"), LensCandidate("2317", "no_match"))
+    assert project_combined_lenses((base, unchecked)).revenue_quality_checked_for_matches is False
     for candidate in (
         LensCandidate("2330", "match", "observed", "2026-11-21"),
         LensCandidate("2330", "match", "observed"),
@@ -80,6 +84,18 @@ def test_duplicate_lenses_or_stocks_rejected_and_empty_result_is_zero(pin: LensS
     empty = project_combined_lenses((_result(pin, "a"),))
     assert empty.lens_counts == (("a", 0),)
     assert empty.candidates == ()
+
+
+def test_degraded_stock_cannot_reenter_via_another_matching_lens(pin: LensSourcePin) -> None:
+    checked = replace(_result(pin, "monthly", LensCandidate("2330", "no_match", "degraded"),
+                              LensCandidate("2317", "match", "observed", "2026-11-19")),
+                      revenue_threshold_applied=True)
+    technical = _result(pin, "technical", LensCandidate("2330", "match"),
+                        LensCandidate("2317", "match"))
+    projection = project_combined_lenses((checked, technical))
+    assert [candidate.stock_code for candidate in projection.candidates] == ["2317"]
+    assert projection.lens_counts == (("monthly", 1), ("technical", 1))
+    assert projection.revenue_quality_checked_for_matches is False
 
 
 def test_incomplete_page_or_mismatched_match_count_is_never_treated_as_complete(pin: LensSourcePin) -> None:

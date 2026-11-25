@@ -23,6 +23,7 @@ class ScreenerCombinedPanel(QWidget):
 
     lens_requested = Signal(str)
     prepare_requested = Signal()
+    source_setup_requested = Signal()
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -39,6 +40,12 @@ class ScreenerCombinedPanel(QWidget):
         self.status.setObjectName("screenerCombinedStatus")
         self.status.setWordWrap(True)
         root.addWidget(self.status)
+        self.setup_source_button = QPushButton("前往載入／核驗來源")
+        self.setup_source_button.setObjectName("screenerCombinedSetupSource")
+        self.setup_source_button.setProperty("variant", "primary")
+        self.setup_source_button.clicked.connect(self.source_setup_requested)
+        self.setup_source_button.hide()
+        root.addWidget(self.setup_source_button)
         self.prepare_button = QPushButton("一鍵查詢各組合（唯讀）")
         self.prepare_button.setObjectName("screenerPrepareLenses")
         self.prepare_button.clicked.connect(self.prepare_requested)
@@ -80,6 +87,16 @@ class ScreenerCombinedPanel(QWidget):
         self._compact = compact
         self._sync_visibility()
 
+    def set_source_setup_needed(self, needed: bool) -> None:
+        """來源尚未載入或核驗時，引導先載入來源並停用一鍵組合查詢。"""
+        self.setup_source_button.setVisible(needed)
+        self.prepare_button.setEnabled(not needed)
+        self.prepare_button.setToolTip(
+            "請先載入並核驗研究來源後，再執行一鍵查詢各組合。"
+            if needed
+            else "在同一已核驗來源下查詢各組合並產生綜合名單。"
+        )
+
     def set_unavailable(self, reason: str) -> None:
         self._projection = None
         self._base_status = ""
@@ -100,6 +117,10 @@ class ScreenerCombinedPanel(QWidget):
         )
         if projection.source.availability_basis == "owner_t_plus_one":
             self._base_status += "｜Owner 核准 T+1 09:00（+08:00）可得研究假設；資料日為來源截止日，個股日期可不同；非歷史 PIT 證據"
+        if projection.revenue_quality_checked_for_matches:
+            self._base_status += "｜月營收品質：已排除降級與未知"
+        else:
+            self._base_status += "｜月營收降級品質尚未全面核對，名單可能包含降級股票"
         self._notice = ""
         self.status.setText(self._base_status)
         self._showing_detail = False

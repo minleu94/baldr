@@ -955,6 +955,7 @@ class UnifiedScreenerWorkspace:
         self.combined_panel = ScreenerCombinedPanel()
         self.combined_panel.lens_requested.connect(self._select_lens)
         self.combined_panel.prepare_requested.connect(self._prepare_combined_lenses)
+        self.combined_panel.source_setup_requested.connect(self._open_source_from_combined)
         self.result_pages.addWidget(self.combined_panel)
         self._combined_projection: CombinedLensProjection | None = None
         self._combined_source_widget: QWidget | None = None
@@ -970,11 +971,13 @@ class UnifiedScreenerWorkspace:
         self._native_detail_source: QWidget | None = None
         self._native_detail_query: object | None = None
         self._native_detail_page: object | None = None
+        self._native_detail_stock_code: str | None = None
         self._native_detail_notice: QLabel | None = None
         right_panel_layout.addWidget(self.native_results, 1)
 
         self._workspace_body_layout.addWidget(self._screener_left_panel, 0)
-        self._lens_selected_key = "current"
+        self._lens_selected_key = "all"
+        self.result_pages.setCurrentWidget(self.combined_panel)
         self.lens_rail = ScreenerLensRail()
         self.lens_rail.lens_requested.connect(self._select_lens)
         self.lens_rail.custom_requested.connect(lambda: self._toggle_drawer("conditions"))
@@ -1068,6 +1071,8 @@ class UnifiedScreenerWorkspace:
         )
         self._arrange_host_controls(initial_width)
         self.sync_sources()
+        self._open_combined_lenses()
+        self.refresh_workflow()
         self._timer.start()
         self._update_step_progress_header(1)
         self._sync_welcome_hero_visibility()
@@ -1163,6 +1168,14 @@ class UnifiedScreenerWorkspace:
     def _open_source_from_drawer(self) -> None:
         if self.open_technical_source_preparation():
             self.drawer.close_panel()
+
+    def _open_source_from_combined(self) -> None:
+        self._close_native_detail()
+        self._lens_selected_key = "current"
+        self.result_pages.setCurrentWidget(self.scroll)
+        if not self.open_technical_source_preparation():
+            self._toggle_drawer("source")
+        self.refresh_workflow()
 
     def _open_original_conditions(self) -> None:
         # 使用者明確選擇返回來源條件時，先顯示原頁才能定位巢狀捲動區。
@@ -2315,6 +2328,13 @@ class UnifiedScreenerWorkspace:
         self.combined_panel.prepare_button.setVisible(
             source is not None and callable(getattr(source.widget, "screener_lens_prepare", None))
         )
+        source_ready = (
+            display_snapshot is not None
+            and display_snapshot.source_state in ("verified", "degraded")
+        )
+        self.combined_panel.set_source_setup_needed(
+            self._combined_projection is None and not source_ready
+        )
         if source is not None and display_snapshot is not None and snapshot is None:
             count_reader = getattr(source.widget, "screener_workflow_candidate_count", None)
             candidate_count = count_reader() if callable(count_reader) else None
@@ -2388,7 +2408,6 @@ class UnifiedScreenerWorkspace:
             for key, label in self._combined_projection.lens_labels:
                 if key not in existing:
                     items.append(ScreenerLensItem(key, label, f"{count_prefix} {combined_counts[key]} 檔"))
-        items.append(ScreenerLensItem("custom", "＋ 自訂／調整條件組合", "依來源條件設定"))
         self.lens_rail.set_items(items, self._lens_selected_key)
         if source is None:
             self.context_header.set_status(source="尚未選擇", decision_date=None, data_date=None,
@@ -2404,17 +2423,31 @@ class UnifiedScreenerWorkspace:
                      "cancelled": "已取消", "unknown": "未知"}.get(display_snapshot.source_state, "未知")
             version = display_snapshot.result_version
             data_date = version.data_date if version is not None else None
+            data_label = "資料日"
+            if data_date is None and display_snapshot.source_cutoff_date is not None:
+                data_date = display_snapshot.source_cutoff_date
+                data_label = "來源截止日"
             if data_date is None and self._combined_projection is not None:
                 # 投影已由 _invalidate_combined_if_changed 核對來源與版本；
                 # 此日期來自同一來源 owner 的完整結果，不從決策日推算。
                 data_date = self._combined_projection.source.data_date
+                if self._combined_projection.source.availability_basis == "owner_t_plus_one":
+                    data_label = "來源截止日"
+            decision_date = (self._combined_projection.source.decision_date
+                             if self._combined_projection is not None else
+                             display_snapshot.research_decision_date
+                             if display_snapshot.source_cutoff_date is not None else
+                             version.decision_date if version else None)
             self.context_header.set_status(source=source.label,
-                                           decision_date=(self._combined_projection.source.decision_date
-                                                          if self._combined_projection is not None
-                                                          else version.decision_date if version else None),
+                                           decision_date=decision_date,
                                            data_date=data_date,
                                            source_state=state, quality=display_snapshot.quality,
-                                           conditions_changed=display_snapshot.conditions_changed)
+                                           conditions_changed=display_snapshot.conditions_changed,
+                                           data_date_label=data_label)
+
+    def show_combined_lenses(self) -> None:
+        """切換至跨組合綜合名單視圖。"""
+        self._select_lens("all")
 
     def _select_lens(self, key: str) -> None:
         """選擇技術條件只更新來源控制，不會執行查詢。"""
@@ -2434,6 +2467,10 @@ class UnifiedScreenerWorkspace:
         if key == "current":
             if key != self._lens_selected_key:
                 self._close_native_detail()
+                source = self._source_by_key.get(self._active_key or "")
+                restore = getattr(source.widget, "screener_lens_restore_current", None) if source is not None else None
+                if callable(restore):
+                    restore()
             self._lens_selected_key = key
             self.result_pages.setCurrentWidget(self.scroll)
             self.refresh_workflow()
@@ -2865,6 +2902,9 @@ class UnifiedScreenerWorkspace:
                 return False
         if source is None:
             return False
+        if self._active_key != source.key or self.result_pages.currentWidget() is not self.scroll:
+            self._lens_selected_key = "current"
+            self.result_pages.setCurrentWidget(self.scroll)
         self._show_source(source, update_outer=True)
         with QSignalBlocker(self.combo):
             self.combo.setCurrentIndex(self.combo.findData(source.key))
@@ -2925,6 +2965,17 @@ class UnifiedScreenerWorkspace:
         self.select_source(source.key)
 
     def _show_source(self, source: _Source, *, update_outer: bool) -> None:
+        previous = self._source_by_key.get(self._active_key or "")
+        if previous is not None and previous.widget is not source.widget:
+            disable = getattr(previous.widget, "screener_set_quality_required", None)
+            if callable(disable):
+                disable(False)
+        enable = getattr(source.widget, "screener_set_quality_required", None)
+        if callable(enable):
+            enable(True)
+            ready = getattr(source.widget, "screener_quality_ready", None)
+            if (self._native_detail_source is source.widget and callable(ready) and not ready()):
+                self._close_native_detail()
         if (hasattr(self, "drawer") and self.drawer.active_page == "conditions"
                 and source.widget is not self._drawer_condition_source):
             self.drawer.close_panel()
@@ -3146,6 +3197,7 @@ class UnifiedScreenerWorkspace:
         qualified = (type(widget).__module__, type(widget).__name__)
         detail: QWidget
         origin: object
+        detail_stock_code: str | None = None
         if qualified == self._CONDITION_RECIPE_SOURCE and len(values) == 1:
             from app_module.daily_market_technical_universe_v4_stock import DailyMarketTechnicalUniverseV4Stock
             from ui_qt.views.daily_market_technical_stock_v4_view import DailyMarketTechnicalStockV4View
@@ -3160,6 +3212,13 @@ class UnifiedScreenerWorkspace:
                 return
             panel = DailyMarketTechnicalStockV4View(self.native_detail_host)
             panel.show_stock(stock)
+            read_quality = getattr(widget, "screener_stock_quality_evidence", None)
+            quality_evidence = read_quality(getattr(row, "stock_code", "")) if callable(read_quality) else None
+            if not isinstance(quality_evidence, str) or not quality_evidence:
+                panel.deleteLater()
+                return
+            panel.evidence.setPlainText(panel.evidence.toPlainText() + "\n\n" + quality_evidence)
+            detail_stock_code = str(getattr(row, "stock_code"))
             panel.returnRequested.connect(lambda original: self._return_native_detail(widget, original))
             detail, origin = panel, query
         elif qualified == self._RECIPE_CLASSES["price_universe"] and len(values) == 2:
@@ -3188,6 +3247,7 @@ class UnifiedScreenerWorkspace:
         self._native_detail_source = widget
         self._native_detail_query = origin
         self._native_detail_page = getattr(widget, "current_page", None)
+        self._native_detail_stock_code = detail_stock_code
         self.native_results.setCurrentIndex(1)
 
     def _set_native_detail_notice(self, text: str) -> None:
@@ -3201,6 +3261,11 @@ class UnifiedScreenerWorkspace:
     def _on_native_result_reset(self, widget: QWidget) -> None:
         if widget is not self._native_detail_source:
             return
+        if self._native_detail_stock_code is not None:
+            read_quality = getattr(widget, "screener_stock_quality_evidence", None)
+            if not callable(read_quality) or not read_quality(self._native_detail_stock_code):
+                self._close_native_detail()
+                return
         query = getattr(self._native_detail_query, "query", self._native_detail_query)
         if (getattr(widget, "current_query", None) != query
                 or getattr(widget, "current_page", None) is not self._native_detail_page):
@@ -3233,6 +3298,7 @@ class UnifiedScreenerWorkspace:
         self._native_detail_source = None
         self._native_detail_query = None
         self._native_detail_page = None
+        self._native_detail_stock_code = None
         self._native_detail_notice = None
 
     def _on_source_operation_settled(

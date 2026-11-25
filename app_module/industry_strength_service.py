@@ -659,6 +659,22 @@ class IndustryStrengthService:
         metric_name = f"excess_{window}d_bp"
         return self._to_screening_result(summary, direction, period, top_n, metric_name, decision_date)
 
+    def build_screening_pair(
+        self,
+        *,
+        period: str,
+        top_n: int,
+        decision_date: date | None = None,
+    ) -> tuple[ScreeningResultDTO, ScreeningResultDTO]:
+        """單次計算並同時產出強勢與弱勢產業排行，避免重複查詢與計算。"""
+        summary = self.build_industry_strength(decision_date)
+        window = 5 if period == "day" else 20
+        metric_name = f"excess_{window}d_bp"
+        return (
+            self._to_screening_result(summary, "strong", period, top_n, metric_name, decision_date),
+            self._to_screening_result(summary, "weak", period, top_n, metric_name, decision_date),
+        )
+
     def _read_pit_membership(
         self,
         requested: date,

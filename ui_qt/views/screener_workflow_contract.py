@@ -69,6 +69,8 @@ class ScreenerWorkflowSnapshot:
     conditions_changed: bool | None
     query_state: ScreenerQueryState
     results_summary: str
+    research_decision_date: str | None = None
+    source_cutoff_date: str | None = None
 
 
 class ScreenerWorkflowProvider(Protocol):
@@ -117,6 +119,28 @@ class ScreenerWorkflowContextProvider(Protocol):
         ...
 
     def screener_workflow_candidate_count(self) -> int | None:
+        ...
+
+
+class ScreenerLensCurrentRestoreProvider(Protocol):
+    """可選：來源擁有切換組合前的目前條件與閱讀位置。"""
+
+    def screener_lens_restore_current(self) -> bool:
+        """同步回復來源原頁與選取，不啟動新查詢。"""
+        ...
+
+
+class ScreenerQualityGuardProvider(Protocol):
+    """可選：來源在工作區內要求正式品質快照；切換政策不執行查詢。"""
+
+    def screener_set_quality_required(self, required: bool) -> None:
+        ...
+
+    def screener_quality_ready(self) -> bool:
+        ...
+
+    def screener_stock_quality_evidence(self, stock_code: str) -> str | None:
+        """回讀目前選股及品質快照綁定的逐股證據；不啟動查詢。"""
         ...
 
 

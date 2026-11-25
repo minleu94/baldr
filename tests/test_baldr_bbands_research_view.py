@@ -25,6 +25,7 @@ from tests.test_baldr_a01_bbands_upper import _band
 from tests.test_daily_market_snapshot_producer import _capacity_probe
 from tests.test_ux04_05_daily_market_research_view import _wait
 from ui_qt.views.daily_market_research_view import DailyMarketResearchView
+from ui_qt.views.daily_market_cohort_view import DailyMarketCohortView
 
 METHOD = "close_above_bbands30_upper"
 COHORT = "synthetic-offline-bbui01"
@@ -117,6 +118,45 @@ def _view(snapshot, root, *, bb=True, watchlist=None):
     assert view._snapshot is not None, view.status_label.text()
     assert view.results_table.rowCount() == 1
     return view, service
+
+
+def test_market_cohort_retries_missing_snapshot_and_reuses_verified_v3_projection(app, tmp_path):
+    snapshot, _ = _saved(tmp_path)
+    service = _SavedService(snapshot, tmp_path / "snapshots")
+    source_view = DailyMarketResearchView(service)
+    source_view.cohort_id_input.setText(COHORT)
+    market = DailyMarketCohortView(source_view, lambda: None)
+    try:
+        service.failure = True
+        market.on_first_open()
+        assert market.results.isHidden()
+        assert not market.reload_button.isEnabled()
+        _wait(source_view)
+        assert "目前無法核驗" in market.empty_state.body_label.text()
+        assert "snapshot_input_hash_mismatch" in market.empty_state.body_label.toolTip()
+        assert market.reload_button.isEnabled()
+
+        service.failure = False
+        market.reload_button.click()
+        _wait(source_view)
+        assert market.projection is source_view._cohort_projection
+        assert len(market._method_cards) == 3
+        assert not market.members_table.isColumnHidden(6)
+        assert market.members_table.rowCount() == 1
+        assert market._capability_report is None
+        market.members_table.selectRow(0)
+        assert "布林上軌" in market.selected_member_detail_label.text()
+        contexts = []
+        market.stockResearchRequested.connect(contexts.append)
+        assert market.open_selected_member_research()
+        assert contexts[0].daily_snapshot_condition_keys.endswith(METHOD)
+        assert contexts[0].source_snapshot_hash == snapshot.manifest_sha256
+        assert service.produced == []
+    finally:
+        market.close()
+        source_view.begin_shutdown()
+        source_view.close()
+        app.processEvents()
 
 
 @pytest.mark.parametrize("version", [V2, V3])

@@ -37,6 +37,7 @@ from app_module.portfolio_research_initial_source import (
 )
 from ui_qt.workers.task_worker import TaskWorker
 from ui_qt.widgets.layout_helpers import ensure_visible_rows
+from ui_qt.widgets.portfolio_bars import PortfolioWeightChart
 
 
 class PortfolioResearchScenarioWidget(QWidget):
@@ -228,7 +229,18 @@ class PortfolioResearchScenarioWidget(QWidget):
         layout.addWidget(self.positions_table)
         ensure_visible_rows(self.positions_table, 5)
 
-        target_group = QGroupBox("明示新的研究 target（bp）", self)
+        self._chart_comparison: PortfolioResearchScenarioComparison | None = None
+        self.scenario_weight_selector = QComboBox(self)
+        self.scenario_weight_selector.setAccessibleName("要顯示的配置情境")
+        self.scenario_weight_selector.currentIndexChanged.connect(self._render_weight_chart)
+        layout.addWidget(self.scenario_weight_selector)
+        self.scenario_weight_chart = PortfolioWeightChart(
+            "原帳與情境目標", "橫條為情境請求，短線為原帳權重", self,
+        )
+        self.scenario_weight_chart.set_rows([], empty="開啟原封存後顯示情境權重。")
+        layout.addWidget(self.scenario_weight_chart)
+
+        target_group = QGroupBox("明示目標（整數 bp，含現金）", self)
         target_layout = QVBoxLayout(target_group)
         self.target_table = QTableWidget(0, 2, target_group)
         self.target_table.setHorizontalHeaderLabels(("股票代碼", "目標權重 bp"))
@@ -249,6 +261,14 @@ class PortfolioResearchScenarioWidget(QWidget):
         self.target_status_label.setWordWrap(True)
         self.target_status_label.setTextFormat(Qt.TextFormat.PlainText)
         target_layout.addWidget(self.target_status_label)
+        target_actions = QHBoxLayout()
+        self.compare_button = QPushButton("重新比較", target_group)
+        self.compare_button.clicked.connect(self.compare_target)
+        target_actions.addWidget(self.compare_button)
+        self.save_button = QPushButton("另存研究假設", target_group)
+        self.save_button.clicked.connect(self.save_target)
+        target_actions.addWidget(self.save_button)
+        target_layout.addLayout(target_actions)
         layout.addWidget(target_group)
 
         self.scenario_table = QTableWidget(0, 11, self)
@@ -271,12 +291,6 @@ class PortfolioResearchScenarioWidget(QWidget):
         layout.addWidget(self.scenario_summary_label)
 
         action_row = QHBoxLayout()
-        self.compare_button = QPushButton("比較這份舊證據的新 target", self)
-        self.compare_button.clicked.connect(self.compare_target)
-        action_row.addWidget(self.compare_button)
-        self.save_button = QPushButton("另存研究假設", self)
-        self.save_button.clicked.connect(self.save_target)
-        action_row.addWidget(self.save_button)
         self.cancel_button = QPushButton("取消讀取／比較", self)
         self.cancel_button.clicked.connect(self.cancel_current_operation)
         action_row.addWidget(self.cancel_button)
@@ -761,7 +775,9 @@ class PortfolioResearchScenarioWidget(QWidget):
         self._preview_comparison = None
         if self._current_saved is not None:
             self._render_comparison(self._current_saved.comparison)
-            self.target_status_label.setText("預覽已清除；原已保存比較仍保留，重新比較以檢視新 target。")
+            self.target_status_label.setText(
+                self.target_status_label.text() + " 預覽已清除，原已保存比較仍可查看。"
+            )
         self._sync_enabled()
 
     @Slot()
@@ -1311,6 +1327,19 @@ class PortfolioResearchScenarioWidget(QWidget):
             self.target_status_label.setText("目前明示 target 合計 10000 bp；此設定只供研究，不會下單。")
 
     def _render_comparison(self, comparison: PortfolioResearchScenarioComparison) -> None:
+        selected_scenario = self.scenario_weight_selector.currentData()
+        self._chart_comparison = comparison
+        scenario_labels = {"maintain": "維持", "equal_weight": "候選等權", "explicit_target": "明示目標"}
+        with QSignalBlocker(self.scenario_weight_selector):
+            self.scenario_weight_selector.clear()
+            for scenario in comparison.scenarios:
+                self.scenario_weight_selector.addItem(
+                    scenario_labels.get(scenario.scenario_kind, scenario.scenario_kind),
+                    scenario.scenario_kind,
+                )
+            index = self.scenario_weight_selector.findData(selected_scenario)
+            self.scenario_weight_selector.setCurrentIndex(max(0, index))
+        self._render_weight_chart()
         account = comparison.account
         self.account_summary_label.setText(
             f"帳種：{account.account_kind}｜Portfolio ID：{account.portfolio_id}｜"
@@ -1366,13 +1395,36 @@ class PortfolioResearchScenarioWidget(QWidget):
             projection = scenario.result.projection
             reasons = "；".join(projection.reasons) if projection.reasons else "未提供"
             summaries.append(
-                f"{scenario.scenario_kind}｜建議動作：{projection.advice_action}｜"
+                f"{scenario_labels.get(scenario.scenario_kind, scenario.scenario_kind)}｜建議動作：{projection.advice_action}｜"
                 f"交易後現金：{str(projection.post_cost_cash_amount)}｜"
                 f"估計總成本：{str(projection.total_estimated_cost)}｜原因：{reasons}"
             )
         self.scenario_summary_label.setText("\n".join(summaries) if summaries else "尚無情境出口與診斷。")
         self._update_target_status()
         self._on_scenario_selection_changed()
+
+    def _render_weight_chart(self, _index: int = -1) -> None:
+        comparison = self._chart_comparison
+        if comparison is None:
+            self.scenario_weight_chart.set_rows([], empty="開啟原封存後顯示情境權重。")
+            return
+        kind = self.scenario_weight_selector.currentData()
+        for scenario in comparison.scenarios:
+            if scenario.scenario_kind != kind:
+                continue
+            projection = scenario.result.projection
+            rows = [(
+                "現金",
+                scenario.result.requested_weights.cash_weight_bp,
+                comparison.account.current_weights.cash_weight_bp,
+            )]
+            rows.extend(
+                (row.stock_code, row.rule_requested_weight_bp, row.current_weight_bp)
+                for row in projection.rows
+            )
+            self.scenario_weight_chart.set_rows(rows)
+            return
+        self.scenario_weight_chart.set_rows([])
 
     @staticmethod
     def _exact_item(value: str) -> QTableWidgetItem:
@@ -1433,6 +1485,10 @@ class PortfolioResearchScenarioWidget(QWidget):
         self._updating_artifact_combo = False
 
     def _clear_display(self) -> None:
+        self._chart_comparison = None
+        with QSignalBlocker(self.scenario_weight_selector):
+            self.scenario_weight_selector.clear()
+        self._render_weight_chart()
         self._initial_preview = None
         self._initial_preview_selection = None
         self._initial_preview_symbols = ()

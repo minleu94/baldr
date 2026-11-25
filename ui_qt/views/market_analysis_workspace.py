@@ -27,23 +27,22 @@ from ui_qt.views.market_regime_view import MarketRegimeView
 from ui_qt.views.taiex_history_view import TaiexHistoryView
 
 
-_REQUIRED_WIDGET_KEYS = frozenset(
-    {
-        "summary",
-        "index",
-        "strong_stocks",
-        "weak_stocks",
-        "strong_industries",
-        "weak_industries",
-        "flow",
-    }
+COHORT_PAGE_LABEL = "研究名單均線分布"
+BROKER_FLOW_PAGE_LABEL = "券商分點買賣超"
+
+_BASE_REQUIRED_KEYS = frozenset({"summary", "index", "flow"})
+_LEGACY_STRENGTH_KEYS = frozenset(
+    {"strong_stocks", "weak_stocks", "strong_industries", "weak_industries"}
 )
-_ALLOWED_WIDGET_KEYS = _REQUIRED_WIDGET_KEYS | {"cohort", "taiex_history"}
+_ALLOWED_WIDGET_KEYS = (
+    _BASE_REQUIRED_KEYS | _LEGACY_STRENGTH_KEYS | {"strength_board", "cohort", "taiex_history"}
+)
 _CATEGORY_BY_KEY = {
     "summary": "overview",
     "index": "overview",
     "taiex_history": "overview",
     "cohort": "overview",
+    "strength_board": "strength_board",
     "strong_stocks": "stocks",
     "weak_stocks": "stocks",
     "strong_industries": "industries",
@@ -130,7 +129,7 @@ class MarketAnalysisWorkspace(QWidget):
         ("overview", "市場概況"),
         ("stocks", "股票排行"),
         ("industries", "產業排行"),
-        ("flow", "部分樣本流向"),
+        ("flow", BROKER_FLOW_PAGE_LABEL),
     )
     _OVERVIEW_KEYS = ("summary", "index", "cohort")
 
@@ -151,14 +150,18 @@ class MarketAnalysisWorkspace(QWidget):
             raise TypeError("widgets 必須是 key 到 QWidget 的 mapping")
 
         unknown_keys = set(widgets) - _ALLOWED_WIDGET_KEYS
-        missing_keys = _REQUIRED_WIDGET_KEYS - set(widgets)
         if unknown_keys:
             raise ValueError(f"不支援的市場分析 widget key：{sorted(unknown_keys)}")
+        if "strength_board" in widgets:
+            missing_keys = _BASE_REQUIRED_KEYS - set(widgets)
+        else:
+            missing_keys = (_BASE_REQUIRED_KEYS | _LEGACY_STRENGTH_KEYS) - set(widgets)
         if missing_keys:
             raise ValueError(f"缺少必要的市場分析 widget：{sorted(missing_keys)}")
 
         self.legacy_tabs = legacy_tabs
         self._widgets = dict(widgets)
+        self._has_unified_strength = "strength_board" in self._widgets
         self._key_by_widget: dict[QWidget, str] = {}
         for key, widget in self._widgets.items():
             if not isinstance(widget, QWidget):
@@ -196,7 +199,15 @@ class MarketAnalysisWorkspace(QWidget):
         self.primary_view_selector = QComboBox(self)
         self.primary_view_selector.setObjectName("MarketAnalysisPrimaryView")
         self.primary_view_selector.setAccessibleName("市場分析主視角")
-        for view_key, label in self._PRIMARY_VIEWS:
+        for view_key, label in (
+            (
+                ("overview", "市場概況"),
+                ("strength_board", "強弱勢排行"),
+                ("flow", BROKER_FLOW_PAGE_LABEL),
+            )
+            if self._has_unified_strength
+            else self._PRIMARY_VIEWS
+        ):
             self.primary_view_selector.addItem(label, view_key)
 
         self.overview_selector = QComboBox(self)
@@ -230,7 +241,8 @@ class MarketAnalysisWorkspace(QWidget):
         controls_outer.setContentsMargins(0, 0, 0, 0)
         controls_outer.setSpacing(6)
 
-        controls = QHBoxLayout()
+        self.controls_row_widget = QWidget(self.controls_bar)
+        controls = QHBoxLayout(self.controls_row_widget)
         controls.setContentsMargins(0, 0, 0, 0)
         controls.setSpacing(8)
         controls.addWidget(self.primary_view_selector)
@@ -238,7 +250,9 @@ class MarketAnalysisWorkspace(QWidget):
         controls.addWidget(self.direction_buttons["strong"])
         controls.addWidget(self.direction_buttons["weak"])
         controls.addStretch(1)
-        controls_outer.addLayout(controls)
+        if self._has_unified_strength:
+            self.controls_row_widget.hide()
+        controls_outer.addWidget(self.controls_row_widget)
 
         self.subpage_role_bar = QFrame(self.controls_bar)
         self.subpage_role_bar.setObjectName("marketAnalysisSubpageRoleBar")
@@ -250,7 +264,7 @@ class MarketAnalysisWorkspace(QWidget):
             "}"
         )
         role_bar_layout = QVBoxLayout(self.subpage_role_bar)
-        role_bar_layout.setContentsMargins(10, 6, 10, 6)
+        role_bar_layout.setContentsMargins(8, 4, 8, 4) if self._has_unified_strength else role_bar_layout.setContentsMargins(10, 6, 10, 6)
         role_bar_layout.setSpacing(4)
 
         pills_row = QGridLayout()
@@ -263,12 +277,13 @@ class MarketAnalysisWorkspace(QWidget):
         quick_order = (
             ("summary", "市場總覽"),
             ("index", "大盤走勢與狀態" if history is not None else "大盤狀態"),
-            ("cohort", "研究樣本盤勢"),
+            ("strength_board", "強弱勢排行"),
+            ("cohort", COHORT_PAGE_LABEL),
             ("strong_stocks", "強勢個股"),
             ("weak_stocks", "弱勢個股"),
             ("strong_industries", "強勢產業"),
             ("weak_industries", "弱勢產業"),
-            ("flow", "部分樣本流向"),
+            ("flow", BROKER_FLOW_PAGE_LABEL),
         )
         for qkey, qlabel in quick_order:
             if qkey not in self._widgets:
@@ -277,15 +292,16 @@ class MarketAnalysisWorkspace(QWidget):
             qbtn.setObjectName(f"marketAnalysisQuickPill_{qkey}")
             qbtn.setText(qlabel)
             qbtn.setAccessibleName(qlabel)
+            qbtn.setToolTip(self._role_description_for_key(qkey))
             qbtn.setCheckable(True)
             qbtn.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextOnly)
             qbtn.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Fixed)
             qbtn.setMinimumWidth(0)
             qbtn.setStyleSheet(
-                f"QToolButton {{ padding: 3px 9px; border-radius: 5px;"
+                f"QToolButton {{ padding: 4px 12px; border-radius: 5px;"
                 f" background-color: {MIDNIGHT_ANALYST.surface_1};"
                 f" border: 1px solid {MIDNIGHT_ANALYST.border};"
-                f" color: {MIDNIGHT_ANALYST.text_secondary}; font-weight: 600; font-size: 11px; }}"
+                f" color: {MIDNIGHT_ANALYST.text_secondary}; font-weight: 700; font-size: 11.5px; }}"
                 f"QToolButton:checked {{ background-color: {MIDNIGHT_ANALYST.accent};"
                 f" border-color: {MIDNIGHT_ANALYST.accent}; color: #0b1220; }}"
             )
@@ -304,6 +320,8 @@ class MarketAnalysisWorkspace(QWidget):
         self.subpage_role_label.setStyleSheet(
             f"font-size: 11px; color: {MIDNIGHT_ANALYST.text_secondary};"
         )
+        if self._has_unified_strength:
+            self.subpage_role_label.hide()
         role_bar_layout.addWidget(self.subpage_role_label)
         controls_outer.addWidget(self.subpage_role_bar)
 
@@ -373,7 +391,7 @@ class MarketAnalysisWorkspace(QWidget):
         return {
             "summary": "市場總覽",
             "index": "大盤走勢與狀態",
-            "cohort": "研究樣本盤勢",
+            "cohort": COHORT_PAGE_LABEL,
         }[key]
 
     def _available_overview_key(self) -> str:
@@ -399,6 +417,8 @@ class MarketAnalysisWorkspace(QWidget):
         elif view_key == "industries":
             key = self._last_industry_key
             self.select_view(key if key in self._widgets else "strong_industries")
+        elif view_key == "strength_board":
+            self.select_view("strength_board")
         elif view_key == "flow":
             self.select_view("flow")
 
@@ -453,12 +473,13 @@ class MarketAnalysisWorkspace(QWidget):
         descriptions = {
             "summary": "市場總覽（每日決策）：顯示已保存的決策快照、市場廣度、產業比較與研究名單；與即時盤中分開判讀。",
             "index": "查看台股加權指數日線，並按「檢測市場狀態」查看技術規則判讀。請核對兩區各自的資料日。",
-            "cohort": "查看已核驗的研究名單中，有多少股票符合固定技術條件。統計範圍限該名單，請先確認來源版本。",
+            "strength_board": "強弱勢排行總覽：以單次查詢同時對照強／弱勢個股與強／弱勢產業排行，支援即時篩選與下鑽。",
+            "cohort": "查看已發布快照中有多少名單股票站上均線。統計範圍限該名單。",
             "strong_stocks": "強勢個股：依選取時間範圍呈現本機篩選結果前段班，須手動點擊『載入數據』。",
             "weak_stocks": "弱勢個股：依選取時間範圍呈現本機篩選跌幅前段班，須手動點擊『載入數據』。",
             "strong_industries": "強勢產業：檢視產業指數與成分表現排名（非固定研究 cohort），不含未來績效預測。",
             "weak_industries": "弱勢產業：檢視相對落後之產業指數表現，須手動點擊『載入數據』。",
-            "flow": "部分樣本流向（分點籌碼）：顯示已納管追蹤分點之買賣超觀測，不代表全市場所有券商總計。",
+            "flow": "查看已追蹤券商分點的買賣超，依個股查分點或依分點查股票。",
         }
         return descriptions.get(key, "市場分析子頁：依各自資料來源獨立呈現，不混用快照日期。")
 
@@ -483,6 +504,13 @@ class MarketAnalysisWorkspace(QWidget):
 
         if key == "taiex_history" and self._has_combined_index:
             key = "index"
+        if key in _LEGACY_STRENGTH_KEYS and self._has_unified_strength:
+            board = self._widgets["strength_board"]
+            self.legacy_tabs.setCurrentWidget(board)
+            focus_fn = getattr(board, "focus_section", None)
+            if callable(focus_fn):
+                focus_fn(key)
+            return self.legacy_tabs.currentWidget() is board
         widget = self._widgets.get(key)
         if widget is None:
             return False

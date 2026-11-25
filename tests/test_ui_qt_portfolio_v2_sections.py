@@ -10,15 +10,18 @@ from ui_qt.views.portfolio_view import PortfolioView
 
 
 _TAB_TITLES = {
+    "holdings": "持倉部位",
     "transactions": "交易歷史",
     "journal": "覆盤日誌",
     "declared": "聲明持倉研究",
     "paper": "Paper Portfolio",
+    "paper_health": "持倉健康",
     "allocation": "配置研究封存",
     "stress": "情境壓力",
     "monitor": "策略與價格監控",
     "lifecycle": "生命週期回顧",
     "chip": "籌碼監控",
+    "audit": "資料稽核",
 }
 
 
@@ -116,7 +119,7 @@ def test_v2_sections_filter_existing_tabs_by_widget_identity_and_remember_select
 
     assert host.select_v2_section("positions") is True
     assert _visible_tab_keys(host) == set(PortfolioView._V2_SECTION_TAB_KEYS["positions"])
-    assert host.portfolio_detail_tabs.currentWidget() is host._portfolio_detail_tab_widgets["transactions"]
+    assert host.portfolio_detail_tabs.currentWidget() is host._portfolio_detail_tab_widgets["holdings"]
 
     host.portfolio_detail_tabs.setCurrentWidget(host._portfolio_detail_tab_widgets["chip"])
     assert host.select_v2_section("journal") is True

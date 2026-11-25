@@ -147,8 +147,7 @@ from data_module.ml_research_output_boundary import MLResearchOutputBoundaryErro
 
 # 導入策略模組以觸發註冊
 import decision_module.strategies
-from ui_qt.views.strong_stocks_view import StrongStocksView
-from ui_qt.views.weak_stocks_view import WeakStocksView
+from ui_qt.views.market_strength_board_view import MarketStrengthBoardView
 from ui_qt.views.market_regime_view import MarketRegimeView
 from ui_qt.views.taiex_history_view import TaiexHistoryView
 from app_module.taiex_history_presentation import TaiexHistoryReader
@@ -158,8 +157,6 @@ from app_module.pinned_stock_research_notes import PinnedStockResearchNoteServic
 from app_module.stock_research_report_notes import StockResearchReportNoteService
 from ui_qt.widgets.theme_research_notes_widget import ThemeResearchNotesWidget
 from ui_qt.widgets.theme_widgets import CollapsibleSectionPanel
-from ui_qt.views.strong_industries_view import StrongIndustriesView
-from ui_qt.views.weak_industries_view import WeakIndustriesView
 from ui_qt.views.recommendation_view import RecommendationView
 from ui_qt.views.update_view import UpdateView
 from ui_qt.views.backtest_view import BacktestView
@@ -205,7 +202,11 @@ from ui_qt.widgets.text_sanitizer import sanitize_button_texts
 from ui_qt.main_window_coordinator import WORKSPACE_DEFINITIONS, PRIMARY_NAVIGATION, resolve_workspace_key
 from ui_qt.v2_shell import ProductShell
 from ui_qt.views.stock_lookup_landing import StockLookupLanding
-from ui_qt.views.market_analysis_workspace import MarketAnalysisWorkspace
+from ui_qt.views.market_analysis_workspace import (
+    BROKER_FLOW_PAGE_LABEL,
+    COHORT_PAGE_LABEL,
+    MarketAnalysisWorkspace,
+)
 from ui_qt.views.unified_screener_workspace import UnifiedScreenerWorkspace
 from ui_qt.runtime_composition import build_runtime_ui_composition
 from ui_qt.workers.task_worker import (
@@ -2371,49 +2372,19 @@ class MainWindow(QMainWindow):
             self.theme_research_notes_widget.openSnapshotRequested.connect(self._open_theme_note_snapshot)
             self._configure_product_theme_catalog()
 
-            # 強勢個股標籤
-            print("[MainWindow] 創建強勢個股視圖...")
-            strong_stocks = StrongStocksView(
+            # 強弱勢排行整合標籤（取代原本四個獨立的強弱勢分頁，共用單次查詢）
+            print("[MainWindow] 創建強弱勢排行整合視圖...")
+            strength_board = MarketStrengthBoardView(
                 screening_service=self.screening_service,
                 watchlist_service=self.watchlist_service,
                 parent=self,
             )
-            market_tabs.addTab(strong_stocks, "強勢個股")
-            print("[MainWindow] 強勢個股視圖創建成功")
-
-            # 弱勢個股標籤
-            print("[MainWindow] 創建弱勢個股視圖...")
-            weak_stocks = WeakStocksView(
-                screening_service=self.screening_service,
-                watchlist_service=self.watchlist_service,
-                parent=self,
-            )
-            market_tabs.addTab(weak_stocks, "弱勢個股")
-            print("[MainWindow] 弱勢個股視圖創建成功")
-
-            # 強勢產業標籤
-            print("[MainWindow] 創建強勢產業視圖...")
-            strong_industries = StrongIndustriesView(
-                screening_service=self.screening_service, parent=self
-            )
-            if hasattr(strong_industries, "stockResearchRequested"):
-                strong_industries.stockResearchRequested.connect(
+            if hasattr(strength_board, "stockResearchRequested"):
+                strength_board.stockResearchRequested.connect(
                     self._open_stock_research_context
                 )
-            market_tabs.addTab(strong_industries, "強勢產業")
-            print("[MainWindow] 強勢產業視圖創建成功")
-
-            # 弱勢產業標籤
-            print("[MainWindow] 創建弱勢產業視圖...")
-            weak_industries = WeakIndustriesView(
-                screening_service=self.screening_service, parent=self
-            )
-            if hasattr(weak_industries, "stockResearchRequested"):
-                weak_industries.stockResearchRequested.connect(
-                    self._open_stock_research_context
-                )
-            market_tabs.addTab(weak_industries, "弱勢產業")
-            print("[MainWindow] 弱勢產業視圖創建成功")
+            market_tabs.addTab(strength_board, "強弱勢排行")
+            print("[MainWindow] 強弱勢排行整合視圖創建成功")
 
             # 主力流向標籤 (Smart Money Flow)
             print("[MainWindow] 創建主力流向視圖...")
@@ -2437,7 +2408,7 @@ class MainWindow(QMainWindow):
                 smart_money_semantic_service=self.smart_money_semantic_service,
                 parent=self,
             )
-            market_tabs.addTab(smart_money_flow, "主力流向")
+            market_tabs.addTab(smart_money_flow, BROKER_FLOW_PAGE_LABEL)
             print("[MainWindow] 主力流向視圖創建成功")
             market_tabs.addTab(self.industry_theme_map_view, "產業與題材")
             market_tabs.currentChanged.connect(
@@ -2454,14 +2425,8 @@ class MainWindow(QMainWindow):
                     market_regime.load_data_if_needed()
                 elif current_widget is self.taiex_history_view:
                     self.taiex_history_view.load_data_if_needed()
-                elif current_widget is strong_stocks:
-                    strong_stocks.load_data_if_needed()
-                elif current_widget is weak_stocks:
-                    weak_stocks.load_data_if_needed()
-                elif current_widget is strong_industries:
-                    strong_industries.load_data_if_needed()
-                elif current_widget is weak_industries:
-                    weak_industries.load_data_if_needed()
+                elif current_widget is strength_board:
+                    strength_board.load_data_if_needed()
                 elif current_widget is smart_money_flow:
                     smart_money_flow.load_data_if_needed()
 
@@ -2711,6 +2676,7 @@ class MainWindow(QMainWindow):
                     recommendation_service=self.recommendation_service,
                     broker_flow_service=self.broker_flow_service,
                     async_refresh=True,
+                    product_navigation=True,
                     parent=self,
                     **self._personal_portfolio_view_kwargs,
                 )
@@ -2864,14 +2830,14 @@ class MainWindow(QMainWindow):
                 h20_widget.setProperty("v2_screener_ml_route", True)
             self.unified_screener_workspace = UnifiedScreenerWorkspace(recommendation)
             self.unified_screener_workspace.select_widget(daily_price.technical_universe_view)
+            self.unified_screener_workspace.show_combined_lenses()
             _startup_step("正在完成介面配置")
             workspace_instances = {
                 "workbench": workbench_view,
                 "market_explore": MarketAnalysisWorkspace(market_tabs, {
                     "summary": decision_desk_view, "index": market_regime,
                     "taiex_history": self.taiex_history_view,
-                    "strong_stocks": strong_stocks, "weak_stocks": weak_stocks,
-                    "strong_industries": strong_industries, "weak_industries": weak_industries,
+                    "strength_board": strength_board,
                     "flow": smart_money_flow, "cohort": self.daily_market_cohort_view,
                 }, parent=self),
                 "recommendation": recommendation,
@@ -3047,7 +3013,7 @@ class MainWindow(QMainWindow):
             raise
 
     def show_smart_money_flow_for_stock(self, stock_code: str):
-        """切換至市場探索 -> 主力流向，並定位至該個股"""
+        """切換至券商分點買賣超，並定位至該個股。"""
         try:
             self._select_main_workspace("market_explore")
             if hasattr(self, "market_tabs") and hasattr(self, "smart_money_flow"):
@@ -3062,7 +3028,7 @@ class MainWindow(QMainWindow):
             QMessageBox.critical(
                 self,
                 "下鑽錯誤",
-                f"無法下鑽主力流向：\n{str(e)}\n\n{traceback.format_exc()}",
+                f"無法開啟券商分點買賣超：\n{str(e)}\n\n{traceback.format_exc()}",
             )
 
     def _coerce_stock_research_context(
@@ -4093,8 +4059,12 @@ class MainWindow(QMainWindow):
         daily = recommendation.daily_market_research_view
 
         def open_list() -> None:
+            daily.research_sections.setCurrentWidget(daily.snapshot_page)
             self._select_main_workspace("recommendation")
             recommendation.result_source_tabs.setCurrentWidget(daily)
+            workspace = getattr(self, "unified_screener_workspace", None)
+            if workspace is not None:
+                workspace.select_widget(daily.snapshot_page)
 
         # 原大盤／強弱頁保留自己的全市場來源；研究模式只接同一個
         # verified source view，不在切頁時呼叫 producer 或另建母體。
@@ -4110,7 +4080,7 @@ class MainWindow(QMainWindow):
         cohort_view = DailyMarketCohortView(daily, open_list, parent=self)
         cohort_view.stockResearchRequested.connect(self._open_stock_research_context)
         self.daily_market_cohort_view = cohort_view
-        market_tabs.addTab(cohort_view, "研究樣本盤勢")
+        market_tabs.addTab(cohort_view, COHORT_PAGE_LABEL)
         market_tabs.currentChanged.connect(
             lambda index: cohort_view.on_first_open()
             if market_tabs.widget(index) is cohort_view else None

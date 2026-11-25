@@ -242,7 +242,8 @@ def test_quick_navigation_wraps_at_narrow_width_and_keeps_selection_accessible(
     assert workspace._quick_nav_buttons["index"].accessibleName() == "大盤走勢與狀態"
     assert tabs.currentWidget().isAncestorOf(pages["taiex_history"])
     assert workspace.select_view("cohort")
-    assert workspace._quick_nav_buttons["cohort"].text() == "研究樣本盤勢"
+    assert workspace._quick_nav_buttons["cohort"].text() == "研究名單均線分布"
+    assert workspace._quick_nav_buttons["flow"].text() == "券商分點買賣超"
     assert "統計範圍限該名單" in workspace.subpage_role_label.text()
     assert workspace.select_view("index")
     app.processEvents()

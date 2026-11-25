@@ -1,8 +1,9 @@
 from collections.abc import Iterable, Sequence
 
 from PySide6.QtCore import Qt, Signal
-from PySide6.QtGui import QFont
+from PySide6.QtGui import QColor, QFont, QPaintEvent, QPainter
 from PySide6.QtWidgets import (
+    QComboBox,
     QFrame,
     QHBoxLayout,
     QLabel,
@@ -14,6 +15,25 @@ from PySide6.QtWidgets import (
 )
 
 from ui_qt.theme import MIDNIGHT_ANALYST
+
+
+class ChevronComboBox(QComboBox):
+    """即使佈景隱藏原生箭頭，仍明示下拉選單入口。"""
+
+    def __init__(self, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self.setStyleSheet("QComboBox { padding-right: 24px; } QComboBox::down-arrow { image: none; }")
+
+    def paintEvent(self, event: QPaintEvent) -> None:  # noqa: N802 - Qt override
+        super().paintEvent(event)
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        color = MIDNIGHT_ANALYST.text_secondary if self.isEnabled() else MIDNIGHT_ANALYST.text_muted
+        painter.setPen(QColor(color))
+        x, y = self.width() - 13, self.height() // 2
+        painter.drawLine(x - 4, y - 2, x, y + 2)
+        painter.drawLine(x, y + 2, x + 4, y - 2)
+        painter.end()
 
 
 class StatusBadge(QLabel):

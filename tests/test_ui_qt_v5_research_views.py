@@ -351,7 +351,7 @@ def test_watchlist_default_collapses_research_details_but_keeps_summary_and_entr
     view.show()
     _app().processEvents()
 
-    assert "候選池目前 1 檔" in view.watchlist_focus_summary.conclusion_label.text()
+    assert "1 筆候選列／1 檔不同代號" in view.watchlist_focus_summary.conclusion_label.text()
     assert view.analysis_group.isHidden()
     view.toggle_advanced_research_btn.click()
     _app().processEvents()
@@ -401,8 +401,8 @@ def test_portfolio_summary_uses_plain_terms_and_marks_last_good_data(tmp_path: P
     from tests.test_ui_qt_portfolio_view import make_portfolio_view
 
     view = make_portfolio_view(tmp_path)
-    assert "目前持有 2 檔" in view.portfolio_focus_summary.conclusion_label.text()
-    assert "目前持有" in view.portfolio_focus_summary.reasons_label.text()
+    assert "持倉資料已讀取" in view.portfolio_focus_summary.conclusion_label.text()
+    assert "模擬持倉健康" in view.portfolio_focus_summary.reasons_label.text()
     assert "模擬持倉" in view.portfolio_focus_summary.risk_label.text()
     assert "DTO" not in view.portfolio_focus_summary.evidence_label.text()
     assert "read model" not in view.portfolio_focus_summary.reasons_label.text()

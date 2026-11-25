@@ -1338,7 +1338,7 @@ def test_portfolio_summary_cards_reflow_without_compressing_core_metrics(tmp_pat
     view.close()
 
 
-def test_stress_tab_uses_wide_detail_default_and_preserves_manual_splitter_choice(tmp_path):
+def test_stress_history_and_paper_health_have_full_width_tabs(tmp_path):
     view = make_portfolio_view(tmp_path)
     host = QStackedWidget()
     host.setMinimumSize(0, 0)
@@ -1349,43 +1349,39 @@ def test_stress_tab_uses_wide_detail_default_and_preserves_manual_splitter_choic
     view._toggle_advanced_portfolio(True)
     app().processEvents()
 
-    assert view._activate_v2_section("paper", account="paper", preferred_tab="stress")
+    assert view._activate_v2_section("positions", account="manual", preferred_tab="stress")
     app().processEvents()
-    stress_sizes = view.main_splitter.sizes()
-    stress_ratio = stress_sizes[0] / sum(stress_sizes)
-    assert 0.25 <= stress_ratio <= 0.40
-    assert view.paper_health_group.isVisible()
+    assert view.main_splitter.count() == 1
+    assert view.portfolio_detail_tabs.width() == view.main_splitter.width()
+    assert view.paper_health_group.isVisible() is False
     assert view.portfolio_detail_tabs.currentWidget() is (
         view._portfolio_detail_tab_widgets["stress"]
     )
 
     assert view._activate_v2_section("paper", account="paper", preferred_tab="paper")
     app().processEvents()
+    assert view.paper_health_group.isVisible() is False
     assert view.portfolio_detail_tabs.currentWidget() is (
         view._portfolio_detail_tab_widgets["paper"]
     )
-    normal_sizes = view.main_splitter.sizes()
-    normal_ratio = normal_sizes[0] / sum(normal_sizes)
-    assert 0.25 <= normal_ratio <= 0.40
-
-    view.main_splitter.setSizes([420, 580])
-    view._on_portfolio_splitter_moved(420, 1)
-    user_sizes = view.main_splitter.sizes()
-    user_ratio = user_sizes[0] / sum(user_sizes)
-    assert view._activate_v2_section("paper", account="paper", preferred_tab="stress")
+    assert view._set_portfolio_detail_tab("paper_health")
     app().processEvents()
-    assert view.main_splitter.sizes()[0] / sum(view.main_splitter.sizes()) == pytest.approx(
-        user_ratio, abs=0.02
-    )
-    assert view._activate_v2_section("paper", account="paper", preferred_tab="paper")
+    assert view.paper_health_group.isVisible()
+    assert view._activate_v2_section("positions", account="manual", preferred_tab="transactions")
     app().processEvents()
-    assert view.main_splitter.sizes()[0] / sum(view.main_splitter.sizes()) == pytest.approx(
-        user_ratio, abs=0.02
-    )
+    assert view.portfolio_detail_tabs.currentWidget() is view._portfolio_detail_tab_widgets["transactions"]
+    assert view.trades_table.isVisible()
+    assert not view.manual_account_panel.isVisible()
+    view.trade_filter_input.setText("2330")
+    view.trade_filter_apply_btn.click()
+    assert view._trade_history_stock_code() == "2330"
+    assert "2330" in view.trade_filter_status_label.text()
+    view.clear_trade_filter_button.click()
+    assert view._trade_history_stock_code() == ""
     view.close()
 
 
-def test_stress_splitter_default_keeps_vertical_ratio_and_position_selection(tmp_path):
+def test_paper_tabs_keep_narrow_position_selection(tmp_path):
     view = make_portfolio_view(tmp_path)
     host = QStackedWidget()
     host.setMinimumSize(0, 0)
@@ -1401,11 +1397,10 @@ def test_stress_splitter_default_keeps_vertical_ratio_and_position_selection(tmp
     selected_index = positions_model.index(0, 0)
     selected_value = selected_index.data(Qt.DisplayRole)
     view.positions_table.setCurrentIndex(selected_index)
-    assert view._activate_v2_section("paper", account="paper", preferred_tab="stress")
+    assert view._activate_v2_section("paper", account="paper", preferred_tab="paper_health")
     app().processEvents()
-    vertical_sizes = view.main_splitter.sizes()
-    vertical_ratio = vertical_sizes[0] / sum(vertical_sizes)
-    assert 0.35 <= vertical_ratio <= 0.50
+    assert view.paper_health_group.isVisible()
+    assert not view.manual_account_panel.isVisible()
     assert view.positions_table.currentIndex().data(Qt.DisplayRole) == selected_value
 
     assert view._activate_v2_section(
@@ -1419,8 +1414,7 @@ def test_stress_splitter_default_keeps_vertical_ratio_and_position_selection(tmp
 
     assert view._activate_v2_section("paper", account="paper", preferred_tab="paper")
     app().processEvents()
-    returned_sizes = view.main_splitter.sizes()
-    assert returned_sizes[0] / sum(returned_sizes) == pytest.approx(vertical_ratio, abs=0.02)
+    assert not view.paper_health_group.isVisible()
     assert view.positions_table.currentIndex().data(Qt.DisplayRole) == selected_value
     view.close()
 
@@ -2320,7 +2314,7 @@ def test_portfolio_stress_source_disclosure_survives_section_switch_and_save(
     host.addWidget(view)
     host.show()
     view._toggle_advanced_portfolio(True)
-    assert view.select_v2_section("paper") is True
+    assert view.select_v2_section("positions") is True
     assert view._set_portfolio_detail_tab("stress") is True
     app().processEvents()
 
@@ -2336,13 +2330,13 @@ def test_portfolio_stress_source_disclosure_survives_section_switch_and_save(
     assert "PortfolioService 的交易／手動持倉 DTO" in source_text
     assert "portfolio_id=default" in source_text
     assert "不讀 Paper snapshot、ledger 或 Health" in source_text
-    assert "Stress 放在 Paper 分區只是導覽位置" in source_text
+    assert "歸屬手動持倉情境" in source_text
     assert result_before_switch is not None
 
-    assert view.select_v2_section("positions") is True
+    assert view.select_v2_section("paper") is True
     assert view._stress_result is result_before_switch
     assert view.stress_source_label.text() == source_text
-    assert view.select_v2_section("paper") is True
+    assert view.select_v2_section("positions") is True
     app().processEvents()
     stress_tab = view._portfolio_detail_tab_widgets["stress"]
     assert view.portfolio_detail_tabs.currentWidget() is stress_tab
@@ -2375,10 +2369,7 @@ def test_v2_paper_identity_banner_uses_text_and_routes_back_to_manual(tmp_path):
     assert view._current_v2_section == "paper"
     assert view.portfolio_v2_identity_banner.isHidden() is False
     paper_text = view.portfolio_v2_identity_banner.text()
-    assert paper_text == (
-        "Paper 模擬｜不會下單。此分區只呈現 Paper 帳本、配置研究與情境；"
-        "不代表手動持倉或實盤績效。"
-    )
+    assert paper_text == "Paper 模擬｜不會下單。"
     assert "🧪" not in paper_text
     assert "2px dashed" in view.portfolio_v2_identity_banner.styleSheet()
 
@@ -2769,7 +2760,7 @@ def test_portfolio_stress_history_table_is_bounded_and_keeps_long_list_selection
 
     view.resize(1280, 760)
     view._toggle_advanced_portfolio(True)
-    assert view._activate_v2_section("paper", account="paper", preferred_tab="stress")
+    assert view._activate_v2_section("positions", account="manual", preferred_tab="stress")
     view.stress_workspace_tabs.setCurrentIndex(1)
     view.show()
     app().processEvents()
@@ -2960,7 +2951,8 @@ def test_paper_portfolio_compact_empty_state_preserves_unknown_zero_and_rows(tmp
 
     assert "尚無 Paper snapshot" in view.paper_snapshot_empty_label.text()
     assert "帳戶命名空間：paper-main" in view.paper_snapshot_empty_label.text()
-    assert "raw 累積 0 筆｜持倉 0 檔" in view.paper_snapshot_empty_label.text()
+    assert "raw 累積 0 筆｜持倉未知" in view.paper_snapshot_empty_label.text()
+    assert "持倉 未知" in view.paper_overview_metrics.text()
     assert view.paper_snapshot_table.isHidden()
 
     empty_snapshot = PaperPortfolioSnapshot(
@@ -2979,6 +2971,7 @@ def test_paper_portfolio_compact_empty_state_preserves_unknown_zero_and_rows(tmp
     assert "paper-main-20260822" in view.paper_snapshot_empty_label.text()
     assert "帳戶命名空間：paper-main" in view.paper_snapshot_empty_label.text()
     assert "raw 累積 1 筆｜持倉 0 檔" in view.paper_snapshot_empty_label.text()
+    assert "持倉 0 檔" in view.paper_overview_metrics.text()
     assert "總值 TWD 0.00｜現金 TWD 0.00" in view.paper_readiness_summary_label.text()
     assert "帳戶命名空間：paper-main｜最新 snapshot ID：paper-main-20260822" in view.paper_identity_label.text()
     assert view.paper_snapshot_table.isHidden()

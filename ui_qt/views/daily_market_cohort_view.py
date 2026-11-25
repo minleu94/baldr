@@ -3,25 +3,24 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Callable, Sequence
 from dataclasses import replace
 from pathlib import Path
-from typing import Callable, Sequence
 
-from ui_qt.research_universe_presentation import research_universe_text
-
-from PySide6.QtCore import Qt, Signal
+from PySide6.QtCore import QEvent, QPoint, QRect, QSignalBlocker, Qt, Signal
 from PySide6.QtGui import QColor, QPainter
 from PySide6.QtWidgets import (
-    QDialog, QGroupBox, QHBoxLayout, QLabel, QPlainTextEdit, QPushButton, QTableWidget, QTabWidget,
-    QTableWidgetItem, QVBoxLayout, QWidget,
+    QApplication, QDialog, QFrame, QGridLayout, QHBoxLayout, QHeaderView, QLabel,
+    QLineEdit, QPlainTextEdit, QPushButton, QStyle, QStyledItemDelegate, QStyleOptionViewItem,
+    QTableWidget, QTabWidget, QTableWidgetItem, QVBoxLayout, QWidget,
 )
 
 from app_module.daily_market_cohort_projection import (
     DailyMarketCohortMethodCount,
     DailyMarketCohortMember,
     DailyMarketCohortProjection,
-    project_daily_market_cohort,
 )
+from app_module.daily_market_research_capabilities import project_daily_market_research_capabilities
 from app_module.daily_market_research_screener import DailyMarketResearchScreenRow
 from app_module.daily_market_snapshot_repository import VerifiedDailyMarketSnapshot
 from app_module.research_session import ResearchStockContextDTO
@@ -33,15 +32,77 @@ from ui_qt.original_ranking_presentation import (
     ranking_rows_by_code,
     ranking_summary_text,
 )
+from ui_qt.research_universe_presentation import research_universe_text
 from ui_qt.views.daily_market_research_view import DailyMarketResearchView
+from ui_qt.views.market_analysis_workspace import COHORT_PAGE_LABEL
+from ui_qt.theme import MIDNIGHT_ANALYST
+from ui_qt.widgets.layout_helpers import create_scroll_area
 from ui_qt.widgets.table_style import apply_financial_table_style
+from ui_qt.widgets.theme_widgets import ChevronComboBox, EmptyStatePanel
 from ui_qt.widgets.info_button import InfoButton
+
+
+_METHOD_LABELS = {
+    "close_above_ma20": "收盤價高於 MA20",
+    "close_above_ma60": "收盤價高於 MA60",
+    "close_above_bbands30_upper": "收盤價高於布林上軌（30 日）",
+}
+_CONDITION_COLUMNS = {
+    3: ("close_above_ma20", "站上 MA20"),
+    4: ("close_above_ma60", "站上 MA60"),
+    6: ("close_above_bbands30_upper", "站上布林上軌"),
+}
+_STATE_LABELS = {"match": "符合", "no_match": "不符合", "unknown": "未知"}
+
+
+class _CohortConditionDelegate(QStyledItemDelegate):
+    """在數字下方繪製由快照條件狀態決定的文字標記。"""
+
+    _FOREGROUND = {"match": "#70d1f6", "no_match": "#c1cddb", "unknown": "#f4ce8b"}
+
+    def paint(self, painter, option, index) -> None:
+        state = index.data(Qt.ItemDataRole.UserRole)
+        if state not in _STATE_LABELS:
+            super().paint(painter, option, index)
+            return
+
+        panel = QStyleOptionViewItem(option)
+        self.initStyleOption(panel, index)
+        panel.text = ""
+        style = panel.widget.style() if panel.widget is not None else QApplication.style()
+        style.drawControl(QStyle.ControlElement.CE_ItemViewItem, panel, painter, panel.widget)
+
+        painter.save()
+        painter.setClipRect(option.rect)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        painter.setFont(panel.font)
+        metrics = panel.fontMetrics
+        text_height = metrics.height()
+        content = option.rect.adjusted(8, 0, -8, 0)
+        value = metrics.elidedText(str(index.data()), Qt.TextElideMode.ElideRight, content.width())
+        label = _STATE_LABELS[state]
+        top = content.top() + (content.height() - 2 * text_height - 4) // 2
+        alignment = Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter
+        painter.setPen(QColor(MIDNIGHT_ANALYST.text_primary))
+        painter.drawText(QRect(content.left(), top, content.width(), text_height), alignment, value)
+
+        color = QColor(self._FOREGROUND[state])
+        chip_width = metrics.horizontalAdvance(label) + 12
+        chip = QRect(content.right() - chip_width + 1, top + text_height + 2, chip_width, text_height + 2)
+        fill = QColor(color)
+        fill.setAlpha(43)
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.setBrush(fill)
+        painter.drawRoundedRect(chip, 4, 4)
+        painter.setPen(color)
+        painter.drawText(chip, Qt.AlignmentFlag.AlignCenter, label)
+        painter.restore()
 
 
 class _CohortStateDistributionTrack(QWidget):
     """以既有整數人數繪出具名母體的三態比例條。"""
 
-    STATE_COLORS = (QColor("#3f7896"), QColor("#697781"), QColor("#9da8b0"))
+    STATE_COLORS = (QColor(MIDNIGHT_ANALYST.accent), QColor("#7587a0"), QColor("#e5bc78"))
 
     def __init__(
         self,
@@ -73,7 +134,7 @@ class _CohortStateDistributionTrack(QWidget):
 
     def paintEvent(self, event) -> None:  # noqa: N802 - Qt event override
         painter = QPainter(self)
-        painter.fillRect(self.rect(), self.palette().alternateBase())
+        painter.fillRect(self.rect(), QColor(MIDNIGHT_ANALYST.surface_3))
         x = 0
         for next_x, color in zip(
             self.segment_endpoints(self.width()), self.STATE_COLORS,
@@ -134,7 +195,7 @@ class _CohortStateDistribution(QWidget):
         self.counts_label.setAccessibleName("符合、不符合、未知及固定母體的精確人數")
         self.counts_label.setAccessibleDescription(self.summary_text)
         self.counts_label.setToolTip(self.summary_text)
-        self.counts_label.setMinimumHeight(self.counts_label.fontMetrics().lineSpacing())
+        self.counts_label.setWordWrap(True)
         self.counts_label.setTextInteractionFlags(
             Qt.TextInteractionFlag.TextSelectableByMouse
         )
@@ -143,20 +204,6 @@ class _CohortStateDistribution(QWidget):
         layout.setSpacing(1)
         layout.addWidget(self.track)
         layout.addWidget(self.counts_label)
-        self.setMinimumWidth(260)
-        layout.activate()
-        margins = layout.contentsMargins()
-        track_height = max(
-            self.track.minimumHeight(), self.track.sizeHint().height()
-        )
-        self.content_height = (
-            margins.top()
-            + track_height
-            + layout.spacing()
-            + self.counts_label.fontMetrics().lineSpacing()
-            + margins.bottom()
-        )
-        self.setMinimumHeight(self.content_height)
         self.setToolTip(self.summary_text)
 
 
@@ -173,55 +220,137 @@ class DailyMarketCohortView(QWidget):
     ) -> None:
         super().__init__(parent)
         self.source_view = source_view
-        self.projection: object | None = None
+        self.projection: DailyMarketCohortProjection | None = None
         self._snapshot: object | None = None
         self._screen_rows_by_code: dict[str, DailyMarketResearchScreenRow] = {}
         self.original_ranking: object | None = None
-        self._capability_report: object | None = None
         self._capability_dialog: QDialog | None = None
         self._capability_text: QPlainTextEdit | None = None
         self._capability_table: QTableWidget | None = None
-        layout = QVBoxLayout(self)
+        self._capability_report: object | None = None
+        self._method_cards: list[QFrame] = []
+        self._method_distributions: list[_CohortStateDistribution] = []
+        self._method_columns = 0
+        self._visible_member_count = 0
+        self._actions_in_results = False
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(0, 0, 0, 0)
+        content = QWidget()
+        layout = QVBoxLayout(content)
+        layout.setContentsMargins(12, 10, 12, 10)
+        layout.setSpacing(8)
         title_layout = QHBoxLayout()
-        title = QLabel("研究樣本盤勢")
+        title = QLabel(COHORT_PAGE_LABEL)
+        title.setWordWrap(True)
+        title.setStyleSheet(f"color: {MIDNIGHT_ANALYST.text_primary}; font-weight: 700; font-size: 16pt;")
         title_layout.addWidget(title)
         title_layout.addStretch()
+        self._title_actions = QHBoxLayout()
+        title_layout.addLayout(self._title_actions)
+        self.reload_button = QPushButton("讀取最新快照")
+        self.reload_button.setProperty("variant", "primary")
+        self.reload_button.clicked.connect(self._reload_snapshot)
+        self.open_list_button = QPushButton("前往研究名單")
+        self.open_list_button.clicked.connect(open_list)
         title_layout.addWidget(InfoButton("daily_market_cohort", self))
         layout.addLayout(title_layout)
-        self.scope_label = QLabel(
-            "查看研究名單內最多 16 檔股票，並比較它們符合固定技術條件的情況。"
+        description = QLabel(
+            "查看一份已發布研究名單中，有多少股票收盤站上 MA20、MA60。"
+            "統計以這份名單為範圍。"
         )
-        self.scope_label.setWordWrap(True)
-        layout.addWidget(self.scope_label)
-        self.identity_label = QLabel("尚未讀取已發布研究快照。")
-        self.identity_label.setWordWrap(True)
-        layout.addWidget(self.identity_label)
-        group = QGroupBox("同一快照的既有條件觀察")
-        group_layout = QVBoxLayout(group)
-        self.methods_table = QTableWidget(0, 5)
-        self.methods_table.setHorizontalHeaderLabels(
-            ["固定方法", "符合", "不符合", "未知", "三態分布（人數）"]
+        description.setWordWrap(True)
+        description.setStyleSheet(f"color: {MIDNIGHT_ANALYST.text_secondary};")
+        layout.addWidget(description)
+        self.empty_state = EmptyStatePanel(
+            "尚未讀取研究快照", "請讀取最新快照，或前往研究名單選定來源。"
         )
-        self.methods_table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
-        apply_financial_table_style(self.methods_table)
-        group_layout.addWidget(self.methods_table)
-        layout.addWidget(group)
-        self.members_table = QTableWidget(0, 6)
+        self.empty_state.body_label.setTextFormat(Qt.TextFormat.PlainText)
+        empty_action_bar = QWidget(self.empty_state)
+        self._empty_actions = QHBoxLayout(empty_action_bar)
+        self._empty_actions.setContentsMargins(0, 4, 0, 0)
+        self._empty_actions.addWidget(self.reload_button)
+        self._empty_actions.addWidget(self.open_list_button)
+        self._empty_actions.addStretch(1)
+        self.empty_state.layout().addWidget(empty_action_bar)
+        layout.addWidget(self.empty_state)
+
+        self.results = QWidget()
+        result_layout = QVBoxLayout(self.results)
+        result_layout.setContentsMargins(0, 0, 0, 0)
+        result_layout.setSpacing(8)
+        layout.addWidget(self.results)
+        self.scope_label = QLabel()
+        self.identity_label = QLabel()
+        for label in (self.scope_label, self.identity_label):
+            label.setTextFormat(Qt.TextFormat.PlainText)
+            label.setWordWrap(True)
+            label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+            label.setStyleSheet(f"color: {MIDNIGHT_ANALYST.text_secondary};")
+            result_layout.addWidget(label)
+        self._method_grid = QGridLayout()
+        self._method_grid.setSpacing(8)
+        result_layout.addLayout(self._method_grid)
+
+        filters = QHBoxLayout()
+        self.member_search = QLineEdit()
+        self.member_search.setPlaceholderText("搜尋代號或名稱")
+        self.member_search.setAccessibleName("搜尋研究名單股票代號或名稱")
+        self.member_search.setClearButtonEnabled(True)
+        self.member_search.setMaximumWidth(420)
+        self.member_search.textChanged.connect(self._apply_member_filters)
+        filters.addWidget(self.member_search, 1)
+        self.condition_filter = ChevronComboBox()
+        self.condition_filter.setAccessibleName("篩選研究名單條件狀態")
+        self.condition_filter.setToolTip("只篩選下方名單，分布卡仍統計整份快照。")
+        self.condition_filter.currentIndexChanged.connect(self._apply_member_filters)
+        filters.addWidget(self.condition_filter)
+        filters.addStretch(1)
+        self.member_count_label = QLabel()
+        self.member_count_label.setStyleSheet(f"color: {MIDNIGHT_ANALYST.text_secondary};")
+        filters.addWidget(self.member_count_label)
+        result_layout.addLayout(filters)
+
+        self.members_table = QTableWidget(0, 7)
         self.members_table.setHorizontalHeaderLabels(
-            ["母體股票", "行情資料日", "收盤價", "MA20", "MA60"]
+            ["股票", "行情資料日", "收盤價", "MA20", "MA60", "原始名次", "布林上軌"]
         )
-        self.members_table.setHorizontalHeaderItem(5, QTableWidgetItem("原始名次"))
         self.members_table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
         self.members_table.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
         self.members_table.setSelectionMode(QTableWidget.SelectionMode.SingleSelection)
-        apply_financial_table_style(self.members_table)
-        member_workspace = QHBoxLayout()
-        member_workspace.addWidget(self.members_table, 4)
-        self.selected_member_detail_group = QGroupBox("所選成員固定條件觀察")
-        detail_layout = QVBoxLayout(self.selected_member_detail_group)
-        self.selected_member_detail_label = QLabel(
-            "選取一列以查看同一快照中的固定條件原狀態、關係與原因；非投資建議。"
+        apply_financial_table_style(self.members_table, minimum_visible_rows=1)
+        self.members_table.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.members_table.verticalHeader().hide()
+        header = self.members_table.horizontalHeader()
+        header.setStretchLastSection(False)
+        header.setSectionResizeMode(QHeaderView.ResizeMode.Interactive)
+        for column in (2, 3, 4, 5, 6):
+            header.setSectionResizeMode(column, QHeaderView.ResizeMode.Stretch)
+        condition_delegate = _CohortConditionDelegate(self.members_table)
+        for column in _CONDITION_COLUMNS:
+            self.members_table.setItemDelegateForColumn(column, condition_delegate)
+        result_layout.addWidget(self.members_table)
+        self.filtered_empty_label = QLabel("沒有符合條件的股票。可清除搜尋或切回全部狀態。")
+        self.filtered_empty_label.setWordWrap(True)
+        self.filtered_empty_label.setStyleSheet(f"color: {MIDNIGHT_ANALYST.text_secondary}; padding: 10px;")
+        self.filtered_empty_label.hide()
+        result_layout.addWidget(self.filtered_empty_label)
+
+        self.selected_member_detail_group = QFrame()
+        self.selected_member_detail_group.setObjectName("marketCohortMemberDetail")
+        self.selected_member_detail_group.setStyleSheet(
+            f"QFrame#marketCohortMemberDetail {{ background: {MIDNIGHT_ANALYST.surface_1};"
+            f" border: 1px solid {MIDNIGHT_ANALYST.border}; border-radius: 8px; }}"
         )
+        detail_layout = QVBoxLayout(self.selected_member_detail_group)
+        detail_layout.setContentsMargins(12, 6, 12, 6)
+        detail_layout.setSpacing(3)
+        detail_heading = QHBoxLayout()
+        detail_title = QLabel("個股條件")
+        detail_title.setStyleSheet(f"color: {MIDNIGHT_ANALYST.text_primary}; font-weight: 700;")
+        detail_heading.addWidget(detail_title)
+        detail_heading.addStretch(1)
+        detail_layout.addLayout(detail_heading)
+        self.selected_member_detail_label = QLabel("選取一列以查看條件與原因。")
         self.selected_member_detail_label.setObjectName("marketCohortSelectedMemberConditions")
         self.selected_member_detail_label.setAccessibleName("所選母體成員的固定條件觀察")
         self.selected_member_detail_label.setTextFormat(Qt.TextFormat.PlainText)
@@ -230,208 +359,316 @@ class DailyMarketCohortView(QWidget):
             Qt.TextInteractionFlag.TextSelectableByMouse
         )
         detail_layout.addWidget(self.selected_member_detail_label)
-        detail_font = self.selected_member_detail_label.fontMetrics()
-        self.selected_member_detail_group.setMinimumWidth(
-            detail_font.horizontalAdvance(
-                "收盤價高於 MA60：未知（unknown）｜關係：未知（unknown）"
-            ) + detail_layout.contentsMargins().left()
-            + detail_layout.contentsMargins().right()
-        )
-        member_workspace.addWidget(
-            self.selected_member_detail_group, 2, Qt.AlignmentFlag.AlignTop,
-        )
-        layout.addLayout(member_workspace)
         self.members_table.itemSelectionChanged.connect(
             self._sync_research_selected_button
         )
-        self.ranking_label = QLabel(
-            "原排名未提供：發布快照未含原強弱排名。名單可依既有指標值排序；"
-            "排序不是投資分數，不能推定強弱或勝率。"
-        )
+        self.ranking_label = QLabel(ranking_summary_text(None))
         self.ranking_label.setWordWrap(True)
-        layout.addWidget(self.ranking_label)
-        controls = QHBoxLayout()
-        self.research_selected_button = QPushButton("研究所選成員")
+        self.ranking_label.setStyleSheet(f"color: {MIDNIGHT_ANALYST.text_secondary};")
+        result_layout.addWidget(self.ranking_label)
+        self.research_selected_button = QPushButton("開啟個股研究")
         self.research_selected_button.setObjectName("marketCohortResearchSelectedMember")
         self.research_selected_button.setAccessibleName("開啟所選研究母體成員的個股研究")
         self.research_selected_button.setEnabled(False)
         self.research_selected_button.clicked.connect(self.open_selected_member_research)
-        controls.addWidget(self.research_selected_button)
-        self.capability_button = QPushButton("查看已開能力與來源")
+        self.research_selected_button.setStyleSheet("padding: 3px 9px;")
+        detail_heading.addWidget(self.research_selected_button)
+        self._loaded_actions = QHBoxLayout()
+        self.capability_button = QPushButton("快照與來源明細")
+        self.capability_button.hide()
         self.capability_button.setEnabled(False)
         self.capability_button.clicked.connect(self._show_capability_audit)
-        controls.addWidget(self.capability_button)
-        self.reload_button = QPushButton("重讀同一研究來源")
-        self.reload_button.clicked.connect(source_view.reload_published_snapshot)
-        controls.addWidget(self.reload_button)
-        self.open_list_button = QPushButton("開啟同來源研究名單／明確更新")
-        self.open_list_button.clicked.connect(open_list)
-        controls.addWidget(self.open_list_button)
-        layout.addLayout(controls)
-        self.status_label = QLabel("唯讀；更新必須在研究名單明確執行。")
+        self._loaded_actions.addWidget(self.capability_button)
+        self._loaded_actions.addStretch(1)
+        result_layout.addLayout(self._loaded_actions)
+        self.status_label = QLabel()
         self.status_label.setWordWrap(True)
+        self.status_label.setTextFormat(Qt.TextFormat.PlainText)
+        self.status_label.setStyleSheet(f"color: {MIDNIGHT_ANALYST.text_secondary};")
         layout.addWidget(self.status_label)
+        layout.addStretch(1)
+        self.results.hide()
+        self.status_label.hide()
+        self.page_scroll_area = create_scroll_area(content, object_name="dailyMarketCohortScrollArea")
+        outer.setSpacing(4)
+        outer.addWidget(self.page_scroll_area, 1)
+        outer.addWidget(self.selected_member_detail_group)
+        self.selected_member_detail_group.hide()
+        self._apply_responsive_layout()
         source_view.snapshotAccepted.connect(self.accept_snapshot)
         source_view.snapshotCleared.connect(self.clear_snapshot)
+        source_view.snapshotReadStateChanged.connect(self._on_snapshot_read_state)
         source_view.originalRankingAccepted.connect(self.accept_original_ranking)
         source_view.originalRankingCleared.connect(self.clear_original_ranking)
 
     def on_first_open(self) -> None:
         self.source_view.on_first_open()
 
+    def _place_snapshot_actions(self, *, loaded: bool) -> None:
+        if self._actions_in_results == loaded:
+            return
+        self._actions_in_results = loaded
+        if loaded:
+            self._empty_actions.removeWidget(self.reload_button)
+            self._empty_actions.removeWidget(self.open_list_button)
+            self._title_actions.addWidget(self.reload_button)
+            self._loaded_actions.insertWidget(1, self.open_list_button)
+        else:
+            self._title_actions.removeWidget(self.reload_button)
+            self._loaded_actions.removeWidget(self.open_list_button)
+            self._empty_actions.insertWidget(0, self.reload_button)
+            self._empty_actions.insertWidget(1, self.open_list_button)
+        self.reload_button.show()
+        self.open_list_button.show()
+
+    def _reload_snapshot(self) -> None:
+        if self.projection is None:
+            self.source_view.read_latest_published_snapshot()
+        else:
+            self.source_view.reload_published_snapshot()
+
+    def _on_snapshot_read_state(self, busy: bool, message: str) -> None:
+        self.reload_button.setEnabled(not busy)
+        if not message:
+            return
+        if self.projection is None:
+            self.empty_state.title_label.setText(
+                "正在讀取研究快照" if busy else "尚未取得研究快照"
+            )
+            self.empty_state.body_label.setText(message)
+        else:
+            self.status_label.setText(message)
+            self.status_label.show()
+
     def accept_snapshot(self, snapshot: object) -> None:
-        if not isinstance(snapshot, VerifiedDailyMarketSnapshot):
+        source = self.source_view
+        projection = source._cohort_projection
+        if (
+            not isinstance(snapshot, VerifiedDailyMarketSnapshot)
+            or source._snapshot is not snapshot
+            or not isinstance(projection, DailyMarketCohortProjection)
+            or projection.source_snapshot_hash != snapshot.manifest_sha256
+        ):
             self.clear_snapshot()
+            if isinstance(snapshot, VerifiedDailyMarketSnapshot):
+                self.empty_state.body_label.setText(
+                    "快照的名單或條件未通過核對。可前往研究名單查看來源。"
+                )
+                self.empty_state.body_label.setToolTip(source.cohort_identity_label.toolTip())
             return
         self.members_table.clearSelection()
         self._snapshot = snapshot
-        self.original_ranking = None
-        service = self.source_view.service
-        filter_rows = getattr(service, "filter_rows", None)
-        if not callable(filter_rows):
-            self.clear_snapshot()
-            return
-        try:
-            rows = filter_rows(snapshot, ("close_above_ma20", "close_above_ma60"), "AND")
-            projection = project_daily_market_cohort(
-                snapshot, rows,
-                expected_snapshot_root=getattr(service, "snapshot_root", None),
-            )
-            from app_module.daily_market_research_capabilities import (
-                project_daily_market_research_capabilities,
-            )
-            capability_report = project_daily_market_research_capabilities(
-                snapshot, rows,
-                expected_snapshot_root=getattr(service, "snapshot_root", None),
-            )
-        except Exception as exc:
-            self.clear_snapshot()
-            self.status_label.setText(f"研究母體未知；共用投影拒絕：{type(exc).__name__}: {exc}")
-            return
         self.projection = projection
+        self.original_ranking = projection.original_ranking
         self._screen_rows_by_code = {
             row.stock_code: row
-            for row in rows
+            for row in source._cohort_full_rows
             if type(row) is DailyMarketResearchScreenRow
         }
-        self._capability_report = capability_report
+        self._capability_report = None
         self.capability_button.setEnabled(True)
+        self.capability_button.show()
+        self.reload_button.setText("重讀此快照")
+        self._place_snapshot_actions(loaded=True)
         self._refresh_capability_audit()
+        declared_count = len(projection.declared_stock_codes)
         self.scope_label.setText(
-            f"母體 {projection.cohort_id}：{len(projection.declared_stock_codes)} 檔"
-            f"（{', '.join(projection.declared_stock_codes)}）；非全市場，篩選不改變此分母。"
-            f"\n已發布 {projection.published_count} 檔；"
-            f"缺件：{', '.join(projection.missing_stock_codes) or '無'}；{projection.completeness}。"
+            f"名單 {projection.cohort_id}  ·  已發布 {projection.published_count}／{declared_count} 檔"
+            + (f"  ·  缺件 {len(projection.missing_stock_codes)} 檔" if projection.missing_stock_codes else "")
         )
         self.identity_label.setText(
-            f"決策日 {projection.decision_date}｜來源 {projection.source_snapshot_id}\n"
-            f"manifest {projection.source_snapshot_hash}\n"
+            f"研究決策日 {projection.decision_date}  ·  已核驗發布快照"
+        )
+        self.identity_label.setToolTip(
+            f"來源 {projection.source_snapshot_id}\nmanifest {projection.source_snapshot_hash}\n"
             f"方法契約 {projection.method_contracts_sha256}"
         )
-        universe_text, universe_detail = research_universe_text(
+        _, universe_detail = research_universe_text(
             projection.research_universe, published_count=projection.published_count,
-            declared_count=len(projection.declared_stock_codes),
+            declared_count=declared_count,
             original_rank_available=self.original_ranking is not None,
         )
-        self.scope_label.setText(self.scope_label.text() + "\n" + universe_text)
-        self.scope_label.setToolTip(universe_detail)
-        self._render_method_counts(projection.method_counts)
-        self.members_table.setRowCount(len(projection.members))
-        for index, member in enumerate(projection.members):
-            values = (
-                member.stock_code, member.data_date or "未知",
-                "未知" if member.close is None else str(member.close),
-                "未知" if member.ma20 is None else str(member.ma20),
-                "未知" if member.ma60 is None else str(member.ma60),
-            )
-            for column, value in enumerate(values):
-                item = QTableWidgetItem(value)
-                item.setToolTip(
-                    f"來源欄位：{dict(member.source_refs)}\n"
-                    + "\n".join(
-                        f"{condition.method_id}：{condition.state}；{condition.reason}"
-                        for condition in member.conditions
-                    )
-                )
-                self.members_table.setItem(index, column, item)
-        self.members_table.resizeColumnsToContents()
-        self._sync_research_selected_button()
-        self.status_label.setText(
-            "盤勢與名單共享已驗證快照；未知包含缺資料，不能當成不符合。"
+        self.scope_label.setToolTip(
+            f"名單：{', '.join(projection.declared_stock_codes)}\n"
+            f"缺件：{', '.join(projection.missing_stock_codes) or '無'}\n{universe_detail}"
         )
-
+        self._render_method_counts(projection.method_counts)
         self._render_members_table()
         self.ranking_label.setText(ranking_summary_text(self.original_ranking))
         self.ranking_label.setToolTip(ranking_audit_tooltip(self.original_ranking))
+        self.status_label.hide()
+        self.empty_state.hide()
+        self.results.show()
 
     def _render_method_counts(
         self, method_counts: Sequence[DailyMarketCohortMethodCount],
     ) -> None:
-        """保留原始三態數字，並以相同分母提供緊湊視覺掃讀。"""
-
-        counts_rows = tuple(method_counts)
-        self.methods_table.setRowCount(len(counts_rows))
-        for index, counts in enumerate(counts_rows):
-            label = {
-                "close_above_ma20": "收盤價高於 MA20",
-                "close_above_ma60": "收盤價高於 MA60",
-            }.get(counts.key, counts.key)
-            values = (
-                f"{label}｜v{counts.version}", str(counts.match_count), str(counts.no_match_count),
-                str(counts.unknown_count),
+        for previous in self._method_cards:
+            self._method_grid.removeWidget(previous)
+            previous.hide()
+            previous.deleteLater()
+        self._method_cards.clear()
+        self._method_distributions.clear()
+        for counts in method_counts:
+            card = QFrame(self.results)
+            card.setObjectName("marketCohortMethodCard")
+            card.setStyleSheet(
+                f"QFrame#marketCohortMethodCard {{ background: {MIDNIGHT_ANALYST.surface_1};"
+                f" border: 1px solid {MIDNIGHT_ANALYST.border}; border-radius: 8px; }}"
             )
-            for column, value in enumerate(values):
-                item = QTableWidgetItem(value)
-                item.setToolTip(
-                    f"{counts.method_id}\n家族：{counts.family}\n"
-                    f"固定參數：{dict(counts.parameters)}\n母體分母：{counts.denominator}"
-                )
-                self.methods_table.setItem(index, column, item)
+            card.setToolTip(
+                f"{counts.method_id}  ·  v{counts.version}\n家族：{counts.family}\n"
+                f"固定參數：{dict(counts.parameters)}\n名單分母：{counts.denominator}"
+            )
+            layout = QVBoxLayout(card)
+            layout.setContentsMargins(12, 9, 12, 9)
+            layout.setSpacing(3)
+            title = QLabel(_METHOD_LABELS.get(counts.key, counts.key))
+            title.setWordWrap(True)
+            title.setStyleSheet(f"color: {MIDNIGHT_ANALYST.text_primary}; font-weight: 700;")
+            layout.addWidget(title)
             distribution = _CohortStateDistribution(
-                counts.match_count,
-                counts.no_match_count,
-                counts.unknown_count,
-                counts.denominator,
-                self.methods_table,
+                counts.match_count, counts.no_match_count, counts.unknown_count,
+                counts.denominator, card,
             )
-            self.methods_table.setCellWidget(index, 4, distribution)
-            # OS DPI 及字型會改變行距；列高以目前實際字型和版面邊距計算。
-            cell_padding = max(2, self.methods_table.frameWidth() * 2)
-            self.methods_table.setRowHeight(
-                index,
-                max(36, distribution.content_height + cell_padding),
-            )
-        self.methods_table.resizeColumnsToContents()
+            layout.addWidget(distribution)
+            self._method_cards.append(card)
+            self._method_distributions.append(distribution)
+        self._method_columns = -1
+        self._apply_responsive_layout()
+
+    def resizeEvent(self, event) -> None:
+        super().resizeEvent(event)
+        self._apply_responsive_layout()
+
+    def _apply_responsive_layout(self) -> None:
+        width = self.width()
+        columns = min(len(self._method_cards), 3 if width >= 1100 else 2 if width >= 650 else 1)
+        if columns != self._method_columns:
+            self._method_columns = columns
+            for column in range(3):
+                self._method_grid.setColumnStretch(column, int(column < columns))
+            for index, card in enumerate(self._method_cards):
+                self._method_grid.removeWidget(card)
+                self._method_grid.addWidget(card, index // columns, index % columns)
+
+    def changeEvent(self, event) -> None:  # noqa: N802 - Qt override
+        super().changeEvent(event)
+        if event.type() in {QEvent.Type.FontChange, QEvent.Type.StyleChange} and hasattr(self, "members_table"):
+            self._fit_members_table_height()
 
     def _render_members_table(self) -> None:
         projection = self.projection
         if projection is None:
             self.members_table.setRowCount(0)
-            self._sync_research_selected_button()
+            self._apply_member_filters()
             return
         rows_by_code = ranking_rows_by_code(self.original_ranking) or {}
-        members = tuple(getattr(projection, "members", ()) or ())
-        self.members_table.setRowCount(len(members))
-        for index, member in enumerate(members):
-            code = str(getattr(member, "stock_code", "") or "")
-            ranking_row = rows_by_code.get(code)
-            values = (
-                code,
-                str(getattr(member, "data_date", None) or "未知"),
-                "未知" if getattr(member, "close", None) is None else str(member.close),
-                "未知" if getattr(member, "ma20", None) is None else str(member.ma20),
-                "未知" if getattr(member, "ma60", None) is None else str(member.ma60),
-                original_rank_cell(self.original_ranking, code),
-            )
-            for column, value in enumerate(values):
-                item = QTableWidgetItem(value)
-                if column == 5:
+        members = projection.members
+        has_bbands = any(count.key == "close_above_bbands30_upper" for count in projection.method_counts)
+        self.members_table.setColumnHidden(5, self.original_ranking is None)
+        self.members_table.setColumnHidden(6, not has_bbands)
+        current_filter = self.condition_filter.currentData()
+        with QSignalBlocker(self.condition_filter):
+            self.condition_filter.clear()
+            self.condition_filter.addItem("全部狀態", "all")
+            for column, (key, label) in _CONDITION_COLUMNS.items():
+                if not self.members_table.isColumnHidden(column):
+                    self.condition_filter.addItem(label, key)
+            self.condition_filter.addItem("含未知", "unknown")
+            self.condition_filter.setCurrentIndex(max(0, self.condition_filter.findData(current_filter)))
+
+        snapshot = self._snapshot
+        payloads = snapshot.stock_snapshots if isinstance(snapshot, VerifiedDailyMarketSnapshot) else {}
+        with QSignalBlocker(self.members_table):
+            self.members_table.setRowCount(len(members))
+            for index, member in enumerate(members):
+                code = member.stock_code
+                raw_name = payloads.get(code, {}).get("stock_name")
+                name = raw_name.strip() if isinstance(raw_name, str) else ""
+                stock_label = f"{code}  {name}" if name else code
+                states = {condition.key: condition.state for condition in member.conditions}
+                values = (
+                    stock_label, member.data_date,
+                    member.close, member.ma20, member.ma60,
+                    original_rank_cell(self.original_ranking, code), member.bbands30_upper,
+                )
+                evidence = f"來源欄位：{dict(member.source_refs)}"
+                if member.snapshot_missing:
+                    evidence = "快照缺少這檔股票。"
+                for column, value in enumerate(values):
+                    item = QTableWidgetItem("未知" if value is None else str(value))
+                    if column >= 2:
+                        item.setTextAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
                     item.setToolTip(
-                        original_rank_row_tooltip(self.original_ranking, ranking_row)
+                        original_rank_row_tooltip(self.original_ranking, rows_by_code.get(code))
+                        if column == 5 else evidence
                     )
-                self.members_table.setItem(index, column, item)
-        self.members_table.resizeColumnsToContents()
+                    if column == 0:
+                        item.setData(Qt.ItemDataRole.UserRole, code)
+                        item.setToolTip(f"{stock_label}\n{evidence}")
+                    elif column in _CONDITION_COLUMNS and not self.members_table.isColumnHidden(column):
+                        key = _CONDITION_COLUMNS[column][0]
+                        state = states.get(key, "unknown")
+                        state = state if state in _STATE_LABELS else "unknown"
+                        item.setData(Qt.ItemDataRole.UserRole, state)
+                        accessible = f"{item.text()}，{_STATE_LABELS[state]}"
+                        item.setData(Qt.ItemDataRole.AccessibleTextRole, accessible)
+                        item.setToolTip(f"{_METHOD_LABELS[key]}｜{accessible}\n{evidence}")
+                    self.members_table.setItem(index, column, item)
+            for column in (0, 1):
+                self.members_table.resizeColumnToContents(column)
+            self.members_table.setColumnWidth(0, min(230, self.members_table.columnWidth(0)))
+        self._apply_member_filters()
+
+    def _apply_member_filters(self) -> None:
+        table = self.members_table
+        query = self.member_search.text().strip().casefold()
+        condition = self.condition_filter.currentData() or "all"
+        columns = {
+            key: column for column, (key, _) in _CONDITION_COLUMNS.items()
+            if not table.isColumnHidden(column)
+        }
+        visible_count = 0
+        with QSignalBlocker(table):
+            for row in range(table.rowCount()):
+                stock = table.item(row, 0)
+                matches_text = stock is not None and query in stock.text().casefold()
+                matches_condition = True
+                if condition == "unknown":
+                    matches_condition = any(
+                        table.item(row, column).data(Qt.ItemDataRole.UserRole) == "unknown"
+                        for column in columns.values()
+                    )
+                elif condition in columns:
+                    matches_condition = (
+                        table.item(row, columns[condition]).data(Qt.ItemDataRole.UserRole) == "match"
+                    )
+                hide_row = not (matches_text and matches_condition)
+                if table.isRowHidden(row) != hide_row:
+                    table.setRowHidden(row, hide_row)
+                visible_count += int(not hide_row)
+            if any(table.isRowHidden(index.row()) for index in table.selectionModel().selectedRows()):
+                table.clearSelection()
+        self.member_count_label.setText(f"顯示 {visible_count}／{table.rowCount()} 檔")
+        self._visible_member_count = visible_count
+        table.setVisible(visible_count > 0)
+        self.filtered_empty_label.setVisible(visible_count == 0 and self.projection is not None)
+        self._fit_members_table_height()
         self._sync_research_selected_button()
+
+    def _fit_members_table_height(self) -> None:
+        table = self.members_table
+        row_height = max(38, table.fontMetrics().height() * 2 + 8)
+        table.verticalHeader().setDefaultSectionSize(row_height)
+        if self._visible_member_count:
+            height = (
+                table.horizontalHeader().sizeHint().height()
+                + self._visible_member_count * row_height
+                + table.frameWidth() * 2
+                + table.horizontalScrollBar().sizeHint().height()
+            )
+            table.setFixedHeight(height)
 
     def _research_context_for_member(
         self, stock_code: str,
@@ -457,6 +694,7 @@ class DailyMarketCohortView(QWidget):
             return None
         code = str(stock_code or "").strip()
         row = self._screen_rows_by_code.get(code)
+        condition_keys = tuple(count.key for count in projection.method_counts)
         if (
             not code
             or code not in snapshot.stock_snapshots
@@ -467,7 +705,7 @@ class DailyMarketCohortView(QWidget):
             or row.decision_date != projection.decision_date
             or row.source_snapshot_id != projection.source_snapshot_id
             or row.source_snapshot_hash != projection.source_snapshot_hash
-            or row.condition_keys != ("close_above_ma20", "close_above_ma60")
+            or row.condition_keys != condition_keys
             or row.combine_mode != "AND"
         ):
             return None
@@ -493,7 +731,7 @@ class DailyMarketCohortView(QWidget):
             or context.source_snapshot_hash != projection.source_snapshot_hash
             or context.source_kind != "daily_market_research_snapshot"
             or context.daily_snapshot_cohort_id != projection.cohort_id
-            or context.daily_snapshot_condition_keys != "close_above_ma20,close_above_ma60"
+            or context.daily_snapshot_condition_keys != ",".join(condition_keys)
             or context.daily_snapshot_combine_mode != "AND"
             or not context.daily_snapshot_root
         ):
@@ -517,27 +755,29 @@ class DailyMarketCohortView(QWidget):
         selected = self.members_table.selectionModel().selectedRows()
         if len(selected) != 1:
             return ""
-        item = self.members_table.item(selected[0].row(), 0)
-        return item.text().strip() if item is not None else ""
+        row = selected[0].row()
+        item = self.members_table.item(row, 0)
+        if item is None or self.members_table.isRowHidden(row):
+            return ""
+        return str(item.data(Qt.ItemDataRole.UserRole) or "")
 
     def _sync_research_selected_button(self) -> None:
         button = getattr(self, "research_selected_button", None)
         if button is None:
             return
-        button.setEnabled(
-            self._research_context_for_member(self._selected_member_code()) is not None
-        )
+        code = self._selected_member_code()
+        button.setEnabled(self._research_context_for_member(code) is not None)
         self._render_selected_member_detail()
+        self.selected_member_detail_group.setVisible(bool(code) and self.projection is not None)
 
     def _render_selected_member_detail(self) -> None:
-        """只顯示目前 typed cohort member 保存的兩項固定條件原值。"""
+        """顯示目前成員在同一快照保存的條件原值。"""
 
         projection = self.projection
         code = self._selected_member_code()
+        self.selected_member_detail_label.setToolTip("")
         if type(projection) is not DailyMarketCohortProjection or not code:
-            self.selected_member_detail_label.setText(
-                "選取一列以查看同一快照中的固定條件原狀態、關係與原因；非投資建議。"
-            )
+            self.selected_member_detail_label.setText("選取一列以查看條件與原因。")
             return
         member = next(
             (
@@ -552,11 +792,6 @@ class DailyMarketCohortView(QWidget):
             )
             return
 
-        states = {
-            "match": "符合",
-            "no_match": "不符合",
-            "unknown": "未知",
-        }
         relations = {
             "above": "高於",
             "below": "低於",
@@ -564,31 +799,34 @@ class DailyMarketCohortView(QWidget):
             "unknown": "未知",
         }
         conditions = {condition.key: condition for condition in member.conditions}
-        lines = [
-            f"{member.stock_code}｜資料日 {member.data_date or '未知'}｜"
-            "固定條件觀察，非投資建議。"
-        ]
-        for key, label in (
-            ("close_above_ma20", "收盤價高於 MA20"),
-            ("close_above_ma60", "收盤價高於 MA60"),
-        ):
+        lines = [f"{member.stock_code}  ·  行情日 {member.data_date or '未知'}"]
+        provenance = []
+        for key, label in _METHOD_LABELS.items():
+            if key == "close_above_bbands30_upper" and key not in conditions:
+                continue
             condition = conditions.get(key)
             if condition is None:
-                lines.append(f"{label}：未知（未提供）｜關係：未知｜原因：未提供")
+                lines.append(f"{label}  ·  未知")
                 continue
             state = str(condition.state or "unknown")
             relation = str(condition.relation or "unknown")
-            state_label = states.get(state, "未知")
+            state_label = _STATE_LABELS.get(state, "未知")
             relation_label = relations.get(relation, "未知")
-            reason = str(condition.reason or "未提供")
-            lines.append(
-                f"{label}：{state_label}（{state}）｜"
-                f"關係：{relation_label}（{relation}）｜原因：{reason}"
-            )
+            reason = str(condition.reason or "").strip()
+            result = f"{label}  ·  {state_label}"
+            if state == "no_match" and relation in {"below", "equal"}:
+                result += f"（收盤價{relation_label}門檻）"
+            lines.append(result)
+            if reason:
+                lines.append(reason)
+            elif state == "unknown":
+                lines.append("此條件缺少可判定資料。")
             unknown_reason = str(condition.unknown_reason or "").strip()
+            provenance.append(f"{condition.method_id}｜{state}｜{relation}")
             if unknown_reason:
-                lines.append(f"未知原因：{unknown_reason}")
+                provenance.append(f"未知原因：{unknown_reason}")
         self.selected_member_detail_label.setText("\n".join(lines))
+        self.selected_member_detail_label.setToolTip("\n".join(provenance))
 
     def open_selected_member_research(self) -> bool:
         """Open the selected published member using its exact source row."""
@@ -598,12 +836,14 @@ class DailyMarketCohortView(QWidget):
             self.status_label.setText(
                 "所選成員不屬於目前已驗證快照，或來源已變動；未開啟個股研究。"
             )
+            self.status_label.show()
             self._sync_research_selected_button()
             return False
         self.stockResearchRequested.emit(context)
         self.status_label.setText(
             f"已開啟 {context.stock_code} 個股研究；來源固定於目前研究母體快照。"
         )
+        self.status_label.show()
         return True
 
     def restore_member_selection(self, context: object) -> bool:
@@ -616,8 +856,17 @@ class DailyMarketCohortView(QWidget):
             return False
         for row in range(self.members_table.rowCount()):
             item = self.members_table.item(row, 0)
-            if item is not None and item.text().strip() == context.stock_code:
+            if item is not None and item.data(Qt.ItemDataRole.UserRole) == context.stock_code:
+                if self.members_table.isRowHidden(row):
+                    with QSignalBlocker(self.member_search), QSignalBlocker(self.condition_filter):
+                        self.member_search.clear()
+                        self.condition_filter.setCurrentIndex(self.condition_filter.findData("all"))
+                    self._apply_member_filters()
                 self.members_table.selectRow(row)
+                rect = self.members_table.visualItemRect(item)
+                content = self.page_scroll_area.widget()
+                y = self.members_table.viewport().mapTo(content, QPoint(0, rect.center().y())).y()
+                self.page_scroll_area.ensureVisible(0, y, 0, rect.height() // 2 + 6)
                 return True
         return False
 
@@ -633,8 +882,8 @@ class DailyMarketCohortView(QWidget):
             return
         projection = self.source_view._cohort_projection
         if (
-            projection is None
-            or getattr(projection, "original_ranking", None) is not ranking
+            not isinstance(projection, DailyMarketCohortProjection)
+            or projection.original_ranking is not ranking
         ):
             self.clear_original_ranking()
             return
@@ -648,12 +897,17 @@ class DailyMarketCohortView(QWidget):
         self.original_ranking = None
         projection = self.source_view._cohort_projection
         if (
-            projection is not None
-            and getattr(projection, "original_ranking", None) is None
+            self._snapshot is not None
+            and self._snapshot is self.source_view._snapshot
+            and isinstance(projection, DailyMarketCohortProjection)
+            and projection.original_ranking is None
         ):
             self.projection = projection
-        self.ranking_label.setText(self.source_view.original_ranking_label.text())
-        self.ranking_label.setToolTip(self.source_view.original_ranking_label.toolTip())
+        self.ranking_label.setText(ranking_summary_text(None))
+        self.ranking_label.setToolTip(
+            self.source_view.original_ranking_label.toolTip()
+            or self.source_view.original_ranking_label.text()
+        )
         self._render_members_table()
 
     def clear_snapshot(self) -> None:
@@ -663,30 +917,51 @@ class DailyMarketCohortView(QWidget):
         self.original_ranking = None
         self._capability_report = None
         self.capability_button.setEnabled(False)
+        self.capability_button.hide()
         self._refresh_capability_audit()
         self._render_method_counts(())
-        self.members_table.setRowCount(0)
-        self.members_table.clearSelection()
-        self._sync_research_selected_button()
-        self.scope_label.setText(
-            "研究母體未知；目前沒有可用的已驗證快照，不能沿舊母體判定完整。"
+        self._render_members_table()
+        self.scope_label.clear()
+        self.scope_label.setToolTip("")
+        self.identity_label.clear()
+        self.identity_label.setToolTip("")
+        self.reload_button.setText("讀取最新快照")
+        self._place_snapshot_actions(loaded=False)
+        self.results.hide()
+        self.status_label.hide()
+        self.empty_state.title_label.setText("目前沒有可顯示的研究快照")
+        self.empty_state.body_label.setText(
+            "目前無法核驗此名單的已發布快照。可重試讀取，或前往研究名單查看發布狀態。"
         )
-        self.identity_label.setText("研究母體未知；目前沒有可用的已驗證快照。")
-        self.status_label.setText(self.source_view.status_label.text())
+        self.empty_state.body_label.setToolTip(
+            self.source_view.status_label.toolTip() or self.source_view.status_label.text()
+        )
+        self.empty_state.show()
 
     def _show_capability_audit(self) -> None:
         """明示查看同一 immutable 來源的已開能力；不重算或開新方法。"""
 
-        if self._capability_report is None:
+        snapshot = self._snapshot
+        if not isinstance(snapshot, VerifiedDailyMarketSnapshot) or self.projection is None:
             return
+        if self._capability_report is None:
+            try:
+                self._capability_report = project_daily_market_research_capabilities(
+                    snapshot, tuple(self._screen_rows_by_code.values()),
+                    expected_snapshot_root=getattr(self.source_view.service, "snapshot_root", None),
+                )
+            except Exception as exc:
+                self.status_label.setText(f"快照明細無法顯示：{exc}")
+                self.status_label.show()
+                return
         if self._capability_dialog is None:
             dialog = QDialog(self)
             dialog.setWindowTitle("已開能力與來源核對")
             dialog.resize(900, 650)
             layout = QVBoxLayout(dialog)
             label = QLabel(
-                "僅 close／MA20／MA60 與兩條固定觀察；完整相對具名 declared cohort。\n"
-                "可得性及未記錄成本維持未知；這是當次保存來源的核對，不授予全市場或歷史 PIT。"
+                "此處列出快照保存的條件、名單範圍及資料來源。"
+                "請依明細中的可得時間與成本欄位判讀。"
             )
             label.setWordWrap(True)
             layout.addWidget(label)

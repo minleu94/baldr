@@ -807,10 +807,12 @@ class _QtProductionSetupDialogs:
     def choose_population_settings_file(self, parent: object | None) -> Path | None:
         from PySide6.QtWidgets import QFileDialog, QWidget
 
+        default_file = Path(r"F:\Min\Python\Project\FA_Data\personal\v4_population_settings_latest.json")
+        initial_dir = str(default_file if default_file.exists() else default_file.parent if default_file.parent.exists() else "")
         file_name, _selected_filter = QFileDialog.getOpenFileName(
             cast(QWidget | None, parent),
             "選擇完整母體設定",
-            "",
+            initial_dir,
             "JSON 設定檔 (*.json);;所有檔案 (*)",
         )
         return Path(file_name) if file_name else None

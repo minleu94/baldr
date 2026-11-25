@@ -5,8 +5,8 @@ from __future__ import annotations
 from collections.abc import Mapping
 from typing import Any
 
-from PySide6.QtCore import QObject, QModelIndex, Signal
-from PySide6.QtWidgets import QComboBox, QHBoxLayout, QLabel, QPushButton, QVBoxLayout, QWidget
+from PySide6.QtCore import QObject, QModelIndex, QSignalBlocker, Signal
+from PySide6.QtWidgets import QComboBox, QLabel, QPushButton, QTabBar, QVBoxLayout, QWidget
 
 from app_module.watchlist_service import (
     _bookmark_payload_id,
@@ -22,9 +22,9 @@ class WatchlistProductLayout(QObject):
 
     _SECTIONS = (
         ("pure_self", "純自選"),
-        ("candidates", "候選與其他來源"),
-        ("saved_codes", "已保存股票代碼清單"),
-        ("research_bookmarks", "保存研究與查詢"),
+        ("candidates", "候選池"),
+        ("saved_codes", "代碼清單"),
+        ("research_bookmarks", "研究收藏"),
         ("comparison", "來源內比較／返回原研究"),
     )
 
@@ -53,13 +53,23 @@ class WatchlistProductLayout(QObject):
         self.content_layout = layout
         self.main_splitter = splitter
         self.candidate_panel = splitter.widget(0)
-        self.saved_codes_panel = splitter.widget(1)
+        self.saved_codes_panel = getattr(view, "saved_codes_panel", splitter.widget(1))
+        self.preview_panel = getattr(view, "selected_stock_preview_card", None)
         self.section_selector = QComboBox(content)
         self.section_selector.setObjectName("watchlistProductSectionSelector")
         self.section_selector.setAccessibleName("候選與保存資料區")
         self.section_selector.setToolTip("切換純自選、其他來源候選、股票代碼清單、保存研究或來源內比較。")
         for key, label in self._SECTIONS:
             self.section_selector.addItem(label, key)
+        self.section_selector.hide()
+        self.section_tabs = QTabBar(content)
+        self.section_tabs.setObjectName("watchlistProductSectionTabs")
+        self.section_tabs.setAccessibleName("自選與名單分頁")
+        self.section_tabs.setExpanding(False)
+        self.section_tabs.setUsesScrollButtons(True)
+        for key, label in self._SECTIONS[:-1]:
+            index = self.section_tabs.addTab(label)
+            self.section_tabs.setTabData(index, key)
 
         self.section_status = QLabel(content)
         self.section_status.setObjectName("watchlistProductSectionStatus")
@@ -83,15 +93,24 @@ class WatchlistProductLayout(QObject):
         comparison_layout.addWidget(self.comparison_button)
         comparison_layout.addStretch(1)
         self.comparison_panel.hide()
+        self.inline_comparison_button = QPushButton("開啟保存的來源內比較")
+        self.inline_comparison_button.setObjectName("watchlistInlineOriginalComparison")
+        self.inline_comparison_button.clicked.connect(self._request_comparison)
+        self.inline_comparison_button.hide()
+        if self.preview_panel is not None:
+            self.preview_panel.layout().addWidget(self.inline_comparison_button)
 
         splitter_index = layout.indexOf(splitter)
         if splitter_index < 0:
             return False
-        layout.insertWidget(splitter_index, self.section_selector)
+        layout.insertWidget(splitter_index, self.section_tabs)
         layout.insertWidget(splitter_index + 1, self.section_status)
         layout.insertWidget(splitter_index + 3, self.comparison_panel, 1)
 
         self.section_selector.currentIndexChanged.connect(self._on_selector_changed)
+        self.section_tabs.currentChanged.connect(
+            lambda index: self.select_section(self.section_tabs.tabData(index)) if index >= 0 else None
+        )
         self.comparison_button.clicked.connect(self._request_comparison)
         updated = getattr(view, "watchlistUpdated", None)
         if updated is not None and hasattr(updated, "connect"):
@@ -105,6 +124,9 @@ class WatchlistProductLayout(QObject):
             # 既有同步讀取 callback 先執行；其後再對新 model 做純呈現同步。
             clicked.connect(self.sync_rows)
 
+        configure = getattr(view, "configure_product_sections", None)
+        if callable(configure):
+            configure(self._candidate_row_visible)
         self._installed = True
         return self.select_section("pure_self")
 
@@ -123,7 +145,13 @@ class WatchlistProductLayout(QObject):
         self._transitioning = True
         index = self.section_selector.findData(section)
         self.section_selector.setCurrentIndex(index)
+        with QSignalBlocker(self.section_tabs):
+            if index < self.section_tabs.count():
+                self.section_tabs.setCurrentIndex(index)
         self._transitioning = False
+        change_section = getattr(self.watchlist_view, "show_product_section", None)
+        if callable(change_section):
+            change_section(section)
 
         if section == "comparison":
             self.main_splitter.hide()
@@ -139,6 +167,8 @@ class WatchlistProductLayout(QObject):
         if section == "saved_codes":
             self.candidate_panel.hide()
             self.saved_codes_panel.show()
+            if self.preview_panel is not None:
+                self.preview_panel.hide()
             self.section_status.setText(
                 "這類清單只保存股票代碼，不包含當時的研究條件或資料版本。"
             )
@@ -147,6 +177,8 @@ class WatchlistProductLayout(QObject):
 
         self.candidate_panel.show()
         self.saved_codes_panel.hide()
+        if self.preview_panel is not None:
+            self.preview_panel.show()
         if section == "pure_self":
             self.section_status.setText(
                 "顯示手動加入的股票；可新增、移除或開啟個股研究。"
@@ -190,21 +222,18 @@ class WatchlistProductLayout(QObject):
             self._connected_model = model
 
         section = self._active_section
+        apply_filters = getattr(self.watchlist_view, "_apply_candidate_search", None)
+        if callable(apply_filters):
+            apply_filters()
         hidden_selected = False
         typed_rows: list[bool] = []
         for row_index in range(row_count):
             row = frame.iloc[row_index]
             typed = self._verified_research_bookmark(row)
             typed_rows.append(typed)
-            if section == "research_bookmarks":
-                hide = not typed
-            elif section == "pure_self":
-                hide = typed or str(row.get("source", "") or "").strip() != "manual"
-            elif section == "candidates":
-                hide = typed
-            else:
-                hide = False
-            table.setRowHidden(row_index, hide)
+            hide = not self._candidate_row_visible(row, typed=typed)
+            if not callable(apply_filters):
+                table.setRowHidden(row_index, hide)
             if hide and table.selectionModel() is not None:
                 hidden_selected = hidden_selected or any(
                     selected.row() == row_index
@@ -242,6 +271,15 @@ class WatchlistProductLayout(QObject):
         self.section_status.setText(message)
         self._update_comparison_action()
         return True
+
+    def _candidate_row_visible(self, row: Any, *, typed: bool | None = None) -> bool:
+        if typed is None:
+            typed = self._verified_research_bookmark(row)
+        if self._active_section == "research_bookmarks":
+            return typed
+        if self._active_section == "pure_self":
+            return not typed and str(row.get("source", "") or "").strip() == "manual"
+        return self._active_section != "candidates" or not typed
 
     def _verified_research_bookmark(self, row: object) -> bool:
         if not isinstance(row, Mapping) and not callable(getattr(row, "get", None)):
@@ -344,6 +382,11 @@ class WatchlistProductLayout(QObject):
             return
         envelope = self._selected_composite_envelope()
         self.comparison_button.setEnabled(envelope is not None)
+        self.inline_comparison_button.setVisible(
+            self.preview_panel is not None
+            and self._active_section == "research_bookmarks"
+            and envelope is not None
+        )
         if envelope is None:
             self.comparison_status.setText(
                 "此處可開啟所選研究保存時的來源內比較；尚不支援另外建立或編輯獨立比較清單。請先在「保存研究與查詢」選取一筆研究。"

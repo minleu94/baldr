@@ -131,6 +131,7 @@ class DailyMarketResearchView(QWidget):
     priceStockResearchRequested = Signal(object, object)
     snapshotAccepted = Signal(object)
     snapshotCleared = Signal()
+    snapshotReadStateChanged = Signal(bool, str)
     originalRankingAccepted = Signal(object)
     originalRankingCleared = Signal()
     bookmarkSaved = Signal(object)
@@ -1293,16 +1294,27 @@ class DailyMarketResearchView(QWidget):
     def on_first_open(self) -> None:
         """第一次切入此來源時唯讀核對 latest，不啟動 producer。"""
 
-        if self._initial_read_started or self._shutting_down or self.service is None:
+        if self._initial_read_started or self._snapshot is not None:
             return
         self._initial_read_started = True
+        self.read_latest_published_snapshot()
+
+    def read_latest_published_snapshot(self) -> None:
+        """讀取目前研究名單的最新發布快照，可由盤勢頁重試。"""
+
+        if self._shutting_down:
+            return
         reader = getattr(self.service, "read_latest", None)
         if not callable(reader):
-            self.status_label.setText("讀取服務尚未提供 latest 核對入口；可按「重讀已發布快照」。")
+            message = "此研究來源尚未提供最新快照。請到研究名單核對來源。"
+            self.status_label.setText(message)
+            self.snapshotReadStateChanged.emit(False, message)
             return
         cohort_id = self.cohort_id_input.text().strip()
         if not cohort_id:
-            self.status_label.setText("請先輸入研究 cohort，再唯讀核對已發布快照。")
+            message = "請先到研究名單選定名單，再讀取已發布快照。"
+            self.status_label.setText(message)
+            self.snapshotReadStateChanged.emit(False, message)
             return
 
         def operation(cancel_callback: Callable[[], bool]) -> object:
@@ -1540,6 +1552,8 @@ class DailyMarketResearchView(QWidget):
                 if kind == "produce"
                 else "正在唯讀核對已發布快照及當前來源身份…"
             )
+        snapshot_operation = kind in {"initial_read", "latest_research_read", "read", "produce"}
+        self.snapshotReadStateChanged.emit(busy, self.status_label.text() if busy and snapshot_operation else "")
         if not self._shutting_down:
             available = self.service is not None
             self.refresh_button.setEnabled(available and not busy)
@@ -1673,6 +1687,7 @@ class DailyMarketResearchView(QWidget):
             self._history_message = "歷史工作已取消；未完成頁不可用，原索引／快照保留。"
             self._render_history_page()
         self.status_label.setText("快照工作已取消；未把未完成讀取呈現為有效結果。")
+        self.snapshotReadStateChanged.emit(False, "快照讀取已取消。")
 
     def _on_worker_native_finished(self, worker: TaskWorker, generation: int) -> None:
         if self._worker is not worker:
@@ -1974,6 +1989,7 @@ class DailyMarketResearchView(QWidget):
     def _project_market_cohort(self, snapshot: object) -> None:
         self._cohort_projection = None
         self._cohort_members_by_code = {}
+        self._cohort_full_rows = ()
         self._render_market_cohort_projection()
 
         if self.service is None:
@@ -2012,6 +2028,7 @@ class DailyMarketResearchView(QWidget):
             }
         except Exception as exc:
             self._cohort_projection = None
+            self._cohort_full_rows = ()
             self._cohort_members_by_code = {}
             self.cohort_identity_label.setText(
                 "研究母體盤勢無法核驗；名單與分母維持未知。"

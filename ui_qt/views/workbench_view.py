@@ -1448,7 +1448,7 @@ class UnifiedDecisionWorkbenchView(QWidget):
         self.position_health_table.selectionModel().currentRowChanged.connect(
             lambda current, _previous: self._show_position_health_row(current)
         )
-        self.position_health_open_portfolio_button = QPushButton("在持倉管理查看此 Paper 部位")
+        self.position_health_open_portfolio_button = QPushButton("在模擬帳持倉健康查看此部位")
         self.position_health_open_portfolio_button.setEnabled(False)
         self.position_health_open_portfolio_button.setToolTip(
             "先明選部位；持倉頁重新讀取後，帳本、日期與來源版本相同才定位。"

@@ -33,7 +33,7 @@ from PySide6.QtWidgets import (
     QPushButton, QTableView, QMessageBox, QDialog,
     QDialogButtonBox, QLineEdit, QTextEdit, QListWidget,
     QListWidgetItem, QHeaderView, QMenu, QAbstractItemView,
-    QGroupBox, QFrame, QSplitter, QSizePolicy, QInputDialog, QProgressBar
+    QGroupBox, QFrame, QSplitter, QSizePolicy, QInputDialog, QProgressBar, QToolButton
 )
 from PySide6.QtCore import Qt, Signal, Slot
 from PySide6.QtGui import QFont, QAction
@@ -43,7 +43,7 @@ from datetime import date, datetime
 from zoneinfo import ZoneInfo
 
 logger = logging.getLogger(__name__)
-from typing import List, Dict, Optional, Protocol, cast
+from typing import Any, Callable, List, Dict, Optional, Protocol, cast
 
 from ui_qt.models.pandas_table_model import PandasTableModel
 from app_module.watchlist_service import WatchlistService, WatchlistStorageStatus
@@ -213,6 +213,9 @@ class WatchlistView(QWidget):
         self.stocks_model: Optional[PandasTableModel] = None
         self._watchlist_load_succeeded = False
         self._review_snapshot: WatchlistReviewSnapshot | None = None
+        self._candidate_review_filter = "all"
+        self._candidate_section_filter: Callable[[Any], bool] | None = None
+        self._product_list_section: str | None = None
         
         logger.info("[WatchlistView] 開始設置 UI...")
         self._setup_ui()
@@ -479,6 +482,7 @@ class WatchlistView(QWidget):
         self.review_distribution_rows_layout.setSpacing(2)
         self.review_distribution_counts: dict[str, QLabel] = {}
         self.review_distribution_bars: dict[str, QProgressBar] = {}
+        self.review_filter_buttons: dict[str, QToolButton] = {}
         review_states = (
             ("pending", "待查看"),
             ("confirmed", "已確認查看"),
@@ -487,9 +491,26 @@ class WatchlistView(QWidget):
         )
         for index, (state, label_text) in enumerate(review_states):
             row_layout = QHBoxLayout()
-            label = QLabel(label_text)
+            label = QToolButton()
+            label.setText(label_text)
             label.setObjectName(f"watchlistReviewDistributionLabel_{state}")
-            label.setMinimumWidth(96)
+            label.setCheckable(True)
+            label.setEnabled(False)
+            state_color = {
+                "pending": MIDNIGHT_ANALYST.accent,
+                "confirmed": MIDNIGHT_ANALYST.status_success,
+                "deferred": MIDNIGHT_ANALYST.status_info,
+                "unknown": MIDNIGHT_ANALYST.status_warning,
+            }.get(state, MIDNIGHT_ANALYST.accent)
+            label.setStyleSheet(
+                f"QToolButton {{ border-radius: 4px; padding: 2px 6px; }} "
+                f"QToolButton:checked {{ background: {MIDNIGHT_ANALYST.surface_3}; "
+                f"color: {state_color}; border: 1px solid {state_color}; font-weight: 700; }}"
+            )
+            label.clicked.connect(
+                lambda checked, key=state: self._set_candidate_review_filter(key if checked else "all")
+            )
+            self.review_filter_buttons[state] = label
             row_layout.addWidget(label)
             count_label = QLabel("—")
             count_label.setObjectName(f"watchlistReviewDistributionCount_{state}")
@@ -506,7 +527,7 @@ class WatchlistView(QWidget):
             bar.setStyleSheet(
                 f"QProgressBar {{ border: 1px solid {MIDNIGHT_ANALYST.border}; "
                 f"border-radius: 3px; background: {MIDNIGHT_ANALYST.surface_2}; }} "
-                f"QProgressBar::chunk {{ background: {MIDNIGHT_ANALYST.accent}; }}"
+                f"QProgressBar::chunk {{ background: {state_color}; border-radius: 2px; }}"
             )
             row_layout.addWidget(bar, 1)
             self.review_distribution_rows_layout.addLayout(
@@ -714,17 +735,39 @@ class WatchlistView(QWidget):
         observation_layout.addWidget(self.observation_reason_label)
         observation_layout.addWidget(self.observation_change_label)
         observation_layout.addWidget(self.observation_state_label)
-        observation_actions = QHBoxLayout()
+        observation_actions = QGridLayout()
+        self.pending_observation_button = QPushButton("待查看")
+        self.pending_observation_button.setObjectName("watchlistPendingObservationButton")
         self.confirm_observation_button = QPushButton("已確認查看")
         self.later_observation_button = QPushButton("稍後查看")
         self.edit_observation_reason_button = QPushButton("編輯收藏理由")
+        state_btn_colors = {
+            self.pending_observation_button: MIDNIGHT_ANALYST.accent,
+            self.confirm_observation_button: MIDNIGHT_ANALYST.status_success,
+            self.later_observation_button: MIDNIGHT_ANALYST.status_info,
+        }
+        for state_btn, btn_color in state_btn_colors.items():
+            state_btn.setCheckable(True)
+            state_btn.setStyleSheet(
+                f"QPushButton {{ border-radius: 5px; padding: 4px 10px; }} "
+                f"QPushButton:checked {{ background: {MIDNIGHT_ANALYST.surface_3}; "
+                f"color: {btn_color}; border: 1px solid {btn_color}; font-weight: 700; }}"
+            )
         self.edit_observation_reason_button.clicked.connect(self._edit_observation_reason)
+        self.pending_observation_button.clicked.connect(lambda: self._set_observation_state("pending"))
         self.confirm_observation_button.clicked.connect(lambda: self._set_observation_state("confirmed"))
         self.later_observation_button.clicked.connect(lambda: self._set_observation_state("deferred"))
-        for button in (self.edit_observation_reason_button, self.confirm_observation_button, self.later_observation_button):
+        self._observation_buttons = (
+            self.pending_observation_button,
+            self.confirm_observation_button,
+            self.later_observation_button,
+            self.edit_observation_reason_button,
+        )
+        for index, button in enumerate(self._observation_buttons):
             button.setEnabled(False)
-            observation_actions.addWidget(button)
+            observation_actions.addWidget(button, index // 2, index % 2)
         observation_layout.addLayout(observation_actions)
+        self.observation_group = observation_group
         candidate_layout.addWidget(observation_group)
 
         # 候選列與不同代號數量和更新狀態分開呈現。
@@ -755,6 +798,7 @@ class WatchlistView(QWidget):
         # ========== 右側：已保存選股清單 ==========
         # 右側只處理保存後的清單，不再混入候選池的新增／移除操作。
         universe_group = QGroupBox("已保存選股清單")
+        self.saved_codes_panel = universe_group
         universe_group.setObjectName("watchlistUniversePanel")
         universe_layout = QVBoxLayout(universe_group)
         universe_layout.setSpacing(8)
@@ -1316,7 +1360,25 @@ class WatchlistView(QWidget):
         frame = model.getDataFrame()
         query = self.candidate_search_input.text().strip().casefold()
         matching_count = 0
+        eligible_count = 0
+        eligible_codes: set[str] = set()
+        review_filter = self._candidate_review_filter
+        counts = dict.fromkeys(self.review_filter_buttons, 0)
+        states_by_identity = {
+            row.source_identity: row.review_status
+            for row in self._review_snapshot.rows if row.source_identity is not None
+        } if self._review_snapshot is not None else {}
         for row_index, (_, row) in enumerate(frame.iterrows()):
+            if self._candidate_section_filter is not None and not self._candidate_section_filter(row):
+                self.stocks_table.setRowHidden(row_index, True)
+                continue
+            eligible_count += 1
+            code = str(row.get("證券代號", "") or "").strip()
+            if code:
+                eligible_codes.add(code)
+            identity = row.get("review_source_identity")
+            state = states_by_identity.get(identity, "unknown") if isinstance(identity, WatchlistReviewSourceIdentity) else "unknown"
+            counts[state] += 1
             values = []
             for column in ("證券代號", "證券名稱"):
                 value = row.get(column, "")
@@ -1324,7 +1386,9 @@ class WatchlistView(QWidget):
                     "" if value is None or pd.isna(value)
                     else str(value).strip().casefold()
                 )
-            matches = not query or any(query in value for value in values)
+            matches = (not query or any(query in value for value in values)) and (
+                review_filter == "all" or state == review_filter
+            )
             self.stocks_table.setRowHidden(row_index, not matches)
             if matches:
                 matching_count += 1
@@ -1333,12 +1397,21 @@ class WatchlistView(QWidget):
         selected_rows = selection.selectedRows() if selection else []
         if any(self.stocks_table.isRowHidden(index.row()) for index in selected_rows):
             self.stocks_table.clearSelection()
+            self.stocks_table.setCurrentIndex(self.stocks_table.rootIndex())
 
-        total_count = len(frame)
-        if query:
+        total_count = eligible_count
+        if self._candidate_section_filter is not None:
+            self.stats_label.setText(f"{total_count} 筆名單列／{len(eligible_codes)} 檔不同代號")
+            if self._review_snapshot is not None and self.review_distribution_group.isVisibleTo(self):
+                self._render_review_filter_counts(counts, total_count)
+        if query or review_filter != "all":
             empty_note = "（已載入空清單）" if total_count == 0 else ""
+            filter_part = (
+                f"｜狀態：{self.review_filter_buttons[review_filter].text()}"
+                if review_filter != "all" else ""
+            )
             self.candidate_search_summary.setText(
-                f"目前搜尋「{self.candidate_search_input.text().strip()}」｜"
+                f"目前搜尋「{self.candidate_search_input.text().strip() or '全部'}」{filter_part}｜"
                 f"符合 {matching_count}／{total_count} 筆候選列{empty_note}"
             )
         else:
@@ -1347,9 +1420,69 @@ class WatchlistView(QWidget):
                 f"未套用搜尋｜顯示全部 {total_count} 筆候選列{empty_note}"
             )
 
+    def _set_candidate_review_filter(self, state: str) -> None:
+        self._candidate_review_filter = state
+        for key, button in self.review_filter_buttons.items():
+            button.setChecked(key == state)
+        self._apply_candidate_search()
+
+    def configure_product_sections(self, row_filter: Callable[[Any], bool]) -> None:
+        self._candidate_section_filter = row_filter
+        candidate_layout = self.stocks_table.parentWidget().layout()
+        assert isinstance(candidate_layout, QVBoxLayout)
+        candidate_layout.insertWidget(
+            candidate_layout.indexOf(self.stocks_table), self.review_distribution_group
+        )
+        preview_layout = self.selected_stock_preview_card.layout()
+        assert isinstance(preview_layout, QVBoxLayout)
+        preview_layout.insertWidget(preview_layout.indexOf(self.preview_open_research_btn), self.observation_group)
+        self.candidate_ops_button = QToolButton(self.watchlist_ops_group)
+        self.candidate_ops_button.setText("清單操作")
+        self.candidate_ops_button.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
+        self.candidate_ops_button.setObjectName("watchlistCandidateOperations")
+        menu = QMenu(self.candidate_ops_button)
+        actions = {}
+        for button in (
+            self.save_to_universe_btn, self.send_to_research_lab_btn, self.remove_btn, self.clear_btn,
+        ):
+            action = menu.addAction(button.text())
+            action.triggered.connect(button.click)
+            actions[button] = action
+            button.hide()
+
+        def sync_actions() -> None:
+            for button, action in actions.items():
+                action.setEnabled(button.isEnabled())
+
+        menu.aboutToShow.connect(sync_actions)
+        self.candidate_ops_button.setMenu(menu)
+        self.watchlist_ops_layout.insertWidget(2, self.candidate_ops_button)
+
+    def show_product_section(self, section: str) -> None:
+        self._product_list_section = section
+        self.review_distribution_group.setVisible(section == "candidates")
+        self.watchlist_ops_group.setVisible(section in ("candidates", "pure_self"))
+        self.candidate_ops_button.setVisible(section == "candidates")
+        self.remove_btn.setVisible(section == "pure_self")
+        self.observation_group.setVisible(section in ("candidates", "pure_self", "research_bookmarks"))
+        self._set_candidate_review_filter("all")
+
+    def _render_review_filter_counts(self, counts: dict[str, int], total: int) -> None:
+        for state, count in counts.items():
+            self.review_distribution_counts[state].setText(f"{count} / {total} 筆")
+            self.review_filter_buttons[state].setEnabled(total > 0)
+            bar = self.review_distribution_bars[state]
+            bar.setRange(0, max(1, total))
+            bar.setValue(count)
+            bar.setVisible(total > 0)
+
     def _set_review_distribution_message(self, message: str) -> None:
         """清空舊分布，只留下本次載入狀態。"""
         self.review_distribution_status.setText(message)
+        self._candidate_review_filter = "all"
+        for button in self.review_filter_buttons.values():
+            button.setChecked(False)
+            button.setEnabled(False)
         for count_label in self.review_distribution_counts.values():
             count_label.setText("—")
         for bar in self.review_distribution_bars.values():
@@ -1398,14 +1531,7 @@ class WatchlistView(QWidget):
             self.review_distribution_status.setText(
                 f"同一讀取 revision {snapshot.revision}；依 {total} 筆候選列統計。"
             )
-        for state, count in counts.items():
-            self.review_distribution_counts[state].setText(
-                f"{count} / {total} 筆"
-            )
-            bar = self.review_distribution_bars[state]
-            bar.setRange(0, total if total else 1)
-            bar.setValue(count)
-            bar.setVisible(total > 0)
+        self._render_review_filter_counts(counts, total)
         return True
 
     def _review_snapshot_row_for_identity(
@@ -2548,10 +2674,24 @@ class WatchlistView(QWidget):
         )
         return json.dumps({key: row.get(key, None) for key in fields}, sort_keys=True, ensure_ascii=False, default=str)
 
+    def _sync_observation_buttons(self, *, enabled: bool, active_state: str | None = None) -> None:
+        state_map = {
+            "pending": self.pending_observation_button,
+            "confirmed": self.confirm_observation_button,
+            "deferred": self.later_observation_button,
+        }
+        for button in getattr(self, "_observation_buttons", ()):
+            button.setEnabled(enabled)
+        for state_key, state_btn in state_map.items():
+            prev = state_btn.blockSignals(True)
+            try:
+                state_btn.setChecked(enabled and active_state == state_key)
+            finally:
+                state_btn.blockSignals(prev)
+
     def _render_observation(self, row) -> None:
         self._observation_review = None
-        for button in (self.edit_observation_reason_button, self.confirm_observation_button, self.later_observation_button):
-            button.setEnabled(False)
+        self._sync_observation_buttons(enabled=False)
         self.observation_change_label.setText("較前變化：未知；沒有同源比較資料，不借最新行情。")
         if row is None:
             self.observation_reason_label.setText("收藏理由：尚未選取")
@@ -2597,14 +2737,10 @@ class WatchlistView(QWidget):
                                 if review.writable
                                 else "（唯讀；未啟用私人保存）"
                             )
-                            for button in (
-                                self.edit_observation_reason_button,
-                                self.confirm_observation_button,
-                                self.later_observation_button,
-                            ):
-                                button.setEnabled(
-                                    review.writable and review.revision is not None
-                                )
+                            self._sync_observation_buttons(
+                                enabled=bool(review.writable and review.revision is not None),
+                                active_state=review.state,
+                            )
                             comparer = getattr(
                                 self.watchlist_service, "get_same_source_change", None
                             )
@@ -2638,23 +2774,30 @@ class WatchlistView(QWidget):
                             state += "；單列另行讀取，可能較新（列表 revision 未提供）"
                         elif snapshot is None:
                             state += "；單列另行讀取，與候選表未做同版核對"
-                        for button in (
-                            self.edit_observation_reason_button,
-                            self.confirm_observation_button,
-                            self.later_observation_button,
-                        ):
-                            button.setEnabled(
-                                review.writable and review.revision is not None
-                            )
+                        self._sync_observation_buttons(
+                            enabled=bool(review.writable and review.revision is not None),
+                            active_state=review.state,
+                        )
                 except Exception as exc:
                     self._observation_review = None
-                    for button in (self.edit_observation_reason_button, self.confirm_observation_button, self.later_observation_button):
-                        button.setEnabled(False)
+                    self._sync_observation_buttons(enabled=False)
                     state = f"來源／查看狀態不可核對：{str(exc).splitlines()[0]}"
         self._latest_observation_state_short = state.split("；", 1)[0] if row is not None else "尚未選取"
         self.observation_state_label.setText(f"查看狀態：{state}；不排程提醒、不改研究證據。")
         if hasattr(self, "preview_fact_review") and row is not None:
-            self.preview_fact_review.setText(self._latest_observation_state_short)
+            short_state = self._latest_observation_state_short
+            self.preview_fact_review.setText(short_state)
+            if "待查看" in short_state:
+                review_fg = MIDNIGHT_ANALYST.accent
+            elif "已確認" in short_state:
+                review_fg = MIDNIGHT_ANALYST.status_success
+            elif "不可核對" in short_state or "不一致" in short_state or "待核對" in short_state:
+                review_fg = MIDNIGHT_ANALYST.status_warning
+            else:
+                review_fg = MIDNIGHT_ANALYST.text_primary
+            self.preview_fact_review.setStyleSheet(
+                f"color: {review_fg}; font-size: 12px; font-weight: 700;"
+            )
 
     def _edit_observation_reason(self) -> None:
         review = self._observation_review
@@ -2671,19 +2814,29 @@ class WatchlistView(QWidget):
         self._save_observation_review(reason, review.state, review)
 
     def _set_observation_state(self, state: str) -> None:
-        if state not in {"confirmed", "deferred"}:
+        if state not in {"pending", "confirmed", "deferred"}:
             return
         review = self._observation_review
         if review is None or not review.writable:
+            self._sync_observation_buttons(enabled=False)
+            return
+        # 以最後一次核對的狀態呈現，保存並讀回成功後才更新選取。
+        self._sync_observation_buttons(
+            enabled=review.revision is not None, active_state=review.state
+        )
+        if state == review.state:
             return
         self._save_observation_review(review.reason, state, review)
 
     def _save_observation_review(self, reason, state, review: WatchlistReviewState) -> None:
         selected = self._selected_watchlist_row()
         if selected is None:
+            self._sync_observation_buttons(enabled=False)
             return
         row, code = selected
         if row.get("review_source_identity") != review.source_identity or review.revision is None:
+            self._observation_review = None
+            self._sync_observation_buttons(enabled=False)
             self._set_status_label("來源身份已變動；未保存。", level="warning")
             return
         snapshot = self._review_snapshot
@@ -2697,12 +2850,7 @@ class WatchlistView(QWidget):
                 or snapshot_row.review_status != review.state
             ):
                 self._observation_review = None
-                for button in (
-                    self.edit_observation_reason_button,
-                    self.confirm_observation_button,
-                    self.later_observation_button,
-                ):
-                    button.setEnabled(False)
+                self._sync_observation_buttons(enabled=False)
                 self.observation_state_label.setText(
                     "查看狀態：單列與候選摘要版本不一致；請刷新後再核對，未保存。"
                 )
@@ -2721,12 +2869,25 @@ class WatchlistView(QWidget):
             # 原來源／bookmark 不變；同步重讀後精確定位本列，不選同股其他版本。
             self._load_watchlist()
             frame = self.stocks_model.getDataFrame() if self.stocks_model is not None else None
+            verified = False
             if frame is not None:
                 for index, candidate in frame.iterrows():
                     if candidate.get("review_source_identity") == review.source_identity:
-                        self.stocks_table.selectRow(int(index))
+                        row_index = int(index)
+                        if self.stocks_table.isRowHidden(row_index):
+                            snapshot_row = self._review_snapshot_row_for_identity(review.source_identity)
+                            verified = (
+                                self._review_snapshot is not None
+                                and self._review_snapshot.revision == saved.revision
+                                and snapshot_row is not None
+                                and snapshot_row.review_status == saved.state
+                                and self.watchlist_service.get_review_state(code, review.source_identity) == saved
+                            )
+                        else:
+                            self.stocks_table.selectRow(row_index)
+                            verified = self._observation_review == saved
                         break
-            if self._observation_review != saved:
+            if not verified:
                 raise ValueError("已保存，但目前讀回未能核對同一 revision／理由／狀態")
             self._set_status_label("已保存並重讀私人理由／查看狀態；原研究證據未變更。", level="success")
         except Exception as exc:

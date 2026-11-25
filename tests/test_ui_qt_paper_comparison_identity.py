@@ -71,10 +71,19 @@ def test_group_navigation_does_not_switch_accounts_implicitly():
         _set_portfolio_detail_tab=chosen.append,
     )
     PortfolioView._sync_detail_group_availability(host)
+    assert buttons["stress"].isEnabled()
+    assert buttons["health_monitor"].isEnabled()
+    PortfolioView._activate_portfolio_detail_group(host, "stress")
+    assert chosen == ["stress"]
+    PortfolioView._activate_portfolio_detail_group(host, "health_monitor")
+    assert chosen == ["stress", "monitor"]
+
+    chosen.clear()
+    host._current_v2_section = "paper"
+    PortfolioView._sync_detail_group_availability(host)
     assert not buttons["stress"].isEnabled()
+    assert not buttons["health_monitor"].isEnabled()
     PortfolioView._activate_portfolio_detail_group(host, "stress")
     assert chosen == []
-    PortfolioView._activate_portfolio_detail_group(host, "health_monitor")
-    assert chosen == ["monitor"]
     for button in buttons.values():
         button.close()

@@ -5,12 +5,13 @@ from __future__ import annotations
 import os
 import sys
 from collections.abc import Iterator
+from datetime import date
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 
 import pandas as pd
 import pytest
-from PySide6.QtCore import QCoreApplication, QEvent, QPoint, Qt
+from PySide6.QtCore import QCoreApplication, QEvent, QPoint, QRect, Qt
 from PySide6.QtGui import QFont, QFontMetrics, QStandardItem, QStandardItemModel
 from PySide6.QtWidgets import (
     QAbstractItemView,
@@ -27,19 +28,19 @@ import shiboken6
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
+from app_module.broker_flow_dashboard_dtos import BrokerFlowStockDetailSnapshot
 from app_module.dtos import RegimeResultDTO
 from decision_module.flow_contracts import (
     BranchFlowAggregation,
     FlowSignalDTO,
     StockFlowAggregation,
 )
-from ui_qt.models.pandas_table_model import PandasTableModel
+from tests.test_ui_qt_smart_money_flow_async import AsyncService, WorkerFactory, _snapshot
 from ui_qt.theme.fonts import preferred_qt_chinese_font_family, register_qt_chinese_fonts
 from ui_qt.theme.qss import build_global_stylesheet
 from ui_qt.views.dashboard_view import DashboardView
 from ui_qt.views.market_regime_view import MarketRegimeView
 from ui_qt.views.smart_money.smart_money_flow_view import SmartMoneyFlowView
-from ui_qt.views.smart_money.terminal_table_model import BranchTrackerTableModel
 from ui_qt.views.strong_industries_view import StrongIndustriesView
 from ui_qt.views.strong_stocks_view import StrongStocksView
 from ui_qt.views.weak_industries_view import WeakIndustriesView
@@ -407,6 +408,7 @@ def _smart_money_branches(count: int = 40) -> list[BranchFlowAggregation]:
             total_buy_qty=2000 + row,
             total_sell_qty=200 + row,
             total_net_qty=1800 + row,
+            usable_event_count=1,
             sparkline_data=[-2.0, 1.0, 3.0, 2.0, 5.0],
         )
         for row in range(count)
@@ -468,22 +470,9 @@ def test_smart_money_reflows_and_keeps_each_table_readable(
     view = SmartMoneyFlowView(MagicMock())
     host = _mount_in_shell(view, size, navigation_width)
     view._apply_scanner_signals(_smart_money_signals())
-    view.detail_table.setModel(
-        PandasTableModel(
-            pd.DataFrame(
-                [
-                    {
-                        "分點名稱": f"合成分點 {row + 1}",
-                        "買進張數": 2000 + row,
-                        "賣出張數": 200 + row,
-                        "淨買賣超": 1800 + row,
-                    }
-                    for row in range(40)
-                ]
-            )
-        )
-    )
-    view.branch_table.setModel(BranchTrackerTableModel(_smart_money_branches()))
+    view._detail_model.set_rows(_smart_money_branches())
+    view.detail_table.show()
+    view._set_branch_model(_smart_money_branches())
     qt_app.processEvents()
 
     narrow = view.width() < view.RESPONSIVE_BREAKPOINT
@@ -494,17 +483,14 @@ def test_smart_money_reflows_and_keeps_each_table_readable(
     assert view.scanner_table.minimumWidth() == 0
     assert view.page_scroll_area.verticalScrollBarPolicy() == Qt.ScrollBarPolicy.ScrollBarAsNeeded
     expected_columns = (
-        4 if view.summary_strip.width() >= 1080
+        4 if view.summary_strip.width() >= 900
         else 2 if view.summary_strip.width() >= 420
         else 1
     )
     assert view.summary_strip._summary_column_count == expected_columns
-    expected_control_mode = (
-        "wide" if view.width() >= 1450
-        else "medium" if view.width() >= 1050
-        else "compact"
-    )
-    assert view._control_layout_mode == expected_control_mode
+    assert all(not view.scanner_table.isColumnHidden(col) for col in (0, 1, 2))
+    if view.width() < 600:
+        assert view.scanner_table.isColumnHidden(5)
     control_rect = view.control_widget.rect()
     for control in view._control_layout_widgets:
         geometry = control.geometry()
@@ -516,6 +502,7 @@ def test_smart_money_reflows_and_keeps_each_table_readable(
         assert view.page_scroll_area.verticalScrollBar().maximum() > 0
 
     view.tab_widget.setCurrentIndex(0)
+    view.density_combo.setCurrentIndex(view.density_combo.findData("full"))
     qt_app.processEvents()
     _assert_table_five_rows_and_both_scroll_axes(qt_app, view.scanner_table)
     _assert_table_five_rows_and_both_scroll_axes(qt_app, view.detail_table)
@@ -528,3 +515,34 @@ def test_smart_money_reflows_and_keeps_each_table_readable(
     host.deleteLater()
     QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
     qt_app.processEvents()
+
+
+@pytest.mark.parametrize("size", [(970, 790), (650, 520)])
+def test_stock_detail_readback_reveals_first_three_branches_in_narrow_view(qt_app, size):
+    workers = WorkerFactory()
+    view = SmartMoneyFlowView(AsyncService(), task_worker_factory=workers)
+    host = _mount_in_shell(view, size, 58)
+    try:
+        view.density_combo.setCurrentIndex(view.density_combo.findData("compact"))
+        view._apply_dashboard_snapshot(_snapshot("2330"))
+        view.scanner_table.selectRow(0)
+        workers.workers[-1].finished.emit(BrokerFlowStockDetailSnapshot(
+            as_of_date=date(2026, 7, 10), period="week", stock_code="2330",
+            rows=tuple(_smart_money_branches(8)), quality="observed",
+        ))
+        for _ in range(6):
+            qt_app.processEvents()
+
+        table = view.detail_table
+        page_viewport = view.page_scroll_area.viewport()
+        assert view.splitter.orientation() == Qt.Orientation.Vertical
+        for row in range(3):
+            rect = table.visualRect(table.model().index(row, 0))
+            position = table.viewport().mapTo(page_viewport, rect.topLeft())
+            assert page_viewport.rect().contains(QRect(position, rect.size()))
+        if size[1] < 600:
+            assert view.page_scroll_area.verticalScrollBar().value() > 0
+        else:
+            assert not view._status_is_stacked
+    finally:
+        host.close()

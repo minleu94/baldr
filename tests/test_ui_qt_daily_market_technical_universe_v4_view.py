@@ -294,6 +294,7 @@ def test_real_257_full_store_catalog_query_filters_pages_and_exact_stock_drilldo
     assert context.result_version is not None
     assert context.result_version.decision_date == query.decision_date.isoformat()
     assert "可得時間未知" in context.quality
+    assert "月營收降級品質尚未核對" in context.quality
     assert view.screener_workflow_candidate_count() == 257
     assert view.screener_workflow_lens_count("ma5_20_golden_cross") is None
     assert "MA5／MA20 金叉" in view.workflow_conditions_summary()

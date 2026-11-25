@@ -71,9 +71,11 @@ def test_market_list_bridge_uses_exact_snapshot_and_clear_on_rejection(tmp_path,
     market.open_list_button.click()
     assert window.selected_workspace == "recommendation"
     assert result_tabs.currentWidget() is daily
+    assert daily.research_sections.currentWidget() is daily.snapshot_page
     daily._on_operation_error(daily._operation_generation, "snapshot_manifest_legacy_v1")
     assert market.projection is None
-    assert market.methods_table.rowCount() == 0
+    assert market.results.isHidden()
+    assert "snapshot_manifest_legacy_v1" in market.empty_state.body_label.toolTip()
     assert daily.results_table.rowCount() == 0
     daily._accept_snapshot(snapshot, sync_cutoff=True)
     assert market.projection.source_snapshot_hash == snapshot.manifest_sha256

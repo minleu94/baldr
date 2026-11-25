@@ -7,6 +7,7 @@ from types import SimpleNamespace
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 import pytest
+from tests.test_daily_market_technical_universe_price_query_v1 import exact_price_store  # noqa: F401
 import pandas as pd
 from PySide6.QtCore import Signal
 from PySide6.QtWidgets import (

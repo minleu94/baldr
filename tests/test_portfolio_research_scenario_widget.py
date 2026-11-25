@@ -115,7 +115,9 @@ def test_exact_saved_artifact_displays_source_and_restores_only_its_stock(tmp_pa
     assert str(saved.comparison.account.valuation.positions[0].mark_price) == "100"
     assert widget.positions_table.item(0, 2).text() == "100"
     assert widget.positions_table.item(0, 3).text() == "100000.00"
-    assert "maintain" in widget.scenario_summary_label.text()
+    assert "維持" in widget.scenario_summary_label.text()
+    assert widget.scenario_weight_selector.currentData() == "maintain"
+    assert widget.scenario_weight_chart._rows.count() >= 3
     assert widget.restore_artifact(saved.artifact_id, "2330") is True
     assert widget.restore_artifact("sha256:" + "f" * 64, "2330") is False
     assert widget.restore_artifact(saved.artifact_id, "9999") is False

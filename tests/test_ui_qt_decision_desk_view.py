@@ -1224,10 +1224,10 @@ def test_industry_strength_chart_keeps_full_row_viewport_and_representatives_bel
     first_industry_row = view._industry_strength_row_widgets[("leaf", "twse", "半導體")]
     assert first_industry_row is not None
     assert first_industry_row.height() <= viewport.height()
-    assert view._industry_strength_grid_columns == 3
+    assert view._industry_strength_grid_columns == 2
     cards = tuple(view._industry_strength_row_widgets.values())
     assert len(cards) == 8
-    assert cards[3].mapTo(view.industry_strength_chart_content, QPoint(0, 0)).y() > (
+    assert cards[2].mapTo(view.industry_strength_chart_content, QPoint(0, 0)).y() > (
         cards[0].mapTo(view.industry_strength_chart_content, QPoint(0, 0)).y()
     )
     assert view.industry_strength_chart_scroll.verticalScrollBar().maximum() == 0

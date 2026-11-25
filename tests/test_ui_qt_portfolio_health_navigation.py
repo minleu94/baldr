@@ -356,3 +356,23 @@ def test_ordinary_refresh_does_not_auto_select_paper_health_row(tmp_path) -> Non
     assert view.position_health_table.selectionModel().selectedRows() == []
     assert view._pending_position_health_focus is None
     view.begin_shutdown()
+
+
+def test_product_home_focus_opens_paper_health_on_first_use(tmp_path) -> None:
+    application = _app()
+    model = _health_model()
+    view = _view(tmp_path, _HealthReadService(model))
+    view._product_navigation = True
+    try:
+        view.resize(1280, 900)
+        view.show()
+        assert not view._v2_section_enabled
+        assert view.request_position_health_focus(model, model.positions[0].position_id)
+        view.refresh_all()
+        application.processEvents()
+        assert view._current_v2_section == "paper"
+        assert view.portfolio_detail_tabs.currentWidget() is view._portfolio_detail_tab_widgets["paper_health"]
+        assert view.position_health_table.isVisible()
+        assert view.position_health_model.row_at(view.position_health_table.currentIndex().row()) == model.positions[0]
+    finally:
+        view.close()

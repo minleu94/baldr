@@ -78,7 +78,8 @@ def test_main_shared_source_binding_capability_audit_and_shutdown(tmp_path, monk
     assert market.projection.source_snapshot_hash == snapshot.manifest_sha256
     daily.snapshotCleared.emit()
     assert not market.capability_button.isEnabled()
-    assert "不能沿舊母體判定完整" in market.scope_label.text()
+    assert market.results.isHidden()
+    assert "沒有可顯示" in market.empty_state.title_label.text()
     assert "來源已失效" in market._capability_text.toPlainText()
     window._freeze_child_refresh_sources()
     assert all(consumer.stopped for consumer in consumers)

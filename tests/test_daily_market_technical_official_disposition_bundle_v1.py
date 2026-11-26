@@ -115,9 +115,17 @@ class _BundleFixture:
 def bundle_fixture() -> Iterator[_BundleFixture]:
     repo_root = Path(__file__).resolve().parents[1]
     # 測試根使用實體路徑，避免儲存 junction 觸發原來源安全拒絕。
-    qa_parent = (repo_root / "output" / "qa").resolve()
-    qa_parent.mkdir(parents=True, exist_ok=True)
-    qa_root = Path(tempfile.mkdtemp(prefix="f17-bundle-v1-synthetic-", dir=to_internal_io_path(qa_parent)))
+    f12_build_root = os.environ.get("F12_BUILD_ROOT", "").strip()
+    if f12_build_root:
+        from tests.f12_fixture_paths import validate_f12_build_root
+        isolated_root = validate_f12_build_root(f12_build_root, must_exist=False)
+        isolated_root.mkdir(parents=True, exist_ok=False)
+        qa_root = isolated_root / "f17"
+        qa_root.mkdir(exist_ok=False)
+    else:
+        qa_parent = (repo_root / "output" / "qa").resolve()
+        qa_parent.mkdir(parents=True, exist_ok=True)
+        qa_root = Path(tempfile.mkdtemp(prefix="f17-bundle-v1-synthetic-", dir=to_internal_io_path(qa_parent)))
     database = qa_root / "synthetic_prices.sqlite"
     included_codes = tuple(f"{1000 + index:04d}" for index in range(257))
     excluded_code = "9999"

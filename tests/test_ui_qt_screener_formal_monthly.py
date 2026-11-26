@@ -1,4 +1,3 @@
-from pathlib import Path
 from contextlib import contextmanager
 
 import pytest
@@ -14,6 +13,20 @@ from ui_qt.views.daily_market_technical_official_disposition_revenue_view import
 )
 
 
+@pytest.fixture(autouse=True)
+def _isolated_protected_roots(tmp_path, monkeypatch):
+    """所有隱含根均使用互不重疊的非 junction 測試目錄。"""
+    roots = {}
+    for name in ("DATA_ROOT", "OUTPUT_ROOT", "RESEARCH_STATE_ROOT",
+                 "PERSONAL_DATA_ROOT", "PERSONAL_STORE_ROOT", "PERSONAL_JOURNAL_ROOT"):
+        root = tmp_path / ("isolated-" + name.lower())
+        root.mkdir()
+        assert root.resolve() == root
+        monkeypatch.setenv(name, str(root))
+        roots[name] = root
+    return roots
+
+
 class _FixtureCalendar:
     @contextmanager
     def read_operation(self, *, allow_online_probe=False):
@@ -23,7 +36,7 @@ class _FixtureCalendar:
         return True, "test calendar"
 
 
-def test_monthly_ui_binds_formal_quality_to_archived_result_and_bookmark(archive_environment, monkeypatch):
+def test_monthly_ui_binds_formal_quality_to_archived_result_and_bookmark(archive_environment, monkeypatch, _isolated_protected_roots):
     env = archive_environment
     app = QApplication.instance() or QApplication([])
     source_fact = env.exact.page.rows[0].monthly_entry.source_fact
@@ -38,7 +51,7 @@ def test_monthly_ui_binds_formal_quality_to_archived_result_and_bookmark(archive
         temporary_closure_path=env.provider.temporary_closure_path,
     )
     config = DailyRevenueSourceConfigV2(
-        provider=base, protected_roots=(Path("Z:/baldr-synthetic-formal-data"),),
+        provider=base, protected_roots=(_isolated_protected_roots["DATA_ROOT"], _isolated_protected_roots["OUTPUT_ROOT"]),
         reader_factory=lambda _cutoff: env.reader,
         exact_reader_factory=lambda _pin, _cutoff: env.reader,
         use_archived_sources=True,

@@ -5,6 +5,7 @@ baldr - legacy Tkinter 主應用程式
 
 import sys
 import os
+import math
 from pathlib import Path
 
 # 添加項目根目錄到系統路徑
@@ -12,13 +13,14 @@ project_root = Path(__file__).parent.parent
 sys.path.insert(0, str(project_root))
 
 # 設置 UTF-8 編碼
-if sys.platform == 'win32':
-    import io
-    try:
-        sys.stdout = io.TextIOWrapper(sys.stdout.buffer, encoding='utf-8')
-        sys.stderr = io.TextIOWrapper(sys.stderr.buffer, encoding='utf-8')
-    except:
-        pass
+if __name__ == '__main__' and sys.platform == 'win32':
+    for stream in (sys.stdout, sys.stderr):
+        reconfigure = getattr(stream, 'reconfigure', None)
+        if callable(reconfigure):
+            try:
+                reconfigure(encoding='utf-8')
+            except (OSError, ValueError):
+                pass
 
 try:
     import tkinter as tk
@@ -1529,6 +1531,7 @@ class TradingAnalysisApp:
         # 先清空現有結果
         for item in self.recommendation_tree.get_children():
             self.recommendation_tree.delete(item)
+        self._recommendation_codes = {}
         
         # 顯示推薦結果
         for idx, rec in enumerate(recommendations, 1):
@@ -1560,7 +1563,8 @@ class TradingAnalysisApp:
                 f"{volume_score:.1f}" if pd.notna(volume_score) and volume_score > 0 else "0.0",
                 str(rec.get('推薦理由', '符合策略條件'))
             )
-            self.recommendation_tree.insert('', tk.END, values=values)
+            item_id = self.recommendation_tree.insert('', tk.END, values=values)
+            self._recommendation_codes[item_id] = values[1]
     
     def _generate_recommendation_reason(self, row):
         """生成推薦理由"""
@@ -1633,7 +1637,7 @@ class TradingAnalysisApp:
         selection = self.recommendation_tree.selection()
         if selection:
             item = self.recommendation_tree.item(selection[0])
-            stock_code = item['values'][1]  # 證券代號在第2列
+            stock_code = getattr(self, '_recommendation_codes', {}).get(selection[0], str(item['values'][1]))
             
             current = self.selected_stocks_var.get()
             if current:
@@ -1654,7 +1658,7 @@ class TradingAnalysisApp:
         selected_stocks = []
         for item_id in selection:
             item = self.recommendation_tree.item(item_id)
-            stock_code = item['values'][1]
+            stock_code = getattr(self, '_recommendation_codes', {}).get(item_id, str(item['values'][1]))
             selected_stocks.append(stock_code)
         
         current = self.selected_stocks_var.get()
@@ -1729,11 +1733,80 @@ class TradingAnalysisApp:
                 with open(filename, 'r', encoding='utf-8') as f:
                     config = json.load(f)
                 
-                # 載入配置到UI
-                # TODO: 實現配置載入邏輯
+                self._apply_strategy_config(config)
                 messagebox.showinfo("完成", f"策略配置已載入: {filename}")
             except Exception as e:
                 messagebox.showerror("錯誤", f"載入失敗: {str(e)}")
+
+    def _apply_strategy_config(self, config):
+        """先完整驗證再更新所有可保存欄位，失敗時還原原值。"""
+        technical = config['technical']
+        momentum, volatility, trend = (technical[key] for key in ('momentum', 'volatility', 'trend'))
+        signals, filters = config['signals'], config['filters']
+        updates = []
+
+        def add(var, value, kind):
+            if kind == 'bool':
+                if type(value) is not bool:
+                    raise ValueError('啟用狀態必須為布林值')
+            elif kind == 'int':
+                if type(value) is not int or value <= 0:
+                    raise ValueError('期間必須為正整數')
+                value = str(value)
+            elif kind == 'number':
+                if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value):
+                    raise ValueError('數值必須為有限數')
+                value = str(value)
+            elif kind == 'text' and not isinstance(value, str):
+                raise ValueError('文字欄位格式錯誤')
+            updates.append((var, value))
+
+        for var, section in ((self.momentum_enabled, momentum), (self.volatility_enabled, volatility), (self.trend_enabled, trend)):
+            add(var, section['enabled'], 'bool')
+        for var, section in ((self.rsi_enabled, momentum['rsi']), (self.macd_enabled, momentum['macd']),
+                             (self.kd_enabled, momentum['kd']), (self.bb_enabled, volatility['bollinger']),
+                             (self.atr_enabled, volatility['atr']), (self.adx_enabled, trend['adx']), (self.ma_enabled, trend['ma'])):
+            add(var, section['enabled'], 'bool')
+        for var, value in ((self.rsi_period_var, momentum['rsi']['period']),
+                           (self.macd_fast_var, momentum['macd']['fast']), (self.macd_slow_var, momentum['macd']['slow']),
+                           (self.macd_signal_var, momentum['macd']['signal']), (self.bb_window_var, volatility['bollinger']['window']),
+                           (self.atr_period_var, volatility['atr']['period']), (self.adx_period_var, trend['adx']['period'])):
+            add(var, value, 'int')
+        windows = trend['ma']['windows']
+        if not isinstance(windows, list) or not windows or any(type(x) is not int or x <= 0 for x in windows):
+            raise ValueError('均線期間必須為正整數清單')
+        add(self.ma_windows_var, ','.join(map(str, windows)), 'text')
+        add(self.bb_std_var, volatility['bollinger']['std'], 'number')
+        for mapping, selected in ((self.pattern_vars, config['patterns']['selected']),
+                                  (self.tech_signal_vars, signals['technical_indicators']),
+                                  (self.volume_condition_vars, signals['volume_conditions'])):
+            if not isinstance(selected, list) or any(not isinstance(key, str) or key not in mapping for key in selected):
+                raise ValueError('選項清單含未知項目')
+            for key, var in mapping.items():
+                add(var, key in selected, 'bool')
+        for key, var in (('pattern', self.pattern_weight_var), ('technical', self.technical_weight_var), ('volume', self.volume_weight_var)):
+            value = signals['weights'][key]
+            if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value) or not 0 <= value <= 1:
+                raise ValueError('權重必須介於 0 與 1')
+            add(var, value * 100, 'number')
+        for key, var in (('price_change_min', self.price_change_min_var), ('price_change_max', self.price_change_max_var),
+                         ('volume_ratio_min', self.volume_ratio_min_var), ('rsi_min', self.rsi_min_var), ('rsi_max', self.rsi_max_var)):
+            add(var, filters[key], 'number')
+        for key, var in (('market_cap_min', self.market_cap_min_var), ('market_cap_max', self.market_cap_max_var)):
+            if key in filters:
+                add(var, filters[key], 'number')
+            else:
+                add(var, '', 'text')
+        if hasattr(self, 'industry_filter_var'):
+            add(self.industry_filter_var, filters['industry'], 'text')
+        previous = [(var, var.get()) for var, _ in updates]
+        try:
+            for var, value in updates:
+                var.set(value)
+        except Exception:
+            for var, value in previous:
+                var.set(value)
+            raise
         
     def create_backtest_tab(self):
         """創建回測標籤頁"""
@@ -1839,7 +1912,8 @@ class TradingAnalysisApp:
             
             self.root.after(0, lambda: self._update_complete("更新完成！"))
         except Exception as e:
-            self.root.after(0, lambda: self._update_complete(f"更新失敗: {str(e)}"))
+            message = f"更新失敗: {str(e)}"
+            self.root.after(0, lambda message=message: self._update_complete(message))
     
     def _update_complete(self, message):
         """更新完成回調"""
@@ -1941,8 +2015,6 @@ class TradingAnalysisApp:
     def _backtest_thread(self, stock_code, start_date, end_date, initial_capital, strategy_name):
         """回測線程"""
         try:
-            self.root.after(0, lambda: self.backtest_result.insert(tk.END, f"開始回測 {stock_code}...\n"))
-            
             # 加載股票數據
             # 從 stock_data_whole.csv 中篩選該股票的數據
             stock_data_file = self.config.stock_data_file
@@ -1951,13 +2023,15 @@ class TradingAnalysisApp:
                 return
             
             # 讀取數據
-            df = pd.read_csv(stock_data_file, encoding='utf-8-sig', on_bad_lines='skip', engine='python')
+            df = pd.read_csv(stock_data_file, encoding='utf-8-sig', on_bad_lines='skip', engine='python',
+                             dtype={'股票代號': str, '代號': str})
+            stock_code = str(stock_code).strip()
             
             # 篩選股票代號和日期範圍
             if '股票代號' in df.columns:
-                df = df[df['股票代號'] == stock_code]
+                df = df[df['股票代號'].str.strip() == stock_code].copy()
             elif '代號' in df.columns:
-                df = df[df['代號'] == stock_code]
+                df = df[df['代號'].str.strip() == stock_code].copy()
             else:
                 self.root.after(0, lambda: self.backtest_result.insert(tk.END, f"錯誤: 找不到股票代號欄位\n"))
                 return
@@ -2023,7 +2097,7 @@ class TradingAnalysisApp:
             result_text += f"\n績效指標:\n"
             for key, value in performance_report.items():
                 if isinstance(value, (int, float)):
-                    result_text += f"  {key}: {value:.4f}\n"
+                    result_text += f"  {key}: {value:.4f}\n" if math.isfinite(value) else f"  {key}: 未知\n"
                 else:
                     result_text += f"  {key}: {value}\n"
             

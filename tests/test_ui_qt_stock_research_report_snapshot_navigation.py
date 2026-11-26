@@ -45,7 +45,11 @@ def test_saved_report_renders_all_tabs_without_reads_or_live_load_signals():
         calls.append((args, kwargs))
         raise AssertionError("固定報告不得查 producer")
 
-    view = StockResearchReportView(SimpleNamespace(read_report=no_read), saved_snapshot_only=True)
+    view = StockResearchReportView(SimpleNamespace(
+        read_report=no_read,
+        _read_fundamentals_history_candidate_unqualified=no_read,
+        _read_flows_history_candidate_unqualified=no_read,
+    ), saved_snapshot_only=True)
     context = ResearchStockContextDTO(stock_code="2330", source_kind="current_stock_research")
     report = _report()
     snapshot = create_stock_research_report_projection_snapshot(report, context)
@@ -190,3 +194,37 @@ def test_theme_notes_composition_can_defer_private_history_until_opened():
     finally:
         widget.shutdown()
         widget.close()
+
+
+def test_saved_tabs_never_read_later_fundamental_or_flow_history():
+    app = _app()
+    calls = []
+    history = {"value": "future"}
+
+    def fundamentals(*args, **kwargs):
+        calls.append(("fundamentals", history["value"]))
+        return {"monthly_revenues": ({"period": "2026-10", "revenue": 200},),
+                "statement_items": ({"period": "2026-Q3", "value": 1},)}
+
+    def flows(*args, **kwargs):
+        calls.append(("flows", history["value"]))
+        return {key: ({"value": history["value"]},) for key in
+                ("institutional", "credit", "shareholding", "broker_summary")}
+
+    service = SimpleNamespace(_read_fundamentals_history_candidate_unqualified=fundamentals,
+                              _read_flows_history_candidate_unqualified=flows)
+    context = ResearchStockContextDTO(stock_code="2330", source_kind="current_stock_research")
+    snapshot = create_stock_research_report_projection_snapshot(_report(), context)
+    view = StockResearchReportView(service, saved_snapshot_only=True)
+    try:
+        for changed in ("future", "backfill", "revision"):
+            history["value"] = changed
+            view.show_saved_report_snapshot(snapshot)
+            view._render_fundamental(view._loaded_report)
+            view._render_flows(view._loaded_report)
+            app.processEvents()
+            assert view.get_loaded_report_snapshot().identity_sha256 == snapshot.identity_sha256
+        assert calls == []
+    finally:
+        assert view.request_close()
+        view.close()

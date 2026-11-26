@@ -5445,9 +5445,9 @@ class StockResearchReportView(QWidget):
         sql_monthly_rows: tuple[dict[str, object], ...] = ()
         sql_statement_rows: tuple[dict[str, object], ...] = ()
         hist_reader = getattr(self.service, "_read_fundamentals_history_candidate_unqualified", None)
-        if callable(hist_reader) and getattr(report, "stock_code", ""):
+        if not self._saved_snapshot_only and self._saved_projection_snapshot is None and callable(hist_reader) and getattr(report, "stock_code", ""):
             try:
-                as_of = report.market_snapshot.data_date if getattr(report, "market_snapshot", None) else None
+                as_of = report.as_of or None
                 hist = hist_reader(report.stock_code, as_of_date=as_of)
                 if isinstance(hist, dict):
                     sql_monthly_rows = tuple(hist.get("monthly_revenues", ()) or ())
@@ -5456,15 +5456,18 @@ class StockResearchReportView(QWidget):
                 pass
 
         if report.fundamentals or sql_monthly_rows or sql_statement_rows:
-            layout.addWidget(
-                FundamentalDeepDashboardWidget(
+            try:
+                dashboard = FundamentalDeepDashboardWidget(
                     fundamentals=report.fundamentals,
                     valuations=valuations,
                     sql_monthly_rows=sql_monthly_rows,
                     sql_statement_rows=sql_statement_rows,
+                    as_of=report.as_of,
                     parent=self,
                 )
-            )
+                layout.addWidget(dashboard)
+            except Exception:  # noqa: BLE001
+                layout.addWidget(self._wrapped_label("基本面圖卡暫時無法顯示；下方仍保留報告原表。"))
         else:
             latest_rev, rev_ambiguous = _latest_monthly_revenue_observation(report.fundamentals)
             layout.addWidget(
@@ -5479,6 +5482,27 @@ class StockResearchReportView(QWidget):
                 )
             )
 
+        if sql_monthly_rows:
+            layout.addWidget(self._wrapped_label("月營收歷史候補原值：單位、來源及期間基礎未由此查詢核實；不納入金額圖與增率。"))
+            self._add_table(
+                layout, ("月份", "原值（單位未核）", "來源", "版本", "品質", "可得日"),
+                tuple((str(row.get("period") or "—"), str(row.get("revenue") if row.get("revenue") is not None else "未知"),
+                       str(row.get("source") or "未知"), str(row.get("source_version") or "未知"),
+                       str(row.get("quality") or "未知"), str(row.get("available_date") or "未知"))
+                      for row in sql_monthly_rows), 240,
+            )
+        if sql_statement_rows:
+            layout.addWidget(self._wrapped_label(
+                "財報歷史候補原值：來源單位與期間基礎未由此查詢核實；僅供核對，不納入比率或 EPS 圖。"
+            ))
+            self._add_table(
+                layout, ("期間", "項目", "原值（單位未核）", "來源", "品質", "可得日"),
+                tuple((str(row.get("period") or "未知"), str(row.get("item_name") or "未知"),
+                       str(row.get("value") if row.get("value") is not None else "未知"),
+                       str(row.get("source") or "未知"), str(row.get("quality") or "未知"),
+                       str(row.get("available_date") or "未知")) for row in sql_statement_rows),
+                240, object_name="fundamentalCandidateStatementTable",
+            )
         visual_groups = fundamental_visuals(report)
         represented: set[tuple[str, str, str, str]] = set()
         if report.fundamental_comparisons:
@@ -5735,9 +5759,9 @@ class StockResearchReportView(QWidget):
         credit_history: tuple[dict[str, object], ...] = ()
         shareholding_history: tuple[dict[str, object], ...] = ()
         broker_summary: tuple[dict[str, object], ...] = ()
-        if callable(flows_reader) and getattr(report, "stock_code", ""):
+        if not self._saved_snapshot_only and self._saved_projection_snapshot is None and callable(flows_reader) and getattr(report, "stock_code", ""):
             try:
-                as_of = report.market_snapshot.data_date if getattr(report, "market_snapshot", None) else None
+                as_of = report.as_of or None
                 fhist = flows_reader(report.stock_code, as_of_date=as_of)
                 if isinstance(fhist, dict):
                     inst_history = tuple(fhist.get("institutional", ()) or ())

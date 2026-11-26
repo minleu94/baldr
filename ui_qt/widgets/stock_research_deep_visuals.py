@@ -7,8 +7,10 @@ from __future__ import annotations
 
 from collections import defaultdict
 from dataclasses import dataclass
+from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal, InvalidOperation
 import json
+import math
 from typing import Any, Callable, Mapping, Sequence
 
 from PySide6.QtCore import QPointF, QRectF, Qt
@@ -157,6 +159,8 @@ def _prev_month_key(period: str) -> str | None:
         month = int(period[5:])
     except ValueError:
         return None
+    if not 1 <= month <= 12 or year < 2:
+        return None
     if month == 1:
         return f"{year - 1:04d}-12"
     return f"{year:04d}-{month - 1:02d}"
@@ -170,6 +174,8 @@ def _prior_year_month_key(period: str) -> str | None:
         month = int(period[5:])
     except ValueError:
         return None
+    if not 1 <= month <= 12 or year < 2:
+        return None
     return f"{year - 1:04d}-{month:02d}"
 
 
@@ -182,6 +188,45 @@ class MonthlyRevenuePoint:
     source_id: str
     mom_pct: Decimal | None
     yoy_pct: Decimal | None
+    source_version: str = ""
+    quality: str = ""
+    period_basis: str = ""
+    basis_verified: bool = False
+
+
+def _revenue_comparable(a: MonthlyRevenuePoint, b: MonthlyRevenuePoint) -> bool:
+    return bool(
+        a.source_id and a.source_version and a.source_id == b.source_id
+        and a.source_version == b.source_version
+        and a.quality == b.quality == "observed"
+        and a.basis_verified and b.basis_verified
+        and a.period_basis == b.period_basis == "monthly_flow"
+        and a.unit == b.unit == "TWD"
+    )
+
+
+def _revenue_points_connectable(left: MonthlyRevenuePoint, right: MonthlyRevenuePoint) -> bool:
+    return _revenue_comparable(left, right) and _prev_month_key(right.period) == left.period
+
+
+def _revenue_chart_values(
+    points: Sequence[MonthlyRevenuePoint],
+) -> tuple[list[float], list[float | None], tuple[float, float] | None] | None:
+    """只在繪圖邊界轉浮點；無法安全形成座標時由原表承接。"""
+    amounts: list[float] = []
+    growth: list[float | None] = []
+    for point in points:
+        amount = _profitability_plot_value(point.value)
+        yoy = _profitability_plot_value(point.yoy_pct)
+        if amount is None or amount < 0 or (point.yoy_pct is not None and yoy is None):
+            return None
+        amounts.append(amount)
+        growth.append(yoy)
+    known_growth = [value for value in growth if value is not None]
+    bounds = _profitability_axis_range(known_growth) if known_growth else None
+    if known_growth and bounds is None:
+        return None
+    return amounts, growth, bounds
 
 
 @dataclass(frozen=True)
@@ -193,127 +238,209 @@ class ProfitabilityPoint:
     net_margin: Decimal | None
     eps: Decimal | None
     ocf_to_net_pct: Decimal | None = None
+    source_id: str = ""
+    source_version: str = ""
+    period_basis: str = ""
+
+
+def _profitability_points_connectable(left: ProfitabilityPoint, right: ProfitabilityPoint) -> bool:
+    if not (left.source_id and left.source_version and left.period_basis
+            and (left.source_id, left.source_version, left.period_basis)
+            == (right.source_id, right.source_version, right.period_basis)):
+        return False
+    if len(left.period) != 7 or len(right.period) != 7 or left.period[5] != right.period[5]:
+        return False
+    try:
+        periods_per_year = {"Q": 4, "H": 2}[left.period[5]]
+        first = int(left.period[:4]) * periods_per_year + int(left.period[6])
+        second = int(right.period[:4]) * periods_per_year + int(right.period[6])
+        return second == first + 1
+    except (KeyError, ValueError):
+        return False
+
+
+def _profitability_plot_value(value: Decimal | None) -> float | None:
+    if value is None:
+        return None
+    try:
+        result = float(value)
+    except (OverflowError, ValueError):
+        return None
+    return result if math.isfinite(result) else None
+
+
+def _profitability_axis_range(values: Sequence[float]) -> tuple[float, float] | None:
+    """顯示邊界涵蓋正負數，僅在繪圖邊界使用浮點數。"""
+    lower, upper = min(0.0, min(values) - 5.0), max(0.0, max(values) + 5.0)
+    if not all(math.isfinite(value) for value in (lower, upper, upper - lower)):
+        return None
+    return lower, upper
+
+
+def _revenue_after_cutoff(item: Any, as_of: str) -> bool:
+    """明確在截止日之後的資料，不可影響當時的選擇或衝突判定。"""
+    try:
+        cutoff = date.fromisoformat(as_of)
+    except (ValueError, TypeError):
+        return False
+    for key in ("available_at", "observed_at"):
+        raw = str(getattr(item, key, "") or "").strip()
+        if not raw:
+            continue
+        try:
+            if len(raw) == 10:
+                actual = date.fromisoformat(raw)
+            else:
+                instant = datetime.fromisoformat(raw.replace("Z", "+00:00"))
+                if instant.utcoffset() is None:
+                    continue
+                actual = instant.astimezone(timezone(timedelta(hours=8))).date()
+            if actual > cutoff:
+                return True
+        except ValueError:
+            continue
+    return False
 
 
 def extract_monthly_revenue_series(
     fundamentals: Sequence[Any],
     sql_monthly_rows: Sequence[Mapping[str, object]] = (),
+    *, as_of: str = "",
 ) -> tuple[tuple[MonthlyRevenuePoint, ...], str]:
-    """抽取同來源已核月營收序列（整合 SQLite 36 個月連續序列與當期觀測），僅在兩期皆有實測值時計算 MoM/YoY。"""
-    by_period_val: dict[str, tuple[Decimal, str, str]] = {}
-    primary_source = "mops.monthly_revenue"
+    """保留逐期來源與品質；僅可驗證相容的原值計算增率。"""
+    by_period: dict[str, MonthlyRevenuePoint] = {}
+    comparators: dict[str, list[MonthlyRevenuePoint]] = defaultdict(list)
+    ambiguous: set[str] = set()
+    raw_identities: dict[str, tuple[object, ...]] = {}
+    try:
+        cutoff = date.fromisoformat(as_of)
+    except (ValueError, TypeError):
+        cutoff = None
 
-    # 1. 先讀入 SQLite monthly_revenues 歷史連續序列（原表單位為千元，換算為 TWD 與 current observations 對齊）
-    for row in sql_monthly_rows:
-        p = str(row.get("period") or "").strip()
-        if len(p) != 7 or p[4] != "-":
+    def available(item: Any) -> bool:
+        values = [str(getattr(item, key, "") or "").strip() for key in ("available_at", "observed_at")]
+        if cutoff is None or not any(values):
+            return False
+        for raw in filter(None, values):
+            try:
+                if len(raw) == 10:
+                    actual = date.fromisoformat(raw)
+                else:
+                    instant = datetime.fromisoformat(raw.replace("Z", "+00:00"))
+                    if instant.utcoffset() is None:
+                        return False
+                    actual = instant.astimezone(timezone(timedelta(hours=8))).date()
+                if actual > cutoff:
+                    return False
+            except ValueError:
+                return False
+        return True
+
+    # SQL 歷史候補未提供逐列已核單位與口徑，僅供原表查閱。
+    for item in fundamentals:
+        metric = getattr(item, "metric_name", "")
+        if (getattr(item, "kind", "") != "monthly_revenue"
+                or metric not in {"revenue", "revenue_yoy_comparator", "previous_month_revenue", "previous_year_revenue"}):
             continue
-        dec = _to_decimal(row.get("revenue"))
-        if dec is None or dec < 0:
+        period = str(getattr(item, "period", "") or "")
+        value = _to_decimal(getattr(item, "value", None))
+        unit = str(getattr(item, "unit", "") or "")
+        source = str(getattr(item, "source_id", "") or "").strip()
+        version = str(getattr(item, "source_version", "") or "").strip()
+        scales = {"TWD": Decimal("1"), "千元": Decimal("1000"), "新台幣千元": Decimal("1000")}
+        if source == "official.issuer.quanta.monthly_sales.2382.2026":
+            scales["百萬元（TWD）"] = Decimal("1000000")
+        if _prev_month_key(period) is None or value is None or value < 0 or unit not in scales:
             continue
-        ann = str(row.get("announced_date") or "").strip()
-        src = str(row.get("source") or "").strip()
-        if src:
-            primary_source = src
-        by_period_val[p] = (dec * Decimal("1000"), "TWD", ann)
-
-    # 2. 疊加 report.fundamentals 中已核月營收與同源 YoY comparator
-    verified_rev = [
-        item for item in fundamentals
-        if getattr(item, "kind", "") == "monthly_revenue"
-        and getattr(item, "metric_name", "") == "revenue"
-        and getattr(item, "basis_verified", False) is True
-        and getattr(item, "unit", "") in {"TWD", "千元", "新台幣千元"}
-        and getattr(item, "period_basis", "") == "monthly_flow"
-        and _to_decimal(getattr(item, "value", None)) is not None
-        and len(str(getattr(item, "period", ""))) == 7
-    ]
-    yoy_comparators: dict[str, Decimal] = {}
-    if verified_rev:
-        latest_by_period: dict[str, Any] = {}
-        for item in verified_rev:
-            p = str(item.period)
-            if p not in latest_by_period:
-                latest_by_period[p] = item
-                src = str(getattr(item, "source_id", "") or "")
-                if src:
-                    primary_source = src
-        for p, item in latest_by_period.items():
-            v = _to_decimal(item.value)
-            if v is None:
-                continue
-            unit = str(getattr(item, "unit", "") or "TWD")
-            twd_v = v * Decimal("1000") if unit in {"千元", "新台幣千元"} else v
-            ann = str(getattr(item, "announced_date", "") or "")
-            by_period_val[p] = (twd_v, "TWD", ann)
-        for item in fundamentals:
-            if (
-                getattr(item, "kind", "") == "monthly_revenue"
-                and getattr(item, "metric_name", "") == "revenue_yoy_comparator"
-                and getattr(item, "basis_verified", False) is True
-                and getattr(item, "period_basis", "") == "monthly_flow"
-            ):
-                dec = _to_decimal(getattr(item, "value", None))
-                if dec is not None and dec != 0:
-                    unit = str(getattr(item, "unit", "") or "TWD")
-                    twd_c = dec * Decimal("1000") if unit in {"千元", "新台幣千元"} else dec
-                    yoy_comparators[str(getattr(item, "period", ""))] = twd_c
-
-    if not by_period_val:
-        return (), ""
+        if not available(item):
+            continue
+        if metric == "revenue":
+            identity = (source, version, value * scales[unit])
+            if period in raw_identities and raw_identities[period] != identity:
+                ambiguous.add(period)
+            raw_identities[period] = identity
+        if (not source or not version or getattr(item, "quality", "") != "observed"
+                or getattr(item, "basis_verified", False) is not True
+                or getattr(item, "period_basis", "") != "monthly_flow"):
+            continue
+        point = MonthlyRevenuePoint(
+            period, value * scales[unit], "TWD",
+            str(getattr(item, "announced_date", "") or ""),
+            source, None, None,
+            version,
+            str(getattr(item, "quality", "") or ""),
+            str(getattr(item, "period_basis", "") or ""),
+            getattr(item, "basis_verified", False) is True,
+        )
+        if metric == "revenue":
+            previous = by_period.get(period)
+            if previous is not None and previous != point:
+                ambiguous.add(period)
+            by_period[period] = point
+        else:
+            comparators[period].append(point)
 
     points: list[MonthlyRevenuePoint] = []
-    for period in sorted(by_period_val.keys())[-36:]:
-        val, unit, ann = by_period_val[period]
-        prev_key = _prev_month_key(period)
-        prev_val = by_period_val[prev_key][0] if prev_key and prev_key in by_period_val else None
-        mom_pct: Decimal | None = None
-        if prev_val is not None and prev_val != 0:
-            mom_pct = (val - prev_val) / abs(prev_val) * Decimal("100")
-
-        py_key = _prior_year_month_key(period)
-        py_val: Decimal | None = None
-        if py_key:
-            if py_key in by_period_val:
-                py_val = by_period_val[py_key][0]
-            elif py_key in yoy_comparators:
-                py_val = yoy_comparators[py_key]
-        yoy_pct: Decimal | None = None
-        if py_val is not None and py_val != 0:
-            yoy_pct = (val - py_val) / abs(py_val) * Decimal("100")
-
-        points.append(
-            MonthlyRevenuePoint(
-                period=period,
-                value=val,
-                unit=unit,
-                announced_date=ann,
-                source_id=primary_source,
-                mom_pct=mom_pct,
-                yoy_pct=yoy_pct,
-            )
-        )
-    return tuple(points), primary_source
-
+    # 衝突月份不可在卡片或圖中冒充單一原值，也不能當比較基準。
+    for period in [key for key in sorted(by_period) if key not in ambiguous][-36:]:
+        point = by_period[period]
+        def change(other_period: str | None) -> Decimal | None:
+            if other_period in ambiguous:
+                return None
+            candidates = [p for p in comparators.get(other_period or "", ()) if _revenue_comparable(point, p)]
+            direct = by_period.get(other_period or "")
+            if direct is not None and _revenue_comparable(point, direct):
+                candidates.append(direct)
+            if not candidates or any(p.value != candidates[0].value for p in candidates):
+                return None
+            other = candidates[0]
+            if other.value == 0:
+                return None
+            return (point.value - other.value) / abs(other.value) * Decimal("100")
+        points.append(MonthlyRevenuePoint(
+            point.period, point.value, point.unit, point.announced_date, point.source_id,
+            change(_prev_month_key(period)), change(_prior_year_month_key(period)),
+            point.source_version, point.quality,
+            point.period_basis, point.basis_verified,
+        ))
+    sources = {p.source_id for p in points if p.source_id}
+    return tuple(points), next(iter(sources)) if len(sources) == 1 else ""
 
 def extract_profitability_series(
     fundamentals: Sequence[Any],
     sql_statement_rows: Sequence[Mapping[str, object]] = (),
+    *, as_of: str = "",
 ) -> tuple[ProfitabilityPoint, ...]:
-    """依財報項目別名對照與期間基礎分離（年初累計 vs 歷季財報）整理毛利／營益／淨利率與 EPS。"""
-    ytd_mode = len(sql_statement_rows) == 0
-    by_period: dict[str, dict[str, Decimal]] = defaultdict(dict)
+    """只從同版本、同口徑且於報告日期可得的 DTO 計算。"""
+    try:
+        cutoff = date.fromisoformat(as_of)
+    except (TypeError, ValueError):
+        return ()
+    by_period: dict[tuple[str, str], dict[str, tuple[Decimal, tuple[str, str, str]]]] = defaultdict(dict)
+    ambiguous: set[tuple[str, str, str]] = set()
+
+    def available(value: object) -> date | None:
+        text = str(value or "").strip()
+        try:
+            if len(text) == 10:
+                return date.fromisoformat(text)
+            timestamp = datetime.fromisoformat(text.replace("Z", "+00:00"))
+            if timestamp.tzinfo is None or timestamp.utcoffset() is None:
+                return None
+            return timestamp.astimezone(timezone(timedelta(hours=8))).date()
+        except ValueError:
+            return None
 
     def _classify(raw_name: str) -> tuple[bool, str | None]:
         is_ytd = raw_name.startswith("income_statement:年初累計:")
         clean = raw_name.split(":")[-1].strip()
-        if clean in {"營業收入", "營業收入合計", "營業收入淨額"}:
+        if clean in {"營業收入", "營業收入合計", "營業收入淨額", "net_revenue"}:
             return is_ytd, "rev"
         if clean in {"營業毛利（毛損）淨額", "營業毛利（毛損）", "營業毛利"}:
             return is_ytd, "gp"
         if clean in {"營業利益（損失）", "營業利益"}:
             return is_ytd, "op"
-        if clean in {"本期淨利（淨損）", "稅後淨利", "歸屬於母公司業主之淨利（損）", "繼續營業單位本期淨利（淨損）"}:
+        if clean in {"本期淨利（淨損）", "稅後淨利", "歸屬於母公司業主之淨利（損）", "繼續營業單位本期淨利（淨損）", "net_income"}:
             return is_ytd, "net"
         if clean in {"基本每股盈餘（元）", "基本每股盈餘"}:
             return is_ytd, "eps"
@@ -321,38 +448,67 @@ def extract_profitability_series(
             return is_ytd, "ocf"
         return is_ytd, None
 
-    if sql_statement_rows:
-        for row in sql_statement_rows:
-            p = str(row.get("period") or "").strip()
-            name = str(row.get("item_name") or "").strip()
-            val = _to_decimal(row.get("value"))
-            if not p or val is None:
-                continue
-            is_ytd, key = _classify(name)
-            if key is None or is_ytd:
-                continue
-            by_period[p].setdefault(key, val)
-    else:
-        for item in fundamentals:
-            if getattr(item, "kind", "") != "financial_statement":
-                continue
-            p = str(getattr(item, "period", "") or "").strip()
-            name = str(getattr(item, "metric_name", "") or "").strip()
-            val = _to_decimal(getattr(item, "value", None))
-            if not p or val is None:
-                continue
-            is_ytd, key = _classify(name)
-            if key is None or not is_ytd:
-                continue
-            by_period[p].setdefault(key, val)
+    # 原始 SQL 列未保存可核對的單位和期間基礎，不能用於衍生指標。
+    for item in fundamentals:
+        if getattr(item, "kind", "") not in {"financial_statement", "statement_item"}:
+            continue
+        p = str(getattr(item, "period", "") or "").strip()
+        name = str(getattr(item, "metric_name", "") or "").strip()
+        is_ytd, key = _classify(name)
+        if (key is None or len(p) != 7 or not p[:4].isdigit() or p[4] != "-"
+                or p[5:] not in {"Q1", "Q2", "Q3", "Q4", "H1", "H2"}):
+            continue
+        year = int(p[:4])
+        month = int(p[6]) * (3 if p[5] == "Q" else 6)
+        try:
+            following = date(year + 1, 1, 1) if month == 12 else date(year, month + 1, 1)
+            period_end = following - timedelta(days=1)
+        except ValueError:
+            continue
+        basis = str(getattr(item, "period_basis", "") or "")
+        group = (p, basis)
+        source = str(getattr(item, "source_id", "") or "").strip()
+        version = str(getattr(item, "source_version", "") or "").strip()
+        unit = str(getattr(item, "unit", "") or "").strip()
+        val = _to_decimal(getattr(item, "value", None))
+        available_at = available(getattr(item, "available_at", ""))
+        observed_text = getattr(item, "observed_at", "")
+        observed_at = available(observed_text) if observed_text else None
+        unit_ok = unit in ({"TWD/share", "元/股", "元／股"} if key == "eps" else {"TWD", "千元", "新台幣千元"})
+        valid_basis = basis in {"year_to_date_cumulative", "quarterly", "single_quarter"} and (
+            not is_ytd or basis == "year_to_date_cumulative"
+        )
+        valid = (val is not None and source and version and unit_ok and valid_basis
+                 and getattr(item, "quality", "") == "observed"
+                 and getattr(item, "basis_verified", False) is True
+                 and available_at is not None and period_end <= available_at <= cutoff
+                 and (not observed_text or observed_at is not None and observed_at <= cutoff))
+        if not valid:
+            ambiguous.add((p, basis, key))
+            continue
+        assert val is not None
+        normalized = val * Decimal(1000) if unit in {"千元", "新台幣千元"} else val
+        candidate = (normalized, (source, version, basis))
+        if key in by_period[group] and by_period[group][key] != candidate:
+            ambiguous.add((p, basis, key))
+        by_period[group][key] = candidate
 
     if not by_period:
         return ()
 
-    basis_label = "年初累計" if ytd_mode else "歷季財報"
     out: list[ProfitabilityPoint] = []
-    for p in sorted(by_period.keys())[-12:]:
-        vals = by_period[p]
+    def period_order(group: tuple[str, str]) -> tuple[int, int, str]:
+        period, basis = group
+        return (int(period[:4]), int(period[6]) * (3 if period[5] == "Q" else 6), basis)
+
+    for p, basis in sorted(by_period.keys(), key=period_order)[-24:]:
+        entries = {key: value for key, value in by_period[(p, basis)].items() if (p, basis, key) not in ambiguous}
+        identities = {value[1] for value in entries.values()}
+        if len(identities) != 1:
+            continue
+        identity = next(iter(identities))
+        vals = {key: value[0] for key, value in entries.items()}
+        basis_label = "年初累計" if identity[2] == "year_to_date_cumulative" else "歷季財報"
         rev = vals.get("rev")
         if rev is not None and rev > 0:
             gm = (vals["gp"] / rev * Decimal("100")) if "gp" in vals else None
@@ -374,6 +530,7 @@ def extract_profitability_series(
                     net_margin=nm,
                     eps=eps,
                     ocf_to_net_pct=ocf_pct,
+                    source_id=identity[0], source_version=identity[1], period_basis=identity[2],
                 )
             )
     return tuple(out)
@@ -396,6 +553,7 @@ class MonthlyRevenueDualChartWidget(QWidget):
     def mouseMoveEvent(self, event) -> None:  # noqa: N802
         if not self._points:
             return
+
         rect = self._chart_rect()
         x = event.position().x()
         if rect.left() <= x <= rect.right():
@@ -420,9 +578,15 @@ class MonthlyRevenueDualChartWidget(QWidget):
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
         if not self._points:
             painter.setPen(QColor(MIDNIGHT_ANALYST.text_muted))
-            painter.drawText(self.rect(), Qt.AlignmentFlag.AlignCenter, "尚無可繪圖之已核月營收序列")
+            painter.drawText(self.rect(), Qt.AlignmentFlag.AlignCenter, "尚無可繪圖的月營收序列")
             return
 
+        chart_values = _revenue_chart_values(self._points)
+        if chart_values is None:
+            painter.setPen(QColor(MIDNIGHT_ANALYST.text_muted))
+            painter.drawText(self.rect(), Qt.AlignmentFlag.AlignCenter, "數值超出圖表可顯示範圍，請查閱原表")
+            return
+        amounts, yoy_values, yoy_bounds = chart_values
         rect = self._chart_rect()
         # 頂部即時讀取列（hover 或最新一期）
         active_idx = self._hover_idx if self._hover_idx is not None else len(self._points) - 1
@@ -436,7 +600,7 @@ class MonthlyRevenueDualChartWidget(QWidget):
         painter.setPen(QColor(MIDNIGHT_ANALYST.text_primary))
         painter.drawText(QRectF(rect.left(), 2.0, rect.width() + 45.0, 20.0), Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter, readout)
 
-        max_val = max(float(p.value) for p in self._points)
+        max_val = max(amounts)
         if max_val <= 0:
             max_val = 1.0
         # 水平網格線
@@ -462,7 +626,7 @@ class MonthlyRevenueDualChartWidget(QWidget):
         for idx, pt in enumerate(self._points):
             cx = rect.left() + slot_w * (idx + 0.5)
             centers.append(cx)
-            bh = (float(pt.value) / max_val) * rect.height()
+            bh = (amounts[idx] / max_val) * rect.height()
             bar_rect = QRectF(cx - bar_w / 2.0, rect.bottom() - bh, bar_w, bh)
             color = QColor(MIDNIGHT_ANALYST.accent if idx != active_idx else "#7dd3fc")
             painter.fillRect(bar_rect, color)
@@ -477,10 +641,8 @@ class MonthlyRevenueDualChartWidget(QWidget):
                 )
 
         # 右軸年增率折線（只畫有真實 YoY 的點）
-        yoy_vals = [float(p.yoy_pct) for p in self._points if p.yoy_pct is not None]
-        if yoy_vals:
-            yoy_min = min(min(yoy_vals), 0.0) - 5.0
-            yoy_max = max(max(yoy_vals), 0.0) + 5.0
+        if yoy_bounds is not None:
+            yoy_min, yoy_max = yoy_bounds
             span = max(1.0, yoy_max - yoy_min)
             # 右軸刻度
             painter.setPen(QColor(MIDNIGHT_ANALYST.text_muted))
@@ -492,22 +654,26 @@ class MonthlyRevenueDualChartWidget(QWidget):
                     f"{val_tick:+.0f}%",
                 )
             prev_pt: QPointF | None = None
+            prev_record: MonthlyRevenuePoint | None = None
             for idx, pt in enumerate(self._points):
-                if pt.yoy_pct is None:
+                yoy = yoy_values[idx]
+                if yoy is None:
                     prev_pt = None
+                    prev_record = None
                     continue
-                yy = rect.bottom() - ((float(pt.yoy_pct) - yoy_min) / span) * rect.height()
+                yy = rect.bottom() - ((yoy - yoy_min) / span) * rect.height()
                 cur_pt = QPointF(centers[idx], yy)
                 line_color = QColor(
-                    MIDNIGHT_ANALYST.market_up if pt.yoy_pct >= 0 else MIDNIGHT_ANALYST.market_down
+                    MIDNIGHT_ANALYST.market_up if yoy >= 0 else MIDNIGHT_ANALYST.market_down
                 )
-                if prev_pt is not None:
+                if prev_pt is not None and prev_record is not None and _revenue_points_connectable(prev_record, pt):
                     painter.setPen(QPen(line_color, 2.0))
                     painter.drawLine(prev_pt, cur_pt)
                 painter.setBrush(line_color)
                 painter.setPen(Qt.PenStyle.NoPen)
                 painter.drawEllipse(cur_pt, 3.5, 3.5)
                 prev_pt = cur_pt
+                prev_record = pt
 
 
 class ProfitabilityChartWidget(QWidget):
@@ -516,12 +682,22 @@ class ProfitabilityChartWidget(QWidget):
     def __init__(self, points: Sequence[ProfitabilityPoint], parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self._points = tuple(points)
+        self._sync_source_tooltip()
         self.setMinimumHeight(130)
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
 
     def set_points(self, points: Sequence[ProfitabilityPoint]) -> None:
         self._points = tuple(points)
+        self._sync_source_tooltip()
         self.update()
+
+    def _sync_source_tooltip(self) -> None:
+        details = ["不同來源、版本、口徑或缺期時折線中斷。"]
+        details.extend(
+            f"{point.period}：來源 {point.source_id or '未知'}／版本 {point.source_version or '未知'}／口徑 {point.basis_label}"
+            for point in self._points
+        )
+        self.setToolTip("\n".join(details))
 
     def paintEvent(self, _event) -> None:  # noqa: N802
         painter = QPainter(self)
@@ -532,15 +708,24 @@ class ProfitabilityChartWidget(QWidget):
             return
         rect = QRectF(42.0, 14.0, max(40.0, self.width() - 74.0), max(50.0, self.height() - 38.0))
         all_vals = [
-            float(v)
+            plotted
             for p in self._points
             for v in (p.gross_margin, p.operating_margin, p.net_margin)
-            if v is not None
+            if (plotted := _profitability_plot_value(v)) is not None
         ]
+        raw_vals = [v for p in self._points for v in (p.gross_margin, p.operating_margin, p.net_margin) if v is not None]
+        if len(raw_vals) != len(all_vals):
+            painter.setPen(QColor(MIDNIGHT_ANALYST.text_muted))
+            painter.drawText(self.rect(), Qt.AlignmentFlag.AlignCenter, "數值超出圖表可顯示範圍，請查閱原表")
+            return
         if not all_vals:
             return
-        vmin = max(0.0, min(all_vals) - 5.0)
-        vmax = max(all_vals) + 5.0
+        bounds = _profitability_axis_range(all_vals)
+        if bounds is None:
+            painter.setPen(QColor(MIDNIGHT_ANALYST.text_muted))
+            painter.drawText(self.rect(), Qt.AlignmentFlag.AlignCenter, "數值超出圖表可顯示範圍，請查閱原表")
+            return
+        vmin, vmax = bounds
         span = max(1.0, vmax - vmin)
 
         painter.setFont(QFont("", 8))
@@ -576,20 +761,23 @@ class ProfitabilityChartWidget(QWidget):
         for attr, color_hex in series_specs:
             color = QColor(color_hex)
             prev: QPointF | None = None
+            prev_record: ProfitabilityPoint | None = None
             for idx, pt in enumerate(self._points):
-                val = getattr(pt, attr)
+                val = _profitability_plot_value(getattr(pt, attr))
                 if val is None:
                     prev = None
+                    prev_record = None
                     continue
-                y = rect.bottom() - ((float(val) - vmin) / span) * rect.height()
+                y = rect.bottom() - ((val - vmin) / span) * rect.height()
                 cur = QPointF(xs[idx], y)
-                if prev is not None:
+                if prev is not None and prev_record is not None and _profitability_points_connectable(prev_record, pt):
                     painter.setPen(QPen(color, 2.0))
                     painter.drawLine(prev, cur)
                 painter.setBrush(color)
                 painter.setPen(Qt.PenStyle.NoPen)
                 painter.drawEllipse(cur, 3.0, 3.0)
                 prev = cur
+                prev_record = pt
 
 
 class FundamentalDeepDashboardWidget(QWidget):
@@ -602,6 +790,7 @@ class FundamentalDeepDashboardWidget(QWidget):
         valuations: Sequence[Any],
         sql_monthly_rows: Sequence[Mapping[str, object]] = (),
         sql_statement_rows: Sequence[Mapping[str, object]] = (),
+        as_of: str = "",
         parent: QWidget | None = None,
     ) -> None:
         super().__init__(parent)
@@ -609,12 +798,14 @@ class FundamentalDeepDashboardWidget(QWidget):
         root.setContentsMargins(0, 0, 0, 0)
         root.setSpacing(10)
 
-        rev_points, _rev_src = extract_monthly_revenue_series(fundamentals, sql_monthly_rows)
-        prof_points = extract_profitability_series(fundamentals, sql_statement_rows)
-        ytd_prof = extract_profitability_series(fundamentals, ())
+        rev_points, _rev_src = extract_monthly_revenue_series(fundamentals, sql_monthly_rows, as_of=as_of)
+        all_prof = extract_profitability_series(fundamentals, sql_statement_rows, as_of=as_of)
+        quarterly_prof = tuple(p for p in all_prof if p.period_basis in {"quarterly", "single_quarter"})
+        ytd_prof = tuple(p for p in all_prof if p.period_basis == "year_to_date_cumulative")
+        prof_points = quarterly_prof or ytd_prof
         latest_rev = rev_points[-1] if rev_points else None
-        latest_prof = prof_points[-1] if prof_points else None
-        latest_eps_pt = next((p for p in reversed(ytd_prof or prof_points) if p.eps is not None), latest_prof)
+        latest_prof = all_prof[-1] if all_prof else None
+        latest_eps_pt = next((p for p in reversed(all_prof) if p.eps is not None), latest_prof)
 
         # 頂部 4 張 KPI 卡
         kpi_row = QHBoxLayout()
@@ -625,7 +816,7 @@ class FundamentalDeepDashboardWidget(QWidget):
         l1 = QVBoxLayout(c1)
         l1.setContentsMargins(10, 8, 10, 8)
         l1.setSpacing(3)
-        l1.addWidget(_muted(f"最新月營收 {latest_rev.period}" if latest_rev else "最新月營收（未知期別）", c1))
+        l1.addWidget(_muted(f"最近已核月營收 {latest_rev.period}" if latest_rev else "最近已核月營收（未知期別）", c1))
         val_lbl1 = QLabel(_fmt_twd_compact(latest_rev.value, latest_rev.unit) if latest_rev else "目前缺件", c1)
         val_lbl1.setStyleSheet(f"color: {MIDNIGHT_ANALYST.text_primary}; font-size: 14pt; font-weight: 700; border: none;")
         l1.addWidget(val_lbl1)
@@ -641,9 +832,18 @@ class FundamentalDeepDashboardWidget(QWidget):
             chg_lbl.setTextFormat(Qt.TextFormat.RichText)
             chg_lbl.setStyleSheet("font-size: 11px; font-weight: 700; border: none;")
             l1.addWidget(chg_lbl)
-            l1.addWidget(_muted("由已觀測同源月份計算；缺對照月保留未知", c1, 10))
+            l1.addWidget(_muted("僅同來源、版本、口徑且品質 observed 的月份可比較；缺件或不可比為未知", c1, 10))
         else:
-            l1.addWidget(_muted("尚無已核期間基礎月營收", c1, 10))
+            l1.addWidget(_muted("來源、單位、品質、可得時間或期別未核齊，或同月資料衝突；請核對原表", c1, 10))
+        revenue_rows = tuple(item for item in fundamentals if getattr(item, "kind", "") == "monthly_revenue"
+                             and getattr(item, "metric_name", "") == "revenue" and not _revenue_after_cutoff(item, as_of))
+        comparison_rows = any(getattr(item, "kind", "") == "monthly_revenue" and
+                              getattr(item, "metric_name", "") in {"revenue_yoy_comparator", "previous_month_revenue", "previous_year_revenue"}
+                              and not _revenue_after_cutoff(item, as_of)
+                              for item in fundamentals)
+        comparison_unknown = comparison_rows and (latest_rev is None or latest_rev.mom_pct is None or latest_rev.yoy_pct is None)
+        if sql_monthly_rows or len(revenue_rows) > len(rev_points) or comparison_unknown:
+            l1.addWidget(_muted("另有未納入資料；請至原表核對期別、來源、品質與可得時間。", c1, 10))
         kpi_row.addWidget(c1, 1)
 
         # KPI 2: 累計已觀測月營收
@@ -651,17 +851,18 @@ class FundamentalDeepDashboardWidget(QWidget):
         l2 = QVBoxLayout(c2)
         l2.setContentsMargins(10, 8, 10, 8)
         l2.setSpacing(3)
-        if rev_points:
+        if rev_points and all(_revenue_comparable(rev_points[-1], p) for p in rev_points[-12:]):
             recent = rev_points[-12:]
             cum_total = sum((p.value for p in recent), Decimal("0"))
-            title_c2 = "近 12 月累計營收" if len(recent) == 12 else f"已觀測 {len(recent)} 月累計營收"
+            contiguous = all(_prev_month_key(recent[i].period) == recent[i - 1].period for i in range(1, len(recent)))
+            title_c2 = "近 12 月累計營收" if len(recent) == 12 and contiguous else f"已觀測 {len(recent)} 月合計營收"
             l2.addWidget(_muted(title_c2, c2))
             v2 = QLabel(_fmt_twd_compact(cum_total, recent[0].unit), c2)
             v2.setStyleSheet(f"color: {MIDNIGHT_ANALYST.text_primary}; font-size: 14pt; font-weight: 700; border: none;")
             l2.addWidget(v2)
             l2.addWidget(_muted(f"區間：{recent[0].period} ～ {recent[-1].period}（不補缺月）", c2, 10))
         else:
-            l2.addWidget(_muted("累計月營收", c2))
+            l2.addWidget(_muted("累計月營收（來源、版本或品質未核齊）", c2))
             v2 = QLabel("未提供", c2)
             v2.setStyleSheet(f"color: {MIDNIGHT_ANALYST.text_secondary}; font-size: 13pt; font-weight: 700; border: none;")
             l2.addWidget(v2)
@@ -727,7 +928,13 @@ class FundamentalDeepDashboardWidget(QWidget):
         )
         rev_title.setStyleSheet(f"color: {MIDNIGHT_ANALYST.text_primary}; font-size: 11pt; font-weight: 700; border: none;")
         rev_layout.addWidget(rev_title)
-        rev_layout.addWidget(MonthlyRevenueDualChartWidget(rev_points, rev_card))
+        revenue_chart = MonthlyRevenueDualChartWidget(rev_points, rev_card)
+        revenue_chart.setToolTip("\n".join([
+            "年增線在來源、版本、口徑不同或缺月時中斷。",
+            *(f"{p.period}：來源 {p.source_id or '未知'}／版本 {p.source_version or '未知'}／"
+              f"品質 {p.quality or '未知'}／期間 {p.period_basis or '未知'}" for p in rev_points),
+        ]))
+        rev_layout.addWidget(revenue_chart)
         mid_row.addWidget(rev_card, 13)
 
         right_col = QVBoxLayout()
@@ -743,7 +950,7 @@ class FundamentalDeepDashboardWidget(QWidget):
         prof_title.setStyleSheet(f"color: {MIDNIGHT_ANALYST.text_primary}; font-size: 10.5pt; font-weight: 700; border: none;")
         prof_hdr.addWidget(prof_title)
         prof_hdr.addStretch(1)
-        can_toggle_basis = bool(prof_points and ytd_prof and prof_points != ytd_prof)
+        can_toggle_basis = bool(quarterly_prof and ytd_prof)
         prof_toggle_btn = QPushButton("切換年初累計", prof_card)
         prof_toggle_btn.setObjectName("fundamentalProfitabilityBasisToggle")
         prof_toggle_btn.setFixedHeight(22)

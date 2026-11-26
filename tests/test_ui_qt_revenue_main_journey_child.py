@@ -204,7 +204,18 @@ def main() -> None:
     assert len(matches) == 1, frame.to_dict(orient="records")
 
     window._select_main_workspace("watchlist")
+    app.processEvents()
+    sections = window.watchlist_product_layout.section_tabs
+    bookmark_section = next(
+        (i for i in range(sections.count()) if sections.tabData(i) == "research_bookmarks"), -1
+    )
+    assert bookmark_section >= 0 and sections.isVisible()
+    QTest.mouseClick(sections, Qt.MouseButton.LeftButton, pos=sections.tabRect(bookmark_section).center())
+    app.processEvents()
+    assert sections.currentIndex() == bookmark_section
     index = watchlist.stocks_model.index(int(matches[0]), 0)
+    assert index.isValid() and not watchlist.stocks_table.isRowHidden(index.row())
+    assert watchlist.stocks_table.isVisible()
     watchlist.stocks_table.scrollTo(index)
     app.processEvents()
     rectangle = watchlist.stocks_table.visualRect(index)

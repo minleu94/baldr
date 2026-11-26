@@ -104,6 +104,30 @@ _F12_FDOPEN_DUPLICATE_FAILURE_HOOK: Any | None = None
 _F12_FD_GUARD_DESCRIPTOR_COUNT_GETTER: Any | None = None
 
 
+def _approved_f12_source_root(requested: str, repository_root: Path) -> Path:
+    """只接受舊具名來源或已建妥的專屬隔離合成來源。"""
+    if not requested.strip():
+        raise AssertionError("F12_SYNTHETIC_ROOT 必須明示指定；禁止自動替代來源")
+    raw = Path(requested)
+    candidate = raw.resolve(strict=False)
+    legacy_parent = (repository_root / "output" / "qa" / "f12_resume_20261011").resolve()
+    if candidate.name == F12_SYNTHETIC_ROOT_NAME and candidate.parent == legacy_parent and candidate.is_dir():
+        return candidate
+    from tests.f12_fixture_paths import validate_f12_build_root
+    try:
+        candidate = validate_f12_build_root(requested, must_exist=True)
+        receipt = json.loads((candidate / "f12-fixture-receipt.json").read_text(encoding="utf-8"))
+        reference_path = candidate / "monthly-source-reference.json"
+        if (receipt.get("schema") != "f12-isolated-synthetic-source.v1"
+                or receipt.get("root") != str(candidate)
+                or receipt.get("declared_count") != 258
+                or receipt.get("monthly_reference_sha256") != hashlib.sha256(reference_path.read_bytes()).hexdigest()):
+            raise ValueError("F12 fixture receipt 不符")
+    except (OSError, ValueError, TypeError, json.JSONDecodeError) as exc:
+        raise AssertionError("F12 source root 未經核准或收據不符") from exc
+    return candidate
+
+
 def _f12_guarded_descriptor_record_count() -> int:
     """只讀取得目前 guard 記錄數，不暴露 descriptor map 或 handle。"""
 
@@ -128,19 +152,7 @@ def f12_synthetic_sources() -> dict[str, Any]:
     )
 
     repository_root = Path(__file__).resolve().parents[1]
-    f12_root = repository_root / "output" / "qa" / "f12_resume_20261011"
-    f12_root.mkdir(parents=True, exist_ok=True)
-
-    requested_root = os.environ.get("F12_SYNTHETIC_ROOT", "").strip()
-    if not requested_root:
-        raise AssertionError("F12_SYNTHETIC_ROOT 必須明示指定；禁止 latest-glob 或自動替代來源")
-    candidate_root = Path(requested_root).resolve(strict=False)
-    if not candidate_root.is_dir():
-        raise AssertionError(f"明示的 F12 synthetic root 不存在：{candidate_root}")
-    if candidate_root.name != F12_SYNTHETIC_ROOT_NAME:
-        raise AssertionError(f"F12 source root 未經核准：{candidate_root}")
-    if candidate_root.parent != f12_root.resolve():
-        raise AssertionError(f"F12 source root 不在本任務 QA 根目錄：{candidate_root}")
+    candidate_root = _approved_f12_source_root(os.environ.get("F12_SYNTHETIC_ROOT", ""), repository_root)
 
     prior_reference_path = candidate_root / "monthly-source-reference.json"
     prior_bundle_root = (
@@ -169,12 +181,28 @@ def f12_synthetic_sources() -> dict[str, Any]:
     if len(monthly_reference.declared_stock_codes) != 258:
         raise AssertionError(f"明示的 F12 月營收 reference 不完整：{candidate_root}")
     metadata = entries[0].metadata
+    receipt_path = candidate_root / "f12-fixture-receipt.json"
+    if receipt_path.is_file():
+        receipt = json.loads(receipt_path.read_text(encoding="utf-8"))
+        if (receipt.get("bundle_identity_sha256") != metadata.bundle_identity_sha256
+                or receipt.get("bundle_manifest_sha256") != metadata.manifest_sha256):
+            raise AssertionError("F12 fixture F17 身分與收據不符")
+        from app_module.daily_market_technical_official_disposition_query_reader_v1 import open_daily_market_technical_official_disposition_bundle_session_v1
+        exact = open_daily_market_technical_official_disposition_bundle_session_v1(
+            bundle_output_root=prior_bundle_root,
+            bundle_identity_sha256=metadata.bundle_identity_sha256,
+            expected_manifest_sha256=metadata.manifest_sha256,
+            row_scope_filter=("included_processed", "included_pending", "excluded"),
+        )
+        if tuple(monthly_reference.declared_stock_codes) != exact.verified_declared_stock_codes():
+            raise AssertionError("F12 兩來源宣告母體不一致")
     bundle = SimpleNamespace(
         bundle_root=prior_bundle_root.resolve(),
         reference=SimpleNamespace(
             bundle_identity_sha256=metadata.bundle_identity_sha256,
             manifest_sha256=metadata.manifest_sha256,
         ),
+        decision_date=metadata.decision_date_label,
     )
     return {
         "root": candidate_root,
@@ -689,6 +717,39 @@ def _path_is_within(path: Path, root: Path) -> bool:
         return True
     except (OSError, RuntimeError, ValueError):
         return False
+
+
+def _f12_supervisor_roots(label: str) -> tuple[Path, Path]:
+    """在同一磁碟建立互不重疊的 QA 與私有執行根。"""
+    base = Path("C:/t") if os.name == "nt" else Path(tempfile.gettempdir())
+    base.mkdir(parents=True, exist_ok=True)
+    canonical = base.resolve(strict=True)
+    if os.path.normcase(os.path.abspath(str(base))) != os.path.normcase(str(canonical)):
+        raise AssertionError("F12 暫存根不得經由 junction 或符號連結")
+    for component in (canonical, *canonical.parents):
+        attrs = getattr(component.lstat(), "st_file_attributes", 0)
+        if component.is_symlink() or attrs & 0x400:
+            raise AssertionError("F12 暫存根路徑含 reparse point")
+    task_root = canonical / f"f12_{label}_{uuid4().hex}"
+    task_root.mkdir(exist_ok=False)
+    qa_root = task_root / "qa"
+    qa_root.mkdir(exist_ok=False)
+    return qa_root, task_root / "private-run"
+
+
+def test_f12_supervisor_roots_are_canonical_and_separate():
+    qa_root, run_root = _f12_supervisor_roots("roots_check")
+    outside = qa_root.parent / "qa-outside" / "external-fd.bin"
+    assert qa_root.is_dir() and not run_root.exists()
+    assert qa_root.parent == run_root.parent
+    assert qa_root == qa_root.resolve()
+    assert run_root == run_root.resolve(strict=False)
+    assert not _path_is_within(outside, qa_root)
+    assert not _path_is_within(outside, run_root)
+    assert not _path_is_within(qa_root, run_root)
+    assert not _path_is_within(run_root, qa_root)
+    if os.name == "nt":
+        assert qa_root.drive.casefold() == run_root.drive.casefold() == outside.drive.casefold() == "c:"
 
 
 def _validate_and_install_startup_write_guard() -> dict[str, Any]:
@@ -2986,14 +3047,29 @@ def _supervise_main_journey_worker(
     f12_synthetic_sources: dict[str, Any],
 ) -> None:
     repository_root = Path(__file__).resolve().parents[1]
-    qa_root = repository_root / "output" / "qa" / "f12_resume_20261011" / (
-        f"main_candidate_{uuid4().hex}"
-    )
-    qa_root.mkdir(parents=True, exist_ok=False)
-    run_root = Path(tempfile.gettempdir()) / f"f12_mainjourney_20261011_{uuid4().hex}"
+    qa_root, run_root = _f12_supervisor_roots("mainjourney")
     if run_root.exists():
         raise AssertionError(f"isolated run root already exists: {run_root}")
     environment = _main_window_environment(run_root, qa_root=qa_root)
+    # 真實 Main 固定接入正式月營收品質及 Owner 日曆，隔離庫只含測試證據，
+    # 空月營收表必須維持 unknown，不能以合成資料假稱正式 observed。
+    from datetime import timedelta
+    database_path = Path(environment["DATA_ROOT"]) / "_test" / "sqlite" / "twstock.db"
+    database_path.parent.mkdir(parents=True, exist_ok=True)
+    with database_path.open("xb"):
+        pass
+    source_date = f12_synthetic_sources["bundle"].decision_date
+    with sqlite3.connect(database_path) as connection:
+        connection.execute("CREATE TABLE market_indices (日期 TEXT)")
+        connection.executemany(
+            "INSERT INTO market_indices VALUES (?)",
+            [((source_date + timedelta(days=offset)).strftime("%Y%m%d"),)
+             for offset in range(8) if (source_date + timedelta(days=offset)).weekday() < 5],
+        )
+        connection.execute(
+            "CREATE TABLE fundamental_monthly_revenues (stock_code TEXT, period TEXT, available_date TEXT, "
+            "quality TEXT, revenue TEXT, source TEXT, source_version TEXT)"
+        )
     stage_log = qa_root / "initialization-stages.jsonl"
     stack_trace = qa_root / "initialization-stack.txt"
     isolation_manifest_path = qa_root / "startup-runtime-isolation.json"
@@ -3567,24 +3643,10 @@ def _supervise_watchlist_view_upgrade_probe() -> None:
     """在相同 startup guard 與 owned Job 內執行小型真 WatchlistView 探針。"""
 
     repository_root = Path(__file__).resolve().parents[1]
-    qa_root = repository_root / "output" / "qa" / "f12_resume_20261011" / (
-        f"watchlist_view_probe_{uuid4().hex}"
-    )
-    qa_root.mkdir(parents=True, exist_ok=False)
-    run_root = Path(tempfile.gettempdir()) / f"f12_watchlist_view_20261011_{uuid4().hex}"
+    qa_root, run_root = _f12_supervisor_roots("watchlist_view")
     if run_root.exists():
         raise AssertionError(f"isolated watchlist probe root already exists: {run_root}")
-    requested_synthetic_root = os.environ.get("F12_SYNTHETIC_ROOT", "").strip()
-    if not requested_synthetic_root:
-        raise AssertionError("F12_SYNTHETIC_ROOT 必須明示指定；禁止自動替代來源")
-    synthetic_root = Path(requested_synthetic_root).resolve(strict=False)
-    if (
-        synthetic_root.name != F12_SYNTHETIC_ROOT_NAME
-        or synthetic_root.parent
-        != (repository_root / "output" / "qa" / "f12_resume_20261011").resolve()
-        or not synthetic_root.is_dir()
-    ):
-        raise AssertionError(f"小型 WatchlistView 探針的 synthetic root 不符：{synthetic_root}")
+    synthetic_root = _approved_f12_source_root(os.environ.get("F12_SYNTHETIC_ROOT", ""), repository_root)
     environment = _main_window_environment(run_root, qa_root=qa_root)
     isolation_manifest_path = qa_root / "startup-runtime-isolation.json"
     startup_environment = {
@@ -3658,24 +3720,10 @@ def _supervise_fdopen_descriptor_guard_probe() -> None:
     """以同一啟動守衛隔離檢查 os.open → os.fdopen 的 descriptor 行為。"""
 
     repository_root = Path(__file__).resolve().parents[1]
-    qa_root = repository_root / "output" / "qa" / "f12_resume_20261011" / (
-        f"fdopen_guard_probe_{uuid4().hex}"
-    )
-    qa_root.mkdir(parents=True, exist_ok=False)
-    run_root = Path(tempfile.gettempdir()) / f"f12_fdopen_guard_20261011_{uuid4().hex}"
+    qa_root, run_root = _f12_supervisor_roots("fdopen_guard")
     if run_root.exists():
         raise AssertionError("fdopen guard private run root unexpectedly exists")
-    requested_synthetic_root = os.environ.get("F12_SYNTHETIC_ROOT", "").strip()
-    if not requested_synthetic_root:
-        raise AssertionError("F12_SYNTHETIC_ROOT 必須明示指定；禁止自動替代來源")
-    synthetic_root = Path(requested_synthetic_root).resolve(strict=False)
-    if (
-        synthetic_root.name != F12_SYNTHETIC_ROOT_NAME
-        or synthetic_root.parent
-        != (repository_root / "output" / "qa" / "f12_resume_20261011").resolve()
-        or not synthetic_root.is_dir()
-    ):
-        raise AssertionError("fdopen guard probe 的 synthetic root 不符")
+    synthetic_root = _approved_f12_source_root(os.environ.get("F12_SYNTHETIC_ROOT", ""), repository_root)
     environment = _main_window_environment(run_root, qa_root=qa_root)
     outside_path = qa_root.parent / f"{qa_root.name}-outside" / "external-fd.bin"
     startup_environment = {
@@ -6018,6 +6066,9 @@ def test_normal_main_save_close_and_fresh_process_exact_revenue_journey(
     qa_root = Path(os.environ["F12_MAIN_QA_ROOT"])
     environment = _main_window_environment(run_root, qa_root=qa_root)
     watchlist_source = Path(environment["PERSONAL_WATCHLIST_SOURCE"])
+    formal_fixture_database = Path(environment["DATA_ROOT"]) / "_test" / "sqlite" / "twstock.db"
+    assert formal_fixture_database.is_file()
+    formal_fixture_sha = _sha256_file(formal_fixture_database)
     for key in F12_UNSET_STARTUP_ENVIRONMENT:
         monkeypatch.delenv(key, raising=False)
     for key, value in environment.items():
@@ -6457,6 +6508,7 @@ def test_normal_main_save_close_and_fresh_process_exact_revenue_journey(
     assert result is not None and page is not None
     assert result.counts.declared_count == 258
     assert result.counts.visible_count == 258
+    assert dict(result.monthly_formal_quality_counts or ()) == {"observed": 0, "degraded": 0, "unknown": 258}
     assert result.scope == "current_only"
     assert result.availability_status == "unknown"
     assert result.historical_pit_eligible is False
@@ -6674,6 +6726,7 @@ def test_normal_main_save_close_and_fresh_process_exact_revenue_journey(
     )
     assert _sha256_file(watchlist_source) == source_sha_before
     assert _sha256_file(private_target) == target_sha_after_bookmark
+    assert _sha256_file(formal_fixture_database) == formal_fixture_sha
 
     run_receipt = {
         "status": "passed_fresh_main_revenue_reopen",
@@ -6689,6 +6742,7 @@ def test_normal_main_save_close_and_fresh_process_exact_revenue_journey(
         "monthly_reference_identity": source_ref.identity_sha256,
         "declared_count": 258,
         "source_sha256_before_after": source_sha_before,
+        "synthetic_formal_database_sha256_before_after": formal_fixture_sha,
         "private_target_sha256_after_bookmark": target_sha_after_bookmark,
         "candidate_root": str(f12_synthetic_sources["root"]),
         "isolated_run_root": str(run_root),

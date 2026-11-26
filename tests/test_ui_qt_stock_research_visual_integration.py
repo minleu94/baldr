@@ -13,6 +13,7 @@ from app_module.stock_research_report_dtos import (
 )
 from ui_qt.views.stock_research_report_view import StockResearchReportView
 from ui_qt.widgets.research_metric_chart import ResearchMetricChart
+from ui_qt.widgets.stock_research_deep_visuals import FundamentalDeepDashboardWidget, MonthlyRevenueDualChartWidget
 
 
 def test_ownership_chart_is_same_report_and_missing_next_report_clears_it():
@@ -75,7 +76,7 @@ def _monthly_revenue_report() -> StockResearchReportDTO:
         unit="千元",
         source_id="official.monthly_revenue",
         source_version="v1",
-        period_basis="single_month",
+        period_basis="monthly_flow",
         basis_verified=True,
     )
     second = replace(
@@ -85,10 +86,10 @@ def _monthly_revenue_report() -> StockResearchReportDTO:
         available_at="2026-03-11T08:00:00+08:00",
         value=Decimal("1200"),
     )
-    return StockResearchReportDTO(stock_code="2330", fundamentals=(first, second))
+    return StockResearchReportDTO(stock_code="2330", as_of="2026-03-11", fundamentals=(first, second))
 
 
-def test_fully_charted_monthly_revenue_table_starts_collapsed_and_can_expand():
+def test_monthly_revenue_chart_and_original_table_are_present():
     app = QApplication.instance() or QApplication([])
     view = StockResearchReportView(SimpleNamespace())
     report = _monthly_revenue_report()
@@ -98,17 +99,13 @@ def test_fully_charted_monthly_revenue_table_starts_collapsed_and_can_expand():
     toggle = view.findChild(QToolButton, "fundamentalMonthlyRevenueTableToggle")
     details = view.findChild(QWidget, "fundamentalMonthlyRevenueTableDetails")
     table = view.findChild(QTableView, "fundamentalMonthlyRevenueTable")
-    charts = view.findChildren(ResearchMetricChart)
-    assert toggle is not None and not toggle.isChecked()
-    assert details is not None and details.isHidden()
+    charts = view.findChildren(MonthlyRevenueDualChartWidget)
+    assert view.findChildren(FundamentalDeepDashboardWidget)
+    assert toggle is None and details is None
     assert table is not None and table.model().rowCount() == 2
-    assert len(charts) == 1 and charts[0].orientation == "column"
-
-    toggle.setChecked(True)
-    assert not details.isHidden()
-    assert toggle.text().startswith("收合逐筆月營收原值")
-    toggle.setChecked(False)
-    assert details.isHidden()
+    assert len(charts) == 1
+    assert [point.value for point in charts[0]._points] == [Decimal("1000000"), Decimal("1200000")]
+    assert charts[0]._points[-1].mom_pct == Decimal("20")
     app.processEvents()
     view.close()
 
@@ -143,12 +140,12 @@ def test_monthly_revenue_table_remains_visible_when_chart_construction_fails(mon
     def fail(*args, **kwargs):
         raise RuntimeError("繪圖不可用")
 
-    monkeypatch.setattr("ui_qt.views.stock_research_report_view.ResearchMetricChart", fail)
+    monkeypatch.setattr("ui_qt.views.stock_research_report_view.FundamentalDeepDashboardWidget", fail)
     view._render_fundamental(_monthly_revenue_report())
 
     assert view.findChild(QToolButton, "fundamentalMonthlyRevenueTableToggle") is None
     assert any(
-        "圖卡暫時無法顯示" in label.text()
+        "基本面圖卡暫時無法顯示" in label.text()
         for label in view.findChildren(QLabel)
     )
     table = view.findChild(QTableView, "fundamentalMonthlyRevenueTable")

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from datetime import datetime
 import hashlib
+from html.parser import HTMLParser
 import re
 import subprocess
 from pathlib import Path
@@ -43,6 +44,42 @@ def _heading_slug(title: str) -> str:
     title = re.sub(r"[`*_]", "", title).strip().casefold()
     title = re.sub(r"[^\w\- ]", "", title, flags=re.UNICODE)
     return re.sub(r"\s+", "-", title).strip("-")
+
+
+class _ExplicitAnchorParser(HTMLParser):
+    def __init__(self) -> None:
+        super().__init__(convert_charrefs=True)
+        self.ids: list[str] = []
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        if tag == "a":
+            self.ids.extend(value for name, value in attrs if name == "id" and value)
+
+
+def markdown_line_anchors(text: str) -> list[tuple[str, list[str]]]:
+    """找出可導覽的標題與明示錨點；程式碼區塊內的文字不是錨點。"""
+    result: list[tuple[str, list[str]]] = []
+    fence = ""
+    for line in text.splitlines(keepends=True):
+        match_fence = re.match(r"^\s*(`{3,}|~{3,})", line)
+        if match_fence:
+            marker = match_fence.group(1)
+            if not fence:
+                fence = marker
+            elif marker[0] == fence[0] and len(marker) >= len(fence):
+                fence = ""
+            result.append((line, []))
+            continue
+        ids: list[str] = []
+        if not fence:
+            heading = re.match(r"^#{1,6}\s+(.+?)\s*#*\s*$", line.rstrip("\r\n"))
+            if heading:
+                ids.append(_heading_slug(heading.group(1)))
+            parser = _ExplicitAnchorParser()
+            parser.feed(line)
+            ids.extend(parser.ids)
+        result.append((line, ids))
+    return result
 
 
 def _heading_anchor(text: str, title_prefix: str) -> str:

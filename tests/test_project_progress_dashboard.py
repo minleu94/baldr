@@ -13,6 +13,7 @@ from unittest.mock import MagicMock, patch
 from urllib.parse import unquote, urlsplit
 
 from project_progress_dashboard import serve_dashboard
+from project_progress_dashboard import control_center
 from project_progress_dashboard.control_center import (
     REPO_ROOT,
     _criterion_statuses,
@@ -21,6 +22,7 @@ from project_progress_dashboard.control_center import (
     _snapshot_gate_states,
     _stable_item_id,
     build_project_control,
+    markdown_line_anchors,
 )
 
 
@@ -105,19 +107,34 @@ def test_gate_summaries_and_evidence_are_scoped_to_their_own_gate() -> None:
     assert "自然交易日" in gates["3"]["nextWork"]
 
 
-def test_snapshot_next_actions_are_the_refreshed_owner_and_blocker_source() -> None:
-    control = build_project_control()
-    actions = control["nextActions"]
-    gate2 = next(item for item in actions if item["id"] == "gate2-runbook-evidence")
+def _synthetic_snapshot(date: str, next_step: str) -> str:
+    return f"""# 合成 Snapshot
+狀態盤點截至 {date}
+| ID | Gate | 階段 | 下一棒 | 狀態 | 工作項目 | 卡點 | 下一步 | 證據 |
+|---|---|---|---|---|---|---|---|---|
+| `fixture-paper` | 2 | `now` | `codex` | `blocked` | 合成研究 | 等待原件 | {next_step} | [原始證據](../06_qa/example.md#proof) |
+| `fixture-source` | 3 | `waiting` | `external` | `waiting` | 合成來源 | 等待資料 | 重核來源 | [來源](../06_qa/example.md) |
+| `fixture-unknown` | 3 | `later` | `unknown` | `open` | 未定責任 | 缺少分派 | 保留未知 | [來源](../06_qa/example.md) |
+"""
 
-    assert len(actions) == 4
+
+def test_snapshot_next_actions_are_the_refreshed_owner_and_blocker_source() -> None:
+    original_read = control_center._read
+    snapshot = _synthetic_snapshot("2026-01-02", "核對甲版本")
+    with patch.object(control_center, "_read", side_effect=lambda path: snapshot if path == control_center.SNAPSHOT else original_read(path)):
+        control = build_project_control()
+    actions = control["nextActions"]
+    gate2 = next(item for item in actions if item["id"] == "fixture-paper")
+
+    assert len(actions) == 3
     assert gate2["ownerType"] == "codex"
     assert gate2["phase"] == "now"
     assert gate2["stateCode"] == "blocked"
-    assert "wrapper exit 2" in gate2["state"]
-    assert "Codex" in gate2["next"]
-    assert gate2["evidence"] and gate2["evidence"][0]["href"].startswith("../docs/")
-    assert not control["projectionWarnings"]
+    assert gate2["state"] == "等待原件"
+    assert gate2["next"] == "核對甲版本"
+    assert gate2["evidence"][0]["href"] == "../docs/06_qa/example.md#proof"
+    assert {item["ownerType"] for item in actions} == {"codex", "external", "unknown"}
+    assert control["asOf"] == "2026-01-02"
     assert control["snapshotEntries"] == [
         {"id": item["id"], "date": control["asOf"], "text": f"{item['label']}：{item['state']}。下一步：{item['next']}", "ownerType": item["ownerType"], "gate": item["gate"], "evidence": item["evidence"]}
         for item in actions
@@ -197,16 +214,26 @@ def test_roadmap_ids_do_not_depend_on_row_order_and_rename_is_orphan_safe() -> N
 
 
 def test_refresh_payload_uses_project_control_and_does_not_call_gemini() -> None:
+    original_read = control_center._read
+    snapshot = [_synthetic_snapshot("2026-01-02", "核對甲版本")]
     with (
+        patch.object(control_center, "_read", side_effect=lambda path: snapshot[0] if path == control_center.SNAPSHOT else original_read(path)),
+        patch.object(serve_dashboard, "snapshot_entries", return_value=("舊日期", [{"text": "舊內容"}])),
         patch.object(serve_dashboard, "read_ml_evidence", return_value={"h20": {}, "allocation": {}}),
         patch.object(serve_dashboard, "read_storage_status", return_value={"inventoryAvailable": False, "locations": [], "artifacts": []}),
         patch.object(serve_dashboard, "gemini_settings", return_value=(None, "test-model")),
         patch.object(serve_dashboard, "urlopen", side_effect=AssertionError("刷新資料不得呼叫 Gemini")),
     ):
         payload = serve_dashboard.build_refresh_payload()
+        snapshot[0] = _synthetic_snapshot("2026-02-03", "核對乙版本")
+        refreshed = serve_dashboard.build_refresh_payload()
 
     assert payload["schema"] == "baldr-dashboard-refresh.v1"
-    assert payload["projectControl"]["asOf"] == "2026-11-04"
+    assert payload["projectControl"]["asOf"] == "2026-01-02"
+    assert refreshed["projectControl"]["asOf"] == "2026-02-03"
+    assert refreshed["snapshot"]["latestDate"] == "2026-02-03"
+    assert refreshed["projectControl"]["nextActions"][0]["next"] == "核對乙版本"
+    assert refreshed["snapshot"]["entries"] == refreshed["projectControl"]["snapshotEntries"]
     assert len(payload["projectControl"]["gates"]) == 8
     assert len(payload["projectControl"]["versions"]) == 10
     assert payload["snapshot"]["entries"] == payload["projectControl"]["snapshotEntries"]
@@ -489,11 +516,6 @@ def test_all_generated_control_evidence_links_resolve_to_source_headings() -> No
             return [href for item in value for href in collect_hrefs(item)]
         return []
 
-    def heading_slug(title: str) -> str:
-        title = re.sub(r"[`*_]", "", title).strip().casefold()
-        title = re.sub(r"[^\w\- ]", "", title, flags=re.UNICODE)
-        return re.sub(r"\s+", "-", title).strip("-")
-
     hrefs = set(collect_hrefs(build_project_control()))
     local_links = [urlsplit(href) for href in hrefs if urlsplit(href).scheme not in {"http", "https", "mailto"}]
     assert len(local_links) >= 20
@@ -501,9 +523,41 @@ def test_all_generated_control_evidence_links_resolve_to_source_headings() -> No
         target = (REPO_ROOT / "project_progress_dashboard" / unquote(link.path)).resolve()
         assert target.is_file(), link.geturl()
         if link.fragment:
-            headings = [
-                heading_slug(match.group(1))
-                for line in target.read_text(encoding="utf-8-sig").splitlines()
-                if (match := re.match(r"^#{1,6}\s+(.+?)\s*#*\s*$", line))
-            ]
-            assert unquote(link.fragment) in headings, link.geturl()
+            anchors = {anchor for _, ids in markdown_line_anchors(target.read_text(encoding="utf-8-sig")) for anchor in ids}
+            assert unquote(link.fragment) in anchors, link.geturl()
+
+
+def test_markdown_anchors_include_explicit_ids_but_exclude_missing_and_code():
+    text = '# 標題\n<a id="explicit-id"></a>\n```html\n<a id="code-only"></a>\n```\n'
+    anchors = {anchor for _, ids in markdown_line_anchors(text) for anchor in ids}
+    assert {"標題", "explicit-id"} <= anchors
+    assert "missing" not in anchors
+    assert "code-only" not in anchors
+
+
+def test_markdown_http_response_contains_safe_navigable_anchors(tmp_path, monkeypatch):
+    docs = tmp_path / "docs"
+    docs.mkdir()
+    (docs / "evidence.md").write_text(
+        '# 標題\n<a id="proof"></a>\n證據段落\n<script>alert(1)</script>\n', encoding="utf-8"
+    )
+    monkeypatch.setattr(serve_dashboard, "REPO_ROOT", tmp_path)
+    server = ThreadingHTTPServer(("127.0.0.1", 0), serve_dashboard.DashboardHandler)
+    thread = Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        connection = HTTPConnection("127.0.0.1", server.server_address[1], timeout=2)
+        connection.request("GET", "/docs/evidence.md")
+        response = connection.getresponse()
+        html = response.read().decode("utf-8")
+        assert response.status == 200
+        assert response.getheader("Content-Type").startswith("text/html")
+        assert 'id="標題"' in html and 'id="proof"' in html
+        assert html.index('id="proof"') < html.index("證據段落")
+        assert "<script>" not in html and "&lt;script&gt;" in html
+        assert "default-src 'none'" in response.getheader("Content-Security-Policy")
+        connection.close()
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)

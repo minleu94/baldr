@@ -6,6 +6,7 @@ import argparse
 import ast
 from datetime import datetime
 import hashlib
+from html import escape
 import json
 from http.client import HTTPConnection, HTTPException
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -25,7 +26,7 @@ import webbrowser
 
 if str(Path(__file__).resolve().parents[1]) not in sys.path:
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from project_progress_dashboard.control_center import build_project_control
+from project_progress_dashboard.control_center import build_project_control, markdown_line_anchors
 
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
@@ -704,6 +705,28 @@ def static_file_for_path(request_path: str) -> Path | None:
     return candidate
 
 
+def render_markdown_source(content: bytes, title: str) -> bytes:
+    """顯示轉義後的原文，並在原行建立可定位的唯讀錨點。"""
+    lines: list[str] = []
+    seen: set[str] = set()
+    for line, anchors in markdown_line_anchors(content.decode("utf-8-sig")):
+        for anchor in anchors:
+            if anchor and anchor not in seen:
+                lines.append(f'<span id="{escape(anchor, quote=True)}"></span>')
+                seen.add(anchor)
+        lines.append(escape(line))
+    page = (
+        '<!doctype html><html lang="zh-Hant"><head><meta charset="utf-8">'
+        '<meta name="viewport" content="width=device-width,initial-scale=1">'
+        f'<title>{escape(title)}</title>'
+        '<style>body{margin:0 auto;padding:1rem;max-width:100rem;font-family:sans-serif}'
+        'pre{white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.55}'
+        'span:target{scroll-margin-top:1rem}</style></head><body>'
+        '<p>文件原文（唯讀）</p><pre>' + "".join(lines) + '</pre></body></html>'
+    )
+    return page.encode("utf-8")
+
+
 class DashboardHandler(BaseHTTPRequestHandler):
     server_version = "BaldrDashboard/1.0"
 
@@ -751,7 +774,13 @@ class DashboardHandler(BaseHTTPRequestHandler):
             self.send_error(404, "Not found")
             return
         content = target.read_bytes()
-        content_type = "text/markdown" if target.suffix.lower() == ".md" else "text/html" if target.suffix.lower() == ".html" else "application/octet-stream"
+        if target.suffix.lower() == ".md":
+            try:
+                content = render_markdown_source(content, target.name)
+            except UnicodeDecodeError:
+                self.send_error(415, "Markdown must be UTF-8")
+                return
+        content_type = "text/html" if target.suffix.lower() in {".md", ".html"} else "application/octet-stream"
         if target.suffix.lower() in {".html", ".md", ".css", ".js"}:
             content_type += "; charset=utf-8"
         self.send_response(200)
@@ -760,6 +789,8 @@ class DashboardHandler(BaseHTTPRequestHandler):
         self.send_header("Cache-Control", "no-store")
         self.send_header("X-Content-Type-Options", "nosniff")
         self.send_header("Referrer-Policy", "no-referrer")
+        if target.suffix.lower() == ".md":
+            self.send_header("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'")
         self.end_headers()
         self.wfile.write(content)
 

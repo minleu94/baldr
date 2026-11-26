@@ -2,6 +2,8 @@
 
 `index.html` 列出產品主導覽、子頁、頁內視圖、使用服務、畫面資訊來源、Gate 0–7 位置、局部交付狀態與目前缺口；另有逐項卡點責任、ML 架構層次、訓練收據、正式流程介入狀態，以及接到 Baldr 唯讀盤點服務的儲存狀態。
 
+透過本機服務開啟 Markdown 證據時，瀏覽器會顯示唯讀文件原文，並定位網址指定的標題或明示錨點。原始 Markdown 內容中的程式碼與連結以文字呈現；需要依文件內連結繼續閱讀時，可用支援 Markdown 的編輯器開啟原檔。
+
 截至 2026-11-04，Owner 接受 Gate 0 的既有 Safe Refactor Closeout 作為 Gate 1 前置，並接受 Gate 1 日常 Advice 的 read-only／paper 限定範圍。這不代表 Gate 3 正式來源／PIT／coverage 資格、Gate 2 production scheduler 或真實交易已接受。Gate board 不把限定範圍接受換算成全 Gate 或整體專案完成率。
 
 ## 卡點責任怎麼看

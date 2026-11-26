@@ -31,6 +31,8 @@ logger = logging.getLogger(__name__)
 _QWIDGET_DIR = set(dir(QWidget))
 
 from ui_qt.models.pandas_table_model import PandasTableModel
+from ui_qt.models.research_table_sort import research_sort_key
+from ui_qt.theme import MIDNIGHT_ANALYST
 from ui_qt.widgets.info_button import InfoButton
 from ui_qt.widgets.layout_helpers import ensure_visible_rows
 from ui_qt.widgets.table_style import clamp_table_column_widths
@@ -127,10 +129,16 @@ class BacktestView(QWidget):
     """回測視圖"""
 
     resultPresented = Signal(object)
+    strategyDraftChanged = Signal()
+    comparisonRunRequested = Signal(str)
+    analysisResultRequested = Signal(str)
+    returnToComparisonRequested = Signal()
+    executionStarted = Signal()
+    compactResultsChanged = Signal(bool)
 
-    # 約 960px 以上保留設定與結果並列；中等視窗一次顯示一個完整面板。
+    # 先留足設定與結果各自的閱讀寬度，較窄時一次顯示一個完整面板。
     RESPONSIVE_BREAKPOINT = 680
-    SINGLE_PANE_BREAKPOINT = 960
+    SINGLE_PANE_BREAKPOINT = 1060
 
     preset_service: Optional[PresetService]
     universe_service: Optional[UniverseService]
@@ -303,6 +311,7 @@ class BacktestView(QWidget):
 
         # 當前回測結果（用於保存）
         self.current_report: Optional[BacktestReportDTO] = None
+        self.current_run_id: str | None = None
         self.current_run_params: Optional[Dict] = None
         self._execution_generation = 0
         self._single_backtest_result_generation: Optional[int] = None
@@ -700,6 +709,9 @@ class BacktestView(QWidget):
 
     def _setup_ui(self):
         """設置 UI"""
+        self._product_section: str | None = None
+        self._shown_result_mode: str | None = None
+        self._execution_worker_pending = False
         main_layout = QVBoxLayout(self)
         main_layout.setSpacing(15)
         main_layout.setContentsMargins(15, 15, 15, 15)
@@ -707,6 +719,7 @@ class BacktestView(QWidget):
         # 標題列（標題 + InfoButton）
         title_layout = QHBoxLayout()
         title = QLabel("策略回測")
+        self.workspace_title = title
         title_font = QFont()
         title_font.setPointSize(14)
         title_font.setBold(True)
@@ -715,12 +728,35 @@ class BacktestView(QWidget):
         title_layout.addStretch()
         self.config_panel_expand_btn = QPushButton("展開左側設定")
         self.config_panel_expand_btn.setToolTip("展開策略回測左側設定面板。")
-        self.config_panel_expand_btn.clicked.connect(lambda _checked=False: self._set_config_panel_collapsed(False))
+        self.config_panel_expand_btn.clicked.connect(self._toggle_config_panel_collapsed)
         self.config_panel_expand_btn.hide()
         title_layout.addWidget(self.config_panel_expand_btn)
         info_btn = InfoButton("backtest", self)
         title_layout.addWidget(info_btn)
         main_layout.addLayout(title_layout)
+
+        self.product_run_actions = QWidget(self)
+        self.product_run_actions_layout = QHBoxLayout(self.product_run_actions)
+        self.product_run_actions_layout.setContentsMargins(0, 0, 0, 0)
+        self.product_run_actions_layout.setSpacing(6)
+        title_layout.insertWidget(1, self.product_run_actions)
+        self.product_run_actions.hide()
+
+        self.product_run_status = QLabel("尚未執行｜設定將用於下一次回測", self)
+        self.product_run_status.setWordWrap(True)
+        self.product_run_status.setTextFormat(Qt.TextFormat.PlainText)
+        self.product_run_status.setStyleSheet(f"color: {MIDNIGHT_ANALYST.text_secondary};")
+        # 狀態列只佔文字高度；否則會被 layout 拉成大片空白。
+        self.product_run_status.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Maximum)
+        self.product_run_status.hide()
+        self.product_progress = QWidget(self)
+        self.product_progress.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Maximum)
+        self.product_progress_layout = QVBoxLayout(self.product_progress)
+        self.product_progress_layout.setContentsMargins(0, 0, 0, 0)
+        self.product_progress_layout.setSpacing(3)
+        self.product_progress.hide()
+        main_layout.addWidget(self.product_run_status)
+        main_layout.addWidget(self.product_progress)
 
         self.advice_contract_navigation_context_label = QLabel(self)
         self.advice_contract_navigation_context_label.setObjectName(
@@ -735,6 +771,14 @@ class BacktestView(QWidget):
         )
         self.advice_contract_navigation_context_label.hide()
         main_layout.addWidget(self.advice_contract_navigation_context_label)
+        self.saved_parameter_source_label = QLabel(self)
+        self.saved_parameter_source_label.setTextFormat(Qt.TextFormat.PlainText)
+        self.saved_parameter_source_label.setWordWrap(True)
+        source_policy = self.saved_parameter_source_label.sizePolicy()
+        source_policy.setHorizontalPolicy(QSizePolicy.Policy.Ignored)
+        self.saved_parameter_source_label.setSizePolicy(source_policy)
+        self.saved_parameter_source_label.hide()
+        main_layout.addWidget(self.saved_parameter_source_label)
 
         # 使用 Splitter 分割配置和結果
         splitter = QSplitter(Qt.Orientation.Horizontal)
@@ -812,7 +856,7 @@ class BacktestView(QWidget):
         splitter.setStretchFactor(0, 0)
         splitter.setStretchFactor(1, 1)
 
-        main_layout.addWidget(splitter)
+        main_layout.addWidget(splitter, 1)
 
         # 初始根據選中的實驗模式更新 UI 狀態與結果工作區
         initial_mode = self.research_lab_mode_combo.currentData() or "single_stock"
@@ -844,7 +888,8 @@ class BacktestView(QWidget):
     def _on_research_lab_mode_changed(self, mode_id: str) -> None:
         """同步左側研究模式與右側 semantic result workspace。"""
         result_panel = self.__dict__.get("result_panel")
-        if result_panel is not None and hasattr(result_panel, "set_research_mode"):
+        if (result_panel is not None and hasattr(result_panel, "set_research_mode")
+                and not getattr(self, "_shown_result_mode", None)):
             result_panel.set_research_mode(str(mode_id or "single_stock"))
         config_panel = self.__dict__.get("config_panel")
         if config_panel is not None and hasattr(config_panel, "update_execution_intent"):
@@ -854,17 +899,69 @@ class BacktestView(QWidget):
         super().resizeEvent(event)
         self._apply_responsive_layout()
 
+    def set_product_section(self, section: str) -> None:
+        if self._product_section is None:
+            self.layout().setSpacing(6)
+            self.layout().setContentsMargins(8, 7, 8, 8)
+            panel = self.config_panel
+            self.product_run_actions_layout.addWidget(panel.execute_btn)
+            self.product_run_actions_layout.addWidget(panel.cancel_btn)
+            compare_button = self.result_panel.add_to_comparison_button
+            self.product_run_actions_layout.addWidget(compare_button)
+            compare_button.setVisible(compare_button.isEnabled())
+            panel.execute_btn.show()
+            panel.cancel_btn.setVisible(self._execution_worker_pending)
+            self.product_progress_layout.addWidget(panel.progress_label)
+            self.product_progress_layout.addWidget(panel.progress_bar)
+            panel.progress_label.setWordWrap(True)
+            panel.progress_label.setVisible(self._execution_worker_pending)
+            panel.progress_bar.setVisible(self._execution_worker_pending)
+        self._product_section = section
+        analysis = section == "backtests"
+        self.workspace_title.setText("回測分析" if analysis else "績效比較")
+        self.product_run_actions.setVisible(analysis)
+        self.product_run_status.setVisible(analysis)
+        self.product_progress.setVisible(analysis and self._execution_worker_pending)
+        self.advice_contract_navigation_context_label.setVisible(
+            analysis and bool(self.advice_contract_navigation_context_label.text())
+        )
+        self._set_config_panel_collapsed(not analysis or self._config_panel_collapsed)
+        self._apply_responsive_layout(force=True)
+
+    def _uses_single_pane(self) -> bool:
+        if self._product_section is not None:
+            return self.width() < self.SINGLE_PANE_BREAKPOINT or self.height() < 520
+        return self.RESPONSIVE_BREAKPOINT <= self.width() < self.SINGLE_PANE_BREAKPOINT
+
+    def _update_config_switch(self, single_pane: bool) -> None:
+        product = self._product_section is not None
+        self.config_panel_expand_btn.setVisible(
+            self._product_section != "performance" and (self._config_panel_collapsed or product)
+        )
+        if product and not self._config_panel_collapsed:
+            self.config_panel_expand_btn.setText("查看實驗結果" if single_pane else "收合左側設定")
+        else:
+            self.config_panel_expand_btn.setText("編輯回測設定" if single_pane else "展開左側設定")
+        self.config_panel_collapse_btn.setVisible(not product)
+        self.config_panel_collapse_btn.setText("查看實驗結果" if single_pane else "收合左側設定")
+        self.saved_parameter_source_label.setVisible(
+            self._product_section != "performance" and not self._config_panel_collapsed
+            and bool(self.saved_parameter_source_label.text())
+        )
+
     def _apply_responsive_layout(self, *, force: bool = False) -> None:
         """中等視窗切換完整設定／結果，極窄與寬版沿既有布局。"""
         if not hasattr(self, "backtest_splitter"):
             return
+        if self._product_section is not None:
+            self.compactResultsChanged.emit(self.width() < 860 or self.height() < 550)
         narrow = self.width() < self.RESPONSIVE_BREAKPOINT
-        single_pane = self.RESPONSIVE_BREAKPOINT <= self.width() < self.SINGLE_PANE_BREAKPOINT
+        single_pane = self._uses_single_pane()
         if not force and (narrow, single_pane) == (self._backtest_narrow, self._backtest_single_pane):
             # 同一寬度下父視窗仍可能改變高度（例如 QMainWindow fixed-size
             # 或 docking resize）；窄版要重新按當前可用高度分配，不能只靠
             # 第一次 resize 的 splitter sizes。
-            if narrow and not self._config_panel_collapsed:
+            if narrow and not single_pane and not self._config_panel_collapsed:
                 self._set_narrow_splitter_sizes()
             return
         self._backtest_narrow = narrow
@@ -880,9 +977,7 @@ class BacktestView(QWidget):
         self.config_scroll.setVisible(not self._config_panel_collapsed)
         self._sync_execution_dock(narrow)
         self.result_panel.setVisible(not single_pane or self._config_panel_collapsed)
-        self.config_panel_expand_btn.setVisible(self._config_panel_collapsed)
-        self.config_panel_expand_btn.setText("編輯回測設定" if single_pane else "展開左側設定")
-        self.config_panel_collapse_btn.setText("查看實驗結果" if single_pane else "收合左側設定")
+        self._update_config_switch(single_pane)
         self.result_panel.setMinimumWidth(0)
         result_policy = self.result_panel.sizePolicy()
         result_policy.setHorizontalPolicy(
@@ -895,10 +990,7 @@ class BacktestView(QWidget):
         )
         self.result_panel.setSizePolicy(result_policy)
         if single_pane:
-            self.backtest_splitter.setSizes(
-                [0, max(self.backtest_splitter.width(), 1)]
-                if self._config_panel_collapsed else [max(self.backtest_splitter.width(), 1), 0]
-            )
+            self._set_single_pane_sizes()
         elif self._config_panel_collapsed:
             self.backtest_splitter.setSizes([0, max(self.backtest_splitter.width(), 1)])
         elif narrow:
@@ -963,22 +1055,23 @@ class BacktestView(QWidget):
     def _toggle_config_panel_collapsed(self) -> None:
         self._set_config_panel_collapsed(not self._config_panel_collapsed)
 
+    def _set_single_pane_sizes(self) -> None:
+        splitter = self.backtest_splitter
+        span = splitter.height() if splitter.orientation() == Qt.Orientation.Vertical else splitter.width()
+        sizes = [0, max(span, 1)] if self._config_panel_collapsed else [max(span, 1), 0]
+        splitter.setSizes(sizes)
+
     def _set_config_panel_collapsed(self, collapsed: bool) -> None:
-        self._config_panel_collapsed = bool(collapsed)
-        single_pane = self.RESPONSIVE_BREAKPOINT <= self.width() < self.SINGLE_PANE_BREAKPOINT
+        self._config_panel_collapsed = bool(collapsed) or self._product_section == "performance"
+        single_pane = self._uses_single_pane()
         self.config_pane.setVisible(not self._config_panel_collapsed)
         self.config_scroll.setVisible(not self._config_panel_collapsed)
         if hasattr(self, "execution_dock"):
             self._sync_execution_dock(self.width() < self.RESPONSIVE_BREAKPOINT)
         self.result_panel.setVisible(not single_pane or self._config_panel_collapsed)
-        self.config_panel_expand_btn.setVisible(self._config_panel_collapsed)
-        self.config_panel_expand_btn.setText("編輯回測設定" if single_pane else "展開左側設定")
-        self.config_panel_collapse_btn.setText("查看實驗結果" if single_pane else "收合左側設定")
+        self._update_config_switch(single_pane)
         if single_pane:
-            self.backtest_splitter.setSizes(
-                [0, max(self.backtest_splitter.width(), 1)]
-                if self._config_panel_collapsed else [max(self.backtest_splitter.width(), 1), 0]
-            )
+            self._set_single_pane_sizes()
         elif self._config_panel_collapsed:
             self.backtest_splitter.setSizes([0, max(self.backtest_splitter.width(), 1)])
         elif self.width() < self.RESPONSIVE_BREAKPOINT:
@@ -991,7 +1084,7 @@ class BacktestView(QWidget):
 
     def _show_finished_result_in_windowed_mode(self) -> None:
         """新結果完成後，在中等視窗直接呈現摘要；設定仍可一鍵返回。"""
-        if self.RESPONSIVE_BREAKPOINT <= self.width() < self.SINGLE_PANE_BREAKPOINT:
+        if self._uses_single_pane():
             self._set_config_panel_collapsed(True)
 
     def _set_single_backtest_save_state(
@@ -1007,6 +1100,41 @@ class BacktestView(QWidget):
         status_label = getattr(result_panel, "save_current_result_status", None)
         if status_label is not None:
             status_label.setText(status)
+        compare_button = getattr(result_panel, "add_to_comparison_button", None)
+        if compare_button is not None:
+            compare_button.setEnabled(enabled or bool(
+                self.current_run_id and self._single_backtest_result_generation == self._execution_generation
+            ))
+            if self._product_section is not None:
+                compare_button.setVisible(compare_button.isEnabled())
+
+    def _set_execution_status(self, text: str, detail: str = "") -> None:
+        label = getattr(self, "product_run_status", None)
+        if label is not None:
+            label.setText(text)
+            label.setToolTip(detail or text)
+
+    def _start_research_worker(self) -> None:
+        worker = self.worker
+        self._execution_worker_pending = True
+        worker.native_thread_finished.connect(self._on_research_worker_exited)
+        if self._product_section is not None:
+            self.config_panel.execute_btn.hide()
+            self.config_panel.cancel_btn.setText("取消回測")
+            self.config_panel.cancel_btn.setEnabled(True)
+            self.config_panel.cancel_btn.show()
+            self.product_progress.setVisible(self._product_section == "backtests")
+        worker.start()
+
+    def _on_research_worker_exited(self) -> None:
+        if self.sender() is not self.worker:
+            return
+        self._execution_worker_pending = False
+        if self._product_section is not None:
+            self.config_panel.cancel_btn.hide()
+            self.config_panel.execute_btn.show()
+            self.config_panel.execute_btn.setEnabled(True)
+            self.product_progress.hide()
 
     def _mark_research_execution_started(self) -> None:
         """標記新一輪研究執行已開始，用於阻擋舊結果保存。"""
@@ -1026,6 +1154,12 @@ class BacktestView(QWidget):
             tooltip="執行中或尚無當次單股結果。",
         )
         result_panel = self.__dict__.get("result_panel")
+        if getattr(self, "_product_section", None) is not None and result_panel is not None:
+            self._shown_result_mode = str(self.research_lab_mode_combo.currentData() or "single_stock")
+            result_panel.set_research_mode(self._shown_result_mode)
+        self._set_execution_status("執行中｜正在產生本次結果")
+        if isinstance(self, BacktestView):
+            self.executionStarted.emit()
         if result_panel is not None and hasattr(result_panel, "clear_analyst_diagnostics"):
             result_panel.clear_analyst_diagnostics()
         if result_panel is not None and hasattr(result_panel, "invalidate_current_chart_result"):
@@ -1053,6 +1187,8 @@ class BacktestView(QWidget):
 
     def _execute_backtest(self):
         """執行回測（支援單檔和批次模式）"""
+        if getattr(self, "_execution_worker_pending", False):
+            return
         research_mode = str(self.research_lab_mode_combo.currentData() or "single_stock")
         if research_mode == "recommendation_replay":
             # 推薦回放不需要股票代號；由其已載入的 profile／history 決定輸入母體。
@@ -1245,8 +1381,8 @@ class BacktestView(QWidget):
             self.worker = TaskWorker(backtest_task)
             self.worker.finished.connect(self._on_backtest_finished)
             self.worker.error.connect(self._on_backtest_error)
-            self.worker.cancelled.connect(lambda: self._on_backtest_error("回測已取消"))
-            self.worker.start()
+            self.worker.cancelled.connect(lambda: self._on_backtest_error("回測已取消", cancelled=True))
+            self._start_research_worker()
 
     def _set_backtest_result_interpretation(
         self, text: str, *, level: str
@@ -1281,6 +1417,7 @@ class BacktestView(QWidget):
         self.current_report = report
         self._single_backtest_result_generation = self._execution_generation
         if details.get("error"):
+            self._set_execution_status("回測失敗｜結果不可用", str(details["error"]))
             self._single_backtest_result_generation = None
             self._set_backtest_result_interpretation(
                 "本次回測未完成：先看停止原因與錯誤訊息；"
@@ -1290,7 +1427,8 @@ class BacktestView(QWidget):
             self.summary_text.setPlainText(self._format_summary(report))
             self.result_panel.set_trades_table_model(None)
             self._set_single_backtest_save_state(enabled=False, status="回測未完成，不能保存空報告。", tooltip=str(details["error"]))
-            self.promote_btn.setEnabled(False)
+            if self.promote_btn is not None:
+                self.promote_btn.setEnabled(False)
             if result_panel is not None:
                 result_panel.clear_analyst_diagnostics()
                 result_panel.invalidate_current_chart_result("回測未完成；沒有當次圖表，不沿用上一筆結果。")
@@ -1330,6 +1468,14 @@ class BacktestView(QWidget):
         terminal_position = report.details.get('terminal_position')
         if type(terminal_position) is not int or terminal_position < 0:
             terminal_position = None
+        if fill_count == 0:
+            self._set_execution_status(
+                "回測完成｜實際成交 0 筆（不是程式錯誤：這段期間策略沒有觸發買進訊號，原因見「實驗摘要」診斷）"
+            )
+        elif fill_count is None:
+            self._set_execution_status("回測完成｜原結果部分欄位未提供（含成交筆數）")
+        else:
+            self._set_execution_status("回測完成｜顯示原始結果")
         trade_list_for_observation = report.details.get('trade_list')
         detail_rows = len(trade_list_for_observation) if isinstance(trade_list_for_observation, pd.DataFrame) else None
         observations = (
@@ -1447,7 +1593,7 @@ class BacktestView(QWidget):
         if 'trade_list' in report.details and isinstance(report.details['trade_list'], pd.DataFrame):
             trade_list = report.details['trade_list']
             if len(trade_list) > 0:
-                self.trades_model = PandasTableModel(trade_list)
+                self.trades_model = PandasTableModel(trade_list, sort_key=research_sort_key)
                 self.result_panel.set_trades_table_model(self.trades_model)
                 self.trades_table.resizeColumnsToContents()
             else:
@@ -1511,6 +1657,11 @@ class BacktestView(QWidget):
         result_source: str = "execution",
     ):
         """顯示推薦組合回測結果。"""
+        if self._product_section is not None:
+            self._shown_result_mode = "recommendation_replay"
+            self.result_panel.set_research_mode("recommendation_replay")
+            if result_source != "execution":
+                self._set_execution_status("已讀取保存推薦回放｜顯示原始結果")
         self._set_single_backtest_save_state(
             enabled=False,
             status="目前顯示推薦回放；單股結果須重新執行後保存。",
@@ -1519,15 +1670,19 @@ class BacktestView(QWidget):
         self.current_recommendation_portfolio_result = result
         self._recommendation_portfolio_result_source = result_source
         if hasattr(self, "portfolio_period_table"):
-            self.portfolio_period_model = PandasTableModel(result.period_holdings_dataframe())
+            self.portfolio_period_model = PandasTableModel(
+                result.period_holdings_dataframe(), sort_key=research_sort_key
+            )
             self.portfolio_period_table.setModel(self.portfolio_period_model)
             self.portfolio_period_table.resizeColumnsToContents()
         if hasattr(self, "portfolio_stock_table"):
-            self.portfolio_stock_model = PandasTableModel(result.stock_contribution_dataframe())
+            self.portfolio_stock_model = PandasTableModel(
+                result.stock_contribution_dataframe(), sort_key=research_sort_key
+            )
             self.portfolio_stock_table.setModel(self.portfolio_stock_model)
             self.portfolio_stock_table.resizeColumnsToContents()
         if hasattr(self, "portfolio_trades_table"):
-            self.portfolio_trades_model = PandasTableModel(result.trades)
+            self.portfolio_trades_model = PandasTableModel(result.trades, sort_key=research_sort_key)
             self.portfolio_trades_table.setModel(self.portfolio_trades_model)
             self.portfolio_trades_table.resizeColumnsToContents()
         if hasattr(self, "portfolio_summary_text"):
@@ -1601,7 +1756,7 @@ class BacktestView(QWidget):
             "portfolio_drawdown_chart", drawdown_series, max_dd_info
         )
 
-    def _on_backtest_error(self, error_msg: str):
+    def _on_backtest_error(self, error_msg: str, *, cancelled: bool = False):
         """回測錯誤同時留在結果摘要，避免關閉提示後只剩空白結果區。"""
         self.execute_btn.setEnabled(True)
         self.progress_bar.setVisible(False)
@@ -1610,8 +1765,9 @@ class BacktestView(QWidget):
         # 執行開始時已清除上一筆結果；失敗原因應留在同一結果工作區，
         # 並明確關閉保存／升級入口，避免把失敗誤看成可用結果。
         message = str(error_msg).strip() or "未提供錯誤原因。"
+        self._set_execution_status("回測已取消" if cancelled else "回測失敗｜結果不可用", message)
         self.summary_text.setPlainText(
-            "回測未完成\n"
+            ("回測已取消\n" if cancelled else "回測未完成\n") +
             "本次沒有可判讀或可保存的回測結果。\n\n"
             f"原因：{message}"
         )
@@ -1636,7 +1792,8 @@ class BacktestView(QWidget):
                 focus_summary("summary")
         self._show_finished_result_in_windowed_mode()
 
-        QMessageBox.critical(self, "回測錯誤", f"執行回測時發生錯誤：\n\n{error_msg}")
+        if not cancelled:
+            QMessageBox.critical(self, "回測錯誤", f"執行回測時發生錯誤：\n\n{error_msg}")
 
     def _execute_recommendation_portfolio_backtest(self):
         """執行推薦組合回測。"""
@@ -1720,8 +1877,8 @@ class BacktestView(QWidget):
         self.worker = TaskWorker(backtest_task)
         self.worker.finished.connect(self._on_recommendation_portfolio_finished)
         self.worker.error.connect(self._on_recommendation_portfolio_error)
-        self.worker.cancelled.connect(lambda: self._on_recommendation_portfolio_error("推薦回放已取消"))
-        self.worker.start()
+        self.worker.cancelled.connect(lambda: self._on_recommendation_portfolio_error("推薦回放已取消", cancelled=True))
+        self._start_research_worker()
 
     def _load_recommendation_portfolio_history(self, start_date=None, end_date=None):
         return self.backtest_service.load_recommendation_portfolio_history(start_date, end_date)
@@ -1733,6 +1890,7 @@ class BacktestView(QWidget):
         return "score_weight" if self.recommendation_portfolio_allocation.currentText() == "分數加權" else "equal_weight"
 
     def _on_recommendation_portfolio_finished(self, result):
+        self._set_execution_status("推薦回放完成｜顯示原始結果")
         self.execute_btn.setEnabled(True)
         self.progress_bar.setRange(0, 100)
         self.progress_bar.setVisible(False)
@@ -1756,12 +1914,14 @@ class BacktestView(QWidget):
 
         QMessageBox.information(self, "完成", "推薦組合回測完成，請查看「推薦組合」結果頁。")
 
-    def _on_recommendation_portfolio_error(self, error_msg: str):
+    def _on_recommendation_portfolio_error(self, error_msg: str, *, cancelled: bool = False):
+        self._set_execution_status("推薦回放已取消" if cancelled else "推薦回放失敗", error_msg)
         self.execute_btn.setEnabled(True)
         self.progress_bar.setRange(0, 100)
         self.progress_bar.setVisible(False)
         self.progress_label.setVisible(False)
-        QMessageBox.critical(self, "推薦組合回測錯誤", f"執行推薦組合回測時發生錯誤：\n\n{error_msg}")
+        if not cancelled:
+            QMessageBox.critical(self, "推薦組合回測錯誤", f"執行推薦組合回測時發生錯誤：\n\n{error_msg}")
 
     def _refresh_portfolio_history_combo(self):
         """重新整理推薦組合歷史下拉選單"""
@@ -2102,6 +2262,73 @@ class BacktestView(QWidget):
         self._set_config_panel_collapsed(False)
         return True
 
+    def prepare_saved_strategy_draft(
+        self, strategy_id: str, saved_version: str, saved_id: str, params: object,
+    ) -> None:
+        """以同策略目前登記版本建立可編輯草稿，保存原件保持唯讀。"""
+        if (not isinstance(saved_id, str) or not saved_id.strip()
+                or not isinstance(saved_version, str) or not saved_version.strip()
+                or not isinstance(params, dict)):
+            raise ValueError("保存版本或參數不可用。")
+        if self._execution_worker_pending or (self.worker is not None and self.worker.isRunning()):
+            raise ValueError("回測尚在執行或收尾。")
+        spec = registered_strategy_spec(strategy_id, config={})
+        _, definitions = self._strategy_form_metadata(strategy_id)
+        if set(params) != set(definitions):
+            raise ValueError("保存參數欄位與目前登記版本不同，無法完整複製。")
+        for key, descriptor in definitions.items():
+            field, _ = self._make_strategy_param_widget(key, descriptor)
+            try:
+                if not self._set_saved_param_value(field, params[key]):
+                    raise ValueError(f"保存參數 {key} 無法以目前欄位精確表示。")
+            finally:
+                field.deleteLater()
+        if self.strategy_combo.findData(strategy_id) < 0:
+            raise ValueError("此策略目前未列在回測執行選單。")
+        mode = self.research_lab_mode_combo.findData("single_stock")
+        if mode >= 0:
+            self.research_lab_mode_combo.setCurrentIndex(mode)
+        for group in (getattr(self, "optimization_group", None), getattr(self, "wf_group", None)):
+            if group is not None:
+                group.setChecked(False)
+        if not self.select_registered_strategy(strategy_id, spec.strategy_version):
+            raise ValueError("目前登記版本已變更，請重新選取。")
+        for key, value in params.items():
+            self._set_saved_param_value(self.param_widgets[key], value)
+        self.saved_parameter_source_label.setText(
+            f"參數複製自 {saved_id}（保存版 {saved_version}）｜草稿執行版 {spec.strategy_version}"
+        )
+        self.saved_parameter_source_label.show()
+        config_panel = self.config_panel
+        if hasattr(config_panel, "guided_readability_toggle"):
+            config_panel.guided_readability_toggle.setChecked(True)
+
+    def _set_saved_param_value(self, field: QComboBox | QSpinBox | QDoubleSpinBox, value: Any) -> bool:
+        if isinstance(field, QComboBox):
+            if type(value) not in {str, int, float, Decimal, bool}:
+                return False
+            index = field.findData(str(value))
+            if index < 0:
+                return False
+            field.setCurrentIndex(index)
+            return True
+        if isinstance(value, bool) or not isinstance(value, (str, int, float, Decimal)):
+            return False
+        try:
+            number = Decimal(str(value))
+        except InvalidOperation:
+            return False
+        if not number.is_finite() or not field.minimum() <= number <= field.maximum():
+            return False
+        if isinstance(field, QSpinBox):
+            if number != number.to_integral_value():
+                return False
+            field.setValue(int(number))
+        else:
+            # Qt 顯示欄位以 double 接收；往返須保有保存值的精度。
+            field.setValue(float(number))
+        return Decimal(str(field.value())) == number
+
     def prepare_stock_research(self, context) -> bool:
         """只預填一般查股代號，不保存清單、帶入舊價格或啟動回測。"""
         from app_module.research_session import ResearchStockContextDTO
@@ -2151,6 +2378,9 @@ class BacktestView(QWidget):
     def _on_strategy_changed(self):
         """策略選擇改變"""
         self._library_strategy_pin = None
+        self.saved_parameter_source_label.clear()
+        self.saved_parameter_source_label.hide()
+        self.strategyDraftChanged.emit()
         strategy_id = self.strategy_combo.currentData()
         if not strategy_id:
             self.strategy_desc.setText("請選擇策略")
@@ -2158,46 +2388,13 @@ class BacktestView(QWidget):
             return
 
         try:
-            # 獲取策略資訊
-            strategies = StrategyRegistry.list_strategies()
-            if not strategies:
-                self.strategy_desc.setText("無可用策略")
-                self._update_params_form({})
-                return
-
-            info = strategies.get(strategy_id, {})
-            if not info:
-                self.strategy_desc.setText(f"找不到策略 {strategy_id} 的資訊")
-                self._update_params_form({})
-                return
-
-            # 處理 StrategyMeta 對象或字典
-            if isinstance(info, dict):
-                desc = info.get('description', '')
-                # 統一參數讀取邏輯：優先讀取 params（baseline 格式），再讀取 default_params（StrategyMeta 格式）
-                params = info.get('params', {})
-                if not params:
-                    params = info.get('default_params', {})
-            else:
-                # 如果是 StrategyMeta 對象，使用屬性訪問
-                desc = getattr(info, 'description', '')
-                params = getattr(info, 'default_params', {})
-
-            # 如果 params 為空，嘗試從策略的 get_meta 獲取
-            if not params:
-                meta = StrategyRegistry.get_strategy_meta(strategy_id)
-                if meta is not None:
-                    if isinstance(meta, dict):
-                        params = meta.get('params', meta.get('default_params', {}))
-                    else:
-                        params = getattr(meta, 'default_params', {})
-
-            # 更新描述
+            desc, params = self._strategy_form_metadata(strategy_id)
             self.strategy_desc.setText(desc)
 
             # 檢查參數最佳化區塊是否勾選
             # 如果勾選，參數顯示在參數最佳化區塊；如果沒有勾選，參數顯示在策略配置區塊
-            if hasattr(self, 'optimization_group') and self.optimization_group.isChecked():
+            optimization = getattr(self, "optimization_group", None)
+            if optimization is not None and optimization.isChecked():
                 # 勾選時：更新參數最佳化表單，隱藏策略配置區塊的參數
                 self.params_widget.setVisible(False)
                 self._update_optimization_params_form()
@@ -2211,6 +2408,25 @@ class BacktestView(QWidget):
             logger.error(traceback.format_exc())
             self.strategy_desc.setText(f"載入策略資訊失敗: {str(e)}")
             self._update_params_form({})
+
+    @staticmethod
+    def _strategy_form_metadata(strategy_id: str) -> tuple[str, dict[str, Any]]:
+        info = StrategyRegistry.list_strategies().get(strategy_id)
+        if not info:
+            raise ValueError(f"找不到策略 {strategy_id} 的資訊")
+        if isinstance(info, dict):
+            description = info.get("description", "")
+            params = info.get("params") or info.get("default_params")
+        else:
+            description = getattr(info, "description", "")
+            params = getattr(info, "default_params", None)
+        if not params:
+            meta = StrategyRegistry.get_strategy_meta(strategy_id)
+            params = (
+                meta.get("params", meta.get("default_params")) if isinstance(meta, dict)
+                else getattr(meta, "default_params", None)
+            )
+        return description, params or {}
 
     @staticmethod
     def _choice_display_text(param_name: str, value: Any) -> str:
@@ -2248,67 +2464,15 @@ class BacktestView(QWidget):
         self.param_widgets = {}
         self.param_labels = {}
 
-        # 添加參數控件
         for param_name, param_info in params.items():
-            # 處理兩種格式：
-            # 1. 字典格式：{'type': 'float', 'default': 60, 'description': '買入閾值'}（baseline 策略）
-            # 2. 簡單值格式：70（暴衝/穩健策略）
-            choices = []
-            if isinstance(param_info, dict):
-                param_type = param_info.get('type', 'float')
-                default_value = param_info.get('default', 0)
-                description = param_info.get('description', param_name) or param_name
-                choices = param_info.get('choices', [])
-            else:
-                # 簡單值格式，推斷類型
-                default_value = param_info
-                if param_name == 'threshold_mode':
-                    param_type = 'choice'
-                    choices = ['fixed', 'quantile']
-                elif param_name == 'quantile_method':
-                    param_type = 'choice'
-                    choices = ['nearest_rank']
-                elif isinstance(default_value, int):
-                    param_type = 'int'
-                elif isinstance(default_value, float):
-                    param_type = 'float'
-                else:
-                    param_type = 'float'  # 預設為 float
-                    try:
-                        default_value = float(default_value)
-                    except (ValueError, TypeError):
-                        default_value = 0
-                # 生成描述（使用參數名稱）
-                description = param_name.replace('_', ' ').title()
-
-            # 優先使用對照表中的繁體中文名稱
-            display_names = getattr(self, 'parameter_display_names', {})
-            if param_name in display_names:
-                description = display_names[param_name]
-
-            # 創建輸入控件
-            if param_type == 'choice':
-                widget = QComboBox()
-                self._add_choice_items(widget, param_name, choices)
-                self._set_combo_raw_value(widget, default_value)
-                if param_name == 'threshold_mode':
+            widget, description = self._make_strategy_param_widget(param_name, param_info)
+            if isinstance(widget, QComboBox):
+                widget.currentIndexChanged.connect(lambda _index: self.strategyDraftChanged.emit())
+                if param_name == "threshold_mode":
                     widget.currentIndexChanged.connect(self._on_threshold_mode_changed)
-            elif param_type == 'int':
-                widget = QSpinBox()
-                if param_name in {'buy_quantile_bp', 'sell_quantile_bp'}:
-                    widget.setRange(0, 10000)
-                elif param_name == 'quantile_warmup_observations':
-                    widget.setRange(60, 60)
-                else:
-                    widget.setRange(0, 1000)
-                widget.setValue(int(default_value))
-            else:  # float
-                widget = QDoubleSpinBox()
-                widget.setRange(0, 1000)
-                widget.setValue(float(default_value))
-                widget.setDecimals(2)
-
-            label = QLabel(description + ":")
+            else:
+                widget.valueChanged.connect(lambda _value: self.strategyDraftChanged.emit())
+            label = QLabel(description)
             self.params_layout.addRow(label, widget)
             self.param_widgets[param_name] = widget
             self.param_labels[param_name] = label
@@ -2324,6 +2488,51 @@ class BacktestView(QWidget):
 
         # 觸發一次隱藏/顯示切換
         self._on_threshold_mode_changed()
+
+    def _make_strategy_param_widget(
+        self, name: str, info: Any,
+    ) -> tuple[QComboBox | QSpinBox | QDoubleSpinBox, str]:
+        choices = []
+        if isinstance(info, dict):
+            kind = info.get("type", "float")
+            value = info.get("default", 0)
+            description = info.get("description") or name
+            choices = info.get("choices", [])
+        else:
+            value = info
+            description = name.replace("_", " ").title()
+            if name == "threshold_mode":
+                kind, choices = "choice", ["fixed", "quantile"]
+            elif name == "quantile_method":
+                kind, choices = "choice", ["nearest_rank"]
+            else:
+                kind = "int" if isinstance(value, int) else "float"
+                if kind == "float":
+                    try:
+                        value = float(value)
+                    except (ValueError, TypeError):
+                        value = 0
+        description = getattr(self, "parameter_display_names", {}).get(name, description)
+        if kind == "choice":
+            combo = QComboBox()
+            self._add_choice_items(combo, name, choices)
+            self._set_combo_raw_value(combo, value)
+            return combo, description
+        if kind == "int":
+            integer = QSpinBox()
+            if name in {"buy_quantile_bp", "sell_quantile_bp"}:
+                integer.setRange(0, 10000)
+            elif name == "quantile_warmup_observations":
+                integer.setRange(60, 60)
+            else:
+                integer.setRange(0, 1000)
+            integer.setValue(int(value))
+            return integer, description
+        decimal = QDoubleSpinBox()
+        decimal.setRange(0, 1000)
+        decimal.setDecimals(2)
+        decimal.setValue(float(value))
+        return decimal, description
 
     def _on_threshold_mode_changed(self):
         """當門檻模式改變時，動態隱藏/顯示對應參數"""
@@ -3069,6 +3278,7 @@ class BacktestView(QWidget):
         self.export_portfolio_report_btn.setEnabled(True)
         if hasattr(self, "result_panel"):
             self.result_panel.focus_result_tab("recommendation")
+            self.analysisResultRequested.emit("recommendation")
 
     def _refresh_research_registry(self) -> None:
         """刷新 Research Run 相關列表、圖表選單與比較面板。"""
@@ -3158,7 +3368,18 @@ class BacktestView(QWidget):
     def _pct_to_bp(self, value: Any) -> int | None:
         return research_run_metadata.pct_to_bp(value)
 
-    def _save_backtest_result(self):
+    def _add_current_run_to_comparison(self) -> None:
+        try:
+            self._ensure_current_single_backtest_is_saveable()
+        except ValueError as exc:
+            QMessageBox.warning(self, "無法加入比較籃", str(exc))
+            return
+        if self.current_run_id:
+            self.comparisonRunRequested.emit(self.current_run_id)
+        else:
+            self._save_backtest_result(compare_after=True)
+
+    def _save_backtest_result(self, _checked: bool = False, *, compare_after: bool = False):
         """保存回測結果"""
         if not self.research_run_service or not self.current_report or not self.current_run_params:
             QMessageBox.warning(self, "錯誤", "沒有可保存的結果")
@@ -3177,8 +3398,8 @@ class BacktestView(QWidget):
 
         # 彈出對話框輸入名稱和備註
         dialog = QDialog(self)
-        dialog.setWindowTitle("保存回測結果")
-        dialog.setMinimumWidth(520)
+        dialog.setWindowTitle("保存回測並加入比較籃" if compare_after else "保存回測結果")
+        dialog.setMinimumWidth(min(520, max(280, self.width() - 24)))
         dialog_layout = QVBoxLayout(dialog)
 
         dialog_layout.addWidget(QLabel("執行名稱:"))
@@ -3252,11 +3473,16 @@ class BacktestView(QWidget):
                     f"Registry run：{run_id}\n請從「找已保存結果」重新查找；不要重複保存。",
                 )
             else:
+                if compare_after:
+                    self.comparisonRunRequested.emit(run_id)
+                    return
                 QMessageBox.information(
                     self, "成功",
                     f"結果已保存: {run_name}\nRegistry run：{run_id}\n\n"
                     "若驗證狀態允許，現在可按「升級為策略版本」進入升級條件檢查。",
                 )
+            if compare_after:
+                self.comparisonRunRequested.emit(run_id)
 
     def _promote_backtest_result(self):
         """將回測結果升級為策略版本"""
@@ -3616,7 +3842,7 @@ class BacktestView(QWidget):
         if 'trade_list' in run_data and isinstance(run_data['trade_list'], pd.DataFrame):
             trade_list = run_data['trade_list']
             if len(trade_list) > 0:
-                self.trades_model = PandasTableModel(trade_list)
+                self.trades_model = PandasTableModel(trade_list, sort_key=research_sort_key)
                 self.result_panel.set_trades_table_model(self.trades_model)
                 self.trades_table.resizeColumnsToContents()
             else:
@@ -3625,9 +3851,11 @@ class BacktestView(QWidget):
             self.result_panel.set_trades_table_model(None)
 
         if result_panel is not None and hasattr(result_panel, "set_research_mode"):
-            mode = str(self.research_lab_mode_combo.currentData() or "single_stock")
-            result_panel.set_research_mode(mode, reveal_single_detail=True)
+            if self._product_section is not None:
+                self._shown_result_mode = "single_stock"
+            result_panel.set_research_mode("single_stock", reveal_single_detail=True)
             result_panel.focus_result_tab("summary")
+        self._set_execution_status("已讀取保存回測｜顯示原始結果")
         self._show_finished_result_in_windowed_mode()
         self.resultPresented.emit({"details": run_data})
 
@@ -3650,6 +3878,7 @@ class BacktestView(QWidget):
             self.delete_portfolio_result_btn.setEnabled(False)
             self.promote_portfolio_result_btn.setEnabled(False)
             self.result_panel.focus_result_tab("recommendation")
+            self.analysisResultRequested.emit("recommendation")
             return
         if entry.source_kind == "legacy_backtest":
             payload = loaded
@@ -3676,6 +3905,7 @@ class BacktestView(QWidget):
                 button.setEnabled(False)
         self.summary_text.append(f"\n原來源：{entry.source_kind}／{entry.run_type}；保存績效不代表可評／正式資格。\n"
                                  f"run：{entry.run_id}\nmetadata hash：{entry.metadata_sha256}\ncontext hash：{entry.context_sha256}")
+        self.analysisResultRequested.emit("summary")
 
     def _delete_history_runs(self):
         """刪除選中的回測結果"""
@@ -3806,7 +4036,7 @@ class BacktestView(QWidget):
                 })
 
         compare_df = pd.DataFrame(compare_data)
-        self.compare_model = PandasTableModel(compare_df, decimal_places_by_column={
+        self.compare_model = PandasTableModel(compare_df, sort_key=research_sort_key, decimal_places_by_column={
             '總報酬率%': 2, '年化報酬率%': 2, '夏普比率': 2,
             '最大回撤%': 2, '勝率%': 2, '交易次數': 0, '期望值%': 2,
         })
@@ -4119,6 +4349,13 @@ class BacktestView(QWidget):
 
                 on_mode_changed = make_mode_changed_handler(fixed_widget, range_widget, container_widget)
                 mode_combo.currentTextChanged.connect(on_mode_changed)
+                mode_combo.currentIndexChanged.connect(lambda _index: self.strategyDraftChanged.emit())
+                if isinstance(fixed_widget, QComboBox):
+                    fixed_widget.currentIndexChanged.connect(lambda _index: self.strategyDraftChanged.emit())
+                else:
+                    fixed_widget.valueChanged.connect(lambda _value: self.strategyDraftChanged.emit())
+                for control in (min_widget, max_widget, step_widget):
+                    control.valueChanged.connect(lambda _value: self.strategyDraftChanged.emit())
                 # 初始化：顯示固定值，隱藏範圍
                 on_mode_changed("固定值")
 
@@ -4374,7 +4611,7 @@ class BacktestView(QWidget):
         self.worker.finished.connect(self._on_optimization_finished)
         self.worker.error.connect(self._on_optimization_error)
         self.worker.cancelled.connect(self._on_optimization_cancelled)
-        self.worker.start()
+        self._start_research_worker()
 
     def _on_optimization_progress(self, message: str, percentage: int):
         """參數掃描進度更新"""
@@ -4383,6 +4620,7 @@ class BacktestView(QWidget):
         self.progress_bar.setValue(percentage)
 
     def _on_optimization_finished(self, results):
+        self._set_execution_status("參數掃描完成｜顯示原始結果")
         """參數掃描完成"""
         self.execute_btn.setEnabled(True)
         self.progress_bar.setVisible(False)
@@ -4430,7 +4668,7 @@ class BacktestView(QWidget):
         summary_df = self.optimizer_service.create_optimization_summary(results)
 
         # 顯示表格
-        self.optimization_model = PandasTableModel(summary_df)
+        self.optimization_model = PandasTableModel(summary_df, sort_key=research_sort_key)
         self.optimization_table.setModel(self.optimization_model)
         self.optimization_table.resizeColumnsToContents()
         clamp_table_column_widths(self.optimization_table)
@@ -4448,6 +4686,7 @@ class BacktestView(QWidget):
         )
 
     def _on_optimization_error(self, error_msg: str):
+        self._set_execution_status("參數掃描失敗", error_msg)
         """參數掃描錯誤"""
         self.execute_btn.setEnabled(True)
         self.progress_bar.setVisible(False)
@@ -4458,6 +4697,7 @@ class BacktestView(QWidget):
         QMessageBox.critical(self, "錯誤", f"參數掃描失敗：\n\n{error_msg}")
 
     def _on_optimization_cancelled(self):
+        self._set_execution_status("參數掃描已取消")
         """參數最佳化被取消"""
         self.execute_btn.setEnabled(True)
         self.progress_bar.setVisible(False)
@@ -4610,9 +4850,11 @@ class BacktestView(QWidget):
         self.worker = TaskWorker(walkforward_task)
         self.worker.finished.connect(self._on_walkforward_finished)
         self.worker.error.connect(self._on_walkforward_error)
-        self.worker.start()
+        self.worker.cancelled.connect(lambda: self._on_walkforward_error("Walk-forward 已取消", cancelled=True))
+        self._start_research_worker()
 
     def _on_walkforward_finished(self, result_data):
+        self._set_execution_status("Walk-forward 完成｜顯示原始結果")
         """Walk-forward 驗證完成"""
         self.execute_btn.setEnabled(True)
         self.progress_bar.setVisible(False)
@@ -4679,14 +4921,19 @@ class BacktestView(QWidget):
                     'Fold': len(wf_data) + 1,
                     '訓練期': f"{r.train_period[0]} ~ {r.train_period[1]}",
                     '測試期': f"{r.test_period[0]} ~ {r.test_period[1]}",
-                    '訓練Sharpe': f"{r.train_metrics['sharpe_ratio']:.2f}",
-                    '測試Sharpe': f"{r.test_metrics['sharpe_ratio']:.2f}",
-                    '退化%': f"{r.degradation * 100:.1f}%",
-                    '測試報酬率%': f"{r.test_metrics['total_return'] * 100:.2f}%",
+                    '訓練Sharpe': r.train_metrics.get('sharpe_ratio'),
+                    '測試Sharpe': r.test_metrics.get('sharpe_ratio'),
+                    '退化%': r.degradation * 100 if r.degradation is not None else None,
+                    '測試報酬率%': (
+                        r.test_metrics['total_return'] * 100 if r.test_metrics.get('total_return') is not None else None
+                    ),
                 })
 
             wf_df = pd.DataFrame(wf_data)
-            self.trades_model = PandasTableModel(wf_df)
+            self.trades_model = PandasTableModel(
+                wf_df, sort_key=research_sort_key,
+                decimal_places_by_column={"訓練Sharpe": 2, "測試Sharpe": 2, "退化%": 1, "測試報酬率%": 2},
+            )
             self.result_panel.set_trades_table_model(self.trades_model)
             self.trades_table.resizeColumnsToContents()
 
@@ -4712,13 +4959,15 @@ class BacktestView(QWidget):
 
         QMessageBox.information(self, "完成", "Walk-forward 驗證完成！")
 
-    def _on_walkforward_error(self, error_msg: str):
+    def _on_walkforward_error(self, error_msg: str, *, cancelled: bool = False):
         """Walk-forward 驗證錯誤"""
+        self._set_execution_status("Walk-forward 已取消" if cancelled else "Walk-forward 失敗", error_msg)
         self.execute_btn.setEnabled(True)
         self.progress_bar.setVisible(False)
         self.progress_label.setVisible(False)
 
-        QMessageBox.critical(self, "錯誤", f"Walk-forward 驗證失敗：\n\n{error_msg}")
+        if not cancelled:
+            QMessageBox.critical(self, "錯誤", f"Walk-forward 驗證失敗：\n\n{error_msg}")
 
     # ========== 圖表相關方法 ==========
 
@@ -5218,7 +5467,7 @@ class BacktestView(QWidget):
         self.worker.finished.connect(self._on_batch_backtest_finished)
         self.worker.error.connect(self._on_batch_backtest_error)
         self.worker.cancelled.connect(self._on_batch_backtest_cancelled)
-        self.worker.start()
+        self._start_research_worker()
 
     def _update_batch_progress(self, current: int, total: int, stock_code: str, message: str):
         """更新批次回測進度（在主線程中調用）"""
@@ -5228,6 +5477,7 @@ class BacktestView(QWidget):
             self.progress_label.setText(progress_text)
 
     def _on_batch_backtest_finished(self, batch_result):
+        self._set_execution_status("批次回測完成｜顯示原始結果")
         """批次回測完成"""
         from app_module.batch_backtest_service import BatchBacktestResultDTO
 
@@ -5264,6 +5514,7 @@ class BacktestView(QWidget):
         QMessageBox.information(self, "完成", format_batch_backtest_completion(batch_result))
 
     def _on_batch_backtest_error(self, error_msg: str):
+        self._set_execution_status("批次回測失敗", error_msg)
         """批次回測錯誤"""
         self.execute_btn.setEnabled(True)
         self.progress_bar.setVisible(False)
@@ -5274,6 +5525,7 @@ class BacktestView(QWidget):
         QMessageBox.critical(self, "錯誤", f"批次回測失敗：\n\n{error_msg}")
 
     def _on_batch_backtest_cancelled(self):
+        self._set_execution_status("批次回測已取消")
         """批次回測被取消"""
         self.execute_btn.setEnabled(True)
         self.progress_bar.setVisible(False)
@@ -5285,7 +5537,8 @@ class BacktestView(QWidget):
 
     def _on_cancel_clicked(self):
         """點擊取消執行按鈕"""
-        if not self.worker:
+        worker = self.worker
+        if worker is None or not worker.isRunning():
             return
 
         reply = QMessageBox.question(
@@ -5296,12 +5549,13 @@ class BacktestView(QWidget):
             QMessageBox.StandardButton.No
         )
 
-        if reply == QMessageBox.StandardButton.Yes:
+        if reply == QMessageBox.StandardButton.Yes and worker is self.worker and worker.isRunning():
             if hasattr(self.config_panel, 'cancel_btn') and self.config_panel.cancel_btn:
                 self.config_panel.cancel_btn.setEnabled(False)
                 self.config_panel.cancel_btn.setText("已送出取消")
             self.progress_label.setText("已送出取消，正在清理已啟動子任務，請稍候...")
-            self.worker.cancel(cooperative=True, wait=False)
+            self._set_execution_status("取消收尾中｜等待背景作業結束")
+            worker.cancel(cooperative=True, wait=False)
 
     def _update_batch_leaderboard(self, batch_result):
         """更新排行榜表格"""
@@ -5323,17 +5577,10 @@ class BacktestView(QWidget):
         # 創建排行榜 DataFrame
         df = self.batch_backtest_service.create_leaderboard_dataframe(batch_result, sort_by=sort_by)
 
-        # 格式化數值顯示
-        for col in ['CAGR%', 'MDD%', 'WinRate%']:
-            if col in df.columns:
-                df[col] = df[col].apply(lambda x: f"{x:.2f}" if pd.notna(x) else "-")
-
-        for col in ['Sharpe', 'PF']:
-            if col in df.columns:
-                df[col] = df[col].apply(lambda x: f"{x:.2f}" if pd.notna(x) else "-")
-
-        # 設置表格模型
-        self.batch_leaderboard_model = PandasTableModel(df)
+        self.batch_leaderboard_model = PandasTableModel(
+            df, sort_key=research_sort_key,
+            decimal_places_by_column={column: 2 for column in ("CAGR%", "MDD%", "WinRate%", "Sharpe", "PF") if column in df.columns},
+        )
         self.batch_leaderboard_table.setModel(self.batch_leaderboard_model)
         self.batch_leaderboard_table.resizeColumnsToContents()
         clamp_table_column_widths(self.batch_leaderboard_table)
@@ -5485,7 +5732,7 @@ class BacktestView(QWidget):
         if 'trade_list' in run_data and isinstance(run_data['trade_list'], pd.DataFrame):
             trade_list = run_data['trade_list']
             if len(trade_list) > 0:
-                self.trades_model = PandasTableModel(trade_list)
+                self.trades_model = PandasTableModel(trade_list, sort_key=research_sort_key)
                 self.result_panel.set_trades_table_model(self.trades_model)
                 self.trades_table.resizeColumnsToContents()
             else:
@@ -6064,6 +6311,7 @@ class BacktestView(QWidget):
             workers.extend(
                 [
                     *getattr(compare_widget, "_run_list_workers", ()),
+                    *getattr(compare_widget, "_comparison_workers", ()),
                     compare_widget._basic_pair_worker,
                     compare_widget._rule_worker,
                 ]

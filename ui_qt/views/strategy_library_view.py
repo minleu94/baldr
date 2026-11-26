@@ -2,16 +2,19 @@
 
 from __future__ import annotations
 
+from copy import deepcopy
 from dataclasses import dataclass
 from typing import Any, Callable
 
 from PySide6.QtCore import Qt, Signal
+from PySide6.QtGui import QStandardItem, QStandardItemModel
 from PySide6.QtWidgets import (
     QCheckBox,
     QComboBox,
     QFormLayout,
     QFrame,
     QGroupBox,
+    QHeaderView,
     QHBoxLayout,
     QLabel,
     QLineEdit,
@@ -20,11 +23,13 @@ from PySide6.QtWidgets import (
     QPushButton,
     QScrollArea,
     QSplitter,
+    QTreeView,
     QVBoxLayout,
     QWidget,
 )
 from ui_qt.theme import MIDNIGHT_ANALYST
-from ui_qt.widgets.theme_widgets import CollapsibleSectionPanel
+from ui_qt.widgets.layout_helpers import create_scroll_area
+from ui_qt.widgets.theme_widgets import ChevronComboBox, CollapsibleSectionPanel
 from ui_qt.workers.task_worker import TaskWorker
 
 
@@ -35,6 +40,25 @@ def _plain(value: Any) -> str:
     if isinstance(value, (dict, list, tuple)):
         return repr(value)
     return str(value)
+
+
+def _format_parameter_schema(value: Any) -> str:
+    """把登記參數欄位轉成逐行可讀文字；非預期結構保留原值。"""
+    if not isinstance(value, dict) or not value:
+        return _plain(value)
+    lines: list[str] = []
+    for name, spec in value.items():
+        if not isinstance(spec, dict):
+            lines.append(f"• {name}：{spec}")
+            continue
+        desc = spec.get("description") or name
+        extras = []
+        if "default" in spec:
+            extras.append(f"預設 {spec['default']}")
+        if spec.get("choices"):
+            extras.append("可選 " + "／".join(str(c) for c in spec["choices"]))
+        lines.append(f"• {desc}（{name}）" + (f"：{'，'.join(extras)}" if extras else ""))
+    return "\n".join(lines)
 
 
 def _metadata_dict(value: Any) -> dict[str, Any] | None:
@@ -77,6 +101,7 @@ class StrategyLibraryView(QWidget):
     """唯讀展示登記策略及已保存版本，明確選取才發送策略身分。"""
 
     strategySelected = Signal(str, str)
+    savedParametersSelected = Signal(str, str, str, object)
 
     def __init__(self, registry=None, version_service=None, parent=None, *,
                  can_apply: Callable[[str, str], bool] | None = None) -> None:
@@ -100,9 +125,17 @@ class StrategyLibraryView(QWidget):
         root = QVBoxLayout(self)
         root.setContentsMargins(8, 8, 8, 8)
         root.setSpacing(8)
-        self.boundary_banner = QLabel(
-            "策略庫只顯示登記說明與保存版本；資格、資料與成本以各來源實際提供欄位為準。"
-        )
+        heading = QHBoxLayout()
+        title = QLabel("策略庫")
+        title.setStyleSheet("font-size: 15pt; font-weight: 700;")
+        heading.addWidget(title, 1)
+        self.select_button = QPushButton("以登記版準備回測")
+        self.select_button.setProperty("variant", "primary")
+        self.select_button.setEnabled(False)
+        heading.addWidget(self.select_button)
+        root.addLayout(heading)
+        self.boundary_banner = QLabel("查閱登記策略、原保存參數與來源。")
+        self.boundary_banner.setToolTip("資格、資料與成本以各來源實際提供欄位為準。")
         self.boundary_banner.setWordWrap(True)
         root.addWidget(self.boundary_banner)
 
@@ -115,14 +148,17 @@ class StrategyLibraryView(QWidget):
             f"QListWidget::item {{ padding: 6px 8px; border-bottom: 1px solid {MIDNIGHT_ANALYST.border}; }}"
         )
         left = QWidget()
-        left.setMinimumWidth(280)
+        left.setMinimumWidth(155)
         left_layout = QVBoxLayout(left)
         left_layout.setContentsMargins(0, 0, 0, 0)
-        left_layout.addWidget(QLabel("已登記策略｜家族欄位未提供時不推定分類"))
+        self.strategy_count_label = QLabel("已登記策略")
+        self.strategy_count_label.setWordWrap(True)
+        left_layout.addWidget(self.strategy_count_label)
         left_layout.addWidget(self.search_edit)
         left_layout.addWidget(self.strategy_list, stretch=1)
-        self.research_catalog_label = QLabel("待證研究策略目錄：未提供")
+        self.research_catalog_label = QLabel()
         self.research_catalog_label.setWordWrap(True)
+        self.research_catalog_label.hide()
         left_layout.addWidget(self.research_catalog_label)
         split.addWidget(left)
 
@@ -133,7 +169,21 @@ class StrategyLibraryView(QWidget):
         self.strategy_title.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         self.strategy_title.setWordWrap(True)
         detail_layout.addWidget(self.strategy_title)
-        self.version_combo = QComboBox()
+        self.version_combo = ChevronComboBox()
+        self.version_combo.setAccessibleName("選取登記執行版或保存 ID")
+        self.version_combo.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
+        self.version_combo.setMinimumContentsLength(8)
+        self._version_model = QStandardItemModel(0, 3, self)
+        self._version_model.setHorizontalHeaderLabels(["版本", "保存 ID", "語意版號"])
+        versions = QTreeView(self.version_combo)
+        versions.setRootIsDecorated(False)
+        versions.setItemsExpandable(False)
+        versions.setHeaderHidden(False)
+        self.version_combo.setModel(self._version_model)
+        self.version_combo.setView(versions)
+        versions.header().setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
+        versions.header().setSectionResizeMode(1, QHeaderView.ResizeMode.ResizeToContents)
+        versions.header().setSectionResizeMode(2, QHeaderView.ResizeMode.ResizeToContents)
         self.version_combo.setEnabled(False)
         detail_layout.addWidget(self.version_combo)
         version_status_row = QHBoxLayout()
@@ -147,15 +197,20 @@ class StrategyLibraryView(QWidget):
         self.retry_versions_button.clicked.connect(self._retry_saved_versions)
         version_status_row.addWidget(self.retry_versions_button)
         detail_layout.addLayout(version_status_row)
+        self.selection_notice = QLabel()
+        self.selection_notice.setTextFormat(Qt.TextFormat.PlainText)
+        self.selection_notice.setWordWrap(True)
+        self.selection_notice.hide()
+        detail_layout.addWidget(self.selection_notice)
         self.completeness_card = QFrame()
         self.completeness_card.setObjectName("strategyCompletenessCard")
         self.completeness_card.setStyleSheet(
             f"QFrame#strategyCompletenessCard {{ background: {MIDNIGHT_ANALYST.surface_2}; "
             f"border: 1px solid {MIDNIGHT_ANALYST.border}; border-radius: 6px; }}"
         )
-        comp_layout = QVBoxLayout(self.completeness_card)
-        comp_layout.setContentsMargins(10, 8, 10, 8)
-        comp_layout.setSpacing(4)
+        comp_layout = QHBoxLayout(self.completeness_card)
+        comp_layout.setContentsMargins(10, 6, 10, 6)
+        comp_layout.setSpacing(8)
         self.completeness_summary_label = QLabel("請選取策略以檢核欄位完整度與影響範圍。")
         self.completeness_summary_label.setObjectName("strategyCompletenessSummary")
         self.completeness_summary_label.setWordWrap(True)
@@ -166,7 +221,7 @@ class StrategyLibraryView(QWidget):
         self.show_missing_fields_toggle.setObjectName("strategyShowMissingFieldsToggle")
         self.show_missing_fields_toggle.setChecked(False)
         self.show_missing_fields_toggle.toggled.connect(lambda _c: self._sync_missing_row_visibility())
-        comp_layout.addWidget(self.completeness_summary_label)
+        comp_layout.addWidget(self.completeness_summary_label, 1)
         comp_layout.addWidget(self.show_missing_fields_toggle)
         detail_layout.addWidget(self.completeness_card)
 
@@ -176,9 +231,11 @@ class StrategyLibraryView(QWidget):
         qualification_group = QGroupBox("資料與資格判讀")
         self.qualification_group = qualification_group
         self.qualification_details = QFormLayout(qualification_group)
-        self.advanced_details = CollapsibleSectionPanel("參數設定與來源原文", collapsed=True)
+        self.advanced_details = CollapsibleSectionPanel("來源原文與進階身分", collapsed=True)
         advanced_form = QFormLayout()
         self.advanced_details.content_layout.addLayout(advanced_form)
+        for form in (self.details, self.qualification_details, advanced_form):
+            form.setRowWrapPolicy(QFormLayout.RowWrapPolicy.WrapLongRows)
         self.detail_labels: dict[str, QLabel] = {}
         for key, title in (
             ("strategy_id", "策略 ID"),
@@ -188,9 +245,9 @@ class StrategyLibraryView(QWidget):
             ("exit", "出場條件"),
             ("regime", "適用情境"),
             ("risk_description", "風險與限制"),
-            ("parameter_schema", "登記參數欄位"),
             ("saved_parameters", "保存版本參數"),
             ("saved_config", "保存版本設定"),
+            ("parameter_schema", "登記參數欄位"),
             ("required_features", "必要資料"),
             ("data_assumptions", "資料假設"),
             ("cost", "成本假設"),
@@ -203,10 +260,7 @@ class StrategyLibraryView(QWidget):
             label.setWordWrap(True)
             label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
             self.detail_labels[key] = label
-            if key in {
-                "parameter_schema", "saved_parameters", "saved_config",
-                "metadata_source", "source_identity",
-            }:
+            if key in {"metadata_source", "source_identity"}:
                 target = advanced_form
             elif key in {
                 "required_features", "data_assumptions", "cost",
@@ -219,31 +273,18 @@ class StrategyLibraryView(QWidget):
         detail_layout.addWidget(strategy_content_group)
         detail_layout.addWidget(qualification_group)
         detail_layout.addWidget(self.advanced_details)
-        detail_scroll = QScrollArea()
+        detail_layout.addStretch(1)
+        detail_scroll = create_scroll_area(detail, object_name="strategyLibraryDetail")
         self.strategy_detail_scroll = detail_scroll
         detail_scroll.setAccessibleName("策略內容與來源資格詳細資料")
         detail_scroll.setAccessibleDescription(
-            "策略說明、資料假設與資格狀態可在此捲動閱讀；回測入口固定在右側面板底部。"
+            "策略說明、資料假設與資格狀態可在此捲動閱讀。"
         )
-        detail_scroll.setWidgetResizable(True)
-        detail_scroll.setMinimumSize(0, 0)
-        detail_scroll.setWidget(detail)
-        detail_pane = QWidget()
-        detail_pane_layout = QVBoxLayout(detail_pane)
-        detail_pane_layout.setContentsMargins(0, 0, 0, 0)
-        detail_pane_layout.setSpacing(6)
-        detail_pane_layout.addWidget(detail_scroll, stretch=1)
-        self.select_button = QPushButton("以此設定回測")
-        self.select_button.setProperty("variant", "primary")
-        self.select_button.setEnabled(False)
-        self.select_button.setToolTip("明確選取後只回傳策略 ID 與版本，不會執行回測或保存資料。")
-        select_action_row = QHBoxLayout()
-        select_action_row.addStretch(1)
-        select_action_row.addWidget(self.select_button)
-        detail_pane_layout.addLayout(select_action_row)
-        split.addWidget(detail_pane)
+        split.addWidget(detail_scroll)
+        split.setChildrenCollapsible(False)
         split.setStretchFactor(0, 1)
         split.setStretchFactor(1, 2)
+        split.setSizes([190, 410])
         root.addWidget(split, stretch=1)
 
         self.search_edit.textChanged.connect(self._filter_strategies)
@@ -305,6 +346,7 @@ class StrategyLibraryView(QWidget):
 
     def _filter_strategies(self, text: str) -> None:
         query = text.strip().casefold()
+        visible_count = 0
         for index in range(self.strategy_list.count()):
             item = self.strategy_list.item(index)
             strategy_id = item.data(Qt.ItemDataRole.UserRole)
@@ -313,6 +355,11 @@ class StrategyLibraryView(QWidget):
                 str(meta.get(key, "")) for key in ("name", "strategy_id", "description", "family")
             ).casefold()
             item.setHidden(bool(query and query not in haystack))
+            visible_count += int(not item.isHidden())
+        self.strategy_count_label.setText(f"已登記策略｜顯示 {visible_count}／{self.strategy_list.count()}")
+        self.research_catalog_label.setText("找不到符合的策略。可清除搜尋。")
+        self.research_catalog_label.setVisible(bool(query) and visible_count == 0)
+        self._sync_selection_action()
 
     def _on_strategy_changed(self, current: QListWidgetItem | None, _previous) -> None:
         self._version_load_generation += 1
@@ -452,11 +499,14 @@ class StrategyLibraryView(QWidget):
         self.version_combo.blockSignals(True)
         self.version_combo.clear()
         for choice in choices:
-            suffix = "" if choice.selectable else "（版本來源缺失，無法套用）"
-            saved_id = (choice.saved or {}).get("version_id")
-            if saved_id:
-                suffix += f"｜保存 ID {saved_id}"
-            self.version_combo.addItem(f"版本 {choice.version}{suffix}", choice)
+            saved_id = choice.saved["version_id"] if choice.saved is not None else "—"
+            label = f"保存版 {choice.version} · {saved_id}" if choice.saved is not None else f"登記執行版 {choice.version}"
+            row = [QStandardItem(text) for text in (label, saved_id, choice.version)]
+            row[0].setData(choice, Qt.ItemDataRole.UserRole)
+            for item in row:
+                item.setEditable(False)
+                item.setToolTip(item.text())
+            self._version_model.appendRow(row)
         self.version_combo.blockSignals(False)
         self.version_combo.setEnabled(bool(choices))
         self.version_status_label.setToolTip(
@@ -541,34 +591,34 @@ class StrategyLibraryView(QWidget):
     def _choices_for(
         self, strategy_id: str, saved_rows: list[dict[str, Any]]
     ) -> list[_VersionChoice]:
-        saved_by_version: dict[str, dict[str, Any]] = {}
+        current_version = _semantic_version(self._strategies.get(strategy_id))
+        metadata_by_version: dict[str, dict[str, Any] | None] = {}
+
+        def metadata_for(version: str) -> dict[str, Any] | None:
+            if version in metadata_by_version:
+                return metadata_by_version[version]
+            try:
+                metadata_by_version[version] = _metadata_dict(
+                    self._registry.get_strategy_meta(strategy_id, version=version)
+                )
+            except Exception:
+                metadata_by_version[version] = None
+            return metadata_by_version[version]
+
+        choices = []
+        if current_version:
+            choices.append(_VersionChoice(strategy_id, current_version, metadata_for(current_version), None))
+        seen_ids: set[str] = set()
         for row in saved_rows:
             if not isinstance(row, dict) or row.get("strategy_id") != strategy_id:
                 continue
             version = row.get("strategy_version")
             version_id = row.get("version_id")
             if (isinstance(version, str) and version and version == version.strip()
-                    and isinstance(version_id, str) and version_id):
-                saved_by_version.setdefault(version, row)
-
-        versions: list[str] = []
-        base_meta = self._strategies.get(strategy_id)
-        current_version = _semantic_version(base_meta)
-        if current_version:
-            versions.append(current_version)
-        for version in saved_by_version:
-            if version not in versions:
-                versions.append(version)
-
-        choices: list[_VersionChoice] = []
-        for version in versions:
-            metadata = None
-            try:
-                metadata = _metadata_dict(self._registry.get_strategy_meta(strategy_id, version=version))
-            except Exception:
-                metadata = None
-            saved = saved_by_version.get(version)
-            choices.append(_VersionChoice(strategy_id, version, metadata, saved))
+                    and isinstance(version_id, str) and version_id and version_id == version_id.strip()
+                    and version_id not in seen_ids):
+                seen_ids.add(version_id)
+                choices.append(_VersionChoice(strategy_id, version, metadata_for(version), deepcopy(row)))
         return choices
 
     def _on_version_changed(self, index: int) -> None:
@@ -609,19 +659,16 @@ class StrategyLibraryView(QWidget):
             ),
         }
         for key, value in values.items():
-            self.detail_labels[key].setText(_plain(value))
+            text = _format_parameter_schema(value) if key in ("parameter_schema", "saved_parameters") else _plain(value)
+            self.detail_labels[key].setText(text)
         self._update_completeness_summary(values)
         self._sync_missing_row_visibility()
-        selectable = self._choice_can_apply(choice)
-        self.select_button.setEnabled(selectable)
-        self.select_button.setToolTip(
-            "明確選取後只回傳策略 ID 與版本，不會執行回測或保存資料。"
-            if selectable else "此版本沒有可用的精確執行設定，無法套用；保存紀錄仍可唯讀查看。"
-        )
+        self._sync_selection_action()
 
     def _clear_details(self, title: str) -> None:
         self.strategy_title.setText(title)
         self.select_button.setEnabled(False)
+        self.select_button.setText("以登記版準備回測")
         self.version_combo.setEnabled(False)
         for label in self.detail_labels.values():
             label.setText("未提供")
@@ -668,12 +715,19 @@ class StrategyLibraryView(QWidget):
             lines.append("影響回測／資格判讀之缺漏：" + "、".join(missing_bt) + "（前往回測前請依實際參數設定與檢查）。")
         if not missing_rule and not missing_bt:
             lines.append("所有核心說明與回測假設欄位均已提供。")
-        self.completeness_summary_label.setText("\n".join(lines))
+        summary = (
+            f"已提供 {len(present)} 項｜規則與風險未提供 {len(missing_rule)} 項｜"
+            f"回測／資格待核 {len(missing_bt)} 項"
+            if missing_rule or missing_bt else "核心說明與回測假設皆已提供。"
+        )
+        self.completeness_summary_label.setText(summary)
+        self.completeness_summary_label.setToolTip("\n".join(lines))
 
     def _sync_missing_row_visibility(self) -> None:
         show_all = self.show_missing_fields_toggle.isChecked()
-        always_visible = {"strategy_id", "description", "qualification", "validation_status"}
+        always_visible = {"strategy_id", "description"}
         for form in (self.details, self.qualification_details):
+            any_visible = False
             for key, label in self.detail_labels.items():
                 field_title_widget = form.labelForField(label)
                 if field_title_widget is None:
@@ -681,12 +735,44 @@ class StrategyLibraryView(QWidget):
                 visible = show_all or (key in always_visible) or (label.text() != "未提供")
                 field_title_widget.setVisible(visible)
                 label.setVisible(visible)
+                if visible:
+                    any_visible = True
+            if form is self.qualification_details:
+                self.qualification_group.setVisible(any_visible)
 
     def _emit_selected_strategy(self) -> None:
-        index = self.version_combo.currentIndex()
-        choice = self.version_combo.itemData(index)
-        if isinstance(choice, _VersionChoice) and self._choice_can_apply(choice):
+        choice = self.version_combo.currentData()
+        if not self.select_button.isEnabled() or not isinstance(choice, _VersionChoice):
+            return
+        if choice.saved is not None:
+            self.savedParametersSelected.emit(
+                choice.strategy_id, choice.version, choice.saved["version_id"], deepcopy(choice.saved["params"]),
+            )
+        elif self._choice_can_apply(choice):
             self.strategySelected.emit(choice.strategy_id, choice.version)
+
+    def _sync_selection_action(self) -> None:
+        choice = self.version_combo.currentData()
+        selected = self._find_strategy_item(self._selected_strategy_id)
+        hidden = selected is not None and selected.isHidden()
+        self.selection_notice.setText(
+            f"仍選取 {self._selected_strategy_id}。請清除搜尋或選取可見策略。"
+            if hidden else ""
+        )
+        self.selection_notice.setVisible(hidden)
+        saved = choice.saved if isinstance(choice, _VersionChoice) else None
+        self.select_button.setText(
+            "複製此保存版參數為新草稿" if saved is not None else "以登記版準備回測"
+        )
+        ready = False
+        if isinstance(choice, _VersionChoice) and self.version_combo.isEnabled() and not hidden:
+            ready = isinstance(saved.get("params"), dict) if saved is not None else self._choice_can_apply(choice)
+        self.select_button.setEnabled(ready)
+        self.select_button.setToolTip(
+            "目前選取無法套用；請選取可使用的版本或清除搜尋。" if not ready
+            else "只準備新草稿，保留原保存紀錄。" if saved is not None
+            else "準備目前登記執行版本的回測草稿。"
+        )
 
     def _choice_can_apply(self, choice: _VersionChoice) -> bool:
         return choice.selectable and (

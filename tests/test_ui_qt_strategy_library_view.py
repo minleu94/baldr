@@ -345,7 +345,7 @@ def test_saved_version_error_falls_back_to_registered_metadata(qt_driver):
     assert _wait_for_version_load(view, app)
     assert service.read_calls == ["strategy_alpha"]
     assert view.version_combo.count() == 1
-    assert view.version_combo.currentText() == "版本 1.0.0"
+    assert view.version_combo.currentText() == "登記執行版 1.0.0"
     assert view.detail_labels["strategy_id"].text() == "strategy_alpha"
     assert view.select_button.isEnabled()
     assert "保存版本來源不可用" in view.version_status_label.text()
@@ -366,7 +366,7 @@ def test_retry_is_hidden_when_saved_version_reader_is_not_available(
     qt_driver.addWidget(view)
 
     assert _wait_for_version_load(view, app)
-    assert view.version_combo.currentText() == "版本 1.0.0"
+    assert view.version_combo.currentText() == "登記執行版 1.0.0"
     assert view.select_button.isEnabled()
     assert reason in view.version_status_label.toolTip()
     assert view.retry_versions_button.isHidden()
@@ -381,7 +381,7 @@ def test_saved_version_retry_recovers_exact_saved_identity(qt_driver):
 
     assert _wait_for_version_load(view, app)
     assert service.read_calls == ["strategy_alpha"]
-    assert view.version_combo.currentText() == "版本 1.0.0"
+    assert view.version_combo.currentText() == "登記執行版 1.0.0"
     assert view.select_button.isEnabled()
     assert not view.retry_versions_button.isHidden()
 
@@ -439,4 +439,31 @@ def test_async_saved_versions_preserve_order_identity_and_read_only_behavior(qt_
     saved_new = view.version_combo.itemData(1)
     assert saved_new.saved["version_id"] == "saved-new"
     assert saved_new.saved["source_run_id"] == "run-new"
+    assert service.write_calls == 0
+
+
+def test_same_semver_keeps_distinct_saved_ids_and_only_copies_visible_choice(qt_driver):
+    app = _app()
+    rows = [
+        {"version_id": saved_id, "strategy_id": "strategy_alpha", "strategy_version": "1.0.0",
+         "params": {"entry_confirm_sessions": sessions}}
+        for saved_id, sessions in (("saved-one", 1), ("saved-three", 3))
+    ]
+    service = _VersionReader(rows)
+    view = StrategyLibraryView(_SyntheticRegistry, service)
+    qt_driver.addWidget(view)
+    assert _wait_for_version_load(view, app)
+    assert view.version_combo.count() == 3
+    assert [view.version_combo.model().index(index, 1).data() for index in range(1, 3)] == ["saved-one", "saved-three"]
+    requested = []
+    view.savedParametersSelected.connect(lambda *args: requested.append(args))
+    view.version_combo.setCurrentIndex(2)
+    assert view.select_button.text() == "複製此保存版參數為新草稿"
+    view.search_edit.setText("Beta")
+    assert view.version_combo.currentIndex() == 2
+    assert "strategy_alpha" in view.selection_notice.text()
+    assert not view.select_button.isEnabled()
+    view.search_edit.clear()
+    view.select_button.click()
+    assert requested == [("strategy_alpha", "1.0.0", "saved-three", {"entry_confirm_sessions": 3})]
     assert service.write_calls == 0

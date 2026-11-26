@@ -3,7 +3,7 @@ Pandas DataFrame 的 Qt Model
 提供排序、欄位隱藏、filter/search 等功能
 """
 
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from decimal import Decimal, InvalidOperation
 import math
 from PySide6.QtCore import QAbstractTableModel, Qt, QModelIndex, Signal
@@ -28,6 +28,7 @@ class PandasTableModel(QAbstractTableModel):
         decimal_places_by_column: Optional[Mapping[str, int]] = None,
         market_direction_columns: Optional[set[str]] = None,
         market_direction_value_columns: Optional[Mapping[str, str]] = None,
+        sort_key: Callable[[str, Any], Any] | None = None,
     ):
         """初始化 Model
         
@@ -42,6 +43,7 @@ class PandasTableModel(QAbstractTableModel):
         self._original_dataframe = dataframe.copy()  # 保存原始數據用於重置
         self._sort_column = -1
         self._sort_order = Qt.AscendingOrder
+        self._sort_key = sort_key
         self._visible_columns = list(dataframe.columns)  # 可見欄位列表
         self._column_positions_by_name = self._build_column_positions(
             self._dataframe.columns
@@ -323,10 +325,14 @@ class PandasTableModel(QAbstractTableModel):
         
         # 執行排序
         ascending = (order == Qt.AscendingOrder)
+        sort_key = self._sort_key
         self._dataframe = self._dataframe.sort_values(
             by=col_name,
             ascending=ascending,
-            na_position='last'
+            na_position="last",
+            kind="stable" if sort_key is not None else "quicksort",
+            key=(lambda values: values.map(lambda value: sort_key(str(col_name), value)))
+            if sort_key is not None else None,
         ).reset_index(drop=True)
         
         # 發送數據改變信號

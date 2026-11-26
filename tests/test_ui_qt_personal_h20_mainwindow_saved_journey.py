@@ -359,10 +359,10 @@ def _prepare_saved_h20_mainwindow(
 
 
 def _load_h20_list(app: QApplication, window: MainWindow) -> Any:
-    window.left_navigation.button_for_key("recommendation").click()
+    window.product_shell.activate_route("ml")
     widget = window.personal_h20_research_widget
     panel = window.personal_h20_research_panel
-    window.recommendation_view.result_source_tabs.setCurrentWidget(panel)
+    assert window.recommendation_view.result_source_tabs.currentWidget() is panel
     _wait_for(
         app,
         lambda: getattr(window, "_personal_h20_cohort_worker", None) is None
@@ -467,12 +467,14 @@ def test_actual_mainwindow_h20_double_click_summary_return_recheck_and_source_dr
         assert widget.table.item(selected_row, 0).text() == "2382"
         assert widget.table.item(selected_row, 0).data(Qt.ItemDataRole.UserRole) == selection
         assert widget.research_button.isEnabled()
+        assert window.product_shell.route_id == "ml"
+        assert window.recommendation_view.result_source_tabs.currentWidget() is window.personal_h20_research_panel
 
         # 明確重新核驗會重讀完整 cohort；在第二次 cohort operation 的 finish
         # source verifier 前改變 synthetic snapshot bytes，整體 view 必須拒絕發布。
         mode["drift_cohort_operation_number"] = int(mode.get("_cohort_operation_count", 0)) + 1
         mode["drift_cohort_finish_source"] = True
-        window.left_navigation.button_for_key("stock_research").click()
+        window._select_main_workspace("stock_research")
         app.processEvents()
         assert workspace.personal_h20_saved_recheck_button.isEnabled()
         workspace.personal_h20_saved_recheck_button.click()
@@ -728,7 +730,7 @@ def test_actual_mainwindow_h20_loading_is_visible_singleflight_and_reports_exact
     try:
         window.show()
         app.processEvents()
-        window.left_navigation.button_for_key("recommendation").click()
+        window.product_shell.activate_route("screener")
         app.processEvents()
 
         recommendation = window.recommendation_view
@@ -737,19 +739,9 @@ def test_actual_mainwindow_h20_loading_is_visible_singleflight_and_reports_exact
         widget = window.personal_h20_research_widget
         scroll = recommendation.result_scroll
         widget.setMinimumHeight(max(widget.minimumHeight(), scroll.viewport().height() * 2))
-        tabs.setCurrentIndex(0)
-        app.processEvents()
-        assert scroll.verticalScrollBar().maximum() > 0
-        scroll.verticalScrollBar().setValue(scroll.verticalScrollBar().maximum())
-        app.processEvents()
-        assert scroll.verticalScrollBar().value() == scroll.verticalScrollBar().maximum()
         tab_index = tabs.indexOf(panel)
         assert tab_index >= 0
-        QTest.mouseClick(
-            tabs.tabBar(),
-            Qt.MouseButton.LeftButton,
-            pos=tabs.tabBar().tabRect(tab_index).center(),
-        )
+        window.product_shell.activate_route("ml")
 
         _wait_for(app, entered.is_set)
         worker = getattr(window, "_personal_h20_cohort_worker", None)
@@ -771,9 +763,9 @@ def test_actual_mainwindow_h20_loading_is_visible_singleflight_and_reports_exact
         # 真實重新切回 H20 會再次觸發 tab handler；它必須沿用唯一進行中的讀取。
         scroll.verticalScrollBar().setValue(scroll.verticalScrollBar().maximum())
         assert scroll.verticalScrollBar().maximum() > 0
-        tabs.setCurrentIndex(0)
+        window.product_shell.activate_route("screener")
         app.processEvents()
-        tabs.setCurrentWidget(panel)
+        window.product_shell.activate_route("ml")
         app.processEvents()
         assert getattr(window, "_personal_h20_cohort_worker", None) is worker
         assert mode.get("_cohort_operation_count") == 1
@@ -1136,6 +1128,9 @@ def test_actual_mainwindow_h20_full_error_and_cancel_preserve_selected_row_and_s
             f"raw pin {previous_cohort.manifest_sha256}"
         )
         assert str(previous_cohort.manifest_path) in expected_scope_text
+        if widget.scope_section.is_collapsed():
+            widget.scope_section.toggle_button.click()
+            app.processEvents()
         assert window.recommendation_view.ensure_result_widget_visible(widget.scope_text)
         scope_scroll_maximum = assert_readable_end(
             widget.scope_text,

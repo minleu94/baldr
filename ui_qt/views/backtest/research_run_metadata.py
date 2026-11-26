@@ -402,6 +402,17 @@ def build_single_backtest_metadata(
 ) -> ResearchRunMetadataDTO:
     metrics = single_backtest_metrics(report)
     manifest = execution_manifest(details, {})
+    # 新的明確保存沿既有 manifest 容器保留原引擎成交觀測；舊 run 不重寫。
+    fills = details.get("execution_summary")
+    fill_count = fills.get("trade_count") if isinstance(fills, dict) else None
+    if type(fill_count) is int and fill_count >= 0:
+        saved_fills = manifest.get("execution_summary", {})
+        if not isinstance(saved_fills, dict) or (
+            "trade_count" in saved_fills
+            and (type(saved_fills["trade_count"]) is not int or saved_fills["trade_count"] != fill_count)
+        ):
+            raise ValueError("同次結果的原成交觀測宣告不一致。")
+        manifest["execution_summary"] = {**saved_fills, "trade_count": fill_count}
     execution = manifest.get("single_backtest_rule_execution")
     is_w_bottom = isinstance(execution, dict) and execution.get("schema") == "single-backtest-w-bottom-execution.v1"
     if is_w_bottom:
@@ -435,7 +446,7 @@ def build_single_backtest_metadata(
     }
     # Keep the legacy unversioned hash stable.  New versioned execution
     # metadata binds its manifest (contract/status/assumptions) into the hash.
-    if any(key in manifest for key in ("execution_contract", "run_status", "execution_assumptions")):
+    if any(key in manifest for key in ("execution_contract", "run_status", "execution_assumptions", "execution_summary")):
         payload["data_manifest"] = manifest
     payload_hash = research_payload_hash(payload)
     metadata = ResearchRunMetadataDTO(

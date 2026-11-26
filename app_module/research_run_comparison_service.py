@@ -25,6 +25,21 @@ class ComparabilityStatus(str, Enum):
 class ComparabilityResult:
     status: ComparabilityStatus
     reasons: list[str] = field(default_factory=list)
+    condition_states: tuple[str, ...] = ()
+    quality_limited: bool = False
+    conditions_incomplete: bool = False
+    has_blocking_difference: bool = False
+
+    @property
+    def condition_state(self) -> str:
+        """保留既有治理狀態，同時揭示原條件三態。"""
+        different = "不同" in self.condition_states
+        missing = "未核齊" in self.condition_states or self.quality_limited or self.conditions_incomplete
+        if different:
+            return "不同（另有未核齊）" if missing else "不同"
+        if missing or self.status != ComparabilityStatus.COMPARABLE:
+            return "未核齊"
+        return "相同"
 
 
 @dataclass(frozen=True)
@@ -42,6 +57,100 @@ COMPARABILITY_REASON_LABELS = {
     "date range differs": "日期區間不同",
     "cost model differs": "交易成本模型不同",
 }
+
+
+@dataclass(frozen=True)
+class CostConflict:
+    raw: Decimal
+    stored: Decimal
+
+    def __str__(self) -> str:
+        return f"原值 {self.raw}；保存值 {self.stored}（不一致）"
+
+
+def _known_condition_values(values: list[Any]) -> list[Any]:
+    return [value for value in values if value is not None and not isinstance(value, CostConflict) and not (
+        isinstance(value, str) and value.strip().casefold() in {"", "unknown", "未知", "not_provided"}
+    ) and value != {} and value != ()]
+
+
+def condition_has_missing(values: list[Any]) -> bool:
+    return len(_known_condition_values(values)) != len(values)
+
+
+def condition_state(values: list[Any]) -> str:
+    """以已知原值判斷相同、不同或未核齊；差異優先。"""
+    known = _known_condition_values(values)
+    if known and any(value != known[0] for value in known[1:]):
+        return "不同"
+    return "未核齊" if len(known) != len(values) else "相同"
+
+
+def _cost_condition_value(run: ResearchRunMetadataDTO, field: str, original: str) -> Decimal | CostConflict | None:
+    stored = getattr(run, field)
+    raw = run.original_input.get("raw_params")
+    if isinstance(raw, dict) and raw.get(original) is not None:
+        try:
+            value = Decimal(str(raw[original]))
+            if not value.is_finite():
+                return None
+            expected = int((value * Decimal("100")).to_integral_value(rounding=ROUND_HALF_UP))
+            if expected != stored:
+                return CostConflict(value, Decimal(stored).scaleb(-2))
+            return value
+        except (ArithmeticError, ValueError):
+            return None
+    if stored == 0:
+        return None
+    return Decimal(stored).scaleb(-2)
+
+
+def known_cost(run: ResearchRunMetadataDTO, field: str, original: str) -> Decimal | None:
+    value = _cost_condition_value(run, field, original)
+    return value if isinstance(value, Decimal) else None
+
+
+def comparison_conditions(runs: list[ResearchRunMetadataDTO]) -> list[tuple[str, list[Any]]]:
+    """供服務與畫面共用同一批原條件及原值。"""
+    rows: list[tuple[str, list[Any]]] = [
+        ("start_date", [run.start_date for run in runs]),
+        ("end_date", [run.end_date for run in runs]),
+        ("universe", [tuple(sorted(str(code) for code in run.universe)) for run in runs]),
+        ("data_fingerprint", [run.data_fingerprint for run in runs]),
+        ("data_cutoff_date", [run.data_cutoff_date for run in runs]),
+        ("execution_price", [run.execution_price for run in runs]),
+        ("execution_contract", [run.execution_contract if run.execution_contract != "unversioned" else None for run in runs]),
+        ("sizing_mode", [run.sizing_mode for run in runs]),
+        ("execution_assumptions", [run.data_manifest.get("execution_assumptions") for run in runs]),
+        ("capital", [_cost_condition_value(run, "capital_cents", "capital") for run in runs]),
+        ("fee_bps", [_cost_condition_value(run, "fee_bp_x100", "fee_bps") for run in runs]),
+        ("slippage_bps", [_cost_condition_value(run, "slippage_bp_x100", "slippage_bps") for run in runs]),
+        ("stop_loss_bp", [run.stop_loss_bp if run.stop_loss_bp is not None else "未設定" for run in runs]),
+        ("take_profit_bp", [run.take_profit_bp if run.take_profit_bp is not None else "未設定" for run in runs]),
+    ]
+    for key in ("source_quality", "data_quality", "run_status", "price_input_preparation"):
+        rows.append((key, [run.data_manifest.get(key) for run in runs]))
+    raw_inputs = [run.original_input.get("raw_params") for run in runs]
+    for key in ("fixed_amount", "risk_pct", "max_positions", "position_sizing", "allow_pyramid", "allow_reentry", "reentry_cooldown_days", "enable_limit", "enable_volume", "max_participation", "stop_loss_atr_mult", "take_profit_atr_mult"):
+        if any(isinstance(raw, dict) and key in raw for raw in raw_inputs):
+            rows.append((key, [raw.get(key) if isinstance(raw, dict) else None for raw in raw_inputs]))
+
+    def flatten(value: dict[str, Any], prefix: str = "") -> dict[str, Any]:
+        result: dict[str, Any] = {}
+        for key, item in value.items():
+            name = f"{prefix}.{key}" if prefix else str(key)
+            if isinstance(item, dict):
+                result.update(flatten(item, name))
+            else:
+                result[name] = item
+        return result
+
+    assumptions = [flatten(value) if isinstance(value := run.data_manifest.get("execution_assumptions"), dict) else {} for run in runs]
+    for key in sorted({key for values in assumptions for key in values}):
+        rows.append((f"運算假設 · {key}", [values.get(key) for values in assumptions]))
+    for key in sorted({key for run in runs for key in run.normalized_params}):
+        rows.append((key, [run.normalized_params.get(key) for run in runs]))
+    return rows
 
 
 class ResearchRunComparisonService:
@@ -68,21 +177,73 @@ class ResearchRunComparisonService:
                or run.metrics.get("status", "completed") != "completed" for run in runs):
             return ComparabilityResult(ComparabilityStatus.INCOMPATIBLE, ["研究未完整完成；不可排名"])
         if len(runs) < 2:
-            return ComparabilityResult(ComparabilityStatus.COMPARABLE, [])
+            return ComparabilityResult(ComparabilityStatus.CAUTION, ["至少需要兩筆研究才能核對條件"], ("未核齊",))
+
+        if len({run.run_type for run in runs}) > 1:
+            return ComparabilityResult(ComparabilityStatus.INCOMPATIBLE, ["研究類型不同"], ("不同",))
 
         baseline = runs[0]
         incompatible_reasons = self._incompatible_reasons(baseline, runs[1:])
-        if incompatible_reasons:
-            return ComparabilityResult(
-                ComparabilityStatus.INCOMPATIBLE,
-                incompatible_reasons,
-            )
-
+        for label, identity_values in (
+            ("資料指紋不同", [run.data_fingerprint for run in runs]),
+            ("成交假設不同", [run.execution_price for run in runs]),
+            ("部位 sizing 模式不同", [run.sizing_mode for run in runs]),
+        ):
+            if condition_state(identity_values) == "不同" and label not in incompatible_reasons:
+                incompatible_reasons.append(label)
         caution_reasons = self._caution_reasons(baseline, runs[1:])
+        fields: list[tuple[str, list[Any]]] = [
+            ("資料指紋", [run.data_fingerprint for run in runs]),
+            ("成交假設", [run.execution_price for run in runs]),
+            ("部位配置", [run.sizing_mode for run in runs]),
+            ("日期區間", [(run.start_date, run.end_date) if run.start_date and run.end_date else None for run in runs]),
+            ("股票池", [tuple(sorted(str(item) for item in run.universe)) for run in runs]),
+            ("原本金", [known_cost(run, "capital_cents", "capital") for run in runs]),
+            ("手續費", [known_cost(run, "fee_bp_x100", "fee_bps") for run in runs]),
+            ("滑價", [known_cost(run, "slippage_bp_x100", "slippage_bps") for run in runs]),
+            ("來源品質", [run.data_manifest.get("source_quality") for run in runs]),
+            ("資料品質", [run.data_manifest.get("data_quality") for run in runs]),
+            ("資料截至日", [run.data_cutoff_date for run in runs]),
+        ]
+        quality_limited = False
+        for label, values in fields:
+            state = condition_state(values)
+            if state == "未核齊":
+                caution_reasons.append(f"{label}未核齊")
+            elif state == "不同" and label in {"來源品質", "資料品質", "資料截至日"}:
+                caution_reasons.append(f"{label}不同")
+        for label, values in fields:
+            if label not in {"來源品質", "資料品質"}:
+                continue
+            if any(isinstance(value, str) and value.strip().casefold() in {
+                "degraded", "estimated", "missing", "invalid", "failed", "unavailable", "fail"
+            } for value in values):
+                quality_limited = True
+                caution_reasons.append(f"{label}受限")
+        conditions = comparison_conditions(runs)
+        states = tuple(condition_state(values) for _, values in conditions)
+        keyed_states = [(key, state) for (key, _), state in zip(conditions, states)]
+        missing = any(condition_has_missing(values) for _, values in conditions)
+        difference_groups = (
+            ("Universe 股票池不同", ("universe",)),
+            ("日期區間不同", ("start_date", "end_date")),
+            ("交易成本模型不同", ("capital", "fee_bps", "slippage_bps", "stop_loss_bp", "take_profit_bp", "execution_assumptions")),
+        )
+        for reason, keys in difference_groups:
+            if any(key in keys and state == "不同" for key, state in keyed_states) and reason not in caution_reasons:
+                caution_reasons.append(reason)
+        blocking_keys = {key for _, keys in difference_groups for key in keys}
+        blocking = quality_limited or any(key in blocking_keys | {"source_quality", "data_quality"} and state == "不同" for key, state in keyed_states)
+        blocking = blocking or any(key.startswith("運算假設 · ") and state == "不同" for key, state in keyed_states)
+        for (key, values), state in zip(conditions, states):
+            if state != "相同":
+                caution_reasons.append(f"原條件 {key}{state}")
+        if incompatible_reasons:
+            return ComparabilityResult(ComparabilityStatus.INCOMPATIBLE, incompatible_reasons + caution_reasons, states, quality_limited, missing, blocking)
         if caution_reasons:
-            return ComparabilityResult(ComparabilityStatus.CAUTION, caution_reasons)
+            return ComparabilityResult(ComparabilityStatus.CAUTION, caution_reasons, states, quality_limited, missing, blocking)
 
-        return ComparabilityResult(ComparabilityStatus.COMPARABLE, [])
+        return ComparabilityResult(ComparabilityStatus.COMPARABLE, [], states, quality_limited, missing, blocking)
 
     def build_normalized_equity(
         self, equity_by_run: dict[str, pd.DataFrame], *,
@@ -137,16 +298,17 @@ class ResearchRunComparisonService:
         checks = [
             (
                 "data fingerprint differs",
-                lambda run: run.data_fingerprint != baseline.data_fingerprint,
+                lambda run: condition_state([run.data_fingerprint, baseline.data_fingerprint]) == "不同",
             ),
             (
                 "execution price differs",
-                lambda run: run.execution_price != baseline.execution_price
-                or run.execution_contract != baseline.execution_contract,
+                lambda run: condition_state([run.execution_price, baseline.execution_price]) == "不同"
+                or condition_state([run.execution_contract if run.execution_contract != "unversioned" else None,
+                                    baseline.execution_contract if baseline.execution_contract != "unversioned" else None]) == "不同",
             ),
             (
                 "sizing mode differs",
-                lambda run: run.sizing_mode != baseline.sizing_mode,
+                lambda run: condition_state([run.sizing_mode, baseline.sizing_mode]) == "不同",
             ),
         ]
         return self._ordered_reasons(runs, checks)
@@ -157,36 +319,22 @@ class ResearchRunComparisonService:
         runs: list[ResearchRunMetadataDTO],
     ) -> list[str]:
         baseline_universe = sorted(str(item) for item in baseline.universe)
-        baseline_cost = (
-            baseline.capital_cents,
-            baseline.fee_bp_x100,
-            baseline.slippage_bp_x100,
-            baseline.stop_loss_bp,
-            baseline.take_profit_bp,
-            baseline.data_manifest.get("execution_assumptions", {}),
-        )
         checks = [
             (
                 "universe differs",
-                lambda run: sorted(str(item) for item in run.universe)
-                != baseline_universe,
+                lambda run: condition_state([tuple(sorted(str(item) for item in run.universe)), tuple(baseline_universe)]) == "不同",
             ),
             (
                 "date range differs",
-                lambda run: (run.start_date, run.end_date)
-                != (baseline.start_date, baseline.end_date),
+                lambda run: condition_state([(run.start_date, run.end_date) if run.start_date and run.end_date else None,
+                                              (baseline.start_date, baseline.end_date) if baseline.start_date and baseline.end_date else None]) == "不同",
             ),
             (
                 "cost model differs",
-                lambda run: (
-                    run.capital_cents,
-                    run.fee_bp_x100,
-                    run.slippage_bp_x100,
-                    run.stop_loss_bp,
-                    run.take_profit_bp,
-                    run.data_manifest.get("execution_assumptions", {}),
-                )
-                != baseline_cost,
+                lambda run: any(condition_state([known_cost(run, field, original), known_cost(baseline, field, original)]) == "不同"
+                                for field, original in (("capital_cents", "capital"), ("fee_bp_x100", "fee_bps"), ("slippage_bp_x100", "slippage_bps")))
+                or (run.stop_loss_bp, run.take_profit_bp) != (baseline.stop_loss_bp, baseline.take_profit_bp)
+                or condition_state([run.data_manifest.get("execution_assumptions"), baseline.data_manifest.get("execution_assumptions")]) == "不同",
             ),
         ]
         return self._ordered_reasons(runs, checks)

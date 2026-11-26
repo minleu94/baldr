@@ -153,11 +153,13 @@ def test_empty_optimization_result_clears_old_summary_table_and_result_state(mon
     label = _Label()
     table = _Table()
     distribution = _Distribution()
+    execution_statuses: list[str] = []
     view = SimpleNamespace(
         execute_btn=_Control(),
         progress_bar=_Control(),
         progress_label=_Control(),
         config_panel=SimpleNamespace(cancel_btn=None),
+        _set_execution_status=lambda text: execution_statuses.append(text),
         current_optimization_results=["舊結果"],
         optimization_stability_summary="舊摘要 DTO",
         optimization_model="舊模型",
@@ -167,6 +169,8 @@ def test_empty_optimization_result_clears_old_summary_table_and_result_state(mon
     )
 
     BacktestView._on_optimization_finished(view, [])
+
+    assert execution_statuses == ["參數掃描完成｜顯示原始結果"]
 
     assert view.current_optimization_results == []
     assert view.optimization_stability_summary is None

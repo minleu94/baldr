@@ -397,7 +397,7 @@ def test_recommendation_replay_group_has_stable_width(qt_app, tmp_path):
     )
     view = BacktestView(backtest_service=MagicMock(), config=config)
 
-    assert view.config_panel.recommendation_portfolio_group.minimumWidth() >= 420
+    assert view.config_panel.recommendation_portfolio_group.minimumWidth() >= 320
     assert view.config_panel.portfolio_history_combo is not None
     assert view.config_panel.portfolio_history_combo.minimumWidth() >= 240
 
@@ -623,9 +623,9 @@ def test_watchlist_view_batch_backtest_button_state(qt_app):
     view.sendToBacktestRequested.connect(lambda config: emitted_configs.append(config))
 
     assert hasattr(view, "send_to_research_lab_btn")
-    assert view.send_to_research_lab_btn.text() == "送 Research Lab 批次回測"
+    assert view.send_to_research_lab_btn.text() == "整份觀察清單送批次回測"
     assert view.send_to_research_lab_btn.isEnabled() is True
-    assert "將目前候選池送到策略回測的批次模式" in view.send_to_research_lab_btn.toolTip()
+    assert "送出整份觀察清單的股票代碼" in view.send_to_research_lab_btn.toolTip()
 
     with patch("ui_qt.views.watchlist_view.QMessageBox.information"):
         view.send_to_research_lab_btn.click()

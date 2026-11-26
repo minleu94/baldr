@@ -27,6 +27,7 @@ class PersonalH20ResearchRow:
     capture_path: str
     capture_sha256: str
     observed_at: str | None = None
+    stock_name: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -126,6 +127,8 @@ def read_personal_h20_research_cohort(
             raise ValueError("personal_h20_research_duplicate_capture_identity")
     rows: list[PersonalH20ResearchRow] = []
     for pin in pins:
+        manifest_name = pin.get("stock_name")
+        stock_name = manifest_name.strip() if isinstance(manifest_name, str) and manifest_name.strip() else None
         try:
             capture = prediction_reader(pin["path"], root=store, expected_sha256=pin["raw_sha256"])
         except InterruptedError:
@@ -133,16 +136,22 @@ def read_personal_h20_research_cohort(
         except Exception as exc:
             # 缺件／public reader 拒絕仍保留原成員與 pins，不拿舊值補未知。
             rows.append(PersonalH20ResearchRow(pin["symbol"], "unknown", str(exc)[:300], None,
-                decision, None, None, pin["sample_id"], pin["prediction_id"], pin["path"], pin["raw_sha256"]))
+                decision, None, None, pin["sample_id"], pin["prediction_id"], pin["path"], pin["raw_sha256"],
+                stock_name=stock_name))
             continue
         evidence = project_personal_h20_product_evidence(capture, stock_code=pin["symbol"],
             expected_candidate_id=candidate, expected_contract_hash=contract)
         if (capture["source_binding"]["cycle_id"] != cycle or evidence.decision_date != decision
                 or evidence.sample_id != pin["sample_id"] or evidence.prediction_id != pin["prediction_id"]):
             raise ValueError("personal_h20_research_original_capture_scope_mismatch")
+        capture_name = capture.get("stock_name")
+        if isinstance(capture_name, str) and capture_name.strip():
+            capture_name = capture_name.strip()
+            stock_name = capture_name if stock_name in (None, capture_name) else None
         rows.append(PersonalH20ResearchRow(pin["symbol"], "available", evidence.reason,
             evidence.gross_return_bp, decision, evidence.source_date, evidence.feature_date,
-            pin["sample_id"], pin["prediction_id"], pin["path"], pin["raw_sha256"], evidence.observed_at))
+            pin["sample_id"], pin["prediction_id"], pin["path"], pin["raw_sha256"], evidence.observed_at,
+            stock_name=stock_name))
     if (_manifest_bytes(file, store, expected_sha256) != raw
             or _stat_stability_key(file.stat()) != original_stat):
         raise ValueError("personal_h20_research_manifest_changed_during_read")

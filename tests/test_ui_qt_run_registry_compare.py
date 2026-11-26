@@ -9,7 +9,6 @@ import pandas as pd
 import pytest
 from PySide6.QtWidgets import QApplication, QLabel
 from PySide6.QtCore import Qt
-from PySide6.QtTest import QTest
 
 from app_module.research_run_dtos import ResearchRunMetadataDTO
 from ui_qt.views.backtest_view import BacktestView
@@ -40,7 +39,7 @@ def test_basic_pair_original_details_and_source_disclosure_clear_with_selection(
         deadline = time.monotonic() + 10
         while widget._basic_pair_worker is not None and time.monotonic() < deadline:
             qt_app.processEvents()
-            QTest.qWait(10)
+            time.sleep(0.01)
         assert widget._basic_pair_worker is None
     wait_worker()
     result = widget._basic_pair_result
@@ -73,6 +72,15 @@ def qt_app():
     return instance
 
 
+def _compare_and_wait(widget, app):
+    widget.compare_selected_runs()
+    deadline = time.monotonic() + 10
+    while widget._comparison_workers and time.monotonic() < deadline:
+        app.processEvents()
+        time.sleep(0.01)
+    assert not widget._comparison_workers
+
+
 def _metadata(run_id: str, **overrides) -> ResearchRunMetadataDTO:
     values = {
         "run_id": run_id,
@@ -82,7 +90,9 @@ def _metadata(run_id: str, **overrides) -> ResearchRunMetadataDTO:
         "universe": ["2330", "2317"],
         "start_date": "2026-01-02",
         "end_date": "2026-01-08",
+        "data_cutoff_date": "2026-01-08",
         "data_fingerprint": "sha256:data",
+        "data_manifest": {"source_quality": "observed", "data_quality": "observed", "price_input_preparation": "verified", "execution_assumptions": {"fill": "next_open"}, "execution_contract": "next-session-open.v2", "run_status": "completed"},
         "capital_cents": 1_000_000_00,
         "fee_bp_x100": 1425,
         "slippage_bp_x100": 500,
@@ -193,9 +203,9 @@ def test_batch_stock_generic_comparison_clears_saved_performance(qt_app):
     widget.run_list.item(0).setSelected(True)
     widget.run_list.item(1).setSelected(True)
 
-    widget.compare_selected_runs()
+    _compare_and_wait(widget, qt_app)
 
-    assert "不可直接比較" in widget.comparability_badge.text()
+    assert widget.comparability_badge.text().startswith("績效比較已阻擋")
     assert "歷史 PIT" in widget.comparability_badge.text()
     assert widget.metrics_table.model().rowCount() == 0
     assert widget.normalized_equity_table.isHidden()
@@ -285,7 +295,7 @@ def test_registry_selection_preview_matches_comparison_aliases_across_pages(qt_a
     assert f"A：{long_run_name}｜單股回測｜baseline_score｜run_id：run-a" in widget.selection_preview_label.toolTip()
     assert "B：run-b｜單股回測｜baseline_score｜run_id：run-b" in widget.selection_preview_label.toolTip()
 
-    widget.compare_selected_runs()
+    _compare_and_wait(widget, qt_app)
 
     result_summary = widget.selected_runs_label.text()
     assert f"A：{long_run_name}｜單股回測｜baseline_score" in result_summary
@@ -313,7 +323,7 @@ def test_registry_selection_preview_marks_previous_comparison_after_filter_and_r
         item = widget.run_list.item(index)
         item.setSelected(item.data(Qt.ItemDataRole.UserRole) in {"run-a", "run-b"})
 
-    widget.compare_selected_runs()
+    _compare_and_wait(widget, qt_app)
     widget.strategy_filter.setText("profile-a")
 
     assert widget.selected_run_ids() == []
@@ -343,7 +353,7 @@ def test_registry_load_failure_clears_previous_result_identity(qt_app):
         item = widget.run_list.item(index)
         item.setSelected(item.data(Qt.ItemDataRole.UserRole) in {"run-a", "run-b"})
 
-    widget.compare_selected_runs()
+    _compare_and_wait(widget, qt_app)
     assert widget.metrics_table.model().rowCount() > 0
     assert "比較代號：" in widget.selected_runs_label.text()
 
@@ -361,7 +371,7 @@ def test_registry_load_failure_clears_previous_result_identity(qt_app):
         return original_load_run_data(run_id)
 
     service.load_run_data = fail_loading_c
-    widget.compare_selected_runs()
+    _compare_and_wait(widget, qt_app)
 
     assert widget.metrics_table.model().rowCount() == 0
     assert widget.params_diff_table.model().rowCount() == 0
@@ -433,12 +443,15 @@ def test_registry_compare_widget_renders_badge_diff_metrics_and_saved_benchmark(
     widget.run_list.item(0).setSelected(True)
     widget.run_list.item(1).setSelected(True)
 
-    widget.compare_selected_runs()
+    _compare_and_wait(widget, qt_app)
 
     assert not widget.comparison_results_container.isHidden()
-    assert "保存條件相同（績效資格另核）" in widget.comparability_badge.text()
+    assert "保存條件：不同" in widget.comparability_badge.text()
+    assert "buy_score不同" in widget.comparability_badge.text()
     assert widget.params_diff_table.model().rowCount() >= 1
-    assert widget.metrics_table.model().rowCount() == 2
+    assert set(widget.metrics_table.model().getDataFrame()["key"]) >= {
+        "sharpe_ratio", "execution_fill_count", "fee_bps", "slippage_bps", "terminal_position",
+    }
     assert widget.regime_table.model().rowCount() == 2
     assert widget.benchmark_table.model().rowCount() == 2
     assert widget.normalized_equity_table.model().rowCount() == 4
@@ -474,9 +487,9 @@ def test_registry_compare_replay_does_not_show_generic_performance_comparison(qt
     assert widget.compare_button.isEnabled() is False
     assert "固定日曆版本" in widget.selection_hint_label.text()
 
-    widget.compare_selected_runs()
+    _compare_and_wait(widget, qt_app)
 
-    assert "不可直接比較" in widget.comparability_badge.text()
+    assert widget.comparability_badge.text().startswith("績效比較已阻擋")
     assert "比較完整期間" in widget.comparability_badge.text()
     assert widget.params_diff_table.model().rowCount() >= 1
     assert widget.metrics_table.model().rowCount() == 0
@@ -507,7 +520,7 @@ def test_registry_compare_widget_shows_empty_normalized_equity_message(qt_app):
     widget.refresh_runs()
     widget.run_list.item(0).setSelected(True)
     widget.run_list.item(1).setSelected(True)
-    widget.compare_selected_runs()
+    _compare_and_wait(widget, qt_app)
 
     assert "沒有共同日期可標準化比較" in widget.normalized_equity_empty_label.text()
 
@@ -520,21 +533,59 @@ def test_registry_single_stock_cost_or_period_difference_hides_saved_metrics(qt_
     widget.refresh_runs()
     widget.run_list.item(0).setSelected(True)
     widget.run_list.item(1).setSelected(True)
-    widget.compare_selected_runs()
+    _compare_and_wait(widget, qt_app)
     assert widget.metrics_summary_table.isHidden() is False
 
     service.runs[1] = replace(service.runs[1], fee_bp_x100=service.runs[1].fee_bp_x100 + 1)
-    widget.compare_selected_runs()
+    widget.refresh_runs()
+    _compare_and_wait(widget, qt_app)
     assert "交易成本模型不同" in widget.comparability_badge.text()
     assert widget.metrics_summary_table.isHidden()
     assert widget.normalized_equity_table.model().rowCount() == 0
 
     service.runs[1] = replace(service.runs[0], run_id="run-b", end_date="2026-01-09")
-    widget.compare_selected_runs()
+    widget.refresh_runs()
+    _compare_and_wait(widget, qt_app)
     assert "日期區間不同" in widget.comparability_badge.text()
     assert widget.metrics_summary_table.isHidden()
 
 
+def test_three_selected_runs_block_cost_difference_even_when_first_cost_unknown(qt_app):
+    from dataclasses import replace
+
+    service = FakeResearchRunService()
+    base = service.runs[0]
+    service.runs = [
+        replace(base, run_id="run-a", fee_bp_x100=0, original_input={}),
+        replace(base, run_id="run-b", fee_bp_x100=0, original_input={"raw_params": {"fee_bps": 0}}),
+        replace(base, run_id="run-c", fee_bp_x100=100, original_input={"raw_params": {"fee_bps": 1}}),
+    ]
+    widget = RunRegistryCompareWidget(service, page_size=10)
+    widget.refresh_runs()
+    widget.run_list.selectAll()
+    _compare_and_wait(widget, qt_app)
+    assert "不同（另有未核齊）" in widget.comparability_badge.text()
+    assert "交易成本模型不同" in widget.comparability_badge.text()
+    frame = widget.params_diff_table.model().getDataFrame().set_index("parameter")
+    assert frame.loc["fee_bps", "狀態"] == "● 有差異（原值未齊）"
+    assert widget.metrics_summary_table.isHidden()
+    assert widget.normalized_equity_table.model().rowCount() == 0
+
+
+def test_conflicting_cost_originals_show_both_values_and_cannot_claim_equal(qt_app):
+    from dataclasses import replace
+
+    service = FakeResearchRunService()
+    service.runs = [replace(service.runs[index], fee_bp_x100=100 * (index + 1), original_input={"raw_params": {"fee_bps": 0}}) for index in range(2)]
+    widget = RunRegistryCompareWidget(service, page_size=10)
+    widget.refresh_runs()
+    widget.run_list.selectAll()
+    _compare_and_wait(widget, qt_app)
+    assert "未核齊" in widget.comparability_badge.text()
+    frame = widget.params_diff_table.model().getDataFrame().set_index("parameter")
+    assert frame.loc["fee_bps", "狀態"] == "？原值未齊"
+    assert "原值 0；保存值 1.00" in str(frame.loc["fee_bps", "run-a"])
+    assert "原值 0；保存值 2.00" in str(frame.loc["fee_bps", "run-b"])
 def test_registry_compare_widget_refreshes_on_first_show(qt_app):
     widget = RunRegistryCompareWidget(FakeResearchRunService(), page_size=10)
     widget.refresh_runs_async = MagicMock()
@@ -575,7 +626,7 @@ def _wait_for_run_list(widget, qt_app, timeout=5):
     deadline = time.monotonic() + timeout
     while (widget._run_list_loading or widget._run_list_workers) and time.monotonic() < deadline:
         qt_app.processEvents()
-        QTest.qWait(10)
+        time.sleep(0.01)
     qt_app.processEvents()
     assert not widget._run_list_loading
     assert not widget._run_list_workers
@@ -677,7 +728,7 @@ def test_registry_async_refresh_rejects_cancelled_stale_result(qt_app):
             or not widget._all_runs
         ) and time.monotonic() < deadline:
             qt_app.processEvents()
-            QTest.qWait(10)
+            time.sleep(0.01)
         assert [run.run_id for run in widget._all_runs] == ["fresh"]
     finally:
         release_first.set()
@@ -720,11 +771,14 @@ def test_registry_compare_blocks_mixed_versions_and_clears_previous_results(qt_a
     widget.refresh_runs()
     widget.run_list.item(0).setSelected(True)
     widget.run_list.item(1).setSelected(True)
-    widget.compare_selected_runs()
-    assert widget.metrics_table.model().rowCount() == 2
+    _compare_and_wait(widget, qt_app)
+    assert set(widget.metrics_table.model().getDataFrame()["key"]) >= {
+        "sharpe_ratio", "execution_fill_count", "fee_bps", "slippage_bps", "terminal_position",
+    }
     service.runs[0] = replace(service.runs[0], execution_price="next-session-open.v2")
     service.runs[1] = replace(service.runs[1], execution_price="legacy-same-day-close.v1")
-    widget.compare_selected_runs()
+    widget.refresh_runs()
+    _compare_and_wait(widget, qt_app)
     assert widget.metrics_table.model().rowCount() == 0
     assert widget.normalized_equity_table.model().rowCount() == 0
     assert "績效／權益比較已停止" in widget.normalized_equity_empty_label.text()
@@ -739,7 +793,7 @@ def test_registry_compare_reports_corruption_without_implicit_repair(qt_app):
     widget.refresh_runs()
     widget.run_list.item(0).setSelected(True)
     widget.run_list.item(1).setSelected(True)
-    widget.compare_selected_runs()
+    _compare_and_wait(widget, qt_app)
     assert "未進行修復或重算" in widget.normalized_equity_empty_label.text()
     assert widget.metrics_table.model().rowCount() == 0
 
@@ -750,19 +804,89 @@ def test_registry_compare_clears_prior_metrics_when_saved_equity_has_duplicate_d
     widget.refresh_runs()
     widget.run_list.item(0).setSelected(True)
     widget.run_list.item(1).setSelected(True)
-    widget.compare_selected_runs()
-    assert widget.metrics_table.model().rowCount() == 2
+    _compare_and_wait(widget, qt_app)
+    assert set(widget.metrics_table.model().getDataFrame()["key"]) >= {
+        "sharpe_ratio", "execution_fill_count", "fee_bps", "slippage_bps", "terminal_position",
+    }
 
     original = pd.DataFrame({
         "日期": ["2026-01-02", "2026-01-02"],
         "portfolio_value": [2000, 2100],
     })
     service.data["run-b"] = original.copy(deep=True)
-    widget.compare_selected_runs()
+    _compare_and_wait(widget, qt_app)
 
-    assert "不可直接比較" in widget.comparability_badge.text()
+    assert widget.comparability_badge.text().startswith("績效比較已阻擋")
     assert "重複日期" in widget.normalized_equity_empty_label.text()
     assert widget.metrics_table.model().rowCount() == 0
     assert widget.metrics_summary_table.isHidden()
     assert widget.normalized_equity_table.model().rowCount() == 0
     pd.testing.assert_frame_equal(service.data["run-b"], original)
+
+
+@pytest.mark.parametrize("invalidate", ["selection", "leave"])
+def test_performance_read_keeps_qt_responsive_and_rejects_retired_read(qt_app, invalidate):
+    from PySide6.QtCore import QTimer
+
+    service = FakeResearchRunService()
+    widget = RunRegistryCompareWidget(service)
+    widget.refresh_runs()
+    widget._loaded_once = True
+    widget.show()
+    widget.run_list.item(0).setSelected(True)
+    widget.run_list.item(1).setSelected(True)
+    read_started, release = threading.Event(), threading.Event()
+    read_thread = []
+    original = service.load_run_data
+
+    def slow_read(run_id):
+        read_thread.append(threading.get_ident())
+        read_started.set()
+        release.wait(timeout=5)
+        return original(run_id)
+
+    service.load_run_data = slow_read
+    callbacks = []
+    QTimer.singleShot(0, lambda: callbacks.append("Qt"))
+    try:
+        widget.compare_selected_runs()
+        assert widget.comparability_badge.text().startswith("比較載入中")
+        assert read_started.wait(timeout=2)
+        qt_app.processEvents()
+        assert callbacks == ["Qt"] and read_thread != [threading.get_ident()]
+        if invalidate == "selection":
+            widget.clear_selection()
+        else:
+            widget.hide()
+        assert widget._comparison_request is None
+    finally:
+        release.set()
+        deadline = time.monotonic() + 5
+        while widget._comparison_workers and time.monotonic() < deadline:
+            qt_app.processEvents()
+            time.sleep(0.01)
+        widget.close()
+    assert not widget._comparison_workers
+    assert widget._last_compared_runs == []
+    assert widget.normalized_equity_table.model().rowCount() == 0
+
+
+def test_comparison_shows_known_fills_and_original_terminal_stock(qt_app):
+    from dataclasses import replace
+
+    service = FakeResearchRunService()
+    service.runs[0] = replace(service.runs[0], data_manifest={"execution_summary": {"trade_count": 3}})
+    service.data["run-a"]["position"] = [0, 1600]
+    widget = RunRegistryCompareWidget(service)
+    widget.refresh_runs()
+    widget.run_list.item(0).setSelected(True)
+    widget.run_list.item(1).setSelected(True)
+    _compare_and_wait(widget, qt_app)
+    table = widget.metrics_summary_table
+    values = {
+        table.item(row, 0).text(): (table.item(row, 1).text(), table.item(row, 2).text())
+        for row in range(table.rowCount())
+    }
+    assert values["實際成交筆數"] == ("3", "未知")
+    assert values["期末未平倉"] == ("有（1,600 股）", "未知")
+    assert values["手續費假設 (bps)"] == ("14.25", "14.25")

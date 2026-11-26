@@ -10,6 +10,7 @@ from PySide6.QtGui import QColor
 
 from decision_module.recommendation.contracts import RecommendationItem
 from ui_qt.models.pandas_table_model import PandasTableModel
+from ui_qt.models.research_table_sort import research_sort_key
 from ui_qt.views.recommendation.presenter import recommendation_item_to_view_row
 from ui_qt.views.recommendation_view import _recommendation_results_table_model
 from ui_qt.theme import MIDNIGHT_ANALYST
@@ -18,6 +19,20 @@ from ui_qt.theme import MIDNIGHT_ANALYST
 def _decimal_model(values: list[object]) -> PandasTableModel:
     frame = pd.DataFrame({"指標分": pd.Series(values, dtype=object)})
     return PandasTableModel(frame, decimal_places_by_column={"指標分": 2})
+
+
+def test_research_sort_preserves_exact_numbers_and_normalizes_calendar_dates() -> None:
+    frame = pd.DataFrame({
+        "代號": ["A", "B", "C", "D"],
+        "金額": ["2.0001", "10.0", "2.0000", None],
+        "來源日": ["20260131", "2025-12-31", "2026-02-01", None],
+    })
+    model = PandasTableModel(frame, sort_key=research_sort_key)
+    model.sort(1, Qt.SortOrder.AscendingOrder)
+    assert model.getDataFrame()["代號"].tolist() == ["C", "A", "B", "D"]
+    assert model.getDataFrame()["金額"].tolist() == ["2.0000", "2.0001", "10.0", None]
+    model.sort(2, Qt.SortOrder.DescendingOrder)
+    assert model.getDataFrame()["代號"].tolist() == ["C", "A", "B", "D"]
 
 
 def test_recommendation_consumer_formats_decimal_only_for_display() -> None:

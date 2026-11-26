@@ -844,7 +844,7 @@ class BacktestResultPanel(QWidget):
         result_layout.addWidget(self.result_interpretation_label)
         
         # 績效摘要
-        summary_group = QGroupBox("實驗摘要")
+        summary_group = QGroupBox("保存與匯出")
         summary_group.setObjectName("backtestExperimentSummary")
         summary_group.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Maximum)
         self.summary_group = summary_group
@@ -860,12 +860,18 @@ class BacktestResultPanel(QWidget):
         self.save_current_result_button.setAccessibleName("保存目前單股回測結果")
         self.save_current_result_button.setEnabled(False)
         self.save_current_result_button.clicked.connect(self.parent_view._save_backtest_result)
+        self.add_to_comparison_button = QPushButton("加入比較籃")
+        self.add_to_comparison_button.setEnabled(False)
+        self.add_to_comparison_button.setToolTip("如尚未保存，先確認保存這筆結果，再帶到績效比較。")
+        self.add_to_comparison_button.clicked.connect(self.parent_view._add_current_run_to_comparison)
         self.save_current_result_status = QLabel("尚無可保存的當次回測結果。")
         self.save_current_result_status.setAccessibleName("目前回測保存狀態")
         self.save_current_result_status.setWordWrap(True)
         save_row.addWidget(self.save_current_result_button)
-        save_row.addWidget(self.save_current_result_status, stretch=1)
+        save_row.addWidget(self.add_to_comparison_button)
+        save_row.addStretch(1)
         summary_layout.addLayout(save_row)
+        summary_layout.addWidget(self.save_current_result_status)
         
         self.summary_text = QTextEdit()
         self.summary_text.setReadOnly(True)
@@ -1299,7 +1305,7 @@ class BacktestResultPanel(QWidget):
         if toggle is None:
             return
         in_charts = self.result_tab_key(index) == "charts"
-        toggle.setVisible(in_charts)
+        toggle.setVisible(in_charts and getattr(self, "_strategy_lab_section", None) != "performance")
         if in_charts:
             self._set_chart_context_expanded(False)
             return
@@ -1325,21 +1331,26 @@ class BacktestResultPanel(QWidget):
 
     def _set_chart_context_controls_visible(self, visible: bool) -> None:
         """顯示研究脈絡控制；各查找群組仍依原勾選狀態呈現。"""
-        for widget in (
-            self.mode_context_label,
-            self.result_purpose_label,
-            self.lookup_label,
-            *(button for button, _group in self._lookup_pairs),
-        ):
-            widget.setVisible(visible)
-        for _button, group in self._lookup_pairs:
+        section = getattr(self, "_strategy_lab_section", None)
+        visible = visible and section != "performance"
+        for widget in (self.mode_context_label, self.result_purpose_label, self.lookup_label):
+            widget.setVisible(visible and section is None)
+        self.lookup_more_button.setVisible(visible)
+        for button, group in self._lookup_pairs:
+            button.setVisible(visible and (
+                section is None or button is self.research_history_button or self.lookup_more_button.isChecked()
+            ))
             group.setVisible(visible and group.isChecked())
+
+    def set_strategy_lab_section(self, section: str) -> None:
+        self._strategy_lab_section = section
+        self._on_result_tab_changed(self.result_tabs.currentIndex())
 
     def _toggle_lookup_group(
         self, active_button: QPushButton, active_group: QGroupBox, checked: bool
     ) -> None:
         """一次只展開一種補充查找，讓結果摘要維持可讀。"""
-        active_group.setVisible(checked)
+        active_group.setVisible(checked and getattr(self, "_strategy_lab_section", None) != "performance")
         active_button.blockSignals(True)
         active_button.setChecked(checked)
         active_button.blockSignals(False)
@@ -1526,6 +1537,7 @@ class BacktestResultPanel(QWidget):
             f"padding: 8px; color: {MIDNIGHT_ANALYST.text_secondary}; background: {MIDNIGHT_ANALYST.surface_2}; "
             f"border: 1px solid {MIDNIGHT_ANALYST.border}; border-left: 4px solid {MIDNIGHT_ANALYST.info};"
         )
+        self.registry_promotion_banner = registry_banner
         registry_container = QWidget()
         registry_layout = QVBoxLayout(registry_container)
         registry_layout.addWidget(registry_banner)
@@ -1542,11 +1554,25 @@ class BacktestResultPanel(QWidget):
         self.set_research_mode(self._research_mode_id)
         return self.run_registry_compare_widget
 
+    def set_strategy_lab_comparison_layout(self) -> None:
+        widget = getattr(self, "run_registry_compare_widget", None)
+        if widget is None or widget.property("strategyLabProductLayout"):
+            return
+        widget.use_product_layout()
+        container = widget.parentWidget()
+        if container is not None:
+            layout = container.layout()
+            layout.setContentsMargins(0, 0, 0, 0)
+            layout.insertWidget(0, widget)
+        self.registry_promotion_banner.hide()
+
     def _open_basic_pair_detail(self, selected: object) -> None:
         self.parent_view._open_research_history_result(selected)
         self.return_basic_pair_button.show()
 
     def _return_to_basic_pair(self) -> None:
+        if getattr(self.parent_view, "_product_section", None) is not None:
+            self.parent_view.returnToComparisonRequested.emit()
         self.set_research_mode("single_stock")
         self.focus_result_tab("registry")
         if self.run_registry_compare_widget is not None:

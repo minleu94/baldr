@@ -50,6 +50,38 @@ def test_complete_table_integer_sort_exact_request_and_two_refreshes(tmp_path):
     qt.processEvents()
 
 
+def test_h20_filter_and_sort_keep_exact_identity_and_unknown_last(tmp_path):
+    qt = app()
+    cohort = read_saved(saved_cohort(tmp_path))
+    rows = tuple(
+        replace(row, stock_name="台泥") if row.symbol == "1101"
+        else replace(row, status="unknown", reason="原保存來源缺件", gross_return_bp=None)
+        if row.symbol == "2454" else row
+        for row in cohort.rows
+    )
+    cohort = replace(cohort, rows=rows)
+    widget = PersonalH20ResearchWidget()
+    widget.set_cohort(cohort)
+    known = selection(cohort, rows[0])
+    assert widget.restore_selection(known)
+    summary = widget.summary_label.text()
+    for direction in (1, 0):
+        widget.sort_combo.setCurrentIndex(direction)
+        assert widget.table.currentItem().data(Qt.ItemDataRole.UserRole) == known
+        assert widget.table.item(2, 0).text() == "2454"
+    widget.search_edit.setText("台泥")
+    assert widget.table.rowCount() == 1
+    assert widget.table.item(0, 0).text() == "1101 台泥"
+    widget.status_filter.setCurrentIndex(widget.status_filter.findData("unknown"))
+    assert widget.table.rowCount() == 0
+    assert not widget.research_button.isEnabled()
+    widget.status_filter.setCurrentIndex(0)
+    assert widget.table.currentItem().data(Qt.ItemDataRole.UserRole) == known
+    assert widget.summary_label.text() == summary
+    widget.close()
+    qt.processEvents()
+
+
 @pytest.mark.parametrize("field", ["manifest_sha256", "candidate_id", "contract_hash", "cycle_id", "symbol",
     "sample_id", "prediction_id", "capture_sha256"])
 def test_exact_restore_refuses_other_scope_or_stale_identity(tmp_path, field):

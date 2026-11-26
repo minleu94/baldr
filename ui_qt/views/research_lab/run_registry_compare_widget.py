@@ -4,12 +4,13 @@ from __future__ import annotations
 
 from typing import Any, Callable, TYPE_CHECKING
 from copy import deepcopy
-from decimal import Decimal
+from dataclasses import dataclass
+from decimal import Decimal, InvalidOperation
 
 import pandas as pd
-from PySide6.QtCore import QSize, QSignalBlocker, Qt, QTimer
+from PySide6.QtCore import QSize, QSignalBlocker, Qt, QTimer, Signal
 from PySide6.QtGui import QTextOption
-from PySide6.QtGui import QFont
+from PySide6.QtGui import QColor, QFont
 from PySide6.QtWidgets import (
     QComboBox,
     QFrame,
@@ -28,20 +29,34 @@ from PySide6.QtWidgets import (
     QTableWidgetItem,
     QTextBrowser,
     QScrollArea,
+    QSplitter,
+    QStyledItemDelegate,
     QVBoxLayout,
     QWidget,
 )
 
 from app_module.research_run_comparison_service import (
     ComparabilityStatus,
+    CostConflict,
+    NormalizedEquityResult,
     ResearchRunComparisonService,
+    condition_state,
+    condition_has_missing,
+    comparison_conditions,
+    known_cost,
 )
+from app_module.research_run_dated_equity import _validated_daily_date_keys
 from app_module.research_run_dtos import ResearchRunMetadataDTO
-from app_module.research_run_service import ResearchRunRepositoryError, ResearchRunServiceError
+from app_module.research_run_service import ResearchRunService
+from app_module.exceptions import BacktestCancelledError
+from app_module.single_backtest_metrics_contract import (
+    SINGLE_BACKTEST_METRICS_KEY, decode_single_backtest_metrics_contract,
+)
 from app_module.recommendation_portfolio_full_period_pair_v1 import FullPeriodPairReadV1
 from app_module.saved_strategy_rule_card import metadata_sha256
 from ui_qt.theme import MIDNIGHT_ANALYST
 from ui_qt.models.pandas_table_model import PandasTableModel
+from ui_qt.models.research_table_sort import ResearchSortItem, research_sort_key
 from ui_qt.widgets.layout_helpers import ensure_visible_rows
 from ui_qt.widgets.table_style import apply_financial_table_style
 from ui_qt.widgets.theme_widgets import CollapsibleSectionPanel
@@ -65,7 +80,7 @@ RUN_TYPE_LABELS = {
 
 COMPARABILITY_LABELS = {
     ComparabilityStatus.COMPARABLE: "保存條件相同（績效資格另核）",
-    ComparabilityStatus.CAUTION: "需謹慎比較",
+    ComparabilityStatus.CAUTION: "保存條件有差異或未核齊，僅供參考",
     ComparabilityStatus.INCOMPATIBLE: "不可直接比較",
 }
 
@@ -76,8 +91,139 @@ COMPARABILITY_TONES = {
 }
 
 
+_known_cost = known_cost
+
+
+def _original_performance_metrics(run_data: Any) -> dict[str, Any]:
+    run = run_data.metadata
+    metrics = dict(run.metrics)
+    if SINGLE_BACKTEST_METRICS_KEY in run.data_manifest:
+        projection = decode_single_backtest_metrics_contract(
+            run.data_manifest, run.metrics, run_type=run.run_type, universe=run.universe,
+        )
+        if projection is not None:
+            for key in metrics:
+                metrics[key] = projection.get("completed_trades" if key == "total_trades" else key)
+    fills = run.data_manifest.get("execution_summary")
+    count = fills.get("trade_count") if isinstance(fills, dict) else None
+    metrics["execution_fill_count"] = count if type(count) is int and count >= 0 else None
+    metrics["fee_bps"] = _known_cost(run, "fee_bp_x100", "fee_bps")
+    metrics["slippage_bps"] = _known_cost(run, "slippage_bp_x100", "slippage_bps")
+    equity = run_data.equity
+    position = None
+    dates = [key for key in ("date", "日期") if key in equity.columns]
+    if len(dates) == 1 and "position" in equity.columns and not equity.empty:
+        try:
+            _validated_daily_date_keys(equity[dates[0]].tolist(), source="原權益")
+            last = Decimal(str(equity["position"].iat[-1]))
+            if last.is_finite() and last >= 0 and last == last.to_integral_value():
+                position = int(last)
+        except (ValueError, InvalidOperation):
+            pass
+    metrics["terminal_position"] = position
+    return metrics
+
+
+@dataclass(frozen=True)
+class _PerformanceComparisonRead:
+    metadata: list[ResearchRunMetadataDTO]
+    status: ComparabilityStatus
+    reasons: list[str]
+    metrics: dict[str, dict[str, Any]]
+    normalized: NormalizedEquityResult | None
+    condition_state: str = "未核齊"
+
+
+def _read_performance_comparison(
+    registry: Any,
+    comparison: ResearchRunComparisonService,
+    selection: tuple[ResearchRunMetadataDTO, ...],
+    cancel_callback: Callable[[], bool] | None = None,
+) -> _PerformanceComparisonRead:
+    run_data = []
+    for selected in selection:
+        if cancel_callback is not None and cancel_callback():
+            raise BacktestCancelledError()
+        if isinstance(registry, ResearchRunService):
+            item = registry.load_run_data(
+                selected.run_id, max_artifact_bytes=64 * 1024 * 1024,
+                max_total_bytes=128 * 1024 * 1024, check_cancel=cancel_callback,
+            )
+        else:
+            item = registry.load_run_data(selected.run_id)
+        if metadata_sha256(item.metadata) != metadata_sha256(selected):
+            raise ValueError(f"保存 run {selected.run_id} 的原身分已更新，請重新選取。")
+        run_data.append(item)
+    metadata: list[ResearchRunMetadataDTO] = [item.metadata for item in run_data]
+    result = comparison.evaluate_comparability(metadata)
+    reasons = list(result.reasons)
+    incompatible = result.status == ComparabilityStatus.INCOMPATIBLE
+    if all(run.run_type == "single_backtest" for run in metadata):
+        incompatible = incompatible or result.has_blocking_difference
+    if incompatible:
+        return _PerformanceComparisonRead(metadata, ComparabilityStatus.INCOMPATIBLE, list(dict.fromkeys(reasons)), {}, None, result.condition_state)
+    if cancel_callback is not None and cancel_callback():
+        raise BacktestCancelledError()
+    try:
+        normalized = comparison.build_normalized_equity(
+            {item.metadata.run_id: item.equity for item in run_data},
+            run_types={item.metadata.run_id: item.metadata.run_type for item in run_data},
+        )
+        metrics = {item.metadata.run_id: _original_performance_metrics(item) for item in run_data}
+    except (ValueError, TypeError, ArithmeticError) as exc:
+        return _PerformanceComparisonRead(
+            metadata, ComparabilityStatus.INCOMPATIBLE, [f"原保存權益或指標不可比較：{exc}"], {}, None,
+        )
+    return _PerformanceComparisonRead(metadata, result.status, reasons, metrics, normalized, result.condition_state)
+
+
+class _ComparisonDifferenceModel(PandasTableModel):
+    def __init__(self, frame: pd.DataFrame, labels: dict[str, str], aliases: dict[str, str]) -> None:
+        super().__init__(frame, sort_key=research_sort_key)
+        self._labels = labels
+        self._aliases = aliases
+
+    def data(self, index, role=Qt.ItemDataRole.DisplayRole):
+        if index.isValid():
+            row = self._dataframe.iloc[index.row()]
+            if role == Qt.ItemDataRole.UserRole:
+                return bool(row["differs"])
+            if role == Qt.ItemDataRole.BackgroundRole and row["differs"]:
+                return QColor(MIDNIGHT_ANALYST.warning).darker(420)
+            if role == Qt.ItemDataRole.DisplayRole:
+                if index.column() == 0:
+                    return self._labels.get(row["parameter"], row["parameter"])
+                value = row[self._visible_columns[index.column()]]
+                if isinstance(value, CostConflict):
+                    return str(value)
+                if value is None:
+                    return "未知"
+        return super().data(index, role)
+
+    def headerData(self, section, orientation, role=Qt.ItemDataRole.DisplayRole):  # noqa: N802
+        label = super().headerData(section, orientation, role)
+        if orientation == Qt.Orientation.Horizontal and role == Qt.ItemDataRole.DisplayRole:
+            return "條件" if label == "parameter" else self._aliases.get(label, label)
+        return label
+
+
+class _ComparisonDifferenceDelegate(QStyledItemDelegate):
+    def paint(self, painter, option, index) -> None:
+        super().paint(painter, option, index)
+        if index.data(Qt.ItemDataRole.UserRole):
+            accent = QColor(MIDNIGHT_ANALYST.warning)
+            wash = QColor(accent)
+            wash.setAlpha(36)
+            painter.fillRect(option.rect, wash)
+            if index.column() == 0:
+                stripe = option.rect.adjusted(0, 0, 3 - option.rect.width(), 0)
+                painter.fillRect(stripe, accent)
+
+
 class RunRegistryCompareWidget(QWidget):
     """顯示 Research Run Registry 的比較入口。"""
+
+    openBacktestRequested = Signal()
 
     _PERIOD_OBSERVATIONS_PAGE_SIZE = 100
 
@@ -117,6 +263,12 @@ class RunRegistryCompareWidget(QWidget):
         self._run_display_names: dict[str, str] = {}
         self._selected_run_ids: list[str] = []
         self._last_compared_runs: list[ResearchRunMetadataDTO] = []
+        self._comparison_generation = 0
+        self._comparison_request: tuple[ResearchRunMetadataDTO, ...] | None = None
+        self._comparison_workers: list[TaskWorker] = []
+        self._comparison_worker: TaskWorker | None = None
+        self._comparison_closed = False
+        self._basket_pending_run_id = ""
         self._rule_worker: TaskWorker | None = None
         self._rule_active_request_id = 0
         self._rule_active_run_id = ""
@@ -138,7 +290,90 @@ class RunRegistryCompareWidget(QWidget):
         self._period_pair_result: FullPeriodPairReadV1 | None = None
         self._period_pair_selection_snapshot: tuple[tuple[str, str], ...] | None = None
         self.scenario_registry_widget: PortfolioScenarioRegistryWidget | None = None
+        self._product_splitter: QSplitter | None = None
         self._setup_ui()
+
+    def use_product_layout(self) -> None:
+        """將已保存 run 清單與比較結果並排呈現（窄窗改上下），主操作固定於頂端。"""
+        if self.property("strategyLabProductLayout"):
+            return
+        self.setProperty("strategyLabProductLayout", True)
+        layout = self.layout()
+        actions = QHBoxLayout()
+        actions.addWidget(self.compare_button)
+        actions.addWidget(self.refresh_button)
+        actions.addStretch(1)
+
+        left_pane = QWidget(self)
+        left_layout = QVBoxLayout(left_pane)
+        left_layout.setContentsMargins(0, 0, 4, 0)
+        left_layout.setSpacing(8)
+        for item_layout in (self._basic_pair_row, self._filter_grid):
+            layout.removeItem(item_layout)
+            left_layout.addLayout(item_layout)
+        for widget in (
+            self._list_group,
+            self.signal_comparison_section,
+            self.basic_pair_group,
+            self.period_pair_result_group,
+        ):
+            layout.removeWidget(widget)
+            left_layout.addWidget(widget)
+        left_layout.setStretchFactor(self._list_group, 1)
+
+        right_pane = QWidget(self)
+        right_layout = QVBoxLayout(right_pane)
+        right_layout.setContentsMargins(4, 0, 0, 0)
+        right_layout.setSpacing(8)
+        layout.removeWidget(self.comparison_results_container)
+        right_layout.addWidget(self.comparison_results_container)
+        right_layout.addStretch(1)
+
+        self._left_pane = left_pane
+        self._right_pane = right_pane
+        self.run_list.setMinimumHeight(140)
+        splitter = QSplitter(
+            Qt.Orientation.Vertical if self.width() < 900 else Qt.Orientation.Horizontal,
+            self,
+        )
+        splitter.setObjectName("runCompareProductSplitter")
+        splitter.setChildrenCollapsible(False)
+        splitter.addWidget(left_pane)
+        splitter.addWidget(right_pane)
+        splitter.setStretchFactor(0, 2)
+        splitter.setStretchFactor(1, 3)
+        splitter.setSizes([380, 620])
+        self._product_splitter = splitter
+
+        layout.removeWidget(self.comparability_badge)
+        layout.insertLayout(0, actions)
+        layout.insertWidget(1, self.comparability_badge)
+        layout.insertWidget(2, splitter, 1)
+        self.purpose_banner.hide()
+        self._sync_product_splitter_layout()
+
+    def _sync_product_splitter_layout(self) -> None:
+        splitter = self._product_splitter
+        if splitter is None:
+            return
+        vertical = self.width() < 900
+        target = Qt.Orientation.Vertical if vertical else Qt.Orientation.Horizontal
+        if splitter.orientation() != target:
+            splitter.setOrientation(target)
+        show_results_first = vertical and self.comparison_results_container.isVisible()
+        first_widget = self._right_pane if show_results_first else self._left_pane
+        second_widget = self._left_pane if show_results_first else self._right_pane
+        if splitter.widget(0) is not first_widget:
+            splitter.insertWidget(0, first_widget)
+            splitter.insertWidget(1, second_widget)
+        if vertical:
+            splitter.setSizes([240, 120] if show_results_first else [260, 100])
+        else:
+            splitter.setSizes([380, 620])
+
+    def resizeEvent(self, event) -> None:  # noqa: N802 - Qt override
+        super().resizeEvent(event)
+        self._sync_product_splitter_layout()
 
     def configure_scenario_registry(self, workspace: PortfolioResearchScenarioWorkspace,
                                     on_open: Callable[[object], None]) -> None:
@@ -191,6 +426,7 @@ class RunRegistryCompareWidget(QWidget):
         self.compare_basic_pair_button.setEnabled(False)
         self.compare_basic_pair_button.setMaximumWidth(220)
         basic_pair_row = QHBoxLayout()
+        self._basic_pair_row = basic_pair_row
         basic_pair_row.addWidget(self.compare_basic_pair_button)
         basic_pair_hint = QLabel("穩健與積極各一筆 → 核對原來源 → 看保存數值與原明細")
         basic_pair_hint.setWordWrap(True)
@@ -211,6 +447,7 @@ class RunRegistryCompareWidget(QWidget):
         layout.addLayout(basic_pair_row)
 
         filter_grid = QGridLayout()
+        self._filter_grid = filter_grid
         filter_grid.setColumnStretch(1, 1)
         filter_grid.setColumnStretch(3, 1)
         filter_grid.addWidget(QLabel("類型"), 0, 0)
@@ -258,6 +495,7 @@ class RunRegistryCompareWidget(QWidget):
         layout.addLayout(filter_grid)
 
         list_group = QGroupBox("Research Runs 清單")
+        self._list_group = list_group
         list_layout = QVBoxLayout(list_group)
         self.run_list = QListWidget()
         self.run_list.setSelectionMode(QListWidget.ExtendedSelection)
@@ -306,6 +544,7 @@ class RunRegistryCompareWidget(QWidget):
         self.next_page_btn.clicked.connect(self.next_page)
         page_row.addWidget(self.next_page_btn, 0, 2)
         self.compare_button = QPushButton("比較績效／權益")
+        self.compare_button.setProperty("variant", "primary")
         self.compare_button.setToolTip(
             "選 2 至 5 筆已保存 run，比較績效摘要與標準化權益。需有完整研究及可讀權益；"
             "資料指紋、成交假設或部位 sizing 模式不同會判為不相容；單股 run 的股票、日期或成本不同也會停止績效混排。"
@@ -481,6 +720,19 @@ class RunRegistryCompareWidget(QWidget):
         self.comparability_badge.setWordWrap(True)
         self._style_comparability_badge(MIDNIGHT_ANALYST.text_muted)
         layout.addWidget(self.comparability_badge)
+        self.empty_registry_panel = QWidget()
+        empty_layout = QVBoxLayout(self.empty_registry_panel)
+        self.empty_registry_label = QLabel()
+        self.empty_registry_label.setWordWrap(True)
+        empty_layout.addWidget(self.empty_registry_label)
+        self.open_backtest_button = QPushButton("前往回測分析")
+        self.open_backtest_button.clicked.connect(self.openBacktestRequested.emit)
+        empty_layout.addWidget(self.open_backtest_button)
+        self.clear_filters_button = QPushButton("清除篩選")
+        self.clear_filters_button.clicked.connect(self._clear_run_filters)
+        empty_layout.addWidget(self.clear_filters_button)
+        self.empty_registry_panel.hide()
+        layout.addWidget(self.empty_registry_panel)
         self.selected_runs_label = QLabel("尚未選取比較 run。")
         self.selected_runs_label.setWordWrap(True)
         self.selected_runs_label.setTextInteractionFlags(Qt.TextSelectableByMouse)
@@ -489,9 +741,11 @@ class RunRegistryCompareWidget(QWidget):
             f"border: 1px solid {MIDNIGHT_ANALYST.border}; "
             f"border-radius: {MIDNIGHT_ANALYST.radius_panel}px; padding: 8px 10px;"
         )
-        layout.addWidget(self.selected_runs_label)
+        self.selected_runs_label.hide()
 
         self.params_diff_table = self._new_table()
+        self.params_diff_table.setItemDelegate(_ComparisonDifferenceDelegate(self.params_diff_table))
+        self.params_diff_table.verticalHeader().hide()
         self.metrics_table = self._new_table()
         self.regime_table = self._new_table()
         self.benchmark_table = self._new_table()
@@ -505,8 +759,14 @@ class RunRegistryCompareWidget(QWidget):
 
         comparison_results_container = QWidget()
         comparison_results_layout = QVBoxLayout(comparison_results_container)
+        self._comparison_results_layout = comparison_results_layout
         comparison_results_layout.setContentsMargins(0, 0, 0, 0)
         comparison_results_layout.setSpacing(8)
+        comparison_results_layout.addWidget(self.selected_runs_label)
+        difference_group = self._wrap_table("原條件差異（標亮有差異的欄位）", self.params_diff_table)
+        self.difference_group = difference_group
+        difference_group.hide()
+        comparison_results_layout.addWidget(difference_group)
 
         summary_grid = QGridLayout()
         summary_grid.setSpacing(10)
@@ -516,13 +776,10 @@ class RunRegistryCompareWidget(QWidget):
         self.metrics_summary_table.hide()
         self.regime_summary_label = self._new_summary_label("尚未比較。比較後會摘要各 run 的市場 Regime 分布。")
         self.benchmark_summary_label = self._new_summary_label("尚未比較。比較後會摘要 Benchmark / excess return 等基準資訊。")
-        summary_grid.addWidget(
-            self._wrap_summary("指標", self.metrics_summary_label, self.metrics_summary_table),
-            0,
-            0,
-            1,
-            2,
+        self.original_metrics_group = self._wrap_summary(
+            "原績效指標", self.metrics_summary_label, self.metrics_summary_table
         )
+        comparison_results_layout.addWidget(self.original_metrics_group)
         summary_grid.addWidget(self._wrap_summary("參數差異", self.params_summary_label), 1, 0)
         summary_grid.addWidget(self._wrap_summary("Benchmark 基準", self.benchmark_summary_label), 1, 1)
         summary_grid.addWidget(self._wrap_summary("市場 Regime", self.regime_summary_label), 2, 0, 1, 2)
@@ -534,7 +791,6 @@ class RunRegistryCompareWidget(QWidget):
         hidden_layout = QHBoxLayout(hidden_tables)
         hidden_layout.setContentsMargins(0, 0, 0, 0)
         hidden_layout.setSpacing(0)
-        hidden_layout.addWidget(self.params_diff_table)
         hidden_layout.addWidget(self.metrics_table)
         hidden_layout.addWidget(self.regime_table)
         hidden_layout.addWidget(self.benchmark_table)
@@ -543,6 +799,7 @@ class RunRegistryCompareWidget(QWidget):
 
         self.normalized_equity_table = self._new_table()
         normalized_group = QGroupBox("標準化權益")
+        self._normalized_group = normalized_group
         normalized_layout = QVBoxLayout(normalized_group)
         self.normalized_equity_empty_label = QLabel(
             "尚未觸發比較。\n"
@@ -572,6 +829,11 @@ class RunRegistryCompareWidget(QWidget):
             return
         self._loaded_once = True
         self.refresh_runs_async()
+
+    def hideEvent(self, event) -> None:  # noqa: N802 - Qt override
+        self.cancel_pending_comparison()
+        self._update_compare_button_state()
+        super().hideEvent(event)
 
     def refresh_runs(self) -> None:
         """保留同步讀取相容入口；互動操作使用 refresh_runs_async。"""
@@ -673,6 +935,7 @@ class RunRegistryCompareWidget(QWidget):
 
     def begin_run_list_request(self) -> int:
         self._request_id += 1
+        self.empty_registry_panel.hide()
         return self._request_id
 
     def apply_run_list_response(
@@ -690,6 +953,11 @@ class RunRegistryCompareWidget(QWidget):
         ]
         self.current_page = 1
         self._apply_filters_and_render()
+        if self._basket_pending_run_id:
+            pending = self._basket_pending_run_id
+            self._basket_pending_run_id = ""
+            if not self._select_basket_run(pending):
+                self.selection_hint_label.setText("找不到指定的保存 run，請重新整理後核對保存 ID。")
 
     def next_page(self) -> None:
         total_pages = self._total_pages()
@@ -705,6 +973,38 @@ class RunRegistryCompareWidget(QWidget):
     def selected_run_ids(self) -> list[str]:
         selected = set(self._selected_run_ids)
         return [run.run_id for run in self._filtered_runs if run.run_id in selected][:5]
+
+    def add_run_to_basket(self, run_id: str) -> None:
+        if not self._select_basket_run(run_id):
+            self._basket_pending_run_id = run_id
+            if not self._run_list_loading:
+                self.refresh_runs_async()
+
+    def _select_basket_run(self, run_id: str) -> bool:
+        if not any(run.run_id == run_id for run in self._all_runs):
+            return False
+        if not any(run.run_id == run_id for run in self._filtered_runs):
+            with QSignalBlocker(self.run_type_filter), QSignalBlocker(self.strategy_filter), QSignalBlocker(self.tag_filter):
+                self.run_type_filter.setCurrentIndex(0)
+                self.strategy_filter.clear()
+                self.tag_filter.clear()
+            self._apply_filters_and_render()
+        replaced = run_id not in self._selected_run_ids and len(self._selected_run_ids) == 5
+        self._selected_run_ids = [run_id, *(value for value in self._selected_run_ids if value != run_id)][:5]
+        index = next(index for index, run in enumerate(self._filtered_runs) if run.run_id == run_id)
+        self.current_page = index // self.page_size + 1
+        self._clear_basic_pair_if_selection_changed()
+        self.cancel_pending_comparison()
+        self._clear_performance_result()
+        self._render_run_list()
+        self._sync_period_pair_selection()
+        self.run_list.scrollToItem(self.run_list.item(index % self.page_size))
+        self.comparability_badge.setText("已加入比較籃｜再選一筆即可比較")
+        self.comparability_badge.setToolTip(f"已預選原保存 run {run_id}")
+        self._style_comparability_badge(MIDNIGHT_ANALYST.info)
+        if replaced:
+            self.selection_hint_label.setText("已加入當次 run；比較籃滿 5 筆時替換最後一筆選取。")
+        return True
 
     def clear_selection(self) -> None:
         self._selected_run_ids = []
@@ -752,103 +1052,144 @@ class RunRegistryCompareWidget(QWidget):
         self._update_compare_button_state()
 
     def compare_selected_runs(self) -> None:
-        run_ids = self.selected_run_ids()
-        if len(run_ids) < 2 or len(run_ids) > 5:
+        from ui_qt.workers.task_worker import TaskWorker
+
+        selection = self._selected_metadata()
+        if len(selection) < 2 or len(selection) > 5:
             QMessageBox.warning(self, "提示", "請選擇 2 至 5 個 research run")
             return
+        if self._comparison_closed or self._comparison_workers:
+            return
+        self._comparison_generation += 1
+        generation = self._comparison_generation
+        self._comparison_request = selection
+        self._clear_performance_result()
+        self.comparability_badge.setText("比較載入中｜正在讀取已保存結果")
+        self.comparability_badge.setToolTip("")
+        self._style_comparability_badge(MIDNIGHT_ANALYST.info)
+        self._update_compare_button_state()
 
+        worker = TaskWorker(
+            _read_performance_comparison, self.research_run_service,
+            self.comparison_service, selection,
+        )
+        self._comparison_worker = worker
+        self._comparison_workers.append(worker)
+        worker.finished.connect(lambda value: self._on_comparison_loaded(generation, value))
+        worker.error.connect(lambda message: self._on_comparison_error(generation, message))
+        worker.cancelled.connect(lambda: self._on_comparison_error(generation, "原保存結果讀取已取消。"))
+        worker.native_thread_finished.connect(self._on_comparison_thread_finished)
+        worker.native_thread_finished.connect(worker.deleteLater)
+        worker.start()
+
+    def _selected_metadata(self) -> tuple[ResearchRunMetadataDTO, ...]:
+        run_ids = set(self.selected_run_ids())
+        return tuple(run for run in self._filtered_runs if run.run_id in run_ids)
+
+    def _comparison_selection_matches(self) -> bool:
+        requested = self._comparison_request
+        current = self._selected_metadata()
+        return requested is not None and len(requested) == len(current) and all(
+            left is right for left, right in zip(requested, current)
+        )
+
+    def cancel_pending_comparison(self) -> None:
+        if self._comparison_request is None:
+            return
+        self._comparison_generation += 1
+        self._comparison_request = None
+        worker = self._comparison_worker
+        self._comparison_worker = None
+        if worker is not None:
+            worker.cancel(cooperative=True, wait=False)
+        self.comparability_badge.setText("尚未比較｜請使用目前選取重新比較")
+        self.comparability_badge.setToolTip("")
+        self._style_comparability_badge(MIDNIGHT_ANALYST.text_muted)
+
+    def _on_comparison_thread_finished(self) -> None:
+        from ui_qt.workers.task_worker import TaskWorker
+
+        worker = self.sender()
+        if isinstance(worker, TaskWorker) and worker in self._comparison_workers:
+            self._comparison_workers.remove(worker)
+        if self._comparison_worker is worker:
+            self._comparison_worker = None
+        self._update_compare_button_state()
+
+    def _clear_performance_result(self) -> None:
+        for table in (self.params_diff_table, self.metrics_table, self.regime_table,
+                      self.benchmark_table, self.normalized_equity_table):
+            self._set_table_model(table, pd.DataFrame())
+        self._run_aliases = {}
+        self._run_display_names = {}
+        self._last_compared_runs = []
+        self._render_metrics_summary_table(pd.DataFrame())
+        self.normalized_equity_table.hide()
+        self.params_diff_table.hide()
+        self.difference_group.hide()
+        self.comparison_results_container.hide()
+        self.selected_runs_label.hide()
+
+    def _on_comparison_error(self, generation: int, message: str) -> None:
+        if generation != self._comparison_generation or not self._comparison_selection_matches():
+            return
+        self._comparison_request = None
+        self._render_comparability_badge(ComparabilityStatus.INCOMPATIBLE, [message.splitlines()[0] if message else "保存來源讀取失敗"])
+        self.comparability_badge.setToolTip(message)
+        self.selected_runs_label.setText("研究載入失敗；未產生新的比較結果。")
+        self.normalized_equity_empty_label.setText("保存來源讀取失敗；未進行修復或重算。")
+        self._update_compare_button_state()
+
+    def _on_comparison_loaded(self, generation: int, read: _PerformanceComparisonRead) -> None:
+        if generation != self._comparison_generation or not self._comparison_selection_matches():
+            return
+        self._comparison_request = None
+        self._prepare_run_aliases(read.metadata)
+        run_summary = self._selected_runs_summary(read.metadata)
+        self.selected_runs_label.setText(
+            " ｜ ".join(
+                f"{self._alias_for_run(run.run_id)} {self._compact_identity_part(run.run_name, limit=20)}"
+                for run in read.metadata
+            ) if self.property("strategyLabProductLayout") else run_summary
+        )
+        self.selected_runs_label.setToolTip(run_summary)
+        self.selected_runs_label.show()
+        self._last_compared_runs = list(read.metadata)
+        self._update_compare_button_state()
+        self._render_comparability_badge(read.status, read.reasons, read.condition_state)
         self.comparison_results_container.show()
+        self._sync_product_splitter_layout()
 
-        try:
-            run_data = [self.research_run_service.load_run_data(run_id) for run_id in run_ids]
-        except (ResearchRunServiceError, ResearchRunRepositoryError, OSError, ValueError) as exc:
-            self._render_comparability_badge(ComparabilityStatus.INCOMPATIBLE, [str(exc)])
-            for table in (self.params_diff_table, self.metrics_table, self.regime_table,
-                          self.benchmark_table, self.normalized_equity_table):
-                self._set_table_model(table, pd.DataFrame())
-            self._run_aliases = {}
-            self._run_display_names = {}
-            self._last_compared_runs = []
-            self.selected_runs_label.setText("研究載入失敗；未產生新的比較結果。")
-            selected_runs = {
-                run.run_id: run
-                for run in self._filtered_runs
-                if run.run_id in run_ids
-            }
-            self._render_selection_preview(run_ids, selected_runs)
-            self._render_metrics_summary_table(pd.DataFrame())
-            self.params_summary_label.setText("研究載入失敗")
-            self.regime_summary_label.setText("比較已阻擋")
-            self.benchmark_summary_label.setText("比較已阻擋")
-            self.normalized_equity_empty_label.setText(f"研究載入失敗；未進行修復或重算：{exc}")
-            self.normalized_equity_table.hide()
-            return
-        metadata = [item.metadata for item in run_data]
-        self._prepare_run_aliases(metadata)
-        self.selected_runs_label.setText(self._selected_runs_summary(metadata))
-        self._last_compared_runs = list(metadata)
-        self._render_selection_preview(
-            run_ids, {run.run_id: run for run in metadata}
-        )
-        comparability = self.comparison_service.evaluate_comparability(metadata)
-        self._render_comparability_badge(comparability.status, comparability.reasons)
-
-        single_condition_differs = (
-            any(run.run_type == "single_backtest" for run in metadata)
-            and any(reason in {"日期區間不同", "交易成本模型不同", "Universe 股票池不同"}
-                    for reason in comparability.reasons)
-        )
-        if comparability.status == ComparabilityStatus.INCOMPATIBLE or single_condition_differs:
-            for table in (self.metrics_table, self.regime_table, self.benchmark_table,
-                          self.normalized_equity_table):
-                self._set_table_model(table, pd.DataFrame())
-            self._render_metrics_summary_table(pd.DataFrame())
-            self._set_table_model(self.params_diff_table, self._build_params_diff(metadata))
-            reasons = "、".join(comparability.reasons) or "不符合目前績效／權益比較條件"
-            self.normalized_equity_empty_label.setText(
-                f"績效／權益比較已停止。現有核對指出：{reasons}。"
-                "這只說明本次績效比較未通過，不表示訊號可對照；下方逐日訊號入口另讀原保存訊號，"
-                "仍要求原規則／訊號綁定相同股票、日期與價量內容，缺件或不一致也會拒絕。"
-            )
-            self.normalized_equity_table.hide()
-            self.regime_summary_label.setText("比較已阻擋")
-            self.benchmark_summary_label.setText("比較已阻擋")
-            return
-
-        try:
-            normalized = self.comparison_service.build_normalized_equity(
-                {item.metadata.run_id: item.equity for item in run_data},
-                run_types={item.metadata.run_id: item.metadata.run_type for item in run_data},
-            )
-        except (ValueError, TypeError, ArithmeticError) as exc:
-            self._render_comparability_badge(
-                ComparabilityStatus.INCOMPATIBLE, [f"原保存權益曲線不可比較：{exc}"]
-            )
-            for table in (self.metrics_table, self.regime_table, self.benchmark_table,
-                          self.normalized_equity_table):
-                self._set_table_model(table, pd.DataFrame())
-            self._render_metrics_summary_table(pd.DataFrame())
-            self._set_table_model(self.params_diff_table, self._build_params_diff(metadata))
-            self.params_summary_label.setText("已保存條件仍可查看；績效比較已阻擋")
-            self.regime_summary_label.setText("比較已阻擋")
-            self.benchmark_summary_label.setText("比較已阻擋")
-            self.normalized_equity_empty_label.setText(
-                f"原保存權益曲線不可比較；未修復或重算原 run：{exc}"
-            )
-            self.normalized_equity_table.hide()
-            return
-
-        params_diff = self._build_params_diff(metadata)
-        metrics = self._flatten_run_dicts(metadata, "metrics")
-        regime = self._flatten_run_dicts(metadata, "regime_breakdown")
-        benchmark = self.comparison_service.collect_benchmark_attribution(metadata)
-        benchmark_frame = self._flatten_mapping_by_run(benchmark)
+        params_diff = self._build_params_diff(read.metadata)
         self._set_table_model(self.params_diff_table, params_diff)
+        self.params_diff_table.setVisible(not params_diff.empty)
+        self.difference_group.setVisible(not params_diff.empty)
+        self.params_summary_label.setText(self._params_summary_text(params_diff))
+        normalized = read.normalized
+        if normalized is not None:
+            self._comparison_results_layout.insertWidget(1, self.original_metrics_group)
+            self._comparison_results_layout.insertWidget(2, self._normalized_group)
+        self.original_metrics_group.setVisible(normalized is not None)
+        if normalized is None:
+            self.regime_summary_label.setText("比較已阻擋")
+            self.benchmark_summary_label.setText("比較已阻擋")
+            self.normalized_equity_empty_label.setText(
+                "績效／權益比較已停止。"
+                + ("原因：" + "、".join(read.reasons) + "。" if read.reasons else "")
+                + "逐日訊號入口另核對原規則、股票、日期與價量。"
+            )
+            return
+
+        metrics = self._flatten_mapping_by_run(read.metrics)
+        regime = self._flatten_run_dicts(read.metadata, "regime_breakdown")
+        benchmark = self.comparison_service.collect_benchmark_attribution(read.metadata)
+        benchmark_frame = self._flatten_mapping_by_run(benchmark)
         self._set_table_model(self.metrics_table, metrics)
         self._set_table_model(self.regime_table, regime)
         self._set_table_model(self.benchmark_table, benchmark_frame)
-        self.params_summary_label.setText(self._params_summary_text(params_diff))
         self._render_metrics_summary_table(metrics)
+        if read.status != ComparabilityStatus.COMPARABLE:
+            self.metrics_summary_label.setText("主要指標對照：原保存指標僅供參考；條件有差異或未核齊，不能據此排名。")
         self.regime_summary_label.setText(self._run_mapping_summary_text(regime, "尚無 Regime 分布資料"))
         self.benchmark_summary_label.setText(
             self._run_mapping_summary_text(benchmark_frame, "尚無 Benchmark 基準資料")
@@ -858,21 +1199,16 @@ class RunRegistryCompareWidget(QWidget):
         if normalized_frame.empty:
             self.normalized_equity_empty_label.setText(
                 "無法產生標準化權益。\n"
-                "原因：沒有共同日期可標準化比較，或某些 run 缺少 equity curve / portfolio_value。\n"
-                "判讀：這不是比較功能失效，而是目前資料條件不足；請改選日期重疊的 run。"
+                "原因：沒有共同日期可標準化比較，或某些 run 缺少 equity curve / portfolio_value。"
             )
-            self.normalized_equity_table.hide()
         else:
             self.normalized_equity_empty_label.setText(
                 f"已產生標準化權益。\n"
                 f"共同日期：{len(normalized.date_intersection)} 筆；第一個共同日期標準化為 10000。\n"
-                "注意：這只讀取已儲存 run 結果，不重新計算績效。"
+                "注意：這只呈現共同日期的原保存權益走勢，不重新計算績效或證明比較資格。"
             )
-            self.normalized_equity_table.show()
-        self._set_table_model(
-            self.normalized_equity_table,
-            normalized_frame,
-        )
+        self.normalized_equity_table.setVisible(not normalized_frame.empty)
+        self._set_table_model(self.normalized_equity_table, normalized_frame)
 
     def _apply_filters_and_render(self) -> None:
         run_type = str(self.run_type_filter.currentData() or "")
@@ -898,6 +1234,22 @@ class RunRegistryCompareWidget(QWidget):
         self._render_run_list()
         self._sync_period_pair_selection()
         self._update_run_list_status()
+        empty = self._run_list_snapshot_loaded and not self._run_list_loading and not self._run_list_error and not filtered
+        self.empty_registry_panel.setVisible(empty)
+        self.open_backtest_button.setVisible(empty and not self._all_runs)
+        self.clear_filters_button.setVisible(empty and bool(self._all_runs))
+        self.empty_registry_label.setText(
+            "尚無保存結果。請先前往回測分析，執行並保存結果後再比較。"
+            if not self._all_runs else "目前篩選沒有符合的保存結果。"
+        )
+
+    def _clear_run_filters(self) -> None:
+        with QSignalBlocker(self.run_type_filter), QSignalBlocker(self.strategy_filter), QSignalBlocker(self.tag_filter):
+            self.run_type_filter.setCurrentIndex(0)
+            self.strategy_filter.clear()
+            self.tag_filter.clear()
+        self.current_page = 1
+        self._apply_filters_and_render()
 
     def _render_run_list(self) -> None:
         selected_ids = set(self._selected_run_ids)
@@ -938,6 +1290,8 @@ class RunRegistryCompareWidget(QWidget):
         self._update_compare_button_state()
 
     def _update_compare_button_state(self) -> None:
+        if self._comparison_request is not None and not self._comparison_selection_matches():
+            self.cancel_pending_comparison()
         selected_ids = self.selected_run_ids()
         selected_count = len(selected_ids)
         selected_runs = {
@@ -950,7 +1304,11 @@ class RunRegistryCompareWidget(QWidget):
             for run in selected_runs.values()
         )
         self.rule_result_button.setEnabled(selected_count == 1 and self._rule_worker is None)
-        self.compare_button.setEnabled(2 <= selected_count <= 5 and not has_replay)
+        self.compare_button.setEnabled(
+            2 <= selected_count <= 5 and not has_replay and not self._comparison_workers
+            and self._comparison_request is None
+            and not self._comparison_closed
+        )
         basic_pair = self._selected_basic_pair()
         self.compare_basic_pair_button.setEnabled(
             basic_pair is not None and self._basic_pair_reader is not None
@@ -1146,7 +1504,7 @@ class RunRegistryCompareWidget(QWidget):
                     display = f"{value * Decimal('100'):.2f}%"
                 else:
                     display = str(value)
-                item = QTableWidgetItem(display)
+                item = ResearchSortItem(display, value)
                 item.setToolTip(f"原保存值：{value}" if value is not None else "原結果不可用；不補零。")
                 self.basic_pair_metrics.setItem(row, column, item)
         self.basic_pair_metrics.resizeRowsToContents()
@@ -1534,7 +1892,7 @@ class RunRegistryCompareWidget(QWidget):
         self.period_observations_table.setRowCount(len(page_dates))
         for row_index, session_date in enumerate(page_dates):
             self.period_observations_table.setItem(
-                row_index, 0, QTableWidgetItem(session_date)
+                row_index, 0, ResearchSortItem(session_date, session_date, column="日期")
             )
             for offset, observation in (
                 (1, left_rows.get(session_date)),
@@ -1561,7 +1919,7 @@ class RunRegistryCompareWidget(QWidget):
                     )
                 for column_offset, value in enumerate(values):
                     self.period_observations_table.setItem(
-                        row_index, offset + column_offset, QTableWidgetItem(value)
+                        row_index, offset + column_offset, ResearchSortItem(value, value if observation is not None else None)
                     )
 
         if total_dates:
@@ -1765,6 +2123,10 @@ class RunRegistryCompareWidget(QWidget):
         self._request_id += 1
         self._loaded_once = False
         self._run_list_loading = False
+        self._comparison_closed = True
+        self.cancel_pending_comparison()
+        for worker in tuple(self._comparison_workers):
+            worker.cancel(cooperative=True, wait=False)
         for worker in tuple(self._run_list_workers):
             worker.cancel(cooperative=True, wait=False)
         self._update_run_list_status()
@@ -1784,12 +2146,20 @@ class RunRegistryCompareWidget(QWidget):
         return RUN_TYPE_LABELS.get(run_type, run_type)
 
     def _render_comparability_badge(
-        self, status: ComparabilityStatus, reasons: list[str]
+        self, status: ComparabilityStatus, reasons: list[str], condition: str | None = None
     ) -> None:
         reason_text = "" if not reasons else " | 差異原因：" + "、".join(reasons)
-        self.comparability_badge.setText(
-            f"比較狀態：{COMPARABILITY_LABELS.get(status, status.value)}{reason_text}"
+        conclusion = (
+            "績效比較已阻擋" if status == ComparabilityStatus.INCOMPATIBLE
+            else COMPARABILITY_LABELS.get(status, status.value)
         )
+        if condition is not None:
+            conclusion = f"{conclusion}｜保存條件：{condition}"
+        if len(reasons) > 2 and self.property("strategyLabProductLayout"):
+            self.comparability_badge.setText(f"{conclusion}｜{reasons[0]}，共 {len(reasons)} 項")
+        else:
+            self.comparability_badge.setText(f"{conclusion}{reason_text}")
+        self.comparability_badge.setToolTip(f"{conclusion}{reason_text}")
         self._style_comparability_badge(COMPARABILITY_TONES[status])
 
     def _style_comparability_badge(self, color: str) -> None:
@@ -1800,24 +2170,20 @@ class RunRegistryCompareWidget(QWidget):
         )
 
     def _build_params_diff(self, runs: list[ResearchRunMetadataDTO]) -> pd.DataFrame:
-        keys = sorted(
-            {
-                str(key)
-                for run in runs
-                for key in run.normalized_params.keys()
-            }
-        )
+        conditions = comparison_conditions(runs)
         rows = []
-        for key in keys:
-            row = {"parameter": key}
-            values = []
-            for run in runs:
-                value = run.normalized_params.get(key, "")
-                row[run.run_id] = value
-                values.append(str(value))
-            row["differs"] = len(set(values)) > 1
+        for key, values in conditions:
+            state = condition_state(values)
+            differs = state == "不同"
+            status = {"不同": "● 有差異", "未核齊": "？原值未齊", "相同": "一致"}[state]
+            if differs and condition_has_missing(values):
+                status = "● 有差異（原值未齊）"
+            row = {"parameter": key, "狀態": status, "differs": differs}
+            row.update((run.run_id, value) for run, value in zip(runs, values))
             rows.append(row)
-        return pd.DataFrame(rows)
+        return pd.DataFrame(
+            rows, columns=["parameter", "狀態", *(run.run_id for run in runs), "differs"], dtype=object
+        ).sort_values("differs", ascending=False, kind="stable", ignore_index=True)
 
     def _flatten_run_dicts(
         self, runs: list[ResearchRunMetadataDTO], field_name: str
@@ -1860,6 +2226,7 @@ class RunRegistryCompareWidget(QWidget):
         table = QTableView()
         apply_financial_table_style(table)
         table.setSortingEnabled(True)
+        table.sortByColumn(-1, Qt.SortOrder.AscendingOrder)
         table.setSelectionBehavior(QTableView.SelectRows)
         table.horizontalHeader().setStretchLastSection(True)
         return table
@@ -1935,7 +2302,12 @@ class RunRegistryCompareWidget(QWidget):
         return group
 
     def _set_table_model(self, table: QTableView, frame: pd.DataFrame) -> None:
-        model = PandasTableModel(frame)
+        if table is self.params_diff_table and "differs" in frame.columns:
+            labels = {key: self._label_for_key(key) for key in frame["parameter"]}
+            model: PandasTableModel = _ComparisonDifferenceModel(frame, labels, self._run_aliases)
+            model.setVisibleColumns([column for column in frame.columns if column != "differs"])
+        else:
+            model = PandasTableModel(frame, sort_key=research_sort_key)
         table.setModel(model)
         table.resizeColumnsToContents()
         header = table.horizontalHeader()
@@ -1943,15 +2315,22 @@ class RunRegistryCompareWidget(QWidget):
             for col in range(model.columnCount()):
                 if header.sectionSize(col) > 280:
                     header.resizeSection(col, 280)
+            if table is self.params_diff_table and model.columnCount() > 2:
+                header.setStretchLastSection(False)
+                header.setMinimumSectionSize(92)
+                for column in range(2, model.columnCount()):
+                    header.setSectionResizeMode(column, QHeaderView.ResizeMode.Stretch)
+                if model.rowCount() > 0:
+                    table.setMinimumHeight(min(260, 42 + model.rowCount() * 30))
 
     def _params_summary_text(self, frame: pd.DataFrame) -> str:
         if frame.empty:
             return "沒有參數可比較。"
         diff_frame = frame[frame["differs"] == True] if "differs" in frame.columns else frame
         if diff_frame.empty:
-            return "參數一致：目前選取的 run 沒有觀測到參數差異。"
+            return "未觀測到已知差異；仍請查看未核齊的原值。" if (frame["狀態"] == "？原值未齊").any() else "參數一致：目前選取的 run 沒有觀測到參數差異。"
         lines: list[str] = []
-        run_columns = [col for col in diff_frame.columns if col not in {"parameter", "differs"}]
+        run_columns = [col for col in diff_frame.columns if col not in {"parameter", "differs", "狀態"}]
         for _, row in diff_frame.head(8).iterrows():
             values = " / ".join(
                 f"{self._alias_for_run(str(run_id))}={self._format_summary_value(row[run_id])}"
@@ -1983,12 +2362,13 @@ class RunRegistryCompareWidget(QWidget):
 
     def _render_metrics_summary_table(self, frame: pd.DataFrame) -> None:
         if frame.empty:
+            self.metrics_summary_table.setRowCount(0)
             self.metrics_summary_table.hide()
             self.metrics_summary_label.show()
             self.metrics_summary_label.setText("尚無指標資料。")
             return
 
-        pivot: dict[str, dict[str, str]] = {}
+        pivot: dict[str, dict[str, Any]] = {}
         aliases: list[str] = []
         for run_id, run_frame in frame.groupby("run_id", sort=False):
             alias = self._alias_for_run(str(run_id))
@@ -1997,8 +2377,7 @@ class RunRegistryCompareWidget(QWidget):
                 key = str(row.get("key", "")).strip()
                 if not key:
                     continue
-                label = self._label_for_key(key)
-                pivot.setdefault(label, {})[alias] = self._format_summary_value(row.get("value", ""))
+                pivot.setdefault(key, {})[alias] = row.get("value")
 
         if not pivot:
             self.metrics_summary_table.hide()
@@ -2006,18 +2385,20 @@ class RunRegistryCompareWidget(QWidget):
             self.metrics_summary_label.setText("尚無可顯示的指標欄位。")
             return
 
-        row_labels = list(pivot.keys())[:8]
+        row_keys = list(pivot)
         self.metrics_summary_table.setColumnCount(len(aliases) + 1)
-        self.metrics_summary_table.setRowCount(len(row_labels))
+        self.metrics_summary_table.setRowCount(len(row_keys))
         self.metrics_summary_table.setHorizontalHeaderLabels(["指標", *aliases])
-        for row_index, label in enumerate(row_labels):
+        for row_index, key in enumerate(row_keys):
+            label = self._label_for_key(key)
             label_item = QTableWidgetItem(label)
             label_item.setToolTip(label)
             self.metrics_summary_table.setItem(row_index, 0, label_item)
             for column_index, alias in enumerate(aliases, start=1):
-                value = pivot[label].get(alias, "空白")
-                item = QTableWidgetItem(value)
-                item.setToolTip(value)
+                raw = pivot[key].get(alias)
+                display = self._format_metric_value(key, raw)
+                item = ResearchSortItem(display, raw)
+                item.setToolTip(f"原保存值 {raw}" if raw is not None else "原保存來源未提供可用數值")
                 self.metrics_summary_table.setItem(row_index, column_index, item)
 
         self.metrics_summary_table.resizeColumnsToContents()
@@ -2025,7 +2406,7 @@ class RunRegistryCompareWidget(QWidget):
         header.setSectionResizeMode(0, QHeaderView.ResizeToContents)
         for column_index in range(1, self.metrics_summary_table.columnCount()):
             header.setSectionResizeMode(column_index, QHeaderView.Stretch)
-        self.metrics_summary_table.setMinimumHeight(min(260, 42 + len(row_labels) * 31))
+        self.metrics_summary_table.setMinimumHeight(min(260, 42 + len(row_keys) * 31))
         self.metrics_summary_label.setText("主要指標對照：")
         self.metrics_summary_label.show()
         self.metrics_summary_table.show()
@@ -2075,10 +2456,28 @@ class RunRegistryCompareWidget(QWidget):
             "buy_quantile_bp": "買進百分位門檻",
             "buy_score": "買進分數",
             "capital_used": "已用資金",
+            "capital": "原本金",
             "cooldown_days": "冷卻天數",
             "credibility_status": "可信度狀態",
             "credibility_warning_count": "可信度警告數",
             "end_date": "結束日期",
+            "start_date": "開始日期",
+            "data_cutoff_date": "資料截至日",
+            "data_fingerprint": "資料指紋",
+            "data_quality": "資料品質",
+            "source_quality": "來源品質",
+            "execution_price": "成交假設",
+            "execution_contract": "執行契約",
+            "execution_fill_count": "實際成交筆數",
+            "fee_bps": "手續費假設 (bps)",
+            "slippage_bps": "滑價假設 (bps)",
+            "sizing_mode": "部位配置",
+            "universe": "標的",
+            "run_status": "完成狀態",
+            "price_input_preparation": "行情前處理",
+            "stop_loss_bp": "停損 (bp)",
+            "take_profit_bp": "停利 (bp)",
+            "terminal_position": "期末未平倉",
             "ending_cash": "期末現金",
             "expectancy": "期望值",
             "holding_days": "持有天數",
@@ -2088,11 +2487,24 @@ class RunRegistryCompareWidget(QWidget):
             "sharpe_ratio": "Sharpe 比率",
             "taiex.excess_return_bp": "相對大盤超額報酬 bp",
             "total_return": "總報酬",
-            "total_trades": "交易次數",
+            "total_trades": "完成進出場配對",
             "trend.trades": "趨勢交易數",
             "win_rate": "勝率",
         }
         return labels.get(key, key.replace("_", " "))
+
+    def _format_metric_value(self, key: str, value: Any) -> str:
+        if value is None:
+            return "未知"
+        if key == "terminal_position":
+            return f"有（{value:,} 股）" if value > 0 else "無（0 股）"
+        if key in {"annual_return", "expectancy", "max_drawdown", "total_return", "win_rate"}:
+            try:
+                number = Decimal(str(value))
+            except InvalidOperation:
+                return "未知"
+            return f"{number * Decimal(100):,.2f}%" if number.is_finite() else "未知"
+        return self._format_summary_value(value)
 
     def _format_summary_value(self, value: Any) -> str:
         if value is None:
@@ -2101,10 +2513,10 @@ class RunRegistryCompareWidget(QWidget):
         if not text:
             return "空白"
         try:
-            number = float(text)
-        except ValueError:
+            number = Decimal(text)
+        except InvalidOperation:
             number = None
-        if number is not None:
+        if number is not None and number.is_finite():
             return f"{number:.4f}".rstrip("0").rstrip(".")
         if text == "equal_weight":
             return "等權重"

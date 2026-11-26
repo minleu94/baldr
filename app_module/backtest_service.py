@@ -681,6 +681,13 @@ class BacktestService:
                     indicator_df = indicator_df.set_index('日期')
                 
                 # 合併（以價格數據為主）
+                # 價格表可能殘留全空的舊指標欄（RSI、MACD 等）；不先移除的話，
+                # join 會讓全空欄佔用原名、真值被改名為 *_indicator，導致分數全未知、零成交。
+                stale_cols = [c for c in price_df.columns if c in indicator_df.columns and price_df[c].isna().all()]
+                if stale_cols:
+                    attrs = dict(price_df.attrs)
+                    price_df = price_df.drop(columns=stale_cols)
+                    price_df.attrs.update(attrs)
                 df = price_df.join(indicator_df, how='left', rsuffix='_indicator')
             else:
                 # 如果沒有技術指標數據，只使用價格數據（仍然可以回測）
@@ -693,6 +700,22 @@ class BacktestService:
 
             if "price_input_preparation" in price_df.attrs:
                 df.attrs["price_input_preparation"] = price_df.attrs["price_input_preparation"]
+
+            # 移除 SQLite 舊表結構遺留的全空價量別名欄（如 Open/Close 全為 NULL 且已有開盤價/收盤價）
+            alias_groups = (
+                ("開盤價", "Open", "open", "開盤"),
+                ("最高價", "High", "high", "最高"),
+                ("最低價", "Low", "low", "最低"),
+                ("收盤價", "Close", "close", "收盤"),
+                ("成交股數", "成交量", "Volume", "volume"),
+            )
+            drop_empty_aliases: list[str] = []
+            for aliases in alias_groups:
+                present = [col for col in aliases if col in df.columns]
+                if len(present) > 1 and any(df[col].notna().any() for col in present):
+                    drop_empty_aliases.extend(col for col in present if df[col].isna().all())
+            if drop_empty_aliases:
+                df = df.drop(columns=drop_empty_aliases)
             
             # 4. ✅ 自動調整日期範圍到實際數據範圍
             actual_start = df.index.min()

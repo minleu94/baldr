@@ -17,13 +17,13 @@ from PySide6.QtWidgets import (
     QSizePolicy,
     QStackedWidget,
     QTableWidget,
-    QTableWidgetItem,
     QToolButton,
     QVBoxLayout,
     QTabWidget,
     QWidget,
 )
 from ui_qt.theme import MIDNIGHT_ANALYST
+from ui_qt.models.research_table_sort import ResearchSortItem
 
 
 def _text(value: Any) -> str:
@@ -80,6 +80,10 @@ class BacktestProductLayout:
         self._presented_snapshot_exists = False
         self._presented_source = ""
         self._snapshot_params_by_report: dict[int, tuple[Any, Mapping[str, Any]]] = {}
+        self._workspace_section: str | None = None
+        self._analysis_route: str | None = None
+        self._analysis_config_collapsed = False
+        self._draft_changed = False
 
     def install(self) -> bool:
         """安裝單層 leaf selector，並保留原始 QTabWidget 與 callbacks。"""
@@ -182,13 +186,18 @@ class BacktestProductLayout:
             self._quick_category_buttons[ckey] = btn
             quick_bar_layout.addWidget(btn)
         quick_bar_layout.addStretch(1)
-        result_toolbar_outer.addWidget(self.quick_category_bar)
+        top_bar_row = QHBoxLayout()
+        top_bar_row.setContentsMargins(0, 0, 0, 0)
+        top_bar_row.setSpacing(8)
+        top_bar_row.addWidget(self.quick_category_bar, 1)
+        top_bar_row.addWidget(self.assumption_details_button)
+        result_toolbar_outer.addLayout(top_bar_row)
 
         result_toolbar_layout = QHBoxLayout()
+        self._result_toolbar_layout = result_toolbar_layout
         result_toolbar_layout.setContentsMargins(0, 0, 0, 0)
         result_toolbar_layout.setSpacing(8)
         result_toolbar_layout.addWidget(self.navigator, 1)
-        result_toolbar_layout.addWidget(self.assumption_details_button)
         result_toolbar_outer.addLayout(result_toolbar_layout)
 
         self.stack = QStackedWidget(panel)
@@ -209,6 +218,8 @@ class BacktestProductLayout:
         self.daily_signals_page, self.daily_signals_table, self.daily_signals_status = self._make_table_page(
             "backtestDailySignalsPage", "逐日訊號：只顯示結果已附的原始觀測，不推算缺失日。"
         )
+        self.daily_signals_table.horizontalHeader().setSectionsClickable(True)
+        self.daily_signals_table.horizontalHeader().sectionClicked.connect(self._sort_signal_column)
         self.stack.addWidget(self.open_positions_page)
         self.stack.addWidget(self.daily_signals_page)
         self._custom_routes = (
@@ -222,6 +233,12 @@ class BacktestProductLayout:
         self.refresh_routes()
         self.refresh_assumptions()
         self._connect_draft_controls()
+        execution_started = getattr(self.backtest_view, "executionStarted", None)
+        if execution_started is not None:
+            execution_started.connect(self._on_execution_started)
+        compact_results = getattr(self.backtest_view, "compactResultsChanged", None)
+        if compact_results is not None:
+            compact_results.connect(self._set_compact_results)
         mode_combo = getattr(self.backtest_view, "research_lab_mode_combo", None)
         if mode_combo is not None and hasattr(mode_combo, "currentIndexChanged"):
             mode_combo.currentIndexChanged.connect(self._on_mode_changed)
@@ -322,6 +339,54 @@ class BacktestProductLayout:
         """重建目前模式可用的路徑；被模式隱藏的頁面不加入選單。"""
         self._rebuild_routes(prefer_current=False)
 
+    def set_workspace_section(self, section: str) -> None:
+        """策略實驗室外層決定可見的結果路由，各頁保留自己的位置。"""
+        if not self._installed or self._workspace_section == section:
+            return
+        view: Any = self.backtest_view
+        if self._workspace_section is None:
+            view.layout().insertWidget(view.layout().count() - 1, self.draft_status)
+            self._result_toolbar_layout.addWidget(self.result_panel.research_history_button)
+            self._result_toolbar_layout.addWidget(self.result_panel.lookup_more_button)
+            summary = self.outcome_summary.parentWidget()
+            if summary is not None:
+                summary_layout = summary.layout()
+                summary_layout.insertWidget(
+                    summary_layout.indexOf(self.outcome_summary) + 1,
+                    self.result_panel.result_interpretation_label,
+                )
+        performance = section == "performance"
+        if performance:
+            current = self._current_route_key()
+            self._analysis_route = current if current and current != "registry" else None
+            self._analysis_config_collapsed = view._config_panel_collapsed
+        self._workspace_section = section
+        view.set_product_section(section)
+        self.result_toolbar.setVisible(not performance)
+        self.result_panel.set_strategy_lab_comparison_layout()
+        self.result_panel.set_strategy_lab_section(section)
+        self.result_panel.result_interpretation_label.setVisible(
+            not performance and bool(self.result_panel.result_interpretation_label.text())
+        )
+        if performance:
+            if not self.select_result("registry"):
+                if not hasattr(self, "_registry_unavailable"):
+                    self._registry_unavailable = QLabel("保存的回測 Registry 目前不可用。", self.stack)
+                    self._registry_unavailable.setAlignment(Qt.AlignmentFlag.AlignTop)
+                    self.stack.addWidget(self._registry_unavailable)
+                self.stack.setCurrentWidget(self._registry_unavailable)
+        else:
+            self.refresh_routes()
+            if self._analysis_route is not None:
+                self.select_result(self._analysis_route)
+            view._set_config_panel_collapsed(self._analysis_config_collapsed)
+        self._update_assumptions_scope()
+
+    def _set_compact_results(self, compact: bool) -> None:
+        self.quick_category_bar.setVisible(not compact and self._workspace_section != "performance")
+        self.outcome_summary.identity_bar.setVisible(not compact)
+        self.outcome_summary.context.setToolTip(self.outcome_summary.identity_status_label.text())
+
     def _rebuild_routes(self, *, prefer_current: bool) -> None:
         if not hasattr(self, "result_tabs"):
             return
@@ -337,6 +402,10 @@ class BacktestProductLayout:
                 continue
             outer_key = key_for_index.get(outer_index)
             if not isinstance(outer_key, str) or not outer_key:
+                continue
+            if self._workspace_section == "performance" and outer_key != "registry":
+                continue
+            if self._workspace_section == "backtests" and outer_key == "registry":
                 continue
             outer_title = _slug(self.result_tabs.tabText(outer_index))
             page = self.result_panel.result_tab_content_widget(outer_key)
@@ -360,7 +429,7 @@ class BacktestProductLayout:
                 # 把它拼到標籤會造成「實驗摘要 › summary」這類重複文字。
                 routes.append(_ResultRoute(key, outer_title, "tabs", outer_index))
 
-        if self._active_mode() == "single_stock":
+        if self._workspace_section != "performance" and self._active_mode() == "single_stock":
             routes.extend(self._custom_routes)
         self._routes = {route.key: route for route in routes}
         self._transitioning = True
@@ -474,6 +543,8 @@ class BacktestProductLayout:
         return True
 
     def _assumptions_in_scope(self) -> bool:
+        if self._workspace_section == "performance":
+            return False
         if self.stack.currentWidget() is not self.result_tabs:
             return True
         pages = getattr(self.result_panel, "_result_tab_widgets", {})
@@ -488,8 +559,12 @@ class BacktestProductLayout:
         )
         self.assumption_details_button.setVisible(own_result)
         self.assumption_banner.setVisible(own_result and self.assumption_details_button.isChecked())
-        if not own_result:
-            self.draft_status.hide()
+        self.draft_status.setVisible(
+            self._draft_changed and (
+                self._workspace_section == "backtests" or
+                (self._workspace_section is None and own_result)
+            )
+        )
 
     def _on_route_selected(self, index: int) -> None:
         if self._transitioning or index < 0:
@@ -509,17 +584,23 @@ class BacktestProductLayout:
             self._rebuild_routes(prefer_current=True)
 
     def _active_mode(self) -> str:
+        pinned = getattr(self.backtest_view, "_shown_result_mode", None)
+        if self._workspace_section is not None and pinned:
+            return str(pinned)
         combo = getattr(self.backtest_view, "research_lab_mode_combo", None)
         value = combo.currentData() if combo is not None and hasattr(combo, "currentData") else None
         return str(value or "single_stock")
 
     def _active_mode_label(self) -> str:
         combo = getattr(self.backtest_view, "research_lab_mode_combo", None)
-        label = combo.currentText().strip() if combo is not None and hasattr(combo, "currentText") else ""
+        index = combo.findData(self._active_mode()) if combo is not None else -1
+        label = combo.itemText(index).strip() if index >= 0 else ""
         return label or self._active_mode()
 
     def _on_mode_changed(self, *_args) -> None:
-        """模式切換後清除上一模式快照，再同步可見頁面與狀態。"""
+        if self._workspace_section is not None and self._has_retained_result():
+            self._on_draft_changed()
+            return
         self._presented_snapshot_exists = False
         self._last_report = None
         self._last_params = {}
@@ -531,26 +612,55 @@ class BacktestProductLayout:
         panel = getattr(self.backtest_view, "config_panel", None)
         controls = (
             "start_date", "end_date", "capital_input", "fee_bps_input",
-            "slippage_bps_input", "execution_price_combo",
+            "slippage_bps_input", "execution_price_combo", "stock_code_input",
+            "stock_mode_combo", "watchlist_combo", "preset_combo", "strategy_combo",
+            "stop_profit_mode_combo", "stop_loss_input", "take_profit_input",
+            "stop_loss_atr_input", "take_profit_atr_input", "sizing_mode_combo",
+            "fixed_amount_input", "risk_pct_input", "max_positions_input",
+            "position_sizing_combo", "allow_pyramid_checkbox", "allow_reentry_checkbox",
+            "reentry_cooldown_input", "enable_limit_checkbox", "enable_volume_checkbox",
+            "max_participation_input", "optimization_group", "objective_combo",
+            "wf_group", "wf_mode_combo", "wf_train_ratio", "wf_train_months",
+            "wf_test_months", "wf_step_months", "recommendation_portfolio_top_n",
+            "recommendation_portfolio_max_stocks", "recommendation_portfolio_holding_days",
+            "recommendation_portfolio_rebalance", "recommendation_portfolio_allocation",
         )
         for name in controls:
             control = getattr(panel, name, None)
             if control is None:
                 continue
-            signal = getattr(control, "valueChanged", None)
-            if signal is None:
-                signal = getattr(control, "currentTextChanged", None)
-            if signal is None:
-                signal = getattr(control, "dateChanged", None)
-            if signal is not None:
-                signal.connect(self._on_draft_changed)
+            for name in ("valueChanged", "currentIndexChanged", "dateChanged", "textChanged", "toggled"):
+                signal = getattr(control, name, None)
+                if signal is not None:
+                    signal.connect(self._on_draft_changed)
+                    break
+        strategy_changed = getattr(self.backtest_view, "strategyDraftChanged", None)
+        if strategy_changed is not None:
+            strategy_changed.connect(self._on_draft_changed)
+
+    def _has_retained_result(self) -> bool:
+        return bool(
+            self._last_report is not None
+            or getattr(self.backtest_view, "current_run_id", None)
+            or getattr(self.backtest_view, "_shown_result_mode", None)
+        )
+
+    def _on_execution_started(self) -> None:
+        self._last_report = None
+        self._last_params = {}
+        self._presented_source = ""
+        self._presented_snapshot_exists = False
+        self._draft_changed = False
+        self.refresh_routes()
+        self.refresh_assumptions()
 
     def _on_draft_changed(self, *_args) -> None:
-        if self._last_report is not None or getattr(self.backtest_view, "current_run_id", None):
+        if self._has_retained_result():
+            self._draft_changed = True
             self.draft_status.setText(
-                "設定欄已變更；上方仍顯示目前結果的來源假設，變更值只適用下一次執行。"
+                "設定已變更，下方仍顯示原結果。新設定將用於下一次執行。"
             )
-            self.draft_status.setVisible(self._assumptions_in_scope())
+            self._update_assumptions_scope()
         else:
             self.refresh_assumptions()
 
@@ -567,8 +677,8 @@ class BacktestProductLayout:
                 "請核對原結果頁。資格未提供。"
             )
             self.assumption_banner.setText(message)
-            self.draft_status.setVisible(False)
             self._clear_projected_results(message)
+            self._update_assumptions_scope()
             return True
 
         target = report if report is not None else self._last_report
@@ -622,7 +732,7 @@ class BacktestProductLayout:
             details = {}
             live = getattr(self.backtest_view, "current_run_params", None)
             live = live if isinstance(live, Mapping) else {}
-            if getattr(self.backtest_view, "worker", None) is not None and live:
+            if getattr(self.backtest_view, "_execution_worker_pending", False) and live:
                 params = dict(live)
                 source_label = "本次執行輸入（尚未完成）"
             else:
@@ -661,7 +771,8 @@ class BacktestProductLayout:
             f"來源資格原碼：{qualification}"
             if qualification == "research_only" else ""
         )
-        self.draft_status.setVisible(False)
+        if history_payload or (report is not None and self._workspace_section is None):
+            self._draft_changed = False
         self.outcome_summary.present(target if self._presented_snapshot_exists else None, params, source_label)
         self._refresh_open_positions(target)
         self._refresh_daily_signals(target)
@@ -795,9 +906,22 @@ class BacktestProductLayout:
 
     @staticmethod
     def _set_cell(table: QTableWidget, row: int, column: int, value: Any) -> None:
-        item = QTableWidgetItem(_text(value))
+        header = table.horizontalHeaderItem(column)
+        item = ResearchSortItem(_text(value), value, column=header.text() if header is not None else "")
         item.setFlags(item.flags() & ~Qt.ItemFlag.ItemIsEditable)
         table.setItem(row, column, item)
+
+    def _sort_signal_column(self, column: int) -> None:
+        table = self.daily_signals_table
+        header = table.horizontalHeader()
+        descending = (
+            header.isSortIndicatorShown() and header.sortIndicatorSection() == column
+            and header.sortIndicatorOrder() == Qt.SortOrder.AscendingOrder
+        )
+        order = Qt.SortOrder.DescendingOrder if descending else Qt.SortOrder.AscendingOrder
+        header.setSortIndicator(column, order)
+        header.setSortIndicatorShown(True)
+        table.sortItems(column, order)
 
     def _set_key_value_table(
         self,

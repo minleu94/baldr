@@ -114,10 +114,15 @@ class BacktestConfigPanel(QWidget):
             "只展開或收合進階欄位，不會切換研究模式、套用策略或重設任何參數。"
         )
         self.guided_readability_toggle.toggled.connect(self._toggle_guided_details)
-        mode_layout.addWidget(self.research_lab_mode_combo)
+        self.config_guided_summary_label.setVisible(False)
+        mode_top_row = QHBoxLayout()
+        mode_top_row.setContentsMargins(0, 0, 0, 0)
+        mode_top_row.setSpacing(6)
+        mode_top_row.addWidget(self.research_lab_mode_combo, 1)
+        mode_top_row.addWidget(self.guided_readability_toggle)
+        mode_layout.addLayout(mode_top_row)
         mode_layout.addWidget(self.research_lab_mode_hint)
         mode_layout.addWidget(self.config_guided_summary_label)
-        mode_layout.addWidget(self.guided_readability_toggle)
         mode_group.setLayout(mode_layout)
         config_layout.addWidget(mode_group)
         self.research_lab_mode_combo.currentIndexChanged.connect(self._on_research_lab_mode_changed)
@@ -310,6 +315,7 @@ class BacktestConfigPanel(QWidget):
         self.execution_price_combo.addItems(["下一根K開盤價 (next_open)", "當根K收盤價 (close)"])
         self.execution_price_combo.setCurrentIndex(0)
         self._stabilize_combo_width(self.execution_price_combo)
+        self.execution_price_combo.setMinimumWidth(320)
         if 'execution_price' in self.parameter_descriptions:
             tooltip_text = '\n'.join(self.parameter_descriptions['execution_price']['tooltip_lines'])
             self.execution_price_combo.setToolTip(tooltip_text)
@@ -942,6 +948,15 @@ class BacktestConfigPanel(QWidget):
         execution_layout.addWidget(progress_widget)
         execution_group.setLayout(execution_layout)
         config_layout.addWidget(execution_group)
+
+        # 將核心欄位（輸入來源、策略配置、資金成本）置頂，避免摘要與預設清單把代號和日期擠出首屏
+        for anchor, widget in (
+            (1, self.input_source_group),
+            (2, self.strategy_config_group),
+            (3, self.risk_cost_group),
+        ):
+            config_layout.removeWidget(widget)
+            config_layout.insertWidget(anchor, widget)
 
         config_layout.addStretch()
         self._apply_readability_visibility()

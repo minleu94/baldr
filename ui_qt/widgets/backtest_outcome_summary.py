@@ -138,6 +138,8 @@ class BacktestOutcomeSummary(QWidget):
         layout.addLayout(self.grid)
         self.cards: list[QGroupBox] = []
         self.values: dict[str, QLabel] = {}
+        self.win_rate_label = QLabel(self)
+        self.win_rate_label.hide()
         for key, title in (("return", "原總報酬"), ("drawdown", "原最大回撤"), ("trades", "完成進出場配對"), ("cost", "原成本假設")):
             card = QGroupBox(title, self)
             card.setObjectName(f"backtestOutcomeCard_{key}")
@@ -164,6 +166,8 @@ class BacktestOutcomeSummary(QWidget):
                 f"font-size: {value_size}px; font-weight: {value_weight};"
             )
             card_layout.addWidget(value)
+            if key == "trades":
+                card_layout.addWidget(self.win_rate_label)
             self.cards.append(card)
             self.grid.addWidget(card, 0, len(self.cards) - 1)
             self.values[key] = value
@@ -191,6 +195,7 @@ class BacktestOutcomeSummary(QWidget):
         self.curve_caption.clear()
         self.curve.set_points(())
         self.curve.hide()
+        self.win_rate_label.hide()
         for value in self.values.values():
             value.setText("未提供")
             value.setToolTip("")
@@ -227,6 +232,14 @@ class BacktestOutcomeSummary(QWidget):
         trades = decoded.get("completed_trades") if decoded is not None else None if contract_declared else original("total_trades")
         self.values["trades"].setText(str(trades) if type(trades) is int and trades >= 0 else "未提供")
         self.values["trades"].setToolTip("原完成進出場配對數；不等於成交筆數或期末持股。")
+        win_rate = (
+            decoded.get("win_rate") if decoded is not None else original("win_rate")
+            if not contract_declared and type(trades) is int and trades > 0 else None
+        )
+        self.win_rate_label.setVisible(_number(win_rate) is not None)
+        if _number(win_rate) is not None:
+            self.win_rate_label.setText(f"勝率 {_percent(win_rate)}")
+            self.win_rate_label.setToolTip(f"同次保存的原勝率比率 {win_rate}")
         cost = []
         for field, title in (("fee_bps", "手續費"), ("slippage_bps", "滑價")):
             raw = params.get(field, details.get(field))

@@ -299,7 +299,7 @@ def _cohort_payload(cohort: PersonalH20ResearchCohort) -> dict[str, object]:
 
 
 def _row_payload(row: PersonalH20ResearchRow) -> dict[str, object]:
-    return {
+    payload: dict[str, object] = {
         "symbol": row.symbol,
         "status": row.status,
         "reason": row.reason,
@@ -313,6 +313,9 @@ def _row_payload(row: PersonalH20ResearchRow) -> dict[str, object]:
         "capture_sha256": row.capture_sha256,
         "observed_at": row.observed_at,
     }
+    if row.stock_name is not None:
+        payload["stock_name"] = row.stock_name
+    return payload
 
 
 def _row_pins(cohort: PersonalH20ResearchCohort) -> tuple[PersonalH20VerifiedRowPin, ...]:

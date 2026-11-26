@@ -69,7 +69,8 @@ def test_main_mount_exact_drilldown_and_return_reuses_verified_view(
         widget = _load_h20_list(app, window)
         assert type(window._personal_h20_cohort_view) is PersonalH20VerifiedCohortView
         assert mode.get("_cohort_operation_count") == 1
-        assert widget.summary_label.text().startswith("已保存 H20 研究母體：1 列")
+        assert "可研究 1 列｜未知 0 列" in widget.summary_label.text()
+        assert widget.scope_section.title_label.text().startswith("鎖定批次")
 
         signals = _double_click_selected_h20_row(app, window, widget)
         workspace = window.stock_research_workspace

@@ -32,6 +32,7 @@ def _metadata(
         universe=universe or ["2330", "2317"],
         start_date=start_date,
         end_date=end_date,
+        data_cutoff_date="2026-01-08",
         data_fingerprint=data_fingerprint,
         capital_cents=capital_cents,
         fee_bp_x100=fee_bp_x100,
@@ -39,7 +40,7 @@ def _metadata(
         execution_price=execution_price,
         sizing_mode=sizing_mode,
         benchmark_results=benchmark_results or {},
-        data_manifest=data_manifest or {},
+        data_manifest={"source_quality": "observed", "data_quality": "observed", "price_input_preparation": "verified", "execution_assumptions": {"fill": "next_open"}, "execution_contract": "next-session-open.v2", "run_status": "completed", **(data_manifest or {})},
         payload_hash=f"sha256:{run_id}",
         created_at="2026-06-14T12:00:00",
     )
@@ -100,11 +101,11 @@ def test_comparability_marks_period_universe_or_cost_differences_caution():
     )
 
     assert result.status == ComparabilityStatus.CAUTION
-    assert result.reasons == [
+    assert set(result.reasons) >= {
         "Universe 股票池不同",
         "日期區間不同",
         "交易成本模型不同",
-    ]
+    }
 
 
 def test_comparability_marks_data_execution_or_sizing_differences_incompatible():
@@ -123,11 +124,11 @@ def test_comparability_marks_data_execution_or_sizing_differences_incompatible()
     )
 
     assert result.status == ComparabilityStatus.INCOMPATIBLE
-    assert result.reasons == [
+    assert set(result.reasons) >= {
         "資料指紋不同",
         "成交假設不同",
         "部位 sizing 模式不同",
-    ]
+    }
 
 
 def test_normalized_equity_uses_explicit_date_intersection_without_forward_fill():

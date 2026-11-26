@@ -82,6 +82,17 @@ def test_full_saved_original_public_read_pins_sort_no_recompute_or_source_change
         cohort.cycle_id = "other"
 
 
+def test_h20_row_displays_only_optional_name_from_pinned_source(tmp_path):
+    saved = saved_cohort(tmp_path)
+    body = deepcopy(saved[3])
+    body["captures"][0]["stock_name"] = "台泥"
+    named = read_saved(repin(saved, body))
+    assert [(row.symbol, row.stock_name) for row in named.rows] == [
+        ("1101", "台泥"), ("2330", None), ("2454", None),
+    ]
+    assert all(row.stock_name is None for row in read_saved(saved).rows)
+
+
 @pytest.mark.parametrize("count", [1, 50])
 def test_saved_denominator_bounds(tmp_path, count):
     cohort = read_saved(saved_cohort(tmp_path, tuple(f"{i:04d}" for i in range(count)), (1,) * count))

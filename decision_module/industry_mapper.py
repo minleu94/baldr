@@ -44,6 +44,7 @@ class IndustryMapper:
         self.companies_provider = companies_provider
         self.industry_index_provider = industry_index_provider
         self.companies_df = None
+        self.company_mapping_issue = ""
         self.industry_index_df = None
         self.stock_to_industries: Dict[str, List[str]] = {}
         self.industry_normalization: Dict[str, str] = {}
@@ -61,6 +62,14 @@ class IndustryMapper:
         assert self.companies_provider is not None
         frame = self.companies_provider()
         self.companies_df = None if frame is None else frame.copy()
+        if frame is None:
+            self.company_mapping_issue = "公司名錄不存在或無法讀取"
+        else:
+            missing = sorted({"stock_id", "industry_category"} - set(frame.columns))
+            if missing:
+                self.company_mapping_issue = "公司名錄缺少欄位：" + "、".join(missing)
+            elif frame.empty:
+                self.company_mapping_issue = "公司名錄沒有資料"
     
     def _load_industry_index(self):
         """消費 application 注入的產業指數，不執行 DB／檔案 I/O。"""
@@ -80,16 +89,21 @@ class IndustryMapper:
         if self.companies_df is None:
             return
         
-        # 建立股票代號 -> 產業類別列表的映射
-        for _, row in self.companies_df.iterrows():
-            stock_id = str(row['stock_id']).strip()
-            industry = str(row['industry_category']).strip()
-            
-            if stock_id not in self.stock_to_industries:
-                self.stock_to_industries[stock_id] = []
-            
-            if industry not in self.stock_to_industries[stock_id]:
-                self.stock_to_industries[stock_id].append(industry)
+        # 名錄欠缺映射欄位時保留原表，供不依賴產業分類的名稱查詢使用。
+        if not self.company_mapping_issue:
+            for _, row in self.companies_df.iterrows():
+                if pd.isna(row['stock_id']) or pd.isna(row['industry_category']):
+                    continue
+                stock_id = str(row['stock_id']).strip()
+                industry = str(row['industry_category']).strip()
+                if not stock_id or not industry:
+                    continue
+                if stock_id not in self.stock_to_industries:
+                    self.stock_to_industries[stock_id] = []
+                if industry not in self.stock_to_industries[stock_id]:
+                    self.stock_to_industries[stock_id].append(industry)
+            if not self.stock_to_industries:
+                self.company_mapping_issue = "公司名錄沒有可核對的股票產業分類"
         
         # 建立產業類別標準化映射
         # companies.csv 中的產業類別 -> industry_index.csv 中的指數名稱
@@ -253,13 +267,14 @@ class IndustryMapper:
         Returns:
             List[str]: 產業類別列表
         """
-        if self.companies_df is None:
+        if self.companies_df is None or self.company_mapping_issue:
             return []
-        
-        industries = sorted(self.companies_df['industry_category'].unique())
-        # 過濾掉 NaN
-        industries = [ind for ind in industries if pd.notna(ind)]
-        return industries
+
+        return sorted({
+            industry
+            for industries in self.stock_to_industries.values()
+            for industry in industries
+        })
     
     def filter_stocks_by_industry(self, stock_ids: List[str], industry_category: str) -> List[str]:
         """根據產業類別篩選股票
@@ -325,7 +340,7 @@ class IndustryMapper:
         Returns:
             DataFrame: 股票列表，包含 stock_id, stock_name, type
         """
-        if self.companies_df is None:
+        if self.companies_df is None or self.company_mapping_issue:
             return pd.DataFrame()
         
         df = self.companies_df[
@@ -333,7 +348,7 @@ class IndustryMapper:
         ].copy()
         
         # 去重（因為有些股票可能屬於多個產業）
-        df = df[['stock_id', 'stock_name', 'type']].drop_duplicates(subset=['stock_id'])
+        df = df.reindex(columns=['stock_id', 'stock_name', 'type']).drop_duplicates(subset=['stock_id'])
         
         return df
 

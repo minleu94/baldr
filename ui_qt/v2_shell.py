@@ -26,6 +26,8 @@ class ProductShell(QWidget):
         self._last_routes: dict[str, str] = {}
         self._activating = False
         self._detail_origin: str | None = None
+        self._timeline_legacy_open = False
+        self._timeline_return_focus = None
         self._global_search_expanded = False
         self._theme_auto_requested = False
         self._stock_directory_entries: tuple[StockSearchEntry, ...] = ()
@@ -59,6 +61,7 @@ class ProductShell(QWidget):
         self.subnav = WorkspaceSubnav(self)
         self.subnav.set_tab_predecessor(self.search.search_button)
         self.subnav.routeSelected.connect(self.activate_route)
+        self.subnav.routeReselected.connect(self._on_route_reselected)
         layout.addWidget(self.subnav)
         self.return_button = QPushButton(self)
         self.return_button.setObjectName("productReturnToSource")
@@ -134,9 +137,8 @@ class ProductShell(QWidget):
             return
         if self.host.workspace_stack.currentWidget() is not self.host.workspace_widgets.get("recommendation"):
             return
-        ml = getattr(self.host, "personal_h20_research_widget", None)
         current = self.host.recommendation_view.result_source_tabs.currentWidget()
-        self.route_id = "ml" if ml is not None and current is ml else "screener"
+        self.route_id = "ml" if current is not None and current is self._h20_source_panel() else "screener"
         self._last_routes[ROUTE_BY_ID[self.route_id].group] = self.route_id
         self._refresh_navigation()
 
@@ -154,11 +156,17 @@ class ProductShell(QWidget):
         if routes:
             self.activate_route(self._last_routes.get(group, routes[0].route_id))
 
+    def _on_route_reselected(self, route_id: str) -> None:
+        if route_id == "journal" and self._timeline_legacy_open:
+            self.activate_route("journal", preserve_view_state=True)
+
     def activate_route(self, route_id: str, *, preserve_view_state: bool = False) -> None:
         canonical_route_id = "operations" if route_id == "diagnostics" else route_id
         route = ROUTE_BY_ID.get(canonical_route_id)
         if route is None:
             return
+        returning_timeline = self._timeline_legacy_open and canonical_route_id == "journal"
+        self._timeline_legacy_open = False
         self.host._timeline_pending_price_entry = None
         self.host._timeline_detail_entry = None
         self.host._historical_research_return = None
@@ -172,16 +180,22 @@ class ProductShell(QWidget):
                 self.host._select_main_workspace(route.workspace, preserve_view_state=True)
             else:
                 self.host._select_main_workspace(route.workspace)
-            if not preserve_view_state:
+            if not preserve_view_state or canonical_route_id in {"backtests", "performance"}:
                 self._select_existing_section(canonical_route_id)
             self._refresh_navigation()
         finally:
             self._activating = False
+        if returning_timeline:
+            focus = self._timeline_return_focus or self.host.research_timeline_view.entries_table
+            focus.setFocus()
+            self._timeline_return_focus = None
 
     def workspace_selected(self, key: str) -> None:
         """舊 callback 可沿原工作區 key 操作；詳情不改主頁高亮。"""
         if self._activating:
             return
+        if key != "portfolio":
+            self._timeline_legacy_open = False
         if key == "stock_research":
             if self._detail_origin is None:
                 self._detail_origin = self.route_id
@@ -204,6 +218,12 @@ class ProductShell(QWidget):
             self.research_section_changed()
         elif key == "market_explore":
             self.market_section_changed()
+        elif key == "backtest":
+            self._select_existing_section(self.route_id)
+
+    def _h20_source_panel(self) -> QWidget | None:
+        panel = getattr(self.host, "personal_h20_research_panel", None)
+        return panel if panel is not None else getattr(self.host, "personal_h20_research_widget", None)
 
     def _refresh_navigation(self) -> None:
         route = ROUTE_BY_ID[self.route_id]
@@ -213,17 +233,22 @@ class ProductShell(QWidget):
         self.subnav.set_current_route(self.route_id)
         self.subnav.setVisible(self._detail_origin is None and route.group != "workbench")
         self.search.setVisible(not in_detail or self._global_search_expanded)
-        self.breadcrumb_row.setVisible(in_detail)
+        timeline_legacy = self._timeline_legacy_open and not in_detail
+        self.breadcrumb_row.setVisible(in_detail or timeline_legacy)
         self.global_search_button.setVisible(in_detail and not self._global_search_expanded)
-        self.return_button.setVisible(in_detail)
+        self.return_button.setVisible(in_detail or timeline_legacy)
+        if timeline_legacy:
+            self.breadcrumb_label.setText("研究紀錄與覆盤 / 筆記與生命週期")
+            self.return_button.setToolTip("返回原研究時間軸")
         if self._detail_origin is not None:
             origin_label = ROUTE_BY_ID[self._detail_origin].label
             self.breadcrumb_label.setText(f"個股研究  /  {origin_label}")
             self.return_button.setToolTip(f"返回原研究來源：{origin_label}")
-        hints = {
-            "ml": "模型研究專區：未取得正式決策資格，預測不等於實際成果。",
-        }
-        hint = hints.get(self.route_id, "") if self._detail_origin is None else ""
+        hint = (
+            "模型研究專區：未取得正式決策資格，預測不等於實際成果。"
+            if self.route_id == "ml" and self._detail_origin is None and self._h20_source_panel() is None
+            else ""
+        )
         self.route_hint.setText(hint)
         self.route_hint.setVisible(bool(hint))
 
@@ -248,6 +273,10 @@ class ProductShell(QWidget):
             if callable(select):
                 select(route_id)
         elif route_id in {"backtests", "performance"}:
+            layout = getattr(host, "backtest_product_layout", None)
+            if layout is not None:
+                layout.set_workspace_section(route_id)
+                return
             bv = getattr(host, "backtest_view", None)
             panel = getattr(bv, "result_panel", None)
             set_collapsed = getattr(bv, "_set_config_panel_collapsed", None)
@@ -270,7 +299,7 @@ class ProductShell(QWidget):
                 return
             view = host.recommendation_view
             tabs = view.result_source_tabs
-            ml = getattr(host, "personal_h20_research_widget", None)
+            ml = self._h20_source_panel()
             for index in range(tabs.count()):
                 tabs.setTabVisible(index, route_id == "ml" if tabs.widget(index) is ml else route_id != "ml")
             if route_id == "ml" and ml is not None:
@@ -286,6 +315,9 @@ class ProductShell(QWidget):
                 landing.query_edit.setFocus()
 
     def return_to_source(self) -> None:
+        if self._timeline_legacy_open:
+            self.activate_route("journal", preserve_view_state=True)
+            return
         if self._detail_origin is None:
             return
         historical_return = getattr(self.host, "_return_from_latest_historical_research", None)

@@ -355,7 +355,9 @@ class IndustryMapperDataProvider:
             return None
         try:
             csv_bytes = companies_file.read_bytes()
-            frame = pd.read_csv(io.BytesIO(csv_bytes), encoding="utf-8-sig")
+            frame = pd.read_csv(
+                io.BytesIO(csv_bytes), encoding="utf-8-sig", dtype={"stock_id": str}
+            )
             source_contract = load_company_registry_source_contract(
                 companies_file,
                 csv_bytes=csv_bytes,

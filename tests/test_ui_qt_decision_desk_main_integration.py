@@ -55,6 +55,7 @@ class _DummyDailyMarketResearchView(_DummyView):
         self.bookmarkSaved = _DummySignal()
         self.snapshotAccepted = _DummySignal()
         self.snapshotCleared = _DummySignal()
+        self.snapshotReadStateChanged = _DummySignal()
         self.originalRankingAccepted = _DummySignal()
         self.originalRankingCleared = _DummySignal()
         self.priceStockResearchRequested = _DummySignal()
@@ -135,8 +136,21 @@ class _DummyUnifiedScreenerWorkspace(_DummyView):
     def select_widget(self, widget):
         self.selected_widget = widget
 
+    def set_ml_mode(self, enabled):
+        self.ml_mode = enabled
+
+    def show_combined_lenses(self):
+        self.combined_lenses_shown = True
+
 
 class _DummyBacktestView(_DummyView):
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.comparisonRunRequested = _DummySignal()
+        self.analysisResultRequested = _DummySignal()
+        self.returnToComparisonRequested = _DummySignal()
+        self.run_registry_compare_widget = types.SimpleNamespace(openBacktestRequested=_DummySignal())
+
     def can_select_registered_strategy(self, *_args, **_kwargs):
         return False
 
@@ -145,6 +159,7 @@ class _DummyStrategyLibraryView(_DummyView):
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
         self.strategySelected = _DummySignal()
+        self.savedParametersSelected = _DummySignal()
 
 
 class _DummyResearchTimelineView(_DummyView):
@@ -270,10 +285,7 @@ def _install_fake_dependencies(monkeypatch, decision_desk_builder_cls):
     fake_tabs = {
         "UpdateView": _DummyUpdateView,
         "MarketRegimeView": _DummyView,
-        "StrongStocksView": _DummyView,
-        "WeakStocksView": _DummyView,
-        "StrongIndustriesView": _DummyView,
-        "WeakIndustriesView": _DummyView,
+        "MarketStrengthBoardView": _DummyView,
         "RecommendationView": _DummyRecommendationView,
         "BacktestView": _DummyBacktestView,
         "WatchlistView": _DummyView,
@@ -330,6 +342,8 @@ def _build_main_window(*, regime_service=None, portfolio_service=None, config=No
         main_window.config.data_root = fixture_root / "data"
     if not hasattr(main_window.config, "meta_data_dir"):
         main_window.config.meta_data_dir = fixture_root / "data" / "meta_data"
+    if not hasattr(main_window.config, "official_calendar_cache_path"):
+        main_window.config.official_calendar_cache_path = fixture_root / "calendar-cache.json"
     main_window.application_settings = types.SimpleNamespace(
         environment={}, runtime_state_root=fixture_root / "runtime_state"
     )
@@ -454,27 +468,22 @@ def test_market_exploration_lazy_loading_uses_widget_identity_after_overview_ins
 ):
     app()
     _install_fake_dependencies(monkeypatch, _TrackingDecisionDeskBuilder)
-    target_window = _build_main_window(
-        config=types.SimpleNamespace(db_file="C:/tmp/not-used.db")
-    )
+    target_window = _build_main_window()
     target_window._setup_ui()
 
     expected_tabs = (
         "市場總覽",
         "大盤走勢與狀態",
-        "強勢個股",
-        "弱勢個股",
-        "強勢產業",
-        "弱勢產業",
-        "主力流向",
+        "強弱勢排行",
+        main_module.BROKER_FLOW_PAGE_LABEL,
         "產業與題材",
-        "研究樣本盤勢",
+        main_module.COHORT_PAGE_LABEL,
     )
     assert tuple(
         target_window.market_tabs.tabText(index)
         for index in range(target_window.market_tabs.count())
     ) == expected_tabs
-    assert target_window.market_tabs.widget(expected_tabs.index("研究樣本盤勢")) is (
+    assert target_window.market_tabs.widget(expected_tabs.index(main_module.COHORT_PAGE_LABEL)) is (
         target_window.daily_market_cohort_view
     )
     index_page = target_window.market_tabs.widget(expected_tabs.index("大盤走勢與狀態"))
@@ -484,7 +493,7 @@ def test_market_exploration_lazy_loading_uses_widget_identity_after_overview_ins
         index = expected_tabs.index(label)
         target_window._on_market_tab_changed(index)
 
-    for label in ("強勢個股", "弱勢個股", "強勢產業", "弱勢產業", "主力流向"):
+    for label in ("強弱勢排行", main_module.BROKER_FLOW_PAGE_LABEL):
         widget = target_window.market_tabs.widget(expected_tabs.index(label))
         assert widget.load_data_if_needed_calls == 1
 
@@ -617,7 +626,6 @@ def test_market_breadth_service_is_injected_into_decision_desk_builder(monkeypat
     _install_fake_dependencies(monkeypatch, _TrackingDecisionDeskBuilder)
 
     target_window = _build_main_window()
-    target_window.config.db_file = "C:/tmp/not-used.db"
     target_window._setup_ui()
 
     assert _TrackingDecisionDeskBuilder.instances
@@ -632,7 +640,6 @@ def test_sector_rotation_service_is_injected_into_decision_desk_builder(monkeypa
     _install_fake_dependencies(monkeypatch, _TrackingDecisionDeskBuilder)
 
     target_window = _build_main_window()
-    target_window.config.db_file = "C:/tmp/not-used.db"
     target_window._setup_ui()
 
     assert _TrackingDecisionDeskBuilder.instances
@@ -660,7 +667,6 @@ def test_watchlist_trigger_service_is_injected_into_decision_desk_builder(monkey
     _install_fake_dependencies(monkeypatch, _TrackingDecisionDeskBuilder)
 
     target_window = _build_main_window()
-    target_window.config.db_file = "C:/tmp/not-used.db"
     target_window._setup_ui()
 
     assert _TrackingDecisionDeskBuilder.instances
@@ -689,7 +695,6 @@ def test_portfolio_alert_service_receives_portfolio_chip_provider(monkeypatch):
     monkeypatch.setattr(main_module, "PortfolioChipService", _FakePortfolioChipService)
 
     target_window = _build_main_window()
-    target_window.config.db_file = "C:/tmp/not-used.db"
     target_window._setup_ui()
 
     assert _TrackingDecisionDeskBuilder.instances
@@ -705,7 +710,6 @@ def test_relative_strength_liquidity_service_is_injected_into_decision_desk_buil
     _install_fake_dependencies(monkeypatch, _TrackingDecisionDeskBuilder)
 
     target_window = _build_main_window()
-    target_window.config.db_file = "C:/tmp/not-used.db"
     target_window._setup_ui()
 
     assert _TrackingDecisionDeskBuilder.instances
@@ -720,7 +724,6 @@ def test_smart_money_semantic_service_is_shared_by_market_and_decision_tabs(monk
     _install_fake_dependencies(monkeypatch, _TrackingDecisionDeskBuilder)
 
     target_window = _build_main_window()
-    target_window.config.db_file = "C:/tmp/not-used.db"
     target_window._setup_ui()
 
     assert target_window.smart_money_flow.smart_money_semantic_service is not None
@@ -734,7 +737,6 @@ def test_main_window_shares_one_market_frame_loader_across_decision_providers(mo
     _install_fake_dependencies(monkeypatch, _TrackingDecisionDeskBuilder)
 
     target_window = _build_main_window()
-    target_window.config.db_file = "C:/tmp/not-used.db"
     target_window._setup_ui()
 
     builder = _TrackingDecisionDeskBuilder.instances[-1]

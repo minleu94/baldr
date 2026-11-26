@@ -41,6 +41,50 @@ def _wait_until_closed(window: MainWindow, app: QApplication) -> None:
 
 
 @pytest.mark.parametrize(
+    ("registry", "reason"),
+    [
+        (None, "不存在或無法讀取"),
+        ("", "不存在或無法讀取"),
+        ("stock_id,stock_name,industry_category\n", "沒有資料"),
+        ("stock_id,stock_name,type\n2330,台積電,上市\n", "industry_category"),
+    ],
+)
+def test_mainwindow_opens_with_incomplete_company_registry(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, registry: str | None, reason: str
+) -> None:
+    data_root = tmp_path / "data"
+    meta_data = data_root / "_test" / "meta_data"
+    meta_data.mkdir(parents=True)
+    if registry is not None:
+        (meta_data / "companies.csv").write_text(registry, encoding="utf-8-sig")
+    monkeypatch.setenv("PROFILE", "test")
+    monkeypatch.setenv("DATA_ROOT", str(data_root))
+    monkeypatch.setenv("OUTPUT_ROOT", str(tmp_path / "output"))
+
+    app = _app()
+    window = MainWindow()
+    window.show()
+    app.processEvents()
+    try:
+        warning = window.company_mapping_warning_label
+        assert warning is not None
+        assert reason in warning.toolTip()
+        assert str(meta_data / "companies.csv") in warning.toolTip()
+        assert not window.recommendation_view.industry_filter.isEnabled()
+        for route_id in ("data", "lookup", "screener"):
+            window.product_shell.activate_route(route_id)
+            app.processEvents()
+            assert window.product_shell.route_id == route_id
+        if registry and "台積電" in registry:
+            mapper = window.recommendation_service.industry_mapper
+            assert mapper.companies_df["stock_name"].tolist() == ["台積電"]
+    finally:
+        window.close()
+        _wait_until_closed(window, app)
+        _drain_qt_deferred_deletes(app, (window,))
+
+
+@pytest.mark.parametrize(
     ("channel", "dirty"),
     (
         ("development", False),

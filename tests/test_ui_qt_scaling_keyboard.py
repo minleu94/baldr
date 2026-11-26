@@ -48,10 +48,15 @@ def test_real_mainwindow_keyboard_and_long_table_at_150_and_200_percent(tmp_path
     for item in summary["scales"]:
         assert item["status_projection"]["workspace_visible"] is True
         assert item["status_projection"]["status_label_visible"] is True
+        assert item["status_projection"]["status_domain"] == "governance"
+        assert item["status_projection"]["status_source"] == "runtimeDomainValue_governance"
+        assert item["status_projection"]["status_in_viewport"] is True
+        assert item["status_projection"]["status_text"].strip()
         assert item["long_table"]["row_count"] == 600
         assert item["long_table"]["after_page_down"] > item["long_table"]["initial_scroll"]
         assert item["long_table"]["after_home"] == 0
         assert all(step["focus_retained"] for step in item["keyboard_navigation"])
+        assert any(step["key"] == "operations" and step["activated_by"] == "Space" for step in item["keyboard_navigation"])
         assert all(Path(path).exists() for path in item["screenshots"])
         assert item["window_size_logical"] == {"width": 1366, "height": 768}
         assert item["device_pixel_ratio"] == item["scale_factor_observed"]

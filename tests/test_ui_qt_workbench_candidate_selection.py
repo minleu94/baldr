@@ -21,6 +21,7 @@ from app_module.advice_dtos import (
 from app_module.research_session import ResearchStockContextDTO
 from app_module.workbench_dtos import WorkbenchDailyEvidence
 from ui_qt.views.workbench_view import UnifiedDecisionWorkbenchView
+from ui_qt.widgets.info_button import InfoButton, InfoDialog
 
 from test_ui_qt_workbench_view import _dashboard_with_replay
 
@@ -144,7 +145,10 @@ def test_selected_daily_candidate_opens_only_its_exact_matching_advice_card(
     assert len(view._advice_candidate_card_buttons) == 2
 
     view.daily_candidate_advice_button.click()
+    application.processEvents()
 
+    assert not view.home_diagnostics_panel.is_collapsed()
+    assert view._advice_candidate_card_buttons[1].isVisible()
     assert view.advice_candidate_table.selectionModel().currentIndex().row() == 1
     assert view._selected_advice_presentation is not None
     assert view._expanded_advice_candidate_row == 1
@@ -215,9 +219,9 @@ def test_selecting_exact_advice_candidate_reads_research_state_without_writing()
     try:
         view.show()
         application.processEvents()
-        view.advice_candidate_table.selectRow(0)
-        application.processEvents()
-        view.advice_candidate_table.clicked.emit(view.advice_candidate_model.index(0, 0))
+        view.home_diagnostics_panel.set_collapsed(False)
+        assert view._advice_candidate_card_buttons[0].isVisible()
+        view._advice_candidate_card_buttons[0].click()
         application.processEvents()
 
         for _ in range(120):
@@ -239,7 +243,19 @@ def test_selecting_exact_advice_candidate_reads_research_state_without_writing()
         assert "下次檢視=2026-10-27T09:00:00+08:00" in status
         assert view.advice_accept_decision_button.isEnabled()
         assert view.advice_research_decision_status.isVisible()
+        # 結果訊號可早於 QThread 原生 finished；不得因文字已顯示就釋放 view。
+        for _ in range(200):
+            if not view._advice_research_readback_identities:
+                break
+            QTest.qWait(25)
+        assert not view._advice_research_readback_identities, "讀回 worker 未完成原生執行緒終態"
     finally:
+        from shiboken6 import isValid
+        for worker in tuple(view._advice_research_readback_identities):
+            if isValid(worker) and worker.isRunning():
+                assert worker.wait(5000), "讀回 worker 未能自然結束"
+        application.processEvents()
+        view.begin_shutdown()
         view.close()
 
 
@@ -255,7 +271,9 @@ def test_unavailable_research_decision_shows_identity_reason_beside_disabled_act
     try:
         view.show()
         application.processEvents()
-        view._show_advice_row_presentation(view.advice_candidate_model, 0)
+        view.home_diagnostics_panel.set_collapsed(False)
+        assert view._advice_candidate_card_buttons[0].isVisible()
+        view._advice_candidate_card_buttons[0].click()
         application.processEvents()
 
         assert not view.advice_accept_decision_button.isEnabled()
@@ -350,9 +368,7 @@ def test_home_candidate_rows_are_read_only_and_selector_opens_original_context()
         assert view.home_candidate_preview.findChild(
             QPushButton, "homeCandidateOpen_2603"
         ) is None
-        assert view.home_candidate_selector_row.parentWidget() is (
-            view.daily_investment_journey_panel
-        )
+        assert view.home_candidate_selector_row.parentWidget().objectName() == "homeWatchlistSummaryCard"
         view.daily_candidate_selector.setCurrentIndex(
             view.daily_candidate_selector.findData("2603")
         )
@@ -628,6 +644,22 @@ def test_candidate_controls_are_visible_without_expanding_technical_workbench() 
     view.close()
 
 
+def test_home_availability_info_uses_registered_actionable_content() -> None:
+    _app()
+    view, _contexts = _view(_daily(("2330",)))
+    try:
+        button = next(button for button in view.findChildren(InfoButton)
+                      if button.tab_key == "home_data_availability")
+        dialog = InfoDialog(button.tab_key, view)
+        text = "\n".join(label.text() for label in dialog.findChildren(QLabel))
+        assert "資料可用度總覽" in text
+        assert "資料日期" in text and "未知" in text and "資料與更新" in text
+        assert "說明尚未補齊" not in text
+        dialog.close()
+    finally:
+        view.close()
+
+
 def test_stale_source_can_open_only_its_explicit_saved_result() -> None:
     _app()
     daily = _daily(("2330", "2603"), status="stale")
@@ -637,6 +669,7 @@ def test_stale_source_can_open_only_its_explicit_saved_result() -> None:
     view._sync_daily_candidate_open_controls()
     assert not view.daily_candidate_button.isEnabled()
     assert view.home_candidate_selector_row.isHidden()
+    assert "日期不可用" in view.home_candidate_action_reason.text()
     assert not view.daily_saved_result_row.isHidden()
     assert not view.daily_saved_result_button.isHidden()
     assert view.daily_candidate_selector.count() == 1
@@ -661,6 +694,8 @@ def test_unknown_or_future_candidate_does_not_offer_saved_source_fallback(status
     # missing／degraded 的 DTO 仍可能提供研究股票，保持原入口資格。
     if status in {"future_blocked", "read_failure"}:
         assert view.home_candidate_selector_row.isHidden()
+        expected = "日期不可用" if status == "future_blocked" else "讀取失敗"
+        assert expected in view.home_candidate_action_reason.text()
     else:
         assert not view.home_candidate_selector_row.isHidden()
     assert view.daily_saved_result_row.isHidden()
@@ -676,12 +711,14 @@ def test_missing_candidate_controls_return_after_verified_refresh_without_implic
     application.processEvents()
     try:
         assert view.home_candidate_selector_row.isHidden()
+        assert "沒有可開啟" in view.home_candidate_action_reason.text()
         assert view.daily_saved_result_row.isHidden()
         view._render_daily_investment_journey(_daily(("2330", "2603")))
         application.processEvents()
         assert view.daily_candidate_selector.isVisible()
         assert view.daily_candidate_selector.currentData() is None
         assert not view.daily_candidate_button.isEnabled()
+        assert "明確選擇" in view.home_candidate_action_reason.text()
         assert contexts == []
         view.daily_candidate_selector.setCurrentIndex(
             view.daily_candidate_selector.findData("2603")

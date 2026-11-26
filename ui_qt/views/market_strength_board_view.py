@@ -9,6 +9,7 @@ from __future__ import annotations
 
 from datetime import date
 import logging
+import math
 from typing import Any
 
 import pandas as pd
@@ -94,7 +95,7 @@ def _parse_pct(val: Any) -> float | None:
         num = float(txt)
     except ValueError:
         return None
-    return num if pd.notna(num) else None
+    return num if math.isfinite(num) else None
 
 
 class _TopFivePodiumCard(QFrame):
@@ -276,7 +277,7 @@ class _TopFivePodiumCard(QFrame):
                 ratio = 0
                 color = MIDNIGHT_ANALYST.text_muted
             else:
-                signed_v = -abs(raw_v) if (self.direction == "weak" and pct_col == "跌幅%") else raw_v
+                signed_v = raw_v
                 slot["val"].setText(f"{signed_v:+.2f}%")
                 ratio = max(4, min(100, int(round(abs(raw_v) * 100.0 / max_abs))))
                 color = (
@@ -536,6 +537,9 @@ class MarketStrengthBoardView(SharedStockResearchMixin, QWidget):
 
     def load_data_if_needed(self) -> None:
         if self._period in self._cache:
+            self._request_id += 1
+            self.load_btn.setEnabled(True)
+            self.load_btn.setText("更新排行")
             self._apply_snapshot(self._cache[self._period])
             return
         self.refresh_board(use_cache=True)
@@ -561,15 +565,21 @@ class MarketStrengthBoardView(SharedStockResearchMixin, QWidget):
         if period == self._period:
             return
         self._period = period
+        self._request_id += 1
         self.period_btn_day.setChecked(period == "day")
         self.period_btn_week.setChecked(period == "week")
         if period in self._cache:
+            self.load_btn.setEnabled(True)
+            self.load_btn.setText("更新排行")
             self._apply_snapshot(self._cache[period])
         else:
             self.refresh_board(use_cache=True)
 
     def refresh_board(self, *, use_cache: bool = False) -> None:
         if use_cache and self._period in self._cache:
+            self._request_id += 1
+            self.load_btn.setEnabled(True)
+            self.load_btn.setText("更新排行")
             self._apply_snapshot(self._cache[self._period])
             return
         if self.screening_service is None:
@@ -581,6 +591,11 @@ class MarketStrengthBoardView(SharedStockResearchMixin, QWidget):
         self.load_btn.setEnabled(False)
         self.load_btn.setText("載入中…")
         self.status_badge.setText("正在單次查詢並同步計算強弱個股與產業…")
+        self._current_dtos.clear()
+        self._raw_frames.clear()
+        self._display_frames.clear()
+        self._show_empty_state()
+        self._render_shared_table()
 
         prev = self._worker
         if prev is not None and prev.isRunning():
@@ -592,26 +607,29 @@ class MarketStrengthBoardView(SharedStockResearchMixin, QWidget):
             self._top_n,
         )
         worker.finished.connect(
-            lambda snap, r=req_id, w=worker: self._on_loaded(snap, r, w)
+            lambda snap, r=req_id, w=worker, p=period: self._on_loaded(snap, r, w, p)
         )
         worker.error.connect(
-            lambda msg, r=req_id, w=worker: self._on_error(msg, r, w)
+            lambda msg, r=req_id, w=worker, p=period: self._on_error(msg, r, w, p)
         )
         self._worker = worker
         worker.start()
 
-    def _on_loaded(self, snap: StrengthBoardSnapshotDTO, req_id: int, worker: TaskWorker) -> None:
+    def _on_loaded(self, snap: StrengthBoardSnapshotDTO, req_id: int, worker: TaskWorker, period: str | None = None) -> None:
         self._retire_worker(worker)
-        if self._closing or req_id != self._request_id:
+        if self._closing or req_id != self._request_id or (period is not None and period != self._period):
+            return
+        if snap.period != self._period:
+            self._on_error("回傳週期與目前選擇不符", req_id, worker, period)
             return
         self._cache[snap.period] = snap
         self.load_btn.setEnabled(True)
         self.load_btn.setText("更新排行")
         self._apply_snapshot(snap)
 
-    def _on_error(self, msg: str, req_id: int, worker: TaskWorker) -> None:
+    def _on_error(self, msg: str, req_id: int, worker: TaskWorker, period: str | None = None) -> None:
         self._retire_worker(worker)
-        if self._closing or req_id != self._request_id:
+        if self._closing or req_id != self._request_id or (period is not None and period != self._period):
             return
         self.load_btn.setEnabled(True)
         self.load_btn.setText("重試載入")
@@ -628,23 +646,20 @@ class MarketStrengthBoardView(SharedStockResearchMixin, QWidget):
             card.set_empty()
 
     def _apply_snapshot(self, snap: StrengthBoardSnapshotDTO) -> None:
+        self._cache[snap.period] = snap
         self._current_dtos = {
             "strong_stocks": snap.strong_stocks,
             "weak_stocks": snap.weak_stocks,
             "strong_industries": snap.strong_industries,
             "weak_industries": snap.weak_industries,
         }
-        eff_dates = [
-            d.isoformat()
-            for d in (snap.strong_stocks.effective_date, snap.strong_industries.effective_date)
-            if isinstance(d, date)
-        ]
-        date_txt = eff_dates[0] if eff_dates else "未核驗"
+        dates = [f"{label} {dto.effective_date.isoformat() if isinstance(dto.effective_date, date) else '未核驗'}"
+                 for (_, label, _, _), dto in zip(_BOARD_ORDER, self._current_dtos.values())]
         s_univ = snap.strong_stocks.eligible_universe_size
         i_univ = snap.strong_industries.eligible_universe_size
         period_lbl = "本日 / 5日" if snap.period == "day" else "本周 / 20日"
         self.status_badge.setText(
-            f"{period_lbl} · 資料日 {date_txt} · 個股母體 {s_univ} 檔 · 產業 {i_univ} 類"
+            f"{period_lbl} · 資料日：{'／'.join(dates)} · 個股母體 {s_univ} 檔 · 產業 {i_univ} 類"
         )
         self._reapply_filters()
 
@@ -654,20 +669,13 @@ class MarketStrengthBoardView(SharedStockResearchMixin, QWidget):
         if df.empty:
             return df
         view = df.copy()
-        if is_weak and "漲幅%" in view.columns and "跌幅%" not in view.columns:
-            view["跌幅%"] = view["漲幅%"].apply(
-                lambda v: round(abs(float(v)), 2) if pd.notna(v) else v
-            )
-            view = view.drop(columns=["漲幅%"])
-        elif "漲幅%" in view.columns:
-            view["漲幅%"] = view["漲幅%"].apply(lambda v: round(float(v), 2) if pd.notna(v) else v)
         if "成交量變化率%" in view.columns:
             view["量變%"] = view["成交量變化率%"].apply(
-                lambda v: f"{float(v):+.0f}%" if pd.notna(v) else "-"
+                lambda v: f"{parsed:+.0f}%" if (parsed := _parse_pct(v)) is not None else "未知"
             )
         cols = [
             c
-            for c in ("排名", "證券代號", "證券名稱", "收盤價", "跌幅%" if is_weak else "漲幅%", "量變%", "評分", "推薦理由")
+            for c in ("排名", "證券代號", "證券名稱", "收盤價", "漲幅%", "跌幅%", "量變%", "評分", "推薦理由")
             if c in view.columns
         ]
         return view[cols]
@@ -683,14 +691,14 @@ class MarketStrengthBoardView(SharedStockResearchMixin, QWidget):
             is_weak = key == "weak_stocks"
             df = self._format_stock_table_df(dto, is_weak=is_weak)
             if not df.empty and query:
-                mask = (
-                    df["證券代號"].astype(str).str.lower().str.contains(query, regex=False)
-                    | df["證券名稱"].astype(str).str.lower().str.contains(query, regex=False)
-                )
+                mask = pd.Series(False, index=df.index)
+                for col in ("證券代號", "證券名稱"):
+                    if col in df.columns:
+                        mask = mask | df[col].astype(str).str.lower().str.contains(query, regex=False)
                 df = df.loc[mask].reset_index(drop=True)
             self._raw_frames[key] = df
             self._display_frames[key] = df
-            pct_col = "跌幅%" if is_weak else "漲幅%"
+            pct_col = next((c for c in ("漲幅%", "跌幅%") if c in df.columns), None)
             self.podium_cards[key].update_from_dataframe(df, pct_col=pct_col)
 
         for key in ("strong_industries", "weak_industries"):
@@ -706,8 +714,6 @@ class MarketStrengthBoardView(SharedStockResearchMixin, QWidget):
                         mask = mask | df[col].astype(str).str.lower().str.contains(query, regex=False)
                     df = df.loc[mask].copy()
             df = df.reset_index(drop=True)
-            if not df.empty and "排名" in df.columns:
-                df["排名"] = range(1, len(df) + 1)
             self._raw_frames[key] = df
             display_cols = list(
                 dict.fromkeys(
@@ -738,11 +744,12 @@ class MarketStrengthBoardView(SharedStockResearchMixin, QWidget):
         key = self._active_board
         label_map = {k: lbl for k, lbl, _, _ in _BOARD_ORDER}
         dto = self._current_dtos.get(key)
+        date_txt = dto.effective_date.isoformat() if dto and isinstance(dto.effective_date, date) else "未核驗"
         table_df = self._display_frames.get(key)
         is_stock = key in {"strong_stocks", "weak_stocks"}
 
         if table_df is None or table_df.empty:
-            self.shared_table_title.setText(f"完整明細：{label_map.get(key, '')}（尚無可顯示資料）")
+            self.shared_table_title.setText(f"完整明細：{label_map.get(key, '')} · 資料日 {date_txt}（尚無可顯示資料）")
             model = PandasTableModel(pd.DataFrame())
             self._shared_model = model
             self.shared_table.setModel(model)
@@ -754,11 +761,14 @@ class MarketStrengthBoardView(SharedStockResearchMixin, QWidget):
         univ_txt = f" / 母體 {dto.eligible_universe_size}" if dto is not None else ""
         unit = "檔" if is_stock else "類"
         self.shared_table_title.setText(
-            f"完整明細：{label_map.get(key, '')}（顯示 {len(table_df)}{univ_txt} {unit}）"
+            f"完整明細：{label_map.get(key, '')} · 資料日 {date_txt}（顯示 {len(table_df)}{univ_txt} {unit}）"
         )
-        model = PandasTableModel(table_df)
+        model = PandasTableModel(self._raw_frames[key])
+        model.setVisibleColumns(list(table_df.columns))
         self._shared_model = model
         self.shared_table.setModel(model)
+        self.shared_table.selectionModel().currentRowChanged.connect(self._on_table_row_clicked)
+        model.layoutChanged.connect(self._on_table_row_clicked)
         clamp_table_column_widths(self.shared_table, max_width=260)
         self.shared_table.horizontalHeader().setStretchLastSection(True)
         self.shared_table.selectRow(0)
@@ -773,18 +783,18 @@ class MarketStrengthBoardView(SharedStockResearchMixin, QWidget):
             self.shared_research_btn.setText("代表股研究 →")
             self._sync_industry_representatives()
 
-    def _on_table_row_clicked(self, _index) -> None:
+    def _on_table_row_clicked(self, *_args) -> None:
         if self._active_board in {"strong_industries", "weak_industries"}:
             self._sync_industry_representatives()
 
     def _selected_raw_row(self) -> dict[str, Any] | None:
-        df = self._raw_frames.get(self._active_board)
-        if df is None or df.empty:
+        if self._shared_model is None:
             return None
+        df = self._shared_model.getDataFrame()
         idx = self.shared_table.currentIndex()
-        row_idx = idx.row() if idx.isValid() else 0
+        row_idx = idx.row() if idx.isValid() else -1
         if row_idx < 0 or row_idx >= len(df):
-            row_idx = 0
+            return None
         return dict(df.iloc[row_idx].to_dict())
 
     def _sync_industry_representatives(self) -> None:

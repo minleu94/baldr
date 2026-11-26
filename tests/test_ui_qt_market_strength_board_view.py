@@ -1,12 +1,17 @@
 from __future__ import annotations
 
 from datetime import date
+from dataclasses import replace
 from types import SimpleNamespace
+import threading
+import time
 from unittest.mock import MagicMock
 
 import pandas as pd
 import pytest
-from PySide6.QtWidgets import QApplication, QTabWidget, QWidget
+from PySide6.QtCore import Qt
+from PySide6.QtTest import QTest
+from PySide6.QtWidgets import QApplication, QTabWidget, QWidget, QMessageBox
 
 from app_module.dtos.market_loop_dtos import ScreeningResultDTO
 from app_module.screening_service import ScreeningService, StrengthBoardSnapshotDTO
@@ -111,6 +116,124 @@ def test_screening_service_strength_board_reads_stock_and_industry_sources_once(
     assert calls["ind_pair"] == 1
     assert snap.strong_stocks.direction == "strong"
     assert snap.weak_stocks.direction == "weak"
+
+
+def test_sorted_selected_rows_drive_actions_and_industry_representatives(app, monkeypatch) -> None:
+    snap = _sample_snapshot()
+    industries = replace(snap.strong_industries, rows=(
+        dict(snap.strong_industries.rows[0]),
+        {"排名": 2, "產業名稱": "半導體", "產業層級": "leaf", "代表股票代號": "2330", "代表股票名稱": "台積電"},
+    ))
+    snap = replace(snap, strong_industries=industries)
+    watchlist = MagicMock()
+    view = MarketStrengthBoardView(SimpleNamespace(industry_strength_service=object()), watchlist)
+    monkeypatch.setattr(QMessageBox, "information", lambda *_args: None)
+    view._apply_snapshot(snap)
+    model = view._shared_model
+    code_col = model.getVisibleColumns().index("證券代號")
+    model.sort(code_col, Qt.SortOrder.DescendingOrder)
+    view.shared_table.selectRow(0)
+    emitted = []
+    view.stockResearchRequested.connect(emitted.append)
+    view._open_active_row_research()
+    view._add_selected_to_watchlist()
+    assert emitted[-1].stock_code == "2454"
+    watchlist.add_stock.assert_called_once_with("2454", "聯發科")
+    view.search_input.setText("2330")
+    view._open_active_row_research()
+    assert emitted[-1].stock_code == "2330"
+    view.search_input.clear()
+    view.set_active_board("strong_industries")
+    model = view._shared_model
+    col = model.getVisibleColumns().index("排名")
+    model.sort(col, Qt.SortOrder.DescendingOrder)
+    view.shared_table.setCurrentIndex(model.index(0, 0))
+    view._open_active_row_research()
+    assert emitted[-1].stock_code == "2330"
+    view.search_input.setText("半導體")
+    assert view._shared_model.getDataFrame().iloc[0]["排名"] == 2
+    view.close()
+
+
+def test_weak_signed_values_and_board_dates(app) -> None:
+    snap = _sample_snapshot()
+    rows = tuple({"排名": i + 1, "證券代號": str(i), "證券名稱": "測試", "漲幅%": value}
+                 for i, value in enumerate((2.5, 0, -2.5, None)))
+    snap = replace(snap, weak_stocks=replace(snap.weak_stocks, rows=rows),
+                   strong_industries=replace(snap.strong_industries, effective_date=date(2026, 11, 19)),
+                   weak_industries=replace(snap.weak_industries, effective_date=None))
+    view = MarketStrengthBoardView(SimpleNamespace(industry_strength_service=object()))
+    view._apply_snapshot(snap)
+    assert [slot["val"].text() for slot in view.podium_cards["weak_stocks"]._slots[:4]] == ["+2.50%", "+0.00%", "-2.50%", "未知"]
+    assert "2026-11-19" in view.status_badge.text()
+    assert "未核驗" in view.status_badge.text()
+    view.set_active_board("strong_industries")
+    assert "2026-11-19" in view.shared_table_title.text()
+    view.set_active_board("weak_industries")
+    assert "未核驗" in view.shared_table_title.text()
+    view.close()
+
+
+def test_cached_period_invalidates_late_success_and_error(app) -> None:
+    day, week = _sample_snapshot("day"), _sample_snapshot("week")
+    view = MarketStrengthBoardView(SimpleNamespace(industry_strength_service=object()))
+    view._cache["day"] = day
+    view._period = "week"
+    view._request_id = 7
+    worker = MagicMock()
+    view._on_period_changed("day")
+    view._on_loaded(week, 7, worker, "week")
+    view._on_error("舊錯誤", 7, worker, "week")
+    assert "本日" in view.status_badge.text()
+    assert "舊錯誤" not in view.status_badge.text()
+    assert view.load_btn.isEnabled()
+    view.close()
+
+
+def test_real_worker_late_week_cannot_replace_cached_day(app) -> None:
+    day, week = _sample_snapshot("day"), _sample_snapshot("week")
+    started, release = threading.Event(), threading.Event()
+
+    def load(*, period, top_n):
+        if period == "week":
+            started.set()
+            if not release.wait(10):
+                raise RuntimeError("測試未釋放週榜")
+            return week
+        return day
+
+    view = MarketStrengthBoardView(SimpleNamespace(
+        industry_strength_service=object(), get_strength_board_snapshot=load,
+    ))
+    view._cache["day"] = day
+    view.load_data_if_needed()
+    view.show()
+    worker = None
+    try:
+        view._on_period_changed("week")
+        worker = view._worker
+        deadline = time.monotonic() + 5
+        while not started.is_set() and time.monotonic() < deadline:
+            QTest.qWait(10)
+        assert started.is_set() and worker is not None and worker.isRunning()
+        view._on_period_changed("day")
+        assert "本日" in view.status_badge.text()
+        release.set()
+        deadline = time.monotonic() + 5
+        while (not worker.isFinished() or view._worker is worker) and time.monotonic() < deadline:
+            app.processEvents()
+            QTest.qWait(10)
+        app.processEvents()
+        assert worker.isFinished() and worker not in view._retired_workers and view._worker is None
+        assert view._period == "day" and view.period_btn_day.isChecked()
+        assert "本日" in view.status_badge.text() and "本周" not in view.status_badge.text()
+        assert view._current_dtos["strong_stocks"].period == "day"
+        assert view.load_btn.isEnabled()
+    finally:
+        release.set()
+        if worker is not None and worker.isRunning():
+            worker.wait(5000)
+        view.close()
 
 
 def test_strength_board_view_renders_filters_and_routes_research(app: QApplication) -> None:

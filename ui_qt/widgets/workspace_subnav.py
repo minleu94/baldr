@@ -21,6 +21,7 @@ class WorkspaceSubnav(QWidget):
     """依容器寬度排列目前工作區的一層子頁導覽。"""
 
     routeSelected = Signal(str)
+    routeReselected = Signal(str)
 
     def __init__(self, parent=None) -> None:
         super().__init__(parent)
@@ -111,6 +112,7 @@ class WorkspaceSubnav(QWidget):
             }}
             """
         )
+        self.updateGeometry()
         self._current_route = None
         if previous_route in self._buttons:
             self.set_current_route(previous_route)
@@ -140,10 +142,10 @@ class WorkspaceSubnav(QWidget):
             QWidget.setTabOrder(self._tab_predecessor, current)
 
     def sizeHint(self) -> QSize:  # noqa: N802 - Qt override
-        return QSize(280, 34)
+        return QSize(280, max(34, self._layout.sizeHint().height()))
 
     def minimumSizeHint(self) -> QSize:  # noqa: N802 - Qt override
-        return QSize(0, 30)
+        return QSize(0, max(30, self._layout.minimumSize().height()))
 
     def resizeEvent(self, event) -> None:  # noqa: N802 - Qt override
         super().resizeEvent(event)
@@ -161,6 +163,7 @@ class WorkspaceSubnav(QWidget):
         for column in range(5):
             self._layout.setColumnStretch(column, 0)
         self._layout.setColumnStretch(columns, 1)
+        self.updateGeometry()
 
     @staticmethod
     def _columns_for_width(width: int, route_count: int) -> int:
@@ -189,7 +192,10 @@ class WorkspaceSubnav(QWidget):
 
     def _on_button_clicked(self, button: QAbstractButton) -> None:
         route_id = button.property("routeId")
-        if not isinstance(route_id, str) or route_id == self._current_route:
+        if not isinstance(route_id, str):
+            return
+        if route_id == self._current_route:
+            self.routeReselected.emit(route_id)
             return
         self._current_route = route_id
         self._update_tab_focus()

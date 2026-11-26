@@ -1395,7 +1395,7 @@ class UnifiedDecisionWorkbenchView(QWidget):
         self.nav_to_update_btn.setProperty("variant", "secondary")
         self.nav_to_update_btn.clicked.connect(lambda: self.navigate_to_drilldown_target("update"))
 
-        self.nav_to_recommend_btn = QPushButton("前往推薦分析工作區")
+        self.nav_to_recommend_btn = QPushButton("前往綜合選股")
         self.nav_to_recommend_btn.setProperty("variant", "secondary")
         self.nav_to_recommend_btn.clicked.connect(lambda: self.navigate_to_drilldown_target("recommendation"))
 
@@ -1414,7 +1414,7 @@ class UnifiedDecisionWorkbenchView(QWidget):
         )
         self.manual_research_panel = manual_research_panel
         self.manual_research_status = QLabel(
-            "尚未明選保存結果。到「推薦分析」選取已核驗結果後，可送來此處產生指定結果的 Advice。"
+            "尚未明選保存結果。到「綜合選股」選取已核驗的保存推薦結果後，可送來此處產生指定結果的 Advice。"
         )
         self.manual_research_status.setObjectName("manualSavedResearchStatus")
         self.manual_research_status.setWordWrap(True)
@@ -2417,7 +2417,7 @@ class UnifiedDecisionWorkbenchView(QWidget):
                 candidate_reasons = _guided_join_reasons(
                     *daily.candidate_reasons,
                     "影響：目前無法確認候選內容與資料日期；不代表沒有候選。",
-                    fallback="下一步：重新整理來源，再查看推薦分析的原執行日期與條件。",
+                    fallback="下一步：重新整理來源，再查看綜合選股中保存結果的原執行日期與條件。",
                 )
                 candidate_target = "update"
             elif daily.candidate_count > 0:
@@ -3423,8 +3423,24 @@ class UnifiedDecisionWorkbenchView(QWidget):
         self.daily_candidate_button.setText(button_text)
         self.daily_candidate_button.setEnabled(can_open)
         self._sync_daily_candidate_advice_control()
-        # 選股入口留在今日流程；缺候選時收起選擇列，不佔用停用控制。
         self.home_candidate_selector_row.setVisible(bool(options))
+        if can_open:
+            reason = "請核對所選股票與資料日，再開啟原來源研究。"
+        elif daily is None:
+            reason = "候選資料尚未載入，請重新整理狀態。"
+        elif str(daily.candidate_status).strip().lower() == "read_failure":
+            reason = "候選來源讀取失敗，請重新整理並查看來源診斷。"
+        elif str(daily.candidate_status).strip().lower() in {"stale", "future_blocked"}:
+            reason = "候選資料日期不可用；請核對來源日期。"
+        elif daily.candidate_symbols and not daily.candidate_data_date:
+            reason = "候選資料日期未提供，無法保留來源時點。"
+        elif not options:
+            reason = "目前沒有可開啟的候選；請查看來源狀態。"
+        elif self.navigate_to_stock_research_callback is None:
+            reason = "個股研究入口目前不可用。"
+        else:
+            reason = "請先明確選擇一檔研究股票。"
+        self.home_candidate_action_reason.setText(reason)
         self.daily_saved_result_button.setText(
             "讀回上次保存的推薦結果"
             if daily is not None and str(daily.candidate_status).strip().lower() == "stale"
@@ -3505,8 +3521,11 @@ class UnifiedDecisionWorkbenchView(QWidget):
         table, row_index = target
         model = table.model()
         index = model.index(row_index, 0)
+        self.home_diagnostics_panel.set_collapsed(False)
         table.selectRow(row_index)
         table.scrollTo(index, QAbstractItemView.PositionAtCenter)
+        if table is self.advice_candidate_table and row_index < len(self._advice_candidate_card_buttons):
+            self._show_advice_row_presentation(self.advice_candidate_model, row_index)
         self.overview_scroll_area.ensureWidgetVisible(self.advice_panel)
         return True
 
@@ -4051,7 +4070,7 @@ class UnifiedDecisionWorkbenchView(QWidget):
         specifications = (
             ("data", "資料狀態", "檢查今日資料是否可用", "查看數據更新", "update"),
             ("market", "市場判讀", "查看市場與今日待判讀事項", "開啟市場總覽", "daily_decision"),
-            ("advice", "Advice 與候選", "確認今日是否已有可檢閱結果", "前往推薦分析", "recommendation"),
+            ("advice", "Advice 與候選", "確認今日是否已有可檢閱結果", "前往綜合選股", "recommendation"),
             ("portfolio", "持倉覆盤", "優先處理既有持倉的人工事項", "開啟持倉管理", "portfolio_review"),
         )
         for index, (key, title, description, button_text, target) in enumerate(specifications):
@@ -4179,7 +4198,7 @@ class UnifiedDecisionWorkbenchView(QWidget):
                 ),
                 (
                     "advice", "等待狀態", "尚未取得 Advice；不把缺資料解讀為沒有風險。",
-                    "前往推薦分析", "recommendation",
+                    "前往綜合選股", "recommendation",
                 ),
                 (
                     "portfolio", "等待狀態", "尚未取得持倉覆盤項目；不假定沒有持倉風險。",
@@ -4272,9 +4291,9 @@ class UnifiedDecisionWorkbenchView(QWidget):
                 self._set_today_action_card(
                     "advice",
                     status="尚未載入 Advice",
-                    body="尚未有 Advice DTO；可到推薦分析建立並保存研究結果，不能以空白當成結論。",
+                    body="尚未有 Advice DTO；可到綜合選股建立並保存研究結果，不能以空白當成結論。",
                     tone="warning",
-                    button_text="前往推薦分析",
+                    button_text="前往綜合選股",
                     target="recommendation",
                 )
         elif not advice_rows and not portfolio_rows:
@@ -4283,7 +4302,7 @@ class UnifiedDecisionWorkbenchView(QWidget):
                 status="目前無合格建議",
                 body="這是正常的安全結果；請閱讀品質、限制與 Why Not，而非手動補值。",
                 tone="info",
-                button_text="檢視推薦分析",
+                button_text="檢視綜合選股",
                 target="recommendation",
             )
         else:
@@ -4292,7 +4311,7 @@ class UnifiedDecisionWorkbenchView(QWidget):
                 status=f"已載入 {len(advice_rows)} 筆結果",
                 body="只讀呈現既有 Advice 與研究候選；請在原工作區檢閱完整理由與限制。",
                 tone="ready",
-                button_text="檢視推薦分析",
+                button_text="檢視綜合選股",
                 target="recommendation",
             )
 
@@ -4783,7 +4802,7 @@ class UnifiedDecisionWorkbenchView(QWidget):
         )
         avail_header.addWidget(avail_title)
         avail_header.addWidget(
-            InfoButton("只彙總目前實際載入的快照與資料日期；未知或空白不會推定為完整。")
+            InfoButton("home_data_availability")
         )
         avail_header.addStretch()
         avail_layout.addLayout(avail_header)
@@ -5169,7 +5188,7 @@ class UnifiedDecisionWorkbenchView(QWidget):
         self.home_watchlist_count_label.setStyleSheet(
             f"color: {MIDNIGHT_ANALYST.text_muted}; font-size: 8.5pt; border: none;"
         )
-        w_open_btn = QPushButton("前往推薦分析 →")
+        w_open_btn = QPushButton("前往綜合選股 →")
         w_open_btn.setObjectName("homeOpenRecommendationFocusButton")
         w_open_btn.setProperty("variant", "ghost")
         w_open_btn.clicked.connect(lambda: self.navigate_to_drilldown_target("recommendation"))
@@ -5178,6 +5197,18 @@ class UnifiedDecisionWorkbenchView(QWidget):
         w_head.addStretch()
         w_head.addWidget(w_open_btn)
         watch_layout.addLayout(w_head)
+
+        # 原選擇器與預覽共用同一來源身份，放在首頁候選區。
+        self.home_candidate_controls_layout.removeWidget(self.home_candidate_preview)
+        watch_layout.addWidget(self.home_candidate_preview)
+        self.daily_journey_details_panel.content_layout.removeWidget(self.home_candidate_selector_row)
+        watch_layout.addWidget(self.home_candidate_selector_row)
+        self.home_candidate_action_reason = QLabel("候選資料尚未載入，請重新整理狀態。")
+        self.home_candidate_action_reason.setWordWrap(True)
+        self.home_candidate_action_reason.setStyleSheet(
+            f"color: {MIDNIGHT_ANALYST.text_secondary}; font-size: 9pt;"
+        )
+        watch_layout.addWidget(self.home_candidate_action_reason)
 
         self.home_watchlist_rows_container = QWidget()
         self.home_watchlist_rows_layout = QVBoxLayout(self.home_watchlist_rows_container)
@@ -6045,7 +6076,7 @@ class UnifiedDecisionWorkbenchView(QWidget):
         self.manual_research_clear_button.hide()
         if lane is None:
             self.manual_research_status.setText(
-                error or "尚未明選保存結果。到「推薦分析」選取已核驗結果後，可送來此處作研究判讀。"
+                error or "尚未明選保存結果。到「綜合選股」選取已核驗的保存推薦結果後，可送來此處作研究判讀。"
             )
             self.manual_research_panel.setVisible(bool(error))
             return
@@ -6292,11 +6323,11 @@ class UnifiedDecisionWorkbenchView(QWidget):
         self.advice_technical_diagnostics_text.setVisible(False)
         if state == "WAITING_FOR_ADVICE_DTO":
             self.advice_empty_label.setText(
-                "<b>【尚未載入今日策略建議】</b>　先按頁面上方「重新整理狀態」；若尚未保存推薦，前往「推薦分析」完成篩選並保存後再回來讀取。"
+                "<b>【尚未載入今日策略建議】</b>　先按頁面上方「重新整理狀態」；若尚未保存推薦，前往「綜合選股」完成篩選並保存後再回來讀取。"
             )
             self.advice_empty_label.setAccessibleName("尚未載入今日策略建議")
             self.advice_empty_label.setAccessibleDescription(
-                "重新整理工作台可讀取目前可用的建議；尚未保存推薦結果時，請先到推薦分析工作區執行並保存。"
+                "重新整理工作台可讀取目前可用的建議；尚未保存推薦結果時，請先到綜合選股工作區執行並保存。"
             )
             self.advice_empty_widget.setVisible(True)
             self.advice_summary.setVisible(False)

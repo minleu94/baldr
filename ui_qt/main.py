@@ -207,6 +207,7 @@ from ui_qt.views.market_analysis_workspace import (
     COHORT_PAGE_LABEL,
     MarketAnalysisWorkspace,
 )
+from ui_qt.views.daily_recommendation_list import DailyRecommendationList
 from ui_qt.views.unified_screener_workspace import UnifiedScreenerWorkspace
 from ui_qt.runtime_composition import build_runtime_ui_composition
 from ui_qt.workers.task_worker import (
@@ -1066,8 +1067,14 @@ class MainWindow(QMainWindow):
         from ui_qt.widgets.personal_h20_research_widget import PersonalH20ResearchWidget
 
         panel = QWidget(recommendation)
+        panel.setProperty("v2_screener_ml_route", True)
+        panel.setProperty("v2_screener_source_key", "personal_h20")
         layout = QVBoxLayout(panel)
-        refresh = QPushButton("讀取每日已保存模型名單", panel)
+        layout.setContentsMargins(8, 6, 8, 6)
+        layout.setSpacing(4)
+        heading = QLabel("ML 研究", panel)
+        heading.setStyleSheet("font-size: 18px; font-weight: 700;")
+        refresh = QPushButton("重讀已保存名單", panel)
         refresh.setToolTip("依原 manifest 與保存 pins 重新核驗完整名單；讀取期間不會啟動第二次讀取。")
         loading_label = QLabel("尚未開始讀取保存的 H20 名單。", panel)
         loading_label.setWordWrap(True)
@@ -1077,11 +1084,16 @@ class MainWindow(QMainWindow):
         loading_label.setMinimumWidth(0)
         cancel_read = QPushButton("取消名單讀取", panel)
         cancel_read.setEnabled(False)
+        cancel_read.hide()
         widget = PersonalH20ResearchWidget(panel)
-        layout.addWidget(refresh)
+        actions = QHBoxLayout()
+        actions.addWidget(heading)
+        actions.addStretch(1)
+        actions.addWidget(refresh)
+        actions.addWidget(cancel_read)
+        layout.addLayout(actions)
         layout.addWidget(loading_label)
-        layout.addWidget(cancel_read)
-        layout.addWidget(widget)
+        layout.addWidget(widget, 1)
         set_scroll_content_constraints(panel)
         self.personal_h20_research_widget = widget
         self.personal_h20_research_panel = panel
@@ -1136,8 +1148,19 @@ class MainWindow(QMainWindow):
         widget.bookmarkRequested.connect(self._save_personal_h20_research)
         tabs = recommendation.result_source_tabs
         tabs.addTab(panel, "個人模型選股研究（H20毛報酬）")
-        tabs.currentChanged.connect(lambda _index:
-            self._refresh_personal_h20_cohort() if tabs.currentWidget() is panel else None)
+        auto_read_requested = False
+
+        def read_first_visit(_index: int) -> None:
+            nonlocal auto_read_requested
+            if tabs.currentWidget() is not panel:
+                return
+            if not auto_read_requested:
+                auto_read_requested = True
+                self._refresh_personal_h20_cohort()
+            elif getattr(self, "_personal_h20_cohort_worker", None) is not None:
+                self._ensure_personal_h20_loading_visible()
+
+        tabs.currentChanged.connect(read_first_visit)
 
     def _save_personal_h20_research(self, selection: object) -> None:
         """先背景重驗原版本，再以不可取消的短 COW 寫入保存收藏。"""
@@ -1283,6 +1306,9 @@ class MainWindow(QMainWindow):
                 reveal_status()
             return
         widget.clear_error_summary_text()
+        loading_label = getattr(self, "_personal_h20_loading_label", None)
+        if loading_label is not None:
+            loading_label.show()
         self._personal_h20_cohort_generation += 1
         generation = self._personal_h20_cohort_generation
         product_generation = getattr(self, "_personal_h20_generation", 0)
@@ -1324,6 +1350,7 @@ class MainWindow(QMainWindow):
         if loading_timer is not None:
             self._personal_h20_loading_label.setText("正在核驗原保存來源，已等待 0 秒；尚未完成。")
             self._personal_h20_cancel_read_button.setEnabled(True)
+            self._personal_h20_cancel_read_button.show()
             loading_timer.start()
             reveal_status = getattr(self, "_ensure_personal_h20_loading_visible", None)
             if callable(reveal_status):
@@ -1413,19 +1440,19 @@ class MainWindow(QMainWindow):
             total_count = len(cohort.rows)
             available_count = sum(row.status == "available" for row in cohort.rows)
             unknown_count = sum(row.status == "unknown" for row in cohort.rows)
-            widget.summary_label.setText(
-                f"已保存 H20 研究母體：{total_count} 列｜可研究 {available_count} 列｜"
-                f"未知 {unknown_count} 列｜決策日 {cohort.decision_date}\n"
-                "排序僅涵蓋此原 manifest 成員；未知列保留並停用研究操作，不代表全市場。"
-            )
             widget.setEnabled(True)
             if loading_timer is not None:
                 elapsed = int(time.monotonic() - self._personal_h20_read_started_at)
-                self._personal_h20_loading_label.setText(
+                verification = (
                     f"原保存名單已核驗：{total_count} 列；可研究 {available_count} 列、"
                     f"未知 {unknown_count} 列，耗時 {elapsed} 秒。\n"
                     f"核驗完成時間（UTC）：{result.completed_at_utc.isoformat()}；下鑽沿用此次核驗，來源未持續監測。"
                 )
+                self._personal_h20_loading_label.setText(verification)
+                self._personal_h20_loading_label.hide()
+                widget.scope_verification.setText(verification)
+                widget.scope_verification.show()
+                widget.summary_label.setToolTip(f"{widget.summary_label.toolTip()}\n{verification}")
             if selection is None:
                 return
             if not isinstance(selection, PersonalH20ResearchSelection) or not widget.restore_selection(selection):
@@ -1486,6 +1513,9 @@ class MainWindow(QMainWindow):
                 refresh_button = getattr(self, "_personal_h20_refresh_button", None)
                 if refresh_button is not None and not widget._closing:
                     refresh_button.setEnabled(True)
+                cancel_button = getattr(self, "_personal_h20_cancel_read_button", None)
+                if cancel_button is not None and not widget._closing:
+                    cancel_button.hide()
                 self._personal_h20_cancel_requested = False
                 self._personal_h20_cohort_worker = None
         worker.native_thread_finished.connect(cleanup)
@@ -1897,6 +1927,21 @@ class MainWindow(QMainWindow):
 
             # 設置 UI
             self._setup_ui()
+            self.company_mapping_warning_label = None
+            mapper = getattr(self.recommendation_service, "industry_mapper", None)
+            mapping_issue = getattr(mapper, "company_mapping_issue", "")
+            if isinstance(mapping_issue, str) and mapping_issue:
+                company_file = self.config.meta_data_dir / "companies.csv"
+                reason = (
+                    mapping_issue + "；產業篩選暫不可用。"
+                    "請至「資料與更新」檢查公司名錄：" + str(company_file)
+                )
+                warning = QLabel("公司名錄缺件｜產業篩選不可用", self)
+                warning.setObjectName("companyMappingWarning")
+                warning.setAccessibleName(reason)
+                warning.setToolTip(reason)
+                self.statusBar().addPermanentWidget(warning)
+                self.company_mapping_warning_label = warning
             if self._stock_research_ml_registry_warning is not None:
                 self.statusBar().showMessage(self._stock_research_ml_registry_warning)
             if self.daily_market_snapshot_cohort_id is not None:
@@ -2143,6 +2188,10 @@ class MainWindow(QMainWindow):
             self.statusBar().showMessage(message[:300], 10000)
             return False
         self._last_saved_recommendation_open_error = ""
+        workspace = getattr(self, "unified_screener_workspace", None)
+        show_saved_research = getattr(workspace, "show_saved_research", None)
+        if callable(show_saved_research):
+            show_saved_research()
         self._select_main_workspace("recommendation")
         return True
 
@@ -2559,6 +2608,14 @@ class MainWindow(QMainWindow):
             self.backtest_product_layout = BacktestProductLayout(backtest)
             self.backtest_product_layout.install()
             backtest.resultPresented.connect(self.backtest_product_layout.refresh_assumptions)
+            backtest.comparisonRunRequested.connect(self._open_backtest_comparison_basket)
+            backtest.analysisResultRequested.connect(self._open_backtest_result_leaf)
+            backtest.returnToComparisonRequested.connect(
+                lambda: self.product_shell.activate_route("performance", preserve_view_state=True)
+            )
+            backtest.run_registry_compare_widget.openBacktestRequested.connect(
+                lambda: self.product_shell.activate_route("backtests")
+            )
             self._configure_portfolio_scenario_registry(backtest)
             print("[MainWindow] 策略回測視圖創建成功")
 
@@ -2574,6 +2631,7 @@ class MainWindow(QMainWindow):
                 universe_service=self.universe_service,
                 journal_service=self.journal_service,
                 personal_policy_path=self.personal_policy_config_path,
+                auto_load_daily=False,
                 parent=self,
             )
             # 連接一鍵送回測信號（Phase 3.3）
@@ -2828,9 +2886,9 @@ class MainWindow(QMainWindow):
             h20_widget = getattr(self, "personal_h20_research_widget", None)
             if h20_widget is not None:
                 h20_widget.setProperty("v2_screener_ml_route", True)
-            self.unified_screener_workspace = UnifiedScreenerWorkspace(recommendation)
-            self.unified_screener_workspace.select_widget(daily_price.technical_universe_view)
-            self.unified_screener_workspace.show_combined_lenses()
+            self.unified_screener_workspace = UnifiedScreenerWorkspace(
+                recommendation, daily_list=DailyRecommendationList(self.config.output_root)
+            )
             _startup_step("正在完成介面配置")
             workspace_instances = {
                 "workbench": workbench_view,
@@ -2857,6 +2915,7 @@ class MainWindow(QMainWindow):
                 can_apply=backtest.can_select_registered_strategy,
             )
             self.strategy_library_view.strategySelected.connect(self._open_library_strategy)
+            self.strategy_library_view.savedParametersSelected.connect(self._copy_library_strategy_draft)
             add_workspace("strategy_library", self.strategy_library_view)
             self.storage_overview_view = StorageOverviewView(
                 {"市場資料": Path(self.config.data_root), "產品輸出": Path(self.config.output_root),
@@ -3115,7 +3174,30 @@ class MainWindow(QMainWindow):
             self.statusBar().showMessage("此保存版本目前只供唯讀研究，未套用成其他版本。")
             return
         self.product_shell.activate_route("backtests")
+        self.backtest_view._set_config_panel_collapsed(False)
         self.statusBar().showMessage(f"已選取 {strategy_id} 版本 {version}；請檢查期間、資料與成本後執行。")
+
+    def _copy_library_strategy_draft(
+        self, strategy_id: str, saved_version: str, saved_id: str, params: object,
+    ) -> None:
+        if getattr(self, "_shutdown_close_requested", False):
+            return
+        try:
+            self.backtest_view.prepare_saved_strategy_draft(strategy_id, saved_version, saved_id, params)
+        except (TypeError, ValueError) as exc:
+            self.statusBar().showMessage(str(exc), 10000)
+            return
+        self.product_shell.activate_route("backtests")
+        self.backtest_view._set_config_panel_collapsed(False)
+
+    def _open_backtest_comparison_basket(self, run_id: str) -> None:
+        self.product_shell.activate_route("performance")
+        self.backtest_view.run_registry_compare_widget.add_run_to_basket(run_id)
+
+    def _open_backtest_result_leaf(self, leaf: str) -> None:
+        self.product_shell.activate_route("backtests", preserve_view_state=True)
+        self.backtest_product_layout.select_result(leaf)
+        self.backtest_view._show_finished_result_in_windowed_mode()
 
     def _favorite_stock_detail(self, value: object) -> None:
         """純自選只保存代號與名稱；不把研究脈絡降格成研究書籤。"""
@@ -3197,10 +3279,17 @@ class MainWindow(QMainWindow):
         select = getattr(view, "select_v2_section", None)
         if tab_key not in {"journal", "lifecycle"} or not callable(select):
             return
+        focused = QApplication.focusWidget()
+        timeline = self.research_timeline_view
+        self.product_shell._timeline_return_focus = (
+            focused if focused is not None and timeline.isAncestorOf(focused) else timeline.entries_table
+        )
         if select("journal"):
             self._select_main_workspace("portfolio")
             view._set_portfolio_detail_tab(tab_key)
             self.product_shell.portfolio_section_changed("journal")
+            self.product_shell._timeline_legacy_open = True
+            self.product_shell._refresh_navigation()
 
     def _open_recent_research(self, value: object) -> None:
         if type(value) is not ResearchTimelineEntry or getattr(self, "_shutdown_close_requested", False):
@@ -4902,11 +4991,18 @@ class MainWindow(QMainWindow):
             if origin is None or origin[0] != context:
                 self.statusBar().showMessage("原模型選取身份不可用；不以股票字串返回其他名單。")
                 return
-            self._select_main_workspace("recommendation")
             # 返回已帶精確選取，避免 tab 自動刷新先排另一個完整來源重讀。
+            shell = getattr(self, "product_shell", None)
+            if shell is not None:
+                shell.activate_route("ml", preserve_view_state=True)
+            else:
+                self._select_main_workspace("recommendation")
             tabs = self.recommendation_view.result_source_tabs
             with QSignalBlocker(tabs):
                 tabs.setCurrentWidget(self.personal_h20_research_panel)
+                adapter = getattr(self, "unified_screener_workspace", None)
+                if adapter is not None:
+                    adapter.set_ml_mode(True)
             if not self._return_to_verified_personal_h20_view(context):
                 self._refresh_personal_h20_cohort(origin[1])
             return

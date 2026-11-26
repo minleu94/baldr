@@ -153,7 +153,8 @@ def _run_child(*, scale: str, output_dir: Path) -> dict[str, Any]:
     os.environ["PROFILE"] = "prod"
 
     import pandas as pd
-    from PySide6.QtCore import Qt
+    from decimal import Decimal
+    from PySide6.QtCore import QPoint, QRect, Qt
     from PySide6.QtGui import QGuiApplication
     from PySide6.QtTest import QTest
     from PySide6.QtWidgets import QApplication, QTableView, QVBoxLayout, QWidget
@@ -161,6 +162,7 @@ def _run_child(*, scale: str, output_dir: Path) -> dict[str, Any]:
     from ui_qt.main import MainWindow, apply_app_theme
     from ui_qt.models.pandas_table_model import PandasTableModel
     from ui_qt.widgets.table_style import apply_financial_table_style
+    from app_module.dtos.portfolio_dtos import PortfolioDTO, PositionDTO
 
     existing_app = QApplication.instance()
     app = existing_app if isinstance(existing_app, QApplication) else QApplication(sys.argv)
@@ -208,15 +210,15 @@ def _run_child(*, scale: str, output_dir: Path) -> dict[str, Any]:
             )
 
         navigation = window.left_navigation
-        market_button = navigation.button_for_key("market_explore")
-        runtime_button = navigation.button_for_key("runtime")
+        market_button = navigation.button_for_key("explore")
+        runtime_button = navigation.button_for_key("systems")
         if market_button is None or runtime_button is None:
             raise AssertionError("主要工作區鍵盤導覽按鈕不存在")
 
         keyboard_steps: list[dict[str, Any]] = []
         for key, button in (
-            ("market_explore", market_button),
-            ("runtime", runtime_button),
+            ("explore", market_button),
+            ("systems", runtime_button),
         ):
             button.activateWindow()
             button.setFocus(Qt.FocusReason.OtherFocusReason)
@@ -228,7 +230,8 @@ def _run_child(*, scale: str, output_dir: Path) -> dict[str, Any]:
                 raise AssertionError(
                     f"Space 未切換工作區：expected={key}, actual={navigation.current_key()}"
                 )
-            if window.workspace_stack.currentWidget() is not window.workspace_widgets[key]:
+            expected_workspace = "market_explore" if key == "explore" else "update"
+            if window.workspace_stack.currentWidget() is not window.workspace_widgets[expected_workspace]:
                 raise AssertionError(f"工作區 stack 未切換：{key}")
             keyboard_steps.append(
                 {
@@ -238,14 +241,37 @@ def _run_child(*, scale: str, output_dir: Path) -> dict[str, Any]:
                 }
             )
 
+        operations = window.product_shell.subnav._buttons["operations"]
+        operations.setFocus(Qt.FocusReason.OtherFocusReason)
+        if not operations.hasFocus():
+            raise AssertionError("無法把鍵盤焦點放到系統狀態子頁按鈕")
+        QTest.keyClick(operations, Qt.Key.Key_Space)
+        app.processEvents()
+        if window.product_shell.route_id != "operations" or window.workspace_stack.currentWidget() is not window.workspace_widgets["runtime"]:
+            raise AssertionError("Space 未切換系統狀態子頁")
+        keyboard_steps.append({
+            "key": "operations",
+            "activated_by": "Space",
+            "focus_retained": bool(operations.hasFocus()),
+        })
+        if not operations.hasFocus():
+            raise AssertionError("切換系統狀態後鍵盤焦點未保留")
         runtime_view = window.workspace_widgets["runtime"]
-        status_label = getattr(runtime_view, "status_label", None)
+        # 治理流程詳細狀態位於收合區；首屏改核對治理 Runtime 總覽卡。
+        status_label = runtime_view._runtime_domain_widgets["governance"]["value"]
+        viewport = runtime_view.content_scroll.viewport()
+        status_rect = QRect(status_label.mapTo(viewport, QPoint(0, 0)), status_label.size())
         if status_label is None or not status_label.isVisible() or not status_label.text().strip():
-            raise AssertionError("Runtime 狀態文字不可見或為空")
+            raise AssertionError("治理 Runtime 總覽狀態文字不可見或為空")
+        if not viewport.rect().intersects(status_rect):
+            raise AssertionError("治理 Runtime 總覽狀態不在首屏可見範圍")
         status_evidence = {
             "workspace_visible": bool(runtime_view.isVisible()),
             "status_label_visible": bool(status_label.isVisible()),
             "status_text": str(status_label.text()),
+            "status_domain": "governance",
+            "status_source": "runtimeDomainValue_governance",
+            "status_in_viewport": True,
         }
 
         table_host.activateWindow()
@@ -303,14 +329,7 @@ def _run_child(*, scale: str, output_dir: Path) -> dict[str, Any]:
             ),
             "portfolio": (
                 "positions_table",
-                pd.DataFrame(
-                    {
-                        "證券代號": [f"{index:04d}" for index in range(600)],
-                        "證券名稱": [f"隔離測試持倉 {index:04d}" for index in range(600)],
-                        "持有股數": [1000 + index for index in range(600)],
-                        "狀態監控": ["研究投影"] * 600,
-                    }
-                ),
+                None,
             ),
         }
         for page_key, (table_name, page_frame) in page_frames.items():
@@ -319,6 +338,12 @@ def _run_child(*, scale: str, output_dir: Path) -> dict[str, Any]:
             page = window.workspace_widgets.get(page_key)
             if page is None:
                 raise AssertionError(f"實際工作區不存在：{page_key}")
+            if page_key == "portfolio":
+                # 正式路由會再觸發 refresh_all；先完成路由，再撤銷該輪讀取。
+                window.product_shell.activate_route("positions")
+                if not page._set_portfolio_detail_tab("holdings"):
+                    raise AssertionError("無法選取持倉部位頁籤")
+                app.processEvents()
             cancel_refresh = getattr(page, "cancel_refresh", None)
             if callable(cancel_refresh):
                 cancel_refresh()
@@ -326,13 +351,85 @@ def _run_child(*, scale: str, output_dir: Path) -> dict[str, Any]:
             page_table = getattr(page, table_name, None)
             if page_table is None:
                 raise AssertionError(f"實際頁面缺少表格：{page_key}.{table_name}")
-            page_model = PandasTableModel(page_frame)
-            page_table.setModel(page_model)
+            if page_key == "recommendation":
+                page_model = PandasTableModel(page_frame)
+                # 預設綜合名單與保存策略研究分屬不同頁面；先選真實結果表來源。
+                adapter = window.unified_screener_workspace
+                adapter.set_ml_mode(False)
+                if not adapter.select_widget(page.result_panel):
+                    raise AssertionError("無法選取保存策略研究結果來源")
+                page._install_recommendation_results_model(page_model)
+                # 真實結果載入後會解除空態並重新配置分割器；直接換 model 不會做這一步。
+                page._reserve_recommendation_table_rows()
+            else:
+                # 沿正式持倉頁籤及有資料渲染分支，使 model 與空態同步；
+                # 價格讀取在隔離測試中維持未知，不查寫私人或正式資料。
+                positions = [
+                    PositionDTO(
+                        position_id=f"qa:{index:04d}", portfolio_id="qa",
+                        stock_code=f"{index:04d}", stock_name=f"隔離測試持倉 {index:04d}",
+                        quantity=1000 + index, average_cost=Decimal("100"),
+                        invested_amount=Decimal(1000 + index) * Decimal("100"),
+                    )
+                    for index in range(600)
+                ]
+                portfolio = PortfolioDTO(
+                    portfolio_id="qa", portfolio_name="隔離測試", total_positions=600,
+                    active_positions=600, positions=positions,
+                )
+                page._current_snapshot_for_position = lambda _code, _position=None: None
+                page._last_portfolio_dto = portfolio
+                page._load_positions_table(portfolio)
+                page_model = page.positions_model
+                if page_model is None or page_model.rowCount() != len(positions):
+                    raise AssertionError("持倉投影未透過實際頁面載入 600 筆")
             page_table.setCurrentIndex(page_model.index(0, 0))
             page_table.resizeColumnsToContents()
             app.processEvents()
+            if page_key == "portfolio":
+                page.portfolio_advanced_scroll.ensureWidgetVisible(page_table, 0, 0)
+                app.processEvents()
+                outer_viewport = page.portfolio_advanced_scroll.viewport()
+                table_rect = QRect(page_table.mapTo(outer_viewport, QPoint(0, 0)), page_table.size())
             if window.workspace_stack.currentWidget() is not page:
                 raise AssertionError(f"工作區未切換至實際頁面：{page_key}")
+            if not page_table.isVisible() or not page_table.viewport().isVisible():
+                ancestry = []
+                widget = page_table
+                while widget is not None and len(ancestry) < 24:
+                    if widget.isHidden() or not widget.isVisible():
+                        ancestry.append(f"{widget.metaObject().className()}:{widget.objectName() or '-'}:hidden={int(widget.isHidden())}")
+                    if widget is page:
+                        break
+                    widget = widget.parentWidget()
+                extra = ""
+                if page_key == "portfolio":
+                    tabs = page.portfolio_detail_tabs
+                    current = tabs.currentWidget()
+                    holdings = page._portfolio_detail_tab_widgets.get("holdings")
+                    worker = page._refresh_worker
+                    try:
+                        running = bool(worker and worker.isRunning())
+                    except RuntimeError:
+                        running = "deleted"
+                    extra = (
+                        f" route={window.product_shell.route_id} section={page._current_v2_section}"
+                        f" account={page.portfolio_account_selector.currentData()}"
+                        f" mounted={page._v2_workspace_mounted} advanced={page._advanced_details_visible}"
+                        f" narrow_detail={page._show_narrow_holding_detail} width={page.width()}"
+                        f" holdings_selected={current is holdings} tab_visible={tabs.isTabVisible(tabs.indexOf(holdings))}"
+                        f" worker_running={running} generation={page._refresh_generation}"
+                        f" pending={page._refresh_pending} model_same={page_table.model() is page_model}"
+                        f" model_rows={page_table.model().rowCount() if page_table.model() else -1}"
+                    )
+                raise AssertionError(f"實際頁面表格未顯示：{page_key}; ancestors={ancestry}{extra}")
+            if page_key == "portfolio" and not outer_viewport.rect().intersects(table_rect):
+                raise AssertionError(
+                    f"持倉表未出現在頁面捲動視窗：table={table_rect}, viewport={outer_viewport.rect()}, "
+                    f"scroll={page.portfolio_advanced_scroll.verticalScrollBar().value()}"
+                )
+            if page_table.verticalScrollBar().maximum() <= 0:
+                raise AssertionError(f"實際頁面長表格沒有可捲動範圍：{page_key}")
             QApplication.setActiveWindow(window)
             page_table.setFocus(Qt.FocusReason.OtherFocusReason)
             if not page_table.hasFocus():

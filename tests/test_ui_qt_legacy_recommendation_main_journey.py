@@ -30,7 +30,8 @@ def _wait_for(app: QApplication, predicate, *, seconds: float = 15.0) -> None:
 
 
 def _load_legacy_result(window: MainWindow, app: QApplication):
-    window.left_navigation.button_for_key("recommendation").click()
+    window.left_navigation.button_for_key("explore").click()
+    window.product_shell.subnav._buttons["screener"].click()
     view = window.recommendation_view
     view.refresh_saved_sources_button.click()
     _wait_for(app, lambda: view.saved_source_combo.count() == 2)
@@ -72,7 +73,7 @@ def test_mainwindow_legacy_source_to_stock_and_exact_return(tmp_path: Path, monk
         view.results_table.selectRow(0)
         assert view.stock_research_btn.isEnabled()
         view.stock_research_btn.click()
-        _wait_for(app, lambda: window.left_navigation.current_key() == "stock_research")
+        _wait_for(app, lambda: window.workspace_stack.currentWidget() is window.workspace_widgets["stock_research"])
         workspace = window.stock_research_workspace
         assert workspace is not None
         context = workspace.report_view.context
@@ -82,7 +83,7 @@ def test_mainwindow_legacy_source_to_stock_and_exact_return(tmp_path: Path, monk
         assert context.source_workspace == "recommendation"
         assert "歷史可得性未獨立驗證" in context.source_label
         workspace.report_view.return_button.click()
-        _wait_for(app, lambda: window.left_navigation.current_key() == "recommendation")
+        _wait_for(app, lambda: window.product_shell.route_id == "screener")
         selection = view.results_table.selectionModel().selectedRows()
         assert len(selection) == 1 and selection[0].row() == 0
         assert view._verified_legacy_result_id() == "c1-r016-legacy"
@@ -119,12 +120,12 @@ def _fresh_child(raw_path: Path, raw_sha: str, database_path: Path, database_sha
         assert view._verified_saved_result_id() == ""
         view.results_table.selectRow(0)
         view.stock_research_btn.click()
-        _wait_for(app, lambda: window.left_navigation.current_key() == "stock_research")
+        _wait_for(app, lambda: window.workspace_stack.currentWidget() is window.workspace_widgets["stock_research"])
         workspace = window.stock_research_workspace
         assert workspace is not None
         assert workspace.report_view.context.result_id == "c1-r016-legacy"
         workspace.report_view.return_button.click()
-        _wait_for(app, lambda: window.left_navigation.current_key() == "recommendation")
+        _wait_for(app, lambda: window.product_shell.route_id == "screener")
         assert view._verified_legacy_result_id() == "c1-r016-legacy"
         assert hashlib.sha256(raw_path.read_bytes()).hexdigest() == raw_sha
         assert hashlib.sha256(database_path.read_bytes()).hexdigest() == database_sha

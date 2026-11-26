@@ -1,11 +1,14 @@
 from __future__ import annotations
 
 from dataclasses import replace
+import json
 from pathlib import Path
 from types import SimpleNamespace
+import time
 
 import pytest
-from PySide6.QtWidgets import QApplication
+from PySide6.QtWidgets import QApplication, QPushButton
+from PySide6.QtTest import QTest
 
 from app_module.journal_service import JournalService
 from app_module.personal_journal_paths import resolve_personal_journal_paths
@@ -145,6 +148,101 @@ def _timeline_host(app, workspace, timeline_service, entry):
         workspace if key == "stock_research" else timeline_page
     )
     return host, pending, timeline_page
+
+
+def test_mainwindow_timeline_and_empty_comparison_routes(tmp_path, monkeypatch):
+    """從可見子頁操作原視窗，不以替身路由或股票代號取代選取。"""
+    from app_module.application_bootstrap import _PORTABLE_KEYS
+
+    for name in _PORTABLE_KEYS:
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("PROFILE", "test")
+    monkeypatch.setenv("DATA_ROOT", str(tmp_path / "data"))
+    monkeypatch.setenv("OUTPUT_ROOT", str(tmp_path / "output"))
+    personal_root = tmp_path / "personal"
+    watchlist_source = tmp_path / "watchlist-source.json"
+    watchlist_source.write_text(json.dumps({
+        "version": 1, "name": "isolated", "description": "test",
+        "created_at": "2026-10-11T00:00:00+08:00",
+        "updated_at": "2026-10-11T00:00:00+08:00", "items": [],
+    }), encoding="utf-8")
+    monkeypatch.setenv("PERSONAL_DATA_ROOT", str(personal_root))
+    monkeypatch.setenv("PERSONAL_WATCHLIST_SOURCE", str(watchlist_source))
+    monkeypatch.setenv("PERSONAL_JOURNAL_ROOT", str(personal_root))
+    monkeypatch.setenv("PERSONAL_JOURNAL_MODE", "personal")
+    monkeypatch.setenv("PERSONAL_STORE_ROOT", str(personal_root))
+    monkeypatch.setenv("PERSONAL_STORE_MODE", "personal")
+    monkeypatch.setenv("BALDR_CONFIG", str(tmp_path / "baldr-config.json"))
+    monkeypatch.setenv("RUNTIME_STATE_ROOT", str(tmp_path / "runtime"))
+    monkeypatch.setenv("RESEARCH_STATE_ROOT", str(tmp_path / "registry"))
+    monkeypatch.setenv("OFFICIAL_CALENDAR_CACHE_PATH", str(tmp_path / "calendar"))
+    meta = tmp_path / "data" / "_test" / "meta_data"
+    meta.mkdir(parents=True)
+    (meta / "companies.csv").write_text(
+        "stock_id,stock_name,industry_category\n2330,合成公司,半導體業\n", encoding="utf-8-sig"
+    )
+    app = _app()
+    window = MainWindow()
+    window.resize(1280, 760)
+    window.show()
+    app.processEvents()
+    try:
+        report, context = _report()
+        snapshot = create_stock_research_report_projection_snapshot(report, context)
+        StockResearchReportNoteService(window.journal_service).save(
+            snapshot, "整合測試研究紀錄", revision_id="route-test-report"
+        )
+        timeline = window.research_timeline_view
+        # 使啟動時較早的背景讀取失效，使用此隔離 Journal 的真實讀回結果。
+        timeline._generation += 1
+        timeline._receive(timeline._generation, window.research_timeline_service.read())
+        entry = next(entry for entry in timeline._entries if entry.record_id == "route-test-report")
+        shell = window.product_shell
+        shell.activate_route("journal")
+        assert timeline.select_entry(entry)
+        for label, via_tab in (("手動筆記與編輯", False), ("手動筆記與編輯", True),
+                               ("生命週期研究", False), ("生命週期研究", True)):
+            timeline.entries_table.setFocus()
+            app.processEvents()
+            assert QApplication.focusWidget() is timeline.entries_table
+            page = window.workspace_widgets["research_timeline"]
+            button = next(button for button in page.findChildren(QPushButton) if button.text() == label)
+            button.click()
+            app.processEvents()
+            assert window.workspace_stack.currentWidget() is window.workspace_widgets["portfolio"]
+            assert shell.route_id == "journal"
+            if via_tab:
+                shell.subnav._buttons["journal"].click()
+            else:
+                shell.return_button.click()
+            app.processEvents()
+            assert window.workspace_stack.currentWidget() is page
+            assert timeline._selected is entry
+            assert QApplication.focusWidget() is timeline.entries_table
+
+        shell.activate_route("performance")
+        comparison = window.backtest_view.run_registry_compare_widget
+        deadline = time.monotonic() + 10
+        while comparison._run_list_loading and time.monotonic() < deadline:
+            app.processEvents()
+            QTest.qWait(10)
+        assert comparison._run_list_snapshot_loaded and not comparison._run_list_error
+        assert not comparison._all_runs
+        assert comparison.open_backtest_button.isVisible()
+        executions = []
+        window.backtest_view.executionStarted.connect(lambda: executions.append(True))
+        comparison.open_backtest_button.click()
+        app.processEvents()
+        assert shell.route_id == "backtests"
+        assert window.workspace_stack.currentWidget() is window.workspace_widgets["backtest"]
+        assert executions == []
+    finally:
+        from ui_qt.main import _drain_qt_deferred_deletes
+        from tests.test_ui_qt_partial_data_startup import _wait_until_closed
+
+        window.close()
+        _wait_until_closed(window, app)
+        _drain_qt_deferred_deletes(app, (window,))
 
 
 def test_strategy_library_route_selects_only_current_registered_version_without_execution(monkeypatch):

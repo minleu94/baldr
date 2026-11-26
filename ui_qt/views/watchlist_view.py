@@ -264,7 +264,8 @@ class WatchlistView(QWidget):
         # 標題列（標題 + 副標徽章 + 說明抽屜切換 + InfoButton）
         title_layout = QHBoxLayout()
         title_layout.setSpacing(8)
-        title = QLabel("候選池")
+        title = QLabel("自選與名單")
+        self.page_title = title
         title_font = QFont()
         title_font.setPointSize(14)
         title_font.setBold(True)
@@ -345,6 +346,7 @@ class WatchlistView(QWidget):
 
         # ========== 左側：候選池主工作區 ==========
         candidate_panel = QGroupBox("觀察候選池")
+        self.candidate_panel = candidate_panel
         candidate_panel.setObjectName("watchlistCandidatePanel")
         candidate_layout = QVBoxLayout(candidate_panel)
         candidate_layout.setSpacing(8)
@@ -408,7 +410,7 @@ class WatchlistView(QWidget):
         self.remove_btn.clicked.connect(self._remove_selected)
         watchlist_ops_layout.addWidget(self.remove_btn)
 
-        self.clear_btn = QPushButton("清空候選池")
+        self.clear_btn = QPushButton("清空整份觀察清單")
         self.clear_btn.setProperty("variant", "danger")
         self.clear_btn.setMinimumHeight(30)
         self.clear_btn.clicked.connect(self._clear_watchlist)
@@ -643,16 +645,16 @@ class WatchlistView(QWidget):
         self.batch_actions_layout = batch_actions_layout
         batch_actions_layout.setSpacing(8)
 
-        self.send_to_research_lab_btn = QPushButton("送 Research Lab 批次回測")
+        self.send_to_research_lab_btn = QPushButton("整份觀察清單送批次回測")
         self.send_to_research_lab_btn.setProperty("variant", "secondary")
         self.send_to_research_lab_btn.setEnabled(False)
         self.send_to_research_lab_btn.setToolTip("候選池目前沒有股票，加入股票後即可送 Research Lab 批次回測。")
         self.send_to_research_lab_btn.clicked.connect(self._send_to_research_lab)
         batch_actions_layout.addWidget(self.send_to_research_lab_btn)
 
-        self.save_to_universe_btn = QPushButton("保存為選股清單")
+        self.save_to_universe_btn = QPushButton("整份觀察清單保存為選股清單")
         self.save_to_universe_btn.setProperty("variant", "secondary")
-        self.save_to_universe_btn.setToolTip("將目前候選池作為批次股票回測的輸入。")
+        self.save_to_universe_btn.setToolTip("保存整份觀察清單的股票代碼，包括其他分頁及篩選隱藏的列；不保存研究來源。")
         self.save_to_universe_btn.clicked.connect(self._save_watchlist_to_universe)
         batch_actions_layout.addWidget(self.save_to_universe_btn)
         batch_actions_layout.addStretch()
@@ -865,6 +867,9 @@ class WatchlistView(QWidget):
         preview_label.setProperty("role", "muted")
         preview_label.setWordWrap(True)
         universe_preview_section_layout.addWidget(preview_label)
+        self.universe_preview_status = QLabel("請先選取已保存的代碼清單，以預覽其中個股。")
+        self.universe_preview_status.setWordWrap(True)
+        universe_preview_section_layout.addWidget(self.universe_preview_status)
         self.universe_stock_list = QListWidget()
         self.universe_stock_list.setObjectName("watchlistUniverseStockList")
         self.universe_stock_list.setUniformItemSizes(True)
@@ -1149,9 +1154,11 @@ class WatchlistView(QWidget):
         if row is None or not hasattr(row, "get"):
             self.preview_source_badge.setText("未選取")
             self.preview_stock_title.setText("尚未選取個股")
-            self.preview_stock_meta.setText("點選左側候選列，即可預覽保存來源、查看狀態與研究入口。")
+            section = getattr(self, "_product_list_section", "candidates")
+            target = {"pure_self": "純自選股票", "candidates": "來源候選", "research_bookmarks": "研究收藏"}.get(section, "目前清單")
+            self.preview_stock_meta.setText(f"點選左側{target}，即可預覽來源、查看狀態與研究入口。")
             self.preview_price_label.setText("最新收盤：尚未選取")
-            self.preview_change_label.setText("漲跌幅：未知（候選池不預載日線報價，非 0）")
+            self.preview_change_label.setText("漲跌幅：未知（清單不預載日線報價，非 0）")
             self.preview_date_label.setText("行情資料日：未知｜決策日：未知")
             self.preview_fact_source.setText("尚未選取")
             self.preview_fact_added.setText("—")
@@ -1159,7 +1166,7 @@ class WatchlistView(QWidget):
             self.preview_fact_result_id.setText("—")
             self.preview_fact_notes.setText("—")
             self.preview_fact_saved_price.setText("尚未載入（非 0）")
-            self.preview_excerpt_label.setText("選取任一候選股票後，下方按鈕可直接開啟完整個股研究報告。")
+            self.preview_excerpt_label.setText(f"選取{target}後，下方按鈕可開啟對應研究。")
             self.preview_open_research_btn.setText("開啟個股研究 →")
             self.preview_open_research_btn.setEnabled(False)
             return
@@ -1412,12 +1419,12 @@ class WatchlistView(QWidget):
             )
             self.candidate_search_summary.setText(
                 f"目前搜尋「{self.candidate_search_input.text().strip() or '全部'}」{filter_part}｜"
-                f"符合 {matching_count}／{total_count} 筆候選列{empty_note}"
+                f"符合 {matching_count}／{total_count} 筆目前分頁列{empty_note}"
             )
         else:
             empty_note = "（已載入空清單）" if total_count == 0 else ""
             self.candidate_search_summary.setText(
-                f"未套用搜尋｜顯示全部 {total_count} 筆候選列{empty_note}"
+                f"未套用搜尋｜顯示目前分頁全部 {total_count} 筆列{empty_note}"
             )
 
     def _set_candidate_review_filter(self, state: str) -> None:
@@ -1460,6 +1467,11 @@ class WatchlistView(QWidget):
 
     def show_product_section(self, section: str) -> None:
         self._product_list_section = section
+        section_label = {"pure_self": "純自選", "candidates": "來源候選", "saved_codes": "代碼清單", "research_bookmarks": "研究收藏"}.get(section, "來源內比較")
+        self.candidate_panel.setTitle(section_label)
+        self.work_title.setText(section_label)
+        if self._preview_current_row is None:
+            self._update_selected_stock_preview(None)
         self.review_distribution_group.setVisible(section == "candidates")
         self.watchlist_ops_group.setVisible(section in ("candidates", "pure_self"))
         self.candidate_ops_button.setVisible(section == "candidates")
@@ -2164,7 +2176,7 @@ class WatchlistView(QWidget):
         enabled = stock_count > 0
         self.send_to_research_lab_btn.setEnabled(enabled)
         if enabled:
-            self.send_to_research_lab_btn.setToolTip("將目前候選池送到策略回測的批次模式。")
+            self.send_to_research_lab_btn.setToolTip("送出整份觀察清單的股票代碼，包含其他分頁及篩選隱藏的列。")
         else:
             self.send_to_research_lab_btn.setToolTip("候選池目前沒有股票，加入股票後即可送 Research Lab 批次回測。")
 
@@ -2195,7 +2207,7 @@ class WatchlistView(QWidget):
         QMessageBox.information(
             self,
             "已送出",
-            f"已將 {len(stock_codes)} 檔候選池股票送到 Research Lab 批次回測。\n\n"
+            f"已將整份觀察清單的 {len(stock_codes)} 筆股票代碼送到 Research Lab 批次回測，包含其他分頁及篩選隱藏的列。\n\n"
             "請切換到「策略回測 / Research Lab」確認期間、策略與資金設定後執行。",
         )
     
@@ -2521,10 +2533,10 @@ class WatchlistView(QWidget):
         reply = QMessageBox.question(
             self, "確認", 
             (
-                "確定要清空整個候選池嗎？完整母體收藏會按 payload identity 精確移除，"
+                "確定要清空整份觀察清單嗎？包含其他分頁及篩選隱藏的列。完整母體收藏會按 payload identity 精確移除，"
                 "一般列也會逐列核對，不會按股票代碼刪除完整母體收藏。"
                 if has_full_n_bookmark
-                else "確定要清空整個候選池嗎？每日研究書籤也會一併移除；此操作無法復原。"
+                else "確定要清空整份觀察清單嗎？包含其他分頁及篩選隱藏的列，每日研究書籤也會一併移除；此操作無法復原。"
             ),
             QMessageBox.Yes | QMessageBox.No
         )
@@ -3765,14 +3777,17 @@ class WatchlistView(QWidget):
         self._analysis_request_id += 1
         self.analysis_text.clear()
         self.universe_stock_list.clear()
+        self.universe_preview_status.setText("請先選取已保存的代碼清單，以預覽其中個股。")
         selected = self.universe_list.currentItem()
         if selected is None or self.universe_service is None:
             return
         try:
             universe = self.universe_service.load_watchlist(selected.data(Qt.UserRole))
             if universe is None:
+                self.universe_preview_status.setText("無法讀取所選代碼清單；請重新整理。")
                 return
             codes = [str(code).strip() for code in universe.codes]
+            self.universe_preview_status.setText(f"已選代碼清單：{len(codes)} 筆股票代碼。" if codes else "所選代碼清單沒有股票。")
             names = self._query_stock_names(codes)
             for code in codes:
                 item = QListWidgetItem(f"{code} {names.get(code, '')}")
@@ -3780,6 +3795,7 @@ class WatchlistView(QWidget):
                 item.setData(Qt.UserRole + 1, names.get(code, ""))
                 self.universe_stock_list.addItem(item)
         except Exception as error:
+            self.universe_preview_status.setText("代碼清單預覽讀取失敗；請重新整理。")
             self.analysis_text.setPlainText(f"清單預覽讀取失敗：{error}")
 
     def _select_universe_stock(self, current, _previous):
@@ -4614,7 +4630,7 @@ class WatchlistView(QWidget):
         name_input.setPlaceholderText("例如：我的候選池")
         layout.addWidget(name_input)
         
-        layout.addWidget(QLabel(f"將保存 {len(stock_codes)} 檔股票到選股清單"))
+        layout.addWidget(QLabel(f"將保存整份觀察清單的 {len(stock_codes)} 筆股票代碼，包含其他分頁及篩選隱藏的列；不保存研究來源。"))
         
         buttons = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
         buttons.accepted.connect(dialog.accept)

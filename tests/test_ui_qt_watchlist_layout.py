@@ -105,6 +105,48 @@ class _ManualTaskWorker:
         return None
 
 
+def test_watchlist_section_labels_and_full_list_batch_scope(monkeypatch, tmp_path):
+    from dataclasses import replace
+    from ui_qt.views.watchlist_product_layout import WatchlistProductLayout
+
+    _app()
+    monkeypatch.setattr("ui_qt.views.watchlist_view.UniverseService", lambda _config: MagicMock())
+    monkeypatch.setattr(QMessageBox, "information", lambda *args: QMessageBox.Ok)
+    snapshot = WatchlistReviewSnapshot(
+        status="loaded", revision=1,
+        rows=(replace(_review_snapshot_row(0, "2330", "", "pending", "a"), source="manual"),
+              _review_snapshot_row(1, "2317", "result-b", "confirmed", "b")),
+    )
+    service = _ReviewSnapshotService(snapshot)
+    service.get_stock_codes.return_value = ["2330", "2317"]
+    view = WatchlistView(service, config=SimpleNamespace(output_root=tmp_path))
+    adapter = WatchlistProductLayout(view)
+    assert adapter.install()
+    assert view.page_title.text() == "自選與名單"
+    for section, title, preview in (
+        ("pure_self", "純自選", "純自選股票"),
+        ("candidates", "來源候選", "來源候選"),
+        ("research_bookmarks", "研究收藏", "研究收藏"),
+    ):
+        assert adapter.select_section(section)
+        assert view.candidate_panel.title() == title
+        assert preview in view.preview_stock_meta.text()
+    assert adapter.select_section("saved_codes")
+    assert view.candidate_panel.title() == "代碼清單"
+    sent = []
+    view.sendToBacktestRequested.connect(sent.append)
+    assert adapter.select_section("pure_self")
+    frame = view.stocks_model.getDataFrame()
+    hidden_row = next(index for index, row in frame.iterrows() if row["證券代號"] == "2317")
+    assert view.stocks_table.isRowHidden(hidden_row)
+    view._send_to_research_lab()
+    assert sent[0]["stock_list"] == ["2330", "2317"]
+    assert "整份觀察清單" in view.send_to_research_lab_btn.text()
+    assert "整份觀察清單" in view.save_to_universe_btn.toolTip()
+    assert "整份觀察清單" in view.clear_btn.text()
+    view.close()
+
+
 def test_watchlist_desktop_layout_keeps_both_universe_lists_visible(monkeypatch, tmp_path: Path):
     _app()
 
@@ -496,7 +538,7 @@ def test_candidate_search_filters_loaded_rows_without_changing_source_identity(
     assert view.stocks_model is not None
     assert view.stocks_model.rowCount() == 4
     assert view.stats_label.text() == "4 筆候選列／3 檔不同代號"
-    assert "顯示全部 4 筆候選列" in view.candidate_search_summary.text()
+    assert "顯示目前分頁全部 4 筆列" in view.candidate_search_summary.text()
     assert all(not view.stocks_table.isRowHidden(index) for index in range(4))
     assert service.review_snapshot_calls == 1
     service.query_stock_names.assert_called_once_with(["2330", "2317", "2330", "2603"])
@@ -510,7 +552,7 @@ def test_candidate_search_filters_loaded_rows_without_changing_source_identity(
         if not view.stocks_table.isRowHidden(index)
     }
     assert visible_sources == {"result-a", "result-b"}
-    assert "目前搜尋「2330」｜符合 2／4 筆候選列" in (
+    assert "目前搜尋「2330」｜符合 2／4 筆目前分頁列" in (
         view.candidate_search_summary.text()
     )
 
@@ -529,12 +571,12 @@ def test_candidate_search_filters_loaded_rows_without_changing_source_identity(
         for index in range(len(frame))
         if not view.stocks_table.isRowHidden(index)
     ] == ["2317"]
-    assert "符合 1／4 筆候選列" in view.candidate_search_summary.text()
+    assert "符合 1／4 筆目前分頁列" in view.candidate_search_summary.text()
     assert view._selected_watchlist_row() is None
 
     view.candidate_search_input.setText("不存在")
     assert all(view.stocks_table.isRowHidden(index) for index in range(4))
-    assert "符合 0／4 筆候選列" in view.candidate_search_summary.text()
+    assert "符合 0／4 筆目前分頁列" in view.candidate_search_summary.text()
 
     view.candidate_search_input.setText("2330")
     view.stocks_model.sort(0, Qt.DescendingOrder)
@@ -552,7 +594,7 @@ def test_candidate_search_filters_loaded_rows_without_changing_source_identity(
 
     view.candidate_search_input.clear()
     assert all(not view.stocks_table.isRowHidden(index) for index in range(4))
-    assert "顯示全部 4 筆候選列" in view.candidate_search_summary.text()
+    assert "顯示目前分頁全部 4 筆列" in view.candidate_search_summary.text()
     assert view.stats_label.text() == "4 筆候選列／3 檔不同代號"
     assert service.review_snapshot_calls == 1
     service.query_stock_names.assert_called_once()
@@ -593,7 +635,7 @@ def test_candidate_search_count_stays_unknown_until_watchlist_load_finishes(
     result = workers[0].task()
     workers[0].finished.emit(result)
     assert view.candidate_search_summary.text() == (
-        "目前搜尋「2330」｜符合 0／0 筆候選列（已載入空清單）"
+        "目前搜尋「2330」｜符合 0／0 筆目前分頁列（已載入空清單）"
     )
     assert view.stats_label.text() == "0 筆候選列／0 檔不同代號（目前沒有候選）"
 

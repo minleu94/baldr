@@ -107,6 +107,71 @@ def test_industry_mapper_missing_index_file_keeps_company_categories(tmp_path) -
     assert mapper.get_industry_performance("半導體業") is None
 
 
+@pytest.mark.parametrize(
+    ("frame", "expected_issue"),
+    [
+        (None, "公司名錄不存在或無法讀取"),
+        (pd.DataFrame(), "公司名錄缺少欄位：industry_category、stock_id"),
+        (pd.DataFrame(columns=["stock_id", "stock_name", "industry_category"]), "公司名錄沒有資料"),
+        (pd.DataFrame([{"stock_id": "2330", "stock_name": "台積電"}]), "公司名錄缺少欄位：industry_category"),
+    ],
+)
+def test_incomplete_company_registry_disables_industry_mapping_without_losing_rows(
+    tmp_path, frame, expected_issue
+) -> None:
+    mapper = _mapper(
+        _config(tmp_path),
+        index_provider=lambda: pd.DataFrame(),
+        companies_provider=lambda: frame,
+    )
+
+    assert mapper.company_mapping_issue == expected_issue
+    assert mapper.get_stock_industries("2330") == []
+    assert mapper.get_all_industries() == []
+    assert mapper.get_stocks_in_industry("半導體業").empty
+    if frame is not None:
+        pd.testing.assert_frame_equal(mapper.companies_df, frame)
+
+
+def test_company_registry_skips_missing_values_without_fabricating_industries(tmp_path) -> None:
+    frame = pd.DataFrame([
+        {"stock_id": "2330", "industry_category": "半導體業"},
+        {"stock_id": "2454", "industry_category": None},
+        {"stock_id": None, "industry_category": "其他"},
+    ])
+    mapper = _mapper(
+        _config(tmp_path),
+        index_provider=lambda: pd.DataFrame(),
+        companies_provider=lambda: frame,
+    )
+    assert mapper.company_mapping_issue == ""
+    assert mapper.get_stock_industries("2330") == ["半導體業"]
+    assert mapper.get_stock_industries("2454") == []
+    assert mapper.get_stocks_in_industry("半導體業")["stock_id"].tolist() == ["2330"]
+
+
+def test_company_registry_keeps_leading_zero_in_stock_identifier(tmp_path) -> None:
+    (tmp_path / "companies.csv").write_text(
+        "stock_id,stock_name,industry_category\n0050,合成基金,ETF\n",
+        encoding="utf-8-sig",
+    )
+    mapper = _mapper(_config(tmp_path, use_sqlite=False))
+    assert mapper.company_mapping_issue == ""
+    assert mapper.get_stock_industries("0050") == ["ETF"]
+    assert mapper.get_stock_industries("50") == []
+
+
+def test_company_registry_with_no_usable_pairs_explains_unavailable_mapping(tmp_path) -> None:
+    frame = pd.DataFrame([{"stock_id": "2330", "industry_category": None}])
+    mapper = _mapper(
+        _config(tmp_path),
+        index_provider=lambda: pd.DataFrame(),
+        companies_provider=lambda: frame,
+    )
+    assert mapper.company_mapping_issue == "公司名錄沒有可核對的股票產業分類"
+    assert mapper.get_all_industries() == []
+
+
 def test_industry_mapper_empty_index_file_keeps_company_categories(tmp_path) -> None:
     _write_companies(tmp_path)
     (tmp_path / "industry_index.csv").write_text(

@@ -176,7 +176,8 @@ def test_actual_main_official_source_compare_save_and_watchlist_restore(bundle_f
         app.processEvents()
         view = window.technical_official_research_view
         tabs = window.recommendation_view.result_source_tabs
-        window.left_navigation.button_for_key("recommendation").click()
+        window.left_navigation.button_for_key("explore").click()
+        window.product_shell.subnav._buttons["screener"].click()
         tabs.setCurrentWidget(view)
         assert tabs.currentWidget() is view
         view.refresh_catalog_button.click()

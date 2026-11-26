@@ -254,7 +254,7 @@ def test_terminal_models_expose_graphic_cells_as_accessible_text() -> None:
     assert "買超" in model.data(badges_index, Qt.AccessibleTextRole)
     assert "2026-09-05" in model.data(trend_index, Qt.AccessibleTextRole)
     assert "+12" in model.data(trend_index, Qt.StatusTipRole)
-    assert model.headerData(7, Qt.Horizontal, Qt.AccessibleTextRole) == "近期趨勢 (Trend)"
+    assert model.headerData(7, Qt.Horizontal, Qt.AccessibleTextRole) == "近期趨勢"
 
     aggregation_by_branch = BranchFlowAggregation(
         branch_system_key="branch",

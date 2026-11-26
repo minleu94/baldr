@@ -11,6 +11,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from PySide6.QtCore import QCoreApplication, QEvent, Qt
 from PySide6.QtWidgets import QApplication, QLabel, QPushButton, QToolButton
+from shiboken6 import isValid
 
 from ui_qt.views.research_console_view import ResearchConsoleView
 from ui_qt.views.workbench_view import UnifiedDecisionWorkbenchView
@@ -37,7 +38,7 @@ def _keep_qt_application_and_drain_deferred_deletes():
     yield
     owned_windows = [
         widget for widget in application.topLevelWidgets()
-        if widget not in existing_windows
+        if widget not in existing_windows and isinstance(widget, UnifiedDecisionWorkbenchView)
     ]
     for widget in owned_windows:
         shutdown = getattr(widget, "begin_shutdown", None)
@@ -49,10 +50,13 @@ def _keep_qt_application_and_drain_deferred_deletes():
             assert worker.wait(5000), "Workbench refresh worker 未能自然停止"
     application.processEvents()
     for widget in owned_windows:
-        widget.close()
-        widget.deleteLater()
+        if isValid(widget):
+            widget.close()
+            widget.deleteLater()
     application.processEvents()
-    QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+    for widget in owned_windows:
+        if isValid(widget):
+            QCoreApplication.sendPostedEvents(widget, QEvent.Type.DeferredDelete)
     application.processEvents()
 
 
@@ -132,9 +136,9 @@ def test_home_is_status_and_next_action_landing_page() -> None:
         assert journey_layout.indexOf(view.daily_candidate_detail_label) < journey_layout.indexOf(
             view.daily_source_details_row
         )
-        assert journey_layout.indexOf(view.daily_source_details_row) < journey_layout.indexOf(
-            view.home_candidate_selector_row
-        ) < journey_layout.indexOf(view.daily_action_row)
+        assert journey_layout.indexOf(view.daily_source_details_row) < journey_layout.indexOf(view.daily_action_row)
+        assert view.home_bottom_trio_widget.isAncestorOf(view.home_candidate_selector_row)
+        assert view.home_bottom_trio_widget.isAncestorOf(view.home_candidate_action_reason)
         assert view.daily_journey_panel.layout.indexOf(view.daily_saved_result_row) >= 0
         market_row = view.guided_priority_rows["market"]
         assert view.daily_market_kpi_row.parentWidget() is market_row
@@ -208,7 +212,8 @@ def test_today_action_cards_use_four_columns_on_desktop_and_reflow_narrow() -> N
 
 def test_waiting_action_center_has_one_refresh_and_compact_destination_actions() -> None:
     _app()
-    view = UnifiedDecisionWorkbenchView(auto_refresh=False)
+    opened = []
+    view = UnifiedDecisionWorkbenchView(auto_refresh=False, navigate_to_recommendation_callback=lambda: opened.append(True))
     try:
         assert not view.primary_action_button.isHidden()
         assert view.primary_action_button.text() == "重新整理目前狀態"
@@ -219,12 +224,17 @@ def test_waiting_action_center_has_one_refresh_and_compact_destination_actions()
         } == {
             "data": ("查看數據更新", "update"),
             "market": ("開啟市場總覽", "daily_decision"),
-            "advice": ("前往推薦分析", "recommendation"),
+            "advice": ("前往綜合選股", "recommendation"),
             "portfolio": ("開啟持倉管理", "portfolio_review"),
         }
         for button in view.today_action_buttons.values():
             assert button.maximumWidth() == 148
             assert button.minimumHeight() == 28
+        focus_button = view.findChild(QPushButton, "homeOpenRecommendationFocusButton")
+        assert focus_button.text() == "前往綜合選股 →"
+        focus_button.click()
+        view.today_action_buttons["advice"].click()
+        assert opened == [True, True]
     finally:
         view.begin_shutdown()
         view.close()

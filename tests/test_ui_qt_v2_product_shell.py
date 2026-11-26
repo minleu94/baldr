@@ -9,7 +9,8 @@ import pytest
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import QCoreApplication, QEvent, Qt
+from shiboken6 import isValid
 from PySide6.QtWidgets import (
     QApplication,
     QComboBox,
@@ -35,7 +36,33 @@ from ui_qt.widgets.left_navigation import LeftNavigationWidget, NavigationItem
 @pytest.fixture
 def app() -> QApplication:
     instance = QApplication.instance()
-    return instance if instance is not None else QApplication(sys.argv)
+    application = instance if instance is not None else QApplication(sys.argv)
+    hosts: list[_MinimalHost] = []
+    _fixture_hosts.append(hosts)
+    try:
+        yield application
+    finally:
+        _fixture_hosts.remove(hosts)
+        for host in hosts:
+            if not isValid(host):
+                continue
+            shell = host.shell
+            worker = shell._stock_directory_worker if shell is not None else None
+            if worker is not None and isValid(worker):
+                assert not worker.isRunning(), "測試 host 仍有執行中的名錄讀取"
+            menu = getattr(shell, "_search_menu", None)
+            if menu is not None and isValid(menu):
+                menu.close()
+            host.close()
+            host.deleteLater()
+        application.processEvents()
+        for host in hosts:
+            if isValid(host):
+                QCoreApplication.sendPostedEvents(host, QEvent.Type.DeferredDelete)
+        application.processEvents()
+
+
+_fixture_hosts: list[list[_MinimalHost]] = []
 
 
 @dataclass(frozen=True)
@@ -212,8 +239,33 @@ class _MinimalHost(QWidget):
 
 def _make_host(app: QApplication) -> tuple[_MinimalHost, ProductShell]:
     host = _MinimalHost()
+    _fixture_hosts[-1].append(host)
     shell = host.attach_shell()
     return host, shell
+
+
+@pytest.mark.parametrize("via_button", [True, False])
+def test_timeline_legacy_returns_to_existing_selection_and_focus(app, via_button) -> None:
+    host, shell = _make_host(app)
+    focus = QLineEdit(host)
+    selected = object()
+    host.research_timeline_view = SimpleNamespace(entries_table=focus, selected=selected)
+    shell.activate_route("journal")
+    host._select_main_workspace("portfolio")
+    shell.portfolio_section_changed("journal")
+    shell._timeline_legacy_open = True
+    shell._timeline_return_focus = focus
+    shell._refresh_navigation()
+    assert not shell.return_button.isHidden()
+    if via_button:
+        shell.return_button.click()
+    else:
+        shell.subnav._buttons["journal"].click()
+    assert host.selected_workspace == "research_timeline"
+    assert host.research_timeline_view.selected is selected
+    assert not shell._timeline_legacy_open
+    assert shell.route_id == "journal"
+    host.close()
 
 
 def _attach_price_detail(host: _MinimalHost) -> DailyMarketTechnicalPriceStockV1View:

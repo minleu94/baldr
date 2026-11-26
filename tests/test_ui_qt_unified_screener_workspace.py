@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import replace
+from datetime import date
 from types import SimpleNamespace
 from pathlib import Path
 
@@ -37,6 +38,7 @@ from tests.test_daily_market_technical_universe_price_query_v1 import _open_sess
 from tests.test_daily_market_technical_universe_v4_bookmark import pinned_bookmark
 import tests.test_daily_market_technical_official_disposition_bundle_v1 as composite_fixtures
 from ui_qt.theme import MIDNIGHT_ANALYST
+from ui_qt.views import daily_recommendation_list as daily_list_module
 from ui_qt.views import unified_screener_workspace as workspace_module
 
 from ui_qt.views.unified_screener_workspace import (
@@ -90,7 +92,7 @@ def qtbot():
     app.processEvents()
 
 
-def _workspace(qtbot):
+def _workspace(qtbot, *, daily_list=None):
     splitter = QSplitter(Qt.Orientation.Horizontal)
     config = QWidget()
     splitter.addWidget(config)
@@ -130,9 +132,62 @@ def _workspace(qtbot):
     scroll.setWidget(tabs)
     splitter.addWidget(scroll)
     host = _Host(splitter, scroll, tabs, saved, config)
+    host.daily_market_research_view = daily
+    daily.technical_universe_view = price
     qtbot.addWidget(splitter)
-    workspace = UnifiedScreenerWorkspace(host)
+    workspace = UnifiedScreenerWorkspace(host, daily_list=daily_list)
     return host, workspace, (saved, daily, nested, price, snapshot, official, composite, h20)
+
+
+@pytest.mark.parametrize("count", (0, 1))
+def test_daily_list_is_automatic_and_custom_queries_remain_explicit(qtbot, tmp_path, monkeypatch, count):
+    from app_module.recommendation.composition import build_recommendation_composition
+    from app_module.scheduled_recommendation_status import read_daily_scheduled_recommendation
+    from tests.test_r012_recommendation_artifact_persistence import _TmpConfig
+    from tests.test_scheduled_recommendation_status import _write_status
+    from tests.test_ui_qt_recommendation_execution import _execution
+
+    root = tmp_path / "output"
+    result_id = "exact-daily-landing"
+    day = date(2026, 9, 23)
+    _write_status(root, result_id=result_id, decision_date=day.isoformat(), recommendations_count=count)
+    execution = _execution(result_id, empty=(count == 0))
+    build_recommendation_composition(_TmpConfig(root)).save_service.save_execution(execution, label="隔離測試")
+    monkeypatch.setattr(daily_list_module, "read_daily_scheduled_recommendation",
+                        lambda output_root: read_daily_scheduled_recommendation(output_root, today=day))
+    daily_list = daily_list_module.DailyRecommendationList(root)
+    host, workspace, pages = _workspace(qtbot, daily_list=daily_list)
+    opened = []
+
+    def open_saved(value):
+        opened.append(value)
+        return True
+
+    host.open_saved_recommendation_result = open_saved
+    host.main_splitter.resize(1070, 620)
+    host.main_splitter.show()
+    app = QApplication.instance()
+    assert app is not None
+    worker = daily_list._worker
+    assert worker is not None and worker.wait(10_000)
+    app.processEvents()
+    assert workspace.result_pages.currentWidget() is daily_list
+    assert not workspace.context_header.isVisible()
+    assert not host.config_scroll.isVisible()
+    assert daily_list.reload_button.isEnabled()
+    assert f"{count} 檔入選" in daily_list.status.text()
+    assert daily_list.table.isVisible() == bool(count)
+    if count:
+        assert daily_list.table.model().rowCount() == count
+        assert daily_list.table.model().index(0, 0).data() == "2330"
+    daily_list.open_result_button.click()
+    assert opened == [result_id]
+    assert workspace.result_pages.currentWidget() is workspace.scroll
+    assert host.result_source_tabs.currentWidget() is host.result_panel
+    workspace._custom_screener_button.click()
+    assert host.result_source_tabs.currentWidget() is pages[1]
+    assert workspace.result_pages.currentWidget() is workspace.combined_panel
+    assert pages[3].run_count == 0
 
 
 def test_lens_rail_resizes_and_selecting_recipe_does_not_query(qtbot, monkeypatch):

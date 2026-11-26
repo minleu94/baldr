@@ -19,6 +19,9 @@ from data_module.market_session_policy import (
     resolve_project_market_session_boundary,
 )
 
+MARKET_SESSION_CALENDAR_LOOKBACK_DAYS = 21
+
+
 @dataclass(frozen=True)
 class MarketSessionAssessment:
     status: str
@@ -106,9 +109,12 @@ class MarketSessionCadence:
             if decision_date == boundary.taipei_date
             else decision_date
         )
-        result = self.calendar.read_range(start_date=(end - timedelta(days=21)).isoformat(), end_date=end.isoformat(),
+        start = end - timedelta(days=MARKET_SESSION_CALENDAR_LOOKBACK_DAYS)
+        result = self.calendar.read_range(
+            start_date=start.isoformat(), end_date=end.isoformat(),
             decision_at=decision_at, observed_at=calendar_observed_at,
-            observation_clock=calendar_observation)
+            observation_clock=calendar_observation,
+        )
         meta.update({"decision_at": decision_at.isoformat(),
             "publication_cutoff": cutoff.isoformat(), "calendar": result.provenance, "blockers": list(result.blockers)})
         dates = result.values.get("trading_dates", ())

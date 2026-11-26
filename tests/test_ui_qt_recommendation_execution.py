@@ -243,7 +243,8 @@ def test_ux02_completed_research_keeps_ml_limit_separate(qt_app, monkeypatch):
     view._on_recommendation_finished(execution, generation=1)
     assert "研究完成" in view.result_status_label.text()
     assert "ML來源：" in view.result_status_label.text()
-    assert "找到" in view.result_status_label.text()
+    assert "找到 1 支推薦股票" in view.result_status_label.text()
+    assert "找到 1 支推薦股票" in view.progress_label.text()
     assert "原始狀態" in view.result_status_label.toolTip()
     assert view.current_execution is execution
     view.close()

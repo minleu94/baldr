@@ -165,7 +165,12 @@ def test_daily_journey_details_are_collapsed_until_requested_and_evidence_tab_is
     _app()
     view = UnifiedDecisionWorkbenchView(dashboard=_dashboard(), auto_refresh=False)
 
-    assert view.daily_journey_section_title.text() == "候選與證據追蹤"
+    assert view.daily_journey_section_title.text() == "最近保存的市場判讀"
+    assert view.home_diagnostics_panel.is_collapsed()
+    assert view.daily_journey_details_panel.is_collapsed()
+    view.home_diagnostics_panel.set_collapsed(False)
+    view.daily_journey_details_panel.set_collapsed(False)
+    assert not view.daily_detail_button.isHidden()
     assert "研究追蹤（非市場結論）" in view.daily_conclusion_label.text()
     assert view.daily_trace_label.isHidden() is True
     assert view.daily_metrics_layout.count() == 4

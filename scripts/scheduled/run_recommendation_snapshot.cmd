@@ -22,5 +22,5 @@ if not defined EXPORT_PAPER_FROZEN_SOURCE set "EXPORT_PAPER_FROZEN_SOURCE=1"
 set "PAPER_FROZEN_EXPORT_ARGS="
 if "%EXPORT_PAPER_FROZEN_SOURCE%"=="1" set "PAPER_FROZEN_EXPORT_ARGS=--export-paper-frozen-source"
 
-"%PYTHON%" "scripts\scheduled\run_scheduled_recommendation_snapshot.py" --data-root "%DATA_ROOT%" --output-root "%OUTPUT_ROOT%" --current-fundamental-source-root "%CURRENT_OBSERVED_SOURCE_OUTPUT_ROOT%" --max-stocks "%MAX_STOCKS%" --top-n "%TOP_N%" %FORWARD_ARGS% %PAPER_FROZEN_EXPORT_ARGS%
+"%PYTHON%" "scripts\scheduled\run_scheduled_recommendation_snapshot.py" --data-root "%DATA_ROOT%" --output-root "%OUTPUT_ROOT%" --current-fundamental-source-root "%CURRENT_OBSERVED_SOURCE_OUTPUT_ROOT%" --max-stocks "%MAX_STOCKS%" --top-n "%TOP_N%" --refresh-official-calendar %FORWARD_ARGS% %PAPER_FROZEN_EXPORT_ARGS%
 exit /b %ERRORLEVEL%

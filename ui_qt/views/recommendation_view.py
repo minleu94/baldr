@@ -58,6 +58,7 @@ from app_module.recommendation.legacy_dtos import RecommendationDTO, Recommendat
 from app_module.scheduled_recommendation_status import (
     ScheduledRecommendationPointer,
     read_latest_scheduled_recommendation_pointer,
+    validate_scheduled_recommendation_readback,
 )
 from decision_module.recommendation.contracts import RecommendationItem
 from app_module.recommendation_profile_service import (
@@ -816,6 +817,7 @@ class RecommendationView(QWidget):
         personal_policy_path: str | Path | None = None,
         *,
         daily_market_research_service: object | None = None,
+        auto_load_daily: bool = True,
     ):
         """初始化推薦視圖
 
@@ -952,7 +954,8 @@ class RecommendationView(QWidget):
         self._refresh_profile_options()
 
         self._setup_ui()
-        QTimer.singleShot(0, self._load_latest_scheduled_recommendation)
+        if auto_load_daily:
+            QTimer.singleShot(0, self._load_latest_scheduled_recommendation)
         self._load_current_regime()
         if getattr(self._personal_use_policy, "revision", 0) > 1:
             self._refresh_personal_policy_history()
@@ -2730,8 +2733,14 @@ class RecommendationView(QWidget):
         main_layout.setContentsMargins(10, 10, 10, 10)
 
         # 標題列（標題 + InfoButton）
-        title_layout = QHBoxLayout()
-        title = QLabel("推薦分析")
+        self.workspace_title_bar = QWidget(self)
+        self.workspace_title_bar.setSizePolicy(
+            QSizePolicy.Policy.Expanding,
+            QSizePolicy.Policy.Fixed,
+        )
+        title_layout = QHBoxLayout(self.workspace_title_bar)
+        title_layout.setContentsMargins(0, 0, 0, 0)
+        title = QLabel("綜合選股")
         title_font = QFont()
         title_font.setPointSize(14)
         title_font.setBold(True)
@@ -2754,7 +2763,7 @@ class RecommendationView(QWidget):
 
         info_btn = InfoButton("recommendation", self)
         title_layout.addWidget(info_btn)
-        main_layout.addLayout(title_layout)
+        main_layout.addWidget(self.workspace_title_bar)
 
         # 創建分割器（左側配置，右側結果）
         splitter = QSplitter(Qt.Horizontal)
@@ -2825,7 +2834,7 @@ class RecommendationView(QWidget):
             lambda *_args: self._apply_responsive_layout(force=True)
         )
 
-        main_layout.addWidget(splitter)
+        main_layout.addWidget(splitter, 1)
 
     def _on_recommendation_source_tab_changed(self, index: int) -> None:
         """切入每日研究來源時只讀 latest，不隱式啟動快照產生。"""
@@ -3799,15 +3808,26 @@ class RecommendationView(QWidget):
         self.industry_filter = QComboBox()
         self.industry_filter.addItem("全部")
         # 從 IndustryMapper 獲取產業列表
+        mapper = getattr(self.recommendation_service, "industry_mapper", None)
+        mapping_issue = getattr(mapper, "company_mapping_issue", "")
         try:
-            if hasattr(self.recommendation_service, 'industry_mapper'):
-                industries = self.recommendation_service.industry_mapper.get_all_industries()
+            if mapper is not None:
+                industries = mapper.get_all_industries()
                 for industry in sorted(industries):
                     self.industry_filter.addItem(industry)
         except Exception as e:
             print(f"[RecommendationView] 載入產業列表失敗: {e}")
         industry_layout.addWidget(self.industry_filter)
         filter_layout.addLayout(industry_layout)
+        if isinstance(mapping_issue, str) and mapping_issue:
+            self.industry_filter.setEnabled(False)
+            self.industry_filter.setToolTip(mapping_issue)
+            industry_status = QLabel(
+                mapping_issue + "；產業篩選暫不可用。請至「資料與更新」檢查公司名錄。"
+            )
+            industry_status.setObjectName("industryFilterUnavailableReason")
+            industry_status.setWordWrap(True)
+            filter_layout.addWidget(industry_status)
 
         filter_group.setLayout(filter_layout)
         layout.addWidget(filter_group)
@@ -4970,11 +4990,11 @@ class RecommendationView(QWidget):
         self._reserve_recommendation_table_rows()
         self._fit_compact_saved_result_splitter()
 
-        # 結果表與理由緊接狀態摘要，讓預設首屏先呈現推薦內容；
-        # 個人評估／模式等研究工具留在其後並由外層捲動完整瀏覽。
+        # 主要操作緊接狀態摘要，讓選列後不必跨過整個理由區才可開啟個股；
+        # 結果與理由接在操作列後，個人評估等工具留在其後。
         result_status_index = layout.indexOf(self.result_status_label)
-        layout.insertWidget(result_status_index + 1, self.empty_result_state_widget)
-        layout.insertWidget(result_status_index + 2, result_splitter)
+        layout.insertWidget(result_status_index + 2, self.empty_result_state_widget)
+        layout.insertWidget(result_status_index + 3, result_splitter)
 
         self.personal_choice_controls = PersonalRecommendationChoiceControlsWidget(
             parent=panel
@@ -6349,7 +6369,8 @@ class RecommendationView(QWidget):
         self.progress_label.setText(f"找到 {len(recommendations)} 支推薦股票")
         self.progress_label.setVisible(True)
         self.result_status_label.setText(
-            f"{status_label(execution.status, dimension='research')}；ML來源：{status_label(ml_status)}。"
+            f"{status_label(execution.status, dimension='research')}；找到 {len(recommendations)} 支推薦股票；"
+            f"ML來源：{status_label(ml_status)}。"
             "選取一列查看完整理由、風險與該股來源證據，再決定是否保存或加入觀察清單。"
         )
         self.result_status_label.setToolTip(
@@ -7996,20 +8017,7 @@ class RecommendationView(QWidget):
             # Deliberately use get(result_id), never list() or a latest-result fallback.
             read_model = composition.queries.get(requested_result_id)
             if scheduled_pointer is not None:
-                execution = getattr(read_model, "execution", None)
-                legacy_result = getattr(read_model, "legacy_result", None)
-                if execution is not None:
-                    as_of = execution.context.as_of_date
-                    count = len(execution.items)
-                elif type(legacy_result) is RecommendationResultDTO:
-                    as_of = self._legacy_saved_decision_date(legacy_result)
-                    count = len(legacy_result.recommendations)
-                else:
-                    raise ValueError("每日快照沒有可核對的保存結果")
-                if as_of != scheduled_pointer.decision_date:
-                    raise ValueError("每日快照決策日期與保存結果不一致")
-                if count != scheduled_pointer.recommendations_count:
-                    raise ValueError("每日快照候選筆數與保存結果不一致")
+                validate_scheduled_recommendation_readback(scheduled_pointer, read_model)
             return read_model
 
         worker = TaskWorker(read_one_result)

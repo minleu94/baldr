@@ -103,6 +103,7 @@ def _fake_recommendation_body_result(
     max_stocks,
     top_n,
     result_id,
+    natural_clock: bool = False,
     **_kwargs,
 ) -> RecommendationBodyResult:
     # Execute seam copies a private service view; populate only that view's
@@ -166,6 +167,12 @@ def _fake_recommendation_body_result(
         max_stocks=max_stocks,
         top_n=top_n,
     )
+    if natural_clock:
+        legacy_context.update(
+            temporal_mode="natural_producer_clock",
+            cutoff_selection="producer_selected_latest_available_cutoff",
+            cutoff_policy="source_latest_available_exact",
+        )
     invocation_id = f"{result_id}:scheduled-fixture"
     context_owner = InvocationLegacyContextOwner(invocation_id)
     context_owner.mutable_context.update(legacy_context)
@@ -292,6 +299,8 @@ def _fake_recommendation_body_result(
         market_data_fingerprint=str(legacy_context["market_data_fingerprint"]),
         source_id=str(legacy_context["source_id"]),
         temporal_mode=str(legacy_context["temporal_mode"]),
+        cutoff_selection=legacy_context.get("cutoff_selection"),
+        cutoff_policy=legacy_context.get("cutoff_policy"),
         decision_at=str(legacy_context["decision_at"]),
         eligible_universe_size=2,
         warnings=(),
@@ -676,6 +685,60 @@ def test_scheduled_recommendation_snapshot_saves_result_and_status(
     )
     assert len(capture_event.details["screening_matrix"]) == 2
     assert capture_event.details["why_not_payload"]
+
+
+def test_daily_recommendation_reads_verified_result_after_latest_schedule_fails(
+    tmp_path: Path, monkeypatch,
+) -> None:
+    from app_module.scheduled_recommendation_status import read_daily_scheduled_recommendation
+
+    cache_root = tmp_path / "output" / "paper_execution_eod_replay" / "calendar_cache"
+    monkeypatch.setenv("PROFILE", "prod")  # 實際排程的保存目錄沒有 _test 後綴，兩種根目錄均在 tmp_path 內。
+    monkeypatch.setenv("OFFICIAL_CALENDAR_CACHE_PATH", str(cache_root))
+    monkeypatch.setattr(run_scheduled_recommendation_snapshot, "REPO_ROOT", tmp_path)
+    refresh_calls = []
+
+    def refresh(**kwargs):
+        refresh_calls.append(kwargs)
+        return {"status": "refreshed"}
+
+    def body(self, **kwargs):
+        assert refresh_calls
+        return _fake_recommendation_body_result(self, natural_clock=True, **kwargs)
+
+    monkeypatch.setattr(run_scheduled_recommendation_snapshot, "refresh_twse_calendar_cache", refresh)
+    monkeypatch.setattr(run_scheduled_recommendation_snapshot.RecommendationService,
+                        "_run_recommendation_body_result", body)
+    output_root = tmp_path / "recommendations"
+    assert run_scheduled_recommendation_snapshot.main([
+        "--data-root", str(tmp_path / "data"), "--output-root", str(output_root),
+        "--refresh-official-calendar", "--max-stocks", "25", "--top-n", "5",
+    ]) == 0
+    assert [call["calendar_year"] for call in refresh_calls] == [2026]
+    assert refresh_calls[0]["cache_root"] == cache_root.resolve()
+
+    status_path = output_root / "scheduled" / "recommendation_snapshot" / "latest_status.json"
+    status = json.loads(status_path.read_text(encoding="utf-8"))
+    assert status["market_calendar_refresh"] == {"status": "ready", "years": {"2026": {"status": "refreshed"}}}
+    daily = read_daily_scheduled_recommendation(output_root, today=date(2026, 9, 22))
+    assert daily.pointer is not None
+    assert daily.pointer.result_id == status["result_id"]
+    assert daily.pointer.decision_date == date(2026, 9, 22)
+    assert daily.read_model is not None and daily.read_model.execution is not None
+    assert daily.read_model.execution.context.as_of_date == date(2026, 9, 21)
+
+    run_date = date(2026, 9, 23)
+    assert read_daily_scheduled_recommendation(output_root, today=date(2026, 9, 21)).pointer is None
+    status.update(status="failed", decision_date=run_date.isoformat(), result_id=None,
+                  error="natural_market_official_calendar_unverified")
+    status_path.write_text(json.dumps(status), encoding="utf-8")
+    previous_log = status_path.with_name("20260922_recommendation_snapshot.log")
+    mismatched = previous_log.read_text(encoding="utf-8").replace("2026-09-22", "2026-09-23")
+    status_path.with_name("20260923_recommendation_snapshot.log").write_text(mismatched, encoding="utf-8")
+    fallback = read_daily_scheduled_recommendation(output_root, today=run_date)
+    assert fallback.pointer == daily.pointer
+    assert "2026-09-23" in fallback.latest_issue
+    assert "官方交易日曆" in fallback.latest_issue
 
 
 def test_recommendation_snapshot_fails_closed_before_execution_without_quick_sources(

@@ -3,7 +3,7 @@ from __future__ import annotations
 import argparse
 from collections.abc import Mapping
 from copy import deepcopy
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
 import hashlib
 import json
@@ -22,6 +22,10 @@ if str(REPO_ROOT) not in sys.path:
 from app_module.forward_position_thesis_candidate_producer import (
     ForwardPositionThesisCandidateProducer,
     SCHEMA_VERSION as FORWARD_CANDIDATE_SCHEMA_VERSION,
+)
+from app_module.market_session_cadence import (
+    MARKET_SESSION_CALENDAR_LOOKBACK_DAYS,
+    MarketSessionCadence,
 )
 from app_module.recommendation.composition import build_recommendation_composition
 from app_module.recommendation.codec import decode_artifact
@@ -61,10 +65,12 @@ from app_module.v4_evidence_identity import (
     SCHEDULED_RECOMMENDATION_STRATEGY_VERSION_ID,
 )
 from data_module.config import TWStockConfig
+from data_module.market_session_policy import resolve_project_market_session_boundary
 from data_module.official_trading_calendar_cache import (
     OfficialCalendarCacheError,
     _normalized_flag,
     load_verified_twse_calendar_cache,
+    refresh_twse_calendar_cache,
 )
 from scripts.scheduled.scheduled_clock import scheduled_now
 
@@ -93,6 +99,30 @@ PAPER_FROZEN_SAFETY_FIELDS = (
     "auto_trading",
     "lifecycle_action",
 )
+
+
+def _refresh_recommendation_calendar(config: TWStockConfig, observed: datetime) -> dict[str, Any]:
+    """使用既有 cache refresh，在自然推薦決策時鐘凍結前補齊日曆。"""
+
+    cache_root = MarketSessionCadence.for_config(config).calendar.calendar_cache_path
+    owner_root = (REPO_ROOT / "output").resolve() / "paper_execution_eod_replay"
+    if owner_root.resolve() != owner_root or cache_root != owner_root / "calendar_cache":
+        return {"status": "external_calendar_read_only"}
+
+    boundary = resolve_project_market_session_boundary(observed)
+    end = boundary.calendar_end_date
+    start = end - timedelta(days=MARKET_SESSION_CALENDAR_LOOKBACK_DAYS)
+    years = {
+        str(year): refresh_twse_calendar_cache(
+            calendar_year=year,
+            cache_root=cache_root,
+            allowed_root=owner_root,
+            observed_at=observed,
+        )
+        for year in range(start.year, end.year + 1)
+    }
+    ready = all(result.get("status") in {"cache_valid", "refreshed"} for result in years.values())
+    return {"status": "ready" if ready else "blocked", "years": years}
 
 
 def _scheduled_default_config() -> dict[str, Any]:
@@ -471,9 +501,6 @@ def _build_scheduled_postprocess_callback(
         if quick_bundle_observation is not None:
             if output_root is None or data_root is None or database_path is None:
                 raise ValueError("quick_bundle_consumption_roots_missing")
-            requested_symbols = tuple(
-                str(symbol) for symbol in cohort_payload.get("requested_symbols", [])
-            )
             if typed_context.as_of_date is None:
                 raise ValueError("recommendation_as_of_date_missing_for_quick_bundle_binding")
             quick_consumption = _verify_quick_bundle_consumed_by_recommendation(
@@ -482,7 +509,7 @@ def _build_scheduled_postprocess_callback(
                 data_root=data_root,
                 database_path=database_path,
                 data_as_of_date=typed_context.as_of_date,
-                requested_symbols=requested_symbols,
+                requested_symbols=cohort.requested_symbols,
             )
 
         typed_temporal_values = {
@@ -1055,6 +1082,11 @@ def build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument("--max-stocks", type=int, default=200)
     parser.add_argument("--top-n", type=int, default=50)
+    parser.add_argument(
+        "--refresh-official-calendar",
+        action="store_true",
+        help="推薦排程在決策前更新過期的 repo 日曆快取",
+    )
     parser.add_argument(
         "--forward-candidate-output-root",
         help="repository-isolated output for forward thesis candidate packets",
@@ -1907,6 +1939,13 @@ def main(argv: list[str] | None = None) -> int:
                 "quick_bundle_required_sources_not_ready:"
                 + str(payload["quick_bundle_observation"].get("reason") or "unknown")
             )
+        if args.refresh_official_calendar:
+            calendar_refresh = _refresh_recommendation_calendar(config, now)
+            payload["market_calendar_refresh"] = calendar_refresh
+            if calendar_refresh["status"] == "blocked":
+                raise RuntimeError("recommendation_calendar_refresh_blocked")
+            if scheduled_now().astimezone(TAIPEI).date().isoformat() != decision_date:
+                raise RuntimeError("recommendation_calendar_refresh_crossed_decision_date")
         recommendation_config = _scheduled_default_config()
         runtime_config = _runtime_config(recommendation_config)
         raw_caller_config = _canonical_json(recommendation_config)

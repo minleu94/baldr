@@ -112,7 +112,8 @@ def test_saved_readback_compacts_controls_and_table_to_actual_rows(
     )
     try:
         _show_at_desktop_result_width(view, qt_app)
-        assert view.saved_result_row.direction() == QBoxLayout.Direction.TopToBottom
+        # 560–899px 的保存來源列可並排；結果標題在未讀回時仍採直列。
+        assert view.saved_result_row.direction() == QBoxLayout.Direction.LeftToRight
         assert view.result_title_layout.direction() == QBoxLayout.Direction.TopToBottom
 
         _open_from_existing_source_controls(view, qt_app, result_id)
@@ -157,6 +158,7 @@ def test_saved_readback_compacts_controls_and_table_to_actual_rows(
         assert table.minimumHeight() < five_row_height
         table_rect = _rect_in_result_view(view, table)
         viewport_rect = view.result_scroll.viewport().rect()
+        assert _rect_in_result_view(view, view.stock_research_btn).bottom() < table_rect.top()
         required_actual_rows_bottom = (
             table_rect.top()
             + table.frameWidth()
@@ -175,6 +177,9 @@ def test_saved_readback_compacts_controls_and_table_to_actual_rows(
         qt_app.processEvents()
         assert view.stock_research_btn.isEnabled()
         assert viewport_rect.contains(_rect_in_result_view(view, view.stock_research_btn))
+        selected_rect = table.visualRect(view.recommendations_model.index(0, 0))
+        selected_top_left = table.viewport().mapTo(view.result_scroll.viewport(), selected_rect.topLeft())
+        assert viewport_rect.contains(QRect(selected_top_left, selected_rect.size()))
 
         # 返回窄頁時仍維持可捲動的原控制列。
         view.resize(390, 844)
@@ -190,8 +195,14 @@ def test_saved_readback_compacts_controls_and_table_to_actual_rows(
         assert view.result_scroll.viewport().rect().intersects(
             _rect_in_result_view(view, view.load_daily_recommendation_button)
         )
+        view.result_scroll.ensureWidgetVisible(view.stock_research_btn)
+        qt_app.processEvents()
+        assert view.stock_research_btn.isEnabled()
+        assert view.result_scroll.viewport().rect().contains(
+            _rect_in_result_view(view, view.stock_research_btn)
+        )
 
-        # 將同一份封存執行結果作一般新分析結果呈現時，恢復原窄版方向。
+        # 一般新分析保留中寬來源列並排，結果標題恢復直列。
         view.resize(1280, 760)
         qt_app.processEvents()
         view.main_splitter.setSizes([450, 800])
@@ -208,7 +219,7 @@ def test_saved_readback_compacts_controls_and_table_to_actual_rows(
             + view.results_table.horizontalHeader().height()
             + view.results_table.verticalHeader().defaultSectionSize() * 5
         )
-        assert view.saved_result_row.direction() == QBoxLayout.Direction.TopToBottom
+        assert view.saved_result_row.direction() == QBoxLayout.Direction.LeftToRight
         assert view.result_title_layout.direction() == QBoxLayout.Direction.TopToBottom
     finally:
         view.close()

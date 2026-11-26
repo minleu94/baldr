@@ -30,6 +30,8 @@ Registrar 現依唯讀 inspector 的24項靜態 inventory 產生 plan，20項明
 
 ## 1. 查詢範圍與限制
 
+推薦排程的 `market_calendar_refresh` 記錄所需年份、使用的快取及有界刷新結果。Windows wrapper 在 Quick 來源已就緒後，由 `--refresh-official-calendar` 更新缺件或過期的 repo 日曆快取。外部設定的其他日曆路徑由其提供者維護，排程以唯讀方式核對。若顯示 `recommendation_calendar_refresh_blocked`，先查該次 `latest_status.json` 的年份及錯誤明細，再比對 `captured_at`、`expires_at` 與當次決策時鐘。較早成功名單只供綜合選股回訪，日曆缺件依當次收據判讀。
+
 10/22 新自然觀測與工程修復見 [Track B 驗收](../06_qa/BALDR_TRACK_B_DATA_OPERATIONS_20261022.md)。Freshness／Evidence 的 create-only 終態已自然產生；Quick 本輪仍在另一份 excluded revision 的舊資料庫身份拒絕，不能宣稱上游恢復。新三-family custody profile 只定位精確原 hash 鏈及18份來源；原件沒有逐檔搬遷 SHA PASS，不得以新語義核驗冒稱該證據。原 revision、歷史 PIT、用途與寫入守衛保持。
 
 Formal input 新終態為 `formal-input-producer-terminal-receipt.v1`，latest 的 `terminal_receipt` 只定位原 bytes。核相同 UUID、task、UTC started/completed、code SHA、nested 原 producer schema/status/exit、blockers 與外部 receipt SHA；attempts 的前置 phase 不代表 terminal 已持久化，必須另核 final phase。收據或 log 持久化失敗仍非零；金融資格不由該 envelope 升格。舊 run 不補造新終態；新的自然 run 另行核驗。CLI manifest 的 receipt path 必須在明示 root 內且為相對路徑，SHA 使用不含前綴的64位hex，不能直接把latest的絕對 locator當接受。

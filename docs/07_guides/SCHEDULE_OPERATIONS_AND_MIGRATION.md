@@ -53,7 +53,7 @@ Prompt 文字寫著某模型不代表實際 execution model；heartbeat 對話 m
 | `baldr-official-market-events-daily` | DAILY 20:50 +08:00 · Asia/Taipei | `scripts/scheduled/run_official_market_event_backfill.cmd` | 官方事件 append-only 回填 |
 | `baldr-data-freshness-check-daily` | DAILY 21:00 +08:00 · Asia/Taipei | `scripts/scheduled/run_daily_data_freshness_check.cmd` | 唯讀檢查行情與來源新鮮度 |
 | `baldr-ml-raw-pit-refresh-daily` | DAILY 21:05 +08:00 · Asia/Taipei | `scripts/scheduled/run_ml_raw_pit_refresh.cmd` | 通過 freshness／revision gate 後更新 PIT |
-| `baldr-recommendation-snapshot-daily` | DAILY 21:10 +08:00 · Asia/Taipei | `scripts/scheduled/run_recommendation_snapshot.cmd` | 保存推薦研究與候選快照 |
+| `baldr-recommendation-snapshot-daily` | DAILY 21:10 +08:00 · Asia/Taipei | `scripts/scheduled/run_recommendation_snapshot.cmd` | 必要時刷新過期的 repo 官方日曆快取，再保存推薦研究與候選快照 |
 | `baldr-evidence-pipeline-dry-run-daily` | DAILY 21:15 +08:00 · Asia/Taipei | `scripts/scheduled/run_evidence_pipeline_dry_run.cmd` | 唯讀 Evidence dry-run |
 | `baldr-ml-promotion-evidence-daily` | DAILY 21:17 +08:00 · Asia/Taipei | `scripts/scheduled/run_ml_promotion_evidence.cmd` | 核 promotion evidence 與同源 lineage |
 | `baldr-ml-promotion-authority-daily` | DAILY 21:18 +08:00 · Asia/Taipei | `scripts/scheduled/run_ml_promotion_authority.cmd` | 讀相容 evidence／本機 authority |

@@ -112,7 +112,11 @@ def assess_odd_lot_only_gap(
             rows[kind] = matches[0]
         if any(rows['daily'][name] != '--' for name in _OHLC):
             raise ValueError('daily_ohlc_not_fully_absent')
-        totals = {kind: tuple(_parse_count(rows[kind][name]) for name in _NAMES) for kind in captures}
+        shares, trades, amount = _NAMES
+        totals = {
+            kind: (_parse_count(row[shares]), _parse_count(row[trades]), _parse_count(row[amount]))
+            for kind, row in rows.items()
+        }
         if any(value <= 0 for value in totals['daily']) or any(
             totals['daily'][i] != totals['intraday'][i] + totals['afterhours'][i]
             for i in range(3)

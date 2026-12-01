@@ -86,8 +86,11 @@ def load_candidate_custody(
         response = observed[0].get('response')
         if not isinstance(response, dict):
             raise ValueError('candidate_response_invalid')
+        http_status = response.get('http_status')
+        if type(http_status) is not int or http_status != 200:
+            raise ValueError('candidate_response_invalid')
         result[session][kind] = SourceCapture(
-            url=str(observed[0].get('final_url') or ''), status=response.get('http_status'),
+            url=str(observed[0].get('final_url') or ''), status=http_status,
             received_at=observed[1], body=raw, sha256=hashlib.sha256(raw).hexdigest(),
         )
     if any(set(group) != set(_SOURCE_IDS) for group in result.values()):

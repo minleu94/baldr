@@ -223,13 +223,14 @@ def test_after_close_consumer_calculates_t1_open_to_close_gross_returns(
         "twse.mi_index.daily_price": [{"source_date": "20261116", "stock_code": "2330"}],
         "tpex.daily_close_quotes": [{"source_date": "20261116", "stock_code": "1101"}],
     }
-    monkeypatch.setattr(bundle_module, "load_daily_price_source_bundle", lambda **_: {
+    bundle_result = {
         "status": "captured", "latest_common_source_date": "20261116",
         "bundle": {"quick_execution_passed": True, "completed_at": "2026-11-16T20:40:00+08:00",
                    "quick_run_id": "quick-t1"},
         "descriptors": descriptors, "publication_rows_by_source": rows_by_source,
         "reference": {"relative_path": "scheduled/bundle.json", "sha256": "sha256:" + "d" * 64},
-    })
+    }
+    monkeypatch.setattr(bundle_module, "load_daily_price_source_bundle", lambda **_: bundle_result)
     def bound_rows(*, fetched_rows, **_kwargs):
         return tuple({"status": "source_identity_bound", "source_row_sha256": "sha256:" + "e" * 64}
                      for _ in fetched_rows)
@@ -267,6 +268,17 @@ def test_after_close_consumer_calculates_t1_open_to_close_gross_returns(
     assert outcome["historical_pit_eligible"] is False
     assert outcome["formal_training_allowed"] is False
     assert outcome["order_created"] is False
+    assert outcome["quick_bundle_reference"] == bundle_result["reference"]
+
+    del bundle_result["reference"]
+    pending = consume_after_close_entry_plan(
+        plan=plan, output_root=output, data_root=data, database_path=database,
+        evaluation_at=datetime(2026, 11, 16, 21, 0, tzinfo=TAIPEI),
+        source_policy="research_post_close_2100_t1",
+    )
+    assert pending["status"] == "pending"
+    assert pending["reason"] == "next_session_quick_bundle_identity_missing"
+    assert pending["order_created"] is False
 
 
 def test_latest_quick_planner_fails_closed_when_bundle_missing(monkeypatch, tmp_path):
@@ -283,6 +295,33 @@ def test_latest_quick_planner_fails_closed_when_bundle_missing(monkeypatch, tmp_
     assert result["status"] == "pending" and result["reason"] == "bundle_missing"
     assert result["order_created"] is False
     assert result["historical_pit_eligible"] is False
+
+
+@pytest.mark.parametrize(('reference', 'index_descriptor', 'reason'), [
+    (['bad descriptor'], {'status': 'captured'}, 'quick_bundle_identity_missing'),
+    ({'relative_path': 'scheduled/bundle.json', 'sha256': 'sha256:' + 'd' * 64},
+     None, 'same_day_taiex_capture_not_attested'),
+])
+def test_latest_quick_planner_rejects_malformed_identity(
+    monkeypatch, tmp_path, reference, index_descriptor, reason,
+):
+    import data_module.daily_price_source_bundle as bundle_module
+    from data_module.after_close_research_entry_plan import plan_from_latest_quick_bundle
+
+    monkeypatch.setattr(bundle_module, 'load_daily_price_source_bundle', lambda **_: {
+        'status': 'captured', 'latest_common_source_date': '20261113',
+        'bundle': {'quick_execution_passed': True, 'completed_at': '2026-11-13T20:00:00+08:00'},
+        'reference': reference,
+        'descriptors': {'twse.mi_index.daily_price': {}, 'tpex.daily_close_quotes': {},
+                        'twse.taiex.market_index': index_descriptor},
+    })
+    result = plan_from_latest_quick_bundle(
+        decision_at=datetime(2026, 11, 13, 20, 30, tzinfo=TAIPEI),
+        source_date=date(2026, 11, 13), output_root=tmp_path / 'output',
+        data_root=tmp_path / 'data', database_path=tmp_path / 'db', calendar=Calendar({}),
+    )
+    assert result['status'] == 'pending' and result['reason'] == reason
+    assert result['order_created'] is False
 
 
 def test_daily_learning_lane_persists_plan_then_consumes_due_t1_outcome(monkeypatch, tmp_path):

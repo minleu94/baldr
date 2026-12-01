@@ -4620,10 +4620,7 @@ def _paper_execution_receipt_projection(
                 continue
             if payload.get("queue_state") != "processed":
                 continue
-            validation_error = _validate_queue_receipt(
-                receipt_path,
-                cast(Mapping[object, object], payload),
-            )
+            validation_error = _validate_queue_receipt(receipt_path, payload)
             if validation_error is not None:
                 rejected.append(f"{receipt_path.name}:{validation_error}")
                 continue

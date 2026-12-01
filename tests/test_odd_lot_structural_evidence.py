@@ -42,6 +42,7 @@ def test_only_complete_matched_source_evidence_is_candidate():
     result = assess_odd_lot_only_gap(symbol='1341', session=DAY, decision_at=CAPTURED, **_sources())
     assert result.status == 'candidate_odd_lot_only'
     assert result.latest_evidence_at == CAPTURED
+    assert result.daily_totals == (60, 4, 3512)
 
 
 def test_retrospective_capture_does_not_prove_earlier_decision():

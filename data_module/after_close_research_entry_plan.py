@@ -203,7 +203,9 @@ def plan_from_latest_quick_bundle(
         return pending(str(loaded.get("reason_code") or "quick_bundle_unavailable"))
     bundle = loaded.get("bundle")
     descriptors = loaded.get("descriptors")
-    if not isinstance(bundle, Mapping) or not isinstance(descriptors, Mapping):
+    reference = loaded.get("reference")
+    if (not isinstance(bundle, Mapping) or not isinstance(descriptors, Mapping)
+            or not isinstance(reference, Mapping)):
         return pending("quick_bundle_identity_missing")
     required = {"twse.mi_index.daily_price", "tpex.daily_close_quotes", "twse.taiex.market_index"}
     completed = datetime.fromisoformat(str(bundle.get("completed_at") or "").replace("Z", "+00:00"))
@@ -221,16 +223,17 @@ def plan_from_latest_quick_bundle(
     ):
         return pending("quick_bundle_not_same_day_complete_before_decision")
     index_descriptor = descriptors.get("twse.taiex.market_index")
-    index_pin = index_descriptor if isinstance(index_descriptor, Mapping) else None
+    if not isinstance(index_descriptor, Mapping):
+        return pending("same_day_taiex_capture_not_attested")
     from data_module.taiex_market_index_publication import read_taiex_market_index_evidence
 
     index_evidence = read_taiex_market_index_evidence(
         output_root=output_root, data_root=data_root, database_path=database_path,
-        descriptor=index_pin, source_date=source_date.isoformat(),
+        descriptor=index_descriptor, source_date=source_date.isoformat(),
     )
     if index_evidence.status != "attested" or index_evidence.row is None:
         return pending("same_day_taiex_capture_not_attested")
-    sidecar_relative = str(index_descriptor.get("relative_path") or "") if index_descriptor else ""
+    sidecar_relative = str(index_descriptor.get("relative_path") or "")
     try:
         from data_module.daily_price_source_bundle import _relative_file
 
@@ -256,7 +259,7 @@ def plan_from_latest_quick_bundle(
     return {
         **result,
         "quick_run_id": bundle.get("quick_run_id"),
-        "quick_bundle_reference": dict(loaded.get("reference") or {}),
+        "quick_bundle_reference": dict(reference),
         "quick_bundle_completed_at": completed.isoformat(),
         "quick_bundle_source_families": sorted(required),
         "entry_basis": "next_official_session_open",
@@ -326,7 +329,9 @@ def consume_after_close_entry_plan(
     if loaded.get("status") != "captured" or loaded.get("latest_common_source_date") != entry_date.strftime("%Y%m%d"):
         return pending("next_session_quick_bundle_not_ready")
     bundle = loaded.get("bundle")
-    if not isinstance(bundle, Mapping) or bundle.get("quick_execution_passed") is not True:
+    reference = loaded.get("reference")
+    if (not isinstance(bundle, Mapping) or bundle.get("quick_execution_passed") is not True
+            or not isinstance(reference, Mapping)):
         return pending("next_session_quick_bundle_identity_missing")
     completed = datetime.fromisoformat(str(bundle.get("completed_at") or "").replace("Z", "+00:00"))
     if completed.tzinfo is None or completed.utcoffset() is None or completed > evaluation_at:
@@ -414,7 +419,7 @@ def consume_after_close_entry_plan(
                       "same_session_close": str(index.row.close),
                       "gross_return_bp": benchmark_return,
                       "source_observed_at": index.row.first_observed_at},
-        "quick_run_id": bundle.get("quick_run_id"), "quick_bundle_reference": dict(loaded.get("reference") or {}),
+        "quick_run_id": bundle.get("quick_run_id"), "quick_bundle_reference": dict(reference),
         "source_observed_at": completed.isoformat(), "research_only": True,
         "historical_pit_eligible": False, "formal_training_allowed": False,
         "execution_status": "unknown", "order_created": False,

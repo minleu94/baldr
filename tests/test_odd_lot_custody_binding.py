@@ -51,6 +51,26 @@ def test_manifest_or_source_tampering_blocks(tmp_path):
         load_candidate_custody(root=tmp_path, manifest_sha256=sha, decision_at=TIME + timedelta(seconds=5))
 
 
+@pytest.mark.parametrize('http_status', [None, '200', True, 503])
+def test_observation_rejects_invalid_http_status_with_matching_hashes(tmp_path, http_status):
+    _, manifest = _candidate(tmp_path)
+    custody = manifest['outcomes'][0]['custody']
+    path = Path(custody['observation_receipt_path'])
+    receipt = json.loads(path.read_bytes())
+    receipt['response']['http_status'] = http_status
+    receipt.pop('content_sha256')
+    body = json.dumps(receipt, ensure_ascii=False, sort_keys=True, separators=(',', ':'))
+    receipt['content_sha256'] = 'sha256:' + hashlib.sha256(body.encode('utf-8')).hexdigest()
+    path.write_text(json.dumps(receipt), encoding='utf-8')
+    custody['observation_receipt_sha256'] = 'sha256:' + hashlib.sha256(path.read_bytes()).hexdigest()
+    manifest_path = tmp_path / 'candidate.json'
+    manifest_path.write_text(json.dumps(manifest), encoding='utf-8')
+    sha = 'sha256:' + hashlib.sha256(manifest_path.read_bytes()).hexdigest()
+
+    with pytest.raises(ValueError, match='candidate_response_invalid'):
+        load_candidate_custody(root=tmp_path, manifest_sha256=sha, decision_at=TIME + timedelta(seconds=5))
+
+
 def test_incomplete_source_set_is_not_accepted(tmp_path):
     sha, manifest = _candidate(tmp_path)
     manifest['outcomes'].pop()

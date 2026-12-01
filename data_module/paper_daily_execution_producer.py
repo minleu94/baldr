@@ -30,7 +30,7 @@ from pathlib import Path
 import re
 import sqlite3
 import tempfile
-from typing import Any, TypeGuard
+from typing import TypeGuard
 from zoneinfo import ZoneInfo
 
 from app_module.execution_slippage_model import TaiwanStockTickSlippageModel
@@ -2039,7 +2039,7 @@ def _recoverable_calendar_receipt_issue(
     )
 
 
-def _is_nonretryable_policy_rejection(value: Mapping[object, object]) -> bool:
+def _is_nonretryable_policy_rejection(value: Mapping[str, object]) -> bool:
     """僅識別已保存的政策時間拒絕；不把來源缺漏或未知失敗當成功。"""
     result = value.get("result")
     if not isinstance(result, Mapping):
@@ -2082,7 +2082,7 @@ def _is_nonretryable_policy_rejection(value: Mapping[object, object]) -> bool:
 
 def _validate_queue_receipt(
     path: Path,
-    value: Mapping[object, object],
+    value: Mapping[str, object],
 ) -> str | None:
     """驗證 receipt hash、source identity、日期與 ledger readback。
 
@@ -2301,7 +2301,7 @@ def _validate_queue_receipt(
     return None
 
 
-def _validate_missed_session_disposition(path: Path, value: Mapping[object, object]) -> str | None:
+def _validate_missed_session_disposition(path: Path, value: Mapping[str, object]) -> str | None:
     """驗證無成交結案：同來源舊 receipt、已過 session 與唯讀帳本均須一致。"""
     result = value.get("result")
     if not isinstance(result, Mapping):
@@ -2536,7 +2536,7 @@ def _locate_pinned_paper_20261012_source(
 
 
 def _validate_required_candidate_hashes(
-    value: Mapping[object, object],
+    value: Mapping[str, object],
     result: Mapping[object, object],
     *,
     require_source_identity: bool = False,
@@ -2616,7 +2616,7 @@ def _validate_required_candidate_hashes(
 
 
 def _validate_optional_candidate_hashes(
-    value: Mapping[object, object],
+    value: Mapping[str, object],
     result: Mapping[object, object],
 ) -> str | None:
     candidate_hash = value.get("candidate_content_sha256")

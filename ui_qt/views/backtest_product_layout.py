@@ -176,8 +176,10 @@ class BacktestProductLayout:
                 f" background-color: {MIDNIGHT_ANALYST.surface_2};"
                 f" border: 1px solid {MIDNIGHT_ANALYST.border};"
                 f" color: {MIDNIGHT_ANALYST.text_secondary}; font-weight: 600; }}"
-                f"QToolButton:checked {{ background-color: {MIDNIGHT_ANALYST.accent};"
-                f" border-color: {MIDNIGHT_ANALYST.accent}; color: #0b1220; }}"
+                f"QToolButton:hover {{ color: {MIDNIGHT_ANALYST.text_primary};"
+                f" border-color: {MIDNIGHT_ANALYST.accent}; }}"
+                f"QToolButton:checked {{ background-color: {MIDNIGHT_ANALYST.surface_3};"
+                f" border-color: {MIDNIGHT_ANALYST.accent}; color: {MIDNIGHT_ANALYST.text_primary}; font-weight: 700; }}"
             )
             btn.clicked.connect(
                 lambda _checked=False, category=ckey: self._select_quick_category(category)
@@ -493,6 +495,11 @@ class BacktestProductLayout:
             btn.setChecked(cat == active_cat)
         if group is not None:
             group.setExclusive(True)
+        if active_cat is not None:
+            cat_count = sum(
+                1 for key in self._routes if self._category_for_route_key(key) == active_cat
+            )
+            self.navigator.setVisible(cat_count > 1)
 
     def _current_route_key(self) -> str | None:
         if self.stack.currentWidget() is self.open_positions_page:

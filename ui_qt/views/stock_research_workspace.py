@@ -8,7 +8,7 @@ from dataclasses import dataclass
 from PySide6.QtCore import QSize, Signal, Qt, QSignalBlocker
 from PySide6.QtWidgets import (
     QBoxLayout, QButtonGroup, QComboBox, QGroupBox, QHBoxLayout, QLabel, QPushButton,
-    QScrollArea, QStackedWidget, QTabWidget, QVBoxLayout, QWidget,
+    QScrollArea, QSizePolicy, QStackedWidget, QTabWidget, QVBoxLayout, QWidget,
 )
 
 from app_module.decision_continuity_controller import DecisionContinuityController
@@ -73,6 +73,7 @@ class StockResearchWorkspace(QWidget):
         layout.setContentsMargins(0, 0, 0, 0)
         self.workspace_header = QWidget(self)
         self.workspace_header.setObjectName("stockResearchWorkspaceHeader")
+        self.workspace_header.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Maximum)
         self.workspace_header_layout = QBoxLayout(
             QBoxLayout.Direction.LeftToRight, self.workspace_header
         )
@@ -242,7 +243,7 @@ class StockResearchWorkspace(QWidget):
             )
             self.report_view.activeContextChanged.connect(self.journey_view.set_context)
             self.report_tabs.addTab(self.journey_view, "決策 → 結果")
-        general_layout.addWidget(self.report_tabs)
+        general_layout.addWidget(self.report_tabs, 1)
         self.content_stack.addWidget(self.general_report_page)
         self.price_research_view = None
         self.price_research_page: QWidget | None = None
@@ -258,22 +259,28 @@ class StockResearchWorkspace(QWidget):
             self.price_notes_page.setWidgetResizable(True)
             self.price_notes_page.setWidget(self.price_notes_widget)
             self.price_notes_page.hide()
-        layout.addWidget(self.content_stack)
+        layout.addWidget(self.content_stack, 1)
         self.enable_product_layout()
 
     def resizeEvent(self, event) -> None:  # noqa: N802
         super().resizeEvent(event)
+        width = event.size().width()
         header_direction = (
             QBoxLayout.Direction.LeftToRight
-            if event.size().width() >= 860
+            if width >= 1080
             else QBoxLayout.Direction.TopToBottom
         )
         if self.workspace_header_layout.direction() != header_direction:
             self.workspace_header_layout.setDirection(header_direction)
         action_layout = self.product_action_row.layout()
         if isinstance(action_layout, QBoxLayout):
-            if action_layout.direction() != header_direction:
-                action_layout.setDirection(header_direction)
+            action_direction = (
+                QBoxLayout.Direction.LeftToRight
+                if width >= 1060
+                else QBoxLayout.Direction.TopToBottom
+            )
+            if action_layout.direction() != action_direction:
+                action_layout.setDirection(action_direction)
 
     def _invalidate_report_snapshot(self, _context: object = None) -> None:
         if getattr(self, "_product_content_report", self.report_view) is not self.report_view:
@@ -951,6 +958,13 @@ class StockResearchWorkspace(QWidget):
             self.price_notes_widget is not None and self.price_notes_widget.is_busy()
         ) or bool(
             self.report_notes_widget is not None and self.report_notes_widget.is_busy()
+        )
+
+    def general_lookup_blocked(self) -> bool:
+        """背景報告可由下一次查詢取消，讓保存中的原筆記完成後才切股。"""
+        return any(
+            notes is not None and notes.has_pending_write()
+            for notes in (self.price_notes_widget, self.report_notes_widget)
         )
 
     def request_close(self) -> bool:

@@ -261,7 +261,7 @@ class WatchlistView(QWidget):
         self.page_scroll = create_scroll_area(content, object_name="watchlistPageScroll")
         outer_layout.addWidget(self.page_scroll)
         
-        # 標題列（標題 + 副標徽章 + 說明抽屜切換 + InfoButton）
+        # 標題列與說明抽屜
         title_layout = QHBoxLayout()
         title_layout.setSpacing(8)
         title = QLabel("自選與名單")
@@ -271,17 +271,12 @@ class WatchlistView(QWidget):
         title_font.setBold(True)
         title.setFont(title_font)
         title_layout.addWidget(title)
-        subtitle_badge = QLabel("自選與名單")
-        subtitle_badge.setObjectName("watchlistSubtitleBadge")
-        subtitle_badge.setStyleSheet(
-            f"background: rgba(56, 189, 248, 0.14); color: {MIDNIGHT_ANALYST.accent}; "
-            f"border: 1px solid rgba(56, 189, 248, 0.30); border-radius: 4px; "
-            f"padding: 2px 8px; font-size: 11px; font-weight: 600;"
-        )
-        title_layout.addWidget(subtitle_badge)
         title_layout.addStretch()
-        self.page_details_toggle_btn = QPushButton("使用說明與路徑 ▾")
+        self.page_details_toggle_btn = QToolButton()
         self.page_details_toggle_btn.setObjectName("watchlistPageDetailsToggle")
+        self.page_details_toggle_btn.setText("使用說明與路徑")
+        self.page_details_toggle_btn.setToolButtonStyle(Qt.ToolButtonTextBesideIcon)
+        self.page_details_toggle_btn.setArrowType(Qt.RightArrow)
         self.page_details_toggle_btn.setProperty("variant", "ghost")
         self.page_details_toggle_btn.setCheckable(True)
         self.page_details_toggle_btn.setChecked(False)
@@ -312,7 +307,7 @@ class WatchlistView(QWidget):
         self.page_details_drawer.setVisible(False)
         main_layout.addWidget(self.page_details_drawer)
 
-        storage_row = QHBoxLayout()
+        storage_row = self._storage_status_layout = QHBoxLayout()
         storage_row.setSpacing(8)
         self.storage_status_label = QLabel("觀察清單儲存狀態：讀取中…")
         self.storage_status_label.setObjectName("watchlistStorageStatus")
@@ -418,8 +413,8 @@ class WatchlistView(QWidget):
         watchlist_ops_layout.addStretch()
         candidate_layout.addWidget(watchlist_ops_group)
 
-        candidate_search_layout = QHBoxLayout()
-        candidate_search_label = QLabel("搜尋候選池：")
+        candidate_search_layout = self._candidate_search_layout = QHBoxLayout()
+        candidate_search_label = self._candidate_search_label = QLabel("搜尋候選池：")
         candidate_search_label.setProperty("role", "muted")
         candidate_search_layout.addWidget(candidate_search_label)
         self.candidate_search_input = QLineEdit()
@@ -585,6 +580,7 @@ class WatchlistView(QWidget):
         self.stock_analysis_btn.clicked.connect(self._open_stock_analysis)
         self.latest_research_btn = QPushButton("以最新來源另開研究")
         self.latest_research_btn.setProperty("variant", "secondary")
+        self.latest_research_btn.setSizePolicy(QSizePolicy.Maximum, QSizePolicy.Fixed)
         self.latest_research_btn.setAccessibleName("以最新來源另開唯讀研究")
         self.latest_research_btn.setToolTip(
             "明確要求以目前最新來源另開唯讀研究；不更改已保存書籤的來源。"
@@ -953,9 +949,7 @@ class WatchlistView(QWidget):
         """切換使用說明與研究路徑折疊抽屜。"""
         is_open = bool(expanded)
         self.page_details_drawer.setVisible(is_open)
-        self.page_details_toggle_btn.setText(
-            "使用說明與路徑 ▴" if is_open else "使用說明與路徑 ▾"
-        )
+        self.page_details_toggle_btn.setArrowType(Qt.DownArrow if is_open else Qt.RightArrow)
 
     @staticmethod
     def _three_pane_sizes(total: int, *, vertical: bool) -> list[int]:
@@ -1147,6 +1141,11 @@ class WatchlistView(QWidget):
     ) -> None:
         """依目前選取列與唯讀保存摘要同步右側個股預覽卡（不補零、不虛構行情）。"""
         self._preview_current_row = row
+        if self._candidate_section_filter is not None:
+            section = getattr(self, "_product_list_section", "")
+            self.selected_stock_preview_card.setVisible(
+                row is not None and section in {"pure_self", "candidates", "research_bookmarks"}
+            )
         if summary_result is not None:
             self._preview_current_summary_result = summary_result
         if error_message is not None:
@@ -1259,7 +1258,8 @@ class WatchlistView(QWidget):
         if not hasattr(self, "main_splitter"):
             return
 
-        main_is_narrow = self.width() < 980
+        product = self._candidate_section_filter is not None
+        main_is_narrow = self.width() < (850 if product else 980)
         layout_mode = main_is_narrow
         self._watchlist_layout_mode = layout_mode
 
@@ -1279,7 +1279,7 @@ class WatchlistView(QWidget):
             )
             # 外層 QGroupBox 已提供唯一主標題，避免桌面版重複顯示「觀察候選池」。
             self.work_title.setVisible(False)
-            self.candidate_hint.setVisible(True)
+            self.candidate_hint.setVisible(not product)
             self.universe_hint.setVisible(True)
             self.analysis_hint.setVisible(True)
 
@@ -1288,9 +1288,14 @@ class WatchlistView(QWidget):
             if main_is_narrow
             else QBoxLayout.Direction.LeftToRight
         )
-        self.watchlist_ops_layout.setDirection(action_direction)
-        self.research_actions_layout.setDirection(action_direction)
-        self.batch_actions_layout.setDirection(action_direction)
+        self.watchlist_ops_layout.setDirection(
+            QBoxLayout.Direction.LeftToRight
+            if product and self.width() >= 570
+            else action_direction
+        )
+        detail_actions_direction = QBoxLayout.TopToBottom if product and self.width() < 1150 else action_direction
+        self.research_actions_layout.setDirection(detail_actions_direction)
+        self.batch_actions_layout.setDirection(detail_actions_direction)
         if hasattr(self, "secondary_actions_layout"):
             self.secondary_actions_layout.setDirection(action_direction)
 
@@ -1353,15 +1358,23 @@ class WatchlistView(QWidget):
     def _apply_candidate_search(self, *_args) -> None:
         """只隱藏不符合搜尋的表格列，保留來源模型及列身份。"""
         model = self.stocks_model
+        pure_list = getattr(self, "_product_list_section", "") == "pure_self"
+        list_name = "自選清單" if pure_list else "候選池"
+        if self._candidate_section_filter is not None:
+            self.status_label.setVisible(
+                not self._watchlist_load_succeeded or not self.status_label.text().startswith("已更新")
+            )
         if model is None or not self._watchlist_load_succeeded:
             status = self.status_label.text() if hasattr(self, "status_label") else ""
             if "載入中" in status:
-                message = "候選池載入中；符合筆數未知，載入完成後顯示。"
+                message = f"{list_name}載入中；符合筆數未知，載入完成後顯示。"
             elif "尚未載入" in status:
-                message = "尚未載入候選池；符合筆數未知。"
+                message = f"尚未載入{list_name}；符合筆數未知。"
             else:
-                message = "候選池不可用；符合筆數未知。"
+                message = f"{list_name}不可用；符合筆數未知。"
             self.candidate_search_summary.setText(message)
+            if self._candidate_section_filter is not None:
+                self.stocks_table.hide()
             return
 
         frame = model.getDataFrame()
@@ -1407,10 +1420,28 @@ class WatchlistView(QWidget):
             self.stocks_table.setCurrentIndex(self.stocks_table.rootIndex())
 
         total_count = eligible_count
+        distinct_note = ""
         if self._candidate_section_filter is not None:
             self.stats_label.setText(f"{total_count} 筆名單列／{len(eligible_codes)} 檔不同代號")
+            distinct_note = f"｜{len(eligible_codes)} 檔不同代號"
+            self.stocks_table.setVisible(matching_count > 0)
+            for column, name in enumerate(model._visible_columns):
+                self.stocks_table.setColumnHidden(
+                    column, pure_list and name in {"來源", "推薦來源", "每日研究收藏"}
+                )
             if self._review_snapshot is not None and self.review_distribution_group.isVisibleTo(self):
                 self._render_review_filter_counts(counts, total_count)
+        if pure_list:
+            if not total_count:
+                message = "尚未加入自選股票。"
+            elif not matching_count:
+                message = f"沒有符合搜尋的自選股票（共 {total_count} 筆）。"
+            elif query:
+                message = f"找到 {matching_count}／{total_count} 筆自選股票。"
+            else:
+                message = f"{total_count} 筆自選股票｜已更新"
+            self.candidate_search_summary.setText(message)
+            return
         if query or review_filter != "all":
             empty_note = "（已載入空清單）" if total_count == 0 else ""
             filter_part = (
@@ -1419,12 +1450,12 @@ class WatchlistView(QWidget):
             )
             self.candidate_search_summary.setText(
                 f"目前搜尋「{self.candidate_search_input.text().strip() or '全部'}」{filter_part}｜"
-                f"符合 {matching_count}／{total_count} 筆目前分頁列{empty_note}"
+                f"符合 {matching_count}／{total_count} 筆目前分頁列{empty_note}{distinct_note}"
             )
         else:
             empty_note = "（已載入空清單）" if total_count == 0 else ""
             self.candidate_search_summary.setText(
-                f"未套用搜尋｜顯示目前分頁全部 {total_count} 筆列{empty_note}"
+                f"未套用搜尋｜顯示目前分頁全部 {total_count} 筆列{empty_note}{distinct_note}"
             )
 
     def _set_candidate_review_filter(self, state: str) -> None:
@@ -1437,20 +1468,61 @@ class WatchlistView(QWidget):
         self._candidate_section_filter = row_filter
         candidate_layout = self.stocks_table.parentWidget().layout()
         assert isinstance(candidate_layout, QVBoxLayout)
+        candidate_layout.removeItem(self._candidate_search_layout)
+        self._candidate_search_label.hide()
+        self.watchlist_ops_group.setTitle("")
+        self.watchlist_ops_layout.setContentsMargins(2, 2, 2, 2)
+        self.watchlist_ops_layout.takeAt(self.watchlist_ops_layout.count() - 1)
+        self.watchlist_ops_layout.insertWidget(0, self.candidate_search_input, 1)
+        self.stats_label.hide()
+        page_layout = self.page_scroll.widget().layout()
+        drawer_layout = self.page_details_drawer.layout()
+        if page_layout is not None and isinstance(drawer_layout, QVBoxLayout):
+            page_layout.removeItem(self._storage_status_layout)
+            drawer_layout.addLayout(self._storage_status_layout)
         candidate_layout.insertWidget(
             candidate_layout.indexOf(self.stocks_table), self.review_distribution_group
         )
         preview_layout = self.selected_stock_preview_card.layout()
         assert isinstance(preview_layout, QVBoxLayout)
-        preview_layout.insertWidget(preview_layout.indexOf(self.preview_open_research_btn), self.observation_group)
+        preview_layout.setContentsMargins(10, 10, 10, 10)
+        preview_layout.setSpacing(6)
+        preview_layout.removeWidget(self.preview_open_research_btn)
+        preview_layout.insertWidget(3, self.preview_open_research_btn)
+        details_dialog = QDialog(self)
+        details_dialog.setObjectName("watchlistObservationDialog")
+        details_dialog.setWindowTitle(self.observation_group.title())
+        details_dialog.resize(520, 340)
+        details_layout = QVBoxLayout(details_dialog)
+        self.observation_group.setTitle("")
+        details_layout.addWidget(create_scroll_area(
+            self.observation_group, object_name="watchlistObservationScroll"
+        ), 1)
+        buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Close, parent=details_dialog)
+        buttons.button(QDialogButtonBox.StandardButton.Close).setText("關閉")
+        buttons.rejected.connect(details_dialog.reject)
+        details_layout.addWidget(buttons)
+        details_button = QPushButton(details_dialog.windowTitle())
+        details_button.setObjectName("watchlistOpenObservationButton")
+        details_button.setProperty("variant", "secondary")
+        details_button.clicked.connect(details_dialog.open)
+        preview_layout.insertWidget(4, details_button)
+        self.stock_analysis_btn.hide()
         self.candidate_ops_button = QToolButton(self.watchlist_ops_group)
         self.candidate_ops_button.setText("清單操作")
         self.candidate_ops_button.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
         self.candidate_ops_button.setObjectName("watchlistCandidateOperations")
+        self.candidate_ops_button.setAccessibleName("清單操作")
+        self.candidate_ops_button.setStyleSheet(
+            f"QToolButton {{ background: {MIDNIGHT_ANALYST.surface_2}; color: {MIDNIGHT_ANALYST.text_primary}; "
+            f"border: 1px solid {MIDNIGHT_ANALYST.border}; border-radius: 6px; padding: 7px 11px; }} "
+            f"QToolButton:focus {{ border-color: {MIDNIGHT_ANALYST.accent}; }}"
+        )
         menu = QMenu(self.candidate_ops_button)
         actions = {}
         for button in (
-            self.save_to_universe_btn, self.send_to_research_lab_btn, self.remove_btn, self.clear_btn,
+            self.refresh_btn, self.remove_btn, self.save_to_universe_btn,
+            self.send_to_research_lab_btn, self.clear_btn,
         ):
             action = menu.addAction(button.text())
             action.triggered.connect(button.click)
@@ -1460,22 +1532,31 @@ class WatchlistView(QWidget):
         def sync_actions() -> None:
             for button, action in actions.items():
                 action.setEnabled(button.isEnabled())
+                action.setVisible(
+                    self._product_list_section != "pure_self"
+                    or button in (self.refresh_btn, self.remove_btn)
+                )
 
         menu.aboutToShow.connect(sync_actions)
         self.candidate_ops_button.setMenu(menu)
-        self.watchlist_ops_layout.insertWidget(2, self.candidate_ops_button)
+        self.watchlist_ops_layout.insertWidget(3, self.candidate_ops_button)
+        self._apply_responsive_layout()
 
     def show_product_section(self, section: str) -> None:
         self._product_list_section = section
         section_label = {"pure_self": "純自選", "candidates": "來源候選", "saved_codes": "代碼清單", "research_bookmarks": "研究收藏"}.get(section, "來源內比較")
         self.candidate_panel.setTitle(section_label)
         self.work_title.setText(section_label)
-        if self._preview_current_row is None:
-            self._update_selected_stock_preview(None)
+        self.candidate_search_input.setAccessibleName(f"搜尋{section_label}")
+        self.candidate_search_summary.setAccessibleName(f"{section_label}搜尋結果")
+        self.selected_stock_preview_card.setVisible(
+            self._preview_current_row is not None
+            and section in ("pure_self", "candidates", "research_bookmarks")
+        )
         self.review_distribution_group.setVisible(section == "candidates")
-        self.watchlist_ops_group.setVisible(section in ("candidates", "pure_self"))
-        self.candidate_ops_button.setVisible(section == "candidates")
-        self.remove_btn.setVisible(section == "pure_self")
+        self.watchlist_ops_group.setVisible(section in ("candidates", "pure_self", "research_bookmarks"))
+        self.add_btn.setVisible(section in ("candidates", "pure_self"))
+        self.candidate_ops_button.setVisible(section in ("candidates", "pure_self"))
         self.observation_group.setVisible(section in ("candidates", "pure_self", "research_bookmarks"))
         self._set_candidate_review_filter("all")
 

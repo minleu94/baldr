@@ -192,3 +192,64 @@ def test_live_statement_candidates_remain_inspectable_as_unverified_raw_values()
     assert values == ["2026-Q2", "營業收入", "123", "candidate-a", "degraded", "2026-08-14"]
     assert any("來源單位與期間基礎未由此查詢核實" in label.text() for label in view.findChildren(QLabel))
     view.close()
+
+
+def test_mops_html_v3_consecutive_quarters_connect_and_valuation_values_render():
+    from PySide6.QtWidgets import QApplication, QFrame, QLabel
+    from ui_qt.widgets.stock_research_deep_visuals import (
+        FundamentalDeepDashboardWidget, ProfitabilityChartWidget, ProfitabilityPoint,
+    )
+
+    h1 = "a" * 64
+    h2 = "b" * 64
+    p1 = ProfitabilityPoint(
+        "2026-Q2", "年初累計", Decimal("4.9"), Decimal("3.0"), Decimal("2.7"), Decimal("12.93"),
+        source_id="sqlite.fundamental_current_observations",
+        source_version=f"mops-current-statement-html.v3:twse:income:sha256:{h1}:captured_at:2026-10-05T01:03:48+00:00",
+        period_basis="year_to_date_cumulative",
+    )
+    p2 = replace(
+        p1, period="2026-Q3",
+        source_version=f"mops-current-statement-html.v3:twse:income:sha256:{h2}:captured_at:2026-11-30T02:02:10+00:00",
+    )
+    assert _profitability_points_connectable(p1, p2)
+
+    app = QApplication.instance() or QApplication([])
+    chart = ProfitabilityChartWidget((p1, p2))
+    chart.resize(360, 140)
+    chart.show()
+    app.processEvents()
+    assert not chart.grab().isNull()
+    chart.close()
+
+    vals = (
+        StockFundamentalObservationDTO(
+            kind="valuation", label="pe", metric_name="pe", value=Decimal("11.32"),
+            unit="ratio", as_of_date="2026-11-30", source_id="official.current_valuation.twse", quality="observed",
+        ),
+        StockFundamentalObservationDTO(
+            kind="valuation", label="pb", metric_name="pb", value=Decimal("3.31"),
+            unit="ratio", as_of_date="2026-11-30", source_id="official.current_valuation.twse", quality="observed",
+        ),
+        StockFundamentalObservationDTO(
+            kind="valuation", label="dividend_yield", metric_name="dividend_yield", value=Decimal("5.62"),
+            unit="percent", as_of_date="2026-11-30", source_id="official.current_valuation.twse", quality="observed",
+        ),
+    )
+    older_pe = replace(vals[0], as_of_date="2026-11-27", value=Decimal("9.67"))
+    degraded_pb = replace(vals[1], quality="degraded", value=Decimal("9.99"))
+    pb_with_earlier_date = replace(vals[1], as_of_date="2026-11-28")
+    widget = FundamentalDeepDashboardWidget(
+        fundamentals=(), valuations=(older_pe, degraded_pb, vals[0], pb_with_earlier_date, vals[2]),
+        as_of="2026-11-30",
+    )
+    val_card = widget.findChild(QFrame, "fundamentalValuationCard")
+    texts = "\n".join(lbl.text() for lbl in val_card.findChildren(QLabel))
+    assert "11.32 倍｜資料日 2026-11-30" in texts
+    assert "3.31 倍｜資料日 2026-11-28" in texts
+    assert "5.62%" in texts
+    assert "可得時間未核" in texts
+    assert "另有 1 筆未採用" in texts
+    assert "9.67" not in texts and "9.99" not in texts
+    widget.close()
+    app.processEvents()

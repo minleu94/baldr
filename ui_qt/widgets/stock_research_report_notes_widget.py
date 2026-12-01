@@ -331,6 +331,10 @@ class StockResearchReportNotesWidget(QWidget):
     def is_busy(self) -> bool:
         return self._active_worker is not None
 
+    def has_pending_write(self) -> bool:
+        return bool(self._active_worker is not None and self._active_job
+                    and self._active_job.get("kind") == "save")
+
     def shutdown(self) -> None:
         """合作取消背景讀取，但保護已送出的追加保存。"""
 

@@ -123,14 +123,15 @@ def test_watchlist_section_labels_and_full_list_batch_scope(monkeypatch, tmp_pat
     adapter = WatchlistProductLayout(view)
     assert adapter.install()
     assert view.page_title.text() == "自選與名單"
-    for section, title, preview in (
-        ("pure_self", "純自選", "純自選股票"),
-        ("candidates", "來源候選", "來源候選"),
-        ("research_bookmarks", "研究收藏", "研究收藏"),
+    for section, title in (
+        ("pure_self", "純自選"),
+        ("candidates", "來源候選"),
+        ("research_bookmarks", "研究收藏"),
     ):
         assert adapter.select_section(section)
         assert view.candidate_panel.title() == title
-        assert preview in view.preview_stock_meta.text()
+        assert view.candidate_search_input.accessibleName() == f"搜尋{title}"
+        assert view.selected_stock_preview_card.isHidden()
     assert adapter.select_section("saved_codes")
     assert view.candidate_panel.title() == "代碼清單"
     sent = []

@@ -15,8 +15,10 @@ from ui_qt.widgets.layout_helpers import (
     ensure_visible_rows,
     set_scroll_content_constraints,
 )
+from ui_qt.widgets.a0_prospective_dashboard_widget import A0ProspectiveDashboardWidget
 from ui_qt.widgets.theme_widgets import CollapsibleSectionPanel, EmptyStatePanel
 from ui_qt.theme import MIDNIGHT_ANALYST
+from app_module.a0_prospective_read_service import A0DashboardSnapshotDTO
 from app_module.dtos.runtime_dtos import (
     RuntimeStateSnapshotDTO,
     RuntimeHealthSnapshotDTO,
@@ -253,6 +255,7 @@ class RuntimeView(QWidget):
             QSizePolicy.Ignored, QSizePolicy.Preferred
         )
         self.environment_summary_label.setStyleSheet("font-weight: bold;")
+        self.environment_summary_label.setWordWrap(True)
         self.environment_detail_label = QLabel(
             "只檢查既有路徑與 os.access hint；不建立目錄、不建立 probe 檔、不初始化 SQLite。"
         )
@@ -267,14 +270,15 @@ class RuntimeView(QWidget):
         self.environment_list.setWordWrap(True)
         self.environment_list.setUniformItemSizes(False)
         ensure_visible_rows(self.environment_list, 5)
-        environment_layout.addWidget(self.environment_summary_label)
         self.environment_details = QWidget()
         environment_details_layout = QVBoxLayout(self.environment_details)
         environment_details_layout.addWidget(self.environment_detail_label)
         environment_details_layout.addWidget(self.environment_list)
         self.environment_details_button = self._add_details(
-            environment_layout, self.environment_details, "路徑與讀寫診斷"
+            environment_layout, self.environment_details, "路徑與讀寫診斷",
+            summary=self.environment_summary_label,
         )
+        environment_layout.setContentsMargins(10, 4, 10, 6)
         main_layout.addWidget(self.environment_group)
 
         self.operations_group = QGroupBox("營運排程（已保存結果）")
@@ -405,6 +409,13 @@ class RuntimeView(QWidget):
         )
         main_layout.addWidget(self.operations_group)
 
+        self.a0_dashboard_panel = CollapsibleSectionPanel(
+            "A0 前瞻追蹤看板（唯讀）", collapsed=False, parent=content_widget
+        )
+        self.a0_dashboard_widget = A0ProspectiveDashboardWidget(parent=self.a0_dashboard_panel)
+        self.a0_dashboard_panel.content_layout.addWidget(self.a0_dashboard_widget)
+        main_layout.addWidget(self.a0_dashboard_panel)
+
         splitter = QSplitter(Qt.Horizontal)
         splitter.setMinimumWidth(0)
         splitter.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Expanding)
@@ -516,7 +527,9 @@ class RuntimeView(QWidget):
         )
 
     @staticmethod
-    def _add_details(layout: QVBoxLayout, content: QWidget, title: str) -> QPushButton:
+    def _add_details(
+        layout: QVBoxLayout, content: QWidget, title: str, *, summary: QLabel | None = None,
+    ) -> QPushButton:
         """保留所有原始明細，只控制可見性。"""
         button = QPushButton(f"展開：{title}")
         button.setCheckable(True)
@@ -533,7 +546,14 @@ class RuntimeView(QWidget):
             )
 
         button.toggled.connect(set_expanded)
-        layout.addWidget(button)
+        if summary is None:
+            layout.addWidget(button)
+        else:
+            button.setStyleSheet("QPushButton { min-height: 22px; padding: 2px 8px; }")
+            actions = QHBoxLayout()
+            actions.addWidget(summary, 1)
+            actions.addWidget(button)
+            layout.addLayout(actions)
         layout.addWidget(content)
         content.hide()
         return button
@@ -833,8 +853,10 @@ class RuntimeView(QWidget):
                     if operation.updated_at is not None
                     else "未知"
                 )
+                observed_icons = {"operational": "●", "guarded": "◈", "attention": "▲"}
+                state_icon = observed_icons.get(operation.state, "○") if operation.read_state == "observed" else "○"
                 item = QListWidgetItem(
-                    f"{operation.label}｜{state_label}｜觀測時間：{updated_text}"
+                    f"{state_icon} {operation.label}｜{state_label}｜觀測時間：{updated_text}"
                 )
                 item.setForeground(
                     QColor(self._scheduled_operation_status_color(operation))
@@ -1258,6 +1280,10 @@ class RuntimeView(QWidget):
             self.event_list.takeItem(0)
         if not self._event_scroll_timer.isActive():
             self._event_scroll_timer.start()
+
+    @Slot(object)
+    def on_a0_dashboard_updated(self, dto: A0DashboardSnapshotDTO) -> None:
+        self.a0_dashboard_widget.render_snapshot(dto)
 
     def _scroll_event_list_to_bottom(self) -> None:
         self.event_list.scrollToBottom()

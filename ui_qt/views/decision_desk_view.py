@@ -307,7 +307,7 @@ class DecisionDeskView(QWidget):
         row_count = len(getattr(self, "_industry_strength_row_widgets", ())) or len(
             getattr(self, "_industry_strength_rows", ())
         )
-        is_wide_split = available_width >= 960
+        is_wide_split = available_width >= 960 and not self.market_breadth_row.isHidden()
         if (
             hasattr(self, "_main_content_layout")
             and getattr(self, "_middle_pair_side_by_side", None) is not is_wide_split
@@ -1438,6 +1438,7 @@ class DecisionDeskView(QWidget):
         self.market_data_impact_label.setText("資料影響：新快照載入中；舊狀態已清除。")
         self._set_stock_focus_buttons(())
         self.market_breadth_row.hide()
+        self._reflow_industry_strength_cards()
         self._clear_institutional_flow_bar()
         self._clear_industry_strength_chart("載入中；可比產業圖卡已清除舊快照")
         self._render_market_data_visibility(None)
@@ -1665,6 +1666,7 @@ class DecisionDeskView(QWidget):
         self._render_answer_first_dashboard(snapshot)
         self._set_industry_focus_buttons(snapshot.sector_rotation, snapshot.as_of_date)
         self.market_breadth_row.show()
+        self._reflow_industry_strength_cards()
         self._render_industry_strength_chart(snapshot.sector_rotation, snapshot.as_of_date)
         self._render_market_data_visibility(snapshot.market_data_visibility)
         self.overall_status_label.setText(

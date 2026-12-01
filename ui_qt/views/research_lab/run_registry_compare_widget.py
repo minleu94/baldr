@@ -12,6 +12,7 @@ from PySide6.QtCore import QSize, QSignalBlocker, Qt, QTimer, Signal
 from PySide6.QtGui import QTextOption
 from PySide6.QtGui import QColor, QFont
 from PySide6.QtWidgets import (
+    QBoxLayout,
     QComboBox,
     QFrame,
     QGridLayout,
@@ -29,6 +30,7 @@ from PySide6.QtWidgets import (
     QTableWidgetItem,
     QTextBrowser,
     QScrollArea,
+    QSizePolicy,
     QSplitter,
     QStyledItemDelegate,
     QVBoxLayout,
@@ -265,6 +267,7 @@ class RunRegistryCompareWidget(QWidget):
         self._last_compared_runs: list[ResearchRunMetadataDTO] = []
         self._comparison_generation = 0
         self._comparison_request: tuple[ResearchRunMetadataDTO, ...] | None = None
+        self._comparison_error_run_ids: tuple[str, ...] = ()
         self._comparison_workers: list[TaskWorker] = []
         self._comparison_worker: TaskWorker | None = None
         self._comparison_closed = False
@@ -299,10 +302,19 @@ class RunRegistryCompareWidget(QWidget):
             return
         self.setProperty("strategyLabProductLayout", True)
         layout = self.layout()
+        assert isinstance(layout, QVBoxLayout)
         actions = QHBoxLayout()
         actions.addWidget(self.compare_button)
         actions.addWidget(self.refresh_button)
         actions.addStretch(1)
+
+        self._product_selection_actions = QWidget(self)
+        self._product_selection_layout = QBoxLayout(QBoxLayout.LeftToRight, self._product_selection_actions)
+        self._product_selection_layout.setContentsMargins(0, 0, 0, 0)
+        for button in (self.clear_selection_button, self.rule_result_button, self.open_recommendation_button):
+            self._product_selection_layout.addWidget(button)
+        self._product_selection_layout.addStretch(1)
+        self._product_selection_actions.hide()
 
         left_pane = QWidget(self)
         left_layout = QVBoxLayout(left_pane)
@@ -346,9 +358,16 @@ class RunRegistryCompareWidget(QWidget):
         self._product_splitter = splitter
 
         layout.removeWidget(self.comparability_badge)
+        layout.removeWidget(self.empty_registry_panel)
         layout.insertLayout(0, actions)
         layout.insertWidget(1, self.comparability_badge)
-        layout.insertWidget(2, splitter, 1)
+        layout.insertWidget(2, self.empty_registry_panel)
+        layout.insertWidget(3, self._product_selection_actions)
+        layout.insertWidget(4, splitter, 1)
+        self.comparability_badge.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Maximum)
+        self.empty_registry_panel.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Maximum)
+        self._product_empty_space = QWidget(self)
+        layout.addWidget(self._product_empty_space, 1)
         self.purpose_banner.hide()
         self._sync_product_splitter_layout()
 
@@ -356,20 +375,30 @@ class RunRegistryCompareWidget(QWidget):
         splitter = self._product_splitter
         if splitter is None:
             return
-        vertical = self.width() < 900
+        vertical = self.width() < 1024
+        actions_direction = QBoxLayout.TopToBottom if self.width() < 520 else QBoxLayout.LeftToRight
+        self._product_selection_layout.setDirection(actions_direction)
+        self._empty_registry_layout.setDirection(actions_direction)
+        has_results = not self.comparison_results_container.isHidden()
+        registry_empty = not self.empty_registry_panel.isHidden() and not self._all_runs
+        self._product_empty_space.setVisible(registry_empty and not has_results)
+        self.comparability_badge.setVisible(not registry_empty or has_results)
+        self.compare_button.setVisible(not registry_empty)
+        self._left_pane.setVisible(not registry_empty)
+        self._right_pane.setVisible(has_results)
+        self._list_group.setVisible(bool(self._filtered_runs))
+        splitter.setVisible(not registry_empty or has_results)
         target = Qt.Orientation.Vertical if vertical else Qt.Orientation.Horizontal
         if splitter.orientation() != target:
             splitter.setOrientation(target)
-        show_results_first = vertical and self.comparison_results_container.isVisible()
+        show_results_first = vertical and has_results
         first_widget = self._right_pane if show_results_first else self._left_pane
         second_widget = self._left_pane if show_results_first else self._right_pane
         if splitter.widget(0) is not first_widget:
             splitter.insertWidget(0, first_widget)
             splitter.insertWidget(1, second_widget)
-        if vertical:
-            splitter.setSizes([240, 120] if show_results_first else [260, 100])
-        else:
-            splitter.setSizes([380, 620])
+        if has_results and not registry_empty:
+            splitter.setSizes([240, 120] if vertical else [380, 620])
 
     def resizeEvent(self, event) -> None:  # noqa: N802 - Qt override
         super().resizeEvent(event)
@@ -721,10 +750,11 @@ class RunRegistryCompareWidget(QWidget):
         self._style_comparability_badge(MIDNIGHT_ANALYST.text_muted)
         layout.addWidget(self.comparability_badge)
         self.empty_registry_panel = QWidget()
-        empty_layout = QVBoxLayout(self.empty_registry_panel)
+        empty_layout = self._empty_registry_layout = QBoxLayout(QBoxLayout.TopToBottom, self.empty_registry_panel)
+        empty_layout.setContentsMargins(0, 0, 0, 0)
         self.empty_registry_label = QLabel()
         self.empty_registry_label.setWordWrap(True)
-        empty_layout.addWidget(self.empty_registry_label)
+        empty_layout.addWidget(self.empty_registry_label, 1)
         self.open_backtest_button = QPushButton("前往回測分析")
         self.open_backtest_button.clicked.connect(self.openBacktestRequested.emit)
         empty_layout.addWidget(self.open_backtest_button)
@@ -936,6 +966,7 @@ class RunRegistryCompareWidget(QWidget):
     def begin_run_list_request(self) -> int:
         self._request_id += 1
         self.empty_registry_panel.hide()
+        self._sync_product_splitter_layout()
         return self._request_id
 
     def apply_run_list_response(
@@ -999,9 +1030,6 @@ class RunRegistryCompareWidget(QWidget):
         self._render_run_list()
         self._sync_period_pair_selection()
         self.run_list.scrollToItem(self.run_list.item(index % self.page_size))
-        self.comparability_badge.setText("已加入比較籃｜再選一筆即可比較")
-        self.comparability_badge.setToolTip(f"已預選原保存 run {run_id}")
-        self._style_comparability_badge(MIDNIGHT_ANALYST.info)
         if replaced:
             self.selection_hint_label.setText("已加入當次 run；比較籃滿 5 筆時替換最後一筆選取。")
         return True
@@ -1016,6 +1044,7 @@ class RunRegistryCompareWidget(QWidget):
         finally:
             del blocker
         self._sync_period_pair_selection()
+        self._sync_run_list_check_prefixes()
         self._update_compare_button_state()
 
     def _on_visible_selection_changed(self) -> None:
@@ -1049,6 +1078,7 @@ class RunRegistryCompareWidget(QWidget):
         if self._rule_worker is not None:
             self._rule_worker.cancel()
         self._sync_period_pair_selection()
+        self._sync_run_list_check_prefixes()
         self._update_compare_button_state()
 
     def compare_selected_runs(self) -> None:
@@ -1123,17 +1153,20 @@ class RunRegistryCompareWidget(QWidget):
         self._run_aliases = {}
         self._run_display_names = {}
         self._last_compared_runs = []
+        self._comparison_error_run_ids = ()
         self._render_metrics_summary_table(pd.DataFrame())
         self.normalized_equity_table.hide()
         self.params_diff_table.hide()
         self.difference_group.hide()
         self.comparison_results_container.hide()
+        self._sync_product_splitter_layout()
         self.selected_runs_label.hide()
 
     def _on_comparison_error(self, generation: int, message: str) -> None:
         if generation != self._comparison_generation or not self._comparison_selection_matches():
             return
         self._comparison_request = None
+        self._comparison_error_run_ids = tuple(self.selected_run_ids())
         self._render_comparability_badge(ComparabilityStatus.INCOMPATIBLE, [message.splitlines()[0] if message else "保存來源讀取失敗"])
         self.comparability_badge.setToolTip(message)
         self.selected_runs_label.setText("研究載入失敗；未產生新的比較結果。")
@@ -1242,6 +1275,7 @@ class RunRegistryCompareWidget(QWidget):
             "尚無保存結果。請先前往回測分析，執行並保存結果後再比較。"
             if not self._all_runs else "目前篩選沒有符合的保存結果。"
         )
+        self._sync_product_splitter_layout()
 
     def _clear_run_filters(self) -> None:
         with QSignalBlocker(self.run_type_filter), QSignalBlocker(self.strategy_filter), QSignalBlocker(self.tag_filter):
@@ -1262,13 +1296,19 @@ class RunRegistryCompareWidget(QWidget):
             end = start + self.page_size
 
             for run in self._filtered_runs[start:end]:
+                prefix = "[✓] " if run.run_id in selected_ids else "[ ] "
                 text = (
-                    f"{run.run_name}\n"
+                    f"{prefix}{run.run_name}\n"
                     f"類型：{self._run_type_label(run.run_type)}　策略：{run.strategy_id}　時間：{run.created_at[:16]}"
                 )
                 item = QListWidgetItem(text)
                 item.setSizeHint(QSize(0, 60))
                 item.setData(Qt.ItemDataRole.UserRole, run.run_id)
+                item.setData(Qt.ItemDataRole.UserRole + 1, run.run_name)
+                item.setData(
+                    Qt.ItemDataRole.UserRole + 2,
+                    f"類型：{self._run_type_label(run.run_type)}　策略：{run.strategy_id}　時間：{run.created_at[:16]}",
+                )
                 item.setToolTip(
                     f"名稱：{run.run_name}\n"
                     f"run_id：{run.run_id}\n"
@@ -1283,11 +1323,22 @@ class RunRegistryCompareWidget(QWidget):
         finally:
             del blocker
 
-        ensure_visible_rows(self.run_list, 5)
+        ensure_visible_rows(self.run_list, 3 if self._product_splitter is not None else 5)
         self.page_label.setText(f"第 {self.current_page} / {total_pages} 頁")
         self.prev_page_btn.setEnabled(self.current_page > 1)
         self.next_page_btn.setEnabled(self.current_page < total_pages)
         self._update_compare_button_state()
+
+    def _sync_run_list_check_prefixes(self) -> None:
+        selected_ids = set(self._selected_run_ids)
+        for index in range(self.run_list.count()):
+            item = self.run_list.item(index)
+            run_id = str(item.data(Qt.ItemDataRole.UserRole) or "")
+            run_name = item.data(Qt.ItemDataRole.UserRole + 1)
+            meta_line = item.data(Qt.ItemDataRole.UserRole + 2)
+            if isinstance(run_name, str) and isinstance(meta_line, str):
+                prefix = "[✓] " if run_id in selected_ids else "[ ] "
+                item.setText(f"{prefix}{run_name}\n{meta_line}")
 
     def _update_compare_button_state(self) -> None:
         if self._comparison_request is not None and not self._comparison_selection_matches():
@@ -1318,6 +1369,10 @@ class RunRegistryCompareWidget(QWidget):
         self.open_recommendation_button.setEnabled(
             selected_run is not None and self.on_open_recommendation_run is not None
         )
+        if self._product_splitter is not None:
+            self._product_selection_actions.setVisible(selected_count > 0)
+            self.rule_result_button.setVisible(selected_count == 1)
+            self.open_recommendation_button.setVisible(selected_run is not None)
         if has_replay:
             hint = f"已選 {selected_count} / 5；" + (
                 "兩筆推薦回放先固定日曆版本，再按「比較完整期間」。"
@@ -1331,6 +1386,20 @@ class RunRegistryCompareWidget(QWidget):
                 + (" 已達上限。" if selected_count >= 5 else "")
             )
         self.selection_hint_label.setText(hint)
+        if self._comparison_error_run_ids != tuple(selected_ids):
+            self._comparison_error_run_ids = ()
+        if self._comparison_request is None and not self._last_compared_runs and not self._comparison_error_run_ids:
+            if not selected_count:
+                status = "尚未選取｜按住 Ctrl 可從清單多選 2 至 5 筆"
+            elif has_replay:
+                status = hint
+            elif selected_count == 1:
+                status = "已選 1 筆｜再選一筆即可比較"
+            else:
+                status = f"已選 {selected_count} 筆｜可比較績效／權益"
+            self.comparability_badge.setText(status)
+            self.comparability_badge.setToolTip("")
+            self._style_comparability_badge(MIDNIGHT_ANALYST.info if selected_count else MIDNIGHT_ANALYST.text_secondary)
         self._update_period_pair_controls()
 
     def _render_selection_preview(

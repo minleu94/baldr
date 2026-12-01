@@ -355,8 +355,8 @@ def test_runtime_view_renders_operation_status_without_claiming_scheduler_state(
     view.on_scheduled_operations_updated(dto)
 
     assert "核心工作已就緒 6/6" in view.operations_summary_label.text()
-    assert "每日資料更新｜正常｜觀測時間：" in view.operations_list.item(0).text()
-    assert "ML Shadow Co-pilot｜安全邊界中｜觀測時間：" in view.operations_list.item(1).text()
+    assert view.operations_list.item(0).text().startswith("● 每日資料更新｜正常｜觀測時間：")
+    assert view.operations_list.item(1).text().startswith("◈ ML Shadow Co-pilot｜安全邊界中｜觀測時間：")
     assert view.operations_list.item(0).foreground().color().name() == MIDNIGHT_ANALYST.status_success
     assert view.operations_list.item(1).foreground().color().name() == MIDNIGHT_ANALYST.status_info
     assert "raw_status: passed" in view.operations_list.item(0).toolTip()

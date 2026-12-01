@@ -72,15 +72,22 @@ class ScreenerDrawer(QFrame):
         header = QHBoxLayout()
         self.title = QLabel()
         self.title.setAccessibleName("目前開啟的選股面板")
+        self.title.setStyleSheet("font-weight: 600;")
         header.addWidget(self.title, 1)
         self.close_button = QPushButton("關閉")
         self.close_button.clicked.connect(self.close_panel)
         header.addWidget(self.close_button)
         root.addLayout(header)
+        self.subtitle = QLabel()
+        self.subtitle.setWordWrap(True)
+        self.subtitle.setStyleSheet(f"color: {MIDNIGHT_ANALYST.text_secondary}; font-size: 12px;")
+        self.subtitle.hide()
+        root.addWidget(self.subtitle)
         self.pages = QStackedWidget()
         root.addWidget(self.pages, 1)
         self.source_layout = self._make_page()
         self.conditions_layout = self._make_page()
+        self.conditions_layout.setAlignment(Qt.AlignmentFlag.AlignTop)
         self.funnel_layout = self._make_page()
         self.hide()
 
@@ -91,6 +98,7 @@ class ScreenerDrawer(QFrame):
         page = QWidget()
         layout = QVBoxLayout(page)
         layout.setContentsMargins(0, 0, 0, 0)
+        layout.setAlignment(Qt.AlignmentFlag.AlignTop)
         scroll.setWidget(page)
         self.pages.addWidget(scroll)
         return layout
@@ -100,7 +108,11 @@ class ScreenerDrawer(QFrame):
         return self._active_page
 
     def open_panel(self, page: str) -> None:
-        positions = {"source": (0, "研究來源"), "conditions": (1, "自訂條件"), "funnel": (2, "母體漏斗")}
+        positions = {
+            "source": (0, "研究來源", "選擇資料來源並先完成核驗，再回左側組合或右側查詢。"),
+            "conditions": (1, "自訂條件", "在此調整目前來源的進階條件與排序；完成後按「重新查詢」。"),
+            "funnel": (2, "母體漏斗", "檢視目前查詢結果的母體涵蓋、品質排除與符合筆數分布。"),
+        }
         if page not in positions:
             raise ValueError("未知選股面板")
         if page == self._active_page and not self.isHidden():
@@ -108,10 +120,12 @@ class ScreenerDrawer(QFrame):
             return
         if page != "conditions":
             self.restore_control()
-        index, title = positions[page]
+        index, title, subtitle = positions[page]
         self.pages.setCurrentIndex(index)
         self._active_page = page
         self.title.setText(title)
+        self.subtitle.setText(subtitle)
+        self.subtitle.show()
         self.show()
         self.raise_()
         self.close_button.setFocus(Qt.FocusReason.OtherFocusReason)

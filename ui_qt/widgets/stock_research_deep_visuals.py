@@ -11,10 +11,11 @@ from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal, InvalidOperation
 import json
 import math
+import re
 from typing import Any, Callable, Mapping, Sequence
 
 from PySide6.QtCore import QPointF, QRectF, Qt
-from PySide6.QtGui import QColor, QFont, QPainter, QPainterPath, QPen
+from PySide6.QtGui import QColor, QFont, QPainter, QPainterPath, QPen, QResizeEvent
 from PySide6.QtWidgets import (
     QFrame,
     QGridLayout,
@@ -27,6 +28,15 @@ from PySide6.QtWidgets import (
 )
 
 from ui_qt.theme import MIDNIGHT_ANALYST
+from app_module.stock_research_report_dtos import StockFundamentalObservationDTO
+from utils.monthly_revenue_identity import (
+    MONTHLY_NORMALIZER_VERSION,
+    MONTHLY_SNAPSHOT_SOURCE,
+    OPENAPI_MONTHLY_NORMALIZER_VERSION,
+    monthly_derived_source_version_parts,
+    monthly_source_version_identity,
+    monthly_yoy_comparator_source_version_parts,
+)
 
 
 _EVENT_TYPE_LABELS: dict[str, str] = {
@@ -194,15 +204,143 @@ class MonthlyRevenuePoint:
     basis_verified: bool = False
 
 
+_STATEMENT_HTML_V3_RE = re.compile(
+    r"^mops-current-statement-html\.v3:(?P<market>twse|tpex):"
+    r"(?P<statement>income|balance|cashflow):sha256:[0-9a-f]{64}:captured_at:.+$"
+)
+_VALUATION_LABELS: dict[str, str] = {
+    "pe": "本益比 PE",
+    "pb": "股價淨值比 PB",
+    "dividend_yield": "殖利率",
+}
+
+
+def _observation_date(value: str) -> date | None:
+    try:
+        if len(value) == 10:
+            return date.fromisoformat(value)
+        instant = datetime.fromisoformat(value.replace("Z", "+00:00"))
+        if instant.utcoffset() is not None:
+            return instant.astimezone(timezone(timedelta(hours=8))).date()
+    except ValueError:
+        pass
+    return None
+
+
+def _valuation_summary(
+    rows: Sequence[StockFundamentalObservationDTO], as_of: str
+) -> tuple[tuple[tuple[str, str, str], ...], int]:
+    """以報告的觀測日期、可得時間和來源挑出能夠解讀的估值列。"""
+    cutoff = _observation_date(as_of)
+    candidates: dict[str, list[tuple[date, StockFundamentalObservationDTO, Decimal]]] = defaultdict(list)
+    excluded = 0
+    for item in rows:
+        metric = item.metric_name or item.label
+        data_day = _observation_date(item.as_of_date)
+        clocks = tuple(_observation_date(raw) for raw in (item.available_at, item.observed_at) if raw)
+        value = _to_decimal(item.value)
+        annotatable = (
+            item.quality == "degraded" and item.value_text and clocks and item.source_version
+            and item.source_id in {"official.current_valuation.twse", "official.current_valuation.tpex"}
+        )
+        expected_unit = "percent" if metric == "dividend_yield" else "ratio"
+        if (metric not in _VALUATION_LABELS or value is None or item.unit != expected_unit
+                or cutoff is None or data_day is None or data_day > cutoff
+                or any(day is None or day > cutoff for day in clocks) or not item.source_id
+                or (item.quality != "observed" and not annotatable)):
+            excluded += 1
+            continue
+        candidates[metric].append((data_day, item, value))
+
+    summary = []
+    for metric, label in _VALUATION_LABELS.items():
+        observations = candidates[metric]
+        if not observations:
+            summary.append((label, "無可顯示的觀測值", ""))
+            continue
+        newest = max(day for day, _item, _value in observations)
+        same_day = [(item, value) for day, item, value in observations if day == newest]
+        best = [(item, value) for item, value in same_day if item.quality == "observed"] or same_day
+        if len({(item.source_id, item.source_version, value) for item, value in best}) > 1:
+            summary.append((label, f"同日資料有衝突｜{newest}", "請在完整原表核對來源與版本。"))
+            continue
+        item, value = best[0]
+        unit = "%" if metric == "dividend_yield" else " 倍"
+        if item.quality == "degraded":
+            state = "（新鮮度未核或過期）"
+        elif not (item.available_at or item.observed_at):
+            state = "（可得時間未核）"
+        elif not item.source_version:
+            state = "（來源版本未標）"
+        else:
+            state = ""
+        summary.append((label, f"{value:.2f}{unit}｜資料日 {newest}{state}", item.value_text))
+    return tuple(summary), excluded
+
+
+def _revenue_source_family(point: MonthlyRevenuePoint) -> tuple[str, str, str, str] | None:
+    """比對逐月來源時保留解析器、市場與原件格式。"""
+    parts = monthly_derived_source_version_parts(point.source_version)
+    if parts is None:
+        return None
+    normalizer, market, period, raw_version, _digest = parts
+    try:
+        raw = monthly_source_version_identity(raw_version)
+        if raw is None or raw[1:3] != (market, point.period) or period != point.period:
+            return None
+    except ValueError:
+        return None
+    source_id = raw[0]
+    expected = MONTHLY_NORMALIZER_VERSION if source_id == MONTHLY_SNAPSHOT_SOURCE else OPENAPI_MONTHLY_NORMALIZER_VERSION
+    if normalizer != expected:
+        return None
+    raw_format = raw_version.split(":", 1)[0] if ":" in raw_version else "mops-static-legacy"
+    return normalizer, market, source_id, raw_format
+
+
+def _comparable_statement_version(source_version: str) -> str:
+    """將同市場同報表之 MOPS HTML v3 逐季擷取版本收斂為可連線口徑。"""
+    match = _STATEMENT_HTML_V3_RE.fullmatch(source_version)
+    if match is None:
+        return source_version
+    return f"mops-current-statement-html.v3:{match.group('market')}:{match.group('statement')}"
+
+
+def _same_report_yoy_comparator_match(
+    point: MonthlyRevenuePoint,
+    comparator: MonthlyRevenuePoint,
+) -> bool:
+    """確認同報告去年同期對照列與當期營收來自完全相同的原始快照。"""
+    if not (
+        point.source_id and comparator.source_id and point.source_id == comparator.source_id
+        and point.quality == comparator.quality == "observed"
+        and point.basis_verified and comparator.basis_verified
+        and point.period_basis == comparator.period_basis == "monthly_flow"
+        and point.unit == comparator.unit == "TWD"
+    ):
+        return False
+    if _prior_year_month_key(point.period) != comparator.period or _revenue_source_family(point) is None:
+        return False
+    current = monthly_derived_source_version_parts(point.source_version)
+    prior = monthly_yoy_comparator_source_version_parts(comparator.source_version)
+    return current is not None and prior is not None and prior[:4] == (
+        current[1], comparator.period, point.period, current[3],
+    )
+
+
 def _revenue_comparable(a: MonthlyRevenuePoint, b: MonthlyRevenuePoint) -> bool:
-    return bool(
-        a.source_id and a.source_version and a.source_id == b.source_id
-        and a.source_version == b.source_version
+    if not (
+        a.source_id and a.source_version and b.source_version and a.source_id == b.source_id
         and a.quality == b.quality == "observed"
         and a.basis_verified and b.basis_verified
         and a.period_basis == b.period_basis == "monthly_flow"
         and a.unit == b.unit == "TWD"
-    )
+    ):
+        return False
+    if not any(monthly_derived_source_version_parts(point.source_version) for point in (a, b)):
+        return a.source_version == b.source_version
+    family = _revenue_source_family(a)
+    return family is not None and family == _revenue_source_family(b)
 
 
 def _revenue_points_connectable(left: MonthlyRevenuePoint, right: MonthlyRevenuePoint) -> bool:
@@ -244,9 +382,11 @@ class ProfitabilityPoint:
 
 
 def _profitability_points_connectable(left: ProfitabilityPoint, right: ProfitabilityPoint) -> bool:
-    if not (left.source_id and left.source_version and left.period_basis
-            and (left.source_id, left.source_version, left.period_basis)
-            == (right.source_id, right.source_version, right.period_basis)):
+    if not (
+        left.source_id and left.source_version and right.source_version and left.period_basis
+        and (left.source_id, _comparable_statement_version(left.source_version), left.period_basis)
+        == (right.source_id, _comparable_statement_version(right.source_version), right.period_basis)
+    ):
         return False
     if len(left.period) != 7 or len(right.period) != 7 or left.period[5] != right.period[5]:
         return False
@@ -387,7 +527,10 @@ def extract_monthly_revenue_series(
         def change(other_period: str | None) -> Decimal | None:
             if other_period in ambiguous:
                 return None
-            candidates = [p for p in comparators.get(other_period or "", ()) if _revenue_comparable(point, p)]
+            candidates = [
+                p for p in comparators.get(other_period or "", ())
+                if _revenue_comparable(point, p) or _same_report_yoy_comparator_match(point, p)
+            ]
             direct = by_period.get(other_period or "")
             if direct is not None and _revenue_comparable(point, direct):
                 candidates.append(direct)
@@ -692,7 +835,7 @@ class ProfitabilityChartWidget(QWidget):
         self.update()
 
     def _sync_source_tooltip(self) -> None:
-        details = ["不同來源、版本、口徑或缺期時折線中斷。"]
+        details = ["折線僅連接同來源口徑的相鄰期別。"]
         details.extend(
             f"{point.period}：來源 {point.source_id or '未知'}／版本 {point.source_version or '未知'}／口徑 {point.basis_label}"
             for point in self._points
@@ -742,8 +885,10 @@ class ProfitabilityChartWidget(QWidget):
             )
 
         n = len(self._points)
+        pad = min(20.0, rect.width() * 0.1) if n > 1 else 0.0
+        plot_w = max(1.0, rect.width() - 2.0 * pad)
         xs = [
-            rect.left() + (rect.width() * i / max(1, n - 1)) if n > 1 else rect.center().x()
+            rect.left() + pad + (plot_w * i / max(1, n - 1)) if n > 1 else rect.center().x()
             for i in range(n)
         ]
         stride = max(1, n // 4)
@@ -751,7 +896,7 @@ class ProfitabilityChartWidget(QWidget):
             if idx % stride == 0 or idx == n - 1:
                 painter.setPen(QColor(MIDNIGHT_ANALYST.text_muted))
                 short_p = pt.period[2:].replace("-Q", "Q") if len(pt.period) >= 6 else pt.period
-                painter.drawText(QRectF(xs[idx] - 24.0, rect.bottom() + 2.0, 48.0, 16.0), Qt.AlignmentFlag.AlignCenter, short_p)
+                painter.drawText(QRectF(xs[idx] - 24.0, rect.bottom() + 8.0, 48.0, 16.0), Qt.AlignmentFlag.AlignCenter, short_p)
 
         series_specs = (
             ("gross_margin", MIDNIGHT_ANALYST.accent),
@@ -787,7 +932,7 @@ class FundamentalDeepDashboardWidget(QWidget):
         self,
         *,
         fundamentals: Sequence[Any],
-        valuations: Sequence[Any],
+        valuations: Sequence[StockFundamentalObservationDTO],
         sql_monthly_rows: Sequence[Mapping[str, object]] = (),
         sql_statement_rows: Sequence[Mapping[str, object]] = (),
         as_of: str = "",
@@ -804,11 +949,11 @@ class FundamentalDeepDashboardWidget(QWidget):
         ytd_prof = tuple(p for p in all_prof if p.period_basis == "year_to_date_cumulative")
         prof_points = quarterly_prof or ytd_prof
         latest_rev = rev_points[-1] if rev_points else None
-        latest_prof = all_prof[-1] if all_prof else None
+        latest_prof = prof_points[-1] if prof_points else None
         latest_eps_pt = next((p for p in reversed(all_prof) if p.eps is not None), latest_prof)
 
         # 頂部 4 張 KPI 卡
-        kpi_row = QHBoxLayout()
+        kpi_row = self._kpi_grid = QGridLayout()
         kpi_row.setSpacing(8)
 
         # KPI 1: 最新月營收 + MoM / YoY
@@ -832,7 +977,7 @@ class FundamentalDeepDashboardWidget(QWidget):
             chg_lbl.setTextFormat(Qt.TextFormat.RichText)
             chg_lbl.setStyleSheet("font-size: 11px; font-weight: 700; border: none;")
             l1.addWidget(chg_lbl)
-            l1.addWidget(_muted("僅同來源、版本、口徑且品質 observed 的月份可比較；缺件或不可比為未知", c1, 10))
+            l1.addWidget(_muted("依相同來源口徑比較；年增亦可用同一快照的去年同期。", c1, 10))
         else:
             l1.addWidget(_muted("來源、單位、品質、可得時間或期別未核齊，或同月資料衝突；請核對原表", c1, 10))
         revenue_rows = tuple(item for item in fundamentals if getattr(item, "kind", "") == "monthly_revenue"
@@ -844,7 +989,6 @@ class FundamentalDeepDashboardWidget(QWidget):
         comparison_unknown = comparison_rows and (latest_rev is None or latest_rev.mom_pct is None or latest_rev.yoy_pct is None)
         if sql_monthly_rows or len(revenue_rows) > len(rev_points) or comparison_unknown:
             l1.addWidget(_muted("另有未納入資料；請至原表核對期別、來源、品質與可得時間。", c1, 10))
-        kpi_row.addWidget(c1, 1)
 
         # KPI 2: 累計已觀測月營收
         c2 = _card_frame("fundamentalKpiCumRev", self)
@@ -867,7 +1011,6 @@ class FundamentalDeepDashboardWidget(QWidget):
             v2.setStyleSheet(f"color: {MIDNIGHT_ANALYST.text_secondary}; font-size: 13pt; font-weight: 700; border: none;")
             l2.addWidget(v2)
         l2.addStretch(1)
-        kpi_row.addWidget(c2, 1)
 
         # KPI 3: 最新毛利率 / 營益率 / 淨利率
         c3 = _card_frame("fundamentalKpiMargin", self)
@@ -889,7 +1032,6 @@ class FundamentalDeepDashboardWidget(QWidget):
             l3.addWidget(v3)
             l3.addWidget(_muted("需已核期間基礎損益表項目", c3, 10))
         l3.addStretch(1)
-        kpi_row.addWidget(c3, 1)
 
         # KPI 4: 每股盈餘 EPS
         c4 = _card_frame("fundamentalKpiEps", self)
@@ -911,11 +1053,11 @@ class FundamentalDeepDashboardWidget(QWidget):
             )
             l4.addWidget(badge)
         l4.addStretch(1)
-        kpi_row.addWidget(c4, 1)
+        self._kpi_cards = (c1, c2, c3, c4)
         root.addLayout(kpi_row)
 
         # 中段：左 65% 月營收主圖 + 右 35% 獲利結構與估值
-        mid_row = QHBoxLayout()
+        mid_row = self._chart_grid = QGridLayout()
         mid_row.setSpacing(8)
 
         rev_card = _card_frame("fundamentalRevenueChartCard", self)
@@ -930,14 +1072,14 @@ class FundamentalDeepDashboardWidget(QWidget):
         rev_layout.addWidget(rev_title)
         revenue_chart = MonthlyRevenueDualChartWidget(rev_points, rev_card)
         revenue_chart.setToolTip("\n".join([
-            "年增線在來源、版本、口徑不同或缺月時中斷。",
+            "年增線只連接相同來源口徑的連續月份。",
             *(f"{p.period}：來源 {p.source_id or '未知'}／版本 {p.source_version or '未知'}／"
               f"品質 {p.quality or '未知'}／期間 {p.period_basis or '未知'}" for p in rev_points),
         ]))
         rev_layout.addWidget(revenue_chart)
-        mid_row.addWidget(rev_card, 13)
-
-        right_col = QVBoxLayout()
+        right_cards = QWidget()
+        right_col = QVBoxLayout(right_cards)
+        right_col.setContentsMargins(0, 0, 0, 0)
         right_col.setSpacing(8)
 
         prof_card = _card_frame("fundamentalProfitabilityCard", self)
@@ -988,13 +1130,13 @@ class FundamentalDeepDashboardWidget(QWidget):
                     MIDNIGHT_ANALYST.accent if ocf_val >= Decimal("80") else MIDNIGHT_ANALYST.warning
                 )
                 ocf_label.setText(
-                    f"含金量（營業現金流／淨利）：<span style='color:{ocf_color}; font-weight:700;'>{ocf_val:.1f}%</span>"
+                    f"營業現金流／淨利：<span style='color:{ocf_color}; font-weight:700;'>{ocf_val:.1f}%</span>"
                     f"（{ocf_pt.period} {ocf_pt.basis_label}）"
                 )
                 ocf_label.setTextFormat(Qt.TextFormat.RichText)
                 ocf_label.setStyleSheet(f"color: {MIDNIGHT_ANALYST.text_secondary}; font-size: 10px; border: none;")
             else:
-                ocf_label.setText("含金量（營業現金流／淨利）：此口徑未提供同源營業現金流")
+                ocf_label.setText("營業現金流／淨利：同口徑現金流缺件")
                 ocf_label.setTextFormat(Qt.TextFormat.PlainText)
                 ocf_label.setStyleSheet(f"color: {MIDNIGHT_ANALYST.text_muted}; font-size: 10px; border: none;")
 
@@ -1007,33 +1149,43 @@ class FundamentalDeepDashboardWidget(QWidget):
         val_layout = QVBoxLayout(val_card)
         val_layout.setContentsMargins(10, 8, 10, 8)
         val_layout.setSpacing(3)
-        val_title = QLabel("估值 PE 與資料口徑", val_card)
+        val_title = QLabel("估值與資料口徑", val_card)
         val_title.setStyleSheet(f"color: {MIDNIGHT_ANALYST.text_primary}; font-size: 10.5pt; font-weight: 700; border: none;")
         val_layout.addWidget(val_title)
-        if valuations:
-            dates = sorted({str(getattr(v, "as_of_date", "") or "") for v in valuations if getattr(v, "as_of_date", "")})
-            if len(valuations) <= 3:
-                val_layout.addWidget(
-                    _muted(
-                        f"僅 {len(valuations)} 筆觀測（{'、'.join(dates) if dates else '日期未標'}），樣本不足或舊來源單位基準未核，不畫趨勢。",
-                        val_card,
-                        10.5 if False else 11,
-                    )
-                )
-            else:
-                latest_v = valuations[0]
-                val_layout.addWidget(
-                    _muted(
-                        f"最新：{getattr(latest_v, 'label', '估值')} {getattr(latest_v, 'value_text', '')}（共 {len(valuations)} 筆）",
-                        val_card,
-                        11,
-                    )
-                )
-        else:
-            val_layout.addWidget(_muted("目前來源未提供估值觀測（不補 0）。", val_card, 11))
+        valuation_rows, excluded = _valuation_summary(valuations, as_of)
+        for label, observation, note in valuation_rows:
+            line = _muted(f"{label}　{observation}", val_card)
+            line.setTextFormat(Qt.TextFormat.PlainText)
+            if note:
+                line.setToolTip(note)
+            val_layout.addWidget(line)
+        if excluded:
+            val_layout.addWidget(_muted(f"另有 {excluded} 筆未採用，請至估值原表核對品質與口徑。", val_card, 10))
         right_col.addWidget(val_card)
-        mid_row.addLayout(right_col, 7)
+        self._chart_cards = (rev_card, right_cards)
         root.addLayout(mid_row)
+        self._compact_layout: bool | None = None
+        self._reflow_cards(self.width())
+
+    def resizeEvent(self, event: QResizeEvent) -> None:  # noqa: N802
+        super().resizeEvent(event)
+        self._reflow_cards(event.size().width())
+
+    def _reflow_cards(self, width: int) -> None:
+        compact = width < 800
+        if compact == self._compact_layout:
+            return
+        self._compact_layout = compact
+        columns = 2 if compact else 4
+        for index, card in enumerate(self._kpi_cards):
+            self._kpi_grid.removeWidget(card)
+            self._kpi_grid.addWidget(card, index // columns, index % columns)
+            self._kpi_grid.setColumnStretch(index, int(index < columns))
+        for index, card in enumerate(self._chart_cards):
+            self._chart_grid.removeWidget(card)
+            self._chart_grid.addWidget(card, index if compact else 0, 0 if compact else index)
+        self._chart_grid.setColumnStretch(0, 13)
+        self._chart_grid.setColumnStretch(1, 0 if compact else 7)
 
 
 class SynchronizedFlowsChartWidget(QWidget):

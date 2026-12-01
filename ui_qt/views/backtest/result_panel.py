@@ -855,7 +855,7 @@ class BacktestResultPanel(QWidget):
         self.return_basic_pair_button.hide()
         summary_layout.addWidget(self.return_basic_pair_button)
 
-        save_row = QHBoxLayout()
+        save_row = self.save_actions_layout = QHBoxLayout()
         self.save_current_result_button = QPushButton("保存這次回測")
         self.save_current_result_button.setAccessibleName("保存目前單股回測結果")
         self.save_current_result_button.setEnabled(False)

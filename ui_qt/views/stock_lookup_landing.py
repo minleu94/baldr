@@ -8,10 +8,12 @@ from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (
     QBoxLayout,
     QFrame,
+    QGridLayout,
     QHBoxLayout,
     QLabel,
     QLineEdit,
     QPushButton,
+    QSizePolicy,
     QVBoxLayout,
     QWidget,
 )
@@ -23,7 +25,7 @@ class StockLookupLanding(QWidget):
     searchRequested = Signal(str)
     stockSelected = Signal(str)
 
-    def __init__(self, parent=None) -> None:
+    def __init__(self, parent=None, *, embedded_search: bool = True) -> None:
         super().__init__(parent)
         self.setObjectName("stockLookupLanding")
         self._recent_entries: list[tuple[str, str, str]] = []
@@ -53,26 +55,28 @@ class StockLookupLanding(QWidget):
         hero_layout.addWidget(title)
 
         explanation = QLabel(
-            "輸入股票代號、名稱或題材關鍵字，明選結果後開啟共用個股研究報告。\n"
-            "各資料域各自顯示實際行情日／資料日與限制（非即時報價）；也不沿用上一份歷史報告當成最新資料。"
+            "輸入代號或名稱後，選擇一般個股研究。"
+            if embedded_search
+            else "使用上方搜尋（Ctrl+K）查找代號或名稱，也可開啟下方自選與最近查詢。"
         )
         explanation.setWordWrap(True)
         explanation.setStyleSheet(f"color: {MIDNIGHT_ANALYST.text_secondary}; font-size: 9.5pt;")
         hero_layout.addWidget(explanation)
 
-        row = QHBoxLayout()
-        row.setSpacing(8)
-        self.query_edit = QLineEdit(hero_card)
-        self.query_edit.setObjectName("stockLookupInput")
-        self.query_edit.setPlaceholderText("輸入股票代號、名稱、題材或產業鏈（例如 2330 或 台積電）")
-        self.query_edit.setAccessibleName("個股查詢文字")
-        self.submit_button = QPushButton("尋找可用研究", hero_card)
-        self.submit_button.setProperty("variant", "primary")
-        self.submit_button.clicked.connect(self._submit)
-        self.query_edit.returnPressed.connect(self._submit)
-        row.addWidget(self.query_edit, 1)
-        row.addWidget(self.submit_button)
-        hero_layout.addLayout(row)
+        self.query_edit = QLineEdit(hero_card) if embedded_search else None
+        if self.query_edit is not None:
+            row = QHBoxLayout()
+            row.setSpacing(8)
+            self.query_edit.setObjectName("stockLookupInput")
+            self.query_edit.setPlaceholderText("輸入股票代號、名稱、題材或產業鏈（例如 2330 或 台積電）")
+            self.query_edit.setAccessibleName("個股查詢文字")
+            self.submit_button = QPushButton("尋找可用研究", hero_card)
+            self.submit_button.setProperty("variant", "primary")
+            self.submit_button.clicked.connect(self._submit)
+            self.query_edit.returnPressed.connect(self._submit)
+            row.addWidget(self.query_edit, 1)
+            row.addWidget(self.submit_button)
+            hero_layout.addLayout(row)
         layout.addWidget(hero_card)
 
         self._cards_row = QBoxLayout(QBoxLayout.Direction.LeftToRight)
@@ -116,7 +120,37 @@ class StockLookupLanding(QWidget):
         rc_body.addStretch(1)
         self._cards_row.addWidget(self.recent_card, 1)
 
-        layout.addLayout(self._cards_row, 1)
+        layout.addLayout(self._cards_row)
+
+        # 常用權值股快速入口（只觸發一般個股研究，不預設任何推薦）
+        quick_card = QFrame(self)
+        quick_card.setObjectName("stockLookupQuickSamples")
+        quick_card.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+        quick_card.setStyleSheet(
+            f"QFrame#stockLookupQuickSamples {{ background: {MIDNIGHT_ANALYST.surface_2}; "
+            f"border: 1px solid {MIDNIGHT_ANALYST.border}; border-radius: 6px; }}"
+        )
+        quick_layout = QVBoxLayout(quick_card)
+        quick_layout.setContentsMargins(12, 8, 12, 8)
+        quick_layout.setSpacing(8)
+        quick_title = QLabel("常用標的快查", quick_card)
+        quick_title.setStyleSheet(f"color: {MIDNIGHT_ANALYST.text_secondary}; font-weight: 600; font-size: 9pt;")
+        quick_layout.addWidget(quick_title)
+        self._quick_grid = QGridLayout()
+        self._quick_grid.setSpacing(8)
+        self._quick_buttons: list[QPushButton] = []
+        self._quick_columns = 0
+        quick_layout.addLayout(self._quick_grid)
+        for sample_code, sample_name in (
+            ("2330", "台積電"), ("0050", "元大台灣50"), ("2317", "鴻海"),
+            ("2454", "聯發科"), ("2881", "富邦金"),
+        ):
+            qbtn = QPushButton(f"{sample_code} {sample_name}", quick_card)
+            qbtn.setProperty("variant", "secondary")
+            qbtn.clicked.connect(lambda _checked=False, c=sample_code: self._select_stock(c))
+            self._quick_buttons.append(qbtn)
+        self._reflow_quick_buttons()
+        layout.addWidget(quick_card)
 
         # 底部精簡導覽提示（僅說明本頁研究範圍）
         guide_card = QFrame(self)
@@ -136,6 +170,7 @@ class StockLookupLanding(QWidget):
         guide_label.setStyleSheet(f"color: {MIDNIGHT_ANALYST.text_secondary}; font-size: 9pt;")
         guide_layout.addWidget(guide_label, 1)
         layout.addWidget(guide_card)
+        layout.addStretch(1)
 
         self._render_watchlist_entries()
         self._render_recent_entries()
@@ -168,6 +203,20 @@ class StockLookupLanding(QWidget):
         self._cards_row.setDirection(
             QBoxLayout.Direction.TopToBottom if self.width() < 760 else QBoxLayout.Direction.LeftToRight
         )
+        self._reflow_quick_buttons()
+
+    def _reflow_quick_buttons(self) -> None:
+        width = self.width() - self.layout().contentsMargins().left() - self.layout().contentsMargins().right() - 24
+        button_width = max(button.sizeHint().width() for button in self._quick_buttons)
+        spacing = self._quick_grid.spacing()
+        columns = max(1, min(len(self._quick_buttons), (width + spacing) // (button_width + spacing)))
+        if columns == self._quick_columns:
+            return
+        for button in self._quick_buttons:
+            self._quick_grid.removeWidget(button)
+        for index, button in enumerate(self._quick_buttons):
+            self._quick_grid.addWidget(button, index // columns, index % columns)
+        self._quick_columns = columns
 
     def set_watchlist_entries(
         self,
@@ -225,7 +274,8 @@ class StockLookupLanding(QWidget):
         code = str(stock_code or "").strip()
         if not code:
             return
-        self.query_edit.setText(code)
+        if self.query_edit is not None:
+            self.query_edit.setText(code)
         self.stockSelected.emit(code)
 
     def _make_entry_button(self, code: str, name: str, meta: str = "") -> QPushButton:
@@ -252,7 +302,7 @@ class StockLookupLanding(QWidget):
         self.watchlist_status_label.setToolTip("")
         if not self._watchlist_entries:
             self.watchlist_status_label.setText(
-                "目前自選名單尚未加入股票；可輸入上方代號直接查詢，或前往「自選與名單」新增。"
+                "尚未加入自選股票。可前往「自選與名單」新增。"
             )
             self.watchlist_status_label.show()
             self._watchlist_buttons_host.hide()
@@ -266,7 +316,7 @@ class StockLookupLanding(QWidget):
         self._clear_layout(self._recent_buttons_layout)
         if not self._recent_entries:
             self.recent_status_label.setText(
-                "本次尚未載入一般個股研究；可使用上方搜尋或自選入口。"
+                "本次尚無查詢紀錄。"
             )
             self.recent_status_label.show()
             self._recent_buttons_host.hide()
@@ -278,6 +328,8 @@ class StockLookupLanding(QWidget):
             self._recent_buttons_layout.addWidget(self._make_entry_button(code, name, meta))
 
     def _submit(self) -> None:
+        if self.query_edit is None:
+            return
         value = self.query_edit.text().strip()
         if value:
             self.searchRequested.emit(value)

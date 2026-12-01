@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, replace
-from datetime import datetime
+from datetime import date, datetime
 import hashlib
 import json
 from pathlib import Path
@@ -18,6 +18,7 @@ from PySide6.QtWidgets import (
     QBoxLayout,
     QComboBox,
     QFileDialog,
+    QFormLayout,
     QGridLayout,
     QGroupBox,
     QHBoxLayout,
@@ -25,6 +26,7 @@ from PySide6.QtWidgets import (
     QLayout,
     QLineEdit,
     QPushButton,
+    QScrollArea,
     QSizePolicy,
     QTableView,
     QVBoxLayout,
@@ -43,6 +45,7 @@ from data_module.config import TWStockConfig
 from data_module.official_trading_calendar import OfficialTradingCalendar
 from app_module.daily_market_technical_universe_v4_catalog import (
     DAILY_MARKET_TECHNICAL_UNIVERSE_V4_CATALOG_DEFAULT_LIMIT,
+    DAILY_MARKET_TECHNICAL_UNIVERSE_V4_CATALOG_MAX_LIMIT,
     DailyMarketTechnicalUniverseV4Catalog,
     DailyMarketTechnicalUniverseV4CatalogEntry,
     DailyMarketTechnicalUniverseV4CatalogPage,
@@ -390,8 +393,9 @@ def _read_query_page(
 
 def _owner_research_cutoff(
     base: DailyMarketTechnicalUniverseV4Query, calendar: OfficialTradingCalendar,
+    *, allow_online_probe: bool = True,
 ) -> datetime:
-    for allow_online in (False, True):
+    for allow_online in ((False, True) if allow_online_probe else (False,)):
         try:
             with calendar.read_operation(allow_online_probe=allow_online) as operation:
                 def check(day: object) -> bool | None:
@@ -420,11 +424,12 @@ def _read_quality_query_page(
     calendar: OfficialTradingCalendar,
     read_session: DailyMarketTechnicalUniverseV4ReadSession | None,
     source_clock: dict[str, object] | None,
+    allow_online_probe: bool = True,
     cancel_callback: Callable[[], bool] | None = None,
     _read_operation_cancellation_capability: object | None = None,
 ) -> _QualityReadResult:
     session = read_session if read_session is not None and read_session.matches_source(base) else _open_read_session_for_query(base, cancel_callback=cancel_callback)
-    cutoff = _owner_research_cutoff(base, calendar)
+    cutoff = _owner_research_cutoff(base, calendar, allow_online_probe=allow_online_probe)
     logical_query = session.create_query(
         rule_state_filters=rule_state_filters, combine_mode=cast(Any, combine_mode),
         stock_filter=stock_filter, sort_key=sort_key, descending=descending,
@@ -466,6 +471,7 @@ def _read_quality_entry_page(
     *,
     monthly_quality_database: str | Path,
     calendar: OfficialTradingCalendar,
+    allow_online_probe: bool = True,
     cancel_callback: Callable[[], bool] | None = None,
     _read_operation_cancellation_capability: object | None = None,
 ) -> _QualityReadResult:
@@ -479,9 +485,48 @@ def _read_quality_entry_page(
         stock_filter=base.stock_filter, sort_key=base.sort_key, descending=base.descending,
         page_size=base.page_size, monthly_quality_database=monthly_quality_database,
         calendar=calendar, read_session=raw.read_session, source_clock=raw.source_clock,
+        allow_online_probe=allow_online_probe,
         cancel_callback=cancel_callback,
         _read_operation_cancellation_capability=_read_operation_cancellation_capability,
     )
+
+
+def _read_latest_quality_entry(
+    output_root: Path,
+    *,
+    monthly_quality_database: Path,
+    calendar: OfficialTradingCalendar,
+    cancel_callback: Callable[[], bool] | None = None,
+    _read_operation_cancellation_capability: object | None = None,
+) -> tuple[DailyMarketTechnicalUniverseV4CatalogEntry, _QualityReadResult]:
+    """只自動選取整份清冊裡唯一且已完成的最近決策日原件。"""
+    if _cancelled(cancel_callback):
+        raise ValueError("technical_universe_v4_catalog_cancelled")
+    page = DailyMarketTechnicalUniverseV4Catalog(output_root).list_page(
+        limit=DAILY_MARKET_TECHNICAL_UNIVERSE_V4_CATALOG_MAX_LIMIT
+    )
+    if not page.scan_complete or page.has_more is not False:
+        raise ValueError("無法確認最新版本，請選擇並核驗一筆保存快照")
+    if any(entry.metadata_state == "diagnostic" for entry in page.rows):
+        raise ValueError("來源清冊有未核件，請選擇並核驗一筆保存快照")
+    today = datetime.now(ZoneInfo("Asia/Taipei")).date()
+    by_date: dict[date, list[DailyMarketTechnicalUniverseV4CatalogEntry]] = {}
+    for entry in page.rows:
+        day = entry.decision_date
+        if entry.is_selectable and entry.source_status == "complete" and day is not None and day <= today:
+            by_date.setdefault(day, []).append(entry)
+    if not by_date:
+        raise ValueError("目前沒有已完成的技術快照，請用上方「選擇／核驗快照」查看來源")
+    newest = by_date[max(by_date)]
+    if len(newest) != 1:
+        raise ValueError("最新決策日有多筆保存快照，請明確選擇需要的版本")
+    entry = newest[0]
+    result = _read_quality_entry_page(
+        output_root, entry, monthly_quality_database=monthly_quality_database,
+        calendar=calendar, allow_online_probe=False, cancel_callback=cancel_callback,
+        _read_operation_cancellation_capability=_read_operation_cancellation_capability,
+    )
+    return entry, result
 
 
 def _read_lens_batch(
@@ -495,6 +540,7 @@ def _read_lens_batch(
     current_selected_code: str | None = None,
     current_vertical_scroll: int = 0,
     current_horizontal_scroll: int = 0,
+    allow_online_probe: bool = True,
     cancel_callback: Callable[[], bool] | None = None,
     _read_operation_cancellation_capability: object | None = None,
 ) -> _LensBatch:
@@ -506,7 +552,7 @@ def _read_lens_batch(
             or type(current_vertical_scroll) is not int or current_vertical_scroll < 0
             or type(current_horizontal_scroll) is not int or current_horizontal_scroll < 0):
         raise ValueError("目前條件來源或範圍不一致")
-    cutoff = _owner_research_cutoff(base, calendar)
+    cutoff = _owner_research_cutoff(base, calendar, allow_online_probe=allow_online_probe)
     keys = ("ma5_20_golden_cross", "kd_golden_cross", "macd_golden_cross")
     if any(key not in base.method_rule_keys for key in keys):
         raise ValueError("來源缺少內建規則")
@@ -1087,6 +1133,7 @@ class DailyMarketTechnicalUniverseV4View(QWidget):
     productionFinished = Signal(object)
     officialBundleProduced = Signal(object)
     lensCacheSettled = Signal(bool, str)
+    latestSnapshotSettled = Signal(bool, str)
 
     @property
     def current_query(self) -> DailyMarketTechnicalUniverseV4Query | None:
@@ -1107,10 +1154,12 @@ class DailyMarketTechnicalUniverseV4View(QWidget):
         parent: QWidget | None = None,
         *,
         production_request_factory: ProductionRequestFactory | None = None,
+        quality_config: TWStockConfig | None = None,
     ) -> None:
         super().__init__(parent)
         self.store_output_root = Path(store_output_root).absolute()
         self.production_request_factory = production_request_factory
+        self._quality_config = quality_config
         self._worker: TaskWorker | None = None
         self._worker_kind = ""
         self._generation = 0
@@ -1129,6 +1178,8 @@ class DailyMarketTechnicalUniverseV4View(QWidget):
         self._manual_quality: _QualityReadResult | None = None
         self._quality_required = False
         self._lens_batch_success = False
+        self._latest_snapshot_success = False
+        self._screener_conditions_mounted = False
         self._source_clock: dict[str, object] | None = None
         self._source_cursor: str | None = None
         self._catalog_page: DailyMarketTechnicalUniverseV4CatalogPage | None = None
@@ -1251,7 +1302,7 @@ class DailyMarketTechnicalUniverseV4View(QWidget):
         root.addWidget(self.source_pins)
         root.addWidget(self.verified_pins)
 
-        filter_group = QGroupBox("全母體規則篩選與排序")
+        filter_group = self.filter_group = QGroupBox("條件與排序")
         filter_group.setObjectName("screenerAdvancedConditions")
         filter_layout = QGridLayout(filter_group)
         self.mode = QComboBox()
@@ -1484,6 +1535,39 @@ class DailyMarketTechnicalUniverseV4View(QWidget):
             self.produce_button.setToolTip("由每日研究入口提供明示 source／cohort／cutoff 請求後啟用。")
             self.resume_button.setToolTip("由每日研究入口提供原 source／cohort／cutoff 請求後啟用。")
 
+    def mount_screener_conditions(self, pane: QScrollArea) -> None:
+        """組裝自訂篩選時將本來源條件固定在左欄。"""
+        self._screener_conditions_mounted = True
+        self.filter_group.setObjectName("dailyMarketTechnicalV4NativeConditions")
+        self.filter_group.hide()
+        self.apply_button.hide()
+        self.apply_action_hint.hide()
+        populated = self.rule_filter_layout.count()
+        for index in range(populated):
+            item = self.rule_filter_layout.takeAt(0)
+            field = item.widget() if item is not None else None
+            if field is not None:
+                self.rule_filter_layout.addWidget(field, index // 2, index % 2)
+        form = QGroupBox("篩選條件")
+        layout = QFormLayout(form)
+        layout.setRowWrapPolicy(QFormLayout.RowWrapPolicy.WrapLongRows)
+        layout.setFieldGrowthPolicy(QFormLayout.FieldGrowthPolicy.AllNonFixedFieldsGrow)
+        self.stock_filter.setPlaceholderText("代號用逗號分隔，空白表示全部")
+        self.sort.setMinimumContentsLength(12)
+        self.sort.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
+        layout.addRow("股票代號", self.stock_filter)
+        layout.addRow("規則組合", self.mode)
+        layout.addRow(self.rule_filter_container)
+        layout.addRow("排序欄位", self.sort)
+        layout.addRow("排序方向", self.descending)
+        layout.addRow("每頁列數", self.page_size)
+        content = QWidget()
+        sidebar = QVBoxLayout(content)
+        sidebar.setContentsMargins(0, 0, 3, 0)
+        sidebar.addWidget(form)
+        sidebar.addStretch(1)
+        pane.setWidget(content)
+
     def resizeEvent(self, event) -> None:  # noqa: N802 - Qt override
         super().resizeEvent(event)
         direction = (
@@ -1556,7 +1640,7 @@ class DailyMarketTechnicalUniverseV4View(QWidget):
             if self._show_query_result(value):
                 self._current_entry = entry
 
-        config = TWStockConfig() if self._quality_required else None
+        config = (self._quality_config or TWStockConfig()) if self._quality_required else None
         calendar = (OfficialTradingCalendar(db_path=config.db_file, calendar_cache_path=config.official_calendar_cache_path)
                     if config is not None else None)
         self._start("嚴格核驗來源", lambda cancel_callback=None, _read_operation_cancellation_capability=None:
@@ -1568,6 +1652,35 @@ class DailyMarketTechnicalUniverseV4View(QWidget):
                         self.store_output_root, entry, cancel_callback=cancel_callback,
                         _read_operation_cancellation_capability=_read_operation_cancellation_capability,
                     ), apply)
+
+    def screener_load_latest_verified(self) -> bool:
+        """在背景唯讀核驗唯一最新快照，保留明選舊版本的入口。"""
+        if self._worker is not None or self._pending is not None or self._closing or not self._quality_required:
+            return False
+        if self.workflow_has_unapplied_query_changes():
+            self.status.setText("目前條件尚未套用，請先確認後再換快照。")
+            return False
+        config = self._quality_config or TWStockConfig()
+        calendar = OfficialTradingCalendar(db_path=config.db_file, calendar_cache_path=config.official_calendar_cache_path)
+        self._latest_snapshot_success = False
+
+        def apply(value: object) -> None:
+            entry, result = cast(tuple[DailyMarketTechnicalUniverseV4CatalogEntry, _QualityReadResult], value)
+            if self._apply_quality_result(result):
+                self._current_entry = entry
+                self._latest_snapshot_success = True
+
+        self._start(
+            "讀取最新保存快照",
+            lambda cancel_callback=None, _read_operation_cancellation_capability=None: _read_latest_quality_entry(
+                self.store_output_root, monthly_quality_database=config.db_file, calendar=calendar,
+                cancel_callback=cancel_callback,
+                _read_operation_cancellation_capability=_read_operation_cancellation_capability,
+            ),
+            apply,
+            kind="latest_snapshot",
+        )
+        return True
 
     def apply_query(self) -> None:
         if self._stock_filter_rejected_text == self.stock_filter.text():
@@ -1590,7 +1703,7 @@ class DailyMarketTechnicalUniverseV4View(QWidget):
         page_size = int(self.page_size.currentData())
         read_session = self._read_session
         if self._quality_required or self._lens_batch is not None or self._manual_quality is not None:
-            config = TWStockConfig()
+            config = self._quality_config or TWStockConfig()
             calendar = OfficialTradingCalendar(db_path=config.db_file, calendar_cache_path=config.official_calendar_cache_path)
             self._start("更新全域查詢", lambda cancel_callback=None, _read_operation_cancellation_capability=None:
                         _read_quality_query_page(
@@ -1892,7 +2005,7 @@ class DailyMarketTechnicalUniverseV4View(QWidget):
         self.table.horizontalScrollBar().setValue(origin.horizontal_scroll)
         return True
 
-    def screener_lens_prepare(self) -> bool:
+    def screener_lens_prepare(self, *, allow_online_probe: bool = True) -> bool:
         """僅在使用者按下一鍵查詢時啟動，沿已核 session 在背景計算。"""
         base, session = self._query, self._read_session
         if (base is None or session is None or self._worker is not None or self._pending is not None
@@ -1902,7 +2015,7 @@ class DailyMarketTechnicalUniverseV4View(QWidget):
         if base.receipt_status != "complete" or session.source_counts.pending_count:
             self.status.setText("來源尚未完整處理；不可彙整全部組合。")
             return False
-        config = TWStockConfig()
+        config = self._quality_config or TWStockConfig()
         calendar = OfficialTradingCalendar(db_path=config.db_file,
                                            calendar_cache_path=config.official_calendar_cache_path)
         logical_filter = self._logical_stock_filter(base)
@@ -1935,6 +2048,7 @@ class DailyMarketTechnicalUniverseV4View(QWidget):
                                      current_base=current_base, current_selected_code=current_selected_code,
                                      current_vertical_scroll=current_vertical_scroll,
                                      current_horizontal_scroll=current_horizontal_scroll,
+                                     allow_online_probe=allow_online_probe,
                                      cancel_callback=cancel_callback,
                                      _read_operation_cancellation_capability=_read_operation_cancellation_capability),
                     self._apply_lens_batch, kind="lens_batch")
@@ -2778,13 +2892,15 @@ class DailyMarketTechnicalUniverseV4View(QWidget):
 
     def _release(self, worker: TaskWorker) -> None:
         if self._worker is worker:
-            was_lens_batch = self._worker_kind == "lens_batch"
+            kind = self._worker_kind
             self._worker = None
             self._worker_kind = ""
             self.cancel_button.setEnabled(False)
             self._show_selected_metadata()
-            if was_lens_batch:
+            if kind == "lens_batch":
                 self.lensCacheSettled.emit(self._lens_batch_success, self.status.text())
+            elif kind == "latest_snapshot":
+                self.latestSnapshotSettled.emit(self._latest_snapshot_success, self.status.text())
         worker.deleteLater()
         if self._pending is not None and not self._closing:
             pending = self._pending
@@ -2793,13 +2909,16 @@ class DailyMarketTechnicalUniverseV4View(QWidget):
 
     def _show_worker_error(self, name: str, message: str) -> None:
         first_line = message.splitlines()[0] if message.splitlines() else "worker_error"
-        if name == "一鍵查詢各組合":
+        if name in {"一鍵查詢各組合", "讀取最新保存快照"}:
             explanations = {
-                "owner_t_plus_one_calendar_unknown": "無法核對下一交易日，請檢查官方日曆或網路。",
+                "owner_t_plus_one_calendar_unknown": "無法核對下一交易日，請檢查官方日曆。",
                 "owner_t_plus_one_not_yet_available": "尚未到下一交易日 09:00，請稍後再查。",
                 "owner_t_plus_one_source_not_trading_day": "來源日期不是已確認的交易日。",
             }
             first_line = next((text for code, text in explanations.items() if code in message), first_line)
+        if name == "讀取最新保存快照" and self._query is None:
+            self.status.setText(first_line)
+            return
         self.status.setText(f"{name}失敗：{first_line}；目前已核驗結果保留。")
 
     def _show_worker_cancelled(self, name: str) -> None:
@@ -3066,7 +3185,11 @@ class DailyMarketTechnicalUniverseV4View(QWidget):
             combo.setAccessibleName(f"{label_text}狀態篩選")
             for option_label, filter_id in _RULE_STATE_FILTER_OPTIONS:
                 combo.addItem(option_label, filter_id)
-            row, col = divmod(index, 2)
+            row, col = divmod(index, 1 if self._screener_conditions_mounted else 2)
+            if self._screener_conditions_mounted:
+                label.setWordWrap(True)
+                combo.setMinimumContentsLength(7)
+                combo.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
             self.rule_filter_layout.addWidget(label, row, col * 2)
             self.rule_filter_layout.addWidget(combo, row, col * 2 + 1)
             self._rule_filters[key] = combo

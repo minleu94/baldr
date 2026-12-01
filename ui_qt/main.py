@@ -1334,12 +1334,13 @@ class MainWindow(QMainWindow):
                 loading_timer.stop()
                 self._personal_h20_cancel_read_button.setEnabled(False)
                 self._personal_h20_loading_label.setText("尚未設定安全副本目錄；本次讀取未開始。")
-            reveal_status = getattr(self, "_ensure_personal_h20_loading_visible", None)
-            if callable(reveal_status):
-                reveal_status()
+                self._personal_h20_loading_label.hide()
             widget.summary_label.setText("尚未設定 H20 安全副本目錄；未開始讀取原來源。")
             return
         widget.setEnabled(False)
+        loading_label = getattr(self, "_personal_h20_loading_label", None)
+        if loading_label is not None:
+            loading_label.show()
         self._personal_h20_cancel_requested = False
         refresh_button = getattr(self, "_personal_h20_refresh_button", None)
         if refresh_button is not None:
@@ -2908,7 +2909,7 @@ class MainWindow(QMainWindow):
             }
             for definition in WORKSPACE_DEFINITIONS:
                 add_workspace(definition.key, workspace_instances[definition.key])
-            self.stock_lookup_landing = StockLookupLanding(self)
+            self.stock_lookup_landing = StockLookupLanding(self, embedded_search=False)
             add_workspace("stock_lookup", self.stock_lookup_landing)
             self.strategy_library_view = StrategyLibraryView(
                 version_service=self.strategy_version_service, parent=self,
@@ -2944,11 +2945,16 @@ class MainWindow(QMainWindow):
             timeline_page = QWidget(self)
             timeline_layout = QVBoxLayout(timeline_page)
             timeline_actions = QHBoxLayout()
-            for label, tab_key in (("手動筆記與編輯", "journal"), ("生命週期研究", "lifecycle")):
+            timeline_heading = QLabel("研究紀錄與覆盤", timeline_page)
+            timeline_heading.setProperty("role", "section-title")
+            timeline_actions.addWidget(timeline_heading)
+            timeline_actions.addStretch(1)
+            for label, tab_key in (("手動筆記與編輯 →", "journal"), ("生命週期研究 →", "lifecycle")):
                 button = QPushButton(label, timeline_page)
+                button.setObjectName(f"timelineLegacyAction_{tab_key}")
+                button.setProperty("variant", "secondary")
                 button.clicked.connect(lambda _checked=False, key=tab_key: self._open_timeline_legacy(key))
                 timeline_actions.addWidget(button)
-            timeline_actions.addStretch(1)
             timeline_layout.addLayout(timeline_actions)
             timeline_layout.addWidget(self.research_timeline_view, 1)
             add_workspace("research_timeline", timeline_page)
@@ -2964,13 +2970,17 @@ class MainWindow(QMainWindow):
             self.workspace_widgets = workspace_widgets
             self.tabs = workspace_stack
             self.product_shell = ProductShell(self, stock_directory=Path(self.config.meta_data_dir) / "companies.csv")
-            self.stock_lookup_landing.searchRequested.connect(self.product_shell.search_query)
             self.stock_lookup_landing.stockSelected.connect(self.product_shell._open_general_stock)
             self._refresh_stock_lookup_watchlist()
             market_tabs.currentChanged.connect(lambda _index: self.product_shell.market_section_changed())
             recommendation.result_source_tabs.currentChanged.connect(
                 lambda _index: self.product_shell.research_section_changed()
             )
+            screener_pages = getattr(self.unified_screener_workspace, "result_pages", None)
+            if screener_pages is not None:
+                screener_pages.currentChanged.connect(
+                    lambda _index: self.product_shell.research_section_changed()
+                )
             portfolio_section_signal = getattr(self.portfolio_view, "v2SectionChanged", None)
             if portfolio_section_signal is not None:
                 portfolio_section_signal.connect(self.product_shell.portfolio_section_changed)

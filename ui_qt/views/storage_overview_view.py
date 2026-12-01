@@ -4,6 +4,7 @@ from pathlib import Path
 from typing import Mapping
 
 from PySide6.QtCore import Qt
+from PySide6.QtGui import QFontMetrics
 from PySide6.QtWidgets import (
     QFrame,
     QGroupBox,
@@ -24,6 +25,22 @@ from ui_qt.theme import MIDNIGHT_ANALYST
 from ui_qt.workers.task_worker import TaskWorker
 
 
+class _DiskPathLabel(QLabel):
+    def __init__(self, full_text: str, parent: QWidget) -> None:
+        super().__init__(parent)
+        self._full_text = full_text
+        self.setAccessibleName(full_text)
+        self.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+        self.setMinimumWidth(115)
+        self.setMaximumWidth(330)
+
+    def resizeEvent(self, event) -> None:  # noqa: N802
+        super().resizeEvent(event)
+        self.setText(QFontMetrics(self.font()).elidedText(
+            self._full_text, Qt.TextElideMode.ElideMiddle, self.contentsRect().width()
+        ))
+
+
 class StorageOverviewView(QWidget):
     def __init__(self, roots: Mapping[str, Path], trial_root: Path | None = None,
                  parent=None, *, package_root: Path | None = None):
@@ -35,7 +52,7 @@ class StorageOverviewView(QWidget):
         self._loaded = False
         self._closing = False
 
-        layout = QVBoxLayout(self)
+        layout = self._inventory_layout = QVBoxLayout(self)
         layout.setContentsMargins(10, 10, 10, 10)
         layout.setSpacing(10)
 
@@ -103,7 +120,7 @@ class StorageOverviewView(QWidget):
         self.locations_table.setObjectName("storageLocationsTable")
         self.locations_table.setHorizontalHeaderLabels(("位置", "路徑", "磁碟總量 MiB", "磁碟可用 MiB", "狀態"))
         locations_layout.addWidget(self.locations_table)
-        layout.addWidget(self.locations_group, 1)
+        layout.addWidget(self.locations_group)
 
         self.artifacts_group = QGroupBox(
             "明示根內盤點項目｜大小完整度與保留狀態"
@@ -117,7 +134,8 @@ class StorageOverviewView(QWidget):
         self.artifacts_table.setObjectName("storageArtifactsTable")
         self.artifacts_table.setHorizontalHeaderLabels(("盤點項目", "已量測 MiB", "大小完整", "引用與保留狀態"))
         artifacts_layout.addWidget(self.artifacts_table)
-        layout.addWidget(self.artifacts_group, 1)
+        layout.addWidget(self.artifacts_group)
+        layout.addStretch(1)
 
         for table, widths in (
             (self.locations_table, (110, 280, 125, 125, 250)),
@@ -131,6 +149,7 @@ class StorageOverviewView(QWidget):
             table.horizontalHeader().setStretchLastSection(True)
             for column, width in enumerate(widths):
                 table.setColumnWidth(column, width)
+            table.hide()
 
     def refresh_if_needed(self) -> None:
         if not self._loaded:
@@ -143,7 +162,10 @@ class StorageOverviewView(QWidget):
                             package_root=self._package_root)
         self._worker = worker
         self.refresh_button.setEnabled(False)
-        self.status_label.setText("正在唯讀盤點；未檢查引用的版本一律保留。")
+        self.status_label.setText(
+            "正在唯讀盤點，畫面暫顯示上次結果。" if self._loaded
+            else "正在唯讀盤點；未檢查引用的版本一律保留。"
+        )
         worker.finished.connect(self._apply)
         worker.error.connect(lambda error: self.status_label.setText(
             f"盤點未完成：{self._inventory_target()}（{str(error).splitlines()[0]}）"))
@@ -181,14 +203,13 @@ class StorageOverviewView(QWidget):
             row_layout = QHBoxLayout(row)
             row_layout.setContentsMargins(6, 3, 6, 3)
             row_layout.setSpacing(8)
-            label = QLabel(f"{name}（{path}）", row)
-            label.setMinimumWidth(200)
-            label.setMaximumWidth(360)
+            label = _DiskPathLabel(f"{name}（{path}）", row)
             label.setToolTip(f"{path}（整顆磁碟可用空間；若與他列共用磁碟請勿跨列相加）")
             bar = QProgressBar(row)
             bar.setRange(0, 100)
             bar.setValue(used_pct)
-            bar.setFormat(f"已用 {used_pct}%｜可用 {self._mib(free)} / {self._mib(total)} MiB")
+            bar.setFormat(f"已用 {used_pct}%｜可用 {self._format_size(free)} / {self._format_size(total)}")
+            bar.setToolTip(bar.format())
             bar.setTextVisible(True)
             tone = MIDNIGHT_ANALYST.status_warning if used_pct >= 85 else MIDNIGHT_ANALYST.accent
             bar.setStyleSheet(
@@ -196,8 +217,8 @@ class StorageOverviewView(QWidget):
                 f"background: {MIDNIGHT_ANALYST.surface_1}; text-align: center; min-height: 18px; }}"
                 f"QProgressBar::chunk {{ background: {tone}; border-radius: 3px; }}"
             )
-            row_layout.addWidget(label)
-            row_layout.addWidget(bar, 1)
+            row_layout.addWidget(label, 1)
+            row_layout.addWidget(bar, 2)
             self._disk_bars_layout.addWidget(row)
             shown += 1
         self.disk_bars_container.setVisible(shown > 0)
@@ -208,19 +229,58 @@ class StorageOverviewView(QWidget):
         self._loaded = True
         self.locations_table.setRowCount(len(value.locations))
         for row, location in enumerate(value.locations):
-            cells = (location.name, location.path, self._mib(location.total_bytes), self._mib(location.free_bytes), location.status)
-            for column, text in enumerate(cells):
+            cells = (
+                location.name,
+                location.path,
+                self._mib(location.total_bytes),
+                self._mib(location.free_bytes),
+                location.status,
+            )
+            tooltips = (
+                location.name,
+                location.path,
+                self._format_size(location.total_bytes),
+                self._format_size(location.free_bytes),
+                location.status,
+            )
+            for column, (text, tip) in enumerate(zip(cells, tooltips)):
                 item = QTableWidgetItem(text)
-                item.setToolTip(text)
+                item.setToolTip(tip)
                 self.locations_table.setItem(row, column, item)
         self._render_disk_bars(value.locations)
         self.artifacts_table.setRowCount(len(value.artifacts))
         for row, artifact in enumerate(value.artifacts):
-            cells = (artifact.name, self._mib(artifact.measured_bytes), "是" if artifact.complete else "否／部分", artifact.status)
-            for column, text in enumerate(cells):
+            cells = (
+                artifact.name,
+                self._mib(artifact.measured_bytes),
+                "是" if artifact.complete else "否／部分",
+                artifact.status,
+            )
+            tooltips = (
+                artifact.name,
+                self._format_size(artifact.measured_bytes),
+                "是" if artifact.complete else "否／部分",
+                artifact.status,
+            )
+            for column, (text, tip) in enumerate(zip(cells, tooltips)):
                 item = QTableWidgetItem(text)
-                item.setToolTip(text)
+                item.setToolTip(tip)
                 self.artifacts_table.setItem(row, column, item)
+        for table, group in (
+            (self.locations_table, self.locations_group),
+            (self.artifacts_table, self.artifacts_group),
+        ):
+            has_rows = table.rowCount() > 0
+            table.setVisible(has_rows)
+            if has_rows:
+                table.resizeRowsToContents()
+                visible_rows = min(table.rowCount(), 6)
+                header_h = table.horizontalHeader().sizeHint().height()
+                rows_h = sum(table.rowHeight(r) for r in range(visible_rows))
+                table.setFixedHeight(header_h + rows_h + 2 * table.frameWidth()
+                                     + table.horizontalScrollBar().sizeHint().height())
+            self._inventory_layout.setStretchFactor(group, 0)
+        self._inventory_layout.setStretch(self._inventory_layout.count() - 1, 1)
         complete_count = sum(1 for item in value.artifacts if item.complete)
         self.locations_summary_label.setText(
             f"磁碟位置 {len(value.locations)} 個。每列容量是整顆磁碟的總量與可用量，不同位置若在同磁碟不可相加。"
@@ -244,6 +304,15 @@ class StorageOverviewView(QWidget):
     @staticmethod
     def _mib(value: int | None) -> str:
         return "未提供" if value is None else str(value // (1024 * 1024))
+
+    @staticmethod
+    def _format_size(value: int | None) -> str:
+        if value is None:
+            return "未提供"
+        mib = value / (1024 * 1024)
+        if mib >= 1024:
+            return f"{mib / 1024:.1f} GiB"
+        return f"{int(mib)} MiB"
 
     def request_close(self) -> bool:
         self._closing = True

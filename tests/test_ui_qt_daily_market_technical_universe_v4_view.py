@@ -86,6 +86,36 @@ def _entry_index(view: DailyMarketTechnicalUniverseV4View, status: str) -> int:
     return -1
 
 
+def test_latest_saved_source_verifies_unique_complete_entry_offline(monkeypatch, tmp_path):
+    older = SimpleNamespace(is_selectable=True, source_status="complete",
+                            metadata_state="metadata_unverified", decision_date=date(2020, 1, 2))
+    latest = SimpleNamespace(is_selectable=True, source_status="complete",
+                             metadata_state="metadata_unverified", decision_date=date(2020, 1, 3))
+    cancelled = SimpleNamespace(is_selectable=True, source_status="cancelled",
+                                metadata_state="metadata_unverified", decision_date=date(2020, 1, 6))
+    page = SimpleNamespace(scan_complete=True, has_more=False, rows=(latest, cancelled, older))
+    monkeypatch.setattr(universe_view_module, "DailyMarketTechnicalUniverseV4Catalog",
+                        lambda _root: SimpleNamespace(list_page=lambda **_kwargs: page))
+    read = []
+
+    def strict_verify(_root, entry, **kwargs):
+        read.append((entry, kwargs["allow_online_probe"]))
+        return "verified"
+
+    monkeypatch.setattr(universe_view_module, "_read_quality_entry_page", strict_verify)
+    kwargs = {"monthly_quality_database": tmp_path / "prices.db", "calendar": object()}
+    assert universe_view_module._read_latest_quality_entry(tmp_path, **kwargs) == (latest, "verified")
+    assert read == [(latest, False)]
+
+    page.rows = (*page.rows, SimpleNamespace(**latest.__dict__))
+    with pytest.raises(ValueError, match="多筆保存快照"):
+        universe_view_module._read_latest_quality_entry(tmp_path, **kwargs)
+    page.has_more = True
+    with pytest.raises(ValueError, match="無法確認最新版本"):
+        universe_view_module._read_latest_quality_entry(tmp_path, **kwargs)
+    assert read == [(latest, False)]
+
+
 def test_v4_result_actions_are_grouped_and_reflow_at_narrow_width(app: QApplication) -> None:
     view = DailyMarketTechnicalUniverseV4View(str(Path.cwd()))
     try:

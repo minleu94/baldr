@@ -5650,8 +5650,7 @@ class IndustryThemeMapView(QWidget):
         self._member_page_index = 0
         self._render_member_page()
         self.selected_theme_summary.setText(
-            "已載入此版本。可先選產業鏈縮小清單，再明選題材；未選前不顯示空白明細。"
-            "缺值維持未知，不補零。"
+            "可先選產業鏈縮小清單，再明選題材；缺值維持未知。"
         )
         self.selected_theme_summary.setToolTip("")
         self._refresh_member_action()
@@ -6049,7 +6048,10 @@ class IndustryThemeMapView(QWidget):
             0 < self.theme_filter.currentIndex() < len(self._theme_options)
             and self._theme_options[self.theme_filter.currentIndex()] is not None
         )
-        self.version_picker_help_label.setVisible(not available and not self._closed)
+        self.version_picker_help_label.setVisible(
+            not available and not self._closed and not self._busy
+            and not catalog_scanning and bool(self._catalog_entries)
+        )
         self.empty_version_status.setVisible(not available and not self._closed)
         show_empty_catalog_action = (
             not available
@@ -6098,11 +6100,11 @@ class IndustryThemeMapView(QWidget):
             and not self._busy and not self._closed and not catalog_scanning
         )
         if self._busy:
-            empty_status = "正在讀取所選版本；完成後才顯示題材與成員。"
+            empty_status = "正在讀取所選版本…"
         elif catalog_scanning:
             empty_status = "正在核驗版本庫清單，請稍候。"
         elif self._catalog_entries:
-            empty_status = f"找到 {len(self._catalog_entries)} 個可選版本；請在上方選擇並載入。"
+            empty_status = f"找到 {len(self._catalog_entries)} 個可選版本。"
         elif self._catalog_root is None:
             empty_status = "尚未設定題材版本庫。"
         elif not self._catalog_root.is_dir():

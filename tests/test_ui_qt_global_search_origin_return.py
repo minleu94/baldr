@@ -9,13 +9,14 @@ from types import SimpleNamespace
 import pytest
 
 pytest.importorskip("PySide6")
-from PySide6.QtWidgets import QApplication, QWidget
+from PySide6.QtWidgets import QApplication, QPushButton, QWidget
 
 from app_module.research_session import ResearchStockContextDTO
 from app_module.stock_search_directory import StockSearchEntry
 from ui_qt.main_window_coordinator import ROUTE_BY_ID
 from ui_qt.main import MainWindow
 from ui_qt.v2_shell import ProductShell
+from ui_qt.views.stock_lookup_landing import StockLookupLanding
 
 
 class _Navigation:
@@ -112,6 +113,29 @@ def test_general_global_search_returns_to_exact_origin_route(app: QApplication, 
     shell.deleteLater()
     host.deleteLater()
     app.processEvents()
+
+
+def test_lookup_card_starts_general_report_and_returns_to_lookup_while_prior_read_is_busy(app: QApplication) -> None:
+    host = _Host("lookup")
+    shell = ProductShell(host)
+    host.shell = shell
+    host.stock_research_workspace.is_busy = lambda: True
+    host.stock_research_workspace.general_lookup_blocked = lambda: False
+    landing = StockLookupLanding(embedded_search=False)
+    landing.record_recent_query("2382", "廣達")
+    landing.stockSelected.connect(shell._open_general_stock)
+    shell.activate_route("lookup")
+
+    recent = next(button for button in landing.recent_card.findChildren(QPushButton) if "2382" in button.text())
+    recent.click()
+
+    assert host.current_workspace is host.workspace_widgets["stock_research"]
+    assert host.stock_research_workspace.report_view.context.stock_code == "2382"
+    shell.return_to_source()
+    assert shell.route_id == "lookup"
+    assert host.current_workspace is host.workspace_widgets["stock_lookup"]
+    landing.close()
+    host.close()
 
 
 def test_global_search_merges_exact_code_and_directory_and_labels_loaded_theme_version(

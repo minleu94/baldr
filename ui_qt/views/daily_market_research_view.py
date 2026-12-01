@@ -247,7 +247,9 @@ class DailyMarketResearchView(QWidget):
                     production_factory = None
                 self.technical_universe_view = DailyMarketTechnicalUniverseV4View(
                     store_root, self,
-                    production_request_factory=production_factory)
+                    production_request_factory=production_factory,
+                    quality_config=config if isinstance(config, TWStockConfig) else None,
+                )
                 if external_read_only:
                     self.technical_universe_view.produce_button.setToolTip(
                         "目前瀏覽明示的外部保存來源；此入口唯讀，不在來源目錄產製或續跑研究。")

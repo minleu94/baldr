@@ -10,7 +10,7 @@ import pytest
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from PySide6.QtCore import QCoreApplication, QEvent, Qt
-from PySide6.QtWidgets import QApplication, QLabel, QPushButton, QToolButton
+from PySide6.QtWidgets import QApplication, QPushButton, QToolButton
 from shiboken6 import isValid
 
 from ui_qt.views.research_console_view import ResearchConsoleView
@@ -117,9 +117,9 @@ def test_home_is_status_and_next_action_landing_page() -> None:
         assert "我的投資 → 研究紀錄與覆盤" in view.advice_history_hint.text()
 
         assert view.home_theme_summary_label.text().startswith("尚未載入題材研究版本")
-        assert "候選資料尚未載入" in " ".join(
-            label.text() for label in view.home_candidate_preview.findChildren(QLabel)
-        )
+        assert view.home_candidate_preview.isHidden()
+        assert view.home_candidate_action_reason.isVisible()
+        assert "候選資料尚未載入" in view.home_candidate_action_reason.text()
         assert "不是按鈕" in view.guided_priority_status_badges["candidates"].accessibleDescription()
         assert view.home_research_evidence_button.isEnabled()
         assert view.home_advanced_button.isEnabled()

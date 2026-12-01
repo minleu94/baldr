@@ -156,6 +156,7 @@ class WatchlistProductLayout(QObject):
         if section == "comparison":
             self.main_splitter.hide()
             self.comparison_panel.show()
+            self.section_status.show()
             self.section_status.setText(
                 "此處可開啟所選研究保存時的來源內比較；尚不支援另外建立或編輯獨立比較清單。"
             )
@@ -163,6 +164,7 @@ class WatchlistProductLayout(QObject):
             return True
 
         self.comparison_panel.hide()
+        self.section_status.setVisible(section != "pure_self")
         self.main_splitter.show()
         if section == "saved_codes":
             self.candidate_panel.hide()
@@ -177,8 +179,6 @@ class WatchlistProductLayout(QObject):
 
         self.candidate_panel.show()
         self.saved_codes_panel.hide()
-        if self.preview_panel is not None:
-            self.preview_panel.show()
         if section == "pure_self":
             self.section_status.setText(
                 "顯示手動加入的股票；可新增、移除或開啟個股研究。"

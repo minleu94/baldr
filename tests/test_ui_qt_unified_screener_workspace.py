@@ -6,7 +6,8 @@ from types import SimpleNamespace
 from pathlib import Path
 
 import pytest
-from PySide6.QtCore import QSize, Qt, Signal
+from PySide6.QtCore import QPoint, QSize, Qt, Signal
+from PySide6.QtTest import QTest
 from PySide6.QtWidgets import (
     QApplication,
     QBoxLayout,
@@ -139,8 +140,8 @@ def _workspace(qtbot, *, daily_list=None):
     return host, workspace, (saved, daily, nested, price, snapshot, official, composite, h20)
 
 
-@pytest.mark.parametrize("count", (0, 1))
-def test_daily_list_is_automatic_and_custom_queries_remain_explicit(qtbot, tmp_path, monkeypatch, count):
+@pytest.mark.parametrize(("count", "use_previous"), ((0, False), (1, False), (1, True)))
+def test_daily_list_is_automatic_and_custom_queries_remain_explicit(qtbot, tmp_path, monkeypatch, count, use_previous):
     from app_module.recommendation.composition import build_recommendation_composition
     from app_module.scheduled_recommendation_status import read_daily_scheduled_recommendation
     from tests.test_r012_recommendation_artifact_persistence import _TmpConfig
@@ -153,8 +154,15 @@ def test_daily_list_is_automatic_and_custom_queries_remain_explicit(qtbot, tmp_p
     _write_status(root, result_id=result_id, decision_date=day.isoformat(), recommendations_count=count)
     execution = _execution(result_id, empty=(count == 0))
     build_recommendation_composition(_TmpConfig(root)).save_service.save_execution(execution, label="隔離測試")
-    monkeypatch.setattr(daily_list_module, "read_daily_scheduled_recommendation",
-                        lambda output_root: read_daily_scheduled_recommendation(output_root, today=day))
+    issue = "2026-09-24 的每日排程未能發布名單。官方交易日曆未通過核驗。"
+
+    def read_daily(output_root):
+        result = read_daily_scheduled_recommendation(output_root, today=day)
+        if use_previous:
+            return replace(result, today=date(2026, 9, 24), latest_issue=issue, diagnostic="calendar_failed")
+        return result
+
+    monkeypatch.setattr(daily_list_module, "read_daily_scheduled_recommendation", read_daily)
     daily_list = daily_list_module.DailyRecommendationList(root)
     host, workspace, pages = _workspace(qtbot, daily_list=daily_list)
     opened = []
@@ -177,9 +185,31 @@ def test_daily_list_is_automatic_and_custom_queries_remain_explicit(qtbot, tmp_p
     assert daily_list.reload_button.isEnabled()
     assert f"{count} 檔入選" in daily_list.status.text()
     assert daily_list.table.isVisible() == bool(count)
+    assert daily_list._status_detail.isVisible() is use_previous
     if count:
         assert daily_list.table.model().rowCount() == count
         assert daily_list.table.model().index(0, 0).data() == "2330"
+        assert daily_list.table.mapTo(host.main_splitter, QPoint()).y() < 190
+    if use_previous:
+        host.main_splitter.resize(760, 420)
+        app.processEvents()
+        summary = daily_list.status.text()
+        assert "決策日 2026-09-23" in summary and "行情日 2026-09-23" in summary
+        assert daily_list._status_badge.text() == "前次成功名單"
+        assert daily_list._status_detail.text() == issue
+        assert daily_list._status_detail.toolTip() == "calendar_failed"
+        for label in (daily_list.status, daily_list._status_detail):
+            assert label.height() >= label.heightForWidth(label.width())
+        assert daily_list.table.mapTo(host.main_splitter, QPoint()).y() < 210
+        viewport = daily_list.table.viewport()
+        assert viewport.visibleRegion().boundingRect().height() == viewport.height()
+        host.open_saved_recommendation_result = lambda _value: False
+        host.result_status_label = QLabel("已保存結果正在讀取。")
+        daily_list.open_result_button.click()
+        assert daily_list.status.text() == summary
+        assert issue in daily_list._status_detail.text()
+        assert "已保存結果正在讀取。" in daily_list._status_detail.text()
+        host.open_saved_recommendation_result = open_saved
     daily_list.open_result_button.click()
     assert opened == [result_id]
     assert workspace.result_pages.currentWidget() is workspace.scroll
@@ -2643,4 +2673,91 @@ def test_phase1_phase2_flexible_splitters_catalog_drawer_and_compact_chrome(qtbo
         QApplication.processEvents()
         assert view.query_controls_toggle.isChecked()
 
+
+@pytest.mark.parametrize("width", [670, 1200])
+def test_four_tab_navigation_and_ml_placeholder_slot(qtbot, tmp_path, width):
+    from ui_qt.views.daily_recommendation_list import DailyRecommendationList
+
+    daily_list = DailyRecommendationList(tmp_path)
+    host, workspace, _pages = _workspace(qtbot, daily_list=daily_list)
+    host.main_splitter.resize(width, 720)
+    host.main_splitter.show()
+    QApplication.processEvents()
+
+    assert daily_list._engine_badge.text() == "純規則引擎"
+    assert workspace._daily_list_button.isChecked()
+
+    QTest.mouseClick(workspace._strategy_research_button, Qt.MouseButton.LeftButton)
+    QApplication.processEvents()
+    assert host.config_scroll.isVisible()
+    assert workspace._strategy_research_button.isChecked()
+
+    assert workspace._ml_research_button.visibleRegion().contains(workspace._ml_research_button.rect().center())
+    QTest.mouseClick(workspace._ml_research_button, Qt.MouseButton.LeftButton)
+    QApplication.processEvents()
+    assert workspace._ml_research_button.isChecked()
+    assert workspace._daily_navigation.isVisible()
+    assert workspace.result_pages.currentWidget() is workspace._ml_placeholder_panel
+    assert "純規則排序" in workspace._ml_placeholder_panel.body_label.text()
+    assert not host.config_scroll.isVisible()
+
+    workspace._custom_screener_button.click()
+    QApplication.processEvents()
+    assert workspace._custom_screener_button.isChecked()
+    assert workspace._inline_source_toolbar.isVisible()
+    assert not workspace.combined_panel.table.isVisible()
+    assert not host.config_scroll.isVisible()
+
+    # 由實驗室進入 ML 也要顯示同一個無來源畫面。
+    assert not workspace.set_ml_mode(True)
+    assert workspace.result_pages.currentWidget() is workspace._ml_placeholder_panel
+    assert not host.config_scroll.isVisible()
+    assert workspace.set_ml_mode(False)
+    assert workspace._custom_screener_button.isChecked()
+
+    h20 = _pages[-1]
+    host.result_source_tabs.addTab(h20, "ML 研究")
+    workspace.sync_sources()
+    workspace._ml_research_button.click()
+    assert workspace.result_pages.currentWidget() is workspace.scroll
+    assert host.result_source_tabs.currentWidget() is h20
+    workspace._daily_list_button.click()
+    assert workspace.result_pages.currentWidget() is daily_list
+    assert workspace._daily_list_button.isChecked()
+    host.main_splitter.close()
+
+
+@pytest.mark.parametrize("width", [540, 1120])
+def test_product_source_switch_and_statistics_stay_in_the_page(qtbot, tmp_path, width):
+    host, workspace, pages = _workspace(qtbot, daily_list=daily_list_module.DailyRecommendationList(tmp_path))
+    host.main_splitter.resize(width, 720)
+    host.main_splitter.show()
+    QApplication.processEvents()
+
+    workspace._custom_screener_button.click()
+    assert workspace.drawer is None
+    assert all(button.isVisible() for button in workspace._inline_source_buttons.values())
+    assert all(button.visibleRegion().boundingRect().width() == button.width()
+               for button in workspace._inline_source_buttons.values())
+    workspace._more_inline_sources.click()
+    QApplication.processEvents()
+    assert workspace.combo.isVisible()
+    official = pages[5]
+    entry = next(item for item in workspace._sources if item.widget is official)
+    workspace.combo.setCurrentIndex(workspace.combo.findData(entry.key))
+    assert workspace.result_pages.currentWidget() is workspace.scroll
+    assert host.result_source_tabs.currentWidget() is official
+    assert host.config_scroll.isHidden()
+    workspace.context_header.funnel_button.click()
+    QApplication.processEvents()
+    assert workspace.funnel_details.isVisible()
+    assert workspace.result_pages.isVisible()
+    assert workspace.funnel_details.mapTo(workspace._screener_right_panel, QPoint()).y() < (
+        workspace.result_pages.mapTo(workspace._screener_right_panel, QPoint()).y()
+    )
+    workspace._strategy_research_button.click()
+    workspace._custom_screener_button.click()
+    assert host.result_source_tabs.currentWidget() is official
+    assert not workspace.funnel_details.isVisible()
+    host.main_splitter.close()
 

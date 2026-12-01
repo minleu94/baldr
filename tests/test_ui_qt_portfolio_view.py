@@ -848,6 +848,20 @@ def test_portfolio_position_without_mark_price_does_not_borrow_snapshot_date(tmp
     view.close()
 
 
+def test_portfolio_inspector_does_not_verify_pnl_using_another_quote(tmp_path):
+    service, _calls = _manual_2382_service(tmp_path, date(2026, 10, 2))
+    service.positions[0].quote_data_date = None
+    service.positions[0].quote_freshness_status = "current"
+    view = make_portfolio_view(tmp_path, portfolio_service=service)
+    assert view.select_stock("2382")
+
+    assert "2026-10-02" in view.lbl_mon_current_price.text()
+    assert "資料日未知" in view.inspector_freshness_badge.text()
+    assert view.inspector_pnl_value.text() == "未實現（毛額）：未知（報價日期未核實）"
+    assert "原始未核實參考值" in view.inspector_pnl_value.toolTip()
+    view.close()
+
+
 def test_portfolio_position_table_keeps_future_quote_rejected_status_from_dto(tmp_path):
     service, _calls = _manual_2382_service(tmp_path, date(2026, 10, 2))
     service.positions[0].quote_data_date = "2026-10-06"
@@ -2369,18 +2383,16 @@ def test_v2_paper_identity_banner_uses_text_and_routes_back_to_manual(tmp_path):
     assert view._current_v2_section == "paper"
     assert view.portfolio_v2_identity_banner.isHidden() is False
     paper_text = view.portfolio_v2_identity_banner.text()
-    assert paper_text == "Paper 模擬｜不會下單。"
+    assert "Paper 模擬" in paper_text
+    assert "不會下單" in paper_text
     assert "🧪" not in paper_text
-    assert "2px dashed" in view.portfolio_v2_identity_banner.styleSheet()
 
     assert view.select_v2_section("positions") is True
     assert view.portfolio_account_selector.currentData() == "manual"
     assert view._current_v2_section == "positions"
-    assert view.portfolio_v2_identity_banner.isHidden() is False
-    assert view.portfolio_v2_identity_banner.text() == (
-        "手動紀錄持倉，未與券商同步"
-    )
-    assert "2px dashed" not in view.portfolio_v2_identity_banner.styleSheet()
+    assert view.portfolio_v2_identity_banner.isHidden()
+    assert not view.account_basis_pill.isHidden()
+    assert "未同步券商" in view.account_basis_pill.text()
 
 
 def test_portfolio_stress_history_is_read_only_when_not_configured(tmp_path):

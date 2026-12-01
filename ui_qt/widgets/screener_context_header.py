@@ -81,10 +81,7 @@ class ScreenerContextHeader(QFrame):
         self.buttons = (self.source_button, self.conditions_button, self.funnel_button, self.query_button)
         for button, name in zip(self.buttons, ("source", "conditions", "funnel", "query")):
             button.setObjectName(f"screenerHeader_{name}")
-            button.setStyleSheet("padding: 2px 4px; min-height: 0px;")
-            button.setFixedHeight(max(28, button.fontMetrics().height() + 6))
-            button.setMinimumWidth(0)
-            button.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+            self._size_action(button)
         self.source_button.clicked.connect(lambda: self.panel_requested.emit("source"))
         self.conditions_button.clicked.connect(lambda: self.panel_requested.emit("conditions"))
         self.funnel_button.clicked.connect(lambda: self.panel_requested.emit("funnel"))
@@ -92,7 +89,20 @@ class ScreenerContextHeader(QFrame):
         root.addLayout(self.actions)
         self._columns = 0
         self._summary_columns = 0
+        self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
         self._reflow(800)
+
+    def add_action(self, button: QPushButton) -> None:
+        self._size_action(button)
+        self.buttons = (*self.buttons, button)
+        self._columns = 0
+        self._reflow(self.width())
+
+    @staticmethod
+    def _size_action(button: QPushButton) -> None:
+        button.setStyleSheet("padding: 2px 4px; min-height: 0px;")
+        button.setFixedHeight(max(28, button.fontMetrics().height() + 6))
+        button.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
 
     def set_status(
         self, *, source: str, decision_date: str | None, data_date: str | None,
@@ -113,8 +123,9 @@ class ScreenerContextHeader(QFrame):
         self.notice_label.set_full_text(f"篩選用，非推薦｜{warning}", f"{short_warning}｜非推薦")
 
     def _reflow(self, width: int) -> None:
-        # 窄窗也保留兩行摘要及一排動作；過長資訊可由原文字提示核對。
-        columns = 4
+        # 視窗過窄時動作換列，摘要仍保持可預期的兩行。
+        required = sum(button.minimumSizeHint().width() + 4 for button in self.buttons)
+        columns = len(self.buttons) if width >= required + 12 else 2
         summary_columns = 2
         if columns == self._columns and summary_columns == self._summary_columns:
             return
@@ -136,10 +147,7 @@ class ScreenerContextHeader(QFrame):
             self.actions.takeAt(0)
         for index, button in enumerate(self.buttons):
             self.actions.addWidget(button, index // columns, index % columns)
-        rows = 1 if columns == 4 else 2
-        line_height = max(self.fontMetrics().height(), 14)
-        summary_lines = 2 if summary_columns == 2 else 4
-        self.setFixedHeight(14 + summary_lines * line_height + rows * max(28, self.query_button.sizeHint().height()) + (rows - 1) * 4)
+        self.updateGeometry()
 
     def resizeEvent(self, event: QResizeEvent) -> None:  # noqa: N802
         super().resizeEvent(event)

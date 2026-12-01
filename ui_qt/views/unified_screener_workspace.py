@@ -34,7 +34,7 @@ from ui_qt.widgets.layout_helpers import (
     bind_scroll_area_viewport_width,
     create_more_actions_button,
 )
-from ui_qt.widgets.theme_widgets import CollapsibleSectionPanel
+from ui_qt.widgets.theme_widgets import CollapsibleSectionPanel, EmptyStatePanel
 from ui_qt.widgets.screener_lens_rail import ScreenerLensItem, ScreenerLensRail
 from ui_qt.widgets.screener_context_header import ScreenerContextHeader
 from ui_qt.widgets.screener_drawer import ScreenerDrawer
@@ -953,10 +953,12 @@ class UnifiedScreenerWorkspace:
             QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Ignored
         )
         self.splitter.replaceWidget(index, self.host)
+        if daily_list is not None:
+            self.splitter.setCollapsible(index, False)
         self.result_pages = QStackedWidget()
         self.result_pages.setObjectName("unifiedScreenerResultPages")
         self.result_pages.addWidget(self.scroll)
-        self.combined_panel = ScreenerCombinedPanel()
+        self.combined_panel = ScreenerCombinedPanel(inline_screen=daily_list is not None)
         self.combined_panel.lens_requested.connect(self._select_lens)
         self.combined_panel.prepare_requested.connect(self._prepare_combined_lenses)
         self.combined_panel.source_setup_requested.connect(self._open_source_from_combined)
@@ -982,7 +984,7 @@ class UnifiedScreenerWorkspace:
         self._workspace_body_layout.addWidget(self._screener_left_panel, 0)
         self._lens_selected_key = "all"
         self.result_pages.setCurrentWidget(self.combined_panel)
-        self.lens_rail = ScreenerLensRail()
+        self.lens_rail = ScreenerLensRail(show_secondary_actions=daily_list is None)
         self.lens_rail.lens_requested.connect(self._select_lens)
         self.lens_rail.custom_requested.connect(lambda: self._toggle_drawer("conditions"))
         self._lens_content = QWidget()
@@ -990,40 +992,39 @@ class UnifiedScreenerWorkspace:
         self._lens_content_layout = QBoxLayout(QBoxLayout.Direction.LeftToRight, self._lens_content)
         self._lens_content_layout.setContentsMargins(0, 0, 0, 0)
         self._lens_content_layout.setSpacing(6)
-        self._lens_content_layout.addWidget(self.lens_rail, 0)
-        self._lens_content_layout.addWidget(self._screener_right_panel, 1)
         self._workspace_body_layout.addWidget(self._lens_content, 1)
         layout.addWidget(self._workspace_body, 1)
         self.context_header = ScreenerContextHeader()
         self.context_header.panel_requested.connect(self._toggle_drawer)
         self.context_header.query_requested.connect(self._explicit_requery)
         layout.insertWidget(0, self.context_header)
-        self.drawer = ScreenerDrawer(self.host)
+        self.drawer: ScreenerDrawer | None = None
         self._drawer_condition_source: QWidget | None = None
-        self.drawer.closed.connect(self._on_drawer_closed)
         layout.removeWidget(self.entry_guidance)
-        self.drawer.source_layout.addWidget(self.entry_guidance)
         layout.removeItem(self.source_routes)
         self.source_routes.setParent(None)
-        self.drawer.source_layout.addLayout(self.source_routes)
         for widget in (self.workflow_compact_bar, self.workflow_panel, self.workflow_collapse_button):
             layout.removeWidget(widget)
-            self.drawer.source_layout.addWidget(widget)
+            widget.hide()
         self._workspace_body_layout.removeWidget(self._screener_left_panel)
-        self.drawer.source_layout.addWidget(self._screener_left_panel)
-        right_panel_layout.removeWidget(self.funnel_details)
-        self.drawer.funnel_layout.addWidget(self.funnel_details)
         self.research_scope.hide()
         self.inline_funnel_host.hide()
-        self._drawer_fallback = QLabel("目前來源沒有可移入抽屜的條件控制；請返回來源頁設定。")
-        self._drawer_fallback.setWordWrap(True)
-        self.drawer.conditions_layout.addWidget(self._drawer_fallback)
-        self._drawer_fallback.hide()
-        self._drawer_fallback_button = QPushButton("前往來源條件區")
-        self._drawer_fallback_button.clicked.connect(self._open_original_conditions)
-        self.drawer.conditions_layout.addWidget(self._drawer_fallback_button)
-        self._drawer_fallback_button.hide()
-        self._drawer_return_focus: QWidget = self.context_header.source_button
+        if daily_list is None:
+            self._lens_content_layout.addWidget(self.lens_rail)
+            self._lens_content_layout.addWidget(self._screener_right_panel, 1)
+            right_panel_layout.removeWidget(self.funnel_details)
+            self._build_legacy_drawer()
+        else:
+            # 舊流程控件保留給原操作、可用性與來源狀態，正常入口只顯示一次。
+            legacy_controls = QWidget(self.host)
+            legacy_layout = QVBoxLayout(legacy_controls)
+            legacy_layout.addWidget(self.entry_guidance)
+            legacy_layout.addLayout(self.source_routes)
+            for widget in (self.workflow_compact_bar, self.workflow_panel, self.workflow_collapse_button,
+                           self._screener_left_panel):
+                legacy_layout.addWidget(widget)
+            legacy_controls.hide()
+            self._build_inline_screen(layout)
         self._wide_two_column_active: bool | None = None
         self._arranging_host_controls = False
         bind_scroll_area_viewport_width(self.scroll, self.tabs)
@@ -1033,6 +1034,11 @@ class UnifiedScreenerWorkspace:
         self._source_by_key: dict[str, _Source] = {}
         self._connected_inner_tabs: set[int] = set()
         self._active_key: str | None = None
+        self._last_custom_key: str | None = None
+        self._last_custom_lens = "all"
+        self._changing_source = False
+        self._auto_snapshot_requested = False
+        self._latest_read_source: QWidget | None = None
         self._compact_result_key: tuple[str, str | None, str | None] | None = None
         self._connected_operation_signals: set[int] = set()
         self._connected_preview_sources: WeakSet[QWidget] = WeakSet()
@@ -1079,15 +1085,42 @@ class UnifiedScreenerWorkspace:
         self.sync_sources()
         if daily_list is not None:
             self.result_pages.addWidget(daily_list)
-            self._daily_navigation = QWidget()
+            self._daily_navigation = QFrame()
             self._daily_navigation.setObjectName("dailyRecommendationNavigation")
             self._daily_navigation.setStyleSheet(
-                "QWidget#dailyRecommendationNavigation QPushButton:checked {"
-                f"border: 1px solid {MIDNIGHT_ANALYST.accent}; color: {MIDNIGHT_ANALYST.accent};"
-                "font-weight: bold; }"
+                "#dailyRecommendationNavigation {"
+                f"background: {MIDNIGHT_ANALYST.surface_1};"
+                f"border: 1px solid {MIDNIGHT_ANALYST.border};"
+                f"border-radius: {MIDNIGHT_ANALYST.radius_panel}px;"
+                "}"
+                "#dailyRecommendationNavigation QPushButton {"
+                "background: transparent;"
+                "border: 1px solid transparent;"
+                f"color: {MIDNIGHT_ANALYST.text_secondary};"
+                "padding: 2px 12px;"
+                "min-height: 24px;"
+                "border-radius: 6px;"
+                "font-weight: 600;"
+                "}"
+                "#dailyRecommendationNavigation QPushButton:hover {"
+                f"background: {MIDNIGHT_ANALYST.surface_2};"
+                f"color: {MIDNIGHT_ANALYST.text_primary};"
+                "}"
+                "#dailyRecommendationNavigation QPushButton:checked {"
+                f"background: {MIDNIGHT_ANALYST.surface_3};"
+                f"border: 1px solid {MIDNIGHT_ANALYST.accent};"
+                f"color: {MIDNIGHT_ANALYST.accent_hover};"
+                "font-weight: 700;"
+                "}"
+                "#dailyRecommendationNavigation QPushButton:focus {"
+                f"border-color: {MIDNIGHT_ANALYST.accent_hover};"
+                "}"
             )
-            navigation_layout = QHBoxLayout(self._daily_navigation)
-            navigation_layout.setContentsMargins(0, 0, 0, 0)
+            navigation_layout = QGridLayout(self._daily_navigation)
+            navigation_layout.setContentsMargins(4, 2, 4, 2)
+            navigation_layout.setSpacing(6)
+            self._daily_tab_grid = navigation_layout
+            self._daily_tab_columns = 0
             self._daily_list_button = QPushButton("每日推薦")
             self._daily_list_button.setCheckable(True)
             self._daily_list_button.clicked.connect(self._show_daily_recommendations)
@@ -1097,10 +1130,25 @@ class UnifiedScreenerWorkspace:
             self._strategy_research_button = QPushButton("策略研究")
             self._strategy_research_button.setCheckable(True)
             self._strategy_research_button.clicked.connect(self.show_saved_research)
-            for button in (self._daily_list_button, self._custom_screener_button, self._strategy_research_button):
-                navigation_layout.addWidget(button)
-            navigation_layout.addStretch(1)
+            self._ml_research_button = QPushButton("ML 模型觀測")
+            self._ml_research_button.setObjectName("unifiedScreenerMlTabButton")
+            self._ml_research_button.setCheckable(True)
+            self._ml_research_button.clicked.connect(self._show_ml_observation)
+            self._daily_tabs = (
+                self._daily_list_button,
+                self._custom_screener_button,
+                self._strategy_research_button,
+                self._ml_research_button,
+            )
+            self._arrange_daily_tabs(initial_width)
             layout.insertWidget(0, self._daily_navigation)
+            self._ml_placeholder_panel = EmptyStatePanel(
+                "等待可比較的模型結果",
+                "每日推薦目前採純規則排序。要評估模型是否有增益，須先用相同候選名單與樣本外資料驗證。\n"
+                "此頁預留同日排名對照、預測校準與結果追蹤。",
+            )
+            self._ml_placeholder_panel.setObjectName("unifiedScreenerMlPlaceholder")
+            self.result_pages.addWidget(self._ml_placeholder_panel)
             daily_list.openResultRequested.connect(self._open_daily_result)
             self.result_pages.currentChanged.connect(self._sync_daily_navigation)
             self._show_daily_recommendations()
@@ -1119,50 +1167,221 @@ class UnifiedScreenerWorkspace:
             if callable(updater):
                 updater()
 
+    def _build_legacy_drawer(self) -> None:
+        drawer = ScreenerDrawer(self.host)
+        self.drawer = drawer
+        drawer.closed.connect(self._on_drawer_closed)
+        drawer.source_layout.addWidget(self.entry_guidance)
+        drawer.source_layout.addLayout(self.source_routes)
+        for widget in (self.workflow_compact_bar, self.workflow_panel, self.workflow_collapse_button,
+                       self._screener_left_panel):
+            drawer.source_layout.addWidget(widget)
+        drawer.funnel_layout.addWidget(self.funnel_details)
+        self._drawer_fallback = QLabel("目前來源沒有可移入抽屜的條件控制；請返回來源頁設定。")
+        self._drawer_fallback.setWordWrap(True)
+        drawer.conditions_layout.addWidget(self._drawer_fallback)
+        self._drawer_fallback.hide()
+        self._drawer_fallback_button = QPushButton("前往來源條件區")
+        self._drawer_fallback_button.clicked.connect(self._open_original_conditions)
+        drawer.conditions_layout.addWidget(self._drawer_fallback_button)
+        self._drawer_fallback_button.hide()
+        self._drawer_return_focus: QWidget = self.context_header.source_button
+
+    def _build_inline_screen(self, host_layout: QVBoxLayout) -> None:
+        self._inline_source_toolbar = QWidget(self.host)
+        self._inline_source_toolbar.setObjectName("unifiedScreenerInlineSources")
+        toolbar = QVBoxLayout(self._inline_source_toolbar)
+        toolbar.setContentsMargins(6, 0, 6, 0)
+        toolbar.setSpacing(4)
+        self._inline_source_grid = QGridLayout()
+        self._inline_source_grid.setSpacing(4)
+        self._inline_source_buttons: dict[str, QPushButton] = {}
+        for key, label in (
+            ("technical", "技術規則"),
+            ("official_technical_revenue", "月營收研究"),
+            ("official_technical_price", "股價條件研究"),
+        ):
+            button = QPushButton(label)
+            button.setObjectName(f"unifiedScreenerDirectSource_{key}")
+            button.setCheckable(True)
+            button.clicked.connect(lambda _checked=False, route=key: self._pick_inline_source(route))
+            self._inline_source_buttons[key] = button
+        self._more_inline_sources = QPushButton("其他來源")
+        self._more_inline_sources.setCheckable(True)
+        self._more_inline_sources.toggled.connect(self.more_source_options.setVisible)
+        self._inline_source_grid.addWidget(self._more_inline_sources, 0, 3)
+        toolbar.addLayout(self._inline_source_grid)
+        self.more_source_options.set_collapsed(False)
+        self.more_source_options.toggle_button.hide()
+        self.more_source_options.title_label.hide()
+        self.source_selector_label.hide()
+        self.source_usage_label.hide()
+        self.more_source_options.hide()
+        toolbar.addWidget(self.more_source_options)
+        host_layout.insertWidget(0, self._inline_source_toolbar)
+        self._latest_snapshot_button = QPushButton("載入最新快照")
+        self._latest_snapshot_button.setObjectName("unifiedScreenerLatestSnapshot")
+        self._latest_snapshot_button.clicked.connect(self._read_latest_technical_snapshot)
+        self.context_header.source_button.setText("選擇／核驗快照")
+        self.context_header.conditions_button.setText("篩選條件")
+        self.context_header.funnel_button.setText("篩選統計")
+        self.context_header.query_button.setText("套用條件")
+        self.context_header.add_action(self._latest_snapshot_button)
+        self.funnel_details.hide()
+        self.funnel_details.set_collapsed(False)
+        self.funnel_details.toggle_button.hide()
+        self.funnel_details.title_label.setText("篩選統計與條件分布")
+
+        self._inline_splitter = QSplitter(Qt.Orientation.Horizontal)
+        self._inline_splitter.setObjectName("unifiedScreenerInlineSplitter")
+        self._inline_sidebar = QWidget()
+        sidebar = QVBoxLayout(self._inline_sidebar)
+        sidebar.setContentsMargins(0, 0, 0, 0)
+        sidebar.setSpacing(4)
+        self.lens_rail.setMaximumHeight(246)
+        sidebar.addWidget(self.lens_rail)
+        self._inline_conditions = QScrollArea()
+        self._inline_conditions.setObjectName("unifiedScreenerInlineConditions")
+        self._inline_conditions.setWidgetResizable(True)
+        self._inline_conditions.setFrameShape(QFrame.Shape.NoFrame)
+        self._inline_conditions.setMinimumHeight(0)
+        self._inline_conditions.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Ignored)
+        sidebar.addWidget(self._inline_conditions, 1)
+        self._inline_splitter.addWidget(self._inline_sidebar)
+        self._inline_splitter.addWidget(self._screener_right_panel)
+        self._inline_splitter.setChildrenCollapsible(False)
+        self._inline_splitter.setStretchFactor(1, 1)
+        self._inline_splitter.setSizes([270, 730])
+        self._lens_content_layout.addWidget(self._inline_splitter, 1)
+        self._stacked_inline_screen: bool | None = None
+        self._inline_conditions_expanded = True
+
+    def _inline_source(self, route: str) -> _Source | None:
+        if route == "technical":
+            daily = getattr(self.recommendation_view, "daily_market_research_view", None)
+            widget = getattr(daily, "technical_universe_view", None)
+            return next((item for item in self._sources if item.widget is widget and not item.ml), None)
+        identity = self._RECIPE_CLASSES[route]
+        matches = [item for item in self._sources if not item.ml
+                   and (type(item.widget).__module__, type(item.widget).__name__) == identity]
+        return matches[0] if len(matches) == 1 else None
+
+    def _pick_inline_source(self, route: str) -> None:
+        source = self._inline_source(route)
+        if source is None:
+            return
+        if route == "technical":
+            self._show_custom_screener(preferred=source)
+        else:
+            self.select_source(source.key)
+
+    def _sync_inline_sources(self, source: _Source | None) -> None:
+        technical = self._inline_source("technical")
+        for route, button in self._inline_source_buttons.items():
+            target = technical if route == "technical" else self._inline_source(route)
+            button.setEnabled(target is not None)
+            button.setChecked(target is not None and target is source)
+            button.setToolTip(target.label if target else "此來源目前尚未掛載。")
+        is_technical = source is not None and source is technical
+        supports_lenses = is_technical and (
+            callable(getattr(source.widget, "screener_lens_prepare", None))
+            if source is not None else False
+        )
+        self._inline_sidebar.setVisible(supports_lenses)
+        self._latest_snapshot_button.setVisible(supports_lenses)
+        if supports_lenses and source is not None and self._inline_conditions.widget() is None:
+            mount = getattr(source.widget, "mount_screener_conditions", None)
+            if callable(mount):
+                mount(self._inline_conditions)
+        self._sync_inline_conditions()
+
+    def _sync_inline_conditions(self) -> None:
+        self._inline_conditions.setVisible(
+            self._inline_conditions.widget() is not None and self._inline_conditions_expanded
+        )
+
     def _daily_list_active(self) -> bool:
         return self.daily_list is not None and self.result_pages.currentWidget() is self.daily_list
+
+    def is_ml_observation_active(self) -> bool:
+        return self._ml_mode
 
     def _sync_daily_navigation(self) -> None:
         if not hasattr(self, "_daily_navigation"):
             return
         daily_active = self._daily_list_active()
+        ml_active = self.is_ml_observation_active()
         source = self._source_by_key.get(self._active_key or "")
         strategy_active = (
-            not daily_active and self.result_pages.currentWidget() is self.scroll
+            not daily_active and not ml_active and self.result_pages.currentWidget() is self.scroll
             and source is not None
             and source.widget is getattr(self.recommendation_view, "result_panel", None)
         )
+        custom_active = not daily_active and not strategy_active and not ml_active
         settings = getattr(self.recommendation_view, "config_scroll", None)
-        if settings is not None and daily_active:
-            settings.hide()
-        self._daily_navigation.setVisible(not self._ml_mode)
-        self.context_header.setVisible(not self._ml_mode and not daily_active and not strategy_active)
-        self.lens_rail.setVisible(not self._ml_mode and not daily_active and not strategy_active)
+        if settings is not None:
+            if strategy_active and settings.isHidden():
+                settings.show()
+                sizes = self._previous_splitter_sizes
+                if sizes is None:
+                    width = max(self.splitter.width(), 1)
+                    setting_width = min(420, width // 3)
+                    sizes = [setting_width, width - setting_width]
+                self.splitter.setSizes(sizes)
+            elif not strategy_active and not settings.isHidden():
+                sizes = self.splitter.sizes()
+                if all(size > 0 for size in sizes):
+                    self._previous_splitter_sizes = sizes
+                settings.hide()
+        self._daily_navigation.setVisible(True)
+        self.context_header.setVisible(custom_active)
+        self._inline_source_toolbar.setVisible(custom_active)
+        if custom_active:
+            self._sync_inline_sources(source)
+        else:
+            self._inline_sidebar.hide()
+            self.funnel_details.hide()
+            self.inline_funnel_host.hide()
         self._daily_list_button.setChecked(daily_active)
         self._strategy_research_button.setChecked(strategy_active)
-        self._custom_screener_button.setChecked(not daily_active and not strategy_active)
+        self._custom_screener_button.setChecked(custom_active)
+        if hasattr(self, "_ml_research_button"):
+            self._ml_research_button.setChecked(ml_active)
 
     def _show_daily_recommendations(self) -> None:
         if self.daily_list is not None:
-            if not self.drawer.isHidden():
-                self.drawer.close_panel()
+            if self._ml_mode:
+                self.set_ml_mode(False)
             self._close_native_detail()
             self.result_pages.setCurrentWidget(self.daily_list)
             self._sync_daily_navigation()
 
-    def _show_custom_screener(self) -> None:
-        source = self._source_by_key.get(self._active_key or "")
-        if source is None or source.widget is getattr(self.recommendation_view, "result_panel", None):
-            daily = getattr(self.recommendation_view, "daily_market_research_view", None)
-            technical = getattr(daily, "technical_universe_view", None)
-            if technical is not None:
-                self.select_widget(technical)
-            self.show_combined_lenses()
-        else:
-            target = self.combined_panel if self._lens_selected_key == "all" else self.scroll
-            self.result_pages.setCurrentWidget(target)
+    def _show_custom_screener(self, *, preferred: _Source | None = None) -> None:
+        if self._ml_mode:
+            self.set_ml_mode(False)
+        source = preferred or self._source_by_key.get(self._last_custom_key or "") or self._inline_source("technical")
+        if source is None:
+            saved = getattr(self.recommendation_view, "result_panel", None)
+            source = next((item for item in self._sources if not item.ml and item.widget is not saved), None)
+        if source is not None:
+            is_technical = source is self._inline_source("technical")
+            lens = self._last_custom_lens if source.key == self._last_custom_key else (
+                "all" if is_technical else "current"
+            )
+            self.select_source(source.key)
+            self._select_lens(lens)
+            if is_technical and not self._auto_snapshot_requested:
+                self._auto_snapshot_requested = True
+                if self._source_query_ready(source):
+                    self._open_combined_lenses()
+                else:
+                    self._read_latest_technical_snapshot()
         self._sync_daily_navigation()
         self.refresh_workflow()
+
+    def _show_ml_observation(self) -> None:
+        self._close_native_detail()
+        self.set_ml_mode(True)
 
     def show_saved_research(self) -> None:
         saved = getattr(self.recommendation_view, "result_panel", None)
@@ -1181,7 +1400,7 @@ class UnifiedScreenerWorkspace:
         elif self.daily_list is not None:
             status = getattr(self.recommendation_view, "result_status_label", None)
             reason = status.text() if status is not None else ""
-            self.daily_list.status.setText("目前無法開啟原推薦。" + reason)
+            self.daily_list.show_open_error(reason)
 
     def _arrange_host_controls(self, width: int) -> None:
         if getattr(self, "_arranging_host_controls", False):
@@ -1194,41 +1413,89 @@ class UnifiedScreenerWorkspace:
             self._lens_content_layout.setDirection(
                 QBoxLayout.Direction.TopToBottom if compact else QBoxLayout.Direction.LeftToRight
             )
-            self._arrange_source_route_cards(width)
             self._arrange_condition_recipe_buttons(width)
-            direction = (
-                QBoxLayout.Direction.LeftToRight
-                if width >= 920
-                else QBoxLayout.Direction.TopToBottom
-            )
-            if self.workflow_panel.layout().direction() != direction:
-                self.workflow_panel.layout().setDirection(direction)
-                self.workflow_panel.layout().invalidate()
-                self.workflow_panel.updateGeometry()
-            compact_layout = self.workflow_compact_bar.layout()
-            if isinstance(compact_layout, QBoxLayout) and compact_layout.direction() != direction:
-                compact_layout.setDirection(direction)
-            aux_layout = getattr(self, "_aux_disclosures_layout", None)
-            if isinstance(aux_layout, QBoxLayout) and aux_layout.direction() != direction:
-                aux_layout.setDirection(direction)
-            self._position_drawer()
+            if self.daily_list is not None:
+                self._arrange_inline_screen(width)
+            elif self.drawer is not None and not self.drawer.isHidden():
+                self._position_drawer()
+            else:
+                self._arrange_drawer_contents(width)
         finally:
             self._arranging_host_controls = False
 
-    def _position_drawer(self) -> None:
-        if not hasattr(self, "drawer"):
+    def _arrange_inline_screen(self, width: int) -> None:
+        self._arrange_daily_tabs(width)
+        buttons = (*self._inline_source_buttons.values(), self._more_inline_sources)
+        columns = 4 if width >= 475 else 2
+        for index, button in enumerate(buttons):
+            self._inline_source_grid.addWidget(button, index // columns, index % columns)
+        stacked = width < 820
+        if stacked == self._stacked_inline_screen:
             return
-        width = min(480, max(0, self.host.width()))
+        self._stacked_inline_screen = stacked
+        self._inline_splitter.setOrientation(Qt.Orientation.Vertical if stacked else Qt.Orientation.Horizontal)
+        self._inline_sidebar.setMaximumHeight(220 if stacked else 16777215)
+        self._inline_splitter.setSizes([160, 480] if stacked else [275, max(width - 275, 480)])
+        self._inline_conditions_expanded = not stacked
+        self._sync_inline_conditions()
+
+    def _arrange_daily_tabs(self, width: int) -> None:
+        buttons = getattr(self, "_daily_tabs", ())
+        if not buttons:
+            return
+        required = sum(button.sizeHint().width() + 6 for button in buttons) + 8
+        columns = 4 if width >= required else 2
+        if columns == self._daily_tab_columns:
+            return
+        self._daily_tab_columns = columns
+        for index, button in enumerate(buttons):
+            self._daily_tab_grid.addWidget(button, index // columns, index % columns)
+        for column in range(5):
+            self._daily_tab_grid.setColumnStretch(column, int(column == columns))
+
+    def _arrange_drawer_contents(self, width: int) -> None:
+        self._arrange_source_route_cards(width)
+        direction = (
+            QBoxLayout.Direction.LeftToRight
+            if width >= 920
+            else QBoxLayout.Direction.TopToBottom
+        )
+        if self.workflow_panel.layout().direction() != direction:
+            self.workflow_panel.layout().setDirection(direction)
+            self.workflow_panel.layout().invalidate()
+            self.workflow_panel.updateGeometry()
+        compact_layout = self.workflow_compact_bar.layout()
+        if isinstance(compact_layout, QBoxLayout) and compact_layout.direction() != direction:
+            compact_layout.setDirection(direction)
+        aux_layout = getattr(self, "_aux_disclosures_layout", None)
+        if isinstance(aux_layout, QBoxLayout) and aux_layout.direction() != direction:
+            aux_layout.setDirection(direction)
+
+    def _position_drawer(self) -> None:
+        drawer = self.drawer
+        if drawer is None:
+            return
+        if drawer.active_page in ("source", "funnel"):
+            target_width = min(760, max(480, int(self.host.width() * 0.72)))
+        else:
+            target_width = 440
+        width = min(target_width, max(0, self.host.width()))
         top = self.context_header.geometry().bottom() + 1
-        self.drawer.setGeometry(max(0, self.host.width() - width), top, width, max(0, self.host.height() - top))
+        drawer.setGeometry(max(0, self.host.width() - width), top, width, max(0, self.host.height() - top))
+        if drawer.active_page == "source" and width > 0:
+            self._arrange_drawer_contents(max(0, width - 36))
 
     def _on_drawer_closed(self) -> None:
         self._drawer_condition_source = None
         self._drawer_return_focus.setFocus(Qt.FocusReason.OtherFocusReason)
 
     def _toggle_drawer(self, page: str) -> None:
-        if page == self.drawer.active_page and not self.drawer.isHidden():
-            self.drawer.close_panel()
+        drawer = self.drawer
+        if drawer is None:
+            self._open_inline_panel(page)
+            return
+        if page == drawer.active_page and not drawer.isHidden():
+            drawer.close_panel()
             return
         self._drawer_return_focus = {
             "source": self.context_header.source_button,
@@ -1252,25 +1519,45 @@ class UnifiedScreenerWorkspace:
                 if target is None:
                     target = next((candidate for name in ("filter_panel", "controls_group", "filter_group")
                                    if isinstance(candidate := getattr(view, name, None), QWidget)), None)
-            attached = isinstance(target, QWidget) and self.drawer.borrow_control(target)
+            attached = isinstance(target, QWidget) and drawer.borrow_control(target)
             self._drawer_fallback.setVisible(not attached)
             self._drawer_fallback_button.setVisible(not attached and source is not None)
         elif page == "funnel":
             self._drawer_condition_source = None
             self.funnel_details.set_collapsed(False)
             self.funnel_details.show()
+        drawer.open_panel(page)
         self._position_drawer()
-        self.drawer.open_panel(page)
+
+    def _open_inline_panel(self, page: str) -> None:
+        if page == "funnel":
+            self.funnel_details.setVisible(self.funnel_details.isHidden())
+            return
+        source = self._source_by_key.get(self._active_key or "")
+        if source is None:
+            return
+        if page == "source":
+            self._open_source_from_combined()
+        elif page == "conditions":
+            if self._inline_sidebar.isVisible() and self._inline_conditions.widget() is not None:
+                self._inline_conditions_expanded = not self._inline_conditions_expanded
+                self._sync_inline_conditions()
+            else:
+                toggle = getattr(source.widget, "query_controls_toggle", None)
+                if isinstance(toggle, QAbstractButton) and toggle.isChecked():
+                    toggle.setChecked(False)
+                else:
+                    self.open_technical_conditions()
 
     def _open_source_from_drawer(self) -> None:
-        if self.open_technical_source_preparation():
+        if self.open_technical_source_preparation() and self.drawer is not None:
             self.drawer.close_panel()
 
     def _open_source_from_combined(self) -> None:
         self._close_native_detail()
         self._lens_selected_key = "current"
         self.result_pages.setCurrentWidget(self.scroll)
-        if not self.open_technical_source_preparation():
+        if not self.open_technical_source_preparation() and self.drawer is not None:
             self._toggle_drawer("source")
         self.refresh_workflow()
 
@@ -1278,8 +1565,37 @@ class UnifiedScreenerWorkspace:
         # 使用者明確選擇返回來源條件時，先顯示原頁才能定位巢狀捲動區。
         self._close_native_detail()
         self.result_pages.setCurrentWidget(self.scroll)
-        if self.open_technical_conditions():
+        if self.open_technical_conditions() and self.drawer is not None:
             self.drawer.close_panel()
+
+    def _read_latest_technical_snapshot(self) -> None:
+        source = self._inline_source("technical")
+        if source is None or source.key != self._active_key or self._latest_read_source is not None:
+            return
+        read = getattr(source.widget, "screener_load_latest_verified", None)
+        if callable(read) and read():
+            self._latest_read_source = source.widget
+            self._latest_snapshot_button.setEnabled(False)
+            if self.result_pages.currentWidget() is self.combined_panel:
+                self.combined_panel.set_unavailable("正在讀取最新保存快照…")
+
+    def _on_latest_technical_snapshot(self, widget: QWidget, success: bool, message: str) -> None:
+        if self._latest_read_source is not widget:
+            return
+        self._latest_read_source = None
+        self._latest_snapshot_button.setEnabled(True)
+        source = self._source_by_key.get(self._active_key or "")
+        if (source is None or source.widget is not widget or self._ml_mode or self._daily_list_active()
+                or self.result_pages.currentWidget() is not self.combined_panel):
+            return
+        if success:
+            # 同一來源成功核驗後才可查三個組合。條件有變或使用者已換頁時保留原操作。
+            self._open_combined_lenses()
+            if self._combined_projection is None:
+                self._prepare_combined_lenses(offline=True)
+        else:
+            self.combined_panel.set_unavailable(message)
+        self.refresh_workflow()
 
     def _explicit_requery(self) -> None:
         """只因使用者明確按下重新查詢而委派來源操作。"""
@@ -1292,7 +1608,8 @@ class UnifiedScreenerWorkspace:
                 return
             execute = getattr(source.widget, "screener_workflow_execute", None)
             if callable(execute):
-                execute()
+                if execute() and self.daily_list is not None:
+                    self._show_active_query_results()
                 self.refresh_workflow()
             return
         action = self._QUERY_ACTIONS.get((type(source.widget).__module__, type(source.widget).__name__))
@@ -1300,7 +1617,15 @@ class UnifiedScreenerWorkspace:
             query = getattr(source.widget, action[1], None)
             if callable(query):
                 query()
+                if self.daily_list is not None:
+                    self._show_active_query_results()
                 self.refresh_workflow()
+
+    def _show_active_query_results(self) -> None:
+        self._close_native_detail()
+        self._lens_selected_key = "current"
+        self._last_custom_lens = "current"
+        self.result_pages.setCurrentWidget(self.scroll)
 
     def _set_source_choices_expanded(self, expanded: bool) -> None:
         """選好來源後保留摘要，讓結果與條件取得更多空間。"""
@@ -1734,7 +2059,9 @@ class UnifiedScreenerWorkspace:
             if inner_tabs is not None and callable(getattr(inner_tabs, "count", None)):
                 inner_tabs.tabBar().hide()
                 if id(inner_tabs) not in self._connected_inner_tabs:
-                    inner_tabs.currentChanged.connect(self._on_inner_changed)
+                    inner_tabs.currentChanged.connect(
+                        lambda index, tabs=inner_tabs: self._on_inner_changed(index, tabs)
+                    )
                     self._connected_inner_tabs.add(id(inner_tabs))
                 for inner_index in range(inner_tabs.count()):
                     widget = inner_tabs.widget(inner_index)
@@ -1797,9 +2124,11 @@ class UnifiedScreenerWorkspace:
         with QSignalBlocker(self.combo):
             self.combo.clear()
             visible = [source for source in self._sources if source.ml == self._ml_mode]
+            saved = getattr(self.recommendation_view, "result_panel", None)
             for source in visible:
-                self.combo.addItem(source.label, source.key)
-            if visible and not self._ml_mode:
+                if self.daily_list is None or source.widget is not saved:
+                    self.combo.addItem(source.label, source.key)
+            if self.combo.count() and not self._ml_mode:
                 self.combo.insertSeparator(self.combo.count())
                 for label, key in (
                     ("法人條件（共用篩選未接線）", "__unwired_institutional__"),
@@ -1831,7 +2160,7 @@ class UnifiedScreenerWorkspace:
             else:
                 self._active_key = None
         active_source = self._source_by_key.get(self._active_key or "")
-        if (hasattr(self, "drawer") and self.drawer.active_page == "conditions"
+        if (self.drawer is not None and self.drawer.active_page == "conditions"
                 and (active_source.widget if active_source is not None else None) is not self._drawer_condition_source):
             self.drawer.close_panel()
         if self._active_key is not None:
@@ -2334,13 +2663,16 @@ class UnifiedScreenerWorkspace:
         """同步三步狀態；不替使用者載入來源或執行查詢。"""
         if self._ml_mode or self._daily_list_active():
             return
+        active = self._source_by_key.get(self._active_key or "")
+        if (self.daily_list is not None and active is not None
+                and active.widget is getattr(self.recommendation_view, "result_panel", None)):
+            return
         recipe_sources = [
             source for source in self._sources
             if (type(source.widget).__module__, type(source.widget).__name__)
             == self._CONDITION_RECIPE_SOURCE and not source.ml
         ]
         self._refresh_condition_recipe_availability(recipe_sources)
-        active = self._source_by_key.get(self._active_key or "")
         if active is not None:
             snapshot = self._provider_snapshot(active)
             if snapshot is not None:
@@ -2432,9 +2764,27 @@ class UnifiedScreenerWorkspace:
             display_snapshot is not None
             and display_snapshot.source_state in ("verified", "degraded")
         )
-        self.combined_panel.set_source_setup_needed(
-            self._combined_projection is None and not source_ready
-        )
+        if self.daily_list is None:
+            self.combined_panel.set_source_setup_needed(
+                self._combined_projection is None and not source_ready
+            )
+        else:
+            can_prepare = source is not None and callable(getattr(source.widget, "screener_lens_prepare", None))
+            self.combined_panel.prepare_button.setVisible(source_ready and can_prepare)
+            self.combined_panel.prepare_button.setEnabled(
+                source_ready and display_snapshot is not None
+                and display_snapshot.conditions_changed is False and display_snapshot.query_state == "complete"
+            )
+            self.context_header.query_button.setEnabled(
+                source is not None and self._source_query_ready(source)
+                and (display_snapshot is None or display_snapshot.query_state != "running")
+            )
+            self._latest_snapshot_button.setEnabled(
+                self._latest_read_source is None and (
+                    display_snapshot is None
+                    or (display_snapshot.source_state != "loading" and display_snapshot.conditions_changed is not True)
+                )
+            )
         if source is not None and display_snapshot is not None and snapshot is None:
             count_reader = getattr(source.widget, "screener_workflow_candidate_count", None)
             candidate_count = count_reader() if callable(count_reader) else None
@@ -2490,7 +2840,7 @@ class UnifiedScreenerWorkspace:
             if self._combined_projection is not None else "尚未取得可彙整結果"
         )
         items = [
-            ScreenerLensItem("all", "★ 綜合名單（全部命中）", combined_count),
+            ScreenerLensItem("all", "三種規則命中名單" if self.daily_list is not None else "★ 綜合名單（全部命中）", combined_count),
             ScreenerLensItem("current", "目前條件", count_text),
         ]
         combined_counts = dict(self._combined_projection.lens_counts) if self._combined_projection else {}
@@ -2509,6 +2859,8 @@ class UnifiedScreenerWorkspace:
                 if key not in existing:
                     items.append(ScreenerLensItem(key, label, f"{count_prefix} {combined_counts[key]} 檔"))
         self.lens_rail.set_items(items, self._lens_selected_key)
+        if self.daily_list is not None and source is not None and source.key == self._last_custom_key:
+            self._last_custom_lens = self._lens_selected_key
         if source is None:
             self.context_header.set_status(source="尚未選擇", decision_date=None, data_date=None,
                                            source_state="來源狀態未知", quality=None, conditions_changed=None)
@@ -2699,25 +3051,29 @@ class UnifiedScreenerWorkspace:
         self._combined_cache_identity = cache_identity
         self.combined_panel.set_projection(projection)
 
-    def _prepare_combined_lenses(self) -> None:
+    def _prepare_combined_lenses(self, *, offline: bool = False) -> None:
         source = self._source_by_key.get(self._active_key or "")
         prepare = getattr(source.widget, "screener_lens_prepare", None) if source is not None else None
-        if not callable(prepare) or not prepare():
+        started = callable(prepare) and (prepare(allow_online_probe=False) if offline else prepare())
+        if not started:
+            if offline:
+                self._show_active_query_results()
             self.combined_panel.status.setText("目前來源未就緒；請先核驗來源並套用條件。")
             return
         self.combined_panel.prepare_button.setEnabled(False)
         self.combined_panel.status.setText("正在唯讀查詢各組合；請稍候。")
 
     def _on_lens_cache_settled(self, widget: QWidget, success: bool, message: str) -> None:
-        self.combined_panel.prepare_button.setEnabled(True)
         source = self._source_by_key.get(self._active_key or "")
         if source is None or source.widget is not widget:
             return
+        self.combined_panel.prepare_button.setEnabled(True)
         if success and self.result_pages.currentWidget() is self.combined_panel:
             self._open_combined_lenses()
             self.refresh_workflow()
         elif not success:
             self.combined_panel.status.setText(f"組合查詢未完成：{message}")
+
 
     def _render_provider_workflow(
         self, source: _Source, snapshot: ScreenerWorkflowSnapshot
@@ -3002,10 +3358,14 @@ class UnifiedScreenerWorkspace:
                 return False
         if source is None:
             return False
-        if self._active_key != source.key or self.result_pages.currentWidget() is not self.scroll:
+        show_source_page = self._active_key != source.key or self.result_pages.currentWidget() is not self.scroll
+        if show_source_page:
             self._lens_selected_key = "current"
-            self.result_pages.setCurrentWidget(self.scroll)
+            self._close_native_detail()
         self._show_source(source, update_outer=True)
+        if show_source_page:
+            self.result_pages.setCurrentWidget(self.scroll)
+            self._sync_daily_navigation()
         with QSignalBlocker(self.combo):
             self.combo.setCurrentIndex(self.combo.findData(source.key))
         return True
@@ -3013,7 +3373,11 @@ class UnifiedScreenerWorkspace:
     def select_widget(self, widget: QWidget) -> bool:
         """以既有頁面實體定位來源；不執行查詢或重建來源身份。"""
         source = next((item for item in self._sources if item.widget is widget), None)
-        return source is not None and self.select_source(source.key)
+        if source is None:
+            return False
+        if source.ml != self._ml_mode:
+            self.set_ml_mode(source.ml)
+        return self.select_source(source.key)
 
     def set_ml_mode(self, enabled: bool) -> bool:
         self._ml_mode = bool(enabled)
@@ -3027,18 +3391,21 @@ class UnifiedScreenerWorkspace:
         return any(source.ml for source in self._sources)
 
     def _sync_ml_chrome(self) -> None:
-        if self._ml_chrome_active == self._ml_mode:
-            return
-        self._ml_chrome_active = self._ml_mode
-        recommendation_title = getattr(self.recommendation_view, "workspace_title_bar", None)
-        for widget in (recommendation_title, self.context_header, self.lens_rail):
-            if widget is not None:
-                widget.setVisible(not self._ml_mode)
+        if self._ml_chrome_active != self._ml_mode:
+            self._ml_chrome_active = self._ml_mode
+            recommendation_title = getattr(self.recommendation_view, "workspace_title_bar", None)
+            for widget in (recommendation_title, self.context_header, self.lens_rail):
+                if widget is not None:
+                    widget.setVisible(not self._ml_mode)
+            if self._ml_mode:
+                self._close_native_detail()
+                if self.drawer is not None:
+                    self.drawer.close_panel()
+                self._screener_pane_before_ml = self.result_pages.currentWidget()
         if self._ml_mode:
-            if not self.drawer.isHidden():
-                self.drawer.close_panel()
-            self._screener_pane_before_ml = self.result_pages.currentWidget()
-            self.result_pages.setCurrentWidget(self.scroll)
+            has_source = any(source.ml for source in self._sources)
+            placeholder = getattr(self, "_ml_placeholder_panel", None)
+            self.result_pages.setCurrentWidget(self.scroll if has_source or placeholder is None else placeholder)
         elif self._screener_pane_before_ml is not None:
             self.result_pages.setCurrentWidget(self._screener_pane_before_ml)
             self._screener_pane_before_ml = None
@@ -3050,9 +3417,11 @@ class UnifiedScreenerWorkspace:
         key = self.combo.itemData(index)
         source = self._source_by_key.get(key)
         if source is not None:
-            self._show_source(source, update_outer=True)
+            self.select_source(source.key)
 
     def _on_outer_changed(self, index: int) -> None:
+        if self._changing_source:
+            return
         current = self.tabs.currentWidget()
         inner = getattr(current, "research_sections", None)
         widget = inner.currentWidget() if inner is not None else current
@@ -3068,9 +3437,13 @@ class UnifiedScreenerWorkspace:
             return
         self.select_source(source.key)
 
-    def _on_inner_changed(self, _index: int) -> None:
+    def _on_inner_changed(self, _index: int, changed_tabs: object) -> None:
+        if self._changing_source:
+            return
         outer = self.tabs.currentWidget()
         inner = getattr(outer, "research_sections", None)
+        if inner is not changed_tabs:
+            return
         widget = inner.currentWidget() if inner is not None else None
         source = next(
             (item for item in self._sources if item.outer_widget is outer and item.widget is widget),
@@ -3096,25 +3469,33 @@ class UnifiedScreenerWorkspace:
             ready = getattr(source.widget, "screener_quality_ready", None)
             if (self._native_detail_source is source.widget and callable(ready) and not ready()):
                 self._close_native_detail()
-        if (hasattr(self, "drawer") and self.drawer.active_page == "conditions"
+        if (self.drawer is not None and self.drawer.active_page == "conditions"
                 and source.widget is not self._drawer_condition_source):
             self.drawer.close_panel()
         if self._native_detail_source is not None and self._native_detail_source is not source.widget:
             self._close_native_detail()
-        self._adapt_source_preparation(source.widget)
-        if update_outer and self.tabs.currentWidget() is not source.outer_widget:
-            self.tabs.setCurrentWidget(source.outer_widget)
-        if source.inner_tabs is not None and source.inner_tabs.currentWidget() is not source.widget:
-            source.inner_tabs.setCurrentWidget(source.widget)
         self._active_key = source.key
+        is_saved = source.outer_widget is getattr(self.recommendation_view, "result_panel", None)
+        if not source.ml and not is_saved:
+            self._last_custom_key = source.key
+        if self.daily_list is not None:
+            self._sync_inline_sources(source)
+        self._adapt_source_preparation(source.widget)
+        self._changing_source = True
+        try:
+            if update_outer and self.tabs.currentWidget() is not source.outer_widget:
+                self.tabs.setCurrentWidget(source.outer_widget)
+            if source.inner_tabs is not None and source.inner_tabs.currentWidget() is not source.widget:
+                source.inner_tabs.setCurrentWidget(source.widget)
+        finally:
+            self._changing_source = False
         if not self.source_choices_toggle.isChecked():
             self._set_source_choices_expanded(False)
         self._refresh_quick_routes()
         self._refresh_source_usage(source)
         self._last_key_by_mode[source.ml] = source.key
-        is_saved = source.outer_widget is getattr(self.recommendation_view, "result_panel", None)
         config_scroll = getattr(self.recommendation_view, "config_scroll", None)
-        if config_scroll is not None:
+        if self.daily_list is None and config_scroll is not None:
             if is_saved and not self._daily_list_active():
                 config_scroll.show()
                 if self._previous_splitter_sizes is not None:
@@ -3279,6 +3660,10 @@ class UnifiedScreenerWorkspace:
         if lens_signal is not None and callable(getattr(lens_signal, "connect", None)):
             lens_signal.connect(lambda success, message, owner=widget:
                                 self._on_lens_cache_settled(owner, success, message))
+        latest_signal = getattr(widget, "latestSnapshotSettled", None)
+        if self.daily_list is not None and callable(getattr(latest_signal, "connect", None)):
+            latest_signal.connect(lambda success, message, owner=widget:
+                                  self._on_latest_technical_snapshot(owner, success, message))
         qualified = (type(widget).__module__, type(widget).__name__)
         if qualified not in (self._CONDITION_RECIPE_SOURCE, self._RECIPE_CLASSES["price_universe"]):
             return

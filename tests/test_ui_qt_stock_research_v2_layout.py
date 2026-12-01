@@ -154,6 +154,15 @@ def test_workspace_uses_action_row_and_all_six_report_sections_remain_reachable(
         assert workspace.outcome_tracking_action.isChecked()
         workspace.report_tabs.setCurrentWidget(report)
         assert workspace.research_content_action.isChecked()
+
+        workspace.resize(660, 700)
+        workspace.show()
+        app.processEvents()
+        assert report.section_selector.isVisible()
+        assert report._section_pill_bar.isHidden()
+        report.section_selector.setCurrentIndex(3)
+        assert report.tabs.currentWidget() is report.tabs.widget(3)
+        assert report.quote_summary_label.geometry().bottom() <= report.quote_panel.rect().bottom()
     finally:
         workspace.request_close()
         _wait(app, lambda: not workspace.is_busy())

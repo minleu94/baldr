@@ -299,11 +299,13 @@ class MarketAnalysisWorkspace(QWidget):
             qbtn.setMinimumWidth(0)
             qbtn.setStyleSheet(
                 f"QToolButton {{ padding: 4px 12px; border-radius: 5px;"
-                f" background-color: {MIDNIGHT_ANALYST.surface_1};"
+                f" background-color: {MIDNIGHT_ANALYST.surface_2};"
                 f" border: 1px solid {MIDNIGHT_ANALYST.border};"
-                f" color: {MIDNIGHT_ANALYST.text_secondary}; font-weight: 700; font-size: 11.5px; }}"
-                f"QToolButton:checked {{ background-color: {MIDNIGHT_ANALYST.accent};"
-                f" border-color: {MIDNIGHT_ANALYST.accent}; color: #0b1220; }}"
+                f" color: {MIDNIGHT_ANALYST.text_secondary}; font-weight: 600; font-size: 11.5px; }}"
+                f"QToolButton:hover {{ color: {MIDNIGHT_ANALYST.text_primary};"
+                f" border-color: {MIDNIGHT_ANALYST.accent}; }}"
+                f"QToolButton:checked {{ background-color: {MIDNIGHT_ANALYST.surface_3};"
+                f" border-color: {MIDNIGHT_ANALYST.accent}; color: {MIDNIGHT_ANALYST.text_primary}; font-weight: 700; }}"
             )
             qbtn.clicked.connect(
                 lambda _checked=False, target=qkey: self.select_view(target)

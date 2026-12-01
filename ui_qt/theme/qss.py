@@ -145,6 +145,31 @@ def build_global_stylesheet(tokens: ThemeTokens = MIDNIGHT_ANALYST) -> str:
         color: {tokens.text_primary};
         border-color: {tokens.accent};
     }}
+    QToolButton {{
+        background: {tokens.surface_2};
+        color: {tokens.text_primary};
+        border: 1px solid {tokens.border};
+        border-radius: {tokens.radius_panel}px;
+        padding: 5px 10px;
+    }}
+    QToolButton:hover {{
+        border-color: {tokens.accent};
+        background: {tokens.surface_3};
+    }}
+    QToolButton:checked {{
+        background: {tokens.surface_3};
+        border-color: {tokens.accent};
+        color: {tokens.text_primary};
+        font-weight: 600;
+    }}
+    QToolButton:focus {{
+        border-color: {tokens.accent_hover};
+    }}
+    QToolButton:disabled {{
+        color: {tokens.text_muted};
+        background: {tokens.surface_1};
+        border-color: {tokens.border_subtle};
+    }}
     QGroupBox {{
         background: {tokens.surface_2};
         border: 1px solid {tokens.border};

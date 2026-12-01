@@ -257,18 +257,27 @@ def test_registry_compare_selection_persists_across_pages_and_can_be_cleared(qt_
     widget = RunRegistryCompareWidget(FakeResearchRunService(), page_size=2)
     widget.refresh_runs()
 
-    widget.run_list.item(0).setSelected(True)
+    widget.add_run_to_basket("run-a")
+    assert widget.comparability_badge.text().startswith("已選 1 筆")
+    widget.add_run_to_basket("run-b")
+    assert widget.comparability_badge.text().startswith("已選 2 筆")
+    widget.run_list.item(1).setSelected(False)
     widget.next_page()
     widget.run_list.item(0).setSelected(True)
 
     assert widget.selected_run_ids() == ["run-a", "run-c"]
     widget.previous_page()
     assert widget.run_list.item(0).isSelected()
+    assert widget.run_list.item(0).text().startswith("[✓] ")
     assert widget.selection_hint_label.text().startswith("已選 2 / 5")
+    assert widget.comparability_badge.text().startswith("已選 2 / 5")
+    assert "含推薦回放" in widget.comparability_badge.text()
 
     widget.clear_selection()
     assert widget.selected_run_ids() == []
     assert widget.compare_button.isEnabled() is False
+    assert widget.comparability_badge.text().startswith("尚未選取")
+    assert widget.run_list.item(0).text().startswith("[ ] ")
     assert widget.selection_preview_label.isHidden()
     assert widget.selection_preview_label.text() == ""
 

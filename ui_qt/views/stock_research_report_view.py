@@ -1241,6 +1241,7 @@ class StockResearchReportView(QWidget):
         self.identity_label.setAccessibleName("個股識別")
         self.identity_quote_row = QWidget(self)
         self.identity_quote_row.setObjectName("stockResearchIdentityQuoteRow")
+        self.identity_quote_row.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Maximum)
         self.identity_quote_layout = QBoxLayout(QBoxLayout.LeftToRight, self.identity_quote_row)
         self.identity_quote_layout.setContentsMargins(0, 0, 0, 0)
         self.identity_quote_layout.setSpacing(8)
@@ -1257,6 +1258,7 @@ class StockResearchReportView(QWidget):
         self.identity_quote_layout.addWidget(self.context_scope_badge, 0, Qt.AlignmentFlag.AlignVCenter)
         self.quote_panel = QWidget(self.identity_quote_row)
         self.quote_panel.setObjectName("stockResearchQuotePanel")
+        self.quote_panel.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Fixed)
         quote_layout = QVBoxLayout(self.quote_panel)
         quote_layout.setContentsMargins(0, 0, 0, 0)
         quote_layout.setSpacing(0)
@@ -1282,6 +1284,7 @@ class StockResearchReportView(QWidget):
         root.addWidget(self.identity_quote_row)
 
         self._product_layout_enabled = False
+        self._suppress_shell_duplicate_nav = False
         self.section_navigation_row = QWidget(self)
         section_navigation_layout = QHBoxLayout(self.section_navigation_row)
         section_navigation_layout.setContentsMargins(0, 0, 0, 0)
@@ -1511,8 +1514,6 @@ class StockResearchReportView(QWidget):
             section_layout = self.section_navigation_row.layout()
             if isinstance(section_layout, QHBoxLayout):
                 section_layout.setStretch(section_layout.indexOf(self._section_pill_bar), 1)
-            self.section_selector.hide()
-            self._section_pill_bar.show()
             self._rank_action_row.removeWidget(self.open_latest_rank_research_button)
             self._navigation_row.addWidget(self.open_latest_rank_research_button)
             QWidget.setTabOrder(self.return_button, self.open_latest_rank_research_button)
@@ -1554,6 +1555,12 @@ class StockResearchReportView(QWidget):
         )
         self.quote_close_label.setAlignment(quote_alignment)
         self.quote_summary_label.setAlignment(quote_alignment)
+        if self._product_layout_enabled:
+            pills_width = self._section_pill_bar.sizeHint().width()
+            required = pills_width + self.main_chart_button.sizeHint().width() + 108
+            wide = self.width() >= required
+            self._section_pill_bar.setVisible(wide)
+            self.section_selector.setVisible(not wide)
         self.quote_summary_label.setWordWrap(self.width() < 900)
         if self.width() < 900:
             self.quote_summary_label.setMinimumWidth(0)
@@ -1662,6 +1669,14 @@ class StockResearchReportView(QWidget):
             f"color: {color}; }}"
         )
 
+    def set_shell_duplicate_nav_suppressed(self, suppressed: bool) -> None:
+        """外層殼層麵包屑已顯示返回與全域查找時，隱藏頁內重複按鈕。"""
+        if self._suppress_shell_duplicate_nav == suppressed:
+            return
+        self._suppress_shell_duplicate_nav = suppressed
+        self._sync_stock_search_controls()
+        self._set_navigation_state()
+
     def _toggle_stock_search(self, expanded: bool) -> None:
         self.search_panel.setVisible(expanded)
         self.switch_stock_button.setText("收合搜尋欄" if expanded else "切換股票")
@@ -1670,12 +1685,14 @@ class StockResearchReportView(QWidget):
         )
 
     def _sync_stock_search_controls(self) -> None:
-        has_report = (
-            self._loaded_report is not None
-            and str(self._loaded_report.stock_code).strip() == str(self._active_code).strip()
-        )
-        self.switch_stock_button.setVisible(self._product_layout_enabled and has_report)
-        if self._product_layout_enabled and has_report:
+        compact = self._product_layout_enabled and bool(self._active_code)
+        suppressed = self._suppress_shell_duplicate_nav
+        self.switch_stock_button.setVisible(compact and not suppressed)
+        if suppressed:
+            self.switch_stock_button.setChecked(False)
+            self.search_panel.hide()
+            return
+        if compact:
             self.search_panel.setVisible(self.switch_stock_button.isChecked())
         else:
             blocker = QSignalBlocker(self.switch_stock_button)
@@ -2060,9 +2077,10 @@ class StockResearchReportView(QWidget):
         self.personal_h20_load_button = QPushButton("核驗此股 H20 保存預測")
         self.personal_h20_load_button.setObjectName("stockResearchLoadPersonalH20")
         self.personal_h20_load_button.setToolTip("核驗可能需要讀取大型保存來源；不會重新訓練模型。")
+        self.personal_h20_load_button.setSizePolicy(QSizePolicy.Maximum, QSizePolicy.Fixed)
         self.personal_h20_load_button.setEnabled(False)
         self.personal_h20_load_button.clicked.connect(self._request_personal_h20)
-        layout.addWidget(self.personal_h20_load_button)
+        layout.addWidget(self.personal_h20_load_button, 0, Qt.AlignLeft)
 
         self.market_status_group = QGroupBox("當下上市／交易狀態（不作建議或排名）")
         self.market_status_group.setObjectName("stockResearchMarketStatusGroup")
@@ -3198,6 +3216,9 @@ class StockResearchReportView(QWidget):
             self._set_status("報告讀取已取消。", "warning")
 
     def _set_loading_state(self, code: str) -> None:
+        if self._product_layout_enabled:
+            self.switch_stock_button.setChecked(False)
+            self._sync_stock_search_controls()
         previous_report = self._loaded_report
         if previous_report is not None and str(previous_report.stock_code).strip() == code:
             self._show_last_good_state(
@@ -3357,8 +3378,11 @@ class StockResearchReportView(QWidget):
         # 返回來源本身就是取消載入的安全路徑；關閉 dialog 時由
         # request_close() 合作式取消 worker，不應因 native thread／queued
         # signal 的短暫競態讓使用者失去返回按鈕。
+        suppressed = self._suppress_shell_duplicate_nav
         self.return_button.setEnabled(not self._closing)
-        self.return_button.setVisible(bool(self.context and self.context.has_source))
+        self.return_button.setVisible(
+            not suppressed and bool(self.context and self.context.has_source)
+        )
         self._sync_original_rank_actions()
         if self._saved_snapshot_only:
             self.stock_search.setReadOnly(True)

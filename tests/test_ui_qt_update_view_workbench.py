@@ -8,12 +8,12 @@ import pytest
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
-from PySide6.QtCore import QDate, Qt
+from PySide6.QtCore import QDate, QPoint, Qt
 from PySide6.QtGui import QColor
 from PySide6.QtWidgets import QApplication, QLabel, QListWidget, QPushButton, QStackedWidget, QMessageBox, QDateEdit, QTextEdit, QGroupBox, QDialog
 import pandas as pd
 
-from ui_qt.theme import MIDNIGHT_ANALYST
+from ui_qt.theme import MIDNIGHT_ANALYST, build_global_stylesheet
 import ui_qt.views.update_view as update_view_module
 from ui_qt.views.update_view import StatusCard, UpdateView
 from app_module.update_status_history import append_update_status_history
@@ -1872,6 +1872,18 @@ def test_all_data_view_has_safe_update_primary_button():
     assert view.safe_update_all_btn.text() == "安全更新 (完整 CSV + SQLite)"
 
 
+def test_update_overview_desktop_shows_quick_update_on_first_screen():
+    view = make_view()
+    view.setStyleSheet(build_global_stylesheet())
+    view.resize(1000, 680)
+    view.show()
+    app().processEvents()
+    viewport = view.content_scroll.viewport()
+    button = view.quick_update_all_btn
+    assert viewport.rect().contains(button.rect().translated(button.mapTo(viewport, QPoint())))
+    view.close()
+
+
 def test_all_data_actions_are_before_long_status_sections():
     view = make_view()
     action_group = view.findChild(QGroupBox, "updateImmediateActions")
@@ -3543,7 +3555,13 @@ def test_monthly_revenue_has_check_button_and_nav_hides_footer_on_db_inspector()
 
     view.nav_list.setCurrentRow(0)
     assert view.sqlite_sync_status_label.isHidden() is False
-    assert view.log_group.isHidden() is False
+    assert view.log_group.isHidden()
+    assert not view.log_toggle.isHidden()
+    view._log("測試更新失敗", error=True)
+    assert view.log_toggle.isChecked()
+    assert not view.log_group.isHidden()
+    view.log_toggle.click()
+    assert view.log_group.isHidden()
 
 
 def test_merge_and_tech_calc_restore_button_labels_and_refresh_status(monkeypatch):

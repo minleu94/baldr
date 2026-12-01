@@ -7,6 +7,7 @@ from types import SimpleNamespace
 import time
 
 import pytest
+from PySide6.QtCore import QPoint
 from PySide6.QtWidgets import QApplication, QPushButton
 from PySide6.QtTest import QTest
 
@@ -200,13 +201,14 @@ def test_mainwindow_timeline_and_empty_comparison_routes(tmp_path, monkeypatch):
         shell = window.product_shell
         shell.activate_route("journal")
         assert timeline.select_entry(entry)
-        for label, via_tab in (("手動筆記與編輯", False), ("手動筆記與編輯", True),
-                               ("生命週期研究", False), ("生命週期研究", True)):
+        for target, via_tab in (("journal", False), ("journal", True),
+                                ("lifecycle", False), ("lifecycle", True)):
             timeline.entries_table.setFocus()
             app.processEvents()
             assert QApplication.focusWidget() is timeline.entries_table
             page = window.workspace_widgets["research_timeline"]
-            button = next(button for button in page.findChildren(QPushButton) if button.text() == label)
+            button = page.findChild(QPushButton, f"timelineLegacyAction_{target}")
+            assert button is not None and button.isVisible()
             button.click()
             app.processEvents()
             assert window.workspace_stack.currentWidget() is window.workspace_widgets["portfolio"]
@@ -236,6 +238,46 @@ def test_mainwindow_timeline_and_empty_comparison_routes(tmp_path, monkeypatch):
         assert shell.route_id == "backtests"
         assert window.workspace_stack.currentWidget() is window.workspace_widgets["backtest"]
         assert executions == []
+
+        shell.set_detail_origin("journal")
+        report_view = window.stock_research_workspace.report_view
+        assert not shell.return_button.isHidden()
+        assert not shell.global_search_button.isHidden()
+        assert report_view.search_panel.isHidden()
+        assert report_view.return_button.isHidden()
+        shell.activate_route("lookup")
+        assert not report_view._suppress_shell_duplicate_nav
+        landing = window.stock_lookup_landing
+        assert landing.query_edit is None
+        landing.set_watchlist_entries([("2317", "鴻海")])
+        landing.record_recent_query("2382", "廣達")
+        for code, container in (
+            ("2317", landing._watchlist_buttons_host),
+            ("2382", landing._recent_buttons_host),
+            ("0050", landing),
+        ):
+            button = next(b for b in container.findChildren(QPushButton) if b.text().startswith(code))
+            button.click()
+            assert window.workspace_stack.currentWidget() is window.stock_research_workspace
+            assert report_view.context.stock_code == code
+            assert report_view.context.source_kind == "explicit_latest_stock_research"
+            deadline = time.monotonic() + 10
+            while window.stock_research_workspace.is_busy() and time.monotonic() < deadline:
+                app.processEvents()
+                QTest.qWait(10)
+            assert not window.stock_research_workspace.is_busy()
+            assert report_view._loaded_report is not None
+            assert report_view._loaded_report.stock_code == code
+            shell.return_button.click()
+            assert window.workspace_stack.currentWidget() is landing
+
+        window.resize(1000, 680)
+        shell.activate_route("data")
+        app.processEvents()
+        update = window.update_view
+        viewport = update.content_scroll.viewport()
+        button = update.quick_update_all_btn
+        assert viewport.rect().contains(button.rect().translated(button.mapTo(viewport, QPoint())))
     finally:
         from ui_qt.main import _drain_qt_deferred_deletes
         from tests.test_ui_qt_partial_data_startup import _wait_until_closed

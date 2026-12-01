@@ -125,6 +125,21 @@ def _optimization_metric_text(result, key: str, *, percent: bool = False) -> str
     return f"{number:.2f}"
 
 
+def _trade_display_frame(trades: pd.DataFrame) -> pd.DataFrame:
+    """本地化表頭，保留保存值與報酬率單位。"""
+    labels = {
+        "stock_code": "股票代號",
+        "action": "動作",
+        "date": "交易日期",
+        "price": "成交價",
+        "shares": "股數",
+        "pnl": "損益",
+        "return_pct": "報酬率（小數）",
+        "holding_days": "持有天數",
+    }
+    return trades.rename(columns={key: label for key, label in labels.items() if label not in trades.columns})
+
+
 class BacktestView(QWidget):
     """回測視圖"""
 
@@ -904,6 +919,9 @@ class BacktestView(QWidget):
             self.layout().setSpacing(6)
             self.layout().setContentsMargins(8, 7, 8, 8)
             panel = self.config_panel
+            panel.use_product_layout()
+            if panel.promote_btn is not None:
+                self.result_panel.save_actions_layout.insertWidget(1, panel.promote_btn)
             self.product_run_actions_layout.addWidget(panel.execute_btn)
             self.product_run_actions_layout.addWidget(panel.cancel_btn)
             compare_button = self.result_panel.add_to_comparison_button
@@ -917,6 +935,7 @@ class BacktestView(QWidget):
             panel.progress_label.setVisible(self._execution_worker_pending)
             panel.progress_bar.setVisible(self._execution_worker_pending)
         self._product_section = section
+        self._sync_product_result_actions()
         analysis = section == "backtests"
         self.workspace_title.setText("回測分析" if analysis else "績效比較")
         self.product_run_actions.setVisible(analysis)
@@ -1036,6 +1055,10 @@ class BacktestView(QWidget):
         config_layout = getattr(panel, "_config_layout", None)
         if execution_group is None or config_layout is None:
             return
+        if self._product_section is not None:
+            self.execution_dock.hide()
+            execution_group.hide()
+            return
         if narrow:
             self.execution_dock.hide()
             if execution_group.parentWidget() is not panel:
@@ -1107,6 +1130,16 @@ class BacktestView(QWidget):
             ))
             if self._product_section is not None:
                 compare_button.setVisible(compare_button.isEnabled())
+        self._sync_product_result_actions()
+
+    def _sync_product_result_actions(self) -> None:
+        if self._product_section is None:
+            return
+        result_panel = self.result_panel
+        has_current_result = self._single_backtest_result_generation == self._execution_generation
+        result_panel.save_current_result_button.setVisible(has_current_result)
+        if self.promote_btn is not None:
+            self.promote_btn.setVisible(has_current_result)
 
     def _set_execution_status(self, text: str, detail: str = "") -> None:
         label = getattr(self, "product_run_status", None)
@@ -1593,7 +1626,7 @@ class BacktestView(QWidget):
         if 'trade_list' in report.details and isinstance(report.details['trade_list'], pd.DataFrame):
             trade_list = report.details['trade_list']
             if len(trade_list) > 0:
-                self.trades_model = PandasTableModel(trade_list, sort_key=research_sort_key)
+                self.trades_model = PandasTableModel(_trade_display_frame(trade_list), sort_key=research_sort_key)
                 self.result_panel.set_trades_table_model(self.trades_model)
                 self.trades_table.resizeColumnsToContents()
             else:
@@ -3842,7 +3875,7 @@ class BacktestView(QWidget):
         if 'trade_list' in run_data and isinstance(run_data['trade_list'], pd.DataFrame):
             trade_list = run_data['trade_list']
             if len(trade_list) > 0:
-                self.trades_model = PandasTableModel(trade_list, sort_key=research_sort_key)
+                self.trades_model = PandasTableModel(_trade_display_frame(trade_list), sort_key=research_sort_key)
                 self.result_panel.set_trades_table_model(self.trades_model)
                 self.trades_table.resizeColumnsToContents()
             else:
@@ -5732,7 +5765,7 @@ class BacktestView(QWidget):
         if 'trade_list' in run_data and isinstance(run_data['trade_list'], pd.DataFrame):
             trade_list = run_data['trade_list']
             if len(trade_list) > 0:
-                self.trades_model = PandasTableModel(trade_list, sort_key=research_sort_key)
+                self.trades_model = PandasTableModel(_trade_display_frame(trade_list), sort_key=research_sort_key)
                 self.result_panel.set_trades_table_model(self.trades_model)
                 self.trades_table.resizeColumnsToContents()
             else:

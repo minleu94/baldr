@@ -108,7 +108,7 @@ class PersonalH20ResearchWidget(QWidget):
         self._body_split = QBoxLayout(QBoxLayout.Direction.LeftToRight)
         self._body_split.setSpacing(10)
 
-        left_card = QFrame(self)
+        left_card = self._table_card = QFrame(self)
         left_card.setObjectName("personalH20TableCard")
         left_card.setStyleSheet(
             f"QFrame#personalH20TableCard {{ background: {MIDNIGHT_ANALYST.surface_2}; "
@@ -171,7 +171,7 @@ class PersonalH20ResearchWidget(QWidget):
             self.table.setColumnWidth(column, width)
         left_layout.addWidget(self.table, 1)
 
-        right_card = QFrame(self)
+        right_card = self._inspector_card = QFrame(self)
         right_card.setObjectName("personalH20InspectorCard")
         right_card.setStyleSheet(
             f"QFrame#personalH20InspectorCard {{ background: {MIDNIGHT_ANALYST.surface_2}; "
@@ -214,6 +214,8 @@ class PersonalH20ResearchWidget(QWidget):
 
         self._body_split.addWidget(left_card, 3)
         self._body_split.addWidget(right_card, 2)
+        left_card.hide()
+        right_card.hide()
 
         for label in (
             self.summary_label,
@@ -237,10 +239,36 @@ class PersonalH20ResearchWidget(QWidget):
         table_policy.setHorizontalPolicy(QSizePolicy.Policy.Ignored)
         self.table.setSizePolicy(table_policy)
 
+        self.empty_guide_card = QFrame(self)
+        self.empty_guide_card.setObjectName("personalH20EmptyGuideCard")
+        self.empty_guide_card.setStyleSheet(
+            f"QFrame#personalH20EmptyGuideCard {{ background: {MIDNIGHT_ANALYST.surface_2}; "
+            f"border: 1px solid {MIDNIGHT_ANALYST.border}; "
+            f"border-radius: {MIDNIGHT_ANALYST.radius_panel}px; }}"
+        )
+        guide_layout = QVBoxLayout(self.empty_guide_card)
+        guide_layout.setContentsMargins(16, 14, 16, 14)
+        guide_layout.setSpacing(6)
+        guide_title = QLabel("使用說明與來源前置條件", self.empty_guide_card)
+        guide_title.setStyleSheet(
+            f"color: {MIDNIGHT_ANALYST.text_primary}; font-size: 10.5pt; font-weight: 700;"
+        )
+        guide_body = QLabel(
+            "1. 確認本機已設定 H20 安全副本目錄，並備妥該批次的 manifest 與預測名單。\n"
+            "2. 點選「重讀已保存名單」核對並載入固定批次。請依狀態提示排查目錄或來源核驗問題。\n"
+            "3. 載入後可依預測毛報酬、來源日排序，或點選個股開啟詳情與收藏該次來源身份。",
+            self.empty_guide_card,
+        )
+        guide_body.setWordWrap(True)
+        guide_body.setStyleSheet(f"color: {MIDNIGHT_ANALYST.text_secondary}; font-size: 9.5pt;")
+        guide_layout.addWidget(guide_title)
+        guide_layout.addWidget(guide_body)
+
         layout = QVBoxLayout(self)
         layout.setContentsMargins(8, 8, 8, 8)
         layout.setSpacing(8)
         layout.addWidget(header_card, 0)
+        layout.addWidget(self.empty_guide_card, 0)
         layout.addLayout(self._body_split, 1)
 
         widget_policy = self.sizePolicy()
@@ -337,6 +365,8 @@ class PersonalH20ResearchWidget(QWidget):
     def _render(self, *_args: object) -> None:
         if self._closing or self._cohort is None:
             return
+        if hasattr(self, "empty_guide_card"):
+            self.empty_guide_card.hide()
         identity = self._selected_identity
         field, descending = self.sort_combo.currentData()
         if field == "gross_return_bp":
@@ -369,13 +399,15 @@ class PersonalH20ResearchWidget(QWidget):
                 self._render_row(index, row)
             restored = self._select_visible(identity) if identity is not None else False
         self._selection_changed()
+        self._table_card.show()
+        self.table.setVisible(bool(rows))
         self.filtered_notice.setText(
             "目前篩選無符合的股票。" if not rows
             else f"已顯示 {len(rows)}／{len(self._cohort.rows)} 股"
         )
         if identity is not None and not restored:
             self.filtered_notice.setText(f"原選取 {identity.symbol} 暫時隱藏｜{self.filtered_notice.text()}")
-        self.filtered_notice.setVisible(bool(query or status))
+        self.filtered_notice.setVisible(not rows or bool(query or status))
 
     def _render_row(self, index: int, row: PersonalH20ResearchRow) -> None:
         bp_text = str(row.gross_return_bp) if row.gross_return_bp is not None else "—"
@@ -442,6 +474,7 @@ class PersonalH20ResearchWidget(QWidget):
             current.row() if current is not None else selected[0].row()
         ) if selected else -1
         item = self.table.item(row_index, 0) if row_index >= 0 else None
+        self._inspector_card.setVisible(item is not None)
         if item is not None:
             self._selected_identity = item.data(Qt.ItemDataRole.UserRole)
         self.research_button.setEnabled(bool(selected) and item is not None

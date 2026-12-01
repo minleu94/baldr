@@ -6,6 +6,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from app_module.a0_prospective_read_service import A0ProspectiveReadService
 from app_module.runtime_services.environment_readiness_service import (
     EnvironmentReadinessService,
 )
@@ -59,6 +60,13 @@ def build_runtime_ui_composition(
     # readiness 狀態顯示成「尚未讀取」。poll_updates 只發布已存在的 snapshot，
     # 不會建立目錄、probe 檔或初始化 SQLite。
     controller.poll_updates()
+    if isinstance(project_root, Path) and callable(getattr(view, "on_a0_dashboard_updated", None)):
+        a0_service = A0ProspectiveReadService(project_root)
+        view.on_a0_dashboard_updated(a0_service.load_snapshot())
+        a0_widget = getattr(view, "a0_dashboard_widget", None)
+        refresh_signal = getattr(a0_widget, "refresh_requested", None)
+        if refresh_signal is not None:
+            refresh_signal.connect(lambda: view.on_a0_dashboard_updated(a0_service.load_snapshot()))
     timer.start(1000)
     return RuntimeUiComposition(
         controller=controller,

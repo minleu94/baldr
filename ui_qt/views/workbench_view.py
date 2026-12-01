@@ -2291,16 +2291,9 @@ class UnifiedDecisionWorkbenchView(QWidget):
             widget = item.widget()
             if widget is not None:
                 widget.deleteLater()
+        options = self._daily_candidate_open_options(daily) if daily is not None else ()
+        self.home_candidate_preview.setVisible(bool(options))
         if daily is None:
-            label = QLabel("候選資料尚未載入；請先確認資料狀態。")
-            label.setWordWrap(True)
-            layout.addWidget(label)
-            return
-        options = self._daily_candidate_open_options(daily)
-        if not options:
-            label = QLabel("目前沒有可直接開啟的候選；請查看來源狀態與下一步。")
-            label.setWordWrap(True)
-            layout.addWidget(label)
             return
         for symbol in options[:5]:
             line = QFrame()
@@ -5179,7 +5172,8 @@ class UnifiedDecisionWorkbenchView(QWidget):
         watch_layout = QVBoxLayout(watch_card)
         watch_layout.setContentsMargins(10, 7, 10, 7)
         watch_layout.setSpacing(4)
-        w_head = QHBoxLayout()
+        w_head = QBoxLayout(QBoxLayout.LeftToRight)
+        watch_identity = QHBoxLayout()
         w_title = QLabel("今日研究候選焦點")
         w_title.setStyleSheet(
             f"color: {MIDNIGHT_ANALYST.text_primary}; font-size: 10.5pt; font-weight: 800; border: none;"
@@ -5192,10 +5186,11 @@ class UnifiedDecisionWorkbenchView(QWidget):
         w_open_btn.setObjectName("homeOpenRecommendationFocusButton")
         w_open_btn.setProperty("variant", "ghost")
         w_open_btn.clicked.connect(lambda: self.navigate_to_drilldown_target("recommendation"))
-        w_head.addWidget(w_title)
-        w_head.addWidget(self.home_watchlist_count_label)
-        w_head.addStretch()
-        w_head.addWidget(w_open_btn)
+        watch_identity.addWidget(w_title)
+        watch_identity.addWidget(self.home_watchlist_count_label)
+        watch_identity.addStretch(1)
+        w_head.addLayout(watch_identity, 1)
+        w_head.addWidget(w_open_btn, 0, Qt.AlignLeft)
         watch_layout.addLayout(w_head)
 
         # 原選擇器與預覽共用同一來源身份，放在首頁候選區。
@@ -5215,6 +5210,7 @@ class UnifiedDecisionWorkbenchView(QWidget):
         self.home_watchlist_rows_layout.setContentsMargins(0, 0, 0, 0)
         self.home_watchlist_rows_layout.setSpacing(4)
         watch_layout.addWidget(self.home_watchlist_rows_container, 1)
+        watch_layout.addStretch()
 
         # 2. 產業強弱輪動與題材（優先呈現可比產業 20 日超額圖條；有載入題材版本時同步置頂）
         theme_card = QFrame()
@@ -5226,7 +5222,8 @@ class UnifiedDecisionWorkbenchView(QWidget):
         theme_layout = QVBoxLayout(theme_card)
         theme_layout.setContentsMargins(10, 7, 10, 7)
         theme_layout.setSpacing(4)
-        t_head = QHBoxLayout()
+        t_head = QBoxLayout(QBoxLayout.LeftToRight)
+        theme_identity = QHBoxLayout()
         t_title = QLabel("產業輪動與題材強弱")
         t_title.setStyleSheet(
             f"color: {MIDNIGHT_ANALYST.text_primary}; font-size: 10.5pt; font-weight: 800; border: none;"
@@ -5239,11 +5236,13 @@ class UnifiedDecisionWorkbenchView(QWidget):
         t_open_btn.setObjectName("homeOpenThemeFocusButton")
         t_open_btn.setProperty("variant", "ghost")
         t_open_btn.clicked.connect(self._open_home_industry_themes)
-        t_head.addWidget(t_title)
-        t_head.addWidget(self.home_theme_card_date_label)
-        t_head.addStretch()
-        t_head.addWidget(t_open_btn)
+        theme_identity.addWidget(t_title)
+        theme_identity.addWidget(self.home_theme_card_date_label)
+        theme_identity.addStretch(1)
+        t_head.addLayout(theme_identity, 1)
+        t_head.addWidget(t_open_btn, 0, Qt.AlignLeft)
         theme_layout.addLayout(t_head)
+        self.home_trio_card_headers = (w_head, t_head)
 
         self.home_theme_rows_container = QWidget()
         self.home_theme_rows_layout = QVBoxLayout(self.home_theme_rows_container)
@@ -5337,8 +5336,14 @@ class UnifiedDecisionWorkbenchView(QWidget):
                 QBoxLayout.TopToBottom if width < 780 else QBoxLayout.LeftToRight
             )
         if hasattr(self, "home_bottom_trio_layout"):
-            self.home_bottom_trio_layout.setDirection(
-                QBoxLayout.TopToBottom if narrow else QBoxLayout.LeftToRight
+            for header in self.home_trio_card_headers:
+                header.setDirection(QBoxLayout.TopToBottom if width < 1020 else QBoxLayout.LeftToRight)
+            cards = self.home_bottom_trio_layout
+            row_width = sum(
+                cards.itemAt(index).minimumSize().width() for index in range(cards.count())
+            ) + cards.spacing() * (cards.count() - 1)
+            cards.setDirection(
+                QBoxLayout.TopToBottom if width < max(820, row_width + 42) else QBoxLayout.LeftToRight
             )
 
     @staticmethod
@@ -5588,6 +5593,7 @@ class UnifiedDecisionWorkbenchView(QWidget):
             self.home_hero_regime_summary_label.setText(
                 "尚未載入市場結論；空白不代表無風險（此摘要非交易建議）。"
             )
+            self.home_market_visual_row.hide()
             self._render_home_breadth_visuals(None)
             self.home_kpi_index_value.setText("未知")
             self.home_kpi_index_ret.setText("5日 / 20日：未知")
@@ -5656,6 +5662,7 @@ class UnifiedDecisionWorkbenchView(QWidget):
         )
         regime = mc.get("market_regime") if isinstance(mc.get("market_regime"), Mapping) else {}
         breadth = mc.get("market_breadth") if isinstance(mc.get("market_breadth"), Mapping) else {}
+        self.home_market_visual_row.setVisible(bool(mc))
         regime_label = str(regime.get("regime_label") or "").strip()
         daily = dashboard.daily_evidence
         shared_headline = str(getattr(daily, "shared_decision_headline", "") or "").strip()
@@ -5816,6 +5823,7 @@ class UnifiedDecisionWorkbenchView(QWidget):
 
     def _render_home_breadth_visuals(self, breadth: Mapping[str, Any] | None) -> None:
         if not isinstance(breadth, Mapping):
+            self.home_breadth_donut.hide()
             self.home_breadth_donut.set_counts(None, None, None)
             self.home_breadth_seg_up.hide()
             self.home_breadth_seg_down.hide()
@@ -5836,6 +5844,7 @@ class UnifiedDecisionWorkbenchView(QWidget):
             and (adv + dec + unc) > 0
         )
         if not valid:
+            self.home_breadth_donut.hide()
             self.home_breadth_donut.set_counts(None, None, None, quality=quality)
             self.home_breadth_seg_up.hide()
             self.home_breadth_seg_down.hide()
@@ -5845,6 +5854,7 @@ class UnifiedDecisionWorkbenchView(QWidget):
             self.home_breadth_down_legend.setText("● 下跌家數：未知")
             self.home_breadth_flat_legend.setText("● 平盤家數：未知")
             return
+        self.home_breadth_donut.show()
         total = adv + dec + unc
         adv_pct = adv * 100.0 / total
         dec_pct = dec * 100.0 / total
@@ -5912,12 +5922,9 @@ class UnifiedDecisionWorkbenchView(QWidget):
                                 rows.append((code, msg, "", str(t_item.get("status") or "觀察"), ""))
         if not rows:
             self.home_watchlist_count_label.setText("暫無摘要")
-            empty = QLabel("此處顯示工作台的候選或自選觸發；完整清單請開啟「自選與名單」。")
-            empty.setWordWrap(True)
-            empty.setStyleSheet(f"color: {MIDNIGHT_ANALYST.text_muted}; font-size: 9pt; border: none;")
-            self.home_watchlist_rows_layout.addWidget(empty)
-            self.home_watchlist_rows_layout.addStretch()
+            self.home_watchlist_rows_container.hide()
             return
+        self.home_watchlist_rows_container.show()
         self.home_watchlist_count_label.setText(f"顯示 {len(rows)} 檔")
         for code, name_text, ind_text, score_text, signal_text in rows:
             line = QFrame()

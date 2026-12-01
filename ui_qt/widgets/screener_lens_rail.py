@@ -38,12 +38,13 @@ class ScreenerLensRail(QWidget):
     lens_requested = Signal(str)
     custom_requested = Signal()
 
-    def __init__(self, parent: QWidget | None = None) -> None:
+    def __init__(self, parent: QWidget | None = None, *, show_secondary_actions: bool = True) -> None:
         super().__init__(parent)
         self.setObjectName("screenerLensRail")
         self.setAccessibleName("選股組合清單")
         self._items: tuple[ScreenerLensItem, ...] = ()
         self._current_key = ""
+        self._show_secondary_actions = show_secondary_actions
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(4)
@@ -78,7 +79,7 @@ class ScreenerLensRail(QWidget):
     def set_compact(self, compact: bool) -> None:
         self.stack.setCurrentIndex(1 if compact else 0)
         self.title.setVisible(not compact)
-        self.custom_button.setVisible(not compact)
+        self.custom_button.setVisible(self._show_secondary_actions and not compact)
         self.setMinimumWidth(0 if compact else 220)
         self.setMaximumWidth(16777215 if compact else 250)
         self.stack.setMaximumHeight(max(30, self.combo.sizeHint().height()) if compact else 16777215)
@@ -102,12 +103,13 @@ class ScreenerLensRail(QWidget):
             if same_keys and self.list_widget.count() == len(incoming):
                 for index, item in enumerate(incoming):
                     row = self.list_widget.item(index)
-                    row.setText(f"{item.label}\n{item.count_text}｜{item.performance_text}")
+                    status = self._item_status(item)
+                    row.setText(f"{item.label}\n{status}")
                     row.setToolTip(item.unavailable_reason or f"{item.count_text}；{item.performance_text}")
                     flags = row.flags()
                     row.setFlags(flags | Qt.ItemFlag.ItemIsEnabled if item.enabled
                                  else flags & ~Qt.ItemFlag.ItemIsEnabled)
-                    self.combo.setItemText(index, f"{item.label}｜{item.count_text}｜{item.performance_text}")
+                    self.combo.setItemText(index, f"{item.label}｜{status}")
                     model = self.combo.model()
                     if isinstance(model, QStandardItemModel):
                         combo_item = model.item(index)
@@ -124,13 +126,14 @@ class ScreenerLensRail(QWidget):
             self.list_widget.clear()
             self.combo.clear()
             for index, item in enumerate(incoming):
-                row = QListWidgetItem(f"{item.label}\n{item.count_text}｜{item.performance_text}")
+                status = self._item_status(item)
+                row = QListWidgetItem(f"{item.label}\n{status}")
                 row.setData(Qt.ItemDataRole.UserRole, item.key)
                 row.setToolTip(item.unavailable_reason or f"{item.count_text}；{item.performance_text}")
                 if not item.enabled:
                     row.setFlags(row.flags() & ~Qt.ItemFlag.ItemIsEnabled)
                 self.list_widget.addItem(row)
-                self.combo.addItem(f"{item.label}｜{item.count_text}｜{item.performance_text}", item.key)
+                self.combo.addItem(f"{item.label}｜{status}", item.key)
                 model = self.combo.model()
                 if isinstance(model, QStandardItemModel):
                     combo_item = model.item(index)
@@ -142,6 +145,11 @@ class ScreenerLensRail(QWidget):
                     self.combo.setCurrentIndex(index)
             self.list_widget.doItemsLayout()
             self.list_widget.verticalScrollBar().setValue(scroll_position)
+
+    def _item_status(self, item: ScreenerLensItem) -> str:
+        if self._show_secondary_actions:
+            return f"{item.count_text}｜{item.performance_text}"
+        return item.count_text
 
     def _on_list_changed(self, current: QListWidgetItem | None, _previous: QListWidgetItem | None) -> None:
         if current is None:

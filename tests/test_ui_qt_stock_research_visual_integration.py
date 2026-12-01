@@ -152,3 +152,25 @@ def test_monthly_revenue_table_remains_visible_when_chart_construction_fails(mon
     assert table is not None and not table.isHidden()
     app.processEvents()
     view.close()
+
+
+def test_valuation_card_keeps_dated_official_observations_and_rejects_future_and_conflicts():
+    app = QApplication.instance() or QApplication([])
+    row = StockFundamentalObservationDTO(
+        kind="valuation", label="pe", metric_name="pe", value=Decimal("26.80"),
+        as_of_date="2026-11-25", available_at="2026-11-26T08:00:00+08:00",
+        quality="degraded", value_text="最新官方交易日未核實",
+        source_id="official.current_valuation.twse", source_version="v1", unit="ratio",
+    )
+    pb = replace(row, label="pb", metric_name="pb", value=Decimal("3.25"), quality="observed")
+    future = replace(row, value=Decimal("99"), available_at="2026-11-27T17:00:00Z")
+    view = FundamentalDeepDashboardWidget(
+        fundamentals=(), valuations=(row, future, pb, replace(pb, value=Decimal("4.75"))), as_of="2026-11-27",
+    )
+    labels = [label.text() for label in view.findChildren(QLabel)]
+    assert any("26.80 倍" in text and "2026-11-25" in text and "新鮮度未核" in text for text in labels)
+    assert any("股價淨值比 PB" in text and "同日資料有衝突" in text for text in labels)
+    assert any("殖利率" in text and "無可顯示" in text for text in labels)
+    assert all("99.00" not in text and "4.75" not in text for text in labels)
+    view.close()
+    app.processEvents()

@@ -498,10 +498,13 @@ def test_page4_and_5_screener_welcome_hero_and_honest_empty_cta(tmp_path: Path) 
 
     assert splitter.findChild(QFrame, "unifiedScreenerStepProgressHeader") is not None
     welcome = splitter.findChild(QFrame, "unifiedScreenerWelcomeHero")
+    assert workspace.select_widget(saved)
+    workspace.context_header.source_button.click()
+    app.processEvents()
     assert welcome is not None and welcome.isVisible()
 
     # Empty state panel on revenue view (before source verification/query)
-    assert workspace.select_widget(revenue_view)
+    assert workspace.select_recipe("official_technical_revenue")
     app.processEvents()
     rev_host = revenue_view.findChild(QWidget, "screenerRevenueEmptyStateHost")
     assert rev_host is not None and rev_host.isVisible()
@@ -553,7 +556,7 @@ def test_page6_watchlist_mockup6_3pane_preview_and_honest_unknown(tmp_path: Path
     view.show()
     app.processEvents()
 
-    assert view.findChild(QLabel, "watchlistSubtitleBadge") is not None
+    assert view.findChild(QLabel, "watchlistSubtitleBadge") is None
     assert view.page_details_drawer.isHidden()
     assert view.upgrade_storage_btn.isVisible()
 

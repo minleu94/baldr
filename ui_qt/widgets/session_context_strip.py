@@ -23,7 +23,7 @@ class SessionContextStrip(QFrame):
         self.setObjectName("SessionContextStrip")
         self.setFrameShape(QFrame.NoFrame)
 
-        layout = QHBoxLayout(self)
+        layout = self._row_layout = QHBoxLayout(self)
         layout.setContentsMargins(8, 2, 8, 2)
         layout.setSpacing(10)
 
@@ -35,11 +35,11 @@ class SessionContextStrip(QFrame):
         # Let the status bar yield space and elide the session text instead.
         self.context_label.setMinimumWidth(0)
         self.context_label.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
-        layout.addWidget(self.context_label)
+        layout.addWidget(self.context_label, 1)
 
         self.return_button = QPushButton("返回來源", self)
         self.return_button.setObjectName("ReturnToResearchSourceButton")
-        self.return_button.setMinimumWidth(0)
+        self.return_button.setSizePolicy(QSizePolicy.Fixed, QSizePolicy.Fixed)
         self.return_button.setToolTip("回到建立目前單股研究上下文的頁面")
         self.return_button.setAccessibleName("返回研究來源")
         self.return_button.clicked.connect(self._emit_return_to_source)
@@ -58,13 +58,26 @@ class SessionContextStrip(QFrame):
                 color: #a8b3c2;
                 font-size: 11px;
             }
+            QPushButton#ReturnToResearchSourceButton {
+                min-height: 0;
+                padding: 1px 8px;
+                font-size: 11px;
+            }
             """
         )
 
         self._full_context_text = ""
         self._current_snapshot = ResearchSessionSnapshotDTO()
         self._current_context: ResearchStockContextDTO | None = None
+        self._suppress_return_button = False
         self._unsubscribe = self.session_store.subscribe(self._render_snapshot)
+
+    def set_suppress_return_button(self, suppressed: bool) -> None:
+        """當外層殼層麵包屑已提供返回按鈕時，隱藏底部重複按鈕。"""
+        self._suppress_return_button = bool(suppressed)
+        source_workspace = self._current_context.source_workspace if self._current_context is not None else ""
+        self.return_button.setVisible(bool(source_workspace) and not self._suppress_return_button)
+        self.return_button.setEnabled(bool(source_workspace))
 
     def _render_snapshot(self, snapshot: ResearchSessionSnapshotDTO) -> None:
         self._current_snapshot = snapshot
@@ -96,12 +109,15 @@ class SessionContextStrip(QFrame):
             result = context.result_id or "未保存"
             profile = context.profile_id or snapshot.active_profile or "未標示"
             stock_label = f"{context.stock_code} {context.stock_name}".strip()
-            self._full_context_text = (
+            identity = (
                 "研究上下文｜"
                 f"股票：{stock_label}"
                 f"｜決策日：{context.decision_date or '未標示'}"
                 f"｜資料日：{context.data_date or '未標示'}"
-                f"｜結果：{result}｜Profile：{profile}｜來源：{source}"
+            )
+            self._full_context_text = (
+                identity
+                + f"｜結果：{result}｜Profile：{profile}｜來源：{source}"
                 f"｜來源版本：{context.source_version or '未標示'}"
                 f"｜映射版本：{context.mapping_version or '未標示'}"
             )
@@ -119,10 +135,14 @@ class SessionContextStrip(QFrame):
         if context is not None:
             source_workspace = context.source_workspace
             source_label = context.source_label or context.source_id
-        self.return_button.setVisible(bool(source_workspace))
+        self.return_button.setVisible(bool(source_workspace) and not self._suppress_return_button)
         self.return_button.setEnabled(bool(source_workspace))
-        if source_label:
-            self.return_button.setToolTip(f"返回來源：{source_label}")
+        self.return_button.setToolTip(
+            f"返回來源：{source_label}" if source_label else "返回原研究來源"
+        )
+        self.context_label.setToolTip(self._full_context_text)
+        self.context_label.setAccessibleDescription(self._full_context_text)
+        self.updateGeometry()
         self._apply_elided_text()
 
     def _emit_return_to_source(self) -> None:
@@ -138,10 +158,10 @@ class SessionContextStrip(QFrame):
     def sizeHint(self) -> QSize:  # noqa: N802 - Qt override
         # Keep the status bar's preferred width compact; the label expands
         # when desktop space is available and elides when it is not.
-        return QSize(260, 18)
+        return QSize(260, self._row_layout.sizeHint().height())
 
     def minimumSizeHint(self) -> QSize:  # noqa: N802 - Qt override
-        return QSize(0, 18)
+        return QSize(0, self.sizeHint().height())
 
     def _apply_elided_text(self) -> None:
         if not self._full_context_text:
@@ -152,7 +172,7 @@ class SessionContextStrip(QFrame):
         metrics = QFontMetrics(self.context_label.font())
         text = metrics.elidedText(
             self._full_context_text,
-            Qt.TextElideMode.ElideMiddle,
+            Qt.TextElideMode.ElideRight,
             available_width,
         )
         if self.context_label.text() != text:

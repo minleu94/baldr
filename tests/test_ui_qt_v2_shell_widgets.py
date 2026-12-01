@@ -188,3 +188,40 @@ def test_stock_lookup_landing_submits_only_nonempty_trimmed_query(app: QApplicat
     landing.query_edit.setText("  台積電  ")
     landing.query_edit.returnPressed.emit()
     assert emitted == ["台積電"]
+
+
+def test_stock_lookup_samples_reflow_and_emit_exact_code(app: QApplication) -> None:
+    landing = StockLookupLanding(embedded_search=False)
+    emitted: list[str] = []
+    landing.stockSelected.connect(emitted.append)
+    landing.resize(1000, 650)
+    landing.show()
+    app.processEvents()
+    landing.resize(420, 650)
+    app.processEvents()
+
+    buttons = landing._quick_buttons
+    assert buttons[0].y() < buttons[-1].y()
+    assert all(button.parentWidget().rect().contains(button.geometry()) for button in buttons)
+    buttons[1].click()
+    assert emitted == ["0050"]
+    landing.close()
+
+
+def test_stock_lookup_watchlist_and_recent_click_work_without_embedded_search(app: QApplication) -> None:
+    from PySide6.QtWidgets import QPushButton
+
+    landing = StockLookupLanding(embedded_search=False)
+    emitted: list[str] = []
+    landing.stockSelected.connect(emitted.append)
+    landing.set_watchlist_entries([("1225", "福懋油"), ("2330", "台積電")])
+    landing.record_recent_query("2382", "廣達", data_date="2026-11-30")
+
+    wl_buttons = landing._watchlist_buttons_host.findChildren(QPushButton)
+    rc_buttons = landing._recent_buttons_host.findChildren(QPushButton)
+    assert len(wl_buttons) == 2
+    assert len(rc_buttons) == 1
+    wl_buttons[0].click()
+    rc_buttons[0].click()
+    assert emitted == ["1225", "2382"]
+    landing.close()

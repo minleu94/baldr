@@ -41,7 +41,7 @@ from ui_qt.widgets.decision_outcome_journey_widget import (
     DecisionOutcomeJourneyReadPort,
     DecisionOutcomeJourneyWidget,
 )
-from ui_qt.widgets.layout_helpers import create_more_actions_button
+from ui_qt.widgets.layout_helpers import create_more_actions_button, create_scroll_area
 from ui_qt.widgets.research_evidence_comparison_widget import ResearchEvidenceComparisonWidget
 from ui_qt.workers.task_worker import TaskWorker
 
@@ -258,7 +258,7 @@ class ResearchTimelineView(QWidget):
         entries_panel = QWidget(self.splitter)
         entries_layout = QVBoxLayout(entries_panel)
         entries_layout.setContentsMargins(0, 0, 0, 0)
-        entries_title = QLabel("研究紀錄清單", entries_panel)
+        entries_title = self.entries_heading = QLabel("研究紀錄清單", entries_panel)
         entries_title.setObjectName("researchTimelineEntriesHeading")
         entries_layout.addWidget(entries_title)
         self.entries_table = _DateGroupedTimeline(entries_panel)
@@ -276,7 +276,7 @@ class ResearchTimelineView(QWidget):
         self.entries_table.setColumnWidth(2, 92)
         header.setStretchLastSection(True)
         entries_layout.addWidget(self.entries_table, 1)
-        detail = QWidget(self.splitter)
+        detail = QWidget()
         detail_layout = QVBoxLayout(detail)
         detail_layout.setContentsMargins(6, 0, 0, 0)
         detail_title = QLabel("所選紀錄與延伸操作", detail)
@@ -401,8 +401,9 @@ class ResearchTimelineView(QWidget):
         detail_layout.insertWidget(2, self.follow_up_summary_card)
         self.follow_up_toggle = QToolButton(detail)
         self.follow_up_toggle.setObjectName("researchTimelineFollowUpToggle")
-        self.follow_up_toggle.setText("展開延伸核對與後續結果　▸")
-        self.follow_up_toggle.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextOnly)
+        self.follow_up_toggle.setText("展開延伸核對與後續結果")
+        self.follow_up_toggle.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
+        self.follow_up_toggle.setArrowType(Qt.ArrowType.RightArrow)
         self.follow_up_toggle.setCheckable(True)
         self.follow_up_toggle.setChecked(False)
         self.follow_up_toggle.setAccessibleName("展開延伸核對與後續結果")
@@ -451,7 +452,9 @@ class ResearchTimelineView(QWidget):
         detail_layout.addWidget(self.follow_up_content)
         self.follow_up_content.hide()
         self.splitter.addWidget(entries_panel)
-        self.splitter.addWidget(detail)
+        self.detail_scroll = create_scroll_area(detail, object_name="researchTimelineDetailScroll")
+        self.detail_scroll.hide()
+        self.splitter.addWidget(self.detail_scroll)
         self.splitter.setStretchFactor(0, 2)
         self.splitter.setStretchFactor(1, 3)
         self.splitter.setSizes([460, 700])
@@ -473,10 +476,9 @@ class ResearchTimelineView(QWidget):
 
     def _set_follow_up_expanded(self, expanded: bool) -> None:
         self.follow_up_content.setVisible(expanded)
+        self.follow_up_toggle.setArrowType(Qt.ArrowType.DownArrow if expanded else Qt.ArrowType.RightArrow)
         self.follow_up_toggle.setText(
-            "收合延伸核對與後續結果　▾"
-            if expanded
-            else "展開延伸核對與後續結果　▸"
+            "收合延伸核對與後續結果" if expanded else "展開延伸核對與後續結果"
         )
 
     def _apply_responsive_layout(self) -> None:
@@ -732,6 +734,8 @@ class ResearchTimelineView(QWidget):
             if identity == previous:
                 restore_row = row
         self.entries_table.set_date_groups(groups)
+        self.entries_heading.setVisible(bool(visible))
+        self.entries_table.setVisible(bool(visible))
         if restore_row >= 0:
             self.entries_table.selectRow(restore_row)
             item = self.entries_table.item(restore_row, 0)
@@ -838,6 +842,7 @@ class ResearchTimelineView(QWidget):
             )
         )
         self._selected = entry
+        self.detail_scroll.setVisible(entry is not None)
         self._selected_identity = None if entry is None else (entry.kind, entry.record_id)
         self.original_text.setPlainText("" if entry is None else entry.text)
         self.compare_evidence_button.setEnabled(

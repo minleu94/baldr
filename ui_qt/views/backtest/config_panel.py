@@ -213,7 +213,7 @@ class BacktestConfigPanel(QWidget):
 
         # ========== 輸入來源 ==========
         self.input_source_group = QGroupBox("輸入來源")
-        config_form = QFormLayout()
+        config_form = self._input_source_form = QFormLayout()
 
         # 建立股票選擇容器
         self.stock_selection_container = QWidget()
@@ -548,7 +548,8 @@ class BacktestConfigPanel(QWidget):
         self.strategy_config_group = QGroupBox("策略與風控：策略配置")
         strategy_layout = QVBoxLayout()
 
-        strategy_layout.addWidget(QLabel("策略:"))
+        self.strategy_selector_label = QLabel("策略：")
+        strategy_layout.addWidget(self.strategy_selector_label)
         self.strategy_combo = QComboBox()
         self._stabilize_combo_width(self.strategy_combo)
         strategy_layout.addWidget(self.strategy_combo)
@@ -992,6 +993,13 @@ class BacktestConfigPanel(QWidget):
         if isinstance(widget, QWidget):
             widget.setVisible(bool(visible))
 
+    def use_product_layout(self) -> None:
+        self.input_source_group.setTitle("基本設定")
+        self.strategy_config_group.setTitle("策略細節")
+        self._input_source_form.addRow(self.strategy_selector_label, self.strategy_combo)
+        self._input_source_form.addRow(self.parallel_checkbox)
+        self._apply_readability_visibility()
+
     def _apply_readability_visibility(self, mode_id: str | None = None) -> None:
         """依目前模式和純呈現開關調整可見性。"""
 
@@ -1033,6 +1041,8 @@ class BacktestConfigPanel(QWidget):
             )
         if self.strategy_config_group is not None:
             self._set_visibility_if_widget(self.strategy_config_group, not is_replay)
+        self.strategy_selector_label.setVisible(not is_replay)
+        self.strategy_combo.setVisible(not is_replay)
         if hasattr(self, "params_widget") and self.params_widget is not None:
             optimization_group = getattr(self, "optimization_group", None)
             optimization_checked = bool(
@@ -1231,6 +1241,7 @@ class BacktestConfigPanel(QWidget):
             intent = intent_map.get(mode, "本次將依目前研究模式執行回測。")
         if hasattr(self, "execution_intent_label"):
             self.execution_intent_label.setText(intent)
+            self.execute_btn.setAccessibleDescription(intent)
 
     def _apply_recommendation_replay_contract(self, is_replay: bool) -> None:
         """顯示並鎖定推薦回放實際使用的執行契約。"""

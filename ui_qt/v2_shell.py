@@ -137,8 +137,16 @@ class ProductShell(QWidget):
             return
         if self.host.workspace_stack.currentWidget() is not self.host.workspace_widgets.get("recommendation"):
             return
-        current = self.host.recommendation_view.result_source_tabs.currentWidget()
-        self.route_id = "ml" if current is not None and current is self._h20_source_panel() else "screener"
+        adapter = getattr(self.host, "unified_screener_workspace", None)
+        observation_active = getattr(adapter, "is_ml_observation_active", None)
+        if callable(observation_active):
+            # 「綜合選股」內的 ML 頁仍屬目前工作區。由實驗室進入者才高亮 ML 研究。
+            if self.route_id == "ml" and observation_active():
+                return
+            self.route_id = "screener"
+        else:
+            current = self.host.recommendation_view.result_source_tabs.currentWidget()
+            self.route_id = "ml" if current is not None and current is self._h20_source_panel() else "screener"
         self._last_routes[ROUTE_BY_ID[self.route_id].group] = self.route_id
         self._refresh_navigation()
 
@@ -237,6 +245,16 @@ class ProductShell(QWidget):
         self.breadcrumb_row.setVisible(in_detail or timeline_legacy)
         self.global_search_button.setVisible(in_detail and not self._global_search_expanded)
         self.return_button.setVisible(in_detail or timeline_legacy)
+        workspace = getattr(self.host, "stock_research_workspace", None)
+        report = getattr(workspace, "report_view", None)
+        suppress = getattr(report, "set_shell_duplicate_nav_suppressed", None)
+        if callable(suppress):
+            suppress(in_detail)
+        context_strip = getattr(self.host, "session_context_strip", None)
+        if context_strip is not None:
+            suppress_strip = getattr(context_strip, "set_suppress_return_button", None)
+            if callable(suppress_strip):
+                suppress_strip(in_detail or timeline_legacy)
         if timeline_legacy:
             self.breadcrumb_label.setText("研究紀錄與覆盤 / 筆記與生命週期")
             self.return_button.setToolTip("返回原研究時間軸")
@@ -312,7 +330,6 @@ class ProductShell(QWidget):
                 refresh_lookup = getattr(host, "_refresh_stock_lookup_watchlist", None)
                 if callable(refresh_lookup):
                     refresh_lookup()
-                landing.query_edit.setFocus()
 
     def return_to_source(self) -> None:
         if self._timeline_legacy_open:
@@ -482,7 +499,8 @@ class ProductShell(QWidget):
 
     def _open_general_stock(self, code: str) -> None:
         workspace = self.host.stock_research_workspace
-        if workspace.is_busy():
+        blocked = getattr(workspace, "general_lookup_blocked", workspace.is_busy)
+        if blocked():
             self.host.statusBar().showMessage("請等目前讀取或保存完成，再另開一般查詢。")
             return
         self.host._open_stock_research_context(ResearchStockContextDTO(

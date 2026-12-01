@@ -6,6 +6,7 @@ from PySide6.QtCore import QModelIndex, Qt, Signal
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QBoxLayout,
+    QHBoxLayout,
     QLabel,
     QPlainTextEdit,
     QPushButton,
@@ -16,6 +17,7 @@ from PySide6.QtWidgets import (
 
 from app_module.screener_lens_projection import CombinedCandidate, CombinedLensProjection
 from ui_qt.models.screener_combined_lens_model import ScreenerCombinedLensModel
+from ui_qt.widgets.theme_widgets import EmptyStatePanel
 
 
 class ScreenerCombinedPanel(QWidget):
@@ -25,7 +27,7 @@ class ScreenerCombinedPanel(QWidget):
     prepare_requested = Signal()
     source_setup_requested = Signal()
 
-    def __init__(self, parent: QWidget | None = None) -> None:
+    def __init__(self, parent: QWidget | None = None, *, inline_screen: bool = False) -> None:
         super().__init__(parent)
         self.setObjectName("screenerCombinedPanel")
         self._projection: CombinedLensProjection | None = None
@@ -33,6 +35,7 @@ class ScreenerCombinedPanel(QWidget):
         self._notice = ""
         self._compact = False
         self._showing_detail = False
+        self._inline_screen = inline_screen
         root = QVBoxLayout(self)
         root.setContentsMargins(0, 0, 0, 0)
         root.setSpacing(4)
@@ -40,17 +43,30 @@ class ScreenerCombinedPanel(QWidget):
         self.status.setObjectName("screenerCombinedStatus")
         self.status.setWordWrap(True)
         root.addWidget(self.status)
-        self.setup_source_button = QPushButton("前往載入／核驗來源")
+        action_row = QHBoxLayout()
+        action_row.setContentsMargins(0, 2, 0, 2)
+        action_row.setSpacing(8)
+        self.setup_source_button = QPushButton("① 前往載入／核驗來源")
         self.setup_source_button.setObjectName("screenerCombinedSetupSource")
         self.setup_source_button.setProperty("variant", "primary")
         self.setup_source_button.clicked.connect(self.source_setup_requested)
         self.setup_source_button.hide()
-        root.addWidget(self.setup_source_button)
-        self.prepare_button = QPushButton("一鍵查詢各組合（唯讀）")
+        action_row.addWidget(self.setup_source_button)
+        self.prepare_button = QPushButton("查詢三種規則" if inline_screen else "② 一鍵查詢各組合（唯讀）")
         self.prepare_button.setObjectName("screenerPrepareLenses")
         self.prepare_button.clicked.connect(self.prepare_requested)
         self.prepare_button.hide()
-        root.addWidget(self.prepare_button)
+        action_row.addWidget(self.prepare_button)
+        action_row.addStretch(1)
+        root.addLayout(action_row)
+        self.empty_guidance = EmptyStatePanel(
+            "尚未產生跨組合篩選名單",
+            "為避免未核對資料造成誤判，進場不會自動執行查詢。\n"
+            "步驟 1：點上方「① 前往載入／核驗來源」選擇並核驗快照。\n"
+            "步驟 2：核驗完成後點「② 一鍵查詢各組合（唯讀）」，或從左側「組合清單」／上方「自訂條件」進行篩選。",
+        )
+        self.empty_guidance.setObjectName("screenerCombinedEmptyGuidance")
+        root.addWidget(self.empty_guidance)
         self.body = QBoxLayout(QBoxLayout.Direction.LeftToRight)
         root.addLayout(self.body, 1)
         self.table = QTableView()
@@ -102,7 +118,7 @@ class ScreenerCombinedPanel(QWidget):
         self._base_status = ""
         self._notice = ""
         self.model.set_projection(None)
-        self.status.setText(f"綜合名單不可彙整：{reason}")
+        self.status.setText(reason if self._inline_screen else f"綜合名單不可彙整：{reason}")
         self._showing_detail = False
         self._sync_visibility()
 
@@ -165,6 +181,8 @@ class ScreenerCombinedPanel(QWidget):
         self.table.setFocus(Qt.FocusReason.OtherFocusReason)
 
     def _sync_visibility(self) -> None:
-        self.table.setVisible(not (self._compact and self._showing_detail))
-        self.detail.setVisible(self._showing_detail)
-        self.back.setVisible(self._compact and self._showing_detail)
+        has_projection = self._projection is not None
+        self.empty_guidance.setVisible(not self._inline_screen and not has_projection)
+        self.table.setVisible(has_projection and not (self._compact and self._showing_detail))
+        self.detail.setVisible(has_projection and self._showing_detail)
+        self.back.setVisible(has_projection and self._compact and self._showing_detail)

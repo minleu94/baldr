@@ -507,9 +507,8 @@ def format_backtest_summary(
     lines.extend(
         [
             "",
-            "╔════════════════════════════════════════╗",
-            "║  Phase 3.5 SOP 驗證（必須優先查看）     ║",
-            "╚════════════════════════════════════════╝",
+            "Phase 3.5 SOP 驗證（必須優先查看）",
+            "",
         ]
     )
     status_text = {
@@ -576,9 +575,7 @@ def format_backtest_summary(
     lines.extend(
         [
             "",
-            "╔════════════════════════════════════════╗",
-            "║  Secondary 指標（輔助參考）            ║",
-            "╚════════════════════════════════════════╝",
+            "Secondary 指標（輔助參考）",
             "",
             *(item[1] for item in secondary_metrics),
             "",

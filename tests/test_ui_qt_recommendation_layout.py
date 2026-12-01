@@ -404,10 +404,11 @@ def test_selected_stock_reading_separates_source_from_reason_actions() -> None:
         assert detail_layout.itemAt(0).layout() is view.source_heading_layout
         assert detail_layout.itemAt(1).widget() is view.company_source_summary_label
         assert detail_layout.itemAt(2).widget() is view.company_source_snapshot_label
-        assert detail_layout.itemAt(3).widget() is view.company_source_technical_details_button
-        assert detail_layout.itemAt(4).widget() is view.company_source_technical_label
-        assert detail_layout.itemAt(5).layout() is view.reason_heading_layout
-        assert detail_layout.itemAt(6).widget() is view.detail_text
+        assert detail_layout.itemAt(3).widget() is view.current_fundamental_lineage_label
+        assert detail_layout.itemAt(4).widget() is view.company_source_technical_details_button
+        assert detail_layout.itemAt(5).widget() is view.company_source_technical_label
+        assert detail_layout.itemAt(6).layout() is view.reason_heading_layout
+        assert detail_layout.itemAt(7).widget() is view.detail_text
         assert "技術追溯欄位" in view.company_source_technical_details_button.text()
         assert view.reason_heading_layout.indexOf(view.detail_expand_button) >= 0
         assert view.company_source_snapshot_details_button.text() == "查看每日來源詳情"
@@ -1200,6 +1201,7 @@ def test_expanded_reason_keyboard_reaches_document_end_in_narrow_view() -> None:
     )
     html += "<p>可複製的理由文字。</p><p>鍵盤驗收最後一行：不可省略。</p>"
     try:
+        view._sync_empty_result_detail_state(has_rows=True)
         view.resize(460, 700)
         view.show()
         view.detail_text.setHtml(html)
@@ -1207,6 +1209,7 @@ def test_expanded_reason_keyboard_reaches_document_end_in_narrow_view() -> None:
         for _ in range(6):
             app.processEvents()
 
+        assert view.detail_text.isVisible()
         outer_bar = view.result_scroll.verticalScrollBar()
         inner_bar = view.detail_text.verticalScrollBar()
         assert outer_bar.maximum() > outer_bar.minimum()

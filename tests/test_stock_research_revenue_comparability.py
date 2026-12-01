@@ -250,3 +250,53 @@ def test_revenue_extreme_values_render_safely_without_changing_decimal(amount, y
     assert not chart.grab().isNull()
     assert chart._points == points and chart._points[0].value == amount and chart._points[0].yoy_pct == yoy
     chart.close()
+
+
+def test_mops_normalizer_v2_monthly_and_same_report_yoy_comparator_are_comparable():
+    from PySide6.QtWidgets import QApplication, QFrame, QLabel
+    from ui_qt.widgets.stock_research_deep_visuals import FundamentalDeepDashboardWidget
+
+    h = "a" * 64
+    raw_09 = f"mops-static-snapshot.v2:twse:2026-09:body_completed_at:2026-10-28T23:14:26+00:00:sha256:{h}"
+    raw_10 = f"mops-static-snapshot.v2:twse:2026-10:body_completed_at:2026-11-30T02:04:42+00:00:sha256:{h}"
+    ver_09 = f"mops-current-revenue-normalizer.v2:twse:2026-09:raw:{raw_09}:derived:sha256:{h}"
+    ver_10 = f"mops-current-revenue-normalizer.v2:twse:2026-10:raw:{raw_10}:derived:sha256:{h}"
+    yoy_10 = f"mops-current-revenue-yoy-comparator.v1:twse:2025-10:from:2026-10:raw:{raw_10}:derived:sha256:{h}"
+
+    rows = (
+        _observation("2026-09", "100", source_id="sqlite.fundamental_current_observations", source_version=ver_09),
+        _observation("2026-10", "200", source_id="sqlite.fundamental_current_observations", source_version=ver_10),
+        _observation(
+            "2025-10", "50", metric_name="revenue_yoy_comparator",
+            source_id="sqlite.fundamental_current_observations", source_version=yoy_10,
+        ),
+    )
+    points, _ = extract_monthly_revenue_series(rows, as_of="2026-12-01")
+    assert len(points) == 2
+    assert points[1].mom_pct == Decimal("100")
+    assert points[1].yoy_pct == Decimal("300")
+
+    # 來源期間不符時，不可使用該同比對照列
+    wrong_from = replace(
+        rows[2],
+        source_version=f"mops-current-revenue-yoy-comparator.v1:twse:2025-10:from:2026-09:raw:{raw_10}:derived:sha256:{h}",
+    )
+    bad_pts, _ = extract_monthly_revenue_series((rows[0], rows[1], wrong_from), as_of="2026-12-01")
+    assert bad_pts[1].yoy_pct is None
+
+    csv_comparator = replace(rows[2], source_version=f"{yoy_10}:verified-csv-sha256:{h}")
+    csv_pts, _ = extract_monthly_revenue_series((*rows[:2], csv_comparator), as_of="2026-12-01")
+    assert csv_pts[1].yoy_pct == Decimal("300")
+
+    wrong_raw_period = replace(rows[1], source_version=ver_10.replace(raw_10, raw_09))
+    wrong_pts, _ = extract_monthly_revenue_series((rows[0], wrong_raw_period), as_of="2026-12-01")
+    assert wrong_pts[1].mom_pct is None
+
+    app = QApplication.instance() or QApplication([])
+    widget = FundamentalDeepDashboardWidget(fundamentals=rows, valuations=(), as_of="2026-12-01")
+    c2 = widget.findChild(QFrame, "fundamentalKpiCumRev")
+    texts = "\n".join(lbl.text() for lbl in c2.findChildren(QLabel))
+    assert "已觀測 2 月合計營收" in texts
+    assert "未提供" not in texts
+    widget.close()
+    app.processEvents()

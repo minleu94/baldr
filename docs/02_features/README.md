@@ -22,6 +22,9 @@
 
 ## 📄 文檔列表
 
+- **[`ML_ARENA_SUMMARY_AND_A0_DASHBOARD_SPEC.md`](ML_ARENA_SUMMARY_AND_A0_DASHBOARD_SPEC.md)**
+  - 本輪競技場（2026-11-20 ～ 11-30）總結與 Baldr 桌面端（`ui_qt`）唯讀「A0 前瞻看板」需求規格（鎖單與見證狀態、A0 候選排序、21 槽與跨槽軋差、僅供人工判讀的美股波動警戒燈）
+
 - **`UI_FEATURES_DOCUMENTATION.md`**
   - UI 行為、各 Tab 功能與參數的參考文件
   - 不作逐步操作權威；使用步驟、結果判讀、安全限制與排錯以 Application Manual 為準

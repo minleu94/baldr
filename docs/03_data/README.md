@@ -15,6 +15,8 @@
 
 ## 來源資格、保留與資產盤點
 
+- [資料回補需求清單與資料工程交接（2026-11-30）](DATA_BACKFILL_HANDOFF_20261130.md)：排除已放棄／延後項目後的回補清單，依解鎖研究排序（融資融券、借券、E17 中型池公司行動與身份沿革、法人、歷史產業分類等），並列出授權擷取、P0 Owner 決議與歷史可得時間等共通卡點。
+- [Tier-1 PIT 每日輕量快照排程規格（MOPS 首版月營收＋08:00 前美股時鐘）](TIER1_PIT_MOPS_US_CLOCK_SNAPSHOT_SPEC.md)：定義零回測、create-only 的每日免費自建 PIT 快照規格，收集 MOPS 當日新公告月營收首版／更正分離與 08:00 前美股（`^SOX`、`^IXIC`、`^GSPC`）實時時鐘（僅供人工判讀不自動控倉）。
 - [非 ML 公開資料補齊清單（2026-11-17）](NON_ML_PUBLIC_DATA_COMPLETION_REGISTER_20261117.md)：按專案目前使用的資料家族列正式覆蓋、明確缺口、免費來源、候選／例外狀態、產品影響與更新頻率；包括與第一場 Arena 的資料分工及本輪候選收據。
 - [ML 競技場前瞻候選資料收集說明](../ML_ARENA_FORWARD_CAPTURE.md)：分開說明官方 TWSE ODL 固定 20 檔行情候選與本機 Fubon 候選收集。ODL schema v6 另以每次 5,000 列／2 MiB 上限保存 11549 Code／ClosingPrice breadth 輸入投影；這尚非已計算或合格特徵。兩路徑皆不產生合格標籤；來源授權、實際收件時點、09:05 TRI 開盤值與完整公司行動覆蓋分別記錄，不將候選收據升格為正式競技場輸入。
 - [Yahoo Finance 海外指數日線研究候選資料](YAHOO_INDEX_HISTORICAL_RESEARCH_DATASET_20261108.md)：2026-11-08 擷取五個美國指數各 3,232 列的 2014-01-02 至 2026-11-06 日線，保存 CSV 與隔離 SQLite；授權未確認，缺歷史發布／修訂時間，標示 PIT-ineligible，不可接入正式決策。

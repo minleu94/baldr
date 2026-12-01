@@ -205,3 +205,14 @@ Project Owner 已聲明下列意圖適用於 13 項 P0 來源：可作內部研�
 - **2026-10-12 範圍裁決（更正前註的同分母解讀）**：同期 `P0_SOURCE_IDS` 的 13 個 canonical contract ID 含 `pit.quarterly_financials`、不含 `mops.ezsearch.statement_publication`；audit runner 逐一依該集合建立矩陣。同期 source identity contract 明定 EZSearch 是 announcement availability lane，numeric／governance source 為 `pit.quarterly_financials`。因此本節 `accepted=0`／`limited=0` 是 2026-08-28 audit 對 canonical P0 denominator 的日期化計數，不計入或撤銷第 7 節 DEV-66 對另一 source ID 的 `limited` 決議事件；MOPS artifact 對 `pit.quarterly_financials` 的 machine verification 也不等於人工接受。證據路徑：[P0 source IDs](../../data_module/p0_source_contract_registry.py#L9-L23)、[audit runner](../../scripts/run_p0_source_evidence_audit.py#L1304)、[MOPS source identity mapping](../../data_module/p0_source_contract_registry.py#L207-L233)。此處只裁決分母／來源身分差異，不宣稱全域或目前 registry 狀態：原始 audit JSON 在封存記載路徑未找到，當次 registry 輸入與後續 revision 序列未能核實；故 DEV-66 limited 決議事件是否仍為最新 applying revision，仍為未知。
 - **安全邊界**：`candidate_evidence_only=true`、`formal_eligible=false`、`production_ingestion_allowed=false`、`scheduler_allowed=false`。本次沒有寫正式 DB、沒有把 machine verified 自動升格、沒有增加 Formal clock 或 ML credit。
 - **完整盤點**：[Program Readiness Audit 2026-08-28](../09_archive/PROGRAM_READINESS_AUDIT_2026_08_28.md)。
+
+## 15. 2026-12-01 Owner 決議紀錄（append-only）
+
+- **Owner**：`archie`（個人專案負責人）
+- **決議時間**：`2026-12-01`（`Asia/Taipei`）
+- **決議內容**：
+  1. **路線 1.A（信用交易與借券賣出餘額）**：放棄 2022–2026 網站歷史端點自動擷取回補，排除付費 E-Shop 商品與 FinMind 歷史回補；改採政府資料開放平台登錄之免費 OpenAPI（TWSE `11680` `/exchangeReport/MI_MARGN`、TPEx `11387` `/tpex_mainboard_margin_balance`、TPEx `11632` `/tpex_margin_sbl`）於每日收盤後執行**前瞻現況快照累積**。
+  2. **P0 第 1、2、3、8、9 項核准個人專案研究／前瞻使用**：Owner 核准上述項目用於個人專案研究與前瞻候選累積（見第 12 節之 `owner_intent` 延伸）；**技術稽核界線不變**——凡缺歷史官方公告時間（`official_publication_timestamp_missing`）之歷史資料仍維持 `formal_pit=false`、`downstream_eligibility=research_candidate_only`（不升格為歷史 PIT 正式特徵）；具備真實 `observed_at` 現場擷取時間戳之前瞻 OpenAPI 快照（如第 9 項前瞻軌道）可標記為 `prospective_snapshot_ready`（`candidate_only=true`、`formal_pit=false`）。
+  3. **借券欄位口徑**：確認 `credit_transactions.securities_lending` 僅對應「借券賣出餘額」（已借券並於市場賣出、尚未買回／返還），不混用「借券餘額」；TWSE（股數 `trading_units`）與 TPEx（張數 `lots`）在跨市場正規化前保留原生單位。
+  4. **2026-Q3／MOPS 既有抓檔處置**：暫不寫入正式 `twstock.db`（`F:` 可用空間 `128.29 GiB` 低於 `210 GiB` 寫入提醒線，且現金流基礎／102 筆修訂／8 鍵缺事件尚未收斂）；先整理為唯讀離線研究候選。
+- **依據文件**：[owner_decision_packet_20261201.md](../../output/tasks/data-backfill-20261130/owner_decision_packet_20261201.md)、[TIER1_PIT_MOPS_US_CLOCK_SNAPSHOT_SPEC.md](../03_data/TIER1_PIT_MOPS_US_CLOCK_SNAPSHOT_SPEC.md)。

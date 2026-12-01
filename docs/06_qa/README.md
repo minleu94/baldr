@@ -1,5 +1,6 @@
 # QA 證據導覽
 
+- [舊 H5 重訓退役評估與 E17（151–300 中型池）最小探路規劃（2026-11-30）](ML_ARENA_H5_RETIREMENT_AND_E17_SCOUT_PLAN_20261130.md)：建議將 `colab-legacy-ml-20261120` 舊 H5 與多週期重訓計畫直接歸檔退役，並為 E17（Rank 151–300）定義 A0 跑穩後再執行的單次最小探路與止損準則。
 - [非 ML 公開資料補齊與更新鏈修復 QA（2026-11-17–18）](NON_ML_PUBLIC_DATA_COMPLETION_QA_20261118.md)：修復 `OfficialTradingCalendar` 年底跨年 RWD 回退、`revision_custody_relocation.py` 未固定備份檔缺席保護與 `StockResearchReportReadService` TDCC 覆寫問題；透過正常 `UpdateService` 鏈補齊 `daily_prices`、`technical_indicators`、`market_indices`、`industry_indices`、`broker_flows` 至 `2026-11-17`，並正式入庫 `institutional_flows`、`credit_transactions`（至 `11/17`）、`tdcc_shareholding`（10 週至 `11/13`）與 `2026-Q3` MOPS 現況觀測，完成 1,009 檔 2024 技指全範圍影子驗證。
 - [ML 競技場既有執行紀錄對照（2026-11-15）](ML_ARENA_RUN_EVIDENCE_RECONCILIATION_20261115.md)：區分合成示範及 E0–E3、路由、更新頻率的已保存研究報告；列私有同步原件 hash、PIT／標籤／holdout／權利界線，未重算結果。
 - [Round6 官方季報 PDF 列項回填（2026-11-15）](BALDR_ROUND6_QUARTERLY_STATEMENT_BACKFILL_20261115.md)：936 個官方對帳鍵中，52,335 列 direct、396 列缺碼唯一映射 direct、1,793 列精確符號差異、34 列缺碼符號幾何列、2,372 列中文 PDF 同列 alias、344 列英文附件代碼／金額同列 alias、7 列 sign-label alias、102 列 candidate-only AIA 幾何項目、19 列欄位幾何補件、17 列期別／欄位順序補件及 37 列合計／小計已寫入正式基本面表（Round6 累計 57,422 列）。17 列與 19 列均 12 欄逐列讀回通過；本次再新增 2 列 direct 缺碼唯一裁決。另有 1,086 列 alias、4,874 列 canonical aggregate 與 233 列 canonical 符號差異候選隔離；PDF 時鐘不推定為 T164 歷史 PIT，arena package 未更新。

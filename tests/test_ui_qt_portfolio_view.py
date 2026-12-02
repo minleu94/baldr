@@ -1424,12 +1424,52 @@ def test_paper_tabs_keep_narrow_position_selection(tmp_path):
     assert view.portfolio_research_scenario_scroll.widget() is (
         view.portfolio_research_scenario_widget
     )
+    new_research = view.portfolio_research_scenario_widget.initial_research_panel
+    assert new_research.content_widget.isHidden()
+    QTest.mouseClick(new_research.toggle_button, Qt.LeftButton)
+    app().processEvents()
+    assert new_research.content_widget.isVisible()
     assert view.portfolio_research_scenario_scroll.verticalScrollBar().maximum() > 0
 
     assert view._activate_v2_section("paper", account="paper", preferred_tab="paper")
     app().processEvents()
     assert not view.paper_health_group.isVisible()
     assert view.positions_table.currentIndex().data(Qt.DisplayRole) == selected_value
+    view.close()
+
+
+def test_paper_health_prioritizes_review_and_tracks_keyboard_selection(tmp_path):
+    rows = (
+        replace(_make_verified_health_row("2330", "paper:verified", "HEALTHY"), review_required=False),
+        _make_verified_health_row("2317", "paper:review", "WATCH"),
+    )
+    view = make_portfolio_view(
+        tmp_path,
+        position_health_read_service=FakePositionHealthReadService(_make_verified_health_model(rows)),
+    )
+    view.resize(900, 680)
+    view.show()
+    assert view._activate_v2_section("paper", account="paper", preferred_tab="paper_health")
+    app().processEvents()
+    table = view.position_health_table
+    assert view.position_health_model.row_at(0) == rows[1]
+    assert view.position_health_review_filter.isVisible()
+    table.selectRow(0)
+    assert "paper:review" in view.position_health_detail_label.text()
+    QTest.keyClick(table, Qt.Key_Down)
+    assert table.currentIndex().row() == 1
+    assert "paper:verified" in view.position_health_detail_label.text()
+    assert "paper:review" not in view.position_health_detail_label.text()
+
+    view.position_health_review_filter.setChecked(True)
+    assert view.position_health_review_filter.text() == "只看待確認（1）"
+    assert view.position_health_model.rowCount() == 1
+    assert view.position_health_model.row_at(0) == rows[1]
+    assert "paper:verified" not in view.position_health_detail_label.text()
+    assert "paper:review" in view.position_health_detail_label.text()
+
+    view._render_product_paper_audit(None)
+    assert "狀態未知" in view._paper_audit_values["週報"].text()
     view.close()
 
 

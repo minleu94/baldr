@@ -101,6 +101,11 @@ def test_exact_saved_artifact_displays_source_and_restores_only_its_stock(tmp_pa
     _open_exact(app, widget, saved.artifact_id)
 
     assert widget.current_comparison == saved.comparison
+    assert "2026-10-08｜account-a" in widget.saved_artifact_combo.currentText()
+    assert widget.saved_artifact_combo.currentData() == saved.artifact_id
+    assert widget.initial_research_panel.content_widget.isHidden()
+    assert widget.saved_research_panel.content_widget.isHidden()
+    assert not widget.scenario_table.isHidden()
     assert "paper" in widget.account_summary_label.text()
     assert "account-a" in widget.account_summary_label.text()
     assert "snapshot-a" in widget.account_summary_label.text()
@@ -258,3 +263,17 @@ def test_identity_change_cancels_stale_list_result_without_restoring_old_selecti
     assert widget.saved_artifact_combo.count() == 1
     assert widget.saved_artifact_combo.currentData() is None
     widget.close()
+
+
+def test_scenario_action_and_reason_labels_translate_known_tokens():
+    from ui_qt.widgets.portfolio_research_scenario_widget import (
+        _scenario_action_text,
+        _scenario_reason_text,
+    )
+
+    assert _scenario_action_text("HOLD") == "維持現況"
+    assert _scenario_action_text("ADD_CANDIDATE") == "加碼候選"
+    assert _scenario_action_text("CUSTOM_ACTION") == "CUSTOM_ACTION"
+    assert _scenario_reason_text("rule_only_research_scenario") == "僅規則研究情境"
+    assert _scenario_reason_text("buy_blocked_by_lot_liquidity_or_cash") == "買進受整股／流動性或現金限制"
+    assert _scenario_reason_text("custom_reason") == "custom_reason"

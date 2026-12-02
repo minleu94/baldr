@@ -23,7 +23,7 @@ from PySide6.QtWidgets import (
     QTextEdit, QListWidget, QListWidgetItem, QHeaderView, QMenu,
     QAbstractItemView, QGroupBox, QSplitter, QComboBox, QDateEdit,
     QDoubleSpinBox, QSpinBox, QFormLayout, QGridLayout, QTabWidget, QFrame, QScrollArea, QFileDialog,
-    QSizePolicy, QToolButton, QProgressBar, QListView
+    QSizePolicy, QToolButton, QProgressBar, QListView, QCheckBox
 )
 from PySide6.QtCore import Qt, Signal, QSize, QDate, QTimer, QModelIndex, QRectF, QSignalBlocker
 from PySide6.QtGui import QFont, QColor, QPalette, QBrush, QPainter, QPen, QPainterPath
@@ -864,7 +864,7 @@ def _mutable_json_value(value: object) -> object:
     return value
 
 
-def _paper_status_text(value: Any) -> str:
+def _paper_status_text(value: Any, *, raw: bool = True) -> str:
     """Render Paper readiness tokens with a Chinese explanation and raw token."""
 
     raw_status = str(value or "unknown").strip().lower() or "unknown"
@@ -884,10 +884,10 @@ def _paper_status_text(value: Any) -> str:
         "unknown": "未知",
     }
     label = shared_label if shared_label.lower() != raw_status else labels.get(raw_status, shared_label)
-    return f"{label}（{raw_status}）"
+    return f"{label}（{raw_status}）" if raw else label
 
 
-def _paper_freshness_status_text(value: Any) -> str:
+def _paper_freshness_status_text(value: Any, *, raw: bool = True) -> str:
     """Render Paper snapshot freshness without changing readiness status."""
 
     raw_status = str(value or "unverified").strip().lower() or "unverified"
@@ -897,10 +897,11 @@ def _paper_freshness_status_text(value: Any) -> str:
         "candidate_only": "只有隔離候選，未證明正式資料新鮮",
         "unverified": "無法核驗",
     }
-    return f"{labels.get(raw_status, raw_status)}（{raw_status}）"
+    label = labels.get(raw_status, raw_status)
+    return f"{label}（{raw_status}）" if raw else label
 
 
-def _paper_mark_data_freshness_text(value: Any) -> str:
+def _paper_mark_data_freshness_text(value: Any, *, raw: bool = True) -> str:
     """Render per-position mark-data freshness independently from snapshot freshness."""
 
     raw_status = str(value or "unverified").strip().lower() or "unverified"
@@ -910,10 +911,11 @@ def _paper_mark_data_freshness_text(value: Any) -> str:
         "candidate_only": "只有隔離候選，未證明正式行情新鮮",
         "unverified": "無法核驗持倉行情新鮮度",
     }
-    return f"{labels.get(raw_status, raw_status)}（{raw_status}）"
+    label = labels.get(raw_status, raw_status)
+    return f"{label}（{raw_status}）" if raw else label
 
 
-def _paper_mark_price_reconciliation_text(value: Any) -> str:
+def _paper_mark_price_reconciliation_text(value: Any, *, raw: bool = True) -> str:
     """Render the read-only Paper mark-price comparison result."""
 
     raw_status = str(value or "unverified").strip().lower() or "unverified"
@@ -922,13 +924,14 @@ def _paper_mark_price_reconciliation_text(value: Any) -> str:
         "mismatch": "與本機行情收盤價不符",
         "unverified": "無法核對標記價",
     }
-    return f"{labels.get(raw_status, raw_status)}（{raw_status}）"
+    label = labels.get(raw_status, raw_status)
+    return f"{label}（{raw_status}）" if raw else label
 
 
-def _paper_diagnostic_text(value: Any) -> str:
+def _paper_diagnostic_text(value: Any, *, raw: bool = True) -> str:
     """將常見 Paper blocker／warning 顯示為可操作說明並保留原碼。"""
 
-    raw = str(value or "unknown").strip() or "unknown"
+    raw_code = str(value or "unknown").strip() or "unknown"
     labels = {
         "paper_mark_data_session_not_persisted": "Paper snapshot 未保存逐筆標記行情資料日，不能獨立判定行情新鮮度",
         "paper_freshness_official_calendar_unavailable": "沒有設定官方交易日曆，無法核對預期 Paper snapshot 日期",
@@ -946,9 +949,13 @@ def _paper_diagnostic_text(value: Any) -> str:
         ),
         "paper_trade_cost_ledger_not_configured": "尚未設定 Paper 成交成本帳，無法計算成本後週報",
         "paper_trade_ledger_path_missing": "Paper 成交成本帳檔案不存在",
+        "paper_trade_ledger_db_missing": "缺少成交成本帳檔案",
+        "equal_weight_benchmark_db_missing": "缺少等權基準帳檔案",
     }
-    label = labels.get(raw)
-    return f"{label}（{raw}）" if label else raw
+    label = labels.get(raw_code)
+    if label is None:
+        return raw_code
+    return f"{label}（{raw_code}）" if raw else label
 
 
 def _paper_date_range(first_date: Any, latest_date: Any) -> str:
@@ -1679,6 +1686,10 @@ class _PaperNavComparisonWidget(QFrame):
             self._empty_reason = ""
         self.update()
 
+    @property
+    def unavailable_reason(self) -> str:
+        return self._empty_reason
+
     def paintEvent(self, event) -> None:  # noqa: N802
         super().paintEvent(event)
         painter = QPainter(self)
@@ -2308,6 +2319,11 @@ class PortfolioView(QWidget):
             distribution_layout.setColumnStretch(column, 1)
         paper_health_layout.addWidget(self.position_health_distribution_group)
 
+        self.position_health_review_filter = QCheckBox("只看待確認")
+        self.position_health_review_filter.hide()
+        self.position_health_review_filter.toggled.connect(self._filter_position_health_rows)
+        paper_health_layout.addWidget(self.position_health_review_filter)
+
         self.position_health_table = QTableView()
         self.position_health_table.setModel(self.position_health_model)
         apply_financial_table_style(self.position_health_table)
@@ -2321,13 +2337,16 @@ class PortfolioView(QWidget):
             QHeaderView.ResizeToContents,
         )
         self.position_health_table.setSelectionBehavior(QTableView.SelectRows)
+        self.position_health_table.setSelectionMode(QAbstractItemView.SingleSelection)
         self.position_health_table.setEditTriggers(QAbstractItemView.NoEditTriggers)
         self.position_health_table.setAccessibleName("Paper 持倉健康表")
         self.position_health_table.setAccessibleDescription(
             "只顯示 evaluator receipt 的 Paper identity；與人工 Portfolio 持倉分開，"
             "缺資料或 identity 不一致時維持觀察／未知。"
         )
-        self.position_health_table.clicked.connect(self._show_position_health_row)
+        self.position_health_table.selectionModel().selectionChanged.connect(
+            self._sync_position_health_selection
+        )
         paper_health_layout.addWidget(self.position_health_table)
 
         self.position_health_detail_label = QLabel(
@@ -2338,6 +2357,7 @@ class PortfolioView(QWidget):
             Qt.TextSelectableByMouse
         )
         self.position_health_detail_label.setAccessibleName("Paper 持倉健康詳情")
+        self._position_health_selection_hint = self.position_health_detail_label.text()
         paper_health_layout.addWidget(self.position_health_detail_label)
         paper_health_group.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
         self.paper_health_group = paper_health_group
@@ -2976,7 +2996,7 @@ class PortfolioView(QWidget):
         self.btn_refresh_paper = QPushButton("重新讀取 Paper 狀態")
         self.btn_refresh_paper.setProperty("variant", "secondary")
         self.btn_refresh_paper.setToolTip("只讀 status JSON 與既有 append-only ledger，不會寫入資料。")
-        self.btn_refresh_paper.clicked.connect(self._load_paper_readiness)
+        self.btn_refresh_paper.clicked.connect(self._refresh_paper_account)
         paper_controls.addWidget(self.btn_refresh_paper, 0, 0)
         self.btn_build_paper_benchmark = QPushButton("預覽／更新 Equal Weight")
         self.btn_build_paper_benchmark.setProperty("variant", "secondary")
@@ -3752,6 +3772,7 @@ class PortfolioView(QWidget):
         audit_layout = self._audit_tab_widget.layout()
         assert isinstance(audit_layout, QVBoxLayout)
         audit_layout.insertWidget(0, self._paper_evidence_panel)
+        self._mount_product_paper_summary()
         self.position_action_layout.removeWidget(self.btn_record_trade)
         fixed_header = QWidget()
         header_layout = QVBoxLayout(fixed_header)
@@ -3774,6 +3795,7 @@ class PortfolioView(QWidget):
         self._paper_overview_layout.addStretch()
         snapshot_model = self.paper_snapshot_table.model()
         self._sync_product_paper_snapshot_layout(snapshot_model is not None and snapshot_model.rowCount() > 0)
+        self._render_position_health()
         self.portfolio_account_selector.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon)
         self.portfolio_account_selector.setMinimumContentsLength(8)
         self.portfolio_account_selector.setItemText(self.portfolio_account_selector.findData("manual"), "手動登錄帳")
@@ -3784,6 +3806,86 @@ class PortfolioView(QWidget):
         self._holding_full_columns.show()
         self._configure_holding_columns()
         self._apply_positions_filter()
+
+    def _mount_product_paper_summary(self) -> None:
+        layout = self._paper_overview_layout
+        layout.removeItem(self.paper_workspace_columns)
+        self.paper_workspace_columns.setParent(None)
+        layout.insertLayout(layout.indexOf(self.paper_tools_panel), self.paper_workspace_columns)
+        layout.removeWidget(self.paper_tools_panel)
+        layout.addWidget(self.paper_tools_panel)
+        self.paper_chart_selector = QComboBox()
+        self.paper_chart_selector.setAccessibleName("切換模擬帳圖表")
+        self.paper_chart_selector.addItem("淨值走勢", "nav")
+        self.paper_chart_selector.addItem("持倉權重", "weights")
+        self.paper_chart_selector.currentIndexChanged.connect(self._sync_product_paper_charts)
+        self.paper_chart_selector.hide()
+
+        self.paper_chart_switcher = QWidget()
+        switcher_layout = QHBoxLayout(self.paper_chart_switcher)
+        switcher_layout.setContentsMargins(0, 0, 0, 0)
+        switcher_layout.setSpacing(6)
+        switcher_label = QLabel("圖表檢視：")
+        switcher_label.setStyleSheet(f"color: {MIDNIGHT_ANALYST.text_muted};")
+        switcher_layout.addWidget(switcher_label)
+        self._paper_chart_buttons: dict[str, QPushButton] = {}
+        for chart_key, label_text in (("nav", "淨值走勢"), ("weights", "持倉權重")):
+            btn = QPushButton(label_text)
+            btn.setCheckable(True)
+            btn.setProperty("variant", "secondary")
+            btn.clicked.connect(lambda _checked=False, k=chart_key: self._select_paper_chart(k))
+            switcher_layout.addWidget(btn)
+            self._paper_chart_buttons[chart_key] = btn
+        switcher_layout.addStretch()
+        layout.insertWidget(layout.indexOf(self.paper_charts_layout), self.paper_chart_switcher)
+
+        notice = QHBoxLayout()
+        self.paper_nav_notice = QLabel()
+        self.paper_nav_notice.setWordWrap(True)
+        notice.addWidget(self.paper_nav_notice, 1)
+        self.paper_open_audit_button = QPushButton("查看資料稽核")
+        self.paper_open_audit_button.setProperty("variant", "secondary")
+        self.paper_open_audit_button.clicked.connect(lambda: self._set_portfolio_detail_tab("audit"))
+        notice.addWidget(self.paper_open_audit_button)
+        layout.insertLayout(layout.indexOf(self.paper_overview_metrics) + 1, notice)
+
+        self.paper_readiness_summary_label.hide()
+        self.audit_freshness_label.hide()
+        evidence = self._paper_evidence_panel.layout()
+        assert isinstance(evidence, QVBoxLayout)
+        self.paper_audit_overall = QLabel()
+        self.paper_audit_overall.setWordWrap(True)
+        evidence.insertWidget(0, self.paper_audit_overall)
+        grid = QGridLayout()
+        grid.setColumnStretch(1, 1)
+        self._paper_audit_values: dict[str, QLabel] = {}
+        for row, (name, action, action_label, tooltip) in enumerate((
+            ("帳戶快照", self.btn_refresh_paper, "重讀全部", "只讀重讀帳戶快照、行情、等權基準、成本帳與週報，不會寫入資料。"),
+            ("持倉行情", None, "", ""),
+            ("等權基準", self.btn_build_paper_benchmark, "預覽等權基準", self.btn_build_paper_benchmark.toolTip()),
+            ("成交成本帳", self.btn_import_paper_fills, "匯入成交 CSV", self.btn_import_paper_fills.toolTip()),
+            ("週報", self.btn_refresh_paper_weekly, "計算週報", self.btn_refresh_paper_weekly.toolTip()),
+        )):
+            name_label = QLabel(name)
+            grid.addWidget(name_label, row, 0, Qt.AlignVCenter)
+            value = QLabel("未知")
+            value.setWordWrap(True)
+            value.setTextInteractionFlags(Qt.TextSelectableByMouse)
+            value.setAccessibleName(f"{name}狀態")
+            grid.addWidget(value, row, 1)
+            self._paper_audit_values[name] = value
+            if action is not None:
+                button = QPushButton(action_label)
+                button.setProperty("variant", "secondary")
+                button.setToolTip(tooltip)
+                button.clicked.connect(action.click)
+                grid.addWidget(button, row, 2)
+        evidence.insertLayout(1, grid)
+        self._render_product_paper_audit(getattr(self, "_paper_readiness", None))
+        weekly = getattr(self, "_paper_weekly_evidence", None)
+        if weekly is not None:
+            self._render_paper_weekly_evidence(weekly)
+        self._sync_product_paper_charts()
 
     def _layout_v2_header(self) -> None:
         compact = self.width() < 760
@@ -3943,13 +4045,13 @@ class PortfolioView(QWidget):
 
     def _set_v2_identity_banner(self, section: str, account: object) -> None:
         if section == "paper":
-            text = "Paper 模擬｜唯讀帳戶概覽・不會下單"
+            text = "Paper 模擬｜不會下單"
             current = self.portfolio_detail_tabs.currentWidget()
             allocation = self._portfolio_detail_tab_widgets.get("allocation")
             result = getattr(self, "_paper_readiness", None)
             if allocation is not None and current is allocation:
                 text = "配置研究｜依選定的原封存帳本與快照。"
-            elif result is not None and result.latest_snapshot_date:
+            elif result is not None and result.latest_snapshot_date and current is not self._portfolio_detail_tab_widgets.get("paper"):
                 account_id = getattr(self.paper_readiness_service, "portfolio_id", None)
                 text += f"　{account_id or '帳戶未知'}｜快照日 {result.latest_snapshot_date}"
         elif section == "journal":
@@ -4278,6 +4380,8 @@ class PortfolioView(QWidget):
             if self.paper_workspace_columns.direction() != paper_direction:
                 self.paper_workspace_columns.setDirection(paper_direction)
             self.paper_charts_layout.setDirection(paper_direction)
+            if self._v2_workspace_mounted:
+                self._sync_product_paper_charts()
         desired_orientation = Qt.Vertical if narrow else Qt.Horizontal
         orientation_changed = self.main_splitter.orientation() != desired_orientation
         if orientation_changed:
@@ -4842,6 +4946,8 @@ class PortfolioView(QWidget):
             )
             return
 
+        if self.position_health_review_filter.isChecked() and not pending.row.review_required:
+            self.position_health_review_filter.setChecked(False)
         matching_rows = [
             row_index
             for row_index in range(self.position_health_model.rowCount())
@@ -4864,11 +4970,16 @@ class PortfolioView(QWidget):
         else:
             self.portfolio_account_selector.setCurrentIndex(paper_index)
             self._toggle_advanced_portfolio(True)
-        row_index = matching_rows[0]
+        row_index = next((
+            index for index in range(self.position_health_model.rowCount())
+            if self.position_health_model.row_at(index) == pending.row
+        ), None)
+        if row_index is None:
+            self._set_position_health_focus_message("未定位 Paper 持倉健康列：畫面已沒有這筆部位。")
+            return
         index = self.position_health_model.index(row_index, 0)
         self.position_health_table.selectRow(row_index)
         self.position_health_table.setCurrentIndex(index)
-        self._show_position_health_row(index)
         self._refresh_portfolio_health_geometry()
         self.position_health_table.scrollTo(
             index,
@@ -5356,6 +5467,7 @@ class PortfolioView(QWidget):
         """獨立呈現 Paper rows；不把 Paper identity 猜配到人工持倉。"""
 
         model = self._position_health_read_model
+        self.position_health_review_filter.hide()
         if model is not None and (
             type(model) is not PositionHealthReadModel
             or type(model.positions) is not tuple
@@ -5391,11 +5503,7 @@ class PortfolioView(QWidget):
             self._refresh_portfolio_health_geometry()
             return
 
-        self.position_health_model.set_rows(model.positions)
         self._render_position_health_state_distribution(model)
-        self.position_health_table.setVisible(
-            bool(model.positions) and self._advanced_details_visible
-        )
         self.position_health_detail_label.setVisible(self._advanced_details_visible)
         self.position_health_summary_label.setText(
             self._format_portfolio_position_health_summary(model)
@@ -5425,9 +5533,41 @@ class PortfolioView(QWidget):
             )
         if model.blockers:
             detail_lines.append("目前阻擋：" + "；".join(str(item) for item in model.blockers))
-        self.position_health_detail_label.setText(
-            "\n".join(detail_lines)
+        self._position_health_selection_hint = "\n".join(detail_lines)
+        self.position_health_review_filter.setVisible(
+            self._v2_workspace_mounted and bool(model.positions)
         )
+        self._filter_position_health_rows()
+
+    def _filter_position_health_rows(self) -> None:
+        model = self._position_health_read_model
+        if not isinstance(model, PositionHealthReadModel):
+            return
+        selected = self.position_health_table.selectionModel().selectedRows()
+        previous_row = (
+            self.position_health_model.row_at(selected[0].row())
+            if selected else None
+        )
+        all_rows = model.positions
+        review_count = sum(1 for row in all_rows if row.review_required)
+        self.position_health_review_filter.setText(f"只看待確認（{review_count}）")
+        filtered = self.position_health_review_filter.isChecked()
+        self.position_health_review_filter.setEnabled(review_count > 0 or filtered)
+        rows = all_rows
+        if self._v2_workspace_mounted:
+            rows = tuple(sorted(rows, key=lambda row: not row.review_required))
+            if filtered:
+                rows = tuple(row for row in rows if row.review_required)
+        self.position_health_model.set_rows(rows)
+        self.position_health_table.setVisible(bool(rows) and self._advanced_details_visible)
+        if previous_row is not None and previous_row in rows:
+            target_idx = rows.index(previous_row)
+            self.position_health_table.selectRow(target_idx)
+            self.position_health_table.setCurrentIndex(self.position_health_model.index(target_idx, 0))
+        elif self._v2_workspace_mounted and rows:
+            self.position_health_table.selectRow(0)
+            self.position_health_table.setCurrentIndex(self.position_health_model.index(0, 0))
+        self._sync_position_health_selection()
         self._refresh_portfolio_health_geometry()
 
     def _refresh_portfolio_health_geometry(self) -> None:
@@ -5443,6 +5583,15 @@ class PortfolioView(QWidget):
                 content.updateGeometry()
                 content.adjustSize()
             self.portfolio_advanced_scroll.updateGeometry()
+
+    def _sync_position_health_selection(self) -> None:
+        selected = self.position_health_table.selectionModel().selectedRows()
+        if selected:
+            self._show_position_health_row(selected[0])
+        elif self.position_health_review_filter.isChecked() and not self.position_health_model.rowCount():
+            self.position_health_detail_label.setText("本次評估沒有標示待確認的部位。")
+        else:
+            self.position_health_detail_label.setText(self._position_health_selection_hint)
 
     def _show_position_health_row(self, index) -> None:
         """顯示獨立 Paper row 詳情，不改變人工 Portfolio 選取狀態。"""
@@ -5696,13 +5845,41 @@ class PortfolioView(QWidget):
             self.paper_snapshot_empty_label.show()
             self.paper_snapshot_empty_filler.setVisible(not self._v2_workspace_mounted)
             if self._v2_workspace_mounted:
-                self.paper_nav_comparison_widget.hide()
-                self.paper_weight_chart.hide()
+                self._render_product_paper_audit(None)
+                self._sync_product_paper_charts()
                 self._sync_product_paper_snapshot_layout(False)
             if hasattr(self, "_paper_card_labels"):
                 self._paper_card_labels["state"].setText("無法讀取（不等於持倉 0 檔）")
                 self._paper_card_labels["missing"].setText("Paper 狀態或資料庫讀取失敗")
                 self._paper_card_labels["next"].setText("展開下方完整診斷查看錯誤後再重讀。")
+
+    def _refresh_paper_account(self) -> None:
+        self._load_paper_readiness()
+        self._load_paper_weekly_evidence()
+
+    def _select_paper_chart(self, chart_key: str) -> None:
+        index = self.paper_chart_selector.findData(chart_key)
+        if index >= 0:
+            self.paper_chart_selector.setCurrentIndex(index)
+
+    def _sync_product_paper_charts(self) -> None:
+        readiness = getattr(self, "_paper_readiness", None)
+        reason = self.paper_nav_comparison_widget.unavailable_reason
+        has_nav = not reason
+        has_weights = bool(readiness is not None and readiness.latest_positions)
+        compact = self.paper_charts_layout.direction() == QBoxLayout.TopToBottom
+        show_selector = compact and has_nav and has_weights
+        selected = self.paper_chart_selector.currentData()
+        self.paper_chart_switcher.setVisible(show_selector)
+        for key, btn in getattr(self, "_paper_chart_buttons", {}).items():
+            btn.setChecked(selected == key)
+        self.paper_nav_comparison_widget.setVisible(has_nav and (not show_selector or selected == "nav"))
+        show_weights = has_weights and (not show_selector or selected == "weights")
+        self.paper_weight_chart.setVisible(show_weights)
+        self.paper_weight_comparison_label.setVisible(show_weights)
+        self.paper_nav_notice.setText(reason)
+        self.paper_nav_notice.setVisible(bool(reason))
+        self.paper_open_audit_button.setVisible(bool(reason))
 
     def _sync_product_paper_snapshot_layout(self, has_rows: bool) -> None:
         self.paper_snapshot_empty_filler.hide()
@@ -5711,8 +5888,10 @@ class PortfolioView(QWidget):
             QSizePolicy.Preferred, QSizePolicy.Expanding if has_rows else QSizePolicy.Maximum
         )
         layout = self._paper_overview_layout
-        layout.setStretchFactor(self.paper_workspace_columns, int(has_rows))
-        layout.setStretch(layout.count() - 1, int(not has_rows))
+        if has_rows:
+            ensure_visible_rows(self.paper_snapshot_table, 4)
+        layout.setStretchFactor(self.paper_workspace_columns, 0)
+        layout.setStretch(layout.count() - 1, 1)
 
     def _set_paper_diagnostics_expanded(self, expanded: bool) -> None:
         self.paper_diagnostics_panel.setVisible(expanded)
@@ -5767,7 +5946,8 @@ class PortfolioView(QWidget):
             f"帳戶命名空間：{account_namespace}｜最新 snapshot ID：{result.latest_snapshot_id or '未知'}"
         )
         self.paper_overview_metrics.setText(
-            f"{account_namespace}｜快照日 {result.latest_snapshot_date or '未知'}\n"
+            f"{account_namespace}｜快照日 {result.latest_snapshot_date or '未知'}"
+            f"｜{_paper_freshness_status_text(result.freshness_status, raw=False)}\n"
             f"總值 {total_text}　　現金 {cash_text}　　持倉 {holding_count}"
         )
         if hasattr(self, "_paper_card_labels"):
@@ -5858,10 +6038,9 @@ class PortfolioView(QWidget):
         empty_chart_reason = ""
         if result.status == "not_configured":
             empty_chart_reason = "Paper 來源尚未設定；缺件不推算淨值走勢，也不補零。"
-        elif len(paper_series) < 2 and len(bench_series) < 2:
+        elif len(paper_series) < 2 or len(bench_series) < 2:
             empty_chart_reason = (
-                f"尚無足夠雙序列資料（Paper snapshot {len(paper_series)} 筆／Equal Weight {len(bench_series)} 筆）；"
-                "至少需 2 個交易日才繪製累計報酬對照。"
+                f"淨值對照需要至少 2 個共同日期，目前快照 {len(paper_series)} 筆、等權基準 {len(bench_series)} 筆。"
             )
         self.paper_nav_comparison_widget.set_series(
             paper_series,
@@ -5894,10 +6073,9 @@ class PortfolioView(QWidget):
         self.paper_weight_chart.setVisible(
             not self._v2_workspace_mounted or bool(result.latest_positions)
         )
-        if self._v2_workspace_mounted and empty_chart_reason:
-            self.paper_weight_comparison_label.setText(
-                f"{empty_chart_reason}\n{self.paper_weight_comparison_label.text()}"
-            )
+        if self._v2_workspace_mounted:
+            self._render_product_paper_audit(result)
+            self._sync_product_paper_charts()
 
         columns = ["日期", "證券代號", "股數", "標記價格", "市值", "實際權重(bp)", "參考目標(bp)", "相對參考差距(bp)"]
         rows = []
@@ -5953,6 +6131,72 @@ class PortfolioView(QWidget):
         self.paper_snapshot_table.resizeColumnsToContents()
         clamp_table_column_widths(self.paper_snapshot_table)
 
+    @staticmethod
+    def _set_audit_value_tone(label: QLabel, tone: str) -> None:
+        color_map = {
+            "ready": MIDNIGHT_ANALYST.success,
+            "warning": MIDNIGHT_ANALYST.warning,
+            "danger": MIDNIGHT_ANALYST.danger,
+        }
+        color = color_map.get(tone, MIDNIGHT_ANALYST.text_primary)
+        label.setStyleSheet(f"color: {color};")
+
+    def _render_product_paper_audit(self, readiness: Any) -> None:
+        values = self._paper_audit_values
+        if readiness is None:
+            self.paper_audit_overall.setText("資料核對｜目前無法取得帳戶狀態")
+            for name in ("帳戶快照", "持倉行情", "等權基準", "成交成本帳", "週報"):
+                values[name].setText("狀態未知｜請重讀帳戶快照或查看完整診斷。")
+                self._set_audit_value_tone(values[name], "warning")
+            return
+        self.paper_audit_overall.setText(f"資料核對｜{_paper_status_text(readiness.status, raw=False)}")
+        snapshot_status = (
+            _paper_freshness_status_text(readiness.freshness_status, raw=False)
+            if readiness.latest_snapshot_id else "缺少可核對快照"
+        )
+        values["帳戶快照"].setText(
+            f"{snapshot_status}｜最新 {readiness.latest_snapshot_date or '未知'}"
+            f"｜預期 {readiness.freshness_expected_date or '未知'}"
+        )
+        self._set_audit_value_tone(
+            values["帳戶快照"],
+            "ready" if readiness.latest_snapshot_id and readiness.freshness_status == "fresh" else "warning",
+        )
+        values["持倉行情"].setText(
+            f"{_paper_mark_data_freshness_text(readiness.mark_data_freshness_status, raw=False)}"
+            f"｜行情日 {readiness.mark_data_observed_date or '未知'}"
+            f"｜{_paper_mark_price_reconciliation_text(readiness.mark_price_reconciliation_status, raw=False)}"
+        )
+        self._set_audit_value_tone(
+            values["持倉行情"],
+            "ready" if readiness.mark_data_freshness_status == "fresh" and readiness.mark_price_reconciliation_status == "matched" else "warning",
+        )
+        values["等權基準"].setText(
+            f"{readiness.benchmark_observation_count} 筆｜"
+            f"{_paper_date_range(readiness.benchmark_first_date, readiness.benchmark_latest_date)}"
+            if readiness.benchmark_observation_count else "缺少可讀取的等權基準觀測"
+        )
+        self._set_audit_value_tone(
+            values["等權基準"],
+            "ready" if readiness.benchmark_observation_count >= 2 else "warning",
+        )
+        costs = _paper_status_text(readiness.cost_ledger_status, raw=False)
+        if readiness.cost_record_count or readiness.cost_ledger_status == "ready":
+            costs += (
+                f"｜{readiness.cost_record_count} 筆｜"
+                f"{_paper_date_range(readiness.cost_ledger_first_date, readiness.cost_ledger_latest_date)}"
+            )
+        values["成交成本帳"].setText(costs)
+        self._set_audit_value_tone(
+            values["成交成本帳"],
+            "ready" if readiness.cost_ledger_status == "ready" else ("danger" if readiness.cost_ledger_status in ("missing", "blocked") else "warning"),
+        )
+        values["週報"].setText(_paper_status_text(readiness.weekly_report_status, raw=False))
+        self._set_audit_value_tone(
+            values["週報"],
+            "ready" if readiness.weekly_report_status == "ready" else "warning",
+        )
+
     def _load_paper_weekly_evidence(self) -> None:
         """只讀重建最近 Paper 週報；沒有完整 evidence 時明確顯示原因。"""
         try:
@@ -5971,6 +6215,9 @@ class PortfolioView(QWidget):
             self.paper_weekly_report_label.setText(
                 f"Paper 週報讀取失敗；未修改任何資料。診斷：{exc}"
             )
+            if self._v2_workspace_mounted:
+                self._paper_audit_values["週報"].setText("讀取失敗｜查看完整診斷")
+                self._set_audit_value_tone(self._paper_audit_values["週報"], "danger")
 
     def _render_paper_weekly_evidence(self, result) -> None:
         status_text = _paper_status_text(result.status)
@@ -5993,6 +6240,18 @@ class PortfolioView(QWidget):
                 f"資料品質 {report.data_quality}"
             )
         self.paper_weekly_summary_label.setText(summary)
+        if self._v2_workspace_mounted:
+            self.paper_weekly_summary_label.setVisible(result.report is not None)
+            status = _paper_status_text(result.weekly_report_status, raw=False)
+            if result.blockers:
+                status += f"｜{_paper_diagnostic_text(result.blockers[0], raw=False)}"
+            self._paper_audit_values["週報"].setText(
+                f"{status}｜{_paper_date_range(result.period_start, result.period_end)}"
+            )
+            self._set_audit_value_tone(
+                self._paper_audit_values["週報"],
+                "ready" if result.weekly_report_status == "ready" else "warning",
+            )
         details = [
             f"週報 evidence：{_paper_status_text(result.weekly_report_status)}",
             f"snapshot DB：{result.state_db_path}",

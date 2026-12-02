@@ -3,15 +3,16 @@
 from __future__ import annotations
 
 import re
+import sqlite3
 from typing import Any
 
 from PySide6.QtCore import QSignalBlocker, Qt, Signal, Slot
 from PySide6.QtGui import QCloseEvent
 from PySide6.QtWidgets import (
+    QApplication,
     QCheckBox,
     QComboBox,
     QFormLayout,
-    QGroupBox,
     QHBoxLayout,
     QLabel,
     QLineEdit,
@@ -38,6 +39,7 @@ from app_module.portfolio_research_initial_source import (
 from ui_qt.workers.task_worker import TaskWorker
 from ui_qt.widgets.layout_helpers import ensure_visible_rows
 from ui_qt.widgets.portfolio_bars import PortfolioWeightChart
+from ui_qt.widgets.theme_widgets import CollapsibleSectionPanel
 
 
 class PortfolioResearchScenarioWidget(QWidget):
@@ -75,10 +77,13 @@ class PortfolioResearchScenarioWidget(QWidget):
         self._initial_preview_symbols: tuple[str, ...] = ()
         self._target_symbols: tuple[str, ...] = ()
         self.target_spinboxes: dict[str, QSpinBox] = {}
+        self._saved_option_labels: dict[str, str] = {}
 
         layout = QVBoxLayout(self)
-        identity_group = QGroupBox("明確選取已保存的人選帳本", self)
+        self.saved_research_panel = CollapsibleSectionPanel("開啟已保存研究", parent=self)
+        identity_group = QWidget(self.saved_research_panel)
         identity_layout = QFormLayout(identity_group)
+        identity_layout.setRowWrapPolicy(QFormLayout.WrapLongRows)
         self.account_kind_combo = QComboBox(identity_group)
         self.account_kind_combo.addItem("請選帳種", None)
         for kind in ("manual", "user_declared", "paper"):
@@ -97,8 +102,9 @@ class PortfolioResearchScenarioWidget(QWidget):
         saved_controls.addWidget(self.load_saved_button)
         self.saved_artifact_combo = QComboBox(identity_group)
         self.saved_artifact_combo.setAccessibleName("已保存情境 artifact ID")
-        self.saved_artifact_combo.setMinimumContentsLength(30)
-        self.saved_artifact_combo.addItem("請明確選擇 artifact", None)
+        self.saved_artifact_combo.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon)
+        self.saved_artifact_combo.setMinimumContentsLength(12)
+        self.saved_artifact_combo.addItem("請選擇已保存研究", None)
         self.saved_artifact_combo.currentIndexChanged.connect(self._on_artifact_selection_changed)
         saved_controls.addWidget(self.saved_artifact_combo, 1)
         self.open_button = QPushButton("開啟所選", identity_group)
@@ -106,12 +112,20 @@ class PortfolioResearchScenarioWidget(QWidget):
         saved_controls.addWidget(self.open_button)
         self.register_button = QPushButton("登錄研究紀錄", identity_group)
         self.register_button.clicked.connect(self.register_current_saved)
-        saved_controls.addWidget(self.register_button)
         identity_layout.addRow("已保存情境", saved_controls)
-        layout.addWidget(identity_group)
+        archive_actions = QHBoxLayout()
+        self.copy_artifact_button = QPushButton("複製識別碼", identity_group)
+        self.copy_artifact_button.clicked.connect(self._copy_selected_artifact_id)
+        archive_actions.addWidget(self.copy_artifact_button)
+        archive_actions.addStretch()
+        identity_layout.addRow(archive_actions)
+        self.saved_research_panel.content_layout.addWidget(identity_group)
+        layout.addWidget(self.saved_research_panel)
 
-        initial_group = QGroupBox("第一次建立配置研究｜策略帳與 Health", self)
+        self.initial_research_panel = CollapsibleSectionPanel("新建研究", collapsed=True, parent=self)
+        initial_group = QWidget(self.initial_research_panel)
         initial_layout = QFormLayout(initial_group)
+        initial_layout.setRowWrapPolicy(QFormLayout.WrapLongRows)
         account_controls = QHBoxLayout()
         self.load_initial_accounts_button = QPushButton("找出已核策略帳", initial_group)
         self.load_initial_accounts_button.clicked.connect(self.load_initial_accounts)
@@ -191,7 +205,8 @@ class PortfolioResearchScenarioWidget(QWidget):
         self.initial_sources_status_label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         self.initial_sources_status_label.setAccessibleName("初次來源選擇與比較狀態")
         initial_layout.addRow(self.initial_sources_status_label)
-        layout.addWidget(initial_group)
+        self.initial_research_panel.content_layout.addWidget(initial_group)
+        layout.addWidget(self.initial_research_panel)
 
         self.status_label = QLabel(
             disabled_reason or "尚未載入情境；不會自動選取或套用 latest。", self
@@ -214,7 +229,8 @@ class PortfolioResearchScenarioWidget(QWidget):
         self.account_summary_label.setTextFormat(Qt.TextFormat.PlainText)
         self.account_summary_label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         self.account_summary_label.setAccessibleName("已保存帳本來源與時鐘")
-        layout.addWidget(self.account_summary_label)
+        self.original_account_panel = CollapsibleSectionPanel("原帳戶及來源", collapsed=True, parent=self)
+        self.original_account_panel.content_layout.addWidget(self.account_summary_label)
         self.valuation_summary_label = QLabel("精確現金與 NAV 尚未載入。", self)
         self.valuation_summary_label.setWordWrap(True)
         self.valuation_summary_label.setTextFormat(Qt.TextFormat.PlainText)
@@ -226,7 +242,7 @@ class PortfolioResearchScenarioWidget(QWidget):
         self.positions_table.setHorizontalHeaderLabels(("股票代碼", "原股數", "原標記價格", "原市場價值"))
         self.positions_table.setAccessibleName("已保存帳本原持倉")
         self.positions_table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
-        layout.addWidget(self.positions_table)
+        self.original_account_panel.content_layout.addWidget(self.positions_table)
         ensure_visible_rows(self.positions_table, 5)
 
         self._chart_comparison: PortfolioResearchScenarioComparison | None = None
@@ -240,7 +256,8 @@ class PortfolioResearchScenarioWidget(QWidget):
         self.scenario_weight_chart.set_rows([], empty="開啟原封存後顯示情境權重。")
         layout.addWidget(self.scenario_weight_chart)
 
-        target_group = QGroupBox("明示目標（整數 bp，含現金）", self)
+        self.target_panel = CollapsibleSectionPanel("編輯明示目標（整數 bp，含現金）", collapsed=True, parent=self)
+        target_group = QWidget(self.target_panel)
         target_layout = QVBoxLayout(target_group)
         self.target_table = QTableWidget(0, 2, target_group)
         self.target_table.setHorizontalHeaderLabels(("股票代碼", "目標權重 bp"))
@@ -269,7 +286,7 @@ class PortfolioResearchScenarioWidget(QWidget):
         self.save_button.clicked.connect(self.save_target)
         target_actions.addWidget(self.save_button)
         target_layout.addLayout(target_actions)
-        layout.addWidget(target_group)
+        self.target_panel.content_layout.addWidget(target_group)
 
         self.scenario_table = QTableWidget(0, 11, self)
         self.scenario_table.setHorizontalHeaderLabels((
@@ -281,14 +298,21 @@ class PortfolioResearchScenarioWidget(QWidget):
         self.scenario_table.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
         self.scenario_table.setSelectionMode(QTableWidget.SelectionMode.SingleSelection)
         self.scenario_table.itemSelectionChanged.connect(self._on_scenario_selection_changed)
-        layout.addWidget(self.scenario_table, 1)
+        result_header = self.scenario_table.horizontalHeader()
+        for visual_index, (column, width) in enumerate((
+            (0, 86), (1, 118), (4, 81), (3, 81), (5, 81),
+            (7, 95), (9, 92), (8, 96), (2, 81), (6, 90), (10, 200),
+        )):
+            result_header.moveSection(result_header.visualIndex(column), visual_index)
+            self.scenario_table.setColumnWidth(column, width)
+        layout.insertWidget(layout.indexOf(self.scenario_weight_selector), self.scenario_table, 1)
         ensure_visible_rows(self.scenario_table, 5)
         self.scenario_summary_label = QLabel("尚無情境出口與診斷。", self)
         self.scenario_summary_label.setWordWrap(True)
         self.scenario_summary_label.setTextFormat(Qt.TextFormat.PlainText)
         self.scenario_summary_label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         self.scenario_summary_label.setAccessibleName("各情境風控與現金出口")
-        layout.addWidget(self.scenario_summary_label)
+        layout.insertWidget(layout.indexOf(self.scenario_table), self.scenario_summary_label)
 
         action_row = QHBoxLayout()
         self.cancel_button = QPushButton("取消讀取／比較", self)
@@ -296,8 +320,12 @@ class PortfolioResearchScenarioWidget(QWidget):
         action_row.addWidget(self.cancel_button)
         self.stock_research_button = QPushButton("開啟所選股票研究", self)
         self.stock_research_button.clicked.connect(self._open_selected_stock_research)
+        action_row.addWidget(self.register_button)
         action_row.addWidget(self.stock_research_button)
         layout.addLayout(action_row)
+        layout.addWidget(self.target_panel)
+        layout.addWidget(self.original_account_panel)
+        layout.addStretch(1)
 
         if disabled_reason and workspace is None:
             self.account_kind_combo.setEnabled(False)
@@ -921,12 +949,16 @@ class PortfolioResearchScenarioWidget(QWidget):
         if not self._is_save_action(action) and (self._closing or generation != self._generation):
             return
         if action == "list":
-            if not isinstance(value, tuple) or any(not isinstance(item, str) for item in value):
+            if not isinstance(value, dict) or any(
+                not isinstance(artifact_id, str) or not isinstance(label, str)
+                for artifact_id, label in value.items()
+            ):
                 self.status_label.setText("已保存清單回傳格式不符；未套用。")
                 return
-            self._replace_artifact_ids(value)
+            self._saved_option_labels = value
+            self._replace_artifact_ids(tuple(value))
             self.status_label.setText(
-                f"已載入 {len(value)} 份有界清單；請明確選擇 artifact 後開啟。"
+                f"已載入 {len(value)} 份已保存研究。請選一筆開啟。"
                 if value else "目前沒有已保存情境；未查詢或套用 latest。"
             )
         elif action == "initial_accounts":
@@ -1053,7 +1085,7 @@ class PortfolioResearchScenarioWidget(QWidget):
                 self.status_label.setText("exact artifact 或帳本 identity 已改變；讀取結果未套用。")
                 return
             self._apply_saved(value)
-            self.status_label.setText(f"已 exact 開啟已保存情境：{value.artifact_id}")
+            self.status_label.setText("已開啟所選研究。")
         elif action == "registry_open":
             selection = self._registry_open_selection
             if not isinstance(value, SavedPortfolioResearchScenario) or selection is None:
@@ -1274,6 +1306,9 @@ class PortfolioResearchScenarioWidget(QWidget):
             self._launch(*pending)
 
     def _apply_saved(self, saved: SavedPortfolioResearchScenario) -> None:
+        self._saved_option_labels[saved.artifact_id] = _saved_option_label(saved)
+        self.saved_research_panel.set_collapsed(True)
+        self.initial_research_panel.set_collapsed(True)
         self._current_saved = saved
         self._current_artifact_id = saved.artifact_id
         self._preview_comparison = None
@@ -1322,7 +1357,11 @@ class PortfolioResearchScenarioWidget(QWidget):
         contract = self._current_target_contract()
         if contract is None:
             total = sum(spin.value() for spin in self.target_spinboxes.values()) + self.cash_weight_spin.value()
-            self.target_status_label.setText(f"目前合計 {total} bp；比較前須正好為 10000 bp。")
+            delta = 10000 - total
+            direction = "尚差" if delta > 0 else "超出"
+            self.target_status_label.setText(
+                f"含現金合計 {total:,} bp，{direction} {abs(delta):,} bp。比較前需合計 10,000 bp。"
+            )
         else:
             self.target_status_label.setText("目前明示 target 合計 10000 bp；此設定只供研究，不會下單。")
 
@@ -1349,6 +1388,7 @@ class PortfolioResearchScenarioWidget(QWidget):
             f"輸入 SHA：{comparison.input_hash}"
         )
         self.valuation_summary_label.setText(
+            f"{account.portfolio_id}｜原快照日 {account.as_of_date}\n"
             f"精確現金：{str(account.valuation.cash_amount)}｜精確 NAV：{str(account.valuation.total_value)}"
         )
         positions = account.valuation.positions
@@ -1371,7 +1411,7 @@ class PortfolioResearchScenarioWidget(QWidget):
         self.scenario_table.setRowCount(len(rows))
         for row_index, (scenario_kind, row) in enumerate(rows):
             values = (
-                scenario_kind,
+                scenario_labels.get(scenario_kind, scenario_kind),
                 f"{row.stock_code}／{row.stock_name}",
                 str(row.rule_requested_weight_bp),
                 str(row.target_weight_bp),
@@ -1384,22 +1424,42 @@ class PortfolioResearchScenarioWidget(QWidget):
                 "；".join(row.diagnostics) if row.diagnostics else "未提供",
             )
             for column, value in enumerate(values):
-                item = self._exact_item(value)
-                if column == 1:
+                display_value = (
+                    "；".join(_scenario_reason_text(item) for item in row.diagnostics)
+                    if column == 10 and row.diagnostics
+                    else value
+                )
+                item = self._exact_item(display_value)
+                if column == 0:
+                    item.setToolTip(scenario_kind)
+                elif column == 1:
                     item.setData(Qt.ItemDataRole.UserRole, row.stock_code)
+                elif column == 10 and row.diagnostics:
+                    item.setToolTip(value)
                 self.scenario_table.setItem(row_index, column, item)
         self.scenario_table.clearSelection()
         self.scenario_table.setCurrentCell(-1, -1)
         summaries = []
+        raw_summaries = []
         for scenario in comparison.scenarios:
             projection = scenario.result.projection
-            reasons = "；".join(projection.reasons) if projection.reasons else "未提供"
+            label = scenario_labels.get(scenario.scenario_kind, scenario.scenario_kind)
+            action_text = _scenario_action_text(projection.advice_action)
+            reasons_text = (
+                "；".join(_scenario_reason_text(item) for item in projection.reasons)
+                if projection.reasons else "未提供"
+            )
+            raw_reasons = "；".join(projection.reasons) if projection.reasons else "未提供"
             summaries.append(
-                f"{scenario_labels.get(scenario.scenario_kind, scenario.scenario_kind)}｜建議動作：{projection.advice_action}｜"
+                f"{label}｜建議：{action_text}｜"
                 f"交易後現金：{str(projection.post_cost_cash_amount)}｜"
-                f"估計總成本：{str(projection.total_estimated_cost)}｜原因：{reasons}"
+                f"估計總成本：{str(projection.total_estimated_cost)}｜說明：{reasons_text}"
+            )
+            raw_summaries.append(
+                f"{label}｜{projection.advice_action}｜{raw_reasons}"
             )
         self.scenario_summary_label.setText("\n".join(summaries) if summaries else "尚無情境出口與診斷。")
+        self.scenario_summary_label.setToolTip("\n".join(raw_summaries) if raw_summaries else "")
         self._update_target_status()
         self._on_scenario_selection_changed()
 
@@ -1446,9 +1506,15 @@ class PortfolioResearchScenarioWidget(QWidget):
         self._updating_artifact_combo = True
         blocker = QSignalBlocker(self.saved_artifact_combo)
         self.saved_artifact_combo.clear()
-        self.saved_artifact_combo.addItem("請明確選擇 artifact", None)
+        self.saved_artifact_combo.addItem("請選擇已保存研究", None)
         for artifact_id in bounded:
-            self.saved_artifact_combo.addItem(artifact_id, artifact_id)
+            self.saved_artifact_combo.addItem(
+                self._saved_option_labels.get(artifact_id, f"資料待核對｜{artifact_id[-8:]}"),
+                artifact_id,
+            )
+            self.saved_artifact_combo.setItemData(
+                self.saved_artifact_combo.count() - 1, artifact_id, Qt.ItemDataRole.ToolTipRole
+            )
         if self._current_artifact_id and self._current_artifact_id in bounded:
             self.saved_artifact_combo.setCurrentIndex(
                 self.saved_artifact_combo.findData(self._current_artifact_id)
@@ -1477,10 +1543,11 @@ class PortfolioResearchScenarioWidget(QWidget):
         )
 
     def _clear_artifact_ids(self) -> None:
+        self._saved_option_labels.clear()
         self._updating_artifact_combo = True
         blocker = QSignalBlocker(self.saved_artifact_combo)
         self.saved_artifact_combo.clear()
-        self.saved_artifact_combo.addItem("請明確選擇 artifact", None)
+        self.saved_artifact_combo.addItem("請選擇已保存研究", None)
         del blocker
         self._updating_artifact_combo = False
 
@@ -1508,6 +1575,17 @@ class PortfolioResearchScenarioWidget(QWidget):
         self.stock_research_button.setEnabled(False)
 
     def _sync_enabled(self) -> None:
+        has_result = self._chart_comparison is not None
+        for widget in (
+            self.valuation_summary_label, self.scenario_summary_label,
+            self.scenario_weight_selector, self.scenario_weight_chart,
+            self.scenario_table, self.original_account_panel, self.stock_research_button,
+        ):
+            widget.setVisible(has_result)
+        self.target_panel.setVisible(self._current_saved is not None)
+        self.register_button.setVisible(self._current_saved is not None)
+        self.cancel_button.setVisible(self._worker is not None)
+        self.copy_artifact_button.setEnabled(isinstance(self.saved_artifact_combo.currentData(), str))
         if self.workspace is None:
             self.load_saved_button.setEnabled(False)
             self.open_button.setEnabled(False)
@@ -1618,6 +1696,11 @@ class PortfolioResearchScenarioWidget(QWidget):
         )
 
     @Slot()
+    def _copy_selected_artifact_id(self) -> None:
+        artifact_id = self.saved_artifact_combo.currentData()
+        if isinstance(artifact_id, str):
+            QApplication.clipboard().setText(artifact_id)
+
     def _send_initial_account_context(self) -> None:
         comparison = self._initial_preview
         if (
@@ -1641,17 +1724,78 @@ class PortfolioResearchScenarioWidget(QWidget):
         )
 
 
+_SCENARIO_ACTION_LABELS: dict[str, str] = {
+    "HOLD": "維持現況",
+    "ADD_CANDIDATE": "加碼候選",
+    "REDUCE": "減碼",
+    "REBALANCE": "再平衡",
+    "BUY": "買進",
+    "SELL": "賣出",
+}
+
+_SCENARIO_REASON_LABELS: dict[str, str] = {
+    "rule_only_research_scenario": "僅規則研究情境",
+    "single_position_cap_applied": "已套用單檔上限",
+    "buy_blocked_by_lot_liquidity_or_cash": "買進受整股／流動性或現金限制",
+    "buy_lot_liquidity_or_cash_cap_applied": "已套用整股／流動性或現金上限",
+    "explicit_target_applied": "已套用明示目標",
+    "no_rebalance_needed": "無需調整",
+}
+
+
+def _scenario_action_text(action: str) -> str:
+    raw = str(action or "").strip()
+    return _SCENARIO_ACTION_LABELS.get(raw.upper(), raw or "未知")
+
+
+def _scenario_reason_text(reason: str) -> str:
+    raw = str(reason or "").strip()
+    return _SCENARIO_REASON_LABELS.get(raw, raw or "未提供")
+
+
+def _saved_option_label(saved: SavedPortfolioResearchScenario) -> str:
+    comparison = saved.comparison
+    account = comparison.account
+    scenario = "含明示目標" if comparison.request.explicit_weights is not None else "基礎情境"
+    return f"{account.as_of_date}｜{account.portfolio_id}｜{scenario}｜{saved.artifact_id[-8:]}"
+
+
 def _list_saved_task(
     workspace: PortfolioResearchScenarioWorkspace,
     account_kind: str,
     portfolio_id: str,
     cancel_callback=None,
-) -> tuple[str, ...]:
-    return workspace.list_saved(
+) -> dict[str, str]:
+    list_summaries = getattr(workspace, "list_saved_summaries", None)
+    if callable(list_summaries):
+        summaries = list_summaries(
+            account_kind=account_kind,
+            portfolio_id=portfolio_id,
+            cancel_callback=cancel_callback,
+        )
+        if isinstance(summaries, dict):
+            return summaries
+    artifact_ids = workspace.list_saved(
         account_kind=account_kind,
         portfolio_id=portfolio_id,
         cancel_callback=cancel_callback,
     )
+    options = {}
+    for artifact_id in artifact_ids:
+        if cancel_callback is not None and cancel_callback():
+            raise InterruptedError("研究操作已取消")
+        try:
+            saved = workspace.open_exact(
+                artifact_id, account_kind=account_kind, portfolio_id=portfolio_id,
+                cancel_callback=cancel_callback,
+            )
+        except InterruptedError:
+            raise
+        except (ValueError, OSError, sqlite3.Error):
+            options[artifact_id] = f"資料待核對｜{artifact_id[-8:]}"
+        else:
+            options[artifact_id] = _saved_option_label(saved)
+    return options
 
 
 def _open_exact_task(

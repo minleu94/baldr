@@ -6,7 +6,7 @@ from decimal import Decimal
 from PySide6.QtCore import QLineF, QModelIndex, QRectF, Qt
 from PySide6.QtGui import QBrush, QColor, QPainter
 from PySide6.QtWidgets import (
-    QApplication, QFrame, QGridLayout, QLabel, QSizePolicy, QStyle, QStyledItemDelegate,
+    QApplication, QFrame, QGridLayout, QHBoxLayout, QLabel, QSizePolicy, QStyle, QStyledItemDelegate,
     QStyleOptionViewItem, QVBoxLayout, QWidget,
 )
 
@@ -83,7 +83,7 @@ class _WeightTrack(QWidget):
             length = width * self._actual / 10000
             painter.fillRect(QRectF(1, mid - 3, length, 6), QColor(MIDNIGHT_ANALYST.accent))
         if self._reference is not None:
-            left = min(width, 1 + width * self._reference / 10000)
+            left = width * self._reference / 10000
             painter.fillRect(QRectF(left, mid - 7, 2, 14), QColor(MIDNIGHT_ANALYST.warning))
         painter.end()
 
@@ -109,21 +109,32 @@ class PortfolioWeightChart(QFrame):
         font.setBold(True)
         title_label.setFont(font)
         layout.addWidget(title_label)
-        legend_label = QLabel(legend + "｜共用刻度 0–100%")
-        legend_label.setWordWrap(True)
-        layout.addWidget(legend_label)
+        self._base_legend = legend
+        self.legend_label = QLabel(legend + "｜共用刻度 0–100%")
+        self.legend_label.setWordWrap(True)
+        layout.addWidget(self.legend_label)
         self.status_label = QLabel()
         self.status_label.setWordWrap(True)
         layout.addWidget(self.status_label)
         self._rows = QGridLayout()
         self._rows.setColumnStretch(1, 1)
         layout.addLayout(self._rows)
-        self.axis_label = QLabel("0%                                        50%                                        100%")
-        self.axis_label.setStyleSheet(
+        self.weight_axis = QWidget(self)
+        self.weight_axis.setAccessibleName("權重刻度 0%、50%、100%")
+        self.weight_axis.setStyleSheet(
             f"color: {MIDNIGHT_ANALYST.text_muted}; font-size: 10px; font-family: {MIDNIGHT_ANALYST.mono_family};"
         )
-        self.axis_label.hide()
-        layout.addWidget(self.axis_label)
+        axis_layout = QHBoxLayout(self.weight_axis)
+        axis_layout.setContentsMargins(1, 0, 1, 0)
+        axis_layout.setSpacing(0)
+        for text, alignment in (
+            ("0%", Qt.AlignLeft), ("50%", Qt.AlignHCenter), ("100%", Qt.AlignRight),
+        ):
+            label = QLabel(text, self.weight_axis)
+            label.setAlignment(alignment)
+            axis_layout.addWidget(label, 1)
+        self._rows.addWidget(self.weight_axis, 0, 1)
+        self.weight_axis.hide()
         self.insight_label = QLabel()
         self.insight_label.setObjectName("portfolioWeightInsight")
         self.insight_label.setWordWrap(True)
@@ -143,8 +154,8 @@ class PortfolioWeightChart(QFrame):
         empty: str = "尚無可繪製的權重。",
         limit: int = 6,
     ) -> None:
-        while self._rows.count():
-            item = self._rows.takeAt(0)
+        while self._rows.count() > 1:
+            item = self._rows.takeAt(self._rows.count() - 1)
             widget = item.widget() if item is not None else None
             if widget is not None:
                 widget.hide()
@@ -154,10 +165,19 @@ class PortfolioWeightChart(QFrame):
             empty if not rows else (f"顯示 {limit}／{len(rows)} 列。完整資料在下方表格。" if len(rows) > limit else "")
         )
         self.status_label.setVisible(bool(self.status_label.text()))
-        self.axis_label.setVisible(bool(rows))
+        self.weight_axis.setVisible(bool(rows))
+        has_reference = any(
+            reference is not None and 0 <= reference <= 10000
+            for _, _, reference in rows[:limit]
+        )
+        self.legend_label.setText(
+            f"{self._base_legend}｜共用刻度 0–100%"
+            if not rows or has_reference
+            else "橫條為實際權重｜共用刻度 0–100%（無參考目標）"
+        )
         best_gap: tuple[int, str, int] | None = None
         comparable = 0
-        for row, (name, actual, reference) in enumerate(rows[:limit]):
+        for row, (name, actual, reference) in enumerate(rows[:limit], start=1):
             actual = actual if actual is not None and 0 <= actual <= 10000 else None
             reference = reference if reference is not None and 0 <= reference <= 10000 else None
             self._rows.addWidget(QLabel(name), row, 0)

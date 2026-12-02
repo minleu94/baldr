@@ -14,6 +14,7 @@ from ui_qt.views.portfolio_view import (
     _read_paper_nav_series,
     PortfolioView,
 )
+from ui_qt.widgets.portfolio_bars import PortfolioWeightChart
 
 
 def test_comparison_readers_filter_identity_and_future_dates(tmp_path):
@@ -55,6 +56,22 @@ def test_chart_rebases_only_on_common_dates():
     assert chart._bench_pct == [("2026-01-02", Decimal("0.00")), ("2026-01-03", Decimal("10.00"))]
     chart.set_series([("2026-01-01", Decimal("100")), ("2026-01-02", Decimal("110"))], [("2026-01-02", Decimal("200"))])
     assert chart._paper_pct == chart._bench_pct == []
+    chart.close()
+
+
+def test_weight_axis_uses_the_same_column_as_the_weight_tracks():
+    app = QApplication.instance() or QApplication([])
+    chart = PortfolioWeightChart("權重", "實際與目標")
+    chart.set_rows([("2330", 1000, 1500), ("2317", 8500, None)])
+    chart.show()
+    track = chart._rows.itemAtPosition(1, 1).widget()
+    for width in (380, 780):
+        chart.resize(width, 220)
+        app.processEvents()
+        assert chart.weight_axis.x() == track.x()
+        assert chart.weight_axis.width() == track.width()
+    chart.set_rows([])
+    assert chart.weight_axis.isHidden()
     chart.close()
 
 

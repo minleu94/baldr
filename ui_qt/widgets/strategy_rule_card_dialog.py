@@ -80,5 +80,7 @@ class StrategyRuleCardDialog(QDialog):
         layout.addWidget(self.audit)
         audit_button.clicked.connect(lambda: self.audit.setVisible(not self.audit.isVisible()))
         close = QDialogButtonBox(QDialogButtonBox.StandardButton.Close)
+        from ui_qt.utils.date_format import localize_button_box
+        localize_button_box(close)
         close.rejected.connect(self.reject)
         layout.addWidget(close)

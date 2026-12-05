@@ -16,6 +16,7 @@ class SessionContextStrip(QFrame):
     """Small status-bar widget showing shared research context."""
 
     returnToSourceRequested = Signal(object)
+    returnToStockRequested = Signal()
 
     def __init__(self, session_store: ResearchSessionStore, parent=None):
         super().__init__(parent)
@@ -70,14 +71,24 @@ class SessionContextStrip(QFrame):
         self._current_snapshot = ResearchSessionSnapshotDTO()
         self._current_context: ResearchStockContextDTO | None = None
         self._suppress_return_button = False
+        self._on_stock_page = False
         self._unsubscribe = self.session_store.subscribe(self._render_snapshot)
+
+    def set_on_stock_page(self, on_stock: bool) -> None:
+        """切換個股頁／非個股頁的雙態精簡顯示。"""
+        val = bool(on_stock)
+        if val != self._on_stock_page:
+            self._on_stock_page = val
+            self._render_snapshot(self._current_snapshot)
 
     def set_suppress_return_button(self, suppressed: bool) -> None:
         """當外層殼層麵包屑已提供返回按鈕時，隱藏底部重複按鈕。"""
         self._suppress_return_button = bool(suppressed)
+        has_stock = self._current_context is not None
         source_workspace = self._current_context.source_workspace if self._current_context is not None else ""
-        self.return_button.setVisible(bool(source_workspace) and not self._suppress_return_button)
-        self.return_button.setEnabled(bool(source_workspace))
+        show_btn = (bool(source_workspace) or (has_stock and not self._on_stock_page)) and not self._suppress_return_button
+        self.return_button.setVisible(show_btn)
+        self.return_button.setEnabled(show_btn)
 
     def _render_snapshot(self, snapshot: ResearchSessionSnapshotDTO) -> None:
         self._current_snapshot = snapshot
@@ -105,22 +116,18 @@ class SessionContextStrip(QFrame):
             )
         self._current_context = context
         if context is not None:
-            source = context.source_label or context.source_id or "未標示"
-            result = context.result_id or "未保存"
-            profile = context.profile_id or snapshot.active_profile or "未標示"
             stock_label = f"{context.stock_code} {context.stock_name}".strip()
-            identity = (
-                "研究上下文｜"
-                f"股票：{stock_label}"
-                f"｜決策日：{context.decision_date or '未標示'}"
-                f"｜資料日：{context.data_date or '未標示'}"
-            )
-            self._full_context_text = (
-                identity
-                + f"｜結果：{result}｜Profile：{profile}｜來源：{source}"
-                f"｜來源版本：{context.source_version or '未標示'}"
-                f"｜映射版本：{context.mapping_version or '未標示'}"
-            )
+            if self._on_stock_page:
+                mode_txt = "已保存報告" if context.result_id else "即時查詢"
+                date_txt = context.data_date or context.decision_date
+                parts = [f"個股：{stock_label}", f"模式：{mode_txt}"]
+                if date_txt:
+                    parts.append(f"行情日：{date_txt}")
+                if context.decision_date and context.decision_date != date_txt:
+                    parts.append(f"決策日：{context.decision_date}")
+                self._full_context_text = "｜".join(parts)
+            else:
+                self._full_context_text = f"最近檢視：{stock_label}"
         else:
             # 沒有單股上下文時仍保留原有全域 session 資訊，避免工作台空白。
             self._full_context_text = (
@@ -135,18 +142,27 @@ class SessionContextStrip(QFrame):
         if context is not None:
             source_workspace = context.source_workspace
             source_label = context.source_label or context.source_id
-        self.return_button.setVisible(bool(source_workspace) and not self._suppress_return_button)
-        self.return_button.setEnabled(bool(source_workspace))
-        self.return_button.setToolTip(
-            f"返回來源：{source_label}" if source_label else "返回原研究來源"
-        )
+        if context is not None and not self._on_stock_page:
+            self.return_button.setText("返回個股")
+            self.return_button.setVisible(not self._suppress_return_button)
+            self.return_button.setEnabled(True)
+            self.return_button.setToolTip(f"返回個股研究：{context.stock_code} {context.stock_name}".strip())
+        else:
+            self.return_button.setText("返回來源")
+            self.return_button.setVisible(bool(source_workspace) and not self._suppress_return_button)
+            self.return_button.setEnabled(bool(source_workspace))
+            self.return_button.setToolTip(
+                f"返回來源：{source_label}" if source_label else "返回原研究來源"
+            )
         self.context_label.setToolTip(self._full_context_text)
         self.context_label.setAccessibleDescription(self._full_context_text)
         self.updateGeometry()
         self._apply_elided_text()
 
     def _emit_return_to_source(self) -> None:
-        if self._current_snapshot.stock_context is not None:
+        if self._current_context is not None and not self._on_stock_page:
+            self.returnToStockRequested.emit()
+        elif self._current_snapshot.stock_context is not None:
             self.returnToSourceRequested.emit(self._current_snapshot)
         elif self._current_context is not None:
             self.returnToSourceRequested.emit(self._current_context)

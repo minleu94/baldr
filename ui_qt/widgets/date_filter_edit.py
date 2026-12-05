@@ -3,6 +3,8 @@ from __future__ import annotations
 from PySide6.QtCore import QDate, Qt
 from PySide6.QtWidgets import QCalendarWidget, QDateEdit, QFrame, QVBoxLayout
 
+from ui_qt.utils.date_format import taipei_qdate
+
 
 NULL_FILTER_DATE = QDate(1900, 1, 1)
 
@@ -90,13 +92,13 @@ class ControlledCalendarDateEdit(QDateEdit):
 
 
 class TodayAnchoredDateEdit(ControlledCalendarDateEdit):
-    """日期值可維持原狀，但 popup 開啟時定位到今天。"""
+    """日期值可維持原狀，但 popup 開啟時定位到台北今日。"""
 
     def _calendar_page_date(self) -> QDate:
-        return QDate.currentDate()
+        return taipei_qdate()
 
     def _calendar_selected_date(self) -> QDate:
-        return QDate.currentDate()
+        return taipei_qdate()
 
 
 class OptionalDateFilterEdit(ControlledCalendarDateEdit):
@@ -120,7 +122,7 @@ class OptionalDateFilterEdit(ControlledCalendarDateEdit):
 
     def _calendar_page_date(self) -> QDate:
         if self.date() == NULL_FILTER_DATE:
-            return QDate.currentDate()
+            return taipei_qdate()
         return self.date()
 
     def _calendar_selected_date(self) -> QDate:

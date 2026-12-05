@@ -5,7 +5,7 @@ from ui_qt.theme import MIDNIGHT_ANALYST
 from ui_qt.widgets.layout_helpers import ensure_visible_rows
 
 
-def apply_financial_table_style(table: QTableView, *, minimum_visible_rows: int = 5) -> None:
+def apply_financial_table_style(table: QTableView, *, minimum_visible_rows: int | None = 5) -> None:
     table.setAlternatingRowColors(True)
     table.setSelectionBehavior(QAbstractItemView.SelectRows)
     table.setWordWrap(False)
@@ -22,7 +22,6 @@ def apply_financial_table_style(table: QTableView, *, minimum_visible_rows: int 
             border: 1px solid {MIDNIGHT_ANALYST.border};
             border-radius: {MIDNIGHT_ANALYST.radius_panel}px;
             selection-background-color: {MIDNIGHT_ANALYST.table_selected};
-            selection-color: {MIDNIGHT_ANALYST.text_primary};
         }}
         QTableView::item {{
             padding: 5px 8px;
@@ -75,7 +74,8 @@ def apply_financial_table_style(table: QTableView, *, minimum_visible_rows: int 
 
     table.setHorizontalScrollMode(QAbstractItemView.ScrollPerPixel)
     table.setVerticalScrollMode(QAbstractItemView.ScrollPerPixel)
-    ensure_visible_rows(table, minimum_visible_rows)
+    if minimum_visible_rows is not None:
+        ensure_visible_rows(table, minimum_visible_rows)
 
 
 def clamp_table_column_widths(

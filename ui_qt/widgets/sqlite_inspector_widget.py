@@ -13,6 +13,7 @@ from PySide6.QtWidgets import (
 )
 from PySide6.QtCore import Qt, QDate
 from ui_qt.models.pandas_table_model import PandasTableModel
+from ui_qt.utils.date_format import taipei_qdate
 from ui_qt.workers.task_worker import TaskWorker
 from ui_qt.widgets.table_style import apply_financial_table_style
 from ui_qt.widgets.layout_helpers import create_scroll_area
@@ -379,7 +380,7 @@ class SqliteInspectorWidget(QWidget):
         """
 
     def _calendar_page_date(self, date_edit: QDateEdit) -> QDate:
-        return QDate.currentDate() if date_edit.date() == self._null_date else date_edit.date()
+        return taipei_qdate() if date_edit.date() == self._null_date else date_edit.date()
 
     def _show_calendar_popup(self, date_edit: QDateEdit, anchor: QPushButton):
         popup = QFrame(None, Qt.Popup)
@@ -436,7 +437,7 @@ class SqliteInspectorWidget(QWidget):
         self._clear_range_dates()
 
     def _set_single_date_today(self):
-        self.date_input.setDate(QDate.currentDate())
+        self.date_input.setDate(taipei_qdate())
 
     def _broker_branch_filter_text(self) -> str:
         return self.broker_branch_combo.currentText().strip()

@@ -1700,13 +1700,18 @@ class MainWindow(QMainWindow):
         super().__init__()
         # Main持有自己的設定副本，呼叫端之後改原dict不會替換已選來源錨點。
         self.application_settings = dataclass_replace(application_settings or resolve_application_settings())
+        explicit_build_identity = build_identity is not None
         self.build_identity = build_identity or detect_build_identity(repository_root=project_root)
         identity_display_text = self.build_identity.display_text
         if (
             self.build_identity.channel in {"development", "release"}
             and self.build_identity.source_commit != "unknown"
         ):
-            readable_version = self.build_identity.version.partition("+")[0]
+            if explicit_build_identity:
+                readable_version = self.build_identity.version.partition("+")[0]
+            else:
+                from ui_qt.utils.date_format import taipei_today_str
+                readable_version = taipei_today_str()
             channel_label = (
                 "開發版"
                 if self.build_identity.channel == "development"
@@ -2944,18 +2949,13 @@ class MainWindow(QMainWindow):
             self.research_timeline_view.paperPrerequisitesRequested.connect(self._check_timeline_paper_prerequisites)
             timeline_page = QWidget(self)
             timeline_layout = QVBoxLayout(timeline_page)
-            timeline_actions = QHBoxLayout()
-            timeline_heading = QLabel("研究紀錄與覆盤", timeline_page)
-            timeline_heading.setProperty("role", "section-title")
-            timeline_actions.addWidget(timeline_heading)
-            timeline_actions.addStretch(1)
+            timeline_layout.setContentsMargins(0, 0, 0, 0)
             for label, tab_key in (("手動筆記與編輯 →", "journal"), ("生命週期研究 →", "lifecycle")):
-                button = QPushButton(label, timeline_page)
+                button = QPushButton(label, self.research_timeline_view)
                 button.setObjectName(f"timelineLegacyAction_{tab_key}")
                 button.setProperty("variant", "secondary")
                 button.clicked.connect(lambda _checked=False, key=tab_key: self._open_timeline_legacy(key))
-                timeline_actions.addWidget(button)
-            timeline_layout.addLayout(timeline_actions)
+                self.research_timeline_view.page_header.add_action(button)
             timeline_layout.addWidget(self.research_timeline_view, 1)
             add_workspace("research_timeline", timeline_page)
             workspace_stack.currentChanged.connect(self._timeline_evidence_workspace_changed)
@@ -2970,6 +2970,7 @@ class MainWindow(QMainWindow):
             self.workspace_widgets = workspace_widgets
             self.tabs = workspace_stack
             self.product_shell = ProductShell(self, stock_directory=Path(self.config.meta_data_dir) / "companies.csv")
+            self.stock_research_workspace.workspaceReturnRequested.connect(self.product_shell.return_to_source)
             self.stock_lookup_landing.stockSelected.connect(self.product_shell._open_general_stock)
             self._refresh_stock_lookup_watchlist()
             market_tabs.currentChanged.connect(lambda _index: self.product_shell.market_section_changed())
@@ -3012,6 +3013,10 @@ class MainWindow(QMainWindow):
             if hasattr(self.session_context_strip, "returnToSourceRequested"):
                 self.session_context_strip.returnToSourceRequested.connect(
                     self._return_to_research_source
+                )
+            if hasattr(self.session_context_strip, "returnToStockRequested"):
+                self.session_context_strip.returnToStockRequested.connect(
+                    lambda: self._select_main_workspace("stock_research")
                 )
             self.statusBar().addPermanentWidget(self.session_context_strip, 1)
         except Exception as e:
@@ -3541,6 +3546,7 @@ class MainWindow(QMainWindow):
             if not isinstance(result, tuple) or len(result) != 2:
                 return
             note, price_state = result
+            self._timeline_detail_view_state = timeline.capture_view_state()
             self._timeline_detail_entry = None
             if entry.kind == "report":
                 self.stock_research_workspace.show_saved_report_snapshot(note.snapshot)
@@ -3595,7 +3601,11 @@ class MainWindow(QMainWindow):
                     and (entry.kind != "report" or getattr(
                         getattr(workspace.saved_report_view, "_saved_projection_snapshot", None),
                         "canonical_json", None) == entry.reference.snapshot.canonical_json)):
-                self.product_shell.activate_route(origin_route)
+                view_state = getattr(self, "_timeline_detail_view_state", None)
+                self.product_shell.activate_route(origin_route, preserve_view_state=True)
+                if origin_route == "journal" and view_state is not None and view_state[0] is entry:
+                    self.research_timeline_view.restore_view_state(view_state)
+                self._timeline_detail_view_state = None
                 self._timeline_detail_entry = None
 
         self._verify_timeline_entry(entry, apply)
@@ -3689,6 +3699,7 @@ class MainWindow(QMainWindow):
         )
         self._industry_theme_navigation = navigation
         self._industry_theme_origin = context
+        view.save_selected_member_scroll_position()
         self._open_stock_research_context(context)
         self.statusBar().showMessage("已開個股研究；題材版本與一般行情各標日期，不合併資料。")
 
@@ -3779,12 +3790,6 @@ class MainWindow(QMainWindow):
             view.personal_h20_label.setText("個人 H20 模型：尚未核驗；可按下方按鈕讀取保存預測。")
 
     def _record_stock_lookup_recent_report(self, report: object) -> None:
-        landing = getattr(self, "stock_lookup_landing", None)
-        if landing is None or not hasattr(landing, "record_recent_query"):
-            return
-        context = self.stock_research_workspace.report_view.loaded_request_context
-        if context is None or context.source_kind != "explicit_latest_stock_research":
-            return
         code = str(getattr(report, "stock_code", "") or "").strip()
         if not code:
             return
@@ -3795,6 +3800,24 @@ class MainWindow(QMainWindow):
             if points
             else ""
         )
+        store = getattr(self, "research_session_store", None)
+        if store is not None:
+            snap = store.current_snapshot() if callable(getattr(store, "current_snapshot", None)) else getattr(store, "_snapshot", None)
+            if snap is None or snap.active_symbol != code or not snap.active_stock_name:
+                store.set_stock_context(
+                    ResearchStockContextDTO(
+                        stock_code=code,
+                        stock_name=name,
+                        data_date=data_date or str(getattr(report, "as_of", "") or ""),
+                    ),
+                    source="stock_workspace",
+                )
+        landing = getattr(self, "stock_lookup_landing", None)
+        if landing is None or not hasattr(landing, "record_recent_query"):
+            return
+        context = self.stock_research_workspace.report_view.loaded_request_context
+        if context is None or context.source_kind != "explicit_latest_stock_research":
+            return
         landing.record_recent_query(code, name, data_date=data_date)
 
     def _open_stock_research_context(self, value: object) -> None:
@@ -4940,6 +4963,7 @@ class MainWindow(QMainWindow):
                 return
             self._select_main_workspace("market_explore")
             self.market_tabs.setCurrentWidget(view)
+            view.restore_saved_scroll_position()
             return
         if (
             context.source_kind == "daily_market_research_snapshot"

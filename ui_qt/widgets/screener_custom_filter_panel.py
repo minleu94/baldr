@@ -1,0 +1,694 @@
+"""04 綜合選股｜自訂篩選工作區（四維統一條件積木、一鍵範本、草稿態與雙層分離漏斗）。"""
+from __future__ import annotations
+
+from decimal import Decimal
+import os
+from pathlib import Path
+from typing import Callable
+
+from PySide6.QtCore import Qt, Signal
+from PySide6.QtGui import QColor, QStandardItem, QStandardItemModel
+from PySide6.QtWidgets import (
+    QAbstractItemView,
+    QCheckBox,
+    QComboBox,
+    QDoubleSpinBox,
+    QFrame,
+    QHBoxLayout,
+    QHeaderView,
+    QLabel,
+    QProgressBar,
+    QPushButton,
+    QScrollArea,
+    QSizePolicy,
+    QSplitter,
+    QTableView,
+    QVBoxLayout,
+    QWidget,
+)
+
+from app_module.screener_custom_engine import (
+    CustomScreenerQueryResult,
+    DataUniverseStats,
+    EliminationStep,
+    FilterCriterionSpec,
+    ScreenerResultRow,
+    query_latest_screener_snapshot_date,
+    run_custom_screener_query,
+)
+from ui_qt.theme import MIDNIGHT_ANALYST
+from ui_qt.widgets.theme_widgets import CollapsibleSectionPanel
+from ui_qt.widgets.empty_state_card import EmptyStateCard
+from ui_qt.widgets.table_delegates import NumericTableDelegate
+from ui_qt.workers.task_worker import TaskWorker
+
+
+def _resolve_default_db_path() -> Path:
+    explicit = os.environ.get("BALDR_TWSTOCK_DB_PATH", "").strip()
+    if explicit:
+        return Path(explicit)
+    data_root = os.environ.get("DATA_ROOT", "").strip() or r"F:\Min\Python\Project\FA_Data"
+    return Path(data_root) / "sqlite" / "twstock.db"
+
+
+class FilterCriterionRow(QWidget):
+    """統一單條條件元件：[勾選框] 指標名稱 | 運算子下拉 | 數值輸入框 [尾碼單位]。"""
+
+    changed = Signal()
+
+    def __init__(
+        self,
+        *,
+        key: str,
+        dimension: str,
+        label: str,
+        mode: str = "numeric",  # "numeric" | "choice" | "flag"
+        default_op: str = ">=",
+        default_val: float = 0.0,
+        default_max: float = 100.0,
+        min_val: float = -99999.0,
+        max_val: float = 9999999.0,
+        decimals: int = 1,
+        unit: str = "",
+        choices: tuple[tuple[str, str], ...] = (),
+        parent: QWidget | None = None,
+    ) -> None:
+        super().__init__(parent)
+        self.key = key
+        self.dimension = dimension
+        self.label_text = label
+        self.mode = mode
+        self.unit = unit
+        self.setObjectName(f"screenerCriterion_{key}")
+
+        row = QHBoxLayout(self)
+        row.setContentsMargins(2, 2, 2, 2)
+        row.setSpacing(4)
+
+        self.checkbox = QCheckBox(label, self)
+        self.checkbox.setObjectName(f"screenerCriterionCheck_{key}")
+        self.checkbox.setStyleSheet(f"QCheckBox {{ color: {MIDNIGHT_ANALYST.text_primary}; }}")
+        self.checkbox.stateChanged.connect(self._on_changed)
+        row.addWidget(self.checkbox, 1)
+
+        self.op_combo: QComboBox | None = None
+        self.val_spin: QDoubleSpinBox | None = None
+        self.max_spin: QDoubleSpinBox | None = None
+        self.tilde_label: QLabel | None = None
+        self.choice_combo: QComboBox | None = None
+
+        if mode == "numeric":
+            self.op_combo = QComboBox(self)
+            self.op_combo.addItem(">=", ">=")
+            self.op_combo.addItem("<=", "<=")
+            self.op_combo.addItem("介於", "between")
+            idx = self.op_combo.findData(default_op)
+            if idx >= 0:
+                self.op_combo.setCurrentIndex(idx)
+            self.op_combo.setFixedWidth(64)
+            self.op_combo.currentIndexChanged.connect(self._sync_between_visibility)
+            self.op_combo.currentIndexChanged.connect(self._on_changed)
+            row.addWidget(self.op_combo)
+
+            self.val_spin = QDoubleSpinBox(self)
+            self.val_spin.setRange(min_val, max_val)
+            self.val_spin.setDecimals(decimals)
+            self.val_spin.setValue(default_val)
+            self.val_spin.setMinimumWidth(92)
+            self.val_spin.valueChanged.connect(self._on_changed)
+            row.addWidget(self.val_spin)
+
+            self.tilde_label = QLabel("~", self)
+            self.max_spin = QDoubleSpinBox(self)
+            self.max_spin.setRange(min_val, max_val)
+            self.max_spin.setDecimals(decimals)
+            self.max_spin.setValue(default_max)
+            self.max_spin.setMinimumWidth(92)
+            self.max_spin.valueChanged.connect(self._on_changed)
+            row.addWidget(self.tilde_label)
+            row.addWidget(self.max_spin)
+            self._sync_between_visibility()
+
+            if unit:
+                u_lbl = QLabel(unit, self)
+                u_lbl.setStyleSheet(f"color: {MIDNIGHT_ANALYST.text_secondary}; font-size: 9pt;")
+                row.addWidget(u_lbl)
+        elif mode == "choice":
+            self.choice_combo = QComboBox(self)
+            for c_key, c_label in choices:
+                self.choice_combo.addItem(c_label, c_key)
+            self.choice_combo.currentIndexChanged.connect(self._on_changed)
+            row.addWidget(self.choice_combo)
+
+    def _sync_between_visibility(self) -> None:
+        if self.op_combo is None or self.max_spin is None or self.tilde_label is None:
+            return
+        is_between = self.op_combo.currentData() == "between"
+        self.tilde_label.setVisible(is_between)
+        self.max_spin.setVisible(is_between)
+
+    def _on_changed(self) -> None:
+        self.changed.emit()
+
+    def set_value(self, *, checked: bool, op: str = ">=", val: float | None = None, max_val: float | None = None, choice: str | None = None) -> None:
+        self.checkbox.blockSignals(True)
+        self.checkbox.setChecked(checked)
+        self.checkbox.blockSignals(False)
+        if self.op_combo is not None:
+            self.op_combo.blockSignals(True)
+            idx = self.op_combo.findData(op)
+            if idx >= 0:
+                self.op_combo.setCurrentIndex(idx)
+            self.op_combo.blockSignals(False)
+            self._sync_between_visibility()
+        if self.val_spin is not None and val is not None:
+            self.val_spin.blockSignals(True)
+            self.val_spin.setValue(val)
+            self.val_spin.blockSignals(False)
+        if self.max_spin is not None and max_val is not None:
+            self.max_spin.blockSignals(True)
+            self.max_spin.setValue(max_val)
+            self.max_spin.blockSignals(False)
+        if self.choice_combo is not None and choice is not None:
+            self.choice_combo.blockSignals(True)
+            idx = self.choice_combo.findData(choice)
+            if idx >= 0:
+                self.choice_combo.setCurrentIndex(idx)
+            self.choice_combo.blockSignals(False)
+
+    def to_spec(self) -> FilterCriterionSpec | None:
+        if not self.checkbox.isChecked():
+            return None
+        if self.mode == "flag":
+            return FilterCriterionSpec(self.key, self.dimension, self.label_text, "flag", unit=self.unit)
+        if self.mode == "choice" and self.choice_combo is not None:
+            return FilterCriterionSpec(
+                self.key,
+                self.dimension,
+                self.label_text,
+                "choice",
+                choice_value=str(self.choice_combo.currentData() or ""),
+            )
+        op = str(self.op_combo.currentData() or ">=") if self.op_combo is not None else ">="
+        val = Decimal(str(self.val_spin.value())) if self.val_spin is not None else None
+        max_v = Decimal(str(self.max_spin.value())) if (self.max_spin is not None and op == "between") else None
+        return FilterCriterionSpec(
+            self.key,
+            self.dimension,
+            self.label_text,
+            op,
+            value=val,
+            max_value=max_v,
+            unit=self.unit,
+        )
+
+
+class DataUniverseBar(QFrame):
+    """第一層｜資料母體涵蓋條（區分缺件檔數與條件不符合）。"""
+
+    def __init__(self, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self.setObjectName("screenerDataUniverseBar")
+        self.setStyleSheet(
+            f"QFrame#screenerDataUniverseBar {{ background: {MIDNIGHT_ANALYST.surface_2}; "
+            f"border: 1px solid {MIDNIGHT_ANALYST.border}; border-radius: 6px; padding: 4px 8px; }}"
+        )
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(8, 4, 8, 4)
+        layout.setSpacing(2)
+        self.label = QLabel("資料母體：等待查詢", self)
+        self.label.setObjectName("screenerDataUniverseLabel")
+        self.label.setWordWrap(True)
+        self.label.setStyleSheet(f"color: {MIDNIGHT_ANALYST.text_secondary}; font-size: 9.5pt; border: none;")
+        layout.addWidget(self.label)
+
+    def update_stats(self, stats: DataUniverseStats) -> None:
+        parts = [
+            f"全市場 {stats.total_stocks:,} 檔",
+            f"具基準日價量 {stats.price_available:,} 檔",
+        ]
+        if stats.revenue_available is not None:
+            parts.append(f"具月營收 {stats.revenue_available:,} 檔")
+        if stats.chips_available is not None:
+            parts.append(f"具法人籌碼 {stats.chips_available:,} 檔")
+        text = " → ".join(parts)
+        if stats.missing_notes:
+            text += f"（{'；'.join(stats.missing_notes)}，不等於條件不符合）"
+        self.label.setText(text)
+
+
+class EliminationFunnelWidget(QFrame):
+    """第二層｜逐條條件淘汰橫條（含歸零瓶頸高亮）。"""
+
+    def __init__(self, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self.setObjectName("screenerEliminationFunnel")
+        self.setStyleSheet(
+            f"QFrame#screenerEliminationFunnel {{ background: {MIDNIGHT_ANALYST.surface_2}; "
+            f"border: 1px solid {MIDNIGHT_ANALYST.border}; border-radius: 6px; }}"
+        )
+        self._layout = QVBoxLayout(self)
+        self._layout.setContentsMargins(8, 6, 8, 6)
+        self._layout.setSpacing(4)
+        self._steps: tuple[EliminationStep, ...] = ()
+
+    @property
+    def steps(self) -> tuple[EliminationStep, ...]:
+        return self._steps
+
+    def update_steps(self, steps: tuple[EliminationStep, ...]) -> None:
+        self._steps = steps
+        while self._layout.count():
+            item = self._layout.takeAt(0)
+            w = item.widget()
+            if w is not None:
+                w.hide()
+                w.deleteLater()
+        if not steps:
+            lbl = QLabel("尚未套用篩選條件", self)
+            lbl.setStyleSheet(f"color: {MIDNIGHT_ANALYST.text_muted}; border: none;")
+            self._layout.addWidget(lbl)
+            return
+
+        for step in steps:
+            row_w = QWidget(self)
+            row_l = QHBoxLayout(row_w)
+            row_l.setContentsMargins(0, 0, 0, 0)
+            row_l.setSpacing(8)
+            lbl = QLabel(step.step_label, row_w)
+            lbl.setFixedWidth(250)
+            lbl.setStyleSheet(
+                f"color: {MIDNIGHT_ANALYST.warning if step.is_bottleneck else MIDNIGHT_ANALYST.text_primary}; "
+                f"font-weight: {'700' if step.is_bottleneck else '500'}; border: none;"
+            )
+            bar = QProgressBar(row_w)
+            bar.setRange(0, 100)
+            bar.setValue(max(0, min(100, int(round(float(step.pct_of_start))))))
+            bar.setTextVisible(False)
+            bar.setFixedHeight(10)
+            bar_col = MIDNIGHT_ANALYST.warning if step.is_bottleneck else MIDNIGHT_ANALYST.accent
+            bar.setStyleSheet(
+                f"QProgressBar {{ background: {MIDNIGHT_ANALYST.surface_1}; border: none; border-radius: 4px; }}"
+                f"QProgressBar::chunk {{ background: {bar_col}; border-radius: 4px; }}"
+            )
+            cnt_txt = f"{step.surviving_count:,} 檔 ({step.pct_of_start:.1f}%)"
+            if step.is_bottleneck:
+                cnt_txt += "  ⚠ 瓶頸條件（篩除至 0 檔）"
+            cnt_lbl = QLabel(cnt_txt, row_w)
+            cnt_lbl.setMinimumWidth(190)
+            cnt_lbl.setStyleSheet(
+                f"color: {MIDNIGHT_ANALYST.warning if step.is_bottleneck else MIDNIGHT_ANALYST.text_secondary}; "
+                f"font-weight: {'700' if step.is_bottleneck else '400'}; border: none;"
+            )
+            row_l.addWidget(lbl)
+            row_l.addWidget(bar, 1)
+            row_l.addWidget(cnt_lbl)
+            self._layout.addWidget(row_w)
+
+
+class ScreenerCustomFilterWorkspace(QWidget):
+    """04 綜合選股 → 自訂篩選：四維條件積木 + 範本 + 草稿態 + 雙層分離漏斗。"""
+
+    stockSelected = Signal(str)
+    openDataUpdateRequested = Signal()
+    verifySourcesRequested = Signal()
+
+    def __init__(
+        self,
+        *,
+        db_path_resolver: Callable[[], Path] | None = None,
+        parent: QWidget | None = None,
+    ) -> None:
+        super().__init__(parent)
+        self.setObjectName("screenerCustomFilterWorkspace")
+        self._db_path_resolver = db_path_resolver or _resolve_default_db_path
+        self._is_dirty = False
+        self._has_queried = False
+        self._as_of_date: str | None = None
+        self._worker: TaskWorker | None = None
+        self._last_result: CustomScreenerQueryResult | None = None
+        self._rows_by_idx: tuple[ScreenerResultRow, ...] = ()
+        self._criteria_rows: dict[str, FilterCriterionRow] = {}
+
+        root = QVBoxLayout(self)
+        root.setContentsMargins(4, 4, 4, 4)
+        root.setSpacing(6)
+
+        # 頂部緊湊基準日與來源自動鎖定列
+        snap_bar = QFrame(self)
+        snap_bar.setObjectName("screenerSnapshotSummaryBar")
+        snap_bar.setStyleSheet(
+            f"QFrame#screenerSnapshotSummaryBar {{ background: {MIDNIGHT_ANALYST.surface_2}; "
+            f"border: 1px solid {MIDNIGHT_ANALYST.border}; border-radius: 6px; }}"
+        )
+        snap_l = QHBoxLayout(snap_bar)
+        snap_l.setContentsMargins(8, 4, 8, 4)
+        snap_l.setSpacing(8)
+        self.snapshot_label = QLabel("基準日：偵測中…", snap_bar)
+        self.snapshot_label.setObjectName("screenerAutoSnapshotLabel")
+        self.snapshot_label.setStyleSheet(f"color: {MIDNIGHT_ANALYST.text_primary}; font-weight: 600; border: none;")
+        snap_l.addWidget(self.snapshot_label, 1)
+        self.switch_snapshot_btn = QPushButton("切換基準日／核驗來源", snap_bar)
+        self.switch_snapshot_btn.setObjectName("screenerSwitchSnapshotBtn")
+        self.switch_snapshot_btn.clicked.connect(self.verifySourcesRequested.emit)
+        snap_l.addWidget(self.switch_snapshot_btn)
+        self.apply_button = QPushButton("套用條件", snap_bar)
+        self.apply_button.setObjectName("screenerCustomApplyButton")
+        self.apply_button.setProperty("variant", "primary")
+        self.apply_button.clicked.connect(self.apply_filters)
+        snap_l.addWidget(self.apply_button)
+        root.addWidget(snap_bar)
+
+        # 常用條件範本列
+        preset_row = QHBoxLayout()
+        preset_row.setContentsMargins(0, 0, 0, 0)
+        preset_row.setSpacing(6)
+        preset_lbl = QLabel("常用範本：", self)
+        preset_lbl.setStyleSheet(f"color: {MIDNIGHT_ANALYST.text_secondary}; font-size: 9pt;")
+        preset_row.addWidget(preset_lbl)
+        for p_key, p_label in (
+            ("momentum_20d", "20日動能強勢"),
+            ("rev_inst", "營收成長＋法人買超"),
+            ("ma_vol", "均線多頭＋量增"),
+            ("clear", "清空條件"),
+        ):
+            btn = QPushButton(p_label, self)
+            btn.setObjectName(f"screenerPreset_{p_key}")
+            btn.setFixedHeight(24)
+            btn.setStyleSheet(
+                f"QPushButton {{ padding: 1px 10px; border-radius: 11px; font-size: 9pt; "
+                f"background: {MIDNIGHT_ANALYST.surface_2}; color: {MIDNIGHT_ANALYST.text_primary}; "
+                f"border: 1px solid {MIDNIGHT_ANALYST.border}; }}"
+                f"QPushButton:hover {{ border-color: {MIDNIGHT_ANALYST.accent}; }}"
+            )
+            btn.clicked.connect(lambda _c=False, k=p_key: self.apply_preset(k))
+            preset_row.addWidget(btn)
+        preset_row.addStretch(1)
+        root.addLayout(preset_row)
+
+        # 空資料狀態卡（僅無可用 DB 時顯示）
+        self.empty_card = EmptyStateCard(
+            "找不到可用資料庫或行情快照",
+            "請先前往「資料與更新」建立本機行情與基本面快照，再使用自訂篩選。",
+            action_text="前往資料與更新",
+            parent=self,
+        )
+        if self.empty_card.action_button is not None:
+            self.empty_card.action_button.clicked.connect(self.openDataUpdateRequested.emit)
+        self.empty_card.hide()
+        root.addWidget(self.empty_card)
+
+        # 主體左右分割：左四維條件積木 / 右雙層漏斗 + 結果表
+        self.main_splitter = QSplitter(Qt.Orientation.Horizontal, self)
+        self.main_splitter.setChildrenCollapsible(False)
+
+        left_scroll = QScrollArea(self.main_splitter)
+        left_scroll.setWidgetResizable(True)
+        left_scroll.setFrameShape(QFrame.Shape.NoFrame)
+        left_host = QWidget()
+        left_layout = QVBoxLayout(left_host)
+        left_layout.setContentsMargins(0, 0, 4, 0)
+        left_layout.setSpacing(6)
+
+        and_badge = QLabel("條件組合：AND（全部符合）", left_host)
+        and_badge.setObjectName("screenerAndLogicBadge")
+        and_badge.setStyleSheet(
+            f"color: {MIDNIGHT_ANALYST.accent_hover}; background: {MIDNIGHT_ANALYST.surface_2}; "
+            f"border: 1px solid {MIDNIGHT_ANALYST.accent}; border-radius: 4px; padding: 3px 8px; font-weight: 700;"
+        )
+        left_layout.addWidget(and_badge)
+
+        self._build_four_dimensions(left_layout, left_host)
+        left_layout.addStretch(1)
+        left_scroll.setWidget(left_host)
+        left_scroll.setMinimumWidth(330)
+        self.main_splitter.addWidget(left_scroll)
+
+        # 右側結果區
+        right_panel = QWidget(self.main_splitter)
+        right_l = QVBoxLayout(right_panel)
+        right_l.setContentsMargins(4, 0, 0, 0)
+        right_l.setSpacing(6)
+
+        self.dirty_banner = QLabel("條件已變更，目前仍顯示上次查詢結果（請按「套用新條件」更新）", right_panel)
+        self.dirty_banner.setObjectName("screenerDirtyBanner")
+        self.dirty_banner.setStyleSheet(
+            f"color: {MIDNIGHT_ANALYST.warning}; background: rgba(245, 158, 11, 0.12); "
+            f"border: 1px solid {MIDNIGHT_ANALYST.warning}; border-radius: 4px; padding: 3px 8px; font-size: 9pt;"
+        )
+        self.dirty_banner.hide()
+        right_l.addWidget(self.dirty_banner)
+
+        self.loading_bar = QProgressBar(right_panel)
+        self.loading_bar.setRange(0, 0)
+        self.loading_bar.setFixedHeight(6)
+        self.loading_bar.hide()
+        right_l.addWidget(self.loading_bar)
+
+        self.universe_bar = DataUniverseBar(right_panel)
+        right_l.addWidget(self.universe_bar)
+
+        self.funnel_widget = EliminationFunnelWidget(right_panel)
+        right_l.addWidget(self.funnel_widget)
+
+        self.zero_guidance_label = QLabel(
+            "目前符合 0 檔，請放寬上方橘色標示之瓶頸條件",
+            right_panel,
+        )
+        self.zero_guidance_label.setObjectName("screenerZeroGuidanceLabel")
+        self.zero_guidance_label.setStyleSheet(
+            f"color: {MIDNIGHT_ANALYST.warning}; background: rgba(245, 158, 11, 0.10); "
+            f"border: 1px solid {MIDNIGHT_ANALYST.warning}; border-radius: 4px; padding: 6px 10px; font-weight: 700;"
+        )
+        self.zero_guidance_label.hide()
+        right_l.addWidget(self.zero_guidance_label)
+
+        self.result_table = QTableView(right_panel)
+        self.result_table.setObjectName("screenerCustomResultTable")
+        self.result_table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
+        self.result_table.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
+        self.result_table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
+        self.result_table.verticalHeader().setVisible(False)
+        num_delegate = NumericTableDelegate(parent=self.result_table)
+        for col_idx in range(3, 9):
+            self.result_table.setItemDelegateForColumn(col_idx, num_delegate)
+        self.result_table.doubleClicked.connect(self._on_row_activated)
+        self.result_model = QStandardItemModel(0, 9, self.result_table)
+        self.result_model.setHorizontalHeaderLabels([
+            "代號", "名稱", "產業", "收盤價", "漲跌幅%", "20日動能%", "20日均量(張)", "月營收YoY%", "法人5日(張)"
+        ])
+        self.result_table.setModel(self.result_model)
+        self.result_table.setStyleSheet(
+            f"QTableView {{ background: {MIDNIGHT_ANALYST.surface_1}; color: {MIDNIGHT_ANALYST.text_primary}; "
+            f"gridline-color: {MIDNIGHT_ANALYST.border}; border: 1px solid {MIDNIGHT_ANALYST.border}; }}"
+            f"QHeaderView::section {{ background: {MIDNIGHT_ANALYST.surface_2}; color: {MIDNIGHT_ANALYST.text_secondary}; "
+            f"border: 1px solid {MIDNIGHT_ANALYST.border}; padding: 4px 6px; font-weight: 600; }}"
+        )
+        hdr = self.result_table.horizontalHeader()
+        hdr.setStretchLastSection(True)
+        for col_idx in range(9):
+            hdr.setSectionResizeMode(
+                col_idx,
+                QHeaderView.ResizeMode.Stretch if col_idx in (1, 2) else QHeaderView.ResizeMode.ResizeToContents,
+            )
+        right_l.addWidget(self.result_table, 1)
+
+        self.main_splitter.addWidget(right_panel)
+        self.main_splitter.setStretchFactor(0, 0)
+        self.main_splitter.setStretchFactor(1, 1)
+        self.main_splitter.setSizes([380, 740])
+        root.addWidget(self.main_splitter, 1)
+
+    def showEvent(self, event) -> None:  # noqa: N802 - Qt override
+        super().showEvent(event)
+        if self._as_of_date is None and self._worker is None:
+            self.refresh_snapshot_status()
+
+    def _build_four_dimensions(self, parent_layout: QVBoxLayout, parent_host: QWidget) -> None:
+        specs: tuple[tuple[str, bool, tuple[dict, ...]], ...] = (
+            (
+                "① 價量與技術",
+                False,
+                (
+                    {"key": "close", "label": "收盤價", "default_op": ">=", "default_val": 10.0, "default_max": 2000.0, "min_val": 0.0, "unit": "元"},
+                    {"key": "mom20", "label": "20日動能", "default_op": ">=", "default_val": 10.0, "default_max": 50.0, "unit": "%"},
+                    {"key": "ma_align", "label": "均線排列", "mode": "choice", "choices": (("above_ma20", "站上 MA20"), ("above_ma60", "站上 MA60"), ("bull_align", "多頭排列"))},
+                    {"key": "avg_vol", "label": "日均成交量", "default_op": ">=", "default_val": 500.0, "default_max": 50000.0, "min_val": 0.0, "decimals": 0, "unit": "張"},
+                    {"key": "vol_ratio", "label": "量增倍數", "default_op": ">=", "default_val": 1.5, "default_max": 10.0, "min_val": 0.0, "unit": "倍"},
+                    {"key": "rsi14", "label": "RSI(14)", "default_op": "between", "default_val": 40.0, "default_max": 75.0, "min_val": 0.0, "max_val": 100.0},
+                ),
+            ),
+            (
+                "② 基本面與營收",
+                False,
+                (
+                    {"key": "rev_yoy", "label": "單月營收 YoY", "default_op": ">=", "default_val": 20.0, "default_max": 200.0, "unit": "%"},
+                    {"key": "ytd_rev_yoy", "label": "累計營收 YoY", "default_op": ">=", "default_val": 15.0, "default_max": 200.0, "unit": "%"},
+                    {"key": "rev_streak", "label": "連續成長月數", "default_op": ">=", "default_val": 3.0, "min_val": 1.0, "decimals": 0, "unit": "月"},
+                    {"key": "pe", "label": "本益比 PE", "default_op": "<=", "default_val": 25.0, "default_max": 40.0, "min_val": 0.0, "unit": "倍"},
+                    {"key": "pb", "label": "股價淨值比 PB", "default_op": "<=", "default_val": 3.0, "default_max": 6.0, "min_val": 0.0, "unit": "倍"},
+                ),
+            ),
+            (
+                "③ 籌碼與法人",
+                True,
+                (
+                    {"key": "inst_5d", "label": "三大法人5日淨買超", "default_op": ">=", "default_val": 1.0, "unit": "張", "decimals": 0},
+                    {"key": "inst_streak", "label": "外資／投信連買", "default_op": ">=", "default_val": 2.0, "min_val": 1.0, "decimals": 0, "unit": "日"},
+                ),
+            ),
+            (
+                "④ 交易風險排除",
+                True,
+                (
+                    {"key": "exclude_attention", "label": "排除注意股", "mode": "flag"},
+                    {"key": "exclude_disposition", "label": "排除處置股", "mode": "flag"},
+                    {"key": "exclude_low_liq", "label": "排除極低流動性", "default_op": ">=", "default_val": 100.0, "min_val": 0.0, "decimals": 0, "unit": "張"},
+                ),
+            ),
+        )
+        for dim_idx, (title, collapsed, items) in enumerate(specs):
+            dim_key = ("price_tech", "fundamental", "chips", "risk")[dim_idx]
+            panel = CollapsibleSectionPanel(title, collapsed=collapsed, parent=parent_host)
+            panel.setObjectName(f"screenerDim_{dim_key}")
+            for item in items:
+                row_w = FilterCriterionRow(dimension=dim_key, parent=panel, **item)
+                row_w.changed.connect(self._mark_dirty)
+                self._criteria_rows[item["key"]] = row_w
+                panel.content_layout.addWidget(row_w)
+            parent_layout.addWidget(panel)
+
+    def refresh_snapshot_status(self) -> None:
+        """自動偵測並鎖定最新可讀快照日（不觸發完整查詢）。"""
+        db_path = self._db_path_resolver()
+        latest = query_latest_screener_snapshot_date(db_path)
+        self._as_of_date = latest
+        if latest:
+            self.snapshot_label.setText(f"基準日：{latest}｜來源：正式資料庫（已就緒）")
+            self.empty_card.hide()
+            self.main_splitter.show()
+            self.apply_button.setEnabled(True)
+        else:
+            self.snapshot_label.setText("基準日：未就緒（找不到可用資料庫）")
+            self.empty_card.show()
+            self.main_splitter.hide()
+            self.apply_button.setEnabled(False)
+
+    def _mark_dirty(self) -> None:
+        self._is_dirty = True
+        self.apply_button.setText("套用新條件（尚未重算）")
+        self.apply_button.setStyleSheet(
+            f"QPushButton {{ background-color: {MIDNIGHT_ANALYST.warning}; color: #0f172a; "
+            f"font-weight: 700; border: 1px solid {MIDNIGHT_ANALYST.warning}; padding: 4px 12px; border-radius: 6px; }}"
+        )
+        if self._has_queried:
+            self.dirty_banner.show()
+
+    def _clear_dirty(self) -> None:
+        self._is_dirty = False
+        self.apply_button.setText("套用條件")
+        self.apply_button.setStyleSheet("")
+        self.dirty_banner.hide()
+
+    def apply_preset(self, preset_key: str) -> None:
+        """一鍵填入常用條件範本並進入草稿態（不自動重算）。"""
+        for r in self._criteria_rows.values():
+            r.set_value(checked=False)
+        if preset_key == "momentum_20d":
+            self._criteria_rows["mom20"].set_value(checked=True, op=">=", val=10.0)
+            self._criteria_rows["ma_align"].set_value(checked=True, choice="above_ma20")
+            self._criteria_rows["avg_vol"].set_value(checked=True, op=">=", val=500.0)
+            self._criteria_rows["exclude_disposition"].set_value(checked=True)
+        elif preset_key == "rev_inst":
+            self._criteria_rows["rev_yoy"].set_value(checked=True, op=">=", val=20.0)
+            self._criteria_rows["inst_5d"].set_value(checked=True, op=">=", val=1.0)
+            self._criteria_rows["avg_vol"].set_value(checked=True, op=">=", val=300.0)
+        elif preset_key == "ma_vol":
+            self._criteria_rows["ma_align"].set_value(checked=True, choice="bull_align")
+            self._criteria_rows["vol_ratio"].set_value(checked=True, op=">=", val=1.5)
+            self._criteria_rows["exclude_attention"].set_value(checked=True)
+            self._criteria_rows["exclude_disposition"].set_value(checked=True)
+        self._mark_dirty()
+
+    def active_criteria(self) -> tuple[FilterCriterionSpec, ...]:
+        specs: list[FilterCriterionSpec] = []
+        for row_w in self._criteria_rows.values():
+            spec = row_w.to_spec()
+            if spec is not None:
+                specs.append(spec)
+        return tuple(specs)
+
+    def apply_filters(self) -> None:
+        """顯式觸發非同步唯讀查詢。"""
+        if self._worker is not None:
+            return
+        db_path = self._db_path_resolver()
+        criteria = self.active_criteria()
+        as_of = self._as_of_date
+        self.loading_bar.show()
+        self.apply_button.setEnabled(False)
+
+        worker = TaskWorker(run_custom_screener_query, db_path, criteria, as_of_date=as_of)
+        self._worker = worker
+        worker.finished.connect(self._on_query_finished)
+        worker.error.connect(self._on_query_error)
+        worker.finished.connect(lambda _res: self._cleanup_worker(worker))
+        worker.error.connect(lambda _err: self._cleanup_worker(worker))
+        worker.start()
+
+    def _cleanup_worker(self, worker: TaskWorker) -> None:
+        if self._worker is worker:
+            self._worker = None
+        self.loading_bar.hide()
+        self.apply_button.setEnabled(True)
+
+    def _on_query_finished(self, result: object) -> None:
+        if not isinstance(result, CustomScreenerQueryResult):
+            return
+        self._last_result = result
+        self._has_queried = True
+        self._clear_dirty()
+        if result.as_of_date:
+            self._as_of_date = result.as_of_date
+            self.snapshot_label.setText(f"基準日：{result.as_of_date}｜來源：{result.source_label}")
+        self.universe_bar.update_stats(result.universe)
+        self.funnel_widget.update_steps(result.funnel)
+        self._populate_table(result.rows)
+
+    def _on_query_error(self, message: str) -> None:
+        self.snapshot_label.setText(f"查詢失敗：{message.splitlines()[0] if message else '未知錯誤'}")
+
+    def _populate_table(self, rows: tuple[ScreenerResultRow, ...]) -> None:
+        self._rows_by_idx = rows
+        self.result_model.setRowCount(0)
+        if hasattr(self, "zero_guidance_label"):
+            self.zero_guidance_label.setVisible(self._has_queried and len(rows) == 0)
+        for row in rows:
+            def _num_item(val: Decimal | None, fmt: str = ",.2f", color_dir: bool = False) -> QStandardItem:
+                it = QStandardItem("—" if val is None else format(val, fmt))
+                it.setTextAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+                if color_dir and val is not None:
+                    if val > 0:
+                        it.setForeground(QColor(MIDNIGHT_ANALYST.market_up))
+                    elif val < 0:
+                        it.setForeground(QColor(MIDNIGHT_ANALYST.market_down))
+                return it
+
+            items = [
+                QStandardItem(row.stock_code),
+                QStandardItem(row.stock_name),
+                QStandardItem(row.industry),
+                _num_item(row.close_price, ",.2f", False),
+                _num_item(row.change_pct, "+,.2f", True),
+                _num_item(row.momentum_20d_pct, "+,.1f", True),
+                _num_item(row.volume_lots, ",.0f", False),
+                _num_item(row.revenue_yoy_pct, "+,.1f", True),
+                _num_item(row.inst_5d_net_lots, "+,.0f", True),
+            ]
+            self.result_model.appendRow(items)
+        self.result_table.resizeColumnsToContents()
+
+    def _on_row_activated(self, index) -> None:
+        r = index.row()
+        if 0 <= r < len(self._rows_by_idx):
+            self.stockSelected.emit(self._rows_by_idx[r].stock_code)

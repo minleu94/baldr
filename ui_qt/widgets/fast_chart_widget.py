@@ -7,7 +7,7 @@ from typing import Optional, Type
 
 import pandas as pd
 from PySide6.QtCore import Qt, QTimer
-from PySide6.QtGui import QColor
+from PySide6.QtGui import QColor, QGuiApplication
 from PySide6.QtWidgets import QLabel, QPushButton, QToolButton, QVBoxLayout, QWidget
 
 from ui_qt.widgets.chart_payloads import (
@@ -566,11 +566,20 @@ def create_holding_days_histogram_widget(parent=None, prefer_fast: bool = True) 
     return widget_class(parent)
 
 
+def _webengine_renderable(webengine_available: Optional[bool] = None) -> bool:
+    available = HAS_QTWEBENGINE if webengine_available is None else webengine_available
+    if not available:
+        return False
+    if webengine_available is None and QGuiApplication.platformName().lower() in {"offscreen", "minimal"}:
+        return False
+    return True
+
+
 def select_equity_curve_widget_class(
     prefer_fast: bool = True,
     webengine_available: Optional[bool] = None,
 ) -> Type[QWidget]:
-    available = HAS_QTWEBENGINE if webengine_available is None else webengine_available
+    available = _webengine_renderable(webengine_available)
     if prefer_fast and available:
         return FastEquityCurveWidget
     return EquityCurveWidget
@@ -580,7 +589,7 @@ def select_drawdown_curve_widget_class(
     prefer_fast: bool = True,
     webengine_available: Optional[bool] = None,
 ) -> Type[QWidget]:
-    available = HAS_QTWEBENGINE if webengine_available is None else webengine_available
+    available = _webengine_renderable(webengine_available)
     if prefer_fast and available:
         return FastDrawdownCurveWidget
     return DrawdownCurveWidget
@@ -590,7 +599,7 @@ def select_trade_return_histogram_widget_class(
     prefer_fast: bool = True,
     webengine_available: Optional[bool] = None,
 ) -> Type[QWidget]:
-    available = HAS_QTWEBENGINE if webengine_available is None else webengine_available
+    available = _webengine_renderable(webengine_available)
     if prefer_fast and available:
         return FastTradeReturnHistogramWidget
     return TradeReturnHistogramWidget
@@ -600,7 +609,7 @@ def select_holding_days_histogram_widget_class(
     prefer_fast: bool = True,
     webengine_available: Optional[bool] = None,
 ) -> Type[QWidget]:
-    available = HAS_QTWEBENGINE if webengine_available is None else webengine_available
+    available = _webengine_renderable(webengine_available)
     if prefer_fast and available:
         return FastHoldingDaysHistogramWidget
     return HoldingDaysHistogramWidget

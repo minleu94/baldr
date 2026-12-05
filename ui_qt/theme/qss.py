@@ -1,7 +1,12 @@
+from pathlib import Path
+
 from .tokens import MIDNIGHT_ANALYST, ThemeTokens
 
 
 def build_global_stylesheet(tokens: ThemeTokens = MIDNIGHT_ANALYST) -> str:
+    icons_dir = Path(__file__).resolve().parent / "icons"
+    arrow_down = (icons_dir / "arrow_down.svg").as_posix()
+    arrow_up = (icons_dir / "arrow_up.svg").as_posix()
     return f"""
     QWidget {{
         background: {tokens.app_bg};
@@ -355,7 +360,6 @@ def build_global_stylesheet(tokens: ThemeTokens = MIDNIGHT_ANALYST) -> str:
         color: {tokens.text_primary};
         gridline-color: {tokens.border_subtle};
         selection-background-color: {tokens.table_selected};
-        selection-color: {tokens.text_primary};
         border: 1px solid {tokens.border};
         border-radius: {tokens.radius_panel}px;
         font-family: {tokens.font_family};
@@ -417,8 +421,51 @@ def build_global_stylesheet(tokens: ThemeTokens = MIDNIGHT_ANALYST) -> str:
         border-color: {tokens.accent};
     }}
     QComboBox::drop-down, QDateEdit::drop-down {{
+        subcontrol-origin: padding;
+        subcontrol-position: top right;
         border: 0;
-        width: 22px;
+        border-left: 1px solid {tokens.border_subtle};
+        width: 24px;
+        background: transparent;
+    }}
+    QComboBox::down-arrow, QDateEdit::down-arrow {{
+        image: url("{arrow_down}");
+        width: 12px;
+        height: 12px;
+    }}
+    QSpinBox, QDoubleSpinBox {{
+        padding-right: 24px;
+    }}
+    QSpinBox::up-button, QDoubleSpinBox::up-button {{
+        subcontrol-origin: border;
+        subcontrol-position: top right;
+        width: 20px;
+        border-left: 1px solid {tokens.border_subtle};
+        border-bottom: 1px solid {tokens.border_subtle};
+        background: {tokens.surface_3};
+        border-top-right-radius: {tokens.radius_panel}px;
+    }}
+    QSpinBox::down-button, QDoubleSpinBox::down-button {{
+        subcontrol-origin: border;
+        subcontrol-position: bottom right;
+        width: 20px;
+        border-left: 1px solid {tokens.border_subtle};
+        background: {tokens.surface_3};
+        border-bottom-right-radius: {tokens.radius_panel}px;
+    }}
+    QSpinBox::up-button:hover, QDoubleSpinBox::up-button:hover,
+    QSpinBox::down-button:hover, QDoubleSpinBox::down-button:hover {{
+        background: {tokens.table_hover};
+    }}
+    QSpinBox::up-arrow, QDoubleSpinBox::up-arrow {{
+        image: url("{arrow_up}");
+        width: 10px;
+        height: 10px;
+    }}
+    QSpinBox::down-arrow, QDoubleSpinBox::down-arrow {{
+        image: url("{arrow_down}");
+        width: 10px;
+        height: 10px;
     }}
     QLineEdit#sqliteInspectorBrokerBranchInput {{
         padding: 0 5px;
@@ -477,16 +524,41 @@ def build_global_stylesheet(tokens: ThemeTokens = MIDNIGHT_ANALYST) -> str:
         background: {tokens.surface_2};
         border: 1px solid {tokens.border};
         border-radius: {tokens.radius_panel}px;
-        color: {tokens.text_primary};
+        color: {tokens.app_bg};
+        font-weight: 700;
         text-align: center;
     }}
     QProgressBar::chunk {{
         background: {tokens.accent};
         border-radius: {tokens.radius_panel}px;
     }}
+    QProgressBar[severity="warning"]::chunk {{
+        background: {tokens.status_warning};
+    }}
     QFrame#midnightEmptyState {{
         background: {tokens.surface_1};
         border: 1px dashed {tokens.border};
         border-radius: {tokens.radius_panel}px;
+    }}
+    QCheckBox {{
+        color: {tokens.text_primary};
+        spacing: 6px;
+    }}
+    QCheckBox::indicator {{
+        width: 15px;
+        height: 15px;
+        border-radius: 3px;
+    }}
+    QCheckBox::indicator:unchecked {{
+        border: 1.5px solid #475569;
+        background: #101722;
+    }}
+    QCheckBox::indicator:unchecked:hover {{
+        border: 1.5px solid {tokens.accent};
+        background: {tokens.surface_2};
+    }}
+    QCheckBox::indicator:checked {{
+        border: 1.5px solid {tokens.accent};
+        background: {tokens.accent};
     }}
     """

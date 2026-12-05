@@ -60,6 +60,11 @@ class ScreenerContextHeader(QFrame):
         self.date_label = _ElidedLabel()
         self.date_label.setObjectName("screenerHeaderDates")
         root.addLayout(self.summary_grid)
+        self.version_label = _ElidedLabel()
+        self.version_label.setObjectName("screenerHeaderVersion")
+        self.version_label.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+        self.version_label.hide()
+        root.addWidget(self.version_label)
         self.status_label = _ElidedLabel()
         self.status_label.setObjectName("screenerHeaderStatus")
         self.notice_label = _ElidedLabel()
@@ -107,10 +112,14 @@ class ScreenerContextHeader(QFrame):
     def set_status(
         self, *, source: str, decision_date: str | None, data_date: str | None,
         source_state: str, quality: str | None, conditions_changed: bool | None,
-        data_date_label: str = "資料日",
+        data_date_label: str = "資料日", version: str | None = None,
     ) -> None:
         self.source_label.set_full_text(f"研究來源：{source}")
-        self.date_label.set_full_text(f"決策日：{decision_date or '未知'}｜{data_date_label}：{data_date or '未知'}")
+        self.date_label.set_full_text(
+            f"決策日：{decision_date or '未知'}｜{data_date_label}：{data_date or '未知'}"
+        )
+        self.version_label.set_full_text(f"版本：{version}" if version else "")
+        self.version_label.setVisible(bool(version))
         self.status_label.set_full_text(f"{source_state}｜品質：{quality or '未知'}")
         warning = (
             "條件已變更，尚未套用"

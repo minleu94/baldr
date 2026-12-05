@@ -30,7 +30,7 @@ class ThemeTokens:
     data_negative: str = "#ef4444"
     data_neutral: str = "#a8b3c2"
     table_hover: str = "#20334a"
-    table_selected: str = "#1d4f6b"
+    table_selected: str = "#16324a"
     border_subtle: str = "#1f2937"
     radius_panel: int = 6
     radius_badge: int = 4
@@ -66,7 +66,7 @@ MIDNIGHT_ANALYST = ThemeTokens(
     data_negative="#ef4444",
     data_neutral="#a8b3c2",
     table_hover="#20334a",
-    table_selected="#1d4f6b",
+    table_selected="#16324a",
     border_subtle="#1f2937",
     radius_panel=8,
 )

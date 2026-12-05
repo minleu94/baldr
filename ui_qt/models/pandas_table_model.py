@@ -29,6 +29,7 @@ class PandasTableModel(QAbstractTableModel):
         market_direction_columns: Optional[set[str]] = None,
         market_direction_value_columns: Optional[Mapping[str, str]] = None,
         sort_key: Callable[[str, Any], Any] | None = None,
+        color_numeric_by_default: bool = True,
     ):
         """初始化 Model
         
@@ -44,6 +45,7 @@ class PandasTableModel(QAbstractTableModel):
         self._sort_column = -1
         self._sort_order = Qt.AscendingOrder
         self._sort_key = sort_key
+        self._color_numeric_by_default = color_numeric_by_default
         self._visible_columns = list(dataframe.columns)  # 可見欄位列表
         self._column_positions_by_name = self._build_column_positions(
             self._dataframe.columns
@@ -274,7 +276,7 @@ class PandasTableModel(QAbstractTableModel):
                     direction_value = self._dataframe.iloc[row, direction_source_column]
                     return self._market_direction_color(direction_value)
                 
-                if isinstance(value, (int, float)):
+                if self._color_numeric_by_default and isinstance(value, (int, float)):
                     try:
                         if not pd.isna(value):
                             if col_name in self._red_positive_columns and value != 0:

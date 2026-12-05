@@ -252,14 +252,23 @@ class SectionPanel(QFrame):
 
 
 class CollapsibleSectionPanel(QFrame):
-    def __init__(self, title: str, *, collapsed: bool = False, parent=None):
+    def __init__(
+        self,
+        title: str,
+        *,
+        collapsed: bool = False,
+        subtitle: str = "",
+        accent_color: str | None = None,
+        parent=None,
+    ):
         super().__init__(parent)
         self._collapsed = False
+        self._accent_color = accent_color or MIDNIGHT_ANALYST.info
         self.setObjectName("midnightCollapsibleSectionPanel")
         self.setStyleSheet(
             f"#midnightCollapsibleSectionPanel {{ background: {MIDNIGHT_ANALYST.surface_1}; "
             f"border: 1px solid {MIDNIGHT_ANALYST.border}; "
-            f"border-left: 4px solid {MIDNIGHT_ANALYST.info}; "
+            f"border-left: 4px solid {self._accent_color}; "
             f"border-radius: {MIDNIGHT_ANALYST.radius_panel}px; }}"
         )
         self.layout = QVBoxLayout(self)
@@ -271,23 +280,43 @@ class CollapsibleSectionPanel(QFrame):
         header.setStyleSheet(f"#midnightCollapsibleHeader {{ background: {MIDNIGHT_ANALYST.surface_1}; }}")
         header_layout = QHBoxLayout(header)
         header_layout.setContentsMargins(0, 0, 0, 0)
-        header_layout.setSpacing(8)
+        header_layout.setSpacing(10)
+
+        title_col = QVBoxLayout()
+        title_col.setContentsMargins(0, 0, 0, 0)
+        title_col.setSpacing(2)
         self.title_label = QLabel(title)
         self.title_label.setStyleSheet(
             f"color: {MIDNIGHT_ANALYST.text_primary}; "
-            "font-weight: 700; font-size: 10pt; padding: 2px 0;"
+            "font-weight: 800; font-size: 10.5pt; padding: 1px 0;"
         )
+        title_col.addWidget(self.title_label)
+
+        self.subtitle_label = QLabel(subtitle)
+        self.subtitle_label.setObjectName("midnightCollapsibleSubtitle")
+        self.subtitle_label.setWordWrap(True)
+        self.subtitle_label.setStyleSheet(
+            f"color: {MIDNIGHT_ANALYST.text_secondary}; font-size: 8.5pt; line-height: 135%;"
+        )
+        self.subtitle_label.setVisible(bool(subtitle.strip()))
+        title_col.addWidget(self.subtitle_label)
+
+        self.summary_badge = QLabel("")
+        self.summary_badge.setObjectName("midnightCollapsibleSummaryBadge")
+        self.summary_badge.setVisible(False)
+        self.set_summary_badge("")
+
         self.toggle_button = QToolButton()
         self.toggle_button.setObjectName("midnightCollapsibleToggle")
         self.toggle_button.setAutoRaise(True)
         self.toggle_button.setStyleSheet(
-            f"QToolButton#midnightCollapsibleToggle {{ background: transparent; "
-            f"color: {MIDNIGHT_ANALYST.text_secondary}; "
-            f"border: 1px solid {MIDNIGHT_ANALYST.border_subtle}; "
-            f"border-radius: 4px; padding: 2px 5px; min-height: 22px; "
-            "font-weight: 600; }"
+            f"QToolButton#midnightCollapsibleToggle {{ background: {MIDNIGHT_ANALYST.surface_2}; "
+            f"color: {MIDNIGHT_ANALYST.text_primary}; "
+            f"border: 1px solid {MIDNIGHT_ANALYST.border}; "
+            f"border-radius: 5px; padding: 3px 8px; min-height: 24px; "
+            "font-weight: 700; font-size: 8.5pt; }"
             f"QToolButton#midnightCollapsibleToggle:hover {{ "
-            f"background: {MIDNIGHT_ANALYST.surface_2}; "
+            f"background: {MIDNIGHT_ANALYST.surface_3}; "
             f"color: {MIDNIGHT_ANALYST.text_primary}; "
             f"border-color: {MIDNIGHT_ANALYST.accent}; }}"
             f"QToolButton#midnightCollapsibleToggle:pressed {{ "
@@ -302,23 +331,54 @@ class CollapsibleSectionPanel(QFrame):
         )
         self.toggle_button.setProperty("variant", "ghost")
         self.toggle_button.clicked.connect(self.toggle_collapsed)
-        header_layout.addWidget(self.title_label)
-        header_layout.addStretch()
-        header_layout.addWidget(self.toggle_button)
+        header_layout.addLayout(title_col, 1)
+        header_layout.addWidget(self.summary_badge, 0, Qt.AlignmentFlag.AlignVCenter)
+        header_layout.addWidget(self.toggle_button, 0, Qt.AlignmentFlag.AlignVCenter)
         self.layout.addWidget(header)
+
+        self.header_divider = QFrame()
+        self.header_divider.setFrameShape(QFrame.Shape.HLine)
+        self.header_divider.setFixedHeight(1)
+        self.header_divider.setStyleSheet(f"background: {MIDNIGHT_ANALYST.border_subtle}; border: none;")
+        self.layout.addWidget(self.header_divider)
 
         self.content_widget = QWidget()
         self.content_widget.setObjectName("midnightCollapsibleContent")
         self.content_widget.setStyleSheet(f"#midnightCollapsibleContent {{ background: {MIDNIGHT_ANALYST.surface_1}; }}")
         self.content_layout = QVBoxLayout(self.content_widget)
-        self.content_layout.setContentsMargins(0, 0, 0, 0)
-        self.content_layout.setSpacing(6)
+        self.content_layout.setContentsMargins(0, 2, 0, 0)
+        self.content_layout.setSpacing(8)
         self.layout.addWidget(self.content_widget)
         self._default_tooltips = {
             f"展開「{title}」區塊",
             f"收合「{title}」區塊",
         }
         self.set_collapsed(collapsed)
+
+    def set_subtitle(self, text: str) -> None:
+        clean = str(text or "").strip()
+        self.subtitle_label.setText(clean)
+        self.subtitle_label.setVisible(bool(clean))
+
+    def set_summary_badge(self, text: str, tone: str = "neutral") -> None:
+        clean = str(text or "").strip()
+        if not clean:
+            self.summary_badge.setText("")
+            self.summary_badge.hide()
+            return
+        tone_map = {
+            "info": (MIDNIGHT_ANALYST.surface_2, MIDNIGHT_ANALYST.accent, MIDNIGHT_ANALYST.accent),
+            "warning": (MIDNIGHT_ANALYST.surface_2, MIDNIGHT_ANALYST.warning, MIDNIGHT_ANALYST.warning),
+            "success": (MIDNIGHT_ANALYST.surface_2, MIDNIGHT_ANALYST.success, MIDNIGHT_ANALYST.success),
+            "neutral": (MIDNIGHT_ANALYST.surface_2, MIDNIGHT_ANALYST.text_secondary, MIDNIGHT_ANALYST.border),
+        }
+        bg, fg, border = tone_map.get(tone, tone_map["neutral"])
+        self.summary_badge.setStyleSheet(
+            f"background: {bg}; color: {fg}; border: 1px solid {border}; "
+            "border-radius: 10px; padding: 2px 9px; font-size: 8pt; font-weight: 700;"
+        )
+        self.summary_badge.setText(clean)
+        self.summary_badge.show()
 
     def is_collapsed(self) -> bool:
         return self._collapsed
@@ -329,6 +389,7 @@ class CollapsibleSectionPanel(QFrame):
     def set_collapsed(self, collapsed: bool) -> None:
         self._collapsed = bool(collapsed)
         self.content_widget.setVisible(not self._collapsed)
+        self.header_divider.setVisible(not self._collapsed)
         self.toggle_button.setText("展開" if self._collapsed else "收合")
         self.toggle_button.setArrowType(
             Qt.ArrowType.RightArrow
@@ -470,6 +531,7 @@ class WarningList(QWidget):
 
     def _group_warnings(self, warnings: Sequence[str]) -> dict[str, list[str]]:
         groups = {
+            "來源讀取失敗": [],
             "唯讀 / Phase Gate": [],
             "缺漏來源": [],
             "Replay / 模擬資料": [],
@@ -479,7 +541,9 @@ class WarningList(QWidget):
         }
         for w in warnings:
             w_lower = w.lower()
-            if "read-only" in w_lower or "phase gate" in w_lower or "not_production" in w_lower or "pre-v2" in w_lower or "readonly" in w_lower:
+            if w.startswith("工作台來源讀取失敗："):
+                groups["來源讀取失敗"].append(w)
+            elif "read-only" in w_lower or "phase gate" in w_lower or "not_production" in w_lower or "pre-v2" in w_lower or "readonly" in w_lower:
                 groups["唯讀 / Phase Gate"].append(w)
             elif "missing" in w_lower or "缺漏" in w_lower or "缺口" in w_lower or "gap" in w_lower:
                 groups["缺漏來源"].append(w)
@@ -496,7 +560,7 @@ class WarningList(QWidget):
     def _build_group_card(self, title: str, items: list[str]) -> QWidget:
         card = QFrame()
         card.setObjectName("warningGroupCard")
-        is_critical = "缺漏來源" in title or "資料品質" in title
+        is_critical = title in {"來源讀取失敗", "缺漏來源", "資料品質"}
         border_color = MIDNIGHT_ANALYST.danger if is_critical else MIDNIGHT_ANALYST.warning
         bg_color = "#2a1114" if is_critical else "#221a10"
 

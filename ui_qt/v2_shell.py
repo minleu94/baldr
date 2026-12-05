@@ -244,7 +244,7 @@ class ProductShell(QWidget):
         timeline_legacy = self._timeline_legacy_open and not in_detail
         self.breadcrumb_row.setVisible(in_detail or timeline_legacy)
         self.global_search_button.setVisible(in_detail and not self._global_search_expanded)
-        self.return_button.setVisible(in_detail or timeline_legacy)
+        self.return_button.setVisible(timeline_legacy)
         workspace = getattr(self.host, "stock_research_workspace", None)
         report = getattr(workspace, "report_view", None)
         suppress = getattr(report, "set_shell_duplicate_nav_suppressed", None)
@@ -252,6 +252,9 @@ class ProductShell(QWidget):
             suppress(in_detail)
         context_strip = getattr(self.host, "session_context_strip", None)
         if context_strip is not None:
+            set_stock_page = getattr(context_strip, "set_on_stock_page", None)
+            if callable(set_stock_page):
+                set_stock_page(in_detail)
             suppress_strip = getattr(context_strip, "set_suppress_return_button", None)
             if callable(suppress_strip):
                 suppress_strip(in_detail or timeline_legacy)
@@ -345,11 +348,6 @@ class ProductShell(QWidget):
             return
         workspace = self.host.stock_research_workspace
         price = getattr(workspace, "price_research_context", None)
-        context = getattr(workspace.report_view, "context", None)
-        if (context is not None and context.source_kind == "explicit_latest_stock_research"
-                and context.source_workspace in {"stock_research", "stock_lookup"}):
-            self.activate_route(self._detail_origin, preserve_view_state=True)
-            return
         is_price = getattr(workspace, "_is_price_research_active", None)
         if price is not None and (
             is_price() if callable(is_price)
@@ -357,8 +355,13 @@ class ProductShell(QWidget):
         ):
             # 經過詳情按鈕既有的來源配對驗證，再由它發出原 typed selection。
             workspace.price_research_view.return_button.click()
-        else:
-            self.host._return_from_stock_research_report()
+            return
+        context = getattr(workspace.report_view, "context", None)
+        if (context is not None and context.source_kind == "explicit_latest_stock_research"
+                and context.source_workspace in {"stock_research", "stock_lookup"}):
+            self.activate_route(self._detail_origin, preserve_view_state=True)
+            return
+        self.host._return_from_stock_research_report()
 
     def set_detail_origin(self, route_id: str) -> None:
         """原件驗證完成後，由 Main 明確指定跨域回訪的原頁。"""

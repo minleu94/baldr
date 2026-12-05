@@ -15,6 +15,8 @@ class StorageLocation:
     total_bytes: int | None
     free_bytes: int | None
     status: str
+    volume_id: int | None = None
+    volume_root: str | None = None
 
 
 @dataclass(frozen=True)
@@ -59,10 +61,16 @@ def inspect_storage(
     for name, path in roots.items():
         check_cancel()
         try:
-            if not path.exists():
-                raise OSError("路徑不存在")
-            disk = shutil.disk_usage(path)
-            locations.append(StorageLocation(name, str(path), disk.total, disk.free, "可讀；容量屬整個磁碟"))
+            resolved = path.resolve(strict=True)
+            device = resolved.stat().st_dev
+            volume = next((item for item in (resolved, *resolved.parents) if os.path.ismount(item)), None)
+            disk = shutil.disk_usage(resolved)
+            locations.append(StorageLocation(
+                name, str(path), disk.total, disk.free, "可讀；容量屬整個磁碟",
+                volume_id=device or None, volume_root=str(volume) if volume is not None else None,
+            ))
+        except FileNotFoundError:
+            locations.append(StorageLocation(name, str(path), None, None, "路徑不存在"))
         except OSError as exc:
             locations.append(StorageLocation(name, str(path), None, None, str(exc)))
 

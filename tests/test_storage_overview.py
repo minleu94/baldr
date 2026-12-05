@@ -16,6 +16,8 @@ def test_storage_reads_explicit_trials_without_mutation(tmp_path: Path) -> None:
     asset.write_bytes(b"preserve")
     result = inspect_storage({"資料": tmp_path, "缺件": tmp_path / "missing"}, trial.parent)
     assert result.locations[0].free_bytes is not None
+    assert result.locations[0].volume_id == (tmp_path.stat().st_dev or None)
+    assert result.locations[0].volume_root is not None
     assert result.locations[1].free_bytes is None
     assert result.locations[1].name == "缺件"
     assert "路徑不存在" in result.locations[1].status

@@ -40,7 +40,7 @@ def test_incomplete_package_size_is_marked_partial_and_tables_read_only(tmp_path
     view._apply(overview)
     assert str(package) in view.status_label.text()
     assert "大小不完整" in view.status_label.text()
-    assert view.artifacts_table.item(0, 1).text() == "0"
+    assert view.artifacts_table.item(0, 1).text() == "0.00"
     assert view.artifacts_table.item(0, 2).text() == "否／部分"
     assert view.locations_table.editTriggers() == QTableWidget.NoEditTriggers
     assert view.artifacts_table.editTriggers() == QTableWidget.NoEditTriggers
@@ -150,17 +150,18 @@ def test_real_worker_refresh_can_repeat_after_native_cleanup(tmp_path: Path) -> 
             view.status_label.text(),
             view.artifacts_summary_label.text(),
         )
-        assert view.artifacts_table.item(0, 1).text() == "1"
+        assert view.artifacts_table.item(0, 1).text() == "0.00"
+        assert view.artifacts_table.item(0, 1).toolTip() == "1 MiB"
         asset.write_bytes(b"b" * (2 * 1024 * 1024))
         view.refresh_button.click()
         assert wait_until(lambda: view._worker is None and view.refresh_button.isEnabled()
                           and not running_task_workers()
                           and view.artifacts_table.rowCount() == 1
-                          and view.artifacts_table.item(0, 1).text() == "2"), (
+                          and view.artifacts_table.item(0, 1).toolTip() == "2 MiB"), (
             view.status_label.text()
         )
         assert view.artifacts_table.rowCount() == 1
-        assert view.artifacts_table.item(0, 1).text() == "2"
+        assert view.artifacts_table.item(0, 1).toolTip() == "2 MiB"
         assert "有界盤點完成" in view.status_label.text()
     finally:
         view.request_close()
@@ -168,3 +169,76 @@ def test_real_worker_refresh_can_repeat_after_native_cleanup(tmp_path: Path) -> 
         assert wait_until(lambda: not running_task_workers())
         application.processEvents()
     assert running_task_workers() == ()
+
+
+def test_storage_view_stays_within_800x680_and_deduplicates_same_disk() -> None:
+    from PySide6.QtWidgets import QProgressBar
+
+    application = app()
+    view = StorageOverviewView({}, None)
+    view.resize(800, 680)
+    overview = StorageOverview(
+        (
+            StorageLocation(
+                "資料根",
+                r"F:\Min\Python\Project\FA_Data",
+                1000 * 1024 * 1024,
+                300 * 1024 * 1024,
+                "可讀",
+                volume_id=10,
+                volume_root="F:\\",
+            ),
+            StorageLocation(
+                "輸出根",
+                r"C:\Projects\repo\output",
+                1000 * 1024 * 1024,
+                315 * 1024 * 1024,
+                "可讀",
+                volume_id=10,
+                volume_root="F:\\",
+            ),
+            StorageLocation(
+                "系統根",
+                r"C:\Users\archi\AppData",
+                500 * 1024 * 1024,
+                120 * 1024 * 1024,
+                "可讀",
+                volume_id=20,
+                volume_root="C:\\",
+            ),
+        ),
+        tuple(
+            StorageArtifact(f"release_{i}", (i + 1) * 1024 * 1024, i % 2 == 0, "保留")
+            for i in range(12)
+        ),
+        True,
+        r"F:\Min\Python\Project\BaldrStorage",
+        "盤點完成（已達上限）",
+        True,
+    )
+    view._apply(overview)
+    view.show()
+    application.processEvents()
+
+    assert view.minimumSizeHint().height() <= 680
+    assert view.height() == 680
+    # F: 兩個位置只顯示一條容量條，加上 C: 共 2 條
+    bars = view.disk_bars_container.findChildren(QProgressBar)
+    assert len(bars) == 2
+    assert "315" in bars[0].format()
+    assert "涵蓋 2 顆磁碟" in view.locations_summary_label.text()
+
+    # 同層切換至「明示根盤點」與「引用與處置」
+    assert view.section_tabs.count() == 3
+    view.section_tabs.setCurrentIndex(1)
+    application.processEvents()
+    assert view.artifacts_table.isVisible()
+    view.artifacts_filter_input.setText("release_11")
+    assert not view.artifacts_table.isRowHidden(11)
+    assert view.artifacts_table.isRowHidden(0)
+
+    view.section_tabs.setCurrentIndex(2)
+    application.processEvents()
+    assert "已達上限" in view.references_detail_label.text()
+    assert view.height() == 680
+    view.close()

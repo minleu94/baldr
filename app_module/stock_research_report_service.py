@@ -103,7 +103,7 @@ class StockResearchReportCancelled(RuntimeError):
 
 _TAIPEI = ZoneInfo("Asia/Taipei")
 _DAILY_MARKET_RESEARCH_SOURCE_KIND = "daily_market_research_snapshot"
-_PRICE_LIMIT = 120
+_PRICE_LIMIT = 4000
 _FLOW_LIMIT = 120
 _FUNDAMENTAL_LIMIT = 24
 _EVENT_LIMIT = 24
@@ -285,6 +285,8 @@ class StockResearchReportReadService:
         context: object | None = None,
         cancel_callback: Callable[[], bool] | None = None,
         include_saved_source_options: bool = True,
+        price_limit: int | None = None,
+        include_current_ownership: bool = True,
     ) -> StockResearchReportDTO:
         """讀取一份完整投影；每一個資料區塊都有限制筆數且可被取消。"""
 
@@ -543,7 +545,10 @@ class StockResearchReportReadService:
             elif saved_chart_scope:
                 discovered_name = ""
             else:
-                price_points, price_source, discovered_name = self._read_prices(code, cutoff)
+                effective_price_limit = max(1, min(int(price_limit), _PRICE_LIMIT)) if price_limit is not None else _PRICE_LIMIT
+                price_points, price_source, discovered_name = self._read_prices(
+                    code, cutoff, limit=effective_price_limit
+                )
             name = name or discovered_name
         except StockResearchReportCancelled:
             raise
@@ -617,10 +622,12 @@ class StockResearchReportReadService:
         else:
             try:
                 self._check_cancel(cancel_callback)
+                effective_price_limit = max(1, min(int(price_limit), _PRICE_LIMIT)) if price_limit is not None else _PRICE_LIMIT
                 technical_history = self._read_technical_history(
                     code,
                     cutoff,
                     price_points,
+                    limit=effective_price_limit,
                 )
             except StockResearchReportCancelled:
                 raise
@@ -989,7 +996,8 @@ class StockResearchReportReadService:
         try:
             self._check_cancel(cancel_callback)
             institutional, credit, shareholding, market_sources = self._read_market_ownership(
-                code, cutoff, include_current=as_of_date is None,
+                code, cutoff, include_current=(as_of_date is None),
+                include_current_tdcc=(as_of_date is None and include_current_ownership),
                 observed_at=actual_clock,
                 readback_clock=lambda: self.clock(),
             )
@@ -1326,7 +1334,7 @@ class StockResearchReportReadService:
         stock_code: str,
         *,
         as_of_date: date | str | None = None,
-        limit: int = 60,
+        limit: int = 300,
     ) -> dict[str, tuple[dict[str, object], ...]]:
         """候選查詢，來源時間及數值口徑尚未驗收，不供產品呈現。"""
         empty: dict[str, tuple[dict[str, object], ...]] = {
@@ -1380,7 +1388,7 @@ class StockResearchReportReadService:
         out["shareholding"] = _query_rows(
             "tdcc_shareholding",
             "decision_date, large_holder_ratio_bp, retail_holder_ratio_bp, dispersion_index_bp, shareholding_tiers, quality",
-            24,
+            260,
         )
         broker_cols = self._columns("broker_flows")
         if broker_cols and "證券代號" in broker_cols and "日期" in broker_cols and "分點名稱" in broker_cols and "買賣超股數" in broker_cols:
@@ -1422,6 +1430,7 @@ class StockResearchReportReadService:
         empty: dict[str, tuple[dict[str, object], ...]] = {
             "monthly_revenues": (),
             "statement_items": (),
+            "valuation_metrics": (),
         }
         if self.db is None:
             return empty
@@ -1440,9 +1449,10 @@ class StockResearchReportReadService:
             params: list[object] = [code]
             if avail_filter:
                 params.append(cutoff_key)
-            params.append(48)
+            params.append(240)
+            unit_col = ", unit" if "unit" in rev_cols else ""
             sql = (
-                f"SELECT period, revenue, announced_date, available_date, source, source_version, quality "
+                f"SELECT period, revenue, announced_date, available_date, source, source_version, quality{unit_col} "
                 f"FROM {self._table('fundamental_monthly_revenues')} "
                 f"WHERE stock_code = ?{avail_filter} "
                 f"ORDER BY period DESC LIMIT ?"
@@ -1474,9 +1484,12 @@ class StockResearchReportReadService:
             params_s: list[object] = [code, *target_items]
             if avail_filter:
                 params_s.append(cutoff_key)
-            params_s.append(240)
+            params_s.append(2000)
+            stmt_unit_col = ", unit" if "unit" in stmt_cols else ""
+            stmt_ver_col = ", source_version" if "source_version" in stmt_cols else ""
+            stmt_code_col = ", item_code" if "item_code" in stmt_cols else ""
             sql_s = (
-                f"SELECT period, item_name, value, available_date, source, quality "
+                f"SELECT period, item_name, value, available_date, source, quality{stmt_unit_col}{stmt_ver_col}{stmt_code_col} "
                 f"FROM {self._table('fundamental_statement_items')} "
                 f"WHERE stock_code = ? AND item_name IN ({placeholders}){avail_filter} "
                 f"ORDER BY period DESC LIMIT ?"
@@ -1486,12 +1499,41 @@ class StockResearchReportReadService:
                 out["statement_items"] = tuple(dict(r) for r in reversed(rows_s))
             except Exception:  # noqa: BLE001
                 out["statement_items"] = ()
+
+        val_cols = self._columns("fundamental_valuation_metrics")
+        if val_cols and "stock_code" in val_cols and "metric_name" in val_cols and "value" in val_cols:
+            val_date_col = _pick(val_cols, "as_of_date", "period", "decision_date")
+            if val_date_col is not None:
+                avail_v = (
+                    f" AND (available_date IS NULL OR TRIM(CAST(available_date AS TEXT)) = '' OR {_date_key_expr('available_date')} <= ?)"
+                    if "available_date" in val_cols
+                    else ""
+                )
+                params_v: list[object] = [code, cutoff_key]
+                if avail_v:
+                    params_v.append(cutoff_key)
+                params_v.append(1500)
+                val_ver_col = ", source_version" if "source_version" in val_cols else ""
+                val_unit_col = ", unit" if "unit" in val_cols else ""
+                sql_v = (
+                    f"SELECT {val_date_col} AS as_of_date, metric_name, value, available_date, source, quality{val_unit_col}{val_ver_col} "
+                    f"FROM {self._table('fundamental_valuation_metrics')} "
+                    f"WHERE stock_code = ? AND {_date_key_expr(val_date_col)} <= ?{avail_v} "
+                    f"ORDER BY {_date_key_expr(val_date_col)} DESC LIMIT ?"
+                )
+                try:
+                    rows_v = self._query(sql_v, tuple(params_v))
+                    out["valuation_metrics"] = tuple(dict(r) for r in reversed(rows_v))
+                except Exception:  # noqa: BLE001
+                    out["valuation_metrics"] = ()
         return out
 
     def _read_prices(
         self,
         code: str,
         cutoff: date,
+        *,
+        limit: int = _PRICE_LIMIT,
     ) -> tuple[tuple[StockPricePointDTO, ...], StockReportSourceDTO | None, str]:
         table = "daily_prices"
         columns = self._columns(table)
@@ -1526,7 +1568,7 @@ class StockResearchReportReadService:
             ORDER BY {_date_key_expr(date_col)} DESC
             LIMIT ?
         """
-        rows = self._query(sql, (code, _date_key(cutoff), _PRICE_LIMIT))
+        rows = self._query(sql, (code, _date_key(cutoff), max(1, min(int(limit), _PRICE_LIMIT))))
         points: list[StockPricePointDTO] = []
         change_limitations: set[str] = set()
         for row in reversed(rows):
@@ -1691,6 +1733,8 @@ class StockResearchReportReadService:
         code: str,
         cutoff: date,
         price_points: Sequence[StockPricePointDTO],
+        *,
+        limit: int = _PRICE_LIMIT,
     ) -> tuple[StockTechnicalHistoryRowDTO, ...]:
         """只讀價格投影日期交集內既有 MA20/MA60 列，沿用價格列數上限。"""
 
@@ -1708,7 +1752,8 @@ class StockResearchReportReadService:
             parsed = _coerce_date(point.data_date)
             if parsed is not None and parsed <= cutoff:
                 price_dates.add(_date_key(parsed))
-        bounded_dates = tuple(sorted(price_dates, reverse=True)[:_PRICE_LIMIT])
+        effective_limit = max(1, min(int(limit), _PRICE_LIMIT))
+        bounded_dates = tuple(sorted(price_dates, reverse=True)[:effective_limit])
         if not bounded_dates:
             return ()
 
@@ -1736,7 +1781,7 @@ class StockResearchReportReadService:
         """
         rows = self._query(
             sql,
-            (code, _date_key(cutoff), *bounded_dates, _PRICE_LIMIT),
+            (code, _date_key(cutoff), *bounded_dates, effective_limit),
         )
         history: list[StockTechnicalHistoryRowDTO] = []
         for row in rows:
@@ -2473,6 +2518,7 @@ class StockResearchReportReadService:
         cutoff: date,
         *,
         include_current: bool = False,
+        include_current_tdcc: bool = True,
         observed_at: datetime | None = None,
         readback_clock: Callable[[], datetime] | None = None,
     ) -> tuple[
@@ -2589,7 +2635,7 @@ class StockResearchReportReadService:
                             label=field_label,
                             value=number,
                             value_text=text_value,
-                            unit=("bp" if key.endswith("_bp") else "股" if result_key == "institutional" else "交易單位" if result_key == "credit" else ""),
+                            unit=("bp" if key.endswith("_bp") else "股" if result_key == "institutional" else "張" if result_key == "credit" else ""),
                             data_as_of=data_as_of,
                             available_at=available_at,
                             source_id=f"sqlite.{table}",
@@ -2648,6 +2694,7 @@ class StockResearchReportReadService:
                 candidate_db_file=self.candidate_db_file,
                 capture_root=self.current_ownership_capture_root,
                 readback_clock=readback_clock or self.clock,
+                include_tdcc=include_current_tdcc,
             )
             metric_labels = {
                 "institutional": dict(specifications[0][2]),
@@ -2681,7 +2728,7 @@ class StockResearchReportReadService:
                     unit = {
                         "shares": "股",
                         "lots": "張",
-                        "trading_units": "交易單位",
+                        "trading_units": "張",
                     }.get(observation.quantity_unit, observation.quantity_unit)
                     if kind == "tdcc":
                         unit = "基點" if key.endswith("_bp") else "層級"

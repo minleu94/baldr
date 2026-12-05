@@ -2,6 +2,10 @@
 
 > [回 QA 證據導覽](README.md)。本索引只供導覽。每份收據仍須按自身日期、範圍與限制判讀；目前狀態看 [PROJECT_SNAPSHOT](../00_core/PROJECT_SNAPSHOT.md)，操作看 [APPLICATION_MANUAL](../07_guides/APPLICATION_MANUAL.md)。索引不代表 Gate 通過，也不改變 QA 原件的生命週期。
 
+[12/04 B00 後端效能基線](B00_BACKEND_BASELINE_20261204.md)：同次日價來源證據在全庫隔離快照的重放、個股報告與更新總覽量測，以及下一個責任盤點的優先順序。
+
+[12/05 B09 後端同版整合結案](B09_BACKEND_INTEGRATION_20261205.md)：B04-A／B03 同版回歸、固定快照 SHA 與 TPEx 重放、B04-B CSV 成本候選；下一次自然 Quick 收據仍待核對。
+
 [10/27 Storage Overview metadata reuse](BALDR_STORAGE_OVERVIEW_METADATA_REUSE_20261027.md)：4,000 個合成檔案與 junction 的 40 組交錯 A/B 中，輸出 digest 相同，`Path.is_symlink` 呼叫 4,003→0；p50 90.8447→12.1794 ms、p95 97.8380→14.1697 ms。聚焦測試 14 passed／1 skipped；只代表暫存檔案樹，不外推正式資料或端到端 UI 延遲。
 
 [10/27 Smart Money 範圍切換來源快取](BALDR_SMART_MONEY_SCOPE_CACHE_20261027.md)：139,400 列合成 SQLite 的服務層 A/B 中，Top 50／Bottom 50／全部範圍輸出摘要一致，暖切換 p50 由 1,042–1,075 ms 降至 110–703 ms；來源版本 churn 時淘汰舊輸出快取，9 個 All 版本壓力案例的峰值 RSS 由 1,912 MB 降至 597 MB，正式資料未讀寫，原生 GUI／Owner UAT 未做。

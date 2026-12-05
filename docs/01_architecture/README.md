@@ -10,6 +10,12 @@
 - [Runtime Observatory 規則](runtime_observatory_rules.md)：Runtime DTO、UI bridge、生命週期及依賴方向細節。
 - [V2 月營收與研究 Paper 增量整合決策](BALDR_V2_SOURCE_PAPER_INTEGRATION_20261021.md)：新來源身份、用途接受及沿原帳本的人工確認／CAS 邊界；實際完成度以具名 QA 為準。
 
+## 後端工程任務
+
+[後端效能與模組分工計畫](BACKEND_OPTIMIZATION_PLAN.md) 提供現版量測起點、資料與檔案責任、可獨立派工的任務卡及驗收方式。B00／B01 已交付、待驗收；目前實作順序見計畫開頭的進度段。
+
+[B01 資料契約與責任交接](B01_BACKEND_CONTRACT_HANDOFF.md) 固定 TPEx 逐列證據與更新狀態的呼叫、資料、相容性與驗收條件，供 B04 和 B03 使用。
+
 ## 目標架構
 
 - [目標領域背景與 Current → Target 導覽](target_system_architecture.md)：描述方向及 target-only 限制，不授權新 package。

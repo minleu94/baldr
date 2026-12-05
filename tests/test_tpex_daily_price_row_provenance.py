@@ -1,7 +1,11 @@
 import json
 import csv
+from contextlib import closing
 import hashlib
+import logging
+import os
 import sqlite3
+import time
 from pathlib import Path
 
 import pandas as pd
@@ -21,6 +25,8 @@ from data_module.tpex_daily_price_publication import (
     _payload_bytes,
     _row_hash,
     _COLUMNS,
+    _read_sqlite_row,
+    TpexDailyPriceEvidenceError,
 )
 
 
@@ -377,3 +383,204 @@ def test_existing_csv_without_same_run_custody_does_not_gain_lineage(
         "reason_code": "producer_manifest_missing",
     }
     assert not list(output_root.rglob("*.json"))
+
+
+def _readback_database(path: Path, rows: list[tuple[object, object, object]]) -> None:
+    columns = ", ".join(f'"{column}" TEXT' for column in _COLUMNS)
+    with closing(sqlite3.connect(path)) as connection, connection:
+        connection.execute(
+            f'CREATE TABLE daily_prices ({columns}, PRIMARY KEY ("證券代號", "日期"))'
+        )
+        connection.executemany(
+            'INSERT INTO daily_prices ("日期", "證券代號", "收盤價") VALUES (?, ?, ?)',
+            rows,
+        )
+
+
+def test_readback_preserves_normalized_date_ambiguity_and_leading_zero(tmp_path: Path) -> None:
+    database = tmp_path / "prices.db"
+    _readback_database(database, [
+        ("20261204", "0050", "11"),
+        ("2026-12-04", "0050", "12"),
+        ("2026/12/04", "0050", "13"),
+        ("20261204", "50", "14"),
+        (20261204, "0060", None),
+        (None, "0050", "15"),
+        ("20261204", None, "16"),
+    ])
+
+    matches = _read_sqlite_row(database, "2026-12-04", "0050")
+
+    assert {row["收盤價"] for row in matches} == {"11", "12", "13"}
+    assert _read_sqlite_row(database, "20261205", "0050") == []
+    assert _read_sqlite_row(database, "20261204", "50")[0]["收盤價"] == "14"
+    assert _read_sqlite_row(database, "20261204", "0060")[0]["收盤價"] is None
+    assert _read_sqlite_row(database, "20261204", "") == []
+
+
+def test_readback_query_uses_stock_prefix_index(tmp_path: Path) -> None:
+    database = tmp_path / "prices.db"
+    _readback_database(database, [("20261204", "0050", "11")])
+    with sqlite3.connect(database) as connection:
+        plan = connection.execute(
+            'EXPLAIN QUERY PLAN SELECT * FROM daily_prices '
+            'WHERE REPLACE(REPLACE(CAST("日期" AS TEXT), \'-\', \'\'), \'/\', \'\') = ? '
+            'AND CAST("證券代號" AS TEXT) = ? AND "證券代號" = ?',
+            ("20261204", "0050", "0050"),
+        ).fetchall()
+    assert any("SEARCH" in row[3] and "證券代號=?" in row[3] for row in plan)
+
+
+def test_readback_rejects_database_replacement(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    database = tmp_path / "prices.db"
+    replacement = tmp_path / "replacement.db"
+    _readback_database(database, [("20261204", "0050", "11")])
+    _readback_database(replacement, [("20261204", "0050", "22")])
+    original_stat = Path.stat
+    calls = 0
+
+    def replacing_stat(path: Path, *args: object, **kwargs: object):
+        nonlocal calls
+        if path == database and kwargs.get("follow_symlinks", True):
+            calls += 1
+            if calls == 2:
+                os.replace(replacement, database)
+        return original_stat(path, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "stat", replacing_stat)
+    with pytest.raises(TpexDailyPriceEvidenceError, match="身份"):
+        _read_sqlite_row(database, "20261204", "0050")
+
+
+def test_readback_observes_writes_between_independent_reads(tmp_path: Path) -> None:
+    database = tmp_path / "prices.db"
+    _readback_database(database, [("20261204", "0050", "11")])
+    before = _read_sqlite_row(database, "20261204", "0050")
+    with sqlite3.connect(database) as connection:
+        connection.execute(
+            'UPDATE daily_prices SET "收盤價" = ? WHERE "證券代號" = ?',
+            ("22", "0050"),
+        )
+    after = _read_sqlite_row(database, "20261204", "0050")
+    assert before[0]["收盤價"] == "11"
+    assert after[0]["收盤價"] == "22"
+
+
+def test_readback_keeps_fetched_row_when_written_during_read(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    database = tmp_path / "prices.db"
+    _readback_database(database, [("20261204", "0050", "11")])
+    original_connect = sqlite3.connect
+
+    class CursorWithConcurrentWrite:
+        def __init__(self, cursor: sqlite3.Cursor) -> None:
+            self.cursor = cursor
+
+        def fetchall(self):
+            rows = self.cursor.fetchall()
+            with original_connect(database) as writer:
+                writer.execute(
+                    'UPDATE daily_prices SET "收盤價" = ? WHERE "證券代號" = ?',
+                    ("22", "0050"),
+                )
+            return rows
+
+    class ConnectionWithConcurrentWrite(sqlite3.Connection):
+        def execute(self, sql, parameters=()):
+            cursor = super().execute(sql, parameters)
+            if sql.startswith("SELECT "):
+                return CursorWithConcurrentWrite(cursor)
+            return cursor
+
+    def connect_with_write(*args, **kwargs):
+        return original_connect(*args, **kwargs, factory=ConnectionWithConcurrentWrite)
+
+    monkeypatch.setattr(sqlite3, "connect", connect_with_write)
+    observed = _read_sqlite_row(database, "20261204", "0050")
+    with original_connect(database) as connection:
+        current = connection.execute('SELECT "收盤價" FROM daily_prices').fetchone()[0]
+    assert observed[0]["收盤價"] == "11"
+    assert current == "22"
+
+
+@pytest.mark.skipif(
+    not os.environ.get("B04A_ORACLE_ROOT"),
+    reason="需明示 B00 全庫隔離快照",
+)
+def test_b04a_full_snapshot_publication_matches_bytes_and_performance(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture,
+) -> None:
+    from datetime import datetime, timezone
+    from app_module.update_service import UpdateService
+    from data_module.config import TWStockConfig
+    from data_module import tpex_daily_price_publication as publication_module
+
+    root = Path(os.environ["B04A_ORACLE_ROOT"]).resolve(strict=True)
+    output = root / "output"
+    expected_hash = "5cac1e9ff59315ad3637daa3afb153339d1a72a23224a1186198d838476e0ad0"
+    expected = output / "scheduled" / "tpex_daily_price_sqlite_publication" / "5c" / f"{expected_hash}.json"
+    before_bytes = expected.read_bytes()
+    assert hashlib.sha256(before_bytes).hexdigest() == expected_hash
+    descriptor = json.loads(before_bytes)["projection_manifests"][0]
+    descriptor.update({"status": "captured", "schema_version": DOWNLOAD_SCHEMA})
+    monkeypatch.setenv("DATA_ROOT", str(root))
+    monkeypatch.setenv("OUTPUT_ROOT", str(output))
+    config = TWStockConfig(data_root=root, output_root=output)
+    with closing(sqlite3.connect(config.db_file.as_uri() + "?mode=ro", uri=True)) as connection:
+        old_plan = connection.execute(
+            'EXPLAIN QUERY PLAN SELECT * FROM daily_prices '
+            'WHERE REPLACE(REPLACE(CAST("日期" AS TEXT), \'-\', \'\'), \'/\', \'\') = ? '
+            'AND CAST("證券代號" AS TEXT) = ?',
+            ("20261204", "1240"),
+        ).fetchall()
+        new_plan = connection.execute(
+            'EXPLAIN QUERY PLAN SELECT * FROM daily_prices '
+            'WHERE REPLACE(REPLACE(CAST("日期" AS TEXT), \'-\', \'\'), \'/\', \'\') = ? '
+            'AND CAST("證券代號" AS TEXT) = ? AND "證券代號" = ?',
+            ("20261204", "1240", "1240"),
+        ).fetchall()
+    print(f"B04A old_plan={old_plan} new_plan={new_plan}")
+    assert any("SCAN" in row[3] for row in old_plan)
+    assert any("SEARCH" in row[3] and "證券代號=?" in row[3] for row in new_plan)
+    frame = UpdateService(config)._load_daily_price_files_for_sqlite(
+        "2026-11-23", "2026-12-04"
+    )
+    assert len(frame) == 19728
+    observed: list[float] = []
+    original = publication_module._read_sqlite_row
+
+    def timed_read(*args, **kwargs):
+        start = time.perf_counter()
+        try:
+            return original(*args, **kwargs)
+        finally:
+            observed.append((time.perf_counter() - start) * 1000)
+
+    monkeypatch.setattr(publication_module, "_read_sqlite_row", timed_read)
+    caplog.set_level(logging.INFO, logger=publication_module.__name__)
+    start = time.perf_counter()
+    result = publish_sqlite_row_evidence(
+        output_root=output,
+        data_root=root,
+        database_path=config.db_file,
+        source_diagnostics=[{"row_projection_manifest": descriptor}],
+        merged_frame=frame,
+        written_at=datetime(2026, 12, 4, 13, 0, tzinfo=timezone.utc),
+    )
+    elapsed = time.perf_counter() - start
+    assert result["status"] == "captured"
+    assert result["row_count"] == 865
+    assert result["sha256"] == "sha256:" + expected_hash
+    assert expected.read_bytes() == before_bytes
+    assert len(observed) == 865
+    publication_logs = [
+        record for record in caplog.records
+        if record.name == publication_module.__name__ and "證據發布完成" in record.message
+    ]
+    assert len(publication_logs) == 1
+    assert "865 列" in publication_logs[0].message
+    p95_ms = sorted(observed)[821]
+    print(f"B04A publication_seconds={elapsed:.6f} rows={len(observed)} query_p95_ms={p95_ms:.6f} sha256={expected_hash}")
+    assert elapsed <= 60
+    assert p95_ms <= 50

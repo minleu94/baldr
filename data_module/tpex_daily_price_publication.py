@@ -7,11 +7,13 @@ from datetime import datetime, timezone
 from decimal import Decimal, InvalidOperation
 import hashlib
 import json
+import logging
 import math
 import os
 from pathlib import Path, PurePosixPath
 import sqlite3
 import stat
+import time
 from typing import Any, Mapping, Sequence
 from uuid import uuid4
 
@@ -756,6 +758,7 @@ def publish_sqlite_row_evidence(
 ) -> dict[str, object]:
     """將本次 TPEx projection 綁至合併 frame 與 SQLite 唯一鍵讀回。"""
 
+    started_at = time.perf_counter()
     if not source_diagnostics:
         return {"status": "unknown", "reason_code": "producer_manifest_missing"}
     output = Path(output_root).expanduser().resolve(strict=True)
@@ -848,6 +851,11 @@ def publish_sqlite_row_evidence(
         f"{digest.removeprefix(_HASH_PREFIX)}.json",
     ).as_posix()
     _create_only(output.joinpath(*PurePosixPath(relative_publication).parts), payload, output)
+    logging.getLogger(__name__).info(
+        "TPEx SQLite 證據發布完成：%s 列，耗時 %.3f 秒",
+        len(body_rows),
+        time.perf_counter() - started_at,
+    )
     return {
         "status": "captured",
         "schema_version": PUBLICATION_SCHEMA,
@@ -869,8 +877,8 @@ def _read_sqlite_row(database: Path, source_date: str, stock_code: str) -> list[
         rows = connection.execute(
             "SELECT " + columns_sql + " FROM daily_prices "
             "WHERE REPLACE(REPLACE(CAST(\"日期\" AS TEXT), '-', ''), '/', '') = ? "
-            "AND CAST(\"證券代號\" AS TEXT) = ?",
-            (source_date.replace("-", "").replace("/", ""), stock_code),
+            "AND CAST(\"證券代號\" AS TEXT) = ? AND \"證券代號\" = ?",
+            (source_date.replace("-", "").replace("/", ""), stock_code, stock_code),
         ).fetchall()
     finally:
         connection.close()

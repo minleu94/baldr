@@ -4422,6 +4422,18 @@ class UpdateService :
             logging .getLogger (__name__ ).warning (f"[UpdateService] 技術指標最新日覆蓋檢查失敗: {e}")
             return {'success':False ,'status':f'error: {e}','message':str (e )}
 
+    def _collect_sqlite_status_sources(self) -> Dict[str, Dict[str, Any]]:
+        """讀取兩種狀態入口共用的 SQLite 來源。"""
+
+        return {
+            'daily_data': self._status_from_sqlite('daily_prices'),
+            'market_index': self._status_from_sqlite('market_indices'),
+            'industry_index': self._status_from_sqlite('industry_indices'),
+            'broker_branch': self._broker_status_from_sqlite(),
+            'technical_indicators': self._technical_status_from_sqlite(),
+            'monthly_revenue': self._monthly_revenue_status_from_sqlite(),
+        }
+
     def check_data_status (self )->Dict [str ,Any ]:
         """檢查數據狀態"""
         import pandas as pd
@@ -4434,14 +4446,8 @@ class UpdateService :
         # 🌟 如果啟用 SQLite，直接從資料庫極速統計！
         if getattr (self .config ,'use_sqlite',False ):
             try :
-                result =compose_sqlite_status_read_model ({
-                'daily_data':self ._status_from_sqlite ('daily_prices'),
-                'market_index':self ._status_from_sqlite ('market_indices'),
-                'industry_index':self ._status_from_sqlite ('industry_indices'),
-                'broker_branch':self ._broker_status_from_sqlite (),
-                'technical_indicators':self ._technical_status_from_sqlite (),
-                'monthly_revenue':self ._monthly_revenue_status_from_sqlite (),
-                }, apply_freshness=True, include_contract=True,
+                result =compose_sqlite_status_read_model (
+                   self._collect_sqlite_status_sources(), apply_freshness=True, include_contract=True,
                    freshness_receipt=self._read_freshness_receipt(),
                    freshness_binding=self._freshness_receipt_binding())
                 logger .info ("[UpdateService] 成功從 SQLite 資料庫極速獲取數據狀態！")
@@ -4631,14 +4637,8 @@ class UpdateService :
         # 🌟 如果啟用 SQLite，直接從資料庫極速統計！
         if getattr (self .config ,'use_sqlite',False ):
             try :
-                overview =compose_sqlite_status_read_model ({
-                'daily_data':self ._status_from_sqlite ('daily_prices'),
-                'market_index':self ._status_from_sqlite ('market_indices'),
-                'industry_index':self ._status_from_sqlite ('industry_indices'),
-                'broker_branch':self ._broker_status_from_sqlite (),
-                'technical_indicators':self ._technical_status_from_sqlite (),
-                'monthly_revenue':self ._monthly_revenue_status_from_sqlite (),
-                },is_overview =True ,apply_freshness =True ,include_contract =True,
+                overview =compose_sqlite_status_read_model (
+                   self._collect_sqlite_status_sources(),is_overview =True ,apply_freshness =True ,include_contract =True,
                    freshness_receipt=self._read_freshness_receipt(),
                    freshness_binding=self._freshness_receipt_binding())
                 return overview

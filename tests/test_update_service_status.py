@@ -478,6 +478,50 @@ def test_check_data_overview_uses_sqlite_when_enabled(tmp_path):
     assert overview["daily_data"]["is_overview"] is True
 
 
+def test_status_and_overview_share_sqlite_sources_and_preserve_reader_overrides(
+    tmp_path, monkeypatch
+):
+    config = _sqlite_config(tmp_path)
+    calls = []
+    collection_calls = []
+
+    class RecordingUpdateService(UpdateService):
+        def _collect_sqlite_status_sources(self):
+            collection_calls.append("collect")
+            return super()._collect_sqlite_status_sources()
+
+        def _status_from_sqlite(self, table_name):
+            calls.append(table_name)
+            return {"latest_date": "2026-05-29", "total_records": 1, "status": "ok"}
+
+    service = RecordingUpdateService(config)
+    for method_name, source_name in (
+        ("_broker_status_from_sqlite", "broker"),
+        ("_technical_status_from_sqlite", "technical"),
+        ("_monthly_revenue_status_from_sqlite", "monthly"),
+    ):
+        def read_source(name=source_name):
+            calls.append(name)
+            return {"latest_date": "2026-05-29", "total_records": 1, "status": "ok"}
+
+        monkeypatch.setattr(service, method_name, read_source)
+
+    status = service.check_data_status()
+    overview = service.check_data_overview()
+
+    expected_calls = [
+        "daily_prices", "market_indices", "industry_indices", "broker", "technical", "monthly"
+    ]
+    assert collection_calls == ["collect", "collect"]
+    assert calls == expected_calls * 2
+    assert list(status) == list(overview) == [
+        "daily_data", "market_index", "industry_index", "broker_branch",
+        "technical_indicators", "monthly_revenue",
+    ]
+    assert all(source.get("is_overview") is not True for source in status.values())
+    assert all(source["is_overview"] is True for source in overview.values())
+
+
 def test_sqlite_status_reads_are_query_only_and_do_not_construct_db_manager(tmp_path, monkeypatch):
     from app_module.sqlite_read_only import ReadOnlySQLiteManager
     from data_module.db_manager import DBManager

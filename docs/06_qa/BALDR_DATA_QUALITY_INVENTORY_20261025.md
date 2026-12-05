@@ -1,5 +1,13 @@
 # Baldr 本機資料品質唯讀盤點（2026-10-25）
 
+### 2026-12-03 信用 candidate 來源例外
+
+本次排程修復人工誤用舊版信用補試，向隔離 candidate DB 追加 `2026-12-02` 的 2,240 列並將 checkpoint 更新為 SUCCESS；TWSE 與 TPEx 歷史網頁不是 Owner 核准的 OpenAPI 前瞻擷取方式，來源用途未接受。原列及收據保留稽核，首次觀察為 12/03，不能視為歷史 PIT。Quick 與盤前補試已阻擋舊信用擷取，freshness 保留 partial；不刪列、不寫正式行情庫。完整收據與處置見[排程稽核](../07_guides/BALDR_SCHEDULED_AUDIT_RUNBOOK.md)。
+
+唯讀核對 candidate DB 的 2,240 筆全為 `degraded`，`available_date` 全空。TWSE 1,315 筆的 `first_observed_at` 為 `2026-12-03T10:19:51.484812+00:00`，TPEx 925 筆為 `2026-12-03T10:19:56.518019+00:00`。正規化觀測 SHA-256 為 `e8199e7f1b0fbe03b2c20f47972dde51da1c6d76d48c9bf9f2f2f90a2f8d8f21`。原補試收據 SHA-256 為 `5c41e1678060cc88a3cd5bacc8198c80f302e4f85b94ce52dee462d7c9445e92`。
+
+個股「目前觀測」允許讀部分降級候選，修正前已用 2330 確認可讀到本批。現在該讀取端按觀測 hash 或逐列來源版本、資料日及首次觀測時刻封鎖本批。真庫唯讀複核 2330 及 6488 均回報隔離，明選 12/01 的舊日期與 12/03 法人讀取仍有各自結果。Source Candidate Readiness 依可得日期及品質排除本批；Paper EOD 不以信用候選為必要資料。Freshness 與 Update 狀態可以列出舊庫物理資料日或列數，僅供稽核。曾保存的報告及外部自行匯出的副本未逐份改寫，若有衍生物應以本批 hash 與逐列身份查核。
+
 ### 2026-11-23 綜合選股的月營收逐列品質
 
 正式表唯讀 as-of 診斷以 2026-11-23 為決策日，1,870 個代碼中 1,835 個當期及去年同期可計算、7 個當期或比較期為 degraded、28 個未知；期別與分母限定於該次診斷，不代表全部歷史 degraded 股票數。綜合選股以正式 `available_date` 選期、排除 degraded，並分開呈現保存研究快照與正式來源；Owner 核准技術資料 T+1 09:00 可得為研究假設，日曆未核實或時間未到不套用。全量指定 pytest 218 passed，更新頁 QA 24 passed／4 skipped；歷史 PIT、真人 UAT 與訓練母體排除尚未完成。正式資料無回寫。詳細原始證據與狀態見本機 `output/tasks/screener-lenses-20261123/`。

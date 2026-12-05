@@ -1,6 +1,34 @@
 # baldr 全排程唯讀稽核 Runbook
 
-2026-10-14 owner已在本輪自然退出後停用Direct每日重跑：`\baldr-ml-direct-chain-maintainer` 預期 `Enabled=false`，原10:00 trigger/action保留。2026-11-20 當次主機唯讀回讀為23個具名 Windows task；repo 靜態期望 inventory 後續已增至24項（含07:50 valuation preopen retry），此輪沒有重新讀回主機。Direct、Decision Evidence capture 與 Forward Outcomes 仍依既有授權停用。停用不等於本輪 fit 成功或自然累積恢復；詳見[排程運維指南](SCHEDULE_OPERATIONS_AND_MIGRATION.md)。
+2026-12-03 排程修復：盤前信用／估值、PIT、Paper 與 Formal input wrapper 先檢查並必要時刷新官方年曆。推薦母體先綁執行前 Quick 的兩市同日來源，再逐股重驗同次來源。Formal runtime 年曆續期限制在當年度；TWSE OpenAPI 回應年份不符時，另抓指定年份官方 RWD，保留其原 bytes、來源與 hash，並重驗年份。當日實際刷新官方快取及建立 12/04 candidate config 均成功；定向測試 48、29、54 項通過。Windows 自然任務及下游鏈仍待同次收據，未提升 PIT／正式資格。11/30 Shadow 指數原件實際取得時間已過次日截止，不能補稱自然決策。
+
+同日人工補試曾錯誤執行舊信用擷取路徑：查詢 TWSE 與 TPEx 歷史網頁，向獨立 candidate DB 新增 2026-12-02 信用 2,240 筆、checkpoint 更新為 SUCCESS；實際首次取得為 12/03，不是歷史 PIT。此途徑與 Owner 改採 OpenAPI 前瞻累積的決議不符，收據及候選列保留稽核，不得視為來源用途已接受。後續 Quick 已移除舊信用擷取、盤前舊補試改為 blocked，freshness 對舊信用 candidate 保持 partial；隔離回歸 95 passed／1 skipped。信用／借券前瞻 OpenAPI 快照是另一條獨立線。
+
+## 2026-12-03 排程復原追蹤
+
+以下日期均為台北交易日。營運負責人沿既有收據逐項驗收。12/04 盤前之後先看 Paper 與 Formal，盤後再對 Quick、推薦與 Evidence 的同日收據。各工作採用自己的資料日、來源身份與結果。
+
+12/03 取得 Windows Task Scheduler 即時讀回。查詢的十項均為 Enabled。Quick、推薦、Shadow 與 A0 最近結果為 0，Evidence、盤前 PIT、Paper 日報、PIT sidecar、Formal 與估值最近結果為 2。依實際 NextRun，下一輪依序為台北 12/04 07:50 估值與 A0、08:00 PIT、08:25 Paper、10:00 sidecar、13:25 Formal，盤後再看 20:20 Quick、21:10 推薦、21:15 Evidence、21:20 Shadow。Pacific 對應 12/03 15:50、16:00、16:25、18:00、21:25，以及 12/04 04:20、05:10、05:15、05:20。讀回範圍限這十項。
+
+同日擴查靜態清冊的 24 個具名工作，全部已註冊。Decision Evidence capture 原為 Enabled，與既有停用政策不符。依既有政策只將該項恢復為 Disabled，已讀回確認。排除 `Settings.Enabled` 後，前後 XML 的 SHA-256 均為 `3c72c610239689418f44aff73f2bc57b99c3d1ea277f7c82c076dda4c7888a10`。該清冊現有 17 項啟用、7 項停用。其餘六個停用項目為 Direct、Forward Outcomes、ML Allocation Forward、ML Allocation Copilot、ML Promotion Evidence、ML Promotion Authority。後四項停用的依據及權責尚待查證，維持讀回狀態。
+
+Decision Evidence capture 的 12/03 原始收據 `20261203T132502179043Z-cee0d0ea704e` 已照原件重驗 SHA-256 `503385b466728fbf68802e0f8085a96f0bd0855f142e74799612c9e8edd0c24f`。收據記載已保存快照並新增 2,137 筆研究事件，模式為 `eod_research`，`preopen_authority` 與 `natural_authority` 均為 false。盤點 10/26 停用紀錄之後目前留存的收據，10/27 起共有 16 次回報事件新增、4 次非交易日跳過。此數量為收據盤點，歷史啟用來源與下游消費範圍待查。保留寫入與原收據供稽核；21:15 Evidence dry-run 是另一項仍啟用的工作。
+
+| 項目 | 已核對的結果 | 下一個驗收條件 |
+|---|---|---|
+| Quick、價格及技術 | 12/03 Quick `passed`。上市與上櫃原件合計 1,969 筆，正式日價庫同日代碼及列數相符。技術指標 1,960 筆，覆蓋 1,960 個合格代號。大盤、產業指數和券商分點均到 12/03。 | 後續交易日繼續對兩市原件、正式庫與技術覆蓋，並核查 Quick 同次終態。 |
+| 推薦與 Evidence | 12/03 自然推薦成功，入選 6 檔，核對同日 Quick 200 股及大盤來源。Evidence 已綁定相同推薦 ID，子程序 exit 0 且有報告，外層仍 exit 2。直接原因是一般 Paper 快照 `degraded_calendar_unknown`，導致 health baseline、狀態評估與 forward binding 缺件。 | 以同日一般 Paper 自然快照重驗 health baseline，再核對 Evidence 綁定與外層終態。保留個別資料資格告警。 |
+| 一般 Paper、PIT、Formal 與估值 | 12/03 盤前及 13:25 Formal 收據早於年曆刷新。PIT sidecar 另報 runtime 設定已過期。12/04 候選設定通過五角色唯讀 preflight，等待自然啟用。估值最近一份盤前補試仍因日曆缺件阻擋。 | 查下次具名任務的自然收據與 runtime 檔案身份。估值另核上市與上櫃的實際報表日期。Paper 與 Formal 的下游各自核對，不以 preflight 代替。 |
+| 收盤後 Paper 成交重播 | 12/03 run `df742402be494bb699c92a949552887c` 的行情依賴檢查通過。adapter 因 `runtime_config_invalid`／`runtime_config_expired` 中止，外層 exit 2。 | 台北 12/04 22:00（Pacific 06:00）核對 adapter 使用當日 candidate runtime，再逐項核對成交重播終態。 |
+| 常態基本面與籌碼 | 12/03 freshness 整體仍 `degraded`。月營收期別 2026-10 符合預期。2026-Q3 季報及現況月、季觀測的覆蓋或公告可得性未完整，季報 availability map 缺檔。法人候選已補齊 12/02 並到 12/03，當日 21,195 列。集保 11/27 符合最近完成週。 | 每期核公告原件、公司覆蓋、版本及可得時間。法人和集保持續按各自頻率核對，不因日期齊全提升資格。 |
+| 信用／借券 | 誤抓的 12/02 批次已在個股目前觀測讀取端隔離。正式庫該日信用為 0 列。既有 candidate DB 仍保留原列、receipt 與 SUCCESS checkpoint 供盤點。12/01–03 的九份 OpenAPI 原件均已核對 hash、列數及全列日期。兩份 TPEx 來源逐日落後一個交易日，TWSE 回應無可核對資料日。 | 依三個 OpenAPI 原件與報表日期判讀。新快照記錄完成時鐘及逐來源期別核驗結果，不能以快照檔名代替資料日。使用舊 SQL 直接匯出時須排除該批。 |
+| Shadow V2／V27 與 A0 | Shadow 12/03 自然執行成功，V2 與 V27 皆 exit 0。11/30 TAIEX 於 12/01 13:35 台北時間取得，晚於 08:30 截止，當日缺口保留。A0 12/03 鎖定 12/04 模擬，且已結算 12/02 決策的 10 筆模擬買進。 | Shadow 在 2026 最後一輪前需確認跨年下一交易日來源。現行 Shadow runner 的固定 pin 只涵蓋 2026，更新須核兩年度原件、去年最後一個決策日及下一年首個交易日。V27 籌碼須核對逐版實際可得時間及特徵口徑。績效仍等原定樣本成熟。 |
+| 研究來源與 ML 原料 | 12/03 ODL 成功取得候選原件。MOPS 有當日快照，首見與更正計數皆為 0。12/03 盤前美股時鐘三指數均在 08:00 前取得。ML raw PIT refresh 另報 `blocked_source_revision`。 | 保留各候選原件與時鐘。ML raw PIT 鏈先核對版本修訂及用途，再判斷是否可進各下游。 |
+| 推薦校準與 BankTaiwan 研究 | 校準 run `20261203-20261203T134502847591Z-31153648fc93` 的官方事件及推薦子步驟通過，learning 因 challenger 成本方案指標指向無法讀取的候選 metadata 而失敗。BankTaiwan run `2026-12-03-attempt-001-6bdc0b9532a2` 因日價修訂阻擋技術快照，公司行動調整來源亦未完成資格驗證。 | 校準先核對 challenger 的來源根目錄、不可變候選 metadata 及成本 hash，再核 learning 自然收據。BankTaiwan 以同源日價修訂與公司行動憑證重驗，保留原 Gate。 |
+
+核對入口為正式輸出中的 `scheduled/data_update_quick/latest_status.json`、`scheduled/data_freshness/latest_status.json`、`scheduled/recommendation_snapshot/latest_status.json` 和 `scheduled/evidence_pipeline_dry_run/latest_status.json`。12/03 推薦 ID 為 `rec_6e0b171a789d42fc861c06dd8b7af32b`，Evidence run 為 `evidence-20261203T051502890219-23972026bcf24b7f8e1c53f7c71436fe`。Shadow 自然收據位於 `output/tasks/arena-shadow-forward-20261122/logs/2026-12-03/20261203T132001.048743Z_5db103a2/run_receipt.json`。A0 鎖定及結算收據位於 `output/tasks/ml-arena-a0-phase3-20261130/evidence/a0/prospective/`。信用隔離身份及讀回記錄見[資料品質盤點](../06_qa/BALDR_DATA_QUALITY_INVENTORY_20261025.md#2026-12-03-信用-candidate-來源例外)。
+
+2026-10-14 owner 已在自然退出後停用 Direct 每日重跑，保留原 10:00 trigger/action。2026-11-20 當次主機讀回 23 項具名工作。12/03 清冊讀回與 Decision Evidence capture 處置見上方，另可參照[排程運維指南](SCHEDULE_OPERATIONS_AND_MIGRATION.md)。
 
 人類另行授權的修正重跑應獨立列 producer 收據與資料寫入範圍；手動執行不代表 Scheduler Last／Result 恢復。Forward／Decision 的手動 `--reservation-wait-seconds` 僅限定等待，不豁免鎖或來源资格；唯讀 audit 不使用它啟動 producer。台北10/14盤前具名重跑、恢复及未解除阻塞見[10/13修復報告](../06_qa/BALDR_SCHEDULE_REPORT_REPAIR_20261013.md)。
 

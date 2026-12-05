@@ -1,5 +1,9 @@
 # 資料、保存與 Runtime
 
+目前觀測籌碼讀取器以正規化 SHA 與實際來源觀測時刻辨識 2026-12-02 的信用來源例外，拒絕將該批投影到個股報告。隔離候選庫可唯讀稽核原列。獨立信用／借券 OpenAPI 前瞻收集器按全來源列核對單一資料日，並保存接收完成時間。資料生命週期與限制見[資料品質盤點](../../06_qa/BALDR_DATA_QUALITY_INVENTORY_20261025.md#2026-12-03-信用-candidate-來源例外)。
+
+日曆候選 bundle 在 TWSE OpenAPI 回傳錯誤年度時，使用指定年度官方 RWD 回應，原 bytes、來源、參數及 hash 進入同一 custody 核驗；續期按年度切分，不以另一年回應替代。舊 Phase 3C 信用網頁擷取不再由 Quick 或盤前補試呼叫，舊列 freshness 為 partial；OpenAPI 信用／借券前瞻快照維持獨立。實際範圍與例外見[排程稽核](../../07_guides/BALDR_SCHEDULED_AUDIT_RUNBOOK.md)。
+
 後繼個股價格圖在明確的一般研究脈絡中，以唯讀 SQLite 單一交易讀取有上限的日行情、既存均線與暖機列；只生成記憶體投影，不修改資料庫或保存格式。與原報告重疊列或截止日不一致時拒絕擴充；保存快照不借用目前歷史，新增列的來源品質、可得時間及歷史 PIT 仍未知。工作者取消與結果過期守衛見[UI 與應用流程](application_and_workspaces.md)。
 
 個股報告與長歷史讀取對四價共用合法千分位文字正規化，再建立相同的來源列指紋；技術 job／calculator 也在數值轉換前使用相同嚴格規則。2024 年初的部分上市日價修訂以精確股票／日期鍵、備份及歷史 session marker 保護，重匯價量與方向皆須相符；它不自動改寫技術表或既有 CSV。技術序列與固定版本的限制見[部分日回補 QA](../../06_qa/BALDR_2024_TWSE_PARTIAL_PRICE_RECOVERY_20261113.md)。
@@ -151,6 +155,8 @@ Gate 2 Action Item 狀態由 `EvidenceActionItemLifecycleService` 維護於另�
 Update 頁的 V2.2 weekly collection 人工處置由 `evidence_weekly_review_decision.py` 保存成使用者選取的新 JSON 檔。writer 先唯讀重建 approval packet，前後核 sidecar SHA，要求指定列仍為 pending／reviewable 且沒有既有 review decision；只接受 `reviewed`、`dismissed` 或 `follow_up`。新 artifact 綁定 collection／source hash／期間／sidecar SHA，使用 exclusive create 拒絕覆寫。它不改 sidecar、weekly history、approval projection、scheduler 或正式資料庫；`reviewed` 不代表 Owner projection 或 Gate credit。此處置與前述 Evidence Operations history approval 是不同 artifact 與不同寫入責任。
 
 市場 DB、私人資料、Runtime 與 ML registry 是分開的儲存邊界。Runtime application state 位於 `<OUTPUT_ROOT>/application_state`；ML registry 預設位於 `%LOCALAPPDATA%/baldr/research_state`。私人 store root、mode 與 account identity 由 caller 明示；設定不完整、身份不一致或來源不可用時拒絕 fallback，不由讀取建立目錄或 schema。
+
+儲存維護的唯讀盤點服務保留各明示位置的原路徑，並在讀取磁碟容量時解析位置及其裝置身份，供 UI 合併同磁碟的容量條。明示版本根仍獨立進行有界盤點，根下連結維持略過。
 
 Watchlist、bookmark 與個人 journal 依成對的明示 root／mode 選擇私人路由：兩者都未設定才沿用 `LEGACY_COMPAT`；只缺一項即拒絕。`PERSONAL` 的 read source 與 write target 是同一 store；`LEGACY_READ_ONLY` 沒有 writer target。缺失的 PERSONAL store 視為空，不得 fallback 到 legacy。啟動時不複製資料、不做 migration 或 activation；隔離 converter 先 preview、備份與驗證，再由使用者明確選擇切換或回滾。Watchlist COW 以來源唯讀、marker／lock／receipt 與 source bytes/hash/schema/capacity 核驗保護切換，revision 以 CAS `expected_revision` 防止覆蓋並行更新；任何身份、hash、schema 或容量不明都 fail closed。回滾需停止 target writer 並保留 target 新歷史；不得以來源舊副本覆寫新歷史。Portfolio ledger、Paper、Evidence、Notes 與市場資料各自保留 caller／身份邊界，不因 watchlist route 一併重導。
 

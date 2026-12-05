@@ -29,6 +29,7 @@
 | Recommendation、個股研究與 Research Lab | [推薦與 Research Lab](manuals/RECOMMENDATION_AND_RESEARCH_LAB.md) |
 | 自動讀取每日推薦與查閱上一份名單 | [每日推薦名單](manuals/RECOMMENDATION_AND_RESEARCH_LAB.md#每日推薦名單) |
 | Workbench Advice 載入、空結果與錯誤狀態 | [APPLICATION_MANUAL：決策工作台 Advice 載入狀態](APPLICATION_MANUAL.md#決策工作台-advice-載入狀態) |
+| 今日總覽的策略建議、來源、待辦與診斷分頁 | [今日總覽的來源與進階診斷](APPLICATION_MANUAL.md#今日總覽的來源與進階診斷) |
 | 已保存策略版本、原規則與來源結果（開發分支） | [保存策略版本與來源研究](manuals/RECOMMENDATION_AND_RESEARCH_LAB.md#已保存策略版本與來源研究後續開發分支) |
 | 布林基礎研究、確認日數與訊號保存（開發分支） | [布林基礎突破研究](manuals/RECOMMENDATION_AND_RESEARCH_LAB.md#布林基礎突破研究後續開發分支) |
 | W底確認、頸線突破與當次訊號保存（開發分支） | [W底頸線突破研究](manuals/RECOMMENDATION_AND_RESEARCH_LAB.md#w底頸線突破研究後續開發分支) |

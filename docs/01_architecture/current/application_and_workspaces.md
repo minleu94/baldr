@@ -1,6 +1,6 @@
 # UI 與應用流程
 
-「我的投資」主導覽沿用原工作區路由。持倉管理以原持倉、交易及手動情境元件組成單層頁籤，與 Paper 的帳戶概覽、持倉健康、配置研究、資料核對分開。首頁精確定位在 Portfolio 刷新核對完整來源與唯一部位後才啟用「持倉健康」。自選模式、搜尋與狀態共用同一張候選表，遮罩只依現有來源與同次私人狀態快照。研究時間軸的日期標頭由展示層繪製，保持原紀錄列索引、身份與精確回訪。
+「我的投資」主導覽沿用原工作區路由。持倉管理以原持倉、交易及手動情境元件組成單層頁籤，與 Paper 的帳戶概覽、持倉健康、配置研究、資料稽核分開。概覽的持倉表優先顯示，稽核按來源拆出狀態及原帳務操作。健康待確認篩選只作用於展示列，狀態分布沿完整評估。首頁精確定位在 Portfolio 刷新核對完整來源與唯一部位後才啟用「持倉健康」。自選模式、搜尋與狀態共用同一張候選表，遮罩只依現有來源與同次私人狀態快照。研究時間軸的日期標頭由展示層繪製，保持原紀錄列索引、身份與精確回訪。
 
 個股研究的一般報告可延遲讀取保存推薦來源，正式來源清單由背景 worker 查詢並依目前報告物件核對結果；失敗不視為空清單，重載清除舊快取。保存報告的基本面和籌碼僅顯示原保存投影，不從目前歷史表補資料。一般報告的候補查詢使用報告截止日；缺少已核來源、版本、單位、品質或期間口徑的月營收與財報列只留在原表，不計入圖卡。月營收圖卡以解析器、市場及原件格式核對跨期來源口徑，同報告年增另核對原始快照與期別。MOPS HTML v3 季報只有來源、市場、報表類型、期間基礎相符且期別相鄰才連線。同一期的比率計算仍使用完整版本比對。這些 UI 判定不升格來源或歷史 PIT 資格。
 
@@ -19,6 +19,8 @@
 V2 月營收結果的「開啟一般個股研究」由 view 產生不可變的 `RevenueStockResearchOrigin`，核對原來源、query、page request、page 與 row SHA。Main 只將股票及來源識別映射到原 `ResearchStockContextDTO`，一般報告另讀行情，不攜入月營收 facts 或推定其日期。返回只接受仍在當前已核快照的原頁原列，忙碌或身份改變即拒絕；此短期回返不代替收藏跨程序的磁碟原件核驗。
 
 ## research07操作邊界增量
+
+個股研究頁首及主殼層共用返回路由。Main 按原來源分派回訪，研究時間軸以同次載入的原紀錄身分還原選列，題材成員的捲動還原則在現有版本與成員核對後執行。讀取題材導覽脈絡本身不會覆蓋離開前保存的位置。
 
 V2 後繼 Python 候選以 `ThemeMemberNavigation` 固定已選題材的 snapshot 物件、SHA、成員順序、原選列及 selection revision；Main 核對來源後，Report 的上一檔／下一檔只替換 context 的股票代碼與名稱。行情仍由一般報告 reader 各自讀取，返回不移動原題材選列。換來源、篩選或選列後拒絕沿舊脈絡切股與返回；保存時報告仍不可切股。此接線已通過 QA096 正常 Main 與新程序的成員來回及選列變動拒絕，固定 `2b164aede953` EXE 未含；新 `412ca3e5fe4f` 候選已通過 QA103 包內正常 Main first/fresh，實際接受範圍見 [V2 驗收紀錄](../../06_qa/BALDR_V2_PRODUCT_ACCEPTANCE_20261020.md)。
 
@@ -114,7 +116,7 @@ Daily Decision Desk 的市場資料可見性由 application service 唯讀彙總
 
 Source 候選另有首頁明選 Paper 健康列的同版本導覽：Workbench 將既有 `PositionHealthReadModel` 與唯一 `position_id` 交給 Main，持倉頁先排入下一次刷新，再由自己的 reader 核對完整同版本及該部位，才打開 Paper 持倉健康頁並明選原列。來源變更、失敗或過期回呼不回退手動帳同股；返回「決策工作台」沿既有工作區保留首頁上下文，不自動刷新。這條路徑不建立帳本、不產製評估，也不取代歷史 exact receipt 重開；驗證界線見[QA108／112](../../06_qa/BALDR_THEME_DAILY_QA_20261018.md#首頁-paper-同版本部位導航qa108112)。
 
-Workbench 的策略研究 Advice 以市場資料、保存結果、策略版本與來源證據為輸入，不要求券商／真實帳戶連線或風險預算；持倉與交易由使用者手動記錄。總覽標題後的「今日策略建議」直接呈現既有正式 Advice 與 Professional 研究候選；證據回查仍沿原 Advice DTO／exact source 回呼，其他來源、診斷與技術表格留在預設收合的完整工作台。尚未載入、無符合條件結果與讀取失敗以不同白話狀態呈現；技術狀態碼與原始診斷由使用者展開查看，讀取失敗時先清除舊建議。這是呈現與排錯引導，不改 Advice 資格判斷。可選配置列只在有資料時顯示，Paper account context 只在使用者明確傳入 snapshot 後出現。Portfolio「配置研究封存」的 Paper snapshot 可由使用者明確傳至 Main，Workbench Source 只投影為獨立背景 DTO，並核對 Paper identity、決策日與 available-at 時鐘；日期／時間不符時只保留來源身份和診斷並清空金額與持倉。此 DTO 不進 AdviceComposer、portfolio_result 或 risk budget，是可選研究背景而非策略 Advice 前置條件。詳[Advice 首屏 QA](../../06_qa/BALDR_WORKBENCH_ADVICE_SOURCE_BRIDGE_20261024.md#2026-10-25-workbench-首屏顯示今日策略建議)、[Advice 帳戶背景 QA](../../06_qa/BALDR_WORKBENCH_ADVICE_SOURCE_BRIDGE_20261024.md#2026-10-26-paper-snapshot-明確傳至-workbench-背景顯示)及[Advice 狀態呈現 QA](../../06_qa/BALDR_WORKBENCH_ADVICE_STATE_CLARITY_20261027.md)。
+Workbench 的策略研究 Advice 以市場資料、保存結果、策略版本與來源證據為輸入，不要求券商／真實帳戶連線或風險預算；持倉與交易由使用者手動記錄。總覽首屏顯示摘要，完整的「今日策略建議」位於預設收合的「來源、研究與進階診斷」。展開後可切換策略建議、導覽與來源、待辦與檢視器或系統診斷。四頁共用原 WorkbenchDashboardDTO；證據回查沿原 Advice DTO／exact source 回呼。尚未載入、無符合條件結果與讀取失敗以不同白話狀態呈現；技術狀態碼與原始診斷由使用者展開查看，讀取失敗時先清除舊建議。這是呈現與排錯引導，不改 Advice 資格判斷。可選配置列只在有資料時顯示，Paper account context 只在使用者明確傳入 snapshot 後出現。Portfolio「配置研究封存」的 Paper snapshot 可由使用者明確傳至 Main，Workbench Source 只投影為獨立背景 DTO，並核對 Paper identity、決策日與 available-at 時鐘；日期／時間不符時只保留來源身份和診斷並清空金額與持倉。此 DTO 不進 AdviceComposer、portfolio_result 或 risk budget，是可選研究背景而非策略 Advice 前置條件。詳[Advice 首屏 QA](../../06_qa/BALDR_WORKBENCH_ADVICE_SOURCE_BRIDGE_20261024.md#2026-10-25-workbench-首屏顯示今日策略建議)、[Advice 帳戶背景 QA](../../06_qa/BALDR_WORKBENCH_ADVICE_SOURCE_BRIDGE_20261024.md#2026-10-26-paper-snapshot-明確傳至-workbench-背景顯示)及[Advice 狀態呈現 QA](../../06_qa/BALDR_WORKBENCH_ADVICE_STATE_CLARITY_20261027.md)。
 
 AdviceComposer 另從同一保存結果 read model 投影逐股票篩選、Why Not 與流動性列到 Advice DTO；只採完全相同的 `stock_code`，不把排除股票的理由串到另一個建議。Workbench 選列後獨立顯示這些來源證據。Advice DTO 另以 optional 欄位沿用同筆保存列的規則分數、分數百分位與母體日期／大小、產業及行情值；百分位母體未提供時維持未知。卡片只作中性百分位描述，不將規則分數映射成信心或勝率。重複出現的共用限制集中在 Advice 區塊，原始逐股理由、限制與證據仍留在 DTO／展開詳情。沒有同股資料時明示未提供，不代表無反證或無風險；這些欄位與證據不參與 Policy、推薦排序或 action 決定，詳[逐股保存證據 QA](../../06_qa/BALDR_WORKBENCH_ADVICE_SOURCE_BRIDGE_20261024.md#2026-10-25-advice-保存結果逐股證據呈現)。
 

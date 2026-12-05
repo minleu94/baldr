@@ -84,6 +84,7 @@ output/pit_snapshots/us_close_clock/
   * TPEx [11387](https://data.gov.tw/dataset/11387) `/tpex_mainboard_margin_balance`（原生單位：`lots` 張數）
   * TPEx [11632](https://data.gov.tw/dataset/11632) `/tpex_margin_sbl`（原生單位：`lots` 張數；僅對應「借券賣出餘額」，不混用借券總餘額）
 * **排程時鐘**：台灣交易日 **18:35（Asia/Taipei）**。
+* **結果判讀**：新快照在 HTTP 回應讀完後記錄 `observed_at`，從該來源全部資料列核對單一 `verified_source_date`。每個來源分列 `matches_snapshot_date`、`lagging`、`ahead` 或 `unverified`。缺日期、日期混雜或無效均保留為 `unverified`。原件均保留現場取得時間。舊快照只有 `sample_source_date`，需核讀原件才能判定完整來源日期。
 * **輸出結構**：
 ```text
 output/pit_snapshots/credit_sbl/

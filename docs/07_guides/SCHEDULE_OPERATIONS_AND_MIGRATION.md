@@ -1,5 +1,9 @@
 # Windows／Codex 排程運維與搬機指南
 
+信用與估值盤前補試、PIT 盤前、Paper 日報及 Formal input 的原始碼版 wrapper 在主程式前檢查並必要時刷新 repository 的官方年曆快取；刷新失敗仍由各主程式記錄阻擋狀態，不能用舊快取冒充有效。刷新收據位於 `output/v4_ml_forward_scheduler/calendar_cache_refresh/`，新年曆保留實際取得時刻及原始來源 hash。此接線不更改 Windows task 的註冊與時鐘，修復後仍須核對各工作自然執行收據；過期的 Formal runtime config 與其他來源缺口須另行處理。信用舊版補試現明確 blocked，Quick 不再呼叫舊信用擷取器；信用／借券資料改看獨立 OpenAPI 前瞻快照，舊 candidate 的來源用途不因日期齊全而接受。
+
+Formal runtime 候選續期的日期範圍最多到該年度 12/31；下一年度需另以官方雙市場原件續接。若 TWSE OpenAPI 回傳非查詢年度，改查指定年度 RWD 並保存實際原件及核驗年份，不以不同年份回應代用。2026-12-03 實際建立 12/04 候選設定；候選建成不代表五個下游工作自然成功或取得正式資格。
+
 Paper 狀態移機可用 `scripts/scheduled/run_paper_portfolio_daily_isolated.py --verify-scope-relocation` 檢查 F: 來源。驗證先固定唯讀 SQLite 快照，再比對市場主檔、journal 與 WAL 的內容指紋。SQLite 開啟時可能建立空 WAL 與 SHM 作讀取協調。若指紋仍有差異，查核同時執行的市場更新並保留原收據；`verified_read_only_relocation_inputs` 只確認來源核對，排程啟用及自然執行各有獨立收據。
 
 ## Direct 昂貴重跑暫停（2026-10-14）
@@ -12,6 +16,8 @@ Paper 狀態移機可用 `scripts/scheduled/run_paper_portfolio_daily_isolated.p
 
 10/22 的新自然結果與修訂 custody／Formal 終態增量見 [Track B 觀測](../06_qa/BALDR_TRACK_B_DATA_OPERATIONS_20261022.md)：21項XML無差異，Direct保持停用；Freshness／Evidence終態已自然產生，但Quick仍有新修訂身份失敗，不能沿用昨日修復便宣稱恢復。51份Codex設定與既有after全bytes hash一致；匹配Baldr／repo／資料根者48份（含2 ACTIVE），其他設定亦未改。沒有新增heartbeat或第二個producer。
 repo 靜態期望 inventory 為24個具名 Windows task；2026-10-21主機讀回曾為21/21，2026-11-20當次讀回曾為23項，不能把靜態增加推定成目前主機已註冊24項。`baldr-ml-direct-chain-maintainer`、`baldr-decision-evidence-capture-daily`、`baldr-forward-outcomes-daily` 預期維持停用，不可因 inventory 數量推定應啟用。逐機實際 Enabled、LastRun、NextRun 與 DST／時區讀回仍須以該機唯讀稽核為準；未取得可核的執行用量時，記為 `UNOBSERVABLE`，不可推定為零或已完成。
+
+2026-12-03 本機已讀回清冊 24 項。Decision Evidence capture 曾偏離停用政策，已恢復停用並讀回確認。現有 17 項啟用、7 項停用。保留既有研究快照與事件收據，查核異動來源和下游消費範圍，詳見[排程復原追蹤](BALDR_SCHEDULED_AUDIT_RUNBOOK.md#2026-12-03-排程復原追蹤)。
 
 `scripts/audit_daily_operations.py <manifest> --snapshot-sha256 <外部固定SHA-256> --receipt-root <收據根目錄>` 是每日六狀態觀察 CLI。它只對雜湊固定的 manifest 和有界收據唯讀分類，狀態為 `HEALTHY`、`DEGRADED`、`BLOCKED_SOURCE`、`STALE`、`EXECUTION_FAILED`、`UNKNOWN`；沒有可驗證輸入時維持 `UNKNOWN`，不代表 task 已缺失或執行成功。CLI 不讀回 Windows task 設定，也不建立排程證據；輸出不能代替 exact task、自然 run、DST／offset 或下游 readback 核對。
 
@@ -47,7 +53,7 @@ Prompt 文字寫著某模型不代表實際 execution model；heartbeat 對話 m
 | 完整 Task ID | 預期 trigger／timezone | canonical wrapper | Lane／用途 |
 |---|---:|---|---|
 | `baldr-data-update-quick-daily` | DAILY 20:20 +08:00 · Asia/Taipei | `scripts/scheduled/run_daily_data_update_quick.cmd` | Quick 行情與 SQLite 增量、近期研究資料 child |
-| `baldr-credit-candidate-preopen-retry` | DAILY 07:45 +08:00 · Asia/Taipei | `scripts/scheduled/run_credit_preopen_retry.cmd` | 只補最近官方交易日缺少的雙市場信用交易 candidate；已齊不連網 |
+| `baldr-credit-candidate-preopen-retry` | DAILY 07:45 +08:00 · Asia/Taipei | `scripts/scheduled/run_credit_preopen_retry.cmd` | 舊信用網頁來源停用；保留 blocked 收據，改看獨立 OpenAPI 前瞻快照 |
 | `baldr-valuation-preopen-retry` | DAILY 07:50 +08:00 · Asia/Taipei | `scripts/scheduled/run_valuation_preopen_retry.cmd` | 只對前一交易日估值缺口補試；已有同日 coverage 時保持 `already_current` |
 | `baldr-ml-arena-odl-forward-capture` | WEEKLY MON–FRI 17:20 +08:00 · Asia/Taipei | `scripts/scheduled/run_ml_arena_odl_forward_capture.cmd` | ODL 原始來源 candidate capture，不啟動 Colab |
 | `baldr-official-market-events-daily` | DAILY 20:50 +08:00 · Asia/Taipei | `scripts/scheduled/run_official_market_event_backfill.cmd` | 官方事件 append-only 回填 |

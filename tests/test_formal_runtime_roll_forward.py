@@ -460,6 +460,25 @@ def test_calendar_successor_renewal_reuses_durable_link_after_capture(
     assert replay_evidence["chain"][0]["status"] == "successor_link_reused"  # type: ignore[index]
 
 
+def test_calendar_successor_capture_stops_at_year_end(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    anchor = tmp_path / "anchor.json"
+    _write_identity_bundle(anchor, date(2026, 11, 1), date(2026, 12, 1))
+    commands: list[list[str]] = []
+
+    def capture(command: list[str], **_: object) -> SimpleNamespace:
+        commands.append(command)
+        return SimpleNamespace(returncode=2, stdout="", stderr="simulated source failure")
+
+    monkeypatch.setattr(roll.subprocess, "run", capture)
+    with pytest.raises(roll.FormalRuntimeRollForwardError, match="calendar_successor_capture_failed"):
+        roll._renew_calendar_successor(
+            anchor, publication_root=tmp_path,
+            observed=datetime(2026, 12, 2, 14, tzinfo=timezone.utc),
+        )
+    assert commands[0][commands[0].index("--start-date") + 1] == "2026-12-02"
+    assert commands[0][commands[0].index("--end-date") + 1] == "2026-12-31"
+
+
 def test_calendar_successor_real_capture_persist_validator_survives_temp_cleanup(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,

@@ -179,3 +179,30 @@ def test_credit_sbl_snapshot_preserves_units_and_idempotency(tmp_path: Path) -> 
         now_fn=fixed_now,
     )
     assert res_dup["status"] == "IDEMPOTENT_SKIP"
+
+
+def test_credit_sbl_snapshot_marks_lag_and_uses_response_completion_clock(tmp_path: Path) -> None:
+    clock = datetime(2026, 12, 3, 18, 35, tzinfo=TAIPEI_TZ)
+    rows = {
+        TWSE_CREDIT_OPENAPI_URL: [{"股票代號": "2330"}],
+        TPEX_CREDIT_OPENAPI_URL: [{"Date": "1151202"}, {"Date": "1151202"}],
+        TPEX_SBL_OPENAPI_URL: [{"Date": "1151203"}, {"Date": "1151202"}],
+    }
+
+    def fetch(url: str, _timeout: int) -> bytes:
+        nonlocal clock
+        clock += timedelta(seconds=3)
+        return json.dumps(rows[url]).encode()
+
+    result = capture_credit_sbl_snapshot(
+        snapshot_date="2026-12-03", output_root=tmp_path, fetcher=fetch, now_fn=lambda: clock,
+    )
+    daily = json.loads(Path(result["daily_path"]).read_text(encoding="utf-8"))
+    twse, margin, sbl = daily["sources"]
+    assert twse["observed_at"] == "2026-12-03T18:35:03+08:00"
+    assert margin["observed_at"] == "2026-12-03T18:35:06+08:00"
+    assert margin["verified_source_date"] == "2026-12-02"
+    assert margin["source_period_status"] == "lagging"
+    assert twse["verified_source_date"] is None
+    assert sbl["verified_source_date"] is None
+    assert twse["source_period_status"] == sbl["source_period_status"] == "unverified"

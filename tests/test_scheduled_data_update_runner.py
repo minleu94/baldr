@@ -1128,8 +1128,8 @@ def test_quick_update_can_skip_candidate_without_resolving_configured_path(
 @pytest.mark.parametrize(
     ("run_date", "expected_sources", "include_tdcc"),
     [
-        (date(2026, 7, 3), ("institutional", "credit"), False),
-        (date(2026, 7, 6), ("institutional", "credit", "tdcc"), True),
+        (date(2026, 7, 3), ("institutional",), False),
+        (date(2026, 7, 6), ("institutional", "tdcc"), True),
     ],
 )
 def test_quick_update_reports_candidate_step_when_candidate_path_is_configured(

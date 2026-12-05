@@ -6,6 +6,7 @@ import pytest
 
 from scripts.scheduled.run_scheduled_recommendation_snapshot import (
     _observe_quick_source_bundle_before_invocation,
+    _quick_bundle_current_universe,
     _verify_quick_bundle_consumed_by_recommendation,
 )
 
@@ -63,6 +64,33 @@ def test_missing_bundle_is_explicitly_unknown(monkeypatch, tmp_path: Path):
     )
     assert observed["status"] == "unknown" and observed["reason"] == "bundle_missing"
     assert observed["source_consumption_proven"] is False
+
+
+def test_universe_uses_only_pinned_same_day_two_market_rows(monkeypatch, tmp_path: Path):
+    import data_module.daily_price_source_bundle as source
+
+    observation = {
+        "status": "ready", "source_date": "20261202", "quick_run_id": "run",
+        "bundle_schema_version": source.BUNDLE_SCHEMA,
+        "reference": {"relative_path": "runs/example.json", "sha256": "sha256:" + "a" * 64},
+    }
+    rows = {
+        "twse.mi_index.daily_price": [
+            {"source_date": "20261202", "stock_code": "2330"},
+            {"source_date": "20261201", "stock_code": "0053"},
+        ],
+        "tpex.daily_close_quotes": [{"source_date": "2026-12-02", "stock_code": "6488"}],
+    }
+    def load(**kwargs):
+        return {"status": "captured", "reference": kwargs["descriptor"]["reference"],
+                "latest_common_source_date": "20261202", "publication_rows_by_source": rows}
+    monkeypatch.setattr(source, "load_daily_price_source_bundle", load)
+    args = dict(observation=observation, output_root=tmp_path, data_root=tmp_path,
+                database_path=tmp_path / "db")
+    assert _quick_bundle_current_universe(**args) == ["2330", "6488"]
+    rows["tpex.daily_close_quotes"].append({"source_date": "20261202", "stock_code": "2330"})
+    with pytest.raises(ValueError, match="market_universe_overlaps"):
+        _quick_bundle_current_universe(**args)
 
 
 def test_bundle_missing_any_required_market_or_index_source_fails_closed(monkeypatch, tmp_path: Path):

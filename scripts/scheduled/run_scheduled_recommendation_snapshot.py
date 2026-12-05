@@ -254,6 +254,47 @@ def _observe_quick_source_bundle_before_invocation(
         return {**result, "reason": f"bundle_observation_failed:{type(error).__name__}"}
 
 
+def _quick_bundle_current_universe(
+    *, observation: Mapping[str, Any], output_root: Path, data_root: Path,
+    database_path: Path,
+) -> list[str]:
+    """只以執行前固定且同一資料日的兩市報價列建立推薦母體。"""
+    from data_module.daily_price_source_bundle import BUNDLE_SCHEMA, load_daily_price_source_bundle
+
+    if observation.get("status") != "ready" or observation.get("bundle_schema_version") != BUNDLE_SCHEMA:
+        raise ValueError("quick_bundle_preflight_not_ready")
+    source_day = str(observation.get("source_date") or "")
+    descriptor = {
+        "status": "captured", "schema_version": BUNDLE_SCHEMA,
+        "quick_run_id": observation.get("quick_run_id"),
+        "reference": dict(observation.get("reference") or {}),
+    }
+    loaded = load_daily_price_source_bundle(
+        output_root=output_root, data_root=data_root, database_path=database_path,
+        descriptor=descriptor,
+    )
+    if (loaded.get("status") != "captured" or loaded.get("reference") != descriptor["reference"]
+            or loaded.get("latest_common_source_date") != source_day):
+        raise ValueError("pinned_quick_bundle_readback_failed")
+    rows = loaded.get("publication_rows_by_source")
+    if not isinstance(rows, Mapping):
+        raise ValueError("pinned_quick_bundle_publication_projection_missing")
+    markets: list[set[str]] = []
+    for source in ("twse.mi_index.daily_price", "tpex.daily_close_quotes"):
+        source_rows = rows.get(source)
+        if not isinstance(source_rows, list):
+            raise ValueError("pinned_quick_bundle_two_market_rows_missing")
+        codes = [str(row.get("stock_code") or "").strip() for row in source_rows
+                 if isinstance(row, Mapping)
+                 and str(row.get("source_date", "")).replace("-", "").replace("/", "") == source_day]
+        if not codes or any(not code for code in codes) or len(codes) != len(set(codes)):
+            raise ValueError("quick_bundle_market_universe_invalid")
+        markets.append(set(codes))
+    if markets[0] & markets[1]:
+        raise ValueError("quick_bundle_market_universe_overlaps")
+    return sorted(markets[0] | markets[1])
+
+
 def _verify_quick_bundle_consumed_by_recommendation(
     *,
     observation: Mapping[str, Any],
@@ -1962,10 +2003,16 @@ def main(argv: list[str] | None = None) -> int:
             ),
             regime_service=RegimeService(config, use_persistent_history=True),
         )
+        current_universe = _quick_bundle_current_universe(
+            observation=payload["quick_bundle_observation"],
+            output_root=current_fundamental_source_root, data_root=data_root,
+            database_path=Path(config.db_file),
+        )
         execution = service.execute_recommendation(
             runtime_config=runtime_config,
             max_stocks=args.max_stocks,
             top_n=args.top_n,
+            universe=current_universe,
             request_config_snapshot=request_config_snapshot,
             postprocess_callback=_build_scheduled_postprocess_callback(
                 caller_config=recommendation_config,

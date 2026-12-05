@@ -277,7 +277,8 @@ def test_phase3c_freshness_reads_explicit_candidate_db_with_market_coverage(
         item for item in statuses if item["source_id"] == "credit_transactions"
     )
     assert institutional["freshness_status"] == "current"
-    assert credit["freshness_status"] == "current"
+    assert credit["freshness_status"] == "partial"
+    assert "source use is not accepted" in credit["reason"]
     assert institutional["candidate_only"] is True
     assert credit["candidate_only"] is True
     assert credit["frequency"] == "daily candidate source"
@@ -335,7 +336,7 @@ def test_phase3c_credit_freshness_accepts_one_registered_tpex_route_version(
         if item["source_id"] == "credit_transactions"
     )
 
-    assert status["freshness_status"] == "current"
+    assert status["freshness_status"] == "partial"
     assert status["coverage"]["observed_source_versions"] == [
         "tpex-mainboard-margin-openapi.v1",
         "twse-official-MI_MARGN",

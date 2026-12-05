@@ -29,6 +29,9 @@ if not defined FORMAL_DAILY_PAPER_TRADE_LEDGER_DB set "FORMAL_DAILY_PAPER_TRADE_
 set "PYTHONUTF8=1"
 set "PYTHONIOENCODING=utf-8"
 
+rem 防止盤前年曆刷新失敗後，本工作只讀到過期快取。
+"%PYTHON%" "%REPO_ROOT%\scripts\scheduled\run_official_calendar_cache_refresh_daily.py" --cache-root "%REPO_ROOT%\output\paper_execution_eod_replay\calendar_cache" --status-root "%REPO_ROOT%\output\v4_ml_forward_scheduler\calendar_cache_refresh"
+
 rem 來源路徑只在 Windows 使用者環境設定一次；缺件由 Python 入口寫入
 rem durable latest_status.json 並以非零狀態結束，不會靜默略過。
 "%PYTHON%" "%REPO_ROOT%\scripts\scheduled\run_formal_input_producer_daily.py"

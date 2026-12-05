@@ -1,7 +1,6 @@
-"""盤前只補最近官方交易日尚缺的信用交易 candidate，不寫正式行情庫。"""
+"""盤前保留信用 candidate 診斷；舊歷史網頁補試已停用。"""
 from __future__ import annotations
 
-from dataclasses import asdict, is_dataclass
 from datetime import datetime, timezone
 import json
 import os
@@ -18,7 +17,7 @@ if str(ROOT) not in sys.path:
 
 from data_module.official_trading_calendar import OfficialTradingCalendar
 from data_module.phase3c_backfill_runner import (
-    APPLY_CONFIRM_TOKEN, configured_candidate_db_path, validate_candidate_working_copy_path,
+    configured_candidate_db_path, validate_candidate_working_copy_path,
 )
 from scripts.update_phase3c_candidates import update_phase3c_candidates_range
 
@@ -79,19 +78,11 @@ def _run_once(*, observed: datetime, data_root: Path, candidate_path: Path,
                             "formal_db_written": False, "broker_execution": False,
                             "historical_pit": False}
     if complete:
-        return {**base, "status": "already_current", "reason": reason, "network_attempted": False}
-    result = updater(start_date=target, end_date=target, dry_run=False, db_path=str(candidate),
-                     sources=("credit",), rate_limit_seconds=0, allow_online_calendar_probe=False,
-                     include_latest_tdcc_snapshot=False, confirm_token=APPLY_CONFIRM_TOKEN,
-                     calendar=calendar)
-    summary = result.get("summary")
-    summary_value = asdict(summary) if is_dataclass(summary) else summary
-    verified, after_reason = _candidate_period(candidate, target)
-    if result.get("success") is not True or not verified:
-        return {**base, "status": "blocked", "reason": after_reason,
-                "network_attempted": True, "summary": summary_value}
-    return {**base, "status": "captured", "reason": after_reason,
-            "network_attempted": True, "summary": summary_value}
+        return {**base, "status": "blocked", "reason": "legacy_credit_source_not_accepted",
+                "existing_candidate_diagnostic": reason, "network_attempted": False}
+    # Owner 已改採每日開放資料快照；舊 updater 會呼叫未授權的歷史網頁。
+    return {**base, "status": "blocked", "reason": "legacy_credit_retry_disabled_use_forward_openapi_snapshot",
+            "existing_candidate_diagnostic": reason, "network_attempted": False}
 
 
 def main() -> int:

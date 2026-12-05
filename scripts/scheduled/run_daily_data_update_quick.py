@@ -1939,9 +1939,9 @@ def main(argv: list[str] | None = None) -> int:
                     start_date=start_date,
                     end_date=end_date,
                     sources=(
-                        ("institutional", "credit", "tdcc")
+                        ("institutional", "tdcc")
                         if tdcc_refresh_due
-                        else ("institutional", "credit")
+                        else ("institutional",)
                     ),
                     include_latest_tdcc_snapshot=tdcc_refresh_due,
                     allow_online_calendar_probe=allow_calendar_online_probe,

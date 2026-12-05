@@ -1737,6 +1737,9 @@ def _phase3c_candidate_statuses(
                     freshness_status = "stale"
                 elif not version_coverage_complete or duplicate_key_count:
                     freshness_status = "partial"
+                elif source_id == "credit_transactions":
+                    # 舊來源列只能供稽核，不代表 Owner 接受歷史網頁擷取。
+                    freshness_status = "partial"
                 else:
                     freshness_status = "current"
 
@@ -1750,6 +1753,8 @@ def _phase3c_candidate_statuses(
                 reason = "configured candidate DB does not exist"
             elif not exists:
                 reason = "candidate table does not exist"
+            elif source_id == "credit_transactions" and freshness_status == "partial" and version_coverage_complete:
+                reason = "legacy credit candidate source use is not accepted; use forward open-data snapshots"
             elif source_id == "tdcc_shareholding" and freshness_status == "current":
                 reason = "latest completed-week TDCC snapshot is present"
             elif freshness_status == "current":

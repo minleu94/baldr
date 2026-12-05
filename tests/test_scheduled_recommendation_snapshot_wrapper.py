@@ -383,6 +383,11 @@ def _isolate_environment(monkeypatch, tmp_path: Path) -> None:
         "_observe_quick_source_bundle_before_invocation",
         lambda **_: dict(quick_observation),
     )
+    monkeypatch.setattr(
+        run_scheduled_recommendation_snapshot,
+        "_quick_bundle_current_universe",
+        lambda **_: ["2317", "2330"],
+    )
 
     def verify_quick(**kwargs):
         assert kwargs["data_as_of_date"] == "2026-09-21"

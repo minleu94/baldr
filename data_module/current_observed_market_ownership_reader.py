@@ -30,6 +30,16 @@ MAX_TDCC_ARTIFACT_BYTES = 64 * 1024 * 1024
 _SHA256_RE = re.compile(r"(?:sha256:)?[0-9a-f]{64}\Z")
 _OBSERVATION_SCHEMA = "phase3c-canonical-observation.v1"
 _TDCC_SCHEMA = "tdcc-current-ownership-capture.v1"
+# 維運事故的精確來源身份。保留 custody 原件，防止同一批 HTTP 擷取被再封存後輸出。
+_QUARANTINED_CREDIT_OBSERVATION = (
+    "2026-12-02",
+    "sha256:e8199e7f1b0fbe03b2c20f47972dde51da1c6d76d48c9bf9f2f2f90a2f8d8f21",
+)
+_QUARANTINED_CREDIT_CAPTURE_CLOCKS = {
+    "twse-official-MI_MARGN": datetime(2026, 12, 3, 10, 19, 51, 484812, tzinfo=timezone.utc),
+    "tpex-official-margin_bal": datetime(2026, 12, 3, 10, 19, 56, 518019, tzinfo=timezone.utc),
+}
+_CREDIT_QUARANTINE_DIAGNOSTIC = "2026-12-02 信用候選批次隔離：歷史網頁來源用途未核准"
 _SUPPORTED_VERSIONS = {
     "institutional": frozenset({"twse-official-T86", "tpex-official-3itrade"}),
     "credit": frozenset({
@@ -257,6 +267,13 @@ def _verify_flow_observation(
         if version not in versions:
             raise ValueError("normalized row source version is unsupported")
         _row_clock_fields(record, observation_at)
+        if (
+            source == "credit"
+            and day == _QUARANTINED_CREDIT_OBSERVATION[0]
+            and _aware(record["first_observed_at"], name="first_observed_at")
+            == _QUARANTINED_CREDIT_CAPTURE_CLOCKS.get(version)
+        ):
+            raise ValueError(_CREDIT_QUARANTINE_DIAGNOSTIC)
         if source == "institutional":
             fields = _FLOW_FIELDS[source]
             if any(not _is_int(record.get(field)) for field in fields):
@@ -350,6 +367,10 @@ def _read_flow_observation(
                 return None, f"{source} latest same-clock observation group exceeds its bound"
             verified: list[tuple[dict[str, Any] | None, str, datetime]] = []
             for metadata in latest_group:
+                if source == "credit" and (
+                    latest_date, str(metadata["observation_hash"]),
+                ) == _QUARANTINED_CREDIT_OBSERVATION:
+                    return None, _CREDIT_QUARANTINE_DIAGNOSTIC
                 payload_row = conn.execute(
                     "SELECT canonical_payload_json FROM phase3c_source_observations WHERE rowid=?",
                     (metadata["observation_rowid"],),
@@ -663,6 +684,7 @@ def read_current_observed_market_ownership(
     candidate_db_file: Path | str | None,
     capture_root: Path | str | None,
     readback_clock: Callable[[], datetime] | None = None,
+    include_tdcc: bool = True,
 ) -> CurrentOwnershipReadResult:
     """Read candidate observations for one current report invocation only.
 
@@ -690,12 +712,13 @@ def read_current_observed_market_ownership(
             observations[source] = value
         if diagnostic:
             diagnostics[source] = diagnostic
-    value, diagnostic = _read_tdcc(
-        root_path, stock_code=code, cutoff=cutoff, earliest_clock=observed_at,
-        readback_clock=readback_clock or (lambda: datetime.now(timezone.utc)),
-    )
-    if value is not None:
-        observations["tdcc"] = value
-    if diagnostic:
-        diagnostics["tdcc"] = diagnostic
+    if include_tdcc:
+        value, diagnostic = _read_tdcc(
+            root_path, stock_code=code, cutoff=cutoff, earliest_clock=observed_at,
+            readback_clock=readback_clock or (lambda: datetime.now(timezone.utc)),
+        )
+        if value is not None:
+            observations["tdcc"] = value
+        if diagnostic:
+            diagnostics["tdcc"] = diagnostic
     return CurrentOwnershipReadResult(observations=observations, diagnostics=diagnostics)

@@ -9,7 +9,7 @@
 from __future__ import annotations
 
 import argparse
-from datetime import datetime, time, timedelta, timezone
+from datetime import date, datetime, time, timedelta, timezone
 from decimal import Decimal, InvalidOperation
 import hashlib
 import json
@@ -442,6 +442,20 @@ def capture_us_close_clock_snapshot(
     }
 
 
+def _credit_source_date(rows: list[dict[str, Any]]) -> date | None:
+    dates: set[date] = set()
+    for row in rows:
+        value = str(row.get("Date") or row.get("日期") or row.get("資料日期") or "").strip()
+        try:
+            if len(value) == 7 and value.isascii() and value.isdigit():
+                dates.add(date(1911 + int(value[:3]), int(value[3:5]), int(value[5:])))
+            else:
+                dates.add(date.fromisoformat(value))
+        except ValueError:
+            return None
+    return next(iter(dates)) if len(dates) == 1 else None
+
+
 def capture_credit_sbl_snapshot(
     *,
     snapshot_date: str,
@@ -450,6 +464,9 @@ def capture_credit_sbl_snapshot(
     now_fn: Callable[[], datetime] = _taipei_now,
 ) -> dict[str, Any]:
     """擷取政府開放資料免費 OpenAPI 之信用交易與借券賣出餘額現況快照（僅前瞻累積）。"""
+    snapshot_day = date.fromisoformat(snapshot_date)
+    if snapshot_day.isoformat() != snapshot_date:
+        raise ValueError("snapshot_date 必須為 YYYY-MM-DD")
     track_dir = output_root / "credit_sbl"
     raw_dir = track_dir / "raw" / snapshot_date
     daily_path = track_dir / "daily" / f"credit_sbl_snapshot_{snapshot_date.replace('-', '')}.json"
@@ -487,24 +504,38 @@ def capture_credit_sbl_snapshot(
 
     pins: list[dict[str, Any]] = []
     for spec in sources:
-        observed_at = now_fn().astimezone(TAIPEI_TZ).isoformat()
         raw_bytes = fetcher(spec["url"], DEFAULT_TIMEOUT_SECONDS)
+        completed = now_fn()
+        if completed.tzinfo is None or completed.utcoffset() is None:
+            raise ValueError("信用快照取得時間須帶時區")
+        observed_at = completed.astimezone(TAIPEI_TZ).isoformat()
         raw_sha = _sha256_bytes(raw_bytes)
         raw_file = raw_dir / f"{spec['source_key']}_{raw_sha[:16]}.json"
         _write_create_only_or_verify(raw_file, raw_bytes)
         parsed = json.loads(raw_bytes.decode("utf-8"))
-        row_count = len(parsed) if isinstance(parsed, list) else 0
-        sample_date = None
-        if isinstance(parsed, list) and parsed and isinstance(parsed[0], dict):
-            sample_date = parsed[0].get("Date") or parsed[0].get("日期") or parsed[0].get("資料日期")
+        if not isinstance(parsed, list) or not parsed or not all(isinstance(row, dict) for row in parsed):
+            raise ValueError(f"信用快照來源無有效資料列：{spec['source_key']}")
+        first = parsed[0]
+        sample_date = first.get("Date") or first.get("日期") or first.get("資料日期")
+        source_day = _credit_source_date(parsed)
+        if source_day is None:
+            period_status = "unverified"
+        elif source_day < snapshot_day:
+            period_status = "lagging"
+        elif source_day > snapshot_day:
+            period_status = "ahead"
+        else:
+            period_status = "matches_snapshot_date"
         pins.append(
             {
                 **spec,
                 "observed_at": observed_at,
                 "raw_file": str(raw_file.relative_to(track_dir)),
                 "raw_sha256": raw_sha,
-                "row_count": row_count,
+                "row_count": len(parsed),
                 "sample_source_date": sample_date,
+                "verified_source_date": source_day.isoformat() if source_day else None,
+                "source_period_status": period_status,
             }
         )
 
@@ -551,6 +582,7 @@ def capture_credit_sbl_snapshot(
         "snapshot_date": snapshot_date,
         "daily_path": str(daily_path),
         "total_rows": payload["total_rows"],
+        "source_period_statuses": {pin["source_key"]: pin["source_period_status"] for pin in pins},
     }
 
 

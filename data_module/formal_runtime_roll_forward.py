@@ -572,7 +572,11 @@ def _renew_calendar_successor(
     if not isinstance(source_end, date):
         raise FormalRuntimeRollForwardError("calendar_successor_range_invalid")
     requested_start = source_end + timedelta(days=1)
-    requested_end = requested_start + timedelta(days=CALENDAR_RENEWAL_DAYS - 1)
+    # 不要求尚未發布的下一年度年曆；跨年後再由後繼鏈單獨續接。
+    requested_end = min(
+        requested_start + timedelta(days=CALENDAR_RENEWAL_DAYS - 1),
+        date(requested_start.year, 12, 31),
+    )
     if not observed.tzinfo or observed.utcoffset() is None:
         raise FormalRuntimeRollForwardError("observed_requires_timezone")
 

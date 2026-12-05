@@ -15,6 +15,9 @@ set "REPO_PAPER_OPERATION_ROOT=%REPO_ROOT%\output\paper_execution_eod_replay"
 set "REPO_PAPER_STATE_DB=%REPO_PAPER_OPERATION_ROOT%\paper_portfolio\paper_portfolio.sqlite"
 set "PAPER_EXECUTION_LEDGER_DB=%REPO_PAPER_OPERATION_ROOT%\paper_trade_ledger.sqlite"
 
+rem 年曆過期時先嘗試刷新；失敗仍由 Paper 主程序產出明確狀態。
+"%PYTHON%" "%REPO_ROOT%\scripts\scheduled\run_official_calendar_cache_refresh_daily.py" --cache-root "%REPO_ROOT%\output\paper_execution_eod_replay\calendar_cache" --status-root "%REPO_ROOT%\output\v4_ml_forward_scheduler\calendar_cache_refresh"
+
 rem 先建立／確認本日台北 08:30 preopen snapshot。adapter 首次執行只將
 rem D snapshot 以 read-only consistent backup seed 到 repository；EOD replay
 rem 與 Formal 後續只讀這份 repository state，不覆寫 D snapshot。

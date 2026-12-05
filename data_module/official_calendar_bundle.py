@@ -33,6 +33,9 @@ OFFICIAL_CALENDAR_BUNDLE_SCHEMA_VERSION = "official-trading-calendar-bundle.v1"
 TWSE_HOLIDAY_SCHEDULE_URL = (
     "https://openapi.twse.com.tw/v1/holidaySchedule/holidaySchedule"
 )
+TWSE_RWD_HOLIDAY_SCHEDULE_URL = (
+    "https://www.twse.com.tw/rwd/zh/holidaySchedule/holidaySchedule"
+)
 TPEX_MARKET_CALENDAR_URL = "https://info.tpex.org.tw/api/mktCalendar"
 TPEX_ANNUAL_TRADING_DATE_URL = "https://www.tpex.org.tw/www/zh-tw/bulletin/tradingDate"
 MAX_CAPTURE_DAYS = 93
@@ -462,9 +465,11 @@ def fetch_network_responses(
         roc_year = year - 1911
         if roc_year <= 0:
             raise OfficialCalendarBundleError(f"invalid TWSE year: {year}")
+        endpoint = TWSE_HOLIDAY_SCHEDULE_URL
+        params = {"queryYear": str(roc_year)}
         response = request_fn(
-            TWSE_HOLIDAY_SCHEDULE_URL,
-            params={"queryYear": str(roc_year)},
+            endpoint,
+            params=params,
             timeout_seconds=10,
             max_attempts=1,
         )
@@ -472,20 +477,32 @@ def fetch_network_responses(
         raw = _response_bytes(response, payload)
         parsed_year, _ = _parse_twse_schedule(payload)
         if parsed_year != year:
-            raise OfficialCalendarBundleError(
-                f"TWSE response year mismatch: {year} != {parsed_year}"
+            # OpenAPI 可能忽略 queryYear，改用官方指定年度 RWD，仍核原始回應。
+            endpoint = TWSE_RWD_HOLIDAY_SCHEDULE_URL
+            params = {"date": f"{year}0101", "response": "json"}
+            response = request_fn(
+                endpoint, params=params, timeout_seconds=10, max_attempts=1,
             )
+            payload = _response_json(response, f"TWSE RWD {year}")
+            raw = _response_bytes(response, payload)
+            parsed_year, _ = _parse_twse_schedule(payload)
+            if parsed_year != year:
+                raise OfficialCalendarBundleError(
+                    f"TWSE response year mismatch: {year} != {parsed_year}"
+                )
+        from urllib.parse import urlencode
+        source_url = f"{endpoint}?{urlencode(params)}"
         twse[year] = CapturedCalendarResponse(
             kind="twse",
             key=str(year),
-            source=f"{TWSE_HOLIDAY_SCHEDULE_URL}?queryYear={roc_year}",
+            source=source_url,
             source_hash=hash_response_bytes(raw),
             payload=payload,
             raw_bytes=raw,
             metadata=_response_metadata(
                 response,
-                source=f"{TWSE_HOLIDAY_SCHEDULE_URL}?queryYear={roc_year}",
-                params={"queryYear": str(roc_year)},
+                source=source_url,
+                params=params,
             ),
         )
 
@@ -548,6 +565,20 @@ def _validate_response(
 
 
 def _parse_twse_schedule(payload: object) -> tuple[int, dict[date, bool]]:
+    if isinstance(payload, Mapping):
+        from data_module.official_trading_calendar_cache import (
+            OfficialCalendarCacheError, parse_twse_annual_schedule,
+        )
+
+        year = payload.get("queryYear")
+        if type(year) is not int:
+            raise OfficialCalendarBundleError("TWSE RWD queryYear must be an integer")
+        try:
+            return year, parse_twse_annual_schedule(
+                payload, expected_year=year, endpoint=TWSE_RWD_HOLIDAY_SCHEDULE_URL,
+            )
+        except OfficialCalendarCacheError as error:
+            raise OfficialCalendarBundleError(f"invalid TWSE RWD schedule: {error}") from error
     if not isinstance(payload, list) or not payload:
         raise OfficialCalendarBundleError(
             "TWSE holidaySchedule payload must be a non-empty array"

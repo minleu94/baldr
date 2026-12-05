@@ -16,6 +16,9 @@ if not defined PIT_TAXONOMY_SOURCE_CONFIG set "PIT_TAXONOMY_SOURCE_CONFIG=%SCRIP
 set "PYTHONUTF8=1"
 set "PYTHONIOENCODING=utf-8"
 
+rem 盤前共用年曆到期時先刷新；主程序仍負責保留自己的阻擋收據。
+"%PYTHON%" "%REPO_ROOT%\scripts\scheduled\run_official_calendar_cache_refresh_daily.py" --cache-root "%REPO_ROOT%\output\paper_execution_eod_replay\calendar_cache" --status-root "%REPO_ROOT%\output\v4_ml_forward_scheduler\calendar_cache_refresh"
+
 rem 此 task 必須在台北 08:30 前執行；Python 入口會以真實 clock
 rem 與每個 response completion timestamp fail closed，不能用日期覆寫。
 rem 同一盤前 task 先準備當日 Rule machine source bundle；若 Rule source

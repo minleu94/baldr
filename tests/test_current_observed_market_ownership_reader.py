@@ -463,6 +463,48 @@ def test_phase3c_rejects_future_or_naive_observation_clocks(tmp_path: Path) -> N
         _read(candidate_db=db, observed_at=datetime(2026, 10, 5, 2, 0))
 
 
+@pytest.mark.parametrize("observation_hash", [
+    "sha256:e8199e7f1b0fbe03b2c20f47972dde51da1c6d76d48c9bf9f2f2f90a2f8d8f21",
+    None,
+])
+def test_current_report_rejects_quarantined_credit_even_if_resealed(
+    tmp_path: Path, observation_hash: str | None,
+) -> None:
+    db = tmp_path / "credit.db"
+    conn = _create_flow_db(db, ("credit", "institutional"))
+    day = "2026-12-02"
+    observed_at = "2026-12-03T10:19:56.524021+00:00"
+    credit_rows = [
+        _flow_row(
+            "credit", stock_code="2330", decision_date=day, value=9,
+            source_version="twse-official-MI_MARGN",
+            available_at="2026-12-03T10:19:51.484812+00:00",
+        ),
+        _flow_row(
+            "credit", stock_code="6488", decision_date=day, value=4,
+            source_version="tpex-official-margin_bal",
+            available_at="2026-12-03T10:19:56.518019+00:00",
+        ),
+    ]
+    _insert_candidate_rows(conn, "credit", credit_rows)
+    _insert_observation(conn, "credit", credit_rows, observed_at, observation_hash=observation_hash)
+    institutional_rows = [_flow_row(
+        "institutional", stock_code="2330", decision_date=day, value=2,
+        source_version="twse-official-T86",
+    )]
+    _insert_candidate_rows(conn, "institutional", institutional_rows)
+    _insert_observation(conn, "institutional", institutional_rows, observed_at)
+    conn.commit()
+    conn.close()
+
+    result = _read(
+        candidate_db=db, cutoff=date(2026, 12, 3),
+        observed_at=datetime(2026, 12, 3, 11, tzinfo=timezone.utc),
+    )
+    assert set(result.observations) == {"institutional"}
+    assert "歷史網頁來源用途未核准" in result.diagnostics["credit"]
+
+
 def test_credit_source_versions_keep_their_actual_units_and_zero_values(tmp_path: Path) -> None:
     db = tmp_path / "credit.db"
     conn = _create_flow_db(db, ("credit",))

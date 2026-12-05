@@ -166,6 +166,31 @@ def test_network_fetch_is_bounded_and_hashes_response() -> None:
     }
 
 
+def test_wrong_openapi_year_uses_verified_rwd_raw_bytes() -> None:
+    calls: list[tuple[str, dict[str, str]]] = []
+    rwd = {"stat": "OK", "queryYear": 2026, "fields": ["日期", "名稱", "說明"],
+           "total": 1, "data": [["2026-01-01", "開國紀念日", "放假"]]}
+    rwd_raw = json.dumps(rwd, ensure_ascii=False).encode("utf-8")
+
+    def request(url: str, *, params: dict[str, str], **_: object) -> SimpleNamespace:
+        calls.append((url, params))
+        if "openapi.twse" in url:
+            return SimpleNamespace(json=lambda: [{"Date": "1160101", "Name": "假日"}], content=b"wrong-year")
+        return SimpleNamespace(json=lambda: rwd, content=rwd_raw)
+
+    twse, _ = fetch_network_responses(years={2026}, months=set(), request_fn=request)
+    assert len(calls) == 2
+    assert calls[1][1] == {"date": "20260101", "response": "json"}
+    assert twse[2026].raw_bytes == rwd_raw
+    assert twse[2026].source_hash == hash_response_bytes(rwd_raw)
+    assert twse[2026].source.startswith("https://www.twse.com.tw/rwd/")
+    assert twse[2026].metadata["request_params"] == calls[1][1]  # type: ignore[index]
+
+    rwd["queryYear"] = 2027
+    with pytest.raises(OfficialCalendarBundleError, match="invalid TWSE RWD schedule"):
+        fetch_network_responses(years={2026}, months=set(), request_fn=request)
+
+
 def test_cli_fixture_capture_is_create_only_and_candidate_only(tmp_path: Path) -> None:
     twse_path = tmp_path / "twse.json"
     tpex_path = tmp_path / "tpex.json"

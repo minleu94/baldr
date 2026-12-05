@@ -9,7 +9,7 @@ from unittest.mock import MagicMock
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
-from PySide6.QtWidgets import QApplication, QDialog
+from PySide6.QtWidgets import QApplication, QDialog, QPushButton
 
 from app_module.dtos.portfolio_dtos import PortfolioDTO, PositionDTO
 from app_module.watchlist_review_state import (
@@ -229,7 +229,8 @@ def test_portfolio_weight_chart_shows_largest_gap_insight():
             ("遠岫工業", 1800, None),
         ]
     )
-    assert chart.axis_label.isHidden() is False
+    assert chart.weight_axis.isHidden() is False
+    assert "0%、50%、100%" in chart.weight_axis.accessibleName()
     assert chart.insight_label.isHidden() is False
     assert "青港材料" in chart.insight_label.text()
     assert "6.00 個百分點" in chart.insight_label.text()
@@ -259,14 +260,26 @@ def test_product_watchlist_combines_section_search_and_same_snapshot_status(tmp_
         assert adapter.select_section("candidates")
         application.processEvents()
         assert adapter.section_tabs.count() == 4
+        assert not view.selected_stock_preview_card.isVisible()
+        view.stocks_table.selectRow(1)
+        application.processEvents()
         assert view.selected_stock_preview_card.isVisible()
         assert not view.saved_codes_panel.isVisible()
-        assert view.observation_group.parentWidget() is view.selected_stock_preview_card
-        assert view.candidate_ops_button.menu().actions()[0].text() == "保存為選股清單"
+        observation_button = view.selected_stock_preview_card.findChild(QPushButton, "watchlistOpenObservationButton")
+        assert observation_button is not None and observation_button.isVisible()
+        observation_button.click()
+        observation_dialog = view.findChild(QDialog, "watchlistObservationDialog")
+        assert observation_dialog is not None and observation_dialog.isVisible()
+        assert observation_dialog.isAncestorOf(view.observation_group)
+        observation_dialog.close()
+        assert "整份觀察清單保存為選股清單" in [
+            action.text() for action in view.candidate_ops_button.menu().actions()
+        ]
         view.candidate_search_input.setText("2330")
         view.review_filter_buttons["pending"].click()
         assert [view.stocks_table.isRowHidden(i) for i in range(3)] == [True, False, True]
         assert "3 筆名單列／2 檔不同代號" in view.stats_label.text()
+        assert view.candidate_counts_label.text() == "本頁總數 3／目前可見 1／已選 1"
         assert adapter.select_section("saved_codes")
         assert not view.selected_stock_preview_card.isVisible()
         assert view.saved_codes_panel.isVisible()

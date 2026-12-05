@@ -4,15 +4,18 @@ from __future__ import annotations
 
 import os
 import sys
+from dataclasses import replace
 
 import pytest
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
-from PySide6.QtCore import QCoreApplication, QEvent, Qt
-from PySide6.QtWidgets import QApplication, QPushButton, QToolButton
+from PySide6.QtCore import QCoreApplication, QEvent, QItemSelectionModel, Qt
+from PySide6.QtTest import QTest
+from PySide6.QtWidgets import QApplication, QLabel, QProgressBar, QPushButton, QToolButton
 from shiboken6 import isValid
 
+from app_module.workbench_dtos import WorkbenchChecklistItem
 from ui_qt.views.research_console_view import ResearchConsoleView
 from ui_qt.views.workbench_view import UnifiedDecisionWorkbenchView
 from ui_qt.widgets.recent_research_widget import RecentResearchWidget
@@ -102,14 +105,14 @@ def test_home_is_status_and_next_action_landing_page() -> None:
             view.home_diagnostics_panel
         )
 
-        assert view.guided_home_panel.parentWidget() is view.home_diagnostics_panel.content_widget
+        assert view.guided_home_panel.parentWidget() is view.diagnostics_tabs.widget(1)
         assert view.position_health_panel.parentWidget() is view.home_secondary_panel.content_widget
         assert view.daily_investment_journey_panel.parentWidget() is home
-        assert view.daily_journey_details_panel.parentWidget() is view.home_diagnostics_panel.content_widget
+        assert view.daily_journey_details_panel.parentWidget() is view.diagnostics_tabs.widget(1)
         assert view.daily_saved_result_row.parentWidget() is view.daily_investment_journey_panel
-        assert view.advanced_workbench_panel.parentWidget() is view.home_diagnostics_panel.content_widget
-        assert view.advice_panel.parentWidget() is view.home_diagnostics_panel.content_widget
-        assert view.summary_row.parentWidget() is view.home_diagnostics_panel.content_widget
+        assert view.advanced_workbench_panel.parentWidget() is view.diagnostics_tabs.widget(3)
+        assert view.advice_panel.parentWidget() is view.diagnostics_tabs.widget(0)
+        assert view.summary_row.parentWidget() is view.diagnostics_tabs.widget(2)
         assert view.priority_banner.parentWidget() is view.home_diagnostics_panel.content_widget
         assert view.advice_history_hint.parentWidget() is view.advice_panel
         assert not view.advice_history_hint.isHidden()
@@ -145,6 +148,8 @@ def test_home_is_status_and_next_action_landing_page() -> None:
         assert view.daily_market_footer_label.parentWidget() is market_row
         assert not market_row.isVisible()
         view.home_diagnostics_panel.set_collapsed(False)
+        assert not market_row.isVisible()
+        view.diagnostics_tabs.tabBar().setCurrentIndex(1)
         assert market_row.isVisible()
     finally:
         view.begin_shutdown()
@@ -245,7 +250,7 @@ def test_advanced_action_expands_existing_details_in_place() -> None:
     view = UnifiedDecisionWorkbenchView(auto_refresh=False)
     try:
         content = view.overview_scroll_area.widget()
-        assert view.advanced_workbench_panel.parentWidget() is view.home_diagnostics_panel.content_widget
+        assert view.advanced_workbench_panel.parentWidget() is view.diagnostics_tabs.widget(3)
         assert view.advanced_workbench_panel.is_collapsed()
         view.home_diagnostics_panel.set_collapsed(False)
         view.home_advanced_button.click()
@@ -289,6 +294,200 @@ def test_theme_and_recent_research_stay_in_the_followup_row() -> None:
         assert view.home_followup_layout.indexOf(view.home_recent_panel) == 1
         assert view.daily_candidate_button.styleSheet().find("QPushButton:disabled") >= 0
         assert view.daily_saved_result_button.styleSheet().find("QPushButton:disabled") >= 0
+    finally:
+        view.begin_shutdown()
+        view.close()
+
+
+def test_collapsible_sections_have_guiding_subtitles_badges_and_flow_guide() -> None:
+    application = _app()
+    view = UnifiedDecisionWorkbenchView(auto_refresh=False)
+    view.show()
+    application.processEvents()
+    try:
+        assert view.home_diagnostics_panel.is_collapsed()
+        assert view.home_diagnostics_panel.header_divider.isHidden()
+        assert not view.home_diagnostics_panel.subtitle_label.isHidden()
+        assert "資料來源日期" in view.home_diagnostics_panel.subtitle_label.text()
+        assert not view.home_diagnostics_panel.summary_badge.isHidden()
+
+        assert not view.home_secondary_panel.is_collapsed()
+        assert not view.home_secondary_panel.header_divider.isHidden()
+        assert not view.home_secondary_panel.subtitle_label.isHidden()
+
+        assert not view.advanced_workbench_panel.subtitle_label.isHidden()
+        assert not view.advanced_workbench_panel.summary_badge.isHidden()
+        assert view.diagnostics_tabs.parentWidget() is view.home_diagnostics_panel.content_widget
+
+        view.home_diagnostics_panel.set_collapsed(False)
+        application.processEvents()
+        assert not view.home_diagnostics_panel.header_divider.isHidden()
+        assert view.diagnostics_tabs.isVisible()
+    finally:
+        view.begin_shutdown()
+        view.close()
+
+
+def test_diagnostics_tabs_support_keyboard_and_show_only_the_active_page() -> None:
+    from test_ui_qt_workbench_view import _dashboard_with_replay
+
+    application = _app()
+    view = UnifiedDecisionWorkbenchView(
+        dashboard=_dashboard_with_replay(),
+        auto_refresh=False,
+    )
+    view.resize(800, 680)
+    view.show()
+    application.processEvents()
+    try:
+        queue_bar = view.advanced_queue_tabs.tabBar()
+        assert queue_bar.count() == 3
+        assert "今日待判讀" in queue_bar.tabText(0)
+        assert "背景證據流" in queue_bar.tabText(1)
+        assert "處理佇列" in queue_bar.tabText(2)
+
+        view.home_diagnostics_panel.set_collapsed(False)
+        application.processEvents()
+        bar = view.diagnostics_tabs.tabBar()
+        assert bar.count() == 4
+        assert bar.currentIndex() == 0
+        assert view.advice_panel.isVisible()
+        assert not view.guided_home_panel.isVisible()
+
+        bar.setFocus()
+        QTest.keyClick(bar, Qt.Key_Right)
+        application.processEvents()
+        assert bar.currentIndex() == 1
+        assert view.guided_home_panel.isVisible()
+        assert not view.advice_panel.isVisible()
+        assert not view.advanced_workbench_panel.isVisible()
+
+        QTest.keyClick(bar, Qt.Key_Right)
+        application.processEvents()
+        assert view.summary_blocks["review"].geometry().top() == view.summary_blocks["action"].geometry().top()
+        assert view.review_table.height() < 105
+        view.review_table.selectionModel().setCurrentIndex(
+            view.review_model.index(0, 0), QItemSelectionModel.ClearAndSelect | QItemSelectionModel.Rows,
+        )
+        assert view._selected_detail_item is view.review_model.row_at(0)
+        action = view.summary_blocks["action"]
+        action.setFocus()
+        QTest.keyClick(action, Qt.Key_Space)
+        assert queue_bar.currentIndex() == 2
+
+        warning = view.summary_blocks["warning"]
+        warning.setFocus()
+        QTest.keyClick(warning, Qt.Key_Space)
+        application.processEvents()
+        assert bar.currentIndex() == 3
+        assert not view.advanced_workbench_panel.is_collapsed()
+        assert not view.warnings_collapsible.is_collapsed()
+        assert view.warnings_collapsible.toggle_button.hasFocus()
+    finally:
+        view.begin_shutdown()
+        view.close()
+
+
+def test_diagnostics_progress_counts_and_collapses_only_confirmed_passes() -> None:
+    from test_ui_qt_workbench_candidate_selection import _daily
+    from test_ui_qt_workbench_view import _dashboard_with_replay
+
+    application = _app()
+    dashboard = _dashboard_with_replay()
+    dashboard = replace(
+        dashboard,
+        daily_evidence=replace(
+            _daily(("2330",)), outcome_total=6, outcome_ready=1, outcome_pending=3, outcome_missing=2,
+        ),
+        daily_checklist=tuple(
+            WorkbenchChecklistItem(status, title, status, f"{title}原始摘要")
+            for status, title in (
+                ("done", "已通過"), ("manual_required", "待人工"),
+                ("future_status", "未辨識"), ("blocked", "阻擋"),
+            )
+        ),
+    )
+    view = UnifiedDecisionWorkbenchView(dashboard=dashboard, auto_refresh=False)
+    view.show()
+    try:
+        view.home_advanced_button.click()
+        view.operating_loop_collapsible.set_collapsed(False)
+        view.checklist_collapsible.set_collapsed(False)
+        view.evidence_collapsible.set_collapsed(False)
+        application.processEvents()
+        assert not view.operating_loop_progress_host.isHidden()
+        assert not view.checklist_progress_host.isHidden()
+        assert not view.evidence_quality_bar_host.isHidden()
+        assert "已成熟 1 · 尚待成熟 3 · 缺件 2" in view.evidence_maturity_layout.itemAt(0).widget().text()
+        assert "通過 1 · 待確認 1 · 異常／阻擋 1 · 缺件／未知 1" in (
+            view.checklist_progress_layout.itemAt(0).widget().text()
+        )
+        assert view.checklist_passed_panel.is_collapsed()
+        assert view.checklist_passed_panel.content_layout.count() == 1
+        first_issue = view.checklist_list_layout.itemAt(0).widget()
+        first_issue.clicked.emit(3)
+        assert "阻擋原始摘要" in view.detail_summary_box.text()
+        assert view.detail_panel.isVisible()
+    finally:
+        view.begin_shutdown()
+        view.close()
+
+
+def test_home_reminders_open_waiting_queue_and_stale_warnings_directly() -> None:
+    from test_ui_qt_workbench_view import _dashboard_with_replay
+
+    application = _app()
+    view = UnifiedDecisionWorkbenchView(dashboard=_dashboard_with_replay(), auto_refresh=False)
+    view.resize(1000, 680)
+    view.show()
+    try:
+        review = view.findChild(QPushButton, "workbenchHomeReminder_review")
+        warning = view.findChild(QPushButton, "workbenchHomeReminder_warning")
+        assert review.isVisible() and warning.isVisible()
+        review.click()
+        application.processEvents()
+        assert view.diagnostics_tabs.tabBar().currentIndex() == 2
+        assert view.review_table.isVisible()
+        assert not view.home_diagnostics_panel.is_collapsed()
+        viewport = view.overview_scroll_area.viewport()
+        assert viewport.rect().contains(view.review_table.mapTo(viewport, view.review_table.rect().center()))
+
+        view._display_exception_dashboard("模擬測試資料未更新")
+        view.home_diagnostics_panel.set_collapsed(True)
+        warning.click()
+        application.processEvents()
+        assert view.diagnostics_tabs.tabBar().currentIndex() == 3
+        assert view.warning_list.isVisible()
+        assert viewport.rect().contains(view.warning_list.mapTo(viewport, view.warning_list.rect().topLeft()))
+        assert "工作台來源讀取失敗：模擬測試資料未更新" in view.warning_list.toPlainText()
+        first_group = view.warning_list.layout.itemAt(0).widget()
+        assert first_group.findChild(QLabel).text() == "來源讀取失敗 (1)"
+    finally:
+        view.begin_shutdown()
+        view.close()
+
+
+def test_advice_percentile_and_exact_source_open_the_matching_diagnostics_page() -> None:
+    from test_ui_qt_workbench_candidate_selection import _advice_dashboard, _advice_row, _daily, _view
+
+    application = _app()
+    advice = _advice_dashboard(
+        replace(_advice_row("2330"), total_score="120", score_percentile_bp=8650),
+        replace(_advice_row("2603"), total_score="83"),
+    )
+    view, _ = _view(_daily(("2330", "2603")), advice)
+    view.show()
+    try:
+        view.home_diagnostics_panel.set_collapsed(False)
+        application.processEvents()
+        bars = view.advice_panel.findChildren(QProgressBar, "adviceCandidatePercentileBar")
+        assert [bar.value() for bar in bars] == [8650]
+        view._advice_candidate_card_buttons[0].click()
+        assert view.advice_daily_source_button.isVisible()
+        view.advice_daily_source_button.click()
+        application.processEvents()
+        assert view.diagnostics_tabs.tabBar().currentIndex() == 1
+        assert view.daily_trace_label.isVisible()
     finally:
         view.begin_shutdown()
         view.close()

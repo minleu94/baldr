@@ -41,7 +41,10 @@ from ui_qt.widgets.decision_outcome_journey_widget import (
     DecisionOutcomeJourneyReadPort,
     DecisionOutcomeJourneyWidget,
 )
+from ui_qt.widgets.empty_state_card import EmptyStateCard
 from ui_qt.widgets.layout_helpers import create_more_actions_button, create_scroll_area
+from ui_qt.widgets.page_header import PageHeader
+from ui_qt.widgets.outcomes_stats_panel import OutcomesStatsPanel
 from ui_qt.widgets.research_evidence_comparison_widget import ResearchEvidenceComparisonWidget
 from ui_qt.workers.task_worker import TaskWorker
 
@@ -197,6 +200,13 @@ class ResearchTimelineView(QWidget):
         root.setContentsMargins(8, 6, 8, 6)
         root.setSpacing(6)
 
+        self.page_header = PageHeader(
+            "研究紀錄與覆盤",
+            info_topic="research_timeline",
+            parent=self,
+        )
+        root.addWidget(self.page_header)
+
         controls_group = QGroupBox("查找已保存研究紀錄", self)
         controls_group.setObjectName("researchTimelineSearchControls")
         controls = QGridLayout(controls_group)
@@ -253,6 +263,9 @@ class ResearchTimelineView(QWidget):
         self.status_label.setWordWrap(True)
         root.addWidget(self.status_label)
 
+        self.outcomes_stats_panel = OutcomesStatsPanel(self)
+        root.addWidget(self.outcomes_stats_panel)
+
         self.splitter = QSplitter(Qt.Horizontal, self)
         self.splitter.setObjectName("researchTimelineSplitter")
         entries_panel = QWidget(self.splitter)
@@ -276,6 +289,16 @@ class ResearchTimelineView(QWidget):
         self.entries_table.setColumnWidth(2, 92)
         header.setStretchLastSection(True)
         entries_layout.addWidget(self.entries_table, 1)
+        self.empty_state_card = EmptyStateCard(
+            "尚無符合的研究紀錄",
+            "請調整上方來源或股票篩選條件，或先於選股／回測頁保存研究結論。",
+            action_text="重新讀取",
+            parent=entries_panel,
+        )
+        if self.empty_state_card.action_button is not None:
+            self.empty_state_card.action_button.clicked.connect(self.refresh)
+        self.empty_state_card.hide()
+        entries_layout.addWidget(self.empty_state_card)
         detail = QWidget()
         detail_layout = QVBoxLayout(detail)
         detail_layout.setContentsMargins(6, 0, 0, 0)
@@ -736,6 +759,7 @@ class ResearchTimelineView(QWidget):
         self.entries_table.set_date_groups(groups)
         self.entries_heading.setVisible(bool(visible))
         self.entries_table.setVisible(bool(visible))
+        self.empty_state_card.setVisible(not bool(visible))
         if restore_row >= 0:
             self.entries_table.selectRow(restore_row)
             item = self.entries_table.item(restore_row, 0)
@@ -1043,6 +1067,23 @@ class ResearchTimelineView(QWidget):
     def selected_entry(self) -> ResearchTimelineEntry | None:
         """目前選取的原始時間軸 entry；供外部讀取，不可直接改寫。"""
         return self._selected
+
+    def capture_view_state(self) -> tuple[ResearchTimelineEntry | None, int]:
+        """保留目前選列與捲動位置，供切換輔助頁後返回還原。"""
+        return self._selected, self.entries_table.verticalScrollBar().value()
+
+    def restore_view_state(
+        self, state: tuple[ResearchTimelineEntry | None, int]
+    ) -> bool:
+        entry, scroll_position = state
+        if entry is None:
+            return False
+        for row, current in enumerate(self._filtered_entries()):
+            if current is entry:
+                self.entries_table.setCurrentCell(row, 0)
+                self.entries_table.verticalScrollBar().setValue(scroll_position)
+                return True
+        return False
 
     def _open_original(self) -> None:
         entry = self._selected

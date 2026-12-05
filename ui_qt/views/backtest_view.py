@@ -33,6 +33,7 @@ _QWIDGET_DIR = set(dir(QWidget))
 from ui_qt.models.pandas_table_model import PandasTableModel
 from ui_qt.models.research_table_sort import research_sort_key
 from ui_qt.theme import MIDNIGHT_ANALYST
+from ui_qt.utils.date_format import taipei_qdate, taipei_today_str
 from ui_qt.widgets.info_button import InfoButton
 from ui_qt.widgets.layout_helpers import ensure_visible_rows
 from ui_qt.widgets.table_style import clamp_table_column_widths
@@ -735,10 +736,15 @@ class BacktestView(QWidget):
         title_layout = QHBoxLayout()
         title = QLabel("策略回測")
         self.workspace_title = title
+        title.setProperty("role", "page-title")
         title_font = QFont()
-        title_font.setPointSize(14)
+        title_font.setPointSize(19)
         title_font.setBold(True)
         title.setFont(title_font)
+        title.setStyleSheet(
+            f"color: {MIDNIGHT_ANALYST.text_primary}; padding-bottom: 4px; "
+            f"border-bottom: 2px solid {MIDNIGHT_ANALYST.accent};"
+        )
         title_layout.addWidget(title)
         title_layout.addStretch()
         self.config_panel_expand_btn = QPushButton("展開左側設定")
@@ -3025,7 +3031,7 @@ class BacktestView(QWidget):
                 self.execution_price_combo.setCurrentIndex(1)
 
             # 設置日期範圍（預設最近 6 個月）
-            end_date = QDate.currentDate()
+            end_date = taipei_qdate()
             start_date = end_date.addMonths(-6)
             self.start_date.setDate(start_date)
             self.end_date.setDate(end_date)
@@ -5121,7 +5127,8 @@ class BacktestView(QWidget):
         if selected_run_id:
             self.chart_current_source_label.setText(f"目前圖表來源 run ID：{selected_run_id}")
         else:
-            self.chart_current_source_label.setText("目前圖表來源：未選擇")
+            pending_src = getattr(self.__dict__.get("result_panel"), "_pending_chart_source_text", None)
+            self.chart_current_source_label.setText(pending_src or "目前圖表來源：未選擇")
 
     def _on_chart_run_changed(self):
         """圖表 run 選擇改變"""
@@ -5134,6 +5141,8 @@ class BacktestView(QWidget):
             self._clear_saved_charts("未選擇回測來源；此圖表目前沒有資料。")
             return
 
+        if self.__dict__.get("result_panel") is not None:
+            setattr(self.__dict__.get("result_panel"), "_pending_chart_source_text", None)
         self._update_chart_current_source_label(str(run_id))
         # 載入並繪製所有圖表
         self._update_all_charts(run_id)
@@ -5187,6 +5196,15 @@ class BacktestView(QWidget):
                     report.annual_return,
                     trade_list,
                 )
+                code_txt = getattr(report, "stock_code", "") or "單股"
+                src_text = f"目前圖表來源：當次回測結果（{code_txt}）"
+                setattr(result_panel, "_pending_chart_source_text", src_text)
+                if hasattr(self, "chart_current_source_label"):
+                    self.chart_current_source_label.setText(src_text)
+        if hasattr(result_panel, "summary_equity_preview"):
+            result_panel.summary_equity_preview.set_equity_series(equity_series)
+        if hasattr(result_panel, "monthly_heatmap"):
+            result_panel.monthly_heatmap.set_equity_series(equity_series)
 
         # 2. 回撤曲線
         if equity_series is not None and len(equity_series) > 0:
@@ -5844,7 +5862,7 @@ class BacktestView(QWidget):
                 except:
                     pass
 
-        trade_date = datetime.now().strftime("%Y-%m-%d")
+        trade_date = taipei_today_str()
         for col in ['date', '日期', '交易日期', '進場日期']:
             if col in df.columns:
                 val = str(df.iloc[row].get(col, ''))

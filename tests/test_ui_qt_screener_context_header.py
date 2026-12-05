@@ -66,3 +66,54 @@ def test_medium_width_keeps_quality_and_dirty_warning_readable() -> None:
     assert "尚未套用" in header.notice_label.text()
     header.close()
     app.processEvents()
+
+
+def test_context_header_displays_loaded_version_when_provided() -> None:
+    app = QApplication.instance() or QApplication([])
+    header = ScreenerContextHeader()
+    header.resize(375, 200)
+    header.set_status(
+        source="技術規則",
+        decision_date="2026-11-30",
+        data_date="2026-11-28",
+        source_state="已核驗",
+        quality="完整",
+        conditions_changed=False,
+        version="snap-20261128-v1",
+    )
+    header.show()
+    app.processEvents()
+    assert header.version_label.text() == "版本：snap-20261128-v1"
+    assert "資料日：2026-11-28" in header.date_label.accessibleName()
+    header.set_status(
+        source="技術規則", decision_date=None, data_date=None, source_state="尚未載入",
+        quality=None, conditions_changed=None,
+    )
+    assert header.version_label.isHidden()
+    assert not header.version_label.toolTip()
+    header.close()
+    app.processEvents()
+
+
+def test_widget_layout_handles_callable_and_property_layout() -> None:
+    from PySide6.QtWidgets import QVBoxLayout, QWidget
+    from ui_qt.views.unified_screener_workspace import UnifiedScreenerWorkspace
+
+    app = QApplication.instance() or QApplication([])
+
+    class _PropertyLayoutWidget(QWidget):
+        def __init__(self) -> None:
+            super().__init__()
+            self.layout = QVBoxLayout(self)
+
+    native = QWidget()
+    native_layout = QVBoxLayout(native)
+    prop_widget = _PropertyLayoutWidget()
+
+    assert UnifiedScreenerWorkspace._widget_layout(native) is native_layout
+    assert UnifiedScreenerWorkspace._widget_layout(prop_widget) is prop_widget.layout
+    UnifiedScreenerWorkspace._activate_widget_hierarchy(prop_widget)
+
+    native.close()
+    prop_widget.close()
+    app.processEvents()

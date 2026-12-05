@@ -12,6 +12,7 @@ from PySide6.QtGui import QFont, QFontMetrics
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QBoxLayout,
+    QButtonGroup,
     QComboBox,
     QFileDialog,
     QFrame,
@@ -63,6 +64,9 @@ from app_module.theme_snapshot_catalog import (
     resolve_latest_theme_research_snapshot,
 )
 from ui_qt.theme import MIDNIGHT_ANALYST
+from ui_qt.widgets.industry_rotation_chart import IndustryRotationChartWidget
+from ui_qt.widgets.page_header import PageHeader
+from ui_qt.widgets.table_delegates import NumericTableDelegate
 from ui_qt.views.theme_member_navigation import ThemeMemberNavigation
 from ui_qt.widgets.layout_helpers import (
     bind_scroll_area_viewport_width,
@@ -158,11 +162,38 @@ class IndustryThemeMapView(QWidget):
         )
         self._update_controls()
 
+    def showEvent(self, event) -> None:  # noqa: N802 - Qt override
+        super().showEvent(event)
+        if (
+            self._snapshot is None
+            and not self._busy
+            and not self._closed
+            and self._catalog_scan_worker is None
+            and not self._catalog_entries
+            and self._catalog_root is not None
+            and self._catalog_root.is_dir()
+        ):
+            self.refresh_catalog_versions()
+
     @property
     def snapshot(self) -> ThemeResearchSnapshot | None:
         """目前載入的唯讀快照，供主視圖核對 identity 與映射。"""
 
         return self._snapshot
+
+    def _scroll_to_section(self, target: QWidget) -> None:
+        if hasattr(self, "scroll_area") and target.isVisible():
+            top = target.mapTo(self.scroll_container, target.rect().topLeft()).y()
+            self.scroll_area.verticalScrollBar().setValue(top - 12)
+
+    def save_selected_member_scroll_position(self) -> None:
+        self._saved_scroll_position = self.scroll_area.verticalScrollBar().value()
+
+    def restore_saved_scroll_position(self) -> None:
+        saved = self._saved_scroll_position
+        self._saved_scroll_position = None
+        if saved is not None:
+            self.scroll_area.verticalScrollBar().setValue(saved)
 
     def capture_selected_member_navigation(
         self, expected_stock_code: str | None = None
@@ -269,8 +300,18 @@ class IndustryThemeMapView(QWidget):
         scroll_container_layout.setContentsMargins(0, 0, 0, 0)
         scroll_container_layout.setSpacing(6)
 
-        self.version_group = QGroupBox("題材版本與瀏覽")
+        self.page_header = PageHeader("產業與題材", info_topic="industry_theme", parent=self.scroll_container)
+        self.page_header.setObjectName("industryThemePageHeader")
+        self.title_label = self.page_header.title_label
+        self.title_label.setAccessibleName("產業與題材頁標題")
+        scroll_container_layout.addWidget(self.page_header)
+
+        self.version_group = QFrame(self.scroll_container)
         self.version_group.setObjectName("industryThemeVersionPicker")
+        self.version_group.setStyleSheet(
+            f"QFrame#industryThemeVersionPicker {{ background: {MIDNIGHT_ANALYST.surface_2}; "
+            f"border: 1px solid {MIDNIGHT_ANALYST.border}; border-radius: 6px; }}"
+        )
         version_layout = QVBoxLayout(self.version_group)
         version_layout.setContentsMargins(10, 6, 10, 6)
         version_layout.setSpacing(4)
@@ -279,28 +320,22 @@ class IndustryThemeMapView(QWidget):
         version_help_row.setContentsMargins(0, 0, 0, 0)
         version_help_row.setSpacing(8)
         self.version_picker_help_label = QLabel(
-            "選擇已核驗版本並按「載入所選版本」；載入後再選產業鏈、題材與股票。"
+            "系統將自動載入最新核驗版本；亦可從下方選單切換歷史版本。"
         )
         self.version_picker_help_label.setObjectName("industryThemeVersionPickerHelp")
         self.version_picker_help_label.setWordWrap(True)
-        self.version_picker_help_label.setStyleSheet(f"color: {MIDNIGHT_ANALYST.text_secondary};")
+        self.version_picker_help_label.setStyleSheet(f"color: {MIDNIGHT_ANALYST.text_secondary}; border: none;")
         self.version_loaded_badge = StatusBadge("版本：未載入", "off")
         self.version_loaded_badge.setObjectName("industryThemeVersionLoadedBadge")
         self.version_loaded_badge.setSizePolicy(
             QSizePolicy.Policy.Maximum, QSizePolicy.Policy.Fixed
         )
+        self.page_header.actions_layout.addWidget(self.version_loaded_badge)
         version_help_row.addWidget(self.version_picker_help_label, 1)
-        version_help_row.addWidget(self.version_loaded_badge, 0)
         version_layout.addLayout(version_help_row)
 
         version_controls = QHBoxLayout()
         version_controls.setSpacing(6)
-        self.title_label = QLabel("產業與題材")
-        self.title_label.setAccessibleName("產業與題材頁標題")
-        self.title_label.setStyleSheet(
-            f"color: {MIDNIGHT_ANALYST.text_primary}; font-size: 16px; font-weight: 700;"
-        )
-        version_controls.addWidget(self.title_label)
         self.catalog_version_combo = QComboBox()
         self.catalog_version_combo.setObjectName("industryThemeSavedVersionCombo")
         self.catalog_version_combo.setAccessibleName("已驗證的題材研究版本")
@@ -437,6 +472,13 @@ class IndustryThemeMapView(QWidget):
         version_layout.addLayout(empty_catalog_row)
         scroll_container_layout.addWidget(self.version_group)
 
+        self.loading_bar = QProgressBar(self.scroll_container)
+        self.loading_bar.setObjectName("industryThemeLoadingBar")
+        self.loading_bar.setRange(0, 0)
+        self.loading_bar.setFixedHeight(6)
+        self.loading_bar.hide()
+        scroll_container_layout.addWidget(self.loading_bar)
+
         self.version_status_label = QLabel("尚未載入題材研究版本。")
         self.version_status_label.setObjectName("industryThemeLoadedVersionStatus")
         self.version_status_label.setAccessibleName("目前題材版本與資料日")
@@ -445,6 +487,47 @@ class IndustryThemeMapView(QWidget):
         self.version_status_label.setMinimumWidth(0)
         self.version_status_label.setVisible(False)
         scroll_container_layout.addWidget(self.version_status_label)
+
+        self.section_quick_nav_bar = QFrame(self.scroll_container)
+        self.section_quick_nav_bar.setObjectName("industryThemeSectionQuickNav")
+        quick_nav_layout = QHBoxLayout(self.section_quick_nav_bar)
+        quick_nav_layout.setContentsMargins(10, 2, 10, 2)
+        quick_nav_layout.setSpacing(6)
+        self.quick_nav_browse_button = QPushButton("瀏覽與選擇", self.section_quick_nav_bar)
+        self.quick_nav_browse_button.setObjectName("industryThemeQuickNavBrowse")
+        self.quick_nav_browse_button.clicked.connect(
+            lambda: self._scroll_to_section(self.filter_group)
+        )
+        self.quick_nav_ranking_button = QPushButton("強弱排行與圖表", self.section_quick_nav_bar)
+        self.quick_nav_ranking_button.setObjectName("industryThemeQuickNavRanking")
+        self.quick_nav_ranking_button.clicked.connect(
+            lambda: self._scroll_to_section(self.ranking_group)
+        )
+        self.quick_nav_members_button = QPushButton("成員與指標詳情", self.section_quick_nav_bar)
+        self.quick_nav_members_button.setObjectName("industryThemeQuickNavMembers")
+        self.quick_nav_members_button.clicked.connect(
+            lambda: self._scroll_to_section(
+                self.members_group if not self.theme_detail_splitter.isHidden() else self.filter_group
+            )
+        )
+        self._quick_nav_group = QButtonGroup(self.section_quick_nav_bar)
+        self._quick_nav_group.setExclusive(True)
+        for btn in (self.quick_nav_browse_button, self.quick_nav_ranking_button, self.quick_nav_members_button):
+            btn.setCheckable(True)
+            btn.setStyleSheet(
+                f"QPushButton {{ padding: 3px 10px; border-radius: 6px; "
+                f"background: {MIDNIGHT_ANALYST.surface_2}; color: {MIDNIGHT_ANALYST.text_secondary}; }}"
+                f"QPushButton:checked {{ background: {MIDNIGHT_ANALYST.surface_3}; "
+                f"border: 1px solid {MIDNIGHT_ANALYST.accent}; color: {MIDNIGHT_ANALYST.accent_hover}; font-weight: 700; }}"
+            )
+            self._quick_nav_group.addButton(btn)
+        self.quick_nav_browse_button.setChecked(True)
+        quick_nav_layout.addWidget(self.quick_nav_browse_button)
+        quick_nav_layout.addWidget(self.quick_nav_ranking_button)
+        quick_nav_layout.addWidget(self.quick_nav_members_button)
+        quick_nav_layout.addStretch(1)
+        scroll_container_layout.addWidget(self.section_quick_nav_bar)
+        self._saved_scroll_position: int | None = None
 
         self.content = QWidget()
         content_layout = QVBoxLayout(self.content)
@@ -574,8 +657,16 @@ class IndustryThemeMapView(QWidget):
         self.summary_label.setTextFormat(Qt.TextFormat.PlainText)
         summary_layout.addWidget(self.summary_label)
 
-        self.observations_group = QGroupBox("完整覆蓋觀察重點")
+        self.observations_group = QGroupBox("步驟 3A｜全市場完整覆蓋觀察重點（跨題材對照）")
         observations_layout = QVBoxLayout(self.observations_group)
+        self.observations_guide_label = QLabel(
+            "全市場橫向比較（不限上方選定題材）：匯總五個維度的單日領先／落後代表，可對照下方排行挑選感興趣的題材。"
+        )
+        self.observations_guide_label.setWordWrap(True)
+        self.observations_guide_label.setStyleSheet(
+            f"color: {MIDNIGHT_ANALYST.text_secondary}; font-size: 11px;"
+        )
+        observations_layout.addWidget(self.observations_guide_label)
         self.observation_cards_layout = QGridLayout()
         observations_layout.addLayout(self.observation_cards_layout)
         self.observation_missing_label = QLabel("尚未載入題材觀察值。")
@@ -765,8 +856,19 @@ class IndustryThemeMapView(QWidget):
         turnover_layout.addWidget(self.turnover_zero_buttons_widget)
         content_layout.addWidget(self.turnover_treemap_group)
 
-        self.ranking_group = QGroupBox("完整覆蓋題材觀察（兩端對照／前五名）")
+        self.ranking_group = QGroupBox("步驟 3B｜強弱排行與多期產業輪動")
         ranking_layout = QVBoxLayout(self.ranking_group)
+        self.rotation_chart = IndustryRotationChartWidget(self.ranking_group)
+        ranking_layout.addWidget(self.rotation_chart)
+        self.ranking_guide_label = QLabel(
+            "只列入目標欄位 100% 覆蓋的題材；「兩端對照」會將最強與最弱兩端並列比較。"
+            "點擊任一卡片的「查看題材」可立即載入上方步驟 2 明細。"
+        )
+        self.ranking_guide_label.setWordWrap(True)
+        self.ranking_guide_label.setStyleSheet(
+            f"color: {MIDNIGHT_ANALYST.text_secondary}; font-size: 11px;"
+        )
+        ranking_layout.addWidget(self.ranking_guide_label)
         ranking_header = QHBoxLayout()
         ranking_header.addWidget(QLabel("排行類型"))
         self.ranking_type_combo = QComboBox()
@@ -900,10 +1002,10 @@ class IndustryThemeMapView(QWidget):
 
         self.filter_group = QGroupBox("步驟 1｜先選產業鏈與題材")
         filter_layout = QVBoxLayout(self.filter_group)
-        filter_layout.setContentsMargins(10, 6, 10, 6)
-        filter_layout.setSpacing(4)
+        filter_layout.setContentsMargins(8, 2, 8, 4)
+        filter_layout.setSpacing(2)
         self.filter_instruction_label = QLabel(
-            "版本載入後，先選產業鏈，再明選一個題材；選定後才顯示相關觀察值與成員。"
+            "版本載入後，先選產業鏈，再明選一個題材；選定後顯示步驟 2 明細。"
         )
         self.filter_instruction_label.setObjectName("industryThemeSelectionInstructions")
         self.filter_instruction_label.setAccessibleName("題材研究選擇步驟")
@@ -1063,7 +1165,10 @@ class IndustryThemeMapView(QWidget):
         self.selected_theme_summary.setTextFormat(Qt.TextFormat.PlainText)
         self.selected_theme_summary.setWordWrap(True)
         self.selected_theme_summary.setStyleSheet(
-            f"color: {MIDNIGHT_ANALYST.text_primary}; font-weight: 600;"
+            f"background: {MIDNIGHT_ANALYST.surface_1}; color: {MIDNIGHT_ANALYST.text_secondary}; "
+            f"border: 1px solid {MIDNIGHT_ANALYST.border}; "
+            f"border-left: 4px solid {MIDNIGHT_ANALYST.text_muted}; "
+            "border-radius: 6px; padding: 8px 12px; font-size: 12.5px; font-weight: 600;"
         )
         content_layout.addWidget(self.selected_theme_summary)
         self.theme_overlap_toggle = QPushButton("查看共用成員鄰域（展開）")
@@ -1149,9 +1254,28 @@ class IndustryThemeMapView(QWidget):
         self.theme_detail_splitter.setObjectName("industryThemeDetailSplitter")
         self.theme_detail_splitter.setChildrenCollapsible(False)
         content_layout.addWidget(self.theme_detail_splitter)
-        self.metrics_group = QGroupBox("題材指標與欄位覆蓋")
+        self.metrics_group = QGroupBox("步驟 2A｜題材指標與欄位覆蓋")
         self.metrics_group.setMinimumWidth(0)
         metrics_layout = QVBoxLayout(self.metrics_group)
+        self.metrics_guide_label = QLabel(
+            "有資料的指標依漲跌與規模高亮；無來源資料的欄位淡化顯示「未提供」。"
+        )
+        self.metrics_guide_label.setWordWrap(True)
+        self.metrics_guide_label.setStyleSheet(
+            f"color: {MIDNIGHT_ANALYST.text_secondary}; font-size: 11px;"
+        )
+        metrics_layout.addWidget(self.metrics_guide_label)
+        self.metrics_visual_strip = QFrame(self.metrics_group)
+        self.metrics_visual_strip.setObjectName("industryThemeMetricsVisualStrip")
+        self.metrics_visual_strip.setStyleSheet(
+            f"QFrame#industryThemeMetricsVisualStrip {{ background: {MIDNIGHT_ANALYST.surface_2}; "
+            f"border: 1px solid {MIDNIGHT_ANALYST.border}; border-radius: 6px; }}"
+        )
+        self.metrics_visual_strip_layout = QVBoxLayout(self.metrics_visual_strip)
+        self.metrics_visual_strip_layout.setContentsMargins(10, 7, 10, 7)
+        self.metrics_visual_strip_layout.setSpacing(5)
+        self.metrics_visual_strip.hide()
+        metrics_layout.addWidget(self.metrics_visual_strip)
         self.metrics_cards_group = QGroupBox("九項指標概觀")
         self.metrics_cards_group.setObjectName("industryThemeMetricCards")
         self.metrics_cards_group.setVisible(False)
@@ -1196,7 +1320,7 @@ class IndustryThemeMapView(QWidget):
         self.metrics_table.hide()
         self.theme_detail_splitter.addWidget(self.metrics_group)
 
-        self.members_group = QGroupBox("題材成員")
+        self.members_group = QGroupBox("步驟 2B｜題材成分股與下鑽研究")
         self.members_group.setMinimumWidth(0)
         members_layout = QVBoxLayout(self.members_group)
         members_layout.setAlignment(Qt.AlignmentFlag.AlignTop)
@@ -1204,6 +1328,9 @@ class IndustryThemeMapView(QWidget):
         self.member_selection_label = QLabel("先選取一檔成員股票。")
         self.member_selection_label.setTextFormat(Qt.TextFormat.PlainText)
         self.member_selection_label.setWordWrap(True)
+        self.member_selection_label.setStyleSheet(
+            f"color: {MIDNIGHT_ANALYST.text_secondary}; font-size: 12px;"
+        )
         member_actions.addWidget(self.member_selection_label, 1)
         member_actions.addWidget(QLabel("呈現方式"))
         self.member_view_combo = QComboBox()
@@ -1220,6 +1347,17 @@ class IndustryThemeMapView(QWidget):
         self.open_member_button.clicked.connect(self._open_selected_member)
         member_actions.addWidget(self.open_member_button)
         members_layout.addLayout(member_actions)
+        self.member_tier_bar_host = QFrame(self.members_group)
+        self.member_tier_bar_host.setObjectName("industryThemeMemberTierBar")
+        self.member_tier_bar_host.setStyleSheet(
+            f"QFrame#industryThemeMemberTierBar {{ background: {MIDNIGHT_ANALYST.surface_2}; "
+            f"border: 1px solid {MIDNIGHT_ANALYST.border_subtle}; border-radius: 6px; }}"
+        )
+        self.member_tier_bar_layout = QVBoxLayout(self.member_tier_bar_host)
+        self.member_tier_bar_layout.setContentsMargins(10, 6, 10, 6)
+        self.member_tier_bar_layout.setSpacing(4)
+        self.member_tier_bar_host.hide()
+        members_layout.addWidget(self.member_tier_bar_host)
         self.member_table = QTableWidget(0, 4)
         self.member_table.setObjectName("industryThemeMemberTable")
         self.member_table.setAccessibleName("題材成員與分類依據清單")
@@ -1232,6 +1370,7 @@ class IndustryThemeMapView(QWidget):
         self.member_table.setAlternatingRowColors(True)
         self.member_table.setWordWrap(True)
         self.member_table.verticalHeader().setVisible(False)
+        self.member_table.setItemDelegate(NumericTableDelegate(parent=self.member_table))
         self.member_table.horizontalHeader().setSectionResizeMode(
             0, QHeaderView.ResizeMode.ResizeToContents
         )
@@ -1426,8 +1565,15 @@ class IndustryThemeMapView(QWidget):
         self.context_guide_jump_button.setProperty("variant", "primary")
         self.context_guide_jump_button.clicked.connect(self._scroll_to_theme_members)
         self.context_guide_jump_button.hide()
+        self.context_guide_visual_host = QWidget(self.context_guide_card)
+        self.context_guide_visual_host.setObjectName("industryThemeContextGuideVisuals")
+        self.context_guide_visual_layout = QVBoxLayout(self.context_guide_visual_host)
+        self.context_guide_visual_layout.setContentsMargins(0, 2, 0, 2)
+        self.context_guide_visual_layout.setSpacing(5)
+        self.context_guide_visual_host.hide()
         guide_layout.addWidget(self.context_guide_title)
         guide_layout.addWidget(self.context_guide_body)
+        guide_layout.addWidget(self.context_guide_visual_host)
         guide_layout.addWidget(self.context_guide_steps)
         guide_layout.addWidget(self.context_guide_jump_button)
         guide_layout.addStretch(1)
@@ -1459,11 +1605,11 @@ class IndustryThemeMapView(QWidget):
         leaders_card_layout.setContentsMargins(14, 12, 14, 12)
         leaders_card_layout.setSpacing(6)
         leaders_head = QHBoxLayout()
-        leaders_title = QLabel("熱門題材排行（完整覆蓋）", self.preview_leaders_card)
+        leaders_title = QLabel("全市場快篩捷徑｜漲幅領先題材", self.preview_leaders_card)
         leaders_title.setStyleSheet(
             f"color: {MIDNIGHT_ANALYST.text_primary}; font-size: 13px; font-weight: 700; border: none;"
         )
-        self.preview_jump_ranking_button = QPushButton("查看全部題材 →", self.preview_leaders_card)
+        self.preview_jump_ranking_button = QPushButton("看強弱兩端對照（步驟 3）→", self.preview_leaders_card)
         self.preview_jump_ranking_button.setProperty("variant", "secondary")
         self.preview_jump_ranking_button.setSizePolicy(
             QSizePolicy.Policy.Maximum, QSizePolicy.Policy.Fixed
@@ -1472,6 +1618,15 @@ class IndustryThemeMapView(QWidget):
         leaders_head.addWidget(leaders_title, 1)
         leaders_head.addWidget(self.preview_jump_ranking_button, 0)
         leaders_card_layout.addLayout(leaders_head)
+        leaders_subtitle = QLabel(
+            "點擊任一題材直接鎖定並跳轉至下方「步驟 2：指標與成員明細」。",
+            self.preview_leaders_card,
+        )
+        leaders_subtitle.setWordWrap(True)
+        leaders_subtitle.setStyleSheet(
+            f"color: {MIDNIGHT_ANALYST.text_secondary}; font-size: 11px; border: none;"
+        )
+        leaders_card_layout.addWidget(leaders_subtitle)
         self.preview_leaders_grid_host = QWidget(self.preview_leaders_card)
         self.preview_leaders_grid = QGridLayout(self.preview_leaders_grid_host)
         self.preview_leaders_grid.setContentsMargins(0, 0, 0, 0)
@@ -1498,11 +1653,20 @@ class IndustryThemeMapView(QWidget):
         coverage_card_layout = QVBoxLayout(self.preview_coverage_card)
         coverage_card_layout.setContentsMargins(14, 12, 14, 12)
         coverage_card_layout.setSpacing(6)
-        coverage_title = QLabel("成交金額焦點與四欄覆蓋概覽", self.preview_coverage_card)
+        coverage_title = QLabel("全市場資料覆蓋率與成交金額焦點", self.preview_coverage_card)
         coverage_title.setStyleSheet(
             f"color: {MIDNIGHT_ANALYST.text_primary}; font-size: 13px; font-weight: 700; border: none;"
         )
         coverage_card_layout.addWidget(coverage_title)
+        coverage_subtitle = QLabel(
+            "先確認本版快照資料完整度（未覆蓋的指標在步驟 2 會顯示未提供）。",
+            self.preview_coverage_card,
+        )
+        coverage_subtitle.setWordWrap(True)
+        coverage_subtitle.setStyleSheet(
+            f"color: {MIDNIGHT_ANALYST.text_muted}; font-size: 11px; border: none;"
+        )
+        coverage_card_layout.addWidget(coverage_subtitle)
         self.preview_coverage_summary_label = QLabel("尚未載入版本覆蓋統計。", self.preview_coverage_card)
         self.preview_coverage_summary_label.setObjectName("industryThemeBottomCoverageSummary")
         self.preview_coverage_summary_label.setWordWrap(True)
@@ -1510,6 +1674,11 @@ class IndustryThemeMapView(QWidget):
             f"color: {MIDNIGHT_ANALYST.text_secondary}; font-size: 11px; border: none;"
         )
         coverage_card_layout.addWidget(self.preview_coverage_summary_label)
+        self.preview_coverage_bars_host = QWidget(self.preview_coverage_card)
+        self.preview_coverage_bars_layout = QVBoxLayout(self.preview_coverage_bars_host)
+        self.preview_coverage_bars_layout.setContentsMargins(0, 2, 0, 2)
+        self.preview_coverage_bars_layout.setSpacing(4)
+        coverage_card_layout.addWidget(self.preview_coverage_bars_host)
         self.preview_turnover_list_host = QWidget(self.preview_coverage_card)
         self.preview_turnover_list_layout = QVBoxLayout(self.preview_turnover_list_host)
         self.preview_turnover_list_layout.setContentsMargins(0, 2, 0, 0)
@@ -1549,6 +1718,18 @@ class IndustryThemeMapView(QWidget):
         # 版本總覽保留查閱入口，但不插在使用者第一步之前。
         content_layout.addWidget(self.overview_toggle)
         content_layout.addWidget(self.overview_label)
+
+        for toggle_btn in (
+            self.comparison_toggle,
+            self.theme_overlap_toggle,
+            self.classification_explorer_toggle,
+            self.return_tiles_toggle,
+            self.turnover_treemap_toggle,
+            self.chain_directory_button,
+            self.source_details_button,
+            self.overview_toggle,
+        ):
+            self._style_secondary_toggle_button(toggle_btn)
 
         content_layout.addStretch(1)
 
@@ -2129,6 +2310,9 @@ class IndustryThemeMapView(QWidget):
             message + ("\n" + rejection_details if rejection_details else "")
         )
         self.catalog_list_status_label.setText(message)
+        if self._snapshot is None and not self._busy and result.entries and self.catalog_version_combo.count() > 1:
+            self.catalog_version_combo.setCurrentIndex(1)
+            self._load_selected_catalog_version()
 
     def _load_selected_catalog_version(self) -> None:
         if self._closed or self._busy:
@@ -2682,6 +2866,16 @@ class IndustryThemeMapView(QWidget):
         del blocker
         self._populate_theme_filter()
         self._render_presentation()
+        if hasattr(self, "rotation_chart"):
+            self.rotation_chart.refresh(as_of_date=report.data_date.isoformat())
+        if self.theme_filter.currentIndex() <= 0 and len(self._theme_options) > 1:
+            preferred_idx = 1
+            if self._presentation is not None and self._presentation.return_leaders:
+                top_item = self._presentation.return_leaders[0]
+                top_key = (top_item.chain_name, top_item.theme_name)
+                if top_key in self._theme_options:
+                    preferred_idx = self._theme_options.index(top_key)
+            self.theme_filter.setCurrentIndex(preferred_idx)
         self.scroll_area.verticalScrollBar().setValue(0)
         self.scroll_area.horizontalScrollBar().setValue(0)
 
@@ -3166,6 +3360,123 @@ class IndustryThemeMapView(QWidget):
                 widget.deleteLater()
 
     @staticmethod
+    def _style_secondary_toggle_button(button: QPushButton) -> None:
+        button.setStyleSheet(
+            f"QPushButton {{ text-align: left; background: {MIDNIGHT_ANALYST.surface_1}; "
+            f"color: {MIDNIGHT_ANALYST.text_secondary}; border: 1px solid {MIDNIGHT_ANALYST.border}; "
+            f"border-left: 3px solid {MIDNIGHT_ANALYST.border}; border-radius: 6px; "
+            "padding: 6px 12px; font-size: 12px; font-weight: 600; } "
+            f"QPushButton:hover {{ background: {MIDNIGHT_ANALYST.surface_2}; "
+            f"color: {MIDNIGHT_ANALYST.text_primary}; border-color: {MIDNIGHT_ANALYST.accent}; }} "
+            f"QPushButton:checked {{ background: {MIDNIGHT_ANALYST.surface_2}; "
+            f"color: {MIDNIGHT_ANALYST.text_primary}; border-left: 3px solid {MIDNIGHT_ANALYST.accent}; }}"
+        )
+
+    @staticmethod
+    def _create_proportional_bar(
+        numerator: int,
+        denominator: int,
+        fill_color: str,
+        *,
+        height: int = 6,
+        parent: QWidget,
+    ) -> QFrame:
+        bar = QFrame(parent)
+        bar.setFixedHeight(height)
+        bar.setMinimumWidth(0)
+        bar.setStyleSheet(
+            f"background-color: {MIDNIGHT_ANALYST.surface_3}; border: none; border-radius: {max(2, height // 2)}px;"
+        )
+        layout = QHBoxLayout(bar)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(0)
+        pct = 0 if denominator <= 0 else min(100, max(0, round((numerator * 100) / denominator)))
+        if pct > 0:
+            fill = QFrame(bar)
+            fill.setStyleSheet(
+                f"background-color: {fill_color}; border: none; border-radius: {max(2, height // 2)}px;"
+            )
+            layout.addWidget(fill, pct)
+        if pct < 100:
+            spacer = QFrame(bar)
+            spacer.setStyleSheet("background: transparent; border: none;")
+            layout.addWidget(spacer, 100 - pct)
+        return bar
+
+    @staticmethod
+    def _create_bidirectional_bar(
+        signed_pct: int,
+        fill_color: str,
+        *,
+        height: int = 7,
+        parent: QWidget,
+    ) -> QFrame:
+        """中線為零的雙向長條（正值向右延伸、負值向左延伸）。"""
+        bar = QFrame(parent)
+        bar.setFixedHeight(height)
+        bar.setMinimumWidth(0)
+        bar.setStyleSheet(
+            f"background-color: {MIDNIGHT_ANALYST.surface_3}; border: none; border-radius: 3px;"
+        )
+        layout = QHBoxLayout(bar)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(0)
+        clamped = max(-100, min(100, int(signed_pct)))
+        # Left half (negative zone)
+        left_fill = abs(clamped) if clamped < 0 else 0
+        if 100 - left_fill > 0:
+            left_empty = QFrame(bar)
+            left_empty.setStyleSheet("background: transparent; border: none;")
+            layout.addWidget(left_empty, 100 - left_fill)
+        if left_fill > 0:
+            left_bar = QFrame(bar)
+            left_bar.setStyleSheet(f"background-color: {fill_color}; border: none; border-radius: 2px;")
+            layout.addWidget(left_bar, left_fill)
+        # Center zero axis
+        axis = QFrame(bar)
+        axis.setFixedWidth(2)
+        axis.setStyleSheet(f"background-color: {MIDNIGHT_ANALYST.border}; border: none;")
+        layout.addWidget(axis, 0)
+        # Right half (positive zone)
+        right_fill = clamped if clamped > 0 else 0
+        if right_fill > 0:
+            right_bar = QFrame(bar)
+            right_bar.setStyleSheet(f"background-color: {fill_color}; border: none; border-radius: 2px;")
+            layout.addWidget(right_bar, right_fill)
+        if 100 - right_fill > 0:
+            right_empty = QFrame(bar)
+            right_empty.setStyleSheet("background: transparent; border: none;")
+            layout.addWidget(right_empty, 100 - right_fill)
+        return bar
+
+    @staticmethod
+    def _create_stacked_bar(
+        segments: tuple[tuple[int, str], ...],
+        *,
+        height: int = 7,
+        parent: QWidget,
+    ) -> QFrame:
+        bar = QFrame(parent)
+        bar.setFixedHeight(height)
+        bar.setMinimumWidth(0)
+        bar.setStyleSheet(
+            f"background-color: {MIDNIGHT_ANALYST.surface_3}; border: none; border-radius: 3px;"
+        )
+        layout = QHBoxLayout(bar)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(1)
+        total = sum(max(0, c) for c, _ in segments)
+        if total <= 0:
+            return bar
+        for count, color in segments:
+            if count <= 0:
+                continue
+            seg = QFrame(bar)
+            seg.setStyleSheet(f"background-color: {color}; border: none; border-radius: 2px;")
+            layout.addWidget(seg, count)
+        return bar
+
+    @staticmethod
     def _create_chain_mini_breadth_bar(
         up: int, down: int, flat: int, unknown: int, *, parent: QWidget
     ) -> QFrame:
@@ -3483,8 +3794,14 @@ class IndustryThemeMapView(QWidget):
             p_color = str(pill.property("pillTextColor") or MIDNIGHT_ANALYST.text_primary)
             self._apply_visual_pill_style(pill, p_color, selected_key == (cname, tname))
         if selected_key is None or selected_key not in self._rows_by_theme:
+            if hasattr(self, "context_guide_visual_layout"):
+                self._clear_widget_layout(self.context_guide_visual_layout)
+                self.context_guide_visual_host.hide()
             self.context_guide_title.setText(
                 f"已選產業鏈：{chain_selected}" if chain_selected else "先選擇題材"
+            )
+            self.context_guide_body.setStyleSheet(
+                f"color: {MIDNIGHT_ANALYST.text_secondary}; font-size: 12px; border: none;"
             )
             self.context_guide_body.setText(
                 "請點選左側題材膠囊，或於上方選單挑一個具體題材，即可載入成分股、漲跌幅與完整覆蓋說明。"
@@ -3492,32 +3809,95 @@ class IndustryThemeMapView(QWidget):
                 else "請從左側的產業鏈卡片進入，或使用上方搜尋框尋找感興趣的題材與個股。"
             )
             self.context_guide_steps.setText(
-                "您可以：\n"
-                "• 瀏覽產業鏈題材數量與漲跌分布\n"
-                "• 點選題材膠囊直接帶入關聯個股\n"
-                "• 檢視報酬／成交／法人／量價覆蓋限制"
+                "操作與閱讀順序：\n"
+                "• 步驟 1：點左側題材膠囊或上方選單鎖定題材\n"
+                "• 步驟 2：在下方雙欄看 9 項指標與成員個股\n"
+                "• 步驟 3：最下方為全市場強弱對照與圖表"
             )
             self.context_guide_jump_button.hide()
             return
         row = self._rows_by_theme[selected_key]
         cov = row.coverage
         ret = row.mean_return_pct
-        ret_text = (
-            f"+{ret:.2f}%"
-            if ret is not None and ret.is_finite() and ret > 0
-            else (
-                f"{ret:.2f}%"
-                if ret is not None and ret.is_finite()
-                else "未提供"
-            )
+        if ret is not None and ret.is_finite():
+            if ret > 0:
+                ret_text = f"+{ret:.2f}%"
+                ret_color = MIDNIGHT_ANALYST.market_up
+            elif ret < 0:
+                ret_text = f"{ret:.2f}%"
+                ret_color = MIDNIGHT_ANALYST.market_down
+            else:
+                ret_text = f"{ret:.2f}%"
+                ret_color = MIDNIGHT_ANALYST.market_flat
+        else:
+            ret_text = "未提供"
+            ret_color = MIDNIGHT_ANALYST.text_muted
+        self.context_guide_title.setText(f"已鎖定焦點｜{row.chain_name} ／ {row.theme_name}")
+        self.context_guide_body.setStyleSheet(
+            f"color: {ret_color}; font-size: 17px; font-weight: 800; border: none;"
         )
-        self.context_guide_title.setText(f"{row.chain_name} ／ {row.theme_name}")
         self.context_guide_body.setText(f"題材平均報酬：{ret_text}（非投資建議）")
+
+        if hasattr(self, "context_guide_visual_layout"):
+            self._clear_widget_layout(self.context_guide_visual_layout)
+            if cov.returns > 0 and (row.up_count + row.down_count + row.flat_count) > 0:
+                breadth_hdr = QLabel(
+                    f"成員漲跌分布：漲 {row.up_count} · 跌 {row.down_count} · 平 {row.flat_count}",
+                    self.context_guide_visual_host,
+                )
+                breadth_hdr.setStyleSheet(
+                    f"color: {MIDNIGHT_ANALYST.text_secondary}; font-size: 11px; font-weight: 600; border: none;"
+                )
+                self.context_guide_visual_layout.addWidget(breadth_hdr)
+                self.context_guide_visual_layout.addWidget(
+                    self._create_stacked_bar(
+                        (
+                            (row.up_count, MIDNIGHT_ANALYST.market_up),
+                            (row.down_count, MIDNIGHT_ANALYST.market_down),
+                            (row.flat_count, MIDNIGHT_ANALYST.market_flat),
+                        ),
+                        height=8,
+                        parent=self.context_guide_visual_host,
+                    )
+                )
+            cov_items = (
+                ("報酬", cov.returns),
+                ("成交額", cov.turnover),
+                ("法人", cov.institutional_shares),
+                ("量價", cov.volume_history),
+            )
+            for label_txt, avail_cnt in cov_items:
+                bar_row = QWidget(self.context_guide_visual_host)
+                bar_row_layout = QHBoxLayout(bar_row)
+                bar_row_layout.setContentsMargins(0, 0, 0, 0)
+                bar_row_layout.setSpacing(6)
+                lbl = QLabel(label_txt, bar_row)
+                lbl.setFixedWidth(40)
+                lbl.setStyleSheet(f"color: {MIDNIGHT_ANALYST.text_secondary}; font-size: 10.5px; border: none;")
+                fill_col = (
+                    MIDNIGHT_ANALYST.success
+                    if cov.members > 0 and avail_cnt >= cov.members
+                    else (MIDNIGHT_ANALYST.warning if avail_cnt > 0 else MIDNIGHT_ANALYST.text_muted)
+                )
+                bar = self._create_proportional_bar(
+                    avail_cnt, max(1, cov.members), fill_col, height=5, parent=bar_row
+                )
+                cnt_lbl = QLabel(f"{avail_cnt}/{cov.members}", bar_row)
+                cnt_lbl.setFixedWidth(36)
+                cnt_lbl.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+                cnt_lbl.setStyleSheet(f"color: {fill_col}; font-size: 10.5px; font-weight: 700; border: none;")
+                bar_row_layout.addWidget(lbl)
+                bar_row_layout.addWidget(bar, 1)
+                bar_row_layout.addWidget(cnt_lbl)
+                self.context_guide_visual_layout.addWidget(bar_row)
+            self.context_guide_visual_host.show()
+
         self.context_guide_steps.setText(
             f"成員總數：{cov.members} 檔\n"
             f"報酬覆蓋：{cov.returns}/{cov.members}｜成交額：{cov.turnover}/{cov.members}\n"
             f"法人流向：{cov.institutional_shares}/{cov.members}｜量價歷史：{cov.volume_history}/{cov.members}"
         )
+        self.context_guide_jump_button.setText("跳至詳細指標與成員清單（步驟 2）↓")
         self.context_guide_jump_button.show()
 
     def _render_bottom_preview_cards(self) -> None:
@@ -3525,6 +3905,8 @@ class IndustryThemeMapView(QWidget):
             return
         self._clear_widget_layout(self.preview_leaders_grid)
         self._clear_widget_layout(self.preview_turnover_list_layout)
+        if hasattr(self, "preview_coverage_bars_layout"):
+            self._clear_widget_layout(self.preview_coverage_bars_layout)
         presentation = self._presentation
         snapshot = self._snapshot
         if presentation is None or snapshot is None or self._closed:
@@ -3538,6 +3920,10 @@ class IndustryThemeMapView(QWidget):
             self.preview_leaders_empty_label.show()
         else:
             self.preview_leaders_empty_label.hide()
+            max_leader_abs = max(
+                (abs(r.mean_return_pct) for r in leaders if r.mean_return_pct is not None and r.mean_return_pct.is_finite()),
+                default=Decimal(0),
+            )
             for r_idx, row in enumerate(leaders):
                 btn = QPushButton(
                     f"{row.theme_name} ({row.chain_name})",
@@ -3554,7 +3940,10 @@ class IndustryThemeMapView(QWidget):
                 cnt = QLabel(f"{row.coverage.members} 檔", self.preview_leaders_grid_host)
                 cnt.setStyleSheet(f"color: {MIDNIGHT_ANALYST.text_secondary}; font-size: 11px; border: none;")
                 val = row.mean_return_pct
+                bar_pct = 0
                 if val is not None and val.is_finite():
+                    if max_leader_abs > 0:
+                        bar_pct = max(5, min(100, round(float(abs(val) / max_leader_abs) * 100)))
                     if val > 0:
                         vtxt, vcol, state = f"+{val:.2f}%", MIDNIGHT_ANALYST.market_up, "偏強"
                     elif val < 0:
@@ -3567,10 +3956,15 @@ class IndustryThemeMapView(QWidget):
                 val_lbl.setStyleSheet(f"color: {vcol}; font-weight: 700; font-size: 11px; border: none;")
                 st_lbl = QLabel(state, self.preview_leaders_grid_host)
                 st_lbl.setStyleSheet(f"color: {vcol}; font-size: 11px; border: none;")
+                strength_bar = self._create_proportional_bar(
+                    bar_pct, 100, vcol, height=6, parent=self.preview_leaders_grid_host
+                )
+                strength_bar.setMinimumWidth(52)
                 self.preview_leaders_grid.addWidget(btn, r_idx, 0)
                 self.preview_leaders_grid.addWidget(cnt, r_idx, 1)
                 self.preview_leaders_grid.addWidget(val_lbl, r_idx, 2)
-                self.preview_leaders_grid.addWidget(st_lbl, r_idx, 3)
+                self.preview_leaders_grid.addWidget(strength_bar, r_idx, 3)
+                self.preview_leaders_grid.addWidget(st_lbl, r_idx, 4)
 
         rows = snapshot.report.rows
         total_themes = len(rows)
@@ -3587,23 +3981,63 @@ class IndustryThemeMapView(QWidget):
             f"完整覆蓋數：報酬 {ret_full}/{total_themes}｜成交 {turn_full}/{total_themes}｜"
             f"法人 {inst_full}/{total_themes}｜量價 {vol_full}/{total_themes}"
         )
+        if hasattr(self, "preview_coverage_bars_layout") and total_themes > 0:
+            for dim_name, full_cnt in (
+                ("報酬", ret_full),
+                ("成交", turn_full),
+                ("法人", inst_full),
+                ("量價", vol_full),
+            ):
+                crow = QWidget(self.preview_coverage_bars_host)
+                cl = QHBoxLayout(crow)
+                cl.setContentsMargins(0, 0, 0, 0)
+                cl.setSpacing(6)
+                dl = QLabel(dim_name, crow)
+                dl.setFixedWidth(34)
+                dl.setStyleSheet(f"color: {MIDNIGHT_ANALYST.text_secondary}; font-size: 10.5px; border: none;")
+                dcol = (
+                    MIDNIGHT_ANALYST.success
+                    if full_cnt == total_themes
+                    else (MIDNIGHT_ANALYST.warning if full_cnt > 0 else MIDNIGHT_ANALYST.text_muted)
+                )
+                dbar = self._create_proportional_bar(full_cnt, total_themes, dcol, height=5, parent=crow)
+                dcnt = QLabel(f"{full_cnt}/{total_themes}", crow)
+                dcnt.setFixedWidth(42)
+                dcnt.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+                dcnt.setStyleSheet(f"color: {dcol}; font-size: 10.5px; font-weight: 700; border: none;")
+                cl.addWidget(dl)
+                cl.addWidget(dbar, 1)
+                cl.addWidget(dcnt)
+                self.preview_coverage_bars_layout.addWidget(crow)
         t_leaders = presentation.turnover_leaders[:3]
         if not t_leaders:
             self.preview_turnover_empty_label.show()
         else:
             self.preview_turnover_empty_label.hide()
+            max_turn = max(
+                (r.turnover_twd for r in t_leaders if r.turnover_twd is not None and r.turnover_twd.is_finite()),
+                default=Decimal(0),
+            )
             for row in t_leaders:
                 val, avail, members = self._leader_value_and_coverage("turnover", row)
                 item_lbl = QLabel(
-                    f"• {row.chain_name}／{row.theme_name}：{val}（覆蓋 {avail}/{members}）",
+                    f"• <span style='color:{MIDNIGHT_ANALYST.text_primary};font-weight:600;'>{row.chain_name}／{row.theme_name}</span>："
+                    f"<span style='color:{MIDNIGHT_ANALYST.accent};font-weight:700;'>{val}</span> "
+                    f"<span style='color:{MIDNIGHT_ANALYST.text_muted};'>（覆蓋 {avail}/{members}）</span>",
                     self.preview_turnover_list_host,
                 )
+                item_lbl.setTextFormat(Qt.TextFormat.RichText)
                 item_lbl.setWordWrap(True)
                 item_lbl.setMinimumWidth(0)
-                item_lbl.setStyleSheet(
-                    f"color: {MIDNIGHT_ANALYST.text_primary}; font-size: 11px; border: none;"
-                )
+                item_lbl.setStyleSheet("font-size: 11px; border: none;")
                 self.preview_turnover_list_layout.addWidget(item_lbl)
+                if max_turn > 0 and row.turnover_twd is not None and row.turnover_twd.is_finite():
+                    turn_pct = max(4, min(100, round(float(row.turnover_twd / max_turn) * 100)))
+                    self.preview_turnover_list_layout.addWidget(
+                        self._create_proportional_bar(
+                            turn_pct, 100, MIDNIGHT_ANALYST.accent, height=4, parent=self.preview_turnover_list_host
+                        )
+                    )
 
     def _render_presentation(self) -> None:
         presentation = self._presentation
@@ -4092,16 +4526,16 @@ class IndustryThemeMapView(QWidget):
             button.setProperty("themeChainName", tile.chain_name)
             button.setProperty("themeName", tile.theme_name)
             if tile.mean_return_pct > 0:
-                color = "#6F252B"
+                color = "#6F252B"  # chart-palette: treemap tile up
             elif tile.mean_return_pct < 0:
-                color = "#25634A"
+                color = "#25634A"  # chart-palette: treemap tile down
             else:
-                color = "#555B63"
+                color = MIDNIGHT_ANALYST.surface_3
             button.setStyleSheet(
-                f"QPushButton {{ background-color: {color}; color: #FFFFFF; "
-                "border: 1px solid #8C949D; border-radius: 4px; padding: 6px; "
-                "font-weight: 600; } QPushButton:focus { border: 2px solid #F2C94C; } "
-                "QPushButton:checked { border: 3px solid #F2C94C; }"
+                f"QPushButton {{ background-color: {color}; color: {MIDNIGHT_ANALYST.text_primary}; "
+                f"border: 1px solid {MIDNIGHT_ANALYST.border}; border-radius: 4px; padding: 6px; "
+                f"font-weight: 600; }} QPushButton:focus {{ border: 2px solid {MIDNIGHT_ANALYST.warning}; }} "
+                f"QPushButton:checked {{ border: 3px solid {MIDNIGHT_ANALYST.warning}; }}"
             )
             button.clicked.connect(self._on_return_tile_clicked)
             self._return_tile_buttons[(tile.chain_name, tile.theme_name)] = button
@@ -4273,10 +4707,10 @@ class IndustryThemeMapView(QWidget):
             button.setProperty("themeChainName", tile.chain_name)
             button.setProperty("themeName", tile.theme_name)
             button.setStyleSheet(
-                "QPushButton { background-color: #315C78; color: #FFFFFF; "
-                "border: 1px solid #9AA8B4; border-radius: 3px; padding: 3px; font-weight: 600; } "
-                "QPushButton:focus { border: 2px solid #F2C94C; } "
-                "QPushButton:checked { border: 3px solid #F2C94C; }"
+                f"QPushButton {{ background-color: {MIDNIGHT_ANALYST.table_selected}; color: {MIDNIGHT_ANALYST.text_primary}; "
+                f"border: 1px solid {MIDNIGHT_ANALYST.border}; border-radius: 3px; padding: 3px; font-weight: 600; }} "
+                f"QPushButton:focus {{ border: 2px solid {MIDNIGHT_ANALYST.warning}; }} "
+                f"QPushButton:checked {{ border: 3px solid {MIDNIGHT_ANALYST.warning}; }}"
             )
             button.clicked.connect(self._on_turnover_tile_clicked)
             self._turnover_treemap_buttons[(tile.chain_name, tile.theme_name)] = button
@@ -4569,6 +5003,24 @@ class IndustryThemeMapView(QWidget):
             self.ranking_empty_label.show()
         else:
             self.ranking_empty_label.hide()
+        field_map = {
+            "return": "mean_return_pct",
+            "turnover": "turnover_twd",
+            "institutional": "institutional_net_shares",
+            "volume": "volume_multiple_5d",
+        }
+        active_field = field_map.get(str(ranking_type))
+        max_abs_val = Decimal(0)
+        if active_field:
+            for row in leaders:
+                raw = getattr(row, active_field, None)
+                if raw is not None:
+                    try:
+                        d_val = abs(Decimal(str(raw)))
+                        if d_val.is_finite() and d_val > max_abs_val:
+                            max_abs_val = d_val
+                    except Exception:
+                        pass
         for rank, row in enumerate(leaders, start=1):
             value, available, members = self._leader_value_and_coverage(
                 str(ranking_type), row
@@ -4585,14 +5037,14 @@ class IndustryThemeMapView(QWidget):
                 item.setFlags(item.flags() & ~Qt.ItemFlag.ItemIsEditable)
                 if column == 3:
                     item.setToolTip(self._leader_original_value(str(ranking_type), row))
-                    field = {"return": "mean_return_pct", "turnover": "turnover_twd", "institutional": "institutional_net_shares", "volume": "volume_multiple_5d"}.get(str(ranking_type))
-                    raw = getattr(row, field, None) if field else None
+                    raw = getattr(row, active_field, None) if active_field else None
                     item.setData(OBSERVATION_VALUE_ROLE, str(raw) if raw is not None else None)
                     item.setData(
                         OBSERVATION_DIRECTIONAL_ROLE,
                         str(ranking_type) in {"return", "institutional"},
                     )
                 self.ranking_table.setItem(rank - 1, column, item)
+            raw_num = getattr(row, active_field, None) if active_field else None
             self._add_ranking_card(
                 position=positions[rank - 1],
                 chain_name=row.chain_name,
@@ -4602,7 +5054,10 @@ class IndustryThemeMapView(QWidget):
                 raw_value=self._leader_original_value(str(ranking_type), row),
                 ranking_type=str(ranking_type),
                 row_index=rank - 1,
+                raw_numeric=raw_num,
+                max_abs_numeric=max_abs_val,
             )
+        self._arrange_ranking_cards(force=True)
         self.ranking_table.resizeRowsToContents()
 
     def _clear_ranking_cards(self) -> None:
@@ -4625,40 +5080,9 @@ class IndustryThemeMapView(QWidget):
         raw_value: str,
         ranking_type: str,
         row_index: int,
+        raw_numeric: object = None,
+        max_abs_numeric: Decimal = Decimal(0),
     ) -> None:
-        card = QFrame(self.ranking_cards_widget)
-        card.setObjectName("industryThemeRankingCard")
-        card.setFrameShape(QFrame.Shape.StyledPanel)
-        card_layout = QVBoxLayout(card)
-        card_layout.setContentsMargins(10, 8, 10, 8)
-        card_layout.setSpacing(4)
-        title = QLabel(f"{position}　{chain_name}／{theme_name}", card)
-        title.setAccessibleName(f"排行{position}題材")
-        title.setWordWrap(True)
-        value_label = QLabel(value, card)
-        value_label.setAccessibleName(f"排行{position}觀察值")
-        value_label.setTextFormat(Qt.TextFormat.PlainText)
-        value_label.setStyleSheet(
-            f"color: {MIDNIGHT_ANALYST.text_primary}; font-size: 17px; font-weight: 700;"
-        )
-        coverage_label = QLabel(f"成員覆蓋：{coverage}", card)
-        coverage_label.setAccessibleName(f"排行{position}成員覆蓋")
-        coverage_label.setWordWrap(True)
-        open_button = QPushButton("查看題材")
-        open_button.setObjectName("industryThemeRankingCardOpen")
-        open_button.setAccessibleName(f"查看排行{position}題材 {chain_name}／{theme_name}")
-        open_button.setProperty("themeSnapshotIdentity", self._snapshot.identity_sha256)
-        open_button.setProperty("rankedChainName", chain_name)
-        open_button.setProperty("rankedThemeName", theme_name)
-        open_button.clicked.connect(
-            lambda _checked=False, identity=self._snapshot.identity_sha256,
-            chain=chain_name, theme=theme_name: self._select_ranked_theme(
-                identity, chain, theme
-            )
-        )
-        for widget in (title, value_label, coverage_label, open_button):
-            card_layout.addWidget(widget)
-        card.setToolTip(f"{chain_name}／{theme_name}\n原值：{raw_value}\n覆蓋：{coverage}")
         color = MIDNIGHT_ANALYST.accent
         if ranking_type == "return":
             metric_value = self._rows_by_theme[(chain_name, theme_name)].mean_return_pct
@@ -4676,18 +5100,107 @@ class IndustryThemeMapView(QWidget):
                     MIDNIGHT_ANALYST.market_down if metric_value < 0 else
                     MIDNIGHT_ANALYST.market_flat
                 )
+        card = QFrame(self.ranking_cards_widget)
+        card.setObjectName("industryThemeRankingCard")
+        card.setFrameShape(QFrame.Shape.StyledPanel)
+        card_layout = QVBoxLayout(card)
+        card_layout.setContentsMargins(12, 9, 12, 9)
+        card_layout.setSpacing(6)
+
+        head_row = QHBoxLayout()
+        head_row.setContentsMargins(0, 0, 0, 0)
+        head_row.setSpacing(8)
+        pos_color = (
+            MIDNIGHT_ANALYST.market_up
+            if position.startswith("高")
+            else (
+                MIDNIGHT_ANALYST.market_down
+                if position.startswith("低")
+                else (MIDNIGHT_ANALYST.warning if position == "兩端重疊" else color)
+            )
+        )
+        pos_pill = QLabel(position, card)
+        pos_pill.setStyleSheet(
+            f"background: {MIDNIGHT_ANALYST.surface_1}; color: {pos_color}; "
+            f"border: 1px solid {pos_color}; border-radius: 4px; "
+            "padding: 1px 6px; font-size: 11px; font-weight: 800;"
+        )
+        pos_pill.setSizePolicy(QSizePolicy.Policy.Maximum, QSizePolicy.Policy.Fixed)
+        title = QLabel(f"{chain_name}／{theme_name}", card)
+        title.setAccessibleName(f"排行{position}題材")
+        title.setWordWrap(True)
+        title.setStyleSheet(
+            f"color: {MIDNIGHT_ANALYST.text_primary}; font-size: 13px; font-weight: 700; border: none;"
+        )
+        open_button = QPushButton("查看題材")
+        open_button.setObjectName("industryThemeRankingCardOpen")
+        open_button.setProperty("variant", "secondary")
+        open_button.setSizePolicy(QSizePolicy.Policy.Maximum, QSizePolicy.Policy.Fixed)
+        open_button.setAccessibleName(f"查看排行{position}題材 {chain_name}／{theme_name}")
+        open_button.setToolTip("點擊切換上方「步驟 2」檢視此題材的指標與成員")
+        open_button.setProperty("themeSnapshotIdentity", self._snapshot.identity_sha256)
+        open_button.setProperty("rankedChainName", chain_name)
+        open_button.setProperty("rankedThemeName", theme_name)
+        open_button.clicked.connect(
+            lambda _checked=False, identity=self._snapshot.identity_sha256,
+            chain=chain_name, theme=theme_name: self._select_ranked_theme(
+                identity, chain, theme
+            )
+        )
+        head_row.addWidget(pos_pill, 0)
+        head_row.addWidget(title, 1)
+        head_row.addWidget(open_button, 0)
+        card_layout.addLayout(head_row)
+
+        metrics_row = QHBoxLayout()
+        metrics_row.setContentsMargins(0, 0, 0, 0)
+        metrics_row.setSpacing(10)
+        value_label = QLabel(value, card)
+        value_label.setAccessibleName(f"排行{position}觀察值")
+        value_label.setTextFormat(Qt.TextFormat.PlainText)
+        value_label.setStyleSheet(
+            f"color: {color}; font-size: 19px; font-weight: 800; border: none;"
+        )
+        coverage_label = QLabel(f"成員覆蓋：{coverage}", card)
+        coverage_label.setAccessibleName(f"排行{position}成員覆蓋")
+        coverage_label.setWordWrap(True)
+        coverage_label.setStyleSheet(
+            f"color: {MIDNIGHT_ANALYST.text_secondary}; font-size: 11px; border: none;"
+        )
+        metrics_row.addWidget(value_label, 1)
+        metrics_row.addWidget(coverage_label, 0, Qt.AlignmentFlag.AlignVCenter)
+        card_layout.addLayout(metrics_row)
+
+        if max_abs_numeric > 0 and raw_numeric is not None:
+            try:
+                num_d = Decimal(str(raw_numeric))
+                if num_d.is_finite():
+                    ratio_pct = max(4, min(100, round(float(abs(num_d) / max_abs_numeric) * 100)))
+                    if ranking_type in {"return", "institutional"}:
+                        signed = ratio_pct if num_d > 0 else (-ratio_pct if num_d < 0 else 0)
+                        card_layout.addWidget(
+                            self._create_bidirectional_bar(signed, color, height=7, parent=card)
+                        )
+                    else:
+                        card_layout.addWidget(
+                            self._create_proportional_bar(ratio_pct, 100, color, height=6, parent=card)
+                        )
+            except Exception:
+                pass
+
+        card.setToolTip(f"{chain_name}／{theme_name}\n原值：{raw_value}\n覆蓋：{coverage}")
         card.setStyleSheet(
             f"QFrame#industryThemeRankingCard {{ background-color: {MIDNIGHT_ANALYST.surface_2}; "
-            f"border: 1px solid {MIDNIGHT_ANALYST.border}; border-left: 4px solid {color}; }}"
+            f"border: 1px solid {MIDNIGHT_ANALYST.border}; border-left: 4px solid {color}; border-radius: 6px; }}"
         )
         self.ranking_cards_layout.addWidget(card)
         self._ranking_card_buttons.append(open_button)
         open_button.setProperty("rankingRowIndex", row_index)
-        self._arrange_ranking_cards()
 
-    def _arrange_ranking_cards(self) -> None:
-        columns = 2 if self.ranking_group.width() >= 640 else 1
-        if columns == self._ranking_card_columns:
+    def _arrange_ranking_cards(self, *, force: bool = False) -> None:
+        avail_w = max(self.ranking_group.width(), self.width() - 48)
+        columns = 2 if avail_w >= 640 else 1
+        if not force and columns == self._ranking_card_columns:
             return
         cards = []
         while self.ranking_cards_layout.count():
@@ -4695,6 +5208,8 @@ class IndustryThemeMapView(QWidget):
             widget = item.widget()
             if widget is not None:
                 cards.append(widget)
+        for col in range(2):
+            self.ranking_cards_layout.setColumnStretch(col, 1 if col < columns else 0)
         for index, card in enumerate(cards):
             self.ranking_cards_layout.addWidget(card, index // columns, index % columns)
         self._ranking_card_columns = columns
@@ -5501,16 +6016,41 @@ class IndustryThemeMapView(QWidget):
         selected_stock_code = item.text() if navigation is not None and item else None
         for stock_code, button in self._member_card_buttons.items():
             button.setChecked(stock_code == selected_stock_code)
-        self.member_selection_label.setText(
-            f"已選 {item.text()}｜沿目前題材版本研究" if navigation is not None and item else
-            "先選取一檔成員股票。"
-        )
+        if navigation is not None and item is not None:
+            self.member_selection_label.setText(
+                f"已選 {item.text()}｜沿目前題材版本研究 → 按「研究選取股票」"
+            )
+            self.member_selection_label.setStyleSheet(
+                f"color: {MIDNIGHT_ANALYST.accent}; font-size: 12px; font-weight: 700;"
+            )
+            self.open_member_button.setProperty("variant", "primary")
+        else:
+            self.member_selection_label.setText("先選取一檔成員股票。")
+            self.member_selection_label.setStyleSheet(
+                f"color: {MIDNIGHT_ANALYST.text_secondary}; font-size: 12px; font-weight: 500;"
+            )
+            self.open_member_button.setProperty("variant", "secondary")
+        style = self.open_member_button.style()
+        if style is not None:
+            style.unpolish(self.open_member_button)
+            style.polish(self.open_member_button)
         for stock_code, button in self._member_card_buttons.items():
-            button.setText("已選" if stock_code == selected_stock_code else "選取")
+            is_selected = stock_code == selected_stock_code
+            button.setText("已選" if is_selected else "選取")
             button.setStyleSheet(
                 f"QPushButton:checked {{ background-color: {MIDNIGHT_ANALYST.accent}; "
-                f"color: {MIDNIGHT_ANALYST.text_primary}; }}"
+                f"color: {MIDNIGHT_ANALYST.text_primary}; font-weight: 700; }}"
             )
+            card = button.parentWidget()
+            if isinstance(card, QFrame) and card.objectName() == "industryThemeMemberCard":
+                tier_accent = str(card.property("tierAccentColor") or MIDNIGHT_ANALYST.border)
+                border = MIDNIGHT_ANALYST.accent if is_selected else MIDNIGHT_ANALYST.border
+                card.setStyleSheet(
+                    f"QFrame#industryThemeMemberCard {{ background-color: {MIDNIGHT_ANALYST.surface_2}; "
+                    f"border: 1px solid {border}; "
+                    f"border-left: 3px solid {MIDNIGHT_ANALYST.accent if is_selected else tier_accent}; "
+                    "border-radius: 6px; }}"
+                )
 
     def _clear_member_cards(self) -> None:
         self._member_card_buttons.clear()
@@ -5543,24 +6083,56 @@ class IndustryThemeMapView(QWidget):
                 QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Maximum
             )
             card_layout = QHBoxLayout(card)
-            card_layout.setContentsMargins(10, 6, 8, 6)
+            card_layout.setContentsMargins(10, 8, 8, 8)
             card_layout.setSpacing(8)
             information = QVBoxLayout()
             information.setContentsMargins(0, 0, 0, 0)
-            information.setSpacing(2)
-            title = QLabel(f"{stock_code}　{name_item.text()}", card)
+            information.setSpacing(4)
+            head_row = QHBoxLayout()
+            head_row.setContentsMargins(0, 0, 0, 0)
+            head_row.setSpacing(6)
+            code_lbl = QLabel(stock_code, card)
+            code_lbl.setStyleSheet(
+                f"color: {MIDNIGHT_ANALYST.accent}; font-size: 14px; font-weight: 800; border: none;"
+            )
+            title = QLabel(name_item.text(), card)
             title.setAccessibleName(f"成員股票 {stock_code} 名稱")
             title.setWordWrap(True)
-            title.setStyleSheet("font-size: 14px; font-weight: 700;")
+            title.setStyleSheet(
+                f"color: {MIDNIGHT_ANALYST.text_primary}; font-size: 15px; font-weight: 700; border: none;"
+            )
+            head_row.addWidget(code_lbl, 0)
+            head_row.addWidget(title, 1)
+            tier_text = tier_item.text().strip()
+            tier_color = self._tier_accent_color(tier_text)
+            card.setProperty("tierAccentColor", tier_color)
+            if tier_text and tier_text != "未提供":
+                tier_pill = QLabel(tier_text, card)
+                tier_pill.setStyleSheet(
+                    f"background: {MIDNIGHT_ANALYST.surface_3}; color: {tier_color}; "
+                    f"border: 1px solid {tier_color}; border-radius: 4px; "
+                    "padding: 1px 6px; font-size: 10.5px; font-weight: 700;"
+                )
+                head_row.addWidget(tier_pill, 0)
+            basis_raw = basis_item.text().strip()
+            basis_short = (
+                basis_raw.split("；", 1)[0]
+                if "；" in basis_raw and len(basis_raw) > 36
+                else basis_raw
+            )
             detail = QLabel(
-                f"鏈別位置：{tier_item.text()}　｜　分類依據：{basis_item.text()}",
+                f"鏈別：{tier_text} ｜ 來源：{basis_short}",
                 card,
             )
             detail.setAccessibleName(f"成員股票 {stock_code} 分類依據")
             detail.setWordWrap(True)
             detail.setTextFormat(Qt.TextFormat.PlainText)
-            detail.setToolTip(basis_item.toolTip())
-            information.addWidget(title)
+            detail.setStyleSheet(
+                f"color: {MIDNIGHT_ANALYST.text_muted}; font-size: 10.5px; border: none;"
+            )
+            detail.setToolTip(f"鏈別位置：{tier_text}\n完整分類依據：{basis_item.toolTip()}")
+            card.setToolTip(f"{stock_code} {name_item.text()}\n鏈別位置：{tier_text}\n分類依據：{basis_item.toolTip()}")
+            information.addLayout(head_row)
             information.addWidget(detail)
             card_layout.addLayout(information, 1)
             select_button = QPushButton("選取")
@@ -5652,6 +6224,20 @@ class IndustryThemeMapView(QWidget):
         self.selected_theme_summary.setText(
             "可先選產業鏈縮小清單，再明選題材；缺值維持未知。"
         )
+        self.selected_theme_summary.setStyleSheet(
+            f"background: {MIDNIGHT_ANALYST.surface_1}; color: {MIDNIGHT_ANALYST.text_secondary}; "
+            f"border: 1px solid {MIDNIGHT_ANALYST.border}; "
+            f"border-left: 4px solid {MIDNIGHT_ANALYST.text_muted}; "
+            "border-radius: 6px; padding: 8px 12px; font-size: 12.5px; font-weight: 600;"
+        )
+        self.metrics_group.setTitle("步驟 2A｜題材指標與欄位覆蓋")
+        self.members_group.setTitle("步驟 2B｜題材成分股與下鑽研究")
+        if hasattr(self, "metrics_visual_strip_layout"):
+            self._clear_widget_layout(self.metrics_visual_strip_layout)
+            self.metrics_visual_strip.hide()
+        if hasattr(self, "member_tier_bar_layout"):
+            self._clear_widget_layout(self.member_tier_bar_layout)
+            self.member_tier_bar_host.hide()
         self.selected_theme_summary.setToolTip("")
         self._refresh_member_action()
         index = self.theme_filter.currentIndex()
@@ -5667,12 +6253,31 @@ class IndustryThemeMapView(QWidget):
             return
         coverage = row.coverage
         report = self._snapshot.report if self._snapshot else None
+        ret = row.mean_return_pct
+        banner_accent = (
+            MIDNIGHT_ANALYST.market_up
+            if ret is not None and ret.is_finite() and ret > 0
+            else (
+                MIDNIGHT_ANALYST.market_down
+                if ret is not None and ret.is_finite() and ret < 0
+                else MIDNIGHT_ANALYST.accent
+            )
+        )
+        self.selected_theme_summary.setStyleSheet(
+            f"background: {MIDNIGHT_ANALYST.surface_2}; color: {MIDNIGHT_ANALYST.text_primary}; "
+            f"border: 1px solid {MIDNIGHT_ANALYST.border}; "
+            f"border-left: 4px solid {banner_accent}; "
+            "border-radius: 6px; padding: 9px 14px; font-size: 13px; font-weight: 700;"
+        )
         self.selected_theme_summary.setText(
-            f"{row.chain_name}／{row.theme_name}｜"
+            f"目前焦點：{row.chain_name}／{row.theme_name}｜"
             f"平均日漲跌 {self._display_decimal(row.mean_return_pct, suffix=' %')}｜"
             f"覆蓋 {self._coverage(coverage.returns, coverage.members)}｜"
-            f"資料日 {report.data_date.isoformat() if report else '未提供'}"
+            f"資料日 {report.data_date.isoformat() if report else '未提供'}　"
+            "（下方「步驟 2」已更新指標與成員）"
         )
+        self.metrics_group.setTitle(f"步驟 2A｜題材指標與欄位覆蓋（{row.theme_name}）")
+        self.members_group.setTitle(f"步驟 2B｜題材成分股與下鑽研究（共 {len(row.stock_ids)} 檔）")
         self.selected_theme_summary.setToolTip(self._decimal_tooltip(row.mean_return_pct, suffix=" %"))
         metrics: tuple[tuple[str, str, str, str], ...] = (
             (
@@ -5725,6 +6330,47 @@ class IndustryThemeMapView(QWidget):
             ),
         )
         self._render_metric_cards(metrics)
+        if hasattr(self, "metrics_visual_strip_layout"):
+            self._clear_widget_layout(self.metrics_visual_strip_layout)
+            avail_metric_count = sum(1 for _, val, _, _ in metrics if val != "未提供")
+            strip_top = QHBoxLayout()
+            strip_top.setContentsMargins(0, 0, 0, 0)
+            strip_top.setSpacing(8)
+            avail_pill = QLabel(
+                f"有效指標 {avail_metric_count} / {len(metrics)} 項",
+                self.metrics_visual_strip,
+            )
+            avail_pill.setStyleSheet(
+                f"background: {MIDNIGHT_ANALYST.surface_1}; color: {MIDNIGHT_ANALYST.accent}; "
+                f"border: 1px solid {MIDNIGHT_ANALYST.accent}; border-radius: 4px; "
+                "padding: 1px 8px; font-size: 11px; font-weight: 700;"
+            )
+            strip_top.addWidget(avail_pill, 0)
+            if coverage.returns > 0 and (row.up_count + row.down_count + row.flat_count) > 0:
+                b_txt = QLabel(
+                    f"成員漲跌：漲 {row.up_count} · 跌 {row.down_count} · 平 {row.flat_count}",
+                    self.metrics_visual_strip,
+                )
+                b_txt.setStyleSheet(
+                    f"color: {MIDNIGHT_ANALYST.text_primary}; font-size: 11.5px; font-weight: 600; border: none;"
+                )
+                strip_top.addWidget(b_txt, 1)
+                self.metrics_visual_strip_layout.addLayout(strip_top)
+                self.metrics_visual_strip_layout.addWidget(
+                    self._create_stacked_bar(
+                        (
+                            (row.up_count, MIDNIGHT_ANALYST.market_up),
+                            (row.down_count, MIDNIGHT_ANALYST.market_down),
+                            (row.flat_count, MIDNIGHT_ANALYST.market_flat),
+                        ),
+                        height=7,
+                        parent=self.metrics_visual_strip,
+                    )
+                )
+            else:
+                self.metrics_visual_strip_layout.addLayout(strip_top)
+            self.metrics_visual_strip.show()
+
         self.metrics_table.setRowCount(len(metrics))
         for row_index, (label, displayed_value, available, tooltip) in enumerate(metrics):
             for column, value in enumerate((label, displayed_value, available)):
@@ -5744,6 +6390,41 @@ class IndustryThemeMapView(QWidget):
         )
         self._member_page_index = 0
         self._render_member_page()
+        if hasattr(self, "member_tier_bar_layout"):
+            self._clear_widget_layout(self.member_tier_bar_layout)
+            tier_counts: dict[str, int] = {}
+            for sid in self._member_stock_ids:
+                m_row = self._mapping_by_theme_stock.get((*key, sid))
+                t_name = self._mapping_text(m_row, "chain_tier")
+                tier_counts[t_name] = tier_counts.get(t_name, 0) + 1
+            if tier_counts and not (len(tier_counts) == 1 and "未提供" in tier_counts):
+                chips_row = QHBoxLayout()
+                chips_row.setContentsMargins(0, 0, 0, 0)
+                chips_row.setSpacing(6)
+                hdr = QLabel("鏈別組成", self.member_tier_bar_host)
+                hdr.setStyleSheet(
+                    f"color: {MIDNIGHT_ANALYST.text_secondary}; font-size: 11px; font-weight: 700; border: none;"
+                )
+                chips_row.addWidget(hdr, 0)
+                bar_segments: list[tuple[int, str]] = []
+                for t_label, t_cnt in tier_counts.items():
+                    t_col = self._tier_accent_color(t_label)
+                    bar_segments.append((t_cnt, t_col))
+                    chip = QLabel(f"{t_label} {t_cnt}", self.member_tier_bar_host)
+                    chip.setStyleSheet(
+                        f"color: {t_col}; background: {MIDNIGHT_ANALYST.surface_1}; "
+                        f"border: 1px solid {t_col}; border-radius: 4px; "
+                        "padding: 1px 6px; font-size: 10.5px; font-weight: 700;"
+                    )
+                    chips_row.addWidget(chip, 0)
+                chips_row.addStretch(1)
+                self.member_tier_bar_layout.addLayout(chips_row)
+                self.member_tier_bar_layout.addWidget(
+                    self._create_stacked_bar(tuple(bar_segments), height=6, parent=self.member_tier_bar_host)
+                )
+                self.member_tier_bar_host.show()
+            else:
+                self.member_tier_bar_host.hide()
         self._refresh_member_action()
 
     def _render_member_page(self) -> None:
@@ -5927,39 +6608,161 @@ class IndustryThemeMapView(QWidget):
     ) -> None:
         self._clear_metric_cards()
         for label, displayed_value, coverage, tooltip in metrics:
+            is_missing = displayed_value == "未提供"
             card = QWidget(self.metrics_cards_group)
             card.setObjectName("industryThemeMetricCard")
-            card.setMinimumHeight(108)
+            card.setMinimumHeight(68 if is_missing else 108)
             card_layout = QVBoxLayout(card)
-            card_layout.setContentsMargins(8, 6, 8, 6)
-            card_layout.setSpacing(2)
+            card_layout.setContentsMargins(10, 6 if is_missing else 8, 10, 6 if is_missing else 8)
+            card_layout.setSpacing(3)
+
             title = QLabel(label, card)
             title.setAccessibleName(f"{label}指標名稱")
             title.setWordWrap(True)
             title.setTextFormat(Qt.TextFormat.PlainText)
+            title.setStyleSheet(
+                f"color: {MIDNIGHT_ANALYST.text_muted if is_missing else MIDNIGHT_ANALYST.text_secondary}; "
+                "font-size: 11px; font-weight: 600;"
+            )
+
+            accent_color = MIDNIGHT_ANALYST.border_subtle
+            value_color = MIDNIGHT_ANALYST.text_muted if is_missing else MIDNIGHT_ANALYST.text_primary
+            if not is_missing:
+                accent_color = MIDNIGHT_ANALYST.accent
+                if any(k in label for k in ("漲跌幅", "法人流向淨")):
+                    cleaned = displayed_value.replace(",", "").replace("%", "").replace(" ", "")
+                    try:
+                        num = float(cleaned)
+                        if num > 0:
+                            value_color = MIDNIGHT_ANALYST.market_up
+                            accent_color = MIDNIGHT_ANALYST.market_up
+                        elif num < 0:
+                            value_color = MIDNIGHT_ANALYST.market_down
+                            accent_color = MIDNIGHT_ANALYST.market_down
+                        else:
+                            value_color = MIDNIGHT_ANALYST.market_flat
+                            accent_color = MIDNIGHT_ANALYST.market_flat
+                    except ValueError:
+                        pass
+                elif "比例" in label:
+                    value_color = MIDNIGHT_ANALYST.accent
+
             value = QLabel(displayed_value, card)
             value.setAccessibleName(f"{label}觀察值")
             value.setWordWrap(True)
             value.setTextFormat(Qt.TextFormat.PlainText)
-            value.setStyleSheet("font-size: 16px; font-weight: 600;")
+            if is_missing:
+                value.setStyleSheet(
+                    f"color: {MIDNIGHT_ANALYST.text_muted}; font-size: 12px; font-weight: 500;"
+                )
+            else:
+                value_size = "15px" if "成交金額" in label else "17px"
+                value.setStyleSheet(
+                    f"color: {value_color}; font-size: {value_size}; font-weight: 800;"
+                )
+
+            unit_hint_label: QLabel | None = None
+            if not is_missing and "價格成交金額" in label:
+                try:
+                    raw_num = Decimal(displayed_value.replace(",", ""))
+                    if raw_num.is_finite() and abs(raw_num) >= Decimal("100000000"):
+                        unit_hint_label = QLabel(
+                            f"≈ {raw_num / Decimal('100000000'):,.2f} 億元", card
+                        )
+                    elif raw_num.is_finite() and abs(raw_num) >= Decimal("10000"):
+                        unit_hint_label = QLabel(
+                            f"≈ {raw_num / Decimal('10000'):,.2f} 萬元", card
+                        )
+                except Exception:
+                    unit_hint_label = None
+
+            cov_color = MIDNIGHT_ANALYST.text_muted
+            if not is_missing and "/" in coverage:
+                parts = [p.replace("位成員", "").strip() for p in coverage.split("/", 1)]
+                if len(parts) == 2 and parts[0].isdigit() and parts[1].isdigit():
+                    cov_color = (
+                        MIDNIGHT_ANALYST.success
+                        if int(parts[0]) >= int(parts[1]) and int(parts[1]) > 0
+                        else MIDNIGHT_ANALYST.warning
+                    )
+
             denominator = QLabel(f"覆蓋：{coverage}", card)
             denominator.setAccessibleName(f"{label}覆蓋數")
             denominator.setWordWrap(True)
             denominator.setTextFormat(Qt.TextFormat.PlainText)
-            for widget in (title, value, denominator):
+            denominator.setStyleSheet(
+                f"color: {cov_color}; font-size: 10.5px; font-weight: 600;"
+            )
+
+            inline_bar: QWidget | None = None
+            if not is_missing:
+                if "／" in displayed_value and any(k in label for k in ("上漲／下跌／平盤", "買超／賣超／持平")):
+                    counts_raw = [p.strip() for p in displayed_value.split("／")]
+                    if len(counts_raw) == 3 and all(p.isdigit() for p in counts_raw):
+                        inline_bar = self._create_stacked_bar(
+                            (
+                                (int(counts_raw[0]), MIDNIGHT_ANALYST.market_up),
+                                (int(counts_raw[1]), MIDNIGHT_ANALYST.market_down),
+                                (int(counts_raw[2]), MIDNIGHT_ANALYST.market_flat),
+                            ),
+                            height=6,
+                            parent=card,
+                        )
+                elif "比例" in label and displayed_value.endswith("%"):
+                    try:
+                        pct_num = max(0, min(100, round(float(displayed_value.rstrip("%").strip()))))
+                        inline_bar = self._create_proportional_bar(
+                            pct_num, 100, MIDNIGHT_ANALYST.accent, height=6, parent=card
+                        )
+                    except ValueError:
+                        inline_bar = None
+
+            widgets_to_add: list[QWidget] = [title, value]
+            if unit_hint_label is not None:
+                unit_hint_label.setStyleSheet(
+                    f"color: {MIDNIGHT_ANALYST.accent}; font-size: 12px; font-weight: 700;"
+                )
+                unit_hint_label.setToolTip(tooltip)
+                widgets_to_add.append(unit_hint_label)
+            if inline_bar is not None:
+                widgets_to_add.append(inline_bar)
+            widgets_to_add.append(denominator)
+            for widget in widgets_to_add:
                 widget.setToolTip(tooltip)
                 card_layout.addWidget(widget)
             card.setToolTip(tooltip)
-            card.setStyleSheet(
-                "QWidget#industryThemeMetricCard { "
-                f"background-color: {MIDNIGHT_ANALYST.surface_2}; "
-                f"border: 1px solid {MIDNIGHT_ANALYST.border}; "
-                "border-radius: 4px; }"
-            )
+            if is_missing:
+                card.setStyleSheet(
+                    "QWidget#industryThemeMetricCard { "
+                    f"background-color: {MIDNIGHT_ANALYST.surface_1}; "
+                    f"border: 1px solid {MIDNIGHT_ANALYST.border_subtle}; "
+                    "border-radius: 5px; }"
+                )
+            else:
+                card.setStyleSheet(
+                    "QWidget#industryThemeMetricCard { "
+                    f"background-color: {MIDNIGHT_ANALYST.surface_2}; "
+                    f"border: 1px solid {MIDNIGHT_ANALYST.border}; "
+                    f"border-left: 3px solid {accent_color}; "
+                    "border-radius: 5px; }"
+                )
             self._metric_card_widgets.append(card)
             self.metrics_card_labels.append((title, value, denominator))
         self._arrange_metric_cards()
         self.metrics_cards_group.setVisible(bool(metrics))
+
+    @staticmethod
+    def _tier_accent_color(tier_text: str) -> str:
+        clean = str(tier_text or "").strip()
+        if "上游" in clean:
+            return MIDNIGHT_ANALYST.accent
+        if "中游" in clean:
+            return MIDNIGHT_ANALYST.info
+        if "下游" in clean:
+            return MIDNIGHT_ANALYST.accent_warm
+        if "核心" in clean:
+            return MIDNIGHT_ANALYST.success
+        return MIDNIGHT_ANALYST.text_secondary
 
     @staticmethod
     def _display_decimal(
@@ -6044,6 +6847,8 @@ class IndustryThemeMapView(QWidget):
         available = self._snapshot is not None and not self._closed
         lookup_available = available and not self._busy
         catalog_scanning = self._catalog_scan_worker is not None
+        if hasattr(self, "loading_bar"):
+            self.loading_bar.setVisible((self._busy or catalog_scanning) and not self._closed)
         selected_theme = (
             0 < self.theme_filter.currentIndex() < len(self._theme_options)
             and self._theme_options[self.theme_filter.currentIndex()] is not None

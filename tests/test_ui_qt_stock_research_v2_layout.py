@@ -291,7 +291,7 @@ def test_overview_shows_same_source_chart_with_evidence_and_clears_on_stock_chan
                 assert label.height() >= label.heightForWidth(label.width())
         assert view.overview_chart._points == _report().price_points
         assert "2026-10-16" in view.overview_chart_caption.text()
-        assert "不是即時報價" in view.overview_chart_caption.text()
+        assert "不是即時報價" in view.overview_chart_caption.toolTip()
         assert "保存這次研究判斷" in view.summary_focus.next_step_label.text()
         assert "H20" not in view.summary_focus.next_step_label.text()
         assert view.overview_layout.direction() == QBoxLayout.LeftToRight

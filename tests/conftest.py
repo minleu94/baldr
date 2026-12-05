@@ -2,6 +2,9 @@ import os
 import sys
 from pathlib import Path
 
+if os.environ.get("QT_QPA_PLATFORM") == "offscreen":
+    os.environ.setdefault("QTWEBENGINE_CHROMIUM_FLAGS", "--disable-gpu --no-sandbox")
+
 import numpy as np
 import pandas as pd
 import pytest

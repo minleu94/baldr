@@ -52,6 +52,9 @@ class FakePortfolioService:
                     "total_score": 85.0,
                     "close_price": 900,
                 },
+                current_price=950.0,
+                quote_data_date="2026-10-02",
+                quote_freshness_status="current",
                 trade_ids=["trade_001"],
             )
         ]
@@ -120,7 +123,7 @@ def test_portfolio_view_displays_condition_monitor_result_in_positions_table():
     assert df.iloc[0]["進場分數"] == "85.0"
     assert df.iloc[0]["目前分數"] == "62.0"
     assert df.iloc[0]["行情資料日"] == "2026-10-02"
-    assert df.iloc[0]["行情新鮮度"] == "current"
+    assert df.iloc[0]["_quote_freshness_status"] == "current"
 
 
 def test_portfolio_view_accepts_broker_flow_service_dependency():

@@ -73,9 +73,15 @@ def test_empty_catalog_guides_next_action_and_keeps_notes_accessible(tmp_path, m
 
         view.set_snapshot(_snapshot())
         application.processEvents()
+        assert view.theme_filter.currentIndex() > 0
         assert view.version_group.isVisible()
         assert view.empty_catalog_action_button.isHidden()
         assert not view.filter_group.isHidden()
+        assert not view.observations_group.isHidden()
+        assert not view.ranking_group.isHidden()
+        assert "目前焦點" in view.selected_theme_summary.text()
+        view.theme_filter.setCurrentIndex(0)
+        application.processEvents()
         assert view.observations_group.isHidden()
         assert view.ranking_group.isHidden()
         assert "明選題材" in view.selected_theme_summary.text()
@@ -146,13 +152,14 @@ def test_catalog_choices_show_scope_quality_and_load_only_after_explicit_action(
         assert "讀取品質：已通過完整版本 reader" in tooltip
         assert snapshot.identity_sha256 in tooltip
 
-        view.catalog_version_combo.setCurrentIndex(1)
-        assert loaded == []
-        assert view.snapshot is None
-        view.open_snapshot_button.click()
         assert len(loaded) == 1
         assert loaded[0][0][0] == entry.manifest_path
         assert loaded[0][1]["expected_identity_sha256"] == entry.identity_sha256
+        view.catalog_version_combo.setCurrentIndex(1)
+        view.open_snapshot_button.click()
+        assert len(loaded) == 2
+        assert loaded[1][0][0] == entry.manifest_path
+        assert loaded[1][1]["expected_identity_sha256"] == entry.identity_sha256
     finally:
         view.shutdown()
         view.close()
@@ -208,6 +215,9 @@ def test_unselected_theme_guides_selection_and_hides_empty_result_controls():
     view = IndustryThemeMapView()
     try:
         view.set_snapshot(_snapshot())
+        application.processEvents()
+        assert view.theme_filter.currentIndex() > 0
+        view.theme_filter.setCurrentIndex(0)
         application.processEvents()
 
         assert "步驟 1" in view.filter_group.title()
@@ -585,7 +595,8 @@ def test_classification_l1_selectors_filter_exact_rows_reset_and_preserve_naviga
     view.set_snapshot(replacement)
     application.processEvents()
     assert view._member_l1_filter_stock_ids is None
-    assert view.member_table.rowCount() == 0
+    assert view.theme_filter.currentIndex() > 0
+    assert view.member_table.rowCount() == 2
 
     _select_theme(view, "科技鏈", "AI")
     view.classification_explorer_toggle.click()
@@ -1581,7 +1592,8 @@ def test_theme_name_search_filters_large_catalog_and_explicitly_locates_cross_ch
     ):
         assert control.width() > 0
     assert view.chain_filter.currentIndex() == 0
-    assert view.theme_filter.currentIndex() == 0
+    initial_theme_idx = view.theme_filter.currentIndex()
+    assert initial_theme_idx > 0
 
     view.theme_search_input.setText("觀察")
     assert view.theme_search_results.count() == 3
@@ -1591,7 +1603,7 @@ def test_theme_name_search_filters_large_catalog_and_explicitly_locates_cross_ch
     assert view.theme_search_results.currentData() is None
     assert not view.theme_search_locate_button.isEnabled()
     assert view.chain_filter.currentIndex() == 0
-    assert view.theme_filter.currentIndex() == 0
+    assert view.theme_filter.currentIndex() == initial_theme_idx
     assert "找到 2 個題材" in view.theme_search_status_label.text()
 
     view.theme_search_results.setCurrentIndex(2)
@@ -1599,7 +1611,7 @@ def test_theme_name_search_filters_large_catalog_and_explicitly_locates_cross_ch
         snapshot.identity_sha256, "鏈B", "同名觀察題材",
     )
     assert view.chain_filter.currentIndex() == 0
-    assert view.theme_filter.currentIndex() == 0
+    assert view.theme_filter.currentIndex() == initial_theme_idx
     assert view.theme_search_locate_button.isEnabled()
     view.theme_search_locate_button.click()
     application.processEvents()
@@ -1649,7 +1661,7 @@ def test_theme_name_search_filters_large_catalog_and_explicitly_locates_cross_ch
     assert view.theme_search_results.count() == 1
     assert view.theme_search_results.currentData() is None
     assert view.chain_filter.currentIndex() == 0
-    assert view.theme_filter.currentIndex() == 0
+    assert view.theme_filter.currentIndex() > 0
     assert len(view._theme_options) == 91
 
     view.theme_search_input.setText("觀察題材")
@@ -1767,8 +1779,8 @@ def test_new_snapshot_clears_old_filter_while_hiding_keeps_current_selection():
     view.set_snapshot(_snapshot("b" * 64))
     assert "版本 identity SHA-256：" + "b" * 64 in view.summary_label.text()
     assert view.chain_filter.currentIndex() == 0
-    assert view.theme_filter.currentIndex() == 0
-    assert view.member_table.rowCount() == 0
+    assert view.theme_filter.currentIndex() > 0
+    assert view.member_table.rowCount() == 2
 
 
 def test_narrow_layout_keeps_primary_controls_visible():
@@ -2233,17 +2245,19 @@ def test_return_tiles_show_eligible_source_context_and_drill_down_by_mouse_and_k
     assert "c" * 64 in negative.toolTip()
     assert "完整覆蓋 1 / 1 位成員" in negative.accessibleName()
     assert "紅色為正、綠色為負、灰色為零" in view.return_tiles_note.text()
-    assert "background-color: #555B63" in zero.styleSheet()
+    from ui_qt.theme import MIDNIGHT_ANALYST
+    assert f"background-color: {MIDNIGHT_ANALYST.surface_3}" in zero.styleSheet()
     assert "background-color: #25634A" in negative.styleSheet()
 
     view.return_tiles_toggle.click()
     application.processEvents()
     assert view.return_tiles_group.isVisible()
 
+    initial_theme_idx = view.theme_filter.currentIndex()
     zero.setProperty("themeSnapshotIdentity", "stale-identity")
     QTest.mouseClick(zero, Qt.MouseButton.LeftButton)
     assert view.chain_filter.currentIndex() == 0
-    assert view.theme_filter.currentIndex() == 0
+    assert view.theme_filter.currentIndex() == initial_theme_idx
 
     zero.setProperty("themeSnapshotIdentity", snapshot.identity_sha256)
     QTest.mouseClick(zero, Qt.MouseButton.LeftButton)
@@ -2403,10 +2417,11 @@ def test_turnover_treemap_uses_full_coverage_area_and_exact_snapshot_navigation(
     )
     assert area_ratio == pytest.approx(0.25, abs=0.04)
 
+    initial_theme_idx = view.theme_filter.currentIndex()
     large.setProperty("themeSnapshotIdentity", "stale-identity")
     QTest.mouseClick(large, Qt.MouseButton.LeftButton)
     assert view.chain_filter.currentIndex() == 0
-    assert view.theme_filter.currentIndex() == 0
+    assert view.theme_filter.currentIndex() == initial_theme_idx
     large.setProperty("themeSnapshotIdentity", snapshot.identity_sha256)
     QTest.mouseClick(large, Qt.MouseButton.LeftButton)
     application.processEvents()
@@ -2916,6 +2931,41 @@ def test_industry_theme_map_view_multi_resolution_geometry_and_auto_expand():
             view.stock_lookup_input.clear()
             view.filter_more_button.setChecked(False)
             application.processEvents()
+    finally:
+        view.shutdown()
+        view.close()
+        application.processEvents()
+
+
+def test_ranking_cards_grid_uses_two_columns_and_metric_cards_differentiate_missing():
+    application = app()
+    view = IndustryThemeMapView()
+    view.resize(1280, 900)
+    view.set_snapshot(_snapshot())
+    _select_theme(view, "科技鏈", "AI")
+    view.show()
+    application.processEvents()
+    try:
+        assert view._ranking_card_columns == 2
+        if len(view._ranking_card_buttons) >= 2:
+            pos0 = view.ranking_cards_layout.getItemPosition(0)
+            pos1 = view.ranking_cards_layout.getItemPosition(1)
+            assert pos0[:2] == (0, 0)
+            assert pos1[:2] == (0, 1)
+            assert view._ranking_card_buttons[0].sizePolicy().horizontalPolicy() == QSizePolicy.Policy.Maximum
+
+        # Available metric card vs unavailable metric card styling & guiding labels
+        assert "步驟 2A" in view.metrics_group.title()
+        assert "步驟 2B" in view.members_group.title()
+        assert "步驟 3A" in view.observations_group.title()
+        assert "步驟 3B" in view.ranking_group.title()
+        assert "font-size: 17px" in view.metrics_card_labels[0][1].styleSheet()
+        assert "font-size: 12px" in view.metrics_card_labels[2][1].styleSheet()
+        assert view.context_guide_visual_host.isVisible()
+        assert view.context_guide_visual_layout.count() >= 4
+        assert view.metrics_visual_strip.isVisible()
+        assert view.preview_coverage_bars_layout.count() == 4
+        assert view.member_tier_bar_host.isVisible()
     finally:
         view.shutdown()
         view.close()

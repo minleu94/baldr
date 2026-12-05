@@ -30,6 +30,10 @@ from app_module.weekly_review_approval_service import create_weekly_review_appro
 from ui_qt.views.evidence_review_view import EvidenceReviewView
 from ui_qt.views.forward_performance_view import ForwardPerformanceView
 from ui_qt.theme import MIDNIGHT_ANALYST
+from ui_qt.widgets.monthly_return_heatmap import (
+    EquityDrawdownPreviewWidget,
+    MonthlyReturnHeatmapWidget,
+)
 from ui_qt.widgets.table_style import apply_financial_table_style
 from ui_qt.widgets.layout_helpers import (
     create_more_actions_button,
@@ -720,6 +724,7 @@ class BacktestResultPanel(QWidget):
             self.research_history_button,
             self.paper_checkpoint_button,
         ):
+            button.setSizePolicy(QSizePolicy.Policy.Maximum, QSizePolicy.Policy.Fixed)
             lookup_row.addWidget(button)
         self.lookup_more_button = create_more_actions_button(
             targets=[self.saved_strategy_version_button, self.paper_checkpoint_button],
@@ -895,7 +900,11 @@ class BacktestResultPanel(QWidget):
         summary_layout.addLayout(btn_layout)
         
         summary_group.setLayout(summary_layout)
-        result_layout.addWidget(summary_group, stretch=65)
+        result_layout.addWidget(summary_group)
+
+        self.summary_equity_preview = EquityDrawdownPreviewWidget(result_tab)
+        self.summary_equity_preview.expandRequested.connect(self._jump_to_charts_tab)
+        result_layout.addWidget(self.summary_equity_preview)
         
         # 交易明細
         trades_group = QGroupBox("交易明細")
@@ -923,7 +932,8 @@ class BacktestResultPanel(QWidget):
         self.trades_table.hide()
         trades_layout.addWidget(self.trades_table)
         trades_group.setLayout(trades_layout)
-        result_layout.addWidget(trades_group, stretch=35)
+        result_layout.addWidget(trades_group)
+        result_layout.addStretch(1)
         
         self._register_result_tab("summary", result_tab, "實驗摘要")
 
@@ -945,7 +955,9 @@ class BacktestResultPanel(QWidget):
             self.chart_run_combo.setMinimumWidth(200)
             self.chart_run_combo.currentTextChanged.connect(self.parent_view._on_chart_run_changed)
             run_select_row.addWidget(self.chart_run_combo)
-            self.chart_current_source_label = QLabel("目前圖表來源：未選擇")
+            self.chart_current_source_label = QLabel(
+                getattr(self, "_pending_chart_source_text", None) or "目前圖表來源：未選擇"
+            )
             self.chart_current_source_label.setAccessibleName("目前圖表來源 run ID")
             self.chart_current_source_label.setWordWrap(True)
             run_select_row.addWidget(self.chart_current_source_label, stretch=1)
@@ -999,6 +1011,8 @@ class BacktestResultPanel(QWidget):
                 chart_tabs.addTab(chart_page, title)
             
             chart_layout.addWidget(chart_tabs)
+            self.monthly_heatmap = MonthlyReturnHeatmapWidget(chart_tab)
+            chart_layout.addWidget(self.monthly_heatmap)
             self._register_result_tab("charts", chart_tab, "圖表")
         
         # Tab 3: 最佳化結果
@@ -1308,6 +1322,7 @@ class BacktestResultPanel(QWidget):
         toggle.setVisible(in_charts and getattr(self, "_strategy_lab_section", None) != "performance")
         if in_charts:
             self._set_chart_context_expanded(False)
+            self.ensure_chart_widgets()
             return
 
         self._set_chart_context_controls_visible(True)
@@ -1633,3 +1648,19 @@ class BacktestResultPanel(QWidget):
         self._register_result_tab("evidence", self.evidence_review_widget, "證據覆盤")
         self.set_research_mode(self._research_mode_id)
         return self.forward_performance_widget
+
+    def _jump_to_charts_tab(self) -> None:
+        tab_key_map = getattr(self, "_result_tab_widgets", None)
+        if isinstance(tab_key_map, dict) and "charts" in tab_key_map:
+            idx = self.result_tabs.indexOf(tab_key_map["charts"])
+            if idx >= 0:
+                self.result_tabs.setCurrentIndex(idx)
+                if hasattr(self, "ensure_chart_widgets"):
+                    self.ensure_chart_widgets()
+                return
+        for idx in range(self.result_tabs.count()):
+            if "圖表" in self.result_tabs.tabText(idx):
+                self.result_tabs.setCurrentIndex(idx)
+                if hasattr(self, "ensure_chart_widgets"):
+                    self.ensure_chart_widgets()
+                return

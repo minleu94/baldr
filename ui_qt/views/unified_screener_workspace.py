@@ -19,6 +19,7 @@ from PySide6.QtWidgets import (
     QGroupBox,
     QAbstractButton,
     QLabel,
+    QLayout,
     QSizePolicy,
     QSplitter,
     QVBoxLayout,
@@ -40,6 +41,8 @@ from ui_qt.widgets.screener_context_header import ScreenerContextHeader
 from ui_qt.widgets.screener_drawer import ScreenerDrawer
 from ui_qt.widgets.screener_combined_panel import ScreenerCombinedPanel
 from ui_qt.widgets.screener_responsive_results import ScreenerResponsiveResults
+from ui_qt.widgets.page_header import PageHeader
+from ui_qt.widgets.screener_custom_filter_panel import ScreenerCustomFilterWorkspace
 from app_module.screener_lens_projection import (
     CombinedLensProjection,
     LensProjectionError,
@@ -161,7 +164,7 @@ class _FunnelDistributionBar(QWidget):
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
         painter.setPen(Qt.PenStyle.NoPen)
-        painter.setBrush(QColor("#263549"))
+        painter.setBrush(QColor(MIDNIGHT_ANALYST.surface_3))
         painter.drawRoundedRect(bounds, 4, 4)
         inner = bounds.adjusted(1, 1, -1, -1)
         available_width = inner.width()
@@ -1025,6 +1028,12 @@ class UnifiedScreenerWorkspace:
                 legacy_layout.addWidget(widget)
             legacy_controls.hide()
             self._build_inline_screen(layout)
+        self._source_return_state: tuple[str, QWidget, str | None, int] | None = None
+        self._return_from_source_button = QPushButton("返回原篩選結果")
+        self._return_from_source_button.setObjectName("unifiedScreenerReturnFromSource")
+        self._return_from_source_button.clicked.connect(self._return_from_source_verification)
+        self._return_from_source_button.hide()
+        self.context_header.add_action(self._return_from_source_button)
         self._wide_two_column_active: bool | None = None
         self._arranging_host_controls = False
         bind_scroll_area_viewport_width(self.scroll, self.tabs)
@@ -1134,14 +1143,26 @@ class UnifiedScreenerWorkspace:
             self._ml_research_button.setObjectName("unifiedScreenerMlTabButton")
             self._ml_research_button.setCheckable(True)
             self._ml_research_button.clicked.connect(self._show_ml_observation)
+            self._ml_research_button.hide()
             self._daily_tabs = (
                 self._daily_list_button,
                 self._custom_screener_button,
                 self._strategy_research_button,
-                self._ml_research_button,
             )
             self._arrange_daily_tabs(initial_width)
-            layout.insertWidget(0, self._daily_navigation)
+            self.page_header = PageHeader("綜合選股", info_topic="unified_screener", parent=self.host)
+            self.page_header.setObjectName("unifiedScreenerPageHeader")
+            for candidate in (self.host, self.recommendation_view):
+                old_title_bar = getattr(candidate, "workspace_title_bar", None)
+                if old_title_bar is not None:
+                    old_title_bar.hide()
+            layout.insertWidget(0, self.page_header)
+            layout.insertWidget(1, self._daily_navigation)
+            self.custom_filter_workspace = ScreenerCustomFilterWorkspace(parent=self.host)
+            self.result_pages.addWidget(self.custom_filter_workspace)
+            self.custom_filter_workspace.verifySourcesRequested.connect(
+                lambda: self._show_legacy_custom_sources()
+            )
             self._ml_placeholder_panel = EmptyStatePanel(
                 "等待可比較的模型結果",
                 "每日推薦目前採純規則排序。要評估模型是否有增益，須先用相同候選名單與樣本外資料驗證。\n"
@@ -1317,7 +1338,10 @@ class UnifiedScreenerWorkspace:
             and source is not None
             and source.widget is getattr(self.recommendation_view, "result_panel", None)
         )
+        custom_widget = getattr(self, "custom_filter_workspace", None)
+        unified_custom_active = custom_widget is not None and self.result_pages.currentWidget() is custom_widget
         custom_active = not daily_active and not strategy_active and not ml_active
+        legacy_custom_active = custom_active and not unified_custom_active
         settings = getattr(self.recommendation_view, "config_scroll", None)
         if settings is not None:
             if strategy_active and settings.isHidden():
@@ -1333,10 +1357,10 @@ class UnifiedScreenerWorkspace:
                 if all(size > 0 for size in sizes):
                     self._previous_splitter_sizes = sizes
                 settings.hide()
-        self._daily_navigation.setVisible(True)
-        self.context_header.setVisible(custom_active)
-        self._inline_source_toolbar.setVisible(custom_active)
-        if custom_active:
+        self._daily_navigation.setVisible(not self._ml_mode)
+        self.context_header.setVisible(legacy_custom_active)
+        self._inline_source_toolbar.setVisible(legacy_custom_active)
+        if legacy_custom_active:
             self._sync_inline_sources(source)
         else:
             self._inline_sidebar.hide()
@@ -1356,9 +1380,34 @@ class UnifiedScreenerWorkspace:
             self.result_pages.setCurrentWidget(self.daily_list)
             self._sync_daily_navigation()
 
+    def _show_legacy_custom_sources(self) -> None:
+        source = self._source_by_key.get(self._last_custom_key or "") or self._inline_source("technical")
+        if source is None:
+            rec_panel = getattr(self.recommendation_view, "result_panel", None)
+            source = next(
+                (item for item in self._sources if not item.ml and item.widget is not rec_panel),
+                None,
+            )
+        if source is not None:
+            self.select_source(source.key)
+            self._select_lens("all" if source is self._inline_source("technical") else "current")
+            if self.result_pages.currentWidget() is getattr(self, "custom_filter_workspace", None):
+                self.result_pages.setCurrentWidget(self.scroll)
+        self._sync_daily_navigation()
+
     def _show_custom_screener(self, *, preferred: _Source | None = None) -> None:
         if self._ml_mode:
             self.set_ml_mode(False)
+        custom_widget = getattr(self, "custom_filter_workspace", None)
+        if preferred is None and custom_widget is not None:
+            self._close_native_detail()
+            last_source = self._source_by_key.get(self._last_custom_key or "")
+            if last_source is not None:
+                self.select_source(last_source.key)
+            custom_widget.refresh_snapshot_status()
+            self.result_pages.setCurrentWidget(custom_widget)
+            self._sync_daily_navigation()
+            return
         source = preferred or self._source_by_key.get(self._last_custom_key or "") or self._inline_source("technical")
         if source is None:
             saved = getattr(self.recommendation_view, "result_panel", None)
@@ -1554,11 +1603,39 @@ class UnifiedScreenerWorkspace:
             self.drawer.close_panel()
 
     def _open_source_from_combined(self) -> None:
+        page = self.result_pages.currentWidget()
+        if self._source_return_state is None and page is not None:
+            self._source_return_state = (
+                self._lens_selected_key, page, self._active_key, self.scroll.verticalScrollBar().value(),
+            )
+            self._return_from_source_button.show()
         self._close_native_detail()
         self._lens_selected_key = "current"
         self.result_pages.setCurrentWidget(self.scroll)
         if not self.open_technical_source_preparation() and self.drawer is not None:
             self._toggle_drawer("source")
+        self.refresh_workflow()
+
+    def _return_from_source_verification(self) -> None:
+        state = self._source_return_state
+        self._source_return_state = None
+        self._return_from_source_button.hide()
+        if state is None:
+            return
+        prev_lens, prev_page, prev_source, scroll_position = state
+        if self.drawer is not None and not self.drawer.isHidden():
+            self.drawer.close_panel()
+        if prev_page is self.combined_panel:
+            self._lens_selected_key = "all"
+            self.result_pages.setCurrentWidget(self.combined_panel)
+            self._open_combined_lenses()
+        elif prev_source == self._active_key and self.result_pages.indexOf(prev_page) >= 0:
+            # 原結果表仍在原頁，切回顯示即可保留選列，避免重新套用條件。
+            self._lens_selected_key = prev_lens
+            self.result_pages.setCurrentWidget(prev_page)
+            self.scroll.verticalScrollBar().setValue(scroll_position)
+        self._sync_daily_navigation()
+        self.context_header.source_button.setFocus(Qt.FocusReason.OtherFocusReason)
         self.refresh_workflow()
 
     def _open_original_conditions(self) -> None:
@@ -2555,6 +2632,14 @@ class UnifiedScreenerWorkspace:
         self._ensure_source_target_visible(source, target, align_top=True)
 
     @staticmethod
+    def _widget_layout(widget: QWidget | None) -> QLayout | None:
+        if widget is None:
+            return None
+        layout_attr = getattr(widget, "layout", None)
+        layout = layout_attr() if callable(layout_attr) else layout_attr
+        return layout if isinstance(layout, QLayout) else None
+
+    @staticmethod
     def _activate_widget_hierarchy(target: QWidget) -> None:
         chain: list[QWidget] = []
         current: QWidget | None = target
@@ -2562,13 +2647,13 @@ class UnifiedScreenerWorkspace:
             chain.append(current)
             current = current.parentWidget()
         for widget in reversed(chain):
-            layout = widget.layout()
+            layout = UnifiedScreenerWorkspace._widget_layout(widget)
             if layout is not None:
                 layout.activate()
             if isinstance(widget, QScrollArea):
                 scroll_widget = widget.widget()
                 if scroll_widget is not None:
-                    scroll_layout = scroll_widget.layout()
+                    scroll_layout = UnifiedScreenerWorkspace._widget_layout(scroll_widget)
                     if scroll_layout is not None:
                         scroll_layout.activate()
                     QApplication.sendEvent(
@@ -2579,7 +2664,7 @@ class UnifiedScreenerWorkspace:
         # 結果從空態切換後，巢狀 splitter 的新最小高度須先由內向外
         # 傳給 QScrollArea；只由外向內 activate 可能沿用空態的舊下限。
         for widget in chain:
-            layout = widget.layout()
+            layout = UnifiedScreenerWorkspace._widget_layout(widget)
             if layout is not None:
                 layout.invalidate()
                 layout.activate()
@@ -2895,7 +2980,8 @@ class UnifiedScreenerWorkspace:
                                            data_date=data_date,
                                            source_state=state, quality=display_snapshot.quality,
                                            conditions_changed=display_snapshot.conditions_changed,
-                                           data_date_label=data_label)
+                                           data_date_label=data_label,
+                                           version=version.identity if version is not None else None)
 
     def show_combined_lenses(self) -> None:
         """切換至跨組合綜合名單視圖。"""
@@ -3571,16 +3657,16 @@ class UnifiedScreenerWorkspace:
         }:
             page_scroll = getattr(widget, "page_scroll", None)
             status_label = getattr(widget, "status_label", None)
-            outer_layout = widget.layout()
+            outer_layout = UnifiedScreenerWorkspace._widget_layout(widget)
             content = page_scroll.widget() if isinstance(page_scroll, QScrollArea) else None
-            content_layout = content.layout() if content is not None else None
+            content_layout = UnifiedScreenerWorkspace._widget_layout(content)
             if (isinstance(outer_layout, QBoxLayout) and isinstance(content_layout, QBoxLayout)
                     and isinstance(status_label, QLabel) and outer_layout.indexOf(status_label) >= 0):
                 outer_layout.removeWidget(status_label)
                 content_layout.insertWidget(0, status_label)
                 outer_layout.setContentsMargins(0, 0, 0, 0)
         owner = group.parentWidget()
-        layout = owner.layout() if owner is not None else None
+        layout = UnifiedScreenerWorkspace._widget_layout(owner)
         if not isinstance(layout, QBoxLayout):
             return
         index = layout.indexOf(group)
@@ -3599,7 +3685,7 @@ class UnifiedScreenerWorkspace:
                 panel.content_layout.addWidget(pins)
         filters = widget.findChild(QGroupBox, "screenerAdvancedConditions")
         filter_owner = filters.parentWidget() if filters is not None else None
-        filter_layout = filter_owner.layout() if filter_owner is not None else None
+        filter_layout = UnifiedScreenerWorkspace._widget_layout(filter_owner)
         if filters is not None and isinstance(filter_layout, QBoxLayout):
             filter_index = filter_layout.indexOf(filters)
             if filter_index >= 0:
@@ -3611,7 +3697,7 @@ class UnifiedScreenerWorkspace:
                 advanced.content_layout.addWidget(filters)
                 apply_button = getattr(widget, "apply_button", None)
                 if isinstance(apply_button, QPushButton) and apply_button.parentWidget() is filters:
-                    original_layout = filters.layout()
+                    original_layout = UnifiedScreenerWorkspace._widget_layout(filters)
                     if original_layout is not None:
                         original_layout.removeWidget(apply_button)
                     filter_layout.insertWidget(filter_index + 1, apply_button)

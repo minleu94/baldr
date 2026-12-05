@@ -847,6 +847,17 @@ def format_source_detail_summary(source: str, detail: Mapping[str, Any]) -> str:
             f"排程狀態：{format_status_token(scheduler_state)}（{scheduler_state}）",
             f"核心工作就緒：{core_ready:,}/{core_jobs:,}",
             f"已觀測工作：{operation_count:,}",
+            *(
+                [
+                    f"來源未確認：{sum(1 for op in detail.get('operations', ()) if isinstance(op, Mapping) and str(op.get('read_state') or '').strip().lower() != 'observed'):,}"
+                ]
+                if isinstance(detail.get("operations"), (list, tuple))
+                and any(
+                    isinstance(op, Mapping) and str(op.get("read_state") or "").strip().lower() != "observed"
+                    for op in detail.get("operations", ())
+                )
+                else []
+            ),
             f"正常：{_safe_nonnegative_int(detail.get('operational_count')):,}"
             f"／受控：{_safe_nonnegative_int(detail.get('guarded_count')):,}"
             f"／需處理：{_safe_nonnegative_int(detail.get('attention_count')):,}"

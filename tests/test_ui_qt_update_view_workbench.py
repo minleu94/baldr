@@ -1204,7 +1204,7 @@ def test_update_view_projects_explicit_data_update_timeline_and_steps(tmp_path):
     assert UpdateView._timeline_status_text("in_progress") == "進行中"
     assert UpdateView._timeline_status_text("schema_mismatch") == "格式不符"
     assert UpdateView._timeline_status_text("blocked_provenance") == "來源證據受阻"
-    assert UpdateView._timeline_status_color("official_no_data") == "#fbbf24"
+    assert UpdateView._timeline_status_color("official_no_data") == MIDNIGHT_ANALYST.status_warning
 
 
 def test_update_view_labels_p0_ratio_as_parser_acceptance_not_universe_coverage():
@@ -1884,6 +1884,39 @@ def test_update_overview_desktop_shows_quick_update_on_first_screen():
     view.close()
 
 
+def test_update_calendar_and_date_controls_fit_narrow_workbench():
+    from PySide6.QtWidgets import QCalendarWidget
+
+    view = make_view()
+    view.setStyleSheet(build_global_stylesheet())
+    view.resize(800, 680)
+    view.show()
+    app().processEvents()
+
+    date_row = view._all_date_controls_layout.itemAt(0).layout()
+    calendar = date_row.itemAt(2).widget()
+    today = date_row.itemAt(3).widget()
+    view.content_scroll.ensureWidgetVisible(calendar)
+    app().processEvents()
+    assert view.all_end_date.geometry().right() < calendar.geometry().left()
+    assert calendar.geometry().right() < today.geometry().left()
+    assert calendar.width() >= calendar.sizeHint().width()
+    assert today.width() >= today.sizeHint().width()
+    assert all(button.width() >= button.sizeHint().width() for button in view._action_buttons)
+
+    calendar.click()
+    app().processEvents()
+    popup = view._calendar_popup
+    assert popup.isVisible()
+    assert calendar.screen().availableGeometry().contains(popup.geometry())
+    date = QDate(2026, 11, 25)
+    popup.findChild(QCalendarWidget).clicked.emit(date)
+    assert not popup.isVisible()
+    assert view.all_end_date.date() == view.daily_end_date.date() == date
+    assert "～ 2026-11-25" in view.all_date_range_preview_label.text()
+    view.close()
+
+
 def test_all_data_actions_are_before_long_status_sections():
     view = make_view()
     action_group = view.findChild(QGroupBox, "updateImmediateActions")
@@ -1941,7 +1974,7 @@ def test_candidate_and_monthly_pages_expose_update_controls_near_top():
         assert button is not None
         assert button.text() == expected_text
         groups = page.findChildren(QGroupBox)
-        operation_group = next(group for group in groups if group.title() == "數據操作")
+        operation_group = next(group for group in groups if group.title() == "資料檢查")
         info_group = next(
             group for group in groups if group.title() == "資料域狀態與治理說明"
         )
@@ -2117,7 +2150,7 @@ def test_status_card_placeholder_remains_unchecked_not_needs_update():
     app()
     card = StatusCard("測試")
 
-    card.setPlainText("點擊「檢查數據狀態」以查看數據狀態")
+    card.setPlainText("點擊「檢查資料狀態」以查看數據狀態")
 
     assert "未檢查" in card.indicator_label.text()
     assert MIDNIGHT_ANALYST.text_muted in card.indicator_label.text()
@@ -2129,7 +2162,7 @@ def test_status_card_placeholder_remains_unchecked_not_needs_update():
     (
         ("ok", "最新", MIDNIGHT_ANALYST.status_success),
         ("unknown", "未檢查", MIDNIGHT_ANALYST.text_muted),
-        ("candidate_available", "候選／研究", "#a78bfa"),
+        ("candidate_available", "候選／研究", MIDNIGHT_ANALYST.status_error),
     ),
 )
 def test_status_card_uses_semantic_tokens_without_changing_raw_state(
@@ -2222,6 +2255,7 @@ def test_partial_status_payload_clears_stale_cards_instead_of_reusing_old_values
             "latest_date": "2026-06-22",
             "total_records": 123,
             "status": "ok",
+            "freshness_status": "current",
         }
     })
 
@@ -2353,6 +2387,7 @@ def test_source_detail_error_only_marks_the_requested_source(monkeypatch):
             "latest_date": "2026-06-22",
             "total_records": 123,
             "status": "ok",
+            "freshness_status": "current",
         },
         "market_index": {
             "latest_date": "2026-06-22",
@@ -3287,7 +3322,8 @@ def test_sqlite_inspector_uses_calendar_date_filters(monkeypatch):
 
     widget._set_single_date_today()
     widget._request_page(load_schema=False)
-    assert service.last_query.get("date_str") == QDate.currentDate().toString("yyyy-MM-dd")
+    from ui_qt.utils.date_format import taipei_qdate
+    assert service.last_query.get("date_str") == taipei_qdate().toString("yyyy-MM-dd")
 
     widget.date_input.setDate(QDate(2026, 5, 29))
     widget._request_page(load_schema=False)
@@ -3300,7 +3336,8 @@ def test_sqlite_inspector_date_pickers_default_blank_but_calendar_opens_today():
 
     service = FakeInspectorService(total=250)
     widget = SqliteInspectorWidget(service)
-    today = QDate.currentDate()
+    from ui_qt.utils.date_format import taipei_qdate
+    today = taipei_qdate()
 
     assert widget._date_filter_value(widget.date_input) == ""
     assert widget._date_filter_value(widget.start_date_input) == ""
@@ -3608,3 +3645,21 @@ def test_merge_and_tech_calc_restore_button_labels_and_refresh_status(monkeypatc
     view._execute_calculate_technical_indicators()
     assert view.calculate_tech_btn.text() == "計算技術指標"
     assert "計算技術指標" in view.data_update_action_summary_label.text()
+
+
+def test_update_view_800x680_wraps_date_controls_and_keeps_action_labels_visible():
+    view = make_view()
+    view.resize(800, 680)
+    view.show()
+    app = QApplication.instance()
+    if app is not None:
+        app.processEvents()
+
+    assert view._responsive_narrow is True
+    assert view._all_date_controls_layout.direction().name == "TopToBottom"
+    assert view._actions_layout.direction().name == "TopToBottom"
+    assert "選定更新範圍：" in view.all_date_range_preview_label.text()
+    for btn in (view.quick_update_all_btn, view.safe_update_all_btn, view.check_daily_ohlc_btn):
+        assert btn.isVisible()
+        assert btn.width() >= btn.fontMetrics().horizontalAdvance(btn.text())
+    view.close()

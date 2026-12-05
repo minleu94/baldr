@@ -185,34 +185,43 @@ class SummaryStrip(QWidget):
             f"color: {heat_color}; font-size: 15px; font-weight: bold; font-family: Consolas;"
         )
         
-        # 3. Bull / Bear
-        self.lbl_bull_bear['val_lbl'].setText(
-            f"{summary.bullish_stock_count} 家偏多 / "
-            f"{summary.bearish_stock_count} 家偏空"
-        )
+        # 3. Bull / Bear & 4. Abnormal (無可分類方向訊號或來源缺件時不補 0)
+        if directional_count <= 0:
+            self.lbl_bull_bear['val_lbl'].setText("—")
+            self.lbl_bull_bear['val_lbl'].setStyleSheet(
+                "color: #94a3b8; font-size: 13px; font-weight: bold; "
+                f"font-family: '{self._font_family}';"
+            )
+            self.lbl_abnormal['val_lbl'].setText("—")
+            self.lbl_abnormal['val_lbl'].setStyleSheet(
+                "color: #94a3b8; font-size: 15px; font-weight: bold; "
+                f"font-family: '{self._font_family}';"
+            )
+        else:
+            self.lbl_bull_bear['val_lbl'].setText(
+                f"{summary.bullish_stock_count} 家偏多 / "
+                f"{summary.bearish_stock_count} 家偏空"
+            )
+            self.lbl_bull_bear['val_lbl'].setStyleSheet(
+                "color: #f8fafc; font-size: 13px; font-weight: bold; "
+                f"font-family: '{self._font_family}';"
+            )
+            self.lbl_abnormal['val_lbl'].setText(f"{summary.abnormal_signal_count} 個")
+            if summary.abnormal_signal_count > 10:
+                self.lbl_abnormal['val_lbl'].setStyleSheet(
+                    "color: #fbbf24; font-size: 15px; font-weight: bold; "
+                    f"font-family: '{self._font_family}';"
+                )
+            else:
+                self.lbl_abnormal['val_lbl'].setStyleSheet(
+                    "color: #f8fafc; font-size: 15px; font-weight: bold; "
+                    f"font-family: '{self._font_family}';"
+                )
         self.lbl_bull_bear['val_lbl'].setToolTip(
             "只計本次可分類方向的主力訊號；未知或無方向訊號未列入，"
             "不代表完整市場股票母體家數。"
         )
-        # 字體放大
-        self.lbl_bull_bear['val_lbl'].setStyleSheet(
-            "color: #f8fafc; font-size: 13px; font-weight: bold; "
-            f"font-family: '{self._font_family}';"
-        )
-        
-        # 4. Abnormal (主力異常警示)
-        self.lbl_abnormal['val_lbl'].setText(f"{summary.abnormal_signal_count} 個")
         self.lbl_abnormal['val_lbl'].setToolTip(
             "本次帶有異常標記的訊號數，是風險提示，不代表已知主力意圖或交易指令。"
-            "0 只表示本次沒有產生這類標記。"
+            "無有效掃描資料時顯示「—」。"
         )
-        if summary.abnormal_signal_count > 10:
-            self.lbl_abnormal['val_lbl'].setStyleSheet(
-                "color: #fbbf24; font-size: 15px; font-weight: bold; "
-                f"font-family: '{self._font_family}';"
-            )  # Alert Yellow
-        else:
-            self.lbl_abnormal['val_lbl'].setStyleSheet(
-                "color: #f8fafc; font-size: 15px; font-weight: bold; "
-                f"font-family: '{self._font_family}';"
-            )

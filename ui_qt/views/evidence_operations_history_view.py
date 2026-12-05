@@ -761,6 +761,8 @@ class EvidenceOperationsHistoryView(QWidget):
         confirmed = QCheckBox("我已核對上述週期與 hash，並確認自己是本次覆核者。")
         layout.addWidget(confirmed)
         buttons = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
+        from ui_qt.utils.date_format import localize_button_box
+        localize_button_box(buttons)
         buttons.button(QDialogButtonBox.Ok).setText("追加覆核紀錄")
         buttons.button(QDialogButtonBox.Ok).setEnabled(False)
         confirmed.toggled.connect(buttons.button(QDialogButtonBox.Ok).setEnabled)
@@ -932,6 +934,8 @@ class ActionItemLifecycleDialog(QDialog):
             QLabel("此處置只追加追蹤事件，不核准週報、不變更來源 DB，也不授予 Gate credit。")
         )
         buttons = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
+        from ui_qt.utils.date_format import localize_button_box
+        localize_button_box(buttons)
         buttons.accepted.connect(self._accept_if_complete)
         buttons.rejected.connect(self.reject)
         layout.addWidget(buttons)

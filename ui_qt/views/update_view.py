@@ -28,6 +28,7 @@ import sys
 import inspect
 
 from ui_qt.workers.task_worker import TaskWorker, ProgressTaskWorker
+from ui_qt.widgets.page_header import PageHeader
 from ui_qt.widgets.layout_helpers import (
     bind_scroll_area_viewport_width,
     create_more_actions_button,
@@ -62,7 +63,9 @@ from data_module.monthly_revenue_snapshot_selection import (
     select_latest_monthly_revenue_snapshot,
 )
 from ui_qt.widgets.info_button import InfoButton
+from ui_qt.widgets.scheduler_status_table import SchedulerStatusTable
 from ui_qt.widgets.text_sanitizer import strip_leading_symbol_icon
+from ui_qt.widgets.theme_widgets import CollapsibleSectionPanel
 from ui_qt.theme import MIDNIGHT_ANALYST
 from ui_qt.views.update.update_formatters import (
     format_data_freshness_preview,
@@ -405,7 +408,7 @@ class StatusCard(QFrame):
             "研究影子",
             "研究受限",
         }:
-            label, color = "候選／研究", "#a78bfa"
+            label, color = "候選／研究", f"{MIDNIGHT_ANALYST.status_error}"
         elif raw_status in {
             "not_configured",
             "not_supplied",
@@ -451,7 +454,7 @@ class StatusCard(QFrame):
         self.date_label.setText("最新日期：--")
         self.records_label.setText("總記錄數：--")
         self.extra_label.setVisible(False)
-        self.indicator_label.setText("<span style='font-size:11px; color:#94a3b8;'>未檢查</span>")
+        self.indicator_label.setText(f"<span style='font-size:11px; color:{MIDNIGHT_ANALYST.text_secondary};'>未檢查</span>")
 
 
 class UpdateView(QWidget):
@@ -1186,20 +1189,31 @@ class UpdateView(QWidget):
         all_layout.setSpacing(6)
         all_layout.setContentsMargins(0, 0, 4, 4)
 
-        # 頂部標題列
-        title_layout = QHBoxLayout()
-        title = QLabel("數據更新看板")
+        # 頂部標題列（窄窗時將標題與右側狀態檢查按鈕分行，避免互相擠壓）
+        self._title_bar_layout = QBoxLayout(QBoxLayout.LeftToRight)
+        self._title_bar_layout.setSpacing(8)
+        title_row = QHBoxLayout()
+        title_row.setSpacing(6)
+        title = QLabel("資料更新看板")
         title.setWordWrap(True)
         title_font = QFont()
-        title_font.setPointSize(14)
+        title_font.setPointSize(19)
         title_font.setBold(True)
         title.setFont(title_font)
-        title.setProperty("role", "pageTitle")
-        title_layout.addWidget(title)
-        title_layout.addStretch()
+        title.setProperty("role", "page-title")
+        title.setStyleSheet(
+            f"color: {MIDNIGHT_ANALYST.text_primary}; padding-bottom: 4px; "
+            f"border-bottom: 2px solid {MIDNIGHT_ANALYST.accent};"
+        )
+        title_row.addWidget(title)
+        title_row.addStretch()
+        self._title_actions_row = QHBoxLayout()
+        self._title_actions_row.setSpacing(6)
         info_btn = InfoButton("update", self)
-        title_layout.addWidget(info_btn)
-        all_layout.addLayout(title_layout)
+        self._title_actions_row.addWidget(info_btn)
+        self._title_bar_layout.addLayout(title_row, 1)
+        self._title_bar_layout.addLayout(self._title_actions_row)
+        all_layout.addLayout(self._title_bar_layout)
 
         # 看板說明
         desc_label = QLabel("此處提供整個系統的資料狀態概覽。您可以點選下方一鍵快速／安全更新同步最新資料，或點選左側進行個別資料維護。")
@@ -1218,7 +1232,7 @@ class UpdateView(QWidget):
             accessible_name="展開或收合數據更新看板說明",
             parent=all_page,
         )
-        title_layout.insertWidget(title_layout.count() - 1, self.overview_more_button)
+        self._title_actions_row.insertWidget(self._title_actions_row.count() - 1, self.overview_more_button)
         all_layout.addWidget(desc_label)
 
         self.update_impact_label = QLabel(
@@ -1239,8 +1253,12 @@ class UpdateView(QWidget):
         action_group_vbox.setContentsMargins(10, 8, 10, 8)
         action_group_vbox.setSpacing(8)
 
-        all_date_row = QHBoxLayout()
-        all_date_row.setSpacing(6)
+        self._all_date_controls_layout = QBoxLayout(QBoxLayout.LeftToRight)
+        self._all_date_controls_layout.setContentsMargins(0, 0, 0, 0)
+        self._all_date_controls_layout.setSpacing(8)
+
+        all_date_primary_row = QHBoxLayout()
+        all_date_primary_row.setSpacing(6)
         all_date_title = QLabel("更新範圍（全頁連動）:", action_group)
         all_date_title.setProperty("role", "muted")
         all_date_title.setStyleSheet("font-size: 11px;")
@@ -1251,30 +1269,45 @@ class UpdateView(QWidget):
             "設定快速／安全更新與各子分頁共用的截止日期，修改後與左側各分頁同步連動。"
         )
         all_today_btn = QPushButton("今日", action_group)
-        all_today_btn.setMaximumWidth(52)
         all_today_btn.setToolTip("將共用結束日期設定為台灣市場今日。")
         all_today_btn.clicked.connect(lambda _checked=False: self._set_shared_end_date_today("all"))
+        all_date_primary_row.addWidget(all_date_title)
+        all_date_primary_row.addWidget(self.all_end_date)
+        all_date_primary_row.addWidget(self._create_calendar_button(self.all_end_date))
+        all_date_primary_row.addWidget(all_today_btn)
+        all_date_primary_row.addStretch(1)
+
+        all_lookback_row = QHBoxLayout()
+        all_lookback_row.setSpacing(6)
+        all_lookback_label = QLabel("回溯:", action_group)
+        all_lookback_label.setProperty("role", "muted")
+        all_lookback_label.setStyleSheet("font-size: 11px;")
         self.all_lookback = QSpinBox(action_group)
         self.all_lookback.setRange(1, 365)
         self.all_lookback.setValue(10)
         self.all_lookback.setSuffix(" 個工作日")
+        self.all_lookback.setMinimumWidth(116)
         self.all_lookback.setToolTip(
             "設定從結束日期往前推算的工作日天數（週一至週五），快速／安全更新與各分頁同步使用此範圍。"
         )
+        all_lookback_row.addWidget(all_lookback_label)
+        all_lookback_row.addWidget(self.all_lookback)
+        all_lookback_row.addStretch(1)
+
+        self._all_date_controls_layout.addLayout(all_date_primary_row)
+        self._all_date_controls_layout.addLayout(all_lookback_row)
+        self._all_date_controls_layout.addStretch(1)
+        action_group_vbox.addLayout(self._all_date_controls_layout)
+
         self.all_date_range_preview_label = QLabel("", action_group)
+        self.all_date_range_preview_label.setObjectName("updateSelectedDateRangePreview")
         self.all_date_range_preview_label.setProperty("role", "muted")
-        self.all_date_range_preview_label.setStyleSheet("font-size: 11px;")
+        self.all_date_range_preview_label.setStyleSheet("font-size: 11px; font-weight: 600;")
         self.all_date_range_preview_label.setWordWrap(True)
+        action_group_vbox.addWidget(self.all_date_range_preview_label)
+
         self.all_end_date.dateChanged.connect(lambda _d: self._sync_dates("all"))
         self.all_lookback.valueChanged.connect(lambda _v: self._sync_dates("all"))
-
-        all_date_row.addWidget(all_date_title)
-        all_date_row.addWidget(self.all_end_date)
-        all_date_row.addWidget(self._create_calendar_button(self.all_end_date))
-        all_date_row.addWidget(all_today_btn)
-        all_date_row.addWidget(self.all_lookback)
-        all_date_row.addWidget(self.all_date_range_preview_label, 1)
-        action_group_vbox.addLayout(all_date_row)
 
         actions_layout = QHBoxLayout()
         actions_layout.setContentsMargins(0, 0, 0, 0)
@@ -1575,7 +1608,7 @@ class UpdateView(QWidget):
 
         # 一鍵更新與輔助按鈕；容器已在標題下方建立，這裡只填入按鈕。
         self.quick_update_all_btn = QPushButton("快速更新 (跳過大型合併)")
-        self.quick_update_all_btn.setMinimumHeight(32)
+        self.quick_update_all_btn.setMinimumHeight(34)
         self.quick_update_all_btn.setProperty("variant", "secondary")
         self.quick_update_all_btn.setToolTip(
             "【快速更新 (跳過大型合併)】\n"
@@ -1586,7 +1619,7 @@ class UpdateView(QWidget):
         self.quick_update_all_btn.clicked.connect(self._execute_quick_update_all)
 
         self.safe_update_all_btn = QPushButton("安全更新 (完整 CSV + SQLite)")
-        self.safe_update_all_btn.setMinimumHeight(45)
+        self.safe_update_all_btn.setMinimumHeight(34)
         self.safe_update_all_btn.setProperty("variant", "secondary")
         self.safe_update_all_btn.setToolTip(
             "【安全更新 (完整 CSV + SQLite)】\n"
@@ -1595,8 +1628,8 @@ class UpdateView(QWidget):
         )
         self.safe_update_all_btn.clicked.connect(self._execute_safe_update_all)
 
-        self.check_status_btn = QPushButton("檢查數據狀態")
-        self.check_status_btn.setMinimumHeight(45)
+        self.check_status_btn = QPushButton("檢查資料狀態")
+        self.check_status_btn.setMinimumHeight(34)
         self.check_status_btn.setSizePolicy(QSizePolicy.Fixed, QSizePolicy.Fixed)
         self.check_status_btn.setProperty("variant", "primary")
         self.check_status_btn.setToolTip(
@@ -1617,7 +1650,7 @@ class UpdateView(QWidget):
         )
 
         self.check_daily_ohlc_btn = QPushButton("全庫 OHLC 檢查")
-        self.check_daily_ohlc_btn.setMinimumHeight(45)
+        self.check_daily_ohlc_btn.setMinimumHeight(34)
         self.check_daily_ohlc_btn.setProperty("variant", "ghost")
         self.check_daily_ohlc_btn.setToolTip(
             "僅檢查 SQLite daily_prices 已存在列的 OHLC 非 NULL 欄位存在度。\n"
@@ -1639,8 +1672,8 @@ class UpdateView(QWidget):
 
         actions_layout.addWidget(self.quick_update_all_btn)
         actions_layout.addWidget(self.safe_update_all_btn)
-        title_layout.insertWidget(2, self.check_status_btn)
-        title_layout.insertWidget(3, self.overview_jump_scheduler_btn)
+        self._title_actions_row.insertWidget(0, self.check_status_btn)
+        self._title_actions_row.insertWidget(1, self.overview_jump_scheduler_btn)
         actions_layout.addWidget(self.check_daily_ohlc_btn)
         actions_layout.addStretch(1)
         all_layout.addStretch()
@@ -1684,17 +1717,34 @@ class UpdateView(QWidget):
             page_layout.setSpacing(15)
 
             # 分頁標題
-            sub_title_layout = QHBoxLayout()
-            sub_title = QLabel(label)
-            sub_title_font = QFont()
-            sub_title_font.setPointSize(13)
-            sub_title_font.setBold(True)
-            sub_title.setFont(sub_title_font)
-            sub_title.setProperty("role", "pageTitle")
-            sub_title_layout.addWidget(sub_title)
-            sub_title_layout.addStretch()
-            sub_title_layout.addWidget(InfoButton("update", self))
-            page_layout.addLayout(sub_title_layout)
+            if key == "scheduler_status":
+                sched_hdr_wrap = QFrame(page)
+                sched_hdr_wrap.setStyleSheet(
+                    "QFrame { background: #16212E; border: 1px solid #263547; border-radius: 6px; padding: 4px 10px; }"
+                )
+                sh_l = QVBoxLayout(sched_hdr_wrap)
+                sh_l.setContentsMargins(4, 2, 4, 2)
+                sh_l.addWidget(
+                    PageHeader(
+                        "排程狀態",
+                        "唯讀排程狀態與執行紀錄觀測",
+                        info_topic="update",
+                        parent=sched_hdr_wrap,
+                    )
+                )
+                page_layout.addWidget(sched_hdr_wrap)
+            else:
+                sub_title_layout = QHBoxLayout()
+                sub_title = QLabel(label)
+                sub_title_font = QFont()
+                sub_title_font.setPointSize(13)
+                sub_title_font.setBold(True)
+                sub_title.setFont(sub_title_font)
+                sub_title.setProperty("role", "pageTitle")
+                sub_title_layout.addWidget(sub_title)
+                sub_title_layout.addStretch()
+                sub_title_layout.addWidget(InfoButton("update", self))
+                page_layout.addLayout(sub_title_layout)
 
             self._add_source_tab_content(page_layout, key)
             self.content_stack.addWidget(page)
@@ -2275,7 +2325,7 @@ class UpdateView(QWidget):
                 "每日決策快照（獨立）",
                 dec_date or "未知／未產生",
                 "唯讀核對：決策結論僅在產出快照當下固定",
-                "至「市場分析→每日決策」檢視快照原因",
+                "至「今日總覽」檢視快照原因",
             ),
             (
                 "產業題材版本（獨立）",
@@ -2358,13 +2408,17 @@ class UpdateView(QWidget):
             self._domain_matrix_layout.setDirection(
                 QBoxLayout.TopToBottom if self.width() < 1060 else QBoxLayout.LeftToRight
             )
-        narrow = self.width() < 720
+        narrow = self.width() < 860
         if self._responsive_narrow == narrow:
             return
         self._responsive_narrow = narrow
 
         if narrow:
             self.workbench_layout.setDirection(QBoxLayout.TopToBottom)
+            if hasattr(self, "_title_bar_layout"):
+                self._title_bar_layout.setDirection(QBoxLayout.TopToBottom)
+            if hasattr(self, "_all_date_controls_layout"):
+                self._all_date_controls_layout.setDirection(QBoxLayout.TopToBottom)
             self.nav_list.setMinimumWidth(0)
             self.nav_list.setMaximumWidth(16777215)
             self.nav_list.setMaximumHeight(self._nav_visible_rows_height)
@@ -2379,6 +2433,10 @@ class UpdateView(QWidget):
                 button.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
         else:
             self.workbench_layout.setDirection(QBoxLayout.LeftToRight)
+            if hasattr(self, "_title_bar_layout"):
+                self._title_bar_layout.setDirection(QBoxLayout.LeftToRight)
+            if hasattr(self, "_all_date_controls_layout"):
+                self._all_date_controls_layout.setDirection(QBoxLayout.LeftToRight)
             self.nav_list.setFixedWidth(160)
             self.nav_list.setMaximumHeight(16777215)
             self.nav_list.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Expanding)
@@ -2554,6 +2612,8 @@ class UpdateView(QWidget):
                 info_layout.addWidget(cli_box)
 
             if key == "scheduler_status":
+                self.scheduler_status_table = SchedulerStatusTable(self)
+                info_layout.addWidget(self.scheduler_status_table)
                 log_box = QTextEdit()
                 self.scheduler_status_log_box = log_box
                 log_box.setReadOnly(True)
@@ -2566,6 +2626,14 @@ class UpdateView(QWidget):
                         status_data = json.loads(status_path.read_text(encoding="utf-8"))
                         if isinstance(status_data, dict):
                             log_box.setPlainText(format_data_freshness_preview(status_data))
+                            self.scheduler_status_table.set_operations([
+                                {
+                                    "label": "data_freshness (初始預覽)",
+                                    "status": status_data.get("status", "unknown"),
+                                    "observed_at": status_data.get("updated_at") or status_data.get("timestamp") or "—",
+                                    "summary": status_data.get("summary") or status_data.get("message") or "單一工作預覽；按「檢查此資料源狀態」載入全部。",
+                                }
+                            ])
                         else:
                             log_box.setPlainText("資料新鮮度 artifact 格式不符：預期 JSON object。")
                     except Exception as e:
@@ -2578,9 +2646,11 @@ class UpdateView(QWidget):
                         "按「檢查此資料源狀態」後，才會載入 scheduled/* 的唯讀彙總。"
                     )
                 )
-                info_layout.addWidget(log_box)
+                raw_drawer = CollapsibleSectionPanel("原始排程日誌明細", collapsed=True, parent=self)
+                raw_drawer.content_layout.addWidget(log_box)
+                info_layout.addWidget(raw_drawer)
 
-            op_group = QGroupBox("數據操作")
+            op_group = QGroupBox("資料檢查")
             _set_update_group_tone(op_group)
             button_layout = QHBoxLayout(op_group)
             check_btn = QPushButton("檢查此資料源狀態")
@@ -3863,14 +3933,13 @@ class UpdateView(QWidget):
 
     def _create_calendar_button(self, date_edit: QDateEdit) -> QPushButton:
         button = QPushButton("日曆")
-        button.setMaximumWidth(52)
         button.setProperty("variant", "ghost")
         button.setToolTip("開啟日曆選擇日期")
         button.clicked.connect(lambda _checked=False, edit=date_edit, anchor=button: self._show_calendar_popup(edit, anchor))
         return button
 
     def _show_calendar_popup(self, date_edit: QDateEdit, anchor: QPushButton):
-        popup = QFrame(None, Qt.Popup)
+        popup = QFrame(None, Qt.Popup | Qt.FramelessWindowHint)
         popup.setFrameShape(QFrame.StyledPanel)
         popup_layout = QVBoxLayout(popup)
         popup_layout.setContentsMargins(4, 4, 4, 4)
@@ -3881,15 +3950,15 @@ class UpdateView(QWidget):
         calendar.setCurrentPage(selected_date.year(), selected_date.month())
         calendar.setSelectedDate(selected_date)
         calendar.setStyleSheet(f"""
-            QCalendarWidget QToolButton {
+            QCalendarWidget QToolButton {{
                 min-width: 44px;
                 min-height: 24px;
                 padding: 2px 6px;
                 background: {MIDNIGHT_ANALYST.surface_2};
                 color: {MIDNIGHT_ANALYST.text_primary};
                 border: 1px solid {MIDNIGHT_ANALYST.border};
-            }
-            QCalendarWidget QAbstractItemView {
+            }}
+            QCalendarWidget QAbstractItemView {{
                 font-size: 12px;
                 min-width: 300px;
                 min-height: 210px;
@@ -3897,13 +3966,23 @@ class UpdateView(QWidget):
                 color: {MIDNIGHT_ANALYST.text_primary};
                 selection-background-color: {MIDNIGHT_ANALYST.table_selected};
                 selection-color: {MIDNIGHT_ANALYST.text_primary};
-            }
+            }}
         """)
         calendar.clicked.connect(lambda selected, edit=date_edit, frame=popup: self._apply_calendar_date(edit, selected, frame))
         popup_layout.addWidget(calendar)
-        popup.move(anchor.mapToGlobal(anchor.rect().bottomLeft()))
+        screen = anchor.screen()
+        popup.setScreen(screen)
+        popup.adjustSize()
         self._calendar_popup = popup
         popup.show()
+        area = screen.availableGeometry()
+        origin = anchor.mapToGlobal(anchor.rect().bottomLeft())
+        below = origin.y() + 1
+        above = below - anchor.height() - popup.height()
+        preferred_y = below if below + popup.height() <= area.bottom() + 1 else above
+        max_x = area.right() + 1 - popup.width()
+        max_y = area.bottom() + 1 - popup.height()
+        popup.move(max(area.left(), min(origin.x(), max_x)), max(area.top(), min(preferred_y, max_y)))
 
     def _apply_calendar_date(self, date_edit: QDateEdit, selected_date: QDate, popup: QFrame):
         date_edit.setDate(selected_date)
@@ -3931,7 +4010,7 @@ class UpdateView(QWidget):
         try:
             start_date, end_date = self._get_selected_date_range()
             lookback_days = int(self.lookback_days.value())
-            preview.setText(f"區間：{start_date} ～ {end_date}（最近 {lookback_days} 個工作日）")
+            preview.setText(f"選定更新範圍：{start_date} ～ {end_date}（最近 {lookback_days} 個工作日）")
         except Exception:
             preview.setText("")
 
@@ -4542,49 +4621,49 @@ class UpdateView(QWidget):
     @staticmethod
     def _timeline_status_color(value: Any) -> str:
         return {
-            "current": "#86efac",
-            "partial": "#fbbf24",
-            "degraded": "#fbbf24",
-            "stale": "#fbbf24",
-            "candidate_available": "#fbbf24",
-            "waiting_for_external_input": "#fbbf24",
-            "waiting_for_formal_inputs": "#fbbf24",
-            "action_required": "#fbbf24",
-            "official_no_data": "#fbbf24",
-            "no_data": "#fbbf24",
-            "no_data_skipped_dates": "#fbbf24",
-            "date_mismatch": "#fbbf24",
-            "not_computable": "#fbbf24",
-            "not_computable_cost_ledger_missing": "#fbbf24",
-            "pending_human_review": "#fbbf24",
-            "summary": "#fbbf24",
-            "ready": "#86efac",
-            "attention": "#fbbf24",
-            "guarded": "#fbbf24",
-            "running": "#38bdf8",
-            "in_progress": "#38bdf8",
-            "started": "#38bdf8",
-            "failed": "#fca5a5",
-            "failure": "#fca5a5",
-            "error": "#fca5a5",
-            "network_error": "#fca5a5",
-            "transport_error": "#fca5a5",
-            "registry_error": "#fca5a5",
-            "schema_mismatch": "#fca5a5",
-            "blocked_provenance": "#fca5a5",
-            "blocked_insufficient_storage": "#fca5a5",
-            "blocked": "#fca5a5",
-            "missing": "#fca5a5",
-            "invalid": "#fca5a5",
-            "not_configured": "#94a3b8",
-            "unknown": "#94a3b8",
-            "passed": "#86efac",
-            "success": "#86efac",
-            "succeeded": "#86efac",
-            "done": "#86efac",
-            "ok": "#86efac",
-            "completed": "#86efac",
-        }.get(str(value or "").strip().lower(), "#cbd5e1")
+            "current": f"{MIDNIGHT_ANALYST.success}",
+            "partial": f"{MIDNIGHT_ANALYST.status_warning}",
+            "degraded": f"{MIDNIGHT_ANALYST.status_warning}",
+            "stale": f"{MIDNIGHT_ANALYST.status_warning}",
+            "candidate_available": f"{MIDNIGHT_ANALYST.status_warning}",
+            "waiting_for_external_input": f"{MIDNIGHT_ANALYST.status_warning}",
+            "waiting_for_formal_inputs": f"{MIDNIGHT_ANALYST.status_warning}",
+            "action_required": f"{MIDNIGHT_ANALYST.status_warning}",
+            "official_no_data": f"{MIDNIGHT_ANALYST.status_warning}",
+            "no_data": f"{MIDNIGHT_ANALYST.status_warning}",
+            "no_data_skipped_dates": f"{MIDNIGHT_ANALYST.status_warning}",
+            "date_mismatch": f"{MIDNIGHT_ANALYST.status_warning}",
+            "not_computable": f"{MIDNIGHT_ANALYST.status_warning}",
+            "not_computable_cost_ledger_missing": f"{MIDNIGHT_ANALYST.status_warning}",
+            "pending_human_review": f"{MIDNIGHT_ANALYST.status_warning}",
+            "summary": f"{MIDNIGHT_ANALYST.status_warning}",
+            "ready": f"{MIDNIGHT_ANALYST.success}",
+            "attention": f"{MIDNIGHT_ANALYST.status_warning}",
+            "guarded": f"{MIDNIGHT_ANALYST.status_warning}",
+            "running": f"{MIDNIGHT_ANALYST.info}",
+            "in_progress": f"{MIDNIGHT_ANALYST.info}",
+            "started": f"{MIDNIGHT_ANALYST.info}",
+            "failed": f"{MIDNIGHT_ANALYST.danger}",
+            "failure": f"{MIDNIGHT_ANALYST.danger}",
+            "error": f"{MIDNIGHT_ANALYST.danger}",
+            "network_error": f"{MIDNIGHT_ANALYST.danger}",
+            "transport_error": f"{MIDNIGHT_ANALYST.danger}",
+            "registry_error": f"{MIDNIGHT_ANALYST.danger}",
+            "schema_mismatch": f"{MIDNIGHT_ANALYST.danger}",
+            "blocked_provenance": f"{MIDNIGHT_ANALYST.danger}",
+            "blocked_insufficient_storage": f"{MIDNIGHT_ANALYST.danger}",
+            "blocked": f"{MIDNIGHT_ANALYST.danger}",
+            "missing": f"{MIDNIGHT_ANALYST.danger}",
+            "invalid": f"{MIDNIGHT_ANALYST.danger}",
+            "not_configured": f"{MIDNIGHT_ANALYST.text_secondary}",
+            "unknown": f"{MIDNIGHT_ANALYST.text_secondary}",
+            "passed": f"{MIDNIGHT_ANALYST.success}",
+            "success": f"{MIDNIGHT_ANALYST.success}",
+            "succeeded": f"{MIDNIGHT_ANALYST.success}",
+            "done": f"{MIDNIGHT_ANALYST.success}",
+            "ok": f"{MIDNIGHT_ANALYST.success}",
+            "completed": f"{MIDNIGHT_ANALYST.success}",
+        }.get(str(value or "").strip().lower(), f"{MIDNIGHT_ANALYST.text_primary}")
 
     def _render_data_update_timeline(self, payload: Any) -> None:
         """把更新時間軸及步驟結果投影到看板，並清除本輪沒有的舊列。"""
@@ -5410,13 +5489,13 @@ class UpdateView(QWidget):
     @staticmethod
     def _p0_status_color(status: str) -> str:
         return {
-            "research_shadow": "#a78bfa",
-            "contract_only": "#a78bfa",
-            "governance_review": "#f59e0b",
+            "research_shadow": f"{MIDNIGHT_ANALYST.status_error}",
+            "contract_only": f"{MIDNIGHT_ANALYST.status_error}",
+            "governance_review": f"{MIDNIGHT_ANALYST.warning}",
             "blocked_provenance": MIDNIGHT_ANALYST.status_error,
             "audit_unavailable": MIDNIGHT_ANALYST.status_error,
-            "not_available": "#94a3b8",
-        }.get(str(status or "").strip().lower(), "#94a3b8")
+            "not_available": f"{MIDNIGHT_ANALYST.text_secondary}",
+        }.get(str(status or "").strip().lower(), f"{MIDNIGHT_ANALYST.text_secondary}")
 
     @staticmethod
     def _p0_percent_text(value: Any) -> str:
@@ -5859,8 +5938,17 @@ class UpdateView(QWidget):
         if not isinstance(detail, dict):
             label.setText("尚未檢查此資料源狀態")
             return
-        label.setText(self._format_source_detail_summary(source, detail))
+        summary_txt = self._format_source_detail_summary(source, detail)
+        label.setText(summary_txt)
         if source == "scheduler_status":
+            label.hide()
+            table = getattr(self, "scheduler_status_table", None)
+            if table is not None:
+                ops = detail.get("operations")
+                if isinstance(ops, (list, tuple)):
+                    table.set_operations(ops)
+                elif isinstance(ops, dict):
+                    table.set_operations([{"label": k, **(v if isinstance(v, dict) else {"summary": str(v)})} for k, v in ops.items()])
             log_box = getattr(self, "scheduler_status_log_box", None)
             if log_box is not None:
                 try:
@@ -5971,10 +6059,18 @@ class UpdateView(QWidget):
             if freshness_gap:
                 lines.append(freshness_gap)
             return "\n".join(lines)
+        freshness_status = str(value.get("freshness_status") or "").strip().lower()
+        if str(status).strip().lower() == "ok" and freshness_status != "current":
+            if freshness_status in {"lagging", "stale", "degraded", "partial"}:
+                display_status = format_status_token(freshness_status)
+            else:
+                display_status = "已讀取（待核驗）"
+        else:
+            display_status = format_status_token(status)
         lines = [
             f"最新日期：{latest_date}",
             f"總記錄數：{total_records:,}",
-            f"狀態：{format_status_token(status)}",
+            f"狀態：{display_status}",
         ]
         if key == "technical_indicators" and value.get("file_count") is not None:
             lines.append(f"指標檔數：{_safe_nonnegative_int(value.get('file_count')):,}")

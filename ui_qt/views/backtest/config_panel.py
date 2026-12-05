@@ -15,6 +15,7 @@ from ui_qt.widgets.info_button import InfoButton
 from ui_qt.widgets.date_filter_edit import TodayAnchoredDateEdit
 from ui_qt.views.backtest.helpers import RESEARCH_LAB_MODES
 from ui_qt.theme import MIDNIGHT_ANALYST
+from ui_qt.utils.date_format import taipei_qdate
 
 
 RESEARCH_LAB_MODE_HINTS = {
@@ -80,12 +81,14 @@ class BacktestConfigPanel(QWidget):
         self.setSizePolicy(QSizePolicy.Policy.MinimumExpanding, QSizePolicy.Policy.Preferred)
 
         config_layout = QVBoxLayout(self)
-        config_layout.setSpacing(10)
-        config_layout.setContentsMargins(10, 10, 10, 10)
+        config_layout.setSpacing(6)
+        config_layout.setContentsMargins(8, 6, 8, 6)
 
         # 實驗模式群組
         mode_group = QGroupBox("實驗模式")
         mode_layout = QVBoxLayout()
+        mode_layout.setContentsMargins(8, 8, 8, 8)
+        mode_layout.setSpacing(4)
         self.research_lab_mode_combo = QComboBox()
         for mode in RESEARCH_LAB_MODES:
             self.research_lab_mode_combo.addItem(mode["label"], mode["id"])
@@ -153,6 +156,7 @@ class BacktestConfigPanel(QWidget):
         qctx_layout.addWidget(qctx_title)
         qctx_layout.addWidget(self.config_quick_context_label)
         config_layout.addWidget(self.config_quick_context_card)
+        self.config_quick_context_card.hide()
 
         registry_error = getattr(self.parent_view, "research_run_service_error", None)
         if registry_error:
@@ -220,15 +224,13 @@ class BacktestConfigPanel(QWidget):
         stock_selection_layout = QFormLayout(self.stock_selection_container)
         stock_selection_layout.setContentsMargins(0, 0, 0, 0)
 
-        # 股票代號（支援單一/清單模式）
-        stock_mode_row = QHBoxLayout()
+        # 股票代號（支援單一/清單模式；上層「實驗模式」已決定單股或清單時隱藏重複列並維持左緣切齊）
         self.stock_mode_combo = QComboBox()
         self.stock_mode_combo.addItems(["單一股票", "選股清單"])
         self.stock_mode_combo.currentTextChanged.connect(self._on_stock_mode_changed)
         self._stabilize_combo_width(self.stock_mode_combo)
-        stock_mode_row.addWidget(QLabel("模式:"))
-        stock_mode_row.addWidget(self.stock_mode_combo)
-        stock_selection_layout.addRow(stock_mode_row)
+        stock_selection_layout.addRow("模式:", self.stock_mode_combo)
+        stock_selection_layout.setRowVisible(0, False)
 
         # 單一股票輸入
         self.stock_code_input = QLineEdit()
@@ -258,14 +260,15 @@ class BacktestConfigPanel(QWidget):
         self.parent_view._populate_watchlist_combo()
 
         # 日期範圍
+        today_taipei = taipei_qdate()
         self.start_date = TodayAnchoredDateEdit()
-        self.start_date.setDate(QDate.currentDate().addYears(-1))
+        self.start_date.setDate(today_taipei.addYears(-1))
         self.start_date.setCalendarPopup(True)
         self.start_date.setDisplayFormat("yyyy-MM-dd")
         config_form.addRow("開始日期:", self.start_date)
 
         self.end_date = TodayAnchoredDateEdit()
-        self.end_date.setDate(QDate.currentDate())
+        self.end_date.setDate(today_taipei)
         self.end_date.setCalendarPopup(True)
         self.end_date.setDisplayFormat("yyyy-MM-dd")
         config_form.addRow("結束日期:", self.end_date)

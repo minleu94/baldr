@@ -23,12 +23,16 @@ from PySide6.QtWidgets import (
     QPushButton,
     QScrollArea,
     QSplitter,
+    QTableWidget,
+    QTableWidgetItem,
     QTreeView,
     QVBoxLayout,
     QWidget,
+    QAbstractItemView,
 )
 from ui_qt.theme import MIDNIGHT_ANALYST
 from ui_qt.widgets.layout_helpers import create_scroll_area
+from ui_qt.widgets.page_header import PageHeader
 from ui_qt.widgets.theme_widgets import ChevronComboBox, CollapsibleSectionPanel
 from ui_qt.workers.task_worker import TaskWorker
 
@@ -43,21 +47,22 @@ def _plain(value: Any) -> str:
 
 
 def _format_parameter_schema(value: Any) -> str:
-    """把登記參數欄位轉成逐行可讀文字；非預期結構保留原值。"""
+    """把參數字典轉成精簡摘要文字；非預期結構保留原值。"""
     if not isinstance(value, dict) or not value:
         return _plain(value)
     lines: list[str] = []
     for name, spec in value.items():
         if not isinstance(spec, dict):
-            lines.append(f"• {name}：{spec}")
+            lines.append(f"{name}：{spec}")
             continue
-        desc = spec.get("description") or name
-        extras = []
-        if "default" in spec:
-            extras.append(f"預設 {spec['default']}")
-        if spec.get("choices"):
-            extras.append("可選 " + "／".join(str(c) for c in spec["choices"]))
-        lines.append(f"• {desc}（{name}）" + (f"：{'，'.join(extras)}" if extras else ""))
+        desc = str(spec.get("description") or name)
+        default_val = f"預設 {spec['default']}" if "default" in spec else "—"
+        choices_val = (
+            "可選 " + "／".join(str(c) for c in spec["choices"])
+            if spec.get("choices")
+            else "—"
+        )
+        lines.append(f"{desc}（{name}）：{default_val}，{choices_val}")
     return "\n".join(lines)
 
 
@@ -125,19 +130,18 @@ class StrategyLibraryView(QWidget):
         root = QVBoxLayout(self)
         root.setContentsMargins(8, 8, 8, 8)
         root.setSpacing(8)
-        heading = QHBoxLayout()
-        title = QLabel("策略庫")
-        title.setStyleSheet("font-size: 15pt; font-weight: 700;")
-        heading.addWidget(title, 1)
+        self.page_header = PageHeader(
+            "策略庫",
+            "查閱登記策略、原保存參數與來源。",
+            info_topic="strategy_library",
+            parent=self,
+        )
         self.select_button = QPushButton("以登記版準備回測")
-        self.select_button.setProperty("variant", "primary")
         self.select_button.setEnabled(False)
-        heading.addWidget(self.select_button)
-        root.addLayout(heading)
-        self.boundary_banner = QLabel("查閱登記策略、原保存參數與來源。")
+        self.page_header.add_action(self.select_button, primary=True)
+        root.addWidget(self.page_header)
+        self.boundary_banner = self.page_header.subtitle_label
         self.boundary_banner.setToolTip("資格、資料與成本以各來源實際提供欄位為準。")
-        self.boundary_banner.setWordWrap(True)
-        root.addWidget(self.boundary_banner)
 
         split = QSplitter(Qt.Orientation.Horizontal)
         self.search_edit = QLineEdit()
@@ -219,6 +223,7 @@ class StrategyLibraryView(QWidget):
         )
         self.show_missing_fields_toggle = QCheckBox("展開未提供欄位明細")
         self.show_missing_fields_toggle.setObjectName("strategyShowMissingFieldsToggle")
+        self.show_missing_fields_toggle.setStyleSheet(f"color: {MIDNIGHT_ANALYST.text_primary};")
         self.show_missing_fields_toggle.setChecked(False)
         self.show_missing_fields_toggle.toggled.connect(lambda _c: self._sync_missing_row_visibility())
         comp_layout.addWidget(self.completeness_summary_label, 1)
@@ -260,6 +265,28 @@ class StrategyLibraryView(QWidget):
             label.setWordWrap(True)
             label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
             self.detail_labels[key] = label
+            if key == "parameter_schema":
+                self.parameter_table = QTableWidget(0, 3, self)
+                self.parameter_table.setObjectName("strategyParameterTable")
+                self.parameter_table.setHorizontalHeaderLabels(("參數說明", "預設值", "可選範圍"))
+                self.parameter_table.verticalHeader().setVisible(False)
+                self.parameter_table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
+                self.parameter_table.setSelectionMode(QAbstractItemView.SelectionMode.NoSelection)
+                self.parameter_table.setAlternatingRowColors(False)
+                self.parameter_table.setStyleSheet(
+                    f"QTableWidget {{ background: {MIDNIGHT_ANALYST.surface_1}; color: {MIDNIGHT_ANALYST.text_primary}; "
+                    f"gridline-color: {MIDNIGHT_ANALYST.border}; border: 1px solid {MIDNIGHT_ANALYST.border}; }}"
+                    f"QTableWidget::item {{ background: {MIDNIGHT_ANALYST.surface_1}; color: {MIDNIGHT_ANALYST.text_primary}; padding: 4px 6px; }}"
+                    f"QHeaderView::section {{ background: {MIDNIGHT_ANALYST.surface_2}; color: {MIDNIGHT_ANALYST.text_secondary}; "
+                    f"border: 1px solid {MIDNIGHT_ANALYST.border}; padding: 4px 6px; font-weight: 600; }}"
+                )
+                hdr = self.parameter_table.horizontalHeader()
+                hdr.setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
+                hdr.setSectionResizeMode(1, QHeaderView.ResizeMode.ResizeToContents)
+                hdr.setSectionResizeMode(2, QHeaderView.ResizeMode.ResizeToContents)
+                label.hide()
+                self.details.addRow(title, self.parameter_table)
+                continue
             if key in {"metadata_source", "source_identity"}:
                 target = advanced_form
             elif key in {
@@ -661,9 +688,44 @@ class StrategyLibraryView(QWidget):
         for key, value in values.items():
             text = _format_parameter_schema(value) if key in ("parameter_schema", "saved_parameters") else _plain(value)
             self.detail_labels[key].setText(text)
+        self._populate_parameter_table(values.get("parameter_schema"))
         self._update_completeness_summary(values)
         self._sync_missing_row_visibility()
         self._sync_selection_action()
+
+    def _populate_parameter_table(self, value: Any) -> None:
+        table = getattr(self, "parameter_table", None)
+        if table is None:
+            return
+        if not isinstance(value, dict) or not value:
+            table.setRowCount(0)
+            table.setFixedHeight(54)
+            return
+        table.setRowCount(len(value))
+        for idx, (name, spec) in enumerate(value.items()):
+            if isinstance(spec, dict):
+                desc = str(spec.get("description") or name)
+                default_val = str(spec["default"]) if "default" in spec else "—"
+                choices_val = (
+                    "／".join(str(c) for c in spec["choices"])
+                    if spec.get("choices")
+                    else "—"
+                )
+            else:
+                desc = str(name)
+                default_val = str(spec)
+                choices_val = "—"
+            c0 = QTableWidgetItem(desc)
+            c0.setToolTip(f"參數鍵：{name}")
+            c1 = QTableWidgetItem(default_val)
+            c1.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
+            c2 = QTableWidgetItem(choices_val)
+            for col_idx, item in enumerate((c0, c1, c2)):
+                table.setItem(idx, col_idx, item)
+        table.resizeRowsToContents()
+        hdr_h = table.horizontalHeader().height() or 28
+        rows_h = sum(table.rowHeight(r) for r in range(table.rowCount()))
+        table.setFixedHeight(min(360, max(72, hdr_h + rows_h + 6)))
 
     def _clear_details(self, title: str) -> None:
         self.strategy_title.setText(title)
@@ -672,6 +734,7 @@ class StrategyLibraryView(QWidget):
         self.version_combo.setEnabled(False)
         for label in self.detail_labels.values():
             label.setText("未提供")
+        self._populate_parameter_table(None)
         self.completeness_summary_label.setText("尚未載入策略欄位完整度。")
         self._sync_missing_row_visibility()
 
@@ -715,8 +778,13 @@ class StrategyLibraryView(QWidget):
             lines.append("影響回測／資格判讀之缺漏：" + "、".join(missing_bt) + "（前往回測前請依實際參數設定與檢查）。")
         if not missing_rule and not missing_bt:
             lines.append("所有核心說明與回測假設欄位均已提供。")
+        present_summary = (
+            f"已提供 {len(present)} 項"
+            if present
+            else "外部保存版附加欄位：0 項（目前使用內建登記參數）"
+        )
         summary = (
-            f"已提供 {len(present)} 項｜規則與風險未提供 {len(missing_rule)} 項｜"
+            f"{present_summary}｜規則與風險未提供 {len(missing_rule)} 項｜"
             f"回測／資格待核 {len(missing_bt)} 項"
             if missing_rule or missing_bt else "核心說明與回測假設皆已提供。"
         )
@@ -729,12 +797,13 @@ class StrategyLibraryView(QWidget):
         for form in (self.details, self.qualification_details):
             any_visible = False
             for key, label in self.detail_labels.items():
-                field_title_widget = form.labelForField(label)
+                field_widget = self.parameter_table if key == "parameter_schema" else label
+                field_title_widget = form.labelForField(field_widget)
                 if field_title_widget is None:
                     continue
                 visible = show_all or (key in always_visible) or (label.text() != "未提供")
                 field_title_widget.setVisible(visible)
-                label.setVisible(visible)
+                field_widget.setVisible(visible)
                 if visible:
                     any_visible = True
             if form is self.qualification_details:

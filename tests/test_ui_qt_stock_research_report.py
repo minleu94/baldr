@@ -288,7 +288,7 @@ def test_stock_research_overview_chart_uses_six_month_preview_without_trimming_r
         assert tuple(point.data_date for point in report.price_points) == dates
         assert "2026-05-12 至 2026-11-12" in view.overview_chart_caption.text()
         assert "2025-01-01 至 2026-11-12" not in view.overview_chart_caption.text()
-        assert "摘要預覽限近六個月" in view.overview_chart_caption.text()
+        assert "歷史價格不是即時報價" in view.overview_chart_caption.toolTip()
         assert view.overview_open_chart_button.text() == "開啟完整圖表"
         assert view.overview_open_chart_button.isEnabled()
         view.overview_open_chart_button.click()
@@ -347,10 +347,11 @@ def test_stock_research_overview_separates_research_context_from_price_source() 
         assert view.overview_price_group.title() == "價格走勢｜本報告價格資料"
         caption = view.overview_chart_caption.text()
         assert "研究脈絡：題材版本" in caption
-        assert "價格來源／資料日期：每日價格" in caption
+        tooltip = view.overview_chart_caption.toolTip()
+        assert "價格來源／資料日期：每日價格" in tooltip
         assert "2026-09-04 至 2026-09-08" in caption
-        assert "報告來源欄位可對應" in caption
-        assert "來源可得時間未知，不能推定歷史 PIT" in caption
+        assert "報告來源欄位可對應" in tooltip
+        assert "來源可得時間未知，不能推定歷史 PIT" in tooltip
         assert "指紋" not in caption
         assert "題材研究清單" not in caption
         assert "price_hash_status=unknown" in view.overview_chart.toolTip()
@@ -365,14 +366,14 @@ def test_stock_research_overview_separates_research_context_from_price_source() 
         bounded_label = stock_research_report_view._bounded_display_label(
             long_source_label
         )
-        assert bounded_label in view.overview_chart_caption.text()
+        assert bounded_label in view.overview_chart_caption.toolTip()
         assert long_source_label not in view.overview_chart_caption.text()
 
         unlinked_report = _report_for("2330", "100")
         view._render_overview_chart(unlinked_report)
-        assert "價格來源／資料日期：fixture.price" in view.overview_chart_caption.text()
-        assert "來源欄位尚未完整核對" in view.overview_chart_caption.text()
-        assert "來源可得時間未知，不能推定歷史 PIT" in view.overview_chart_caption.text()
+        assert "價格來源／資料日期：fixture.price" in view.overview_chart_caption.toolTip()
+        assert "來源欄位尚未完整核對" in view.overview_chart_caption.toolTip()
+        assert "來源可得時間未知，不能推定歷史 PIT" in view.overview_chart_caption.toolTip()
     finally:
         view.close()
 

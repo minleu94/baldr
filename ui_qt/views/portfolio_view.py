@@ -30,6 +30,7 @@ from PySide6.QtGui import QFont, QColor, QPalette, QBrush, QPainter, QPen, QPain
 from app_module.sqlite_read_only import configure_read_only_connection
 
 from ui_qt.models.pandas_table_model import PandasTableModel
+from ui_qt.utils.date_format import localize_button_box, taipei_qdate
 from ui_qt.widgets.layout_helpers import (
     bind_scroll_area_viewport_width,
     create_more_actions_button,
@@ -71,6 +72,7 @@ from app_module.paper_portfolio_time import taiwan_market_today
 from portfolio_module import PortfolioValidationError
 from ui_qt.theme import MIDNIGHT_ANALYST
 from ui_qt.status_vocabulary import status_detail, status_label
+from ui_qt.widgets.empty_state_card import EmptyStateCard
 from ui_qt.widgets.info_button import InfoButton
 from ui_qt.widgets.table_style import apply_financial_table_style, clamp_table_column_widths
 from ui_qt.widgets.theme_widgets import CollapsibleSectionPanel
@@ -1217,8 +1219,9 @@ class AddTradeDialog(QDialog):
         form_layout.addRow("證券代號 *:", self.code_input)
 
         self.code_error_label = QLabel("")
-        self.code_error_label.setStyleSheet("color: #f56565;")
+        self.code_error_label.setStyleSheet(f"color: {MIDNIGHT_ANALYST.danger};")
         self.code_error_label.setWordWrap(True)
+        self.code_error_label.setVisible(False)
         form_layout.addRow("", self.code_error_label)
 
         # 證券名稱
@@ -1233,12 +1236,11 @@ class AddTradeDialog(QDialog):
         self.side_combo.addItem("賣出", "sell")
         form_layout.addRow("交易類別 *:", self.side_combo)
 
-        # 股數
-        self.qty_input = QDoubleSpinBox()
-        self.qty_input.setRange(0.01, 10000000.0)
-        self.qty_input.setDecimals(2)
-        self.qty_input.setSingleStep(1000.0)
-        self.qty_input.setValue(1000.0)
+        # 股數（台股為整數股）
+        self.qty_input = QSpinBox()
+        self.qty_input.setRange(1, 10000000)
+        self.qty_input.setSingleStep(1000)
+        self.qty_input.setValue(1000)
         form_layout.addRow("交易股數 *:", self.qty_input)
 
         # 單價
@@ -1248,22 +1250,23 @@ class AddTradeDialog(QDialog):
         self.price_input.setValue(100.0)
         form_layout.addRow("成交單價 *:", self.price_input)
 
-        # 日期
+        # 日期（台北基準與 YYYY-MM-DD 格式）
         self.date_input = QDateEdit()
         self.date_input.setCalendarPopup(True)
-        self.date_input.setDate(QDate.currentDate())
+        self.date_input.setDisplayFormat("yyyy-MM-dd")
+        self.date_input.setDate(taipei_qdate())
         form_layout.addRow("交易日期 *:", self.date_input)
 
-        # 手續費
-        self.fees_input = QDoubleSpinBox()
-        self.fees_input.setRange(0.0, 1000000.0)
-        self.fees_input.setValue(0.0)
+        # 手續費（整數）
+        self.fees_input = QSpinBox()
+        self.fees_input.setRange(0, 1000000)
+        self.fees_input.setValue(0)
         form_layout.addRow("交易費用 (手續費):", self.fees_input)
 
-        # 稅金
-        self.taxes_input = QDoubleSpinBox()
-        self.taxes_input.setRange(0.0, 1000000.0)
-        self.taxes_input.setValue(0.0)
+        # 稅金（整數）
+        self.taxes_input = QSpinBox()
+        self.taxes_input.setRange(0, 1000000)
+        self.taxes_input.setValue(0)
         form_layout.addRow("交易稅金 (賣出時):", self.taxes_input)
 
         self._fees_manually_edited = False
@@ -1291,6 +1294,7 @@ class AddTradeDialog(QDialog):
 
         # 按鈕
         buttons = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
+        localize_button_box(buttons)
         buttons.accepted.connect(self._validate_and_accept)
         buttons.rejected.connect(self.reject)
         layout.addWidget(buttons)
@@ -1299,6 +1303,7 @@ class AddTradeDialog(QDialog):
         """代號精確且名稱唯一時帶入；使用者手填的名稱不被覆蓋。"""
         code = self.code_input.text().strip()
         self.code_error_label.setText("")
+        self.code_error_label.setVisible(False)
         if code != self._autofilled_code:
             self._autofilled_code = None
         names = self._code_to_names.get(code, set())
@@ -1319,6 +1324,7 @@ class AddTradeDialog(QDialog):
             self._autofilled_name = name or None
         if code and not name and len(code) >= 4:
             self.code_error_label.setText("本機名冊沒有唯一名稱，請核對代號並手動補入名稱。")
+            self.code_error_label.setVisible(True)
 
     def _auto_query_stock_code(self):
         """名稱必須完整且只對應一個代號；不覆蓋使用者手填代號。"""
@@ -1333,12 +1339,14 @@ class AddTradeDialog(QDialog):
             self.code_input.blockSignals(False)
             self._autofilled_code = code or None
             self.code_error_label.setText("")
+            self.code_error_label.setVisible(False)
         elif name and len(codes) > 1:
             self.code_error_label.setText("本機名冊有同名股票，請自行核對並輸入代號。")
+            self.code_error_label.setVisible(True)
 
-    def _money_to_spin_value(self, value: Decimal) -> float:
+    def _money_to_spin_value(self, value: Decimal) -> int:
         rounded = value.quantize(Decimal("1"), rounding=ROUND_HALF_UP)
-        return float(rounded)  # numeric-boundary: presentation
+        return int(rounded)  # numeric-boundary: presentation
 
     def _refresh_default_costs(self):
         notional = Decimal(str(self.qty_input.value())) * Decimal(str(self.price_input.value()))
@@ -1420,6 +1428,7 @@ class AddJournalDialog(QDialog):
         layout.addLayout(form_layout)
 
         buttons = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
+        localize_button_box(buttons)
         buttons.accepted.connect(self._validate_and_accept)
         buttons.rejected.connect(self.reject)
         layout.addWidget(buttons)
@@ -2002,10 +2011,15 @@ class PortfolioView(QWidget):
         self.portfolio_title_layout = title_layout
         title = QLabel("持倉與覆盤管理")
         self._portfolio_title = title
+        title.setProperty("role", "page-title")
         title_font = QFont()
-        title_font.setPointSize(14)
+        title_font.setPointSize(19)
         title_font.setBold(True)
         title.setFont(title_font)
+        title.setStyleSheet(
+            f"color: {MIDNIGHT_ANALYST.text_primary}; padding-bottom: 4px; "
+            f"border-bottom: 2px solid {MIDNIGHT_ANALYST.accent};"
+        )
         title_layout.addWidget(title)
         title_layout.addSpacing(12)
         self._portfolio_account_label = QLabel("分帳：")
@@ -2117,20 +2131,20 @@ class PortfolioView(QWidget):
         self.portfolio_dashboard_layout = dashboard_layout
 
         self.card_net_val = GradientCard(
-            "持倉市值（未含現金）", "N/A",
-            "qlineargradient(x1:0, y1:0, x2:1, y2:1, stop:0 #1a365d, stop:1 #2a4365)"
+            "持倉市值（未含現金）", "—",
+            f"qlineargradient(x1:0, y1:0, x2:1, y2:1, stop:0 {MIDNIGHT_ANALYST.surface_2}, stop:1 {MIDNIGHT_ANALYST.surface_1})"
         )
         self.card_invested = GradientCard(
             "投入金額（毛額，未扣費稅）", "未知（尚未讀取）",
-            "qlineargradient(x1:0, y1:0, x2:1, y2:1, stop:0 #2d3748, stop:1 #4a5568)"
+            f"qlineargradient(x1:0, y1:0, x2:1, y2:1, stop:0 {MIDNIGHT_ANALYST.surface_2}, stop:1 {MIDNIGHT_ANALYST.surface_1})"
         )
         self.card_pnl = GradientCard(
             "已實現損益（毛額，未扣費稅）", "未知（尚未讀取）",
-            "qlineargradient(x1:0, y1:0, x2:1, y2:1, stop:0 #1a202c, stop:1 #2d3748)"
+            f"qlineargradient(x1:0, y1:0, x2:1, y2:1, stop:0 {MIDNIGHT_ANALYST.surface_2}, stop:1 {MIDNIGHT_ANALYST.surface_1})"
         )
         self.card_positions = GradientCard(
             "活躍持倉部位", "尚未讀取",
-            "qlineargradient(x1:0, y1:0, x2:1, y2:1, stop:0 #234e52, stop:1 #2c7a7b)"
+            f"qlineargradient(x1:0, y1:0, x2:1, y2:1, stop:0 {MIDNIGHT_ANALYST.surface_2}, stop:1 {MIDNIGHT_ANALYST.surface_1})"
         )
 
         self._portfolio_metric_cards = (
@@ -2192,13 +2206,26 @@ class PortfolioView(QWidget):
             ("unknown", "未知", MIDNIGHT_ANALYST.text_muted),
         )
         for index, (state, label_text, color) in enumerate(distribution_states):
-            column = index * 3
-            state_label = QLabel(label_text)
+            pill = QFrame(self.floating_pnl_distribution_group)
+            pill.setStyleSheet(
+                f"QFrame {{ background: {MIDNIGHT_ANALYST.surface_1}; "
+                f"border: 1px solid {MIDNIGHT_ANALYST.border}; border-radius: 6px; }}"
+            )
+            pill_layout = QHBoxLayout(pill)
+            pill_layout.setContentsMargins(8, 4, 8, 4)
+            pill_layout.setSpacing(6)
+            state_label = QLabel(f"{label_text}：", pill)
+            state_label.setStyleSheet(
+                f"color: {MIDNIGHT_ANALYST.text_secondary}; border: none; font-weight: 600;"
+            )
             state_label.setAccessibleName(f"未實現損益{label_text}值持倉家數類別")
-            count_label = QLabel("—")
+            count_label = QLabel("—", pill)
             count_label.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
+            count_label.setStyleSheet(
+                f"color: {MIDNIGHT_ANALYST.text_primary}; border: none; font-weight: 700; font-family: Consolas;"
+            )
             count_label.setAccessibleName(f"未實現損益{label_text}值持倉家數")
-            bar = QProgressBar()
+            bar = QProgressBar(pill)
             bar.setObjectName(f"portfolioFloatingPnlDistributionBar_{state}")
             bar.setTextVisible(False)
             bar.setFixedHeight(10)
@@ -2212,9 +2239,11 @@ class PortfolioView(QWidget):
                 f"QProgressBar::chunk {{ background-color: {color}; "
                 "border-radius: 2px; }"
             )
-            floating_distribution_layout.addWidget(state_label, 1, column)
-            floating_distribution_layout.addWidget(bar, 1, column + 1)
-            floating_distribution_layout.addWidget(count_label, 1, column + 2)
+            pill_layout.addWidget(state_label)
+            pill_layout.addWidget(bar, 1)
+            pill_layout.addWidget(count_label)
+            floating_distribution_layout.addWidget(pill, 1, index * 3, 1, 3)
+            floating_distribution_layout.setColumnStretch(index * 3, 1)
             self.floating_pnl_distribution_counts[state] = count_label
             self.floating_pnl_distribution_bars[state] = bar
         main_layout.addWidget(self.floating_pnl_distribution_group)
@@ -2383,7 +2412,7 @@ class PortfolioView(QWidget):
         left_layout.setSpacing(8)
         left_layout.setContentsMargins(0, 0, 0, 0)
 
-        left_title = self._positions_list_title = QLabel("當前持倉部位 (Positions)")
+        left_title = self._positions_list_title = QLabel("當前持倉部位明細")
         left_title_font = QFont("Inter", 11)
         left_title_font.setBold(True)
         left_title.setFont(left_title_font)
@@ -2505,6 +2534,10 @@ class PortfolioView(QWidget):
         self.positions_missing_quote_banner.hide()
         left_layout.addWidget(self.positions_missing_quote_banner)
 
+        from ui_qt.widgets.portfolio_visual_strip import PortfolioVisualStrip
+        self.portfolio_visual_strip = PortfolioVisualStrip(left_widget)
+        left_layout.addWidget(self.portfolio_visual_strip)
+
         self.positions_table = QTableView()
         apply_financial_table_style(self.positions_table, minimum_visible_rows=2)
         # 首次背景讀取完成前不顯示尚無資料的空表，避免被 splitter 拉成大片空白。
@@ -2521,6 +2554,9 @@ class PortfolioView(QWidget):
         self.positions_table.setTabKeyNavigation(True)
         self.positions_table.setAlternatingRowColors(True)
         self.positions_table.setAccessibleName("當前持倉部位表")
+        self.positions_table.verticalHeader().setVisible(False)
+        from ui_qt.widgets.table_delegates import NumericTableDelegate
+        self._portfolio_num_delegate = NumericTableDelegate(parent=self.positions_table)
         self.positions_table.setAccessibleDescription(
             "唯讀持倉表；可用方向鍵選取，查看共用動作適合度、權重差距、風險與失效條件。"
         )
@@ -2537,6 +2573,16 @@ class PortfolioView(QWidget):
         self.positions_table.customContextMenuRequested.connect(self._show_position_context_menu)
 
         left_layout.addWidget(self.positions_table, stretch=1)
+        self.positions_empty_card = EmptyStateCard(
+            "尚無持倉部位",
+            "目前沒有活躍持倉；可於右側「新增交易」登記買賣紀錄，或按下方按鈕重新讀取。",
+            action_text="重新整理持倉",
+            parent=left_widget,
+        )
+        if self.positions_empty_card.action_button is not None:
+            self.positions_empty_card.action_button.clicked.connect(self.refresh_all)
+        self.positions_empty_card.hide()
+        left_layout.addWidget(self.positions_empty_card)
 
         # 選中持倉個股快速檢視與行動主卡（對齊持倉管理右側視角）
         self.selected_stock_inspector_card = QFrame(left_widget)
@@ -2959,18 +3005,19 @@ class PortfolioView(QWidget):
             card = QFrame(self.paper_status_cards)
             card.setObjectName(f"paperStatusCard_{ckey}")
             card.setStyleSheet(
-                f"QFrame#paperStatusCard_{ckey} {{ background-color: {MIDNIGHT_ANALYST.surface_1}; "
-                f"border: 1px solid {MIDNIGHT_ANALYST.border}; border-radius: 6px; }}"
+                f"QFrame#paperStatusCard_{ckey} {{ background-color: {MIDNIGHT_ANALYST.surface_2}; "
+                f"border: 1px solid {MIDNIGHT_ANALYST.border}; "
+                f"border-radius: {MIDNIGHT_ANALYST.radius_panel}px; }}"
             )
             cl = QVBoxLayout(card)
-            cl.setContentsMargins(8, 6, 8, 6)
-            cl.setSpacing(2)
+            cl.setContentsMargins(12, 10, 12, 10)
+            cl.setSpacing(4)
             ct = QLabel(ctitle, card)
-            ct.setStyleSheet(f"color: {MIDNIGHT_ANALYST.text_secondary}; font-size: 10px; font-weight: bold;")
+            ct.setStyleSheet(f"color: {MIDNIGHT_ANALYST.text_secondary}; font-size: 9.5pt; font-weight: 700; border: none;")
             cv = QLabel(cinit, card)
             cv.setObjectName(f"paperStatusCardValue_{ckey}")
             cv.setWordWrap(True)
-            cv.setStyleSheet(f"color: {MIDNIGHT_ANALYST.text_primary}; font-size: 11px;")
+            cv.setStyleSheet(f"color: {MIDNIGHT_ANALYST.text_primary}; font-size: 11pt; font-weight: 600; border: none;")
             cl.addWidget(ct)
             cl.addWidget(cv)
             cl.addStretch(1)
@@ -4861,7 +4908,7 @@ class PortfolioView(QWidget):
         display_updated_at = self._format_portfolio_timestamp(raw_updated_at)
         self.portfolio_refresh_status_label.setText(
             f"持倉資料已更新｜最後更新={display_updated_at}｜"
-            "摘要與持倉表使用同一份資料；只讀。"
+            "列表僅供檢視；變更請由右側新增交易"
         )
         status_tooltip = (
             "研究建議／待成交佇列／已記錄成交分開判讀；各層只採用既有 DTO／帳本狀態，"
@@ -5090,20 +5137,39 @@ class PortfolioView(QWidget):
         return f"估值日期（原報價）：{date_text}；缺價格或日期：{missing_text}；異日價格不能視為同日估值，未有同口徑前值不能比較變化。"
 
     def _valuation_date_for_position(self, position: Any) -> str:
-        """使用同列已快取報價；source summary 日期不是價格核驗證據。"""
+        """使用同列已快取報價；若 DTO 本身已有已核實 current 行情日，亦予採用。"""
 
         code = str(getattr(position, "stock_code", "") or "")
         snapshot = self._cached_current_snapshot_for_position(position, code)
-        if snapshot is None or snapshot.current_price is None:
-            return ""
-        try:
-            dto_price = Decimal(str(getattr(position, "current_price", None)))
-            quote_price = Decimal(str(snapshot.current_price))
-        except Exception:
-            return ""
-        if not dto_price.is_finite() or not quote_price.is_finite() or dto_price != quote_price:
-            return ""
-        return self._cached_position_quote_date(position, code)
+        if snapshot is not None and snapshot.current_price is not None:
+            try:
+                dto_price = Decimal(str(getattr(position, "current_price", None)))
+                quote_price = Decimal(str(snapshot.current_price))
+            except Exception:
+                dto_price = Decimal("NaN")
+                quote_price = Decimal("NaN")
+            if dto_price.is_finite() and quote_price.is_finite() and dto_price == quote_price:
+                cached_date = self._cached_position_quote_date(position, code)
+                if cached_date:
+                    return cached_date
+        if str(getattr(position, "quote_freshness_status", "") or "").strip() == "current":
+            raw_qd = getattr(position, "quote_data_date", None)
+            q_date: date | None = None
+            if isinstance(raw_qd, date) and not isinstance(raw_qd, datetime):
+                q_date = raw_qd
+            elif isinstance(raw_qd, str) and raw_qd.strip():
+                try:
+                    q_date = date.fromisoformat(raw_qd.strip())
+                except ValueError:
+                    q_date = None
+            if q_date is not None:
+                try:
+                    today = taiwan_market_today()
+                except Exception:  # noqa: BLE001
+                    today = None
+                if isinstance(today, date) and not isinstance(today, datetime) and q_date <= today:
+                    return q_date.isoformat()
+        return ""
 
     def _portfolio_health_focus_reason(self) -> str:
         """摘要只描述 Paper read model 狀態，不把它套成人工持倉結論。"""
@@ -7304,6 +7370,12 @@ class PortfolioView(QWidget):
                 portfolio = self.portfolio_service.get_portfolio()
                 if not isinstance(portfolio, PortfolioDTO):
                     raise TypeError("PortfolioService.get_portfolio must return PortfolioDTO")
+            elif hasattr(self, "_load_portfolio_summary") and not getattr(self, "_in_portfolio_summary_sync", False):
+                self._in_portfolio_summary_sync = True
+                try:
+                    self._load_portfolio_summary(portfolio)
+                finally:
+                    self._in_portfolio_summary_sync = False
             active_count = portfolio.active_positions
             total_invested = portfolio.total_invested_amount
             realized_pnl = portfolio.total_realized_pnl
@@ -7353,8 +7425,11 @@ class PortfolioView(QWidget):
             elif priced_count:
                 self.card_net_val.update_value(f"未知（{len(unpriced_codes)} 檔缺少報價）")
                 self.card_net_val.set_tone(MIDNIGHT_ANALYST.status_warning, MIDNIGHT_ANALYST.status_warning)
+            elif not active_positions:
+                self.card_net_val.update_value("—（尚無持倉）")
+                self.card_net_val.set_tone(MIDNIGHT_ANALYST.border, MIDNIGHT_ANALYST.text_muted)
             else:
-                self.card_net_val.update_value("N/A（缺最新價格）")
+                self.card_net_val.update_value("—（缺最新價格）")
                 self.card_net_val.set_tone(MIDNIGHT_ANALYST.border, MIDNIGHT_ANALYST.text_muted)
             self.card_invested.update_value(f"TWD {total_invested:,.2f}")
 
@@ -7526,6 +7601,16 @@ class PortfolioView(QWidget):
                 )
 
             self.positions_table.setModel(self.positions_model)
+            delegate = getattr(self, "_portfolio_num_delegate", None)
+            if delegate is not None and hasattr(self.positions_model, "getVisibleColumns"):
+                vis_cols = self.positions_model.getVisibleColumns()
+                for c_idx, c_name in enumerate(vis_cols):
+                    if c_name in {
+                        "持有股數", "平均成本", "目前價格",
+                        "投入金額（毛額，未扣費稅）", "未實現損益（毛額，未扣費稅）",
+                        "已實現損益（毛額，未扣費稅）", "進場分數", "目前分數",
+                    }:
+                        self.positions_table.setItemDelegateForColumn(c_idx, delegate)
             # 排序會重排 model，但 QTableView 隱藏狀態按列號保存，必須依新順序重篩。
             self.positions_model.layoutChanged.connect(self._apply_positions_filter)
             sel_model = self.positions_table.selectionModel()
@@ -7536,12 +7621,49 @@ class PortfolioView(QWidget):
             self.positions_table.resizeColumnsToContents()
             clamp_table_column_widths(self.positions_table)
             self._configure_holding_columns()
+            for col_name, min_w in (
+                ("投入金額（毛額，未扣費稅）", 150),
+                ("未實現損益（毛額，未扣費稅）", 150),
+                ("已實現損益（毛額，未扣費稅）", 140),
+            ):
+                if col_name in self.positions_model._visible_columns:
+                    c_idx = self.positions_model._visible_columns.index(col_name)
+                    if self.positions_table.columnWidth(c_idx) < min_w:
+                        self.positions_table.setColumnWidth(c_idx, min_w)
             if "行情日期狀態" in self.positions_model._visible_columns:
                 quote_status_col = self.positions_model._visible_columns.index("行情日期狀態")
                 if self.positions_table.columnWidth(quote_status_col) < 220:
                     self.positions_table.setColumnWidth(quote_status_col, 220)
-            # 空帳仍保留零列模型與上方明確空狀態摘要；隱藏空表以免佔用首屏高度。
+            for p in positions:
+                pid = str(getattr(p, "position_id", "") or "").strip()
+                code = str(getattr(p, "stock_code", "") or "").strip()
+                raw_qd = getattr(p, "quote_data_date", None)
+                q_date = date.fromisoformat(str(raw_qd)) if isinstance(raw_qd, str) and raw_qd.strip() else (raw_qd if isinstance(raw_qd, date) else None)
+                q_price = getattr(p, "current_price", None)
+                existing = self._position_current_snapshots.get(pid) if pid else None
+                if pid and code and q_date is not None and q_price is not None and (existing is None or existing[1].quote_data_date is None):
+                    self._position_current_snapshots[pid] = (
+                        code,
+                        PortfolioCurrentSnapshot(
+                            current_regime=None,
+                            current_total_score=None,
+                            current_price=q_price,
+                            quote_data_date=q_date,
+                            quote_freshness_status=str(getattr(p, "quote_freshness_status", "") or "current"),
+                        ),
+                    )
+            if hasattr(self, "_load_portfolio_summary") and not getattr(self, "_in_portfolio_summary_sync", False):
+                self._in_portfolio_summary_sync = True
+                try:
+                    self._load_portfolio_summary(portfolio)
+                finally:
+                    self._in_portfolio_summary_sync = False
+            # 空帳仍保留零列模型與上方明確空狀態摘要；隱藏空表並顯示 EmptyStateCard。
             self.positions_table.setVisible(bool(positions))
+            if hasattr(self, "portfolio_visual_strip"):
+                self.portfolio_visual_strip.update_positions(positions)
+            if hasattr(self, "positions_empty_card"):
+                self.positions_empty_card.setVisible(not bool(positions))
             # 少量持倉時表格不占用大片空白，讓下方操作與證據更容易到達。
             # 保留表頭、兩列及水平捲軸；多筆持倉恢復原本可伸展的表格。
             if len(positions) <= (5 if self._v2_workspace_mounted else 2):
@@ -8902,7 +9024,7 @@ class PortfolioView(QWidget):
                 sl_price = position_dto.average_cost * (1.0 - abs(stop_loss_pct))
                 self.lbl_mon_stop_loss.setText(f"TWD {sl_price:,.2f} (-{stop_loss_pct * 100:.1f}%)")
                 if details.get("stop_loss_triggered"):
-                    self.lbl_mon_stop_loss.setStyleSheet("color: #f56565; font-weight: bold;")
+                    self.lbl_mon_stop_loss.setStyleSheet(f"color: {MIDNIGHT_ANALYST.danger}; font-weight: bold;")
                 else:
                     self.lbl_mon_stop_loss.setStyleSheet("color: white;")
             else:
@@ -8915,7 +9037,7 @@ class PortfolioView(QWidget):
                 tp_price = position_dto.average_cost * (1.0 + abs(take_profit_pct))
                 self.lbl_mon_take_profit.setText(f"TWD {tp_price:,.2f} (+{take_profit_pct * 100:.1f}%)")
                 if details.get("take_profit_triggered"):
-                    self.lbl_mon_take_profit.setStyleSheet("color: #48bb78; font-weight: bold;")
+                    self.lbl_mon_take_profit.setStyleSheet(f"color: {MIDNIGHT_ANALYST.success}; font-weight: bold;")
                 else:
                     self.lbl_mon_take_profit.setStyleSheet("color: white;")
             else:
@@ -8925,11 +9047,11 @@ class PortfolioView(QWidget):
             # 監控判定
             self.lbl_mon_status.setText(monitor_result.label)
             if monitor_result.status == "invalid":
-                self.lbl_mon_status.setStyleSheet("background-color: #742a2a; color: #fff5f5; padding: 2px 6px; border-radius: 3px; font-weight: bold;")
+                self.lbl_mon_status.setStyleSheet(f"background-color: {MIDNIGHT_ANALYST.surface_2}; color: {MIDNIGHT_ANALYST.danger}; border: 1px solid {MIDNIGHT_ANALYST.danger}; padding: 2px 6px; border-radius: 4px; font-weight: bold;")
             elif monitor_result.status == "warning":
-                self.lbl_mon_status.setStyleSheet("background-color: #7b341e; color: #fffff0; padding: 2px 6px; border-radius: 3px; font-weight: bold;")
+                self.lbl_mon_status.setStyleSheet(f"background-color: {MIDNIGHT_ANALYST.surface_2}; color: {MIDNIGHT_ANALYST.warning}; border: 1px solid {MIDNIGHT_ANALYST.warning}; padding: 2px 6px; border-radius: 4px; font-weight: bold;")
             elif monitor_result.status == "valid":
-                self.lbl_mon_status.setStyleSheet("background-color: #22543d; color: #f0fff4; padding: 2px 6px; border-radius: 3px; font-weight: bold;")
+                self.lbl_mon_status.setStyleSheet(f"background-color: {MIDNIGHT_ANALYST.surface_2}; color: {MIDNIGHT_ANALYST.success}; border: 1px solid {MIDNIGHT_ANALYST.success}; padding: 2px 6px; border-radius: 4px; font-weight: bold;")
             else:
                 self.lbl_mon_status.setStyleSheet("color: white;")
 
@@ -9045,11 +9167,11 @@ class PortfolioView(QWidget):
                     f"\nusable_event_count: {usable_event_count if usable_event_count is not None else '未提供'}"
                 )
                 if not chip_events_unavailable and risk_level == 'bearish':
-                    self.lbl_chip_risk_level.setStyleSheet("background-color: #742a2a; color: #fff5f5; padding: 2px 6px; border-radius: 3px; font-weight: bold;")
+                    self.lbl_chip_risk_level.setStyleSheet(f"background-color: {MIDNIGHT_ANALYST.surface_2}; color: {MIDNIGHT_ANALYST.danger}; border: 1px solid {MIDNIGHT_ANALYST.danger}; padding: 2px 6px; border-radius: 4px; font-weight: bold;")
                 elif not chip_events_unavailable and risk_level == 'bullish':
-                    self.lbl_chip_risk_level.setStyleSheet("background-color: #22543d; color: #f0fff4; padding: 2px 6px; border-radius: 3px; font-weight: bold;")
+                    self.lbl_chip_risk_level.setStyleSheet(f"background-color: {MIDNIGHT_ANALYST.surface_2}; color: {MIDNIGHT_ANALYST.success}; border: 1px solid {MIDNIGHT_ANALYST.success}; padding: 2px 6px; border-radius: 4px; font-weight: bold;")
                 else:
-                    self.lbl_chip_risk_level.setStyleSheet("background-color: #2d3748; color: #e2e8f0; padding: 2px 6px; border-radius: 3px; font-weight: bold;")
+                    self.lbl_chip_risk_level.setStyleSheet(f"background-color: {MIDNIGHT_ANALYST.surface_2}; color: {MIDNIGHT_ANALYST.text_secondary}; border: 1px solid {MIDNIGHT_ANALYST.border}; padding: 2px 6px; border-radius: 4px; font-weight: bold;")
 
                 # 連續買賣超
                 consecutive = chip_summary.get('consecutive_days', 0)
@@ -9218,13 +9340,13 @@ class PortfolioView(QWidget):
             )
             if report.thesis_status == GateStatus.FAIL:
                 self.lbl_lifecycle_status.setText("假設失效 / 需要覆盤")
-                self.lbl_lifecycle_status.setStyleSheet("background-color: #742a2a; color: #fff5f5; padding: 2px 6px; border-radius: 3px; font-weight: bold;")
+                self.lbl_lifecycle_status.setStyleSheet(f"background-color: {MIDNIGHT_ANALYST.surface_2}; color: {MIDNIGHT_ANALYST.danger}; border: 1px solid {MIDNIGHT_ANALYST.danger}; padding: 2px 6px; border-radius: 4px; font-weight: bold;")
             elif report.thesis_status == GateStatus.DEGRADED:
                 self.lbl_lifecycle_status.setText("證據降級 / 持續觀察")
-                self.lbl_lifecycle_status.setStyleSheet("background-color: #7b341e; color: #fffff0; padding: 2px 6px; border-radius: 3px; font-weight: bold;")
+                self.lbl_lifecycle_status.setStyleSheet(f"background-color: {MIDNIGHT_ANALYST.surface_2}; color: {MIDNIGHT_ANALYST.warning}; border: 1px solid {MIDNIGHT_ANALYST.warning}; padding: 2px 6px; border-radius: 4px; font-weight: bold;")
             else:
                 self.lbl_lifecycle_status.setText("假設仍成立")
-                self.lbl_lifecycle_status.setStyleSheet("background-color: #22543d; color: #f0fff4; padding: 2px 6px; border-radius: 3px; font-weight: bold;")
+                self.lbl_lifecycle_status.setStyleSheet(f"background-color: {MIDNIGHT_ANALYST.surface_2}; color: {MIDNIGHT_ANALYST.success}; border: 1px solid {MIDNIGHT_ANALYST.success}; padding: 2px 6px; border-radius: 4px; font-weight: bold;")
 
             self.lbl_lifecycle_source.setText(report.source_label)
             self.lbl_lifecycle_execution.setText(self._format_lifecycle_category(report.items, FeedbackCategory.EXECUTION))
@@ -9244,7 +9366,7 @@ class PortfolioView(QWidget):
         except Exception as exc:
             logger.error("Failed to update lifecycle review: %s", exc)
             self.lbl_lifecycle_status.setText("生命週期回顧不可用")
-            self.lbl_lifecycle_status.setStyleSheet("background-color: #7b341e; color: #fffff0; padding: 2px 6px; border-radius: 3px; font-weight: bold;")
+            self.lbl_lifecycle_status.setStyleSheet(f"background-color: {MIDNIGHT_ANALYST.surface_2}; color: {MIDNIGHT_ANALYST.warning}; border: 1px solid {MIDNIGHT_ANALYST.warning}; padding: 2px 6px; border-radius: 4px; font-weight: bold;")
 
     def _render_position_health_lifecycle(
         self,
@@ -9255,19 +9377,19 @@ class PortfolioView(QWidget):
         state_styles = {
             "HOLD": (
                 "持有（HOLD）",
-                "background-color: #22543d; color: #f0fff4; padding: 2px 6px; border-radius: 3px; font-weight: bold;",
+                f"background-color: {MIDNIGHT_ANALYST.surface_2}; color: {MIDNIGHT_ANALYST.success}; border: 1px solid {MIDNIGHT_ANALYST.success}; padding: 2px 6px; border-radius: 4px; font-weight: bold;",
             ),
             "WATCH": (
                 "觀察／未知（WATCH）",
-                "background-color: #7b341e; color: #fffff0; padding: 2px 6px; border-radius: 3px; font-weight: bold;",
+                f"background-color: {MIDNIGHT_ANALYST.surface_2}; color: {MIDNIGHT_ANALYST.warning}; border: 1px solid {MIDNIGHT_ANALYST.warning}; padding: 2px 6px; border-radius: 4px; font-weight: bold;",
             ),
             "REDUCE_CANDIDATE": (
                 "減碼候選（REDUCE_CANDIDATE）",
-                "background-color: #7b341e; color: #fffff0; padding: 2px 6px; border-radius: 3px; font-weight: bold;",
+                f"background-color: {MIDNIGHT_ANALYST.surface_2}; color: {MIDNIGHT_ANALYST.warning}; border: 1px solid {MIDNIGHT_ANALYST.warning}; padding: 2px 6px; border-radius: 4px; font-weight: bold;",
             ),
             "EXIT_CANDIDATE": (
                 "退出候選（EXIT_CANDIDATE）",
-                "background-color: #742a2a; color: #fff5f5; padding: 2px 6px; border-radius: 3px; font-weight: bold;",
+                f"background-color: {MIDNIGHT_ANALYST.surface_2}; color: {MIDNIGHT_ANALYST.danger}; border: 1px solid {MIDNIGHT_ANALYST.danger}; padding: 2px 6px; border-radius: 4px; font-weight: bold;",
             ),
         }
         status_text, style = state_styles.get(

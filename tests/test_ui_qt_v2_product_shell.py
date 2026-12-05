@@ -289,6 +289,9 @@ def test_price_detail_return_uses_typed_button_signal_and_preserves_exact_select
     detail._stock = stock_token
     detail._origin_selection = selection_token
     detail.return_button.setEnabled(True)
+    host.stock_research_workspace.report_view.context = SimpleNamespace(
+        source_kind="explicit_latest_stock_research", source_workspace="stock_lookup",
+    )
     call_order: list[object] = []
 
     def validate(stock: object, selection: object) -> None:
@@ -406,7 +409,7 @@ def test_detail_keeps_primary_highlight_and_return_uses_source_guard(app: QAppli
         source_workspace="stock_research",
     )
 
-    assert shell.return_button.isVisible()
+    assert shell.return_button.isVisible() is False
     assert shell.subnav.isVisible() is False
     assert host.left_navigation.current_key() == "explore"
     assert shell._detail_origin == "themes"
@@ -647,11 +650,11 @@ def test_detail_uses_compact_source_breadcrumb_and_keeps_global_search_reachable
     assert shell.breadcrumb_row.isVisible()
     assert shell.breadcrumb_row.maximumHeight() <= 30
     assert shell.breadcrumb_label.text() == "個股研究  /  市場分析"
-    assert shell.return_button.isVisible()
+    assert shell.return_button.isVisible() is False
     assert shell.return_button.accessibleName() == "返回原研究來源"
     assert shell.return_button.toolTip() == "返回原研究來源：市場分析"
     assert shell.global_search_button.isVisible()
-    for button in (shell.global_search_button, shell.return_button):
+    for button in (shell.global_search_button,):
         assert button.focusPolicy() != Qt.FocusPolicy.NoFocus
         assert "min-height: 0px" in button.styleSheet()
         assert "max-height: 22px" in button.styleSheet()

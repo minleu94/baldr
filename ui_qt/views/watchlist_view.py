@@ -240,6 +240,8 @@ class WatchlistView(QWidget):
                 try:
                     self.stocks_model = PandasTableModel(self._empty_frame())
                     self.stocks_table.setModel(self.stocks_model)
+                    if hasattr(self, "watchlist_visual_strip"):
+                        self.watchlist_visual_strip.update_from_stocks([])
                     self.stats_label.setText("候選列／不同代號數未知（載入失敗）")
                     self._set_status_label("載入失敗，請檢查數據文件", level="error")
                     self._apply_candidate_search()
@@ -266,10 +268,15 @@ class WatchlistView(QWidget):
         title_layout.setSpacing(8)
         title = QLabel("自選與名單")
         self.page_title = title
+        title.setProperty("role", "page-title")
         title_font = QFont()
-        title_font.setPointSize(14)
+        title_font.setPointSize(19)
         title_font.setBold(True)
         title.setFont(title_font)
+        title.setStyleSheet(
+            f"color: {MIDNIGHT_ANALYST.text_primary}; padding-bottom: 4px; "
+            f"border-bottom: 2px solid {MIDNIGHT_ANALYST.accent};"
+        )
         title_layout.addWidget(title)
         title_layout.addStretch()
         self.page_details_toggle_btn = QToolButton()
@@ -281,6 +288,7 @@ class WatchlistView(QWidget):
         self.page_details_toggle_btn.setCheckable(True)
         self.page_details_toggle_btn.setChecked(False)
         self.page_details_toggle_btn.toggled.connect(self._toggle_page_details_drawer)
+        self.page_details_toggle_btn.hide()
         title_layout.addWidget(self.page_details_toggle_btn)
         info_btn = InfoButton("watchlist", self)
         title_layout.addWidget(info_btn)
@@ -436,6 +444,17 @@ class WatchlistView(QWidget):
         self.candidate_search_summary.setAccessibleName("候選池搜尋結果")
         self.candidate_search_summary.setWordWrap(True)
         candidate_layout.addWidget(self.candidate_search_summary)
+        self.candidate_counts_label = QLabel("", candidate_panel)
+        self.candidate_counts_label.setObjectName("watchlistCandidateCounts")
+        self.candidate_counts_label.setProperty("role", "muted")
+        self.candidate_counts_label.setWordWrap(True)
+        self.candidate_counts_label.hide()
+        self._candidate_counts: tuple[int, int] | None = None
+        candidate_layout.addWidget(self.candidate_counts_label)
+
+        from ui_qt.widgets.portfolio_visual_strip import WatchlistVisualStrip
+        self.watchlist_visual_strip = WatchlistVisualStrip(candidate_panel)
+        candidate_layout.addWidget(self.watchlist_visual_strip)
 
         # 表格是候選池的主內容，讓它取得左側大部分可用高度。
         self.stocks_table = QTableView()
@@ -1365,6 +1384,8 @@ class WatchlistView(QWidget):
                 not self._watchlist_load_succeeded or not self.status_label.text().startswith("已更新")
             )
         if model is None or not self._watchlist_load_succeeded:
+            self._candidate_counts = None
+            self._sync_candidate_counts()
             status = self.status_label.text() if hasattr(self, "status_label") else ""
             if "載入中" in status:
                 message = f"{list_name}載入中；符合筆數未知，載入完成後顯示。"
@@ -1420,6 +1441,8 @@ class WatchlistView(QWidget):
             self.stocks_table.setCurrentIndex(self.stocks_table.rootIndex())
 
         total_count = eligible_count
+        self._candidate_counts = (total_count, matching_count)
+        self._sync_candidate_counts()
         distinct_note = ""
         if self._candidate_section_filter is not None:
             self.stats_label.setText(f"{total_count} 筆名單列／{len(eligible_codes)} 檔不同代號")
@@ -1457,6 +1480,18 @@ class WatchlistView(QWidget):
             self.candidate_search_summary.setText(
                 f"未套用搜尋｜顯示目前分頁全部 {total_count} 筆列{empty_note}{distinct_note}"
             )
+
+    def _sync_candidate_counts(self, *_args: object) -> None:
+        counts = self._candidate_counts
+        self.candidate_counts_label.setVisible(counts is not None)
+        if counts is None:
+            return
+        selection = self.stocks_table.selectionModel()
+        selected = sum(
+            not self.stocks_table.isRowHidden(index.row()) for index in selection.selectedRows()
+        ) if selection is not None else 0
+        total, visible = counts
+        self.candidate_counts_label.setText(f"本頁總數 {total}／目前可見 {visible}／已選 {selected}")
 
     def _set_candidate_review_filter(self, state: str) -> None:
         self._candidate_review_filter = state
@@ -2143,11 +2178,19 @@ class WatchlistView(QWidget):
             logger.info("[WatchlistView._load_watchlist] 設置表格模型...")
             try:
                 self.stocks_table.setModel(self.stocks_model)
+                if hasattr(self, "watchlist_visual_strip"):
+                    codes = (
+                        [str(x) for x in df["證券代號"].tolist()]
+                        if "證券代號" in df.columns and len(df) > 0
+                        else []
+                    )
+                    self.watchlist_visual_strip.update_from_stocks(codes)
                 self.stocks_model.layoutChanged.connect(self._apply_candidate_search)
                 self.stocks_model.modelReset.connect(self._apply_candidate_search)
                 self._analysis_request_id += 1
                 self.analysis_text.clear()
                 self.stocks_table.selectionModel().selectionChanged.connect(self._load_selected_analysis)
+                self.stocks_table.selectionModel().selectionChanged.connect(self._sync_candidate_counts)
                 logger.info("[WatchlistView._load_watchlist] 表格模型設置成功")
             except Exception as e:
                 logger.error(f"[WatchlistView._load_watchlist] 設置表格模型失敗: {e}")
@@ -2232,6 +2275,8 @@ class WatchlistView(QWidget):
             try:
                 self.stocks_model = PandasTableModel(self._empty_frame())
                 self.stocks_table.setModel(self.stocks_model)
+                if hasattr(self, "watchlist_visual_strip"):
+                    self.watchlist_visual_strip.update_from_stocks([])
                 self.stats_label.setText("候選列／不同代號數未知（載入失敗）")
                 self._set_status_label(
                     f"載入失敗：{str(e).splitlines()[0] or type(e).__name__}",

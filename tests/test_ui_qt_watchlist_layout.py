@@ -564,6 +564,7 @@ def test_candidate_search_filters_loaded_rows_without_changing_source_identity(
     selected = view._selected_watchlist_row()
     assert selected is not None
     assert selected[0]["source_id"] == "result-b"
+    assert view.candidate_counts_label.text() == "本頁總數 4／目前可見 2／已選 1"
 
     view.candidate_search_input.setText("鴻海")
     frame = view.stocks_model.getDataFrame()
@@ -574,6 +575,7 @@ def test_candidate_search_filters_loaded_rows_without_changing_source_identity(
     ] == ["2317"]
     assert "符合 1／4 筆目前分頁列" in view.candidate_search_summary.text()
     assert view._selected_watchlist_row() is None
+    assert view.candidate_counts_label.text() == "本頁總數 4／目前可見 1／已選 0"
 
     view.candidate_search_input.setText("不存在")
     assert all(view.stocks_table.isRowHidden(index) for index in range(4))

@@ -159,36 +159,36 @@ class SmartMoneyFlowView(QWidget):
 
         # 色彩設定 (更為精緻的深藍黑背景)
         palette = self.palette()
-        palette.setColor(self.backgroundRole(), QColor("#0b0f19"))
+        palette.setColor(self.backgroundRole(), QColor(MIDNIGHT_ANALYST.app_bg))
         self.setPalette(palette)
         self.setAutoFillBackground(True)
 
         # 設置全域控制元件樣式
-        self.setStyleSheet("""
-            QComboBox {
-                background-color: #1e293b;
-                color: #f1f5f9;
-                border: 1px solid #334155;
+        self.setStyleSheet(f"""
+            QComboBox {{
+                background-color: {MIDNIGHT_ANALYST.surface_2};
+                color: {MIDNIGHT_ANALYST.text_primary};
+                border: 1px solid {MIDNIGHT_ANALYST.border};
                 border-radius: 6px;
                 padding: 5px 23px 5px 10px;
-            }
-            QComboBox::drop-down {
+            }}
+            QComboBox::drop-down {{
                 border: none;
                 width: 20px;
-            }
-            QComboBox QAbstractItemView {
-                background-color: #1e293b;
-                color: #f1f5f9;
-                selection-background-color: #3b82f6;
-                border: 1px solid #334155;
-            }
-            QLineEdit {
-                background-color: #1e293b;
-                color: #f1f5f9;
-                border: 1px solid #334155;
+            }}
+            QComboBox QAbstractItemView {{
+                background-color: {MIDNIGHT_ANALYST.surface_2};
+                color: {MIDNIGHT_ANALYST.text_primary};
+                selection-background-color: {MIDNIGHT_ANALYST.table_selected};
+                border: 1px solid {MIDNIGHT_ANALYST.border};
+            }}
+            QLineEdit {{
+                background-color: {MIDNIGHT_ANALYST.surface_2};
+                color: {MIDNIGHT_ANALYST.text_primary};
+                border: 1px solid {MIDNIGHT_ANALYST.border};
                 border-radius: 6px;
                 padding: 5px 10px;
-            }
+            }}
         """)
 
         self._setup_ui()
@@ -230,13 +230,13 @@ class SmartMoneyFlowView(QWidget):
         self.control_info_button = InfoButton("smart_money_flow", self)
 
         self.period_label = QLabel("週期")
-        self.period_label.setStyleSheet("color: #94a3b8; font-weight: bold;")
+        self.period_label.setStyleSheet(f"color: {MIDNIGHT_ANALYST.text_secondary}; font-weight: bold;")
         self.period_combo = ChevronComboBox()
         self.period_combo.addItems(["日線 (DAY)", "週線 (WEEK)", "月線 (MONTH)"])
         self.period_combo.setCurrentIndex(1)
         self.period_combo.currentIndexChanged.connect(self._on_period_changed)
         self.scope_label = QLabel("範圍")
-        self.scope_label.setStyleSheet("color: #94a3b8; font-weight: bold;")
+        self.scope_label.setStyleSheet(f"color: {MIDNIGHT_ANALYST.text_secondary}; font-weight: bold;")
         self.scope_combo = ChevronComboBox()
         self.scope_combo.addItem("Top / Bottom 50", "top_bottom_50")
         self.scope_combo.addItem("Top 50 買超", "top50")
@@ -245,7 +245,7 @@ class SmartMoneyFlowView(QWidget):
         self.scope_combo.setToolTip("主表預設顯示買超前 50 與賣超前 50。摘要涵蓋本次掃描的分點樣本。")
         self.scope_combo.currentIndexChanged.connect(lambda _idx=False: self._on_scope_changed())
         self.search_label = QLabel("搜尋")
-        self.search_label.setStyleSheet("color: #94a3b8; font-weight: bold;")
+        self.search_label.setStyleSheet(f"color: {MIDNIGHT_ANALYST.text_secondary}; font-weight: bold;")
         self.scanner_search_input = QLineEdit()
         self.scanner_search_input.setPlaceholderText("代號或名稱")
         self.scanner_search_input.setAccessibleName("搜尋目前主表")
@@ -265,7 +265,7 @@ class SmartMoneyFlowView(QWidget):
         self.scanner_row_count_label.setToolTip(
             "只計算目前所選主表範圍與搜尋條件的符合列，不代表市場完整母體。"
         )
-        self.scanner_row_count_label.setStyleSheet("color: #94a3b8; margin-left: 4px;")
+        self.scanner_row_count_label.setStyleSheet(f"color: {MIDNIGHT_ANALYST.text_secondary}; margin-left: 4px;")
         self.scanner_quality_label = QLabel("品質：尚未載入")
         self.scanner_quality_label.setAccessibleName("主表顯示列品質分類筆數")
         self.scanner_quality_label.setAccessibleDescription(
@@ -277,12 +277,12 @@ class SmartMoneyFlowView(QWidget):
             "張數未知表示無法折算，不代表沒有交易或 0 張。事件分類計數合計為 0 時，品質按未知顯示。"
             "這些數字不代表市場完整母體。"
         )
-        self.scanner_quality_label.setStyleSheet("color: #94a3b8; margin-left: 6px;")
+        self.scanner_quality_label.setStyleSheet(f"color: {MIDNIGHT_ANALYST.text_secondary}; margin-left: 6px;")
         self.scanner_quality_label.setWordWrap(True)
         self.scanner_row_count_label.setWordWrap(True)
 
         self.chart_label = QLabel("趨勢圖")
-        self.chart_label.setStyleSheet("color: #94a3b8; font-weight: bold;")
+        self.chart_label.setStyleSheet(f"color: {MIDNIGHT_ANALYST.text_secondary}; font-weight: bold;")
         self.chart_combo = ChevronComboBox()
         self.chart_combo.addItem("柱狀", "bar")
         self.chart_combo.addItem("折線", "line")
@@ -300,22 +300,7 @@ class SmartMoneyFlowView(QWidget):
         self.density_combo.currentIndexChanged.connect(self._apply_table_density)
         # 按鈕美化
         self.refresh_btn = QPushButton("開始掃描")
-        self.refresh_btn.setStyleSheet("""
-            QPushButton {
-                background-color: #2563eb;
-                color: white;
-                font-weight: bold;
-                border: none;
-                border-radius: 6px;
-                padding: 5px 10px;
-            }
-            QPushButton:hover {
-                background-color: #3b82f6;
-            }
-            QPushButton:pressed {
-                background-color: #1d4ed8;
-            }
-        """)
+        self.refresh_btn.setProperty("variant", "primary")
         self.refresh_btn.clicked.connect(self._refresh_data)
         self.refresh_btn.setAccessibleName("依目前週期與範圍開始掃描")
 
@@ -326,26 +311,11 @@ class SmartMoneyFlowView(QWidget):
         )
         self.load_status_label.setTextFormat(Qt.TextFormat.PlainText)
         self.load_status_label.setWordWrap(True)
-        self.load_status_label.setStyleSheet("color: #94a3b8;")
+        self.load_status_label.setStyleSheet(f"color: {MIDNIGHT_ANALYST.text_secondary};")
 
         if self.watchlist_service:
             self.add_watchlist_btn = QPushButton("+ 觀察清單")
-            self.add_watchlist_btn.setStyleSheet("""
-                QPushButton {
-                    background-color: #059669;
-                    color: white;
-                    font-weight: bold;
-                    border: none;
-                    border-radius: 6px;
-                    padding: 5px 10px;
-                }
-                QPushButton:hover {
-                    background-color: #10b981;
-                }
-                QPushButton:pressed {
-                    background-color: #047857;
-                }
-            """)
+            self.add_watchlist_btn.setProperty("variant", "secondary")
             self.add_watchlist_btn.clicked.connect(self._add_to_watchlist)
         self._filter_grid = QGridLayout()
         self._filter_grid.setSpacing(6)
@@ -396,10 +366,10 @@ class SmartMoneyFlowView(QWidget):
 
         # --- Body: Tabs ---
         self.tab_widget = CurrentPageSizeTabWidget()
-        self.tab_widget.setStyleSheet("""
-            QTabWidget::pane { border: 1px solid #1e293b; background-color: #0b0f19; }
-            QTabBar::tab { background: #101722; color: #a8b3c2; padding: 6px 12px; font-weight: bold; border-right: 1px solid #2a3548; }
-            QTabBar::tab:selected { background: #182231; color: #4fb7e5; border-bottom: 2px solid #4fb7e5; }
+        self.tab_widget.setStyleSheet(f"""
+            QTabWidget::pane {{ border: 1px solid {MIDNIGHT_ANALYST.surface_2}; background-color: {MIDNIGHT_ANALYST.app_bg}; }}
+            QTabBar::tab {{ background: {MIDNIGHT_ANALYST.surface_1}; color: {MIDNIGHT_ANALYST.text_secondary}; padding: 6px 12px; font-weight: bold; border-right: 1px solid {MIDNIGHT_ANALYST.border}; }}
+            QTabBar::tab:selected {{ background: {MIDNIGHT_ANALYST.surface_2}; color: {MIDNIGHT_ANALYST.accent}; border-bottom: 2px solid {MIDNIGHT_ANALYST.accent}; }}
         """)
         main_layout.addWidget(self.tab_widget, 1)
 
@@ -455,37 +425,37 @@ class SmartMoneyFlowView(QWidget):
         detail_widget = QFrame()
         detail_widget.setObjectName("DetailCardFrame")
         detail_widget.setMinimumWidth(0)
-        detail_widget.setStyleSheet("""
-            QFrame#DetailCardFrame {
-                background-color: #0f172a;
-                border: 1px solid #1e293b;
+        detail_widget.setStyleSheet(f"""
+            QFrame#DetailCardFrame {{
+                background-color: {MIDNIGHT_ANALYST.surface_1};
+                border: 1px solid {MIDNIGHT_ANALYST.surface_2};
                 border-radius: 8px;
-            }
+            }}
         """)
         detail_layout = QVBoxLayout(detail_widget)
         self._detail_panel_layout = detail_layout
 
         # 1. 股票摘要與雷達訊號原因卡片
         self.detail_sub_card = QFrame()
-        self.detail_sub_card.setStyleSheet("""
-            QFrame {
-                background-color: #1e293b;
-                border: 1px solid #334155;
+        self.detail_sub_card.setStyleSheet(f"""
+            QFrame {{
+                background-color: {MIDNIGHT_ANALYST.surface_2};
+                border: 1px solid {MIDNIGHT_ANALYST.border};
                 border-radius: 6px;
-            }
-            QLabel {
+            }}
+            QLabel {{
                 border: none;
                 background: transparent;
-            }
+            }}
         """)
         sub_card_layout = QVBoxLayout(self.detail_sub_card)
         self._stock_summary_layout = sub_card_layout
 
         self.sub_card_title = QLabel("未選取股票")
-        self.sub_card_title.setStyleSheet("color: #ffffff; font-size: 14px; font-weight: bold;")
+        self.sub_card_title.setStyleSheet(f"color: {MIDNIGHT_ANALYST.text_primary}; font-size: 14px; font-weight: bold;")
 
         self.sub_card_stats = QLabel("選取股票後查看分點買賣與訊號原因。")
-        self.sub_card_stats.setStyleSheet("color: #94a3b8; font-size: 12px; line-height: 1.5;")
+        self.sub_card_stats.setStyleSheet(f"color: {MIDNIGHT_ANALYST.text_secondary}; font-size: 12px; line-height: 1.5;")
         self.sub_card_stats.setWordWrap(True)
 
         sub_card_layout.addWidget(self.sub_card_title)
@@ -494,7 +464,7 @@ class SmartMoneyFlowView(QWidget):
 
         # 2. 分點明細表標題
         self.detail_label = QLabel("分點買賣明細")
-        self.detail_label.setStyleSheet("color: #94a3b8; font-size: 11px; font-weight: bold; letter-spacing: 0.5px;")
+        self.detail_label.setStyleSheet(f"color: {MIDNIGHT_ANALYST.text_secondary}; font-size: 11px; font-weight: bold; letter-spacing: 0.5px;")
         detail_layout.addWidget(self.detail_label)
 
         self.detail_status_label = QLabel()
@@ -504,7 +474,7 @@ class SmartMoneyFlowView(QWidget):
         )
         self.detail_status_label.setWordWrap(True)
         self.detail_status_label.setTextFormat(Qt.TextFormat.PlainText)
-        self.detail_status_label.setStyleSheet("color: #94a3b8; font-size: 11px;")
+        self.detail_status_label.setStyleSheet(f"color: {MIDNIGHT_ANALYST.text_secondary}; font-size: 11px;")
         detail_layout.addWidget(self.detail_status_label)
 
         # 3. 分點明細表格 (套用雙向水平長條圖 Delegate)
@@ -548,10 +518,10 @@ class SmartMoneyFlowView(QWidget):
         tab2_layout.setContentsMargins(10, 10, 10, 10)
 
         b_control_widget = QWidget()
-        b_control_widget.setStyleSheet("background-color: #0f172a; border-radius: 8px; margin-bottom: 8px;")
+        b_control_widget.setStyleSheet(f"background-color: {MIDNIGHT_ANALYST.surface_1}; border-radius: 8px; margin-bottom: 8px;")
         b_control_layout = QHBoxLayout(b_control_widget)
         b_control_layout.setContentsMargins(15, 10, 15, 10)
-        branch_label = QLabel("券商分點", styleSheet="color: #94a3b8; font-weight: bold;")
+        branch_label = QLabel("券商分點", styleSheet=f"color: {MIDNIGHT_ANALYST.text_secondary}; font-weight: bold;")
         b_control_layout.addWidget(branch_label)
 
         self.branch_combo = ChevronComboBox()
@@ -571,7 +541,7 @@ class SmartMoneyFlowView(QWidget):
         )
         self.branch_status_label.setTextFormat(Qt.TextFormat.PlainText)
         self.branch_status_label.setWordWrap(True)
-        self.branch_status_label.setStyleSheet("color: #94a3b8;")
+        self.branch_status_label.setStyleSheet(f"color: {MIDNIGHT_ANALYST.text_secondary};")
         tab2_layout.addWidget(self.branch_status_label)
 
         self.branch_table = QTableView()
@@ -1325,16 +1295,16 @@ class SmartMoneyFlowView(QWidget):
 
         warning_html = ""
         if getattr(signal, 'has_estimated_lots', False):
-            warning_html = "<div style='color:#f97316; font-weight:bold; margin-bottom:6px;'>注意：本訊號包含歷史金額與股價折算之估計張數資料</div>"
+            warning_html = f"<div style='color:{MIDNIGHT_ANALYST.warning}; font-weight:bold; margin-bottom:6px;'>注意：本訊號包含歷史金額與股價折算之估計張數資料</div>"
 
         stats_html = warning_html + (
-            f"<span style='color:#94a3b8;'>主力分數：</span><b><font color='#ffffff'>{signal.smart_money_score:.1f}</font></b>"
+            f"<span style=f'color:{MIDNIGHT_ANALYST.text_secondary};'>主力分數：</span><b><font color=f'{MIDNIGHT_ANALYST.text_primary}'>{signal.smart_money_score:.1f}</font></b>"
             f" &nbsp;&nbsp;|&nbsp;&nbsp; "
-            f"<span style='color:#94a3b8;'>籌碼集中度：</span><b><font color='#ffffff'>{signal.branch_concentration:.0%}</font></b>"
+            f"<span style=f'color:{MIDNIGHT_ANALYST.text_secondary};'>籌碼集中度：</span><b><font color=f'{MIDNIGHT_ANALYST.text_primary}'>{signal.branch_concentration:.0%}</font></b>"
         )
         if signal.explainable_reasons:
             reasons = [escape(str(reason)) for reason in signal.explainable_reasons]
-            heading = "<b><span style='color:#75cdf5;'>訊號原因</span></b>"
+            heading = f"<b><span style='color:{MIDNIGHT_ANALYST.accent_hover};'>訊號原因</span></b>"
             if self._smart_money_narrow:
                 stats_html += f"<br/>{heading}　" + " · ".join(reasons)
             else:

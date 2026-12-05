@@ -60,6 +60,7 @@ from ui_qt.theme import MIDNIGHT_ANALYST
 from ui_qt.models.pandas_table_model import PandasTableModel
 from ui_qt.models.research_table_sort import ResearchSortItem, research_sort_key
 from ui_qt.widgets.layout_helpers import ensure_visible_rows
+from ui_qt.widgets.page_header import PageHeader
 from ui_qt.widgets.table_style import apply_financial_table_style
 from ui_qt.widgets.theme_widgets import CollapsibleSectionPanel
 from ui_qt.widgets.comparison_evidence_panel import compact_comparison_audit
@@ -434,6 +435,13 @@ class RunRegistryCompareWidget(QWidget):
         layout.setContentsMargins(5, 5, 5, 5)
         layout.setSpacing(8)
 
+        self.page_header = PageHeader(
+            "研究比較與升級",
+            info_topic="run_registry_compare",
+            parent=self,
+        )
+        layout.addWidget(self.page_header)
+
         self.purpose_banner = QLabel(
             "研究 Registry：正式研究 run 比較與 promotion evidence 入口；"
             "比較只讀原保存數值；資料條件相同不代表歷史績效／PIT 可評，也不會補算或遷移。"
@@ -749,11 +757,19 @@ class RunRegistryCompareWidget(QWidget):
         self.comparability_badge.setWordWrap(True)
         self._style_comparability_badge(MIDNIGHT_ANALYST.text_muted)
         layout.addWidget(self.comparability_badge)
-        self.empty_registry_panel = QWidget()
+        self.empty_registry_panel = QFrame()
+        self.empty_registry_panel.setObjectName("runRegistryEmptyCard")
+        self.empty_registry_panel.setStyleSheet(
+            f"QFrame#runRegistryEmptyCard {{ background: {MIDNIGHT_ANALYST.surface_2}; "
+            f"border: 1px solid {MIDNIGHT_ANALYST.border}; "
+            f"border-radius: {MIDNIGHT_ANALYST.radius_panel}px; padding: 14px; }}"
+        )
         empty_layout = self._empty_registry_layout = QBoxLayout(QBoxLayout.TopToBottom, self.empty_registry_panel)
-        empty_layout.setContentsMargins(0, 0, 0, 0)
+        empty_layout.setContentsMargins(12, 10, 12, 10)
+        empty_layout.setSpacing(8)
         self.empty_registry_label = QLabel()
         self.empty_registry_label.setWordWrap(True)
+        self.empty_registry_label.setStyleSheet(f"color: {MIDNIGHT_ANALYST.text_secondary}; font-size: 10pt; border: none;")
         empty_layout.addWidget(self.empty_registry_label, 1)
         self.open_backtest_button = QPushButton("前往回測分析")
         self.open_backtest_button.clicked.connect(self.openBacktestRequested.emit)

@@ -3,6 +3,7 @@ from __future__ import annotations
 import re
 from html import escape
 from pathlib import Path
+from collections import Counter
 from collections.abc import Callable, Mapping
 from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
@@ -36,11 +37,14 @@ from PySide6.QtWidgets import (
     QInputDialog,
     QHeaderView,
     QLabel,
+    QLayout,
     QLineEdit,
     QPushButton,
     QPlainTextEdit,
+    QProgressBar,
     QScrollArea,
     QSizePolicy,
+    QTabBar,
     QTabWidget,
     QTableView,
     QTableWidget,
@@ -57,7 +61,9 @@ from app_module.workbench_dtos import (
     WORKBENCH_LEGACY_DRILLDOWN_TARGETS,
     WorkbenchDashboardDTO,
     WorkbenchDailyEvidence,
+    WorkbenchChecklistItem,
     WorkbenchEvidenceSummary,
+    WorkbenchOperatingLoopStep,
     ResearchFallbackPacket,
 )
 from app_module.machine_status_classification import (
@@ -111,6 +117,46 @@ from ui_qt.theme import MIDNIGHT_ANALYST
 from ui_qt.status_vocabulary import status_label
 from ui_qt.widgets.layout_helpers import set_scroll_content_constraints
 from ui_qt.widgets.info_button import InfoButton
+
+
+class _WorkbenchTabs(QWidget):
+    """頁籤只呈現目前內容，讓外層捲頁依可見元件計算尺寸。"""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self._tab_bar = QTabBar(self)
+        self._tab_bar.setUsesScrollButtons(True)
+        self._tab_bar.setExpanding(False)
+        self._tab_bar.setDrawBase(False)
+        self._layout = QVBoxLayout(self)
+        self._layout.setContentsMargins(0, 0, 0, 0)
+        self._layout.setSpacing(4)
+        self._layout.addWidget(self._tab_bar)
+        self._layout.addStretch()
+        self._pages: list[QWidget] = []
+        self._tab_bar.currentChanged.connect(self._show_page)
+
+    def addTab(self, page: QWidget, title: str) -> None:  # noqa: N802 - Qt API
+        self._pages.append(page)
+        self._layout.insertWidget(self._layout.count() - 1, page)
+        page.hide()
+        self._tab_bar.addTab(title)
+
+    def _show_page(self, index: int) -> None:
+        for page_index, page in enumerate(self._pages):
+            page.setVisible(page_index == index)
+
+    def tabBar(self) -> QTabBar:  # noqa: N802 - Qt API
+        return self._tab_bar
+
+    def widget(self, index: int) -> QWidget:
+        return self._pages[index]
+
+    def currentWidget(self) -> QWidget:  # noqa: N802 - Qt API
+        return self._pages[self._tab_bar.currentIndex()]
+
+    def setCurrentWidget(self, widget: QWidget) -> None:  # noqa: N802 - Qt API
+        self._tab_bar.setCurrentIndex(self._pages.index(widget))
 
 
 class _ContentSizedAdviceTextBrowser(QTextBrowser):
@@ -450,9 +496,9 @@ WORKBENCH_TONES: dict[str, dict[str, str]] = {
     "active_model": {"fg": MIDNIGHT_ANALYST.status_info, "bg": "#0b1c27", "border": "#075985"},
     "future_blocked": {"fg": MIDNIGHT_ANALYST.status_error, "bg": "#27162d", "border": "#8b3da0"},
     "stale": {"fg": MIDNIGHT_ANALYST.status_warning, "bg": "#221a10", "border": "#92400e"},
-    "unknown": {"fg": "#94a3b8", "bg": "#111827", "border": "#334155"},
-    "off": {"fg": "#94a3b8", "bg": "#111827", "border": "#334155"},
-    "neutral": {"fg": "#94a3b8", "bg": "#111827", "border": "#334155"},
+    "unknown": {"fg": f"{MIDNIGHT_ANALYST.text_secondary}", "bg": f"{MIDNIGHT_ANALYST.surface_1}", "border": f"{MIDNIGHT_ANALYST.border}"},
+    "off": {"fg": f"{MIDNIGHT_ANALYST.text_secondary}", "bg": f"{MIDNIGHT_ANALYST.surface_1}", "border": f"{MIDNIGHT_ANALYST.border}"},
+    "neutral": {"fg": f"{MIDNIGHT_ANALYST.text_secondary}", "bg": f"{MIDNIGHT_ANALYST.surface_1}", "border": f"{MIDNIGHT_ANALYST.border}"},
 }
 
 
@@ -722,10 +768,13 @@ class UnifiedDecisionWorkbenchView(QWidget):
         title = QLabel("今日總覽")
         title.setProperty("role", "page-title")
         title_font = QFont()
-        title_font.setPointSize(16)
+        title_font.setPointSize(19)
         title_font.setBold(True)
         title.setFont(title_font)
-        title.setStyleSheet(f"color: {MIDNIGHT_ANALYST.text_primary};")
+        title.setStyleSheet(
+            f"color: {MIDNIGHT_ANALYST.text_primary}; padding-bottom: 4px; "
+            f"border-bottom: 2px solid {MIDNIGHT_ANALYST.accent};"
+        )
         title_layout.addWidget(title)
         title_layout.addStretch()
         title_layout.addWidget(InfoButton("workbench", self))
@@ -758,6 +807,8 @@ class UnifiedDecisionWorkbenchView(QWidget):
         self.advanced_workbench_panel = CollapsibleSectionPanel(
             "完整工作台／所有來源與進階詳情",
             collapsed=True,
+            subtitle="進階工作流、研究路徑、證據模式、每日檢查清單與降級來源明細（唯讀，不重算）",
+            accent_color=MIDNIGHT_ANALYST.text_muted,
         )
         self.advanced_workbench_panel.setObjectName("v5AdvancedWorkbench")
         self.advanced_workbench_panel.toggle_button.setAccessibleName("展開完整工作台")
@@ -771,6 +822,7 @@ class UnifiedDecisionWorkbenchView(QWidget):
         workflow_panel = CollapsibleSectionPanel(
             "單一路徑 / Research Workflow",
             collapsed=True,
+            subtitle="從資料核對到選股與研究紀錄的標準唯讀路徑",
         )
         self.workflow_collapsible = workflow_panel
         self.workflow_section_title = workflow_panel.title_label
@@ -842,23 +894,23 @@ class UnifiedDecisionWorkbenchView(QWidget):
         self.priority_banner.setTextInteractionFlags(Qt.TextSelectableByMouse)
         content_layout.addWidget(self.priority_banner)
 
-        self.summary_blocks: dict[str, QWidget] = {}
+        self.summary_blocks: dict[str, QPushButton] = {}
         self.summary_value_labels: dict[str, QLabel] = {}
         self.summary_detail_labels: dict[str, QLabel] = {}
         summary_row = QWidget()
         summary_row.setObjectName("workbenchHomeSummary")
         self.summary_row = summary_row
-        summary_layout = QHBoxLayout(summary_row)
+        summary_layout = QGridLayout(summary_row)
         summary_layout.setContentsMargins(0, 0, 0, 0)
         summary_layout.setSpacing(8)
         self.summary_layout = summary_layout
-        for key, label in (
+        for column, (key, label) in enumerate((
             ("review", "今日待判讀"),
             ("action", "人工待處理"),
             ("waiting", "等待真實時間"),
             ("warning", "警告"),
-        ):
-            summary_layout.addWidget(self._make_summary_block(key, label), 1)
+        )):
+            summary_layout.addWidget(self._make_summary_block(key, label), 0, column)
         content_layout.addWidget(summary_row)
 
         self.boundary_banner = QLabel("")
@@ -1019,7 +1071,7 @@ class UnifiedDecisionWorkbenchView(QWidget):
         self.advice_candidate_cards_layout.setSpacing(12)
         self._advice_candidate_card_columns = 0
         self._advice_candidate_card_frames: list[QFrame] = []
-        self._advice_candidate_card_buttons: list[QPushButton] = []
+        self._advice_candidate_card_buttons: list[QToolButton] = []
         self._advice_candidate_detail_hosts: list[QWidget] = []
         self._expanded_advice_candidate_row: int | None = None
         self._advice_selection_detail_host_row: int | None = None
@@ -1354,7 +1406,7 @@ class UnifiedDecisionWorkbenchView(QWidget):
         self.advice_empty_label = QLabel("")
         self.advice_empty_label.setWordWrap(True)
         self.advice_empty_label.setTextInteractionFlags(Qt.TextSelectableByMouse)
-        self.advice_empty_label.setStyleSheet("padding: 10px; background-color: #1e293b; color: #cbd5e1; border-radius: 6px; border: 1px solid #334155;")
+        self.advice_empty_label.setStyleSheet(f"padding: 10px; background-color: {MIDNIGHT_ANALYST.surface_2}; color: {MIDNIGHT_ANALYST.text_primary}; border-radius: 6px; border: 1px solid {MIDNIGHT_ANALYST.border};")
         self.advice_empty_layout.addWidget(self.advice_empty_label)
 
         self.advice_technical_diagnostics_button = QPushButton("查看技術診斷")
@@ -1516,7 +1568,10 @@ class UnifiedDecisionWorkbenchView(QWidget):
         content_layout.addWidget(meta_panel)
 
         status_panel, self.status_section_title = self._panel_with_title("狀態列 / Status Strip")
-        self.status_table = self._make_table(self.status_model)
+        self.status_table = self._make_table(self.status_model, compact=True)
+        self.status_empty_label = self._make_state_label()
+        self.status_empty_label.setText("目前沒有可顯示的狀態資料。")
+        status_panel.layout.addWidget(self.status_empty_label)
         status_panel.layout.addWidget(self.status_table)
         content_layout.addWidget(status_panel)
 
@@ -1524,12 +1579,19 @@ class UnifiedDecisionWorkbenchView(QWidget):
         primary_layout = QHBoxLayout(primary_area)
         primary_layout.setContentsMargins(0, 0, 0, 0)
         primary_layout.setSpacing(10)
+        primary_layout.setAlignment(Qt.AlignTop)
         self.primary_layout = primary_layout
         primary_area.setMinimumWidth(0)
         list_column = QWidget()
         list_layout = QVBoxLayout(list_column)
         list_layout.setContentsMargins(0, 0, 0, 0)
-        list_layout.setSpacing(10)
+        list_layout.setSpacing(6)
+
+        self.advanced_queue_tabs = _WorkbenchTabs()
+        self.advanced_queue_tabs.setObjectName("workbenchAdvancedQueueTabs")
+        self.advanced_queue_tabs.tabBar().setAccessibleName(
+            "待辦與檢視器佇列頁籤"
+        )
 
         review_panel, self.review_section_title = self._panel_with_title("今日待判讀 / Today Review Queue")
         self.review_panel = review_panel
@@ -1538,7 +1600,9 @@ class UnifiedDecisionWorkbenchView(QWidget):
             "目前沒有明確人工判讀項目",
             "今日待判讀佇列目前為空；請查看背景證據流與每日檢查清單。空佇列不代表風險已確認。",
         )
-        self.review_table = self._make_table(self.review_model)
+        self.review_table = self._make_table(self.review_model, compact=True)
+        self.review_table.setAccessibleName("今日待判讀")
+        self.review_section_title.hide()
         self.review_table.clicked.connect(lambda index: self._show_model_row_detail(self.review_model, index.row()))
         self.review_table.doubleClicked.connect(
             lambda index: self._navigate_model_row(self.review_model, index.row())
@@ -1546,13 +1610,16 @@ class UnifiedDecisionWorkbenchView(QWidget):
         review_panel.layout.addWidget(self.review_state_label)
         review_panel.layout.addWidget(self.review_empty_state)
         review_panel.layout.addWidget(self.review_table)
-        list_layout.addWidget(review_panel)
+        self.advanced_queue_tabs.addTab(review_panel, "今日待判讀")
 
         evidence_feed_panel, self.evidence_feed_section_title = self._panel_with_title(
             "背景證據流 / Background Evidence Feed"
         )
+        self.evidence_feed_panel = evidence_feed_panel
         self.evidence_feed_state_label = self._make_state_label()
-        self.evidence_feed_table = self._make_table(self.evidence_feed_model)
+        self.evidence_feed_table = self._make_table(self.evidence_feed_model, compact=True)
+        self.evidence_feed_table.setAccessibleName("背景證據流")
+        self.evidence_feed_section_title.hide()
         self.evidence_feed_table.clicked.connect(
             lambda index: self._show_model_row_detail(self.evidence_feed_model, index.row())
         )
@@ -1561,14 +1628,16 @@ class UnifiedDecisionWorkbenchView(QWidget):
         )
         evidence_feed_panel.layout.addWidget(self.evidence_feed_state_label)
         evidence_feed_panel.layout.addWidget(self.evidence_feed_table)
-        list_layout.addWidget(evidence_feed_panel)
+        self.advanced_queue_tabs.addTab(evidence_feed_panel, "背景證據流")
 
         action_item_panel, self.action_item_section_title = self._panel_with_title(
             "只讀 Action Items / Machine + Manual Queue"
         )
         self.action_item_panel = action_item_panel
         self.action_item_state_label = self._make_state_label()
-        self.action_item_table = self._make_table(self.action_item_model)
+        self.action_item_table = self._make_table(self.action_item_model, compact=True)
+        self.action_item_table.setAccessibleName("處理佇列")
+        self.action_item_section_title.hide()
         self.action_item_table.clicked.connect(
             lambda index: self._show_model_row_detail(self.action_item_model, index.row())
         )
@@ -1577,7 +1646,14 @@ class UnifiedDecisionWorkbenchView(QWidget):
         )
         action_item_panel.layout.addWidget(self.action_item_state_label)
         action_item_panel.layout.addWidget(self.action_item_table)
-        list_layout.addWidget(action_item_panel)
+        self.advanced_queue_tabs.addTab(action_item_panel, "處理佇列")
+        list_layout.addWidget(self.advanced_queue_tabs)
+        self._queue_tables = (self.review_table, self.evidence_feed_table, self.action_item_table)
+        for table in self._queue_tables:
+            table.selectionModel().currentRowChanged.connect(
+                lambda current, _previous, source=table: self._on_queue_current_row(source, current)
+            )
+        self.advanced_queue_tabs.tabBar().currentChanged.connect(self._sync_queue_inspector)
 
         detail_panel, self.detail_section_title = self._panel_with_title("詳情檢視 / Inspector")
         detail_panel.setMinimumWidth(0)
@@ -1645,30 +1721,57 @@ class UnifiedDecisionWorkbenchView(QWidget):
             detail_panel.layout.indexOf(self.detail_drilldown_button),
             self.detail_technical_button,
         )
-        detail_panel.layout.addStretch()
-
-        primary_layout.addWidget(list_column, 3)
-        primary_layout.addWidget(detail_panel, 2)
-        content_layout.addWidget(primary_area)
+        primary_layout.addWidget(list_column, 3, Qt.AlignTop)
+        primary_layout.addWidget(detail_panel, 2, Qt.AlignTop)
 
         operating_loop_panel = CollapsibleSectionPanel(
             "操作節奏 / Read-only Operating Loop",
             collapsed=True,
+            subtitle="每日盤後依序檢視的步驟狀態",
         )
         self.operating_loop_collapsible = operating_loop_panel
         self.operating_loop_section_title = operating_loop_panel.title_label
         self.operating_loop_state_label = self._make_state_label()
+        self.operating_loop_progress_host = QFrame()
+        self.operating_loop_progress_host.setObjectName("workbenchOperatingLoopProgress")
+        self.operating_loop_progress_host.setStyleSheet(
+            f"#workbenchOperatingLoopProgress {{ background: {MIDNIGHT_ANALYST.surface_2}; "
+            f"border: 1px solid {MIDNIGHT_ANALYST.border_subtle}; border-radius: 6px; }}"
+        )
+        self.operating_loop_progress_layout = QVBoxLayout(self.operating_loop_progress_host)
+        self.operating_loop_progress_layout.setContentsMargins(10, 6, 10, 6)
+        self.operating_loop_progress_layout.setSpacing(4)
+        self.operating_loop_progress_host.hide()
         self.operating_loop_list = QWidget()
         self.operating_loop_list_layout = QVBoxLayout(self.operating_loop_list)
         self.operating_loop_list_layout.setContentsMargins(0, 0, 0, 0)
         self.operating_loop_list_layout.setSpacing(6)
         operating_loop_panel.content_layout.addWidget(self.operating_loop_state_label)
+        operating_loop_panel.content_layout.addWidget(self.operating_loop_progress_host)
         operating_loop_panel.content_layout.addWidget(self.operating_loop_list)
         content_layout.addWidget(operating_loop_panel)
 
-        evidence_panel = CollapsibleSectionPanel("證據與品質 / Evidence Mode", collapsed=True)
+        evidence_panel = CollapsibleSectionPanel(
+            "證據與品質 / Evidence Mode",
+            collapsed=True,
+            subtitle="核對資料來源品質、PIT 邊界與成熟度追蹤",
+        )
         self.evidence_collapsible = evidence_panel
         self.evidence_section_title = evidence_panel.title_label
+        self.evidence_quality_bar_host = QFrame()
+        self.evidence_quality_bar_host.setObjectName("workbenchEvidenceQualityBar")
+        self.evidence_quality_bar_host.setStyleSheet(
+            f"#workbenchEvidenceQualityBar {{ background: {MIDNIGHT_ANALYST.surface_2}; "
+            f"border: 1px solid {MIDNIGHT_ANALYST.border_subtle}; border-radius: 6px; }}"
+        )
+        self.evidence_quality_bar_layout = QVBoxLayout(self.evidence_quality_bar_host)
+        self.evidence_quality_bar_layout.setContentsMargins(10, 6, 10, 6)
+        self.evidence_quality_bar_layout.setSpacing(4)
+        self.evidence_quality_bar_host.hide()
+        self.evidence_maturity_host = QWidget()
+        self.evidence_maturity_layout = QVBoxLayout(self.evidence_maturity_host)
+        self.evidence_maturity_layout.setContentsMargins(0, 0, 0, 0)
+        self.evidence_maturity_host.hide()
 
         self.evidence_summary_row = QWidget()
         evidence_summary_layout = QHBoxLayout(self.evidence_summary_row)
@@ -1690,8 +1793,13 @@ class UnifiedDecisionWorkbenchView(QWidget):
         evidence_summary_layout.addWidget(self.evidence_boundary_card, 1)
         evidence_summary_layout.addWidget(self.evidence_coverage_card, 1)
 
-        self.evidence_table = self._make_table(self.evidence_model)
-        self.evidence_table.clicked.connect(lambda index: self._show_model_row_detail(self.evidence_model, index.row()))
+        self.evidence_table = self._make_table(self.evidence_model, compact=True)
+        self.evidence_table.clicked.connect(lambda index: self._show_diagnostic_row(self.evidence_model, index.row()))
+        self.evidence_table.selectionModel().currentRowChanged.connect(
+            lambda current, _previous: self._show_diagnostic_row(self.evidence_model, current.row())
+        )
+        evidence_panel.content_layout.addWidget(self.evidence_maturity_host)
+        evidence_panel.content_layout.addWidget(self.evidence_quality_bar_host)
         evidence_panel.content_layout.addWidget(self.evidence_summary_row)
         evidence_panel.content_layout.addWidget(self.evidence_table)
         content_layout.addWidget(evidence_panel)
@@ -1705,24 +1813,47 @@ class UnifiedDecisionWorkbenchView(QWidget):
         rehearsal_panel.layout.addWidget(self.evidence_rehearsal_detail_label)
         content_layout.addWidget(rehearsal_panel)
 
-        checklist_panel = CollapsibleSectionPanel("每日檢查清單 / Daily Checklist", collapsed=True)
+        checklist_panel = CollapsibleSectionPanel(
+            "每日檢查清單 / Daily Checklist",
+            collapsed=True,
+            subtitle="逐項確認今日前置條件是否齊備",
+        )
         self.checklist_collapsible = checklist_panel
         self.checklist_section_title = checklist_panel.title_label
+        self.checklist_progress_host = QFrame()
+        self.checklist_progress_host.setObjectName("workbenchChecklistProgress")
+        self.checklist_progress_host.setStyleSheet(
+            f"#workbenchChecklistProgress {{ background: {MIDNIGHT_ANALYST.surface_2}; "
+            f"border: 1px solid {MIDNIGHT_ANALYST.border_subtle}; border-radius: 6px; }}"
+        )
+        self.checklist_progress_layout = QVBoxLayout(self.checklist_progress_host)
+        self.checklist_progress_layout.setContentsMargins(10, 6, 10, 6)
+        self.checklist_progress_layout.setSpacing(4)
+        self.checklist_progress_host.hide()
         self.checklist_list = QWidget()
         self.checklist_list_layout = QVBoxLayout(self.checklist_list)
         self.checklist_list_layout.setContentsMargins(0, 0, 0, 0)
         self.checklist_list_layout.setSpacing(6)
+        self.checklist_passed_panel = CollapsibleSectionPanel(
+            "已通過項目", collapsed=True, accent_color=MIDNIGHT_ANALYST.success,
+        )
+        checklist_panel.content_layout.addWidget(self.checklist_progress_host)
         checklist_panel.content_layout.addWidget(self.checklist_list)
+        checklist_panel.content_layout.addWidget(self.checklist_passed_panel)
         content_layout.addWidget(checklist_panel)
 
-        warnings_panel = CollapsibleSectionPanel("警告與降級來源", collapsed=True)
+        warnings_panel = CollapsibleSectionPanel(
+            "警告與降級來源",
+            collapsed=True,
+            subtitle="列出資料缺件、延遲或降級項目，作為判讀保守邊界",
+            accent_color=MIDNIGHT_ANALYST.warning,
+        )
         self.warnings_collapsible = warnings_panel
         self.warnings_section_title = warnings_panel.title_label
         self.warning_list = WarningList()
         self.warning_list.setMinimumHeight(90)
         warnings_panel.content_layout.addWidget(self.warning_list)
-        content_layout.addWidget(warnings_panel)
-        content_layout.addStretch()
+        content_layout.insertWidget(0, warnings_panel)
 
         root_content_layout.addWidget(self.advanced_workbench_panel)
         root_content_layout.addStretch()
@@ -1748,7 +1879,10 @@ class UnifiedDecisionWorkbenchView(QWidget):
                 break
             root_content_layout.removeItem(item)
         self.home_secondary_panel = CollapsibleSectionPanel(
-            "研究焦點、產業輪動與即時追蹤", collapsed=False
+            "研究焦點、產業輪動與即時追蹤",
+            collapsed=False,
+            subtitle="先看今日候選焦點與產業強弱，再決定要下鑽哪一檔或哪個工作區",
+            accent_color=MIDNIGHT_ANALYST.accent,
         )
         self.home_secondary_panel.setObjectName("workbenchSecondaryHomeActions")
         self.home_secondary_panel.toggle_button.setAccessibleName(
@@ -1758,16 +1892,28 @@ class UnifiedDecisionWorkbenchView(QWidget):
         secondary_layout.addWidget(self.position_health_panel)
 
         self.home_diagnostics_panel = CollapsibleSectionPanel(
-            "來源、研究與進階診斷", collapsed=True
+            "來源、研究與進階診斷",
+            collapsed=True,
+            subtitle="想核對資料來源日期、查看完整建議卡片、或追蹤研究紀錄與診斷時展開",
+            accent_color=MIDNIGHT_ANALYST.info,
         )
         self.home_diagnostics_panel.setObjectName("workbenchHomeDiagnostics")
         self.home_diagnostics_panel.toggle_button.setAccessibleName(
             "展開來源、研究與進階診斷"
         )
+        self.home_diagnostics_panel.toggle_button.toggled.connect(
+            lambda checked: hasattr(self, "home_toggle_diag_btn")
+            and self.home_toggle_diag_btn.setText(
+                "收合完整研究明細與診斷" if checked else "展開完整研究明細與診斷"
+            )
+        )
         diagnostics_layout = self.home_diagnostics_panel.content_layout
-        self.daily_journey_details_panel.setParent(None)
+        diagnostics_layout.setSpacing(10)
+
+        self.diagnostics_tabs = _WorkbenchTabs()
+        self.diagnostics_tabs.setObjectName("homeDiagnosticsTabs")
+        self.diagnostics_tabs.tabBar().setAccessibleName("來源、研究與進階診斷頁籤")
         self.daily_journey_panel.layout.removeWidget(self.daily_journey_details_panel)
-        diagnostics_layout.addWidget(self.daily_journey_details_panel)
         self.daily_journey_details_panel.content_layout.removeWidget(
             self.daily_saved_result_row
         )
@@ -1781,7 +1927,31 @@ class UnifiedDecisionWorkbenchView(QWidget):
             self.advanced_workbench_panel,
         ):
             root_content_layout.removeWidget(widget)
-            diagnostics_layout.addWidget(widget)
+        self._diagnostics_pages: dict[str, QWidget] = {}
+        for key, title, widgets in (
+            ("advice", "策略建議", (self.advice_panel,)),
+            ("sources", "導覽與來源", (self.daily_journey_details_panel, self.guided_home_panel)),
+            ("queue", "待辦與檢視器", (self.summary_row, primary_area)),
+            ("system", "系統診斷", (self.advanced_workbench_panel, self.boundary_banner)),
+        ):
+            page = QWidget()
+            layout = QVBoxLayout(page)
+            layout.setContentsMargins(4, 6, 4, 4)
+            layout.setSpacing(8)
+            for widget in widgets:
+                layout.addWidget(widget)
+            layout.addStretch()
+            self._diagnostics_pages[key] = page
+            self.diagnostics_tabs.addTab(page, title)
+        self.diagnostics_tabs.tabBar().currentChanged.connect(self._sync_diagnostics_inspector)
+        diagnostics_layout.addWidget(self.priority_banner)
+        self.priority_banner.hide()
+        diagnostics_layout.addWidget(self.diagnostics_tabs)
+        self.boundary_banner.setStyleSheet(
+            f"background: {MIDNIGHT_ANALYST.surface_1}; color: {MIDNIGHT_ANALYST.text_muted}; "
+            f"border: 1px solid {MIDNIGHT_ANALYST.border_subtle}; "
+            f"border-radius: {MIDNIGHT_ANALYST.radius_panel}px; padding: 6px 10px; font-size: 8.5pt;"
+        )
 
         self._build_home_bottom_trio(secondary_layout)
         self._home_responsive_filter = _HomeResponsiveResizeFilter(self)
@@ -1881,25 +2051,77 @@ class UnifiedDecisionWorkbenchView(QWidget):
         return False
 
     def return_to_home(self) -> None:
-        """從既有輔助頁回到同一份今日總覽。"""
+        """從既有輔助頁回到同一份今日總覽，並恢復原頁籤與捲動位置。"""
 
         self.subtabs.setCurrentIndex(0)
 
     def _sync_subtab_return_state(self, index: int) -> None:
         is_home = index <= 0
+        was_home = getattr(self, "_last_subtab_index", 0) <= 0
+        if not is_home and was_home:
+            self._saved_home_state = (
+                self.overview_scroll_area.verticalScrollBar().value(),
+                self.diagnostics_tabs.currentWidget(),
+            )
+        self._last_subtab_index = index
+        if is_home and not was_home and (state := getattr(self, "_saved_home_state", None)):
+            self._saved_home_state = None
+            scroll_position, diagnostics_page = state
+            if diagnostics_page is not None:
+                self.diagnostics_tabs.setCurrentWidget(diagnostics_page)
+            QTimer.singleShot(
+                0, self,
+                lambda: self.overview_scroll_area.verticalScrollBar().setValue(scroll_position)
+                if self.subtabs.currentIndex() == 0 else None,
+            )
         self.auxiliary_navigation_row.setVisible(not is_home)
         if not is_home:
             self.auxiliary_page_title.setText(self.subtabs.tabText(index))
 
-    def _open_home_advanced(self) -> None:
+    def _open_diagnostics_page(self, page: str) -> None:
+        self.subtabs.setCurrentIndex(0)
         self.home_diagnostics_panel.set_collapsed(False)
+        self.diagnostics_tabs.setCurrentWidget(self._diagnostics_pages[page])
+
+    def _sync_diagnostics_inspector(self, _index: int) -> None:
+        page = self.diagnostics_tabs.currentWidget()
+        if page is self._diagnostics_pages["queue"]:
+            self.primary_layout.addWidget(self.detail_panel, 2, Qt.AlignTop)
+            self.detail_panel.show()
+            self._sync_queue_inspector(self.advanced_queue_tabs.tabBar().currentIndex())
+        elif page is self._diagnostics_pages["system"]:
+            self.advanced_workbench_panel.set_collapsed(False)
+            layout = cast(QVBoxLayout, page.layout())
+            layout.insertWidget(1, self.detail_panel)
+            self.detail_panel.hide()
+
+    def _scroll_to_diagnostics(self, target: QWidget) -> None:
+        # 頁籤切換及收合會先排入版面更新，更新後才有正確的捲動位置。
+        def scroll() -> None:
+            if target.isVisible():
+                scroll_area = self.overview_scroll_area
+                position = target.mapTo(scroll_area.widget(), target.rect().topLeft()).y()
+                scroll_area.verticalScrollBar().setValue(position - 12)
+
+        QTimer.singleShot(0, self, scroll)
+
+    def _open_queue(self, table: QTableView) -> None:
+        self._open_diagnostics_page("queue")
+        tab_bar = self.advanced_queue_tabs.tabBar()
+        tab_bar.setCurrentIndex(self._queue_tables.index(table))
+        tab_bar.setFocus(Qt.OtherFocusReason)
+        self._scroll_to_diagnostics(tab_bar)
+
+    def _open_home_advanced(self) -> None:
+        self._open_diagnostics_page("system")
         self.advanced_workbench_panel.set_collapsed(False)
-        self.overview_scroll_area.ensureWidgetVisible(self.advanced_workbench_panel)
+        self._scroll_to_diagnostics(self.advanced_workbench_panel.toggle_button)
 
     def _build_advanced_destination_actions(self, parent_layout: QVBoxLayout) -> None:
         """用明確動作保留舊輔助頁入口，不顯示巢狀頁籤列。"""
 
         row = QHBoxLayout()
+        self.advanced_destination_layout = row
         row.setContentsMargins(0, 0, 0, 0)
         for index, (key, label) in enumerate((
             ("決策來源", "市場來源導覽"),
@@ -1929,10 +2151,11 @@ class UnifiedDecisionWorkbenchView(QWidget):
         panel.layout.insertWidget(0, fallback_title)
         return panel, fallback_title
 
-    def _make_table(self, model) -> QTableView:
+    def _make_table(self, model, *, compact: bool = False) -> QTableView:
         table = QTableView()
         table.setModel(model)
-        table.setMinimumHeight(110)
+        if not compact:
+            table.setMinimumHeight(110)
         table.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Minimum)
         table.setSelectionBehavior(QAbstractItemView.SelectRows)
         table.setSelectionMode(QAbstractItemView.SingleSelection)
@@ -1947,7 +2170,7 @@ class UnifiedDecisionWorkbenchView(QWidget):
         table.verticalHeader().setMinimumSectionSize(28)
         table.setHorizontalScrollBarPolicy(Qt.ScrollBarAsNeeded)
         table.setVerticalScrollBarPolicy(Qt.ScrollBarAsNeeded)
-        apply_financial_table_style(table)
+        apply_financial_table_style(table, minimum_visible_rows=None if compact else 5)
         if isinstance(model, PositionHealthTableModel):
             health_header = table.horizontalHeader()
             health_header.setStretchLastSection(False)
@@ -2205,7 +2428,11 @@ class UnifiedDecisionWorkbenchView(QWidget):
             )
         self.home_followup_layout.addWidget(self.home_recent_panel, 1, Qt.AlignTop)
         panel.layout.addLayout(self.home_followup_layout)
-        self.home_more_actions = CollapsibleSectionPanel("更多研究入口：查股與工作區", collapsed=True)
+        self.home_more_actions = CollapsibleSectionPanel(
+            "更多研究入口：查股與工作區",
+            collapsed=True,
+            subtitle="快速輸入代號開啟當下個股研究，或切換至其他研究頁面",
+        )
         self.home_more_actions.content_layout.addLayout(search_layout)
         self.home_more_actions.content_layout.addWidget(self.home_stock_search_hint)
         self.home_more_actions.content_layout.addLayout(purpose_layout)
@@ -2268,7 +2495,7 @@ class UnifiedDecisionWorkbenchView(QWidget):
             self.guided_conclusion_label.setToolTip(identity_line)
             self.guided_next_action_label.setToolTip(identity_line)
             self.guided_date_label.setText(f"{identity_line}｜台北評估日：{evaluation_date or '未知'}")
-            self._render_home_candidate_preview(daily)
+            self._render_home_candidate_preview(daily, dashboard.advice_dashboard)
 
         self.guided_summary_model.set_rows(rows)
         self._guided_priority_row_indices = {
@@ -2281,9 +2508,11 @@ class UnifiedDecisionWorkbenchView(QWidget):
         self.guided_warning_summary_label.setText(warning_text)
 
     def _render_home_candidate_preview(
-        self, daily: WorkbenchDailyEvidence | None
+        self,
+        daily: WorkbenchDailyEvidence | None,
+        advice: AdviceDashboardDTO | None = None,
     ) -> None:
-        """在首頁列出少量原候選；不補名稱或拆解未分型的來源理由。"""
+        """在首頁列出少量原候選；有可對應的來源名稱或理由時一併顯示，不自行補造。"""
 
         layout = self.home_candidate_preview_layout
         while layout.count():
@@ -2295,14 +2524,36 @@ class UnifiedDecisionWorkbenchView(QWidget):
         self.home_candidate_preview.setVisible(bool(options))
         if daily is None:
             return
+        summary_meta = self._parse_daily_candidate_meta(daily.stock_summary)
+        advice_by_code: dict[str, Any] = {}
+        if advice is not None:
+            for item in tuple(getattr(advice, "recommendations", ()) or ()):
+                code = str(getattr(item, "stock_code", "") or getattr(item, "code", "")).strip()
+                if code and code not in advice_by_code:
+                    advice_by_code[code] = item
         for symbol in options[:5]:
+            meta = summary_meta.get(symbol, {})
+            advice_item = advice_by_code.get(symbol)
+            name_text = str(
+                (getattr(advice_item, "stock_name", "") if advice_item is not None else "")
+                or meta.get("name")
+                or ""
+            ).strip() or "名稱未提供"
+            why = getattr(advice_item, "why_reasons", None) if advice_item is not None else None
+            advice_reason = str(why[0]).strip() if why else ""
+            reason_text = (
+                _candidate_reason_for_symbol(daily, symbol)
+                or meta.get("reason")
+                or advice_reason
+                or "未提供個別說明"
+            )
             line = QFrame()
             line.setObjectName("homeCandidateLine")
             row = QHBoxLayout(line)
             row.setContentsMargins(6, 4, 6, 4)
             text = QLabel(
-                f"{symbol}｜名稱未提供｜資料日：{daily.candidate_data_date or '未知'}\n"
-                f"原來源說明：{_candidate_reason_for_symbol(daily, symbol) or '未提供個別說明'}"
+                f"{symbol}｜{name_text}｜資料日：{daily.candidate_data_date or '未知'}\n"
+                f"原來源說明：{reason_text}"
             )
             text.setWordWrap(True)
             text.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Minimum)
@@ -2594,11 +2845,9 @@ class UnifiedDecisionWorkbenchView(QWidget):
         if key == "portfolio" and self.navigate_to_portfolio_callback is not None:
             return self.navigate_to_drilldown_target(row.target)
         if key == "data":
-            self.advanced_workbench_panel.set_collapsed(False)
-            self.warnings_collapsible.set_collapsed(False)
-            self.overview_scroll_area.ensureWidgetVisible(self.warnings_collapsible)
+            self._on_summary_block_clicked("warning")
         elif key in {"portfolio", "market"} or row.target == "advanced":
-            self.advanced_workbench_panel.set_collapsed(False)
+            self._open_queue(self.review_table)
             if key == "portfolio":
                 if not self._select_guided_model_item(
                     self.action_item_model,
@@ -2673,10 +2922,10 @@ class UnifiedDecisionWorkbenchView(QWidget):
             item = model.row_at(index)
             if item is None or not predicate(item):
                 continue
-            self._show_model_row_detail(model, index)
+            self._open_queue(table)
             table.selectRow(index)
-            panel = self.review_panel if table is self.review_table else self.action_item_panel
-            self.overview_scroll_area.ensureWidgetVisible(panel)
+            table.scrollTo(model.index(index, 0))
+            self._show_model_row_detail(model, index)
             return True
         return False
 
@@ -2719,14 +2968,21 @@ class UnifiedDecisionWorkbenchView(QWidget):
 
         direction = QBoxLayout.TopToBottom if narrow else QBoxLayout.LeftToRight
         self.home_followup_layout.setDirection(direction)
-        self.summary_layout.setDirection(direction)
         self.workflow_path_layout.setDirection(direction)
         self.drilldown_layout.setDirection(direction)
+        self.advanced_destination_layout.setDirection(direction)
         self.evidence_summary_layout.setDirection(direction)
         self.daily_metrics_layout.setDirection(direction)
         self.daily_action_layout.setDirection(direction)
         self.primary_layout.setDirection(direction)
         self.detail_panel.setMinimumWidth(0 if narrow else 360)
+
+        summary_columns = 2 if narrow else 4
+        for index, block in enumerate(self.summary_blocks.values()):
+            self.summary_layout.removeWidget(block)
+            self.summary_layout.addWidget(block, index // summary_columns, index % summary_columns)
+        for column in range(4):
+            self.summary_layout.setColumnStretch(column, int(column < summary_columns))
 
         cards_layout = self.today_cards_layout
         for index, key in enumerate(self.today_action_cards):
@@ -2853,7 +3109,9 @@ class UnifiedDecisionWorkbenchView(QWidget):
         self._build_home_hero_visuals(panel.layout)
 
         self.daily_journey_details_panel = CollapsibleSectionPanel(
-            "市場數據、候選與證據詳情", collapsed=True
+            "市場數據、候選與證據詳情",
+            collapsed=True,
+            subtitle="核對今日市場廣度、產業輪動原文摘要、候選來源日期與證據成熟度",
         )
         self.daily_journey_details_panel.setObjectName("dailyJourneyDetails")
         self.daily_journey_details_panel.toggle_button.setAccessibleName(
@@ -3119,9 +3377,9 @@ class UnifiedDecisionWorkbenchView(QWidget):
             "不相符、缺值或重複時不跳轉，也不推定有建議。"
         )
         self.daily_candidate_advice_button.setEnabled(False)
+        self.daily_candidate_advice_button.hide()
         self.daily_candidate_advice_button.clicked.connect(self._open_daily_candidate_advice)
         for button in (
-            self.daily_candidate_advice_button,
             self.daily_watchlist_button,
             self.daily_evidence_button,
         ):
@@ -3135,7 +3393,10 @@ class UnifiedDecisionWorkbenchView(QWidget):
         self.daily_trace_label.setVisible(False)
         journey_details_layout.addWidget(self.daily_trace_label)
         self.daily_trace_advanced_panel = CollapsibleSectionPanel(
-            "進階追蹤：來源 ID、事件與診斷", collapsed=True
+            "進階追蹤：來源 ID、事件與診斷",
+            collapsed=True,
+            subtitle="僅供查核 snapshot ID、result ID 與原始事件追蹤",
+            accent_color=MIDNIGHT_ANALYST.text_muted,
         )
         self.daily_trace_advanced_panel.setObjectName("dailyJourneyAdvancedTrace")
         self.daily_trace_advanced_text = self._make_detail_box()
@@ -3499,6 +3760,7 @@ class UnifiedDecisionWorkbenchView(QWidget):
     def _sync_daily_candidate_advice_control(self) -> None:
         target = self._daily_candidate_advice_target()
         selected_code = self.daily_candidate_selector.currentData()
+        self.daily_candidate_advice_button.setVisible(target is not None)
         if isinstance(selected_code, str) and target is not None:
             self.daily_candidate_advice_button.setText(f"查看 {selected_code} 的策略判讀")
             self.daily_candidate_advice_button.setEnabled(True)
@@ -3514,12 +3776,16 @@ class UnifiedDecisionWorkbenchView(QWidget):
         table, row_index = target
         model = table.model()
         index = model.index(row_index, 0)
-        self.home_diagnostics_panel.set_collapsed(False)
+        self._open_diagnostics_page("advice")
         table.selectRow(row_index)
         table.scrollTo(index, QAbstractItemView.PositionAtCenter)
         if table is self.advice_candidate_table and row_index < len(self._advice_candidate_card_buttons):
             self._show_advice_row_presentation(self.advice_candidate_model, row_index)
-        self.overview_scroll_area.ensureWidgetVisible(self.advice_panel)
+            button = self._advice_candidate_card_buttons[row_index]
+            button.setFocus(Qt.OtherFocusReason)
+            self._scroll_to_diagnostics(button)
+        else:
+            self._scroll_to_diagnostics(table)
         return True
 
     def _style_daily_state(self, status: str) -> None:
@@ -4028,7 +4294,7 @@ class UnifiedDecisionWorkbenchView(QWidget):
 
         self.primary_action_button = QPushButton("開始今天的檢查")
         self.primary_action_button.setObjectName("todayPrimaryAction")
-        self.primary_action_button.setProperty("variant", "primary")
+        self.primary_action_button.setProperty("variant", "secondary")
         self.primary_action_button.setMinimumHeight(28)
         self.primary_action_button.setToolTip(
             "只會帶你前往既有工作區；不會更新資料、執行策略、寫入持倉或交易。"
@@ -4076,7 +4342,9 @@ class UnifiedDecisionWorkbenchView(QWidget):
             )
             cards_layout.addWidget(card, index // 2, index % 2)
         self.today_action_destinations = CollapsibleSectionPanel(
-            "其他工作區入口", collapsed=True
+            "其他工作區入口",
+            collapsed=True,
+            subtitle="依今日狀態快速前往對應工作區",
         )
         self.today_action_destinations.toggle_button.setAccessibleName(
             "展開其他工作區入口"
@@ -4403,9 +4671,11 @@ class UnifiedDecisionWorkbenchView(QWidget):
             return
         self.navigate_to_drilldown_target(target)
 
-    def _make_summary_block(self, key: str, title: str) -> QWidget:
-        block = QWidget()
+    def _make_summary_block(self, key: str, title: str) -> QPushButton:
+        block = QPushButton()
         block.setObjectName("workbenchSummaryBlock")
+        block.setAccessibleName(title)
+        block.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Maximum)
         block.setStyleSheet(
             f"#workbenchSummaryBlock {{ background: {MIDNIGHT_ANALYST.surface_2}; "
             f"border: 1px solid {MIDNIGHT_ANALYST.border}; "
@@ -4414,6 +4684,8 @@ class UnifiedDecisionWorkbenchView(QWidget):
         layout = QVBoxLayout(block)
         layout.setContentsMargins(10, 8, 10, 8)
         layout.setSpacing(3)
+        layout.setSizeConstraint(QLayout.SetMinimumSize)
+        layout.setAlignment(Qt.AlignTop)
 
         title_label = QLabel(title)
         title_label.setStyleSheet(f"color: {MIDNIGHT_ANALYST.text_muted}; font-size: 10px; font-weight: 600;")
@@ -4430,6 +4702,8 @@ class UnifiedDecisionWorkbenchView(QWidget):
         layout.addWidget(title_label)
         layout.addWidget(value_label)
         layout.addWidget(detail_label)
+        for label in (title_label, value_label, detail_label):
+            label.setAttribute(Qt.WA_TransparentForMouseEvents)
         if key == "waiting":
             block.setToolTip(
                 "【等待真實時間】\n"
@@ -4438,6 +4712,8 @@ class UnifiedDecisionWorkbenchView(QWidget):
         self.summary_blocks[key] = block
         self.summary_value_labels[key] = value_label
         self.summary_detail_labels[key] = detail_label
+        block.setCursor(Qt.PointingHandCursor)
+        block.clicked.connect(lambda: self._on_summary_block_clicked(key))
         return block
 
     def _make_drilldown_button(
@@ -4700,7 +4976,36 @@ class UnifiedDecisionWorkbenchView(QWidget):
         self._apply_detail_tone(status)
         self._set_detail_sections(item)
         self.detail_body_label.setText(_format_detail_body(item))
+        self._set_inspector_fields_visible(True)
         self.detail_drilldown_button.setEnabled(bool(target))
+
+    def _show_diagnostic_row(self, model, row: int) -> None:
+        if row < 0:
+            return
+        self._show_model_row_detail(model, row)
+        if self.diagnostics_tabs.currentWidget() is self._diagnostics_pages["system"]:
+            self.detail_panel.show()
+            self._scroll_to_diagnostics(self.detail_title_label)
+
+    def _on_queue_current_row(self, table: QTableView, index: QModelIndex) -> None:
+        if (
+            index.isValid()
+            and self.diagnostics_tabs.currentWidget() is self._diagnostics_pages["queue"]
+            and table is self._queue_tables[self.advanced_queue_tabs.tabBar().currentIndex()]
+        ):
+            self._show_model_row_detail(table.model(), index.row())
+
+    def _sync_queue_inspector(self, index: int) -> None:
+        if index < 0:
+            return
+        table = self._queue_tables[index]
+        current = table.currentIndex()
+        if current.isValid():
+            self._show_model_row_detail(table.model(), current.row())
+        else:
+            self._set_detail_placeholder(
+                "尚未選取項目", "請選取目前佇列的一列，查看來源追蹤與診斷。"
+            )
 
     def _toggle_detail_technical(self, expanded: bool) -> None:
         self.detail_body_label.setVisible(bool(expanded))
@@ -4720,7 +5025,15 @@ class UnifiedDecisionWorkbenchView(QWidget):
         self.detail_diagnostics_box.setText("診斷訊號\n尚無可檢視項目。")
         self.detail_body_label.setText(body)
         self.detail_technical_button.setChecked(False)
+        self._set_inspector_fields_visible(False)
         self.detail_drilldown_button.setEnabled(False)
+
+    def _set_inspector_fields_visible(self, visible: bool) -> None:
+        for widget in (
+            self.detail_status_label, self.detail_status_badge, self.detail_source_box,
+            self.detail_diagnostics_box, self.detail_technical_button, self.detail_drilldown_button,
+        ):
+            widget.setVisible(visible)
 
     def _open_selected_detail_target(self) -> None:
         item = getattr(self, "_selected_detail_item", None)
@@ -4749,12 +5062,19 @@ class UnifiedDecisionWorkbenchView(QWidget):
     def _make_home_status_pill(self, text: str, tone: str = "unknown") -> QLabel:
         pill = QLabel(text)
         pill.setAlignment(Qt.AlignCenter)
+        pill.setSizePolicy(QSizePolicy.Minimum, QSizePolicy.Fixed)
+        pill.setMaximumWidth(16777215)
         pill.setStyleSheet(self._home_pill_style(tone))
+        pill.setMinimumWidth(pill.fontMetrics().horizontalAdvance(text) + 36)
+        pill.updateGeometry()
         return pill
 
     def _set_home_status_pill(self, pill: QLabel, text: str, tone: str) -> None:
         pill.setText(text)
         pill.setStyleSheet(self._home_pill_style(tone))
+        pill.setMaximumWidth(16777215)
+        pill.setMinimumWidth(pill.fontMetrics().horizontalAdvance(text) + 36)
+        pill.updateGeometry()
 
     def _build_home_hero_visuals(self, parent_layout: QVBoxLayout) -> None:
         """建立符合設計階層的首頁雙欄 Hero：左側可用度與下一步，右側市場結論與廣度圖。"""
@@ -4930,7 +5250,7 @@ class UnifiedDecisionWorkbenchView(QWidget):
         self.home_breadth_seg_up = QLabel("")
         self.home_breadth_seg_up.setAlignment(Qt.AlignCenter)
         self.home_breadth_seg_up.setStyleSheet(
-            f"background: {MIDNIGHT_ANALYST.market_up}; color: #ffffff; font-size: 8.5pt; font-weight: 700; border-radius: 3px;"
+            f"background: {MIDNIGHT_ANALYST.market_up}; color: {MIDNIGHT_ANALYST.text_primary}; font-size: 8.5pt; font-weight: 700; border-radius: 3px;"
         )
         self.home_breadth_seg_down = QLabel("")
         self.home_breadth_seg_down.setAlignment(Qt.AlignCenter)
@@ -5198,6 +5518,7 @@ class UnifiedDecisionWorkbenchView(QWidget):
         watch_layout.addWidget(self.home_candidate_preview)
         self.daily_journey_details_panel.content_layout.removeWidget(self.home_candidate_selector_row)
         watch_layout.addWidget(self.home_candidate_selector_row)
+        watch_layout.addWidget(self.daily_candidate_advice_button, 0, Qt.AlignLeft)
         self.home_candidate_action_reason = QLabel("候選資料尚未載入，請重新整理狀態。")
         self.home_candidate_action_reason.setWordWrap(True)
         self.home_candidate_action_reason.setStyleSheet(
@@ -5229,6 +5550,9 @@ class UnifiedDecisionWorkbenchView(QWidget):
             f"color: {MIDNIGHT_ANALYST.text_primary}; font-size: 10.5pt; font-weight: 800; border: none;"
         )
         self.home_theme_card_date_label = QLabel("未載入版本")
+        self.home_theme_card_date_label.setSizePolicy(QSizePolicy.Minimum, QSizePolicy.Preferred)
+        self.home_theme_card_date_label.setMinimumWidth(96)
+        self.home_theme_card_date_label.setMaximumWidth(16777215)
         self.home_theme_card_date_label.setStyleSheet(
             f"color: {MIDNIGHT_ANALYST.text_muted}; font-size: 8.5pt; border: none;"
         )
@@ -5240,7 +5564,7 @@ class UnifiedDecisionWorkbenchView(QWidget):
         theme_identity.addWidget(self.home_theme_card_date_label)
         theme_identity.addStretch(1)
         t_head.addLayout(theme_identity, 1)
-        t_head.addWidget(t_open_btn, 0, Qt.AlignLeft)
+        t_head.addWidget(t_open_btn, 0, Qt.AlignRight)
         theme_layout.addLayout(t_head)
         self.home_trio_card_headers = (w_head, t_head)
 
@@ -5265,6 +5589,16 @@ class UnifiedDecisionWorkbenchView(QWidget):
             f"color: {MIDNIGHT_ANALYST.text_primary}; font-size: 10.5pt; font-weight: 800; border: none;"
         )
         sec_layout.addWidget(sec_title)
+
+        reminders = QHBoxLayout()
+        reminders.setSpacing(6)
+        for key, label in (("review", "查看待判讀"), ("warning", "查看警告")):
+            button = QPushButton(label, sec_card)
+            button.setObjectName(f"workbenchHomeReminder_{key}")
+            button.setProperty("variant", "secondary")
+            button.clicked.connect(lambda _checked=False, target=key: self._on_summary_block_clicked(target))
+            reminders.addWidget(button)
+        sec_layout.addLayout(reminders)
 
         self.home_alert_rows_container = QWidget()
         self.home_alert_rows_layout = QVBoxLayout(self.home_alert_rows_container)
@@ -5615,6 +5949,7 @@ class UnifiedDecisionWorkbenchView(QWidget):
             self._render_home_watchlist_preview_card(None)
             self._render_home_theme_highlight_card(self._theme_research_snapshot, dashboard=None)
             self._render_home_alert_rows(None)
+            self._sync_home_collapsible_badges(None)
             self._sync_home_next_step_buttons()
             self._sync_home_visual_orientation()
             return
@@ -5818,8 +6153,55 @@ class UnifiedDecisionWorkbenchView(QWidget):
         self._render_home_watchlist_preview_card(dashboard)
         self._render_home_theme_highlight_card(self._theme_research_snapshot, dashboard=dashboard)
         self._render_home_alert_rows(dashboard)
+        self._sync_home_collapsible_badges(dashboard)
         self._sync_home_next_step_buttons()
         self._sync_home_visual_orientation()
+
+    def _sync_home_collapsible_badges(
+        self, dashboard: WorkbenchDashboardDTO | None
+    ) -> None:
+        if dashboard is None:
+            self.home_secondary_panel.set_summary_badge("等待資料", "neutral")
+            self.home_diagnostics_panel.set_summary_badge("展開查看來源與建議", "neutral")
+            self.daily_journey_details_panel.set_summary_badge("尚未載入", "neutral")
+            self.advanced_workbench_panel.set_summary_badge("唯讀診斷", "neutral")
+            self.warnings_collapsible.set_summary_badge("0 則警告", "neutral")
+            return
+        daily = dashboard.daily_evidence
+        cand_count = int(getattr(daily, "candidate_count", 0) or 0) if daily is not None else 0
+        advice = dashboard.advice_dashboard
+        rec_count = len(getattr(advice, "recommendations", ()) or ()) if advice is not None else 0
+        warn_count = len(dashboard.warnings) + int(self._dashboard_stale)
+        ready_count = int(getattr(daily, "outcome_ready", 0) or 0) if daily is not None else 0
+        total_ev = int(getattr(daily, "outcome_total", 0) or 0) if daily is not None else 0
+
+        self.home_secondary_panel.set_summary_badge(
+            f"候選 {cand_count} 檔" if cand_count else "尚無候選",
+            "info" if cand_count else "neutral",
+        )
+        diag_parts = []
+        if rec_count:
+            diag_parts.append(f"建議 {rec_count} 檔")
+        elif cand_count:
+            diag_parts.append(f"候選 {cand_count} 檔")
+        if warn_count:
+            diag_parts.append(f"警告 {warn_count} 則")
+        self.home_diagnostics_panel.set_summary_badge(
+            " · ".join(diag_parts) if diag_parts else "唯讀來源與診斷",
+            "warning" if warn_count else ("info" if rec_count or cand_count else "neutral"),
+        )
+        self.daily_journey_details_panel.set_summary_badge(
+            f"候選 {cand_count} 檔 · 證據 {ready_count}/{total_ev}",
+            "info" if cand_count else "neutral",
+        )
+        self.advanced_workbench_panel.set_summary_badge(
+            f"警告 {warn_count} 則" if warn_count else "唯讀診斷",
+            "warning" if warn_count else "neutral",
+        )
+        self.warnings_collapsible.set_summary_badge(
+            f"{warn_count} 則警告" if warn_count else "無警告",
+            "warning" if warn_count else "success",
+        )
 
     def _render_home_breadth_visuals(self, breadth: Mapping[str, Any] | None) -> None:
         if not isinstance(breadth, Mapping):
@@ -5925,7 +6307,16 @@ class UnifiedDecisionWorkbenchView(QWidget):
             self.home_watchlist_rows_container.hide()
             return
         self.home_watchlist_rows_container.show()
-        self.home_watchlist_count_label.setText(f"顯示 {len(rows)} 檔")
+        self.home_candidate_preview.hide()
+        daily_total = (
+            len(dashboard.daily_evidence.candidate_symbols)
+            if dashboard is not None and dashboard.daily_evidence is not None
+            else 0
+        )
+        if daily_total > len(rows):
+            self.home_watchlist_count_label.setText(f"顯示 {len(rows)} / 共 {daily_total} 檔")
+        else:
+            self.home_watchlist_count_label.setText(f"顯示 {len(rows)} 檔")
         for code, name_text, ind_text, score_text, signal_text in rows:
             line = QFrame()
             line.setStyleSheet(
@@ -5954,7 +6345,8 @@ class UnifiedDecisionWorkbenchView(QWidget):
                 )
                 rl.addWidget(ind_pill)
             if score_text:
-                badge_txt = f"{score_text} 分" if re.fullmatch(r"[0-9]+(?:\.[0-9]+)?", score_text) else score_text
+                is_numeric_score = bool(re.fullmatch(r"[0-9]+(?:\.[0-9]+)?", score_text))
+                badge_txt = f"{score_text} 分" if is_numeric_score else score_text
                 s_lbl = QLabel(badge_txt)
                 s_lbl.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
                 s_lbl.setMinimumWidth(46)
@@ -5965,6 +6357,7 @@ class UnifiedDecisionWorkbenchView(QWidget):
             outer_v.addLayout(rl)
             if signal_text:
                 sig_lbl = QLabel(signal_text)
+                sig_lbl.setWordWrap(True)
                 sig_lbl.setStyleSheet(
                     f"color: {MIDNIGHT_ANALYST.text_muted}; font-size: 7.8pt; border: none;"
                 )
@@ -6063,6 +6456,7 @@ class UnifiedDecisionWorkbenchView(QWidget):
         self.operating_loop_state_label.setText(_operating_loop_state_text(dashboard))
         self.evidence_model.set_rows(dashboard.evidence_summary)
         self.checklist_model.set_rows(dashboard.daily_checklist)
+        self._sync_diagnostics_tables()
         self._update_evidence_summary_cards(dashboard)
         self._render_operating_loop(dashboard.operating_loop_steps)
         self._render_checklist(dashboard.daily_checklist)
@@ -6740,7 +7134,8 @@ class UnifiedDecisionWorkbenchView(QWidget):
                 )
             )
             title_layout.addWidget(title_label, 1)
-            expand_button = QPushButton("⌄", title_row)
+            expand_button = QToolButton(title_row)
+            expand_button.setArrowType(Qt.DownArrow)
             expand_button.setProperty("variant", "secondary")
             expand_button.setCheckable(True)
             expand_button.setFixedSize(28, 28)
@@ -6795,7 +7190,6 @@ class UnifiedDecisionWorkbenchView(QWidget):
                 MIDNIGHT_ANALYST.status_warning
                 if confidence_unavailable else MIDNIGHT_ANALYST.border
             )
-            confidence_label.setMinimumHeight(27)
             confidence_label.setToolTip(
                 "沒有可用的信心分級；規則分數不是信心或勝率。"
                 if confidence_unavailable else "依保存 Advice 顯示的決策信心分級。"
@@ -6805,9 +7199,10 @@ class UnifiedDecisionWorkbenchView(QWidget):
                 f"color: {confidence_color}; "
                 f"background: {MIDNIGHT_ANALYST.surface_1}; "
                 f"border: 1px solid {confidence_border}; border-radius: 9px; "
-                "padding: 3px 9px; font-size: 9pt; font-weight: 700;"
+                "padding: 2px 8px; font-size: 8.5pt; font-weight: 700;"
             )
-            meta_layout.addWidget(confidence_label, 1)
+            meta_layout.addWidget(confidence_label, 0)
+            meta_layout.addStretch(1)
             header_layout.addWidget(title_row)
             header_layout.addWidget(meta_row)
             card_layout.addWidget(header)
@@ -6909,6 +7304,22 @@ class UnifiedDecisionWorkbenchView(QWidget):
             )
             percentile_layout.addWidget(percentile_name)
             percentile_layout.addWidget(percentile_value_label)
+            candidate = self.advice_candidate_model.row_at(row_index)
+            percentile_bp = getattr(candidate, "score_percentile_bp", None)
+            if isinstance(percentile_bp, int) and not isinstance(percentile_bp, bool) and 0 <= percentile_bp <= 10000:
+                bar = QProgressBar(percentile_cell)
+                bar.setObjectName("adviceCandidatePercentileBar")
+                bar.setRange(0, 10000)
+                bar.setValue(percentile_bp)
+                bar.setTextVisible(False)
+                bar.setAccessibleName("規則分數百分位")
+                bar.setToolTip(f"規則分數百分位 {percentile_value}｜{percentile_context}")
+                bar.setFixedHeight(4)
+                bar.setStyleSheet(
+                    f"QProgressBar {{ background: {MIDNIGHT_ANALYST.surface_3}; border: none; }}"
+                    f"QProgressBar::chunk {{ background: {MIDNIGHT_ANALYST.accent}; }}"
+                )
+                percentile_layout.addWidget(bar)
             percentile_layout.addWidget(percentile_context_label)
             metric_row.addWidget(percentile_cell, 2)
             comparison_layout.addLayout(metric_row)
@@ -6922,6 +7333,22 @@ class UnifiedDecisionWorkbenchView(QWidget):
                 ("漲跌幅", comparison_fields.get("漲跌幅", "未提供")),
             )
             for fact_name, fact_value in facts:
+                display_fact = fact_value
+                fact_color = MIDNIGHT_ANALYST.text_primary
+                if fact_name == "漲跌幅":
+                    pct_match = re.fullmatch(r"([+-]?\d+(?:\.\d+)?)%", fact_value.strip())
+                    if pct_match:
+                        raw_num_str = pct_match.group(1)
+                        try:
+                            num_val = float(raw_num_str)
+                            if "." in raw_num_str and len(raw_num_str.split(".", 1)[1]) > 2:
+                                display_fact = f"{num_val:+.2f}%" if num_val != 0 else "0.00%"
+                            if num_val > 0:
+                                fact_color = MIDNIGHT_ANALYST.market_up
+                            elif num_val < 0:
+                                fact_color = MIDNIGHT_ANALYST.market_down
+                        except ValueError:
+                            pass
                 fact_cell = QWidget(comparison)
                 fact_layout = QVBoxLayout(fact_cell)
                 fact_layout.setContentsMargins(0, 0, 0, 0)
@@ -6930,12 +7357,12 @@ class UnifiedDecisionWorkbenchView(QWidget):
                 fact_name_label.setStyleSheet(
                     f"color: {MIDNIGHT_ANALYST.text_muted}; font-size: 8pt;"
                 )
-                fact_value_label = QLabel(fact_value, fact_cell)
+                fact_value_label = QLabel(display_fact, fact_cell)
                 fact_value_label.setObjectName("adviceCandidateFactValue")
-                fact_value_label.setAccessibleName(f"{fact_name}：{fact_value}")
+                fact_value_label.setAccessibleName(f"{fact_name}：{display_fact}")
                 fact_value_label.setWordWrap(True)
                 fact_value_label.setStyleSheet(
-                    f"color: {MIDNIGHT_ANALYST.text_primary}; font-size: 9pt; font-weight: 600;"
+                    f"color: {fact_color}; font-size: 9.5pt; font-weight: 700;"
                 )
                 fact_layout.addWidget(fact_name_label)
                 fact_layout.addWidget(fact_value_label)
@@ -6988,14 +7415,25 @@ class UnifiedDecisionWorkbenchView(QWidget):
                 row_index
             )
             if source_evidence:
+                raw_ev = source_evidence[0]
+                human_ev = (
+                    raw_ev
+                    .replace("篩選：", "")
+                    .replace("階段=final_selection", "最終入選")
+                    .replace("結果=通過", "篩選通過")
+                    .replace("資料品質=已觀測", "資料已觀測")
+                    .replace("來源理由碼=recommendation_selected", "推薦入選")
+                    .replace("；", " · ")
+                )
                 self._add_advice_candidate_card_note(
                     card_layout,
                     card,
                     row_index,
                     "逐股證據",
-                    _compact_advice_text(source_evidence[0], max_length=100)
+                    _compact_advice_text(human_ev, max_length=100)
                     + (f"（另 {len(source_evidence) - 1} 項，展開查看）" if len(source_evidence) > 1 else ""),
                     tone="muted",
+                    tooltip="\n".join(source_evidence),
                 )
             if restrictions:
                 self._add_advice_candidate_card_note(
@@ -7089,6 +7527,7 @@ class UnifiedDecisionWorkbenchView(QWidget):
         text: str,
         *,
         tone: str,
+        tooltip: str = "",
     ) -> None:
         note = QFrame(card)
         note.setObjectName("adviceCandidateReasonPill")
@@ -7098,7 +7537,7 @@ class UnifiedDecisionWorkbenchView(QWidget):
         note.setAccessibleDescription(
             "精簡理由或限制摘要；展開同筆 Advice 卡片可查看完整判讀。"
         )
-        note.setToolTip("這是精簡摘要；點擊卡片可展開同筆 Advice 的完整判讀。")
+        note.setToolTip(tooltip or "這是精簡摘要；點擊卡片可展開同筆 Advice 的完整判讀。")
         layout = QHBoxLayout(note)
         layout.setContentsMargins(6, 4, 8, 4)
         layout.setSpacing(6)
@@ -7196,6 +7635,17 @@ class UnifiedDecisionWorkbenchView(QWidget):
                     return True
         return super().eventFilter(watched, event)
 
+    def _on_summary_block_clicked(self, key: str) -> None:
+        if key in {"review", "action"}:
+            self._open_queue(self.review_table if key == "review" else self.action_item_table)
+        else:
+            self._open_diagnostics_page("system")
+            self.advanced_workbench_panel.set_collapsed(False)
+            panel = self.checklist_collapsible if key == "waiting" else self.warnings_collapsible
+            panel.set_collapsed(False)
+            self._scroll_to_diagnostics(panel.title_label)
+            panel.toggle_button.setFocus(Qt.OtherFocusReason)
+
     def _toggle_advice_candidate_card(self, row: int, expanded: bool) -> None:
         if not (0 <= row < len(self._advice_candidate_card_buttons)):
             return
@@ -7245,7 +7695,7 @@ class UnifiedDecisionWorkbenchView(QWidget):
             is_expanded = index == self._expanded_advice_candidate_row
             button.blockSignals(True)
             button.setChecked(is_expanded)
-            button.setText("⌃" if is_expanded else "⌄")
+            button.setArrowType(Qt.UpArrow if is_expanded else Qt.DownArrow)
             candidate_index = self.advice_candidate_model.index(
                 index,
                 self.advice_candidate_model.column_index("stock_code"),
@@ -7765,10 +8215,14 @@ class UnifiedDecisionWorkbenchView(QWidget):
             or not self.daily_detail_button.isEnabled()
         ):
             return False
-        self.subtabs.setCurrentIndex(0)
-        self.daily_detail_button.setChecked(True)
-        self.overview_scroll_area.ensureWidgetVisible(self.daily_trace_label, 0, 12)
+        self._show_daily_source_details()
         return True
+
+    def _show_daily_source_details(self) -> None:
+        self._open_diagnostics_page("sources")
+        self.daily_journey_details_panel.set_collapsed(False)
+        self.daily_detail_button.setChecked(True)
+        self._scroll_to_diagnostics(self.daily_detail_button)
 
     def _update_advice_daily_source_action(self, item: object, model: object) -> None:
         """只為與每日候選精確同筆的 Advice 提供來源詳情直達入口。"""
@@ -7847,9 +8301,7 @@ class UnifiedDecisionWorkbenchView(QWidget):
         ):
             self.advice_daily_source_button.hide()
             return False
-        self.subtabs.setCurrentIndex(0)
-        self.daily_detail_button.setChecked(True)
-        self.overview_scroll_area.ensureWidgetVisible(self.daily_trace_label, 0, 12)
+        self._show_daily_source_details()
         return True
 
     def _open_selected_advice_source_result(self) -> bool:
@@ -8368,6 +8820,9 @@ class UnifiedDecisionWorkbenchView(QWidget):
         return success and verified
 
     def _show_initial_detail(self, dashboard: WorkbenchDashboardDTO) -> None:
+        if self.diagnostics_tabs.currentWidget() is self._diagnostics_pages["queue"]:
+            self._sync_queue_inspector(self.advanced_queue_tabs.tabBar().currentIndex())
+            return
         if self.evidence_feed_model.rowCount() > 0:
             self._show_model_row_detail(self.evidence_feed_model, 0)
             return
@@ -8428,6 +8883,7 @@ class UnifiedDecisionWorkbenchView(QWidget):
         self._set_review_empty_state(None)
         self.action_item_model.set_rows(())
         self.operating_loop_model.set_rows(())
+        self._sync_diagnostics_tables()
         self.warning_list.set_warnings(())
         self._set_detail_placeholder("等待 DTO", "請先重新載入 WorkbenchDashboardDTO。")
 
@@ -8523,6 +8979,7 @@ class UnifiedDecisionWorkbenchView(QWidget):
                 "資料暫時無法更新：目前顯示最後成功載入的資料。"
                 f"最後成功載入：{last_good_at}。請重新整理後再依目前資料判讀。"
             )
+            self.priority_banner.show()
             self.priority_banner.setToolTip(
                 f"來源狀態：stale；最後成功載入={last_good_at}；"
                 f"本次載入錯誤={error_message}。舊資料不可視為目前狀態。"
@@ -8558,9 +9015,11 @@ class UnifiedDecisionWorkbenchView(QWidget):
                 "操作節奏保留最後可信 DTO；狀態為 stale。Retry 只重新讀取來源，"
                 "不標記完成、不寫 DB。"
             )
-            self.warning_list.set_warnings(
-                (*dashboard.warnings, f"workbench_source_stale:{error_message}")
-            )
+            self.warning_list.set_warnings((
+                *(_humanize_warning(warning) for warning in dashboard.warnings),
+                f"工作台來源讀取失敗：{error_message}",
+            ))
+            self._sync_home_collapsible_badges(dashboard)
             self.refresh_button.setEnabled(self.source_service is not None)
             self.refresh_button.setFocus(Qt.OtherFocusReason)
             return
@@ -8620,6 +9079,7 @@ class UnifiedDecisionWorkbenchView(QWidget):
         self._set_review_empty_state(None)
         self.action_item_model.set_rows(())
         self.operating_loop_model.set_rows(())
+        self._sync_diagnostics_tables()
         self.warning_list.set_warnings((f"workbench_source_degraded:{error_message}",))
         self._set_detail_placeholder("狀態未知", f"WorkbenchSourceService 未回傳可信 DTO：{error_message}")
         self.refresh_button.setFocus(Qt.OtherFocusReason)
@@ -8649,6 +9109,26 @@ class UnifiedDecisionWorkbenchView(QWidget):
                 table.resizeRowsToContents()
         self._fit_summary_table(self.evidence_feed_table, fixed_widths=(190, 92))
         self._fit_summary_table(self.action_item_table, fixed_widths=(104, 92, 130, 180))
+        for table in (self.status_table, *self._queue_tables, self.evidence_table):
+            model = table.model()
+            if model is not None and model.rowCount() > 0:
+                header = table.horizontalHeader()
+                row_height = sum(table.rowHeight(row) for row in range(min(model.rowCount(), 5)))
+                scroll_height = table.horizontalScrollBar().sizeHint().height()
+                table.setFixedHeight(
+                    header.sizeHint().height() + min(row_height, 170) + scroll_height + 2 * table.frameWidth()
+                )
+
+    def _sync_diagnostics_tables(self) -> None:
+        titles = ("今日待判讀", "背景證據流", "處理佇列")
+        for index, (title, table) in enumerate(zip(titles, self._queue_tables)):
+            rows = table.model().rowCount()
+            self.advanced_queue_tabs.tabBar().setTabText(index, f"{title} ({rows})")
+            table.setVisible(rows > 0)
+        has_status = self.status_model.rowCount() > 0
+        self.status_table.setVisible(has_status)
+        self.status_empty_label.setVisible(not has_status)
+        self.evidence_table.setVisible(self.evidence_model.rowCount() > 0)
 
     def _fit_advice_table_height(self, table: QTableView) -> None:
         model = table.model()
@@ -8730,6 +9210,21 @@ class UnifiedDecisionWorkbenchView(QWidget):
         self.evidence_coverage_card.value_label.setText(
             _format_card_lines(coverage_lines) if coverage_lines else "• 目前沒有額外覆蓋率缺口。"
         )
+        statuses = Counter(_diagnostic_status_group(item.status) for item in dashboard.evidence_summary)
+        evidence_groups = (
+            ("就緒", statuses["passed"], MIDNIGHT_ANALYST.success),
+            ("已觀測／處理中", statuses["observed"] + statuses["active"], MIDNIGHT_ANALYST.info),
+            ("待處理／降級", statuses["waiting"] + statuses["blocked"], MIDNIGHT_ANALYST.warning),
+            ("缺件／未知", statuses["unknown"], MIDNIGHT_ANALYST.text_muted),
+        )
+        self._render_progress_strip(self.evidence_quality_bar_layout, "來源項目狀態", evidence_groups)
+        daily = dashboard.daily_evidence
+        maturity_groups = (
+            ("已成熟", daily.outcome_ready if daily is not None else 0, MIDNIGHT_ANALYST.success),
+            ("尚待成熟", daily.outcome_pending if daily is not None else 0, MIDNIGHT_ANALYST.warning),
+            ("缺件", daily.outcome_missing if daily is not None else 0, MIDNIGHT_ANALYST.text_muted),
+        )
+        self._render_progress_strip(self.evidence_maturity_layout, "本日證據窗口", maturity_groups)
 
     def _render_evidence_rehearsal_dashboard(
         self, rehearsal: EvidenceRehearsalDashboard | None
@@ -8775,11 +9270,62 @@ class UnifiedDecisionWorkbenchView(QWidget):
             "唯讀揭露：不寫入資料庫、不啟用排程器、不改變 Advice。"
         )
 
-    def _render_operating_loop(self, steps) -> None:
+    @staticmethod
+    def _render_progress_strip(
+        layout: QVBoxLayout, title: str, segments: tuple[tuple[str, int, str], ...],
+    ) -> None:
+        while layout.count():
+            item = layout.takeAt(0)
+            widget = item.widget()
+            if widget is not None:
+                widget.hide()
+                widget.deleteLater()
+        parent = layout.parentWidget()
+        total = sum(count for _, count, _ in segments)
+        parent.setVisible(total > 0)
+        if total == 0:
+            return
+        label_text = " · ".join(f"{name} {count}" for name, count, _ in segments)
+        label = QLabel(f"{title}（共 {total} 項）｜{label_text}", parent)
+        label.setWordWrap(True)
+        layout.addWidget(label)
+        bar = QFrame(parent)
+        bar.setFixedHeight(7)
+        bar.setStyleSheet(f"background: {MIDNIGHT_ANALYST.surface_3}; border: none;")
+        bar_layout = QHBoxLayout(bar)
+        bar_layout.setContentsMargins(0, 0, 0, 0)
+        bar_layout.setSpacing(1)
+        for _, count, color in segments:
+            if count > 0:
+                segment = QFrame(bar)
+                segment.setStyleSheet(f"background: {color}; border: none;")
+                bar_layout.addWidget(segment, count)
+        layout.addWidget(bar)
+
+    def _render_operating_loop(self, steps: tuple[WorkbenchOperatingLoopStep, ...]) -> None:
         while self.operating_loop_list_layout.count():
             item = self.operating_loop_list_layout.takeAt(0)
             if item.widget():
                 item.widget().deleteLater()
+
+        counts = Counter(_diagnostic_status_group(step.status) for step in steps)
+        self._render_progress_strip(
+            self.operating_loop_progress_layout,
+            "流程步驟狀態",
+            (
+                ("完成／就緒", counts["passed"], MIDNIGHT_ANALYST.success),
+                ("處理中", counts["active"], MIDNIGHT_ANALYST.accent),
+                ("已觀測", counts["observed"], MIDNIGHT_ANALYST.info),
+                ("等待／待人工", counts["waiting"], MIDNIGHT_ANALYST.warning),
+                ("阻擋", counts["blocked"], MIDNIGHT_ANALYST.danger),
+                ("缺件／未知", counts["unknown"], MIDNIGHT_ANALYST.text_muted),
+            ),
+        )
+        passed = counts["passed"]
+        self.operating_loop_collapsible.set_summary_badge(
+            f"完成／就緒 {passed}/{len(steps)}" if steps else "無步驟",
+            "danger" if counts["blocked"] else "info",
+        )
 
         for i, step in enumerate(steps):
             chips = []
@@ -8801,30 +9347,58 @@ class UnifiedDecisionWorkbenchView(QWidget):
                 details_text=details,
                 chips=chips
             )
-            card.clicked.connect(lambda idx=i: self._show_model_row_detail(self.operating_loop_model, idx))
+            card.clicked.connect(lambda idx=i: self._show_diagnostic_row(self.operating_loop_model, idx))
             card.doubleClicked.connect(lambda idx=i: self._navigate_model_row(self.operating_loop_model, idx))
             self.operating_loop_list_layout.addWidget(card)
 
-    def _render_checklist(self, checklist) -> None:
-        while self.checklist_list_layout.count():
-            item = self.checklist_list_layout.takeAt(0)
-            if item.widget():
-                item.widget().deleteLater()
+    def _render_checklist(self, checklist: tuple[WorkbenchChecklistItem, ...]) -> None:
+        passed_layout = self.checklist_passed_panel.content_layout
+        for layout in (self.checklist_list_layout, passed_layout):
+            while layout.count():
+                widget = layout.takeAt(0).widget()
+                if widget is not None:
+                    widget.hide()
+                    widget.deleteLater()
 
-        for i, item in enumerate(checklist):
-            status = str(getattr(item, "status", ""))
-            status_text = display_workbench_value(status)
-            if status == "waiting_for_time":
+        groups = [_diagnostic_status_group(item.status) for item in checklist]
+        counts = Counter(groups)
+        passed = counts["passed"]
+        waiting = counts["waiting"] + counts["observed"] + counts["active"]
+        issues = counts["blocked"]
+        unknown = counts["unknown"]
+        self._render_progress_strip(
+            self.checklist_progress_layout,
+            "檢查清單",
+            (
+                ("通過", passed, MIDNIGHT_ANALYST.success),
+                ("待確認", waiting, MIDNIGHT_ANALYST.warning),
+                ("異常／阻擋", issues, MIDNIGHT_ANALYST.danger),
+                ("缺件／未知", unknown, MIDNIGHT_ANALYST.text_muted),
+            ),
+        )
+        self.checklist_collapsible.set_summary_badge(
+            f"通過 {passed}/{len(checklist)}" if checklist else "無項目",
+            "warning" if checklist and passed != len(checklist) else "neutral",
+        )
+        self.checklist_passed_panel.setVisible(passed > 0)
+        self.checklist_passed_panel.set_summary_badge(f"{passed} 項", "success")
+
+        priority = {"blocked": 0, "unknown": 1}
+        for index in sorted(range(len(checklist)), key=lambda index: priority.get(groups[index], 2)):
+            item = checklist[index]
+            status_text = display_workbench_value(item.status)
+            if item.status == "waiting_for_time":
                 status_text = f"機器等待 / {status_text}"
             card = StatusCard(
-                index=i,
-                title=_localize_workbench_text(str(getattr(item, "label", ""))),
-                summary=_localize_workbench_text(str(getattr(item, "summary", ""))),
+                index=index,
+                title=_localize_workbench_text(item.label),
+                summary=_localize_workbench_text(item.summary),
                 status_text=status_text,
-                status_tone=status,
+                status_tone=item.status,
             )
-            card.clicked.connect(lambda idx=i: self._show_model_row_detail(self.checklist_model, idx))
-            self.checklist_list_layout.addWidget(card)
+            card.clicked.connect(lambda idx=index: self._show_diagnostic_row(self.checklist_model, idx))
+            target_layout = passed_layout if groups[index] == "passed" else self.checklist_list_layout
+            target_layout.addWidget(card)
 
     def _set_summary_blocks(self, dashboard: WorkbenchDashboardDTO) -> None:
         review_count = len(dashboard.review_items)
@@ -8834,7 +9408,7 @@ class UnifiedDecisionWorkbenchView(QWidget):
         waiting_count = sum(
             1 for item in dashboard.daily_checklist if str(item.status) == "waiting_for_time"
         )
-        warning_count = len(dashboard.warnings)
+        warning_count = len(dashboard.warnings) + int(self._dashboard_stale)
         original_details = {
             "review": "今日需人工判讀；已查看只存在本次 UI session",
             "action": (
@@ -8865,6 +9439,9 @@ class UnifiedDecisionWorkbenchView(QWidget):
 
         self.summary_blocks["waiting"].setToolTip(_phase0_waiting_tooltip(dashboard))
         for key in self.summary_blocks:
+            self.summary_blocks[key].setAccessibleDescription(
+                f"{self.summary_value_labels[key].text()}。{self.summary_detail_labels[key].text()}"
+            )
             self.summary_blocks[key].setToolTip(
                 self.summary_blocks[key].toolTip()
                 + "\n\n原始欄位說明：\n"
@@ -8883,7 +9460,8 @@ class UnifiedDecisionWorkbenchView(QWidget):
         block.setStyleSheet(
             f"#workbenchSummaryBlock {{ background: {tone['bg']}; "
             f"border: 1px solid {tone['border']}; border-left: 5px solid {tone['fg']}; "
-            f"border-radius: {MIDNIGHT_ANALYST.radius_panel}px; }}"
+            f"border-radius: {MIDNIGHT_ANALYST.radius_panel}px; }} "
+            f"#workbenchSummaryBlock:hover, #workbenchSummaryBlock:focus {{ border-color: {tone['fg']}; }}"
         )
         self.summary_value_labels[key].setStyleSheet(
             f"color: {tone['fg']}; font-size: 17px; font-weight: 800;"
@@ -8893,6 +9471,7 @@ class UnifiedDecisionWorkbenchView(QWidget):
         )
 
     def _set_priority_banner(self, dashboard: WorkbenchDashboardDTO) -> None:
+        self.priority_banner.hide()
         review_count = len(dashboard.review_items)
         action_count = _human_action_count(dashboard)
         machine_action_count = _machine_action_count(dashboard)
@@ -9279,6 +9858,21 @@ def _candidate_reason_for_symbol(
         if any(reason.startswith(prefix) for prefix in prefixes)
     )
     return "\n".join(matches) if matches else None
+
+
+def _diagnostic_status_group(status: str) -> str:
+    status = status.strip().lower()
+    if status in {"done", "passed", "ready", "completed", "accepted"}:
+        return "passed"
+    if status in {"blocked", "action_required", "error", "failed", "invalid_evidence"}:
+        return "blocked"
+    if status in {"manual_required", "waiting_for_time", "pending", "warning", "degraded", "partial", "stale"}:
+        return "waiting"
+    if status in {"observed", "verified"}:
+        return "observed"
+    if status in {"running", "in_progress"}:
+        return "active"
+    return "unknown"
 
 
 def _daily_evidence_state_parts(daily: WorkbenchDailyEvidence) -> list[str]:

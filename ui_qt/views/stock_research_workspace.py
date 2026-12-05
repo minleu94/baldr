@@ -48,6 +48,7 @@ class StockResearchWorkspace(QWidget):
     """切離頁面保留研究內容；僅主程式關閉時取消背景讀取。"""
 
     returnRequested = Signal()
+    workspaceReturnRequested = Signal()
     personalH20SavedRecheckRequested = Signal()
     priceResearchReturnRequested = Signal(object)
     sourceContextShown = Signal(object)
@@ -80,9 +81,25 @@ class StockResearchWorkspace(QWidget):
         self.workspace_header_layout.setContentsMargins(0, 0, 0, 0)
         self.workspace_header_layout.setSpacing(4)
         title_layout = QHBoxLayout()
+        title_layout.setSpacing(4)
+        self.workspace_return_button = QPushButton("返回原頁", self)
+        self.workspace_return_button.setObjectName("stockResearchWorkspaceReturn")
+        self.workspace_return_button.setAccessibleName("返回來源頁面與原選列")
+        self.workspace_return_button.setStyleSheet("QPushButton { padding: 1px 6px; font-size: 8.5pt; }")
+        self.workspace_return_button.clicked.connect(self.workspaceReturnRequested.emit)
+        title_layout.addWidget(self.workspace_return_button)
         self.workspace_title = QLabel("個股研究")
         title_layout.addWidget(self.workspace_title)
-        title_layout.addStretch()
+        self.context_identity_label = QLabel("尚未選取研究標的", self)
+        self.context_identity_label.setObjectName("stockResearchContextIdentity")
+        self.context_identity_label.setTextFormat(Qt.TextFormat.PlainText)
+        self.context_identity_label.setStyleSheet(
+            f"color: {MIDNIGHT_ANALYST.text_secondary}; font-size: 8.5pt;"
+        )
+        self.context_identity_label.setWordWrap(False)
+        self.context_identity_label.setMinimumWidth(0)
+        self.context_identity_label.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+        title_layout.addWidget(self.context_identity_label, 1)
         self.general_lookup_button = QPushButton("改用一般個股查詢", self)
         self.general_lookup_button.setObjectName("stockResearchGeneralLookupButton")
         self.general_lookup_button.setToolTip("離開原選股來源，使用一般個股頁已配置的價庫；不會把兩份資料合併。")
@@ -93,7 +110,7 @@ class StockResearchWorkspace(QWidget):
         self.product_action_row = QWidget(self)
         self.product_action_row.setObjectName("stockResearchWorkspaceActionRow")
         self.product_action_row.setStyleSheet(
-            f"QPushButton {{ padding: 1px 6px; min-height: 19px; font-size: 9pt; color: {MIDNIGHT_ANALYST.text_secondary}; }}"
+            f"QPushButton {{ padding: 1px 5px; min-height: 19px; font-size: 8.5pt; color: {MIDNIGHT_ANALYST.text_secondary}; }}"
             f"QPushButton:checked {{ color: {MIDNIGHT_ANALYST.text_primary}; background: {MIDNIGHT_ANALYST.surface_3}; "
             f"border: 1px solid {MIDNIGHT_ANALYST.accent}; font-weight: 600; }}"
         )
@@ -101,16 +118,16 @@ class StockResearchWorkspace(QWidget):
             QBoxLayout.Direction.LeftToRight, self.product_action_row
         )
         product_action_layout.setContentsMargins(0, 0, 0, 0)
-        product_action_layout.setSpacing(8)
+        product_action_layout.setSpacing(4)
 
         navigation_group = QWidget(self.product_action_row)
         navigation_group.setObjectName("stockResearchNavigationGroup")
         navigation_layout = QHBoxLayout(navigation_group)
         navigation_layout.setContentsMargins(0, 0, 0, 0)
-        navigation_layout.setSpacing(4)
-        navigation_label = QLabel("研究區段", navigation_group)
-        navigation_label.setStyleSheet(f"color: {MIDNIGHT_ANALYST.text_secondary}; font-weight: 600;")
-        navigation_layout.addWidget(navigation_label)
+        navigation_layout.setSpacing(3)
+        self._navigation_prefix_label = QLabel("研究區段", navigation_group)
+        self._navigation_prefix_label.setStyleSheet(f"color: {MIDNIGHT_ANALYST.text_secondary}; font-weight: 600;")
+        navigation_layout.addWidget(self._navigation_prefix_label)
 
         self.favorite_action = QPushButton("加入自選", self.product_action_row)
         self.favorite_action.setObjectName("stockResearchFavoriteAction")
@@ -132,10 +149,10 @@ class StockResearchWorkspace(QWidget):
         operations_group.setObjectName("stockResearchOperationsGroup")
         operations_layout = QHBoxLayout(operations_group)
         operations_layout.setContentsMargins(0, 0, 0, 0)
-        operations_layout.setSpacing(4)
-        operations_label = QLabel("這檔操作", operations_group)
-        operations_label.setStyleSheet(f"color: {MIDNIGHT_ANALYST.text_secondary}; font-weight: 600;")
-        operations_layout.addWidget(operations_label)
+        operations_layout.setSpacing(3)
+        self._operations_prefix_label = QLabel("這檔操作", operations_group)
+        self._operations_prefix_label.setStyleSheet(f"color: {MIDNIGHT_ANALYST.text_secondary}; font-weight: 600;")
+        operations_layout.addWidget(self._operations_prefix_label)
         self.general_lookup_button.setParent(operations_group)
         operations_layout.addWidget(self.general_lookup_button)
         self.favorite_action.setParent(operations_group)
@@ -144,6 +161,13 @@ class StockResearchWorkspace(QWidget):
         operations_layout.addWidget(self.price_comparison_action)
         self.prepare_backtest_action.setParent(operations_group)
         operations_layout.addWidget(self.prepare_backtest_action)
+        for btn in (
+            self.general_lookup_button,
+            self.favorite_action,
+            self.price_comparison_action,
+            self.prepare_backtest_action,
+        ):
+            btn.setStyleSheet("QPushButton { padding: 2px 6px; font-size: 8.5pt; }")
         self.favorite_action.show()
         self.price_comparison_action.show()
         self.prepare_backtest_action.show()
@@ -170,10 +194,18 @@ class StockResearchWorkspace(QWidget):
             )
             self._product_action_group.addButton(button)
             navigation_layout.addWidget(button)
+        self.prev_chapter_action = QPushButton("上一章", navigation_group)
+        self.prev_chapter_action.setObjectName("stockResearchPrevChapterAction")
+        self.prev_chapter_action.clicked.connect(lambda: self._step_report_chapter(-1))
+        self.next_chapter_action = QPushButton("下一章", navigation_group)
+        self.next_chapter_action.setObjectName("stockResearchNextChapterAction")
+        self.next_chapter_action.clicked.connect(lambda: self._step_report_chapter(1))
+        navigation_layout.addWidget(self.prev_chapter_action)
+        navigation_layout.addWidget(self.next_chapter_action)
         product_action_layout.addWidget(navigation_group, 1)
         product_action_layout.addWidget(operations_group, 0)
-        self.workspace_header_layout.addLayout(title_layout, 0)
-        self.workspace_header_layout.addWidget(self.product_action_row, 1)
+        self.workspace_header_layout.addLayout(title_layout, 1)
+        self.workspace_header_layout.addWidget(self.product_action_row, 0)
         layout.addWidget(self.workspace_header)
         self.content_stack = QStackedWidget(self)
         self.content_stack.currentChanged.connect(self._sync_product_action_state)
@@ -233,6 +265,7 @@ class StockResearchWorkspace(QWidget):
         self.report_tabs.currentChanged.connect(self._on_report_notes_tab_changed)
         self.report_view.activeContextChanged.connect(self._sync_product_action_state)
         self.report_view.reportLoaded.connect(self._sync_product_action_state)
+        self.report_view.tabs.currentChanged.connect(self._sync_product_action_state)
         self.report_view.reportFailed.connect(self._sync_product_action_state)
         self.journey_view: DecisionOutcomeJourneyWidget | None = None
         if journey_service is not None:
@@ -265,6 +298,10 @@ class StockResearchWorkspace(QWidget):
     def resizeEvent(self, event) -> None:  # noqa: N802
         super().resizeEvent(event)
         width = event.size().width()
+        if hasattr(self, "_navigation_prefix_label") and hasattr(self, "_operations_prefix_label"):
+            show_prefixes = width >= 1560
+            self._navigation_prefix_label.setVisible(show_prefixes)
+            self._operations_prefix_label.setVisible(show_prefixes)
         header_direction = (
             QBoxLayout.Direction.LeftToRight
             if width >= 1080
@@ -339,6 +376,24 @@ class StockResearchWorkspace(QWidget):
             self.report_tabs.setCurrentWidget(getattr(self, "_product_content_report", self.report_view))
             self._sync_product_action_state()
         return getattr(self, "_product_content_report", self.report_view).focus_section(key)
+
+    def _step_report_chapter(self, delta: int) -> None:
+        if self._is_price_research_active():
+            candidate = self.price_research_view
+            if candidate is None or candidate.detail_tabs.count() <= 1:
+                return
+            next_idx = max(0, min(candidate.detail_tabs.count() - 1, candidate.detail_tabs.currentIndex() + delta))
+            candidate.detail_tabs.setCurrentIndex(next_idx)
+            self._sync_product_action_state()
+            return
+        report_target = getattr(self, "_product_content_report", self.report_view)
+        if self.report_tabs.currentWidget() is not report_target:
+            self.report_tabs.setCurrentWidget(report_target)
+        tabs = getattr(report_target, "tabs", None)
+        if tabs is not None and tabs.count() > 0:
+            next_idx = max(0, min(tabs.count() - 1, tabs.currentIndex() + delta))
+            tabs.setCurrentIndex(next_idx)
+        self._sync_product_action_state()
 
     def _activate_product_action(self, action: str) -> None:
         if self._is_price_research_active():
@@ -575,6 +630,62 @@ class StockResearchWorkspace(QWidget):
             journey_view is not None and not price_active
         )
         active_context = self._active_detail_context()
+        if hasattr(self, "context_identity_label"):
+            if active_context is not None:
+                report_widget = (
+                    price_view
+                    if price_active and price_view is not None
+                    else getattr(self, "_product_content_report", self.report_view)
+                )
+                loaded_report = getattr(report_widget, "_loaded_report", None)
+                stock_text = active_context.stock_code
+                stock_name = active_context.stock_name or getattr(loaded_report, "stock_name", None)
+                if stock_name:
+                    stock_text += f" {stock_name}"
+                source_kind = active_context.source_label or active_context.source_kind or "未知"
+                decision_date = active_context.decision_date
+                data_date = active_context.data_date
+                if not data_date and loaded_report is not None:
+                    price_points = getattr(loaded_report, "price_points", ()) or ()
+                    if price_points:
+                        data_date = getattr(price_points[-1], "data_date", None)
+                date_str = str(data_date or "未知")
+                if active_context.source_kind == "explicit_latest_stock_research" or not decision_date:
+                    self.context_identity_label.setText(
+                        f"標的：{stock_text}｜模式：即時查詢｜行情日：{date_str}"
+                    )
+                else:
+                    self.context_identity_label.setText(
+                        f"標的：{stock_text}｜來源：{source_kind}｜決策日：{decision_date}｜資料截至日：{date_str}"
+                    )
+            else:
+                loaded_report = getattr(getattr(self, "_product_content_report", self.report_view), "_loaded_report", None)
+                loaded_code = str(getattr(loaded_report, "stock_code", "") or "").strip() if loaded_report is not None else ""
+                if loaded_code:
+                    loaded_name = str(getattr(loaded_report, "stock_name", "") or "").strip()
+                    stock_text = f"{loaded_code} {loaded_name}".strip()
+                    price_points = getattr(loaded_report, "price_points", ()) or ()
+                    date_str = str(getattr(price_points[-1], "data_date", None) or getattr(loaded_report, "as_of", None) or "未知") if price_points else str(getattr(loaded_report, "as_of", None) or "未知")
+                    self.context_identity_label.setText(
+                        f"標的：{stock_text}｜模式：一般查詢｜行情日：{date_str}"
+                    )
+                else:
+                    self.context_identity_label.setText("尚未選取研究標的")
+        if hasattr(self, "_navigation_prefix_label") and hasattr(self, "_operations_prefix_label"):
+            show_prefixes = self.width() >= 1560
+            self._navigation_prefix_label.setVisible(show_prefixes)
+            self._operations_prefix_label.setVisible(show_prefixes)
+        if hasattr(self, "prev_chapter_action") and hasattr(self, "next_chapter_action"):
+            if price_active and price_view is not None:
+                tabs_count = price_view.detail_tabs.count()
+                tabs_index = price_view.detail_tabs.currentIndex()
+            else:
+                report_target = getattr(self, "_product_content_report", self.report_view)
+                tabs_obj = getattr(report_target, "tabs", None)
+                tabs_count = tabs_obj.count() if tabs_obj is not None else 0
+                tabs_index = tabs_obj.currentIndex() if tabs_obj is not None else -1
+            self.prev_chapter_action.setEnabled(tabs_count > 1 and tabs_index > 0)
+            self.next_chapter_action.setEnabled(tabs_count > 1 and 0 <= tabs_index < tabs_count - 1)
         self.favorite_action.setEnabled(active_context is not None)
         self.price_comparison_action.setEnabled(
             price_active
@@ -659,6 +770,7 @@ class StockResearchWorkspace(QWidget):
             )
             self.saved_report_view.returnRequested.connect(self._return_to_report_notes)
             self.saved_report_view.latestResearchRequested.connect(self.latestResearchRequested.emit)
+            self.saved_report_view.tabs.currentChanged.connect(self._sync_product_action_state)
             self.report_tabs.addTab(self.saved_report_view, "保存時報告")
         self.saved_report_view.enable_product_layout()
         self.saved_report_view.show_saved_report_snapshot(snapshot)

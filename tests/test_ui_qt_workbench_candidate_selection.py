@@ -140,6 +140,9 @@ def test_selected_daily_candidate_opens_only_its_exact_matching_advice_card(
         view.daily_candidate_selector.findData("2603")
     )
     assert view.daily_candidate_advice_button.isEnabled()
+    assert view.daily_candidate_advice_button.isVisible()
+    assert view.home_diagnostics_panel.is_collapsed()
+    assert view.home_bottom_trio_widget.isAncestorOf(view.daily_candidate_advice_button)
     assert view.daily_candidate_advice_button.text() == "查看 2603 的策略判讀"
     assert view.advice_recommendation_table.isHidden()
     assert len(view._advice_candidate_card_buttons) == 2
@@ -153,6 +156,9 @@ def test_selected_daily_candidate_opens_only_its_exact_matching_advice_card(
     assert view._selected_advice_presentation is not None
     assert view._expanded_advice_candidate_row == 1
     assert not view._advice_candidate_detail_hosts[1].isHidden()
+    expand = view._advice_candidate_card_buttons[1]
+    viewport = view.overview_scroll_area.viewport()
+    assert viewport.rect().intersects(expand.rect().translated(expand.mapTo(viewport, expand.rect().topLeft())))
     assert "2603 僅供研究" in view.advice_selection_card.text()
     assert view.overview_scroll_area.widget() is not None
     view.close()
@@ -725,5 +731,32 @@ def test_missing_candidate_controls_return_after_verified_refresh_without_implic
         )
         view.daily_candidate_button.click()
         assert len(contexts) == 1 and contexts[0].stock_code == "2603"
+    finally:
+        view.close()
+
+
+def test_home_candidate_card_hides_duplicate_preview_and_resolves_names() -> None:
+    application = _app()
+    daily = replace(
+        _daily(("1560", "1591", "1597", "1582", "1471", "2330")),
+        stock_summary=(
+            "個股研究候選：1560 中砂｜產業 電機機械｜排名分數 74.47｜理由 圖形模式分數+、MACD金叉(0軸下)柱狀體擴大+；"
+            "1591 駿吉-KY｜產業 電機機械｜排名分數 72.51｜理由 圖形模式分數+"
+        ),
+    )
+    view, _contexts = _view(daily)
+    view.show()
+    application.processEvents()
+    try:
+        assert view.home_watchlist_rows_container.isVisible()
+        assert view.home_candidate_preview.isHidden()
+        assert view.home_watchlist_count_label.text() == "顯示 5 / 共 6 檔"
+        preview_text = "\n".join(
+            label.text() for label in view.home_candidate_preview.findChildren(QLabel)
+        )
+        assert "1560｜中砂" in preview_text
+        assert "1591｜駿吉-KY" in preview_text
+        assert "1560｜名稱未提供" not in preview_text
+        assert "圖形模式分數+、MACD金叉(0軸下)柱狀體擴大+" in preview_text
     finally:
         view.close()

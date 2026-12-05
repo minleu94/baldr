@@ -42,7 +42,7 @@ from ui_qt.stock_research_chart_indicators import (
 )
 
 from PySide6.QtCore import QAbstractTableModel, QModelIndex, QPoint, QSize, Qt, Signal, QUrl, QSignalBlocker, QTimer
-from PySide6.QtGui import QColor, QFont, QPainter, QPen, QBrush, QDesktopServices, QGuiApplication
+from PySide6.QtGui import QColor, QFont, QPainter, QPen, QBrush, QDesktopServices, QGuiApplication, QPixmap
 from PySide6.QtWidgets import (
     QDialog,
     QBoxLayout,
@@ -147,6 +147,7 @@ from ui_qt.widgets.layout_helpers import (
     set_scroll_content_constraints,
 )
 from ui_qt.widgets.theme_widgets import CollapsibleSectionPanel, StatusBadge
+from ui_qt.widgets.table_delegates import NumericTableDelegate
 from ui_qt.widgets.table_style import apply_financial_table_style
 from ui_qt.widgets.v5_research_summary import V5ResearchSummary
 from ui_qt.workers.task_worker import TaskWorker
@@ -307,10 +308,16 @@ class StockPriceChartWidget(QWidget):
         self._technical_lines: tuple[StockChartTechnicalLineDTO, ...] = ()
         self._mode = "close"
         self._show_indicators = bool(show_indicators)
+        self._subchart_mode = "all"
+        self._weekly_aggregated = False
         self._indicator_source_points: tuple[StockPricePointDTO, ...] | None = None
         self._display_indicators = DisplayIndicatorSeries((), (), (), ())
         self._indicators_by_date: dict[str, tuple[Decimal | None, ...]] = {}
+        self._bb_width_by_date: dict[str, Decimal | None] = {}
         self._hover_index: int | None = None
+        self._static_pixmap: QPixmap | None = None
+        self._static_cache_key: tuple[int, int, float] | None = None
+        self._cached_hover_geom: tuple[int, int, int, int, int, Decimal, Decimal, int] | None = None
         self._base_tooltip = "目前沒有可繪製的價格資料。"
         self.setMinimumHeight(188)
         self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
@@ -323,6 +330,29 @@ class StockPriceChartWidget(QWidget):
         self.setAccessibleDescription(
             "最近有限交易日的價格圖；下方價格表提供同日收盤、均線與成交資料。"
         )
+
+    def _invalidate_static_cache(self) -> None:
+        self._static_pixmap = None
+        self._static_cache_key = None
+        self._cached_hover_geom = None
+
+    def resizeEvent(self, event: Any) -> None:  # noqa: N802 - Qt override
+        self._invalidate_static_cache()
+        super().resizeEvent(event)
+
+    def set_weekly_aggregated(self, weekly: bool) -> None:
+        """標註目前圖表是否已降採樣為週線彙總。"""
+        self._weekly_aggregated = bool(weekly)
+        self._invalidate_static_cache()
+        self.update()
+
+    def set_subchart_mode(self, mode: str) -> None:
+        """切換技術副圖：all / volume / rsi / macd / bb_width。"""
+        normalized = mode if mode in {"all", "volume", "rsi", "macd", "bb_width"} else "all"
+        if normalized != self._subchart_mode:
+            self._subchart_mode = normalized
+            self._invalidate_static_cache()
+            self.update()
 
     def set_indicator_source_points(
         self, points: Sequence[StockPricePointDTO]
@@ -342,6 +372,7 @@ class StockPriceChartWidget(QWidget):
         self._markers = ()
         self._mode = self._resolve_mode(self._points)
         self._hover_index = None
+        self._invalidate_static_cache()
         QToolTip.hideText()
         if self._points:
             last = self._points[-1]
@@ -410,6 +441,26 @@ class StockPriceChartWidget(QWidget):
             )
             for index, point in enumerate(source_points)
         }
+        bb_map: dict[str, Decimal | None] = {}
+        window: list[Decimal] = []
+        for point in source_points:
+            if point.close_price is None:
+                bb_map[point.data_date] = None
+                continue
+            window.append(point.close_price)
+            if len(window) > 20:
+                window.pop(0)
+            if len(window) < 20:
+                bb_map[point.data_date] = None
+                continue
+            mean = sum(window, Decimal("0")) / Decimal("20")
+            if mean <= 0:
+                bb_map[point.data_date] = None
+                continue
+            var = sum(((x - mean) ** 2 for x in window), Decimal("0")) / Decimal("20")
+            std = var.sqrt()
+            bb_map[point.data_date] = (Decimal("4") * std / mean) * Decimal("100")
+        self._bb_width_by_date = bb_map
 
     def _display_indicator_summary(self, data_date: str) -> str:
         values = self._indicators_by_date.get(data_date)
@@ -430,6 +481,7 @@ class StockPriceChartWidget(QWidget):
             summary = self._technical_display_summary()
             self.setToolTip(f"{self._base_tooltip}\n{summary}")
             self.setAccessibleDescription(f"{self._base_tooltip}\n{summary}")
+        self._invalidate_static_cache()
         self.update()
 
     def _visible_line_observation(
@@ -462,6 +514,7 @@ class StockPriceChartWidget(QWidget):
         """僅接純投影已驗證標記；viewport 外日期不畫。"""
         dates = {point.data_date for point in self._points}
         self._markers = tuple(marker for marker in markers if marker.event_date in dates)
+        self._invalidate_static_cache()
         self.update()
 
     def _select_point(self, index: int) -> None:
@@ -663,7 +716,45 @@ class StockPriceChartWidget(QWidget):
 
     def paintEvent(self, event: Any) -> None:  # noqa: N802 - Qt override
         del event
+        w, h = max(1, self.width()), max(1, self.height())
+        dpr = max(1.0, float(self.devicePixelRatioF() or 1.0))
+        cache_key = (w, h, dpr)
+        if self._static_pixmap is None or self._static_cache_key != cache_key:
+            pixmap = QPixmap(max(1, round(w * dpr)), max(1, round(h * dpr)))
+            pixmap.setDevicePixelRatio(dpr)
+            pixmap_painter = QPainter(pixmap)
+            try:
+                self._paint_static_layer(pixmap_painter)
+            finally:
+                if pixmap_painter.isActive():
+                    pixmap_painter.end()
+            self._static_pixmap = pixmap
+            self._static_cache_key = cache_key
+
         painter = QPainter(self)
+        try:
+            painter.drawPixmap(0, 0, self._static_pixmap)
+            geom = self._cached_hover_geom
+            points = self._points
+            if (
+                geom is not None
+                and self._hover_index is not None
+                and 0 <= self._hover_index < len(points)
+            ):
+                left, right, top, bottom, hover_bottom, low, span, denominator = geom
+                point = points[self._hover_index]
+                x = left + int(Decimal(right - left) * Decimal(self._hover_index) / Decimal(denominator))
+                painter.setPen(QPen(QColor(MIDNIGHT_ANALYST.text_secondary), 1, Qt.DashLine))
+                painter.drawLine(x, top, x, hover_bottom)
+                if point.close_price is not None:
+                    y = bottom - int(Decimal(bottom - top) * (point.close_price - low) / span)
+                    painter.drawLine(left, y, right, y)
+        finally:
+            if painter.isActive():
+                painter.end()
+
+    def _paint_static_layer(self, painter: QPainter) -> None:
+        self._cached_hover_geom = None
         try:
             painter.setRenderHint(QPainter.Antialiasing, True)
             painter.fillRect(
@@ -681,13 +772,22 @@ class StockPriceChartWidget(QWidget):
             ) and self.height() >= 280
             top = 48 if show_technical_legend else 25
             volume_enabled = self._mode == "ohlc_volume"
-            if self._show_indicators:
+            submode = self._subchart_mode if self._show_indicators else "volume"
+            if self._show_indicators and submode == "all":
                 macd_bottom = self.height() - 30
                 macd_top = macd_bottom - 76
                 rsi_bottom = macd_top - 14
                 rsi_top = rsi_bottom - 70
                 price_bottom = rsi_top - 14
                 volume_top = max(top + 70, price_bottom - 43)
+                bottom = max(top + 50, volume_top - 22 if volume_enabled else price_bottom)
+            elif self._show_indicators and submode in {"rsi", "macd", "bb_width"}:
+                sub_bottom = self.height() - 30
+                sub_top = sub_bottom - 96
+                rsi_top, rsi_bottom = sub_top, sub_bottom
+                macd_top, macd_bottom = sub_top, sub_bottom
+                price_bottom = sub_top - 14
+                volume_top = max(top + 70, price_bottom - 48)
                 bottom = max(top + 50, volume_top - 22 if volume_enabled else price_bottom)
             else:
                 macd_top = macd_bottom = rsi_top = rsi_bottom = 0
@@ -735,12 +835,20 @@ class StockPriceChartWidget(QWidget):
                 6,
                 top + 4,
                 (
-                    "K 線（TWD）"
+                    ("週線彙總（TWD）" if self._weekly_aggregated else "K 線（TWD）")
                     if self._mode in {"ohlc", "ohlc_volume"}
-                    else "收盤價（TWD）"
+                    else ("週線收盤（TWD）" if self._weekly_aggregated else "收盤價（TWD）")
                 ),
             )
             painter.drawText(left, self.height() - 8, points[0].data_date)
+            if len(points) >= 8 and right - left >= 360:
+                for frac in (0.25, 0.5, 0.75):
+                    mid_idx = min(len(points) - 2, max(1, int((len(points) - 1) * frac)))
+                    mx = left + int((right - left) * mid_idx / max(1, len(points) - 1))
+                    painter.setPen(QPen(QColor(MIDNIGHT_ANALYST.border_subtle), 1, Qt.DotLine))
+                    painter.drawLine(mx, top, mx, bottom)
+                    painter.setPen(QPen(QColor(MIDNIGHT_ANALYST.text_secondary)))
+                    painter.drawText(mx - 36, self.height() - 8, points[mid_idx].data_date)
             last_date = points[-1].data_date
             painter.drawText(max(left, right - 88), self.height() - 8, last_date)
             painter.drawText(6, top + 22, _decimal_text(high))
@@ -893,12 +1001,25 @@ class StockPriceChartWidget(QWidget):
                     if segment:
                         painter.drawEllipse(segment[-1], 3, 3)
             if self._show_indicators:
-                self._paint_rsi_panel(
-                    painter, left, right, denominator, rsi_top, rsi_bottom
-                )
-                self._paint_macd_panel(
-                    painter, left, right, denominator, macd_top, macd_bottom
-                )
+                if self._subchart_mode == "all":
+                    self._paint_rsi_panel(
+                        painter, left, right, denominator, rsi_top, rsi_bottom
+                    )
+                    self._paint_macd_panel(
+                        painter, left, right, denominator, macd_top, macd_bottom
+                    )
+                elif self._subchart_mode == "rsi":
+                    self._paint_rsi_panel(
+                        painter, left, right, denominator, rsi_top, rsi_bottom
+                    )
+                elif self._subchart_mode == "macd":
+                    self._paint_macd_panel(
+                        painter, left, right, denominator, macd_top, macd_bottom
+                    )
+                elif self._subchart_mode == "bb_width":
+                    self._paint_bb_width_panel(
+                        painter, left, right, denominator, rsi_top, rsi_bottom
+                    )
             for line in self._technical_lines:
                 color = "#fbbf24" if line.key.upper() == "MA20" else "#60a5fa"
                 painter.setPen(QPen(QColor(color), 2))
@@ -932,19 +1053,10 @@ class StockPriceChartWidget(QWidget):
                 ) if kind in kinds)
                 token_width = painter.fontMetrics().horizontalAdvance(token)
                 painter.drawText(max(left, min(right - token_width, x - token_width // 2)), top - 5, token)
-            if self._hover_index is not None and self._hover_index < len(points):
-                point = points[self._hover_index]
-                x = left + int(Decimal(right - left) * Decimal(self._hover_index) / Decimal(denominator))
-                pen = QPen(QColor(MIDNIGHT_ANALYST.text_secondary), 1, Qt.DashLine)
-                painter.setPen(pen)
-                hover_bottom = macd_bottom if self._show_indicators else bottom
-                painter.drawLine(x, top, x, hover_bottom)
-                if point.close_price is not None:
-                    y = bottom - int(Decimal(bottom - top) * (point.close_price - low) / span)
-                    painter.drawLine(left, y, right, y)
+            hover_bottom = macd_bottom if self._show_indicators else bottom
+            self._cached_hover_geom = (left, right, top, bottom, hover_bottom, low, span, denominator)
         finally:
-            if painter.isActive():
-                painter.end()
+            pass
 
     def _paint_rsi_panel(
         self,
@@ -1060,6 +1172,38 @@ class StockPriceChartWidget(QWidget):
             -maximum, maximum, "#fbbf24",
         )
 
+    def _paint_bb_width_panel(
+        self,
+        painter: QPainter,
+        left: int,
+        right: int,
+        denominator: int,
+        top: int,
+        bottom: int,
+    ) -> None:
+        painter.setPen(QPen(QColor(MIDNIGHT_ANALYST.border)))
+        painter.drawLine(left, top, right, top)
+        painter.drawLine(left, bottom, right, bottom)
+        painter.setPen(QPen(QColor(MIDNIGHT_ANALYST.text_secondary)))
+        painter.drawText(6, top + 14, "布林寬%")
+        values = tuple(self._bb_width_by_date.get(point.data_date) for point in self._points)
+        numeric = tuple(v for v in values if v is not None)
+        if not numeric:
+            painter.setPen(QPen(QColor(MIDNIGHT_ANALYST.text_muted)))
+            painter.drawText(left + 12, top + 38, "資料不足：需 20 筆連續有效收盤價")
+            return
+        v_min = min(numeric)
+        v_max = max(numeric)
+        if v_max == v_min:
+            v_max = v_min + Decimal("1")
+        painter.setPen(QPen(QColor(MIDNIGHT_ANALYST.text_secondary)))
+        painter.drawText(6, top + 28, f"{v_max:.1f}%")
+        painter.drawText(6, bottom - 4, f"{v_min:.1f}%")
+        self._paint_indicator_line(
+            painter, values, left, right, denominator, top, bottom,
+            v_min, v_max, "#38bdf8",
+        )
+
     def _paint_indicator_line(
         self,
         painter: QPainter,
@@ -1151,6 +1295,8 @@ class StockResearchReportView(QWidget):
         self._chart_history_projection: StockChartHistoryProjection | None = None
         self._chart_history_request_id: int | None = None
         self._chart_history_error = ""
+        self._extended_chart_history_cache: dict[tuple[str, str], StockChartHistoryProjection] = {}
+        self._selected_price_window = "6M"
         self._chart_interactive_failed_request_id: int | None = None
         self._chart_interactive_error = ""
         self._summary_question_full_text: dict[str, str] = {}
@@ -1258,7 +1404,7 @@ class StockResearchReportView(QWidget):
         self.identity_quote_layout.addWidget(self.context_scope_badge, 0, Qt.AlignmentFlag.AlignVCenter)
         self.quote_panel = QWidget(self.identity_quote_row)
         self.quote_panel.setObjectName("stockResearchQuotePanel")
-        self.quote_panel.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Fixed)
+        self.quote_panel.setSizePolicy(QSizePolicy.Policy.Minimum, QSizePolicy.Policy.Fixed)
         quote_layout = QVBoxLayout(self.quote_panel)
         quote_layout.setContentsMargins(0, 0, 0, 0)
         quote_layout.setSpacing(0)
@@ -1505,12 +1651,15 @@ class StockResearchReportView(QWidget):
                 root.setSpacing(3)
             # 公司身份與報價同列；窄版會在 resizeEvent 改為直向排列。
             self.identity_label.setWordWrap(True)
+            self.identity_label.setMinimumWidth(0)
             self.identity_label.setStyleSheet(
-                "QLabel#stockResearchIdentity { font-size: 16pt; font-weight: 700; }"
+                "QLabel#stockResearchIdentity { font-size: 15pt; font-weight: 700; }"
             )
             self.quote_close_label.setStyleSheet(
-                "QLabel#stockResearchQuoteClose { font-size: 19pt; font-weight: 700; }"
+                "QLabel#stockResearchQuoteClose { font-size: 15pt; font-weight: 700; }"
             )
+            self.quote_close_label.setWordWrap(False)
+            self.quote_close_label.setMinimumWidth(0)
             section_layout = self.section_navigation_row.layout()
             if isinstance(section_layout, QHBoxLayout):
                 section_layout.setStretch(section_layout.indexOf(self._section_pill_bar), 1)
@@ -1520,6 +1669,7 @@ class StockResearchReportView(QWidget):
             QWidget.setTabOrder(self.open_latest_rank_research_button, self.section_selector)
         self._product_layout_enabled = True
         self.tabs.tabBar().hide()
+        self.status_label.hide()
         self.section_navigation_row.show()
         self._sync_stock_search_controls()
         self._arrange_overview()
@@ -1749,9 +1899,60 @@ class StockResearchReportView(QWidget):
                 chart.setObjectName("stockResearchOverviewChart")
                 self._overview_price_layout.insertWidget(1, chart, 1)
                 self.overview_chart = chart
-            preview_points = _stock_chart_preview_points(payload.price_points)
-            self.overview_chart.set_points(preview_points)
-            self.overview_chart.set_technical_lines(payload.technical_lines)
+
+            verified_tech_lines = _verified_chart_technical_lines(report, payload.technical_lines)
+            if not hasattr(self, "_overview_window_bar"):
+                bar_row = QHBoxLayout()
+                bar_row.setContentsMargins(0, 0, 0, 0)
+                bar_row.setSpacing(4)
+                self._overview_window_group = QButtonGroup(self)
+                self._overview_window_group.setExclusive(True)
+                self._overview_window_buttons: dict[str, QPushButton] = {}
+                for win_key in ("3M", "6M", "1Y", "3Y", "ALL"):
+                    btn = QPushButton(win_key, self.overview_price_group)
+                    btn.setObjectName(f"stockResearchOverviewWindow_{win_key}")
+                    btn.setCheckable(True)
+                    btn.setFixedHeight(22)
+                    btn.setChecked(win_key == "6M")
+                    btn.setStyleSheet(
+                        f"QPushButton {{ padding: 1px 8px; font-size: 8.5pt; border-radius: 10px; "
+                        f"color: {MIDNIGHT_ANALYST.text_secondary}; background: {MIDNIGHT_ANALYST.surface_2}; }}"
+                        f"QPushButton:checked {{ color: {MIDNIGHT_ANALYST.text_primary}; "
+                        f"background: {MIDNIGHT_ANALYST.accent}; font-weight: 700; }}"
+                    )
+                    self._overview_window_group.addButton(btn)
+                    self._overview_window_buttons[win_key] = btn
+                    bar_row.addWidget(btn)
+                bar_row.addStretch(1)
+                self._overview_window_bar = bar_row
+                self._overview_price_layout.insertLayout(0, bar_row)
+
+            def _apply_overview_window(win_key: str, *, _payload=payload, _tech=verified_tech_lines, _rep=report) -> None:
+                if self.overview_chart is None:
+                    return
+                sliced = _slice_points_for_window(_payload.price_points, win_key)
+                display_pts, is_weekly = _aggregate_weekly_price_points(sliced)
+                self.overview_chart.set_points(display_pts)
+                self.overview_chart.set_weekly_aggregated(is_weekly)
+                self.overview_chart.set_technical_lines(_tech)
+                freq_txt = "週線彙總" if is_weekly else "日線"
+                ctx_txt = f"研究脈絡：{self._overview_version_identity()}"
+                if display_pts:
+                    self.overview_chart_caption.setText(
+                        f"{display_pts[0].data_date} 至 {display_pts[-1].data_date}（{len(display_pts)} 根{freq_txt}）｜{ctx_txt}"
+                    )
+                else:
+                    self.overview_chart_caption.setText("無可繪製價格資料")
+
+            for win_key, btn in self._overview_window_buttons.items():
+                try:
+                    btn.clicked.disconnect()
+                except (RuntimeError, TypeError):
+                    pass
+                btn.clicked.connect(lambda _c=False, k=win_key: _apply_overview_window(k))
+            active_win = next((k for k, b in self._overview_window_buttons.items() if b.isChecked()), "6M")
+            _apply_overview_window(active_win)
+            preview_points = _slice_points_for_window(payload.price_points, active_win)
         except Exception:
             if self.overview_chart is not None:
                 self.overview_chart.hide()
@@ -1771,15 +1972,11 @@ class StockResearchReportView(QWidget):
             report, payload, points=preview_points
         )
         research_context = f"研究脈絡：{version_identity}"
-        self.overview_chart_caption.setText(
-            (_price_chart_range_text(preview_points) if preview_points
-             else "這份研究沒有可核驗價格；不借用最新行情補圖。")
-            + f"\n{research_context}。{price_source_summary}。"
-            + "摘要預覽限近六個月；歷史價格不是即時報價，完整歷史與指標見「開啟完整圖表」。"
+        disclaimer_tip = (
+            f"{research_context}。{price_source_summary}。\n"
+            "歷史價格不是即時報價；圖表僅供視覺化研究，完整歷史與指標見「開啟完整圖表」。"
         )
-        self.overview_chart_caption.setToolTip(
-            f"{research_context}。{price_source_summary}。"
-        )
+        self.overview_chart_caption.setToolTip(disclaimer_tip)
         chart_source_accessible = (
             f"{research_context}。{price_source_summary}。"
             "工程核對詳情："
@@ -4641,6 +4838,7 @@ class StockResearchReportView(QWidget):
                     report, result, scope=scope,
                     saved_projection_snapshot=False, cutoff_date=cutoff_date,
                 )
+                self._extended_chart_history_cache[(report.stock_code, cutoff_date or "")] = self._chart_history_projection
                 self._chart_history_error = ""
             except (StockChartHistoryProjectionError, ValueError) as exc:
                 self._chart_history_projection = None
@@ -4934,6 +5132,15 @@ class StockResearchReportView(QWidget):
                 self._chart_marker_diagnostics = result.diagnostics
             else:
                 self._chart_marker_diagnostics = ("marker_request_scope_stale",)
+        cached_ext = self._extended_chart_history_cache.get((report.stock_code, cutoff_date or ""))
+        if (
+            self._chart_history_projection is None
+            and cached_ext is not None
+            and not self._saved_snapshot_only
+            and self._saved_projection_snapshot is None
+        ):
+            self._chart_history_projection = cached_ext
+            self._chart_history_request_id = self._request_id
         extension = (
             self._chart_history_projection
             if self._chart_history_request_id == self._request_id
@@ -4970,7 +5177,8 @@ class StockResearchReportView(QWidget):
             layout.addStretch()
             return
 
-        self._start_chart_history_read(report, cutoff_date)
+        if self._selected_price_window in {"1Y", "3Y", "ALL"} and extension is None:
+            self._start_chart_history_read(report, cutoff_date)
         chart_limit_details: list[QWidget] = []
         chart_status_parts: list[str] = []
         if extension is not None:
@@ -5149,13 +5357,81 @@ class StockResearchReportView(QWidget):
             if not use_interactive:
                 native = StockPriceChartWidget(show_indicators=True)
                 chart = native
-                native.set_indicator_source_points(
-                    extension.indicator_source_points if extension else payload.price_points
-                )
-                native.set_points(self._chart_viewport.slice_points(payload.price_points))
+                full_points = extension.indicator_source_points if extension else payload.price_points
+                native.set_indicator_source_points(full_points)
+                initial_slice = _slice_points_for_window(payload.price_points, "6M")
+                display_pts, is_weekly = _aggregate_weekly_price_points(initial_slice)
+                native.set_points(display_pts)
+                native.set_weekly_aggregated(is_weekly)
                 native.set_technical_lines(payload.technical_lines)
                 native.set_markers(payload.verified_markers)
                 native.setFixedHeight(520)
+
+                # 時間窗切換 (3M | 6M | 1Y | 3Y | ALL) + 副圖切換 (成交量 | RSI(14) | MACD | 布林通道寬度)
+                ctrl_bar = QWidget()
+                ctrl_row = QHBoxLayout(ctrl_bar)
+                ctrl_row.setContentsMargins(0, 0, 0, 0)
+                ctrl_row.setSpacing(6)
+                win_group = QButtonGroup(ctrl_bar)
+                win_group.setExclusive(True)
+                win_info = QLabel("", ctrl_bar)
+                win_info.setObjectName("stockResearchPriceWindowInfo")
+                win_info.setStyleSheet(f"color: {MIDNIGHT_ANALYST.text_secondary}; font-size: 9pt;")
+
+                def _set_price_window(win_key: str, _nat=native, _pts=payload.price_points, _tech=payload.technical_lines, _mk=payload.verified_markers, _lbl=win_info, _rep=report, _cut=cutoff_date, _ext=extension) -> None:
+                    self._selected_price_window = win_key
+                    if win_key in {"1Y", "3Y", "ALL"} and _ext is None:
+                        self._start_chart_history_read(_rep, _cut)
+                    sliced = _slice_points_for_window(_pts, win_key)
+                    disp, weekly = _aggregate_weekly_price_points(sliced)
+                    _nat.set_points(disp)
+                    _nat.set_weekly_aggregated(weekly)
+                    _nat.set_technical_lines(_tech)
+                    _nat.set_markers(_mk)
+                    freq = "週線彙總" if weekly else "日線"
+                    if disp:
+                        _lbl.setText(f"{disp[0].data_date} ～ {disp[-1].data_date}（{len(disp)} 根{freq}）")
+
+                initial_win = self._selected_price_window if self._selected_price_window in {"3M", "6M", "1Y", "3Y", "ALL"} else "6M"
+                for win_key in ("3M", "6M", "1Y", "3Y", "ALL"):
+                    wb = QPushButton(win_key, ctrl_bar)
+                    wb.setObjectName(f"stockResearchPriceWindow_{win_key}")
+                    wb.setCheckable(True)
+                    wb.setFixedHeight(24)
+                    wb.setChecked(win_key == initial_win)
+                    wb.setStyleSheet(
+                        f"QPushButton {{ padding: 1px 9px; font-size: 9pt; border-radius: 10px; "
+                        f"color: {MIDNIGHT_ANALYST.text_secondary}; background: {MIDNIGHT_ANALYST.surface_2}; }}"
+                        f"QPushButton:checked {{ color: {MIDNIGHT_ANALYST.text_primary}; "
+                        f"background: {MIDNIGHT_ANALYST.accent}; font-weight: 700; }}"
+                    )
+                    wb.clicked.connect(lambda _c=False, k=win_key: _set_price_window(k))
+                    win_group.addButton(wb)
+                    ctrl_row.addWidget(wb)
+                ctrl_row.addWidget(win_info)
+                ctrl_row.addStretch(1)
+
+                sub_group = QButtonGroup(ctrl_bar)
+                sub_group.setExclusive(True)
+                for sub_key, sub_label in (("volume", "成交量"), ("rsi", "RSI(14)"), ("macd", "MACD"), ("bb_width", "布林通道寬度")):
+                    sb = QPushButton(sub_label, ctrl_bar)
+                    sb.setObjectName(f"stockResearchSubchart_{sub_key}")
+                    sb.setCheckable(True)
+                    sb.setFixedHeight(24)
+                    sb.setChecked(sub_key == "rsi")
+                    sb.setStyleSheet(
+                        f"QPushButton {{ padding: 1px 9px; font-size: 9pt; border-radius: 10px; "
+                        f"color: {MIDNIGHT_ANALYST.text_secondary}; background: {MIDNIGHT_ANALYST.surface_2}; }}"
+                        f"QPushButton:checked {{ color: {MIDNIGHT_ANALYST.text_primary}; "
+                        f"background: {MIDNIGHT_ANALYST.surface_3}; border: 1px solid {MIDNIGHT_ANALYST.accent}; font-weight: 700; }}"
+                    )
+                    sb.clicked.connect(lambda _c=False, k=sub_key, _nat=native: _nat.set_subchart_mode(k))
+                    sub_group.addButton(sb)
+                    ctrl_row.addWidget(sb)
+                native.set_subchart_mode("rsi")
+                _set_price_window(initial_win)
+                layout.addWidget(ctrl_bar)
+
                 if gap_dates:
                     layout.addWidget(self._wrapped_label(
                         "原生替代圖無法標示上述缺口；請依日期清單核對。"
@@ -5461,13 +5737,15 @@ class StockResearchReportView(QWidget):
 
     def _render_fundamental(self, report: StockResearchReportDTO) -> None:
         layout = self._reset_page("fundamental")
-        layout.addWidget(self._section_heading("基本面／營收財報", report, "fundamental"))
+        if not self._product_layout_enabled:
+            layout.addWidget(self._section_heading("基本面／營收財報", report, "fundamental"))
         for message in _fundamental_missing_source_notices(report.sources):
             layout.addWidget(self._wrapped_label(message))
 
         valuations = tuple(item for item in report.fundamentals if item.kind == "valuation")
         sql_monthly_rows: tuple[dict[str, object], ...] = ()
         sql_statement_rows: tuple[dict[str, object], ...] = ()
+        sql_valuation_rows: tuple[dict[str, object], ...] = ()
         hist_reader = getattr(self.service, "_read_fundamentals_history_candidate_unqualified", None)
         if not self._saved_snapshot_only and self._saved_projection_snapshot is None and callable(hist_reader) and getattr(report, "stock_code", ""):
             try:
@@ -5476,16 +5754,18 @@ class StockResearchReportView(QWidget):
                 if isinstance(hist, dict):
                     sql_monthly_rows = tuple(hist.get("monthly_revenues", ()) or ())
                     sql_statement_rows = tuple(hist.get("statement_items", ()) or ())
+                    sql_valuation_rows = tuple(hist.get("valuation_metrics", ()) or ())
             except Exception:  # noqa: BLE001
                 pass
 
-        if report.fundamentals or sql_monthly_rows or sql_statement_rows:
+        if report.fundamentals or sql_monthly_rows or sql_statement_rows or sql_valuation_rows:
             try:
                 dashboard = FundamentalDeepDashboardWidget(
                     fundamentals=report.fundamentals,
                     valuations=valuations,
                     sql_monthly_rows=sql_monthly_rows,
                     sql_statement_rows=sql_statement_rows,
+                    sql_valuation_rows=sql_valuation_rows,
                     as_of=report.as_of,
                     parent=self,
                 )
@@ -5506,27 +5786,55 @@ class StockResearchReportView(QWidget):
                 )
             )
 
-        if sql_monthly_rows:
-            layout.addWidget(self._wrapped_label("月營收歷史候補原值：單位、來源及期間基礎未由此查詢核實；不納入金額圖與增率。"))
-            self._add_table(
-                layout, ("月份", "原值（單位未核）", "來源", "版本", "品質", "可得日"),
-                tuple((str(row.get("period") or "—"), str(row.get("revenue") if row.get("revenue") is not None else "未知"),
-                       str(row.get("source") or "未知"), str(row.get("source_version") or "未知"),
-                       str(row.get("quality") or "未知"), str(row.get("available_date") or "未知"))
-                      for row in sql_monthly_rows), 240,
+        total_raw = len(sql_monthly_rows) + len(sql_statement_rows)
+        if total_raw > 0:
+            raw_panel = CollapsibleSectionPanel(
+                f"▸ 展開核對原始明細表（共 {total_raw} 筆）",
+                collapsed=True,
+                parent=self,
             )
-        if sql_statement_rows:
-            layout.addWidget(self._wrapped_label(
-                "財報歷史候補原值：來源單位與期間基礎未由此查詢核實；僅供核對，不納入比率或 EPS 圖。"
-            ))
-            self._add_table(
-                layout, ("期間", "項目", "原值（單位未核）", "來源", "品質", "可得日"),
-                tuple((str(row.get("period") or "未知"), str(row.get("item_name") or "未知"),
-                       str(row.get("value") if row.get("value") is not None else "未知"),
-                       str(row.get("source") or "未知"), str(row.get("quality") or "未知"),
-                       str(row.get("available_date") or "未知")) for row in sql_statement_rows),
-                240, object_name="fundamentalCandidateStatementTable",
-            )
+            raw_panel.setObjectName("fundamentalRawDetailsPanel")
+            raw_panel_populated = {"done": False}
+
+            def _on_raw_panel_toggled(checked: bool, btn=raw_panel.toggle_button, n=total_raw, _panel=raw_panel, _m_rows=sql_monthly_rows, _s_rows=sql_statement_rows, _state=raw_panel_populated) -> None:
+                btn.setText(f"{'▾ 收合' if checked else '▸ 展開'}核對原始明細表（共 {n} 筆）")
+                if checked and not _state["done"]:
+                    _state["done"] = True
+                    if _m_rows:
+                        _panel.content_layout.addWidget(
+                            self._wrapped_label("月營收歷史候補原值：單位、來源及期間基礎未由此查詢核實；不納入回測口徑。")
+                        )
+                        tbl_m = self._add_table(
+                            _panel.content_layout,
+                            ("月份", "原值（單位未核）", "來源", "版本", "品質", "可得日"),
+                            tuple((str(row.get("period") or "—"), f"{float(row['revenue']):,.0f}" if isinstance(row.get("revenue"), (int, float)) else str(row.get("revenue") if row.get("revenue") is not None else "未知"),
+                                   str(row.get("source") or "未知"), str(row.get("source_version") or "未知"),
+                                   str(row.get("quality") or "未知"), str(row.get("available_date") or "未知"))
+                                  for row in _m_rows),
+                            240,
+                            object_name="fundamentalCandidateMonthlyTable",
+                            numeric_columns=(1,),
+                        )
+                        tbl_m.verticalHeader().setVisible(False)
+                    if _s_rows:
+                        _panel.content_layout.addWidget(
+                            self._wrapped_label("財報歷史候補原值：來源單位與期間基礎未由此查詢核實；僅供核對。")
+                        )
+                        tbl_s = self._add_table(
+                            _panel.content_layout,
+                            ("期間", "項目", "原值（單位未核）", "來源", "品質", "可得日"),
+                            tuple((str(row.get("period") or "未知"), str(row.get("item_name") or "未知"),
+                                   f"{float(row['value']):,.2f}" if isinstance(row.get("value"), (int, float)) else str(row.get("value") if row.get("value") is not None else "未知"),
+                                   str(row.get("source") or "未知"), str(row.get("quality") or "未知"),
+                                   str(row.get("available_date") or "未知")) for row in _s_rows),
+                            240,
+                            object_name="fundamentalCandidateStatementTable",
+                            numeric_columns=(2,),
+                        )
+                        tbl_s.verticalHeader().setVisible(False)
+
+            raw_panel.toggle_button.toggled.connect(_on_raw_panel_toggled)
+            layout.addWidget(raw_panel)
         visual_groups = fundamental_visuals(report)
         represented: set[tuple[str, str, str, str]] = set()
         if report.fundamental_comparisons:
@@ -5567,43 +5875,41 @@ class StockResearchReportView(QWidget):
         remaining = tuple(item for item in report.fundamentals if (item.source_id, item.source_version, item.metric_name, item.period) not in represented)
         monthly = tuple(item for item in remaining if item.kind == "monthly_revenue")
         if monthly:
-            monthly_table_layout = layout
-            monthly_table_details: QWidget | None = None
-            if _monthly_revenue_rows_have_visible_chart(monthly, visible_visual_groups):
-                monthly_table_details = QWidget()
-                monthly_table_details.setObjectName("fundamentalMonthlyRevenueTableDetails")
-                monthly_table_layout = QVBoxLayout(monthly_table_details)
-                monthly_table_layout.setContentsMargins(0, 0, 0, 0)
-                monthly_table_toggle = QToolButton()
-                monthly_table_toggle.setObjectName("fundamentalMonthlyRevenueTableToggle")
-                monthly_table_toggle.setCheckable(True)
-                monthly_table_toggle.setAccessibleName("展開逐筆月營收原值與來源明細")
-                monthly_table_toggle.setToolTip(
-                    "表格保留原報告的值、期間與可得時間；欄位提示可核對資料日、品質與來源。"
-                )
-                monthly_table_toggle.toggled.connect(monthly_table_details.setVisible)
-                layout.addWidget(monthly_table_toggle)
-
-                def update_monthly_table_toggle(expanded: bool) -> None:
-                    action = "收合" if expanded else "展開"
-                    monthly_table_toggle.setText(
-                        f"{action}逐筆月營收原值與來源明細（{len(monthly)} 筆）"
-                    )
-                    monthly_table_toggle.setAccessibleName(
-                        f"{action}逐筆月營收原值與來源明細"
-                    )
-
-                monthly_table_toggle.toggled.connect(update_monthly_table_toggle)
-                update_monthly_table_toggle(False)
-                monthly_table_details.hide()
-            self._add_table(
-                monthly_table_layout, ("項目", "值／原披露單位", "期間", "公告日", "資料可得時間"),
-                tuple((item.label, _metric_text(item), item.period or "—", item.announced_date or "缺公告時間", item.available_at or "—") for item in monthly),
-                240, tooltips=tuple(tuple(_fundamental_basis_tooltip(item) for _ in range(5)) for item in monthly),
-                object_name="fundamentalMonthlyRevenueTable", balanced_columns=True, numeric_columns=(1,),
+            monthly_table_details = QWidget()
+            monthly_table_details.setObjectName("fundamentalMonthlyRevenueTableDetails")
+            monthly_table_layout = QVBoxLayout(monthly_table_details)
+            monthly_table_layout.setContentsMargins(0, 0, 0, 0)
+            monthly_table_toggle = QToolButton()
+            monthly_table_toggle.setObjectName("fundamentalMonthlyRevenueTableToggle")
+            monthly_table_toggle.setCheckable(True)
+            monthly_table_toggle.setAccessibleName("展開逐筆月營收原值與來源明細")
+            monthly_table_toggle.setToolTip(
+                "表格保留原報告的值、期間與可得時間；欄位提示可核對資料日、品質與來源。"
             )
-            if monthly_table_details is not None:
-                layout.addWidget(monthly_table_details)
+            monthly_populated = {"done": False}
+
+            def update_monthly_table_toggle(expanded: bool, _m=monthly, _lay=monthly_table_layout, _det=monthly_table_details, _state=monthly_populated) -> None:
+                action = "收合" if expanded else "展開"
+                monthly_table_toggle.setText(
+                    f"{action}逐筆月營收原值與來源明細（{len(_m)} 筆）"
+                )
+                monthly_table_toggle.setAccessibleName(
+                    f"{action}逐筆月營收原值與來源明細"
+                )
+                if expanded and not _state["done"]:
+                    _state["done"] = True
+                    self._add_table(
+                        _lay, ("項目", "值／原披露單位", "期間", "公告日", "資料可得時間"),
+                        tuple((item.label, _metric_text(item), item.period or "—", item.announced_date or "缺公告時間", item.available_at or "—") for item in _m),
+                        240, tooltips=tuple(tuple(_fundamental_basis_tooltip(item) for _ in range(5)) for item in _m),
+                        object_name="fundamentalMonthlyRevenueTable", balanced_columns=True, numeric_columns=(1,),
+                    )
+                _det.setVisible(expanded)
+
+            monthly_table_toggle.toggled.connect(update_monthly_table_toggle)
+            update_monthly_table_toggle(False)
+            layout.addWidget(monthly_table_toggle)
+            layout.addWidget(monthly_table_details)
         remaining = tuple(item for item in remaining if item.kind != "monthly_revenue")
         rows = tuple(
             (
@@ -6325,8 +6631,10 @@ class StockResearchReportView(QWidget):
         listing_text = listing_labels.get(
             status.listing_status, f"未知狀態（{status.listing_status}）"
         )
+        loaded_name = getattr(getattr(self, "_loaded_report", None), "stock_name", None)
+        display_name = status.name or loaded_name or "未提供"
         lines = [
-            f"核對狀態：{status_text}｜上市狀態：{listing_text}｜市場：{status.market or '未提供'}｜名稱：{status.name or '未提供'}",
+            f"核對狀態：{status_text}｜上市狀態：{listing_text}｜市場：{status.market or '未提供'}｜名稱：{display_name}",
             f"範圍：{status.scope or '未提供'}｜可用於歷史 PIT：{'是' if status.pit_eligible else '否'}｜觀測時間：{status.observed_at or '未提供'}",
             "行情／事件資料日：" + ("、".join(status.source_data_dates) or "未提供"),
         ]
@@ -7154,6 +7462,11 @@ class StockResearchReportView(QWidget):
         table.setFocusPolicy(Qt.StrongFocus)
         table.setTabKeyNavigation(True)
         table.verticalHeader().setDefaultSectionSize(28)
+        table.verticalHeader().setVisible(False)
+        if numeric_columns:
+            num_delegate = NumericTableDelegate(parent=table)
+            for col in numeric_columns:
+                table.setItemDelegateForColumn(col, num_delegate)
         table.verticalHeader().setMinimumSectionSize(28)
         table.setAccessibleDescription("可使用鍵盤方向鍵選取；完整欄位文字可由 tooltip 讀取。")
         table.resizeColumnsToContents()
@@ -7855,6 +8168,75 @@ def _stock_chart_cutoff_date(
     return str(report.as_of or "").strip() or None
 
 
+def _slice_points_for_window(
+    points: Sequence[StockPricePointDTO],
+    window_key: str,
+) -> tuple[StockPricePointDTO, ...]:
+    """依 3M / 6M / 1Y / 3Y / ALL 視窗切割同源價格序列。"""
+    normalized = tuple(points)
+    if not normalized or window_key == "ALL":
+        return normalized
+    months_map = {"3M": 3, "6M": 6, "1Y": 12, "3Y": 36}
+    months = months_map.get(window_key)
+    if months is None:
+        return normalized
+    try:
+        end = max(date.fromisoformat(point.data_date) for point in normalized)
+    except (TypeError, ValueError):
+        return normalized
+    month_ordinal = end.year * 12 + end.month - 1 - months
+    year, month_index = divmod(month_ordinal, 12)
+    month = month_index + 1
+    day = min(end.day, calendar.monthrange(year, month)[1])
+    threshold = date(year, month, day).isoformat()
+    visible = tuple(point for point in normalized if point.data_date >= threshold)
+    return visible or normalized[-1:]
+
+
+def _aggregate_weekly_price_points(
+    points: Sequence[StockPricePointDTO],
+    *,
+    threshold_bars: int = 350,
+) -> tuple[tuple[StockPricePointDTO, ...], bool]:
+    """當可見 K 棒超過 threshold_bars 時，依 ISO 週彙總為週 K 線以維持可讀性。"""
+    normalized = tuple(points)
+    if len(normalized) <= threshold_bars:
+        return normalized, False
+    buckets: dict[tuple[int, int], list[StockPricePointDTO]] = {}
+    for pt in normalized:
+        try:
+            iso = date.fromisoformat(pt.data_date).isocalendar()
+            key = (iso.year, iso.week)
+        except (TypeError, ValueError):
+            return normalized, False
+        buckets.setdefault(key, []).append(pt)
+    weekly: list[StockPricePointDTO] = []
+    for _key in sorted(buckets):
+        grp = buckets[_key]
+        first, last = grp[0], grp[-1]
+        opens = [p.open_price for p in grp if p.open_price is not None]
+        highs = [p.high_price for p in grp if p.high_price is not None]
+        lows = [p.low_price for p in grp if p.low_price is not None]
+        vols = [p.volume for p in grp if p.volume is not None]
+        turns = [p.turnover for p in grp if p.turnover is not None]
+        weekly.append(
+            StockPricePointDTO(
+                data_date=last.data_date,
+                open_price=opens[0] if opens else None,
+                high_price=max(highs) if highs else None,
+                low_price=min(lows) if lows else None,
+                close_price=last.close_price,
+                volume=sum(vols) if vols else None,
+                turnover=sum(turns, Decimal("0")) if turns else None,
+                change=last.change,
+                source_id=last.source_id,
+                source_snapshot_hash=last.source_snapshot_hash,
+                quality=last.quality,
+            )
+        )
+    return tuple(weekly), True
+
+
 def _stock_chart_preview_points(
     points: Sequence[StockPricePointDTO],
 ) -> tuple[StockPricePointDTO, ...]:
@@ -8112,13 +8494,23 @@ def _comparison_value_text(value: Decimal | None, unit: str) -> str:
 def _metric_text(metric: StockMetricDTO | StockFundamentalObservationDTO) -> str:
     note = str(metric.value_text or "").strip()
     if metric.value is not None:
+        if (
+            isinstance(metric, StockMetricDTO)
+            and metric.key in {"large_holder_ratio_bp", "retail_holder_ratio_bp"}
+            and metric.unit in {"bp", "基點"}
+        ):
+            pct = f"{metric.value / Decimal('100'):.2f}%"
+            return f"{pct}（{note}）" if note else pct
         number = _decimal_text(metric.value)
-        if isinstance(metric, StockFundamentalObservationDTO) and metric.source_id.startswith("official.issuer.quanta.monthly_sales."):
+        unit_label = "張" if metric.unit == "交易單位" else metric.unit
+        if unit_label in {"股", "張"}:
+            number = f"{metric.value:,.0f}"
+        elif isinstance(metric, StockFundamentalObservationDTO) and metric.source_id.startswith("official.issuer.quanta.monthly_sales."):
             if metric.unit == "百萬元（TWD）":
                 number = f"{metric.value:,.0f}"
             elif metric.unit == "%":
                 number = f"{metric.value:,.1f}"
-        value = number + (f" {metric.unit}" if metric.unit else "")
+        value = number + (f" {unit_label}" if unit_label else "")
         return f"{value}（{note}）" if note else value
     return note or ("缺值" if isinstance(metric, StockFundamentalObservationDTO) and metric.kind == "monthly_revenue" else "—")
 
@@ -8340,6 +8732,24 @@ def _price_change_text(points: Sequence[StockPricePointDTO]) -> str:
     if point.change.is_finite() and point.change >= 0:
         value_text = "+" + value_text
     return f"最新一日漲跌：{value_text} TWD（資料日 {point.data_date}）。"
+
+
+def _verified_chart_technical_lines(
+    report: StockResearchReportDTO | None,
+    lines: tuple[StockChartTechnicalLineDTO, ...],
+) -> tuple[StockChartTechnicalLineDTO, ...]:
+    """確保圖表均線與結論引擎共用相同的暖機與有效點數契約，未過暖機者不繪製。"""
+    if report is None or not getattr(report, "shared_daily_features", None):
+        return lines
+    verified: list[StockChartTechnicalLineDTO] = []
+    for line in lines:
+        key_upper = line.key.upper()
+        if key_upper in {"MA20", "MA60"}:
+            relation, _val, _reason = _shared_ma_observation(report, key_upper)
+            if not relation:
+                continue
+        verified.append(line)
+    return tuple(verified)
 
 
 def _shared_ma_observation(report: StockResearchReportDTO, key: str) -> tuple[str, Decimal | None, str]:
@@ -8645,6 +9055,10 @@ def _read_report_with_context_cutoff(
     )
     if accepts_deferred_sources:
         kwargs["include_saved_source_options"] = False
+    if any(p.name == "price_limit" or p.kind is inspect.Parameter.VAR_KEYWORD for p in parameters):
+        kwargs["price_limit"] = 190
+    if any(p.name == "include_current_ownership" or p.kind is inspect.Parameter.VAR_KEYWORD for p in parameters):
+        kwargs["include_current_ownership"] = False
     if current_ml_scope:
         if not accepts_cutoff:
             raise TypeError("研究報告 service 不接受明確的當下觀測 cutoff")

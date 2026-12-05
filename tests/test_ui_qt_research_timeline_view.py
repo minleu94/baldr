@@ -502,6 +502,12 @@ def test_select_entry_requires_exact_current_object_and_clears_filters():
     assert view.entries_table.item(1, 3).text() == "另一筆研究"
     assert view._selected is target
     assert view.original_text.toPlainText() == "本次保存判斷"
+    origin = view.capture_view_state()
+    view.entries_table.setCurrentCell(1, 0)
+    assert view.selected_entry is other
+    assert view.restore_view_state(origin)
+    assert view.selected_entry is target
+    assert not view.restore_view_state((equivalent_but_stale_object, 0))
     view.close()
 
 

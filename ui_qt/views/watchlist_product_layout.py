@@ -164,7 +164,7 @@ class WatchlistProductLayout(QObject):
             return True
 
         self.comparison_panel.hide()
-        self.section_status.setVisible(section != "pure_self")
+        self.section_status.setVisible(True)
         self.main_splitter.show()
         if section == "saved_codes":
             self.candidate_panel.hide()

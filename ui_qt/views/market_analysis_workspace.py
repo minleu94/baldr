@@ -314,6 +314,7 @@ class MarketAnalysisWorkspace(QWidget):
             self._quick_nav_buttons[qkey] = qbtn
         self._quick_nav_layout = pills_row
         self._quick_nav_columns = 0
+        pills_row.setColumnStretch(len(quick_order), 1)
         role_bar_layout.addLayout(pills_row)
 
         self.subpage_role_label = QLabel("", self.subpage_role_bar)
@@ -325,6 +326,13 @@ class MarketAnalysisWorkspace(QWidget):
         if self._has_unified_strength:
             self.subpage_role_label.hide()
         role_bar_layout.addWidget(self.subpage_role_label)
+        self.comparison_context_label = QLabel("", self.subpage_role_bar)
+        self.comparison_context_label.setObjectName("marketAnalysisComparisonContextLabel")
+        self.comparison_context_label.setWordWrap(True)
+        self.comparison_context_label.setStyleSheet(
+            f"font-size: 11px; font-weight: 600; color: {MIDNIGHT_ANALYST.text_primary};"
+        )
+        role_bar_layout.addWidget(self.comparison_context_label)
         controls_outer.addWidget(self.subpage_role_bar)
 
         layout = QVBoxLayout(self)
@@ -384,8 +392,11 @@ class MarketAnalysisWorkspace(QWidget):
             return
         while layout.count():
             layout.takeAt(0)
+        for col in range(len(buttons) + 1):
+            layout.setColumnStretch(col, 0)
         for index, button in enumerate(buttons):
             layout.addWidget(button, index // chosen, index % chosen)
+        layout.setColumnStretch(chosen, 1)
         self._quick_nav_columns = chosen
 
     @staticmethod
@@ -469,6 +480,25 @@ class MarketAnalysisWorkspace(QWidget):
         role_label = getattr(self, "subpage_role_label", None)
         if role_label is not None:
             role_label.setText(self._role_description_for_key(key))
+        context_label = getattr(self, "comparison_context_label", None)
+        if context_label is not None:
+            context_label.setText(self._comparison_context_for_key(key))
+
+    @staticmethod
+    def _comparison_context_for_key(key: str) -> str:
+        contexts = {
+            "summary": "比較口徑：每日決策快照｜市場廣度與產業比較｜截至日與品質以本頁卡片為準",
+            "index": "比較口徑：台股加權指數｜圖表與規則判讀各自標示資料截至日",
+            "strength_board": "比較口徑：個股與產業各自排行｜依所選期間查詢，各榜分開判讀",
+            "cohort": "比較口徑：已發布研究名單｜站上均線三態（通過／未通過／未知）",
+            "strong_stocks": "比較口徑：本機強勢個股篩選｜依所選期間與不完整欄位標記",
+            "weak_stocks": "比較口徑：本機弱勢個股篩選｜依所選期間與不完整欄位標記",
+            "strong_industries": "比較口徑：強勢產業指數｜非固定研究 cohort",
+            "weak_industries": "比較口徑：弱勢產業指數｜非固定研究 cohort",
+            "flow": "比較口徑：券商分點買賣超｜TWSE／TPEx 依所選股票或分點區間呈現",
+            "taiex_history": "比較口徑：加權指數歷史走勢｜依圖表標示的日期範圍與來源判讀",
+        }
+        return contexts.get(key, "比較口徑：依目前來源日期與樣本範圍獨立呈現")
 
     @staticmethod
     def _role_description_for_key(key: str) -> str:

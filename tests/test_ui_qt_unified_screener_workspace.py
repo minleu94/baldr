@@ -215,6 +215,8 @@ def test_daily_list_is_automatic_and_custom_queries_remain_explicit(qtbot, tmp_p
     assert workspace.result_pages.currentWidget() is workspace.scroll
     assert host.result_source_tabs.currentWidget() is host.result_panel
     workspace._custom_screener_button.click()
+    assert workspace.result_pages.currentWidget() is workspace.custom_filter_workspace
+    workspace.custom_filter_workspace.switch_snapshot_btn.click()
     assert host.result_source_tabs.currentWidget() is pages[1]
     assert workspace.result_pages.currentWidget() is workspace.combined_panel
     assert pages[3].run_count == 0
@@ -556,6 +558,7 @@ def test_combined_panel_accepts_only_source_bound_complete_cache_and_invalidates
     workspace.sync_sources()
     assert workspace.select_widget(provider)
     assert "資料日：2026-11-19" in workspace.context_header.date_label.toolTip()
+    assert workspace.context_header.version_label.toolTip() == "版本：pin"
     workspace._select_lens("all")
     assert workspace.result_pages.currentWidget() is workspace.combined_panel
     assert workspace.combined_panel.model.rowCount() == 1
@@ -587,6 +590,19 @@ def test_combined_panel_accepts_only_source_bound_complete_cache_and_invalidates
     assert workspace.combined_panel.table.currentIndex().row() == 0
     assert not workspace.combined_panel.detail.isHidden()
     assert "保留上次結果" in workspace.combined_panel.status.text()
+    assert provider.run_count == 0
+    # 重複點來源時仍回到第一次離開的名單，保留原列與詳情。
+    workspace.combined_panel.source_setup_requested.emit()
+    workspace._open_source_from_combined()
+    assert workspace.result_pages.currentWidget() is workspace.scroll
+    assert not workspace._return_from_source_button.isHidden()
+    workspace._return_from_source_button.click()
+    assert workspace.result_pages.currentWidget() is workspace.combined_panel
+    assert workspace._combined_projection is old_projection
+    assert workspace.combined_panel.table.currentIndex().row() == 0
+    assert not workspace.combined_panel.detail.isHidden()
+    assert workspace._return_from_source_button.isHidden()
+    assert workspace.drawer is None or workspace.drawer.isHidden()
     assert provider.run_count == 0
     provider.snapshot = replace(provider.snapshot, conditions_changed=False, query_state="complete")
     workspace.refresh_workflow()
@@ -2692,20 +2708,14 @@ def test_four_tab_navigation_and_ml_placeholder_slot(qtbot, tmp_path, width):
     assert host.config_scroll.isVisible()
     assert workspace._strategy_research_button.isChecked()
 
-    assert workspace._ml_research_button.visibleRegion().contains(workspace._ml_research_button.rect().center())
-    QTest.mouseClick(workspace._ml_research_button, Qt.MouseButton.LeftButton)
-    QApplication.processEvents()
-    assert workspace._ml_research_button.isChecked()
+    assert workspace._ml_research_button.isHidden()
     assert workspace._daily_navigation.isVisible()
-    assert workspace.result_pages.currentWidget() is workspace._ml_placeholder_panel
-    assert "純規則排序" in workspace._ml_placeholder_panel.body_label.text()
-    assert not host.config_scroll.isVisible()
 
     workspace._custom_screener_button.click()
     QApplication.processEvents()
     assert workspace._custom_screener_button.isChecked()
-    assert workspace._inline_source_toolbar.isVisible()
-    assert not workspace.combined_panel.table.isVisible()
+    assert workspace.result_pages.currentWidget() is workspace.custom_filter_workspace
+    assert not workspace._inline_source_toolbar.isVisible()
     assert not host.config_scroll.isVisible()
 
     # 由實驗室進入 ML 也要顯示同一個無來源畫面。
@@ -2736,6 +2746,9 @@ def test_product_source_switch_and_statistics_stay_in_the_page(qtbot, tmp_path, 
 
     workspace._custom_screener_button.click()
     assert workspace.drawer is None
+    assert workspace.result_pages.currentWidget() is workspace.custom_filter_workspace
+    workspace.custom_filter_workspace.switch_snapshot_btn.click()
+    QApplication.processEvents()
     assert all(button.isVisible() for button in workspace._inline_source_buttons.values())
     assert all(button.visibleRegion().boundingRect().width() == button.width()
                for button in workspace._inline_source_buttons.values())

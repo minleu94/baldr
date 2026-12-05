@@ -805,7 +805,8 @@ def test_workbench_refresh_preserves_last_good_dashboard_as_stale_and_focuses_re
     assert "stale" in view.priority_banner.toolTip()
     assert "最後成功載入" in view.priority_banner.text()
     assert "舊資料不可視為目前狀態" in view.priority_banner.toolTip()
-    assert "workbench_source_stale" in view.warning_list.toPlainText()
+    assert "工作台來源讀取失敗" in view.warning_list.toPlainText()
+    assert f"{len(dashboard.warnings) + 1} 則警告" in view.warnings_collapsible.summary_badge.text()
     assert view.refresh_button.focusPolicy().value != 0
 
 
@@ -819,6 +820,7 @@ def test_home_cards_reflow_without_reading_sources_or_losing_unknown_state() -> 
         navigate_to_stock_research_callback=contexts.append,
     )
     view.home_diagnostics_panel.set_collapsed(False)
+    view.diagnostics_tabs.tabBar().setCurrentIndex(1)
     view.resize(1200, 900)
     view.show()
     try:
@@ -945,7 +947,7 @@ def test_async_workbench_keeps_last_good_data_stale_on_error_and_can_retry() -> 
 
         assert view._dashboard is dashboard
         assert view._dashboard_stale is False
-        assert "workbench_source_stale" not in view.warning_list.toPlainText()
+        assert "工作台來源讀取失敗" not in view.warning_list.toPlainText()
         assert all(callback_threads["_on_async_dashboard_thread_finished"])
     finally:
         _dispose_workbench_view(view)
@@ -1520,8 +1522,8 @@ def test_unified_workbench_view_renders_injected_advice_without_source_refresh()
         view.daily_investment_journey_panel
     )
     assert view.priority_banner.parentWidget() is view.home_diagnostics_panel.content_widget
-    assert view.advice_panel.parentWidget() is view.home_diagnostics_panel.content_widget
-    assert view.summary_row.parentWidget() is view.home_diagnostics_panel.content_widget
+    assert view.advice_panel.parentWidget() is view.diagnostics_tabs.widget(0)
+    assert view.summary_row.parentWidget() is view.diagnostics_tabs.widget(2)
     assert view.paper_account_context_label.isHidden()
     assert not view.advice_summary_hint.isHidden()
     assert view.advice_recommendation_model.columnCount() == 8

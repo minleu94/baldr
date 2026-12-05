@@ -1,7 +1,7 @@
 ﻿from PySide6.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QBoxLayout, QSplitter,
     QTextEdit, QLabel, QListWidget, QGroupBox, QListWidgetItem, QSizePolicy,
-    QScrollArea, QFrame, QPushButton, QComboBox, QProgressBar
+    QScrollArea, QFrame, QPushButton, QComboBox, QProgressBar, QTabWidget
 )
 from PySide6.QtCore import Qt, Slot, QTimer
 from PySide6.QtGui import QColor, QFont
@@ -150,9 +150,14 @@ class RuntimeView(QWidget):
         title_layout = QHBoxLayout()
         title = QLabel("運作狀態與下一步")
         title_font = QFont()
-        title_font.setPointSize(14)
+        title_font.setPointSize(19)
         title_font.setBold(True)
         title.setFont(title_font)
+        title.setProperty("role", "page-title")
+        title.setStyleSheet(
+            f"color: {MIDNIGHT_ANALYST.text_primary}; padding-bottom: 4px; "
+            f"border-bottom: 2px solid {MIDNIGHT_ANALYST.accent};"
+        )
         title_layout.addWidget(title)
         title_layout.addStretch()
         info_btn = InfoButton("runtime_observatory", self)
@@ -231,6 +236,29 @@ class RuntimeView(QWidget):
         main_layout.addWidget(self.impact_disclosure)
         self._refresh_user_summary()
 
+        self.runtime_section_tabs = QTabWidget(content_widget)
+        self.runtime_section_tabs.setObjectName("runtimeSectionTabs")
+        self.runtime_section_tabs.setDocumentMode(True)
+        self.runtime_now_tab = QWidget(self.runtime_section_tabs)
+        runtime_now_layout = QVBoxLayout(self.runtime_now_tab)
+        runtime_now_layout.setContentsMargins(0, 6, 0, 0)
+        runtime_now_layout.setSpacing(6)
+        self.runtime_governance_tab = QWidget(self.runtime_section_tabs)
+        runtime_governance_layout = QVBoxLayout(self.runtime_governance_tab)
+        runtime_governance_layout.setContentsMargins(0, 6, 0, 0)
+        runtime_governance_layout.setSpacing(6)
+        self.runtime_diagnostics_tab = QWidget(self.runtime_section_tabs)
+        runtime_diagnostics_layout = QVBoxLayout(self.runtime_diagnostics_tab)
+        runtime_diagnostics_layout.setContentsMargins(0, 6, 0, 0)
+        runtime_diagnostics_layout.setSpacing(6)
+        self.runtime_section_tabs.addTab(self.runtime_now_tab, "現在與日常就緒")
+        self.runtime_section_tabs.addTab(self.runtime_governance_tab, "排程與治理任務")
+        self.runtime_section_tabs.addTab(self.runtime_diagnostics_tab, "位置與原始診斷")
+        self.runtime_section_tabs.currentChanged.connect(
+            lambda _index: self.content_scroll.verticalScrollBar().setValue(0)
+        )
+        main_layout.addWidget(self.runtime_section_tabs)
+
         self.scope_label = QLabel(
             "上方營運排程只讀取 OUTPUT_ROOT/scheduled 的已保存狀態；它不代表 Windows Task Scheduler 正在執行或已註冊。"
         )
@@ -279,7 +307,8 @@ class RuntimeView(QWidget):
             summary=self.environment_summary_label,
         )
         environment_layout.setContentsMargins(10, 4, 10, 6)
-        main_layout.addWidget(self.environment_group)
+        runtime_diagnostics_layout.addWidget(self.environment_group)
+        runtime_diagnostics_layout.addStretch(1)
 
         self.operations_group = QGroupBox("營運排程（已保存結果）")
         self.operations_group.setMinimumWidth(0)
@@ -407,14 +436,15 @@ class RuntimeView(QWidget):
         self.operations_list.currentItemChanged.connect(
             self._on_scheduled_operation_selection_changed
         )
-        main_layout.addWidget(self.operations_group)
+        runtime_now_layout.addWidget(self.operations_group)
 
         self.a0_dashboard_panel = CollapsibleSectionPanel(
-            "A0 前瞻追蹤看板（唯讀）", collapsed=False, parent=content_widget
+            "A0 前瞻追蹤看板（唯讀）", collapsed=True, parent=self.runtime_now_tab
         )
         self.a0_dashboard_widget = A0ProspectiveDashboardWidget(parent=self.a0_dashboard_panel)
         self.a0_dashboard_panel.content_layout.addWidget(self.a0_dashboard_widget)
-        main_layout.addWidget(self.a0_dashboard_panel)
+        runtime_now_layout.addWidget(self.a0_dashboard_panel)
+        runtime_now_layout.addStretch(1)
 
         splitter = QSplitter(Qt.Horizontal)
         splitter.setMinimumWidth(0)
@@ -523,8 +553,9 @@ class RuntimeView(QWidget):
         splitter.setStretchFactor(1, 6)
 
         self.governance_details_button = self._add_details(
-            main_layout, splitter, "治理任務、上下文與完整事件明細"
+            runtime_governance_layout, splitter, "治理任務、上下文與完整事件明細"
         )
+        self.governance_details_button.setChecked(True)
 
     @staticmethod
     def _add_details(

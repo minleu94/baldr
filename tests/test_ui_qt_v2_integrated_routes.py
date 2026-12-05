@@ -133,14 +133,20 @@ def _timeline_host(app, workspace, timeline_service, entry):
         _timeline_original_worker=None,
         _timeline_original_workers=set(),
         research_timeline_service=timeline_service,
-        research_timeline_view=SimpleNamespace(_selected=entry),
+        research_timeline_view=SimpleNamespace(
+            _selected=entry,
+            capture_view_state=lambda: (entry, 23),
+            restore_view_state=lambda state: restored_state.append(state),
+        ),
         stock_research_workspace=workspace,
         workspace_widgets={"research_timeline": timeline_page, "stock_research": workspace},
         workspace_stack=_Stack(timeline_page),
         product_shell=_ProductShell(),
         statusBar=lambda: _Status(),
     )
-    host.product_shell.activate_route = lambda route: (
+    restored_state = []
+    host.restored_timeline_state = restored_state
+    host.product_shell.activate_route = lambda route, *, preserve_view_state=False: (
         host.product_shell.routes.append(route),
         host.workspace_stack.setCurrentWidget(timeline_page) if route == "journal" else None,
     )
@@ -222,6 +228,24 @@ def test_mainwindow_timeline_and_empty_comparison_routes(tmp_path, monkeypatch):
             assert timeline._selected is entry
             assert QApplication.focusWidget() is timeline.entries_table
 
+        timeline.stock_filter.setText(entry.stock_code)
+        timeline.open_original_button.click()
+        deadline = time.monotonic() + 10
+        while shell._detail_origin != "journal" and time.monotonic() < deadline:
+            app.processEvents()
+            QTest.qWait(10)
+        detail = window.stock_research_workspace
+        assert window.workspace_stack.currentWidget() is detail
+        assert f"標的：{entry.stock_code}" in detail.context_identity_label.text()
+        detail.workspace_return_button.click()
+        deadline = time.monotonic() + 10
+        while window.workspace_stack.currentWidget() is detail and time.monotonic() < deadline:
+            app.processEvents()
+            QTest.qWait(10)
+        assert window.workspace_stack.currentWidget() is window.workspace_widgets["research_timeline"]
+        assert timeline.selected_entry is entry
+        assert timeline.stock_filter.text() == entry.stock_code
+
         shell.activate_route("performance")
         comparison = window.backtest_view.run_registry_compare_widget
         deadline = time.monotonic() + 10
@@ -241,7 +265,7 @@ def test_mainwindow_timeline_and_empty_comparison_routes(tmp_path, monkeypatch):
 
         shell.set_detail_origin("journal")
         report_view = window.stock_research_workspace.report_view
-        assert not shell.return_button.isHidden()
+        assert shell.return_button.isHidden()
         assert not shell.global_search_button.isHidden()
         assert report_view.search_panel.isHidden()
         assert report_view.return_button.isHidden()
@@ -268,7 +292,7 @@ def test_mainwindow_timeline_and_empty_comparison_routes(tmp_path, monkeypatch):
             assert not window.stock_research_workspace.is_busy()
             assert report_view._loaded_report is not None
             assert report_view._loaded_report.stock_code == code
-            shell.return_button.click()
+            window.stock_research_workspace.workspace_return_button.click()
             assert window.workspace_stack.currentWidget() is landing
 
         window.resize(1000, 680)
@@ -358,6 +382,7 @@ def test_timeline_report_route_fresh_reads_saved_note_then_returns_to_timeline(t
         selected, completed = pending.pop()
         completed(timeline_service.read_original(selected))
         assert host.product_shell.routes == ["journal"]
+        assert host.restored_timeline_state == [(entry, 23)]
         assert host._timeline_detail_entry is None
         assert host.workspace_stack.currentWidget() is timeline_page
     finally:

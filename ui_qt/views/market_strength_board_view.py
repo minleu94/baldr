@@ -141,6 +141,11 @@ class _TopFivePodiumCard(QFrame):
         head.addStretch(1)
         head.addWidget(self.state_badge)
         root.addLayout(head)
+        subtitle = QLabel("依評分排序・條長為漲跌幅")
+        subtitle.setStyleSheet(
+            f"color: {MIDNIGHT_ANALYST.text_muted}; font-size: 8pt; border: none;"
+        )
+        root.addWidget(subtitle)
 
         self.empty_label = QLabel("尚未載入資料")
         self.empty_label.setStyleSheet(
@@ -500,6 +505,7 @@ class MarketStrengthBoardView(SharedStockResearchMixin, QWidget):
 
         self.shared_table = QTableView(self.shared_table_panel)
         apply_financial_table_style(self.shared_table)
+        self.shared_table.verticalHeader().setVisible(False)
         self.shared_table.setSelectionBehavior(QTableView.SelectionBehavior.SelectRows)
         self.shared_table.setSelectionMode(QTableView.SelectionMode.SingleSelection)
         self.shared_table.setSortingEnabled(True)
@@ -673,6 +679,10 @@ class MarketStrengthBoardView(SharedStockResearchMixin, QWidget):
             view["量變%"] = view["成交量變化率%"].apply(
                 lambda v: f"{parsed:+.0f}%" if (parsed := _parse_pct(v)) is not None else "未知"
             )
+        if "推薦理由" in view.columns:
+            view["推薦理由"] = view["推薦理由"].apply(
+                lambda v: str(v).replace("+-", "-") if v is not None else ""
+            )
         cols = [
             c
             for c in ("排名", "證券代號", "證券名稱", "收盤價", "漲幅%", "跌幅%", "量變%", "評分", "推薦理由")
@@ -763,7 +773,19 @@ class MarketStrengthBoardView(SharedStockResearchMixin, QWidget):
         self.shared_table_title.setText(
             f"完整明細：{label_map.get(key, '')} · 資料日 {date_txt}（顯示 {len(table_df)}{univ_txt} {unit}）"
         )
-        model = PandasTableModel(self._raw_frames[key])
+        model = PandasTableModel(
+            self._raw_frames[key],
+            market_direction_columns={
+                "漲幅%",
+                "跌幅%",
+                "5日漲幅%",
+                "20日漲幅%",
+                "5日超額%",
+                "20日超額%",
+                "量變%",
+            },
+            color_numeric_by_default=False,
+        )
         model.setVisibleColumns(list(table_df.columns))
         self._shared_model = model
         self.shared_table.setModel(model)

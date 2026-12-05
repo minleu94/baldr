@@ -195,3 +195,7 @@ scratch_logs.txt
 scratch/
 # Windows 可攜建置輸出，禁止納入 source commit。
 /dist/
+# 本機 UI 離屏驗收截圖輸出（可由 scripts/capture_*.py 重新產生）
+docs/ui_audit/screenshots*/
+# ML Arena / Colab 單次研究工作暫存目錄
+/arena_research_work_*/

@@ -50,3 +50,8 @@
 ## 2026-10-09 本機交接排除
 
 本機 .git/info/exclude 保留並排除已識別 .h20pytest_tmp_20261007、.h20snapshot_tmp_20261008_*、.qa_f17_*、.qa_temp_technical_*、兩個 .rptv4-* 與 .t-ouxfxe6t 暫存；根目錄六個殘留來源及 scripts/maintenance 一次性本機封存工具不提交、不刪除。2026-11-11 另以精確路徑排除 `scripts/scheduled/run_ml_arena_odl_forward_capture.cmd`；此本機命令固定寫入個人 Codex visualization 路徑，需改成共用設定後再決定是否納入版本控制。精確範圍與接手審查見 docs/06_qa/BALDR_COMPLETION_HANDOFF_20261009.md。此規則不是對新正式來源的通用忽略。
+
+## 2026-12-04 本機 UI 截圖與 Arena 研究工作目錄排除
+
+- `docs/ui_audit/screenshots*/`：由 `scripts/capture_*.py` 產生的本機 UI 離屏驗收 PNG 截圖（可隨時重產），不納入版本控制；驗收紀錄保留於 `docs/ui_audit/*.md`。
+- `/arena_research_work_*/`：ML Arena / Colab 單次研究、preflight 與 replay 實驗暫存工作目錄（如 `arena_research_work_20261203/`、`arena_research_work_20261204/`），保留本機，不納入版本控制。

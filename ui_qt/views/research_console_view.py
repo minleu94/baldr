@@ -298,7 +298,7 @@ class ResearchConsoleView(QWidget):
         self.diagnostics_panel.setVisible(False)
         layout.addWidget(self.diagnostics_panel)
 
-        boundary_panel = SectionPanel("1. Safety Boundary")
+        boundary_panel = SectionPanel("1. 安全邊界（Safety Boundary）")
         boundary_grid = QGridLayout()
         boundary_grid.setSpacing(8)
         self.boundary_labels: dict[str, QLabel] = {}
@@ -324,7 +324,7 @@ class ResearchConsoleView(QWidget):
         boundary_panel.layout.addLayout(boundary_grid)
         layout.addWidget(boundary_panel)
 
-        learning_panel = SectionPanel("每日學習／機率校準（唯讀）")
+        learning_panel = SectionPanel("2. 每日學習與機率校準（唯讀）")
         learning_header = QGridLayout()
         learning_header.setSpacing(8)
         learning_header.addWidget(QLabel("研究成本情境"), 0, 0)
@@ -374,7 +374,7 @@ class ResearchConsoleView(QWidget):
         learning_panel.layout.addWidget(self.learning_detail_label)
         layout.addWidget(learning_panel)
 
-        pipeline_panel = SectionPanel("2. 開發流程（Development Pipeline）")
+        pipeline_panel = SectionPanel("3. 開發流程（Development Pipeline）")
         self.pipeline_state_label = QLabel()
         self.pipeline_state_label.setWordWrap(True)
         self.pipeline_state_label.setTextInteractionFlags(Qt.TextSelectableByMouse)
@@ -385,7 +385,7 @@ class ResearchConsoleView(QWidget):
         pipeline_panel.layout.addWidget(self.pipeline_table)
         layout.addWidget(pipeline_panel)
 
-        gates_panel = SectionPanel("3. 證據／來源閘門（Evidence / Source Gates）")
+        gates_panel = SectionPanel("4. 證據與來源閘門（Evidence / Source Gates）")
         self.gate_table = _table(("Gate", "狀態", "說明", "Artifact"))
         self.source_table = _table(("來源", "Lane", "狀態", "Allowed use", "Rows", "缺口 / Revision"))
         self.artifact_table = _table(("Artifact", "Identity", "狀態", "Citation"))
@@ -394,7 +394,7 @@ class ResearchConsoleView(QWidget):
         gates_panel.layout.addWidget(self.gate_table)
         gates_panel.layout.addWidget(self.broker_lane_label)
         gates_panel.layout.addWidget(self.source_table)
-        control_panel = SectionPanel("P0 Data Source Control Center")
+        control_panel = SectionPanel("4.1 資料來源控制中心（Data Source Control Center）")
         self.control_center_summary_label = QLabel()
         self.control_center_summary_label.setWordWrap(True)
         self.control_center_summary_label.setTextInteractionFlags(Qt.TextSelectableByMouse)
@@ -424,7 +424,7 @@ class ResearchConsoleView(QWidget):
         control_panel.layout.addWidget(self.control_center_table)
         control_panel.layout.addWidget(self.control_center_detail_label)
         gates_panel.layout.addWidget(control_panel)
-        quarterly_panel = SectionPanel("季度財報 CSV 欄位缺漏（研究候選）")
+        quarterly_panel = SectionPanel("5. 季報 CSV 欄位缺漏（研究候選）")
         self.quarterly_candidate_root_label = QLabel()
         self.quarterly_candidate_root_label.setWordWrap(True)
         self.quarterly_candidate_root_label.setTextInteractionFlags(Qt.TextSelectableByMouse)
@@ -598,7 +598,7 @@ class ResearchConsoleView(QWidget):
         quarterly_panel.layout.addWidget(self.quarterly_coverage_detail_label)
         gates_panel.layout.addWidget(quarterly_panel)
         announcement_panel = SectionPanel(
-            "季報與 MOPS 公告候選對照（availability-only）"
+            "6. 季報與 MOPS 公告候選對照（availability-only）"
         )
         self.mops_announcement_candidate_roots_label = QLabel()
         self.mops_announcement_candidate_roots_label.setWordWrap(True)
@@ -744,7 +744,7 @@ class ResearchConsoleView(QWidget):
         )
         gates_panel.layout.addWidget(announcement_panel)
         monthly_quality_panel = SectionPanel(
-            "正式月營收公告日品質（按資料期別唯讀彙總）"
+            "7. 正式月營收公告日品質（按資料期別唯讀彙總）"
         )
         self.formal_monthly_revenue_quality_state_label = QLabel(
             "尚未讀取正式月營收摘要；各月份數字未知。"

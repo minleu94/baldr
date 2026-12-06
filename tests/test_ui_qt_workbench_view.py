@@ -297,9 +297,10 @@ def test_workbench_advice_loading_empty_and_error_states_keep_plain_language_and
     assert "本次沒有可顯示的建議" in empty_text
     assert "NO_ELIGIBLE_ADVICE" not in empty_text
     assert "DTO" not in empty_text
-    assert "1 則限制" in empty_text
+    assert "1 則限制" not in empty_text
     assert raw_diagnostic not in empty_text
     assert source_warning in view.advice_warning_status.text()
+    assert "本次資料來源回報 1 則限制" in view.advice_warning_status.text()
     assert view.advice_warning_toggle.text() == "查看資料與資格限制（1）"
     assert view.advice_warning_status.isHidden()
     view.advice_warning_toggle.click()
@@ -1290,6 +1291,12 @@ def test_unified_workbench_view_renders_read_only_mvp_shell_and_replay_limits() 
         "持倉追蹤",
         "操作節奏",
     ]
+    assert view.subtabs.tabBar().isHidden()
+    assert all(
+        view.auxiliary_subtab_action_buttons[label].isHidden()
+        for label in ("決策來源", "持倉追蹤", "操作節奏")
+    )
+    assert not view.auxiliary_subtab_action_buttons["研究證據"].isHidden()
     assert view.select_subtab("決策來源") is True
     assert view.subtabs.tabText(view.subtabs.currentIndex()) == "決策來源"
     assert view.daily_decision_button.text() == "開啟市場總覽"
@@ -1889,17 +1896,18 @@ def test_workbench_renders_missing_evidence_refusal_as_explicit_no_new_position(
     )
 
     assert not view.advice_empty_widget.isHidden()
-    assert "本次結論：暫不新增部位" in view.advice_empty_label.text()
-    assert "缺少合格證據" in view.advice_empty_label.text()
-    assert "候選資料日期缺失" in view.advice_empty_label.text()
-    assert "另有 2 項限制" in view.advice_empty_label.text()
-    assert "保存推薦不是目前決策日的資料" in view.advice_empty_label.text()
-    assert "候選結果與每日證據的身分未對上" not in view.advice_empty_label.text()
-    assert "不是賣出或清倉指令" in view.advice_empty_label.text()
+    assert "暫不新增部位" in view.advice_empty_label.text()
+    assert view.advice_empty_label.text() == "<b>【暫不新增部位】</b>"
+    assert "目前證據不足" in view.advice_summary.text()
+    assert "缺少合格證據" not in view.advice_empty_label.text()
+    assert "候選資料日期缺失" not in view.advice_empty_label.text()
+    assert "不是賣出或清倉指令" in view.advice_empty_label.toolTip()
     assert view.advice_warning_toggle.text() == "查看資料與資格限制（4）"
     assert view.advice_warning_status.isHidden()
     view.advice_warning_toggle.click()
     assert "保存推薦不是目前決策日的資料" in view.advice_warning_status.text()
+    assert "原始拒絕原因" in view.advice_warning_status.toolTip()
+    assert "evidence_quality_missing" in view.advice_warning_status.toolTip()
     assert not view.advice_technical_diagnostics_button.isHidden()
     assert "candidate_data_date_missing" in view.advice_technical_diagnostics_text.toPlainText()
     assert view.advice_recommendation_table.isHidden()

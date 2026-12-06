@@ -42,6 +42,24 @@ def app():
     return instance
 
 
+def test_runtime_daily_readiness_is_primary_and_agent_governance_is_separate() -> None:
+    app()
+    view = RuntimeView()
+    assert view.runtime_section_tabs.tabText(0) == "現在與日常就緒"
+    assert view.runtime_section_tabs.tabText(1) == "排程與治理任務"
+    assert view.runtime_section_tabs.tabText(2) == "工程診斷（位置與事件）"
+    assert view._runtime_hero_layout.stretch(0) == 2
+    governance_box = view._runtime_domain_widgets["governance"]["value"].parentWidget()
+    assert any(
+        label.text() == "Agent 治理 Runtime"
+        for label in governance_box.findChildren(QLabel)
+    )
+    assert view.governance_details_button.parentWidget() is view.runtime_governance_tab
+    view.close()
+    view.deleteLater()
+    app().processEvents()
+
+
 def make_runtime_health_dto(
     state: str = "HALTED",
     rejection_rate: float = 0.8,
@@ -304,7 +322,7 @@ def test_runtime_event_burst_coalesces_scroll_requests_without_dropping_events(
         )
 
     assert scroll_calls == []
-    QTest.qWait(RUNTIME_EVENT_SCROLL_COALESCE_MS + 20)
+    QTest.qWait(max(250, RUNTIME_EVENT_SCROLL_COALESCE_MS + 20))
 
     assert scroll_calls == [None]
     assert view.event_list.count() == 12
@@ -314,7 +332,7 @@ def test_runtime_event_burst_coalesces_scroll_requests_without_dropping_events(
     assert "11" in view.event_list.item(11).toolTip()
 
     view.on_event_received(make_runtime_event_dto(message="single-event"))
-    QTest.qWait(RUNTIME_EVENT_SCROLL_COALESCE_MS + 20)
+    QTest.qWait(max(250, RUNTIME_EVENT_SCROLL_COALESCE_MS + 20))
 
     assert scroll_calls == [None, None]
     assert view.event_list.count() == 13

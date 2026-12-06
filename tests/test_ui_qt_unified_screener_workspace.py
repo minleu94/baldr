@@ -277,6 +277,11 @@ def test_header_drawers_are_exclusive_and_refresh_preserves_result_position(qtbo
             return True
 
     host, workspace, pages = _workspace(qtbot)
+    assert [workspace.step_badges[index].text() for index in (1, 2, 3)] == [
+        "1. 來源核驗", "2. 條件設定", "3. 查詢結果",
+    ]
+    assert workspace.source_details.is_collapsed()
+    assert workspace.more_source_options.is_collapsed()
     page = ProviderPage()
     pages[2].addTab(page, "測試來源")
     workspace.sync_sources()

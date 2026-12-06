@@ -812,13 +812,22 @@ def test_missing_console_opens_and_shows_fail_closed_boundary() -> None:
     view = ResearchConsoleView(auto_refresh=False)
 
     text = view.visible_text()
+    assert "1. 安全邊界（Safety Boundary）" in text
+    assert "2. 每日學習與機率校準（唯讀）" in text
+    assert "3. 開發流程（Development Pipeline）" in text
+    assert "4. 證據與來源閘門（Evidence / Source Gates）" in text
+    assert "5. 季報 CSV 欄位缺漏（研究候選）" in text
+    assert "6. 季報與 MOPS 公告候選對照（availability-only）" in text
+    assert "7. 正式月營收公告日品質（按資料期別唯讀彙總）" in text
+    assert view.diagnostics_panel.isHidden()
+    assert view.diagnostics_toggle.text() == "顯示技術診斷"
     assert "Safety Boundary" in text
     assert "formal_oos_allowed = False" in text
     assert "production_blend_alpha_bp = 0" in text
     assert "Production ML: Disabled" in text
     assert "Missing" in text
     assert "EV1" in text and "EV5" in text
-    assert "P0 Data Source Control Center" in text
+    assert "4.1 資料來源控制中心（Data Source Control Center）" in text
     assert "Downstream eligible：0" in text
     assert view.control_center_table.rowCount() == 13
     assert view.control_center_table.horizontalHeaderItem(5).text() == "PIT / 解析通過率"
@@ -886,6 +895,8 @@ def test_fixture_renders_pipeline_gates_sources_and_separate_broker_lane() -> No
     view = ResearchConsoleView(console=_console(), auto_refresh=False)
 
     text = view.visible_text()
+    assert "3. 開發流程（Development Pipeline）" in text
+    assert "4. 證據與來源閘門（Evidence / Source Gates）" in text
     assert "Development Pipeline" in text
     assert "dataset:g-1" in text
     assert "Rule Development Baseline" in text

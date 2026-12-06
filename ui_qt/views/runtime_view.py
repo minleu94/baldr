@@ -181,9 +181,9 @@ class RuntimeView(QWidget):
         self._runtime_hero_layout.setSpacing(8)
         self._runtime_domain_widgets: dict[str, dict[str, QLabel]] = {}
         for dkey, dtitle in (
-            ("schedule", "日常營運排程（已保存）"),
+            ("schedule", "日常資料與排程就緒（已保存）"),
             ("storage", "資料與保存位置"),
-            ("governance", "治理 Runtime"),
+            ("governance", "Agent 治理 Runtime"),
         ):
             box = QFrame(self.overview_hero_card)
             box.setObjectName(f"runtimeDomainCard_{dkey}")
@@ -219,7 +219,7 @@ class RuntimeView(QWidget):
             box_l.addWidget(t_lbl)
             box_l.addWidget(v_lbl)
             box_l.addWidget(d_lbl)
-            self._runtime_hero_layout.addWidget(box, 1)
+            self._runtime_hero_layout.addWidget(box, 2 if dkey == "schedule" else 1)
             self._runtime_domain_widgets[dkey] = {"value": v_lbl, "detail": d_lbl}
         main_layout.addWidget(self.overview_hero_card)
 
@@ -253,7 +253,7 @@ class RuntimeView(QWidget):
         runtime_diagnostics_layout.setSpacing(6)
         self.runtime_section_tabs.addTab(self.runtime_now_tab, "現在與日常就緒")
         self.runtime_section_tabs.addTab(self.runtime_governance_tab, "排程與治理任務")
-        self.runtime_section_tabs.addTab(self.runtime_diagnostics_tab, "位置與原始診斷")
+        self.runtime_section_tabs.addTab(self.runtime_diagnostics_tab, "工程診斷（位置與事件）")
         self.runtime_section_tabs.currentChanged.connect(
             lambda _index: self.content_scroll.verticalScrollBar().setValue(0)
         )

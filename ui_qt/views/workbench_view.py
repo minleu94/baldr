@@ -2107,6 +2107,7 @@ class UnifiedDecisionWorkbenchView(QWidget):
 
     def _open_queue(self, table: QTableView) -> None:
         self._open_diagnostics_page("queue")
+        self.advanced_workbench_panel.set_collapsed(False)
         tab_bar = self.advanced_queue_tabs.tabBar()
         tab_bar.setCurrentIndex(self._queue_tables.index(table))
         tab_bar.setFocus(Qt.OtherFocusReason)
@@ -2123,6 +2124,7 @@ class UnifiedDecisionWorkbenchView(QWidget):
         row = QHBoxLayout()
         self.advanced_destination_layout = row
         row.setContentsMargins(0, 0, 0, 0)
+        self.auxiliary_subtab_action_buttons: dict[str, QPushButton] = {}
         for index, (key, label) in enumerate((
             ("決策來源", "市場來源導覽"),
             ("研究證據", "研究證據詳情"),
@@ -2132,9 +2134,16 @@ class UnifiedDecisionWorkbenchView(QWidget):
             button = QPushButton(label)
             button.setObjectName(f"workbenchAuxiliaryAction{index}")
             button.setProperty("variant", "secondary")
+            button.setVisible(key == "研究證據")
+            button.setToolTip(
+                "開啟唯讀研究證據。"
+                if key == "研究證據"
+                else "保留程式化相容；日常總覽不顯示此導覽跳板。"
+            )
             button.clicked.connect(
                 lambda _checked=False, destination=key: self.select_subtab(destination)
             )
+            self.auxiliary_subtab_action_buttons[key] = button
             row.addWidget(button)
         row.addStretch(1)
         parent_layout.addLayout(row)
@@ -6664,6 +6673,7 @@ class UnifiedDecisionWorkbenchView(QWidget):
         extra_msg: str = "",
         *,
         warnings: tuple[str, ...] = (),
+        diagnostic_details: tuple[str, ...] = (),
     ):
         self._clear_advice_presentation_selection()
         self.advice_recommendation_model.set_rows(())
@@ -6718,6 +6728,8 @@ class UnifiedDecisionWorkbenchView(QWidget):
         self.advice_technical_diagnostics_text.setPlainText(
             f"狀態代碼：{state}\n"
             f"原始診斷：{extra_msg if extra_msg else '來源未提供。'}\n"
+            + ("完整原因：\n" + "\n".join(f"• {detail}" for detail in diagnostic_details) + "\n"
+               if diagnostic_details else "")
             + ("原始警告：\n" + "\n".join(f"• {warning}" for warning in warnings)
                if warnings else "原始警告：未回報。")
         )
@@ -6759,24 +6771,26 @@ class UnifiedDecisionWorkbenchView(QWidget):
                     "不能僅由空結果推斷資料完整或風險已解除。"
                 )
             self.advice_empty_label.setText(
-                "<b>【本次沒有可顯示的建議】</b><br/>"
-                f"{empty_state_text}"
+                "<b>【本次沒有可顯示的建議】</b>"
             )
+            self.advice_empty_label.setToolTip(empty_state_text.replace("<br/>", "\n"))
             self.advice_empty_label.setAccessibleName("本次沒有可顯示的建議")
             self.advice_empty_label.setAccessibleDescription(
-                "可先依來源警告或技術診斷核對資料，再重新整理；空結果不能證明資料完整或風險已解除。"
+                "空結果不能證明資料完整或風險已解除。展開資料與資格限制查看來源回報。"
             )
             self.advice_empty_widget.setVisible(True)
             self.advice_recommendation_table.setVisible(False)
             self.advice_candidate_label.setVisible(False)
             self.advice_candidate_table.setVisible(False)
             self.advice_portfolio_table.setVisible(False)
-            self.advice_summary.setText("本次沒有可顯示的建議；請查看來源警告與原因。")
+            self.advice_summary.setText("本次沒有可顯示的建議；原因與限制可展開核對。")
             self.advice_warning_status.setText(
-                "資料與資格限制：\n"
-                + "\n".join(f"• {_advice_warning_text(warning)}" for warning in warnings)
+                "本次狀態：\n"
+                + empty_state_text.replace("<br/>", "\n")
+                + ("\n資料與資格限制：\n"
+                   + "\n".join(f"• {_advice_warning_text(warning)}" for warning in warnings)
                 if warnings
-                else "原警告：無原警告回報；這不代表沒有風險。"
+                else "\n原警告：無原警告回報；這不代表沒有風險。")
             )
             self.advice_warning_status.setToolTip(
                 "原始警告：\n" + "\n".join(f"• {warning}" for warning in warnings)
@@ -6787,41 +6801,32 @@ class UnifiedDecisionWorkbenchView(QWidget):
             )
 
         elif state == "NO_NEW_POSITION":
-            reason_text = escape(extra_msg or "缺少可用拒絕理由。")
-            visible_warning_lines = "<br/>".join(
-                f"• {escape(_advice_warning_text(value))}"
-                for value in warnings[:2]
-            )
-            warning_note = (
-                "<br/>需核對的資料限制：<br/>"
-                f"{visible_warning_lines}"
-                + (
-                    f"<br/>另有 {len(warnings) - 2} 項限制，按「查看資料與資格限制」展開。"
-                    if len(warnings) > 2 else ""
-                )
-                if warnings
-                else ""
-            )
             self.advice_empty_label.setText(
-                "<b>【本次結論：暫不新增部位】</b><br/>"
-                f"拒絕原因：{reason_text}{warning_note}<br/>"
+                "<b>【暫不新增部位】</b>"
+            )
+            self.advice_empty_label.setToolTip(
                 "這不是賣出或清倉指令；現有持倉需依其獨立證據判讀。"
+                "展開資料與資格限制查看原因。"
             )
             self.advice_empty_label.setAccessibleName("本次結論：暫不新增部位")
             self.advice_empty_label.setAccessibleDescription(
-                "目前證據不足以支持新增候選；這不是賣出或清倉指令。"
+                "目前證據不足以支持新增候選。這不是賣出或清倉指令。"
             )
             self.advice_empty_widget.setVisible(True)
-            self.advice_summary.setText("暫不新增部位｜目前證據不足以支持新增候選。")
+            self.advice_summary.setText("暫不新增部位｜目前證據不足；現有持倉需另行判讀。")
             self.advice_warning_status.setText(
-                "資料與資格限制：\n"
-                + "\n".join(f"• {_advice_warning_text(warning)}" for warning in warnings)
+                "拒絕原因：\n"
+                + (extra_msg or "來源未提供可讀的拒絕原因。")
+                + ("\n資料與資格限制：\n"
+                   + "\n".join(f"• {_advice_warning_text(warning)}" for warning in warnings)
                 if warnings
-                else "原警告：無；拒絕原因仍列於上方。"
+                else "\n原警告：無；拒絕原因仍列於此處。")
             )
             self.advice_warning_status.setToolTip(
-                "原始警告：\n" + "\n".join(f"• {warning}" for warning in warnings)
-                if warnings else "未回報原始警告。"
+                "原始拒絕原因：\n"
+                + "\n".join(f"• {reason}" for reason in diagnostic_details)
+                + ("\n原始警告：\n" + "\n".join(f"• {warning}" for warning in warnings)
+                   if warnings else "\n未回報原始警告。")
             )
             self.advice_presentation_detail.setPlainText(
                 "共用證據詳情：Advice Policy 已 fail-closed；不補資料、排名、機率或配置。"
@@ -6958,6 +6963,7 @@ class UnifiedDecisionWorkbenchView(QWidget):
                 "NO_NEW_POSITION",
                 "；".join(_advice_warning_text(reason) for reason in refusal_reasons),
                 warnings=tuple(advice.warnings),
+                diagnostic_details=refusal_reasons,
             )
             return
 

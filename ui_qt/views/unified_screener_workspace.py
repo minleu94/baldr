@@ -1800,9 +1800,9 @@ class UnifiedScreenerWorkspace:
         self.step_badges: dict[int, QLabel] = {}
         self.step_connectors: list[QFrame] = []
         steps = (
-            (1, "① 選研究資料"),
-            (2, "② 設條件"),
-            (3, "③ 查看結果"),
+            (1, "1. 來源核驗"),
+            (2, "2. 條件設定"),
+            (3, "3. 查詢結果"),
         )
         for idx, (step_num, text) in enumerate(steps):
             badge = QLabel(text, header)

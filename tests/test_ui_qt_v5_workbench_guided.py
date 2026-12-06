@@ -124,10 +124,9 @@ def test_guided_home_keeps_mixed_sources_separate_and_advanced_collapsed() -> No
 
     assert view.advanced_workbench_panel.is_collapsed()
     assert view.guided_date_label.text() == (
-        "保存快照日：2026-07-06｜行情截至：2026-07-05｜"
-        "台北評估日：2026-07-07｜最近保存：未知"
+        "共用決策：尚無可用保存版本｜市場結論：未知｜台北評估日：2026-07-07"
     )
-    assert "先確認持倉風險" in view.guided_conclusion_label.text()
+    assert "目前沒有共用保存決策" in view.guided_conclusion_label.text()
     assert view.guided_summary_model.rowCount() == 5
     rows = {
         view.guided_summary_model.raw_value(index, "key"): view.guided_summary_model.row_at(index)
@@ -232,10 +231,11 @@ def test_decision_desk_keeps_full_market_details_progressive_and_data_impact_vis
     assert view.advanced_market_panel.is_collapsed()
     assert view.overall_status_label.text() == "摘要已載入"
     assert MIDNIGHT_ANALYST.success not in view.overall_status_label.styleSheet()
-    assert view.overall_quality_badge.isHidden()
+    assert not view.overall_quality_badge.isHidden()
+    assert "判讀日：2026-06-15" in view.overall_quality_badge.toolTip()
     assert view.decision_date_card.isHidden()
     assert view.generated_at_card.isHidden()
-    assert "判讀日：2026-06-15" in view.generated_at_label.text()
+    assert "保存版判讀日 2026-06-15" in view.generated_at_label.text()
     assert "資料影響" in view.market_data_impact_label.text()
     assert "缺件" in view.market_data_impact_label.text()
     assert "資料缺漏" in view.warning_list.toPlainText()
@@ -279,7 +279,9 @@ def test_guided_home_localizes_machine_next_step_and_market_gap() -> None:
     )
 
     assert "scope receipt" not in view.guided_next_action_label.text()
-    assert "先確認資料日期與推薦來源紀錄" in view.guided_next_action_label.text()
+    assert view.guided_next_action_label.text() == (
+        "主要下一步：先查看市場總覽的保存決策狀態。"
+    )
     market_row = next(
         view.guided_summary_model.row_at(index)
         for index in range(view.guided_summary_model.rowCount())

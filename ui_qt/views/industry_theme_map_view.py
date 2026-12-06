@@ -6049,7 +6049,7 @@ class IndustryThemeMapView(QWidget):
                     f"QFrame#industryThemeMemberCard {{ background-color: {MIDNIGHT_ANALYST.surface_2}; "
                     f"border: 1px solid {border}; "
                     f"border-left: 3px solid {MIDNIGHT_ANALYST.accent if is_selected else tier_accent}; "
-                    "border-radius: 6px; }}"
+                    "border-radius: 6px; }"
                 )
 
     def _clear_member_cards(self) -> None:

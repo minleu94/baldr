@@ -31,7 +31,7 @@ class StatusBadge(QLabel):
         self.setStyleSheet(
             f"QLabel#baldrStatusBadge {{ background: {bg}; color: {fg}; "
             f"border: 1px solid {border}; border-radius: {MIDNIGHT_ANALYST.radius_badge}px; "
-            "padding: 2px 8px; font-size: 9pt; font-weight: 700; }}"
+            "padding: 2px 8px; font-size: 9pt; font-weight: 700; }"
         )
 
 

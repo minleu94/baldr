@@ -8,9 +8,8 @@ from dataclasses import dataclass
 from decimal import Decimal, InvalidOperation
 
 import pandas as pd
-from PySide6.QtCore import QSize, QSignalBlocker, Qt, QTimer, Signal
-from PySide6.QtGui import QTextOption
-from PySide6.QtGui import QColor, QFont
+from PySide6.QtCore import QPoint, QRectF, QSize, QSignalBlocker, Qt, QTimer, Signal
+from PySide6.QtGui import QColor, QFont, QPainter, QPainterPath, QPen, QTextOption
 from PySide6.QtWidgets import (
     QBoxLayout,
     QComboBox,
@@ -29,6 +28,7 @@ from PySide6.QtWidgets import (
     QTableWidget,
     QTableWidgetItem,
     QTextBrowser,
+    QToolTip,
     QScrollArea,
     QSizePolicy,
     QSplitter,
@@ -135,6 +135,187 @@ class _PerformanceComparisonRead:
     metrics: dict[str, dict[str, Any]]
     normalized: NormalizedEquityResult | None
     condition_state: str = "未核齊"
+
+
+class _NormalizedEquityChart(QWidget):
+    """只把已核 DTO 的共同日期與正規化整數值轉成畫面座標。"""
+
+    _COLORS = (
+        MIDNIGHT_ANALYST.accent,
+        MIDNIGHT_ANALYST.status_warning,
+        MIDNIGHT_ANALYST.status_success,
+        MIDNIGHT_ANALYST.status_info,
+        MIDNIGHT_ANALYST.accent_warm,
+    )
+
+    def __init__(self, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self._dates: tuple[str, ...] = ()
+        self._series: tuple[tuple[str, str, tuple[int, ...]], ...] = ()
+        self._active_index = 0
+        self.lookup_text = ""
+        self.setObjectName("normalizedEquityChart")
+        self.setAccessibleName("可比策略同起點正規化淨值圖")
+        self.setAccessibleDescription(
+            "只顯示可比 run 在共同日期上的已正規化淨值。"
+            "滑鼠移動或使用左右方向鍵可查閱日期與各策略數值。"
+        )
+        self.setMinimumHeight(190)
+        self.setMinimumWidth(0)
+        self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+        self.setMouseTracking(True)
+        self.hide()
+
+    def set_result(
+        self,
+        result: NormalizedEquityResult | None,
+        *,
+        status: ComparabilityStatus,
+        run_labels: dict[str, str],
+    ) -> bool:
+        self.clear()
+        if result is None or status is not ComparabilityStatus.COMPARABLE:
+            return False
+        dates = tuple(result.date_intersection)
+        if not dates or not 2 <= len(result.normalized) <= 5:
+            return False
+        series: list[tuple[str, str, tuple[int, ...]]] = []
+        for index, (run_id, frame) in enumerate(result.normalized.items()):
+            if "date" not in frame.columns or "normalized_value" not in frame.columns:
+                self.clear()
+                return False
+            frame_dates = tuple(str(value) for value in frame["date"].tolist())
+            values = tuple(frame["normalized_value"].tolist())
+            if frame_dates != dates or len(values) != len(dates) or any(type(value) is not int for value in values):
+                self.clear()
+                return False
+            series.append((run_id, run_labels.get(run_id, run_id), values))
+        if len(series) < 2:
+            self.clear()
+            return False
+        self._dates = dates
+        self._series = tuple(series)
+        self._active_index = 0
+        self._update_lookup_text()
+        self.show()
+        self.update()
+        return True
+
+    def clear(self) -> None:
+        self._dates = ()
+        self._series = ()
+        self._active_index = 0
+        self.lookup_text = ""
+        self.setToolTip("")
+        self.hide()
+        self.update()
+
+    def _chart_area(self) -> QRectF:
+        return QRectF(54, 10, max(1, self.width() - 66), max(1, self.height() - 58))
+
+    def _index_for_x(self, x: float) -> int:
+        if len(self._dates) <= 1:
+            return 0
+        area = self._chart_area()
+        ratio = min(1.0, max(0.0, (x - area.left()) / max(1.0, area.width())))
+        return min(len(self._dates) - 1, max(0, round(ratio * (len(self._dates) - 1))))
+
+    def _update_lookup_text(self) -> None:
+        if not self._dates or not self._series:
+            self.lookup_text = ""
+            return
+        date_value = self._dates[self._active_index]
+        self.lookup_text = "\n".join(
+            (date_value, *(f"{label}：{values[self._active_index]}" for _, label, values in self._series))
+        )
+        self.setToolTip(self.lookup_text)
+        self.setAccessibleDescription(
+            "目前查值：" + self.lookup_text.replace("\n", "；")
+            + "。使用左右方向鍵移動日期，或移動滑鼠查值。"
+        )
+
+    def _show_lookup(self, index: int, position: QPoint) -> None:
+        if not self._dates:
+            return
+        self._active_index = min(len(self._dates) - 1, max(0, index))
+        self._update_lookup_text()
+        QToolTip.showText(position, self.lookup_text, self)
+        self.update()
+
+    def mouseMoveEvent(self, event) -> None:  # noqa: N802 - Qt callback name.
+        if self._dates:
+            self._show_lookup(self._index_for_x(event.position().x()), event.globalPosition().toPoint())
+        super().mouseMoveEvent(event)
+
+    def keyPressEvent(self, event) -> None:  # noqa: N802 - Qt callback name.
+        if self._dates and event.key() in (
+            Qt.Key.Key_Left, Qt.Key.Key_Right, Qt.Key.Key_Home, Qt.Key.Key_End
+        ):
+            if event.key() == Qt.Key.Key_Left:
+                target = self._active_index - 1
+            elif event.key() == Qt.Key.Key_Right:
+                target = self._active_index + 1
+            elif event.key() == Qt.Key.Key_Home:
+                target = 0
+            else:
+                target = len(self._dates) - 1
+            self._show_lookup(target, self.mapToGlobal(QPoint(self.width() // 2, self.height() // 2)))
+            event.accept()
+            return
+        super().keyPressEvent(event)
+
+    def paintEvent(self, _event) -> None:  # noqa: N802 - Qt callback name.
+        if not self._dates or not self._series:
+            return
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        area = self._chart_area()
+        all_values = [value for _, _, values in self._series for value in values]
+        low, high = min(all_values), max(all_values)
+        spread = max(1, high - low)
+        painter.setFont(self.font())
+        painter.setPen(QPen(QColor(MIDNIGHT_ANALYST.border), 1))
+        for tick in range(3):
+            ratio = tick / 2
+            y = area.bottom() - ratio * area.height()
+            painter.drawLine(int(area.left()), int(y), int(area.right()), int(y))
+            tick_value = low + (high - low) * tick // 2
+            painter.setPen(QColor(MIDNIGHT_ANALYST.text_muted))
+            painter.drawText(2, int(y + 4), str(tick_value))
+            painter.setPen(QPen(QColor(MIDNIGHT_ANALYST.border), 1))
+
+        for series_index, (_run_id, _label, values) in enumerate(self._series):
+            path = QPainterPath()
+            for value_index, value in enumerate(values):
+                x_ratio = value_index / max(1, len(values) - 1)
+                y_ratio = (value - low) / spread
+                point_x = area.left() + area.width() * x_ratio
+                point_y = area.bottom() - area.height() * y_ratio
+                if value_index == 0:
+                    path.moveTo(point_x, point_y)
+                else:
+                    path.lineTo(point_x, point_y)
+            color = QColor(self._COLORS[series_index % len(self._COLORS)])
+            painter.setPen(QPen(color, 2.2))
+            painter.drawPath(path)
+
+        marker_x = area.left() + area.width() * self._active_index / max(1, len(self._dates) - 1)
+        painter.setPen(QPen(QColor(MIDNIGHT_ANALYST.text_secondary), 1, Qt.PenStyle.DashLine))
+        painter.drawLine(int(marker_x), int(area.top()), int(marker_x), int(area.bottom()))
+        painter.setPen(QColor(MIDNIGHT_ANALYST.text_secondary))
+        painter.drawText(int(area.left()), self.height() - 4, self._dates[0])
+        last_width = painter.fontMetrics().horizontalAdvance(self._dates[-1])
+        painter.drawText(max(int(area.left()), int(area.right()) - last_width), self.height() - 4, self._dates[-1])
+
+        legend_x = 54
+        legend_y = int(area.bottom()) + 18
+        for series_index, (_run_id, label, _values) in enumerate(self._series):
+            color = QColor(self._COLORS[series_index % len(self._COLORS)])
+            painter.setPen(QPen(color, 3))
+            painter.drawLine(legend_x, legend_y - 4, legend_x + 14, legend_y - 4)
+            painter.setPen(QColor(MIDNIGHT_ANALYST.text_secondary))
+            painter.drawText(legend_x + 18, legend_y, label)
+            legend_x += 34 + painter.fontMetrics().horizontalAdvance(label)
 
 
 def _read_performance_comparison(
@@ -844,6 +1025,7 @@ class RunRegistryCompareWidget(QWidget):
         layout.addWidget(hidden_tables)
 
         self.normalized_equity_table = self._new_table()
+        self.normalized_equity_chart = _NormalizedEquityChart()
         normalized_group = QGroupBox("標準化權益")
         self._normalized_group = normalized_group
         normalized_layout = QVBoxLayout(normalized_group)
@@ -861,6 +1043,7 @@ class RunRegistryCompareWidget(QWidget):
             f"border-radius: {MIDNIGHT_ANALYST.radius_panel}px; padding: 10px; line-height: 145%;"
         )
         normalized_layout.addWidget(self.normalized_equity_empty_label)
+        normalized_layout.addWidget(self.normalized_equity_chart)
         normalized_layout.addWidget(self.normalized_equity_table)
         self.normalized_equity_table.hide()
         comparison_results_layout.addWidget(normalized_group, stretch=1)
@@ -1171,6 +1354,7 @@ class RunRegistryCompareWidget(QWidget):
         self._last_compared_runs = []
         self._comparison_error_run_ids = ()
         self._render_metrics_summary_table(pd.DataFrame())
+        self.normalized_equity_chart.clear()
         self.normalized_equity_table.hide()
         self.params_diff_table.hide()
         self.difference_group.hide()
@@ -1183,6 +1367,7 @@ class RunRegistryCompareWidget(QWidget):
             return
         self._comparison_request = None
         self._comparison_error_run_ids = tuple(self.selected_run_ids())
+        self.normalized_equity_chart.clear()
         self._render_comparability_badge(ComparabilityStatus.INCOMPATIBLE, [message.splitlines()[0] if message else "保存來源讀取失敗"])
         self.comparability_badge.setToolTip(message)
         self.selected_runs_label.setText("研究載入失敗；未產生新的比較結果。")
@@ -1215,6 +1400,11 @@ class RunRegistryCompareWidget(QWidget):
         self.difference_group.setVisible(not params_diff.empty)
         self.params_summary_label.setText(self._params_summary_text(params_diff))
         normalized = read.normalized
+        self.normalized_equity_chart.set_result(
+            normalized,
+            status=read.status,
+            run_labels={run.run_id: self._alias_for_run(run.run_id) for run in read.metadata},
+        )
         if normalized is not None:
             self._comparison_results_layout.insertWidget(1, self.original_metrics_group)
             self._comparison_results_layout.insertWidget(2, self._normalized_group)

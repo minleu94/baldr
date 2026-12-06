@@ -4,8 +4,8 @@ from __future__ import annotations
 from datetime import date
 from decimal import Decimal
 
-from PySide6.QtCore import QSignalBlocker, Qt, Signal
-from PySide6.QtGui import QCloseEvent, QColor, QTextOption
+from PySide6.QtCore import QSignalBlocker, QRect, QSize, Qt, Signal
+from PySide6.QtGui import QCloseEvent, QColor, QPainter, QPen, QTextOption
 from PySide6.QtWidgets import (
     QAbstractItemView, QBoxLayout, QComboBox, QFrame, QHBoxLayout, QHeaderView,
     QLabel, QLineEdit, QPlainTextEdit, QPushButton, QSizePolicy, QTableWidget,
@@ -19,6 +19,62 @@ from app_module.recommendation.personal_h20_research_cohort import (
 from ui_qt.theme import MIDNIGHT_ANALYST
 from ui_qt.widgets.comparison_evidence_panel import compact_comparison_audit
 from ui_qt.widgets.theme_widgets import CollapsibleSectionPanel
+
+
+class _H20PredictionDistributionBar(QWidget):
+    """呈現目前已載入列的四類整數預測分布；未知獨立保留。"""
+
+    _CATEGORIES = (
+        ("positive", "正預測", MIDNIGHT_ANALYST.status_error),
+        ("zero", "零", MIDNIGHT_ANALYST.border),
+        ("negative", "負預測", MIDNIGHT_ANALYST.status_success),
+        ("unknown", "未知", MIDNIGHT_ANALYST.text_muted),
+    )
+
+    def __init__(self, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self.counts: dict[str, int] = {key: 0 for key, _label, _color in self._CATEGORIES}
+        self.setObjectName("personalH20PredictionDistributionBar")
+        self.setAccessibleName("H20 預測方向分布")
+        self.setMinimumHeight(18)
+        self.setMaximumHeight(20)
+        self.setMinimumWidth(0)
+        self.hide()
+
+    def sizeHint(self) -> QSize:  # noqa: N802 - Qt API name.
+        return QSize(360, 18)
+
+    def set_counts(self, counts: dict[str, int]) -> None:
+        self.counts = {key: max(0, counts.get(key, 0)) for key, _label, _color in self._CATEGORIES}
+        description = "；".join(
+            f"{label}{self.counts[key]} 列" for key, label, _color in self._CATEGORIES
+        )
+        self.setAccessibleDescription(description)
+        self.setToolTip(description)
+        self.update()
+
+    def paintEvent(self, _event) -> None:  # noqa: N802 - Qt callback name.
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        bar = self.rect().adjusted(1, 1, -1, -1)
+        painter.fillRect(bar, QColor(MIDNIGHT_ANALYST.surface_2))
+        total = sum(self.counts.values())
+        if total <= 0 or bar.width() <= 0:
+            painter.setPen(QPen(QColor(MIDNIGHT_ANALYST.border), 1))
+            painter.drawRect(bar)
+            return
+        remaining = bar.width()
+        x = bar.left()
+        visible_categories = [item for item in self._CATEGORIES if self.counts[item[0]] > 0]
+        for index, (key, _label, color) in enumerate(visible_categories):
+            count = self.counts[key]
+            width = remaining if index == len(visible_categories) - 1 else bar.width() * count // total
+            if count > 0 and width > 0:
+                painter.fillRect(QRect(x, bar.top(), width, bar.height()), QColor(color))
+            x += width
+            remaining -= width
+        painter.setPen(QPen(QColor(MIDNIGHT_ANALYST.border), 1))
+        painter.drawRect(bar)
 
 
 class PersonalH20ResearchWidget(QWidget):
@@ -51,7 +107,9 @@ class PersonalH20ResearchWidget(QWidget):
         )
         header_layout.addWidget(self.summary_label)
 
-        self.limit_label = QLabel("H20 為未扣成本的 20 日模型預測｜僅供研究，不是勝率或機率。")
+        self.limit_label = QLabel(
+            "H20｜20 日未扣成本模型預測分布；非勝率或實際報酬。"
+        )
         self.limit_label.setToolTip(
             "H20 是未扣成本的 20 交易日模型毛報酬預測。\n"
             "效果尚未成熟；成本後有效性未證明。高預測不代表值得買，不授自動交易。"
@@ -145,6 +203,16 @@ class PersonalH20ResearchWidget(QWidget):
         self.filtered_notice.setWordWrap(True)
         self.filtered_notice.hide()
         left_layout.addWidget(self.filtered_notice)
+        self.distribution_summary = QLabel("讀取保存母體後顯示預測分布。", left_card)
+        self.distribution_summary.setObjectName("personalH20PredictionDistributionSummary")
+        self.distribution_summary.setWordWrap(True)
+        self.distribution_summary.setToolTip(
+            "正預測以紅色、零為中性、負預測以綠色、未知以灰色獨立顯示；未知不計入零。"
+        )
+        self.distribution_summary.setVisible(False)
+        left_layout.addWidget(self.distribution_summary)
+        self.distribution_bar = _H20PredictionDistributionBar(left_card)
+        left_layout.addWidget(self.distribution_bar)
         self.compact_unknown_reason = QLabel(left_card)
         self.compact_unknown_reason.setTextFormat(Qt.TextFormat.PlainText)
         self.compact_unknown_reason.setWordWrap(True)
@@ -341,6 +409,8 @@ class PersonalH20ResearchWidget(QWidget):
         self.scope_text.setPlainText(scope)
         self.scope_verification.hide()
         self._render()
+        self.distribution_summary.show()
+        self.distribution_bar.show()
 
     def _selection(self, row: PersonalH20ResearchRow) -> PersonalH20ResearchSelection:
         assert self._cohort is not None
@@ -391,6 +461,7 @@ class PersonalH20ResearchWidget(QWidget):
             if (not status or row.status == status)
             and (not query or query in row.symbol.casefold() or query in (row.stock_name or "").casefold())
         )
+        self._render_prediction_distribution(rows)
         with QSignalBlocker(self.table):
             self.table.clearContents()
             self.table.setCurrentItem(None)
@@ -408,6 +479,34 @@ class PersonalH20ResearchWidget(QWidget):
         if identity is not None and not restored:
             self.filtered_notice.setText(f"原選取 {identity.symbol} 暫時隱藏｜{self.filtered_notice.text()}")
         self.filtered_notice.setVisible(not rows or bool(query or status))
+
+    def _render_prediction_distribution(
+        self, rows: tuple[PersonalH20ResearchRow, ...]
+    ) -> None:
+        counts = {key: 0 for key, _label, _color in _H20PredictionDistributionBar._CATEGORIES}
+        for row in rows:
+            value = row.gross_return_bp
+            if row.status != "available" or type(value) is not int:
+                counts["unknown"] += 1
+            elif value > 0:
+                counts["positive"] += 1
+            elif value < 0:
+                counts["negative"] += 1
+            else:
+                counts["zero"] += 1
+        self.distribution_bar.set_counts(counts)
+        filtered = bool(self.search_edit.text().strip() or self.status_filter.currentData())
+        scope = "篩選後" if filtered else "全母體"
+        total = len(self._cohort.rows) if self._cohort is not None else 0
+        if rows:
+            details = "｜".join(
+                f"{label} {counts[key]}" for key, label, _color in _H20PredictionDistributionBar._CATEGORIES
+            )
+            text = f"20 日未扣成本模型預測分布（{scope} {len(rows)}／{total} 列）｜{details}"
+        else:
+            text = f"20 日未扣成本模型預測分布（篩選後 0／{total} 列）｜目前沒有符合列；未知不計入零。"
+        self.distribution_summary.setText(text)
+        self.distribution_summary.setAccessibleName(text)
 
     def _render_row(self, index: int, row: PersonalH20ResearchRow) -> None:
         bp_text = str(row.gross_return_bp) if row.gross_return_bp is not None else "—"

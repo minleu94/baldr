@@ -8,12 +8,18 @@ from unittest.mock import MagicMock
 import pandas as pd
 import pytest
 from PySide6.QtWidgets import QApplication, QLabel
-from PySide6.QtCore import Qt
+from PySide6.QtCore import QPoint, Qt
+from PySide6.QtTest import QTest
 
+from app_module.research_run_comparison_service import (
+    ComparabilityStatus,
+    NormalizedEquityResult,
+)
 from app_module.research_run_dtos import ResearchRunMetadataDTO
 from ui_qt.views.backtest_view import BacktestView
 from ui_qt.views.research_lab.run_registry_compare_widget import (
     RunRegistryCompareWidget,
+    _NormalizedEquityChart,
 )
 
 
@@ -79,6 +85,47 @@ def _compare_and_wait(widget, app):
         app.processEvents()
         time.sleep(0.01)
     assert not widget._comparison_workers
+
+
+def test_normalized_equity_chart_uses_only_comparable_common_dates_and_supports_lookup(qt_app):
+    dates = ("2026-01-02", "2026-01-05", "2026-01-06")
+    result = NormalizedEquityResult(
+        normalized={
+            "run-a": pd.DataFrame({"date": dates, "normalized_value": [10000, 10200, 10100]}),
+            "run-b": pd.DataFrame({"date": dates, "normalized_value": [10000, 9900, 10400]}),
+        },
+        date_intersection=list(dates),
+        excluded_dates={"run-a": [], "run-b": []},
+    )
+    chart = _NormalizedEquityChart()
+    chart.resize(640, 220)
+    assert chart.set_result(
+        result,
+        status=ComparabilityStatus.COMPARABLE,
+        run_labels={"run-a": "A", "run-b": "B"},
+    )
+    chart.show()
+    qt_app.processEvents()
+    assert not chart.isHidden()
+    chart.setFocus()
+    QTest.keyClick(chart, Qt.Key.Key_Right)
+    assert dates[1] in chart.lookup_text
+    QTest.mouseMove(chart, QPoint(chart.width() - 4, chart.height() // 2))
+    assert dates[-1] in chart.lookup_text
+
+    assert not chart.set_result(
+        result,
+        status=ComparabilityStatus.INCOMPATIBLE,
+        run_labels={"run-a": "A", "run-b": "B"},
+    )
+    assert chart.isHidden()
+    assert not chart.set_result(
+        NormalizedEquityResult({}, [], {}),
+        status=ComparabilityStatus.COMPARABLE,
+        run_labels={},
+    )
+    assert chart.isHidden()
+    chart.close()
 
 
 def _metadata(run_id: str, **overrides) -> ResearchRunMetadataDTO:
@@ -464,6 +511,7 @@ def test_registry_compare_widget_renders_badge_diff_metrics_and_saved_benchmark(
     assert widget.regime_table.model().rowCount() == 2
     assert widget.benchmark_table.model().rowCount() == 2
     assert widget.normalized_equity_table.model().rowCount() == 4
+    assert widget.normalized_equity_chart.isHidden()
 
     assert "買進分數" in widget.params_summary_label.text()
     assert "主要指標對照" in widget.metrics_summary_label.text()
@@ -504,6 +552,7 @@ def test_registry_compare_replay_does_not_show_generic_performance_comparison(qt
     assert widget.metrics_table.model().rowCount() == 0
     assert widget.metrics_summary_table.isHidden()
     assert widget.normalized_equity_table.model().rowCount() == 0
+    assert widget.normalized_equity_chart.isHidden()
     assert "績效／權益比較已停止" in widget.normalized_equity_empty_label.text()
 
 

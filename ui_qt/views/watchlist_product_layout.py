@@ -75,6 +75,19 @@ class WatchlistProductLayout(QObject):
         self.section_status.setObjectName("watchlistProductSectionStatus")
         self.section_status.setProperty("role", "muted")
         self.section_status.setWordWrap(True)
+        self.structure_summary = QLabel("尚未載入清單；目前來源分布未知。", self.candidate_panel)
+        self.structure_summary.setObjectName("watchlistLoadedStructureSummary")
+        self.structure_summary.setProperty("role", "status")
+        self.structure_summary.setWordWrap(True)
+        self.structure_summary.setToolTip(
+            "只摘要目前已載入列的既有來源欄位；不預抓即時或歷史行情。"
+        )
+        candidate_layout = self.candidate_panel.layout()
+        table = getattr(view, "stocks_table", None)
+        if isinstance(candidate_layout, QVBoxLayout) and table is not None:
+            table_index = candidate_layout.indexOf(table)
+            if table_index >= 0:
+                candidate_layout.insertWidget(table_index, self.structure_summary)
 
         self.comparison_panel = QWidget(content)
         self.comparison_panel.setObjectName("watchlistOriginalComparisonPanel")
@@ -154,6 +167,7 @@ class WatchlistProductLayout(QObject):
             change_section(section)
 
         if section == "comparison":
+            self.structure_summary.hide()
             self.main_splitter.hide()
             self.comparison_panel.show()
             self.section_status.show()
@@ -167,6 +181,7 @@ class WatchlistProductLayout(QObject):
         self.section_status.setVisible(True)
         self.main_splitter.show()
         if section == "saved_codes":
+            self.structure_summary.hide()
             self.candidate_panel.hide()
             self.saved_codes_panel.show()
             if self.preview_panel is not None:
@@ -179,6 +194,7 @@ class WatchlistProductLayout(QObject):
 
         self.candidate_panel.show()
         self.saved_codes_panel.hide()
+        self.structure_summary.setVisible(section in {"pure_self", "candidates"})
         if section == "pure_self":
             self.section_status.setText(
                 "顯示手動加入的股票；可新增、移除或開啟個股研究。"
@@ -202,16 +218,19 @@ class WatchlistProductLayout(QObject):
         )
         model = getattr(self.watchlist_view, "stocks_model", None)
         if table is None or model is None or table.model() is not model:
+            self._render_structure_summary(None, self._active_section)
             self._update_comparison_action()
             return False
         dataframe_reader = getattr(model, "getDataFrame", None)
         if not callable(dataframe_reader):
+            self._render_structure_summary(None, self._active_section)
             self._update_comparison_action()
             return False
         try:
             frame = dataframe_reader()
             row_count = len(frame)
         except (TypeError, ValueError):
+            self._render_structure_summary(None, self._active_section)
             self._update_comparison_action()
             return False
 
@@ -249,6 +268,11 @@ class WatchlistProductLayout(QObject):
             if self._row_declares_bookmark(row) and not typed_rows[row_index]
         )
         typed_count = sum(typed_rows)
+        summary_rows = [
+            row for row_index, (_, row) in enumerate(frame.iterrows())
+            if self._candidate_row_visible(row, typed=typed_rows[row_index])
+        ]
+        self._render_structure_summary(summary_rows, section)
         if section == "research_bookmarks":
             message = f"已核對保存身份的研究與查詢：{typed_count} 筆；可回訪原來源。"
         elif section == "pure_self":
@@ -271,6 +295,36 @@ class WatchlistProductLayout(QObject):
         self.section_status.setText(message)
         self._update_comparison_action()
         return True
+
+    def _render_structure_summary(self, rows: list[Any] | None, section: str) -> None:
+        if not hasattr(self, "structure_summary"):
+            return
+        if section not in {"pure_self", "candidates"}:
+            self.structure_summary.hide()
+            return
+        self.structure_summary.show()
+        section_label = "純自選" if section == "pure_self" else "候選池"
+        if rows is None:
+            text = f"{section_label}｜清單尚未載入；來源分布未知。"
+        elif not rows:
+            text = f"{section_label}｜目前已載入 0 列｜來源分布尚無列可計數。"
+        else:
+            manual = other = unmarked = 0
+            for row in rows:
+                raw_source = row.get("source", row.get("來源", ""))
+                source = raw_source.strip() if isinstance(raw_source, str) else ""
+                if source == "manual":
+                    manual += 1
+                elif source:
+                    other += 1
+                else:
+                    unmarked += 1
+            text = (
+                f"{section_label}｜目前已載入 {len(rows)} 列｜"
+                f"手動 {manual}｜其他來源 {other}｜來源未標註 {unmarked}"
+            )
+        self.structure_summary.setText(text)
+        self.structure_summary.setAccessibleName(text)
 
     def _candidate_row_visible(self, row: Any, *, typed: bool | None = None) -> bool:
         if typed is None:

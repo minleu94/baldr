@@ -173,6 +173,9 @@ def test_sections_preserve_original_view_model_and_filter_only_verified_typed_ro
     assert view.stocks_table.selectionModel() is original_selection_model
     assert view.candidate_panel.parent() is original_candidate_parent
     assert adapter._active_section == "pure_self"
+    assert not adapter.structure_summary.isHidden()
+    assert "純自選｜目前已載入 1 列｜手動 1｜其他來源 0｜來源未標註 0" in adapter.structure_summary.text()
+    assert "不預抓即時或歷史行情" in adapter.structure_summary.toolTip()
     assert not view.stocks_table.isRowHidden(0)
     assert view.stocks_table.isRowHidden(1)
     assert view.stocks_table.isRowHidden(2)
@@ -190,6 +193,8 @@ def test_sections_preserve_original_view_model_and_filter_only_verified_typed_ro
     assert analysis_selection_rows == [0]
 
     assert adapter.select_section("candidates")
+    assert not adapter.structure_summary.isHidden()
+    assert "候選池｜目前已載入 3 列｜手動 1｜其他來源 2｜來源未標註 0" in adapter.structure_summary.text()
     assert not view.stocks_table.isRowHidden(0)
     assert view.stocks_table.isRowHidden(1)
     assert not view.stocks_table.isRowHidden(2)
@@ -200,6 +205,7 @@ def test_sections_preserve_original_view_model_and_filter_only_verified_typed_ro
     assert "未能核對的舊收藏" in adapter.section_status.text()
 
     assert adapter.select_section("research_bookmarks")
+    assert adapter.structure_summary.isHidden()
     assert view.stocks_table.isRowHidden(0)
     assert not view.stocks_table.isRowHidden(1)
     assert view.stocks_table.isRowHidden(2)
@@ -213,6 +219,24 @@ def test_sections_preserve_original_view_model_and_filter_only_verified_typed_ro
     assert not adapter.saved_codes_panel.isHidden()
     assert all(not view.stocks_table.isRowHidden(row) for row in range(original_model.rowCount()))
     assert adapter.section_status.text().startswith("這類清單只保存股票代碼")
+    assert view.watchlist_service.read_calls == 0
+    assert view.watchlist_service.write_calls == 0
+
+
+def test_candidate_structure_summary_reports_empty_loaded_rows(qt_driver, typed_decoder):
+    view = _View()
+    view.stocks_model = PandasTableModel(pd.DataFrame(columns=_rows().columns))
+    view.stocks_table.setModel(view.stocks_model)
+    qt_driver.addWidget(view)
+    adapter = WatchlistProductLayout(view)
+
+    assert adapter.install()
+    assert adapter.select_section("candidates")
+
+    assert not adapter.structure_summary.isHidden()
+    assert adapter.structure_summary.text() == (
+        "候選池｜目前已載入 0 列｜來源分布尚無列可計數。"
+    )
     assert view.watchlist_service.read_calls == 0
     assert view.watchlist_service.write_calls == 0
 

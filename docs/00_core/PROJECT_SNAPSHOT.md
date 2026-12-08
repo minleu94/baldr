@@ -1,5 +1,7 @@
 # PROJECT_SNAPSHOT（目前狀態）
 
+**2026-12-08 富邦即時看盤開發來源**。探索與研究新增即時看盤，一般個股與手動自選可看五檔；保存來源可另開目前盤口。自選支援五組，純自選每組最多 50 檔；組別與收藏操作共用同一組別識別。盤後實測 50 檔及額外焦點共 52 個訂閱、離頁退訂和關閉，並以隔離 Qt 與合成負載檢查畫面及資源。固定 EXE、Windows 前景及真實盤中更新仍待驗，行情用途與研究資料資格各自判讀。詳[即時看盤 QA](../06_qa/BALDR_FUBON_REALTIME_WATCH_20261208.md)。
+
 **2026-12-03 台北盤後讀回**。Quick、每日推薦、Shadow V2／V27 與 A0 已有當日自然產出。Evidence 已綁同日推薦，仍受一般 Paper 快照與 health baseline 缺件阻擋，12/04 候選 runtime 等待自然執行。法人候選到 12/03，基本面覆蓋與信用來源日期仍有缺口。個股的目前觀測已隔離 12/02 誤抓的 2,240 筆信用列。Shadow 的 11/30 缺日保留，固定年曆跨年待驗。詳見[排程復原追蹤](../07_guides/BALDR_SCHEDULED_AUDIT_RUNBOOK.md#2026-12-03-排程復原追蹤)。
 
 **2026-12-03 Windows 清冊複核**。清冊 24 項均已註冊。Decision Evidence capture 恢復為政策要求的停用狀態，保留既有研究事件及原始收據。另確認收盤後 Paper 受 runtime 逾期阻擋、推薦校準缺候選 metadata、BankTaiwan 受日價資料修訂與公司行動資格阻擋。見[排程復原追蹤](../07_guides/BALDR_SCHEDULED_AUDIT_RUNBOOK.md#2026-12-03-排程復原追蹤)。

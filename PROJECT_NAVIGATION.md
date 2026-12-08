@@ -12,6 +12,8 @@
 
 「我的投資」的手動帳、Paper 帳與健康定位從 `ui_qt/views/portfolio_view.py` 進入，配置研究使用 `ui_qt/widgets/portfolio_research_scenario_widget.py`。自選分區導覽在 `ui_qt/views/watchlist_product_layout.py`，研究紀錄的日期分組與原件選取在 `ui_qt/views/research_timeline_view.py`。各頁操作見[我的投資四個子頁](docs/07_guides/APPLICATION_MANUAL.md#我的投資四個子頁)。
 
+富邦即時看盤的共享訂閱和有界快取在 `app_module/realtime_market.py`，Yahoo 大盤參考輪詢在 `app_module/market_index_reference.py`；自選與五檔介面在 `ui_qt/views/realtime_market_view.py`，分鐘圖在 `ui_qt/widgets/realtime_minute_chart.py`。頁面、組別同步與一般個股研究接線見 `ui_qt/main.py`；資料流及來源界線見[即時行情觀察](docs/01_architecture/current/application_and_workspaces.md#即時行情觀察)。
+
 | 你要處理的工作 | 先看 | 再看 |
 |---|---|---|
 | 找某項 UI 功能、服務與資料來源 | [功能文件對照表](docs/00_core/FEATURE_DOCUMENT_MAP.json) | 對照表列出的功能文件、UI、application service 與來源模組 |

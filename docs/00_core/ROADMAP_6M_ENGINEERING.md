@@ -19,7 +19,7 @@ Gate 0 Safe Refactor Closeout
 → Gate 6 Position Health & Exit v1
 ```
 
-Gate 4 Portfolio Coach 是以使用者手動持倉紀錄為輸入的可選延伸，不是日常策略 Advice 的依賴或完成條件。此產品不連接券商／真實帳戶；沒有手動持倉時，Gate 1 仍須能提供帳戶無關的策略建議。
+Gate 4 Portfolio Coach 是以使用者手動持倉紀錄為輸入的可選延伸，不是日常策略 Advice 的依賴或完成條件。富邦行情授權供即時觀察使用，持倉資料沿使用者手動紀錄；沒有手動持倉時，Gate 1 仍須能提供帳戶無關的策略建議。
 
 Gate 7 ML Shadow Layer 只作條件式後續：若 Gate 5 在第六個月以前具備可判讀 baseline，才可建立 shadow experiment；它不是六個月必須上 production 的承諾。
 

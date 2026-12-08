@@ -27,6 +27,7 @@
 | 安裝、啟動及四種日常情境 | [APPLICATION_MANUAL §1–3](APPLICATION_MANUAL.md#1-日常使用旅程) |
 | V2 四組主導覽、系統管理與來源隔離 | [APPLICATION_MANUAL V2 導航](APPLICATION_MANUAL.md#v2開發分支導航尚非固定rc) |
 | 資料狀態、快速／安全更新與市場探索 | [資料與市場研究](manuals/DATA_AND_MARKET_RESEARCH.md) |
+| 富邦即時看盤、多組自選、五檔與分鐘圖 | [即時看盤](manuals/DATA_AND_MARKET_RESEARCH.md#即時看盤) |
 | Recommendation、個股研究與 Research Lab | [推薦與 Research Lab](manuals/RECOMMENDATION_AND_RESEARCH_LAB.md) |
 | 自動讀取每日推薦與查閱上一份名單 | [每日推薦名單](manuals/RECOMMENDATION_AND_RESEARCH_LAB.md#每日推薦名單) |
 | Workbench Advice 載入、空結果與錯誤狀態 | [APPLICATION_MANUAL：決策工作台 Advice 載入狀態](APPLICATION_MANUAL.md#決策工作台-advice-載入狀態) |

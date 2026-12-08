@@ -1,5 +1,7 @@
 # QA 證據導覽
 
+- [富邦即時看盤 QA（2026-12-08）](BALDR_FUBON_REALTIME_WATCH_20261208.md)：盤後唯讀連線、訂閱切換、離屏圖表與合成負載的限定證據。
+
 - [多天期策略結構實證（H5/10/20 vs H120/180/240/360）與綜合選股／ML Shadow 雙軌設計備忘（2026-12-07）](ML_ARENA_MULTI_HORIZON_H180_H360_STUDY_20261207.md)：於 Colab 以 6 份固定 SHA-256 資產完成跨天期 Purged Walk-Forward 實驗（OOF 2022–2024，扣 30bp 對比 TWSE TRI）；證實中長線季報基本面、低波動與配息率占比大幅躍升，短線模型長抱與長天期硬訓樹模型均落後，並整理「Horizon-First＋盤勢感知」綜合選股設計與雙軌 ML Shadow 評估標準草案（`candidate_only`、`formal_pit=false`、`promotion_eligible=false`）。
 - [舊 H5 重訓退役評估與 E17（151–300 中型池）最小探路規劃（2026-11-30）](ML_ARENA_H5_RETIREMENT_AND_E17_SCOUT_PLAN_20261130.md)：建議將 `colab-legacy-ml-20261120` 舊 H5 與多週期重訓計畫直接歸檔退役，並為 E17（Rank 151–300）定義 A0 跑穩後再執行的單次最小探路與止損準則。
 - [非 ML 公開資料補齊與更新鏈修復 QA（2026-11-17–18）](NON_ML_PUBLIC_DATA_COMPLETION_QA_20261118.md)：修復 `OfficialTradingCalendar` 年底跨年 RWD 回退、`revision_custody_relocation.py` 未固定備份檔缺席保護與 `StockResearchReportReadService` TDCC 覆寫問題；透過正常 `UpdateService` 鏈補齊 `daily_prices`、`technical_indicators`、`market_indices`、`industry_indices`、`broker_flows` 至 `2026-11-17`，並正式入庫 `institutional_flows`、`credit_transactions`（至 `11/17`）、`tdcc_shareholding`（10 週至 `11/13`）與 `2026-Q3` MOPS 現況觀測，完成 1,009 檔 2024 技指全範圍影子驗證。

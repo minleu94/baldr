@@ -24,6 +24,8 @@ QA090 已另驗同一新 EXE 讀取既有官方 producer 兩股來源，完成�
 
 可攜版供不安裝 Python 的 Windows 使用者啟動桌面 UI。使用與下載時一併提供的完整 `baldr` 資料夾，內含 `baldr.exe` 與 `_internal`；不要只複製 exe。版本、commit 與候選／發布狀態須看該份交付隨附的 metadata 和驗收收據，本指南不指定目前最新 exe。
 
+開發來源新增富邦即時看盤及其打包設定，現有固定 EXE 不會因此自動更新。若之後建立新可攜版，仍須以該版實際建置及驗收結果確認 SDK、圖表資產與行情功能；富邦權限及本機憑證另依[即時看盤設定](manuals/DATA_AND_MARKET_RESEARCH.md#即時看盤)確認，既有憑證不會由此功能自動移機。
+
 目前[143試用包](TRIAL_VERSION_GUIDE.md)含自有runtime、技術原件與139研究資料，另含task具名顯示名錄。首次啟動前放妥整包，雙擊`Launch-Baldr.cmd`建立自有state；本機新位置實測537.875秒／600秒，正常固定EXE／同版新程序與啟動器正反SHA限定通過。舊139、141c及私人帳保持；已用state、其他收藏家族與跨機仍待，詳[143 QA](../06_qa/BALDR_DATA_POLICY_IMPLEMENTATION_20261014.md#increment143-setup-work-scheduling)。
 
 ## 已保存研究更換輸出根

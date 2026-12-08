@@ -1035,6 +1035,10 @@
         "app_module/watchlist_service.py",
         "app_module/universe_service.py",
         "ui_qt/views/watchlist_view.py",
+        "ui_qt/views/watchlist_product_layout.py",
+        "ui_qt/widgets/technical_universe_bookmark_controls.py",
+        "ui_qt/widgets/daily_market_technical_price_bookmark_controls_v1.py",
+        "ui_qt/widgets/personal_h20_bookmark_controls.py",
         "app_module/technical_source_copy.py",
         "scripts/copy_price_bookmarks.py"
       ],
@@ -1046,6 +1050,7 @@
         "tests/test_ui_qt_daily_market_technical_official_disposition_revenue_view_archived_v3.py",
         "tests/test_ui_qt_daily_market_technical_official_disposition_revenue_view_v2.py",
         "tests/test_ui_qt_watchlist_composite_bookmark_v2.py",
+        "tests/test_ui_qt_watchlist_groups.py",
         "tests/test_ui_qt_watchlist_layout.py",
         "tests/test_watchlist_composite_bookmark_v2.py",
         "tests/test_watchlist_revenue_archived_bookmark_v3.py",
@@ -1067,12 +1072,16 @@
       ],
       "change_patterns": [
         "ui_qt/views/watchlist*",
+        "ui_qt/widgets/technical_universe_bookmark_controls.py",
+        "ui_qt/widgets/daily_market_technical_price_bookmark_controls_v1.py",
+        "ui_qt/widgets/personal_h20_bookmark_controls.py",
         "app_module/*watchlist*",
         "app_module/universe_service.py",
         "tests/test_watchlist_composite_bookmark_v2.py",
         "app_module/daily_market_technical_official_disposition_composite_bookmark_storage_v2.py",
         "tests/test_daily_market_technical_official_disposition_composite_bookmark_storage_v2.py",
         "tests/test_ui_qt_watchlist_composite_bookmark_v2.py",
+        "tests/test_ui_qt_watchlist_groups.py",
         "app_module/daily_market_technical_official_disposition_revenue_archived_bookmark_v3.py",
         "app_module/daily_market_technical_official_disposition_revenue_archived_storage_v3.py",
         "app_module/daily_market_technical_official_disposition_revenue_bookmark_v2.py",
@@ -1099,6 +1108,81 @@
       ]
     },
     {
+      "id": "feature:realtime_market",
+      "workspace_key": "market_explore",
+      "label": "富邦即時看盤與個股五檔",
+      "requirements": [
+        "docs/00_core/PRODUCT_ROADMAP_POST_REFACTOR.md"
+      ],
+      "contracts": [
+        "docs/01_architecture/system_architecture.md",
+        "docs/01_architecture/current/application_and_workspaces.md#即時行情觀察"
+      ],
+      "code": [
+        "app_module/market_index_reference.py",
+        "app_module/realtime_market.py",
+        "ui_qt/views/realtime_market_view.py",
+        "ui_qt/widgets/realtime_minute_chart.py",
+        "ui_qt/widgets/realtime_minute_chart.html",
+        "ui_qt/views/stock_research_workspace.py",
+        "ui_qt/widgets/workspace_subnav.py",
+        "ui_qt/main_window_coordinator.py",
+        "ui_qt/main.py",
+        "packaging/baldr.spec",
+        "requirements-runtime.txt"
+      ],
+      "tests": [
+        "tests/test_realtime_market.py",
+        "tests/test_ui_qt_realtime_market.py",
+        "tests/test_ui_qt_watchlist_groups.py",
+        "tests/test_ui_qt_latest_historical_return.py",
+        "tests/test_ui_qt_v2_integrated_routes.py",
+        "tests/test_ui_qt_v2_shell_widgets.py"
+      ],
+      "manual": [
+        "docs/07_guides/APPLICATION_MANUAL.md",
+        "docs/07_guides/manuals/DATA_AND_MARKET_RESEARCH.md",
+        "docs/07_guides/manuals/WATCHLIST_AND_PORTFOLIO.md",
+        "docs/07_guides/manuals/RECOMMENDATION_AND_RESEARCH_LAB.md"
+      ],
+      "evidence": [
+        "docs/06_qa/BALDR_FUBON_REALTIME_WATCH_20261208.md"
+      ],
+      "status": [
+        "docs/00_core/PROJECT_SNAPSHOT.md"
+      ],
+      "change_patterns": [
+        "app_module/market_index_reference.py",
+        "app_module/realtime_market.py",
+        "ui_qt/views/realtime_market_view.py",
+        "ui_qt/widgets/realtime_minute_chart.py",
+        "ui_qt/widgets/realtime_minute_chart.html",
+        "ui_qt/views/stock_research_workspace.py",
+        "ui_qt/widgets/workspace_subnav.py",
+        "ui_qt/main_window_coordinator.py",
+        "ui_qt/main.py",
+        "packaging/baldr.spec",
+        "requirements-runtime.txt",
+        "tests/test_realtime_market.py",
+        "tests/test_ui_qt_realtime_market.py",
+        "tests/test_ui_qt_watchlist_groups.py",
+        "tests/test_ui_qt_latest_historical_return.py",
+        "tests/test_ui_qt_v2_integrated_routes.py",
+        "tests/test_ui_qt_v2_shell_widgets.py"
+      ],
+      "sync_documents": [
+        "docs/01_architecture/system_architecture.md",
+        "docs/01_architecture/current/application_and_workspaces.md",
+        "docs/02_features/UI_FEATURES_DOCUMENTATION.md",
+        "docs/07_guides/APPLICATION_MANUAL.md",
+        "docs/07_guides/manuals/DATA_AND_MARKET_RESEARCH.md",
+        "docs/07_guides/manuals/WATCHLIST_AND_PORTFOLIO.md",
+        "docs/07_guides/manuals/RECOMMENDATION_AND_RESEARCH_LAB.md",
+        "docs/06_qa/BALDR_FUBON_REALTIME_WATCH_20261208.md",
+        "docs/00_core/PROJECT_SNAPSHOT.md"
+      ]
+    },
+    {
       "id": "workspace:stock_research",
       "workspace_key": "stock_research",
       "label": "個股研究",
@@ -1115,6 +1199,7 @@
       ],
       "code": [
         "ui_qt/views/stock_research_report_view.py",
+        "ui_qt/widgets/stock_research_deep_visuals.py",
         "app_module/stock_research_report_service.py",
         "app_module/portfolio_research_stock_projection.py",
         "app_module/official_attention_snapshot.py",
@@ -1146,6 +1231,8 @@
       ],
       "tests": [
         "tests/test_ui_qt_stock_research_v2_layout.py",
+        "tests/test_stock_research_flow_chart_integrity.py",
+        "tests/test_stock_research_profitability_comparability.py",
         "tests/test_stock_research_report_service.py",
         "tests/test_portfolio_scenario_stock_report.py",
         "tests/test_portfolio_scenario_stock_report_integration.py",
@@ -1204,6 +1291,9 @@
       ],
       "change_patterns": [
         "tests/test_ui_qt_stock_research_v2_layout.py",
+        "ui_qt/widgets/stock_research_deep_visuals.py",
+        "tests/test_stock_research_flow_chart_integrity.py",
+        "tests/test_stock_research_profitability_comparability.py",
         "ui_qt/views/stock_research*",
         "app_module/stock_research*",
         "app_module/twse_operating_summary*.py",

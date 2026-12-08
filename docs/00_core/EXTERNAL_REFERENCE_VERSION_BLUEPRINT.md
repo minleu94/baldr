@@ -90,7 +90,7 @@ baldr 目前最值得補強的不是更早導入 GPU、強化學習、券商自�
 | 專案 | 限縮原因 | 可用部分 |
 |---|---|---|
 | [mlouielu/twstock](https://github.com/mlouielu/twstock) | 經典台股抓取工具，但不提供 baldr 需要的完整 governance / backtest evidence。 | 交易日、簡單台股 filter、錯誤處理概念；不作核心 ingestion 唯一依據。 |
-| [benhuang36/kanpan](https://github.com/benhuang36/kanpan) | Tauri / React 看盤工具，主軸是展示與即時 UI。 | K 線、內外盤、法人 / 融資券資料流與桌面 UI 互動；baldr 不轉為看盤軟體。 |
+| [benhuang36/kanpan](https://github.com/benhuang36/kanpan) | Tauri / React 看盤工具，主軸是展示與即時 UI。 | 可參考 K 線、內外盤、法人 / 融資券資料流與桌面 UI 互動；baldr 另提供即時行情觀察入口。 |
 | [Sinotrade/rshioaji](https://github.com/Sinotrade/rshioaji) | 券商 API / 行情 / 下單能力會誘發自動交易邊界風險。 | 僅參考 adapter / service boundary、行情與 virtual execution trace。 |
 | [fugle-dev/fugle-trade-python](https://github.com/fugle-dev/fugle-trade-python) | 富果生態綁定，且偏 order / account API。 | 只參考 order object、整股 / 零股狀態與帳務同步語意。 |
 | [nautechsystems/nautilus_trader](https://github.com/nautechsystems/nautilus_trader) | 完整交易引擎過重，導入成本與系統目標不符。 | 參考 event-driven state machine、Decimal / precision、order lifecycle。 |

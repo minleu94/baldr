@@ -34,7 +34,7 @@ V2研究Paper由Main重核目前選取的Timeline原件後組裝：未明選外�
 
 ### V2 開發分支導航（尚非固定 RC）
 
-V2 分支的 ProductShell 將入口分為「今日總覽」、「探索與研究」、「我的投資」、「策略實驗室」四個主工作區，另以齒輪「系統管理」提供資料、執行狀態及診斷入口。此為目前導覽層，不取代現有九個頂層工作區契約，也不表示各子頁已完成整合。`main_window_coordinator.py` 將 market、themes、screener、lookup、lists、positions、paper、journal、strategies、backtests、performance、ml、data、operations、diagnostics、storage 等子路由交給既有 Views；PortfolioView 的新分區仍重用原持倉／Paper／Journal 元件與服務。
+V2 分支的 ProductShell 將入口分為「今日總覽」、「探索與研究」、「我的投資」、「策略實驗室」四個主工作區，另以齒輪「系統管理」提供資料、執行狀態及診斷入口。此為目前導覽層，不取代現有九個頂層工作區契約，也不表示各子頁已完成整合。`main_window_coordinator.py` 將 market、realtime、themes、screener、lookup、lists、positions、paper、journal、strategies、backtests、performance、ml、data、operations、diagnostics、storage 等子路由交給對應 Views；PortfolioView 的新分區仍重用原持倉／Paper／Journal 元件與服務。
 
 工作區子頁按鈕由 `WorkspaceSubnav` 依容器寬度排列：寬版單列、中窄版雙欄、極窄版單欄。該版面只影響導覽可達性，不改 route identity、選取狀態或既有 View／服務行為。
 
@@ -132,6 +132,14 @@ RecommendationView 另提供使用者明確觸發的 canonical 保存結果 hand
 
 <a id="daily-decision-desk"></a>
 <a id="4-daily-decision-desk"></a>
+## 即時行情觀察
+
+`RealtimeMarketService` 以既有 `load_fubon_readonly_runtime` 與富邦 SDK 登入取得行情設定。股票 `aggregates` 和焦點股 `candles` 走單一 Normal WebSocket；當前股先以有逾時的 REST 查詢取得五檔與一分 K，自選名單以兩市快照補尚未收到的列。每個訂閱使用獨立識別，換股、退訂確認、連線世代與焦點世代用於拒收遲到資料；斷線使用遞增間隔重連，連續失敗後等待使用者重新連線。離開行情頁先退訂，五秒內返回可沿用連線，關閉主視窗則要求服務結束。
+
+來源行情只保留於有界記憶體快取，UI 以 250 毫秒更新焦點五檔、500 毫秒更新自選表。資料日、富邦快照或串流、試撮與本機接收時間分開呈現。分鐘圖使用隨包離線 TradingView Lightweight Charts、本機資產與網路請求攔截。新資料只供行情畫面，既有報告、策略、回測、Portfolio、正式 SQLite 及已保存快照仍依各自來源與權限。富邦 SDK 曾在 2.2.8 的本機環境連線，其他版本及固定 EXE 需各自驗證。
+
+自選頁與看盤頁以明示 watchlist ID 同步，讀取與精確移除、查看狀態、保存來源及批次送出皆沿同一組；切組使舊 worker 的讀回失效。個人 JSON COW 啟用後列出 SQLite 中各組並維持預設組別的來源別名；新組使用不覆寫的唯一 ID。看盤最多同時使用 51 檔 `aggregates` 與焦點一筆 `candles`，訂閱額度錯誤停下並等待使用者重試；REST 429 維持 60 秒等待。Yahoo 大盤由另一唯讀背景輪詢服務提供，離頁不再發起下一輪，已在途呼叫結束後丟棄舊世代結果；輪詢時間只是本機取得時間。較長分鐘 K 在展示邊界按台北時間聚合，已知缺量不補零。
+
 ## 工作區責任
 
 | 層 | 主要責任 | 不負責 |

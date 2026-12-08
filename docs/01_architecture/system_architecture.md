@@ -78,6 +78,8 @@ Update 的 V2.2 weekly collection 處置是另一條 candidate-only 路徑：`Up
 
 目前 route 定義保留九個穩定 workspace keys：`workbench`、`market_explore`、`recommendation`、`backtest`、`watchlist`、`stock_research`、`portfolio`、`update`、`runtime`，供既有 route、context 與來源回訪識別。V2 導覽將這些頁面呈現在「今日總覽」、「探索與研究」、「我的投資」、「策略實驗室」四個主導覽群組，另以系統管理承載系統子頁；呈現分組不改寫後端 key 或領域責任。個股 Detail 是共用呈現入口，仍以各自 source kind、source workspace、版本／日期與有效上下文隔離來源；相同股票代號不構成跨來源互換。Daily Decision Desk 位於「探索與研究 > 市場總覽」；決策工作台的來源導覽回到同一畫面。操作細節見 [Application Manual V2 導航](../07_guides/APPLICATION_MANUAL.md#v2開發分支導航尚非固定rc)。
 
+「探索與研究 → 即時看盤」及一般個股詳情共用 `RealtimeMarketService` 的富邦唯讀行情連線與記憶體快取。服務依目前頁面切換訂閱，並區分行情快照、串流、試撮、資料日與本機接收時間。自選組別同步沿同一 ID，Yahoo 大盤是獨立輪詢參考；分鐘 K 使用離線 Lightweight Charts。歷史保存報告沿原來源開啟，明選「查看目前盤口」後才另開一般個股頁。資料流與生命週期見[工作區分冊](current/application_and_workspaces.md#即時行情觀察)。
+
 首頁明選 Paper 健康部位的 Source 接線沿同一工作區系統，以原 read model／唯一部位交接，持倉頁獨立刷新核同版本後才定位；不合併手動帳或代替歷史保存評估。契約見[工作區邊界](current/application_and_workspaces.md#九個頂層工作區)。
 
 首頁較早推薦另沿明選 exact-result 接既有推薦 single-get／候選 Journal，今日日期守衛保持；詳[研究資料流](current/application_and_workspaces.md#九個頂層工作區)，不建立第二套研究保存或推薦管線。

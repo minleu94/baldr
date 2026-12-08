@@ -337,6 +337,23 @@ class DailyMarketTechnicalPriceBookmarkControlsV1(QWidget):
         self.cancel_button.clicked.connect(self.cancel)
         self._refresh_controls()
 
+    def set_watchlist_id(self, watchlist_id: str) -> None:
+        """切組時清除舊選取與待開啟身份，並拒絕晚到結果。"""
+        if watchlist_id == self.watchlist_id:
+            return
+        self.watchlist_id = watchlist_id
+        self._generation += 1
+        self._pending_open_bookmark_id = ""
+        self._restore_selection_id = ""
+        self._entries = ()
+        self._has_loaded_list = False
+        self.bookmarks.clear()
+        self.diagnostic_text.clear()
+        if self._worker is not None:
+            self._worker.cancel(cooperative=True, wait=False)
+        self._status("已切換組別；正在重新核對價格收藏。")
+        self._refresh_controls()
+
     def refresh_bookmarks(self) -> None:
         if self._closing:
             return

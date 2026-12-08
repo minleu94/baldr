@@ -1264,10 +1264,15 @@ class WatchlistService:
 
     def _service_watchlist_ids(self) -> list[str]:
         source = self._json_cow_source()
+        if self.repository is not None:
+            ids = self.repository.list_ids()
+            if source is not None:
+                if source.stem != "default" and source.stem in ids and "default" in ids:
+                    raise ValueError("候選池預設組別身份衝突，拒絕合併不同清單")
+                return ["default" if watchlist_id == source.stem else watchlist_id for watchlist_id in ids]
+            return ids
         if source is not None:
             return ["default"]
-        if self.repository is not None:
-            return self.repository.list_ids()
         return [path.stem for path in self._legacy_source_paths(self.canonical_repository_path)]
 
     def _ensure_default_watchlist(self):
@@ -1314,6 +1319,7 @@ class WatchlistService:
         operation: str = "updated",
         revision_id: str | None = None,
         continuity_event_id: str | None = None,
+        create_only: bool = False,
     ):
         self._require_active_writer()
         watchlist_file = self._watchlist_file(watchlist_id)
@@ -1323,6 +1329,13 @@ class WatchlistService:
                      "created_at": watchlist.created_at, "updated_at": watchlist.updated_at,
                      "items": [item.to_storage_mapping() for item in watchlist.items]})
         with self._writer_guard():
+            if create_only:
+                exists = (
+                    self.repository.load(self._repository_watchlist_id(watchlist_id)) is not None
+                    if self.repository is not None else watchlist_file.exists()
+                )
+                if exists:
+                    raise FileExistsError("自選組別身份已存在；未覆寫原清單")
             if self.repository is not None:
                 watchlist.revision = self.repository.save(
                     self._repository_watchlist_id(watchlist_id),
@@ -2829,8 +2842,8 @@ class WatchlistService:
         Returns:
             觀察清單ID
         """
-        # 生成ID（使用時間戳）
-        watchlist_id = f"watchlist_{datetime.now().strftime('%Y%m%d_%H%M%S')}"
+        # 高熵 ID 避免同一秒連續新建時互相覆寫；寫入仍在鎖內核對不存在。
+        watchlist_id = f"watchlist_{datetime.now().strftime('%Y%m%d_%H%M%S')}_{uuid4().hex}"
         
         watchlist = Watchlist(
             name=name,
@@ -2840,7 +2853,7 @@ class WatchlistService:
             description=description
         )
         
-        self._save_watchlist(watchlist_id, watchlist)
+        self._save_watchlist(watchlist_id, watchlist, operation="created", create_only=True)
         
         return watchlist_id
     

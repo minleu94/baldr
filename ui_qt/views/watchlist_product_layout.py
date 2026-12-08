@@ -113,7 +113,10 @@ class WatchlistProductLayout(QObject):
         if self.preview_panel is not None:
             self.preview_panel.layout().addWidget(self.inline_comparison_button)
 
-        splitter_index = layout.indexOf(splitter)
+        target = getattr(view, "_body_container", splitter)
+        splitter_index = layout.indexOf(target)
+        if splitter_index < 0:
+            splitter_index = layout.indexOf(splitter)
         if splitter_index < 0:
             return False
         layout.insertWidget(splitter_index, self.section_tabs)

@@ -202,6 +202,7 @@ from ui_qt.widgets.text_sanitizer import sanitize_button_texts
 from ui_qt.main_window_coordinator import WORKSPACE_DEFINITIONS, PRIMARY_NAVIGATION, resolve_workspace_key
 from ui_qt.v2_shell import ProductShell
 from ui_qt.views.stock_lookup_landing import StockLookupLanding
+from ui_qt.views.realtime_market_view import InlineRealtimeQuoteWidget, RealtimeMarketView
 from ui_qt.views.market_analysis_workspace import (
     BROKER_FLOW_PAGE_LABEL,
     COHORT_PAGE_LABEL,
@@ -2863,6 +2864,9 @@ class MainWindow(QMainWindow):
             self.stock_research_workspace.latestResearchRequested.connect(
                 self._open_latest_bookmark_research
             )
+            self.stock_research_workspace.currentQuoteRequested.connect(
+                self._open_current_stock_quote
+            )
             self.stock_research_workspace.report_view.activeContextChanged.connect(
                 lambda context: self.research_session_store.set_stock_context(
                     context, source="stock_research"
@@ -2916,6 +2920,18 @@ class MainWindow(QMainWindow):
                 add_workspace(definition.key, workspace_instances[definition.key])
             self.stock_lookup_landing = StockLookupLanding(self, embedded_search=False)
             add_workspace("stock_lookup", self.stock_lookup_landing)
+            self.realtime_market_view = RealtimeMarketView(self.watchlist_service, parent=self)
+            add_workspace("realtime_market", self.realtime_market_view)
+            report_view = self.stock_research_workspace.report_view
+            self.realtime_quote_panel = InlineRealtimeQuoteWidget(report_view.identity_quote_row)
+            report_view.identity_quote_layout.insertWidget(
+                1, self.realtime_quote_panel, 0, Qt.AlignmentFlag.AlignVCenter,
+            )
+            self.realtime_market_view.attach_stock_panel(self.realtime_quote_panel)
+            workspace_stack.currentChanged.connect(self._sync_realtime_market)
+            self.stock_research_workspace.content_stack.currentChanged.connect(self._sync_realtime_market)
+            self.stock_research_workspace.report_tabs.currentChanged.connect(self._sync_realtime_market)
+            self.stock_research_workspace.report_view.activeContextChanged.connect(self._sync_realtime_market)
             self.strategy_library_view = StrategyLibraryView(
                 version_service=self.strategy_version_service, parent=self,
                 can_apply=backtest.can_select_registered_strategy,
@@ -2972,6 +2988,19 @@ class MainWindow(QMainWindow):
             self.product_shell = ProductShell(self, stock_directory=Path(self.config.meta_data_dir) / "companies.csv")
             self.stock_research_workspace.workspaceReturnRequested.connect(self.product_shell.return_to_source)
             self.stock_lookup_landing.stockSelected.connect(self.product_shell._open_general_stock)
+            self.realtime_market_view.stockResearchRequested.connect(self.product_shell._open_general_stock)
+            self.realtime_market_view.watchlistChanged.connect(self._on_realtime_watchlist_changed)
+            watchlist_widget_ref = getattr(self, "watchlist_view", None)
+            if watchlist_widget_ref is not None and hasattr(watchlist_widget_ref, "refresh_from_external"):
+                self.realtime_market_view.watchlistGroupChanged.connect(watchlist_widget_ref.refresh_from_external)
+            if watchlist_widget_ref is not None and hasattr(watchlist_widget_ref, "watchlistGroupChanged"):
+                watchlist_widget_ref.watchlistGroupChanged.connect(self.realtime_market_view.refresh_from_external)
+            if watchlist_widget_ref is not None and hasattr(watchlist_widget_ref, "watchlistUpdated"):
+                watchlist_widget_ref.watchlistUpdated.connect(
+                    lambda: self.realtime_market_view.refresh_from_external(
+                        getattr(watchlist_widget_ref, "_active_watchlist_id", None)
+                    )
+                )
             self._refresh_stock_lookup_watchlist()
             market_tabs.currentChanged.connect(lambda _index: self.product_shell.market_section_changed())
             recommendation.result_source_tabs.currentChanged.connect(
@@ -3777,6 +3806,38 @@ class MainWindow(QMainWindow):
             projected.append(entry)
         landing.set_watchlist_entries(projected)
 
+    def _on_realtime_watchlist_changed(self, group_id: str) -> None:
+        watchlist_view = getattr(self, "watchlist_view", None)
+        if watchlist_view is not None and hasattr(watchlist_view, "refresh_from_external"):
+            watchlist_view.refresh_from_external(group_id)
+        self._refresh_stock_lookup_watchlist()
+
+    def _sync_realtime_market(self, *_args: object) -> None:
+        """目前頁面共用一個行情服務，離頁時停止訂閱。"""
+        view = getattr(self, "realtime_market_view", None)
+        stack = getattr(self, "workspace_stack", None)
+        workspaces = getattr(self, "workspace_widgets", {})
+        if view is None or stack is None:
+            return
+        if getattr(self, "_shutdown_close_requested", False):
+            view.pause()
+            return
+        current = stack.currentWidget()
+        if current is workspaces.get("realtime_market"):
+            view.show_watchlist()
+            return
+        workspace = getattr(self, "stock_research_workspace", None)
+        if workspace is not None and current is workspace:
+            context = workspace.report_view.context
+            if (workspace.content_stack.currentWidget() is workspace.general_report_page
+                    and workspace.report_tabs.currentWidget() is workspace.report_view
+                    and context is not None
+                    and context.source_kind in {"explicit_latest_stock_research", "watchlist_current_stock_research"}
+                    and context.stock_code):
+                view.show_stock(context.stock_code)
+                return
+        view.pause()
+
     def _offer_personal_h20_product(self, report: object) -> None:
         """一般報告不自動複製大型保存來源；明選 H20 保存來源仍依原契約核驗。"""
         workspace = getattr(self, "stock_research_workspace", None)
@@ -3802,8 +3863,10 @@ class MainWindow(QMainWindow):
         )
         store = getattr(self, "research_session_store", None)
         if store is not None:
-            snap = store.current_snapshot() if callable(getattr(store, "current_snapshot", None)) else getattr(store, "_snapshot", None)
-            if snap is None or snap.active_symbol != code or not snap.active_stock_name:
+            getter = getattr(store, "get_snapshot", None)
+            snap = getter() if callable(getter) else getattr(store, "_snapshot", None)
+            current_context = getattr(snap, "stock_context", None)
+            if snap is None or snap.active_symbol != code or current_context is None:
                 store.set_stock_context(
                     ResearchStockContextDTO(
                         stock_code=code,
@@ -3812,6 +3875,8 @@ class MainWindow(QMainWindow):
                     ),
                     source="stock_workspace",
                 )
+            elif not current_context.stock_name and name:
+                store.set_stock_context(dataclass_replace(current_context, stock_name=name), source="stock_workspace")
         landing = getattr(self, "stock_lookup_landing", None)
         if landing is None or not hasattr(landing, "record_recent_query"):
             return
@@ -4518,6 +4583,13 @@ class MainWindow(QMainWindow):
             f"排名 manifest identity／SHA-256：{rank.rank_snapshot_id}／{rank.source_hash}\n"
             f"父快照 identity／SHA-256：{rank.parent_snapshot_id}／{rank.parent_snapshot_hash}"
         )
+
+    def _open_current_stock_quote(self, value: object) -> None:
+        context = self._coerce_stock_research_context(value)
+        if context is not None:
+            self._open_latest_bookmark_research(dataclass_replace(
+                context, source_kind="explicit_latest_stock_research",
+            ))
 
     def _open_latest_bookmark_research(self, value: object) -> None:
         context = self._coerce_stock_research_context(value)
@@ -5339,6 +5411,9 @@ class MainWindow(QMainWindow):
         first_request = not getattr(self, "_shutdown_close_requested", False)
         if first_request:
             self._shutdown_close_requested = True
+            realtime_view = getattr(self, "realtime_market_view", None)
+            if realtime_view is not None:
+                realtime_view.shutdown()
             self._shutdown_close_started_monotonic = time.monotonic()
             self._shutdown_close_last_blockers = ()
             self._shutdown_close_last_diagnostic_monotonic = None

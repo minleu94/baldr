@@ -19,6 +19,7 @@ chart_assets = (
     'ui_qt/assets/lightweight-charts.LICENSE',
     'ui_qt/assets/lightweight-charts.NOTICE',
     'ui_qt/widgets/lightweight_stock_chart.html',
+    'ui_qt/widgets/realtime_minute_chart.html',
 )
 for relative_path in chart_assets:
     source_path = root / relative_path
@@ -81,11 +82,12 @@ for path in (root / 'scripts').rglob('*'):
         datas.append((str(path), str(path.parent.relative_to(root))))
         if path.suffix == '.py':
             hidden.append('.'.join(path.relative_to(root).with_suffix('').parts))
-for package in ('sklearn', 'scipy', 'talib'):
+for package in ('sklearn', 'scipy', 'talib', 'fubon_neo', 'fugle_marketdata'):
     hidden += collect_submodules(package, filter=lambda name: not any(part in ('tests', 'testing') for part in name.split('.')))
+hidden += ['keyring.backends.Windows', 'keyring.backends.chainer']
 for package in ('sklearn', 'talib', 'matplotlib'):
     datas += collect_data_files(package)
-for package in ('scikit-learn', 'TA-Lib', 'joblib'):
+for package in ('scikit-learn', 'TA-Lib', 'joblib', 'keyring'):
     datas += copy_metadata(package)
 a = Analysis([str(root / 'baldr_launcher.py')], pathex=[str(root)], binaries=[], datas=datas,
              hiddenimports=hidden, hookspath=[], runtime_hooks=[], excludes=['PyQt5', 'PyQt6', 'PySide2', 'pytest', 'IPython', 'jupyter', 'notebook'], noarchive=False)

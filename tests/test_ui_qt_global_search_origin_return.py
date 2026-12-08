@@ -95,7 +95,8 @@ def test_general_global_search_returns_to_exact_origin_route(app: QApplication, 
     assert shell.route_id == origin
     assert shell._detail_origin == origin
     assert host.left_navigation.current_key == original_nav_key
-    assert not shell.return_button.isHidden()
+    # 一般個股研究的返回按鈕位於工作區標題，shell 只為舊版時間軸顯示按鈕。
+    assert shell.return_button.isHidden()
 
     shell.return_to_source()
 

@@ -1,0 +1,70 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self' qrc: data:; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; connect-src 'none'; object-src 'none'; frame-src 'none'; base-uri 'none'">
+  <style>
+    * { box-sizing: border-box; }
+    html, body { margin: 0; width: 100%; height: 100%; overflow: hidden; background: #101722; color: #a8b3c2; font-family: "Microsoft JhengHei UI", "Segoe UI", "Noto Sans TC", sans-serif; }
+    body { display: flex; flex-direction: column; }
+    #chart { width: 100%; flex: 1 1 auto; min-height: 0; }
+    #attribution { flex: 0 0 22px; line-height: 22px; text-align: right; padding: 0 8px; font-size: 11px; color: #909aaa; }
+  </style>
+  <script src="../assets/lightweight-charts.standalone.production.js"></script>
+</head>
+<body>
+  <div id="chart" aria-label="富邦一分鐘 K 線與成交量"></div>
+  <div id="attribution">Powered by TradingView Lightweight Charts™</div>
+  <script>
+    "use strict";
+    const library = window.LightweightCharts;
+    const formatTime = (seconds) => new Intl.DateTimeFormat("zh-TW", {
+      timeZone: "Asia/Taipei", hour: "2-digit", minute: "2-digit", hour12: false,
+    }).format(new Date(seconds * 1000));
+    let chart;
+    let candles;
+    let area;
+    let volume;
+    try {
+      chart = library.createChart(document.getElementById("chart"), {
+        autoSize: true,
+        layout: { background: { color: "#101722" }, textColor: "#a8b3c2", attributionLogo: true },
+        grid: { vertLines: { color: "#1f2937" }, horzLines: { color: "#1f2937" } },
+        rightPriceScale: { borderColor: "#2a3548" },
+        timeScale: { borderColor: "#2a3548", timeVisible: true, tickMarkFormatter: formatTime },
+        localization: { timeFormatter: formatTime },
+      });
+      candles = chart.addSeries(library.CandlestickSeries, {
+        upColor: "#ef4444", downColor: "#22c55e", borderVisible: false,
+        wickUpColor: "#ef4444", wickDownColor: "#22c55e",
+      });
+      area = chart.addSeries(library.AreaSeries, {
+        lineColor: "#4fb7e5", topColor: "rgba(79,183,229,.35)", bottomColor: "rgba(79,183,229,.02)",
+        lineWidth: 2, visible: false,
+      });
+      volume = chart.addSeries(library.HistogramSeries, {
+        priceFormat: { type: "volume" }, priceScaleId: "volume", lastValueVisible: false,
+      });
+      chart.priceScale("volume").applyOptions({ scaleMargins: { top: 0.8, bottom: 0 } });
+      window.baldrMinuteData = (rows, reset, chartType) => {
+        const isArea = chartType === "area";
+        candles.applyOptions({ visible: !isArea });
+        area.applyOptions({ visible: isArea });
+        candles.setData(rows.map(({time, open, high, low, close}) => ({time, open, high, low, close})));
+        area.setData(rows.map(({time, close}) => ({time, value: close})));
+        volume.setData(rows.filter(row => row.volume !== null).map(row => ({
+          time: row.time, value: row.volume,
+          color: row.close >= row.open ? "rgba(239,68,68,.45)" : "rgba(34,197,94,.45)",
+        })));
+        if (reset && rows.length) {
+          chart.timeScale().setVisibleLogicalRange({from: -1, to: rows.length});
+        }
+        return true;
+      };
+      document.documentElement.dataset.state = "ready";
+    } catch (error) {
+      document.documentElement.dataset.state = "failed";
+    }
+  </script>
+</body>
+</html>

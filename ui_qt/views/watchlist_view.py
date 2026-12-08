@@ -35,7 +35,7 @@ from PySide6.QtWidgets import (
     QListWidgetItem, QHeaderView, QMenu, QAbstractItemView,
     QGroupBox, QFrame, QSplitter, QSizePolicy, QInputDialog, QProgressBar, QToolButton
 )
-from PySide6.QtCore import Qt, Signal, Slot
+from PySide6.QtCore import QSignalBlocker, Qt, Signal, Slot
 from PySide6.QtGui import QFont, QAction
 import pandas as pd
 import logging
@@ -150,6 +150,7 @@ class WatchlistView(QWidget):
     
     # 信號：當觀察清單更新時發出
     watchlistUpdated = Signal()
+    watchlistGroupChanged = Signal(str)
     # 表格模型完成載入或降級替換後發出，供唯讀 UI adapter 重新接線。
     watchlistLoaded = Signal()
     sendToBacktestRequested = Signal(dict)
@@ -216,6 +217,9 @@ class WatchlistView(QWidget):
         self._candidate_review_filter = "all"
         self._candidate_section_filter: Callable[[Any], bool] | None = None
         self._product_list_section: str | None = None
+        self._active_watchlist_id: str = "default"
+        self._known_watchlist_ids = {"default"}
+        self._watchlist_groups_readable = True
         
         logger.info("[WatchlistView] 開始設置 UI...")
         self._setup_ui()
@@ -961,7 +965,55 @@ class WatchlistView(QWidget):
         main_splitter.setStretchFactor(2, 2)
         main_splitter.setSizes([640, 340, 260])
 
-        main_layout.addWidget(main_splitter)
+        self.group_sidebar = QFrame()
+        self.group_sidebar.setObjectName("watchlistGroupSidebar")
+        self.group_sidebar.setFixedWidth(176)
+        self.group_sidebar.setStyleSheet(
+            f"QFrame#watchlistGroupSidebar {{ background: {MIDNIGHT_ANALYST.surface_2}; "
+            f"border: 1px solid {MIDNIGHT_ANALYST.border}; border-radius: {MIDNIGHT_ANALYST.radius_panel}px; }}"
+        )
+        group_sidebar_layout = QVBoxLayout(self.group_sidebar)
+        group_sidebar_layout.setContentsMargins(8, 8, 8, 8)
+        group_sidebar_layout.setSpacing(6)
+        group_sidebar_title = QLabel("自選清單組別", self.group_sidebar)
+        group_sidebar_title.setStyleSheet(
+            f"color: {MIDNIGHT_ANALYST.text_primary}; font-weight: 700; font-size: 9.5pt;"
+        )
+        group_sidebar_layout.addWidget(group_sidebar_title)
+        group_sidebar_hint = QLabel("最多 5 組・純自選每組 50 檔", self.group_sidebar)
+        group_sidebar_hint.setWordWrap(True)
+        group_sidebar_hint.setStyleSheet(
+            f"color: {MIDNIGHT_ANALYST.text_secondary}; font-size: 8.5pt;"
+        )
+        group_sidebar_layout.addWidget(group_sidebar_hint)
+        self.group_list_widget = QListWidget(self.group_sidebar)
+        self.group_list_widget.setObjectName("watchlistGroupList")
+        self.group_list_widget.setAccessibleName("自選清單組別列表")
+        self.group_list_widget.setMaximumHeight(180)
+        self.group_list_widget.currentRowChanged.connect(self._on_group_sidebar_changed)
+        group_sidebar_layout.addWidget(self.group_list_widget)
+        group_btn_row = QHBoxLayout()
+        group_btn_row.setSpacing(4)
+        self.sidebar_add_group_btn = QPushButton("+ 新建", self.group_sidebar)
+        self.sidebar_add_group_btn.setStyleSheet("padding: 3px 6px; min-height: 24px; font-size: 8.5pt;")
+        self.sidebar_add_group_btn.clicked.connect(self._create_watchlist_group)
+        group_btn_row.addWidget(self.sidebar_add_group_btn, 1)
+        self.sidebar_delete_group_btn = QPushButton("刪除", self.group_sidebar)
+        self.sidebar_delete_group_btn.setStyleSheet("padding: 3px 6px; min-height: 24px; font-size: 8.5pt;")
+        self.sidebar_delete_group_btn.clicked.connect(self._delete_watchlist_group)
+        group_btn_row.addWidget(self.sidebar_delete_group_btn, 1)
+        group_sidebar_layout.addLayout(group_btn_row)
+        group_sidebar_layout.addStretch(1)
+        self.group_sidebar.hide()
+
+        self._body_container = QWidget()
+        self._body_container.setObjectName("watchlistBodyContainer")
+        body_row = QHBoxLayout(self._body_container)
+        body_row.setContentsMargins(0, 0, 0, 0)
+        body_row.setSpacing(8)
+        body_row.addWidget(self.group_sidebar)
+        body_row.addWidget(main_splitter, 1)
+        main_layout.addWidget(self._body_container)
         self._apply_responsive_layout()
 
     def _toggle_page_details_drawer(self, expanded: bool) -> None:
@@ -1515,9 +1567,9 @@ class WatchlistView(QWidget):
         if page_layout is not None and isinstance(drawer_layout, QVBoxLayout):
             page_layout.removeItem(self._storage_status_layout)
             drawer_layout.addLayout(self._storage_status_layout)
-        candidate_layout.insertWidget(
-            candidate_layout.indexOf(self.stocks_table), self.review_distribution_group
-        )
+        candidate_layout.removeWidget(self.watchlist_visual_strip)
+        candidate_layout.addWidget(self.watchlist_visual_strip)
+        self.stocks_table.setMinimumHeight(260)
         preview_layout = self.selected_stock_preview_card.layout()
         assert isinstance(preview_layout, QVBoxLayout)
         preview_layout.setContentsMargins(10, 10, 10, 10)
@@ -1589,11 +1641,129 @@ class WatchlistView(QWidget):
             and section in ("pure_self", "candidates", "research_bookmarks")
         )
         self.review_distribution_group.setVisible(section == "candidates")
+        self.group_sidebar.setVisible(section in ("pure_self", "candidates", "research_bookmarks"))
+        if section in ("pure_self", "candidates", "research_bookmarks"):
+            self._refresh_group_sidebar()
         self.watchlist_ops_group.setVisible(section in ("candidates", "pure_self", "research_bookmarks"))
         self.add_btn.setVisible(section in ("candidates", "pure_self"))
         self.candidate_ops_button.setVisible(section in ("candidates", "pure_self"))
         self.observation_group.setVisible(section in ("candidates", "pure_self", "research_bookmarks"))
         self._set_candidate_review_filter("all")
+
+    def refresh_from_external(self, group_id: str | None = None) -> None:
+        """從即時看盤同步組別與名單內容。"""
+        if group_id:
+            self._active_watchlist_id = group_id
+        self._refresh_group_sidebar()
+        self._load_watchlist()
+
+    def _refresh_group_sidebar(self) -> None:
+        lister = getattr(self.watchlist_service, "list_watchlists", None)
+        groups: list[tuple[str, str, int]] = []
+        if callable(lister):
+            try:
+                for row in lister() or ():
+                    if not isinstance(row, dict):
+                        continue
+                    gid = str(row.get("watchlist_id") or "").strip()
+                    name = str(row.get("name") or gid).strip()
+                    count = int(row.get("item_count") or 0)
+                    if gid:
+                        groups.append((gid, name, count))
+            except Exception:
+                self._watchlist_groups_readable = False
+                self.sidebar_add_group_btn.setEnabled(False)
+                self.sidebar_delete_group_btn.setEnabled(False)
+                self._set_status_label("無法讀取自選組別；保留目前選擇。", level="warning")
+                return
+        if not groups:
+            groups = [("default", "預設觀察清單", 0)]
+        if not any(group[0] == "default" for group in groups):
+            groups.insert(0, ("default", "預設觀察清單", 0))
+        self._watchlist_groups_readable = True
+        self._known_watchlist_ids = {group[0] for group in groups}
+        if self._active_watchlist_id not in {g[0] for g in groups}:
+            groups.append((self._active_watchlist_id, "目前組別不可讀取", 0))
+        with QSignalBlocker(self.group_list_widget):
+            self.group_list_widget.clear()
+            selected_row = 0
+            for idx, (gid, name, count) in enumerate(groups):
+                item = QListWidgetItem(f"{name} ({count} 筆)")
+                item.setData(Qt.UserRole, gid)
+                self.group_list_widget.addItem(item)
+                if gid == self._active_watchlist_id:
+                    selected_row = idx
+            self.group_list_widget.setCurrentRow(selected_row)
+        has_creator = callable(getattr(self.watchlist_service, "create_watchlist", None))
+        has_deleter = callable(getattr(self.watchlist_service, "delete_watchlist", None))
+        self.sidebar_add_group_btn.setEnabled(has_creator and len(groups) < 5)
+        self.sidebar_delete_group_btn.setEnabled(
+            has_deleter and self._active_watchlist_id != "default" and self._group_is_available()
+        )
+
+    def _group_is_available(self) -> bool:
+        return self._watchlist_groups_readable and self._active_watchlist_id in self._known_watchlist_ids
+
+    def _on_group_sidebar_changed(self, row: int) -> None:
+        if row < 0:
+            return
+        item = self.group_list_widget.item(row)
+        if item is None:
+            return
+        gid = str(item.data(Qt.UserRole) or "default")
+        if gid == self._active_watchlist_id:
+            return
+        self._active_watchlist_id = gid
+        self._refresh_group_sidebar()
+        self._load_watchlist()
+        self.watchlistGroupChanged.emit(gid)
+
+    def _create_watchlist_group(self) -> None:
+        creator = getattr(self.watchlist_service, "create_watchlist", None)
+        if not callable(creator) or not self._watchlist_groups_readable or len(self._known_watchlist_ids) >= 5:
+            return
+        name, ok = QInputDialog.getText(self, "新建自選組別", "請輸入自選清單名稱（最多 5 組）：")
+        name = name.strip()
+        if not ok or not name:
+            return
+        try:
+            new_id = str(creator(name))
+        except Exception as exc:
+            QMessageBox.warning(self, "新建組別失敗", str(exc))
+            return
+        self._active_watchlist_id = new_id
+        self._refresh_group_sidebar()
+        self._load_watchlist()
+        self.watchlistUpdated.emit()
+
+    def _delete_watchlist_group(self) -> None:
+        deleter = getattr(self.watchlist_service, "delete_watchlist", None)
+        group_id = self._active_watchlist_id
+        if not callable(deleter) or group_id == "default" or not self._group_is_available():
+            return
+        reply = QMessageBox.question(
+            self,
+            "刪除自選組別",
+            "確定刪除此自選清單組別？",
+            QMessageBox.Yes | QMessageBox.No,
+            QMessageBox.No,
+        )
+        if reply != QMessageBox.Yes:
+            return
+        if group_id != self._active_watchlist_id:
+            self._set_status_label("組別已變更；未刪除組別。", level="warning")
+            return
+        try:
+            if not deleter(group_id):
+                self._set_status_label("組別未刪除，請重新整理後確認。", level="warning")
+                return
+        except Exception as exc:
+            QMessageBox.warning(self, "刪除組別失敗", str(exc))
+            return
+        self._active_watchlist_id = "default"
+        self._refresh_group_sidebar()
+        self._load_watchlist()
+        self.watchlistUpdated.emit()
 
     def _render_review_filter_counts(self, counts: dict[str, int], total: int) -> None:
         for state, count in counts.items():
@@ -1795,15 +1965,30 @@ class WatchlistView(QWidget):
         """只在服務明確提供 typed reopen API 時刷新完整母體收藏。"""
 
         service_type = type(self.watchlist_service)
+        controls = (self.technical_bookmark_controls, self.price_bookmark_controls,
+                    self.personal_h20_bookmark_controls)
+        if not self._group_is_available():
+            for control in controls:
+                if control is not None:
+                    control.cancel()
+                    control.bookmarks.clear()
+                    control.setEnabled(False)
+            return
+        for control in controls:
+            if control is not None:
+                control.setEnabled(True)
         supports_typed_reopen = callable(
             getattr(service_type, "get_technical_universe_research_bookmark_state", None)
         )
+        self.technical_bookmark_controls.set_watchlist_id(self._active_watchlist_id)
+        self.price_bookmark_controls.set_watchlist_id(self._active_watchlist_id)
         if supports_typed_reopen:
             self.technical_bookmark_controls.refresh_bookmarks()
         if callable(getattr(service_type, "get_research_bookmark", None)):
             self.price_bookmark_controls.refresh_bookmarks()
         h20_controls = self.personal_h20_bookmark_controls
         if h20_controls is not None:
+            h20_controls.set_watchlist_id(self._active_watchlist_id)
             h20_controls.refresh_bookmarks()
 
     def configure_personal_h20_bookmarks(
@@ -1905,8 +2090,24 @@ class WatchlistView(QWidget):
         self._set_status_label("載入中…", level="info")
         self._apply_candidate_search()
 
-    def _read_watchlist_source(self) -> dict[str, object]:
+    @staticmethod
+    def _watchlist_group_kwargs(group_id: str) -> dict[str, str]:
+        """非預設組必須明示身份，不能在舊介面失敗時退回預設組。"""
+        return {} if group_id == "default" else {"watchlist_id": group_id}
+
+    def _read_watchlist_source(self, group_id: str | None = None) -> dict[str, object]:
         """只讀候選快照及顯示名稱；可由背景執行緒呼叫，不碰 Qt widget。"""
+
+        group_id = group_id if group_id is not None else self._active_watchlist_id
+        if not self._watchlist_groups_readable or group_id not in self._known_watchlist_ids:
+            return {
+                "snapshot_method_available": True,
+                "review_snapshot": WatchlistReviewSnapshot(
+                    status="unavailable", revision=None, error_code="watchlist_group_unavailable"
+                ),
+                "stocks": [], "display_names": {}, "watchlist_id": group_id,
+            }
+        group_kwargs = self._watchlist_group_kwargs(group_id)
 
         snapshot_method_available = any(
             "get_review_snapshot" in base.__dict__
@@ -1927,7 +2128,7 @@ class WatchlistView(QWidget):
             review_snapshot = None
             if callable(snapshot_reader):
                 try:
-                    candidate_snapshot = snapshot_reader()
+                    candidate_snapshot = snapshot_reader(**group_kwargs)
                     if type(candidate_snapshot) is WatchlistReviewSnapshot:
                         review_snapshot = candidate_snapshot
                 except Exception as exc:
@@ -1941,6 +2142,7 @@ class WatchlistView(QWidget):
                     "review_snapshot": None,
                     "stocks": [],
                     "display_names": display_names,
+                    "watchlist_id": group_id,
                 }
             stock_codes = [
                 row.stock_code
@@ -1953,7 +2155,7 @@ class WatchlistView(QWidget):
                 "查看狀態分布不可用。"
             )
             review_snapshot = None
-            stocks = self.watchlist_service.get_stocks()
+            stocks = self.watchlist_service.get_stocks(**group_kwargs)
             stock_codes = [
                 str(row.get("stock_code", "")).strip()
                 for row in (stocks or [])
@@ -1973,8 +2175,9 @@ class WatchlistView(QWidget):
         return {
             "snapshot_method_available": snapshot_method_available,
             "review_snapshot": review_snapshot,
-            "stocks": stocks if not snapshot_method_available else [],
+            "stocks": stocks,
             "display_names": display_names,
+            "watchlist_id": group_id,
         }
 
     def _start_watchlist_async_load(self) -> None:
@@ -1983,11 +2186,12 @@ class WatchlistView(QWidget):
             previous.cancel(cooperative=True, wait=False)
         self._watchlist_load_generation += 1
         generation = self._watchlist_load_generation
+        group_id = self._active_watchlist_id
         self._prepare_watchlist_load()
 
         def read_source() -> tuple[int, bool, object]:
             try:
-                return generation, True, self._read_watchlist_source()
+                return generation, True, self._read_watchlist_source(group_id)
             except Exception as exc:
                 return generation, False, exc
 
@@ -2053,6 +2257,9 @@ class WatchlistView(QWidget):
                 if isinstance(_read_result, dict)
                 else self._read_watchlist_source()
             )
+            source_group = read_result.get("watchlist_id")
+            if source_group is not None and source_group != self._active_watchlist_id:
+                return
             snapshot_method_available = bool(
                 read_result.get("snapshot_method_available", False)
             )
@@ -2213,7 +2420,10 @@ class WatchlistView(QWidget):
                 self._watchlist_load_succeeded = False
                 self.stats_label.setText("候選列／不同代號數未知（載入失敗）")
                 self._set_status_label(
-                    "查看狀態快照不可用；沒有沿用舊候選內容。", level="error"
+                    "目前組別不可讀取；未改讀其他組別。"
+                    if not self._group_is_available()
+                    else "查看狀態快照不可用；沒有沿用舊候選內容。",
+                    level="error",
                 )
                 self._set_watchlist_focus_summary(
                     count=None, message="候選清單快照不可用，請重新整理。"
@@ -2314,7 +2524,11 @@ class WatchlistView(QWidget):
 
     def _send_to_research_lab(self) -> None:
         """將目前觀察清單送到策略回測的批次模式。"""
-        stock_codes = [str(code).strip() for code in self.watchlist_service.get_stock_codes() if str(code).strip()]
+        try:
+            stock_codes = [str(code).strip() for code in self.get_stock_codes() if str(code).strip()]
+        except Exception as error:
+            self._set_status_label(f"無法讀取目前組別；未送出批次：{error}", level="warning")
+            return
         if not stock_codes:
             QMessageBox.warning(self, "提示", "候選池目前沒有股票，無法送 Research Lab 批次回測。")
             self._update_research_lab_button_state(0)
@@ -2339,6 +2553,10 @@ class WatchlistView(QWidget):
     
     def _show_add_dialog(self):
         """顯示新增股票對話框"""
+        if not self._group_is_available():
+            self._set_status_label("目前組別無法核對；未新增股票。", level="warning")
+            return
+        group_id = self._active_watchlist_id
         dialog = QDialog(self)
         dialog.setWindowTitle("新增股票到候選池")
         dialog.setMinimumWidth(400)
@@ -2376,6 +2594,9 @@ class WatchlistView(QWidget):
         layout.addWidget(buttons)
         
         if dialog.exec() == QDialog.Accepted:
+            if group_id != self._active_watchlist_id:
+                self._set_status_label("組別已變更；未新增股票。", level="warning")
+                return
             stock_code = code_input.text().strip()
             stock_name = name_input.text().strip()
             
@@ -2396,17 +2617,30 @@ class WatchlistView(QWidget):
             
             # 新增股票
             try:
-                added_count = self.watchlist_service.add_stocks(
-                    stocks=[{
-                        'stock_code': stock_code,
-                        'stock_name': stock_name,
-                        'notes': notes_input.toPlainText().strip()
+                group_kwargs = self._watchlist_group_kwargs(group_id)
+                rows = self.watchlist_service.get_stocks(**group_kwargs)
+                manual_codes = {
+                    str(row.get("stock_code") or "").strip().upper()
+                    for row in rows if isinstance(row, Mapping)
+                    and row.get("source") == "manual" and not row.get("research_bookmark")
+                }
+                if len(manual_codes) >= 50 and stock_code.upper() not in manual_codes:
+                    QMessageBox.warning(self, "自選已滿", "此組純自選已達 50 檔，請切換或新建組別。")
+                    return
+                add_kwargs: dict[str, object] = {
+                    "stocks": [{
+                        "stock_code": stock_code,
+                        "stock_name": stock_name,
+                        "notes": notes_input.toPlainText().strip(),
                     }],
-                    source='manual'
-                )
+                    "source": "manual",
+                }
+                add_kwargs.update(group_kwargs)
+                added_count = self.watchlist_service.add_stocks(**add_kwargs)
                 
                 if added_count > 0:
                     QMessageBox.information(self, "成功", f"已新增 {added_count} 檔股票到候選池")
+                    self._refresh_group_sidebar()
                     self._load_watchlist()
                     self.watchlistUpdated.emit()
                 else:
@@ -2429,6 +2663,10 @@ class WatchlistView(QWidget):
     
     def _remove_selected(self):
         """移除選中的股票"""
+        if not self._group_is_available():
+            self._set_status_label("目前組別無法核對；未移除任何列。", level="warning")
+            return
+        group_id = self._active_watchlist_id
         selection = self.stocks_table.selectionModel().selectedRows()
         if not selection or not self.stocks_model:
             QMessageBox.warning(self, "提示", "請先選擇要移除的股票")
@@ -2442,6 +2680,11 @@ class WatchlistView(QWidget):
             for _, row in frame.iterrows()
             if self._row_declares_research_bookmark(row)
         }
+        row_counts: dict[str, int] = {}
+        for _, candidate in frame.iterrows():
+            candidate_code = str(candidate.get("證券代號", "") or "").strip()
+            if candidate_code:
+                row_counts[candidate_code] = row_counts.get(candidate_code, 0) + 1
         for index in selection:
             if index.row() < 0 or index.row() >= len(frame):
                 continue
@@ -2490,7 +2733,8 @@ class WatchlistView(QWidget):
         precise_item_remover = getattr(
             self.watchlist_service, "remove_watchlist_item", None
         )
-        if any(code in bookmarked_codes for code, _, _ in legacy_rows) and not callable(
+        if any(code in bookmarked_codes or row_counts.get(code, 0) > 1
+               for code, _, _ in legacy_rows) and not callable(
             precise_item_remover
         ):
             self._set_status_label(
@@ -2510,14 +2754,18 @@ class WatchlistView(QWidget):
         )
         if reply != QMessageBox.StandardButton.Yes:
             return
+        if group_id != self._active_watchlist_id:
+            self._set_status_label("組別已變更；未移除任何列。", level="warning")
+            return
 
         try:
+            group_kwargs = self._watchlist_group_kwargs(group_id)
             removed_items = 0
             remove_bookmark = getattr(
                 self.watchlist_service, "remove_research_bookmark", None
             )
             for bookmark_id in bookmark_ids:
-                result = remove_bookmark(bookmark_id)
+                result = remove_bookmark(bookmark_id, **group_kwargs)
                 status = str(getattr(result, "status", "") or "")
                 if status in {"removed", "deleted", "success", "ok"} or bool(
                     getattr(result, "removed", False)
@@ -2528,18 +2776,19 @@ class WatchlistView(QWidget):
                         self._research_bookmark_restore_tokens.append(restore_token)
             generic_codes: list[str] = []
             for stock_code, source_id, expected_source in legacy_rows:
-                if stock_code not in bookmarked_codes:
+                if stock_code not in bookmarked_codes and row_counts.get(stock_code, 0) <= 1:
                     generic_codes.append(stock_code)
                     continue
                 result = precise_item_remover(
                     stock_code,
                     source_id,
                     expected_source,
+                    **group_kwargs,
                 )
                 if str(getattr(result, "status", "") or "") == "removed":
                     removed_items += 1
             if generic_codes:
-                removed_items += int(self.watchlist_service.remove_stocks(generic_codes))
+                removed_items += int(self.watchlist_service.remove_stocks(generic_codes, **group_kwargs))
             self.restore_research_bookmark_btn.setEnabled(
                 bool(self._research_bookmark_restore_tokens)
             )
@@ -2548,6 +2797,7 @@ class WatchlistView(QWidget):
             )
             if removed_items > 0:
                 QMessageBox.information(self, "成功", f"已精確移除 {removed_items} 個項目")
+                self._refresh_group_sidebar()
                 self._load_watchlist()
                 self.watchlistUpdated.emit()
             else:
@@ -2556,6 +2806,9 @@ class WatchlistView(QWidget):
             QMessageBox.critical(self, "錯誤", f"移除股票失敗：\n{str(e)}")
 
     def _restore_last_research_bookmark(self) -> bool:
+        if not self._group_is_available():
+            self._set_status_label("目前組別無法核對；未還原收藏。", level="warning")
+            return False
         if not self._research_bookmark_restore_tokens:
             return False
         restore = getattr(self.watchlist_service, "restore_research_bookmark", None)
@@ -2563,8 +2816,12 @@ class WatchlistView(QWidget):
             self._set_status_label("觀察清單服務不支援還原研究書籤。", level="error")
             return False
         token = self._research_bookmark_restore_tokens[-1]
+        token_group = getattr(token, "watchlist_id", self._active_watchlist_id)
+        if token_group != self._active_watchlist_id:
+            self._set_status_label("請先切回原組別，再還原研究書籤。", level="warning")
+            return False
         try:
-            result = restore(token)
+            result = restore(token, **self._watchlist_group_kwargs(self._active_watchlist_id))
         except Exception as error:
             self._set_status_label(f"研究書籤還原失敗：{error}", level="error")
             return False
@@ -2589,11 +2846,16 @@ class WatchlistView(QWidget):
     
     def _clear_watchlist(self):
         """清空觀察清單"""
+        if not self._group_is_available():
+            self._set_status_label("目前組別無法核對；未清空清單。", level="warning")
+            return
+        group_id = self._active_watchlist_id
+        group_kwargs = self._watchlist_group_kwargs(group_id)
         rows: list[Mapping[str, object]] | None = None
         get_stocks = getattr(self.watchlist_service, "get_stocks", None)
         if callable(get_stocks):
             try:
-                raw_rows = list(get_stocks())
+                raw_rows = list(get_stocks(**group_kwargs))
                 if any(not isinstance(row, Mapping) for row in raw_rows):
                     raise TypeError("觀察清單列格式無效")
                 rows = [row for row in raw_rows if isinstance(row, Mapping)]
@@ -2669,6 +2931,9 @@ class WatchlistView(QWidget):
         
         if reply != QMessageBox.Yes:
             return
+        if group_id != self._active_watchlist_id:
+            self._set_status_label("組別已變更；未清空任何清單。", level="warning")
+            return
 
         if has_full_n_bookmark:
             try:
@@ -2678,7 +2943,7 @@ class WatchlistView(QWidget):
                 remove_item = getattr(self.watchlist_service, "remove_watchlist_item")
                 removed_items = 0
                 for bookmark_id in bookmark_ids:
-                    result = remove_bookmark(bookmark_id)
+                    result = remove_bookmark(bookmark_id, **group_kwargs)
                     status = str(getattr(result, "status", "") or "")
                     if status not in {"removed", "deleted", "success", "ok"} and not bool(
                         getattr(result, "removed", False)
@@ -2688,7 +2953,7 @@ class WatchlistView(QWidget):
                         )
                     removed_items += 1
                 for stock_code, source_id, source in ordinary_rows:
-                    result = remove_item(stock_code, source_id, source)
+                    result = remove_item(stock_code, source_id, source, **group_kwargs)
                     if str(getattr(result, "status", "") or "") != "removed":
                         raise RuntimeError(
                             f"一般列身份已變動或無法精確移除：{stock_code}"
@@ -2707,9 +2972,9 @@ class WatchlistView(QWidget):
         
         try:
             # 取得所有股票代號
-            stock_codes = self.watchlist_service.get_stock_codes()
+            stock_codes = self.watchlist_service.get_stock_codes(**group_kwargs)
             if stock_codes:
-                self.watchlist_service.remove_stocks(stock_codes)
+                self.watchlist_service.remove_stocks(stock_codes, **group_kwargs)
                 QMessageBox.information(self, "成功", "已清空候選池")
                 self._load_watchlist()
                 self.watchlistUpdated.emit()
@@ -2845,7 +3110,8 @@ class WatchlistView(QWidget):
             getter = getattr(self.watchlist_service, "get_review_state", None)
             if type(pins) is WatchlistReviewSourceIdentity and callable(getter):
                 try:
-                    review = getter(str(row.get("證券代號", "")), pins)
+                    review = getter(str(row.get("證券代號", "")), pins,
+                                    **self._watchlist_group_kwargs(self._active_watchlist_id))
                     if type(review) is not WatchlistReviewState or review.source_identity != pins:
                         raise ValueError("私人查看狀態來源身份不一致")
                     self.observation_reason_label.setText(
@@ -2892,6 +3158,7 @@ class WatchlistView(QWidget):
                                     pins,
                                     before_revision=review.revision - 1,
                                     after_revision=review.revision,
+                                    **self._watchlist_group_kwargs(self._active_watchlist_id),
                                 )
                                 self.observation_change_label.setText(
                                     f"較前保存變化：{change.message}"
@@ -2967,6 +3234,9 @@ class WatchlistView(QWidget):
         self._save_observation_review(review.reason, state, review)
 
     def _save_observation_review(self, reason, state, review: WatchlistReviewState) -> None:
+        if not self._group_is_available():
+            self._set_status_label("目前組別無法核對；未保存查看狀態。", level="warning")
+            return
         selected = self._selected_watchlist_row()
         if selected is None:
             self._sync_observation_buttons(enabled=False)
@@ -3001,6 +3271,7 @@ class WatchlistView(QWidget):
             saved = self.watchlist_service.save_review_state(
                 code, reason=reason, state=state, expected_revision=review.revision,
                 sourcepins=review.source_identity,
+                **self._watchlist_group_kwargs(self._active_watchlist_id),
             )
             if type(saved) is not WatchlistReviewState or saved.source_identity != review.source_identity:
                 raise ValueError("保存回應身份不一致")
@@ -3019,7 +3290,10 @@ class WatchlistView(QWidget):
                                 and self._review_snapshot.revision == saved.revision
                                 and snapshot_row is not None
                                 and snapshot_row.review_status == saved.state
-                                and self.watchlist_service.get_review_state(code, review.source_identity) == saved
+                                and self.watchlist_service.get_review_state(
+                                    code, review.source_identity,
+                                    **self._watchlist_group_kwargs(self._active_watchlist_id),
+                                ) == saved
                             )
                         else:
                             self.stocks_table.selectRow(row_index)
@@ -3478,7 +3752,8 @@ class WatchlistView(QWidget):
                 fail("沒有可核驗原排名收藏來源的資料庫路徑；已拒絕下鑽。")
                 return None
             try:
-                read_result = getter(bookmark_id, db_path=db_path)
+                read_result = getter(bookmark_id, db_path=db_path,
+                                     **self._watchlist_group_kwargs(self._active_watchlist_id))
             except Exception as error:
                 fail(f"原排名收藏讀回失敗；已拒絕下鑽：{error}")
                 return None
@@ -3517,7 +3792,7 @@ class WatchlistView(QWidget):
             fail("觀察清單服務無法讀回每日研究書籤；已拒絕下鑽。")
             return None
         try:
-            context = getter(bookmark_id)
+            context = getter(bookmark_id, **self._watchlist_group_kwargs(self._active_watchlist_id))
         except Exception as error:
             fail(f"每日研究書籤無效或不支援，已拒絕下鑽：{error}")
             return None
@@ -3733,6 +4008,9 @@ class WatchlistView(QWidget):
         return [item for item in values if isinstance(item, dict) and item.get("result_id")]
 
     def _choose_recommendation_source(self) -> None:
+        if not self._group_is_available():
+            self._set_status_label("目前組別無法核對；未連結推薦來源。", level="warning")
+            return
         selected = self._selected_watchlist_row()
         if selected is None:
             self._set_status_label("請先選取一檔 legacy 候選。", level="info")
@@ -3857,6 +4135,7 @@ class WatchlistView(QWidget):
                 code,
                 identity,
                 expected_source_id=expected_source_id,
+                **self._watchlist_group_kwargs(self._active_watchlist_id),
             )
         except Exception as error:
             self._set_status_label(f"原推薦來源綁定失敗：{error}", level="error")
@@ -4611,6 +4890,10 @@ class WatchlistView(QWidget):
             return
         
         # 轉換 DataFrame 為字典列表
+        group_checker = getattr(self, "_group_is_available", None)
+        if callable(group_checker) and not group_checker():
+            self._set_status_label("目前組別無法核對；未新增候選。", level="warning")
+            return 0
         stocks = []
         for _, row in df.iterrows():
             stock_code = row.get('證券代號') or row.get('stock_code')
@@ -4653,7 +4936,10 @@ class WatchlistView(QWidget):
         
         if stocks:
             try:
-                added_count = self.watchlist_service.add_stocks(stocks, source=source)
+                group_id = getattr(self, "_active_watchlist_id", "default")
+                added_count = self.watchlist_service.add_stocks(
+                    stocks, source=source, **WatchlistView._watchlist_group_kwargs(group_id)
+                )
                 if added_count > 0:
                     self._load_watchlist()
                     self.watchlistUpdated.emit()
@@ -4665,7 +4951,9 @@ class WatchlistView(QWidget):
     
     def get_stock_codes(self) -> List[str]:
         """取得觀察清單中的股票代號列表"""
-        return self.watchlist_service.get_stock_codes()
+        if not self._group_is_available():
+            raise RuntimeError("目前組別無法核對；不讀取其他組別")
+        return self.watchlist_service.get_stock_codes(**self._watchlist_group_kwargs(self._active_watchlist_id))
     
     # ========== 選股清單管理相關方法 ==========
     
@@ -4740,7 +5028,11 @@ class WatchlistView(QWidget):
             return
         
         # 獲取當前觀察清單的股票代號
-        stock_codes = self.watchlist_service.get_stock_codes()
+        try:
+            stock_codes = self.get_stock_codes()
+        except Exception as error:
+            self._set_status_label(f"無法讀取目前組別；未保存清單：{error}", level="warning")
+            return
         if not stock_codes:
             QMessageBox.warning(self, "提示", "候選池為空，無法保存")
             return
@@ -4785,7 +5077,11 @@ class WatchlistView(QWidget):
         return self.watchlist_service.query_stock_names(stock_codes)
 
     def _load_universe_to_watchlist(self):
-        """從選股清單載入到候選池"""
+        """從選股清單載入到目前組別的候選池。"""
+        if not self._group_is_available():
+            self._set_status_label("目前組別無法核對；未匯入候選。", level="warning")
+            return
+        group_id = self._active_watchlist_id
         if not self.universe_service:
             QMessageBox.warning(self, "錯誤", "選股清單服務未初始化")
             return
@@ -4816,6 +5112,9 @@ class WatchlistView(QWidget):
         
         if reply != QMessageBox.Yes:
             return
+        if group_id != self._active_watchlist_id:
+            self._set_status_label("組別已變更；未匯入候選。", level="warning")
+            return
         
         # 轉換為觀察清單格式，並查詢股票名稱
         stocks = []
@@ -4831,7 +5130,9 @@ class WatchlistView(QWidget):
             })
         
         try:
-            added_count = self.watchlist_service.add_stocks(stocks, source='universe')
+            added_count = self.watchlist_service.add_stocks(
+                stocks, source='universe', **self._watchlist_group_kwargs(group_id)
+            )
             if added_count > 0:
                 QMessageBox.information(self, "成功", f"已加入 {added_count} 檔股票到候選池")
                 self._load_watchlist()

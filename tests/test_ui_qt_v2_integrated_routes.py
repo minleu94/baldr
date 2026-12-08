@@ -8,7 +8,7 @@ import time
 
 import pytest
 from PySide6.QtCore import QPoint
-from PySide6.QtWidgets import QApplication, QPushButton
+from PySide6.QtWidgets import QApplication, QPushButton, QWidget
 from PySide6.QtTest import QTest
 
 from app_module.journal_service import JournalService
@@ -160,6 +160,48 @@ def _timeline_host(app, workspace, timeline_service, entry):
 def test_mainwindow_timeline_and_empty_comparison_routes(tmp_path, monkeypatch):
     """從可見子頁操作原視窗，不以替身路由或股票代號取代選取。"""
     from app_module.application_bootstrap import _PORTABLE_KEYS
+    from app_module.market_index_reference import IndexReferenceSnapshot
+    from app_module.realtime_market import MarketSnapshot
+
+    class MarketStub:
+        def __init__(self):
+            self.calls = []
+
+        def set_symbols(self, symbols, focus=""):
+            self.calls.append((list(symbols), focus))
+
+        def snapshot(self):
+            return MarketSnapshot("connected", "測試行情", {}, "", (), 0)
+
+        def retry(self):
+            pass
+
+        def close(self):
+            pass
+
+    class ChartStub(QWidget):
+        def set_candles(self, _symbol, _candles, _message=""):
+            pass
+
+    class IndexStub:
+        def start(self):
+            pass
+
+        def pause(self):
+            pass
+
+        def close(self):
+            pass
+
+        def refresh(self):
+            pass
+
+        def snapshot(self):
+            return IndexReferenceSnapshot("idle", "測試大盤", ())
+
+    monkeypatch.setattr("ui_qt.views.realtime_market_view.RealtimeMarketService", MarketStub)
+    monkeypatch.setattr("ui_qt.views.realtime_market_view.MarketIndexReferenceService", IndexStub)
+    monkeypatch.setattr("ui_qt.widgets.realtime_minute_chart.RealtimeMinuteChart", ChartStub)
 
     for name in _PORTABLE_KEYS:
         monkeypatch.delenv(name, raising=False)
@@ -286,7 +328,7 @@ def test_mainwindow_timeline_and_empty_comparison_routes(tmp_path, monkeypatch):
             assert report_view.context.stock_code == code
             assert report_view.context.source_kind == "explicit_latest_stock_research"
             deadline = time.monotonic() + 10
-            while window.stock_research_workspace.is_busy() and time.monotonic() < deadline:
+            while (window.stock_research_workspace.is_busy() or report_view._loaded_report is None) and time.monotonic() < deadline:
                 app.processEvents()
                 QTest.qWait(10)
             assert not window.stock_research_workspace.is_busy()
@@ -294,6 +336,27 @@ def test_mainwindow_timeline_and_empty_comparison_routes(tmp_path, monkeypatch):
             assert report_view._loaded_report.stock_code == code
             window.stock_research_workspace.workspace_return_button.click()
             assert window.workspace_stack.currentWidget() is landing
+
+        live = window.realtime_market_view
+        live.watchlist_service = SimpleNamespace(get_stocks=lambda: [
+            {"stock_code": "2330", "stock_name": "合成公司", "source": "manual"},
+        ])
+        shell.activate_route("realtime")
+        deadline = time.monotonic() + 10
+        while live._worker is not None and time.monotonic() < deadline:
+            app.processEvents()
+            QTest.qWait(10)
+        assert live._entries == [("2330", "合成公司")]
+        assert live.market_service.calls[-1] == (["2330"], "2330")
+        live.open_button.click()
+        app.processEvents()
+        assert window.workspace_stack.currentWidget() is window.stock_research_workspace
+        assert report_view.context.stock_code == "2330"
+        assert not window.realtime_quote_panel.isHidden()
+        assert live.market_service.calls[-1] == (["2330"], "2330")
+        window.stock_research_workspace.workspace_return_button.click()
+        assert window.workspace_stack.currentWidget() is live
+        assert shell.route_id == "realtime"
 
         window.resize(1000, 680)
         shell.activate_route("data")

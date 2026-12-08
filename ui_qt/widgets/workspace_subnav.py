@@ -56,11 +56,11 @@ class WorkspaceSubnav(QWidget):
         return self._current_route
 
     def set_routes(self, routes: Sequence[tuple[str, str]]) -> None:
-        """設定最多四個子頁，tuple 依序為 ``(route_id, label)``。"""
+        """設定最多五個子頁，tuple 依序為 ``(route_id, label)``。"""
 
         normalized = tuple(routes)
-        if len(normalized) > 4:
-            raise ValueError("工作區子頁最多只能設定四項")
+        if len(normalized) > 5:
+            raise ValueError("工作區子頁最多只能設定五項")
         route_ids = [route_id for route_id, _label in normalized]
         if any(not isinstance(route_id, str) or not route_id.strip() for route_id in route_ids):
             raise ValueError("route_id 必須是非空字串")
@@ -160,7 +160,7 @@ class WorkspaceSubnav(QWidget):
             self._layout.removeWidget(button)
             row, column = divmod(index, columns)
             self._layout.addWidget(button, row, column)
-        for column in range(5):
+        for column in range(6):
             self._layout.setColumnStretch(column, 0)
         self._layout.setColumnStretch(columns, 1)
         self.updateGeometry()
@@ -186,7 +186,7 @@ class WorkspaceSubnav(QWidget):
             item = self._layout.takeAt(0)
             if item.widget() is not None:
                 self._layout.removeWidget(item.widget())
-        for column in range(5):
+        for column in range(6):
             self._layout.setColumnStretch(column, 0)
         self._column_count = 0
 

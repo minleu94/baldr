@@ -456,6 +456,22 @@ class PersonalH20BookmarkControls(QWidget):
         self.cancel_button.clicked.connect(self.cancel)
         self._refresh_controls()
 
+    def set_watchlist_id(self, watchlist_id: str) -> None:
+        """切組時取消舊讀取；已送出的原組寫入仍自然完成。"""
+        if watchlist_id == self.watchlist_id:
+            return
+        self.watchlist_id = watchlist_id
+        self._restore_selection_id = ""
+        self._has_loaded_list = False
+        if self._operation != "remove":
+            self._generation += 1
+            if self._worker is not None:
+                self._worker.cancel(cooperative=True, wait=False)
+        self.bookmarks.clear()
+        self.diagnostic_text.clear()
+        self.status_label.setText("已切換組別；正在重新核對 H20 收藏。")
+        self._refresh_controls()
+
     def refresh_bookmarks(self) -> None:
         """背景列出 H20 typed 收藏；失敗時保留上一份可見列表。"""
 
@@ -531,15 +547,19 @@ class PersonalH20BookmarkControls(QWidget):
             self.diagnostic_text.setPlainText(entry.error_detail or entry.error_code)
             self._refresh_controls()
             return
+        group_id = self.watchlist_id
         if not self._confirm_remove(entry):
             self.status_label.setText("已取消移除；收藏與來源資料均未變更。")
+            return
+        if self.watchlist_id != group_id or self._current_entry() is not entry:
+            self.status_label.setText("組別或選取已變更；未移除收藏。")
             return
 
         worker = TaskWorker(
             _remove_personal_h20_bookmark,
             self.watchlist_service,
             entry.bookmark_id,
-            self.watchlist_id,
+            group_id,
         )
         self._refresh_pending = True
         self._start_worker(worker, "remove")

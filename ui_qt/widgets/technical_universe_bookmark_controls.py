@@ -222,6 +222,18 @@ class DailyMarketTechnicalUniverseV4BookmarkControls(QWidget):
         self.cancel_button.clicked.connect(self.cancel)
         self._refresh_controls()
 
+    def set_watchlist_id(self, watchlist_id: str) -> None:
+        """切組時使舊組的背景讀取失效，避免顯示或開啟錯誤來源。"""
+        if watchlist_id == self.watchlist_id:
+            return
+        self.watchlist_id = watchlist_id
+        self._generation += 1
+        self.bookmarks.clear()
+        if self._worker is not None:
+            self._worker.cancel(cooperative=True, wait=False)
+        self.status_label.setText("已切換組別；正在重新核對收藏。")
+        self._refresh_controls()
+
     def refresh_bookmarks(self) -> None:
         """背景讀取公開觀察清單列並更新完整母體收藏選項。"""
 

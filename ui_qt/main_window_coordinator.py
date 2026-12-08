@@ -68,6 +68,7 @@ class ProductRoute:
 PRODUCT_ROUTES = (
     ProductRoute("overview", "workbench", "今日總覽", "workbench"),
     ProductRoute("market", "explore", "市場分析", "market_explore"),
+    ProductRoute("realtime", "explore", "即時看盤", "realtime_market"),
     ProductRoute("themes", "explore", "產業與題材", "market_explore"),
     ProductRoute("screener", "explore", "綜合選股", "recommendation"),
     ProductRoute("lookup", "explore", "個股查詢", "stock_lookup"),
@@ -91,6 +92,7 @@ LEGACY_DEFAULT_ROUTES = {
     "watchlist": "lists", "portfolio": "positions",
     "update": "data", "runtime": "operations", "stock_research": "lookup",
     "stock_lookup": "lookup",
+    "realtime_market": "realtime",
     "strategy_library": "strategies", "research_timeline": "journal", "storage": "storage",
 }
 

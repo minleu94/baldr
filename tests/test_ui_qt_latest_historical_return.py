@@ -106,6 +106,19 @@ def test_latest_bookmark_opens_fresh_context_and_keeps_exact_history_frame() -> 
     assert frame.latest_context == latest
 
 
+def test_current_quote_preserves_saved_report_return_frame() -> None:
+    host, token, entry, _ = _historical_host()
+    host._open_latest_bookmark_research = MethodType(MainWindow._open_latest_bookmark_research, host)
+    original = _context()
+    MainWindow._open_current_stock_quote(host, original)
+    latest = host.stock_research_workspace.report_view.context
+    assert latest.source_kind == "explicit_latest_stock_research"
+    assert latest.stock_code == original.stock_code
+    assert host._historical_research_return.token is token
+    assert host._historical_research_return.timeline_entry is entry
+    assert original.source_kind == "saved_stock_research_report"
+
+
 def _return_host() -> tuple[SimpleNamespace, object, object, list[object], list[tuple[object, object]]]:
     host, token, entry, latest = _historical_host()
     host._historical_research_return = _HistoricalResearchReturn(

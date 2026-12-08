@@ -57,6 +57,7 @@ class StockResearchWorkspace(QWidget):
     priceComparisonRequested = Signal(object)
     prepareBacktestRequested = Signal(object)
     latestResearchRequested = Signal(object)
+    currentQuoteRequested = Signal(object)
 
     def __init__(
         self,
@@ -105,6 +106,11 @@ class StockResearchWorkspace(QWidget):
         self.general_lookup_button.setToolTip("離開原選股來源，使用一般個股頁已配置的價庫；不會把兩份資料合併。")
         self.general_lookup_button.clicked.connect(self._open_general_lookup)
         self.general_lookup_button.hide()
+        self.current_quote_button = QPushButton("查看目前盤口", self)
+        self.current_quote_button.setObjectName("stockResearchCurrentQuoteButton")
+        self.current_quote_button.setToolTip("另開目前的一般個股頁，並保留返回原研究的路徑。")
+        self.current_quote_button.clicked.connect(self._open_current_quote)
+        self.current_quote_button.hide()
         title_layout.addWidget(InfoButton("stock_research", self))
 
         self.product_action_row = QWidget(self)
@@ -155,6 +161,8 @@ class StockResearchWorkspace(QWidget):
         operations_layout.addWidget(self._operations_prefix_label)
         self.general_lookup_button.setParent(operations_group)
         operations_layout.addWidget(self.general_lookup_button)
+        self.current_quote_button.setParent(operations_group)
+        operations_layout.addWidget(self.current_quote_button)
         self.favorite_action.setParent(operations_group)
         operations_layout.addWidget(self.favorite_action)
         self.price_comparison_action.setParent(operations_group)
@@ -163,6 +171,7 @@ class StockResearchWorkspace(QWidget):
         operations_layout.addWidget(self.prepare_backtest_action)
         for btn in (
             self.general_lookup_button,
+            self.current_quote_button,
             self.favorite_action,
             self.price_comparison_action,
             self.prepare_backtest_action,
@@ -630,6 +639,13 @@ class StockResearchWorkspace(QWidget):
             journey_view is not None and not price_active
         )
         active_context = self._active_detail_context()
+        quote_context = self._current_quote_context()
+        self.current_quote_button.setVisible(bool(
+            quote_context is not None and (
+                price_active or report_current is self.saved_report_view
+                or quote_context.source_kind not in {"explicit_latest_stock_research", "watchlist_current_stock_research"}
+            )
+        ))
         if hasattr(self, "context_identity_label"):
             if active_context is not None:
                 report_widget = (
@@ -933,6 +949,26 @@ class StockResearchWorkspace(QWidget):
         )
         self.report_view.set_context(independent)
         self.sourceContextShown.emit(independent)
+
+    def _open_current_quote(self) -> None:
+        context = self._current_quote_context()
+        if context is not None:
+            self.currentQuoteRequested.emit(context)
+
+    def _current_quote_context(self) -> ResearchStockContextDTO | None:
+        context = self._active_detail_context()
+        if context is not None:
+            return context
+        saved = self.saved_report_view
+        if saved is None or self.report_tabs.currentWidget() is not saved:
+            return None
+        try:
+            snapshot = saved.get_loaded_report_snapshot()
+        except (AttributeError, ValueError):
+            return None
+        if snapshot is None or not snapshot.stock_code:
+            return None
+        return ResearchStockContextDTO(stock_code=snapshot.stock_code, source_kind="saved_stock_report")
 
     def clear_personal_h20_saved_summary(self) -> None:
         self.personal_h20_saved_evidence = None

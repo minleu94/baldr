@@ -1,6 +1,6 @@
 # Gate 2–7 External Validation Register
 
-> **歷史狀態快照（2026-08-30；本頁非目前 readiness SSOT）**：本文件下方的 V4.0 revision／table 是 2026-07-30 的 append-only 投影，保留供追溯。8/30 當時的 P0 為 13/13 machine evidence（`1 verified / 9 degraded / 3 official_no_data`，accepted／limited 仍 0）；Evidence formal credit 未授予、歷史 working-copy 1/3、UI projection 3/3、sidecar pending 10、multi-day 3/3；Paper 21/21 但 fills／cost 0；Formal inputs 0/3。這些只代表當時快照，不得推定今日 Gate 狀態。當前全專案狀態以 [Project Snapshot](../00_core/PROJECT_SNAPSHOT.md) 為準，最近期 QA 依[主題地圖](README.md)判讀。既有歷史列不回填或改寫；8/30 P0 與 Evidence handoff 原件仍可讀 [P0 Evidence Refresh](P0_EVIDENCE_REFRESH_2026_08_30.md) 與 [Evidence Weekly Approval Refresh](EVIDENCE_WEEKLY_APPROVAL_REFRESH_2026_08_30.md)。
+> **歷史狀態快照（2026-08-30；本頁非目前 readiness SSOT）**：本文件下方的 V4.0 revision／table 是 2026-07-30 的 append-only 投影，保留供追溯。8/30 當時的 P0 為 13/13 machine evidence（`1 verified / 9 degraded / 3 official_no_data`，accepted／limited 仍 0）；Evidence formal credit 未授予、歷史 working-copy 1/3、UI projection 3/3、sidecar pending 10、multi-day 3/3；Paper 21/21 但 fills／cost 0；Formal inputs 0/3。這些只代表當時快照，不得推定今日 Gate 狀態。當前全專案狀態以 [Project Snapshot](../00_core/PROJECT_SNAPSHOT.md) 為準，最近期 QA 依[主題地圖](README.md)判讀。既有歷史列不回填或改寫；8/30 P0 與 Evidence handoff 原件仍可讀 [P0 Evidence Refresh](../09_archive/qa_2026_06_to_10/P0_EVIDENCE_REFRESH_2026_08_30.md) 與 [Evidence Weekly Approval Refresh](EVIDENCE_WEEKLY_APPROVAL_REFRESH_2026_08_30.md)。
 
 ## V4.0 歷史 revision 投影（2026-07-30；非目前狀態）
 
@@ -44,7 +44,7 @@
 
 > 這是未來人工補件、真實時間驗證、資料授權與 ML 更新驗證的操作入口。工程已完成不會自動把下列項目標成 complete。
 
-> External Evidence 下一階段只使用 companion 文件導覽，不由本頁提前建立 revision：先讀 [External Evidence Design](../superpowers/specs/2026-07-13-external-evidence-investment-validation-design.md) 與 [Master Plan](../superpowers/plans/2026-07-13-external-evidence-investment-validation-master-plan.md)；第一個執行切片固定為 [OOS Exposure／Custody Audit Plan](../superpowers/plans/2026-07-13-oos-exposure-custody-audit-execution-plan.md)，Terra 接手邊界見 [Execution Handoff and Prompt Pack](../superpowers/prompts/2026-07-13-terra-external-evidence-execution-handoff.md)。這些文件不改變下表狀態。
+> External Evidence 下一階段只使用 companion 文件導覽，不由本頁提前建立 revision：先讀 [External Evidence Design](../09_archive/superpowers/specs/2026-07-13-external-evidence-investment-validation-design.md) 與 [Master Plan](../09_archive/superpowers/plans/2026-07-13-external-evidence-investment-validation-master-plan.md)；第一個執行切片固定為 [OOS Exposure／Custody Audit Plan](../09_archive/superpowers/plans/2026-07-13-oos-exposure-custody-audit-execution-plan.md)，Terra 接手邊界見 [Execution Handoff and Prompt Pack](../09_archive/superpowers/prompts/2026-07-13-terra-external-evidence-execution-handoff.md)。這些文件不改變下表狀態。
 
 ## 狀態更新方式
 

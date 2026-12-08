@@ -4,7 +4,25 @@
 
 [12/04 B00 後端效能基線](B00_BACKEND_BASELINE_20261204.md)：同次日價來源證據在全庫隔離快照的重放、個股報告與更新總覽量測，以及下一個責任盤點的優先順序。
 
-[12/05 B09 後端同版整合結案](B09_BACKEND_INTEGRATION_20261205.md)：B04-A／B03 同版回歸、固定快照 SHA 與 TPEx 重放、B04-B CSV 成本候選；下一次自然 Quick 收據仍待核對。
+[12/05 B09 後端同版整合結案](B09_BACKEND_INTEGRATION_20261205.md)：B04-A／B03 同版回歸與固定快照重放；12/07 同次 Quick 收據記錄 TPEx 858 列、4.127 秒。來源與 Gate 資格未因此升格。
+
+[12/08 B09 後端接續整合](B09_BACKEND_CONTINUATION_20261208.md)：技術指標至推薦保存、更新總覽至個股報告的隔離同程序串接，以及各切片未完成門檻與自然來源界線。
+
+[12/07 B04-B 技術指標增量](B04B_TECHNICAL_INCREMENTAL_20261207.md)：固定隔離資料三組完整前後量測、中斷重試失配守衛、逐欄對照及有限同版整合；不代表自然排程或完整產品驗收。
+
+[12/07 B05 千檔研究篩選](B05_TECHNICAL_UNIVERSE_20261207.md)：現版固定母體診斷的篩選 p95 為 329.877 ms，尚未達 300 ms；六種原型無足夠收益，未變更產品程式。
+
+[12/07 B06 推薦歷史重播](B06_REPLAY_DATA_PREPARATION_20261207.md)：逐股分組優化、定向回歸及隔離技術指標→canonical child 保存／重開；自然推薦與正式來源仍須另驗。
+
+[12/08 B07 Owner 規則母體版本](B07_OWNER_UNIVERSE_8183_20261208.md)：依 Owner 決定只移除 8183，建立 12/09 生效的 1,931 檔新版本並讀回；自然來源與 Evidence 仍待確認。
+
+[12/07 B02 個股報告診斷](B02_STOCK_REPORT_DIAGNOSTIC_20261207.md)：固定隔離資料與合成持倉的五程序讀取及離屏繪圖，不代表完整 Main 或正式資料。
+
+[12/07–12/08 B08 回測](B08_MA_BACKTEST_DATE_ALIAS_20261207.md)：修復全空舊 `Date` 欄阻擋有效索引，並驗證 next-open 逐列讀取的隔離效能、成交、精度與回退。
+
+[12/08 後端優化 Gemini 交接](BACKEND_OPTIMIZATION_GEMINI_HANDOFF_20261208.md)：已交付切片、B05／B07／B09 剩餘驗收與正式資料、工作樹及受控驗證邊界。
+
+[12/07 推薦保存 Windows 長路徑](RECOMMENDATION_WINDOWS_LONG_PATH_20261207.md)：保存、no-follow、forward 來源讀回與深路徑排程相鄰回歸已驗；完整實際 forward 發布與固定 EXE 未驗。
 
 [10/27 Storage Overview metadata reuse](BALDR_STORAGE_OVERVIEW_METADATA_REUSE_20261027.md)：4,000 個合成檔案與 junction 的 40 組交錯 A/B 中，輸出 digest 相同，`Path.is_symlink` 呼叫 4,003→0；p50 90.8447→12.1794 ms、p95 97.8380→14.1697 ms。聚焦測試 14 passed／1 skipped；只代表暫存檔案樹，不外推正式資料或端到端 UI 延遲。
 

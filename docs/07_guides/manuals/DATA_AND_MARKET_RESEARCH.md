@@ -60,6 +60,7 @@ V2 後繼原始碼的題材觀察卡只放大呈現有完整覆蓋的既有觀�
 ### 中斷與資料安全
 
 - 更新取消是合作式停止；已安全完成的部分可能留下。取消狀態不是全範圍更新成功。完成後重新檢查資料狀態。
+- 後繼原始碼的 SQLite 逐股自動增量計算，若既有 CSV 的最新日無法判定，或無法核對同股同日指標列，會回報待核對的代號；先查看訊息、核實來源及修復範圍。這不是自動補回，也不檢查歷史缺列或數值；上游跳過計算及其他重算模式不執行此核對。固定舊 EXE 不包含此變更。
 - 唯讀 status check 不會下載資料；unknown 或 receipt 不匹配時，先按目前來源流程重查，不手改日期、時鐘、hash 或 receipt。
 - SQLite 以本次驗證的 CSV 來源更新；不得反向覆蓋 raw CSV。不要刪除既有資料庫、WAL／SHM、checkpoint 或手動改表。
 - 月營收／財報候選資料不等於正式 availability mapping。Research Console 只會把具有官方公告原件 hash、公司、期別、公告日及 target source version 精確匹配的 MOPS F22 列，自報表層級日期待核實計數扣除；其他列仍須依[每日資料更新指南](../../03_data/daily_data_update_guide.md)的 preview、備份和明確 apply 步驟處理。這項摘要不代表來源／PIT／Gate 已接受。

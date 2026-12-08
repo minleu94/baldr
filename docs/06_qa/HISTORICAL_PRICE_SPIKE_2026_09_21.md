@@ -54,7 +54,7 @@ SQLite 寫入前須取得既有 heavy-chain reservation、建立包含 WAL 的 o
 
 Root 另開 `mode=ro` 連線，驗證 receipt body hash、868 筆全欄 after values 與同日非目標 fingerprint：868／868 相符、mismatch 0、非目標 hash 不變。1256／1477 的 OHLC 與上述官方值一致；1538／2321／5906 的四個 OHLC 欄均為 NULL。自動 PIT marker 與已知 shadow 模型 hash 的唯讀檢查均回報 blocked，沒有載入真實模型。
 
-價格工具 focused fixtures `6 passed`，涵蓋來源／row drift、額外 trigger 全交易回滾、逐列回滾保留後續寫入，以及 final receipt 寫入失敗仍保留 pending；py_compile 通過。模型 gate 整合 `55 passed`，全域 mypy `639 source files` 通過。程式 hash 與 pre-apply evidence 在 [修復前記錄](../../output/qa/historical_price_spike_20260921/repair_preapply_evidence_20260922.json)，模型測試詳見[模型 QA](PRICE_REPAIR_MODEL_IMPACT_2026_09_22.md)。
+價格工具 focused fixtures `6 passed`，涵蓋來源／row drift、額外 trigger 全交易回滾、逐列回滾保留後續寫入，以及 final receipt 寫入失敗仍保留 pending；py_compile 通過。模型 gate 整合 `55 passed`，全域 mypy `639 source files` 通過。程式 hash 與 pre-apply evidence 在 [修復前記錄](../../output/qa/historical_price_spike_20260921/repair_preapply_evidence_20260922.json)，模型測試詳見[模型 QA](../09_archive/qa_2026_06_to_10/PRICE_REPAIR_MODEL_IMPACT_2026_09_22.md)。
 
 價格階段完成後，相依技術指標與 CSV cache 另依下節方案完成受控 apply；模型仍須使用新版本重建驗證，沒有重訓或解除隔離。
 

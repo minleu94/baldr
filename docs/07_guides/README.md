@@ -15,6 +15,7 @@
 | 保存價格選股來源，或從移位封存恢復 | [技術來源複製與恢復](MACHINE_BOOTSTRAP_RUNBOOK.md#技術來源的新副本與封存恢復來源工具)，明選pins與外部SHA，不自動改既存收藏／試用設定 |
 | 查一般 UI 日常操作 | [完整操作手冊](APPLICATION_MANUAL.md) → [主題手冊地圖](manuals/README.md) |
 | 唯讀核對全部 baldr 排程 | [全排程唯讀稽核 Runbook](BALDR_SCHEDULED_AUDIT_RUNBOOK.md) |
+| H6d 週 Colab 工作的唯讀預檢（尚未完成） | [Colab 預檢與限制](../../colab_distribution/README_COLAB.md#h6d-週資料包唯讀預檢尚未完成) |
 
 ## 完整操作手冊章節地圖
 

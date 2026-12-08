@@ -1,6 +1,6 @@
 # 價格研究固定候選f2fba4c7（專項Native與真人待驗）
 
-固定來源提交 `f2fba4c735acd38cbf673963930dee260caddeb0`，建置只取Git archive，不包含其他聊天的未提交排程／資料修改。來源版接受範圍與各輪失敗保存在 [F07查詢契約](F07_PRICE_QUERY_CONTRACT_20261008.md)。
+固定來源提交 `f2fba4c735acd38cbf673963930dee260caddeb0`，建置只取Git archive，不包含其他聊天的未提交排程／資料修改。來源版接受範圍與各輪失敗保存在 [F07查詢契約](../09_archive/qa_2026_06_to_10/F07_PRICE_QUERY_CONTRACT_20261008.md)。
 
 建置成功：候選 `dist/candidate_f2fba4c735ac_844ab7ab/baldr/baldr.exe`，53,681,752 bytes，SHA256 `15bca562d6be9ff16ca447044f1a2afef6635844748857eb74fd2a55fcea9205`。原來源archive `output/packaging/build_f2fba4c735ac_844ab7ab/source.zip`，SHA256 `70f7d5a4216dcb0f5c679b00307c126e544806f77c2af527bf11eca377c5928a`。中央已獨立讀回兩個SHA，並核同版收據的source commit及status。候選未簽章，BUILD_INFO仍為built_not_validated，不改寫發布狀態。
 

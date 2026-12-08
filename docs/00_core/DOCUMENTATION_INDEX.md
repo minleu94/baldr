@@ -36,7 +36,7 @@
 
 ## 領域導航
 
-[核心](README.md)／[架構](../01_architecture/README.md)／[功能](../02_features/README.md)／[資料](../03_data/README.md)／[券商分點](../04_broker_branch/README.md)／[歷史Phase](../05_phases/README.md)／[QA](../06_qa/README.md)／[指南](../07_guides/README.md)／[技術](../08_technical/README.md)／[Agent](../agents/README.md)／[策略](../strategies/README.md)／[開發plans/specs](../superpowers/README.md)／[Archive](../09_archive/README.md)。
+[核心](README.md)／[架構](../01_architecture/README.md)／[功能](../02_features/README.md)／[資料](../03_data/README.md)／[券商分點](../04_broker_branch/README.md)／[歷史Phase](../05_phases/README.md)／[QA](../06_qa/README.md)／[UI審查](../ui_audit/README.md)／[指南](../07_guides/README.md)／[技術](../08_technical/README.md)／[Agent](../agents/README.md)／[策略](../strategies/README.md)／[開發plans/specs](../superpowers/README.md)／[Archive](../09_archive/README.md)。
 
 ## 歷史與查證
 

@@ -19,7 +19,7 @@ Coverage Pass：治理矩陣、逐檔 manifest、線路矩陣、上述來源文�
 
 ## 2. G02：12／15 是不同流程的設定數
 
-D–G 為四輪三角色，共 12 個設定；H–L 為五輪三角色，共 15 個設定。[四輪設計](../superpowers/specs/2026-07-11-safe-refactor-four-extra-cycles-design.md)、[四輪計畫](../superpowers/plans/2026-07-11-safe-refactor-four-extra-cycles.md)、[下午設計](../superpowers/specs/2026-07-11-afternoon-safe-refactor-cycles-design.md)、[下午計畫](../superpowers/plans/2026-07-11-afternoon-safe-refactor-cycles.md) 已分別補上日期化證據界線。
+D–G 為四輪三角色，共 12 個設定；H–L 為五輪三角色，共 15 個設定。[四輪設計](../09_archive/superpowers/specs/2026-07-11-safe-refactor-four-extra-cycles-design.md)、[四輪計畫](../09_archive/superpowers/plans/2026-07-11-safe-refactor-four-extra-cycles.md)、[下午設計](../09_archive/superpowers/specs/2026-07-11-afternoon-safe-refactor-cycles-design.md)、[下午計畫](../09_archive/superpowers/plans/2026-07-11-afternoon-safe-refactor-cycles.md) 已分別補上日期化證據界線。
 
 `BALDR_CODEX_AUTOMATION_INVENTORY_20260925.json` 的 `capturedAt=2026-09-25T20:48:00`，總數 48、ACTIVE 3、PAUSED 45。D–G 的 12 個 `baldr-master-report-refactor-*` 與 H–L 的 15 個 `baldr-afternoon-refactor-*` 都列為 PAUSED；本輪唯讀核對 27/27 現存 TOML 的 bytes SHA 與清冊 `sourceTomlSha256` 相同，27/27 memory 存在。沒有修改 automation。
 

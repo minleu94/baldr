@@ -30,6 +30,8 @@ Research Timeline refresh 在四個正式 lane 共用同一個 `JournalService` 
 
 TWSE 年度休市表快取保留實際回應的端點、原始 bytes、雜湊與到期時間。OpenAPI 回傳其他年度時，擷取器改查官方 RWD 指定年度，讀取端依原端點重驗格式及年度。TWT49U 歷史發布將查詢迄日及列序當作原件定位資訊，僅允許同一官方年度範圍內、經濟欄位相同且具有較晚觀測時間的名稱修訂。新舊版本各自綁定原件，保留各自可得時間。
 
+Rule source 對同一天的開休市判定及 hash-bound 年度快取證據共用單一離線日曆 operation；缺快取時不啟動第二次線上探測，未知仍阻擋。這不改來源資格或自然排程接受狀態。[Rule 日曆回歸](../../06_qa/B07_OWNER_UNIVERSE_8183_20261208.md#規則來源的離線日曆觀測)
+
 Track B 的 [金融資料交付契約](../../03_data/BALDR_TRACK_B_DATA_READINESS_CONTRACT.md) 分列來源／版本／custody、可得時間／cutoff、coverage／品質及 consumer 身份。三份歷史修訂的 relocation helper 只沿外部固定 profile 定位舊DB身份；對當前DB dev/ino、原根缺失、plain parents、原修訂檔 pins及語義audit重驗，返回前再核身份。錯日排除原archive與兩份市場來源亦以精確origin＋SHA定位；不泛化D/F alias、不改原件、不提升PIT。未知marker／rollback／新增run項目或替換DB維持拒絕。Formal scheduled wrapper另保存create-only terminal與分階段attempt log，financial track固定unknown；latest仍為locator。實際定向QA、自然時點與限制見 [10/22 Track B](../../06_qa/BALDR_TRACK_B_DATA_OPERATIONS_20261022.md)。
 後繼全用途月營收分支把capture、append-only候選版本歸檔、資格原件reader與下游研究service分開。市場＋代碼＋期別保留，不將無market的舊歷史表默默遷移；新歸檔實際落盤小時參與版本可見下界，不能倒填舊cutoff。舊daily snapshot／series的用途與PIT旗標保持，歷史MOPS使用獨立source與尚未建立的授權狀態。歷史靜態彙總頁的頁首「出表日期」是整份報表日期觀測，不是逐公司公告 timestamp；capture 明示 availability_at 未知與 historical PIT false，availability mapping builder 亦拒絕把此類報表日期當公司月營收公告時間。詳[全用途契約](../../03_data/MONTHLY_REVENUE_FULL_SCOPE_CONTRACT.md)、[月營收管線操作](../../07_guides/MONTHLY_REVENUE_RESEARCH_PIPELINE.md)及[驗收](../../06_qa/MONTHLY_REVENUE_FULL_SCOPE_ACCEPTANCE_20261021.md)。
 
@@ -75,6 +77,8 @@ TWSE 日價下載的新 parser `twse.mi_index.direction_text.v2` 先解析明確
 ## 讀寫與保存契約
 
 正式 `use_sqlite` 的技術指標增量計算不再一次把整張 `daily_prices` 展開成 DataFrame：以最新交易日為端點，讀取 `incremental_lookback_days + 60` 個交易日（預設 120+60），60 日供目前最長基礎指標 MA60 暖機；每檔股票仍沿原排序、指標計算及 SQLite／CSV 發布路徑。`force_all`、單股與明確 `start_date` 仍沿全歷史語義；近期窗口內沒有個股指標檔的代碼會額外按股讀取完整歷史。applied raw-alias receipt 可承接只改磁碟代號、其他 DATA_ROOT 絕對路徑元件完全相同的搬遷；writer 會把舊路徑映射到現行根，仍逐一驗證 applied receipt/journal、technical manifest/receipt SHA、source SQLite SHA、大小與修改時間。其他根路徑變更一律拒絕，不能因此跳過證據或發布守衛。
+
+逐股自動增量模式在讀取前後核對 CSV 身分，對既有 CSV 先確認原流程可判定最新日，再唯讀核對其最新日與 SQLite 同股同日列；日期無法判定、缺列、第二次讀取失敗或檔案身分變動時，該股列入 `technical_sqlite_recovery_required_stocks` 與失敗清單，不發布該股的新結果。真正沒有既有 CSV 的新股仍依原流程計算，其餘個股保留既有寫入流程。此守衛不自動回填，只核最新日列存在，不驗其他日期、數值或來源資格；上游跳過計算、指定起日、強制／忽略既有檔及 currentity 重算不走此守衛。標準無引號 CSV 的最新日可走保守快速讀取，其他格式沿原解析；固定日期字串只快取成功的解析，動態備援及失敗不快取。
 
 「全庫 OHLC 檢查」是另一項只由使用者明確啟動的全歷史唯讀查詢：它掃描目前設定 SQLite `daily_prices` 中全部已存在列，統計 OHLC 四欄完整、部分非 NULL、四欄全空，以及各欄 NULL 筆數與檢查時間。它不在輕量 Overview、一般狀態檢查、freshness 或排程中執行，也不寫入資料庫或改變 freshness／排程。結果的分母只含掃描時已存在的列；無法發現缺少的股票／日期列，也不驗證欄位值正確性、全市場覆蓋、來源資格或歷史 PIT。
 

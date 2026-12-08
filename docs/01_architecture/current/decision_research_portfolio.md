@@ -4,6 +4,10 @@
 
 保存個股報告的基本面及籌碼頁只消費保存投影，月營收、季報、法人、信用、集保與分點不沿即時歷史 reader 補入。一般報告的候補讀取使用報告 `as_of`。月營收視圖逐期保留來源、版本、品質和期間口徑；只有兩期具備相容證據才以 Decimal 計算增率。
 
+一般個股報告的標準 Portfolio provider 以同一次持倉投影取得選中持倉與總投入，避免同一次報告重讀交易並混用兩個版本；下一次報告仍重新讀取。自訂或覆寫原 provider 方法的呼叫端沿原個股、組合兩次入口。總額無法計算時仍保留持倉並省略 exposure；這不授歷史持倉、行情新鮮度或正式交易資格。[B02 QA](../../06_qa/B02_STOCK_REPORT_DIAGNOSTIC_20261207.md)
+
+歷史推薦 replay 在現有日期 cutoff 與候選限制內一次建立逐股位置索引，再依原先首見順序交給 scorer；每股資料與來源核驗不因分組跳過。四均線策略驗證日期索引後會排除全空的舊日期別名，部分無效的日期仍拒絕；既有保存結果及來源身份不重算。[B06 QA](../../06_qa/B06_REPLAY_DATA_PREPARATION_20261207.md) · [B08 QA](../../06_qa/B08_MA_BACKTEST_DATE_ALIAS_20261207.md)
+
 Research Run 的原條件列由 comparison service 建立，服務與 UI 以相同條件判定相同、不同或未核齊。原成本為空且儲存欄為零時保留未知；可核驗的零仍按零比較。顯示層保留既有 run 類型、資料身分與比較資格限制，不修改保存結果。
 
 2026-11-16 後繼 UI 調整：持倉清單與選中個股快覽在寬版並列、窄版上下排列；搜尋及快篩只影響目前清單，排序後重新套用且隱藏選取列時清除選取。研究時間軸先呈現保存來源身份和追蹤狀態，再顯原文；只有結果 ID 時標示待核對，不推定結果已連結。回測在足夠寬度時並列設定與結果，這些改動不改帳本、回測計算或保存來源契約。以上為後繼原始碼，不代表既有固定 EXE 已更新。
@@ -138,6 +142,8 @@ Windows 啟動入口為 baldr_launcher.py；桌面主程式入口為 ui_qt/main.
 - Regime 的 `date`／effective date 表示請求的判斷日；`details.source_data_date` 表示實際可用行情日，兩者不得混用。此來源日期隨 DTO／snapshot lineage 傳遞；缺日期或超過 cutoff 時，不得借另一個資料集補值，也不改變分類或 PIT 資格。
 
 ## 回測與研究時間軸
+
+next-open 單股撮合對一般且欄名唯一的標準 DataFrame，沿 pandas 原逐列 values 提供欄位查詢，省去每列 Series 建立；特殊欄名、子類或替換讀取函式時回退原迭代。逐日訊號、Decimal 成交成本、現金、權益、取消及來源身份契約不變；新保存件記錄修改後 broker 來源，舊保存件不重寫。隔離對照與限制見 [B08 QA](../../06_qa/B08_MA_BACKTEST_DATE_ALIAS_20261207.md#1208-next-open-撮合逐列讀取)。
 
 Research Timeline list refresh reads one raw Journal snapshot under the store lock when its four production readers share the same `JournalService`; the manual projection and price, report, and theme decoders then work from those in-memory records. A failed shared snapshot falls back to the existing lane readers, while lane-specific decode failures remain isolated. This read-only reuse preserves the 500-entry display bound, lane ordering, and saved references; it does not write Journal records or change source qualification. Synthetic UI timing and parity evidence are recorded in [Research Timeline Journal Snapshot Reuse QA](../../06_qa/BALDR_RESEARCH_TIMELINE_JOURNAL_SNAPSHOT_REUSE_20261027.md).
 

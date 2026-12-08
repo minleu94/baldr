@@ -1,5 +1,7 @@
 # baldr 全排程唯讀稽核 Runbook
 
+H6d 週 Colab 工作目前僅有獨立預覽，未加入原有工作清冊或註冊；操作與阻擋條件見 [Colab 唯讀預檢](../../colab_distribution/README_COLAB.md#h6d-週資料包唯讀預檢尚未完成)。2026-12-08 台北唯讀查詢確認提案工作 `baldr-h6d-weekly-colab-bundle` 不存在；既有週收集工作觸發器為週日主機本地 18:00、未寫 offset。該主機為 Pacific 時區，下一次既有週收集顯示 2026-12-13 18:00 Pacific（台北 12/14 10:00）；提案週日 19:00 +08:00 在當週為 Pacific 12/13 03:00。本次只查這兩個名稱，沒有全面檢查其他排程，也未修改任何工作。
+
 2026-12-03 排程修復：盤前信用／估值、PIT、Paper 與 Formal input wrapper 先檢查並必要時刷新官方年曆。推薦母體先綁執行前 Quick 的兩市同日來源，再逐股重驗同次來源。Formal runtime 年曆續期限制在當年度；TWSE OpenAPI 回應年份不符時，另抓指定年份官方 RWD，保留其原 bytes、來源與 hash，並重驗年份。當日實際刷新官方快取及建立 12/04 candidate config 均成功；定向測試 48、29、54 項通過。Windows 自然任務及下游鏈仍待同次收據，未提升 PIT／正式資格。11/30 Shadow 指數原件實際取得時間已過次日截止，不能補稱自然決策。
 
 同日人工補試曾錯誤執行舊信用擷取路徑：查詢 TWSE 與 TPEx 歷史網頁，向獨立 candidate DB 新增 2026-12-02 信用 2,240 筆、checkpoint 更新為 SUCCESS；實際首次取得為 12/03，不是歷史 PIT。此途徑與 Owner 改採 OpenAPI 前瞻累積的決議不符，收據及候選列保留稽核，不得視為來源用途已接受。後續 Quick 已移除舊信用擷取、盤前舊補試改為 blocked，freshness 對舊信用 candidate 保持 partial；隔離回歸 95 passed／1 skipped。信用／借券前瞻 OpenAPI 快照是另一條獨立線。
@@ -229,6 +231,12 @@ Bank 的 current-observed 研究輸入改從同次 G9 的 terminal receipt 取�
 盤前 Rule source 首建時，日線視窗最後日期還須等於離線官方日曆確認的上一交易日；過舊或日曆不明仍阻擋。2026-11-20 盤前原固定名單中的 5371 因官方股份轉換停止交易，實測為唯一不足 20 筆的成員。使用者已確認未來以 3718 接替，新版 1,932 檔名單、原 parent 與官方公告 SHA 留在 `FA_Data/output/formal_prospective/clock-20261123-owner-5371-to-3718`，依 clock 契約自 2026-11-23 起生效；原名單不覆寫，兩代碼歷史價格不拼接。模擬讀回不代表自然盤前 producer 已成功，當天若上一交易日行情尚未完成仍須阻擋。
 
 Rule source 若因固定名單歷史不足而阻擋，新的同次 status 會在 `rule_universe_diagnostics` 列出缺口總數、最近來源日及最多 50 筆代碼／原因；`sample_truncated=true` 表示清單未列全。沒有來源列、有效觀測不足與已觀測值不合法分開記錄，不能把缺列直接判為停牌或下市；必須查官方事件原件。既有 blocker 和 fail-closed 行為不變，舊收據不會被回填。
+
+2026-12-07 盤前 Rule source status 為 `blocked`：固定 1,932 檔中 8183 在截至 12/04 的視窗只有 12 筆有效觀測，最後觀測日為 09/22；該 status 的 SHA-256 為 `6d789ce596810356be1dc54b3f56c217728b1a8a4bd9e5dfc1edb681f9ef147d`，與當日 Evidence transition 收據所記政策來源 SHA 相同。既有[官方事件核對](../06_qa/ASTRA_ENGINEERING_CLOSEOUT_20261003.md)記錄 8183 於 10/01 終止上櫃；最新候選 baseline 的固定名單仍含該代碼。這是來源與固定母體的具體缺口，須由母體 owner 決定合法的新版本及生效日，不可覆寫舊名單、拼接行情或放寬完整歷史驗證。當日 health market source 另因身分未核實而 blocked，這兩個阻擋須分別檢查；修正候選不代表自然 Evidence 已通過。
+
+2026-12-08 Owner 已決定只移除 8183、採用 1,931 檔；新版本 `clock-20261209-owner-remove-8183` 已建立並讀回，依官方年度日曆自 12/09 生效，舊版與歷史未改。排程操作仍應查看生效日的自然 Rule source receipt、同次 Evidence 與 health source 身分；發布新名單及模擬選擇器不等於自然 producer 已成功。[新版本與核對](../06_qa/B07_OWNER_UNIVERSE_8183_20261208.md)
+
+12/08 08:00 自然 Rule source 仍沿生效前舊名單執行，為 blocked、exit 2；截至 12/07 的未截斷缺口只有 8183，11 筆有效觀測。status SHA-256 為 `2a4b7004fd5ac1063a28c9307136b64972b9fc57a96075ab59c92abd3b451d2d`。不要重跑或回填為當日已過的盤前證據；12/09 的 source window 仍須以當日自然收據核對。
 
 G6 研究索引中的舊 D 槽路徑保留原貌；現行讀取只對既定舊研究根下的項目核 F 槽同相對路徑與原始 terminal SHA，缺檔、連結或雜湊不符仍拒絕。日價修訂收據的搬遷核對使用既有固定證據；收據或搬遷身分不符時不能以路徑替換繞過。這些檢查不賦予歷史 PIT 資格。
 

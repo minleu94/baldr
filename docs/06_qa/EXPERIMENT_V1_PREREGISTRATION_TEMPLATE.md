@@ -2,9 +2,9 @@
 
 > 狀態：未填寫模板；不是 experiment approval、OOS unblind 或 promotion evidence
 >
-> 上位設計：[External Evidence Design §11](../superpowers/specs/2026-07-13-external-evidence-investment-validation-design.md)
+> 上位設計：[External Evidence Design §11](../09_archive/superpowers/specs/2026-07-13-external-evidence-investment-validation-design.md)
 >
-> 前置稽核：[OOS Exposure／Custody Audit Plan](../superpowers/plans/2026-07-13-oos-exposure-custody-audit-execution-plan.md)
+> 前置稽核：[OOS Exposure／Custody Audit Plan](../09_archive/superpowers/plans/2026-07-13-oos-exposure-custody-audit-execution-plan.md)
 
 ## 使用規則
 

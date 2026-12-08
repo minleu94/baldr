@@ -25,7 +25,7 @@ Root 接受本次凍結的 136-test／78-source union 作為歷史 C2 pytest 基
 
 ## 既有 UI gate 收據與目前 bytes
 
-前次 C2 preflight 的 UI 檔 hash 仍保留在 [`C2_NON_ML_CONSUMER_UNION_PREFLIGHT_20260925.md`](C2_NON_ML_CONSUMER_UNION_PREFLIGHT_20260925.md) 作為歷史 continuity 證據。current C2 gates 已另以 fresh TEMP 完成：Workbench `84 passed`；broad mypy `724 source files／0 issues`；Update validator 兩次皆為 `25 passed／1 cleanup failure／4 skipped`、exit 1，依既有 R023 同類 teardown exception 具名接受。完整 logs、source fingerprints、skip reasons 與限制作為 [C2 mandatory gates receipt](C2_MANDATORY_UI_STATIC_GATES_20260925.md) 保存。
+前次 C2 preflight 的 UI 檔 hash 仍保留在 [`C2_NON_ML_CONSUMER_UNION_PREFLIGHT_20260925.md`](../09_archive/qa_2026_06_to_10/C2_NON_ML_CONSUMER_UNION_PREFLIGHT_20260925.md) 作為歷史 continuity 證據。current C2 gates 已另以 fresh TEMP 完成：Workbench `84 passed`；broad mypy `724 source files／0 issues`；Update validator 兩次皆為 `25 passed／1 cleanup failure／4 skipped`、exit 1，依既有 R023 同類 teardown exception 具名接受。完整 logs、source fingerprints、skip reasons 與限制作為 [C2 mandatory gates receipt](C2_MANDATORY_UI_STATIC_GATES_20260925.md) 保存。
 
 | 檔案 | SHA-256 |
 |---|---|

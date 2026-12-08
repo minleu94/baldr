@@ -77,7 +77,7 @@
 
 ## 6. 可直接看的程式、計畫與實圖
 
-先看[產品方向藍圖](../superpowers/specs/BALDR_V2_PRODUCT_UX_BLUEPRINT_CONSOLIDATED_20261020.md)、[個股視覺化實作計畫](../superpowers/plans/BALDR_RESEARCH_VISUALIZATION_20261022.md)、[Track A實際QA](BALDR_V2_CARD_EXPERIENCE_20261022.md)、[最新圖卡QA](BALDR_RESEARCH_VISUALIZATION_20261022.md)、[操作手冊](../07_guides/APPLICATION_MANUAL.md)。藍圖是目標，不要把其中所有描述都當成現況。
+先看[產品方向藍圖](../09_archive/superpowers/specs/BALDR_V2_PRODUCT_UX_BLUEPRINT_CONSOLIDATED_20261020.md)、[個股視覺化實作計畫](../superpowers/plans/BALDR_RESEARCH_VISUALIZATION_20261022.md)、[Track A實際QA](BALDR_V2_CARD_EXPERIENCE_20261022.md)、[最新圖卡QA](BALDR_RESEARCH_VISUALIZATION_20261022.md)、[操作手冊](../07_guides/APPLICATION_MANUAL.md)。藍圖是目標，不要把其中所有描述都當成現況。
 
 程式定位（相對 repository root）：
 

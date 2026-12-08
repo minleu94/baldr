@@ -3,7 +3,7 @@
 # Baldr UI／UX 獨立審查報告（2026-10-22）
 
 > 審查依據：[外部審查包](../../docs/06_qa/BALDR_UI_UX_EXTERNAL_REVIEW_BRIEF_20261022.md)第 7 節。只審查、提方案；沒有修改程式、資料、排程或金融資格，也沒有操作原生桌面。
-> 證據：具名離屏截圖（QA 示意 DTO）、現行程式、[藍圖](../../docs/superpowers/specs/BALDR_V2_PRODUCT_UX_BLUEPRINT_CONSOLIDATED_20261020.md)、[視覺化計畫](../../docs/superpowers/plans/BALDR_RESEARCH_VISUALIZATION_20261022.md)，以及 DannyQuant 兩頁的靜態 HTML。
+> 證據：具名離屏截圖（QA 示意 DTO）、現行程式、[藍圖](../09_archive/superpowers/specs/BALDR_V2_PRODUCT_UX_BLUEPRINT_CONSOLIDATED_20261020.md)、[視覺化計畫](../../docs/superpowers/plans/BALDR_RESEARCH_VISUALIZATION_20261022.md)，以及 DannyQuant 兩頁的靜態 HTML。
 
 ---
 

@@ -15,7 +15,7 @@
 ### 1. Capability 與模型身分（7 份）
 
 - [Candidate JSON captured bytes](R026_CAPABILITY_CANDIDATE_JSON_CAPTURED_BYTES_20260925.md)
-- [Model manifest captured bytes](R026_CAPABILITY_MODEL_MANIFEST_CAPTURED_BYTES_20260925.md) → [獨立覆核](R026_CAPABILITY_MODEL_MANIFEST_CAPTURED_BYTES_INDEPENDENT_REVIEW_20260925.md)
+- [Model manifest captured bytes](R026_CAPABILITY_MODEL_MANIFEST_CAPTURED_BYTES_20260925.md) → [獨立覆核](../09_archive/qa_2026_06_to_10/R026_CAPABILITY_MODEL_MANIFEST_CAPTURED_BYTES_INDEPENDENT_REVIEW_20260925.md)
 - [Capability pointer captured bytes](R026_CAPABILITY_POINTER_CAPTURED_BYTES_20260925.md)
 - [Invocation model capability](R026_INVOCATION_MODEL_CAPABILITY_20260925.md)
 - [Model artifact same-bytes loader](R026_MODEL_ARTIFACT_SAME_BYTES_20260925.md)
@@ -24,26 +24,26 @@
 ### 2. Preparation 與 typed handoff（3 份）
 
 - [Ordered preparation facts](R026_ORDERED_PREPARATION_FACTS_20260925.md)
-- [Prepared runtime input types API 設計](R026_PREPARED_RUNTIME_INPUT_TYPES_API_DESIGN_20260925.md)
-- [Post-calibration typed handoff API](R026_POSTCALIBRATION_TYPED_HANDOFF_API_20260925.md)
+- [Prepared runtime input types API 設計](../09_archive/qa_2026_06_to_10/R026_PREPARED_RUNTIME_INPUT_TYPES_API_DESIGN_20260925.md)
+- [Post-calibration typed handoff API](../09_archive/qa_2026_06_to_10/R026_POSTCALIBRATION_TYPED_HANDOFF_API_20260925.md)
 
 ### 3. Live calibration、source identity 與 SQLite lease（5 份）
 
 - [Live calibration source identity](R026_LIVE_CALIBRATION_SOURCE_IDENTITY_20260925.md)
 - [Live calibration SQLite read-lease wiring](R026_LIVE_CALIBRATION_SQLITE_LEASE_WIRING_20260925.md)
 - [Live source identity shadow capture](R026_LIVE_SOURCE_IDENTITY_SHADOW_20260925.md) → [投影後 sidecar recheck](R026_LIVE_SOURCE_IDENTITY_POST_PROJECTION_20260925.md)
-- [SQLite read-lease 試作](R026_SQLITE_READ_LEASE_20260925.md)
+- [SQLite read-lease 試作](../09_archive/qa_2026_06_to_10/R026_SQLITE_READ_LEASE_20260925.md)
 
 ### 4. Market/source revision rows 與 aggregate（3 份）
 
 - [Source revision evidence aggregate](R026_SOURCE_REVISION_EVIDENCE_AGGREGATE_20260925.md)
-- [TAIEX market index row evidence](R026_TAIEX_MARKET_INDEX_ROW_EVIDENCE_20260925.md) → [獨立複審](R026_TAIEX_MARKET_INDEX_ROW_EVIDENCE_INDEPENDENT_REVIEW_20260925.md)
+- [TAIEX market index row evidence](../09_archive/qa_2026_06_to_10/R026_TAIEX_MARKET_INDEX_ROW_EVIDENCE_20260925.md) → [獨立複審](R026_TAIEX_MARKET_INDEX_ROW_EVIDENCE_INDEPENDENT_REVIEW_20260925.md)
 
 ### 5. Daily-price receipt、namespace 與 custody（6 份）
 
-- [Daily-price receipt link characterization](R026_DAILY_PRICE_RECEIPT_LINK_CHARACTERIZATION_20260924.md)
+- [Daily-price receipt link characterization](../09_archive/qa_2026_06_to_10/R026_DAILY_PRICE_RECEIPT_LINK_CHARACTERIZATION_20260924.md)
 - [Direct daily-price typed receipt](R026_DIRECT_DAILY_PRICE_TYPED_RECEIPT_20260925.md)
-- [Excluded daily-price namespace Slice 5 紅測基線](R026_EXCLUDED_DAILY_PRICE_NAMESPACE_SLICE5_20260925.md)
+- [Excluded daily-price namespace Slice 5 紅測基線](../09_archive/qa_2026_06_to_10/R026_EXCLUDED_DAILY_PRICE_NAMESPACE_SLICE5_20260925.md)
 - [Excluded daily-price Slice 5B atomic-replace QA](R026_EXCLUDED_DAILY_PRICE_SLICE5B_ATOMIC_REPLACE_RED_20260925.md)：原件保留修補前紅測與後續 bounded 證據，逐段依原文範圍判讀。
 - [Historical raw snapshot custody](R026_HISTORICAL_RAW_SNAPSHOT_CUSTODY_20260925.md)
 - [TWSE daily-price SQLite row evidence](R026_TWSE_DAILY_PRICE_SQLITE_ROW_EVIDENCE_20260925.md)

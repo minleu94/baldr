@@ -98,7 +98,7 @@ repo 內既有註冊定義的 action chain 是 `register_baldr_scheduled_tasks.p
 working directory 為空字串；`next run=2026-09-18T05:25:00-07:00`、
 `last run=2026-09-17T05:25:01-07:00`、`last result=1`。因此可確認下一次預定 action 會使用本 repo wrapper，
 但 `last result=1` 不能替代新的 capture receipt，也不能宣稱下一次 run 已成功。原始 action readback
-見 [Natural learning trace](NATURAL_LEARNING_TRACE_2026_09_18.md)；本輪未 trigger、register、change 或 rerun task。
+見 [Natural learning trace](../09_archive/qa_2026_06_to_10/NATURAL_LEARNING_TRACE_2026_09_18.md)；本輪未 trigger、register、change 或 rerun task。
 
 ## residual 與限制
 

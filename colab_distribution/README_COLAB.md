@@ -6,6 +6,28 @@
 
 > **免模擬點擊入口**：P1 執行交接記錄經 WSL／Colab CLI 使用兩個雲端 session 與本機 Drive 同步路徑續跑；VM 內 Drive FUSE 掛載當次未使用。該次紀錄不保證現在的登入或 session 狀態。Google [Colab MCP](https://github.com/googlecolab/colab-mcp) 的 Codex 相容性仍待驗證；工具可用不代表已取得資料上雲權利。
 
+## H6d 週資料包：唯讀預檢（尚未完成）
+
+在儲存庫根目錄執行以下命令，只檢查 H6d 快照、資料庫 schema 和後續指數日期；不寫入資料庫、不建立資料包或同步目錄，也不註冊 Windows 工作。正式匯出入口目前固定拒絕執行並回傳 exit 2。預檢成功執行只代表檢查有結果，`status=blocked`／`ready_to_export=false` 仍表示無法訓練。
+
+```powershell
+.\.venv\Scripts\python.exe scripts\scheduled\export_weekly_colab_bundle.py --dry-run
+```
+
+預檢尊重 `DATA_ROOT`、`OUTPUT_ROOT` 和 `PROFILE`；`BALDR_COLAB_SYNC_DIR` 若已設定，其下的 `inbox/` 是預定位置，未設定時預定位置為儲存庫 `output/colab_sync/inbox/`。可用 `--db-path`、`--snapshots-dir`、`--inbox` 指定檢查對象。報告中的 21 個後續指數日期僅是 T+1 進場、T+21 出場的日期數診斷，不證明官方交易日曆、實際成交、標籤或來源時鐘合格。來源、修訂與可得時間、歷史證券類型、公司行動、交易限制、雲端用途及成熟標籤仍須另行核實。
+
+週日 `19:00 +08:00` 僅為建議，尚未註冊或接進既有啟用清冊。可用下列獨立的唯讀模式預覽；它強制 plan-only、`safe_to_apply=false`，不查詢或修改 Scheduler，也不把新工作併入原本 25 項計畫。
+
+```powershell
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts\scheduled\register_baldr_scheduled_tasks.ps1 -Mode ColabWeeklyPlan
+```
+
+既有週日 `18:00` 工作使用主機本地時間；應讀回 Windows 觸發器並換算，不可直接假設為台北時間。H6d 專用 Notebook、資料包、訓練、完整投組曲線與模型回拉均尚未完成；[Decimal 指標計算模組](h6d_weekly_metrics.py)僅能在呼叫端先核驗資料、逐日淨曲線與交易路徑後計算，不會驗證來源或建立曲線。其移除個股試算只依未加權的單筆報酬總和篩選並重算交易統計，不是按資金歸因後重建的投組敏感度測試。數字門檻函式只比較 IR、Profit Factor 與對照組淨超額，並非模型回拉驗收或保存授權。
+
+[時間切分元件](h6d_weekly_purged.py)以已核驗交易日與樣本時間戳檢查 T+1／T+21、特徵可得性、標籤成熟與至少 20 個交易日 purge；它不查證時間戳或交易日曆的來源真實性，也尚未接上訓練程式。
+
+Google Colab 團隊已[停止消費版排程 Notebook](https://github.com/googlecolab/colabtools/issues/5930)；若要官方支援的無人值守執行，可另評估 [Colab Enterprise 週期排程](https://docs.cloud.google.com/colab/docs/schedule-notebook-run)，涉及 Google Cloud 專案、權限及費用。消費版的執行資源和存續時間不保證，見 [Colab FAQ](https://research.google.com/colaboratory/faq.html)。專用 Notebook 完成前，不能提供 H6d 一鍵訓練流程。
+
 ---
 
 ## E0 v2 私有歷史開發研究

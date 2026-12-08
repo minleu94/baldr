@@ -175,7 +175,7 @@ def test_report_passes_its_as_of_to_dashboard(monkeypatch):
 
 def test_live_statement_candidates_remain_inspectable_as_unverified_raw_values():
     from types import SimpleNamespace
-    from PySide6.QtWidgets import QApplication, QLabel, QTableView
+    from PySide6.QtWidgets import QApplication, QLabel, QTableView, QWidget
     from ui_qt.views.stock_research_report_view import StockResearchReportView
 
     app = QApplication.instance() or QApplication([])
@@ -186,10 +186,14 @@ def test_live_statement_candidates_remain_inspectable_as_unverified_raw_values()
     })
     view = StockResearchReportView(service)
     view._render_fundamental(StockResearchReportDTO(stock_code="2330", as_of="2026-08-15"))
+    panel = view.findChild(QWidget, "fundamentalRawDetailsPanel")
+    assert panel is not None
+    assert view.findChild(QTableView, "fundamentalCandidateStatementTable") is None
+    panel.toggle_button.click()
     table = view.findChild(QTableView, "fundamentalCandidateStatementTable")
     assert table is not None and table.model().rowCount() == 1
     values = [str(table.model().index(0, col).data()) for col in range(6)]
-    assert values == ["2026-Q2", "營業收入", "123", "candidate-a", "degraded", "2026-08-14"]
+    assert values == ["2026-Q2", "營業收入", "123.00", "candidate-a", "degraded", "2026-08-14"]
     assert any("來源單位與期間基礎未由此查詢核實" in label.text() for label in view.findChildren(QLabel))
     view.close()
 
@@ -252,4 +256,38 @@ def test_mops_html_v3_consecutive_quarters_connect_and_valuation_values_render()
     assert "另有 1 筆未採用" in texts
     assert "9.67" not in texts and "9.99" not in texts
     widget.close()
+    app.processEvents()
+
+
+def test_eps_ttm_requires_verified_comparable_quarters_and_labels_basis():
+    from PySide6.QtWidgets import QApplication
+    from ui_qt.widgets.stock_research_deep_visuals import ProfitabilityPoint, QuarterlyEpsChartWidget
+
+    app = QApplication.instance() or QApplication([])
+    first = ProfitabilityPoint(
+        "2025-Q4", "歷季財報", None, None, None, Decimal("1.10"),
+        source_id="official", source_version="v1", period_basis="quarterly",
+    )
+    points = (first,) + tuple(
+        replace(first, period=f"2026-Q{i}", eps=Decimal("1.10") * (i + 1))
+        for i in range(1, 4)
+    )
+    chart = QuarterlyEpsChartWidget(points)
+    assert chart._compute_ttm() == [None, None, None, 11.0]
+    assert chart._eps_label(points[-1]) == "單季 EPS"
+    for changed in (
+        replace(points[-1], source_id="other"),
+        replace(points[-1], source_version="v2"),
+        replace(points[-1], verified=False),
+        replace(points[-1], period="2026-Q4"),
+        replace(points[-1], period_basis="year_to_date_cumulative"),
+    ):
+        chart.set_points(points[:-1] + (changed,))
+        assert chart._compute_ttm()[-1] is None
+    cumulative = replace(points[-1], period_basis="year_to_date_cumulative", basis_label="年初累計")
+    chart.set_points((cumulative,))
+    assert chart._eps_label() == "年初累計 EPS"
+    assert chart._eps_label(cumulative) == "年初累計 EPS"
+    assert chart._eps_label(replace(cumulative, verified=False)).endswith("（未核實）")
+    chart.close()
     app.processEvents()

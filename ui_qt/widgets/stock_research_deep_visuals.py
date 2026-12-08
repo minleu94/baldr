@@ -1127,26 +1127,63 @@ class ProfitabilityChartWidget(_StaticPixmapCacheMixin, QWidget):
         super().__init__(parent)
         self._init_static_cache()
         self._points = tuple(points)
+        self._hover_idx: int | None = None
         self._sync_source_tooltip()
         if self._points:
-            self.setMinimumHeight(130)
+            self.setMinimumHeight(165)
             self.setMaximumHeight(16777215)
         else:
             self.setMinimumHeight(48)
             self.setMaximumHeight(56)
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+        self.setMouseTracking(True)
 
     def set_points(self, points: Sequence[ProfitabilityPoint]) -> None:
         self._points = tuple(points)
+        self._hover_idx = None
         self._sync_source_tooltip()
         if self._points:
-            self.setMinimumHeight(130)
+            self.setMinimumHeight(165)
             self.setMaximumHeight(16777215)
         else:
             self.setMinimumHeight(48)
             self.setMaximumHeight(56)
         self._invalidate_static_cache()
         self.update()
+
+    def _chart_rect(self) -> QRectF:
+        return QRectF(48.0, 38.0, max(60.0, self.width() - 66.0), max(60.0, self.height() - 64.0))
+
+    def _x_positions(self, rect: QRectF) -> list[float]:
+        n = len(self._points)
+        pad = min(20.0, rect.width() * 0.08) if n > 1 else 0.0
+        plot_w = max(1.0, rect.width() - 2.0 * pad)
+        return [
+            rect.left() + pad + (plot_w * i / max(1, n - 1)) if n > 1 else rect.center().x()
+            for i in range(n)
+        ]
+
+    def mouseMoveEvent(self, event) -> None:  # noqa: N802
+        if not self._points:
+            return
+        rect = self._chart_rect()
+        x = event.position().x()
+        if rect.left() <= x <= rect.right():
+            xs = self._x_positions(rect)
+            idx = min(range(len(xs)), key=lambda i: abs(xs[i] - x))
+            if idx != self._hover_idx:
+                self._hover_idx = idx
+                self.update()
+        elif self._hover_idx is not None:
+            self._hover_idx = None
+            self.update()
+        super().mouseMoveEvent(event)
+
+    def leaveEvent(self, event) -> None:  # noqa: N802
+        if self._hover_idx is not None:
+            self._hover_idx = None
+            self.update()
+        super().leaveEvent(event)
 
     def _sync_source_tooltip(self) -> None:
         details = ["折線僅連接同來源口徑的相鄰期別。"]
@@ -1163,10 +1200,62 @@ class ProfitabilityChartWidget(_StaticPixmapCacheMixin, QWidget):
             painter.setPen(QColor(MIDNIGHT_ANALYST.text_muted))
             painter.drawText(self.rect(), Qt.AlignmentFlag.AlignCenter, "尚無已核期間基礎之獲利比率")
             return
-        self._paint_cached(self._paint_static)
+        self._paint_cached(self._paint_static, self._paint_overlay)
+
+    def _axis_bounds(self) -> tuple[float, float] | None:
+        all_vals = [
+            plotted
+            for p in self._points
+            for v in (p.gross_margin, p.operating_margin, p.net_margin)
+            if (plotted := _profitability_plot_value(v)) is not None
+        ]
+        raw_vals = [v for p in self._points for v in (p.gross_margin, p.operating_margin, p.net_margin) if v is not None]
+        if len(raw_vals) != len(all_vals) or not all_vals:
+            return None
+        return _profitability_axis_range(all_vals)
+
+    def _paint_overlay(self, painter: QPainter) -> None:
+        if not self._points:
+            return
+        rect = self._chart_rect()
+        n = len(self._points)
+        active_idx = self._hover_idx if self._hover_idx is not None else n - 1
+        ap = self._points[active_idx]
+        gm_t = f"{ap.gross_margin:.1f}%" if ap.gross_margin is not None else "未知"
+        om_t = f"{ap.operating_margin:.1f}%" if ap.operating_margin is not None else "未知"
+        nm_t = f"{ap.net_margin:.1f}%" if ap.net_margin is not None else "未知"
+        readout = f"{ap.period}｜毛利率 {gm_t}｜營益率 {om_t}｜淨利率 {nm_t}"
+        painter.setFont(QFont("", 9))
+        painter.setPen(QColor(MIDNIGHT_ANALYST.text_primary))
+        painter.drawText(
+            QRectF(rect.left(), 1.0, rect.width() + 12.0, 18.0),
+            Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter,
+            readout,
+        )
+        if self._hover_idx is not None:
+            xs = self._x_positions(rect)
+            cx = xs[active_idx]
+            painter.setPen(QPen(QColor(MIDNIGHT_ANALYST.border), 1, Qt.PenStyle.DashLine))
+            painter.drawLine(QPointF(cx, rect.top()), QPointF(cx, rect.bottom()))
+            bounds = self._axis_bounds()
+            if bounds is not None:
+                vmin, vmax = bounds
+                span = max(1.0, vmax - vmin)
+                for attr, color_hex in (
+                    ("gross_margin", MIDNIGHT_ANALYST.accent),
+                    ("operating_margin", "#fbbf24"),
+                    ("net_margin", "#4ade80"),
+                ):
+                    val = _profitability_plot_value(getattr(ap, attr))
+                    if val is None:
+                        continue
+                    yy = rect.bottom() - ((val - vmin) / span) * rect.height()
+                    painter.setBrush(QColor(color_hex))
+                    painter.setPen(QPen(QColor("#f8fafc"), 1.5))
+                    painter.drawEllipse(QPointF(cx, yy), 4.5, 4.5)
 
     def _paint_static(self, painter: QPainter) -> None:
-        rect = QRectF(42.0, 14.0, max(40.0, self.width() - 74.0), max(50.0, self.height() - 38.0))
+        rect = self._chart_rect()
         all_vals = [
             plotted
             for p in self._points
@@ -1189,31 +1278,28 @@ class ProfitabilityChartWidget(_StaticPixmapCacheMixin, QWidget):
         span = max(1.0, vmax - vmin)
 
         painter.setFont(QFont("", 8))
-        grid_pen = QPen(QColor(MIDNIGHT_ANALYST.border_subtle), 1)
+        grid_pen = QPen(QColor("#1e293b"), 1)
+        painter.setPen(grid_pen)
+        painter.drawLine(QPointF(rect.left(), rect.top()), QPointF(rect.left(), rect.bottom()))
         for frac in (0.0, 0.5, 1.0):
             y = rect.bottom() - rect.height() * frac
             painter.setPen(grid_pen)
             painter.drawLine(QPointF(rect.left(), y), QPointF(rect.right(), y))
             painter.setPen(QColor(MIDNIGHT_ANALYST.text_muted))
             painter.drawText(
-                QRectF(0.0, y - 8.0, rect.left() - 4.0, 16.0),
+                QRectF(0.0, y - 8.0, rect.left() - 6.0, 16.0),
                 Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter,
                 f"{vmin + span * frac:.0f}%",
             )
 
         n = len(self._points)
-        pad = min(20.0, rect.width() * 0.1) if n > 1 else 0.0
-        plot_w = max(1.0, rect.width() - 2.0 * pad)
-        xs = [
-            rect.left() + pad + (plot_w * i / max(1, n - 1)) if n > 1 else rect.center().x()
-            for i in range(n)
-        ]
+        xs = self._x_positions(rect)
         stride = max(1, n // 4)
         for idx, pt in enumerate(self._points):
             if idx % stride == 0 or idx == n - 1:
                 painter.setPen(QColor(MIDNIGHT_ANALYST.text_muted))
                 short_p = pt.period[2:].replace("-Q", "Q") if len(pt.period) >= 6 else pt.period
-                painter.drawText(QRectF(xs[idx] - 24.0, rect.bottom() + 8.0, 48.0, 16.0), Qt.AlignmentFlag.AlignCenter, short_p)
+                painter.drawText(QRectF(xs[idx] - 24.0, rect.bottom() + 6.0, 48.0, 16.0), Qt.AlignmentFlag.AlignCenter, short_p)
 
         series_specs = (
             ("gross_margin", "毛利率", MIDNIGHT_ANALYST.accent),
@@ -1227,9 +1313,9 @@ class ProfitabilityChartWidget(_StaticPixmapCacheMixin, QWidget):
             last_v = getattr(self._points[-1], attr)
             leg_txt = f"{label} {last_v:.1f}%" if last_v is not None else label
             painter.setPen(QPen(color, 2.0, Qt.PenStyle.SolidLine if not has_unverified else Qt.PenStyle.DashLine))
-            painter.drawLine(QPointF(lx, 8.0), QPointF(lx + 12.0, 8.0))
+            painter.drawLine(QPointF(lx, 26.0), QPointF(lx + 12.0, 26.0))
             painter.setPen(color)
-            painter.drawText(QPointF(lx + 15.0, 12.0), leg_txt)
+            painter.drawText(QPointF(lx + 16.0, 30.0), leg_txt)
             lx += painter.fontMetrics().horizontalAdvance(leg_txt) + 28.0
 
             prev: QPointF | None = None
@@ -1248,11 +1334,11 @@ class ProfitabilityChartWidget(_StaticPixmapCacheMixin, QWidget):
                     and (_profitability_points_connectable(prev_record, pt) or (not pt.verified and not prev_record.verified and prev_record.period_basis == pt.period_basis))
                 )
                 if connectable and prev is not None:
-                    painter.setPen(QPen(color, 2.0, Qt.PenStyle.SolidLine if pt.verified else Qt.PenStyle.DashLine))
+                    painter.setPen(QPen(color, 2.2, Qt.PenStyle.SolidLine if pt.verified else Qt.PenStyle.DashLine))
                     painter.drawLine(prev, cur)
                 painter.setBrush(color)
-                painter.setPen(Qt.PenStyle.NoPen)
-                painter.drawEllipse(cur, 2.8, 2.8)
+                painter.setPen(QPen(QColor("#0f172a"), 1.0))
+                painter.drawEllipse(cur, 3.2, 3.2)
                 prev = cur
                 prev_record = pt
 
@@ -1361,6 +1447,63 @@ class QuarterlyEpsChartWidget(_StaticPixmapCacheMixin, QWidget):
         self._invalidate_static_cache()
         self.update()
 
+    def _chart_rect(self) -> QRectF:
+        return QRectF(52.0, 38.0, max(60.0, self.width() - 68.0), max(60.0, self.height() - 64.0))
+
+    def _compute_ttm(self) -> list[float | None]:
+        values: list[float | None] = []
+        for i in range(len(self._points)):
+            window = self._points[max(0, i - 3) : i + 1]
+            comparable = (
+                len(window) == 4
+                and all(
+                    p.verified and p.eps is not None
+                    and p.period_basis in {"quarterly", "single_quarter"}
+                    and len(p.period) == 7 and p.period[4:6] == "-Q"
+                    and p.period[:4].isdigit() and p.period[6] in "1234"
+                    for p in window
+                )
+                and all(_profitability_points_connectable(a, b) for a, b in zip(window, window[1:]))
+            )
+            total = sum((p.eps for p in window if p.eps is not None), Decimal(0)) if comparable else None
+            values.append(_profitability_plot_value(total))
+        return values
+
+    def _eps_label(self, point: ProfitabilityPoint | None = None) -> str:
+        points = (point,) if point is not None else self._points
+        bases = {p.period_basis for p in points}
+        if bases == {"year_to_date_cumulative"}:
+            label = "年初累計 EPS"
+        elif bases and bases <= {"quarterly", "single_quarter"}:
+            label = "推算單季 EPS" if point is not None and point.basis_label == "推算單季" else "單季 EPS"
+        else:
+            label = "EPS（依各期口徑）"
+        if point is not None and not point.verified:
+            label += "（未核實）"
+        return label
+
+    def mouseMoveEvent(self, event) -> None:  # noqa: N802
+        if not self._points:
+            return
+        rect = self._chart_rect()
+        x = event.position().x()
+        if rect.left() <= x <= rect.right():
+            step = rect.width() / max(1, len(self._points))
+            idx = max(0, min(len(self._points) - 1, int((x - rect.left()) / step)))
+            if idx != self._hover_idx:
+                self._hover_idx = idx
+                self.update()
+        elif self._hover_idx is not None:
+            self._hover_idx = None
+            self.update()
+        super().mouseMoveEvent(event)
+
+    def leaveEvent(self, event) -> None:  # noqa: N802
+        if self._hover_idx is not None:
+            self._hover_idx = None
+            self.update()
+        super().leaveEvent(event)
+
     def paintEvent(self, _event) -> None:  # noqa: N802
         if not self._points:
             painter = QPainter(self)
@@ -1368,26 +1511,46 @@ class QuarterlyEpsChartWidget(_StaticPixmapCacheMixin, QWidget):
             painter.setPen(QColor(MIDNIGHT_ANALYST.text_muted))
             painter.drawText(self.rect(), Qt.AlignmentFlag.AlignCenter, "尚無可繪製的 EPS 序列")
             return
-        self._paint_cached(self._paint_static)
+        self._paint_cached(self._paint_static, self._paint_overlay)
+
+    def _paint_overlay(self, painter: QPainter) -> None:
+        if not self._points:
+            return
+        rect = self._chart_rect()
+        n = len(self._points)
+        active_idx = self._hover_idx if self._hover_idx is not None else n - 1
+        ap = self._points[active_idx]
+        ttm_vals = self._compute_ttm()
+        active_ttm = ttm_vals[active_idx] if active_idx < len(ttm_vals) else None
+        eps_txt = f"{ap.eps:.2f} 元" if ap.eps is not None else "未知"
+        hdr_txt = f"{ap.period}｜{self._eps_label(ap)} {eps_txt}" + (f"｜近四季 TTM {active_ttm:.2f} 元" if active_ttm is not None else "")
+        painter.setFont(QFont("", 9))
+        painter.setPen(QColor(MIDNIGHT_ANALYST.text_primary))
+        painter.drawText(
+            QRectF(rect.left(), 1.0, rect.width() + 12.0, 18.0),
+            Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter,
+            hdr_txt,
+        )
+        if self._hover_idx is not None:
+            slot_w = rect.width() / max(1, n)
+            cx = rect.left() + slot_w * (active_idx + 0.5)
+            painter.setPen(QPen(QColor(MIDNIGHT_ANALYST.border), 1, Qt.PenStyle.DashLine))
+            painter.drawLine(QPointF(cx, rect.top()), QPointF(cx, rect.bottom()))
+            if active_ttm is not None:
+                eps_vals = [float(p.eps) for p in self._points if p.eps is not None]
+                all_vals = eps_vals + [v for v in ttm_vals if v is not None]
+                vmin = min(0.0, min(all_vals))
+                vmax = max(0.0, max(all_vals))
+                span = max(0.1, vmax - vmin)
+                yy = rect.bottom() - ((active_ttm - vmin) / span) * rect.height()
+                painter.setBrush(QColor("#38bdf8"))
+                painter.setPen(QPen(QColor("#f8fafc"), 1.5))
+                painter.drawEllipse(QPointF(cx, yy), 4.5, 4.5)
 
     def _paint_static(self, painter: QPainter) -> None:
-        rect = QRectF(48.0, 24.0, max(60.0, self.width() - 68.0), max(60.0, self.height() - 48.0))
+        rect = self._chart_rect()
         eps_vals = [float(p.eps) for p in self._points if p.eps is not None]
-        is_quarterly = all(p.period_basis in {"quarterly", "single_quarter"} for p in self._points)
-        ttm_vals: list[float | None] = []
-        if is_quarterly:
-            for i in range(len(eps_vals)):
-                consecutive = False
-                if i >= 3:
-                    q_ords: list[int] = []
-                    for k in range(i - 3, i + 1):
-                        per = self._points[k].period
-                        if len(per) == 7 and per[4:6] == "-Q" and per[:4].isdigit() and per[6].isdigit():
-                            q_ords.append(int(per[:4]) * 4 + int(per[6]) - 1)
-                    consecutive = len(q_ords) == 4 and q_ords == [q_ords[0], q_ords[0] + 1, q_ords[0] + 2, q_ords[0] + 3]
-                ttm_vals.append(sum(eps_vals[i - 3 : i + 1]) if consecutive else None)
-        else:
-            ttm_vals = [None] * len(eps_vals)
+        ttm_vals = self._compute_ttm()
         all_vals = eps_vals + [v for v in ttm_vals if v is not None]
         vmin = min(0.0, min(all_vals))
         vmax = max(0.0, max(all_vals))
@@ -1395,18 +1558,21 @@ class QuarterlyEpsChartWidget(_StaticPixmapCacheMixin, QWidget):
         y_zero = rect.bottom() - ((0.0 - vmin) / span) * rect.height()
 
         painter.setFont(QFont("", 8))
+        grid_pen = QPen(QColor("#1e293b"), 1)
+        painter.setPen(grid_pen)
+        painter.drawLine(QPointF(rect.left(), rect.top()), QPointF(rect.left(), rect.bottom()))
         for frac in (0.0, 0.5, 1.0):
             yy = rect.bottom() - rect.height() * frac
-            painter.setPen(QPen(QColor(MIDNIGHT_ANALYST.border_subtle), 1))
+            painter.setPen(grid_pen)
             painter.drawLine(QPointF(rect.left(), yy), QPointF(rect.right(), yy))
             painter.setPen(QColor(MIDNIGHT_ANALYST.text_muted))
-            painter.drawText(QRectF(0.0, yy - 8.0, rect.left() - 4.0, 16.0), Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter, f"{vmin + span * frac:.1f}")
+            painter.drawText(QRectF(0.0, yy - 8.0, rect.left() - 6.0, 16.0), Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter, f"{vmin + span * frac:.1f}")
         painter.setPen(QPen(QColor(MIDNIGHT_ANALYST.border), 1, Qt.PenStyle.DashLine))
         painter.drawLine(QPointF(rect.left(), y_zero), QPointF(rect.right(), y_zero))
 
         n = len(self._points)
         slot_w = rect.width() / max(1, n)
-        bar_w = max(4.0, min(28.0, slot_w * 0.55))
+        bar_w = max(5.0, min(28.0, slot_w * 0.56))
         centers: list[float] = []
         has_unverified = any(not p.verified for p in self._points)
         for idx, pt in enumerate(self._points):
@@ -1415,18 +1581,21 @@ class QuarterlyEpsChartWidget(_StaticPixmapCacheMixin, QWidget):
             ev = float(pt.eps or 0)
             y_val = rect.bottom() - ((ev - vmin) / span) * rect.height()
             top_y = min(y_val, y_zero)
-            bh = max(1.0, abs(y_zero - y_val))
+            bh = max(1.5, abs(y_zero - y_val))
             bar_rect = QRectF(cx - bar_w / 2.0, top_y, bar_w, bh)
             col = QColor(MIDNIGHT_ANALYST.market_up if ev >= 0 else MIDNIGHT_ANALYST.market_down)
             if pt.verified:
-                painter.fillRect(bar_rect, col)
+                painter.setPen(Qt.PenStyle.NoPen)
+                painter.setBrush(col)
+                painter.drawRoundedRect(bar_rect, 2.5, 2.5)
             else:
                 fill = QColor(col)
-                fill.setAlpha(48)
-                painter.fillRect(bar_rect, fill)
-                painter.setPen(QPen(col, 1.2, Qt.PenStyle.DashLine))
-                painter.setBrush(Qt.BrushStyle.NoBrush)
-                painter.drawRect(bar_rect)
+                fill.setAlpha(155)
+                border_c = QColor(col)
+                border_c.setAlpha(220)
+                painter.setPen(QPen(border_c, 1.0))
+                painter.setBrush(fill)
+                painter.drawRoundedRect(bar_rect, 2.5, 2.5)
             stride = max(1, n // 6)
             if idx % stride == 0 or idx == n - 1:
                 painter.setPen(QColor(MIDNIGHT_ANALYST.text_muted))
@@ -1442,18 +1611,33 @@ class QuarterlyEpsChartWidget(_StaticPixmapCacheMixin, QWidget):
             yy = rect.bottom() - ((tv - vmin) / span) * rect.height()
             cur = QPointF(centers[idx], yy)
             if prev_ttm is not None:
-                painter.setPen(QPen(QColor("#38bdf8"), 2.0, Qt.PenStyle.SolidLine if not has_unverified else Qt.PenStyle.DashLine))
+                painter.setPen(QPen(QColor("#38bdf8"), 2.2, Qt.PenStyle.SolidLine if not has_unverified else Qt.PenStyle.DashLine))
                 painter.drawLine(prev_ttm, cur)
             painter.setBrush(QColor("#38bdf8"))
-            painter.setPen(Qt.PenStyle.NoPen)
-            painter.drawEllipse(cur, 2.5, 2.5)
+            painter.setPen(QPen(QColor("#0f172a"), 1.0))
+            painter.drawEllipse(cur, 3.2, 3.2)
             prev_ttm = cur
 
-        last_eps = self._points[-1]
-        last_ttm = next((v for v in reversed(ttm_vals) if v is not None), None)
-        hdr_txt = f"最新 {last_eps.period}：{last_eps.eps:.2f} 元" + (f"｜TTM {last_ttm:.2f} 元" if last_ttm is not None else "")
-        painter.setPen(QColor(MIDNIGHT_ANALYST.text_primary))
-        painter.drawText(QRectF(rect.left(), 2.0, rect.width(), 18.0), Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter, hdr_txt)
+        # 圖例置於第二行左側，與上方動態讀數完全分開
+        painter.setFont(QFont("", 8))
+        lx = rect.left() + 4.0
+        ly = 26.0
+        legend = [(self._eps_label(), MIDNIGHT_ANALYST.market_up, False)]
+        if any(value is not None for value in ttm_vals):
+            legend.append(("近四季 TTM", "#38bdf8", True))
+        for lbl_txt, hex_c, is_line in legend:
+            if is_line:
+                painter.setPen(QPen(QColor(hex_c), 2.0))
+                painter.drawLine(QPointF(lx, ly), QPointF(lx + 11.0, ly))
+            else:
+                painter.setPen(Qt.PenStyle.NoPen)
+                painter.setBrush(QColor(hex_c))
+                painter.drawRoundedRect(QRectF(lx, ly - 4.0, 8.0, 8.0), 1.5, 1.5)
+            lx += 15.0
+            painter.setPen(QColor(MIDNIGHT_ANALYST.text_secondary))
+            tw = painter.fontMetrics().horizontalAdvance(lbl_txt)
+            painter.drawText(QRectF(lx, 18.0, tw + 4.0, 16.0), Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter, lbl_txt)
+            lx += tw + 18.0
 
 
 class ValuationHistoryChartWidget(QWidget):
@@ -1837,8 +2021,10 @@ class FundamentalDeepDashboardWidget(QWidget):
             prof_toggle_btn.setText("切換歷季財報" if use_ytd else "切換年初累計")
             prof_chart.set_points(p_vis)
             eps_vis = tuple(p for p in p_vis if p.eps is not None)
-            eps_title.setText(f"季度 EPS 與近四季滾動（{len(eps_vis)} 期）")
             eps_chart.set_points(eps_vis)
+            eps_basis = "年初累計 EPS" if eps_vis and all(p.period_basis == "year_to_date_cumulative" for p in eps_vis) else "季度 EPS"
+            ttm_title = "與近四季滾動" if any(value is not None for value in eps_chart._compute_ttm()) else ""
+            eps_title.setText(f"{eps_basis}{ttm_title}（{len(eps_vis)} 期）")
 
             ocf_pt = next((p for p in reversed(p_vis) if p.ocf_to_net_pct is not None), None)
             if ocf_pt is not None and ocf_pt.ocf_to_net_pct is not None:
@@ -1915,8 +2101,8 @@ class SynchronizedFlowsChartWidget(_StaticPixmapCacheMixin, QWidget):
         super().__init__(parent)
         self._init_static_cache()
         self._hover_idx: int | None = None
-        self.setMinimumHeight(252)
-        self.setMaximumHeight(268)
+        self.setMinimumHeight(350)
+        self.setMaximumHeight(380)
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
         self.setMouseTracking(True)
 
@@ -1983,42 +2169,78 @@ class SynchronizedFlowsChartWidget(_StaticPixmapCacheMixin, QWidget):
         self._margin = tuple(_to_decimal(self._credit_by_day[d].get("margin_balance")) if d in self._credit_by_day else None for d in all_days)
         self._short = tuple(_to_decimal(self._credit_by_day[d].get("short_balance")) if d in self._credit_by_day else None for d in all_days)
 
-        def _cum_series(seq: tuple[Decimal | None, ...]) -> tuple[Decimal | None, ...]:
-            out: list[Decimal | None] = []
-            running = Decimal("0")
-            has_any = False
-            for v in seq:
-                if v is not None:
-                    running += v
-                    has_any = True
-                    out.append(running)
-                else:
-                    out.append(running if has_any else None)
-            return tuple(out)
+        self._foreign_cum = self._complete_cumulative(self._foreign)
+        self._trust_cum = self._complete_cumulative(self._trust)
+        self._dealer_cum = self._complete_cumulative(self._dealer)
 
-        self._foreign_cum = _cum_series(self._foreign)
-        self._trust_cum = _cum_series(self._trust)
-        self._dealer_cum = _cum_series(self._dealer)
+    @staticmethod
+    def _complete_cumulative(seq: Sequence[Decimal | None]) -> tuple[Decimal | None, ...]:
+        """開始累積後遇到缺值，後續總和未知，不以持平代替。"""
+        values: list[Decimal | None] = []
+        running = Decimal("0")
+        started = False
+        incomplete = False
+        for value in seq:
+            if value is None:
+                if started:
+                    incomplete = True
+                values.append(None)
+            elif incomplete:
+                values.append(None)
+            else:
+                started = True
+                running += value
+                values.append(running)
+        return tuple(values)
+
+    def _total_inst_values(self) -> list[Decimal | None]:
+        """三者均有資料才顯示合計，避免部分加總被當作全部。"""
+        return [
+            None if foreign is None or trust is None or dealer is None else foreign + trust + dealer
+            for foreign, trust, dealer in zip(self._foreign, self._trust, self._dealer)
+        ]
 
     def _x_bounds(self) -> tuple[float, float]:
-        return 74.0, max(120.0, float(self.width()) - 78.0)
+        right_pad = 72.0 if self._topic == "credit" else 14.0
+        return 72.0, max(140.0, float(self.width()) - right_pad)
 
     def _panel_rects(self) -> tuple[QRectF, QRectF, QRectF, QRectF]:
-        """回傳 2 個緊湊子面板外框與內部繪圖區（上層收盤 30%、下層主題圖 70%）。"""
+        """回傳 2 個子面板外框與內部繪圖區（上層收盤 30%、下層主圖 70%）。"""
         left, right = self._x_bounds()
         w = right - left
         card_left = 4.0
         card_w = max(140.0, float(self.width()) - 8.0)
-        top_y = 22.0
-        usable_h = max(160.0, float(self.height()) - 44.0)
+        top_y = 24.0
+        usable_h = max(200.0, float(self.height()) - 46.0)
         gap = 8.0
         h1 = (usable_h - gap) * 0.30
         h2 = (usable_h - gap) * 0.70
         c_price = QRectF(card_left, top_y, card_w, h1)
         c_main = QRectF(card_left, c_price.bottom() + gap, card_w, h2)
-        r_price = QRectF(left, c_price.top() + 18.0, w, max(24.0, c_price.height() - 24.0))
+        r_price = QRectF(left, c_price.top() + 20.0, w, max(24.0, c_price.height() - 25.0))
         r_main = QRectF(left, c_main.top() + 20.0, w, max(44.0, c_main.height() - 26.0))
         return c_price, c_main, r_price, r_main
+
+    def _inst_daily_panels(self) -> list[tuple[QRectF, QRectF]]:
+        """回傳單日柱狀圖 5 軌（收盤價 + 合計 + 外資 + 投信 + 自營）外框與繪圖區。"""
+        left, right = self._x_bounds()
+        w = right - left
+        card_left = 4.0
+        card_w = max(140.0, float(self.width()) - 8.0)
+        top_y = 24.0
+        usable_h = max(240.0, float(self.height()) - 46.0)
+        gap = 5.0
+        avail = usable_h - gap * 4.0
+        h_price = avail * 0.24
+        h_sub = avail * 0.19
+        panels: list[tuple[QRectF, QRectF]] = []
+        cur_y = top_y
+        for h in (h_price, h_sub, h_sub, h_sub, h_sub):
+            card = QRectF(card_left, cur_y, card_w, h)
+            plot = QRectF(left, card.top() + 17.0, w, max(18.0, card.height() - 21.0))
+            panels.append((card, plot))
+            cur_y = card.bottom() + gap
+        return panels
 
     def mouseMoveEvent(self, event) -> None:  # noqa: N802
         if not self._days:
@@ -2060,22 +2282,9 @@ class SynchronizedFlowsChartWidget(_StaticPixmapCacheMixin, QWidget):
         elif self._inst_subject == "dealer":
             seq = list(self._dealer)
         else:
-            seq = []
-            for f, t, d in zip(self._foreign, self._trust, self._dealer):
-                parts = [v for v in (f, t, d) if v is not None]
-                seq.append(sum(parts, Decimal("0")) if parts else None)
+            seq = self._total_inst_values()
         if self._inst_mode == "cumulative":
-            cum: list[Decimal | None] = []
-            running = Decimal("0")
-            has_any = False
-            for v in seq:
-                if v is not None:
-                    running += v
-                    has_any = True
-                    cum.append(running)
-                else:
-                    cum.append(running if has_any else None)
-            return lbl, cum
+            return lbl, list(self._complete_cumulative(seq))
         return lbl, seq
 
     def _paint_overlay(self, painter: QPainter) -> None:
@@ -2106,101 +2315,205 @@ class SynchronizedFlowsChartWidget(_StaticPixmapCacheMixin, QWidget):
             Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter,
             info_txt,
         )
-        c_price, c_main, _rp, _rm = self._panel_rects()
         painter.setPen(QPen(QColor(MIDNIGHT_ANALYST.border), 1, Qt.PenStyle.DashLine))
-        for card in (c_price, c_main):
-            painter.drawLine(QPointF(xs[active], card.top() + 18.0), QPointF(xs[active], card.bottom() - 4.0))
+        if self._topic != "credit" and self._inst_mode == "daily":
+            for card, _plot in self._inst_daily_panels():
+                painter.drawLine(QPointF(xs[active], card.top() + 16.0), QPointF(xs[active], card.bottom() - 3.0))
+        else:
+            c_price, c_main, _rp, _rm = self._panel_rects()
+            for card in (c_price, c_main):
+                painter.drawLine(QPointF(xs[active], card.top() + 18.0), QPointF(xs[active], card.bottom() - 4.0))
+
+    def _draw_panel_chrome(
+        self,
+        painter: QPainter,
+        card_rect: QRectF,
+        plot_rect: QRectF,
+        title_txt: str,
+    ) -> None:
+        """繪製專業子圖外框、分隔左軸線與無重疊標題（標題置於繪圖區左上，與左軸數值分欄）。"""
+        painter.setBrush(QColor(MIDNIGHT_ANALYST.surface_2))
+        painter.setPen(QPen(QColor(MIDNIGHT_ANALYST.border_subtle), 1.0))
+        painter.drawRoundedRect(card_rect, 6.0, 6.0)
+        painter.setPen(QPen(QColor("#1e293b"), 1.0))
+        painter.drawLine(QPointF(plot_rect.left(), card_rect.top() + 4.0), QPointF(plot_rect.left(), card_rect.bottom() - 4.0))
+        painter.setFont(QFont("", 8, QFont.Weight.Bold))
+        painter.setPen(QColor(MIDNIGHT_ANALYST.text_secondary))
+        painter.drawText(
+            QRectF(plot_rect.left() + 8.0, card_rect.top() + 2.0, plot_rect.width() - 16.0, 14.0),
+            Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter,
+            title_txt,
+        )
+
+    def _draw_price_track(
+        self,
+        painter: QPainter,
+        r_price: QRectF,
+        xs: list[float],
+    ) -> None:
+        painter.setFont(QFont("", 8))
+        valid_p = [float(p) for p in self._prices if p is not None]
+        if not valid_p:
+            return
+        pmin, pmax = min(valid_p), max(valid_p)
+        pspan = max(1e-6, pmax - pmin)
+        p_lo = pmin - pspan * 0.08
+        p_hi = pmax + pspan * 0.08
+        pspan = max(1e-6, p_hi - p_lo)
+        painter.setPen(QPen(QColor("#172033"), 1))
+        painter.drawLine(QPointF(r_price.left(), r_price.top()), QPointF(r_price.right(), r_price.top()))
+        painter.drawLine(QPointF(r_price.left(), r_price.bottom()), QPointF(r_price.right(), r_price.bottom()))
+        painter.setPen(QColor(MIDNIGHT_ANALYST.text_muted))
+        axis_w = r_price.left() - 12.0
+        painter.drawText(QRectF(6.0, r_price.top() - 3.0, axis_w, 13.0), Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignTop, f"{pmax:,.0f}")
+        painter.drawText(QRectF(6.0, r_price.bottom() - 10.0, axis_w, 13.0), Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignBottom, f"{pmin:,.0f}")
+
+        ppath = QPainterPath()
+        area = QPainterPath()
+        started = False
+        first_x = xs[0]
+        last_x = xs[-1]
+        for i, pv in enumerate(self._prices):
+            if pv is None:
+                continue
+            yy = r_price.bottom() - ((float(pv) - p_lo) / pspan) * r_price.height()
+            if not started:
+                ppath.moveTo(xs[i], yy)
+                area.moveTo(xs[i], r_price.bottom())
+                area.lineTo(xs[i], yy)
+                first_x = xs[i]
+                started = True
+            else:
+                ppath.lineTo(xs[i], yy)
+                area.lineTo(xs[i], yy)
+            last_x = xs[i]
+        if started:
+            area.lineTo(last_x, r_price.bottom())
+            area.lineTo(first_x, r_price.bottom())
+            area.closeSubpath()
+            fill_c = QColor("#e2e8f0")
+            fill_c.setAlpha(28)
+            painter.setPen(Qt.PenStyle.NoPen)
+            painter.setBrush(fill_c)
+            painter.drawPath(area)
+            painter.setBrush(Qt.BrushStyle.NoBrush)
+            painter.setPen(QPen(QColor("#f8fafc"), 1.8))
+            painter.drawPath(ppath)
 
     def _paint_static(self, painter: QPainter) -> None:
         left, right = self._x_bounds()
         w = right - left
         n = len(self._days)
-        c_price, c_main, r_price, r_main = self._panel_rects()
         slot_w = w / max(1, n)
         xs = [left + slot_w * (i + 0.5) for i in range(n)]
+        axis_w = left - 12.0
 
+        # ── 模式 A：三大法人單日柱狀圖（收盤價 + 合計 + 外資 + 投信 + 自營，五軌共用時間軸）──
+        if self._topic != "credit" and self._inst_mode == "daily":
+            panels = self._inst_daily_panels()
+            (c_price, r_price) = panels[0]
+            self._draw_panel_chrome(painter, c_price, r_price, "收盤價（元）")
+            self._draw_price_track(painter, r_price, xs)
+
+            total_seq = self._total_inst_values()
+            q_tag = "（降級）" if self._inst_quality == "degraded" else ""
+            tracks: list[tuple[str, tuple[Decimal | None, ...] | list[Decimal | None]]] = [
+                (f"合計（張）{q_tag}", total_seq),
+                ("外資（張）", self._foreign),
+                ("投信（張）", self._trust),
+                ("自營（張）", self._dealer),
+            ]
+            bar_w = max(2.0, min(10.0, slot_w * 0.68))
+            for idx, (lbl, seq) in enumerate(tracks):
+                card_r, plot_r = panels[idx + 1]
+                self._draw_panel_chrome(painter, card_r, plot_r, lbl)
+                lots = [float(v) / 1000.0 if v is not None else None for v in seq]
+                valid_i = [v for v in lots if v is not None]
+                if not valid_i:
+                    continue
+                imin = min(min(valid_i), 0.0)
+                imax = max(max(valid_i), 0.0)
+                ispan = max(1.0, imax - imin)
+                i_lo = imin - ispan * 0.08
+                i_hi = imax + ispan * 0.08
+                ispan = max(1.0, i_hi - i_lo)
+                y_zero = plot_r.bottom() - ((0.0 - i_lo) / ispan) * plot_r.height()
+
+                painter.setPen(QPen(QColor("#172033"), 1))
+                painter.drawLine(QPointF(plot_r.left(), plot_r.top()), QPointF(plot_r.right(), plot_r.top()))
+                painter.drawLine(QPointF(plot_r.left(), plot_r.bottom()), QPointF(plot_r.right(), plot_r.bottom()))
+                painter.setPen(QPen(QColor("#475569"), 1, Qt.PenStyle.DashLine))
+                painter.drawLine(QPointF(plot_r.left(), y_zero), QPointF(plot_r.right(), y_zero))
+
+                painter.setFont(QFont("", 8))
+                painter.setPen(QColor(MIDNIGHT_ANALYST.text_muted))
+                painter.drawText(QRectF(6.0, plot_r.top() - 3.0, axis_w, 13.0), Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignTop, f"{imax:,.0f}")
+                painter.drawText(QRectF(6.0, plot_r.bottom() - 10.0, axis_w, 13.0), Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignBottom, f"{imin:,.0f}")
+
+                painter.setPen(Qt.PenStyle.NoPen)
+                for i, iv in enumerate(lots):
+                    if iv is None:
+                        continue
+                    yy = plot_r.bottom() - ((iv - i_lo) / ispan) * plot_r.height()
+                    top_y = min(y_zero, yy)
+                    bar_h = max(1.2, abs(yy - y_zero))
+                    painter.setBrush(QColor("#ef4444" if iv >= 0.0 else "#22c55e"))
+                    painter.drawRect(QRectF(xs[i] - bar_w * 0.5, top_y, bar_w, bar_h))
+
+            bottom_card = panels[-1][0]
+            stride = max(1, n // 6)
+            painter.setFont(QFont("", 8))
+            painter.setPen(QColor(MIDNIGHT_ANALYST.text_muted))
+            for i in range(0, n, stride):
+                painter.drawText(QRectF(xs[i] - 24.0, bottom_card.bottom() + 4.0, 48.0, 16.0), Qt.AlignmentFlag.AlignCenter, self._days[i][5:])
+            if (n - 1) % stride != 0:
+                painter.drawText(QRectF(xs[-1] - 24.0, bottom_card.bottom() + 4.0, 48.0, 16.0), Qt.AlignmentFlag.AlignCenter, self._days[-1][5:])
+            return
+
+        # ── 模式 B：雙面板（收盤價 + 法人累積四線 / 融資融券）──
+        c_price, c_main, r_price, r_main = self._panel_rects()
         if self._topic == "credit":
-            main_title = "面板 2｜融資與融券餘額（左軸融資／右軸融券，單位：張）"
+            main_title = "融資與融券餘額（左軸融資／右軸融券，單位：張）"
             if self._credit_quality == "degraded":
                 main_title += "（降級）"
         else:
-            subj_lbl, _active_seq = self._active_inst_values()
-            mode_lbl = "區間累積買賣超" if self._inst_mode == "cumulative" else "單日買賣超"
-            main_title = f"面板 2｜{subj_lbl} {mode_lbl}（張，獨立自適應 Y 軸）"
+            main_title = "三大法人區間累積買賣超（張）"
             if self._inst_quality == "degraded":
                 main_title += "（降級）"
 
-        for card_rect, title_txt in (
-            (c_price, "面板 1｜收盤價（元）"),
-            (c_main, main_title),
-        ):
-            painter.setBrush(QColor(MIDNIGHT_ANALYST.surface_2))
-            painter.setPen(QPen(QColor(MIDNIGHT_ANALYST.border_subtle), 1.0))
-            painter.drawRoundedRect(card_rect, 8.0, 8.0)
-            painter.setFont(QFont("", 8, QFont.Weight.Bold))
-            painter.setPen(QColor(MIDNIGHT_ANALYST.text_secondary))
-            painter.drawText(
-                QRectF(card_rect.left() + 10.0, card_rect.top() + 3.0, card_rect.width() - 20.0, 15.0),
-                Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter,
-                title_txt,
-            )
+        self._draw_panel_chrome(painter, c_price, r_price, "收盤價（元）")
+        self._draw_panel_chrome(painter, c_main, r_main, main_title)
+        self._draw_price_track(painter, r_price, xs)
+
+        if self._topic != "credit":
+            legend_items = [("合計", "#f43f5e"), ("外資", "#38bdf8"), ("投信", "#a78bfa"), ("自營", "#fbbf24")]
+            painter.setFont(QFont("", 8))
+            lx = c_main.right() - 12.0
+            ly = c_main.top() + 9.5
+            for lbl_txt, hex_c in reversed(legend_items):
+                tw = painter.fontMetrics().horizontalAdvance(lbl_txt)
+                lx -= tw
+                painter.setPen(QColor(MIDNIGHT_ANALYST.text_secondary))
+                painter.drawText(QRectF(lx, c_main.top() + 2.0, tw + 2.0, 14.0), Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter, lbl_txt)
+                lx -= 13.0
+                painter.setPen(QPen(QColor(hex_c), 2.0))
+                painter.drawLine(QPointF(lx, ly), QPointF(lx + 9.0, ly))
+                lx -= 10.0
 
         painter.setFont(QFont("", 8))
-        # ── 面板 1：收盤價（上層 30%）──
-        valid_p = [float(p) for p in self._prices if p is not None]
-        if valid_p:
-            pmin, pmax = min(valid_p), max(valid_p)
-            pspan = max(1e-6, pmax - pmin)
-            p_lo = pmin - pspan * 0.08
-            p_hi = pmax + pspan * 0.08
-            pspan = max(1e-6, p_hi - p_lo)
-            painter.setPen(QPen(QColor("#172033"), 1))
-            painter.drawLine(QPointF(r_price.left(), r_price.top()), QPointF(r_price.right(), r_price.top()))
-            painter.drawLine(QPointF(r_price.left(), r_price.bottom()), QPointF(r_price.right(), r_price.bottom()))
-            painter.setPen(QColor(MIDNIGHT_ANALYST.text_muted))
-            painter.drawText(QRectF(6.0, r_price.top() - 4.0, 62.0, 14.0), Qt.AlignmentFlag.AlignRight, f"{pmax:,.0f}")
-            painter.drawText(QRectF(6.0, r_price.bottom() - 10.0, 62.0, 14.0), Qt.AlignmentFlag.AlignRight, f"{pmin:,.0f}")
-
-            ppath = QPainterPath()
-            area = QPainterPath()
-            started = False
-            first_x = xs[0]
-            last_x = xs[-1]
-            for i, pv in enumerate(self._prices):
-                if pv is None:
-                    continue
-                yy = r_price.bottom() - ((float(pv) - p_lo) / pspan) * r_price.height()
-                if not started:
-                    ppath.moveTo(xs[i], yy)
-                    area.moveTo(xs[i], r_price.bottom())
-                    area.lineTo(xs[i], yy)
-                    first_x = xs[i]
-                    started = True
-                else:
-                    ppath.lineTo(xs[i], yy)
-                    area.lineTo(xs[i], yy)
-                last_x = xs[i]
-            if started:
-                area.lineTo(last_x, r_price.bottom())
-                area.lineTo(first_x, r_price.bottom())
-                area.closeSubpath()
-                fill_c = QColor("#e2e8f0")
-                fill_c.setAlpha(28)
-                painter.setPen(Qt.PenStyle.NoPen)
-                painter.setBrush(fill_c)
-                painter.drawPath(area)
-                painter.setBrush(Qt.BrushStyle.NoBrush)
-                painter.setPen(QPen(QColor("#f8fafc"), 1.8))
-                painter.drawPath(ppath)
-
-        # ── 面板 2（下層 70%）：依主題切換「三大法人買賣超」或「融資與融券」──
         if self._topic != "credit":
-            _, active_seq = self._active_inst_values()
-            inst_lots = [float(v) / 1000.0 if v is not None else None for v in active_seq]
-            valid_i = [v for v in inst_lots if v is not None]
-            if valid_i:
-                imin = min(min(valid_i), 0.0)
-                imax = max(max(valid_i), 0.0)
+            _, total_seq = self._active_inst_values()
+            tot_cum_lots = [float(v) / 1000.0 if v is not None else None for v in total_seq]
+            f_cum_lots = [float(v) / 1000.0 if v is not None else None for v in self._foreign_cum]
+            t_cum_lots = [float(v) / 1000.0 if v is not None else None for v in self._trust_cum]
+            d_cum_lots = [float(v) / 1000.0 if v is not None else None for v in self._dealer_cum]
+            all_vals = [
+                v for seq in (tot_cum_lots, f_cum_lots, t_cum_lots, d_cum_lots)
+                for v in seq if v is not None
+            ]
+            if all_vals:
+                imin = min(min(all_vals), 0.0)
+                imax = max(max(all_vals), 0.0)
                 ispan = max(1.0, imax - imin)
                 i_lo = imin - ispan * 0.08
                 i_hi = imax + ispan * 0.08
@@ -2213,59 +2526,30 @@ class SynchronizedFlowsChartWidget(_StaticPixmapCacheMixin, QWidget):
                 painter.setPen(QPen(QColor("#475569"), 1, Qt.PenStyle.DashLine))
                 painter.drawLine(QPointF(r_main.left(), y_zero), QPointF(r_main.right(), y_zero))
                 painter.setPen(QColor(MIDNIGHT_ANALYST.text_muted))
-                painter.drawText(QRectF(6.0, r_main.top() - 4.0, 62.0, 14.0), Qt.AlignmentFlag.AlignRight, f"{imax:,.0f}")
-                painter.drawText(QRectF(6.0, r_main.bottom() - 10.0, 62.0, 14.0), Qt.AlignmentFlag.AlignRight, f"{imin:,.0f}")
+                painter.drawText(QRectF(6.0, r_main.top() - 3.0, axis_w, 13.0), Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignTop, f"{imax:,.0f}")
+                painter.drawText(QRectF(6.0, r_main.bottom() - 10.0, axis_w, 13.0), Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignBottom, f"{imin:,.0f}")
 
-                if self._inst_mode == "cumulative":
-                    subject_colors = {
-                        "total": "#f59e0b",
-                        "foreign": "#38bdf8",
-                        "trust": "#a78bfa",
-                        "dealer": "#fbbf24",
-                    }
-                    line_color = QColor(subject_colors.get(self._inst_subject, "#f59e0b"))
+                for seq, hex_c, width_px in (
+                    (f_cum_lots, "#38bdf8", 1.8),
+                    (t_cum_lots, "#a78bfa", 1.8),
+                    (d_cum_lots, "#fbbf24", 1.8),
+                    (tot_cum_lots, "#f43f5e", 2.2),
+                ):
                     cpath = QPainterPath()
-                    carea = QPainterPath()
                     started = False
-                    fx = xs[0]
-                    lx = xs[-1]
-                    for i, iv in enumerate(inst_lots):
+                    for i, iv in enumerate(seq):
                         if iv is None:
                             continue
                         yy = r_main.bottom() - ((iv - i_lo) / ispan) * r_main.height()
                         if not started:
                             cpath.moveTo(xs[i], yy)
-                            carea.moveTo(xs[i], y_zero)
-                            carea.lineTo(xs[i], yy)
-                            fx = xs[i]
                             started = True
                         else:
                             cpath.lineTo(xs[i], yy)
-                            carea.lineTo(xs[i], yy)
-                        lx = xs[i]
                     if started:
-                        carea.lineTo(lx, y_zero)
-                        carea.lineTo(fx, y_zero)
-                        carea.closeSubpath()
-                        cfill = QColor(line_color)
-                        cfill.setAlpha(36)
-                        painter.setPen(Qt.PenStyle.NoPen)
-                        painter.setBrush(cfill)
-                        painter.drawPath(carea)
                         painter.setBrush(Qt.BrushStyle.NoBrush)
-                        painter.setPen(QPen(line_color, 2.0))
+                        painter.setPen(QPen(QColor(hex_c), width_px))
                         painter.drawPath(cpath)
-                else:
-                    bar_w = max(2.0, min(10.0, slot_w * 0.68))
-                    painter.setPen(Qt.PenStyle.NoPen)
-                    for i, iv in enumerate(inst_lots):
-                        if iv is None:
-                            continue
-                        yy = r_main.bottom() - ((iv - i_lo) / ispan) * r_main.height()
-                        top_y = min(y_zero, yy)
-                        bar_h = max(1.5, abs(yy - y_zero))
-                        painter.setBrush(QColor("#ef4444" if iv >= 0.0 else "#22c55e"))
-                        painter.drawRect(QRectF(xs[i] - bar_w * 0.5, top_y, bar_w, bar_h))
         else:
             valid_m = [float(v) for v in self._margin if v is not None]
             if valid_m:
@@ -2720,7 +3004,6 @@ class FlowsDeepDashboardWidget(QWidget):
         )
         topic_group = QButtonGroup(sync_card)
         topic_group.setExclusive(True)
-        subj_pills: list[QPushButton] = []
         for topic_key, topic_lbl in (("inst", "三大法人買賣超"), ("credit", "融資與融券")):
             tp_btn = QPushButton(topic_lbl, sync_card)
             tp_btn.setObjectName(f"flowsTopicTab_{topic_key}")
@@ -2761,26 +3044,6 @@ class FlowsDeepDashboardWidget(QWidget):
             win_group.addButton(wb)
             ctrl_row.addWidget(wb)
 
-        ctrl_row.addSpacing(8)
-        subj_group = QButtonGroup(sync_card)
-        subj_group.setExclusive(True)
-        for subj_key, subj_lbl in (("total", "合計"), ("foreign", "外資"), ("trust", "投信"), ("dealer", "自營")):
-            sb = QPushButton(subj_lbl, sync_card)
-            sb.setObjectName(f"flowsSubject_{subj_key}")
-            sb.setCheckable(True)
-            sb.setChecked(subj_key == "total")
-            sb.setFixedHeight(22)
-            sb.setStyleSheet(
-                f"QPushButton {{ padding: 1px 8px; font-size: 8.5pt; border-radius: 10px; border: 1px solid {MIDNIGHT_ANALYST.border}; "
-                f"color: {MIDNIGHT_ANALYST.text_secondary}; background: transparent; }}"
-                f"QPushButton:checked {{ color: {MIDNIGHT_ANALYST.text_primary}; border-color: {MIDNIGHT_ANALYST.accent}; "
-                f"background: {MIDNIGHT_ANALYST.surface_2}; font-weight: 700; }}"
-            )
-            sb.clicked.connect(lambda _c=False, k=subj_key: sync_chart.set_inst_subject(k))
-            subj_group.addButton(sb)
-            subj_pills.append(sb)
-            ctrl_row.addWidget(sb)
-
         ctrl_row.addStretch(1)
         inst_mode_btn = QPushButton("切換累積曲線", sync_card)
         inst_mode_btn.setObjectName("flowsInstModeToggle")
@@ -2796,8 +3059,6 @@ class FlowsDeepDashboardWidget(QWidget):
         def _on_topic(btn: QPushButton) -> None:
             is_inst = btn.objectName() == "flowsTopicTab_inst"
             sync_chart.set_topic("inst" if is_inst else "credit")
-            for sp_btn in subj_pills:
-                sp_btn.setVisible(is_inst)
             inst_mode_btn.setVisible(is_inst)
         topic_group.buttonClicked.connect(_on_topic)
 
@@ -2891,24 +3152,46 @@ class FlowsDeepDashboardWidget(QWidget):
         sells = sorted(((k, v) for k, v in by_branch.items() if v < 0), key=lambda kv: kv[1])[:5]
         top5_buy_sum = sum(v for _k, v in buys)
         top5_sell_abs = sum(abs(v) for _k, v in sells)
-        conc_txt = (
-            f"｜前 5 買超佔總買 {top5_buy_sum / total_buy_vol * 100:.1f}%"
-            if total_buy_vol > 0 and buys
-            else ""
-        )
+        top5_buy_pct = (top5_buy_sum / total_buy_vol * 100.0) if (total_buy_vol > 0 and buys) else None
         diff_color = MIDNIGHT_ANALYST.market_up if broker_diff < 0 else (
             MIDNIGHT_ANALYST.market_down if broker_diff > 0 else MIDNIGHT_ANALYST.text_muted
         )
         diff_hint = "偏集中" if broker_diff < 0 else ("偏分散" if broker_diff > 0 else "持平")
+
+        conc_box = QFrame(broker_card)
+        conc_box.setObjectName("flowsBrokerSummaryBanner")
+        conc_box.setStyleSheet(
+            f"QFrame#flowsBrokerSummaryBanner {{ background-color: {MIDNIGHT_ANALYST.surface_2}; "
+            f"border: 1px solid {MIDNIGHT_ANALYST.border_subtle}; border-radius: 6px; }}"
+        )
+        conc_box_layout = QVBoxLayout(conc_box)
+        conc_box_layout.setContentsMargins(10, 6, 10, 6)
+        conc_box_layout.setSpacing(2)
+
         conc_lbl = QLabel(
-            f"買 {buy_brokers} 家 vs 賣 {sell_brokers} 家｜家數差 "
-            f"<span style='color:{diff_color}; font-weight:700;'>{broker_diff:+d}（{diff_hint}）</span>{conc_txt}",
-            broker_card,
+            f"<span style='color:{MIDNIGHT_ANALYST.market_up}; font-size:15px; font-weight:700;'>買 {buy_brokers} 家</span>"
+            f"&nbsp;&nbsp;<span style='color:{MIDNIGHT_ANALYST.text_muted}; font-size:12px;'>vs</span>&nbsp;&nbsp;"
+            f"<span style='color:{MIDNIGHT_ANALYST.market_down}; font-size:15px; font-weight:700;'>賣 {sell_brokers} 家</span>",
+            conc_box,
         )
         conc_lbl.setTextFormat(Qt.TextFormat.RichText)
-        conc_lbl.setWordWrap(True)
-        conc_lbl.setStyleSheet(f"color: {MIDNIGHT_ANALYST.text_secondary}; font-size: 10px; border: none;")
-        broker_layout.addWidget(conc_lbl)
+        conc_lbl.setStyleSheet("border: none; background: transparent;")
+        conc_box_layout.addWidget(conc_lbl)
+
+        sub_parts = [
+            f"家數差 <span style='color:{diff_color}; font-weight:700;'>{broker_diff:+d}（{diff_hint}）</span>"
+        ]
+        if top5_buy_pct is not None:
+            sub_parts.append(
+                f"前 5 買超佔總買 <span style='color:{MIDNIGHT_ANALYST.text_primary}; font-weight:700;'>{top5_buy_pct:.1f}%</span>"
+            )
+        conc_sub = QLabel("｜".join(sub_parts), conc_box)
+        conc_sub.setTextFormat(Qt.TextFormat.RichText)
+        conc_sub.setWordWrap(True)
+        conc_sub.setStyleSheet(f"color: {MIDNIGHT_ANALYST.text_secondary}; font-size: 11px; border: none; background: transparent;")
+        conc_box_layout.addWidget(conc_sub)
+
+        broker_layout.addWidget(conc_box)
 
         b_grid = QGridLayout()
         b_grid.setContentsMargins(0, 2, 0, 0)

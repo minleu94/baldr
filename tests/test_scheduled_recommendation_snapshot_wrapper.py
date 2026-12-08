@@ -357,16 +357,8 @@ def _fake_recommendation_body_result(
     return body_result
 
 
-@pytest.fixture(autouse=True)
-def _isolate_environment(monkeypatch, tmp_path: Path) -> None:
-    monkeypatch.setenv("DATA_ROOT", str(tmp_path / "env-data"))
-    monkeypatch.setenv("OUTPUT_ROOT", str(tmp_path / "env-output"))
-    monkeypatch.setenv("PROFILE", "test")
-    monkeypatch.setattr(
-        run_scheduled_recommendation_snapshot.RecommendationService,
-        "_run_recommendation_body_result",
-        _fake_recommendation_body_result,
-    )
+def _install_quick_bundle_fixture(monkeypatch) -> None:
+    """供排程日期與 wrapper 測試共用同一組隔離 Quick 證據。"""
     quick_observation = {
         "status": "ready", "reason": "fixture_bundle_pinned",
         "source_consumption_proven": False, "historical_pit_eligible": False,
@@ -408,6 +400,19 @@ def _isolate_environment(monkeypatch, tmp_path: Path) -> None:
         "_verify_quick_bundle_consumed_by_recommendation",
         verify_quick,
     )
+
+
+@pytest.fixture(autouse=True)
+def _isolate_environment(monkeypatch, tmp_path: Path) -> None:
+    monkeypatch.setenv("DATA_ROOT", str(tmp_path / "env-data"))
+    monkeypatch.setenv("OUTPUT_ROOT", str(tmp_path / "env-output"))
+    monkeypatch.setenv("PROFILE", "test")
+    monkeypatch.setattr(
+        run_scheduled_recommendation_snapshot.RecommendationService,
+        "_run_recommendation_body_result",
+        _fake_recommendation_body_result,
+    )
+    _install_quick_bundle_fixture(monkeypatch)
     clock_reads = 0
 
     def scheduled_clock() -> datetime:
@@ -1288,7 +1293,7 @@ def test_scheduled_snapshot_emits_forward_candidate_after_result_is_persisted(
     assert call["read_model"].execution is not None
     assert call["save_receipt"].result_id == call["read_model"].result_id
     source_path = Path(call["source_artifact_path"])
-    assert source_path.is_file()
+    assert captured["composition"].store.read_artifact(call["save_receipt"].result_id) is not None
     assert source_path.parent == captured["composition"].store.artifact_root
     assert source_path.name == call["save_receipt"].artifact_location
     assert call["policy_path"] == str(tmp_path / "policy.json")
@@ -1402,11 +1407,10 @@ def test_scheduled_snapshot_does_not_forward_when_verified_query_fails(
         (output_root / "scheduled" / "recommendation_snapshot" / "latest_status.json")
         .read_text(encoding="utf-8")
     )
-    artifact_path = composition.store.artifact_root / receipt.artifact_location
     assert result == 1
     assert status["status"] == "failed"
     assert status["error_type"] == "OSError"
-    assert artifact_path.is_file()
+    assert composition.store.read_artifact(receipt.result_id) is not None
     assert FakeForwardCandidateProducer.calls == []
 
 

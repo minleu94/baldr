@@ -9,7 +9,7 @@ from app_module.recommendation.persistence import RecommendationExecutionPersist
 from app_module.recommendation.queries import RecommendationExecutionQueries,RecommendationExecutionReadModel
 from data_module.result_artifact_store import ResultArtifactStore
 from scripts.scheduled import run_scheduled_recommendation_snapshot as producer
-from tests.test_scheduled_recommendation_snapshot_wrapper import _fake_recommendation_body_result,_capture_composition
+from tests.test_scheduled_recommendation_snapshot_wrapper import _fake_recommendation_body_result,_capture_composition,_install_quick_bundle_fixture
 
 @pytest.fixture
 def base_execution(tmp_path, monkeypatch):
@@ -17,6 +17,7 @@ def base_execution(tmp_path, monkeypatch):
     monkeypatch.setenv('DATA_ROOT',str(tmp_path/'data'))
     monkeypatch.setenv('OUTPUT_ROOT',str(tmp_path/'output'))
     monkeypatch.setattr(producer.RecommendationService,'_run_recommendation_body_result',_fake_recommendation_body_result)
+    _install_quick_bundle_fixture(monkeypatch)
     monkeypatch.setattr(producer,'scheduled_now',lambda:datetime(2026,9,22,9,6,tzinfo=timezone.utc))
     captured=_capture_composition(monkeypatch,order=[])
     assert producer.main(['--data-root',str(tmp_path/'data'),'--output-root',str(tmp_path/'output'),'--max-stocks','25','--top-n','5'])==0

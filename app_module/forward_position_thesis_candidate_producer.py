@@ -31,6 +31,7 @@ import tempfile
 from typing import Any, cast
 from zoneinfo import ZoneInfo
 
+from app_module.personal_data_paths import _strip_windows_io_prefix, to_internal_io_path
 from app_module.recommendation.contracts import (
     ExecutionStatus,
     IndexStatus,
@@ -333,8 +334,18 @@ def _validate_health_baseline_v2(
         position_id = item.get("position_id")
         lineage_id = item.get("entry_lineage_id")
         identity = item.get("position_identity_source")
+        unproven_identity = (
+            position_id is None
+            and lineage_id is None
+            and isinstance(identity, Mapping)
+            and identity.get("status") == "unproven"
+            and identity.get("stock_code") == code
+            and set(identity.keys()) == {"status", "stock_code"}
+        )
         has_identity = position_id is not None or lineage_id is not None
-        if not preopen_qualified and (has_identity or identity not in (None, {})):
+        if not preopen_qualified and (
+            has_identity or (identity not in (None, {}) and not unproven_identity)
+        ):
             raise ForwardPositionThesisError(
                 "health_baseline_identity_without_preopen_boundary"
             )
@@ -426,16 +437,28 @@ def _read_json_with_hash(path: Path, field_name: str) -> tuple[dict[str, Any], s
 
 
 def _is_symlink_or_reparse(path: Path) -> bool:
+    io_path = _canonical_artifact_io_path(path)
     try:
-        metadata = path.lstat()
+        metadata = io_path.lstat()
     except OSError as exc:
         raise ForwardPositionThesisError("recommendation_artifact_path_unreadable") from exc
-    if path.is_symlink():
+    if io_path.is_symlink():
         return True
     if os.name == "nt":
         reparse_flag = getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0x0400)
         return bool(getattr(metadata, "st_file_attributes", 0) & reparse_flag)
     return False
+
+
+def _canonical_artifact_io_path(path: Path) -> Path:
+    """長路徑僅供系統 I/O 使用，不變更封存來源的 canonical identity。"""
+    if os.name != "nt":
+        return path
+    if str(path).startswith(("\\\\?\\", "\\\\.\\")):
+        return path
+    if len(str(path).encode("utf-16-le", errors="surrogatepass")) // 2 < 248:
+        return path
+    return Path(to_internal_io_path(path))
 
 
 def _read_canonical_execution_artifact(
@@ -451,8 +474,16 @@ def _read_canonical_execution_artifact(
         raise ForwardPositionThesisError("recommendation_artifact_path_not_canonical")
     try:
         absolute_path = Path(os.path.abspath(input_path))
-        canonical_path = absolute_path.resolve(strict=True)
-    except OSError as exc:
+        input_has_windows_io_prefix = os.name == "nt" and str(absolute_path).startswith(
+            ("\\\\?\\", "\\\\.\\")
+        )
+        resolved_io_path = _canonical_artifact_io_path(absolute_path).resolve(strict=True)
+        canonical_path = (
+            resolved_io_path
+            if input_has_windows_io_prefix
+            else Path(_strip_windows_io_prefix(str(resolved_io_path)))
+        )
+    except (OSError, ValueError) as exc:
         raise ForwardPositionThesisError("recommendation_artifact_path_unreadable") from exc
     if canonical_path != absolute_path:
         raise ForwardPositionThesisError("recommendation_artifact_path_not_canonical")
@@ -461,7 +492,8 @@ def _read_canonical_execution_artifact(
     if any(_is_symlink_or_reparse(part) for part in chain):
         raise ForwardPositionThesisError("recommendation_artifact_path_reparse")
     try:
-        file_info = canonical_path.lstat()
+        io_path = _canonical_artifact_io_path(canonical_path)
+        file_info = io_path.lstat()
         if not stat.S_ISREG(file_info.st_mode):
             raise ForwardPositionThesisError("recommendation_artifact_not_regular_file")
         if (
@@ -476,9 +508,9 @@ def _read_canonical_execution_artifact(
             or canonical_path.name != artifact_location
         ):
             raise ForwardPositionThesisError("recommendation_artifact_location_mismatch")
-        before = canonical_path.read_bytes()
-        after_info = canonical_path.lstat()
-        after = canonical_path.read_bytes()
+        before = io_path.read_bytes()
+        after_info = io_path.lstat()
+        after = io_path.read_bytes()
     except ForwardPositionThesisError:
         raise
     except OSError as exc:

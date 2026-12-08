@@ -920,16 +920,15 @@ def _build_run_receipt(
     return {**body, "content_sha256": _sha256(_canonical_json(body).encode("utf-8"))}
 
 
-def _load_latest_market_capture(
+def _list_market_date_dirs(
     output_root: Path,
     *,
     market: str,
     now: datetime,
-    expected_source_date: date | None = None,
-) -> tuple[ParsedValuationSnapshot, datetime, str, Path, str] | None:
+) -> list[tuple[date, Path]]:
     root = output_root / CAPTURE_RELATIVE_ROOT / market
     if not root.is_dir():
-        return None
+        return []
     date_dirs: list[tuple[date, Path]] = []
     for path in root.iterdir():
         if not path.is_dir():
@@ -950,11 +949,65 @@ def _load_latest_market_capture(
             continue
         date_dirs.append((parsed_date, path))
     date_dirs.sort(key=lambda item: item[0], reverse=True)
-    if not date_dirs:
-        return None
     report_date = now.astimezone(_TAIPEI).date()
     if any(source_date > report_date for source_date, _path in date_dirs):
         raise CurrentOfficialValuationError("future source-date directory exists")
+    return date_dirs
+
+
+def _load_capture_dir(
+    date_dir: Path,
+    *,
+    market: str,
+    now: datetime,
+) -> tuple[ParsedValuationSnapshot, datetime, str, Path, str]:
+    capture_dirs = [path for path in date_dir.iterdir() if path.is_dir()]
+    if not capture_dirs:
+        raise CurrentOfficialValuationError("latest source-date directory has no captures")
+    loaded: list[tuple[ParsedValuationSnapshot, datetime, str, Path, str]] = []
+    failures: list[str] = []
+    for capture_dir in sorted(capture_dirs):
+        receipt_path = capture_dir / "receipt.json"
+        try:
+            loaded.append(_load_capture(receipt_path, capture_dir, market, date_dir.name, now))
+        except (OSError, UnicodeError, json.JSONDecodeError, CurrentOfficialValuationError) as exc:
+            failures.append(f"{capture_dir.name}:{type(exc).__name__}:{exc}")
+    if failures:
+        raise CurrentOfficialValuationError(
+            "latest source date contains invalid or future capture(s): " + "; ".join(failures[:5])
+        )
+    if not loaded:
+        raise CurrentOfficialValuationError("latest source date has no readable capture receipt")
+    return max(loaded, key=lambda item: item[1])
+
+
+def load_all_verified_valuation_captures(
+    output_root: Path,
+    *,
+    now: datetime | None = None,
+) -> list[tuple[ParsedValuationSnapshot, datetime, str, Path, str]]:
+    """讀取所有已驗證雜湊與收據之現況估值快照（依市場與日期由舊到新）。"""
+    effective_now = _aware_utc(now or datetime.now(timezone.utc), "now")
+    safe_root = _safe_output_root(output_root)
+    captures: list[tuple[ParsedValuationSnapshot, datetime, str, Path, str]] = []
+    for market in ("twse", "tpex"):
+        date_dirs = _list_market_date_dirs(safe_root, market=market, now=effective_now)
+        for _source_date, date_dir in reversed(date_dirs):
+            captures.append(_load_capture_dir(date_dir, market=market, now=effective_now))
+    return captures
+
+
+def _load_latest_market_capture(
+    output_root: Path,
+    *,
+    market: str,
+    now: datetime,
+    expected_source_date: date | None = None,
+) -> tuple[ParsedValuationSnapshot, datetime, str, Path, str] | None:
+    date_dirs = _list_market_date_dirs(output_root, market=market, now=now)
+    if not date_dirs:
+        return None
+    report_date = now.astimezone(_TAIPEI).date()
     if expected_source_date is not None:
         if expected_source_date > report_date:
             raise CurrentOfficialValuationError(
@@ -973,24 +1026,7 @@ def _load_latest_market_capture(
         latest_dir = selected_dir
     else:
         latest_dir = date_dirs[0][1]
-    capture_dirs = [path for path in latest_dir.iterdir() if path.is_dir()]
-    if not capture_dirs:
-        raise CurrentOfficialValuationError("latest source-date directory has no captures")
-    loaded: list[tuple[ParsedValuationSnapshot, datetime, str, Path, str]] = []
-    failures: list[str] = []
-    for capture_dir in sorted(capture_dirs):
-        receipt_path = capture_dir / "receipt.json"
-        try:
-            loaded.append(_load_capture(receipt_path, capture_dir, market, latest_dir.name, now))
-        except (OSError, UnicodeError, json.JSONDecodeError, CurrentOfficialValuationError) as exc:
-            failures.append(f"{capture_dir.name}:{type(exc).__name__}:{exc}")
-    if failures:
-        raise CurrentOfficialValuationError(
-            "latest source date contains invalid or future capture(s): " + "; ".join(failures[:5])
-        )
-    if not loaded:
-        raise CurrentOfficialValuationError("latest source date has no readable capture receipt")
-    return max(loaded, key=lambda item: item[1])
+    return _load_capture_dir(latest_dir, market=market, now=now)
 
 
 def _load_capture(

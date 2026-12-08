@@ -10,6 +10,15 @@ from pathlib import Path
 import re
 import sqlite3
 
+from data_module.backup_retention import (
+    create_sqlite_retained_backup,
+    restore_sqlite_backup,
+)
+from data_module.current_official_valuation import (
+    METRIC_FIELDS as VALUATION_METRIC_FIELDS,
+    ParsedValuationSnapshot,
+    load_all_verified_valuation_captures,
+)
 from utils.monthly_revenue_identity import (
     MONTHLY_NORMALIZER_VERSION,
     MONTHLY_SNAPSHOT_SOURCE,
@@ -416,3 +425,110 @@ def _validate_verified_basis_source(row: dict[str, str]) -> None:
         or row["aggregate_feature_eligible"] != "0"
     ):
         raise ValueError("MOPS statement basis claim is inconsistent with source type")
+
+
+VALUATION_METRIC_KIND = "valuation_metric"
+_VALUATION_ITEM_NAMES = {
+    "pe": "本益比",
+    "dividend_yield": "殖利率",
+    "pb": "股價淨值比",
+}
+
+
+def valuation_snapshot_rows(
+    parsed: ParsedValuationSnapshot,
+    *,
+    available_at: datetime,
+    source_version: str,
+) -> list[dict[str, str]]:
+    """將已驗證之官方現況估值快照轉為 fundamental_current_observations 紀錄（非歷史 PIT）。"""
+    if available_at.tzinfo is None or available_at.utcoffset() is None:
+        raise ValueError("available_at must be timezone-aware")
+    observed_iso = available_at.astimezone(timezone.utc).isoformat()
+    date_iso = parsed.source_date.isoformat()
+    records: list[dict[str, str]] = []
+    for row in parsed.rows:
+        for metric_name, value in row.values.items():
+            if value is None:
+                continue
+            unit = VALUATION_METRIC_FIELDS[metric_name][1]
+            records.append(
+                {
+                    "stock_code": row.stock_code,
+                    "kind": VALUATION_METRIC_KIND,
+                    "period": date_iso,
+                    "as_of_date": date_iso,
+                    "item_code": metric_name,
+                    "item_name": _VALUATION_ITEM_NAMES.get(metric_name, metric_name),
+                    "value": str(value),
+                    "unit": unit,
+                    "observed_at": observed_iso,
+                    "source": parsed.source_id,
+                    "source_version": source_version,
+                    "market": parsed.market,
+                    "period_basis": "period_end",
+                    "basis_verified": "0",
+                    "aggregate_feature_eligible": "0",
+                    "source_available_at": observed_iso,
+                }
+            )
+    return records
+
+
+def materialize_current_valuation_observations(
+    db_file: Path,
+    output_root: Path,
+    *,
+    backup_dir: Path | None = None,
+    now: datetime | None = None,
+) -> dict[str, object]:
+    """將所有已驗證之 current_valuation 快照寫入 fundamental_current_observations（寫前備份）。"""
+    db_path = Path(db_file)
+    captures = load_all_verified_valuation_captures(Path(output_root), now=now)
+    records: list[dict[str, str]] = []
+    for parsed, available_at, source_version, _receipt_path, _digest in captures:
+        records.extend(
+            valuation_snapshot_rows(
+                parsed,
+                available_at=available_at,
+                source_version=source_version,
+            )
+        )
+    if not records:
+        return {
+            "captures_loaded": 0,
+            "records_prepared": 0,
+            "inserted_count": 0,
+            "backup_file": None,
+        }
+
+    backup_root = Path(backup_dir) if backup_dir is not None else db_path.parent / "backups"
+    backup_file = create_sqlite_retained_backup(
+        db_path,
+        backup_root,
+        label="current_valuation_observations",
+    )
+    if backup_file is None:
+        raise FileNotFoundError(db_path)
+
+    conn = sqlite3.connect(db_path)
+    try:
+        inserted_count = insert_observations(conn, records)
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        conn.close()
+        restore_sqlite_backup(backup_file, db_path)
+        raise
+    finally:
+        try:
+            conn.close()
+        except Exception:
+            pass
+
+    return {
+        "captures_loaded": len(captures),
+        "records_prepared": len(records),
+        "inserted_count": inserted_count,
+        "backup_file": str(backup_file),
+    }

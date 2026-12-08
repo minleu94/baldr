@@ -3061,3 +3061,56 @@ def test_nonretryable_policy_rejection_closes_only_verified_old_source(tmp_path:
         assert not reason.startswith("pending_execution_receipt_invalid:")
         assert diagnostics[0]["status"] == "rejected_nonretryable_policy"
     assert receipt_path.read_bytes() == before
+def test_sourceless_preflight_failed_diagnostic_receipt_validates_with_candidate_hashes(
+    tmp_path: Path,
+) -> None:
+    candidate_path = tmp_path / "candidates" / "run_preflight" / "paper_execution_candidate.json"
+    candidate_path.parent.mkdir(parents=True, exist_ok=True)
+    candidate_body: dict[str, object] = {
+        "schema_version": "paper-execution-daily.v1",
+        "status": "blocked",
+        "blockers": ["isolated_scope_preflight_failed:RuntimeError:Paper state seed source path changed"],
+        "formal_credit": False,
+        "broker_execution": False,
+    }
+    candidate_body["content_sha256"] = paper_producer._payload_hash(candidate_body)
+    candidate_path.write_text(json.dumps(candidate_body, ensure_ascii=False), encoding="utf-8")
+    candidate_file_hash = paper_producer._file_sha256(candidate_path)
+    receipt_body: dict[str, object] = {
+        "schema_version": paper_producer.PAPER_EXECUTION_RECEIPT_SCHEMA_VERSION,
+        "recorded_at": EOD_REPLAY_NOW.isoformat(),
+        "status": "blocked",
+        "queue_state": "failed",
+        "portfolio_id": "paper-main",
+        "source_file_hash": None,
+        "source_result_id": None,
+        "decision_date": None,
+        "execution_date": None,
+        "candidate_content_sha256": candidate_body["content_sha256"],
+        "candidate_file_hash": candidate_file_hash,
+        "candidate_path": str(candidate_path),
+        "append_requested": True,
+        "ledger": {"append_requested": True, "appended": False, "path": str(tmp_path / "ledger.sqlite"), "readback_verified": False},
+        "result": {
+            "status": "blocked",
+            "blockers": ["isolated_scope_preflight_failed:RuntimeError:Paper state seed source path changed"],
+            "queue": None,
+            "ledger": {"append_requested": True, "appended": False, "path": str(tmp_path / "ledger.sqlite"), "readback_verified": False},
+            "candidate_file_hash": candidate_file_hash,
+            "content_sha256": candidate_body["content_sha256"],
+            "candidate_path": str(candidate_path),
+        },
+    }
+    receipt_body["content_sha256"] = paper_producer._payload_hash(receipt_body)
+    receipt_path = tmp_path / "receipts" / "paper_execution_2026-11-20_none_test.json"
+    receipt_path.parent.mkdir(parents=True, exist_ok=True)
+    receipt_path.write_text(json.dumps(receipt_body, ensure_ascii=False), encoding="utf-8")
+    assert paper_producer._validate_queue_receipt(receipt_path, receipt_body) is None
+
+    tampered = dict(receipt_body)
+    tampered["result"] = dict(receipt_body["result"])
+    tampered["result"]["blockers"] = ["other_error"]
+    tampered["content_sha256"] = paper_producer._payload_hash(
+        {k: v for k, v in tampered.items() if k != "content_sha256"}
+    )
+    assert paper_producer._validate_queue_receipt(receipt_path, tampered) == "source_file_hash_missing_or_invalid"

@@ -942,6 +942,18 @@ def test_real_daily_refresh_v2_keeps_exact_schema_and_unresolved_identity_degrad
     unqualified = dict(baseline)
     unqualified["source_decision_boundary"] = None
     unqualified["source_decision_at"] = None
+    unqualified["positions"] = [
+        {
+            **dict(row),
+            "position_id": None,
+            "entry_lineage_id": None,
+            "position_identity_source": {
+                "status": "unproven",
+                "stock_code": str(row["stock_code"]),
+            },
+        }
+        for row in baseline["positions"]
+    ]
     unqualified_path = tmp_path / "unqualified-boundary.json"
     _write_json(unqualified_path, unqualified)
     unqualified_result = PositionHealthMarketSourceProducer(

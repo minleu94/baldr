@@ -1,5 +1,5 @@
 param(
-    [ValidateSet('DryRun', 'Register', 'WeeklyRegister', 'RegisterAll')]
+    [ValidateSet('DryRun', 'Register', 'WeeklyRegister', 'RegisterAll', 'ColabWeeklyPlan')]
     [string]$Mode = 'DryRun',
     [string]$RepoRoot = (Resolve-Path (Join-Path $PSScriptRoot "..\.." )).Path,
     [string]$CreatePrincipalSid = '',
@@ -18,14 +18,15 @@ function Read-StaticPlan {
         -not (Test-Path -LiteralPath $Inspector -PathType Leaf)) {
         throw 'Registrar plan preflight failed: repository Python or read-only inventory is missing.'
     }
-    $rendered = & $Python $Inspector '--registration-plan-json'
+    $planArgument = if ($Mode -eq 'ColabWeeklyPlan') { '--h6d-colab-proposal-json' } else { '--registration-plan-json' }
+    $rendered = & $Python $Inspector $planArgument
     if ($LASTEXITCODE -ne 0) {
         throw 'Registrar plan export failed; no Scheduler changes were made.'
     }
     $plan = ($rendered -join [Environment]::NewLine) | ConvertFrom-Json
     if ($plan.schema_version -ne 'baldr-scheduled-task-registration-plan.v1' -or
         $plan.timezone -ne 'Asia/Taipei' -or $plan.fixed_offset -ne '+08:00' -or
-        @($plan.tasks).Count -ne 24) {
+        @($plan.tasks).Count -ne $(if ($Mode -eq 'ColabWeeklyPlan') { 1 } else { 25 })) {
         throw 'Registrar plan contract mismatch; no Scheduler changes were made.'
     }
     return $plan
@@ -105,7 +106,7 @@ function Get-TaskOperation([object]$Task, [object]$Current) {
     $startBoundary = Get-StartBoundary ([string]$Task.schedule)
     if ($PlanOnly) {
         $targetEnabled = if ($Task.enabled_policy -eq 'disabled') { $false } else { $null }
-        $operation = 'create_or_update'
+        $operation = if ($Mode -eq 'ColabWeeklyPlan') { 'proposed_only' } else { 'create_or_update' }
         $currentStatus = 'not_queried'
     } else {
         $currentStatus = [string]$Current.status
@@ -233,8 +234,9 @@ function Write-Json([object]$Value) {
 }
 
 try {
+    if ($Mode -eq 'ColabWeeklyPlan') { $PlanOnly = $true }
     if ($PlanOnly -and $Mode -ne 'DryRun') {
-        throw '-PlanOnly is available only with -Mode DryRun.'
+        if ($Mode -ne 'ColabWeeklyPlan') { throw '-PlanOnly is available only with -Mode DryRun.' }
     }
     $staticPlan = Read-StaticPlan
     $selected = @(Get-SelectedPlan $staticPlan $Mode)
@@ -263,6 +265,7 @@ try {
     $unqualifiedLocal = @($selected | Where-Object { $_.schedule -notmatch '\+08:00$' })
     $safeToApply = ($unknown.Count -eq 0 -and
         ($missing.Count -eq 0 -or $CreatePrincipalSid -match '^S-1-(?:\d+-){2,}\d+$'))
+    if ($Mode -eq 'ColabWeeklyPlan') { $safeToApply = $false }
     if ($Mode -ne 'DryRun' -and $unqualifiedLocal.Count -gt 0 -and
         [TimeZoneInfo]::Local.Id -ne 'Pacific Standard Time') {
         $safeToApply = $false

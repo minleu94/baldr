@@ -15,6 +15,15 @@ from uuid import uuid4
 
 ROOT = Path(__file__).resolve().parents[2]
 TASK_SCRIPTS = {
+    "baldr-data-update-quick-daily": "run_daily_data_update_quick.cmd",
+    "baldr-official-market-events-daily": "run_official_market_event_backfill.cmd",
+    "baldr-data-freshness-check-daily": "run_daily_data_freshness_check.cmd",
+    "baldr-ml-raw-pit-refresh-daily": "run_ml_raw_pit_refresh.cmd",
+    "baldr-recommendation-snapshot-daily": "run_recommendation_snapshot.cmd",
+    "baldr-evidence-pipeline-dry-run-daily": "run_evidence_pipeline_dry_run.cmd",
+    "baldr-recommendation-calibration-learning-daily": "run_recommendation_calibration_learning.cmd",
+    "baldr-recommendation-calibration-learning-banktaiwan-shadow-daily": "run_banktaiwan_recommendation_learning_daily.cmd",
+    "baldr-paper-execution-eod-replay-daily": "run_paper_execution_daily_isolated.cmd",
     "baldr-ml-direct-chain-maintainer": "run_ml_direct_chain_maintenance.cmd",
     "baldr-paper-portfolio-daily": "run_paper_portfolio_daily.cmd",
     "baldr-pit-sector-membership-preopen-capture-daily": "run_pit_sector_membership_preopen_capture.cmd",
@@ -25,6 +34,8 @@ TASK_SCRIPTS = {
     "baldr-ml-arena-odl-forward-capture": "run_ml_arena_odl_forward_capture.cmd",
     "baldr-credit-candidate-preopen-retry": "run_credit_preopen_retry.cmd",
     "baldr-valuation-preopen-retry": "run_valuation_preopen_retry.cmd",
+    "baldr-h6d-daily-screener-daily": "run_h6d_daily_screener.cmd",
+    "baldr-h6d-weekly-colab-bundle": "run_weekly_colab_bundle.cmd",
 }
 
 

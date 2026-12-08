@@ -319,12 +319,20 @@ def _validate_daily_health_baseline_v2(
         position_id = row.get("position_id")
         lineage_id = row.get("entry_lineage_id")
         identity = row.get("position_identity_source")
+        unproven_identity = (
+            position_id is None
+            and lineage_id is None
+            and isinstance(identity, Mapping)
+            and identity.get("status") == "unproven"
+            and identity.get("stock_code") == code
+            and set(identity.keys()) == {"status", "stock_code"}
+        )
         has_identity = (
             position_id is not None
             or lineage_id is not None
-            or identity not in (None, {})
+            or (identity not in (None, {}) and not unproven_identity)
         )
-        if not preopen_qualified and (has_identity or identity not in (None, {})):
+        if not preopen_qualified and has_identity:
             raise PositionHealthMarketSourceError(
                 "health_baseline_identity_without_preopen_boundary"
             )

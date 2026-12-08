@@ -27,6 +27,7 @@ from app_module.market_session_cadence import (
     MARKET_SESSION_CALENDAR_LOOKBACK_DAYS,
     MarketSessionCadence,
 )
+from app_module.personal_data_paths import to_internal_io_path
 from app_module.recommendation.composition import build_recommendation_composition
 from app_module.recommendation.codec import decode_artifact
 from app_module.recommendation.contracts import (
@@ -99,6 +100,18 @@ PAPER_FROZEN_SAFETY_FIELDS = (
     "auto_trading",
     "lifecycle_action",
 )
+
+
+def _source_artifact_is_file(path: Path) -> bool:
+    """只在 Windows 長路徑轉換 I/O 拼法；身分仍保留原路徑。"""
+    if os.name != "nt":
+        return path.is_file()
+    absolute = Path(os.path.abspath(path))
+    if str(absolute).startswith(("\\\\?\\", "\\\\.\\")):
+        return absolute.is_file()
+    if len(str(absolute).encode("utf-16-le", errors="surrogatepass")) // 2 < 248:
+        return path.is_file()
+    return Path(to_internal_io_path(absolute)).is_file()
 
 
 def _refresh_recommendation_calendar(config: TWStockConfig, observed: datetime) -> dict[str, Any]:
@@ -2098,7 +2111,7 @@ def main(argv: list[str] | None = None) -> int:
         calendar_observed_at: datetime | None = None
         source_path = composition.store.artifact_root / str(receipt.artifact_location)
         if args.forward_candidate_output_root or args.export_paper_frozen_source:
-            if source_path.is_file():
+            if _source_artifact_is_file(source_path):
                 try:
                     actual_decision_at = saved_execution.context.decision_at
                     if actual_decision_at is None:
@@ -2167,7 +2180,7 @@ def main(argv: list[str] | None = None) -> int:
         )
 
         if args.forward_candidate_output_root:
-            if not source_path.is_file():
+            if not _source_artifact_is_file(source_path):
                 forward_candidate = {
                     "status": "skipped_source_missing",
                     "source_path": str(source_path),

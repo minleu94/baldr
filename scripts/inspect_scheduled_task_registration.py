@@ -32,6 +32,7 @@ EXPECTED_TASKS: tuple[dict[str, str], ...] = (
     {"name": "baldr-data-freshness-check-daily", "schedule": "DAILY 21:00 +08:00", "required": "true"},
     {"name": "baldr-ml-raw-pit-refresh-daily", "schedule": "DAILY 21:05 +08:00", "required": "true"},
     {"name": "baldr-recommendation-snapshot-daily", "schedule": "DAILY 21:10 +08:00", "required": "true"},
+    {"name": "baldr-h6d-daily-screener-daily", "schedule": "DAILY 21:12 +08:00", "required": "true"},
     {"name": "baldr-evidence-pipeline-dry-run-daily", "schedule": "DAILY 21:15 +08:00", "required": "true"},
     {"name": "baldr-ml-promotion-evidence-daily", "schedule": "DAILY 21:17 +08:00", "required": "true"},
     {"name": "baldr-ml-promotion-authority-daily", "schedule": "DAILY 21:18 +08:00", "required": "true"},
@@ -60,6 +61,7 @@ TASK_WRAPPER_PATHS: dict[str, str] = {
     "baldr-data-freshness-check-daily": "scripts/scheduled/run_daily_data_freshness_check.cmd",
     "baldr-ml-raw-pit-refresh-daily": "scripts/scheduled/run_ml_raw_pit_refresh.cmd",
     "baldr-recommendation-snapshot-daily": "scripts/scheduled/run_recommendation_snapshot.cmd",
+    "baldr-h6d-daily-screener-daily": "scripts/scheduled/run_h6d_daily_screener.cmd",
     "baldr-evidence-pipeline-dry-run-daily": "scripts/scheduled/run_evidence_pipeline_dry_run.cmd",
     "baldr-ml-promotion-evidence-daily": "scripts/scheduled/run_ml_promotion_evidence.cmd",
     "baldr-ml-promotion-authority-daily": "scripts/scheduled/run_ml_promotion_authority.cmd",
@@ -80,14 +82,24 @@ TASK_WRAPPER_PATHS: dict[str, str] = {
     "baldr-valuation-preopen-retry": "scripts/scheduled/run_valuation_preopen_retry.cmd",
 }
 
-# Registrar 只透過此唯讀 inventory 匯出 task plan；既有三項 Owner 停用狀態
+# Registrar 只透過此唯讀 inventory 匯出 task plan；既有四項 Owner 停用狀態
 # 是硬性 disabled policy。其餘 task 更新時保留現況，create 時才預設啟用。
 INTENTIONALLY_DISABLED_TASKS = frozenset({
     "baldr-decision-evidence-capture-daily",
     "baldr-forward-outcomes-daily",
     "baldr-ml-direct-chain-maintainer",
+    "baldr-credit-candidate-preopen-retry",
 })
 HIDDEN_LAUNCHER_TASKS = frozenset({
+    "baldr-data-update-quick-daily",
+    "baldr-official-market-events-daily",
+    "baldr-data-freshness-check-daily",
+    "baldr-ml-raw-pit-refresh-daily",
+    "baldr-recommendation-snapshot-daily",
+    "baldr-evidence-pipeline-dry-run-daily",
+    "baldr-recommendation-calibration-learning-daily",
+    "baldr-recommendation-calibration-learning-banktaiwan-shadow-daily",
+    "baldr-paper-execution-eod-replay-daily",
     "baldr-formal-pit-sidecar-postcutoff-daily",
     "baldr-formal-input-producer-daily",
     "baldr-v2-2-weekly-collection",
@@ -98,6 +110,7 @@ HIDDEN_LAUNCHER_TASKS = frozenset({
     "baldr-ml-arena-odl-forward-capture",
     "baldr-credit-candidate-preopen-retry",
     "baldr-valuation-preopen-retry",
+    "baldr-h6d-daily-screener-daily",
 })
 
 
@@ -125,6 +138,23 @@ def build_registration_plan() -> dict[str, Any]:
             }
             for spec in EXPECTED_TASKS
         ],
+    }
+
+
+def build_h6d_colab_proposal() -> dict[str, Any]:
+    """單獨列出未完成的週資料包提案，不改變既有工作清冊。"""
+    return {
+        "schema_version": "baldr-scheduled-task-registration-plan.v1",
+        "timezone": "Asia/Taipei",
+        "fixed_offset": "+08:00",
+        "tasks": [{
+            "name": "baldr-h6d-weekly-colab-bundle",
+            "schedule": "WEEKLY SUN 19:00 +08:00",
+            "wrapper_path": "scripts/scheduled/run_weekly_colab_bundle.cmd",
+            "action_mode": "hidden",
+            "enabled_policy": "disabled",
+            "create_enabled": False,
+        }],
     }
 
 _SAFE_SUMMARY_KEYS = (
@@ -962,12 +992,19 @@ def build_parser() -> argparse.ArgumentParser:
         "--registration-plan-json", action="store_true",
         help="emit the static read-only registrar contract without querying Scheduler",
     )
+    parser.add_argument(
+        "--h6d-colab-proposal-json", action="store_true",
+        help="emit the unregistered H6d weekly proposal only",
+    )
     return parser
 
 
 def main(argv: Sequence[str] | None = None) -> int:
     _configure_utf8_stdio()
     args = build_parser().parse_args(argv)
+    if args.h6d_colab_proposal_json:
+        print(json.dumps(build_h6d_colab_proposal(), ensure_ascii=False, indent=2, sort_keys=True))
+        return 0
     if args.registration_plan_json:
         print(json.dumps(build_registration_plan(), ensure_ascii=False, indent=2, sort_keys=True))
         return 0

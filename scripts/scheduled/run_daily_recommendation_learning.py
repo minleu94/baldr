@@ -39,6 +39,12 @@ BANKTAIWAN_LEGACY_CANDIDATE_ROOT = Path(
 BANKTAIWAN_CURRENT_CANDIDATE_ROOT = Path(
     r"F:\Min\Python\Project\FA_Data_Shadow_BankTaiwan\recommendation_learning"
 )
+SHADOW_LEGACY_CANDIDATE_ROOT = Path(
+    r"D:\Min\Python\Project\FA_Data_Shadow\recommendation_learning"
+)
+SHADOW_CURRENT_CANDIDATE_ROOT = Path(
+    r"F:\Min\Python\Project\FA_Data_Shadow\recommendation_learning"
+)
 BANKTAIWAN_LEGACY_LATEST_STATUS_RECEIPT_PATH = Path(
     r"D:\Min\Python\Project\FA_Data_Shadow_BankTaiwan\recommendation_learning\runs\2026-10-20\scheduled-snapshot-db53c057ad8ffa99-efed573\attempts\attempt-03116777214275cc3bccffd6.json"
 )
@@ -62,6 +68,23 @@ BANKTAIWAN_PINNED_RECEIPT_SHA256 = (
     "c086645ec2c74da706f7595f2d7a068a65a4b17c2dc7e1a5f1b66a72eaa29b7d"
 )
 BANKTAIWAN_PINNED_RECEIPT_BYTES = 4_466
+SHADOW_LEGACY_LATEST_STATUS_RECEIPT_PATH = Path(
+    r"D:\Min\Python\Project\FA_Data_Shadow\recommendation_learning\runs\2026-10-18\scheduled-snapshot-9654034031fb0797-eff4d2a\attempts\attempt-60e9543fb0d2e6105c75bade.json"
+)
+SHADOW_CURRENT_LATEST_STATUS_RECEIPT_PATH = Path(
+    r"F:\Min\Python\Project\FA_Data_Shadow\recommendation_learning\runs\2026-10-18\scheduled-snapshot-9654034031fb0797-eff4d2a\attempts\attempt-60e9543fb0d2e6105c75bade.json"
+)
+SHADOW_CURRENT_LATEST_STATUS_PATH = Path(
+    r"F:\Min\Python\Project\FA_Data_Shadow\recommendation_learning\latest_status.json"
+)
+SHADOW_PINNED_LATEST_STATUS_SHA256 = (
+    "57694c73196a89a3bfa11348fef38af02868aadb0cc76965790e53ea512dc8f8"
+)
+SHADOW_PINNED_LATEST_STATUS_BYTES = 2_800
+SHADOW_PINNED_RECEIPT_SHA256 = (
+    "57694c73196a89a3bfa11348fef38af02868aadb0cc76965790e53ea512dc8f8"
+)
+SHADOW_PINNED_RECEIPT_BYTES = 2_800
 BANKTAIWAN_RECEIPT_PROJECTION_KEYS = (
     "attempt_id",
     "candidate_id",
@@ -985,12 +1008,20 @@ def _stored_cost_scenario_from_candidate_root(
             configured_root_path = Path(candidate_relocation_root).expanduser()
             configured_root = configured_root_path.resolve()
             marker_anchor = Path(source_path).expanduser().resolve()
+            legacy_root_for_configured: Path | None = None
             try:
                 marker_anchor.relative_to(configured_root)
             except ValueError:
                 configured_anchor = False
             else:
-                configured_anchor = configured_root == BANKTAIWAN_CURRENT_CANDIDATE_ROOT.resolve()
+                for legacy_root, current_root in (
+                    (BANKTAIWAN_LEGACY_CANDIDATE_ROOT, BANKTAIWAN_CURRENT_CANDIDATE_ROOT),
+                    (SHADOW_LEGACY_CANDIDATE_ROOT, SHADOW_CURRENT_CANDIDATE_ROOT),
+                ):
+                    if configured_root == current_root.resolve():
+                        legacy_root_for_configured = legacy_root
+                        break
+                configured_anchor = legacy_root_for_configured is not None
             try:
                 original_candidate_root.stat()
             except FileNotFoundError:
@@ -1002,12 +1033,13 @@ def _stored_cost_scenario_from_candidate_root(
                 original_root_missing = False
             if (
                 configured_anchor
+                and legacy_root_for_configured is not None
                 and original_root_missing
                 and ".." not in original_candidate_path.parts
             ):
                 try:
                     relative_candidate = original_candidate_root.relative_to(
-                        BANKTAIWAN_LEGACY_CANDIDATE_ROOT.resolve()
+                        legacy_root_for_configured.resolve()
                     )
                 except ValueError:
                     relative_candidate = None
@@ -1838,13 +1870,52 @@ def _read_banktaiwan_latest_status_receipt_projection(
 ) -> tuple[Path, Mapping[str, Any]] | None:
     """只讀取唯一已核准的 D 收據，並要求完整投影到釘選 latest status。"""
 
-    if (
-        str(logical_receipt_path) != str(BANKTAIWAN_LEGACY_LATEST_STATUS_RECEIPT_PATH)
-        or str(source_path) != str(BANKTAIWAN_CURRENT_LATEST_STATUS_PATH)
-        or candidate_relocation_root is None
-        or str(candidate_relocation_root) != str(BANKTAIWAN_CURRENT_CANDIDATE_ROOT)
+    spec: tuple[str, Path, Path, Path, Path, str, int, str, int] | None = None
+    for candidate_spec in (
+        (
+            "FA_Data_Shadow_BankTaiwan",
+            BANKTAIWAN_CURRENT_CANDIDATE_ROOT,
+            BANKTAIWAN_LEGACY_LATEST_STATUS_RECEIPT_PATH,
+            BANKTAIWAN_CURRENT_LATEST_STATUS_RECEIPT_PATH,
+            BANKTAIWAN_CURRENT_LATEST_STATUS_PATH,
+            BANKTAIWAN_PINNED_LATEST_STATUS_SHA256,
+            BANKTAIWAN_PINNED_LATEST_STATUS_BYTES,
+            BANKTAIWAN_PINNED_RECEIPT_SHA256,
+            BANKTAIWAN_PINNED_RECEIPT_BYTES,
+        ),
+        (
+            "FA_Data_Shadow",
+            SHADOW_CURRENT_CANDIDATE_ROOT,
+            SHADOW_LEGACY_LATEST_STATUS_RECEIPT_PATH,
+            SHADOW_CURRENT_LATEST_STATUS_RECEIPT_PATH,
+            SHADOW_CURRENT_LATEST_STATUS_PATH,
+            SHADOW_PINNED_LATEST_STATUS_SHA256,
+            SHADOW_PINNED_LATEST_STATUS_BYTES,
+            SHADOW_PINNED_RECEIPT_SHA256,
+            SHADOW_PINNED_RECEIPT_BYTES,
+        ),
     ):
+        if (
+            str(logical_receipt_path) == str(candidate_spec[2])
+            and str(source_path) == str(candidate_spec[4])
+            and candidate_relocation_root is not None
+            and str(candidate_relocation_root) == str(candidate_spec[1])
+        ):
+            spec = candidate_spec
+            break
+    if spec is None:
         return None
+    (
+        proof_root_name,
+        _current_root,
+        legacy_receipt_path,
+        current_receipt_path,
+        current_latest_path,
+        pinned_latest_sha,
+        pinned_latest_bytes,
+        pinned_receipt_sha,
+        pinned_receipt_bytes,
+    ) = spec
     try:
         logical_receipt_path.lstat()
     except FileNotFoundError:
@@ -1859,22 +1930,22 @@ def _read_banktaiwan_latest_status_receipt_projection(
         1024 * 1024,
     )
     latest = _read_banktaiwan_projection_file(
-        BANKTAIWAN_CURRENT_LATEST_STATUS_PATH,
+        current_latest_path,
         64 * 1024 * 1024,
     )
     receipt = _read_banktaiwan_projection_file(
-        BANKTAIWAN_CURRENT_LATEST_STATUS_RECEIPT_PATH,
+        current_receipt_path,
         2 * 1024 * 1024,
     )
     if (
         proof is None
         or proof[1] != BANKTAIWAN_LATEST_STATUS_MIGRATION_PROOF_SHA256
         or latest is None
-        or latest[1] != BANKTAIWAN_PINNED_LATEST_STATUS_SHA256
-        or len(latest[0]) != BANKTAIWAN_PINNED_LATEST_STATUS_BYTES
+        or latest[1] != pinned_latest_sha
+        or len(latest[0]) != pinned_latest_bytes
         or receipt is None
-        or receipt[1] != BANKTAIWAN_PINNED_RECEIPT_SHA256
-        or len(receipt[0]) != BANKTAIWAN_PINNED_RECEIPT_BYTES
+        or receipt[1] != pinned_receipt_sha
+        or len(receipt[0]) != pinned_receipt_bytes
     ):
         return None
     try:
@@ -1905,29 +1976,26 @@ def _read_banktaiwan_latest_status_receipt_projection(
         row
         for row in proof_rows
         if isinstance(row, Mapping)
-        and row.get("Root") == "FA_Data_Shadow_BankTaiwan"
+        and row.get("Root") == proof_root_name
         and row.get("Relative") == "recommendation_learning\\latest_status.json"
     ]
     if (
         len(migration_matches) != 1
-        or migration_matches[0].get("DBytes") != BANKTAIWAN_PINNED_LATEST_STATUS_BYTES
-        or migration_matches[0].get("FBytes") != BANKTAIWAN_PINNED_LATEST_STATUS_BYTES
-        or str(migration_matches[0].get("D_SHA256", "")).lower()
-        != BANKTAIWAN_PINNED_LATEST_STATUS_SHA256
-        or str(migration_matches[0].get("F_SHA256", "")).lower()
-        != BANKTAIWAN_PINNED_LATEST_STATUS_SHA256
+        or migration_matches[0].get("DBytes") != pinned_latest_bytes
+        or migration_matches[0].get("FBytes") != pinned_latest_bytes
+        or str(migration_matches[0].get("D_SHA256", "")).lower() != pinned_latest_sha
+        or str(migration_matches[0].get("F_SHA256", "")).lower() != pinned_latest_sha
         or migration_matches[0].get("Status") != "PASS"
         or not _json_projection_value_equal(dict(payload), pinned_latest_payload)
         or tuple(sorted(receipt_payload)) != tuple(sorted(BANKTAIWAN_RECEIPT_PROJECTION_KEYS))
         or len(BANKTAIWAN_RECEIPT_PROJECTION_KEYS) != BANKTAIWAN_RECEIPT_PROJECTION_KEY_COUNT
-        or str(receipt_payload.get("receipt_path") or "")
-        != str(BANKTAIWAN_LEGACY_LATEST_STATUS_RECEIPT_PATH)
+        or str(receipt_payload.get("receipt_path") or "") != str(legacy_receipt_path)
     ):
         return None
     for key in BANKTAIWAN_RECEIPT_PROJECTION_KEYS:
         if key not in payload or not _json_projection_value_equal(receipt_payload[key], payload[key]):
             return None
-    return BANKTAIWAN_CURRENT_LATEST_STATUS_RECEIPT_PATH, receipt_payload
+    return current_receipt_path, receipt_payload
 
 
 def _load_latest_status_receipt_anchor(

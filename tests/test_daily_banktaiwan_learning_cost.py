@@ -1489,6 +1489,44 @@ def test_banktaiwan_missing_legacy_candidate_resolves_from_exact_current_root(
     assert marker["candidate_root"] == str(legacy_candidate)
 
 
+def test_shadow_missing_legacy_candidate_resolves_from_exact_current_root(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    scenario, _, fitted_root, metadata = _fit_estimated_candidate(tmp_path)
+    legacy_root = tmp_path / "d_shadow" / "recommendation_learning"
+    current_root = tmp_path / "f_shadow" / "recommendation_learning"
+    suffix = Path("runs") / "x" / "c" / str(metadata["candidate_id"])
+    legacy_candidate = legacy_root / suffix
+    current_candidate = current_root / suffix
+    current_candidate.parent.mkdir(parents=True, exist_ok=True)
+    current_candidate.mkdir()
+    manifest = json.loads((fitted_root / "manifest.json").read_text(encoding="utf-8"))
+    for filename in ("candidate.json", "manifest.json", str(manifest["artifact_filename"])):
+        shutil.copy2(fitted_root / filename, current_candidate / filename)
+    marker_path = current_root / "challenger" / "current.json"
+    marker_path.parent.mkdir(parents=True, exist_ok=True)
+    marker = {
+        "schema_version": "recommendation-calibration-challenger-pointer.v1",
+        "status": "pending",
+        "candidate_id": metadata["candidate_id"],
+        "candidate_root": str(legacy_candidate),
+        "candidate_freeze_hash": metadata["candidate_freeze_hash"],
+        "candidate_manifest_hash": metadata["manifest_hash"],
+        "candidate_artifact_hash": metadata["artifact_hash"],
+        "dataset_hash": metadata["dataset_hash"],
+    }
+    marker_path.write_text(json.dumps(marker, sort_keys=True), encoding="utf-8")
+    monkeypatch.setattr(daily_learning, "SHADOW_LEGACY_CANDIDATE_ROOT", legacy_root)
+    monkeypatch.setattr(daily_learning, "SHADOW_CURRENT_CANDIDATE_ROOT", current_root)
+
+    conflict = daily_learning._cost_scenario_root_conflict(current_root.parent, scenario)
+
+    assert conflict is None
+    assert not legacy_candidate.exists()
+    assert (current_candidate / "candidate.json").is_file()
+
+
 @pytest.mark.parametrize(
     "failure",
     ("wrong_prefix", "traversal", "missing_current", "metadata_tamper", "artifact_tamper"),

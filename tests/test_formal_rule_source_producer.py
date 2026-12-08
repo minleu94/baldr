@@ -11,6 +11,11 @@ import pytest
 
 import data_module.formal_rule_source_producer as producer
 import data_module.formal_daily_input_producer as formal_daily_producer
+from data_module import official_trading_calendar as official_calendar_module
+from data_module.official_trading_calendar_cache import (
+    build_twse_calendar_cache,
+    write_twse_calendar_cache,
+)
 from scripts.scheduled import run_formal_input_producer_daily as scheduled_runner
 from data_module.prospective_formal_clock import (
     CALENDAR_EVIDENCE_SCHEMA_VERSION,
@@ -39,6 +44,70 @@ CALENDAR = {
     "source": "TWSE official holidaySchedule hash-bound cache",
     "source_hash": "sha256:" + "c" * 64,
 }
+
+
+def test_rule_calendar_missing_cache_stays_offline_and_fails_closed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    requests: list[object] = []
+
+    def unexpected_network(*args: object, **kwargs: object) -> object:
+        requests.append((args, kwargs))
+        raise OSError("離線日曆不得發送網路請求")
+
+    monkeypatch.setattr(official_calendar_module, "safe_request", unexpected_network)
+    with pytest.raises(producer.FormalRuleSourceProducerError, match="official_calendar_not_proven"):
+        producer._official_calendar_evidence(
+            market_db=tmp_path / "missing.sqlite",
+            calendar_cache_root=tmp_path / "missing-calendar",
+            target_day=TARGET_DAY,
+        )
+    assert requests == []
+
+
+def test_rule_calendar_binds_day_and_evidence_to_one_observation(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    captured = datetime.now(timezone.utc) - timedelta(seconds=1)
+    raw = json.dumps(
+        [{"Name": "中華民國開國紀念日", "Date": "1150101", "Weekday": "四", "Description": "依規定放假1日。"}],
+        ensure_ascii=False,
+    ).encode("utf-8")
+    cache = build_twse_calendar_cache(
+        calendar_year=2026, raw_response=raw, requested_at=captured - timedelta(seconds=1),
+        captured_at=captured, response_status=200,
+        response_headers={"Content-Type": "application/json"},
+    )
+    cache_path = tmp_path / "calendar" / "twse_holiday_schedule_2026_test.json"
+    cache_path.parent.mkdir()
+    write_twse_calendar_cache(cache_path, cache, allowed_root=tmp_path)
+    original = official_calendar_module.load_verified_twse_calendar_cache
+    loaded: list[Path] = []
+
+    def load_once_then_disappear(path: Path, *args: object, **kwargs: object) -> object:
+        result = original(path, *args, **kwargs)
+        loaded.append(path)
+        cache_path.unlink()
+        return result
+
+    requests: list[object] = []
+
+    def unexpected_network(*args: object, **kwargs: object) -> object:
+        requests.append((args, kwargs))
+        raise OSError("離線日曆不得發送網路請求")
+
+    monkeypatch.setattr(official_calendar_module, "load_verified_twse_calendar_cache", load_once_then_disappear)
+    monkeypatch.setattr(official_calendar_module, "safe_request", unexpected_network)
+    evidence = producer._official_calendar_evidence(
+        market_db=tmp_path / "missing.sqlite", calendar_cache_root=cache_path.parent,
+        target_day=TARGET_DAY,
+    )
+
+    assert len(loaded) == 1
+    assert requests == []
+    assert evidence["is_trading_day"] is True
+    assert evidence["date"] == TARGET_DAY.isoformat()
+    assert evidence["source_hash"] == cache["source"]["response_sha256"]
 
 
 def _seed() -> dict[str, object]:

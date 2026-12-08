@@ -2106,25 +2106,45 @@ def _validate_queue_receipt(
     except PaperExecutionProducerError as error:
         return f"recorded_at_invalid:{error}"
     result = value.get("result")
+    value_ledger = value.get("ledger")
+    result_ledger = result.get("ledger") if isinstance(result, Mapping) else None
+    result_blockers = result.get("blockers") if isinstance(result, Mapping) else None
     if (
         value.get("queue_state") == "failed"
         and value.get("source_file_hash") is None
         and value.get("source_result_id") is None
         and value.get("decision_date") is None
         and value.get("execution_date") is None
-        and value.get("ledger") is None
         and isinstance(result, Mapping)
         and result.get("status") == "blocked"
-        and result.get("ledger") is None
-        and isinstance(result.get("queue"), Mapping)
         and (
-            str(result["queue"].get("reason", "")).startswith("pending_execution_receipt_invalid:")
-            or re.fullmatch(
-                r"pending_execution_session_missed:\d{4}-\d{2}-\d{2}",
-                str(result["queue"].get("reason", "")),
-            ) is not None
+            (
+                value_ledger is None
+                and result_ledger is None
+                and isinstance(result.get("queue"), Mapping)
+                and (
+                    str(result["queue"].get("reason", "")).startswith("pending_execution_receipt_invalid:")
+                    or re.fullmatch(
+                        r"pending_execution_session_missed:\d{4}-\d{2}-\d{2}",
+                        str(result["queue"].get("reason", "")),
+                    ) is not None
+                )
+                and result_blockers == [result["queue"].get("reason")]
+            )
+            or (
+                result.get("queue") is None
+                and isinstance(value_ledger, Mapping)
+                and value_ledger.get("appended") is False
+                and value_ledger.get("readback_verified") is False
+                and isinstance(result_ledger, Mapping)
+                and result_ledger.get("appended") is False
+                and result_ledger.get("readback_verified") is False
+                and isinstance(result_blockers, list)
+                and len(result_blockers) == 1
+                and isinstance(result_blockers[0], str)
+                and result_blockers[0].startswith("isolated_scope_preflight_failed:")
+            )
         )
-        and result.get("blockers") == [result["queue"].get("reason")]
     ):
         # 沒有選中來源的診斷不建立待執行 identity；原始錯誤收據仍逐筆驗證。
         return _validate_required_candidate_hashes(value, result)

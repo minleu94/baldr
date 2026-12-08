@@ -301,7 +301,7 @@ def test_reviewed_license_revision_is_pinned_and_tampering_is_rejected(
     arguments = _inputs(monkeypatch)
     revision = bytes(arguments["license_payload"]).replace(b"<html>", b"<htmL>")
     revision_hash = "sha256:" + hashlib.sha256(revision).hexdigest()
-    monkeypatch.setattr(denominator, "DATA_GOV_LICENSE_SHA256_20261120", revision_hash)
+    monkeypatch.setattr(denominator, "DATA_GOV_LICENSE_SHA256_20261207", revision_hash)
     arguments["license_payload"] = revision
     arguments["output_dir"] = tmp_path / "reviewed-revision"
     result = build_prospective_pit_denominator(**arguments)

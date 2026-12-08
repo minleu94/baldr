@@ -268,7 +268,7 @@ def test_registration_plan_exports_fixed_offset_actions_and_disabled_policy() ->
     from scripts.inspect_scheduled_task_registration import build_registration_plan
 
     plan = build_registration_plan()
-    assert len(plan["tasks"]) == len(EXPECTED_TASKS) == 24
+    assert len(plan["tasks"]) == len(EXPECTED_TASKS) == 25
     assert set(HIDDEN_LAUNCHER_TASKS) == {
         item["name"] for item in plan["tasks"] if item["action_mode"] == "hidden"
     }
@@ -291,7 +291,7 @@ def test_query_cmd_delegates_to_inspector_without_a_duplicate_task_list() -> Non
     text = (ROOT / "scripts/scheduled/query_baldr_scheduled_tasks.cmd").read_text(encoding="utf-8")
     names = [spec["name"] for spec in EXPECTED_TASKS]
 
-    assert len(names) == len(set(names)) == 24
+    assert len(names) == len(set(names)) == 25
     assert set(names) == set(TASK_WRAPPER_PATHS)
     assert "inspect_scheduled_task_registration.py" in text
     assert "--repo-root" in text

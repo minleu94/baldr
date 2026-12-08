@@ -52,6 +52,10 @@ DATA_GOV_LICENSE_SHA256 = (
 DATA_GOV_LICENSE_SHA256_20261120 = (
     "sha256:aa97ad3d6fa7785c7ad0e47ddd7e80a40e33893b16d7d4f7184b89b67e57a853"
 )
+# 2026-12-07 比對條款正文零變更；僅 Nuxt 前端 /_nuxt/*.js 建置資源雜湊更新。
+DATA_GOV_LICENSE_SHA256_20261207 = (
+    "sha256:60b93bf0941eb133648a3692235100703bda432f87703f3e22fb5cec412fb4c7"
+)
 _PREVIOUS_PRODUCER_CODE_SHA256 = (
     "sha256:118f16f1fea7f742ad6dde40a4d40cb3e9a27535fb214280dfd112405dbe8701"
 )
@@ -859,7 +863,11 @@ def _validate_license_document(payload: bytes) -> str:
         raise ProspectivePITDenominatorError("government license document dynamic token is invalid")
     raw_hash = _sha256_bytes(payload)
     canonical_hash = _sha256_bytes(_canonical_license_document(payload))
-    accepted = {DATA_GOV_LICENSE_SHA256, DATA_GOV_LICENSE_SHA256_20261120}
+    accepted = {
+        DATA_GOV_LICENSE_SHA256,
+        DATA_GOV_LICENSE_SHA256_20261120,
+        DATA_GOV_LICENSE_SHA256_20261207,
+    }
     if raw_hash not in accepted and canonical_hash not in accepted:
         raise ProspectivePITDenominatorError("government license document fingerprint is not the registered version")
     text = payload.decode("utf-8", errors="replace")

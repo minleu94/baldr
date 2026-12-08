@@ -531,11 +531,11 @@ def _official_calendar_evidence(
         calendar_cache_path=calendar_cache_root,
         temporary_closure_path=calendar_cache_root,
     )
-    is_trading_day, reason = calendar.is_official_trading_day(
-        target_day,
-        allow_online_probe=False,
-    )
-    evidence = calendar.evidence_for(target_day)
+    # 開休市判定與來源證據必須來自同一離線觀測，避免快取變動或
+    # evidence_for 預設線上探測造成兩次讀取不一致。
+    with calendar.read_operation(allow_online_probe=False) as operation:
+        is_trading_day, reason = operation.is_official_trading_day(target_day)
+        evidence = operation.evidence_for(target_day)
     if is_trading_day is not True:
         raise FormalRuleSourceProducerError(
             "official_calendar_not_proven:"

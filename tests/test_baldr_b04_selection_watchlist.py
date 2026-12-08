@@ -32,6 +32,9 @@ def _saved_model(result_id="b04-synthetic-result"):
 
 def _source_view(tmp_path, model):
     view = _make_view(personal_policy_path=tmp_path / "absent-policy.json")
+    # Finish the queued startup action while this fixture has no configured
+    # output root, before exercising cancellation of an independent read.
+    QApplication.instance().processEvents()
     view.config = SimpleNamespace(output_root=tmp_path)
     calls = []
 

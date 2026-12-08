@@ -62,7 +62,7 @@ def test_unranked_stock_loads_detail_through_service(monkeypatch):
     assert calls[0][0] == "2330"
     assert calls[0][2] == date(2026, 9, 4)
     assert "2330" in view.sub_card_title.text()
-    assert "未列入" in view.sub_card_stats.text()
+    assert "目前榜單範圍外" in view.sub_card_stats.text()
     view.close()
 
 
@@ -755,6 +755,8 @@ def _current_lineage_read_model(
         result_id=result_id,
         legacy_result=None,
         execution=execution,
+        integrity_basis="canonical_payload_and_index_verified",
+        diagnostics=(),
         ml_read_status="unavailable",
         ml_projection_rows=(),
         schema_revision=2,

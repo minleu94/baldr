@@ -121,8 +121,9 @@ def test_watchlist_focus_and_stock_view_share_one_service(monkeypatch) -> None:
 def test_trial_label_and_snapshot_timestamp_are_visible() -> None:
     app = QApplication.instance() or QApplication([])
     panel = RealtimeQuotePanel()
+    today = datetime.now(ZoneInfo("Asia/Taipei")).date().isoformat()
     quote = parse_quote({
-        "symbol": "2330", "date": "2026-12-08", "lastPrice": 101,
+        "symbol": "2330", "date": today, "lastPrice": 101,
         "lastTrade": {"price": 100}, "isTrial": True,
         "bids": [{"price": 100, "size": 5}],
     }, received_at=datetime(2026, 12, 8, 9, 0, tzinfo=ZoneInfo("Asia/Taipei")), source="snapshot")

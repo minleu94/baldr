@@ -2769,12 +2769,13 @@ class RecommendationView(QWidget):
         splitter = QSplitter(Qt.Horizontal)
         self.main_splitter = splitter
 
-        # 左側：策略配置面板（使用 ScrollArea 支援滾動）
+        # 左側：策略配置面板（使用 ScrollArea 支援滾動，強制垂直折行避免左欄溢出裁切）
         config_panel = self._create_config_panel()
+        config_panel.setMinimumWidth(0)
         config_scroll = create_scroll_area(
             config_panel,
             object_name="recommendationConfigScroll",
-            horizontal_scroll=True,
+            horizontal_scroll=False,
         )
         config_scroll.setMinimumWidth(0)
         self.config_scroll = config_scroll
@@ -3950,7 +3951,7 @@ class RecommendationView(QWidget):
         context_header = QHBoxLayout()
         self.research_context_header_layout = context_header
         self.research_context_summary_label = QLabel(
-            "分析後列行情資料日與候選數；按「本次資料日期與來源」核對決策日、Profile、來源與結果 ID。"
+            "步驟：左側選策略風格並執行分析，或展開「回看已保存結果」載入歷史名單（詳情可按右側「本次資料日期與來源」）。"
         )
         self.research_context_summary_label.setWordWrap(True)
         self.research_context_summary_label.setAccessibleName(

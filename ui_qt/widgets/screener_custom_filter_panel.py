@@ -329,6 +329,11 @@ class ScreenerCustomFilterWorkspace(QWidget):
         self._last_result: CustomScreenerQueryResult | None = None
         self._rows_by_idx: tuple[ScreenerResultRow, ...] = ()
         self._criteria_rows: dict[str, FilterCriterionRow] = {}
+        self._dimension_panels: dict[str, CollapsibleSectionPanel] = {}
+        self._horizon_mode: str = "all"
+        self._active_preset_key: str | None = None
+        self._horizon_buttons: dict[str, QPushButton] = {}
+        self._preset_buttons: dict[str, tuple[QPushButton, str]] = {}
 
         root = QVBoxLayout(self)
         root.setContentsMargins(4, 4, 4, 4)
@@ -359,6 +364,31 @@ class ScreenerCustomFilterWorkspace(QWidget):
         snap_l.addWidget(self.apply_button)
         root.addWidget(snap_bar)
 
+        # 目標天期（Horizon-First）切換列
+        horizon_row = QHBoxLayout()
+        horizon_row.setContentsMargins(0, 0, 0, 0)
+        horizon_row.setSpacing(6)
+        horizon_lbl = QLabel("目標天期：", self)
+        horizon_lbl.setStyleSheet(f"color: {MIDNIGHT_ANALYST.text_secondary}; font-size: 9pt; font-weight: 600;")
+        horizon_row.addWidget(horizon_lbl)
+        for h_key, h_label in (
+            ("all", "全部條件"),
+            ("short", "⚡ 短線波段（H10–H20）"),
+            ("long", "🛡️ 中長線配置（H120–H360）"),
+        ):
+            h_btn = QPushButton(h_label, self)
+            h_btn.setObjectName(f"screenerHorizon_{h_key}")
+            h_btn.setCheckable(True)
+            h_btn.setMinimumHeight(28)
+            h_btn.clicked.connect(lambda _c=False, k=h_key: self.set_horizon_mode(k))
+            self._horizon_buttons[h_key] = h_btn
+            horizon_row.addWidget(h_btn)
+        self.horizon_hint_label = QLabel("可先依持有天期聚焦對應條件與範本。", self)
+        self.horizon_hint_label.setObjectName("screenerHorizonHintLabel")
+        self.horizon_hint_label.setStyleSheet(f"color: {MIDNIGHT_ANALYST.text_muted}; font-size: 8.5pt;")
+        horizon_row.addWidget(self.horizon_hint_label, 1)
+        root.addLayout(horizon_row)
+
         # 常用條件範本列
         preset_row = QHBoxLayout()
         preset_row.setContentsMargins(0, 0, 0, 0)
@@ -366,24 +396,34 @@ class ScreenerCustomFilterWorkspace(QWidget):
         preset_lbl = QLabel("常用範本：", self)
         preset_lbl.setStyleSheet(f"color: {MIDNIGHT_ANALYST.text_secondary}; font-size: 9pt;")
         preset_row.addWidget(preset_lbl)
-        for p_key, p_label in (
-            ("momentum_20d", "20日動能強勢"),
-            ("rev_inst", "營收成長＋法人買超"),
-            ("ma_vol", "均線多頭＋量增"),
-            ("clear", "清空條件"),
+        for p_key, p_label, p_horizon in (
+            ("momentum_20d", "20日動能強勢", "short"),
+            ("rev_inst", "營收成長＋法人買超", "short"),
+            ("ma_vol", "均線多頭＋量增", "short"),
+            ("long_value_def", "中長線防禦估值", "long"),
+            ("long_quality_growth", "中長線獲利成長", "long"),
         ):
             btn = QPushButton(p_label, self)
             btn.setObjectName(f"screenerPreset_{p_key}")
-            btn.setFixedHeight(24)
-            btn.setStyleSheet(
-                f"QPushButton {{ padding: 1px 10px; border-radius: 11px; font-size: 9pt; "
-                f"background: {MIDNIGHT_ANALYST.surface_2}; color: {MIDNIGHT_ANALYST.text_primary}; "
-                f"border: 1px solid {MIDNIGHT_ANALYST.border}; }}"
-                f"QPushButton:hover {{ border-color: {MIDNIGHT_ANALYST.accent}; }}"
-            )
+            btn.setCheckable(True)
+            btn.setMinimumHeight(28)
             btn.clicked.connect(lambda _c=False, k=p_key: self.apply_preset(k))
+            self._preset_buttons[p_key] = (btn, p_horizon)
             preset_row.addWidget(btn)
         preset_row.addStretch(1)
+        clear_btn = QPushButton("↺ 清空條件", self)
+        clear_btn.setObjectName("screenerPreset_clear")
+        clear_btn.setMinimumHeight(28)
+        clear_btn.setToolTip("取消目前勾選的所有篩選條件")
+        clear_btn.setStyleSheet(
+            f"QPushButton {{ padding: 3px 12px; border-radius: 12px; font-size: 9pt; font-weight: 600; "
+            f"background: rgba(239, 68, 68, 0.10); color: {MIDNIGHT_ANALYST.danger}; "
+            f"border: 1px solid {MIDNIGHT_ANALYST.danger}; }}"
+            f"QPushButton:hover {{ background: rgba(239, 68, 68, 0.22); }}"
+        )
+        clear_btn.clicked.connect(lambda _c=False: self.apply_preset("clear"))
+        self._preset_buttons["clear"] = (clear_btn, "clear")
+        preset_row.addWidget(clear_btn)
         root.addLayout(preset_row)
 
         # 空資料狀態卡（僅無可用 DB 時顯示）
@@ -551,12 +591,81 @@ class ScreenerCustomFilterWorkspace(QWidget):
             dim_key = ("price_tech", "fundamental", "chips", "risk")[dim_idx]
             panel = CollapsibleSectionPanel(title, collapsed=collapsed, parent=parent_host)
             panel.setObjectName(f"screenerDim_{dim_key}")
+            self._dimension_panels[dim_key] = panel
             for item in items:
                 row_w = FilterCriterionRow(dimension=dim_key, parent=panel, **item)
-                row_w.changed.connect(self._mark_dirty)
+                row_w.changed.connect(self._on_row_manual_changed)
                 self._criteria_rows[item["key"]] = row_w
                 panel.content_layout.addWidget(row_w)
             parent_layout.addWidget(panel)
+        self.set_horizon_mode("all")
+
+    def set_horizon_mode(self, mode: str) -> None:
+        """依目標天期（all / short / long）自動展開對應條件維度與聚焦範本。"""
+        if mode not in ("all", "short", "long"):
+            return
+        self._horizon_mode = mode
+        for h_key, h_btn in self._horizon_buttons.items():
+            selected = h_key == mode
+            h_btn.setChecked(selected)
+            border = MIDNIGHT_ANALYST.accent if selected else MIDNIGHT_ANALYST.border
+            bg = MIDNIGHT_ANALYST.surface_3 if selected else MIDNIGHT_ANALYST.surface_2
+            h_btn.setStyleSheet(
+                f"QPushButton {{ padding: 3px 12px; border-radius: 6px; font-size: 9pt; "
+                f"background: {bg}; color: {MIDNIGHT_ANALYST.text_primary}; "
+                f"border: {'2px' if selected else '1px'} solid {border}; "
+                f"font-weight: {'700' if selected else '400'}; }}"
+            )
+
+        hints = {
+            "all": "顯示全部四維條件與短／中長線範本。",
+            "short": "短線（H10–H20）：聚焦動能、均線與法人籌碼，留意流動性與 30bp 滑價。",
+            "long": "中長線（H120–H360）：聚焦基本面成長、合理估值與風險排除，建議對照含息 TRI 基準。",
+        }
+        self.horizon_hint_label.setText(hints[mode])
+
+        # 展開對應維度面板（不清除已勾選條件）
+        if mode == "short":
+            expand_keys = {"price_tech", "chips"}
+        elif mode == "long":
+            expand_keys = {"fundamental", "risk"}
+        else:
+            expand_keys = {"price_tech", "fundamental"}
+        for d_key, panel in self._dimension_panels.items():
+            if hasattr(panel, "set_collapsed"):
+                panel.set_collapsed(d_key not in expand_keys)
+
+        self._refresh_preset_styles()
+
+    def _refresh_preset_styles(self) -> None:
+        """區分「已選中範本」、「符合當前天期之可選範本」與「其他天期範本」，避免全部同時亮框。"""
+        mode = self._horizon_mode
+        for p_key, (btn, p_horizon) in self._preset_buttons.items():
+            if p_horizon == "clear":
+                continue
+            is_active = p_key == self._active_preset_key
+            btn.setChecked(is_active)
+            matches_horizon = mode == "all" or p_horizon == mode
+            if is_active:
+                btn.setStyleSheet(
+                    f"QPushButton {{ padding: 3px 12px; border-radius: 12px; font-size: 9pt; font-weight: 700; "
+                    f"background: {MIDNIGHT_ANALYST.surface_3}; color: {MIDNIGHT_ANALYST.accent_hover}; "
+                    f"border: 2px solid {MIDNIGHT_ANALYST.accent}; }}"
+                )
+            elif matches_horizon:
+                btn.setStyleSheet(
+                    f"QPushButton {{ padding: 3px 12px; border-radius: 12px; font-size: 9pt; font-weight: 500; "
+                    f"background: {MIDNIGHT_ANALYST.surface_2}; color: {MIDNIGHT_ANALYST.text_primary}; "
+                    f"border: 1px solid {MIDNIGHT_ANALYST.border}; }}"
+                    f"QPushButton:hover {{ border-color: {MIDNIGHT_ANALYST.accent}; }}"
+                )
+            else:
+                btn.setStyleSheet(
+                    f"QPushButton {{ padding: 3px 12px; border-radius: 12px; font-size: 9pt; "
+                    f"background: {MIDNIGHT_ANALYST.surface_1}; color: {MIDNIGHT_ANALYST.text_muted}; "
+                    f"border: 1px dashed {MIDNIGHT_ANALYST.border}; }}"
+                    f"QPushButton:hover {{ border-color: {MIDNIGHT_ANALYST.accent}; color: {MIDNIGHT_ANALYST.text_primary}; }}"
+                )
 
     def refresh_snapshot_status(self) -> None:
         """自動偵測並鎖定最新可讀快照日（不觸發完整查詢）。"""
@@ -590,10 +699,24 @@ class ScreenerCustomFilterWorkspace(QWidget):
         self.apply_button.setStyleSheet("")
         self.dirty_banner.hide()
 
+    def _on_row_manual_changed(self) -> None:
+        if self._active_preset_key is not None:
+            self._active_preset_key = None
+            self._refresh_preset_styles()
+        self._mark_dirty()
+
     def apply_preset(self, preset_key: str) -> None:
         """一鍵填入常用條件範本並進入草稿態（不自動重算）。"""
         for r in self._criteria_rows.values():
+            r.blockSignals(True)
             r.set_value(checked=False)
+            r.blockSignals(False)
+        if preset_key == "clear":
+            self._active_preset_key = None
+            self._refresh_preset_styles()
+            self._mark_dirty()
+            return
+        self._active_preset_key = preset_key
         if preset_key == "momentum_20d":
             self._criteria_rows["mom20"].set_value(checked=True, op=">=", val=10.0)
             self._criteria_rows["ma_align"].set_value(checked=True, choice="above_ma20")
@@ -608,6 +731,18 @@ class ScreenerCustomFilterWorkspace(QWidget):
             self._criteria_rows["vol_ratio"].set_value(checked=True, op=">=", val=1.5)
             self._criteria_rows["exclude_attention"].set_value(checked=True)
             self._criteria_rows["exclude_disposition"].set_value(checked=True)
+        elif preset_key == "long_value_def":
+            self._criteria_rows["pe"].set_value(checked=True, op="<=", val=18.0)
+            self._criteria_rows["pb"].set_value(checked=True, op="<=", val=2.0)
+            self._criteria_rows["avg_vol"].set_value(checked=True, op=">=", val=500.0)
+            self._criteria_rows["exclude_disposition"].set_value(checked=True)
+        elif preset_key == "long_quality_growth":
+            self._criteria_rows["ytd_rev_yoy"].set_value(checked=True, op=">=", val=15.0)
+            self._criteria_rows["rev_streak"].set_value(checked=True, op=">=", val=3.0)
+            self._criteria_rows["pe"].set_value(checked=True, op="<=", val=25.0)
+            self._criteria_rows["avg_vol"].set_value(checked=True, op=">=", val=300.0)
+            self._criteria_rows["exclude_disposition"].set_value(checked=True)
+        self._refresh_preset_styles()
         self._mark_dirty()
 
     def active_criteria(self) -> tuple[FilterCriterionSpec, ...]:

@@ -1344,18 +1344,21 @@ class UnifiedScreenerWorkspace:
         legacy_custom_active = custom_active and not unified_custom_active
         settings = getattr(self.recommendation_view, "config_scroll", None)
         if settings is not None:
-            if strategy_active and settings.isHidden():
-                settings.show()
+            if strategy_active:
+                settings.setMinimumWidth(340)
+                if settings.isHidden():
+                    settings.show()
+                width = max(self.splitter.width(), 900)
                 sizes = self._previous_splitter_sizes
-                if sizes is None:
-                    width = max(self.splitter.width(), 1)
-                    setting_width = min(420, width // 3)
-                    sizes = [setting_width, width - setting_width]
+                if sizes is None or sizes[0] < 340:
+                    setting_width = max(360, min(420, int(width * 0.35)))
+                    sizes = [setting_width, max(500, width - setting_width)]
                 self.splitter.setSizes(sizes)
             elif not strategy_active and not settings.isHidden():
                 sizes = self.splitter.sizes()
                 if all(size > 0 for size in sizes):
                     self._previous_splitter_sizes = sizes
+                settings.setMinimumWidth(0)
                 settings.hide()
         self._daily_navigation.setVisible(not self._ml_mode)
         self.context_header.setVisible(legacy_custom_active)

@@ -7,11 +7,12 @@ from collections.abc import Callable, Sequence
 from dataclasses import replace
 from pathlib import Path
 
-from PySide6.QtCore import QEvent, QPoint, QRect, QSignalBlocker, Qt, Signal
+from PySide6.QtCore import QDate, QEvent, QPoint, QRect, QSignalBlocker, QTime, Qt, Signal
 from PySide6.QtGui import QColor, QPainter
 from PySide6.QtWidgets import (
-    QApplication, QDialog, QFrame, QGridLayout, QHBoxLayout, QHeaderView, QLabel,
-    QLineEdit, QPlainTextEdit, QPushButton, QStyle, QStyledItemDelegate, QStyleOptionViewItem,
+    QApplication, QCheckBox, QDateEdit, QDialog, QFormLayout, QFrame, QGridLayout,
+    QHBoxLayout, QHeaderView, QLabel, QLineEdit, QPlainTextEdit, QPushButton, QStyle,
+    QStyledItemDelegate, QStyleOptionViewItem, QTimeEdit,
     QTableWidget, QTabWidget, QTableWidgetItem, QVBoxLayout, QWidget,
 )
 
@@ -36,7 +37,7 @@ from ui_qt.research_universe_presentation import research_universe_text
 from ui_qt.views.daily_market_research_view import DailyMarketResearchView
 from ui_qt.views.market_analysis_workspace import COHORT_PAGE_LABEL
 from ui_qt.theme import MIDNIGHT_ANALYST
-from ui_qt.widgets.layout_helpers import create_scroll_area
+from ui_qt.widgets.layout_helpers import CurrentPageSizeTabWidget, create_scroll_area
 from ui_qt.widgets.table_style import apply_financial_table_style
 from ui_qt.widgets.theme_widgets import ChevronComboBox, EmptyStatePanel
 from ui_qt.widgets.info_button import InfoButton
@@ -199,9 +200,23 @@ class _CohortStateDistribution(QWidget):
         self.counts_label.setTextInteractionFlags(
             Qt.TextInteractionFlag.TextSelectableByMouse
         )
+        self.match_rate_label = QLabel(self)
+        self.match_rate_label.setObjectName("marketCohortMatchRate")
+        if self.track.renderable:
+            tenths = (match_count * 1000 + denominator // 2) // denominator
+            self.match_rate_label.setText(
+                f"站上 {tenths // 10}.{tenths % 10}%（{match_count}／{denominator} 檔）"
+            )
+        else:
+            self.match_rate_label.setText("站上比例：無法判定")
+        self.match_rate_label.setStyleSheet(
+            f"color: {MIDNIGHT_ANALYST.text_primary}; font-weight: 700;"
+        )
+        self.match_rate_label.setWordWrap(True)
         layout = QVBoxLayout(self)
         layout.setContentsMargins(3, 2, 3, 2)
-        layout.setSpacing(1)
+        layout.setSpacing(3)
+        layout.addWidget(self.match_rate_label)
         layout.addWidget(self.track)
         layout.addWidget(self.counts_label)
         self.setToolTip(self.summary_text)
@@ -255,14 +270,22 @@ class DailyMarketCohortView(QWidget):
         title_layout.addWidget(InfoButton("daily_market_cohort", self))
         layout.addLayout(title_layout)
         description = QLabel(
-            "查看一份已發布研究名單中，有多少股票收盤站上 MA20、MA60。"
-            "統計以這份名單為範圍。"
+            "比較這份名單有多少股票站上月線（MA20）與季線（MA60），"
+            "再用下方名單查看個股。統計只涵蓋所選名單，不是全市場。"
         )
         description.setWordWrap(True)
         description.setStyleSheet(f"color: {MIDNIGHT_ANALYST.text_secondary};")
         layout.addWidget(description)
+        self.source_section_button = QPushButton("選擇或建立研究名單（收合）")
+        self.source_section_button.setCheckable(True)
+        self.source_section_button.setChecked(True)
+        self.source_section_button.setAccessibleName("展開或收合研究名單來源與建立方式")
+        layout.addWidget(self.source_section_button)
+        self.source_panel = self._build_source_panel()
+        self.source_section_button.toggled.connect(self._set_source_panel_visible)
+        layout.addWidget(self.source_panel)
         self.empty_state = EmptyStatePanel(
-            "尚未讀取研究快照", "請讀取最新快照，或前往研究名單選定來源。"
+            "尚未讀取研究快照", "在上方選擇已保存名單，或建立一份研究快照。"
         )
         self.empty_state.body_label.setTextFormat(Qt.TextFormat.PlainText)
         empty_action_bar = QWidget(self.empty_state)
@@ -401,6 +424,172 @@ class DailyMarketCohortView(QWidget):
         source_view.originalRankingAccepted.connect(self.accept_original_ranking)
         source_view.originalRankingCleared.connect(self.clear_original_ranking)
 
+    def _build_source_panel(self) -> QTabWidget:
+        """在本頁操作原來源選擇器及其既有的快照工作。"""
+
+        tabs = CurrentPageSizeTabWidget(self)
+        tabs.setObjectName("marketCohortSourcePanel")
+        saved = QWidget(tabs)
+        saved_layout = QVBoxLayout(saved)
+        saved_layout.setContentsMargins(8, 8, 8, 8)
+        saved_layout.setSpacing(6)
+        selector = getattr(self.source_view, "source_selector", None)
+        self._source_selector = selector
+        if selector is None:
+            saved_layout.addWidget(QLabel("目前來源未提供已保存名單選擇器。"))
+        else:
+            self.source_catalog_combo = ChevronComboBox(saved)
+            self.source_catalog_combo.setAccessibleName("選擇已保存的研究名單")
+            self.source_catalog_combo.setModel(selector.sources.model())
+            self.source_catalog_combo.setCurrentIndex(selector.sources.currentIndex())
+            self.source_catalog_combo.currentIndexChanged.connect(selector.sources.setCurrentIndex)
+            selector.sources.currentIndexChanged.connect(self.source_catalog_combo.setCurrentIndex)
+            saved_layout.addWidget(self.source_catalog_combo)
+            actions = QGridLayout()
+            self.source_catalog_refresh = QPushButton("查詢已保存名單")
+            self.source_catalog_browse = QPushButton("選擇保存的 manifest")
+            self.source_catalog_open = QPushButton("讀取所選名單")
+            self.source_catalog_cancel = QPushButton("取消來源讀取")
+            for index, button in enumerate((
+                self.source_catalog_refresh, self.source_catalog_browse,
+                self.source_catalog_open, self.source_catalog_cancel,
+            )):
+                actions.addWidget(button, index // 2, index % 2)
+            saved_layout.addLayout(actions)
+            self.source_catalog_status = QLabel(selector.status.text())
+            self.source_catalog_status.setWordWrap(True)
+            self.source_catalog_status.setTextFormat(Qt.TextFormat.PlainText)
+            saved_layout.addWidget(self.source_catalog_status)
+            self.source_catalog_refresh.clicked.connect(selector.refresh_sources)
+            self.source_catalog_browse.clicked.connect(selector.browse_source)
+            self.source_catalog_open.clicked.connect(selector.open_selected)
+            self.source_catalog_cancel.clicked.connect(selector.cancel)
+            selector.stateChanged.connect(self._sync_source_catalog_actions)
+            selector.statusChanged.connect(self.source_catalog_status.setText)
+            self._sync_source_catalog_actions()
+        tabs.addTab(saved, "選擇已保存名單")
+
+        create = QWidget(tabs)
+        form = QFormLayout(create)
+        form.setContentsMargins(8, 8, 8, 8)
+        form.setSpacing(6)
+        source = self.source_view
+        self.create_stock_codes = QLineEdit(getattr(getattr(source, "stock_codes_input", None), "text", lambda: "")())
+        self.create_stock_codes.setPlaceholderText("以逗號分隔，最多 16 檔")
+        self.create_stock_codes.setMaxLength(256)
+        self.create_stock_codes.setAccessibleName("建立研究快照的股票代碼")
+        form.addRow("股票代碼", self.create_stock_codes)
+        self.create_cohort_id = QLineEdit(getattr(getattr(source, "cohort_id_input", None), "text", lambda: "")())
+        self.create_cohort_id.setMaxLength(160)
+        self.create_cohort_id.setAccessibleName("建立研究快照的名單名稱")
+        form.addRow("名單識別", self.create_cohort_id)
+        date_row = QHBoxLayout()
+        source_date = getattr(source, "decision_date_edit", None)
+        source_time = getattr(source, "decision_time_edit", None)
+        self.create_date = QDateEdit(source_date.date() if source_date is not None else QDate.currentDate())
+        self.create_date.setCalendarPopup(True)
+        self.create_date.setDisplayFormat("yyyy-MM-dd")
+        self.create_date.setMinimumDate(QDate(1990, 1, 1))
+        self.create_date.setMaximumDate(source_date.maximumDate() if source_date is not None else QDate.currentDate())
+        self.create_date.setAccessibleName("研究快照基準日期")
+        self.create_time = QTimeEdit(source_time.time() if source_time is not None else QTime.currentTime())
+        self.create_time.setDisplayFormat("HH:mm:ss")
+        self.create_time.setAccessibleName("研究快照台北截止時間")
+        date_row.addWidget(self.create_date)
+        date_row.addWidget(self.create_time)
+        date_row.addWidget(QLabel("台北時間"))
+        form.addRow("研究基準", date_row)
+        self.create_bbands = QCheckBox("同時保存布林上軌（30 日）")
+        form.addRow("觀察條件", self.create_bbands)
+        self.create_snapshot_button = QPushButton("建立／更新研究快照")
+        self.create_snapshot_button.setProperty("variant", "primary")
+        self.create_snapshot_button.clicked.connect(self._create_snapshot)
+        self.cancel_update_button = QPushButton("取消快照工作")
+        self.cancel_update_button.clicked.connect(self._cancel_snapshot_operation)
+        self.cancel_update_button.setEnabled(False)
+        update_actions = QHBoxLayout()
+        update_actions.addWidget(self.create_snapshot_button)
+        update_actions.addWidget(self.cancel_update_button)
+        update_actions.addStretch(1)
+        form.addRow(update_actions)
+        self.create_status = QLabel(
+            "只在按下按鈕後產生研究快照並核驗讀回；不會更新正式行情資料。"
+        )
+        self.create_status.setTextFormat(Qt.TextFormat.PlainText)
+        self.create_status.setWordWrap(True)
+        form.addRow(self.create_status)
+        available = all(hasattr(source, name) for name in (
+            "start_snapshot_update", "stock_codes_input", "cohort_id_input",
+            "decision_date_edit", "decision_time_edit", "ma20_checkbox", "ma60_checkbox",
+            "bbands30_upper_checkbox",
+        ))
+        if not available:
+            create.setEnabled(False)
+            self.create_status.setText("目前研究服務不支援建立快照。")
+        tabs.addTab(create, "建立研究快照")
+        return tabs
+
+    def _set_source_panel_visible(self, visible: bool) -> None:
+        self.source_panel.setVisible(visible)
+        self.source_section_button.setText(
+            "選擇或建立研究名單（收合）" if visible else "選擇或建立研究名單（展開）"
+        )
+
+    def _sync_source_catalog_actions(self) -> None:
+        selector = self._source_selector
+        if selector is None:
+            return
+        self.source_catalog_refresh.setEnabled(selector.refresh_button.isEnabled())
+        self.source_catalog_browse.setEnabled(selector.browse_button.isEnabled())
+        self.source_catalog_open.setEnabled(selector.open_button.isEnabled())
+        self.source_catalog_combo.setEnabled(selector.open_button.isEnabled())
+        self.source_catalog_cancel.setEnabled(selector._worker is not None and not selector._closing)
+        busy = selector._worker is not None or selector._external_busy or selector._closing
+        self.reload_button.setEnabled(not busy)
+        if hasattr(self, "create_snapshot_button"):
+            self.create_snapshot_button.setEnabled(not busy)
+
+    def _create_snapshot(self) -> None:
+        source = self.source_view
+        selector = self._source_selector
+        if getattr(source, "_worker", None) is not None or (
+            selector is not None and selector._worker is not None
+        ):
+            self.create_status.setText("目前已有來源工作進行中，請等待或先取消。")
+            return
+        inputs = (
+            source.stock_codes_input, source.cohort_id_input, source.decision_date_edit,
+            source.decision_time_edit, source.ma20_checkbox, source.ma60_checkbox,
+            source.bbands30_upper_checkbox,
+        )
+        original = (
+            inputs[0].text(), inputs[1].text(), inputs[2].date(), inputs[3].time(),
+            inputs[4].isChecked(), inputs[5].isChecked(), inputs[6].isChecked(),
+        )
+        inputs[0].setText(self.create_stock_codes.text())
+        inputs[1].setText(self.create_cohort_id.text())
+        inputs[2].setDate(self.create_date.date())
+        inputs[3].setTime(self.create_time.time())
+        inputs[4].setChecked(True)
+        inputs[5].setChecked(True)
+        inputs[6].setChecked(self.create_bbands.isChecked())
+        source.start_snapshot_update()
+        if getattr(source, "_worker", None) is None:
+            inputs[0].setText(original[0])
+            inputs[1].setText(original[1])
+            inputs[2].setDate(original[2])
+            inputs[3].setTime(original[3])
+            inputs[4].setChecked(original[4])
+            inputs[5].setChecked(original[5])
+            inputs[6].setChecked(original[6])
+            self.create_status.setText(source.status_label.text() or "無法開始快照工作。")
+
+    def _cancel_snapshot_operation(self) -> None:
+        cancel = getattr(self.source_view, "cancel_active_operation", None)
+        if callable(cancel):
+            cancel()
+            self.create_status.setText("已要求取消，等待目前工作安全結束。")
+
     def on_first_open(self) -> None:
         self.source_view.on_first_open()
 
@@ -422,6 +611,9 @@ class DailyMarketCohortView(QWidget):
         self.open_list_button.show()
 
     def _reload_snapshot(self) -> None:
+        if self._source_selector is not None and self._source_selector._worker is not None:
+            self.create_status.setText("目前正在核對保存來源，請等待或先取消來源讀取。")
+            return
         if self.projection is None:
             self.source_view.read_latest_published_snapshot()
         else:
@@ -429,6 +621,15 @@ class DailyMarketCohortView(QWidget):
 
     def _on_snapshot_read_state(self, busy: bool, message: str) -> None:
         self.reload_button.setEnabled(not busy)
+        self.create_snapshot_button.setEnabled(not busy)
+        self.cancel_update_button.setEnabled(busy)
+        for widget in (
+            self.create_stock_codes, self.create_cohort_id, self.create_date,
+            self.create_time, self.create_bbands,
+        ):
+            widget.setEnabled(not busy)
+        if message:
+            self.create_status.setText(message)
         if not message:
             return
         if self.projection is None:
@@ -452,7 +653,7 @@ class DailyMarketCohortView(QWidget):
             self.clear_snapshot()
             if isinstance(snapshot, VerifiedDailyMarketSnapshot):
                 self.empty_state.body_label.setText(
-                    "快照的名單或條件未通過核對。可前往研究名單查看來源。"
+                    "快照的名單或條件未通過核對。請在上方重新選擇來源。"
                 )
                 self.empty_state.body_label.setToolTip(source.cohort_identity_label.toolTip())
             return
@@ -492,6 +693,20 @@ class DailyMarketCohortView(QWidget):
             f"名單：{', '.join(projection.declared_stock_codes)}\n"
             f"缺件：{', '.join(projection.missing_stock_codes) or '無'}\n{universe_detail}"
         )
+        self.create_cohort_id.setText(projection.cohort_id)
+        self.create_stock_codes.setText(
+            ",".join(projection.declared_stock_codes)
+            if len(projection.declared_stock_codes) <= 16 else ""
+        )
+        source_date = getattr(source, "decision_date_edit", None)
+        source_time = getattr(source, "decision_time_edit", None)
+        if source_date is not None:
+            self.create_date.setDate(source_date.date())
+        if source_time is not None:
+            self.create_time.setTime(source_time.time())
+        self.create_bbands.setChecked(any(
+            count.key == "close_above_bbands30_upper" for count in projection.method_counts
+        ))
         self._render_method_counts(projection.method_counts)
         self._render_members_table()
         self.ranking_label.setText(ranking_summary_text(self.original_ranking))
@@ -499,6 +714,7 @@ class DailyMarketCohortView(QWidget):
         self.status_label.hide()
         self.empty_state.hide()
         self.results.show()
+        self.source_section_button.setChecked(False)
 
     def _render_method_counts(
         self, method_counts: Sequence[DailyMarketCohortMethodCount],
@@ -575,6 +791,10 @@ class DailyMarketCohortView(QWidget):
             for column, (key, label) in _CONDITION_COLUMNS.items():
                 if not self.members_table.isColumnHidden(column):
                     self.condition_filter.addItem(label, key)
+                    self.condition_filter.addItem(label.replace("站上", "未站上"), f"{key}:no_match")
+                    self.condition_filter.addItem(label.replace("站上", "資料未知："), f"{key}:unknown")
+            if all(not self.members_table.isColumnHidden(column) for column in (3, 4)):
+                self.condition_filter.addItem("同時站上 MA20 和 MA60", "both_ma")
             self.condition_filter.addItem("含未知", "unknown")
             self.condition_filter.setCurrentIndex(max(0, self.condition_filter.findData(current_filter)))
 
@@ -640,9 +860,16 @@ class DailyMarketCohortView(QWidget):
                         table.item(row, column).data(Qt.ItemDataRole.UserRole) == "unknown"
                         for column in columns.values()
                     )
-                elif condition in columns:
+                elif condition == "both_ma":
+                    matches_condition = all(
+                        table.item(row, columns[key]).data(Qt.ItemDataRole.UserRole) == "match"
+                        for key in ("close_above_ma20", "close_above_ma60")
+                        if key in columns
+                    ) and all(key in columns for key in ("close_above_ma20", "close_above_ma60"))
+                elif isinstance(condition, str) and condition.partition(":")[0] in columns:
+                    key, _, state = condition.partition(":")
                     matches_condition = (
-                        table.item(row, columns[condition]).data(Qt.ItemDataRole.UserRole) == "match"
+                        table.item(row, columns[key]).data(Qt.ItemDataRole.UserRole) == (state or "match")
                     )
                 hide_row = not (matches_text and matches_condition)
                 if table.isRowHidden(row) != hide_row:
@@ -930,13 +1157,18 @@ class DailyMarketCohortView(QWidget):
         self.results.hide()
         self.status_label.hide()
         self.empty_state.title_label.setText("目前沒有可顯示的研究快照")
+        reason = (
+            self.source_view.status_label.toolTip() or self.source_view.status_label.text()
+        ).splitlines()
         self.empty_state.body_label.setText(
-            "目前無法核驗此名單的已發布快照。可重試讀取，或前往研究名單查看發布狀態。"
+            "目前無法核驗此名單的已發布快照。請在上方選擇保存來源，或建立研究快照。\n"
+            + (f"原因：{reason[0]}" if reason else "")
         )
         self.empty_state.body_label.setToolTip(
             self.source_view.status_label.toolTip() or self.source_view.status_label.text()
         )
         self.empty_state.show()
+        self.source_section_button.setChecked(True)
 
     def _show_capability_audit(self) -> None:
         """明示查看同一 immutable 來源的已開能力；不重算或開新方法。"""

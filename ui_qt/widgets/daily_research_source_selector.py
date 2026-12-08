@@ -17,6 +17,8 @@ class DailyResearchSourceSelector(QWidget):
     sourceSelected = Signal(object)
     sourceLoaded = Signal(object)
     otherSourceRequested = Signal(str)
+    stateChanged = Signal()
+    statusChanged = Signal(str)
 
     def __init__(self, config: object, *, snapshot_root: str | Path | None = None,
             parent: QWidget | None = None) -> None:
@@ -50,10 +52,15 @@ class DailyResearchSourceSelector(QWidget):
         self._external_busy = busy
         for button in (self.refresh_button, self.browse_button, self.open_button):
             button.setEnabled(not busy and self._worker is None and not self._closing)
+        self.stateChanged.emit()
+
+    def _set_status(self, message: str) -> None:
+        self.status.setText(message)
+        self.statusChanged.emit(message)
 
     def _start(self, operation: Callable, apply: Callable) -> None:
         if self._closing or self._external_busy or self._worker is not None:
-            self.status.setText("請等待目前來源工作完成；未切換來源。")
+            self._set_status("請等待目前來源工作完成；未切換來源。")
             return
         self._generation += 1
         generation = self._generation
@@ -61,9 +68,9 @@ class DailyResearchSourceSelector(QWidget):
         self._worker = worker
         self.set_external_busy(self._external_busy)
         worker.finished.connect(lambda value: apply(value) if generation == self._generation and not self._closing else None)
-        worker.error.connect(lambda message: self.status.setText(f"來源核對失敗，原名單保留：{message}") if generation == self._generation and not self._closing else None)
+        worker.error.connect(lambda message: self._set_status(f"來源核對失敗，原名單保留：{message}") if generation == self._generation and not self._closing else None)
         worker.native_thread_finished.connect(lambda: self._release(worker))
-        self.status.setText("正在背景唯讀核對原保存來源…")
+        self._set_status("正在背景唯讀核對原保存來源…")
         worker.start()
 
     def _release(self, worker: TaskWorker) -> None:
@@ -78,12 +85,12 @@ class DailyResearchSourceSelector(QWidget):
 
     def _show_sources(self, values: object) -> None:
         if not isinstance(values, tuple) or any(not isinstance(x, DailyResearchSourceSelection) for x in values):
-            self.status.setText("保存來源回傳格式不符；未替換原選擇。")
+            self._set_status("保存來源回傳格式不符；未替換原選擇。")
             return
         self.sources.clear()
         for value in values:
             self.sources.addItem(value.label, value)
-        self.status.setText(f"已核對 {len(values)} 份保存規則來源；讀取才重驗當前資料。" if values else
+        self._set_status(f"已核對 {len(values)} 份保存規則來源；讀取才重驗當前資料。" if values else
             "原選定規則根沒有保存名單。既有保存推薦／H20 仍在各自入口；可選擇原 manifest，不需輸入 hash。")
 
     def browse_source(self) -> None:
@@ -94,12 +101,12 @@ class DailyResearchSourceSelector(QWidget):
     def open_selected(self) -> None:
         selected = self.sources.currentData()
         if not isinstance(selected, DailyResearchSourceSelection):
-            self.status.setText("請先選擇已核對的保存規則來源。")
+            self._set_status("請先選擇已核對的保存規則來源。")
             return
         def apply(value: object) -> None:
             self.sourceSelected.emit(selected)
             self.sourceLoaded.emit(value)
-            self.status.setText("已讀回原保存來源；來源選擇可透過既有收藏保存，未新建設定庫。")
+            self._set_status("已讀回原保存來源；來源選擇可透過既有收藏保存，未新建設定庫。")
         self._start(lambda cancel_callback=None: read_selected_daily_research_source(
             selected, self.config, cancel_callback=cancel_callback), apply)
 
@@ -107,7 +114,7 @@ class DailyResearchSourceSelector(QWidget):
         self._generation += 1
         if self._worker is not None:
             self._worker.cancel(cooperative=True, wait=False)
-        self.status.setText("已取消來源選擇；舊回呼不會換掉原名單。")
+        self._set_status("已取消來源選擇；舊回呼不會換掉原名單。")
 
     def begin_shutdown(self) -> bool:
         self._closing = True

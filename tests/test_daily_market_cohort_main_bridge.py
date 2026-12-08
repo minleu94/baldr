@@ -8,9 +8,12 @@ import pytest
 
 pytest.importorskip("PySide6")
 from PySide6.QtWidgets import QApplication, QMainWindow, QTabWidget
+from PySide6.QtCore import QDate, QTime
 
 from tests.test_daily_market_research_screener import _seed_database, _service, _produce
+from tests.test_shared_market_research_consumers import _wait_for
 from ui_qt.main import MainWindow
+from ui_qt.views.daily_market_cohort_view import DailyMarketCohortView
 from ui_qt.views.daily_market_research_view import DailyMarketResearchView
 from ui_qt.workers.task_worker import running_task_workers
 
@@ -27,6 +30,75 @@ class RouteHarness(MainWindow):
     def _open_stock_research_context(self, context):
         self.opened_context = context
         self._daily_market_cohort_origin = context
+
+
+def test_cohort_page_reads_saved_source_without_leaving_page(tmp_path, monkeypatch):
+    app = QApplication.instance() or QApplication([])
+    database, _, decision_date = _seed_database(tmp_path)
+    service = _service(database, tmp_path / "published")
+    produced = _produce(monkeypatch, service, decision_date)
+    daily = DailyMarketResearchView(service)
+    opened = []
+    market = DailyMarketCohortView(daily, lambda: opened.append(True))
+
+    market.source_catalog_refresh.click()
+    assert _wait_for(app, lambda: daily.source_selector._worker is None)
+    assert market.source_catalog_combo.count() == 1
+    assert daily.source_selector.sources.currentIndex() == market.source_catalog_combo.currentIndex()
+    market.source_catalog_open.click()
+    assert _wait_for(app, lambda: daily.source_selector._worker is None)
+    assert market.projection.source_snapshot_hash == produced.manifest_sha256
+    assert market.members_table.rowCount() == 2
+    assert not market.source_section_button.isChecked()
+    assert opened == []
+    daily.begin_shutdown()
+    assert _wait_for(app, lambda: not running_task_workers())
+    assert daily.begin_shutdown()
+    market.close()
+    daily.close()
+    app.processEvents()
+
+
+def test_cohort_page_creates_only_after_explicit_click_and_shows_validation(tmp_path, monkeypatch):
+    app = QApplication.instance() or QApplication([])
+    database, _, decision_date = _seed_database(tmp_path)
+    service = _service(database, tmp_path / "published")
+    monkeypatch.setattr(
+        "app_module.daily_market_snapshot_producer.resolve_heavy_chain_safety_reserve",
+        lambda _reserve=None: 1,
+    )
+    daily = DailyMarketResearchView(service)
+    market = DailyMarketCohortView(daily, lambda: None)
+    market.source_panel.setCurrentIndex(1)
+    original_codes = daily.stock_codes_input.text()
+    market.create_stock_codes.setText("2330,2330")
+    market.create_cohort_id.setText("controlled-daily-market")
+    market.create_date.setDate(QDate.fromString(decision_date.isoformat(), "yyyy-MM-dd"))
+    market.create_time.setTime(QTime(16, 0, 0))
+    market.create_snapshot_button.click()
+    assert "不可重複" in market.create_status.text()
+    assert daily.stock_codes_input.text() == original_codes
+    assert daily._worker is None
+    assert not service.snapshot_root.exists()
+
+    market.create_stock_codes.setText("2330,2317")
+    market.create_snapshot_button.click()
+    assert not market.create_stock_codes.isEnabled()
+    assert market.cancel_update_button.isEnabled()
+    assert _wait_for(app, lambda: daily._worker is None, timeout=15)
+    assert market.create_stock_codes.isEnabled()
+    assert not market.cancel_update_button.isEnabled()
+    assert market.projection is not None, market.empty_state.body_label.text()
+    assert market.projection.cohort_id == "controlled-daily-market"
+    assert market.projection.source_snapshot_hash == daily._manifest_sha256
+    assert set(market.projection.declared_stock_codes) == {"2330", "2317"}
+    assert market.members_table.rowCount() == 2
+    daily.begin_shutdown()
+    assert _wait_for(app, lambda: not running_task_workers())
+    assert daily.begin_shutdown()
+    market.close()
+    daily.close()
+    app.processEvents()
 
 
 def _close_route_harness(app, daily, window, result_tabs):

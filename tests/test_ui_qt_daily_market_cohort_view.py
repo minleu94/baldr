@@ -147,6 +147,7 @@ def test_method_distribution_keeps_exact_three_state_counts_and_fixed_denominato
         assert distribution.track.renderable
         assert distribution.track.segment_endpoints(260) == (65, 130, 260)
         assert distribution.summary_text == "符合 1｜不符合 1｜未知 2｜母體 4"
+        assert distribution.match_rate_label.text() == "站上 25.0%（1／4 檔）"
         assert distribution.counts_label.wordWrap()
         assert "未知 2" in distribution.counts_label.accessibleDescription()
         assert "未知 2" in distribution.counts_label.toolTip()
@@ -164,6 +165,7 @@ def test_method_distribution_keeps_exact_three_state_counts_and_fixed_denominato
     view._render_method_counts((_method_count("close_above_ma20", 0, 0, 0, 0),))
     distribution = view._method_distributions[0]
     assert not distribution.track.renderable
+    assert distribution.match_rate_label.text() == "站上比例：無法判定"
     assert distribution.track.segment_endpoints(260) == ()
     assert distribution.track.accessibleDescription() == "分母或三態人數不可繪製；沒有比例條。"
     assert distribution.summary_text == "符合 0｜不符合 0｜未知 0｜母體 0"
@@ -297,6 +299,15 @@ def test_cohort_filters_preserve_distribution_and_match_only_saved_conditions(ap
     assert not view.filtered_empty_label.isHidden()
     view.condition_filter.setCurrentIndex(view.condition_filter.findData("unknown"))
     assert [table.isRowHidden(row) for row in range(3)] == [True, False, True]
+    assert [card.denominator for card in view._method_distributions] == [3, 3, 3]
+
+    view.member_search.clear()
+    view.condition_filter.setCurrentIndex(view.condition_filter.findData(f"{ma20}:no_match"))
+    assert [table.isRowHidden(row) for row in range(3)] == [True, True, False]
+    view.condition_filter.setCurrentIndex(view.condition_filter.findData(f"{ma20}:unknown"))
+    assert [table.isRowHidden(row) for row in range(3)] == [True, False, True]
+    view.condition_filter.setCurrentIndex(view.condition_filter.findData("both_ma"))
+    assert all(table.isRowHidden(row) for row in range(3))
     assert [card.denominator for card in view._method_distributions] == [3, 3, 3]
 
     view.condition_filter.setCurrentIndex(view.condition_filter.findData(bands))

@@ -407,6 +407,32 @@ def test_realtime_view_can_add_remove_and_switch_watchlist_groups(monkeypatch) -
     app.processEvents()
 
 
+def test_realtime_view_updates_code_only_stock_name_from_live_quote(monkeypatch) -> None:
+    app = QApplication.instance() or QApplication([])
+    monkeypatch.setattr("ui_qt.widgets.realtime_minute_chart.RealtimeMinuteChart", _Chart)
+    market = _Market()
+    view = RealtimeMarketView(None, market_service=market, index_service=_IndexRef())
+    view.show_watchlist()
+    view._receive_watchlist([
+        {"stock_code": "2330", "stock_name": "2330", "source": "manual"},
+    ])
+    assert view.table.item(0, 1).text() == "2330"
+    market.current = MarketSnapshot(
+        "connected",
+        "已連線",
+        {"2330": parse_quote({"symbol": "2330", "name": "台積電", "date": "2026-12-08", "lastPrice": 2130})},
+        "2330",
+        (),
+        0,
+    )
+    view._last_table_update = 0.0
+    view._update()
+    assert view.table.item(0, 1).text() == "台積電"
+    view.shutdown()
+    view.close()
+    app.processEvents()
+
+
 def test_main_routes_only_general_current_stock_to_live_panel() -> None:
     app = QApplication.instance() or QApplication([])
     market = _Market()

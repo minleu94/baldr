@@ -813,9 +813,40 @@ class RealtimeMarketView(QWidget):
             return
         self.status.setText("正在讀取純自選…")
         group_id = self._group_id
-        worker = TaskWorker(
-            (lambda: getter(watchlist_id=group_id)) if group_id != "default" else getter
-        )
+        name_query = getattr(self.watchlist_service, "query_stock_names", None)
+
+        def load_rows() -> object:
+            rows = getter(watchlist_id=group_id) if group_id != "default" else getter()
+            if not isinstance(rows, (tuple, list)) or not callable(name_query):
+                return rows
+            missing = []
+            for row in rows:
+                if not isinstance(row, dict) or str(row.get("source") or "").strip() != "manual":
+                    continue
+                code = str(row.get("stock_code") or "").strip().upper()
+                name = str(row.get("stock_name") or "").strip()
+                if code and (not name or name == code):
+                    missing.append(code)
+            if not missing:
+                return rows
+            try:
+                resolved = name_query(missing)
+            except Exception:
+                return rows
+            if not isinstance(resolved, dict):
+                return rows
+            enriched = []
+            for row in rows:
+                if isinstance(row, dict):
+                    code = str(row.get("stock_code") or "").strip().upper()
+                    name = str(row.get("stock_name") or "").strip()
+                    looked_up = str(resolved.get(code) or "").strip()
+                    if looked_up and (not name or name == code):
+                        row = dict(row, stock_name=looked_up)
+                enriched.append(row)
+            return enriched
+
+        worker = TaskWorker(load_rows)
         self._worker = worker
         self._worker_reload_requested = False
         worker.finished.connect(
@@ -850,6 +881,10 @@ class RealtimeMarketView(QWidget):
                     continue
                 code = str(row.get("stock_code") or "").strip().upper()
                 name = str(row.get("stock_name") or "").strip()
+                if code and (not name or name == code):
+                    live_quote = self.market_service.snapshot().quotes.get(code)
+                    if live_quote is not None and live_quote.name:
+                        name = live_quote.name
                 if code and code not in {entry[0] for entry in entries}:
                     entries.append((code, name))
                     source_ids[code] = str(row.get("source_id") or "").strip()
@@ -942,8 +977,10 @@ class RealtimeMarketView(QWidget):
             self.index_panel.update_snapshot(self.index_service.snapshot())
             self._last_index_update = now
         if now - self._last_table_update >= 0.5:
-            for row, (symbol, _name) in enumerate(self._entries):
+            for row, (symbol, name) in enumerate(self._entries):
                 item = snapshot.quotes.get(symbol)
+                if item is not None and item.name and (not name or name == symbol):
+                    _put(self.table, row, 1, item.name)
                 change = item.change_percent if item else None
                 color = (MIDNIGHT_ANALYST.market_up if change is not None and change > 0 else
                          MIDNIGHT_ANALYST.market_down if change is not None and change < 0 else

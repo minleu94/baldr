@@ -11,6 +11,7 @@ import json
 import os
 from pathlib import Path
 import sqlite3
+import subprocess
 from threading import Barrier, Event
 from typing import Any
 
@@ -287,6 +288,80 @@ def test_r012_same_id_different_hash_is_hard_conflict_and_preserves_first_bytes(
     assert loaded is not None
     assert loaded.execution == first_execution
     assert loaded.payload_hash == first_receipt.payload_hash
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Windows extended-length paths")
+@pytest.mark.parametrize("minimum_root_length", (200, 280))
+def test_r012_windows_long_path_save_read_and_conflict(
+    tmp_path: Path, minimum_root_length: int,
+) -> None:
+    from app_module.recommendation.queries import _read_regular_file_no_follow
+    from app_module.forward_position_thesis_candidate_producer import (
+        _read_canonical_execution_artifact,
+    )
+    from app_module.personal_data_paths import to_internal_io_path
+    from scripts.scheduled.run_scheduled_recommendation_snapshot import (
+        _source_artifact_is_file,
+    )
+
+    root = tmp_path
+    while len(str(root / "output" / "recommendation" / "runs" / "execution_artifacts")) < minimum_root_length:
+        root = root / ("含空格 目錄-" + "a" * 32)
+    store, _, save, queries = _stack(root)
+    execution = _execution("r012-long-path")
+    artifact_path = store.artifact_root / store.artifact_name_for(execution.result_id)
+    assert len(str(artifact_path)) > 260
+
+    first = save.save_execution(execution, label="原始名稱")
+    raw = store.read_artifact(execution.result_id)
+    repeated = save.save_execution(execution, label="不可覆寫")
+    loaded = queries.get(execution.result_id)
+    assert raw == encode_execution(execution)
+    assert repeated.payload_hash == first.payload_hash
+    assert loaded is not None and loaded.execution == execution
+    assert loaded.label == "原始名稱"
+    assert len(queries.list()) == 1
+    assert [item.payload for item in store.iter_artifacts()] == [raw]
+    assert _read_regular_file_no_follow(artifact_path, store.artifact_root) == raw
+    forward_path, forward_raw, forward_hash = _read_canonical_execution_artifact(
+        artifact_path, result_id=execution.result_id,
+        artifact_location=store.artifact_name_for(execution.result_id),
+    )
+    assert forward_path == artifact_path
+    assert forward_raw == raw
+    assert forward_hash == "sha256:" + hashlib.sha256(raw).hexdigest()
+
+    # 呼叫者原本即使用 extended path 時，仍保留原路徑身分與同樣的防線。
+    extended_artifact = Path(to_internal_io_path(artifact_path))
+    assert _read_regular_file_no_follow(extended_artifact, extended_artifact.parent) == raw
+    extended_forward_path, extended_raw, extended_hash = _read_canonical_execution_artifact(
+        extended_artifact, result_id=execution.result_id,
+        artifact_location=store.artifact_name_for(execution.result_id),
+    )
+    assert extended_forward_path == extended_artifact
+    assert extended_raw == raw
+    assert extended_hash == forward_hash
+    assert _source_artifact_is_file(extended_artifact)
+
+    with pytest.raises(ExecutionIdentityConflict):
+        save.save_execution(_execution(execution.result_id, score=Decimal("11.00")))
+    assert store.read_artifact(execution.result_id) == raw
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Windows extended-length paths")
+def test_r012_windows_long_path_ambiguous_legacy_identity_fails_closed(
+    tmp_path: Path,
+) -> None:
+    root = tmp_path
+    while len(str(root / "output" / "recommendation" / "runs")) < 270:
+        root = root / ("含空格 目錄-" + "b" * 32)
+    store, _, save, _ = _stack(root)
+    execution = _execution("opaque:stream")
+
+    with pytest.raises(ExecutionArtifactIntegrityError):
+        save.save_execution(execution)
+    assert store.read_artifact(execution.result_id) is None
+    assert tuple(store.iter_artifacts()) == ()
 
 
 def test_r012_metadata_identity_blocks_different_hash_before_republishing_missing_artifact(
@@ -1180,6 +1255,31 @@ def test_r012_root_and_file_symlinks_fail_closed(tmp_path: Path) -> None:
     )
     with pytest.raises(ResultArtifactIntegrityError):
         store.publish_artifact(raw, metadata)
+    assert tuple(outside.iterdir()) == ()
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Windows junction no-follow guard")
+@pytest.mark.parametrize("hide_reparse_during_path_check", (False, True))
+def test_r012_windows_junction_root_is_not_followed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+    hide_reparse_during_path_check: bool,
+) -> None:
+    store, _, save, _ = _stack(tmp_path)
+    store.artifact_root.parent.mkdir(parents=True)
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    result = subprocess.run(
+        ["cmd.exe", "/c", "mklink", "/J", str(store.artifact_root), str(outside)],
+        capture_output=True, check=False,
+    )
+    if result.returncode:
+        pytest.skip("host does not permit temporary directory junctions")
+    if hide_reparse_during_path_check:
+        # 模擬檢查後替換：持有的 Windows no-follow root handle 仍須拒絕。
+        monkeypatch.setattr(store, "_is_symlink_or_reparse", lambda _: False)
+
+    with pytest.raises(ExecutionArtifactIntegrityError):
+        save.save_execution(_execution("r012-root-junction"))
     assert tuple(outside.iterdir()) == ()
 
 

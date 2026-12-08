@@ -7,6 +7,7 @@ import pandas as pd
 import numpy as np
 from typing import Dict, List, Optional, Tuple
 from dataclasses import dataclass
+from collections.abc import Iterator, Mapping
 from decimal import Decimal
 from typing import Any, Callable
 
@@ -24,7 +25,7 @@ NEXT_OPEN_CONTRACT = "next-session-open.v2"
 LEGACY_CLOSE_CONTRACT = "legacy-same-day-close.v1"
 
 
-def executable_open(row: pd.Series) -> Decimal | None:
+def executable_open(row: pd.Series | Mapping[str, Any]) -> Decimal | None:
     """只使用成交當下開盤與已知停牌狀態，不以收盤價補成交價。"""
     if str(row.get("trading_status", "")).lower() in {"suspended", "halted", "停牌"}:
         return None
@@ -40,6 +41,47 @@ def executable_open(row: pd.Series) -> Decimal | None:
             return price if price.is_finite() and price > 0 else None
     return None
 
+
+# 保留自訂撮合開盤讀取與 pandas 行走訪的既有替換點。
+_ORIGINAL_EXECUTABLE_OPEN = executable_open
+_ORIGINAL_PANDAS_ITERROWS = pd.DataFrame.iterrows
+
+
+class _NextOpenRow(Mapping[str, Any]):
+    """以原 iterrows 共用的逐列 values 提供欄位查詢。"""
+
+    __slots__ = ("_values", "_positions")
+
+    def __init__(self, values: Any, positions: dict[str, int]) -> None:
+        self._values = values
+        self._positions = positions
+
+    def __getitem__(self, key: str) -> Any:
+        return self._values[self._positions[key]]
+
+    def __iter__(self) -> Iterator[str]:
+        return iter(self._positions)
+
+    def __len__(self) -> int:
+        return len(self._positions)
+
+
+def _iter_next_open_rows(frame: pd.DataFrame) -> Iterator[tuple[Any, pd.Series | _NextOpenRow]]:
+    """不建立每列 Series；保留 iterrows 的共同 dtype 與逐日順序。"""
+    if (
+        type(frame) is not pd.DataFrame
+        or not frame.columns.is_unique
+        or frame.columns.nlevels != 1
+        or any(type(column) is not str for column in frame.columns)
+        or pd.DataFrame.iterrows is not _ORIGINAL_PANDAS_ITERROWS
+        or executable_open is not _ORIGINAL_EXECUTABLE_OPEN
+    ):
+        yield from frame.iterrows()
+        return
+    positions = {column: index for index, column in enumerate(frame.columns)}
+    # pandas iterrows 亦逐列使用 frame.values；此處不預算未來列的決策。
+    for session, values in zip(frame.index, frame.values):
+        yield session, _NextOpenRow(values, positions)
 
 def exact_execution_costs(
     gross: Decimal, *, side: str, fee_bps: Any = 0,
@@ -618,7 +660,7 @@ class BrokerSimulator:
             # the stricter option to standalone policy callers.
             apply_volume_to_sell=False,
         )
-        for session, row in frame.iterrows():
+        for session, row in _iter_next_open_rows(frame):
             if check_cancel is not None and check_cancel():
                 raise InterruptedError("回測已取消")
             open_price = executable_open(row)

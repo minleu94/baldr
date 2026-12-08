@@ -719,8 +719,10 @@ class DailyMarketTechnicalSnapshotV4Repository:
         if not path.is_relative_to(self.store_root):
             _fail("technical_snapshot_v4_manifest_outside_repository")
         _validate_manifest_location(path, self.store_root)
-        manifest_raw = _read_bounded_file(
-            path, DAILY_MARKET_TECHNICAL_SNAPSHOT_V4_MAX_MANIFEST_BYTES
+        manifest_raw = _read_bounded_file_with_verified_ancestor(
+            path,
+            DAILY_MARKET_TECHNICAL_SNAPSHOT_V4_MAX_MANIFEST_BYTES,
+            path.parent,
         )
         _check_cancelled(cancel_callback)
         manifest_sha = sha256_bytes(manifest_raw)
@@ -977,6 +979,19 @@ class DailyMarketTechnicalSnapshotV4Repository:
         if current != pinned:
             _fail("technical_snapshot_v4_semantic_proof_manifest_mismatch")
 
+        if p01_session_context is not None:
+            capability, session, reference = p01_session_context
+            _verify_p01_semantic_rehydration_capability(
+                capability=capability,
+                session=session,
+                reference=reference,
+                proof=issued,
+            )
+            if _p01_rehydration_reference_identity(reference, issued) != (
+                capability.reference_identity_sha256
+            ):
+                _fail("technical_snapshot_v4_p01_rehydration_binding_mismatch")
+
         selected_set = set(codes)
         selected_snapshots: dict[str, DailyMarketTechnicalFeatureSnapshotV4] = {}
         batch_root = current.manifest_path.parent
@@ -986,8 +1001,10 @@ class DailyMarketTechnicalSnapshotV4Repository:
             artifact_path = batch_root.joinpath(*relative.parts)
             if not artifact_path.is_relative_to(batch_root):
                 _fail("technical_snapshot_v4_artifact_path_invalid")
-            artifact_raw = _read_bounded_file(
-                artifact_path, DAILY_MARKET_TECHNICAL_FEATURE_SNAPSHOT_MAX_BYTES
+            artifact_raw = _read_bounded_file_with_verified_ancestor(
+                artifact_path,
+                DAILY_MARKET_TECHNICAL_FEATURE_SNAPSHOT_MAX_BYTES,
+                batch_root,
             )
             _check_cancelled(cancel_callback)
             if len(artifact_raw) != ref.byte_size:
@@ -999,17 +1016,6 @@ class DailyMarketTechnicalSnapshotV4Repository:
             if p01_session_context is None:
                 snapshot = _decode_and_validate_snapshot(artifact_raw, ref, current)
             else:
-                capability, session, reference = p01_session_context
-                _verify_p01_semantic_rehydration_capability(
-                    capability=capability,
-                    session=session,
-                    reference=reference,
-                    proof=issued,
-                )
-                if _p01_rehydration_reference_identity(reference, issued) != (
-                    capability.reference_identity_sha256
-                ):
-                    _fail("technical_snapshot_v4_p01_rehydration_binding_mismatch")
                 snapshot = _decode_reader_issued_snapshot(artifact_raw, ref, current)
             _check_cancelled(cancel_callback)
             selected_snapshots[ref.stock_code] = snapshot
@@ -1484,8 +1490,36 @@ def _strip_io_prefix(value: str) -> str:
     return value
 
 
-def _reject_link_components(path: Path) -> None:
-    for component in _p01_page_operation_path_components(path):
+_VERIFIED_ANCESTOR: ContextVar[Path | None] = ContextVar(
+    "technical_snapshot_v4_verified_ancestor", default=None
+)
+
+
+def _read_bounded_file_with_verified_ancestor(
+    path: Path,
+    limit: int,
+    verified_ancestor: Path,
+) -> bytes:
+    token = _VERIFIED_ANCESTOR.set(verified_ancestor)
+    try:
+        return _read_bounded_file(path, limit)
+    finally:
+        _VERIFIED_ANCESTOR.reset(token)
+
+
+def _reject_link_components(
+    path: Path,
+    *,
+    verified_ancestor: Path | None = None,
+) -> None:
+    components = _p01_page_operation_path_components(path)
+    start_index = 0
+    if verified_ancestor is not None:
+        for idx, component in enumerate(components):
+            if component == verified_ancestor:
+                start_index = idx + 1
+                break
+    for component in components[start_index:]:
         info = _lstat_optional(component)
         if info is not None and _is_link_or_reparse(info):
             _fail("technical_snapshot_v4_link_rejected")
@@ -1515,7 +1549,11 @@ def _is_link_or_reparse(info: os.stat_result) -> bool:
 
 
 def _read_bounded_file(path: Path, limit: int) -> bytes:
-    _reject_link_components(path)
+    verified_ancestor = _VERIFIED_ANCESTOR.get()
+    if verified_ancestor is None:
+        _reject_link_components(path)
+    else:
+        _reject_link_components(path, verified_ancestor=verified_ancestor)
     before = _lstat_optional(path)
     if before is None or not stat.S_ISREG(before.st_mode) or before.st_nlink != 1:
         _fail("technical_snapshot_v4_file_type_rejected")

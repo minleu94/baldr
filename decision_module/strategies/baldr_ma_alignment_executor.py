@@ -45,6 +45,14 @@ class BaldrMAAlignmentExecutor:
                 or source.index.tz is not None or not source.index.is_monotonic_increasing
                 or source.index.has_duplicates or not source.index.equals(source.index.normalize())):
             raise ValueError("四均線研究須為無時區、唯一且依日遞增的日期索引")
+        # SQLite 舊 schema 可能保留全空的日期別名；日期已由索引核驗。
+        # 部分缺值的別名仍交由因果指標檢查，不得掩蓋實際的無效日期。
+        empty_date_aliases = [
+            key for key in ("Date", "date", "trade_date", "trading_date")
+            if key in source and source[key].isna().all()
+        ]
+        if empty_date_aliases:
+            source = source.drop(columns=empty_date_aliases)
         if not any(key in source for key in ("成交股數", "Volume", "volume")):
             raise ValueError("四均線研究缺少原成交股數，不可假定成交可行")
         # 同名預存均線不作權威；浮點只存在於既有分析及圖表邊界。

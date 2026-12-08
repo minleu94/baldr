@@ -43,6 +43,27 @@ class ResultArtifactPublishError(ResultArtifactStoreError):
     """artifact 無法 create-only 發布。"""
 
 
+def _artifact_io_path(path: Path, *, reserve: int = 0) -> Path:
+    """僅在 Windows 長路徑轉換 I/O 拼法，外部 identity 仍保留原路徑。"""
+    if os.name != "nt":
+        return path
+    absolute = Path(os.path.abspath(path))
+    raw = str(absolute)
+    if raw.startswith(("\\\\?\\", "\\\\.\\")):
+        return absolute
+    if len(raw.encode("utf-16-le", errors="surrogatepass")) // 2 + reserve < 248:
+        return path
+    # extended-length 語法不再由 Win32 正規化名稱；拒絕可能變成
+    # 另一個檔案、裝置或 alternate data stream 的模糊拼法。
+    for part in absolute.parts[1:]:
+        if (part.endswith((" ", ".")) or Path(part).is_reserved()
+                or any(char in '<>:"|?*' or ord(char) < 32 for char in part)):
+            raise ResultArtifactIntegrityError("長路徑含模糊的 Windows 名稱")
+    if raw.startswith("\\\\"):
+        return Path("\\\\?\\UNC\\" + raw[2:])
+    return Path("\\\\?\\" + raw)
+
+
 @dataclass(frozen=True, slots=True)
 class ArtifactIndexMetadata:
     """一次新 artifact 的 typed index metadata；不含業務 DTO。"""
@@ -130,12 +151,13 @@ class ResultArtifactStore:
 
     @staticmethod
     def _is_symlink_or_reparse(path: Path) -> bool:
-        if path.is_symlink():
+        io_path = _artifact_io_path(path)
+        if io_path.is_symlink():
             return True
         if os.name != "nt":
             return False
         try:
-            attributes = getattr(path.lstat(), "st_file_attributes", 0)
+            attributes = getattr(io_path.lstat(), "st_file_attributes", 0)
         except FileNotFoundError:
             return False
         reparse_flag = getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0x0400)
@@ -177,11 +199,11 @@ class ResultArtifactStore:
             raise ResultArtifactIntegrityError("database path 不可為 symlink")
         if create_artifact_root:
             try:
-                database_parent.mkdir(parents=True, exist_ok=True)
-                self.artifact_root.mkdir(parents=True, exist_ok=True)
+                _artifact_io_path(database_parent).mkdir(parents=True, exist_ok=True)
+                _artifact_io_path(self.artifact_root).mkdir(parents=True, exist_ok=True)
             except OSError as exc:
                 raise ResultArtifactPublishError("無法建立 artifact store 目錄") from exc
-        elif not database_parent.exists():
+        elif not _artifact_io_path(database_parent).exists():
             return False
         if self._has_reparse_component(database_parent) or self._has_reparse_component(
             self.artifact_root
@@ -199,7 +221,7 @@ class ResultArtifactStore:
         self._ensure_layout(create_artifact_root=create_root)
         name = self.artifact_name_for(result_id)
         path = self.artifact_root / name
-        if not self.artifact_root.exists():
+        if not _artifact_io_path(self.artifact_root).exists():
             return path
         if path.parent != self.artifact_root or self._has_reparse_component(path.parent):
             raise ResultArtifactIntegrityError("artifact path 超出設定 root")
@@ -263,7 +285,7 @@ class ResultArtifactStore:
         desired_access = file_read_attributes if directory else generic_read
         flags = open_reparse_point | (backup_semantics if directory else sequential_scan)
         handle = create_file(
-            str(path),
+            str(_artifact_io_path(path)),
             desired_access,
             share_read_write,
             None,
@@ -404,7 +426,7 @@ class ResultArtifactStore:
     def has_legacy_run(self, result_id: str) -> bool:
         """Check old `runs` identity without creating a database/schema."""
 
-        if not self._ensure_layout() or not self.database_path.exists():
+        if not self._ensure_layout() or not _artifact_io_path(self.database_path).exists():
             return False
         try:
             connection = self._connect()
@@ -428,8 +450,10 @@ class ResultArtifactStore:
         """
 
         legacy_path = self.database_path.parent / f"{result_id}.json"
+        if "\x00" in result_id:
+            return False
         try:
-            legacy_path.lstat()
+            _artifact_io_path(legacy_path).lstat()
         except FileNotFoundError:
             return False
         except ValueError:
@@ -453,7 +477,7 @@ class ResultArtifactStore:
         """按 identity 讀取；此方法不解碼，也不信任 SQLite path 欄位。"""
 
         path = self._artifact_path(result_id)
-        if not self.artifact_root.exists():
+        if not _artifact_io_path(self.artifact_root).exists():
             return None
         return self._read_path(path)
 
@@ -495,9 +519,10 @@ class ResultArtifactStore:
                 # for path-based temporary-file publication.
                 root_handle = self._windows_open_no_follow(self.artifact_root, directory=True)
             descriptor, temporary = tempfile.mkstemp(
-                prefix=".result-artifact-", suffix=".tmp", dir=self.artifact_root
+                prefix=".result-artifact-", suffix=".tmp",
+                dir=_artifact_io_path(self.artifact_root, reserve=40),
             )
-            temporary_path = Path(temporary)
+            temporary_path = self.artifact_root / Path(temporary).name
             with os.fdopen(descriptor, "wb") as handle:
                 handle.write(payload)
                 handle.flush()
@@ -507,7 +532,7 @@ class ResultArtifactStore:
                     # Windows rename is atomic within this directory and refuses
                     # an existing destination; unlike hard-link creation, it does
                     # not require the hard-link capability blocked in some hosts.
-                    os.rename(temporary_path, path)
+                    os.rename(_artifact_io_path(temporary_path), _artifact_io_path(path))
                 else:
                     os.link(temporary_path, path, follow_symlinks=False)
             except FileExistsError:
@@ -550,7 +575,7 @@ class ResultArtifactStore:
                 connection.close()
             if temporary_path is not None:
                 try:
-                    temporary_path.unlink(missing_ok=True)
+                    _artifact_io_path(temporary_path).unlink(missing_ok=True)
                 except OSError:
                     # 留下的只會是同一受控目錄內的暫存檔；不觸碰 immutable artifact。
                     pass
@@ -568,12 +593,12 @@ class ResultArtifactStore:
             os.close(descriptor)
 
     def _connect(self) -> sqlite3.Connection:
-        return sqlite3.connect(self.database_path, timeout=30.0)
+        return sqlite3.connect(_artifact_io_path(self.database_path), timeout=30.0)
 
     def _ensure_schema(self, *, create: bool = False) -> bool:
         if not self._ensure_layout():
             return False
-        if not create and not self.database_path.exists():
+        if not create and not _artifact_io_path(self.database_path).exists():
             return False
         try:
             connection = self._connect()
@@ -937,9 +962,10 @@ class ResultArtifactStore:
 
         if not self._ensure_layout():
             return
-        if not self.artifact_root.exists():
+        if not _artifact_io_path(self.artifact_root).exists():
             return
-        for path in sorted(self.artifact_root.iterdir(), key=lambda item: item.name):
+        for item in sorted(_artifact_io_path(self.artifact_root).iterdir(), key=lambda item: item.name):
+            path = self.artifact_root / item.name
             if path.name.startswith(".result-artifact-") and path.suffix == ".tmp":
                 continue
             if _ARTIFACT_NAME_PATTERN.fullmatch(path.name) is None:

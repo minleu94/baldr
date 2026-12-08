@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from bisect import bisect_left
 from collections.abc import Callable, Mapping, Sequence
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from contextvars import ContextVar
 from dataclasses import dataclass, field, replace as dataclass_replace
 from datetime import date
@@ -2429,30 +2429,54 @@ class DailyMarketTechnicalUniverseV4ReadSession:
                         child_cancel_callback=read_operation_cancel_probe,
                     )
 
-            # 同一 executor 分批工作，任何時間最多保留八個未完成 future。
-            # 離開 executor 時會等待所有已啟動工作自然結束。
+            # 同一 executor 採滑動視窗派工，任何時間最多保留八個未完成 future，
+            # 並依 artifact index 取結果以保留舊序列錯誤優先序。
             with ThreadPoolExecutor(
                 max_workers=min(8, len(grouped_candidates)),
                 thread_name_prefix="read-operation-child-read",
             ) as executor:
-                for batch_start in range(0, len(grouped_candidates), 8):
-                    batch = grouped_candidates[batch_start:batch_start + 8]
-                    futures = {}
-                    for artifact_index, selected_candidates in batch:
+                futures: dict[int, Any] = {}
+                in_flight: set[Any] = set()
+                next_submit = 0
+                next_consume = 0
+                total_groups = len(grouped_candidates)
+                while next_consume < total_groups:
+                    while next_submit < total_groups and len(in_flight) < 8:
                         if _is_cancelled(cancel_callback):
                             _fail("technical_universe_v4_query_cancelled")
-                        futures[artifact_index] = executor.submit(
-                            read_in_worker, artifact_index, selected_candidates
+                        artifact_index, _selected = grouped_candidates[next_submit]
+                        fut = executor.submit(
+                            read_in_worker, artifact_index, _selected
                         )
-                    # 依 artifact index 取結果，保留舊序列錯誤優先序。
-                    for artifact_index, selected_candidates in batch:
+                        futures[artifact_index] = fut
+                        in_flight.add(fut)
+                        next_submit += 1
+                    consume_artifact_index, consume_selected = grouped_candidates[next_consume]
+                    target_future = futures[consume_artifact_index]
+                    while not target_future.done():
                         if _is_cancelled(cancel_callback):
                             _fail("technical_universe_v4_query_cancelled")
-                        consume_artifact_snapshots(
-                            artifact_index,
-                            selected_candidates,
-                            futures[artifact_index].result(),
-                        )
+                        done_set, _ = wait(in_flight, return_when=FIRST_COMPLETED)
+                        in_flight.difference_update(done_set)
+                        while next_submit < total_groups and len(in_flight) < 8:
+                            if _is_cancelled(cancel_callback):
+                                _fail("technical_universe_v4_query_cancelled")
+                            artifact_index, _selected = grouped_candidates[next_submit]
+                            fut = executor.submit(
+                                read_in_worker, artifact_index, _selected
+                            )
+                            futures[artifact_index] = fut
+                            in_flight.add(fut)
+                            next_submit += 1
+                    in_flight.discard(target_future)
+                    if _is_cancelled(cancel_callback):
+                        _fail("technical_universe_v4_query_cancelled")
+                    consume_artifact_snapshots(
+                        consume_artifact_index,
+                        consume_selected,
+                        target_future.result(),
+                    )
+                    next_consume += 1
         else:
             for artifact_index, selected_candidates in grouped_candidates:
                 if _is_cancelled(cancel_callback):

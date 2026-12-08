@@ -92,6 +92,25 @@ def test_decimal_caller_context_and_numeric_stock_dates_do_not_change_rules():
     assert_frame_equal(actual[OBSERVATIONS].reset_index(drop=True), expected[OBSERVATIONS].reset_index(drop=True))
 
 
+def test_all_null_legacy_date_aliases_do_not_override_verified_date_index():
+    source = frame()
+    expected = run(source)
+    with_empty_aliases = source.assign(Date=None, date=None, trade_date=None, trading_date=None)
+    original = with_empty_aliases.copy(deep=True)
+
+    actual = run(with_empty_aliases)
+
+    assert_frame_equal(actual, expected)
+    assert_frame_equal(with_empty_aliases, original)
+
+
+def test_partially_invalid_date_alias_is_not_discarded():
+    source = frame().assign(Date=None)
+    source.loc[source.index[0], "Date"] = "2025-01-02"
+    with pytest.raises(ValueError, match="含無效日期"):
+        run(source)
+
+
 @pytest.mark.parametrize("params", [{"buy_score": 60}, {"entry_confirm_sessions": 2}, {"periods": [5, 20]}, None])
 def test_no_score_or_period_fallback(params):
     with pytest.raises(ValueError):

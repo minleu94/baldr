@@ -863,6 +863,11 @@ class RecommendationDataFrameProvider:
         if pd.notna(latest_date) and lookback_days > 0:
             data = data[data["日期"] >= latest_date - pd.Timedelta(days=lookback_days)]
         stock_codes = data[stock_col].dropna().astype(str).unique()[:max_stocks]
+        stock_group_indices = (
+            data.groupby(data[stock_col].astype(str), sort=False).indices
+            if len(stock_codes)
+            else {}
+        )
         recommendations: list[_ReplayScoredCandidateV1] = []
         invocation_id = uuid4().hex
         evaluator = RecommendationEvaluator()
@@ -890,7 +895,7 @@ class RecommendationDataFrameProvider:
                 _compatibility_handoff_sink.append(outcome)
 
         for stock_code in stock_codes:
-            stock_df = data[data[stock_col].astype(str) == stock_code].copy()
+            stock_df = data.iloc[stock_group_indices[stock_code]].copy()
             stock_df = stock_df.sort_values("日期").reset_index(drop=True)
             history_preflight = evaluator.preflight_replay_history(len(stock_df))
             if (

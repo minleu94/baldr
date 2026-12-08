@@ -562,7 +562,44 @@ class TechnicalIndicatorJob:
                     )
                 elif auto_incremental and group_date_column :
                     indicator_file =self._ports.config .technical_dir /f'{stock_id}_indicators.csv'
-                    existing_latest_date =self._ports.get_indicator_latest_date (indicator_file )
+                    if getattr(self._ports.config, "use_sqlite", False) and not ignore_existing_files:
+                        try:
+                            from app_module.technical_indicator_recovery import (
+                                csv_file_identity,
+                                has_sqlite_technical_date,
+                                read_csv_latest_calendar_date,
+                            )
+
+                            csv_identity_before = csv_file_identity(indicator_file)
+                            existing_latest_date = self._ports.get_indicator_latest_date(indicator_file)
+                            csv_identity_after = csv_file_identity(indicator_file)
+                            if csv_identity_before != csv_identity_after:
+                                raise RuntimeError("技術指標 CSV 在讀取期間改變")
+                            if csv_identity_after is None:
+                                if existing_latest_date:
+                                    raise RuntimeError("技術指標 CSV 在讀取後消失")
+                            else:
+                                if not existing_latest_date:
+                                    raise ValueError("既有技術指標 CSV 的最新日期無法判定")
+                                csv_latest_date = read_csv_latest_calendar_date(indicator_file)
+                                if not has_sqlite_technical_date(
+                                    self._ports.config.db_file, str(stock_id), csv_latest_date
+                                ):
+                                    raise ValueError("SQLite 找不到該股票與 CSV 最新日的技術指標列")
+                                if csv_file_identity(indicator_file) != csv_identity_after:
+                                    raise RuntimeError("技術指標 CSV 在核對期間改變")
+                        except Exception as recovery_error:
+                            results['fail_count'] += 1
+                            results['failed_stocks'].append(stock_id)
+                            results.setdefault('technical_sqlite_recovery_required_stocks', []).append(stock_id)
+                            logger.warning(
+                                "股票 %s 技術指標 CSV／SQLite 核對未通過：%s",
+                                stock_id,
+                                recovery_error,
+                            )
+                            continue
+                    else:
+                        existing_latest_date = self._ports.get_indicator_latest_date(indicator_file)
                     if existing_latest_date and not ignore_existing_files :
                         latest_ts =pd .to_datetime (existing_latest_date ,errors ='coerce')
                         if pd .notna (latest_ts ):
@@ -973,6 +1010,14 @@ class TechnicalIndicatorJob:
             f"數據不足股票數: {results['insufficient_data_count']}\n"
             f"處理數據日期範圍: {results['start_date']} 至 {results['end_date']}"
             )
+            if results.get('technical_sqlite_recovery_required_stocks'):
+                recovery_stocks = results['technical_sqlite_recovery_required_stocks']
+                displayed_stocks = ', '.join(str(stock) for stock in recovery_stocks[:20])
+                message += (
+                    f"\nCSV／SQLite 最新日待核對個股（{len(recovery_stocks)} 檔）：{displayed_stocks}"
+                    + ("（其餘請查看日誌）" if len(recovery_stocks) > 20 else "")
+                    + "\n請先檢查來源及恢復範圍。"
+                )
 
             process_pool_failed = bool(
                 process_pool_report

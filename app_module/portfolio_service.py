@@ -9,6 +9,7 @@ import io
 import json
 import re
 from typing import Any, Dict, List, Optional
+from types import NotImplementedType
 from uuid import uuid4
 import pandas as pd
 
@@ -255,6 +256,28 @@ class PortfolioService:
             if position.stock_code == stock_code:
                 return position
         return None
+
+    def get_stock_research_position_snapshot(
+        self, stock_code: str, portfolio_id: str = "default"
+    ) -> tuple[Optional[PositionDTO], Optional[float]] | NotImplementedType:
+        """以單次持倉讀取提供個股與總投入；自訂 provider 保留原呼叫。"""
+        # 舊的 subclass／測試替身可能覆寫其中一個入口；不可繞過其語意。
+        if (
+            getattr(self.get_position_detail, "__func__", None) is not PortfolioService.get_position_detail
+            or getattr(self.get_portfolio, "__func__", None) is not PortfolioService.get_portfolio
+            or getattr(self.list_positions, "__func__", None) is not PortfolioService.list_positions
+        ):
+            return NotImplemented
+        positions = self.list_positions(portfolio_id=portfolio_id)
+        position = next((item for item in positions if item.stock_code == stock_code), None)
+        if position is None:
+            return None, None
+        try:
+            total = self._sum_money(item.invested_amount for item in positions)
+        except Exception:
+            # 舊報告對 get_portfolio 失敗只省略 exposure，不中斷個股持倉。
+            total = None
+        return position, total
 
     def get_portfolio(self, portfolio_id: str = "default") -> PortfolioDTO:
         self.store.require_portfolio_identity(portfolio_id)

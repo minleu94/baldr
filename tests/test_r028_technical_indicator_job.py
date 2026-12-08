@@ -50,7 +50,7 @@ def _method_node(path: Path, *, class_name: str, method_name: str) -> ast.Functi
     )
 
 
-def test_production_job_run_preserves_candidate_except_grouped_price_fix() -> None:
+def test_production_job_run_preserves_candidate_except_reviewed_fixes() -> None:
     historical_candidate = _method_node(
         REPOSITORY_ROOT
         / "scripts"
@@ -84,6 +84,90 @@ def test_production_job_run_preserves_candidate_except_grouped_price_fix() -> No
     transformer = ApplyPriceNormalization()
     expected = transformer.visit(historical_candidate)
     assert transformer.changes == 1
+
+    class ApplySqliteRecoveryGuard(ast.NodeTransformer):
+        """只允許逐股增量恢復核對與明確失敗訊息的指定差異。"""
+
+        guard_changes = 0
+        message_changes = 0
+
+        def visit_If(self, node: ast.If) -> ast.AST:
+            self.generic_visit(node)
+            expected_test = ast.parse(
+                "auto_incremental and group_date_column", mode="eval"
+            ).body
+            if ast.dump(node.test) == ast.dump(expected_test):
+                assert ast.unparse(node.body[0]) == "indicator_file = self._ports.config.technical_dir / f'{stock_id}_indicators.csv'"
+                assert ast.unparse(node.body[1]) == "existing_latest_date = self._ports.get_indicator_latest_date(indicator_file)"
+                node.body[1:2] = ast.parse(textwrap.dedent('''
+                    if getattr(self._ports.config, "use_sqlite", False) and not ignore_existing_files:
+                        try:
+                            from app_module.technical_indicator_recovery import (
+                                csv_file_identity,
+                                has_sqlite_technical_date,
+                                read_csv_latest_calendar_date,
+                            )
+
+                            csv_identity_before = csv_file_identity(indicator_file)
+                            existing_latest_date = self._ports.get_indicator_latest_date(indicator_file)
+                            csv_identity_after = csv_file_identity(indicator_file)
+                            if csv_identity_before != csv_identity_after:
+                                raise RuntimeError("技術指標 CSV 在讀取期間改變")
+                            if csv_identity_after is None:
+                                if existing_latest_date:
+                                    raise RuntimeError("技術指標 CSV 在讀取後消失")
+                            else:
+                                if not existing_latest_date:
+                                    raise ValueError("既有技術指標 CSV 的最新日期無法判定")
+                                csv_latest_date = read_csv_latest_calendar_date(indicator_file)
+                                if not has_sqlite_technical_date(
+                                    self._ports.config.db_file, str(stock_id), csv_latest_date
+                                ):
+                                    raise ValueError("SQLite 找不到該股票與 CSV 最新日的技術指標列")
+                                if csv_file_identity(indicator_file) != csv_identity_after:
+                                    raise RuntimeError("技術指標 CSV 在核對期間改變")
+                        except Exception as recovery_error:
+                            results['fail_count'] += 1
+                            results['failed_stocks'].append(stock_id)
+                            results.setdefault('technical_sqlite_recovery_required_stocks', []).append(stock_id)
+                            logger.warning(
+                                "股票 %s 技術指標 CSV／SQLite 核對未通過：%s",
+                                stock_id,
+                                recovery_error,
+                            )
+                            continue
+                    else:
+                        existing_latest_date = self._ports.get_indicator_latest_date(indicator_file)
+                ''')).body
+                self.guard_changes += 1
+            return node
+
+        def visit_Assign(self, node: ast.Assign) -> ast.AST:
+            self.generic_visit(node)
+            if (
+                len(node.targets) == 1
+                and isinstance(node.targets[0], ast.Name)
+                and node.targets[0].id == "message"
+                and isinstance(node.value, ast.JoinedStr)
+            ):
+                self.message_changes += 1
+                message_guard = ast.parse(textwrap.dedent('''
+                    if results.get('technical_sqlite_recovery_required_stocks'):
+                        recovery_stocks = results['technical_sqlite_recovery_required_stocks']
+                        displayed_stocks = ', '.join(str(stock) for stock in recovery_stocks[:20])
+                        message += (
+                            f"\\nCSV／SQLite 最新日待核對個股（{len(recovery_stocks)} 檔）：{displayed_stocks}"
+                            + ("（其餘請查看日誌）" if len(recovery_stocks) > 20 else "")
+                            + "\\n請先檢查來源及恢復範圍。"
+                        )
+                ''')).body[0]
+                return [node, message_guard]
+            return node
+
+    recovery_transformer = ApplySqliteRecoveryGuard()
+    expected = recovery_transformer.visit(expected)
+    assert recovery_transformer.guard_changes == 1
+    assert recovery_transformer.message_changes == 1
     assert ast.dump(production_job, include_attributes=False) == ast.dump(expected, include_attributes=False)
     assert TECHNICAL_INDICATOR_JOB_PORT_NAMES == (
         "config",

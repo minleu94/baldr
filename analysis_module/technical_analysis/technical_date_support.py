@@ -1,6 +1,13 @@
 from datetime import datetime
+from functools import lru_cache
 
 import pandas as pd
+
+
+@lru_cache(maxsize=8192)
+def _parse_fixed_technical_date(value, date_format):
+    """快取純日期格式解析；未符合格式的值仍交回原備援解析。"""
+    return datetime.strptime(value, date_format).strftime("%Y-%m-%d")
 
 
 def safe_convert_technical_dates(series):
@@ -14,15 +21,13 @@ def safe_convert_technical_dates(series):
         val = val.strip()
         if len(val) == 8 and val.isdigit():
             try:
-                return datetime.strptime(val, "%Y%m%d").strftime("%Y-%m-%d")
+                return _parse_fixed_technical_date(val, "%Y%m%d")
             except:
                 pass
         normalized = val.replace("/", "-")
         if len(normalized) >= 10:
             try:
-                return datetime.strptime(normalized[:10], "%Y-%m-%d").strftime(
-                    "%Y-%m-%d"
-                )
+                return _parse_fixed_technical_date(normalized[:10], "%Y-%m-%d")
             except:
                 pass
         try:

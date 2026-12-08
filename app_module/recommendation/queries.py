@@ -16,6 +16,7 @@ import stat
 from types import MappingProxyType
 from typing import IO, Literal, Mapping, Protocol, cast
 
+from app_module.personal_data_paths import to_internal_io_path
 from app_module.recommendation.legacy_dtos import RecommendationResultDTO
 from app_module.recommendation.codec import (
     ExecutionCodecError,
@@ -164,8 +165,14 @@ def _windows_open_nofollow_handle(path: Path, *, directory: bool) -> int:
 
     desired_access = file_read_attributes if directory else generic_read
     flags = open_reparse_point | (backup_semantics if directory else sequential_scan)
+    io_path = str(path)
+    if (
+        not io_path.startswith(("\\\\?\\", "\\\\.\\"))
+        and len(io_path.encode("utf-16-le", errors="surrogatepass")) // 2 >= 248
+    ):
+        io_path = to_internal_io_path(Path(os.path.abspath(path)))
     handle = create_file(
-        str(path),
+        io_path,
         desired_access,
         share_read_write,
         None,

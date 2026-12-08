@@ -3261,7 +3261,20 @@ class StockResearchReportReadService:
                 cutoff=cutoff, limitations=(reason,),
             )
 
-        position = getter(code)
+        snapshot_total: object = None
+        used_position_snapshot = False
+        snapshot_getter = getattr(
+            self.portfolio_service, "get_stock_research_position_snapshot", None
+        )
+        if callable(snapshot_getter):
+            snapshot = snapshot_getter(code)
+            if snapshot is not NotImplemented:
+                position, snapshot_total = snapshot
+                used_position_snapshot = True
+            else:
+                position = getter(code)
+        else:
+            position = getter(code)
         if position is None:
             return None, self._source(
                 "portfolio.position", "Portfolio position/health", row_count=0,
@@ -3380,10 +3393,15 @@ class StockResearchReportReadService:
 
         exposure_bp: int | None = None
         portfolio_getter = getattr(self.portfolio_service, "get_portfolio", None)
-        if callable(portfolio_getter) and invested is not None:
+        if invested is not None and (used_position_snapshot or callable(portfolio_getter)):
             with suppress(Exception):
-                portfolio = portfolio_getter()
-                total = _decimal(getattr(portfolio, "total_invested_amount", None))
+                if used_position_snapshot:
+                    total = _decimal(snapshot_total)
+                elif callable(portfolio_getter):
+                    portfolio = portfolio_getter()
+                    total = _decimal(getattr(portfolio, "total_invested_amount", None))
+                else:
+                    total = None
                 if total is not None and total > 0:
                     exposure_bp = int(
                         (invested / total * Decimal("10000")).to_integral_value(

@@ -5612,6 +5612,11 @@ class UpdateService :
             return None
 
         try :
+            from app_module.technical_indicator_csv_dates import read_simple_latest_date
+
+            handled, latest_date = read_simple_latest_date(indicator_file)
+            if handled:
+                return latest_date
             import pandas as pd
 
             df_dates =pd .read_csv (

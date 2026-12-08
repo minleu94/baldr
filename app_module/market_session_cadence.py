@@ -84,6 +84,8 @@ class MarketSessionCadence:
         boundary = resolve_project_market_session_boundary(runtime_observed_at)
         today = boundary.taipei_date
         if decision_date > today or actual_date > decision_date:
+            # 尚未讀取日曆，但保留用於拒絕未來日期的觀測時鐘。
+            meta["calendar_observation_clock"] = observation.to_dict()
             return MarketSessionAssessment("future_rejected", None, meta)
         decision_at = (
             runtime_observed_at

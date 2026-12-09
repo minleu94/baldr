@@ -261,6 +261,9 @@ class ForwardPerformanceService:
         clock: Callable[[], datetime] | None = None,
         source_observer: ForwardSourceObservationRecorder | None = None,
         price_source_binder: ForwardDailyPriceSourceBinder | None = None,
+        candidate_events_db_path: str | Path | None = None,
+        corporate_action_policy: CorporateActionPolicy | None = None,
+        trading_restriction_policy: TradingRestrictionPolicy | None = None,
     ) -> None:
         self.config = config
         self.repository = repository or EvidenceEventRepository(config)
@@ -279,8 +282,18 @@ class ForwardPerformanceService:
         self._index_table_column_observation_ids: dict[str, str] = {}
         self._maturity_calendar = maturity_calendar
         self._clock = clock or (lambda: datetime.now(timezone.utc))
-        self._corporate_action_policy = CorporateActionPolicy(CorporateActionProvider(self.db_path))
-        self._trading_restriction_policy = TradingRestrictionPolicy(TradingRestrictionProvider(self.db_path))
+        events_db_path = (
+            Path(candidate_events_db_path)
+            if candidate_events_db_path is not None
+            else self.db_path
+        )
+        self._corporate_action_policy = corporate_action_policy or CorporateActionPolicy(
+            CorporateActionProvider(events_db_path)
+        )
+        self._trading_restriction_policy = (
+            trading_restriction_policy
+            or TradingRestrictionPolicy(TradingRestrictionProvider(events_db_path))
+        )
 
     def calculate(
         self,
@@ -808,14 +821,20 @@ class ForwardPerformanceService:
         industry_excess_bp = None if industry_return_bp is None else forward_return_bp - industry_return_bp
 
         corporate_action_warnings = self._corporate_action_policy.check_corporate_action_gap(
-            str(event.symbol), event_price_date, outcome_price_date
+            str(event.symbol),
+            event_price_date,
+            outcome_price_date,
+            as_of_date=outcome_price_date,
         )
         warnings.extend(
             _source_qualified_warnings(corporate_action_warnings, "corporate_action")
         )
         
         trading_restriction_warnings = self._trading_restriction_policy.check_restriction_gap(
-            str(event.symbol), event_price_date, outcome_price_date
+            str(event.symbol),
+            event_price_date,
+            outcome_price_date,
+            as_of_date=outcome_price_date,
         )
         warnings.extend(
             _source_qualified_warnings(trading_restriction_warnings, "trading_restriction")

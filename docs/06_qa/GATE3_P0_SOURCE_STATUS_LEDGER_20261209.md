@@ -68,7 +68,7 @@ Gate 3 Exit Criteria 要求公司行動／交易限制至少能影響可信度�
 | 正式庫 `sqlite_master` | 唯讀單次 `SELECT name FROM sqlite_master WHERE type='table'` | 成功：25 個 table names；與公司行動／交易限制相關的名稱比對未見 `corporate_action_events` 或 `microstructure_restriction_events`；`credit_transactions` 表名存在，未查 rows。 | read_only_pass | 不推定 row count、freshness 或 PIT；需要這些證據時另立有界唯讀稽核。 |
 | 正式 `FA_Data/output` | 單次遞迴檔名檢查 | 164,843 個檔案；3 個檔名比對候選位於 `current_market_status`，但終端表格截短完整路徑，內容未讀。 | unknown | 不將候選檔宣稱為公司行動／限制資料；後續需另有精確路徑清冊再檢視。 |
 
-本次沒有修改程式、ScoringEngine、formal Portfolio Advice 或正式資料。QA runner 尚未執行測試；文件檢查結果見本任務交付摘要。Output junction 權限阻止了原指定的 blockers／gap／QA 收據，因此本表保留在這份可寫入的 QA ledger 作為可讀交接紀錄。
+> **註（初始唯讀盤點階段狀態，補測與實作前）**：上表為 Codex 沙盒唯讀盤點階段之原始阻塞紀錄；該階段未修改程式、QA runner 尚未執行測試。後續由本機權限環境完成的補測、Owner 拍板與接線修正見下方「Owner 拍板決議與本機補測收據」。
 
 ## Owner 拍板決議與本機補測收據（2026-12-09 / 12-10 台北）
 
@@ -83,10 +83,15 @@ Owner（Archie）已針對上述四項問題明確拍板，維持所有 P0 來�
 
 - **既有 Gate 3 基線測試補跑**：透過 `run_bounded_qa.py` 執行 9 組既有測試（公司行動／交易限制政策、調整保管、可得時間歷史、shadow adapters、P0 Control Center、Intake readiness、Owner packet、audit→intake builder），結果 **120 passed**。
 - **P0 離線稽核與投影產出**：已成功產生 `output/gate3_p0_audit_20261209/p0_intake_readiness.md`、`p0_owner_decision_packet.md` 與 `p0_control_center.md`（皆為候選唯讀投影，`formal_eligible=false`）。
-- **公司行動＋交易限制 2 檔最小可信度接線已實作並驗收**：
-  - 新增 [`data_module/p0_corporate_restriction_shadow_ingest.py`](../../data_module/p0_corporate_restriction_shadow_ingest.py) 與 [`tests/test_p0_corporate_restriction_shadow_ingest.py`](../../tests/test_p0_corporate_restriction_shadow_ingest.py)。
-  - 拒絕寫入 `FA_Data`／`DATA_ROOT`；透過既有契約 adapter 驗證 `available_date <= decision_date` 後，僅將 `shadow_ready` 列寫入隔離 candidate SQLite 的 `corporate_action_events`／`microstructure_restriction_events` 表供 `CorporateActionProvider`／`TradingRestrictionProvider` 讀取，`blocked` 列保留於 `p0_shadow_ingest_audit`；含靜態 AST 邊界測試確認 `decision_module`／`portfolio_module` 未 import 該模組。
-  - 受控驗證結果：`py_compile` 通過、相關測試 **21 passed**、定向 `mypy` 通過（0 errors）。
+- **公司行動＋交易限制隔離可信度接線已實作並完成審查補強**：
+  - 新增 [`data_module/p0_corporate_restriction_shadow_ingest.py`](../../data_module/p0_corporate_restriction_shadow_ingest.py) 與 [`tests/test_p0_corporate_restriction_shadow_ingest.py`](../../tests/test_p0_corporate_restriction_shadow_ingest.py)，並強化 [`app_module/corporate_action_policy.py`](../../app_module/corporate_action_policy.py)、[`app_module/trading_restriction_policy.py`](../../app_module/trading_restriction_policy.py) 與 [`app_module/forward_performance_service.py`](../../app_module/forward_performance_service.py)。
+  - **已修復 5 項審查問題（P1/P2）**：
+    1. **不建立空事件表＋明示覆蓋表**：無合法列時不建立空事件表，並寫入 `p0_shadow_source_coverage`；缺來源維持 `source_not_ingested`，未覆蓋標的／區間回傳 `source_coverage_incomplete`，不再將缺資料誤判為無事件。
+    2. **查詢時 PIT `as_of_date` 過濾＋append-only 修訂保留**：兩個 provider 查詢時依 `available_date <= as_of_date` 過濾，寫入改採含 `available_date`／`raw_payload_sha256` 主鍵之 `INSERT OR IGNORE`，不覆蓋既有修訂。
+    3. **獨立候選庫注入與真實官方 fixture 端到端驗證**：`ForwardPerformanceService` 支援獨立注入 `candidate_events_db_path`；端到端測試驗證官方 `twse_twt49u_2024.json`／`twse_twtawu_2024.json` → `parse_official_market_events` → 隔離候選庫 → `ForwardPerformanceService` 產出 `DEGRADED` outcome 與 `corporate_action_gap_detected`／`source_coverage_incomplete`。
+    4. **交易限制有效區間重疊**：`TradingRestrictionProvider` 支援以 `effective_to` 判定跨日區間重疊，並對未定結束日（`NULL`／空字串）保守判定為持續有效。
+    5. **稽核表最終狀態一致**：所有白名單／欄位檢查在寫入 `p0_shadow_ingest_audit` 前完成，被拒絕列一律記為 `blocked` 與具體原因。
+  - **受控驗證結果**：`py_compile` 通過、5 組測試（含 `test_p0_corporate_restriction_shadow_ingest.py`、`test_corporate_action_policy.py`、`test_trading_restriction_policy.py`、`test_p0_corporate_restriction_shadow_adapters.py`、`test_forward_performance_service.py`）**47 passed**、5 檔定向 `mypy` 通過（0 errors）；Control Center 13 項仍維持 `research_candidate`／`blocked_provenance`，未授正式接受。
 
 ## 文件同步與驗證狀態
 

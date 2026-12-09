@@ -19,6 +19,7 @@ if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
 from data_module import scheduled_research_acquisition_binding as binding
+from app_module.gate2_weekly_readonly_report import publish_weekly_review
 
 
 def _utc_now() -> datetime:
@@ -532,6 +533,19 @@ def run_controller(
         else:
             children["quarterly_openapi"] = {"status": "skipped", "reason": "BALDR_ENABLE_MOPS_QUARTERLY_OPENAPI_RESEARCH=0"}
 
+    weekly_review: dict[str, Any] = {"status": "skipped", "reason": "weekly_core_not_verified"}
+    if core_exit == 0 and core_binding.get("readback_status") == "verified" and isinstance(record, Mapping):
+        try:
+            weekly_review = publish_weekly_review(
+                collection_record=record,
+                source_output_root=output_root,
+                report_output_root=repository_root / "output",
+                run_id=run_id,
+            )
+        except Exception as exc:
+            # 週報失敗要留在同次 terminal，但不改變既有週收集 core exit 契約。
+            weekly_review = {"status": "failed", "reason": f"{type(exc).__name__}:{exc}"}
+
     completed_text, clock_reason, clock_observation = _completion_clock_record(now, started=started)
     terminal = {
         "schema_version": binding.WEEKLY_RECEIPT_SCHEMA,
@@ -547,6 +561,7 @@ def run_controller(
         "timing_budget_seconds": binding.weekly_timing_budget_seconds(),
         "core": core_binding,
         "children": children,
+        "weekly_evidence_review": weekly_review,
         "controller_clock_reason": clock_reason,
         "human_review_required": True,
         "formal_pit_eligible": False,
@@ -575,6 +590,7 @@ def run_controller(
         "receipt_path": str(terminal_path),
         "receipt_sha256": _sha(terminal_raw),
         "locator_published": terminal_published,
+        "weekly_evidence_review": weekly_review,
         "human_review_required": True,
         "formal_credit": False,
     }

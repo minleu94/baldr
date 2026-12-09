@@ -171,11 +171,94 @@ def test_controller_publishes_and_rechecks_core_sidecar_without_children(tmp_pat
     assert exit_code == 0
     assert calls == 1
     assert result["locator_published"] is True
+    assert result["weekly_evidence_review"]["status"] == "created"
+    review_path = Path(result["weekly_evidence_review"]["path"])
+    assert review_path.is_file()
+    assert "未找到收據" in review_path.read_text(encoding="utf-8")
+    assert result["weekly_evidence_review"]["formal_evidence_credit_allowed"] is False
     latest = binding.verify_weekly_acquisition(output_root, now=start + timedelta(minutes=3), repository_root=tmp_path)
     assert latest["status"] == "verified"
     assert latest["collection_id"] == record["collection_id"]
     assert latest["human_review_required"] is True
     assert latest["formal_credit"] is False
+
+
+def test_weekly_report_failure_is_recorded_without_changing_core_exit(tmp_path, monkeypatch):
+    output_root = tmp_path / "data" / "output"
+    output_root.mkdir(parents=True)
+    source_db = tmp_path / "data" / "sqlite" / "source.sqlite"
+    source_db.parent.mkdir(parents=True)
+    source_db.write_bytes(b"source fixture")
+    record = _prepare_sidecar(output_root, source_db)
+
+    def fake_runner(command, **kwargs):
+        return SimpleNamespace(returncode=0, stdout=_core_stdout(record), stderr=b"")
+
+    def failed_report(**kwargs):
+        raise RuntimeError("report disk unavailable")
+
+    monkeypatch.setattr(controller, "publish_weekly_review", failed_report)
+    start = datetime(2026, 10, 3, 8, 0, tzinfo=timezone.utc)
+    clocks = iter((start, start + timedelta(minutes=2)))
+    exit_code, result = controller.run_controller(
+        source_db_path=source_db,
+        sidecar_db_path=output_root / "scheduled" / "v2_2_weekly_collection" / "evidence_scheduler.sqlite",
+        output_root=output_root,
+        repository_root=tmp_path,
+        runner=fake_runner,
+        now=lambda: next(clocks),
+        environ={"BALDR_ENABLE_MOPS_STATEMENT_CUSTODY": "0", "BALDR_ENABLE_MOPS_QUARTERLY_OPENAPI_RESEARCH": "0"},
+    )
+    assert exit_code == 0
+    assert result["weekly_evidence_review"]["status"] == "failed"
+    terminal = json.loads(Path(result["receipt_path"]).read_text(encoding="utf-8"))
+    assert terminal["weekly_evidence_review"]["reason"] == "RuntimeError:report disk unavailable"
+    assert binding.verify_weekly_acquisition(output_root, now=start + timedelta(minutes=3), repository_root=tmp_path)["status"] == "verified"
+
+
+def test_real_weekly_collector_feeds_candidate_report_in_isolation(tmp_path):
+    source_db = tmp_path / "data" / "sqlite" / "source.sqlite"
+    source_db.parent.mkdir(parents=True)
+    with sqlite3.connect(source_db) as connection:
+        connection.execute(
+            "CREATE TABLE daily_prices (日期 TEXT, 證券代號 TEXT, 開盤價 REAL, "
+            "最高價 REAL, 最低價 REAL, 收盤價 REAL, 成交股數 INTEGER, 成交筆數 INTEGER, 成交金額 INTEGER)"
+        )
+        connection.execute(
+            "INSERT INTO daily_prices VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            ("20261002", "2330", 100, 102, 99, 101, 100, 10, 10000),
+        )
+    source_before = hashlib.sha256(source_db.read_bytes()).hexdigest()
+    output_root = tmp_path / "data" / "output"
+    output_root.mkdir()
+    repository_root = tmp_path / "isolated-repo"
+    repository_root.mkdir()
+    actual_collector = Path(controller.__file__).resolve().parents[2] / "scripts" / "collect_v2_2_weekly_evidence.py"
+
+    def isolated_runner(command, **kwargs):
+        # Run the actual collector while routing all inputs and artifacts into tmp_path.
+        command = list(command)
+        command[1] = str(actual_collector)
+        return subprocess.run(command, **kwargs)
+
+    exit_code, result = controller.run_controller(
+        source_db_path=source_db,
+        sidecar_db_path=output_root / "scheduled" / "v2_2_weekly_collection" / "evidence_scheduler.sqlite",
+        output_root=output_root,
+        repository_root=repository_root,
+        period_end="2026-10-04",
+        runner=isolated_runner,
+        environ={"BALDR_ENABLE_MOPS_STATEMENT_CUSTODY": "0", "BALDR_ENABLE_MOPS_QUARTERLY_OPENAPI_RESEARCH": "0"},
+    )
+    assert exit_code == 0
+    review = result["weekly_evidence_review"]
+    assert review["status"] == "created"
+    report_path = Path(review["path"])
+    assert report_path.is_relative_to(repository_root / "output")
+    assert review["sha256"] == hashlib.sha256(report_path.read_bytes()).hexdigest()
+    assert "2026-09-28 至 2026-10-04" in report_path.read_text(encoding="utf-8")
+    assert "未找到收據" in report_path.read_text(encoding="utf-8")
+    assert hashlib.sha256(source_db.read_bytes()).hexdigest() == source_before
 
 
 def test_child_timeout_keeps_partial_bytes_and_still_preserves_core_exit(tmp_path):
@@ -929,11 +1012,27 @@ def test_blocked_monthly_binding_requires_typed_terminal_diagnostics(tmp_path, c
         )
 
 
-def test_pinned_weekly_root_migration_binding_verifies_real_receipt_and_reads_partial():
+def test_pinned_weekly_root_migration_binding_handles_live_target_drift_fail_closed():
     migration = binding.DEFAULT_PINNED_WEEKLY_MIGRATION_BINDING
     if not migration.migration_proof_path.is_file() or not Path(migration.current_output_root).is_dir():
         pytest.skip("本機具名遷移原件不存在；隔離契約負測仍須執行")
-    assert binding._verify_pinned_weekly_migration_binding(migration) is True
+    if not binding._verify_pinned_weekly_migration_binding(migration):
+        # These are live files, so later weekly runs naturally make the historical pin stale.
+        # A drifted pin must reject both cross-root identities, never silently authorize them.
+        assert hashlib.sha256(migration.migration_proof_path.read_bytes()).hexdigest() == migration.migration_proof_sha256
+        sidecar = Path(migration.current_sidecar_db_path)
+        locator = Path(migration.current_output_root) / binding.WEEKLY_LOCATOR_RELATIVE_PATH
+        expected = (
+            (sidecar, 28672, "78fb7ea950e4613d7718d6a2415d4b52274b258dc3e042445a31e7f9d9d5201c"),
+            (locator, 503, "eb419c7bbe8ef2de20c56f055952e1a17832650e2a5db4472320b2a4bd16bac9"),
+        )
+        assert any(
+            not path.is_file() or path.stat().st_size != size or hashlib.sha256(path.read_bytes()).hexdigest() != digest
+            for path, size, digest in expected
+        )
+        assert not binding._path_matches_relocated(migration.original_output_root, Path(migration.current_output_root), migration_binding=migration)
+        assert not binding._path_matches_relocated(migration.original_sidecar_db_path, Path(migration.current_sidecar_db_path), migration_binding=migration)
+        return
 
     # Pinned paths are recognized when migration binding is passed
     assert binding._path_matches_relocated(

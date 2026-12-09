@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import argparse
 from datetime import date, datetime, timezone
+import errno
 import json
 from pathlib import Path
 import socket
@@ -128,15 +129,30 @@ def _fetch_one(
         },
     )
     dns_retry_count = 0
+    connection_reset_retry_count = 0
     try:
         try:
             response_context = opener(request, timeout=timeout_seconds)
         except URLError as error:
-            # 僅重試 DNS 查詢失敗；HTTP 與內容驗證錯誤維持阻擋，
-            # 不重用第一次嘗試的回應。
-            if isinstance(error, HTTPError) or not isinstance(error.reason, socket.gaierror):
+            # 只針對 DNS 與 TPEx Swagger 的連線重設各允許一次替代嘗試；
+            # HTTP、其他網路錯誤與內容驗證錯誤維持阻擋，不沿用失敗回應。
+            if isinstance(error, HTTPError):
                 raise
-            dns_retry_count = 1
+            reason = error.reason
+            if isinstance(reason, socket.gaierror):
+                dns_retry_count = 1
+            elif (
+                kind == "tpex official Swagger"
+                and isinstance(reason, OSError)
+                and (
+                    isinstance(reason, ConnectionResetError)
+                    or reason.errno in {errno.ECONNRESET, 10054}
+                    or getattr(reason, "winerror", None) == 10054
+                )
+            ):
+                connection_reset_retry_count = 1
+            else:
+                raise
             time.sleep(1.0)
             response_context = opener(request, timeout=timeout_seconds)
         with response_context as response:
@@ -165,12 +181,17 @@ def _fetch_one(
                 "http_last_modified": last_modified or None,
                 "captured_at": completed_at,
                 "dns_retry_count": dns_retry_count,
+                "connection_reset_retry_count": connection_reset_retry_count,
             }
     except HTTPError as error:
-        raise RuntimeError(f"{kind} HTTP {error.code}; dns_retries={dns_retry_count}") from error
+        raise RuntimeError(
+            f"{kind} HTTP {error.code}; dns_retries={dns_retry_count}; "
+            f"connection_reset_retries={connection_reset_retry_count}"
+        ) from error
     except Exception as error:
         raise RuntimeError(
-            f"{kind} failed: {type(error).__name__}: {error}; dns_retries={dns_retry_count}"
+            f"{kind} failed: {type(error).__name__}: {error}; dns_retries={dns_retry_count}; "
+            f"connection_reset_retries={connection_reset_retry_count}"
         ) from error
 
 

@@ -1,5 +1,7 @@
 # PROJECT_SNAPSHOT（目前狀態）
 
+**2026-12-09 Gate 2 三週覆盤補簽更正與風險提示邊界**。隔離 working-copy（`twstock_working_copy_20261209.sqlite`）通過 2 次冪等 smoke，並經 Owner 授權完成 `11/16–11/22`、`11/23–11/29`、`11/30–12/06` 三週覆盤存檔與核准投影；惟三筆均為 `coverage_only`（0 筆 action item），且同期 15 個交易日每日 Evidence 皆為 `exit 2`，不構成 Gate 2 Exit，仍待每日 Evidence 穩定通過、自 12/14 起跨週真實覆盤與恢復演練。另已將未參與風險提示生成的 `sector_rotation` 移出 `DecisionDeskRiskPromptService` 總品質連坐（保留該區塊獨立研究限制；定向 QA 57 passed），但隔離 smoke 仍見 `market_breadth:degraded` 與 `watchlist_trigger_empty_pool`，12/09 21:15 自然 Evidence 仍待讀回。詳[2026-12-09 Gate 2 覆盤與風險提示 QA](../06_qa/GATE2_WEEKLY_SIGNOFF_AND_RISK_PROMPT_20261209.md)。
+
 **2026-12-09 台北盤前 B07 自然讀回**。新 Rule source 以核准的 1,931 檔母體（不含 8183）產生 bundle、exit 0；同一盤前 task 後段的 TPEx Swagger 連線重設使 PIT denominator 未驗證，task 終態仍為 exit 2。該連線重設的一次有界重試已隔離測試，尚待自然執行驗證。12/08 Quick 為 exit 0、Evidence 為 exit 2；12/09 晚間 Evidence 與首次自然週摘要尚待。詳[B07 收據](../06_qa/B07_OWNER_UNIVERSE_8183_20261208.md#1208-quick-與-1209-盤前自然讀回)。
 
 **2026-12-08 Gate 2 週摘要接線**。現有每週收集在 core／sidecar 讀回相符後，新增獨立 output 的唯讀每日 Evidence 摘要候選，保留失敗、降級及缺件；週報生成狀態單列於 controller terminal。11/30–12/06 真實收據的隔離預覽與 47 項回歸已核，首次自然週報仍待驗；這不等於人工週審或 Gate 2 完成。詳[週摘要 QA](../06_qa/GATE2_WEEKLY_READONLY_REVIEW_20261208.md)。

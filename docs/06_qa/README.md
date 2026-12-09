@@ -1,5 +1,6 @@
 # QA 證據導覽
 
+- [Gate 2 三週覆盤簽核更正與風險提示邊界（2026-12-09）](GATE2_WEEKLY_SIGNOFF_AND_RISK_PROMPT_20261209.md)：記錄 Owner 授權三週 `coverage_only` 覆盤存檔與每日 Evidence 15 交易日 `exit 2` 的覆審更正，以及 `sector_rotation` 移出風險提示總品質連坐的驗證與未驗證界線。
 - [Gate 2 唯讀週摘要（2026-12-08）](GATE2_WEEKLY_READONLY_REVIEW_20261208.md)：每週自動彙整接線、真實原件隔離預覽、測試與尚待自然驗證的界線。
 - [Gate 2–7 現況與缺口核對（2026-12-08 收據）](GATE_2_TO_7_STATUS_AUDIT_20261208.md)：區分實際收據中的阻擋、研究候選、未逐項核實的條件與後續依賴；包含 Gate 2／6 當日 Evidence 讀回。
 - [富邦即時看盤 QA（2026-12-08）](BALDR_FUBON_REALTIME_WATCH_20261208.md)：盤後唯讀連線、訂閱切換、離屏圖表與合成負載的限定證據。

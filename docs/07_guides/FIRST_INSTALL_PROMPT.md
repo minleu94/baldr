@@ -20,6 +20,7 @@
 4. **報告根目錄（`OUTPUT_ROOT`，預設 `.../FA_Data/output`）**：
    * 存放本機執行報告、暫存與排程收據。
    * **新機建立空目錄即可**（除上述 `OUTPUT_ROOT/portfolio/` 需搬移外），程式執行時會自動初始化。
+   * 每週 Evidence 唯讀摘要使用 repository 的 `output/scheduled/gate2_weekly_reviews/`，其解析實體須與來源 `OUTPUT_ROOT` 分離；新機權限及讀回方法見[排程指南](SCHEDULE_OPERATIONS_AND_MIGRATION.md)。
 
 ---
 

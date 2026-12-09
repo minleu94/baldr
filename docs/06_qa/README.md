@@ -1,5 +1,7 @@
 # QA 證據導覽
 
+- [Gate 2 唯讀週摘要（2026-12-08）](GATE2_WEEKLY_READONLY_REVIEW_20261208.md)：每週自動彙整接線、真實原件隔離預覽、測試與尚待自然驗證的界線。
+- [Gate 2–7 現況與缺口核對（2026-12-08 收據）](GATE_2_TO_7_STATUS_AUDIT_20261208.md)：區分實際收據中的阻擋、研究候選、未逐項核實的條件與後續依賴；包含 Gate 2／6 當日 Evidence 讀回。
 - [富邦即時看盤 QA（2026-12-08）](BALDR_FUBON_REALTIME_WATCH_20261208.md)：盤後唯讀連線、訂閱切換、離屏圖表與合成負載的限定證據。
 
 - [多天期策略結構實證（H5/10/20 vs H120/180/240/360）與綜合選股／ML Shadow 雙軌設計備忘（2026-12-07）](ML_ARENA_MULTI_HORIZON_H180_H360_STUDY_20261207.md)：於 Colab 以 6 份固定 SHA-256 資產完成跨天期 Purged Walk-Forward 實驗（OOF 2022–2024，扣 30bp 對比 TWSE TRI）；證實中長線季報基本面、低波動與配息率占比大幅躍升，短線模型長抱與長天期硬訓樹模型均落後，並整理「Horizon-First＋盤勢感知」綜合選股設計與雙軌 ML Shadow 評估標準草案（`candidate_only`、`formal_pit=false`、`promotion_eligible=false`）。
@@ -21,7 +23,7 @@
 - [月營收／季報缺件呈現（2026-11-08）](BALDR_MONTHLY_REVENUE_STATEMENT_GAPS_20261108.md)：SQLite 唯讀樣本核對與個股／推薦來源診斷呈現；不更改推薦 eligibility，並記錄待重跑的測試修正。
 - [Baldr 非 ML 資訊呈現清冊（2026-11-08）](BALDR_NON_ML_UI_INFORMATION_INVENTORY_20261108.md)：按五組導覽盤點主要卡片、表格、圖表、資料讀取服務、已知來源缺件及接線界線；含 Workbench 跨頁附屬卡逐控件表與依阻塞／使用者價值排序的工作計畫。此文件是程式靜態盤點，不是實機 UI、正式資料全量稽核或產品驗收。
 - [產業題材頁探索與卡片優先呈現（2026-10-28）](BALDR_THEME_PAGE_EXPLORATION_ORDER_20261028.md)：排行與成員預設卡片、九項指標改以指標卡閱讀，完整表格可切換／展開；主要題材探索及明細前移。題材 UI 61 passed，必要 Workbench UI、Update validator、定向 mypy 與編譯結果及 repo-wide mypy 阻塞均有記錄。
-- [Gate 1 日常 Advice 與保存讀回證據（2026-10-28）](BALDR_GATE1_DAILY_E2E_20261028.md)：隔離 MainWindow／journal readback、busy-close 與 500 筆上限外的歷史查找已通過；凍結資料／策略／Advice policy 的完整推薦至 Advice deterministic replay 也通過。正式來源仍 estimated/missing、research-only 且無 formal credit；Owner 原生 GUI UAT 尚未完成。
+- [Gate 1 日常 Advice 與保存讀回證據（2026-10-28）](BALDR_GATE1_DAILY_E2E_20261028.md)：隔離 MainWindow／journal readback、busy-close 與 500 筆上限外的歷史查找已通過；凍結資料／策略／Advice policy 的完整推薦至 Advice deterministic replay 也通過。Owner 於 2026-11-02 接受唯讀／Paper 限定範圍；該接受不涵蓋全市場 coverage、正式來源或 PIT 資格。
 - [2026-10-27 Evidence Review 內保存候選處置與 SQLite WAL 防競態](BALDR_GATE2_WORKING_COPY_AND_GATE3_OBSERVATION_VISIBILITY_20261026.md#2026-10-27-evidence-review-內保存候選處置與-sqlite-wal-防競態)：候選處置可由 UI 綁到明選 working-copy weekly history，完整重驗 SQLite file set 並讀回 ID/hash；Owner UAT 與 Gate 2 真實週期仍未完成。
 - [2026-11-03 Gate 2 三操作日 outcome 唯讀 dry-run](BALDR_GATE2_WORKING_COPY_AND_GATE3_OBSERVATION_VISIBILITY_20261026.md#2026-11-03-三操作日-outcome-dry-run-與未發布年度行事曆分類修正)：修正未發布未來年度行事曆的成熟度分類並驗證三操作日 observation readback；不寫 evidence DB、不代表 Gate 2 通過。
 

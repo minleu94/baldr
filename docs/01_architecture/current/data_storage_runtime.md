@@ -158,6 +158,8 @@ Gate 2 Action Item 狀態由 `EvidenceActionItemLifecycleService` 維護於另�
 
 Update 頁的 V2.2 weekly collection 人工處置由 `evidence_weekly_review_decision.py` 保存成使用者選取的新 JSON 檔。writer 先唯讀重建 approval packet，前後核 sidecar SHA，要求指定列仍為 pending／reviewable 且沒有既有 review decision；只接受 `reviewed`、`dismissed` 或 `follow_up`。新 artifact 綁定 collection／source hash／期間／sidecar SHA，使用 exclusive create 拒絕覆寫。它不改 sidecar、weekly history、approval projection、scheduler 或正式資料庫；`reviewed` 不代表 Owner projection 或 Gate credit。此處置與前述 Evidence Operations history approval 是不同 artifact 與不同寫入責任。
 
+Weekly controller 自動摘要以已驗 sidecar record 決定期間，只讀每日 Evidence terminal 的有界原 bytes、驗證日期／任務／schema 並記錄 SHA，在與來源 output 不重疊的專案 output 新建 Markdown；缺件、格式錯誤與不安全旗標均保留供覆核。該檔是人類閱讀的候選摘要，不修改來源、DB 或 history，也未獨立驗證 scheduler instance。Controller terminal 獨立記錄產生狀態與 hash；摘要失敗不改 collection core exit。
+
 市場 DB、私人資料、Runtime 與 ML registry 是分開的儲存邊界。Runtime application state 位於 `<OUTPUT_ROOT>/application_state`；ML registry 預設位於 `%LOCALAPPDATA%/baldr/research_state`。私人 store root、mode 與 account identity 由 caller 明示；設定不完整、身份不一致或來源不可用時拒絕 fallback，不由讀取建立目錄或 schema。
 
 儲存維護的唯讀盤點服務保留各明示位置的原路徑，並在讀取磁碟容量時解析位置及其裝置身份，供 UI 合併同磁碟的容量條。明示版本根仍獨立進行有界盤點，根下連結維持略過。

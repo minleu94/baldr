@@ -36,6 +36,8 @@
 
 ## 近期營運與測試收據
 
+[12/08 Gate 2 唯讀週摘要](GATE2_WEEKLY_READONLY_REVIEW_20261208.md)：週收集接線、七日真實收據隔離預覽與 47 項回歸；首次自然摘要及人工審閱尚待執行。
+
 [11/03 Gate 2 排程 outcome 容量與成熟度 dry-run](BALDR_GATE2_WORKING_COPY_AND_GATE3_OBSERVATION_VISIBILITY_20261026.md#2026-11-03-三操作日-outcome-dry-run-與未發布年度行事曆分類修正)：修正 2,500×4 批次 manifest 容量及未來官方行事曆尚未發布的分類；8 筆三操作日事件、32 筆 pending 結果與觀察包 readback 已核，正式 DB 未寫入，Gate 2 仍有真實 Action Item／approval 待辦。
 
 [10/26 Gate 2 隔離 recovery rehearsal 工具](BALDR_GATE2_WORKING_COPY_AND_GATE3_OBSERVATION_VISIBILITY_20261026.md#2026-10-26-隔離-gate-2-recovery-rehearsal-工具)：合成 DB／projection 的 scratch 備份、故障注入與還原測試 3 passed；未操作真實 working-copy／Owner projection 或 Task Scheduler，不計 Gate credit。

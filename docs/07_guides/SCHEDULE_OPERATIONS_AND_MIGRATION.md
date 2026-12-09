@@ -75,11 +75,15 @@ Prompt 文字寫著某模型不代表實際 execution model；heartbeat 對話 m
 | `baldr-ml-allocation-forward-daily` | DAILY 08:25 +08:00 · Asia/Taipei | `scripts/scheduled/run_ml_allocation_forward_daily.cmd` | Forward candidate-only shadow；08:30 cutoff／08:35 deadline |
 | `baldr-formal-pit-sidecar-postcutoff-daily` | DAILY 10:00 +08:00 · Asia/Taipei | `scripts/scheduled/run_formal_pit_sidecar_postcutoff.cmd` | cutoff 後 PIT sidecar／Paper event capture |
 | `baldr-formal-input-producer-daily` | DAILY 13:25 +08:00 · Asia/Taipei | `scripts/scheduled/run_formal_input_producer_daily.cmd` | Rule、Paper、PIT candidate handoff |
-| `baldr-v2-2-weekly-collection` | WEEKLY SUN 18:00 · Pacific local | `scripts/scheduled/run_v2_2_weekly_collection.cmd` | Weekly collection 及有界研究 children |
+| `baldr-v2-2-weekly-collection` | WEEKLY SUN 18:00 · Pacific local | `scripts/scheduled/run_v2_2_weekly_collection.cmd` | Weekly collection、有界研究 children 及唯讀週報候選 |
 
 2026-11-20 將 15 個啟用中的每日資料鏈 trigger 固定為台北時間，保留原冬令下一次觸發瞬間、執行順序、action 與其他設定；Pacific 夏令時間因此會比舊本地 trigger 晚一小時。原三個停用 task 及每週收集未變更。原 XML 與逐項回讀見 output/tasks/schedule-readiness-20261120/timezone-before-20261120/；自然執行另驗。
 
+Weekly controller 的摘要寫入專案 output，唯讀來源收據；同次 `terminal.json` 的 `weekly_evidence_review` 保存結果、路徑與 hash 或失敗原因。摘要失敗不改既有 collection core exit；CMD 後續的現況基本面工作亦可能影響 Task 最終 exit，因此應另檢查摘要欄，不以 Windows exit 0 代替週報讀回。新機須確認專案 output 與資料來源 output 相互分離且可寫；詳細判讀見[每週 Review Runbook](V2_2_WEEKLY_REVIEW_RUNBOOK.md)。此接線不重設 trigger 或啟用正式 Evidence writer，首次自然週報仍待觀察。
+
 信用交易盤前補試由 `scripts/scheduled/register_credit_preopen_retry.ps1` 獨立 create-only 註冊，不覆蓋同名 task；使用互動登入、有限權限、IgnoreNew、10 分鐘上限及 hidden launcher。觸發固定台北 07:45，Pacific 冬令為前日 15:45、夏令為前日 16:45；Windows XML 的 offset 可能以主機本地 offset 表示，須依實際瞬間換算。2026-11-20 手動啟動同次業務 receipt 為 `already_current`、無網路擷取；首次自然觸發及資料缺口分支仍須分別驗證。作業僅更新指定 candidate DB，不寫正式行情 DB。
+
+PIT preopen task 先執行 Rule source，再擷取產業候選；Rule exit 0 仍須另核 PIT terminal 與 task 最終 exit。PIT 分母在開啟 TPEx official Swagger 時若遇到 `URLError` 包裝的 connection reset，最多等待一秒後重試一次；成功回應仍依實際完成時間及原 cutoff／來源契約驗證。其他來源的同類錯誤、HTTP 錯誤及內容驗證失敗不適用該重試。12/09 自然 run 的 Rule 已成功，但當次 Swagger 連線中斷致 denominator 未驗證、task exit 2；修正後自然結果仍待查。詳見 [B07 收據](../06_qa/B07_OWNER_UNIVERSE_8183_20261208.md#1208-quick-與-1209-盤前自然讀回)。
 
 每日 Quick Update 與 freshness probe 必須以同一官方交易日證據判定最近交易日：例行 probe 會同時讀取年度休市表及共置的 TWSE 臨時休市 sidecar。若 freshness 顯示行情過舊，先對照兩份 status 的 `calendar_resolution`／`official_calendar` 與 sidecar 證據；不要因單一 freshness 狀態就重抓或回補正式行情。正式更新與 SQLite 寫入仍只由 Quick Update 的既有 writer 負責，freshness probe 本身唯讀。
 

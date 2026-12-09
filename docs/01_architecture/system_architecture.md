@@ -70,6 +70,8 @@ Gate 2 Action Item lifecycle 另由 UI → `EvidenceActionItemLifecycleService` 
 
 Update 的 V2.2 weekly collection 處置是另一條 candidate-only 路徑：`UpdateView` 呼叫 `evidence_weekly_review_decision`，重建 packet 並核對 sidecar hash 後，只建立使用者選取的新 JSON 決定 artifact。它不呼叫 Evidence Operations 的 history／approval projection writer，也不改 sidecar、正式資料或 scheduler；人工「已檢視」不會被 readiness 解讀成 Gate 2 approval。兩條人工流程的輸入與寫入責任不可互換。
 
+Weekly collection controller 在 core 和 sidecar 讀回相符後，另以 `gate2_weekly_readonly_report` 讀取期間內已存的每日 Evidence terminal 收據，將狀態、來源品質與缺件整理為專案 output 的 create-only Markdown；controller terminal 記錄新檔路徑和 hash 或失敗原因。週報輸出根不得與來源 output 根重疊，這條路徑不寫 Evidence／Paper／市場資料，也不保存人工 review；週報狀態與 core exit 分開。見[每週 Review Runbook](../07_guides/V2_2_WEEKLY_REVIEW_RUNBOOK.md)。
+
 法人固定批次唯讀路徑沿 UpdateView → UpdateService → `institutional_daily_snapshot` → 原capture／parser，原件、時鐘及資格由application reader核驗，widget只呈現。TPEx可另明選`institutional_source_use`的外部SHA契約，重用DailySourceUseAcceptance，固定官方文件／市場／schema／股數／diagnostics；一次接受與逐批品質小時分離，generic P0 v1決議及其他來源資格不變。具體保存／讀回界線見[資料架構](current/data_storage_runtime.md#讀寫與保存契約)。
 
 ## 九個工作區與閱讀路徑

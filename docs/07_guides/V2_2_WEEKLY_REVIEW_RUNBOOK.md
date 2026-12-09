@@ -24,6 +24,10 @@
 
 ## 3. 每週固定操作順序
 
+現行 weekly controller 在週收集 core 成功且 sidecar 讀回一致後，會嘗試唯讀彙整該期間的每日 Evidence terminal 收據，於專案 `output/scheduled/gate2_weekly_reviews/gate2-review-<期間結束日>-<weekly_run_id>.md` 以 create-only 產生人工覆盤候選；資料來源為設定的 `OUTPUT_ROOT/scheduled/evidence_pipeline_dry_run/receipts/`。專案 output 與來源 output 必須完全分離。報告標出來源日期、狀態／exit、Paper health、阻擋、品質警告、來源收據 hash 與未核實的排程綁定；缺少收據不推定為休市或成功。摘要不自行保存 history 或人工決定，不是正式 Evidence credit，也不啟用正式 writer。
+
+先依 `OUTPUT_ROOT/scheduled/v2_2_weekly_collection/latest_status.json` 的 `receipt.path` 找到同次 controller `terminal.json`，核對 locator 的收據 SHA-256，再檢查 `weekly_evidence_review`：`created` 時按其 `path` 讀報告並核對 `sha256`；`failed`／`skipped` 時讀 `reason`，並檢查來源期間、收據、兩個 output 根的隔離及目的地寫入權限。Controller 保留既有 collection core exit；CMD 之後可能執行另一個現況基本面工作，因此 Windows Task 最終 exit 和週報狀態須分開讀回，exit 0 不能單獨證明週報成功。報告有 degraded 或 failed 時照實追查，不得改寫收據讓它變成乾淨通過。此接線不修改 task 的時區或 trigger；首次自然輸出須另驗。之後依以下原流程進行具名人工 review、working-copy history 與後續處置。
+
 1. 確認本週觀察期間、reviewer、正式 source DB 路徑與 working-copy DB 路徑。先用既有 working-copy smoke 的 copy/guard 建立隔離副本；它會拒絕 source 與 copy 為同一檔案、拒絕 production DB 作為 copy target，且只在副本執行 confirm smoke：
 
 ```powershell

@@ -14,6 +14,7 @@ Prompt 的 plan-only、configure、restore-and-enable 是整體任務授權，�
 
 - GUI runtime 可選 `source` 或 `portable-gui`，但 Task Scheduler 使用的 canonical wrapper/action 是獨立設定；不得因 GUI 換成 portable 就默默把 CMD／Python action 換成 EXE。
 - `DATA_ROOT` 與 `OUTPUT_ROOT` 必須分開確認。私人 `PERSONAL_*`／Paper 根、研究 registry／model root 依 owner 的既有契約盤點，不用 `OUTPUT_ROOT` 猜測或代替。
+- 每週 Evidence 唯讀摘要另寫在 repository 的 `output/scheduled/gate2_weekly_reviews/`；確認 repository output 的解析實體與 weekly 來源 `OUTPUT_ROOT` 不重疊，且 task principal 可寫。重疊或寫入失敗會記於 weekly controller terminal，詳見[排程指南](SCHEDULE_OPERATIONS_AND_MIGRATION.md)。首次自然執行仍須讀回。
 - 搬移前先準備舊機資產清冊、設定備份、資料根識別與允許搬移的內容；對排程保存 task name、XML、action、arguments、working directory、trigger、principal、timezone 與 enabled 狀態。清冊可記錄 hash，但不要包含密碼、token 或 DPAPI 私鑰。
 - 不複製 venv、`.env` secrets、credential vault、broker credential、Codex `auth.json`／session database 或其他 authentication 檔。新機需以本機可信流程重新建立授權。
 - 模型不只是一個權重檔：需要核對 model lineage、source/account、feature／資料版本、cutoff、pins、manifest/hash 和使用資格。材料不齊列為 pending，不可僅按檔名啟用。

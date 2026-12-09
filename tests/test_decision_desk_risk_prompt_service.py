@@ -142,3 +142,25 @@ def test_risk_prompt_includes_fundamental_diagnostics():
     text = f"{prompt.title} {prompt.reason} {prompt.action_hint}".lower()
     for forbidden in ("buy", "sell", "target price", "fair value", "recommendation"):
         assert forbidden not in text
+
+
+def test_risk_prompt_service_does_not_degrade_from_unused_sector_rotation():
+    sample_date = date(2026, 12, 8)
+    service = DecisionDeskRiskPromptService()
+
+    summary = service.build_summary(
+        as_of_date=sample_date,
+        market_regime=MarketRegimeSummary(sample_date, DecisionDeskQuality.OBSERVED, ()),
+        market_breadth=MarketBreadthSummary(sample_date, DecisionDeskQuality.OBSERVED, ()),
+        sector_rotation=SectorRotationSummary(
+            sample_date,
+            DecisionDeskQuality.DEGRADED,
+            ("industry_mapping_current_research_only", "benchmark_available_at_unrecorded"),
+        ),
+        relative_strength_liquidity=RelativeStrengthLiquiditySummary(sample_date, DecisionDeskQuality.OBSERVED, ()),
+        watchlist_triggers=WatchlistTriggerSummary(sample_date, DecisionDeskQuality.OBSERVED, ()),
+        portfolio_alerts=PortfolioAlertSummary(sample_date, DecisionDeskQuality.OBSERVED, ()),
+    )
+
+    assert summary.quality == DecisionDeskQuality.OBSERVED
+    assert "risk_prompt_source_quality:sector_rotation:degraded" not in summary.warnings

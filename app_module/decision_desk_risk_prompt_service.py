@@ -36,10 +36,11 @@ class DecisionDeskRiskPromptService:
         prompts: list[DecisionDeskRiskPrompt] = []
         warnings: list[str] = []
 
+        # sector_rotation 目前僅用於獨立產業輪動區塊呈現其研究限制，不參與風險提示計算，
+        # 避免研究用產業對照限制連帶把整體風險提示標記為 degraded / risk_prompt_not_ready。
         sections = (
             ("market_regime", market_regime),
             ("market_breadth", market_breadth),
-            ("sector_rotation", sector_rotation),
             ("relative_strength_liquidity", relative_strength_liquidity),
             ("watchlist_triggers", watchlist_triggers),
             ("portfolio_alerts", portfolio_alerts),

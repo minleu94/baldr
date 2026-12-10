@@ -100,9 +100,12 @@ class IndustryThemeMapView(QWidget):
     stockSelected = Signal(str)
     snapshotChanged = Signal(object)
     catalogRootSelected = Signal(object)
+    snapshotBuilt = Signal()
 
-    def __init__(self, parent=None):
+    def __init__(self, parent=None, *, build_latest_snapshot_callback=None):
         super().__init__(parent)
+        self._build_latest_snapshot_callback = build_latest_snapshot_callback
+        self._build_worker: TaskWorker | None = None
         self._generation = 0
         self._worker_generation: int | None = None
         self._worker: TaskWorker | None = None
@@ -355,6 +358,17 @@ class IndustryThemeMapView(QWidget):
         self.open_snapshot_button.setAccessibleName("載入清單中所選題材版本")
         self.open_snapshot_button.clicked.connect(self._load_selected_catalog_version)
         version_controls.addWidget(self.open_snapshot_button)
+
+        self.build_latest_snapshot_button = QPushButton("更新最新快照")
+        self.build_latest_snapshot_button.setObjectName("industryThemeBuildLatestButton")
+        self.build_latest_snapshot_button.setAccessibleName("依最新行情產生並載入題材快照")
+        self.build_latest_snapshot_button.setProperty("variant", "secondary")
+        self.build_latest_snapshot_button.setToolTip(
+            "依目前資料庫最新行情重新產生並載入最新題材研究快照。"
+        )
+        self.build_latest_snapshot_button.clicked.connect(self.build_latest_snapshot)
+        self.build_latest_snapshot_button.setVisible(self._build_latest_snapshot_callback is not None)
+        version_controls.addWidget(self.build_latest_snapshot_button)
 
         self.latest_snapshot_button = QPushButton("載入最新可讀版本")
         self.latest_snapshot_button.setObjectName("industryThemeLoadLatestButton")
@@ -2510,8 +2524,55 @@ class IndustryThemeMapView(QWidget):
             self.status_label.setText("已載入所選本機研究版本。")
         self._update_controls()
 
+    def build_latest_snapshot(self) -> bool:
+        """在背景依最新資料庫行情建立題材快照，完成後重新掃描並載入最新版本。"""
+        if (
+            self._closed
+            or self._build_latest_snapshot_callback is None
+            or self._build_worker is not None
+            or self._catalog_root is None
+        ):
+            return False
+        catalog_root = self._catalog_root
+        self.build_latest_snapshot_button.setEnabled(False)
+        self.build_latest_snapshot_button.setText("建立快照中…")
+        self.status_label.setText("正在依最新行情建立產業與題材快照…")
+        worker = TaskWorker(self._build_latest_snapshot_callback, catalog_root)
+        self._build_worker = worker
+        worker.finished.connect(self._on_build_snapshot_finished)
+        worker.error.connect(self._on_build_snapshot_error)
+        worker.cancelled.connect(self._on_build_snapshot_cancelled)
+        worker.native_thread_finished.connect(worker.deleteLater)
+        self._update_controls()
+        worker.start()
+        return True
+
+    def _release_build_worker(self) -> None:
+        self._build_worker = None
+        self.build_latest_snapshot_button.setText("更新最新快照")
+        self._update_controls()
+
+    def _on_build_snapshot_finished(self, _result: object) -> None:
+        self._release_build_worker()
+        if self._closed:
+            return
+        self.status_label.setText("最新題材快照已建立，正在載入最新版本…")
+        self.refresh_catalog_versions()
+        self.load_latest_snapshot()
+        self.snapshotBuilt.emit()
+
+    def _on_build_snapshot_error(self, error_message: str) -> None:
+        self._release_build_worker()
+        if self._closed:
+            return
+        first_line = str(error_message or "建立題材快照失敗").splitlines()[0]
+        self.status_label.setText(f"建立最新題材快照失敗：{first_line}")
+
+    def _on_build_snapshot_cancelled(self) -> None:
+        self._release_build_worker()
+
     def is_busy(self) -> bool:
-        return self._busy or self._catalog_scan_worker is not None
+        return self._busy or self._catalog_scan_worker is not None or self._build_worker is not None
 
     def _notes_editor_context(self) -> tuple[QWidget | None, QPlainTextEdit | None]:
         editor = self.findChild(QPlainTextEdit, "themeResearchNoteEditor")
@@ -2621,6 +2682,8 @@ class IndustryThemeMapView(QWidget):
             self._worker.cancel(cooperative=True, wait=False)
         if self._catalog_scan_worker is not None:
             self._catalog_scan_worker.cancel(cooperative=True, wait=False)
+        if self._build_worker is not None:
+            self._build_worker.cancel(cooperative=True, wait=False)
         self._clear_snapshot_view()
         self.status_label.setText("頁面已關閉；背景讀取正在合作式結束。")
         self._update_controls()
@@ -6847,8 +6910,17 @@ class IndustryThemeMapView(QWidget):
         available = self._snapshot is not None and not self._closed
         lookup_available = available and not self._busy
         catalog_scanning = self._catalog_scan_worker is not None
+        building = self._build_worker is not None
+        if hasattr(self, "build_latest_snapshot_button"):
+            self.build_latest_snapshot_button.setEnabled(
+                self._build_latest_snapshot_callback is not None
+                and self._catalog_root is not None
+                and not self._closed
+                and not self._busy
+                and not building
+            )
         if hasattr(self, "loading_bar"):
-            self.loading_bar.setVisible((self._busy or catalog_scanning) and not self._closed)
+            self.loading_bar.setVisible((self._busy or catalog_scanning or building) and not self._closed)
         selected_theme = (
             0 < self.theme_filter.currentIndex() < len(self._theme_options)
             and self._theme_options[self.theme_filter.currentIndex()] is not None

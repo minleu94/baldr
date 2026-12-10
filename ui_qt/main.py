@@ -358,6 +358,41 @@ class MainWindow(QMainWindow):
             )
         return composition.builder
 
+    def _capture_latest_decision_desk_snapshot(self, target_date: Any):
+        """依最新本機行情建立並保存今日共用決策快照（於背景執行緒呼叫）。"""
+        from app_module.decision_desk_snapshot_storage_dtos import (
+            build_stored_decision_desk_snapshot,
+        )
+
+        snapshot = self.decision_desk_builder.build_snapshot(target_date)
+        stored = build_stored_decision_desk_snapshot(
+            snapshot,
+            decision_date=target_date.isoformat(),
+        )
+        writer = DecisionDeskSnapshotRepository(self.config, read_only=False)
+        return writer.save_snapshot(stored)
+
+    def _on_decision_desk_snapshot_captured(self) -> None:
+        workbench_view = getattr(self, "workbench_view", None)
+        if workbench_view is not None and hasattr(workbench_view, "refresh_dashboard"):
+            workbench_view.refresh_dashboard()
+
+    def _build_latest_theme_research_snapshot(self, catalog_root: Path):
+        """依最新本機行情建立題材研究快照（於背景執行緒呼叫）。"""
+        from app_module.theme_research_snapshot_builder import build_theme_research_snapshot
+
+        return build_theme_research_snapshot(
+            db_path=Path(self.config.db_file),
+            mapping_csv=Path(self.config.meta_data_dir) / "industry_theme_stock_map.csv",
+            catalog_root=catalog_root,
+            overwrite=True,
+        )
+
+    def _on_theme_snapshot_built(self) -> None:
+        workbench_view = getattr(self, "workbench_view", None)
+        if workbench_view is not None and hasattr(workbench_view, "refresh_dashboard"):
+            workbench_view.refresh_dashboard()
+
     def _bind_selected_journey_readers(self) -> None:
         from app_module.stock_research_chart_marker_composition import (
             ChartMarkerSource, SelectedPortfolioTradeReadAdapter, SelectedJournalReadAdapter,
@@ -2408,8 +2443,13 @@ class MainWindow(QMainWindow):
             )
             market_tabs.addTab(self.taiex_history_view, "加權指數走勢")
 
-            self.industry_theme_map_view = IndustryThemeMapView(parent=self)
+            self.industry_theme_map_view = IndustryThemeMapView(
+                parent=self,
+                build_latest_snapshot_callback=self._build_latest_theme_research_snapshot,
+            )
             self.industry_theme_map_view.stockSelected.connect(self._open_theme_research_stock)
+            if hasattr(self.industry_theme_map_view, "snapshotBuilt"):
+                self.industry_theme_map_view.snapshotBuilt.connect(self._on_theme_snapshot_built)
             self.theme_note_service = ThemeResearchNoteService(self.journal_service)
             self.theme_research_notes_widget = ThemeResearchNotesWidget(
                 self.theme_note_service, parent=self.industry_theme_map_view,
@@ -2503,9 +2543,14 @@ class MainWindow(QMainWindow):
                     decision_desk_builder=self.decision_desk_builder,
                     snapshot_repository=self.decision_desk_snapshot_repository,
                     navigate_to_smart_money_callback=self.show_smart_money_flow_for_stock,
+                    capture_snapshot_callback=self._capture_latest_decision_desk_snapshot,
                     parent=self,
                 )
                 self.decision_desk_view = decision_desk_view
+                if hasattr(decision_desk_view, "snapshotCaptured"):
+                    decision_desk_view.snapshotCaptured.connect(
+                        self._on_decision_desk_snapshot_captured
+                    )
                 if hasattr(decision_desk_view, "stockResearchRequested"):
                     decision_desk_view.stockResearchRequested.connect(
                         self._open_stock_research_context
@@ -2987,7 +3032,10 @@ class MainWindow(QMainWindow):
             self.tabs = workspace_stack
             self.product_shell = ProductShell(self, stock_directory=Path(self.config.meta_data_dir) / "companies.csv")
             self.stock_research_workspace.workspaceReturnRequested.connect(self.product_shell.return_to_source)
+            self.stock_research_workspace.quickStockSelected.connect(self.product_shell._open_general_stock)
+            self.stock_research_workspace.quickSearchRequested.connect(self.product_shell.search_query)
             self.stock_lookup_landing.stockSelected.connect(self.product_shell._open_general_stock)
+            self.stock_lookup_landing.searchRequested.connect(self.product_shell.search_query)
             self.realtime_market_view.stockResearchRequested.connect(self.product_shell._open_general_stock)
             self.realtime_market_view.watchlistChanged.connect(self._on_realtime_watchlist_changed)
             watchlist_widget_ref = getattr(self, "watchlist_view", None)
@@ -3805,6 +3853,17 @@ class MainWindow(QMainWindow):
                 entry = {**entry, "stock_name": next(iter(candidates))}
             projected.append(entry)
         landing.set_watchlist_entries(projected)
+        self._sync_stock_research_quick_switch()
+
+    def _sync_stock_research_quick_switch(self) -> None:
+        workspace = getattr(self, "stock_research_workspace", None)
+        landing = getattr(self, "stock_lookup_landing", None)
+        if workspace is None or landing is None or not hasattr(workspace, "set_quick_switch_entries"):
+            return
+        workspace.set_quick_switch_entries(
+            getattr(landing, "_recent_entries", ()),
+            getattr(landing, "_watchlist_entries", ()),
+        )
 
     def _on_realtime_watchlist_changed(self, group_id: str) -> None:
         watchlist_view = getattr(self, "watchlist_view", None)
@@ -3884,6 +3943,7 @@ class MainWindow(QMainWindow):
         if context is None or context.source_kind != "explicit_latest_stock_research":
             return
         landing.record_recent_query(code, name, data_date=data_date)
+        self._sync_stock_research_quick_switch()
 
     def _open_stock_research_context(self, value: object) -> None:
         self._historical_research_return = None

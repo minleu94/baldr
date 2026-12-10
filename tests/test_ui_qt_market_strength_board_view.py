@@ -218,21 +218,30 @@ def test_real_worker_late_week_cannot_replace_cached_day(app) -> None:
         assert started.is_set() and worker is not None and worker.isRunning()
         view._on_period_changed("day")
         assert "本日" in view.status_badge.text()
+        import shiboken6
+
         release.set()
         deadline = time.monotonic() + 5
-        while (not worker.isFinished() or view._worker is worker) and time.monotonic() < deadline:
+        while (
+            (shiboken6.isValid(worker) and not worker.isFinished())
+            or view._worker is worker
+        ) and time.monotonic() < deadline:
             app.processEvents()
             QTest.qWait(10)
         app.processEvents()
-        assert worker.isFinished() and worker not in view._retired_workers and view._worker is None
+        assert (not shiboken6.isValid(worker) or worker.isFinished()) and worker not in view._retired_workers and view._worker is None
         assert view._period == "day" and view.period_btn_day.isChecked()
         assert "本日" in view.status_badge.text() and "本周" not in view.status_badge.text()
         assert view._current_dtos["strong_stocks"].period == "day"
         assert view.load_btn.isEnabled()
     finally:
         release.set()
-        if worker is not None and worker.isRunning():
-            worker.wait(5000)
+        if worker is not None:
+            try:
+                if worker.isRunning():
+                    worker.wait(5000)
+            except RuntimeError:
+                pass
         view.close()
 
 

@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from dataclasses import replace
 from copy import deepcopy
 from contextlib import closing
@@ -1030,6 +1030,7 @@ def _latest_market_table_date(
 
     conn.set_progress_handler(abort_bounded_read, 1000)
     try:
+        compact_candidate: date | None = None
         for length, pattern, lower_bound, cutoff, compact in (
             (
                 8,
@@ -1051,6 +1052,13 @@ def _latest_market_table_date(
                 # trustworthy latest date. Fail closed if both encodings did
                 # not complete within the shared budget.
                 return None
+            if not compact and compact_candidate is not None:
+                # 若 8 碼 YYYYMMDD 已找到最新日，10 碼 YYYY-MM-DD 只需查嚴格較新區間，
+                # 避免掃描整張百萬列 8 碼索引導致逾時而誤判個股資料為未知。
+                next_day = compact_candidate + timedelta(days=1)
+                if next_day > evaluation_date:
+                    continue
+                lower_bound = next_day.isoformat()
             predicates = [
                 *where_parts,
                 '"日期" BETWEEN ? AND ?',
@@ -1069,6 +1077,8 @@ def _latest_market_table_date(
             parsed = _canonical_market_date(raw_date, compact=compact)
             if parsed is not None:
                 candidates.append(parsed)
+                if compact:
+                    compact_candidate = parsed
     except sqlite3.Error:
         return None
     finally:

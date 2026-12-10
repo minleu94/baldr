@@ -60,7 +60,7 @@ class ProductShell(QWidget):
         breadcrumb_layout.addWidget(self.global_search_button)
         self.subnav = WorkspaceSubnav(self)
         self.subnav.set_tab_predecessor(self.search.search_button)
-        self.subnav.routeSelected.connect(self.activate_route)
+        self.subnav.routeSelected.connect(self._on_subnav_route_selected)
         self.subnav.routeReselected.connect(self._on_route_reselected)
         layout.addWidget(self.subnav)
         self.return_button = QPushButton(self)
@@ -163,6 +163,26 @@ class ProductShell(QWidget):
         routes = routes_for_group(group)
         if routes:
             self.activate_route(self._last_routes.get(group, routes[0].route_id))
+
+    def _on_subnav_route_selected(self, route_id: str) -> None:
+        """使用者點擊子導覽分頁；點擊『個股查詢』時直接開啟個股研究工作區。"""
+        self.activate_route(route_id)
+        if route_id == "lookup":
+            landing = getattr(self.host, "stock_lookup_landing", None)
+            workspace = getattr(self.host, "stock_research_workspace", None)
+            open_ctx = getattr(self.host, "_open_stock_research_context", None)
+            default_code_fn = getattr(landing, "preferred_default_stock_code", None)
+            if (
+                landing is not None
+                and workspace is not None
+                and callable(open_ctx)
+                and callable(default_code_fn)
+            ):
+                blocked = getattr(workspace, "general_lookup_blocked", workspace.is_busy)
+                if not blocked():
+                    default_code = str(default_code_fn() or "2330").strip()
+                    if default_code:
+                        self._open_general_stock(default_code)
 
     def _on_route_reselected(self, route_id: str) -> None:
         if route_id == "journal" and self._timeline_legacy_open:

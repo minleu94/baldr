@@ -236,6 +236,7 @@ class DecisionDeskView(QWidget):
 
     stockResearchRequested = Signal(object)
     savedRecommendationRequested = Signal(str)
+    snapshotCaptured = Signal()
 
     def __init__(
         self,
@@ -248,10 +249,13 @@ class DecisionDeskView(QWidget):
         presentation_service: DecisionPresentationService | None = None,
         clock: Callable[[], datetime] | None = None,
         snapshot_repository: DecisionDeskSnapshotRepository | None = None,
+        capture_snapshot_callback: Callable[[date], Any] | None = None,
     ):
         super().__init__(parent)
         self.decision_desk_builder = decision_desk_builder or DecisionDeskSnapshotBuilder()
         self.snapshot_repository = snapshot_repository
+        self._capture_snapshot_callback = capture_snapshot_callback
+        self._capture_worker: TaskWorker | None = None
         self._last_stored_snapshot: StoredDecisionDeskSnapshot | None = None
         self._clock = clock
         self._historical_date_pinned = as_of_date is not None
@@ -440,6 +444,16 @@ class DecisionDeskView(QWidget):
         self.decision_limits_header_button.clicked.connect(self._open_data_limits_drawer)
         self.decision_limits_header_button.hide()
         title_layout.addWidget(self.decision_limits_header_button)
+
+        self.capture_snapshot_btn = QPushButton("更新最新快照")
+        self.capture_snapshot_btn.setObjectName("decisionDeskCaptureSnapshotButton")
+        self.capture_snapshot_btn.setProperty("variant", "secondary")
+        self.capture_snapshot_btn.setToolTip(
+            "依目前資料庫最新行情重新產生並保存今日決策快照，完成後同步更新今日總覽與市場總覽。"
+        )
+        self.capture_snapshot_btn.clicked.connect(self.capture_latest_snapshot)
+        self.capture_snapshot_btn.setVisible(self._capture_snapshot_callback is not None)
+        title_layout.addWidget(self.capture_snapshot_btn)
 
         self.refresh_btn = QPushButton(
             "重新讀取保存決策" if self.snapshot_repository is not None else "更新決策摘要"
@@ -1507,20 +1521,69 @@ class DecisionDeskView(QWidget):
         if self._refresh_pending and not self._closing:
             self._start_refresh_worker()
 
+    def capture_latest_snapshot(self) -> None:
+        """在背景產生並保存最新決策快照，完成後重新載入本頁並通知首頁。"""
+        if self._closing or self._capture_snapshot_callback is None:
+            return
+        if self._capture_worker is not None and self._capture_worker.isRunning():
+            return
+        if not self._historical_date_pinned:
+            self.as_of_date = (
+                _current_taipei_decision_date()
+                if self._clock is None
+                else _current_taipei_decision_date(self._clock)
+            )
+        target_date = self.as_of_date
+        self.capture_snapshot_btn.setEnabled(False)
+        self.capture_snapshot_btn.setText("建立快照中…")
+        self.refresh_btn.setEnabled(False)
+        self.overall_status_label.setText("正在依最新行情建立今日決策快照…")
+        worker = TaskWorker(self._capture_snapshot_callback, target_date)
+        self._capture_worker = worker
+        worker.finished.connect(self._on_capture_snapshot_finished)
+        worker.error.connect(self._on_capture_snapshot_error)
+        worker.cancelled.connect(self._on_capture_snapshot_cancelled)
+        worker.native_thread_finished.connect(worker.deleteLater)
+        worker.native_thread_finished.connect(self._on_refresh_worker_native_thread_finished)
+        worker.start()
+
+    def _release_capture_worker(self) -> None:
+        self._capture_worker = None
+        self.capture_snapshot_btn.setEnabled(True)
+        self.capture_snapshot_btn.setText("更新最新快照")
+        self.refresh_btn.setEnabled(True)
+
+    def _on_capture_snapshot_finished(self, _result: object) -> None:
+        self._release_capture_worker()
+        if self._closing:
+            return
+        self.refresh_snapshot()
+        self.snapshotCaptured.emit()
+
+    def _on_capture_snapshot_error(self, error_message: str) -> None:
+        self._release_capture_worker()
+        if self._closing:
+            return
+        first_line = str(error_message or "建立快照失敗").splitlines()[0]
+        self.overall_status_label.setText(f"建立最新快照失敗：{first_line}")
+
+    def _on_capture_snapshot_cancelled(self) -> None:
+        self._release_capture_worker()
+
     def begin_shutdown(self) -> None:
         """撤銷 pending refresh，避免取消舊 worker 後自動補起新一輪。"""
 
         self._closing = True
         self._refresh_generation += 1
         self._refresh_pending = False
-        worker = self._refresh_worker
-        if worker is not None:
-            try:
-                is_running = bool(worker.isRunning())
-            except RuntimeError:
-                is_running = False
-            if is_running:
-                worker.cancel(cooperative=True, wait=False)
+        for worker in (self._refresh_worker, self._capture_worker):
+            if worker is not None:
+                try:
+                    is_running = bool(worker.isRunning())
+                except RuntimeError:
+                    is_running = False
+                if is_running:
+                    worker.cancel(cooperative=True, wait=False)
 
     def _on_refresh_worker_finished(self, snapshot: DecisionDeskSnapshot, generation: int | None = None, request_date: date | None = None) -> None:
         if generation is not None and generation != self._worker_generation:
@@ -1563,9 +1626,14 @@ class DecisionDeskView(QWidget):
 
     def closeEvent(self, event) -> None:
         self.begin_shutdown()
-        if self._refresh_worker is not None and self._refresh_worker.isRunning():
-            event.ignore()
-            return
+        for worker in (self._refresh_worker, self._capture_worker):
+            if worker is not None:
+                try:
+                    if worker.isRunning():
+                        event.ignore()
+                        return
+                except RuntimeError:
+                    pass
         super().closeEvent(event)
 
     def _set_section_quality(

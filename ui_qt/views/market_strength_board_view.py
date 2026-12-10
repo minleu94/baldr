@@ -8,6 +8,7 @@
 from __future__ import annotations
 
 from datetime import date
+import weakref
 import logging
 import math
 from typing import Any
@@ -536,9 +537,13 @@ class MarketStrengthBoardView(SharedStockResearchMixin, QWidget):
     def closeEvent(self, event) -> None:  # noqa: N802
         self._closing = True
         self._request_id += 1
-        worker = self._worker
-        if worker is not None and worker.isRunning():
-            worker.wait(1000)
+        for worker in tuple(filter(None, (self._worker, *self._retired_workers))):
+            try:
+                if worker.isRunning():
+                    worker.cancel(cooperative=True, wait=False)
+                    worker.wait(500)
+            except RuntimeError:
+                pass
         super().closeEvent(event)
 
     def load_data_if_needed(self) -> None:
@@ -548,6 +553,13 @@ class MarketStrengthBoardView(SharedStockResearchMixin, QWidget):
             self.load_btn.setText("更新排行")
             self._apply_snapshot(self._cache[self._period])
             return
+        active = self._worker
+        if active is not None and getattr(self, "_worker_period", None) == self._period:
+            try:
+                if active.isRunning():
+                    return
+            except RuntimeError:
+                self._worker = None
         self.refresh_board(use_cache=True)
 
     def focus_section(self, key: str) -> None:
@@ -604,24 +616,40 @@ class MarketStrengthBoardView(SharedStockResearchMixin, QWidget):
         self._render_shared_table()
 
         prev = self._worker
-        if prev is not None and prev.isRunning():
-            self._retired_workers.append(prev)
+        if prev is not None:
+            try:
+                if prev.isRunning():
+                    prev.cancel(cooperative=True, wait=False)
+                    self._retired_workers.append(prev)
+                else:
+                    prev.deleteLater()
+            except RuntimeError:
+                pass
         worker = TaskWorker(
             _load_strength_board_snapshot,
             self.screening_service,
             period,
             self._top_n,
         )
+        worker_ref = weakref.ref(worker)
         worker.finished.connect(
-            lambda snap, r=req_id, w=worker, p=period: self._on_loaded(snap, r, w, p)
+            lambda snap, r=req_id, wref=worker_ref, p=period: self._on_loaded(snap, r, wref(), p)
         )
         worker.error.connect(
-            lambda msg, r=req_id, w=worker, p=period: self._on_error(msg, r, w, p)
+            lambda msg, r=req_id, wref=worker_ref, p=period: self._on_error(msg, r, wref(), p)
         )
+        worker.cancelled.connect(
+            lambda wref=worker_ref: self._retire_worker(wref())
+        )
+        worker.native_thread_finished.connect(
+            lambda wref=worker_ref: self._retire_worker(wref())
+        )
+        worker.native_thread_finished.connect(worker.deleteLater)
         self._worker = worker
+        self._worker_period = period
         worker.start()
 
-    def _on_loaded(self, snap: StrengthBoardSnapshotDTO, req_id: int, worker: TaskWorker, period: str | None = None) -> None:
+    def _on_loaded(self, snap: StrengthBoardSnapshotDTO, req_id: int, worker: TaskWorker | None, period: str | None = None) -> None:
         self._retire_worker(worker)
         if self._closing or req_id != self._request_id or (period is not None and period != self._period):
             return
@@ -633,7 +661,7 @@ class MarketStrengthBoardView(SharedStockResearchMixin, QWidget):
         self.load_btn.setText("更新排行")
         self._apply_snapshot(snap)
 
-    def _on_error(self, msg: str, req_id: int, worker: TaskWorker, period: str | None = None) -> None:
+    def _on_error(self, msg: str, req_id: int, worker: TaskWorker | None, period: str | None = None) -> None:
         self._retire_worker(worker)
         if self._closing or req_id != self._request_id or (period is not None and period != self._period):
             return
@@ -641,11 +669,14 @@ class MarketStrengthBoardView(SharedStockResearchMixin, QWidget):
         self.load_btn.setText("重試載入")
         self.status_badge.setText(f"載入失敗：{msg}")
 
-    def _retire_worker(self, worker: TaskWorker) -> None:
+    def _retire_worker(self, worker: TaskWorker | None) -> None:
+        if worker is None:
+            return
         if worker in self._retired_workers:
             self._retired_workers.remove(worker)
         if self._worker is worker:
             self._worker = None
+            self._worker_period = None
 
     def _show_empty_state(self) -> None:
         for card in self.podium_cards.values():

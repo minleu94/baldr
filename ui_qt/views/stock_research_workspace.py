@@ -7,8 +7,8 @@ from dataclasses import dataclass
 
 from PySide6.QtCore import QSize, Signal, Qt, QSignalBlocker
 from PySide6.QtWidgets import (
-    QBoxLayout, QButtonGroup, QComboBox, QGroupBox, QHBoxLayout, QLabel, QPushButton,
-    QScrollArea, QSizePolicy, QStackedWidget, QTabWidget, QVBoxLayout, QWidget,
+    QBoxLayout, QButtonGroup, QComboBox, QFrame, QGroupBox, QHBoxLayout, QLabel, QLineEdit,
+    QPushButton, QScrollArea, QSizePolicy, QStackedWidget, QTabWidget, QVBoxLayout, QWidget,
 )
 
 from app_module.decision_continuity_controller import DecisionContinuityController
@@ -58,6 +58,8 @@ class StockResearchWorkspace(QWidget):
     prepareBacktestRequested = Signal(object)
     latestResearchRequested = Signal(object)
     currentQuoteRequested = Signal(object)
+    quickStockSelected = Signal(str)
+    quickSearchRequested = Signal(str)
 
     def __init__(
         self,
@@ -216,6 +218,36 @@ class StockResearchWorkspace(QWidget):
         self.workspace_header_layout.addLayout(title_layout, 1)
         self.workspace_header_layout.addWidget(self.product_action_row, 0)
         layout.addWidget(self.workspace_header)
+
+        # 精簡個股快速切換列（輸入代號或一鍵點選最近／自選膠囊）
+        self.quick_switch_bar = QFrame(self)
+        self.quick_switch_bar.setObjectName("stockResearchQuickSwitchBar")
+        self.quick_switch_bar.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+        self.quick_switch_bar.setStyleSheet(
+            f"QFrame#stockResearchQuickSwitchBar {{ background: {MIDNIGHT_ANALYST.surface_2}; "
+            f"border: 1px solid {MIDNIGHT_ANALYST.border}; border-radius: 6px; }}"
+        )
+        qs_layout = QHBoxLayout(self.quick_switch_bar)
+        qs_layout.setContentsMargins(8, 4, 8, 4)
+        qs_layout.setSpacing(6)
+        self.quick_switch_input = QLineEdit(self.quick_switch_bar)
+        self.quick_switch_input.setObjectName("stockResearchQuickSwitchInput")
+        self.quick_switch_input.setPlaceholderText("代號快切 (Enter)")
+        self.quick_switch_input.setMaximumWidth(140)
+        self.quick_switch_input.setStyleSheet(
+            f"QLineEdit {{ padding: 2px 8px; font-size: 8.5pt; border-radius: 10px; "
+            f"background: {MIDNIGHT_ANALYST.surface_1}; border: 1px solid {MIDNIGHT_ANALYST.border}; "
+            f"color: {MIDNIGHT_ANALYST.text_primary}; }}"
+        )
+        self.quick_switch_input.returnPressed.connect(self._on_quick_switch_submit)
+        qs_layout.addWidget(self.quick_switch_input)
+        self._quick_switch_chips_host = QWidget(self.quick_switch_bar)
+        self._quick_switch_chips_layout = QHBoxLayout(self._quick_switch_chips_host)
+        self._quick_switch_chips_layout.setContentsMargins(0, 0, 0, 0)
+        self._quick_switch_chips_layout.setSpacing(5)
+        qs_layout.addWidget(self._quick_switch_chips_host, 1)
+        layout.addWidget(self.quick_switch_bar)
+        self.set_quick_switch_entries((), ())
         self.content_stack = QStackedWidget(self)
         self.content_stack.currentChanged.connect(self._sync_product_action_state)
         self.general_report_page = QWidget(self.content_stack)
@@ -1129,3 +1161,70 @@ class StockResearchWorkspace(QWidget):
             self.report_notes_widget.shutdown()
             notes_ready = notes_ready and not self.report_notes_widget.is_busy()
         return report_ready and journey_ready and notes_ready
+
+    def set_quick_switch_entries(
+        self,
+        recent_entries: Sequence[tuple[str, str, str] | tuple[str, str]],
+        watchlist_entries: Sequence[tuple[str, str]],
+    ) -> None:
+        """更新頂部精簡快速切換膠囊（優先最近查詢，其次自選，不足時補常用標的）。"""
+        layout = self._quick_switch_chips_layout
+        while layout.count():
+            item = layout.takeAt(0)
+            widget = item.widget()
+            if widget is not None:
+                widget.hide()
+                widget.deleteLater()
+
+        chips: list[tuple[str, str]] = []
+        seen: set[str] = set()
+        for entry in recent_entries:
+            code = str(entry[0]).strip() if len(entry) > 0 else ""
+            name = str(entry[1]).strip() if len(entry) > 1 else ""
+            if code and code not in seen:
+                seen.add(code)
+                chips.append((code, name))
+            if len(chips) >= 4:
+                break
+        for code, name in watchlist_entries:
+            c = str(code).strip()
+            n = str(name).strip()
+            if c and c not in seen:
+                seen.add(c)
+                chips.append((c, n))
+            if len(chips) >= 8:
+                break
+        if len(chips) < 5:
+            for c, n in (("2330", "台積電"), ("0050", "台灣50"), ("2317", "鴻海"), ("2454", "聯發科"), ("2881", "富邦金")):
+                if c not in seen:
+                    seen.add(c)
+                    chips.append((c, n))
+                if len(chips) >= 6:
+                    break
+
+        chip_style = (
+            f"QPushButton {{ background: {MIDNIGHT_ANALYST.surface_3}; "
+            f"color: {MIDNIGHT_ANALYST.text_secondary}; "
+            f"border: 1px solid {MIDNIGHT_ANALYST.border}; border-radius: 10px; "
+            f"padding: 2px 8px; font-size: 8.2pt; font-weight: 600; }}"
+            f"QPushButton:hover {{ color: {MIDNIGHT_ANALYST.text_primary}; "
+            f"border-color: {MIDNIGHT_ANALYST.accent}; }}"
+        )
+        for code, name in chips:
+            label = f"{code} {name}".strip() if name and name != code else code
+            btn = QPushButton(label, self._quick_switch_chips_host)
+            btn.setStyleSheet(chip_style)
+            btn.setToolTip(f"切換至 {label}")
+            btn.clicked.connect(lambda _checked=False, c=code: self.quickStockSelected.emit(c))
+            layout.addWidget(btn)
+        layout.addStretch(1)
+
+    def _on_quick_switch_submit(self) -> None:
+        text = self.quick_switch_input.text().strip()
+        if not text:
+            return
+        self.quick_switch_input.clear()
+        if text.isascii() and text.isdigit() and 4 <= len(text) <= 6:
+            self.quickStockSelected.emit(text)
+        else:
+            self.quickSearchRequested.emit(text)

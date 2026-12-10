@@ -448,9 +448,11 @@ class EvidenceOperationsHistoryView(QWidget):
                 sidecar_path=sidecar_path,
             )
             worker.finished.connect(self._on_candidate_history_saved)
+            worker.native_thread_finished.connect(worker.deleteLater)
             worker.error.connect(self._on_candidate_history_save_error)
             worker.finished.connect(lambda _result, item=worker: self._release_worker(item))
             worker.error.connect(lambda _message, item=worker: self._release_worker(item))
+            worker.native_thread_finished.connect(worker.deleteLater)
             self._workers.append(worker)
             worker.start()
             return
@@ -609,6 +611,7 @@ class EvidenceOperationsHistoryView(QWidget):
             worker.error.connect(lambda message, rid=request_id: self._on_dashboard_error(message, rid))
             worker.finished.connect(lambda _result, item=worker: self._release_worker(item))
             worker.error.connect(lambda _message, item=worker: self._release_worker(item))
+            worker.native_thread_finished.connect(worker.deleteLater)
             self._workers.append(worker)
             worker.start()
             return

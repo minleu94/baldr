@@ -237,6 +237,7 @@ class ForwardPerformanceView(QWidget):
             worker.error.connect(lambda message, rid=request_id: self._on_dashboard_error(message, rid))
             worker.finished.connect(lambda _result, item=worker: self._workers.remove(item) if item in self._workers else None)
             worker.error.connect(lambda _message, item=worker: self._workers.remove(item) if item in self._workers else None)
+            worker.native_thread_finished.connect(worker.deleteLater)
             self._workers.append(worker)
             worker.start()
             return

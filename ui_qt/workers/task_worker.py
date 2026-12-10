@@ -242,6 +242,11 @@ class _ManagedTaskThread(QThread):
         _MANAGED_TASK_WORKERS.discard(self)
         if self._delete_later_requested:
             self._delete_later_requested = False
+            # 釋放任務閉包與參數參考，避免已請求 deleteLater 的 worker 與 UI 物件形成參考循環。
+            if hasattr(self, "args"):
+                self.args = ()
+            if hasattr(self, "kwargs"):
+                self.kwargs = {}
             super().deleteLater()
         _LIVE_TASK_WORKERS.discard(self)
 

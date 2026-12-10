@@ -126,6 +126,7 @@ class ScheduledEvidenceStatusView(QWidget):
             worker.error.connect(self._on_status_error)
             worker.finished.connect(self._release_worker_after_finished)
             worker.error.connect(self._release_worker_after_error)
+            worker.native_thread_finished.connect(worker.deleteLater)
             worker.start()
             return
         try:

@@ -58,10 +58,10 @@ Portfolio sizing／風險預算是以手動紀錄為輸入的可選進階分析�
 | Advice 證據／作者欄位不完整 | 可提供建議但判讀依據或限制資訊不足 | Gate 1 完整度 | 逐列呈現 action、Why、Why Not、Risk、Evidence、資料日期與可成交性；來源缺件可拒絕／降級，作者論點等缺漏保留未知並提示，不得因此隱藏 Advice |
 | 手動紀錄上的 Portfolio Coach 尚未成立 | 有手動持倉時尚不能提供經 policy 與 evidence 驗證的配置／再平衡輔助 | 可選 Gate 4：配置政策、sizing、成本後 evidence | 以手動紀錄為明確輸入，建立版本化 risk budget、rebalance bands 與 candidate sizing，使用 paper portfolio 做成本後比較；缺少此能力不阻擋核心策略建議 |
 | Evidence operating loop 仍偏 read-only / dry-run | 無法持續驗證與修正 | Gate 2 | 形成 weekly review、action item、append-only evidence、backup/rollback/recovery 的真實節奏 |
-| P0 資料未正式接受 | 回測與持倉可信度受限 | Gate 3 | 每個來源通過 available-date、quality、license、missing 與 shadow acceptance Gate |
+| P0 資料未正式接受 | 回測與持倉可信度受限 | Gate 3 | 逐來源核對 available-date、quality、license、missing 與 shadow 證據，記錄接受、限制、拒絕或延後及其可用範圍 |
 | Signal / Gate / Alert 未做淘汰決策 | 系統只增不減、噪音累積 | Gate 5 | 有保留／限制／降權／退休決議與 evidence |
 | Position Health / Exit 只具局部監控 | 無法以 thesis 管理部位 | Gate 6 | 狀態機、entry thesis、invalidation、time stop、relative deterioration 與 exit evidence 可用 |
-| ML 只有 readiness | 容易提前黑箱化 | Gate 7 | 只在 rule baseline 可判讀後進 shadow，通過校準、漂移與 promotion review 才能影響正式決策 |
+| ML 仍在研究與取證準備 | 正式增益及風險證據不足 | Gate 7 | 依 Gate 5 的 baseline 與啟動決議進正式 Shadow 取證。正式影響另須通過校準、漂移與 promotion review |
 
 ## 3. 方案取捨與採用決策
 
@@ -337,14 +337,13 @@ Expected Return 不可靠時，不得過早使用 unconstrained mean-variance；
 
 必須具備 Feature Registry、Label Registry、Dataset Fingerprint、Purged / Embargo Split、Model Registry、Calibration Report、Feature Importance、Drift Monitor、Shadow Prediction Storage、Champion / Challenger、Promotion Gate 與 Rollback。
 
-Gate 通過前，ML 不得修改正式推薦、Portfolio Advice、Strategy Lifecycle、scheduler、參數或交易。
+正式推薦與 Portfolio Advice 的 ML 影響各依具名用途獨立通過 promotion 與 rollback 審查，核准前正式 ML 權重為零。研究與正式 Shadow 只產出各自的證據，禁止改寫 Strategy Lifecycle、正式排程、正式參數及交易。
 
 Owner 已選擇以 prospective-only 的受治理模擬持倉建立後續 Formal clock：它固定 `real_money=false`、`broker_execution=false`，只計 clock 啟動後真實經過的交易日，不能把既有測試持倉、research ledger、replay 或 `2014–2026` Direct／OOC 回填成 Formal。歷史資料繼續服務研究與比較；既有 model 只能作 frozen research-trained challenger，training cutoff、model、calibration 與 evaluation policy 必須在 activation 前凍結，同一 clock 不得以已消費的 Formal OOS 日期重訓。Prospective PIT 仍須來源、授權、publication／available time 與 canonical hash lineage。詳細工程順序由 [Prospective Formal Simulated Portfolio Execution Plan](../06_qa/PROSPECTIVE_FORMAL_SIMULATED_PORTFOLIO_EXECUTION_PLAN_2026_08_14.md) 管理；此選擇不降低 calibration、class coverage、shadow maturity、promotion authority 或 rollback 門檻。
 
 ### 12.3 候選實驗：異質工作流競技場與動態路由（Candidate Specification）
 
-詳細實驗規範見 [RESEARCH_ML_WORKFLOW_ROUTING_ARENA_SPECIFICATION.md](../01_architecture/RESEARCH_ML_WORKFLOW_ROUTING_ARENA_SPECIFICATION.md)。
-該候選方案探討「非單一通用模型」的體制切換與多階段工作流競技場（Workflow Arena），透過統一輸入/輸出契約、巢狀時間序列防過擬合（Nested Walk-Forward with OOF Cross-Fitting）以及市場環境分層記分板，評估在不同市場情境下動態路由（Dynamic Routing）與模型混用之超額效益。此方案屬 Gate 7 條件式研究準備，未通過治理審查前維持 shadow-only，不直接影響正式決策。
+競技場用同一輸入／輸出契約、巢狀 walk-forward、OOF cross-fitting 與分盤勢記分板，研究動態路由與模型混用的效益。隔離的離線比較及前瞻收據依研究資格管理。可把來源缺口、Paper 結算方法、規則基線假說及風險衡量帶入 Gate 3–6 的設計。產品基線、訊號裁決與 Gate 7 正式取證，分別依其工程條件及合格證據審查。[競技場研究規格](../01_architecture/RESEARCH_ML_WORKFLOW_ROUTING_ARENA_SPECIFICATION.md) · [Gate 7 取證條件](ROADMAP_6M_ENGINEERING.md#11-gate-7ml-shadow-layer條件式)
 
 ## 13. 輔助工具 Roadmap
 
@@ -363,7 +362,7 @@ Owner 已選擇以 prospective-only 的受治理模擬持倉建立後續 Formal 
 
 ## 15. 六個月產品 Gate
 
-此表維護產品問題、能力、產品證據與安全邊界。各 Gate 的工程交付、測試、依賴及 Exit Criteria 只在 [6M Engineering Roadmap](ROADMAP_6M_ENGINEERING.md) 定義。Month 1–6 是依賴排序，不是日曆承諾；Gate 7 只有在 Gate 5 具備可判讀 baseline 時才可啟動 shadow experiment。V2.1 以後的成熟度不與此處 Gate 一對一換算，依 [長期版本路線圖](VERSION_ROADMAP_V2_1_TO_V4_0.md) 判讀。
+此表維護產品問題、能力、產品證據與安全邊界。各 Gate 的工程交付、測試、依賴及 Exit Criteria 見 [6M Engineering Roadmap](ROADMAP_6M_ENGINEERING.md)。Month 1–6 是依賴排序。Gate 7 正式 Shadow 取證依 Gate 5 決議及具名用途的前置條件啟動。V2.1 以後的成熟度依 [長期版本路線圖](VERSION_ROADMAP_V2_1_TO_V4_0.md) 判讀。
 
 | Gate | 產品問題與能力 | 產品證據／退出條件 | 產品邊界 | 工程規格 |
 |---|---|---|---|---|
@@ -371,10 +370,10 @@ Owner 已選擇以 prospective-only 的受治理模擬持倉建立後續 Formal 
 | 1 | 今天研究誰、能否新增部位、配置多少？建立 Guided／Professional 共核的 Advice 契約。 | 建議完整、可拒絕、可解釋、可追溯，並可進 read-only／paper dry-run。 | 不下單、不以分數直接當成買進建議。 | [6M Gate 1](ROADMAP_6M_ENGINEERING.md#5-gate-1daily-usable-advice-product) |
 | 2 | 建議與警示能否持續比較與改善？建立人工 review 及 append-only evidence loop。 | 真實 review period、操作日 evidence、備份與 recovery 可重複。 | Replay 不代替 forward；不自動改策略或交易。 | [6M Gate 2](ROADMAP_6M_ENGINEERING.md#6-gate-2real-evidence-operating-loop) |
 | 3 | 決策是否使用當時可得、可授權的 P0 資料？ | 每個來源逐一接受、限制、拒絕或延後，且保留證據。 | Candidate 未接受前不進 formal decision layer。 | [6M Gate 3](ROADMAP_6M_ENGINEERING.md#7-gate-3p0-data-integration) |
-| 4 | 資金如何在風險、流動性與成本限制下配置？建立 Portfolio Coach 與 paper 比較。 | target／current／gap 可追溯；paper outcome 與 Equal Weight 同條件比較。 | 不接 broker、不把 optimizer 可行解視為可交易。 | [6M Gate 4](ROADMAP_6M_ENGINEERING.md#8-gate-4portfolio-coach-v1) |
+| 4 | 資金如何在風險、流動性與成本限制下配置？先備好共用 Policy 與 Paper 證據，再按手動持倉需求延伸 Portfolio Coach。 | Paper outcome 與 Equal Weight 同條件比較。完整 Coach 另驗 target／current／gap 與可成交性。 | Paper 採有交易限制及成本的模擬成交，broker execution 關閉。 | [6M Gate 4](ROADMAP_6M_ENGINEERING.md#8-gate-4portfolio-coach-v1) |
 | 5 | 哪些 signal、gate、alert 或 Profile 有可重複的貢獻？建立 ablation 與 pruning 決議。 | 有樣本、OOS／forward／paper 對照，結果可為 retain、restrict、downweight、retire 或 inconclusive。 | 不以單次最佳參數或 dashboard 判定有效。 | [6M Gate 5](ROADMAP_6M_ENGINEERING.md#9-gate-5signal-effectiveness-pruning) |
 | 6 | 持倉何時維持、加碼、減碼或退出？建立 thesis-based Health／Exit。 | State transition、reason 與 outcome 可解釋、可追溯、可人工覆核。 | 不自動平倉，不以單一停損或分數定義完整 Exit。 | [6M Gate 6](ROADMAP_6M_ENGINEERING.md#10-gate-6position-health-exit-engine-v1) |
-| 7 | ML 是否能在可判讀 rule baseline 上提供增益？建立條件式 challenger shadow。 | Purged OOS、校準、淨效用、drift 與 rollback 都可審查。 | Readiness 不等於啟動許可或 production promotion。 | [條件式 6M Gate 7](ROADMAP_6M_ENGINEERING.md#11-gate-7ml-shadow-layer條件式) |
+| 7 | ML 是否能在可判讀 rule baseline 上提供增益？依 Gate 5 決議進正式 challenger Shadow 取證。 | 具名用途有合格的 prospective 證據、purged OOS、校準、淨效用、drift 與 rollback。 | 研究候選及 readiness 各依原資格保存。正式影響另須獨立核准。 | [條件式 6M Gate 7](ROADMAP_6M_ENGINEERING.md#11-gate-7ml-shadow-layer條件式) |
 
 ## 16. 投資有效性指標與產品決策
 
@@ -489,7 +488,7 @@ Owner 已選擇以 prospective-only 的受治理模擬持倉建立後續 Formal 
 2. **手動交易紀錄／Paper CSV**：使用者手動維護持倉與交易紀錄；Paper 成交可使用既有 `paper-trade-import.v1` 完整 fill 欄位與可核對別名，預覽檢查檔案 hash 及全部列，明確確認後才 append 到 Paper Trade Ledger。券商原生 CSV adapter 不在目前產品範圍內；不連接真實帳戶／券商 API，也不送委託。
 3. **Gate 2 evidence write-mode scheduler**：不以日期自動啟用。須先滿足至少 3 個真實 weekly review period、3 個真實操作日 evidence record，完成 backup／restore 與 disable-first recovery rehearsal，再以明確 approval artifact 啟用；在此之前保持 disabled／dry-run。
 4. **P0 資料來源成本**：先採可取得且可核驗的官方來源。未接受來源只進 diagnostics／shadow，不能進 formal decision layer；不採購付費資料。若官方來源留下 Gate 缺口，先列出欄位、覆蓋與報價，再另作具體預算決策。
-5. **ML 正式影響**：ML challenger 只可在 Gate 7 前置條件滿足後進 shadow；正式排序影響須 Gate 7 全部 promotion 證據、rollback 與獨立 approval artifact 齊備。這不授權自動交易。
+5. **ML 正式影響**：Gate 5 判定可啟動並滿足 Gate 7 前置條件後，具名 challenger 方可開始正式 Shadow 取證。正式排序或配置影響另須完整 promotion 證據、rollback 與獨立 approval artifact。隔離競技場收據沿各自的研究契約保存。
 
 其餘未明示事項仍採保守 fail-closed。以上決策可供工程按順序推進，不代替來源授權、PIT／品質證據、成熟樣本或正式排程收據。
 

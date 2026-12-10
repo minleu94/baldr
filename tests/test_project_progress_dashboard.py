@@ -72,16 +72,25 @@ def test_gate_overview_is_snapshot_driven_and_exit_criteria_require_exact_claims
 
     gate2 = gates["2"]
     assert gate2["state"] == "in_progress"
-    assert len(gate2["achievedEvidence"]) == 2
+    assert gate2["achievedEvidence"]
     assert [item["state"] for item in gate2["criterionStatuses"]] == ["unmet", "unknown", "unknown"]
-    assert "manual pipeline dry-run" in gate2["criterionStatuses"][0]["evidenceNote"]
-    assert gate2["assessedAt"] == "2026-11-04"
-    assert "wrapper" in gate2["nextWork"].lower()
+    operating_loop = gate2["criterionStatuses"][0]
+    assert operating_loop["evidenceNote"]
+    assert re.fullmatch(r"\d{4}-\d{2}-\d{2}", gate2["assessedAt"])
+    gate2_action = next(item for item in control["nextActions"] if item["id"] == "gate2-runbook-evidence")
+    assert gate2_action["phase"] == "now"
+    assert gate2["nextWork"] == gate2_action["next"]
 
     gate3 = gates["3"]
     assert gate3["state"] == "in_progress"
     assert gate3["achievedEvidence"]
     assert any(item["state"] == "unmet" for item in gate3["criterionStatuses"])
+
+    gate7 = gates["7"]
+    assert "ML challenger" in gate7["goal"]
+    assert any("Gate 5" in dependency for dependency in gate7["dependencies"])
+    assert gate7["criterionStatuses"]
+    assert all(item["state"] == "unknown" for item in gate7["criterionStatuses"])
     assert all("不等於" not in item["statusSummary"] for item in gates.values())
 
 

@@ -1,12 +1,12 @@
 # QA 證據導覽
 
-- [Gate 2 三週覆盤簽核更正與風險提示邊界（2026-12-09）](GATE2_WEEKLY_SIGNOFF_AND_RISK_PROMPT_20261209.md)：記錄 Owner 授權三週 `coverage_only` 覆盤存檔與每日 Evidence 15 交易日 `exit 2` 的覆審更正，以及 `sector_rotation` 移出風險提示總品質連坐的驗證與未驗證界線。
-- [Gate 3 六類 P0 來源狀態與公司行動／交易限制接線評估（2026-12-09）](GATE3_P0_SOURCE_STATUS_LEDGER_20261209.md)：整理 13 個 source ID 的單次 probe、正式庫唯讀盤點、現有官方 parser／fixture、最小 candidate-only credibility 接線，以及輸出目錄與 bounded QA 阻塞。
+- Gate 2 三週簽核皆為 `coverage_only`。12/09 台北的自然 Evidence 乾跑讀回 `exit 0`／`degraded`。同份收據記錄前期 15 個交易日 `exit 2` 與風險提示驗證。[Gate 2 週簽核與乾跑收據](GATE2_WEEKLY_SIGNOFF_AND_RISK_PROMPT_20261209.md)
+- Gate 3 已記錄六類 P0 研究用途裁決、13 個 source ID 的候選投影，以及公司行動／交易限制的隔離可信度接線和補測。[Gate 3 P0 來源狀態清冊](GATE3_P0_SOURCE_STATUS_LEDGER_20261209.md)
 - [Gate 2 唯讀週摘要（2026-12-08）](GATE2_WEEKLY_READONLY_REVIEW_20261208.md)：每週自動彙整接線、真實原件隔離預覽、測試與尚待自然驗證的界線。
 - [Gate 2–7 現況與缺口核對（2026-12-08 收據）](GATE_2_TO_7_STATUS_AUDIT_20261208.md)：區分實際收據中的阻擋、研究候選、未逐項核實的條件與後續依賴；包含 Gate 2／6 當日 Evidence 讀回。
 - [富邦即時看盤 QA（2026-12-08）](BALDR_FUBON_REALTIME_WATCH_20261208.md)：盤後唯讀連線、訂閱切換、離屏圖表與合成負載的限定證據。
 
-- [多天期策略結構實證（H5/10/20 vs H120/180/240/360）與綜合選股／ML Shadow 雙軌設計備忘（2026-12-07）](ML_ARENA_MULTI_HORIZON_H180_H360_STUDY_20261207.md)：於 Colab 以 6 份固定 SHA-256 資產完成跨天期 Purged Walk-Forward 實驗（OOF 2022–2024，扣 30bp 對比 TWSE TRI）；證實中長線季報基本面、低波動與配息率占比大幅躍升，短線模型長抱與長天期硬訓樹模型均落後，並整理「Horizon-First＋盤勢感知」綜合選股設計與雙軌 ML Shadow 評估標準草案（`candidate_only`、`formal_pit=false`、`promotion_eligible=false`）。
+- H180／H360 等多天期比較保留為探索診斷。更正決策母體、等權基準與完整成本後，再重驗中長線規則及按天期／盤勢分流的假說。[多天期研究更正與重驗條件](ML_ARENA_MULTI_HORIZON_H180_H360_STUDY_20261207.md#horizon-evidence-correction)
 - [舊 H5 重訓退役評估與 E17（151–300 中型池）最小探路規劃（2026-11-30）](ML_ARENA_H5_RETIREMENT_AND_E17_SCOUT_PLAN_20261130.md)：建議將 `colab-legacy-ml-20261120` 舊 H5 與多週期重訓計畫直接歸檔退役，並為 E17（Rank 151–300）定義 A0 跑穩後再執行的單次最小探路與止損準則。
 - [非 ML 公開資料補齊與更新鏈修復 QA（2026-11-17–18）](NON_ML_PUBLIC_DATA_COMPLETION_QA_20261118.md)：修復 `OfficialTradingCalendar` 年底跨年 RWD 回退、`revision_custody_relocation.py` 未固定備份檔缺席保護與 `StockResearchReportReadService` TDCC 覆寫問題；透過正常 `UpdateService` 鏈補齊 `daily_prices`、`technical_indicators`、`market_indices`、`industry_indices`、`broker_flows` 至 `2026-11-17`，並正式入庫 `institutional_flows`、`credit_transactions`（至 `11/17`）、`tdcc_shareholding`（10 週至 `11/13`）與 `2026-Q3` MOPS 現況觀測，完成 1,009 檔 2024 技指全範圍影子驗證。
 - [ML 競技場既有執行紀錄對照（2026-11-15）](ML_ARENA_RUN_EVIDENCE_RECONCILIATION_20261115.md)：區分合成示範及 E0–E3、路由、更新頻率的已保存研究報告；列私有同步原件 hash、PIT／標籤／holdout／權利界線，未重算結果。

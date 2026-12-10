@@ -1,7 +1,7 @@
 # baldr 未來六個月工程 Roadmap
 > **本頁權責**：工程 Gate、依賴、交付物、驗證及 Exit Criteria。產品問題與產品接受界線見 [PRODUCT_ROADMAP_POST_REFACTOR.md](PRODUCT_ROADMAP_POST_REFACTOR.md)。
 > **狀態判讀**：Gate 進度與目前優先事項只看 [PROJECT_SNAPSHOT.md](PROJECT_SNAPSHOT.md) 及最新適用的具名 QA 收據；本頁不記錄逐輪完成度。
-> **時間語意**：Month 1–6 是依賴排序的相對月份，沒有指定起始日，不可換算成日曆進度。Gate 7 只有在 Gate 5 形成可判讀 baseline 時才啟動 shadow experiment，也不承諾 production ML。
+> **時間語意**：Month 1–6 是依賴排序的相對月份。Gate 7 有獨立的正式取證前置條件，見下方 [Gate 7](#11-gate-7ml-shadow-layer條件式)。
 > **歷史追溯**：日期化工程狀態見[歷史流水帳](../09_archive/ROADMAP_6M_ENGINEERING_STATUS_HISTORY_20260712_TO_20260917.md)，Gate 3／4 的 2026-08 觀測見[補充歷史紀錄](../09_archive/ROADMAP_6M_GATE_STATUS_HISTORY_20260826_TO_20260828.md)。歷史收據不取代本頁 Gate 定義或 Snapshot。
 
 
@@ -19,9 +19,9 @@ Gate 0 Safe Refactor Closeout
 → Gate 6 Position Health & Exit v1
 ```
 
-Gate 4 Portfolio Coach 是以使用者手動持倉紀錄為輸入的可選延伸，不是日常策略 Advice 的依賴或完成條件。富邦行情授權供即時觀察使用，持倉資料沿使用者手動紀錄；沒有手動持倉時，Gate 1 仍須能提供帳戶無關的策略建議。
+Gate 4 先交付 Gate 5／6 共用的 Policy 與 Paper 比較證據。完整 Portfolio Coach 是以使用者手動持倉紀錄為輸入的可選延伸。富邦行情授權供即時觀察使用，持倉資料沿使用者手動紀錄。Gate 1 繼續提供帳戶無關的策略建議。
 
-Gate 7 ML Shadow Layer 只作條件式後續：若 Gate 5 在第六個月以前具備可判讀 baseline，才可建立 shadow experiment；它不是六個月必須上 production 的承諾。
+Gate 7 是條件式後續。到 Month 6 依 Gate 5 的 baseline 與啟動決議判定能否開始正式 Shadow 取證。現行隔離競技場研究的用途及採用界線見 [Gate 7](#11-gate-7ml-shadow-layer條件式)。
 
 ## 2. 已有工程底座與不得誤讀的邊界
 
@@ -40,16 +40,16 @@ Gate 7 ML Shadow Layer 只作條件式後續：若 Gate 5 在第六個月以前�
 
 Month 1–6 是依 Gate 依賴排列的相對月份，目前沒有指定日曆起始日；不要從月份標籤推斷現行進度。當前狀態與優先事項只看 [PROJECT_SNAPSHOT.md](PROJECT_SNAPSHOT.md)，本表用來確認 Gate 的計畫順序與預期交付。
 
-跨月 Gate 可重疊研究與設計，但前一 Gate 的正式 Exit Criteria 未通過時，不得把後一 Gate 能力接進 Guided Mode 或 formal decision layer。
+Gate 2 的真實營運取證優先使用共用排程、資料源及驗證時間。等待實際交易日與覆盤時，可先做 Gate 3 的逐來源清冊、Gate 4 的隔離 Paper 規格、Gate 5–7 的比較與取證設計，也可照原範圍保存競技場研究收據。後續能力接入 Guided Mode 或 formal decision layer 前，須滿足其正式上游依賴與 Exit Criteria。例行研究會擠占 Gate 2 時，將待辦留在 [Snapshot 下一步工程優先序](PROJECT_SNAPSHOT.md#current-gate-worklist)。
 
 | 月份 | 主要 Gate | 交付結果 |
 |---|---|---|
 | Month 1 | Gate 0 + Gate 1 Contract | 關閉安全重構；凍結策略 Advice / Mode 契約與 golden baseline。 |
 | Month 2 | Gate 1 + Gate 2 | 建立每日 Advice read model 與真實 evidence review / action-item 節奏。 |
 | Month 3 | Gate 2 + Gate 3 | 受批准的 evidence write-mode 與 P0 source diagnostics / shadow acceptance。 |
-| Month 4 | Gate 4（可選延伸） | 有手動持倉紀錄時提供 Portfolio Coach v1、Equal Weight benchmark、paper portfolio、execution feasibility。 |
+| Month 4 | Gate 4 共用證據與可選延伸 | 先做 Policy、Equal Weight、Paper 與成交可行性對照。有手動持倉紀錄時可延伸 Portfolio Coach v1。 |
 | Month 5 | Gate 5 | Score / signal / gate / alert effectiveness、ablation、pruning / retirement 決議。 |
-| Month 6 | Gate 6；Gate 7 conditional | Position Health / Exit v1；只有 Gate 5 可判讀時才開 ML shadow。 |
+| Month 6 | Gate 6；Gate 7 conditional | Position Health / Exit v1。Gate 7 依 Gate 5 的決議及自身前置條件決定是否開始正式 Shadow 取證。 |
 
 ## 4. Gate 0：Safe Refactor Closeout
 
@@ -243,6 +243,8 @@ Recommendation、Portfolio Advice、Alert 與 Exit 是否被持續、可比較�
 - 接受、限制、拒絕或延後決議。
 - 正式 downstream eligibility 由人工核准。
 
+清冊逐來源登記版本、觀察範圍、用途、資格與剩餘缺口。具證據的限制、拒絕與延後皆是有效裁決。正式產品使用限於已接受的具名用途與版本，含限定範圍的接受。研究用途的限制或保留決議只授予該範圍的研究資格。
+
 ### Exit Criteria
 
 - 每個 P0 source 有可稽核狀態，不再只有「planned / ready」模糊語彙。
@@ -257,7 +259,7 @@ Recommendation、Portfolio Advice、Alert 與 Exit 是否被持續、可比較�
 
 ## 8. Gate 4：Portfolio Coach v1
 
-此 Gate 是以使用者手動持倉紀錄為輸入的可選延伸，不是核心策略 Advice 的前置條件。
+共用交付為版本化的 Portfolio Policy、成交可行性、Equal Weight 與可重現的 Paper ledger／outcomes，供 Gate 5 成本後比較與 Gate 6 部位規則驗證。使用者持倉的 target／current／gap、再平衡建議及完整 Portfolio Coach 屬可選延伸。若要宣告整個 Gate 4 通過，仍依下方完整 Exit Criteria 驗收。
 
 ### Investment Question
 
@@ -266,7 +268,7 @@ Recommendation、Portfolio Advice、Alert 與 Exit 是否被持續、可比較�
 ### Dependencies
 
 - Gate 1 Strategy Advice；此 Gate 不回頭阻擋或改寫帳戶無關的策略 Advice。
-- Gate 3 accepted / explicitly limited data。
+- Gate 3 已接受且適用於該用途的資料，含有明確範圍的接受。未接受來源只用於隔離研究。
 - current positions / cash / prices / liquidity / execution assumptions。
 
 ### Engineering Deliverables
@@ -289,7 +291,7 @@ Recommendation、Portfolio Advice、Alert 與 Exit 是否被持續、可比較�
 
 ### Evidence Gate
 
-- 所有 sizing 與 Equal Weight 使用相同 universe / period / cost / constraints 比較。
+- 所有 sizing 與 Equal Weight 使用相同的決策日、當時合格的 universe、期間、成本與成交限制比較。
 - OOS / forward / paper 層評估成本後 return、drawdown、CVaR、turnover、concentration、exposure stability。
 - 若 candidate method 無穩定增益，正式 policy 保持 Equal Weight 或更簡單方法。
 
@@ -316,7 +318,7 @@ TotalScore、component、gate、alert 與 Profile 中，哪些真正有貢獻，
 ### Dependencies
 
 - Gate 2 真實 evidence cadence。
-- Gate 4 paper / Portfolio outcomes。
+- Gate 4 共用的 Equal Weight、Paper outcomes 與成交／成本規格。
 - frozen Experiment Contract、metric definitions、minimum samples。
 
 ### Engineering Deliverables
@@ -344,6 +346,8 @@ TotalScore、component、gate、alert 與 Profile 中，哪些真正有貢獻，
 - 任何 pruning 決議保留 evidence、影響範圍、fallback 與 rollback。
 - 樣本不足標示 inconclusive，不得硬選 winner。
 
+先凍結可重現的規則對照與同池 Equal Weight，鎖定 eligible universe、決策時間、標籤、期間、成交規格與完整費稅滑價。依 [產品 Roadmap §16.5](PRODUCT_ROADMAP_POST_REFACTOR.md#165-回測與實驗評估標準指標) 比較淨效用，將對照結論對回 TotalScore／bucket、component、gate、alert 與 Profile。A0 與中長線候選可在各自天期提供對照，通過產品證據審查後才可凍結為具名的產品 Rule baseline。
+
 ### Exit Criteria
 
 - 回答 TotalScore 是否有排序能力、bucket 是否單調、component / gate / alert / Profile 的真實貢獻。
@@ -367,7 +371,7 @@ TotalScore、component、gate、alert 與 Profile 中，哪些真正有貢獻，
 ### Dependencies
 
 - Gate 1 Advice / thesis / invalidation contract。
-- Gate 4 Portfolio Policy / paper portfolio。
+- Gate 4 共用的版本化 Policy 與有可驗身分的 Paper portfolio。
 - Gate 5 alert / signal effectiveness baseline。
 - Gate 3 restriction / corporate action / quality inputs。
 
@@ -394,6 +398,8 @@ TotalScore、component、gate、alert 與 Profile 中，哪些真正有貢獻，
 - Early exit rate、post-exit performance、Add / Reduce outcomes。
 - 按 regime、liquidity、reason category 與 data quality 分層。
 
+先重用具可驗進場身分與事件時間的 Paper 例證。可適用的舊列依契約標示 `legacy-degraded`。新 Paper 例證自建倉記錄 thesis、invalidation、horizon 與 review date，並驗證狀態轉換、人工覆核與後續結果。A0 的到期出場與槽位收據可供成交／結算對照。
+
 ### Exit Criteria
 
 - 每個 active position 有 thesis / invalidation / review state 或明確 legacy-degraded 標示。
@@ -409,7 +415,29 @@ TotalScore、component、gate、alert 與 Profile 中，哪些真正有貢獻，
 
 ## 11. Gate 7：ML Shadow Layer（條件式）
 
-Gate 7 只有在 Gate 5 於第六個月前產生可判讀 baseline 時，才可啟動 shadow experiment；readiness scaffold 不構成啟動許可，也不承諾 production 上線。工程入口與限制見 [Gate 7 ML Shadow Engineering](../06_qa/GATE_7_ML_SHADOW_ENGINEERING.md)，目前狀態以 [PROJECT_SNAPSHOT.md](PROJECT_SNAPSHOT.md) 為準。
+### Investment Question
+
+ML challenger 是否能在同一規則基線、成本與成交限制下改善排序、下檔風險或配置，且增益、校準與回滾可稽核？
+
+### Dependencies
+
+- Gate 5 明確的啟動決議與凍結的可判讀產品 Rule baseline。
+- 具名用途的合格 PIT 特徵、標籤、來源授權與成本政策。
+- 凍結的 challenger、訓練截點、校準與評估政策，以及可重驗的 prospective-only clock。
+
+### Evidence Gate
+
+1. **研究 Shadow**：競技場的離線對照與具名、隔離的前瞻收據可依原研究範圍保留。研究資料、對照基線、績效與工程收據維持其研究資格。
+2. **Gate 7 正式取證**：Gate 5 明確決議 `yes` 後，先凍結可判讀的產品 Rule baseline 與 challenger，核對 PIT／授權、標籤、成本、模型與評估政策，並啟用對應的 prospective-only clock。依具名用途中自然累積的成熟交易日和結果計數。排序／下檔風險與 Portfolio Allocation 各用核准的資料與權限。Gate 5 決議 `no` 或尚無合格輸入時，正式取證等待。
+3. **正式產品影響**：具備校準、drift、同條件成本後增益、rollback 與完整 promotion review 後，另依獨立核准 artifact 啟用該用途。此前正式 ML 影響維持零。
+
+### Exit Criteria
+
+- 具名 challenger 的 prospective evidence、樣本成熟度與類別覆蓋符合該用途契約。
+- 同條件成本後比較、purged OOS、校準、drift 與 rollback 有具名審查收據。
+- 正式影響只在獨立核准的用途與範圍內生效。啟動條件不足時記錄等待或延後，維持條件式 Gate。
+
+驗證流程見 [Gate 7 ML Shadow Engineering](../06_qa/GATE_7_ML_SHADOW_ENGINEERING.md)，目前狀態見 [PROJECT_SNAPSHOT.md](PROJECT_SNAPSHOT.md#current-gate-worklist)。
 
 ## 12. 跨 Gate 驗證規則
 
@@ -428,11 +456,11 @@ Gate 7 只有在 Gate 5 於第六個月前產生可判讀 baseline 時，才可�
 - Gate 0 關閉，產品主線不再被安全重構佔用。
 - Gate 1 Advice Contract 可日常回答投資問題並安全拒絕輸出。
 - Gate 2 真實 evidence operating loop 成立；scheduler 狀態無矛盾。
-- P0 sources 有逐一接受／限制／拒絕決議，不以 candidate 冒充 formal。
-- Portfolio Coach 以 Equal Weight benchmark、paper portfolio 與 target/current/gap 成立。
+- P0 sources 有逐一接受／限制／拒絕／延後決議，正式使用範圍有具名證據。
+- Equal Weight、版本化 Policy 與 Paper 證據可供 Gate 5／6 使用。完整 Portfolio Coach 依手動持倉及 Gate 4 範圍另外驗收。
 - Signal effectiveness 產生第一批 pruning / retirement 決議。
 - Position Health / Exit 使用 thesis-based state machine。
-- ML 如未符合 Gate，明確維持 shadow-disabled / readiness-only，不視為延期失敗。
+- ML 依 Gate 5 決議及 Gate 7 前置條件決定是否啟用正式取證，並記錄條件式結果。隔離研究與正式產品影響依各自資格管理。
 
 ---
 

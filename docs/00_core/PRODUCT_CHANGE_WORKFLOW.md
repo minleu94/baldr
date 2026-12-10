@@ -12,6 +12,8 @@
 
 `scope_files`／`--changed-file` 只列預期或實際修改；唯讀調查的閱讀來源另列 `read_files`／`inspection_scope`，不因讀過架構或手冊就要求改它。關聯地圖的治理與安裝規則只匹配其專題入口，一般手冊修訂不觸發全套移機文件；未知變更仍須留下影響判斷或補上相應功能關聯。
 
+進行中出現新的跨 Gate 構想時，總負責者把要解的問題、歸屬 Gate 或研究線、下一棒、可做的最小一步或重啟條件及現有證據登記到 [Snapshot 下一步工程優先序](PROJECT_SNAPSHOT.md#current-gate-worklist)。同一問題接續原 ID。近期工作有自然日或上游證據依賴時標記 `waiting`，尚未排入近期的構想留在 `later`。當新工作會占用主線的排程、資料或驗證時間，記下它要替換的工作及原因，再依專案優先序處理。
+
 ## 執行與同步
 
 Execution 完成授權範圍的程式變更、必要測試與文件同步；QA 負責驗證路由與結果解讀，Documentation 負責 Coverage 與正文正確性。一般工作可由同一 Agent 依階段履職；獨立複核必須記錄實際 reviewer 與證據，不能只更換自稱角色。參見 [Team 流程](../agents/skills/team.md)。

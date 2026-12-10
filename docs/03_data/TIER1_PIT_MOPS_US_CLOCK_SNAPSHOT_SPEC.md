@@ -9,8 +9,8 @@
 
 在 2026-11-30 完成的 ML 競技場診斷中，兩項關鍵外部資訊因缺乏「歷史逐版首次可得時間（PIT `available_at`）」而止步：
 
-1. **E15 月營收加速度**：全案唯一在 `oof_22_24`（Rank IC `+0.0262`）與 `dev_25_26`（Rank IC `+0.0147`）兩段期間皆拉高全池 Rank IC 的外部因子，但歷史檔缺乏首版公告時間與首版原值，無法排除更正版前視偏誤（見 [`e15_rank_ic_diagnostics.json`](../../output/tasks/ml-arena-diagnostics-20261130/evidence/e15/e15_rank_ic_diagnostics.json)）。
-2. **台美大盤風險時鐘（`^SOX`、`^IXIC`、`^GSPC`）**：既有歷史 Yahoo 快照缺乏逐版實際收取時間，只能用交易所時鐘代理並經 Gate 1 拒絕自動控倉（見 [`gate1_scorecard.json`](../../output/tasks/ml-arena-diagnostics-20261130/evidence/regime/gate1_scorecard.json)）。
+1. **E15 月營收加速度**。該輪在 `oof_22_24`（Rank IC `+0.0262`）與 `dev_25_26`（Rank IC `+0.0147`）皆拉高全池 Rank IC，但後段 Top-10 毛差轉負。歷史檔缺首版公告時間及原值，仍有更正版前視疑慮。原收據 `output/tasks/ml-arena-diagnostics-20261130/evidence/e15/e15_rank_ic_diagnostics.json`。
+2. **台美大盤風險時鐘（`^SOX`、`^IXIC`、`^GSPC`）**。既有歷史 Yahoo 快照缺乏逐版實際收取時間，交易所時鐘只作代理。競技場台美大盤風險實驗 Gate 1 已拒絕該實驗的自動控倉提案，美股燈號保留人工判讀用途。[競技場總結與原收據](../02_features/ML_ARENA_SUMMARY_AND_A0_DASHBOARD_SPEC.md)
 
 為避免半年後研究仍卡在「沒有真實收集時鐘」，本規格定義兩支**極輕量、唯讀、只追加（append-only／create-only）**的每日快照管線，持續低成本種田累積真正乾淨的 Tier-1 PIT 原始庫。
 
@@ -54,7 +54,7 @@ output/pit_snapshots/mops_first_release/
 ## 4. 軌道 B：08:00 前美股實時收盤時鐘快照（`us_close_preopen_clock_snapshot`）
 
 ### 4.1 資料範圍與來源
-* **目標標的**：對齊 [`regime_frozen_spec.json`](../../output/tasks/ml-arena-a0-phase3-20261130/regime_frozen_spec.json) 與 [`gate1_scorecard.json`](../../output/tasks/ml-arena-diagnostics-20261130/evidence/regime/gate1_scorecard.json) 所使用的三個美國指數：
+* **目標標的**為研究鎖定的三個美國指數，對齊本機 `output/tasks/ml-arena-a0-phase3-20261130/regime_frozen_spec.json` 與 `output/tasks/ml-arena-diagnostics-20261130/evidence/regime/gate1_scorecard.json`。
   * `^SOX`（費城半導體指數）
   * `^IXIC`（那斯達克綜合指數）
   * `^GSPC`（標普 500 指數）

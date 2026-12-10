@@ -15,7 +15,7 @@
 | 月營收 719 個公告日為 NULL 的舊鍵 | 使用者決定列為訓練例外；保留 NULL，不重查、不填造 | 非 ML 補齊清單「月營收」列 |
 | 7848 月營收 | 已完成，不重做 | 同上 |
 | 題材有向供應鏈／跨期強弱（M75） | Owner Deferred | PROJECT_SNAPSHOT 狀態總覽 |
-| 美股指數歷史 PIT（台美大盤風險用） | Gate 1 已拒絕；改由 Tier-1 美股時鐘快照前瞻累積 | [Tier-1 PIT 快照規格](TIER1_PIT_MOPS_US_CLOCK_SNAPSHOT_SPEC.md) |
+| 美股指數歷史 PIT（台美大盤風險用） | 競技場台美大盤風險實驗 Gate 1 已拒絕自動控倉，Tier-1 美股時鐘快照繼續前瞻累積。 | [Tier-1 PIT 快照規格](TIER1_PIT_MOPS_US_CLOCK_SNAPSHOT_SPEC.md) |
 | 月營收歷史首版原值 | 歷史無法重建；改由 Tier-1 MOPS 首版快照前瞻累積 | 同上 |
 
 ---

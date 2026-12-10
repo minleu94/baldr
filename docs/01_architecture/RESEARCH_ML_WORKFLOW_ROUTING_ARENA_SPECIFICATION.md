@@ -1,8 +1,8 @@
 # 候選研究規格：異質工作流競技場與條件門控路由 (Heterogeneous Workflow Arena & Dynamic Routing)
 
 > **文件狀態**：候選研究與架構規格（Candidate Research Specification）
-> **所屬階段**：Gate 7（ML Shadow Layer 條件式探索）／V3.3（Champion-Challenger）
-> **安全與治理邊界**：本文件為未來機器學習實驗之理論、拓撲與驗證規範；不直接授權重訓、正式程式碼覆寫、生產環境非零 Alpha 部署或自動交易。所有實驗均在 Shadow 模式與既有整數 Basis Points（bp）數值邊界下運行。
+> **研究用途**：問題與比較方法供 Gate 5 規則對照及 Gate 7 條件式 challenger 設計使用，對應 V3.3 Champion-Challenger 的候選規格。
+> **安全與治理邊界**：離線比較與隔離前瞻收據屬研究，須依各自授權、資料資格與現有整數 bp 邊界執行。Gate 7 正式 Shadow 取證開始前，須確認 Gate 5 決議、凍結的產品 Rule baseline、合格輸入與正式 clock。正式 ML 影響另審。[Gate 7 工程條件](../00_core/ROADMAP_6M_ENGINEERING.md#11-gate-7ml-shadow-layer條件式)
 
 > **實驗執行規劃更新**：美國指數加入後的首輪實驗、Colab 資料資格與驗證交接，以[跨市場競技場與 Colab 實驗計畫](ML_ARENA_CROSS_MARKET_COLAB_EXPERIMENT_PLAN.md)為準；本文件其餘工作流仍為後續候選。第 9 節硬體配置為構想，GPU 規格、速度與背景執行不可視為保證。歷史盲測日期不得以「最後 18 個月」自動指定，須先核對既有資料治理與使用紀錄。
 
@@ -62,6 +62,7 @@ flowchart TD
 * **候選超額基準**：台股加權指數或 0050 只能在預先選定後使用；須鎖定基準來源版本、成分／價格基礎、日期對齊與公司行動語義，並與標的報酬使用可比較的價格基礎。
 * **候選成本情境**：手續費、最低費、折扣、證券交易稅與滑價都要由有版本及適用日期的成本政策明確提供，不把範例費率當作實際成本；同時保留毛報酬。成本政策或滑價未知時，淨報酬與淨超額標籤維持空值，並做成本敏感度分析。
 * **候選成交可行性約束**：漲跌停／交易限制須有合格且時間對齊的來源；流動性門檻只能以決策時已知的資料、預先固定的規則計算。成交可行性或限制狀態未知時，保留未成交／unknown 與敏感度結果，不得事後剔除樣本或假設成交。
+* **母體鎖定與標籤結算**：依決策當下的資格建每日母體，先產出分數、Top-N 與同池等權名單，成熟後才回接結果。標籤是否存在或成熟不得改變原排名與基準。成本後評估用 [產品 Roadmap §16.5](../00_core/PRODUCT_ROADMAP_POST_REFACTOR.md#165-回測與實驗評估標準指標) 的指標與持有窗。〔[H180／H360 重驗規格](../06_qa/ML_ARENA_MULTI_HORIZON_H180_H360_STUDY_20261207.md#horizon-evidence-correction)〕
 
 ### 2.3 分數尺度統一化（Cross-Branch Normalization）
 當工作流內部存在多分支（Branching）時，不同模型之原始輸出尺度可能不同。以順時序 OOF 擬合保序回歸作為轉換為預期超額報酬（bp）的候選，但校準本身不保證跨分支可比或無同分；須報告各分支校準誤差、截尾與解析度。量化前後分數及 rounding policy 均保存；相同 bp、Isotonic 平台與截尾均可能造成 ties。
@@ -79,9 +80,10 @@ flowchart TD
   * `階段 2`：以規則基線實際使用且通過來源／PIT gate 的特徵計算排序；尚未通過資格的基本面或籌碼資料不納入此比較。
   * `階段 3`：可選的簡單 Logistic Regression + Isotonic 校準 challenger，只有在標籤與特徵 dataset 通過各自的時間、價格與來源契約後才執行；這是本規格提出的研究階段，不代表目前系統已有此流程。
   * *目的*：先重現並鎖定現行規則結果，再比較候選 ML／工作流；現有規則基線的可重現性與資料範圍需另行驗證。
+  * A0 凍結的 Top-150／Mom20／H20 是研究規則對照。C0 是此案提出的規則重建。產品 Rule baseline 由 Gate 5 另依具名版本和合格證據凍結。
 * **C1（全域單模｜1 階段｜虛無假說「路由不必要」）**：
   * `架構`：單一大型 GBDT（如 HistGradientBoostingRegressor），將大盤體制特徵（指數動能、市場寬度、波動度、外資累計）直接作為特徵欄位，與個股特徵一同訓練。
-  * *目的*：樹模型具備自主學習「特徵交互作用」之能力。任何顯式條件分流工作流，**若在各市場切片中無法顯著擊敗 C1，即證明顯式路由屬無效複雜度**。
+  * *目的*：以能學習特徵交互作用的單模作為對照。若分流增益在預註冊的市場切片中不足，記錄本次樣本的證據不足，沿 §5.4 決定是否採用更簡單的方法。
 
 ---
 
@@ -235,7 +237,7 @@ $$\text{市場切片} = \text{大盤 60 日趨勢（多／平／空）} \times \
 ## 7. 權威導覽與文件同步清冊
 
 * **產品成熟度階梯**：本候選規格對應 [VERSION_ROADMAP_V2_1_TO_V4_0](../00_core/VERSION_ROADMAP_V2_1_TO_V4_0.md) 之 `V3.3 ML Shadow / Champion-Challenger`。
-* **產品 Gate 對應**：本規格為 [PRODUCT_ROADMAP_POST_REFACTOR](../00_core/PRODUCT_ROADMAP_POST_REFACTOR.md) §12 候選問題及 [Gate 7 ML Shadow Layer](../06_qa/GATE_7_ML_SHADOW_ENGINEERING.md) 提供實作設計。
+* 競技場的研究裁決及凍結收據見 [A0／競技場總結](../02_features/ML_ARENA_SUMMARY_AND_A0_DASHBOARD_SPEC.md)。跨 Gate 的工作及重啟條件集中在 [Snapshot 工程優先序](../00_core/PROJECT_SNAPSHOT.md#current-gate-worklist)。
 * **架構分冊導覽**：本文件列於 [docs/01_architecture/README.md](README.md) 之機器學習延伸閱讀路徑。
 
 ---

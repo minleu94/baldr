@@ -3,11 +3,13 @@
 > **文件日期**：2026-11-30  
 > **文件定位**：彙整 2026-11-20 至 11-30 ML 競技場各研究線的最終狀態與已凍結決策，並定義 Baldr 桌面端（`ui_qt`）唯讀「A0 前瞻看板」的介面與資料契約需求。
 
+A0 是研究用 Rule-only Paper 軌道。外部見證可核對鎖單原件 hash 及存在時間。A0、Shadow V2 與 V27 收據維持研究資格。產品 Gate 2～7 的現況與各工作項目見 [Snapshot 工程優先序](../00_core/PROJECT_SNAPSHOT.md#current-gate-worklist)，正式 ML 取證見 [Gate 7 工程條件](../00_core/ROADMAP_6M_ENGINEERING.md#11-gate-7ml-shadow-layer條件式)。
+
 ---
 
 ## 第一部分：本輪競技場總結（2026-11-20 ～ 2026-11-30）
 
-### 1. 已凍結上線的前瞻軌道
+### 1. 已凍結的研究前瞻軌道
 
 | 軌道 | Windows 排程 | 策略與規格 | 目前狀態（截至 2026-11-30） |
 | --- | --- | --- | --- |
@@ -18,9 +20,9 @@
 ### 2. 已結案／止損的研究線（不納入 A0）
 
 1. **純價量樹模型線（V1–V31、A2、E10–E11）**：止損結案；舊 H5／多週期 Colab 重訓建議直接歸檔停跑（見 [H5 退役與 E17 規劃](../06_qa/ML_ARENA_H5_RETIREMENT_AND_E17_SCOUT_PLAN_20261130.md)）。
-2. **E15 月營收單訊號探路**（[`e15_scorecard.json`](../../output/tasks/ml-arena-diagnostics-20261130/evidence/e15/e15_scorecard.json)）：判定 `E15_DIAGNOSTIC_CLOSED_NO_STABLE_INCREMENT`。雖然 50/50 合成在 `oof_22_24`（`+0.0262`）與 `dev_25_26`（`+0.0147`）兩段皆拉高全池 Rank IC，但後段 `dev_25_26` Top-10 毛差轉負，且歷史檔缺首版 PIT。**後續解方**：先掛輕量排程自建 Tier-1 PIT 首版快照（見 [MOPS 與美股時鐘排程規格](../03_data/TIER1_PIT_MOPS_US_CLOCK_SNAPSHOT_SPEC.md)）。
-3. **E16 分點籌碼**（[`RUNBOOK.md`](../../output/tasks/ml-arena-diagnostics-20261130/RUNBOOK.md)）：確認既有 MoneyDJ 分點檔為截尾榜單，歷史研究已結案，轉向未來授權完整日存。
-4. **台美大盤風險 Gate 1**（[`gate1_scorecard.json`](../../output/tasks/ml-arena-diagnostics-20261130/evidence/regime/gate1_scorecard.json)）：判定 `GATE1_REJECTED`，**不啟動 Gate 2 自動縮放倉位**；僅保留美股波動狀態作為人工判讀警戒燈。
+2. **E15 月營收單訊號探路**。判定 `E15_DIAGNOSTIC_CLOSED_NO_STABLE_INCREMENT`。50/50 合成在 `oof_22_24`（`+0.0262`）與 `dev_25_26`（`+0.0147`）皆拉高全池 Rank IC，後段 `dev_25_26` 的 Top-10 毛差轉負，歷史檔也缺首版 PIT。Tier-1 首版快照是後續可得性證據。原收據 `output/tasks/ml-arena-diagnostics-20261130/evidence/e15/e15_scorecard.json`。[MOPS 與美股時鐘排程規格](../03_data/TIER1_PIT_MOPS_US_CLOCK_SNAPSHOT_SPEC.md)
+3. **E16 分點籌碼**。既有 MoneyDJ 分點檔為截尾榜單，歷史研究已結案，後續待有授權的完整日存。原紀錄 `output/tasks/ml-arena-diagnostics-20261130/RUNBOOK.md`。
+4. **競技場台美大盤風險實驗**。實驗 Gate 1 判定為 `GATE1_REJECTED`，實驗 Gate 2 的自動縮倉停留在提案。美股波動燈號僅供人工判讀。原收據 `output/tasks/ml-arena-diagnostics-20261130/evidence/regime/gate1_scorecard.json`。產品 Gate 定義另見 [產品 Roadmap](../00_core/PRODUCT_ROADMAP_POST_REFACTOR.md#15-六個月產品-gate)。
 
 ### 3. 營運驗證與後續排程重點
 * **本週核心**：驗證 12/1 21:45 台北**首筆紙上成交＋公司行動結算**、第一次**不靠手動觸發的全自動鎖單**，以及後續 21 槽到期出場與跨槽軋差零紅燈。
@@ -55,4 +57,4 @@
    * 獨立呈現「今日跨槽軋差淨額（Netting）」：同股同價買賣互抵後的淨股數與淨金額，並保留各槽原始腿明細供核對。
 4. **美股波動警戒燈（Advisory-Only Regime Indicator）**
    * 顯示 `Risk-On` / `Caution` / `Risk-Off` 燈號與 `^SOX`、`^IXIC`、`^GSPC` 觀察時間。
-   * **強制介面文案**：固定標註「**僅供人工判讀參考，不自動縮放或調整 A0 倉位**」（反映 Gate 1 拒絕自動控倉的凍結決議）。
+   * **強制介面文案**：固定標註「**僅供人工判讀參考，不自動縮放或調整 A0 倉位**」，沿用競技場台美大盤風險實驗 Gate 1 的裁決。

@@ -29,7 +29,7 @@
 ML 文件須分辨四條用途：
 
 1. Recommendation ML Shadow 的目前資格看 Snapshot 與 current 分冊；長期領域 boundary 看 [Target ML Shadow](target_system_architecture.md#1011-ml-shadow-layer)。
-2. Portfolio Allocation ML 的條件式 Gate 7 看 [產品 Gate](../00_core/PRODUCT_ROADMAP_POST_REFACTOR.md#15-六個月產品-gate)、[6M Gate 7](../00_core/ROADMAP_6M_ENGINEERING.md#11-gate-7ml-shadow-layer條件式)與 [Gate 7 工程 QA](../06_qa/GATE_7_ML_SHADOW_ENGINEERING.md)。
+2. Recommendation 排序與 Portfolio Allocation 如要進產品 Gate 7 正式取證，各須符合具名用途的條件。[產品 Gate](../00_core/PRODUCT_ROADMAP_POST_REFACTOR.md#15-六個月產品-gate) · [6M Gate 7](../00_core/ROADMAP_6M_ENGINEERING.md#11-gate-7ml-shadow-layer條件式) · [Gate 7 工程 QA](../06_qa/GATE_7_ML_SHADOW_ENGINEERING.md)
 3. Personal H20 是個股研究路徑；其目前 evidence、PIT 與 maturity 限制看 Snapshot 及相關具名 QA。它不等於全域 Recommendation ML 或 Portfolio Allocation Gate 7。
 4. 異質工作流競技場與動態路由：見 [RESEARCH_ML_WORKFLOW_ROUTING_ARENA_SPECIFICATION](RESEARCH_ML_WORKFLOW_ROUTING_ARENA_SPECIFICATION.md)，定義多階段條件門控、防過擬合機制與分層記分板的候選實驗規格。
    跨市場首輪比較、資料資格、Colab 執行與獨立驗證交接見[跨市場競技場與 Colab 實驗計畫](ML_ARENA_CROSS_MARKET_COLAB_EXPERIMENT_PLAN.md)。

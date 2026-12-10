@@ -1,5 +1,11 @@
 # Gate 7 ML Shadow Engineering
 
+## 取證範圍與研究收據
+
+研究 Shadow 的 A0 Paper、V2、V27 與離線對照各保留原候選資格。產品 Gate 7 取證由 Gate 5 的 `yes`、凍結的產品 Rule baseline、具名用途的合格輸入及已啟動的 prospective-only clock 共同成立。此後符合對應契約的成熟觀察才計入 Gate 7。PFS-08 的 20 個真實 Shadow 交易日與各 horizon 至少 20 筆成熟觀察、class coverage 等條件沿該契約驗證。正式排序或配置影響另須 promotion／rollback 與獨立核准。[六個月工程 Roadmap](../00_core/ROADMAP_6M_ENGINEERING.md#11-gate-7ml-shadow-layer條件式)
+
+2026-12-09 的 V2／V27 `20261209T132001.496657Z_a022cef1` 收據為 `completed`、`candidate_only=true`、`formal_pit=false`、`promotion_eligible=false`。本機原件 `output/tasks/arena-shadow-forward-20261122/logs/2026-12-09/<run_id>/run_receipt.json` 的 SHA-256 為 `b6e1ff71788764edd26ace1e2a8c81093b65012d0d347dd4d49715e9cd2aea41`。同日 V27 `runs/v27_hgb/2026-12-09/decision.json` 顯示訓練／推論對齊後的 `feature_transform.profile=stage2_midrank_non_market_raw_market_v1`。比較該調整前後時，按 profile 分列模型收據。影響仍限於研究。正式現況見 [Snapshot 工作清單](../00_core/PROJECT_SNAPSHOT.md#current-gate-worklist)。
+
 > **2026-08-30 歷史檢查點**：當時 Gate 7 仍是 shadow-only；strict validator 以
 > cutoff=`2026-08-28T00:00:00+08:00` 重驗且完整 manifest scan 的
 > Formal inputs=`0/3`，`formal_oos_allowed=false`、production alpha=`0`、broker／promotion

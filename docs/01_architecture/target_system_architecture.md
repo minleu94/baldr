@@ -40,4 +40,4 @@ Investment Advice 與 broker execution 分開；Guided／Professional 共享決�
 <a id="1011-ml-shadow-layer"></a>
 ### ML shadow 的領域位置
 
-Recommendation ML shadow、Portfolio Allocation ML 與 Personal H20 是不同資料和權限路徑。此處只描述長期 boundary；目前哪條路徑已接線及其資格看 Snapshot／QA。產品 Roadmap Gate 7 是條件式 Portfolio Allocation ML shadow gate；FINAL 中的 R7 是 UpdateService identity／時序相容實驗，兩者不相同。
+Recommendation ML、Portfolio Allocation ML 與 Personal H20 各依具名資料及權限管理。產品 Gate 7 涵蓋條件式 challenger 的正式取證，排序及配置須按各自用途具備合格基線、輸入與審查。FINAL 中的 R7 定義 UpdateService identity／時序相容實驗。現況與資格見 [Snapshot](../00_core/PROJECT_SNAPSHOT.md#current-gate-worklist) 與 [Gate 7 工程條件](../00_core/ROADMAP_6M_ENGINEERING.md#11-gate-7ml-shadow-layer條件式)。

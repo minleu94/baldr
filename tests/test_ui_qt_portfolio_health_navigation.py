@@ -22,6 +22,7 @@ from test_ui_qt_portfolio_view import (
     FakeConditionMonitor,
     FakeConfig,
     FakeJournalService,
+    FakePortfolioService,
     _SequencedAsyncPortfolioService,
     make_portfolio_view,
 )
@@ -356,6 +357,34 @@ def test_ordinary_refresh_does_not_auto_select_paper_health_row(tmp_path) -> Non
     assert view.position_health_table.selectionModel().selectedRows() == []
     assert view._pending_position_health_focus is None
     view.begin_shutdown()
+
+
+def test_async_refresh_can_focus_health_while_health_tab_is_already_open(tmp_path) -> None:
+    _app()
+    model = _health_model()
+    reader = _HealthReadService(model)
+    view = PortfolioView(
+        portfolio_service=FakePortfolioService(FakeConfig(tmp_path)),
+        journal_service=FakeJournalService(),
+        condition_monitor=FakeConditionMonitor(),
+        position_health_read_service=reader,
+        async_refresh=True,
+        product_navigation=True,
+    )
+    try:
+        view.show()
+        assert _wait_until(lambda: view._refresh_worker is None)
+        assert view._activate_v2_section("paper", account="paper", preferred_tab="paper_health")
+        assert _wait_until(lambda: reader.calls == 1 and not view._section_workers)
+        assert view.request_position_health_focus(model, model.positions[0].position_id)
+        view.refresh_all()
+        assert _wait_until(lambda: view._pending_position_health_focus is None and not view._section_workers)
+        assert reader.calls == 2
+        assert view.position_health_model.row_at(view.position_health_table.currentIndex().row()) == model.positions[0]
+    finally:
+        view.begin_shutdown()
+        assert _wait_until(lambda: view._refresh_worker is None and not view._section_workers)
+        view.close()
 
 
 def test_product_home_focus_opens_paper_health_on_first_use(tmp_path) -> None:

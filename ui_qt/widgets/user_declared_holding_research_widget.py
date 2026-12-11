@@ -214,6 +214,7 @@ class UserDeclaredHoldingResearchWidget(QWidget):
         condition_source: Any | None = None,
         portfolio_id: str = "default",
         now_provider: Any | None = None,
+        initial_refresh: bool = True,
         parent=None,
     ):
         super().__init__(parent)
@@ -264,7 +265,8 @@ class UserDeclaredHoldingResearchWidget(QWidget):
         self._pending_selection: tuple[str, int | None] | None = None
         self._closing = False
         self._setup_ui()
-        self.refresh_research()
+        if initial_refresh:
+            self.refresh_research()
 
     def _default_market_source(self) -> FilesystemDailyMarketObservationProvider | None:
         config = getattr(self.portfolio_service, "config", None)
@@ -834,16 +836,25 @@ class UserDeclaredHoldingResearchWidget(QWidget):
         self.technical_detail.setVisible(bool(checked))
         self.technical_toggle.setText("收合技術詳情" if checked else "查看技術詳情")
 
-    def begin_shutdown(self) -> None:
-        """鎖住新的研究刷新並合作式取消目前 worker。"""
-
-        self._closing = True
+    def cancel_refresh(self) -> None:
+        """離開分頁時撤銷舊請求，回訪須重新核對。"""
         self._refresh_generation += 1
         self._refresh_pending = False
         self._pending_request = None
         worker = self._refresh_worker
         if worker is not None and self.is_refresh_running():
             worker.cancel(cooperative=True, wait=False)
+        if not self._closing:
+            self.read_model = None
+            self.table_model.set_rows(())
+            self.holdings_table.clearSelection()
+            self._clear_selection_state()
+            self.summary_label.setText("重新開啟此分頁時將背景讀取持倉研究。")
+
+    def begin_shutdown(self) -> None:
+        """鎖住新的研究刷新並合作式取消目前 worker。"""
+        self._closing = True
+        self.cancel_refresh()
 
     def closeEvent(self, event) -> None:
         """關閉前不強制終止研究 worker，避免讀檔資源被中斷。"""

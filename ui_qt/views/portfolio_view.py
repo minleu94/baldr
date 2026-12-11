@@ -5,7 +5,7 @@
 
 import logging
 import re
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date, datetime
 from decimal import Decimal, InvalidOperation, ROUND_HALF_UP, localcontext
@@ -25,7 +25,7 @@ from PySide6.QtWidgets import (
     QDoubleSpinBox, QSpinBox, QFormLayout, QGridLayout, QTabWidget, QFrame, QScrollArea, QFileDialog,
     QSizePolicy, QToolButton, QProgressBar, QListView, QCheckBox
 )
-from PySide6.QtCore import Qt, Signal, QSize, QDate, QTimer, QModelIndex, QRectF, QSignalBlocker
+from PySide6.QtCore import Qt, Signal, QSize, QDate, QTimer, QModelIndex, QRectF, QSignalBlocker, Slot
 from PySide6.QtGui import QFont, QColor, QPalette, QBrush, QPainter, QPen, QPainterPath
 from app_module.sqlite_read_only import configure_read_only_connection
 
@@ -1799,6 +1799,13 @@ class _PaperNavComparisonWidget(QFrame):
         )
 
 
+@dataclass(eq=False)
+class _PortfolioSectionRead:
+    read: Callable[[], object]
+    render: Callable[[Any], None]
+    show_error: Callable[[str], None]
+
+
 class PortfolioView(QWidget):
     """持倉管理與交易日誌主 UI 視圖"""
 
@@ -1955,6 +1962,12 @@ class PortfolioView(QWidget):
         self._worker_generation = 0
         self._refresh_worker: TaskWorker | None = None
         self._refresh_pending = False
+        self._visible_secondary_tab: str | None = None
+        self._section_reads: dict[str, _PortfolioSectionRead] = {}
+        self._section_workers: dict[TaskWorker, tuple[str, _PortfolioSectionRead]] = {}
+        self._applied_portfolio_generation: int | None = None
+        self._position_health_generation: int | None = None
+        self._applying_position_health_focus = False
         self._trade_history_generation = 0
         self._trade_history_worker: TaskWorker | None = None
         self._retired_trade_history_workers: list[TaskWorker] = []
@@ -2934,6 +2947,7 @@ class PortfolioView(QWidget):
             market_source=self.user_declared_market_source,
             condition_source=self.user_declared_condition_source,
             portfolio_id=self.user_declared_portfolio_id,
+            initial_refresh=not self.async_refresh,
             parent=None,
         )
         set_scroll_content_constraints(self.user_declared_research_widget)
@@ -3071,6 +3085,7 @@ class PortfolioView(QWidget):
         self.paper_weekly_expected_days.setValue(5)
         self.paper_weekly_expected_days.setSuffix(" 個交易日")
         self.paper_weekly_expected_days.setToolTip("只用來標示 expected trading days；不足時週報會顯示 degraded。")
+        self.paper_weekly_expected_days.valueChanged.connect(self._on_paper_weekly_days_changed)
         paper_controls.addWidget(self.paper_weekly_expected_days, 2, 0)
         self.btn_refresh_paper_weekly = QPushButton("計算最近週報")
         self.btn_refresh_paper_weekly.setProperty("variant", "secondary")
@@ -3734,6 +3749,11 @@ class PortfolioView(QWidget):
             )
             saved_health_drawer.setObjectName("portfolioSavedHealthDrawer")
             saved_health_drawer.content_layout.addWidget(self.position_health_saved_panel)
+            if self.async_refresh:
+                saved_health_drawer.toggle_button.clicked.connect(
+                    lambda: self.position_health_saved_panel.reload_persisted_selection()
+                    if not saved_health_drawer.is_collapsed() else None
+                )
             main_layout.addWidget(saved_health_drawer)
             self._saved_health_drawer = saved_health_drawer
         set_scroll_content_constraints(page_content)
@@ -4089,6 +4109,8 @@ class PortfolioView(QWidget):
             return True
         finally:
             self._v2_section_transition = False
+            if getattr(self, "async_refresh", False):
+                self._sync_secondary_tab()
 
     def _set_v2_identity_banner(self, section: str, account: object) -> None:
         if section == "paper":
@@ -4205,6 +4227,8 @@ class PortfolioView(QWidget):
             button.setToolTip("" if button.isEnabled() else "此功能位於其他投資分區，請先使用主導覽切換。")
 
     def _on_portfolio_detail_tab_changed(self, index: int) -> None:
+        if getattr(self, "async_refresh", False) and not self._v2_section_transition:
+            self._sync_secondary_tab()
         if index >= 0 and hasattr(self, "portfolio_detail_tabs"):
             widget = self.portfolio_detail_tabs.widget(index)
             sync = getattr(self, "_sync_detail_group_buttons", None)
@@ -4271,6 +4295,144 @@ class PortfolioView(QWidget):
         self.toggle_advanced_portfolio_btn.setChecked(bool(expanded))
         self.toggle_advanced_portfolio_btn.blockSignals(False)
         self._apply_portfolio_advanced_visibility()
+        self._sync_secondary_tab()
+
+    def showEvent(self, event) -> None:
+        super().showEvent(event)
+        self._sync_secondary_tab()
+
+    def hideEvent(self, event) -> None:
+        self._leave_secondary_tab()
+        self._discard_pending_position_health_focus("已離開持倉頁")
+        super().hideEvent(event)
+
+    def _current_secondary_tab(self) -> str | None:
+        if not self.async_refresh or self._closing or not self.isVisible():
+            return None
+        if not self._v2_section_enabled and not self._advanced_details_visible:
+            return None
+        widget = self.portfolio_detail_tabs.currentWidget()
+        if widget is self._audit_tab_widget:
+            return "audit"
+        return next((key for key, page in self._portfolio_detail_tab_widgets.items() if page is widget), None)
+
+    def _sync_secondary_tab(self) -> None:
+        if self._v2_section_transition:
+            return
+        tab = self._current_secondary_tab()
+        if tab == self._visible_secondary_tab:
+            return
+        if self._visible_secondary_tab is not None:
+            self._discard_pending_position_health_focus("已切換持倉分頁")
+        self._leave_secondary_tab()
+        self._visible_secondary_tab = tab
+        if tab == "transactions":
+            self._load_trades_history()
+        elif tab == "journal":
+            self._load_journal_entries()
+        elif tab == "declared":
+            self.user_declared_research_widget.refresh_research()
+        elif tab in ("paper", "audit"):
+            self._refresh_paper_account()
+        elif tab == "paper_health":
+            self._load_position_health()
+        elif tab == "stress":
+            self._load_stress_history()
+            self._load_stress_lab(portfolio=self._last_portfolio_dto)
+        elif tab in ("monitor", "chip", "lifecycle"):
+            self._update_monitoring_tab(self._last_portfolio_dto)
+
+    def _leave_secondary_tab(self) -> None:
+        if not self.async_refresh:
+            return
+        if self._visible_secondary_tab == "transactions":
+            self._cancel_trade_history_requests()
+            self._trade_history_applied_filter = None
+        elif self._visible_secondary_tab == "declared":
+            self.user_declared_research_widget.cancel_refresh()
+        self._visible_secondary_tab = None
+        for key in tuple(self._section_reads):
+            self._cancel_section_read(key)
+
+    def _queue_section_read(
+        self,
+        key: str,
+        read: Callable[[], object],
+        render: Callable[[Any], None],
+        show_error: Callable[[str], None],
+    ) -> None:
+        if self._closing:
+            return
+        self._cancel_section_read(key)
+        self._section_reads[key] = _PortfolioSectionRead(read, render, show_error)
+        if not any(running_key == key for running_key, _ in self._section_workers.values()):
+            self._start_section_read(key)
+
+    def _cancel_section_read(self, key: str) -> None:
+        request = self._section_reads.pop(key, None)
+        if request is not None:
+            for worker, (_, running) in self._section_workers.items():
+                if running is request:
+                    worker.cancel(cooperative=True, wait=False)
+                    break
+
+    def _start_section_read(self, key: str) -> None:
+        request = self._section_reads.get(key)
+        if request is None or self._closing:
+            return
+        worker = TaskWorker(request.read)
+        self._section_workers[worker] = (key, request)
+        worker.finished.connect(self._on_section_read_result)
+        worker.error.connect(self._on_section_read_error)
+        worker.native_thread_finished.connect(self._on_section_read_stopped)
+        try:
+            worker.start()
+        except Exception as exc:  # noqa: BLE001 - 啟動失敗也須清除讀取中狀態
+            self._section_workers.pop(worker)
+            self._section_reads.pop(key)
+            worker.deleteLater()
+            request.show_error(str(exc))
+
+    def _current_section_read(self) -> _PortfolioSectionRead | None:
+        worker = self.sender()
+        if self._closing or not isinstance(worker, TaskWorker):
+            return None
+        running = self._section_workers.get(worker)
+        if running is None:
+            return None
+        key, request = running
+        if self._section_reads.get(key) is not request:
+            return None
+        self._section_reads.pop(key)
+        return request
+
+    @Slot(object)
+    def _on_section_read_result(self, result: object) -> None:
+        request = self._current_section_read()
+        if request is not None:
+            try:
+                request.render(result)
+            except Exception as exc:  # noqa: BLE001 - 呈現錯誤同樣進入該分頁的失敗狀態
+                request.show_error(str(exc))
+
+    @Slot(str)
+    def _on_section_read_error(self, message: str) -> None:
+        request = self._current_section_read()
+        if request is not None:
+            request.show_error(message)
+
+    @Slot()
+    def _on_section_read_stopped(self) -> None:
+        worker = self.sender()
+        if not isinstance(worker, TaskWorker):
+            return
+        running = self._section_workers.pop(worker, None)
+        worker.deleteLater()
+        if running is not None:
+            key, request = running
+            if self._section_reads.get(key) is request:
+                self._section_reads.pop(key)
+            self._start_section_read(key)
 
     def _apply_portfolio_advanced_visibility(self) -> None:
         """維持日常首屏精簡，讓完整研究資料由明確入口展開。"""
@@ -4852,8 +5014,12 @@ class PortfolioView(QWidget):
         """重新整理持倉資料；正式 UI 入口使用背景 worker。"""
 
         saved_panel = getattr(self, "position_health_saved_panel", None)
-        if saved_panel is not None:
+        if saved_panel is not None and (
+            not self.async_refresh
+            or (self._saved_health_drawer is not None and not self._saved_health_drawer.is_collapsed())
+        ):
             saved_panel.reload_persisted_selection()
+        self._leave_secondary_tab()
         self._refresh_generation += 1
         pending_focus = self._pending_position_health_focus
         if (
@@ -4863,6 +5029,7 @@ class PortfolioView(QWidget):
             self._discard_pending_position_health_focus("定位輪次已過期")
         if self.async_refresh:
             self._start_refresh_worker()
+            self._sync_secondary_tab()
             return
         self._refresh_all_sync()
 
@@ -4892,17 +5059,23 @@ class PortfolioView(QWidget):
         """以單一 DTO 更新摘要／持倉表，再刷新其餘只讀區塊。"""
 
         self._last_portfolio_dto = portfolio
-        self._refresh_position_health(portfolio)
+        self._applied_portfolio_generation = self._refresh_generation
+        if not self.async_refresh:
+            self._refresh_position_health(portfolio)
+        elif self._position_health_generation != self._refresh_generation:
+            self._position_health_read_model = None
+            self._position_health_by_id = {}
         self._load_positions_table(portfolio)
         self._load_portfolio_summary(portfolio)
-        self._load_trades_history()
-        self._load_journal_entries()
-        self._load_paper_readiness()
-        self._load_paper_weekly_evidence()
-        self._load_stress_lab(portfolio=portfolio)
-        self._load_stress_history()
-        self._update_monitoring_tab(portfolio)
-        self.user_declared_research_widget.refresh_research()
+        if not self.async_refresh:
+            self._load_trades_history()
+            self._load_journal_entries()
+            self._load_paper_readiness()
+            self._load_paper_weekly_evidence()
+            self._load_stress_lab(portfolio=portfolio)
+            self._load_stress_history()
+            self._update_monitoring_tab(portfolio)
+            self.user_declared_research_widget.refresh_research()
         self._render_portfolio_focus_summary(portfolio)
         raw_updated_at = str(portfolio.updated_at or "").strip()
         display_updated_at = self._format_portfolio_timestamp(raw_updated_at)
@@ -4917,7 +5090,17 @@ class PortfolioView(QWidget):
         if raw_updated_at:
             status_tooltip += f"\n來源原始 timestamp：{raw_updated_at}"
         self.portfolio_refresh_status_label.setToolTip(status_tooltip)
-        self._apply_pending_position_health_focus(self._refresh_generation)
+        if self.async_refresh:
+            active_tab = self._visible_secondary_tab
+            self._sync_secondary_tab()
+            if active_tab == "stress":
+                self._load_stress_lab(portfolio=portfolio)
+            elif active_tab in ("monitor", "chip", "lifecycle"):
+                self._update_monitoring_tab(portfolio)
+            if self._pending_position_health_focus is not None:
+                self._load_position_health()
+        else:
+            self._apply_pending_position_health_focus(self._refresh_generation)
 
     def request_position_health_focus(
         self,
@@ -5428,19 +5611,46 @@ class PortfolioView(QWidget):
         """刷新同一份 persisted Paper health projection；此處只讀，不執行 evaluator。"""
 
         try:
-            self._position_health_read_model = self.position_health_read_service.read_latest(
-                max_age_days=1,
-            )
-            self._position_health_by_id = {
-                item.position_id: item
-                for item in self._position_health_read_model.positions
-                if item.position_id
-            }
+            model = self.position_health_read_service.read_latest(max_age_days=1)
         except Exception as exc:  # noqa: BLE001 - reader boundary must keep UI alive
             logger.error("Failed to read persisted Position Health projection: %s", exc)
-            self._position_health_read_model = None
-            self._position_health_by_id = {}
+            model = None
+        self._apply_position_health_read(model)
+
+    def _apply_position_health_read(self, model: PositionHealthReadModel | None) -> None:
+        self._position_health_read_model = model
+        self._position_health_by_id = {
+            item.position_id: item for item in model.positions if item.position_id
+        } if model is not None else {}
         self._render_position_health()
+
+    def _load_position_health(self) -> None:
+        generation = self._refresh_generation
+        if self._applying_position_health_focus or "paper_health" in self._section_reads:
+            return
+        if self._applied_portfolio_generation != generation and self._pending_position_health_focus is not None:
+            return
+        self._apply_position_health_read(None)
+        self.position_health_detail_label.setText("正在背景讀取 Paper 持倉健康評估…")
+
+        def apply(model: PositionHealthReadModel | None) -> None:
+            self._position_health_generation = generation
+            self._apply_position_health_read(model)
+            self._applying_position_health_focus = True
+            try:
+                self._apply_pending_position_health_focus(generation)
+            finally:
+                self._applying_position_health_focus = False
+
+        def failed(message: str) -> None:
+            logger.error("Failed to read persisted Position Health projection: %s", message)
+            apply(None)
+            if self.position_health_detail_label.text().startswith("未定位"):
+                return
+            self.position_health_detail_label.setText(f"Paper 持倉健康讀取失敗：{message}")
+
+        reader = self.position_health_read_service
+        self._queue_section_read("paper_health", lambda: reader.read_latest(max_age_days=1), apply, failed)
 
     def _clear_position_health_state_distribution(self, message: str) -> None:
         self.position_health_distribution_status.setText(message)
@@ -5801,6 +6011,7 @@ class PortfolioView(QWidget):
 
         self._refresh_generation += 1
         self._refresh_pending = False
+        self._leave_secondary_tab()
         self._discard_pending_position_health_focus("持倉刷新已取消")
         if self._refresh_worker is not None and self._refresh_worker.isRunning():
             self._refresh_worker.cancel(cooperative=True, wait=False)
@@ -5814,6 +6025,7 @@ class PortfolioView(QWidget):
 
         self._closing = True
         self._pending_position_health_focus = None
+        self._leave_secondary_tab()
         self._cancel_trade_history_requests()
         scenario_panel = getattr(self, "portfolio_research_scenario_widget", None)
         if scenario_panel is not None:
@@ -5840,11 +6052,15 @@ class PortfolioView(QWidget):
 
         self._closing = True
         self._pending_position_health_focus = None
+        self._leave_secondary_tab()
         self._cancel_trade_history_requests()
         scenario_panel = getattr(self, "portfolio_research_scenario_widget", None)
         if scenario_panel is not None:
             scenario_panel.begin_shutdown()
         if scenario_panel is not None and scenario_panel.has_running_worker():
+            event.ignore()
+            return
+        if self._section_workers:
             event.ignore()
             return
         self._refresh_generation += 1
@@ -5882,46 +6098,76 @@ class PortfolioView(QWidget):
 
     def _load_paper_readiness(self):
         """只讀顯示 Paper Portfolio／Equal Weight 的實際累積狀態。"""
+        if self.async_refresh:
+            self._clear_paper_readiness("正在背景讀取 Paper 帳戶狀態…")
+            self._queue_section_read(
+                "paper", self.paper_readiness_service.inspect,
+                self._apply_paper_readiness, self._paper_readiness_failed,
+            )
+            return
         try:
-            result = self.paper_readiness_service.inspect()
-            self._paper_readiness = result
-            self._render_paper_readiness(result)
-            if self._current_v2_section == "paper":
-                self._set_v2_identity_banner("paper", "paper")
+            self._apply_paper_readiness(self.paper_readiness_service.inspect())
         except Exception as exc:
-            logger.error("Failed to load paper portfolio readiness: %s", exc)
-            self._paper_readiness = None
-            if self._current_v2_section == "paper":
-                self._set_v2_identity_banner("paper", "paper")
-            self.paper_overview_metrics.setText("快照讀取失敗｜總值、現金、持倉未知")
-            self.paper_nav_comparison_widget.set_series([], [], empty_reason="Paper 狀態讀取失敗，無法核對淨值對照。")
-            self.paper_weight_chart.set_rows([], empty="Paper 狀態讀取失敗，權重未知。")
-            self.paper_weight_comparison_label.setText("目標／實際權重未知：Paper 狀態讀取失敗。")
-            self.paper_readiness_summary_label.setText("Paper Portfolio 狀態讀取失敗；未修改任何資料。")
-            account_namespace = getattr(self.paper_readiness_service, "portfolio_id", None) or "未知"
-            self.paper_identity_label.setText(
-                f"帳戶命名空間：{account_namespace}｜最新 snapshot ID：未知（讀取失敗）"
-            )
-            self.paper_readiness_detail_label.setText(f"診斷：{exc}")
-            self.paper_snapshot_table.setModel(
-                PandasTableModel(pd.DataFrame(columns=["日期", "證券代號", "狀態"]))
-            )
-            self.paper_snapshot_table.hide()
-            self.paper_snapshot_empty_label.setText("Paper snapshot 讀取失敗，無法顯示持倉。")
-            self.paper_snapshot_empty_label.show()
-            self.paper_snapshot_empty_filler.setVisible(not self._v2_workspace_mounted)
-            if self._v2_workspace_mounted:
-                self._render_product_paper_audit(None)
-                self._sync_product_paper_charts()
-                self._sync_product_paper_snapshot_layout(False)
-            if hasattr(self, "_paper_card_labels"):
-                self._paper_card_labels["state"].setText("無法讀取（不等於持倉 0 檔）")
-                self._paper_card_labels["missing"].setText("Paper 狀態或資料庫讀取失敗")
-                self._paper_card_labels["next"].setText("展開下方完整診斷查看錯誤後再重讀。")
+            self._paper_readiness_failed(str(exc))
+
+    def _apply_paper_readiness(self, result) -> None:
+        self._paper_readiness = result
+        self._render_paper_readiness(result)
+        if self._current_v2_section == "paper":
+            self._set_v2_identity_banner("paper", "paper")
+
+    def _paper_readiness_failed(self, message: str) -> None:
+        logger.error("Failed to load paper portfolio readiness: %s", message)
+        self._clear_paper_readiness("快照讀取失敗｜總值、現金、持倉未知", error=message)
+
+    def _clear_paper_readiness(self, status: str, *, error: str | None = None) -> None:
+        self._paper_readiness = None
+        if self._current_v2_section == "paper":
+            self._set_v2_identity_banner("paper", "paper")
+        self.paper_overview_metrics.setText(status)
+        self.paper_nav_comparison_widget.set_series([], [], empty_reason=status)
+        self.paper_weight_chart.set_rows([], empty=status)
+        self.paper_weight_comparison_label.setText(f"目標／實際權重未知｜{status}")
+        self.paper_readiness_summary_label.setText("Paper Portfolio 狀態讀取失敗；未修改任何資料。" if error else status)
+        account_namespace = getattr(self.paper_readiness_service, "portfolio_id", None) or "未知"
+        self.paper_identity_label.setText(
+            f"帳戶命名空間：{account_namespace}｜最新 snapshot ID：未知"
+            + ("（讀取失敗）" if error else "（讀取中）")
+        )
+        self.paper_readiness_detail_label.setText(f"診斷：{error}" if error else "")
+        self.paper_snapshot_table.setModel(PandasTableModel(pd.DataFrame(columns=["日期", "證券代號", "狀態"])))
+        self.paper_snapshot_table.hide()
+        self.paper_snapshot_empty_label.setText("Paper snapshot 讀取失敗，無法顯示持倉。" if error else status)
+        self.paper_snapshot_empty_label.show()
+        self.paper_snapshot_empty_filler.setVisible(not self._v2_workspace_mounted)
+        if self._v2_workspace_mounted:
+            self._render_product_paper_audit(None)
+            if error is None:
+                self.paper_audit_overall.setText(status)
+                for name in ("帳戶快照", "持倉行情", "等權基準", "成交成本帳"):
+                    self._paper_audit_values[name].setText("背景讀取中…")
+            self._sync_product_paper_charts()
+            self._sync_product_paper_snapshot_layout(False)
+        if hasattr(self, "_paper_card_labels"):
+            self._paper_card_labels["state"].setText("無法讀取（不等於持倉 0 檔）" if error else "背景讀取中")
+            self._paper_card_labels["missing"].setText("Paper 狀態或資料庫讀取失敗" if error else "待核對")
+            self._paper_card_labels["next"].setText("展開完整診斷查看錯誤後再重讀。" if error else "等待本次讀取完成。")
 
     def _refresh_paper_account(self) -> None:
         self._load_paper_readiness()
-        self._load_paper_weekly_evidence()
+        if not self.async_refresh or self._paper_weekly_is_open():
+            self._load_paper_weekly_evidence()
+
+    def _paper_weekly_is_open(self) -> bool:
+        return self._visible_secondary_tab == "audit" or (
+            self._visible_secondary_tab == "paper"
+            and not self._v2_workspace_mounted
+            and self.paper_diagnostics_toggle.isChecked()
+        )
+
+    def _on_paper_weekly_days_changed(self, _days: int) -> None:
+        if self.async_refresh and self._paper_weekly_is_open():
+            self._load_paper_weekly_evidence()
 
     def _select_paper_chart(self, chart_key: str) -> None:
         index = self.paper_chart_selector.findData(chart_key)
@@ -5964,6 +6210,11 @@ class PortfolioView(QWidget):
         self.paper_diagnostics_toggle.setText(
             "收合來源與完整診斷" if expanded else "展開來源與完整診斷"
         )
+        if self.async_refresh and not self._v2_workspace_mounted:
+            if expanded and self._paper_weekly_is_open():
+                self._load_paper_weekly_evidence()
+            elif not expanded:
+                self._cancel_section_read("paper_weekly")
 
     def _render_paper_readiness(self, result) -> None:
         account_namespace = getattr(self.paper_readiness_service, "portfolio_id", None) or "未知"
@@ -6211,7 +6462,10 @@ class PortfolioView(QWidget):
         values = self._paper_audit_values
         if readiness is None:
             self.paper_audit_overall.setText("資料核對｜目前無法取得帳戶狀態")
-            for name in ("帳戶快照", "持倉行情", "等權基準", "成交成本帳", "週報"):
+            names: tuple[str, ...] = ("帳戶快照", "持倉行情", "等權基準", "成交成本帳")
+            if not self.async_refresh:
+                names += ("週報",)
+            for name in names:
                 values[name].setText("狀態未知｜請重讀帳戶快照或查看完整診斷。")
                 self._set_audit_value_tone(values[name], "warning")
             return
@@ -6265,25 +6519,38 @@ class PortfolioView(QWidget):
 
     def _load_paper_weekly_evidence(self) -> None:
         """只讀重建最近 Paper 週報；沒有完整 evidence 時明確顯示原因。"""
+        expected_days = int(self.paper_weekly_expected_days.value())
+        if self.async_refresh:
+            self._clear_paper_weekly(f"正在背景讀取最近週報（預期 {expected_days} 個交易日）…")
+            service = self.paper_weekly_evidence_service
+            self._queue_section_read(
+                "paper_weekly", lambda: service.build_latest(expected_trading_days=expected_days),
+                self._apply_paper_weekly_evidence, self._paper_weekly_failed,
+            )
+            return
         try:
-            expected_days = int(self.paper_weekly_expected_days.value())
-            result = self.paper_weekly_evidence_service.build_latest(
-                expected_trading_days=expected_days,
+            self._apply_paper_weekly_evidence(
+                self.paper_weekly_evidence_service.build_latest(expected_trading_days=expected_days)
             )
-            self._paper_weekly_evidence = result
-            self._render_paper_weekly_evidence(result)
         except Exception as exc:
-            logger.error("Failed to load paper portfolio weekly evidence: %s", exc)
-            self._paper_weekly_evidence = None
-            self.paper_weekly_summary_label.setText(
-                "最近週報｜讀取失敗；詳細原因請展開來源與完整診斷。"
-            )
-            self.paper_weekly_report_label.setText(
-                f"Paper 週報讀取失敗；未修改任何資料。診斷：{exc}"
-            )
-            if self._v2_workspace_mounted:
-                self._paper_audit_values["週報"].setText("讀取失敗｜查看完整診斷")
-                self._set_audit_value_tone(self._paper_audit_values["週報"], "danger")
+            self._paper_weekly_failed(str(exc))
+
+    def _apply_paper_weekly_evidence(self, result) -> None:
+        self._paper_weekly_evidence = result
+        self._render_paper_weekly_evidence(result)
+
+    def _paper_weekly_failed(self, message: str) -> None:
+        logger.error("Failed to load paper portfolio weekly evidence: %s", message)
+        self._clear_paper_weekly("最近週報｜讀取失敗；詳細原因請展開來源與完整診斷。", error=message)
+
+    def _clear_paper_weekly(self, status: str, *, error: str | None = None) -> None:
+        self._paper_weekly_evidence = None
+        self.paper_weekly_summary_label.setText(status)
+        self.paper_weekly_report_label.setText(f"Paper 週報讀取失敗；未修改任何資料。診斷：{error}" if error else status)
+        if self._v2_workspace_mounted:
+            label = self._paper_audit_values["週報"]
+            label.setText("讀取失敗｜查看完整診斷" if error else status)
+            self._set_audit_value_tone(label, "danger" if error else "muted")
 
     def _render_paper_weekly_evidence(self, result) -> None:
         status_text = _paper_status_text(result.status)
@@ -6394,8 +6661,7 @@ class PortfolioView(QWidget):
             logger.error("Paper Equal Weight benchmark build failed: %s", exc)
             QMessageBox.warning(self, "Equal Weight benchmark 未更新", str(exc))
             return
-        self._load_paper_readiness()
-        self._load_paper_weekly_evidence()
+        self._refresh_paper_account()
         QMessageBox.information(
             self,
             "Equal Weight benchmark 已更新",
@@ -6410,30 +6676,43 @@ class PortfolioView(QWidget):
         portfolio: PortfolioDTO | None = None,
     ):
         """以目前持倉做唯讀情境投影；不寫入任何資料或交易紀錄。"""
+        scenario_id = str(self.stress_scenario_combo.currentData() or "fast_drop")
+        if self.async_refresh:
+            self._clear_stress_lab_result(summary="正在背景計算情境…", detail="")
+            if self._applied_portfolio_generation != self._refresh_generation:
+                self.stress_summary_label.setText("等待本次持倉載入後計算情境…")
+                return
+            current = portfolio if portfolio is not None else self._last_portfolio_dto
+            assert current is not None
+            service = self.stress_lab_service
+            self._queue_section_read(
+                "stress", lambda: service.evaluate_positions(list(current.positions), scenario_id=scenario_id),
+                self._apply_stress_lab, self._stress_lab_failed,
+            )
+            return
         try:
-            scenario_id = self.stress_scenario_combo.currentData() or "fast_drop"
             positions = (
                 list(portfolio.positions)
                 if portfolio is not None
                 else self.portfolio_service.list_positions()
             )
-            result = self.stress_lab_service.evaluate_positions(
-                positions,
-                scenario_id=str(scenario_id),
-            )
-            self._stress_result = result
-            self._render_stress_lab(result)
-            self.btn_save_stress_history.setEnabled(True)
+            self._apply_stress_lab(self.stress_lab_service.evaluate_positions(positions, scenario_id=scenario_id))
         except Exception as exc:
-            logger.error("Failed to load portfolio stress lab: %s", exc)
-            self._clear_stress_lab_result(
-                summary="情境壓力測試載入失敗；未修改持倉。",
-                detail=f"診斷：{exc}",
-            )
+            self._stress_lab_failed(str(exc))
+
+    def _apply_stress_lab(self, result) -> None:
+        self._stress_result = result
+        self._render_stress_lab(result)
+        self.btn_save_stress_history.setEnabled(True)
+
+    def _stress_lab_failed(self, message: str) -> None:
+        logger.error("Failed to load portfolio stress lab: %s", message)
+        self._clear_stress_lab_result(summary="情境壓力測試載入失敗；未修改持倉。", detail=f"診斷：{message}")
 
     def _on_stress_scenario_changed(self, _index: int) -> None:
         """情境選擇改變後，舊結果不得繼續呈現或保存。"""
 
+        self._cancel_section_read("stress")
         self._refresh_stress_scenario_preview()
         self._clear_stress_lab_result(
             summary="情境已變更；請重新執行情境。",
@@ -6705,27 +6984,35 @@ class PortfolioView(QWidget):
 
     def _load_stress_history(self) -> None:
         """只讀顯示已保存的 Stress Lab 研究快照；缺資料庫時不初始化。"""
+        if self.async_refresh:
+            self._clear_stress_history("正在背景讀取情境歷史…")
+            self._queue_section_read(
+                "stress_history", self.stress_history_read_service.inspect,
+                self._apply_stress_history, self._stress_history_failed,
+            )
+            return
         self._clear_stress_history_card()
         try:
-            result = self.stress_history_read_service.inspect()
-            self._stress_history_result = result
-            self._render_stress_history(result)
+            self._apply_stress_history(self.stress_history_read_service.inspect())
         except Exception as exc:
-            logger.error("Failed to load portfolio stress history: %s", exc)
-            self._stress_history_result = None
-            self.stress_history_summary_label.setText(
-                f"Stress 歷史讀取失敗；未修改任何資料。診斷：{exc}"
-            )
-            self.stress_history_table.setModel(
-                PandasTableModel(pd.DataFrame(columns=["執行時間", "情境", "狀態"]))
-            )
-            self._constrain_stress_history_table_height()
-            self._stress_history_display_records = []
-            self._stress_history_records_by_id = {}
-            self._clear_stress_history_card()
-            self.stress_history_table.selectionModel().currentRowChanged.connect(
-                self._show_stress_history_record
-            )
+            self._stress_history_failed(str(exc))
+
+    def _apply_stress_history(self, result) -> None:
+        self._stress_history_result = result
+        self._render_stress_history(result)
+
+    def _stress_history_failed(self, message: str) -> None:
+        logger.error("Failed to load portfolio stress history: %s", message)
+        self._clear_stress_history(f"Stress 歷史讀取失敗；未修改任何資料。診斷：{message}")
+
+    def _clear_stress_history(self, status: str) -> None:
+        self._stress_history_result = None
+        self.stress_history_summary_label.setText(status)
+        self.stress_history_table.setModel(PandasTableModel(pd.DataFrame(columns=["執行時間", "情境", "狀態"])))
+        self._constrain_stress_history_table_height()
+        self._stress_history_display_records = []
+        self._stress_history_records_by_id = {}
+        self._clear_stress_history_card()
 
     def _render_stress_history(self, result) -> None:
         self._clear_stress_history_card()
@@ -7187,8 +7474,7 @@ class PortfolioView(QWidget):
             logger.error("Paper trade CSV commit failed: %s", exc)
             QMessageBox.warning(self, "Paper 成交匯入失敗", str(exc))
             return
-        self._load_paper_readiness()
-        self._load_paper_weekly_evidence()
+        self._refresh_paper_account()
         QMessageBox.information(
             self,
             "Paper 成交匯入完成",
@@ -8263,37 +8549,45 @@ class PortfolioView(QWidget):
 
     def _load_journal_entries(self):
         """加載交易日記列表"""
-        try:
-            self.journal_list.clear()
-            entries = self.journal_service.list_journal_entries(
-                stock_code=self.selected_stock_code
-            )
-
-            if not entries:
-                item = QListWidgetItem("目前無相關的覆盤日記筆記。您可點擊下方「新增日記」開始記錄您的交易心法！")
-                item.setFlags(Qt.NoItemFlags)
-                self.journal_list.addItem(item)
+        stock_code = self.selected_stock_code
+        if self.async_refresh:
+            if self._visible_secondary_tab != "journal":
                 return
-
-            for entry in entries:
-                # 建立精美的卡片項目
-                time_str = datetime.fromisoformat(entry.created_at).strftime("%Y-%m-%d %H:%M")
-                display_text = f"【{entry.title}】 - {time_str}\n"
-                if entry.stock_code:
-                    display_text += f"關聯股票：{entry.stock_code}\n"
-                display_text += f"{entry.body}\n"
-                display_text += "-" * 40
-
-                item = QListWidgetItem(display_text)
-                item.setData(Qt.UserRole, entry.journal_id)
-                self.journal_list.addItem(item)
-        except Exception as e:
-            logger.error("Failed to load journal entries: %s", e)
-            self.journal_list.clear()
-            item = QListWidgetItem(
-                "覆盤日記讀取失敗；目前無法判定是否已有筆記。請重新整理或檢查診斷。"
+            self._set_journal_message("正在背景讀取覆盤日記…")
+            service = self.journal_service
+            self._queue_section_read(
+                "journal", lambda: service.list_journal_entries(stock_code=stock_code),
+                self._render_journal_entries, self._journal_read_failed,
             )
-            item.setFlags(Qt.NoItemFlags)
+            return
+        try:
+            self._render_journal_entries(self.journal_service.list_journal_entries(stock_code=stock_code))
+        except Exception as e:
+            self._journal_read_failed(str(e))
+
+    def _set_journal_message(self, message: str) -> None:
+        self.journal_list.clear()
+        item = QListWidgetItem(message)
+        item.setFlags(Qt.NoItemFlags)
+        self.journal_list.addItem(item)
+
+    def _journal_read_failed(self, message: str) -> None:
+        logger.error("Failed to load journal entries: %s", message)
+        self._set_journal_message("覆盤日記讀取失敗；目前無法判定是否已有筆記。請重新整理或檢查診斷。")
+
+    def _render_journal_entries(self, entries) -> None:
+        if not entries:
+            self._set_journal_message("目前無相關的覆盤日記筆記。您可點擊下方「新增日記」開始記錄您的交易心法！")
+            return
+        self.journal_list.clear()
+        for entry in entries:
+            time_str = datetime.fromisoformat(entry.created_at).strftime("%Y-%m-%d %H:%M")
+            display_text = f"【{entry.title}】 - {time_str}\n"
+            if entry.stock_code:
+                display_text += f"關聯股票：{entry.stock_code}\n"
+            display_text += f"{entry.body}\n" + "-" * 40
+            item = QListWidgetItem(display_text)
+            item.setData(Qt.UserRole, entry.journal_id)
             self.journal_list.addItem(item)
 
     def _on_position_selected(self, index):
@@ -8316,9 +8610,11 @@ class PortfolioView(QWidget):
             self.btn_stock_research.setEnabled(bool(self.selected_stock_code))
             self._render_portfolio_compact_context(self._last_portfolio_dto)
             self._render_selected_position_presentation()
-            self._load_trades_history()
+            if not self.async_refresh or self._visible_secondary_tab == "transactions":
+                self._load_trades_history()
             self._load_journal_entries()
-            self._update_monitoring_tab()
+            if not self.async_refresh or self._visible_secondary_tab in ("monitor", "chip", "lifecycle"):
+                self._update_monitoring_tab()
             if self._v2_workspace_mounted and self.width() < 900 and not self._show_narrow_holding_detail:
                 scroll = self.portfolio_advanced_scroll.verticalScrollBar()
                 self._holding_list_scroll_value = scroll.value()
@@ -8894,6 +9190,12 @@ class PortfolioView(QWidget):
 
     def _update_monitoring_tab(self, portfolio: PortfolioDTO | None = None):
         """連動並更新「策略與價格監控」分頁"""
+        if self.async_refresh:
+            self._cancel_section_read("monitor")
+            if self._applied_portfolio_generation != self._refresh_generation:
+                self._clear_monitoring_details()
+                self.lbl_mon_status.setText("等待本次持倉載入…")
+                return
         position_dto = None
         if self.selected_stock_code:
             try:
@@ -8911,383 +9213,433 @@ class PortfolioView(QWidget):
             except Exception as e:
                 logger.error("Error retrieving position for monitoring: %s", e)
 
-        if not position_dto:
-            # 清空 labels
-            self.lbl_mon_entry_price.setText("-")
+        if position_dto is None:
+            self._clear_monitoring_details()
+            return
+
+        snapshot = self._cached_current_snapshot_for_position(position_dto, position_dto.stock_code)
+        health = self._health_for_position(position_dto)
+        if self.async_refresh:
+            self._clear_monitoring_details()
+            tab = self._visible_secondary_tab
+            if tab == "chip":
+                self.lbl_chip_detail_empty.setText("正在背景讀取籌碼監控…")
+                self._queue_section_read(
+                    "monitor", lambda: self.chip_service.get_stock_chip_summary(position_dto.stock_code, period_days=5),
+                    self._render_chip_monitoring, self._monitor_read_failed,
+                )
+            elif tab == "lifecycle":
+                if health is not None:
+                    self._render_position_health_lifecycle(health)
+                else:
+                    self.lbl_lifecycle_status.setText("正在背景讀取生命週期回顧…")
+                    self._queue_section_read(
+                        "monitor", lambda: self.portfolio_feedback_service.build_position_feedback(
+                            position_dto, condition_result=self.condition_monitor.evaluate(position_dto, snapshot),
+                        ),
+                        self._render_lifecycle_feedback, self._monitor_read_failed,
+                    )
+            elif tab == "monitor":
+                self.lbl_mon_status.setText("正在背景讀取持倉監控…")
+                self._queue_section_read(
+                    "monitor", lambda: self._read_position_monitoring(position_dto, snapshot),
+                    lambda result: self._apply_position_monitoring(position_dto, snapshot, result),
+                    self._monitor_read_failed,
+                )
+            return
+
+        try:
+            result = self.condition_monitor.evaluate(position_dto, snapshot)
+            self._update_lifecycle_review(position_dto, result, health=health)
+            self._render_monitor_status(position_dto, snapshot, result)
+            self._render_monitor_strategy(position_dto, *self._read_monitor_strategy(position_dto))
+        except Exception as exc:
+            logger.error("Failed to update monitoring tab UI: %s", exc)
+            return
+        try:
+            self._render_chip_monitoring(self.chip_service.get_stock_chip_summary(position_dto.stock_code, period_days=5))
+        except Exception as exc:
+            logger.error("Failed to update chip monitoring UI values: %s", exc)
+
+    def _read_position_monitoring(self, position, snapshot):
+        result = self.condition_monitor.evaluate(position, snapshot)
+        return (result, *self._read_monitor_strategy(position))
+
+    def _apply_position_monitoring(self, position, snapshot, result) -> None:
+        status, version_id, version = result
+        self._render_monitor_status(position, snapshot, status)
+        self._render_monitor_strategy(position, version_id, version)
+
+    def _monitor_read_failed(self, message: str) -> None:
+        logger.error("Failed to read position monitoring: %s", message)
+        self._clear_monitoring_details()
+        if self._visible_secondary_tab == "chip":
+            self.lbl_chip_detail_empty.setText(f"籌碼監控讀取失敗：{message}")
+        elif self._visible_secondary_tab == "lifecycle":
+            self.lbl_lifecycle_status.setText(f"生命週期回顧讀取失敗：{message}")
+        else:
+            self.lbl_mon_status.setText(f"持倉監控讀取失敗：{message}")
+
+    def _clear_monitoring_details(self) -> None:
+        # 清空 labels
+        self.lbl_mon_entry_price.setText("-")
+        self.lbl_mon_current_price.setText("-")
+        self.lbl_mon_pnl_pct.setText("-")
+        self.lbl_mon_pnl_pct.setStyleSheet(
+            f"color: {MIDNIGHT_ANALYST.text_primary}; font-weight: bold;"
+        )
+        self.lbl_mon_stop_loss.setText("-")
+        self.lbl_mon_stop_loss.setStyleSheet("color: white;")
+        self.lbl_mon_take_profit.setText("-")
+        self.lbl_mon_take_profit.setStyleSheet("color: white;")
+        self.lbl_mon_status.setText("-")
+        self.lbl_mon_status.setStyleSheet("color: white;")
+
+        self.lbl_strat_id.setText("-")
+        self.lbl_strat_version.setText("-")
+        self.lbl_strat_params.setText("-")
+        self.lbl_strat_perf.setText("-")
+
+        self._clear_lifecycle_labels()
+
+        # 清空籌碼監控
+        self.lbl_chip_risk_level.setText("-")
+        self.lbl_chip_risk_level.setStyleSheet("color: white;")
+        self.lbl_chip_consecutive.setText("-")
+        self.lbl_chip_consecutive.setStyleSheet(
+            f"color: {MIDNIGHT_ANALYST.text_primary}; font-weight: bold;"
+        )
+        self.lbl_chip_net_5d.setText("-")
+        self.lbl_chip_net_5d.setStyleSheet(
+            f"color: {MIDNIGHT_ANALYST.text_primary}; font-weight: bold;"
+        )
+        self.lbl_chip_concentration.setText("-")
+        self.lbl_chip_reasons.setText("-")
+        self.chip_detail_table.setModel(None)
+        self.chip_detail_table.setVisible(False)
+        self.lbl_chip_detail_empty.setText("目前沒有可顯示的分點明細")
+        self.lbl_chip_detail_empty.setVisible(True)
+
+    def _render_monitor_status(self, position_dto, snapshot, monitor_result) -> None:
+        details = monitor_result.details
+
+        # 價格對照
+        self.lbl_mon_entry_price.setText(f"TWD {position_dto.average_cost:,.2f}")
+        display_price = (
+            snapshot.current_price
+            if snapshot is not None and snapshot.current_price is not None
+            else position_dto.current_price
+        )
+        if display_price is not None:
+            price_text = f"TWD {display_price:,.2f}"
+            quote_date = snapshot.quote_data_date if snapshot is not None else None
+            freshness = (
+                str(snapshot.quote_freshness_status or "unverified")
+                if snapshot is not None
+                else "unverified"
+            )
+            if quote_date is not None:
+                price_text += (
+                    f"（行情資料日：{quote_date.isoformat()}；"
+                    f"日期狀態：{_quote_freshness_status_text(freshness)}）"
+                )
+            else:
+                price_text += "（行情資料日未知；僅供損益觀察）"
+            quote_evidence_check = getattr(
+                self.condition_monitor, "has_current_quote_evidence", None
+            )
+            if snapshot is not None and not (
+                callable(quote_evidence_check) and quote_evidence_check(snapshot)
+            ):
+                price_text += "；僅供損益觀察"
+            self.lbl_mon_current_price.setText(price_text)
+        else:
             self.lbl_mon_current_price.setText("-")
+
+        if position_dto.unrealized_pnl_pct is not None:
+            pnl_pct = position_dto.unrealized_pnl_pct * 100
+            self.lbl_mon_pnl_pct.setText(f"{pnl_pct:+.2f}%")
+            if pnl_pct > 0:
+                self.lbl_mon_pnl_pct.setStyleSheet(
+                    f"color: {MIDNIGHT_ANALYST.market_up}; font-weight: bold;"
+                )
+            elif pnl_pct < 0:
+                self.lbl_mon_pnl_pct.setStyleSheet(
+                    f"color: {MIDNIGHT_ANALYST.market_down}; font-weight: bold;"
+                )
+            else:
+                self.lbl_mon_pnl_pct.setStyleSheet(
+                    f"color: {MIDNIGHT_ANALYST.text_primary}; font-weight: bold;"
+                )
+        else:
             self.lbl_mon_pnl_pct.setText("-")
             self.lbl_mon_pnl_pct.setStyleSheet(
                 f"color: {MIDNIGHT_ANALYST.text_primary}; font-weight: bold;"
             )
-            self.lbl_mon_stop_loss.setText("-")
+
+        # 停損
+        stop_loss_pct = details.get("stop_loss_pct")
+        if stop_loss_pct is not None:
+            sl_price = position_dto.average_cost * (1.0 - abs(stop_loss_pct))
+            self.lbl_mon_stop_loss.setText(f"TWD {sl_price:,.2f} (-{stop_loss_pct * 100:.1f}%)")
+            if details.get("stop_loss_triggered"):
+                self.lbl_mon_stop_loss.setStyleSheet(f"color: {MIDNIGHT_ANALYST.danger}; font-weight: bold;")
+            else:
+                self.lbl_mon_stop_loss.setStyleSheet("color: white;")
+        else:
+            self.lbl_mon_stop_loss.setText("- (未設定)")
             self.lbl_mon_stop_loss.setStyleSheet("color: white;")
-            self.lbl_mon_take_profit.setText("-")
+
+        # 停利
+        take_profit_pct = details.get("take_profit_pct")
+        if take_profit_pct is not None:
+            tp_price = position_dto.average_cost * (1.0 + abs(take_profit_pct))
+            self.lbl_mon_take_profit.setText(f"TWD {tp_price:,.2f} (+{take_profit_pct * 100:.1f}%)")
+            if details.get("take_profit_triggered"):
+                self.lbl_mon_take_profit.setStyleSheet(f"color: {MIDNIGHT_ANALYST.success}; font-weight: bold;")
+            else:
+                self.lbl_mon_take_profit.setStyleSheet("color: white;")
+        else:
+            self.lbl_mon_take_profit.setText("- (未設定)")
             self.lbl_mon_take_profit.setStyleSheet("color: white;")
-            self.lbl_mon_status.setText("-")
+
+        # 監控判定
+        self.lbl_mon_status.setText(monitor_result.label)
+        if monitor_result.status == "invalid":
+            self.lbl_mon_status.setStyleSheet(f"background-color: {MIDNIGHT_ANALYST.surface_2}; color: {MIDNIGHT_ANALYST.danger}; border: 1px solid {MIDNIGHT_ANALYST.danger}; padding: 2px 6px; border-radius: 4px; font-weight: bold;")
+        elif monitor_result.status == "warning":
+            self.lbl_mon_status.setStyleSheet(f"background-color: {MIDNIGHT_ANALYST.surface_2}; color: {MIDNIGHT_ANALYST.warning}; border: 1px solid {MIDNIGHT_ANALYST.warning}; padding: 2px 6px; border-radius: 4px; font-weight: bold;")
+        elif monitor_result.status == "valid":
+            self.lbl_mon_status.setStyleSheet(f"background-color: {MIDNIGHT_ANALYST.surface_2}; color: {MIDNIGHT_ANALYST.success}; border: 1px solid {MIDNIGHT_ANALYST.success}; padding: 2px 6px; border-radius: 4px; font-weight: bold;")
+        else:
             self.lbl_mon_status.setStyleSheet("color: white;")
 
-            self.lbl_strat_id.setText("-")
-            self.lbl_strat_version.setText("-")
-            self.lbl_strat_params.setText("-")
-            self.lbl_strat_perf.setText("-")
+    def _read_monitor_strategy(self, position_dto):
+        source_type = position_dto.source_type
+        source_id = position_dto.source_id
 
-            self._clear_lifecycle_labels()
+        version_id = None
+        if source_type == "strategy_version":
+            version_id = source_id
+        elif source_type == "backtest_run":
+            # 第一層：從 source_summary 讀取 promoted_version_id
+            version_id = position_dto.source_summary.get("promoted_version_id")
 
-            # 清空籌碼監控
-            self.lbl_chip_risk_level.setText("-")
-            self.lbl_chip_risk_level.setStyleSheet("color: white;")
-            self.lbl_chip_consecutive.setText("-")
+            # 第二層：從 BacktestRunRepository 讀取 promoted_version_id
+            if not version_id:
+                try:
+                    from app_module.backtest_repository import BacktestRunRepository
+                    run_repo = BacktestRunRepository(self.portfolio_service.config)
+                    run_obj = run_repo.get_run(source_id)
+                    if run_obj and run_obj.promoted_version_id:
+                        version_id = run_obj.promoted_version_id
+                except Exception as ex:
+                    logger.debug("Failed to lookup promoted_version_id from BacktestRunRepository for run_id %s: %s", source_id, ex)
+
+            # 第三層：遍歷策略版本列表，比對 source_run_id == source_id
+            if not version_id:
+                try:
+                    versions = self.strategy_version_service.list_versions()
+                    for v in versions:
+                        if v.get("source_run_id") == source_id:
+                            version_id = v.get("version_id")
+                            break
+                except Exception as ex:
+                    logger.debug("Failed to lookup version_id by source_run_id in StrategyVersionService: %s", ex)
+        version = self.strategy_version_service.get_version(version_id) if version_id else None
+        return version_id, version
+
+    def _render_monitor_strategy(self, position_dto, version_id, version_obj) -> None:
+        self.lbl_strat_id.setText("-")
+        self.lbl_strat_version.setText("-")
+        self.lbl_strat_params.setText("-")
+        self.lbl_strat_perf.setText("-")
+        source_type, source_id = position_dto.source_type, position_dto.source_id
+        if version_id:
+            if version_obj:
+                self.lbl_strat_id.setText(f"{version_obj.strategy_id} (ID: {version_id})")
+                self.lbl_strat_version.setText(f"版本: {version_obj.strategy_version} / 升級時間: {version_obj.promoted_at[:16].replace('T', ' ')}")
+
+                param_lines = [f"{k}: {v}" for k, v in version_obj.params.items()]
+                self.lbl_strat_params.setText(", ".join(param_lines) if param_lines else "預設參數")
+
+                perf = version_obj.backtest_summary
+                self.lbl_strat_perf.setText(
+                    format_strategy_version_backtest_summary(perf)
+                )
+            else:
+                self.lbl_strat_id.setText(f"策略版本來源 (ID: {version_id})")
+                self.lbl_strat_version.setText("未找到對應的策略版本資料")
+        elif source_type == "backtest_run":
+            # 雖是 backtest_run 但尚未升級為策略版本
+            self.lbl_strat_id.setText(f"回測執行來源: {position_dto.source_summary.get('run_name') or '未命名'} (ID: {source_id})")
+            self.lbl_strat_version.setText("該回測執行尚未升級為正式策略版本")
+            self.lbl_strat_params.setText(f"策略: {position_dto.source_summary.get('strategy_id', '-')}")
+            self.lbl_strat_perf.setText(f"回測狀態: {position_dto.source_summary.get('validation_status') or '未驗證'}")
+        elif source_type == "recommendation_result":
+            profile_id = position_dto.source_summary.get("profile_id", "")
+            self.lbl_strat_id.setText(f"推薦引擎: {profile_id}")
+            self.lbl_strat_version.setText(f"推薦批次 ID: {source_id}")
+            self.lbl_strat_params.setText(f"進場分數: {position_dto.source_summary.get('total_score', '-')}")
+            self.lbl_strat_perf.setText(f"適用市場體制 (Regime): {position_dto.source_summary.get('regime', '未指定')}")
+        else:
+            self.lbl_strat_id.setText("手動建立，無推薦 / 回測來源")
+            self.lbl_strat_version.setText(f"來源類型: {source_type or '手動交易'}")
+            if source_id:
+                self.lbl_strat_version.setText(self.lbl_strat_version.text() + f" (ID: {source_id})")
+
+    def _render_chip_monitoring(self, chip_summary) -> None:
+        usable_event_count = chip_summary.get("usable_event_count")
+        chip_events_unavailable = (
+            chip_summary.get("lots_available") is False
+            or (
+                isinstance(usable_event_count, int)
+                and not isinstance(usable_event_count, bool)
+                and usable_event_count == 0
+            )
+        )
+        concentration_status = chip_summary.get("concentration_status")
+        concentration_denominator_missing = False
+        accumulated_buy = chip_summary.get("accumulated_buy")
+        accumulated_sell = chip_summary.get("accumulated_sell")
+        if accumulated_buy is not None and accumulated_sell is not None:
+            try:
+                concentration_denominator_missing = (
+                    Decimal(str(accumulated_buy))
+                    + Decimal(str(accumulated_sell))
+                ) == 0
+            except (InvalidOperation, TypeError, ValueError):
+                pass
+
+        # 籌碼評級
+        risk_level = chip_summary.get('risk_level', 'neutral')
+        risk_text = (
+            "資料不足"
+            if chip_events_unavailable
+            else self._chip_risk_label(risk_level)
+        )
+        self.lbl_chip_risk_level.setText(risk_text)
+        self.lbl_chip_risk_level.setToolTip(
+            f"raw risk_level: {risk_level}"
+            f"\nlots_available: {chip_summary.get('lots_available', '未提供')}"
+            f"\nusable_event_count: {usable_event_count if usable_event_count is not None else '未提供'}"
+        )
+        if not chip_events_unavailable and risk_level == 'bearish':
+            self.lbl_chip_risk_level.setStyleSheet(f"background-color: {MIDNIGHT_ANALYST.surface_2}; color: {MIDNIGHT_ANALYST.danger}; border: 1px solid {MIDNIGHT_ANALYST.danger}; padding: 2px 6px; border-radius: 4px; font-weight: bold;")
+        elif not chip_events_unavailable and risk_level == 'bullish':
+            self.lbl_chip_risk_level.setStyleSheet(f"background-color: {MIDNIGHT_ANALYST.surface_2}; color: {MIDNIGHT_ANALYST.success}; border: 1px solid {MIDNIGHT_ANALYST.success}; padding: 2px 6px; border-radius: 4px; font-weight: bold;")
+        else:
+            self.lbl_chip_risk_level.setStyleSheet(f"background-color: {MIDNIGHT_ANALYST.surface_2}; color: {MIDNIGHT_ANALYST.text_secondary}; border: 1px solid {MIDNIGHT_ANALYST.border}; padding: 2px 6px; border-radius: 4px; font-weight: bold;")
+
+        # 連續買賣超
+        consecutive = chip_summary.get('consecutive_days', 0)
+        if chip_events_unavailable:
+            self.lbl_chip_consecutive.setText("資料不足")
             self.lbl_chip_consecutive.setStyleSheet(
                 f"color: {MIDNIGHT_ANALYST.text_primary}; font-weight: bold;"
             )
-            self.lbl_chip_net_5d.setText("-")
+        elif consecutive > 0:
+            self.lbl_chip_consecutive.setText(f"連續 {consecutive} 天淨買超")
+            self.lbl_chip_consecutive.setStyleSheet(
+                f"color: {MIDNIGHT_ANALYST.market_up}; font-weight: bold;"
+            )
+        elif consecutive < 0:
+            self.lbl_chip_consecutive.setText(f"連續 {abs(consecutive)} 天淨賣超")
+            self.lbl_chip_consecutive.setStyleSheet(
+                f"color: {MIDNIGHT_ANALYST.market_down}; font-weight: bold;"
+            )
+        else:
+            self.lbl_chip_consecutive.setText("0 天")
+            self.lbl_chip_consecutive.setStyleSheet(
+                f"color: {MIDNIGHT_ANALYST.text_primary}; font-weight: bold;"
+            )
+
+        # 近 5 日累計淨買賣超
+        net_qty = chip_summary.get('accumulated_net', 0)
+        if chip_events_unavailable:
+            self.lbl_chip_net_5d.setText("資料不足")
             self.lbl_chip_net_5d.setStyleSheet(
                 f"color: {MIDNIGHT_ANALYST.text_primary}; font-weight: bold;"
             )
-            self.lbl_chip_concentration.setText("-")
-            self.lbl_chip_reasons.setText("-")
-            self.chip_detail_table.setModel(None)
+        elif net_qty > 0:
+            net_lots = net_qty / 1000.0
+            self.lbl_chip_net_5d.setText(f"{net_lots:+.1f} 張")
+            self.lbl_chip_net_5d.setStyleSheet(
+                f"color: {MIDNIGHT_ANALYST.market_up}; font-weight: bold;"
+            )
+        elif net_qty < 0:
+            net_lots = net_qty / 1000.0
+            self.lbl_chip_net_5d.setText(f"{net_lots:+.1f} 張")
+            self.lbl_chip_net_5d.setStyleSheet(
+                f"color: {MIDNIGHT_ANALYST.market_down}; font-weight: bold;"
+            )
+        else:
+            net_lots = net_qty / 1000.0
+            self.lbl_chip_net_5d.setText(f"{net_lots:+.1f} 張")
+            self.lbl_chip_net_5d.setStyleSheet(
+                f"color: {MIDNIGHT_ANALYST.text_primary}; font-weight: bold;"
+            )
+
+        # 集中度
+        concentration = chip_summary.get('concentration', 0.0)
+        if (
+            chip_events_unavailable
+            or concentration_status == "unavailable"
+            or concentration_denominator_missing
+        ):
+            self.lbl_chip_concentration.setText("資料不足")
+        else:
+            self.lbl_chip_concentration.setText(f"{concentration:.2%}")
+        quality = chip_summary.get("quality_counts") or {}
+        self.lbl_chip_concentration.setToolTip(
+            "集中度以張數 / 股數等價 quantity 計算；不直接使用千元金額。"
+            f"\nobserved: {quality.get('observed', 0)}"
+            f"\nestimated: {quality.get('estimated', 0)}"
+            f"\nunavailable: {quality.get('unavailable', 0)}"
+        )
+
+        # 警示原因
+        reasons = chip_summary.get('risk_reasons', [])
+        self.lbl_chip_reasons.setText(
+            "；".join(reasons)
+            if reasons
+            else ("資料不足" if chip_events_unavailable else "正常")
+        )
+
+        # 分點明細
+        details = chip_summary.get('branch_details', [])
+        detail_data = []
+        for d in details:
+            detail_data.append({
+                '分點名稱': d['display_name'],
+                '買進張數': d['buy_qty'] / 1000.0,
+                '賣出張數': d['sell_qty'] / 1000.0,
+                '淨買賣超': d['net_qty'] / 1000.0
+            })
+        df_detail = pd.DataFrame(detail_data) if detail_data else pd.DataFrame(columns=['分點名稱', '買進張數', '賣出張數', '淨買賣超'])
+        detail_model = PandasTableModel(df_detail)
+        self.chip_detail_table.setModel(detail_model)
+        if detail_data:
+            self.lbl_chip_detail_empty.setVisible(False)
+            self.chip_detail_table.setVisible(True)
+            self.chip_detail_table.resizeColumnsToContents()
+            clamp_table_column_widths(self.chip_detail_table)
+            self.chip_detail_table.resizeRowsToContents()
+            visible_rows = min(5, len(detail_data))
+            table_height = (
+                self.chip_detail_table.horizontalHeader().sizeHint().height()
+                + self.chip_detail_table.verticalHeader().defaultSectionSize()
+                * visible_rows
+                + self.chip_detail_table.horizontalScrollBar().sizeHint().height()
+                + self.chip_detail_table.frameWidth() * 2
+                + 8
+            )
+            self.chip_detail_table.setMinimumHeight(0)
+            self.chip_detail_table.setMaximumHeight(max(96, table_height))
+        else:
             self.chip_detail_table.setVisible(False)
-            self.lbl_chip_detail_empty.setText("目前沒有可顯示的分點明細")
             self.lbl_chip_detail_empty.setVisible(True)
-            return
-
-        try:
-            snapshot = self._cached_current_snapshot_for_position(
-                position_dto, position_dto.stock_code
-            )
-            monitor_result = self.condition_monitor.evaluate(position_dto, snapshot)
-            details = monitor_result.details
-            self._update_lifecycle_review(
-                position_dto,
-                monitor_result,
-                health=self._health_for_position(position_dto),
-            )
-
-            # 價格對照
-            self.lbl_mon_entry_price.setText(f"TWD {position_dto.average_cost:,.2f}")
-            display_price = (
-                snapshot.current_price
-                if snapshot is not None and snapshot.current_price is not None
-                else position_dto.current_price
-            )
-            if display_price is not None:
-                price_text = f"TWD {display_price:,.2f}"
-                quote_date = snapshot.quote_data_date if snapshot is not None else None
-                freshness = (
-                    str(snapshot.quote_freshness_status or "unverified")
-                    if snapshot is not None
-                    else "unverified"
-                )
-                if quote_date is not None:
-                    price_text += (
-                        f"（行情資料日：{quote_date.isoformat()}；"
-                        f"日期狀態：{_quote_freshness_status_text(freshness)}）"
-                    )
-                else:
-                    price_text += "（行情資料日未知；僅供損益觀察）"
-                quote_evidence_check = getattr(
-                    self.condition_monitor, "has_current_quote_evidence", None
-                )
-                if snapshot is not None and not (
-                    callable(quote_evidence_check) and quote_evidence_check(snapshot)
-                ):
-                    price_text += "；僅供損益觀察"
-                self.lbl_mon_current_price.setText(price_text)
-            else:
-                self.lbl_mon_current_price.setText("-")
-
-            if position_dto.unrealized_pnl_pct is not None:
-                pnl_pct = position_dto.unrealized_pnl_pct * 100
-                self.lbl_mon_pnl_pct.setText(f"{pnl_pct:+.2f}%")
-                if pnl_pct > 0:
-                    self.lbl_mon_pnl_pct.setStyleSheet(
-                        f"color: {MIDNIGHT_ANALYST.market_up}; font-weight: bold;"
-                    )
-                elif pnl_pct < 0:
-                    self.lbl_mon_pnl_pct.setStyleSheet(
-                        f"color: {MIDNIGHT_ANALYST.market_down}; font-weight: bold;"
-                    )
-                else:
-                    self.lbl_mon_pnl_pct.setStyleSheet(
-                        f"color: {MIDNIGHT_ANALYST.text_primary}; font-weight: bold;"
-                    )
-            else:
-                self.lbl_mon_pnl_pct.setText("-")
-                self.lbl_mon_pnl_pct.setStyleSheet(
-                    f"color: {MIDNIGHT_ANALYST.text_primary}; font-weight: bold;"
-                )
-
-            # 停損
-            stop_loss_pct = details.get("stop_loss_pct")
-            if stop_loss_pct is not None:
-                sl_price = position_dto.average_cost * (1.0 - abs(stop_loss_pct))
-                self.lbl_mon_stop_loss.setText(f"TWD {sl_price:,.2f} (-{stop_loss_pct * 100:.1f}%)")
-                if details.get("stop_loss_triggered"):
-                    self.lbl_mon_stop_loss.setStyleSheet(f"color: {MIDNIGHT_ANALYST.danger}; font-weight: bold;")
-                else:
-                    self.lbl_mon_stop_loss.setStyleSheet("color: white;")
-            else:
-                self.lbl_mon_stop_loss.setText("- (未設定)")
-                self.lbl_mon_stop_loss.setStyleSheet("color: white;")
-
-            # 停利
-            take_profit_pct = details.get("take_profit_pct")
-            if take_profit_pct is not None:
-                tp_price = position_dto.average_cost * (1.0 + abs(take_profit_pct))
-                self.lbl_mon_take_profit.setText(f"TWD {tp_price:,.2f} (+{take_profit_pct * 100:.1f}%)")
-                if details.get("take_profit_triggered"):
-                    self.lbl_mon_take_profit.setStyleSheet(f"color: {MIDNIGHT_ANALYST.success}; font-weight: bold;")
-                else:
-                    self.lbl_mon_take_profit.setStyleSheet("color: white;")
-            else:
-                self.lbl_mon_take_profit.setText("- (未設定)")
-                self.lbl_mon_take_profit.setStyleSheet("color: white;")
-
-            # 監控判定
-            self.lbl_mon_status.setText(monitor_result.label)
-            if monitor_result.status == "invalid":
-                self.lbl_mon_status.setStyleSheet(f"background-color: {MIDNIGHT_ANALYST.surface_2}; color: {MIDNIGHT_ANALYST.danger}; border: 1px solid {MIDNIGHT_ANALYST.danger}; padding: 2px 6px; border-radius: 4px; font-weight: bold;")
-            elif monitor_result.status == "warning":
-                self.lbl_mon_status.setStyleSheet(f"background-color: {MIDNIGHT_ANALYST.surface_2}; color: {MIDNIGHT_ANALYST.warning}; border: 1px solid {MIDNIGHT_ANALYST.warning}; padding: 2px 6px; border-radius: 4px; font-weight: bold;")
-            elif monitor_result.status == "valid":
-                self.lbl_mon_status.setStyleSheet(f"background-color: {MIDNIGHT_ANALYST.surface_2}; color: {MIDNIGHT_ANALYST.success}; border: 1px solid {MIDNIGHT_ANALYST.success}; padding: 2px 6px; border-radius: 4px; font-weight: bold;")
-            else:
-                self.lbl_mon_status.setStyleSheet("color: white;")
-
-            # 策略版本詳情
-            self.lbl_strat_id.setText("-")
-            self.lbl_strat_version.setText("-")
-            self.lbl_strat_params.setText("-")
-            self.lbl_strat_perf.setText("-")
-
-            source_type = position_dto.source_type
-            source_id = position_dto.source_id
-
-            version_id = None
-            if source_type == "strategy_version":
-                version_id = source_id
-            elif source_type == "backtest_run":
-                # 第一層：從 source_summary 讀取 promoted_version_id
-                version_id = position_dto.source_summary.get("promoted_version_id")
-
-                # 第二層：從 BacktestRunRepository 讀取 promoted_version_id
-                if not version_id:
-                    try:
-                        from app_module.backtest_repository import BacktestRunRepository
-                        run_repo = BacktestRunRepository(self.portfolio_service.config)
-                        run_obj = run_repo.get_run(source_id)
-                        if run_obj and run_obj.promoted_version_id:
-                            version_id = run_obj.promoted_version_id
-                    except Exception as ex:
-                        logger.debug("Failed to lookup promoted_version_id from BacktestRunRepository for run_id %s: %s", source_id, ex)
-
-                # 第三層：遍歷策略版本列表，比對 source_run_id == source_id
-                if not version_id:
-                    try:
-                        versions = self.strategy_version_service.list_versions()
-                        for v in versions:
-                            if v.get("source_run_id") == source_id:
-                                version_id = v.get("version_id")
-                                break
-                    except Exception as ex:
-                        logger.debug("Failed to lookup version_id by source_run_id in StrategyVersionService: %s", ex)
-
-            if version_id:
-                version_obj = self.strategy_version_service.get_version(version_id)
-                if version_obj:
-                    self.lbl_strat_id.setText(f"{version_obj.strategy_id} (ID: {version_id})")
-                    self.lbl_strat_version.setText(f"版本: {version_obj.strategy_version} / 升級時間: {version_obj.promoted_at[:16].replace('T', ' ')}")
-
-                    param_lines = [f"{k}: {v}" for k, v in version_obj.params.items()]
-                    self.lbl_strat_params.setText(", ".join(param_lines) if param_lines else "預設參數")
-
-                    perf = version_obj.backtest_summary
-                    self.lbl_strat_perf.setText(
-                        format_strategy_version_backtest_summary(perf)
-                    )
-                else:
-                    self.lbl_strat_id.setText(f"策略版本來源 (ID: {version_id})")
-                    self.lbl_strat_version.setText("未找到對應的策略版本資料")
-            elif source_type == "backtest_run":
-                # 雖是 backtest_run 但尚未升級為策略版本
-                self.lbl_strat_id.setText(f"回測執行來源: {position_dto.source_summary.get('run_name') or '未命名'} (ID: {source_id})")
-                self.lbl_strat_version.setText("該回測執行尚未升級為正式策略版本")
-                self.lbl_strat_params.setText(f"策略: {position_dto.source_summary.get('strategy_id', '-')}")
-                self.lbl_strat_perf.setText(f"回測狀態: {position_dto.source_summary.get('validation_status') or '未驗證'}")
-            elif source_type == "recommendation_result":
-                profile_id = position_dto.source_summary.get("profile_id", "")
-                self.lbl_strat_id.setText(f"推薦引擎: {profile_id}")
-                self.lbl_strat_version.setText(f"推薦批次 ID: {source_id}")
-                self.lbl_strat_params.setText(f"進場分數: {position_dto.source_summary.get('total_score', '-')}")
-                self.lbl_strat_perf.setText(f"適用市場體制 (Regime): {position_dto.source_summary.get('regime', '未指定')}")
-            else:
-                self.lbl_strat_id.setText("手動建立，無推薦 / 回測來源")
-                self.lbl_strat_version.setText(f"來源類型: {source_type or '手動交易'}")
-                if source_id:
-                    self.lbl_strat_version.setText(self.lbl_strat_version.text() + f" (ID: {source_id})")
-
-            # 更新籌碼監控
-            try:
-                chip_summary = self.chip_service.get_stock_chip_summary(position_dto.stock_code, period_days=5)
-
-                usable_event_count = chip_summary.get("usable_event_count")
-                chip_events_unavailable = (
-                    chip_summary.get("lots_available") is False
-                    or (
-                        isinstance(usable_event_count, int)
-                        and not isinstance(usable_event_count, bool)
-                        and usable_event_count == 0
-                    )
-                )
-                concentration_status = chip_summary.get("concentration_status")
-                concentration_denominator_missing = False
-                accumulated_buy = chip_summary.get("accumulated_buy")
-                accumulated_sell = chip_summary.get("accumulated_sell")
-                if accumulated_buy is not None and accumulated_sell is not None:
-                    try:
-                        concentration_denominator_missing = (
-                            Decimal(str(accumulated_buy))
-                            + Decimal(str(accumulated_sell))
-                        ) == 0
-                    except (InvalidOperation, TypeError, ValueError):
-                        pass
-                
-                # 籌碼評級
-                risk_level = chip_summary.get('risk_level', 'neutral')
-                risk_text = (
-                    "資料不足"
-                    if chip_events_unavailable
-                    else self._chip_risk_label(risk_level)
-                )
-                self.lbl_chip_risk_level.setText(risk_text)
-                self.lbl_chip_risk_level.setToolTip(
-                    f"raw risk_level: {risk_level}"
-                    f"\nlots_available: {chip_summary.get('lots_available', '未提供')}"
-                    f"\nusable_event_count: {usable_event_count if usable_event_count is not None else '未提供'}"
-                )
-                if not chip_events_unavailable and risk_level == 'bearish':
-                    self.lbl_chip_risk_level.setStyleSheet(f"background-color: {MIDNIGHT_ANALYST.surface_2}; color: {MIDNIGHT_ANALYST.danger}; border: 1px solid {MIDNIGHT_ANALYST.danger}; padding: 2px 6px; border-radius: 4px; font-weight: bold;")
-                elif not chip_events_unavailable and risk_level == 'bullish':
-                    self.lbl_chip_risk_level.setStyleSheet(f"background-color: {MIDNIGHT_ANALYST.surface_2}; color: {MIDNIGHT_ANALYST.success}; border: 1px solid {MIDNIGHT_ANALYST.success}; padding: 2px 6px; border-radius: 4px; font-weight: bold;")
-                else:
-                    self.lbl_chip_risk_level.setStyleSheet(f"background-color: {MIDNIGHT_ANALYST.surface_2}; color: {MIDNIGHT_ANALYST.text_secondary}; border: 1px solid {MIDNIGHT_ANALYST.border}; padding: 2px 6px; border-radius: 4px; font-weight: bold;")
-
-                # 連續買賣超
-                consecutive = chip_summary.get('consecutive_days', 0)
-                if chip_events_unavailable:
-                    self.lbl_chip_consecutive.setText("資料不足")
-                    self.lbl_chip_consecutive.setStyleSheet(
-                        f"color: {MIDNIGHT_ANALYST.text_primary}; font-weight: bold;"
-                    )
-                elif consecutive > 0:
-                    self.lbl_chip_consecutive.setText(f"連續 {consecutive} 天淨買超")
-                    self.lbl_chip_consecutive.setStyleSheet(
-                        f"color: {MIDNIGHT_ANALYST.market_up}; font-weight: bold;"
-                    )
-                elif consecutive < 0:
-                    self.lbl_chip_consecutive.setText(f"連續 {abs(consecutive)} 天淨賣超")
-                    self.lbl_chip_consecutive.setStyleSheet(
-                        f"color: {MIDNIGHT_ANALYST.market_down}; font-weight: bold;"
-                    )
-                else:
-                    self.lbl_chip_consecutive.setText("0 天")
-                    self.lbl_chip_consecutive.setStyleSheet(
-                        f"color: {MIDNIGHT_ANALYST.text_primary}; font-weight: bold;"
-                    )
-
-                # 近 5 日累計淨買賣超
-                net_qty = chip_summary.get('accumulated_net', 0)
-                if chip_events_unavailable:
-                    self.lbl_chip_net_5d.setText("資料不足")
-                    self.lbl_chip_net_5d.setStyleSheet(
-                        f"color: {MIDNIGHT_ANALYST.text_primary}; font-weight: bold;"
-                    )
-                elif net_qty > 0:
-                    net_lots = net_qty / 1000.0
-                    self.lbl_chip_net_5d.setText(f"{net_lots:+.1f} 張")
-                    self.lbl_chip_net_5d.setStyleSheet(
-                        f"color: {MIDNIGHT_ANALYST.market_up}; font-weight: bold;"
-                    )
-                elif net_qty < 0:
-                    net_lots = net_qty / 1000.0
-                    self.lbl_chip_net_5d.setText(f"{net_lots:+.1f} 張")
-                    self.lbl_chip_net_5d.setStyleSheet(
-                        f"color: {MIDNIGHT_ANALYST.market_down}; font-weight: bold;"
-                    )
-                else:
-                    net_lots = net_qty / 1000.0
-                    self.lbl_chip_net_5d.setText(f"{net_lots:+.1f} 張")
-                    self.lbl_chip_net_5d.setStyleSheet(
-                        f"color: {MIDNIGHT_ANALYST.text_primary}; font-weight: bold;"
-                    )
-
-                # 集中度
-                concentration = chip_summary.get('concentration', 0.0)
-                if (
-                    chip_events_unavailable
-                    or concentration_status == "unavailable"
-                    or concentration_denominator_missing
-                ):
-                    self.lbl_chip_concentration.setText("資料不足")
-                else:
-                    self.lbl_chip_concentration.setText(f"{concentration:.2%}")
-                quality = chip_summary.get("quality_counts") or {}
-                self.lbl_chip_concentration.setToolTip(
-                    "集中度以張數 / 股數等價 quantity 計算；不直接使用千元金額。"
-                    f"\nobserved: {quality.get('observed', 0)}"
-                    f"\nestimated: {quality.get('estimated', 0)}"
-                    f"\nunavailable: {quality.get('unavailable', 0)}"
-                )
-
-                # 警示原因
-                reasons = chip_summary.get('risk_reasons', [])
-                self.lbl_chip_reasons.setText(
-                    "；".join(reasons)
-                    if reasons
-                    else ("資料不足" if chip_events_unavailable else "正常")
-                )
-
-                # 分點明細
-                details = chip_summary.get('branch_details', [])
-                detail_data = []
-                for d in details:
-                    detail_data.append({
-                        '分點名稱': d['display_name'],
-                        '買進張數': d['buy_qty'] / 1000.0,
-                        '賣出張數': d['sell_qty'] / 1000.0,
-                        '淨買賣超': d['net_qty'] / 1000.0
-                    })
-                df_detail = pd.DataFrame(detail_data) if detail_data else pd.DataFrame(columns=['分點名稱', '買進張數', '賣出張數', '淨買賣超'])
-                detail_model = PandasTableModel(df_detail)
-                self.chip_detail_table.setModel(detail_model)
-                if detail_data:
-                    self.lbl_chip_detail_empty.setVisible(False)
-                    self.chip_detail_table.setVisible(True)
-                    self.chip_detail_table.resizeColumnsToContents()
-                    clamp_table_column_widths(self.chip_detail_table)
-                    self.chip_detail_table.resizeRowsToContents()
-                    visible_rows = min(5, len(detail_data))
-                    table_height = (
-                        self.chip_detail_table.horizontalHeader().sizeHint().height()
-                        + self.chip_detail_table.verticalHeader().defaultSectionSize()
-                        * visible_rows
-                        + self.chip_detail_table.horizontalScrollBar().sizeHint().height()
-                        + self.chip_detail_table.frameWidth() * 2
-                        + 8
-                    )
-                    self.chip_detail_table.setMinimumHeight(0)
-                    self.chip_detail_table.setMaximumHeight(max(96, table_height))
-                else:
-                    self.chip_detail_table.setVisible(False)
-                    self.lbl_chip_detail_empty.setVisible(True)
-                    self.lbl_chip_detail_empty.setText("目前沒有可顯示的分點明細")
-                
-            except Exception as ce:
-                logger.error("Failed to update chip monitoring UI values: %s", ce)
-
-        except Exception as e:
-            logger.error("Failed to update monitoring tab UI: %s", e)
+            self.lbl_chip_detail_empty.setText("目前沒有可顯示的分點明細")
 
     def _position_price_date(self, position_dto) -> str:
         summary = getattr(position_dto, "source_summary", {}) or {}
@@ -9331,42 +9683,44 @@ class PortfolioView(QWidget):
             return
 
         try:
-            from app_module.portfolio_feedback_service import FeedbackCategory
-            from app_module.strategy_lifecycle_service import GateStatus
-
             report = self.portfolio_feedback_service.build_position_feedback(
-                position_dto,
-                condition_result=monitor_result,
+                position_dto, condition_result=monitor_result,
             )
-            if report.thesis_status == GateStatus.FAIL:
-                self.lbl_lifecycle_status.setText("假設失效 / 需要覆盤")
-                self.lbl_lifecycle_status.setStyleSheet(f"background-color: {MIDNIGHT_ANALYST.surface_2}; color: {MIDNIGHT_ANALYST.danger}; border: 1px solid {MIDNIGHT_ANALYST.danger}; padding: 2px 6px; border-radius: 4px; font-weight: bold;")
-            elif report.thesis_status == GateStatus.DEGRADED:
-                self.lbl_lifecycle_status.setText("證據降級 / 持續觀察")
-                self.lbl_lifecycle_status.setStyleSheet(f"background-color: {MIDNIGHT_ANALYST.surface_2}; color: {MIDNIGHT_ANALYST.warning}; border: 1px solid {MIDNIGHT_ANALYST.warning}; padding: 2px 6px; border-radius: 4px; font-weight: bold;")
-            else:
-                self.lbl_lifecycle_status.setText("假設仍成立")
-                self.lbl_lifecycle_status.setStyleSheet(f"background-color: {MIDNIGHT_ANALYST.surface_2}; color: {MIDNIGHT_ANALYST.success}; border: 1px solid {MIDNIGHT_ANALYST.success}; padding: 2px 6px; border-radius: 4px; font-weight: bold;")
-
-            self.lbl_lifecycle_source.setText(report.source_label)
-            self.lbl_lifecycle_execution.setText(self._format_lifecycle_category(report.items, FeedbackCategory.EXECUTION))
-            self.lbl_lifecycle_signal.setText(self._format_lifecycle_category(report.items, FeedbackCategory.SIGNAL))
-            self.lbl_lifecycle_market.setText(self._format_lifecycle_category(report.items, FeedbackCategory.MARKET))
-            self.lbl_lifecycle_data_quality.setText(self._format_lifecycle_category(report.items, FeedbackCategory.DATA_QUALITY))
-            legacy_tokens = "；".join(report.summary_tokens) if report.summary_tokens else "-"
-            health_status = (
-                self._position_health_read_model.source_status
-                if self._position_health_read_model is not None
-                else "unknown"
-            )
-            self.lbl_lifecycle_tokens.setText(
-                f"Position Health 未精確對應（source={health_status}）；"
-                f"以下 legacy feedback 僅供研究：{legacy_tokens}"
-            )
+            self._render_lifecycle_feedback(report)
         except Exception as exc:
             logger.error("Failed to update lifecycle review: %s", exc)
             self.lbl_lifecycle_status.setText("生命週期回顧不可用")
             self.lbl_lifecycle_status.setStyleSheet(f"background-color: {MIDNIGHT_ANALYST.surface_2}; color: {MIDNIGHT_ANALYST.warning}; border: 1px solid {MIDNIGHT_ANALYST.warning}; padding: 2px 6px; border-radius: 4px; font-weight: bold;")
+
+    def _render_lifecycle_feedback(self, report) -> None:
+        from app_module.portfolio_feedback_service import FeedbackCategory
+        from app_module.strategy_lifecycle_service import GateStatus
+
+        if report.thesis_status == GateStatus.FAIL:
+            self.lbl_lifecycle_status.setText("假設失效 / 需要覆盤")
+            self.lbl_lifecycle_status.setStyleSheet(f"background-color: {MIDNIGHT_ANALYST.surface_2}; color: {MIDNIGHT_ANALYST.danger}; border: 1px solid {MIDNIGHT_ANALYST.danger}; padding: 2px 6px; border-radius: 4px; font-weight: bold;")
+        elif report.thesis_status == GateStatus.DEGRADED:
+            self.lbl_lifecycle_status.setText("證據降級 / 持續觀察")
+            self.lbl_lifecycle_status.setStyleSheet(f"background-color: {MIDNIGHT_ANALYST.surface_2}; color: {MIDNIGHT_ANALYST.warning}; border: 1px solid {MIDNIGHT_ANALYST.warning}; padding: 2px 6px; border-radius: 4px; font-weight: bold;")
+        else:
+            self.lbl_lifecycle_status.setText("假設仍成立")
+            self.lbl_lifecycle_status.setStyleSheet(f"background-color: {MIDNIGHT_ANALYST.surface_2}; color: {MIDNIGHT_ANALYST.success}; border: 1px solid {MIDNIGHT_ANALYST.success}; padding: 2px 6px; border-radius: 4px; font-weight: bold;")
+
+        self.lbl_lifecycle_source.setText(report.source_label)
+        self.lbl_lifecycle_execution.setText(self._format_lifecycle_category(report.items, FeedbackCategory.EXECUTION))
+        self.lbl_lifecycle_signal.setText(self._format_lifecycle_category(report.items, FeedbackCategory.SIGNAL))
+        self.lbl_lifecycle_market.setText(self._format_lifecycle_category(report.items, FeedbackCategory.MARKET))
+        self.lbl_lifecycle_data_quality.setText(self._format_lifecycle_category(report.items, FeedbackCategory.DATA_QUALITY))
+        legacy_tokens = "；".join(report.summary_tokens) if report.summary_tokens else "-"
+        health_status = (
+            self._position_health_read_model.source_status
+            if self._position_health_read_model is not None
+            else "unknown"
+        )
+        self.lbl_lifecycle_tokens.setText(
+            f"Position Health 未精確對應（source={health_status}）；"
+            f"以下 legacy feedback 僅供研究：{legacy_tokens}"
+        )
 
     def _render_position_health_lifecycle(
         self,

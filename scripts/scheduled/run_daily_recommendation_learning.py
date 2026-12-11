@@ -7146,6 +7146,8 @@ def _scan_cross_capture_identity(
     source_conflicts: set[str] = set()
     feature_conflicts: set[str] = set()
     source_paths: set[str] = set()
+    requested_source_identity: dict[str, Any] | None = None
+    requested_source_checked = False
     paths = sorted(capture_root.rglob("*.json")) if capture_root.is_dir() else ()
     for path in paths:
         if path.resolve() == destination.resolve():
@@ -7161,6 +7163,7 @@ def _scan_cross_capture_identity(
             payload.get("cost_scenario_hash") or payload.get("scenario_hash") or ""
         ) != cost_scenario_hash:
             continue
+        matching_features: set[str] = set()
         for row in payload.get("rows", []):
             if not isinstance(row, Mapping):
                 continue
@@ -7170,12 +7173,17 @@ def _scan_cross_capture_identity(
             source_paths.add(str(path.resolve()))
             if _capture_row_identity(row) != expected_by_symbol[symbol]:
                 feature_conflicts.add(symbol)
-            elif _capture_source_identity(payload.get("source_contract_binding")) == _capture_source_identity(
-                source_contract_binding
-            ):
-                exact_symbols.add(symbol)
             else:
-                source_conflicts.add(symbol)
+                matching_features.add(symbol)
+        if not matching_features:
+            continue
+        if not requested_source_checked:
+            requested_source_identity = _capture_source_identity(source_contract_binding)
+            requested_source_checked = True
+        if _capture_source_identity(payload.get("source_contract_binding")) == requested_source_identity:
+            exact_symbols.update(matching_features)
+        else:
+            source_conflicts.update(matching_features)
     return {
         "exact_symbols": sorted(exact_symbols),
         "source_conflict_symbols": sorted(source_conflicts),

@@ -2654,6 +2654,7 @@ class MainWindow(QMainWindow):
                 paper_checkpoint_disabled_reason=self.paper_checkpoint_disabled_reason,
                 calendar_daily_acceptances=self.calendar_daily_acceptances,
                 calendar_daily_acceptance_error=self.calendar_daily_acceptance_error,
+                defer_initial_history_load=True,
                 parent=self,
             )
             self.backtest_view = backtest
@@ -2684,6 +2685,7 @@ class MainWindow(QMainWindow):
                 journal_service=self.journal_service,
                 personal_policy_path=self.personal_policy_config_path,
                 auto_load_daily=False,
+                defer_initial_regime_load=True,
                 parent=self,
             )
             # 連接一鍵送回測信號（Phase 3.3）
@@ -2836,6 +2838,7 @@ class MainWindow(QMainWindow):
                         Path(self.config.data_root),
                         Path(self.config.output_root),
                     ),
+                    defer_until_visible=True,
                 )
                 self.runtime_controller = runtime_composition.controller
                 self.runtime_bridge = runtime_composition.bridge

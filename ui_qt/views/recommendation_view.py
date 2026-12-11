@@ -11,7 +11,7 @@ from PySide6.QtWidgets import (
     QAbstractSlider, QMenu, QDialog, QInputDialog, QToolButton, QFileDialog, QSizePolicy,
     QTabWidget, QStyle, QLayout, QTextBrowser,
 )
-from PySide6.QtCore import QPoint, QSize, Qt, QTimer, Signal
+from PySide6.QtCore import QPoint, QSize, Qt, QTimer, Signal, Slot
 from PySide6.QtGui import QColor, QFont, QKeyEvent, QPainter, QResizeEvent, QTextOption
 from math import ceil
 import pandas as pd
@@ -818,6 +818,7 @@ class RecommendationView(QWidget):
         *,
         daily_market_research_service: object | None = None,
         auto_load_daily: bool = True,
+        defer_initial_regime_load: bool = False,
     ):
         """初始化推薦視圖
 
@@ -954,13 +955,34 @@ class RecommendationView(QWidget):
         self._refresh_profile_options()
 
         self._setup_ui()
+        self._defer_initial_regime_load = bool(defer_initial_regime_load)
+        self._initial_regime_loaded = False
+        self._initial_policy_history_loaded = False
+        self._regime_worker: Optional[TaskWorker] = None
+        self._closing = False
         if auto_load_daily:
             QTimer.singleShot(0, self._load_latest_scheduled_recommendation)
-        self._load_current_regime()
-        if getattr(self._personal_use_policy, "revision", 0) > 1:
-            self._refresh_personal_policy_history()
+        if not self._defer_initial_regime_load:
+            self._initial_regime_loaded = True
+            self._load_current_regime()
+            if getattr(self._personal_use_policy, "revision", 0) > 1:
+                self._initial_policy_history_loaded = True
+                self._refresh_personal_policy_history()
         # 初始化策略傾向提示
         self._update_strategy_tendency()
+
+    def showEvent(self, event):
+        super().showEvent(event)
+        if self._defer_initial_regime_load and not self._initial_regime_loaded:
+            self._initial_regime_loaded = True
+            self._start_async_regime_load()
+        if (
+            self._defer_initial_regime_load
+            and not self._initial_policy_history_loaded
+            and getattr(self._personal_use_policy, "revision", 0) > 1
+        ):
+            self._initial_policy_history_loaded = True
+            self._refresh_personal_policy_history()
 
     @staticmethod
     def _resolve_personal_policy_path(
@@ -5013,10 +5035,77 @@ class RecommendationView(QWidget):
 
         return panel
 
+    def _start_async_regime_load(self) -> None:
+        """在背景執行緒檢測大盤市場狀態，避免首次開啟推薦頁阻塞主執行緒。"""
+        if self._closing or self._regime_worker is not None:
+            return
+        preload_config = not self.current_profile
+
+        def _detect() -> tuple[Any, Any, bool]:
+            regime_result = self.regime_service.detect_regime()
+            regime_code = getattr(regime_result, "regime", None)
+            auto_config = (
+                self.regime_service.get_strategy_config(regime_code)
+                if preload_config and isinstance(regime_code, str)
+                else None
+            )
+            return regime_result, auto_config, preload_config
+
+        worker = TaskWorker(_detect)
+        self._regime_worker = worker
+        worker.finished.connect(self._on_async_regime_done)
+        worker.error.connect(self._on_async_regime_error)
+        worker.native_thread_finished.connect(self._release_regime_worker)
+        worker.native_thread_finished.connect(worker.deleteLater)
+        try:
+            worker.start()
+        except RuntimeError as exc:
+            self._release_regime_worker()
+            worker.deleteLater()
+            self._apply_current_regime_error(exc)
+
+    @Slot(object)
+    def _on_async_regime_done(self, payload: object) -> None:
+        if self._closing:
+            return
+        if isinstance(payload, tuple) and len(payload) == 3:
+            self._apply_current_regime_result(
+                payload[0],
+                preloaded_auto_config=payload[1],
+                auto_config_preloaded=payload[2],
+            )
+        else:
+            self._apply_current_regime_error(ValueError("Regime 背景結果格式無效"))
+
+    @Slot(str)
+    def _on_async_regime_error(self, message: str) -> None:
+        if not self._closing:
+            self._apply_current_regime_error(RuntimeError(message))
+
+    @Slot()
+    def _release_regime_worker(self) -> None:
+        self._regime_worker = None
+        if self.result_status_label.text() == self._REGIME_WAIT_STATUS:
+            self.result_status_label.clear()
+
+    _REGIME_WAIT_STATUS = "正在讀取市場狀態，完成後即可執行推薦分析。"
+
     def _load_current_regime(self):
         """載入當前市場狀態"""
         try:
             regime_result = self.regime_service.detect_regime()
+            self._apply_current_regime_result(regime_result)
+        except Exception as e:
+            self._apply_current_regime_error(e)
+
+    def _apply_current_regime_result(
+        self,
+        regime_result: Any,
+        *,
+        preloaded_auto_config: Any = None,
+        auto_config_preloaded: bool = False,
+    ) -> None:
+        try:
             details = getattr(regime_result, "details", {}) or {}
             regime_code = getattr(regime_result, "regime", "未知")
             if not isinstance(regime_code, str):
@@ -5056,7 +5145,11 @@ class RecommendationView(QWidget):
 
             # 根據 Regime 自動調整策略配置（如果用戶沒有選擇 Profile）
             if not self.current_profile:
-                auto_config = self.regime_service.get_strategy_config(regime_code)
+                auto_config = (
+                    preloaded_auto_config
+                    if auto_config_preloaded
+                    else self.regime_service.get_strategy_config(regime_code)
+                )
                 if auto_config:
                     # 合併自動配置（保留用戶設置的篩選條件）
                     self.strategy_config.update(auto_config)
@@ -5072,14 +5165,17 @@ class RecommendationView(QWidget):
                         self._build_profile_plain_summary(profile_option, profile)
                     )
         except Exception as e:
-            self.regime_label.setText(f"檢測失敗：{str(e)}")
-            self.regime_summary_label.setText(
-                "市場狀態未就緒：目前無法取得判讀；請先檢查資料，再執行推薦分析。"
-            )
-            self.data_assumption_label.setText(
-                "資料摘要未就緒：價格／指標日期將在執行結果中明示；"
-                "若仍不足，請依結果提示處理。"
-            )
+            self._apply_current_regime_error(e)
+
+    def _apply_current_regime_error(self, e: Exception) -> None:
+        self.regime_label.setText(f"檢測失敗：{str(e)}")
+        self.regime_summary_label.setText(
+            "市場狀態未就緒：目前無法取得判讀；請先檢查資料，再執行推薦分析。"
+        )
+        self.data_assumption_label.setText(
+            "資料摘要未就緒：價格／指標日期將在執行結果中明示；"
+            "若仍不足，請依結果提示處理。"
+        )
 
     def _suggest_profile_for_regime(self, regime: str, confidence: float):
         """顯示 application policy 產生的 Regime Profile 建議。
@@ -5860,6 +5956,9 @@ class RecommendationView(QWidget):
 
     def _execute_recommendation(self):
         """執行推薦分析"""
+        if getattr(self, "_regime_worker", None) is not None:
+            self.result_status_label.setText(self._REGIME_WAIT_STATUS)
+            return
         saved_result_worker = getattr(self, "_saved_result_load_worker", None)
         if saved_result_worker is not None:
             try:
@@ -10168,6 +10267,7 @@ class RecommendationView(QWidget):
         QMessageBox.information(self, "取消", "匯出已被取消")
 
     def request_cooperative_shutdown(self) -> bool:
+        self._closing = True
         self._saved_result_open_closed = True
         self._saved_source_list_generation += 1
         daily_view = getattr(self, "daily_market_research_view", None)
@@ -10187,6 +10287,7 @@ class RecommendationView(QWidget):
         )
         if capture_worker is not None:
             self._personal_prediction_capture_generation += 1
+        regime_worker = getattr(self, "_regime_worker", None)
         workers = [
             self.worker,
             *self._report_export_workers,
@@ -10195,6 +10296,7 @@ class RecommendationView(QWidget):
             saved_result_worker,
             self._saved_source_list_worker,
             capture_worker,
+            regime_worker,
         ]
         for worker in workers:
             if worker is not None and worker.isRunning():

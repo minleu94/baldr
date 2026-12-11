@@ -189,6 +189,7 @@ class BacktestView(QWidget):
         paper_checkpoint_disabled_reason=None,
         calendar_daily_acceptances: tuple[DailySourceUseAcceptance, DailySourceUseAcceptance] | None = None,
         calendar_daily_acceptance_error: str = "",
+        defer_initial_history_load: bool = False,
     ):
         """初始化回測視圖
 
@@ -341,9 +342,27 @@ class BacktestView(QWidget):
 
         self._setup_ui()
         self._result_tab_first_load_done: set[str] = set()
+        self._defer_initial_history_load = bool(defer_initial_history_load)
+        self._portfolio_history_loaded = False
         if hasattr(self, "result_tabs"):
             self.result_tabs.currentChanged.connect(self._on_result_tab_changed)
-        if self.portfolio_run_repository and hasattr(self, "portfolio_history_combo"):
+        if (
+            not self._defer_initial_history_load
+            and self.portfolio_run_repository
+            and hasattr(self, "portfolio_history_combo")
+        ):
+            self._portfolio_history_loaded = True
+            self._refresh_portfolio_history_combo()
+
+    def showEvent(self, event):
+        super().showEvent(event)
+        if (
+            self._defer_initial_history_load
+            and not self._portfolio_history_loaded
+            and self.portfolio_run_repository
+            and hasattr(self, "portfolio_history_combo")
+        ):
+            self._portfolio_history_loaded = True
             self._refresh_portfolio_history_combo()
 
 

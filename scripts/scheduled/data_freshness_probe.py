@@ -40,6 +40,7 @@ from app_module.update_status_history import (
     build_update_status_history_record,
 )
 from scripts.scheduled.scheduled_clock import scheduled_now
+from scripts.scheduled.candidate_date_query import indexed_decision_dates
 from scripts.scheduled.daily_operations_receipt import code_version, write_terminal_receipt
 from runtime.repository_output import (
     RepositoryOutputBoundaryError,
@@ -1553,6 +1554,31 @@ def _build_operational_source_statuses(
     return source_statuses
 
 
+def _phase3c_session_summary(
+    conn: sqlite3.Connection, table: str, latest: str,
+) -> tuple[int, list[str], str | None]:
+    prefix = indexed_decision_dates(conn, table)
+    if prefix is None:
+        date_filter = """REPLACE("decision_date", '-', '') = ?"""
+    else:
+        date_filter = """
+            "decision_date" COLLATE BINARY IN (
+                SELECT value FROM candidate_dates WHERE REPLACE(value, '-', '') = ?
+            )
+        """
+    available_at = 'MAX("available_at") OVER ()' if "available_at" in _table_columns(conn, table) else "NULL"
+    rows = conn.execute(
+        f'{prefix or ""} SELECT DISTINCT "source_version", COUNT(*) OVER (), {available_at} '
+        f'FROM "{table}" WHERE {date_filter} ORDER BY "source_version"',
+        (latest,),
+    ).fetchall()
+    if not rows:
+        return 0, [], None
+    versions = sorted(str(row[0]) for row in rows if row[0] is not None)
+    latest_available_at = rows[0][2]
+    return int(rows[0][1]), versions, None if latest_available_at is None else str(latest_available_at)
+
+
 def _phase3c_candidate_statuses(
     *,
     candidate_db_path: Path | None,
@@ -1627,20 +1653,8 @@ def _phase3c_candidate_statuses(
             duplicate_key_count: int | None = None
             latest_available_at: str | None = None
             if exists and conn is not None and latest is not None:
-                current_row_count = int(
-                    conn.execute(
-                        f'SELECT COUNT(*) FROM "{source_id}" WHERE REPLACE("decision_date", "-", "")=?',
-                        (latest,),
-                    ).fetchone()[0]
-                )
-                observed_versions = sorted(
-                    str(row[0])
-                    for row in conn.execute(
-                        f'SELECT DISTINCT "source_version" FROM "{source_id}" '
-                        'WHERE REPLACE("decision_date", "-", "")=? ORDER BY "source_version"',
-                        (latest,),
-                    ).fetchall()
-                    if row[0] is not None
+                current_row_count, observed_versions, latest_available_at = _phase3c_session_summary(
+                    conn, source_id, latest,
                 )
                 duplicate_key_count = int(
                     conn.execute(
@@ -1649,13 +1663,6 @@ def _phase3c_candidate_statuses(
                         'GROUP BY "stock_code", "decision_date" HAVING n > 1)'
                     ).fetchone()[0]
                 )
-                if "available_at" in _table_columns(conn, source_id):
-                    row = conn.execute(
-                        f'SELECT MAX("available_at") FROM "{source_id}" '
-                        'WHERE REPLACE("decision_date", "-", "")=?',
-                        (latest,),
-                    ).fetchone()
-                    latest_available_at = str(row[0]) if row and row[0] is not None else None
 
             version_coverage_complete = all(
                 not group.isdisjoint(observed_versions)

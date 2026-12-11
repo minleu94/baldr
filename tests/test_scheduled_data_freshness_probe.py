@@ -46,6 +46,39 @@ def _source(payload, source_id):
     return next(item for item in payload["source_statuses"] if item["source_id"] == source_id)
 
 
+@pytest.mark.parametrize("with_date_index", [False, True])
+def test_phase3c_preserves_old_date_aliases_and_duplicate_counts(tmp_path, with_date_index):
+    db_path = tmp_path / "candidate.sqlite"
+    with sqlite3.connect(db_path) as conn:
+        conn.execute(
+            "CREATE TABLE institutional_flows "
+            "(stock_code TEXT, decision_date TEXT, source_version TEXT, available_at TEXT)"
+        )
+        if with_date_index:
+            conn.execute("CREATE INDEX by_date ON institutional_flows(decision_date)")
+        conn.executemany(
+            "INSERT INTO institutional_flows VALUES (?, ?, ?, ?)",
+            [
+                ("2330", "2026-11-13", "twse-official-T86", "2026-11-13T12:00:00Z"),
+                ("2330", "2026-11-13", "twse-official-T86", "2026-11-13T13:00:00Z"),
+                ("6488", "20261113", "tpex-official-3itrade", None),
+                ("6489", "-2026--11-13-", None, "2026-11-13T14:00:00Z"),
+                ("6490", "2026/11/13", "excluded", "2026-11-15T12:00:00Z"),
+            ],
+        )
+        # 原有 raw MAX 選當日 compact 值，斜線日期的狀態仍由原口徑決定。
+        assert probe._latest_date(conn, "institutional_flows") == "20261113"
+
+    statuses = probe._phase3c_candidate_statuses(
+        candidate_db_path=db_path, expected_session="20261113",
+    )
+    status = statuses[0]
+    assert status["coverage"]["latest_session_row_count"] == 4
+    assert status["coverage"]["observed_source_versions"] == ["tpex-official-3itrade", "twse-official-T86"]
+    assert status["available_at"] == "2026-11-13T14:00:00Z"
+    assert status["duplicate_key_count"] == 1
+
+
 class _WeekdayCalendar:
     def __init__(self, *, holidays=(), unknown=()):
         self.holidays = set(holidays)

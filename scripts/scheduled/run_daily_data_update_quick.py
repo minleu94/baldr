@@ -10,6 +10,7 @@ import subprocess
 import sqlite3
 import sys
 from collections.abc import Mapping
+from contextlib import closing
 from dataclasses import asdict, is_dataclass
 from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
@@ -43,6 +44,7 @@ from data_module.ml_storage_capacity import (
 )
 from data_module.phase3c_backfill_runner import configured_candidate_db_path
 from data_module.tdcc_shareholding_candidate import TDCC_SOURCE_VERSION, TDCC_URL
+from scripts.scheduled.candidate_date_query import latest_tdcc_candidate_date
 from scripts.scheduled.scheduled_clock import scheduled_now
 
 
@@ -73,12 +75,9 @@ def _tdcc_retry_due(
     expected = max(sessions).strftime("%Y%m%d")
     try:
         uri = candidate_db_path.resolve(strict=True).as_uri() + "?mode=ro"
-        with sqlite3.connect(uri, uri=True) as connection:
+        with closing(sqlite3.connect(uri, uri=True)) as connection:
             connection.execute("PRAGMA query_only=ON")
-            row = connection.execute(
-                'SELECT MAX(REPLACE("decision_date", \'-\', \'\')) FROM tdcc_shareholding'
-            ).fetchone()
-        latest = None if not row or row[0] is None else str(row[0])
+            latest = latest_tdcc_candidate_date(connection)
         if latest is not None and (len(latest) != 8 or not latest.isdigit()):
             return False, "candidate_date_invalid"
         if latest is not None:

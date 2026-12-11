@@ -1291,6 +1291,37 @@ def test_tdcc_retry_uses_prior_official_session_and_existing_candidate(tmp_path:
     assert runner._tdcc_retry_due(run_date=date(2026, 11, 23), candidate_db_path=None, calendar_records=[]) == (True, "scheduled_monday")
 
 
+@pytest.mark.parametrize("with_date_index", [False, True])
+@pytest.mark.parametrize(
+    ("stored", "expected"),
+    [
+        ("-2026--11-13-", (False, "prior_session=20261113;latest=20261113")),
+        ("-2027--01-01-", (False, "candidate_date_in_future")),
+        ("-oops", (False, "candidate_date_invalid")),
+        ("2026-11-31", (False, "candidate_database_unreadable")),
+        (None, (True, "prior_session=20261113;latest=20261112")),
+    ],
+)
+def test_tdcc_retry_preserves_legacy_normalized_max(tmp_path, with_date_index, stored, expected):
+    import sqlite3
+
+    database = tmp_path / "candidate.sqlite"
+    with sqlite3.connect(database) as connection:
+        connection.execute("CREATE TABLE tdcc_shareholding (decision_date TEXT)")
+        if with_date_index:
+            connection.execute("CREATE INDEX by_date ON tdcc_shareholding(decision_date)")
+        connection.executemany(
+            "INSERT INTO tdcc_shareholding VALUES (?)",
+            [("2026-11-12",), ("20261111",), (stored,)],
+        )
+
+    assert runner._tdcc_retry_due(
+        run_date=date(2026, 11, 19),
+        candidate_db_path=database,
+        calendar_records=[{"date_str": "2026-11-13", "is_trading_day": True}],
+    ) == expected
+
+
 def test_quick_update_releases_capacity_reservation_after_service_exception(
     tmp_path, monkeypatch
 ) -> None:

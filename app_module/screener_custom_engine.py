@@ -126,6 +126,29 @@ def _iso_date(raw: object) -> str:
     return text[:10]
 
 
+def _calendar_day(raw: object) -> str | None:
+    text = str(raw or "").strip()
+    try:
+        normalized = date.fromisoformat(text).isoformat()
+    except ValueError:
+        return None
+    if text in (normalized, normalized.replace("-", "")):
+        return normalized
+    return None
+
+
+def _daily_price_date_keys(conn: sqlite3.Connection, date_col: str) -> dict[str, list[object]]:
+    """按交易日分組原始日期鍵，保留 SQLite 查日線所需的儲存型別。"""
+    keys_by_day: dict[str, list[object]] = {}
+    for (raw_key,) in conn.execute(
+        f'SELECT DISTINCT "{date_col}" FROM daily_prices WHERE "{date_col}" IS NOT NULL'
+    ):
+        day = _calendar_day(_iso_date(raw_key))
+        if day is not None:
+            keys_by_day.setdefault(day, []).append(raw_key)
+    return keys_by_day
+
+
 def query_latest_screener_snapshot_date(db_path: Path) -> str | None:
     """唯讀偵測 twstock.db 最新可用日線行情日（YYYY-MM-DD）。"""
     if not db_path.exists():
@@ -139,12 +162,7 @@ def query_latest_screener_snapshot_date(db_path: Path) -> str | None:
         date_col = _pick(cols, "日期", "Date", "data_date")
         if not date_col:
             return None
-        row = conn.execute(
-            f'SELECT MAX("{date_col}") AS max_d FROM daily_prices WHERE "{date_col}" IS NOT NULL'
-        ).fetchone()
-        if row is None or not row["max_d"]:
-            return None
-        return _iso_date(row["max_d"])
+        return max(_daily_price_date_keys(conn, date_col), default=None)
     except sqlite3.Error:
         return None
     finally:
@@ -172,7 +190,7 @@ def run_custom_screener_query(
     as_of_date: str | None = None,
 ) -> CustomScreenerQueryResult:
     """執行四維統一條件篩選（唯讀、分離資料缺件與條件淘汰）。"""
-    resolved_date = as_of_date or query_latest_screener_snapshot_date(db_path)
+    resolved_date = _calendar_day(as_of_date) if as_of_date else query_latest_screener_snapshot_date(db_path)
     if not resolved_date or not db_path.exists():
         empty_u = DataUniverseStats(
             as_of_date=resolved_date or "",
@@ -181,7 +199,7 @@ def run_custom_screener_query(
             revenue_available=None,
             chips_available=None,
             starting_universe=0,
-            missing_notes=("找不到可用資料庫或行情快照",),
+            missing_notes=("資料基準日格式不正確" if as_of_date and not resolved_date else "找不到可用資料庫或行情快照",),
         )
         return CustomScreenerQueryResult(
             as_of_date=resolved_date or "",
@@ -228,42 +246,34 @@ def run_custom_screener_query(
             except Exception:
                 pass
 
-        # 2. 日線行情 (取 <= resolved_date 最近 22 個交易日，算當日收盤/漲跌%/20日動能/20日均量/量增倍數)
+        # 2. 取截止日以前最近 25 個交易日，以同次日線計算價格及成交量指標。
         dp_cols = _table_columns(conn, "daily_prices")
         dp_code = _pick(dp_cols, "證券代號", "stock_code", "Code")
         dp_date = _pick(dp_cols, "日期", "Date", "data_date")
         dp_close = _pick(dp_cols, "收盤價", "Close", "close_price")
         dp_vol = _pick(dp_cols, "成交股數", "Volume", "volume")
         dp_chg = _pick(dp_cols, "漲跌價差", "change")
-        price_history: dict[str, list[tuple[str, Decimal, Decimal | None, Decimal | None]]] = {}
+        price_history: dict[str, dict[str, tuple[Decimal, Decimal | None, Decimal | None]]] = {}
         if dp_code and dp_date and dp_close:
-            # 找出最近 25 個 distinct 日期（走索引）
-            recent_dates = [
-                str(r[0])
-                for r in conn.execute(
-                    f'SELECT DISTINCT "{dp_date}" FROM daily_prices '
-                    f'WHERE "{dp_date}" <= ? OR "{dp_date}" <= ? '
-                    f'ORDER BY "{dp_date}" DESC LIMIT 25',
-                    (compact_date, resolved_date),
-                ).fetchall()
-            ]
-            if recent_dates:
-                placeholders = ",".join("?" for _ in recent_dates)
+            keys_by_day = _daily_price_date_keys(conn, dp_date)
+            recent_days = sorted(day for day in keys_by_day if day <= resolved_date)[-25:]
+            day_by_key = {raw_key: day for day in recent_days for raw_key in keys_by_day[day]}
+            if day_by_key:
+                placeholders = ",".join("?" for _ in day_by_key)
                 vol_sel = f'"{dp_vol}" AS vol' if dp_vol else "NULL AS vol"
                 chg_sel = f'"{dp_chg}" AS chg' if dp_chg else "NULL AS chg"
                 sql_dp = (
                     f'SELECT "{dp_code}" AS code, "{dp_date}" AS dt, "{dp_close}" AS cls, {vol_sel}, {chg_sel} '
                     f'FROM daily_prices WHERE "{dp_date}" IN ({placeholders}) '
-                    f'ORDER BY REPLACE(TRIM(CAST("{dp_date}" AS TEXT)), "-", "") ASC'
+                    f'ORDER BY "{dp_date}" ASC'
                 )
-                for r in conn.execute(sql_dp, tuple(recent_dates)).fetchall():
+                for r in conn.execute(sql_dp, tuple(day_by_key)):
                     code = str(r["code"] or "").strip()
                     cls = _to_decimal(r["cls"])
                     if not code or cls is None:
                         continue
-                    price_history.setdefault(code, []).append(
-                        (_iso_date(r["dt"]), cls, _to_decimal(r["vol"]), _to_decimal(r["chg"]))
-                    )
+                    day = day_by_key[r["dt"]]
+                    price_history.setdefault(code, {})[day] = (cls, _to_decimal(r["vol"]), _to_decimal(r["chg"]))
                     stock_meta.setdefault(code, ("", ""))
 
         # 3. 技術指標 (MA5, MA20, MA60, RSI) on resolved_date
@@ -347,12 +357,21 @@ def run_custom_screener_query(
         # 5. 估值 PE / PB
         val_metrics: dict[str, tuple[Decimal | None, Decimal | None]] = {}
         fvm_cols = _table_columns(conn, "fundamental_valuation_metrics")
-        if fvm_cols and "stock_code" in fvm_cols and "metric_name" in fvm_cols and "value" in fvm_cols:
+        if {"stock_code", "metric_name", "value", "as_of_date", "available_date"} <= fvm_cols:
             pe_map: dict[str, Decimal] = {}
             pb_map: dict[str, Decimal] = {}
+            as_of_key = "REPLACE(TRIM(CAST(as_of_date AS TEXT)), '-', '')"
+            available_key = "REPLACE(TRIM(CAST(available_date AS TEXT)), '-', '')"
+            version_order = ", source_version ASC" if "source_version" in fvm_cols else ""
             for r in conn.execute(
-                "SELECT stock_code, metric_name, value FROM fundamental_valuation_metrics ORDER BY as_of_date ASC"
-            ).fetchall():
+                "SELECT stock_code, metric_name, value, as_of_date, available_date "
+                "FROM fundamental_valuation_metrics "
+                f"WHERE TRIM(metric_name) IN ('pe', 'pb') AND {as_of_key} <= ? AND {available_key} <= ? "
+                f"ORDER BY {as_of_key} ASC, {available_key} ASC{version_order}",
+                (compact_date, compact_date),
+            ):
+                if _calendar_day(r["as_of_date"]) is None or _calendar_day(r["available_date"]) is None:
+                    continue
                 sc = str(r["stock_code"] or "").strip()
                 mn = str(r["metric_name"] or "").strip()
                 vv = _to_decimal(r["value"])
@@ -406,11 +425,12 @@ def run_custom_screener_query(
         total_stocks = len(stock_meta)
         price_universe: list[tuple[str, dict[str, Any]]] = []
         for code in sorted(stock_meta):
-            hist = price_history.get(code)
-            if not hist or hist[-1][0] != resolved_date:
+            by_day = price_history.get(code)
+            if not by_day or resolved_date not in by_day:
                 continue
-            latest_dt, latest_cls, latest_vol, latest_chg = hist[-1]
-            prev_cls = hist[-2][1] if len(hist) >= 2 else None
+            hist = [values for _, values in sorted(by_day.items())]
+            latest_cls, latest_vol, latest_chg = hist[-1]
+            prev_cls = hist[-2][0] if len(hist) >= 2 else None
             chg_pct = None
             if prev_cls is not None and prev_cls > 0:
                 chg_pct = (latest_cls - prev_cls) / prev_cls * Decimal("100")
@@ -418,10 +438,10 @@ def run_custom_screener_query(
                 chg_pct = latest_chg / (latest_cls - latest_chg) * Decimal("100")
 
             mom20 = None
-            if len(hist) >= 20 and hist[-20][1] > 0:
-                mom20 = (latest_cls - hist[-20][1]) / hist[-20][1] * Decimal("100")
+            if len(hist) >= 20 and hist[-20][0] > 0:
+                mom20 = (latest_cls - hist[-20][0]) / hist[-20][0] * Decimal("100")
 
-            vols = [h[2] for h in hist[-20:] if h[2] is not None]
+            vols = [vol for _, vol, _ in hist[-20:] if vol is not None]
             avg_vol_lots = (sum(vols, Decimal("0")) / Decimal(len(vols)) / Decimal("1000")) if vols else None
             latest_vol_lots = (latest_vol / Decimal("1000")) if latest_vol is not None else None
             vol_ratio = (

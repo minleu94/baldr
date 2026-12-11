@@ -19,7 +19,8 @@ snapshot。
 
 from __future__ import annotations
 
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
+from contextlib import closing, contextmanager
 from dataclasses import asdict, dataclass
 from datetime import date, datetime, time, timedelta, timezone
 from decimal import Decimal, InvalidOperation, ROUND_FLOOR, ROUND_HALF_UP
@@ -30,7 +31,8 @@ from pathlib import Path
 import re
 import sqlite3
 import tempfile
-from typing import TypeGuard
+from time import time_ns
+from typing import BinaryIO, TypeGuard
 from zoneinfo import ZoneInfo
 
 from app_module.execution_slippage_model import TaiwanStockTickSlippageModel
@@ -71,6 +73,7 @@ TAIWAN_MARKET_OPEN = time(9, 0)
 TAIWAN_EOD_REPLAY_AVAILABLE_AT = time(15, 0)
 PAPER_BOARD_LOT = 1000
 PAPER_MAX_PARTICIPATION_BP = 500
+_MARKET_FILE_CHANGE_GUARD_NS = 2_000_000_000
 PAPER_EXECUTION_SCHEMA_VERSION = "paper-execution-daily-candidate.v1"
 PAPER_EXECUTION_PRODUCER_VERSION = "paper-execution-daily-producer.v2-t1-open"
 PAPER_EXECUTION_SOURCE_TYPE = "paper_daily_execution_delayed_eod_replay_v1"
@@ -3526,6 +3529,91 @@ def _apply_same_day_paper_fills(
     )
 
 
+def _market_file_stat(info: os.stat_result) -> tuple[int, int, int, int, int]:
+    return (info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns)
+
+
+def _market_file_change_time(stream: BinaryIO, info: os.stat_result) -> int | None:
+    if os.name != "nt":
+        return info.st_ctime_ns or None
+
+    # Windows 的 st_ctime 是建立時間。改從同一檔案 handle 讀真正的 ChangeTime。
+    import ctypes
+    from ctypes import wintypes
+    import msvcrt
+
+    class FileBasicInfo(ctypes.Structure):
+        _fields_ = (
+            ("creation_time", ctypes.c_longlong),
+            ("last_access_time", ctypes.c_longlong),
+            ("last_write_time", ctypes.c_longlong),
+            ("change_time", ctypes.c_longlong),
+            ("attributes", wintypes.DWORD),
+        )
+
+    get_info = ctypes.WinDLL("kernel32", use_last_error=True).GetFileInformationByHandleEx
+    get_info.argtypes = (
+        wintypes.HANDLE, wintypes.INT, ctypes.POINTER(FileBasicInfo), wintypes.DWORD,
+    )
+    get_info.restype = wintypes.BOOL
+    basic = FileBasicInfo()
+    file_basic_info_class = 0
+    if not get_info(
+        msvcrt.get_osfhandle(stream.fileno()),
+        file_basic_info_class,
+        ctypes.byref(basic),
+        ctypes.sizeof(basic),
+    ):
+        return None
+    if not basic.change_time:
+        return None
+    windows_to_unix_epoch_100ns = 116_444_736_000_000_000
+    return (int(basic.change_time) - windows_to_unix_epoch_100ns) * 100
+
+
+@contextmanager
+def _market_read_transaction(path: Path) -> Iterator[tuple[sqlite3.Connection, str]]:
+    uri = f"file:{path.as_posix()}?mode=ro"
+    with path.open("rb") as stream, closing(sqlite3.connect(uri, uri=True)) as connection:
+        initial_stat = os.fstat(stream.fileno())
+        initial_signature = _market_file_stat(initial_stat)
+        change_time = _market_file_change_time(stream, initial_stat)
+        if initial_signature != _market_file_stat(path.stat()):
+            raise PaperExecutionProducerError("paper market DB changed during read")
+        # 剛變動的檔案可能與下一次寫入落在同一個檔案時間刻度。
+        rehash_at_end = (
+            change_time is None
+            or change_time >= time_ns() - _MARKET_FILE_CHANGE_GUARD_NS
+            or not initial_stat.st_ino
+        )
+
+        connection.row_factory = sqlite3.Row
+        connection.execute("PRAGMA query_only=ON")
+        # 同一連線跨交易比較，才能偵測僅寫入 WAL 的提交。
+        data_version = connection.execute("PRAGMA main.data_version").fetchone()[0]
+        file_hash = _stream_sha256(stream)
+        connection.execute("BEGIN")
+        yield connection, file_hash
+        connection.commit()
+
+        if rehash_at_end:
+            if _file_sha256(path) != file_hash:
+                raise PaperExecutionProducerError("paper market DB changed during read")
+
+        final_stat = os.fstat(stream.fileno())
+        try:
+            current_signature = _market_file_stat(path.stat())
+        except FileNotFoundError as error:
+            raise PaperExecutionProducerError("paper market DB changed during read") from error
+        if (
+            initial_signature != current_signature
+            or initial_signature != _market_file_stat(final_stat)
+            or change_time != _market_file_change_time(stream, final_stat)
+            or data_version != connection.execute("PRAGMA main.data_version").fetchone()[0]
+        ):
+            raise PaperExecutionProducerError("paper market DB changed during read")
+
+
 def _load_market(
     path: Path,
     *,
@@ -3539,7 +3627,6 @@ def _load_market(
         raise PaperExecutionProducerError("paper market DB is missing")
     if not symbols:
         raise PaperExecutionProducerError("paper execution symbol universe is empty")
-    before_hash = _file_sha256(resolved)
     if reference_date >= execution_date:
         raise PaperExecutionProducerError(
             "market reference date must be before execution date"
@@ -3556,8 +3643,6 @@ def _load_market(
     )
     placeholders = ",".join("?" for _ in symbols)
     date_placeholders = ",".join("?" for _ in date_keys)
-    uri = f"file:{resolved.as_posix()}?mode=ro"
-    connection: sqlite3.Connection | None = None
     rows: list[dict[str, object]] = []
     prices: dict[str, Decimal] = {}
     volumes: dict[str, int] = {}
@@ -3565,86 +3650,70 @@ def _load_market(
     rows_by_date_symbol: dict[tuple[date, str], dict[str, object]] = {}
     columns: tuple[str, ...] = ()
     try:
-        connection = sqlite3.connect(uri, uri=True)
-        connection.row_factory = sqlite3.Row
-        connection.execute("PRAGMA query_only=ON")
-        connection.execute("BEGIN")
-        columns = _table_columns(connection, "daily_prices")
-        required = {"日期", "證券代號", "收盤價", "開盤價", "成交股數"}
-        if not required.issubset(columns):
-            raise PaperExecutionProducerError("daily_prices required columns are missing")
-        selected = connection.execute(
-            f'SELECT * FROM "daily_prices" WHERE "日期" IN ({date_placeholders}) '
-            f'AND "證券代號" IN ({placeholders})',
-            (*date_keys, *symbols),
-        ).fetchall()
-        date_index = columns.index("日期")
-        symbol_index = columns.index("證券代號")
-        close_index = columns.index("收盤價")
-        open_index = columns.index("開盤價")
-        volume_index = columns.index("成交股數")
-        for row in selected:
-            row_date = _strict_date(row[date_index], "daily_prices.日期")
-            symbol = _stock_code(row[symbol_index])
-            if row_date not in {reference_date, execution_date}:
-                raise PaperExecutionProducerError("daily_prices row is outside T+1 source window")
-            key = (row_date, symbol)
-            if key in rows_by_date_symbol:
-                raise PaperExecutionProducerError(
-                    f"daily_prices has duplicate source row:{row_date.isoformat()}:{symbol}"
-                )
-            row_payload = {
-                str(column): _json_scalar(row[index])
-                for index, column in enumerate(columns)
-            }
-            rows_by_date_symbol[key] = row_payload
-            if row_date == reference_date:
-                liquidity_volume = _nonnegative_int(
-                    row[volume_index],
-                    f"daily_prices.reference_volume:{symbol}",
-                )
-                if liquidity_volume <= 0:
+        with _market_read_transaction(resolved) as (connection, file_hash):
+            columns = _table_columns(connection, "daily_prices")
+            required = {"日期", "證券代號", "收盤價", "開盤價", "成交股數"}
+            if not required.issubset(columns):
+                raise PaperExecutionProducerError("daily_prices required columns are missing")
+            selected = connection.execute(
+                f'SELECT * FROM "daily_prices" WHERE "日期" IN ({date_placeholders}) '
+                f'AND "證券代號" IN ({placeholders})',
+                (*date_keys, *symbols),
+            ).fetchall()
+            date_index = columns.index("日期")
+            symbol_index = columns.index("證券代號")
+            close_index = columns.index("收盤價")
+            open_index = columns.index("開盤價")
+            volume_index = columns.index("成交股數")
+            for row in selected:
+                row_date = _strict_date(row[date_index], "daily_prices.日期")
+                symbol = _stock_code(row[symbol_index])
+                if row_date not in {reference_date, execution_date}:
+                    raise PaperExecutionProducerError("daily_prices row is outside T+1 source window")
+                key = (row_date, symbol)
+                if key in rows_by_date_symbol:
                     raise PaperExecutionProducerError(
-                        f"daily_prices reference volume is unavailable:{symbol}"
+                        f"daily_prices has duplicate source row:{row_date.isoformat()}:{symbol}"
                     )
-                # 成交量上限只能使用 reference session 收盤前已可取得的量。
-                # execution 日完整 EOD 成交股數在開盤時尚不存在，不能回看作為 cap。
-                volumes[symbol] = liquidity_volume
-                if symbol in reference_prices:
-                    close = _finite_decimal(
-                        row[close_index], f"daily_prices.reference_close:{symbol}"
-                    ).quantize(MONEY_QUANTUM)
-                    if close <= 0:
+                row_payload = {
+                    str(column): _json_scalar(row[index])
+                    for index, column in enumerate(columns)
+                }
+                rows_by_date_symbol[key] = row_payload
+                if row_date == reference_date:
+                    liquidity_volume = _nonnegative_int(
+                        row[volume_index],
+                        f"daily_prices.reference_volume:{symbol}",
+                    )
+                    if liquidity_volume <= 0:
                         raise PaperExecutionProducerError(
-                            f"daily_prices reference close is invalid:{symbol}"
+                            f"daily_prices reference volume is unavailable:{symbol}"
                         )
-                    prior_closes[symbol] = close
-            if row_date == execution_date:
-                opening = _finite_decimal(
-                    row[open_index], f"daily_prices.open:{symbol}"
-                ).quantize(MONEY_QUANTUM)
-                if opening <= 0:
-                    raise PaperExecutionProducerError(
-                        f"daily_prices execution open is invalid:{symbol}"
-                    )
-                prices[symbol] = opening
-        connection.commit()
-    except PaperExecutionProducerError:
-        if connection is not None:
-            connection.rollback()
-        raise
+                    # 成交量上限只能使用 reference session 收盤前已可取得的量。
+                    # execution 日完整 EOD 成交股數在開盤時尚不存在，不能回看作為 cap。
+                    volumes[symbol] = liquidity_volume
+                    if symbol in reference_prices:
+                        close = _finite_decimal(
+                            row[close_index], f"daily_prices.reference_close:{symbol}"
+                        ).quantize(MONEY_QUANTUM)
+                        if close <= 0:
+                            raise PaperExecutionProducerError(
+                                f"daily_prices reference close is invalid:{symbol}"
+                            )
+                        prior_closes[symbol] = close
+                if row_date == execution_date:
+                    opening = _finite_decimal(
+                        row[open_index], f"daily_prices.open:{symbol}"
+                    ).quantize(MONEY_QUANTUM)
+                    if opening <= 0:
+                        raise PaperExecutionProducerError(
+                            f"daily_prices execution open is invalid:{symbol}"
+                        )
+                    prices[symbol] = opening
     except sqlite3.Error as error:
-        if connection is not None:
-            connection.rollback()
         raise PaperExecutionProducerError(
             f"paper market read failed:{type(error).__name__}:{error}"
         ) from error
-    finally:
-        if connection is not None:
-            connection.close()
-    after_hash = _file_sha256(resolved)
-    if before_hash != after_hash:
-        raise PaperExecutionProducerError("paper market DB changed during read")
     missing = sorted(set(symbols) - set(prices))
     if missing:
         raise PaperExecutionProducerError("daily_prices is missing execution-date open rows:" + ",".join(missing))
@@ -3688,7 +3757,7 @@ def _load_market(
         rows=tuple(rows),
         columns=columns,
         content_hash=_payload_hash(content),
-        file_hash=before_hash,
+        file_hash=file_hash,
     )
 
 
@@ -5244,10 +5313,14 @@ def _producer_code_hash() -> str:
 
 
 def _file_sha256(path: Path) -> str:
-    digest = hashlib.sha256()
     with path.open("rb") as stream:
-        for chunk in iter(lambda: stream.read(1024 * 1024), b""):
-            digest.update(chunk)
+        return _stream_sha256(stream)
+
+
+def _stream_sha256(stream: BinaryIO) -> str:
+    digest = hashlib.sha256()
+    for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+        digest.update(chunk)
     return "sha256:" + digest.hexdigest()
 
 

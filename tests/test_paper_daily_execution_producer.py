@@ -1,11 +1,14 @@
 from __future__ import annotations
 
+from contextlib import closing
 from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
 import hashlib
 import json
+import os
 from pathlib import Path
 import sqlite3
+from time import sleep
 from unittest.mock import patch
 from zoneinfo import ZoneInfo
 
@@ -471,8 +474,9 @@ def _queue_fixture_with_calendar_failure_and_processed_receipt(
 def test_t1_next_session_uses_official_open_and_prior_close_binding(
     tmp_path: Path,
 ) -> None:
+    paths = _paths(tmp_path)
     result = run_paper_execution_daily(
-        _paths(tmp_path),
+        paths,
         now=EOD_REPLAY_NOW,
         calendar=_open_calendar(),
     )
@@ -495,6 +499,8 @@ def test_t1_next_session_uses_official_open_and_prior_close_binding(
         "delayed_eod_replay_after_session_close"
     )
     assert result["market_source"]["realtime_execution_allowed"] is False
+    assert result["market_source"]["file_hash"] == "sha256:" + _sha256(paths.market_db)
+    assert result["market_source"]["file_hash_semantics"] == "main_db_bytes_observation_only"
     assert result["cash_settlement_semantics"] == (
         "gross_amount_plus_commission_plus_tax_v1"
     )
@@ -504,6 +510,119 @@ def test_t1_next_session_uses_official_open_and_prior_close_binding(
     assert result["fills"][0]["source_type"] == (
         "paper_daily_execution_delayed_eod_replay_v1"
     )
+
+
+def test_market_rollback_journal_commit_after_hash_blocks_execution(tmp_path: Path, monkeypatch) -> None:
+    paths = _paths(tmp_path)
+    initial_hash = _sha256(paths.market_db)
+    hash_stream = paper_producer._stream_sha256
+    did_write = False
+
+    def hash_then_commit(stream):
+        nonlocal did_write
+        digest = hash_stream(stream)
+        if Path(stream.name) == paths.market_db and not did_write:
+            with closing(sqlite3.connect(paths.market_db)) as writer, writer:
+                writer.execute("UPDATE daily_prices SET 開盤價 = '10.30' WHERE 日期 = '20260907'")
+            did_write = True
+        return digest
+
+    monkeypatch.setattr(paper_producer, "_stream_sha256", hash_then_commit)
+    result = run_paper_execution_daily(
+        paths, now=EOD_REPLAY_NOW, calendar=_open_calendar(), confirm_append=True,
+    )
+
+    assert did_write
+    assert _sha256(paths.market_db) != initial_hash
+    assert result["status"] == "blocked"
+    assert result["blockers"] == ["paper market DB changed during read"]
+    assert PaperTradeLedgerRepository(paths.ledger_db).list() == ()
+
+
+def test_market_wal_commit_during_read_blocks_execution_with_same_main_sha(tmp_path: Path, monkeypatch) -> None:
+    paths = _paths(tmp_path)
+    json_scalar = paper_producer._json_scalar
+    with closing(sqlite3.connect(paths.market_db)) as writer:
+        assert writer.execute("PRAGMA journal_mode=WAL").fetchone() == ("wal",)
+        writer.execute("PRAGMA wal_autocheckpoint=0")
+        initial_hash = _sha256(paths.market_db)
+        did_commit = False
+
+        def commit_in_wal(value):
+            nonlocal did_commit
+            if not did_commit:
+                with writer:
+                    writer.execute("UPDATE daily_prices SET 開盤價 = '10.30' WHERE 日期 = '20260907'")
+                did_commit = True
+            return json_scalar(value)
+
+        monkeypatch.setattr(paper_producer, "_json_scalar", commit_in_wal)
+        result = run_paper_execution_daily(
+            paths, now=EOD_REPLAY_NOW, calendar=_open_calendar(), confirm_append=True,
+        )
+
+        assert did_commit
+        assert _sha256(paths.market_db) == initial_hash
+        assert Path(str(paths.market_db) + "-wal").stat().st_size > 0
+        assert result["status"] == "blocked"
+        assert result["blockers"] == ["paper market DB changed during read"]
+        assert PaperTradeLedgerRepository(paths.ledger_db).list() == ()
+
+
+@pytest.mark.parametrize("clock_state", ["stable", "recent", "missing"])
+def test_market_raw_change_with_restored_mtime_is_rejected(tmp_path: Path, monkeypatch, clock_state: str) -> None:
+    market = tmp_path / "twstock.db"
+    _market(market)
+    marker = b"paper-market-audit-original-marker"
+    with closing(sqlite3.connect(market)) as writer, writer:
+        writer.execute("CREATE TABLE unrelated (probe BLOB)")
+        writer.execute("INSERT INTO unrelated VALUES (?)", (marker,))
+    offset = market.read_bytes().index(marker)
+    initial_stat = market.stat()
+    initial_hash = _sha256(market)
+    json_scalar = paper_producer._json_scalar
+    did_write = False
+    calls = []
+    hash_stream = paper_producer._stream_sha256
+
+    def counted_hash(stream):
+        calls.append(stream.name)
+        return hash_stream(stream)
+
+    def write_raw_change(value):
+        nonlocal did_write
+        if not did_write:
+            with market.open("r+b") as stream:
+                stream.seek(offset)
+                stream.write(b"P")
+            os.utime(market, ns=(initial_stat.st_atime_ns, initial_stat.st_mtime_ns))
+            did_write = True
+        return json_scalar(value)
+
+    with market.open("rb") as stream:
+        change_time = paper_producer._market_file_change_time(stream, initial_stat)
+    if clock_state == "missing":
+        monkeypatch.setattr(paper_producer, "_market_file_change_time", lambda *_: None)
+    elif clock_state == "recent" and change_time is not None:
+        monkeypatch.setattr(paper_producer, "time_ns", lambda: change_time)
+    elif clock_state == "stable":
+        sleep(paper_producer._MARKET_FILE_CHANGE_GUARD_NS / 1_000_000_000 + 0.05)
+    monkeypatch.setattr(paper_producer, "_json_scalar", write_raw_change)
+    monkeypatch.setattr(paper_producer, "_stream_sha256", counted_hash)
+    with pytest.raises(paper_producer.PaperExecutionProducerError, match="paper market DB changed during read"):
+        paper_producer._load_market(
+            market,
+            reference_date=date.fromisoformat(DECISION_DATE),
+            execution_date=date.fromisoformat(EXECUTION_DATE),
+            symbols=("2330",),
+            reference_prices={"2330": Decimal("10.00")},
+        )
+
+    assert did_write
+    assert market.stat().st_mtime_ns == initial_stat.st_mtime_ns
+    assert market.stat().st_size == initial_stat.st_size
+    assert _sha256(market) != initial_hash
+    assert len(calls) == (1 if clock_state == "stable" and change_time and initial_stat.st_ino else 2)
 
 
 def test_recommendation_from_prior_natural_day_is_allowed_for_t1(

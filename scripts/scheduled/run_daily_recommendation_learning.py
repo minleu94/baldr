@@ -24,7 +24,7 @@ import re
 import sqlite3
 import stat
 import sys
-from typing import Any, Mapping, cast
+from typing import Any, Callable, Mapping, cast
 from uuid import uuid4
 from zoneinfo import ZoneInfo
 
@@ -7070,11 +7070,18 @@ def _capture_request_fingerprint(
     ).hexdigest()
 
 
-def _read_verified_candidate_capture(path: Path) -> tuple[dict[str, Any] | None, str | None]:
+def _read_verified_candidate_capture(
+    path: Path,
+    *,
+    in_scope: Callable[[Mapping[str, Any]], bool] | None = None,
+) -> tuple[dict[str, Any] | None, str | None]:
+    """用本地內容排除無關檔案，保留項目須通過完整核驗才回傳。"""
     try:
         payload = json.loads(path.read_text(encoding="utf-8"))
         if not isinstance(payload, dict):
             raise ValueError("capture is not an object")
+        if in_scope is not None and not in_scope(payload):
+            return None, None
         _verify_capture_payload(payload, source_binding_verifier=verify_saved_scheduled_snapshot_source_binding)
         return payload, None
     except (OSError, UnicodeError, json.JSONDecodeError, TypeError, ValueError) as exc:
@@ -7142,6 +7149,24 @@ def _scan_cross_capture_identity(
         str(item.symbol).strip(): _capture_input_identity(item)
         for item in inputs
     }
+    requested_day = str(decision_date)[:10]
+
+    def in_scope(payload: Mapping[str, Any]) -> bool:
+        if str(payload.get("candidate_id") or "") != candidate_id:
+            return False
+        if str(payload.get("capture_as_of_date") or "")[:10] != requested_day:
+            return False
+        if cost_scenario_hash and str(
+            payload.get("cost_scenario_hash") or payload.get("scenario_hash") or ""
+        ) != cost_scenario_hash:
+            return False
+        rows = payload.get("rows")
+        return isinstance(rows, list) and any(
+            isinstance(row, Mapping)
+            and str(row.get("symbol") or "").strip() in expected_by_symbol
+            for row in rows
+        )
+
     exact_symbols: set[str] = set()
     source_conflicts: set[str] = set()
     feature_conflicts: set[str] = set()
@@ -7152,16 +7177,8 @@ def _scan_cross_capture_identity(
     for path in paths:
         if path.resolve() == destination.resolve():
             continue
-        payload, _ = _read_verified_candidate_capture(path)
-        if not isinstance(payload, Mapping):
-            continue
-        if str(payload.get("candidate_id") or "") != candidate_id:
-            continue
-        if str(payload.get("capture_as_of_date") or "")[:10] != str(decision_date)[:10]:
-            continue
-        if cost_scenario_hash and str(
-            payload.get("cost_scenario_hash") or payload.get("scenario_hash") or ""
-        ) != cost_scenario_hash:
+        payload, _ = _read_verified_candidate_capture(path, in_scope=in_scope)
+        if payload is None:
             continue
         matching_features: set[str] = set()
         for row in payload.get("rows", []):

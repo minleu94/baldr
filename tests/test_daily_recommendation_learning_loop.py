@@ -1821,6 +1821,131 @@ def test_same_day_new_symbol_capture_does_not_claim_old_capture_coverage(
     assert identity["source_capture_paths"] == [str(existing_path.resolve())]
 
 
+def test_cross_capture_scan_rechecks_originals_and_compares_each_source_once(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from ml_module import recommendation_calibration_evidence as evidence
+    from scripts.scheduled import run_daily_recommendation_learning as daily_learning
+
+    decision_day = "2026-09-14"
+    other_day = "2026-09-15"
+    _, candidate_root, metadata = _candidate(tmp_path, shift=0, candidate_day=decision_day)
+    _, other_candidate_root, _ = _candidate(tmp_path, shift=1, candidate_day=decision_day)
+    fixture = make_verified_natural_fixture(
+        tmp_path, (decision_day, other_day), "2026-10-20",
+        feature_schema=FEATURE_SCHEMA, feature_registry_hash=FEATURE_REGISTRY_HASH,
+    )
+    inputs = tuple(
+        replace(fixture.input_for(decision_day), row_id=f"scan-{symbol}", symbol=symbol)
+        for symbol in ("1101", "1528", "2330")
+    )
+    capture_root = tmp_path / "captures" / decision_day
+    service = RecommendationPredictionCaptureService()
+
+    def persist_capture(name, capture_inputs, model_root=candidate_root):
+        capture_day = capture_inputs[0].decision_date
+        binding = make_verified_source_binding(
+            tmp_path / name, capture_day, capture_inputs, fixture.db_path,
+            feature_schema=FEATURE_SCHEMA, feature_registry_hash=FEATURE_REGISTRY_HASH,
+        )
+        capture = service.capture(
+            candidate_root=model_root,
+            feature_schema=FEATURE_SCHEMA,
+            feature_registry_hash=FEATURE_REGISTRY_HASH,
+            policy_hash=RecommendationPromotionPolicy().policy_hash,
+            decision_date=capture_day,
+            captured_at=f"{capture_day}T09:00:00+00:00",
+            inputs=capture_inputs,
+            fixed_round_trip_cost_bp=50,
+            data_root=tmp_path / "formal-data",
+            source_contract_binding=binding,
+        )
+        path = capture_root / name / "capture.json"
+        capture.persist(path)
+        return path, binding
+
+    exact_path, requested_binding = persist_capture("exact", inputs)
+    changed_input = replace(inputs[0], feature_values=(9000, 9000))
+    conflict_path, conflict_binding = persist_capture("conflict", (changed_input, *inputs[1:]))
+    feature_only_path, feature_only_binding = persist_capture(
+        "feature-only", (replace(inputs[1], feature_values=(8000, 8000)),),
+    )
+    invalid_source_path, invalid_binding = persist_capture("changed-original", inputs)
+    assert daily_learning._read_verified_candidate_capture(invalid_source_path)[0] is not None
+    contract_path = Path(str(invalid_binding["contract_path"]))
+    contract_path.write_bytes(contract_path.read_bytes() + b" ")
+    assert daily_learning._read_verified_candidate_capture(invalid_source_path)[0] is None
+
+    invalid_capture_path = capture_root / "invalid-capture.json"
+    invalid_capture = json.loads(exact_path.read_text(encoding="utf-8"))
+    invalid_capture["capture_hash"] = "sha256:" + "0" * 64
+    invalid_capture_path.write_text(json.dumps(invalid_capture), encoding="utf-8")
+    assert daily_learning._read_verified_candidate_capture(invalid_capture_path)[0] is None
+
+    other_candidate = persist_capture("other-candidate", inputs, other_candidate_root)
+    other_date = persist_capture(
+        "other-date", (replace(fixture.input_for(other_day), symbol=inputs[0].symbol),),
+    )
+    other_symbols = persist_capture("other-symbols", (replace(inputs[0], symbol="2454"),))
+    for path, _ in (other_candidate, other_date, other_symbols):
+        assert daily_learning._read_verified_candidate_capture(path)[0] is not None
+
+    normalize_source = daily_learning._capture_source_identity
+    checked = []
+
+    def count_source_identity(binding):
+        checked.append(binding)
+        return normalize_source(binding)
+
+    hash_file = evidence._sha256_file
+    read_contracts = set()
+    contract_paths = {
+        Path(str(binding["contract_path"]))
+        for binding in (
+            requested_binding, conflict_binding, feature_only_binding, invalid_binding,
+            other_candidate[1], other_date[1], other_symbols[1],
+        )
+    }
+
+    def count_contract_reads(path):
+        if path in contract_paths:
+            read_contracts.add(path)
+        return hash_file(path)
+
+    monkeypatch.setattr(evidence, "_sha256_file", count_contract_reads)
+    monkeypatch.setattr(daily_learning, "_capture_source_identity", count_source_identity)
+    scan_args = dict(
+        capture_root=capture_root,
+        destination=capture_root / "new-scope" / "capture.json",
+        candidate_id=str(metadata["candidate_id"]),
+        decision_date=decision_day,
+        inputs=inputs,
+        source_contract_binding=requested_binding,
+    )
+    identity = daily_learning._scan_cross_capture_identity(**scan_args)
+
+    assert identity == {
+        "exact_symbols": ["1101", "1528", "2330"],
+        "source_conflict_symbols": ["1528", "2330"],
+        "feature_conflict_symbols": ["1101", "1528"],
+        "source_capture_paths": sorted(
+            str(path.resolve()) for path in (exact_path, conflict_path, feature_only_path)
+        ),
+    }
+    assert len(checked) == 3  # 請求一次，每份有效且有相符特徵的原件各一次。
+    assert read_contracts == {
+        Path(str(binding["contract_path"]))
+        for binding in (requested_binding, conflict_binding, feature_only_binding, invalid_binding)
+    }
+
+    read_contracts.clear()
+    wrong_scenario = daily_learning._scan_cross_capture_identity(
+        **scan_args, cost_scenario_hash="sha256:" + "0" * 64,
+    )
+    assert wrong_scenario == dict.fromkeys(identity, [])
+    assert not read_contracts
+
+
 def test_qualified_adoption_changes_consumer_projection_with_cap(tmp_path: Path) -> None:
     result, root, metadata = _candidate(tmp_path, shift=0, candidate_day="2026-06-01")
     evidence = _natural_receipt(tmp_path, root=root, candidate_day="2026-06-01", evaluation_day="2026-07-27")

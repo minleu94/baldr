@@ -95,6 +95,7 @@ def _read_git_identity(root: Path) -> BuildIdentity | None:
     for key in ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR"):
         git_environment.pop(key, None)
     git_environment["GIT_OPTIONAL_LOCKS"] = "0"
+    creation_flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 
     try:
         top_level_result = subprocess.run(
@@ -106,6 +107,7 @@ def _read_git_identity(root: Path) -> BuildIdentity | None:
             errors="replace",
             timeout=5,
             env=git_environment,
+            creationflags=creation_flags,
         )
         if top_level_result.returncode != 0:
             return None
@@ -123,6 +125,7 @@ def _read_git_identity(root: Path) -> BuildIdentity | None:
             errors="replace",
             timeout=5,
             env=git_environment,
+            creationflags=creation_flags,
         )
         source_commit = commit_result.stdout.strip().lower()
         if commit_result.returncode != 0 or not _COMMIT_RE.fullmatch(source_commit):
@@ -145,6 +148,7 @@ def _read_git_identity(root: Path) -> BuildIdentity | None:
             errors="replace",
             timeout=5,
             env=git_environment,
+            creationflags=creation_flags,
         )
         if status_result.returncode != 0:
             return None

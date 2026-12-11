@@ -8,6 +8,7 @@ import re
 import shutil
 import subprocess
 import sys
+from unittest.mock import patch
 
 import pytest
 
@@ -102,7 +103,13 @@ def test_git_checkout_reports_actual_head_and_clean_status(tmp_path: Path) -> No
     _git(repository, "commit", "-m", "lock dependencies", "--quiet")
     expected_commit = _git(repository, "rev-parse", "HEAD")
 
-    identity = detect_build_identity(repository_root=repository, frozen=False)
+    with patch.object(subprocess, "run", wraps=subprocess.run) as git_run:
+        identity = detect_build_identity(repository_root=repository, frozen=False)
+
+    assert git_run.call_count == 3
+    expected_flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+    for call in git_run.call_args_list:
+        assert call.kwargs.get("creationflags", 0) == expected_flags
 
     assert identity.source_commit == expected_commit
     assert identity.version.endswith(f"+{expected_commit[:12]}")

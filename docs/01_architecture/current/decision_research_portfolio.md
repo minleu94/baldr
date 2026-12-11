@@ -14,6 +14,8 @@ Research Run 的原條件列由 comparison service 建立，服務與 UI 以相�
 
 ## 綜合選股共用工作流（後繼原始碼）
 
+四維自訂篩選的唯讀查詢引擎將日線的 `YYYY-MM-DD` 與 `YYYYMMDD` 資料鍵對應至交易日，再依基準日選擇行情窗口。PE／PB 依 `as_of_date` 及 `available_date` 雙重截止，採當時已可得的最新估值及修訂。估值日期缺失或無效時保留缺件，日線與估值篩選仍沿既有 Decimal 與母體漏斗。這項日期守衛只涵蓋該查詢的日線及估值。
+
 日常「每日推薦」讀取排程保存的研究結果。決策日期取自然排程時鐘，行情日期取保存 cutoff，顯示沿原名單順序。Windows 推薦 snapshot 在凍結決策時鐘前核對共用官方日曆的快取範圍，缺失或到期時沿既有有界 capture 與 create-only 檔案刷新。重新核驗仍依其實際可得時間，來源驗證失敗會阻擋當日推薦。
 
 研究訓練的一次呼叫入口 `fit_owner_t_plus_one_natural_research_from_database` 依完整樣本建立各日清冊，於同一唯讀交易取得來源，並在交易結束後設定評估時鐘；只消費既有收據，不啟動排程。
@@ -196,6 +198,8 @@ P08 雙 run 診斷沿既有 pair／public portfolio reader，固定兩筆 metada
 原next-open producer另捕獲 `RecommendationPortfolioExecutionInputsV1`：submitted fee／slippage／tax及lot與實際effective route分列，policy metadata深層凍結，None不合併明示0。正常保存入口把原捕獲明示交給同一Registry owner，以additive V3包原V1／V2 canonical document；V3綁run／parent／真Parquet SHA、策略與原執行／成本／lot，讀回同一DTO欄位。未opt-in者維持原V1／V2，舊run不補新值；同ID更改None／0輸入會衝突。V3與V2讀前同設16MiB上限，public reader預設也拒絕超大sidecar。input SHA僅識別原輸入，不是execution或cost implementation authority；不從DataFrame／市場／cents補造source或currency。正常Main／fresh重用保存來源已限定驗證，完整績效仍待；原FAIL與QA狀態見[Increment22紀錄](../../06_qa/BALDR_DATA_POLICY_IMPLEMENTATION_20261014.md#increment22原producer執行輸入捕獲進行中)。
 
 ## Portfolio、Paper 與持倉研究
+
+Qt 持倉刷新先套用同一份背景取得的 `PortfolioDTO`，呈現手動持倉表和摘要。交易、日誌、聲明研究、情境、監控及 Paper 下層頁面依當前路由要求既有服務背景讀取。Paper 帳戶概覽在同一個背景請求唯讀取得 readiness、帳戶淨值、等權基準淨值和已核對來源的參考目標權重，Qt 主執行緒套用結果並更新畫面。資料稽核按需重建最近週報。切頁、刷新或參數變更會撤銷較早的請求，畫面套用前核對當前請求身分。新增的分頁讀取等待同類舊工作完成後才啟動最新請求，交易歷史沿既有查詢世代。首頁點入 Paper 持倉健康沿明選來源、刷新輪次及 `position_id` 核對後選列。
 
 手動毛損益圖及損益分類共用當期報價核對條件，零值必須有原價格與有效行情日。單股交易入口由所選部位 DTO 取股號，交易歷史依其獨立篩選欄位查詢。Paper 及配置研究的權重圖在 UI 用整數 bp 投影到 0–100% 刻度，沿原帳本快照／保存情境／配置預覽讀值。配置另存仍需同一個有效預覽和原封存身分，圖表缺值留白。
 

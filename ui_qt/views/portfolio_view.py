@@ -10,6 +10,7 @@ from dataclasses import dataclass
 from datetime import date, datetime
 from decimal import Decimal, InvalidOperation, ROUND_HALF_UP, localcontext
 from contextlib import closing
+from functools import partial
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 import json
@@ -114,6 +115,7 @@ from app_module.portfolio_stress_history import (
     PortfolioStressHistoryRepository,
 )
 from app_module.paper_portfolio_readiness_service import (
+    PaperPortfolioReadinessDTO,
     PaperPortfolioReadinessService,
 )
 from app_module.paper_portfolio_weekly_evidence_service import (
@@ -1642,6 +1644,37 @@ def _read_baseline_target_weights_bp(
             return None
         weights[code] = raw_bp
     return weights or None
+
+
+@dataclass(frozen=True)
+class _PaperOverviewRead:
+    readiness: PaperPortfolioReadinessDTO
+    paper_nav: list[tuple[str, Decimal]]
+    benchmark_nav: list[tuple[str, Decimal]]
+    target_weights_bp: dict[str, int] | None
+
+
+def _read_paper_overview(service: PaperPortfolioReadinessService) -> _PaperOverviewRead:
+    readiness = service.inspect()
+    portfolio_id = getattr(service, "portfolio_id", None)
+    if portfolio_id == "未知":
+        portfolio_id = None
+    return _PaperOverviewRead(
+        readiness=readiness,
+        paper_nav=_read_paper_nav_series(
+            readiness.state_db_path, portfolio_id, readiness.latest_snapshot_date,
+        ),
+        benchmark_nav=_read_benchmark_nav_series(
+            readiness.benchmark_db_path, readiness.benchmark_id, readiness.latest_snapshot_date,
+        ),
+        target_weights_bp=_read_baseline_target_weights_bp(
+            readiness.baseline_path,
+            state_db_path=readiness.state_db_path,
+            portfolio_id=portfolio_id,
+            snapshot_id=readiness.latest_snapshot_id,
+            snapshot_date=readiness.latest_snapshot_date,
+        ),
+    )
 
 
 class _PaperNavComparisonWidget(QFrame):
@@ -6096,23 +6129,24 @@ class PortfolioView(QWidget):
             worker.deleteLater()
         super().closeEvent(event)
 
-    def _load_paper_readiness(self):
+    def _load_paper_readiness(self) -> None:
         """只讀顯示 Paper Portfolio／Equal Weight 的實際累積狀態。"""
+        read = partial(_read_paper_overview, self.paper_readiness_service)
         if self.async_refresh:
             self._clear_paper_readiness("正在背景讀取 Paper 帳戶狀態…")
             self._queue_section_read(
-                "paper", self.paper_readiness_service.inspect,
+                "paper", read,
                 self._apply_paper_readiness, self._paper_readiness_failed,
             )
             return
         try:
-            self._apply_paper_readiness(self.paper_readiness_service.inspect())
+            self._apply_paper_readiness(read())
         except Exception as exc:
             self._paper_readiness_failed(str(exc))
 
-    def _apply_paper_readiness(self, result) -> None:
-        self._paper_readiness = result
-        self._render_paper_readiness(result)
+    def _apply_paper_readiness(self, overview: _PaperOverviewRead) -> None:
+        self._paper_readiness = overview.readiness
+        self._render_paper_readiness(overview)
         if self._current_v2_section == "paper":
             self._set_v2_identity_banner("paper", "paper")
 
@@ -6216,7 +6250,8 @@ class PortfolioView(QWidget):
             elif not expanded:
                 self._cancel_section_read("paper_weekly")
 
-    def _render_paper_readiness(self, result) -> None:
+    def _render_paper_readiness(self, overview: _PaperOverviewRead) -> None:
+        result = overview.readiness
         account_namespace = getattr(self.paper_readiness_service, "portfolio_id", None) or "未知"
         status_text = _paper_status_text(result.status)
         cost_status_text = _paper_status_text(result.cost_ledger_status)
@@ -6346,12 +6381,8 @@ class PortfolioView(QWidget):
         details.extend(f"警告：{_paper_diagnostic_text(item)}" for item in result.warnings)
         self.paper_readiness_detail_label.setText("\n".join(details))
 
-        paper_series = _read_paper_nav_series(
-            result.state_db_path,
-            portfolio_id=account_namespace if account_namespace != "未知" else None,
-            latest_date=result.latest_snapshot_date,
-        )
-        bench_series = _read_benchmark_nav_series(result.benchmark_db_path, result.benchmark_id, result.latest_snapshot_date)
+        paper_series = overview.paper_nav
+        bench_series = overview.benchmark_nav
         empty_chart_reason = ""
         if result.status == "not_configured":
             empty_chart_reason = "Paper 來源尚未設定；缺件不推算淨值走勢，也不補零。"
@@ -6366,11 +6397,7 @@ class PortfolioView(QWidget):
         )
         self.paper_nav_comparison_widget.setVisible(not self._v2_workspace_mounted or not empty_chart_reason)
 
-        target_weights_bp = _read_baseline_target_weights_bp(
-            result.baseline_path, state_db_path=result.state_db_path,
-            portfolio_id=account_namespace if account_namespace != "未知" else None,
-            snapshot_id=result.latest_snapshot_id, snapshot_date=result.latest_snapshot_date,
-        )
+        target_weights_bp = overview.target_weights_bp
         if target_weights_bp:
             self.paper_weight_comparison_label.setText(
                 f"參考目標／實際權重：baseline 與快照的推薦來源一致（{len(target_weights_bp)} 檔）；"

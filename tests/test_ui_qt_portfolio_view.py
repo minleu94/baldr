@@ -6,6 +6,7 @@ import time
 from dataclasses import dataclass, field, replace
 from datetime import date, datetime
 from decimal import Decimal
+from functools import wraps
 import json
 from pathlib import Path
 from types import SimpleNamespace
@@ -55,9 +56,11 @@ from app_module.paper_portfolio_snapshot_repository import (
     PaperPortfolioSnapshot,
     PaperPortfolioSnapshotRepository,
 )
+from app_module.paper_portfolio_readiness_service import PaperPortfolioReadinessService
+from app_module.paper_portfolio_weekly_evidence_service import PaperPortfolioWeeklyEvidenceService
 from app_module.paper_trade_ledger import PaperTradeLedgerRepository
 from app_module.paper_equal_weight_benchmark_builder import PaperEqualWeightBenchmarkBuilder
-from app_module.paper_equal_weight_benchmark_ledger import EqualWeightBenchmarkLedger
+from app_module.paper_equal_weight_benchmark_ledger import EqualWeightBenchmarkEntry, EqualWeightBenchmarkLedger
 from ui_qt.views.portfolio_view import (
     AddTradeDialog,
     PortfolioView,
@@ -1864,6 +1867,10 @@ def test_portfolio_trade_history_is_async_and_discards_old_filter_response(tmp_p
     )
     gui_thread = threading.get_ident()
 
+    assert _wait_until(lambda: view._refresh_worker is None)
+    assert not service.history_started.is_set()
+    view.show()
+    assert view._activate_v2_section("positions", account="manual", preferred_tab="transactions")
     assert _wait_until(service.history_started.is_set)
     assert "交易歷史載入中" in view.trade_filter_status_label.text()
     assert not view.trades_table.isEnabled()
@@ -1895,6 +1902,288 @@ def test_portfolio_trade_history_is_async_and_discards_old_filter_response(tmp_p
     assert view.trades_model.getDataFrame().iloc[0]["證券代號"] == "2317"
     assert "目前只顯示：2317" in view.trade_filter_status_label.text()
     view.deleteLater()
+
+
+def test_portfolio_defers_paper_weekly_until_audit_and_discards_late_results(tmp_path, monkeypatch):
+    app()
+    service = FakePortfolioService(FakeConfig(tmp_path))
+    view = PortfolioView(
+        portfolio_service=service, journal_service=FakeJournalService(),
+        condition_monitor=FakeConditionMonitor(), async_refresh=True, product_navigation=True,
+    )
+    started = threading.Event()
+    release = threading.Event()
+    requested: list[tuple[int, int]] = []
+    rendered: list[int] = []
+    gui_thread = threading.get_ident()
+
+    def read_weekly(*, expected_trading_days):
+        requested.append((expected_trading_days, threading.get_ident()))
+        if expected_trading_days == 5:
+            started.set()
+            release.wait(timeout=5)
+        return expected_trading_days
+
+    monkeypatch.setattr(view.paper_weekly_evidence_service, "build_latest", read_weekly)
+    monkeypatch.setattr(view, "_render_paper_weekly_evidence", rendered.append)
+    try:
+        view.resize(1100, 780)
+        view.show()
+        assert view.select_v2_section("positions")
+        assert _wait_until(lambda: view._refresh_worker is None and view.positions_model is not None)
+        assert view.positions_table.isVisible() and view.positions_table.isEnabled()
+        index = view.positions_model.index(0, 0)
+        view.positions_table.selectRow(0)
+        view.positions_table.clicked.emit(index)
+        assert view.btn_stock_research.isEnabled()
+        assert requested == []
+
+        assert view.select_v2_section("paper")
+        assert _wait_until(lambda: not view._section_workers)
+        assert requested == []
+        assert view._set_portfolio_detail_tab("audit")
+        assert _wait_until(started.is_set)
+        old_worker = next(worker for worker, (key, _) in view._section_workers.items() if key == "paper_weekly")
+        assert "背景讀取" in view.paper_weekly_report_label.text()
+        assert view.select_v2_section("positions")
+        assert view.positions_table.isEnabled()
+        view.paper_weekly_expected_days.setValue(6)
+        assert view._activate_v2_section("paper", account="paper", preferred_tab="audit")
+        view.paper_weekly_expected_days.setValue(7)
+        old_worker.finished.emit(5)
+        app().processEvents()
+        assert "7 個交易日" in view.paper_weekly_report_label.text()
+        assert rendered == []
+
+        release.set()
+        assert _wait_until(lambda: not view._section_workers and rendered == [7])
+        assert [days for days, _ in requested] == [5, 7]
+        assert all(thread != gui_thread for _, thread in requested)
+        assert view._paper_weekly_evidence == 7
+    finally:
+        release.set()
+        view.begin_shutdown()
+        assert _wait_until(lambda: not view._section_workers and view._refresh_worker is None)
+        view.close()
+
+
+def _paper_overview_fixture_services(
+    root: Path,
+) -> tuple[PaperPortfolioReadinessService, PaperPortfolioWeeklyEvidenceService]:
+    readiness = PaperPortfolioReadinessService(
+        output_root=root,
+        state_db_path=root / "paper.sqlite",
+        benchmark_db_path=root / "benchmark.sqlite",
+        baseline_path=root / "baseline.json",
+        cost_ledger_db_path=root / "missing-cost.sqlite",
+    )
+    weekly = PaperPortfolioWeeklyEvidenceService(
+        output_root=root,
+        state_db_path=readiness.state_db_path,
+        benchmark_db_path=readiness.benchmark_db_path,
+        cost_ledger_db_path=readiness.cost_ledger_db_path,
+    )
+    return readiness, weekly
+
+
+def _append_paper_overview_fixture(
+    service: PaperPortfolioReadinessService,
+    day: str,
+    paper_nav: int,
+    benchmark_nav: int,
+    target_bp: int,
+) -> None:
+    source_result_id = f"rec-{day}"
+    market_value = Decimal(paper_nav) * Decimal("0.9")
+    PaperPortfolioSnapshotRepository(service.state_db_path).append(
+        PaperPortfolioSnapshot(
+            snapshot_id=f"snapshot-{day}",
+            portfolio_id=service.portfolio_id,
+            decision_date=day,
+            source_result_id=source_result_id,
+            cash=Decimal(paper_nav) - market_value,
+            total_value=Decimal(paper_nav),
+            positions=(PaperPortfolioPositionSnapshot(
+                stock_code="2330", quantity=1, mark_price=market_value,
+                market_value=market_value, weight_bp=9000,
+            ),),
+        )
+    )
+    EqualWeightBenchmarkLedger(service.benchmark_db_path).append(
+        EqualWeightBenchmarkEntry(
+            service.benchmark_id, day, ("2330",), (("2330", Decimal("1")),), Decimal(benchmark_nav),
+        )
+    )
+    service.baseline_path.write_text(
+        json.dumps({
+            "decision_date": day,
+            "source_result_id": source_result_id,
+            "allocations": [{"stock_code": "2330", "target_weight_bp": target_bp}],
+        }),
+        encoding="utf-8",
+    )
+
+
+def test_portfolio_paper_overview_reads_in_worker_and_discards_previous_visit(tmp_path, monkeypatch):
+    app()
+    readiness, weekly = _paper_overview_fixture_services(tmp_path)
+    _append_paper_overview_fixture(readiness, "2026-08-20", 1000, 1000, 7000)
+    _append_paper_overview_fixture(readiness, "2026-08-21", 1100, 1050, 7000)
+
+    gui_thread = threading.get_ident()
+    first_ready = threading.Event()
+    release = threading.Event()
+    reads = []
+    payloads = []
+    renders = []
+    def track_thread(reader):
+        @wraps(reader)
+        def read(*args, **kwargs):
+            reads.append((reader.__name__, threading.get_ident()))
+            return reader(*args, **kwargs)
+        return read
+
+    for name in ("_read_paper_nav_series", "_read_benchmark_nav_series", "_read_baseline_target_weights_bp"):
+        monkeypatch.setattr(portfolio_view_module, name, track_thread(getattr(portfolio_view_module, name)))
+
+    read_overview = portfolio_view_module._read_paper_overview
+
+    def read_with_late_first_result(service):
+        result = read_overview(service)
+        payloads.append(result)
+        if len(payloads) == 1:
+            first_ready.set()
+            assert release.wait(timeout=10)
+        return result
+
+    monkeypatch.setattr(portfolio_view_module, "_read_paper_overview", read_with_late_first_result)
+    view = PortfolioView(
+        portfolio_service=FakePortfolioService(FakeConfig(tmp_path)),
+        journal_service=FakeJournalService(), condition_monitor=FakeConditionMonitor(),
+        paper_readiness_service=readiness, paper_weekly_evidence_service=weekly,
+        async_refresh=True, product_navigation=True,
+    )
+    render = view._render_paper_readiness
+
+    def record_render(overview):
+        renders.append((overview.readiness.latest_snapshot_id, threading.get_ident()))
+        render(overview)
+
+    monkeypatch.setattr(view, "_render_paper_readiness", record_render)
+    try:
+        view.show()
+        assert _wait_until(lambda: view._refresh_worker is None and view.positions_model is not None)
+        assert reads == []
+        assert view.select_v2_section("paper")
+        assert _wait_until(first_ready.is_set)
+        old_worker = next(worker for worker, (key, _) in view._section_workers.items() if key == "paper")
+        assert payloads[0].paper_nav[-1] == ("2026-08-21", Decimal("1100"))
+        assert payloads[0].benchmark_nav[-1] == ("2026-08-21", Decimal("1050"))
+        assert payloads[0].target_weights_bp == {"2330": 7000}
+
+        assert view.select_v2_section("positions")
+        _append_paper_overview_fixture(readiness, "2026-08-24", 1300, 1100, 8000)
+        assert view.select_v2_section("paper")
+        old_worker.finished.emit(payloads[0])
+        app().processEvents()
+        assert renders == []
+        assert "背景讀取" in view.paper_overview_metrics.text()
+        assert view.paper_nav_comparison_widget._paper_pct == []
+        assert view.paper_nav_comparison_widget._bench_pct == []
+        assert view.paper_snapshot_table.model().rowCount() == 0
+
+        release.set()
+        assert _wait_until(lambda: not view._section_workers)
+        assert renders == [("snapshot-2026-08-24", gui_thread)]
+        assert view.paper_nav_comparison_widget._paper_pct[-1] == ("2026-08-24", Decimal("30.00"))
+        assert view.paper_nav_comparison_widget._bench_pct[-1] == ("2026-08-24", Decimal("10.00"))
+        assert "90.00% ／ 80.00%" in view.paper_weight_chart._rows.itemAtPosition(1, 2).widget().text()
+        assert view.paper_snapshot_table.model().index(0, 6).data() == "8000"
+        assert [name for name, _ in reads] == [
+            "_read_paper_nav_series", "_read_benchmark_nav_series", "_read_baseline_target_weights_bp",
+        ] * 2
+        assert all(thread != gui_thread for _, thread in reads)
+    finally:
+        release.set()
+        view.begin_shutdown()
+        assert _wait_until(lambda: not view._section_workers and view._refresh_worker is None)
+        view.close()
+
+
+def test_portfolio_open_journal_only_displays_the_latest_visit(tmp_path, monkeypatch):
+    app()
+    service = FakeJournalService()
+    started = threading.Event()
+    release = threading.Event()
+    reads: list[int] = []
+    gui_thread = threading.get_ident()
+
+    def read_journal(*, stock_code):
+        reads.append(threading.get_ident())
+        call = len(reads)
+        if call == 1:
+            started.set()
+            release.wait(timeout=5)
+        return [SimpleNamespace(
+            title=f"journal-{call}", stock_code=stock_code, body="fixture",
+            created_at="2026-12-10T09:00:00", journal_id=str(call),
+        )]
+
+    monkeypatch.setattr(service, "list_journal_entries", read_journal)
+    view = PortfolioView(
+        portfolio_service=FakePortfolioService(FakeConfig(tmp_path)), journal_service=service,
+        condition_monitor=FakeConditionMonitor(), async_refresh=True, product_navigation=True,
+    )
+    try:
+        view.show()
+        assert view.select_v2_section("positions")
+        assert _wait_until(lambda: view._refresh_worker is None)
+        assert reads == []
+        assert view.select_v2_section("journal")
+        assert _wait_until(started.is_set)
+        assert view.select_v2_section("positions")
+        assert view.select_v2_section("journal")
+        assert "背景讀取" in view.journal_list.item(0).text()
+        release.set()
+        assert _wait_until(lambda: not view._section_workers)
+        assert len(reads) == 2 and all(thread != gui_thread for thread in reads)
+        assert "journal-2" in view.journal_list.item(0).text()
+    finally:
+        release.set()
+        view.begin_shutdown()
+        assert _wait_until(lambda: not view._section_workers and view._refresh_worker is None)
+        view.close()
+
+
+def test_portfolio_weekly_result_survives_an_independent_account_read_error(tmp_path, monkeypatch):
+    app()
+    view = PortfolioView(
+        portfolio_service=FakePortfolioService(FakeConfig(tmp_path)), journal_service=FakeJournalService(),
+        condition_monitor=FakeConditionMonitor(), async_refresh=True, product_navigation=True,
+    )
+    release = threading.Event()
+
+    def fail_readiness():
+        release.wait(timeout=5)
+        raise ValueError("account-read fixture error")
+
+    monkeypatch.setattr(view.paper_readiness_service, "inspect", fail_readiness)
+    try:
+        view.show()
+        assert _wait_until(lambda: view._refresh_worker is None)
+        assert view._activate_v2_section("paper", account="paper", preferred_tab="audit")
+        assert _wait_until(lambda: getattr(view, "_paper_weekly_evidence", None) is not None)
+        weekly_status = view._paper_audit_values["週報"].text()
+        assert weekly_status and "背景讀取" not in weekly_status
+        release.set()
+        assert _wait_until(lambda: not view._section_workers)
+        assert "account-read fixture error" in view.paper_readiness_detail_label.text()
+        assert view._paper_audit_values["週報"].text() == weekly_status
+    finally:
+        release.set()
+        view.begin_shutdown()
+        assert _wait_until(lambda: not view._section_workers and view._refresh_worker is None)
+        view.close()
 
 
 def test_portfolio_stale_worker_callback_cannot_replace_new_generation(tmp_path):
@@ -2974,8 +3263,8 @@ def test_paper_portfolio_readiness_tab_discloses_snapshot_and_missing_benchmark(
     assert "標記價格值核對：無法核對標記價（unverified）" in view.paper_readiness_detail_label.text()
     assert view.paper_snapshot_table.model().rowCount() == 1
 
-    view._render_paper_readiness(
-        replace(
+    view._render_paper_readiness(portfolio_view_module._PaperOverviewRead(
+        readiness=replace(
             view._paper_readiness,
             benchmark_observation_count=21,
             benchmark_first_date="2026-07-12",
@@ -2983,8 +3272,9 @@ def test_paper_portfolio_readiness_tab_discloses_snapshot_and_missing_benchmark(
             cost_record_count=2,
             cost_ledger_first_date="2026-08-27",
             cost_ledger_latest_date="2026-08-28",
-        )
-    )
+        ),
+        paper_nav=[], benchmark_nav=[], target_weights_bp=None,
+    ))
     summary = view.paper_readiness_summary_label.text()
     details = view.paper_readiness_detail_label.text()
     assert "Equal Weight：21 筆（2026-07-12 → 2026-08-28）" in summary
@@ -3029,9 +3319,10 @@ def test_paper_portfolio_compact_empty_state_preserves_unknown_zero_and_rows(tmp
     assert "帳戶命名空間：paper-main｜最新 snapshot ID：paper-main-20260822" in view.paper_identity_label.text()
     assert view.paper_snapshot_table.isHidden()
 
-    view._render_paper_readiness(
-        replace(view._paper_readiness, latest_total_value=None, latest_cash=None)
-    )
+    view._render_paper_readiness(portfolio_view_module._PaperOverviewRead(
+        readiness=replace(view._paper_readiness, latest_total_value=None, latest_cash=None),
+        paper_nav=[], benchmark_nav=[], target_weights_bp=None,
+    ))
     assert "總值 未知｜現金 未知" in view.paper_readiness_summary_label.text()
 
     row_snapshot = PaperPortfolioSnapshot(

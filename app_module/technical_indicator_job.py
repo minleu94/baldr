@@ -2,15 +2,21 @@
 
 from __future__ import annotations
 
+from contextlib import ExitStack
 from dataclasses import dataclass
+from datetime import date
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Callable, Dict, List, Optional
 
 from utils.numeric_text import normalize_grouped_numeric_text
 
 if TYPE_CHECKING:
+    import pandas as pd
     from data_module.config import TWStockConfig
 
+from app_module.sqlite_read_only import ReadOnlySQLiteManager
+from app_module.technical_indicator_csv_dates import read_technical_csv_dates
+from app_module.technical_indicator_recovery import csv_file_identity, technical_date_reader
 from app_module.update_service import (
     _assert_technical_raw_aliases_unchanged,
     _can_replace_full_technical_market,
@@ -41,6 +47,22 @@ def _normalize_technical_price_input(values: Any, column: str) -> Any:
     if is_numeric_dtype(values.dtype):
         return values
     return values.map(normalize_grouped_numeric_text)
+
+
+def _read_missing_price_histories(
+    db_path: Path, symbols: list[str], stock_column: str, date_column: str,
+) -> list[pd.DataFrame]:
+    import pandas as pd
+
+    sql = (
+        f'SELECT * FROM daily_prices WHERE "{stock_column}" = ? '
+        f'ORDER BY "{date_column}" ASC;'
+    )
+    with ReadOnlySQLiteManager(db_path).connect() as connection:
+        return [
+            frame for symbol in symbols
+            if not (frame := pd.read_sql_query(sql, connection, params=(symbol,))).empty
+        ]
 
 
 @dataclass(frozen=True, slots=True)
@@ -176,6 +198,7 @@ class TechnicalIndicatorJob:
         if progress_callback :
             progress_callback ("初始化技術指標計算器...",5 )
 
+        recovery_connections = ExitStack()
         try :
         # 導入技術指標計算模組
             from analysis_module .technical_analysis .technical_indicators import TechnicalIndicatorCalculator
@@ -254,19 +277,12 @@ class TechnicalIndicatorJob:
                                         / f"{str(symbol).strip()}_indicators.csv"
                                     ).is_file()
                                 ]
-                                for symbol in missing_symbols:
-                                    full_history = db.execute_query(
-                                        f'SELECT * FROM daily_prices '
-                                        f'WHERE "{stock_column}" = ? '
-                                        f'ORDER BY "{date_column}" ASC;',
-                                        (symbol,),
-                                    )
-                                    if not full_history.empty:
-                                        stock_data = pd.concat(
-                                            [stock_data, full_history],
-                                            ignore_index=True,
-                                        )
                                 if missing_symbols:
+                                    histories = _read_missing_price_histories(
+                                        Path(db.db_path), missing_symbols, stock_column, date_column,
+                                    )
+                                    if histories:
+                                        stock_data = pd.concat([stock_data, *histories], ignore_index=True)
                                     stock_data = stock_data.drop_duplicates(
                                         subset=[date_column, stock_column],
                                         keep="last",
@@ -456,6 +472,7 @@ class TechnicalIndicatorJob:
             pending_publication_rows: Dict[str, List[int]] = {}
             min_date ="9999-12-31"
             max_date ="1900-01-01"
+            contains_technical_date: Callable[[str, date], bool] | None = None
 
             # 處理每檔股票
             for idx ,(stock_id ,group_df )in enumerate (grouped ):
@@ -564,29 +581,25 @@ class TechnicalIndicatorJob:
                     indicator_file =self._ports.config .technical_dir /f'{stock_id}_indicators.csv'
                     if getattr(self._ports.config, "use_sqlite", False) and not ignore_existing_files:
                         try:
-                            from app_module.technical_indicator_recovery import (
-                                csv_file_identity,
-                                has_sqlite_technical_date,
-                                read_csv_latest_calendar_date,
-                            )
-
                             csv_identity_before = csv_file_identity(indicator_file)
-                            existing_latest_date = self._ports.get_indicator_latest_date(indicator_file)
-                            csv_identity_after = csv_file_identity(indicator_file)
-                            if csv_identity_before != csv_identity_after:
+                            existing_latest_date, csv_latest_date = (
+                                read_technical_csv_dates(indicator_file)
+                                if csv_identity_before is not None else (None, None)
+                            )
+                            if csv_file_identity(indicator_file) != csv_identity_before:
                                 raise RuntimeError("技術指標 CSV 在讀取期間改變")
-                            if csv_identity_after is None:
-                                if existing_latest_date:
-                                    raise RuntimeError("技術指標 CSV 在讀取後消失")
-                            else:
+                            if csv_identity_before is not None:
                                 if not existing_latest_date:
                                     raise ValueError("既有技術指標 CSV 的最新日期無法判定")
-                                csv_latest_date = read_csv_latest_calendar_date(indicator_file)
-                                if not has_sqlite_technical_date(
-                                    self._ports.config.db_file, str(stock_id), csv_latest_date
-                                ):
+                                if not csv_latest_date:
+                                    raise ValueError("技術指標 CSV 沒有可核對的日期")
+                                if contains_technical_date is None:
+                                    contains_technical_date = recovery_connections.enter_context(
+                                        technical_date_reader(self._ports.config.db_file)
+                                    )
+                                if not contains_technical_date(str(stock_id), date.fromisoformat(csv_latest_date)):
                                     raise ValueError("SQLite 找不到該股票與 CSV 最新日的技術指標列")
-                                if csv_file_identity(indicator_file) != csv_identity_after:
+                                if csv_file_identity(indicator_file) != csv_identity_before:
                                     raise RuntimeError("技術指標 CSV 在核對期間改變")
                         except Exception as recovery_error:
                             results['fail_count'] += 1
@@ -719,6 +732,8 @@ class TechnicalIndicatorJob:
                         'message':f'技術指標計算已取消（處理 {stock_id} 後）',
                         **results
                         }
+
+            recovery_connections.close()
 
                     # 更新結果日期範圍
             process_pool_report = None
@@ -1051,3 +1066,5 @@ class TechnicalIndicatorJob:
             'start_date':'',
             'end_date':''
             }
+        finally:
+            recovery_connections.close()

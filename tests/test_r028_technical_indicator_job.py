@@ -86,10 +86,11 @@ def test_production_job_run_preserves_candidate_except_reviewed_fixes() -> None:
     assert transformer.changes == 1
 
     class ApplySqliteRecoveryGuard(ast.NodeTransformer):
-        """只允許逐股增量恢復核對與明確失敗訊息的指定差異。"""
+        """只允許有明確校驗的增量讀取、恢復核對及其錯誤訊息差異。"""
 
         guard_changes = 0
         message_changes = 0
+        missing_history_changes = 0
 
         def visit_If(self, node: ast.If) -> ast.AST:
             self.generic_visit(node)
@@ -102,29 +103,25 @@ def test_production_job_run_preserves_candidate_except_reviewed_fixes() -> None:
                 node.body[1:2] = ast.parse(textwrap.dedent('''
                     if getattr(self._ports.config, "use_sqlite", False) and not ignore_existing_files:
                         try:
-                            from app_module.technical_indicator_recovery import (
-                                csv_file_identity,
-                                has_sqlite_technical_date,
-                                read_csv_latest_calendar_date,
-                            )
-
                             csv_identity_before = csv_file_identity(indicator_file)
-                            existing_latest_date = self._ports.get_indicator_latest_date(indicator_file)
-                            csv_identity_after = csv_file_identity(indicator_file)
-                            if csv_identity_before != csv_identity_after:
+                            existing_latest_date, csv_latest_date = (
+                                read_technical_csv_dates(indicator_file)
+                                if csv_identity_before is not None else (None, None)
+                            )
+                            if csv_file_identity(indicator_file) != csv_identity_before:
                                 raise RuntimeError("技術指標 CSV 在讀取期間改變")
-                            if csv_identity_after is None:
-                                if existing_latest_date:
-                                    raise RuntimeError("技術指標 CSV 在讀取後消失")
-                            else:
+                            if csv_identity_before is not None:
                                 if not existing_latest_date:
                                     raise ValueError("既有技術指標 CSV 的最新日期無法判定")
-                                csv_latest_date = read_csv_latest_calendar_date(indicator_file)
-                                if not has_sqlite_technical_date(
-                                    self._ports.config.db_file, str(stock_id), csv_latest_date
-                                ):
+                                if not csv_latest_date:
+                                    raise ValueError("技術指標 CSV 沒有可核對的日期")
+                                if contains_technical_date is None:
+                                    contains_technical_date = recovery_connections.enter_context(
+                                        technical_date_reader(self._ports.config.db_file)
+                                    )
+                                if not contains_technical_date(str(stock_id), date.fromisoformat(csv_latest_date)):
                                     raise ValueError("SQLite 找不到該股票與 CSV 最新日的技術指標列")
-                                if csv_file_identity(indicator_file) != csv_identity_after:
+                                if csv_file_identity(indicator_file) != csv_identity_before:
                                     raise RuntimeError("技術指標 CSV 在核對期間改變")
                         except Exception as recovery_error:
                             results['fail_count'] += 1
@@ -140,6 +137,25 @@ def test_production_job_run_preserves_candidate_except_reviewed_fixes() -> None:
                         existing_latest_date = self._ports.get_indicator_latest_date(indicator_file)
                 ''')).body
                 self.guard_changes += 1
+            if (
+                ast.unparse(node.test) == "not stock_data.empty"
+                and len(node.body) >= 2
+                and isinstance(node.body[-2], ast.For)
+            ):
+                assert isinstance(node.body[-2], ast.For)
+                assert ast.unparse(node.body[-2].iter) == "missing_symbols"
+                missing_guard = node.body[-1]
+                assert isinstance(missing_guard, ast.If)
+                assert ast.unparse(missing_guard.test) == "missing_symbols"
+                missing_guard.body[0:0] = ast.parse(textwrap.dedent('''
+                    histories = _read_missing_price_histories(
+                        Path(db.db_path), missing_symbols, stock_column, date_column,
+                    )
+                    if histories:
+                        stock_data = pd.concat([stock_data, *histories], ignore_index=True)
+                ''')).body
+                del node.body[-2]
+                self.missing_history_changes += 1
             return node
 
         def visit_Assign(self, node: ast.Assign) -> ast.AST:
@@ -168,6 +184,20 @@ def test_production_job_run_preserves_candidate_except_reviewed_fixes() -> None:
     expected = recovery_transformer.visit(expected)
     assert recovery_transformer.guard_changes == 1
     assert recovery_transformer.message_changes == 1
+    assert recovery_transformer.missing_history_changes == 1
+    assert isinstance(expected, ast.FunctionDef)
+    main_try = next(statement for statement in expected.body if isinstance(statement, ast.Try))
+    expected.body.insert(
+        expected.body.index(main_try), ast.parse("recovery_connections = ExitStack()").body[0],
+    )
+    stock_loop = next(statement for statement in main_try.body if isinstance(statement, ast.For) and ast.unparse(statement.iter) == "enumerate(grouped)")
+    loop_position = main_try.body.index(stock_loop)
+    main_try.body.insert(loop_position, ast.parse(
+        "contains_technical_date: Callable[[str, date], bool] | None = None"
+    ).body[0])
+    main_try.body.insert(loop_position + 2, ast.parse("recovery_connections.close()").body[0])
+    assert main_try.finalbody == []
+    main_try.finalbody = ast.parse("recovery_connections.close()").body
     assert ast.dump(production_job, include_attributes=False) == ast.dump(expected, include_attributes=False)
     assert TECHNICAL_INDICATOR_JOB_PORT_NAMES == (
         "config",

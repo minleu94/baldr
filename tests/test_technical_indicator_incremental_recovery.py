@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+from contextlib import closing, contextmanager
 import sqlite3
 from pathlib import Path
 
 import pandas as pd
 import pytest
 
+from app_module import technical_indicator_job
 from app_module.update_service import UpdateService
 from data_module.config import TWStockConfig
 from data_module.db_manager import DBManager
@@ -50,6 +52,65 @@ def _technical_rows(config: TWStockConfig) -> tuple[list[tuple[object, ...]], li
         return columns, rows
     finally:
         connection.close()
+
+
+def test_incremental_reuses_recovery_connection_and_only_writes_publication_keys(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    config = _config_with_prices(tmp_path)
+    service = UpdateService(config)
+    assert service.calculate_technical_indicators(technical_process_pool=False)["success"]
+    unchanged_csv = config.technical_dir / "2317_indicators.csv"
+    before_csv = unchanged_csv.read_bytes()
+    sessions = []
+    queried = []
+    actual_reader = technical_indicator_job.technical_date_reader
+
+    @contextmanager
+    def track_reader(db_path):
+        with actual_reader(db_path) as contains:
+            sessions.append("opened")
+
+            def tracked(symbol, day):
+                queried.append(symbol)
+                return contains(symbol, day)
+
+            yield tracked
+        sessions.append("closed")
+
+    monkeypatch.setattr(technical_indicator_job, "technical_date_reader", track_reader)
+    days = pd.bdate_range("2025-01-01", periods=191).strftime("%Y%m%d").tolist()
+    with closing(sqlite3.connect(config.db_file)) as connection, connection:
+        connection.execute(
+            'INSERT INTO daily_prices ("日期", "證券代號", "開盤價", "最高價", "最低價", "收盤價", "成交股數") '
+            'VALUES (?, ?, ?, ?, ?, ?, ?)',
+            (days[-1], "2330", 110, 116, 107, 111, 2000),
+        )
+        connection.execute('CREATE TABLE observed_writes (symbol TEXT, day TEXT)')
+        for operation in ("INSERT", "UPDATE"):
+            connection.execute(
+                f'CREATE TRIGGER test_write_{operation} AFTER {operation} ON technical_indicators '
+                'BEGIN INSERT INTO observed_writes VALUES (NEW."證券代號", NEW."日期"); END'
+            )
+
+    def phase(name):
+        if name == "sqlite_transaction_started":
+            assert sessions == ["opened", "closed"]
+        return 0
+
+    result = service.calculate_technical_indicators(
+        incremental_lookback_days=3, technical_process_pool=False, publication_phase_port=phase,
+    )
+    assert result["success"] is True
+    assert result["updated_stocks"] == ["2330"]
+    assert queried == ["2317", "2330"]
+    assert sessions == ["opened", "closed"]
+    assert unchanged_csv.read_bytes() == before_csv
+    assert _counts(config) == {"2317": 190, "2330": 191}
+    with closing(sqlite3.connect(config.db_file)) as connection:
+        assert connection.execute('SELECT symbol, day FROM observed_writes ORDER BY day').fetchall() == [
+            ("2330", day) for day in days[-4:]
+        ]
 
 
 @pytest.mark.parametrize("next_day", [False, True])
@@ -134,12 +195,12 @@ def test_existing_csv_with_unavailable_legacy_date_does_not_recompute(
             'INSERT INTO technical_indicators ("日期", "證券代號") VALUES (?, ?)',
             ("20250923", "2317"),
         )
-    original = UpdateService._get_indicator_latest_date
+    original = technical_indicator_job.read_technical_csv_dates
 
-    def unreadable_legacy_date(service: UpdateService, file_path: Path) -> str | None:
-        return None if file_path == path else original(service, file_path)
+    def unreadable_legacy_date(file_path: Path) -> tuple[str | None, str | None]:
+        return (None, "2025-09-23") if file_path == path else original(file_path)
 
-    monkeypatch.setattr(UpdateService, "_get_indicator_latest_date", unreadable_legacy_date)
+    monkeypatch.setattr(technical_indicator_job, "read_technical_csv_dates", unreadable_legacy_date)
     result = UpdateService(config).calculate_technical_indicators(technical_process_pool=False)
 
     assert result["success"] is False
@@ -154,15 +215,15 @@ def test_csv_removed_after_latest_date_read_requires_recovery(
     config = _config_with_prices(tmp_path)
     path = config.technical_dir / "2317_indicators.csv"
     path.write_text("日期,證券代號,MA5\n2025-09-23,2317,100\n", encoding="utf-8-sig")
-    original = UpdateService._get_indicator_latest_date
+    original = technical_indicator_job.read_technical_csv_dates
 
-    def disappearing_file(service: UpdateService, file_path: Path) -> str | None:
-        latest = original(service, file_path)
+    def disappearing_file(file_path: Path) -> tuple[str | None, str | None]:
+        latest = original(file_path)
         if file_path == path:
             file_path.unlink()
         return latest
 
-    monkeypatch.setattr(UpdateService, "_get_indicator_latest_date", disappearing_file)
+    monkeypatch.setattr(technical_indicator_job, "read_technical_csv_dates", disappearing_file)
     result = UpdateService(config).calculate_technical_indicators(technical_process_pool=False)
 
     assert result["success"] is False
@@ -177,15 +238,14 @@ def test_csv_removed_while_latest_date_is_read_requires_recovery(
     config = _config_with_prices(tmp_path)
     path = config.technical_dir / "2317_indicators.csv"
     path.write_text("日期,證券代號,MA5\n2025-09-23,2317,100\n", encoding="utf-8-sig")
-    original = UpdateService._get_indicator_latest_date
+    original = technical_indicator_job.read_technical_csv_dates
 
-    def removed_during_read(service: UpdateService, file_path: Path) -> str | None:
+    def removed_during_read(file_path: Path) -> tuple[str | None, str | None]:
         if file_path == path:
             file_path.unlink()
-            return None
-        return original(service, file_path)
+        return original(file_path)
 
-    monkeypatch.setattr(UpdateService, "_get_indicator_latest_date", removed_during_read)
+    monkeypatch.setattr(technical_indicator_job, "read_technical_csv_dates", removed_during_read)
     result = UpdateService(config).calculate_technical_indicators(technical_process_pool=False)
 
     assert result["success"] is False
@@ -204,16 +264,16 @@ def test_csv_changed_after_latest_date_read_requires_recovery(
             'INSERT INTO technical_indicators ("日期", "證券代號") VALUES (?, ?)',
             ("20250923", "2317"),
         )
-    original = UpdateService._get_indicator_latest_date
+    original = technical_indicator_job.read_technical_csv_dates
 
-    def changed_during_read(service: UpdateService, file_path: Path) -> str | None:
-        latest = original(service, file_path)
+    def changed_during_read(file_path: Path) -> tuple[str | None, str | None]:
+        latest = original(file_path)
         if file_path == path:
             with file_path.open("a", encoding="utf-8") as stream:
                 stream.write("2025-09-23,2317,101\n")
         return latest
 
-    monkeypatch.setattr(UpdateService, "_get_indicator_latest_date", changed_during_read)
+    monkeypatch.setattr(technical_indicator_job, "read_technical_csv_dates", changed_during_read)
     result = UpdateService(config).calculate_technical_indicators(technical_process_pool=False)
 
     assert result["success"] is False

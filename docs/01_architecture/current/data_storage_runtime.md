@@ -76,6 +76,8 @@ TWSE 日價下載的新 parser `twse.mi_index.direction_text.v2` 先解析明確
 
 ## 讀寫與保存契約
 
+技術指標的 SQLite 增量更新每檔只讀一次既有 CSV 以取得增量截止日與恢復核對日，並沿用各自的日期解析規則。恢復核對共用批次唯讀連線，逐股確認 SQLite 有對應日期列，且 CSV 或資料庫身分未在核對期間改變。缺少指標檔的新股以另一條共用唯讀連線讀取需要的完整日線，再合併回近期行情。個股 CSV 的發布合併及 SQLite 寫入沿用各自的寫入流程。
+
 正式 `use_sqlite` 的技術指標增量計算不再一次把整張 `daily_prices` 展開成 DataFrame：以最新交易日為端點，讀取 `incremental_lookback_days + 60` 個交易日（預設 120+60），60 日供目前最長基礎指標 MA60 暖機；每檔股票仍沿原排序、指標計算及 SQLite／CSV 發布路徑。`force_all`、單股與明確 `start_date` 仍沿全歷史語義；近期窗口內沒有個股指標檔的代碼會額外按股讀取完整歷史。applied raw-alias receipt 可承接只改磁碟代號、其他 DATA_ROOT 絕對路徑元件完全相同的搬遷；writer 會把舊路徑映射到現行根，仍逐一驗證 applied receipt/journal、technical manifest/receipt SHA、source SQLite SHA、大小與修改時間。其他根路徑變更一律拒絕，不能因此跳過證據或發布守衛。
 
 逐股自動增量模式在讀取前後核對 CSV 身分，對既有 CSV 先確認原流程可判定最新日，再唯讀核對其最新日與 SQLite 同股同日列；日期無法判定、缺列、第二次讀取失敗或檔案身分變動時，該股列入 `technical_sqlite_recovery_required_stocks` 與失敗清單，不發布該股的新結果。真正沒有既有 CSV 的新股仍依原流程計算，其餘個股保留既有寫入流程。此守衛不自動回填，只核最新日列存在，不驗其他日期、數值或來源資格；上游跳過計算、指定起日、強制／忽略既有檔及 currentity 重算不走此守衛。標準無引號 CSV 的最新日可走保守快速讀取，其他格式沿原解析；固定日期字串只快取成功的解析，動態備援及失敗不快取。
@@ -151,6 +153,8 @@ Research Console 的季報候選稽核由 `ResearchConsoleSourceService` 對呼�
 | Paper daily account／ledger | `strategy_paper_account_daily.py`、`paper_trade_ledger.py` 與 availability reader | 只走 `PAPER` domain + `PERSONAL` mode，並綁 `acct-<sha256>` account namespace、strategy/version、operation／portfolio identity、aware decision／mark cutoff、selected READY binding／route 與 exact schema identity（`strategy-paper-account-daily-operation.v1`、`strategy-paper-account-daily-receipt.v1`、`paper-trade-ledger.v1`、`paper-trade-transition.v1`、`paper-trade-daily-operation.v1`、`paper-trade-ledger-rowset.v1`）；exact `mode=ro`＋`query_only`＋read transaction 核 schema、marker/hash chain、bounded prefix／fills／transitions；writer 狀態依 `PENDING → LEDGER_COMMITTED → FINALIZED` 前進，reader 只接受 FINALIZED 且 receipt／identity／hash 全部相符。相同 operation 的 idempotent retry 必須核對既有 payload／hash；state 與 ledger 是不同 DB transaction，沒有跨 DB 原子性；partial commit 不可當可用完成結果。 |
 | Portfolio research scenario store | scenario repository 與 versioned artifact decoder | 僅 `PORTFOLIO_RESEARCH` route；`portfolio-research-scenarios.v3` payload 與 `portfolio-research-store.v1` SQL schema 分開核對，綁 account kind／portfolio／snapshot／artifact hash；missing store 的 read 不建 DB／schema、不 fallback，明示 append 才可建立保存結構 |
 | Evidence／Runtime state | 各自 repository、producer 與唯讀 projection | namespace、權限、write mode 與 evidence tier 分開，reader 不呼叫 writer |
+
+Paper 盤後重播以 SQLite 唯讀交易讀取指定日期與標的的行情列。收據的 `market_source.file_hash` 保留市場 SQLite 主檔的整檔 SHA-256，`content_hash` 綁定本次選用的行情列。讀取前後核對主檔身分與檔案變更時間，並在同一 SQLite 連線跨交易比對 `data_version`，以偵測只寫入 WAL 的提交。主檔剛發生變更，或檔案身分、變更時間不可用時，沿用第二次整檔雜湊。下游正式資格另核收據、候選與帳本讀回，以及盤中來源原件與可得時點。
 
 Evidence Operations weekly history 的 report snapshot 保存在 Evidence history repository。人工 Owner 覆核由 `WeeklyReviewApprovalService` 讀取該 repository 並以 `review_id`、SHA-256、期間三者重新 pin；獨立 `approved-weekly-history-projection.v1` 外部 JSON 透過 `WEEKLY_EVIDENCE_HISTORY_PROJECTION_PATH` 指定，使用跨程序鎖與原子替換 append，拒絕正式 SQLite 路徑及同期間覆寫。UI 只在操作者填寫身份／角色／理由並再次確認後呼叫此 writer；姓名是自我聲明，非登入驗證。Readiness／Workbench 仍只讀 projection，`formal_credit_authorized=false`；Owner 覆核本身不開 production scheduler、不接受來源或授 Gate／ML 資格。
 

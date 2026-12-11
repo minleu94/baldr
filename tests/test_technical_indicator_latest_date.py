@@ -8,6 +8,7 @@ import pandas as pd
 import pytest
 
 from app_module import technical_indicator_csv_dates
+from app_module.technical_indicator_recovery import read_csv_latest_calendar_date
 from app_module.update_service import UpdateService
 
 
@@ -91,3 +92,32 @@ def test_latest_date_falls_back_for_large_or_unreadable_csv(
     path.write_bytes(b"\xff\xfe\x00")
     assert service._get_indicator_latest_date(path) is None
     assert service._get_indicator_latest_date(tmp_path / "missing.csv") is None
+
+
+@pytest.mark.parametrize(
+    ("body", "force_spool"),
+    [
+        ("日期,代號\n2026-12-03,2330\n2026-12-04,2330\n", False),
+        ("日期,代號\n20261203,2330\n20261204,2330\n", False),
+        ('日期,名稱\n"2026/12/03","跨\n行"\n"2026/12/04",其他\n', True),
+    ],
+)
+def test_publication_dates_reuse_one_file_read(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, body: str, force_spool: bool,
+) -> None:
+    path = tmp_path / "indicators.csv"
+    path.write_text(body, encoding="utf-8-sig")
+    expected = _legacy_latest(path), read_csv_latest_calendar_date(path)
+    if force_spool:
+        monkeypatch.setattr(technical_indicator_csv_dates, "_MAX_FAST_CSV_BYTES", 8)
+    original = Path.open
+    opens = []
+
+    def track_open(target, mode="r", *args, **kwargs):
+        if target == path:
+            opens.append(mode)
+        return original(target, mode, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "open", track_open)
+    assert technical_indicator_csv_dates.read_technical_csv_dates(path) == expected
+    assert opens == ["rb"]

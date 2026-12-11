@@ -3975,6 +3975,9 @@ class RecommendationEvaluator:
             ranking_method = policy.ranking_method
 
         ordered_codes = tuple(outcome.stock_code for outcome in ordered)
+        ordered_rank_by_code: dict[str, int] = {}
+        for rank, code in enumerate(ordered_codes, start=1):
+            ordered_rank_by_code.setdefault(code, rank)
         selected_codes = set(ordered_codes[: policy.top_n])
         ranked_assessments: list[CandidateAssessment] = []
         dispositions: list[CandidateDecisionDisposition] = []
@@ -4010,11 +4013,7 @@ class RecommendationEvaluator:
                 )
             elif outcome.stock_code in selected_codes:
                 assessment = replace(assessment, eligible=True)
-            ordered_rank = (
-                ordered_codes.index(outcome.stock_code) + 1
-                if outcome.stock_code in ordered_codes
-                else None
-            )
+            ordered_rank = ordered_rank_by_code.get(outcome.stock_code)
             assessment = self._add_ranking_outcome(
                 assessment,
                 outcome,

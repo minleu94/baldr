@@ -29,6 +29,7 @@ _SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
 _PERIOD_RE = re.compile(r"^(\d{4})-(\d{2})$")
 _BATCH_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$")
 _MARKET_ORDER = ("twse", "tpex")
+SnapshotFileSignature = tuple[tuple[str, int, int, int, int, int, int], ...]
 
 
 class DailyMonthlyRevenueCohortError(ValueError):
@@ -497,6 +498,40 @@ class DailyMonthlyRevenueCohortReader:
         """回傳所有 required market 的共同可用小時。"""
 
         return self._pin.available_hour
+
+    def snapshot_file_signature(self) -> SnapshotFileSignature:
+        """回傳所有 required market 批次目錄內檔案的 stat 簽章，供同次執行偵測磁碟變更。"""
+
+        entries: list[tuple[str, int, int, int, int, int, int]] = []
+        for market in self._pin.required_markets:
+            market_pin = self._pin.for_market(market)
+            batch_dir = self._roots[market] / market_pin.batch_id
+            if not batch_dir.is_dir():
+                raise DailyMonthlyRevenueCohortError(f"cohort_batch_dir_missing:{market}")
+            for child in (batch_dir, *sorted(batch_dir.iterdir())):
+                info = child.lstat()
+                entries.append(
+                    (
+                        f"{market}/{child.relative_to(batch_dir).as_posix()}",
+                        int(info.st_dev),
+                        int(info.st_ino),
+                        int(info.st_mode),
+                        int(info.st_size),
+                        int(info.st_mtime_ns),
+                        int(info.st_ctime_ns),
+                    )
+                )
+        return tuple(entries)
+
+    def verify_cohort_with_signature(
+        self,
+    ) -> tuple[SnapshotFileSignature, tuple[DailySourceSnapshot, ...]]:
+        """只在核驗期間批次的檔案狀態相同時交付核驗結果。"""
+        before = self.snapshot_file_signature()
+        snapshots = self.verify_cohort()
+        if before != self.snapshot_file_signature():
+            raise DailyMonthlyRevenueCohortError("cohort_files_changed_during_verification")
+        return before, snapshots
 
     def verify_cohort(self) -> tuple[DailySourceSnapshot, ...]:
         """無論呼叫端要讀哪個市場，都重新讀驗所有 required batches。"""

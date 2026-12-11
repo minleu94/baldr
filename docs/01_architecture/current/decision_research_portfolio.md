@@ -131,6 +131,8 @@ Windows 啟動入口為 baldr_launcher.py；桌面主程式入口為 ui_qt/main.
 
 `RecommendationService`、`ScreeningService` 及其 composition 位於 `app_module/`；`ScoringEngine`、策略契約、`StockScreener`、市場 Regime 與 Factor 契約位於 `decision_module/`。資料 provider 由 application 明示注入，Decision 層不自行建立資料路徑或 SQLite connection。
 
+推薦執行依各 provider 的資料庫路徑共用同次唯讀 SQLite 連線，執行結束即釋放。自然模式的每日月營收固定市場批次，首次讀取核驗整組原件，逐股讀取檢查檔案狀態。發布前若曾採用該批資料，須重驗整組原件與固定 pin；核驗失敗時停止發布。推薦頁首次開啟時在背景取得市場狀態，收到判讀或讀取錯誤後才開放執行分析。
+
 核心契約如下：
 
 - 正式推薦權重使用整數 bp，總和為 10,000；評分與金融核心精度以 Decimal／整數治理。

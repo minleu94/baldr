@@ -7,6 +7,7 @@ from datetime import date, datetime, timezone
 import hashlib
 import json
 from pathlib import Path
+import sqlite3
 import tempfile
 from typing import Any, Callable, Mapping, Protocol, Sequence
 from uuid import uuid4
@@ -27,6 +28,7 @@ from data_module.recommendation_input_providers import (
     ValuationPEObservation,
 )
 from data_module.recommendation_current_fundamental_provider import (
+    CurrentFundamentalSessionCache,
     CurrentMonthlyRevenueReadResult,
     CurrentObservedPEInput,
     RecommendationCurrentFundamentalProvider,
@@ -128,6 +130,7 @@ class RecommendationInputSession:
             daily_monthly_cohort_reader.pin if daily_monthly_cohort_reader is not None else None
         )
         self._daily_monthly_read_outcomes: dict[str, str] = {}
+        self._daily_monthly_cohort_consumed = False
         self.current_market_status_source_root = (
             current_market_status_source_root.resolve()
             if current_market_status_source_root is not None
@@ -145,6 +148,49 @@ class RecommendationInputSession:
         self.expected_market_date: str | None = None
         self.market_calendar_status: str | None = None
         self._loaded_natural_market_frame: pd.DataFrame | None = None
+        self._ro_connections: dict[Path, sqlite3.Connection] = {}
+        self._current_fundamental_cache = CurrentFundamentalSessionCache()
+
+    def _get_ro_connection(self, db_file: Path | None) -> sqlite3.Connection | None:
+        if db_file is None:
+            return None
+        try:
+            resolved = Path(db_file).resolve()
+        except OSError:
+            return None
+        existing = self._ro_connections.get(resolved)
+        if existing is not None:
+            return existing
+        if not resolved.is_file():
+            return None
+        conn: sqlite3.Connection | None = None
+        try:
+            conn = sqlite3.connect(f"{resolved.as_uri()}?mode=ro", uri=True)
+            conn.row_factory = sqlite3.Row
+            conn.execute("PRAGMA query_only=ON")
+            conn.execute("BEGIN")
+        except sqlite3.Error:
+            if conn is not None:
+                conn.close()
+            return None
+        self._ro_connections[resolved] = conn
+        return conn
+
+    def close(self) -> None:
+        """關閉本次推薦執行共用的唯讀 SQLite 連線並釋放 invocation-local 快取。"""
+        connections = list(self._ro_connections.values())
+        self._ro_connections.clear()
+        for conn in connections:
+            try:
+                if conn.in_transaction:
+                    conn.rollback()
+            except sqlite3.Error:
+                pass
+            try:
+                conn.close()
+            except sqlite3.Error:
+                pass
+        self._current_fundamental_cache.clear()
 
     def resolve_cutoff(
         self,
@@ -455,7 +501,16 @@ class RecommendationInputSession:
     def load_pe(
         self, *, stock_code: str, decision_date: str
     ) -> ValuationPEObservation | None:
-        return self.fundamental_input_provider.load_pe(
+        provider = self.fundamental_input_provider
+        if isinstance(provider, RecommendationFundamentalInputProvider):
+            conn = self._get_ro_connection(provider.db_file)
+            if conn is not None:
+                return provider.load_pe(
+                    stock_code=stock_code,
+                    decision_date=decision_date,
+                    connection=conn,
+                )
+        return provider.load_pe(
             stock_code=stock_code,
             decision_date=decision_date,
         )
@@ -463,7 +518,21 @@ class RecommendationInputSession:
     def load_monthly_revenues(
         self, *, stock_code: str, decision_date: date
     ) -> tuple[MonthlyRevenueRecord, ...]:
-        return self.fundamental_input_provider.load_monthly_revenues(
+        provider = self.fundamental_input_provider
+        if isinstance(provider, RecommendationFundamentalInputProvider):
+            monthly_provider = provider.get_monthly_revenue_provider()
+            conn = (
+                self._get_ro_connection(monthly_provider.db_file)
+                if isinstance(monthly_provider, FundamentalSQLiteProvider)
+                else None
+            )
+            if conn is not None:
+                return provider.load_monthly_revenues(
+                    stock_code=stock_code,
+                    decision_date=decision_date,
+                    connection=conn,
+                )
+        return provider.load_monthly_revenues(
             stock_code=stock_code,
             decision_date=decision_date,
         )
@@ -488,6 +557,13 @@ class RecommendationInputSession:
             return None, ("current_pe_expected_market_date_not_session_verified",)
         if self.market_calendar_status != "current":
             return None, ("current_pe_market_data_session_not_current",)
+        if isinstance(provider, RecommendationCurrentFundamentalProvider):
+            return provider.load_pe(
+                stock_code=stock_code,
+                cutoff_at=cutoff_at,
+                expected_market_date=expected,
+                session_cache=self._current_fundamental_cache,
+            )
         return provider.load_pe(
             stock_code=stock_code,
             cutoff_at=cutoff_at,
@@ -530,6 +606,16 @@ class RecommendationInputSession:
                 None,
                 diagnostics=("current_fundamental_provider_unavailable",),
             )
+        shared_conn = (
+            self._get_ro_connection(provider.db_file)
+            if isinstance(provider, RecommendationCurrentFundamentalProvider)
+            else None
+        )
+        session_cache = (
+            self._current_fundamental_cache
+            if isinstance(provider, RecommendationCurrentFundamentalProvider)
+            else None
+        )
         if self._daily_monthly_cohort_pin is not None:
             if (
                 self.invocation_frozen_at is None
@@ -542,12 +628,31 @@ class RecommendationInputSession:
                     "unavailable", stock_code, cutoff_at, None,
                     diagnostics=("daily_source_cohort_requires_frozen_natural_invocation",),
                 )
-            result = provider.load_monthly_revenues(
-                stock_code=stock_code, cutoff_at=cutoff_at,
-                pinned_daily_cohort=self._daily_monthly_cohort_pin,
-            )
+            if isinstance(provider, RecommendationCurrentFundamentalProvider):
+                result = provider.load_monthly_revenues(
+                    stock_code=stock_code,
+                    cutoff_at=cutoff_at,
+                    read_session_connection=shared_conn,
+                    pinned_daily_cohort=self._daily_monthly_cohort_pin,
+                    session_cache=session_cache,
+                )
+            else:
+                result = provider.load_monthly_revenues(
+                    stock_code=stock_code,
+                    cutoff_at=cutoff_at,
+                    pinned_daily_cohort=self._daily_monthly_cohort_pin,
+                )
             self._daily_monthly_read_outcomes[stock_code] = result.status
+            if result.status == "ready":
+                self._daily_monthly_cohort_consumed = True
             return result
+        if isinstance(provider, RecommendationCurrentFundamentalProvider):
+            return provider.load_monthly_revenues(
+                stock_code=stock_code,
+                cutoff_at=cutoff_at,
+                read_session_connection=shared_conn,
+                session_cache=session_cache,
+            )
         return provider.load_monthly_revenues(
             stock_code=stock_code,
             cutoff_at=cutoff_at,
@@ -566,19 +671,28 @@ class RecommendationInputSession:
             reader = factory(frozen_at)
             if type(reader) is not DailyMonthlyRevenueCohortReader:
                 raise ValueError("daily_series_reader_type_invalid")
-            reader.verify_cohort()
+            signature, snapshots = reader.verify_cohort_with_signature()
             pin = reader.pin
             if pin.available_hour > frozen_at:
                 raise ValueError("daily_series_cohort_hour_after_cutoff")
             self.current_fundamental_provider = provider.with_daily_source_snapshot_reader(reader)
             self._daily_monthly_cohort_reader = reader
             self._daily_monthly_cohort_pin = pin
+            self._current_fundamental_cache.verified_cohort_snapshots[
+                pin.cohort_sha256
+            ] = (signature, {snap.scope.market: snap for snap in snapshots})
         except Exception as exc:
             # A failed version is quarantined for this invocation; never fall
             # back to the legacy/latest reader or retry after a pointer change.
             self._daily_monthly_series_selection_error = (
                 f"daily_series_selection_failed:{type(exc).__name__}:{exc}"
             )[:4096]
+
+    def verify_consumed_daily_monthly_cohort(self) -> None:
+        """在發布任何使用該批營收的結果前，重驗固定批次的原件。"""
+        reader = self._daily_monthly_cohort_reader
+        if reader is not None and self._daily_monthly_cohort_consumed:
+            reader.verify_cohort_with_signature()
 
     def daily_monthly_cohort_source_context(self) -> dict[str, object]:
         """複製同次 current 讀取的 cohort provenance；不授歷史／正式資格。"""
@@ -1074,18 +1188,7 @@ def prepare_recommendation_market(
         if not frame.empty
         else frame
     )
-    fingerprint_payload = (
-        canonical.reindex(sorted(canonical.columns), axis=1)
-        .astype(str)
-        .to_dict("records")
-    )
-    fingerprint = hashlib.sha256(
-        json.dumps(
-            fingerprint_payload,
-            ensure_ascii=False,
-            sort_keys=True,
-        ).encode("utf-8")
-    ).hexdigest()
+    fingerprint = _stream_market_fingerprint(canonical)
     data_date = (
         canonical["日期"].max().strftime("%Y-%m-%d") if not canonical.empty else ""
     )
@@ -1098,6 +1201,28 @@ def prepare_recommendation_market(
         market_data_fingerprint=fingerprint,
         data_date=data_date,
     )
+
+
+def _stream_market_fingerprint(canonical: pd.DataFrame, *, chunk_size: int = 4096) -> str:
+    """串流分塊計算行情指紋，維持與完整 json.dumps(records, sort_keys=True) 逐位元一致。"""
+    digest = hashlib.sha256()
+    total_rows = len(canonical)
+    if total_rows == 0:
+        digest.update(b"[]")
+        return digest.hexdigest()
+
+    # pandas 會依整個日期資料區塊選擇字串格式。先做原本的轉型，再分塊序列化。
+    string_frame = canonical.reindex(sorted(canonical.columns), axis=1).astype(str)
+    digest.update(b"[")
+    for start in range(0, total_rows, chunk_size):
+        records = string_frame.iloc[start : start + chunk_size].to_dict("records")
+        encoded = json.dumps(records, ensure_ascii=False, sort_keys=True)
+        inner = encoded[1:-1].encode("utf-8")
+        if start:
+            digest.update(b", ")
+        digest.update(inner)
+    digest.update(b"]")
+    return digest.hexdigest()
 
 
 def _normalize_decision_date(raw_date: Any) -> str:

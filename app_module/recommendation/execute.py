@@ -360,6 +360,9 @@ def execute_recommendation(
         capture["error"] = exc
         capture["traceback"] = traceback
     finally:
+        close_session = getattr(input_session, "close", None)
+        if callable(close_session):
+            close_session()
         if capture["body_entered"]:
             compatibility_snapshot = LegacyCompatibilitySnapshot.capture_from_invocation(
                 invocation,

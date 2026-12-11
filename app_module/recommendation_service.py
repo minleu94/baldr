@@ -618,7 +618,12 @@ class RecommendationService:
         self.last_run_context = {}
         self.last_calibration_projections = {}
 
-    def _record_current_industry_mapping_use(self, usage: str) -> None:
+    def _record_current_industry_mapping_use(
+        self,
+        usage: str,
+        *,
+        refresh_hash: bool = True,
+    ) -> None:
         """封存本次 current-only 公司分類來源與實際用途。"""
 
         if type(usage) is not str or not usage:
@@ -788,7 +793,8 @@ class RecommendationService:
                 )
                 if source_time_warning not in snapshot_warnings:
                     snapshot_warnings.append(source_time_warning)
-        self._refresh_current_industry_mapping_snapshot_hash(snapshot)
+        if refresh_hash:
+            self._refresh_current_industry_mapping_snapshot_hash(snapshot)
 
     def _finalize_current_industry_mapping_snapshot(self) -> None:
         """將 current mapping 快照綁到最後發布的同次執行時鐘與結果。"""
@@ -2188,12 +2194,19 @@ class RecommendationService:
             industry=industry,
         )
 
-    def _finalize_negative_evidence_buffers(self) -> None:
+    def _finalize_negative_evidence_buffers(
+        self,
+        *,
+        precomputed_fingerprint: str | None = None,
+    ) -> None:
         if self.last_run_context:
-            self.last_run_context["data_fingerprint"] = hashlib.sha256(json.dumps(
-                {"market": self.last_run_context["market_data_fingerprint"], "fundamental": self.last_run_context["fundamental_inputs"]},
-                sort_keys=True, ensure_ascii=False, default=str,
-            ).encode("utf-8")).hexdigest()
+            if precomputed_fingerprint is not None:
+                self.last_run_context["data_fingerprint"] = precomputed_fingerprint
+            else:
+                self.last_run_context["data_fingerprint"] = hashlib.sha256(json.dumps(
+                    {"market": self.last_run_context["market_data_fingerprint"], "fundamental": self.last_run_context["fundamental_inputs"]},
+                    sort_keys=True, ensure_ascii=False, default=str,
+                ).encode("utf-8")).hexdigest()
         for row in self.last_screening_matrix:
             row["as_of_date"] = self.last_run_context.get("as_of_date", "")
             row["data_fingerprint"] = self.last_run_context.get("data_fingerprint", "")
@@ -2793,6 +2806,12 @@ class RecommendationService:
             eligible_universe_size: int,
             legacy_recommendations: list[RecommendationDTO],
         ) -> RecommendationBodyResult:
+            if isinstance(input_session, RecommendationInputSession):
+                input_session.verify_consumed_daily_monthly_cohort()
+            self._record_daily_monthly_revenue_cohort_context(
+                input_session=input_session,
+                target_context=self.last_run_context,
+            )
             self._finalize_current_industry_mapping_snapshot()
             self.last_run_context["eligible_universe_size"] = eligible_universe_size
             fingerprint = hashlib.sha256(
@@ -2914,7 +2933,7 @@ class RecommendationService:
                     )
                 )
             self.last_screening_matrix = projected_matrix
-            self._finalize_negative_evidence_buffers()
+            self._finalize_negative_evidence_buffers(precomputed_fingerprint=fingerprint)
 
             sidecars = tuple(
                 LegacyRecommendationSnapshot.capture(
@@ -3081,8 +3100,24 @@ class RecommendationService:
             }
         )
 
-        # 🚀 效能優化：過濾 df 僅保留需要處理的股票，避免在包含所有個股的巨量 DataFrame 上進行高頻 boolean indexing
+        # 共享分組索引，逐股只取自己的列，並保留同日期資料的既有排序。
         df = df[df[stock_col].isin(stocks)].copy()
+        stock_indices = df.groupby(stock_col, sort=False).indices
+        empty_stock_frame = df.iloc[0:0].reset_index(drop=True)
+
+        # 迴圈不變量：提前解析一次，避免每檔重複 Decimal / 日期解析
+        loop_volume_change_min_percent = self._configured_volume_change_min_percent(config)
+        loop_fundamental_thresholds: tuple[Decimal | None, Decimal | None] | None = None
+        try:
+            loop_decision_date_text = self._normalize_decision_date(decision_cutoff)
+        except (TypeError, ValueError):
+            loop_decision_date_text = ""
+        loop_decision_date_value = (
+            date.fromisoformat(loop_decision_date_text)
+            if loop_decision_date_text
+            else None
+        )
+        preflight_diagnostics_seen: set[str] | None = None
 
         # ✅ 記錄處理開始
         logger.info(
@@ -3102,8 +3137,12 @@ class RecommendationService:
             'success': 0
         }
         for idx, stock_code in enumerate(stocks):
-            stock_df = df[df[stock_col] == stock_code].copy()
-            stock_df = stock_df.sort_values('日期').reset_index(drop=True)
+            indices = stock_indices.get(stock_code)
+            stock_df = (
+                df.take(indices).sort_values("日期").reset_index(drop=True)
+                if indices is not None
+                else empty_stock_frame
+            )
             stock_code_text = str(stock_code)
             stock_name_text = stock_code_text
             if len(stock_df) > 0 and '證券名稱' in stock_df.columns:
@@ -3196,7 +3235,10 @@ class RecommendationService:
                         raise TypeError(
                             "current_market_status_preflight_diagnostics must be a list"
                         )
-                    if diagnostic not in diagnostics:
+                    if preflight_diagnostics_seen is None:
+                        preflight_diagnostics_seen = set(diagnostics)
+                    if diagnostic not in preflight_diagnostics_seen:
+                        preflight_diagnostics_seen.add(diagnostic)
                         diagnostics.append(diagnostic)
 
             history_outcome = staged_evaluator.preflight_history(
@@ -3274,9 +3316,7 @@ class RecommendationService:
                         invocation_id=staged_invocation_id,
                         decision_date=None,
                         decision_date_text=str(decision_cutoff or ""),
-                        volume_change_min_percent=(
-                            self._configured_volume_change_min_percent(config)
-                        ),
+                        volume_change_min_percent=loop_volume_change_min_percent,
                     )
                     early_step = staged_evaluator.start(early_seed, early_policy)
                     outcome = early_step.outcome
@@ -3318,34 +3358,17 @@ class RecommendationService:
                     latest_row = result_df.iloc[-1]
 
                     # 取得決策日期與目前候選政策；實際 PE／月營收門檻由 decision evaluator 判定。
-                    raw_date = decision_cutoff
-                    pe_ratio_max = to_decimal(
-                        config.get('filters', {}).get('pe_ratio_max', "999.0")
-                    )
-                    revenue_yoy_min = to_decimal(
-                        config.get('filters', {}).get(
-                            'monthly_revenue_yoy_min', "-100.0"
+                    if loop_fundamental_thresholds is None:
+                        filters = config.get("filters", {})
+                        pe_limit = to_decimal(filters.get("pe_ratio_max", "999.0"))
+                        revenue_min = to_decimal(filters.get("monthly_revenue_yoy_min", "-100.0"))
+                        loop_fundamental_thresholds = (
+                            pe_limit if pe_limit < Decimal("999.0") else None,
+                            revenue_min if revenue_min > Decimal("-100.0") else None,
                         )
-                    )
-                    pe_threshold = (
-                        pe_ratio_max
-                        if pe_ratio_max < to_decimal("999.0")
-                        else None
-                    )
-                    revenue_threshold = (
-                        revenue_yoy_min
-                        if revenue_yoy_min > to_decimal("-100.0")
-                        else None
-                    )
-                    try:
-                        decision_date_text = self._normalize_decision_date(raw_date)
-                    except (TypeError, ValueError):
-                        decision_date_text = ""
-                    decision_date_value = (
-                        date.fromisoformat(decision_date_text)
-                        if decision_date_text
-                        else None
-                    )
+                    pe_threshold, revenue_threshold = loop_fundamental_thresholds
+                    decision_date_text = loop_decision_date_text
+                    decision_date_value = loop_decision_date_value
 
                     final_score = latest_row.get(
                         'FinalScore',
@@ -3401,12 +3424,10 @@ class RecommendationService:
                     candidate_policy = RecommendationEvaluationPolicy(
                         invocation_id=staged_invocation_id,
                         decision_date=decision_date_value,
-                        decision_date_text=(decision_date_text or str(raw_date)),
+                        decision_date_text=(decision_date_text or str(decision_cutoff)),
                         pe_ratio_max=pe_threshold,
                         monthly_revenue_yoy_min=revenue_threshold,
-                        volume_change_min_percent=(
-                            self._configured_volume_change_min_percent(config)
-                        ),
+                        volume_change_min_percent=loop_volume_change_min_percent,
                         fundamental_input_scope=(
                             "natural_current_observation"
                             if current_fundamental_scope
@@ -3727,10 +3748,6 @@ class RecommendationService:
                                     monthly_diagnostics = (
                                         "current_monthly_revenue_reader_unavailable",
                                     )
-                                self._record_daily_monthly_revenue_cohort_context(
-                                    input_session=input_session,
-                                    target_context=self.last_run_context,
-                                )
                                 self.last_run_context[
                                     "fundamental_input_diagnostics"
                                 ].extend(monthly_diagnostics)
@@ -3830,7 +3847,8 @@ class RecommendationService:
                             prepare_output_row()
                             if not cutoff:
                                 self._record_current_industry_mapping_use(
-                                    "current_industry_context_display_reason"
+                                    "current_industry_context_display_reason",
+                                    refresh_hash=False,
                                 )
                             stock_industries = self.industry_mapper.get_stock_industries(
                                 request.stock_code
@@ -3852,7 +3870,8 @@ class RecommendationService:
                                 for industry in stock_industries[:1]:
                                     if not cutoff:
                                         self._record_current_industry_mapping_use(
-                                            "current_industry_index_performance_for_reason"
+                                            "current_industry_index_performance_for_reason",
+                                            refresh_hash=False,
                                         )
                                     industry_perf = (
                                         self.industry_mapper.get_industry_performance(
@@ -3932,7 +3951,8 @@ class RecommendationService:
                             stock_industries = []
                         else:
                             self._record_current_industry_mapping_use(
-                                "current_fallback_display_reason"
+                                "current_fallback_display_reason",
+                                refresh_hash=False,
                             )
                             stock_industries = self.industry_mapper.get_stock_industries(
                                 stock_code
@@ -3949,7 +3969,8 @@ class RecommendationService:
                             for industry in stock_industries[:1]:
                                 if not cutoff:
                                     self._record_current_industry_mapping_use(
-                                        "current_industry_index_performance_for_reason"
+                                        "current_industry_index_performance_for_reason",
+                                        refresh_hash=False,
                                     )
                                 industry_perf = self.industry_mapper.get_industry_performance(
                                     industry, date=decision_date_text

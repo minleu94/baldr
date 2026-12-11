@@ -41,7 +41,9 @@ from data_module.daily_source_snapshot import (
     DailySourceUseScope,
 )
 from data_module.daily_monthly_revenue_cohort import (
-    DailyMonthlyRevenueCohortPin, DailyMonthlyRevenueCohortReader,
+    DailyMonthlyRevenueCohortPin,
+    DailyMonthlyRevenueCohortReader,
+    SnapshotFileSignature,
 )
 from data_module.current_official_valuation import (
     CurrentOfficialValuationReadProvider,
@@ -143,6 +145,74 @@ class CurrentMonthlyRevenueReadResult:
     diagnostic_comparator_row_count: int = 0
 
 
+class CurrentFundamentalSessionCache:
+    """單次推薦執行（invocation-local）專用的已核驗來源與快取容器，不跨次共用。"""
+
+    def __init__(self) -> None:
+        self.verified_cohort_snapshots: dict[
+            str,
+            tuple[SnapshotFileSignature, dict[str, DailySourceSnapshot]],
+        ] = {}
+        self.snapshot_record_index: dict[
+            tuple[str, str],
+            dict[tuple[str, str, str, str, str, str], Any],
+        ] = {}
+        self.snapshot_availability_index: dict[
+            tuple[str, str],
+            dict[tuple[str, str, str, str, str], tuple[datetime, str]],
+        ] = {}
+        self.opendata_amounts_by_batch: dict[tuple[str, str], dict[str, Decimal]] = {}
+        self.official_sessions: dict[str, tuple[date | None, str]] = {}
+        self.valuation_providers: dict[str, Any] = {}
+
+    def record_index_for(
+        self,
+        snapshot: DailySourceSnapshot,
+    ) -> dict[tuple[str, str, str, str, str, str], Any]:
+        key = (snapshot.batch_id, snapshot.manifest_sha256)
+        index = self.snapshot_record_index.get(key)
+        if index is None:
+            index = {}
+            for rec in snapshot.records:
+                index.setdefault(
+                    (
+                        rec.stock_code, rec.market, rec.period, rec.source_version,
+                        rec.raw_source_sha256, rec.unit,
+                    ),
+                    rec,
+                )
+            self.snapshot_record_index[key] = index
+        return index
+
+    def availability_index_for(
+        self,
+        snapshot: DailySourceSnapshot,
+    ) -> dict[tuple[str, str, str, str, str], tuple[datetime, str]]:
+        key = (snapshot.batch_id, snapshot.manifest_sha256)
+        index = self.snapshot_availability_index.get(key)
+        if index is None:
+            index = {
+                (
+                    item.stock_code,
+                    item.market,
+                    item.period,
+                    item.source_version,
+                    item.raw_source_sha256,
+                ): (item.available_hour, item.basis)
+                for item in snapshot.record_availability
+            }
+            self.snapshot_availability_index[key] = index
+        return index
+
+    def clear(self) -> None:
+        self.verified_cohort_snapshots.clear()
+        self.snapshot_record_index.clear()
+        self.snapshot_availability_index.clear()
+        self.opendata_amounts_by_batch.clear()
+        self.official_sessions.clear()
+        self.valuation_providers.clear()
+
+
 class RecommendationCurrentFundamentalProvider:
     """Read current PE captures and verified current monthly-flow observations.
 
@@ -216,6 +286,7 @@ class RecommendationCurrentFundamentalProvider:
         stock_code: str,
         cutoff_at: datetime,
         expected_market_date: date | str,
+        session_cache: CurrentFundamentalSessionCache | None = None,
     ) -> tuple[CurrentObservedPEInput | None, tuple[str, ...]]:
         cutoff = _require_aware_utc(cutoff_at, "cutoff_at")
         code = _validate_stock_code(stock_code)
@@ -224,7 +295,16 @@ class RecommendationCurrentFundamentalProvider:
             if type(expected_market_date) is date
             else date.fromisoformat(str(expected_market_date)[:10])
         )
-        expected_session, calendar_evidence = self._latest_official_session(cutoff)
+        cutoff_key = cutoff.isoformat()
+        if session_cache is not None and cutoff_key in session_cache.official_sessions:
+            expected_session, calendar_evidence = session_cache.official_sessions[cutoff_key]
+        else:
+            expected_session, calendar_evidence = self._latest_official_session(cutoff)
+            if session_cache is not None:
+                session_cache.official_sessions[cutoff_key] = (
+                    expected_session,
+                    calendar_evidence,
+                )
         if expected_session is None:
             return None, (calendar_evidence,)
         if expected_date != expected_session:
@@ -232,10 +312,15 @@ class RecommendationCurrentFundamentalProvider:
                 "current_market_data_date_not_latest_official_session:"
                 f"{expected_date.isoformat()}:{expected_session.isoformat()}",
             )
-        provider = self._valuation_provider_factory(
-            self.output_root,
-            clock=lambda: cutoff,
-        )
+        if session_cache is not None and cutoff_key in session_cache.valuation_providers:
+            provider = session_cache.valuation_providers[cutoff_key]
+        else:
+            provider = self._valuation_provider_factory(
+                self.output_root,
+                clock=lambda: cutoff,
+            )
+            if session_cache is not None:
+                session_cache.valuation_providers[cutoff_key] = provider
         report = provider.read_current(
             code,
             cutoff.astimezone(_TAIPEI).date(),
@@ -321,9 +406,11 @@ class RecommendationCurrentFundamentalProvider:
         read_session_connection: sqlite3.Connection | None = None,
         pinned_daily_batch_id: str | None = None,
         pinned_daily_cohort: DailyMonthlyRevenueCohortPin | None = None,
+        session_cache: CurrentFundamentalSessionCache | None = None,
     ) -> CurrentMonthlyRevenueReadResult:
         cutoff = _require_aware_utc(cutoff_at, "cutoff_at")
         code = _validate_stock_code(stock_code)
+        verified_cohort_by_market: dict[str, DailySourceSnapshot] | None = None
         if pinned_daily_cohort is not None:
             cohort_reader = self.daily_source_snapshot_reader
             if (
@@ -338,7 +425,33 @@ class RecommendationCurrentFundamentalProvider:
             try:
                 if cohort_reader.pin != pinned_daily_cohort:
                     raise ValueError("daily_source_cohort_does_not_match_reader_binding")
-                cohort_reader.verify_cohort()
+                cohort_key = pinned_daily_cohort.cohort_sha256
+                cached_entry = (
+                    session_cache.verified_cohort_snapshots.get(cohort_key)
+                    if session_cache is not None
+                    else None
+                )
+                if cached_entry is not None:
+                    assert session_cache is not None
+                    cached_sig, cached_snapshots = cached_entry
+                    if cohort_reader.snapshot_file_signature() == cached_sig:
+                        verified_cohort_by_market = cached_snapshots
+                    else:
+                        session_cache.verified_cohort_snapshots.pop(cohort_key, None)
+                if verified_cohort_by_market is None:
+                    if session_cache is None:
+                        snapshots = cohort_reader.verify_cohort()
+                        verified_cohort_by_market = {
+                            snap.scope.market: snap for snap in snapshots
+                        }
+                    else:
+                        sig, snapshots = cohort_reader.verify_cohort_with_signature()
+                        verified_cohort_by_market = {
+                            snap.scope.market: snap for snap in snapshots
+                        }
+                        session_cache.verified_cohort_snapshots[cohort_key] = (
+                            sig, verified_cohort_by_market,
+                        )
             except (OSError, TypeError, ValueError) as exc:
                 return CurrentMonthlyRevenueReadResult(
                     "unavailable", code, cutoff, None,
@@ -516,10 +629,22 @@ class RecommendationCurrentFundamentalProvider:
                         intended_use="recommendation_current_fundamental",
                     )
                     try:
-                        candidate_snapshot = snapshot_reader.read_snapshot(
-                            selected_batch_id,
-                            expected_scope=expected_scope,
-                        )
+                        if (
+                            verified_cohort_by_market is not None
+                            and pinned_daily_cohort is not None
+                            and raw_market in verified_cohort_by_market
+                        ):
+                            market_pin = pinned_daily_cohort.for_market(raw_market)
+                            if selected_batch_id != market_pin.batch_id:
+                                raise ValueError(f"cohort_batch_id_mismatch:{raw_market}")
+                            if expected_scope != market_pin.scope:
+                                raise ValueError("快照來源用途範圍與呼叫端預期不符")
+                            candidate_snapshot = verified_cohort_by_market[raw_market]
+                        else:
+                            candidate_snapshot = snapshot_reader.read_snapshot(
+                                selected_batch_id,
+                                expected_scope=expected_scope,
+                            )
                     except ValueError as exc:
                         if str(exc) == "快照來源用途範圍與呼叫端預期不符":
                             snapshot_by_market[raw_market] = None
@@ -582,26 +707,40 @@ class RecommendationCurrentFundamentalProvider:
                     continue
                 if str(raw.get("source") or "") in OPENAPI_MONTHLY_SOURCE_IDS.values():
                     if raw_market not in opendata_amounts_by_market:
-                        try:
-                            from data_module.opendata_monthly_revenue import (
-                                verify_openapi_snapshot_raw_batch,
-                            )
-
+                        batch_cache_key = (raw_market, pinned_snapshot.manifest_sha256)
+                        if (
+                            session_cache is not None
+                            and batch_cache_key in session_cache.opendata_amounts_by_batch
+                        ):
                             opendata_amounts_by_market[raw_market] = (
-                                verify_openapi_snapshot_raw_batch(pinned_snapshot)
+                                session_cache.opendata_amounts_by_batch[batch_cache_key]
                             )
-                        except (TypeError, ValueError) as exc:
-                            return CurrentMonthlyRevenueReadResult(
-                                "unavailable",
-                                code,
-                                cutoff,
-                                None,
-                                diagnostics=(
-                                    "daily_source_snapshot_raw_reparse_rejected:"
-                                    f"{type(exc).__name__}:{exc}",
-                                ),
-                                diagnostic_source_row_count=diagnostic_source_row_count,
-                            )
+                        else:
+                            try:
+                                from data_module.opendata_monthly_revenue import (
+                                    verify_openapi_snapshot_raw_batch,
+                                )
+
+                                parsed_amounts = verify_openapi_snapshot_raw_batch(
+                                    pinned_snapshot
+                                )
+                                opendata_amounts_by_market[raw_market] = parsed_amounts
+                                if session_cache is not None:
+                                    session_cache.opendata_amounts_by_batch[
+                                        batch_cache_key
+                                    ] = parsed_amounts
+                            except (TypeError, ValueError) as exc:
+                                return CurrentMonthlyRevenueReadResult(
+                                    "unavailable",
+                                    code,
+                                    cutoff,
+                                    None,
+                                    diagnostics=(
+                                        "daily_source_snapshot_raw_reparse_rejected:"
+                                        f"{type(exc).__name__}:{exc}",
+                                    ),
+                                    diagnostic_source_row_count=diagnostic_source_row_count,
+                                )
                 try:
                     raw_version_parts = _monthly_source_version_parts(
                         derived_version.group("raw")
@@ -612,14 +751,28 @@ class RecommendationCurrentFundamentalProvider:
                     raw_market,
                     period,
                 ):
-                    pinned_snapshot_record = pinned_snapshot.find_record(
-                        stock_code=str(raw.get("stock_code") or ""),
-                        market=raw_market,
-                        period=period,
-                        source_version=derived_version.group("raw"),
-                        raw_source_sha256=raw_version_parts[2],
-                        unit=str(raw.get("unit") or ""),
-                    )
+                    if session_cache is not None:
+                        pinned_snapshot_record = session_cache.record_index_for(
+                            pinned_snapshot
+                        ).get(
+                            (
+                                str(raw.get("stock_code") or ""),
+                                raw_market,
+                                period,
+                                derived_version.group("raw"),
+                                raw_version_parts[2],
+                                str(raw.get("unit") or ""),
+                            )
+                        )
+                    else:
+                        pinned_snapshot_record = pinned_snapshot.find_record(
+                            stock_code=str(raw.get("stock_code") or ""),
+                            market=raw_market,
+                            period=period,
+                            source_version=derived_version.group("raw"),
+                            raw_source_sha256=raw_version_parts[2],
+                            unit=str(raw.get("unit") or ""),
+                        )
                 if pinned_snapshot_record is None:
                     diagnostics.append(
                         "daily_source_snapshot_record_not_in_pinned_batch:"
@@ -662,15 +815,44 @@ class RecommendationCurrentFundamentalProvider:
                             f"{period}"
                         )
                         continue
-                    if not pinned_snapshot.is_available_by(pinned_snapshot_record, cutoff):
-                        diagnostics.append(
-                            "daily_source_snapshot_not_available_at_cutoff:"
-                            f"{observation.period}"
+                    if session_cache is not None:
+                        avail_entry = session_cache.availability_index_for(
+                            pinned_snapshot
+                        ).get(
+                            (
+                                pinned_snapshot_record.stock_code,
+                                pinned_snapshot_record.market,
+                                pinned_snapshot_record.period,
+                                pinned_snapshot_record.source_version,
+                                pinned_snapshot_record.raw_source_sha256,
+                            )
                         )
-                        continue
-                    available_hour, availability_basis = pinned_snapshot.availability_for(
-                        pinned_snapshot_record
-                    )
+                        if avail_entry is None:
+                            available_hour, availability_basis = (
+                                pinned_snapshot.availability_for(pinned_snapshot_record)
+                            )
+                        else:
+                            available_hour, availability_basis = avail_entry
+                        cutoff_taipei = cutoff.astimezone(_TAIPEI)
+                        if (
+                            pinned_snapshot.first_persisted_at > cutoff_taipei
+                            or available_hour > cutoff_taipei
+                        ):
+                            diagnostics.append(
+                                "daily_source_snapshot_not_available_at_cutoff:"
+                                f"{observation.period}"
+                            )
+                            continue
+                    else:
+                        if not pinned_snapshot.is_available_by(pinned_snapshot_record, cutoff):
+                            diagnostics.append(
+                                "daily_source_snapshot_not_available_at_cutoff:"
+                                f"{observation.period}"
+                            )
+                            continue
+                        available_hour, availability_basis = pinned_snapshot.availability_for(
+                            pinned_snapshot_record
+                        )
                     if pinned_daily_cohort is not None:
                         available_hour = max(available_hour, pinned_daily_cohort.available_hour)
                     observation = replace(
@@ -1348,6 +1530,7 @@ def _month_end(period: str) -> date | None:
 
 
 __all__ = (
+    "CurrentFundamentalSessionCache",
     "CurrentMonthlyRevenueReadResult",
     "CurrentObservedMonthlyRevenueInput",
     "CurrentObservedPEInput",

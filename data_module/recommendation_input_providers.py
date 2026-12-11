@@ -251,13 +251,9 @@ class RecommendationFundamentalInputProvider:
         *,
         stock_code: str,
         decision_date: str,
+        connection: sqlite3.Connection | None = None,
     ) -> ValuationPEObservation | None:
-        db_path = self.db_file.resolve()
-        with closing(
-            sqlite3.connect(f"{db_path.as_uri()}?mode=ro", uri=True)
-        ) as connection:
-            connection.execute("PRAGMA query_only=ON")
-            connection.row_factory = sqlite3.Row
+        if connection is not None:
             row = connection.execute(
                 "SELECT value, as_of_date, available_date, source, source_version, quality "
                 "FROM fundamental_valuation_metrics "
@@ -266,6 +262,21 @@ class RecommendationFundamentalInputProvider:
                 "ORDER BY as_of_date DESC, available_date DESC, source_version DESC LIMIT 1",
                 (stock_code, decision_date, decision_date),
             ).fetchone()
+        else:
+            db_path = self.db_file.resolve()
+            with closing(
+                sqlite3.connect(f"{db_path.as_uri()}?mode=ro", uri=True)
+            ) as own_connection:
+                own_connection.execute("PRAGMA query_only=ON")
+                own_connection.row_factory = sqlite3.Row
+                row = own_connection.execute(
+                    "SELECT value, as_of_date, available_date, source, source_version, quality "
+                    "FROM fundamental_valuation_metrics "
+                    "WHERE stock_code = ? AND metric_name = 'pe' "
+                    "AND available_date <= ? AND as_of_date <= ? AND quality = 'observed' "
+                    "ORDER BY as_of_date DESC, available_date DESC, source_version DESC LIMIT 1",
+                    (stock_code, decision_date, decision_date),
+                ).fetchone()
         if row is None or row["value"] is None:
             return None
         return ValuationPEObservation(
@@ -282,10 +293,17 @@ class RecommendationFundamentalInputProvider:
         *,
         stock_code: str,
         decision_date: date,
+        connection: sqlite3.Connection | None = None,
     ) -> tuple[MonthlyRevenueRecord, ...]:
         provider = self.get_monthly_revenue_provider()
         if provider is None:
             return ()
+        if connection is not None and isinstance(provider, FundamentalSQLiteProvider):
+            return provider.load_monthly_revenues(
+                stock_code=stock_code,
+                decision_date=decision_date,
+                connection=connection,
+            )
         return provider.load_monthly_revenues(
             stock_code=stock_code,
             decision_date=decision_date,

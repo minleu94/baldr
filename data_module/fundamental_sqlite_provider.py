@@ -55,19 +55,22 @@ class FundamentalSQLiteProvider:
         *,
         stock_code: str,
         decision_date: date,
+        connection: sqlite3.Connection | None = None,
     ) -> tuple[MonthlyRevenueRecord, ...]:
-        with sqlite3.connect(self.db_file) as conn:
-            conn.row_factory = sqlite3.Row
-            rows = conn.execute(
-                """
+        sql = """
                 SELECT stock_code, period, as_of_date, announced_date, available_date,
                        revenue, source, source_version, quality
                 FROM fundamental_monthly_revenues
                 WHERE stock_code = ? AND available_date <= ?
                 ORDER BY period ASC, source_version ASC
-                """,
-                (stock_code, decision_date.isoformat()),
-            ).fetchall()
+                """
+        params = (stock_code, decision_date.isoformat())
+        if connection is not None:
+            rows = connection.execute(sql, params).fetchall()
+        else:
+            with sqlite3.connect(self.db_file) as conn:
+                conn.row_factory = sqlite3.Row
+                rows = conn.execute(sql, params).fetchall()
 
         formal_availability_history = (
             self._load_formal_monthly_revenue_availability_history()

@@ -343,14 +343,26 @@ class RecommendationReplayService:
             raise ValueError("history 必須包含 日期 欄位")
 
         as_of_ts = pd.to_datetime(as_of_date)
-        data = history.copy()
-        data["日期"] = parse_stock_dates(data["日期"])
-        data = data[data["日期"].notna()]
-        data = data[data["日期"] <= as_of_ts]
+        date_series = history["日期"]
+        if pd.api.types.is_datetime64_any_dtype(date_series) and getattr(date_series.dtype, "tz", None) is None:
+            if date_series.is_monotonic_increasing and not date_series.hasnans:
+                cut = int(date_series.searchsorted(as_of_ts, side="right"))
+                data = history.iloc[:cut].copy()
+            else:
+                data = history.loc[date_series.notna() & (date_series <= as_of_ts)].copy()
+        else:
+            parsed_dates = parse_stock_dates(date_series)
+            mask = parsed_dates.notna() & (parsed_dates <= as_of_ts)
+            data = history.loc[mask].copy()
+            data["日期"] = parsed_dates.loc[mask]
 
         diagnostics = []
         if "available_date" in data:
-            available = parse_stock_dates(data["available_date"])
+            avail_col = data["available_date"]
+            if pd.api.types.is_datetime64_any_dtype(avail_col) and getattr(avail_col.dtype, "tz", None) is None:
+                available = avail_col
+            else:
+                available = parse_stock_dates(avail_col)
             rejected = available.isna() | (available > as_of_ts)
             if rejected.any():
                 diagnostics.append(f"unavailable_rows_excluded:{int(rejected.sum())}")

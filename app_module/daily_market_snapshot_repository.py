@@ -231,6 +231,31 @@ def snapshot_identity_sha256(
     return canonical_snapshot_sha256(identity_payload)
 
 
+def verify_snapshot_expected_input_hashes(
+    verified: VerifiedDailyMarketSnapshot,
+    expected_input_hashes: Mapping[str, str] | None,
+) -> VerifiedDailyMarketSnapshot:
+    """對已核驗的不可變快照檢查目前輸入 fingerprint，保留與 load_manifest 相同的錯誤契約。"""
+
+    expected_hashes = _normalize_expected_hashes(expected_input_hashes)
+    if expected_hashes is None:
+        return verified
+    unknown_hash_codes = set(expected_hashes) - set(verified.stock_snapshots)
+    if unknown_hash_codes:
+        _fail(
+            "snapshot_expected_input_missing",
+            "提供了輸入 hash，但 manifest 沒有對應股票 artifact",
+        )
+    for stock_code in sorted(expected_hashes):
+        payload = verified.stock_snapshots[stock_code]
+        if payload["input_fingerprint_sha256"] != expected_hashes[stock_code]:
+            _fail(
+                "snapshot_input_hash_mismatch",
+                f"{stock_code} 的當前輸入 fingerprint 與已發布快照不同",
+            )
+    return verified
+
+
 class DailyMarketSnapshotRepository:
     """每次讀取並核驗 latest pin 與有界不可變快照檔。"""
 
@@ -359,6 +384,26 @@ class DailyMarketSnapshotRepository:
             manifest=deepcopy(manifest),
             stock_snapshots=stock_snapshots,
         )
+
+    def recheck_verified_files(self, verified: VerifiedDailyMarketSnapshot) -> None:
+        """重驗同次讀取已解碼的原件。digest 相同即可沿用完整的結構驗證。"""
+        manifest_sha = verified.manifest_sha256
+        raw = self._read_file_bytes(
+            Path(snapshot_manifest_relpath(manifest_sha)),
+            limit=DAILY_MARKET_SNAPSHOT_MAX_MANIFEST_BYTES,
+            missing_code="snapshot_manifest_missing",
+        )
+        if hashlib.sha256(raw).hexdigest() != manifest_sha:
+            _fail("snapshot_manifest_hash_mismatch", "manifest 內容與指定 pin 不符")
+        for record in verified.manifest["stocks"]:
+            artifact_sha = record["artifact_sha256"]
+            raw = self._read_file_bytes(
+                Path(snapshot_artifact_relpath(artifact_sha)),
+                limit=DAILY_MARKET_SNAPSHOT_MAX_ARTIFACT_BYTES,
+                missing_code="snapshot_artifact_missing",
+            )
+            if hashlib.sha256(raw).hexdigest() != artifact_sha:
+                _fail("snapshot_artifact_hash_mismatch", f"{record['stock_code']} artifact hash 不符")
 
     def _validate_manifest(
         self,
@@ -926,6 +971,16 @@ class DailyMarketSnapshotRepository:
         missing_code: str,
         invalid_code: str,
     ) -> tuple[bytes, dict[str, Any]]:
+        raw = self._read_file_bytes(relative_path, limit=limit, missing_code=missing_code)
+        try:
+            loaded = json.loads(raw.decode("utf-8"))
+        except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+            _fail(invalid_code, f"snapshot JSON 無效：{exc}")
+        if not isinstance(loaded, dict):
+            _fail(invalid_code, "snapshot JSON root 必須是 object")
+        return raw, loaded
+
+    def _read_file_bytes(self, relative_path: Path, *, limit: int, missing_code: str) -> bytes:
         path = self._resolve_local_path(relative_path, missing_code)
         try:
             with open(to_internal_io_path(path.absolute()), "rb") as stream:
@@ -934,13 +989,7 @@ class DailyMarketSnapshotRepository:
             _fail(missing_code, f"無法讀取 snapshot 檔案：{exc}")
         if len(raw) > limit:
             _fail("snapshot_file_too_large", "snapshot 檔案超過 reader 有界上限")
-        try:
-            loaded = json.loads(raw.decode("utf-8"))
-        except (UnicodeDecodeError, json.JSONDecodeError) as exc:
-            _fail(invalid_code, f"snapshot JSON 無效：{exc}")
-        if not isinstance(loaded, dict):
-            _fail(invalid_code, "snapshot JSON root 必須是 object")
-        return raw, loaded
+        return raw
 
     def _resolve_local_path(self, relative_path: Path, missing_code: str) -> Path:
         try:

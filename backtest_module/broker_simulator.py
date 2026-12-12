@@ -660,6 +660,26 @@ class BrokerSimulator:
             # the stricter option to standalone policy callers.
             apply_volume_to_sell=False,
         )
+        stop_loss_factor = (
+            Decimal("1") - abs(to_decimal(self.config.stop_loss_pct))
+            if self.config.stop_loss_pct is not None
+            else None
+        )
+        take_profit_factor = (
+            Decimal("1") + abs(to_decimal(self.config.take_profit_pct))
+            if self.config.take_profit_pct is not None
+            else None
+        )
+        stop_loss_atr_mult = (
+            to_decimal(self.config.stop_loss_atr_mult)
+            if self.config.stop_loss_atr_mult is not None
+            else None
+        )
+        take_profit_atr_mult = (
+            to_decimal(self.config.take_profit_atr_mult)
+            if self.config.take_profit_atr_mult is not None
+            else None
+        )
         for session, row in _iter_next_open_rows(frame):
             if check_cancel is not None and check_cancel():
                 raise InterruptedError("回測已取消")
@@ -748,10 +768,8 @@ class BrokerSimulator:
                 # ATR 與百分比都在收盤確認；下一開盤才可出場。
                 atr_value = row.get("ATR")
                 atr = to_decimal(atr_value) if atr_value is not None and pd.notna(atr_value) else None
-                loss = to_decimal(self.config.stop_loss_pct) if self.config.stop_loss_pct is not None else None
-                gain = to_decimal(self.config.take_profit_pct) if self.config.take_profit_pct is not None else None
-                stop = (entry - atr * to_decimal(self.config.stop_loss_atr_mult)) if atr is not None and self.config.stop_loss_atr_mult is not None else (entry * (Decimal("1") - abs(loss)) if loss is not None else None)
-                take = (entry + atr * to_decimal(self.config.take_profit_atr_mult)) if atr is not None and self.config.take_profit_atr_mult is not None else (entry * (Decimal("1") + abs(gain)) if gain is not None else None)
+                stop = (entry - atr * stop_loss_atr_mult) if atr is not None and stop_loss_atr_mult is not None else (entry * stop_loss_factor if stop_loss_factor is not None else None)
+                take = (entry + atr * take_profit_atr_mult) if atr is not None and take_profit_atr_mult is not None else (entry * take_profit_factor if take_profit_factor is not None else None)
                 if stop is not None and mark <= stop:
                     signal, reason = -1, "停損收盤確認"
                 elif take is not None and mark >= take:

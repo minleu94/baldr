@@ -166,6 +166,20 @@ def _read_json_object(path: Path, *, role: str, max_bytes: int = _MAX_JSON_BYTES
     return value, payload
 
 
+def _matches_pinned_price_rows(path: Path, expected_sha: str) -> bool:
+    try:
+        raw = _read_stable_bytes(
+            path,
+            role="pinned current price-row projection observations",
+            max_bytes=64 * 1024 * 1024,
+        )
+    except CurrentRestatedMLRegistryError:
+        return False
+    return sha256(raw).hexdigest() == _sha256_text(
+        expected_sha, field_name="pinned price-row projection SHA"
+    )
+
+
 def _context_map(context: object | None) -> dict[str, str]:
     if context is None:
         return {}
@@ -961,7 +975,7 @@ class CurrentRestatedMLRunRegistry:
             index_lines.extend((registry_root, line) for line in lines)
         if not index_lines:
             return None
-        candidates: list[tuple[datetime, str, dict[str, Any]]] = []
+        pending_candidates: list[tuple[datetime, str, dict[str, Any]]] = []
         for registry_root, line in index_lines:
             if not line.strip():
                 continue
@@ -1006,6 +1020,8 @@ class CurrentRestatedMLRunRegistry:
                 or record.get("event_date") != current_event_date.isoformat()
             ):
                 continue
+            resolved_rows_path: Path | None = None
+            pinned_rows_sha = ""
             if requested_mode == "current_stock_research":
                 fingerprints = record.get("current_price_row_fingerprint_sha256_by_symbol")
                 if (
@@ -1015,69 +1031,129 @@ class CurrentRestatedMLRunRegistry:
                 ):
                     continue
                 pinned_rows_path = record.get("current_price_rows_source_path")
-                pinned_rows_sha = record.get("current_price_rows_source_sha256")
-                if not isinstance(pinned_rows_path, str) or not isinstance(pinned_rows_sha, str):
+                raw_pinned_rows_sha = record.get("current_price_rows_source_sha256")
+                if not isinstance(pinned_rows_path, str) or not isinstance(raw_pinned_rows_sha, str):
                     continue
                 try:
                     resolved_rows_path = resolve_ml_research_output_path(
                         Path(pinned_rows_path), repository_root=self.repository_root
                     )
-                    pinned_rows = _read_stable_bytes(
-                        resolved_rows_path,
-                        role="pinned current price-row projection observations",
-                        max_bytes=64 * 1024 * 1024,
-                    )
                 except CurrentRestatedMLRegistryError:
                     continue
-                if sha256(pinned_rows).hexdigest() != _sha256_text(
-                    pinned_rows_sha, field_name="pinned price-row projection SHA"
+                pinned_rows_sha = raw_pinned_rows_sha
+                if not _SHA256_RE.fullmatch(pinned_rows_sha.strip()):
+                    # 舊契約對可讀原件的非法 SHA 要求拒絕，缺件則跳過。
+                    _matches_pinned_price_rows(resolved_rows_path, pinned_rows_sha)
+                    continue
+            try:
+                source_identity = record.get("context_identity")
+                if not isinstance(source_identity, Mapping):
+                    raise CurrentRestatedMLRegistryError("ML registry source identity is missing")
+                if requested_mode == "selected_saved_decision" and any(
+                    str(source_identity.get(key, "") or "").strip() != value
+                    for key, value in selected.items()
+                    if key in _CONTEXT_IDENTITY_FIELDS and value
                 ):
                     continue
-            source_identity = record.get("context_identity")
-            if not isinstance(source_identity, Mapping):
-                raise CurrentRestatedMLRegistryError("ML registry source identity is missing")
-            if requested_mode == "selected_saved_decision" and any(
-                str(source_identity.get(key, "") or "").strip() != value
-                for key, value in selected.items()
-                if key in _CONTEXT_IDENTITY_FIELDS and value
-            ):
-                continue
-            event_date = _iso_date(record.get("event_date"), field_name="registry event date")
-            if event_date > cutoff:
-                continue
-            inference_at = _aware_datetime(record.get("inference_at"), field_name="registry inference time")
-            available_at = _aware_datetime(record.get("available_at"), field_name="registry generated/available time")
-            model_available_at = _aware_datetime(record.get("model_available_at"), field_name="registry model available time")
-            generated_at = _aware_datetime(record.get("generated_at"), field_name="registry generated time")
-            if (
-                not (model_available_at <= inference_at <= available_at == generated_at <= now)
-                or generated_at > now
-                or inference_at.astimezone(_TAIPEI).date() > cutoff
-                or generated_at.astimezone(_TAIPEI).date() > cutoff
-            ):
-                continue
-            prediction_rows = record.get("rows_by_symbol")
-            if not isinstance(prediction_rows, Mapping) or not isinstance(prediction_rows.get(code), Mapping):
-                raise CurrentRestatedMLRegistryError("registry run lacks exact symbol row")
-            row = prediction_rows[code]
-            target_metric = str(row.get("target_metric", ""))
-            predicted_values = row.get("predicted_benchmark_excess_return_bp")
-            manifest_path = resolve_ml_research_output_path(
-                Path(str(record.get("model_manifest_path", ""))),
-                repository_root=self.repository_root,
-            )
-            manifest_payload, manifest_bytes = _read_json_object(
-                manifest_path,
-                role="pinned model manifest",
-                max_bytes=_MAX_JSON_BYTES,
-            )
+                event_date = _iso_date(record.get("event_date"), field_name="registry event date")
+                if event_date > cutoff:
+                    continue
+                inference_at = _aware_datetime(record.get("inference_at"), field_name="registry inference time")
+                available_at = _aware_datetime(record.get("available_at"), field_name="registry generated/available time")
+                model_available_at = _aware_datetime(record.get("model_available_at"), field_name="registry model available time")
+                generated_at = _aware_datetime(record.get("generated_at"), field_name="registry generated time")
+                if (
+                    not (model_available_at <= inference_at <= available_at == generated_at <= now)
+                    or generated_at > now
+                    or inference_at.astimezone(_TAIPEI).date() > cutoff
+                    or generated_at.astimezone(_TAIPEI).date() > cutoff
+                ):
+                    continue
+                prediction_rows = record.get("rows_by_symbol")
+                if not isinstance(prediction_rows, Mapping) or not isinstance(prediction_rows.get(code), Mapping):
+                    raise CurrentRestatedMLRegistryError("registry run lacks exact symbol row")
+                row = prediction_rows[code]
+                target_metric = str(row.get("target_metric", ""))
+                predicted_values = row.get("predicted_benchmark_excess_return_bp")
+                manifest_path = resolve_ml_research_output_path(
+                    Path(str(record.get("model_manifest_path", ""))),
+                    repository_root=self.repository_root,
+                )
+                manifest_payload, manifest_bytes = _read_json_object(
+                    manifest_path,
+                    role="pinned model manifest",
+                    max_bytes=_MAX_JSON_BYTES,
+                )
+            except CurrentRestatedMLRegistryError:
+                # 舊流程先確認行情原件。只有原件合格的候選會因後續 metadata 錯誤阻擋查詢。
+                if resolved_rows_path is not None and not _matches_pinned_price_rows(
+                    resolved_rows_path, pinned_rows_sha
+                ):
+                    continue
+                raise
             if sha256(manifest_bytes).hexdigest() != record.get("model_manifest_sha256"):
                 continue
             bundle_meta = manifest_payload.get("model_bundle")
             model_keys = bundle_meta.get("model_keys") if isinstance(bundle_meta, Mapping) else None
             bundle_name = str(bundle_meta.get("filename", "")).strip() if isinstance(bundle_meta, Mapping) else ""
-            if not bundle_name or Path(bundle_name).name != bundle_name:
+            if (
+                not bundle_name
+                or Path(bundle_name).name != bundle_name
+                or target_metric != _TARGET_METRIC
+                or not isinstance(predicted_values, Mapping)
+                or not isinstance(model_keys, list)
+                or set(predicted_values) != set(model_keys)
+            ):
                 continue
+            pending_candidates.append(
+                (
+                    inference_at,
+                    run_id,
+                    {
+                        "record": record,
+                        "symbols": symbols,
+                        "source_identity": source_identity,
+                        "event_date": event_date,
+                        "inference_at": inference_at,
+                        "model_available_at": model_available_at,
+                        "generated_at": generated_at,
+                        "row": row,
+                        "target_metric": target_metric,
+                        "predicted_values": predicted_values,
+                        "manifest_payload": manifest_payload,
+                        "manifest_path": manifest_path,
+                        "model_keys": model_keys,
+                        "bundle_name": bundle_name,
+                        "resolved_rows_path": resolved_rows_path,
+                        "pinned_rows_sha": pinned_rows_sha,
+                    },
+                )
+            )
+        if not pending_candidates:
+            return None
+        # 先依 (inference_at, run_id) 由新到舊排序，只對最終入選候選執行大檔 bundle／price-rows SHA-256 核驗；
+        # 若最新候選的大檔缺件或雜湊不符，仍沿既定 continue 語意退回次新候選。
+        pending_candidates.sort(key=lambda item: (item[0], item[1]))
+        for _inference_at, run_id, item in reversed(pending_candidates):
+            record = item["record"]
+            symbols = item["symbols"]
+            source_identity = item["source_identity"]
+            event_date = item["event_date"]
+            inference_at = item["inference_at"]
+            model_available_at = item["model_available_at"]
+            generated_at = item["generated_at"]
+            row = item["row"]
+            target_metric = item["target_metric"]
+            predicted_values = item["predicted_values"]
+            manifest_payload = item["manifest_payload"]
+            manifest_path = item["manifest_path"]
+            model_keys = item["model_keys"]
+            bundle_name = item["bundle_name"]
+            if requested_mode == "current_stock_research":
+                resolved_rows_path = item["resolved_rows_path"]
+                assert resolved_rows_path is not None
+                if not _matches_pinned_price_rows(resolved_rows_path, item["pinned_rows_sha"]):
+                    continue
             try:
                 bundle_bytes = _read_stable_bytes(
                     manifest_path.parent / bundle_name,
@@ -1086,13 +1162,7 @@ class CurrentRestatedMLRunRegistry:
                 )
             except CurrentRestatedMLRegistryError:
                 continue
-            if (
-                target_metric != _TARGET_METRIC
-                or not isinstance(predicted_values, Mapping)
-                or not isinstance(model_keys, list)
-                or set(predicted_values) != set(model_keys)
-                or sha256(bundle_bytes).hexdigest() != record.get("model_bundle_sha256")
-            ):
+            if sha256(bundle_bytes).hexdigest() != record.get("model_bundle_sha256"):
                 continue
             target_costs = _manifest_target_costs(manifest_payload, target_metric)
             h5 = row.get("h5")
@@ -1112,7 +1182,7 @@ class CurrentRestatedMLRunRegistry:
                         "horizon_end_date": "",
                     }
                     h5_status = "not_mature_as_of_cutoff"
-            candidate = {
+            return {
                 "stock_code": code,
                 "status": "research_prediction_only",
                 "scope_mode": requested_mode,
@@ -1161,11 +1231,7 @@ class CurrentRestatedMLRunRegistry:
                 "formal_qualified": False,
                 "production_action_allowed": False,
             }
-            candidates.append((inference_at, run_id, candidate))
-        if not candidates:
-            return None
-        candidates.sort(key=lambda item: (item[0], item[1]))
-        return candidates[-1][2]
+        return None
 
     def _find_index_entry(self, run_id: str) -> Mapping[str, Any] | None:
         if not self.index_path.exists():

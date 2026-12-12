@@ -7,12 +7,18 @@
 """
 from __future__ import annotations
 
+import csv
 from dataclasses import dataclass
 from datetime import date
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
 import sqlite3
+import threading
 from typing import Any, Mapping, Sequence
+
+
+_COMPANIES_CSV_CACHE_LOCK = threading.Lock()
+_COMPANIES_CSV_CACHE: dict[str, tuple[tuple[int, int, int, int], tuple[tuple[str, str, str], ...]]] = {}
 
 
 def _to_decimal(value: object) -> Decimal | None:
@@ -137,16 +143,139 @@ def _calendar_day(raw: object) -> str | None:
     return None
 
 
+def _load_companies_csv_rows(companies_csv: Path) -> tuple[tuple[str, str, str], ...]:
+    """依檔案 stat 簽章快取 companies.csv，檔案更新時自動失效。"""
+    try:
+        st = companies_csv.stat()
+    except OSError:
+        return ()
+    key = str(companies_csv.resolve(strict=False))
+    sig = (st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns)
+    with _COMPANIES_CSV_CACHE_LOCK:
+        cached = _COMPANIES_CSV_CACHE.get(key)
+        if cached is not None and cached[0] == sig:
+            return cached[1]
+    rows: list[tuple[str, str, str]] = []
+    try:
+        with companies_csv.open("r", encoding="utf-8-sig", newline="") as f:
+            for row in csv.DictReader(f):
+                code = str(row.get("stock_id") or "").strip()
+                if not code:
+                    continue
+                nm = str(row.get("stock_name") or "").strip()
+                ind_cat = str(row.get("industry_category") or "").strip()
+                rows.append((code, nm, ind_cat))
+    except Exception:
+        return ()
+    frozen = tuple(rows)
+    with _COMPANIES_CSV_CACHE_LOCK:
+        _COMPANIES_CSV_CACHE[key] = (sig, frozen)
+    return frozen
+
+
+def _has_binary_leading_date_index(conn: sqlite3.Connection, table: str, date_col: str) -> bool:
+    """檢查日期欄是否有非 partial 的 BINARY 前導索引，且型別為 TEXT 或無親和性（避免型別轉換迴圈）。"""
+    try:
+        row = conn.execute(
+            """
+            SELECT 1
+            FROM pragma_table_info(?) AS column_info
+            JOIN pragma_index_list(?) AS index_info ON index_info.partial = 0
+            JOIN pragma_index_xinfo(index_info.name) AS key_info ON key_info.seqno = 0
+            WHERE column_info.name = ?
+              AND upper(column_info.type) IN ('TEXT', '')
+              AND key_info.name = column_info.name
+              AND key_info.coll = 'BINARY'
+            LIMIT 1
+            """,
+            (table, table, date_col),
+        ).fetchone()
+    except sqlite3.Error:
+        return False
+    return row is not None
+
+
+def _indexed_dates_cte(conn: sqlite3.Connection, table: str, date_col: str) -> str | None:
+    """有 BINARY 前導索引時，讓 SQLite 直接跳到下一種日期鍵。"""
+    if not _has_binary_leading_date_index(conn, table, date_col):
+        return None
+    col_expr = f'"{date_col}" COLLATE BINARY'
+    return f"""
+        WITH RECURSIVE candidate_dates(value) AS (
+            SELECT MIN({col_expr}) FROM "{table}"
+            UNION ALL
+            SELECT (
+                SELECT MIN({col_expr}) FROM "{table}" WHERE {col_expr} > previous.value
+            )
+            FROM candidate_dates AS previous WHERE previous.value IS NOT NULL
+        )
+    """
+
+
 def _daily_price_date_keys(conn: sqlite3.Connection, date_col: str) -> dict[str, list[object]]:
     """按交易日分組原始日期鍵，保留 SQLite 查日線所需的儲存型別。"""
     keys_by_day: dict[str, list[object]] = {}
-    for (raw_key,) in conn.execute(
-        f'SELECT DISTINCT "{date_col}" FROM daily_prices WHERE "{date_col}" IS NOT NULL'
-    ):
+    prefix = _indexed_dates_cte(conn, "daily_prices", date_col)
+    sql = (
+        prefix + "SELECT value FROM candidate_dates WHERE value IS NOT NULL"
+        if prefix is not None
+        else f'SELECT DISTINCT "{date_col}" FROM daily_prices WHERE "{date_col}" IS NOT NULL'
+    )
+    for (raw_key,) in conn.execute(sql):
         day = _calendar_day(_iso_date(raw_key))
         if day is not None:
             keys_by_day.setdefault(day, []).append(raw_key)
     return keys_by_day
+
+
+def _technical_rows_for_date(
+    conn: sqlite3.Connection, projection: str, date_col: str, compact_date: str,
+) -> list[sqlite3.Row]:
+    prefix = _indexed_dates_cte(conn, "technical_indicators", date_col)
+    if prefix is not None:
+        keys = conn.execute(
+            prefix + "SELECT value FROM candidate_dates WHERE "
+            "REPLACE(TRIM(CAST(value AS TEXT)), '-', '') = ?",
+            (compact_date,),
+        ).fetchall()
+        if not keys:
+            return []
+        if len(keys) == 1:
+            rows = conn.execute(
+                f'SELECT {projection} FROM technical_indicators WHERE "{date_col}" COLLATE BINARY = ?',
+                (keys[0][0],),
+            ).fetchall()
+            codes = {str(row["code"] or "").strip() for row in rows}
+            if len(codes) == len(rows):
+                return rows
+    # 重複的歷史日期鍵或代碼沿用舊路徑的列順序。
+    return conn.execute(
+        f'SELECT {projection} FROM technical_indicators '
+        f'WHERE REPLACE(TRIM(CAST("{date_col}" AS TEXT)), \'-\', \'\') = ?',
+        (compact_date,),
+    ).fetchall()
+
+
+def _recent_institutional_dates(conn: sqlite3.Connection, compact_date: str) -> list[str]:
+    prefix = _indexed_dates_cte(conn, "institutional_flows", "decision_date")
+    if prefix is not None:
+        rows = conn.execute(
+            prefix + "SELECT value, REPLACE(TRIM(CAST(value AS TEXT)), '-', '') AS date_key "
+            "FROM candidate_dates WHERE date_key <= ? ORDER BY date_key DESC LIMIT 21",
+            (compact_date,),
+        ).fetchall()
+        if len({row[1] for row in rows}) == len(rows):
+            return [str(row[0]) for row in rows[:20]]
+    # 同日異格式會影響 LIMIT 邊界及連買順序，保留原本的查詢。
+    return [
+        str(row[0])
+        for row in conn.execute(
+            "SELECT DISTINCT decision_date FROM institutional_flows "
+            "WHERE REPLACE(TRIM(CAST(decision_date AS TEXT)), '-', '') <= ? "
+            "ORDER BY REPLACE(TRIM(CAST(decision_date AS TEXT)), '-', '') DESC LIMIT 20",
+            (compact_date,),
+        )
+    ]
 
 
 def query_latest_screener_snapshot_date(db_path: Path) -> str | None:
@@ -190,28 +319,75 @@ def run_custom_screener_query(
     as_of_date: str | None = None,
 ) -> CustomScreenerQueryResult:
     """執行四維統一條件篩選（唯讀、分離資料缺件與條件淘汰）。"""
-    resolved_date = _calendar_day(as_of_date) if as_of_date else query_latest_screener_snapshot_date(db_path)
-    if not resolved_date or not db_path.exists():
+    requested_date: str | None = _calendar_day(as_of_date) if as_of_date else None
+    if (as_of_date and not requested_date) or not db_path.exists():
         empty_u = DataUniverseStats(
-            as_of_date=resolved_date or "",
+            as_of_date=requested_date or "",
             total_stocks=0,
             price_available=0,
             revenue_available=None,
             chips_available=None,
             starting_universe=0,
-            missing_notes=("資料基準日格式不正確" if as_of_date and not resolved_date else "找不到可用資料庫或行情快照",),
+            missing_notes=("資料基準日格式不正確" if as_of_date and not requested_date else "找不到可用資料庫或行情快照",),
         )
         return CustomScreenerQueryResult(
-            as_of_date=resolved_date or "",
+            as_of_date=requested_date or "",
             source_label="正式資料庫（不可讀）",
             universe=empty_u,
             funnel=(),
             rows=(),
         )
 
-    compact_date = resolved_date.replace("-", "")
-    conn = _connect_ro(db_path)
     try:
+        conn = _connect_ro(db_path)
+    except sqlite3.Error:
+        empty_u = DataUniverseStats(
+            as_of_date=requested_date or "",
+            total_stocks=0,
+            price_available=0,
+            revenue_available=None,
+            chips_available=None,
+            starting_universe=0,
+            missing_notes=("找不到可用資料庫或行情快照",),
+        )
+        return CustomScreenerQueryResult(
+            as_of_date=requested_date or "",
+            source_label="正式資料庫（不可讀）",
+            universe=empty_u,
+            funnel=(),
+            rows=(),
+        )
+    try:
+        # 2a. 先用同一條唯讀連線取得 daily_prices 日期鍵，避免 as_of_date=None 時重開連線與重掃日線日期。
+        dp_cols = _table_columns(conn, "daily_prices")
+        dp_code = _pick(dp_cols, "證券代號", "stock_code", "Code")
+        dp_date = _pick(dp_cols, "日期", "Date", "data_date")
+        dp_close = _pick(dp_cols, "收盤價", "Close", "close_price")
+        dp_vol = _pick(dp_cols, "成交股數", "Volume", "volume")
+        dp_chg = _pick(dp_cols, "漲跌價差", "change")
+        keys_by_day: dict[str, list[object]] = (
+            _daily_price_date_keys(conn, dp_date) if dp_date else {}
+        )
+        resolved_date = requested_date if requested_date is not None else max(keys_by_day, default=None)
+        if not resolved_date:
+            empty_u = DataUniverseStats(
+                as_of_date="",
+                total_stocks=0,
+                price_available=0,
+                revenue_available=None,
+                chips_available=None,
+                starting_universe=0,
+                missing_notes=("找不到可用資料庫或行情快照",),
+            )
+            return CustomScreenerQueryResult(
+                as_of_date="",
+                source_label="正式資料庫（不可讀）",
+                universe=empty_u,
+                funnel=(),
+                rows=(),
+            )
+        compact_date = resolved_date.replace("-", "")
+
         # 1. 母體名錄（company_master ＋ meta_data/companies.csv 補齊中文名稱與產業別）
         cm_cols = _table_columns(conn, "company_master")
         stock_meta: dict[str, tuple[str, str]] = {}
@@ -231,31 +407,13 @@ def run_custom_screener_query(
                             ind_val = ""
                         stock_meta[code] = (str(r["name"] or "").strip(), ind_val)
         companies_csv = db_path.parent.parent / "meta_data" / "companies.csv"
-        if companies_csv.exists():
-            try:
-                import csv
-                with companies_csv.open("r", encoding="utf-8-sig", newline="") as f:
-                    for row in csv.DictReader(f):
-                        code = str(row.get("stock_id") or "").strip()
-                        if not code:
-                            continue
-                        nm = str(row.get("stock_name") or "").strip()
-                        ind_cat = str(row.get("industry_category") or "").strip()
-                        prev_nm, prev_ind = stock_meta.get(code, ("", ""))
-                        stock_meta[code] = (nm or prev_nm, ind_cat or prev_ind)
-            except Exception:
-                pass
+        for code, nm, ind_cat in _load_companies_csv_rows(companies_csv):
+            prev_nm, prev_ind = stock_meta.get(code, ("", ""))
+            stock_meta[code] = (nm or prev_nm, ind_cat or prev_ind)
 
-        # 2. 取截止日以前最近 25 個交易日，以同次日線計算價格及成交量指標。
-        dp_cols = _table_columns(conn, "daily_prices")
-        dp_code = _pick(dp_cols, "證券代號", "stock_code", "Code")
-        dp_date = _pick(dp_cols, "日期", "Date", "data_date")
-        dp_close = _pick(dp_cols, "收盤價", "Close", "close_price")
-        dp_vol = _pick(dp_cols, "成交股數", "Volume", "volume")
-        dp_chg = _pick(dp_cols, "漲跌價差", "change")
+        # 2b. 取截止日以前最近 25 個交易日，以同次日線計算價格及成交量指標。
         price_history: dict[str, dict[str, tuple[Decimal, Decimal | None, Decimal | None]]] = {}
         if dp_code and dp_date and dp_close:
-            keys_by_day = _daily_price_date_keys(conn, dp_date)
             recent_days = sorted(day for day in keys_by_day if day <= resolved_date)[-25:]
             day_by_key = {raw_key: day for day in recent_days for raw_key in keys_by_day[day]}
             if day_by_key:
@@ -276,7 +434,7 @@ def run_custom_screener_query(
                     price_history.setdefault(code, {})[day] = (cls, _to_decimal(r["vol"]), _to_decimal(r["chg"]))
                     stock_meta.setdefault(code, ("", ""))
 
-        # 3. 技術指標 (MA5, MA20, MA60, RSI) on resolved_date
+        # 3. 技術指標 (MA5, MA20, MA60, RSI) on resolved_date（走索引日期鍵 IN 查詢，保留混合格式相容）
         ti_cols = _table_columns(conn, "technical_indicators")
         ti_data: dict[str, tuple[Decimal | None, Decimal | None, Decimal | None, Decimal | None]] = {}
         if ti_cols:
@@ -294,11 +452,7 @@ def run_custom_screener_query(
                     f'"{c_ma60}" AS ma60' if c_ma60 else "NULL AS ma60",
                     f'"{c_rsi}" AS rsi' if c_rsi else "NULL AS rsi",
                 ]
-                for r in conn.execute(
-                    f'SELECT {", ".join(sel)} FROM technical_indicators '
-                    f'WHERE REPLACE(TRIM(CAST("{ti_date}" AS TEXT)), "-", "") = ?',
-                    (compact_date,),
-                ).fetchall():
+                for r in _technical_rows_for_date(conn, ", ".join(sel), ti_date, compact_date):
                     code = str(r["code"] or "").strip()
                     if code:
                         ti_data[code] = (
@@ -383,19 +537,11 @@ def run_custom_screener_query(
             for sc in set(pe_map) | set(pb_map):
                 val_metrics[sc] = (pe_map.get(sc), pb_map.get(sc))
 
-        # 6. 三大法人近 5 日淨買超（張）與連買天數
+        # 6. 三大法人近 5 日淨買超（張）與連買天數（走索引日期鍵，避免全表掃描）
         inst_metrics: dict[str, tuple[Decimal, Decimal]] = {}
         if_cols = _table_columns(conn, "institutional_flows")
         if if_cols and "stock_code" in if_cols and "decision_date" in if_cols:
-            recent_if_dates = [
-                str(r[0])
-                for r in conn.execute(
-                    "SELECT DISTINCT decision_date FROM institutional_flows "
-                    "WHERE REPLACE(TRIM(CAST(decision_date AS TEXT)), '-', '') <= ? "
-                    "ORDER BY REPLACE(TRIM(CAST(decision_date AS TEXT)), '-', '') DESC LIMIT 20",
-                    (compact_date,),
-                ).fetchall()
-            ]
+            recent_if_dates = _recent_institutional_dates(conn, compact_date)
             if recent_if_dates:
                 ph = ",".join("?" for _ in recent_if_dates)
                 by_sc_if: dict[str, list[tuple[Decimal, Decimal]]] = {}

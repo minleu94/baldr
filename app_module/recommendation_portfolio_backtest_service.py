@@ -1,4 +1,5 @@
 from collections import defaultdict
+from collections.abc import Iterator, Mapping
 from datetime import date
 from decimal import Decimal, ROUND_HALF_UP
 from typing import Any, Callable, Dict, List, cast
@@ -68,6 +69,28 @@ _LIMIT_LOCK_MARKERS = frozenset(
 )
 
 
+class _SessionRow(Mapping[str, Any]):
+    """以共用欄位索引對應單筆日線值，避免逐筆配置 dict 與 pd.Series。"""
+
+    __slots__ = ("_values", "_positions")
+
+    def __init__(self, values: tuple[Any, ...], positions: dict[str, int]) -> None:
+        self._values = values
+        self._positions = positions
+
+    def __getitem__(self, key: str) -> Any:
+        return self._values[self._positions[key]]
+
+    def __iter__(self) -> Iterator[str]:
+        return iter(self._positions)
+
+    def __len__(self) -> int:
+        return len(self._positions)
+
+    def __contains__(self, key: object) -> bool:
+        return key in self._positions
+
+
 def _row_observes_limit_lock(row: Any) -> bool:
     """Return true only for an explicit same-session lock observation.
 
@@ -79,7 +102,7 @@ def _row_observes_limit_lock(row: Any) -> bool:
     if row is None:
         return False
     for field in _LIMIT_LOCK_FIELDS:
-        if field not in row.index:
+        if field not in row:
             continue
         value = row[field]
         if pd.isna(value):
@@ -688,12 +711,32 @@ class RecommendationPortfolioBacktestService:
             apply_volume_to_sell=False,
         )
 
-        for raw_session in sessions:
+        # 每個交易日的日線是連續切片，只在撮合當天建立列物件。
+        price_dates = pd.Index(data["日期"])
+        session_dates = pd.Index(sessions, dtype=price_dates.dtype)
+        day_starts = price_dates.searchsorted(session_dates, side="left")
+        day_stops = price_dates.searchsorted(session_dates, side="right")
+        col_positions = {name: idx for idx, name in enumerate(data.columns)}
+        code_idx = col_positions["證券代號"]
+        buy_rate = (to_decimal(fee_bps or 0) + to_decimal(slippage_bps or 0)) / Decimal("10000")
+        stop_loss_threshold = -abs(to_decimal(stop_loss_pct)) if stop_loss_pct is not None else None
+        take_profit_threshold = abs(to_decimal(take_profit_pct)) if take_profit_pct is not None else None
+        holding_delta = pd.Timedelta(days=holding_days)
+
+        for raw_session, day_start, day_stop in zip(sessions, day_starts, day_stops):
             if check_cancel is not None and check_cancel():
                 cancelled = True
                 break
             session = pd.Timestamp(raw_session)
-            day = {str(row["證券代號"]): row for _, row in data[data["日期"] == session].iterrows()}
+            session_frame = data.iloc[day_start:day_stop]
+            day: dict[str, Any]
+            if data.columns.is_unique:
+                day = {
+                    str(values[code_idx]): _SessionRow(values, col_positions)
+                    for values in session_frame.itertuples(index=False, name=None)
+                }
+            else:
+                day = {str(row["證券代號"]): row for _, row in session_frame.iterrows()}
             # 每日先賣再買；只有實際賣出後的現金才能被當天新買單消費。
             ordered = sorted(pending.items(), key=lambda item: (item[1]["side"] != "sell", item[1]["rank"], item[0]))
             for code, order in ordered:
@@ -706,7 +749,6 @@ class RecommendationPortfolioBacktestService:
                 if side == "buy":
                     budget = min(order["budget"], cash)
                     if cost_policy is None:
-                        buy_rate = (to_decimal(fee_bps or 0) + to_decimal(slippage_bps or 0)) / Decimal("10000")
                         shares = int(budget / (price * (Decimal("1") + buy_rate))) // effective_lot_size * effective_lot_size
                     else:
                         # 先用毛成交金額求候選股數，再由原 policy 成本判定
@@ -863,11 +905,11 @@ class RecommendationPortfolioBacktestService:
                     continue
                 change = position["mark"] / position["entry_price"] - Decimal("1")
                 reason = None
-                if stop_loss_pct is not None and change <= -abs(to_decimal(stop_loss_pct)):
+                if stop_loss_threshold is not None and change <= stop_loss_threshold:
                     reason = "stop_loss_close_confirmed"
-                elif take_profit_pct is not None and change >= abs(to_decimal(take_profit_pct)):
+                elif take_profit_threshold is not None and change >= take_profit_threshold:
                     reason = "take_profit_close_confirmed"
-                elif session >= position["entry_date"] + pd.Timedelta(days=holding_days):
+                elif session >= position["entry_date"] + holding_delta:
                     reason = "holding_period_close_confirmed"
                 if reason:
                     pending[code] = {**position, "side": "sell", "order_id": f"sell:{code}:{session.strftime('%Y-%m-%d')}", "signal_date": session.strftime("%Y-%m-%d"), "reason": reason}
@@ -1694,9 +1736,49 @@ class RecommendationPortfolioBacktestService:
                 "risks": [],
             }
 
-        keyed = data.copy()
-        keyed["__date_key"] = pd.to_datetime(keyed["日期"], errors="coerce").dt.strftime("%Y-%m-%d")
-        keyed["__code_key"] = keyed["證券代號"].astype(str)
+        if not source_columns or not snapshots:
+            status = "missing_optional_sources" if missing_sources else "observed"
+            return {
+                "schema_version": 1,
+                "status": status,
+                "policy": "decision_date_optional_microstructure_columns_only",
+                **source_metadata,
+                "missing_sources": missing_sources,
+                "risk_count": 0,
+                "risks": [],
+            }
+
+        target_keys: set[tuple[str, str]] = set()
+        for snapshot in snapshots:
+            as_of_date = str(snapshot.as_of_date)
+            for recommendation in snapshot.recommendations:
+                stock_code = str(recommendation.get("stock_code", ""))
+                if stock_code:
+                    target_keys.add((as_of_date, stock_code))
+
+        row_by_key: dict[tuple[str, str], dict[str, Any]] = {}
+        if target_keys:
+            micro_cols: list[str] = []
+            seen_cols: set[str] = set()
+            for cols in source_columns.values():
+                for col in cols:
+                    if col in data.columns and col not in seen_cols:
+                        seen_cols.add(col)
+                        micro_cols.append(col)
+            date_series = data["日期"]
+            if pd.api.types.is_datetime64_any_dtype(date_series):
+                date_keys = date_series.dt.strftime("%Y-%m-%d").tolist()
+            else:
+                date_keys = pd.to_datetime(date_series, errors="coerce").dt.strftime("%Y-%m-%d").tolist()
+            code_keys = data["證券代號"].astype(str).tolist()
+            col_lists = [data[col].tolist() for col in micro_cols]
+            for row_idx, (d_key, c_key) in enumerate(zip(date_keys, code_keys)):
+                pair = (d_key, c_key)
+                if pair in target_keys and pair not in row_by_key:
+                    row_by_key[pair] = {
+                        col: col_lists[col_i][row_idx]
+                        for col_i, col in enumerate(micro_cols)
+                    }
 
         for snapshot in snapshots:
             as_of_date = str(snapshot.as_of_date)
@@ -1704,10 +1786,9 @@ class RecommendationPortfolioBacktestService:
                 stock_code = str(recommendation.get("stock_code", ""))
                 if not stock_code:
                     continue
-                rows = keyed[(keyed["__date_key"] == as_of_date) & (keyed["__code_key"] == stock_code)]
-                if rows.empty:
+                row = row_by_key.get((as_of_date, stock_code))
+                if row is None:
                     continue
-                row = rows.iloc[0]
                 for risk_type, columns in source_columns.items():
                     for column in columns:
                         value = row.get(column)

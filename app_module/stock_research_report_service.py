@@ -7,10 +7,10 @@ SQLite table 缺資料、來源過期或 optional owner 尚未接入時，仍取
 
 from __future__ import annotations
 
-from collections.abc import Callable, Mapping, Sequence
-from contextlib import suppress
+from collections.abc import Callable, Iterator, Mapping, Sequence
+from contextlib import ExitStack, contextmanager, suppress
 from contextvars import ContextVar
-from dataclasses import replace
+from dataclasses import dataclass, field, replace
 from datetime import date, datetime, timezone
 from decimal import Decimal, InvalidOperation, ROUND_HALF_EVEN
 import inspect
@@ -52,8 +52,12 @@ from app_module.daily_market_feature_snapshot import (
     daily_market_feature_input_fingerprint,
     feature_contract_for_version,
 )
-from app_module.daily_market_snapshot_repository import DailyMarketSnapshotRepository
-from app_module.daily_market_snapshot_repository import DailyMarketSnapshotVerificationError
+from app_module.daily_market_snapshot_repository import (
+    DailyMarketSnapshotRepository,
+    DailyMarketSnapshotVerificationError,
+    VerifiedDailyMarketSnapshot,
+    verify_snapshot_expected_input_hashes,
+)
 from app_module.daily_market_snapshot_source import daily_snapshot_schema_identity, daily_snapshot_scope_identity
 from data_module.current_official_valuation import CurrentOfficialValuationReadProvider
 from data_module.recommendation_current_fundamental_provider import (
@@ -197,6 +201,18 @@ _FRESHNESS_STATUS_VALUES = {
 }
 
 
+@dataclass
+class _ReadReportSession:
+    """單次 read_report 呼叫生命週期內的執行緒安全唯讀快取與 SQLite 連線範圍。"""
+
+    conn_stack: ExitStack
+    conn: sqlite3.Connection | None = None
+    column_cache: dict[str, tuple[str, ...]] = field(default_factory=dict)
+    pinned_manifests: dict[tuple[str, str, str, date], VerifiedDailyMarketSnapshot] = field(
+        default_factory=dict
+    )
+
+
 class StockResearchReportReadService:
     """組合單一股票的既有研究來源，維持 PIT 與 read-only 邊界。"""
 
@@ -273,9 +289,62 @@ class StockResearchReportReadService:
         self._freshness_statuses: ContextVar[
             Mapping[str, Mapping[str, object]]
         ] = ContextVar("stock_research_report_freshness_statuses", default={})
+        self._read_session: ContextVar[_ReadReportSession | None] = ContextVar(
+            "stock_research_report_read_session", default=None
+        )
         db_file = getattr(config, "db_file", None) or getattr(config, "sqlite_db_file", None)
         self.db = ReadOnlySQLiteManager(Path(db_file)) if db_file else None
         self._column_cache: dict[str, tuple[str, ...]] = {}
+
+    @contextmanager
+    def _open_read_session(self) -> Iterator[_ReadReportSession]:
+        stack = ExitStack()
+        session = _ReadReportSession(conn_stack=stack)
+        token = self._read_session.set(session)
+        try:
+            yield session
+        finally:
+            self._read_session.reset(token)
+            session.conn = None
+            session.conn_stack.close()
+
+    def _get_session_connection(self, session: _ReadReportSession) -> sqlite3.Connection:
+        assert self.db is not None
+        if session.conn is None:
+            session.conn = session.conn_stack.enter_context(self.db.connect())
+        return session.conn
+
+    def _reset_session_connection(self, session: _ReadReportSession) -> None:
+        session.conn = None
+        old_stack = session.conn_stack
+        session.conn_stack = ExitStack()
+        old_stack.close()
+
+    def _load_pinned_manifest(
+        self,
+        root: Path,
+        manifest_sha256: str,
+        cohort_id: str,
+        cutoff: date,
+    ) -> VerifiedDailyMarketSnapshot:
+        """在單次 read_report 呼叫內重用已核驗的不可變 pinned manifest。"""
+        session = self._read_session.get()
+        key = (
+            str(root.absolute()),
+            str(manifest_sha256),
+            str(cohort_id),
+            cutoff,
+        )
+        if session is not None and key in session.pinned_manifests:
+            return session.pinned_manifests[key]
+        verified = DailyMarketSnapshotRepository(root).load_manifest(
+            manifest_sha256,
+            cohort_id=cohort_id,
+            decision_date=cutoff,
+        )
+        if session is not None:
+            session.pinned_manifests[key] = verified
+        return verified
 
     def read_report(
         self,
@@ -289,6 +358,29 @@ class StockResearchReportReadService:
         include_current_ownership: bool = True,
     ) -> StockResearchReportDTO:
         """讀取一份完整投影；每一個資料區塊都有限制筆數且可被取消。"""
+
+        with self._open_read_session():
+            return self._read_report_impl(
+                stock_code,
+                as_of_date=as_of_date,
+                context=context,
+                cancel_callback=cancel_callback,
+                include_saved_source_options=include_saved_source_options,
+                price_limit=price_limit,
+                include_current_ownership=include_current_ownership,
+            )
+
+    def _read_report_impl(
+        self,
+        stock_code: str,
+        *,
+        as_of_date: date | str | None = None,
+        context: object | None = None,
+        cancel_callback: Callable[[], bool] | None = None,
+        include_saved_source_options: bool = True,
+        price_limit: int | None = None,
+        include_current_ownership: bool = True,
+    ) -> StockResearchReportDTO:
 
         code = _normalize_stock_code(stock_code)
         context_map = _context_map(context)
@@ -434,7 +526,7 @@ class StockResearchReportReadService:
                         raise ValueError("saved_chart_rank_context_mismatch")
                     root, cohort = rank_context.snapshot_root, rank_context.parent_cohort_id
                     pin, identity = rank_context.parent_snapshot_hash, rank_context.parent_snapshot_id
-                pinned = DailyMarketSnapshotRepository(Path(root)).load_manifest(pin, cohort, cutoff)
+                pinned = self._load_pinned_manifest(Path(root), pin, cohort, cutoff)
                 if pinned.manifest_identity_sha256 != identity:
                     raise ValueError("saved_chart_manifest_identity_mismatch")
                 sealed_stock = pinned.stock_snapshots.get(code)
@@ -673,9 +765,8 @@ class StockResearchReportReadService:
                 scope_identity = daily_snapshot_scope_identity(db_path, code, schema_identity)
                 # feature契約仍獨立核對來源；只用於驗證，不交給保存圖表補洞。
                 legacy_points, _legacy_price_source, _legacy_name = self._read_prices(code, cutoff)
-                pinned_repository = DailyMarketSnapshotRepository(Path(snapshot_root))
-                verified = pinned_repository.load_manifest(
-                    manifest_sha256, cohort_id=cohort_id, decision_date=cutoff,
+                verified = self._load_pinned_manifest(
+                    Path(snapshot_root), manifest_sha256, cohort_id, cutoff,
                 )
                 contract = feature_contract_for_version(str(verified.manifest["feature_contract_version"]))
                 if contract.version == DAILY_MARKET_FEATURE_CONTRACT_VERSION_BBANDS30_UPPER:
@@ -688,9 +779,9 @@ class StockResearchReportReadService:
                     code, cutoff, scope_identity, legacy_points, legacy_technical,
                     contract_version=contract.version,
                 )
-                verified = pinned_repository.load_manifest(
-                    manifest_sha256, cohort_id=cohort_id, decision_date=cutoff,
-                    expected_input_hashes={code: expected_hash},
+                DailyMarketSnapshotRepository(Path(snapshot_root)).recheck_verified_files(verified)
+                verified = verify_snapshot_expected_input_hashes(
+                    verified, {code: expected_hash},
                 )
                 if verified.manifest_identity_sha256 != manifest_identity:
                     raise DailyMarketSnapshotVerificationError(
@@ -867,12 +958,10 @@ class StockResearchReportReadService:
                     code, cutoff, scope_identity, price_points, fingerprint_technical,
                     contract_version=contract.version,
                 )
-                # Revalidate the exact selected manifest, not a newly advanced latest pointer.
-                verified = self.daily_market_snapshot_repository.load_manifest(
-                    verified.manifest_sha256,
-                    cohort_id=str(self.daily_market_snapshot_cohort_id),
-                    decision_date=cutoff,
-                    expected_input_hashes={code: expected_hash},
+                # 重驗同一份 pin 的原件，再沿用已通過的結構驗證。
+                self.daily_market_snapshot_repository.recheck_verified_files(verified)
+                verified = verify_snapshot_expected_input_hashes(
+                    verified, {code: expected_hash},
                 )
                 shared_daily_features = dict(verified.stock_snapshots[code])
                 shared_daily_features["readback"] = {
@@ -4424,17 +4513,45 @@ class StockResearchReportReadService:
         return receipt_db_path == configured_db_path and receipt_root_path == configured_root_path
 
     def _columns(self, table: str) -> tuple[str, ...]:
-        if table in self._column_cache:
-            return self._column_cache[table]
+        session = self._read_session.get()
+        cache = session.column_cache if session is not None else self._column_cache
+        if table in cache:
+            return cache[table]
         if self.db is None:
             return ()
-        columns = tuple(self.db.get_table_columns(table))
-        self._column_cache[table] = columns
+        columns: tuple[str, ...]
+        if (
+            session is not None
+            and isinstance(self.db, ReadOnlySQLiteManager)
+            and type(self.db).get_table_columns is ReadOnlySQLiteManager.get_table_columns
+            and type(self.db).connect is ReadOnlySQLiteManager.connect
+        ):
+            try:
+                conn = self._get_session_connection(session)
+                rows = conn.execute(f'PRAGMA table_info("{table}")').fetchall()
+                self.db.last_read_mode = "normal"
+                columns = tuple(str(row[1]) for row in rows)
+            except Exception as exc:
+                self._reset_session_connection(session)
+                if not self.db._can_retry_immutable(exc):
+                    raise
+                columns = tuple(self.db.get_table_columns(table))
+        else:
+            columns = tuple(self.db.get_table_columns(table))
+        cache[table] = columns
         return columns
 
     def _query(self, sql: str, params: tuple[Any, ...]) -> list[Any]:
         if self.db is None:
             return []
+        session = self._read_session.get()
+        if session is not None:
+            try:
+                conn = self._get_session_connection(session)
+                return list(conn.execute(sql, params).fetchall())
+            except sqlite3.Error:
+                self._reset_session_connection(session)
+                raise
         with self.db.connect() as conn:
             return list(conn.execute(sql, params).fetchall())
 

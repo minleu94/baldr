@@ -14,6 +14,7 @@ from __future__ import annotations
 from datetime import date, timedelta
 from decimal import Decimal
 import pandas as pd
+import pytest
 
 from app_module.recommendation_dataframe_provider import RecommendationDataFrameProvider
 from app_module.recommendation_portfolio_backtest_service import (
@@ -51,8 +52,15 @@ def _make_history(num_days: int = 120, num_stocks: int = 8) -> pd.DataFrame:
     return pd.DataFrame(rows)
 
 
-def test_score_weight_benchmark_shares_prepared_context_and_matches_standalone_equal_weight() -> None:
+@pytest.mark.parametrize("late_publication", [False, True])
+def test_score_weight_benchmark_shares_prepared_context_and_matches_standalone_equal_weight(
+    late_publication: bool,
+) -> None:
     history = _make_history(num_days=60, num_stocks=6)
+    if late_publication:
+        history["available_date"] = history["日期"].where(
+            history["日期"] == history["日期"].min(), history["日期"] + pd.Timedelta(days=1),
+        ).dt.strftime("%Y%m%d")
     original_snapshot = history.copy(deep=True)
     provider_calls: list[str] = []
 

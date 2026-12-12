@@ -757,6 +757,8 @@ class RecommendationPortfolioBacktestService:
             and data.columns.is_unique
         )
         cached_session_days: list[dict[str, Any]] = []
+        benchmark_input_dates: list[str | None] = []
+        record_benchmark_dates = include_benchmark and allocation_method != "equal_weight"
         buy_rate = (to_decimal(fee_bps or 0) + to_decimal(slippage_bps or 0)) / Decimal("10000")
         stop_loss_threshold = -abs(to_decimal(stop_loss_pct)) if stop_loss_pct is not None else None
         take_profit_threshold = abs(to_decimal(take_profit_pct)) if take_profit_pct is not None else None
@@ -987,17 +989,14 @@ class RecommendationPortfolioBacktestService:
                 session_str = session.strftime("%Y-%m-%d")
                 if _prepared_context is not None:
                     frozen_snapshot = _prepared_context.frozen_snapshots.get(session_str)
-                    if frozen_snapshot is not None:
-                        snapshot = frozen_snapshot
-                    else:
-                        snapshot = RecommendationSnapshotDTO(
-                            as_of_date=session_str,
-                            profile_id=profile_id,
-                            strategy_config=dict(config),
-                            regime=str(config.get("regime") or ""),
-                            recommendations=[],
-                            diagnostics=[],
-                        )
+                    snapshot = RecommendationSnapshotDTO(
+                        as_of_date=session_str,
+                        profile_id=profile_id,
+                        strategy_config=dict(config),
+                        regime=str(config.get("regime") or ""),
+                        recommendations=frozen_snapshot.recommendations if frozen_snapshot is not None else [],
+                    )
+                    snapshot.attach_replay_parent_id(parent_result_id)
                 else:
                     snapshot = self.replay_service.run_snapshot(
                         as_of_date=session_str,
@@ -1007,6 +1006,7 @@ class RecommendationPortfolioBacktestService:
                         universe=None,
                         top_n=top_n,
                         parent_result_id=parent_result_id,
+                        _observe_latest_input_date=benchmark_input_dates.append if record_benchmark_dates else None,
                     )
                 snapshots.append(snapshot)
                 recs = snapshot.recommendations
@@ -1158,6 +1158,14 @@ class RecommendationPortfolioBacktestService:
                 baseline_equity = final_equity
                 baseline_curve = curve_rows
             else:
+                frozen_by_as_of = {item.as_of_date: item for item in snapshots}
+                # 舊基準以通過 PIT 的最晚行情日找凍結名單。當日資料未發布時，
+                # 該行情日可能更早，或沒有對應的凍結名單。
+                frozen_by_rebalance = {
+                    snapshot.as_of_date: frozen_by_as_of[input_date]
+                    for snapshot, input_date in zip(snapshots, benchmark_input_dates, strict=True)
+                    if input_date is not None and input_date in frozen_by_as_of
+                }
                 prepared_baseline_context = _PreparedNextOpenContext(
                     data=data,
                     start=start,
@@ -1173,7 +1181,7 @@ class RecommendationPortfolioBacktestService:
                         if collect_session_days and len(cached_session_days) == len(sessions)
                         else None
                     ),
-                    frozen_snapshots={item.as_of_date: item for item in snapshots},
+                    frozen_snapshots=frozen_by_rebalance,
                 )
                 baseline_result = self._run_next_open_portfolio(
                     start_date=start_date,

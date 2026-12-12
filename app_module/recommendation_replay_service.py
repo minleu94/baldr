@@ -330,6 +330,8 @@ class RecommendationReplayService:
         universe: Optional[Iterable[str]],
         top_n: int,
         parent_result_id: str | None = None,
+        *,
+        _observe_latest_input_date: Callable[[str | None], None] | None = None,
     ) -> RecommendationSnapshotDTO:
         parent_ref = VersionReference(
             kind=ReferenceKind.REPLAY_PARENT,
@@ -345,8 +347,10 @@ class RecommendationReplayService:
         as_of_ts = pd.to_datetime(as_of_date)
         date_series = history["日期"]
         copied = False
+        chronological = False
         if pd.api.types.is_datetime64_any_dtype(date_series) and getattr(date_series.dtype, "tz", None) is None:
             if date_series.is_monotonic_increasing and not date_series.hasnans:
+                chronological = True
                 cut = int(date_series.searchsorted(as_of_ts, side="right"))
                 # 先以 view 切出截止點，避免在過濾或交給唯讀 built-in provider 前整段複製。
                 data = history.iloc[:cut]
@@ -380,6 +384,15 @@ class RecommendationReplayService:
                 copied = True
             else:
                 diagnostics.append("missing_stock_code_column")
+
+        if _observe_latest_input_date is not None:
+            # 觀測實際通過 PIT 及母體限制的資料日，供基準回測重用。
+            latest = (
+                None if data.empty
+                else data["日期"].iloc[-1] if chronological
+                else data["日期"].max()
+            )
+            _observe_latest_input_date(None if latest is None else latest.strftime("%Y-%m-%d"))
 
         frozen_config = deepcopy(config)
         provider_config = deepcopy(frozen_config)

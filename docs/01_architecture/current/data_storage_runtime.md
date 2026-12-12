@@ -78,6 +78,8 @@ TWSE 日價下載的新 parser `twse.mi_index.direction_text.v2` 先解析明確
 
 Freshness Probe 的法人、信用及 TDCC 候選來源共用單次當日列查詢，取得筆數、來源版本及最新可得時間。若候選表已有 `decision_date` 前導的 BINARY 索引，探針先沿索引尋找不同的原始日期值，再依既有的去連字號規則比對當日。Quick 的 TDCC 補試同樣沿日期索引找原始日期值，再取正規化最大值。舊候選庫若缺少該索引，仍以原日期條件掃描。
 
+候選表的重複鍵檢查在精確唯一索引與欄位分組使用同一比較規則時，只須檢查允許重複的 NULL 鍵。若索引覆寫原欄位的比較規則，仍以欄位定義分組檢查。
+
 技術指標的 SQLite 增量更新每檔只讀一次既有 CSV 以取得增量截止日與恢復核對日，並沿用各自的日期解析規則。恢復核對共用批次唯讀連線，逐股確認 SQLite 有對應日期列，且 CSV 或資料庫身分未在核對期間改變。缺少指標檔的新股以另一條共用唯讀連線讀取需要的完整日線，再合併回近期行情。個股 CSV 的發布合併及 SQLite 寫入沿用各自的寫入流程。
 
 正式 `use_sqlite` 的技術指標增量計算不再一次把整張 `daily_prices` 展開成 DataFrame：以最新交易日為端點，讀取 `incremental_lookback_days + 60` 個交易日（預設 120+60），60 日供目前最長基礎指標 MA60 暖機；每檔股票仍沿原排序、指標計算及 SQLite／CSV 發布路徑。`force_all`、單股與明確 `start_date` 仍沿全歷史語義；近期窗口內沒有個股指標檔的代碼會額外按股讀取完整歷史。applied raw-alias receipt 可承接只改磁碟代號、其他 DATA_ROOT 絕對路徑元件完全相同的搬遷；writer 會把舊路徑映射到現行根，仍逐一驗證 applied receipt/journal、technical manifest/receipt SHA、source SQLite SHA、大小與修改時間。其他根路徑變更一律拒絕，不能因此跳過證據或發布守衛。

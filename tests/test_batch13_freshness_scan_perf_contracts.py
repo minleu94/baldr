@@ -57,6 +57,20 @@ def _legacy_phase3c_duplicates(conn: sqlite3.Connection, table: str) -> int:
     return int(row[0] or 0)
 
 
+def test_phase3c_binary_index_does_not_override_column_collation() -> None:
+    with closing(sqlite3.connect(":memory:")) as conn:
+        conn.executescript("""
+            CREATE TABLE candidate (stock_code TEXT COLLATE NOCASE, decision_date TEXT);
+            CREATE UNIQUE INDEX candidate_binary ON candidate (stock_code COLLATE BINARY, decision_date);
+            CREATE INDEX candidate_dates ON candidate (decision_date);
+            INSERT INTO candidate VALUES ('aaa', '2026-01-02'), ('AAA', '2026-01-02');
+        """)
+        assert not probe._has_binary_index_prefix(
+            conn, "candidate", ("stock_code", "decision_date"), unique_exact=True,
+        )
+        assert probe._phase3c_duplicate_key_count(conn, "candidate") == _legacy_phase3c_duplicates(conn, "candidate") == 1
+
+
 def test_technical_coverage_indexed_parity_and_query_plan(tmp_path: Path) -> None:
     _, db_path = _make_db(tmp_path, "main")
 

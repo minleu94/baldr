@@ -525,7 +525,7 @@ def _has_binary_index_prefix(
     *,
     unique_exact: bool = False,
 ) -> bool:
-    """驗證表上存在非 partial 的 BINARY 索引（可選要求精確 UNIQUE 鍵）。"""
+    """找出與欄位比較規則相容的非部分 BINARY 索引。"""
     table_cols = _table_columns(conn, table)
     if not columns or not set(columns) <= table_cols:
         return False
@@ -552,22 +552,27 @@ def _has_binary_index_prefix(
                     key_cols = []
                     break
                 key_cols.append((str(col_name), str(col_row[4] or "").upper()))
-        if not key_cols:
+        if not key_cols or (unique_exact and len(key_cols) != len(columns)):
             continue
-        if unique_exact:
-            if (
-                len(key_cols) == len(columns)
-                and tuple(name for name, _ in key_cols) == columns
-                and all(coll == "BINARY" for _, coll in key_cols)
-            ):
-                return True
-        else:
-            if (
-                len(key_cols) >= len(columns)
-                and tuple(name for name, _ in key_cols[: len(columns)]) == columns
-                and all(coll == "BINARY" for _, coll in key_cols[: len(columns)])
-            ):
-                return True
+        if tuple(key_cols[: len(columns)]) != tuple((name, "BINARY") for name in columns):
+            continue
+        # 索引可能以 COLLATE 覆寫欄位的比較規則。確認 SQLite 可直接用此索引
+        # 完成沿用欄位比較規則的 GROUP BY，避免把不同定義的唯一性當成等價。
+        projection = ", ".join('"' + name.replace('"', '""') + '"' for name in columns)
+        try:
+            plan = [
+                str(row[3])
+                for row in conn.execute(
+                    f'EXPLAIN QUERY PLAN SELECT {projection} FROM "{table}" '
+                    f'INDEXED BY "{escaped}" GROUP BY {projection}'
+                )
+            ]
+        except sqlite3.Error:
+            continue
+        if any("USING COVERING INDEX" in step for step in plan) and not any(
+            "TEMP B-TREE" in step for step in plan
+        ):
+            return True
     return False
 
 
@@ -639,8 +644,8 @@ def _technical_indicator_latest_coverage(conn: sqlite3.Connection) -> tuple[int,
 def _phase3c_duplicate_key_count(conn: sqlite3.Connection, table: str) -> int:
     """計算 Phase 3C 候選表的 (stock_code, decision_date) 重複鍵組數。
 
-    SQLite 的非 partial UNIQUE (stock_code, decision_date) BINARY 索引可保證所有
-    雙鍵皆非 NULL 的列絕不重複；因此僅需以索引確認鍵值是否存在 NULL，無 NULL
+    與欄位比較規則相同的 UNIQUE (stock_code, decision_date) BINARY 索引可保證
+    雙鍵皆非 NULL 的列絕不重複。因此僅需以索引確認鍵值是否存在 NULL，無 NULL
     即數學等價於 0。若存在 NULL 鍵則只掃描 NULL 鍵子集；缺少精確 UNIQUE 索引的
     舊表／自訂表則退回完整 GROUP BY 掃描。
     """

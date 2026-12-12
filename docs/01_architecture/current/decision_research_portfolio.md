@@ -10,6 +10,8 @@
 
 歷史推薦 replay 在現有日期 cutoff 與候選限制內一次建立逐股位置索引，再依原先首見順序交給 scorer；每股資料與來源核驗不因分組跳過。四均線策略驗證日期索引後會排除全空的舊日期別名，部分無效的日期仍拒絕；既有保存結果及來源身份不重算。[B06 QA](../../06_qa/B06_REPLAY_DATA_PREPARATION_20261207.md) · [B08 QA](../../06_qa/B08_MA_BACKTEST_DATE_ALIAS_20261207.md)
 
+次日開盤回測的等權重基準共用已準備的行情。每次再平衡按原本的 PIT 規則，以可得行情的最晚日期查找凍結推薦；查無對應名單時該次不建新單。基準以自己的再平衡日期記錄快照，並獨立維持現金、持倉與成交。
+
 Research Run 的原條件列由 comparison service 建立，服務與 UI 以相同條件判定相同、不同或未核齊。原成本為空且儲存欄為零時保留未知；可核驗的零仍按零比較。顯示層保留既有 run 類型、資料身分與比較資格限制，不修改保存結果。
 
 2026-11-16 後繼 UI 調整：持倉清單與選中個股快覽在寬版並列、窄版上下排列；搜尋及快篩只影響目前清單，排序後重新套用且隱藏選取列時清除選取。研究時間軸先呈現保存來源身份和追蹤狀態，再顯原文；只有結果 ID 時標示待核對，不推定結果已連結。回測在足夠寬度時並列設定與結果，這些改動不改帳本、回測計算或保存來源契約。以上為後繼原始碼，不代表既有固定 EXE 已更新。
@@ -233,6 +235,7 @@ Increment68 將 P06 初次來源的研究時鐘接回原 v2 Health 收據：清�
 - 使用者聲明持倉只形成研究投影，依 cutoff、可得時間、來源品質與 snapshot hash 判讀；缺少 entry lineage 時不能當成實際成交、已實現損益或績效校準。
 - Paper trade event 使用明示的 research-only identity；paper snapshot、benchmark、成本與 execution gap 必須可追溯。查詢服務不建 schema、不寫資料、不把 paper 結果轉成正式 Portfolio。
 - Paper daily account 的 writer 以策略 id/version、paper account namespace、operation id、execution date、portfolio identity、aware decision／mark cutoff、selected READY route 與 policy 綁定同一 operation；金融量值採固定 Decimal context。ledger 與 state 各有獨立 SQLite transaction；兩庫之間沒有原子提交保證，`PENDING → LEDGER_COMMITTED → FINALIZED` 未到 `FINALIZED` 不可供 availability reader 當完成結果。重試必須核同一 operation identity、payload、marker/hash 與既有 checkpoint；不可跳過 partial finalize、以新 identity 重做同一 operation，或把部分提交投影成可用 Paper snapshot。
+- Paper 歷史收據在單次佇列掃描內批次回讀帳本。每個成交鍵須查得唯一一列，重複或缺少成交鍵均不通過該收據的核驗。無成交結案須在同一唯讀交易檢查成交、部位轉換和每日操作三張表。
 - Position Health／Exit 輸出是具來源及資料品質的 read model 或 proposal；不自動交易、平倉或改寫持倉 lifecycle。Saved Health 結果以 immutable result、receipt、baseline 與 source witness 綁定及各自 hashes 發布；writer 在發布並讀回後才簽發 aware UTC `available_at`，相同有效重試沿用原 receipt clock。這個 writer availability 只表示 exact receipt 可讀，不替代 witness 的 source availability 或 PIT 資格。讀取以 exact `receipt_id` 選取，並核 portfolio、snapshot、decision date、完整 position IDs／股票／股數及 aware cutoff；要求 receipt 可得時間不晚於 cutoff、result `observed_at` 不晚於 writer availability，且 result、receipt、baseline、source witness 的 identity／hash／scope 全部相符。缺件、晚到、identity 或 hash 不符一律拒絕；不以 mutable latest 補件。
 - Portfolio research scenario 將 account kind、portfolio、snapshot、source hash、request 與 aware cutoff 綁成 exact context。`portfolio-research-scenarios.v3` 是 canonical JSON artifact payload，`portfolio-research-store.v1` 是獨立 SQL store schema，不能混為同一版本；reader 以原 bytes/hash 核版本、canonical encoding 與完整欄位，未知 schema、浮點／非有限金額或含糊 payload 一律拒絕。保存完整 cash、shares、mark、market value 與 NAV；以 Decimal／整數單位維持金額守恆，bp 僅供呈現、不反推金額，正股數即使呈現為 0 bp 仍是持倉。讀取只沿 `PORTFOLIO_RESEARCH` 明示 route，不 fallback 到其他帳戶或市場資料。
 - 新增或重播資料以不同 namespace／evidence tier 保存；不得以目前市場資料補回舊保存結果。

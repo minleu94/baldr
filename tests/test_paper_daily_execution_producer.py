@@ -2719,6 +2719,39 @@ def test_missed_session_disposition_is_auditable_and_requires_empty_ledger(tmp_p
         connection.execute("DROP TABLE paper_trade_daily_operations")
     assert paper_producer._validate_queue_receipt(disposition, payload) == "missed_disposition_evidence_invalid"
 
+    # 寫入者在第一張表讀完後搬移紀錄。兩個完整快照均有紀錄，
+    # 分開讀取卻會錯將移動前後的兩張空表拼成無成交。
+    key = (payload["execution_date"], payload["portfolio_id"])
+    with closing(sqlite3.connect(ledger_path)) as writer, writer:
+        assert writer.execute("PRAGMA journal_mode=WAL").fetchone()[0] == "wal"
+        writer.execute("DROP TABLE paper_trade_ledger")
+        writer.execute("CREATE TABLE paper_trade_ledger (event_date TEXT, portfolio_id TEXT)")
+        writer.execute("CREATE TABLE paper_trade_daily_operations (event_date TEXT, portfolio_id TEXT)")
+        writer.execute("INSERT INTO paper_trade_daily_operations VALUES (?, ?)", key)
+        writer.commit()
+        moved = False
+
+        class ConcurrentLedgerReader(sqlite3.Connection):
+            def execute(self, sql, parameters=(), /):
+                nonlocal moved
+                cursor = super().execute(sql, parameters)
+                if not moved and 'FROM "paper_trade_ledger"' in sql:
+                    with writer:
+                        writer.execute("DELETE FROM paper_trade_daily_operations")
+                        writer.execute("INSERT INTO paper_trade_ledger VALUES (?, ?)", key)
+                    moved = True
+                return cursor
+
+        session = paper_producer._LedgerReadbackSession()
+        with closing(sqlite3.connect(
+            ledger_path.as_uri() + "?mode=ro", uri=True, factory=ConcurrentLedgerReader,
+        )) as reader, patch.object(session, "get_connection", return_value=reader):
+            assert paper_producer._validate_queue_receipt(
+                disposition, payload, ledger_session=session,
+            ) == "missed_disposition_ledger_not_empty"
+            assert moved
+            assert not reader.in_transaction
+
 
 def test_missing_queue_root_is_blocked_and_persists_failed_receipt(
     tmp_path: Path,

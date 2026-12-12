@@ -8,6 +8,7 @@
 
 from __future__ import annotations
 
+from contextlib import closing
 from datetime import date, datetime, timedelta, timezone
 import hashlib
 import json
@@ -225,6 +226,30 @@ def test_batch_readback_reuses_single_sqlite_connection_and_detects_anomalies(tm
             f"{missing_path.name}:processed_ledger_readback_mismatch",
         ]
     )
+
+
+def test_batch_readback_rejects_duplicate_fills_in_legacy_ledger(tmp_path: Path) -> None:
+    ledger_path = tmp_path / "paper_trade_ledger.sqlite"
+    receipt_root = tmp_path / "receipts"
+    _init_ledger_db(ledger_path)
+    with closing(sqlite3.connect(ledger_path)) as conn, conn:
+        first, fill_id = _seed_processed_receipt(
+            index=0, rec_root=tmp_path / "recs", cand_root=tmp_path / "candidates",
+            receipt_root=receipt_root, ledger_path=ledger_path, conn=conn,
+        )
+        _seed_processed_receipt(
+            index=1, rec_root=tmp_path / "recs", cand_root=tmp_path / "candidates",
+            receipt_root=receipt_root, ledger_path=ledger_path, conn=conn,
+        )
+        conn.execute("ALTER TABLE paper_trade_ledger RENAME TO original_ledger")
+        conn.execute("CREATE TABLE paper_trade_ledger AS SELECT * FROM original_ledger")
+        conn.execute("INSERT INTO paper_trade_ledger SELECT * FROM original_ledger WHERE fill_id = ?", (fill_id,))
+
+    raw = json.loads(first.read_text(encoding="utf-8"))
+    assert prod._validate_queue_receipt(first, raw) == "processed_ledger_readback_mismatch"
+    valid, issues, _, _ = prod._load_queue_receipts_with_historical_issues(receipt_root)
+    assert len(valid) == 1
+    assert issues == (f"{first.name}:processed_ledger_readback_mismatch",)
 
 
 def test_ledger_readback_session_invalidates_when_db_changes_mid_scan(tmp_path: Path) -> None:

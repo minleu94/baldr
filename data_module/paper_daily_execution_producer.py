@@ -20,7 +20,7 @@ snapshot。
 from __future__ import annotations
 
 from collections.abc import Callable, Iterator, Mapping, Sequence
-from contextlib import closing, contextmanager
+from contextlib import closing, contextmanager, nullcontext
 from dataclasses import asdict, dataclass
 from datetime import date, datetime, time, timedelta, timezone
 from decimal import Decimal, InvalidOperation, ROUND_FLOOR, ROUND_HALF_UP
@@ -1822,17 +1822,21 @@ class _LedgerReadbackSession:
         try:
             for offset in range(0, len(missing), _LEDGER_READBACK_BATCH_CHUNK_SIZE):
                 chunk = missing[offset : offset + _LEDGER_READBACK_BATCH_CHUNK_SIZE]
-                placeholders = ",".join("?" for _ in chunk)
+                placeholders = ",".join("(?)" for _ in chunk)
                 rows = connection.execute(
-                    "SELECT fill_id, order_id, portfolio_id, event_date, source_event_id, "
-                    "research_only, broker_order_allowed, auto_rebalance_allowed "
-                    "FROM paper_trade_ledger "
-                    f"WHERE fill_id IN ({placeholders})",
+                    f"WITH requested(fill_id) AS (VALUES {placeholders}) "
+                    "SELECT requested.fill_id AS requested_id, ledger.fill_id, ledger.order_id, "
+                    "ledger.portfolio_id, ledger.event_date, ledger.source_event_id, ledger.research_only, "
+                    "ledger.broker_order_allowed, ledger.auto_rebalance_allowed "
+                    "FROM requested JOIN paper_trade_ledger AS ledger "
+                    "ON ledger.fill_id = requested.fill_id",
                     tuple(chunk),
                 ).fetchall()
-                found: dict[str, dict[str, Any]] = {
-                    str(row["fill_id"]): dict(row) for row in rows
-                }
+                found: dict[str, dict[str, Any] | None] = {}
+                for row in rows:
+                    fill_id = str(row["requested_id"])
+                    # 同一成交鍵有多列時視為無效，保留原回讀的逐鍵唯一性。
+                    found[fill_id] = None if fill_id in found else dict(row)
                 for fid in chunk:
                     cache[fid] = found.get(fid)
         except (OSError, sqlite3.Error):
@@ -2561,18 +2565,16 @@ def _validate_missed_session_disposition(
             if ledger_session is not None
             else None
         )
-        if shared_conn is not None:
-            for table in ("paper_trade_ledger", "paper_trade_transitions", "paper_trade_daily_operations"):
-                count = shared_conn.execute(
-                    f'SELECT COUNT(*) FROM "{table}" WHERE event_date=? AND portfolio_id=?',
-                    (execution_day.isoformat(), value.get("portfolio_id")),
-                ).fetchone()[0]
-                if count != 0:
-                    return "missed_disposition_ledger_not_empty"
-        else:
-            with sqlite3.connect(resolved_ledger.as_uri() + "?mode=ro", uri=True) as connection:
+        connection_scope = (
+            nullcontext(shared_conn) if shared_conn is not None
+            else closing(sqlite3.connect(resolved_ledger.as_uri() + "?mode=ro", uri=True))
+        )
+        with connection_scope as connection:
+            if shared_conn is None:
                 connection.execute("PRAGMA query_only=ON")
-                connection.execute("BEGIN")
+            # 三張表以同一份 SQLite 快照判定，判定後立即釋放讀取交易。
+            connection.execute("BEGIN")
+            try:
                 for table in ("paper_trade_ledger", "paper_trade_transitions", "paper_trade_daily_operations"):
                     count = connection.execute(
                         f'SELECT COUNT(*) FROM "{table}" WHERE event_date=? AND portfolio_id=?',
@@ -2580,6 +2582,7 @@ def _validate_missed_session_disposition(
                     ).fetchone()[0]
                     if count != 0:
                         return "missed_disposition_ledger_not_empty"
+            finally:
                 connection.rollback()
     except (OSError, UnicodeError, json.JSONDecodeError, sqlite3.Error, ValueError, TypeError, PaperExecutionProducerError):
         return "missed_disposition_evidence_invalid"

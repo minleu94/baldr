@@ -921,7 +921,8 @@ class RecommendationDataFrameProvider:
 
         for stock_code in stock_codes:
             stock_df = data.iloc[stock_group_indices[stock_code]].copy()
-            if dates_monotonic:
+            # 舊排序對同日重複列的順序會影響日序特徵，僅在日期唯一時略過。
+            if dates_monotonic and stock_df["日期"].is_unique:
                 stock_df = stock_df.reset_index(drop=True)
             else:
                 stock_df = stock_df.sort_values("日期").reset_index(drop=True)

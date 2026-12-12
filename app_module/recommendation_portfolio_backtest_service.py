@@ -1,5 +1,6 @@
 from collections import defaultdict
 from collections.abc import Iterator, Mapping
+from dataclasses import dataclass
 from datetime import date
 from decimal import Decimal, ROUND_HALF_UP
 from typing import Any, Callable, Dict, List, cast
@@ -89,6 +90,23 @@ class _SessionRow(Mapping[str, Any]):
 
     def __contains__(self, key: object) -> bool:
         return key in self._positions
+
+
+@dataclass(frozen=True, slots=True)
+class _PreparedNextOpenContext:
+    """等權重基準回測共用的不可變市場切片與凍結推薦快照。"""
+
+    data: pd.DataFrame
+    start: pd.Timestamp
+    end: pd.Timestamp
+    rebalance_dates: frozenset[pd.Timestamp]
+    sessions: tuple[pd.Timestamp, ...]
+    day_starts: Any
+    day_stops: Any
+    history_stock_codes: frozenset[str]
+    history_stock_codes_exact_text: bool
+    session_days: tuple[dict[str, Any], ...] | None
+    frozen_snapshots: Mapping[str, RecommendationSnapshotDTO]
 
 
 def _row_observes_limit_lock(row: Any) -> bool:
@@ -577,6 +595,7 @@ class RecommendationPortfolioBacktestService:
          cost_policy_lot_type: str | None = None,
          include_benchmark: bool = True,
          parent_result_id: str | None = None,
+         _prepared_context: _PreparedNextOpenContext | None = None,
     ) -> RecommendationPortfolioBacktestResultDTO:
         """日序事件撮合；精確帳務直到 DTO 產出才轉展示型別。"""
         if parent_result_id is None:
@@ -642,36 +661,45 @@ class RecommendationPortfolioBacktestService:
                 instrument_type=normalized_policy_instrument_type,
             ) if cost_policy is not None else None,
         )
-        data = history.copy()
-        if not {"日期", "證券代號", "收盤價"}.issubset(data.columns):
-            raise ValueError("歷史資料缺少日期、證券代號或收盤價")
-        data["日期"] = parse_stock_dates(data["日期"])
-        if data["日期"].isna().any():
-            raise ValueError("歷史日期不可解析")
-        raw_history_stock_codes = data["證券代號"].tolist()
-        data["證券代號"] = data["證券代號"].astype(str)
-        start, end = pd.Timestamp(start_date), pd.Timestamp(end_date)
-        if end < start:
-            raise ValueError("end_date 不得早於 start_date")
-        in_scope_raw_stock_codes = [
-            raw_code
-            for raw_code, raw_date in zip(
-                raw_history_stock_codes, data["日期"].tolist()
+        if _prepared_context is not None:
+            data = _prepared_context.data
+            start = _prepared_context.start
+            end = _prepared_context.end
+            rebalance_dates = set(_prepared_context.rebalance_dates)
+            sessions = list(_prepared_context.sessions)
+            history_stock_codes = set(_prepared_context.history_stock_codes)
+            history_stock_codes_exact_text = _prepared_context.history_stock_codes_exact_text
+        else:
+            data = history.copy()
+            if not {"日期", "證券代號", "收盤價"}.issubset(data.columns):
+                raise ValueError("歷史資料缺少日期、證券代號或收盤價")
+            data["日期"] = parse_stock_dates(data["日期"])
+            if data["日期"].isna().any():
+                raise ValueError("歷史日期不可解析")
+            raw_history_stock_codes = data["證券代號"].tolist()
+            data["證券代號"] = data["證券代號"].astype(str)
+            start, end = pd.Timestamp(start_date), pd.Timestamp(end_date)
+            if end < start:
+                raise ValueError("end_date 不得早於 start_date")
+            in_scope_raw_stock_codes = [
+                raw_code
+                for raw_code, raw_date in zip(
+                    raw_history_stock_codes, data["日期"].tolist()
+                )
+                if raw_date <= end
+            ]
+            history_stock_codes_exact_text = bool(in_scope_raw_stock_codes) and all(
+                type(stock_code) is str
+                and bool(stock_code)
+                and stock_code == stock_code.strip()
+                for stock_code in in_scope_raw_stock_codes
             )
-            if raw_date <= end
-        ]
-        history_stock_codes_exact_text = bool(in_scope_raw_stock_codes) and all(
-            type(stock_code) is str
-            and bool(stock_code)
-            and stock_code == stock_code.strip()
-            for stock_code in in_scope_raw_stock_codes
-        )
-        data = data[data["日期"] <= end].sort_values(["日期", "證券代號"])
-        if data.duplicated(["日期", "證券代號"]).any():
-            raise ValueError("每檔股票每日只能有一筆市場資料")
-        rebalance_dates = set(self._get_rebalance_dates(data, start, end, rebalance_frequency))
-        sessions = sorted(data.loc[data["日期"] >= start, "日期"].unique())
-        history_stock_codes = set(data["證券代號"].tolist())
+            data = data[data["日期"] <= end].sort_values(["日期", "證券代號"])
+            if data.duplicated(["日期", "證券代號"]).any():
+                raise ValueError("每檔股票每日只能有一筆市場資料")
+            rebalance_dates = set(self._get_rebalance_dates(data, start, end, rebalance_frequency))
+            sessions = sorted(data.loc[data["日期"] >= start, "日期"].unique())
+            history_stock_codes = set(data["證券代號"].tolist())
         period_precision_observations: list[
             RecommendationPortfolioPeriodObservationV2
         ] = []
@@ -712,31 +740,47 @@ class RecommendationPortfolioBacktestService:
         )
 
         # 每個交易日的日線是連續切片，只在撮合當天建立列物件。
-        price_dates = pd.Index(data["日期"])
-        session_dates = pd.Index(sessions, dtype=price_dates.dtype)
-        day_starts = price_dates.searchsorted(session_dates, side="left")
-        day_stops = price_dates.searchsorted(session_dates, side="right")
+        if _prepared_context is not None:
+            day_starts = _prepared_context.day_starts
+            day_stops = _prepared_context.day_stops
+        else:
+            price_dates = pd.Index(data["日期"])
+            session_dates = pd.Index(sessions, dtype=price_dates.dtype)
+            day_starts = price_dates.searchsorted(session_dates, side="left")
+            day_stops = price_dates.searchsorted(session_dates, side="right")
         col_positions = {name: idx for idx, name in enumerate(data.columns)}
         code_idx = col_positions["證券代號"]
+        collect_session_days = bool(
+            _prepared_context is None
+            and include_benchmark
+            and allocation_method != "equal_weight"
+            and data.columns.is_unique
+        )
+        cached_session_days: list[dict[str, Any]] = []
         buy_rate = (to_decimal(fee_bps or 0) + to_decimal(slippage_bps or 0)) / Decimal("10000")
         stop_loss_threshold = -abs(to_decimal(stop_loss_pct)) if stop_loss_pct is not None else None
         take_profit_threshold = abs(to_decimal(take_profit_pct)) if take_profit_pct is not None else None
         holding_delta = pd.Timedelta(days=holding_days)
 
-        for raw_session, day_start, day_stop in zip(sessions, day_starts, day_stops):
+        for session_idx, (raw_session, day_start, day_stop) in enumerate(zip(sessions, day_starts, day_stops)):
             if check_cancel is not None and check_cancel():
                 cancelled = True
                 break
             session = pd.Timestamp(raw_session)
-            session_frame = data.iloc[day_start:day_stop]
             day: dict[str, Any]
-            if data.columns.is_unique:
-                day = {
-                    str(values[code_idx]): _SessionRow(values, col_positions)
-                    for values in session_frame.itertuples(index=False, name=None)
-                }
+            if _prepared_context is not None and _prepared_context.session_days is not None:
+                day = _prepared_context.session_days[session_idx]
             else:
-                day = {str(row["證券代號"]): row for _, row in session_frame.iterrows()}
+                session_frame = data.iloc[day_start:day_stop]
+                if data.columns.is_unique:
+                    day = {
+                        str(values[code_idx]): _SessionRow(values, col_positions)
+                        for values in session_frame.itertuples(index=False, name=None)
+                    }
+                    if collect_session_days:
+                        cached_session_days.append(day)
+                else:
+                    day = {str(row["證券代號"]): row for _, row in session_frame.iterrows()}
             # 每日先賣再買；只有實際賣出後的現金才能被當天新買單消費。
             ordered = sorted(pending.items(), key=lambda item: (item[1]["side"] != "sell", item[1]["rank"], item[0]))
             for code, order in ordered:
@@ -940,9 +984,30 @@ class RecommendationPortfolioBacktestService:
                     )
             curve_rows.append({"date": session.strftime("%Y-%m-%d"), "equity": float(final_equity), "cash": float(cash), "position_value": float(position_value)})  # numeric-boundary: dto
             if session in rebalance_dates:
-                snapshot = self.replay_service.run_snapshot(as_of_date=session.strftime("%Y-%m-%d"), profile_id=profile_id,
-                    config=dict(config), history=data, universe=None, top_n=top_n,
-                    parent_result_id=parent_result_id)
+                session_str = session.strftime("%Y-%m-%d")
+                if _prepared_context is not None:
+                    frozen_snapshot = _prepared_context.frozen_snapshots.get(session_str)
+                    if frozen_snapshot is not None:
+                        snapshot = frozen_snapshot
+                    else:
+                        snapshot = RecommendationSnapshotDTO(
+                            as_of_date=session_str,
+                            profile_id=profile_id,
+                            strategy_config=dict(config),
+                            regime=str(config.get("regime") or ""),
+                            recommendations=[],
+                            diagnostics=[],
+                        )
+                else:
+                    snapshot = self.replay_service.run_snapshot(
+                        as_of_date=session_str,
+                        profile_id=profile_id,
+                        config=dict(config),
+                        history=data,
+                        universe=None,
+                        top_n=top_n,
+                        parent_result_id=parent_result_id,
+                    )
                 snapshots.append(snapshot)
                 recs = snapshot.recommendations
                 scores = [max(to_decimal(rec.get("total_score", 0)), Decimal("0")) for rec in recs]
@@ -1093,17 +1158,49 @@ class RecommendationPortfolioBacktestService:
                 baseline_equity = final_equity
                 baseline_curve = curve_rows
             else:
-                frozen = {item.as_of_date: item.recommendations for item in snapshots}
-                baseline_service = RecommendationPortfolioBacktestService(lambda frame, *_: frozen.get(frame["日期"].max().strftime("%Y-%m-%d"), []))
-                baseline_result = baseline_service._run_next_open_portfolio(start_date=start_date, end_date=end_date,
-                    profile_id=profile_id, config=config, history=data, initial_capital=initial_capital,
-                    rebalance_frequency=rebalance_frequency, top_n=top_n, allocation_method="equal_weight", holding_days=holding_days,
-                    stop_loss_pct=stop_loss_pct, take_profit_pct=take_profit_pct, max_participation_rate=max_participation_rate,
-                    fee_bps=fee_bps, slippage_bps=slippage_bps, tax_bps=tax_bps, lot_size=lot_size,
+                prepared_baseline_context = _PreparedNextOpenContext(
+                    data=data,
+                    start=start,
+                    end=end,
+                    rebalance_dates=frozenset(rebalance_dates),
+                    sessions=tuple(pd.Timestamp(s) for s in sessions),
+                    day_starts=day_starts,
+                    day_stops=day_stops,
+                    history_stock_codes=frozenset(history_stock_codes),
+                    history_stock_codes_exact_text=history_stock_codes_exact_text,
+                    session_days=(
+                        tuple(cached_session_days)
+                        if collect_session_days and len(cached_session_days) == len(sessions)
+                        else None
+                    ),
+                    frozen_snapshots={item.as_of_date: item for item in snapshots},
+                )
+                baseline_result = self._run_next_open_portfolio(
+                    start_date=start_date,
+                    end_date=end_date,
+                    profile_id=profile_id,
+                    config=config,
+                    history=data,
+                    initial_capital=initial_capital,
+                    rebalance_frequency=rebalance_frequency,
+                    top_n=top_n,
+                    allocation_method="equal_weight",
+                    holding_days=holding_days,
+                    stop_loss_pct=stop_loss_pct,
+                    take_profit_pct=take_profit_pct,
+                    max_participation_rate=max_participation_rate,
+                    fee_bps=fee_bps,
+                    slippage_bps=slippage_bps,
+                    tax_bps=tax_bps,
+                    lot_size=lot_size,
                     cost_policy_id=cost_policy_id,
                     cost_policy_instrument_type=normalized_policy_instrument_type,
                     cost_policy_lot_type=normalized_policy_lot_type,
-                    check_cancel=None, include_benchmark=False)
+                    check_cancel=None,
+                    include_benchmark=False,
+                    parent_result_id=parent_result_id,
+                    _prepared_context=prepared_baseline_context,
+                )
                 baseline_equity = to_decimal(baseline_result.summary["ending_equity_cents"]) / 100
                 baseline_curve = baseline_result.equity_curve.to_dict("records")
             baseline_return = baseline_equity / capital - Decimal("1")

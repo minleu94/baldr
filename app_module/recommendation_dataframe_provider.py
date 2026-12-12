@@ -852,16 +852,41 @@ class RecommendationDataFrameProvider:
         ):
             raise ValueError("compatibility handoff sink 必須是新的空 list")
 
-        data = self._normalize_columns(as_of_data)
+        lookback_days = int(config.get("_portfolio_lookback_days", 80))
+        max_stocks = int(config.get("_portfolio_max_stocks", 200))
+        input_frame = as_of_data
+        pre_trimmed = False
+        dates_monotonic = False
+        if (
+            "日期" in input_frame.columns
+            and not input_frame.empty
+            and pd.api.types.is_datetime64_any_dtype(input_frame["日期"])
+            and getattr(input_frame["日期"].dtype, "tz", None) is None
+            and input_frame["日期"].is_monotonic_increasing
+            and not input_frame["日期"].hasnans
+        ):
+            dates_monotonic = True
+            if lookback_days > 0:
+                latest_date = input_frame["日期"].iloc[-1]
+                start_idx = int(
+                    input_frame["日期"].searchsorted(
+                        latest_date - pd.Timedelta(days=lookback_days),
+                        side="left",
+                    )
+                )
+                input_frame = input_frame.iloc[start_idx:]
+                pre_trimmed = True
+
+        data = self._normalize_columns(input_frame)
         if data.empty:
             return []
 
         stock_col = "證券代號"
-        lookback_days = int(config.get("_portfolio_lookback_days", 80))
-        max_stocks = int(config.get("_portfolio_max_stocks", 200))
-        latest_date = data["日期"].max()
-        if pd.notna(latest_date) and lookback_days > 0:
-            data = data[data["日期"] >= latest_date - pd.Timedelta(days=lookback_days)]
+        if not pre_trimmed:
+            latest_date = data["日期"].max()
+            if pd.notna(latest_date) and lookback_days > 0:
+                data = data[data["日期"] >= latest_date - pd.Timedelta(days=lookback_days)]
+            dates_monotonic = bool(data["日期"].is_monotonic_increasing)
         stock_codes = data[stock_col].dropna().astype(str).unique()[:max_stocks]
         stock_group_indices = (
             data.groupby(data[stock_col].astype(str), sort=False).indices
@@ -896,7 +921,10 @@ class RecommendationDataFrameProvider:
 
         for stock_code in stock_codes:
             stock_df = data.iloc[stock_group_indices[stock_code]].copy()
-            stock_df = stock_df.sort_values("日期").reset_index(drop=True)
+            if dates_monotonic:
+                stock_df = stock_df.reset_index(drop=True)
+            else:
+                stock_df = stock_df.sort_values("日期").reset_index(drop=True)
             history_preflight = evaluator.preflight_replay_history(len(stock_df))
             if (
                 history_preflight.disposition

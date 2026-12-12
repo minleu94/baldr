@@ -344,17 +344,21 @@ class RecommendationReplayService:
 
         as_of_ts = pd.to_datetime(as_of_date)
         date_series = history["日期"]
+        copied = False
         if pd.api.types.is_datetime64_any_dtype(date_series) and getattr(date_series.dtype, "tz", None) is None:
             if date_series.is_monotonic_increasing and not date_series.hasnans:
                 cut = int(date_series.searchsorted(as_of_ts, side="right"))
-                data = history.iloc[:cut].copy()
+                # 先以 view 切出截止點，避免在過濾或交給唯讀 built-in provider 前整段複製。
+                data = history.iloc[:cut]
             else:
-                data = history.loc[date_series.notna() & (date_series <= as_of_ts)].copy()
+                data = history.loc[date_series.notna() & (date_series <= as_of_ts)]
+                copied = True
         else:
             parsed_dates = parse_stock_dates(date_series)
             mask = parsed_dates.notna() & (parsed_dates <= as_of_ts)
             data = history.loc[mask].copy()
             data["日期"] = parsed_dates.loc[mask]
+            copied = True
 
         diagnostics = []
         if "available_date" in data:
@@ -366,12 +370,14 @@ class RecommendationReplayService:
             rejected = available.isna() | (available > as_of_ts)
             if rejected.any():
                 diagnostics.append(f"unavailable_rows_excluded:{int(rejected.sum())}")
-            data = data[~rejected]
+                data = data[~rejected]
+                copied = True
         if universe is not None:
             universe_set = {str(code) for code in universe}
             stock_col = "證券代號" if "證券代號" in data.columns else "股票代號"
             if stock_col in data.columns:
                 data = data[data[stock_col].astype(str).isin(universe_set)]
+                copied = True
             else:
                 diagnostics.append("missing_stock_code_column")
 
@@ -388,16 +394,18 @@ class RecommendationReplayService:
             )
             provider_rows = handoff.project_v1_rows()
         else:
+            # 外部／自訂 provider 可能就地修改傳入 DataFrame，保留隔離複本保護呼叫端 history。
+            provider_data = data if copied else data.copy()
             run_with_as_of = getattr(self.provider, "run_with_as_of", None)
             if _supports_explicit_as_of_call(self.provider) and callable(run_with_as_of):
                 provider_rows = run_with_as_of(
-                    data,
+                    provider_data,
                     provider_config,
                     top_n,
                     as_of_ts.date(),
                 )
             else:
-                provider_rows = self.provider(data, provider_config, top_n)
+                provider_rows = self.provider(provider_data, provider_config, top_n)
         recommendations = deepcopy(provider_rows[:top_n])
 
         snapshot = RecommendationSnapshotDTO(

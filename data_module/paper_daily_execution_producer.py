@@ -32,7 +32,7 @@ import re
 import sqlite3
 import tempfile
 from time import time_ns
-from typing import BinaryIO, TypeGuard
+from typing import Any, BinaryIO, TypeGuard
 from zoneinfo import ZoneInfo
 
 from app_module.execution_slippage_model import TaiwanStockTickSlippageModel
@@ -1736,6 +1736,166 @@ def _load_queue_receipts(
     return receipts, issues
 
 
+_LEDGER_READBACK_BATCH_CHUNK_SIZE = 400
+_QUEUE_RECEIPT_SCAN_BATCH_SIZE = 200
+
+
+class _LedgerReadbackSession:
+    """單次收據佇列掃描內共用的唯讀帳本連線與批次回讀快取。
+
+    只讀 ``PRAGMA query_only=ON`` 連線並追蹤檔案 stat 指紋與 SQLite
+    ``PRAGMA data_version``，掃描期間若任何其他連線寫入帳本（即使在同一毫秒、
+    檔案大小不變），快取也會立即失效並重讀最新資料。
+    """
+
+    def __init__(self) -> None:
+        self._connections: dict[Path, tuple[tuple[object, ...], int, sqlite3.Connection]] = {}
+        self._prefetched_rows: dict[Path, dict[str, dict[str, Any] | None]] = {}
+
+    @staticmethod
+    def _file_signature(resolved: Path) -> tuple[object, ...] | None:
+        try:
+            st = resolved.stat()
+        except OSError:
+            return None
+        wal_path = Path(f"{resolved}-wal")
+        try:
+            wal_st = wal_path.stat()
+            wal_sig: tuple[int, int] | None = (wal_st.st_mtime_ns, wal_st.st_size)
+        except OSError:
+            wal_sig = None
+        return (st.st_mtime_ns, st.st_size, st.st_ino, wal_sig)
+
+    def _invalidate(self, resolved: Path) -> None:
+        entry = self._connections.pop(resolved, None)
+        if entry is not None:
+            try:
+                entry[2].close()
+            except sqlite3.Error:
+                pass
+        self._prefetched_rows.pop(resolved, None)
+
+    def get_connection(self, resolved: Path) -> sqlite3.Connection | None:
+        if not resolved.is_file():
+            self._invalidate(resolved)
+            return None
+        signature = self._file_signature(resolved)
+        if signature is None:
+            self._invalidate(resolved)
+            return None
+        cached = self._connections.get(resolved)
+        if cached is not None and cached[0] == signature:
+            prev_version = cached[1]
+            connection = cached[2]
+            try:
+                curr_version = int(connection.execute("PRAGMA data_version").fetchone()[0])
+            except sqlite3.Error:
+                self._invalidate(resolved)
+            else:
+                if curr_version != prev_version:
+                    self._connections[resolved] = (signature, curr_version, connection)
+                    self._prefetched_rows[resolved] = {}
+                return connection
+        self._invalidate(resolved)
+        uri = f"file:{resolved.as_posix()}?mode=ro"
+        connection = sqlite3.connect(uri, uri=True)
+        connection.row_factory = sqlite3.Row
+        connection.execute("PRAGMA query_only=ON")
+        data_version = int(connection.execute("PRAGMA data_version").fetchone()[0])
+        self._connections[resolved] = (signature, data_version, connection)
+        self._prefetched_rows[resolved] = {}
+        return connection
+
+    def prefetch_fill_ids(self, resolved: Path, fill_ids: Sequence[str]) -> None:
+        if not fill_ids:
+            return
+        try:
+            connection = self.get_connection(resolved)
+        except (OSError, sqlite3.Error):
+            return
+        if connection is None:
+            return
+        cache = self._prefetched_rows.setdefault(resolved, {})
+        missing = list(dict.fromkeys(fid for fid in fill_ids if fid not in cache))
+        if not missing:
+            return
+        try:
+            for offset in range(0, len(missing), _LEDGER_READBACK_BATCH_CHUNK_SIZE):
+                chunk = missing[offset : offset + _LEDGER_READBACK_BATCH_CHUNK_SIZE]
+                placeholders = ",".join("?" for _ in chunk)
+                rows = connection.execute(
+                    "SELECT fill_id, order_id, portfolio_id, event_date, source_event_id, "
+                    "research_only, broker_order_allowed, auto_rebalance_allowed "
+                    "FROM paper_trade_ledger "
+                    f"WHERE fill_id IN ({placeholders})",
+                    tuple(chunk),
+                ).fetchall()
+                found: dict[str, dict[str, Any]] = {
+                    str(row["fill_id"]): dict(row) for row in rows
+                }
+                for fid in chunk:
+                    cache[fid] = found.get(fid)
+        except (OSError, sqlite3.Error):
+            self._invalidate(resolved)
+
+    def fetch_fill_rows(
+        self,
+        resolved: Path,
+        fill_ids: Sequence[str],
+    ) -> dict[str, Mapping[str, Any]] | None:
+        connection = self.get_connection(resolved)
+        if connection is None:
+            return None
+        cache = self._prefetched_rows.setdefault(resolved, {})
+        missing = [fid for fid in fill_ids if fid not in cache]
+        if missing:
+            self.prefetch_fill_ids(resolved, missing)
+            cache = self._prefetched_rows.get(resolved, {})
+        rows: dict[str, Mapping[str, Any]] = {}
+        for fid in fill_ids:
+            row = cache.get(fid)
+            if row is not None:
+                rows[fid] = row
+        return rows
+
+    def close(self) -> None:
+        for _, _, connection in self._connections.values():
+            try:
+                connection.close()
+            except sqlite3.Error:
+                pass
+        self._connections.clear()
+        self._prefetched_rows.clear()
+
+
+def _collect_processed_ledger_fill_ids(
+    batch_items: Sequence[tuple[Path, Mapping[object, object]]],
+) -> dict[Path, list[str]]:
+    """從單批已解析收據收集 processed 狀態需回讀的帳本與 fill_ids。"""
+    by_ledger: dict[Path, list[str]] = {}
+    for _, raw_value in batch_items:
+        if raw_value.get("queue_state") != "processed":
+            continue
+        ledger_value = raw_value.get("ledger")
+        if not isinstance(ledger_value, Mapping) or ledger_value.get("appended") is not True:
+            continue
+        path_value = ledger_value.get("path")
+        fill_ids_value = ledger_value.get("fill_ids")
+        if not isinstance(path_value, str) or not path_value.strip():
+            continue
+        if not isinstance(fill_ids_value, list) or not fill_ids_value:
+            continue
+        fill_ids = [item for item in fill_ids_value if isinstance(item, str) and item]
+        if len(fill_ids) != len(fill_ids_value):
+            continue
+        try:
+            resolved = Path(path_value).expanduser().resolve()
+        except OSError:
+            continue
+        by_ledger.setdefault(resolved, []).extend(fill_ids)
+    return by_ledger
+
+
 def _load_queue_receipts_with_historical_issues(
     receipt_root: Path | None,
 ) -> tuple[
@@ -1761,117 +1921,136 @@ def _load_queue_receipts_with_historical_issues(
     issues: list[str] = []
     recoverable_issues: list[_RecoverableQueueReceiptIssue] = []
     invalid_pending_issues: list[_InvalidPendingQueueReceiptIssue] = []
-    for path in sorted(resolved_root.glob("*.json")):
-        try:
-            raw_value = json.loads(path.read_text(encoding="utf-8"))
-        except (OSError, UnicodeError, json.JSONDecodeError) as error:
-            diagnostic = f"{path.name}:{type(error).__name__}:{str(error)[:160]}"
-            issues.append(diagnostic)
-            if path.name.startswith("paper_execution_"):
-                invalid_pending_issues.append(
-                    _invalid_pending_receipt_issue(path, None, diagnostic)
+    receipt_paths = sorted(resolved_root.glob("*.json"))
+    known_states = (
+        PAPER_EXECUTION_TERMINAL_QUEUE_STATES
+        | PAPER_EXECUTION_PENDING_QUEUE_STATES
+        | PAPER_EXECUTION_LEGACY_PENDING_QUEUE_STATES
+    )
+    ledger_session = _LedgerReadbackSession()
+    try:
+        for batch_start in range(0, len(receipt_paths), _QUEUE_RECEIPT_SCAN_BATCH_SIZE):
+            batch_paths = receipt_paths[batch_start : batch_start + _QUEUE_RECEIPT_SCAN_BATCH_SIZE]
+            parsed_batch: list[tuple[Path, Mapping[Any, Any]]] = []
+            for path in batch_paths:
+                try:
+                    raw_value = json.loads(path.read_text(encoding="utf-8"))
+                except (OSError, UnicodeError, json.JSONDecodeError) as error:
+                    diagnostic = f"{path.name}:{type(error).__name__}:{str(error)[:160]}"
+                    issues.append(diagnostic)
+                    if path.name.startswith("paper_execution_"):
+                        invalid_pending_issues.append(
+                            _invalid_pending_receipt_issue(path, None, diagnostic)
+                        )
+                    continue
+                if not isinstance(raw_value, Mapping):
+                    diagnostic = f"{path.name}:receipt must be a JSON object"
+                    issues.append(diagnostic)
+                    if path.name.startswith("paper_execution_"):
+                        invalid_pending_issues.append(
+                            _invalid_pending_receipt_issue(path, None, diagnostic)
+                        )
+                    continue
+                if raw_value.get("queue_state") not in known_states:
+                    continue
+                parsed_batch.append((path, raw_value))
+
+            for ledger_path, fill_ids in _collect_processed_ledger_fill_ids(parsed_batch).items():
+                ledger_session.prefetch_fill_ids(ledger_path, fill_ids)
+
+            for path, raw_value in parsed_batch:
+                state = raw_value.get("queue_state")
+                validation_error = _validate_queue_receipt(
+                    path,
+                    raw_value,
+                    ledger_session=ledger_session,
                 )
-            continue
-        if not isinstance(raw_value, Mapping):
-            diagnostic = f"{path.name}:receipt must be a JSON object"
-            issues.append(diagnostic)
-            if path.name.startswith("paper_execution_"):
-                invalid_pending_issues.append(
-                    _invalid_pending_receipt_issue(path, None, diagnostic)
+                if validation_error is not None:
+                    diagnostic = f"{path.name}:{validation_error}"
+                    issues.append(diagnostic)
+                    recoverable_issue = _recoverable_calendar_receipt_issue(
+                        path,
+                        raw_value,
+                        validation_error=validation_error,
+                        diagnostic=diagnostic,
+                    )
+                    if recoverable_issue is not None:
+                        recoverable_issues.append(recoverable_issue)
+                    elif state in (
+                        PAPER_EXECUTION_PENDING_QUEUE_STATES
+                        | PAPER_EXECUTION_LEGACY_PENDING_QUEUE_STATES
+                    ):
+                        invalid_pending_issues.append(
+                            _invalid_pending_receipt_issue(path, raw_value, diagnostic)
+                        )
+                    continue
+                source_hash = raw_value.get("source_file_hash")
+                source_result_id = raw_value.get("source_result_id")
+                portfolio_value = raw_value.get("portfolio_id", PAPER_PORTFOLIO_ID)
+                recorded_value = raw_value.get("recorded_at")
+                execution_value = raw_value.get("execution_date")
+                execution_date = (
+                    None
+                    if execution_value is None
+                    else _strict_date(execution_value, f"{path.name}.execution_date")
                 )
-            continue
-        state = raw_value.get("queue_state")
-        if state not in (
-            PAPER_EXECUTION_TERMINAL_QUEUE_STATES
-            | PAPER_EXECUTION_PENDING_QUEUE_STATES
-            | PAPER_EXECUTION_LEGACY_PENDING_QUEUE_STATES
-        ):
-            continue
-        validation_error = _validate_queue_receipt(path, raw_value)
-        if validation_error is not None:
-            diagnostic = f"{path.name}:{validation_error}"
-            issues.append(diagnostic)
-            recoverable_issue = _recoverable_calendar_receipt_issue(
-                path,
-                raw_value,
-                validation_error=validation_error,
-                diagnostic=diagnostic,
-            )
-            if recoverable_issue is not None:
-                recoverable_issues.append(recoverable_issue)
-            elif state in (
-                PAPER_EXECUTION_PENDING_QUEUE_STATES
-                | PAPER_EXECUTION_LEGACY_PENDING_QUEUE_STATES
-            ):
-                invalid_pending_issues.append(
-                    _invalid_pending_receipt_issue(path, raw_value, diagnostic)
+                if not isinstance(source_hash, str) or not isinstance(source_result_id, str):
+                    if source_hash is None and source_result_id is None:
+                        # 上方已驗證 source-less queue diagnostic 的 receipt/candidate；
+                        # 它不是待執行來源，不能永久自我衍生新的 queue blocker。
+                        continue
+                    # _validate_queue_receipt has already rejected this path.  Keep the
+                    # guard for type narrowing and future schema additions.
+                    issues.append(f"{path.name}:receipt source identity is invalid")
+                    continue
+                try:
+                    recorded_at = _aware_datetime(recorded_value, f"{path.name}.recorded_at")
+                except PaperExecutionProducerError as error:
+                    issues.append(f"{path.name}:receipt recorded_at is invalid:{error}")
+                    continue
+                result_value = raw_value.get("result")
+                recommendation_value = (
+                    result_value.get("recommendation")
+                    if isinstance(result_value, Mapping)
+                    else None
                 )
-            continue
-        source_hash = raw_value.get("source_file_hash")
-        source_result_id = raw_value.get("source_result_id")
-        portfolio_value = raw_value.get("portfolio_id", PAPER_PORTFOLIO_ID)
-        recorded_value = raw_value.get("recorded_at")
-        execution_value = raw_value.get("execution_date")
-        execution_date = (
-            None
-            if execution_value is None
-            else _strict_date(execution_value, f"{path.name}.execution_date")
-        )
-        if not isinstance(source_hash, str) or not isinstance(source_result_id, str):
-            if source_hash is None and source_result_id is None:
-                # 上方已驗證 source-less queue diagnostic 的 receipt/candidate；
-                # 它不是待執行來源，不能永久自我衍生新的 queue blocker。
-                continue
-            # _validate_queue_receipt has already rejected this path.  Keep the
-            # guard for type narrowing and future schema additions.
-            issues.append(f"{path.name}:receipt source identity is invalid")
-            continue
-        try:
-            recorded_at = _aware_datetime(recorded_value, f"{path.name}.recorded_at")
-        except PaperExecutionProducerError as error:
-            issues.append(f"{path.name}:receipt recorded_at is invalid:{error}")
-            continue
-        result_value = raw_value.get("result")
-        recommendation_value = (
-            result_value.get("recommendation")
-            if isinstance(result_value, Mapping)
-            else None
-        )
-        source_path = (
-            recommendation_value.get("path")
-            if isinstance(recommendation_value, Mapping)
-            else None
-        )
-        if not isinstance(source_path, str) or not source_path.strip():
-            diagnostic = f"{path.name}:receipt recommendation path is invalid"
-            issues.append(diagnostic)
-            if state in (
-                PAPER_EXECUTION_PENDING_QUEUE_STATES
-                | PAPER_EXECUTION_LEGACY_PENDING_QUEUE_STATES
-            ):
-                invalid_pending_issues.append(
-                    _invalid_pending_receipt_issue(path, raw_value, diagnostic)
+                source_path = (
+                    recommendation_value.get("path")
+                    if isinstance(recommendation_value, Mapping)
+                    else None
                 )
-            continue
-        valid.append(
-            _QueueReceipt(
-                path=path,
-                state=(
-                    "rejected"
-                    if _is_nonretryable_policy_rejection(raw_value)
-                    else "pending_execution"
-                    if state in PAPER_EXECUTION_LEGACY_PENDING_QUEUE_STATES
-                    else str(state)
-                ),
-                source_file_hash=source_hash,
-                source_result_id=source_result_id,
-                portfolio_id=str(portfolio_value),
-                execution_date=execution_date,
-                recorded_at=recorded_at,
-                receipt_content_hash=str(raw_value.get("content_sha256")),
-                source_path=source_path,
-            )
-        )
+                if not isinstance(source_path, str) or not source_path.strip():
+                    diagnostic = f"{path.name}:receipt recommendation path is invalid"
+                    issues.append(diagnostic)
+                    if state in (
+                        PAPER_EXECUTION_PENDING_QUEUE_STATES
+                        | PAPER_EXECUTION_LEGACY_PENDING_QUEUE_STATES
+                    ):
+                        invalid_pending_issues.append(
+                            _invalid_pending_receipt_issue(path, raw_value, diagnostic)
+                        )
+                    continue
+                valid.append(
+                    _QueueReceipt(
+                        path=path,
+                        state=(
+                            "rejected"
+                            if _is_nonretryable_policy_rejection(raw_value)
+                            else "pending_execution"
+                            if state in PAPER_EXECUTION_LEGACY_PENDING_QUEUE_STATES
+                            else str(state)
+                        ),
+                        source_file_hash=source_hash,
+                        source_result_id=source_result_id,
+                        portfolio_id=str(portfolio_value),
+                        execution_date=execution_date,
+                        recorded_at=recorded_at,
+                        receipt_content_hash=str(raw_value.get("content_sha256")),
+                        source_path=source_path,
+                    )
+                )
+    finally:
+        ledger_session.close()
     return tuple(valid), tuple(issues), tuple(recoverable_issues), tuple(
         invalid_pending_issues
     )
@@ -2086,6 +2265,8 @@ def _is_nonretryable_policy_rejection(value: Mapping[str, object]) -> bool:
 def _validate_queue_receipt(
     path: Path,
     value: Mapping[str, object],
+    *,
+    ledger_session: _LedgerReadbackSession | None = None,
 ) -> str | None:
     """驗證 receipt hash、source identity、日期與 ledger readback。
 
@@ -2252,7 +2433,7 @@ def _validate_queue_receipt(
     if result_value.get("decision_date") != recommendation_value.get("decision_date"):
         return "result_decision_date_mismatch"
     if state == "rejected" and result_value.get("status") == "missed_session_no_fill":
-        return _validate_missed_session_disposition(path, value)
+        return _validate_missed_session_disposition(path, value, ledger_session=ledger_session)
     if _is_nonretryable_policy_rejection(value):
         return _validate_required_candidate_hashes(value, result_value)
     if state == "superseded":
@@ -2319,12 +2500,18 @@ def _validate_queue_receipt(
         recommendation_content_hash=str(recommendation_content_hash),
         execution_date=str(execution_value),
         portfolio_id=str(portfolio_value),
+        ledger_session=ledger_session,
     ):
         return "processed_ledger_readback_mismatch"
     return None
 
 
-def _validate_missed_session_disposition(path: Path, value: Mapping[str, object]) -> str | None:
+def _validate_missed_session_disposition(
+    path: Path,
+    value: Mapping[str, object],
+    *,
+    ledger_session: _LedgerReadbackSession | None = None,
+) -> str | None:
     """驗證無成交結案：同來源舊 receipt、已過 session 與唯讀帳本均須一致。"""
     result = value.get("result")
     if not isinstance(result, Mapping):
@@ -2355,7 +2542,7 @@ def _validate_missed_session_disposition(path: Path, value: Mapping[str, object]
             return "missed_disposition_prior_invalid"
         if prior.get("queue_state") not in (PAPER_EXECUTION_PENDING_QUEUE_STATES | PAPER_EXECUTION_LEGACY_PENDING_QUEUE_STATES):
             return "missed_disposition_prior_not_pending"
-        if _validate_queue_receipt(prior_path, prior) is not None:
+        if _validate_queue_receipt(prior_path, prior, ledger_session=ledger_session) is not None:
             return "missed_disposition_prior_not_verified"
         for field in ("portfolio_id", "source_file_hash", "source_result_id", "decision_date", "execution_date"):
             if prior.get(field) != value.get(field):
@@ -2368,17 +2555,32 @@ def _validate_missed_session_disposition(path: Path, value: Mapping[str, object]
         ledger_path = path.parent.parent / "paper_trade_ledger.sqlite"
         if not ledger_path.is_file() or ledger_path.is_symlink():
             return "missed_disposition_ledger_missing"
-        with sqlite3.connect(ledger_path.resolve().as_uri() + "?mode=ro", uri=True) as connection:
-            connection.execute("PRAGMA query_only=ON")
-            connection.execute("BEGIN")
+        resolved_ledger = ledger_path.resolve()
+        shared_conn = (
+            ledger_session.get_connection(resolved_ledger)
+            if ledger_session is not None
+            else None
+        )
+        if shared_conn is not None:
             for table in ("paper_trade_ledger", "paper_trade_transitions", "paper_trade_daily_operations"):
-                count = connection.execute(
+                count = shared_conn.execute(
                     f'SELECT COUNT(*) FROM "{table}" WHERE event_date=? AND portfolio_id=?',
                     (execution_day.isoformat(), value.get("portfolio_id")),
                 ).fetchone()[0]
                 if count != 0:
                     return "missed_disposition_ledger_not_empty"
-            connection.rollback()
+        else:
+            with sqlite3.connect(resolved_ledger.as_uri() + "?mode=ro", uri=True) as connection:
+                connection.execute("PRAGMA query_only=ON")
+                connection.execute("BEGIN")
+                for table in ("paper_trade_ledger", "paper_trade_transitions", "paper_trade_daily_operations"):
+                    count = connection.execute(
+                        f'SELECT COUNT(*) FROM "{table}" WHERE event_date=? AND portfolio_id=?',
+                        (execution_day.isoformat(), value.get("portfolio_id")),
+                    ).fetchone()[0]
+                    if count != 0:
+                        return "missed_disposition_ledger_not_empty"
+                connection.rollback()
     except (OSError, UnicodeError, json.JSONDecodeError, sqlite3.Error, ValueError, TypeError, PaperExecutionProducerError):
         return "missed_disposition_evidence_invalid"
     return None
@@ -2655,6 +2857,7 @@ def _ledger_readback_matches(
     recommendation_content_hash: str,
     execution_date: str,
     portfolio_id: str,
+    ledger_session: _LedgerReadbackSession | None = None,
 ) -> bool:
     path_value = ledger.get("path")
     fill_ids_value = ledger.get("fill_ids")
@@ -2669,22 +2872,29 @@ def _ledger_readback_matches(
     if not resolved.is_file():
         return False
     connection: sqlite3.Connection | None = None
+    by_id: dict[str, Any]
     try:
-        uri = f"file:{resolved.as_posix()}?mode=ro"
-        connection = sqlite3.connect(uri, uri=True)
-        connection.row_factory = sqlite3.Row
-        connection.execute("PRAGMA query_only=ON")
-        placeholders = ",".join("?" for _ in fill_ids)
-        rows = connection.execute(
-            "SELECT fill_id, order_id, portfolio_id, event_date, source_event_id, "
-            "research_only, broker_order_allowed, auto_rebalance_allowed "
-            "FROM paper_trade_ledger "
-            f"WHERE fill_id IN ({placeholders})",
-            tuple(fill_ids),
-        ).fetchall()
-        if len(rows) != len(fill_ids):
-            return False
-        by_id = {str(row["fill_id"]): row for row in rows}
+        if ledger_session is not None:
+            fetched_rows = ledger_session.fetch_fill_rows(resolved, fill_ids)
+            if fetched_rows is None or len(fetched_rows) != len(fill_ids):
+                return False
+            by_id = fetched_rows
+        else:
+            uri = f"file:{resolved.as_posix()}?mode=ro"
+            connection = sqlite3.connect(uri, uri=True)
+            connection.row_factory = sqlite3.Row
+            connection.execute("PRAGMA query_only=ON")
+            placeholders = ",".join("?" for _ in fill_ids)
+            rows = connection.execute(
+                "SELECT fill_id, order_id, portfolio_id, event_date, source_event_id, "
+                "research_only, broker_order_allowed, auto_rebalance_allowed "
+                "FROM paper_trade_ledger "
+                f"WHERE fill_id IN ({placeholders})",
+                tuple(fill_ids),
+            ).fetchall()
+            if len(rows) != len(fill_ids):
+                return False
+            by_id = {str(row["fill_id"]): row for row in rows}
         expected_prefix = (
             f"paper-execution:{execution_date}:"
             f"{recommendation_content_hash.replace('sha256:', '')[:16]}:"

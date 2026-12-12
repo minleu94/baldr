@@ -2,7 +2,18 @@
 
 每日推薦排程以執行前固定的 Quick 上市、上櫃同日清冊界定候選母體，再按原上限執行推薦；postprocess 仍逐股及大盤重驗同次來源身份。當日清冊缺失或重複時拒絕，不從舊日行情推定當日來源。研究、PIT 與自然執行資格分開判讀；操作見[每日推薦](../../07_guides/manuals/RECOMMENDATION_AND_RESEARCH_LAB.md#每日推薦名單)。
 
-每日推薦學習由 `scripts/scheduled/run_daily_recommendation_learning.py` 協調。其 `recommendation_learning/capture_identity.py` 負責 Capture 身分、請求指紋與跨 Capture 比對，`natural_outcome_samples.py` 將已核驗的自然結果轉成研究樣本並判定重複或衝突。原入口保留舊匯入名稱，並在呼叫時傳入來源核驗與樣本截止檢查，沿用原收據、雜湊與 PIT 規則。模型學習與排程入口仍由原檔協調。
+每日推薦學習的 `main()`、CLI 參數、模型學習與頂層排程協調仍在 `scripts/scheduled/run_daily_recommendation_learning.py`。下列內部模組位於 `scripts/scheduled/recommendation_learning/`。
+
+| 模組 | 職責 |
+|---|---|
+| `capture_identity.py` | Capture 身分、請求指紋與跨 Capture 比對 |
+| `natural_outcome_samples.py` | 已核驗自然結果的樣本轉換、去重與衝突 |
+| `active_model_monitor.py` | 現行模型 Capture、成熟證據、訓練列與績效核驗 |
+| `natural_research.py` | Capture 保存與收集、自然研究樣本和證據的讀取 |
+| `cost_scenario_custody.py` | 既有成本情境、候選封存與互斥條件 |
+| `source_binding.py` | 來源契約、同次保存快照與進場價證據 |
+
+原入口保留既有匯入名稱與函式簽章，在呼叫時把目前的核驗依賴傳入各模組。收據、雜湊及 PIT 規則沿用原契約。
 
 保存個股報告的基本面及籌碼頁只消費保存投影，月營收、季報、法人、信用、集保與分點不沿即時歷史 reader 補入。一般報告的候補讀取使用報告 `as_of`。月營收視圖逐期保留來源、版本、品質和期間口徑；只有兩期具備相容證據才以 Decimal 計算增率。
 

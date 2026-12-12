@@ -2,6 +2,8 @@
 
 每日推薦排程以執行前固定的 Quick 上市、上櫃同日清冊界定候選母體，再按原上限執行推薦；postprocess 仍逐股及大盤重驗同次來源身份。當日清冊缺失或重複時拒絕，不從舊日行情推定當日來源。研究、PIT 與自然執行資格分開判讀；操作見[每日推薦](../../07_guides/manuals/RECOMMENDATION_AND_RESEARCH_LAB.md#每日推薦名單)。
 
+每日推薦學習由 `scripts/scheduled/run_daily_recommendation_learning.py` 協調。其 `recommendation_learning/capture_identity.py` 負責 Capture 身分、請求指紋與跨 Capture 比對，`natural_outcome_samples.py` 將已核驗的自然結果轉成研究樣本並判定重複或衝突。原入口保留舊匯入名稱，並在呼叫時傳入來源核驗與樣本截止檢查，沿用原收據、雜湊與 PIT 規則。模型學習與排程入口仍由原檔協調。
+
 保存個股報告的基本面及籌碼頁只消費保存投影，月營收、季報、法人、信用、集保與分點不沿即時歷史 reader 補入。一般報告的候補讀取使用報告 `as_of`。月營收視圖逐期保留來源、版本、品質和期間口徑；只有兩期具備相容證據才以 Decimal 計算增率。
 
 個股報告在同一次讀取內共用唯讀 SQLite 連線及已解碼的快照。採用每日特徵前，對同一 pin 重驗 manifest、逐股原件雜湊及行情／指標輸入指紋。Current-Restated ML 查詢先核對登錄與候選中繼資料，再從最新候選開始核驗行情投影和模型 bundle，依既有條件退回已核驗的較早候選。

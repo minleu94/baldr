@@ -257,6 +257,16 @@ from data_module.ml_research_output_boundary import (  # noqa: E402
 )
 
 
+from scripts.scheduled.recommendation_learning import (  # noqa: E402
+    capture_identity as _capture_identity,
+    natural_outcome_samples as _natural_outcome_samples,
+)
+from scripts.scheduled.recommendation_learning.capture_identity import (  # noqa: E402
+    _capture_scope_token as _capture_scope_token,
+    _capture_row_identity as _capture_row_identity,
+    _capture_source_identity as _capture_source_identity,
+)
+
 TAIPEI = ZoneInfo("Asia/Taipei")
 _MAX_SNAPSHOT_INVOCATION_STDOUT_BYTES = 8 * 1024 * 1024
 _SNAPSHOT_INVOCATION_STDOUT_NAME = "recommendation_snapshot.stdout.bin"
@@ -6029,6 +6039,7 @@ def _assert_current_capture_precedes_same_day_close(capture: Mapping[str, Any]) 
     require_current_observed_causal_entry(capture)
 
 
+# 由入口在呼叫時轉交依賴，保留原匯入名稱和 monkeypatch 位置。
 def _current_observed_outcome_samples(
     *,
     capture: Mapping[str, Any],
@@ -6038,242 +6049,20 @@ def _current_observed_outcome_samples(
 ) -> tuple[RecommendationCalibrationSample, ...]:
     """Convert only independently verified mature current-observed rows to research samples."""
 
-    if (
-        outcome.get("verification_status") != "verified"
-        or outcome.get("status") not in {"matured", "partial"}
-        or outcome.get("current_restated") is not True
-        or outcome.get("historical_pit_eligible") is not False
-        or outcome.get("formal_training_allowed") is not False
-        or outcome.get("research_only") is not True
-        or outcome.get("natural_outcome_only") is not True
-        or outcome.get("promotion_credit_created") is not False
-        or outcome.get("historical_replay_is_natural_evidence") is not False
-        or outcome.get("capture_id") != capture.get("capture_id")
-        or outcome.get("capture_sha256") != capture.get("capture_sha256")
-    ):
-        raise ValueError("current-observed outcome/capture identity or qualification differs")
-    _assert_current_capture_precedes_same_day_close(capture)
-    raw_outcomes = outcome.get("outcomes")
-    capture_rows_raw = capture.get("rows")
-    if not isinstance(raw_outcomes, list) or not isinstance(capture_rows_raw, list):
-        raise ValueError("current-observed outcome or capture rows are malformed")
-    if type(outcome.get("matured_sample_count")) is not int or outcome["matured_sample_count"] != len(raw_outcomes):
-        raise ValueError("current-observed matured row count differs from verified rows")
-    rows_by_id = {
-        str(row.get("row_id") or ""): row
-        for row in capture_rows_raw
-        if isinstance(row, Mapping) and str(row.get("row_id") or "")
-    }
-    if len(rows_by_id) != len(capture_rows_raw):
-        raise ValueError("current-observed capture has duplicate or missing row identities")
-    fixed_cost = capture.get("fixed_round_trip_cost_bp")
-    if fixed_cost is not None and (type(fixed_cost) is not int or fixed_cost < 0):
-        raise ValueError("current-observed capture fixed cost is invalid")
-    scenario_value = capture.get("cost_scenario")
-    if not isinstance(scenario_value, Mapping):
-        raise ValueError("current-observed capture cost scenario metadata is missing")
-    scenario = normalize_cost_scenario(
-        scenario_value,
-        fixed_round_trip_cost_bp=fixed_cost,
+    return _natural_outcome_samples._current_observed_outcome_samples(
+        capture=capture, outcome=outcome, training_as_of=training_as_of, feature_count=feature_count,
+        _assert_current_capture_precedes_same_day_close=_assert_current_capture_precedes_same_day_close,
+        normalize_cost_scenario=normalize_cost_scenario,
+        date=date,
+        datetime=datetime,
+        TAIPEI=TAIPEI,
+        Decimal=Decimal,
+        InvalidOperation=InvalidOperation,
+        RecommendationCalibrationSample=RecommendationCalibrationSample,
+        NULL_BENCHMARK_PROBABILITY_BP=NULL_BENCHMARK_PROBABILITY_BP,
+        NULL_BENCHMARK_BASELINE_ID=NULL_BENCHMARK_BASELINE_ID,
+        replace=replace,
     )
-    if (
-        capture.get("cost_status") != "verified"
-        or capture.get("cost_scenario_id") != scenario.scenario_id
-        or capture.get("cost_scenario_version") != scenario.scenario_version
-        or capture.get("cost_scenario_hash") != scenario.scenario_hash
-        or capture.get("cost_basis") != scenario.cost_basis
-    ):
-        raise ValueError("current-observed capture cost scenario identity differs")
-
-    samples: list[RecommendationCalibrationSample] = []
-    seen: set[tuple[str, str, str]] = set()
-    for raw_row in raw_outcomes:
-        if not isinstance(raw_row, Mapping):
-            raise ValueError("current-observed mature row is not an object")
-        row = dict(raw_row)
-        capture_row_id = row.get("capture_row_id")
-        capture_row = rows_by_id.get(str(capture_row_id or ""))
-        if capture_row is None:
-            raise ValueError("current-observed mature row has no exact capture feature row")
-        symbol = row.get("symbol")
-        decision_text = row.get("capture_decision_date")
-        feature_as_of = row.get("feature_as_of_date")
-        feature_available = row.get("feature_available_date")
-        label_end = row.get("label_end_date")
-        label_available = row.get("label_available_date")
-        values = row.get("feature_values")
-        stock_return = row.get("stock_return_bp")
-        benchmark_return = row.get("benchmark_return_bp")
-        upside_label = row.get("upside_label")
-        if (
-            not isinstance(symbol, str)
-            or not symbol.strip()
-            or decision_text != capture.get("decision_date")
-            or decision_text != capture_row.get("decision_date")
-            or feature_as_of != capture_row.get("feature_as_of_date")
-            or feature_available != capture_row.get("feature_available_date")
-            or row.get("feature_row_sha256") != capture_row.get("feature_row_sha256")
-            or values != capture_row.get("feature_values")
-            or not isinstance(values, list)
-            or len(values) != feature_count
-            or any(value is not None and type(value) is not int for value in values)
-            or type(stock_return) is not int
-            or type(benchmark_return) is not int
-            or type(upside_label) is not int
-            or upside_label not in (0, 1)
-            or upside_label != int(stock_return > 0)
-            or type(decision_text) is not str
-            or type(feature_as_of) is not str
-            or type(feature_available) is not str
-            or type(label_end) is not str
-            or type(label_available) is not str
-            or row.get("source_available_at") is not None
-            or row.get("current_restated") is not True
-            or row.get("historical_pit_eligible") is not False
-            or row.get("formal_training_allowed") is not False
-            or row.get("research_only") is not True
-            or row.get("cost_scenario_hash") != scenario.scenario_hash
-            or row.get("cost_scenario_id") != scenario.scenario_id
-            or row.get("cost_scenario_version") != scenario.scenario_version
-            or row.get("cost_basis") != scenario.cost_basis
-        ):
-            raise ValueError("current-observed mature row differs from its frozen capture identity")
-        decision_day = date.fromisoformat(decision_text)
-        feature_day = date.fromisoformat(feature_as_of)
-        feature_available_day = date.fromisoformat(feature_available)
-        label_end_day = date.fromisoformat(label_end)
-        label_available_day = date.fromisoformat(label_available)
-        if (
-            feature_day >= decision_day
-            or feature_available_day > decision_day
-            or label_end_day < decision_day
-            or label_available_day < label_end_day
-            or label_available_day > training_as_of
-        ):
-            raise ValueError("current-observed mature row violates feature or label cutoff")
-        observed_at_value = row.get("label_observed_at")
-        if type(observed_at_value) is not str or not observed_at_value.strip():
-            raise ValueError("current-observed label observation clock is missing")
-        try:
-            observed_at = datetime.fromisoformat(observed_at_value.replace("Z", "+00:00"))
-        except ValueError as exc:
-            raise ValueError("current-observed label observation clock is invalid") from exc
-        if observed_at.tzinfo is None or observed_at.utcoffset() is None:
-            raise ValueError("current-observed label observation clock must be aware")
-        if observed_at.astimezone(TAIPEI).date() != label_available_day:
-            raise ValueError("current-observed label date differs from its local observation clock")
-
-        estimated_cost_values: dict[str, str | int | None] = {}
-        estimated_cost_bp = row.get("estimated_round_trip_cost_bp")
-        if estimated_cost_bp is not None and (type(estimated_cost_bp) is not int or estimated_cost_bp < 0):
-            raise ValueError("current-observed estimated round-trip cost bp is invalid")
-        for field_name in (
-            "estimated_buy_cost_twd",
-            "estimated_sell_cost_twd",
-            "estimated_round_trip_cost_twd",
-            "gross_buy_amount_twd",
-            "gross_sell_amount_twd",
-            "net_profit_twd",
-        ):
-            raw_value = row.get(field_name)
-            if raw_value is not None:
-                if type(raw_value) is not str or not raw_value.strip():
-                    raise ValueError(f"current-observed {field_name} must be exact decimal text or null")
-                try:
-                    parsed_value = Decimal(raw_value)
-                except InvalidOperation as exc:
-                    raise ValueError(f"current-observed {field_name} is not decimal text") from exc
-                if not parsed_value.is_finite():
-                    raise ValueError(f"current-observed {field_name} must be finite")
-                if field_name != "net_profit_twd" and parsed_value < 0:
-                    raise ValueError(f"current-observed {field_name} cannot be negative")
-                estimated_cost_values[field_name] = raw_value
-            else:
-                estimated_cost_values[field_name] = None
-        if scenario.is_estimated:
-            cost_estimate_status = row.get("cost_estimate_status")
-            if cost_estimate_status not in {"estimated", "unavailable"}:
-                raise ValueError("current-observed estimated cost status is missing or unsupported")
-
-        identity = (symbol, decision_text, scenario.scenario_hash)
-        if identity in seen:
-            raise ValueError("current-observed outcome contains duplicate symbol/date/cost rows")
-        seen.add(identity)
-        row_id = f"current-observed-natural:{capture.get('capture_id')}:{capture_row_id}"
-        sample = RecommendationCalibrationSample.from_forward_return(
-            row_id=row_id,
-            symbol=symbol,
-            decision_date=decision_text,
-            feature_as_of_date=feature_as_of,
-            feature_available_date=feature_available,
-            label_end_date=label_end,
-            label_available_date=label_available,
-            feature_values=tuple(values),
-            stock_return_bp=stock_return,
-            benchmark_return_bp=benchmark_return,
-            fixed_round_trip_cost_bp=None if scenario.is_estimated else fixed_cost,
-            observed_liquidity_cost_bp=None,
-            rule_probability_bp=NULL_BENCHMARK_PROBABILITY_BP,
-            rule_baseline_id=NULL_BENCHMARK_BASELINE_ID,
-            source_quality="current_observed_natural_research",
-            cost_scenario=scenario if scenario.is_estimated else None,
-            cost_estimate=(
-                {
-                    **estimated_cost_values,
-                    "estimated_round_trip_cost_bp": estimated_cost_bp,
-                    "market_replay_date": decision_text,
-                }
-                if scenario.is_estimated
-                else None
-            ),
-            estimated_round_trip_cost_bp=(estimated_cost_bp if scenario.is_estimated else None),
-            estimated_round_trip_cost_twd=(
-                cast(str | None, estimated_cost_values["estimated_round_trip_cost_twd"])
-                if scenario.is_estimated
-                else None
-            ),
-            estimated_buy_cost_twd=(
-                cast(str | None, estimated_cost_values["estimated_buy_cost_twd"])
-                if scenario.is_estimated
-                else None
-            ),
-            estimated_sell_cost_twd=(
-                cast(str | None, estimated_cost_values["estimated_sell_cost_twd"])
-                if scenario.is_estimated
-                else None
-            ),
-            net_profit_twd=(
-                cast(str | None, estimated_cost_values["net_profit_twd"])
-                if scenario.is_estimated
-                else None
-            ),
-            market_replay_date=decision_text if scenario.is_estimated else None,
-        )
-        # This bootstrap lane has no model prediction for either target.  The
-        # verified outcome receipt may retain a legitimate fee/tax-derived
-        # after-cost label, but the calibration sample is deliberately limited
-        # to the gross-upside label and named null benchmark baseline.  Clear
-        # the factory's compatibility baseline when it inferred one from the
-        # after-cost label; never let that baseline masquerade as a forecast.
-        if (
-            sample.after_cost_profit_label is not None
-            or sample.rule_after_cost_probability_bp is not None
-            or sample.rule_after_cost_baseline_id is not None
-        ):
-            sample = replace(
-                sample,
-                after_cost_profit_label=None,
-                rule_after_cost_probability_bp=None,
-                rule_after_cost_baseline_id=None,
-            )
-        if (
-            sample.rule_after_cost_probability_bp is not None
-            or sample.rule_after_cost_baseline_id is not None
-            or sample.after_cost_profit_label is not None
-        ):
-            raise ValueError("current-observed no-model sample contains an after-cost prediction")
-        samples.append(sample)
-    return tuple(samples)
 
 
 def _deduplicate_current_observed_samples(
@@ -6281,31 +6070,10 @@ def _deduplicate_current_observed_samples(
 ) -> tuple[RecommendationCalibrationSample, ...]:
     """Reuse identical verified captures, but block any source or label conflict."""
 
-    unique_samples: dict[
-        tuple[str, str, str], tuple[RecommendationCalibrationSample, str]
-    ] = {}
-    for sample, semantic_hash in samples:
-        if not _is_sha256_text(semantic_hash):
-            raise ValueError("current-observed semantic identity hash is invalid")
-        key = (sample.symbol, sample.decision_date, sample.cost_scenario_hash)
-        prior = unique_samples.get(key)
-        if prior is not None and (
-            prior[1] != semantic_hash
-            or replace(prior[0], row_id="semantic-identity-comparison")
-            != replace(sample, row_id="semantic-identity-comparison")
-        ):
-            raise ValueError("conflicting immutable current-observed rows")
-        if prior is None:
-            stable_row_id = (
-                "current-observed-natural-semantic:"
-                f"{semantic_hash.removeprefix('sha256:')[:32]}"
-            )
-            unique_samples[key] = (replace(sample, row_id=stable_row_id), semantic_hash)
-    return tuple(
-        sorted(
-            (item[0] for item in unique_samples.values()),
-            key=lambda row: (row.decision_date, row.symbol, row.row_id),
-        )
+    return _natural_outcome_samples._deduplicate_current_observed_samples(
+        samples,
+        _is_sha256_text=_is_sha256_text,
+        replace=replace,
     )
 
 
@@ -6976,65 +6744,12 @@ def _verified_current_capture_session_proof(
     )
 
 
-def _capture_scope_token(scope: str | None, symbols: tuple[str, ...]) -> str:
-    """Return a stable, filesystem-safe scope for immutable daily captures."""
-
-    raw = str(scope or "").strip()
-    if not raw:
-        raw = "explicit-" + hashlib.sha256(
-            json.dumps(sorted(set(symbols)), ensure_ascii=False, separators=(",", ":")).encode("utf-8")
-        ).hexdigest()[:24]
-    safe = "".join(
-        character if character.isalnum() or character in "._-" else "_"
-        for character in raw
-    )
-    return safe[:120] or "unspecified"
-
-
-def _capture_row_identity(row: Mapping[str, Any]) -> dict[str, Any]:
-    """Identity of a point-in-time feature row, excluding model outputs."""
-
-    return {
-        "symbol": str(row.get("symbol") or "").strip(),
-        "decision_date": str(row.get("decision_date") or "")[:10],
-        "feature_as_of_date": str(row.get("feature_as_of_date") or "")[:10],
-        "feature_available_date": str(row.get("feature_available_date") or "")[:10],
-        "feature_values": list(row.get("feature_values") or []),
-    }
-
-
+# 跨 Capture 呼叫沿用此入口目前綁定的身分及核驗函式。
 def _capture_input_identity(item: RecommendationPredictionCaptureInput) -> dict[str, Any]:
-    return _capture_row_identity(
-        {
-            "symbol": item.symbol,
-            "decision_date": item.decision_date,
-            "feature_as_of_date": item.feature_as_of_date,
-            "feature_available_date": item.feature_available_date,
-            "feature_values": list(item.feature_values),
-        }
+    return _capture_identity._capture_input_identity(
+        item,
+        _capture_row_identity=_capture_row_identity,
     )
-
-
-def _capture_source_identity(binding: Mapping[str, Any] | None) -> dict[str, Any] | None:
-    if not isinstance(binding, Mapping):
-        return None
-    return {
-        "decision_date": str(binding.get("decision_date") or "")[:10],
-        "symbols": sorted(
-            str(item).strip()
-            for item in binding.get("symbols", [])
-            if str(item).strip()
-        ),
-        "contract_path": str(binding.get("contract_path") or ""),
-        "contract_file_sha256": str(binding.get("contract_file_sha256") or ""),
-        "contract_content_sha256": str(binding.get("contract_content_sha256") or ""),
-        "feature_snapshot_content_sha256": str(
-            binding.get("feature_snapshot_content_sha256") or ""
-        ),
-        "price_up_prospective_status": str(
-            binding.get("price_up_prospective_status") or ""
-        ),
-    }
 
 
 def _capture_request_fingerprint(
@@ -7044,30 +6759,12 @@ def _capture_request_fingerprint(
     inputs: tuple[RecommendationPredictionCaptureInput, ...],
     source_contract_binding: Mapping[str, Any] | None,
 ) -> str:
-    body = {
-        "candidate_id": str(candidate_metadata.get("candidate_id") or ""),
-        "candidate_freeze_hash": str(candidate_metadata.get("candidate_freeze_hash") or ""),
-        "candidate_manifest_hash": str(candidate_metadata.get("manifest_hash") or ""),
-        "candidate_artifact_hash": str(candidate_metadata.get("artifact_hash") or ""),
-        "dataset_hash": str(candidate_metadata.get("dataset_hash") or ""),
-        "capture_as_of_date": str(decision_date)[:10],
-        "rows": sorted(
-            (_capture_input_identity(item) for item in inputs),
-            key=lambda row: row["symbol"],
-        ),
-        "source_contract": _capture_source_identity(source_contract_binding),
-    }
-    candidate_cost_basis = str(candidate_metadata.get("cost_basis") or "")
-    declared_cost_scenario_hash = str(candidate_metadata.get("cost_scenario_hash") or "")
-    if candidate_cost_basis == "estimated_research_only" and declared_cost_scenario_hash:
-        # The request identity is scenario-scoped for the new lane.  Legacy
-        # captures intentionally keep the historical fingerprint body.
-        body["cost_scenario_hash"] = declared_cost_scenario_hash
-    return "sha256:" + hashlib.sha256(
-        json.dumps(body, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode(
-            "utf-8"
-        )
-    ).hexdigest()
+    return _capture_identity._capture_request_fingerprint(
+        candidate_metadata=candidate_metadata, decision_date=decision_date, inputs=inputs,
+        source_contract_binding=source_contract_binding,
+        _capture_input_identity=_capture_input_identity,
+        _capture_source_identity=_capture_source_identity,
+    )
 
 
 def _read_verified_candidate_capture(
@@ -7076,16 +6773,12 @@ def _read_verified_candidate_capture(
     in_scope: Callable[[Mapping[str, Any]], bool] | None = None,
 ) -> tuple[dict[str, Any] | None, str | None]:
     """用本地內容排除無關檔案，保留項目須通過完整核驗才回傳。"""
-    try:
-        payload = json.loads(path.read_text(encoding="utf-8"))
-        if not isinstance(payload, dict):
-            raise ValueError("capture is not an object")
-        if in_scope is not None and not in_scope(payload):
-            return None, None
-        _verify_capture_payload(payload, source_binding_verifier=verify_saved_scheduled_snapshot_source_binding)
-        return payload, None
-    except (OSError, UnicodeError, json.JSONDecodeError, TypeError, ValueError) as exc:
-        return None, f"{type(exc).__name__}:{exc}"
+
+    return _capture_identity._read_verified_candidate_capture(
+        path, in_scope=in_scope,
+        _verify_capture_payload=_verify_capture_payload,
+        verify_saved_scheduled_snapshot_source_binding=verify_saved_scheduled_snapshot_source_binding,
+    )
 
 
 def _capture_matches_request(
@@ -7097,39 +6790,12 @@ def _capture_matches_request(
     inputs: tuple[RecommendationPredictionCaptureInput, ...],
     source_contract_binding: Mapping[str, Any] | None,
 ) -> bool:
-    expected_by_symbol = {
-        str(item.symbol).strip(): _capture_input_identity(item)
-        for item in inputs
-    }
-    actual_rows = [row for row in payload.get("rows", []) if isinstance(row, Mapping)]
-    actual_by_symbol = {
-        str(row.get("symbol") or "").strip(): row for row in actual_rows
-    }
-    if str(payload.get("candidate_id") or "") != str(candidate_metadata.get("candidate_id") or ""):
-        return False
-    if str(payload.get("candidate_freeze_hash") or "") != str(
-        candidate_metadata.get("candidate_freeze_hash") or ""
-    ):
-        return False
-    if Path(str(payload.get("candidate_root") or "")).resolve() != candidate_root.resolve():
-        return False
-    candidate_cost_basis = str(candidate_metadata.get("cost_basis") or "")
-    candidate_cost_scenario_hash = str(candidate_metadata.get("cost_scenario_hash") or "")
-    payload_cost_scenario_hash = str(payload.get("cost_scenario_hash") or "")
-    if candidate_cost_basis == "estimated_research_only" or payload_cost_scenario_hash:
-        if not candidate_cost_scenario_hash or payload_cost_scenario_hash != candidate_cost_scenario_hash:
-            return False
-    if str(payload.get("capture_as_of_date") or "")[:10] != str(decision_date)[:10]:
-        return False
-    if set(actual_by_symbol) != set(expected_by_symbol):
-        return False
-    if any(
-        _capture_row_identity(row) != expected_by_symbol[symbol]
-        for symbol, row in actual_by_symbol.items()
-    ):
-        return False
-    return _capture_source_identity(payload.get("source_contract_binding")) == _capture_source_identity(
-        source_contract_binding
+    return _capture_identity._capture_matches_request(
+        payload, candidate_metadata=candidate_metadata, candidate_root=candidate_root,
+        decision_date=decision_date, inputs=inputs, source_contract_binding=source_contract_binding,
+        _capture_input_identity=_capture_input_identity,
+        _capture_row_identity=_capture_row_identity,
+        _capture_source_identity=_capture_source_identity,
     )
 
 
@@ -7145,68 +6811,15 @@ def _scan_cross_capture_identity(
 ) -> dict[str, Any]:
     """Audit same-day rows before writing a new immutable scope capture."""
 
-    expected_by_symbol = {
-        str(item.symbol).strip(): _capture_input_identity(item)
-        for item in inputs
-    }
-    requested_day = str(decision_date)[:10]
-
-    def in_scope(payload: Mapping[str, Any]) -> bool:
-        if str(payload.get("candidate_id") or "") != candidate_id:
-            return False
-        if str(payload.get("capture_as_of_date") or "")[:10] != requested_day:
-            return False
-        if cost_scenario_hash and str(
-            payload.get("cost_scenario_hash") or payload.get("scenario_hash") or ""
-        ) != cost_scenario_hash:
-            return False
-        rows = payload.get("rows")
-        return isinstance(rows, list) and any(
-            isinstance(row, Mapping)
-            and str(row.get("symbol") or "").strip() in expected_by_symbol
-            for row in rows
-        )
-
-    exact_symbols: set[str] = set()
-    source_conflicts: set[str] = set()
-    feature_conflicts: set[str] = set()
-    source_paths: set[str] = set()
-    requested_source_identity: dict[str, Any] | None = None
-    requested_source_checked = False
-    paths = sorted(capture_root.rglob("*.json")) if capture_root.is_dir() else ()
-    for path in paths:
-        if path.resolve() == destination.resolve():
-            continue
-        payload, _ = _read_verified_candidate_capture(path, in_scope=in_scope)
-        if payload is None:
-            continue
-        matching_features: set[str] = set()
-        for row in payload.get("rows", []):
-            if not isinstance(row, Mapping):
-                continue
-            symbol = str(row.get("symbol") or "").strip()
-            if symbol not in expected_by_symbol:
-                continue
-            source_paths.add(str(path.resolve()))
-            if _capture_row_identity(row) != expected_by_symbol[symbol]:
-                feature_conflicts.add(symbol)
-            else:
-                matching_features.add(symbol)
-        if not matching_features:
-            continue
-        if not requested_source_checked:
-            requested_source_identity = _capture_source_identity(source_contract_binding)
-            requested_source_checked = True
-        if _capture_source_identity(payload.get("source_contract_binding")) == requested_source_identity:
-            exact_symbols.update(matching_features)
-        else:
-            source_conflicts.update(matching_features)
-    return {
-        "exact_symbols": sorted(exact_symbols),
-        "source_conflict_symbols": sorted(source_conflicts),
-        "feature_conflict_symbols": sorted(feature_conflicts),
-        "source_capture_paths": sorted(source_paths),
-    }
+    return _capture_identity._scan_cross_capture_identity(
+        capture_root=capture_root, destination=destination, candidate_id=candidate_id,
+        decision_date=decision_date, inputs=inputs, source_contract_binding=source_contract_binding,
+        cost_scenario_hash=cost_scenario_hash,
+        _capture_input_identity=_capture_input_identity,
+        _read_verified_candidate_capture=_read_verified_candidate_capture,
+        _capture_row_identity=_capture_row_identity,
+        _capture_source_identity=_capture_source_identity,
+    )
 
 
 def _capture_current_if_requested(

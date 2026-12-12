@@ -26,6 +26,8 @@ def _to_decimal(value: object) -> Decimal | None:
         return None
     if isinstance(value, Decimal):
         return value if value.is_finite() else None
+    if isinstance(value, int):
+        return Decimal(value)
     try:
         text = str(value).strip().replace(",", "")
         if not text:
@@ -312,6 +314,177 @@ def _matches_numeric(val: Decimal | None, spec: FilterCriterionSpec) -> bool:
     return True
 
 
+_REVENUE_KEYS = frozenset({"rev_yoy", "ytd_rev_yoy", "rev_streak"})
+_VALUATION_KEYS = frozenset({"pe", "pb"})
+
+
+def _stock_key_aliases(
+    conn: sqlite3.Connection, table: str, codes: set[str],
+) -> dict[str, list[object]]:
+    # 複合索引以原始代號為前導鍵。先列舉異體，再以原值搜尋，避免對歷史列逐筆 TRIM。
+    prefix = _indexed_dates_cte(conn, table, "stock_code")
+    sql = (
+        prefix + "SELECT value FROM candidate_dates WHERE value IS NOT NULL"
+        if prefix is not None else f'SELECT DISTINCT stock_code COLLATE BINARY FROM "{table}"'
+    )
+    aliases: dict[str, list[object]] = {}
+    for (raw,) in conn.execute(sql):
+        code = str(raw or "").strip()
+        if code in codes:
+            aliases.setdefault(code, []).append(raw)
+    return aliases
+
+
+def _calendar_at_cutoff(raw: object, cutoff: str) -> bool:
+    day = _calendar_day(raw)
+    return day is not None and day <= cutoff
+
+
+def _uses_rowid_scan_order(
+    conn: sqlite3.Connection, table: str, sql: str, params: tuple[str, ...],
+) -> bool:
+    plan = [row[3] for row in conn.execute("EXPLAIN QUERY PLAN " + sql, params)]
+    return plan == [f"SCAN {table}", "USE TEMP B-TREE FOR ORDER BY"] and any(
+        row[1] == table and not row[4] for row in conn.execute(f"PRAGMA table_list('{table}')")
+    )
+
+
+def _monthly_revenue_metrics(
+    conn: sqlite3.Connection, codes: set[str], cutoff: str, keys: frozenset[str],
+) -> dict[str, dict[str, Decimal | None]]:
+    table = "fundamental_monthly_revenues"
+    if not codes or not {"stock_code", "period", "revenue", "available_date"} <= _table_columns(conn, table):
+        return {}
+    compact = cutoff.replace("-", "")
+    select = f"SELECT stock_code, period, revenue, available_date FROM {table}"
+    where = "revenue IS NOT NULL AND REPLACE(TRIM(CAST(available_date AS TEXT)), '-', '') <= ?"
+    original = f"{select} WHERE {where} ORDER BY period ASC"
+    # 舊版同一期修訂按查詢列序覆蓋。確認原計畫以 rowid 掃表後才改走代號索引，
+    # 並以 rowid 明確重現同一期的先後。其他索引布局與無 rowid 的舊表沿用原查詢。
+    has_rowid_scan_order = _uses_rowid_scan_order(conn, table, original, (compact,))
+    by_stock_period: dict[str, dict[str, Decimal]] = {}
+
+    def collect(rows: sqlite3.Cursor) -> None:
+        for raw_code, raw_period, raw_revenue, available in rows:
+            code = str(raw_code or "").strip()
+            if code not in codes or not _calendar_at_cutoff(available, cutoff):
+                continue
+            period = str(raw_period or "").strip()
+            revenue = _to_decimal(raw_revenue)
+            if len(period) == 7 and revenue is not None:
+                by_stock_period.setdefault(code, {})[period] = revenue
+
+    if has_rowid_scan_order and _has_binary_leading_date_index(conn, table, "stock_code"):
+        for aliases in _stock_key_aliases(conn, table, codes).values():
+            marks = ",".join("?" for _ in aliases)
+            collect(conn.execute(
+                f"{select} WHERE stock_code COLLATE BINARY IN ({marks}) AND {where} "
+                "ORDER BY period ASC, rowid ASC",
+                (*aliases, compact),
+            ))
+    else:
+        collect(conn.execute(original, (compact,)))
+
+    metrics: dict[str, dict[str, Decimal | None]] = {}
+    for code, pmap in by_stock_period.items():
+        latest = max(pmap)
+        year, month = int(latest[:4]), int(latest[5:])
+        prior = pmap.get(f"{year - 1:04d}-{month:02d}")
+        values = {
+            "rev_yoy": (pmap[latest] - prior) / prior * Decimal("100") if prior is not None and prior > 0 else None,
+        }
+        if "ytd_rev_yoy" in keys:
+            current = [pmap.get(f"{year:04d}-{m:02d}") for m in range(1, month + 1)]
+            previous = [pmap.get(f"{year - 1:04d}-{m:02d}") for m in range(1, month + 1)]
+            current_sum = sum((v for v in current if v is not None), Decimal("0"))
+            previous_sum = sum((v for v in previous if v is not None), Decimal("0"))
+            values["ytd_rev_yoy"] = (
+                (current_sum - previous_sum) / previous_sum * Decimal("100")
+                if None not in current and None not in previous and previous_sum > 0 else None
+            )
+        if "rev_streak" in keys:
+            streak = 0
+            for period in sorted(pmap, reverse=True):
+                prior = pmap.get(f"{int(period[:4]) - 1:04d}-{int(period[5:]):02d}")
+                if prior is None or prior <= 0 or pmap[period] <= prior:
+                    break
+                streak += 1
+            values["rev_streak"] = Decimal(streak)
+        metrics[code] = values
+    return metrics
+
+
+def _latest_valuation_metrics(
+    conn: sqlite3.Connection, codes: set[str], cutoff: str,
+) -> dict[str, dict[str, Decimal]]:
+    table = "fundamental_valuation_metrics"
+    cols = _table_columns(conn, table) if codes else set()
+    if not {"stock_code", "metric_name", "value", "as_of_date", "available_date"} <= cols:
+        return {}
+    compact = cutoff.replace("-", "")
+    valuation_key = "REPLACE(TRIM(CAST(as_of_date AS TEXT)), '-', '')"
+    availability_key = "REPLACE(TRIM(CAST(available_date AS TEXT)), '-', '')"
+    version = ", source_version" if "source_version" in cols else ""
+    where = f"{valuation_key} <= ? AND {availability_key} <= ?"
+    select = f"SELECT stock_code, metric_name, value, as_of_date, available_date FROM {table}"
+    original = (
+        f"{select} WHERE TRIM(metric_name) IN ('pe', 'pb') AND {where} "
+        f"ORDER BY {valuation_key} ASC, {availability_key} ASC{version}"
+    )
+    has_rowid_scan_order = _uses_rowid_scan_order(conn, table, original, (compact, compact))
+    metrics: dict[str, dict[str, Decimal]] = {}
+    indexed = has_rowid_scan_order and _has_binary_leading_date_index(conn, table, "stock_code")
+    if not indexed:
+        for raw_code, raw_metric, raw_value, as_of, available in conn.execute(original, (compact, compact)):
+            code = str(raw_code or "").strip()
+            if code in codes and _calendar_at_cutoff(as_of, cutoff) and _calendar_at_cutoff(available, cutoff):
+                value = _to_decimal(raw_value)
+                if value is not None:
+                    metrics.setdefault(code, {})[str(raw_metric).strip()] = value
+        return metrics
+
+    aliases_by_code = _stock_key_aliases(conn, table, codes)
+    recent_floor = cutoff[:4]
+    for code, aliases in aliases_by_code.items():
+        marks = ",".join("?" for _ in aliases)
+        stock_where = f"stock_code COLLATE BINARY IN ({marks})"
+        # ISO 與緊湊日期的前四碼均為年份。前置空白鍵可能落在年份區間前，
+        # 該代號沿用完整歷史查詢。新區間無有效值時才回查更早年份。
+        has_leading_alias = conn.execute(
+            f"SELECT 1 FROM {table} WHERE {stock_where} AND as_of_date COLLATE BINARY < '0000' LIMIT 1",
+            aliases,
+        ).fetchone() is not None
+
+        def newest(metric: str, lower_bound: str | None) -> bool:
+            date_range = " AND as_of_date COLLATE BINARY >= ?" if lower_bound is not None else ""
+            rows = conn.execute(
+                f"SELECT value, as_of_date, available_date "
+                f"FROM {table} WHERE {stock_where} AND TRIM(metric_name) = ? AND {where}{date_range} "
+                f"ORDER BY {valuation_key} DESC, {availability_key} DESC"
+                + (", source_version DESC" if version else "")
+                + ", rowid DESC",
+                (*aliases, metric, compact, compact, *((lower_bound,) if lower_bound is not None else ())),
+            )
+            # 由新至舊找第一筆有效值，同順位以舊掃表最後覆蓋的列為準。
+            try:
+                for raw_value, as_of, available in rows:
+                    if not (_calendar_at_cutoff(as_of, cutoff) and _calendar_at_cutoff(available, cutoff)):
+                        continue
+                    value = _to_decimal(raw_value)
+                    if value is not None:
+                        metrics.setdefault(code, {})[metric] = value
+                        return True
+            finally:
+                rows.close()
+            return False
+
+        for metric in ("pe", "pb"):
+            if has_leading_alias or not newest(metric, recent_floor):
+                newest(metric, None)
+
+    return metrics
+
+
 def run_custom_screener_query(
     db_path: Path,
     criteria: Sequence[FilterCriterionSpec],
@@ -358,6 +531,8 @@ def run_custom_screener_query(
             rows=(),
         )
     try:
+        # 分段查詢共用同一份 SQLite 讀取快照。
+        conn.execute("BEGIN")
         # 2a. 先用同一條唯讀連線取得 daily_prices 日期鍵，避免 as_of_date=None 時重開連線與重掃日線日期。
         dp_cols = _table_columns(conn, "daily_prices")
         dp_code = _pick(dp_cols, "證券代號", "stock_code", "Code")
@@ -462,82 +637,12 @@ def run_custom_screener_query(
                             _to_decimal(r["rsi"]),
                         )
 
-        # 4. 月營收 YoY% / 累計 YoY% / 連增月數（只在有啟用基本面條件或固定顯示時讀取）
-        need_rev = any(c.dimension == "fundamental" and c.key in {"rev_yoy", "ytd_rev_yoy", "rev_streak"} for c in criteria)
-        need_val = any(c.dimension == "fundamental" and c.key in {"pe", "pb"} for c in criteria)
+        criterion_keys = frozenset(c.key for c in criteria)
+        need_rev = any(c.dimension == "fundamental" and c.key in _REVENUE_KEYS for c in criteria)
+        need_val = any(c.dimension == "fundamental" and c.key in _VALUATION_KEYS for c in criteria)
         need_chips = any(c.dimension == "chips" for c in criteria)
 
-        rev_metrics: dict[str, tuple[Decimal | None, Decimal | None, Decimal | None]] = {}
-        fmr_cols = _table_columns(conn, "fundamental_monthly_revenues")
-        if fmr_cols and "stock_code" in fmr_cols and "period" in fmr_cols and "revenue" in fmr_cols:
-            avail_f = f" AND REPLACE(TRIM(CAST(available_date AS TEXT)), '-', '') <= ?" if "available_date" in fmr_cols else ""
-            params_r: list[Any] = [compact_date] if avail_f else []
-            by_stock_period: dict[str, dict[str, Decimal]] = {}
-            for r in conn.execute(
-                f"SELECT stock_code, period, revenue FROM fundamental_monthly_revenues "
-                f"WHERE revenue IS NOT NULL{avail_f} ORDER BY period ASC",
-                tuple(params_r),
-            ).fetchall():
-                sc = str(r["stock_code"] or "").strip()
-                per = str(r["period"] or "").strip()
-                rv = _to_decimal(r["revenue"])
-                if sc and len(per) == 7 and rv is not None:
-                    by_stock_period.setdefault(sc, {})[per] = rv
-            for sc, pmap in by_stock_period.items():
-                periods = sorted(pmap)
-                if not periods:
-                    continue
-                latest_p = periods[-1]
-                yr, mo = int(latest_p[:4]), int(latest_p[5:])
-                prior_p = f"{yr - 1:04d}-{mo:02d}"
-                yoy = None
-                if prior_p in pmap and pmap[prior_p] > 0:
-                    yoy = (pmap[latest_p] - pmap[prior_p]) / pmap[prior_p] * Decimal("100")
-                cur_ytd = [pmap[f"{yr:04d}-{m:02d}"] for m in range(1, mo + 1) if f"{yr:04d}-{m:02d}" in pmap]
-                prv_ytd = [pmap[f"{yr - 1:04d}-{m:02d}"] for m in range(1, mo + 1) if f"{yr - 1:04d}-{m:02d}" in pmap]
-                ytd_yoy = None
-                if len(cur_ytd) == mo and len(prv_ytd) == mo and sum(prv_ytd, Decimal("0")) > 0:
-                    ytd_yoy = (sum(cur_ytd, Decimal("0")) - sum(prv_ytd, Decimal("0"))) / sum(prv_ytd, Decimal("0")) * Decimal("100")
-                streak = 0
-                for p in reversed(periods):
-                    py, pm = int(p[:4]), int(p[5:])
-                    pp = f"{py - 1:04d}-{pm:02d}"
-                    if pp in pmap and pmap[pp] > 0 and pmap[p] > pmap[pp]:
-                        streak += 1
-                    else:
-                        break
-                rev_metrics[sc] = (yoy, ytd_yoy, Decimal(streak))
-
-        # 5. 估值 PE / PB
-        val_metrics: dict[str, tuple[Decimal | None, Decimal | None]] = {}
-        fvm_cols = _table_columns(conn, "fundamental_valuation_metrics")
-        if {"stock_code", "metric_name", "value", "as_of_date", "available_date"} <= fvm_cols:
-            pe_map: dict[str, Decimal] = {}
-            pb_map: dict[str, Decimal] = {}
-            as_of_key = "REPLACE(TRIM(CAST(as_of_date AS TEXT)), '-', '')"
-            available_key = "REPLACE(TRIM(CAST(available_date AS TEXT)), '-', '')"
-            version_order = ", source_version ASC" if "source_version" in fvm_cols else ""
-            for r in conn.execute(
-                "SELECT stock_code, metric_name, value, as_of_date, available_date "
-                "FROM fundamental_valuation_metrics "
-                f"WHERE TRIM(metric_name) IN ('pe', 'pb') AND {as_of_key} <= ? AND {available_key} <= ? "
-                f"ORDER BY {as_of_key} ASC, {available_key} ASC{version_order}",
-                (compact_date, compact_date),
-            ):
-                if _calendar_day(r["as_of_date"]) is None or _calendar_day(r["available_date"]) is None:
-                    continue
-                sc = str(r["stock_code"] or "").strip()
-                mn = str(r["metric_name"] or "").strip()
-                vv = _to_decimal(r["value"])
-                if sc and vv is not None:
-                    if mn == "pe":
-                        pe_map[sc] = vv
-                    elif mn == "pb":
-                        pb_map[sc] = vv
-            for sc in set(pe_map) | set(pb_map):
-                val_metrics[sc] = (pe_map.get(sc), pb_map.get(sc))
-
-        # 6. 三大法人近 5 日淨買超（張）與連買天數（走索引日期鍵，避免全表掃描）
+        # 4. 三大法人近 5 日淨買超（張）與連買天數（走索引日期鍵，避免全表掃描）
         inst_metrics: dict[str, tuple[Decimal, Decimal]] = {}
         if_cols = _table_columns(conn, "institutional_flows")
         if if_cols and "stock_code" in if_cols and "decision_date" in if_cols:
@@ -597,8 +702,6 @@ def run_custom_screener_query(
             )
 
             ma5, ma20, ma60, rsi14 = ti_data.get(code, (None, None, None, None))
-            rev_yoy, ytd_rev_yoy, rev_streak = rev_metrics.get(code, (None, None, None))
-            pe, pb = val_metrics.get(code, (None, None))
             inst_5d, inst_streak = inst_metrics.get(code, (None, None))
             name, ind = stock_meta[code]
             price_universe.append((
@@ -616,15 +719,30 @@ def run_custom_screener_query(
                     "ma20": ma20,
                     "ma60": ma60,
                     "rsi14": rsi14,
-                    "rev_yoy": rev_yoy,
-                    "ytd_rev_yoy": ytd_rev_yoy,
-                    "rev_streak": rev_streak,
-                    "pe": pe,
-                    "pb": pb,
                     "inst_5d": inst_5d,
                     "inst_streak": inst_streak,
                 },
             ))
+
+        # 有條件時先讀有有效日線的母體，缺件仍在套用任何條件前統計。
+        def load_revenue(rows: list[tuple[str, dict[str, Any]]]) -> None:
+            metrics = _monthly_revenue_metrics(conn, {code for code, _ in rows}, resolved_date, criterion_keys)
+            for code, features in rows:
+                values = metrics.get(code, {})
+                for key in _REVENUE_KEYS:
+                    features[key] = values.get(key)
+
+        def load_valuation(rows: list[tuple[str, dict[str, Any]]]) -> None:
+            metrics = _latest_valuation_metrics(conn, {code for code, _ in rows}, resolved_date)
+            for code, features in rows:
+                values = metrics.get(code, {})
+                for key in _VALUATION_KEYS:
+                    features[key] = values.get(key)
+
+        revenue_for_filter = bool(criterion_keys & _REVENUE_KEYS)
+        valuation_for_filter = bool(criterion_keys & _VALUATION_KEYS)
+        if revenue_for_filter:
+            load_revenue(price_universe)
 
         # 第一層｜資料母體涵蓋條（只針對有啟用的維度扣除缺件並明確揭露）
         price_available = len(price_universe)
@@ -640,6 +758,8 @@ def run_custom_screener_query(
             if missing_rev > 0:
                 missing_notes.append(f"月營收缺件 {missing_rev} 檔不參與比對")
             eligible = with_rev
+        if valuation_for_filter:
+            load_valuation(eligible)
         if need_val:
             with_val = [(c, f) for c, f in eligible if f["pe"] is not None or f["pb"] is not None]
             missing_val = len(eligible) - len(with_val)
@@ -743,6 +863,12 @@ def run_custom_screener_query(
                     is_bottleneck=bottleneck,
                 )
             )
+
+        # 結果表的固定欄位在沒有啟用對應條件時，只補最後入選股。
+        if not revenue_for_filter:
+            load_revenue(current)
+        if not valuation_for_filter:
+            load_valuation(current)
 
         rows_out = [
             ScreenerResultRow(

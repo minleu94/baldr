@@ -1339,6 +1339,7 @@ def capture_twse_session_open_prices_for_recommendation(
     expected_recommendation_file_hash: str | None = None,
     expected_recommendation_content_hash: str | None = None,
     venue_source_output_root: Path | None = None,
+    extra_symbols: Sequence[str] | None = None,
 ) -> dict[str, object]:
     """以 frozen recommendation 作唯一 symbol source，完成 capture→durable custody。
 
@@ -1453,17 +1454,30 @@ def capture_twse_session_open_prices_for_recommendation(
     symbols_value = identity.get("symbols")
     if not isinstance(symbols_value, list) or not symbols_value:
         raise PaperEventSourceCaptureError("frozen recommendation symbols 缺失")
+    # 納入既有 Paper 持倉代號（例如賣單標的），但維持 identity["symbols"] 原樣以相容既定雜湊綁定。
+    capture_symbols = tuple(
+        dict.fromkeys(
+            [
+                *(str(item).strip() for item in symbols_value if str(item).strip()),
+                *(
+                    str(item).strip()
+                    for item in (extra_symbols or ())
+                    if str(item).strip()
+                ),
+            ]
+        )
+    )
     venue_mapping = None
     venue_pins: list[dict[str, object]] = []
     if venue_source_output_root is not None:
         venue_mapping, venue_pins = resolve_mis_venues_from_daily_custody(
             source_output_root=venue_source_output_root,
             source_date=decision_date.isoformat(),
-            symbols=tuple(str(item) for item in symbols_value),
+            symbols=capture_symbols,
             observed_at=observed,
         )
     result = capture_twse_session_open_prices(
-        symbols=tuple(str(item) for item in symbols_value),
+        symbols=capture_symbols,
         execution_date=execution_date,
         output_dir=output_dir,
         # ``now`` is a test clock only.  Production must let the lower-level

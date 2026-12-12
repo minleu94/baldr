@@ -16,15 +16,16 @@ from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import date, datetime, time, timezone
 import hashlib
+from http.client import IncompleteRead, RemoteDisconnected
 import json
 import os
 from pathlib import Path
 import re
 import shutil
-from time import monotonic_ns
+from time import monotonic_ns, sleep
 from typing import Any, TypedDict, cast
 import uuid
-from urllib.error import HTTPError
+from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 from zoneinfo import ZoneInfo
 
@@ -85,6 +86,8 @@ PIT_TAXONOMY_FETCH_TIMEOUT_SECONDS = 30
 # 全市場 ISIN 實際回應約 35 MiB，已觀測完整下載需約 8 分鐘；
 # 保留 15 分鐘總門檻與每次 socket 30 秒，避免誤拒正常的大回應。
 PIT_TAXONOMY_FETCH_TOTAL_TIMEOUT_SECONDS = 15 * 60
+PIT_TAXONOMY_FETCH_TRANSIENT_MAX_ATTEMPTS = 3
+PIT_TAXONOMY_FETCH_RETRY_BACKOFF_SECONDS = 0.5
 PIT_TAXONOMY_MAX_SOURCE_BYTES = 64 * 1024 * 1024
 PIT_TAXONOMY_CAPTURE_MAX_COMPONENTS = 16
 PIT_TAXONOMY_CAPTURE_MAX_TOTAL_RAW_BYTES = 128 * 1024 * 1024
@@ -1834,6 +1837,19 @@ def _read_bounded_taxonomy_http_body(response: Any, *, started_ns: int) -> bytes
     return bytes(body)
 
 
+def _is_retryable_taxonomy_transport_error(error: Exception) -> bool:
+    """只對明確的暫時性連線中斷／重設重試，不放寬 HTTP 狀態或資料驗證。"""
+    if isinstance(error, (RemoteDisconnected, IncompleteRead, ConnectionResetError, TimeoutError)):
+        return True
+    if isinstance(error, URLError):
+        reason = error.reason
+        if isinstance(reason, (RemoteDisconnected, IncompleteRead, ConnectionResetError, TimeoutError)):
+            return True
+        if isinstance(reason, OSError) and getattr(reason, "errno", None) in {54, 104, 10054}:
+            return True
+    return False
+
+
 def fetch_official_pit_taxonomy_source(url: str) -> PITTaxonomySourceResponse:
     """以 bounded HTTPS GET 取得官方 static／security bytes。"""
 
@@ -1844,30 +1860,49 @@ def fetch_official_pit_taxonomy_source(url: str) -> PITTaxonomySourceResponse:
             "Accept": "application/json, text/html, application/pdf, */*",
             "User-Agent": "Mozilla/5.0",
             "Cache-Control": "no-cache",
+            "Connection": "close",
         },
         method="GET",
     )
     started_ns = monotonic_ns()
-    try:
-        with urlopen(request, timeout=PIT_TAXONOMY_FETCH_TIMEOUT_SECONDS) as response:
-            body = _read_bounded_taxonomy_http_body(response, started_ns=started_ns)
+    deadline_ns = started_ns + PIT_TAXONOMY_FETCH_TOTAL_TIMEOUT_SECONDS * 1_000_000_000
+    last_error: Exception | None = None
+    for attempt in range(1, PIT_TAXONOMY_FETCH_TRANSIENT_MAX_ATTEMPTS + 1):
+        try:
+            with urlopen(request, timeout=PIT_TAXONOMY_FETCH_TIMEOUT_SECONDS) as response:
+                body = _read_bounded_taxonomy_http_body(response, started_ns=started_ns)
+                completed_at = datetime.now(timezone.utc)
+                final_url = response.geturl()
+                status = response.status
+                headers = response.headers
+            break
+        except HTTPError as error:
+            # HTTPError is itself a response: retain its bounded body and headers in
+            # split-attempt custody before the status validator rejects it.
+            body = _read_bounded_taxonomy_http_body(error, started_ns=started_ns)
             completed_at = datetime.now(timezone.utc)
-            final_url = response.geturl()
-            status = response.status
-            headers = response.headers
-    except HTTPError as error:
-        # HTTPError is itself a response: retain its bounded body and headers in
-        # split-attempt custody before the status validator rejects it.
-        body = _read_bounded_taxonomy_http_body(error, started_ns=started_ns)
-        completed_at = datetime.now(timezone.utc)
-        final_url = error.geturl()
-        status = error.code
-        headers = error.headers
-    except Exception as error:  # noqa: BLE001 - transport boundary is fail closed
+            final_url = error.geturl()
+            status = error.code
+            headers = error.headers
+            break
+        except Exception as error:  # noqa: BLE001 - transport boundary is fail closed
+            last_error = error
+            if (
+                attempt < PIT_TAXONOMY_FETCH_TRANSIENT_MAX_ATTEMPTS
+                and _is_retryable_taxonomy_transport_error(error)
+                and monotonic_ns() < deadline_ns
+            ):
+                sleep(PIT_TAXONOMY_FETCH_RETRY_BACKOFF_SECONDS * attempt)
+                continue
+            raise PITTaxonomySourceError(
+                f"official PIT taxonomy source fetch failed: {endpoint}; "
+                f"{type(error).__name__}:{str(error)[:160]}"
+            ) from error
+    else:  # pragma: no cover - defensive fail-closed guard
         raise PITTaxonomySourceError(
             f"official PIT taxonomy source fetch failed: {endpoint}; "
-            f"{type(error).__name__}:{str(error)[:160]}"
-        ) from error
+            f"{type(last_error).__name__ if last_error is not None else 'UnknownError'}"
+        ) from last_error
     metadata: dict[str, object] = {
         "requested_url": endpoint,
         "final_url": str(final_url),

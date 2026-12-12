@@ -200,6 +200,12 @@ def _fetch_bytes(
     params: dict[str, str] | None = None,
 ) -> tuple[bytes, int, str, str, datetime, dict[str, str]]:
     session = requests.Session()
+    normalized_method = method.upper()
+    retry_methods = (
+        frozenset({"GET", "POST"})
+        if normalized_method == "POST"
+        else frozenset({"GET"})
+    )
     retry = Retry(
         total=3,
         connect=3,
@@ -207,7 +213,8 @@ def _fetch_bytes(
         status=3,
         backoff_factor=0.4,
         status_forcelist=(429, 500, 502, 503, 504, 520),
-        allowed_methods=frozenset({"GET"}),
+        # tpex.terminated_listing 為唯讀查詢 POST，僅在呼叫 POST 時納入重試清單，GET 維持原本邊界。
+        allowed_methods=retry_methods,
         respect_retry_after_header=True,
     )
     session.mount("https://", HTTPAdapter(max_retries=retry))

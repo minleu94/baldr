@@ -41,6 +41,7 @@ from data_module.official_trading_calendar import OfficialTradingCalendar  # noq
 from data_module.paper_daily_execution_producer import (  # noqa: E402
     PaperExecutionProducerError,
     TAIPEI,
+    _load_prior_state,
     _load_recommendation,
     next_proven_trading_day,
     resolve_pending_recommendation,
@@ -154,6 +155,29 @@ def _base(
         "historical_backfill_claimed": False,
         "source_capture_only": True,
     }
+
+
+def _load_open_paper_holding_symbols(
+    durable_root: Path,
+    *,
+    execution_date: date,
+) -> tuple[str, ...]:
+    """唯讀取得 Paper 既有持倉代號，避免賣單標的漏出當日開盤抓價。"""
+    operational_root = durable_root.expanduser().resolve().parent
+    portfolio_db = operational_root / "paper_portfolio" / "paper_portfolio.sqlite"
+    if not portfolio_db.is_file():
+        return ()
+    ledger_candidate = operational_root / "paper_trade_ledger.sqlite"
+    ledger_db = ledger_candidate if ledger_candidate.is_file() else None
+    prior_state = _load_prior_state(
+        portfolio_db,
+        execution_date=execution_date,
+        ledger_db=ledger_db,
+        allow_existing_execution_snapshot=True,
+    )
+    return tuple(
+        pos.stock_code for pos in prior_state.positions if pos.quantity > 0
+    )
 
 
 def _calendar_state(
@@ -619,6 +643,11 @@ def run_capture(
                 "queue selected recommendation execution date differs from current Taipei date:"
                 f"{execution_date.isoformat()}!={local.date().isoformat()}"
             )
+        holding_symbols = _load_open_paper_holding_symbols(
+            durable_root,
+            execution_date=execution_date,
+        )
+        base["holding_symbols_included"] = list(holding_symbols)
         capture_attempts: list[dict[str, object]] = []
         base["capture_attempts"] = capture_attempts
         capture: dict[str, object] | None = None
@@ -643,6 +672,7 @@ def run_capture(
                         market_db.parent.parent / "output"
                         if now is None and fetcher is None else None
                     ),
+                    extra_symbols=holding_symbols,
                 )
                 successful_attempt: dict[str, object] = {
                     "attempt": attempt,

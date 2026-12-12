@@ -518,6 +518,166 @@ def _table_columns(conn: sqlite3.Connection, table: str) -> set[str]:
     }
 
 
+def _has_binary_index_prefix(
+    conn: sqlite3.Connection,
+    table: str,
+    columns: tuple[str, ...],
+    *,
+    unique_exact: bool = False,
+) -> bool:
+    """驗證表上存在非 partial 的 BINARY 索引（可選要求精確 UNIQUE 鍵）。"""
+    table_cols = _table_columns(conn, table)
+    if not columns or not set(columns) <= table_cols:
+        return False
+    try:
+        index_rows = conn.execute(f'PRAGMA index_list("{table}")').fetchall()
+    except sqlite3.Error:
+        return False
+    for index_row in index_rows:
+        index_name = str(index_row[1])
+        is_unique = bool(index_row[2])
+        is_partial = bool(index_row[4]) if len(index_row) > 4 else False
+        if is_partial or (unique_exact and not is_unique):
+            continue
+        escaped = index_name.replace('"', '""')
+        try:
+            xinfo = conn.execute(f'PRAGMA index_xinfo("{escaped}")').fetchall()
+        except sqlite3.Error:
+            continue
+        key_cols: list[tuple[str, str]] = []
+        for col_row in xinfo:
+            if len(col_row) >= 6 and int(col_row[5]) == 1:
+                col_name = col_row[2]
+                if col_name is None:
+                    key_cols = []
+                    break
+                key_cols.append((str(col_name), str(col_row[4] or "").upper()))
+        if not key_cols:
+            continue
+        if unique_exact:
+            if (
+                len(key_cols) == len(columns)
+                and tuple(name for name, _ in key_cols) == columns
+                and all(coll == "BINARY" for _, coll in key_cols)
+            ):
+                return True
+        else:
+            if (
+                len(key_cols) >= len(columns)
+                and tuple(name for name, _ in key_cols[: len(columns)]) == columns
+                and all(coll == "BINARY" for _, coll in key_cols[: len(columns)])
+            ):
+                return True
+    return False
+
+
+def _technical_indicator_latest_coverage(conn: sqlite3.Connection) -> tuple[int, int]:
+    """計算最新交易日具備 >= 30 筆歷史價量之股票數與技術指標覆蓋數。
+
+    表上具備 (日期) 與 (證券代號) BINARY 索引且最新日無 NULL 代號時，
+    改由最新日代號集合透過 covering index 確認是否存在第 30 筆，避免全表掃描；
+    非標準表結構或含 NULL 代號時自動退回原完整 GROUP BY 查詢以確保完全等價。
+    """
+    latest_row = conn.execute('SELECT MAX("日期") FROM daily_prices').fetchone()
+    latest_date = latest_row[0] if latest_row else None
+    if latest_date is None:
+        return 0, 0
+    can_use_indexed = (
+        _has_binary_index_prefix(conn, "daily_prices", ("日期",))
+        and _has_binary_index_prefix(conn, "daily_prices", ("證券代號",))
+        and conn.execute(
+            'SELECT 1 FROM daily_prices WHERE "日期" = ? AND "證券代號" IS NULL LIMIT 1',
+            (latest_date,),
+        ).fetchone()
+        is None
+    )
+    if can_use_indexed:
+        row = conn.execute(
+            '''WITH latest_codes AS (
+                   SELECT DISTINCT "證券代號" AS stock_code
+                   FROM daily_prices
+                   WHERE "日期" = ?
+               ), eligible AS (
+                   SELECT lc.stock_code
+                   FROM latest_codes lc
+                   WHERE EXISTS (
+                       SELECT 1
+                       FROM daily_prices dp
+                       WHERE dp."證券代號" = lc.stock_code
+                       LIMIT 1 OFFSET 29
+                   )
+               ), covered AS (
+                   SELECT DISTINCT "證券代號" AS stock_code
+                   FROM technical_indicators
+                   WHERE "日期" = ?
+               )
+               SELECT (SELECT COUNT(*) FROM eligible),
+                      (SELECT COUNT(*) FROM eligible e JOIN covered c ON c.stock_code = e.stock_code)''',
+            (latest_date, latest_date),
+        ).fetchone()
+        return int(row[0] or 0), int(row[1] or 0)
+    row = conn.execute(
+        '''WITH latest AS (
+               SELECT MAX("日期") AS latest_date FROM daily_prices
+           ), eligible AS (
+               SELECT "證券代號" AS stock_code
+               FROM daily_prices
+               GROUP BY "證券代號"
+               HAVING COUNT(*) >= 30
+                  AND MAX("日期") = (SELECT latest_date FROM latest)
+           ), covered AS (
+               SELECT DISTINCT "證券代號" AS stock_code
+               FROM technical_indicators
+               WHERE "日期" = (SELECT latest_date FROM latest)
+           )
+           SELECT (SELECT COUNT(*) FROM eligible),
+                  (SELECT COUNT(*) FROM eligible e JOIN covered c ON c.stock_code=e.stock_code)'''
+    ).fetchone()
+    return int(row[0] or 0), int(row[1] or 0)
+
+
+def _phase3c_duplicate_key_count(conn: sqlite3.Connection, table: str) -> int:
+    """計算 Phase 3C 候選表的 (stock_code, decision_date) 重複鍵組數。
+
+    SQLite 的非 partial UNIQUE (stock_code, decision_date) BINARY 索引可保證所有
+    雙鍵皆非 NULL 的列絕不重複；因此僅需以索引確認鍵值是否存在 NULL，無 NULL
+    即數學等價於 0。若存在 NULL 鍵則只掃描 NULL 鍵子集；缺少精確 UNIQUE 索引的
+    舊表／自訂表則退回完整 GROUP BY 掃描。
+    """
+    has_unique_pk = _has_binary_index_prefix(
+        conn, table, ("stock_code", "decision_date"), unique_exact=True,
+    )
+    has_date_idx = _has_binary_index_prefix(conn, table, ("decision_date",))
+    if has_unique_pk and has_date_idx:
+        has_null_code = (
+            conn.execute(
+                f'SELECT 1 FROM "{table}" WHERE "stock_code" IS NULL LIMIT 1'
+            ).fetchone()
+            is not None
+        )
+        has_null_date = (
+            conn.execute(
+                f'SELECT 1 FROM "{table}" WHERE "decision_date" IS NULL LIMIT 1'
+            ).fetchone()
+            is not None
+        )
+        if not has_null_code and not has_null_date:
+            return 0
+        row = conn.execute(
+            f'SELECT COUNT(*) FROM ('
+            f'SELECT "stock_code", "decision_date", COUNT(*) AS n FROM "{table}" '
+            f'WHERE "stock_code" IS NULL OR "decision_date" IS NULL '
+            f'GROUP BY "stock_code", "decision_date" HAVING n > 1)'
+        ).fetchone()
+        return int(row[0] or 0)
+    row = conn.execute(
+        f'SELECT COUNT(*) FROM ('
+        f'SELECT "stock_code", "decision_date", COUNT(*) AS n FROM "{table}" '
+        f'GROUP BY "stock_code", "decision_date" HAVING n > 1)'
+    ).fetchone()
+    return int(row[0] or 0)
+
+
 def _latest_date(conn: sqlite3.Connection, table: str) -> str | None:
     columns = _table_columns(conn, table)
     date_column = next(
@@ -1318,25 +1478,7 @@ def _build_operational_source_statuses(
     eligible = 0
     covered = 0
     if _table_exists(conn, "daily_prices") and _table_exists(conn, "technical_indicators"):
-        row = conn.execute(
-            '''WITH latest AS (
-                   SELECT MAX("日期") AS latest_date FROM daily_prices
-               ), eligible AS (
-                   SELECT "證券代號" AS stock_code
-                   FROM daily_prices
-                   GROUP BY "證券代號"
-                   HAVING COUNT(*) >= 30
-                      AND MAX("日期") = (SELECT latest_date FROM latest)
-               ), covered AS (
-                   SELECT DISTINCT "證券代號" AS stock_code
-                   FROM technical_indicators
-                   WHERE "日期" = (SELECT latest_date FROM latest)
-               )
-               SELECT (SELECT COUNT(*) FROM eligible),
-                      (SELECT COUNT(*) FROM eligible e JOIN covered c ON c.stock_code=e.stock_code)'''
-        ).fetchone()
-        eligible = int(row[0] or 0)
-        covered = int(row[1] or 0)
+        eligible, covered = _technical_indicator_latest_coverage(conn)
     technical_current = bool(
         daily_latest == expected_key
         and technical_latest == expected_key
@@ -1656,13 +1798,7 @@ def _phase3c_candidate_statuses(
                 current_row_count, observed_versions, latest_available_at = _phase3c_session_summary(
                     conn, source_id, latest,
                 )
-                duplicate_key_count = int(
-                    conn.execute(
-                        f'SELECT COUNT(*) FROM ('
-                        f'SELECT "stock_code", "decision_date", COUNT(*) AS n FROM "{source_id}" '
-                        'GROUP BY "stock_code", "decision_date" HAVING n > 1)'
-                    ).fetchone()[0]
-                )
+                duplicate_key_count = _phase3c_duplicate_key_count(conn, source_id)
 
             version_coverage_complete = all(
                 not group.isdisjoint(observed_versions)

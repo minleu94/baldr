@@ -88,6 +88,9 @@ PAPER_EXECUTION_PENDING_QUEUE_STATES = frozenset(
     {"pending_execution", "candidate_only_pending_append"}
 )
 PAPER_EXECUTION_TERMINAL_QUEUE_STATES = frozenset({"processed", "superseded", "rejected"})
+PAPER_EXECUTION_APPENDED_BINDING_BLOCKED_DISPOSITION_STATUS = (
+    "appended_event_binding_blocked_disposition"
+)
 # 只有完全相符的會期前日曆 blocker，才可由較晚 processed receipt 結案。
 _UNPROVEN_TWSE_CALENDAR_BLOCKER = (
     "official_calendar_not_proven:twse_holiday_schedule_unavailable"
@@ -1925,6 +1928,7 @@ def _load_queue_receipts_with_historical_issues(
     issues: list[str] = []
     recoverable_issues: list[_RecoverableQueueReceiptIssue] = []
     invalid_pending_issues: list[_InvalidPendingQueueReceiptIssue] = []
+    resolved_binding_blocked_prior_names: set[str] = set()
     receipt_paths = sorted(resolved_root.glob("*.json"))
     known_states = (
         PAPER_EXECUTION_TERMINAL_QUEUE_STATES
@@ -2034,6 +2038,15 @@ def _load_queue_receipts_with_historical_issues(
                             _invalid_pending_receipt_issue(path, raw_value, diagnostic)
                         )
                     continue
+                if (
+                    state == "processed"
+                    and isinstance(result_value, Mapping)
+                    and result_value.get("status")
+                    == PAPER_EXECUTION_APPENDED_BINDING_BLOCKED_DISPOSITION_STATUS
+                ):
+                    prior_ref = result_value.get("prior_receipt")
+                    if isinstance(prior_ref, Mapping) and isinstance(prior_ref.get("name"), str):
+                        resolved_binding_blocked_prior_names.add(str(prior_ref["name"]))
                 valid.append(
                     _QueueReceipt(
                         path=path,
@@ -2055,6 +2068,17 @@ def _load_queue_receipts_with_historical_issues(
                 )
     finally:
         ledger_session.close()
+    if resolved_binding_blocked_prior_names:
+        resolved_diagnostics = {
+            f"{name}:pending_blocked_reason_not_retryable"
+            for name in resolved_binding_blocked_prior_names
+        }
+        issues = [item for item in issues if item not in resolved_diagnostics]
+        invalid_pending_issues = [
+            item
+            for item in invalid_pending_issues
+            if item.diagnostic not in resolved_diagnostics
+        ]
     return tuple(valid), tuple(issues), tuple(recoverable_issues), tuple(
         invalid_pending_issues
     )
@@ -2487,6 +2511,15 @@ def _validate_queue_receipt(
         if result_value.get("fill_count") != 0:
             return "no_trade_fill_count_mismatch"
         return None
+    if result_status == PAPER_EXECUTION_APPENDED_BINDING_BLOCKED_DISPOSITION_STATUS:
+        return _validate_appended_binding_blocked_disposition(
+            path,
+            value,
+            recommendation_content_hash=str(recommendation_content_hash),
+            execution_value=str(execution_value),
+            portfolio_value=str(portfolio_value),
+            ledger_session=ledger_session,
+        )
     if result_status != "machine_verified_candidate":
         return "processed_result_status_invalid"
     ledger_value = value.get("ledger")
@@ -2508,6 +2541,243 @@ def _validate_queue_receipt(
     ):
         return "processed_ledger_readback_mismatch"
     return None
+
+
+def _validate_appended_binding_blocked_disposition(
+    path: Path,
+    value: Mapping[str, object],
+    *,
+    recommendation_content_hash: str,
+    execution_value: str,
+    portfolio_value: str,
+    ledger_session: _LedgerReadbackSession | None = None,
+) -> str | None:
+    """驗證已入帳但事件來源綁定受阻的 append-only 結案收據。
+
+    僅接受：已雜湊綁定原 failed 收據、原收據僅因 paper_event_source_binding_failed
+    阻擋、原收據與帳本 readback 100% 吻合，且維持 formal_credit=False 的結案收據。
+    """
+    result = value.get("result")
+    if not isinstance(result, Mapping):
+        return "binding_disposition_result_missing"
+    if (
+        value.get("queue_state") != "processed"
+        or value.get("append_requested") is not True
+        or result.get("formal_credit") is not False
+        or result.get("formal_eligible") is not False
+        or result.get("formal_ready") is not False
+        or result.get("formal_consumer_compatible") is not False
+        or result.get("broker_execution") is not False
+    ):
+        return "binding_disposition_safety_invalid"
+    binding_value = result.get("paper_event_source_binding")
+    if (
+        not isinstance(binding_value, Mapping)
+        or binding_value.get("status") != "blocked"
+        or binding_value.get("formal_eligible") is not False
+    ):
+        return "binding_disposition_binding_status_invalid"
+    reference = result.get("prior_receipt")
+    if not isinstance(reference, Mapping):
+        return "binding_disposition_prior_missing"
+    name, digest = reference.get("name"), reference.get("sha256")
+    if (
+        not isinstance(name, str)
+        or Path(name).name != name
+        or not _is_sha256(digest)
+        or name == path.name
+    ):
+        return "binding_disposition_prior_invalid"
+    prior_path = path.parent / name
+    try:
+        if prior_path.is_symlink():
+            return "binding_disposition_prior_invalid"
+        prior_bytes = _read_regular_single_link_file(
+            prior_path.resolve(strict=True),
+            label="binding_disposition_prior_receipt",
+            max_bytes=MAX_METADATA_BYTES,
+        )
+        if _sha256_bytes(prior_bytes) != digest:
+            return "binding_disposition_prior_hash_mismatch"
+        prior = json.loads(prior_bytes.decode("utf-8"))
+        if not isinstance(prior, Mapping):
+            return "binding_disposition_prior_invalid"
+        prior_hash = prior.get("content_sha256")
+        if not _is_sha256(prior_hash):
+            return "binding_disposition_prior_content_hash_invalid"
+        prior_body = dict(prior)
+        prior_body.pop("content_sha256", None)
+        if _payload_hash(prior_body) != prior_hash:
+            return "binding_disposition_prior_content_hash_mismatch"
+        if prior.get("queue_state") != "failed":
+            return "binding_disposition_prior_not_failed"
+        prior_result = prior.get("result")
+        if (
+            not isinstance(prior_result, Mapping)
+            or prior_result.get("status") != "blocked"
+            or prior_result.get("retryable") is not False
+        ):
+            return "binding_disposition_prior_status_invalid"
+        prior_blockers = prior_result.get("blockers")
+        if (
+            not isinstance(prior_blockers, list)
+            or not prior_blockers
+            or not all(
+                isinstance(item, str)
+                and item.startswith("paper_event_source_binding_failed:")
+                for item in prior_blockers
+            )
+        ):
+            return "binding_disposition_prior_blocker_not_binding_only"
+        for field in (
+            "portfolio_id",
+            "source_file_hash",
+            "source_result_id",
+            "decision_date",
+            "execution_date",
+            "candidate_path",
+            "candidate_file_hash",
+            "candidate_content_sha256",
+        ):
+            if prior.get(field) != value.get(field):
+                return "binding_disposition_identity_mismatch"
+        prior_at = _aware_datetime(prior.get("recorded_at"), "prior.recorded_at")
+        recorded_at = _aware_datetime(value.get("recorded_at"), "disposition.recorded_at")
+        if recorded_at <= prior_at:
+            return "binding_disposition_clock_invalid"
+        ledger_value = value.get("ledger")
+        result_ledger = result.get("ledger")
+        prior_ledger = prior.get("ledger")
+        if (
+            not isinstance(ledger_value, Mapping)
+            or not isinstance(result_ledger, Mapping)
+            or not isinstance(prior_ledger, Mapping)
+        ):
+            return "binding_disposition_ledger_missing"
+        if dict(ledger_value) != dict(result_ledger) or dict(ledger_value) != dict(prior_ledger):
+            return "binding_disposition_ledger_mismatch"
+        if ledger_value.get("appended") is not True or ledger_value.get("readback_verified") is not True:
+            return "binding_disposition_ledger_not_appended"
+        if not _ledger_readback_matches(
+            ledger_value,
+            recommendation_content_hash=recommendation_content_hash,
+            execution_date=execution_value,
+            portfolio_id=portfolio_value,
+            ledger_session=ledger_session,
+        ):
+            return "processed_ledger_readback_mismatch"
+    except (
+        OSError,
+        UnicodeError,
+        json.JSONDecodeError,
+        sqlite3.Error,
+        ValueError,
+        TypeError,
+        PaperExecutionProducerError,
+    ):
+        return "binding_disposition_evidence_invalid"
+    return None
+
+
+def persist_appended_binding_blocked_disposition(
+    prior_receipt_path: Path,
+) -> Path:
+    """追加已入帳但事件綁定受阻之終態收據；不改原收據、不改帳本、不授 formal_credit。"""
+    candidate = prior_receipt_path.expanduser()
+    if candidate.is_symlink():
+        raise PaperExecutionProducerError("binding disposition prior receipt is a symlink")
+    prior_path = candidate.resolve(strict=True)
+    prior_bytes = _read_regular_single_link_file(
+        prior_path,
+        label="binding_disposition_prior_receipt",
+        max_bytes=MAX_METADATA_BYTES,
+    )
+    prior = json.loads(prior_bytes.decode("utf-8"))
+    if not isinstance(prior, Mapping):
+        raise PaperExecutionProducerError("binding disposition prior receipt must be a JSON object")
+    prior_result = prior.get("result")
+    if (
+        prior.get("queue_state") != "failed"
+        or not isinstance(prior_result, Mapping)
+        or prior_result.get("status") != "blocked"
+        or not isinstance(prior_result.get("recommendation"), Mapping)
+    ):
+        raise PaperExecutionProducerError("binding disposition prior receipt state is invalid")
+    prior_ledger = prior.get("ledger")
+    if not isinstance(prior_ledger, Mapping) or prior_ledger.get("appended") is not True:
+        raise PaperExecutionProducerError("binding disposition requires an already-appended ledger receipt")
+    now = datetime.now(timezone.utc)
+    result_payload: dict[str, object] = {
+        "schema_version": PAPER_EXECUTION_SCHEMA_VERSION,
+        "status": PAPER_EXECUTION_APPENDED_BINDING_BLOCKED_DISPOSITION_STATUS,
+        "reason": "appended_ledger_verified_event_binding_blocked_disposition",
+        "portfolio_id": prior.get("portfolio_id"),
+        "decision_date": prior.get("decision_date"),
+        "execution_date": prior.get("execution_date"),
+        "candidate_path": prior.get("candidate_path"),
+        "candidate_file_hash": prior.get("candidate_file_hash"),
+        "content_sha256": prior.get("candidate_content_sha256"),
+        "recommendation": dict(prior_result["recommendation"]),
+        "ledger": dict(prior_ledger),
+        "paper_event_source_binding": (
+            dict(prior_result["paper_event_source_binding"])
+            if isinstance(prior_result.get("paper_event_source_binding"), Mapping)
+            else {"status": "blocked", "formal_eligible": False, "required": True}
+        ),
+        "blockers": list(prior_result.get("blockers", []))
+        if isinstance(prior_result.get("blockers"), list)
+        else [],
+        "candidate_only": True,
+        "research_only": True,
+        "formal_credit": False,
+        "formal_eligible": False,
+        "formal_ready": False,
+        "formal_consumer_compatible": False,
+        "broker_execution": False,
+        "broker_order_allowed": False,
+        "auto_rebalance_allowed": False,
+        "prior_receipt": {
+            "name": prior_path.name,
+            "sha256": _sha256_bytes(prior_bytes),
+            "recorded_at": prior.get("recorded_at"),
+            "queue_state": prior.get("queue_state"),
+        },
+    }
+    body: dict[str, object] = {
+        "schema_version": PAPER_EXECUTION_RECEIPT_SCHEMA_VERSION,
+        "recorded_at": now.isoformat(),
+        "status": PAPER_EXECUTION_APPENDED_BINDING_BLOCKED_DISPOSITION_STATUS,
+        "queue_state": "processed",
+        "portfolio_id": prior.get("portfolio_id"),
+        "source_file_hash": prior.get("source_file_hash"),
+        "source_result_id": prior.get("source_result_id"),
+        "decision_date": prior.get("decision_date"),
+        "execution_date": prior.get("execution_date"),
+        "candidate_path": prior.get("candidate_path"),
+        "candidate_file_hash": prior.get("candidate_file_hash"),
+        "candidate_content_sha256": prior.get("candidate_content_sha256"),
+        "append_requested": True,
+        "ledger": dict(prior_ledger),
+        "result": result_payload,
+    }
+    body["content_sha256"] = _payload_hash(body)
+    target = prior_path.parent / (
+        f"paper_execution_binding_disposition_{prior.get('execution_date')}_"
+        f"{now.strftime('%Y%m%dT%H%M%S%fZ')}.json"
+    )
+    error = _validate_queue_receipt(target, body)
+    if error is not None:
+        raise PaperExecutionProducerError(f"binding disposition failed validation:{error}")
+    with target.open("xb") as stream:
+        stream.write((_canonical_json(body) + "\n").encode("utf-8"))
+        stream.flush()
+        os.fsync(stream.fileno())
+    readback_error = _validate_queue_receipt(target, json.loads(target.read_bytes()))
+    if readback_error is not None:
+        raise PaperExecutionProducerError(
+            f"binding disposition readback invalid:{readback_error}"
+        )
+    return target
 
 
 def _validate_missed_session_disposition(

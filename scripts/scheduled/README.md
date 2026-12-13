@@ -34,7 +34,7 @@
 | ML allocation copilot | `run_ml_allocation_copilot.cmd` | 缺資格時保留 rule-only |
 | Decision evidence | `run_decision_evidence_capture.cmd` | 核來源日期及 evidence identity |
 | Direct／OOC chain | `run_ml_direct_chain_maintenance.cmd` | 基準 10:00 Pacific；不要沿用舊 05:30 trigger expectation |
-| Forward outcomes | `run_forward_outcomes_daily.cmd` | 到期 outcome writer；未成熟價格保持 null |
+| Forward outcomes | `run_forward_outcomes_daily.cmd` | Gate 2 期間定時 wrapper 維持唯讀，未成熟價格保持 null |
 | Recommendation learning | `run_recommendation_calibration_learning.cmd` | learning／calibration shadow lane |
 | BankTaiwan learning shadow | `run_banktaiwan_recommendation_learning_daily.cmd` | 獨立 BankTaiwan lane；不在 aggregate registration 子集 |
 | Paper EOD replay | `run_paper_execution_daily_isolated.cmd` | [觀察清單與持倉手冊](../../docs/07_guides/manuals/WATCHLIST_AND_PORTFOLIO.md) |
@@ -48,6 +48,10 @@
 兩個文件化的 Codex operational heartbeat 分別為 Pacific 05:30 晨間 report 和 06:20 晚間／Paper report；它們是唯讀報告，不在此目錄的 Windows task wrapper 清單內，不啟動 producer。實際 automation target、模型、狀態仍需 Codex 端另行讀回。
 
 ## Runtime 與結果邊界
+
+Decision/Evidence 的 `--confirm` 僅限專用擷取入口，且依 Gate 2 的既有停用政策管理。Evidence pipeline dry-run 不寫入正式 Evidence DB。Forward outcomes 的定時 wrapper 保持唯讀，正式寫入另由具授權的專用 writer 以 `--confirm` 和 `--allow-production-db-confirm` 明示確認。這些預檢和研究流程不會執行交易或改變券商狀態。完整維運與狀態判讀見[排程維運與遷移](../../docs/07_guides/SCHEDULE_OPERATIONS_AND_MIGRATION.md)。
+
+ML Direct maintenance 的日排程執行單次有界週期並釋放共用鎖，供 Forward 與 Capture 依序接手。下層維護工具的長駐監看選項不由日排程傳入。
 
 截至 2026-11-11，八個 deployed task（Direct、Paper Portfolio、PIT sector preopen、ML Allocation Forward、Formal PIT sidecar、Formal input producer、V2.2 weekly collection、ML Arena ODL capture）使用 `pythonw.exe → run_scheduled_cmd_hidden.py --task <exact task> → canonical CMD`；其餘 14 個使用 canonical CMD action。隱藏 launcher 只收錄固定 task 名稱與對應 CMD，分別保存 stdout／stderr 與起訖收據並傳回 child exit code。`update_interrupted_tasks_hidden_launcher.ps1` 只更新預期來源的現有 action，拒絕執行中的 task 或不符的既有 action；不改 trigger、principal、settings 或 ACL。新機仍需核對 dispatcher mapping、argv、cwd，不把本機設定當作新機驗收。
 

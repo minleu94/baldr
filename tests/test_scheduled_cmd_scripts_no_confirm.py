@@ -120,7 +120,8 @@ def test_ml_direct_chain_maintenance_wrapper_is_noninteractive_and_fail_closed()
     text = cmd_text + "\n" + py_text
 
     assert "maintain_ml_direct_v3_refresh_chain.py" in text
-    assert "watch-formal-inputs" in text
+    assert "--watch-formal-inputs" not in text
+    assert '"--max-restarts",\n        "1",' in py_text
     assert "query_only" in text
     assert "writes_source_database" in text
     assert "formal_oos_allowed" in text
@@ -182,7 +183,7 @@ def test_decision_evidence_wrapper_is_the_dedicated_confirm_boundary() -> None:
     assert "broker_execution" in py_text
 
 
-def test_forward_outcome_wrapper_is_the_only_outcome_table_writer() -> None:
+def test_forward_outcome_wrapper_stays_readonly_until_explicit_writer_authorization() -> None:
     cmd_text = (SCHEDULED_DIR / "run_forward_outcomes_daily.cmd").read_text(encoding="utf-8").lower()
     py_text = (SCHEDULED_DIR / "run_scheduled_forward_outcomes.py").read_text(encoding="utf-8").lower()
     service_text = (ROOT / "app_module" / "scheduled_forward_outcome_service.py").read_text(
@@ -191,8 +192,11 @@ def test_forward_outcome_wrapper_is_the_only_outcome_table_writer() -> None:
     text = cmd_text + "\n" + py_text + "\n" + service_text
 
     assert "run_scheduled_forward_outcomes.py" in cmd_text
-    assert "--confirm" in cmd_text
-    assert "--allow-production-db-confirm" in cmd_text
+    assert "--confirm" not in cmd_text
+    assert "--allow-production-db-confirm" not in cmd_text
+    assert 'parser.add_argument("--confirm", action="store_true")' in py_text
+    assert "--allow-production-db-confirm" in py_text
+    assert "if confirm and resolved_db == production_db and not allow_production_db_confirm:" in service_text
     assert "--require-cohort-identity" in cmd_text
     assert "recommendation_included" in cmd_text
     assert "evidence_outcomes" in text
@@ -205,9 +209,10 @@ def test_forward_outcome_wrapper_is_the_only_outcome_table_writer() -> None:
 def test_readme_limits_confirm_to_the_dedicated_capture_task() -> None:
     text = (SCHEDULED_DIR / "README.md").read_text(encoding="utf-8").lower()
 
-    assert "only the dedicated decision/evidence capture task" in text
-    assert "does not write the production evidence db" in text
-    assert "does not automate trading" in text
+    assert "decision/evidence 的 `--confirm` 僅限專用擷取入口" in text
+    assert "evidence pipeline dry-run 不寫入正式 evidence db" in text
+    assert "forward outcomes 的定時 wrapper 保持唯讀" in text
+    assert "不會執行交易或改變券商狀態" in text
 
 
 def test_scheduled_cmd_docs_have_no_trading_language() -> None:

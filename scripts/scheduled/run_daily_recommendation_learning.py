@@ -3355,17 +3355,6 @@ def _current_observed_feature_snapshot_for_learning(
     if terminal_research_root is None:
         return pending("current_stock_cycle_terminal_has_no_approved_research_root")
 
-    if source_policy == RESEARCH_POST_CLOSE_POLICY:
-        try:
-            validate_research_terminal_binding(
-                terminal_payload,
-                raw_run_id=source_raw_run_id,
-                source_date=source_cycle_date,
-                decision_date=decision_date,
-            )
-        except (TypeError, ValueError):
-            return pending("current_stock_cycle_terminal_research_policy_or_custody_invalid")
-
     if capacity_block_exception and child_status == "completed":
         if not current_stock_research_capacity_passed(
             terminal_payload,
@@ -3401,6 +3390,16 @@ def _current_observed_feature_snapshot_for_learning(
     source_raw_run_id = str(terminal_payload.get("raw_run_id") or "")
     if not source_cycle_id or not source_raw_run_id:
         return pending("current_stock_cycle_source_terminal_run_identity_missing")
+    if source_policy == RESEARCH_POST_CLOSE_POLICY:
+        try:
+            validate_research_terminal_binding(
+                terminal_payload,
+                raw_run_id=source_raw_run_id,
+                source_date=source_cycle_date,
+                decision_date=decision_date,
+            )
+        except (TypeError, ValueError):
+            return pending("current_stock_cycle_terminal_research_policy_or_custody_invalid")
     required_pin_fields = (
         "snapshot_database_path",
         "snapshot_database_sha256",
@@ -3581,6 +3580,7 @@ def _current_observed_feature_snapshot_for_learning(
             "source_context_envelope_sha256": "sha256:" + str(context_envelope_sha),
             "local_observed_at": str(pins["snapshot_completed_at"]),
         }
+    full_entry_observation: dict[str, Any]
     if source_policy == RESEARCH_POST_CLOSE_POLICY:
         full_entry_observation = {
             "schema_version": "recommendation-current-observed-entry-observation.v1",

@@ -278,9 +278,42 @@ def test_personalization_cli_accepts_separate_fundamental_source_root() -> None:
 def test_snapshot_main_passes_source_root_not_artifact_root_to_factory(
     tmp_path: Path, monkeypatch
 ) -> None:
+    from data_module import daily_price_source_bundle as bundles
+
     artifact_root = tmp_path / "shadow-artifacts"
     source_root = tmp_path / "canonical-output"
     captured: dict[str, object] = {}
+    bundle_roots: list[Path] = []
+    quick_ready = False
+    bundle_reference = {"relative_path": "runs/quick-fixture/bundle.json", "sha256": "sha256:" + "a" * 64}
+    source_date = "20261002"
+    families = ("twse.mi_index.daily_price", "tpex.daily_close_quotes", "twse.taiex.market_index")
+
+    def load_bundle(*, output_root, data_root, database_path, descriptor=None):
+        bundle_roots.append(output_root)
+        assert data_root == tmp_path / "data"
+        assert database_path == tmp_path / "data" / "sqlite" / "twstock.db"
+        if not quick_ready:
+            return {"status": "unknown", "reason_code": "fixture_bundle_missing"}
+        if descriptor is not None:
+            assert descriptor["reference"] == bundle_reference
+        return {
+            "status": "captured",
+            "reference": bundle_reference,
+            "latest_common_source_date": source_date,
+            "descriptors": dict.fromkeys(families, {}),
+            "bundle": {
+                "schema_version": bundles.BUNDLE_SCHEMA,
+                "quick_run_id": "quick-fixture",
+                "completed_at": "2026-10-02T12:30:00+00:00",
+                "quick_execution_passed": True,
+                "database_identity": {"device": 1, "inode": 2},
+            },
+            "publication_rows_by_source": {
+                families[0]: [{"stock_code": "2330", "source_date": source_date}],
+                families[1]: [{"stock_code": "6488", "source_date": source_date}],
+            },
+        }
 
     def build_preparer(config, *, current_fundamental_source_root):
         captured["config_output_root"] = config.output_root
@@ -292,25 +325,33 @@ def test_snapshot_main_passes_source_root_not_artifact_root_to_factory(
             captured["service_output_root"] = config.output_root
             captured["input_preparer"] = input_preparer
 
-        def execute_recommendation(self, **_kwargs):
+        def execute_recommendation(self, **kwargs):
+            captured["universe"] = kwargs["universe"]
             raise RuntimeError("stop-after-source-routing-check")
 
+    monkeypatch.setattr(bundles, "load_daily_price_source_bundle", load_bundle)
+    monkeypatch.setattr(snapshot, "scheduled_now", lambda: datetime(2026, 10, 2, 13, 31, tzinfo=UTC))
     monkeypatch.setattr(snapshot, "build_default_recommendation_input_preparer", build_preparer)
     monkeypatch.setattr(snapshot, "RecommendationService", _Service)
     monkeypatch.setattr(snapshot, "RegimeService", lambda *_args, **_kwargs: object())
 
-    result = snapshot.main(
-        [
-            "--data-root",
-            str(tmp_path / "data"),
-            "--output-root",
-            str(artifact_root),
-            "--current-fundamental-source-root",
-            str(source_root),
-        ]
-    )
+    arguments = [
+        "--data-root",
+        str(tmp_path / "data"),
+        "--output-root",
+        str(artifact_root),
+        "--current-fundamental-source-root",
+        str(source_root),
+    ]
 
+    assert snapshot.main(arguments) == 1
+    assert captured == {}
+    assert bundle_roots == [source_root]
+    quick_ready = True
+    result = snapshot.main(arguments)
     assert result == 1
+    assert bundle_roots == [source_root, source_root, source_root]
+    assert captured["universe"] == ["2330", "6488"]
     assert Path(captured["service_output_root"]) == artifact_root
     assert Path(captured["source_root"]) == source_root.resolve()
     status = json.loads(

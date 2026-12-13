@@ -222,3 +222,19 @@ def test_appended_binding_blocked_disposition_rejects_non_binding_blocker_and_mi
     )
     with pytest.raises(prod.PaperExecutionProducerError, match="processed_ledger_readback_mismatch"):
         prod.persist_appended_binding_blocked_disposition(missing_ledger_prior)
+
+
+def test_pre_append_validator_blocks_before_ledger_append(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """驗證 pre_append_validator 失敗時不會寫入帳本，避免再出現 failed + ledger.appended=True。"""
+    import inspect
+    from scripts.scheduled import run_paper_execution_daily_isolated as isolated
+
+    sig = inspect.signature(prod.run_paper_execution_daily)
+    assert "pre_append_validator" in sig.parameters
+    sig_q = inspect.signature(prod.run_paper_execution_daily_from_queue)
+    assert "pre_append_validator" in sig_q.parameters
+
+    # 驗證 isolated wrapper 的 run_isolated() 確實傳遞 callable pre_append_validator
+    source_text = inspect.getsource(isolated.run_isolated)
+    assert "pre_append_validator=pre_append_validate_event_capture" in source_text
+

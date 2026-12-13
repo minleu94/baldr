@@ -36,6 +36,7 @@ from data_module.paper_daily_execution_producer import (  # noqa: E402
     PAPER_EXECUTION_SCHEMA_VERSION,
     TAIPEI,
     PaperExecutionPaths,
+    PaperExecutionProducerError,
     ensure_paper_ledger_schema,
     persist_operational_receipt,
     run_paper_execution_daily_from_queue,
@@ -43,6 +44,7 @@ from data_module.paper_daily_execution_producer import (  # noqa: E402
 from data_module.paper_event_source_capture import (  # noqa: E402
     PaperEventSourceCaptureError,
     bind_paper_candidate_file_to_capture,
+    bind_paper_execution_result_to_capture,
     resolve_persisted_twse_event_source_capture_for_recommendation,
 )
 from data_module.formal_runtime_config import (  # noqa: E402
@@ -1513,6 +1515,51 @@ def run_isolated(*, now: datetime | None = None) -> dict[str, object]:
         source_observation["sector_membership_source"] = selected_sector[2]
         return selected_sector[0], selected_sector[1]
 
+    def pre_append_validate_event_capture(candidate_payload: Mapping[str, object]) -> None:
+        """寫入 Paper 帳本前先核驗開盤 capture 涵蓋全部 fill 標的與參考價，避免半成功卡佇列。"""
+        execution_value = candidate_payload.get("execution_date")
+        recommendation_value = candidate_payload.get("recommendation")
+        if (
+            not isinstance(execution_value, str)
+            or not execution_value.strip()
+            or not isinstance(recommendation_value, Mapping)
+        ):
+            raise PaperExecutionProducerError(
+                "paper_event_source_capture_invalid:missing_execution_or_recommendation_identity"
+            )
+        recommendation_path_value = recommendation_value.get("path")
+        if not isinstance(recommendation_path_value, str) or not recommendation_path_value.strip():
+            raise PaperExecutionProducerError(
+                "paper_event_source_capture_invalid:Paper recommendation path missing"
+            )
+        try:
+            execution_date = date.fromisoformat(execution_value)
+            capture = resolve_persisted_twse_event_source_capture_for_recommendation(
+                recommendation_path=Path(recommendation_path_value),
+                execution_date=execution_date,
+                durable_root=EVENT_CAPTURE_ROOT,
+                observed=observed,
+                allowed_durable_root=OPERATIONAL_ROOT,
+            )
+        except (PaperEventSourceCaptureError, OSError, TypeError, ValueError, KeyError) as error:
+            raise PaperExecutionProducerError(
+                f"paper_event_source_capture_invalid:{type(error).__name__}:{error}"
+            ) from error
+        if capture is None:
+            raise PaperExecutionProducerError(
+                "paper_event_source_capture_missing_durable_manifest"
+            )
+        try:
+            bind_paper_execution_result_to_capture(
+                candidate_payload,
+                capture,
+                require_durable=True,
+            )
+        except (PaperEventSourceCaptureError, OSError, TypeError, ValueError, KeyError) as error:
+            raise PaperExecutionProducerError(
+                f"paper_event_source_binding_failed:{type(error).__name__}:{error}"
+            ) from error
+
     result = run_paper_execution_daily_from_queue(
         paths,
         recommendation_root=RECOMMENDATION_ROOT,
@@ -1523,6 +1570,7 @@ def run_isolated(*, now: datetime | None = None) -> dict[str, object]:
         persist_receipt=False,
         recommendation_pattern="paper_frozen_*.json",
         sector_source_resolver=resolve_frozen_sector,
+        pre_append_validator=pre_append_validate_event_capture,
     )
     result = _bind_paper_result_to_event_capture(result, observed=observed)
     persisted_result = persist_operational_receipt(

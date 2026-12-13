@@ -291,6 +291,7 @@ def run_paper_execution_daily(
     now: datetime | None = None,
     calendar: OfficialTradingCalendar | None = None,
     confirm_append: bool = False,
+    pre_append_validator: Callable[[Mapping[str, object]], None] | None = None,
 ) -> dict[str, object]:
     """建立一輪 T+1 next-session-open Paper execution candidate。
 
@@ -658,6 +659,9 @@ def run_paper_execution_daily(
                 )
             if transition is None:  # pragma: no cover - guarded by non-empty fills
                 raise PaperExecutionProducerError("paper transition is missing")
+            if pre_append_validator is not None:
+                # 寫入帳本前先完成呼叫端必備綁定預檢，避免事件來源缺漏卻已寫入帳本。
+                pre_append_validator(base)
             idempotent_replay = _append_and_read_back(
                 paths.ledger_db,
                 fills,
@@ -715,6 +719,7 @@ def run_paper_execution_daily_from_queue(
     persist_receipt: bool = True,
     recommendation_pattern: str = "*.json",
     sector_source_resolver: Callable[[Mapping[str, str]], tuple[Path | None, str | None]] | None = None,
+    pre_append_validator: Callable[[Mapping[str, object]], None] | None = None,
 ) -> dict[str, object]:
     """由持久 recommendation queue 選取一筆待執行決策並可保存 receipt。
 
@@ -825,6 +830,7 @@ def run_paper_execution_daily_from_queue(
             now=observed,
             calendar=calendar,
             confirm_append=confirm_append,
+            pre_append_validator=pre_append_validator,
         )
     if receipt_root is not None and persist_receipt:
         result = persist_operational_receipt(

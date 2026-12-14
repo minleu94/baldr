@@ -95,7 +95,7 @@ Paper 盤前讀取以決策時間重驗日曆快取並選擇當時有效的最�
 
 Windows task 啟動順序不代表上游成功或來源已完成。`IgnoreNew` 僅限制同一 task；跨 task 需沿 immutable receipt、run／date、lock、source identity 及 consumer readback 確認依賴，不以時間間隔替代。
 
-排錯先核[10/13晨間／晚間查核](../06_qa/BALDR_SCHEDULE_REPORT_REPAIR_20261013.md)及[唯讀稽核](BALDR_SCHEDULED_AUDIT_RUNBOOK.md)。現行consumer把刷新前inspection與刷新終態分開，Evidence把identity與not-passed分開；H20每日及manifest只在同一read operation共用完整binding，終態重驗後才發布reference，不跨operation保存快取。期限、Task配置與automation通知規則不因此改變。失敗來源與missed Paper session仍按原owner處理，不刪收據或重建歷史。
+排錯先核[10/13晨間／晚間查核](../06_qa/BALDR_SCHEDULE_REPORT_REPAIR_20261013.md)及[唯讀稽核](BALDR_SCHEDULED_AUDIT_RUNBOOK.md)。現行consumer把刷新前inspection與刷新終態分開，Evidence把identity與not-passed分開；H20每日及manifest只在同一read operation共用完整binding，終態重驗後才發布reference，不跨operation保存快取。期限、Task配置與automation通知規則不因此改變。Paper 過窗缺價及已入帳後的綁定失敗，可依現有排程入口追加結案。移機帶上原收據、結案收據及對應帳本，讓新環境能重驗佇列。[Paper 缺價與佇列結案](BALDR_SCHEDULED_AUDIT_RUNBOOK.md#paper-缺價與佇列結案)
 
 ## Codex operational heartbeats
 

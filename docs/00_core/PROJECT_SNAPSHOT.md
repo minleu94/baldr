@@ -1,5 +1,7 @@
 # PROJECT_SNAPSHOT（目前狀態）
 
+**Paper 缺價結案與寫帳後綁定復原**。Paper 承接同一份凍結推薦在有效時窗內有限重試。過窗缺價以唯讀帳本證據追加無成交終態。已入帳後的綁定失敗保留原帳務與來源阻擋，並可由排程追加結案。兩者保留原收據與 `formal_credit=false`。Windows 自然排程結果待同次收據驗收。[排程稽核](../07_guides/BALDR_SCHEDULED_AUDIT_RUNBOOK.md#paper-缺價與佇列結案)
+
 **2026-12-11 台北盤前排程修復與 Gate 2 演練**。12/09、12/10 每日 Evidence 自然乾跑連兩個交易日 `exit 0`，12/10 仍為 `degraded` 且無 pipeline 阻擋。已通過 Gate 2 隔離備份、故障注入、還原與模擬停用優先演練，待更多自然操作日收據與 12/14 起跨週人工覆盤。H6d 已修正中文排程輸出並通過原入口隔離驗證，12/10 Paper EOD 因 1418 的開盤缺價已追加無成交結案，兩項均待下一次自然排程。推薦校準與 BankTaiwan 的歷史行情修訂及來源資格仍阻擋。詳 [排程稽核 Runbook](../07_guides/BALDR_SCHEDULED_AUDIT_RUNBOOK.md) 與 [Gate 2 QA](../06_qa/GATE2_WEEKLY_SIGNOFF_AND_RISK_PROMPT_20261209.md)。
 
 **2026-12-10 台北盤前排程阻塞處置（Paper EOD 錯過時窗結清與 A0 處置區間解析修正）**。針對 12/09 晚間排程讀回的兩項阻塞：(1) Paper EOD 因 `1418` 於 12/08 僅零股成交缺整股開盤價使收據滯留 `pending_execution`，12/09 報 `pending_execution_session_missed:2026-12-08`；已由 `persist_missed_session_disposition` 追加無成交拒絕終態收據 `paper_execution_missed_2026-12-08_20261209T225017479576Z.json`（SHA-256 `1a9aff1b34e49cd1aba5c798a70c6bb9885f5c2e54a842d376bcdf99eab9f5cd`），未修改原收據或帳本，佇列唯讀重驗 `stale_pending=0`。(2) A0 前瞻收據因 TPEx `3529` 處置公告採無斜線 7 碼民國年 `1151209~1151215` 觸發 `disposition_window_unknown` 並延伸為 12/09 `missing_preopen_decision_with_open_holdings`；已修補本機 `a0_sources.status_flags` 日期解析並維持未知區間 fail-closed（受控 QA：`verify_a0` 通過、11 passed），唯讀確認 12/09 既有 18 檔／60 腿持倉無到期出場（最早 `2026-12-30`）與公司行動，保留 12/09 原稽核收據不回填鎖單。兩項與 B07 盤前 PIT 均待 12/10 自然排程收據驗收；`credit_transactions` candidate 維持 12/03 停用政策。詳[排程稽核 Runbook](../07_guides/BALDR_SCHEDULED_AUDIT_RUNBOOK.md)。

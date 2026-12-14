@@ -141,6 +141,12 @@ Pacific Task 隨 DST 改變本地鐘點所代表的 UTC 時間；台北 offset l
 - Forward outcomes 必須按 official calendar 的 planned maturity date 和可得價格查核。尚未成熟保持 null；不能拿近期價格、row offset 或其他交易日補成熟結果。
 - 正式 PIT、current-observed、shadow 和歷史 replay 的資格分開列。candidate／shadow 狀態不會因排程成功自動升格為 Formal、promotion 或 broker authority。
 
+### Paper 缺價與佇列結案
+
+- 台北 09:00 至 13:30 前，開盤來源抓價沿用同一份凍結推薦，最多三次，預設間隔 30 秒。缺回傳標的、缺價與可辨認的暫時來源錯誤可重試。排程不跨收盤啟動下一次抓價。盤後 `daily_prices` 開盤列缺失或開盤值為 NULL 時，EOD wrapper 預設同日最多三次，間隔 15 分鐘。
+- EOD 確認盤中來源仍缺 manifest 或缺應綁標的時，先保存原嘗試收據，再結案。若 `daily_prices` 仍缺當日開盤價，保留同日重試資格，等跨過台北自然日，由下次 Paper 開盤或 EOD 入口先處理逾期收據。自動結案透過同一個 SQLite 唯讀快照證明該帳戶、該執行日的成交、轉移及操作表均無列，才追加 `queue_state=rejected`、`status=missed_session_no_fill`。原嘗試、推薦與帳本保留，`formal_credit=false`。若原件或帳本有異常，保留阻擋並查原始收據。
+- 若已入帳後產出綁定證據失敗，先留 `failed` 收據，再以原收據、候選雜湊及隔離帳本讀回追加 `appended_event_binding_blocked_disposition`。可由下一次 Paper 入口接續未完成的結案。它使用 `queue_state=processed` 關閉已入帳項目，`paper_event_source_binding.status=blocked` 與 `formal_credit=false` 保留在結案收據，當次排程仍顯示來源失敗。Paper 入口輸出的 `queue_dispositions` 列出新增或重讀的結案路徑，可由 `prior_receipt` 追到原件。自然排程驗收需讀回同次收據。
+
 ## 5. 彙報與不變事項
 
 稽核時將Task真正`LastRunTime`／result與producer run／時間／外部SHA交叉核對；可變latest的裸`passed`缺乏同次身分時保持unknown，不當自然恢復。PowerShell讀JSON日期須保留字串或轉為同型別ticks比較，避免DateTime反序列化造成假差異。測試pipeline必須在fixture及外層runner隔離DATA_ROOT、OUTPUT_ROOT、CURRENT_OBSERVED_SOURCE_OUTPUT_ROOT；若發現正式metadata受測試污染，先保存原貌與SHA、定位非自然run及影響，不刪改history或藉新測試重播正式writer。人工cache修復需另有精確授權、不可變原件SHA與無活writer的前置核驗，另存修復收據且不當自然執行；具名案例見[Track B驗收](../06_qa/BALDR_TRACK_B_DATA_OPERATIONS_20261022.md#1320-後續唯讀核對與-qa-隔離修復)。

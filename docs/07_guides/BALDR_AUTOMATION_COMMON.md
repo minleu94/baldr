@@ -1,0 +1,3 @@
+# Baldr 排程共用查核流程
+
+先執行 `.\.venv\Scripts\python.exe scripts\inspect_scheduled_task_registration.py` 盤點 24 項具名 Windows tasks，並以 `schtasks /Query /TN` 補查 `Baldr-Arena-A0-Paper-Receipts`、`Baldr-Arena-A0-Hash-Witness`、`baldr-arena-shadow-forward-daily`（若因沙盒限制回傳拒絕／`query_failed`，直接標示 `UNKNOWN (sandbox_query_restricted)` 並改以不可變收據核對，不重複當成每日新 regression；已知 `baldr-decision-evidence-capture-daily` 的停用排程格式差異亦不重複通報）。只讀 PROJECT_SNAPSHOT.md 頂部最新狀態與 BALDR_SCHEDULED_AUDIT_RUNBOOK.md 相關節次，遇設定差異才讀 SCHEDULE_OPERATIONS_AND_MIGRATION.md。若需受控 Python 檢查，直接呼叫 `scripts/run_bounded_qa.py`，禁止生成單次 `*_qa.py` 腳本。更新 memory.md 時只覆寫保留最新基準與未解除 blocker（<4KB），不累加歷史流水帳。

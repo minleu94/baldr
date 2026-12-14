@@ -3,7 +3,7 @@
 共用規則與角色路由只有一份：
 
 1. [`shared_context.md`](./shared_context.md)：所有角色必須遵守的安全與工程硬規則。
-2. [`../00_core/PROJECT_SNAPSHOT.md`](../00_core/PROJECT_SNAPSHOT.md)：目前狀態摘要與當前風險；日期化停點只在相關任務中讀取。
+2. [`../00_core/PROJECT_SNAPSHOT.md`](../00_core/PROJECT_SNAPSHOT.md)：涉及目前狀態、進度、風險、排程、資料現況或工作承接時，讀取相關摘要；日期化停點只在相關任務中讀取。
 3. [`skills_registry.md`](./skills_registry.md)：唯一人類角色路由入口，依任務選讀角色權威卡。
 4. 多階段或需交接時讀 [`skills/team.md`](skills/team.md)；各角色依指定輸入完成自己的階段，root 負責全程整合與交付。
 

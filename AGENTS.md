@@ -5,7 +5,7 @@
 ## 開工順序
 
 1. 閱讀 `docs/agents/shared_context.md` 的共同安全規則。
-2. 閱讀 `docs/00_core/PROJECT_SNAPSHOT.md` 的目前狀態摘要與當前風險；日期化交接只在任務涉及該主題時讀取。
+2. `docs/00_core/PROJECT_SNAPSHOT.md`：涉及目前狀態、進度、風險、排程、資料現況或工作承接時，讀取相關摘要；日期化交接只在任務涉及該主題時讀取。
 3. 依 `docs/agents/skills_registry.md` 選角色並閱讀對應權威卡；多階段或需交接的工作遵循 `docs/agents/skills/team.md`。
 4. 產品方向、工程優先序、架構、目標設計與使用者操作依任務範圍讀取各自 Scoped SSOT。文件同步依 `docs/00_core/DOC_COVERAGE_MAP.md`、`docs/00_core/FEATURE_DOCUMENT_MAP.json` 與 `docs/00_core/PRODUCT_CHANGE_WORKFLOW.md`。
 5. Stage 或 commit 前閱讀 `docs/agents/git_exclusions.md`。

@@ -4,11 +4,7 @@
 
 ## 先載入
 
-所有任務先讀：
-
-1. [共同安全與工程規範](./shared_context.md)。
-2. [PROJECT_SNAPSHOT](../00_core/PROJECT_SNAPSHOT.md)：目前狀態摘要與當前風險。
-3. 本頁：選擇任務需要的角色，再讀其權威卡。
+依根目錄 AGENTS.md 遵守 [共同安全與工程規範](./shared_context.md)。[PROJECT_SNAPSHOT](../00_core/PROJECT_SNAPSHOT.md)：涉及目前狀態、進度、風險、排程、資料現況或工作承接時，讀取相關摘要。重用仍有效的上下文，依下表選讀必要角色卡。
 
 多階段、需交接或跨多角色的任務另讀 [Team](skills/team.md)。產品、工程、架構、目標設計及操作文件按任務條件載入，遵循根目錄 [AGENTS.md](../../AGENTS.md) 的 Scoped SSOT 導航。
 

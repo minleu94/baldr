@@ -241,3 +241,43 @@ def test_dashboard_kpi2_stitched_12m_revenue_and_strict_toggle() -> None:
         assert any("5.0 億" in t for t in texts_strict)
     finally:
         widget.close()
+
+
+def test_profitability_chart_tooltip_groups_periods_and_hides_sha256() -> None:
+    """獲利能力圖表 tooltip 應分組彙整期別並精簡長 sha256／captured_at 來源字串。"""
+    from PySide6.QtWidgets import QApplication
+    from ui_qt.widgets.stock_research_deep_visuals import ProfitabilityChartWidget, ProfitabilityPoint
+
+    _app = QApplication.instance() or QApplication([])
+    mops_ver = (
+        "mops-current-statement-html.v3:twse:income:sha256:"
+        + ("a" * 64)
+        + ":captured_at:2026-12-14T22:18:10+00:00"
+    )
+    points = (
+        ProfitabilityPoint(
+            "2023-Q4", "歷季財報", Decimal("5.0"), Decimal("3.0"), Decimal("2.5"), Decimal("3.8"),
+            source_id="financial_data.income_statement_csv", source_version="", period_basis="quarterly",
+            verified=False,
+        ),
+        ProfitabilityPoint(
+            "2024-Q1", "推算單季", Decimal("6.0"), Decimal("3.5"), Decimal("3.0"), Decimal("3.5"),
+            source_id="sqlite.fundamental_current_observations", source_version=mops_ver, period_basis="quarterly",
+            verified=False,
+        ),
+        ProfitabilityPoint(
+            "2026-Q3", "推算單季", Decimal("6.1"), Decimal("3.8"), Decimal("3.1"), Decimal("5.5"),
+            source_id="sqlite.fundamental_current_observations", source_version=mops_ver, period_basis="quarterly",
+            verified=False,
+        ),
+    )
+    chart = ProfitabilityChartWidget(points)
+    try:
+        tip = chart.toolTip()
+        assert "sha256" not in tip
+        assert "captured_at" not in tip
+        assert "2023-Q4｜歷史損益表 CSV（歷季財報）" in tip
+        assert "2024-Q1～2026-Q3｜MOPS 現況財報（推算單季）" in tip
+        assert len(tip.splitlines()) == 3
+    finally:
+        chart.close()

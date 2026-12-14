@@ -1226,6 +1226,22 @@ class MonthlyRevenueDualChartWidget(_StaticPixmapCacheMixin, QWidget):
                 prev_ytd = cur_ytd
 
 
+def _compact_profitability_source_label(source_id: str, source_version: str) -> str:
+    """將原始來源與長雜湊版本字串精簡為圖表浮動提示易讀標籤。"""
+    ver = source_version.strip()
+    if _STATEMENT_HTML_V3_RE.fullmatch(ver):
+        return "MOPS 現況財報"
+    base_names = {
+        "financial_data.income_statement_csv": "歷史損益表 CSV",
+        "sqlite.fundamental_current_observations": "SQLite 現況觀測",
+        "sqlite.fundamental_statement_items": "SQLite 財報",
+    }
+    label = base_names.get(source_id, source_id or "未知來源")
+    if ver and len(ver) <= 24 and "sha256" not in ver.lower():
+        return f"{label} ({ver})"
+    return label
+
+
 class ProfitabilityChartWidget(_StaticPixmapCacheMixin, QWidget):
     """季度／年初累計獲利結構折線圖（毛利率、營益率、淨利率）。"""
 
@@ -1299,11 +1315,24 @@ class ProfitabilityChartWidget(_StaticPixmapCacheMixin, QWidget):
         super().leaveEvent(event)
 
     def _sync_source_tooltip(self) -> None:
-        details = ["折線僅連接同來源口徑的相鄰期別。"]
-        details.extend(
-            f"{point.period}：來源 {point.source_id or '未知'}／版本 {point.source_version or '未知'}／口徑 {point.basis_label}"
-            for point in self._points
-        )
+        if not self._points:
+            self.setToolTip("")
+            return
+        groups: list[tuple[str, str, str, str]] = []
+        for point in self._points:
+            src_label = _compact_profitability_source_label(point.source_id, point.source_version)
+            basis = point.basis_label or "未知口徑"
+            if groups and groups[-1][2] == src_label and groups[-1][3] == basis:
+                start_p, _end_p, _, _ = groups[-1]
+                groups[-1] = (start_p, point.period, src_label, basis)
+            else:
+                groups.append((point.period, point.period, src_label, basis))
+        details = ["折線僅連接同來源口徑相鄰期別"]
+        for start_p, end_p, src_label, basis in groups[:4]:
+            span = start_p if start_p == end_p else f"{start_p}～{end_p}"
+            details.append(f"• {span}｜{src_label}（{basis}）")
+        if len(groups) > 4:
+            details.append(f"…另有 {len(groups) - 4} 段來源（詳見下方原表）")
         self.setToolTip("\n".join(details))
 
     def paintEvent(self, _event) -> None:  # noqa: N802

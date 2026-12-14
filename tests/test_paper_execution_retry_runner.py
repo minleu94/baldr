@@ -115,6 +115,8 @@ def test_terminal_gate_attempts_preserve_cross_day_wait_as_unknown_and_reject_ba
             "ready": None,
             "blocker_count": None,
             "receipt_ref": None,
+            "adapter_status": None,
+            "adapter_blocker_codes": [],
         }
     ]
 
@@ -882,12 +884,16 @@ def test_retry_runner_turns_verified_weekday_holiday_gate_into_noop_before_adapt
     assert adapter_called is False
 
 
-def test_retry_runner_retries_transient_adapter_source_blocker(tmp_path: Path) -> None:
+@pytest.mark.parametrize("blocker", [
+    "daily_prices is missing execution-date open rows: 2330",
+    "daily_prices.open:2330 is missing",
+])
+def test_retry_runner_retries_transient_adapter_source_blocker(tmp_path: Path, blocker: str) -> None:
     adapter_results = iter(
         (
             {
                 "status": "blocked",
-                "blockers": ["daily_prices is missing execution-date open rows: 2330"],
+                "blockers": [blocker],
             },
             {"status": "no_trade_required_candidate", "blockers": []},
         )

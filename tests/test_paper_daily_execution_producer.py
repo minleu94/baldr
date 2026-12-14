@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+from collections.abc import Mapping
 from contextlib import closing
+from dataclasses import replace
 from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
 import hashlib
@@ -139,11 +141,12 @@ def _recommendation(
     created_at: str = "2026-09-04T20:00:00+08:00",
     decision_date: str = DECISION_DATE,
     price: str = "10.00",
+    result_id: str = "scheduled_rec_20260904_200000",
 ) -> None:
     path.write_text(
         json.dumps(
             {
-                "result_id": "scheduled_rec_20260904_200000",
+                "result_id": result_id,
                 "created_at": created_at,
                 "config": {
                     "research_only": True,
@@ -2751,6 +2754,209 @@ def test_missed_session_disposition_is_auditable_and_requires_empty_ledger(tmp_p
             ) == "missed_disposition_ledger_not_empty"
             assert moved
             assert not reader.in_transaction
+
+
+@pytest.mark.parametrize("missing_source", ["manifest", "capture_symbol", "daily_open"])
+def test_paper_open_price_auto_close_allows_next_capture_without_ledger_writes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, missing_source: str,
+) -> None:
+    from scripts.scheduled import run_paper_event_source_capture_daily as capture_runner
+
+    paths = _paths(tmp_path)
+    ledger = tmp_path / "paper_trade_ledger.sqlite"
+    PaperTradeLedgerRepository(ledger)
+    paths = replace(paths, ledger_db=ledger)
+    before = ledger.read_bytes()
+    queue = tmp_path / "queue"
+    queue.mkdir()
+    due = queue / "paper_frozen_first.json"
+    due.write_bytes(paths.recommendation_json.read_bytes())
+    next_due = queue / "paper_frozen_second.json"
+    _recommendation(
+        next_due, decision_date=EXECUTION_DATE, created_at=EXECUTION_DATE + "T21:10:00+08:00",
+        result_id="scheduled_rec_20260907_211000",
+    )
+    receipts = tmp_path / "receipts"
+    calendar = _Calendar({DECISION_DATE, EXECUTION_DATE, "2026-09-08"})
+    blockers = {
+        "manifest": "paper_event_source_capture_missing_durable_manifest",
+        "capture_symbol": (
+            "paper_event_source_binding_failed:PaperEventSourceCaptureError:"
+            "Paper fill stock not present in capture:2330"
+        ),
+    }
+    if missing_source == "daily_open":
+        with closing(sqlite3.connect(paths.market_db)) as connection, connection:
+            connection.execute("UPDATE daily_prices SET 開盤價=NULL WHERE 日期=?", ("20260907",))
+
+    def reject_missing_capture(candidate: Mapping[str, object]) -> None:
+        assert candidate["fills"]
+        raise paper_producer.PaperExecutionProducerError(blockers[missing_source])
+
+    with patch.object(paper_producer, "_append_and_read_back", side_effect=AssertionError("寫帳不應執行")) as append:
+        failed = run_paper_execution_daily_from_queue(
+            paths, recommendation_root=queue, receipt_root=receipts, now=EOD_REPLAY_NOW,
+            calendar=calendar, confirm_append=True, recommendation_pattern="paper_frozen_*.json",
+            pre_append_validator=reject_missing_capture,
+        )
+        append.assert_not_called()
+    assert failed["operational_receipt"]["queue_state"] == "pending_execution"
+    prior_path = Path(failed["operational_receipt"]["path"])
+    prior_bytes = prior_path.read_bytes()
+    closed_today = paper_producer.settle_paper_queue_source_failures(
+        receipts, observed=EOD_REPLAY_NOW, prior_receipt_path=prior_path,
+    )
+    assert bool(closed_today) is (missing_source != "daily_open")
+    selected_today, selection_reason = resolve_pending_recommendation(
+        queue, observed=EOD_REPLAY_NOW, market_db=paths.market_db, calendar=calendar,
+        receipt_root=receipts, recommendation_pattern="paper_frozen_*.json",
+    )
+    if missing_source == "daily_open":
+        assert (selected_today, selection_reason) == (due.resolve(), "pending_execution_retry")
+    else:
+        assert selected_today is None
+
+    queried: list[Path] = []
+
+    def simulate_capture(**kwargs: object) -> dict[str, object]:
+        queried.append(Path(str(kwargs["recommendation_path"])))
+        return {"durable_readback_verified": True}
+
+    monkeypatch.setattr(capture_runner, "capture_twse_session_open_prices_for_recommendation", simulate_capture)
+    capture, exit_code = capture_runner.run_capture(
+        now=datetime(2026, 9, 8, 9, 5, tzinfo=TAIPEI), recommendation_root=queue,
+        market_db=paths.market_db, durable_root=tmp_path / "event_captures",
+        allowed_durable_root=tmp_path, receipt_root=receipts, status_root=tmp_path / "status",
+        calendar=calendar, load_runtime=False,
+    )
+    assert exit_code == 0 and queried == [next_due.resolve()]
+    assert bool(capture["queue_dispositions"]) is (missing_source == "daily_open")
+    disposition, = receipts.glob("paper_execution_missed_*.json")
+    payload = _receipt_payload(disposition)
+    assert payload["queue_state"] == "rejected" and payload["status"] == "missed_session_no_fill"
+    assert payload["result"]["formal_credit"] is False
+    assert payload["result"]["formal_eligible"] is False and payload["result"]["fills"] == []
+    assert prior_path.read_bytes() == prior_bytes and ledger.read_bytes() == before
+    replay = paper_producer.settle_paper_queue_source_failures(
+        receipts, observed=datetime(2026, 9, 8, 10, 0, tzinfo=TAIPEI), prior_receipt_path=prior_path,
+    )
+    assert replay == [disposition] and list(receipts.glob("paper_execution_missed_*.json")) == [disposition]
+    with closing(sqlite3.connect(ledger.as_uri() + "?mode=ro", uri=True)) as connection:
+        for table in ("paper_trade_ledger", "paper_trade_transitions", "paper_trade_daily_operations"):
+            assert connection.execute(f'SELECT COUNT(*) FROM "{table}"').fetchone() == (0,)
+
+
+@pytest.mark.parametrize("table", ["paper_trade_ledger", "paper_trade_transitions", "paper_trade_daily_operations"])
+def test_paper_automatic_no_fill_requires_all_three_tables_empty(tmp_path: Path, table: str) -> None:
+    paths = _paths(tmp_path)
+    ledger = tmp_path / "paper_trade_ledger.sqlite"
+    PaperTradeLedgerRepository(ledger)
+    paths = replace(paths, ledger_db=ledger)
+
+    def block(_candidate: object) -> None:
+        raise paper_producer.PaperExecutionProducerError("paper_event_source_capture_missing_durable_manifest")
+
+    result = run_paper_execution_daily(
+        paths, now=EOD_REPLAY_NOW, calendar=_open_calendar(), confirm_append=True,
+        pre_append_validator=block,
+    )
+    receipts = tmp_path / "receipts"
+    prior_path = Path(persist_operational_receipt(result, receipts)["operational_receipt"]["path"])
+    with closing(sqlite3.connect(ledger)) as connection, connection:
+        connection.execute(f'DROP TABLE "{table}"')
+        connection.execute(f'CREATE TABLE "{table}" (event_date TEXT, portfolio_id TEXT)')
+        connection.execute(f'INSERT INTO "{table}" VALUES (?, ?)', (EXECUTION_DATE, "paper-main"))
+    before = ledger.read_bytes()
+    with pytest.raises(paper_producer.PaperExecutionProducerError, match="ledger_not_empty"):
+        paper_producer.settle_paper_queue_source_failures(receipts, observed=EOD_REPLAY_NOW)
+    assert ledger.read_bytes() == before and list(receipts.glob("*.json")) == [prior_path]
+
+
+@pytest.mark.parametrize("interrupted", [False, True])
+def test_paper_post_append_binding_failure_closes_from_verified_ledger(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, interrupted: bool,
+) -> None:
+    from scripts.scheduled import run_paper_execution_daily_isolated as isolated
+
+    paths = _paths(tmp_path)
+    ledger = tmp_path / "paper_trade_ledger.sqlite"
+    paths = replace(paths, ledger_db=ledger)
+    queue = tmp_path / "queue"
+    queue.mkdir()
+    (queue / "paper_frozen_first.json").write_bytes(paths.recommendation_json.read_bytes())
+    next_due = queue / "paper_frozen_second.json"
+    _recommendation(
+        next_due, decision_date=EXECUTION_DATE, created_at=EXECUTION_DATE + "T21:10:00+08:00",
+        result_id="scheduled_rec_20260907_211000",
+    )
+    receipts = tmp_path / "receipts"
+    calendar = _Calendar({DECISION_DATE, EXECUTION_DATE, "2026-09-08"})
+    (tmp_path / "output").mkdir()
+    manifest = tmp_path / "manifest.json"
+    capture = {"manifest_path": str(manifest), "manifest_file_hash": "sha256:" + "a" * 64}
+    resolve_calls: list[object] = []
+
+    def resolve_capture(**kwargs: object) -> dict[str, str]:
+        resolve_calls.append(kwargs)
+        return capture
+
+    def fail_bound_write(*args: object, **kwargs: object) -> dict[str, object]:
+        assert kwargs["expected_manifest_file_hash"] == capture["manifest_file_hash"]
+        assert kwargs["capture_manifest_path"] == manifest
+        raise OSError("隔離測試注入 bound candidate 寫檔失敗")
+
+    for name, value in {
+        "OPERATIONAL_ROOT": tmp_path, "ROOT": tmp_path, "CANDIDATE_ROOT": tmp_path,
+        "RECEIPT_ROOT": receipts, "LEDGER_DB": ledger, "MARKET_DB": paths.market_db,
+        "STATE_DB": paths.state_db, "SOURCE_STATE_DB": paths.state_db,
+        "EVENT_CAPTURE_ROOT": tmp_path / "event_captures",
+        "RECOMMENDATION_ROOT": queue, "OfficialTradingCalendar": lambda **_: calendar,
+        "_paths": lambda *args, **kwargs: paths,
+        "load_optional_formal_runtime_config": lambda **_: None,
+        "_write_or_verify_scope_manifest": lambda: (tmp_path / "scope.json", "scope-digest"),
+        "_scope_preflight": lambda: {}, "_refresh_calendar_cache": lambda _: {},
+        "_refresh_temporary_closure_events": lambda _: {},
+        "_write_calendar_refresh_receipt": lambda *args, **kwargs: manifest,
+        "_file_hash": lambda _: "fixture-hash",
+        "_resolve_pit_sector_manifest": lambda _: (paths.sector_membership_path, paths.sector_membership_file_hash, {}),
+        "resolve_persisted_twse_event_source_capture_for_recommendation": resolve_capture,
+        "bind_paper_execution_result_to_capture": lambda *args, **kwargs: {},
+        "bind_paper_candidate_file_to_capture": fail_bound_write,
+    }.items():
+        monkeypatch.setattr(isolated, name, value)
+
+    if interrupted:
+        with patch.object(paper_producer, "_publish_automatic_disposition", side_effect=OSError("結案中斷")):
+            with pytest.raises(OSError, match="結案中斷"):
+                isolated.run_isolated(now=EOD_REPLAY_NOW)
+        assert list(receipts.glob("paper_execution_binding_disposition_*.json")) == []
+        dispositions = paper_producer.settle_paper_queue_source_failures(
+            receipts, observed=datetime(2026, 9, 8, 9, 0, tzinfo=TAIPEI),
+        )
+    else:
+        result = isolated.run_isolated(now=EOD_REPLAY_NOW)
+        assert result["status"] == "blocked" and result["formal_credit"] is False
+        dispositions = [Path(value) for value in result["queue_dispositions"]]
+    assert len(resolve_calls) == 1
+    disposition, = dispositions
+    payload = _receipt_payload(disposition)
+    assert payload["queue_state"] == "processed"
+    assert payload["status"] == paper_producer.PAPER_EXECUTION_APPENDED_BINDING_BLOCKED_DISPOSITION_STATUS
+    assert payload["result"]["formal_credit"] is False and payload["result"]["formal_eligible"] is False
+    assert payload["result"]["paper_event_source_binding"]["status"] == "blocked"
+    prior_path = receipts / payload["result"]["prior_receipt"]["name"]
+    prior = _receipt_payload(prior_path)
+    assert prior["queue_state"] == "failed" and prior["ledger"]["appended"] is True
+    assert payload["result"]["prior_receipt"]["sha256"] == "sha256:" + _sha256(prior_path)
+    assert list(receipts.glob("paper_execution_missed_*.json")) == []
+    with closing(sqlite3.connect(ledger.as_uri() + "?mode=ro", uri=True)) as connection:
+        assert connection.execute("SELECT COUNT(*) FROM paper_trade_ledger").fetchone() == (1,)
+        assert connection.execute("SELECT COUNT(*) FROM paper_trade_transitions").fetchone() == (1,)
+    selected, _ = resolve_pending_recommendation(
+        queue, observed=datetime(2026, 9, 8, 9, 5, tzinfo=TAIPEI), market_db=paths.market_db,
+        calendar=calendar, receipt_root=receipts, recommendation_pattern="paper_frozen_*.json",
+    )
+    assert selected == next_due.resolve()
 
 
 def test_missing_queue_root_is_blocked_and_persists_failed_receipt(

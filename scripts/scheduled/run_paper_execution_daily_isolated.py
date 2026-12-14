@@ -40,6 +40,7 @@ from data_module.paper_daily_execution_producer import (  # noqa: E402
     ensure_paper_ledger_schema,
     persist_operational_receipt,
     run_paper_execution_daily_from_queue,
+    settle_paper_queue_source_failures,
 )
 from data_module.paper_event_source_capture import (  # noqa: E402
     PaperEventSourceCaptureError,
@@ -1152,6 +1153,12 @@ def _paper_event_source_blocked(
     """保留 Paper ledger 結果，但阻止未綁 source 進 Formal。"""
 
     blocked = dict(result)
+    ledger = result.get("ledger")
+    if (
+        isinstance(ledger, Mapping) and ledger.get("appended") is True
+        and not reason.startswith("paper_event_source_binding_failed:")
+    ):
+        reason = f"paper_event_source_binding_failed:{reason}"
     blocker_value = result.get("blockers")
     blockers = (
         [item for item in blocker_value if isinstance(item, str)]
@@ -1187,6 +1194,7 @@ def _bind_paper_result_to_event_capture(
     result: Mapping[str, object],
     *,
     observed: datetime,
+    verified_capture: Mapping[str, object] | None = None,
 ) -> dict[str, object]:
     """由 EOD writer 消費同一 recommendation 的 durable event capture。"""
 
@@ -1218,7 +1226,7 @@ def _bind_paper_result_to_event_capture(
             raise PaperEventSourceCaptureError(
                 "Paper recommendation path missing"
             )
-        capture = resolve_persisted_twse_event_source_capture_for_recommendation(
+        capture = verified_capture or resolve_persisted_twse_event_source_capture_for_recommendation(
             recommendation_path=Path(recommendation_path_value),
             execution_date=execution_date,
             durable_root=EVENT_CAPTURE_ROOT,
@@ -1247,6 +1255,7 @@ def _bind_paper_result_to_event_capture(
             reason="paper_event_source_capture_missing_durable_manifest",
         )
     manifest_value = capture.get("manifest_path")
+    manifest_hash = capture.get("manifest_file_hash")
     if not isinstance(manifest_value, str) or not manifest_value.strip():
         return _paper_event_source_blocked(
             result,
@@ -1260,6 +1269,7 @@ def _bind_paper_result_to_event_capture(
             capture_manifest_path=Path(manifest_value),
             output_path=bound_path,
             allowed_output_root=_resolved(ROOT / "output"),
+            expected_manifest_file_hash=manifest_hash if isinstance(manifest_hash, str) else None,
         )
     except (PaperEventSourceCaptureError, OSError, TypeError, ValueError) as error:
         return _paper_event_source_blocked(
@@ -1515,8 +1525,11 @@ def run_isolated(*, now: datetime | None = None) -> dict[str, object]:
         source_observation["sector_membership_source"] = selected_sector[2]
         return selected_sector[0], selected_sector[1]
 
+    verified_capture: Mapping[str, object] | None = None
+
     def pre_append_validate_event_capture(candidate_payload: Mapping[str, object]) -> None:
         """寫入 Paper 帳本前先核驗開盤 capture 涵蓋全部 fill 標的與參考價，避免半成功卡佇列。"""
+        nonlocal verified_capture
         execution_value = candidate_payload.get("execution_date")
         recommendation_value = candidate_payload.get("recommendation")
         if (
@@ -1549,6 +1562,10 @@ def run_isolated(*, now: datetime | None = None) -> dict[str, object]:
             raise PaperExecutionProducerError(
                 "paper_event_source_capture_missing_durable_manifest"
             )
+        if not isinstance(capture.get("manifest_path"), str) or not isinstance(
+            capture.get("manifest_file_hash"), str
+        ):
+            raise PaperExecutionProducerError("paper_event_source_capture_manifest_identity_missing")
         try:
             bind_paper_execution_result_to_capture(
                 candidate_payload,
@@ -1559,7 +1576,9 @@ def run_isolated(*, now: datetime | None = None) -> dict[str, object]:
             raise PaperExecutionProducerError(
                 f"paper_event_source_binding_failed:{type(error).__name__}:{error}"
             ) from error
+        verified_capture = capture
 
+    dispositions = settle_paper_queue_source_failures(RECEIPT_ROOT, observed=observed)
     result = run_paper_execution_daily_from_queue(
         paths,
         recommendation_root=RECOMMENDATION_ROOT,
@@ -1572,14 +1591,25 @@ def run_isolated(*, now: datetime | None = None) -> dict[str, object]:
         sector_source_resolver=resolve_frozen_sector,
         pre_append_validator=pre_append_validate_event_capture,
     )
-    result = _bind_paper_result_to_event_capture(result, observed=observed)
+    result = _bind_paper_result_to_event_capture(
+        result, observed=observed, verified_capture=verified_capture
+    )
     persisted_result = persist_operational_receipt(
         result,
         RECEIPT_ROOT,
         observed=observed,
     )
+    receipt = persisted_result.get("operational_receipt")
+    if (
+        result.get("status") == "blocked"
+        and isinstance(receipt, Mapping) and isinstance(receipt.get("path"), str)
+    ):
+        dispositions.extend(settle_paper_queue_source_failures(
+            RECEIPT_ROOT, observed=observed, prior_receipt_path=Path(str(receipt["path"]))
+        ))
     return {
         **persisted_result,
+        "queue_dispositions": [str(path) for path in dispositions],
         "runtime_config": runtime_config,
         "isolated_scope": {
             "scope_manifest_path": str(scope_manifest_path),

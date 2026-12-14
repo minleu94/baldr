@@ -68,6 +68,7 @@ TAIPEI = ZoneInfo("Asia/Taipei")
 MONEY_QUANTUM = Decimal("0.01")
 BPS_DENOMINATOR = Decimal("10000")
 TAIWAN_MARKET_OPEN = time(9, 0)
+TAIWAN_PAPER_OPEN_CAPTURE_END = time(13, 30)
 # 本地 daily_prices 沒有逐列 capture timestamp；以交易日收盤後的保守固定時刻
 # 作為 delayed EOD replay 的最低可得門檻，避免 09:00 開盤候選回看全天檔案。
 TAIWAN_EOD_REPLAY_AVAILABLE_AT = time(15, 0)
@@ -178,6 +179,7 @@ class _QueueReceipt:
     recorded_at: datetime
     receipt_content_hash: str | None = None
     source_path: str | None = None
+    closes_missing_open_session: bool = False
 
 
 @dataclass(frozen=True)
@@ -974,6 +976,11 @@ def resolve_pending_recommendation(
         (receipt.portfolio_id, receipt.source_file_hash)
         for receipt in terminal_receipts.values()
     }
+    closed_missing_open_sessions = {
+        (receipt.portfolio_id, receipt.execution_date)
+        for receipt in terminal_receipts.values()
+        if receipt.closes_missing_open_session
+    }
     processed_by_execution: dict[tuple[str, date], _QueueReceipt] = {}
     processed_hashes_by_execution: dict[tuple[str, date], set[str]] = {}
     for receipt in effective_receipts.values():
@@ -1143,6 +1150,8 @@ def resolve_pending_recommendation(
         selected_due: list[_Recommendation] = []
         pending_retry_selected = False
         for execution_key, group in due_by_execution.items():
+            if execution_key in closed_missing_open_sessions:
+                continue
             processed = processed_by_execution.get(execution_key)
             if processed is not None:
                 for recommendation in group:
@@ -2070,6 +2079,12 @@ def _load_queue_receipts_with_historical_issues(
                         recorded_at=recorded_at,
                         receipt_content_hash=str(raw_value.get("content_sha256")),
                         source_path=source_path,
+                        closes_missing_open_session=(
+                            state == "rejected"
+                            and isinstance(result_value, Mapping)
+                            and result_value.get("status") == "missed_session_no_fill"
+                            and result_value.get("source_policy") == "missing_open_price"
+                        ),
                     )
                 )
     finally:
@@ -2488,6 +2503,12 @@ def _validate_queue_receipt(
                 return "pending_waiting_reason_not_retryable"
             return _validate_optional_candidate_hashes(value, result_value)
         if result_status == "blocked":
+            if _missing_open_source(result_value) == "capture":
+                if value_ledger != result_ledger:
+                    return "pending_ledger_projection_mismatch"
+                return _validate_required_candidate_hashes(
+                    value, result_value, require_source_identity=True
+                )
             if not legacy_pending and result_value.get("retryable") is not True:
                 return "pending_blocked_result_not_retryable"
             if not _has_retryable_source_blocker(result_value):
@@ -2649,7 +2670,9 @@ def _validate_appended_binding_blocked_disposition(
                 return "binding_disposition_identity_mismatch"
         prior_at = _aware_datetime(prior.get("recorded_at"), "prior.recorded_at")
         recorded_at = _aware_datetime(value.get("recorded_at"), "disposition.recorded_at")
-        if recorded_at <= prior_at:
+        if recorded_at < prior_at or (
+            recorded_at == prior_at and result.get("automatic_disposition") is not True
+        ):
             return "binding_disposition_clock_invalid"
         ledger_value = value.get("ledger")
         result_ledger = result.get("ledger")
@@ -2664,6 +2687,15 @@ def _validate_appended_binding_blocked_disposition(
             return "binding_disposition_ledger_mismatch"
         if ledger_value.get("appended") is not True or ledger_value.get("readback_verified") is not True:
             return "binding_disposition_ledger_not_appended"
+        if result.get("automatic_disposition") is True:
+            ledger_path = path.parent.parent / "paper_trade_ledger.sqlite"
+            if (
+                ledger_path.is_symlink()
+                or ledger_value.get("path") != str(ledger_path.resolve())
+                or prior_result.get("formal_credit") is not False
+                or prior_result.get("broker_execution") is not False
+            ):
+                return "binding_disposition_automatic_scope_invalid"
         if not _ledger_readback_matches(
             ledger_value,
             recommendation_content_hash=recommendation_content_hash,
@@ -2687,6 +2719,8 @@ def _validate_appended_binding_blocked_disposition(
 
 def persist_appended_binding_blocked_disposition(
     prior_receipt_path: Path,
+    *,
+    automatic_at: datetime | None = None,
 ) -> Path:
     """追加已入帳但事件綁定受阻之終態收據；不改原收據、不改帳本、不授 formal_credit。"""
     candidate = prior_receipt_path.expanduser()
@@ -2712,7 +2746,9 @@ def persist_appended_binding_blocked_disposition(
     prior_ledger = prior.get("ledger")
     if not isinstance(prior_ledger, Mapping) or prior_ledger.get("appended") is not True:
         raise PaperExecutionProducerError("binding disposition requires an already-appended ledger receipt")
-    now = datetime.now(timezone.utc)
+    now = _aware_datetime(
+        automatic_at or datetime.now(timezone.utc), "Paper binding disposition clock"
+    ).astimezone(timezone.utc)
     result_payload: dict[str, object] = {
         "schema_version": PAPER_EXECUTION_SCHEMA_VERSION,
         "status": PAPER_EXECUTION_APPENDED_BINDING_BLOCKED_DISPOSITION_STATUS,
@@ -2749,6 +2785,8 @@ def persist_appended_binding_blocked_disposition(
             "queue_state": prior.get("queue_state"),
         },
     }
+    if automatic_at is not None:
+        result_payload["automatic_disposition"] = True
     body: dict[str, object] = {
         "schema_version": PAPER_EXECUTION_RECEIPT_SCHEMA_VERSION,
         "recorded_at": now.isoformat(),
@@ -2767,6 +2805,10 @@ def persist_appended_binding_blocked_disposition(
         "result": result_payload,
     }
     body["content_sha256"] = _payload_hash(body)
+    if automatic_at is not None:
+        return _publish_automatic_disposition(
+            prior_path.parent, body, prior_bytes=prior_bytes, disposition="binding_disposition"
+        )
     target = prior_path.parent / (
         f"paper_execution_binding_disposition_{prior.get('execution_date')}_"
         f"{now.strftime('%Y%m%dT%H%M%S%fZ')}.json"
@@ -2830,7 +2872,19 @@ def _validate_missed_session_disposition(
         prior_at = _aware_datetime(prior.get("recorded_at"), "prior.recorded_at")
         recorded_at = _aware_datetime(value.get("recorded_at"), "disposition.recorded_at")
         execution_day = _strict_date(value.get("execution_date"), "execution_date")
-        if recorded_at <= prior_at or recorded_at.astimezone(TAIPEI).date() <= execution_day:
+        if result.get("source_policy") == "missing_open_price":
+            if not _missing_open_expired(prior, observed=recorded_at):
+                return "missed_disposition_clock_invalid"
+            prior_result = prior.get("result")
+            if (
+                result.get("formal_eligible") is not False
+                or not isinstance(prior_result, Mapping)
+                or _validate_required_candidate_hashes(
+                    prior, prior_result, require_source_identity=True, require_attempt_match=True
+                ) is not None
+            ):
+                return "missed_disposition_attempt_unverified"
+        elif recorded_at <= prior_at or recorded_at.astimezone(TAIPEI).date() <= execution_day:
             return "missed_disposition_clock_invalid"
         ledger_path = path.parent.parent / "paper_trade_ledger.sqlite"
         if not ledger_path.is_file() or ledger_path.is_symlink():
@@ -2867,6 +2921,8 @@ def _validate_missed_session_disposition(
 
 def persist_missed_session_disposition(
     prior_receipt_path: Path,
+    *,
+    automatic_at: datetime | None = None,
 ) -> Path:
     """追加無成交終態；只寫同一 receipt root，不寫交易帳本或原收據。"""
     candidate = prior_receipt_path.expanduser()
@@ -2882,22 +2938,31 @@ def persist_missed_session_disposition(
     prior_result = prior.get("result")
     if not isinstance(prior_result, Mapping) or not isinstance(prior_result.get("recommendation"), Mapping):
         raise PaperExecutionProducerError("missed disposition source identity missing")
-    now = datetime.now(timezone.utc)
+    now = _aware_datetime(
+        automatic_at or datetime.now(timezone.utc), "Paper missed disposition clock"
+    ).astimezone(timezone.utc)
+    disposition_result: dict[str, object] = {
+        "status": "missed_session_no_fill", "reason": "missed_session_no_fill",
+        "decision_date": prior.get("decision_date"), "execution_date": prior.get("execution_date"),
+        "recommendation": dict(prior_result["recommendation"]),
+        "prior_receipt": {"name": prior_path.name, "sha256": _sha256_bytes(prior_bytes)},
+        "fills": [], "ledger": None, "formal_credit": False, "broker_execution": False,
+    }
+    if automatic_at is not None:
+        disposition_result.update(source_policy="missing_open_price", formal_eligible=False)
     body: dict[str, object] = {
         "schema_version": PAPER_EXECUTION_RECEIPT_SCHEMA_VERSION,
         "recorded_at": now.isoformat(), "status": "missed_session_no_fill", "queue_state": "rejected",
         **{field: prior.get(field) for field in ("portfolio_id", "source_file_hash", "source_result_id", "decision_date", "execution_date")},
         "candidate_content_sha256": None, "candidate_file_hash": None, "candidate_path": None,
         "append_requested": False, "ledger": None,
-        "result": {
-            "status": "missed_session_no_fill", "reason": "missed_session_no_fill",
-            "decision_date": prior.get("decision_date"), "execution_date": prior.get("execution_date"),
-            "recommendation": dict(prior_result["recommendation"]),
-            "prior_receipt": {"name": prior_path.name, "sha256": _sha256_bytes(prior_bytes)},
-            "fills": [], "ledger": None, "formal_credit": False, "broker_execution": False,
-        },
+        "result": disposition_result,
     }
     body["content_sha256"] = _payload_hash(body)
+    if automatic_at is not None:
+        return _publish_automatic_disposition(
+            prior_path.parent, body, prior_bytes=prior_bytes, disposition="missed"
+        )
     candidate_path = prior_path.parent / "paper_execution_disposition_validation.json"
     error = _validate_queue_receipt(candidate_path, body)
     if error is not None:
@@ -2908,6 +2973,117 @@ def persist_missed_session_disposition(
     if error is not None:
         raise PaperExecutionProducerError(f"missed disposition readback failed:{error}")
     return path
+
+
+def _publish_automatic_disposition(
+    receipt_root: Path,
+    body: Mapping[str, object],
+    *,
+    prior_bytes: bytes,
+    disposition: str,
+) -> Path:
+    """相同原收據只發布一張終態，讀者只看得到已落盤的完整 JSON。"""
+
+    digest = hashlib.sha256(prior_bytes).hexdigest()
+    target = receipt_root / f"paper_execution_{disposition}_{body['execution_date']}_{digest}.json"
+    error = _validate_queue_receipt(target, body)
+    if error is not None:
+        raise PaperExecutionProducerError(f"automatic Paper disposition rejected:{error}")
+    descriptor, temporary_name = tempfile.mkstemp(dir=receipt_root, suffix=".tmp")
+    staging = Path(temporary_name)
+    try:
+        with os.fdopen(descriptor, "wb") as stream:
+            stream.write((_canonical_json(body) + "\n").encode("utf-8"))
+            stream.flush()
+            os.fsync(stream.fileno())
+        try:
+            os.link(staging, target)
+        except FileExistsError:
+            pass  # 同時執行者的收據仍須做下方完整 readback。
+    finally:
+        staging.unlink(missing_ok=True)
+    if target.is_symlink():
+        raise PaperExecutionProducerError("automatic Paper disposition readback is a symlink")
+    with target.open("rb") as stream:
+        raw = stream.read(MAX_METADATA_BYTES + 1)
+    if len(raw) > MAX_METADATA_BYTES:
+        raise PaperExecutionProducerError("automatic Paper disposition readback exceeds byte limit")
+    existing = json.loads(raw)
+    if not isinstance(existing, Mapping):
+        raise PaperExecutionProducerError("automatic Paper disposition readback is not an object")
+    expected = dict(body)
+    recorded_at = existing.get("recorded_at")
+    expected["recorded_at"] = recorded_at
+    expected["content_sha256"] = _payload_hash({
+        key: value for key, value in expected.items() if key != "content_sha256"
+    })
+    if existing != expected or _validate_queue_receipt(target, existing) is not None:
+        raise PaperExecutionProducerError("automatic Paper disposition readback mismatch")
+    return target
+
+
+def settle_paper_queue_source_failures(
+    receipt_root: Path,
+    *,
+    observed: datetime,
+    prior_receipt_path: Path | None = None,
+) -> list[Path]:
+    """在受控排程入口追加可重驗的缺價／已入帳綁定結案。"""
+
+    observed = _aware_datetime(observed, "Paper queue settlement clock")
+    root = receipt_root.expanduser().resolve()
+    if prior_receipt_path is None:
+        receipts, _, _, invalid = _load_queue_receipts_with_historical_issues(root)
+        effective, conflicts = _effective_queue_receipts(receipts, observed_at=observed)
+        if conflicts:
+            raise PaperExecutionProducerError("Paper queue terminal receipt conflict")
+        candidates = [
+            receipt.path for receipt in effective.values()
+            if receipt.state in PAPER_EXECUTION_PENDING_QUEUE_STATES
+            and receipt.execution_date is not None
+            and observed.astimezone(TAIPEI) >= datetime.combine(
+                receipt.execution_date, TAIWAN_PAPER_OPEN_CAPTURE_END, tzinfo=TAIPEI
+            )
+        ]
+        candidates.extend(
+            root / issue.diagnostic.partition(":")[0] for issue in invalid
+            if issue.receipt_hash_verified and issue.recorded_at is not None
+            and issue.recorded_at <= observed
+            and issue.diagnostic.endswith(":pending_blocked_reason_not_retryable")
+        )
+    else:
+        candidates = [prior_receipt_path]
+
+    dispositions: list[Path] = []
+    for path in candidates:
+        if path.parent.resolve() != root or path.is_symlink():
+            raise PaperExecutionProducerError("Paper queue settlement receipt escaped controlled root")
+        prior = json.loads(_read_regular_single_link_file(
+            path, label="paper_queue_settlement_prior", max_bytes=MAX_METADATA_BYTES
+        ))
+        if not isinstance(prior, Mapping):
+            continue
+        result = prior.get("result")
+        if not isinstance(result, Mapping) or result.get("status") != "blocked":
+            continue
+        ledger = prior.get("ledger")
+        if isinstance(ledger, Mapping):
+            expected_ledger = root.parent / "paper_trade_ledger.sqlite"
+            if expected_ledger.is_symlink() or ledger.get("path") != str(expected_ledger.resolve()):
+                continue
+        if _missing_open_expired(prior, observed=observed):
+            dispositions.append(persist_missed_session_disposition(path, automatic_at=observed))
+        elif isinstance(ledger, Mapping) and ledger.get("appended") is True:
+            binding = result.get("paper_event_source_binding")
+            blockers = result.get("blockers")
+            if (
+                prior.get("queue_state") == "failed"
+                and isinstance(binding, Mapping) and binding.get("status") == "blocked"
+                and isinstance(blockers, list) and len(blockers) == 1
+                and str(blockers[0]).startswith("paper_event_source_binding_failed:")
+            ):
+                dispositions.append(persist_appended_binding_blocked_disposition(path, automatic_at=observed))
+    return dispositions
 
 
 def _locate_pinned_relocated_recommendation_source(
@@ -3044,6 +3220,7 @@ def _validate_required_candidate_hashes(
     result: Mapping[object, object],
     *,
     require_source_identity: bool = False,
+    require_attempt_match: bool = False,
 ) -> str | None:
     candidate_hash = value.get("candidate_content_sha256")
     candidate_file_hash = value.get("candidate_file_hash")
@@ -3069,6 +3246,10 @@ def _validate_required_candidate_hashes(
             return "candidate_content_hash_mismatch"
         if _payload_hash(candidate_body) != candidate_hash:
             return "candidate_content_changed"
+        if require_attempt_match and any(
+            candidate_value.get(field) != result.get(field) for field in ("blockers", "ledger")
+        ):
+            return "candidate_attempt_projection_mismatch"
         candidate_recommendation = candidate_value.get("recommendation")
         result_recommendation = result.get("recommendation")
         if require_source_identity and (
@@ -3204,6 +3385,10 @@ def _queue_diagnostic_reason(prefix: str, diagnostics: Sequence[str]) -> str:
     return prefix if not detail else f"{prefix}:{detail}"
 
 
+_MISSING_DAILY_OPEN_PATTERN = re.compile(
+    r"daily_prices\.open:[0-9]{2,6} is missing"
+    r"|daily_prices is missing execution-date open rows:[0-9]{2,6}(?:,[0-9]{2,6})*"
+)
 _RETRYABLE_SOURCE_ERROR_MARKERS = (
     "paper market DB is missing",
     "paper market read failed:",
@@ -3232,7 +3417,7 @@ def _is_retryable_source_blocker_text(value: str) -> bool:
     if any(marker in lowered for marker in _NONRETRYABLE_SOURCE_MARKERS):
         return False
     # 已存在交易日列但官方 open 尚未發布，與缺整列使用同一有界重試契約。
-    if re.fullmatch(r"daily_prices\.open:[0-9A-Z]{4,8} is missing", value):
+    if _MISSING_DAILY_OPEN_PATTERN.fullmatch(value):
         return True
     return any(marker.casefold() in lowered for marker in _RETRYABLE_SOURCE_ERROR_MARKERS)
 
@@ -3277,6 +3462,57 @@ def _has_retryable_waiting_blocker(result: Mapping[object, object]) -> bool:
     )
 
 
+def _missing_open_source(result: Mapping[str, object]) -> str | None:
+    """只辨識無入帳跡象的當日開盤缺件，保留其他核驗失敗的原守衛。"""
+
+    blockers = result.get("blockers")
+    ledger = result.get("ledger")
+    if (
+        result.get("status") != "blocked"
+        or result.get("append_requested") is not True
+        or result.get("formal_credit") is not False
+        or result.get("broker_execution") is not False
+        or result.get("late_replay_policy") != "no_historical_backfill_pending_session_missed"
+        or not isinstance(blockers, list) or len(blockers) != 1
+        or not isinstance(blockers[0], str)
+    ):
+        return None
+    blocker = blockers[0]
+    if isinstance(ledger, Mapping) and (
+        ledger.get("appended") is False and ledger.get("readback_verified") is False
+        and (
+            blocker == "paper_event_source_capture_missing_durable_manifest"
+            or re.fullmatch(
+                r"paper_event_source_binding_failed:PaperEventSourceCaptureError:"
+                r"Paper fill stock not present in capture:[0-9A-Z]{4,8}", blocker
+            )
+        )
+    ):
+        return "capture"
+    if ledger is None and _MISSING_DAILY_OPEN_PATTERN.fullmatch(blocker):
+        return "daily_prices"
+    return None
+
+
+def _missing_open_expired(prior: Mapping[str, object], *, observed: datetime) -> bool:
+    result = prior.get("result")
+    if (
+        not isinstance(result, Mapping) or prior.get("append_requested") is not True
+        or prior.get("ledger") != result.get("ledger")
+    ):
+        return False
+    source = _missing_open_source(result)
+    if source is None:
+        return False
+    execution_day = _strict_date(prior.get("execution_date"), "execution_date")
+    prior_at = _aware_datetime(prior.get("recorded_at"), "prior.recorded_at")
+    if prior_at > observed or prior_at.astimezone(TAIPEI).date() != execution_day:
+        return False
+    if source == "capture":
+        return observed >= datetime.combine(execution_day, TAIWAN_PAPER_OPEN_CAPTURE_END, tzinfo=TAIPEI)
+    return observed.astimezone(TAIPEI).date() > execution_day
+
+
 def _operational_queue_state(result: Mapping[str, object]) -> str:
     status = str(result.get("status") or "unknown")
     if status == "no_trade_required_candidate":
@@ -3289,6 +3525,8 @@ def _operational_queue_state(result: Mapping[str, object]) -> str:
     if status.startswith("waiting_"):
         return "pending_execution"
     if status == "blocked" and result.get("retryable") is True:
+        return "pending_execution"
+    if _missing_open_source(result) == "capture":
         return "pending_execution"
     if status == "skipped_no_pending_recommendation":
         return "skipped"

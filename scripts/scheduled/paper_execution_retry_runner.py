@@ -287,6 +287,10 @@ def _adapter_retryable(result: Mapping[str, object]) -> bool:
     nested_blockers = nested.get("blockers") if isinstance(nested, Mapping) else None
     values = _object_list(blockers)
     values.extend(_object_list(nested_blockers))
+    if len(values) == 1 and isinstance(values[0], str) and re.fullmatch(
+        r"daily_prices\.open:[0-9]{2,6} is missing", values[0]
+    ):
+        return True
     return _all_markers_match(values, _RETRYABLE_ADAPTER_MARKERS)
 
 

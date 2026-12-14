@@ -1,8 +1,8 @@
 """在合法台北交易時段持久化 Paper session-open source capture。
 
 這個 caller 由既有 ``baldr-formal-pit-sidecar-postcutoff-daily`` task
-於 Pacific 18:00（台北 09:00 PDT／10:00 PST）帶起。它只讀取已凍結的
-recommendation queue 與官方 calendar，從 recommendation 內容取得 symbols，
+於盤中帶起。它讀取已凍結的 recommendation queue 與官方 calendar，
+必要時先追加前次缺價結案，從 recommendation 與既有持倉取得 symbols，
 再把同一份 TWSE MIS raw response 以 create-only manifest 保存到 repository
 operation root。它不建立 fill、不寫 Paper ledger、不把 quote observation
 冒充 broker execution timestamp；EOD Paper writer 會以同一 recommendation
@@ -13,7 +13,7 @@ from __future__ import annotations
 
 import argparse
 from collections.abc import Callable, Mapping, Sequence
-from datetime import date, datetime, time, timezone
+from datetime import date, datetime, timedelta, timezone
 import hashlib
 import json
 import os
@@ -41,10 +41,13 @@ from data_module.official_trading_calendar import OfficialTradingCalendar  # noq
 from data_module.paper_daily_execution_producer import (  # noqa: E402
     PaperExecutionProducerError,
     TAIPEI,
+    TAIWAN_MARKET_OPEN,
+    TAIWAN_PAPER_OPEN_CAPTURE_END,
     _load_prior_state,
     _load_recommendation,
     next_proven_trading_day,
     resolve_pending_recommendation,
+    settle_paper_queue_source_failures,
 )
 from data_module.paper_event_source_capture import (  # noqa: E402
     DEFAULT_TIMEOUT_SECONDS,
@@ -64,8 +67,8 @@ EVENT_CAPTURE_ROOT = OPERATIONAL_ROOT / "event_captures"
 RECEIPT_ROOT = OPERATIONAL_ROOT / "receipts"
 STATUS_ROOT = OPERATIONAL_ROOT / "scheduled" / "paper_event_source_capture"
 CALENDAR_CACHE_ROOT = OPERATIONAL_ROOT / "calendar_cache"
-SESSION_OPEN = time(9, 0)
-SESSION_CLOSE = time(13, 30)
+SESSION_OPEN = TAIWAN_MARKET_OPEN
+SESSION_CLOSE = TAIWAN_PAPER_OPEN_CAPTURE_END
 DEFAULT_MAX_ATTEMPTS = 3
 DEFAULT_RETRY_DELAY_SECONDS = 30
 
@@ -435,6 +438,8 @@ def _is_transient_capture_error(error: BaseException) -> bool:
         "market_source_capture_raw_response_status_invalid",
         "market_source_capture_raw_response_message_invalid",
         "market_source_capture_raw_response_rows_missing",
+        "market_source_capture_raw_response_requested_symbol_missing",
+        "market_source_capture_raw_response_open_price_invalid",
         "market_source_capture_raw_response_session_open_not_ready",
     )
     terminal_markers = (
@@ -572,7 +577,8 @@ def run_capture(
     allowed_root = (
         allowed_durable_root or OPERATIONAL_ROOT
     ).expanduser().resolve()
-    receipt_root = receipt_root.expanduser().resolve()
+    requested_receipt_root = receipt_root.expanduser().absolute()
+    receipt_root = requested_receipt_root.resolve()
     if not recommendation_root.is_dir():
         payload = {
             **base,
@@ -595,6 +601,13 @@ def run_capture(
         return payload, 2
 
     try:
+        if (
+            requested_receipt_root.parent.resolve() == allowed_root
+            and not requested_receipt_root.is_symlink()
+            and receipt_root == allowed_root / "receipts"
+        ):
+            dispositions = settle_paper_queue_source_failures(receipt_root, observed=observed)
+            base["queue_dispositions"] = [str(path) for path in dispositions]
         selected, selection_reason = resolve_pending_recommendation(
             recommendation_root,
             observed=observed,
@@ -739,7 +752,12 @@ def run_capture(
                 if cleanup_error is not None:
                     failed_attempt["temporary_cleanup_error"] = cleanup_error
                 capture_attempts.append(failed_attempt)
-                if not retryable or attempt >= max_attempts:
+                attempt_clock = local if now is not None else datetime.now(TAIPEI)
+                closes_at = datetime.combine(execution_date, SESSION_CLOSE, tzinfo=TAIPEI)
+                if (
+                    not retryable or attempt >= max_attempts
+                    or attempt_clock + timedelta(seconds=retry_delay_seconds) >= closes_at
+                ):
                     raise
                 if retry_delay_seconds:
                     time_module.sleep(retry_delay_seconds)

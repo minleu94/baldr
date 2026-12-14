@@ -1834,6 +1834,8 @@ def bind_paper_execution_result_to_capture(
         if not isinstance(manifest_value, str) or not manifest_value.strip():
             raise PaperEventSourceCaptureError("durable capture manifest path missing")
         loaded = load_persisted_twse_event_source_capture(Path(manifest_value))
+        if loaded.get("manifest_file_hash") != durable_value.get("manifest_file_hash"):
+            raise PaperEventSourceCaptureError("durable capture manifest changed during Paper binding")
         loaded_identity = _recommendation_identity_from_capture(loaded)
         if loaded_identity != capture_identity:
             raise PaperEventSourceCaptureError(
@@ -1990,6 +1992,7 @@ def bind_paper_candidate_file_to_capture(
     capture_manifest_path: Path,
     output_path: Path,
     allowed_output_root: Path | None = None,
+    expected_manifest_file_hash: str | None = None,
 ) -> dict[str, object]:
     """在 Paper writer 與 Formal receipt 之間消費一次 durable capture。
 
@@ -2017,6 +2020,11 @@ def bind_paper_candidate_file_to_capture(
     if not _is_sha256(candidate_content_hash) or _payload_hash(candidate_body) != candidate_content_hash:
         raise PaperEventSourceCaptureError("Paper candidate content hash mismatch")
     capture_result = load_persisted_twse_event_source_capture(capture_manifest_path)
+    if (
+        expected_manifest_file_hash is not None
+        and capture_result.get("manifest_file_hash") != expected_manifest_file_hash
+    ):
+        raise PaperEventSourceCaptureError("Paper source binding manifest differs from pre-append proof")
     bound = bind_paper_execution_result_to_capture(candidate, capture_result)
     bound["source_candidate_path"] = str(candidate_path)
     bound["source_candidate_file_hash"] = _sha256_bytes(candidate_raw)

@@ -2362,8 +2362,9 @@ def test_scheduled_event_capture_cleanup_error_survives_successful_retry(
     assert status_readback == result
 
 
+@pytest.mark.parametrize("near_close", [False, True])
 def test_scheduled_event_capture_timeout_archives_attempt_without_raw_body(
-    tmp_path: Path,
+    tmp_path: Path, near_close: bool,
 ) -> None:
     """HTTP timeout 留下真實 request attempt receipt，且標明沒有 response raw。"""
 
@@ -2381,8 +2382,12 @@ def test_scheduled_event_capture_timeout_archives_attempt_without_raw_body(
         del request, timeout
         raise TimeoutError("read timed out")
 
+    observed = (
+        datetime(2026, 9, 7, 13, 29, 45, tzinfo=TAIPEI) if near_close
+        else datetime(2026, 9, 7, 9, 0, 2, tzinfo=TAIPEI)
+    )
     result, exit_code = run_capture(
-        now=datetime(2026, 9, 7, 1, 0, 2, tzinfo=ZoneInfo("UTC")),
+        now=observed,
         recommendation_root=recommendation_root,
         market_db=market_db,
         durable_root=controlled / "event_captures",
@@ -2392,8 +2397,8 @@ def test_scheduled_event_capture_timeout_archives_attempt_without_raw_body(
         calendar=calendar,
         load_runtime=False,
         fetcher=timeout_fetcher,
-        max_attempts=1,
-        retry_delay_seconds=0,
+        max_attempts=3 if near_close else 1,
+        retry_delay_seconds=30 if near_close else 0,
     )
 
     assert exit_code == 2

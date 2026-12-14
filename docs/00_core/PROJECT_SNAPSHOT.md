@@ -1,5 +1,9 @@
 # PROJECT_SNAPSHOT（目前狀態）
 
+**2026-12-14 個股研究基本面／估值／籌碼接線修復與非 PIT 資料補齊**。修復 `fundamental_current_observations` 依 `kind` 分查（解除 `2330` 等個股季報超過 500 筆擠掉月營收與估值）、月營收近 12 月跨源拼接 KPI 與切換同步刷新、`valuation_metric` 接線至估值圖／摘要，以及同版 MOPS YTD 推算單季三率與 EPS。寫前建立一致性備份後單批寫入正式 `twstock.db` 非 PIT／`degraded` 表：`2024-Q1～2026-Q1` MOPS 季報 `+589,968` 筆、`12/08～12/14` 官方估值 `+26,389` 筆、`11/18～12/14` 三大法人 `+341,137` 筆、`12/11` TDCC `+4,155` 筆，`PRAGMA quick_check=ok`。正式 PIT 表與 12/03 信用政策維持不變，TDCC 中間三週因官方僅供最新週而記錄跳過。受控 QA 通過（個股研究 117 passed、更新工作台 118 passed、更新頁 QA 24 passed／4 skipped、變更 3 檔 mypy 0 errors）。詳見[個股研究接線與資料補齊 QA](../06_qa/STOCK_RESEARCH_DATA_WIRING_AND_BACKFILL_20261214.md)。
+
+**2026-12-14 ML 研究**。V27 每日 runner 已接入隔離法人觀測臂，原兩條對照保留。12/03、12/14 預覽六欄各 299/300，信用端點不足，更新後首次自然執行待驗。歷史 35 份結果雜湊符合、12 次嘗試缺結果。[清冊與驗證](../06_qa/ML_ARENA_INVENTORY_20261214.md) · [Colab CLI 增量訓練、SSD 驗收與選股／持倉研究排程](ROADMAP_6M_ENGINEERING.md#ml-research-delivery)。尚未啟動雲端訓練或 Gate 7 正式取證。
+
 **12/14 隔離回放**。Position Health 與機器規則已分別核對原始推薦和凍結來源。Evidence wrapper 與 pipeline 均 exit 0，整體 degraded，保留原始排程失敗收據及正式資格限制。詳見[回放驗收](../07_guides/BALDR_SCHEDULED_AUDIT_RUNBOOK.md#2026-12-14-evidence-與-paper)。
 
 **台北 2026-12-14 Evidence 與 Paper**。Quick 的 TDCC 子程序改用 UTF-8，Forward 以原始 execution 重建凍結推薦。1104 隔離回讀成功，後續自然排程待驗。1435 無官方開盤價，跨日已追加無成交終態，下一筆選中 12/14 推薦。[驗收紀錄](../07_guides/BALDR_SCHEDULED_AUDIT_RUNBOOK.md#2026-12-14-evidence-與-paper)

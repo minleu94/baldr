@@ -1,5 +1,11 @@
 # QA 證據導覽
 
+- [個股研究基本面／估值／籌碼接線修復與非 PIT 資料補齊 QA（2026-12-14）](STOCK_RESEARCH_DATA_WIRING_AND_BACKFILL_20261214.md)：修復 `fundamental_current_observations` 分 `kind` 查詢避免 `LIMIT 500` 排擠、月營收近 12 月跨源累計 KPI、估值 `valuation_metric` 接線與 MOPS YTD 推算單季三率／EPS；單批備份寫入 589,968 筆 `2024-Q1～2026-Q1` MOPS 季報、26,389 筆 `12/08～12/14` 估值、341,137 筆 `11/18～12/14` 法人與 4,155 筆 `12/11` TDCC，`quick_check=ok`，回歸 117＋118 項與更新頁 QA 24 passed 通過。
+- [競技場實驗清冊與 V27 前瞻驗證（2026-12-14）](ML_ARENA_INVENTORY_20261214.md) 收錄歷史變體、缺件、去留與後續重驗條件。
+
+- [桌面 UI 與 Tab 切換稽核（2026-12-13）](UI_TAB_AUDIT_FOR_GEMINI.md) 收錄頁面評分、同步讀取與重複刷新鏈路、Gemini 分階段優化問題。此為唯讀程式碼審查，尚未量測前景效能。
+- [桌面重構接手稽核與修復（2026-12-14）](UI_REFACTOR_FINAL_HANDOFF_FOR_CODEX.md) 含中斷版本缺陷、修復範圍、離屏壓測與合併前缺口。
+
 - Gate 2 三週簽核皆為 `coverage_only`。12/09 台北的自然 Evidence 乾跑讀回 `exit 0`／`degraded`。同份收據記錄前期 15 個交易日 `exit 2` 與風險提示驗證。[Gate 2 週簽核與乾跑收據](GATE2_WEEKLY_SIGNOFF_AND_RISK_PROMPT_20261209.md)
 - Gate 3 已記錄六類 P0 研究用途裁決、13 個 source ID 的候選投影，以及公司行動／交易限制的隔離可信度接線和補測。[Gate 3 P0 來源狀態清冊](GATE3_P0_SOURCE_STATUS_LEDGER_20261209.md)
 - [Gate 2 唯讀週摘要（2026-12-08）](GATE2_WEEKLY_READONLY_REVIEW_20261208.md)：每週自動彙整接線、真實原件隔離預覽、測試與尚待自然驗證的界線。

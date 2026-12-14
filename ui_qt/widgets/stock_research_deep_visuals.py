@@ -255,8 +255,11 @@ def _valuation_summary(
         clocks = tuple(_observation_date(raw) for raw in (item.available_at, item.observed_at) if raw)
         value = _to_decimal(item.value)
         annotatable = (
-            item.quality == "degraded" and item.value_text and clocks and item.source_version
-            and item.source_id in {"official.current_valuation.twse", "official.current_valuation.tpex"}
+            item.quality == "degraded" and clocks and item.source_version
+            and (
+                (item.value_text and item.source_id in {"official.current_valuation.twse", "official.current_valuation.tpex"})
+                or (item.source_id == "sqlite.fundamental_current_observations" and getattr(item, "kind", "") == "valuation_metric")
+            )
         )
         expected_unit = "percent" if metric == "dividend_yield" else "ratio"
         if (metric not in _VALUATION_LABELS or value is None or item.unit != expected_unit
@@ -719,6 +722,8 @@ def extract_profitability_series(
         by_period[group][key] = candidate
 
     out: list[ProfitabilityPoint] = []
+    verified_ytd_raw_by_period: dict[str, dict[str, Decimal]] = {}
+    verified_ytd_source_by_period: dict[str, tuple[str, str]] = {}
     def period_order(group: tuple[str, str]) -> tuple[int, int, str]:
         period, basis = group
         return (int(period[:4]), int(period[6]) * (3 if period[5] == "Q" else 6), basis)
@@ -730,6 +735,9 @@ def extract_profitability_series(
             continue
         identity = next(iter(identities))
         vals = {key: value[0] for key, value in entries.items()}
+        if identity[2] == "year_to_date_cumulative":
+            verified_ytd_raw_by_period[p] = dict(vals)
+            verified_ytd_source_by_period[p] = (identity[0], identity[1])
         basis_label = "年初累計" if identity[2] == "year_to_date_cumulative" else "歷季財報"
         rev = vals.get("rev")
         if rev is not None and rev > 0:
@@ -755,6 +763,75 @@ def extract_profitability_series(
                     source_id=identity[0], source_version=identity[1], period_basis=identity[2],
                 )
             )
+
+    if include_unverified:
+        verified_keys = {(pt.period, pt.period_basis) for pt in out}
+        verified_ytd_by_period = {pt.period: pt for pt in out if pt.period_basis == "year_to_date_cumulative"}
+        derived_from_verified: list[ProfitabilityPoint] = []
+        seen_unv: set[tuple[str, str]] = set()
+        # 僅在同來源且同可比版本家族有多期連續年初累計（YTD）季報（例如 MOPS HTML v3 的 2024-Q1..2026-Q3）時，
+        # 才於趨勢模式補算推算單季，避免跨不相容版本相減或用單一 Q1 遮蔽最新 YTD 季度。
+        comparable_ytd_periods: set[str] = set()
+        for p, (src_id, src_ver) in verified_ytd_source_by_period.items():
+            if p[4:6] != "-Q":
+                continue
+            q_num = int(p[6])
+            if q_num > 1:
+                prev_q = f"{p[:4]}-Q{q_num - 1}"
+                prev_src = verified_ytd_source_by_period.get(prev_q)
+                if prev_src is not None and (
+                    src_id == prev_src[0]
+                    and _comparable_statement_version(src_ver) == _comparable_statement_version(prev_src[1])
+                ):
+                    comparable_ytd_periods.add(p)
+                    comparable_ytd_periods.add(prev_q)
+        for p in sorted(
+            comparable_ytd_periods,
+            key=lambda k: (int(k[:4]), int(k[6]) * (3 if k[5] == "Q" else 6)),
+        ):
+            if p[4:6] != "-Q" or (p, "quarterly") in verified_keys:
+                continue
+            q_num = int(p[6])
+            cur_vals = verified_ytd_raw_by_period[p]
+            src_id, src_ver = verified_ytd_source_by_period[p]
+            if q_num == 1:
+                eff_vals = dict(cur_vals)
+            else:
+                prev_q = f"{p[:4]}-Q{q_num - 1}"
+                prev_vals = verified_ytd_raw_by_period.get(prev_q)
+                prev_src = verified_ytd_source_by_period.get(prev_q)
+                if (
+                    prev_vals is None
+                    or prev_src is None
+                    or src_id != prev_src[0]
+                    or _comparable_statement_version(src_ver) != _comparable_statement_version(prev_src[1])
+                ):
+                    continue
+                eff_vals = {
+                    k: cur_vals[k] - prev_vals[k]
+                    for k in cur_vals
+                    if k in prev_vals
+                }
+            rev = eff_vals.get("rev")
+            if rev is not None and rev > 0:
+                gm = (eff_vals["gp"] / rev * Decimal("100")) if "gp" in eff_vals else None
+                om = (eff_vals["op"] / rev * Decimal("100")) if "op" in eff_vals else None
+                nm = (eff_vals["net"] / rev * Decimal("100")) if "net" in eff_vals else None
+            else:
+                gm = om = nm = None
+            eps = eff_vals.get("eps")
+            if any(x is not None for x in (gm, om, nm, eps)):
+                seen_unv.add((p, "quarterly"))
+                derived_from_verified.append(
+                    ProfitabilityPoint(
+                        period=p,
+                        basis_label="推算單季",
+                        gross_margin=gm, operating_margin=om, net_margin=nm, eps=eps,
+                        source_id=src_id, source_version=src_ver, period_basis="quarterly",
+                        verified=False, source_unit_key=f"{src_id}|derived_q",
+                    )
+                )
+        out.extend(derived_from_verified)
 
     if include_unverified and sql_statement_rows:
         verified_keys = {(pt.period, pt.period_basis) for pt in out}
@@ -802,7 +879,6 @@ def extract_profitability_series(
                 src_counts[s] += 1
             all_unv_sources = sorted(src_counts, key=lambda k: src_counts[k], reverse=True)
             unv_out: list[ProfitabilityPoint] = []
-            seen_unv: set[tuple[str, str]] = set()
             for s in all_unv_sources:
                 for (p, basis, src_k) in sorted(
                     (k for k in unv_by_group if k[2] == s),
@@ -827,6 +903,15 @@ def extract_profitability_series(
                                     k: (v - prev_vals[k] if k in prev_vals else v)
                                     for k, v in vals.items()
                                     if k in prev_vals
+                                }
+                            elif prev_q in verified_ytd_raw_by_period:
+                                prev_raw = verified_ytd_raw_by_period[prev_q]
+                                eff_basis = "quarterly"
+                                eff_label = "推算單季"
+                                eff_vals = {
+                                    k: vals[k] - prev_raw[k]
+                                    for k in vals
+                                    if k in prev_raw
                                 }
                             elif prev_q in verified_ytd_by_period and verified_ytd_by_period[prev_q].eps is not None and "eps" in vals:
                                 prev_eps = verified_ytd_by_period[prev_q].eps
@@ -856,7 +941,8 @@ def extract_profitability_series(
                             )
                         )
             out.extend(unv_out)
-            out.sort(key=lambda pt: (int(pt.period[:4]), int(pt.period[6]) * (3 if pt.period[5] == "Q" else 6), pt.period_basis))
+    if include_unverified:
+        out.sort(key=lambda pt: (int(pt.period[:4]), int(pt.period[6]) * (3 if pt.period[5] == "Q" else 6), pt.period_basis))
     return tuple(out)
 
 
@@ -865,11 +951,23 @@ class _StaticPixmapCacheMixin:
 
     def _init_static_cache(self) -> None:
         self._static_pixmap: QPixmap | None = None
-        self._static_cache_key: tuple[int, int, float] | None = None
+        self._static_cache_key: tuple[object, ...] | None = None
+        self._cache_generation: int = 0
+
+    def _cache_version_key(self) -> tuple[object, ...]:
+        return (self._cache_generation,)
 
     def _invalidate_static_cache(self) -> None:
+        self._cache_generation += 1
         self._static_pixmap = None
         self._static_cache_key = None
+
+    def clear_render_cache(self) -> None:
+        self._invalidate_static_cache()
+
+    def closeEvent(self, event: Any) -> None:  # noqa: N802
+        self.clear_render_cache()
+        super().closeEvent(event)  # type: ignore[misc]
 
     def resizeEvent(self, event: QResizeEvent) -> None:  # noqa: N802
         self._invalidate_static_cache()
@@ -883,7 +981,7 @@ class _StaticPixmapCacheMixin:
         w = max(1, self.width())  # type: ignore[attr-defined]
         h = max(1, self.height())  # type: ignore[attr-defined]
         dpr = max(1.0, float(self.devicePixelRatioF() or 1.0))  # type: ignore[attr-defined]
-        key = (w, h, dpr)
+        key = (self._cache_version_key(), w, h, dpr)
         if self._static_pixmap is None or self._static_cache_key != key:
             pm = QPixmap(max(1, round(w * dpr)), max(1, round(h * dpr)))
             pm.setDevicePixelRatio(dpr)
@@ -925,6 +1023,14 @@ class MonthlyRevenueDualChartWidget(_StaticPixmapCacheMixin, QWidget):
             self.setMaximumHeight(56)
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
         self.setMouseTracking(True)
+
+    def _cache_version_key(self) -> tuple[object, ...]:
+        return (
+            self._cache_generation,
+            len(self._points),
+            self._points[0].period if self._points else "",
+            self._points[-1].period if self._points else "",
+        )
 
     def set_points(self, points: Sequence[MonthlyRevenuePoint]) -> None:
         self._points = tuple(points)
@@ -1137,6 +1243,13 @@ class ProfitabilityChartWidget(_StaticPixmapCacheMixin, QWidget):
             self.setMaximumHeight(56)
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
         self.setMouseTracking(True)
+
+    def _cache_version_key(self) -> tuple[object, ...]:
+        return (
+            self._cache_generation,
+            len(self._points),
+            self._points[-1].period if self._points else "",
+        )
 
     def set_points(self, points: Sequence[ProfitabilityPoint]) -> None:
         self._points = tuple(points)
@@ -1367,8 +1480,9 @@ def extract_valuation_history_series(
         return (), ""
 
     verified_map: dict[str, list[ValuationBandPoint]] = defaultdict(list)
+    unv_dto_map: dict[str, list[ValuationBandPoint]] = defaultdict(list)
     for item in valuations:
-        if getattr(item, "kind", "") != "valuation":
+        if getattr(item, "kind", "") not in {"valuation", "valuation_metric"}:
             continue
         metric = str(getattr(item, "metric_name", "") or "").strip()
         if metric not in _VALUATION_LABELS:
@@ -1385,15 +1499,23 @@ def extract_valuation_history_series(
         val = _to_decimal(getattr(item, "value", None))
         if val is None or val <= 0:
             continue
+        src_id = str(getattr(item, "source_id", "") or "")
         if getattr(item, "quality", "") == "observed" and getattr(item, "basis_verified", False) is True:
             verified_map[metric].append(
-                ValuationBandPoint(day, metric, val, str(getattr(item, "source_id", "") or ""), True, "")
+                ValuationBandPoint(day, metric, val, src_id, True, "")
+            )
+        else:
+            unit_str = str(getattr(item, "unit", "") or "ratio")
+            unv_dto_map[metric].append(
+                ValuationBandPoint(day, metric, val, src_id, False, f"{src_id}|{unit_str}")
             )
     v_pts, v_lbl = _pick_metric(verified_map)
     if len(v_pts) >= 4 or not include_unverified:
         return v_pts, v_lbl
 
     unv_map: dict[str, list[ValuationBandPoint]] = defaultdict(list)
+    for metric, pts in unv_dto_map.items():
+        unv_map[metric].extend(pts)
     for row in sql_valuation_rows:
         metric = str(row.get("metric_name") or "").strip()
         if metric not in _VALUATION_LABELS:
@@ -1434,6 +1556,13 @@ class QuarterlyEpsChartWidget(_StaticPixmapCacheMixin, QWidget):
             self.setMaximumHeight(56)
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
         self.setMouseTracking(True)
+
+    def _cache_version_key(self) -> tuple[object, ...]:
+        return (
+            self._cache_generation,
+            len(self._points),
+            self._points[-1].period if self._points else "",
+        )
 
     def set_points(self, points: Sequence[ProfitabilityPoint]) -> None:
         self._points = tuple(p for p in points if p.eps is not None)
@@ -1640,7 +1769,7 @@ class QuarterlyEpsChartWidget(_StaticPixmapCacheMixin, QWidget):
             lx += tw + 18.0
 
 
-class ValuationHistoryChartWidget(QWidget):
+class ValuationHistoryChartWidget(_StaticPixmapCacheMixin, QWidget):
     """圖 4：估值歷史區間／分位帶圖（25% / 50% / 75%）；不足 4 期自動收斂為單行摘要卡。"""
 
     def __init__(
@@ -1652,12 +1781,22 @@ class ValuationHistoryChartWidget(QWidget):
         parent: QWidget | None = None,
     ) -> None:
         super().__init__(parent)
+        self._init_static_cache()
         self._points = tuple(points)
         self._metric_label = metric_label or "估值"
         self._summary_rows = tuple(summary_rows)
         self._excluded = excluded
         self._sync_height()
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+
+    def _cache_version_key(self) -> tuple[object, ...]:
+        return (
+            self._cache_generation,
+            len(self._points),
+            self._metric_label,
+            len(self._summary_rows),
+            self._excluded,
+        )
 
     def set_data(
         self,
@@ -1671,6 +1810,7 @@ class ValuationHistoryChartWidget(QWidget):
         self._summary_rows = tuple(summary_rows)
         self._excluded = excluded
         self._sync_height()
+        self._invalidate_static_cache()
         self.update()
 
     def _sync_height(self) -> None:
@@ -1682,9 +1822,9 @@ class ValuationHistoryChartWidget(QWidget):
             self.setMaximumHeight(90)
 
     def paintEvent(self, _event) -> None:  # noqa: N802
-        painter = QPainter(self)
-        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
         if len(self._points) < 4:
+            painter = QPainter(self)
+            painter.setRenderHint(QPainter.RenderHint.Antialiasing)
             painter.setFont(QFont("", 9))
             painter.setPen(QColor(MIDNIGHT_ANALYST.text_secondary))
             summary_txt = "｜".join(f"{lbl} {obs}" for lbl, obs, _n in self._summary_rows)
@@ -1694,7 +1834,11 @@ class ValuationHistoryChartWidget(QWidget):
                 summary_txt or "估值歷史點數不足 4 期，僅保留最新摘要。",
             )
             return
+        self._paint_cached(self._paint_static)
 
+    def _paint_static(self, painter: QPainter) -> None:
+        if len(self._points) < 4:
+            return
         rect = QRectF(48.0, 24.0, max(60.0, self.width() - 68.0), max(60.0, self.height() - 48.0))
         vals = sorted(float(p.value) for p in self._points)
         n = len(vals)
@@ -1857,21 +2001,12 @@ class FundamentalDeepDashboardWidget(QWidget):
         l2 = QVBoxLayout(c2)
         l2.setContentsMargins(10, 8, 10, 8)
         l2.setSpacing(3)
-        if rev_points and all(_revenue_comparable(rev_points[-1], p) for p in rev_points[-12:]):
-            recent = rev_points[-12:]
-            cum_total = sum((p.value for p in recent), Decimal("0"))
-            contiguous = all(_prev_month_key(recent[i].period) == recent[i - 1].period for i in range(1, len(recent)))
-            title_c2 = "近 12 月累計營收" if len(recent) == 12 and contiguous else f"已觀測 {len(recent)} 月合計營收"
-            l2.addWidget(_muted(title_c2, c2))
-            v2 = QLabel(_fmt_twd_compact(cum_total, recent[0].unit), c2)
-            v2.setStyleSheet(f"color: {MIDNIGHT_ANALYST.text_primary}; font-size: 14pt; font-weight: 700; border: none;")
-            l2.addWidget(v2)
-            l2.addWidget(_muted(f"區間：{recent[0].period} ～ {recent[-1].period}（不補缺月）", c2, 10))
-        else:
-            l2.addWidget(_muted("累計月營收（來源、版本或品質未核齊）", c2))
-            v2 = QLabel("未提供", c2)
-            v2.setStyleSheet(f"color: {MIDNIGHT_ANALYST.text_secondary}; font-size: 13pt; font-weight: 700; border: none;")
-            l2.addWidget(v2)
+        c2_title_lbl = _muted("累計月營收", c2)
+        v2 = QLabel("未提供", c2)
+        c2_range_lbl = _muted("", c2, 10)
+        l2.addWidget(c2_title_lbl)
+        l2.addWidget(v2)
+        l2.addWidget(c2_range_lbl)
         l2.addStretch(1)
 
         # KPI 3: 最新毛利率 / 營益率 / 淨利率
@@ -1879,20 +2014,12 @@ class FundamentalDeepDashboardWidget(QWidget):
         l3 = QVBoxLayout(c3)
         l3.setContentsMargins(10, 8, 10, 8)
         l3.setSpacing(3)
-        if latest_prof is not None and latest_prof.gross_margin is not None:
-            l3.addWidget(_muted(f"毛利率（{latest_prof.period} {latest_prof.basis_label}）", c3))
-            v3 = QLabel(f"{latest_prof.gross_margin:.1f}%", c3)
-            v3.setStyleSheet(f"color: {MIDNIGHT_ANALYST.text_primary}; font-size: 14pt; font-weight: 700; border: none;")
-            l3.addWidget(v3)
-            om_s = f"{latest_prof.operating_margin:.1f}%" if latest_prof.operating_margin is not None else "未知"
-            nm_s = f"{latest_prof.net_margin:.1f}%" if latest_prof.net_margin is not None else "未知"
-            l3.addWidget(_muted(f"營益率 {om_s}｜淨利率 {nm_s}", c3, 10))
-        else:
-            l3.addWidget(_muted("季度毛利率", c3))
-            v3 = QLabel("未提供", c3)
-            v3.setStyleSheet(f"color: {MIDNIGHT_ANALYST.text_secondary}; font-size: 13pt; font-weight: 700; border: none;")
-            l3.addWidget(v3)
-            l3.addWidget(_muted("需已核期間基礎損益表項目", c3, 10))
+        c3_title_lbl = _muted("季度毛利率", c3)
+        v3 = QLabel("未提供", c3)
+        c3_sub_lbl = _muted("需已核期間基礎損益表項目", c3, 10)
+        l3.addWidget(c3_title_lbl)
+        l3.addWidget(v3)
+        l3.addWidget(c3_sub_lbl)
         l3.addStretch(1)
 
         # KPI 4: 每股盈餘 EPS
@@ -1901,19 +2028,10 @@ class FundamentalDeepDashboardWidget(QWidget):
         l4.setContentsMargins(10, 8, 10, 8)
         l4.setSpacing(3)
         l4.addWidget(_muted("每股盈餘 EPS", c4))
-        if latest_eps_pt is not None and latest_eps_pt.eps is not None:
-            v4 = QLabel(f"{latest_eps_pt.eps:.2f} 元", c4)
-            v4.setStyleSheet(f"color: {MIDNIGHT_ANALYST.text_primary}; font-size: 14pt; font-weight: 700; border: none;")
-            l4.addWidget(v4)
-            l4.addWidget(_muted(f"{latest_eps_pt.period}｜{latest_eps_pt.basis_label}口徑", c4, 10))
-        else:
-            badge = QLabel("缺件：無已核對口徑之 EPS", c4)
-            badge.setWordWrap(True)
-            badge.setStyleSheet(
-                f"color: {MIDNIGHT_ANALYST.warning}; background-color: {MIDNIGHT_ANALYST.surface_1};"
-                f" border: 1px solid {MIDNIGHT_ANALYST.warning}; border-radius: 6px; padding: 3px 6px; font-size: 10px;"
-            )
-            l4.addWidget(badge)
+        v4 = QLabel("", c4)
+        c4_sub_lbl = _muted("", c4, 10)
+        l4.addWidget(v4)
+        l4.addWidget(c4_sub_lbl)
         l4.addStretch(1)
         self._kpi_cards = (c1, c2, c3, c4)
         root.addLayout(kpi_row)
@@ -2007,6 +2125,27 @@ class FundamentalDeepDashboardWidget(QWidget):
             rev_title.setText(f"月營收趨勢與同源年增率（{len(r_vis)} 期）")
             revenue_chart.set_points(r_vis)
 
+            # 同步更新 KPI 2：嚴格模式維持同源可比檢查；趨勢模式允許跨源已轉 TWD 的近 12 月拼接累計並明示口徑
+            recent_rev = r_pts[-12:]
+            strict_cum_ok = bool(recent_rev) and all(_revenue_comparable(recent_rev[-1], p) for p in recent_rev)
+            stitched_cum_ok = inc_unv and bool(recent_rev) and all(p.unit == "TWD" for p in recent_rev)
+            if strict_cum_ok or stitched_cum_ok:
+                cum_total = sum((p.value for p in recent_rev), Decimal("0"))
+                contiguous = all(_prev_month_key(recent_rev[i].period) == recent_rev[i - 1].period for i in range(1, len(recent_rev)))
+                base_title_c2 = "近 12 月累計營收" if len(recent_rev) == 12 and contiguous else f"已觀測 {len(recent_rev)} 月合計營收"
+                suffix_c2 = "" if strict_cum_ok else "（跨源拼接）"
+                c2_title_lbl.setText(f"{base_title_c2}{suffix_c2}")
+                v2.setText(_fmt_twd_compact(cum_total, recent_rev[0].unit))
+                v2.setStyleSheet(f"color: {MIDNIGHT_ANALYST.text_primary}; font-size: 14pt; font-weight: 700; border: none;")
+                c2_range_lbl.setText(f"區間：{recent_rev[0].period} ～ {recent_rev[-1].period}（不補缺月）")
+                c2_range_lbl.show()
+            else:
+                c2_title_lbl.setText("累計月營收（來源、版本或品質未核齊）")
+                v2.setText("未提供")
+                v2.setStyleSheet(f"color: {MIDNIGHT_ANALYST.text_secondary}; font-size: 13pt; font-weight: 700; border: none;")
+                c2_range_lbl.setText("")
+                c2_range_lbl.hide()
+
             p_all = extract_profitability_series(
                 self._fundamentals, self._sql_statement_rows, as_of=self._as_of, include_unverified=inc_unv,
             )
@@ -2020,6 +2159,40 @@ class FundamentalDeepDashboardWidget(QWidget):
             prof_title.setText(f"獲利能力三率（{active_basis}・{len(p_vis)} 期）")
             prof_toggle_btn.setText("切換歷季財報" if use_ytd else "切換年初累計")
             prof_chart.set_points(p_vis)
+
+            # 同步更新 KPI 3（毛利率／營益率／淨利率）與 KPI 4（EPS）
+            cur_latest_prof = next((p for p in reversed(base_p) if p.gross_margin is not None), base_p[-1] if base_p else None)
+            if cur_latest_prof is not None and cur_latest_prof.gross_margin is not None:
+                c3_title_lbl.setText(f"毛利率（{cur_latest_prof.period} {cur_latest_prof.basis_label}）")
+                v3.setText(f"{cur_latest_prof.gross_margin:.1f}%")
+                v3.setStyleSheet(f"color: {MIDNIGHT_ANALYST.text_primary}; font-size: 14pt; font-weight: 700; border: none;")
+                om_s = f"{cur_latest_prof.operating_margin:.1f}%" if cur_latest_prof.operating_margin is not None else "未知"
+                nm_s = f"{cur_latest_prof.net_margin:.1f}%" if cur_latest_prof.net_margin is not None else "未知"
+                c3_sub_lbl.setText(f"營益率 {om_s}｜淨利率 {nm_s}")
+            else:
+                c3_title_lbl.setText("季度毛利率")
+                v3.setText("未提供")
+                v3.setStyleSheet(f"color: {MIDNIGHT_ANALYST.text_secondary}; font-size: 13pt; font-weight: 700; border: none;")
+                c3_sub_lbl.setText("需已核期間基礎損益表項目")
+
+            cur_latest_eps = next((p for p in reversed(base_p) if p.eps is not None), None)
+            if cur_latest_eps is None:
+                cur_latest_eps = next((p for p in reversed(p_all) if p.eps is not None), None)
+            if cur_latest_eps is not None and cur_latest_eps.eps is not None:
+                v4.setWordWrap(False)
+                v4.setText(f"{cur_latest_eps.eps:.2f} 元")
+                v4.setStyleSheet(f"color: {MIDNIGHT_ANALYST.text_primary}; font-size: 14pt; font-weight: 700; border: none;")
+                c4_sub_lbl.setText(f"{cur_latest_eps.period}｜{cur_latest_eps.basis_label}口徑")
+                c4_sub_lbl.show()
+            else:
+                v4.setWordWrap(True)
+                v4.setText("缺件：無已核對口徑之 EPS")
+                v4.setStyleSheet(
+                    f"color: {MIDNIGHT_ANALYST.warning}; background-color: {MIDNIGHT_ANALYST.surface_1};"
+                    f" border: 1px solid {MIDNIGHT_ANALYST.warning}; border-radius: 6px; padding: 3px 6px; font-size: 10px;"
+                )
+                c4_sub_lbl.setText("")
+                c4_sub_lbl.hide()
             eps_vis = tuple(p for p in p_vis if p.eps is not None)
             eps_chart.set_points(eps_vis)
             eps_basis = "年初累計 EPS" if eps_vis and all(p.period_basis == "year_to_date_cumulative" for p in eps_vis) else "季度 EPS"
@@ -2125,6 +2298,18 @@ class SynchronizedFlowsChartWidget(_StaticPixmapCacheMixin, QWidget):
         self._inst_quality = str(inst_rows[-1].get("quality") or "") if inst_rows else ""
         self._credit_quality = str(credit_rows[-1].get("quality") or "") if credit_rows else ""
         self._rebuild_series()
+
+    def _cache_version_key(self) -> tuple[object, ...]:
+        return (
+            self._cache_generation,
+            self._window_key,
+            self._topic,
+            self._inst_mode,
+            self._inst_subject,
+            tuple(sorted(self._visible_inst.items())),
+            len(self._days),
+            self._days[-1] if self._days else "",
+        )
 
     def set_window(self, window_key: str) -> None:
         if window_key in {"1M", "3M", "6M", "1Y"} and window_key != self._window_key:
@@ -2657,42 +2842,37 @@ class TdccShareholdingChartWidget(_StaticPixmapCacheMixin, QWidget):
             self.update()
         super().leaveEvent(event)
 
+    def _cache_version_key(self) -> tuple[object, ...]:
+        return (
+            self._cache_generation,
+            len(self._rows),
+            str(self._rows[-1].get("decision_date") or "") if self._rows else "",
+        )
+
     def paintEvent(self, _event) -> None:  # noqa: N802
-        painter = QPainter(self)
-        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
         if not self._rows:
+            painter = QPainter(self)
+            painter.setRenderHint(QPainter.RenderHint.Antialiasing)
             painter.setPen(QColor(MIDNIGHT_ANALYST.text_muted))
             painter.drawText(self.rect(), Qt.AlignmentFlag.AlignCenter, "尚無集保週序列")
+            return
+        self._paint_cached(self._paint_static, self._paint_overlay)
+
+    def _paint_static(self, painter: QPainter) -> None:
+        if not self._rows:
             return
         left, right = self._x_bounds()
         w = right - left
         n = len(self._rows)
-        active = self._hover_idx if self._hover_idx is not None else n - 1
         slot_w = w / max(1, n)
         xs = [left + slot_w * (i + 0.5) for i in range(n)]
 
         large = [float((_to_decimal(r.get("large_holder_ratio_bp")) or Decimal("0")) / Decimal("100")) for r in self._rows]
         retail = [float((_to_decimal(r.get("retail_holder_ratio_bp")) or Decimal("0")) / Decimal("100")) for r in self._rows]
 
-        # 頂部即時讀取列（hover 或最新一週）
-        act_d = str(self._rows[active].get("decision_date") or "")
-        dl_str = f"({large[active] - large[active - 1]:+.2f}pt)" if active > 0 else ""
-        dr_str = f"({retail[active] - retail[active - 1]:+.2f}pt)" if active > 0 else ""
-        painter.setFont(QFont("", 8))
-        painter.setPen(QColor(MIDNIGHT_ANALYST.text_primary))
-        painter.drawText(
-            QRectF(4.0, 1.0, float(self.width()) - 8.0, 16.0),
-            Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter,
-            f"{act_d}｜大戶 {large[active]:.2f}% {dl_str}｜散戶 {retail[active]:.2f}% {dr_str}",
-        )
-
         usable_h = max(92.0, float(self.height()) - 46.0)
         r_large = QRectF(left, 22.0, w, usable_h * 0.45)
         r_retail = QRectF(left, r_large.bottom() + 22.0, w, usable_h * 0.37)
-
-        # 垂直 crosshair
-        painter.setPen(QPen(QColor(MIDNIGHT_ANALYST.border), 1, Qt.PenStyle.DashLine))
-        painter.drawLine(QPointF(xs[active], r_large.top()), QPointF(xs[active], r_retail.bottom()))
 
         def _draw_focused_band(band: QRectF, vals: list[float], label_left: str, line_hex: str, with_delta_bars: bool) -> None:
             vmin = min(vals)
@@ -2738,10 +2918,9 @@ class TdccShareholdingChartWidget(_StaticPixmapCacheMixin, QWidget):
             painter.drawPath(path)
             for i, v in enumerate(vals):
                 yy = band.bottom() - ((v - lo) / span) * band.height()
-                rad = 3.6 if i == active else 2.2
                 painter.setBrush(QColor(line_hex))
                 painter.setPen(Qt.PenStyle.NoPen)
-                painter.drawEllipse(QPointF(xs[i], yy), rad, rad)
+                painter.drawEllipse(QPointF(xs[i], yy), 2.2, 2.2)
 
         _draw_focused_band(r_large, large, "大戶", MIDNIGHT_ANALYST.accent, True)
         _draw_focused_band(r_retail, retail, "散戶", "#f59e0b", False)
@@ -2754,6 +2933,44 @@ class TdccShareholdingChartWidget(_StaticPixmapCacheMixin, QWidget):
         if n >= 5:
             painter.drawText(QRectF(xs[n // 2] - 22.0, r_retail.bottom() + 3.0, 44.0, 14.0), Qt.AlignmentFlag.AlignCenter, mid_d)
         painter.drawText(QRectF(right - 44.0, r_retail.bottom() + 3.0, 44.0, 14.0), Qt.AlignmentFlag.AlignRight, last_d)
+
+    def _paint_overlay(self, painter: QPainter) -> None:
+        if not self._rows:
+            return
+        left, right = self._x_bounds()
+        w = right - left
+        n = len(self._rows)
+        active = self._hover_idx if self._hover_idx is not None else n - 1
+        slot_w = w / max(1, n)
+        xs = [left + slot_w * (i + 0.5) for i in range(n)]
+        large = [float((_to_decimal(r.get("large_holder_ratio_bp")) or Decimal("0")) / Decimal("100")) for r in self._rows]
+        retail = [float((_to_decimal(r.get("retail_holder_ratio_bp")) or Decimal("0")) / Decimal("100")) for r in self._rows]
+
+        act_d = str(self._rows[active].get("decision_date") or "")
+        dl_str = f"({large[active] - large[active - 1]:+.2f}pt)" if active > 0 else ""
+        dr_str = f"({retail[active] - retail[active - 1]:+.2f}pt)" if active > 0 else ""
+        painter.setFont(QFont("", 8))
+        painter.setPen(QColor(MIDNIGHT_ANALYST.text_primary))
+        painter.drawText(
+            QRectF(4.0, 1.0, float(self.width()) - 8.0, 16.0),
+            Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter,
+            f"{act_d}｜大戶 {large[active]:.2f}% {dl_str}｜散戶 {retail[active]:.2f}% {dr_str}",
+        )
+
+        usable_h = max(92.0, float(self.height()) - 46.0)
+        r_large = QRectF(left, 22.0, w, usable_h * 0.45)
+        r_retail = QRectF(left, r_large.bottom() + 22.0, w, usable_h * 0.37)
+        painter.setPen(QPen(QColor(MIDNIGHT_ANALYST.border), 1, Qt.PenStyle.DashLine))
+        painter.drawLine(QPointF(xs[active], r_large.top()), QPointF(xs[active], r_retail.bottom()))
+        for band, vals, line_hex in ((r_large, large, MIDNIGHT_ANALYST.accent), (r_retail, retail, "#f59e0b")):
+            vmin, vmax = min(vals), max(vals)
+            pad = max(0.05, (vmax - vmin) * 0.25)
+            lo, hi = vmin - pad, vmax + pad
+            span = max(0.1, hi - lo)
+            yy = band.bottom() - ((vals[active] - lo) / span) * band.height()
+            painter.setBrush(QColor(line_hex))
+            painter.setPen(Qt.PenStyle.NoPen)
+            painter.drawEllipse(QPointF(xs[active], yy), 3.6, 3.6)
 
 
 def _tdcc_bucket_ratios(row: Mapping[str, object]) -> tuple[Decimal | None, Decimal | None, Decimal | None]:
@@ -2795,21 +3012,34 @@ def _tdcc_bucket_ratios(row: Mapping[str, object]) -> tuple[Decimal | None, Deci
     )
 
 
-class TdccTierComparisonWidget(QWidget):
+class TdccTierComparisonWidget(_StaticPixmapCacheMixin, QWidget):
     """集保 15 級距結構對照條：千張大戶 vs 百張中實戶 vs 10 張以下散戶（含近 4 週變化）。"""
 
     def __init__(self, rows: Sequence[Mapping[str, object]], parent: QWidget | None = None) -> None:
         super().__init__(parent)
+        self._init_static_cache()
         self._rows = tuple(rows)
         self.setMinimumHeight(158)
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
 
+    def _cache_version_key(self) -> tuple[object, ...]:
+        return (
+            self._cache_generation,
+            len(self._rows),
+            str(self._rows[-1].get("decision_date") or "") if self._rows else "",
+        )
+
     def paintEvent(self, _event) -> None:  # noqa: N802
-        painter = QPainter(self)
-        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
         if not self._rows:
+            painter = QPainter(self)
+            painter.setRenderHint(QPainter.RenderHint.Antialiasing)
             painter.setPen(QColor(MIDNIGHT_ANALYST.text_muted))
             painter.drawText(self.rect(), Qt.AlignmentFlag.AlignCenter, "尚無集保級距資料")
+            return
+        self._paint_cached(self._paint_static)
+
+    def _paint_static(self, painter: QPainter) -> None:
+        if not self._rows:
             return
         cur = _tdcc_bucket_ratios(self._rows[-1])
         base_idx = max(0, len(self._rows) - 5)

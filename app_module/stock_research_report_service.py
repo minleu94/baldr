@@ -2164,12 +2164,40 @@ class StockResearchReportReadService:
             else ""
         )
         if include_current and cutoff == now.astimezone(_TAIPEI).date() and current_columns:
-            current_rows = self._query(
-                f"""SELECT * FROM {self._table(current_table)}
-                WHERE stock_code = ? AND julianday(observed_at) <= julianday(?)
-                  AND as_of_date <= ? {current_source_available_filter}
-                ORDER BY period DESC, {current_source_available_sort} observed_at DESC LIMIT 500""",
-                (code, now.isoformat(), cutoff.isoformat(), *((now.isoformat(),) if current_source_available_col is not None else ())),
+            # 依 kind 分別讀取，避免大量季報項目（如 2026-Q3／Q2 字串排序大於 2026-11）
+            # 在單一 LIMIT 500 查詢中把月營收與估值列全部擠出。
+            current_rows = []
+            current_base_params = (
+                code,
+                now.isoformat(),
+                cutoff.isoformat(),
+                *((now.isoformat(),) if current_source_available_col is not None else ()),
+            )
+            for target_kind, kind_limit in (
+                ("monthly_revenue", 120),
+                ("statement_item", 2500),
+                ("valuation_metric", 600),
+            ):
+                current_rows.extend(
+                    self._query(
+                        f"""SELECT * FROM {self._table(current_table)}
+                        WHERE stock_code = ? AND kind = ?
+                          AND julianday(observed_at) <= julianday(?)
+                          AND as_of_date <= ? {current_source_available_filter}
+                        ORDER BY period DESC, {current_source_available_sort} observed_at DESC LIMIT {kind_limit}""",
+                        (code, target_kind, *current_base_params[1:]),
+                    )
+                )
+            current_rows.extend(
+                self._query(
+                    f"""SELECT * FROM {self._table(current_table)}
+                    WHERE stock_code = ?
+                      AND kind NOT IN ('monthly_revenue', 'statement_item', 'valuation_metric')
+                      AND julianday(observed_at) <= julianday(?)
+                      AND as_of_date <= ? {current_source_available_filter}
+                    ORDER BY period DESC, {current_source_available_sort} observed_at DESC LIMIT 200""",
+                    current_base_params,
+                )
             )
             seen: set[tuple[str, str, str]] = set()
             fresh: list[StockFundamentalObservationDTO] = []

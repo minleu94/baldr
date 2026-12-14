@@ -348,7 +348,7 @@ class StockPriceChartWidget(QWidget):
         self._bb_width_by_date: dict[str, Decimal | None] = {}
         self._hover_index: int | None = None
         self._static_pixmap: QPixmap | None = None
-        self._static_cache_key: tuple[int, int, float] | None = None
+        self._static_cache_key: tuple[object, ...] | None = None
         self._cached_hover_geom: tuple[int, int, int, int, int, Decimal, Decimal, int] | None = None
         self._base_tooltip = "目前沒有可繪製的價格資料。"
         self.setMinimumHeight(188)
@@ -367,6 +367,29 @@ class StockPriceChartWidget(QWidget):
         self._static_pixmap = None
         self._static_cache_key = None
         self._cached_hover_geom = None
+
+    def clear_render_cache(self) -> None:
+        self._invalidate_static_cache()
+
+    def _data_version_key(self) -> tuple[object, ...]:
+        first_pt = self._points[0] if self._points else None
+        last_pt = self._points[-1] if self._points else None
+        return (
+            len(self._points),
+            first_pt.data_date if first_pt is not None else "",
+            last_pt.data_date if last_pt is not None else "",
+            last_pt.close_price if last_pt is not None else None,
+            self._mode,
+            self._subchart_mode,
+            self._show_indicators,
+            self._weekly_aggregated,
+            len(self._technical_lines),
+            len(self._markers),
+        )
+
+    def closeEvent(self, event: Any) -> None:  # noqa: N802 - Qt override
+        self.clear_render_cache()
+        super().closeEvent(event)
 
     def resizeEvent(self, event: Any) -> None:  # noqa: N802 - Qt override
         self._invalidate_static_cache()
@@ -750,7 +773,7 @@ class StockPriceChartWidget(QWidget):
         del event
         w, h = max(1, self.width()), max(1, self.height())
         dpr = max(1.0, float(self.devicePixelRatioF() or 1.0))
-        cache_key = (w, h, dpr)
+        cache_key = (self._data_version_key(), w, h, dpr)
         if self._static_pixmap is None or self._static_cache_key != cache_key:
             pixmap = QPixmap(max(1, round(w * dpr)), max(1, round(h * dpr)))
             pixmap.setDevicePixelRatio(dpr)
@@ -2274,24 +2297,24 @@ class StockResearchReportView(QWidget):
         ):
             label.setMinimumWidth(0)
             label.setStyleSheet(
-                f"color: {MIDNIGHT_ANALYST.text_primary}; background: {MIDNIGHT_ANALYST.surface_1}; "
-                f"border: 1px solid {MIDNIGHT_ANALYST.border}; border-radius: 6px; "
-                "padding: 4px 6px; font-size: 9pt;"
+                f"color: {MIDNIGHT_ANALYST.text_primary}; background: {MIDNIGHT_ANALYST.surface_2}; "
+                f"border: 1px solid {MIDNIGHT_ANALYST.border_subtle}; border-radius: {MIDNIGHT_ANALYST.radius_sm}px; "
+                "padding: 5px 8px; font-size: 9pt;"
             )
         self.summary_focus.risk_label.setStyleSheet(
-            f"color: {MIDNIGHT_ANALYST.text_primary}; background: {MIDNIGHT_ANALYST.surface_1}; "
-            f"border: 1px solid {MIDNIGHT_ANALYST.warning}; border-left: 3px solid {MIDNIGHT_ANALYST.warning}; "
-            "border-radius: 6px; padding: 4px 6px; font-size: 9pt;"
+            f"color: {MIDNIGHT_ANALYST.text_primary}; background: {MIDNIGHT_ANALYST.surface_2}; "
+            f"border: 1px solid {MIDNIGHT_ANALYST.border_subtle}; border-left: 3px solid {MIDNIGHT_ANALYST.warning}; "
+            f"border-radius: {MIDNIGHT_ANALYST.radius_sm}px; padding: 5px 8px; font-size: 9pt;"
         )
         self.summary_focus.conclusion_label.setStyleSheet(
-            f"color: {MIDNIGHT_ANALYST.text_primary}; background: {MIDNIGHT_ANALYST.surface_3}; "
-            f"border: 1px solid {MIDNIGHT_ANALYST.accent}; border-left: 4px solid {MIDNIGHT_ANALYST.accent}; "
-            "border-radius: 8px; padding: 8px 10px; font-size: 12pt; font-weight: 700;"
+            f"color: {MIDNIGHT_ANALYST.text_primary}; background: {MIDNIGHT_ANALYST.surface_2}; "
+            f"border: 1px solid {MIDNIGHT_ANALYST.border}; border-left: 4px solid {MIDNIGHT_ANALYST.accent}; "
+            f"border-radius: {MIDNIGHT_ANALYST.radius_md}px; padding: 8px 10px; font-size: 11.5pt; font-weight: 700;"
         )
         self.summary_focus.next_step_label.setStyleSheet(
-            f"color: {MIDNIGHT_ANALYST.accent}; background: {MIDNIGHT_ANALYST.surface_1}; "
-            f"border: 1px solid {MIDNIGHT_ANALYST.border}; border-left: 4px solid {MIDNIGHT_ANALYST.accent}; "
-            "border-radius: 6px; padding: 5px 8px; font-size: 9.5pt; font-weight: 700;"
+            f"color: {MIDNIGHT_ANALYST.accent_hover}; background: {MIDNIGHT_ANALYST.surface_1}; "
+            f"border: 1px solid {MIDNIGHT_ANALYST.border_subtle}; border-left: 3px solid {MIDNIGHT_ANALYST.accent}; "
+            f"border-radius: {MIDNIGHT_ANALYST.radius_sm}px; padding: 5px 8px; font-size: 9.5pt; font-weight: 600;"
         )
         summary_layout = self.summary_focus.layout()
         for label in (
@@ -2302,6 +2325,10 @@ class StockResearchReportView(QWidget):
             summary_layout.removeWidget(label)
         self.summary_question_group = QGroupBox("證據、變化、風險與資料充分性")
         self.summary_question_group.setObjectName("stockResearchFiveQuestionEvidence")
+        self.summary_question_group.setStyleSheet(
+            "QGroupBox#stockResearchFiveQuestionEvidence { background: transparent; border: none; margin-top: 6px; padding: 10px 0 0 0; }"
+            f"QGroupBox#stockResearchFiveQuestionEvidence::title {{ left: 0px; padding: 0 4px 0 0; background: transparent; color: {MIDNIGHT_ANALYST.text_secondary}; }}"
+        )
         question_grid = QGridLayout(self.summary_question_group)
         question_grid.setContentsMargins(6, 5, 6, 5)
         question_grid.setHorizontalSpacing(10)
@@ -3297,6 +3324,11 @@ class StockResearchReportView(QWidget):
 
         self._closing = True
         self._request_id += 1
+        if self._chart_widget is not None:
+            if hasattr(self._chart_widget, "begin_shutdown"):
+                self._chart_widget.begin_shutdown()
+            elif hasattr(self._chart_widget, "clear_render_cache"):
+                self._chart_widget.clear_render_cache()
         worker = self._active_worker
         active_workers = [item for item in self._workers if item.isRunning()]
         if worker is not None and worker.isRunning() and worker not in active_workers:
@@ -5331,11 +5363,18 @@ class StockResearchReportView(QWidget):
         guard.start()
         dialog.showMaximized()
         dialog.exec()
+        if hasattr(chart, "begin_shutdown"):
+            chart.begin_shutdown()
         dialog.deleteLater()
 
     def _render_price(self, report: StockResearchReportDTO) -> None:
         self._chart_render_serial += 1
         render_serial = self._chart_render_serial
+        if self._chart_widget is not None:
+            if hasattr(self._chart_widget, "begin_shutdown"):
+                self._chart_widget.begin_shutdown()
+            elif hasattr(self._chart_widget, "clear_render_cache"):
+                self._chart_widget.clear_render_cache()
         self._chart_widget = None
         layout = self._reset_page("price")
         layout.addWidget(
@@ -5654,7 +5693,16 @@ class StockResearchReportView(QWidget):
                     sub_group.addButton(sb)
                     ctrl_row.addWidget(sb)
                 native.set_subchart_mode("rsi")
-                _set_price_window(initial_win)
+                # A reload of the same report retains the user's zoom and pan.
+                if self._chart_viewport.range.is_full or not self._chart_viewport.range.count:
+                    _set_price_window(initial_win)
+                else:
+                    initial_points = self._chart_viewport.slice_points(payload.price_points)
+                    native.set_points(initial_points)
+                    native.set_weekly_aggregated(False)
+                    native.set_technical_lines(payload.technical_lines)
+                    native.set_markers(payload.verified_markers)
+                    win_info.setText(f"{initial_points[0].data_date} ～ {initial_points[-1].data_date}（{len(initial_points)} 根日線）")
                 layout.addWidget(ctrl_bar)
 
                 if gap_dates:
@@ -5967,7 +6015,9 @@ class StockResearchReportView(QWidget):
         for message in _fundamental_missing_source_notices(report.sources):
             layout.addWidget(self._wrapped_label(message))
 
-        valuations = tuple(item for item in report.fundamentals if item.kind == "valuation")
+        valuations = tuple(
+            item for item in report.fundamentals if item.kind in {"valuation", "valuation_metric"}
+        )
         sql_monthly_rows: tuple[dict[str, object], ...] = ()
         sql_statement_rows: tuple[dict[str, object], ...] = ()
         sql_valuation_rows: tuple[dict[str, object], ...] = ()
@@ -6138,7 +6188,7 @@ class StockResearchReportView(QWidget):
         remaining = tuple(item for item in remaining if item.kind != "monthly_revenue")
         rows = tuple(
             (
-                {"monthly_revenue": "月營收", "statement_item": "財報項目", "valuation": "估值"}.get(item.kind, item.kind),
+                {"monthly_revenue": "月營收", "statement_item": "財報項目", "valuation": "估值", "valuation_metric": "估值"}.get(item.kind, item.kind),
                 item.label,
                 item.period or "—",
                 item.as_of_date or "—",

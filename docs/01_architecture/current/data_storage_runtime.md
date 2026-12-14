@@ -1,5 +1,9 @@
 # 資料、保存與 Runtime
 
+Position Health 讀取 Forward binding 時重用 Paper 驗證器。機器規則來源追蹤中的 recommendation 雜湊指向原始推薦，paper_recommendation 雜湊指向實際成交證據引用的推薦。直接來源兩者相同，凍結來源須先驗證原始投影與成交證據。
+
+Quick 以 UTF-8 接收 TDCC child 的 JSON，仍驗證同次 manifest。Forward 驗證 Paper 來源時，直接來源維持原始檔與內容雜湊雙重比對。排程凍結版另驗固定路徑、原始 execution 雜湊與完成狀態，以同一投影函式重建推薦，保留匯出時區及收據所載日曆識別，再比對含結尾換行的完整檔案雜湊。兩種來源都須通過既有成交與帳本驗證。
+
 目前觀測籌碼讀取器以正規化 SHA 與實際來源觀測時刻辨識 2026-12-02 的信用來源例外，拒絕將該批投影到個股報告。隔離候選庫可唯讀稽核原列。獨立信用／借券 OpenAPI 前瞻收集器按全來源列核對單一資料日，並保存接收完成時間。資料生命週期與限制見[資料品質盤點](../../06_qa/BALDR_DATA_QUALITY_INVENTORY_20261025.md#2026-12-03-信用-candidate-來源例外)。
 
 日曆候選 bundle 在 TWSE OpenAPI 回傳錯誤年度時，使用指定年度官方 RWD 回應，原 bytes、來源、參數及 hash 進入同一 custody 核驗；續期按年度切分，不以另一年回應替代。舊 Phase 3C 信用網頁擷取不再由 Quick 或盤前補試呼叫，舊列 freshness 為 partial；OpenAPI 信用／借券前瞻快照維持獨立。實際範圍與例外見[排程稽核](../../07_guides/BALDR_SCHEDULED_AUDIT_RUNBOOK.md)。

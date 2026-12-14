@@ -1,5 +1,9 @@
 # PROJECT_SNAPSHOT（目前狀態）
 
+**12/14 隔離回放**。Position Health 與機器規則已分別核對原始推薦和凍結來源。Evidence wrapper 與 pipeline 均 exit 0，整體 degraded，保留原始排程失敗收據及正式資格限制。詳見[回放驗收](../07_guides/BALDR_SCHEDULED_AUDIT_RUNBOOK.md#2026-12-14-evidence-與-paper)。
+
+**台北 2026-12-14 Evidence 與 Paper**。Quick 的 TDCC 子程序改用 UTF-8，Forward 以原始 execution 重建凍結推薦。1104 隔離回讀成功，後續自然排程待驗。1435 無官方開盤價，跨日已追加無成交終態，下一筆選中 12/14 推薦。[驗收紀錄](../07_guides/BALDR_SCHEDULED_AUDIT_RUNBOOK.md#2026-12-14-evidence-與-paper)
+
 **Paper 缺價結案與寫帳後綁定復原**。Paper 承接同一份凍結推薦在有效時窗內有限重試。過窗缺價以唯讀帳本證據追加無成交終態。已入帳後的綁定失敗保留原帳務與來源阻擋，並可由排程追加結案。兩者保留原收據與 `formal_credit=false`。Windows 自然排程結果待同次收據驗收。[排程稽核](../07_guides/BALDR_SCHEDULED_AUDIT_RUNBOOK.md#paper-缺價與佇列結案)
 
 **2026-12-11 台北盤前排程修復與 Gate 2 演練**。12/09、12/10 每日 Evidence 自然乾跑連兩個交易日 `exit 0`，12/10 仍為 `degraded` 且無 pipeline 阻擋。已通過 Gate 2 隔離備份、故障注入、還原與模擬停用優先演練，待更多自然操作日收據與 12/14 起跨週人工覆盤。H6d 已修正中文排程輸出並通過原入口隔離驗證，12/10 Paper EOD 因 1418 的開盤缺價已追加無成交結案，兩項均待下一次自然排程。推薦校準與 BankTaiwan 的歷史行情修訂及來源資格仍阻擋。詳 [排程稽核 Runbook](../07_guides/BALDR_SCHEDULED_AUDIT_RUNBOOK.md) 與 [Gate 2 QA](../06_qa/GATE2_WEEKLY_SIGNOFF_AND_RISK_PROMPT_20261209.md)。

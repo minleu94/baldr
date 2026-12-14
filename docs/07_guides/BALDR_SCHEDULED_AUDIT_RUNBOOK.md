@@ -1,5 +1,24 @@
 # baldr 全排程唯讀稽核 Runbook
 
+### 2026-12-14 Evidence 與 Paper
+
+主機查得 Evidence dry run 與 Paper EOD 的 LastTaskResult 均為 2。Quick 20261214-31056 的 TDCC child 已保存來源，輸出中文 JSON 時 cp1252 編碼失敗。下一自然批次依序查同次 TDCC captured、Quick status、Position Health 與 Evidence exit，另核 1104 的 Forward binding。不得用隔離重驗替代正式排程收據。
+
+修復後先做隔離驗收。以同次 manifest 經子程序回傳給 Quick reader，保留其餘步驟與來源時鐘，只在副本重算警告與狀態。複製 Paper 狀態及帳本後比對內容，再將副本 coverage 的資料庫路徑指向副本。Forward 的讀寫目錄也須隔離。用 Evidence wrapper 的 `--validation-decision-date` 與獨立 `--status-path` 走完健康更新、Forward、來源、轉移與退出評估。檢查終態收據 SHA、內外退出碼、錯誤數、各階段 blockers 及寫入邊界。只查 bound 會漏掉下游重驗失敗。
+
+12/14 受控回放收據 SHA-256 `138dc034786b9dbd8a51805db2194378233e1b45aa2b210ec0ef1f7a1f4a6c83`，內外 exit 0，pipeline errors 0，1104 bound，整體 degraded。保留資料新鮮度、缺少持倉身分與人工核准警告。
+
+1435 官方日行情開高低收均缺，三次重試後於台北 12/15 跨日核對帳本、轉移及操作皆零，追加 missed_session_no_fill，formal_credit=false。原收據 SHA-256 以 54d2ba16 開頭，終態以 1e2bc287 開頭。唯讀選中 rec_2a7e007a34824afa95c3ca6f604e978c，後續另驗開盤 capture 與 EOD。
+
+信用舊補試停用，無同次 blocked 收據可驗。估值補試台北 12/14 07:50 結果 0，目標為 12/11。當晚 TWSE 12/11、TPEx 12/14，雙市對齊仍待驗。
+
+### 2026-12-13 台北盤前信用與估值驗收
+
+12/14 主機唯讀複核時兩個收據目錄均存在。兩項 Task 均在根目錄，工作目錄為 `C:\Projects\PythonProjects\technical_analysis`，使用其下的 `.venv\Scripts\pythonw.exe` 執行 `scripts\scheduled\run_scheduled_cmd_hidden.py --task <TaskName>`。下列時間均為台北時間。
+
+- **估值已驗收**。`\baldr-valuation-preopen-retry` 在 12/13 07:50 由時間觸發，Windows Operational 事件 107、201、102 對應實例 `a574d831-c156-4e78-9abd-141cc904def5`，回傳 0。`output/scheduled_launches/baldr-valuation-preopen-retry/20261212T235001415716Z-f72adc08/stdout.bin` 指向 `output/scheduled/valuation_preopen_retry/20261212T235002736338Z-d3ca7f04affa48ffbf99d9dfb7801bda.json`，SHA-256 `410D09C76D9F5D7ED732ADEF39E3C4F0AFD1FB40AAC8016442327EBFF50D48C1`。目標 12/11，TWSE、TPEx 皆 ready，already_current，未連網或寫正式庫。查詢時 Ready，最近執行 12/14 07:50:01，LastTaskResult 0，NextRun 12/15 07:50。
+- **信用 Task 政策停用，資料缺口待 Data owner 核對**。`\baldr-credit-candidate-preopen-retry` 為 Disabled，符合清冊。最近執行 12/06 07:45:01，LastTaskResult 2，該次收據為 `legacy_credit_retry_disabled_use_forward_openapi_snapshot`。NextRun 欄位列 12/15 07:45，仍須依 Disabled 判讀。12/13 07:40–08:00 查無該 Task 事件、啟動或業務收據，當日無 blocked 實證。依回報舊候選截至 12/02，另核獨立 OpenAPI 前瞻快照對 12/11 的覆蓋。20:50 official-market 成功另計。
+
 ### 2026-12-10 台北盤後驗收與處置
 
 - **Evidence**：21:15 自然乾跑 `evidence-20261210T051502974084-be670ce3d1ae4cda9b384338867b7a42` 為第二個連續交易日 `exit 0`。終態 SHA-256 `e14e3c30dca42c93c5c385e4314a08d3375370d5e1e54bd71f70863f137ca4e8` 與 locator 相符，pipeline 無阻擋、Paper 健康基準刷新通過，整體仍為 `degraded`。跨週人工覆盤與操作日驗收仍依 [Gate 2 QA](../06_qa/GATE2_WEEKLY_SIGNOFF_AND_RISK_PROMPT_20261209.md)。

@@ -837,6 +837,23 @@ def test_paper_frozen_export_is_opt_in_verified_and_create_only(
     assert paper_payload["source_created_at"] < paper_payload["available_at"]
     assert paper_payload["available_at"] <= paper_payload["decision_at"]
     assert paper_payload["exported_at"].endswith("-07:00")
+    from app_module.forward_position_thesis_candidate_producer import (
+        ForwardPositionThesisError, _verify_frozen_projection,
+    )
+
+    source = paper_payload["source"]
+    proof = (
+        export_path.parent / source["artifact_path"], status["result_id"],
+        source["artifact_sha256"], source["artifact_sha256"],
+    )
+    entry_day = date(2026, 9, 22)
+    _verify_frozen_projection(*proof, paper_payload, export["paper_file_sha256"], entry_day)
+    altered = dict(paper_payload, recommendations=[])
+    altered_raw = run_scheduled_recommendation_snapshot._paper_frozen_json_bytes(altered)
+    with pytest.raises(ForwardPositionThesisError, match="paper_frozen_projection_mismatch"):
+        _verify_frozen_projection(
+            *proof, altered, "sha256:" + hashlib.sha256(altered_raw).hexdigest(), entry_day,
+        )
     assert paper_payload["config"]["portfolio_id"] == "paper-main"
     assert paper_payload["config"]["research_only"] is True
     assert paper_payload["config"]["safety_boundary"] == {

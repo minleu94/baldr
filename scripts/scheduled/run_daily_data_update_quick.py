@@ -1184,6 +1184,8 @@ def _run_tdcc_current_ownership_capture(
             check=False,
             capture_output=True,
             text=True,
+            env={**os.environ, "PYTHONIOENCODING": "utf-8"},
+            encoding="utf-8",
             timeout=timeout_seconds,
         )
     except subprocess.TimeoutExpired as exc:

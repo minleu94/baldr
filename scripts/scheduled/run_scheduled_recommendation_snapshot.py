@@ -28,6 +28,7 @@ from app_module.market_session_cadence import (
     MarketSessionCadence,
 )
 from app_module.personal_data_paths import to_internal_io_path
+from app_module.paper_frozen_projection import project_paper_frozen_source
 from app_module.recommendation.composition import build_recommendation_composition
 from app_module.recommendation.codec import decode_artifact
 from app_module.recommendation.contracts import (
@@ -1390,14 +1391,6 @@ def _paper_frozen_result_id_component(result_id: object) -> str:
     return result_id
 
 
-def _paper_decimal_text(value: object, field_name: str) -> str:
-    if type(value) is Decimal:
-        if not value.is_finite():
-            raise ValueError(f"paper_frozen_{field_name}_not_finite")
-        return str(value)
-    if type(value) is int:
-        return str(value)
-    raise ValueError(f"paper_frozen_{field_name}_missing_or_untyped")
 
 
 def _build_paper_frozen_source_payload(
@@ -1440,167 +1433,12 @@ def _build_paper_frozen_source_payload(
     if not isinstance(decoded, RecommendationExecution) or decoded != execution:
         raise ValueError("paper_frozen_source_artifact_execution_mismatch")
 
-    context = execution.context
-    source_created_at = _aware_source_clock(context.created_at, "source_created_at")
-    decision_at = _aware_source_clock(context.decision_at, "source_decision_at")
-    available_at = _aware_source_clock(context.available_at, "source_available_at")
-    observed_at = _aware_source_clock(exported_at, "paper_frozen_exported_at")
-    if source_created_at > observed_at:
-        raise ValueError("paper_frozen_source_created_after_export_observation")
-    if available_at > observed_at:
-        raise ValueError("paper_frozen_source_available_after_export_observation")
-    if available_at > decision_at:
-        raise ValueError("paper_frozen_source_available_after_decision")
-    if decision_at > observed_at:
-        raise ValueError("paper_frozen_source_decision_after_export_observation")
-
-    result_config_snapshot = context.result_config_snapshot
-    if result_config_snapshot is None:
-        raise ValueError("paper_frozen_source_result_config_missing")
-    result_config = _load_json_object(
-        result_config_snapshot.raw_result_config_json,
-        "paper_frozen_source_result_config",
+    return project_paper_frozen_source(
+        execution, source_artifact_hash=source_artifact_hash,
+        source_payload_hash=source_payload_hash, artifact_location=artifact_location,
+        schema_version=read_model.schema_version, schema_revision=read_model.schema_revision,
+        exported_at=exported_at, calendar_identity=calendar_identity,
     )
-    if _canonical_json_sha256(result_config) != result_config_snapshot.config_sha256:
-        raise ValueError("paper_frozen_source_result_config_hash_mismatch")
-    if result_config.get("scheduled_snapshot") is not True:
-        raise ValueError("paper_frozen_source_not_scheduled_snapshot")
-    if result_config.get("research_only") is not True:
-        raise ValueError("paper_frozen_source_not_research_only")
-    safety_boundary = result_config.get("safety_boundary")
-    if not isinstance(safety_boundary, Mapping) or any(
-        safety_boundary.get(field_name) is not False
-        for field_name in PAPER_FROZEN_SAFETY_FIELDS
-    ):
-        raise ValueError("paper_frozen_source_safety_boundary_invalid")
-
-    decision_date_value = result_config.get("decision_date")
-    if not isinstance(decision_date_value, str):
-        raise ValueError("paper_frozen_source_decision_date_missing")
-    try:
-        decision_date = date.fromisoformat(decision_date_value)
-    except ValueError as exc:
-        raise ValueError("paper_frozen_source_decision_date_invalid") from exc
-    if decision_date.isoformat() != decision_date_value:
-        raise ValueError("paper_frozen_source_decision_date_not_canonical")
-    if (
-        decision_at.astimezone(TAIPEI).date() != decision_date
-        or observed_at.astimezone(TAIPEI).date() != decision_date
-    ):
-        raise ValueError("paper_frozen_source_taipei_natural_date_mismatch")
-
-    as_of_date = context.as_of_date
-    if type(as_of_date) is not date:
-        raise ValueError("paper_frozen_source_as_of_date_missing")
-    if as_of_date > decision_date:
-        raise ValueError("paper_frozen_source_as_of_date_after_decision_date")
-    top_n = result_config.get("top_n")
-    if type(top_n) is not int or top_n <= 0:
-        raise ValueError("paper_frozen_source_top_n_invalid")
-    profile_id = result_config.get("profile_id")
-    if not isinstance(profile_id, str) or not profile_id.strip():
-        raise ValueError("paper_frozen_source_profile_id_missing")
-
-    items = execution.decision.items
-    if not items:
-        raise ValueError("paper_frozen_source_has_no_recommendation_rows")
-    rows: list[dict[str, Any]] = []
-    seen_symbols: set[str] = set()
-    for item in items:
-        symbol = _required_identity_text(item.stock_code, "recommendation_stock_code")
-        if (
-            not symbol.isdigit()
-            or not 2 <= len(symbol) <= 6
-            or symbol in seen_symbols
-        ):
-            raise ValueError("paper_frozen_source_stock_code_invalid_or_duplicated")
-        seen_symbols.add(symbol)
-        eligible_date = item.eligible_universe_date
-        if type(eligible_date) is not date or eligible_date != decision_date:
-            raise ValueError("paper_frozen_source_eligible_date_mismatch")
-        score_text = _paper_decimal_text(item.rule_score, "rule_score")
-        score = Decimal(score_text)
-        if score < 0 or score > 100:
-            raise ValueError("paper_frozen_source_rule_score_outside_0_100")
-        close_price_text = _paper_decimal_text(item.close_price, "close_price")
-        if Decimal(close_price_text) <= 0:
-            raise ValueError("paper_frozen_source_close_price_not_positive")
-        for optional_text, field_name in (
-            (item.stock_name, "stock_name"),
-            (item.industry, "industry"),
-        ):
-            if optional_text is not None and not isinstance(optional_text, str):
-                raise ValueError(f"paper_frozen_source_{field_name}_invalid")
-        rows.append(
-            {
-                "證券代號": symbol,
-                "證券名稱": item.stock_name or symbol,
-                "產業": item.industry or "",
-                "總分": score_text,
-                "收盤價": close_price_text,
-                "eligible_universe_date": eligible_date.isoformat(),
-            }
-        )
-
-    artifact_relative_path = f"execution_artifacts/{artifact_location}"
-    schema_version = read_model.schema_version
-    if not isinstance(schema_version, str) or not schema_version.strip():
-        raise ValueError("paper_frozen_source_schema_version_missing")
-    schema_revision = read_model.schema_revision
-    if type(schema_revision) is not int or schema_revision <= 0:
-        raise ValueError("paper_frozen_source_schema_revision_invalid")
-    return {
-        "schema_version": PAPER_FROZEN_SCHEMA_VERSION,
-        "purpose": PAPER_FROZEN_PURPOSE,
-        "result_id": result_id,
-        # Paper 的 created_at 是凍結決策時鐘；保留 canonical decision_at 原值。
-        "created_at": decision_at.isoformat(),
-        "decision_at": decision_at.isoformat(),
-        "available_at": available_at.isoformat(),
-        "decision_date": decision_date.isoformat(),
-        "data_as_of_date": as_of_date.isoformat(),
-        "source_created_at": source_created_at.isoformat(),
-        "exported_at": observed_at.isoformat(),
-        "config": {
-            "research_only": True,
-            "portfolio_id": PAPER_FROZEN_PORTFOLIO_ID,
-            "profile_id": profile_id,
-            "decision_date": decision_date.isoformat(),
-            "top_n": top_n,
-            "formal_credit": False,
-            "safety_boundary": {field: False for field in PAPER_FROZEN_SAFETY_FIELDS},
-        },
-        "recommendations": rows,
-        "source": {
-            "task": TASK_NAME,
-            "result_id": result_id,
-            "status": execution.status.value,
-            "artifact_path": artifact_relative_path,
-            "artifact_sha256": source_artifact_hash,
-            "canonical_payload_hash": source_payload_hash,
-            "schema_version": schema_version,
-            "schema_revision": schema_revision,
-            "source_created_at": source_created_at.isoformat(),
-            "decision_at": decision_at.isoformat(),
-            "available_at": available_at.isoformat(),
-            "data_as_of_date": as_of_date.isoformat(),
-        },
-        "calendar": dict(calendar_identity),
-        "provenance": {
-            "producer": "run_scheduled_recommendation_snapshot",
-            "contract": "canonical_execution_to_paper_frozen_source.v1",
-            "source_result_id": result_id,
-            "source_artifact_path": artifact_relative_path,
-            "source_artifact_sha256": source_artifact_hash,
-            "source_canonical_payload_hash": source_payload_hash,
-            "source_created_at": source_created_at.isoformat(),
-            "source_available_at": available_at.isoformat(),
-            "export_observation": "current_scheduled_clock",
-            "official_annual_calendar": dict(calendar_identity),
-            "research_only": True,
-            "formal_credit": False,
-        },
-    }
 
 
 def _paper_frozen_json_bytes(payload: Mapping[str, Any]) -> bytes:

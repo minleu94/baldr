@@ -2793,22 +2793,48 @@ def test_paper_open_price_auto_close_allows_next_capture_without_ledger_writes(
         assert candidate["fills"]
         raise paper_producer.PaperExecutionProducerError(blockers[missing_source])
 
-    with patch.object(paper_producer, "_append_and_read_back", side_effect=AssertionError("寫帳不應執行")) as append:
-        failed = run_paper_execution_daily_from_queue(
-            paths, recommendation_root=queue, receipt_root=receipts, now=EOD_REPLAY_NOW,
+    from scripts.scheduled import paper_execution_retry_runner as retry
+
+    attempts: dict[Path, bytes] = {}
+    sleeps: list[float] = []
+
+    def attempt():
+        # 比照排程為每次嘗試配置獨立輸出，沿用同一佇列與帳本。
+        result = run_paper_execution_daily_from_queue(
+            replace(paths, output_root=tmp_path / f"candidate_{len(attempts)}"),
+            recommendation_root=queue, receipt_root=receipts,
+            now=EOD_REPLAY_NOW + timedelta(minutes=15 * len(attempts)),
             calendar=calendar, confirm_append=True, recommendation_pattern="paper_frozen_*.json",
             pre_append_validator=reject_missing_capture,
         )
+        receipt = Path(result["operational_receipt"]["path"])
+        assert receipt not in attempts
+        attempts[receipt] = receipt.read_bytes()
+        assert ledger.read_bytes() == before
+        return result
+
+    with patch.object(paper_producer, "_append_and_read_back", side_effect=AssertionError("寫帳不應執行")) as append:
+        if missing_source == "daily_open":
+            failed = retry.run_scheduled(
+                max_attempts=3, retry_delay_seconds=900, gate_output_root=tmp_path / "gate",
+                gate_fn=lambda: {"status": "ready", "ready": True, "blockers": []},
+                adapter_fn=attempt, sleep_fn=sleeps.append, roll_forward_fn=lambda: None,
+                now_fn=lambda: EOD_REPLAY_NOW + timedelta(minutes=15 * len(attempts)),
+            )
+            assert retry._paper_terminal_exit_code(failed) == 2
+            assert len(attempts) == 3 and sleeps == [900, 900]
+        else:
+            failed = attempt()
         append.assert_not_called()
     assert failed["operational_receipt"]["queue_state"] == "pending_execution"
     prior_path = Path(failed["operational_receipt"]["path"])
     prior_bytes = prior_path.read_bytes()
     closed_today = paper_producer.settle_paper_queue_source_failures(
-        receipts, observed=EOD_REPLAY_NOW, prior_receipt_path=prior_path,
+        receipts, observed=EOD_REPLAY_NOW + timedelta(minutes=30), prior_receipt_path=prior_path,
     )
     assert bool(closed_today) is (missing_source != "daily_open")
     selected_today, selection_reason = resolve_pending_recommendation(
-        queue, observed=EOD_REPLAY_NOW, market_db=paths.market_db, calendar=calendar,
+        queue, observed=EOD_REPLAY_NOW + timedelta(minutes=30), market_db=paths.market_db, calendar=calendar,
         receipt_root=receipts, recommendation_pattern="paper_frozen_*.json",
     )
     if missing_source == "daily_open":
@@ -2831,6 +2857,7 @@ def test_paper_open_price_auto_close_allows_next_capture_without_ledger_writes(
     )
     assert exit_code == 0 and queried == [next_due.resolve()]
     assert bool(capture["queue_dispositions"]) is (missing_source == "daily_open")
+    assert all(path.read_bytes() == raw for path, raw in attempts.items())
     disposition, = receipts.glob("paper_execution_missed_*.json")
     payload = _receipt_payload(disposition)
     assert payload["queue_state"] == "rejected" and payload["status"] == "missed_session_no_fill"

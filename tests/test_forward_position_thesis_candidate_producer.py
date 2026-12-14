@@ -6,6 +6,7 @@ import hashlib
 import json
 from pathlib import Path
 import sqlite3
+import pytest
 
 import app_module.position_health_daily_refresh_service as _daily_refresh_module
 
@@ -453,10 +454,23 @@ def test_direct_producer_allows_save_delay_after_decision_when_inputs_are_causal
     assert recommendation_source["created_at"] == "2026-09-08T12:10:05+00:00"
 
 
+@pytest.mark.parametrize("frozen", [False, True])
 def test_binding_rebuilds_machine_policy_contract_from_verified_new_entry(
-    tmp_path: Path,
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, frozen: bool,
 ) -> None:
-    source = _write_json(tmp_path / "recommendation.json", _recommendation())
+    source = _write_json(tmp_path / "execution_artifacts" / "recommendation.json", _recommendation())
+    paper_source = source
+    checks = []
+    if frozen:
+        # 投影重建另由排程匯出測試驗證，此處確認兩端都呼叫驗證器且保留兩份來源。
+        paper_source = _write_json(
+            tmp_path / "paper_frozen_scheduled_rec_20260908_051000.json",
+            dict(_recommendation(), schema_version="paper-frozen-recommendation.v1"),
+        )
+        monkeypatch.setattr(
+            "app_module.forward_position_thesis_candidate_producer._verify_frozen_projection",
+            lambda *args: checks.append(args),
+        )
     calendar_path = _write_json(tmp_path / "calendar.json", {"captured": "fixture"})
     observed_calendar_path = _write_json(
         tmp_path / "calendar-renewed.json",
@@ -472,7 +486,7 @@ def test_binding_rebuilds_machine_policy_contract_from_verified_new_entry(
     produced = producer.produce(source, policy_path=policy_path)
     candidate_path = Path(produced["candidates"][0]["path"])
     paper_candidate, evidence_hash = _paper_entry_proof(
-        source_path=source,
+        source_path=paper_source,
         ledger_path=tmp_path / "paper.sqlite",
         result_id="scheduled_rec_20260908_051000",
     )
@@ -503,6 +517,12 @@ def test_binding_rebuilds_machine_policy_contract_from_verified_new_entry(
     value = consumed.values["paper:paper-main:2330:entry-abc123"]
     assert isinstance(value, dict)
     contract = value["machine_thesis_contract"]
+    if frozen:
+        assert len(checks) == 2 and checks[0] == checks[1]
+        assert checks[0][0] == source.resolve()
+    for prefix, path in (("recommendation", source), ("paper_recommendation", paper_source)):
+        digest = hashlib.sha256(path.read_bytes()).hexdigest()
+        assert f"{prefix}_file_sha256:sha256:{digest}" in contract.source_trace
     assert contract.source_type == "machine_policy"
     assert contract.source_actor == "forward_position_policy_producer"
     assert contract.position_id == "paper:paper-main:2330:entry-abc123"

@@ -166,6 +166,38 @@ def test_quick_capture_readback_pins_manifest_raw_and_parent_run(tmp_path: Path,
     assert "--scheduled-run-id" in observed["command"]
     assert run_id in observed["command"]
     assert observed["kwargs"]["timeout"] == 150
+    assert observed["kwargs"]["encoding"] == "utf-8"
+    assert observed["kwargs"]["env"]["PYTHONIOENCODING"] == "utf-8"
+
+
+def test_quick_tdcc_chinese_stdout_under_legacy_scheduler_encoding(tmp_path, monkeypatch):
+    import sys
+
+    run_id = "20261005-1234"
+    capture_id = "20261005T010203000000Z-quick-20261005-1234-token"
+    manifest = _write_capture_fixture(tmp_path, capture_id, run_id)
+    child_input = tmp_path / "child.json"
+    child_input.write_text(json.dumps(manifest, ensure_ascii=False), encoding="utf-8")
+    real_run = runner.subprocess.run
+    monkeypatch.setenv("PYTHONIOENCODING", "cp1252")
+
+    def child(command, **kwargs):
+        return real_run([
+            sys.executable, "-c",
+            "import pathlib,sys; print(pathlib.Path(sys.argv[1]).read_text(encoding='utf8')); print('集保')",
+            str(child_input),
+        ], **kwargs)
+
+    monkeypatch.setattr(runner.subprocess, "run", child)
+    steps = []
+    runner._run_step(
+        steps=steps, name="capture_tdcc_current_ownership", warning_only=True,
+        action=lambda: runner._run_tdcc_current_ownership_capture(
+            output_root=tmp_path, run_id=run_id, capture_id=capture_id,
+        ),
+    )
+    assert steps[0]["status"] == "passed"
+    assert steps[0]["result"]["status"] == "captured"
 
 
 def test_quick_capture_failure_stays_warning_and_never_reports_captured(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

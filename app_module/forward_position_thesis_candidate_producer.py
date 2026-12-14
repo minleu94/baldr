@@ -55,6 +55,7 @@ from data_module.official_trading_calendar import OfficialTradingCalendar
 from data_module.official_trading_calendar_cache import (
     OFFICIAL_CALENDAR_CACHE_SCHEMA_VERSION,
 )
+from app_module.paper_frozen_projection import project_paper_frozen_source
 from data_module.result_artifact_store import ResultArtifactStore
 from decision_module.recommendation.contracts import RecommendationItem
 
@@ -459,6 +460,43 @@ def _canonical_artifact_io_path(path: Path) -> Path:
     if len(str(path).encode("utf-16-le", errors="surrogatepass")) // 2 < 248:
         return path
     return Path(to_internal_io_path(path))
+
+
+def _verify_frozen_projection(
+    canonical_source_path: Path, result_id: str, recommendation_file_sha256: str,
+    recommendation_content_sha256: str, recommendation_payload: Mapping[str, Any],
+    actual_recommendation_file_hash: str, entry_date: date,
+) -> None:
+    _, raw, digest = _read_canonical_execution_artifact(
+        canonical_source_path, result_id=result_id, artifact_location=canonical_source_path.name,
+    )
+    calendar = recommendation_payload.get("calendar")
+    exported = _parse_aware(recommendation_payload.get("exported_at"), "paper_exported_at")
+    if (
+        digest != recommendation_file_sha256 or digest != recommendation_content_sha256
+        or not isinstance(calendar, Mapping)
+        or calendar.get("status") != "verified"
+        or not _is_sha256(calendar.get("file_sha256"))
+        or not _is_sha256(calendar.get("content_sha256"))
+        or exported.astimezone(TAIPEI).date() >= entry_date
+    ):
+        raise ForwardPositionThesisError("paper_frozen_source_proof_invalid")
+    try:
+        envelope = decode_execution_envelope(raw)
+        if envelope.execution.status is not ExecutionStatus.COMPLETED or envelope.execution.result_id != result_id:
+            raise ForwardPositionThesisError("paper_frozen_execution_invalid")
+        expected = project_paper_frozen_source(
+            envelope.execution, source_artifact_hash=digest,
+            source_payload_hash=envelope.payload_hash, artifact_location=canonical_source_path.name,
+            schema_version=envelope.schema_version, schema_revision=envelope.schema_revision,
+            # Preserve the producer's original UTC offset in the hashed projection.
+            exported_at=datetime.fromisoformat(recommendation_payload["exported_at"]),
+            calendar_identity=calendar,
+        )
+    except (ExecutionCodecError, ValueError, TypeError, KeyError) as exc:
+        raise ForwardPositionThesisError("paper_frozen_projection_invalid") from exc
+    if _sha256_bytes(_canonical_bytes(expected) + b"\n") != actual_recommendation_file_hash:
+        raise ForwardPositionThesisError("paper_frozen_projection_mismatch")
 
 
 def _read_canonical_execution_artifact(
@@ -1769,6 +1807,7 @@ class ForwardPositionThesisCandidateProducer:
             result_id=_required_text(source.get("result_id"), "recommendation_result_id"),
             recommendation_file_sha256=str(declared_source_hash),
             recommendation_content_sha256=str(declared_source_content_hash),
+            canonical_source_path=source_path,
             stock_code=stock_code,
             position_id=position_id,
             entry_date=entry_date,
@@ -1818,6 +1857,7 @@ class ForwardPositionThesisCandidateProducer:
         result_id: str,
         recommendation_file_sha256: str,
         recommendation_content_sha256: str,
+        canonical_source_path: Path | None = None,
         stock_code: str,
         position_id: str,
         entry_date: date,
@@ -1864,11 +1904,21 @@ class ForwardPositionThesisCandidateProducer:
         actual_recommendation_content_hash = _sha256_json(recommendation_payload)
         if actual_recommendation_file_hash != recommendation_file_hash:
             raise ForwardPositionThesisError("paper_recommendation_file_hash_mismatch")
-        if actual_recommendation_file_hash != recommendation_file_sha256:
-            raise ForwardPositionThesisError("paper_recommendation_candidate_file_hash_mismatch")
         if actual_recommendation_content_hash != str(recommendation_content_hash):
             raise ForwardPositionThesisError("paper_recommendation_content_hash_mismatch")
-        if actual_recommendation_content_hash != recommendation_content_sha256:
+        if actual_recommendation_file_hash != recommendation_file_sha256:
+            if (
+                canonical_source_path is None
+                or recommendation_payload.get("schema_version") != "paper-frozen-recommendation.v1"
+                or recommendation_path != canonical_source_path.parent.parent / f"paper_frozen_{result_id}.json"
+            ):
+                raise ForwardPositionThesisError("paper_recommendation_candidate_file_hash_mismatch")
+            _verify_frozen_projection(
+                canonical_source_path, result_id, recommendation_file_sha256,
+                recommendation_content_sha256, recommendation_payload,
+                actual_recommendation_file_hash, entry_date,
+            )
+        elif actual_recommendation_content_hash != recommendation_content_sha256:
             raise ForwardPositionThesisError("paper_recommendation_candidate_content_hash_mismatch")
         execution_date = _parse_date(payload.get("execution_date"), "paper_execution_date")
         if execution_date != entry_date:
@@ -1934,6 +1984,8 @@ class ForwardPositionThesisCandidateProducer:
             "content_sha256": str(declared_content),
             "recommendation_file_sha256": str(recommendation_file_hash),
             "recommendation_content_sha256": str(recommendation_content_hash),
+            "candidate_source_file_sha256": recommendation_file_sha256,
+            "candidate_source_content_sha256": recommendation_content_sha256,
             "ledger_file_sha256": ledger_row["file_sha256"],
         }
 

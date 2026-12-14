@@ -944,15 +944,18 @@ class ForwardPositionThesisBindingProvider:
         candidate_source_content_hash = _required_sha256(
             candidate_source.get("content_sha256")
         )
+        # 由同一驗證器核對直接來源或重建凍結版，再逐項核對綁定收據。
+        canonical_path = None
         if candidate_source_file_hash != paper_recommendation_file_hash:
-            raise ValueError("forward_binding_candidate_recommendation_file_hash_mismatch")
-        if candidate_source_content_hash != paper_recommendation_content_hash:
-            raise ValueError("forward_binding_candidate_recommendation_content_hash_mismatch")
+            canonical_path = Path(_required_text(
+                candidate_source.get("path"), "forward_binding_recommendation_path",
+            )).expanduser().resolve()
         verified = ForwardPositionThesisCandidateProducer(candidate_path.parent).verify_paper_execution_candidate(
             Path(paper_candidate_path_value).expanduser().resolve(),
             result_id=candidate_source_result_id,
             recommendation_file_sha256=candidate_source_file_hash,
             recommendation_content_sha256=candidate_source_content_hash,
+            canonical_source_path=canonical_path,
             stock_code=stock_code,
             position_id=position_id,
             entry_date=entry_date_value,
@@ -1234,10 +1237,10 @@ class ForwardPositionThesisBindingProvider:
             verified_paper_candidate.get("content_sha256")
         )
         verified_recommendation_file_hash = _required_sha256(
-            verified_paper_candidate.get("recommendation_file_sha256")
+            verified_paper_candidate.get("candidate_source_file_sha256")
         )
         verified_recommendation_content_hash = _required_sha256(
-            verified_paper_candidate.get("recommendation_content_sha256")
+            verified_paper_candidate.get("candidate_source_content_sha256")
         )
         if verified_recommendation_file_hash != _required_sha256(
             source.get("file_sha256")
@@ -1259,6 +1262,8 @@ class ForwardPositionThesisBindingProvider:
                     f"recommendation_result:{result_id}",
                     f"recommendation_file_sha256:{verified_recommendation_file_hash}",
                     f"recommendation_content_sha256:{verified_recommendation_content_hash}",
+                    f"paper_recommendation_file_sha256:{verified_paper_candidate['recommendation_file_sha256']}",
+                    f"paper_recommendation_content_sha256:{verified_paper_candidate['recommendation_content_sha256']}",
                     f"recommendation_config_sha256:{source.get('config_sha256')}",
                     f"paper_candidate_file_sha256:{verified_paper_file_hash}",
                     f"paper_candidate_content_sha256:{verified_paper_content_hash}",

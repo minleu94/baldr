@@ -165,8 +165,7 @@ class ProductShell(QWidget):
             self.activate_route(self._last_routes.get(group, routes[0].route_id))
 
     def _on_subnav_route_selected(self, route_id: str) -> None:
-        """使用者點擊子導覽分頁；點擊『個股查詢』時直接開啟個股研究工作區。"""
-        self.activate_route(route_id)
+        """使用者點擊子導覽分頁；點擊『個股查詢』時 續看現有報告或直達個股研究工作區。"""
         if route_id == "lookup":
             landing = getattr(self.host, "stock_lookup_landing", None)
             workspace = getattr(self.host, "stock_research_workspace", None)
@@ -178,11 +177,47 @@ class ProductShell(QWidget):
                 and callable(open_ctx)
                 and callable(default_code_fn)
             ):
+                # 僅在自選清單有異動時刷新（dirty-flag 快取），避免切頁同步讀 SQLite
+                refresh_lookup = getattr(self.host, "_refresh_stock_lookup_watchlist", None)
+                if callable(refresh_lookup):
+                    try:
+                        refresh_lookup(force=False)
+                    except TypeError:
+                        refresh_lookup()
+                report_view = getattr(workspace, "report_view", None)
+                loaded_report = getattr(report_view, "_loaded_report", None)
+                loaded_ctx = getattr(report_view, "context", None)
+                is_price_active = bool(
+                    callable(getattr(workspace, "_is_price_research_active", None))
+                    and workspace._is_price_research_active()
+                )
+                # 若已載入一般個股研究報告且不在鎖定原來源頁，直接切回原畫面，不重跑查詢
+                if (
+                    (loaded_report is not None or getattr(report_view, "_active_worker", None) is not None)
+                    and getattr(workspace, "_product_content_report", report_view) is report_view
+                    and not is_price_active
+                    and loaded_ctx is not None
+                    and getattr(loaded_ctx, "source_kind", None) == "explicit_latest_stock_research"
+                ):
+                    self.route_id = "lookup"
+                    self._last_routes[ROUTE_BY_ID["lookup"].group] = "lookup"
+                    self._detail_origin = "lookup"
+                    self._global_search_expanded = False
+                    self.host._select_main_workspace("stock_research", preserve_view_state=True)
+                    self._refresh_navigation()
+                    return
                 blocked = getattr(workspace, "general_lookup_blocked", workspace.is_busy)
                 if not blocked():
                     default_code = str(default_code_fn() or "2330").strip()
                     if default_code:
+                        self.route_id = "lookup"
+                        self._last_routes[ROUTE_BY_ID["lookup"].group] = "lookup"
+                        self._detail_origin = "lookup"
+                        self._global_search_expanded = False
                         self._open_general_stock(default_code)
+                        self._refresh_navigation()
+                        return
+        self.activate_route(route_id)
 
     def _on_route_reselected(self, route_id: str) -> None:
         if route_id == "journal" and self._timeline_legacy_open:
@@ -352,7 +387,10 @@ class ProductShell(QWidget):
             if landing is not None:
                 refresh_lookup = getattr(host, "_refresh_stock_lookup_watchlist", None)
                 if callable(refresh_lookup):
-                    refresh_lookup()
+                    try:
+                        refresh_lookup(force=False)
+                    except TypeError:
+                        refresh_lookup()
 
     def return_to_source(self) -> None:
         if self._timeline_legacy_open:

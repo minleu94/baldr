@@ -12,8 +12,8 @@ from PySide6.QtCore import QPoint, QSignalBlocker, Qt, QTimer, Signal
 from PySide6.QtGui import QColor
 from PySide6.QtWidgets import (
     QAbstractItemView, QBoxLayout, QComboBox, QFrame, QGridLayout, QHeaderView, QHBoxLayout,
-    QInputDialog, QLabel, QLineEdit, QMenu, QMessageBox, QPushButton, QScrollArea, QTableWidget,
-    QTableWidgetItem, QVBoxLayout, QWidget, QWidgetAction,
+    QInputDialog, QLabel, QLineEdit, QMenu, QMessageBox, QPushButton, QScrollArea, QSizePolicy,
+    QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget, QWidgetAction,
 )
 
 from app_module.market_index_reference import (
@@ -175,31 +175,35 @@ class InlineRealtimeQuoteWidget(QFrame):
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self.setObjectName("inlineRealtimeQuoteWidget")
+        self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
         self.setStyleSheet(
             f"QFrame#inlineRealtimeQuoteWidget {{ background: {MIDNIGHT_ANALYST.surface_2}; "
             f"border: 1px solid {MIDNIGHT_ANALYST.border}; border-left: 3px solid {MIDNIGHT_ANALYST.accent}; "
             f"border-radius: {MIDNIGHT_ANALYST.radius_panel}px; }}"
         )
-        layout = QVBoxLayout(self)
-        layout.setContentsMargins(10, 4, 10, 4)
-        layout.setSpacing(1)
-
-        top_row = QHBoxLayout()
-        top_row.setSpacing(8)
+        # 單列水平延展條：高度更精簡，讓下方 K 線與研究摘要整體上移
+        top_row = QHBoxLayout(self)
+        top_row.setContentsMargins(10, 3, 10, 3)
+        top_row.setSpacing(10)
         self.tag_label = QLabel("富邦即時", self)
-        self.tag_label.setStyleSheet(f"color: {MIDNIGHT_ANALYST.accent}; font-size: 8.5pt; font-weight: 700;")
-        top_row.addWidget(self.tag_label)
+        self.tag_label.setStyleSheet(f"color: {MIDNIGHT_ANALYST.accent}; font-size: 8.5pt; font-weight: 700; border: none;")
+        top_row.addWidget(self.tag_label, 0)
         self.price_label = QLabel("—", self)
         self.price_label.setAccessibleName("個股即時成交價")
-        self.price_label.setStyleSheet(f"color: {MIDNIGHT_ANALYST.text_primary}; font-size: 13pt; font-weight: 700;")
-        top_row.addWidget(self.price_label)
+        self.price_label.setStyleSheet(f"color: {MIDNIGHT_ANALYST.text_primary}; font-size: 12.5pt; font-weight: 700; border: none;")
+        top_row.addWidget(self.price_label, 0)
         self.change_label = QLabel("—", self)
         self.change_label.setAccessibleName("個股即時漲跌")
-        self.change_label.setStyleSheet(f"color: {MIDNIGHT_ANALYST.market_flat}; font-size: 9.5pt; font-weight: 600;")
-        top_row.addWidget(self.change_label)
+        self.change_label.setStyleSheet(f"color: {MIDNIGHT_ANALYST.market_flat}; font-size: 9.5pt; font-weight: 600; border: none;")
+        top_row.addWidget(self.change_label, 0)
+        self.status_label = QLabel("等待富邦行情", self)
+        self.status_label.setAccessibleName("個股即時來源與時間")
+        self.status_label.setStyleSheet(f"color: {MIDNIGHT_ANALYST.text_secondary}; font-size: 8.5pt; border: none;")
+        self.status_label.setMinimumWidth(0)
+        top_row.addWidget(self.status_label, 1)
         self.book_button = QPushButton("五檔", self)
         self.book_button.setAccessibleName("展開個股即時五檔")
-        self.book_button.setStyleSheet("padding: 1px 7px; min-height: 20px; font-size: 8.5pt;")
+        self.book_button.setStyleSheet("padding: 1px 8px; min-height: 20px; font-size: 8.5pt;")
         self.book_menu = QMenu(self)
         self.book_panel = RealtimeQuotePanel(self.book_menu)
         self.book_panel.setMinimumWidth(320)
@@ -210,17 +214,11 @@ class InlineRealtimeQuoteWidget(QFrame):
         self.book_button.clicked.connect(
             lambda: self.book_menu.popup(self.book_button.mapToGlobal(QPoint(0, self.book_button.height())))
         )
-        top_row.addWidget(self.book_button)
+        top_row.addWidget(self.book_button, 0)
         self.reconnect_button = QPushButton("重連", self)
-        self.reconnect_button.setStyleSheet("padding: 1px 7px; min-height: 20px; font-size: 8.5pt;")
+        self.reconnect_button.setStyleSheet("padding: 1px 8px; min-height: 20px; font-size: 8.5pt;")
         self.reconnect_button.clicked.connect(self.reconnectRequested.emit)
-        top_row.addWidget(self.reconnect_button)
-        layout.addLayout(top_row)
-
-        self.status_label = QLabel("等待富邦行情", self)
-        self.status_label.setAccessibleName("個股即時來源與時間")
-        self.status_label.setStyleSheet(f"color: {MIDNIGHT_ANALYST.text_secondary}; font-size: 8.5pt;")
-        layout.addWidget(self.status_label)
+        top_row.addWidget(self.reconnect_button, 0)
         self.update_quote(None, None)
 
     def update_quote(self, snapshot: MarketSnapshot | None, quote: LiveQuote | None) -> None:
@@ -776,6 +774,17 @@ class RealtimeMarketView(QWidget):
             self.status.setText(f"已從自選清單移除 {code}。")
             self.watchlistChanged.emit(self._group_id)
 
+    def prepare_stock(self, symbol: str) -> None:
+        """立即切換報價區身分，等待主視窗合併短時間內的換股訂閱。"""
+        symbol = str(symbol or "").strip().upper()
+        if self._mode in {"stock", "pending_stock"} and self._focus == symbol:
+            return
+        self.timer.stop()
+        self._mode, self._focus = "pending_stock", symbol
+        if self._stock_panel is not None:
+            self._stock_panel.update_quote(None, None)
+            self._stock_panel.show()
+
     def show_stock(self, symbol: str) -> None:
         symbol = str(symbol or "").strip().upper()
         if self._mode == "stock" and symbol == self._focus:
@@ -962,7 +971,7 @@ class RealtimeMarketView(QWidget):
         self._update()
 
     def _update(self) -> None:
-        if self._mode == "idle":
+        if self._mode in {"idle", "pending_stock"}:
             return
         snapshot = self.market_service.snapshot()
         quote = snapshot.quotes.get(self._focus)

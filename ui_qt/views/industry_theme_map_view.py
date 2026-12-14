@@ -328,6 +328,7 @@ class IndustryThemeMapView(QWidget):
         self.version_picker_help_label.setObjectName("industryThemeVersionPickerHelp")
         self.version_picker_help_label.setWordWrap(True)
         self.version_picker_help_label.setStyleSheet(f"color: {MIDNIGHT_ANALYST.text_secondary}; border: none;")
+        self.version_picker_help_label.hide()
         self.version_loaded_badge = StatusBadge("版本：未載入", "off")
         self.version_loaded_badge.setObjectName("industryThemeVersionLoadedBadge")
         self.version_loaded_badge.setSizePolicy(
@@ -502,45 +503,151 @@ class IndustryThemeMapView(QWidget):
         self.version_status_label.setVisible(False)
         scroll_container_layout.addWidget(self.version_status_label)
 
+        self._focus_mode_enabled = False
+        self._focus_mode = "all"
+        self._attached_notes_panel: QWidget | None = None
+        self._heatmap_metric = "return"
+
         self.section_quick_nav_bar = QFrame(self.scroll_container)
         self.section_quick_nav_bar.setObjectName("industryThemeSectionQuickNav")
-        quick_nav_layout = QHBoxLayout(self.section_quick_nav_bar)
-        quick_nav_layout.setContentsMargins(10, 2, 10, 2)
+        self.section_quick_nav_bar.setStyleSheet(
+            f"QFrame#industryThemeSectionQuickNav {{ background: {MIDNIGHT_ANALYST.surface_1}; "
+            f"border: 1px solid {MIDNIGHT_ANALYST.border}; border-radius: 8px; }}"
+        )
+        quick_nav_outer = QVBoxLayout(self.section_quick_nav_bar)
+        quick_nav_outer.setContentsMargins(10, 6, 10, 6)
+        quick_nav_outer.setSpacing(6)
+
+        quick_nav_layout = QHBoxLayout()
+        quick_nav_layout.setContentsMargins(0, 0, 0, 0)
         quick_nav_layout.setSpacing(6)
-        self.quick_nav_browse_button = QPushButton("瀏覽與選擇", self.section_quick_nav_bar)
+        self.quick_nav_browse_button = QPushButton("盤面熱力", self.section_quick_nav_bar)
         self.quick_nav_browse_button.setObjectName("industryThemeQuickNavBrowse")
         self.quick_nav_browse_button.clicked.connect(
-            lambda: self._scroll_to_section(self.filter_group)
+            lambda: self._on_quick_nav_clicked("radar")
         )
-        self.quick_nav_ranking_button = QPushButton("強弱排行與圖表", self.section_quick_nav_bar)
-        self.quick_nav_ranking_button.setObjectName("industryThemeQuickNavRanking")
-        self.quick_nav_ranking_button.clicked.connect(
-            lambda: self._scroll_to_section(self.ranking_group)
-        )
-        self.quick_nav_members_button = QPushButton("成員與指標詳情", self.section_quick_nav_bar)
+        self.quick_nav_members_button = QPushButton("題材深挖", self.section_quick_nav_bar)
         self.quick_nav_members_button.setObjectName("industryThemeQuickNavMembers")
         self.quick_nav_members_button.clicked.connect(
-            lambda: self._scroll_to_section(
-                self.members_group if not self.theme_detail_splitter.isHidden() else self.filter_group
-            )
+            lambda: self._on_quick_nav_clicked("detail")
+        )
+        self.quick_nav_ranking_button = QPushButton("輪動與排行", self.section_quick_nav_bar)
+        self.quick_nav_ranking_button.setObjectName("industryThemeQuickNavRanking")
+        self.quick_nav_ranking_button.clicked.connect(
+            lambda: self._on_quick_nav_clicked("rotation")
+        )
+        self.quick_nav_audit_button = QPushButton("比較與稽核", self.section_quick_nav_bar)
+        self.quick_nav_audit_button.setObjectName("industryThemeQuickNavAudit")
+        self.quick_nav_audit_button.clicked.connect(
+            lambda: self._on_quick_nav_clicked("audit")
         )
         self._quick_nav_group = QButtonGroup(self.section_quick_nav_bar)
         self._quick_nav_group.setExclusive(True)
-        for btn in (self.quick_nav_browse_button, self.quick_nav_ranking_button, self.quick_nav_members_button):
+        self._focus_nav_buttons: dict[str, QPushButton] = {
+            "radar": self.quick_nav_browse_button,
+            "detail": self.quick_nav_members_button,
+            "rotation": self.quick_nav_ranking_button,
+            "audit": self.quick_nav_audit_button,
+        }
+        for btn in (
+            self.quick_nav_browse_button,
+            self.quick_nav_members_button,
+            self.quick_nav_ranking_button,
+            self.quick_nav_audit_button,
+        ):
             btn.setCheckable(True)
             btn.setStyleSheet(
-                f"QPushButton {{ padding: 3px 10px; border-radius: 6px; "
-                f"background: {MIDNIGHT_ANALYST.surface_2}; color: {MIDNIGHT_ANALYST.text_secondary}; }}"
+                f"QPushButton {{ padding: 4px 11px; border-radius: 6px; font-size: 12px; "
+                f"background: {MIDNIGHT_ANALYST.surface_2}; color: {MIDNIGHT_ANALYST.text_secondary}; "
+                f"border: 1px solid {MIDNIGHT_ANALYST.border}; }}"
+                f"QPushButton:hover {{ color: {MIDNIGHT_ANALYST.text_primary}; border-color: {MIDNIGHT_ANALYST.accent}; }}"
                 f"QPushButton:checked {{ background: {MIDNIGHT_ANALYST.surface_3}; "
                 f"border: 1px solid {MIDNIGHT_ANALYST.accent}; color: {MIDNIGHT_ANALYST.accent_hover}; font-weight: 700; }}"
             )
             self._quick_nav_group.addButton(btn)
         self.quick_nav_browse_button.setChecked(True)
         quick_nav_layout.addWidget(self.quick_nav_browse_button)
-        quick_nav_layout.addWidget(self.quick_nav_ranking_button)
         quick_nav_layout.addWidget(self.quick_nav_members_button)
+        quick_nav_layout.addWidget(self.quick_nav_ranking_button)
+        quick_nav_layout.addWidget(self.quick_nav_audit_button)
         quick_nav_layout.addStretch(1)
+
+        # 常駐單一萬用反查框（搜題材關鍵字或 4 碼股票代號反查所屬題材）
+        self.unified_search_input = QLineEdit(self.section_quick_nav_bar)
+        self.unified_search_input.setObjectName("industryThemeUnifiedSearch")
+        self.unified_search_input.setAccessibleName("統一搜尋題材或輸入股票代號反查所屬題材")
+        self.unified_search_input.setPlaceholderText("搜題材或 4 碼股號反查…")
+        self.unified_search_input.setClearButtonEnabled(True)
+        self.unified_search_input.setMinimumWidth(0)
+        self.unified_search_input.setMaximumWidth(260)
+        self.unified_search_input.setStyleSheet(
+            f"QLineEdit {{ padding: 4px 9px; border-radius: 6px; font-size: 11.5px; "
+            f"background: {MIDNIGHT_ANALYST.surface_2}; border: 1px solid {MIDNIGHT_ANALYST.border}; "
+            f"color: {MIDNIGHT_ANALYST.text_primary}; }}"
+            f"QLineEdit:focus {{ border-color: {MIDNIGHT_ANALYST.accent}; }}"
+        )
+        self.unified_search_input.textChanged.connect(self._on_unified_search_changed)
+        quick_nav_layout.addWidget(self.unified_search_input)
+
+        # 精簡資料品質與研究邊界徽章（取代散落多處的重複警語）
+        self.quality_boundary_badge = QLabel("未載入版本｜非 PIT 研究", self.section_quick_nav_bar)
+        self.quality_boundary_badge.setObjectName("industryThemeQualityBoundaryBadge")
+        self.quality_boundary_badge.setToolTip(
+            "本機目前研究版本；不代表官方來源接受或歷史 PIT。缺值不補零，排行僅納完整覆蓋題材。"
+        )
+        self.quality_boundary_badge.setStyleSheet(
+            f"color: {MIDNIGHT_ANALYST.text_secondary}; background: {MIDNIGHT_ANALYST.surface_2}; "
+            f"border: 1px solid {MIDNIGHT_ANALYST.border}; border-radius: 10px; "
+            "padding: 3px 9px; font-size: 11px; font-weight: 600;"
+        )
+        quick_nav_layout.addWidget(self.quality_boundary_badge)
+        quick_nav_outer.addLayout(quick_nav_layout)
+
+        # 萬用反查即時匹配結果膠囊列（有輸入時自動展開，點擊直達題材／成員）
+        self.unified_search_results_bar = QWidget(self.section_quick_nav_bar)
+        self.unified_search_results_bar.setObjectName("industryThemeUnifiedSearchResults")
+        self.unified_search_results_layout = QHBoxLayout(self.unified_search_results_bar)
+        self.unified_search_results_layout.setContentsMargins(0, 0, 0, 0)
+        self.unified_search_results_layout.setSpacing(6)
+        self.unified_search_results_bar.hide()
+        quick_nav_outer.addWidget(self.unified_search_results_bar)
+        self._unified_search_buttons: list[QPushButton] = []
+
         scroll_container_layout.addWidget(self.section_quick_nav_bar)
+
+        # 「② 題材深挖」專注視角的頂部連貫麵包屑條（可一鍵返回盤面熱力）
+        self.detail_focus_breadcrumb_bar = QFrame(self.scroll_container)
+        self.detail_focus_breadcrumb_bar.setObjectName("industryThemeDetailBreadcrumb")
+        self.detail_focus_breadcrumb_bar.setStyleSheet(
+            f"QFrame#industryThemeDetailBreadcrumb {{ background: {MIDNIGHT_ANALYST.surface_2}; "
+            f"border: 1px solid {MIDNIGHT_ANALYST.border}; border-left: 3px solid {MIDNIGHT_ANALYST.accent}; "
+            "border-radius: 8px; }}"
+        )
+        bc_layout = QHBoxLayout(self.detail_focus_breadcrumb_bar)
+        bc_layout.setContentsMargins(10, 6, 10, 6)
+        bc_layout.setSpacing(8)
+        self.detail_back_to_radar_button = QPushButton("← 回盤面熱力", self.detail_focus_breadcrumb_bar)
+        self.detail_back_to_radar_button.setObjectName("industryThemeBackToRadarButton")
+        self.detail_back_to_radar_button.setStyleSheet(
+            f"QPushButton {{ padding: 3px 9px; border-radius: 6px; font-size: 11.5px; font-weight: 600; "
+            f"background: {MIDNIGHT_ANALYST.surface_1}; color: {MIDNIGHT_ANALYST.text_primary}; "
+            f"border: 1px solid {MIDNIGHT_ANALYST.border}; }}"
+            f"QPushButton:hover {{ border-color: {MIDNIGHT_ANALYST.accent}; }}"
+        )
+        self.detail_back_to_radar_button.clicked.connect(lambda: self.set_focus_mode("radar"))
+        self.detail_breadcrumb_title = QLabel("尚未選取題材", self.detail_focus_breadcrumb_bar)
+        self.detail_breadcrumb_title.setStyleSheet(
+            f"color: {MIDNIGHT_ANALYST.text_primary}; font-size: 13.5px; font-weight: 700; border: none;"
+        )
+        self.detail_breadcrumb_meta = QLabel("", self.detail_focus_breadcrumb_bar)
+        self.detail_breadcrumb_meta.setStyleSheet(
+            f"color: {MIDNIGHT_ANALYST.text_secondary}; font-size: 11.5px; border: none;"
+        )
+        bc_layout.addWidget(self.detail_back_to_radar_button, 0)
+        bc_layout.addWidget(self.detail_breadcrumb_title, 0)
+        bc_layout.addWidget(self.detail_breadcrumb_meta, 1)
+        self.detail_focus_breadcrumb_bar.hide()
+        scroll_container_layout.addWidget(self.detail_focus_breadcrumb_bar)
         self._saved_scroll_position: int | None = None
 
         self.content = QWidget()
@@ -571,7 +678,6 @@ class IndustryThemeMapView(QWidget):
         self.comparison_toggle.setCheckable(True)
         self.comparison_toggle.setAccessibleName("展開或收合雙版本題材原值比較")
         self.comparison_toggle.toggled.connect(self._toggle_comparison)
-        content_layout.addWidget(self.comparison_toggle)
         self.comparison_group = QGroupBox("雙版本題材原值並列（非跨期績效）")
         self.comparison_group.setObjectName("industryThemeTwoVersionComparison")
         self.comparison_group.setVisible(False)
@@ -1021,6 +1127,8 @@ class IndustryThemeMapView(QWidget):
         self.filter_instruction_label = QLabel(
             "版本載入後，先選產業鏈，再明選一個題材；選定後顯示步驟 2 明細。"
         )
+        self.filter_group.setToolTip(self.filter_instruction_label.text())
+        self.filter_instruction_label.hide()
         self.filter_instruction_label.setObjectName("industryThemeSelectionInstructions")
         self.filter_instruction_label.setAccessibleName("題材研究選擇步驟")
         self.filter_instruction_label.setWordWrap(True)
@@ -1440,11 +1548,28 @@ class IndustryThemeMapView(QWidget):
         self.theme_detail_splitter.setStretchFactor(0, 4)
         self.theme_detail_splitter.setStretchFactor(1, 6)
 
-        # Mockup 3 資料驅動視覺探索區（無裝飾插圖）：左為產業鏈探索卡片，右為動態題材引導
+        # 方案 1：首屏精簡 4 格盤面焦點 KPI 帶（漲幅領先｜漲幅落後｜高成交焦點｜法人淨流向）
+        self.theme_kpi_strip = QFrame(self.content)
+        self.theme_kpi_strip.setObjectName("industryThemeKpiStrip")
+        self.theme_kpi_strip.setMinimumWidth(0)
+        self.theme_kpi_strip.setSizePolicy(
+            QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred
+        )
+        self.theme_kpi_strip_layout = QGridLayout(self.theme_kpi_strip)
+        self.theme_kpi_strip_layout.setContentsMargins(0, 0, 0, 0)
+        self.theme_kpi_strip_layout.setSpacing(8)
+        self._kpi_strip_buttons: list[QPushButton] = []
+        self._kpi_strip_columns = 0
+        self.theme_kpi_strip.hide()
+
+        # 方案 1：熱力主場（左 65%）× 即時聯動題材抽屜（右 35%）
+        self._visual_explorer_mode = "heatmap"
         self._visual_chains_expanded = False
         self._visual_chain_columns = 0
+        self._visual_heatmap_columns = 0
         self._visual_chain_cards: list[QFrame] = []
         self._visual_chain_pill_buttons: list[QPushButton] = []
+        self._visual_heatmap_buttons: list[QPushButton] = []
 
         self.theme_exploration_split = QFrame(self.content)
         self.theme_exploration_split.setObjectName("themeExplorationSplitWidget")
@@ -1466,7 +1591,7 @@ class IndustryThemeMapView(QWidget):
         )
         self.visual_explorer_card.setStyleSheet(
             f"QFrame#industryThemeVisualExplorer {{ background-color: {MIDNIGHT_ANALYST.surface_1}; "
-            f"border: 1px solid {MIDNIGHT_ANALYST.border}; border-radius: {MIDNIGHT_ANALYST.radius_panel}px; }}"
+            f"border: 1px solid {MIDNIGHT_ANALYST.border}; border-radius: 10px; }}"
         )
         explorer_layout = QVBoxLayout(self.visual_explorer_card)
         explorer_layout.setContentsMargins(14, 12, 14, 12)
@@ -1474,18 +1599,41 @@ class IndustryThemeMapView(QWidget):
         explorer_header = QHBoxLayout()
         explorer_header.setContentsMargins(0, 0, 0, 0)
         explorer_header.setSpacing(8)
-        explorer_title = QLabel("產業鏈題材探索", self.visual_explorer_card)
+        explorer_title = QLabel("盤面題材熱力探索", self.visual_explorer_card)
         explorer_title.setStyleSheet(
             f"color: {MIDNIGHT_ANALYST.text_primary}; font-size: 14px; font-weight: 700; border: none;"
         )
         self.visual_explorer_subtitle = QLabel(
-            "從產業鏈 → 題材 → 相關個股（依已載入快照真實數據）",
+            "紅漲、綠跌 ｜ 點選查看成分股",
             self.visual_explorer_card,
         )
         self.visual_explorer_subtitle.setWordWrap(True)
         self.visual_explorer_subtitle.setStyleSheet(
             f"color: {MIDNIGHT_ANALYST.text_secondary}; font-size: 11px; border: none;"
         )
+        self._visual_mode_group = QButtonGroup(self.visual_explorer_card)
+        self._visual_mode_group.setExclusive(True)
+        mode_btn_style = (
+            f"QPushButton {{ padding: 3px 9px; font-size: 11px; border-radius: 6px; "
+            f"background: {MIDNIGHT_ANALYST.surface_2}; color: {MIDNIGHT_ANALYST.text_secondary}; "
+            f"border: 1px solid {MIDNIGHT_ANALYST.border}; }}"
+            f"QPushButton:checked {{ background: {MIDNIGHT_ANALYST.surface_3}; "
+            f"color: {MIDNIGHT_ANALYST.text_primary}; border-color: {MIDNIGHT_ANALYST.accent}; font-weight: 700; }}"
+        )
+        self.visual_mode_heatmap_button = QPushButton("熱力色塊", self.visual_explorer_card)
+        self.visual_mode_heatmap_button.setObjectName("industryThemeVisualModeHeatmap")
+        self.visual_mode_heatmap_button.setCheckable(True)
+        self.visual_mode_heatmap_button.setChecked(True)
+        self.visual_mode_heatmap_button.setStyleSheet(mode_btn_style)
+        self.visual_mode_heatmap_button.clicked.connect(lambda: self._set_visual_explorer_mode("heatmap"))
+        self.visual_mode_chains_button = QPushButton("產業鏈卡片", self.visual_explorer_card)
+        self.visual_mode_chains_button.setObjectName("industryThemeVisualModeChains")
+        self.visual_mode_chains_button.setCheckable(True)
+        self.visual_mode_chains_button.setStyleSheet(mode_btn_style)
+        self.visual_mode_chains_button.clicked.connect(lambda: self._set_visual_explorer_mode("chains"))
+        self._visual_mode_group.addButton(self.visual_mode_heatmap_button)
+        self._visual_mode_group.addButton(self.visual_mode_chains_button)
+
         self.visual_chains_expand_button = QPushButton("展開全部產業鏈", self.visual_explorer_card)
         self.visual_chains_expand_button.setObjectName("industryThemeVisualExpandChainsButton")
         self.visual_chains_expand_button.setProperty("variant", "secondary")
@@ -1496,9 +1644,75 @@ class IndustryThemeMapView(QWidget):
         self.visual_chains_expand_button.hide()
         explorer_header.addWidget(explorer_title)
         explorer_header.addWidget(self.visual_explorer_subtitle, 1)
+        # 熱力主場 3 維度切換膠囊（依漲幅｜依成交額｜依法人淨流）
+        self._heatmap_metric_group = QButtonGroup(self.visual_explorer_card)
+        self._heatmap_metric_group.setExclusive(True)
+        self._heatmap_metric_buttons: dict[str, QPushButton] = {}
+        self.heatmap_metric_bar = QWidget(self.visual_explorer_card)
+        self.heatmap_metric_bar.setObjectName("industryThemeHeatmapMetricBar")
+        metric_bar_layout = QHBoxLayout(self.heatmap_metric_bar)
+        metric_bar_layout.setContentsMargins(0, 0, 0, 0)
+        metric_bar_layout.setSpacing(4)
+        for m_key, m_label in (("return", "依漲幅"), ("turnover", "依成交額"), ("institutional", "依法人淨流")):
+            m_btn = QPushButton(m_label, self.heatmap_metric_bar)
+            m_btn.setObjectName(f"industryThemeHeatmapMetric_{m_key}")
+            m_btn.setCheckable(True)
+            m_btn.setStyleSheet(mode_btn_style)
+            m_btn.clicked.connect(lambda _checked=False, k=m_key: self._set_heatmap_metric(k))
+            self._heatmap_metric_group.addButton(m_btn)
+            self._heatmap_metric_buttons[m_key] = m_btn
+            metric_bar_layout.addWidget(m_btn)
+        self._heatmap_metric_buttons["return"].setChecked(True)
+        explorer_header.addWidget(self.heatmap_metric_bar, 0)
+        explorer_header.addWidget(self.visual_mode_heatmap_button, 0)
+        explorer_header.addWidget(self.visual_mode_chains_button, 0)
         explorer_header.addWidget(self.visual_chains_expand_button, 0)
         explorer_layout.addLayout(explorer_header)
 
+        # 產業鏈膠囊快篩列（取代繁瑣下拉）
+        self.visual_chain_filter_host = QWidget(self.visual_explorer_card)
+        self.visual_chain_filter_host.setObjectName("industryThemeVisualChainFilterBar")
+        self.visual_chain_filter_host.setMinimumWidth(0)
+        self.visual_chain_filter_layout = QGridLayout(self.visual_chain_filter_host)
+        self.visual_chain_filter_layout.setContentsMargins(0, 0, 0, 2)
+        self.visual_chain_filter_layout.setSpacing(5)
+        self._visual_chain_filter_buttons: list[QPushButton] = []
+        self.chain_scroll = QScrollArea(self.visual_explorer_card)
+        self.chain_scroll.setFrameShape(QFrame.Shape.NoFrame)
+        self.chain_scroll.setWidgetResizable(True)
+        self.chain_scroll.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.chain_scroll.setWidget(self.visual_chain_filter_host)
+        self.chain_scroll.setFixedHeight(54)
+        explorer_layout.addWidget(self.chain_scroll)
+        self.heatmap_pager = QWidget()
+        pager = QHBoxLayout(self.heatmap_pager)
+        pager.setContentsMargins(0, 0, 0, 0)
+        self.heatmap_page_label = QLabel()
+        pager.addWidget(self.heatmap_page_label, 1)
+        self.heatmap_previous = QPushButton("上一頁")
+        self.heatmap_next = QPushButton("下一頁")
+        self.heatmap_previous.clicked.connect(lambda: self._render_visual_heatmap(self._heatmap_page - 1))
+        self.heatmap_next.clicked.connect(lambda: self._render_visual_heatmap(self._heatmap_page + 1))
+        pager.addWidget(self.heatmap_previous)
+        pager.addWidget(self.heatmap_next)
+        self._heatmap_page = 0
+        self.heatmap_pager.hide()
+        explorer_layout.addWidget(self.heatmap_pager)
+
+        # 熱力色塊主場（預設顯示）
+        self.visual_heatmap_host = QWidget(self.visual_explorer_card)
+        self.visual_heatmap_host.setObjectName("industryThemeVisualHeatmapGrid")
+        self.visual_heatmap_host.setMinimumWidth(0)
+        self.visual_heatmap_host.setSizePolicy(
+            QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred
+        )
+        self.visual_heatmap_host.installEventFilter(self)
+        self.visual_heatmap_grid = QGridLayout(self.visual_heatmap_host)
+        self.visual_heatmap_grid.setContentsMargins(0, 0, 0, 0)
+        self.visual_heatmap_grid.setSpacing(8)
+        explorer_layout.addWidget(self.visual_heatmap_host)
+
+        # 產業鏈探索卡片（切換至「產業鏈卡片」時顯示）
         self.visual_chain_grid_host = QWidget(self.visual_explorer_card)
         self.visual_chain_grid_host.setMinimumWidth(0)
         self.visual_chain_grid_host.setSizePolicy(
@@ -1507,6 +1721,7 @@ class IndustryThemeMapView(QWidget):
         self.visual_chain_grid = QGridLayout(self.visual_chain_grid_host)
         self.visual_chain_grid.setContentsMargins(0, 0, 0, 0)
         self.visual_chain_grid.setSpacing(8)
+        self.visual_chain_grid_host.hide()
         explorer_layout.addWidget(self.visual_chain_grid_host)
         self.visual_explorer_empty_label = QLabel(
             "目前快照沒有可用的產業鏈資料。",
@@ -1526,11 +1741,11 @@ class IndustryThemeMapView(QWidget):
             QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred
         )
         self.context_guide_card.setStyleSheet(
-            f"QFrame#industryThemeContextGuideCard {{ background-color: {MIDNIGHT_ANALYST.surface_1}; "
-            f"border: 1px solid {MIDNIGHT_ANALYST.border}; border-radius: {MIDNIGHT_ANALYST.radius_panel}px; }}"
+            f"QFrame#industryThemeContextGuideCard {{ background-color: {MIDNIGHT_ANALYST.surface_2}; "
+            f"border: 1px solid {MIDNIGHT_ANALYST.border}; border-radius: 10px; }}"
         )
         guide_layout = QVBoxLayout(self.context_guide_card)
-        guide_layout.setContentsMargins(14, 14, 14, 14)
+        guide_layout.setContentsMargins(14, 12, 14, 12)
         guide_layout.setSpacing(8)
         self.context_guide_badge_icon = QLabel("", self.context_guide_card)
         self.context_guide_badge_icon.setObjectName("industryThemeGuideIconBadge")
@@ -1546,15 +1761,15 @@ class IndustryThemeMapView(QWidget):
         guide_icon_row.addWidget(self.context_guide_badge_icon)
         guide_icon_row.addStretch(1)
         guide_layout.addLayout(guide_icon_row)
-        self.context_guide_title = QLabel("先選擇題材", self.context_guide_card)
+        self.context_guide_title = QLabel("題材即時抽屜", self.context_guide_card)
         self.context_guide_title.setObjectName("industryThemeGuideTitle")
-        self.context_guide_title.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.context_guide_title.setAlignment(Qt.AlignmentFlag.AlignLeft)
         self.context_guide_title.setWordWrap(True)
         self.context_guide_title.setStyleSheet(
-            f"color: {MIDNIGHT_ANALYST.text_primary}; font-size: 16px; font-weight: 700; border: none;"
+            f"color: {MIDNIGHT_ANALYST.text_primary}; font-size: 15px; font-weight: 700; border: none;"
         )
         self.context_guide_body = QLabel(
-            "請從左側的產業鏈卡片進入，或使用上方搜尋框尋找感興趣的題材，查看題材結構、四欄資料覆蓋率與成員個股。",
+            "點選左側任一題材色塊，即時檢視核心指標、資料覆蓋與成分股並直達個股研究。",
             self.context_guide_card,
         )
         self.context_guide_body.setObjectName("industryThemeGuideBody")
@@ -1562,38 +1777,64 @@ class IndustryThemeMapView(QWidget):
         self.context_guide_body.setStyleSheet(
             f"color: {MIDNIGHT_ANALYST.text_secondary}; font-size: 12px; border: none;"
         )
-        self.context_guide_steps = QLabel(
-            "您可以：\n"
-            "• 瀏覽產業鏈題材數量與漲跌分布\n"
-            "• 點選題材膠囊直接帶入關聯個股\n"
-            "• 檢視報酬／成交／法人／量價覆蓋限制",
-            self.context_guide_card,
-        )
-        self.context_guide_steps.setWordWrap(True)
-        self.context_guide_steps.setStyleSheet(
-            f"color: {MIDNIGHT_ANALYST.text_primary}; font-size: 12px; background: {MIDNIGHT_ANALYST.surface_2}; "
-            f"border: 1px solid {MIDNIGHT_ANALYST.border}; border-radius: 6px; padding: 8px;"
-        )
-        self.context_guide_jump_button = QPushButton("跳至詳細指標與成員清單 ↓", self.context_guide_card)
-        self.context_guide_jump_button.setObjectName("industryThemeGuideJumpMembersButton")
-        self.context_guide_jump_button.setProperty("variant", "primary")
-        self.context_guide_jump_button.clicked.connect(self._scroll_to_theme_members)
-        self.context_guide_jump_button.hide()
+        # 右側抽屜：2x2 核心指標迷你卡
+        self.inspector_metrics_host = QWidget(self.context_guide_card)
+        self.inspector_metrics_host.setObjectName("industryThemeInspectorMetrics")
+        self.inspector_metrics_grid = QGridLayout(self.inspector_metrics_host)
+        self.inspector_metrics_grid.setContentsMargins(0, 0, 0, 0)
+        self.inspector_metrics_grid.setSpacing(6)
+        self.inspector_metrics_host.hide()
+
         self.context_guide_visual_host = QWidget(self.context_guide_card)
         self.context_guide_visual_host.setObjectName("industryThemeContextGuideVisuals")
         self.context_guide_visual_layout = QVBoxLayout(self.context_guide_visual_host)
         self.context_guide_visual_layout.setContentsMargins(0, 2, 0, 2)
         self.context_guide_visual_layout.setSpacing(5)
         self.context_guide_visual_host.hide()
+
+        # 右側抽屜：即時成分股快速下鑽清單
+        self.inspector_members_host = QWidget(self.context_guide_card)
+        self.inspector_members_host.setObjectName("industryThemeInspectorMembers")
+        self.inspector_members_layout = QVBoxLayout(self.inspector_members_host)
+        self.inspector_members_layout.setContentsMargins(0, 2, 0, 2)
+        self.inspector_members_layout.setSpacing(4)
+        self.inspector_members_host.hide()
+
+        # 右側抽屜：共用成員鄰域快切膠囊
+        self.inspector_overlap_host = QWidget(self.context_guide_card)
+        self.inspector_overlap_host.setObjectName("industryThemeInspectorOverlaps")
+        self.inspector_overlap_layout = QVBoxLayout(self.inspector_overlap_host)
+        self.inspector_overlap_layout.setContentsMargins(0, 2, 0, 0)
+        self.inspector_overlap_layout.setSpacing(4)
+        self.inspector_overlap_host.hide()
+
+        self.context_guide_steps = QLabel(
+            "點選左側題材色塊即可立即在此檢視指標與成分股。",
+            self.context_guide_card,
+        )
+        self.context_guide_steps.setWordWrap(True)
+        self.context_guide_steps.setStyleSheet(
+            f"color: {MIDNIGHT_ANALYST.text_secondary}; font-size: 11px; background: {MIDNIGHT_ANALYST.surface_1}; "
+            f"border: 1px solid {MIDNIGHT_ANALYST.border}; border-radius: 6px; padding: 6px 8px;"
+        )
+        self.context_guide_jump_button = QPushButton("檢視完整 9 項指標與全部成分股 ↓", self.context_guide_card)
+        self.context_guide_jump_button.setObjectName("industryThemeGuideJumpMembersButton")
+        self.context_guide_jump_button.setProperty("variant", "primary")
+        self.context_guide_jump_button.clicked.connect(self._scroll_to_theme_members)
+        self.context_guide_jump_button.hide()
+
         guide_layout.addWidget(self.context_guide_title)
         guide_layout.addWidget(self.context_guide_body)
+        guide_layout.addWidget(self.inspector_metrics_host)
         guide_layout.addWidget(self.context_guide_visual_host)
+        guide_layout.addWidget(self.inspector_members_host)
+        guide_layout.addWidget(self.inspector_overlap_host)
         guide_layout.addWidget(self.context_guide_steps)
         guide_layout.addWidget(self.context_guide_jump_button)
         guide_layout.addStretch(1)
 
-        self.theme_exploration_split_layout.addWidget(self.visual_explorer_card, 7)
-        self.theme_exploration_split_layout.addWidget(self.context_guide_card, 3)
+        self.theme_exploration_split_layout.addWidget(self.visual_explorer_card, 65)
+        self.theme_exploration_split_layout.addWidget(self.context_guide_card, 35)
         self.theme_exploration_split.hide()
 
         self.theme_snapshot_bottom_preview = QFrame(self.content)
@@ -1713,10 +1954,11 @@ class IndustryThemeMapView(QWidget):
         self.theme_snapshot_bottom_preview_layout.addWidget(self.preview_coverage_card, 5)
         self.theme_snapshot_bottom_preview.hide()
 
-        # 載入版本後先選題材，再顯示觀察、排行與成員；完整圖表與目錄留在後段。
+        # 載入版本後先選題材，再顯示方案 1 盤面 KPI 帶、熱力主場×右側抽屜、指標與成員明細。
         exploration_sections = (
             self.filter_group,
             self.selected_theme_summary,
+            self.theme_kpi_strip,
             self.theme_exploration_split,
             self.theme_snapshot_bottom_preview,
             self.theme_overlap_toggle,
@@ -1729,6 +1971,7 @@ class IndustryThemeMapView(QWidget):
             content_layout.removeWidget(widget)
             content_layout.insertWidget(1 + offset, widget)
 
+        quick_nav_layout.addWidget(self.comparison_toggle)
         # 版本總覽保留查閱入口，但不插在使用者第一步之前。
         content_layout.addWidget(self.overview_toggle)
         content_layout.addWidget(self.overview_label)
@@ -3162,6 +3405,8 @@ class IndustryThemeMapView(QWidget):
         snapshot = self._snapshot
         if selected is not None and snapshot is not None:
             if selected[0] != snapshot.identity_sha256:
+                # 過期結果不可讓預選的同版題材看似搜尋命中。
+                self.theme_filter.setCurrentIndex(0)
                 self.stock_lookup_status_label.setText(
                     "所選搜尋結果屬於其他版本；請重新搜尋。"
                 )
@@ -3424,15 +3669,16 @@ class IndustryThemeMapView(QWidget):
 
     @staticmethod
     def _style_secondary_toggle_button(button: QPushButton) -> None:
+        """將次要展開按鈕改為緊湊左對齊輕量膠囊，避免滿寬厚重長條切割版面。"""
+        button.setSizePolicy(QSizePolicy.Policy.Maximum, QSizePolicy.Policy.Fixed)
         button.setStyleSheet(
-            f"QPushButton {{ text-align: left; background: {MIDNIGHT_ANALYST.surface_1}; "
+            f"QPushButton {{ text-align: left; background: transparent; "
             f"color: {MIDNIGHT_ANALYST.text_secondary}; border: 1px solid {MIDNIGHT_ANALYST.border}; "
-            f"border-left: 3px solid {MIDNIGHT_ANALYST.border}; border-radius: 6px; "
-            "padding: 6px 12px; font-size: 12px; font-weight: 600; } "
+            "border-radius: 13px; padding: 4px 12px; font-size: 11.5px; font-weight: 600; } "
             f"QPushButton:hover {{ background: {MIDNIGHT_ANALYST.surface_2}; "
             f"color: {MIDNIGHT_ANALYST.text_primary}; border-color: {MIDNIGHT_ANALYST.accent}; }} "
-            f"QPushButton:checked {{ background: {MIDNIGHT_ANALYST.surface_2}; "
-            f"color: {MIDNIGHT_ANALYST.text_primary}; border-left: 3px solid {MIDNIGHT_ANALYST.accent}; }}"
+            f"QPushButton:checked {{ background: {MIDNIGHT_ANALYST.surface_3}; "
+            f"color: {MIDNIGHT_ANALYST.text_primary}; border-color: {MIDNIGHT_ANALYST.accent}; }}"
         )
 
     @staticmethod
@@ -3572,6 +3818,270 @@ class IndustryThemeMapView(QWidget):
             bar_layout.addWidget(seg, count)
         return bar
 
+    def register_notes_panel(self, panel: QWidget) -> None:
+        """註冊主視窗掛載的研究筆記折疊面板，讓專注分頁模式只在深挖與稽核頁顯示。"""
+        self._attached_notes_panel = panel
+        self._apply_focus_mode_visibility()
+
+    def enable_focus_tabs(self, initial_mode: str = "radar") -> None:
+        """啟用精進模式 A（盤面熱力／題材深挖／輪動與排行／比較與稽核四視角專注分頁）。"""
+        self._focus_mode_enabled = True
+        # 警語徽章化：收合重複佔行的說明灰字，保留於標題與徽章 Tooltip
+        for guide_lbl in (
+            getattr(self, "metrics_guide_label", None),
+            getattr(self, "observations_guide_label", None),
+            getattr(self, "ranking_guide_label", None),
+            getattr(self, "ranking_note", None),
+        ):
+            if guide_lbl is not None:
+                guide_lbl.hide()
+        self.set_focus_mode(initial_mode)
+
+    def set_focus_mode(self, mode: str) -> None:
+        if mode not in {"radar", "detail", "rotation", "audit", "all"}:
+            return
+        self._focus_mode = mode
+        btn = self._focus_nav_buttons.get(mode)
+        if btn is not None:
+            blocker = QSignalBlocker(btn)
+            btn.setChecked(True)
+            del blocker
+        self._apply_focus_mode_visibility()
+        if hasattr(self, "scroll_area") and self.scroll_area.verticalScrollBar() is not None:
+            self.scroll_area.verticalScrollBar().setValue(0)
+
+    def _on_quick_nav_clicked(self, mode: str) -> None:
+        if self._focus_mode_enabled:
+            self.set_focus_mode(mode)
+            return
+        if mode == "radar":
+            self._scroll_to_section(self.filter_group)
+        elif mode == "detail":
+            self._scroll_to_section(
+                self.members_group if not self.theme_detail_splitter.isHidden() else self.filter_group
+            )
+        elif mode == "rotation":
+            self._scroll_to_section(self.ranking_group)
+        elif mode == "audit":
+            self._scroll_to_section(self.comparison_toggle)
+
+    def _sync_quality_boundary_badge(self) -> None:
+        if not hasattr(self, "quality_boundary_badge"):
+            return
+        snapshot = self._snapshot
+        if snapshot is None or self._closed:
+            self.quality_boundary_badge.setText("未載入版本｜非 PIT 研究")
+            return
+        rows = snapshot.report.rows
+        total = len(rows)
+        ret_full = sum(1 for r in rows if r.coverage.members > 0 and r.coverage.returns == r.coverage.members)
+        turn_full = sum(1 for r in rows if r.coverage.members > 0 and r.coverage.turnover == r.coverage.members)
+        inst_full = sum(1 for r in rows if r.coverage.members > 0 and r.coverage.institutional_shares == r.coverage.members)
+        self.quality_boundary_badge.setText(
+            f"完整覆蓋 {ret_full}/{total}｜非 PIT 研究"
+        )
+        self.quality_boundary_badge.setToolTip(
+            f"資料日：{snapshot.report.data_date.isoformat()}｜總題材 {total} 個\n"
+            f"完整覆蓋：報酬 {ret_full}/{total}｜成交 {turn_full}/{total}｜法人 {inst_full}/{total}\n"
+            "本機目前研究版本，不代表官方來源接受或歷史 PIT；缺值不補零。"
+        )
+
+    def _sync_detail_breadcrumb(self) -> None:
+        if not hasattr(self, "detail_breadcrumb_title"):
+            return
+        selected_key = (
+            self._theme_options[self.theme_filter.currentIndex()]
+            if 0 < self.theme_filter.currentIndex() < len(self._theme_options)
+            else None
+        )
+        if selected_key is None or selected_key not in self._rows_by_theme:
+            self.detail_breadcrumb_title.setText("尚未選取題材")
+            self.detail_breadcrumb_meta.setText("請先回「盤面熱力」點選任一題材，或由上方搜尋框輸入題材／股號。")
+            return
+        row = self._rows_by_theme[selected_key]
+        cov = row.coverage
+        ret = row.mean_return_pct if (cov.members > 0 and cov.returns == cov.members) else None
+        ret_str = (
+            (f"+{ret:.2f}%" if ret > 0 else f"{ret:.2f}%")
+            if (ret is not None and ret.is_finite())
+            else "覆蓋不足"
+        )
+        self.detail_breadcrumb_title.setText(f"{row.chain_name} ／ {row.theme_name}")
+        self.detail_breadcrumb_meta.setText(
+            f"平均日漲幅 {ret_str}  ｜  報酬覆蓋 {cov.returns}/{cov.members}  ·  "
+            f"成交 {cov.turnover}/{cov.members}  ·  法人 {cov.institutional_shares}/{cov.members}"
+        )
+
+    def _apply_focus_mode_visibility(self) -> None:
+        if not self._focus_mode_enabled or self._focus_mode == "all":
+            if hasattr(self, "detail_focus_breadcrumb_bar"):
+                self.detail_focus_breadcrumb_bar.hide()
+            return
+        available = self._snapshot is not None and not self._closed
+        selected_theme = available and self.theme_filter.currentIndex() > 0
+        mode = self._focus_mode
+
+        is_radar = available and mode == "radar"
+        is_detail = available and mode == "detail"
+        is_rotation = available and mode == "rotation"
+        is_audit = available and mode == "audit"
+
+        self.detail_focus_breadcrumb_bar.setVisible(is_detail)
+        self._sync_detail_breadcrumb()
+
+        # ① 盤面熱力：純淨 KPI 帶 + 熱力主場 × 右側速覽抽屜（隱藏重複的底部預覽、步驟1/2/3 與稽核條）
+        self.theme_kpi_strip.setVisible(is_radar)
+        self.theme_exploration_split.setVisible(is_radar)
+        self.theme_snapshot_bottom_preview.setVisible(False)
+
+        # ② 題材深挖：完整 9 指標 + 完整成分股 + 共用鄰域 + 分類成員
+        self.theme_detail_splitter.setVisible(is_detail and selected_theme)
+        self.theme_overlap_toggle.setVisible(is_detail and selected_theme)
+        self.theme_overlap_group.setVisible(
+            is_detail and selected_theme and self.theme_overlap_toggle.isChecked()
+        )
+        self.classification_explorer_toggle.setVisible(is_detail and selected_theme)
+        self.classification_explorer_group.setVisible(
+            is_detail and selected_theme and self.classification_explorer_toggle.isChecked()
+        )
+
+        # ③ 輪動與排行：多期輪動圖 + 強弱排行 + 5 維度觀察重點 + 完整漲跌格與成交面積圖
+        self.ranking_group.setVisible(is_rotation and selected_theme)
+        self.observations_group.setVisible(is_rotation and selected_theme)
+        self.return_tiles_toggle.setVisible(is_rotation and selected_theme)
+        self.return_tiles_group.setVisible(
+            is_rotation and selected_theme and self.return_tiles_toggle.isChecked()
+        )
+        self.turnover_treemap_toggle.setVisible(is_rotation and selected_theme)
+        self.turnover_treemap_group.setVisible(
+            is_rotation and selected_theme and self.turnover_treemap_toggle.isChecked()
+        )
+
+        # ④ 比較與稽核：雙版原值比較 + 產業鏈目錄 + 來源限制 + 版本總覽 + 傳統雙下拉篩選
+        self.comparison_toggle.setVisible(is_audit and selected_theme)
+        self.comparison_group.setVisible(
+            is_audit and selected_theme and self.comparison_toggle.isChecked()
+        )
+        self.chain_directory_button.setVisible(is_audit)
+        self.chain_directory_group.setVisible(
+            is_audit and self.chain_directory_button.isChecked()
+        )
+        self.source_details_button.setVisible(is_audit)
+        self.summary_group.setVisible(
+            is_audit and self.source_details_button.isChecked()
+        )
+        self.overview_toggle.setVisible(is_audit)
+        self.overview_label.setVisible(is_audit and self.overview_toggle.isChecked())
+        self.filter_group.setVisible(is_audit)
+        self.selected_theme_summary.setVisible(False)
+
+        if self._attached_notes_panel is not None:
+            self._attached_notes_panel.setVisible(is_detail or is_audit)
+
+    def _on_unified_search_changed(self, text: str) -> None:
+        """單一萬用反查框：同時搜尋題材名稱與反查 4 碼代號／公司名稱所屬題材。"""
+        for old_btn in getattr(self, "_unified_search_buttons", ()):
+            old_btn.setParent(None)
+            old_btn.deleteLater()
+        self._unified_search_buttons = []
+        while self.unified_search_results_layout.count():
+            item = self.unified_search_results_layout.takeAt(0)
+            w = item.widget()
+            if w is not None:
+                w.setParent(None)
+                w.deleteLater()
+
+        query = str(text or "").strip()
+        snapshot = self._snapshot
+        if not query or snapshot is None or self._closed or self._busy:
+            self.unified_search_results_bar.hide()
+            return
+
+        q_lower = query.casefold()
+        hits: list[tuple[str, str, str, str | None]] = []  # (label, chain, theme, stock_id_or_None)
+        seen: set[tuple[str, str, str | None]] = set()
+
+        # 1. 股票代號／名稱反查所屬題材
+        is_code = query.isascii() and query.isdigit()
+        for m_row in snapshot.mapping:
+            sid = str(getattr(m_row, "stock_id", "") or "").strip()
+            sname = str(getattr(m_row, "stock_name", "") or "").strip()
+            matched = (sid == query) if (is_code and len(query) == 4) else (
+                (is_code and sid.startswith(query))
+                or (not is_code and q_lower in sname.casefold())
+            )
+            if matched:
+                key = (m_row.chain_name, m_row.theme_name, sid)
+                if key not in seen:
+                    seen.add(key)
+                    hits.append((f"[個股] {sid} {sname} → {m_row.theme_name}", m_row.chain_name, m_row.theme_name, sid))
+                if len(hits) >= 4:
+                    break
+
+        # 2. 題材／產業鏈關鍵字匹配
+        for row in snapshot.report.rows:
+            if q_lower in row.theme_name.casefold() or q_lower in row.chain_name.casefold():
+                key = (row.chain_name, row.theme_name, None)
+                if key not in seen:
+                    seen.add(key)
+                    hits.append((f"[題材] {row.chain_name}／{row.theme_name}", row.chain_name, row.theme_name, None))
+                if len(hits) >= 7:
+                    break
+
+        if not hits:
+            empty_lbl = QLabel(f"找不到符合「{query}」的題材或成分股。", self.unified_search_results_bar)
+            empty_lbl.setStyleSheet(f"color: {MIDNIGHT_ANALYST.text_muted}; font-size: 11px; border: none;")
+            self.unified_search_results_layout.addWidget(empty_lbl)
+            self.unified_search_results_layout.addStretch(1)
+            self.unified_search_results_bar.show()
+            return
+
+        for label, cname, tname, sid in hits[:6]:
+            btn = QPushButton(label, self.unified_search_results_bar)
+            btn.setObjectName("industryThemeUnifiedSearchHit")
+            btn.setStyleSheet(
+                f"QPushButton {{ padding: 3px 9px; border-radius: 10px; font-size: 11px; font-weight: 600; "
+                f"background: {MIDNIGHT_ANALYST.surface_2}; color: {MIDNIGHT_ANALYST.text_primary}; "
+                f"border: 1px solid {MIDNIGHT_ANALYST.border}; }}"
+                f"QPushButton:hover {{ border-color: {MIDNIGHT_ANALYST.accent}; background: {MIDNIGHT_ANALYST.surface_3}; }}"
+            )
+            btn.clicked.connect(
+                lambda _checked=False, c=cname, t=tname, s=sid: self._select_unified_search_hit(c, t, s)
+            )
+            self.unified_search_results_layout.addWidget(btn)
+            self._unified_search_buttons.append(btn)
+        self.unified_search_results_layout.addStretch(1)
+        self.unified_search_results_bar.show()
+
+    def _select_unified_search_hit(self, chain_name: str, theme_name: str, stock_id: str | None) -> None:
+        self._select_heatmap_theme(chain_name, theme_name)
+        if stock_id:
+            row_idx = self._member_row_by_stock_id.get(stock_id)
+            if row_idx is not None:
+                self._select_member_global_row(row_idx)
+            if self._focus_mode_enabled:
+                self.set_focus_mode("detail")
+        elif self._focus_mode_enabled and self._focus_mode not in {"radar", "detail"}:
+            self.set_focus_mode("radar")
+        self.unified_search_input.clear()
+
+    def _set_heatmap_metric(self, metric: str) -> None:
+        if metric not in {"return", "turnover", "institutional"}:
+            return
+        self._heatmap_metric = metric
+        for key, btn in getattr(self, "_heatmap_metric_buttons", {}).items():
+            blocker = QSignalBlocker(btn)
+            btn.setChecked(key == metric)
+            del blocker
+        subtitles = {
+            "return": "紅漲、綠跌 ｜ 點選查看成分股",
+            "turnover": "藍階深淺代表成交金額規模 ｜ 點選查看成分股",
+            "institutional": "紅買超、綠賣超（法人淨股數）｜ 點選查看成分股",
+        }
+        if hasattr(self, "visual_explorer_subtitle"):
+            self.visual_explorer_subtitle.setText(subtitles[metric])
+        self._render_visual_heatmap(0)
+
     @Slot()
     def _toggle_visual_chain_expand(self) -> None:
         self._visual_chains_expanded = not self._visual_chains_expanded
@@ -3579,6 +4089,9 @@ class IndustryThemeMapView(QWidget):
 
     @Slot()
     def _scroll_to_theme_members(self) -> None:
+        if self._focus_mode_enabled:
+            self.set_focus_mode("detail")
+            return
         if hasattr(self, "members_group"):
             self.scroll_area.ensureWidgetVisible(self.members_group, 0, 20)
 
@@ -3594,15 +4107,433 @@ class IndustryThemeMapView(QWidget):
         ):
             top_row = presentation.return_leaders[0]
             self._select_visual_chain_and_theme(top_row.chain_name, top_row.theme_name)
+        if self._focus_mode_enabled:
+            self.set_focus_mode("rotation")
+            return
         if hasattr(self, "ranking_group"):
             self.scroll_area.ensureWidgetVisible(self.ranking_group, 0, 20)
 
-    def _select_visual_chain(self, chain_name: str) -> None:
+    def _select_visual_chain(self, chain_name: str | None) -> None:
         if self._snapshot is None or self._closed or self._busy:
+            return
+        if chain_name is None:
+            self.chain_filter.setCurrentIndex(0)
             return
         chain_index = self.chain_filter.findData(chain_name)
         if chain_index >= 0:
             self.chain_filter.setCurrentIndex(chain_index)
+
+    def _select_heatmap_theme(self, chain_name: str, theme_name: str) -> None:
+        """點擊熱力色塊或 KPI 卡時原地鎖定題材並更新右側抽屜，不強制捲動離開主畫面。"""
+        if self._snapshot is None or self._closed or self._busy:
+            return
+        chain_index = self.chain_filter.findData(chain_name)
+        if chain_index < 0:
+            return
+        # 全市場點磚只換焦點，跨鏈 KPI 才解除原先快篩。
+        if self.chain_filter.currentData() not in (None, chain_name):
+            self.chain_filter.setCurrentIndex(self.chain_filter.findData(None))
+        theme_index = next(
+            (
+                idx
+                for idx, option in enumerate(self._theme_options)
+                if option == (chain_name, theme_name)
+            ),
+            -1,
+        )
+        if theme_index > 0:
+            self.theme_filter.setCurrentIndex(theme_index)
+
+    def _open_inspector_member(self, stock_code: str) -> None:
+        """從右側抽屜直達個股研究，完全沿用既有成員選列與版本守衛。"""
+        if self._snapshot is None or self._closed or self._busy:
+            return
+        row_index = self._member_row_by_stock_id.get(stock_code)
+        if row_index is not None and self._select_member_global_row(row_index):
+            self._open_selected_member()
+
+    def _open_overlap_from_inspector(self) -> None:
+        """從右側抽屜按需展開同版本共用成員鄰域並切換／捲動至該區。"""
+        if self._snapshot is None or self._closed or self._busy:
+            return
+        if self._focus_mode_enabled:
+            self.set_focus_mode("detail")
+        if not self.theme_overlap_toggle.isChecked():
+            self.theme_overlap_toggle.setChecked(True)
+        self.scroll_area.ensureWidgetVisible(self.theme_overlap_group, 0, 20)
+
+    def _set_visual_explorer_mode(self, mode: str) -> None:
+        if mode not in {"heatmap", "chains"}:
+            return
+        self._visual_explorer_mode = mode
+        is_heatmap = mode == "heatmap"
+        if hasattr(self, "visual_mode_heatmap_button"):
+            blocker = QSignalBlocker(self.visual_mode_heatmap_button)
+            self.visual_mode_heatmap_button.setChecked(is_heatmap)
+            del blocker
+        if hasattr(self, "visual_mode_chains_button"):
+            blocker = QSignalBlocker(self.visual_mode_chains_button)
+            self.visual_mode_chains_button.setChecked(not is_heatmap)
+            del blocker
+        has_data = self._presentation is not None and bool(self._presentation.chains)
+        if hasattr(self, "heatmap_metric_bar"):
+            self.heatmap_metric_bar.setVisible(is_heatmap and has_data)
+        self.visual_heatmap_host.setVisible(is_heatmap and has_data)
+        self.heatmap_pager.setVisible(is_heatmap and has_data and self.heatmap_page_label.text() != "")
+        self.visual_chain_grid_host.setVisible((not is_heatmap) and has_data)
+        self.visual_chains_expand_button.setVisible(
+            (not is_heatmap) and self._presentation is not None and len(self._presentation.chains) > 6
+        )
+        if is_heatmap and has_data:
+            self._relayout_visual_heatmap()
+        elif not is_heatmap and has_data:
+            self._relayout_visual_chain_cards()
+
+    def _relayout_kpi_strip(self) -> None:
+        if not hasattr(self, "theme_kpi_strip_layout") or not self._kpi_strip_buttons:
+            return
+        avail = max(0, self.width() - 40)
+        columns = 4 if avail >= 920 else (2 if avail >= 460 else 1)
+        if columns == self._kpi_strip_columns and self.theme_kpi_strip_layout.count() > 0:
+            return
+        buttons = list(self._kpi_strip_buttons)
+        while self.theme_kpi_strip_layout.count():
+            self.theme_kpi_strip_layout.takeAt(0)
+        for col in range(4):
+            self.theme_kpi_strip_layout.setColumnStretch(col, 1 if col < columns else 0)
+        for idx, btn in enumerate(buttons):
+            self.theme_kpi_strip_layout.addWidget(btn, idx // columns, idx % columns)
+        self._kpi_strip_columns = columns
+
+    def _render_kpi_strip(self) -> None:
+        if not hasattr(self, "theme_kpi_strip_layout"):
+            return
+        self._clear_widget_layout(self.theme_kpi_strip_layout)
+        self._kpi_strip_buttons = []
+        self._kpi_strip_columns = 0
+        presentation = self._presentation
+        asc_presentation = self._ascending_presentation
+        if presentation is None or self._snapshot is None or self._closed:
+            return
+
+        lead_ret = presentation.return_leaders[0] if presentation.return_leaders else None
+        lag_ret = (
+            asc_presentation.return_leaders[0]
+            if asc_presentation is not None and asc_presentation.return_leaders
+            else None
+        )
+        lead_turn = presentation.turnover_leaders[0] if presentation.turnover_leaders else None
+        lead_inst = (
+            presentation.institutional_leaders[0]
+            if presentation.institutional_leaders
+            else None
+        )
+
+        specs = (
+            ("漲幅領先", "return", lead_ret, MIDNIGHT_ANALYST.market_up, "rgba(239, 83, 80, 0.14)"),
+            ("漲幅落後", "return", lag_ret, MIDNIGHT_ANALYST.market_down, "rgba(38, 166, 154, 0.14)"),
+            ("成交焦點", "turnover", lead_turn, MIDNIGHT_ANALYST.accent, MIDNIGHT_ANALYST.surface_2),
+            ("法人淨流向", "institutional", lead_inst, MIDNIGHT_ANALYST.text_primary, MIDNIGHT_ANALYST.surface_2),
+        )
+        for title, metric_key, row, accent_color, bg_color in specs:
+            if row is not None:
+                val_text, avail, members = self._leader_value_and_coverage(metric_key, row)
+                btn_text = f"{title}　{val_text}\n{row.theme_name}（{row.chain_name} · {avail}/{members}）"
+                tooltip = f"點擊鎖定 {row.chain_name}／{row.theme_name}（完整覆蓋 {avail}/{members}）"
+            else:
+                btn_text = f"{title}　資料不足\n無完整覆蓋題材"
+                tooltip = "此欄位尚無完整覆蓋題材，不推定或補零。"
+            btn = QPushButton(btn_text, self.theme_kpi_strip)
+            btn.setObjectName(f"industryThemeKpiCard_{metric_key}_{title}")
+            btn.setMinimumWidth(0)
+            btn.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
+            btn.setToolTip(tooltip)
+            border_col = accent_color if row is not None and metric_key == "return" else MIDNIGHT_ANALYST.border
+            btn.setStyleSheet(
+                f"QPushButton {{ text-align: left; padding: 7px 10px; border-radius: 8px; "
+                f"background: {bg_color}; border: 1px solid {border_col}; "
+                f"color: {MIDNIGHT_ANALYST.text_primary}; font-size: 11.5px; font-weight: 600; }}"
+                f"QPushButton:hover {{ border-color: {MIDNIGHT_ANALYST.accent}; }}"
+            )
+            if row is not None:
+                btn.clicked.connect(
+                    lambda _checked=False, cname=row.chain_name, tn=row.theme_name: (
+                        self._select_heatmap_theme(cname, tn)
+                    )
+                )
+            else:
+                btn.setEnabled(False)
+            self._kpi_strip_buttons.append(btn)
+        self._relayout_kpi_strip()
+
+    def _render_visual_chain_filter_pills(self) -> None:
+        if not hasattr(self, "visual_chain_filter_layout"):
+            return
+        self._clear_widget_layout(self.visual_chain_filter_layout)
+        self._visual_chain_filter_buttons = []
+        presentation = self._presentation
+        if presentation is None or self._snapshot is None or self._closed:
+            self.visual_chain_filter_host.hide()
+            return
+        self.visual_chain_filter_host.show()
+        entries: list[tuple[str | None, str]] = [(None, f"全部 ({len(self._rows_by_theme)})")]
+        for directory in presentation.chains:
+            entries.append((directory.chain_name, f"{directory.chain_name} ({len(set(directory.themes))})"))
+        for idx, (chain_val, label) in enumerate(entries):
+            pill = QPushButton(label, self.visual_chain_filter_host)
+            pill.setProperty("filterChain", chain_val)
+            pill.setCheckable(True)
+            pill.setAutoExclusive(True)
+            pill.setObjectName("industryThemeChainFilterPill")
+            pill.setMinimumWidth(0)
+            pill.setSizePolicy(QSizePolicy.Policy.Minimum, QSizePolicy.Policy.Fixed)
+            pill.setStyleSheet(
+                f"QPushButton {{ padding: 3px 8px; border-radius: 11px; font-size: 11px; "
+                f"background: {MIDNIGHT_ANALYST.surface_2}; color: {MIDNIGHT_ANALYST.text_secondary}; "
+                f"border: 1px solid {MIDNIGHT_ANALYST.border}; }}"
+                f"QPushButton:checked {{ background: {MIDNIGHT_ANALYST.surface_3}; "
+                f"color: {MIDNIGHT_ANALYST.text_primary}; border-color: {MIDNIGHT_ANALYST.accent}; "
+                f"font-weight: 700; }}"
+                f"QPushButton:hover {{ border-color: {MIDNIGHT_ANALYST.accent}; color: {MIDNIGHT_ANALYST.text_primary}; }}"
+            )
+            pill.clicked.connect(
+                lambda _checked=False, c=chain_val: self._select_visual_chain(c)
+            )
+            self.visual_chain_filter_layout.addWidget(pill, 0, idx)
+            self._visual_chain_filter_buttons.append(pill)
+        self.visual_chain_filter_host.setMinimumWidth(self.visual_chain_filter_layout.minimumSize().width())
+        self._sync_chain_filter_pills()
+
+    def _sync_chain_filter_pills(self) -> None:
+        selected = self.chain_filter.currentData()
+        for pill in self._visual_chain_filter_buttons:
+            if pill.property("filterChain") == selected:
+                pill.setChecked(True)
+                self.chain_scroll.ensureWidgetVisible(pill, 8, 0)
+                break
+
+    @staticmethod
+    def _heatmap_tile_colors(val: Decimal | None) -> tuple[str, str, str]:
+        """依真實 Decimal 漲跌幅回傳 (背景色, 邊框色, 數值文字色)。"""
+        if val is None or not val.is_finite():
+            return (MIDNIGHT_ANALYST.surface_2, MIDNIGHT_ANALYST.border, MIDNIGHT_ANALYST.text_muted)
+        if val >= Decimal("1.5"):
+            return ("rgba(239, 83, 80, 0.24)", "rgba(239, 83, 80, 0.62)", MIDNIGHT_ANALYST.market_up)
+        if val > Decimal("0"):
+            return ("rgba(239, 83, 80, 0.12)", "rgba(239, 83, 80, 0.36)", MIDNIGHT_ANALYST.market_up)
+        if val <= Decimal("-1.5"):
+            return ("rgba(38, 166, 154, 0.22)", "rgba(38, 166, 154, 0.58)", MIDNIGHT_ANALYST.market_down)
+        if val < Decimal("0"):
+            return ("rgba(38, 166, 154, 0.11)", "rgba(38, 166, 154, 0.34)", MIDNIGHT_ANALYST.market_down)
+        return (MIDNIGHT_ANALYST.surface_2, MIDNIGHT_ANALYST.border, MIDNIGHT_ANALYST.market_flat)
+
+    def _relayout_visual_heatmap(self, width: int = 0) -> None:
+        if not hasattr(self, "visual_heatmap_grid") or not self._visual_heatmap_buttons:
+            return
+        host_width = width if width > 120 else self.visual_heatmap_host.width()
+        if host_width <= 120 and hasattr(self, "visual_explorer_card"):
+            host_width = self.visual_explorer_card.width()
+        if host_width <= 120:
+            avail = max(0, self.width() - 40)
+            host_width = int(avail * 0.62) if self.width() >= 860 else avail
+        columns = 3 if host_width >= 600 else (2 if host_width >= 360 else 1)
+        if columns == self._visual_heatmap_columns and self.visual_heatmap_grid.count() > 0:
+            return
+        buttons = list(self._visual_heatmap_buttons)
+        while self.visual_heatmap_grid.count():
+            self.visual_heatmap_grid.takeAt(0)
+        for col in range(3):
+            self.visual_heatmap_grid.setColumnStretch(col, 1 if col < columns else 0)
+        for idx, btn in enumerate(buttons):
+            self.visual_heatmap_grid.addWidget(btn, idx // columns, idx % columns)
+        self._visual_heatmap_columns = columns
+
+    def _sync_visual_heatmap_selection(self) -> None:
+        selected_key = (
+            self._theme_options[self.theme_filter.currentIndex()]
+            if 0 < self.theme_filter.currentIndex() < len(self._theme_options)
+            else None
+        )
+        for btn in getattr(self, "_visual_heatmap_buttons", ()):
+            key = (btn.property("themeChainName"), btn.property("themeName"))
+            bg = str(btn.property("tileBgColor") or MIDNIGHT_ANALYST.surface_2)
+            base_border = str(btn.property("tileBorderColor") or MIDNIGHT_ANALYST.border)
+            active = selected_key == key
+            if btn.property("activeTile") == active:
+                continue
+            btn.setProperty("activeTile", active)
+            border = MIDNIGHT_ANALYST.accent if active else base_border
+            border_w = "2px" if active else "1px"
+            btn.setStyleSheet(
+                f"QPushButton {{ text-align: left; padding: 8px 10px; border-radius: 8px; "
+                f"background: {bg}; border: {border_w} solid {border}; "
+                f"color: {MIDNIGHT_ANALYST.text_primary}; font-size: 11.5px; }}"
+                f"QPushButton:hover {{ border-color: {MIDNIGHT_ANALYST.accent}; }}"
+            )
+
+    @staticmethod
+    def _heatmap_turnover_colors(val: Decimal | None, max_val: Decimal) -> tuple[str, str, str]:
+        """依成交金額相對當期最高值比例給藍階色溫（使用 Decimal，不假設全市場占比）。"""
+        if val is None or not val.is_finite() or max_val <= Decimal(0):
+            return (MIDNIGHT_ANALYST.surface_2, MIDNIGHT_ANALYST.border, MIDNIGHT_ANALYST.text_muted)
+        ratio = val / max_val
+        if ratio >= Decimal("0.6"):
+            return ("rgba(56, 189, 248, 0.24)", "rgba(56, 189, 248, 0.62)", MIDNIGHT_ANALYST.accent)
+        if ratio >= Decimal("0.25"):
+            return ("rgba(56, 189, 248, 0.13)", "rgba(56, 189, 248, 0.36)", MIDNIGHT_ANALYST.text_primary)
+        return (MIDNIGHT_ANALYST.surface_2, MIDNIGHT_ANALYST.border, MIDNIGHT_ANALYST.text_secondary)
+
+    @staticmethod
+    def _heatmap_institutional_colors(val: Decimal | None) -> tuple[str, str, str]:
+        """依完整覆蓋法人淨股數給紅（買超）／綠（賣超）色溫。"""
+        if val is None or not val.is_finite():
+            return (MIDNIGHT_ANALYST.surface_2, MIDNIGHT_ANALYST.border, MIDNIGHT_ANALYST.text_muted)
+        if val > Decimal(0):
+            return ("rgba(239, 83, 80, 0.20)", "rgba(239, 83, 80, 0.52)", MIDNIGHT_ANALYST.market_up)
+        if val < Decimal(0):
+            return ("rgba(38, 166, 154, 0.18)", "rgba(38, 166, 154, 0.48)", MIDNIGHT_ANALYST.market_down)
+        return (MIDNIGHT_ANALYST.surface_2, MIDNIGHT_ANALYST.border, MIDNIGHT_ANALYST.market_flat)
+
+    def _render_visual_heatmap(self, page: int = 0) -> None:
+        if not hasattr(self, "visual_heatmap_grid"):
+            return
+        self._clear_widget_layout(self.visual_heatmap_grid)
+        self._visual_heatmap_buttons = []
+        self._visual_heatmap_columns = 0
+        self.heatmap_pager.hide()
+        self.heatmap_page_label.clear()
+        snapshot = self._snapshot
+        if snapshot is None or self._closed:
+            return
+        selected_chain = self.chain_filter.currentData()
+        rows = [
+            row for row in snapshot.report.rows
+            if selected_chain is None or row.chain_name == selected_chain
+        ]
+        metric = self._heatmap_metric
+
+        def _metric_value(r) -> tuple[bool, Decimal | None]:
+            cov = r.coverage
+            if cov.members <= 0:
+                return False, None
+            if metric == "turnover":
+                val = r.turnover_twd if cov.turnover == cov.members else None
+                return (val is not None and val.is_finite()), val
+            if metric == "institutional":
+                raw = getattr(r, "institutional_net_shares", None)
+                val = Decimal(raw) if (cov.institutional_shares == cov.members and raw is not None) else None
+                return (val is not None and val.is_finite()), val
+            val = r.mean_return_pct if cov.returns == cov.members else None
+            return (val is not None and val.is_finite()), val
+
+        def _sort_key(r) -> tuple[int, Decimal, str, str]:
+            full, val = _metric_value(r)
+            if full and val is not None:
+                return (0, -val, r.chain_name, r.theme_name)
+            return (1, Decimal(0), r.chain_name, r.theme_name)
+
+        rows.sort(key=_sort_key)
+        complete = sum(_sort_key(row)[0] == 0 for row in rows)
+        if metric == "turnover":
+            # 成交金額由大到小呈現資金集中焦點
+            ordered = rows
+            pager_prefix = "依成交高→低"
+        else:
+            # 漲幅與法人淨流交錯取兩端，避免首屏只見單側
+            ordered = [
+                rows[i // 2 if i % 2 == 0 else complete - 1 - i // 2]
+                for i in range(complete)
+            ] + rows[complete:]
+            pager_prefix = "高低交錯"
+
+        max_turn = max(
+            (r.turnover_twd for r in rows if r.coverage.members > 0 and r.coverage.turnover == r.coverage.members and r.turnover_twd is not None and r.turnover_twd.is_finite()),
+            default=Decimal(0),
+        )
+        page_size = 12
+        pages = max(1, (len(rows) + page_size - 1) // page_size)
+        self._heatmap_page = min(max(page, 0), pages - 1)
+        start = self._heatmap_page * page_size
+        self.heatmap_page_label.setText(
+            f"{pager_prefix}  ·  {self._heatmap_page + 1} / {pages} 頁  ·  共 {len(rows)} 項" if pages > 1 else ""
+        )
+        self.heatmap_pager.setVisible(pages > 1 and self._visual_explorer_mode == "heatmap")
+        self.heatmap_previous.setEnabled(self._heatmap_page > 0)
+        self.heatmap_next.setEnabled(self._heatmap_page + 1 < pages)
+        for row in ordered[start:start + page_size]:
+            cov = row.coverage
+            full_ret = cov.members > 0 and cov.returns == cov.members
+            ret_val = row.mean_return_pct if full_ret else None
+            ret_str = (
+                (f"+{ret_val:.2f}%" if ret_val > 0 else f"{ret_val:.2f}%")
+                if (ret_val is not None and ret_val.is_finite())
+                else "覆蓋不足"
+            )
+            turn_str, _, _ = self._leader_value_and_coverage("turnover", row)
+            if cov.members <= 0 or cov.turnover != cov.members:
+                turn_str = "成交未齊"
+            inst_str, _, _ = self._leader_value_and_coverage("institutional", row)
+            if cov.members <= 0 or cov.institutional_shares != cov.members:
+                inst_str = "法人未齊"
+
+            full_m, m_val = _metric_value(row)
+            if metric == "turnover":
+                bg, border_col, _txt_col = self._heatmap_turnover_colors(m_val if full_m else None, max_turn)
+                primary_str = turn_str if full_m else "覆蓋不足"
+                secondary_line = f"{row.chain_name}  ·  漲跌 {ret_str}  ·  {cov.members} 檔"
+            elif metric == "institutional":
+                bg, border_col, _txt_col = self._heatmap_institutional_colors(m_val if full_m else None)
+                primary_str = inst_str if full_m else "覆蓋不足"
+                secondary_line = f"{row.chain_name}  ·  漲跌 {ret_str}  ·  {cov.members} 檔"
+            else:
+                bg, border_col, _txt_col = self._heatmap_tile_colors(ret_val)
+                primary_str = ret_str
+                secondary_line = f"{row.chain_name}  ·  {turn_str}  ·  {cov.members} 檔"
+
+            tile_text = f"{row.theme_name}　{primary_str}\n{secondary_line}"
+            btn = QPushButton(self.visual_heatmap_host)
+            btn.setAccessibleName(tile_text)
+            tile = QGridLayout(btn)
+            tile.setContentsMargins(10, 6, 10, 6)
+            tile.setSpacing(2)
+            tile.setColumnStretch(0, 1)
+            for line, col, value, size, color in (
+                (0, 0, row.theme_name, 14, MIDNIGHT_ANALYST.text_primary),
+                (0, 1, primary_str, 14, MIDNIGHT_ANALYST.text_primary),
+                (1, 0, secondary_line, 11, MIDNIGHT_ANALYST.text_secondary),
+            ):
+                label = QLabel(value, btn)
+                label.setTextFormat(Qt.TextFormat.PlainText)
+                label.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+                label.setStyleSheet(
+                    f"background: transparent; border: none; color: {color}; "
+                    f"font-size: {size}px; font-weight: {500 if line else 700};"
+                )
+                if col == 0:
+                    label.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+                tile.addWidget(label, line, col, 1, 2 if line else 1)
+            btn.setObjectName("industryThemeVisualHeatmapTile")
+            btn.setMinimumWidth(0)
+            btn.setMinimumHeight(64)
+            btn.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
+            btn.setProperty("themeChainName", row.chain_name)
+            btn.setProperty("themeName", row.theme_name)
+            btn.setProperty("tileBgColor", bg)
+            btn.setProperty("tileBorderColor", border_col)
+            btn.setToolTip(
+                f"{row.chain_name}／{row.theme_name}\n"
+                f"平均日漲幅：{ret_str}（覆蓋 {cov.returns}/{cov.members}）\n"
+                f"成交金額：{turn_str}（覆蓋 {cov.turnover}/{cov.members}）\n"
+                f"法人淨流：{inst_str}（覆蓋 {cov.institutional_shares}/{cov.members}）"
+            )
+            btn.clicked.connect(
+                lambda _checked=False, cname=row.chain_name, tn=row.theme_name: (
+                    self._select_heatmap_theme(cname, tn)
+                )
+            )
+            self._visual_heatmap_buttons.append(btn)
+        self._sync_visual_heatmap_selection()
+        self._relayout_visual_heatmap()
 
     def _select_visual_chain_and_theme(self, chain_name: str, theme_name: str) -> None:
         if self._snapshot is None or self._closed or self._busy:
@@ -3684,6 +4615,9 @@ class IndustryThemeMapView(QWidget):
         self._visual_chain_pill_buttons = []
         self._visual_chain_columns = 0
         if presentation is None or snapshot is None or self._closed:
+            self._render_kpi_strip()
+            self._render_visual_chain_filter_pills()
+            self._render_visual_heatmap()
             self.visual_explorer_empty_label.show()
             self.visual_chains_expand_button.hide()
             self._render_exploration_context_guide()
@@ -3691,6 +4625,9 @@ class IndustryThemeMapView(QWidget):
             return
         chains = tuple(presentation.chains)
         if not chains:
+            self._render_kpi_strip()
+            self._render_visual_chain_filter_pills()
+            self._render_visual_heatmap()
             self.visual_explorer_empty_label.show()
             self.visual_chains_expand_button.hide()
             self._render_exploration_context_guide()
@@ -3830,6 +4767,10 @@ class IndustryThemeMapView(QWidget):
             self._visual_chain_cards.append(card)
 
         self._relayout_visual_chain_cards()
+        self._render_kpi_strip()
+        self._render_visual_chain_filter_pills()
+        self._render_visual_heatmap()
+        self._set_visual_explorer_mode(self._visual_explorer_mode)
         self._render_exploration_context_guide()
         self._render_bottom_preview_cards()
 
@@ -3860,22 +4801,28 @@ class IndustryThemeMapView(QWidget):
             if hasattr(self, "context_guide_visual_layout"):
                 self._clear_widget_layout(self.context_guide_visual_layout)
                 self.context_guide_visual_host.hide()
+            if hasattr(self, "inspector_metrics_grid"):
+                self._clear_widget_layout(self.inspector_metrics_grid)
+                self.inspector_metrics_host.hide()
+            if hasattr(self, "inspector_members_layout"):
+                self._clear_widget_layout(self.inspector_members_layout)
+                self.inspector_members_host.hide()
+            if hasattr(self, "inspector_overlap_layout"):
+                self._clear_widget_layout(self.inspector_overlap_layout)
+                self.inspector_overlap_host.hide()
             self.context_guide_title.setText(
-                f"已選產業鏈：{chain_selected}" if chain_selected else "先選擇題材"
+                f"已選產業鏈：{chain_selected}" if chain_selected else "題材即時抽屜"
             )
             self.context_guide_body.setStyleSheet(
                 f"color: {MIDNIGHT_ANALYST.text_secondary}; font-size: 12px; border: none;"
             )
             self.context_guide_body.setText(
-                "請點選左側題材膠囊，或於上方選單挑一個具體題材，即可載入成分股、漲跌幅與完整覆蓋說明。"
+                "點選左側任一題材色塊，即可在此即時查看核心指標、資料覆蓋與成分股並直達個股研究。"
                 if chain_selected
-                else "請從左側的產業鏈卡片進入，或使用上方搜尋框尋找感興趣的題材與個股。"
+                else "點選左側盤面熱力色塊或上方焦點卡，立即展開題材指標與成分股清單。"
             )
             self.context_guide_steps.setText(
-                "操作與閱讀順序：\n"
-                "• 步驟 1：點左側題材膠囊或上方選單鎖定題材\n"
-                "• 步驟 2：在下方雙欄看 9 項指標與成員個股\n"
-                "• 步驟 3：最下方為全市場強弱對照與圖表"
+                "提示：點擊色塊不會跳頁捲動，可在此抽屜直接雙擊／點選成分股開啟個股研究。"
             )
             self.context_guide_jump_button.hide()
             return
@@ -3895,11 +4842,43 @@ class IndustryThemeMapView(QWidget):
         else:
             ret_text = "未提供"
             ret_color = MIDNIGHT_ANALYST.text_muted
-        self.context_guide_title.setText(f"已鎖定焦點｜{row.chain_name} ／ {row.theme_name}")
+        self.context_guide_title.setText(f"{row.theme_name}｜{row.chain_name}")
         self.context_guide_body.setStyleSheet(
             f"color: {ret_color}; font-size: 17px; font-weight: 800; border: none;"
         )
-        self.context_guide_body.setText(f"題材平均報酬：{ret_text}（非投資建議）")
+        self.context_guide_body.setText(f"平均日漲幅：{ret_text}（非投資建議）")
+
+        # 右側抽屜：2x2 核心指標迷你卡
+        if hasattr(self, "inspector_metrics_grid"):
+            self._clear_widget_layout(self.inspector_metrics_grid)
+            turn_val, _, _ = self._leader_value_and_coverage("turnover", row)
+            inst_val, _, _ = self._leader_value_and_coverage("institutional", row)
+            vol_val, _, _ = self._leader_value_and_coverage("volume", row)
+            metric_cells = (
+                ("成交金額", turn_val if cov.turnover > 0 else "未提供"),
+                ("法人淨流向", inst_val if cov.institutional_shares > 0 else "未提供"),
+                ("五日量能", vol_val if cov.volume_history > 0 else "未提供"),
+                ("成分股覆蓋", f"{cov.returns}/{cov.members} 檔"),
+            )
+            for idx, (m_title, m_val) in enumerate(metric_cells):
+                cell = QFrame(self.inspector_metrics_host)
+                cell.setStyleSheet(
+                    f"QFrame {{ background: {MIDNIGHT_ANALYST.surface_1}; "
+                    f"border: 1px solid {MIDNIGHT_ANALYST.border}; border-radius: 6px; }}"
+                )
+                cl = QVBoxLayout(cell)
+                cl.setContentsMargins(8, 5, 8, 5)
+                cl.setSpacing(1)
+                t_lbl = QLabel(m_title, cell)
+                t_lbl.setStyleSheet(f"color: {MIDNIGHT_ANALYST.text_muted}; font-size: 10px; border: none;")
+                v_lbl = QLabel(m_val, cell)
+                v_lbl.setStyleSheet(
+                    f"color: {MIDNIGHT_ANALYST.text_primary}; font-size: 12px; font-weight: 700; border: none;"
+                )
+                cl.addWidget(t_lbl)
+                cl.addWidget(v_lbl)
+                self.inspector_metrics_grid.addWidget(cell, idx // 2, idx % 2)
+            self.inspector_metrics_host.show()
 
         if hasattr(self, "context_guide_visual_layout"):
             self._clear_widget_layout(self.context_guide_visual_layout)
@@ -3955,13 +4934,71 @@ class IndustryThemeMapView(QWidget):
                 self.context_guide_visual_layout.addWidget(bar_row)
             self.context_guide_visual_host.show()
 
+        # 右側抽屜：成分股快速直達清單（前 6 檔，點擊直接開啟個股研究）
+        if hasattr(self, "inspector_members_layout"):
+            for old_btn in getattr(self, "_inspector_member_buttons", ()):
+                old_btn.setParent(None)
+                old_btn.deleteLater()
+            self._inspector_member_buttons = []
+            self._clear_widget_layout(self.inspector_members_layout)
+            if row.stock_ids:
+                hdr = QLabel(
+                    f"成分股快覽（共 {len(row.stock_ids)} 檔，點選直達個股研究）",
+                    self.inspector_members_host,
+                )
+                hdr.setStyleSheet(
+                    f"color: {MIDNIGHT_ANALYST.text_secondary}; font-size: 11px; font-weight: 700; border: none;"
+                )
+                self.inspector_members_layout.addWidget(hdr)
+                for stock_id in row.stock_ids[:6]:
+                    mapping_row = self._mapping_by_theme_stock.get((row.chain_name, row.theme_name, stock_id))
+                    stock_name = getattr(mapping_row, "stock_name", "") if mapping_row is not None else ""
+                    tier_label = getattr(mapping_row, "chain_position", "") or getattr(mapping_row, "tier", "") if mapping_row is not None else ""
+                    title = f"{stock_id} {stock_name}".strip()
+                    btn_label = f"{title}　｜　{tier_label}" if tier_label else title
+                    m_btn = QPushButton(f"{btn_label}  →", self.inspector_members_host)
+                    m_btn.setObjectName("industryThemeInspectorMemberButton")
+                    m_btn.setMinimumWidth(0)
+                    m_btn.setStyleSheet(
+                        f"QPushButton {{ text-align: left; padding: 5px 8px; border-radius: 6px; "
+                        f"background: {MIDNIGHT_ANALYST.surface_1}; border: 1px solid {MIDNIGHT_ANALYST.border}; "
+                        f"color: {MIDNIGHT_ANALYST.text_primary}; font-size: 11.5px; font-weight: 600; }}"
+                        f"QPushButton:hover {{ border-color: {MIDNIGHT_ANALYST.accent}; background: {MIDNIGHT_ANALYST.surface_3}; }}"
+                    )
+                    m_btn.clicked.connect(
+                        lambda _checked=False, sid=stock_id: self._open_inspector_member(sid)
+                    )
+                    self.inspector_members_layout.addWidget(m_btn)
+                    self._inspector_member_buttons.append(m_btn)
+                self.inspector_members_host.show()
+            else:
+                self.inspector_members_host.hide()
+
+        # 右側抽屜：維持共用成員鄰域延遲計算契約，僅提供快捷按鈕展開下方鄰域檢視
+        if hasattr(self, "inspector_overlap_layout") and self._snapshot is not None:
+            self._clear_widget_layout(self.inspector_overlap_layout)
+            ov_btn = QPushButton("檢視同版本共用成員相關題材 →", self.inspector_overlap_host)
+            ov_btn.setObjectName("industryThemeInspectorOpenOverlapButton")
+            ov_btn.setMinimumWidth(0)
+            ov_btn.setStyleSheet(
+                f"QPushButton {{ text-align: left; padding: 4px 8px; border-radius: 8px; font-size: 11px; "
+                f"background: transparent; border: 1px solid {MIDNIGHT_ANALYST.border}; "
+                f"color: {MIDNIGHT_ANALYST.text_secondary}; }}"
+                f"QPushButton:hover {{ border-color: {MIDNIGHT_ANALYST.accent}; color: {MIDNIGHT_ANALYST.text_primary}; }}"
+            )
+            ov_btn.clicked.connect(self._open_overlap_from_inspector)
+            self.inspector_overlap_layout.addWidget(ov_btn)
+            self.inspector_overlap_host.show()
+
         self.context_guide_steps.setText(
-            f"成員總數：{cov.members} 檔\n"
-            f"報酬覆蓋：{cov.returns}/{cov.members}｜成交額：{cov.turnover}/{cov.members}\n"
-            f"法人流向：{cov.institutional_shares}/{cov.members}｜量價歷史：{cov.volume_history}/{cov.members}"
+            f"成員總數：{cov.members} 檔｜報酬覆蓋 {cov.returns}/{cov.members}｜"
+            f"成交 {cov.turnover}/{cov.members}｜法人 {cov.institutional_shares}/{cov.members}"
         )
-        self.context_guide_jump_button.setText("跳至詳細指標與成員清單（步驟 2）↓")
+        self.context_guide_jump_button.setText(
+            "深入檢視全部 9 項指標與成分股 →" if self._focus_mode_enabled else "檢視完整 9 項指標與全部成分股 ↓"
+        )
         self.context_guide_jump_button.show()
+        self._sync_detail_breadcrumb()
 
     def _render_bottom_preview_cards(self) -> None:
         if not hasattr(self, "preview_leaders_grid"):
@@ -4288,6 +5325,9 @@ class IndustryThemeMapView(QWidget):
                     self.content.setMaximumWidth(vp_width)
         self._arrange_observation_cards()
         self._sync_exploration_split_direction()
+        self._relayout_kpi_strip()
+        if hasattr(self, "visual_heatmap_host") and self._visual_heatmap_buttons:
+            self._relayout_visual_heatmap()
         if hasattr(self, "visual_chain_grid_host") and self._visual_chain_cards:
             self._relayout_visual_chain_cards()
         if hasattr(self, "return_tiles_grid") and self._return_tile_buttons:
@@ -4307,6 +5347,8 @@ class IndustryThemeMapView(QWidget):
                 self.theme_detail_splitter.setSizes([400, 600])
 
     def eventFilter(self, watched: QObject, event: QEvent) -> bool:  # noqa: N802 - Qt override
+        if watched is getattr(self, "visual_heatmap_host", None) and event.type() == QEvent.Type.Resize:
+            self._relayout_visual_heatmap()
         if (
             hasattr(self, "turnover_treemap_canvas")
             and watched is self.turnover_treemap_canvas
@@ -5370,6 +6412,8 @@ class IndustryThemeMapView(QWidget):
         if self._snapshot is None:
             return
         self._populate_theme_filter()
+        self._sync_chain_filter_pills()
+        self._render_visual_heatmap()
         self._sync_return_tile_selection()
         self._render_exploration_context_guide()
         self._update_controls()
@@ -5379,6 +6423,7 @@ class IndustryThemeMapView(QWidget):
         self._navigation_selection_revision += 1
         self._render_selected_theme()
         self._sync_return_tile_selection()
+        self._sync_visual_heatmap_selection()
         self._render_exploration_context_guide()
         self._update_controls()
 
@@ -6943,7 +7988,7 @@ class IndustryThemeMapView(QWidget):
         self.version_status_label.setVisible(available)
         for widget in (
             self.overview_toggle, self.filter_group, self.selected_theme_summary,
-            self.theme_exploration_split, self.theme_snapshot_bottom_preview,
+            self.theme_kpi_strip, self.theme_exploration_split, self.theme_snapshot_bottom_preview,
             self.chain_directory_button, self.source_details_button,
         ):
             widget.setVisible(available)
@@ -7053,6 +8098,8 @@ class IndustryThemeMapView(QWidget):
         self._update_return_tile_controls()
         self._update_turnover_treemap_controls()
         self._update_comparison_controls()
+        self._sync_quality_boundary_badge()
+        self._apply_focus_mode_visibility()
         if self._closed:
             self.stock_lookup_status_label.setText(
                 "頁面已關閉；股票反查已停用。"

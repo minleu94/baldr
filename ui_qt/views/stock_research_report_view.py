@@ -6,7 +6,7 @@
 
 from __future__ import annotations
 
-from collections import Counter
+from collections import Counter, OrderedDict
 from collections.abc import Callable, Mapping, Sequence
 import calendar
 import csv
@@ -18,6 +18,7 @@ import inspect
 import hashlib
 import json
 import re
+import time
 from pathlib import Path
 from typing import Any
 from zoneinfo import ZoneInfo
@@ -41,7 +42,7 @@ from ui_qt.stock_research_chart_indicators import (
     derive_display_indicators,
 )
 
-from PySide6.QtCore import QAbstractTableModel, QModelIndex, QPoint, QSize, Qt, Signal, QUrl, QSignalBlocker, QTimer
+from PySide6.QtCore import QAbstractTableModel, QEvent, QModelIndex, QPoint, QSize, Qt, Signal, QUrl, QSignalBlocker, QTimer
 from PySide6.QtGui import QColor, QFont, QPainter, QPen, QBrush, QDesktopServices, QGuiApplication, QPixmap
 from PySide6.QtWidgets import (
     QDialog,
@@ -1327,6 +1328,12 @@ class StockResearchReportView(QWidget):
         self._chart_history_request_id: int | None = None
         self._chart_history_error = ""
         self._extended_chart_history_cache: dict[tuple[str, str], StockChartHistoryProjection] = {}
+        # 一般最新查詢（explicit_latest_stock_research）的記憶體 LRU 快取，避免在側欄快切同股時重跑 SQLite
+        self._general_report_cache: OrderedDict[
+            tuple[str, tuple[str, ...]], tuple[float, StockResearchReportDTO]
+        ] = OrderedDict()
+        self._general_report_cache_max_entries = 8
+        self._general_report_cache_ttl_seconds = 180.0
         self._selected_price_window = "6M"
         self._chart_interactive_failed_request_id: int | None = None
         self._chart_interactive_error = ""
@@ -1419,9 +1426,23 @@ class StockResearchReportView(QWidget):
         self.identity_quote_row = QWidget(self)
         self.identity_quote_row.setObjectName("stockResearchIdentityQuoteRow")
         self.identity_quote_row.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Maximum)
-        self.identity_quote_layout = QBoxLayout(QBoxLayout.LeftToRight, self.identity_quote_row)
+        self._identity_quote_outer_layout = QVBoxLayout(self.identity_quote_row)
+        self._identity_quote_outer_layout.setContentsMargins(0, 0, 0, 0)
+        self._identity_quote_outer_layout.setSpacing(4)
+        self.identity_quote_layout = QBoxLayout(QBoxLayout.LeftToRight)
         self.identity_quote_layout.setContentsMargins(0, 0, 0, 0)
         self.identity_quote_layout.setSpacing(8)
+        self._identity_quote_outer_layout.addLayout(self.identity_quote_layout)
+        self._identity_secondary_row = QWidget(self.identity_quote_row)
+        self._identity_secondary_row.setObjectName("stockResearchIdentitySecondaryRow")
+        self._identity_secondary_layout = QHBoxLayout(self._identity_secondary_row)
+        self._identity_secondary_layout.setContentsMargins(0, 0, 0, 0)
+        self._identity_secondary_layout.setSpacing(8)
+        self._identity_secondary_layout.addStretch(1)
+        self._identity_secondary_row.hide()
+        self._identity_quote_outer_layout.addWidget(self._identity_secondary_row)
+        self._realtime_quote_panel: QWidget | None = None
+        self._identity_aux_stacked = False
         self.identity_quote_layout.addWidget(self.identity_label, 1)
         self.context_scope_badge = QLabel("研究來源待載入｜行情日未知", self.identity_quote_row)
         self.context_scope_badge.setObjectName("stockResearchContextScopeBadge")
@@ -1727,11 +1748,12 @@ class StockResearchReportView(QWidget):
         self._arrange_summary_facets()
         self._arrange_summary_questions()
         self.identity_quote_layout.setDirection(
-            QBoxLayout.TopToBottom if self.width() < 900 else QBoxLayout.LeftToRight
+            QBoxLayout.TopToBottom if self.width() < 640 else QBoxLayout.LeftToRight
         )
+        self._arrange_identity_quote_row()
         quote_alignment = (
             Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter
-            if self.width() < 900
+            if self.width() < 640
             else Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter
         )
         self.quote_close_label.setAlignment(quote_alignment)
@@ -1742,12 +1764,12 @@ class StockResearchReportView(QWidget):
             wide = self.width() >= required
             self._section_pill_bar.setVisible(wide)
             self.section_selector.setVisible(not wide)
-        self.quote_summary_label.setWordWrap(self.width() < 900)
-        if self.width() < 900:
+        self.quote_summary_label.setWordWrap(self.width() < 640)
+        if self.width() < 640:
             self.quote_summary_label.setMinimumWidth(0)
         else:
             # Main 的導覽列會吃掉視窗寬度；保留行情日完整顯示所需空間，
-            # 讓同列識別文字縮短，而不是把 Hero 右端裁掉。
+            # 讓次要報價與來源徽章自動換至第二列，而不擠壓個股名稱或裁掉右端。
             self.quote_summary_label.setMinimumWidth(
                 self.quote_summary_label.fontMetrics().horizontalAdvance(
                     self._quote_summary_plain_text
@@ -1756,6 +1778,122 @@ class StockResearchReportView(QWidget):
         # Qt 會在此 resizeEvent 後才完成子版面幾何更新；使用視窗持有的 timer，
         # 避免 widget 關閉後仍執行無 owner 的 static singleShot callback。
         self._responsive_summary_timer.start(0)
+
+    def attach_realtime_quote_panel(self, panel: QWidget) -> None:
+        """掛載即時盤口卡片並納入自適應雙列排布，避免展開側欄時擠壓股票名稱。"""
+        self._realtime_quote_panel = panel
+        panel.setParent(self.identity_quote_row)
+        panel.installEventFilter(self)
+        self._arrange_identity_quote_row(force=True)
+
+    def _discover_realtime_quote_panel(self) -> QWidget | None:
+        if self._realtime_quote_panel is not None:
+            return self._realtime_quote_panel
+        known = {
+            self.identity_label,
+            self.reload_button,
+            self.context_scope_badge,
+            self.quote_panel,
+            self._identity_secondary_row,
+        }
+        for idx in range(self.identity_quote_layout.count()):
+            w = self.identity_quote_layout.itemAt(idx).widget()
+            if w is not None and w not in known:
+                self._realtime_quote_panel = w
+                w.installEventFilter(self)
+                return w
+        return None
+
+    def eventFilter(self, watched: Any, event: Any) -> bool:  # noqa: N802 - Qt override
+        if watched is self._realtime_quote_panel and event.type() in (
+            QEvent.Type.Show,
+            QEvent.Type.Hide,
+            QEvent.Type.Resize,
+            QEvent.Type.LayoutRequest,
+        ):
+            self._arrange_identity_quote_row(force=True)
+        return super().eventFilter(watched, event)
+
+    def _arrange_identity_quote_row(self, *, force: bool = False) -> None:
+        """寬度足夠時單列顯示；否則將即時報價條拉寬置於第二列，並隱藏重複的一般查詢行情日卡片。"""
+        if not hasattr(self, "_identity_secondary_row"):
+            return
+        rt_panel = self._discover_realtime_quote_panel()
+        width = self.width()
+        # 確保股票名稱於標準寬度維持單行不被拆成多行垂直截斷
+        self.identity_label.setWordWrap(width < 640)
+        # 一般最新個股查詢已在右側收盤價列明示行情日，不再重複顯示「一般個股查詢｜行情日」卡片；
+        # 歷史／保存／釘定來源仍保留徽章以明確區分非最新行情。
+        is_redundant_general_badge = bool(
+            not self._saved_snapshot_only
+            and self.context is not None
+            and self.context.source_kind == "explicit_latest_stock_research"
+        )
+        self.context_scope_badge.setVisible(not is_redundant_general_badge)
+
+        identity_text = self.identity_label.text() or "2330 台積電"
+        identity_needed = max(
+            240,
+            min(360, self.identity_label.fontMetrics().horizontalAdvance(identity_text) + 16),
+        )
+        reload_w = (
+            self.reload_button.sizeHint().width()
+            if (self.reload_button.parent() is self.identity_quote_row and not self.reload_button.isHidden())
+            else 0
+        )
+        rt_visible = rt_panel is not None and not rt_panel.isHidden()
+        rt_w = max(rt_panel.sizeHint().width(), rt_panel.minimumSizeHint().width()) if rt_visible else 0
+        badge_visible = not self.context_scope_badge.isHidden()
+        badge_w = self.context_scope_badge.sizeHint().width() if badge_visible else 0
+        quote_w = max(
+            self.quote_close_label.sizeHint().width(),
+            self.quote_summary_label.fontMetrics().horizontalAdvance(self._quote_summary_plain_text) + 12,
+        )
+        single_row_needed = identity_needed + reload_w + rt_w + badge_w + quote_w + 48
+        # 即時報價條在寬度不足單列容納時自動拉寬獨佔第二列（單行精簡 28px）
+        should_stack_aux = (rt_visible or badge_visible) and width < single_row_needed
+
+        if not force and should_stack_aux == self._identity_aux_stacked:
+            self._identity_secondary_row.setVisible(should_stack_aux and (rt_visible or badge_visible))
+            return
+
+        self._identity_aux_stacked = should_stack_aux
+        # 先把兩項輔助元件從舊位置卸下，再依目標列放入
+        for aux in (rt_panel, self.context_scope_badge):
+            if aux is None:
+                continue
+            self.identity_quote_layout.removeWidget(aux)
+            self._identity_secondary_layout.removeWidget(aux)
+        # 清理第二列殘留 stretch
+        while self._identity_secondary_layout.count():
+            item = self._identity_secondary_layout.takeAt(0)
+            if item.widget() is not None:
+                item.widget().setParent(self.identity_quote_row)
+
+        if should_stack_aux:
+            if rt_panel is not None:
+                rt_panel.setParent(self._identity_secondary_row)
+                self._identity_secondary_layout.addWidget(rt_panel, 1)
+            self.context_scope_badge.setParent(self._identity_secondary_row)
+            self._identity_secondary_layout.addWidget(self.context_scope_badge, 0, Qt.AlignmentFlag.AlignVCenter)
+            if not rt_visible:
+                self._identity_secondary_layout.addStretch(1)
+            self._identity_secondary_row.setVisible(rt_visible or badge_visible)
+        else:
+            quote_idx = self.identity_quote_layout.indexOf(self.quote_panel)
+            if quote_idx < 0:
+                quote_idx = self.identity_quote_layout.count()
+            if rt_panel is not None:
+                rt_panel.setParent(self.identity_quote_row)
+                self.identity_quote_layout.insertWidget(
+                    quote_idx, rt_panel, 1, Qt.AlignmentFlag.AlignVCenter
+                )
+                quote_idx += 1
+            self.context_scope_badge.setParent(self.identity_quote_row)
+            self.identity_quote_layout.insertWidget(
+                quote_idx, self.context_scope_badge, 0, Qt.AlignmentFlag.AlignVCenter
+            )
+            self._identity_secondary_row.hide()
 
     def _arrange_responsive_summary(self) -> None:
         self._arrange_summary_facets()
@@ -1769,8 +1907,8 @@ class StockResearchReportView(QWidget):
         available_width = container.width() if container is not None else self.width()
         margins = layout.contentsMargins()
         available_width -= margins.left() + margins.right()
-        # 卡片需要足夠空間同時閱讀日期／頻率、品質狀態與原值；1280 寬以上桌面版單列四卡入鏡。
-        columns = 4 if available_width >= 1100 else 2 if available_width >= 700 else 1
+        # 卡片需要足夠空間同時閱讀日期／頻率、品質狀態與原值；含左側標的清單 Rail 於 1280 寬桌面版仍可單列四卡入鏡。
+        columns = 4 if available_width >= 1000 else 2 if available_width >= 700 else 1
         if getattr(self, "_summary_facet_columns", None) == columns:
             return
         cards = []
@@ -1938,6 +2076,9 @@ class StockResearchReportView(QWidget):
                 bar_row.setSpacing(4)
                 self._overview_window_group = QButtonGroup(self)
                 self._overview_window_group.setExclusive(True)
+                self._overview_window_group.buttonClicked.connect(
+                    lambda button: self._apply_overview_window(button.text())
+                )
                 self._overview_window_buttons: dict[str, QPushButton] = {}
                 for win_key in ("3M", "6M", "1Y", "3Y", "ALL"):
                     btn = QPushButton(win_key, self.overview_price_group)
@@ -1975,12 +2116,7 @@ class StockResearchReportView(QWidget):
                 else:
                     self.overview_chart_caption.setText("無可繪製價格資料")
 
-            for win_key, btn in self._overview_window_buttons.items():
-                try:
-                    btn.clicked.disconnect()
-                except (RuntimeError, TypeError):
-                    pass
-                btn.clicked.connect(lambda _c=False, k=win_key: _apply_overview_window(k))
+            self._apply_overview_window = _apply_overview_window
             active_win = next((k for k, b in self._overview_window_buttons.items() if b.isChecked()), "6M")
             _apply_overview_window(active_win)
             preview_points = _slice_points_for_window(payload.price_points, active_win)
@@ -2904,7 +3040,7 @@ class StockResearchReportView(QWidget):
 
     def _reload(self) -> None:
         if self._active_code:
-            self._load_stock(self._active_code)
+            self._load_stock(self._active_code, force_refresh=True)
         else:
             self._load_from_search()
 
@@ -2919,7 +3055,7 @@ class StockResearchReportView(QWidget):
         next_index = (index + step) % len(self.stock_codes)
         self._load_stock(self.stock_codes[next_index])
 
-    def _load_stock(self, value: object) -> None:
+    def _load_stock(self, value: object, *, force_refresh: bool = False) -> None:
         if self._saved_snapshot_only:
             self._set_status("此頁只讀保存時報告；請回一般報告頁另行查詢。", "warning")
             return
@@ -3073,6 +3209,25 @@ class StockResearchReportView(QWidget):
             self.context = context
             self._render_context_path()
         requested_identity = self._context_identity(context, code)
+        is_cacheable_general = (
+            context is not None
+            and context.source_kind == "explicit_latest_stock_research"
+            and not _stock_chart_requested_cutoff(context)
+        )
+        cache_key = (code, requested_identity)
+        if force_refresh:
+            self._general_report_cache.pop(cache_key, None)
+        elif is_cacheable_general and cache_key in self._general_report_cache:
+            cached_at, cached_report = self._general_report_cache[cache_key]
+            if (
+                (time.monotonic() - cached_at) <= self._general_report_cache_ttl_seconds
+                and str(cached_report.stock_code).strip() == code
+            ):
+                self._general_report_cache.move_to_end(cache_key)
+                self.activeContextChanged.emit(context)
+                self._on_report_loaded(request_id, code, cached_report, context, from_cache=True)
+                return
+            self._general_report_cache.pop(cache_key, None)
         if (
             self._loaded_report is not None
             and str(self._loaded_report.stock_code).strip() == code
@@ -3186,6 +3341,8 @@ class StockResearchReportView(QWidget):
         code: str,
         report: object,
         context: ResearchStockContextDTO | None = None,
+        *,
+        from_cache: bool = False,
     ) -> None:
         if request_id != self._request_id or code != self._active_code:
             return
@@ -3237,6 +3394,17 @@ class StockResearchReportView(QWidget):
             loaded_context = context
         self._loaded_request_context = context if context is not None else self.context
         self._loaded_context_identity = self._context_identity(loaded_context, code)
+        if (
+            not from_cache
+            and loaded_context is not None
+            and loaded_context.source_kind == "explicit_latest_stock_research"
+            and not _stock_chart_requested_cutoff(loaded_context)
+        ):
+            cache_key = (code, self._loaded_context_identity)
+            self._general_report_cache[cache_key] = (time.monotonic(), report)
+            self._general_report_cache.move_to_end(cache_key)
+            while len(self._general_report_cache) > self._general_report_cache_max_entries:
+                self._general_report_cache.popitem(last=False)
         self._render_report(report)
         daily_snapshot_problem = (
             self._daily_snapshot_readback_problem(loaded_context, report)
@@ -3607,6 +3775,21 @@ class StockResearchReportView(QWidget):
         # request_close() 合作式取消 worker，不應因 native thread／queued
         # signal 的短暫競態讓使用者失去返回按鈕。
         suppressed = self._suppress_shell_duplicate_nav
+        compact_general = bool(
+            suppressed and not has_codes and not self._saved_snapshot_only
+            and self.context and self.context.source_kind == "explicit_latest_stock_research"
+        )
+        if compact_general and self.reload_button.parent() is self._navigation_row_widget:
+            self.reload_button.setStyleSheet("padding: 2px 8px; min-height: 22px; font-size: 9pt;")
+            self.identity_quote_layout.insertWidget(1, self.reload_button, 0, Qt.AlignmentFlag.AlignLeft)
+            self.reload_button.show()
+            self._arrange_identity_quote_row(force=True)
+        elif not compact_general and self.reload_button.parent() is self.identity_quote_row:
+            self.reload_button.setStyleSheet("")
+            self._navigation_row.insertWidget(1, self.reload_button)
+            self.reload_button.show()
+            self._arrange_identity_quote_row(force=True)
+        self._navigation_row_widget.setVisible(not compact_general)
         self.return_button.setEnabled(not self._closing)
         self.return_button.setVisible(
             not suppressed and bool(self.context and self.context.has_source)
@@ -3872,6 +4055,7 @@ class StockResearchReportView(QWidget):
             f"{report.stock_code} {report.stock_name or '未提供名稱'}｜{report.market}"
             + (f"｜{report.industry}" if report.industry else "")
         )
+        self._arrange_identity_quote_row(force=True)
         if report.price_points:
             latest = report.price_points[-1]
             price_text = _decimal_text(latest.close_price) if latest.close_price is not None else "未知"

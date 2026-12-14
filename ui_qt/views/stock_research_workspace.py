@@ -5,10 +5,12 @@ from __future__ import annotations
 from collections.abc import Sequence
 from dataclasses import dataclass
 
-from PySide6.QtCore import QSize, Signal, Qt, QSignalBlocker
+from PySide6.QtCore import QEvent, QSize, Signal, Qt, QSignalBlocker
+from PySide6.QtGui import QColor
 from PySide6.QtWidgets import (
     QBoxLayout, QButtonGroup, QComboBox, QFrame, QGroupBox, QHBoxLayout, QLabel, QLineEdit,
-    QPushButton, QScrollArea, QSizePolicy, QStackedWidget, QTabWidget, QVBoxLayout, QWidget,
+    QListWidget, QListWidgetItem, QPushButton, QScrollArea, QSizePolicy, QStackedWidget,
+    QStyle, QStyledItemDelegate, QTabWidget, QVBoxLayout, QWidget,
 )
 
 from app_module.decision_continuity_controller import DecisionContinuityController
@@ -30,6 +32,39 @@ from ui_qt.widgets.decision_outcome_journey_widget import DecisionOutcomeJourney
 from ui_qt.widgets.info_button import InfoButton
 from ui_qt.widgets.pinned_stock_research_notes_widget import PinnedStockResearchNotesWidget
 from ui_qt.widgets.stock_research_report_notes_widget import StockResearchReportNotesWidget
+
+
+class _StockRailDelegate(QStyledItemDelegate):
+    """只繪製可見列，將股票名稱和資料日分開排版。"""
+
+    def sizeHint(self, option, index):
+        height = option.fontMetrics.height()
+        return QSize(0, height * (2 if "\n" in index.data() else 1) + 20)
+
+    def paint(self, painter, option, index):
+        palette = MIDNIGHT_ANALYST
+        selected = bool(option.state & QStyle.StateFlag.State_Selected)
+        hover = bool(option.state & QStyle.StateFlag.State_MouseOver)
+        painter.save()
+        rect = option.rect.adjusted(0, 1, -1, -1)
+        if selected or hover:
+            painter.setBrush(QColor(palette.surface_3))
+            painter.setPen(Qt.PenStyle.NoPen)
+            painter.drawRoundedRect(rect, 6, 6)
+        if selected:
+            painter.fillRect(rect.adjusted(0, 6, 3 - rect.width(), -6), QColor(palette.accent))
+        lines = index.data().split("\n")
+        body = rect.adjusted(10, 7, -6, -7)
+        height = body.height() // len(lines)
+        for i, line in enumerate(lines):
+            font = option.font
+            font.setBold(selected and not i)
+            painter.setFont(font)
+            painter.setPen(QColor(palette.text_secondary if i else palette.text_primary))
+            label = painter.fontMetrics().elidedText(line, Qt.TextElideMode.ElideRight, body.width())
+            painter.drawText(body.x(), body.y() + i * height, body.width(), height,
+                             Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft, label)
+        painter.restore()
 
 
 @dataclass(frozen=True)
@@ -91,6 +126,22 @@ class StockResearchWorkspace(QWidget):
         self.workspace_return_button.setStyleSheet("QPushButton { padding: 1px 6px; font-size: 8.5pt; }")
         self.workspace_return_button.clicked.connect(self.workspaceReturnRequested.emit)
         title_layout.addWidget(self.workspace_return_button)
+        self.rail_toggle_button = QPushButton("◀ 收合清單", self)
+        self.rail_toggle_button.setObjectName("stockResearchRailToggle")
+        self.rail_toggle_button.setAccessibleName("展開或收合左側標的快切清單")
+        self.rail_toggle_button.setCheckable(True)
+        self.rail_toggle_button.setChecked(True)
+        self.rail_toggle_button.setToolTip("收合左側標的清單，加大右側個股研究與圖表寬度")
+        self.rail_toggle_button.setStyleSheet(
+            f"QPushButton {{ padding: 1px 8px; font-size: 8.5pt; color: {MIDNIGHT_ANALYST.text_primary}; "
+            f"background: {MIDNIGHT_ANALYST.surface_2}; border: 1px solid {MIDNIGHT_ANALYST.accent}; border-radius: 5px; font-weight: 600; }}"
+            f"QPushButton:hover {{ background: {MIDNIGHT_ANALYST.surface_3}; }}"
+            f"QPushButton:checked {{ color: {MIDNIGHT_ANALYST.text_secondary}; background: {MIDNIGHT_ANALYST.surface_2}; "
+            f"border: 1px solid {MIDNIGHT_ANALYST.border}; font-weight: 600; }}"
+            f"QPushButton:checked:hover {{ color: {MIDNIGHT_ANALYST.text_primary}; border-color: {MIDNIGHT_ANALYST.accent}; }}"
+        )
+        self.rail_toggle_button.toggled.connect(self._on_rail_toggle)
+        title_layout.addWidget(self.rail_toggle_button)
         self.workspace_title = QLabel("個股研究")
         title_layout.addWidget(self.workspace_title)
         self.context_identity_label = QLabel("尚未選取研究標的", self)
@@ -219,36 +270,134 @@ class StockResearchWorkspace(QWidget):
         self.workspace_header_layout.addWidget(self.product_action_row, 0)
         layout.addWidget(self.workspace_header)
 
-        # 精簡個股快速切換列（輸入代號或一鍵點選最近／自選膠囊）
+        # 保留舊 quick_switch_bar 物件參考以相容呼叫端，視覺改由左側可收合標的 Rail 承接
         self.quick_switch_bar = QFrame(self)
         self.quick_switch_bar.setObjectName("stockResearchQuickSwitchBar")
-        self.quick_switch_bar.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
-        self.quick_switch_bar.setStyleSheet(
-            f"QFrame#stockResearchQuickSwitchBar {{ background: {MIDNIGHT_ANALYST.surface_2}; "
-            f"border: 1px solid {MIDNIGHT_ANALYST.border}; border-radius: 6px; }}"
-        )
-        qs_layout = QHBoxLayout(self.quick_switch_bar)
-        qs_layout.setContentsMargins(8, 4, 8, 4)
-        qs_layout.setSpacing(6)
-        self.quick_switch_input = QLineEdit(self.quick_switch_bar)
-        self.quick_switch_input.setObjectName("stockResearchQuickSwitchInput")
-        self.quick_switch_input.setPlaceholderText("代號快切 (Enter)")
-        self.quick_switch_input.setMaximumWidth(140)
-        self.quick_switch_input.setStyleSheet(
-            f"QLineEdit {{ padding: 2px 8px; font-size: 8.5pt; border-radius: 10px; "
-            f"background: {MIDNIGHT_ANALYST.surface_1}; border: 1px solid {MIDNIGHT_ANALYST.border}; "
-            f"color: {MIDNIGHT_ANALYST.text_primary}; }}"
-        )
-        self.quick_switch_input.returnPressed.connect(self._on_quick_switch_submit)
-        qs_layout.addWidget(self.quick_switch_input)
+        self.quick_switch_bar.hide()
         self._quick_switch_chips_host = QWidget(self.quick_switch_bar)
         self._quick_switch_chips_layout = QHBoxLayout(self._quick_switch_chips_host)
         self._quick_switch_chips_layout.setContentsMargins(0, 0, 0, 0)
-        self._quick_switch_chips_layout.setSpacing(5)
-        qs_layout.addWidget(self._quick_switch_chips_host, 1)
-        layout.addWidget(self.quick_switch_bar)
-        self.set_quick_switch_entries((), ())
-        self.content_stack = QStackedWidget(self)
+
+        # 主體容器：左側可收合標的 Rail + 右側研究內容區
+        self._rail_user_collapsed = False
+        self._rail_active_group = "recent"
+        self._rail_group_user_selected = False
+        self._rail_recent_entries: list[tuple[str, str, str]] = []
+        self._rail_watchlist_entries: list[tuple[str, str]] = []
+        self._rail_active_stock_code = ""
+        self._rail_common_entries: tuple[tuple[str, str], ...] = (
+            ("2330", "台積電"),
+            ("0050", "元大台灣50"),
+            ("2317", "鴻海"),
+            ("2454", "聯發科"),
+            ("2881", "富邦金"),
+            ("2382", "廣達"),
+            ("2308", "台達電"),
+            ("2603", "長榮"),
+        )
+
+        self.workspace_body = QWidget(self)
+        self.workspace_body.setObjectName("stockResearchWorkspaceBody")
+        body_layout = QHBoxLayout(self.workspace_body)
+        body_layout.setContentsMargins(0, 0, 0, 0)
+        body_layout.setSpacing(6)
+
+        self.stock_rail_panel = QFrame(self.workspace_body)
+        self.stock_rail_panel.setObjectName("stockResearchStockRail")
+        self.stock_rail_panel.setAccessibleName("個股快速切換側欄")
+        self.stock_rail_panel.setFixedWidth(200)
+        self.stock_rail_panel.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Expanding)
+        self.stock_rail_panel.setStyleSheet(
+            f"QFrame#stockResearchStockRail {{ background: {MIDNIGHT_ANALYST.surface_2}; "
+            f"border: 1px solid {MIDNIGHT_ANALYST.border}; border-radius: 8px; }}"
+        )
+        rail_layout = QVBoxLayout(self.stock_rail_panel)
+        rail_layout.setContentsMargins(8, 8, 8, 8)
+        rail_layout.setSpacing(6)
+
+        rail_header_row = QHBoxLayout()
+        rail_header_row.setContentsMargins(2, 0, 0, 2)
+        rail_header_row.setSpacing(4)
+        self._rail_title_label = QLabel("標的快切清單", self.stock_rail_panel)
+        self._rail_title_label.setStyleSheet(
+            f"color: {MIDNIGHT_ANALYST.text_primary}; font-size: 9pt; font-weight: 700; border: none;"
+        )
+        self.rail_collapse_button = QPushButton("◀ 收合", self.stock_rail_panel)
+        self.rail_collapse_button.setObjectName("stockResearchRailCollapseButton")
+        self.rail_collapse_button.setAccessibleName("收合左側標的快切清單")
+        self.rail_collapse_button.setToolTip("收合左側標的清單（可由上方「▶ 展開清單」再次開啟）")
+        self.rail_collapse_button.setStyleSheet(
+            f"QPushButton {{ padding: 1px 7px; font-size: 8pt; border-radius: 5px; "
+            f"background: {MIDNIGHT_ANALYST.surface_1}; color: {MIDNIGHT_ANALYST.text_secondary}; "
+            f"border: 1px solid {MIDNIGHT_ANALYST.border}; }}"
+            f"QPushButton:hover {{ color: {MIDNIGHT_ANALYST.text_primary}; border-color: {MIDNIGHT_ANALYST.accent}; }}"
+        )
+        self.rail_collapse_button.clicked.connect(lambda: self.rail_toggle_button.setChecked(False))
+        rail_header_row.addWidget(self._rail_title_label, 1)
+        rail_header_row.addWidget(self.rail_collapse_button, 0)
+        rail_layout.addLayout(rail_header_row)
+
+        self.quick_switch_input = QLineEdit(self.stock_rail_panel)
+        self.quick_switch_input.setObjectName("stockResearchQuickSwitchInput")
+        self.quick_switch_input.setAccessibleName("輸入代號或名稱篩選並快速切換個股")
+        self.quick_switch_input.setPlaceholderText("搜尋代號或名稱")
+        self.quick_switch_input.setClearButtonEnabled(True)
+        self.quick_switch_input.setStyleSheet(
+            f"QLineEdit {{ padding: 4px 8px; font-size: 8.5pt; border-radius: 6px; "
+            f"background: {MIDNIGHT_ANALYST.surface_1}; border: 1px solid {MIDNIGHT_ANALYST.border}; "
+            f"color: {MIDNIGHT_ANALYST.text_primary}; }}"
+            f"QLineEdit:focus {{ border-color: {MIDNIGHT_ANALYST.accent}; }}"
+        )
+        self.quick_switch_input.installEventFilter(self)
+        self.quick_switch_input.returnPressed.connect(self._on_quick_switch_submit)
+        self.quick_switch_input.textChanged.connect(self._render_rail_list)
+        rail_layout.addWidget(self.quick_switch_input)
+
+        rail_tabs_row = QHBoxLayout()
+        rail_tabs_row.setContentsMargins(0, 0, 0, 0)
+        rail_tabs_row.setSpacing(4)
+        self._rail_group_buttons = QButtonGroup(self.stock_rail_panel)
+        self._rail_group_buttons.setExclusive(True)
+        self._rail_tab_map: dict[str, QPushButton] = {}
+        rail_tab_style = (
+            f"QPushButton {{ padding: 3px 6px; font-size: 8.2pt; border-radius: 5px; "
+            f"background: {MIDNIGHT_ANALYST.surface_1}; color: {MIDNIGHT_ANALYST.text_secondary}; "
+            f"border: 1px solid {MIDNIGHT_ANALYST.border}; }}"
+            f"QPushButton:checked {{ background: {MIDNIGHT_ANALYST.surface_3}; "
+            f"color: {MIDNIGHT_ANALYST.text_primary}; border-color: {MIDNIGHT_ANALYST.accent}; font-weight: 700; }}"
+        )
+        for group_key, group_label in (("recent", "最近"), ("watchlist", "自選"), ("common", "常用")):
+            tab_btn = QPushButton(group_label, self.stock_rail_panel)
+            tab_btn.setObjectName(f"stockResearchRailTab_{group_key}")
+            tab_btn.setCheckable(True)
+            tab_btn.setStyleSheet(rail_tab_style)
+            tab_btn.clicked.connect(lambda _checked=False, k=group_key: self._set_rail_group(k))
+            self._rail_group_buttons.addButton(tab_btn)
+            self._rail_tab_map[group_key] = tab_btn
+            rail_tabs_row.addWidget(tab_btn, 1)
+        self._rail_tab_map["recent"].setChecked(True)
+        rail_layout.addLayout(rail_tabs_row)
+
+        self.stock_rail_list = QListWidget(self.stock_rail_panel)
+        self.stock_rail_list.setObjectName("stockResearchStockRailList")
+        self.stock_rail_list.setAccessibleName("可點選切換之個股清單")
+        self.stock_rail_list.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.stock_rail_list.setStyleSheet("QListWidget { background: transparent; border: none; }")
+        self.stock_rail_list.setItemDelegate(_StockRailDelegate(self.stock_rail_list))
+        self.stock_rail_list.itemClicked.connect(self._on_rail_item_activated)
+        self.stock_rail_list.itemActivated.connect(self._on_rail_item_activated)
+        rail_layout.addWidget(self.stock_rail_list, 1)
+
+        self._rail_footer_label = QLabel("↑ ↓ 選擇   Enter 開啟", self.stock_rail_panel)
+        self._rail_footer_label.setStyleSheet(
+            f"color: {MIDNIGHT_ANALYST.text_muted}; font-size: 7.8pt; border: none;"
+        )
+        rail_layout.addWidget(self._rail_footer_label)
+
+        body_layout.addWidget(self.stock_rail_panel, 0)
+        self.content_stack = QStackedWidget(self.workspace_body)
+        body_layout.addWidget(self.content_stack, 1)
+        layout.addWidget(self.workspace_body, 1)
         self.content_stack.currentChanged.connect(self._sync_product_action_state)
         self.general_report_page = QWidget(self.content_stack)
         general_layout = QVBoxLayout(self.general_report_page)
@@ -305,6 +454,7 @@ class StockResearchWorkspace(QWidget):
             self.report_view.reportFailed.connect(self._invalidate_report_snapshot)
         self.report_tabs.currentChanged.connect(self._on_report_notes_tab_changed)
         self.report_view.activeContextChanged.connect(self._sync_product_action_state)
+        self.report_view.activeStockChanged.connect(self.set_active_stock_code)
         self.report_view.reportLoaded.connect(self._sync_product_action_state)
         self.report_view.tabs.currentChanged.connect(self._sync_product_action_state)
         self.report_view.reportFailed.connect(self._sync_product_action_state)
@@ -333,7 +483,7 @@ class StockResearchWorkspace(QWidget):
             self.price_notes_page.setWidgetResizable(True)
             self.price_notes_page.setWidget(self.price_notes_widget)
             self.price_notes_page.hide()
-        layout.addWidget(self.content_stack, 1)
+        self.set_quick_switch_entries((), ())
         self.enable_product_layout()
 
     def resizeEvent(self, event) -> None:  # noqa: N802
@@ -350,6 +500,11 @@ class StockResearchWorkspace(QWidget):
         )
         if self.workspace_header_layout.direction() != header_direction:
             self.workspace_header_layout.setDirection(header_direction)
+        if hasattr(self, "stock_rail_panel"):
+            auto_hide = width < 960
+            should_show = not auto_hide and not self._rail_user_collapsed
+            self.stock_rail_panel.setVisible(should_show)
+            self._sync_rail_toggle_visual(should_show)
         action_layout = self.product_action_row.layout()
         if isinstance(action_layout, QBoxLayout):
             action_direction = (
@@ -700,7 +855,7 @@ class StockResearchWorkspace(QWidget):
                 date_str = str(data_date or "未知")
                 if active_context.source_kind == "explicit_latest_stock_research" or not decision_date:
                     self.context_identity_label.setText(
-                        f"標的：{stock_text}｜模式：即時查詢｜行情日：{date_str}"
+                        f"標的：{stock_text}｜一般個股查詢"
                     )
                 else:
                     self.context_identity_label.setText(
@@ -712,10 +867,8 @@ class StockResearchWorkspace(QWidget):
                 if loaded_code:
                     loaded_name = str(getattr(loaded_report, "stock_name", "") or "").strip()
                     stock_text = f"{loaded_code} {loaded_name}".strip()
-                    price_points = getattr(loaded_report, "price_points", ()) or ()
-                    date_str = str(getattr(price_points[-1], "data_date", None) or getattr(loaded_report, "as_of", None) or "未知") if price_points else str(getattr(loaded_report, "as_of", None) or "未知")
                     self.context_identity_label.setText(
-                        f"標的：{stock_text}｜模式：一般查詢｜行情日：{date_str}"
+                        f"標的：{stock_text}｜一般個股查詢"
                     )
                 else:
                     self.context_identity_label.setText("尚未選取研究標的")
@@ -1162,69 +1315,183 @@ class StockResearchWorkspace(QWidget):
             notes_ready = notes_ready and not self.report_notes_widget.is_busy()
         return report_ready and journey_ready and notes_ready
 
+    def _sync_rail_toggle_visual(self, is_visible: bool) -> None:
+        blocker = QSignalBlocker(self.rail_toggle_button)
+        self.rail_toggle_button.setChecked(is_visible)
+        del blocker
+        if is_visible:
+            self.rail_toggle_button.setText("◀ 收合清單")
+            self.rail_toggle_button.setToolTip("收合左側標的清單，加大右側個股研究與圖表寬度")
+        else:
+            self.rail_toggle_button.setText("▶ 展開清單")
+            self.rail_toggle_button.setToolTip("展開左側標的清單（最近／自選／常用快切）")
+
+    def _on_rail_toggle(self, checked: bool) -> None:
+        self._rail_user_collapsed = not checked
+        self.stock_rail_panel.setVisible(checked)
+        self._sync_rail_toggle_visual(checked)
+
+    def _set_rail_group(self, group_key: str) -> None:
+        if group_key not in self._rail_tab_map:
+            return
+        self._rail_group_user_selected = True
+        self._rail_active_group = group_key
+        with QSignalBlocker(self.quick_switch_input):
+            self.quick_switch_input.clear()
+        blocker = QSignalBlocker(self._rail_tab_map[group_key])
+        self._rail_tab_map[group_key].setChecked(True)
+        del blocker
+        self._render_rail_list()
+
+    def set_active_stock_code(self, stock_code: str) -> None:
+        code = str(stock_code or "").strip()
+        if code == self._rail_active_stock_code:
+            return
+        self._rail_active_stock_code = code
+        self._sync_rail_selection()
+
+    def _sync_rail_selection(self) -> None:
+        if not hasattr(self, "stock_rail_list"):
+            return
+        blocker = QSignalBlocker(self.stock_rail_list)
+        matched = False
+        for idx in range(self.stock_rail_list.count()):
+            item = self.stock_rail_list.item(idx)
+            if item is not None and item.data(Qt.ItemDataRole.UserRole) == self._rail_active_stock_code:
+                self.stock_rail_list.setCurrentRow(idx)
+                matched = True
+                break
+        if not matched:
+            self.stock_rail_list.setCurrentRow(-1)
+        del blocker
+
+    def eventFilter(self, watched, event) -> bool:
+        if watched is getattr(self, "quick_switch_input", None) and event.type() == QEvent.Type.KeyPress:
+            key = event.key()
+            if key == Qt.Key.Key_Escape and self.quick_switch_input.text():
+                self.quick_switch_input.clear()
+                return True
+            if key in (Qt.Key.Key_Down, Qt.Key.Key_Up):
+                row = 0 if key == Qt.Key.Key_Down else self.stock_rail_list.count() - 1
+                item = self.stock_rail_list.item(row)
+                if item is not None and item.data(Qt.ItemDataRole.UserRole):
+                    self.stock_rail_list.setFocus()
+                    self.stock_rail_list.setCurrentRow(row)
+                return True
+        return super().eventFilter(watched, event)
+
+    def _render_rail_list(self) -> None:
+        if not hasattr(self, "stock_rail_list"):
+            return
+        query = self.quick_switch_input.text().strip().casefold()
+        entries: list[tuple[str, str, str]] = []
+        if query:
+            seen: set[str] = set()
+            for code, name, meta in self._rail_recent_entries:
+                if code not in seen:
+                    seen.add(code)
+                    entries.append((code, name, meta or "最近"))
+            for code, name in self._rail_watchlist_entries:
+                if code not in seen:
+                    seen.add(code)
+                    entries.append((code, name, "自選"))
+            for code, name in self._rail_common_entries:
+                if code not in seen:
+                    seen.add(code)
+                    entries.append((code, name, "常用"))
+            entries = [
+                item for item in entries
+                if query in item[0].casefold() or query in item[1].casefold()
+            ]
+        elif self._rail_active_group == "recent":
+            entries = list(self._rail_recent_entries)
+        elif self._rail_active_group == "watchlist":
+            entries = [(code, name, "自選") for code, name in self._rail_watchlist_entries]
+        else:
+            entries = [(code, name, "常用") for code, name in self._rail_common_entries]
+
+        self._rail_footer_label.setText(f"{len(entries)} 檔   ·   ↑ ↓ 選擇   Enter 開啟")
+        if entries == getattr(self, "_displayed_rail_entries", None) and entries:
+            self._sync_rail_selection()
+            return
+        self._displayed_rail_entries = entries
+        blocker = QSignalBlocker(self.stock_rail_list)
+        self.stock_rail_list.clear()
+        if not entries:
+            empty_msg = (
+                "無符合標的\nEnter 全域查找"
+                if query
+                else ("尚無最近查詢紀錄" if self._rail_active_group == "recent" else "尚未加入自選標的")
+            )
+            empty_item = QListWidgetItem(empty_msg)
+            empty_item.setFlags(Qt.ItemFlag.NoItemFlags)
+            self.stock_rail_list.addItem(empty_item)
+        else:
+            for code, name, meta in entries:
+                title = f"{code} {name}".strip() if name and name != code else code
+                display = f"{title}\n資料日  {meta}" if meta and meta not in ("最近", "自選", "常用") else title
+                if query and meta in ("最近", "自選", "常用"):
+                    display = f"{title}  ·  {meta}"
+                item = QListWidgetItem(display)
+                item.setData(Qt.ItemDataRole.UserRole, code)
+                item.setToolTip(display)
+                self.stock_rail_list.addItem(item)
+        del blocker
+        self._sync_rail_selection()
+
+    def _on_rail_item_activated(self, item: QListWidgetItem) -> None:
+        code = str(item.data(Qt.ItemDataRole.UserRole) or "").strip()
+        if code:
+            self.quickStockSelected.emit(code)
+
     def set_quick_switch_entries(
         self,
         recent_entries: Sequence[tuple[str, str, str] | tuple[str, str]],
         watchlist_entries: Sequence[tuple[str, str]],
     ) -> None:
-        """更新頂部精簡快速切換膠囊（優先最近查詢，其次自選，不足時補常用標的）。"""
-        layout = self._quick_switch_chips_layout
-        while layout.count():
-            item = layout.takeAt(0)
-            widget = item.widget()
-            if widget is not None:
-                widget.hide()
-                widget.deleteLater()
-
-        chips: list[tuple[str, str]] = []
-        seen: set[str] = set()
+        """更新左側標的快切 Rail 的最近查詢與自選清單（避免同步重建大量頂部膠囊）。"""
+        parsed_recent: list[tuple[str, str, str]] = []
+        seen_recent: set[str] = set()
         for entry in recent_entries:
             code = str(entry[0]).strip() if len(entry) > 0 else ""
             name = str(entry[1]).strip() if len(entry) > 1 else ""
-            if code and code not in seen:
-                seen.add(code)
-                chips.append((code, name))
-            if len(chips) >= 4:
-                break
+            meta = str(entry[2]).strip() if len(entry) > 2 else ""
+            if code and code not in seen_recent:
+                seen_recent.add(code)
+                parsed_recent.append((code, name, meta))
+
+        parsed_watchlist: list[tuple[str, str]] = []
+        seen_wl: set[str] = set()
         for code, name in watchlist_entries:
             c = str(code).strip()
             n = str(name).strip()
-            if c and c not in seen:
-                seen.add(c)
-                chips.append((c, n))
-            if len(chips) >= 8:
-                break
-        if len(chips) < 5:
-            for c, n in (("2330", "台積電"), ("0050", "台灣50"), ("2317", "鴻海"), ("2454", "聯發科"), ("2881", "富邦金")):
-                if c not in seen:
-                    seen.add(c)
-                    chips.append((c, n))
-                if len(chips) >= 6:
-                    break
+            if c and c not in seen_wl:
+                seen_wl.add(c)
+                parsed_watchlist.append((c, n))
 
-        chip_style = (
-            f"QPushButton {{ background: {MIDNIGHT_ANALYST.surface_3}; "
-            f"color: {MIDNIGHT_ANALYST.text_secondary}; "
-            f"border: 1px solid {MIDNIGHT_ANALYST.border}; border-radius: 10px; "
-            f"padding: 2px 8px; font-size: 8.2pt; font-weight: 600; }}"
-            f"QPushButton:hover {{ color: {MIDNIGHT_ANALYST.text_primary}; "
-            f"border-color: {MIDNIGHT_ANALYST.accent}; }}"
-        )
-        for code, name in chips:
-            label = f"{code} {name}".strip() if name and name != code else code
-            btn = QPushButton(label, self._quick_switch_chips_host)
-            btn.setStyleSheet(chip_style)
-            btn.setToolTip(f"切換至 {label}")
-            btn.clicked.connect(lambda _checked=False, c=code: self.quickStockSelected.emit(c))
-            layout.addWidget(btn)
-        layout.addStretch(1)
+        self._rail_recent_entries = parsed_recent
+        self._rail_watchlist_entries = parsed_watchlist
+        # 若使用者尚未手動切換分頁，自動選擇最相關的有資料分頁（最近 → 自選 → 常用）
+        if not self._rail_group_user_selected:
+            target_group = (
+                "recent" if parsed_recent else ("watchlist" if parsed_watchlist else "common")
+            )
+            self._rail_active_group = target_group
+            blocker = QSignalBlocker(self._rail_tab_map[target_group])
+            self._rail_tab_map[target_group].setChecked(True)
+            del blocker
+        self._render_rail_list()
 
     def _on_quick_switch_submit(self) -> None:
         text = self.quick_switch_input.text().strip()
         if not text:
             return
+        first = self.stock_rail_list.item(0)
+        match = first.data(Qt.ItemDataRole.UserRole) if first and self.stock_rail_list.count() == 1 else None
         self.quick_switch_input.clear()
         if text.isascii() and text.isdigit() and 4 <= len(text) <= 6:
             self.quickStockSelected.emit(text)
+        elif match:
+            self.quickStockSelected.emit(str(match))
         else:
             self.quickSearchRequested.emit(text)

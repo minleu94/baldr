@@ -163,6 +163,7 @@ class StockLookupLanding(QWidget):
         wl_body.addWidget(self.watchlist_status_label)
         self._watchlist_buttons_host = QWidget(self.watchlist_card)
         self._watchlist_buttons_grid = QGridLayout(self._watchlist_buttons_host)
+        self._watchlist_buttons_layout = self._watchlist_buttons_grid
         self._watchlist_buttons_grid.setContentsMargins(0, 0, 0, 0)
         self._watchlist_buttons_grid.setSpacing(6)
         wl_body.addWidget(self._watchlist_buttons_host)
@@ -302,8 +303,8 @@ class StockLookupLanding(QWidget):
                 name = ""
             seen.add(code)
             parsed.append((code, name))
-            if len(parsed) >= 15:
-                break
+        if parsed == self._watchlist_entries and self._watchlist_error == str(error_message or "").strip():
+            return
         self._watchlist_entries = parsed
         self._watchlist_error = str(error_message or "").strip()
         self._render_watchlist_entries()
@@ -316,19 +317,28 @@ class StockLookupLanding(QWidget):
         name = str(stock_name or "").strip()
         date_text = str(data_date or "").strip()
         existing_name = next((n for c, n, _d in self._recent_entries if c == code and n), "")
+        if self._recent_entries and self._recent_entries[0] == (code, name or existing_name, date_text):
+            return
         self._recent_entries = [
             (c, n, d) for c, n, d in self._recent_entries if c != code
         ]
         self._recent_entries.insert(0, (code, name or existing_name, date_text))
         self._recent_entries = self._recent_entries[:8]
-        self._render_recent_entries()
+        # 報告頁切股只同步清單資料，隱藏的入口卡片等返回時才建立。
+        self._recent_render_pending = self.parentWidget() is not None and not self.isVisible()
+        if not self._recent_render_pending:
+            self._render_recent_entries()
+
+    def showEvent(self, event) -> None:
+        if getattr(self, "_recent_render_pending", False):
+            self._recent_render_pending = False
+            self._render_recent_entries()
+        super().showEvent(event)
 
     def preferred_default_stock_code(self) -> str:
-        """回傳直達個股研究時的預設標的：優先最近查詢，其次自選第一檔，最後 2330。"""
+        """回傳直達個股研究時的預設標的：優先最近查詢，否則以 2330 作為中性基準（自選清單於左側 Rail 隨時點選）。"""
         if self._recent_entries:
             return self._recent_entries[0][0]
-        if self._watchlist_entries:
-            return self._watchlist_entries[0][0]
         return "2330"
 
     @staticmethod
@@ -380,7 +390,7 @@ class StockLookupLanding(QWidget):
             return
         self.watchlist_status_label.hide()
         self._watchlist_buttons_host.show()
-        for code, name in self._watchlist_entries:
+        for code, name in self._watchlist_entries[:15]:
             self._watchlist_buttons.append(self._make_entry_button(code, name))
         self._reflow_chip_grid(
             self._watchlist_buttons, self._watchlist_buttons_grid, "_watchlist_columns", force=True

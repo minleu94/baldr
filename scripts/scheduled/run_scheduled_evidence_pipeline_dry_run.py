@@ -1232,9 +1232,12 @@ def main(argv: list[str] | None = None) -> int:
             # explicit unknown/MISSING and keeps readiness fail-closed.
             paper_health_baseline = run_root / f".paper_health_unavailable_{today_key}.json"
         else:
-            latest_path = paper_health_refresh.get("latest_path")
-            if isinstance(latest_path, str) and latest_path.strip():
-                paper_health_baseline = Path(latest_path)
+            baseline_path = paper_health_refresh.get("baseline_path")
+            if isinstance(baseline_path, str) and baseline_path.strip():
+                # 封存見證綁定日期版基準的原始 bytes 與檔名。
+                paper_health_baseline = Path(baseline_path)
+            else:
+                paper_health_baseline = run_root / f".paper_health_unavailable_{today_key}.json"
 
     forward_binding: dict[str, Any] | None = None
     if args.bind_forward_thesis:

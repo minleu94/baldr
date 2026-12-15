@@ -941,7 +941,7 @@ def test_scheduled_wrapper_runs_daily_forward_binder_for_all_current_entries(
             pass
 
         def refresh(self, **kwargs: object) -> dict[str, object]:
-            return {"status": "passed", "latest_path": str(baseline)}
+            return {"status": "passed", "latest_path": str(baseline), "baseline_path": str(baseline)}
 
     monkeypatch.setattr(
         run_scheduled_evidence_pipeline_dry_run,
@@ -1463,8 +1463,8 @@ def test_controlled_validation_health_artifacts_are_separate_from_canonical(tmp_
         def __init__(self,**kwargs):pass
         def refresh(self,**kwargs):
             captured["health"]=kwargs
-            p=Path(kwargs["output_dir"])/"latest.json";p.parent.mkdir(parents=True);p.write_text("{}",encoding="utf-8")
-            return {"status":"passed","latest_path":str(p),"blockers":[],"warnings":[]}
+            p=Path(kwargs["output_dir"])/"baseline_20260908.json";p.parent.mkdir(parents=True);p.write_text("{}",encoding="utf-8")
+            return {"status":"passed","latest_path":str(p.with_name("latest.json")),"baseline_path":str(p),"blockers":[],"warnings":[]}
     class Market:
         def __init__(self,**kwargs):captured["market_init"]=kwargs
         def produce(self,**kwargs):
@@ -1482,6 +1482,7 @@ def test_controlled_validation_health_artifacts_are_separate_from_canonical(tmp_
     runner.main(["--data-root",str(tmp_path/"data"),"--output-root",str(canonical),"--db-path",str(tmp_path/"market.sqlite"),"--dry-run","--bind-scheduled-recommendation","--validation-decision-date","2026-09-29","--status-path",str(status),"--refresh-paper-health","--produce-position-health-sources","--evaluate-position-health-transition"])
     for item in [captured["health"],captured["market"],captured["transition"]]:
         assert Path(item["output_dir"]).is_relative_to(qa/"controlled_runs")
+    assert Path(captured["transition"]["baseline_path"]).name == "baseline_20260908.json"
     assert not (canonical/"position_health_transition").exists()
     assert captured["health"]["as_of_date"].isoformat()=="2026-09-29"
 

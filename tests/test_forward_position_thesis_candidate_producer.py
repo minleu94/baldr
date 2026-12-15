@@ -730,7 +730,10 @@ def test_explicit_future_decision_cutoff_is_rejected_before_policy_use(tmp_path:
     assert not list((tmp_path / "forward" / "2026-09-08").glob("*.json"))
 
 
-def test_entry_binder_binds_only_a_new_verified_entry_and_emits_health_handoff(tmp_path: Path) -> None:
+@pytest.mark.parametrize("identity_status", ["natural_entry_verified", "carried_verified"])
+def test_entry_binder_binds_only_a_new_verified_entry_and_emits_health_handoff(
+    tmp_path: Path, identity_status: str,
+) -> None:
     source = _write_json(tmp_path / "recommendation.json", _recommendation())
     producer = ForwardPositionThesisCandidateProducer(
         tmp_path / "forward",
@@ -743,7 +746,7 @@ def test_entry_binder_binds_only_a_new_verified_entry_and_emits_health_handoff(t
         ledger_path=tmp_path / "paper.sqlite",
         result_id="scheduled_rec_20260908_051000",
     )
-    baseline = _baseline()
+    baseline = _baseline(identity_status=identity_status)
     paper_fill = json.loads(paper_candidate.read_text(encoding="utf-8"))["fills"][0]
     identity = baseline["positions"][0]["position_identity_source"]
     identity["entry_fill_id"] = paper_fill["fill_id"]

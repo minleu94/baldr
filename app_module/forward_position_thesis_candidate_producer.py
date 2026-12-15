@@ -1754,7 +1754,8 @@ class ForwardPositionThesisCandidateProducer:
                 stock_code=stock_code,
                 warnings=(f"paper_entry_identity_{identity_status or 'unproven'}",),
             )
-        if identity_status != "natural_entry_verified":
+        # 延續部位也可驗證原入場，但仍須通過日期與原始成交證據檢查。
+        if identity_status not in {"natural_entry_verified", "carried_verified"}:
             return self._binding_result(
                 candidate=candidate,
                 candidate_hash=candidate_hash,

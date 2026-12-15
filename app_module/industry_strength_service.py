@@ -12,6 +12,7 @@ from contextlib import closing
 from dataclasses import dataclass
 from datetime import date, datetime
 from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
+import json
 from pathlib import Path
 import sqlite3
 from typing import Any, Protocol
@@ -34,6 +35,7 @@ from data_module.pit_sector_membership_reader import (
 from data_module.twse_industry_index_capture import (
     verified_industry_projection_captures,
 )
+from data_module.taiex_market_index_publication import read_taiex_market_index_evidence
 
 
 # 這份表是刻意維護的 exact mapping；不使用模糊字串猜配，避免把父層、
@@ -567,6 +569,7 @@ class IndustryStrengthService:
             "historical_pit_eligible": summary.historical_pit_eligible,
             "benchmark_name": summary.benchmark_name,
             "benchmark_source_id": summary.benchmark_source_id,
+            "benchmark_available_at": summary.benchmark_available_at,
             "benchmark_observed_date": (
                 summary.benchmark_observed_date.isoformat()
                 if summary.benchmark_observed_date
@@ -644,6 +647,7 @@ class IndustryStrengthService:
             data,
             current_source_date=current_source_date,
             pit_membership=pit_membership,
+            decision_at=decision_at,
         )
 
     def build_screening_result(
@@ -707,6 +711,45 @@ class IndustryStrengthService:
                 },
             )
 
+    def _benchmark_available_at(
+        self, effective: date, close: Decimal, decision_at: datetime | str | None,
+    ) -> str | None:
+        if not isinstance(self.provider, SQLiteIndustryStrengthDataProvider):
+            return None
+        output_root = self.provider.output_root
+        data_root = getattr(self.config, "data_root", None)
+        if output_root is None or data_root is None:
+            return None
+        try:
+            status_path = output_root / "scheduled/data_update_quick/latest_status.json"
+            status = json.loads(status_path.read_text(encoding="utf-8"))
+            descriptors = [
+                step["result"]["row_evidence"]
+                for step in status["steps"]
+                if step.get("name") == "sync_market_index_to_sqlite"
+                and step.get("status") == "passed"
+            ]
+            if len(descriptors) != 1:
+                return None
+            evidence = read_taiex_market_index_evidence(
+                output_root=output_root, data_root=Path(data_root),
+                database_path=self.provider.db_path, descriptor=descriptors[0],
+                source_date=effective.isoformat(),
+            )
+            row = evidence.row
+            if evidence.status != "attested" or row is None or row.close != close:
+                return None
+            if decision_at is not None:
+                cutoff = (
+                    datetime.fromisoformat(decision_at)
+                    if isinstance(decision_at, str) else decision_at
+                )
+                if cutoff.utcoffset() is None or datetime.fromisoformat(row.first_observed_at) > cutoff:
+                    return None
+            return row.first_observed_at
+        except (OSError, ValueError, TypeError, KeyError, AttributeError, sqlite3.Error):
+            return None
+
     def _build_from_data(
         self,
         requested: date,
@@ -714,6 +757,7 @@ class IndustryStrengthService:
         *,
         current_source_date: date | None = None,
         pit_membership: PITMembershipReadResult | None = None,
+        decision_at: datetime | str | None = None,
     ) -> IndustryStrengthSummary:
         warnings = list(data.provider_warnings)
         if pit_membership is None:
@@ -722,7 +766,6 @@ class IndustryStrengthService:
                     "industry_mapping_current_research_only",
                     "industry_mapping_historical_pit_unavailable",
                     "industry_mapping_not_for_ml_or_formal_clock",
-                    "benchmark_available_at_unrecorded",
                 )
             )
         else:
@@ -735,6 +778,7 @@ class IndustryStrengthService:
         # 將更早的一日重新標成「20 日前」。
         effective = max((item for item in market_dates if item <= requested), default=None)
         if effective is None:
+            warnings.append("benchmark_available_at_unrecorded")
             warnings.append("industry_strength_comparable_date_missing")
             return self._summary_without_rows(
                 data,
@@ -748,6 +792,11 @@ class IndustryStrengthService:
         if effective not in index_dates:
             warnings.append("industry_strength_index_effective_date_missing")
 
+        benchmark_available_at = self._benchmark_available_at(
+            effective, market_series[effective], decision_at
+        )
+        if benchmark_available_at is None:
+            warnings.append("benchmark_available_at_unrecorded")
         if pit_membership is None:
             mapping = _build_membership_mapping(data.companies)
         else:
@@ -997,7 +1046,7 @@ class IndustryStrengthService:
             ),
             "ranking_scope": "within_industry_level",
             "session_source": "sqlite.market_indices:TAIEX",
-            "benchmark_available_at_status": "not_recorded",
+            "benchmark_available_at_status": "attested" if benchmark_available_at else "not_recorded",
             "pit_history_status": (
                 "unavailable_current_research_only"
                 if pit_membership is None
@@ -1099,7 +1148,7 @@ class IndustryStrengthService:
             benchmark_name="TAIEX" if market_series else None,
             benchmark_source_id=self.benchmark_source_id,
             benchmark_observed_date=effective if market_series else None,
-            benchmark_available_at=None,
+            benchmark_available_at=benchmark_available_at,
             rows=tuple(rows),
             unmapped_industry_categories=unmapped_categories,
             unmapped_index_names=unmapped_indices,

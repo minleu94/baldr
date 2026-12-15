@@ -1,5 +1,7 @@
 # baldr 全排程唯讀稽核 Runbook
 
+產業強度的 TAIEX 可得時間取自 Quick 同資料日的列級擷取收據。讀取時重驗官方原件、CSV 與 SQLite，並比對實際計算用的收盤值。指定決策時刻時，晚於該時刻的收據維持未記錄。較舊資料日的收據不能替較新資料日背書，擷取時間也不授予歷史 PIT 資格。
+
 ### 2026-12-14 Evidence 與 Paper
 
 主機查得 Evidence dry run 與 Paper EOD 的 LastTaskResult 均為 2。Quick 20261214-31056 的 TDCC child 已保存來源，輸出中文 JSON 時 cp1252 編碼失敗。下一自然批次依序查同次 TDCC captured、Quick status、Position Health 與 Evidence exit，另核 1104 的 Forward binding。不得用隔離重驗替代正式排程收據。

@@ -23,6 +23,10 @@ from urllib.parse import unquote
 if not __package__:
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from scripts import document_external_references as external_references
+from scripts.check_financial_float_boundaries import FINANCIAL_FLOAT_BOUNDARY_FILES
+from scripts.check_look_ahead_bias import STRATEGY_FILES_TO_SCAN
+
+QUANT_PATHS = frozenset((*FINANCIAL_FLOAT_BOUNDARY_FILES, *STRATEGY_FILES_TO_SCAN))
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 ROLE_CATALOG = "docs/agents/ROLE_ROUTING.json"
@@ -124,12 +128,113 @@ def read_config(root: Path, relative: str) -> dict[str, Any]:
     return read_json(target)
 
 
+def qa_plan(root: Path, catalog: dict[str, Any], kind: str, targets: list[str],
+            gates: list[str], hints: list[str]) -> dict[str, Any]:
+    """分級只取最高風險，測試取聯集。建議項不得取代原有驗收。"""
+    paths = sorted(set(targets))
+    levels = {kind: catalog["risk_floor"][kind]}
+    required = list(gates)
+    reviews: list[str] = []
+    tests: list[str] = []
+    profiles = []
+    mapped = set()
+    for name, (patterns, candidates) in catalog["qa_profiles"].items():
+        hits = {p for p in paths if match_paths([p], patterns)}
+        if hits:
+            mapped.update(hits)
+            profiles.append(name)
+            tests.extend(candidates)
+
+    code = [p for p in paths if not p.lower().endswith((".md", ".rst"))]
+    if paths:
+        levels["changed"] = 2 if code else 1
+        required.append("document_coverage")
+    if any(p.lower().endswith(".py") for p in paths):
+        required.append("py_compile")
+    if "mandatory_ui_regression" in gates:
+        required.extend(["tests/test_ui_qt_update_view_workbench.py", "scripts/qa_validate_update_tab.py", "mypy"])
+    if "lookahead" in gates:
+        levels["financial"] = 4
+        required.append("scripts/quant_guard_linter.py")
+        reviews.append("decision_time_and_precision")
+        tests.extend(["tests/test_financial_float_boundary_checker.py", "tests/test_governance_tools.py"])
+    if match_paths(paths, catalog["architecture_paths"]):
+        levels["contract"] = 4
+    if match_paths(paths, catalog["shared_paths"]):
+        levels["shared"] = 3
+    if len({Path(p).parts[0] for p in code if Path(p).parts}) > 1 or len(profiles) > 1:
+        levels["integration"] = 3
+    if (kind in {"query", "data_audit"} and paths) or (kind == "documentation" and code):
+        levels["kind_conflict"] = 3
+        reviews.append("confirm_scope")
+    if "single_writer" in gates:
+        levels["owner_migration"] = 5
+    if any(h in {"cleanup", "data_write", "release"} and h != kind for h in hints):
+        levels["sensitive_hint"] = 5
+        reviews.append("confirm_intent")
+
+    # 無專項設定的程式沿功能地圖推薦候選，未匹配的檔案逐一列出。
+    direct = set(tests)
+    remaining = set(code) - mapped
+    features = feature_impacts(root, sorted(remaining)) if remaining else []
+    for feature in features:
+        mapped.update(p for p in remaining if match_paths([p], feature["change_patterns"]))
+        tests.extend(feature["tests"])
+    unknown = sorted(remaining - mapped)
+    if unknown or (not paths and kind in {"implementation", "ui"}):
+        levels["unresolved"] = 3
+        reviews.append("resolve_impact")
+    level = max(levels.values())
+    if level >= 3:
+        reviews.append("integration_scope")
+    if level >= 4:
+        reviews.append("specialist_review")
+    if level == 5:
+        reviews.append("authorization_and_recovery")
+    if not paths and kind in {"query", "data_audit"}:
+        reviews.append("read_only_evidence")
+    if kind == "bootstrap":
+        reviews.append("bootstrap_plan")
+    if kind == "data_write":
+        reviews.append("data_integrity")
+    if kind == "release":
+        reviews.append("release_acceptance")
+    if kind == "cleanup":
+        reviews.append("dependency_inventory")
+    # 保留原清單，另列優先批次。直接引用與名稱相似度僅用於排序。
+    from scripts.agent_governance import imports_changed
+
+    candidates = list(dict.fromkeys(tests))
+    terms = {word for path in code for word in Path(path).stem.split("_") if len(word) > 2}
+    modules = {p[:-3].replace("/", ".") for p in code if p.endswith(".py")}
+    imports = {t for t in candidates if t not in direct and imports_changed(root, t, modules)}
+
+    def priority(test: str) -> tuple[int, int, int]:
+        rank = 0 if test in required or test in paths else 1 if test in direct else 2
+        return rank, int(test not in imports), -len(terms.intersection(Path(test).stem.split("_")))
+
+    ordered = sorted(candidates, key=priority)
+    first = max(5, sum(priority(t)[0] < 2 for t in ordered))
+    return {
+        "risk_level": f"R{level}", "risk_factors": levels,
+        "qa_plan": {
+            "mode": "shadow", "profiles": profiles, "required": required,
+            "recommended_tests": candidates, "review": reviews,
+            "first_batch": ordered[:first], "follow_up": ordered[first:],
+            "direct_imports": sorted(imports),
+            "unmapped_paths": unknown, "features": [f["id"] for f in features],
+        },
+    }
+
+
 def route(root: Path, *, kind: str | None = None, request: str = "", changed: list[str] | None = None) -> dict[str, Any]:
     explicit_kind = kind is not None
     catalog = read_config(root, ROLE_CATALOG)
     paths = [(value.replace("\\", "/")) for value in (changed or [])]
+    # 保留原始修改路徑，也檢查正規化與解析後的目標，避免別名漏判。
+    targets = list(paths)
     for path in paths:
-        confined(root, path)
+        targets.extend((Path(path).as_posix(), confined(root, path).relative_to(root.resolve()).as_posix()))
     hints = [name for name, terms in catalog["request_hints"].items() if any(term in request.casefold() for term in terms)]
     # 自然語言只做候選辨識，混合意圖由總負責者明示分類。
     if kind is None:
@@ -143,13 +248,20 @@ def route(root: Path, *, kind: str | None = None, request: str = "", changed: li
     gates: list[str] = []
     risk = rule["risk"]
     mutating = kind in catalog["mutating_kinds"]
-    if mutating and match_paths(paths, catalog["financial_paths"]):
+    # changed 是修改範圍，唯讀來源應放在 inspection_scope。kind 不得遮蔽實際變更。
+    financial = match_paths(targets, catalog["financial_paths"]) or any(
+        path.casefold() in QUANT_PATHS for path in targets
+    )
+    ui = kind == "ui" or match_paths(targets, catalog["ui_paths"])
+    if financial or ui:
+        roles = list(dict.fromkeys([*roles, "testing_qa", "documentation"]))
+    if financial:
         roles = list(dict.fromkeys([*roles, "tech_lead", "data_audit"]))
         gates.extend(["lookahead", "decimal_or_integer", "source_qualification"])
         risk = "high"
-    if mutating and match_paths(paths, catalog["architecture_paths"]):
+    if mutating and match_paths(targets, catalog["architecture_paths"]):
         roles = list(dict.fromkeys([*roles, "tech_lead"]))
-    if mutating and (kind == "ui" or match_paths(paths, catalog["ui_paths"])):
+    if ui:
         gates.append("mandatory_ui_regression")
     if kind == "bootstrap" and any(term in request.casefold() for term in ["移機", "搬機", "換電腦", "owner-migration"]):
         roles = list(dict.fromkeys([*roles, "data_audit"]))
@@ -158,6 +270,7 @@ def route(root: Path, *, kind: str | None = None, request: str = "", changed: li
         "status": "classified", "kind": kind, "primary_role": rule["primary"],
         "required_roles": roles, "guides": [catalog["roles"][role] for role in roles],
         "risk": risk, "gates": gates, "changed_paths": paths,
+        **qa_plan(root, catalog, kind, targets, gates, hints),
         "classification_source": "explicit_kind" if explicit_kind else "request_hint",
         "execution": "角色履職建議；獨立 Agent 必須另經可用平台調用並記錄，不由本工具啟動。",
     }
@@ -196,6 +309,9 @@ def init_task(root: Path, *, task_id: str, kind: str, owner: str, paths: list[st
         "verification": [], "remaining": [], "safe_resume_point": "",
     }
     # O_EXCL 保證同一 task ID 的重跑不覆寫既有 owner 或進度。
+    if baseline and (root / ".git").exists():
+        from scripts.agent_governance import snapshot
+        record["git_baseline"] = snapshot(root)
     with target.open("x", encoding="utf-8") as handle:
         json.dump(record, handle, ensure_ascii=False, indent=2)
         handle.write("\n")
@@ -311,7 +427,22 @@ def check_task(root: Path, task: dict[str, Any]) -> list[str]:
     for path in required_documents(root, paths):
         if path not in coverage:
             errors.append(f"漏列必要文件：{path}")
+    aliases = {"pass": "passed", "fail": "failed", "not_required": "not_applicable"}
+    results = [{**item, "status": aliases.get(item.get("status"), item.get("status"))}
+               for item in task.get("verification", [])]
+    for result in results:
+        if result.get("status") not in {"pending", "running", "passed", "failed", "blocked", "not_run", "not_applicable"}:
+            errors.append(f"未知驗證狀態：{result.get('name', 'unknown')}")
     if task.get("status") == "done":
+        recorded = task.get("routing", {})
+        if "first_batch" not in recorded.get("qa_plan", {}) and "qa_plan" in expected:
+            for key in ("first_batch", "follow_up", "direct_imports"):
+                expected["qa_plan"].pop(key, None)
+        if ("qa_plan" in recorded or "risk_level" in recorded) and any(
+            recorded.get(key) != expected.get(key)
+            for key in ("risk_level", "qa_plan", "risk_factors", "changed_paths", "gates")
+        ):
+            errors.append("任務範圍或 QA 分流已變更，請重新核對 routing")
         patterns = [pattern for feature in read_config(root, FEATURE_MAP)["features"] for pattern in feature["change_patterns"]]
         decisions = {item.get("path"): item for item in task.get("impact_decisions", [])}
         for path in paths:
@@ -327,15 +458,14 @@ def check_task(root: Path, task: dict[str, Any]) -> list[str]:
                 errors.append(f"文件同步未完成：{path}")
         if task.get("remaining"):
             errors.append("仍有未完成事項，不能標 done")
-        results = task.get("verification", [])
         if not results:
             errors.append("交付缺驗證紀錄")
         for result in results:
-            if result.get("status") not in {"passed", "not_required"}:
+            if result.get("status") not in {"passed", "not_applicable"}:
                 errors.append(f"驗證未通過：{result.get('name', 'unknown')}")
             if result.get("status") == "passed" and not result.get("evidence"):
                 errors.append("驗證通過卻缺證據位置")
-            if result.get("status") == "not_required" and not result.get("reason"):
+            if result.get("status") == "not_applicable" and not str(result.get("reason") or "").strip():
                 errors.append("免驗證未附理由")
             evidence = result.get("evidence")
             if evidence:
@@ -351,10 +481,16 @@ def check_task(root: Path, task: dict[str, Any]) -> list[str]:
                     evidence_path = confined(root, normalized_evidence)
                 if not evidence_path.is_file():
                     errors.append(f"驗證證據缺件：{evidence}")
+                elif result.get("format") == "bounded":
+                    from scripts.agent_governance import verify_receipt
+                    verify_receipt(root, task["task_id"], result)
         required_gates = set(expected.get("gates", []))
-        represented = {result.get("name") for result in results}
-        for gate in sorted(required_gates - represented):
-            errors.append(f"必要風險／UI驗證未列：{gate}")
+        for gate in sorted(required_gates):
+            matches = [result for result in results if result.get("name") == gate]
+            if not matches:
+                errors.append(f"必要風險／UI驗證未列：{gate}")
+            elif len(matches) != 1 or matches[0].get("status") != "passed":
+                errors.append(f"必要驗證須有唯一通過紀錄，不可豁免：{gate}")
         if "testing_qa" in expected.get("required_roles", []) and not any(result.get("category") == "qa" for result in results):
             errors.append("必要 QA 缺驗證紀錄；以 category=qa 指明實際結果或不適用理由")
     return errors
@@ -379,6 +515,15 @@ def check(root: Path, *, paths: list[str] | None = None, task_path: str | None =
     catalog = read_config(root, ROLE_CATALOG)
     if catalog.get("schema_version") != "baldr-role-routing.v1":
         errors.append("路由 schema_version 不符")
+    floors = catalog["risk_floor"]
+    if set(floors) != set(catalog["kinds"]) or any(type(n) is not int or n not in range(6) for n in floors.values()):
+        errors.append("風險分級缺少類別或超出 R0–R5")
+    for name, (patterns, candidates) in catalog["qa_profiles"].items():
+        if not patterns or not candidates:
+            errors.append(f"QA 路由缺對應路徑或測試：{name}")
+        for path in candidates:
+            if not path.startswith("tests/") or not confined(root, path).is_file():
+                errors.append(f"QA 測試缺件：{name} {path}")
     for role, guide in catalog["roles"].items():
         if not confined(root, guide).is_file():
             errors.append(f"角色文件缺件：{role} {guide}")
@@ -602,6 +747,8 @@ def main(argv: list[str] | None = None) -> int:
     init_parser.add_argument("--kind", required=True)
     init_parser.add_argument("--request", default="")
     init_parser.add_argument("--changed-file", action="append", default=[])
+    health_parser = commands.add_parser("health", help="唯讀核對治理入口、風險、任務範圍與受控 QA 收據")
+    health_parser.add_argument("--task")
     check_parser = commands.add_parser("check")
     check_parser.add_argument("--task")
     check_parser.add_argument("--path", action="append")
@@ -634,7 +781,11 @@ def main(argv: list[str] | None = None) -> int:
             if not __package__:
                 sys.path.insert(0, str(REPO_ROOT))
             from scripts import document_context
-        if args.command == "route":
+        if args.command == "health":
+            from scripts.agent_governance import health
+            result = health(root, args.task)
+            passed = result["passed"]
+        elif args.command == "route":
             result = route(root, kind=args.kind, request=args.request, changed=args.changed_file)
             passed = result["status"] == "classified"
         elif args.command == "init-task":

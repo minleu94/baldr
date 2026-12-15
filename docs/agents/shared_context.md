@@ -4,7 +4,7 @@
 
 ## 工作邊界與資料保護
 
-- 使用繁體中文回覆與更新文件；新增程式註解也使用繁體中文。只在使用者授權的範圍內工作，不自行擴張功能、資料、清理或發布範圍。
+- 保護憑證與敏感資訊，對外傳送或發布需明確授權。使用繁體中文回覆與更新文件；新增程式註解也使用繁體中文。只在使用者授權的範圍內工作，不自行擴張功能、資料、清理或發布範圍。
 - 不覆寫、revert、刪除或清理使用者或其他 Agent 留下的未提交變更。先辨認工作目錄、HEAD 與 dirty tree；只整合本任務成果。
 - 不得刪除、覆寫、重建或破壞正式資料根目錄內的原始／每日資料。位置由 `data_module/config.py` 的 `TWStockConfig` 決定，預設 `F:/Min/Python/Project/FA_Data`，可由 `DATA_ROOT` 覆蓋。資料審計預設唯讀；任何寫入、migration、backfill 或重建都必須有明確授權與精確範圍。repo 的大型 `output`、`dist`、`.t` 經 junction 存於 `F:/Min/Python/Project/BaldrStorage`。
 - 不確定資料所有權、現行產品事實或操作影響時，先查對應 Scoped SSOT 和證據；無法裁決時標示需要確認，不猜測現況。
@@ -13,7 +13,7 @@
 ## 量化精度與時間安全
 
 - 策略、回測、推薦、篩選、資金、倉位、風控、交易成本、滑價、績效與風險指標等核心計算，嚴禁新增裸 `float` 計算。使用 `Decimal`、整數分／股／基點／萬分點或明確定義的量化格式。第三方套件、資料轉換與圖表所需浮點數必須留在隔離的分析或展示邊界，不得回流策略決策。
-- 實作或修改策略、回測、推薦、篩選、績效或 benchmark 邏輯前，先做 Look-ahead bias 自查。訊號日期、特徵窗口、標準化樣本、排序與篩選 universe、停損停利、benchmark 對齊、交易價格與持倉更新只能使用決策當下可取得的資料；月營收、估值等 PIT 資料需滿足 `available_date <= decision_date`。
+- 實作或修改策略、回測、推薦、篩選、績效或 benchmark 邏輯前，先做 Look-ahead bias 自查。訊號日期、特徵窗口、標準化樣本、排序與篩選 universe、停損停利、benchmark 對齊、交易價格與持倉更新只能使用決策當下可取得的資料；月營收、估值等 PIT 資料須滿足 `available_date <= decision_date`。同日仍須證明該版本在決策時已可得，遵守更嚴格的 T-1 或成交契約。涉及金融決策或其依賴時讀[量化防線](skills/quant_defense_guard.md)。
 - 無法證明資料時間可得性或精度符合要求時，停止該部分工作並明確記錄阻塞點。
 - 台股 `日期` 可能是數字型 `YYYYMMDD`；Recommendation replay／Portfolio backtest 必須使用共用 `parse_stock_dates()` 或明確格式，不能裸用 `pd.to_datetime(series)` 造成 1970 epoch 誤判。歷史 replay 保留 candidate limit／prefilter，回歸點位不足或 x 退化時安全跳過。
 
@@ -41,13 +41,13 @@
 
 ## 任務狀態與並行所有權
 
-- 多階段、需恢復或需交接的任務使用 `output/tasks/<task_id>/task.json`；由 `scripts/document_control.py init-task` 建立，命令與欄位契約以該工具和 `docs/agents/shared_state/README.md` 為準。
+- 任務持久化依[狀態與遷移](shared_state/README.md)判定，唯讀優先。
 - `task.json` 是被忽略的本機協作狀態，不是產品狀態或領域 SSOT。每個 task ID 由單一 root／task owner 負責更新；並行協作者回報給 owner，不同 task 不共寫同一檔案。
 - 現有 `docs/agents/shared_state/active_task.yaml`、`handoff_log.md` 與 resume prompt 是既有 singleton／交接資產；不得自動搬移、覆寫、追加或刪除。它們與新 task JSON 可並存；若需遷移，必須由其現有 owner 明確處理並保留原件。
 
 ## 權威與更新
 
-- 目前狀態看 `docs/00_core/PROJECT_SNAPSHOT.md`；產品方向看 `PRODUCT_ROADMAP_POST_REFACTOR.md`；工程順序看 `ROADMAP_6M_ENGINEERING.md`；長期成熟度看 `VERSION_ROADMAP_V2_1_TO_V4_0.md`；現行架構看 `docs/01_architecture/system_architecture.md`；目標設計看 `target_architecture_2026_09_22/FINAL_TARGET_ARCHITECTURE.md`；操作看 `docs/07_guides/APPLICATION_MANUAL.md`；外部候選研究看 `EXTERNAL_REFERENCE_VERSION_BLUEPRINT.md`；舊工作承接看 `LEGACY_ROADMAP_CARRYOVER.md`。`DEVELOPMENT_ROADMAP.md` 與 `DOCUMENTATION_INDEX.md` 是導覽，不取代主題權威。
+- 目前狀態看 `docs/00_core/PROJECT_SNAPSHOT.md`；產品方向看 `PRODUCT_ROADMAP_POST_REFACTOR.md`；工程順序看 `ROADMAP_6M_ENGINEERING.md`；長期成熟度看 `VERSION_ROADMAP_V2_1_TO_V4_0.md`；現行架構看 `docs/01_architecture/system_architecture.md`；目標背景看 `docs/01_architecture/target_system_architecture.md`；目標設計看 `target_architecture_2026_09_22/FINAL_TARGET_ARCHITECTURE.md`；操作看 `docs/07_guides/APPLICATION_MANUAL.md`；外部候選研究看 `EXTERNAL_REFERENCE_VERSION_BLUEPRINT.md`；舊工作承接看 `LEGACY_ROADMAP_CARRYOVER.md`。`DEVELOPMENT_ROADMAP.md` 與 `DOCUMENTATION_INDEX.md` 是導覽，不取代主題權威。
 - 新增、移動或歸檔文件時更新適當領域 README／主題索引，中央 Index 僅在主要入口或權威邊界改變時更新。歷史或日期化文件不得覆蓋現況權威。
 
 ## 更新記錄

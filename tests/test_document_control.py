@@ -50,6 +50,9 @@ def _seed_document_repo(tmp_path: Path) -> Path:
 
     for role_path in routing["roles"].values():
         _write_text(root, role_path)
+    for _, candidates in routing["qa_profiles"].values():
+        for candidate in candidates:
+            _write_text(root, candidate)
 
     references: dict[str, set[str]] = {}
     for feature in feature_map["features"]:
@@ -215,6 +218,90 @@ def _check_task(root: Path, task: dict[str, Any]) -> dict[str, Any]:
     return document_control.check(root, paths=[], task_path="output/tasks/workbench-change/task.json")
 
 
+@pytest.mark.parametrize(("kind", "paths", "level"), [
+    ("query", [], "R0"),
+    ("data_audit", [], "R0"),
+    ("documentation", ["README.md"], "R1"),
+    ("ui", ["ui_qt/views/workbench_view.py"], "R2"),
+    ("implementation", ["ui_qt/widgets/new_control.py"], "R3"),
+    ("implementation", ["unknown/new.py"], "R3"),
+    ("implementation", [], "R3"),
+    ("query", ["ui_qt/views/workbench_view.py"], "R3"),
+    ("architecture", ["data_module/config.py"], "R4"),
+    ("ui", ["ui_qt/views/backtest/vcp_execution_source.py"], "R4"),
+    ("data_write", [], "R5"),
+    ("cleanup", [], "R5"),
+    ("release", [], "R5"),
+])
+def test_risk_floor_and_escalation(kind: str, paths: list[str], level: str) -> None:
+    result = document_control.route(REPO_ROOT, kind=kind, changed=paths)
+    assert result["risk_level"] == level
+    plan = result["qa_plan"]
+    assert plan["mode"] == "shadow"
+    assert set(result["gates"]) <= set(plan["required"])
+    if level == "R5":
+        assert "authorization_and_recovery" in plan["review"]
+    if level == "R0":
+        assert plan["required"] == plan["recommended_tests"] == []
+    if paths == ["unknown/new.py"]:
+        assert plan["unmapped_paths"] == paths
+        assert "resolve_impact" in plan["review"]
+
+
+def test_shadow_plan_combines_pages_and_preserves_all_ui_checks() -> None:
+    paths = ["ui_qt/views/workbench_view.py", "ui_qt/views/portfolio_view.py", "app_module/vcp_rule_card.py"]
+    result = document_control.route(REPO_ROOT, kind="implementation", changed=paths + paths)
+    assert result["risk_level"] == "R4"
+    plan = result["qa_plan"]
+    assert set(plan["profiles"]) == {"portfolio", "workbench", "vcp"}
+    assert {"tests/test_ui_qt_workbench_view.py", "tests/test_ui_qt_portfolio_view.py"} <= set(plan["recommended_tests"])
+    assert len(plan["recommended_tests"]) == len(set(plan["recommended_tests"]))
+    assert {"tests/test_ui_qt_update_view_workbench.py", "scripts/qa_validate_update_tab.py",
+            "mypy", "py_compile", "scripts/quant_guard_linter.py"} <= set(plan["required"])
+
+
+def test_shadow_plan_preserves_migration_and_flags_sensitive_hints() -> None:
+    result = document_control.route(REPO_ROOT, kind="bootstrap", request="移機")
+    assert result["risk_level"] == "R5"
+    assert "single_writer" in result["qa_plan"]["required"]
+    query = document_control.route(REPO_ROOT, kind="query", request="評估刪除")
+    assert "confirm_intent" in query["qa_plan"]["review"]
+    assert query["primary_role"] == "tech_lead"
+
+
+def test_feature_fallback_and_profile_file_check(tmp_path: Path) -> None:
+    root = _seed_document_repo(tmp_path)
+    plan = document_control.route(root, kind="implementation", changed=["scripts/document_context.py"])["qa_plan"]
+    assert "tests/test_document_context.py" in plan["recommended_tests"]
+    config = _read_json(root / ROUTING_PATH)
+    config["qa_profiles"]["workbench"][1].append("tests/missing_example.py")
+    _write_json(root / ROUTING_PATH, config)
+    assert any("missing_example.py" in error for error in document_control.check(root, paths=[])["errors"])
+
+
+def test_task_rechecks_shadow_routing_and_accepts_legacy_status_without_rewriting(tmp_path: Path) -> None:
+    root = _seed_document_repo(tmp_path)
+    task = _valid_done_ui_task(root)
+    task["routing"] = document_control.route(root, kind="ui", changed=task["scope_files"])
+    task["verification"][0]["status"] = "pass"
+    task["verification"].append({"name": "optional", "status": "not_applicable", "reason": "未涉及"})
+    assert document_control.check_task(root, task) == []
+    assert task["verification"][0]["status"] == "pass"
+    task["routing"]["risk_level"] = "R0"
+    assert any("重新核對" in error for error in document_control.check_task(root, task))
+
+
+@pytest.mark.parametrize("status", ["pending", "running", "failed", "fail", "blocked", "not_run", "not_applicable"])
+def test_unfinished_or_waived_gate_cannot_complete(tmp_path: Path, status: str) -> None:
+    root = _seed_document_repo(tmp_path)
+    task = _valid_done_ui_task(root)
+    task["verification"][0].update(status=status, reason="未完成")
+    task["status"] = "verification"
+    assert document_control.check_task(root, task) == []
+    task["status"] = "done"
+    assert any("不可豁免" in error for error in document_control.check_task(root, task))
+
+
 def test_route_selects_ui_roles_and_requires_ui_regression(tmp_path: Path) -> None:
     root = _seed_document_repo(tmp_path)
 
@@ -267,6 +354,23 @@ def test_route_promotes_financial_implementation_to_high_risk_review(tmp_path: P
     assert {"testing_qa", "documentation", "tech_lead", "data_audit"} <= set(result["required_roles"])
     assert result["risk"] == "high"
     assert {"lookahead", "decimal_or_integer", "source_qualification"} <= set(result["gates"])
+
+
+@pytest.mark.parametrize("path", sorted(document_control.QUANT_PATHS))
+def test_route_covers_each_quant_target(path: str) -> None:
+    result = document_control.route(REPO_ROOT, kind="implementation", changed=[path])
+    assert result["risk"] == "high"
+    assert {"tech_lead", "data_audit", "testing_qa", "documentation"} <= set(result["required_roles"])
+    assert {"lookahead", "decimal_or_integer", "source_qualification"} <= set(result["gates"])
+
+
+@pytest.mark.parametrize("kind", ["documentation", "query", "architecture", "release"])
+def test_changed_vcp_keeps_both_gates_even_with_wrong_kind(kind: str) -> None:
+    result = document_control.route(
+        REPO_ROOT, kind=kind, changed=[r".\ui_qt\views\backtest\vcp_execution_source.py"]
+    )
+    assert {"mandatory_ui_regression", "lookahead"} <= set(result["gates"])
+    assert document_control.route(REPO_ROOT, kind=kind)["gates"] == []
 
 
 def test_route_selects_architecture_role_and_documentation_review(tmp_path: Path) -> None:
@@ -385,12 +489,21 @@ def test_init_task_uses_distinct_paths_and_does_not_overwrite_same_id(tmp_path: 
     assert second["record"]["task_id"] == "workbench-two"
 
 
+def _directory_link(link: Path, target: Path) -> None:
+    try:
+        link.symlink_to(target, target_is_directory=True)
+    except OSError as exc:
+        if os.name != "nt" or exc.winerror != 1314:
+            raise
+        # Windows 未授予 symlink 權限時，以和正式 output 相同的目錄 junction 驗證。
+        import _winapi
+        _winapi.CreateJunction(str(target), str(link))
+    assert link.resolve() == target.resolve()
+
+
 def _link_output_to_storage(root: Path, storage: Path) -> None:
     storage.mkdir(parents=True, exist_ok=True)
-    try:
-        (root / "output").symlink_to(storage, target_is_directory=True)
-    except OSError as exc:
-        pytest.skip(f"此環境不能建立 output junction 模擬：{exc}")
+    _directory_link(root / "output", storage)
 
 
 def test_task_state_and_own_evidence_work_through_output_junction(tmp_path: Path) -> None:
@@ -442,10 +555,7 @@ def test_task_paths_reject_dotdot_and_child_symlink_escape(tmp_path: Path) -> No
     outside.mkdir()
     task_parent = storage / "tasks"
     task_parent.mkdir(parents=True)
-    try:
-        (task_parent / "workbench-escape").symlink_to(outside, target_is_directory=True)
-    except OSError as exc:
-        pytest.skip(f"此環境不能建立 task 子層 symlink 模擬：{exc}")
+    _directory_link(task_parent / "workbench-escape", outside)
     with pytest.raises(ValueError, match="子層不接受"):
         document_control.init_task(
             root,
@@ -475,19 +585,26 @@ def test_task_evidence_rejects_symlink_below_its_task_directory(tmp_path: Path) 
     root = _seed_document_repo(tmp_path)
     storage = tmp_path / "baldr-storage" / "repo-output"
     _link_output_to_storage(root, storage)
-    outside = tmp_path / "outside-evidence.json"
+    outside_dir = tmp_path / "outside"
+    outside_dir.mkdir()
+    outside = outside_dir / "outside-evidence.json"
     outside.write_text('{"result":"passed"}\n', encoding="utf-8")
     task_evidence = storage / "tasks/workbench-change/evidence"
     task_evidence.mkdir(parents=True)
+    relative = "external.json"
     try:
         (task_evidence / "external.json").symlink_to(outside)
     except OSError as exc:
-        pytest.skip(f"此環境不能建立 evidence symlink 模擬：{exc}")
+        if os.name != "nt" or exc.winerror != 1314:
+            raise
+        _directory_link(task_evidence / "external", outside_dir)
+        relative = "external/outside-evidence.json"
+    assert (task_evidence / relative).resolve() == outside.resolve()
 
     with pytest.raises(ValueError, match="子層不接受"):
         document_control._task_storage_path(
             root,
-            "output/tasks/workbench-change/evidence/external.json",
+            f"output/tasks/workbench-change/evidence/{relative}",
             task_id="workbench-change",
             evidence=True,
         )
@@ -567,6 +684,19 @@ def test_check_rejects_done_task_with_not_run_qa(tmp_path: Path) -> None:
 
     assert result["passed"] is False
     assert result["errors"]
+
+
+def test_required_gate_cannot_be_waived_or_duplicated(tmp_path: Path) -> None:
+    root = _seed_document_repo(tmp_path)
+    task = _valid_done_ui_task(root)
+    checks = task["verification"]
+    checks.append({"name": "optional", "status": "not_required", "reason": "無此功能"})
+    assert document_control.check_task(root, task) == []
+    checks[1]["name"] = checks[0]["name"]
+    assert any("不可豁免" in error for error in document_control.check_task(root, task))
+    checks.pop(0)
+    checks[0]["category"] = "qa"
+    assert any("不可豁免" in error for error in document_control.check_task(root, task))
 
 
 def test_check_rejects_passed_qa_without_evidence(tmp_path: Path) -> None:
@@ -682,7 +812,8 @@ def test_bootstrap_plan_accepts_owner_migration_with_complete_canonical_windows_
 
     result = document_control.bootstrap_plan(root, manifest)
 
-    assert len(expected_tasks) == 21
+    assert len(expected_tasks) == len(expected_names) == 25
+    assert expected_names == set(wrappers)
     assert actual_names == expected_names
     assert result["ready_for_configuration_review"] is True
     assert result["windows_catalog_size"] == len(expected_names)

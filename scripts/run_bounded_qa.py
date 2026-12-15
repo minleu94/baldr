@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import argparse
 import ctypes
+import hashlib
 from datetime import datetime, timezone
 import json
 import msvcrt
@@ -340,6 +341,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         description="共用受控 Windows Job Object 的 Python 驗證執行器"
     )
+    parser.add_argument("--task-id", help="將收據綁定本任務的 HEAD、檔案雜湊和原始 log")
     parser.add_argument(
         "--output-dir",
         default=os.environ.get("BALDR_QA_OUTPUT_ROOT"),
@@ -397,7 +399,15 @@ def main(argv: list[str] | None = None) -> int:
         out_dir = PROJECT_ROOT / "output" / "qa" / f"bounded_qa_{stamp}"
     else:
         out_dir = Path(out_dir_raw)
-    out_dir.mkdir(parents=True, exist_ok=True)
+    if args.task_id:
+        from scripts import agent_governance as governance
+        from scripts import document_control as dc
+        relative = out_dir.absolute().relative_to(PROJECT_ROOT).as_posix()
+        dc._task_storage_path(PROJECT_ROOT, relative, task_id=args.task_id, evidence=True)
+        if out_dir.exists():
+            raise ValueError("綁定收據必須使用新的 evidence 子目錄")
+    else:
+        out_dir.mkdir(parents=True, exist_ok=True)
 
     python_exe = os.environ.get(
         "BALDR_QA_PYTHON", str(PROJECT_ROOT / ".venv" / "Scripts" / "python.exe")
@@ -429,6 +439,10 @@ def main(argv: list[str] | None = None) -> int:
         lock_path = lock_base / "technical_analysis_owned_python_validation.lock"
     lock_path.parent.mkdir(parents=True, exist_ok=True)
 
+    if args.task_id:
+        names = [name for name, _, _ in commands]
+        if len(set(names)) != len(names) or not all(dc.TASK_ID_PATTERN.fullmatch(n) for n in names):
+            raise ValueError("受控案例須使用唯一且安全的名稱")
     results: list[dict[str, Any]] = []
     with lock_path.open("a+b") as lock:
         if lock.seek(0, os.SEEK_END) == 0:
@@ -437,6 +451,9 @@ def main(argv: list[str] | None = None) -> int:
         lock.seek(0)
         msvcrt.locking(lock.fileno(), msvcrt.LK_NBLCK, 1)
         try:
+            if args.task_id:
+                before = governance.binding(PROJECT_ROOT, args.task_id)
+                out_dir.mkdir(parents=True, exist_ok=False)
             for name, cmd_args, timeout in commands:
                 result = _run_case(
                     python_exe=python_exe,
@@ -471,6 +488,11 @@ def main(argv: list[str] | None = None) -> int:
         },
         "results": results,
     }
+    if args.task_id:
+        after = governance.binding(PROJECT_ROOT, args.task_id)
+        summary.update(source_before=before, source_after=after)
+        for result in results:
+            result["log_sha256"] = hashlib.sha256(Path(result["log_path"]).read_bytes()).hexdigest()
     (out_dir / "summary.json").write_text(
         json.dumps(summary, ensure_ascii=False, indent=2), encoding="utf-8"
     )
@@ -489,7 +511,7 @@ def main(argv: list[str] | None = None) -> int:
     ]
     print("SUMMARY=" + json.dumps(brief, ensure_ascii=False), flush=True)
     all_passed = bool(results) and all(r.get("status") == "pass" for r in results)
-    return 0 if all_passed else 1
+    return 0 if all_passed and (not args.task_id or before == after) else 1
 
 
 if __name__ == "__main__":

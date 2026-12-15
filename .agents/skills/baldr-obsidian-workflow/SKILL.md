@@ -36,19 +36,7 @@ obsidian backlinks path="docs/00_core/PRODUCT_ROADMAP_POST_REFACTOR.md" verbose 
 
 ## baldr 問題導覽
 
-| 使用者想知道 | 優先閱讀 |
-|---|---|
-| 這個專案是什麼、如何開始 | `README.md`、`PROJECT_NAVIGATION.md` |
-| 產品要達成什麼、產品能力與 Gate | `docs/00_core/PRODUCT_ROADMAP_POST_REFACTOR.md` |
-| 目前進度、當前風險與優先事項 | `docs/00_core/PROJECT_SNAPSHOT.md`；重要結論再核對其具名來源 |
-| 近期工程順序 | `docs/00_core/ROADMAP_6M_ENGINEERING.md` |
-| 現行系統怎麼運作 | `docs/01_architecture/system_architecture.md` 與 `docs/01_architecture/current/` 分冊 |
-| 希望系統最後長什麼樣 | `docs/01_architecture/target_system_architecture.md` 與 `docs/01_architecture/target_architecture_2026_09_22/FINAL_TARGET_ARCHITECTURE.md` |
-| 操作某個功能 | `docs/07_guides/APPLICATION_MANUAL.md` 與 `docs/07_guides/manuals/` 對應分冊 |
-| 應該找哪份文件 | `docs/00_core/DOCUMENTATION_INDEX.md` |
-| Agent 如何選角色與遵守規則 | `docs/agents/skills_registry.md`、`docs/agents/shared_context.md` |
-
-回答時用短清單說明「先看哪幾份、各自回答什麼、下一個適合查哪裡」，並附上 repository 相對路徑。若現況文件、歷史紀錄與目標設計互相不同，清楚標出它們的責任，不把舊紀錄當成現在狀態。
+從[快速導航](../../../AGENT_CONTEXT.md)按題目查閱[領域權威](../../../docs/agents/shared_context.md#權威與更新)。回覆附相對路徑，區分現況、目標與歷史。圖譜只提供線索。
 
 ## 命令使用邊界
 

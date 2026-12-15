@@ -168,7 +168,9 @@ def test_check_exposes_registered_reference_classification(tmp_path: Path) -> No
     _junction(root / "output/qa/history", target)
     (root / "docs/agents").mkdir()
     (root / "docs/00_core").mkdir()
-    (root / dc.ROLE_CATALOG).write_text(json.dumps({"schema_version": "baldr-role-routing.v1", "roles": {}, "kinds": {}}), encoding="utf-8")
+    catalog = {"schema_version": "baldr-role-routing.v1", "roles": {}, "kinds": {},
+               "risk_floor": {}, "qa_profiles": {}}
+    (root / dc.ROLE_CATALOG).write_text(json.dumps(catalog), encoding="utf-8")
     (root / dc.FEATURE_MAP).write_text(json.dumps({"features": []}), encoding="utf-8")
     result = dc.check(root, paths=["docs/source.md"])
     assert result["passed"] is True

@@ -2109,12 +2109,16 @@
       ],
       "code": [
         "scripts/document_control.py",
+        "scripts/agent_governance.py",
+        "scripts/run_bounded_qa.py",
         "scripts/auto_state_sync.py",
         "scripts/document_context.py",
         "scripts/document_external_references.py"
       ],
       "tests": [
         "tests/test_document_control.py",
+        "tests/test_agent_governance.py",
+        "tests/test_run_bounded_qa.py",
         "tests/test_auto_state_task_json.py",
         "tests/test_document_context.py",
         "tests/test_document_external_references.py"
@@ -2147,6 +2151,10 @@
         "docs/00_core/PRODUCT_CHANGE_WORKFLOW.md",
         "docs/00_core/README.md",
         "scripts/document_control.py",
+        "scripts/agent_governance.py",
+        "scripts/run_bounded_qa.py",
+        "tests/test_agent_governance.py",
+        "tests/test_run_bounded_qa.py",
         "scripts/auto_state_sync.py",
         "tests/test_document_control.py",
         "tests/test_auto_state_task_json.py",

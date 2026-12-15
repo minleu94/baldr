@@ -2,11 +2,7 @@
 
 > 本頁是唯一人類可讀的角色路由入口。六份角色卡是各角色行為權威；[ROLE_ROUTING.json](ROLE_ROUTING.json) 是供 [document_control](../../scripts/document_control.py) 的 `route` 使用的機器可讀投影，兩者由同一規則維護。若工具回報 `needs_classification`，由 root 根據任務與影響範圍分類，不猜選角色。
 
-## 先載入
-
-依根目錄 AGENTS.md 遵守 [共同安全與工程規範](./shared_context.md)。[PROJECT_SNAPSHOT](../00_core/PROJECT_SNAPSHOT.md)：涉及目前狀態、進度、風險、排程、資料現況或工作承接時，讀取相關摘要。重用仍有效的上下文，依下表選讀必要角色卡。
-
-多階段、需交接或跨多角色的任務另讀 [Team](skills/team.md)。產品、工程、架構、目標設計及操作文件按任務條件載入，遵循根目錄 [AGENTS.md](../../AGENTS.md) 的 Scoped SSOT 導航。
+依 [AGENTS.md](../../AGENTS.md) 與[共同規範](shared_context.md)開工。
 
 ## 角色選擇
 
@@ -21,21 +17,25 @@
 
 任務可由同一位 Agent 依序戴上多個角色處理；這是預設方式。只有使用者或適用指令明確授權獨立 subagent 時才委派，並為其指定有限輸入、輸出與檔案範圍。Root 始終是任務負責者，負責整合與交付，不因委派而轉移責任。
 
-以下 `kind` 是文件工具的選擇值，不是另一套路由規則。完整條件與角色組合以 `ROLE_ROUTING.json` 為準；可使用 `scripts/document_control.py route --kind ... --request ...` 初判，再用 `--changed-file` 納入實際變更影響：`query`、`documentation`、`implementation`、`ui`、`data_audit`、`data_write`、`architecture`、`cleanup`、`bootstrap`、`release`。未分類或條件衝突時停止自動選擇，交由 root 裁決。
+`ROLE_ROUTING.json` 定義基本角色組合。使用 `scripts/document_control.py route --kind ... --request ...` 初判，依每項實際修改加上 `--changed-file`。可選 `query`、`documentation`、`implementation`、`ui`、`data_audit`、`data_write`、`architecture`、`cleanup`、`bootstrap`、`release`。未分類或條件衝突交 root 裁決。
+
+## 風險分級與 QA 分流
+
+以 `route.risk_level` 判斷 R0–R5，`risk_factors` 列出每個命中條件的下限，取最高級。舊 `risk` 保留原分類，兩者不可互換。角色、風險與測試建議都不提供授權。
+
+| 等級 | 典型範圍 | 複核重點 |
+|---|---|---|
+| R0 | 無變更的查詢、唯讀稽核 | 來源、可得性及證據限制 |
+| R1 | 一般文件 | 正文、連結與覆蓋 |
+| R2 | 已定位的程式或單頁 UI | 局部回歸及既有必要檢查 |
+| R3 | 共用元件、跨模組、架構評估或未定位的實作 | 依賴、整合、未知範圍 |
+| R4 | 金融核心、列管架構契約、安裝 | 專項防線及相容性 |
+| R5 | 資料寫入、清理、發布、移機或敏感意圖衝突 | 精確授權、影響與復原 |
+
+分類以 [ROLE_ROUTING.json](ROLE_ROUTING.json)、實際申報路徑及量化清冊為依據。R0 仍遵守資料保護。R5 提示只要求確認適用範圍，例如詢問刪除影響仍維持唯讀。無唯一意圖時先由 root 明示 kind。
 
 ## 必要複核
 
-Root 對 Scope、風險複核、驗證狀態與最終交付負責。依實際風險加入複核角色：
-
-- 介面、模組邊界、資料流或目標設計改變：Tech Lead 在實作前審查設計；契約實際改變時再核對整合影響。
-- 資料來源、品質、SQLite／CSV 一致性：Data Audit 提供唯讀證據；任何寫入另須明確授權與 Execution 的受控變更。
-- 刪除、搬移或依賴清理：Data Cleanup 先交付精確盤點、引用與復原路徑；Execution 只執行已授權項目。
-- 實作／UI／資料寫入等變更 kind：按 `ROLE_ROUTING.json` 保留 Testing / QA 與 Documentation 覆蓋階段；它們依實際影響判定所需驗證及文件修訂，無須擴成六角色全開。
-- 其他使用流程或專題文件改變：依實際影響加入 Testing / QA、Documentation 或其他角色，並按文件覆蓋地圖完成同步。
-- 高風險變更或發布交付：Root 確認指定複核、證據、未解風險及 Git 範圍都齊備後才交付。Stage／commit 前讀 `docs/agents/git_exclusions.md`。
-
-路由要求的角色需完成其適用覆蓋判定；覆蓋判定可得出不需額外測試或文件修訂。角色不因跨階段而延後已授權範圍內的必要 QA 或文件同步。共享硬規則見 `docs/agents/shared_context.md`；協作步驟見 `docs/agents/skills/team.md`。
-
-## 更新記錄
-
-- 2026-10-12：收斂為唯一人類路由入口，明確區分同一 Agent 分階段履職、明確授權的 subagent，以及 root 的持續責任。
+- 模組、資料流或介面異動須先審設計，契約改後重核整合。品質與來源查核唯讀，清理先核引用與復原。正式變更另核精確授權。
+- [路由工具](../../scripts/document_control.py)合併 JSON 路徑與[量化清冊](skills/quant_defense_guard.md)。實際金融或 UI 修改即使 kind 不符仍加 Gate，混合變更取聯集。檔名無法揭示全部依賴，root 須補核新檔、改名與間接影響。
+- [Team](skills/team.md) 區分必要 Gate 與條件式覆蓋。高風險及發布由 root 核角色、授權、證據與 Git 範圍。

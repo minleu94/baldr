@@ -15,6 +15,15 @@ from scripts import document_control as dc
 
 ISSUES = "docs/00_core/DOCUMENT_GOVERNANCE_ISSUES.json"
 TEXT_SUFFIXES = {".md", ".py", ".json", ".csv", ".txt", ".toml", ".yaml", ".yml", ".ini", ".ps1", ".bat"}
+
+
+def context_source_allowed(path: str) -> bool:
+    target = Path(path)
+    return target.suffix in {".md", ".py"} or (
+        target.parent == Path("scripts/scheduled") and target.suffix in {".ps1", ".cmd"}
+    )
+
+
 ISSUE_STATUSES = {"policy_resolved_external_unknown", "denominator_resolved_trigger_unknown",
     "denominator_resolved_raw_unknown", "caller_fixed_qualification_unknown", "wording_resolved_acceptance_unknown",
     "resolved", "scope_resolved_source_unknown", "optional_nonblocking", "engineering_fixed_natural_unknown",
@@ -104,7 +113,7 @@ def source(root: Path, path: str, tracked: dict[str, Any], dirty: dict[str, str]
                             "git_status": dirty.get(path, "clean" if path in tracked else "untracked_or_ignored")}
     if tracked.get(path, {}).get("mode") == "120000" or linked_path(root, path) or not target.is_file():
         meta.update(available=False, reason="missing_or_symlink")
-    elif path in tracked and target.suffix in TEXT_SUFFIXES and target.stat().st_size <= 2_000_000:
+    elif path in tracked and (target.suffix in TEXT_SUFFIXES or context_source_allowed(path)) and target.stat().st_size <= 2_000_000:
         meta.update(available=True, working_sha256=hashlib.sha256(bounded_bytes(target)).hexdigest())
     else:
         meta.update(available=False, reason="untracked_ignored_binary_or_size_limit")
@@ -136,6 +145,10 @@ def symbols(content: str, wanted: str | None = None) -> list[dict[str, Any]]:
 
 
 def excerpt(content: str, selector: dict[str, Any]) -> tuple[str, list[int], bool]:
+    if Path(selector["path"]).suffix in {".ps1", ".cmd"}:
+        if set(selector) != {"path"}:
+            raise ValueError("排程腳本僅支援路徑定位")
+        return "排程腳本僅核對路徑與版本，未摘錄正文或執行。", [], True
     lines = content.splitlines()
     if selector["path"].endswith(".py") and not selector.get("symbol") and not selector.get("contains"):
         records = symbols(content)[:12]
@@ -242,7 +255,7 @@ def context(root: Path, *, domain: str, request: str = "", level: int = 2,
         if classification(path) == "historical" and not include_history:
             unknown.append({"path":path, "reason":"history_requires_explicit_opt_in"})
             continue
-        if path not in tracked or not meta["available"] or Path(path).suffix not in {".md", ".py"}:
+        if path not in tracked or not meta["available"] or not context_source_allowed(path):
             unknown.append({"path":path, "reason":"not_committed_text_or_missing; 不自動讀ignored/private evidence"})
             continue
         target = dc.confined(root, path)
@@ -366,7 +379,7 @@ def check_metadata(root: Path) -> list[str]:
         for selector in mapping["context_entry"] + sum([rule.get(key,[]) for key in ["entry","documents","code","tests","history"]],[]):
             path = selector["path"]
             target = dc.confined(root,path)
-            if path not in tracked or Path(path).suffix not in {".md", ".py"} or not source(root,path,tracked,dirty)["available"]:
+            if path not in tracked or not context_source_allowed(path) or not source(root,path,tracked,dirty)["available"]:
                 errors.append(f"閱讀來源不是HEAD普通文字或缺件／過大／link：{name} {path}")
                 continue
             try:

@@ -25,6 +25,8 @@ def repository(tmp_path: Path) -> Path:
         "docs/09_archive/old.md":"# Old\n歷史PASS不是current。\n",
         "module.py":"class DTO:\n    value: int\n    def encode(self, mode: str = 'strict', *, version: int = 1) -> str:\n        raise RuntimeError('不得import或執行')\n",
         "tests/test_module.py":"def test_contract():\n    assert True\n",
+        "scripts/scheduled/example.cmd":"echo DO_NOT_PRINT\n",
+        "scripts/scheduled/example.ps1":"throw 'DO_NOT_PRINT'\n",
     }
     feature={"id":"f","change_patterns":["module.py"],"contracts":["docs/current.md"],"code":["module.py"],"tests":["tests/test_module.py"],"evidence":["docs/current.md"],"sync_documents":["docs/current.md"]}
     mapping={"features":[feature],"context_entry":[{"path":"docs/entry.md","section":"Safety"}],"reading_routes":{"example":{"features":["f"],"documents":[{"path":"docs/current.md","section":"Contract"}],"code":[{"path":"module.py","symbol":"DTO.encode"}],"tests":[{"path":"tests/test_module.py","symbol":"test_contract"}],"history":[{"path":"docs/09_archive/old.md","preamble":True}],"issues":[]}}}
@@ -203,6 +205,22 @@ def test_windows_separators_have_same_documentation_impact(repository: Path) -> 
     result=ctx.context(repository,domain="example",changed=["app\\module.py"])
     assert result["documentation_impact"]["changed_paths"]==["app/module.py"]
     assert result["documentation_impact"]["required_review"]==["docs/current.md"]
+
+
+def test_scheduler_context_only_identifies_tracked_scripts(repository: Path) -> None:
+    mapping = json.loads((repository / dc.FEATURE_MAP).read_text(encoding="utf-8"))
+    paths = ["scripts/scheduled/example.cmd", "scripts/scheduled/example.ps1"]
+    mapping["reading_routes"]["example"]["code"].extend({"path": path} for path in paths)
+    (repository / dc.FEATURE_MAP).write_text(json.dumps(mapping), encoding="utf-8")
+    assert ctx.check_metadata(repository) == []
+    result = ctx.context(repository, domain="example", level=3)
+    items = [item for item in result["relevant_docs_code_contracts_tests_status"] if item["path"] in paths]
+    assert len(items) == 2
+    assert all(item["headings_only"] and item["working_sha256"] and not item["lines"] for item in items)
+    assert "DO_NOT_PRINT" not in str(result)
+    assert not ctx.context_source_allowed("private/example.cmd")
+    with pytest.raises(ValueError, match="僅支援路徑"):
+        ctx.excerpt("secret", {"path": paths[0], "preamble": True})
 
 
 def test_metadata_selector_cannot_read_untracked_private_source(repository: Path) -> None:

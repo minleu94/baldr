@@ -32,6 +32,27 @@
     "implementation": ["實作", "修復", "修bug", "新增功能"]
   },
   "mutating_kinds": ["implementation", "ui", "data_write", "cleanup", "bootstrap"],
+  "risk_floor": {
+    "query": 0, "data_audit": 0, "documentation": 1, "implementation": 2, "ui": 2,
+    "architecture": 3, "bootstrap": 4, "data_write": 5, "cleanup": 5, "release": 5
+  },
+  "shared_paths": ["app_module/*_dtos.py", "ui_qt/main.py", "ui_qt/widgets/*", "ui_qt/shared/*", "ui_qt/components/*", "ui_qt/theme*", "scripts/document_control.py", "scripts/document_context.py", "docs/agents/ROLE_ROUTING.json"],
+  "qa_profiles": {
+    "update": [["ui_qt/views/update*"], ["tests/test_ui_qt_update_view_workbench.py"]],
+    "workbench": [["ui_qt/views/workbench*"], ["tests/test_ui_qt_workbench_view.py"]],
+    "portfolio": [["ui_qt/views/portfolio*"], ["tests/test_ui_qt_portfolio_view.py"]],
+    "recommendation": [["ui_qt/views/recommendation*"], ["tests/test_ui_qt_recommendation_layout.py"]],
+    "watchlist": [["ui_qt/views/watchlist*"], ["tests/test_ui_qt_watchlist_layout.py"]],
+    "market": [["ui_qt/views/market_analysis*"], ["tests/test_ui_qt_market_analysis_workspace.py"]],
+    "realtime": [["ui_qt/views/realtime_market*"], ["tests/test_ui_qt_realtime_market.py"]],
+    "research": [["ui_qt/views/stock_research*"], ["tests/test_ui_qt_stock_research_v2_layout.py"]],
+    "backtest": [["ui_qt/views/backtest*", "ui_qt/views/strategy_library*"], ["tests/test_ui_qt_strategy_library_view.py"]],
+    "vcp": [["ui_qt/views/backtest/vcp_execution_source.py", "app_module/vcp_rule_card.py"], ["tests/test_vcp_execution_source.py", "tests/test_ui_qt_vcp.py"]],
+    "runtime": [["ui_qt/views/runtime*"], ["tests/test_ui_qt_runtime_view.py"]],
+    "shell": [["ui_qt/main.py", "ui_qt/widgets/*", "ui_qt/shared/*", "ui_qt/components/*", "ui_qt/theme*"], ["tests/test_ui_qt_v2_product_shell.py", "tests/test_ui_qt_v2_integrated_routes.py"]],
+    "health": [["scripts/agent_governance.py", "tests/test_agent_governance.py", "scripts/run_bounded_qa.py", "tests/test_run_bounded_qa.py"], ["tests/test_agent_governance.py", "tests/test_run_bounded_qa.py"]],
+    "governance": [["scripts/document_control.py", "docs/agents/ROLE_ROUTING.json", "tests/test_document_control.py"], ["tests/test_document_control.py", "tests/test_document_context.py", "tests/test_auto_state_task_json.py"]]
+  },
   "financial_paths": ["backtest_module/*", "decision_module/*", "portfolio_module/*", "app_module/recommendation*", "app_module/portfolio*", "app_module/*performance*"],
   "architecture_paths": ["app_module/dtos/*", "runtime/*", "data_module/config.py"],
   "ui_paths": ["ui_qt/*.py", "ui_qt/**/*.py"]

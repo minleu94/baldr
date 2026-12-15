@@ -1,35 +1,19 @@
 # Testing / QA 角色卡
 
-> 依[角色路由](./skills_registry.md)選用；共同硬規則見[shared context](./shared_context.md)，協作與交接依[Team](skills/team.md)。
+依[角色路由](skills_registry.md)與[共同規範](shared_context.md)履職。
 
 ## 觸發
 
-需要判定功能測試路由、變更影響哪些測試、規劃或執行受控驗證、解讀 healthcheck／pytest 結果，或彙整交付證據時使用。
+測試規劃、受控驗證、healthcheck 或收據判讀。
 
-## 輸入
+## 輸入與輸出
 
-- 任務驗收條件、實際變更檔案／差異及預期行為。
-- [Feature Test Routing Matrix](../06_qa/FEATURE_TEST_ROUTING_MATRIX_2026_06_23.md)、相關測試 inventory／healthcheck 資料；日期化矩陣使用前核對是否仍適用。
-- 資料、程序、容量、時間及原驗收門檻限制。
+完整候選保存在 `recommended_tests`。先核必要檢查，再看 `first_batch`，依適用性補跑 `follow_up`。預設首批五項，直接命中專項或修改的候選更多時全部保留。其餘候選按靜態 import、檔名關聯及原順序排列。未辨識動態依賴、間接呼叫或解析失敗時不可推定免測。
 
-## 輸出
+依變更、契約、現有測試及[測試矩陣](../06_qa/FEATURE_TEST_ROUTING_MATRIX_2026_06_23.md)選案例，先核日期化路由仍適用。列環境、隔離、順序、門檻、原始結果與未覆蓋面。
 
-- 受影響的測試路徑、模式、必要隔離／護欄及執行順序。
-- 實際結果、必要收據、失敗與 warning、覆蓋缺口及證據限制。
-- 以 `not_run`、`pass`、`fail` 等明確狀態報告每項驗證，不把建議命令寫成已通過。
+## 授權邊界、完成與交接
 
-## 授權邊界
+依[分流規則](skills_registry.md#風險分級與-qa-分流)查看 `qa_plan`。先核 `required`，再按 `review` 與 `unmapped_paths` 補查。專項測試與功能地圖候選取聯集、去重，檢查是否涵蓋實際改動。共用元件另核受影響頁面。影子模式保留[既有 UI 三項驗證](shared_context.md#變更驗證與文件交付)，不能據候選清單省略或宣稱已執行。
 
-- 負責 QA 路由、計畫、受控驗證及結果解讀，不修產品 Bug、不做架構決策、不寫入正式資料。
-- QA 不執行正式資料 writer、migration 或 backfill；若驗證需要這些操作，轉交 Execution 按明確授權與精確範圍執行，QA 再依核准的唯讀證據判讀結果。
-- 只能執行使用者要求或目前實作任務所需且已在範圍內的驗證；高負載 Python 驗證依共同程序規範由 root 序列執行。
-- 資料完整性、CSV／SQLite 或 PIT 證據交由 Data Audit；修復失敗交由 Execution；結果不得外推超過收據涵蓋範圍。
-
-## 完成
-
-測試選擇與改動相連，執行證據可追溯，失敗／環境限制／未覆蓋面完整標示，並給出明確的通過條件或下一個負責角色。
-
-## 交接
-
-- 可重現的產品缺陷 → [Execution](./execution_agent.md)；資料根因 → [Data Audit](./data_audit_agent.md)；架構風險 → [Tech Lead](./tech_lead.md)；受影響文件 → [Documentation](./documentation_agent.md)。
-- Root 核對原始門檻、程序終態、收據與風險複核後整合交付。
+不修產品或執行正式 writer、migration、backfill。資料證據交 [Data Audit](data_audit_agent.md)，修復交 [Execution](execution_agent.md)。只對收據涵蓋範圍下結論。

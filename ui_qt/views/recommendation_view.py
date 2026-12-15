@@ -3973,7 +3973,7 @@ class RecommendationView(QWidget):
         context_header = QHBoxLayout()
         self.research_context_header_layout = context_header
         self.research_context_summary_label = QLabel(
-            "步驟：左側選策略風格並執行分析，或展開「回看已保存結果」載入歷史名單（詳情可按右側「本次資料日期與來源」）。"
+            "在左側選策略風格，分析後列行情資料日與候選數。查閱歷史名單請展開「回看已保存結果」。"
         )
         self.research_context_summary_label.setWordWrap(True)
         self.research_context_summary_label.setAccessibleName(

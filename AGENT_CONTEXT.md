@@ -4,24 +4,11 @@ baldr 是一套可驗證、可回溯、可演化的台股研究與投資決策�
 
 ## 開始任務
 
-依根目錄 [`AGENTS.md`](AGENTS.md) 開工：先讀共同安全規範，再讀目前狀態摘要，再由唯一人類路由入口 [`docs/agents/skills_registry.md`](docs/agents/skills_registry.md) 選角色。多階段工作使用 [`docs/agents/skills/team.md`](docs/agents/skills/team.md)。
+依 [AGENTS.md](AGENTS.md) 開工，按任務查閱[角色路由](docs/agents/skills_registry.md)。
 
 ## Scoped SSOT
 
-| 問題 | 權威入口 |
-|---|---|
-| 目前狀態與當前風險 | `docs/00_core/PROJECT_SNAPSHOT.md` |
-| 產品方向與現行資料來源優先序 | `docs/00_core/PRODUCT_ROADMAP_POST_REFACTOR.md` |
-| 六個月工程里程碑 | `docs/00_core/ROADMAP_6M_ENGINEERING.md` |
-| 長期產品成熟度 | `docs/00_core/VERSION_ROADMAP_V2_1_TO_V4_0.md` |
-| Roadmap 導覽、舊工作承接 | `docs/00_core/DEVELOPMENT_ROADMAP.md`、`LEGACY_ROADMAP_CARRYOVER.md` |
-| 現行架構 | `docs/01_architecture/system_architecture.md` |
-| 目標領域背景與目標實作設計 | `docs/01_architecture/target_system_architecture.md`、`target_architecture_2026_09_22/FINAL_TARGET_ARCHITECTURE.md` |
-| 使用者操作 | `docs/07_guides/README.md` 章節地圖、`APPLICATION_MANUAL.md` 相關章節 |
-| 文件位置與生命週期 | `docs/00_core/DOCUMENTATION_INDEX.md`、`DOCUMENTATION_STRUCTURE.md` |
-| 文件 coverage 與變更流程 | `DOC_COVERAGE_MAP.md`、`FEATURE_DOCUMENT_MAP.json`、`PRODUCT_CHANGE_WORKFLOW.md` |
-
-依任務載入相關文件，不將此導航表當成每項任務都要完整閱讀的清單。日期化歷史只供相關主題追溯。
+依[主題權威](docs/agents/shared_context.md#權威與更新)定位現況、產品、工程、架構、操作及研究。文件位置與生命週期見[中央索引](docs/00_core/DOCUMENTATION_INDEX.md)及[文件結構](docs/00_core/DOCUMENTATION_STRUCTURE.md)。日期化歷史只供相關主題追溯。
 
 ## 主要程式入口
 

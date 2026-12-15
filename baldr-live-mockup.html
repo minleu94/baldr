@@ -1,0 +1,62 @@
+<!doctype html>
+<html lang="zh-Hant"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>baldr 即時看盤原型</title>
+<style>
+:root{color-scheme:dark;--bg:#070b12;--panel:#101722;--line:#243247;--blue:#4fb7e5;--text:#eef3f8;--muted:#a8b3c2;--up:#ff858b;--down:#54d9a4}*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text);font:14px "Microsoft JhengHei UI",system-ui}button,input{font:inherit;color:inherit;background:#152131;border:1px solid var(--line);border-radius:6px;padding:8px 11px}button{cursor:pointer}button:hover,button:focus-visible{border-color:var(--blue)}button[aria-pressed=true],.active{background:#16324a;color:var(--blue);border-color:#305875}aside{padding:23px 12px;border-right:1px solid var(--line);display:grid;align-content:start;gap:8px}aside button{text-align:left;background:transparent}aside strong{margin:0 12px 22px;font-size:25px;color:var(--blue)}body{display:grid;grid-template-columns:174px minmax(0,1fr);min-height:100vh}main{padding:20px;min-width:0}header,.line,.markets,.tools{display:flex;align-items:center;gap:8px;flex-wrap:wrap}header{justify-content:space-between}h1{margin:4px 0;font-size:27px}h2{margin:0;font-size:16px}small,.muted{color:var(--muted)}.markets{margin:16px 0}.market,.panel{background:var(--panel);border:1px solid var(--line);border-radius:9px}.market{padding:10px 14px;flex:1;min-width:110px}.market b{display:block;margin-top:4px}.desk{display:grid;grid-template-columns:minmax(235px,1fr) minmax(300px,2fr) minmax(210px,.86fr);gap:10px;margin:12px 0}.panel{min-width:0;padding:12px}.pad{margin:10px 0}.up{color:var(--up)}.down{color:var(--down)}.nums,td{font-variant-numeric:tabular-nums}table{width:100%;border-collapse:collapse}td,th{text-align:right;padding:9px 5px;border-bottom:1px solid var(--line);white-space:nowrap}td:first-child,th:first-child{text-align:left}th{color:var(--muted);font-weight:400}tr[aria-selected=true]{background:#16324a}td button{background:none;border:0;padding:3px;color:var(--blue)}input{width:100%}canvas{display:block;width:100%;height:310px;touch-action:pan-y}#price{font-size:31px;font-weight:700}#study{margin-top:12px}#study p{line-height:1.7}.badge{color:var(--blue);background:#152b3c;padding:5px 9px;border-radius:6px}.event{margin:5px}summary{cursor:pointer}@media(max-width:1190px){.desk{grid-template-columns:minmax(205px,1fr) minmax(0,2fr)}.desk>section:last-child{grid-column:1/-1}}@media(max-width:760px){body{display:block}aside{display:flex;overflow:auto;padding:8px}aside strong{margin:0 8px}aside button{white-space:nowrap}main{padding:10px}.desk{grid-template-columns:1fr}canvas{height:240px}}
+</style>
+<aside><strong>baldr</strong><button data-nav="overview">今日總覽</button><button data-nav="live" class="active">即時看盤</button><button data-nav="research">探索與研究</button><button data-nav="portfolio">我的投資</button><button data-nav="lab">策略實驗室</button><button data-nav="system">系統管理</button></aside>
+<main><header><div><small id="crumb">baldr / 即時看盤</small><h1 id="title">即時看盤</h1></div><div class="line"><span class="badge" id="clock">模擬回放</span><button id="play">暫停</button></div></header>
+<div id="live"><div class="markets"><div class="market"><small>加權指數</small><b>27,945.12 <span class="up">+0.81%</span></b></div><div class="market"><small>櫃買指數</small><b>269.34 <span class="down">−0.32%</span></b></div><div class="market"><small>台指期</small><b>28,016 <span class="up">+0.93%</span></b></div><div class="market"><small>費城半導體 · 前收</small><b>7,284.19 <span class="up">+1.21%</span></b></div></div>
+<div class="tools" id="groups"></div><div class="desk"><section class="panel"><h2>行情清單</h2><input class="pad" id="search" aria-label="搜尋代號或名稱" placeholder="搜尋代號或名稱"><div class="tools" id="filters"></div><table><thead><tr><th>標的</th><th>現價</th><th>漲跌幅</th></tr></thead><tbody id="stocks"></tbody></table><p class="muted" id="breadth"></p></section>
+<section class="panel"><header><div><h2 id="symbol"></h2><small id="sector"></small></div><button id="open">開啟個股研究 ↗</button></header><p class="line nums"><b id="price"></b><b id="change"></b></p><div class="tools" id="periods"></div><canvas id="chart" aria-label="模擬走勢與成交量"></canvas><small id="hover">移到圖上查價</small></section>
+<section class="panel"><div class="tools" id="tabs"></div><div id="inspector"></div></section></div>
+<details class="panel" open><summary>盤中異動 <small>· 模擬事件，點擊定位</small></summary><div id="events"></div></details></div>
+<section id="study" class="panel" hidden><header><h2 id="detailTitle"></h2><button id="back">← 返回即時看盤</button></header><div id="detail"></div></section></main>
+<script>
+const $=id=>document.getElementById(id);
+const rows=[['2330','台積電','半導體',2050,1.99],['2317','鴻海','電子代工',215,-0.8],['2454','聯發科','半導體',1520,2.1],['2308','台達電','電源管理',980,3.2],['2303','聯電','半導體',48.6,-0.52],['0050','元大台灣50','ETF',72.6,0.74]].map(([id,name,sector,base,pct],i)=>({id,name,sector,base,pct,i,price:base}));
+const groups={'自選清單':[0,1,2,3,4,5],'我的持倉':[0,3,5],'今日推薦':[2,3],'產業追蹤':[0,2,4]};
+let group='自選清單',filter='全部',period='分時',tab='五檔',focus=rows[0],tick=0,running=true,nav='live',origin='research',cursor=null,listKey=null;
+const signed=n=>(n>=0?'+':'')+n.toFixed(2)+'%',tone=n=>n>=0?'up':'down',num=n=>n.toLocaleString('en',{minimumFractionDigits:2,maximumFractionDigits:2});
+function buttons(id,names,active,select){const box=$(id);box.replaceChildren(...names.map(n=>{const b=document.createElement('button');b.textContent=n;b.setAttribute('aria-pressed',n===active);b.onclick=()=>select(n);return b}));}
+function controls(){
+buttons('groups',Object.keys(groups),group,n=>{group=n;filter='全部';$('search').value='';if(!groups[group].includes(focus.i))focus=rows[groups[group][0]];controls();render()});
+buttons('filters',['全部','上漲','下跌'],filter,n=>{filter=n;controls();render()});
+buttons('periods',['分時','1分','5分','日K'],period,n=>{period=n;cursor=null;controls();draw()});
+buttons('tabs',['五檔','快照','研究訊號'],tab,n=>{tab=n;controls();inspect()});
+}
+function pick(i){focus=rows[i];cursor=null;render()}
+function render(){const visible=groups[group].map(i=>rows[i]);const query=$('search').value.trim();
+const match=visible.filter(r=>(r.id+r.name).includes(query)&&(filter==='全部'||(filter==='上漲'?r.pct>0:r.pct<0)));
+const key=match.map(r=>r.id).join(',');
+if(key!==listKey){listKey=key;$('stocks').innerHTML=match.map(r=>'<tr data-i="'+r.i+'"><td><button data-stock="'+r.i+'">'+r.id+' '+r.name+'</button></td><td></td><td></td></tr>').join('')||'<tr><td colspan="3">沒有符合的股票</td></tr>'}
+match.forEach((r,i)=>{const tr=$('stocks').rows[i];tr.setAttribute('aria-selected',r===focus);tr.cells[1].textContent=num(r.price);tr.cells[2].textContent=signed(r.pct);tr.cells[2].className=tone(r.pct)});
+$('breadth').textContent='顯示 '+match.length+' / '+visible.length+' 檔　｜　上漲 '+visible.filter(r=>r.pct>0).length+' · 下跌 '+visible.filter(r=>r.pct<0).length;
+$('symbol').textContent=focus.id+' '+focus.name;$('sector').textContent=focus.sector+' · 台股';$('price').textContent=num(focus.price);$('change').textContent=signed(focus.pct);$('change').className=tone(focus.pct);inspect();draw()}
+function inspect(){const f=focus;if(tab==='五檔'){
+$('inspector').innerHTML='<p><small>委託簿 · 模擬報價</small></p><table><thead><tr><th>買量</th><th>買價</th><th>賣價</th><th>賣量</th></tr></thead><tbody>'+Array.from({length:5},(_,i)=>'<tr><td>'+(132+i*34+tick%17)+'</td><td class="up">'+num(f.price-(i+1)*0.5)+'</td><td class="down">'+num(f.price+(i+1)*0.5)+'</td><td>'+(106+i*23)+'</td></tr>').join('')+'</tbody></table>';
+}else if(tab==='快照'){$('inspector').innerHTML='<p><small>本回播放片段</small></p><p>開盤　'+num(f.base*.994)+'</p><p>最高　'+num(f.base*1.013)+'</p><p>最低　'+num(f.base*.987)+'</p><p>成交量　'+(5290+f.i*592+tick*3).toLocaleString()+' 張</p>'}
+else{$('inspector').innerHTML='<p><small>盤後研究 · 2026-12-14 · 示意</small></p><p>所屬產業　'+f.sector+'</p><p>相對產業　'+signed(f.pct-.8)+'</p><p>外資淨買賣　'+(f.i%2?'−420':'+1,280')+' 張</p><p>分點與持倉明細可在個股研究查看。</p>';const b=document.createElement('button');b.textContent='查看研究明細 ↗';b.onclick=()=>openStudy('research');$('inspector').append(b)}}
+function draw(){if(nav!=='live')return;const c=$('chart'),r=c.getBoundingClientRect(),d=devicePixelRatio,w=r.width,h=r.height;if(!w)return;c.width=w*d;c.height=h*d;const g=c.getContext('2d');g.scale(d,d);const left=10,right=w-58,top=15,bottom=h-61,n=period==='日K'?34:period==='5分'?42:64;
+const data=Array.from({length:n},(_,i)=>.34+i/n*.26+Math.sin(i*.29+focus.i)*.10+Math.sin(i*1.85)*.048+(i===n-1?Math.sin(tick/4)*.075:0));
+g.font='11px system-ui';g.strokeStyle='#263549';g.fillStyle='#a8b3c2';
+for(let j=0;j<5;j++){let y=top+(bottom-top)*j/4;g.beginPath();g.moveTo(left,y);g.lineTo(right,y);g.stroke();g.fillText(num(focus.base*(1.018-j*.009)),right+4,y+4)}
+const x=i=>left+(right-left)*i/(n-1),y=v=>bottom-v*(bottom-top);
+data.forEach((v,i)=>{const prev=data[Math.max(i-1,0)],color=v>=prev?'#ff858b':'#54d9a4';g.fillStyle=color;g.globalAlpha=.32;const volume=5+Math.abs(Math.sin(i*2.1+focus.i))*28;g.fillRect(x(i)-2,h-23-volume,4,volume);g.globalAlpha=1;if(period!=='分時'){g.strokeStyle=color;g.beginPath();g.moveTo(x(i),y(Math.max(v,prev)+.035));g.lineTo(x(i),y(Math.min(v,prev)-.035));g.stroke();g.fillRect(x(i)-2,Math.min(y(v),y(prev)),4,Math.max(2,Math.abs(y(v)-y(prev))))}});
+if(period==='分時'){g.beginPath();data.forEach((v,i)=>i?g.lineTo(x(i),y(v)):g.moveTo(x(i),y(v)));g.strokeStyle='#4fb7e5';g.lineWidth=2;g.stroke();g.lineTo(right,bottom);g.lineTo(left,bottom);g.closePath();const fill=g.createLinearGradient(0,top,0,bottom);fill.addColorStop(0,'#4fb7e55a');fill.addColorStop(1,'#4fb7e500');g.fillStyle=fill;g.fill()}
+g.fillStyle='#a8b3c2';(period==='日K'?['11/03','11/24','12/15']:['09:00','10:30','12:00']).forEach((t,i)=>g.fillText(t,left+(right-left)*i/2- (i===2?25:0),h-6));
+if(cursor!==null){const i=Math.max(0,Math.min(n-1,Math.round((cursor-left)/(right-left)*(n-1))));g.strokeStyle='#7793ac';g.setLineDash([3,4]);g.beginPath();g.moveTo(x(i),top);g.lineTo(x(i),h-23);g.stroke();$('hover').textContent='第 '+(i+1)+' 筆 · '+num(focus.base*(.982+.036*data[i]))}else $('hover').textContent='移到圖上查價 · 示意資料';
+}
+function openStudy(key){nav=key;$('live').hidden=true;$('study').hidden=false;const names={overview:'今日總覽',research:'個股研究',portfolio:'我的投資',lab:'策略實驗室',system:'系統管理'};$('title').textContent=names[key];$('detailTitle').textContent=(key==='research'?focus.id+' '+focus.name+' · '+focus.sector:names[key]+' · 導覽預覽');$('detail').innerHTML=key==='research'?'<p>由即時看盤進入 · '+group+' · '+period+'</p><p><b>盤後研究示意</b>　2026-12-14</p><p>可延伸查看產業對照、法人、分點、技術與持倉明細。返回後保留清單、篩選與圖表週期。</p>': '<p>此畫面供測試第一層入口與返回動線。</p>';highlight(key)}
+function highlight(key){document.querySelectorAll('[data-nav]').forEach(b=>{b.classList.toggle('active',b.dataset.nav===key);b.setAttribute('aria-current',b.dataset.nav===key?'page':'false')})}
+function returnLive(){nav='live';$('live').hidden=false;$('study').hidden=true;$('title').textContent='即時看盤';highlight('live');render()}
+$('stocks').onclick=e=>{const r=e.target.closest('tr[data-i]');if(r)pick(Number(r.dataset.i))};$('stocks').ondblclick=e=>{const r=e.target.closest('tr[data-i]');if(r){pick(Number(r.dataset.i));openStudy(origin)}};
+$('search').oninput=render;$('search').onkeydown=e=>{if(e.key==='Enter')$('stocks').querySelector('button')?.click()};
+$('chart').onpointermove=e=>{cursor=e.offsetX;draw()};$('chart').onpointerleave=()=>{cursor=null;draw()};
+$('play').onclick=()=>{running=!running;$('play').textContent=running?'暫停':'繼續';clock()};
+function clock(){$('clock').textContent='模擬回放 · 09:'+String(Math.floor(tick/60)%60).padStart(2,'0')+':'+String(tick%60).padStart(2,'0')+(running?'':' · 已暫停')}
+$('open').onclick=()=>openStudy('research');$('back').onclick=returnLive;document.querySelector('aside').onclick=e=>{const key=e.target.dataset.nav;if(key==='live')returnLive();else if(key)openStudy(key)};
+[['09:32 台達電接近日高',3],['09:35 聯發科成交量放大',2],['09:42 鴻海跌幅擴大',1]].forEach(([label,i])=>{const b=document.createElement('button');b.className='event';b.textContent=label;b.onclick=()=>{if(!groups[group].includes(i))group='自選清單';filter='全部';$('search').value='';controls();pick(i)};$('events').append(b)});
+controls();render();clock();new ResizeObserver(draw).observe($('chart'));
+setInterval(()=>{if(!running||nav!=='live')return;tick++;const r=rows[tick%rows.length];r.price=r.base*(1+Math.sin(tick*.41)*.0018);r.pct+=(Math.sin(tick*.8)*.025);clock();if(!document.activeElement?.matches('[data-stock]'))render();else{inspect();draw()}},1000);
+</script></html>

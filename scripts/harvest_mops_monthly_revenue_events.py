@@ -165,13 +165,19 @@ def fetch_ezsearch_window(
     start_date: date,
     end_date: date,
     timeout: int = 30,
+    *,
+    company_id: str | None = None,
 ) -> tuple[int, bytes, dict[str, Any]]:
+    """查詢市場或單一公司；公司模式仍不證明歷史版本完整。"""
+    if company_id is not None and (not isinstance(company_id, str)
+                                   or re.fullmatch(r'[A-Za-z0-9]{4,10}', company_id) is None):
+        raise ValueError('invalid company id')
     payload = {
         "step": "00",
-        "RADIO_CM": "1",
-        "TYPEK": market,
+        "RADIO_CM": "2" if company_id is not None else "1",
+        "TYPEK": "" if company_id is not None else market,
         "CO_MARKET": "",
-        "CO_ID": "",
+        "CO_ID": company_id or "",
         "PRO_ITEM": "F22",
         "SUBJECT": "",
         "SDATE": _gregorian_to_roc_date(start_date),
@@ -224,6 +230,8 @@ def fetch_ezsearch_window(
             raise ValueError(f"MOPS returned an unexpected application status: {api_status}")
         elif not rows:
             raise ValueError("MOPS returned success with an empty data list; refusing to treat it as a verified no-data window")
+        if company_id is not None and any(str(row.get('COMPANY_ID', '')).strip() != company_id for row in rows):
+            raise ValueError('company search returned a different issuer')
 
     return status_code, body, parsed_json
 

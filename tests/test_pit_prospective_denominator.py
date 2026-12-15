@@ -312,6 +312,43 @@ def test_reviewed_license_revision_is_pinned_and_tampering_is_rejected(
         denominator._validate_license_document(tampered)
 
 
+def test_20261216_exact_revision_and_prior_producer_compatibility(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    arguments = _inputs(monkeypatch)
+    revision = bytes(arguments['license_payload']).replace(b'<html>', b'<htmL>')
+    digest = 'sha256:' + hashlib.sha256(revision).hexdigest()
+    monkeypatch.setattr(denominator, 'DATA_GOV_LICENSE_SHA256_20261216', digest)
+    monkeypatch.setattr(denominator, '_producer_code_sha256', lambda: 'sha256:' + 'd' * 64)
+    arguments['license_payload'] = revision
+    arguments['output_dir'] = tmp_path / 'prior-producer-revision'
+    build_prospective_pit_denominator(**arguments)
+    monkeypatch.setattr(denominator, '_producer_code_sha256', lambda: 'sha256:' + 'e' * 64)
+    monkeypatch.setattr(denominator, '_PREVIOUS_20261207_PRODUCER_CODE_SHA256', 'sha256:' + 'd' * 64)
+    validate_prospective_pit_denominator(arguments['output_dir'] / 'denominator.json', now=NOW)
+    with pytest.raises(ProspectivePITDenominatorError, match='fingerprint'):
+        denominator._validate_license_document(revision.replace(b'test-license', b'test-licensE'))
+    monkeypatch.setattr(denominator, '_PREVIOUS_20261207_PRODUCER_CODE_SHA256', 'sha256:' + 'f' * 64)
+    with pytest.raises(ProspectivePITDenominatorError, match='producer code hash mismatch'):
+        validate_prospective_pit_denominator(arguments['output_dir'] / 'denominator.json', now=NOW)
+
+
+def test_reviewed_provider_alias_is_time_bounded_and_publisher_still_pinned() -> None:
+    for market in ('twse', 'tpex'):
+        contract = denominator._SOURCE_CONTRACTS[market]
+        raw = _metadata()[market].replace(b'N121467221', b'sfb2026')
+        capture = datetime.fromisoformat('2026-12-15T18:25:00+00:00')
+        http = _http(str(contract['metadata_url']), capture)
+        denominator._validate_source_metadata(market, contract, raw, http)
+        earlier = _http(str(contract['metadata_url']), datetime.fromisoformat('2026-12-15T18:23:00+00:00'))
+        with pytest.raises(ProspectivePITDenominatorError, match='dataProvider mismatch'):
+            denominator._validate_source_metadata(market, contract, raw, earlier)
+        with pytest.raises(ProspectivePITDenominatorError, match='publisherOID mismatch'):
+            denominator._validate_source_metadata(market, contract, raw.replace(b'2.16.886.101', b'9.16.886.101'), http)
+        with pytest.raises(ProspectivePITDenominatorError, match='dataProvider mismatch'):
+            denominator._validate_source_metadata(market, contract, raw.replace(b'sfb2026', b'unknown'), http)
+
+
 def test_previous_producer_hash_remains_valid_but_unknown_hash_is_rejected(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

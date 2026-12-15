@@ -1,0 +1,34 @@
+diff --git a/output/tasks/arena-shadow-forward-20261122/run_v27_hgb_shadow.py b/output/tasks/arena-shadow-forward-20261122/run_v27_hgb_shadow.py
+index 11d1565fe..96917f946 100644
+--- a/output/tasks/arena-shadow-forward-20261122/run_v27_hgb_shadow.py
++++ b/output/tasks/arena-shadow-forward-20261122/run_v27_hgb_shadow.py
+@@ -313,2 +313,3 @@ def main() -> int:
+     parser.add_argument("--decision-date", required=True)
++    parser.add_argument("--preview", action="store_true")
+     args = parser.parse_args()
+@@ -383,4 +384,12 @@ def main() -> int:
+ 
++    sys.path.insert(0, str(root.resolve()))
++    from scripts.research.v27_observed import observed_arm
++    receipt = json.loads(v2_dec_path.with_name("execution_receipt.json").read_text(encoding="utf-8"))
++    if receipt["decision_sha256"] != _sha256(v2_dec_path):
++        raise ValueError("V2 receipt mismatch")
++    observed = observed_arm(args.decision_date, receipt, top300, past240, merged_prices,
++                            feat_names, ranked_mat, _cross_sectional_rank_1d, pipe)
+     out_dir = task_dir / f"runs/v27_hgb/{args.decision_date}"
+-    out_dir.mkdir(parents=True, exist_ok=True)
++    if not args.preview:
++        out_dir.mkdir(parents=True, exist_ok=True)
+     out = {
+@@ -393,3 +402,4 @@ def main() -> int:
+         "parity_verified_max_abs_error": parity_max_err,
+-        "chip_features_status": "unavailable_after_2026_11_17_imputed_nan",
++        "chip_features_status": "frozen_control_imputed_nan",
++        "observed_flow_shadow": observed,
+         "price_history_days_count": len(past240),
+@@ -414,3 +424,4 @@ def main() -> int:
+     out_path = out_dir / "decision.json"
+-    _write_decision_create_only(out_path, out)
++    if not args.preview:
++        _write_decision_create_only(out_path, out)
+     print(json.dumps(out, ensure_ascii=False, indent=2, default=str))

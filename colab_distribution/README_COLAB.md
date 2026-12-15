@@ -1,5 +1,74 @@
 # Baldr ML 競技場 (Arena) - Google Colab Pro 執行與維護說明
 
+## 多持有期重驗
+
+沿用下節授權、環境與命令，加上 `--horizons`，把兩個命令的輸出根目錄改成 `output/tasks/colab-horizons-20261214/evidence`。另需保留 12/07 的 horizon_study_worker.py 原始碼，入口核對固定 SHA-256。只取回日級 report.json.gz 和雜湊，不保存模型。成功後在相同 PowerShell 使用下列命令，paired.json 已存在時拒絕覆寫。
+
+入口會以核對過的歷史原件在記憶體產生隔離副本，保留接近全損的有效價格報酬，並將副本與新版 worker 的雜湊納入試驗計畫。任何結果槽位未知時，該日與彙總的績效及費用維持 pending；讀取舊零填充報告也遵守此規則。此研究路徑尚未完整處理零退出價、下市、公司行動及來源版本，不是可交易績效或 PIT 證據。
+
+```powershell
+.venv\Scripts\python.exe scripts/run_bounded_qa.py --output-dir "$dir/read-$id" --name read -- -m scripts.research.read_v27_horizons "$dir/result-$id"
+```
+
+各欄位與缺值假設見[多持有期診斷](../docs/06_qa/COLAB_HORIZONS_20261214.md)。不可將重疊持有窗報酬相加或當作獨立交易。
+
+<a id="v27-trees"></a>
+
+## V27 多特徵 HGB 與 LightGBM 比較
+
+V27、還原價、多持有期及增量 Ridge 入口共用 `output/tasks/colab-budget-20261215/budget.sqlite`，後續工作累積預算 25 CU。啟動前預留 `--max-cu`，確認 runtime 已關閉後依帳戶餘額變化結算。異常時如果無法確認餘額或關閉狀態，預留額會保留供人工核對。帳戶餘額差包含同期其他用途，顯示精度與 Colab 計費延遲也可能影響估計，此帳本不是雲端硬性限額。早於帳本的實驗未回填。
+
+V27 樹模型及多持有期入口在啟動遠端前，將固定 worker 所有理論擬合計畫寫入 `output/tasks/p0-ml-research-20261215/master_trial_registry_v2.jsonl`；登錄失敗時不啟動遠端。取回並核對報告雜湊與時間邊界後，再逐筆追加報告中可確認的完成紀錄。`planned` 不是實際擬合的證明；中斷、未產出報告或沒有成熟窗口時，未完成項目維持未知，不可直接計入或排除實際擬合次數。2026-12-15 實際 Colab 樹模型工作階段已驗證 40 筆計畫及 40 筆報告完成紀錄；修正後多持有期另登錄 112 筆計畫，核對報告後記錄 108 筆完成。該次所有天期彙總均含未知槽位而維持 pending，來源 PIT 與可成交性仍未驗收。[實跑證據](../docs/06_qa/ML_P0_WORKING_EVIDENCE_20261215.md) 此接線未涵蓋其他訓練入口或中斷時每次實際啟動紀錄。
+
+此入口只適用於本人私有 Colab 帳戶與既有 Stage 2 六份固定資料授權。保留原有壓縮分片，不讀正式 SQLite。和下方的每日 Ridge 增量試行分開，樹模型依每個時間切分重新擬合。更換資料、模型參數或用途需重新核驗。從專案根目錄執行下列預檢，確認磁碟名稱、WSL Colab 登入與 CU 預算。
+
+```powershell
+$id = [guid]::NewGuid().ToString('N')
+$dir = 'output/tasks/colab-trees-20261214/evidence'
+.venv\Scripts\python.exe scripts/run_bounded_qa.py --output-dir "$dir/check-$id" --name check -- -m scripts.research.run_v27_trees --run-id "result-$id" --max-cu 3
+```
+
+只有已獲授權且需要完整重訓時才使用下列命令。每次使用新 ID。資料準備、矩陣、模型擬合、逐日排序及序列化重驗在遠端進行，本機只做完整性核對和日級結果彙整。
+
+```powershell
+.venv\Scripts\python.exe scripts/run_bounded_qa.py --output-dir "$dir/train-$id" --name trees --timeout 2040 -- -m scripts.research.run_v27_trees --run-id "result-$id" --max-cu 3 --private-v27 --disk '2 F:' --disk '3 C:'
+.venv\Scripts\python.exe scripts/run_bounded_qa.py --output-dir "$dir/audit-$id" --name audit -- -m scripts.research.audit_v27_trees "$dir/result-$id"
+```
+
+使用 High-RAM CPU。上傳透過 WSL /dev/shm，每塊至多 16 MiB。已有其他工作階段、授權或 SHA 不符、預估半小時 CU 超標時停止。費率預檢不等於服務端硬上限。檢查 trees.log 的 active 是否回到 0，若異常中斷，以 colab sessions 核對並僅停止當次具名工作。不要關閉 TLS 驗證。失敗時保留原收據，不在本機補跑模型。
+
+輸出為 hashes.json、report.json.gz、summary_trees.json 與四個研究模型。模型檔不載入正式產品，讀回工具只驗證檔案雜湊。summary_trees.json 中的 ic 為逐日 Spearman 平均，top_bp 為共同完整日的前十名平均相對 TRI 毛報酬，vs_pool_bp 另扣同池有標籤樣本均值。contrasts 按名稱左減右，依序列出平均差及區塊重抽的 2.5%、97.5% 分位。不可將重疊持有期的平均值當作帳戶報酬。詳見[本輪實驗](../docs/06_qa/COLAB_V27_TREES_20261214.md)。
+
+<a id="incremental"></a>
+
+## Windows／WSL 增量訓練試行
+
+此入口只做私有行情研究，與 H6d 預檢、正式推薦及 V27 相互獨立。在 repo 根目錄使用專案 venv，確認 WSL 的 Colab CLI 已登入，必要時以 BALDR_COLAB_CLI 指定 WSL 執行檔。由 output/ml_research_storage.json 定位 daily_source_rows。以下日期是首次驗證範圍，延長時保留起日，迄日限已收齊的交易日。
+
+```powershell
+$qa = 'output/tasks/colab-incremental-20261214/evidence/' + [guid]::NewGuid().ToString('N')
+.venv\Scripts\python.exe scripts/run_bounded_qa.py --output-dir $qa --name preview -- -m scripts.research.run_colab_incremental --start 2026-11-20 --end 2026-12-14 --minimum 10
+```
+
+預設只檢查本機。確認雲端用途、資料範圍及 CU 預算後才執行下一段。磁碟名稱用 Get-CimInstance Win32_PerfRawData_PerfDisk_PhysicalDisk 查詢，換機時更新。使用者帳戶金鑰由 Windows DPAPI 保護，存於 output/colab_incremental/identity.dpapi。不能將金鑰提交或傳至雲端。
+
+```powershell
+$qa = 'output/tasks/colab-incremental-20261214/evidence/' + [guid]::NewGuid().ToString('N')
+.venv\Scripts\python.exe scripts/run_bounded_qa.py --output-dir $qa --name trial --timeout 960 -- -m scripts.research.run_colab_incremental --start 2026-11-20 --end 2026-12-14 --minimum 10 --run --authorized-prices --max-cu 1 --disk '2 F:' --disk '3 C:' --disk '0 D:'
+```
+
+- 只取當天台北 21:20 以前完成的第一份合格研究分片。依凍結 2026 日曆核連續性，另排除已確認的 07/10 與 10/23 颱風休市；這兩項補充不保證涵蓋其他臨時休市。缺日、跨年或來源雜湊不合時先查當日原收據。保留原件，不用週末重跑填回。切換新年度前須更新日曆與 pin。
+- 只送日期、分片識別、穩定 HMAC 代碼與開收盤整數分，另有程式與必要續跑統計。價格序列仍可能被重新辨識。未傳帳戶、持倉、原始 SQLite 或私有金鑰。CLI 透過 stdin 傳遞，每批最多四天，沒有本機 ZIP 或 Drive 同步。
+- 最低 10 個已成熟配對日為本輪工程試行設定。訓練以當日開收到隔日開收的基點報酬為單特徵 Ridge 研究題，保留一天隔離，逐步向前預測。缺隔日標籤的預測另計。模型係數由三個整數表示，預測為 (a × x + b) / d 四捨五入至整數 bp。mae_bp 是預測誤差，無成本、公司行動與可成交性校正，不能視為投資收益。
+- prior_days 是本機可接續前綴，processed_days 是新運算日數。output/colab_incremental/receipts 保存校驗過的模型、累計統計與預測雜湊。相同計畫回報 already_complete，不建立 VM。新 VM 需再傳前綴最後一日以還原當日特徵，無須重傳完整歷史。程式、日曆、金鑰或門檻改變需重建，雲端 Python 版本不符則拒用舊狀態。
+- 每次雲端擬合前先在該 VM 記錄計畫，成功後記錄模型雜湊；成功回傳並核對的事件會追加至隔離研究試驗帳本，空重跑不新增擬合事件。VM 中斷或回傳失敗時事件可能隨 VM 消失，該次實際擬合狀態為未知，不能推定沒有發生；本機工作階段計畫仍保留。這些收據不是獨立事前簽章，亦不證明其他訓練入口已登錄。
+- 首次可加 --verify-increment 驗證同一 VM 的追加與空重跑。已有完整及較短前綴才可另加 --verify-resume 重驗跨 VM 一致性，這會實際啟動 CPU 並重送交界日與尾段。一般執行不加這兩項。
+- CU 依當下費率預檢、時間限制及結束用量稽核，非服務端硬上限。已有其他工作階段會拒跑。確認 trial.log 的 active_after 為 0，異常中斷用 colab usage 與 colab sessions 核對，僅針對收據記錄的本次 session 執行 colab stop --session。失敗不在本機重訓。未完成的雲端分片隨 VM 釋放，只能從最近已保存的統計前綴重試。
+
+預覽可加 --audit-manifest，在 QA log 留下順序、分片識別與來源雜湊。未建立本機金鑰前的預覽識別僅供檢查。一次新增超過 16 日會分段取回累計狀態，避免中斷後從頭計算。
+
+本機 I/O 重測使用相同日期及磁碟，將入口換為 `-m scripts.research.benchmark_colab_io`，省略 minimum、run、authorized-prices 與 max-cu。比較 full、cold_one_day（含交界日）、one_day、unchanged，另看 trial 的整體 CLI 負擔。[實測與限制](../docs/06_qa/COLAB_INCREMENTAL_IO_20261214.md)
+
 本指南為 Baldr 離線機器學習競技場移轉至 Google Colab Pro 執行與結果保存之標準作業手冊。
 
 > **現況與判讀**：工作樹 runner 已提供合成示範、E0–E3 v5／v7、P1 routing 與 cadence 的真實資料探索模式；已有對應 Colab 報告與 checkpoint，見[執行紀錄對照](../docs/06_qa/ML_ARENA_RUN_EVIDENCE_RECONCILIATION_20261115.md)。它們屬 R-lane 探索，不是正式資格或未觸碰盲測。固定 v4 的 `paired_e0_e3_label_eligible=0`，後繼報告也標示正式標籤合格列 0、歷史 PIT 不合格、淨績效未知；不同 v7 包的名稱不可混用。各來源及衍生資料的雲端用途仍須另核證據。部分程式與本說明為未提交工作樹，實際 notebook／部署版本須按 hash 核對。

@@ -20,6 +20,22 @@ def test_fetch_ezsearch_window_accepts_valid_json_rows(monkeypatch: pytest.Monke
     assert parsed == {"data": [{"COMPANY_ID": "2330"}], "status": "success"}
 
 
+def test_company_search_uses_company_mode_and_rejects_other_issuers(monkeypatch: pytest.MonkeyPatch) -> None:
+    calls = []
+    def post(*args, **kwargs):
+        calls.append(kwargs['data'])
+        body = json.dumps({'data': [{'COMPANY_ID': '6589'}], 'status': 'success'}).encode()
+        return SimpleNamespace(status=200, body=body)
+    monkeypatch.setattr(harvest.Fetcher, 'post', post)
+    status, _, _ = harvest.fetch_ezsearch_window('sii', date(2024, 7, 10), date(2024, 7, 10), company_id='6589')
+    assert status == 200
+    assert calls[0]['RADIO_CM'] == '2' and calls[0]['CO_ID'] == '6589' and calls[0]['TYPEK'] == ''
+    with pytest.raises(ValueError, match='different issuer'):
+        harvest.fetch_ezsearch_window('sii', date(2024, 7, 10), date(2024, 7, 10), company_id='2371')
+    with pytest.raises(ValueError, match='invalid company'):
+        harvest.fetch_ezsearch_window('sii', date(2024, 7, 10), date(2024, 7, 10), company_id='2371&x=1')
+
+
 def test_fetch_ezsearch_window_accepts_official_no_announcement_response(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

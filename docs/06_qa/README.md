@@ -1,5 +1,10 @@
 # QA 證據導覽
 
+- [多持有期重驗](COLAB_HORIZONS_20261214.md) 比較 H5 到 H360、H20 移轉與全池等權。
+- [V27 多特徵 HGB 與 LightGBM 比較](COLAB_V27_TREES_20261214.md) 包含五組欄位、40 次擬合、排序與前十毛超額的配對區間。
+
+- [Colab 增量訓練與 SSD 基準（2026-12-14）](COLAB_INCREMENTAL_IO_20261214.md) 記錄私有 CPU、跨 VM 重現、Windows 磁碟計數及未驗證界線。
+
 - [個股研究基本面／估值／籌碼接線修復與非 PIT 資料補齊 QA（2026-12-14）](STOCK_RESEARCH_DATA_WIRING_AND_BACKFILL_20261214.md)：修復 `fundamental_current_observations` 分 `kind` 查詢避免 `LIMIT 500` 排擠、月營收近 12 月跨源累計 KPI、估值 `valuation_metric` 接線與 MOPS YTD 推算單季三率／EPS；單批備份寫入 589,968 筆 `2024-Q1～2026-Q1` MOPS 季報、26,389 筆 `12/08～12/14` 估值、341,137 筆 `11/18～12/14` 法人與 4,155 筆 `12/11` TDCC，`quick_check=ok`，回歸 117＋118 項與更新頁 QA 24 passed 通過。
 - [競技場實驗清冊與 V27 前瞻驗證（2026-12-14）](ML_ARENA_INVENTORY_20261214.md) 收錄歷史變體、缺件、去留與後續重驗條件。
 

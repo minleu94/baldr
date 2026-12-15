@@ -56,8 +56,19 @@ DATA_GOV_LICENSE_SHA256_20261120 = (
 DATA_GOV_LICENSE_SHA256_20261207 = (
     "sha256:60b93bf0941eb133648a3692235100703bda432f87703f3e22fb5cec412fb4c7"
 )
+# 2026-12-16 原頁與已註冊版本在限定前端資源、build ID 與動態 email 正規化後完整一致。
+DATA_GOV_LICENSE_SHA256_20261216 = (
+    "sha256:c2b0d5f8b9aecbdf9b4116356bb99714ae3f0ec066d92b5de1096b1ae1ad142d"
+)
 _PREVIOUS_PRODUCER_CODE_SHA256 = (
     "sha256:118f16f1fea7f742ad6dde40a4d40cb3e9a27535fb214280dfd112405dbe8701"
+)
+# 僅容許本次指紋更新前的確切 producer；既有其他歷史 hash 不因此獲准。
+_PREVIOUS_20261207_PRODUCER_CODE_SHA256 = (
+    "sha256:86996fa918d0bfa8d2afc0dafc8f8bc261c8beb4d305aa8365262e3432fae1df"
+)
+_PREVIOUS_20261216_LICENSE_PRODUCER_CODE_SHA256 = (
+    "sha256:03f5cb42efaab62df3e409fe3f28918782f65d78183b63b22063ca775d5ef4df"
 )
 DATA_GOV_LICENSE_BYTES = 484470
 TAIPEI = ZoneInfo("Asia/Taipei")
@@ -608,7 +619,9 @@ def validate_prospective_pit_denominator(
     }:
         raise ProspectivePITDenominatorError("denominator independence declaration is invalid")
     producer_hash = _required_sha256(payload.get("producer_code_sha256"), "producer_code_sha256")
-    if producer_hash not in {_producer_code_sha256(), _PREVIOUS_PRODUCER_CODE_SHA256}:
+    if producer_hash not in {_producer_code_sha256(), _PREVIOUS_PRODUCER_CODE_SHA256,
+                             _PREVIOUS_20261207_PRODUCER_CODE_SHA256,
+                             _PREVIOUS_20261216_LICENSE_PRODUCER_CODE_SHA256}:
         raise ProspectivePITDenominatorError("denominator producer code hash mismatch")
     observed_at = _aware_datetime(payload.get("observed_at"), "denominator.observed_at")
     if observed_at > observed_now:
@@ -736,12 +749,21 @@ def _validate_source_metadata(
         ("datasetId", contract["dataset_id"]),
         ("identifier", contract["identifier"]),
         ("title", contract["title"]),
-        ("dataProvider", contract["data_provider"]),
         ("publisherOID", contract["publisher_oid"]),
         ("license", contract["license_code"]),
     ):
         if result.get(key) != expected:
             raise ProspectivePITDenominatorError(f"{market} data.gov metadata {key} mismatch")
+    # 新帳號僅承認實際捕獲到該版本之後的 metadata，不倒填先前時點。
+    new_provider_first_seen = {
+        "twse": "2026-12-15T18:24:07.754757+00:00",
+        "tpex": "2026-12-15T18:24:08.108513+00:00",
+    }
+    provider = result.get("dataProvider")
+    captured = _aware_datetime(http.get("captured_at"), f"{market} metadata captured_at")
+    if not (provider == contract["data_provider"] or
+            provider == "sfb2026" and captured >= datetime.fromisoformat(new_provider_first_seen[market])):
+        raise ProspectivePITDenominatorError(f"{market} data.gov metadata dataProvider mismatch")
     notes = result.get("notes")
     notes_urls = contract.get("notes_urls")
     if not isinstance(notes_urls, (list, tuple)):
@@ -867,6 +889,7 @@ def _validate_license_document(payload: bytes) -> str:
         DATA_GOV_LICENSE_SHA256,
         DATA_GOV_LICENSE_SHA256_20261120,
         DATA_GOV_LICENSE_SHA256_20261207,
+        DATA_GOV_LICENSE_SHA256_20261216,
     }
     if raw_hash not in accepted and canonical_hash not in accepted:
         raise ProspectivePITDenominatorError("government license document fingerprint is not the registered version")

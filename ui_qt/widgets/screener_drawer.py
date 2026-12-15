@@ -145,12 +145,22 @@ class ScreenerDrawer(QFrame):
         item = layout.itemAt(index)
         if item is None:
             return False
+        try:
+            alignment = item.alignment()
+        finally:
+            # 立即釋放 QWidgetItem wrapper，避免後續 removeWidget／setParent 留下懸空別名。
+            del item
+        stretch = layout.stretch(index)
+        was_hidden = widget.isHidden()
         placeholder = _ControlPlaceholder(widget, owner)
         borrowed = _BorrowedControl(
-            widget, owner, layout, index, layout.stretch(index), item.alignment(),
-            widget.isHidden(), placeholder,
+            widget, owner, layout, index, stretch, alignment,
+            was_hidden, placeholder,
         )
         layout.removeWidget(widget)
+        conditions_page = self.conditions_layout.parentWidget()
+        if conditions_page is not None:
+            widget.setParent(conditions_page)
         layout.insertWidget(index, placeholder, borrowed.stretch, borrowed.alignment)
         placeholder.setVisible(not borrowed.was_hidden)
         self.conditions_layout.addWidget(widget)
@@ -165,21 +175,30 @@ class ScreenerDrawer(QFrame):
         self._borrowed = None
         if not isValid(borrowed.widget):
             if isValid(borrowed.placeholder):
+                if isValid(borrowed.layout):
+                    borrowed.layout.removeWidget(borrowed.placeholder)
+                borrowed.placeholder.hide()
+                borrowed.placeholder.setParent(None)
                 borrowed.placeholder.deleteLater()
             return
         self.conditions_layout.removeWidget(borrowed.widget)
         if not isValid(borrowed.owner) or not isValid(borrowed.layout):
             if isValid(borrowed.placeholder):
+                borrowed.placeholder.hide()
+                borrowed.placeholder.setParent(None)
                 borrowed.placeholder.deleteLater()
             borrowed.widget.hide()
+            borrowed.widget.setParent(None)
             borrowed.widget.deleteLater()
             return
         if isValid(borrowed.placeholder):
             borrowed.layout.removeWidget(borrowed.placeholder)
             borrowed.placeholder.hide()
+            borrowed.placeholder.setParent(None)
             borrowed.placeholder.deleteLater()
         borrowed.widget.setParent(borrowed.owner)
-        borrowed.layout.insertWidget(borrowed.index, borrowed.widget, borrowed.stretch, borrowed.alignment)
+        insert_index = min(borrowed.index, borrowed.layout.count())
+        borrowed.layout.insertWidget(insert_index, borrowed.widget, borrowed.stretch, borrowed.alignment)
         borrowed.widget.setVisible(not borrowed.was_hidden)
 
     def close_panel(self) -> None:

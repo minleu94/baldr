@@ -5,24 +5,26 @@ Smart Money Flow - Terminal Style Scanner 主視圖
 """
 
 import inspect
-from datetime import date
+from datetime import date, datetime
 from html import escape
 from PySide6.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QLabel,
     QPushButton, QTableView, QMessageBox, QLineEdit,
     QSplitter, QComboBox, QHeaderView, QFrame, QSizePolicy,
-    QGridLayout,
+    QGridLayout, QPlainTextEdit,
 )
 from PySide6.QtCore import (
-    QEvent, QItemSelectionModel, QModelIndex, QPoint, QSignalBlocker, QSortFilterProxyModel, QTimer, Qt,
+    QEvent, QItemSelectionModel, QModelIndex, QPoint, QSignalBlocker, QSortFilterProxyModel, QTimer, Qt, Signal,
 )
 from PySide6.QtGui import QColor
 
 from ui_qt.widgets.info_button import InfoButton
 from app_module.broker_flow_service import BrokerFlowService
 from app_module.broker_flow_dashboard_dtos import BrokerFlowDashboardQuery
+from app_module.research_session import ResearchStockContextDTO
 from app_module.paper_portfolio_time import taiwan_market_today
 from app_module.watchlist_service import WatchlistService
+from decision_module.flow_contracts import SmartMoneySummaryDTO
 from ui_qt.views.smart_money.summary_strip import SummaryStrip
 from ui_qt.views.smart_money.terminal_table_model import (
     ROLE_BADGES,
@@ -32,6 +34,7 @@ from ui_qt.views.smart_money.terminal_table_model import (
 )
 from ui_qt.views.smart_money.terminal_delegate import TerminalScannerDelegate
 from ui_qt.views.smart_money.detail_table_delegate import DetailTableDelegate
+from ui_qt.views.smart_money.branch_timeline import BranchTimeline
 from ui_qt.workers.task_worker import TaskWorker
 from ui_qt.theme import MIDNIGHT_ANALYST
 from ui_qt.widgets.layout_helpers import CurrentPageSizeTabWidget, create_scroll_area, ensure_visible_rows
@@ -115,6 +118,8 @@ class SmartMoneyFlowView(QWidget):
     """Terminal Style Smart Money Scanner 主視圖"""
 
     RESPONSIVE_BREAKPOINT = 1120
+    stockResearchRequested = Signal(object)
+    returnRequested = Signal()
 
     def __init__(
         self,
@@ -140,6 +145,8 @@ class SmartMoneyFlowView(QWidget):
         self._dashboard_snapshot = None
         self._dashboard_period: str | None = None
         self._dashboard_scope: str | None = None
+        self._requested_as_of_date: date | None = None
+        self._dashboard_requested_as_of: date | None = None
         self._branch_request_context: tuple[str, str, date] | None = None
         self._branch_selection_key: str | None = None
         self._requested_stock_code: str | None = None
@@ -226,6 +233,13 @@ class SmartMoneyFlowView(QWidget):
         self.control_title_label.setStyleSheet(
             f"color: {MIDNIGHT_ANALYST.text_primary}; font-weight: 700; font-size: 14pt;"
         )
+        self.scope_explanation = QLabel(
+            "先選股票看分點，再雙擊分點查看其交易股票。歷史查詢按交易日截取，"
+            "資料發布時間與完整涵蓋未必可驗證，不能推定當時已可取得。"
+        )
+        self.scope_explanation.setWordWrap(True)
+        self.scope_explanation.setStyleSheet(f"color: {MIDNIGHT_ANALYST.text_secondary};")
+        control_layout.addWidget(self.scope_explanation)
 
         self.control_info_button = InfoButton("smart_money_flow", self)
 
@@ -298,11 +312,25 @@ class SmartMoneyFlowView(QWidget):
         self.density_combo.setAccessibleName("分點表格版面")
         self.density_combo.setToolTip("自動依表格寬度顯示欄位。精簡顯示主要欄位，完整可水平捲動查看所有欄位。")
         self.density_combo.currentIndexChanged.connect(self._apply_table_density)
-        # 按鈕美化
+        # 按鈕美化：所有操作按鈕維持緊湊 Maximum 寬度，置於頂部單一動作列避免佔滿整列
         self.refresh_btn = QPushButton("開始掃描")
         self.refresh_btn.setProperty("variant", "primary")
+        self.refresh_btn.setSizePolicy(QSizePolicy.Policy.Maximum, QSizePolicy.Policy.Fixed)
         self.refresh_btn.clicked.connect(self._refresh_data)
         self.refresh_btn.setAccessibleName("依目前週期與範圍開始掃描")
+        self.latest_btn = QPushButton("回到最新")
+        self.latest_btn.setProperty("variant", "secondary")
+        self.latest_btn.setSizePolicy(QSizePolicy.Policy.Maximum, QSizePolicy.Policy.Fixed)
+        self.latest_btn.setToolTip("解除明選日期，以台灣當日重新讀取。")
+        self.latest_btn.clicked.connect(self._return_to_latest)
+        self.latest_btn.hide()
+        self.return_source_button = QPushButton("← 返回來源")
+        self.return_source_button.setProperty("variant", "secondary")
+        self.return_source_button.setSizePolicy(QSizePolicy.Policy.Maximum, QSizePolicy.Policy.Fixed)
+        self.return_source_button.setAccessibleName("返回開啟分點研究的原頁")
+        self.return_source_button.setToolTip("核對原頁的選取與來源後返回。")
+        self.return_source_button.clicked.connect(lambda _checked=False: self.returnRequested.emit())
+        self.return_source_button.hide()
 
         self.load_status_label = QLabel("就緒")
         self.load_status_label.setAccessibleName("主力掃描狀態")
@@ -316,7 +344,18 @@ class SmartMoneyFlowView(QWidget):
         if self.watchlist_service:
             self.add_watchlist_btn = QPushButton("+ 觀察清單")
             self.add_watchlist_btn.setProperty("variant", "secondary")
+            self.add_watchlist_btn.setSizePolicy(QSizePolicy.Policy.Maximum, QSizePolicy.Policy.Fixed)
             self.add_watchlist_btn.clicked.connect(self._add_to_watchlist)
+        self.top_action_bar = QWidget(control_widget)
+        self.top_action_bar.setObjectName("brokerFlowTopActionBar")
+        top_actions = QHBoxLayout(self.top_action_bar)
+        top_actions.setContentsMargins(0, 0, 0, 0)
+        top_actions.setSpacing(6)
+        top_actions.addWidget(self.return_source_button, 0)
+        top_actions.addWidget(self.latest_btn, 0)
+        top_actions.addWidget(self.refresh_btn, 0)
+        if self.watchlist_service:
+            top_actions.addWidget(self.add_watchlist_btn, 0)
         self._filter_grid = QGridLayout()
         self._filter_grid.setSpacing(6)
         control_layout.addLayout(self._filter_grid)
@@ -340,7 +379,8 @@ class SmartMoneyFlowView(QWidget):
             pair.addWidget(control, 1)
             self._filter_groups.append(group)
         self._control_layout_widgets = [
-            self.control_title_label, self.control_info_button, self.refresh_btn, *self._filter_groups,
+            self.control_title_label, self.control_info_button, self.refresh_btn, self.latest_btn,
+            self.return_source_button, *self._filter_groups,
         ]
         if self.watchlist_service:
             self._control_layout_widgets.append(self.add_watchlist_btn)
@@ -363,9 +403,26 @@ class SmartMoneyFlowView(QWidget):
         self._status_is_stacked = False
         self._scanner_status.hide()
         main_layout.addLayout(self._status_grid)
+        self.coverage_details = QPlainTextEdit()
+        self.coverage_details.setReadOnly(True)
+        self.coverage_details.setLineWrapMode(QPlainTextEdit.LineWrapMode.WidgetWidth)
+        self.coverage_details.setAccessibleName("掃描資料範圍與來源警示")
+        self.coverage_details.setMinimumHeight(88)
+        self.coverage_details.setMaximumHeight(124)
+        self.coverage_details.setStyleSheet(
+            f"background-color: {MIDNIGHT_ANALYST.surface_1}; border: 1px solid {MIDNIGHT_ANALYST.border};"
+            "border-radius: 8px; padding: 6px;"
+        )
+        self.coverage_details.hide()
+        main_layout.addWidget(self.coverage_details)
 
         # --- Body: Tabs ---
         self.tab_widget = CurrentPageSizeTabWidget()
+        self.coverage_toggle = QPushButton("查看資料範圍")
+        self.coverage_toggle.setCheckable(True)
+        self.coverage_toggle.setEnabled(False)
+        self.coverage_toggle.toggled.connect(self._toggle_coverage)
+        self.tab_widget.setCornerWidget(self.coverage_toggle)
         self.tab_widget.setStyleSheet(f"""
             QTabWidget::pane {{ border: 1px solid {MIDNIGHT_ANALYST.surface_2}; background-color: {MIDNIGHT_ANALYST.app_bg}; }}
             QTabBar::tab {{ background: {MIDNIGHT_ANALYST.surface_1}; color: {MIDNIGHT_ANALYST.text_secondary}; padding: 6px 12px; font-weight: bold; border-right: 1px solid {MIDNIGHT_ANALYST.border}; }}
@@ -460,9 +517,35 @@ class SmartMoneyFlowView(QWidget):
 
         sub_card_layout.addWidget(self.sub_card_title)
         sub_card_layout.addWidget(self.sub_card_stats)
+        self.research_button = QPushButton("開啟這檔個股研究")
+        self.research_button.setProperty("variant", "secondary")
+        self.research_button.setEnabled(False)
+        self.research_button.clicked.connect(self._request_stock_research)
+        sub_card_layout.addWidget(self.research_button)
         detail_layout.addWidget(self.detail_sub_card)
 
-        # 2. 分點明細表標題
+        self.branch_leaders = QFrame(detail_widget)
+        self.branch_leaders.setObjectName("brokerBranchLeaders")
+        self.branch_leaders.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
+        leaders_layout = QVBoxLayout(self.branch_leaders)
+        leaders_layout.setContentsMargins(9, 6, 9, 6)
+        leaders_layout.setSpacing(3)
+        leaders_title = QLabel("買賣分點重點")
+        leaders_title.setStyleSheet(f"color: {MIDNIGHT_ANALYST.text_primary}; font-weight: 700; border: none;")
+        leaders_layout.addWidget(leaders_title)
+        self.branch_leaders_text = QLabel("選取股票後顯示本次明細中買賣超最大的分點。")
+        self.branch_leaders_text.setTextFormat(Qt.TextFormat.PlainText)
+        self.branch_leaders_text.setWordWrap(True)
+        self.branch_leaders_text.setMinimumWidth(0)
+        self.branch_leaders_text.setStyleSheet(f"color: {MIDNIGHT_ANALYST.text_secondary}; font-size: 9pt; border: none;")
+        leaders_layout.addWidget(self.branch_leaders_text)
+        self.branch_leaders.setStyleSheet(
+            f"QFrame#brokerBranchLeaders {{ background: {MIDNIGHT_ANALYST.surface_1};"
+            f" border: 1px solid {MIDNIGHT_ANALYST.border}; border-radius: 8px; }}"
+        )
+        detail_layout.addWidget(self.branch_leaders)
+
+        # 分點明細表標題
         self.detail_label = QLabel("分點買賣明細")
         self.detail_label.setStyleSheet(f"color: {MIDNIGHT_ANALYST.text_secondary}; font-size: 11px; font-weight: bold; letter-spacing: 0.5px;")
         detail_layout.addWidget(self.detail_label)
@@ -496,6 +579,7 @@ class SmartMoneyFlowView(QWidget):
         self.detail_table.doubleClicked.connect(self._drill_down_branch_from_detail)
         self._detail_model = StockBranchDetailTableModel(self.detail_table)
         self.detail_table.setModel(self._detail_model)
+        self.detail_table.selectionModel().currentRowChanged.connect(self._on_branch_detail_selected)
         self.detail_table.horizontalHeader().setSortIndicator(3, Qt.SortOrder.DescendingOrder)
         self.detail_table.setSortingEnabled(True)
         self.detail_table.hide()
@@ -503,6 +587,17 @@ class SmartMoneyFlowView(QWidget):
         self.detail_status_label.hide()
 
         detail_layout.addWidget(self.detail_table, 1)
+        self.branch_timeline_label = QLabel("分點近期每日淨買賣超")
+        self.branch_timeline_label.setStyleSheet(
+            f"color: {MIDNIGHT_ANALYST.text_primary}; font-weight: 700;"
+        )
+        detail_layout.addWidget(self.branch_timeline_label)
+        self.branch_timeline = BranchTimeline(detail_widget)
+        detail_layout.addWidget(self.branch_timeline)
+        self.branch_timeline_caption = QLabel("選取分點後顯示最近 5 筆有值交易日；缺日不視為零。")
+        self.branch_timeline_caption.setWordWrap(True)
+        self.branch_timeline_caption.setStyleSheet(f"color: {MIDNIGHT_ANALYST.text_secondary};")
+        detail_layout.addWidget(self.branch_timeline_caption)
         detail_layout.addStretch(0)
         self.splitter.addWidget(detail_widget)
 
@@ -563,6 +658,8 @@ class SmartMoneyFlowView(QWidget):
             self.branch_table, badges_column=4, trend_column=5, net_column=0,
         )
         self.branch_table.setItemDelegate(self.branch_delegate)
+        self.branch_table.doubleClicked.connect(self._open_branch_stock)
+        self.branch_table.setToolTip("雙擊股票可回到同一資料日的個股分點明細。")
         self.branch_table.hide()
         tab2_layout.addWidget(self.branch_table, 1)
         tab2_layout.addStretch(0)
@@ -602,12 +699,12 @@ class SmartMoneyFlowView(QWidget):
             return
         self._smart_money_narrow = narrow
         self.splitter.setOrientation(Qt.Orientation.Vertical if narrow else Qt.Orientation.Horizontal)
-        padding = 8 if narrow else 15
+        padding = 6 if narrow else 10
         self._detail_panel_layout.setContentsMargins(padding, padding, padding, padding)
-        self._detail_panel_layout.setSpacing(5 if narrow else 12)
-        card_padding = 6 if narrow else 12
-        self._stock_summary_layout.setContentsMargins(12, card_padding, 12, card_padding)
-        self._stock_summary_layout.setSpacing(3 if narrow else 6)
+        self._detail_panel_layout.setSpacing(4 if narrow else 6)
+        card_padding = 6 if narrow else 8
+        self._stock_summary_layout.setContentsMargins(10, card_padding, 10, card_padding)
+        self._stock_summary_layout.setSpacing(3 if narrow else 4)
         selection = self.scanner_table.selectionModel().selectedRows()
         if selection:
             signal = self._scanner_proxy_model.get_signal_at(selection[0].row())
@@ -693,21 +790,30 @@ class SmartMoneyFlowView(QWidget):
     def _apply_control_layout(self, *, force: bool = False) -> None:
         width = self.width()
         columns = 5 if width >= 1200 else 3 if width >= 750 else 2 if width >= 475 else 1
-        mode = (columns, width < 520)
+        stacked_actions = width < 760
+        mode = (columns, stacked_actions)
         if not force and mode == self._control_layout_mode:
             return
         self._control_layout_mode = mode
+        for w in (self.control_title_label, self.control_info_button, self.top_action_bar):
+            self.control_layout.removeWidget(w)
         while self.control_layout.count():
-            self.control_layout.takeAt(0)
-        title, info, refresh = self.control_title_label, self.control_info_button, self.refresh_btn
-        self.control_layout.addWidget(title, 0, 0, 1, 2)
-        self.control_layout.addWidget(info, 0, 2)
-        self.control_layout.setColumnStretch(1, 1)
-        button_row = int(width < 520)
-        self.control_layout.addWidget(refresh, button_row, 3)
-        watchlist = getattr(self, "add_watchlist_btn", None)
-        if watchlist is not None:
-            self.control_layout.addWidget(watchlist, button_row, 4)
+            item = self.control_layout.takeAt(0)
+            del item
+        self.control_layout.addWidget(self.control_title_label, 0, 0)
+        self.control_layout.addWidget(self.control_info_button, 0, 1)
+        self.control_layout.setColumnStretch(0, 0)
+        self.control_layout.setColumnStretch(1, 0)
+        self.control_layout.setColumnStretch(2, 1)
+        self.control_layout.setColumnStretch(3, 0)
+        if stacked_actions:
+            self.control_layout.addWidget(
+                self.top_action_bar, 1, 0, 1, 4, Qt.AlignmentFlag.AlignLeft
+            )
+        else:
+            self.control_layout.addWidget(
+                self.top_action_bar, 0, 3, 1, 1, Qt.AlignmentFlag.AlignRight
+            )
         for column in range(len(self._filter_groups)):
             self._filter_grid.setColumnStretch(column, int(column < columns))
         for index, group in enumerate(self._filter_groups):
@@ -927,11 +1033,16 @@ class SmartMoneyFlowView(QWidget):
             badges_width,
             diagnostic_content_width,
         ) = self._scanner_column_content_widths(content_model, font_metrics)
+        h0 = str(content_model.headerData(0, Qt.Horizontal) or "分數")
+        h1 = str(content_model.headerData(1, Qt.Horizontal) or "股票")
+        h2 = str(content_model.headerData(2, Qt.Horizontal) or "淨買賣超")
+        h7 = str(content_model.headerData(7, Qt.Horizontal) or "趨勢")
         widths = (
-            max(52, font_metrics.horizontalAdvance("100.0*") + 20),
-            max(120, font_metrics.horizontalAdvance("2330 台積電") + 24),
-            max(100, font_metrics.horizontalAdvance("淨買賣超") + 26),
-            concentration_width, semantic_width, diagnostic_content_width, badges_width, 140,
+            max(56, font_metrics.horizontalAdvance(h0) + 20, font_metrics.horizontalAdvance("100.0*") + 20),
+            max(122, font_metrics.horizontalAdvance(h1) + 24, font_metrics.horizontalAdvance("2330 台積電") + 24),
+            max(104, font_metrics.horizontalAdvance(h2) + 26),
+            concentration_width, semantic_width, diagnostic_content_width, badges_width,
+            max(120, font_metrics.horizontalAdvance(h7) + 24),
         )
         self._fit_result_columns(
             self.scanner_table, widths, core=(0, 1, 2), optional=(3, 4, 7, 6, 5), compact_columns=(3, 4),
@@ -1033,8 +1144,10 @@ class SmartMoneyFlowView(QWidget):
 
         match_idx = self.branch_combo.findData(branch.branch_system_key)
         if match_idx < 0:
-            QMessageBox.warning(self, "找不到分點", f"追蹤清單中找不到「{branch.branch_display_name}」。")
-            return
+            # 此項只存在於本次畫面，並不修改使用者的追蹤清單。
+            with QSignalBlocker(self.branch_combo):
+                self.branch_combo.addItem(f"{branch.branch_display_name}（本次查看）", branch.branch_system_key)
+                match_idx = self.branch_combo.count() - 1
 
         self.branch_combo.setCurrentIndex(match_idx)
         self.tab_widget.setCurrentIndex(1)
@@ -1061,6 +1174,107 @@ class SmartMoneyFlowView(QWidget):
             self._get_current_period_val(), self.scope_combo.currentData()
         )
 
+    @staticmethod
+    def _coerce_snapshot_date(value) -> date | None:
+        if value is None:
+            return None
+        if isinstance(value, datetime):
+            return value.date()
+        if isinstance(value, date):
+            return value
+        if isinstance(value, str):
+            text = value.strip()
+            if not text:
+                return None
+            try:
+                return date.fromisoformat(text)
+            except ValueError:
+                return None
+        return None
+
+    @staticmethod
+    def _normalized_selected_dates(snapshot) -> tuple[date, ...]:
+        raw_dates = getattr(snapshot, "selected_trading_dates", None)
+        if not raw_dates or isinstance(raw_dates, (str, bytes)):
+            return ()
+        try:
+            items = tuple(raw_dates)
+        except TypeError:
+            return ()
+        normalized = []
+        for item in items:
+            parsed = SmartMoneyFlowView._coerce_snapshot_date(item)
+            if parsed is not None:
+                normalized.append(parsed)
+        return tuple(normalized)
+
+    @staticmethod
+    def _normalized_warnings(snapshot) -> tuple[str, ...]:
+        raw_warnings = getattr(snapshot, "warnings", None)
+        if not raw_warnings:
+            return ()
+        if isinstance(raw_warnings, str):
+            return (raw_warnings,)
+        try:
+            return tuple(str(item) for item in raw_warnings if item is not None)
+        except TypeError:
+            return (str(raw_warnings),)
+
+    @staticmethod
+    def _snapshot_quality(snapshot) -> str:
+        raw_quality = getattr(snapshot, "quality", None)
+        if raw_quality is None:
+            return "unknown"
+        text = str(raw_quality).strip()
+        return text or "unknown"
+
+    @staticmethod
+    def _is_populated_legacy_snapshot(snapshot) -> bool:
+        """判斷是否為缺交易日清單但含有效訊號的舊格式快照。"""
+        if snapshot is None:
+            return False
+        if SmartMoneyFlowView._snapshot_quality(snapshot) in {"missing", "unavailable"}:
+            return False
+        if SmartMoneyFlowView._normalized_selected_dates(snapshot):
+            return False
+        top_signals = getattr(snapshot, "top_signals", None) or ()
+        bottom_signals = getattr(snapshot, "bottom_signals", None) or ()
+        return bool(top_signals or bottom_signals)
+
+    @staticmethod
+    def _is_unverified_legacy_zero_counts(snapshot) -> bool:
+        """舊版有訊號快照未填覆蓋明細時，預設 0 計數不得誤判為實測母體。"""
+        if not SmartMoneyFlowView._is_populated_legacy_snapshot(snapshot):
+            return False
+        if getattr(snapshot, "source_fingerprint", ""):
+            return False
+        return all(
+            getattr(snapshot, name, None) in (None, 0)
+            for name in (
+                "source_event_row_count",
+                "source_stock_count",
+                "source_branch_count",
+            )
+        )
+
+    @staticmethod
+    def _dashboard_data_date(snapshot) -> str:
+        if snapshot is None:
+            return "無可用資料日"
+        if SmartMoneyFlowView._snapshot_quality(snapshot) in {"missing", "unavailable"}:
+            return "無可用資料日"
+        selected_dates = SmartMoneyFlowView._normalized_selected_dates(snapshot)
+        if selected_dates:
+            return selected_dates[-1].isoformat()
+        top_signals = getattr(snapshot, "top_signals", None) or ()
+        bottom_signals = getattr(snapshot, "bottom_signals", None) or ()
+        if not top_signals and not bottom_signals:
+            return "無可用資料日"
+        as_of_date = SmartMoneyFlowView._coerce_snapshot_date(
+            getattr(snapshot, "as_of_date", None)
+        )
+        return as_of_date.isoformat() if as_of_date is not None else "無可用資料日"
+
     def _retained_dashboard_notice(self):
         snapshot = self._dashboard_snapshot
         if snapshot is None:
@@ -1068,17 +1282,32 @@ class SmartMoneyFlowView(QWidget):
         previous_query = self._dashboard_query_label(
             self._dashboard_period, self._dashboard_scope
         )
-        dates = getattr(snapshot, "selected_trading_dates", ()) or ()
-        data_date = dates[-1].isoformat() if dates else "無可用資料日"
+        data_date = self._dashboard_data_date(snapshot)
         return (
             f"畫面仍顯示前次成功結果「{previous_query}」"
             f"（資料日：{data_date}）"
         )
 
+    @staticmethod
+    def _source_count(snapshot, field: str) -> str:
+        if not hasattr(snapshot, field):
+            return "未知"
+        count = getattr(snapshot, field, None)
+        if count is None:
+            return "未知"
+        if SmartMoneyFlowView._is_unverified_legacy_zero_counts(snapshot):
+            return "未知"
+        return str(count)
+
+    def _toggle_coverage(self, expanded: bool) -> None:
+        self.coverage_details.setVisible(expanded)
+        self.coverage_toggle.setText("收合資料範圍" if expanded else "查看資料範圍")
+
     def _set_dashboard_status(self, message: str, error: str = "", *, complete: bool = False) -> None:
         snapshot = self._dashboard_snapshot
         headline = message
         diagnostic = f"{message}：{error}" if error else message
+        warnings: tuple[str, ...] = ()
         if snapshot is not None:
             brief, evidence = self._dashboard_coverage_summary(snapshot)
             if complete:
@@ -1091,9 +1320,31 @@ class SmartMoneyFlowView(QWidget):
                     f"{diagnostic}｜目前選擇「{self._current_dashboard_query_label()}」；"
                     f"{self._retained_dashboard_notice()}\n{evidence}"
                 )
-            warnings = getattr(snapshot, "warnings", ())
+            warnings = self._normalized_warnings(snapshot)
             if warnings:
                 diagnostic += "\n" + "\n".join(warnings)
+        explanation = ""
+        if snapshot is not None:
+            dates = self._normalized_selected_dates(snapshot)
+            quality_key = self._snapshot_quality(snapshot)
+            if dates and quality_key not in {"missing", "unavailable"}:
+                days = "、".join(day.isoformat() for day in dates)
+            elif self._is_populated_legacy_snapshot(snapshot):
+                days = f"未提供（資料日 {self._dashboard_data_date(snapshot)}）"
+            else:
+                days = "沒有可用交易日"
+            explanation = (
+                f"實際交易日　{days}\n"
+                f"掃描來源　{self._source_count(snapshot, 'source_stock_count')} 檔股票、"
+                f"{self._source_count(snapshot, 'source_branch_count')} 個分點、"
+                f"{self._source_count(snapshot, 'source_event_row_count')} 筆紀錄。交易日齊全仍無法確認全市場覆蓋率。\n"
+                "排名限制　張數未知代表無法折算，不能當成零。含未知張數的分點不列入個股買賣超前三名。\n"
+            )
+            if any(w.startswith("quantity_unavailable_excluded:") for w in warnings):
+                explanation += "集中度　部分股票的計算分母已排除無法折算張數的紀錄，跨股票比較時請留意。\n"
+            explanation += "\n原始查詢與來源警示\n"
+        self.coverage_details.setPlainText(explanation + diagnostic)
+        self.coverage_toggle.setEnabled(True)
         self.load_status_label.setText(headline)
         self.load_status_label.setToolTip(diagnostic)
         self.load_status_label.setAccessibleDescription(diagnostic)
@@ -1101,7 +1352,7 @@ class SmartMoneyFlowView(QWidget):
 
     def _refresh_data(self):
         try:
-            requested_as_of_date = taiwan_market_today()
+            requested_as_of_date = self._requested_as_of_date or taiwan_market_today()
         except Exception as exc:
             # Do not start a request with the workstation's local date. Keep an
             # already-rendered snapshot intact, but make the failed refresh clear.
@@ -1131,8 +1382,8 @@ class SmartMoneyFlowView(QWidget):
         self._start_request(
             "dashboard",
             lambda: self.flow_service.load_dashboard_snapshot(query),
-            lambda snapshot, requested_scope=query.scope: self._apply_dashboard_snapshot(
-                snapshot, scope=requested_scope
+            lambda snapshot, requested_scope=query.scope, cutoff=query.requested_as_of_date: self._apply_dashboard_snapshot(
+                snapshot, scope=requested_scope, requested_as_of=cutoff
             ),
         )
 
@@ -1220,29 +1471,44 @@ class SmartMoneyFlowView(QWidget):
             return
         self._set_dashboard_status("載入失敗", error_summary)
 
-    def _apply_dashboard_snapshot(self, snapshot, *, scope=None):
+    def _apply_dashboard_snapshot(self, snapshot, *, scope=None, requested_as_of=None):
+        as_of_date = self._coerce_snapshot_date(getattr(snapshot, "as_of_date", None))
+        if requested_as_of is not None and as_of_date is not None and as_of_date > requested_as_of:
+            self._show_request_error("dashboard", "分點資料日超過選定日期，已拒絕套用。")
+            return
         self._dashboard_snapshot = snapshot
+        self._dashboard_requested_as_of = requested_as_of
         current_scope = self.scope_combo.currentData() if scope is None else scope
         self._dashboard_scope = str(current_scope) if current_scope is not None else None
-        self._dashboard_period = getattr(
-            snapshot, "period", self._get_current_period_val()
+        self._dashboard_period = str(
+            getattr(snapshot, "period", None) or self._get_current_period_val()
         )
-        self._dashboard_as_of_date = snapshot.as_of_date
-        self._all_scanner_signals = list((*snapshot.top_signals, *snapshot.bottom_signals))
-        self.summary_strip.update_summary(snapshot.summary)
+        self._dashboard_as_of_date = as_of_date
+        top_signals = tuple(getattr(snapshot, "top_signals", ()) or ())
+        bottom_signals = tuple(getattr(snapshot, "bottom_signals", ()) or ())
+        self._all_scanner_signals = list((*top_signals, *bottom_signals))
+        summary = getattr(snapshot, "summary", None) or SmartMoneySummaryDTO()
+        self.summary_strip.update_summary(summary)
+        semantics_by_code = getattr(snapshot, "semantics_by_code", None) or {}
         self._apply_scanner_signals(
             self._all_scanner_signals,
-            semantics_by_code=snapshot.semantics_by_code,
+            semantics_by_code=semantics_by_code,
         )
+        tracked_branches = tuple(getattr(snapshot, "tracked_branches", ()) or ())
         current_branch = self.branch_combo.currentData()
         with QSignalBlocker(self.branch_combo):
             self.branch_combo.clear()
             selected_index = 0
-            for index, (system_key, display_name) in enumerate(snapshot.tracked_branches):
+            for index, branch in enumerate(tracked_branches):
+                if isinstance(branch, dict):
+                    system_key = branch.get("system_key", "")
+                    display_name = branch.get("display_name", str(system_key))
+                else:
+                    system_key, display_name = branch
                 self.branch_combo.addItem(display_name, system_key)
                 if system_key == current_branch:
                     selected_index = index
-            if snapshot.tracked_branches:
+            if tracked_branches:
                 self.branch_combo.setCurrentIndex(selected_index)
         self._data_loaded = True
         self._set_dashboard_status("主力資料完成", complete=True)
@@ -1255,23 +1521,35 @@ class SmartMoneyFlowView(QWidget):
     @staticmethod
     def _dashboard_coverage_summary(snapshot) -> tuple[str, str]:
         expected_dates = {"day": 1, "week": 5, "month": 20}.get(
-            str(getattr(snapshot, "period", ""))
+            str(getattr(snapshot, "period", "") or "")
         )
-        selected_dates = tuple(getattr(snapshot, "selected_trading_dates", ()) or ())
+        selected_dates = SmartMoneyFlowView._normalized_selected_dates(snapshot)
         expected_label = str(expected_dates) if expected_dates is not None else "未知"
-        data_date = selected_dates[-1].isoformat() if selected_dates else "無可用資料日"
-        coverage = f"資料日 {data_date}｜交易日涵蓋 {len(selected_dates)}/{expected_label}"
-        brief = f"{coverage}｜來源品質 {snapshot.quality}｜市場分母未知"
-        if selected_dates:
+        quality_key = SmartMoneyFlowView._snapshot_quality(snapshot)
+        data_date = SmartMoneyFlowView._dashboard_data_date(snapshot)
+        if quality_key in {"missing", "unavailable"}:
+            covered_label = "0"
+        elif SmartMoneyFlowView._is_populated_legacy_snapshot(snapshot):
+            covered_label = "未提供"
+        else:
+            covered_label = str(len(selected_dates))
+        coverage = f"資料日 {data_date}｜交易日涵蓋 {covered_label}/{expected_label}"
+        quality = {
+            "degraded": "來源有警示", "observed": "已有觀測資料",
+            "missing": "缺少資料", "unavailable": "來源不可用",
+        }.get(quality_key, "來源品質未知")
+        brief = f"{coverage}｜{quality}｜全市場覆蓋率未知"
+        if selected_dates and quality_key not in {"missing", "unavailable"}:
             coverage += (
                 f"（{selected_dates[0].isoformat()} 至 "
                 f"{selected_dates[-1].isoformat()}）"
             )
+        count = SmartMoneyFlowView._source_count
         evidence = (
-            f"{coverage}｜來源列 {int(getattr(snapshot, 'source_event_row_count', 0))}"
-            f"／證券 {int(getattr(snapshot, 'source_stock_count', 0))}"
-            f"／分點 {int(getattr(snapshot, 'source_branch_count', 0))}；"
-            f"市場完整證券與分點分母未知｜來源品質 {snapshot.quality}"
+            f"{coverage}｜來源列 {count(snapshot, 'source_event_row_count')}"
+            f"／證券 {count(snapshot, 'source_stock_count')}"
+            f"／分點 {count(snapshot, 'source_branch_count')}；"
+            f"市場完整證券與分點分母未知｜來源品質 {quality_key}"
         )
         return brief, evidence
 
@@ -1287,6 +1565,7 @@ class SmartMoneyFlowView(QWidget):
         if not signal:
             return
         self._requested_stock_code = signal.stock_code
+        self.research_button.setEnabled(True)
         self._render_stock_summary(signal)
         self._load_stock_detail(signal.stock_code)
 
@@ -1298,9 +1577,9 @@ class SmartMoneyFlowView(QWidget):
             warning_html = f"<div style='color:{MIDNIGHT_ANALYST.warning}; font-weight:bold; margin-bottom:6px;'>注意：本訊號包含歷史金額與股價折算之估計張數資料</div>"
 
         stats_html = warning_html + (
-            f"<span style=f'color:{MIDNIGHT_ANALYST.text_secondary};'>主力分數：</span><b><font color=f'{MIDNIGHT_ANALYST.text_primary}'>{signal.smart_money_score:.1f}</font></b>"
+            f"<span style='color:{MIDNIGHT_ANALYST.text_secondary};'>主力分數：</span><b><font color='{MIDNIGHT_ANALYST.text_primary}'>{signal.smart_money_score:.1f}</font></b>"
             f" &nbsp;&nbsp;|&nbsp;&nbsp; "
-            f"<span style=f'color:{MIDNIGHT_ANALYST.text_secondary};'>籌碼集中度：</span><b><font color=f'{MIDNIGHT_ANALYST.text_primary}'>{signal.branch_concentration:.0%}</font></b>"
+            f"<span style='color:{MIDNIGHT_ANALYST.text_secondary};'>籌碼集中度：</span><b><font color='{MIDNIGHT_ANALYST.text_primary}'>{signal.branch_concentration:.0%}</font></b>"
         )
         if signal.explainable_reasons:
             reasons = [escape(str(reason)) for reason in signal.explainable_reasons]
@@ -1353,23 +1632,55 @@ class SmartMoneyFlowView(QWidget):
 
     def _apply_stock_detail(self, snapshot):
         self.detail_label.setText("分點買賣明細")
-        details = snapshot.rows
+        details = tuple(getattr(snapshot, "rows", ()) or ())
         self._detail_model.set_rows(details)
         self.detail_table.setVisible(bool(details))
         self._fit_detail_table_columns()
-        status_prefix = (
-            f"{snapshot.stock_code}｜資料日 {snapshot.as_of_date.isoformat()}｜品質 {snapshot.quality}"
+        stock_code = str(getattr(snapshot, "stock_code", None) or self._requested_stock_code or "")
+        as_of_date = (
+            self._coerce_snapshot_date(getattr(snapshot, "as_of_date", None))
+            or self._dashboard_as_of_date
         )
-        self.detail_status_label.setToolTip("\n".join(snapshot.warnings))
+        as_of_label = as_of_date.isoformat() if as_of_date is not None else "無可用資料日"
+        period = getattr(snapshot, "period", None) or self._dashboard_period or self._get_current_period_val()
+        quality = self._snapshot_quality(snapshot)
+        warnings = self._normalized_warnings(snapshot)
+        status_prefix = (
+            f"{stock_code}｜資料日 {as_of_label}｜品質 {quality}"
+        )
+        self.detail_status_label.setToolTip("\n".join(warnings))
+        usable = [
+            row for row in details
+            if getattr(row, "lots_available", True)
+            and not getattr(row, "unavailable_event_count", 0)
+        ]
+        buyers = sorted((row for row in usable if getattr(row, "total_net_qty", 0) > 0),
+                        key=lambda row: getattr(row, "total_net_qty", 0), reverse=True)[:3]
+        sellers = sorted((row for row in usable if getattr(row, "total_net_qty", 0) < 0),
+                         key=lambda row: getattr(row, "total_net_qty", 0))[:3]
+
+        def describe(rows):
+            return "、".join(
+                f"{getattr(row, 'branch_display_name', '')} {getattr(row, 'total_net_qty', 0):+,} 張"
+                + ("（含估算）" if getattr(row, "has_estimated_lots", False) else "")
+                for row in rows
+            ) or "無可比較資料"
+
+        self.branch_leaders_text.setText(
+            f"資料日 {as_of_label}｜{self._period_display_label(period)}\n"
+            f"買超前 3　{describe(buyers)}\n賣超前 3　{describe(sellers)}\n"
+            f"本次 {len(details)} 個分點中，{len(usable)} 個可比較，"
+            f"{len(details) - len(usable)} 個張數不完整未納入。排名僅限本次明細。"
+        )
         if details:
             self.detail_status_label.setText(f"{status_prefix}｜{len(details)} 個分點")
             if self._smart_money_narrow:
                 self._detail_reveal_timer.start(0)
-        elif snapshot.quality in {"missing", "unavailable"}:
+        elif quality in {"missing", "unavailable"}:
             self.detail_status_label.setText(
                 f"{status_prefix}｜來源資料不可用，無法確認是否有分點交易"
             )
-        elif snapshot.quality == "degraded":
+        elif quality == "degraded":
             self.detail_status_label.setText(
                 f"{status_prefix}｜沒有可呈現的分點資料；請檢查來源警示"
             )
@@ -1383,6 +1694,19 @@ class SmartMoneyFlowView(QWidget):
             self.splitter.setMinimumHeight(0)
         self._detail_model.set_rows(())
         self.detail_table.hide()
+        self.branch_leaders_text.setText("選取股票後顯示本次明細中買賣超最大的分點。")
+        self.branch_timeline.clear()
+        self.branch_timeline_caption.setText("選取分點後顯示最近 5 筆有值交易日；缺日不視為零。")
+
+    def _on_branch_detail_selected(self, current: QModelIndex, _previous: QModelIndex) -> None:
+        row = self._detail_model.get_row(current)
+        if row is None:
+            self.branch_timeline.clear()
+            return
+        self.branch_timeline.set_branch(row)
+        self.branch_timeline_caption.setText(
+            self.branch_timeline.accessibleDescription() + "｜只顯示最近 5 筆有值交易日。"
+        )
 
     def _fit_detail_table_columns(self):
         if self.detail_table.isHidden():
@@ -1391,7 +1715,7 @@ class SmartMoneyFlowView(QWidget):
         metrics = self.detail_table.fontMetrics()
         base_widths = (96, 76, 76, 128)
         widths = [
-            max(base, metrics.horizontalAdvance(header) + 18)
+            max(base, metrics.horizontalAdvance(header) + 22)
             for base, header in zip(base_widths, self._detail_model.HEADERS)
         ]
         extra = max(0, viewport_width - sum(widths))
@@ -1454,12 +1778,23 @@ class SmartMoneyFlowView(QWidget):
         )
 
     def _apply_branch_tracker(self, snapshot):
-        branch_flows = snapshot.rows
+        branch_flows = tuple(getattr(snapshot, "rows", ()) or ())
         self._set_branch_model(branch_flows)
-        self.branch_status_label.setToolTip("\n".join(snapshot.warnings))
+        warnings = self._normalized_warnings(snapshot)
+        period = getattr(snapshot, "period", None) or self._dashboard_period or self._get_current_period_val()
+        as_of_date = (
+            self._coerce_snapshot_date(getattr(snapshot, "as_of_date", None))
+            or self._dashboard_as_of_date
+        )
+        as_of_label = as_of_date.isoformat() if as_of_date is not None else "無可用資料日"
+        quality = self._snapshot_quality(snapshot)
+        branch_label = self.branch_combo.currentText() or str(
+            getattr(snapshot, "branch_system_key", "") or ""
+        )
+        self.branch_status_label.setToolTip("\n".join(warnings))
         self.branch_status_label.setText(
-            f"{self.branch_combo.currentText()}｜{self._period_display_label(snapshot.period)}｜"
-            f"資料日 {snapshot.as_of_date.isoformat()}｜{snapshot.quality}｜"
+            f"{branch_label}｜{self._period_display_label(period)}｜"
+            f"資料日 {as_of_label}｜{quality}｜"
             + (f"{len(branch_flows)} 檔" if branch_flows else "沒有可顯示的股票資料")
         )
 
@@ -1522,6 +1857,7 @@ class SmartMoneyFlowView(QWidget):
             return
         self.tab_widget.setCurrentIndex(0)
         self._requested_stock_code = stock_code
+        self.research_button.setEnabled(True)
         self.load_data_if_needed()
         if self._dashboard_as_of_date is None:
             return
@@ -1558,3 +1894,84 @@ class SmartMoneyFlowView(QWidget):
             self.sub_card_title.setText(stock_code)
             self.sub_card_stats.setText("此股票在目前榜單範圍外，可查看分點明細。")
             self._load_stock_detail(stock_code)
+
+    def _return_to_latest(self) -> None:
+        self._requested_as_of_date = None
+        self.latest_btn.hide()
+        self._dashboard_as_of_date = None
+        self._cancel_request("detail")
+        self._cancel_request("branch")
+        self._clear_stock_detail()
+        self.detail_status_label.setText("正在讀取最新資料，請稍候。")
+        self.detail_status_label.show()
+        self._refresh_data()
+
+    def set_return_available(self, available: bool, source: str = "") -> None:
+        label = source if available and source else "來源"
+        button = self.return_source_button
+        button.setAccessibleName(f"返回{label}")
+        button.setToolTip(f"核對原頁選取後返回{label}")
+        button.setText("← 返回" + button.fontMetrics().elidedText(
+            label, Qt.TextElideMode.ElideMiddle, 220
+        ).replace("&", "&&"))
+        self.return_source_button.setVisible(available)
+
+    def open_stock_context(self, stock_code: str, as_of_date: date | str | None = None) -> bool:
+        """從其他工作區開啟個股分點。日期為 date 或 ISO YYYY-MM-DD。"""
+        code = str(stock_code or "").strip().upper()
+        if not (4 <= len(code) <= 10 and code.isascii() and code.isalnum()):
+            return False
+        if isinstance(as_of_date, datetime):
+            return False
+        if isinstance(as_of_date, str):
+            try:
+                parsed = date.fromisoformat(as_of_date)
+            except ValueError:
+                return False
+            if parsed.isoformat() != as_of_date:
+                return False
+            as_of_date = parsed
+        if as_of_date is not None and not isinstance(as_of_date, date):
+            return False
+        self._requested_stock_code = code
+        self._requested_as_of_date = as_of_date
+        self.latest_btn.setVisible(as_of_date is not None)
+        self.research_button.setEnabled(True)
+        self.tab_widget.setCurrentIndex(0)
+        self._cancel_request("detail")
+        self._cancel_request("branch")
+        self._dashboard_as_of_date = None
+        self._clear_stock_detail()
+        self._set_branch_model(())
+        self._branch_selection_key = None
+        self.scanner_table.clearSelection()
+        self.sub_card_title.setText(code)
+        self.sub_card_stats.setText("正在依選定日期讀取分點；資料可用日可能早於選定日期。")
+        self.detail_label.setText("分點買賣明細｜載入中…")
+        self.detail_label.show()
+        self.detail_status_label.setText(f"{code}｜正在讀取選定日期的分點資料")
+        self.detail_status_label.show()
+        self._refresh_data()
+        return True
+
+    def _open_branch_stock(self, index: QModelIndex) -> None:
+        model = self.branch_table.model()
+        if not isinstance(model, BranchTrackerTableModel) or not index.isValid():
+            return
+        if not 0 <= index.row() < len(model.aggregations):
+            return
+        code = model.aggregations[index.row()].stock_code
+        self.select_stock(code)
+
+    def _request_stock_research(self) -> None:
+        code = self._requested_stock_code
+        if not code or self._dashboard_as_of_date is None:
+            return
+        self.stockResearchRequested.emit(ResearchStockContextDTO(
+            stock_code=code,
+            decision_date=self._dashboard_as_of_date.isoformat(),
+            data_date=self._dashboard_as_of_date.isoformat(),
+            source_kind="broker_flow_dashboard",
+            source_label="券商分點研究截止日（非已保存決策；依來源品質判讀）",
+            source_workspace="market_explore",
+        ))

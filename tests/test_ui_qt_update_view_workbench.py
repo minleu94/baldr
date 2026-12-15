@@ -3137,6 +3137,10 @@ class SynchronousTaskWorker:
         self.error = DummySignal("error")
         self.progress = DummySignal("progress")
         self.cancelled = DummySignal("cancelled")
+        self.native_thread_finished = DummySignal("native_thread_finished")
+
+    def deleteLater(self):
+        pass
 
     def start(self):
         try:
@@ -3150,6 +3154,8 @@ class SynchronousTaskWorker:
         except Exception as e:
             print(f"[SynchronousTaskWorker] error: {e}")
             self.error.emit(str(e))
+        finally:
+            self.native_thread_finished.emit()
 
     def isRunning(self):
         return False
@@ -3401,7 +3407,8 @@ def test_sqlite_inspector_broker_branch_filter_uses_dropdown(monkeypatch):
     assert widget.broker_branch_combo.findText("凱基台北") >= 0
     assert widget.broker_branch_combo.maxVisibleItems() >= 20
     assert widget.broker_branch_dropdown_btn.text() == "展開"
-    assert "#f8fafc" in widget.broker_branch_dropdown_btn.styleSheet()
+    from ui_qt.theme.tokens import MIDNIGHT_ANALYST
+    assert f"background-color: {MIDNIGHT_ANALYST.surface_2}" in widget.broker_branch_dropdown_btn.styleSheet()
     assert widget.broker_branch_dropdown_btn.minimumHeight() >= 26
 
     widget.broker_branch_combo.setCurrentText("凱基台北")

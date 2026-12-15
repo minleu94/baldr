@@ -2,18 +2,19 @@
 
 from __future__ import annotations
 
+from collections import deque
 from datetime import datetime
 from decimal import Decimal
 import time
-from typing import Any
+from typing import Any, Callable
 from zoneinfo import ZoneInfo
 
-from PySide6.QtCore import QPoint, QSignalBlocker, Qt, QTimer, Signal
+from PySide6.QtCore import QPoint, QSignalBlocker, Qt, QTimer, Signal, Slot
 from PySide6.QtGui import QColor
 from PySide6.QtWidgets import (
-    QAbstractItemView, QBoxLayout, QComboBox, QFrame, QGridLayout, QHeaderView, QHBoxLayout,
+    QAbstractItemView, QBoxLayout, QButtonGroup, QComboBox, QFrame, QGridLayout, QHeaderView, QHBoxLayout,
     QInputDialog, QLabel, QLineEdit, QMenu, QMessageBox, QPushButton, QScrollArea, QSizePolicy,
-    QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget, QWidgetAction,
+    QTableWidget, QTableWidgetItem, QTabWidget, QVBoxLayout, QWidget, QWidgetAction,
 )
 
 from app_module.market_index_reference import (
@@ -22,6 +23,7 @@ from app_module.market_index_reference import (
 from app_module.realtime_market import LiveQuote, MarketSnapshot, RealtimeMarketService
 from ui_qt.theme import MIDNIGHT_ANALYST
 from ui_qt.widgets.page_header import PageHeader
+from ui_qt.widgets.status_badge import StatusBadge
 from ui_qt.widgets.table_style import apply_financial_table_style
 from ui_qt.workers.task_worker import TaskWorker
 
@@ -66,6 +68,38 @@ def _status_text(snapshot: MarketSnapshot, quote: LiveQuote | None) -> str:
     return f"富邦｜{state}｜資料日 {market_date}｜本機接收 {received}{age_text}"
 
 
+def _watch_quote_summary(
+    snapshot: MarketSnapshot, entries: list[tuple[str, str]], market_day: str
+) -> str:
+    """統計同日可用報價，缺值、試撮與前次行情各自保留。"""
+    if not entries:
+        return "此組純自選目前沒有股票。"
+    if snapshot.status != "connected":
+        return f"此組 {len(entries)} 檔｜連線未就緒，暫不統計漲跌。{snapshot.message}"
+    up = down = flat = unknown = trial = stale = 0
+    for symbol, _ in entries:
+        quote = snapshot.quotes.get(symbol)
+        if quote is None or not quote.market_date:
+            unknown += 1
+        elif quote.market_date != market_day:
+            stale += 1
+        elif quote.is_trial:
+            trial += 1
+        elif quote.change_percent is None:
+            unknown += 1
+        elif quote.change_percent > 0:
+            up += 1
+        elif quote.change_percent < 0:
+            down += 1
+        else:
+            flat += 1
+    return (
+        f"此組 {len(entries)} 檔｜同日上漲 {up}、下跌 {down}、平盤 {flat}"
+        f"｜試撮 {trial}、前次行情 {stale}、待報價 {unknown}"
+        f"｜富邦資料日 {market_day}；含同日快照"
+    )
+
+
 class RealtimeQuotePanel(QFrame):
     """可放在自選頁或一般個股頁的同源五檔。"""
 
@@ -78,11 +112,12 @@ class RealtimeQuotePanel(QFrame):
             f"QFrame#realtimeQuotePanel {{ background: {MIDNIGHT_ANALYST.surface_2}; "
             f"border: 1px solid {MIDNIGHT_ANALYST.border}; border-radius: {MIDNIGHT_ANALYST.radius_panel}px; }}"
         )
+        self._last_quote: LiveQuote | None = None
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(10, 8, 10, 8)
+        layout.setContentsMargins(10, 7, 10, 7)
         layout.setSpacing(4)
         self.heading = QLabel("即時五檔", self)
-        self.heading.setStyleSheet(f"font-weight: 700; color: {MIDNIGHT_ANALYST.text_primary};")
+        self.heading.setStyleSheet(f"font-size:11pt; font-weight:700; color:{MIDNIGHT_ANALYST.accent_hover};")
         title_row = QHBoxLayout()
         title_row.addWidget(self.heading, 1)
         self.reconnect_button = QPushButton("重新連線", self)
@@ -92,10 +127,20 @@ class RealtimeQuotePanel(QFrame):
         self.collapse_button.clicked.connect(self._toggle_book)
         title_row.addWidget(self.collapse_button)
         layout.addLayout(title_row)
+        price_phase_row = QHBoxLayout()
+        price_phase_row.setContentsMargins(0, 0, 0, 0)
+        price_phase_row.setSpacing(8)
         self.price_label = QLabel("成交 —　漲跌 —　成交量 —", self)
         self.price_label.setAccessibleName("即時成交價格、漲跌與成交量")
         self.price_label.setWordWrap(True)
-        layout.addWidget(self.price_label)
+        self._price_color = ""
+        self.price_label.setMinimumWidth(0)
+        self.phase_time_badge = StatusBadge("待連線", tone="neutral", parent=self)
+        self.phase_time_badge.setObjectName("realtimeQuotePhaseTimeBadge")
+        self.phase_time_badge.setAccessibleName("交易階段與報價時刻")
+        price_phase_row.addWidget(self.price_label, 1)
+        price_phase_row.addWidget(self.phase_time_badge, 0, Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+        layout.addLayout(price_phase_row)
         self.status_label = QLabel("等待行情", self)
         self.status_label.setAccessibleName("即時行情來源與接收時間")
         self.status_label.setWordWrap(True)
@@ -115,6 +160,10 @@ class RealtimeQuotePanel(QFrame):
         self.table.verticalHeader().setDefaultSectionSize(23)
         self.table.setFixedHeight(154)
         apply_financial_table_style(self.table, minimum_visible_rows=None)
+        self.table.setStyleSheet(self.table.styleSheet() + """
+            QTableWidget#realtimeWatchlist::item { padding: 3px 2px; }
+            QTableWidget#realtimeWatchlist QHeaderView::section { padding: 4px 2px; }
+        """)
         self.table.horizontalHeader().setMinimumSectionSize(30)
         self.table.verticalHeader().setDefaultSectionSize(23)
         self.table.setVisible(not collapsed_by_default)
@@ -127,24 +176,64 @@ class RealtimeQuotePanel(QFrame):
         self.collapse_button.setText("收合五檔" if visible else "展開五檔")
 
     def update_quote(self, snapshot: MarketSnapshot | None, quote: LiveQuote | None) -> None:
-        if snapshot is None:
+        if snapshot is None and quote is None:
+            self._last_quote = None
             self.heading.setText("即時五檔")
             self.price_label.setText("成交 —　漲跌 —　成交量 —")
+            self.phase_time_badge.setText("待連線")
+            self.phase_time_badge.set_tone("neutral")
             self.status_label.setText("等待行情")
+            effective_quote = None
         else:
-            self.heading.setText(f"{quote.symbol} {quote.name}｜即時五檔" if quote else "即時五檔")
-            if quote is None:
+            if quote is not None:
+                self._last_quote = quote
+            effective_quote = quote if quote is not None else (
+                self._last_quote if snapshot is not None and snapshot.status != "connected" else None
+            )
+            self.heading.setText(
+                f"{effective_quote.symbol} {effective_quote.name}｜即時五檔" if effective_quote else "即時五檔"
+            )
+            if effective_quote is None:
                 self.price_label.setText("成交 —　漲跌 —　成交量 —")
+                if snapshot is not None and snapshot.status != "connected":
+                    self.phase_time_badge.setText("已斷線" if snapshot.status == "disconnected" else "未連線")
+                    self.phase_time_badge.set_tone("warning")
+                else:
+                    self.phase_time_badge.setText("待報價")
+                    self.phase_time_badge.set_tone("neutral")
             else:
-                label = "試撮價" if quote.is_trial else "成交"
-                last_trade = f"　最後成交 {_number(quote.last_trade)}" if quote.is_trial else ""
+                label = "試撮價" if effective_quote.is_trial else "成交"
+                last_trade = f"　最後成交 {_number(effective_quote.last_trade)}" if effective_quote.is_trial else ""
                 self.price_label.setText(
-                    f"{label} {_number(quote.last_price)}　漲跌 {_number(quote.change)} "
-                    f"({_number(quote.change_percent, '%')})　成交量 {_number(quote.volume)}{last_trade}"
+                    f"{label} {_number(effective_quote.last_price)}　漲跌 {_number(effective_quote.change)} "
+                    f"({_number(effective_quote.change_percent, '%')})　成交量 {_number(effective_quote.volume)}{last_trade}"
                 )
-            self.status_label.setText(_status_text(snapshot, quote))
-        bids = quote.bids if quote else ()
-        asks = quote.asks if quote else ()
+                ts = effective_quote.received_at.astimezone(_TAIPEI).strftime("%H:%M:%S")
+                today_iso = datetime.now(_TAIPEI).date().isoformat()
+                if snapshot is not None and snapshot.status != "connected":
+                    badge_prefix = "已斷線" if snapshot.status == "disconnected" else "已暫停"
+                    self.phase_time_badge.setText(f"{badge_prefix}·保留 {ts}")
+                    self.phase_time_badge.set_tone("error" if snapshot.status == "disconnected" else "warning")
+                elif effective_quote.market_date and effective_quote.market_date != today_iso:
+                    self.phase_time_badge.setText(f"過期 {effective_quote.market_date} {ts}")
+                    self.phase_time_badge.set_tone("warning")
+                else:
+                    phase = (
+                        "試撮快照" if effective_quote.source == "snapshot" and effective_quote.is_trial
+                        else "快照" if effective_quote.source == "snapshot"
+                        else "試撮" if effective_quote.is_trial
+                        else "收盤" if effective_quote.is_close
+                        else "盤中"
+                    )
+                    self.phase_time_badge.setText(f"{phase} {ts}")
+                    self.phase_time_badge.set_tone("info" if effective_quote.is_trial else "success")
+            self.status_label.setText(_status_text(snapshot, effective_quote))
+        color = _market_color(effective_quote.change_percent if effective_quote else None)
+        if color != self._price_color:
+            self._price_color = color
+            self.price_label.setStyleSheet(f"color:{color};font-size:11pt;font-weight:600;")
+        bids = effective_quote.bids if effective_quote else ()
+        asks = effective_quote.asks if effective_quote else ()
         for row in range(5):
             bid = bids[row] if row < len(bids) else None
             ask = asks[row] if row < len(asks) else None
@@ -174,6 +263,7 @@ class InlineRealtimeQuoteWidget(QFrame):
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
+        self._last_quote: LiveQuote | None = None
         self.setObjectName("inlineRealtimeQuoteWidget")
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
         self.setStyleSheet(
@@ -223,8 +313,30 @@ class InlineRealtimeQuoteWidget(QFrame):
 
     def update_quote(self, snapshot: MarketSnapshot | None, quote: LiveQuote | None) -> None:
         self.book_panel.update_quote(snapshot, quote)
-        if snapshot is None or quote is None:
+        if snapshot is None and quote is None:
+            self._last_quote = None
             self.tag_label.setText("富邦即時")
+            self.tag_label.setStyleSheet(
+                f"color: {MIDNIGHT_ANALYST.accent}; font-size: 8.5pt; font-weight: 700; border: none;"
+            )
+            self.price_label.setText("—")
+            self.change_label.setText("—")
+            self.change_label.setStyleSheet(
+                f"color: {MIDNIGHT_ANALYST.market_flat}; font-size: 9.5pt; font-weight: 600;"
+            )
+            self.status_label.setText("等待富邦行情")
+            return
+        if quote is not None:
+            self._last_quote = quote
+        effective = quote if quote is not None else (
+            self._last_quote if snapshot is not None and snapshot.status != "connected" else None
+        )
+        if snapshot is None or effective is None:
+            self.tag_label.setText("已斷線" if snapshot is not None and snapshot.status != "connected" else "富邦即時")
+            self.tag_label.setStyleSheet(
+                f"color: {MIDNIGHT_ANALYST.status_warning if snapshot is not None and snapshot.status != 'connected' else MIDNIGHT_ANALYST.accent}; "
+                "font-size: 8.5pt; font-weight: 700; border: none;"
+            )
             self.price_label.setText("—")
             self.change_label.setText("—")
             self.change_label.setStyleSheet(
@@ -234,22 +346,29 @@ class InlineRealtimeQuoteWidget(QFrame):
                 snapshot.message if snapshot is not None and snapshot.status != "connected" else "等待富邦行情"
             )
             return
-        self.tag_label.setText("富邦試撮" if quote.is_trial else "富邦即時")
-        self.price_label.setText(_number(quote.last_price))
-        color = _market_color(quote.change)
-        if quote.change is None and quote.change_percent is None:
+        disconnected = snapshot.status != "connected"
+        self.tag_label.setText(
+            "已斷線·前次" if disconnected else ("富邦試撮" if effective.is_trial else "富邦即時")
+        )
+        self.tag_label.setStyleSheet(
+            f"color: {MIDNIGHT_ANALYST.status_warning if disconnected else MIDNIGHT_ANALYST.accent}; "
+            "font-size: 8.5pt; font-weight: 700; border: none;"
+        )
+        self.price_label.setText(_number(effective.last_price))
+        color = _market_color(effective.change)
+        if effective.change is None and effective.change_percent is None:
             self.change_label.setText("—")
         else:
             self.change_label.setText(
-                f"{_signed_number(quote.change)} ({_signed_number(quote.change_percent, '%')})"
+                f"{_signed_number(effective.change)} ({_signed_number(effective.change_percent, '%')})"
             )
         self.change_label.setStyleSheet(f"color: {color}; font-size: 9.5pt; font-weight: 600;")
-        received = quote.received_at.astimezone(_TAIPEI).strftime("%H:%M:%S")
-        market_date = quote.market_date or "—"
-        prefix = "快照" if quote.source == "snapshot" else "試撮" if quote.is_trial else "行情"
-        if snapshot.status != "connected":
-            prefix = "已中斷"
-        self.status_label.setText(f"量 {_number(quote.volume)}｜{prefix} {market_date} {received}")
+        received = effective.received_at.astimezone(_TAIPEI).strftime("%H:%M:%S")
+        market_date = effective.market_date or "—"
+        prefix = "快照" if effective.source == "snapshot" else "試撮" if effective.is_trial else "行情"
+        if disconnected:
+            prefix = "已中斷·最後時刻"
+        self.status_label.setText(f"量 {_number(effective.volume)}｜{prefix} {market_date} {received}")
 
 
 class MarketIndexComparisonPanel(QFrame):
@@ -295,14 +414,20 @@ class MarketIndexComparisonPanel(QFrame):
         self._cards: dict[str, tuple[QFrame, QLabel, QLabel, QLabel]] = {}
         self._order: list[str] = []
         self._columns = 6
+        self._manual_cards_visibility: bool | None = None
 
     def _toggle_cards(self) -> None:
-        visible = self.cards_host.isHidden()
+        self._manual_cards_visibility = self.cards_host.isHidden()
+        self._set_cards_visible(self._manual_cards_visibility)
+
+    def _set_cards_visible(self, visible: bool) -> None:
         self.cards_host.setVisible(visible)
         self.collapse_button.setText("收合大盤" if visible else "展開大盤")
 
     def set_columns(self, columns: int) -> None:
         columns = max(2, min(6, columns))
+        if self._manual_cards_visibility is None:
+            self._set_cards_visible(columns == 6)
         if columns == self._columns:
             return
         self._columns = columns
@@ -326,16 +451,16 @@ class MarketIndexComparisonPanel(QFrame):
         accent_border = MIDNIGHT_ANALYST.accent if quote.market == "TW" else MIDNIGHT_ANALYST.border
         card.setStyleSheet(
             f"QFrame#marketIndexCard {{ background: {MIDNIGHT_ANALYST.surface_1}; "
-            f"border: 1px solid {MIDNIGHT_ANALYST.border}; border-left: 3px solid {accent_border}; "
-            f"border-radius: {MIDNIGHT_ANALYST.radius_badge}px; }}"
+            f"border: 1px solid {accent_border}; "
+            f"border-radius: {MIDNIGHT_ANALYST.radius_panel}px; }}"
         )
         card_layout = QVBoxLayout(card)
-        card_layout.setContentsMargins(8, 6, 8, 6)
-        card_layout.setSpacing(2)
+        card_layout.setContentsMargins(12, 9, 12, 9)
+        card_layout.setSpacing(4)
         name_label = QLabel(f"{quote.name} ({quote.symbol})", card)
         name_label.setStyleSheet(f"color: {MIDNIGHT_ANALYST.text_secondary}; font-size: 9pt; font-weight: 600;")
         value_label = QLabel("—", card)
-        value_label.setStyleSheet(f"color: {MIDNIGHT_ANALYST.text_primary}; font-size: 11pt; font-weight: 700;")
+        value_label.setStyleSheet(f"color: {MIDNIGHT_ANALYST.text_primary}; font-family: Consolas; font-size: 15pt; font-weight: 700;")
         change_label = QLabel("—", card)
         change_label.setStyleSheet(f"color: {MIDNIGHT_ANALYST.market_flat}; font-size: 9pt;")
         card_layout.addWidget(name_label)
@@ -367,6 +492,7 @@ class RealtimeMarketView(QWidget):
     """單一行情服務可切換自選清單及個股頁的訂閱範圍。"""
 
     stockResearchRequested = Signal(str)
+    brokerResearchRequested = Signal(str)
     watchlistChanged = Signal(str)
     watchlistGroupChanged = Signal(str)
     _MAX_GROUPS = 5
@@ -388,6 +514,15 @@ class RealtimeMarketView(QWidget):
         self._known_group_ids = {"default"}
         self._groups_readable = True
         self._entries: list[tuple[str, str]] = []
+        self.source_readers: dict[str, Callable[[], tuple[list[dict[str, str]], str]]] = {}
+        self._source_focus: dict[int, str] = {}
+        self._source_scroll: dict[int, int] = {}
+        self._source_index = 0
+        self._event_day = ""
+        self._event_baseline: dict[str, Decimal] = {}
+        self._events: deque[tuple[str, str]] = deque(maxlen=5)
+        self._shown_events: tuple[tuple[str, str], ...] | None = None
+        self._research_data: Any = None
         self._manual_source_ids: dict[str, str] = {}
         self._worker: TaskWorker | None = None
         self._worker_reload_requested = False
@@ -396,42 +531,74 @@ class RealtimeMarketView(QWidget):
         self._chart_revision = -1
         self._chart_focus = ""
         self._chart_message = ""
+        self._chart_dirty = False
         self._last_table_update = 0.0
         self._last_index_update = 0.0
+        self._cached_quotes: dict[str, LiveQuote] = {}
+        self._panel_key: tuple[Any, ...] = ()
+        self._row_keys: dict[int, tuple[Any, ...]] = {}
+        self._breadth_key: tuple[Any, ...] = ()
+        self._connection_state = ""
+        self._index_snapshot: IndexReferenceSnapshot | None = None
         root = QVBoxLayout(self)
-        root.setContentsMargins(12, 10, 12, 10)
-        root.setSpacing(8)
+        root.setContentsMargins(10, 8, 10, 8)
+        root.setSpacing(6)
         root.addWidget(PageHeader("即時看盤", "富邦行情｜整股｜支援 5 組自選（每組最多 50 檔）與台美大盤對比", parent=self))
-        controls = QHBoxLayout()
+        controls_outer = QBoxLayout(QBoxLayout.Direction.LeftToRight)
+        controls_outer.setContentsMargins(0, 0, 0, 0)
+        controls_outer.setSpacing(6)
+        self._controls_outer_layout = controls_outer
+        controls_left = QHBoxLayout()
+        controls_left.setContentsMargins(0, 0, 0, 0)
+        controls_left.setSpacing(6)
         self.symbol_edit = QLineEdit(self)
         self.symbol_edit.setPlaceholderText("輸入股票代號")
         self.symbol_edit.setAccessibleName("即時看盤股票代號")
-        self.symbol_edit.setMaximumWidth(200)
+        self.symbol_edit.setMaximumWidth(180)
         self.symbol_edit.returnPressed.connect(self._select_entered)
-        controls.addWidget(self.symbol_edit)
+        controls_left.addWidget(self.symbol_edit)
         self.select_button = QPushButton("查看", self)
         self.select_button.clicked.connect(self._select_entered)
-        controls.addWidget(self.select_button)
+        controls_left.addWidget(self.select_button)
         self.add_watch_button = QPushButton("+ 加入自選", self)
         self.add_watch_button.clicked.connect(self._add_to_watchlist)
-        controls.addWidget(self.add_watch_button)
+        controls_left.addWidget(self.add_watch_button)
         self.remove_watch_button = QPushButton("移除選中", self)
         self.remove_watch_button.clicked.connect(self._remove_selected_from_watchlist)
-        controls.addWidget(self.remove_watch_button)
+        controls_left.addWidget(self.remove_watch_button)
         self.refresh_button = QPushButton("重新讀取自選", self)
         self.refresh_button.clicked.connect(self._refresh_watchlist)
-        controls.addWidget(self.refresh_button)
+        controls_left.addWidget(self.refresh_button)
+        controls_left.addStretch(1)
+        controls_outer.addLayout(controls_left, 1)
+
+        controls_right = QHBoxLayout()
+        controls_right.setContentsMargins(0, 0, 0, 0)
+        controls_right.setSpacing(6)
         self.open_button = QPushButton("開啟個股研究", self)
         self.open_button.setProperty("variant", "primary")
         self.open_button.clicked.connect(self._open_research)
-        controls.addWidget(self.open_button)
-        controls.addStretch(1)
-        root.addLayout(controls)
+        controls_right.addWidget(self.open_button)
+        self.broker_button = QPushButton("查看分點", self)
+        self.broker_button.setToolTip("依目前股票開啟券商分點研究；分點資料日期另行標示。")
+        self.broker_button.clicked.connect(self._open_broker_research)
+        controls_right.addWidget(self.broker_button)
+        controls_right.addStretch(0)
+        controls_outer.addLayout(controls_right, 0)
+        root.addLayout(controls_outer)
+
+        status_row = QHBoxLayout()
+        status_row.setContentsMargins(0, 0, 0, 0)
+        status_row.setSpacing(8)
+        self.connection_badge = StatusBadge("待連線", tone="neutral", parent=self)
+        self.connection_badge.setObjectName("realtimeConnectionBadge")
         self.status = QLabel("選擇股票後載入行情。", self)
         self.status.setWordWrap(True)
         self.status.setAccessibleName("即時看盤狀態")
         self.status.setStyleSheet(f"color: {MIDNIGHT_ANALYST.text_secondary};")
-        root.addWidget(self.status)
+        status_row.addWidget(self.connection_badge, 0, Qt.AlignmentFlag.AlignVCenter)
+        status_row.addWidget(self.status, 1, Qt.AlignmentFlag.AlignVCenter)
+        root.addLayout(status_row)
 
         self.scroll_area = QScrollArea(self)
         self.scroll_area.setFrameShape(QFrame.Shape.NoFrame)
@@ -445,6 +612,61 @@ class RealtimeMarketView(QWidget):
         self.index_panel = MarketIndexComparisonPanel(scroll_content)
         self.index_panel.refreshRequested.connect(self._refresh_index_reference)
         scroll_layout.addWidget(self.index_panel)
+        sources = QHBoxLayout()
+        self.source_combo = QComboBox(scroll_content)
+        self.source_combo.setAccessibleName("行情清單來源")
+        self.source_combo.addItems(["自選清單", "我的持倉", "每日推薦"])
+        self.source_combo.currentIndexChanged.connect(self._change_source)
+        self.source_combo.hide()
+        self.source_buttons = QButtonGroup(self)
+        for index in range(self.source_combo.count()):
+            source_button = QPushButton(self.source_combo.itemText(index), scroll_content)
+            source_button.setCheckable(True)
+            source_button.setStyleSheet(
+                f"QPushButton:checked {{ background: {MIDNIGHT_ANALYST.table_selected}; "
+                f"color: {MIDNIGHT_ANALYST.accent_hover}; border-color: {MIDNIGHT_ANALYST.accent}; }}"
+            )
+            self.source_buttons.addButton(source_button, index)
+            sources.addWidget(source_button)
+        first_source = self.source_buttons.button(0)
+        if first_source is not None:
+            first_source.setChecked(True)
+        self.source_buttons.idClicked.connect(self.source_combo.setCurrentIndex)
+        self.source_note = QLabel("自選組別與即時行情", scroll_content)
+        self.source_note.setWordWrap(True)
+        sources.addWidget(self.source_note, 1)
+        scroll_layout.addLayout(sources)
+
+        self.watch_summary = QLabel("自選行情尚未取得。", scroll_content)
+        self.watch_summary.setObjectName("realtimeWatchSummary")
+        self.watch_summary.setWordWrap(True)
+        self.watch_summary.setTextFormat(Qt.TextFormat.PlainText)
+        self.watch_summary.setAccessibleName("目前自選行情統計")
+        self.watch_summary.setStyleSheet(
+            f"color: {MIDNIGHT_ANALYST.text_secondary}; background: {MIDNIGHT_ANALYST.surface_1}; "
+            f"border: 1px solid {MIDNIGHT_ANALYST.border}; border-radius: 6px; padding: 5px 8px;"
+        )
+        breadth = QHBoxLayout()
+        breadth.addWidget(self.watch_summary, 1)
+        self.leaders = (QPushButton(scroll_content), QPushButton(scroll_content))
+        for button, color in zip(self.leaders, (MIDNIGHT_ANALYST.market_up, MIDNIGHT_ANALYST.market_down)):
+            button.hide()
+            button.setStyleSheet(f"color: {color}; font-weight: 600;")
+            button.clicked.connect(lambda checked=False, b=button: self._focus_leader(b))
+            breadth.addWidget(button)
+        scroll_layout.addLayout(breadth)
+        self.distribution = QHBoxLayout()
+        self.distribution.setSpacing(2)
+        self.segments = []
+        for color in (MIDNIGHT_ANALYST.market_up, MIDNIGHT_ANALYST.market_flat,
+                      MIDNIGHT_ANALYST.market_down, MIDNIGHT_ANALYST.surface_3):
+            segment = QFrame(scroll_content)
+            segment.setFixedHeight(5)
+            segment.setStyleSheet(f"background:{color};border-radius:2px;")
+            segment.hide()
+            self.distribution.addWidget(segment)
+            self.segments.append(segment)
+        scroll_layout.addLayout(self.distribution)
 
         body_widget = QWidget(scroll_content)
         self.body = QBoxLayout(QBoxLayout.Direction.LeftToRight, body_widget)
@@ -474,11 +696,24 @@ class RealtimeMarketView(QWidget):
         self.delete_group_button.clicked.connect(self._delete_group)
         group_row.addWidget(self.delete_group_button)
         left_layout.addLayout(group_row)
+        tools = QHBoxLayout()
+        self.row_filter = QComboBox(left_pane)
+        self.row_filter.setAccessibleName("篩選自選行情，不改變訂閱")
+        self.row_filter.addItems(["全部", "上漲", "下跌", "平盤", "待確認"])
+        self.row_filter.setToolTip("待確認包含試撮、非當日、缺值及未連線報價。統計仍涵蓋整組。")
+        self.row_filter.currentIndexChanged.connect(self._filter_changed)
+        tools.addWidget(self.row_filter)
+        self.row_hint = QLabel("單擊看五檔與走勢 · 雙擊開啟研究", left_pane)
+        self.row_hint.setWordWrap(True)
+        self.row_hint.setStyleSheet(f"color:{MIDNIGHT_ANALYST.text_secondary};")
+        tools.addWidget(self.row_hint, 1)
+        left_layout.addLayout(tools)
 
         self.table = QTableWidget(0, 6, left_pane)
+        self.table.setMinimumHeight(155)
         self.table.setObjectName("realtimeWatchlist")
         self.table.setAccessibleName("自選股票即時行情")
-        self.table.setHorizontalHeaderLabels(["代號", "名稱", "現價", "漲跌幅", "成交量", "狀態"])
+        self.table.setHorizontalHeaderLabels(["代號", "名稱", "現價", "漲跌幅", "成交量", "階段／時刻"])
         self.table.verticalHeader().setVisible(False)
         self.table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
         self.table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
@@ -487,35 +722,91 @@ class RealtimeMarketView(QWidget):
         apply_financial_table_style(self.table, minimum_visible_rows=None)
         self.table.horizontalHeader().setStretchLastSection(False)
         self.table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
-        self.table.horizontalHeader().setMinimumSectionSize(40)
+        self.table.horizontalHeader().setMinimumSectionSize(42)
+        self.table.horizontalHeader().setSectionResizeMode(0, QHeaderView.ResizeMode.Fixed)
+        self.table.setColumnWidth(0, 56)
+        self.table.horizontalHeader().setSectionResizeMode(5, QHeaderView.ResizeMode.Fixed)
         self.table.itemSelectionChanged.connect(self._selection_changed)
         self.table.cellDoubleClicked.connect(lambda _row, _column: self._open_research())
         left_layout.addWidget(self.table, 1)
-        self.body.addWidget(left_pane, 3)
-        side = QWidget(self)
+        self.body.addWidget(left_pane, 27)
+        side = QWidget(body_widget)
         side_layout = QVBoxLayout(side)
         side_layout.setContentsMargins(0, 0, 0, 0)
         side_layout.setSpacing(8)
-        self.book = RealtimeQuotePanel(side, collapsed_by_default=True)
+        self.book = RealtimeQuotePanel(side, collapsed_by_default=False)
+        # 看盤頁上方已有同一份來源與接收時間，保留圖表高度。
+        self.book.status_label.hide()
         self.book.reconnectRequested.connect(self.market_service.retry)
-        side_layout.addWidget(self.book)
-        self.chart_host = QWidget(side)
+        details = QTabWidget(side)
+        details.addTab(self.book, "五檔")
+        snapshot_page = QWidget(details)
+        snapshot_layout = QVBoxLayout(snapshot_page)
+        self.quote_summary = QLabel("等待行情", snapshot_page)
+        self.quote_summary.setWordWrap(True)
+        snapshot_layout.addWidget(self.quote_summary)
+        snapshot_layout.addStretch(1)
+        details.addTab(snapshot_page, "快照")
+        research_page = QWidget(details)
+        research_layout = QVBoxLayout(research_page)
+        self.detail_research_button = QPushButton("開啟個股研究", research_page)
+        self.detail_research_button.clicked.connect(self._open_research)
+        research_layout.addWidget(self.detail_research_button)
+        self.detail_broker_button = QPushButton("查看分點研究", research_page)
+        self.detail_broker_button.clicked.connect(self._open_broker_research)
+        research_layout.addWidget(self.detail_broker_button)
+        self.research_summary = QLabel("選擇股票查看盤後資料", research_page)
+        self.research_summary.setTextFormat(Qt.TextFormat.PlainText)
+        self.research_summary.setWordWrap(True)
+        self.research_summary.setMinimumWidth(0)
+        research_layout.addWidget(self.research_summary)
+        research_layout.addStretch(1)
+        details.addTab(research_page, "研究")
+        details.currentChanged.connect(self._sync_research_summary)
+        self.quote_details = details
+        side_layout.addWidget(details)
+        self.chart_host = QWidget(body_widget)
+        self.chart_host.setMinimumHeight(260)
         self.chart_layout = QVBoxLayout(self.chart_host)
         self.chart_layout.setContentsMargins(0, 0, 0, 0)
-        side_layout.addWidget(self.chart_host, 1)
-        self.body.addWidget(side, 4)
+        side_layout.addStretch(1)
+        self.body.addWidget(self.chart_host, 48)
+        self.body.addWidget(side, 25)
+        self.events_toggle = QPushButton("盤中異動（0）", scroll_content)
+        self.events_toggle.setCheckable(True)
+        self.events_toggle.setChecked(True)
+        scroll_layout.addWidget(self.events_toggle)
+        self.events_panel = QWidget(scroll_content)
+        events_layout = QVBoxLayout(self.events_panel)
+        events_layout.setContentsMargins(0, 0, 0, 0)
+        self.events_status = QLabel("等待同日串流報價 · ±2%、±5% 門檻", self.events_panel)
+        self.events_status.setWordWrap(True)
+        events_layout.addWidget(self.events_status)
+        self.event_buttons = [QPushButton(self.events_panel) for _ in range(5)]
+        for button in self.event_buttons:
+            button.hide()
+            button.clicked.connect(lambda _checked=False, item=button: self._focus_leader(item))
+            events_layout.addWidget(button)
+        self.events_toggle.toggled.connect(self.events_panel.setVisible)
+        scroll_layout.addWidget(self.events_panel)
         root.addWidget(self.scroll_area, 1)
         self.timer = QTimer(self)
-        self.timer.setInterval(250)
+        self.timer.setInterval(125)
         self.timer.timeout.connect(self._update)
         self._sync_open_button()
 
     def resizeEvent(self, event) -> None:  # noqa: N802
         super().resizeEvent(event)
         width = event.size().width()
-        self.body.setDirection(QBoxLayout.Direction.TopToBottom if width < 950
+        self.table.setColumnWidth(5, 112 if width < 1150 else 66 if width < 1540 else 108)
+        self.body.setDirection(QBoxLayout.Direction.TopToBottom if width < 1150
                                else QBoxLayout.Direction.LeftToRight)
-        self.index_panel.set_columns(6 if width >= 980 else 3 if width >= 620 else 2)
+        if hasattr(self, "_controls_outer_layout"):
+            self._controls_outer_layout.setDirection(
+                QBoxLayout.Direction.TopToBottom if width < 1020
+                else QBoxLayout.Direction.LeftToRight
+            )
+        self.index_panel.set_columns(6 if width >= 1050 else 3 if width >= 620 else 2)
 
     def attach_stock_panel(self, panel: QWidget) -> None:
         self._stock_panel = panel
@@ -529,7 +820,10 @@ class RealtimeMarketView(QWidget):
     def show_watchlist(self) -> None:
         if self._mode == "watchlist":
             return
+        self._event_baseline.clear()
         self._mode = "watchlist"
+        self._panel_key = ()
+        self.book.update_quote(None, None)
         self._focus = self._watch_focus
         if self._stock_panel is not None:
             self._stock_panel.hide()
@@ -538,7 +832,8 @@ class RealtimeMarketView(QWidget):
             self._chart = RealtimeMinuteChart(self.chart_host)
             self.chart_layout.addWidget(self._chart)
         self.index_service.start()
-        self.index_panel.update_snapshot(self.index_service.snapshot())
+        self._index_snapshot = self.index_service.snapshot()
+        self.index_panel.update_snapshot(self._index_snapshot)
         self.timer.start()
         self._reload_groups()
         self._refresh_watchlist()
@@ -546,6 +841,8 @@ class RealtimeMarketView(QWidget):
 
     def refresh_from_external(self, group_id: str | None = None) -> None:
         """從自選與名單同步組別與清單。"""
+        if self._source_index != 0:
+            return
         if group_id and group_id != self._group_id:
             self._set_group(group_id)
         self._reload_groups()
@@ -556,7 +853,16 @@ class RealtimeMarketView(QWidget):
         """立即清除舊組呈現與訂閱，等待新組讀回。"""
         self._group_id = group_id
         self._watch_focus = ""
+        self.watch_summary.setText("正在讀取自選組別…")
+        for button in self.leaders:
+            button.hide()
         self._entries = []
+        self._breadth_key = ()
+        for segment in self.segments:
+            segment.hide()
+        with QSignalBlocker(self.row_filter):
+            self.row_filter.setCurrentIndex(0)
+        self._row_keys.clear()
         self._manual_source_ids = {}
         with QSignalBlocker(self.table):
             self.table.clearSelection()
@@ -604,6 +910,7 @@ class RealtimeMarketView(QWidget):
         self._sync_group_buttons()
 
     def _sync_group_buttons(self) -> None:
+        self.group_combo.setEnabled(self._source_index == 0)
         has_creator = callable(getattr(self.watchlist_service, "create_watchlist", None))
         has_deleter = callable(getattr(self.watchlist_service, "delete_watchlist", None))
         available = self._groups_readable and self._group_id in self._known_group_ids
@@ -735,6 +1042,8 @@ class RealtimeMarketView(QWidget):
             self.status.setText(f"{code} 已在此自選清單中。")
 
     def _remove_selected_from_watchlist(self) -> None:
+        if self._source_index != 0:
+            return
         if not self._groups_readable or self._group_id not in self._known_group_ids:
             self.status.setText("目前組別無法核對；未移除股票。")
             return
@@ -790,6 +1099,7 @@ class RealtimeMarketView(QWidget):
         if self._mode == "stock" and symbol == self._focus:
             return
         self._mode, self._focus = "stock", symbol
+        self._panel_key = ()
         self.index_service.pause()
         if self._stock_panel is not None:
             self._stock_panel.show()
@@ -807,8 +1117,29 @@ class RealtimeMarketView(QWidget):
         if self._stock_panel is not None:
             self._stock_panel.hide()
 
+    def showEvent(self, event) -> None:  # noqa: N802
+        super().showEvent(event)
+        if self._chart_dirty and self._chart is not None and self._mode == "watchlist":
+            self._chart_dirty = False
+            snapshot = self.market_service.snapshot()
+            self._chart_focus = self._focus
+            self._chart_revision = snapshot.candle_revision
+            self._chart_message = snapshot.bootstrap_message
+            self._chart.set_candles(self._focus, snapshot.candles, snapshot.bootstrap_message)
+
+    def begin_shutdown(self) -> None:
+        self.shutdown()
+
+    def closeEvent(self, event) -> None:  # noqa: N802
+        self.begin_shutdown()
+        super().closeEvent(event)
+
     def shutdown(self) -> None:
         self.pause()
+        if self._worker is not None and self._worker.isRunning():
+            self._worker.cancel(cooperative=True, wait=False)
+        if self._chart is not None and hasattr(self._chart, "begin_shutdown"):
+            self._chart.begin_shutdown()
         self.market_service.close()
         self.index_service.close()
 
@@ -817,7 +1148,9 @@ class RealtimeMarketView(QWidget):
             self._worker_reload_requested = True
             return
         getter = getattr(self.watchlist_service, "get_stocks", None)
-        if not callable(getter):
+        source = self._source_index
+        reader = self.source_readers.get(self.source_combo.currentText())
+        if source == 0 and not callable(getter):
             self._receive_watchlist([])
             return
         self.status.setText("正在讀取純自選…")
@@ -825,6 +1158,8 @@ class RealtimeMarketView(QWidget):
         name_query = getattr(self.watchlist_service, "query_stock_names", None)
 
         def load_rows() -> object:
+            if source != 0:
+                return reader() if reader is not None else ([], "此資料來源尚未配置。")
             rows = getter(watchlist_id=group_id) if group_id != "default" else getter()
             if not isinstance(rows, (tuple, list)) or not callable(name_query):
                 return rows
@@ -858,13 +1193,22 @@ class RealtimeMarketView(QWidget):
         worker = TaskWorker(load_rows)
         self._worker = worker
         self._worker_reload_requested = False
-        worker.finished.connect(
-            lambda value: self._receive_watchlist(value)
-            if group_id == self._group_id and not self._worker_reload_requested else None
-        )
+        def apply_rows(value: object) -> None:
+            if source != self._source_index or group_id != self._group_id or self._worker_reload_requested:
+                return
+            scroll = self.table.verticalScrollBar().value()
+            if source and isinstance(value, tuple):
+                rows, note = value
+                self.source_note.setText(str(note))
+                self._receive_watchlist(rows)
+            else:
+                self._receive_watchlist(value)
+            self.table.verticalScrollBar().setValue(max(scroll, self._source_scroll.pop(source, 0)))
+
+        worker.finished.connect(apply_rows)
         worker.error.connect(
-            lambda _message: self.status.setText("無法讀取自選名單，可輸入代號查看。")
-            if group_id == self._group_id and not self._worker_reload_requested else None
+            lambda _message: self.source_note.setText("無法讀取這份清單，可輸入代號查看行情。")
+            if source == self._source_index and group_id == self._group_id and not self._worker_reload_requested else None
         )
 
         def cleanup() -> None:
@@ -879,8 +1223,30 @@ class RealtimeMarketView(QWidget):
         worker.native_thread_finished.connect(cleanup)
         worker.start()
 
+    def _change_source(self, index: int) -> None:
+        selected_source = self.source_buttons.button(index)
+        if selected_source is not None:
+            selected_source.setChecked(True)
+        self._source_focus[self._source_index] = self._watch_focus
+        self._source_scroll[self._source_index] = self.table.verticalScrollBar().value()
+        self._source_index = index
+        self._entries = []
+        self._watch_focus = self._source_focus.get(index, "")
+        self._focus = self._watch_focus
+        self._row_keys.clear()
+        with QSignalBlocker(self.table):
+            self.table.setRowCount(0)
+        self._sync_group_buttons()
+        self._sync_open_button()
+        self.source_note.setText("讀取清單…" if index else "自選組別與即時行情")
+        self.watch_summary.setText("正在讀取清單…")
+        if self._mode == "watchlist":
+            self._apply_symbols()
+            self._refresh_watchlist()
+
     def _receive_watchlist(self, value: object) -> None:
         entries: list[tuple[str, str]] = []
+        known_quotes = self.market_service.snapshot().quotes
         source_ids: dict[str, str] = {}
         if isinstance(value, (tuple, list)):
             for row in value:
@@ -891,13 +1257,15 @@ class RealtimeMarketView(QWidget):
                 code = str(row.get("stock_code") or "").strip().upper()
                 name = str(row.get("stock_name") or "").strip()
                 if code and (not name or name == code):
-                    live_quote = self.market_service.snapshot().quotes.get(code)
+                    live_quote = known_quotes.get(code)
                     if live_quote is not None and live_quote.name:
                         name = live_quote.name
                 if code and code not in {entry[0] for entry in entries}:
                     entries.append((code, name))
                     source_ids[code] = str(row.get("source_id") or "").strip()
         self._entries = entries[:self._MAX_GROUP_STOCKS]
+        self._row_keys.clear()
+        self._last_table_update = 0.0
         self._manual_source_ids = source_ids
         prior = self._watch_focus
         watch_focus = prior
@@ -925,6 +1293,122 @@ class RealtimeMarketView(QWidget):
         if self._mode == "watchlist":
             self._apply_symbols()
 
+    def _focus_leader(self, button: QPushButton) -> None:
+        code = button.property("stockCode")
+        for row, (symbol, _) in enumerate(self._entries):
+            if symbol == code and not button.isHidden():
+                if self.table.isRowHidden(row):
+                    self.row_filter.setCurrentIndex(0)
+                self.table.setCurrentCell(row, 0)
+                self.table.scrollToItem(self.table.item(row, 0))
+                return
+
+    def _update_events(self, snapshot: MarketSnapshot, day: str) -> None:
+        if day != self._event_day:
+            self._event_day = day
+            self._events.clear()
+            self._event_baseline.clear()
+        symbols = {code for code, _ in self._entries}
+        prior = self._event_baseline
+        self._event_baseline = {}
+        if snapshot.status == "connected":
+            for code in symbols:
+                quote = snapshot.quotes.get(code)
+                if (quote is None or quote.market_date != day or quote.is_trial or quote.is_close
+                        or quote.source == "snapshot" or quote.change_percent is None):
+                    continue
+                change = quote.change_percent
+                previous = prior.get(code)
+                self._event_baseline[code] = change
+                if previous is None:
+                    continue
+                crossed = [x for x in (5, 2, -5, -2) if
+                           (x > 0 and previous < x <= change) or (x < 0 and previous > x >= change)]
+                if crossed:
+                    timestamp = quote.received_at.astimezone(_TAIPEI).strftime("%H:%M:%S")
+                    self._events.appendleft((code, f"{timestamp}  {code} {quote.name}  觸及 {crossed[0]:+d}% · {change:+.2f}%"))
+        visible = tuple((code, label) for code, label in self._events if code in symbols)
+        if visible == self._shown_events:
+            return
+        self._shown_events = visible
+        self.events_toggle.setText(f"盤中異動（{len(visible)}）")
+        self.events_status.setVisible(not visible)
+        for i, button in enumerate(self.event_buttons):
+            if i < len(visible):
+                code, label = visible[i]
+                if button.text() != label:
+                    button.setText(label)
+                    button.setProperty("stockCode", code)
+                button.show()
+            else:
+                button.hide()
+
+    @Slot()
+    def _sync_research_summary(self) -> None:
+        if self.quote_details.currentIndex() != 2 or self._mode != "watchlist":
+            return
+        code = self._focus
+        if not code:
+            self.research_summary.setText("選擇股票查看盤後資料")
+            return
+        data = getattr(self.window(), "research_data", None)
+        if data is None:
+            self.research_summary.setText(f"{code} · 盤後資料來源尚未就緒")
+            return
+        if self._research_data is None:
+            self._research_data = data
+            data.changed.connect(self._on_research_data_changed)
+        if code not in data.stocks:
+            self.research_summary.setText(f"{code} · 尚無可核對的本機盤後資料")
+            return
+        from ui_qt.widgets.research_digest import fmt, quality_label
+
+        data.request(code)
+        data.branches(code)
+        flows = data.cache.get(code)
+        branch = data.cache.get("branch:" + code)
+        lines = [f"{code} · 本機盤後資料"]
+        if flows and flows.get("flowDay"):
+            lines.extend([
+                f"法人資料日 {flows['flowDay']} · {quality_label(flows.get('quality'))}",
+                "外資 " + fmt(flows.get("flow"), 1, True, " 張"),
+                "投信 " + fmt(flows.get("trust"), 1, True, " 張"),
+                "自營商 " + fmt(flows.get("dealer"), 1, True, " 張"),
+                f"公布日 {flows['flowAvailableDate']}" if flows.get("flowAvailableDate") else "公布日未提供",
+            ])
+        else:
+            lines.append("法人資料讀取中…" if flows is None else "法人資料目前不可用")
+        if branch and branch.get("rows"):
+            lines.append(f"分點截至 {branch['day']} · 近一週淨額 · {quality_label(branch.get('quality'))}")
+            lines.extend(f"{name} {fmt(amount, 0, True, ' 張')}" for name, amount in branch["rows"][:2])
+        else:
+            lines.append("分點資料讀取中…" if branch is None else "分點資料目前不可用")
+        self.research_summary.setText("\n".join(lines))
+        self.research_summary.setToolTip("\n".join(branch.get("warnings", [])) if branch else "")
+
+    @Slot(str)
+    def _on_research_data_changed(self, key: str) -> None:
+        if key in ("", self._focus, "branch:" + self._focus):
+            self._sync_research_summary()
+
+    def _update_leaders(self, snapshot: MarketSnapshot, day: str) -> None:
+        moves: list[tuple[Decimal, str, str]] = []
+        if snapshot.status == "connected":
+            for code, name in self._entries:
+                quote = snapshot.quotes.get(code)
+                if quote and quote.market_date == day and not quote.is_trial and quote.change_percent is not None:
+                    moves.append((quote.change_percent, code, quote.name or name))
+        for button, title, sign in zip(self.leaders, ("漲最多", "跌最多"), (1, -1)):
+            leader = max(moves, key=lambda entry: sign * entry[0], default=None)
+            if leader is None or sign * leader[0] <= 0:
+                button.hide()
+                continue
+            change, code, name = leader
+            button.setProperty("stockCode", code)
+            button.setText(f"{title}  {code}  {change:+.2f}%")
+            button.setToolTip(f"定位 {code} {name}，同步查看五檔及走勢")
+            button.show()
+
     def _selection_changed(self) -> None:
         row = self.table.currentRow()
         if 0 <= row < len(self._entries):
@@ -939,6 +1423,7 @@ class RealtimeMarketView(QWidget):
         if not (4 <= len(code) <= 6 and code.isascii() and code.isalnum()):
             self.status.setText("請輸入 4 至 6 位股票代號。")
             return
+        self.row_filter.setCurrentIndex(0)
         self._focus = code
         self._watch_focus = code
         with QSignalBlocker(self.table):
@@ -952,15 +1437,23 @@ class RealtimeMarketView(QWidget):
 
     def _sync_open_button(self) -> None:
         self.open_button.setEnabled(bool(self._focus))
+        self.broker_button.setEnabled(bool(self._focus))
+        self.detail_research_button.setEnabled(bool(self._focus))
+        self.detail_broker_button.setEnabled(bool(self._focus))
         selected = self.table.selectionModel().selectedRows()
         self.remove_watch_button.setEnabled(bool(
-            self._groups_readable and self._group_id in self._known_group_ids
+            self._source_index == 0 and self._groups_readable and self._group_id in self._known_group_ids
             and selected and 0 <= selected[0].row() < len(self._entries)
+            and not self.table.isRowHidden(selected[0].row())
         ))
 
     def _open_research(self) -> None:
         if self._focus:
             self.stockResearchRequested.emit(self._focus)
+
+    def _open_broker_research(self) -> None:
+        if self._focus:
+            self.brokerResearchRequested.emit(self._focus)
 
     def _apply_symbols(self) -> None:
         symbols = [entry[0] for entry in self._entries]
@@ -969,25 +1462,88 @@ class RealtimeMarketView(QWidget):
         self.market_service.set_symbols(symbols, self._focus)
         self._chart_revision = -1
         self._update()
+        self._sync_research_summary()
+
+    def _filter_changed(self, _index: int) -> None:
+        self._last_table_update = 0.0
+        self._row_keys.clear()
+        if self._mode == "watchlist":
+            self._update()
+
+    @staticmethod
+    def _bucket(quote: LiveQuote | None, day: str, connected: bool) -> int:
+        if not connected or not quote or quote.is_trial or quote.market_date != day or quote.change_percent is None:
+            return 4
+        return 1 if quote.change_percent > 0 else 2 if quote.change_percent < 0 else 3
 
     def _update(self) -> None:
         if self._mode in {"idle", "pending_stock"}:
             return
         snapshot = self.market_service.snapshot()
+        for sym, q in snapshot.quotes.items():
+            if q is not None:
+                self._cached_quotes[sym] = q
         quote = snapshot.quotes.get(self._focus)
-        if self._mode == "stock":
-            if self._stock_panel is not None:
-                self._stock_panel.update_quote(snapshot, quote)
-            return
-        self.book.update_quote(snapshot, quote)
-        self.status.setText(_status_text(snapshot, quote))
+        if quote is None and snapshot.status != "connected":
+            quote = self._cached_quotes.get(self._focus)
         now = time.monotonic()
+        day = datetime.now(_TAIPEI).date().isoformat()
+        age = int(now - quote.received_monotonic) if quote else 0
+        panel_key = (self._mode, self._focus, snapshot.status, snapshot.message,
+                     snapshot.bootstrap_message, day, quote, age if age >= 10 else 0)
+        if panel_key != self._panel_key:
+            panel = self._stock_panel if self._mode == "stock" else self.book
+            if panel is not None:
+                if self._panel_key and self._panel_key[:2] != panel_key[:2]:
+                    panel.update_quote(None, None)
+                panel.update_quote(snapshot, quote)
+            self._panel_key = panel_key
+            if self._mode == "watchlist":
+                self.status.setText(_status_text(snapshot, quote))
+                self.quote_summary.setText(
+                    f"{quote.symbol} {quote.name}\n成交 {_number(quote.last_price)}\n"
+                    f"漲跌 {_number(quote.change_percent, '%')}\n成交量 {_number(quote.volume)}\n"
+                    f"{_status_text(snapshot, quote)}"
+                    if quote else _status_text(snapshot, None)
+                )
+        if self._mode == "stock":
+            return
+        if self._connection_state != snapshot.status:
+            self._connection_state = snapshot.status
+            if snapshot.status == "connected":
+                self.connection_badge.setText("已連線")
+                self.connection_badge.set_tone("success")
+            elif snapshot.status == "disconnected":
+                self.connection_badge.setText("已斷線·保留最後時刻")
+                self.connection_badge.set_tone("error")
+            else:
+                self.connection_badge.setText("連線待命")
+                self.connection_badge.set_tone("warning")
         if now - self._last_index_update >= 1.0:
-            self.index_panel.update_snapshot(self.index_service.snapshot())
+            indices = self.index_service.snapshot()
+            if indices != self._index_snapshot:
+                self.index_panel.update_snapshot(indices)
+                self._index_snapshot = indices
             self._last_index_update = now
-        if now - self._last_table_update >= 0.5:
+        if now - self._last_table_update >= 0.1 or not self._row_keys:
+            self._update_events(snapshot, day)
+            connected = snapshot.status == "connected"
+            mode = self.row_filter.currentIndex()
+            wide = self.table.columnWidth(5) >= 108
+            groups = []
             for row, (symbol, name) in enumerate(self._entries):
                 item = snapshot.quotes.get(symbol)
+                if item is None and not connected:
+                    item = self._cached_quotes.get(symbol)
+                bucket = self._bucket(item, day, connected)
+                groups.append((symbol, bucket, item.change_percent if item else None, item.name if item else name))
+                row_key = (symbol, name, item, day, snapshot.status, wide, mode)
+                if self._row_keys.get(row) == row_key:
+                    continue
+                self._row_keys[row] = row_key
+                hidden = bool(mode and mode != bucket)
+                if self.table.isRowHidden(row) != hidden:
+                    self.table.setRowHidden(row, hidden)
                 if item is not None and item.name and (not name or name == symbol):
                     _put(self.table, row, 1, item.name)
                 change = item.change_percent if item else None
@@ -998,19 +1554,48 @@ class RealtimeMarketView(QWidget):
                 _put(self.table, row, 3, _number(change, "%"), color)
                 _put(self.table, row, 4, _number(item.volume if item else None))
                 if item is None:
-                    state = "—"
+                    state = "已斷線" if snapshot.status != "connected" else "—"
                 else:
-                    marker = "快照" if item.source == "snapshot" else "試撮" if item.is_trial else "行情"
+                    marker = "試撮" if item.is_trial else "快照" if item.source == "snapshot" else "行情"
                     if snapshot.status != "connected":
-                        marker = "已中斷"
-                    elif item.market_date and item.market_date != datetime.now(_TAIPEI).date().isoformat():
+                        marker = "斷線" if snapshot.status == "disconnected" else "暫停"
+                    elif not item.market_date:
+                        marker = "日期未知"
+                    elif item.market_date != day:
                         marker = "前次"
                     state = f"{marker} {item.received_at.astimezone(_TAIPEI):%H:%M:%S}"
-                _put(self.table, row, 5, state)
+                _put(self.table, row, 5, state if wide else state.split()[0])
+                self.table.item(row, 5).setToolTip(state)
+                for column in (1, 2, 3, 4):
+                    cell = self.table.item(row, column)
+                    if cell.toolTip() != cell.text():
+                        cell.setToolTip(cell.text())
+            breadth_key = (tuple(groups), day, snapshot.status, snapshot.message, mode, self._focus)
+            if self._breadth_key != breadth_key:
+                self._breadth_key = breadth_key
+                self.watch_summary.setText(_watch_quote_summary(snapshot, self._entries, day))
+                self._update_leaders(snapshot, day)
+                buckets = [entry[1] for entry in groups]
+                for i, (kind, title) in enumerate(((1, "上漲"), (3, "平盤"), (2, "下跌"), (4, "待確認"))):
+                    count = buckets.count(kind)
+                    self.distribution.setStretch(i, count)
+                    self.segments[i].setVisible(count > 0)
+                    self.segments[i].setToolTip(f"{title} {count} 檔")
+                shown = buckets.count(mode) if mode else len(groups)
+                self.row_hint.setText(
+                    f"顯示 {shown} / {len(groups)} 檔 · 焦點 {self._focus or '—'}" if mode
+                    else "單擊看五檔與走勢 · 雙擊開啟研究" if groups
+                    else "輸入代號查看行情，或切換自選組別"
+                )
+                self._sync_open_button()
             self._last_table_update = now
         if self._chart is not None and (self._chart_revision != snapshot.candle_revision
                                        or self._chart_focus != self._focus
                                        or self._chart_message != snapshot.bootstrap_message):
+            if not self.isVisible():
+                self._chart_dirty = True
+                return
+            self._chart_dirty = False
             self._chart_focus = self._focus
             self._chart_revision = snapshot.candle_revision
             self._chart_message = snapshot.bootstrap_message

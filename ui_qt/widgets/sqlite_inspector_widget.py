@@ -4,15 +4,17 @@ SQLite 資料庫視覺化檢視 Widget (SQLite Inspector Widget)
 """
 
 import logging
+import os
 from typing import Dict, Any, List, Optional
 import pandas as pd
 from PySide6.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QLabel, QComboBox, QSpinBox,
     QPushButton, QTabWidget, QTableView, QMessageBox, QGroupBox,
-    QHeaderView, QLineEdit, QDateEdit, QCalendarWidget, QFrame
+    QHeaderView, QLineEdit, QDateEdit, QCalendarWidget, QFrame, QSizePolicy
 )
-from PySide6.QtCore import Qt, QDate
+from PySide6.QtCore import Qt, QDate, QSignalBlocker, Slot
 from ui_qt.models.pandas_table_model import PandasTableModel
+from ui_qt.theme import MIDNIGHT_ANALYST
 from ui_qt.utils.date_format import taipei_qdate
 from ui_qt.workers.task_worker import TaskWorker
 from ui_qt.widgets.table_style import apply_financial_table_style
@@ -50,6 +52,13 @@ class SqliteInspectorWidget(QWidget):
         self.current_table = ""
         self.worker: Optional[TaskWorker] = None
         self._active_workers: List[TaskWorker] = []
+        self._tables_generation = 0
+        self._tables_worker: Optional[TaskWorker] = None
+        self._tables_workers: List[TaskWorker] = []
+        self._branch_options_generation = 0
+        self._branch_worker: Optional[TaskWorker] = None
+        self._branch_workers: List[TaskWorker] = []
+        self._shutdown_started = False
         
         # 表格 Model
         self.preview_model: Optional[PandasTableModel] = None
@@ -178,47 +187,50 @@ class SqliteInspectorWidget(QWidget):
         self.broker_branch_dropdown_btn.setStyleSheet(self._compact_filter_button_stylesheet())
         self.broker_branch_dropdown_btn.clicked.connect(self.broker_branch_combo.showPopup)
         row2_layout.addWidget(self.broker_branch_dropdown_btn)
+        row2_layout.addStretch()
+        control_main_layout.addLayout(row2_layout)
 
-        row2_layout.addWidget(QLabel("單一日期:"))
+        # 第三行：單一日期與日期區間篩選（獨立成行，避免 1100px 寬度下右側「區間」被裁切）
+        row3_layout = QHBoxLayout()
+        row3_layout.addWidget(QLabel("單一日期:"))
         self.date_input = self._create_optional_date_edit()
         self.date_input.setToolTip(
             "【單一日期】\n"
             "點選特定交易日（格式為 YYYY-MM-DD，如 2026-05-29）來精確過濾當日數據。"
         )
-        row2_layout.addWidget(self.date_input)
-        row2_layout.addWidget(self._create_calendar_button(self.date_input))
+        row3_layout.addWidget(self.date_input)
+        row3_layout.addWidget(self._create_calendar_button(self.date_input))
         self.today_date_btn = QPushButton("今日")
         self.today_date_btn.setMaximumWidth(52)
         self.today_date_btn.clicked.connect(self._set_single_date_today)
-        row2_layout.addWidget(self.today_date_btn)
+        row3_layout.addWidget(self.today_date_btn)
 
-        row2_layout.addWidget(QLabel("區間:"))
+        row3_layout.addWidget(QLabel("區間:"))
         self.start_date_input = self._create_optional_date_edit()
         self.start_date_input.setToolTip(
             "【開始日期】\n"
             "點選日期區間的起始日（格式為 YYYY-MM-DD，如 2026-05-01），用以做範圍查詢（需與結束日期搭配）。"
         )
-        row2_layout.addWidget(self.start_date_input)
-        row2_layout.addWidget(self._create_calendar_button(self.start_date_input))
-        row2_layout.addWidget(QLabel("~"))
+        row3_layout.addWidget(self.start_date_input)
+        row3_layout.addWidget(self._create_calendar_button(self.start_date_input))
+        row3_layout.addWidget(QLabel("~"))
         self.end_date_input = self._create_optional_date_edit()
         self.end_date_input.setToolTip(
             "【結束日期】\n"
             "點選日期區間的截止日（格式為 YYYY-MM-DD，如 2026-05-29），用以做範圍查詢（需與開始日期搭配）。"
         )
-        row2_layout.addWidget(self.end_date_input)
-        row2_layout.addWidget(self._create_calendar_button(self.end_date_input))
+        row3_layout.addWidget(self.end_date_input)
+        row3_layout.addWidget(self._create_calendar_button(self.end_date_input))
         self.clear_range_btn = QPushButton("清除")
         self.clear_range_btn.setMaximumWidth(52)
         self.clear_range_btn.clicked.connect(self._clear_all_dates)
-        row2_layout.addWidget(self.clear_range_btn)
+        row3_layout.addWidget(self.clear_range_btn)
 
-        row2_layout.addStretch()
-        control_main_layout.addLayout(row2_layout)
+        row3_layout.addStretch()
+        control_main_layout.addLayout(row3_layout)
 
         control_group.setLayout(control_main_layout)
-        # 篩選項目在窄視窗中改以明確水平捲動呈現，避免日期與分點欄位
-        # 被擠成不可操作的窄控件；外層 Update 頁仍負責整頁垂直捲動。
+        # 保留水平捲動後備，避免極窄視窗把控制列壓扁；標準寬度 (>=1100px) 無須捲動即可完整操作。
         main_layout.addWidget(
             create_scroll_area(
                 control_group,
@@ -231,9 +243,10 @@ class SqliteInspectorWidget(QWidget):
         self.tabs = QTabWidget()
         self.summary_label = QLabel("資料庫狀態：尚未載入")
         self.summary_label.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
-        self.summary_label.setMinimumWidth(520)
+        self.summary_label.setMinimumWidth(260)
+        self.summary_label.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Preferred)
         self.summary_label.setStyleSheet(
-            "color: #64748b; font-weight: 600; font-size: 12px; padding-right: 8px;"
+            f"color: {MIDNIGHT_ANALYST.text_secondary}; font-weight: 600; font-size: 12px; padding-right: 8px;"
         )
         self.tabs.setCornerWidget(self.summary_label, Qt.TopRightCorner)
         
@@ -360,23 +373,23 @@ class SqliteInspectorWidget(QWidget):
         return button
 
     def _compact_filter_button_stylesheet(self) -> str:
-        return """
-            QPushButton {
-                background-color: #f8fafc;
-                color: #334155;
-                border: 1px solid #94a3b8;
+        return f"""
+            QPushButton {{
+                background-color: {MIDNIGHT_ANALYST.surface_2};
+                color: {MIDNIGHT_ANALYST.text_primary};
+                border: 1px solid {MIDNIGHT_ANALYST.border};
                 border-radius: 5px;
                 padding: 3px 6px;
                 font-size: 11px;
                 font-weight: 600;
-            }
-            QPushButton:hover {
-                background-color: #e0f2fe;
-                border-color: #0284c7;
-            }
-            QPushButton:pressed {
-                background-color: #bae6fd;
-            }
+            }}
+            QPushButton:hover {{
+                background-color: {MIDNIGHT_ANALYST.table_hover};
+                border-color: {MIDNIGHT_ANALYST.accent};
+            }}
+            QPushButton:pressed {{
+                background-color: {MIDNIGHT_ANALYST.surface_3};
+            }}
         """
 
     def _calendar_page_date(self, date_edit: QDateEdit) -> QDate:
@@ -406,19 +419,22 @@ class SqliteInspectorWidget(QWidget):
         popup.close()
 
     def _calendar_popup_stylesheet(self) -> str:
-        return """
-            QCalendarWidget QToolButton {
+        return f"""
+            QCalendarWidget QToolButton {{
                 min-width: 44px;
                 min-height: 24px;
                 padding: 2px 6px;
-            }
-            QCalendarWidget QAbstractItemView {
+                color: {MIDNIGHT_ANALYST.text_primary};
+            }}
+            QCalendarWidget QAbstractItemView {{
                 font-size: 12px;
                 min-width: 300px;
                 min-height: 210px;
-                selection-background-color: #2563eb;
-                selection-color: white;
-            }
+                background-color: {MIDNIGHT_ANALYST.surface_1};
+                color: {MIDNIGHT_ANALYST.text_primary};
+                selection-background-color: {MIDNIGHT_ANALYST.accent};
+                selection-color: {MIDNIGHT_ANALYST.app_bg};
+            }}
         """
 
     def _prepare_date_calendar(self, date_edit: QDateEdit):
@@ -442,45 +458,126 @@ class SqliteInspectorWidget(QWidget):
     def _broker_branch_filter_text(self) -> str:
         return self.broker_branch_combo.currentText().strip()
 
+    def _apply_broker_branch_options(self, values: list[str], preserved_text: str) -> None:
+        with QSignalBlocker(self.broker_branch_combo):
+            self.broker_branch_combo.clear()
+            self.broker_branch_combo.addItem("")
+            if values:
+                self.broker_branch_combo.addItems(values)
+            self.broker_branch_combo.setCurrentText(preserved_text)
+
+    @Slot(object)
+    def _on_branch_options_async_finished(self, result: object) -> None:
+        if not isinstance(result, tuple) or len(result) != 4 or type(result[0]) is not int:
+            return
+        generation, succeeded, values, table_name = result
+        if (
+            self._shutdown_started
+            or generation != self._branch_options_generation
+            or self.current_table != table_name
+        ):
+            return
+        if not succeeded:
+            return
+        preserved = self.broker_branch_combo.currentText().strip()
+        self._apply_broker_branch_options(list(values or []), preserved)
+
+    def _on_branch_worker_finished(self, worker: TaskWorker) -> None:
+        if worker in self._branch_workers:
+            self._branch_workers.remove(worker)
+        if self._branch_worker is worker:
+            self._branch_worker = None
+
     def _refresh_broker_branch_options(self, table_name: str):
+        self._branch_options_generation += 1
+        generation = self._branch_options_generation
+        if self._branch_worker is not None and self._branch_worker.isRunning():
+            self._branch_worker.cancel(cooperative=True, wait=False)
+
         current = self.broker_branch_combo.currentText().strip()
-        self.broker_branch_combo.blockSignals(True)
-        self.broker_branch_combo.clear()
-        self.broker_branch_combo.addItem("")
-        if table_name == "broker_flows" and hasattr(self.inspector_service, "get_distinct_column_values"):
-            values = self.inspector_service.get_distinct_column_values(
-                "broker_flows",
-                "分點名稱",
-                limit=1000,
-            )
-            self.broker_branch_combo.addItems(values)
-        self.broker_branch_combo.setCurrentText(current)
-        self.broker_branch_combo.blockSignals(False)
+        self._apply_broker_branch_options([], current)
+        if table_name != "broker_flows" or not hasattr(self.inspector_service, "get_distinct_column_values"):
+            return
+
+        if self._use_sync_table_refresh():
+            try:
+                values = list(
+                    self.inspector_service.get_distinct_column_values(
+                        "broker_flows",
+                        "分點名稱",
+                        limit=1000,
+                    )
+                )
+            except Exception:
+                values = []
+            self._apply_broker_branch_options(values, current)
+            return
+
+        service = self.inspector_service
+
+        def fetch_branches() -> tuple[int, bool, list[str], str]:
+            try:
+                values = list(
+                    service.get_distinct_column_values(
+                        "broker_flows",
+                        "分點名稱",
+                        limit=1000,
+                    )
+                )
+                return generation, True, values, table_name
+            except Exception:
+                return generation, False, [], table_name
+
+        worker = TaskWorker(fetch_branches)
+        self._branch_worker = worker
+        self._branch_workers.append(worker)
+        worker.finished.connect(self._on_branch_options_async_finished)
+        worker.native_thread_finished.connect(
+            lambda current_worker=worker: self._on_branch_worker_finished(current_worker)
+        )
+        worker.native_thread_finished.connect(worker.deleteLater)
+        worker.start()
 
     def _date_filter_value(self, date_edit: QDateEdit) -> str:
         if date_edit.date() == self._null_date:
             return ""
         return date_edit.date().toString("yyyy-MM-dd")
 
-    def refresh_tables(self):
-        """重新獲取資料表列表並刷新下拉選單"""
-        if not self.inspector_service.is_enabled():
-            self.summary_label.setText("資料庫狀態：SQLite 未啟用")
-            self.table_selector.clear()
-            self.load_btn.setEnabled(False)
-            return
+    @staticmethod
+    def _use_sync_table_refresh() -> bool:
+        """回退開關：設 BALDR_SQLITE_INSPECTOR_SYNC_TABLES=1 時切回主執行緒同步查詢表名。"""
+        raw = str(os.environ.get("BALDR_SQLITE_INSPECTOR_SYNC_TABLES", "")).strip().lower()
+        return raw in {"1", "true", "yes", "on"}
 
-        tables = self.inspector_service.get_tables()
-        self.table_selector.clear()
-        service_error = getattr(self.inspector_service, "last_error", None)
+    def _apply_tables_result(
+        self,
+        *,
+        tables: List[str],
+        service_error: Optional[str],
+        read_mode: str,
+        preserved_table: str,
+    ) -> None:
         if service_error:
+            with QSignalBlocker(self.table_selector):
+                self.table_selector.clear()
             self.summary_label.setText(f"資料庫狀態：SQLite 不可用（{service_error}）")
             self.load_btn.setEnabled(False)
             return
         if tables:
-            self.table_selector.addItems(tables)
+            with QSignalBlocker(self.table_selector):
+                self.table_selector.clear()
+                self.table_selector.addItems(tables)
+                if preserved_table and preserved_table in tables:
+                    self.table_selector.setCurrentText(preserved_table)
+                    selected_changed = False
+                else:
+                    self.table_selector.setCurrentIndex(0)
+                    selected_changed = True
+            if selected_changed:
+                self._on_table_changed(tables[0])
+            else:
+                self.current_table = preserved_table
             self.load_btn.setEnabled(True)
-            read_mode = getattr(getattr(self.inspector_service, "db_manager", None), "last_read_mode", "normal")
             if read_mode == "immutable_fallback":
                 self.summary_label.setText(
                     f"資料庫狀態：連線成功（immutable 唯讀快照，可能非即時），共偵測到 {len(tables)} 個資料表"
@@ -488,8 +585,120 @@ class SqliteInspectorWidget(QWidget):
             else:
                 self.summary_label.setText(f"資料庫狀態：連線成功，共偵測到 {len(tables)} 個資料表")
         else:
+            with QSignalBlocker(self.table_selector):
+                self.table_selector.clear()
+            self.current_table = ""
             self.summary_label.setText("資料庫狀態：連線成功，但未找到任何資料表")
             self.load_btn.setEnabled(False)
+
+    def _refresh_tables_sync(self) -> None:
+        """同步重新獲取資料表列表（供回退開關或顯式同步呼叫使用）。"""
+        self._tables_generation += 1
+        if self._tables_worker is not None and self._tables_worker.isRunning():
+            self._tables_worker.cancel(cooperative=True, wait=False)
+        preserved = self.current_table or self.table_selector.currentText()
+        try:
+            tables = self.inspector_service.get_tables()
+            service_error = getattr(self.inspector_service, "last_error", None)
+            read_mode = getattr(getattr(self.inspector_service, "db_manager", None), "last_read_mode", "normal")
+        except Exception as exc:
+            tables = []
+            service_error = str(exc)
+            read_mode = "normal"
+        self._apply_tables_result(
+            tables=tables,
+            service_error=service_error,
+            read_mode=read_mode,
+            preserved_table=preserved,
+        )
+
+    def _refresh_tables_async(self) -> None:
+        """非同步取得 SQLite 資料表清單，避免切換至檢視器時阻塞主執行緒。"""
+        if self._tables_worker is not None and self._tables_worker.isRunning():
+            self._tables_worker.cancel(cooperative=True, wait=False)
+        self._tables_generation += 1
+        generation = self._tables_generation
+        preserved = self.current_table or self.table_selector.currentText()
+        if self.table_selector.count() == 0:
+            self.summary_label.setText("資料庫狀態：正在讀取資料表清單…")
+        service = self.inspector_service
+
+        def fetch_tables() -> tuple[int, bool, object, str]:
+            try:
+                tables = list(service.get_tables())
+                service_error = getattr(service, "last_error", None)
+                read_mode = getattr(getattr(service, "db_manager", None), "last_read_mode", "normal")
+                return generation, True, (tables, service_error, read_mode), preserved
+            except Exception as exc:
+                return generation, False, str(exc), preserved
+
+        worker = TaskWorker(fetch_tables)
+        self._tables_worker = worker
+        self._tables_workers.append(worker)
+        worker.finished.connect(self._on_tables_async_finished)
+        worker.native_thread_finished.connect(
+            lambda current_worker=worker: self._on_tables_worker_finished(current_worker)
+        )
+        worker.native_thread_finished.connect(worker.deleteLater)
+        worker.start()
+
+    @Slot(object)
+    def _on_tables_async_finished(self, result: object) -> None:
+        if not isinstance(result, tuple) or len(result) != 4 or type(result[0]) is not int:
+            return
+        generation, succeeded, payload, preserved = result
+        if self._shutdown_started or generation != self._tables_generation:
+            return
+        if not succeeded:
+            self._apply_tables_result(
+                tables=[],
+                service_error=str(payload),
+                read_mode="normal",
+                preserved_table=preserved,
+            )
+            return
+        tables, service_error, read_mode = payload
+        self._apply_tables_result(
+            tables=tables,
+            service_error=service_error,
+            read_mode=read_mode,
+            preserved_table=preserved,
+        )
+
+    def _on_tables_worker_finished(self, worker: TaskWorker) -> None:
+        if worker in self._tables_workers:
+            self._tables_workers.remove(worker)
+        if self._tables_worker is worker:
+            self._tables_worker = None
+
+    def refresh_tables(self, *, force_sync: bool = False):
+        """重新獲取資料表列表並刷新下拉選單（預設非同步，可由環境變數回退同步）。"""
+        if not self.inspector_service.is_enabled():
+            self._tables_generation += 1
+            self.summary_label.setText("資料庫狀態：SQLite 未啟用")
+            with QSignalBlocker(self.table_selector):
+                self.table_selector.clear()
+            self.current_table = ""
+            self.load_btn.setEnabled(False)
+            return
+        if force_sync or self._use_sync_table_refresh():
+            self._refresh_tables_sync()
+        else:
+            self._refresh_tables_async()
+
+    def begin_shutdown(self) -> None:
+        """關閉前合作取消表單、分點與分頁查詢 worker，防止晚到回呼更新已關閉元件。"""
+        self._shutdown_started = True
+        self._tables_generation += 1
+        self._branch_options_generation += 1
+        self._active_request_id += 1
+        for worker in tuple(self._tables_workers) + tuple(self._branch_workers) + tuple(self._active_workers):
+            if worker is not None and worker.isRunning():
+                worker.cancel(cooperative=True, wait=False)
+
+    def closeEvent(self, event) -> None:  # noqa: N802
+        self.begin_shutdown()
+        super().closeEvent(event)
 
     def _on_table_changed(self, table_name: str):
         """當下拉選單的資料表變更時"""
@@ -739,13 +948,26 @@ class SqliteInspectorWidget(QWidget):
             self._request_page(load_schema=False)
 
     def _adjust_table_header(self, table_view: QTableView):
-        """自適應調整 TableView 欄寬"""
+        """採樣前 50 列自適應調整 TableView 欄寬，避免大筆數 O(N) resizeColumnsToContents() 卡頓。"""
         header = table_view.horizontalHeader()
         header.setSectionResizeMode(QHeaderView.ResizeMode.Interactive)
-        table_view.resizeColumnsToContents()
-        for col in range(header.count()):
-            width = min(max(header.sectionSize(col), 80), 300)
-            header.resizeSection(col, width)
+        model = table_view.model()
+        if model is None:
+            return
+        cell_fm = table_view.fontMetrics()
+        hdr_fm = header.fontMetrics()
+        sample_rows = min(50, model.rowCount())
+        for col in range(model.columnCount()):
+            hdr_text = str(model.headerData(col, Qt.Horizontal, Qt.DisplayRole) or "")
+            max_w = hdr_fm.horizontalAdvance(hdr_text) + 28
+            for row_idx in range(sample_rows):
+                val = str(model.data(model.index(row_idx, col), Qt.DisplayRole) or "")
+                if len(val) > 40:
+                    val = val[:40]
+                w = cell_fm.horizontalAdvance(val) + 24
+                if w > max_w:
+                    max_w = w
+            header.resizeSection(col, min(max(max_w, 80), 300))
 
     def _set_loading_state(self, is_loading: bool):
         """設定載入狀態"""

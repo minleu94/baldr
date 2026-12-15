@@ -15,12 +15,16 @@ from app_module.watchlist_service import (
 )
 
 
+from ui_qt import perf_trace
+
+
 class WatchlistProductLayout(QObject):
     """不重建 WatchlistView/model 的頁面導覽與唯讀列篩選。"""
 
     comparisonRequested = Signal(object)
 
     _SECTIONS = (
+        ("all", "全部股票"),
         ("pure_self", "純自選"),
         ("candidates", "候選池"),
         ("saved_codes", "代碼清單"),
@@ -36,6 +40,7 @@ class WatchlistProductLayout(QObject):
         self._connected_model: Any | None = None
         self._connected_selection_model: Any | None = None
         self._transitioning = False
+        self._last_synced_sig: tuple[object, ...] | None = None
 
     def install(self) -> bool:
         """在既有頁面前插入單層導覽，不移動任何現有 widget。"""
@@ -77,8 +82,9 @@ class WatchlistProductLayout(QObject):
         self.section_status.setWordWrap(True)
         self.structure_summary = QLabel("尚未載入清單；目前來源分布未知。", self.candidate_panel)
         self.structure_summary.setObjectName("watchlistLoadedStructureSummary")
-        self.structure_summary.setProperty("role", "status")
+        self.structure_summary.setProperty("role", "caption")
         self.structure_summary.setWordWrap(True)
+        self.structure_summary.setStyleSheet("padding: 1px 2px;")
         self.structure_summary.setToolTip(
             "只摘要目前已載入列的既有來源欄位；不預抓即時或歷史行情。"
         )
@@ -197,8 +203,12 @@ class WatchlistProductLayout(QObject):
 
         self.candidate_panel.show()
         self.saved_codes_panel.hide()
-        self.structure_summary.setVisible(section in {"pure_self", "candidates"})
-        if section == "pure_self":
+        self.structure_summary.setVisible(section in {"all", "pure_self", "candidates"})
+        if section == "all":
+            self.section_status.setText(
+                "同時顯示目前群組的手動股票、候選與研究收藏；原來源及保存身份各自保留。"
+            )
+        elif section == "pure_self":
             self.section_status.setText(
                 "顯示手動加入的股票；可新增、移除或開啟個股研究。"
             )
@@ -215,6 +225,7 @@ class WatchlistProductLayout(QObject):
 
     def sync_rows(self, *_args) -> bool:
         """重套既有 model 的純視覺列篩選，不讀服務、不寫入收藏。"""
+        perf_trace.count("sync_rows_calls")
         table = getattr(self.watchlist_view, "stocks_table", None)
         self._connect_selection_model(
             table.selectionModel() if table is not None else None
@@ -230,8 +241,7 @@ class WatchlistProductLayout(QObject):
             self._update_comparison_action()
             return False
         try:
-            frame = dataframe_reader()
-            row_count = len(frame)
+            row_count = model.rowCount()
         except (TypeError, ValueError):
             self._render_structure_summary(None, self._active_section)
             self._update_comparison_action()
@@ -245,89 +255,157 @@ class WatchlistProductLayout(QObject):
 
         section = self._active_section
         apply_filters = getattr(self.watchlist_view, "_apply_candidate_search", None)
-        if callable(apply_filters):
-            apply_filters()
-        hidden_selected = False
-        typed_rows: list[bool] = []
-        for row_index in range(row_count):
-            row = frame.iloc[row_index]
-            typed = self._verified_research_bookmark(row)
-            typed_rows.append(typed)
-            hide = not self._candidate_row_visible(row, typed=typed)
-            if not callable(apply_filters):
-                table.setRowHidden(row_index, hide)
-            if hide and table.selectionModel() is not None:
-                hidden_selected = hidden_selected or any(
-                    selected.row() == row_index
-                    for selected in table.selectionModel().selectedRows()
-                )
-
-        if hidden_selected and table.selectionModel() is not None:
-            table.selectionModel().clearSelection()
-            table.setCurrentIndex(QModelIndex())
-
-        unknown_count = sum(
-            1 for row_index, (_, row) in enumerate(frame.iterrows())
-            if self._row_declares_bookmark(row) and not typed_rows[row_index]
+        search_input = getattr(self.watchlist_view, "candidate_search_input", None)
+        current_query = (
+            search_input.text().strip().casefold()
+            if search_input is not None and hasattr(search_input, "text")
+            else ""
         )
-        typed_count = sum(typed_rows)
-        summary_rows = [
-            row for row_index, (_, row) in enumerate(frame.iterrows())
-            if self._candidate_row_visible(row, typed=typed_rows[row_index])
-        ]
-        self._render_structure_summary(summary_rows, section)
-        if section == "research_bookmarks":
+        current_review_filter = getattr(self.watchlist_view, "_candidate_review_filter", "all")
+        load_succeeded = bool(getattr(self.watchlist_view, "_watchlist_load_succeeded", False))
+        expected_search_sig = (
+            id(model),
+            getattr(model, "_mutation_epoch", 0),
+            section,
+            current_query,
+            current_review_filter,
+            load_succeeded,
+        )
+        already_searched = (
+            getattr(self.watchlist_view, "_last_applied_search_sig", None) == expected_search_sig
+        )
+        if callable(apply_filters) and not already_searched:
+            apply_filters()
+
+        sync_sig = (id(model), getattr(model, "_mutation_epoch", 0), section, row_count, load_succeeded)
+        if already_searched and self._last_synced_sig == sync_sig:
+            self._update_comparison_action()
+            return True
+
+        stats_reader = getattr(self.watchlist_view, "_last_section_row_stats", None)
+        stats_getter = getattr(self.watchlist_view, "_get_lightweight_row_index", None)
+        if (
+            callable(stats_getter)
+            and isinstance(stats_reader, tuple)
+            and len(stats_reader) == 8
+            and stats_reader[0] == section
+            and getattr(self.watchlist_view, "_last_applied_search_sig", None) == expected_search_sig
+        ):
+            _, typed_count, unknown_count, pure_self_count, manual_cnt, other_cnt, unmarked_cnt, visible_count = stats_reader
+            self._render_structure_summary_counts(
+                section, visible_count, manual_cnt, other_cnt, unmarked_cnt
+            )
+        else:
+            # 相容路徑：當獨立單元測試傳入 mock watchlist_view 而無輕量索引時，仍支援單次掃描。
+            records = dataframe_reader().to_dict("records") if row_count > 0 else []
+            selection_model = table.selectionModel()
+            selected_row_indices = (
+                {selected.row() for selected in selection_model.selectedRows()}
+                if selection_model is not None
+                else set()
+            )
+            hidden_selected = False
+            typed_count = 0
+            unknown_count = 0
+            pure_self_count = 0
+            summary_rows: list[Any] = []
+            updates_were_enabled = table.updatesEnabled()
+            if not callable(apply_filters):
+                table.setUpdatesEnabled(False)
+            try:
+                for row_index, row in enumerate(records):
+                    typed = self._verified_research_bookmark(row)
+                    if typed:
+                        typed_count += 1
+                    elif self._row_declares_bookmark(row):
+                        unknown_count += 1
+                    visible = self._candidate_row_visible(row, typed=typed)
+                    if not callable(apply_filters):
+                        hide = not visible
+                        if table.isRowHidden(row_index) != hide:
+                            table.setRowHidden(row_index, hide)
+                    if not visible and row_index in selected_row_indices:
+                        hidden_selected = True
+                    if visible:
+                        summary_rows.append(row)
+                    if not typed and str(row.get("source", "") or "").strip() == "manual":
+                        pure_self_count += 1
+            finally:
+                if not callable(apply_filters):
+                    table.setUpdatesEnabled(updates_were_enabled)
+
+            if hidden_selected and selection_model is not None:
+                selection_model.clearSelection()
+                table.setCurrentIndex(QModelIndex())
+
+            self._render_structure_summary(summary_rows, section)
+        if section == "all":
+            message = (
+                f"目前群組包含手動股票 {pure_self_count} 筆、已核對研究收藏 {typed_count} 筆；"
+                "其他來源與未核對資料也一併顯示。"
+            )
+        elif section == "research_bookmarks":
             message = f"已核對保存身份的研究與查詢：{typed_count} 筆；可回訪原來源。"
         elif section == "pure_self":
-            pure_self_count = sum(
-                1 for row_index, (_, row) in enumerate(frame.iterrows())
-                if not typed_rows[row_index]
-                and str(row.get("source", "") or "").strip() == "manual"
-            )
             message = f"顯示手動加入的股票：{pure_self_count} 筆；可新增、移除或開啟個股研究。"
         elif section == "candidates":
             message = (
                 "保留其他來源的候選及未能核對的舊收藏，來源標記與原操作保持。"
                 + (
                     f"另有 {unknown_count} 筆未能核對的舊收藏，仍保留在候選區。"
-                if unknown_count else "未能核對的舊收藏：0 筆。"
+                    if unknown_count
+                    else "未能核對的舊收藏：0 筆。"
                 )
             )
         else:
             message = self.section_status.text()
         self.section_status.setText(message)
+        self._last_synced_sig = sync_sig
         self._update_comparison_action()
         return True
 
-    def _render_structure_summary(self, rows: list[Any] | None, section: str) -> None:
+    def _render_structure_summary_counts(
+        self,
+        section: str,
+        visible_count: int | None,
+        manual: int = 0,
+        other: int = 0,
+        unmarked: int = 0,
+    ) -> None:
         if not hasattr(self, "structure_summary"):
             return
-        if section not in {"pure_self", "candidates"}:
+        if section not in {"all", "pure_self", "candidates"}:
             self.structure_summary.hide()
             return
         self.structure_summary.show()
-        section_label = "純自選" if section == "pure_self" else "候選池"
-        if rows is None:
+        section_label = {"all": "全部股票", "pure_self": "純自選", "candidates": "候選池"}[section]
+        if visible_count is None:
             text = f"{section_label}｜清單尚未載入；來源分布未知。"
-        elif not rows:
+        elif visible_count == 0:
             text = f"{section_label}｜目前已載入 0 列｜來源分布尚無列可計數。"
         else:
-            manual = other = unmarked = 0
-            for row in rows:
-                raw_source = row.get("source", row.get("來源", ""))
-                source = raw_source.strip() if isinstance(raw_source, str) else ""
-                if source == "manual":
-                    manual += 1
-                elif source:
-                    other += 1
-                else:
-                    unmarked += 1
             text = (
-                f"{section_label}｜目前已載入 {len(rows)} 列｜"
+                f"{section_label}｜目前已載入 {visible_count} 列｜"
                 f"手動 {manual}｜其他來源 {other}｜來源未標註 {unmarked}"
             )
         self.structure_summary.setText(text)
         self.structure_summary.setAccessibleName(text)
+
+    def _render_structure_summary(self, rows: list[Any] | None, section: str) -> None:
+        if rows is None:
+            self._render_structure_summary_counts(section, None)
+            return
+        manual = other = unmarked = 0
+        for row in rows:
+            raw_source = row.get("source", row.get("來源", ""))
+            source = raw_source.strip() if isinstance(raw_source, str) else ""
+            if source == "manual":
+                manual += 1
+            elif source:
+                other += 1
+            else:
+                unmarked += 1
+        self._render_structure_summary_counts(section, len(rows), manual, other, unmarked)
 
     def _candidate_row_visible(self, row: Any, *, typed: bool | None = None) -> bool:
         if typed is None:
@@ -338,19 +416,14 @@ class WatchlistProductLayout(QObject):
             return not typed and str(row.get("source", "") or "").strip() == "manual"
         return self._active_section != "candidates" or not typed
 
-    def _verified_research_bookmark(self, row: object) -> bool:
-        if not isinstance(row, Mapping) and not callable(getattr(row, "get", None)):
-            return False
-        payload = row.get("research_bookmark")
+    @staticmethod
+    def verify_bookmark_fields(code: str, source: str, source_id: str, payload: object) -> bool:
         if not isinstance(payload, Mapping) or not isinstance(payload.get("schema_version"), str):
             return False
         try:
             bookmark = decode_daily_market_research_bookmark(payload)
         except (TypeError, ValueError):
             return False
-        code = str(row.get("證券代號", row.get("stock_code", "")) or "").strip()
-        source = str(row.get("source", "") or "").strip()
-        source_id = str(row.get("source_id", "") or "").strip()
         payload_id = _bookmark_payload_id(dict(payload))
         typed_source = _bookmark_source(bookmark)
         return bool(
@@ -362,6 +435,16 @@ class WatchlistProductLayout(QObject):
             and source
             and source == typed_source
             and getattr(bookmark, "stock_code", None) == code
+        )
+
+    def _verified_research_bookmark(self, row: object) -> bool:
+        if not isinstance(row, Mapping) and not callable(getattr(row, "get", None)):
+            return False
+        return self.verify_bookmark_fields(
+            str(row.get("證券代號", row.get("stock_code", "")) or "").strip(),
+            str(row.get("source", "") or "").strip(),
+            str(row.get("source_id", "") or "").strip(),
+            row.get("research_bookmark"),
         )
 
     def _disconnect_model_signals(self) -> None:

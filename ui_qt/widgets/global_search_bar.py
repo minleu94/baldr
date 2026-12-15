@@ -35,7 +35,7 @@ class GlobalSearchBar(QWidget):
         self.search_edit = QLineEdit(self)
         self.search_edit.setObjectName("GlobalSearchInput")
         self.search_edit.setAccessibleName("搜尋文字")
-        self.search_edit.setPlaceholderText("輸入代號、名稱、題材或產業鏈")
+        self.search_edit.setPlaceholderText("搜尋股票代號、名稱、題材或產業鏈     Ctrl+K")
         self.search_edit.setClearButtonEnabled(True)
         self.search_edit.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
         self.search_edit.returnPressed.connect(self._submit_search)

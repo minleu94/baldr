@@ -1,15 +1,21 @@
-"""全站共用數值表格 Delegate（等寬字體 Consolas、靠右對齊、千分位與可選台股紅漲綠跌）。"""
+"""全站共用數值表格 Delegate（等寬字體 Consolas、靠右對齊、千分位與台股紅漲綠跌）。"""
 
 from __future__ import annotations
 
-from decimal import Decimal, InvalidOperation
-import math
+from decimal import Decimal
 
 from PySide6.QtCore import QModelIndex, Qt
-from PySide6.QtGui import QColor, QFont
+from PySide6.QtGui import QColor
 from PySide6.QtWidgets import QStyleOptionViewItem, QStyledItemDelegate, QWidget
 
 from ui_qt.theme import MIDNIGHT_ANALYST
+from ui_qt.theme.fonts import create_tabular_mono_font
+from ui_qt.theme.formatters import (
+    format_thousands,
+    is_missing_display_value,
+    market_direction_color,
+    to_finite_decimal,
+)
 
 
 class NumericTableDelegate(QStyledItemDelegate):
@@ -27,7 +33,7 @@ class NumericTableDelegate(QStyledItemDelegate):
         self._decimals = decimals
         self._directional = directional
         self._suffix = suffix
-        self._mono_font = QFont("Consolas")
+        self._mono_font = create_tabular_mono_font()
 
     def initStyleOption(self, option: QStyleOptionViewItem, index: QModelIndex) -> None:  # noqa: N802
         super().initStyleOption(option, index)
@@ -37,38 +43,30 @@ class NumericTableDelegate(QStyledItemDelegate):
         raw = index.data(Qt.ItemDataRole.DisplayRole)
         parsed = self._parse_decimal(raw)
         if parsed is None:
+            if is_missing_display_value(raw):
+                option.palette.setColor(
+                    option.palette.ColorRole.Text,
+                    QColor(MIDNIGHT_ANALYST.text_muted),
+                )
             return
 
-        if self._decimals is not None:
-            option.text = f"{parsed:,.{self._decimals}f}{self._suffix}"
-        elif parsed == parsed.to_integral_value():
-            option.text = f"{int(parsed):,}{self._suffix}"
-        else:
-            option.text = f"{parsed:,}{self._suffix}"
+        effective_suffix = self._suffix
+        if not effective_suffix and isinstance(raw, str) and raw.strip().endswith("%"):
+            effective_suffix = "%"
+
+        option.text = format_thousands(
+            parsed,
+            decimals=self._decimals,
+            signed=self._directional,
+            suffix=effective_suffix,
+        )
 
         if self._directional:
-            if parsed > 0:
-                option.palette.setColor(option.palette.ColorRole.Text, QColor(MIDNIGHT_ANALYST.market_up))
-            elif parsed < 0:
-                option.palette.setColor(option.palette.ColorRole.Text, QColor(MIDNIGHT_ANALYST.market_down))
-            else:
-                option.palette.setColor(option.palette.ColorRole.Text, QColor(MIDNIGHT_ANALYST.market_flat))
+            option.palette.setColor(
+                option.palette.ColorRole.Text,
+                QColor(market_direction_color(parsed)),
+            )
 
     @staticmethod
     def _parse_decimal(raw: object) -> Decimal | None:
-        if raw is None or isinstance(raw, bool):
-            return None
-        if isinstance(raw, (int, float)):
-            if isinstance(raw, float) and not math.isfinite(raw):
-                return None
-            return Decimal(str(raw))
-        text = str(raw).strip().replace(",", "")
-        if not text or text in {"—", "-", "未知", "N/A"}:
-            return None
-        if text.endswith("%"):
-            text = text[:-1].strip()
-        try:
-            val = Decimal(text)
-        except (InvalidOperation, ValueError):
-            return None
-        return val if val.is_finite() else None
+        return to_finite_decimal(raw, strip_percent=True)

@@ -164,6 +164,7 @@ class EquityDrawdownPreviewWidget(QFrame):
         super().__init__(parent)
         self.setObjectName("backtestSummaryEquityPreview")
         self._series = EquityDrawdownSeries((), (), ())
+        self._last_fingerprint: tuple[Any, ...] | None = None
         self.setStyleSheet(
             f"QFrame#backtestSummaryEquityPreview {{ background: {MIDNIGHT_ANALYST.surface_2}; "
             f"border: 1px solid {MIDNIGHT_ANALYST.border}; border-radius: 6px; }}"
@@ -195,7 +196,27 @@ class EquityDrawdownPreviewWidget(QFrame):
     def point_count(self) -> int:
         return len(self._series.equities)
 
+    @staticmethod
+    def _series_fingerprint(equity_series: Any) -> tuple[Any, ...]:
+        if equity_series is None:
+            return ("none",)
+        try:
+            n = len(equity_series)
+            if n == 0:
+                return ("empty", 0)
+            first_idx = repr(equity_series.index[0])
+            last_idx = repr(equity_series.index[-1])
+            first_val = float(equity_series.iloc[0])
+            last_val = float(equity_series.iloc[-1])
+            return (n, first_idx, last_idx, first_val, last_val)
+        except Exception:
+            return ("obj", id(equity_series))
+
     def set_equity_series(self, equity_series: Any) -> None:
+        fp = self._series_fingerprint(equity_series)
+        if fp == self._last_fingerprint and self._series.equities:
+            return
+        self._last_fingerprint = fp
         self._series = extract_equity_drawdown_series(equity_series)
         self.canvas.set_series(self._series)
         if len(self._series.equities) < 2:
@@ -283,6 +304,7 @@ class MonthlyReturnHeatmapWidget(QFrame):
         super().__init__(parent)
         self.setObjectName("backtestMonthlyReturnHeatmap")
         self._years: list[int] = []
+        self._last_fingerprint: tuple[Any, ...] | None = None
         self.setStyleSheet(
             f"QFrame#backtestMonthlyReturnHeatmap {{ background: {MIDNIGHT_ANALYST.surface_2}; "
             f"border: 1px solid {MIDNIGHT_ANALYST.border}; border-radius: 6px; }}"
@@ -328,6 +350,10 @@ class MonthlyReturnHeatmapWidget(QFrame):
         return len(self._years)
 
     def set_equity_series(self, equity_series: Any) -> None:
+        fp = EquityDrawdownPreviewWidget._series_fingerprint(equity_series)
+        if fp == self._last_fingerprint and self._years:
+            return
+        self._last_fingerprint = fp
         table_data = compute_monthly_return_table(equity_series)
         years = sorted(table_data.keys(), reverse=True)
         self._years = years
@@ -336,41 +362,46 @@ class MonthlyReturnHeatmapWidget(QFrame):
             self.hide()
             return
 
-        self.table.setRowCount(len(years))
-        for r_idx, yr in enumerate(years):
-            yr_item = QTableWidgetItem(str(yr))
-            yr_item.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
-            yr_font = yr_item.font()
-            yr_font.setBold(True)
-            yr_item.setFont(yr_font)
-            self.table.setItem(r_idx, 0, yr_item)
+        was_enabled = self.table.updatesEnabled()
+        self.table.setUpdatesEnabled(False)
+        try:
+            self.table.setRowCount(len(years))
+            for r_idx, yr in enumerate(years):
+                yr_item = QTableWidgetItem(str(yr))
+                yr_item.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
+                yr_font = yr_item.font()
+                yr_font.setBold(True)
+                yr_item.setFont(yr_font)
+                self.table.setItem(r_idx, 0, yr_item)
 
-            row_map = table_data[yr]
-            for m in range(1, 14):
-                val = row_map.get(m)
-                if val is None:
-                    cell = QTableWidgetItem("—")
-                    cell.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
-                    cell.setForeground(QColor(MIDNIGHT_ANALYST.text_muted))
-                elif abs(val) < Decimal("0.05"):
-                    cell = QTableWidgetItem("0.0%")
-                    cell.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
-                    cell.setBackground(QColor(MIDNIGHT_ANALYST.surface_2))
-                    cell.setForeground(QColor(MIDNIGHT_ANALYST.text_secondary))
-                else:
-                    cell = QTableWidgetItem(f"{val:+.1f}%")
-                    cell.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
-                    mag = min(1.0, abs(float(val)) / (25.0 if m == 13 else 12.0))
-                    alpha = int(45 + mag * 155)
-                    bg = QColor(MIDNIGHT_ANALYST.market_up if val >= 0 else MIDNIGHT_ANALYST.market_down)
-                    bg.setAlpha(alpha)
-                    cell.setBackground(bg)
-                    cell.setForeground(QColor("#ffffff"))
-                    if m == 13:
-                        f = cell.font()
-                        f.setBold(True)
-                        cell.setFont(f)
-                self.table.setItem(r_idx, m, cell)
+                row_map = table_data[yr]
+                for m in range(1, 14):
+                    val = row_map.get(m)
+                    if val is None:
+                        cell = QTableWidgetItem("—")
+                        cell.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
+                        cell.setForeground(QColor(MIDNIGHT_ANALYST.text_muted))
+                    elif abs(val) < Decimal("0.05"):
+                        cell = QTableWidgetItem("0.0%")
+                        cell.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
+                        cell.setBackground(QColor(MIDNIGHT_ANALYST.surface_2))
+                        cell.setForeground(QColor(MIDNIGHT_ANALYST.text_secondary))
+                    else:
+                        cell = QTableWidgetItem(f"{val:+.1f}%")
+                        cell.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
+                        mag = min(1.0, abs(float(val)) / (25.0 if m == 13 else 12.0))
+                        alpha = int(45 + mag * 155)
+                        bg = QColor(MIDNIGHT_ANALYST.market_up if val >= 0 else MIDNIGHT_ANALYST.market_down)
+                        bg.setAlpha(alpha)
+                        cell.setBackground(bg)
+                        cell.setForeground(QColor("#ffffff"))
+                        if m == 13:
+                            f = cell.font()
+                            f.setBold(True)
+                            cell.setFont(f)
+                    self.table.setItem(r_idx, m, cell)
+        finally:
+            self.table.setUpdatesEnabled(was_enabled)
 
         self.table.resizeRowsToContents()
         hdr_h = self.table.horizontalHeader().height() or 28

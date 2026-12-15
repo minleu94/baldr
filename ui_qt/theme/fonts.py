@@ -2,11 +2,27 @@ from __future__ import annotations
 
 import os
 from pathlib import Path
-from typing import Any, Iterable
+from typing import TYPE_CHECKING, Any, Iterable
+
+from .tokens import MIDNIGHT_ANALYST, ThemeTokens
+
+if TYPE_CHECKING:
+    from PySide6.QtGui import QFont
+    from PySide6.QtWidgets import QWidget
 
 
 _REGISTERED_FONT_FAMILIES: tuple[str, ...] = ()
 _CHINESE_FONT_MARKERS = ("JhengHei", "Noto Sans TC", "MingLiU", "PMingLiU", "YaHei")
+
+# 統一字級比例（pt）與字重規範
+FONT_SCALE: dict[str, tuple[int, int]] = {
+    "page-title": (MIDNIGHT_ANALYST.font_size_page_title, 700),
+    "section-title": (MIDNIGHT_ANALYST.font_size_section_title, 700),
+    "kpi-value": (MIDNIGHT_ANALYST.font_size_kpi, 700),
+    "body": (MIDNIGHT_ANALYST.font_size_body, 400),
+    "caption": (MIDNIGHT_ANALYST.font_size_caption, 400),
+    "muted": (MIDNIGHT_ANALYST.font_size_caption, 400),
+}
 
 
 def default_chinese_font_paths() -> tuple[Path, ...]:
@@ -25,7 +41,7 @@ def register_qt_chinese_fonts(
     qfont_database: Any | None = None,
     font_paths: Iterable[Path] | None = None,
 ) -> tuple[str, ...]:
-    """Register CJK-capable fonts for Qt offscreen screenshot evidence."""
+    """註冊支援繁體中文的字型，供 Qt 畫面與離線截圖證據使用。"""
     global _REGISTERED_FONT_FAMILIES
     use_cache = qfont_database is None and font_paths is None
     if use_cache and _REGISTERED_FONT_FAMILIES:
@@ -64,6 +80,36 @@ def preferred_qt_chinese_font_family(families: Iterable[str]) -> str | None:
             if marker in family:
                 return family
     return family_list[0] if family_list else None
+
+
+def create_tabular_mono_font(
+    point_size: int | None = None,
+    *,
+    bold: bool = False,
+    tokens: ThemeTokens = MIDNIGHT_ANALYST,
+) -> QFont:
+    """建立等寬對齊字體，專供股價、張數、百分比與日期欄顯示使用。"""
+    from PySide6.QtGui import QFont
+
+    font = QFont("Consolas")
+    font.setFamilies(["Consolas", "Cascadia Mono", "Courier New"])
+    font.setStyleHint(QFont.StyleHint.Monospace)
+    font.setFixedPitch(True)
+    if point_size is not None and point_size > 0:
+        font.setPointSize(point_size)
+    else:
+        font.setPointSize(tokens.font_size_body)
+    font.setBold(bold)
+    return font
+
+
+def apply_typography_role(widget: QWidget, role: str) -> None:
+    """套用標準化字級角色屬性並重新整理樣式。"""
+    widget.setProperty("role", role)
+    style = widget.style()
+    if style is not None:
+        style.unpolish(widget)
+        style.polish(widget)
 
 
 def _has_chinese_font(families: Iterable[str]) -> bool:

@@ -103,6 +103,7 @@ def test_context_strip_shows_dates_and_returns_snapshot() -> None:
     app()
     store = ResearchSessionStore()
     strip = SessionContextStrip(store)
+    strip.set_on_stock_page(True)
     returned = []
     strip.returnToSourceRequested.connect(returned.append)
     store.set_stock_context(

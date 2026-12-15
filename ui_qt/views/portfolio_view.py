@@ -1851,6 +1851,8 @@ class PortfolioView(QWidget):
     # 信號：當持倉數據或交易更新時發出
     portfolioUpdated = Signal()
     stockResearchRequested = Signal(object)
+    brokerResearchRequested = Signal(str, str)
+    timelineResearchRequested = Signal(str)
     v2SectionChanged = Signal(str)
 
     def minimumSizeHint(self) -> QSize:  # noqa: N802 - Qt override
@@ -2017,6 +2019,7 @@ class PortfolioView(QWidget):
         self._show_narrow_holding_detail = False
         self._holding_list_scroll_value = 0
         self._v2_section_transition = False
+        self._defer_show_sync_until_refresh = False
         self._current_v2_section: str | None = None
         self._last_v2_tab_by_section: dict[str, str] = {}
 
@@ -2502,10 +2505,10 @@ class PortfolioView(QWidget):
             fbtn.setToolButtonStyle(Qt.ToolButtonTextOnly)
             fbtn.setSizePolicy(QSizePolicy.Maximum, QSizePolicy.Fixed)
             checked_color = MIDNIGHT_ANALYST.status_warning if fkey == "unknown" else MIDNIGHT_ANALYST.accent
-            checked_bg = "rgba(246, 180, 75, 0.16)" if fkey == "unknown" else "rgba(79, 183, 229, 0.16)"
+            checked_bg = "rgba(246, 180, 75, 0.16)" if fkey == "unknown" else MIDNIGHT_ANALYST.table_selected
             fbtn.setStyleSheet(
                 f"QToolButton {{ background: {MIDNIGHT_ANALYST.surface_1}; color: {MIDNIGHT_ANALYST.text_secondary}; "
-                f"border: 1px solid {MIDNIGHT_ANALYST.border}; border-radius: 12px; padding: 3px 10px; font-size: 12px; }} "
+                f"border: 1px solid {MIDNIGHT_ANALYST.border}; border-radius: 7px; padding: 4px 10px; font-size: 13px; }} "
                 f"QToolButton:hover {{ border-color: {checked_color}; color: {MIDNIGHT_ANALYST.text_primary}; }} "
                 f"QToolButton:checked {{ background: {checked_bg}; color: {checked_color}; "
                 f"border: 1px solid {checked_color}; font-weight: 700; }}"
@@ -2621,7 +2624,7 @@ class PortfolioView(QWidget):
         left_layout.addWidget(self.positions_table, stretch=1)
         self.positions_empty_card = EmptyStateCard(
             "尚無持倉部位",
-            "目前沒有活躍持倉；可於右側「新增交易」登記買賣紀錄，或按下方按鈕重新讀取。",
+            "目前沒有活躍持倉。按「手動記錄交易」登記買賣，或按「重新整理持倉」讀取已保存的紀錄。",
             action_text="重新整理持倉",
             parent=left_widget,
         )
@@ -2669,15 +2672,48 @@ class PortfolioView(QWidget):
         self.inspector_record_trade_btn.setEnabled(False)
         self.inspector_record_trade_btn.clicked.connect(self._record_selected_position_trade)
 
+        self.inspector_stock_trades_btn = QPushButton("查看本股交易紀錄", self.selected_stock_inspector_card)
+        self.inspector_stock_trades_btn.setObjectName("portfolioInspectorStockTrades")
+        self.inspector_stock_trades_btn.setToolTip("依所選股票代號篩選既有交易歷史。")
+        self.inspector_stock_trades_btn.setEnabled(False)
+        self.inspector_stock_trades_btn.clicked.connect(self._show_selected_stock_trades)
+
         self.inspector_open_research_btn = QPushButton("開啟個股研究報告 →", self.selected_stock_inspector_card)
         self.inspector_open_research_btn.setObjectName("portfolioInspectorOpenResearchBtn")
         self.inspector_open_research_btn.setProperty("variant", "primary")
         self.inspector_open_research_btn.setEnabled(False)
         self.inspector_open_research_btn.clicked.connect(self._open_selected_stock_research)
+
+        self.inspector_broker_research_btn = QPushButton("查看分點籌碼", self.selected_stock_inspector_card)
+        self.inspector_broker_research_btn.setObjectName("portfolioInspectorBrokerResearchBtn")
+        self.inspector_broker_research_btn.setProperty("variant", "secondary")
+        self.inspector_broker_research_btn.setToolTip("以選定持倉的股票代號與有效報價日查看券商分點（唯讀）。")
+        self.inspector_broker_research_btn.setEnabled(False)
+        self.inspector_broker_research_btn.clicked.connect(self._open_selected_broker_research)
+
+        self.inspector_timeline_research_btn = QPushButton("查看研究紀錄", self.selected_stock_inspector_card)
+        self.inspector_timeline_research_btn.setObjectName("portfolioInspectorTimelineResearchBtn")
+        self.inspector_timeline_research_btn.setProperty("variant", "secondary")
+        self.inspector_timeline_research_btn.setToolTip("依選定持倉的股票代號查看研究紀錄時間軸（唯讀）。")
+        self.inspector_timeline_research_btn.setEnabled(False)
+        self.inspector_timeline_research_btn.clicked.connect(self._open_selected_timeline_research)
+
         insp_header.addLayout(insp_header_title_row)
-        self._inspector_action_layout = QBoxLayout(QBoxLayout.LeftToRight)
-        self._inspector_action_layout.addWidget(self.inspector_record_trade_btn)
-        self._inspector_action_layout.addWidget(self.inspector_open_research_btn)
+        self._inspector_action_buttons = (
+            self.inspector_record_trade_btn,
+            self.inspector_open_research_btn,
+            self.inspector_stock_trades_btn,
+            self.inspector_broker_research_btn,
+            self.inspector_timeline_research_btn,
+        )
+        for btn in self._inspector_action_buttons:
+            btn.setMinimumWidth(0)
+        self._inspector_action_layout = QGridLayout()
+        self._inspector_action_layout.setContentsMargins(0, 0, 0, 0)
+        self._inspector_action_layout.setHorizontalSpacing(6)
+        self._inspector_action_layout.setVerticalSpacing(6)
+        self._inspector_action_cols = 0
+        self._reflow_inspector_actions()
         insp_header.addLayout(self._inspector_action_layout)
 
         insp_header_status_row = QHBoxLayout()
@@ -2790,8 +2826,19 @@ class PortfolioView(QWidget):
         )
         insp_right_v.addWidget(self.inspector_source_context_label)
 
+        # 此走勢是最新日線，與持倉快照的報價日各自標示。
+        self.holding_market_preview = None
+        self._holding_market_preview_code = ""
+        preview_config = getattr(self.portfolio_service, "config", None)
+        if preview_config is not None and getattr(preview_config, "db_file", None):
+            from ui_qt.widgets.research_digest import StockPreview
+
+            self.holding_market_preview = StockPreview(preview_config, insp_right)
+            self.holding_market_preview.setObjectName("portfolioHoldingMarketPreview")
+            insp_right_v.addWidget(self.holding_market_preview)
+
         self.inspector_chart_boundary_note = QLabel(
-            "不提供盤中／模擬走勢；完整日線 K 線與基本面請開啟個股研究報告。",
+            "日線與持倉報價各依原資料日顯示，不提供盤中／模擬走勢。完整研究可從上方按鈕進入。",
             insp_right,
         )
         self.inspector_chart_boundary_note.setObjectName("portfolioInspectorChartBoundary")
@@ -2852,19 +2899,19 @@ class PortfolioView(QWidget):
 
         self.portfolio_secondary_actions_bar = QWidget()
         self.portfolio_secondary_actions_bar.setObjectName("portfolioSecondaryActionsBar")
-        sec_layout = QHBoxLayout(self.portfolio_secondary_actions_bar)
+        sec_layout = QGridLayout(self.portfolio_secondary_actions_bar)
         sec_layout.setContentsMargins(0, 0, 0, 0)
-        sec_layout.setSpacing(6)
+        sec_layout.setHorizontalSpacing(6)
+        sec_layout.setVerticalSpacing(6)
+        self._secondary_actions_layout = sec_layout
 
         self.btn_import_trades = QPushButton("匯入交易 CSV")
         self.btn_import_trades.setProperty("variant", "secondary")
         self.btn_import_trades.setToolTip("先唯讀預覽與驗證；二次確認後才會寫入交易紀錄。")
         self.btn_import_trades.clicked.connect(self._show_import_trades_dialog)
-        sec_layout.addWidget(self.btn_import_trades)
 
         self.btn_add_journal = QPushButton("新增日記")
         self.btn_add_journal.clicked.connect(self._show_add_journal_dialog)
-        sec_layout.addWidget(self.btn_add_journal)
 
         self.btn_refresh = QPushButton("整理刷新")
         self.btn_refresh.setAccessibleName("重新整理持倉資料")
@@ -2873,14 +2920,36 @@ class PortfolioView(QWidget):
         )
         self.btn_refresh.setToolTip("背景讀取既有持倉資料；不會寫入交易或資料庫。")
         self.btn_refresh.clicked.connect(self.refresh_all)
-        sec_layout.addWidget(self.btn_refresh)
 
         # 🗑️ 清空全體數據按鈕
         self.btn_clear_all = QPushButton("清空全體數據")
         self.btn_clear_all.setProperty("variant", "danger")
         self.btn_clear_all.clicked.connect(self._show_clear_all_dialog)
-        sec_layout.addWidget(self.btn_clear_all)
-        sec_layout.addStretch()
+
+        self.btn_broker_research = QPushButton("查看分點籌碼")
+        self.btn_broker_research.setObjectName("portfolioSecondaryBrokerResearchBtn")
+        self.btn_broker_research.setProperty("variant", "secondary")
+        self.btn_broker_research.setToolTip("以選定持倉的股票代號與有效報價日查看券商分點（唯讀）。")
+        self.btn_broker_research.setEnabled(False)
+        self.btn_broker_research.clicked.connect(self._open_selected_broker_research)
+
+        self.btn_timeline_research = QPushButton("查看研究紀錄")
+        self.btn_timeline_research.setObjectName("portfolioSecondaryTimelineResearchBtn")
+        self.btn_timeline_research.setProperty("variant", "secondary")
+        self.btn_timeline_research.setToolTip("依選定持倉的股票代號查看研究紀錄時間軸（唯讀）。")
+        self.btn_timeline_research.setEnabled(False)
+        self.btn_timeline_research.clicked.connect(self._open_selected_timeline_research)
+
+        self._secondary_action_buttons = (
+            self.btn_import_trades,
+            self.btn_add_journal,
+            self.btn_refresh,
+            self.btn_clear_all,
+            self.btn_broker_research,
+            self.btn_timeline_research,
+        )
+        self._secondary_action_cols = 0
+        self._reflow_secondary_actions()
         self.portfolio_secondary_actions_bar.setVisible(False)
         self.btn_more_actions.toggled.connect(self.portfolio_secondary_actions_bar.setVisible)
         self.btn_more_actions.toggled.connect(
@@ -2983,6 +3052,64 @@ class PortfolioView(QWidget):
             initial_refresh=not self.async_refresh,
             parent=None,
         )
+        self.user_declared_research_actions_bar = QFrame(self.user_declared_research_widget)
+        self.user_declared_research_actions_bar.setObjectName("userDeclaredResearchActionsBar")
+        ud_actions_layout = QBoxLayout(QBoxLayout.LeftToRight, self.user_declared_research_actions_bar)
+        ud_actions_layout.setContentsMargins(0, 2, 0, 2)
+        ud_actions_layout.setSpacing(6)
+        self._user_declared_actions_layout = ud_actions_layout
+        self.user_declared_actions_hint = QLabel(
+            "聲明持倉唯讀研究入口：", self.user_declared_research_actions_bar
+        )
+        self.user_declared_actions_hint.setStyleSheet(
+            f"color: {MIDNIGHT_ANALYST.text_secondary}; font-size: 11px;"
+        )
+        ud_btn_row = QHBoxLayout()
+        ud_btn_row.setContentsMargins(0, 0, 0, 0)
+        ud_btn_row.setSpacing(6)
+        self.user_declared_broker_research_btn = QPushButton(
+            "查看分點籌碼", self.user_declared_research_actions_bar
+        )
+        self.user_declared_broker_research_btn.setObjectName("userDeclaredBrokerResearchBtn")
+        self.user_declared_broker_research_btn.setProperty("variant", "secondary")
+        self.user_declared_broker_research_btn.setEnabled(False)
+        self.user_declared_broker_research_btn.setToolTip(
+            "以選定聲明持倉的股票代號與有效估值日查看券商分點（唯讀）。"
+        )
+        self.user_declared_broker_research_btn.clicked.connect(
+            self._open_user_declared_broker_research
+        )
+        self.user_declared_timeline_research_btn = QPushButton(
+            "查看研究紀錄", self.user_declared_research_actions_bar
+        )
+        self.user_declared_timeline_research_btn.setObjectName("userDeclaredTimelineResearchBtn")
+        self.user_declared_timeline_research_btn.setProperty("variant", "secondary")
+        self.user_declared_timeline_research_btn.setEnabled(False)
+        self.user_declared_timeline_research_btn.setToolTip(
+            "依選定聲明持倉的股票代號查看研究紀錄時間軸（唯讀）。"
+        )
+        self.user_declared_timeline_research_btn.clicked.connect(
+            self._open_user_declared_timeline_research
+        )
+        ud_btn_row.addWidget(self.user_declared_broker_research_btn)
+        ud_btn_row.addWidget(self.user_declared_timeline_research_btn)
+        ud_btn_row.addStretch(1)
+        ud_actions_layout.addWidget(self.user_declared_actions_hint)
+        ud_actions_layout.addLayout(ud_btn_row, 1)
+        ud_widget_layout = self.user_declared_research_widget.layout()
+        if isinstance(ud_widget_layout, QVBoxLayout):
+            detail_idx = ud_widget_layout.indexOf(self.user_declared_research_widget.detail_label)
+            insert_idx = detail_idx + 1 if detail_idx >= 0 else ud_widget_layout.count()
+            ud_widget_layout.insertWidget(insert_idx, self.user_declared_research_actions_bar)
+        ud_selection = self.user_declared_research_widget.holdings_table.selectionModel()
+        if ud_selection is not None:
+            ud_selection.selectionChanged.connect(self._sync_user_declared_research_actions)
+        self.user_declared_research_widget.holdings_table.clicked.connect(
+            self._sync_user_declared_research_actions
+        )
+        self.user_declared_research_widget.researchChanged.connect(
+            self._sync_user_declared_research_actions
+        )
         set_scroll_content_constraints(self.user_declared_research_widget)
         # 研究頁同時承載安全邊界、結果列與可選技術詳情；在一般 viewport
         # 中以頁內 scroll 保持表格至少能讀到表頭與五列，不把整個 Portfolio
@@ -3051,14 +3178,15 @@ class PortfolioView(QWidget):
         ):
             card = QFrame(self.paper_status_cards)
             card.setObjectName(f"paperStatusCard_{ckey}")
+            edge = MIDNIGHT_ANALYST.accent if ckey == "next" else MIDNIGHT_ANALYST.border
             card.setStyleSheet(
-                f"QFrame#paperStatusCard_{ckey} {{ background-color: {MIDNIGHT_ANALYST.surface_2}; "
-                f"border: 1px solid {MIDNIGHT_ANALYST.border}; "
+                f"QFrame#paperStatusCard_{ckey} {{ background-color: {MIDNIGHT_ANALYST.surface_1}; "
+                f"border: 1px solid {edge}; "
                 f"border-radius: {MIDNIGHT_ANALYST.radius_panel}px; }}"
             )
             cl = QVBoxLayout(card)
-            cl.setContentsMargins(12, 10, 12, 10)
-            cl.setSpacing(4)
+            cl.setContentsMargins(14, 12, 14, 12)
+            cl.setSpacing(8)
             ct = QLabel(ctitle, card)
             ct.setStyleSheet(f"color: {MIDNIGHT_ANALYST.text_secondary}; font-size: 9.5pt; font-weight: 700; border: none;")
             cv = QLabel(cinit, card)
@@ -3183,7 +3311,11 @@ class PortfolioView(QWidget):
         self.paper_snapshot_table = QTableView()
         apply_financial_table_style(self.paper_snapshot_table)
         self.paper_snapshot_table.setSelectionBehavior(QTableView.SelectRows)
+        self.paper_snapshot_table.setSelectionMode(QAbstractItemView.SingleSelection)
+        self.paper_snapshot_table.setEditTriggers(QAbstractItemView.NoEditTriggers)
         self.paper_snapshot_table.horizontalHeader().setStretchLastSection(True)
+        self.paper_snapshot_table.clicked.connect(self._sync_paper_research_actions)
+        self.paper_snapshot_table.doubleClicked.connect(self._open_paper_stock_research)
         paper_layout.addWidget(self.paper_snapshot_table, 1)
         self.paper_snapshot_empty_filler = QWidget()
         self.paper_snapshot_empty_filler.setSizePolicy(
@@ -3220,6 +3352,61 @@ class PortfolioView(QWidget):
         paper_positions_layout.addWidget(self.paper_snapshot_empty_label)
         paper_positions_layout.addWidget(self.paper_snapshot_table, 1)
         paper_positions_layout.addWidget(self.paper_snapshot_empty_filler, 1)
+
+        self.paper_research_actions_bar = QFrame(paper_positions)
+        self.paper_research_actions_bar.setObjectName("portfolioPaperResearchActionsBar")
+        self.paper_research_actions_bar.setStyleSheet(
+            f"QFrame#portfolioPaperResearchActionsBar {{ background: {MIDNIGHT_ANALYST.surface_2}; "
+            f"border: 1px solid {MIDNIGHT_ANALYST.border}; border-radius: 6px; }}"
+        )
+        paper_actions_v = QVBoxLayout(self.paper_research_actions_bar)
+        paper_actions_v.setContentsMargins(8, 6, 8, 6)
+        paper_actions_v.setSpacing(6)
+        self.paper_research_boundary_label = QLabel(
+            "模擬帳唯讀研究入口，不代表實際交易建議",
+            self.paper_research_actions_bar,
+        )
+        self.paper_research_boundary_label.setObjectName("portfolioPaperResearchBoundaryLabel")
+        self.paper_research_boundary_label.setWordWrap(True)
+        self.paper_research_boundary_label.setStyleSheet(
+            f"color: {MIDNIGHT_ANALYST.text_secondary}; font-size: 11px; font-weight: 600; border: 0px;"
+        )
+        paper_actions_v.addWidget(self.paper_research_boundary_label)
+        paper_btn_grid = QGridLayout()
+        paper_btn_grid.setContentsMargins(0, 0, 0, 0)
+        paper_btn_grid.setHorizontalSpacing(6)
+        paper_btn_grid.setVerticalSpacing(6)
+        self.paper_open_research_btn = QPushButton("開啟個股研究", self.paper_research_actions_bar)
+        self.paper_open_research_btn.setObjectName("portfolioPaperOpenResearchBtn")
+        self.paper_open_research_btn.setProperty("variant", "primary")
+        self.paper_open_research_btn.setEnabled(False)
+        self.paper_open_research_btn.setToolTip("以選取的模擬帳標的與快照日開啟唯讀個股研究。")
+        self.paper_open_research_btn.clicked.connect(self._open_paper_stock_research)
+
+        self.paper_broker_research_btn = QPushButton("查看分點籌碼", self.paper_research_actions_bar)
+        self.paper_broker_research_btn.setObjectName("portfolioPaperBrokerResearchBtn")
+        self.paper_broker_research_btn.setProperty("variant", "secondary")
+        self.paper_broker_research_btn.setEnabled(False)
+        self.paper_broker_research_btn.setToolTip("以選取的模擬帳標的與快照日查看券商分點（唯讀）。")
+        self.paper_broker_research_btn.clicked.connect(self._open_paper_broker_research)
+
+        self.paper_timeline_research_btn = QPushButton("查看研究紀錄", self.paper_research_actions_bar)
+        self.paper_timeline_research_btn.setObjectName("portfolioPaperTimelineResearchBtn")
+        self.paper_timeline_research_btn.setProperty("variant", "secondary")
+        self.paper_timeline_research_btn.setEnabled(False)
+        self.paper_timeline_research_btn.setToolTip("依選取的模擬帳標的查看研究紀錄時間軸（唯讀）。")
+        self.paper_timeline_research_btn.clicked.connect(self._open_paper_timeline_research)
+
+        self._paper_research_buttons = (
+            self.paper_open_research_btn,
+            self.paper_broker_research_btn,
+            self.paper_timeline_research_btn,
+        )
+        self._paper_research_btn_grid = paper_btn_grid
+        self._paper_research_btn_cols = 0
+        self._reflow_paper_research_actions()
+        paper_actions_v.addLayout(paper_btn_grid)
+        paper_positions_layout.addWidget(self.paper_research_actions_bar)
         paper_evidence = QGroupBox("週報摘要與來源診斷")
         self._paper_evidence_panel = paper_evidence
         paper_evidence_layout = QVBoxLayout(paper_evidence)
@@ -3236,6 +3423,7 @@ class PortfolioView(QWidget):
         paper_columns.addWidget(paper_evidence, 45)
         paper_layout.addLayout(paper_columns, 1)
         paper_scroll = QScrollArea()
+        self.paper_scroll_area = paper_scroll
         paper_scroll.setWidgetResizable(True)
         paper_scroll.setFrameShape(QFrame.NoFrame)
         paper_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
@@ -4071,7 +4259,7 @@ class PortfolioView(QWidget):
             target_key = "declared" if account == "user_declared" else "paper"
             self._set_portfolio_detail_tab(target_key)
 
-    def select_v2_section(self, section: str) -> bool:
+    def select_v2_section(self, section: str, *, defer_sync: bool = False) -> bool:
         """選取 V2 投資分區，沿用既有子頁並依分區隱藏其他頁。"""
 
         account_by_section = {
@@ -4084,6 +4272,7 @@ class PortfolioView(QWidget):
         return self._activate_v2_section(
             section,
             account=account_by_section[section],
+            defer_sync=defer_sync,
         )
 
     def _activate_v2_section(
@@ -4092,6 +4281,7 @@ class PortfolioView(QWidget):
         *,
         account: object,
         preferred_tab: str | None = None,
+        defer_sync: bool = False,
     ) -> bool:
         allowed_keys = self._V2_SECTION_TAB_KEYS.get(section)
         if not allowed_keys:
@@ -4125,8 +4315,31 @@ class PortfolioView(QWidget):
                     tab_key = "declared"
                 elif tab_key == "declared":
                     tab_key = "holdings"
-            PortfolioView._sync_v2_workspace_tabs(self, section, account, tab_key)
-            self._apply_portfolio_account_context(account)
+            # Avoid a top-level layout pass per header control and account card.
+            scroll = getattr(self, "portfolio_advanced_scroll", None)
+            page = scroll.widget() if scroll is not None else None
+            batch = (
+                page is not None and page.isVisible()
+                and section == "positions" and account == "manual"
+                and self.manual_account_panel.isHidden()
+            )
+            if batch:
+                page.hide()
+            # 頁首已移出捲動區。切換帳戶時合併標題、選單、交易鈕的版面計算。
+            header = self._v2_header_grid.parentWidget() if batch and hasattr(self, "_v2_header_grid") else None
+            header_layout = header.layout() if header is not None else None
+            suspend_header = header_layout is not None and header_layout.isEnabled()
+            try:
+                if suspend_header and header_layout is not None:
+                    header_layout.setEnabled(False)
+                PortfolioView._sync_v2_workspace_tabs(self, section, account, tab_key)
+                self._apply_portfolio_account_context(account)
+            finally:
+                if suspend_header and header_layout is not None:
+                    header_layout.setEnabled(True)
+                    header_layout.invalidate()
+                if batch:
+                    page.show()
             sync_groups = getattr(self, "_sync_detail_group_availability", None)
             if callable(sync_groups):
                 sync_groups()
@@ -4142,7 +4355,7 @@ class PortfolioView(QWidget):
             return True
         finally:
             self._v2_section_transition = False
-            if getattr(self, "async_refresh", False):
+            if getattr(self, "async_refresh", False) and not defer_sync:
                 self._sync_secondary_tab()
 
     def _set_v2_identity_banner(self, section: str, account: object) -> None:
@@ -4328,10 +4541,19 @@ class PortfolioView(QWidget):
         self.toggle_advanced_portfolio_btn.setChecked(bool(expanded))
         self.toggle_advanced_portfolio_btn.blockSignals(False)
         self._apply_portfolio_advanced_visibility()
-        self._sync_secondary_tab()
+        if not getattr(self, "_v2_section_transition", False):
+            self._sync_secondary_tab()
 
     def showEvent(self, event) -> None:
         super().showEvent(event)
+        if getattr(self, "_preserve_state_on_next_show", False):
+            self._preserve_state_on_next_show = False
+            self._defer_show_sync_until_refresh = False
+            self._visible_secondary_tab = self._current_secondary_tab()
+            return
+        if getattr(self, "_defer_show_sync_until_refresh", False):
+            self._defer_show_sync_until_refresh = False
+            return
         self._sync_secondary_tab()
 
     def hideEvent(self, event) -> None:
@@ -4359,6 +4581,10 @@ class PortfolioView(QWidget):
             self._discard_pending_position_health_focus("已切換持倉分頁")
         self._leave_secondary_tab()
         self._visible_secondary_tab = tab
+        if tab is not None:
+            from ui_qt import perf_trace
+            perf_trace.count("portfolio_sync_secondary_tab")
+            perf_trace.count(f"portfolio_secondary_tab:{tab}")
         if tab == "transactions":
             self._load_trades_history()
         elif tab == "journal":
@@ -4382,9 +4608,17 @@ class PortfolioView(QWidget):
             self._cancel_trade_history_requests()
             self._trade_history_applied_filter = None
         elif self._visible_secondary_tab == "declared":
-            self.user_declared_research_widget.cancel_refresh()
+            # 分點及研究紀錄返回前，restore_origin_state 仍須比對原列與修訂版。
+            host = self.window()
+            if getattr(host, "_opening_broker_origin", False) or getattr(host, "_opening_portfolio_timeline", False):
+                self.user_declared_research_widget.cancel_refresh(preserve_rows=True)
+            else:
+                self.user_declared_research_widget.cancel_refresh()
         self._visible_secondary_tab = None
-        for key in tuple(self._section_reads):
+        keys = set(self._section_reads) | {
+            running_key for running_key, _ in self._section_workers.values()
+        }
+        for key in tuple(keys):
             self._cancel_section_read(key)
 
     def _queue_section_read(
@@ -4402,16 +4636,19 @@ class PortfolioView(QWidget):
             self._start_section_read(key)
 
     def _cancel_section_read(self, key: str) -> None:
-        request = self._section_reads.pop(key, None)
-        if request is not None:
-            for worker, (_, running) in self._section_workers.items():
-                if running is request:
+        self._section_reads.pop(key, None)
+        for worker, (running_key, _) in tuple(self._section_workers.items()):
+            if running_key == key:
+                try:
                     worker.cancel(cooperative=True, wait=False)
-                    break
+                except RuntimeError:
+                    self._section_workers.pop(worker, None)
 
     def _start_section_read(self, key: str) -> None:
+        if self._closing:
+            return
         request = self._section_reads.get(key)
-        if request is None or self._closing:
+        if request is None:
             return
         worker = TaskWorker(request.read)
         self._section_workers[worker] = (key, request)
@@ -4421,10 +4658,14 @@ class PortfolioView(QWidget):
         try:
             worker.start()
         except Exception as exc:  # noqa: BLE001 - 啟動失敗也須清除讀取中狀態
-            self._section_workers.pop(worker)
-            self._section_reads.pop(key)
-            worker.deleteLater()
-            request.show_error(str(exc))
+            self._section_workers.pop(worker, None)
+            self._section_reads.pop(key, None)
+            try:
+                worker.deleteLater()
+            except RuntimeError:
+                pass
+            if not self._closing:
+                request.show_error(str(exc))
 
     def _current_section_read(self) -> _PortfolioSectionRead | None:
         worker = self.sender()
@@ -4460,11 +4701,16 @@ class PortfolioView(QWidget):
         if not isinstance(worker, TaskWorker):
             return
         running = self._section_workers.pop(worker, None)
-        worker.deleteLater()
+        try:
+            worker.deleteLater()
+        except RuntimeError:
+            pass
+        if self._closing:
+            return
         if running is not None:
             key, request = running
             if self._section_reads.get(key) is request:
-                self._section_reads.pop(key)
+                self._section_reads.pop(key, None)
             self._start_section_read(key)
 
     def _apply_portfolio_advanced_visibility(self) -> None:
@@ -4643,6 +4889,17 @@ class PortfolioView(QWidget):
                 bool(getattr(self, "_advanced_details_visible", False))
                 and self.manual_positions_list_panel.width() < 1100
             )
+        if hasattr(self, "_inspector_action_layout"):
+            self._reflow_inspector_actions()
+        if hasattr(self, "_secondary_actions_layout"):
+            self._reflow_secondary_actions()
+        if hasattr(self, "_paper_research_btn_grid"):
+            self._reflow_paper_research_actions()
+        if hasattr(self, "_user_declared_actions_layout"):
+            ud_w = self.user_declared_research_widget.width() or self.width()
+            self._user_declared_actions_layout.setDirection(
+                QBoxLayout.TopToBottom if ud_w < 520 else QBoxLayout.LeftToRight
+            )
         if (
             not force
             and not orientation_changed
@@ -4668,10 +4925,7 @@ class PortfolioView(QWidget):
         # 保留水平捲動讓欄位可達，避免 AlwaysOff 造成資料被裁切。
         self.positions_table.setHorizontalScrollBarPolicy(Qt.ScrollBarAsNeeded)
         if hasattr(self, "_inspector_body_layout"):
-            inspector_narrow = self.selected_stock_inspector_card.width() < 365
-            self._inspector_action_layout.setDirection(
-                QBoxLayout.TopToBottom if narrow or inspector_narrow else QBoxLayout.LeftToRight
-            )
+            self._reflow_inspector_actions()
             self._inspector_body_layout.setDirection(
                 QBoxLayout.TopToBottom if narrow else QBoxLayout.LeftToRight
             )
@@ -4767,6 +5021,10 @@ class PortfolioView(QWidget):
             self.selected_stock_code = ""
             if hasattr(self, "btn_stock_research"):
                 self.btn_stock_research.setEnabled(False)
+            if hasattr(self, "btn_broker_research"):
+                self.btn_broker_research.setEnabled(False)
+            if hasattr(self, "btn_timeline_research"):
+                self.btn_timeline_research.setEnabled(False)
             self._render_selected_position_presentation()
 
     def _toggle_missing_quote_filter(self) -> None:
@@ -4891,6 +5149,11 @@ class PortfolioView(QWidget):
         if not hasattr(self, "selected_stock_inspector_card"):
             return
         position = self._selected_position_for_current_row()
+        preview = getattr(self, "holding_market_preview", None)
+        code = str(getattr(position, "stock_code", "") or "").strip() if position is not None else ""
+        if preview is not None and code != self._holding_market_preview_code:
+            self._holding_market_preview_code = code
+            preview.set_stock(code)
         self._sync_holding_detail_visibility()
         account_label_map = {
             "manual": "真實／手動登錄帳（未核券商成交）",
@@ -4901,6 +5164,7 @@ class PortfolioView(QWidget):
         self.inspector_account_badge.setText(account_label_map.get(acct_key, "手動登錄帳"))
 
         if position is None:
+            self.inspector_stock_trades_btn.setEnabled(False)
             self.inspector_stock_title.setText("尚未選取持倉部位")
             self.inspector_freshness_badge.setText("請先點選表格列")
             self.inspector_freshness_badge.setStyleSheet(
@@ -4911,6 +5175,15 @@ class PortfolioView(QWidget):
             self.inspector_open_research_btn.setEnabled(False)
             if hasattr(self, "inspector_record_trade_btn"):
                 self.inspector_record_trade_btn.setEnabled(False)
+            for btn_name in (
+                "inspector_broker_research_btn",
+                "inspector_timeline_research_btn",
+                "btn_broker_research",
+                "btn_timeline_research",
+            ):
+                btn = getattr(self, btn_name, None)
+                if btn is not None:
+                    btn.setEnabled(False)
             self.inspector_price_value.setText("目前價格：尚未選取")
             self.inspector_pnl_value.setText("未實現損益（毛額）：尚未選取")
             self.inspector_pnl_value.setToolTip("")
@@ -4926,8 +5199,19 @@ class PortfolioView(QWidget):
         name = str(getattr(position, "stock_name", "") or "名稱未提供")
         self.inspector_stock_title.setText(f"{code} {name}")
         self.inspector_open_research_btn.setEnabled(bool(code and code != "未知"))
+        self.inspector_stock_trades_btn.setEnabled(bool(code and code != "未知"))
         if hasattr(self, "inspector_record_trade_btn"):
             self.inspector_record_trade_btn.setEnabled(bool(code and code != "未知"))
+        valid_code = bool(code and code != "未知")
+        for btn_name in (
+            "inspector_broker_research_btn",
+            "inspector_timeline_research_btn",
+            "btn_broker_research",
+            "btn_timeline_research",
+        ):
+            btn = getattr(self, btn_name, None)
+            if btn is not None:
+                btn.setEnabled(valid_code)
 
         price = self._to_finite_decimal(getattr(position, "current_price", None))
         if price is not None:
@@ -5043,9 +5327,23 @@ class PortfolioView(QWidget):
             layout.addWidget(card, index // columns, index % columns)
         self._portfolio_dashboard_columns = columns
 
+    def refresh_visible_account(self) -> None:
+        """Route entry only. Paper snapshot and audit use their own readers."""
+        if (
+            self.async_refresh and self._current_v2_section == "paper"
+            and self._current_secondary_tab() in ("paper", "audit")
+            and self._pending_position_health_focus is None
+        ):
+            self._defer_show_sync_until_refresh = False
+            self._leave_secondary_tab()
+            self._sync_secondary_tab()
+            return
+        self.refresh_all()
+
     def refresh_all(self) -> None:
         """重新整理持倉資料；正式 UI 入口使用背景 worker。"""
 
+        self._defer_show_sync_until_refresh = False
         saved_panel = getattr(self, "position_health_saved_panel", None)
         if saved_panel is not None and (
             not self.async_refresh
@@ -5114,7 +5412,7 @@ class PortfolioView(QWidget):
         display_updated_at = self._format_portfolio_timestamp(raw_updated_at)
         self.portfolio_refresh_status_label.setText(
             f"持倉資料已更新｜最後更新={display_updated_at}｜"
-            "列表僅供檢視；變更請由右側新增交易"
+            "列表僅供檢視，請用「手動記錄交易」登記買賣"
         )
         status_tooltip = (
             "研究建議／待成交佇列／已記錄成交分開判讀；各層只採用既有 DTO／帳本狀態，"
@@ -5946,20 +6244,28 @@ class PortfolioView(QWidget):
         )
         worker = TaskWorker(self._fetch_portfolio_dto)
         self._refresh_worker = worker
-        worker.finished.connect(
-            lambda portfolio, item=worker, value=generation: self._on_refresh_worker_finished(
-                portfolio, value, item
-            )
-        )
-        worker.error.connect(
-            lambda message, item=worker, value=generation: self._on_refresh_worker_error(
-                message, value, item
-            )
-        )
-        worker.cancelled.connect(
-            lambda item=worker, value=generation: self._on_refresh_worker_cancelled(value, item)
-        )
+        worker.finished.connect(self._refresh_result, Qt.ConnectionType.QueuedConnection)
+        worker.error.connect(self._refresh_error, Qt.ConnectionType.QueuedConnection)
+        worker.cancelled.connect(self._refresh_cancelled, Qt.ConnectionType.QueuedConnection)
         worker.start()
+
+    @Slot(object)
+    def _refresh_result(self, portfolio: object) -> None:
+        worker = self.sender()
+        if isinstance(worker, TaskWorker):
+            self._on_refresh_worker_finished(portfolio, self._worker_generation, worker)
+
+    @Slot(str)
+    def _refresh_error(self, message: str) -> None:
+        worker = self.sender()
+        if isinstance(worker, TaskWorker):
+            self._on_refresh_worker_error(message, self._worker_generation, worker)
+
+    @Slot()
+    def _refresh_cancelled(self) -> None:
+        worker = self.sender()
+        if isinstance(worker, TaskWorker):
+            self._on_refresh_worker_cancelled(self._worker_generation, worker)
 
     def _on_refresh_worker_finished(
         self,
@@ -6057,6 +6363,9 @@ class PortfolioView(QWidget):
         """鎖住新的 refresh，並撤銷完成後重啟的 pending generation。"""
 
         self._closing = True
+        preview = getattr(self, "holding_market_preview", None)
+        if preview is not None:
+            preview.begin_shutdown()
         self._pending_position_health_focus = None
         self._leave_secondary_tab()
         self._cancel_trade_history_requests()
@@ -6071,6 +6380,12 @@ class PortfolioView(QWidget):
         saved_panel = getattr(self, "position_health_saved_panel", None)
         if saved_panel is not None:
             saved_panel.begin_shutdown()
+        self._section_reads.clear()
+        for section_worker in tuple(self._section_workers):
+            try:
+                section_worker.cancel(cooperative=True, wait=False)
+            except RuntimeError:
+                self._section_workers.pop(section_worker, None)
         worker = self._refresh_worker
         if worker is not None:
             try:
@@ -6093,6 +6408,12 @@ class PortfolioView(QWidget):
         if scenario_panel is not None and scenario_panel.has_running_worker():
             event.ignore()
             return
+        self._section_reads.clear()
+        for section_worker in tuple(self._section_workers):
+            try:
+                section_worker.cancel(cooperative=True, wait=False)
+            except RuntimeError:
+                self._section_workers.pop(section_worker, None)
         if self._section_workers:
             event.ignore()
             return
@@ -6162,16 +6483,24 @@ class PortfolioView(QWidget):
         self.paper_nav_comparison_widget.set_series([], [], empty_reason=status)
         self.paper_weight_chart.set_rows([], empty=status)
         self.paper_weight_comparison_label.setText(f"目標／實際權重未知｜{status}")
-        self.paper_readiness_summary_label.setText("Paper Portfolio 狀態讀取失敗；未修改任何資料。" if error else status)
+        self.paper_readiness_summary_label.setText(
+            "Paper Portfolio 狀態讀取失敗；未修改任何資料。" if error
+            else "可從「查看資料稽核」核對快照日期與資料來源。" if self._v2_workspace_mounted
+            else status
+        )
         account_namespace = getattr(self.paper_readiness_service, "portfolio_id", None) or "未知"
         self.paper_identity_label.setText(
             f"帳戶命名空間：{account_namespace}｜最新 snapshot ID：未知"
             + ("（讀取失敗）" if error else "（讀取中）")
         )
         self.paper_readiness_detail_label.setText(f"診斷：{error}" if error else "")
-        self.paper_snapshot_table.setModel(PandasTableModel(pd.DataFrame(columns=["日期", "證券代號", "狀態"])))
+        self._set_paper_snapshot_model(PandasTableModel(pd.DataFrame(columns=["日期", "證券代號", "狀態"])))
         self.paper_snapshot_table.hide()
-        self.paper_snapshot_empty_label.setText("Paper snapshot 讀取失敗，無法顯示持倉。" if error else status)
+        self.paper_snapshot_empty_label.setText(
+            "Paper snapshot 讀取失敗，無法顯示持倉。" if error
+            else "等待帳戶快照，持倉數量尚未確認。" if self._v2_workspace_mounted
+            else status
+        )
         self.paper_snapshot_empty_label.show()
         self.paper_snapshot_empty_filler.setVisible(not self._v2_workspace_mounted)
         if self._v2_workspace_mounted:
@@ -6223,7 +6552,11 @@ class PortfolioView(QWidget):
         show_weights = has_weights and (not show_selector or selected == "weights")
         self.paper_weight_chart.setVisible(show_weights)
         self.paper_weight_comparison_label.setVisible(show_weights)
-        self.paper_nav_notice.setText(reason)
+        self.paper_nav_notice.setText(
+            "可從「查看資料稽核」核對快照日期與資料來源。"
+            if reason and reason == self.paper_overview_metrics.text() and readiness is None
+            else reason
+        )
         self.paper_nav_notice.setVisible(bool(reason))
         self.paper_open_audit_button.setVisible(bool(reason))
 
@@ -6461,7 +6794,7 @@ class PortfolioView(QWidget):
             self.paper_snapshot_empty_filler.setVisible(not self._v2_workspace_mounted)
             if self._v2_workspace_mounted:
                 self._sync_product_paper_snapshot_layout(False)
-            self.paper_snapshot_table.setModel(
+            self._set_paper_snapshot_model(
                 PandasTableModel(pd.DataFrame(columns=columns))
             )
             return
@@ -6471,7 +6804,7 @@ class PortfolioView(QWidget):
             self._sync_product_paper_snapshot_layout(True)
         else:
             self.paper_snapshot_table.show()
-        self.paper_snapshot_table.setModel(PandasTableModel(pd.DataFrame(rows, columns=columns)))
+        self._set_paper_snapshot_model(PandasTableModel(pd.DataFrame(rows, columns=columns)))
         self.paper_snapshot_table.resizeColumnsToContents()
         clamp_table_column_widths(self.paper_snapshot_table)
 
@@ -8621,6 +8954,10 @@ class PortfolioView(QWidget):
         """當使用者選中某個持倉部位時，連動右側明細"""
         if not self.positions_model:
             self.btn_stock_research.setEnabled(False)
+            for btn_name in ("btn_broker_research", "btn_timeline_research"):
+                btn = getattr(self, btn_name, None)
+                if btn is not None:
+                    btn.setEnabled(False)
             return
 
         df = self.positions_model.getDataFrame()
@@ -8634,7 +8971,12 @@ class PortfolioView(QWidget):
                 self.selected_stock_code = str(code).strip()
 
             logger.info("Selected position stock: %s", self.selected_stock_code)
-            self.btn_stock_research.setEnabled(bool(self.selected_stock_code))
+            has_code = bool(self.selected_stock_code)
+            self.btn_stock_research.setEnabled(has_code)
+            for btn_name in ("btn_broker_research", "btn_timeline_research"):
+                btn = getattr(self, btn_name, None)
+                if btn is not None:
+                    btn.setEnabled(has_code)
             self._render_portfolio_compact_context(self._last_portfolio_dto)
             self._render_selected_position_presentation()
             if not self.async_refresh or self._visible_secondary_tab == "transactions":
@@ -8648,6 +8990,20 @@ class PortfolioView(QWidget):
                 scroll.setValue(0)
             self._show_narrow_holding_detail = bool(self.selected_stock_code)
             self._sync_holding_detail_visibility()
+
+    def _show_selected_stock_trades(self) -> None:
+        """使用同一個已選部位的代號，沿原交易歷史查詢路徑讀取。"""
+        position = self._selected_position_for_current_row()
+        code = str(getattr(position, "stock_code", "") or "").strip()
+        if not code or code != self.selected_stock_code:
+            return
+        if self._v2_workspace_mounted:
+            self.trade_filter_input.setText(code)
+            self._apply_trade_history_filter()
+            self._set_portfolio_detail_tab("transactions")
+        else:
+            self._load_trades_history()
+            self._set_portfolio_detail_tab("transactions")
 
     def _selected_position_for_current_row(self) -> object | None:
         """取得目前選取列背後的 PositionDTO，不以同股第一列代替。"""
@@ -9840,3 +10196,543 @@ class PortfolioView(QWidget):
             parent = parent.parent()
             
         QMessageBox.warning(self, "提示", "未找到 MainWindow 主視圖，無法完成下鑽")
+
+    def _reflow_inspector_actions(self) -> None:
+        layout = getattr(self, "_inspector_action_layout", None)
+        buttons = getattr(self, "_inspector_action_buttons", ())
+        if not isinstance(layout, QGridLayout) or not buttons:
+            return
+        card_width = self.selected_stock_inspector_card.width()
+        if card_width <= 0:
+            card_width = (
+                max(0, self.width() - 40)
+                if self.width() < 900
+                else int(self.width() * 0.38)
+            )
+        if card_width <= 0:
+            cols = 2
+        elif card_width < 260:
+            cols = 1
+        elif card_width < 480:
+            cols = 2
+        elif card_width < 680:
+            cols = 3
+        else:
+            cols = 5
+        if getattr(self, "_inspector_action_cols", 0) == cols:
+            return
+        self._inspector_action_cols = cols
+        for btn in buttons:
+            layout.removeWidget(btn)
+        for col in range(5):
+            layout.setColumnStretch(col, 1 if col < cols else 0)
+        for idx, btn in enumerate(buttons):
+            layout.addWidget(btn, idx // cols, idx % cols)
+
+    def _reflow_secondary_actions(self) -> None:
+        layout = getattr(self, "_secondary_actions_layout", None)
+        buttons = getattr(self, "_secondary_action_buttons", ())
+        if not isinstance(layout, QGridLayout) or not buttons:
+            return
+        avail = (
+            self.manual_positions_list_panel.width()
+            if hasattr(self, "manual_positions_list_panel")
+            and self.manual_positions_list_panel.width() > 0
+            else self.width()
+        )
+        if avail <= 0:
+            cols = 3
+        elif avail < 460:
+            cols = 2
+        elif avail < 900:
+            cols = 3
+        else:
+            cols = 6
+        if getattr(self, "_secondary_action_cols", 0) == cols:
+            return
+        self._secondary_action_cols = cols
+        for btn in buttons:
+            layout.removeWidget(btn)
+        for col in range(6):
+            layout.setColumnStretch(col, 1 if col < cols else 0)
+        for idx, btn in enumerate(buttons):
+            layout.addWidget(btn, idx // cols, idx % cols)
+
+    def _reflow_paper_research_actions(self) -> None:
+        layout = getattr(self, "_paper_research_btn_grid", None)
+        buttons = getattr(self, "_paper_research_buttons", ())
+        if not isinstance(layout, QGridLayout) or not buttons:
+            return
+        avail = (
+            self.paper_research_actions_bar.width()
+            if hasattr(self, "paper_research_actions_bar")
+            and self.paper_research_actions_bar.width() > 0
+            else self.width()
+        )
+        if avail <= 0:
+            cols = 3
+        elif avail < 260:
+            cols = 1
+        elif avail < 410:
+            cols = 2
+        else:
+            cols = 3
+        if getattr(self, "_paper_research_btn_cols", 0) == cols:
+            return
+        self._paper_research_btn_cols = cols
+        for btn in buttons:
+            layout.removeWidget(btn)
+        for col in range(3):
+            layout.setColumnStretch(col, 1 if col < cols else 0)
+        for idx, btn in enumerate(buttons):
+            layout.addWidget(btn, idx // cols, idx % cols)
+
+    def _open_selected_broker_research(self) -> None:
+        """從手動登錄帳選中持倉開啟唯讀分點籌碼；只帶有效報價日或空字串。"""
+        position = self._selected_position_for_current_row()
+        code = str(getattr(position, "stock_code", "") or "").strip() if position is not None else ""
+        if not code or code != str(self.selected_stock_code or "").strip():
+            return
+        as_of_date = (
+            self._valuation_date_for_position(position)
+            or self._cached_position_quote_date(position, code)
+            or ""
+        )
+        self.brokerResearchRequested.emit(code, as_of_date)
+
+    def _open_selected_timeline_research(self) -> None:
+        """從手動登錄帳選中持倉開啟唯讀研究紀錄時間軸。"""
+        position = self._selected_position_for_current_row()
+        code = str(getattr(position, "stock_code", "") or "").strip() if position is not None else ""
+        if not code or code != str(self.selected_stock_code or "").strip():
+            return
+        self.timelineResearchRequested.emit(code)
+
+    def _selected_user_declared_row(self) -> Any | None:
+        ud_widget = getattr(self, "user_declared_research_widget", None)
+        if ud_widget is None:
+            return None
+        selection = ud_widget.holdings_table.selectionModel()
+        selected_rows = selection.selectedRows() if selection is not None else []
+        if len(selected_rows) != 1:
+            return None
+        return ud_widget.table_model.row_at(selected_rows[0].row())
+
+    def _sync_user_declared_research_actions(self, *_args: Any) -> None:
+        row = self._selected_user_declared_row()
+        code = str(getattr(row, "stock_code", "") or "").strip() if row is not None else ""
+        enabled = bool(code)
+        if hasattr(self, "user_declared_broker_research_btn"):
+            self.user_declared_broker_research_btn.setEnabled(enabled)
+        if hasattr(self, "user_declared_timeline_research_btn"):
+            self.user_declared_timeline_research_btn.setEnabled(enabled)
+
+    def _open_user_declared_broker_research(self) -> None:
+        """從聲明持倉研究選定列開啟唯讀分點籌碼；不假造估值日。"""
+        row = self._selected_user_declared_row()
+        code = str(getattr(row, "stock_code", "") or "").strip() if row is not None else ""
+        if not code:
+            return
+        market_date = getattr(row, "market_as_of_date", None)
+        as_of_str = (
+            market_date.isoformat()
+            if isinstance(market_date, date) and not isinstance(market_date, datetime)
+            else ""
+        )
+        self.brokerResearchRequested.emit(code, as_of_str)
+
+    def _open_user_declared_timeline_research(self) -> None:
+        """從聲明持倉研究選定列開啟唯讀研究紀錄時間軸。"""
+        row = self._selected_user_declared_row()
+        code = str(getattr(row, "stock_code", "") or "").strip() if row is not None else ""
+        if not code:
+            return
+        self.timelineResearchRequested.emit(code)
+
+    def _set_paper_snapshot_model(self, model: PandasTableModel) -> None:
+        self.paper_snapshot_table.setModel(model)
+        selection = self.paper_snapshot_table.selectionModel()
+        if selection is not None:
+            selection.selectionChanged.connect(self._sync_paper_research_actions)
+        self._sync_paper_research_actions()
+
+    def _selected_paper_snapshot_row(self) -> tuple[str, str] | None:
+        """讀取 Paper snapshot 選取列的 (stock_code, snapshot_date)；不偽造 position_id。"""
+        model = self.paper_snapshot_table.model()
+        selection = self.paper_snapshot_table.selectionModel()
+        selected_rows = selection.selectedRows() if selection is not None else []
+        if model is None or not hasattr(model, "getDataFrame") or len(selected_rows) != 1:
+            return None
+        df = model.getDataFrame()
+        row_idx = selected_rows[0].row()
+        if not (0 <= row_idx < len(df)) or "證券代號" not in df.columns:
+            return None
+        code = str(df.iloc[row_idx].get("證券代號", "") or "").strip()
+        if not code or code in {"-", "N/A", "未知"}:
+            return None
+        raw_date = str(df.iloc[row_idx].get("日期", "") or "").strip()
+        snapshot_date = ""
+        if raw_date and raw_date not in {"-", "N/A", "未知"}:
+            try:
+                if date.fromisoformat(raw_date).isoformat() == raw_date:
+                    snapshot_date = raw_date
+            except ValueError:
+                snapshot_date = ""
+        return code, snapshot_date
+
+    def _sync_paper_research_actions(self, *_args: Any) -> None:
+        enabled = self._selected_paper_snapshot_row() is not None
+        for btn_name in (
+            "paper_open_research_btn",
+            "paper_broker_research_btn",
+            "paper_timeline_research_btn",
+        ):
+            btn = getattr(self, btn_name, None)
+            if btn is not None:
+                btn.setEnabled(enabled)
+
+    def _open_paper_stock_research(self, index: Any = None) -> None:
+        """模擬帳唯讀個股研究入口；不偽造 position_id 或混入真實帳本。"""
+        if index is not None and getattr(index, "isValid", lambda: False)():
+            self.paper_snapshot_table.selectRow(index.row())
+        selected = self._selected_paper_snapshot_row()
+        if selected is None:
+            return
+        code, snapshot_date = selected
+        readiness = getattr(self, "_paper_readiness", None)
+        snapshot_id = str(getattr(readiness, "latest_snapshot_id", "") or "").strip()
+        portfolio_id = str(getattr(self.paper_readiness_service, "portfolio_id", "") or "").strip()
+        self.stockResearchRequested.emit(
+            ResearchStockContextDTO(
+                stock_code=code,
+                decision_date=snapshot_date,
+                data_date=snapshot_date,
+                result_id="",
+                identity_status="unlinked",
+                source_snapshot_id=snapshot_id,
+                source_id=portfolio_id,
+                source_kind="paper_portfolio_snapshot",
+                source_label="模擬帳唯讀研究入口（不代表實際交易建議）",
+                source_workspace="portfolio",
+                ml_scope_mode="current_stock_research",
+            )
+        )
+
+    def _open_paper_broker_research(self) -> None:
+        selected = self._selected_paper_snapshot_row()
+        if selected is None:
+            return
+        code, snapshot_date = selected
+        self.brokerResearchRequested.emit(code, snapshot_date)
+
+    def _open_paper_timeline_research(self) -> None:
+        selected = self._selected_paper_snapshot_row()
+        if selected is None:
+            return
+        code, _snapshot_date = selected
+        self.timelineResearchRequested.emit(code)
+
+    def capture_origin_state(self) -> dict[str, Any]:
+        """擷取目前持倉工作區與選列精確身份，供跨頁返回嚴格還原。"""
+        account_kind = (
+            str(self.portfolio_account_selector.currentData() or "manual")
+            if hasattr(self, "portfolio_account_selector")
+            else "manual"
+        )
+        if getattr(self, "_v2_section_enabled", False) and getattr(self, "_current_v2_section", None):
+            section = str(self._current_v2_section)
+        else:
+            section = "paper" if account_kind == "paper" else "positions"
+
+        current_tab_widget = (
+            self.portfolio_detail_tabs.currentWidget()
+            if hasattr(self, "portfolio_detail_tabs")
+            else None
+        )
+        right_tab_key = ""
+        if current_tab_widget is getattr(self, "_audit_tab_widget", None):
+            right_tab_key = "audit"
+        else:
+            for key, widget in getattr(self, "_portfolio_detail_tab_widgets", {}).items():
+                if widget is current_tab_widget:
+                    right_tab_key = key
+                    break
+
+        stress_tab_index = (
+            int(self.stress_workspace_tabs.currentIndex())
+            if hasattr(self, "stress_workspace_tabs")
+            else 0
+        )
+
+        position_id: str | None = None
+        stock_code = ""
+        has_selection = False
+        holding_id = ""
+        revision_number: int | None = None
+        paper_snapshot_date = ""
+        paper_snapshot_id = ""
+
+        if account_kind == "manual":
+            position = self._selected_position_for_current_row()
+            if position is not None:
+                has_selection = True
+                pid = str(getattr(position, "position_id", "") or "").strip()
+                position_id = pid or None
+                stock_code = str(getattr(position, "stock_code", "") or "").strip()
+            else:
+                stock_code = str(getattr(self, "selected_stock_code", "") or "").strip()
+        elif account_kind == "user_declared":
+            row = self._selected_user_declared_row()
+            if row is not None:
+                has_selection = True
+                holding_id = str(
+                    getattr(row, "holding_id", "")
+                    or getattr(getattr(row, "record", None), "holding_id", "")
+                    or ""
+                ).strip()
+                position_id = holding_id or None
+                revision_number = getattr(getattr(row, "record", None), "revision_number", None)
+                stock_code = str(getattr(row, "stock_code", "") or "").strip()
+        elif account_kind == "paper":
+            paper_sel = self._selected_paper_snapshot_row()
+            if paper_sel is not None:
+                has_selection = True
+                stock_code, paper_snapshot_date = paper_sel
+                readiness = getattr(self, "_paper_readiness", None)
+                paper_snapshot_id = str(getattr(readiness, "latest_snapshot_id", "") or "").strip()
+
+        ud_widget = getattr(self, "user_declared_research_widget", None)
+        scroll = {
+            "page": (
+                int(self.portfolio_advanced_scroll.verticalScrollBar().value())
+                if hasattr(self, "portfolio_advanced_scroll")
+                else 0
+            ),
+            "positions_table": (
+                int(self.positions_table.verticalScrollBar().value())
+                if hasattr(self, "positions_table")
+                else 0
+            ),
+            "paper_snapshot_table": (
+                int(self.paper_snapshot_table.verticalScrollBar().value())
+                if hasattr(self, "paper_snapshot_table")
+                else 0
+            ),
+            "paper_scroll": (
+                int(self.paper_scroll_area.verticalScrollBar().value())
+                if hasattr(self, "paper_scroll_area")
+                else 0
+            ),
+            "user_declared_scroll": (
+                int(self.user_declared_research_scroll_area.verticalScrollBar().value())
+                if hasattr(self, "user_declared_research_scroll_area")
+                else 0
+            ),
+            "user_declared_table": (
+                int(ud_widget.holdings_table.verticalScrollBar().value())
+                if ud_widget is not None and hasattr(ud_widget, "holdings_table")
+                else 0
+            ),
+        }
+
+        return {
+            "section": section,
+            "subtab": {
+                "right_widget": right_tab_key,
+                "stress_workspace_tabs": stress_tab_index,
+            },
+            "account_kind": account_kind,
+            "position_id": position_id,
+            "stock_code": stock_code,
+            "has_selection": has_selection,
+            "holding_id": holding_id,
+            "revision_number": revision_number,
+            "paper_snapshot_date": paper_snapshot_date,
+            "paper_snapshot_id": paper_snapshot_id,
+            "narrow_holding_detail": bool(getattr(self, "_show_narrow_holding_detail", False)),
+            "scroll": scroll,
+        }
+
+    def restore_origin_state(self, state: dict[str, Any]) -> bool:
+        """嚴格核對原持倉身份與子分頁狀態；若原部位已異動或移除則 fail closed 回傳 False。"""
+        if not isinstance(state, Mapping):
+            return False
+        account_kind = str(state.get("account_kind") or "").strip()
+        if account_kind not in {"manual", "user_declared", "paper"}:
+            return False
+        section = str(state.get("section") or "").strip()
+        if not section:
+            section = "paper" if account_kind == "paper" else "positions"
+        subtab = state.get("subtab") if isinstance(state.get("subtab"), Mapping) else {}
+        right_tab_key = str(subtab.get("right_widget") or "").strip()
+        stress_tab_idx = subtab.get("stress_workspace_tabs")
+        stock_code = str(state.get("stock_code") or "").strip()
+        position_id = state.get("position_id")
+        expected_pid = str(position_id).strip() if position_id is not None else ""
+        has_selection = bool(state.get("has_selection"))
+
+        target_row: int | None = None
+        if account_kind == "manual":
+            if has_selection:
+                if not stock_code or not self.positions_model:
+                    return False
+                df = self.positions_model.getDataFrame()
+                if "證券代號" not in df.columns:
+                    return False
+                matches: list[int] = []
+                for row_idx in range(len(df)):
+                    if self.positions_table.isRowHidden(row_idx):
+                        continue
+                    row_code = str(df.iloc[row_idx].get("證券代號", "") or "").strip()
+                    if row_code != stock_code:
+                        continue
+                    pos = self._position_for_table_row(df, row_idx)
+                    if expected_pid:
+                        pos_pid = str(getattr(pos, "position_id", "") or "").strip()
+                        if pos is not None and pos_pid == expected_pid:
+                            matches.append(row_idx)
+                    else:
+                        matches.append(row_idx)
+                if len(matches) != 1:
+                    return False
+                target_row = matches[0]
+        elif account_kind == "user_declared":
+            ud_widget = getattr(self, "user_declared_research_widget", None)
+            if ud_widget is None:
+                return False
+            if has_selection:
+                expected_hid = str(state.get("holding_id") or expected_pid).strip()
+                expected_rev = state.get("revision_number")
+                model = ud_widget.table_model
+                matches = []
+                for row_idx in range(model.rowCount()):
+                    row = model.row_at(row_idx)
+                    if row is None or row.stock_code != stock_code:
+                        continue
+                    row_hid = str(
+                        getattr(row, "holding_id", "")
+                        or getattr(getattr(row, "record", None), "holding_id", "")
+                        or ""
+                    ).strip()
+                    if expected_hid and row_hid != expected_hid:
+                        continue
+                    if expected_rev is not None and row.record.revision_number != expected_rev:
+                        continue
+                    matches.append(row_idx)
+                if len(matches) != 1:
+                    return False
+                target_row = matches[0]
+        elif account_kind == "paper":
+            if has_selection:
+                model = self.paper_snapshot_table.model()
+                if model is None or not hasattr(model, "getDataFrame") or not stock_code:
+                    return False
+                expected_snap_id = str(state.get("paper_snapshot_id") or "").strip()
+                current_snap_id = str(
+                    getattr(getattr(self, "_paper_readiness", None), "latest_snapshot_id", "") or ""
+                ).strip()
+                if expected_snap_id and current_snap_id != expected_snap_id:
+                    return False
+                expected_snap_date = str(state.get("paper_snapshot_date") or "").strip()
+                df = model.getDataFrame()
+                if "證券代號" not in df.columns:
+                    return False
+                matches = []
+                for row_idx in range(len(df)):
+                    row_code = str(df.iloc[row_idx].get("證券代號", "") or "").strip()
+                    if row_code != stock_code:
+                        continue
+                    if expected_snap_date:
+                        row_date = str(df.iloc[row_idx].get("日期", "") or "").strip()
+                        if row_date != expected_snap_date:
+                            continue
+                    matches.append(row_idx)
+                if len(matches) != 1:
+                    return False
+                target_row = matches[0]
+
+        if not self.isVisible():
+            self._preserve_state_on_next_show = True
+
+        if getattr(self, "_v2_section_enabled", False) and section in self._V2_SECTION_TAB_KEYS:
+            preferred = right_tab_key if right_tab_key else None
+            if not self._activate_v2_section(
+                section,
+                account=account_kind,
+                preferred_tab=preferred,
+                defer_sync=True,
+            ):
+                return False
+        else:
+            account_index = self.portfolio_account_selector.findData(account_kind)
+            if account_index >= 0 and self.portfolio_account_selector.currentIndex() != account_index:
+                self.portfolio_account_selector.setCurrentIndex(account_index)
+            if right_tab_key:
+                self._set_portfolio_detail_tab(right_tab_key)
+
+        if (
+            isinstance(stress_tab_idx, int)
+            and hasattr(self, "stress_workspace_tabs")
+            and 0 <= stress_tab_idx < self.stress_workspace_tabs.count()
+        ):
+            self.stress_workspace_tabs.setCurrentIndex(stress_tab_idx)
+
+        if account_kind == "manual":
+            if has_selection and target_row is not None and self.positions_model is not None:
+                self.positions_table.selectRow(target_row)
+                self._on_position_selected(self.positions_model.index(target_row, 0))
+                self._show_narrow_holding_detail = bool(state.get("narrow_holding_detail", False))
+                self._sync_holding_detail_visibility()
+            else:
+                selection = self.positions_table.selectionModel()
+                if selection is not None:
+                    selection.clearSelection()
+                self.selected_stock_code = ""
+                if hasattr(self, "btn_stock_research"):
+                    self.btn_stock_research.setEnabled(False)
+                self._show_narrow_holding_detail = False
+                self._render_selected_position_presentation()
+        elif account_kind == "user_declared":
+            ud_widget = self.user_declared_research_widget
+            if has_selection and target_row is not None:
+                ud_widget.holdings_table.selectRow(target_row)
+                ud_widget._on_row_selected(ud_widget.table_model.index(target_row, 0))
+            else:
+                ud_widget.holdings_table.clearSelection()
+                ud_widget._clear_selection_state()
+            self._sync_user_declared_research_actions()
+        elif account_kind == "paper":
+            if has_selection and target_row is not None:
+                model = self.paper_snapshot_table.model()
+                self.paper_snapshot_table.selectRow(target_row)
+                if model is not None:
+                    self.paper_snapshot_table.setCurrentIndex(model.index(target_row, 0))
+            else:
+                self.paper_snapshot_table.clearSelection()
+            self._sync_paper_research_actions()
+
+        scroll = state.get("scroll") if isinstance(state.get("scroll"), Mapping) else {}
+
+        def _apply_scroll() -> None:
+            if getattr(self, "_closing", False):
+                return
+            ud_w = getattr(self, "user_declared_research_widget", None)
+            targets = (
+                ("page", getattr(self, "portfolio_advanced_scroll", None)),
+                ("positions_table", getattr(self, "positions_table", None)),
+                ("paper_snapshot_table", getattr(self, "paper_snapshot_table", None)),
+                ("paper_scroll", getattr(self, "paper_scroll_area", None)),
+                ("user_declared_scroll", getattr(self, "user_declared_research_scroll_area", None)),
+                (
+                    "user_declared_table",
+                    getattr(ud_w, "holdings_table", None) if ud_w is not None else None,
+                ),
+            )
+            for key, widget in targets:
+                val = scroll.get(key)
+                if isinstance(val, int) and widget is not None and hasattr(widget, "verticalScrollBar"):
+                    widget.verticalScrollBar().setValue(val)
+
+        _apply_scroll()
+        QTimer.singleShot(0, self, _apply_scroll)
+        return True

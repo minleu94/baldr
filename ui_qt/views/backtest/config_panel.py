@@ -81,14 +81,14 @@ class BacktestConfigPanel(QWidget):
         self.setSizePolicy(QSizePolicy.Policy.MinimumExpanding, QSizePolicy.Policy.Preferred)
 
         config_layout = QVBoxLayout(self)
-        config_layout.setSpacing(6)
-        config_layout.setContentsMargins(8, 6, 8, 6)
+        config_layout.setSpacing(4)
+        config_layout.setContentsMargins(6, 4, 6, 4)
 
         # 實驗模式群組
         mode_group = QGroupBox("實驗模式")
         mode_layout = QVBoxLayout()
-        mode_layout.setContentsMargins(8, 8, 8, 8)
-        mode_layout.setSpacing(4)
+        mode_layout.setContentsMargins(6, 5, 6, 5)
+        mode_layout.setSpacing(3)
         self.research_lab_mode_combo = QComboBox()
         for mode in RESEARCH_LAB_MODES:
             self.research_lab_mode_combo.addItem(mode["label"], mode["id"])
@@ -104,10 +104,10 @@ class BacktestConfigPanel(QWidget):
         self.config_guided_summary_label.setWordWrap(True)
         self.config_guided_summary_label.setAccessibleName("回測設定白話摘要")
         self.config_guided_summary_label.setStyleSheet(
-            f"color: {MIDNIGHT_ANALYST.text_primary}; "
+            f"color: {MIDNIGHT_ANALYST.text_secondary}; "
             f"background: {MIDNIGHT_ANALYST.surface_2}; "
-            f"border: 1px solid {MIDNIGHT_ANALYST.border}; "
-            "border-radius: 5px; padding: 6px; font-size: 12px;"
+            f"border: 1px solid {MIDNIGHT_ANALYST.border_subtle}; "
+            f"border-radius: {MIDNIGHT_ANALYST.radius_sm}px; padding: 5px 8px; font-size: 9pt;"
         )
         self.guided_readability_toggle = QToolButton()
         self.guided_readability_toggle.setText("顯示進階研究設定")
@@ -218,6 +218,8 @@ class BacktestConfigPanel(QWidget):
         # ========== 輸入來源 ==========
         self.input_source_group = QGroupBox("輸入來源")
         config_form = self._input_source_form = QFormLayout()
+        config_form.setContentsMargins(6, 5, 6, 5)
+        config_form.setVerticalSpacing(4)
 
         # 建立股票選擇容器
         self.stock_selection_container = QWidget()
@@ -407,6 +409,8 @@ class BacktestConfigPanel(QWidget):
         self.risk_advanced_widget.setLayout(risk_form)
         self.risk_advanced_widget.setVisible(False)
         risk_layout = QVBoxLayout()
+        risk_layout.setContentsMargins(6, 5, 6, 5)
+        risk_layout.setSpacing(4)
         risk_layout.addWidget(self.risk_assumption_summary)
         risk_layout.addWidget(self.risk_details_toggle)
         risk_layout.addWidget(self.risk_advanced_widget)
@@ -550,6 +554,8 @@ class BacktestConfigPanel(QWidget):
         # ========== 策略與風控：策略配置 ==========
         self.strategy_config_group = QGroupBox("策略與風控：策略配置")
         strategy_layout = QVBoxLayout()
+        strategy_layout.setContentsMargins(6, 5, 6, 5)
+        strategy_layout.setSpacing(4)
 
         self.strategy_selector_label = QLabel("策略：")
         strategy_layout.addWidget(self.strategy_selector_label)
@@ -858,13 +864,19 @@ class BacktestConfigPanel(QWidget):
             self.portfolio_history_combo = QComboBox()
             self._stabilize_combo_width(self.portfolio_history_combo)
             self.portfolio_history_combo.currentIndexChanged.connect(lambda idx: self.parent_view._on_portfolio_history_changed(idx))
+            self.portfolio_history_combo.activated.connect(lambda idx: self.parent_view._on_portfolio_history_activated(idx))
             portfolio_history_row.addWidget(self.portfolio_history_combo)
+            self.retry_portfolio_history_btn = QPushButton("重試載入")
+            self.retry_portfolio_history_btn.setVisible(False)
+            self.retry_portfolio_history_btn.clicked.connect(lambda: self.parent_view._retry_portfolio_history_load())
+            portfolio_history_row.addWidget(self.retry_portfolio_history_btn)
             recommendation_portfolio_layout.addLayout(portfolio_history_row)
         else:
             self.save_portfolio_result_btn = None
             self.delete_portfolio_result_btn = None
             self.promote_portfolio_result_btn = None
             self.portfolio_history_combo = None
+            self.retry_portfolio_history_btn = None
 
         self.recommendation_portfolio_group.setLayout(recommendation_portfolio_layout)
         config_layout.addWidget(self.recommendation_portfolio_group)
@@ -961,6 +973,16 @@ class BacktestConfigPanel(QWidget):
         ):
             config_layout.removeWidget(widget)
             config_layout.insertWidget(anchor, widget)
+
+        self.single_pane_results_btn = QPushButton("查看實驗結果 →", self)
+        self.single_pane_results_btn.setObjectName("backtestConfigFooterViewResults")
+        self.single_pane_results_btn.setProperty("variant", "secondary")
+        self.single_pane_results_btn.setToolTip("在窄視窗切換至實驗結果與圖表頁")
+        self.single_pane_results_btn.clicked.connect(
+            lambda: self.parent_view._set_config_panel_collapsed(True)
+        )
+        self.single_pane_results_btn.hide()
+        config_layout.addWidget(self.single_pane_results_btn)
 
         config_layout.addStretch()
         self._apply_readability_visibility()

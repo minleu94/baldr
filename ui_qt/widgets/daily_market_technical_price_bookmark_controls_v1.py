@@ -104,11 +104,13 @@ def _list_price_bookmarks(
     service: WatchlistService,
     watchlist_id: str,
     cancel_callback: Any = None,
+    *,
+    snapshot_rows: list[dict[str, Any]] | None = None,
 ) -> tuple[_PriceBookmarkEntry, ...]:
     """只列出精確 F07 typed 收藏；格式錯誤的候選仍保留為診斷列。"""
 
     _check_cancel(cancel_callback)
-    rows = service.get_stocks(watchlist_id)
+    rows = service.get_stocks(watchlist_id) if snapshot_rows is None else snapshot_rows
     _check_cancel(cancel_callback)
     if not isinstance(rows, list) or len(rows) > _MAX_WATCHLIST_ROWS:
         raise ValueError("technical_price_bookmark_watchlist_row_limit_or_shape")
@@ -354,14 +356,15 @@ class DailyMarketTechnicalPriceBookmarkControlsV1(QWidget):
         self._status("已切換組別；正在重新核對價格收藏。")
         self._refresh_controls()
 
-    def refresh_bookmarks(self) -> None:
+    def refresh_bookmarks(self, *, snapshot_rows: list[dict[str, Any]] | None = None) -> None:
         if self._closing:
             return
         if self._worker is not None:
             self._refresh_pending = True
             self._status("目前唯讀工作結束後會合併刷新一次收藏列表。")
             return
-        worker = TaskWorker(_list_price_bookmarks, self.watchlist_service, self.watchlist_id)
+        options = {"snapshot_rows": snapshot_rows} if snapshot_rows is not None else {}
+        worker = TaskWorker(_list_price_bookmarks, self.watchlist_service, self.watchlist_id, **options)
         self._start_worker(worker, "list")
         self._status("正在背景讀取觀察清單中的原價格條件收藏；目前列表會保留到新結果完成。")
 

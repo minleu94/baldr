@@ -27,18 +27,18 @@ class PageHeader(QWidget):
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
 
         outer = QVBoxLayout(self)
-        outer.setContentsMargins(0, 0, 0, 4)
-        outer.setSpacing(4)
+        outer.setContentsMargins(0, 0, 0, MIDNIGHT_ANALYST.space_xs)
+        outer.setSpacing(MIDNIGHT_ANALYST.space_xs)
 
         top_row = QHBoxLayout()
         top_row.setContentsMargins(0, 0, 0, 0)
-        top_row.setSpacing(8)
+        top_row.setSpacing(MIDNIGHT_ANALYST.space_sm)
 
         self.title_label = QLabel(title, self)
         self.title_label.setProperty("role", "page-title")
         self.title_label.setStyleSheet(
-            f"color: {MIDNIGHT_ANALYST.text_primary}; font-size: 19pt; font-weight: 700; "
-            f"padding-bottom: 4px; border-bottom: 2px solid {MIDNIGHT_ANALYST.accent};"
+            f"color: {MIDNIGHT_ANALYST.text_primary}; font-size: {MIDNIGHT_ANALYST.font_size_page_title}pt; "
+            "font-weight: 700; padding: 2px 0 4px 0;"
         )
         top_row.addWidget(self.title_label, 0, Qt.AlignmentFlag.AlignVCenter)
         top_row.addStretch(1)
@@ -67,9 +67,16 @@ class PageHeader(QWidget):
     def add_action(self, button: QPushButton, *, primary: bool = False) -> QPushButton:
         """加入頁首動作按鈕（單一頁首建議至多一顆 Primary 按鈕）。"""
         button.setProperty("variant", "primary" if primary else "secondary")
+        style = button.style()
+        if style is not None:
+            style.unpolish(button)
+            style.polish(button)
         button.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
         self.actions_layout.addWidget(button)
         return button
+
+    def set_title(self, title: str) -> None:
+        self.title_label.setText(title)
 
     def set_subtitle(self, subtitle: str) -> None:
         self.subtitle_label.setText(subtitle)

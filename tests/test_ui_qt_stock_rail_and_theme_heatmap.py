@@ -265,10 +265,26 @@ def test_industry_theme_option1_kpi_heatmap_and_right_inspector_drawer() -> None
             QPushButton, "industryThemeInspectorMemberButton"
         )
         assert len(member_buttons) >= 1
+        branches = view.inspector_members_host.findChildren(
+            QPushButton, "industryThemeInspectorBrokerButton"
+        )
+        assert len(branches) == len(member_buttons)
+        requests: list[tuple[str, str]] = []
+        view.brokerResearchRequested.connect(lambda code, day: requests.append((code, day)))
+        scroll = view.scroll_area.verticalScrollBar()
+        scroll.setValue(0)
+        branches[0].click()
+        assert scroll.value() == 0
+        assert requests == [("2330", "2026-10-16")]
+        assert view.capture_selected_member_navigation().origin_stock_code == "2330"
+        view._open_inspector_member("2330", "expired", ("科技鏈", "AI"), broker=True)
+        view._open_inspector_member("2330", view._snapshot.identity_sha256, ("科技鏈", "其他"), broker=True)
+        assert len(requests) == 1
         emitted: list[str] = []
         view.stockSelected.connect(emitted.append)
         member_buttons[0].click()
         app.processEvents()
+        assert scroll.value() == 0
         assert emitted == ["2330"]
     finally:
         view.shutdown()
@@ -417,6 +433,7 @@ def test_heatmap_pages_include_all_chains_and_missing_values():
     finally:
         view.shutdown()
         view.close()
+        app.processEvents()
 
 
 def test_pending_quote_clears_previous_price_before_subscription():
@@ -444,5 +461,6 @@ def test_pending_quote_clears_previous_price_before_subscription():
     finally:
         view.shutdown()
         view.close()
+        app.processEvents()
         panel.close()
         app.processEvents()

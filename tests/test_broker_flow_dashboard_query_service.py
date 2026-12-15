@@ -1117,3 +1117,37 @@ def test_dashboard_semantic_reuse_builder_requires_stable_cached_source():
     assert changing_repository.calls == [query]
     assert changing_port.dashboard_calls == []
     assert len(changing_port.calls) == 1
+
+
+@pytest.mark.parametrize(
+    "legacy_snapshot",
+    (
+        SimpleNamespace(
+            as_of_date=date(2026, 7, 3),
+            period="week",
+            quality="observed",
+            top_signals=(),
+            bottom_signals=(),
+        ),
+        SimpleNamespace(
+            as_of_date=date(2026, 7, 3),
+            top_signals=(),
+        ),
+    ),
+)
+def test_stock_detail_snapshot_reuse_returns_none_cleanly_for_legacy_simplenamespace(
+    legacy_snapshot,
+):
+    """舊版 SimpleNamespace 快照缺少 selected_trading_dates／source_fingerprint 等欄位時應安全回傳 None。"""
+    query = BrokerFlowDashboardQuery(
+        period="week",
+        scope="all",
+        requested_as_of_date=date(2026, 7, 3),
+    )
+    service = BrokerFlowDashboardQueryService(_StockDetailRepository(None))
+
+    result = service.load_stock_branch_detail_from_dashboard_snapshot(
+        "2330", query, legacy_snapshot  # type: ignore[arg-type]
+    )
+
+    assert result is None

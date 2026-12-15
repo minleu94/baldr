@@ -11,6 +11,8 @@ from pathlib import Path
 from threading import RLock
 from typing import Any, Iterator
 
+from app_module.watchlist_review_state import WatchlistReviewSnapshot
+
 from app_module.personal_data_paths import (
     PersonalDataPathError,
     PersonalDataPaths,
@@ -296,6 +298,24 @@ class PersonalWatchlistService(WatchlistService):
         if self._storage_status.mode == "repository":
             with self._writer_guard():
                 return super()._load_watchlist(watchlist_id)
+        self._validate_json_read()
+        return super()._load_watchlist(watchlist_id)
+
+    def _read_repository_review(
+        self, watchlist_id: str, previous: tuple[str, bytes, WatchlistReviewSnapshot] | None,
+    ) -> tuple[WatchlistReviewSnapshot, bytes | None]:
+        if self._storage_status.mode != "repository":
+            return self.get_review_snapshot(watchlist_id), None
+        with self._writer_guard():
+            return super()._read_repository_review(watchlist_id, previous)
+
+    def _read_review_json(self, watchlist_id: str) -> bytes | None:
+        if self._storage_status.mode == "repository":
+            return None
+        self._validate_json_read()
+        return super()._read_review_json(watchlist_id)
+
+    def _validate_json_read(self) -> None:
         if not self._source_read_allowed:
             raise PersonalWatchlistSelectionError(
                 "personal_watchlist_source_unavailable: 不讀取未通過路徑驗證的來源"
@@ -310,7 +330,6 @@ class PersonalWatchlistService(WatchlistService):
             raise PersonalWatchlistSelectionError(
                 f"personal_watchlist_source_unavailable: {exc}"
             ) from exc
-        return super()._load_watchlist(watchlist_id)
 
     def upgrade_to_repository(self) -> WatchlistStorageStatus:
         """Explicitly convert, preview, activate, then rediscover the pointer."""

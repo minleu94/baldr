@@ -8,6 +8,7 @@
 from contextlib import closing
 from datetime import datetime, timezone
 import hashlib
+import time
 import json
 from pathlib import Path
 import sqlite3
@@ -43,6 +44,7 @@ class WatchlistRepository:
     ):
         self.db_path = _canonical_path(Path(db_path))
         self._capacity_preflight = capacity_preflight
+        self._verified_view_token: bytes | None = None
         if initialize:
             self._initialize_schema()
 
@@ -438,6 +440,35 @@ class WatchlistRepository:
         result = dict(row)
         result["payload"] = self._decode_payload(str(row["payload_json"]))
         return result
+
+    def load_for_view(
+        self, watchlist_id: str, previous_token: bytes | None,
+    ) -> tuple[bool, bytes | None, tuple[dict[str, Any], int] | None]:
+        """Read-only projection reuse, scoped to one previously verified SQLite image."""
+        if self.detect_storage_format()["schema_version"] != 3:
+            return False, None, self.load(watchlist_id)
+        with closing(self._open_read_only()) as conn:
+            # Bound allocations before serializing. Read through SQLite so committed
+            # WAL changes are included in the same read transaction as inventory.
+            stats = item_storage.storage_stats(conn)
+            token = None
+            serialize = getattr(conn, "serialize", None)
+            if callable(serialize) and stats["database_bytes"] <= 8 * 1024 * 1024:
+                try:
+                    image = serialize()
+                except (sqlite3.NotSupportedError, sqlite3.OperationalError):
+                    image = None
+                if image and len(image) == stats["database_bytes"]:
+                    digest = hashlib.sha256(image).digest()
+                    token = b"\x00sqlite-v3:" + digest + watchlist_id.encode("utf-8")
+                    if token == previous_token and token == self._verified_view_token:
+                        return True, token, None
+            inventory = item_storage.inventory(conn, yield_control=lambda: time.sleep(0.001))
+            for row in inventory["watchlists"]:
+                if row["watchlist_id"] == watchlist_id and not row["is_deleted"]:
+                    self._verified_view_token = token
+                    return False, token, (row["payload"], int(row["revision"]))
+            return False, None, None
 
     def load(
         self, watchlist_id: str, *, include_deleted: bool = False

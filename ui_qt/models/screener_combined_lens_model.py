@@ -5,6 +5,7 @@ from __future__ import annotations
 from PySide6.QtCore import QAbstractTableModel, QModelIndex, Qt
 
 from app_module.screener_lens_projection import CombinedCandidate, CombinedLensProjection
+from ui_qt.theme.formatters import format_stock_code
 
 
 class ScreenerCombinedLensModel(QAbstractTableModel):
@@ -33,10 +34,12 @@ class ScreenerCombinedLensModel(QAbstractTableModel):
         item = self._rows[index.row()]
         if role == Qt.ItemDataRole.UserRole:
             return item
+        if role == Qt.ItemDataRole.TextAlignmentRole and index.column() == 1:
+            return Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter
         if role not in (Qt.ItemDataRole.DisplayRole, Qt.ItemDataRole.ToolTipRole):
             return None
         if index.column() == 0:
-            return item.stock_code
+            return format_stock_code(item.stock_code)
         if index.column() == 1:
             return f"{item.hit_count}/{item.lens_total}" + ("（含未知）" if item.unknown_lens_names else "")
         if index.column() == 2:

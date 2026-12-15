@@ -428,25 +428,30 @@ def test_page2_decision_desk_mockup2_stale_badge_and_empty_industry_callout() ->
 def test_page3_industry_theme_data_driven_without_decorative_images() -> None:
     app = _app()
     view = IndustryThemeMapView()
-    view.resize(1280, 720)
-    view.show()
-    view.set_snapshot(_sample_theme_snapshot())
-    app.processEvents()
+    try:
+        view.resize(1280, 720)
+        view.show()
+        view.set_snapshot(_sample_theme_snapshot())
+        app.processEvents()
 
-    explorer = view.findChild(QFrame, "industryThemeVisualExplorer")
-    assert explorer is not None and explorer.isVisible()
-    assert view.findChild(QFrame, "industryThemeContextGuideCard") is not None
-    assert view.findChild(QWidget, "themeSnapshotBottomPreviewRow") is not None
-    assert view.findChild(QFrame, "industryThemeBottomLeadersPreview") is not None
-    assert view.findChild(QFrame, "industryThemeBottomCoveragePreview") is not None
-    # No decorative bitmap illustrations; purely data-driven chain cards
-    pixmap_labels = [
-        lbl for lbl in explorer.findChildren(QLabel)
-        if not lbl.pixmap().isNull()
-    ]
-    assert pixmap_labels == []
-    chain_cards = explorer.findChildren(QFrame, "industryThemeChainVisualCard")
-    assert len(chain_cards) >= 2
+        explorer = view.findChild(QFrame, "industryThemeVisualExplorer")
+        assert explorer is not None and explorer.isVisible()
+        assert view.findChild(QFrame, "industryThemeContextGuideCard") is not None
+        assert view.findChild(QWidget, "themeSnapshotBottomPreviewRow") is not None
+        assert view.findChild(QFrame, "industryThemeBottomLeadersPreview") is not None
+        assert view.findChild(QFrame, "industryThemeBottomCoveragePreview") is not None
+        # No decorative bitmap illustrations; purely data-driven chain cards
+        pixmap_labels = [
+            lbl for lbl in explorer.findChildren(QLabel)
+            if not lbl.pixmap().isNull()
+        ]
+        assert pixmap_labels == []
+        chain_cards = explorer.findChildren(QFrame, "industryThemeChainVisualCard")
+        assert len(chain_cards) >= 2
+    finally:
+        view.shutdown()
+        view.close()
+        app.processEvents()
 
 
 def test_page4_and_5_screener_welcome_hero_and_honest_empty_cta(tmp_path: Path) -> None:

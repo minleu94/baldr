@@ -7,7 +7,7 @@ from ui_qt.research_display import research_saved_time
 from datetime import datetime
 from typing import Any, Callable, Protocol
 
-from PySide6.QtCore import QModelIndex, QRect, QSignalBlocker, QTimer, Qt, Signal
+from PySide6.QtCore import QModelIndex, QRect, QSignalBlocker, QTimer, Qt, Signal, Slot
 from PySide6.QtGui import QColor, QFont, QPainter, QPaintEvent
 from PySide6.QtWidgets import (
     QBoxLayout,
@@ -42,7 +42,11 @@ from ui_qt.widgets.decision_outcome_journey_widget import (
     DecisionOutcomeJourneyWidget,
 )
 from ui_qt.widgets.empty_state_card import EmptyStateCard
-from ui_qt.widgets.layout_helpers import create_more_actions_button, create_scroll_area
+from ui_qt.widgets.layout_helpers import (
+    bind_scroll_area_viewport_width,
+    create_more_actions_button,
+    create_scroll_area,
+)
 from ui_qt.widgets.page_header import PageHeader
 from ui_qt.widgets.outcomes_stats_panel import OutcomesStatsPanel
 from ui_qt.widgets.research_evidence_comparison_widget import ResearchEvidenceComparisonWidget
@@ -164,6 +168,7 @@ class ResearchTimelineView(QWidget):
     readUnavailable = Signal(str)
     compareEvidenceRequested = Signal(object)
     paperPrerequisitesRequested = Signal(object)
+    returnRequested = Signal()
 
     def __init__(
         self,
@@ -179,7 +184,7 @@ class ResearchTimelineView(QWidget):
         self._entries: tuple[ResearchTimelineEntry, ...] = ()
         self._selected: ResearchTimelineEntry | None = None
         self._selected_identity: tuple[str, str] | None = None
-        self._workers: set[TaskWorker] = set()
+        self._workers: dict[TaskWorker, int] = {}
         self._active_worker: TaskWorker | None = None
         self._closing = False
         self._comparison_loading = False
@@ -197,14 +202,21 @@ class ResearchTimelineView(QWidget):
         journey_service: DecisionOutcomeJourneyReadPort | None,
     ) -> None:
         root = QVBoxLayout(self)
-        root.setContentsMargins(8, 6, 8, 6)
-        root.setSpacing(6)
+        root.setContentsMargins(8, 3, 8, 3)
+        root.setSpacing(4)
 
         self.page_header = PageHeader(
             "研究紀錄與覆盤",
+            "先選來源或輸入股票代號，再選一筆紀錄查看原始判斷與後續結果。",
             info_topic="research_timeline",
             parent=self,
         )
+        self.return_button = QPushButton("← 返回來源", self)
+        self.return_button.setObjectName("researchTimelineReturnButton")
+        self.return_button.setAccessibleName("返回來源工作區")
+        self.return_button.setVisible(False)
+        self.return_button.clicked.connect(self.returnRequested.emit)
+        self.page_header.add_action(self.return_button)
         root.addWidget(self.page_header)
 
         controls_group = QGroupBox("查找已保存研究紀錄", self)
@@ -269,11 +281,40 @@ class ResearchTimelineView(QWidget):
         self.splitter = QSplitter(Qt.Horizontal, self)
         self.splitter.setObjectName("researchTimelineSplitter")
         entries_panel = QWidget(self.splitter)
+        entries_panel.setMinimumWidth(260)
         entries_layout = QVBoxLayout(entries_panel)
         entries_layout.setContentsMargins(0, 0, 0, 0)
         entries_title = self.entries_heading = QLabel("研究紀錄清單", entries_panel)
         entries_title.setObjectName("researchTimelineEntriesHeading")
-        entries_layout.addWidget(entries_title)
+        entries_title.setProperty("role", "section-title")
+        entries_header = QHBoxLayout()
+        entries_header.setContentsMargins(0, 0, 0, 0)
+        entries_header.setSpacing(6)
+        entries_header.addWidget(entries_title, 0)
+        entries_header.addStretch(1)
+        self.previous_entry_button = QPushButton("← 上一筆", entries_panel)
+        self.previous_entry_button.setObjectName("researchTimelinePrevious")
+        self.previous_entry_button.setSizePolicy(
+            QSizePolicy.Policy.Maximum, QSizePolicy.Policy.Fixed
+        )
+        self.previous_entry_button.setMinimumWidth(0)
+        self.previous_entry_button.setEnabled(False)
+        self.previous_entry_button.setVisible(False)
+        self.previous_entry_button.setToolTip("依目前篩選結果移動，不更改研究紀錄。")
+        self.previous_entry_button.clicked.connect(lambda: self._step_entry(-1))
+        entries_header.addWidget(self.previous_entry_button)
+        self.next_entry_button = QPushButton("下一筆 →", entries_panel)
+        self.next_entry_button.setObjectName("researchTimelineNext")
+        self.next_entry_button.setSizePolicy(
+            QSizePolicy.Policy.Maximum, QSizePolicy.Policy.Fixed
+        )
+        self.next_entry_button.setMinimumWidth(0)
+        self.next_entry_button.setEnabled(False)
+        self.next_entry_button.setVisible(False)
+        self.next_entry_button.setToolTip("依目前篩選結果移動，不更改研究紀錄。")
+        self.next_entry_button.clicked.connect(lambda: self._step_entry(1))
+        entries_header.addWidget(self.next_entry_button)
+        entries_layout.addLayout(entries_header)
         self.entries_table = _DateGroupedTimeline(entries_panel)
         self.entries_table.setObjectName("researchTimelineEntries")
         self.entries_table.setHorizontalHeaderLabels(("來源", "股票", "保存時間", "原文摘要"))
@@ -281,6 +322,8 @@ class ResearchTimelineView(QWidget):
         self.entries_table.setSelectionMode(QTableWidget.SingleSelection)
         self.entries_table.setEditTriggers(QTableWidget.NoEditTriggers)
         self.entries_table.setAlternatingRowColors(True)
+        self.entries_table.setShowGrid(False)
+        self.entries_table.verticalHeader().setDefaultSectionSize(40)
         self.entries_table.setAccessibleName("研究紀錄時間軸")
         self.entries_table.verticalHeader().setVisible(False)
         header = self.entries_table.horizontalHeader()
@@ -296,7 +339,7 @@ class ResearchTimelineView(QWidget):
             parent=entries_panel,
         )
         if self.empty_state_card.action_button is not None:
-            self.empty_state_card.action_button.clicked.connect(self.refresh)
+            self.empty_state_card.action_button.clicked.connect(self._recover_empty_list)
         self.empty_state_card.hide()
         entries_layout.addWidget(self.empty_state_card)
         detail = QWidget()
@@ -304,6 +347,7 @@ class ResearchTimelineView(QWidget):
         detail_layout.setContentsMargins(6, 0, 0, 0)
         detail_title = QLabel("所選紀錄與延伸操作", detail)
         detail_title.setObjectName("researchTimelineDetailHeading")
+        detail_title.setProperty("role", "section-title")
         detail_layout.addWidget(detail_title)
 
         # 結構化紀錄標頭主卡（代號徽章 + 來源類型 + 首行結論 + 回訪原版本主按鈕）
@@ -352,7 +396,45 @@ class ResearchTimelineView(QWidget):
         self.open_original_button.setAccessibleName("回訪所選筆記保存時的原版本")
         self.open_original_button.setEnabled(False)
         header_top.addWidget(self.open_original_button)
+        self.same_stock_button = QPushButton("查同股紀錄", self.detail_header_card)
+        self.same_stock_button.setObjectName("researchTimelineSameStock")
+        self.same_stock_button.setToolTip("以此股票代號搜尋研究紀錄；保留各筆原始來源。")
+        self.same_stock_button.setEnabled(False)
+        self.same_stock_button.clicked.connect(self._filter_selected_stock)
         header_vbox.addLayout(header_top)
+        same_stock_row = QHBoxLayout()
+        same_stock_row.addWidget(self.same_stock_button)
+        same_stock_row.addStretch(1)
+        header_vbox.addLayout(same_stock_row)
+
+        self.dual_date_row_widget = QWidget(self.detail_header_card)
+        self.dual_date_row_widget.setObjectName("researchTimelineDualDateRow")
+        self._dual_date_layout = QBoxLayout(QBoxLayout.LeftToRight, self.dual_date_row_widget)
+        self._dual_date_layout.setContentsMargins(0, 0, 0, 0)
+        self._dual_date_layout.setSpacing(8)
+        self.saved_time_badge = QLabel("保存時間：—", self.dual_date_row_widget)
+        self.saved_time_badge.setObjectName("researchTimelineSavedTimeBadge")
+        self.saved_time_badge.setWordWrap(True)
+        self.saved_time_badge.setMinimumWidth(0)
+        self.saved_time_badge.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
+        self.saved_time_badge.setStyleSheet(
+            f"font-size: 11px; font-weight: 600; color: {MIDNIGHT_ANALYST.text_primary}; "
+            f"background-color: {MIDNIGHT_ANALYST.surface_1}; border: 1px solid {MIDNIGHT_ANALYST.border}; "
+            f"border-radius: 4px; padding: 3px 8px;"
+        )
+        self.decision_date_badge = QLabel("原決策資料日：—", self.dual_date_row_widget)
+        self.decision_date_badge.setObjectName("researchTimelineDecisionDateBadge")
+        self.decision_date_badge.setWordWrap(True)
+        self.decision_date_badge.setMinimumWidth(0)
+        self.decision_date_badge.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
+        self.decision_date_badge.setStyleSheet(
+            f"font-size: 11px; font-weight: 600; color: {MIDNIGHT_ANALYST.accent}; "
+            f"background-color: {MIDNIGHT_ANALYST.surface_1}; border: 1px solid {MIDNIGHT_ANALYST.border}; "
+            f"border-radius: 4px; padding: 3px 8px;"
+        )
+        self._dual_date_layout.addWidget(self.saved_time_badge, 1)
+        self._dual_date_layout.addWidget(self.decision_date_badge, 1)
+        header_vbox.addWidget(self.dual_date_row_widget)
 
         self.detail_label = QLabel("選取一筆研究紀錄", self.detail_header_card)
         self.detail_label.setObjectName("researchTimelineDetailMetadata")
@@ -385,6 +467,7 @@ class ResearchTimelineView(QWidget):
         self.original_text = QTextEdit(detail)
         self.original_text.setObjectName("researchTimelineOriginalText")
         self.original_text.setReadOnly(True)
+        self.original_text.setMinimumHeight(140)
         self.original_text.setAccessibleName("所選研究紀錄內容（唯讀）")
         detail_layout.addWidget(self.original_text, 1)
 
@@ -476,11 +559,14 @@ class ResearchTimelineView(QWidget):
         self.follow_up_content.hide()
         self.splitter.addWidget(entries_panel)
         self.detail_scroll = create_scroll_area(detail, object_name="researchTimelineDetailScroll")
+        bind_scroll_area_viewport_width(self.detail_scroll, detail)
+        self.detail_scroll.setMinimumWidth(340)
         self.detail_scroll.hide()
         self.splitter.addWidget(self.detail_scroll)
+        self.splitter.setChildrenCollapsible(False)
         self.splitter.setStretchFactor(0, 2)
         self.splitter.setStretchFactor(1, 3)
-        self.splitter.setSizes([460, 700])
+        self.splitter.setSizes([380, 620])
         root.addWidget(self.splitter, 1)
 
         self.source_filter.currentIndexChanged.connect(self._apply_filters)
@@ -548,9 +634,23 @@ class ResearchTimelineView(QWidget):
             if stacked_actions
             else QBoxLayout.LeftToRight
         )
+        if hasattr(self, "_dual_date_layout"):
+            self._dual_date_layout.setDirection(
+                QBoxLayout.TopToBottom if stacked_actions else QBoxLayout.LeftToRight
+            )
+        if not stacked_panels and self.width() > 0:
+            avail = max(self.width(), 900)
+            left_w = max(290, min(440, int(avail * 0.38)))
+            self.splitter.setSizes([left_w, max(420, avail - left_w)])
         # 詳情面板已完整顯示所選原文；中窄清單保留來源、股票與保存時間，
         # 不讓摘要欄把表格撐出水平捲軸。
         self.entries_table.setColumnHidden(3, compact_list)
+        self.entries_table.setColumnWidth(2, 96 if compact_list else 155)
+        self.entries_table.setHorizontalScrollBarPolicy(
+            Qt.ScrollBarPolicy.ScrollBarAlwaysOff
+            if compact_list
+            else Qt.ScrollBarPolicy.ScrollBarAsNeeded
+        )
         self.entries_table._resize_grouped_rows()
         self._timeline_layout_mode = mode
 
@@ -580,16 +680,72 @@ class ResearchTimelineView(QWidget):
             if query
             else TaskWorker(self.timeline_service.read)
         )
-        self._workers.add(worker)
+        self._workers[worker] = generation
         self._active_worker = worker
         self.status_label.setText(
             "正在完整 Journal 歷史中搜尋…" if query else "正在背景讀取既有研究紀錄…"
         )
-        worker.finished.connect(lambda result, current=generation: self._receive(current, result))
-        worker.error.connect(lambda message, current=generation: self._receive_error(current, message))
-        worker.cancelled.connect(lambda current=generation: self._receive_cancelled(current))
-        worker.native_thread_finished.connect(lambda current=worker: self._worker_finished(current))
+        # Qt owns these receiver connections and drops queued calls when the view dies.
+        queued = Qt.ConnectionType.QueuedConnection
+        worker.finished.connect(self._read_completed, queued)
+        worker.error.connect(self._read_failed, queued)
+        worker.cancelled.connect(self._read_cancelled, queued)
+        worker.native_thread_finished.connect(self._worker_finished, queued)
         worker.start()
+
+    @Slot(object)
+    def _read_completed(self, result: object) -> None:
+        worker = self.sender()
+        if isinstance(worker, TaskWorker) and worker in self._workers:
+            self._receive(self._workers[worker], result)
+
+    @Slot(str)
+    def _read_failed(self, message: str) -> None:
+        worker = self.sender()
+        if isinstance(worker, TaskWorker) and worker in self._workers:
+            self._receive_error(self._workers[worker], message)
+
+    @Slot()
+    def _read_cancelled(self) -> None:
+        worker = self.sender()
+        if isinstance(worker, TaskWorker) and worker in self._workers:
+            self._receive_cancelled(self._workers[worker])
+
+    def set_return_available(self, available: bool, label: str = "") -> None:
+        """僅在從其他工作區連動進入時顯示返回按鈕；預設隱藏，不干擾一般 journal 使用。"""
+        text = str(label or "").strip()
+        if available and text:
+            elided = self.return_button.fontMetrics().elidedText(
+                text, Qt.TextElideMode.ElideMiddle, 220
+            )
+            self.return_button.setText(f"← 返回 {elided}".replace("&", "&&"))
+            self.return_button.setToolTip(f"返回：{text}")
+        else:
+            self.return_button.setText("← 返回來源")
+            self.return_button.setToolTip("返回來源頁面與原選取狀態")
+        self.return_button.setVisible(bool(available))
+
+    def open_for_stock(self, stock_code: str) -> bool:
+        """從其他工作區連動進入時，立即設定股票篩選並套用，不依賴手動 Enter 或防抖延遲。"""
+        code = str(stock_code or "").strip().upper()
+        if self._closing or not code:
+            return False
+        self._search_timer.stop()
+        all_index = self.source_filter.findData("all")
+        with QSignalBlocker(self.source_filter), QSignalBlocker(self.stock_filter):
+            if all_index >= 0:
+                self.source_filter.setCurrentIndex(all_index)
+            self.stock_filter.setText(code)
+        self._render_entries()
+        self._update_search_status()
+        has_reader = callable(getattr(self.timeline_service, "read", None))
+        if has_reader and (
+            (self.last_result is None and not self._entries)
+            or self._full_history_limited
+            or (self._pending_search_query and self._pending_search_query != code)
+        ):
+            self.refresh(search_query=code)
+        return True
 
     def search_result_id(self, result_id: str) -> bool:
         """在研究時間軸以 Advice 的保存結果 ID 篩選／搜尋完整歷史。"""
@@ -758,8 +914,26 @@ class ResearchTimelineView(QWidget):
                 restore_row = row
         self.entries_table.set_date_groups(groups)
         self.entries_heading.setVisible(bool(visible))
+        self.previous_entry_button.setVisible(bool(visible))
+        self.next_entry_button.setVisible(bool(visible))
         self.entries_table.setVisible(bool(visible))
         self.empty_state_card.setVisible(not bool(visible))
+        if not visible:
+            if self._has_filters():
+                self.empty_state_card.set_content(
+                    "沒有符合條件的研究紀錄", "試試其他來源或代號，也可以回到全部來源的最新紀錄。",
+                    action_text="清除篩選",
+                )
+            elif self.last_result is not None and not self.last_result.warnings:
+                self.empty_state_card.set_content(
+                    "尚未保存研究紀錄", "從「手動筆記與編輯」留下第一筆觀察，或在選股頁保存研究結論後再回來。",
+                    action_text="重新讀取",
+                )
+            else:
+                self.empty_state_card.set_content(
+                    "目前沒有可顯示的紀錄", "請查看上方的讀取狀態後重試。",
+                    action_text="重新讀取",
+                )
         if restore_row >= 0:
             self.entries_table.selectRow(restore_row)
             item = self.entries_table.item(restore_row, 0)
@@ -783,13 +957,24 @@ class ResearchTimelineView(QWidget):
             )
         )
 
+    def _has_filters(self) -> bool:
+        return bool(self.stock_filter.text().strip()) or self.source_filter.currentData() != "all"
+
+    def _recover_empty_list(self) -> None:
+        if self._has_filters():
+            with QSignalBlocker(self.source_filter), QSignalBlocker(self.stock_filter):
+                self.source_filter.setCurrentIndex(self.source_filter.findData("all"))
+                self.stock_filter.clear()
+        self._search_timer.stop()
+        self.refresh(search_query="")
+
     def _apply_filters(self, *_args: object) -> None:
         self._render_entries()
         self._update_search_status()
 
     def _stock_filter_changed(self, *_args: object) -> None:
         self._render_entries()
-        if self._full_history_limited:
+        if self._full_history_limited or self._pending_search_query:
             self._update_search_status(searching_full_history=True)
             self._search_timer.start()
         else:
@@ -845,7 +1030,7 @@ class ResearchTimelineView(QWidget):
         self.status_label.setText(message)
 
     def _search_full_history(self) -> None:
-        if self._closing or not self._full_history_limited:
+        if self._closing or not (self._full_history_limited or self._pending_search_query):
             return
         self.refresh(search_query=self.stock_filter.text().strip())
 
@@ -853,6 +1038,14 @@ class ResearchTimelineView(QWidget):
         row = self.entries_table.currentRow()
         visible = self._filtered_entries()
         self._show_entry(visible[row] if 0 <= row < len(visible) else None)
+
+    def _step_entry(self, delta: int) -> None:
+        """依現有篩選順序選取紀錄並保留各筆原始身份。"""
+        count = len(self._filtered_entries())
+        current = self.entries_table.currentRow()
+        target = current + delta
+        if 0 <= target < count:
+            self.entries_table.setCurrentCell(target, 0)
 
     def _show_entry(self, entry: ResearchTimelineEntry | None) -> None:
         is_decision = entry is not None and entry.kind == "decision"
@@ -866,6 +1059,11 @@ class ResearchTimelineView(QWidget):
             )
         )
         self._selected = entry
+        self.same_stock_button.setEnabled(bool(entry is not None and entry.stock_code))
+        row = self.entries_table.currentRow()
+        count = len(self._filtered_entries())
+        self.previous_entry_button.setEnabled(entry is not None and row > 0)
+        self.next_entry_button.setEnabled(entry is not None and 0 <= row < count - 1)
         self.detail_scroll.setVisible(entry is not None)
         self._selected_identity = None if entry is None else (entry.kind, entry.record_id)
         self.original_text.setPlainText("" if entry is None else entry.text)
@@ -879,6 +1077,9 @@ class ResearchTimelineView(QWidget):
             self.detail_stock_badge.setText("未選取")
             self.detail_source_badge.setText("研究紀錄")
             self.detail_headline_label.setText("請先從左側研究紀錄清單選取一筆紀錄")
+            if hasattr(self, "saved_time_badge"):
+                self.saved_time_badge.setText("保存時間：—")
+                self.decision_date_badge.setText("原決策資料日：—")
             self.detail_label.setText("選取一筆研究紀錄")
             self.open_original_button.setEnabled(False)
             self.follow_up_journey_status_label.setText("待選取紀錄")
@@ -900,6 +1101,10 @@ class ResearchTimelineView(QWidget):
         self.detail_source_badge.setText(kind_label)
         self.detail_headline_label.setText(first_line)
         data_date = entry.data_date or "原件未提供資料日"
+        saved_at_display = research_saved_time(entry.recorded_at) if entry.recorded_at else "未知"
+        if hasattr(self, "saved_time_badge"):
+            self.saved_time_badge.setText(f"保存時間：{saved_at_display}")
+            self.decision_date_badge.setText(f"原決策資料日：{data_date}")
         source_identity = entry.source_identity or "未提供來源 identity"
         displayed_identity = source_identity[:12] + "…" if len(source_identity) == 64 else source_identity
         self.detail_label.setText(
@@ -925,6 +1130,10 @@ class ResearchTimelineView(QWidget):
             revision = entry.reference
             identity = revision.decision_identity
             action = _KIND_LABELS.get(entry.kind, entry.kind)
+            if hasattr(self, "saved_time_badge"):
+                rev_saved = research_saved_time(revision.created_at) if revision.created_at else "未知"
+                self.saved_time_badge.setText(f"保存時間：{rev_saved}")
+                self.decision_date_badge.setText(f"原決策資料日：{identity.decision_date or '未知'}")
             self.detail_label.setText(
                 f"{action}｜{entry.stock_code or '股票未知'}｜保存時間 "
                 f"{revision.created_at or '未知'}\n"
@@ -1090,6 +1299,12 @@ class ResearchTimelineView(QWidget):
         if entry is not None and entry.kind in {"price", "report", "theme"}:
             self.openOriginalRequested.emit(entry)
 
+    def _filter_selected_stock(self) -> None:
+        entry = self._selected
+        if entry is not None and entry.stock_code:
+            self.source_filter.setCurrentIndex(self.source_filter.findData("all"))
+            self.stock_filter.setText(entry.stock_code)
+
     def request_close(self) -> bool:
         self._closing = True
         self._search_timer.stop()
@@ -1117,8 +1332,12 @@ class ResearchTimelineView(QWidget):
             self.journey_widget is not None and self.journey_widget.is_busy()
         )
 
-    def _worker_finished(self, worker: TaskWorker) -> None:
-        self._workers.discard(worker)
+    @Slot()
+    def _worker_finished(self) -> None:
+        worker = self.sender()
+        if not isinstance(worker, TaskWorker) or worker not in self._workers:
+            return
+        del self._workers[worker]
         if self._active_worker is worker:
             self._active_worker = None
         worker.deleteLater()

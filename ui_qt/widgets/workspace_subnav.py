@@ -38,6 +38,30 @@ class WorkspaceSubnav(QWidget):
         self._buttons: dict[str, QToolButton] = {}
         self._current_route: str | None = None
         self._routes: tuple[tuple[str, str], ...] = ()
+        self._standby: dict[str, QToolButton] = {}
+        self.setStyleSheet(
+            f"""
+            QWidget#WorkspaceSubnav QToolButton {{
+                min-height: 28px;
+                padding: 3px 10px;
+                color: {MIDNIGHT_ANALYST.text_secondary};
+                background: transparent;
+                border: none;
+                border-bottom: 2px solid {MIDNIGHT_ANALYST.border_subtle};
+                border-radius: 0;
+            }}
+            QWidget#WorkspaceSubnav QToolButton:hover {{
+                color: {MIDNIGHT_ANALYST.text_primary};
+                border-color: {MIDNIGHT_ANALYST.accent};
+            }}
+            QWidget#WorkspaceSubnav QToolButton:checked {{
+                color: {MIDNIGHT_ANALYST.accent};
+                background: {MIDNIGHT_ANALYST.table_selected};
+                font-weight: 700;
+                border-color: {MIDNIGHT_ANALYST.accent};
+            }}
+            """
+        )
         self._tab_predecessor: QWidget | None = None
         self._column_count = 0
 
@@ -71,13 +95,27 @@ class WorkspaceSubnav(QWidget):
         if normalized == self._routes:
             return
 
+        # Showing each child separately can activate the entire window layout.
+        # Batch the swap without revealing a subnav hidden by the detail shell.
+        visible = self.isVisible() and not self.isWindow()
+        if visible:
+            self.hide()
+        try:
+            self._replace_routes(normalized)
+        finally:
+            if visible:
+                self.show()
+
+    def _replace_routes(self, normalized: tuple[tuple[str, str], ...]) -> None:
         previous_route = self._current_route
         self._clear_buttons()
         self._routes = normalized
         columns = self._columns_for_width(self.width(), len(normalized))
         self._column_count = columns
         for index, (route_id, label) in enumerate(normalized):
-            button = QToolButton(self)
+            button = self._standby.pop(route_id, None)
+            if button is None:
+                button = QToolButton(self)
             button.setObjectName(f"WorkspaceSubnavRoute_{route_id}")
             button.setText(label)
             button.setAccessibleName(label)
@@ -89,29 +127,9 @@ class WorkspaceSubnav(QWidget):
             row, column = divmod(index, columns)
             self._layout.addWidget(button, row, column)
             self._buttons[route_id] = button
+            button.show()
 
         self._layout.setColumnStretch(columns, 1)
-        self.setStyleSheet(
-            f"""
-            QWidget#WorkspaceSubnav QToolButton {{
-                min-height: 28px;
-                padding: 3px 10px;
-                color: {MIDNIGHT_ANALYST.text_secondary};
-                background: {MIDNIGHT_ANALYST.surface_2};
-                border: 1px solid {MIDNIGHT_ANALYST.border};
-                border-radius: {MIDNIGHT_ANALYST.radius_badge}px;
-            }}
-            QWidget#WorkspaceSubnav QToolButton:hover {{
-                color: {MIDNIGHT_ANALYST.text_primary};
-                border-color: {MIDNIGHT_ANALYST.accent};
-            }}
-            QWidget#WorkspaceSubnav QToolButton:checked {{
-                color: {MIDNIGHT_ANALYST.text_primary};
-                background: {MIDNIGHT_ANALYST.surface_3};
-                border-color: {MIDNIGHT_ANALYST.accent};
-            }}
-            """
-        )
         self.updateGeometry()
         self._current_route = None
         if previous_route in self._buttons:
@@ -176,11 +194,17 @@ class WorkspaceSubnav(QWidget):
         return route_count
 
     def _clear_buttons(self) -> None:
-        for button in self._buttons.values():
+        for route_id, button in self._buttons.items():
             self._button_group.removeButton(button)
             self._layout.removeWidget(button)
             button.hide()
-            button.deleteLater()
+            button.setChecked(False)
+            button.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+            button.setObjectName("")
+            button.setProperty("routeId", None)
+            self._standby[route_id] = button
+        while len(self._standby) > 24:
+            self._standby.pop(next(iter(self._standby))).deleteLater()
         self._buttons.clear()
         while self._layout.count():
             item = self._layout.takeAt(0)

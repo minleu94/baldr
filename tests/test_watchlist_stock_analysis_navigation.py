@@ -527,6 +527,11 @@ def test_saved_list_preview_does_not_modify_candidate_pool(monkeypatch, tmp_path
     view.universe_list.setCurrentRow(0)
     assert view.universe_stock_list.count() == 1
     assert "台積電" in view.universe_stock_list.item(0).text()
+    view.analysis_service = None
+    view.universe_stock_list.setCurrentRow(0)
+    assert "2330" in view.universe_preview_status.text()
+    assert "雙擊" in view.universe_preview_status.text()
+    assert not emitted
     view.universe_stock_list.itemDoubleClicked.emit(view.universe_stock_list.item(0))
     assert emitted == ["2330"]
     assert view.stocks_model.rowCount() == 2

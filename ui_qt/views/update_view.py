@@ -11,10 +11,11 @@ from PySide6.QtWidgets import (
     QDateEdit, QMessageBox, QFormLayout, QSpinBox, QLineEdit,
     QListWidget, QStackedWidget, QFrame, QCalendarWidget, QGridLayout, QComboBox,
     QScrollArea, QSizePolicy, QBoxLayout, QAbstractItemView, QHeaderView, QFileDialog,
-    QTableWidget, QTableWidgetItem, QDialog, QDialogButtonBox, QCheckBox
+    QTableWidget, QTableWidgetItem, QDialog, QDialogButtonBox, QCheckBox,
+    QStyledItemDelegate, QStyleOptionViewItem,
 )
-from PySide6.QtCore import Qt, Signal, QDate
-from PySide6.QtGui import QFont, QColor
+from PySide6.QtCore import Qt, Signal, QDate, QRect, QSize, QTimer
+from PySide6.QtGui import QFont, QColor, QPainter
 from typing import Dict, Any, Optional, List, Callable
 from collections.abc import Mapping
 from datetime import date, datetime, timedelta, timezone
@@ -455,6 +456,55 @@ class StatusCard(QFrame):
         self.records_label.setText("總記錄數：--")
         self.extra_label.setVisible(False)
         self.indicator_label.setText(f"<span style='font-size:11px; color:{MIDNIGHT_ANALYST.text_secondary};'>未檢查</span>")
+
+
+class _UpdateNavCategoryDelegate(QStyledItemDelegate):
+    """在 12 項導覽列維持 12 個索引的前提下，視覺分組為正式資料／候選與研究／唯讀檢視。"""
+
+    _GROUP_HEADERS = {
+        0: "正式資料",
+        7: "候選與研究",
+        10: "唯讀檢視",
+    }
+    _GROUP_ACCENTS = {
+        0: MIDNIGHT_ANALYST.accent,
+        7: MIDNIGHT_ANALYST.status_warning,
+        10: MIDNIGHT_ANALYST.status_info,
+    }
+
+    def _header_height(self, option: QStyleOptionViewItem) -> int:
+        return option.fontMetrics.height() + 10
+
+    def sizeHint(self, option: QStyleOptionViewItem, index) -> QSize:  # noqa: N802
+        base = super().sizeHint(option, index)
+        if index.row() in self._GROUP_HEADERS:
+            return QSize(base.width(), base.height() + self._header_height(option))
+        return base
+
+    def paint(self, painter: QPainter, option: QStyleOptionViewItem, index) -> None:  # noqa: N802
+        title = self._GROUP_HEADERS.get(index.row())
+        if title is None:
+            super().paint(painter, option, index)
+            return
+        header_h = self._header_height(option)
+        header_rect = QRect(option.rect.left(), option.rect.top(), option.rect.width(), header_h)
+        painter.save()
+        painter.fillRect(header_rect, QColor(MIDNIGHT_ANALYST.surface_2))
+        accent_color = QColor(self._GROUP_ACCENTS.get(index.row(), MIDNIGHT_ANALYST.accent))
+        painter.fillRect(QRect(header_rect.left(), header_rect.top() + 3, 3, header_h - 6), accent_color)
+        painter.setPen(QColor(MIDNIGHT_ANALYST.border))
+        painter.drawLine(header_rect.left(), header_rect.bottom(), header_rect.right(), header_rect.bottom())
+        header_font = QFont(option.font)
+        header_font.setPointSize(max(8, header_font.pointSize() - 1))
+        header_font.setBold(True)
+        painter.setFont(header_font)
+        painter.setPen(accent_color)
+        painter.drawText(header_rect.adjusted(10, 0, -6, 0), Qt.AlignVCenter | Qt.AlignLeft, title)
+        painter.restore()
+
+        item_option = QStyleOptionViewItem(option)
+        item_option.rect = option.rect.adjusted(0, header_h, 0, 0)
+        super().paint(painter, item_option, index)
 
 
 class UpdateView(QWidget):
@@ -1072,8 +1122,8 @@ class UpdateView(QWidget):
         # 最外層主布局：左側導覽列固定、右側上方為分頁內容捲動區，
         # 右側下方固定停駐共用進度條、取消鈕、SQLite 同步狀態與日誌主控台。
         outer_layout = QVBoxLayout(self)
-        outer_layout.setContentsMargins(12, 12, 12, 12)
-        outer_layout.setSpacing(8)
+        outer_layout.setContentsMargins(12, 8, 12, 8)
+        outer_layout.setSpacing(6)
 
         # 1. 隱藏的 Radio Buttons（保留底層代碼的屬性相容性，使之不受改動影響）
         self.hidden_widget = QWidget()
@@ -1112,10 +1162,10 @@ class UpdateView(QWidget):
         self.nav_list = QListWidget()
         self.nav_list.setWordWrap(True)
         self.nav_list.setUniformItemSizes(False)
-        ensure_visible_rows(self.nav_list, 5)
         self.nav_list.setObjectName("updateNavigation")
         self.nav_list.setFixedWidth(160)
         self.nav_list.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Expanding)
+        self.nav_list.setItemDelegate(_UpdateNavCategoryDelegate(self.nav_list))
 
         self._nav_items = [
             ("all", "全部資料"),
@@ -1132,18 +1182,18 @@ class UpdateView(QWidget):
             ("db_inspector", "SQLite 資料檢視"),
         ]
         nav_group_tips = {
-            "all": "【總覽】全域狀態檢查、快速／安全更新與 Gate 缺口總覽",
-            "daily": "【核心正式資料】TWSE + TPEX 每日股價維護、合併與 OHLC 檢查",
-            "market": "【核心正式資料】加權與大盤指數下載並同步至 market_indices",
-            "industry": "【核心正式資料】產業分類指數下載並同步至 industry_indices",
-            "broker_branch": "【核心正式資料】MoneyDJ 追蹤分點下載、合併與同步至 broker_flows",
-            "technical": "【核心正式資料】計算個股技術指標並同步至 technical_indicators",
-            "monthly_revenue": "【核心／現況資料】MOPS 月營收候選抓取、檢查、寫入與現況研究",
-            "institutional_flow": "【候選研究資料 (隔離)】三大法人 Candidate DB 更新與固定批次檢視",
-            "credit_transaction": "【候選研究資料 (隔離)】信用交易 Candidate DB 更新",
-            "tdcc_shareholding": "【候選研究資料 (隔離)】集保股權最新週快照 Candidate DB 更新",
-            "scheduler_status": "【維運與檢視】唯讀排程狀態與 artifact 觀測",
-            "db_inspector": "【維運與檢視】唯讀 SQLite 資料表內容檢視",
+            "all": "【正式資料・總覽】全域狀態檢查、快速／安全更新與 Gate 缺口總覽",
+            "daily": "【正式資料】TWSE + TPEX 每日股價維護、合併與 OHLC 檢查",
+            "market": "【正式資料】加權與大盤指數下載並同步至 market_indices",
+            "industry": "【正式資料】產業分類指數下載並同步至 industry_indices",
+            "broker_branch": "【正式資料】MoneyDJ 追蹤分點下載、合併與同步至 broker_flows",
+            "technical": "【正式資料】計算個股技術指標並同步至 technical_indicators",
+            "monthly_revenue": "【正式資料／現況】MOPS 月營收候選抓取、檢查、寫入與現況研究",
+            "institutional_flow": "【候選與研究 (隔離)】三大法人 Candidate DB 更新與固定批次檢視",
+            "credit_transaction": "【候選與研究 (隔離)】信用交易 Candidate DB 更新",
+            "tdcc_shareholding": "【候選與研究 (隔離)】集保股權最新週快照 Candidate DB 更新",
+            "scheduler_status": "【唯讀檢視】唯讀排程狀態與 artifact 觀測",
+            "db_inspector": "【唯讀檢視】唯讀 SQLite 資料表內容檢視",
         }
         for key, label in self._nav_items:
             self.nav_list.addItem(label)
@@ -1159,7 +1209,7 @@ class UpdateView(QWidget):
         right_pane.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Expanding)
         right_layout = QVBoxLayout(right_pane)
         right_layout.setContentsMargins(0, 0, 0, 0)
-        right_layout.setSpacing(8)
+        right_layout.setSpacing(5)
 
         self.content_scroll = QScrollArea(right_pane)
         self.content_scroll.setObjectName("updateContentScroll")
@@ -1186,7 +1236,7 @@ class UpdateView(QWidget):
         all_page.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
         self.all_page = all_page
         all_layout = QVBoxLayout(all_page)
-        all_layout.setSpacing(6)
+        all_layout.setSpacing(4)
         all_layout.setContentsMargins(0, 0, 4, 4)
 
         # 頂部標題列（窄窗時將標題與右側狀態檢查按鈕分行，避免互相擠壓）
@@ -1197,12 +1247,12 @@ class UpdateView(QWidget):
         title = QLabel("資料更新看板")
         title.setWordWrap(True)
         title_font = QFont()
-        title_font.setPointSize(19)
+        title_font.setPointSize(17)
         title_font.setBold(True)
         title.setFont(title_font)
         title.setProperty("role", "page-title")
         title.setStyleSheet(
-            f"color: {MIDNIGHT_ANALYST.text_primary}; padding-bottom: 4px; "
+            f"color: {MIDNIGHT_ANALYST.text_primary}; padding-bottom: 2px; "
             f"border-bottom: 2px solid {MIDNIGHT_ANALYST.accent};"
         )
         title_row.addWidget(title)
@@ -1250,8 +1300,8 @@ class UpdateView(QWidget):
         action_group.setObjectName("updateImmediateActions")
         _set_update_group_tone(action_group, "info")
         action_group_vbox = QVBoxLayout(action_group)
-        action_group_vbox.setContentsMargins(10, 8, 10, 8)
-        action_group_vbox.setSpacing(8)
+        action_group_vbox.setContentsMargins(6, 2, 6, 4)
+        action_group_vbox.setSpacing(4)
 
         self._all_date_controls_layout = QBoxLayout(QBoxLayout.LeftToRight)
         self._all_date_controls_layout.setContentsMargins(0, 0, 0, 0)
@@ -1608,7 +1658,7 @@ class UpdateView(QWidget):
 
         # 一鍵更新與輔助按鈕；容器已在標題下方建立，這裡只填入按鈕。
         self.quick_update_all_btn = QPushButton("快速更新 (跳過大型合併)")
-        self.quick_update_all_btn.setMinimumHeight(34)
+        self.quick_update_all_btn.setMinimumHeight(30)
         self.quick_update_all_btn.setProperty("variant", "secondary")
         self.quick_update_all_btn.setToolTip(
             "【快速更新 (跳過大型合併)】\n"
@@ -1619,7 +1669,7 @@ class UpdateView(QWidget):
         self.quick_update_all_btn.clicked.connect(self._execute_quick_update_all)
 
         self.safe_update_all_btn = QPushButton("安全更新 (完整 CSV + SQLite)")
-        self.safe_update_all_btn.setMinimumHeight(34)
+        self.safe_update_all_btn.setMinimumHeight(30)
         self.safe_update_all_btn.setProperty("variant", "secondary")
         self.safe_update_all_btn.setToolTip(
             "【安全更新 (完整 CSV + SQLite)】\n"
@@ -1629,7 +1679,7 @@ class UpdateView(QWidget):
         self.safe_update_all_btn.clicked.connect(self._execute_safe_update_all)
 
         self.check_status_btn = QPushButton("檢查資料狀態")
-        self.check_status_btn.setMinimumHeight(34)
+        self.check_status_btn.setMinimumHeight(30)
         self.check_status_btn.setSizePolicy(QSizePolicy.Fixed, QSizePolicy.Fixed)
         self.check_status_btn.setProperty("variant", "primary")
         self.check_status_btn.setToolTip(
@@ -1650,7 +1700,7 @@ class UpdateView(QWidget):
         )
 
         self.check_daily_ohlc_btn = QPushButton("全庫 OHLC 檢查")
-        self.check_daily_ohlc_btn.setMinimumHeight(34)
+        self.check_daily_ohlc_btn.setMinimumHeight(30)
         self.check_daily_ohlc_btn.setProperty("variant", "ghost")
         self.check_daily_ohlc_btn.setToolTip(
             "僅檢查 SQLite daily_prices 已存在列的 OHLC 非 NULL 欄位存在度。\n"
@@ -1780,13 +1830,22 @@ class UpdateView(QWidget):
         self.cancel_update_btn.clicked.connect(self._request_current_worker_cancel)
         right_layout.addWidget(self.cancel_update_btn)
 
+        self.footer_scope_label = QLabel(
+            "目前作用域：【正式資料】全部資料（維護正式 CSV 與 SQLite；不修改候選研究或歷史快照）",
+            self,
+        )
+        self.footer_scope_label.setObjectName("updateFooterScopeLabel")
+        self.footer_scope_label.setWordWrap(True)
+        self.footer_scope_label.setStyleSheet("font-size: 11px;")
+        _set_update_status_tone(self.footer_scope_label, "info")
+        right_layout.addWidget(self.footer_scope_label)
+
         self.sqlite_sync_status_label = QLabel("SQLite 同步：尚未執行", self)
         self.sqlite_sync_status_label.setWordWrap(True)
         self.sqlite_sync_status_label.setStyleSheet("font-size: 11px;")
         _set_update_status_tone(self.sqlite_sync_status_label, "info")
-        right_layout.addWidget(self.sqlite_sync_status_label)
 
-        # 日誌 Console
+        # 日誌 Console（與 SQLite 同步狀態共用同一水平尾列，避免窄窗垂直擠壓上方表格）
         self.log_toggle = QToolButton(self)
         self.log_toggle.setObjectName("updateLogToggle")
         self.log_toggle.setText("作業日誌")
@@ -1795,7 +1854,12 @@ class UpdateView(QWidget):
         self.log_toggle.setArrowType(Qt.RightArrow)
         self.log_toggle.setCheckable(True)
         self.log_toggle.toggled.connect(self._set_log_expanded)
-        right_layout.addWidget(self.log_toggle, 0, Qt.AlignLeft)
+        footer_status_row = QHBoxLayout()
+        footer_status_row.setContentsMargins(0, 0, 0, 0)
+        footer_status_row.setSpacing(8)
+        footer_status_row.addWidget(self.sqlite_sync_status_label, 1)
+        footer_status_row.addWidget(self.log_toggle, 0)
+        right_layout.addLayout(footer_status_row)
         self.log_group = QGroupBox("日誌主控台")
         log_group = self.log_group
         _set_update_group_tone(log_group)
@@ -1864,8 +1928,8 @@ class UpdateView(QWidget):
             "}"
         )
         vbox = QVBoxLayout(frame)
-        vbox.setContentsMargins(10, 8, 10, 8)
-        vbox.setSpacing(4)
+        vbox.setContentsMargins(10, 6, 10, 6)
+        vbox.setSpacing(2)
 
         top_row = QHBoxLayout()
         top_row.setSpacing(6)
@@ -1890,7 +1954,7 @@ class UpdateView(QWidget):
         date_lbl = QLabel("資料日：未知", frame)
         date_lbl.setObjectName(f"updateCoreCardDate_{key}")
         date_lbl.setStyleSheet(
-            f"font-size: 15px; font-weight: bold; color: {MIDNIGHT_ANALYST.text_primary};"
+            f"font-size: 14px; font-weight: bold; color: {MIDNIGHT_ANALYST.text_primary};"
         )
         date_lbl.setWordWrap(True)
         date_lbl.setMinimumWidth(0)
@@ -1965,8 +2029,8 @@ class UpdateView(QWidget):
             "}"
         )
         left_vbox = QVBoxLayout(matrix_left)
-        left_vbox.setContentsMargins(10, 8, 10, 8)
-        left_vbox.setSpacing(6)
+        left_vbox.setContentsMargins(8, 6, 8, 6)
+        left_vbox.setSpacing(4)
         matrix_title = QLabel("資料領域狀態對照（區分「實際資料日」與「檢查／排程時間」）", matrix_left)
         matrix_title.setStyleSheet(
             f"font-size: 12px; font-weight: bold; color: {MIDNIGHT_ANALYST.text_primary};"
@@ -1990,15 +2054,26 @@ class UpdateView(QWidget):
         self.domain_overview_table.setWordWrap(True)
         self.domain_overview_table.setTextElideMode(Qt.ElideNone)
         dom_header = self.domain_overview_table.horizontalHeader()
+        dom_header.setStretchLastSection(False)
         dom_header.setSectionResizeMode(0, QHeaderView.ResizeToContents)
         dom_header.setSectionResizeMode(1, QHeaderView.ResizeToContents)
         dom_header.setSectionResizeMode(2, QHeaderView.Stretch)
         dom_header.setSectionResizeMode(3, QHeaderView.Stretch)
-        self.domain_overview_table.setMinimumHeight(132)
-        self.domain_overview_table.setMaximumHeight(260)
+        self.domain_overview_table.setMinimumHeight(140)
+        self.domain_overview_table.setMaximumHeight(420)
         # 長文字／高 DPI 超過表格高度時仍可捲動，不能把資料列裁掉。
         self.domain_overview_table.setVerticalScrollBarPolicy(Qt.ScrollBarAsNeeded)
         left_vbox.addWidget(self.domain_overview_table)
+        self.domain_selected_action = QPushButton("選取行情或產業列以查看資料來源", matrix_left)
+        self.domain_selected_action.setObjectName("updateDomainSelectedAction")
+        self.domain_selected_action.setProperty("variant", "secondary")
+        self.domain_selected_action.setEnabled(False)
+        self.domain_selected_action.clicked.connect(self._open_selected_domain)
+        self.domain_overview_table.currentCellChanged.connect(self._domain_selection_changed)
+        self.domain_overview_table.cellDoubleClicked.connect(
+            lambda _row, _column: self._open_selected_domain()
+        )
+        left_vbox.addWidget(self.domain_selected_action, 0, Qt.AlignmentFlag.AlignLeft)
 
         self.domain_honest_history_note = QLabel(
             "覆蓋說明：目前系統未保存逐日 30 天更新成功矩陣，故不繪製假熱力方格；"
@@ -2025,7 +2100,7 @@ class UpdateView(QWidget):
         right_vbox.setSpacing(6)
         next_title = QLabel("下一步與獨立流程邊界", self.next_step_card)
         next_title.setStyleSheet(
-            f"font-size: 12px; font-weight: bold; color: {MIDNIGHT_ANALYST.text_primary};"
+            f"font-size: 14px; font-weight: bold; color: {MIDNIGHT_ANALYST.accent};"
         )
         right_vbox.addWidget(next_title)
 
@@ -2036,7 +2111,7 @@ class UpdateView(QWidget):
         self.next_step_guidance_label.setObjectName("updateNextStepGuidanceLabel")
         self.next_step_guidance_label.setWordWrap(True)
         self.next_step_guidance_label.setStyleSheet(
-            f"font-size: 11px; color: {MIDNIGHT_ANALYST.text_secondary};"
+            f"font-size: 13px; color: {MIDNIGHT_ANALYST.text_secondary};"
         )
         right_vbox.addWidget(self.next_step_guidance_label)
 
@@ -2294,13 +2369,15 @@ class UpdateView(QWidget):
 
         # Card 4: 產業題材版本（唯讀）
         c_thm = self._core_domain_cards["theme"]
+        theme_note_full = "題材分類為獨立研究版本，不隨每日行情更新自動覆寫"
+        c_thm["detail"].setToolTip(theme_note_full)
         if not has_checked:
             c_thm["date"].setText("待檢查")
-            c_thm["detail"].setText("題材分類為獨立研究版本，不隨每日行情更新自動覆寫")
+            c_thm["detail"].setText("獨立研究版本，不隨行情覆寫")
             self._apply_core_badge(c_thm["badge"], "待檢查", "muted")
         else:
             c_thm["date"].setText("依研究快照版本")
-            c_thm["detail"].setText("題材分類為獨立研究版本，不隨每日行情更新自動覆寫")
+            c_thm["detail"].setText("獨立研究版本，不隨行情覆寫")
             self._apply_core_badge(c_thm["badge"], "獨立版本", "info")
 
         # 領域狀態對照表
@@ -2339,15 +2416,7 @@ class UpdateView(QWidget):
                 item = QTableWidgetItem(val)
                 item.setToolTip(val)
                 self.domain_overview_table.setItem(r, c, item)
-        self.domain_overview_table.resizeRowsToContents()
-        rows_h = sum(
-            self.domain_overview_table.rowHeight(i)
-            for i in range(self.domain_overview_table.rowCount())
-        )
-        hdr_h = max(28, self.domain_overview_table.horizontalHeader().sizeHint().height())
-        fitted_h = max(132, min(260, hdr_h + rows_h + 6))
-        self.domain_overview_table.setMinimumHeight(fitted_h)
-        self.domain_overview_table.setMaximumHeight(fitted_h)
+        self._fit_domain_overview_table_height()
 
         # 下一步引導
         if error_msg:
@@ -2397,11 +2466,38 @@ class UpdateView(QWidget):
         for index, widget in enumerate(widgets):
             layout.addWidget(widget, index // columns, index % columns)
 
+    def _fit_domain_overview_table_height(self) -> None:
+        """依實際欄寬重算資料領域對照表列高，避免多行文字在中途遭裁切。"""
+        table = getattr(self, "domain_overview_table", None)
+        if table is None or self._shutdown_requested:
+            return
+        table.resizeRowsToContents()
+        rows_h = sum(max(table.rowHeight(i), 28) + 2 for i in range(table.rowCount()))
+        header = table.horizontalHeader()
+        hdr_h = max(30, header.height(), header.sizeHint().height())
+        hbar = table.horizontalScrollBar()
+        hbar_h = hbar.sizeHint().height() if hbar is not None and hbar.isVisible() else 0
+        fitted_h = max(148, min(420, hdr_h + rows_h + hbar_h + 2 * table.frameWidth() + 8))
+        table.setMinimumHeight(fitted_h)
+        table.setMaximumHeight(fitted_h)
+        table.updateGeometry()
+        if hasattr(self, "all_page"):
+            self.all_page.updateGeometry()
+        if hasattr(self, "content_stack"):
+            self.content_stack.updateGeometry()
+
+    def showEvent(self, event) -> None:  # noqa: N802 - Qt override
+        super().showEvent(event)
+        if hasattr(self, "domain_overview_table"):
+            QTimer.singleShot(0, self, self._fit_domain_overview_table_height)
+
     def resizeEvent(self, event) -> None:  # noqa: N802 - Qt override
         """窄版將 Update 導覽、卡片與操作按鈕改為可讀的單欄／雙欄。"""
 
         super().resizeEvent(event)
         if not hasattr(self, "workbench_layout"):
+            if hasattr(self, "domain_overview_table"):
+                QTimer.singleShot(0, self, self._fit_domain_overview_table_height)
             return
 
         if hasattr(self, "_domain_matrix_layout"):
@@ -2409,45 +2505,45 @@ class UpdateView(QWidget):
                 QBoxLayout.TopToBottom if self.width() < 1060 else QBoxLayout.LeftToRight
             )
         narrow = self.width() < 860
-        if self._responsive_narrow == narrow:
-            return
-        self._responsive_narrow = narrow
-
-        if narrow:
-            self.workbench_layout.setDirection(QBoxLayout.TopToBottom)
-            if hasattr(self, "_title_bar_layout"):
-                self._title_bar_layout.setDirection(QBoxLayout.TopToBottom)
-            if hasattr(self, "_all_date_controls_layout"):
-                self._all_date_controls_layout.setDirection(QBoxLayout.TopToBottom)
-            self.nav_list.setMinimumWidth(0)
-            self.nav_list.setMaximumWidth(16777215)
-            self.nav_list.setMaximumHeight(self._nav_visible_rows_height)
-            self.nav_list.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
-            self.content_stack.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
-            if hasattr(self, "_core_cards_layout"):
-                self._reflow_grid(self._core_cards_layout, self._core_card_widgets, columns=2)
-            self._reflow_grid(self._cards_layout, self._status_cards, columns=2)
-            self._reflow_grid(self._candidate_layout, self._candidate_cards, columns=1)
-            self._actions_layout.setDirection(QBoxLayout.TopToBottom)
-            for button in self._action_buttons:
-                button.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
-        else:
-            self.workbench_layout.setDirection(QBoxLayout.LeftToRight)
-            if hasattr(self, "_title_bar_layout"):
-                self._title_bar_layout.setDirection(QBoxLayout.LeftToRight)
-            if hasattr(self, "_all_date_controls_layout"):
-                self._all_date_controls_layout.setDirection(QBoxLayout.LeftToRight)
-            self.nav_list.setFixedWidth(160)
-            self.nav_list.setMaximumHeight(16777215)
-            self.nav_list.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Expanding)
-            self.content_stack.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Expanding)
-            if hasattr(self, "_core_cards_layout"):
-                self._reflow_grid(self._core_cards_layout, self._core_card_widgets, columns=4)
-            self._reflow_grid(self._cards_layout, self._status_cards, columns=3)
-            self._reflow_grid(self._candidate_layout, self._candidate_cards, columns=3)
-            self._actions_layout.setDirection(QBoxLayout.LeftToRight)
-            for button in self._action_buttons:
-                button.setSizePolicy(QSizePolicy.Fixed, QSizePolicy.Fixed)
+        if self._responsive_narrow != narrow:
+            self._responsive_narrow = narrow
+            if narrow:
+                self.workbench_layout.setDirection(QBoxLayout.TopToBottom)
+                if hasattr(self, "_title_bar_layout"):
+                    self._title_bar_layout.setDirection(QBoxLayout.TopToBottom)
+                if hasattr(self, "_all_date_controls_layout"):
+                    self._all_date_controls_layout.setDirection(QBoxLayout.TopToBottom)
+                self.nav_list.setMinimumWidth(0)
+                self.nav_list.setMaximumWidth(16777215)
+                self.nav_list.setMaximumHeight(self._nav_visible_rows_height)
+                self.nav_list.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
+                self.content_stack.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
+                if hasattr(self, "_core_cards_layout"):
+                    self._reflow_grid(self._core_cards_layout, self._core_card_widgets, columns=2)
+                self._reflow_grid(self._cards_layout, self._status_cards, columns=2)
+                self._reflow_grid(self._candidate_layout, self._candidate_cards, columns=1)
+                self._actions_layout.setDirection(QBoxLayout.TopToBottom)
+                for button in self._action_buttons:
+                    button.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
+            else:
+                self.workbench_layout.setDirection(QBoxLayout.LeftToRight)
+                if hasattr(self, "_title_bar_layout"):
+                    self._title_bar_layout.setDirection(QBoxLayout.LeftToRight)
+                if hasattr(self, "_all_date_controls_layout"):
+                    self._all_date_controls_layout.setDirection(QBoxLayout.LeftToRight)
+                self.nav_list.setFixedWidth(160)
+                self.nav_list.setMaximumHeight(16777215)
+                self.nav_list.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Expanding)
+                self.content_stack.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Expanding)
+                if hasattr(self, "_core_cards_layout"):
+                    self._reflow_grid(self._core_cards_layout, self._core_card_widgets, columns=4)
+                self._reflow_grid(self._cards_layout, self._status_cards, columns=3)
+                self._reflow_grid(self._candidate_layout, self._candidate_cards, columns=3)
+                self._actions_layout.setDirection(QBoxLayout.LeftToRight)
+                for button in self._action_buttons:
+                    button.setSizePolicy(QSizePolicy.Fixed, QSizePolicy.Fixed)
+        if hasattr(self, "domain_overview_table"):
+            QTimer.singleShot(0, self, self._fit_domain_overview_table_height)
 
     @staticmethod
     def _add_source_detail_status(layout: QVBoxLayout, key: str, parent: QWidget) -> None:
@@ -4082,7 +4178,19 @@ class UpdateView(QWidget):
         if row < 0:
             return
         self.content_stack.setCurrentIndex(row)
-        key = self._nav_items[row][0]
+        key, label = self._nav_items[row]
+        if hasattr(self, "footer_scope_label"):
+            if key in {"institutional_flow", "credit_transaction", "tdcc_shareholding"}:
+                scope_text = f"目前作用域：【候選與研究】{label}（僅寫入隔離 Candidate DB，不影響正式評分／決策表）"
+                scope_tone = "warning"
+            elif key in {"scheduler_status", "db_inspector"}:
+                scope_text = f"目前作用域：【唯讀檢視】{label}（僅供唯讀核對，不會寫入資料或觸發排程）"
+                scope_tone = "info"
+            else:
+                scope_text = f"目前作用域：【正式資料】{label}（維護正式 CSV 與 SQLite；不修改候選研究或歷史快照）"
+                scope_tone = "info"
+            self.footer_scope_label.setText(scope_text)
+            _set_update_status_tone(self.footer_scope_label, scope_tone)
 
         show_footer = key != "db_inspector"
         if hasattr(self, "sqlite_sync_status_label"):
@@ -6128,6 +6236,25 @@ class UpdateView(QWidget):
         layout.addWidget(group)
         group.hide()
         return button
+
+    def _domain_selection_changed(self, row: int, _column: int, _old_row: int, _old_column: int) -> None:
+        if row == 0:
+            self.domain_selected_action.setText("查看每日股價來源與維護")
+        elif row == 1:
+            self.domain_selected_action.setText("查看產業指數來源與維護")
+        else:
+            self.domain_selected_action.setText("選取行情或產業列以查看資料來源")
+        self.domain_selected_action.setEnabled(row in (0, 1))
+
+    def _open_selected_domain(self) -> None:
+        """由領域狀態導向原維護頁，不自動執行更新。"""
+        row = self.domain_overview_table.currentRow()
+        key = {0: "daily", 1: "industry"}.get(row)
+        if key is None:
+            return
+        index = next((i for i, (item, _label) in enumerate(self._nav_items) if item == key), -1)
+        if index >= 0:
+            self.nav_list.setCurrentRow(index)
 
     def _render_update_impact(self, status: Dict[str, Any]) -> None:
         """只翻譯當次回傳資料，不把成功收據或目標日期當作行情日期。"""

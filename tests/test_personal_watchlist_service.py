@@ -65,6 +65,29 @@ def _write_json(config: SimpleNamespace) -> bytes:
     return raw
 
 
+def test_review_view_cache_validates_bytes_group_and_source_each_time(tmp_path: Path):
+    config = _config(tmp_path)
+    raw = _write_json(config)
+    service = build_watchlist_service(config)
+    assert isinstance(service, PersonalWatchlistService)
+    snapshot, source = service.read_review_for_view("default", None)
+    assert source == raw and snapshot.status == "loaded"
+    prior = ("default", raw, snapshot)
+    assert service.read_review_for_view("default", prior)[0] is snapshot
+    assert service.read_review_for_view("default", ("other", raw, snapshot))[0] is not snapshot
+    path = Path(config.personal_watchlist_source)
+    path.write_bytes(raw.replace(b"synthetic", b"different"))
+    changed, _ = service.read_review_for_view("default", prior)
+    assert changed.rows[0].notes == "different"
+    path.write_bytes(b"{")
+    failed, source = service.read_review_for_view("default", prior)
+    assert failed.status == "unavailable" and not failed.rows and source is None
+    path.write_bytes(raw)
+    service._source_read_allowed = False
+    failed, source = service.read_review_for_view("default", prior)
+    assert failed.status == "unavailable" and not failed.rows and source is None
+
+
 def test_unconfigured_selector_preserves_legacy_watchlist_service(tmp_path: Path) -> None:
     config = _config(tmp_path, personal=False)
 
@@ -117,6 +140,67 @@ def test_personal_startup_reads_legacy_json_without_creating_or_writing(tmp_path
     with pytest.raises(PersonalWatchlistSelectionError, match="不可保存"):
         service.add_stocks([{"stock_code": "2317", "stock_name": "fixture"}])
     assert Path(config.personal_watchlist_source).read_bytes() == original
+
+
+def test_read_view_sqlite_checks_wal_and_rejects_corrupt_object(tmp_path: Path) -> None:
+    from contextlib import closing
+    from app_module.watchlist_service import WatchlistService
+    from data_module.watchlist_repository import WatchlistRepository
+
+    repo = WatchlistRepository(tmp_path / "list.sqlite", initialize=True)
+    payload = {"name": "test", "items": [{"stock_code": "2330", "notes": "A"}]}
+    revision = repo.save("default", payload, expected_revision=None)
+    service = WatchlistService(SimpleNamespace(
+        output_root=tmp_path, resolve_output_path=lambda name: tmp_path / name,
+    ), repository=repo)
+    with closing(sqlite3.connect(repo.db_path)) as writer:
+        assert writer.execute("PRAGMA journal_mode=WAL").fetchone()[0] == "wal"
+        snapshot, token = service.read_review_for_view("default", None)
+        assert snapshot.revision == revision and token
+        previous = ("default", token, snapshot)
+        assert service.read_review_for_view("default", previous)[0] is snapshot
+        assert service.read_review_for_view("other", previous)[0].status == "missing"
+        payload["items"][0]["notes"] = "B"
+        updated = repo.save("default", payload, expected_revision=revision)
+        changed, token = service.read_review_for_view("default", previous)
+        assert changed.revision == updated and changed.rows[0].notes == "B" and token
+        writer.execute("UPDATE watchlist_item_objects SET item_json='{}'")
+        writer.commit()
+        invalid, token = service.read_review_for_view("default", ("default", token, changed))
+        assert invalid.status == "unavailable" and token is None
+
+
+def test_read_view_sqlite_hit_still_checks_personal_marker(tmp_path: Path) -> None:
+    config = _config(tmp_path)
+    _write_json(config)
+    service = build_watchlist_service(config)
+    assert service.upgrade_to_repository().mode == "repository"
+    snapshot, token = service.read_review_for_view("default", None)
+    assert snapshot.status == "loaded" and token
+    previous = ("default", token, snapshot)
+    assert service.read_review_for_view("default", previous)[0] is snapshot
+    marker = service.control_paths.marker_path
+    assert marker.resolve().is_relative_to(tmp_path.resolve())
+    marker.write_text("{}", encoding="utf-8")
+    assert service.read_review_for_view("default", previous)[0].status == "unavailable"
+
+
+def test_view_sqlite_replacement_same_revision_never_reuses_old_group(tmp_path: Path) -> None:
+    from app_module.watchlist_service import WatchlistService
+
+    config = SimpleNamespace(output_root=tmp_path, resolve_output_path=lambda name: tmp_path / name)
+    first = WatchlistRepository(tmp_path / "first.sqlite", initialize=True)
+    second = WatchlistRepository(tmp_path / "second.sqlite", initialize=True)
+    for repo, code in ((first, "2330"), (second, "2303")):
+        repo.save("default", {"name": "fixture", "items": [{"stock_code": code}]}, expected_revision=None)
+    service = WatchlistService(config, repository=first)
+    snapshot, token = service.read_review_for_view("default", None)
+    assert token and snapshot.rows[0].stock_code == "2330"
+    first.db_path.write_bytes(second.db_path.read_bytes())
+    replaced, new_token = service.read_review_for_view("default", ("default", token, snapshot))
+    assert new_token and new_token != token
+    assert replaced.revision == snapshot.revision
+    assert replaced.rows[0].stock_code == "2303"
 
 
 def test_personal_upgrade_new_process_add_and_rollback_keep_source_immutable(tmp_path: Path) -> None:
@@ -224,6 +308,9 @@ def test_personal_sqlite_v1_source_is_read_only_until_explicit_upgrade(tmp_path:
     assert service.get_storage_status().mode == "repository_readonly"
     assert service.get_storage_status().upgrade_available is True
     assert service.get_stock_codes() == ["2330"]
+    projection, token = service.read_review_for_view("default", None)
+    assert projection.revision == 7 and projection.rows[0].stock_code == "2330"
+    assert token is None
     with pytest.raises(PersonalWatchlistSelectionError, match="不可保存"):
         service.add_stocks([{"stock_code": "2317", "stock_name": "fixture"}])
     assert source.read_bytes() == original

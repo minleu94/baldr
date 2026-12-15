@@ -168,7 +168,9 @@ def test_chart_period_and_type_controls_send_aggregated_series(monkeypatch) -> N
     monkeypatch.setattr(chart_module, "HAS_QTWEBENGINE", False)
     chart = chart_module.RealtimeMinuteChart()
     calls = []
-    chart.web_view = SimpleNamespace(page=lambda: SimpleNamespace(runJavaScript=calls.append))
+    from unittest.mock import Mock
+    chart.web_view = Mock()
+    chart.web_view.page.return_value = SimpleNamespace(runJavaScript=calls.append)
     chart._ready, chart._failed = True, False
     rows = tuple(
         parse_candle({"date": f"2026-12-08T09:{minute:02d}:00+08:00", "open": 10,
@@ -176,6 +178,20 @@ def test_chart_period_and_type_controls_send_aggregated_series(monkeypatch) -> N
         for minute in range(20)
     )
     assert all(row is not None for row in rows)
+    chart.set_candles("2330", rows)
+    assert not calls
+    chart.show()
+    app.processEvents()
+    assert calls and chart._placeholder.isHidden()
+    from dataclasses import replace
+    before = len(calls)
+    chart.set_candles("2330", rows)
+    assert len(calls) == before
+    chart.set_candles("2330", (*rows[:-1], replace(rows[-1], close=Decimal("11.5"))))
+    assert calls[-1].startswith("window.baldrMinuteTail(")
+    assert calls[-1].count('"time"') == 1
+    chart.set_candles("2330", (replace(rows[0], close=Decimal("10")), *rows[1:]))
+    assert calls[-1].startswith("window.baldrMinuteData(")
     chart.set_candles("2330", rows)
 
     def sent_payload():
@@ -196,6 +212,9 @@ def test_chart_period_and_type_controls_send_aggregated_series(monkeypatch) -> N
     for invalid in (True, 1.0, 7):
         chart.set_interval(invalid)
         assert chart._interval == 5
+    chart.set_candles("2330", ())
+    assert chart._placeholder.isVisible()
+    chart.web_view.hide.assert_called()
     chart.close()
     app.processEvents()
 
@@ -428,6 +447,75 @@ def test_realtime_view_updates_code_only_stock_name_from_live_quote(monkeypatch)
     view._last_table_update = 0.0
     view._update()
     assert view.table.item(0, 1).text() == "台積電"
+    view.shutdown()
+    view.close()
+    app.processEvents()
+
+
+def test_leader_buttons_follow_current_group_and_select_quote(monkeypatch) -> None:
+    from dataclasses import replace
+    app = QApplication.instance() or QApplication([])
+    monkeypatch.setattr("ui_qt.widgets.realtime_minute_chart.RealtimeMinuteChart", _Chart)
+    market = _Market()
+    view = RealtimeMarketView(None, market_service=market, index_service=_IndexRef())
+    day = datetime.now(ZoneInfo("Asia/Taipei")).date().isoformat()
+    quotes = {code: parse_quote({"symbol": code, "date": day, "changePercent": pct})
+              for code, pct in (("2330", 1), ("2303", -2), ("2317", 3), ("1101", 9), ("1102", -9))}
+    quotes["1101"] = replace(quotes["1101"], is_trial=True)
+    quotes["1102"] = replace(quotes["1102"], market_date="2000-01-01")
+    market.current = replace(market.current, quotes=quotes)
+    view.show_watchlist()
+    view._receive_watchlist([{"stock_code": code, "source": "manual"} for code in quotes])
+    up, down = view.leaders
+    assert "2317" in up.text() and "2303" in down.text()
+    down.click()
+    assert view._focus == "2303" and view.table.currentRow() == 1
+    up.click()
+    assert view._focus == "2317" and view.table.currentRow() == 2
+    view._receive_watchlist([{"stock_code": "2330", "source": "manual"}])
+    assert "2330" in up.text() and down.isHidden()
+    market.current = replace(market.current, status="disconnected")
+    view._last_table_update = 0.0
+    view._update()
+    assert up.isHidden() and down.isHidden()
+    view.shutdown()
+    view.close()
+    app.processEvents()
+
+
+def test_live_filter_and_delta_update_do_not_change_subscriptions(monkeypatch) -> None:
+    from dataclasses import replace
+    from unittest.mock import Mock
+    app = QApplication.instance() or QApplication([])
+    monkeypatch.setattr("ui_qt.widgets.realtime_minute_chart.RealtimeMinuteChart", _Chart)
+    market = _Market()
+    view = RealtimeMarketView(None, market_service=market, index_service=_IndexRef())
+    day = datetime.now(ZoneInfo("Asia/Taipei")).date().isoformat()
+    quotes = {code: parse_quote({"symbol": code, "date": day, "changePercent": pct})
+              for code, pct in (("2330", 1), ("2303", -2), ("2317", 0))}
+    market.current = replace(market.current, quotes=quotes)
+    view.show_watchlist()
+    view._receive_watchlist([{"stock_code": code, "source": "manual"} for code in quotes])
+    calls = list(market.calls)
+    assert view.timer.interval() == 125
+    view.row_filter.setCurrentIndex(2)
+    assert [view.table.isRowHidden(i) for i in range(3)] == [True, False, True]
+    assert not view.remove_watch_button.isEnabled()
+    assert market.calls == calls
+    probe = Mock(wraps=view.book.update_quote)
+    monkeypatch.setattr(view.book, "update_quote", probe)
+    updated = []
+    view.table.itemChanged.connect(lambda item: updated.append(item.row()))
+    view._last_table_update = 0
+    view._update()
+    assert not updated
+    quotes["2303"] = replace(quotes["2303"], change_percent=Decimal("4.2"))
+    view._last_table_update = 0
+    view._update()
+    assert set(updated) == {1} and view.table.isRowHidden(1)
+    assert not probe.called
+    view.leaders[0].click()
+    assert view.row_filter.currentIndex() == 0 and view._focus == "2303"
     view.shutdown()
     view.close()
     app.processEvents()

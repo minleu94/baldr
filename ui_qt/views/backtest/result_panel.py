@@ -5,10 +5,11 @@
 
 import logging
 import os
+from typing import Any
 from copy import deepcopy
 
 from PySide6.QtWidgets import (
-    QAbstractItemView, QListView, QWidget, QVBoxLayout, QHBoxLayout, QLabel,
+    QAbstractItemView, QFrame, QListView, QWidget, QVBoxLayout, QHBoxLayout, QLabel,
     QGroupBox, QTableView, QTextEdit, QComboBox, 
     QHeaderView, QListWidget, QListWidgetItem, QTabWidget, QPushButton, QLineEdit,
     QProgressBar, QSizePolicy,
@@ -447,12 +448,28 @@ class BacktestResultPanel(QWidget):
         self._chart_placeholders = {}
         self._chart_error_labels = {}
         self._pending_chart_plots = {}
+        self._rendered_chart_fingerprints: dict[str, str] = {}
+        self._chart_tab_names: tuple[str, ...] = (
+            "equity_chart",
+            "drawdown_chart",
+            "return_hist",
+            "holding_hist",
+        )
         self._portfolio_chart_widgets_initialized = False
         self._portfolio_chart_widgets = {}
         self._portfolio_chart_content_layouts = {}
         self._portfolio_chart_placeholders = {}
         self._portfolio_chart_error_labels = {}
         self._pending_portfolio_chart_plots = {}
+        self._rendered_portfolio_chart_fingerprints: dict[str, str] = {}
+        self._portfolio_chart_tab_names: tuple[str, ...] = (
+            "portfolio_equity_chart",
+            "portfolio_drawdown_chart",
+        )
+        self._pending_summary_equity_series: Any = None
+        self._summary_equity_dirty = False
+        self._pending_monthly_heatmap_series: Any = None
+        self._monthly_heatmap_dirty = False
         
         self._setup_ui()
         
@@ -474,6 +491,15 @@ class BacktestResultPanel(QWidget):
             QSizePolicy.Policy.Expanding,
             QSizePolicy.Policy.Expanding if has_rows else QSizePolicy.Policy.Maximum,
         )
+        self._sync_unexecuted_guide_visibility()
+
+    def _sync_unexecuted_guide_visibility(self) -> None:
+        guide = getattr(self, "unexecuted_guide_card", None)
+        if guide is None:
+            return
+        has_summary = bool(self.summary_text.toPlainText().strip())
+        has_trades = self._trades_model is not None and self._trades_model.rowCount() > 0
+        guide.setVisible(not has_summary and not has_trades)
 
     @property
     def charts_available(self) -> bool:
@@ -487,10 +513,92 @@ class BacktestResultPanel(QWidget):
     def portfolio_chart_widgets_initialized(self) -> bool:
         return self._portfolio_chart_widgets_initialized
 
+    @staticmethod
+    def _use_eager_charts() -> bool:
+        """回退開關：設 BALDR_BACKTEST_EAGER_CHARTS=1 時切回首次一次建立全部圖表與即時重繪。"""
+        import os
+        raw = str(os.environ.get("BALDR_BACKTEST_EAGER_CHARTS", "")).strip().lower()
+        return raw in {"1", "true", "yes", "on"}
+
+    @classmethod
+    def _chart_payload_fingerprint(cls, args: tuple, kwargs: dict) -> str:
+        """計算圖表繪製參數的確定性內容指紋，同資料版本免重複重繪（不修改原始資料）。"""
+        import hashlib
+        import pandas as pd
+
+        hasher = hashlib.sha256()
+
+        def _feed(obj: object) -> None:
+            if obj is None:
+                hasher.update(b"N;")
+            elif isinstance(obj, (bool, int, float, str)):
+                hasher.update(f"P:{type(obj).__name__}:{obj!r};".encode("utf-8", errors="replace"))
+            elif isinstance(obj, pd.Series):
+                hasher.update(f"S:{len(obj)}:{obj.name!r}:".encode("utf-8", errors="replace"))
+                if len(obj) > 0:
+                    hasher.update(f"{obj.index[0]!r}:{obj.index[-1]!r}:".encode("utf-8", errors="replace"))
+                    try:
+                        hashed = pd.util.hash_pandas_object(obj, index=True)
+                        hasher.update(hashed.to_numpy().tobytes())
+                    except Exception:
+                        hasher.update(repr(obj.tolist()).encode("utf-8", errors="replace"))
+            elif isinstance(obj, pd.DataFrame):
+                hasher.update(f"D:{obj.shape}:{tuple(obj.columns)!r}:".encode("utf-8", errors="replace"))
+                if not obj.empty:
+                    try:
+                        hashed = pd.util.hash_pandas_object(obj, index=True)
+                        hasher.update(hashed.to_numpy().tobytes())
+                    except Exception:
+                        hasher.update(repr(obj.values.tolist()).encode("utf-8", errors="replace"))
+            elif isinstance(obj, (list, tuple)):
+                hasher.update(f"L:{len(obj)}[".encode("utf-8"))
+                for item in obj:
+                    _feed(item)
+                hasher.update(b"]")
+            elif isinstance(obj, dict):
+                hasher.update(f"M:{len(obj)}{{".encode("utf-8"))
+                for key in sorted(obj.keys(), key=lambda k: str(k)):
+                    _feed(key)
+                    _feed(obj[key])
+                hasher.update(b"}")
+            else:
+                hasher.update(f"O:{type(obj).__name__}:{obj!r};".encode("utf-8", errors="replace"))
+
+        _feed(args)
+        _feed(kwargs)
+        return hasher.hexdigest()
+
+    def _active_chart_name(self) -> str:
+        tabs = getattr(self, "chart_tabs", None)
+        if tabs is not None and 0 <= tabs.currentIndex() < len(self._chart_tab_names):
+            return self._chart_tab_names[tabs.currentIndex()]
+        return self._chart_tab_names[0]
+
+    def _is_chart_slot_visible(self, name: str) -> bool:
+        if not self._charts_available:
+            return False
+        if self.result_tab_key(self.result_tabs.currentIndex()) != "charts":
+            return False
+        return self._active_chart_name() == name
+
+    def _active_portfolio_chart_name(self) -> str:
+        tabs = getattr(self, "portfolio_chart_tabs", None)
+        if tabs is not None and 0 <= tabs.currentIndex() < len(self._portfolio_chart_tab_names):
+            return self._portfolio_chart_tab_names[tabs.currentIndex()]
+        return self._portfolio_chart_tab_names[0]
+
+    def _is_portfolio_chart_slot_visible(self, name: str) -> bool:
+        if self.result_tab_key(self.result_tabs.currentIndex()) != "recommendation":
+            return False
+        detail_tabs = getattr(self, "portfolio_detail_tabs", None)
+        if detail_tabs is not None and detail_tabs.currentIndex() != 0:
+            return False
+        return self._active_portfolio_chart_name() == name
+
     def _chart_widget(self, name: str):
         if name not in {"equity_chart", "drawdown_chart", "return_hist", "holding_hist"}:
             raise AttributeError(name)
-        if not self.ensure_chart_widgets():
+        if not self.ensure_chart_widget(name):
             raise AttributeError(name)
         return self._chart_widgets[name]
 
@@ -510,40 +618,51 @@ class BacktestResultPanel(QWidget):
     def holding_hist(self):
         return self._chart_widget("holding_hist")
 
+    def ensure_chart_widget(self, name: str) -> bool:
+        """按需建立單一可見圖表元件，並只回放該圖的待繪資料。"""
+        if not self._charts_available or name not in self._chart_tab_names:
+            return False
+        if name not in self._chart_widgets:
+            from ui_qt.widgets.fast_chart_widget import (
+                create_drawdown_curve_widget,
+                create_equity_curve_widget,
+                create_holding_days_histogram_widget,
+                create_trade_return_histogram_widget,
+            )
+
+            factories = {
+                "equity_chart": create_equity_curve_widget,
+                "drawdown_chart": create_drawdown_curve_widget,
+                "return_hist": create_trade_return_histogram_widget,
+                "holding_hist": create_holding_days_histogram_widget,
+            }
+            widget = factories[name]()
+            self._set_backtest_matplotlib_figure_size(widget)
+            placeholder = self._chart_placeholders.pop(name, None)
+            if placeholder is not None:
+                placeholder.hide()
+                self._chart_content_layouts[name].removeWidget(placeholder)
+                placeholder.deleteLater()
+            self._chart_content_layouts[name].addWidget(widget)
+            self._chart_widgets[name] = widget
+            self._chart_widgets_initialized = True
+        self._replay_pending_chart_plot(name)
+        return True
+
     def ensure_chart_widgets(self) -> bool:
-        """在使用者首次開啟圖表頁時建立真實圖表元件並回放待繪結果。"""
+        """開啟圖表頁時預設只建立當前可見子圖；設回退開關時一次建立全部四圖。"""
         if not self._charts_available:
             return False
-        if self._chart_widgets_initialized:
-            self._replay_pending_chart_plots()
+        if self._use_eager_charts():
+            for name in self._chart_tab_names:
+                self.ensure_chart_widget(name)
             return True
+        return self.ensure_chart_widget(self._active_chart_name())
 
-        # 延後載入 QtWebEngine／圖表工廠，避免摘要頁建立圖表 canvas。
-        from ui_qt.widgets.fast_chart_widget import (
-            create_drawdown_curve_widget,
-            create_equity_curve_widget,
-            create_holding_days_histogram_widget,
-            create_trade_return_histogram_widget,
-        )
-
-        factories = {
-            "equity_chart": create_equity_curve_widget,
-            "drawdown_chart": create_drawdown_curve_widget,
-            "return_hist": create_trade_return_histogram_widget,
-            "holding_hist": create_holding_days_histogram_widget,
-        }
-        created = {name: factory() for name, factory in factories.items()}
-        for name, widget in created.items():
-            self._set_backtest_matplotlib_figure_size(widget)
-            placeholder = self._chart_placeholders.pop(name)
-            placeholder.hide()
-            self._chart_content_layouts[name].removeWidget(placeholder)
-            placeholder.deleteLater()
-            self._chart_content_layouts[name].addWidget(widget)
-        self._chart_widgets.update(created)
-        self._chart_widgets_initialized = True
-        self._replay_pending_chart_plots()
-        return True
+    def _on_chart_subtab_changed(self, index: int) -> None:
+        if 0 <= index < len(self._chart_tab_names):
+            if self.result_tab_key(self.result_tabs.currentIndex()) == "charts":
+                self.ensure_chart_widget(self._chart_tab_names[index])
 
     @classmethod
     def _set_backtest_matplotlib_figure_size(cls, widget: QWidget) -> bool:
@@ -559,40 +678,80 @@ class BacktestResultPanel(QWidget):
         update_geometry()
         return True
 
-    def _replay_pending_chart_plots(self) -> None:
-        for name, (args, kwargs) in tuple(self._pending_chart_plots.items()):
-            try:
-                self._chart_widgets[name].show()
-                self._chart_widgets[name].plot(*args, **kwargs)
-            except Exception:
-                logger.exception(
-                    "Could not render %s chart; retaining pending plot for retry.",
-                    name,
-                )
-                error_label = self._chart_error_labels[name]
-                error_label.setText("此圖表未能繪製；重新切換分頁可重試。")
-                error_label.setVisible(True)
-                continue
+    def _replay_pending_chart_plot(self, name: str) -> None:
+        entry = self._pending_chart_plots.get(name)
+        if entry is None or name not in self._chart_widgets:
+            return
+        if len(entry) == 3:
+            args, kwargs, fp = entry
+        else:
+            args, kwargs = entry
+            fp = self._chart_payload_fingerprint(args, kwargs)
+        if (
+            self._rendered_chart_fingerprints.get(name) == fp
+            and not self._chart_error_labels[name].isVisible()
+        ):
             self._pending_chart_plots.pop(name, None)
-            error_label = self._chart_error_labels[name]
-            error_label.clear()
-            error_label.setVisible(False)
-
-    def queue_chart_plot(self, name: str, *args, **kwargs) -> None:
-        """保留尚未顯示的回測圖表結果，首次開頁時再交給真圖表。"""
-        if name not in {"equity_chart", "drawdown_chart", "return_hist", "holding_hist"}:
-            raise KeyError(name)
-        if self._chart_widgets_initialized:
+            self._chart_widgets[name].show()
+            return
+        try:
             self._chart_widgets[name].show()
             self._chart_widgets[name].plot(*args, **kwargs)
+        except Exception:
+            logger.exception(
+                "Could not render %s chart; retaining pending plot for retry.",
+                name,
+            )
+            error_label = self._chart_error_labels[name]
+            error_label.setText("此圖表未能繪製；重新切換分頁可重試。")
+            error_label.setVisible(True)
+            return
+        self._rendered_chart_fingerprints[name] = fp
+        self._pending_chart_plots.pop(name, None)
+        error_label = self._chart_error_labels[name]
+        error_label.clear()
+        error_label.setVisible(False)
+
+    def _replay_pending_chart_plots(self) -> None:
+        for name in tuple(self._pending_chart_plots.keys()):
+            if name in self._chart_widgets:
+                self._replay_pending_chart_plot(name)
+
+    def queue_chart_plot(self, name: str, *args, **kwargs) -> None:
+        """保留尚未顯示或隱藏中的回測圖表結果，同資料版本免重繪，可見時即時繪製。"""
+        if name not in {"equity_chart", "drawdown_chart", "return_hist", "holding_hist"}:
+            raise KeyError(name)
+        fp = self._chart_payload_fingerprint(args, kwargs)
+        if (
+            name in self._chart_widgets
+            and self._rendered_chart_fingerprints.get(name) == fp
+            and name not in self._pending_chart_plots
+            and not self._chart_error_labels[name].isVisible()
+        ):
+            return
+        eager = self._use_eager_charts()
+        if eager and self._chart_widgets_initialized and name in self._chart_widgets:
+            self._chart_widgets[name].show()
+            self._chart_widgets[name].plot(*args, **kwargs)
+            self._rendered_chart_fingerprints[name] = fp
+            self._pending_chart_plots.pop(name, None)
             self._chart_error_labels[name].clear()
             self._chart_error_labels[name].hide()
             return
-        self._pending_chart_plots[name] = deepcopy((args, kwargs))
+        if not eager and name in self._chart_widgets and self._is_chart_slot_visible(name):
+            self._chart_widgets[name].show()
+            self._chart_widgets[name].plot(*args, **kwargs)
+            self._rendered_chart_fingerprints[name] = fp
+            self._pending_chart_plots.pop(name, None)
+            self._chart_error_labels[name].clear()
+            self._chart_error_labels[name].hide()
+            return
+        self._pending_chart_plots[name] = (deepcopy(args), deepcopy(kwargs), fp)
 
     def invalidate_current_chart_result(self, message: str) -> None:
         """新執行／失敗時不沿用上筆圖表；保存的歷史原件不變。"""
         self._pending_chart_plots.clear()
+        self._rendered_chart_fingerprints.clear()
         for widget in self._chart_widgets.values():
             widget.hide()
         for label in self._chart_error_labels.values():
@@ -602,7 +761,7 @@ class BacktestResultPanel(QWidget):
     def _portfolio_chart_widget(self, name: str):
         if name not in {"portfolio_equity_chart", "portfolio_drawdown_chart"}:
             raise AttributeError(name)
-        if not self.ensure_portfolio_chart_widgets():
+        if not self.ensure_portfolio_chart_widget(name):
             raise AttributeError(name)
         return self._portfolio_chart_widgets[name]
 
@@ -614,56 +773,135 @@ class BacktestResultPanel(QWidget):
     def portfolio_drawdown_chart(self):
         return self._portfolio_chart_widget("portfolio_drawdown_chart")
 
-    def ensure_portfolio_chart_widgets(self) -> bool:
-        """在首次進入推薦回放結果頁時建立組合圖表。"""
-        if self._portfolio_chart_widgets_initialized:
-            self._replay_pending_portfolio_chart_plots()
-            return True
+    def ensure_portfolio_chart_widget(self, name: str) -> bool:
+        """按需建立單一推薦回放組合圖表並回放該圖待繪資料。"""
+        if name not in self._portfolio_chart_tab_names:
+            return False
+        if name not in self._portfolio_chart_widgets:
+            from ui_qt.widgets.fast_chart_widget import (
+                create_drawdown_curve_widget,
+                create_equity_curve_widget,
+            )
 
-        from ui_qt.widgets.fast_chart_widget import (
-            create_drawdown_curve_widget,
-            create_equity_curve_widget,
-        )
-
-        created = {
-            "portfolio_equity_chart": create_equity_curve_widget(),
-            "portfolio_drawdown_chart": create_drawdown_curve_widget(),
-        }
-        for name, widget in created.items():
-            placeholder = self._portfolio_chart_placeholders.pop(name)
-            self._portfolio_chart_content_layouts[name].removeWidget(placeholder)
-            placeholder.deleteLater()
+            factories = {
+                "portfolio_equity_chart": create_equity_curve_widget,
+                "portfolio_drawdown_chart": create_drawdown_curve_widget,
+            }
+            widget = factories[name]()
+            placeholder = self._portfolio_chart_placeholders.pop(name, None)
+            if placeholder is not None:
+                self._portfolio_chart_content_layouts[name].removeWidget(placeholder)
+                placeholder.deleteLater()
             self._portfolio_chart_content_layouts[name].addWidget(widget)
-        self._portfolio_chart_widgets.update(created)
-        self._portfolio_chart_widgets_initialized = True
-        self._replay_pending_portfolio_chart_plots()
+            self._portfolio_chart_widgets[name] = widget
+            self._portfolio_chart_widgets_initialized = True
+        self._replay_pending_portfolio_chart_plot(name)
         return True
 
-    def _replay_pending_portfolio_chart_plots(self) -> None:
-        for name, (args, kwargs) in tuple(self._pending_portfolio_chart_plots.items()):
-            try:
-                self._portfolio_chart_widgets[name].plot(*args, **kwargs)
-            except Exception:
-                logger.exception(
-                    "Could not render %s chart; retaining pending plot for retry.",
-                    name,
-                )
-                error_label = self._portfolio_chart_error_labels[name]
-                error_label.setText("此圖表未能繪製；重新切換分頁可重試。")
-                error_label.setVisible(True)
-                continue
+    def ensure_portfolio_chart_widgets(self) -> bool:
+        """進入推薦回放結果頁時預設只建立當前可見組合圖；設回退開關時一次建立雙圖。"""
+        if self._use_eager_charts():
+            for name in self._portfolio_chart_tab_names:
+                self.ensure_portfolio_chart_widget(name)
+            return True
+        return self.ensure_portfolio_chart_widget(self._active_portfolio_chart_name())
+
+    def _on_portfolio_chart_subtab_changed(self, index: int) -> None:
+        if 0 <= index < len(self._portfolio_chart_tab_names):
+            if self.result_tab_key(self.result_tabs.currentIndex()) == "recommendation":
+                self.ensure_portfolio_chart_widget(self._portfolio_chart_tab_names[index])
+
+    def _replay_pending_portfolio_chart_plot(self, name: str) -> None:
+        entry = self._pending_portfolio_chart_plots.get(name)
+        if entry is None or name not in self._portfolio_chart_widgets:
+            return
+        if len(entry) == 3:
+            args, kwargs, fp = entry
+        else:
+            args, kwargs = entry
+            fp = self._chart_payload_fingerprint(args, kwargs)
+        if (
+            self._rendered_portfolio_chart_fingerprints.get(name) == fp
+            and not self._portfolio_chart_error_labels[name].isVisible()
+        ):
             self._pending_portfolio_chart_plots.pop(name, None)
+            return
+        try:
+            self._portfolio_chart_widgets[name].plot(*args, **kwargs)
+        except Exception:
+            logger.exception(
+                "Could not render %s chart; retaining pending plot for retry.",
+                name,
+            )
             error_label = self._portfolio_chart_error_labels[name]
-            error_label.clear()
-            error_label.setVisible(False)
+            error_label.setText("此圖表未能繪製；重新切換分頁可重試。")
+            error_label.setVisible(True)
+            return
+        self._rendered_portfolio_chart_fingerprints[name] = fp
+        self._pending_portfolio_chart_plots.pop(name, None)
+        error_label = self._portfolio_chart_error_labels[name]
+        error_label.clear()
+        error_label.setVisible(False)
+
+    def _replay_pending_portfolio_chart_plots(self) -> None:
+        for name in tuple(self._pending_portfolio_chart_plots.keys()):
+            if name in self._portfolio_chart_widgets:
+                self._replay_pending_portfolio_chart_plot(name)
 
     def queue_portfolio_chart_plot(self, name: str, *args, **kwargs) -> None:
         if name not in {"portfolio_equity_chart", "portfolio_drawdown_chart"}:
             raise KeyError(name)
-        if self._portfolio_chart_widgets_initialized:
-            self._portfolio_chart_widgets[name].plot(*args, **kwargs)
+        fp = self._chart_payload_fingerprint(args, kwargs)
+        if (
+            name in self._portfolio_chart_widgets
+            and self._rendered_portfolio_chart_fingerprints.get(name) == fp
+            and name not in self._pending_portfolio_chart_plots
+            and not self._portfolio_chart_error_labels[name].isVisible()
+        ):
             return
-        self._pending_portfolio_chart_plots[name] = deepcopy((args, kwargs))
+        eager = self._use_eager_charts()
+        if (
+            (eager and self._portfolio_chart_widgets_initialized and name in self._portfolio_chart_widgets)
+            or (not eager and name in self._portfolio_chart_widgets and self._is_portfolio_chart_slot_visible(name))
+        ):
+            self._portfolio_chart_widgets[name].plot(*args, **kwargs)
+            self._rendered_portfolio_chart_fingerprints[name] = fp
+            self._pending_portfolio_chart_plots.pop(name, None)
+            return
+        self._pending_portfolio_chart_plots[name] = (deepcopy(args), deepcopy(kwargs), fp)
+
+    def update_summary_equity_preview(self, equity_series: Any) -> None:
+        """只在摘要分頁可見或強制即時模式時更新權益/回撤預覽，否則保留待顯示時繪製。"""
+        preview = getattr(self, "summary_equity_preview", None)
+        if preview is None:
+            return
+        if self._use_eager_charts() or self.result_tab_key(self.result_tabs.currentIndex()) == "summary":
+            self._summary_equity_dirty = False
+            self._pending_summary_equity_series = None
+            preview.set_equity_series(equity_series)
+        else:
+            self._pending_summary_equity_series = equity_series
+            self._summary_equity_dirty = True
+
+    def update_monthly_heatmap(self, equity_series: Any) -> None:
+        """只在圖表分頁可見或強制即時模式時更新月報酬熱力圖，否則保留待顯示時繪製。"""
+        heatmap = getattr(self, "monthly_heatmap", None)
+        if heatmap is None:
+            return
+        if self._use_eager_charts() or self.result_tab_key(self.result_tabs.currentIndex()) == "charts":
+            self._monthly_heatmap_dirty = False
+            self._pending_monthly_heatmap_series = None
+            heatmap.set_equity_series(equity_series)
+        else:
+            self._pending_monthly_heatmap_series = equity_series
+            self._monthly_heatmap_dirty = True
+
+    def begin_shutdown(self) -> None:
+        """視窗關閉前停止圖表輪詢、清理 WebEngine 頁面與 Matplotlib Figure。"""
+        for widget in (*self._chart_widgets.values(), *self._portfolio_chart_widgets.values()):
+            shutdown_fn = getattr(widget, "begin_shutdown", None)
+            if callable(shutdown_fn):
+                shutdown_fn()
 
     def _setup_ui(self):
         layout = QVBoxLayout(self)
@@ -831,8 +1069,8 @@ class BacktestResultPanel(QWidget):
         # Tab 1: 結果
         result_tab = QWidget()
         result_layout = QVBoxLayout(result_tab)
-        result_layout.setSpacing(10)
-        result_layout.setContentsMargins(5, 5, 5, 5)
+        result_layout.setSpacing(6)
+        result_layout.setContentsMargins(5, 4, 5, 5)
 
         self.result_interpretation_label = QLabel(
             "閱讀順序：淨報酬 → 最大回撤 → 交易筆數 → 成本與資料限制；"
@@ -854,6 +1092,8 @@ class BacktestResultPanel(QWidget):
         summary_group.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Maximum)
         self.summary_group = summary_group
         summary_layout = QVBoxLayout()
+        summary_layout.setContentsMargins(8, 6, 8, 6)
+        summary_layout.setSpacing(5)
         self.return_basic_pair_button = QPushButton("返回兩策略對照")
         self.return_basic_pair_button.setToolTip("回到剛才選取的兩筆原保存 run；不重跑或重選策略。")
         self.return_basic_pair_button.clicked.connect(self._return_to_basic_pair)
@@ -885,7 +1125,10 @@ class BacktestResultPanel(QWidget):
         self.summary_text.setFont(QFont("Consolas", 9))
         summary_layout.addWidget(self.summary_text)
         self.summary_text.textChanged.connect(
-            lambda: self.summary_text.setVisible(bool(self.summary_text.toPlainText().strip()))
+            lambda: (
+                self.summary_text.setVisible(bool(self.summary_text.toPlainText().strip())),
+                self._sync_unexecuted_guide_visibility(),
+            )
         )
         self.summary_text.hide()
         
@@ -933,6 +1176,39 @@ class BacktestResultPanel(QWidget):
         trades_layout.addWidget(self.trades_table)
         trades_group.setLayout(trades_layout)
         result_layout.addWidget(trades_group)
+
+        self.unexecuted_guide_card = QFrame(result_tab)
+        self.unexecuted_guide_card.setObjectName("backtestUnexecutedGuideCard")
+        self.unexecuted_guide_card.setSizePolicy(
+            QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Maximum
+        )
+        self.unexecuted_guide_card.setStyleSheet(
+            f"QFrame#backtestUnexecutedGuideCard {{ background: {MIDNIGHT_ANALYST.surface_2}; "
+            f"border: 1px solid {MIDNIGHT_ANALYST.border}; "
+            f"border-left: 3px solid {MIDNIGHT_ANALYST.accent}; "
+            f"border-radius: {MIDNIGHT_ANALYST.radius_panel}px; }}"
+        )
+        guide_layout = QVBoxLayout(self.unexecuted_guide_card)
+        guide_layout.setContentsMargins(12, 10, 12, 10)
+        guide_layout.setSpacing(4)
+        guide_title = QLabel("準備就緒｜尚未執行本輪回測", self.unexecuted_guide_card)
+        guide_title.setStyleSheet(
+            f"color: {MIDNIGHT_ANALYST.text_primary}; font-size: 12px; font-weight: 700; border: none;"
+        )
+        self.unexecuted_guide_body = QLabel(
+            "1. 在左側確認實驗模式、股票代號／清單、日期區間與策略。\n"
+            "2. 點擊上方執行按鈕開始回測，或按「找已保存結果」開啟歷史 run。\n"
+            "3. 執行後此處將顯示原總報酬、最大回撤、權益曲線與交易明細（不與最新設定混讀）。",
+            self.unexecuted_guide_card,
+        )
+        self.unexecuted_guide_body.setWordWrap(True)
+        self.unexecuted_guide_body.setStyleSheet(
+            f"color: {MIDNIGHT_ANALYST.text_secondary}; font-size: 11px; border: none;"
+        )
+        guide_layout.addWidget(guide_title)
+        guide_layout.addWidget(self.unexecuted_guide_body)
+        result_layout.addWidget(self.unexecuted_guide_card)
+
         result_layout.addStretch(1)
         
         self._register_result_tab("summary", result_tab, "實驗摘要")
@@ -986,6 +1262,7 @@ class BacktestResultPanel(QWidget):
             chart_layout.addLayout(chart_history_row)
             
             chart_tabs = QTabWidget()
+            self.chart_tabs = chart_tabs
 
             chart_specs = (
                 ("equity_chart", "權益曲線"),
@@ -1010,6 +1287,7 @@ class BacktestResultPanel(QWidget):
                 self._chart_error_labels[name] = error_label
                 chart_tabs.addTab(chart_page, title)
             
+            chart_tabs.currentChanged.connect(self._on_chart_subtab_changed)
             chart_layout.addWidget(chart_tabs)
             self.monthly_heatmap = MonthlyReturnHeatmapWidget(chart_tab)
             chart_layout.addWidget(self.monthly_heatmap)
@@ -1261,6 +1539,7 @@ class BacktestResultPanel(QWidget):
             self.portfolio_chart_tabs.addTab(chart_page, title)
             chart_page_layout.addWidget(placeholder)
             chart_page_layout.addWidget(error_label)
+        self.portfolio_chart_tabs.currentChanged.connect(self._on_portfolio_chart_subtab_changed)
         chart_layout.addWidget(self.portfolio_chart_tabs)
         self.portfolio_detail_tabs.addTab(chart_container, "圖表")
         
@@ -1318,10 +1597,21 @@ class BacktestResultPanel(QWidget):
         toggle = getattr(self, "chart_context_toggle_btn", None)
         if toggle is None:
             return
-        in_charts = self.result_tab_key(index) == "charts"
+        tab_key = self.result_tab_key(index)
+        if tab_key == "summary" and self._summary_equity_dirty and hasattr(self, "summary_equity_preview"):
+            self._summary_equity_dirty = False
+            pending_summary = self._pending_summary_equity_series
+            self._pending_summary_equity_series = None
+            self.summary_equity_preview.set_equity_series(pending_summary)
+        in_charts = tab_key == "charts"
         toggle.setVisible(in_charts and getattr(self, "_strategy_lab_section", None) != "performance")
         if in_charts:
             self._set_chart_context_expanded(False)
+            if self._monthly_heatmap_dirty and hasattr(self, "monthly_heatmap"):
+                self._monthly_heatmap_dirty = False
+                pending_heatmap = self._pending_monthly_heatmap_series
+                self._pending_monthly_heatmap_series = None
+                self.monthly_heatmap.set_equity_series(pending_heatmap)
             self.ensure_chart_widgets()
             return
 

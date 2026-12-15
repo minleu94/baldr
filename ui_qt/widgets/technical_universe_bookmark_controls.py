@@ -117,12 +117,13 @@ def _list_full_n_bookmarks(
     service: WatchlistService,
     watchlist_id: str,
     *,
+    snapshot_rows: list[dict[str, Any]] | None = None,
     cancel_callback: Callable[[], bool] | None = None,
 ) -> tuple[_BookmarkListEntry, ...]:
     """只讀取 WatchlistService 的公開列，不重開研究或建立來源。"""
 
     _check_cancel(cancel_callback)
-    rows = service.get_stocks(watchlist_id)
+    rows = service.get_stocks(watchlist_id) if snapshot_rows is None else snapshot_rows
     if not isinstance(rows, list):
         raise DailyMarketTechnicalUniverseV4BookmarkError(
             "technical_universe_v4_bookmark_watchlist_rows_invalid"
@@ -234,7 +235,7 @@ class DailyMarketTechnicalUniverseV4BookmarkControls(QWidget):
         self.status_label.setText("已切換組別；正在重新核對收藏。")
         self._refresh_controls()
 
-    def refresh_bookmarks(self) -> None:
+    def refresh_bookmarks(self, *, snapshot_rows: list[dict[str, Any]] | None = None) -> None:
         """背景讀取公開觀察清單列並更新完整母體收藏選項。"""
 
         if self._closing:
@@ -252,10 +253,12 @@ class DailyMarketTechnicalUniverseV4BookmarkControls(QWidget):
                 )
             return
         self._refresh_pending = False
+        options = {"snapshot_rows": snapshot_rows} if snapshot_rows is not None else {}
         worker = TaskWorker(
             _list_full_n_bookmarks,
             self.watchlist_service,
             self.watchlist_id,
+            **options,
         )
         self._start_worker(worker, "list")
         self.status_label.setText("正在背景讀取已保存的完整母體研究收藏…")

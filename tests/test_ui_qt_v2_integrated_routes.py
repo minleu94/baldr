@@ -303,7 +303,33 @@ def test_mainwindow_timeline_and_empty_comparison_routes(tmp_path, monkeypatch):
         app.processEvents()
         assert shell.route_id == "backtests"
         assert window.workspace_stack.currentWidget() is window.workspace_widgets["backtest"]
+        for collapsed in (True, False):
+            window.backtest_view._set_config_panel_collapsed(collapsed)
+            shell.activate_route("performance")
+            assert window.backtest_view.config_pane.isHidden()
+            shell.activate_route("backtests")
+            app.processEvents()
+            assert window.backtest_view._config_panel_collapsed is collapsed
+            assert window.backtest_view.config_pane.isHidden() is collapsed
         assert executions == []
+
+        portfolio = window.portfolio_view
+        manual_reads = []
+        original_read = portfolio._start_refresh_worker
+
+        def count_manual_read():
+            manual_reads.append(shell.route_id)
+            original_read()
+
+        monkeypatch.setattr(portfolio, "_start_refresh_worker", count_manual_read)
+        shell.activate_route("paper")
+        app.processEvents()
+        assert portfolio._visible_secondary_tab == "paper"
+        assert not manual_reads
+        shell.activate_route("positions")
+        app.processEvents()
+        assert manual_reads == ["positions"]
+        assert portfolio.manual_account_panel.isVisible()
 
         shell.set_detail_origin("journal")
         report_view = window.stock_research_workspace.report_view

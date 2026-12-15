@@ -4,6 +4,7 @@ from PySide6.QtCore import QAbstractTableModel, QModelIndex, Qt
 
 from app_module.forward_performance_dashboard_service import format_bp_as_percent
 from app_module.signal_decay_dashboard_dtos import SignalDecayDashboardRow
+from ui_qt.theme.formatters import format_thousands
 
 
 BP_COLUMNS = {
@@ -100,6 +101,8 @@ class SignalDecayTableModel(QAbstractTableModel):
     def _display_value(self, field_name: str, value) -> str:
         if value is None:
             return "無資料"
+        if field_name in {"sample_size_short", "sample_size_long"} and isinstance(value, int) and not isinstance(value, bool):
+            return format_thousands(value, decimals=0, missing="無資料")
         if field_name in BP_COLUMNS:
             return format_bp_as_percent(value)
         if isinstance(value, tuple):

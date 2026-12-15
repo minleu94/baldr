@@ -495,6 +495,33 @@ class _FastCanvasChartWidget(QWidget):
         self._cancel_canvas_readiness()
         super().closeEvent(event)
 
+    def begin_shutdown(self) -> None:
+        """視窗或主應用關閉時停止輪詢與 WebEngine 頁面並釋放資源。"""
+        self._widget_closed = True
+        self._callback_guard["alive"] = False
+        self._load_sequence += 1
+        self._webengine_generation += 1
+        self._webengine_loading = False
+        self._queued_payload = None
+        self._cancel_canvas_readiness()
+        web_view = self.web_view
+        if web_view is not None:
+            self.web_view = None
+            try:
+                web_view.stop()
+            except RuntimeError:
+                pass
+            try:
+                page = web_view.page()
+            except RuntimeError:
+                page = None
+            if page is not None:
+                try:
+                    page.deleteLater()
+                except RuntimeError:
+                    pass
+            web_view.deleteLater()
+
     def _update_numeric_alternative(self, payload: dict) -> None:
         self.numeric_text.setText(_numeric_alternative_text(payload))
 

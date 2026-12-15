@@ -3,12 +3,12 @@
 用於執行長時間運行的任務（推薦、回測、更新資料等）
 """
 
-from PySide6.QtCore import QThread, Signal
+from PySide6.QtCore import QObject, QThread, Qt, Signal, Slot
 from typing import Callable, Any, Dict, Optional
 import inspect
 import threading
 import traceback
-from weakref import WeakSet
+from weakref import WeakSet, ref
 from app_module.exceptions import BacktestCancelledError
 from app_module.task_cancellation import (
     _event_methods_are_original,
@@ -16,12 +16,12 @@ from app_module.task_cancellation import (
 )
 
 
-_MANAGED_TASK_WORKERS: WeakSet[QThread] = WeakSet()
+_MANAGED_TASK_WORKERS: WeakSet["_ManagedTaskThread"] = WeakSet()
 # A QThread wrapper must stay strongly referenced until Qt has emitted the
 # native ``QThread.finished()`` signal.  The task result signal below is
 # emitted from ``run()`` before the native thread has necessarily returned;
 # views must not be able to drop the last Python reference in that window.
-_LIVE_TASK_WORKERS: set[QThread] = set()
+_LIVE_TASK_WORKERS: set["_ManagedTaskThread"] = set()
 
 
 def _supports_cancel_callback(task_function: Callable[..., Any]) -> str | None:
@@ -184,33 +184,64 @@ def _has_explicit_cancel_outcome(result: Any) -> bool:
     return isinstance(value, bool)
 
 
-class _ManagedTaskThread(QThread):
-    """Keep QThread lifetime separate from the task-result signal lifecycle.
+class _TaskInvocation(QObject):
+    """只在子執行緒事件迴圈開始後執行工作，結束前將物件交還建立端。"""
 
-    ``TaskWorker`` historically exposes ``finished(object)`` for task results,
-    which shadows QThread's native ``finished()`` signal.  The alias is
-    declared on this intermediate class so it still binds to the base Qt
-    signal.  Cleanup requested while the task-result callback is running is
-    deferred until native thread completion; this prevents deleting a running
-    QThread wrapper during queued UI cleanup.
-    """
+    def __init__(self, owner: "_ManagedTaskThread") -> None:
+        super().__init__()
+        self._owner = ref(owner)
 
-    native_thread_finished = QThread.finished
+    @Slot()
+    def execute(self) -> None:
+        owner = self._owner()
+        try:
+            if owner is not None:
+                owner.run()
+        finally:
+            if owner is not None:
+                self.moveToThread(owner.thread())
+            QThread.currentThread().quit()
+
+
+class _ManagedTaskThread(QObject):
+    """將業務訊號與原生執行緒分開，避免在 QThread 子類遮蔽 started/finished。"""
+
+    native_thread_finished = Signal()
 
     def __init__(self) -> None:
         super().__init__()
+        self._thread = QThread(self)
+        self._invocation = _TaskInvocation(self)
+        self._thread.started.connect(self._invocation.execute, Qt.ConnectionType.QueuedConnection)
         self._delete_later_requested = False
         _MANAGED_TASK_WORKERS.add(self)
         self.native_thread_finished.connect(self._on_native_thread_finished)
+        # 保留 sender() 為外層 worker，讓自選與題材頁依身分清除舊參照。
+        self._thread.finished.connect(self.native_thread_finished, Qt.ConnectionType.QueuedConnection)
+
+    def run(self) -> None:
+        raise NotImplementedError
+
+    def isRunning(self) -> bool:
+        return self._thread.isRunning()
+
+    def isFinished(self) -> bool:
+        return self._thread.isFinished()
+
+    def wait(self, msecs: int | None = None) -> bool:
+        return self._thread.wait() if msecs is None else self._thread.wait(msecs)
 
     def start(self, priority: Any = QThread.InheritPriority) -> None:
+        if self.isRunning():
+            return
         # QThread 在 native run 完成後可以再次 start；finished cleanup 會
         # 將 wrapper 從 managed registry 移除，因此每次真正啟動前都要恢復
         # 登記，讓 shutdown probe 不會漏掉重用中的 worker。
         _MANAGED_TASK_WORKERS.add(self)
         _LIVE_TASK_WORKERS.add(self)
         try:
-            super().start(priority)
+            self._invocation.moveToThread(self._thread)
+            self._thread.start(priority)
         except BaseException:
             _LIVE_TASK_WORKERS.discard(self)
             _MANAGED_TASK_WORKERS.discard(self)
@@ -235,7 +266,12 @@ class _ManagedTaskThread(QThread):
         _MANAGED_TASK_WORKERS.discard(self)
         super().deleteLater()
 
+    # 在類別建立時就註冊原生完成槽，避免每次建立 worker 時動態擴充 Qt meta-object。
+    @Slot()
     def _on_native_thread_finished(self) -> None:
+        # 前一次 finished 可能在同一物件重新啟動後才送達。
+        if self.isRunning():
+            return
         # Native finished 代表 wrapper 不應再被全域 shutdown probe 查詢；
         # 留在 weak set 會讓稍後的 closeEvent 對已結束的 PySide QThread
         # 再次呼叫 isRunning()，部分 offscreen teardown 會因此卡住。
@@ -251,10 +287,10 @@ class _ManagedTaskThread(QThread):
         _LIVE_TASK_WORKERS.discard(self)
 
 
-def running_task_workers() -> tuple[QThread, ...]:
+def running_task_workers() -> tuple[_ManagedTaskThread, ...]:
     """傳回仍在執行的受管背景工作，供根視窗安全關閉協調。"""
 
-    running: list[QThread] = []
+    running: list[_ManagedTaskThread] = []
     for worker in tuple(_MANAGED_TASK_WORKERS):
         try:
             is_running = worker.isRunning()
@@ -270,7 +306,7 @@ def running_task_workers() -> tuple[QThread, ...]:
     return tuple(running)
 
 
-def request_cooperative_task_worker_shutdown() -> tuple[QThread, ...]:
+def request_cooperative_task_worker_shutdown() -> tuple[_ManagedTaskThread, ...]:
     """送出非阻塞合作式取消，回傳仍未安全結束的工作。
 
     此函式刻意不呼叫 ``terminate()`` 或 ``wait()``。呼叫端若仍有回傳

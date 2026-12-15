@@ -395,6 +395,65 @@ def test_exact_advice_history_search_refreshes_an_unlimited_stale_list():
     view.close()
 
 
+def test_clear_exact_query_restores_unlimited_list_and_empty_action_resets_source():
+    app = _app()
+    saved = _entry("decision", "one", "保存", result_id="rec_one")
+    other = _entry("theme", "two", "觀察")
+    reader = _Reader(ResearchTimelineReadResult((saved, other)),
+                     search_results={"rec_one": ResearchTimelineReadResult((saved,))})
+    view = ResearchTimelineView(reader)
+    _wait(app, lambda: _timeline_idle(view))
+    assert view.search_result_id("rec_one")
+    _wait(app, lambda: _timeline_idle(view) and view._entries == (saved,))
+    view.stock_filter.clear()
+    _wait(app, lambda: _timeline_idle(view) and view._entries == (saved, other))
+    assert reader.search_queries[-1] == ""
+    view.stock_filter.setText("9999")
+    assert view.empty_state_card.action_button.text() == "清除篩選"
+    view.empty_state_card.action_button.click()
+    _wait(app, lambda: _timeline_idle(view))
+    assert view.source_filter.currentData() == "all"
+    assert view.entries_table.rowCount() == 2
+    view.close()
+
+
+def test_queued_reads_keep_latest_generation_and_ignore_closed_view(monkeypatch):
+    from PySide6.QtCore import QThread
+
+    application = _app()
+    stale = _entry("theme", "stale", "舊紀錄")
+    current = _entry("report", "current", "最新紀錄")
+    reader = _Reader(ResearchTimelineReadResult((stale,)))
+    view = ResearchTimelineView(reader, auto_refresh=False)
+    received = []
+    original = view._receive
+
+    def record(generation, result):
+        received.append((generation, QThread.currentThread()))
+        original(generation, result)
+
+    monkeypatch.setattr(view, "_receive", record)
+    # Finish the read but hold back delivery until another generation is queued.
+    view.refresh()
+    assert view._active_worker.wait(3000)
+    reader.result = ResearchTimelineReadResult((current,))
+    view.refresh()
+    assert view._active_worker.wait(3000)
+    assert received == []
+    _wait(application, lambda: not view._workers)
+    assert received == [(1, application.thread()), (2, application.thread())]
+    assert view._entries == (current,)
+
+    reader.result = ResearchTimelineReadResult((stale,))
+    view.refresh()
+    assert view._active_worker.wait(3000)
+    assert view.request_close()
+    _wait(application, lambda: not view._workers)
+    assert view._entries == (current,)
+    assert view._active_worker is None
+    view.close()
+
+
 def test_late_generation_cannot_replace_newer_timeline_result():
     application = _app()
     current = _entry("theme", "current", "目前原文")

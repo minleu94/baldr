@@ -5,6 +5,10 @@ from PySide6.QtCore import QAbstractTableModel, QModelIndex, Qt
 from app_module.forward_performance_dashboard_dtos import ForwardPerformanceDashboardRow
 from ui_qt.forward_performance_warning_labels import format_forward_warning_counts
 from app_module.forward_performance_dashboard_service import format_bp_as_percent
+from ui_qt.theme.formatters import format_thousands
+
+
+_INT_COUNT_COLUMNS = {"window_days", "sample_size", "pending_count", "missing_count"}
 
 
 BP_COLUMNS = {
@@ -74,7 +78,7 @@ class ForwardPerformanceTableModel(QAbstractTableModel):
         value = getattr(self._rows[index.row()], field_name)
         if role == Qt.DisplayRole:
             return self._display_value(field_name, value)
-        if role == Qt.TextAlignmentRole and field_name not in {"group_key", "summary_status", "quality_counts", "warning_counts"}:
+        if role == Qt.TextAlignmentRole and field_name in BP_COLUMNS | _INT_COUNT_COLUMNS:
             return Qt.AlignRight | Qt.AlignVCenter
         return None
 
@@ -104,6 +108,8 @@ class ForwardPerformanceTableModel(QAbstractTableModel):
             return "無資料"
         if field_name in BP_COLUMNS:
             return format_bp_as_percent(value)
+        if field_name in _INT_COUNT_COLUMNS and isinstance(value, int) and not isinstance(value, bool):
+            return format_thousands(value, decimals=0, missing="無資料")
         if isinstance(value, dict):
             if field_name == "warning_counts":
                 return format_forward_warning_counts(value)

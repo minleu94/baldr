@@ -379,8 +379,11 @@ class DecisionDeskView(QWidget):
             self._sync_industry_strength_chart_height(target_width=width)
             return
         cards = tuple(self._industry_strength_row_widgets.values())
+        for card in cards:
+            self.industry_strength_card_grid.removeWidget(card)
         while self.industry_strength_card_grid.count():
-            self.industry_strength_card_grid.takeAt(0)
+            item = self.industry_strength_card_grid.takeAt(0)
+            del item
         for column in range(3):
             self.industry_strength_card_grid.setColumnStretch(
                 column, 1 if column < columns else 0
@@ -398,16 +401,19 @@ class DecisionDeskView(QWidget):
         columns = 2 if width >= 760 else 1
         if columns == getattr(self, "_market_focus_columns", 0):
             return
+        for card in self.market_focus_cards:
+            self.market_focus_grid.removeWidget(card)
         while self.market_focus_grid.count():
-            self.market_focus_grid.takeAt(0)
+            item = self.market_focus_grid.takeAt(0)
+            del item
         for index, card in enumerate(self.market_focus_cards):
             self.market_focus_grid.addWidget(card, index // columns, index % columns)
         self._market_focus_columns = columns
 
     def _setup_ui(self):
         layout = QVBoxLayout(self)
-        layout.setSpacing(6)
-        layout.setContentsMargins(12, 12, 12, 12)
+        layout.setSpacing(4)
+        layout.setContentsMargins(10, 12, 10, 12)
 
         scroll_area = QScrollArea()
         scroll_area.setObjectName("decisionDeskMainScrollArea")
@@ -418,7 +424,7 @@ class DecisionDeskView(QWidget):
         scroll_area.setFrameShape(QScrollArea.NoFrame)
         scroll_content = QWidget()
         content_layout = QGridLayout(scroll_content)
-        content_layout.setSpacing(6)
+        content_layout.setSpacing(5)
         content_layout.setContentsMargins(0, 0, 0, 0)
         content_layout.setColumnStretch(0, 7)
         content_layout.setColumnStretch(1, 13)
@@ -531,6 +537,8 @@ class DecisionDeskView(QWidget):
         self.saved_source_panel = info_group
         self.saved_source_panel.setObjectName("decisionDeskSavedSourcePanel")
         info_layout = info_group.layout
+        info_layout.setContentsMargins(10, 6, 10, 6)
+        info_layout.setSpacing(4)
         status_layout = QHBoxLayout()
         status_layout.addWidget(self.overall_status_label, 1)
         metric_layout = QHBoxLayout()
@@ -624,10 +632,13 @@ class DecisionDeskView(QWidget):
         self.action_note_label.setStyleSheet(f"color: {MIDNIGHT_ANALYST.text_muted}; font-size: 9pt;")
         conclusion_group = SectionPanel("市場結論")
         conclusion_group.setObjectName("decisionDeskConclusionPanel")
-        if conclusion_group.layout.count() > 0:
-            header_lbl = conclusion_group.layout.itemAt(0).widget()
-            if header_lbl is not None:
+        # 直接依子元件角色隱藏 SectionPanel 標題，避免呼叫 itemAt(0) 註冊 QWidgetItem wrapper。
+        for header_lbl in conclusion_group.findChildren(
+            QLabel, options=Qt.FindChildOption.FindDirectChildrenOnly
+        ):
+            if header_lbl.property("role") == "section-title":
                 header_lbl.hide()
+                break
         conclusion_group.layout.setContentsMargins(10, 6, 10, 6)
         conclusion_group.layout.setSpacing(4)
         self.conclusion_group = conclusion_group
@@ -671,10 +682,12 @@ class DecisionDeskView(QWidget):
         self.industry_focus_buttons: list[QPushButton] = []
         self.stock_focus_buttons: list[QPushButton] = []
         focus_group = _FocusGridPanel("產業與個股焦點")
+        focus_group.layout.setContentsMargins(10, 7, 10, 7)
+        focus_group.layout.setSpacing(5)
         self.market_focus_panel = focus_group
         self.market_focus_grid = QGridLayout()
         self.market_focus_grid.setContentsMargins(0, 0, 0, 0)
-        self.market_focus_grid.setSpacing(8)
+        self.market_focus_grid.setSpacing(6)
         self.market_focus_cards: list[QFrame] = []
         self._sector_focus_extra_widgets: list[QWidget] = []
         self._sector_focus_extra_layouts: list[QVBoxLayout] = []
@@ -689,7 +702,7 @@ class DecisionDeskView(QWidget):
             label.setWordWrap(True)
             label.setTextFormat(Qt.TextFormat.RichText)
             label.setAlignment(Qt.AlignTop | Qt.AlignLeft)
-            label.setStyleSheet(f"color: {MIDNIGHT_ANALYST.text_primary}; font-size: 10.5pt; border: none;")
+            label.setStyleSheet(f"color: {MIDNIGHT_ANALYST.text_primary}; font-size: 10pt; border: none;")
             card = QFrame()
             card.setObjectName("decisionDeskMarketFocusCard")
             card.setStyleSheet(
@@ -698,17 +711,16 @@ class DecisionDeskView(QWidget):
                 f"border-left: 4px solid {border_accent}; border-radius: 8px; }}"
             )
             card_layout = QVBoxLayout(card)
-            card_layout.setContentsMargins(12, 10, 12, 10)
-            card_layout.setSpacing(6)
+            card_layout.setContentsMargins(10, 6, 10, 6)
+            card_layout.setSpacing(4)
             card_layout.addWidget(label)
             extra_box = QWidget(card)
             extra_box.setStyleSheet("background: transparent; border: none;")
             extra_layout = QVBoxLayout(extra_box)
             extra_layout.setContentsMargins(0, 0, 0, 0)
-            extra_layout.setSpacing(6)
+            extra_layout.setSpacing(4)
             extra_box.hide()
             card_layout.addWidget(extra_box)
-            card_layout.addStretch(1)
             self._sector_focus_extra_widgets.append(extra_box)
             self._sector_focus_extra_layouts.append(extra_layout)
             self.market_focus_cards.append(card)
@@ -768,7 +780,7 @@ class DecisionDeskView(QWidget):
         self.market_focus_actions = QWidget()
         self.market_focus_actions.setObjectName("decisionDeskFocusActions")
         market_focus_actions_layout = QHBoxLayout(self.market_focus_actions)
-        market_focus_actions_layout.setContentsMargins(0, 2, 0, 0)
+        market_focus_actions_layout.setContentsMargins(0, 0, 0, 0)
         market_focus_actions_layout.setSpacing(8)
         market_focus_actions_layout.addWidget(self.stock_focus_research_button)
 
@@ -801,7 +813,7 @@ class DecisionDeskView(QWidget):
         focus_group.layout.addWidget(self.stock_focus_button_container, 2, 1, 1, 1)
         focus_group.layout.addWidget(self.focus_details_collapsible, 3, 0, 1, 2)
         focus_group.layout.addWidget(self.market_focus_actions, 4, 0, 1, 2)
-        focus_group.layout.setRowStretch(2, 1)
+        self.focus_details_collapsible.hide()
         advanced_layout = self.advanced_market_panel.content_layout
 
         self.presentation_contract_label = QLabel("尚未載入共用呈現契約。")
@@ -1054,18 +1066,18 @@ class DecisionDeskView(QWidget):
             f"border: 1px solid #92400e; border-radius: {MIDNIGHT_ANALYST.radius_panel}px; }}"
         )
         callout_layout = QHBoxLayout(self.industry_strength_empty_callout)
-        callout_layout.setContentsMargins(14, 14, 14, 14)
-        callout_layout.setSpacing(14)
+        callout_layout.setContentsMargins(10, 8, 10, 8)
+        callout_layout.setSpacing(10)
         callout_icon = QLabel("資料\n缺件")
         callout_icon.setAlignment(Qt.AlignCenter)
-        callout_icon.setFixedSize(56, 56)
+        callout_icon.setFixedSize(42, 42)
         callout_icon.setStyleSheet(
             f"background: #1a140c; color: {MIDNIGHT_ANALYST.status_warning}; "
-            f"border: 2px solid {MIDNIGHT_ANALYST.status_warning}; border-radius: 10px; "
-            "font-size: 9.5pt; font-weight: 800;"
+            f"border: 2px solid {MIDNIGHT_ANALYST.status_warning}; border-radius: 8px; "
+            "font-size: 8.5pt; font-weight: 800;"
         )
         callout_text_col = QVBoxLayout()
-        callout_text_col.setSpacing(6)
+        callout_text_col.setSpacing(4)
         callout_title = QLabel("資料缺件，原因待查")
         callout_title.setStyleSheet(
             f"color: {MIDNIGHT_ANALYST.status_warning}; font-size: 11.5pt; font-weight: 800; border: none;"
@@ -1239,8 +1251,10 @@ class DecisionDeskView(QWidget):
     def _clear_market_breadth_bar(self) -> None:
         while self.market_breadth_bar_layout.count():
             item = self.market_breadth_bar_layout.takeAt(0)
-            widget = item.widget()
+            widget = item.widget() if item is not None else None
+            del item
             if widget is not None:
+                widget.hide()
                 widget.setParent(None)
                 widget.deleteLater()
         self.market_breadth_bar.hide()
@@ -1248,6 +1262,8 @@ class DecisionDeskView(QWidget):
         self.market_breadth_legend.hide()
         self.market_breadth_caption.clear()
         self.market_breadth_caption.hide()
+        if hasattr(self, "breadth_visual_container"):
+            self.breadth_visual_container.hide()
         if hasattr(self, "market_breadth_donut"):
             self.market_breadth_donut.set_counts(None, None, None)
         if hasattr(self, "breadth_breakdown_counts"):
@@ -1293,6 +1309,8 @@ class DecisionDeskView(QWidget):
                 segment.setFixedWidth(0)
             self.market_breadth_bar_layout.addWidget(segment, count)
 
+        if hasattr(self, "breadth_visual_container"):
+            self.breadth_visual_container.show()
         if hasattr(self, "market_breadth_donut"):
             self.market_breadth_donut.set_counts(
                 counts[0], counts[1], counts[2], quality=str(quality)
@@ -1417,6 +1435,7 @@ class DecisionDeskView(QWidget):
         self._set_industry_focus_buttons(None, self.as_of_date)
         self.presentation_contract_label.setText("尚未載入共用呈現契約。")
         self._set_stock_focus_buttons(())
+        self._sync_focus_details_visibility()
         self._render_market_data_visibility(None)
         for status_label, badge in self._status_badges.items():
             status_label.setText("尚未載入")
@@ -1733,6 +1752,7 @@ class DecisionDeskView(QWidget):
         self._render_saved_recommendation(snapshot.recommendations)
         self._render_answer_first_dashboard(snapshot)
         self._set_industry_focus_buttons(snapshot.sector_rotation, snapshot.as_of_date)
+        self._sync_focus_details_visibility()
         self.market_breadth_row.show()
         self._reflow_industry_strength_cards()
         self._render_industry_strength_chart(snapshot.sector_rotation, snapshot.as_of_date)
@@ -2868,8 +2888,18 @@ class DecisionDeskView(QWidget):
         for button_layout in (self.stock_focus_button_layout, self.stock_focus_flow_layout):
             while button_layout.count():
                 item = button_layout.takeAt(0)
+                if item is None:
+                    continue
+                sub_layout = item.layout()
                 widget = item.widget()
-                if widget is not None and widget is not self.stock_focus_empty_label:
+                del item
+                if sub_layout is not None:
+                    self._clear_layout_widgets(sub_layout)
+                    sub_layout.setParent(None)
+                    sub_layout.deleteLater()
+                elif widget is not None and widget is not self.stock_focus_empty_label:
+                    widget.hide()
+                    widget.setParent(None)
                     widget.deleteLater()
         if self.stock_focus_button_layout.indexOf(self.stock_focus_empty_label) < 0:
             self.stock_focus_button_layout.addWidget(self.stock_focus_empty_label, 0, 0)
@@ -3017,11 +3047,7 @@ class DecisionDeskView(QWidget):
             self.stock_focus_research_button.setEnabled(True)
 
     def _set_industry_focus_buttons(self, rotation, as_of_date: date) -> None:
-        while self.industry_focus_button_layout.count():
-            item = self.industry_focus_button_layout.takeAt(0)
-            widget = item.widget()
-            if widget is not None:
-                widget.deleteLater()
+        self._clear_layout_widgets(self.industry_focus_button_layout)
         self.industry_focus_buttons = []
         strength = getattr(rotation, "industry_strength", None)
         if strength is None:
@@ -3054,6 +3080,16 @@ class DecisionDeskView(QWidget):
                 self.industry_focus_button_layout.addWidget(button)
                 self.industry_focus_buttons.append(button)
         self.industry_focus_button_layout.addStretch()
+
+    def _sync_focus_details_visibility(self) -> None:
+        """無其他研究入口按鈕時自動收斂佔位，讓保存推薦與完整來源區在首屏即可見。"""
+        if not hasattr(self, "focus_details_collapsible"):
+            return
+        has_extra = bool(getattr(self, "industry_focus_buttons", ())) or (
+            hasattr(self, "stock_focus_flow_layout")
+            and self.stock_focus_flow_layout.count() > 0
+        )
+        self.focus_details_collapsible.setVisible(has_extra)
 
     def _clear_industry_strength_chart(self, message: str) -> None:
         self._industry_strength_navigation_request_id += 1
@@ -3103,8 +3139,16 @@ class DecisionDeskView(QWidget):
     def _clear_layout_widgets(layout) -> None:
         while layout.count():
             item = layout.takeAt(0)
+            if item is None:
+                continue
+            sub_layout = item.layout()
             widget = item.widget()
-            if widget is not None:
+            del item
+            if sub_layout is not None:
+                DecisionDeskView._clear_layout_widgets(sub_layout)
+                sub_layout.setParent(None)
+                sub_layout.deleteLater()
+            elif widget is not None:
                 widget.hide()
                 widget.setEnabled(False)
                 widget.setParent(None)

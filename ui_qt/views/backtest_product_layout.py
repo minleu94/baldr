@@ -84,6 +84,8 @@ class BacktestProductLayout:
         self._analysis_route: str | None = None
         self._analysis_config_collapsed = False
         self._draft_changed = False
+        self._last_executed_summary = ""
+        self._last_executed_snapshot: dict[str, str] = {}
 
     def install(self) -> bool:
         """安裝單層 leaf selector，並保留原始 QTabWidget 與 callbacks。"""
@@ -109,9 +111,36 @@ class BacktestProductLayout:
         self.draft_status = QLabel(panel)
         self.draft_status.setObjectName("backtestDraftAssumptionStatus")
         self.draft_status.setWordWrap(True)
+        self.draft_status.setStyleSheet(
+            f"color: {MIDNIGHT_ANALYST.status_warning}; background: rgba(246, 180, 75, 0.10); "
+            f"border: 1px solid {MIDNIGHT_ANALYST.status_warning}; border-radius: 5px; "
+            f"padding: 4px 8px; font-size: 11px; font-weight: 600;"
+        )
         self.draft_status.setVisible(False)
         from ui_qt.widgets.backtest_outcome_summary import BacktestOutcomeSummary
         self.outcome_summary = BacktestOutcomeSummary(panel)
+        self.summary_actions = QWidget(self.outcome_summary)
+        self.summary_actions.setObjectName("backtestSummaryActions")
+        summary_actions_layout = QHBoxLayout(self.summary_actions)
+        summary_actions_layout.setContentsMargins(0, 2, 0, 0)
+        summary_actions_layout.setSpacing(8)
+        self._summary_action_buttons: dict[str, QPushButton] = {}
+        for category, label, tip in (
+            ("charts", "查看完整曲線", "查看此研究模式可用的原始結果圖表"),
+            ("trades", "核對交易明細", "查看此研究模式可用的交易與未平倉內容"),
+            ("diagnostics", "分析風險", "查看此研究模式可用的風險與診斷內容"),
+        ):
+            button = QPushButton(label, self.summary_actions)
+            button.setObjectName(f"backtestSummaryAction_{category}")
+            button.setProperty("variant", "secondary")
+            button.setToolTip(tip)
+            button.clicked.connect(lambda _checked=False, key=category: self._select_quick_category(key))
+            summary_actions_layout.addWidget(button)
+            self._summary_action_buttons[category] = button
+        summary_actions_layout.addStretch(1)
+        summary_layout_root = self.outcome_summary.layout()
+        if isinstance(summary_layout_root, QVBoxLayout):
+            summary_layout_root.addWidget(self.summary_actions)
         summary_page = getattr(panel, "_result_tab_content_widgets", {}).get("summary")
         if summary_page is None:
             summary_page = getattr(panel, "_result_tab_widgets", {}).get("summary")
@@ -172,14 +201,14 @@ class BacktestProductLayout:
             btn.setCheckable(True)
             btn.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextOnly)
             btn.setStyleSheet(
-                f"QToolButton {{ padding: 4px 10px; border-radius: 5px;"
-                f" background-color: {MIDNIGHT_ANALYST.surface_2};"
-                f" border: 1px solid {MIDNIGHT_ANALYST.border};"
+                f"QToolButton {{ padding: 5px 10px; border-radius: 7px;"
+                f" background-color: {MIDNIGHT_ANALYST.surface_1};"
+                f" border: 1px solid transparent;"
                 f" color: {MIDNIGHT_ANALYST.text_secondary}; font-weight: 600; }}"
                 f"QToolButton:hover {{ color: {MIDNIGHT_ANALYST.text_primary};"
                 f" border-color: {MIDNIGHT_ANALYST.accent}; }}"
-                f"QToolButton:checked {{ background-color: {MIDNIGHT_ANALYST.surface_3};"
-                f" border-color: {MIDNIGHT_ANALYST.accent}; color: {MIDNIGHT_ANALYST.text_primary}; font-weight: 700; }}"
+                f"QToolButton:checked {{ background-color: {MIDNIGHT_ANALYST.table_selected};"
+                f" border-color: {MIDNIGHT_ANALYST.border}; color: {MIDNIGHT_ANALYST.accent}; font-weight: 700; }}"
             )
             btn.clicked.connect(
                 lambda _checked=False, category=ckey: self._select_quick_category(category)
@@ -363,7 +392,7 @@ class BacktestProductLayout:
             self._analysis_route = current if current and current != "registry" else None
             self._analysis_config_collapsed = view._config_panel_collapsed
         self._workspace_section = section
-        view.set_product_section(section)
+        view.set_product_section(section, config_collapsed=performance or self._analysis_config_collapsed)
         self.result_toolbar.setVisible(not performance)
         self.result_panel.set_strategy_lab_comparison_layout()
         self.result_panel.set_strategy_lab_section(section)
@@ -378,10 +407,11 @@ class BacktestProductLayout:
                     self.stack.addWidget(self._registry_unavailable)
                 self.stack.setCurrentWidget(self._registry_unavailable)
         else:
-            self.refresh_routes()
             if self._analysis_route is not None:
+                # select_result rebuilds the available routes before lookup.
                 self.select_result(self._analysis_route)
-            view._set_config_panel_collapsed(self._analysis_config_collapsed)
+            else:
+                self.refresh_routes()
         self._update_assumptions_scope()
 
     def _set_compact_results(self, compact: bool) -> None:
@@ -487,6 +517,9 @@ class BacktestProductLayout:
             for key in self._routes
             if (cat := self._category_for_route_key(key)) is not None
         }
+        for cat, button in self._summary_action_buttons.items():
+            button.setVisible(cat in available)
+            button.setEnabled(cat in available)
         group = getattr(self, "_quick_category_group", None)
         if group is not None:
             group.setExclusive(False)
@@ -658,18 +691,111 @@ class BacktestProductLayout:
         self._presented_source = ""
         self._presented_snapshot_exists = False
         self._draft_changed = False
+        self._last_executed_summary = ""
+        self._last_executed_snapshot = {}
         self.refresh_routes()
         self.refresh_assumptions()
+
+    def _current_draft_snapshot(self) -> dict[str, str]:
+        panel = getattr(self.backtest_view, "config_panel", None)
+        if panel is None:
+            return {}
+        mode = ""
+        mode_combo = getattr(panel, "research_lab_mode_combo", None)
+        if mode_combo is not None and hasattr(mode_combo, "currentText"):
+            mode = mode_combo.currentText().strip()
+        stock_mode = ""
+        sm_combo = getattr(panel, "stock_mode_combo", None)
+        if sm_combo is not None and hasattr(sm_combo, "currentText"):
+            stock_mode = sm_combo.currentText().strip()
+        if stock_mode == "單一股票":
+            code_edit = getattr(panel, "stock_code_input", None)
+            code = code_edit.text().strip() if code_edit is not None and hasattr(code_edit, "text") else ""
+            target = f"單股 {code}" if code else "單股（未填代號）"
+        else:
+            wl_combo = getattr(panel, "watchlist_combo", None)
+            wl = wl_combo.currentText().strip() if wl_combo is not None and hasattr(wl_combo, "currentText") else ""
+            target = f"清單「{wl or '未選'}」"
+        s_ctl = getattr(panel, "start_date", None)
+        e_ctl = getattr(panel, "end_date", None)
+        start_s = s_ctl.date().toString("yyyy-MM-dd") if s_ctl is not None and hasattr(s_ctl, "date") else "未知"
+        end_s = e_ctl.date().toString("yyyy-MM-dd") if e_ctl is not None and hasattr(e_ctl, "date") else "未知"
+        strat_combo = getattr(panel, "strategy_combo", None)
+        strategy = strat_combo.currentText().strip() if strat_combo is not None and hasattr(strat_combo, "currentText") else "未選擇"
+        cap_ctl = getattr(panel, "capital_input", None)
+        fee_ctl = getattr(panel, "fee_bps_input", None)
+        slip_ctl = getattr(panel, "slippage_bps_input", None)
+        exec_ctl = getattr(panel, "execution_price_combo", None)
+        capital = f"{cap_ctl.value():,.0f}" if cap_ctl is not None and hasattr(cap_ctl, "value") else "未知"
+        fee = f"{fee_ctl.value():g}" if fee_ctl is not None and hasattr(fee_ctl, "value") else "未知"
+        slip = f"{slip_ctl.value():g}" if slip_ctl is not None and hasattr(slip_ctl, "value") else "未知"
+        execution = exec_ctl.currentText().strip() if exec_ctl is not None and hasattr(exec_ctl, "currentText") else "未知"
+        return {
+            "模式": mode or "未選擇",
+            "標的": target,
+            "區間": f"{start_s}～{end_s}",
+            "策略": strategy,
+            "資金": capital,
+            "手續費": f"{fee} bps",
+            "滑價": f"{slip} bps",
+            "撮合": execution,
+        }
+
+    def _compute_draft_diffs(self) -> list[str]:
+        if not self._last_executed_snapshot:
+            return []
+        current = self._current_draft_snapshot()
+        diffs: list[str] = []
+        for field in ("模式", "標的", "區間", "策略", "資金", "手續費", "滑價", "撮合"):
+            old_val = self._last_executed_snapshot.get(field)
+            new_val = current.get(field)
+            if old_val and new_val and old_val != new_val:
+                diffs.append(f"{field}（{old_val} → {new_val}）")
+        return diffs
+
+    def _sync_draft_vs_executed_banner(self) -> None:
+        draft = self._current_draft_snapshot()
+        diffs = self._compute_draft_diffs()
+        run_status = getattr(self.backtest_view, "product_run_status", None)
+        if self._has_retained_result() and self._last_executed_summary:
+            if diffs:
+                diff_text = "、".join(diffs[:4]) + (" 等" if len(diffs) > 4 else "")
+                msg = (
+                    f"最近一次執行：{self._last_executed_summary}｜"
+                    f"草稿差異：{diff_text}（下方仍顯示原結果，重跑後套用）"
+                )
+            elif self._draft_changed:
+                msg = (
+                    f"最近一次執行：{self._last_executed_summary}｜"
+                    "草稿差異：進階或風控參數已變更（下方仍顯示原結果，重跑後套用）"
+                )
+            else:
+                msg = (
+                    f"最近一次執行：{self._last_executed_summary}｜"
+                    "目前設定草稿與最近一次執行一致"
+                )
+            if self._draft_changed:
+                self.draft_status.setText(msg)
+            if run_status is not None and hasattr(run_status, "setText"):
+                run_status.setText(msg)
+        else:
+            if run_status is not None and hasattr(run_status, "setText"):
+                draft_summary = (
+                    f"{draft.get('模式', '未選擇')}・{draft.get('標的', '')}・"
+                    f"{draft.get('區間', '')}・手續費 {draft.get('手續費', '')}"
+                )
+                run_status.setText(
+                    f"最近一次執行：尚未執行｜目前設定草稿：{draft_summary}"
+                )
 
     def _on_draft_changed(self, *_args) -> None:
         if self._has_retained_result():
             self._draft_changed = True
-            self.draft_status.setText(
-                "設定已變更，下方仍顯示原結果。新設定將用於下一次執行。"
-            )
+            self._sync_draft_vs_executed_banner()
             self._update_assumptions_scope()
         else:
             self.refresh_assumptions()
+            self._sync_draft_vs_executed_banner()
 
     def refresh_assumptions(self, report: Any = None) -> bool:
         """只呈現明確結果事件或歷史 payload；None 不會重新綁定可變的 live state。"""
@@ -780,9 +906,30 @@ class BacktestProductLayout:
         )
         if history_payload or (report is not None and self._workspace_section is None):
             self._draft_changed = False
+        if self._presented_snapshot_exists and target is not None:
+            stock_val = details.get("stock_code") or params.get("stock_code") or ""
+            draft_now = self._current_draft_snapshot()
+            cap_str = f"{float(capital):,.0f}" if isinstance(capital, (int, float)) else _text(capital)
+            fee_str = f"{float(fee):g} bps" if isinstance(fee, (int, float)) else f"{_text(fee)} bps"
+            slip_str = f"{float(slippage):g} bps" if isinstance(slippage, (int, float)) else f"{_text(slippage)} bps"
+            self._last_executed_snapshot = {
+                "模式": self._active_mode_label(),
+                "標的": f"單股 {stock_val}" if stock_val else draft_now.get("標的", "未提供"),
+                "區間": f"{_text(period_start)}～{_text(period_end)}",
+                "策略": draft_now.get("策略", "未提供"),
+                "資金": cap_str,
+                "手續費": fee_str,
+                "滑價": slip_str,
+                "撮合": _text(execution),
+            }
+            self._last_executed_summary = (
+                f"{source_label}（{self._last_executed_snapshot['標的']}，"
+                f"{_text(period_start)}～{_text(period_end)}）"
+            )
         self.outcome_summary.present(target if self._presented_snapshot_exists else None, params, source_label)
         self._refresh_open_positions(target)
         self._refresh_daily_signals(target)
+        self._sync_draft_vs_executed_banner()
         self._update_assumptions_scope()
         return True
 

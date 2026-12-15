@@ -64,9 +64,9 @@ class PortfolioScenarioRegistryWidget(QWidget):
 
         self.portfolio_id_edit = QLineEdit(identity_group)
         self.portfolio_id_edit.setAccessibleName("配置研究紀錄 portfolio_id")
-        self.portfolio_id_edit.setPlaceholderText("請輸入 exact portfolio_id")
+        self.portfolio_id_edit.setPlaceholderText("輸入保存配置研究時使用的完整組合編號")
         self.portfolio_id_edit.textChanged.connect(self._on_identity_changed)
-        identity_layout.addRow("Portfolio ID", self.portfolio_id_edit)
+        identity_layout.addRow("組合編號", self.portfolio_id_edit)
 
         controls = QHBoxLayout()
         self.load_button = QPushButton("載入已登錄紀錄", identity_group)
@@ -86,7 +86,7 @@ class PortfolioScenarioRegistryWidget(QWidget):
         identity_layout.addRow("研究紀錄", controls)
         layout.addWidget(identity_group)
 
-        self.status_label = QLabel("請選擇帳種並輸入 portfolio_id，再明確載入登錄清單。", self)
+        self.status_label = QLabel("選擇帳種、輸入組合編號，再按「載入已登錄紀錄」。", self)
         self.status_label.setAccessibleName("配置研究紀錄狀態")
         self.status_label.setWordWrap(True)
         self.status_label.setTextFormat(Qt.TextFormat.PlainText)
@@ -121,7 +121,7 @@ class PortfolioScenarioRegistryWidget(QWidget):
                 worker.cancel(cooperative=True, wait=False)
             except RuntimeError:
                 pass
-        self.status_label.setText("帳種或 portfolio_id 已變更；舊清單已清除，請重新明確載入。")
+        self.status_label.setText("帳種或組合編號已變更，舊清單已清除。請按「載入已登錄紀錄」。")
         self._sync_enabled()
 
     @Slot(int)

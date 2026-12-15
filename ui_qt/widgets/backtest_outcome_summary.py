@@ -45,6 +45,8 @@ class OriginalEquityPreview(QWidget):
         self.setAccessibleName("同筆原結果的權益曲線預覽")
 
     def set_points(self, points: tuple[tuple[str, Decimal | None], ...]) -> None:
+        if points == self.points:
+            return
         self.points = points
         self.update()
 

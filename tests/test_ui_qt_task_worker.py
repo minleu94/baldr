@@ -450,6 +450,43 @@ def test_restarting_finished_worker_restores_shutdown_registry():
     app.processEvents()
 
 
+@pytest.mark.parametrize("worker_type", [TaskWorker, ProgressTaskWorker])
+def test_native_completion_retains_worker_identity_and_background_execution(worker_type):
+    import threading
+    from PySide6.QtCore import QObject, QThread, Slot
+    from PySide6.QtWidgets import QApplication
+
+    app = QApplication.instance() or QApplication([])
+    owner = threading.get_ident()
+    events = []
+    threads = []
+
+    class Receiver(QObject):
+        @Slot()
+        def ended(self):
+            events.append(("done", self.sender(), threading.get_ident()))
+
+    def work(**kwargs):
+        threads.append(threading.get_ident())
+        return 42
+
+    sink = Receiver()
+    worker = worker_type(work)
+    assert type(worker.findChild(QThread)) is QThread
+    worker.started.connect(lambda: events.append("start"))
+    worker.finished.connect(events.append)
+    worker.native_thread_finished.connect(sink.ended)
+    for _ in range(2):
+        events.clear()
+        worker.start()
+        assert worker.wait(5000)
+        app.processEvents()
+        assert events == ["start", 42, ("done", worker, owner)]
+    assert len(threads) == 2
+    assert owner not in threads
+    worker.deleteLater()
+
+
 def test_native_finished_signal_is_available_separately_from_task_result():
     from PySide6.QtWidgets import QApplication
 

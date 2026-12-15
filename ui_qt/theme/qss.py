@@ -7,6 +7,18 @@ def build_global_stylesheet(tokens: ThemeTokens = MIDNIGHT_ANALYST) -> str:
     icons_dir = Path(__file__).resolve().parent / "icons"
     arrow_down = (icons_dir / "arrow_down.svg").as_posix()
     arrow_up = (icons_dir / "arrow_up.svg").as_posix()
+    # 系統任務／狀態語意色須與台股紅漲綠跌明確區隔，並避免刺眼螢光洋紅（#e879f9）外框
+    status_error = (
+        "#b794f4" if tokens.status_error.lower() == "#e879f9" else tokens.status_error
+    )
+    status_error_bg = (
+        "#1b182c" if tokens.status_error.lower() == "#e879f9" else tokens.status_error_bg
+    )
+    status_error_border = (
+        "#635094" if tokens.status_error.lower() == "#e879f9" else status_error
+    )
+    danger_color = "#c94f46" if tokens.danger.lower() == "#f05b5b" else tokens.danger
+    danger_hover = "#d96158"
     return f"""
     QWidget {{
         background: {tokens.app_bg};
@@ -22,15 +34,25 @@ def build_global_stylesheet(tokens: ThemeTokens = MIDNIGHT_ANALYST) -> str:
     }}
     QLabel[role="page-title"] {{
         color: {tokens.text_primary};
-        font-size: 19pt;
+        font-size: {tokens.font_size_page_title}pt;
         font-weight: 700;
         padding-bottom: 5px;
         border-bottom: 2px solid {tokens.accent};
     }}
     QLabel[role="section-title"] {{
         color: {tokens.text_primary};
-        font-size: 11pt;
+        font-size: {tokens.font_size_section_title}pt;
         font-weight: 700;
+    }}
+    QLabel[role="kpi-value"] {{
+        color: {tokens.text_primary};
+        font-size: {tokens.font_size_kpi}pt;
+        font-weight: 700;
+        font-family: {tokens.mono_family};
+    }}
+    QLabel[role="caption"] {{
+        color: {tokens.text_secondary};
+        font-size: {tokens.font_size_caption}pt;
     }}
     QToolTip {{
         background: {tokens.surface_1};
@@ -39,35 +61,49 @@ def build_global_stylesheet(tokens: ThemeTokens = MIDNIGHT_ANALYST) -> str:
         padding: 6px 8px;
         border-radius: {tokens.radius_badge}px;
     }}
+    QDialog {{
+        background: {tokens.app_bg};
+        color: {tokens.text_primary};
+    }}
+    QDialogButtonBox {{
+        dialogbuttonbox-buttons-have-icons: 0;
+    }}
     QTabWidget::pane {{
-        border: 1px solid {tokens.border};
+        border: 1px solid {tokens.border_subtle};
         background: {tokens.surface_1};
         border-radius: {tokens.radius_panel}px;
     }}
     QTabBar::tab {{
-        background: {tokens.surface_2};
+        background: transparent;
         color: {tokens.text_secondary};
-        padding: 7px 12px;
-        border: 1px solid {tokens.border};
-        border-bottom: none;
+        padding: 6px 12px;
+        border: none;
+        border-bottom: 2px solid transparent;
         min-height: 24px;
     }}
     QTabBar::tab:hover {{
-        background: {tokens.surface_3};
+        background: {tokens.surface_2};
         color: {tokens.text_primary};
     }}
     QTabBar::tab:selected {{
-        background: {tokens.surface_1};
-        color: {tokens.text_primary};
-        border-top: 2px solid {tokens.accent};
+        background: {tokens.table_selected};
+        color: {tokens.accent};
+        border-bottom: 2px solid {tokens.accent};
+        font-weight: 700;
     }}
     QPushButton {{
         background: {tokens.surface_3};
         color: {tokens.text_primary};
         border: 1px solid {tokens.border};
         border-radius: {tokens.radius_panel}px;
-        padding: 7px 12px;
-        min-height: 28px;
+        /* Qt adds vertical padding and both borders to the content minimum. */
+        padding: 4px 12px;
+        min-height: {max(0, tokens.control_height - 10)}px;
+    }}
+    QPushButton[density="compact"] {{
+        padding: 3px 8px;
+        min-height: {max(0, tokens.control_height_compact - 8)}px;
+        font-size: {tokens.font_size_caption}pt;
     }}
     QPushButton:hover {{
         border-color: {tokens.accent};
@@ -78,11 +114,41 @@ def build_global_stylesheet(tokens: ThemeTokens = MIDNIGHT_ANALYST) -> str:
         border-color: {tokens.accent_hover};
     }}
     QPushButton:focus {{
-        border-color: {tokens.accent_hover};
+        border-color: {tokens.focus_ring};
+    }}
+    QPushButton[sectionChoice="true"] {{
+        background: transparent;
+        color: {tokens.text_secondary};
+        border: none;
+        border-bottom: 2px solid transparent;
+        border-radius: 0;
+        padding: 5px 14px;
+    }}
+    QPushButton[sectionChoice="true"]:checked, QPushButton[sectionChoice="true"]:focus {{
+        color: {tokens.accent};
+        border-bottom: 2px solid {tokens.accent};
+        font-weight: 700;
+    }}
+    QPushButton#pageFinder {{
+        background: {tokens.table_selected};
+        color: {tokens.accent};
+        border: 1px solid {tokens.border};
+        padding: 5px 12px;
+    }}
+    QPushButton#pageFinder:hover, QPushButton#pageFinder:focus {{
+        border-color: {tokens.accent};
+    }}
+    QListWidget#pageFinderChoices::item {{
+        padding: 9px 12px;
+        border-bottom: 1px solid {tokens.border_subtle};
+    }}
+    QListWidget#pageFinderChoices::item:selected {{
+        color: {tokens.accent};
+        background: {tokens.table_selected};
     }}
     QPushButton:disabled {{
-        color: {tokens.text_muted};
-        background: {tokens.surface_1};
+        color: {tokens.disabled_fg};
+        background: {tokens.disabled_bg};
     }}
     QPushButton[variant="primary"] {{
         background: {tokens.accent};
@@ -115,14 +181,14 @@ def build_global_stylesheet(tokens: ThemeTokens = MIDNIGHT_ANALYST) -> str:
         border-color: {tokens.accent};
     }}
     QPushButton[variant="success"] {{
-        background: {tokens.success};
+        background: {tokens.status_success};
         color: {tokens.app_bg};
-        border-color: {tokens.success};
+        border-color: {tokens.status_success};
         font-weight: 700;
     }}
     QPushButton[variant="success"]:hover {{
-        background: #4ade80;
-        border-color: #4ade80;
+        background: #5eead4;
+        border-color: #5eead4;
     }}
     QPushButton[variant="warning"] {{
         background: {tokens.warning};
@@ -135,10 +201,14 @@ def build_global_stylesheet(tokens: ThemeTokens = MIDNIGHT_ANALYST) -> str:
         border-color: #ffd27a;
     }}
     QPushButton[variant="danger"] {{
-        background: {tokens.danger};
+        background: {danger_color};
         color: {tokens.text_primary};
-        border-color: {tokens.danger};
+        border-color: {danger_color};
         font-weight: 700;
+    }}
+    QPushButton[variant="danger"]:hover {{
+        background: {danger_hover};
+        border-color: {danger_hover};
     }}
     QPushButton[variant="ghost"] {{
         background: transparent;
@@ -176,66 +246,68 @@ def build_global_stylesheet(tokens: ThemeTokens = MIDNIGHT_ANALYST) -> str:
         border-color: {tokens.border_subtle};
     }}
     QGroupBox {{
-        background: {tokens.surface_2};
-        border: 1px solid {tokens.border};
+        background: {tokens.surface_1};
+        border: 1px solid {tokens.border_subtle};
         border-radius: {tokens.radius_panel}px;
-        margin-top: 12px;
-        padding: 16px 12px 12px 12px;
+        margin-top: 10px;
+        padding: 12px 10px 10px 10px;
         font-weight: 700;
     }}
     QGroupBox::title {{
         subcontrol-origin: margin;
-        left: 12px;
-        padding: 2px 8px;
-        background: {tokens.surface_2};
-        color: {tokens.text_primary};
-        border: 1px solid {tokens.border_subtle};
-        border-radius: {tokens.radius_badge}px;
+        left: 10px;
+        padding: 0 6px;
+        background: {tokens.surface_1};
+        color: {tokens.text_secondary};
+        border: none;
+        font-size: 9.5pt;
+        font-weight: 700;
     }}
     QGroupBox[sectionTone="info"] {{
         border-color: {tokens.accent};
     }}
     QGroupBox[sectionTone="info"]::title {{
         color: {tokens.accent_hover};
-        border-color: {tokens.accent};
     }}
     QGroupBox[sectionTone="warning"] {{
         border-color: {tokens.warning};
     }}
     QGroupBox[sectionTone="warning"]::title {{
         color: {tokens.warning};
-        border-color: {tokens.warning};
     }}
     QGroupBox[sectionTone="danger"] {{
-        border-color: {tokens.danger};
+        border-color: {danger_color};
     }}
     QGroupBox[sectionTone="danger"]::title {{
-        color: {tokens.danger};
-        border-color: {tokens.danger};
+        color: {danger_hover};
     }}
     QLabel[role="muted"] {{
         color: {tokens.text_secondary};
     }}
     QLabel[role="summary"] {{
-        background: {tokens.surface_2};
-        color: {tokens.text_primary};
-        border: 1px solid {tokens.border};
-        border-radius: {tokens.radius_panel}px;
-        padding: 6px 10px;
+        background: {tokens.surface_1};
+        color: {tokens.text_secondary};
+        border: 1px solid {tokens.border_subtle};
+        border-radius: {tokens.radius_sm}px;
+        padding: 4px 8px;
     }}
     QLabel[role="hint"] {{
         background: {tokens.surface_2};
         color: {tokens.warning};
         border: 1px solid {tokens.warning};
         border-radius: {tokens.radius_panel}px;
-        padding: 6px 10px;
+        padding: 4px 8px;
     }}
     QLabel[role="status"] {{
-        background: {tokens.surface_2};
-        color: {tokens.text_primary};
-        border: 1px solid {tokens.border};
-        border-radius: {tokens.radius_panel}px;
-        padding: 6px 10px;
+        background: {tokens.surface_1};
+        color: {tokens.text_secondary};
+        border: 1px solid {tokens.border_subtle};
+        border-radius: {tokens.radius_sm}px;
+        padding: 4px 8px;
+    }}
+    QLabel[statusTone="neutral"] {{
+        color: {tokens.text_secondary};
+        border-color: {tokens.border};
     }}
     QLabel[statusTone="info"] {{
         color: {tokens.status_info};
@@ -252,6 +324,83 @@ def build_global_stylesheet(tokens: ThemeTokens = MIDNIGHT_ANALYST) -> str:
     QLabel[statusTone="error"] {{
         color: {tokens.status_error};
         border-color: {tokens.status_error};
+    }}
+    QLabel#baldrStatusBadge {{
+        background: {tokens.status_neutral_bg};
+        color: {tokens.text_secondary};
+        border: 1px solid {tokens.border};
+        border-radius: {tokens.radius_badge}px;
+        padding: 2px 8px;
+        font-size: {tokens.font_size_caption}pt;
+        font-weight: 700;
+    }}
+    QLabel#baldrStatusBadge[statusTone="neutral"] {{
+        background: {tokens.surface_2};
+        color: {tokens.text_secondary};
+        border-color: {tokens.border};
+    }}
+    QLabel#baldrStatusBadge[statusTone="info"] {{
+        background: {tokens.status_info_bg};
+        color: {tokens.status_info};
+        border-color: {tokens.status_info};
+    }}
+    QLabel#baldrStatusBadge[statusTone="success"] {{
+        background: {tokens.status_success_bg};
+        color: {tokens.status_success};
+        border-color: {tokens.status_success};
+    }}
+    QLabel#baldrStatusBadge[statusTone="warning"] {{
+        background: {tokens.status_warning_bg};
+        color: {tokens.status_warning};
+        border-color: {tokens.status_warning};
+    }}
+    QLabel#baldrStatusBadge[statusTone="error"] {{
+        background: {status_error_bg};
+        color: {status_error};
+        border-color: {status_error_border};
+    }}
+    QFrame#baldrContextBanner {{
+        background: {tokens.surface_1};
+        border: 1px solid {tokens.border};
+        border-radius: {tokens.radius_badge}px;
+    }}
+    QFrame#baldrContextBanner[statusTone="info"] {{
+        border-color: {tokens.status_info};
+    }}
+    QFrame#baldrContextBanner[statusTone="success"] {{
+        border-color: {tokens.status_success};
+    }}
+    QFrame#baldrContextBanner[statusTone="warning"] {{
+        border-color: {tokens.status_warning};
+    }}
+    QFrame#baldrContextBanner[statusTone="error"] {{
+        background: {status_error_bg};
+        border-color: {status_error_border};
+    }}
+    QFrame[cardTone="default"] {{
+        background: {tokens.surface_2};
+        border: 1px solid {tokens.border};
+        border-radius: {tokens.radius_panel}px;
+    }}
+    QFrame[cardTone="accent"] {{
+        background: {tokens.surface_2};
+        border: 1px solid {tokens.accent};
+        border-radius: {tokens.radius_panel}px;
+    }}
+    QFrame[cardTone="info"] {{
+        background: {tokens.status_info_bg};
+        border: 1px solid {tokens.status_info};
+        border-radius: {tokens.radius_panel}px;
+    }}
+    QFrame[cardTone="warning"] {{
+        background: {tokens.status_warning_bg};
+        border: 1px solid {tokens.status_warning};
+        border-radius: {tokens.radius_panel}px;
+    }}
+    QFrame[cardTone="error"] {{
+        background: {status_error_bg};
+        border: 1px solid {status_error_border};
+        border-radius: {tokens.radius_panel}px;
     }}
     QTextEdit[role="code"] {{
         background: {tokens.app_bg};
@@ -298,11 +447,11 @@ def build_global_stylesheet(tokens: ThemeTokens = MIDNIGHT_ANALYST) -> str:
         border-color: {tokens.accent};
     }}
     QGroupBox#watchlistCandidatePanel {{
-        border-color: {tokens.accent};
+        border-color: {tokens.border_subtle};
     }}
     QGroupBox#watchlistCandidatePanel::title {{
-        color: {tokens.accent_hover};
-        border-color: {tokens.accent};
+        color: {tokens.text_primary};
+        border: none;
     }}
     QGroupBox#watchlistUniversePanel {{
         border-color: {tokens.border};
@@ -381,11 +530,11 @@ def build_global_stylesheet(tokens: ThemeTokens = MIDNIGHT_ANALYST) -> str:
         border-bottom: 1px solid {tokens.border};
     }}
     QHeaderView::section {{
-        background: {tokens.surface_2};
+        background: #152333;
         color: {tokens.text_secondary};
         padding: 6px 7px;
         border: 0;
-        border-right: 1px solid {tokens.border};
+        border-right: none;
         border-bottom: 1px solid {tokens.border};
         font-weight: 700;
     }}
@@ -418,7 +567,17 @@ def build_global_stylesheet(tokens: ThemeTokens = MIDNIGHT_ANALYST) -> str:
         background: {tokens.surface_2};
     }}
     QTextEdit:focus, QLineEdit:focus, QComboBox:focus, QSpinBox:focus, QDoubleSpinBox:focus, QDateEdit:focus {{
-        border-color: {tokens.accent};
+        border-color: {tokens.focus_ring};
+    }}
+    QTextEdit:disabled, QLineEdit:disabled, QComboBox:disabled, QSpinBox:disabled, QDoubleSpinBox:disabled, QDateEdit:disabled {{
+        background: {tokens.disabled_bg};
+        color: {tokens.disabled_fg};
+        border-color: {tokens.border_subtle};
+    }}
+    QLineEdit[density="compact"], QComboBox[density="compact"], QSpinBox[density="compact"], QDoubleSpinBox[density="compact"], QDateEdit[density="compact"] {{
+        min-height: {tokens.control_height_compact}px;
+        padding: 2px 6px;
+        font-size: {tokens.font_size_caption}pt;
     }}
     QComboBox::drop-down, QDateEdit::drop-down {{
         subcontrol-origin: padding;
@@ -428,41 +587,54 @@ def build_global_stylesheet(tokens: ThemeTokens = MIDNIGHT_ANALYST) -> str:
         width: 24px;
         background: transparent;
     }}
-    QComboBox::down-arrow, QDateEdit::down-arrow {{
+    QDateEdit::drop-down {{
+        subcontrol-origin: border;
+        border-left: 1px solid {tokens.border};
+        background: {tokens.surface_3};
+        border-top-right-radius: {tokens.radius_panel}px;
+        border-bottom-right-radius: {tokens.radius_panel}px;
+    }}
+    QDateEdit::drop-down:hover {{
+        background: {tokens.table_hover};
+    }}
+    QComboBox::down-arrow {{
         image: url("{arrow_down}");
         width: 12px;
         height: 12px;
     }}
-    QSpinBox, QDoubleSpinBox {{
+    QSpinBox, QDoubleSpinBox, QDateEdit {{
         padding-right: 24px;
     }}
-    QSpinBox::up-button, QDoubleSpinBox::up-button {{
+    QSpinBox[density="compact"], QDoubleSpinBox[density="compact"], QDateEdit[density="compact"] {{
+        padding-right: 24px;
+    }}
+    QSpinBox::up-button, QDoubleSpinBox::up-button, QDateEdit::up-button {{
         subcontrol-origin: border;
         subcontrol-position: top right;
         width: 20px;
-        border-left: 1px solid {tokens.border_subtle};
-        border-bottom: 1px solid {tokens.border_subtle};
+        border-left: 1px solid {tokens.border};
+        border-bottom: 1px solid {tokens.border};
         background: {tokens.surface_3};
         border-top-right-radius: {tokens.radius_panel}px;
     }}
-    QSpinBox::down-button, QDoubleSpinBox::down-button {{
+    QSpinBox::down-button, QDoubleSpinBox::down-button, QDateEdit::down-button {{
         subcontrol-origin: border;
         subcontrol-position: bottom right;
         width: 20px;
-        border-left: 1px solid {tokens.border_subtle};
+        border-left: 1px solid {tokens.border};
         background: {tokens.surface_3};
         border-bottom-right-radius: {tokens.radius_panel}px;
     }}
-    QSpinBox::up-button:hover, QDoubleSpinBox::up-button:hover,
-    QSpinBox::down-button:hover, QDoubleSpinBox::down-button:hover {{
+    QSpinBox::up-button:hover, QDoubleSpinBox::up-button:hover, QDateEdit::up-button:hover,
+    QSpinBox::down-button:hover, QDoubleSpinBox::down-button:hover, QDateEdit::down-button:hover {{
         background: {tokens.table_hover};
     }}
-    QSpinBox::up-arrow, QDoubleSpinBox::up-arrow {{
+    QSpinBox::up-arrow, QDoubleSpinBox::up-arrow, QDateEdit::up-arrow {{
         image: url("{arrow_up}");
         width: 10px;
         height: 10px;
     }}
-    QSpinBox::down-arrow, QDoubleSpinBox::down-arrow {{
+    QSpinBox::down-arrow, QDoubleSpinBox::down-arrow, QDateEdit::down-arrow {{
         image: url("{arrow_down}");
         width: 10px;
         height: 10px;
@@ -483,8 +655,14 @@ def build_global_stylesheet(tokens: ThemeTokens = MIDNIGHT_ANALYST) -> str:
         border: 0;
         background: transparent;
     }}
+    QScrollArea::viewport {{
+        background: transparent;
+    }}
     QScrollArea QWidget {{
         background: transparent;
+    }}
+    QListWidget::viewport, QTreeView::viewport {{
+        background: {tokens.surface_1};
     }}
     QSplitter::handle {{
         background: {tokens.border_subtle};
@@ -537,8 +715,23 @@ def build_global_stylesheet(tokens: ThemeTokens = MIDNIGHT_ANALYST) -> str:
     }}
     QFrame#midnightEmptyState {{
         background: {tokens.surface_1};
-        border: 1px dashed {tokens.border};
+        border: 1px solid {tokens.border};
         border-radius: {tokens.radius_panel}px;
+    }}
+    QFrame#midnightEmptyState[cardTone="info"] {{
+        background: {tokens.surface_1};
+        border: 1px solid #2b4a6f;
+        border-left: 3px solid {tokens.status_info};
+    }}
+    QFrame#midnightEmptyState[cardTone="warning"] {{
+        background: {tokens.surface_1};
+        border: 1px solid #6b4f24;
+        border-left: 3px solid {tokens.status_warning};
+    }}
+    QFrame#midnightEmptyState[cardTone="error"] {{
+        background: {status_error_bg};
+        border: 1px solid {status_error_border};
+        border-left: 3px solid {status_error};
     }}
     QCheckBox {{
         color: {tokens.text_primary};

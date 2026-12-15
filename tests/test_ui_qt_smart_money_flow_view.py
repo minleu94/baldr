@@ -265,6 +265,8 @@ def test_smart_money_dashboard_refresh_updates_visible_row_count():
         quality="observed",
     ))
 
+    assert "未知 檔股票" in view.coverage_details.toPlainText()
+    assert "來源列 未知" in view.load_status_label.toolTip()
     assert view.scanner_row_count_label.text() == "顯示 2 檔"
     assert view.scanner_model.rowCount() == 2
     assert view.scanner_model.get_signal_at(0).stock_code == "2330"
@@ -618,3 +620,89 @@ def test_smart_money_detail_table_fits_columns_without_horizontal_scroll():
     assert view.detail_table.columnWidth(net_col) >= 128
     assert view.detail_table.columnWidth(sell_col) < view.detail_table.columnWidth(net_col)
     assert view.detail_table.horizontalScrollBar().maximum() == 0
+
+
+def test_legacy_simplenamespace_dashboard_detail_and_branch_snapshots_remain_compatible():
+    """舊版 SimpleNamespace 快照缺漏新欄位時仍能正確顯示資料日與未知覆蓋，不拋出 AttributeError。"""
+    app()
+    view = SmartMoneyFlowView(FakeSmartMoneyService())
+    try:
+        legacy_dashboard = SimpleNamespace(
+            as_of_date=date(2026, 7, 3),
+            top_signals=(_signal("2330", 88, 500),),
+            summary=SmartMoneySummaryDTO(),
+            quality="observed",
+        )
+        view._apply_dashboard_snapshot(legacy_dashboard)
+
+        status_text = view.load_status_label.text()
+        tooltip_text = view.load_status_label.toolTip()
+        coverage_text = view.coverage_details.toPlainText()
+        assert "資料日 2026-07-03" in status_text
+        assert "交易日涵蓋 未提供/" in status_text
+        assert "未知" in coverage_text
+        assert "2026-07-03" in coverage_text
+        assert "來源列 未知" in tooltip_text
+        assert "2026-07-03" in view._retained_dashboard_notice()
+
+        legacy_detail_row = SimpleNamespace(
+            branch_system_key="legacy-b1",
+            branch_display_name="舊版分點",
+            stock_code="2330",
+            stock_name="台積電",
+            total_buy_qty=100,
+            total_sell_qty=20,
+            total_net_qty=80,
+            usable_event_count=1,
+        )
+        legacy_detail = SimpleNamespace(
+            as_of_date=date(2026, 7, 3),
+            stock_code="2330",
+            rows=(legacy_detail_row,),
+        )
+        view._apply_stock_detail(legacy_detail)
+        assert view.detail_table.model().rowCount() == 1
+        assert "2330｜資料日 2026-07-03" in view.detail_status_label.text()
+
+        legacy_branch = SimpleNamespace(
+            as_of_date=date(2026, 7, 3),
+            rows=(legacy_detail_row,),
+        )
+        view._apply_branch_tracker(legacy_branch)
+        assert view.branch_table.model().rowCount() == 1
+        assert "資料日 2026-07-03" in view.branch_status_label.text()
+    finally:
+        view.close()
+
+
+def test_legacy_populated_broker_flow_dashboard_snapshot_uses_as_of_date_and_unknown_counts():
+    """舊版 BrokerFlowDashboardSnapshot 有訊號但未填 selected_trading_dates 與計數時，不得顯示 0 來源列。"""
+    from app_module.broker_flow_dashboard_dtos import BrokerFlowDashboardSnapshot
+
+    app()
+    view = SmartMoneyFlowView(FakeSmartMoneyService())
+    try:
+        legacy_dto = BrokerFlowDashboardSnapshot(
+            as_of_date=date(2026, 7, 3),
+            period="week",
+            top_signals=(_signal("2330", 88, 500),),
+            bottom_signals=(),
+            summary=SmartMoneySummaryDTO(),
+            semantics_by_code={},
+            tracked_branches=(),
+            quality="observed",
+            source_fingerprint="",
+            selected_trading_dates=(),
+            source_event_row_count=0,
+            source_stock_count=0,
+            source_branch_count=0,
+        )
+        view._apply_dashboard_snapshot(legacy_dto)
+
+        assert "資料日 2026-07-03" in view.load_status_label.text()
+        assert "交易日涵蓋 未提供/5" in view.load_status_label.text()
+        assert "來源列 未知／證券 未知／分點 未知" in view.load_status_label.toolTip()
+        assert "未知 檔股票" in view.coverage_details.toPlainText()
+        assert "來源列 0／證券 0／分點 0" not in view.load_status_label.toolTip()
+    finally:
+        view.close()

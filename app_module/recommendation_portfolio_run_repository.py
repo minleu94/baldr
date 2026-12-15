@@ -212,44 +212,164 @@ class RecommendationPortfolioRunRepository:
         
         return run_id
         
-    def list_runs(self) -> List[Dict[str, Any]]:
+    def list_runs(
+        self,
+        *,
+        limit: Optional[int] = None,
+        offset: int = 0,
+    ) -> List[Dict[str, Any]]:
         """
-        列出所有推薦組合回測紀錄摘要。
+        列出推薦組合回測紀錄摘要（預設回傳全部，亦可指定 limit/offset 分頁）。
         
         Returns:
             回測紀錄的 dictionary 列表。
         """
         conn = sqlite3.connect(self.db_path)
-        cursor = conn.cursor()
-        
-        cursor.execute("""
-            SELECT run_id, run_name, profile_id, start_date, end_date,
-                   total_return, max_drawdown, sharpe_ratio, sortino_ratio, total_trades,
-                   promoted_version_id, created_at, notes
-            FROM runs
-            ORDER BY created_at DESC
-        """)
-        
-        results = []
-        for row in cursor.fetchall():
-            results.append({
-                'run_id': row[0],
-                'run_name': row[1],
-                'profile_id': row[2],
-                'start_date': row[3],
-                'end_date': row[4],
-                'total_return': row[5],
-                'max_drawdown': row[6],
-                'sharpe_ratio': row[7],
-                'sortino_ratio': row[8],
-                'total_trades': row[9],
-                'promoted_version_id': row[10],
-                'created_at': row[11],
-                'notes': row[12] or ''
-            })
-            
-        conn.close()
-        return results
+        try:
+            cursor = conn.cursor()
+            sql = """
+                SELECT run_id, run_name, profile_id, start_date, end_date,
+                       total_return, max_drawdown, sharpe_ratio, sortino_ratio, total_trades,
+                       promoted_version_id, created_at, notes
+                FROM runs
+                ORDER BY created_at DESC, run_id DESC
+            """
+            params: tuple[Any, ...] = ()
+            if limit is not None:
+                sql += " LIMIT ? OFFSET ?"
+                params = (max(0, int(limit)), max(0, int(offset)))
+            cursor.execute(sql, params)
+
+            results = []
+            for row in cursor.fetchall():
+                results.append({
+                    'run_id': row[0],
+                    'run_name': row[1],
+                    'profile_id': row[2],
+                    'start_date': row[3],
+                    'end_date': row[4],
+                    'total_return': row[5],
+                    'max_drawdown': row[6],
+                    'sharpe_ratio': row[7],
+                    'sortino_ratio': row[8],
+                    'total_trades': row[9],
+                    'promoted_version_id': row[10],
+                    'created_at': row[11],
+                    'notes': row[12] or ''
+                })
+            return results
+        finally:
+            conn.close()
+
+    def count_runs(self) -> int:
+        """回傳推薦組合回測紀錄總筆數。"""
+        conn = sqlite3.connect(self.db_path)
+        try:
+            cursor = conn.cursor()
+            cursor.execute("SELECT COUNT(*) FROM runs")
+            row = cursor.fetchone()
+            return int(row[0]) if row else 0
+        finally:
+            conn.close()
+
+    def list_runs_page(
+        self,
+        *,
+        limit: int = 100,
+        offset: int = 0,
+        cursor: tuple[str, str] | None = None,
+    ) -> tuple[List[Dict[str, Any]], int]:
+        """單次連線讀取指定分頁與總筆數，支援 keyset cursor `(created_at, run_id)` 與舊版 `offset`。"""
+        conn = sqlite3.connect(self.db_path)
+        try:
+            cursor_db = conn.cursor()
+            cursor_db.execute("SELECT COUNT(*) FROM runs")
+            row = cursor_db.fetchone()
+            total_count = int(row[0]) if row else 0
+            safe_limit = max(0, int(limit))
+            if cursor is not None:
+                cursor_created_at, cursor_run_id = str(cursor[0] or ""), str(cursor[1] or "")
+                cursor_db.execute(
+                    """
+                    SELECT run_id, run_name, profile_id, start_date, end_date,
+                           total_return, max_drawdown, sharpe_ratio, sortino_ratio, total_trades,
+                           promoted_version_id, created_at, notes
+                    FROM runs
+                    WHERE (created_at < ?) OR (created_at = ? AND run_id < ?)
+                    ORDER BY created_at DESC, run_id DESC
+                    LIMIT ?
+                    """,
+                    (cursor_created_at, cursor_created_at, cursor_run_id, safe_limit),
+                )
+            else:
+                cursor_db.execute(
+                    """
+                    SELECT run_id, run_name, profile_id, start_date, end_date,
+                           total_return, max_drawdown, sharpe_ratio, sortino_ratio, total_trades,
+                           promoted_version_id, created_at, notes
+                    FROM runs
+                    ORDER BY created_at DESC, run_id DESC
+                    LIMIT ? OFFSET ?
+                    """,
+                    (safe_limit, max(0, int(offset))),
+                )
+            results = [
+                {
+                    'run_id': item[0],
+                    'run_name': item[1],
+                    'profile_id': item[2],
+                    'start_date': item[3],
+                    'end_date': item[4],
+                    'total_return': item[5],
+                    'max_drawdown': item[6],
+                    'sharpe_ratio': item[7],
+                    'sortino_ratio': item[8],
+                    'total_trades': item[9],
+                    'promoted_version_id': item[10],
+                    'created_at': item[11],
+                    'notes': item[12] or '',
+                }
+                for item in cursor_db.fetchall()
+            ]
+            return results, total_count
+        finally:
+            conn.close()
+
+    def get_run_summary(self, run_id: str) -> Optional[Dict[str, Any]]:
+        """依主鍵讀取單筆推薦組合回測摘要，供深頁已選取項目於刷新後保留。"""
+        conn = sqlite3.connect(self.db_path)
+        try:
+            cursor = conn.cursor()
+            cursor.execute(
+                """
+                SELECT run_id, run_name, profile_id, start_date, end_date,
+                       total_return, max_drawdown, sharpe_ratio, sortino_ratio, total_trades,
+                       promoted_version_id, created_at, notes
+                FROM runs
+                WHERE run_id = ?
+                """,
+                (run_id,),
+            )
+            item = cursor.fetchone()
+            if item is None:
+                return None
+            return {
+                'run_id': item[0],
+                'run_name': item[1],
+                'profile_id': item[2],
+                'start_date': item[3],
+                'end_date': item[4],
+                'total_return': item[5],
+                'max_drawdown': item[6],
+                'sharpe_ratio': item[7],
+                'sortino_ratio': item[8],
+                'total_trades': item[9],
+                'promoted_version_id': item[10],
+                'created_at': item[11],
+                'notes': item[12] or '',
+            }
+        finally:
+            conn.close()
         
     def load_run(self, run_id: str) -> Optional[Dict[str, Any]]:
         """

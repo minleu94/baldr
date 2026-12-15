@@ -107,6 +107,8 @@ class RuntimeView(QWidget):
             "environment": "資料與保存位置：未知，尚未檢查。",
             "governance": "治理任務：未知，尚未取得目前觀測。",
         }
+        self._last_success_time_text = "未知（尚未讀取已保存結果）"
+        self._affected_features_text = "尚未讀取日常排程與位置狀態（先確認下方來源）"
         self._setup_ui()
 
     def _setup_ui(self):
@@ -154,15 +156,55 @@ class RuntimeView(QWidget):
         title_font.setBold(True)
         title.setFont(title_font)
         title.setProperty("role", "page-title")
-        title.setStyleSheet(
-            f"color: {MIDNIGHT_ANALYST.text_primary}; padding-bottom: 4px; "
-            f"border-bottom: 2px solid {MIDNIGHT_ANALYST.accent};"
-        )
+        title.setStyleSheet(f"color: {MIDNIGHT_ANALYST.text_primary}; padding-bottom: 4px;")
         title_layout.addWidget(title)
         title_layout.addStretch()
         info_btn = InfoButton("runtime_observatory", self)
         title_layout.addWidget(info_btn)
         main_layout.addLayout(title_layout)
+
+        # 置頂固定摘要：受影響功能與最近成功時間（不需展開即一眼掌握）
+        self.pinned_impact_card = QFrame(content_widget)
+        self.pinned_impact_card.setObjectName("runtimePinnedImpactCard")
+        self.pinned_impact_card.setMinimumWidth(0)
+        self.pinned_impact_card.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Maximum)
+        self.pinned_impact_card.setStyleSheet(
+            f"QFrame#runtimePinnedImpactCard {{"
+            f" background-color: {MIDNIGHT_ANALYST.surface_2};"
+            f" border: 1px solid {MIDNIGHT_ANALYST.border};"
+            f" border-left: 3px solid {MIDNIGHT_ANALYST.accent};"
+            f" border-radius: {MIDNIGHT_ANALYST.radius_panel}px;"
+            "}"
+        )
+        pinned_layout = QBoxLayout(QBoxLayout.LeftToRight, self.pinned_impact_card)
+        pinned_layout.setContentsMargins(10, 6, 10, 6)
+        pinned_layout.setSpacing(12)
+        self.pinned_affected_features_label = QLabel(
+            f"受影響功能：{self._affected_features_text}",
+            self.pinned_impact_card,
+        )
+        self.pinned_affected_features_label.setObjectName("runtimePinnedAffectedFeatures")
+        self.pinned_affected_features_label.setWordWrap(True)
+        self.pinned_affected_features_label.setMinimumWidth(0)
+        self.pinned_affected_features_label.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
+        self.pinned_affected_features_label.setStyleSheet(
+            f"font-size: 11px; font-weight: 600; color: {MIDNIGHT_ANALYST.text_primary}; border: none;"
+        )
+        self.pinned_last_success_label = QLabel(
+            f"最近成功時間：{self._last_success_time_text}",
+            self.pinned_impact_card,
+        )
+        self.pinned_last_success_label.setObjectName("runtimePinnedLastSuccessTime")
+        self.pinned_last_success_label.setWordWrap(True)
+        self.pinned_last_success_label.setMinimumWidth(0)
+        self.pinned_last_success_label.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Preferred)
+        self.pinned_last_success_label.setStyleSheet(
+            f"font-size: 11px; color: {MIDNIGHT_ANALYST.text_secondary}; border: none;"
+        )
+        pinned_layout.addWidget(self.pinned_affected_features_label, 1)
+        pinned_layout.addWidget(self.pinned_last_success_label, 0)
+        self._pinned_impact_layout = pinned_layout
+        main_layout.addWidget(self.pinned_impact_card)
 
         # 三域健康度總覽卡：第一眼區分「日常排程」、「資料保存位置」與「治理 Runtime」
         self.overview_hero_card = QFrame(content_widget)
@@ -171,14 +213,14 @@ class RuntimeView(QWidget):
         self.overview_hero_card.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
         self.overview_hero_card.setStyleSheet(
             f"QFrame#runtimeOverviewHeroCard {{"
-            f" background-color: {MIDNIGHT_ANALYST.surface_2};"
-            f" border: 1px solid {MIDNIGHT_ANALYST.border};"
+            f" background-color: {MIDNIGHT_ANALYST.app_bg};"
+            " border: none;"
             f" border-radius: {MIDNIGHT_ANALYST.radius_panel}px;"
             "}"
         )
         self._runtime_hero_layout = QBoxLayout(QBoxLayout.LeftToRight, self.overview_hero_card)
-        self._runtime_hero_layout.setContentsMargins(8, 8, 8, 8)
-        self._runtime_hero_layout.setSpacing(8)
+        self._runtime_hero_layout.setContentsMargins(0, 4, 0, 4)
+        self._runtime_hero_layout.setSpacing(12)
         self._runtime_domain_widgets: dict[str, dict[str, QLabel]] = {}
         for dkey, dtitle in (
             ("schedule", "日常資料與排程就緒（已保存）"),
@@ -197,17 +239,17 @@ class RuntimeView(QWidget):
                 "}"
             )
             box_l = QVBoxLayout(box)
-            box_l.setContentsMargins(8, 6, 8, 6)
-            box_l.setSpacing(2)
+            box_l.setContentsMargins(14, 12, 14, 12)
+            box_l.setSpacing(6)
             t_lbl = QLabel(dtitle, box)
             t_lbl.setStyleSheet(
-                f"font-size: 11px; font-weight: bold; color: {MIDNIGHT_ANALYST.text_secondary};"
+                f"font-size: 13px; font-weight: bold; color: {MIDNIGHT_ANALYST.text_secondary};"
             )
             t_lbl.setWordWrap(True)
             v_lbl = QLabel("尚未讀取", box)
             v_lbl.setObjectName(f"runtimeDomainValue_{dkey}")
             v_lbl.setStyleSheet(
-                f"font-size: 13px; font-weight: bold; color: {MIDNIGHT_ANALYST.text_primary};"
+                f"font-size: 16px; font-weight: bold; color: {MIDNIGHT_ANALYST.text_primary};"
             )
             v_lbl.setWordWrap(True)
             d_lbl = QLabel("尚未取得觀測資料", box)
@@ -219,6 +261,12 @@ class RuntimeView(QWidget):
             box_l.addWidget(t_lbl)
             box_l.addWidget(v_lbl)
             box_l.addWidget(d_lbl)
+            inspect = QPushButton("查看明細", box)
+            inspect.setObjectName(f"runtimeDomainInspect_{dkey}")
+            inspect.setAccessibleName(f"查看{dtitle}")
+            inspect.setProperty("variant", "secondary")
+            inspect.clicked.connect(lambda _checked=False, key=dkey: self._focus_domain(key))
+            box_l.addWidget(inspect, 0, Qt.AlignLeft)
             self._runtime_hero_layout.addWidget(box, 2 if dkey == "schedule" else 1)
             self._runtime_domain_widgets[dkey] = {"value": v_lbl, "detail": d_lbl}
         main_layout.addWidget(self.overview_hero_card)
@@ -344,6 +392,7 @@ class RuntimeView(QWidget):
         self.operations_list.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
         self.operations_list.setWordWrap(True)
         self.operations_list.setUniformItemSizes(False)
+        self.operations_list.setViewportMargins(0, 2, 0, 4)
         ensure_visible_rows(self.operations_list, 5)
         self.operations_state_filter = QComboBox()
         self.operations_state_filter.setObjectName("operationsStateFilter")
@@ -589,11 +638,35 @@ class RuntimeView(QWidget):
         content.hide()
         return button
 
+    def _focus_domain(self, key: str) -> None:
+        """從目前狀態開啟對應既有來源，不啟動排程或更新。"""
+        targets = {
+            "schedule": (self.runtime_now_tab, self.operations_group),
+            "storage": (self.runtime_diagnostics_tab, self.environment_group),
+            "governance": (self.runtime_governance_tab, self.main_splitter),
+        }
+        target = targets.get(key)
+        if target is None:
+            return
+        tab, widget = target
+        self.runtime_section_tabs.setCurrentWidget(tab)
+        self.content_scroll.ensureWidgetVisible(widget, 12, 24)
+        widget.setFocus(Qt.ShortcutFocusReason)
+
     def _refresh_user_summary(self) -> None:
+        if hasattr(self, "pinned_affected_features_label"):
+            self.pinned_affected_features_label.setText(
+                f"受影響功能：{self._affected_features_text}"
+            )
+        if hasattr(self, "pinned_last_success_label"):
+            self.pinned_last_success_label.setText(
+                f"最近成功時間：{self._last_success_time_text}"
+            )
         self.impact_label.setText(
             "對使用者的影響（唯讀觀測）\n"
             + "\n".join(self._user_observations.values())
-            + "\n最後成功完成：未知（此頁來源未提供成功完成日期）｜行情資料日：未知"
+            + f"\n受影響功能：{self._affected_features_text}"
+            + f"\n最後成功完成：{self._last_success_time_text}｜行情資料日：未知"
             + "\n下一步：先核對日常工作與資料日期；有未知或異常時展開明細。"
             + "本頁不啟動更新或修復；需要更新時到「數據更新」檢查。"
         )
@@ -767,8 +840,10 @@ class RuntimeView(QWidget):
         layout = self.operations_stage_chart_layout
         while layout.count():
             item = layout.takeAt(0)
-            widget = item.widget()
+            widget = item.widget() if item is not None else None
+            del item
             if widget is not None:
+                widget.hide()
                 widget.setParent(None)
                 widget.deleteLater()
         capture = getattr(operation, "capture", None) if operation is not None else None
@@ -937,6 +1012,11 @@ class RuntimeView(QWidget):
             empty_item = QListWidgetItem("此狀態沒有符合的營運工作。")
             empty_item.setFlags(Qt.NoItemFlags)
             self.operations_list.addItem(empty_item)
+        target_rows = max(5, min(max(1, visible_count), 12))
+        self.operations_list.setVerticalScrollBarPolicy(
+            Qt.ScrollBarAlwaysOff if 0 < visible_count <= 12 else Qt.ScrollBarAsNeeded
+        )
+        ensure_visible_rows(self.operations_list, target_rows)
 
     @staticmethod
     def _scheduled_operation_status_color(
@@ -1010,7 +1090,8 @@ class RuntimeView(QWidget):
         layout = self.operations_distribution_bar_layout
         while layout.count():
             item = layout.takeAt(0)
-            widget = item.widget()
+            widget = item.widget() if item is not None else None
+            del item
             if widget is not None:
                 widget.hide()
                 widget.setParent(None)
@@ -1026,6 +1107,10 @@ class RuntimeView(QWidget):
             return
 
         desired_orientation = Qt.Vertical if self.width() < 720 else Qt.Horizontal
+        if hasattr(self, "_pinned_impact_layout"):
+            pinned_dir = QBoxLayout.TopToBottom if self.width() < 720 else QBoxLayout.LeftToRight
+            if self._pinned_impact_layout.direction() != pinned_dir:
+                self._pinned_impact_layout.setDirection(pinned_dir)
         if hasattr(self, "_runtime_hero_layout"):
             hero_dir = QBoxLayout.TopToBottom if self.width() < 720 else QBoxLayout.LeftToRight
             if self._runtime_hero_layout.direction() != hero_dir:
@@ -1162,6 +1247,34 @@ class RuntimeView(QWidget):
             overall_label = "來源未確認，不能判定正常"
         elif not dto.operations or any(operation.state not in OPERATION_STATE_LABELS or operation.state == "unavailable" for operation in dto.operations):
             overall_label = "部分工作狀態未知"
+        observed_success_times = [
+            op.updated_at.astimezone()
+            for op in dto.operations
+            if op.read_state == "observed"
+            and op.state in {"operational", "guarded"}
+            and op.updated_at is not None
+        ]
+        if observed_success_times:
+            self._last_success_time_text = max(observed_success_times).strftime("%Y-%m-%d %H:%M")
+        elif any(op.read_state != "observed" for op in dto.operations):
+            self._last_success_time_text = "未知（來源未確認）"
+        else:
+            self._last_success_time_text = "未知（此頁來源未提供成功完成日期）"
+
+        affected_labels = [
+            op.label
+            for op in dto.operations
+            if op.read_state != "observed" or op.state in {"attention", "unavailable"}
+        ]
+        if not dto.operations:
+            self._affected_features_text = "尚未讀取日常工作（無法確認就緒狀態）"
+        elif affected_labels:
+            preview = "、".join(affected_labels[:3])
+            extra = f" 等 {len(affected_labels)} 項" if len(affected_labels) > 3 else ""
+            self._affected_features_text = f"{preview}{extra}（來源未確認或需注意）"
+        else:
+            self._affected_features_text = f"核心日常排程皆已就緒（{dto.core_ready_count}/{dto.core_job_count}）"
+
         self._user_observations["operations"] = (
             f"日常工作：{overall_label}（已保存結果）；不證明排程已啟動或今日資料已齊全。"
         )

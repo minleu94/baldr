@@ -45,25 +45,30 @@ class SessionContextStrip(QFrame):
         self.return_button.setAccessibleName("返回研究來源")
         self.return_button.clicked.connect(self._emit_return_to_source)
         # 沒有來源頁時不佔用 status bar 空間；有 source_workspace 才顯示可用動作。
+        self.return_button.setProperty("variant", "secondary")
+        self.return_button.setProperty("density", "compact")
         self.return_button.setVisible(False)
         layout.addWidget(self.return_button)
         self.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
 
         self.setStyleSheet(
-            """
-            QFrame#SessionContextStrip {
-                border-left: 1px solid #2a3548;
-                color: #a8b3c2;
-            }
-            QLabel {
-                color: #a8b3c2;
+            f"""
+            QFrame#SessionContextStrip {{
+                border-left: 1px solid {MIDNIGHT_ANALYST.border};
+                color: {MIDNIGHT_ANALYST.text_secondary};
+                background: transparent;
+            }}
+            QLabel {{
+                color: {MIDNIGHT_ANALYST.text_secondary};
                 font-size: 11px;
-            }
-            QPushButton#ReturnToResearchSourceButton {
+                background: transparent;
+                border: none;
+            }}
+            QPushButton#ReturnToResearchSourceButton {{
                 min-height: 0;
                 padding: 1px 8px;
                 font-size: 11px;
-            }
+            }}
             """
         )
 
@@ -119,12 +124,16 @@ class SessionContextStrip(QFrame):
             stock_label = f"{context.stock_code} {context.stock_name}".strip()
             if self._on_stock_page:
                 mode_txt = "已保存報告" if context.result_id else "即時查詢"
-                date_txt = context.data_date or context.decision_date
+                date_txt = context.data_date
                 parts = [f"個股：{stock_label}", f"模式：{mode_txt}"]
                 if date_txt:
-                    parts.append(f"行情日：{date_txt}")
+                    parts.append(f"資料日：{date_txt}")
                 if context.decision_date and context.decision_date != date_txt:
                     parts.append(f"決策日：{context.decision_date}")
+                if context.result_id:
+                    parts.append(f"保存編號：{context.result_id}")
+                if context.mapping_version or context.result_id:
+                    parts.append(f"映射版本：{context.mapping_version or '未標示'}")
                 self._full_context_text = "｜".join(parts)
             else:
                 self._full_context_text = f"最近檢視：{stock_label}"

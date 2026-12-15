@@ -100,6 +100,28 @@ class PersonalH20ResearchWidget(QWidget):
         header_layout.setContentsMargins(10, 6, 10, 6)
         header_layout.setSpacing(4)
 
+        # 固定置頂邊界宣告：明示模型身分、樣本截止日、成熟度與僅供研究（未扣成本）
+        self.boundary_banner = QFrame(header_card)
+        self.boundary_banner.setObjectName("personalH20BoundaryBanner")
+        self.boundary_banner.setStyleSheet(
+            f"QFrame#personalH20BoundaryBanner {{ background: {MIDNIGHT_ANALYST.status_warning_bg}; "
+            f"border: 1px solid {MIDNIGHT_ANALYST.warning}; border-radius: {MIDNIGHT_ANALYST.radius_sm}px; }}"
+        )
+        boundary_layout = QHBoxLayout(self.boundary_banner)
+        boundary_layout.setContentsMargins(10, 5, 10, 5)
+        boundary_layout.setSpacing(8)
+        self.boundary_label = QLabel(
+            "模型身分：個人版 H20（尚未載入批次）｜樣本截止日：未知｜成熟度：效果尚未成熟、未證實成本後優勢｜僅供研究（未扣成本）",
+            self.boundary_banner,
+        )
+        self.boundary_label.setObjectName("personalH20BoundaryLabel")
+        self.boundary_label.setWordWrap(True)
+        self.boundary_label.setStyleSheet(
+            f"color: {MIDNIGHT_ANALYST.warning}; font-size: 9pt; font-weight: 700; border: none; background: transparent;"
+        )
+        boundary_layout.addWidget(self.boundary_label, 1)
+        header_layout.addWidget(self.boundary_banner)
+
         self.summary_label = QLabel("請讀取明確指定的原保存 H20 manifest。")
         self.summary_label.setWordWrap(True)
         self.summary_label.setStyleSheet(
@@ -253,6 +275,20 @@ class PersonalH20ResearchWidget(QWidget):
         inspector_title.setStyleSheet(f"color: {MIDNIGHT_ANALYST.text_primary}; font-size: 10.5pt; font-weight: 700;")
         right_layout.addWidget(inspector_title)
 
+        self.selected_summary = QLabel(right_card)
+        self.selected_summary.setObjectName("personalH20SelectedSummary")
+        self.selected_summary.setTextFormat(Qt.TextFormat.PlainText)
+        self.selected_summary.setWordWrap(True)
+        self.selected_summary.setStyleSheet(
+            f"background: {MIDNIGHT_ANALYST.surface_1}; color: {MIDNIGHT_ANALYST.text_primary}; "
+            f"border: 1px solid {MIDNIGHT_ANALYST.border}; "
+            f"border-radius: {MIDNIGHT_ANALYST.radius_panel}px; padding: 10px; font-size: 10.5pt;"
+        )
+        right_layout.addWidget(self.selected_summary)
+
+        detail_heading = QLabel("原始核驗與來源明細", right_card)
+        detail_heading.setProperty("role", "section-title")
+        right_layout.addWidget(detail_heading)
         self.diagnostic_text = QPlainTextEdit(right_card)
         self.diagnostic_text.setObjectName("personalH20RowDiagnostic")
         self.diagnostic_text.setReadOnly(True)
@@ -309,14 +345,15 @@ class PersonalH20ResearchWidget(QWidget):
 
         self.empty_guide_card = QFrame(self)
         self.empty_guide_card.setObjectName("personalH20EmptyGuideCard")
+        self.empty_guide_card.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Maximum)
         self.empty_guide_card.setStyleSheet(
             f"QFrame#personalH20EmptyGuideCard {{ background: {MIDNIGHT_ANALYST.surface_2}; "
             f"border: 1px solid {MIDNIGHT_ANALYST.border}; "
             f"border-radius: {MIDNIGHT_ANALYST.radius_panel}px; }}"
         )
         guide_layout = QVBoxLayout(self.empty_guide_card)
-        guide_layout.setContentsMargins(16, 14, 16, 14)
-        guide_layout.setSpacing(6)
+        guide_layout.setContentsMargins(12, 10, 12, 10)
+        guide_layout.setSpacing(4)
         guide_title = QLabel("使用說明與來源前置條件", self.empty_guide_card)
         guide_title.setStyleSheet(
             f"color: {MIDNIGHT_ANALYST.text_primary}; font-size: 10.5pt; font-weight: 700;"
@@ -333,11 +370,14 @@ class PersonalH20ResearchWidget(QWidget):
         guide_layout.addWidget(guide_body)
 
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(8, 8, 8, 8)
-        layout.setSpacing(8)
+        layout.setContentsMargins(8, 6, 8, 6)
+        layout.setSpacing(6)
         layout.addWidget(header_card, 0)
         layout.addWidget(self.empty_guide_card, 0)
         layout.addLayout(self._body_split, 1)
+        self._empty_bottom_spacer = QWidget(self)
+        self._empty_bottom_spacer.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Expanding)
+        layout.addWidget(self._empty_bottom_spacer, 1)
 
         widget_policy = self.sizePolicy()
         widget_policy.setHorizontalPolicy(QSizePolicy.Policy.Ignored)
@@ -399,6 +439,13 @@ class PersonalH20ResearchWidget(QWidget):
         self.summary_label.setText(
             f"{cohort.decision_date}｜可研究 {available} 列｜未知 {len(cohort.symbols) - available} 列（不代表全市場）"
         )
+        feature_cutoffs = sorted({r.feature_as_of_date for r in cohort.rows if r.feature_as_of_date})
+        cutoff_text = feature_cutoffs[-1] if feature_cutoffs else (cohort.decision_date or "未知")
+        self.boundary_label.setText(
+            f"模型身分：{cohort.candidate_id}（{cohort.cycle_id}）｜樣本截止日：{cutoff_text}｜成熟度：效果未成熟、未扣成本驗證｜僅供研究（未扣成本）"
+        )
+        if hasattr(self, "_empty_bottom_spacer"):
+            self._empty_bottom_spacer.hide()
         cycle = cohort.cycle_id if len(cohort.cycle_id) <= 24 else f"{cohort.cycle_id[:19]}…"
         self.scope_section.title_label.setText(f"鎖定批次 {cycle} · {manifest_id}")
         scope = (
@@ -580,6 +627,17 @@ class PersonalH20ResearchWidget(QWidget):
             and self._accepted(item.data(Qt.ItemDataRole.UserRole)))
         self.bookmark_button.setEnabled(self.research_button.isEnabled() and not self._bookmark_busy)
         row = item.data(Qt.ItemDataRole.UserRole + 1) if item is not None else None
+        if isinstance(row, PersonalH20ResearchRow):
+            percent, _color = self._format_bp_percent(row.gross_return_bp)
+            verified = "原保存預測已核驗" if row.status == "available" else "未知，研究操作停用"
+            self.selected_summary.setText(
+                f"{self._stock_label(row)}  ·  {verified}\n"
+                f"20 日預測毛報酬 {percent}（未扣成本）\n"
+                f"決策日 {row.decision_date}  ·  來源日 {row.source_date or '未知'}"
+                f"  ·  特徵截至 {row.feature_as_of_date or '未知'}"
+            )
+        else:
+            self.selected_summary.clear()
         reason = (
             f"{row.symbol} 未知｜{row.reason or '原來源未提供原因'}"
             if isinstance(row, PersonalH20ResearchRow) and row.status == "unknown" else ""

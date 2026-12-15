@@ -4,6 +4,7 @@ from PySide6.QtCore import QAbstractTableModel, QModelIndex, Qt
 
 from app_module.decision_quality_dashboard_dtos import DecisionQualityDashboardRow
 from ui_qt.decision_quality_labels import LABELS_BY_FIELD, display_label
+from ui_qt.theme.formatters import format_stock_code
 
 
 COLUMNS = (
@@ -46,6 +47,8 @@ class DecisionQualityTableModel(QAbstractTableModel):
         if role == Qt.DisplayRole:
             if field_name in LABELS_BY_FIELD:
                 return display_label(field_name, value)
+            if field_name == "symbol":
+                return format_stock_code(value, missing="無資料")
             return _display_value(value)
         if role == Qt.ToolTipRole and field_name in LABELS_BY_FIELD:
             return "未知" if value is None or str(value) == "" else str(value)

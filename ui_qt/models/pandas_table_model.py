@@ -64,6 +64,42 @@ class PandasTableModel(QAbstractTableModel):
             dataframe,
             decimal_places_by_column,
         )
+        self._row_count = 0
+        self._cached_columns: list[list[Any]] = []
+        self._mutation_epoch = 0
+        self._rebuild_column_cache()
+
+    def _rebuild_column_cache(self) -> None:
+        """快取各欄 Python 清單，避免 Qt paint/滾動期間重複透過 iloc 讀取儲存格。"""
+        self._row_count = len(self._dataframe)
+        self._cached_columns = [
+            self._dataframe.iloc[:, idx].tolist()
+            for idx in range(len(self._dataframe.columns))
+        ]
+        self._mutation_epoch += 1
+
+    @staticmethod
+    def _is_missing_value(value: Any) -> bool:
+        if value is None:
+            return True
+        if isinstance(value, float):
+            return math.isnan(value)
+        if isinstance(value, (int, str, Decimal, list, tuple, np.ndarray)):
+            return False
+        try:
+            return bool(pd.isna(value))
+        except (TypeError, ValueError):
+            return False
+
+    def column_values(self, column_name: str) -> list[Any]:
+        """回傳指定欄名的快取序列（唯讀用途，不複製整張 DataFrame）。"""
+        positions = self._column_positions_by_name.get(column_name)
+        if not positions:
+            return []
+        pos = positions[0]
+        if 0 <= pos < len(self._cached_columns):
+            return self._cached_columns[pos]
+        return []
 
     @staticmethod
     def _build_column_positions(columns: Any) -> dict[object, tuple[int, ...]]:
@@ -192,7 +228,7 @@ class PandasTableModel(QAbstractTableModel):
     
     def rowCount(self, parent=QModelIndex()) -> int:
         """返回行數"""
-        return len(self._dataframe)
+        return self._row_count
     
     def columnCount(self, parent=QModelIndex()) -> int:
         """返回列數（只計算可見欄位）"""
@@ -207,17 +243,17 @@ class PandasTableModel(QAbstractTableModel):
         col = index.column()
         
         # 檢查索引範圍
-        if row < 0 or row >= len(self._dataframe):
+        if row < 0 or row >= self._row_count:
             return None
         if col < 0 or col >= len(self._visible_columns):
             return None
         
         try:
             source_column = self._visible_source_positions[col]
-            if source_column < 0:
+            if source_column < 0 or source_column >= len(self._cached_columns):
                 return None
             col_name = self._visible_columns[col]
-            value = self._dataframe.iloc[row, source_column]
+            value = self._cached_columns[source_column][row]
             
             if role in (Qt.DisplayRole, Qt.ToolTipRole):
                 decimal_places = self._decimal_places_by_column.get(col_name)
@@ -234,7 +270,7 @@ class PandasTableModel(QAbstractTableModel):
                     return ", ".join(str(v) for v in value)
                 
                 # 處理 NaN
-                if pd.isna(value):
+                if self._is_missing_value(value):
                     return ""
                 
                 # 格式化數值
@@ -253,12 +289,9 @@ class PandasTableModel(QAbstractTableModel):
                 if isinstance(value, (list, tuple, np.ndarray)):
                     return Qt.AlignLeft | Qt.AlignVCenter
                 
-                if isinstance(value, (int, float)):
-                    try:
-                        if not pd.isna(value):
-                            return Qt.AlignRight | Qt.AlignVCenter
-                    except (ValueError, TypeError):
-                        pass
+                if isinstance(value, (int, float)) and not isinstance(value, bool):
+                    if not (isinstance(value, float) and math.isnan(value)):
+                        return Qt.AlignRight | Qt.AlignVCenter
                 return Qt.AlignLeft | Qt.AlignVCenter
             
             elif role == Qt.ForegroundRole:
@@ -272,21 +305,18 @@ class PandasTableModel(QAbstractTableModel):
                 direction_source_column = self._market_direction_source_positions.get(
                     col_name
                 )
-                if direction_source_column is not None:
-                    direction_value = self._dataframe.iloc[row, direction_source_column]
+                if direction_source_column is not None and 0 <= direction_source_column < len(self._cached_columns):
+                    direction_value = self._cached_columns[direction_source_column][row]
                     return self._market_direction_color(direction_value)
                 
-                if self._color_numeric_by_default and isinstance(value, (int, float)):
-                    try:
-                        if not pd.isna(value):
-                            if col_name in self._red_positive_columns and value != 0:
-                                return QColor(255, 68, 68)
-                            if value > 0:
-                                return QColor(0, 255, 136)  # 綠色（正數）
-                            elif value < 0:
-                                return QColor(255, 68, 68)   # 紅色（負數）
-                    except (ValueError, TypeError):
-                        pass
+                if self._color_numeric_by_default and isinstance(value, (int, float)) and not isinstance(value, bool):
+                    if not (isinstance(value, float) and math.isnan(value)):
+                        if col_name in self._red_positive_columns and value != 0:
+                            return QColor(255, 68, 68)
+                        if value > 0:
+                            return QColor(0, 255, 136)  # 綠色（正數）
+                        elif value < 0:
+                            return QColor(255, 68, 68)   # 紅色（負數）
                 
                 return None
         except Exception as e:
@@ -336,6 +366,7 @@ class PandasTableModel(QAbstractTableModel):
             key=(lambda values: values.map(lambda value: sort_key(str(col_name), value)))
             if sort_key is not None else None,
         ).reset_index(drop=True)
+        self._rebuild_column_cache()
         
         # 發送數據改變信號
         self.layoutChanged.emit()
@@ -356,6 +387,7 @@ class PandasTableModel(QAbstractTableModel):
             self._build_market_direction_source_positions()
         )
         self._refresh_visible_source_positions()
+        self._rebuild_column_cache()
         self.endResetModel()
     
     def getDataFrame(self) -> pd.DataFrame:

@@ -1,5 +1,7 @@
 # 文件入口
 
+桌面整合複核請見 [UI 最終交接與未驗項目](UI_FINAL_GEMINI_HANDOFF.md)。
+
 第一次接觸專案請先讀根目錄的[產品介紹](../README.md)，再依[快速開始](07_guides/QUICK_START.md)操作。目前能力與限制看[專案快照](00_core/PROJECT_SNAPSHOT.md)；換電腦看[首次安裝 Prompt](07_guides/FIRST_INSTALL_PROMPT.md)。本頁提供領域入口。
 
 ## 權威閱讀順序

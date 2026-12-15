@@ -1,17 +1,35 @@
+from __future__ import annotations
+
 from PySide6.QtCore import Qt
-from PySide6.QtWidgets import QAbstractItemView, QHeaderView, QTableView
+from PySide6.QtGui import QFontMetrics
+from PySide6.QtWidgets import QAbstractItemView, QTableView
 
 from ui_qt.theme import MIDNIGHT_ANALYST
 from ui_qt.widgets.layout_helpers import ensure_visible_rows
 
+_FITTED_SCHEMAS_ATTR = "_baldr_fitted_column_schemas"
 
-def apply_financial_table_style(table: QTableView, *, minimum_visible_rows: int | None = 5) -> None:
+
+def apply_financial_table_style(
+    table: QTableView,
+    *,
+    minimum_visible_rows: int | None = 5,
+    compact: bool = False,
+) -> None:
+    """套用全站金融研究表格預設樣式、列高、文字截斷與可視列下限。"""
     table.setAlternatingRowColors(True)
     table.setSelectionBehavior(QAbstractItemView.SelectRows)
     table.setWordWrap(False)
     table.setTextElideMode(Qt.ElideRight)
     table.setCornerButtonEnabled(False)
     table.setShowGrid(True)
+    table.setProperty("density", "compact" if compact else "default")
+    row_height = (
+        MIDNIGHT_ANALYST.table_row_height_compact
+        if compact
+        else MIDNIGHT_ANALYST.table_row_height
+    )
+    item_padding = "3px 7px" if compact else "5px 8px"
     table.setStyleSheet(
         f"""
         QTableView {{
@@ -24,7 +42,7 @@ def apply_financial_table_style(table: QTableView, *, minimum_visible_rows: int 
             selection-background-color: {MIDNIGHT_ANALYST.table_selected};
         }}
         QTableView::item {{
-            padding: 5px 8px;
+            padding: {item_padding};
             border: 0;
         }}
         QTableView::item:hover {{
@@ -56,7 +74,7 @@ def apply_financial_table_style(table: QTableView, *, minimum_visible_rows: int 
     horizontal_header.setStretchLastSection(True)
 
     vertical_header = table.verticalHeader()
-    vertical_header.setDefaultSectionSize(30)
+    vertical_header.setDefaultSectionSize(row_height)
     vertical_header.setMinimumSectionSize(24)
     vertical_header.setHighlightSections(False)
     vertical_header.setStyleSheet(
@@ -101,3 +119,56 @@ def resize_and_clamp_columns(
     """自動調整欄寬並限制極大值，避免橫向捲動失控。"""
     table.resizeColumnsToContents()
     clamp_table_column_widths(table, max_width=max_width, min_width=min_width)
+
+
+def fit_table_columns_once(
+    table: QTableView,
+    schema_key: str,
+    row_count: int,
+    *,
+    sample_rows: int = 50,
+    max_width: int = 280,
+    min_width: int = 72,
+) -> bool:
+    """依 schema_key 一次性調整欄寬；超過 200 列時改用前 N 筆抽樣估算，絕不執行 O(N) resizeColumnsToContents()。"""
+    model = table.model()
+    header = table.horizontalHeader()
+    if model is None or header is None:
+        return False
+
+    fitted_schemas = getattr(table, _FITTED_SCHEMAS_ATTR, None)
+    if not isinstance(fitted_schemas, dict):
+        fitted_schemas = {}
+        setattr(table, _FITTED_SCHEMAS_ATTR, fitted_schemas)
+
+    has_rows = row_count > 0
+    if schema_key in fitted_schemas:
+        if fitted_schemas[schema_key] or not has_rows:
+            return False
+
+    col_count = model.columnCount()
+    if col_count <= 0:
+        fitted_schemas[schema_key] = has_rows
+        return True
+
+    if 0 < row_count <= 200:
+        resize_and_clamp_columns(table, max_width=max_width, min_width=min_width)
+    else:
+        header_metrics = QFontMetrics(header.font())
+        cell_metrics = QFontMetrics(table.font())
+        effective_rows = min(max(0, row_count), max(0, sample_rows), model.rowCount())
+        for col in range(col_count):
+            header_text = str(model.headerData(col, Qt.Orientation.Horizontal, Qt.ItemDataRole.DisplayRole) or "")
+            width = header_metrics.horizontalAdvance(header_text) + 28
+            for row in range(effective_rows):
+                cell_val = model.data(model.index(row, col), Qt.ItemDataRole.DisplayRole)
+                if cell_val is None:
+                    continue
+                cell_text = str(cell_val)
+                if cell_text:
+                    width = max(width, cell_metrics.horizontalAdvance(cell_text) + 24)
+            clamped = max(min_width, min(max_width, width))
+            header.resizeSection(col, clamped)
+
+    fitted_schemas[schema_key] = has_rows
+    return True

@@ -112,7 +112,12 @@ def fetch_yahoo_index_quotes(
         if cancelled is not None and cancelled():
             break
         try:
-            info: Mapping[str, object] = yf.Ticker(symbol).fast_info
+            ticker = yf.Ticker(symbol)
+            if cancelled is not None and cancelled():
+                break
+            info: Mapping[str, object] = ticker.fast_info
+            if cancelled is not None and cancelled():
+                break
             last_price = info.get("lastPrice")
             if cancelled is not None and cancelled():
                 break
@@ -137,6 +142,8 @@ def fetch_yahoo_index_quotes(
                 )
             )
         except Exception:
+            if cancelled is not None and cancelled():
+                break
             results.append(
                 IndexReferenceQuote(
                     symbol=symbol,
@@ -226,6 +233,7 @@ class MarketIndexReferenceService:
         with self._lock:
             self._closed = True
             self._active = False
+            self._force_refresh = False
             self._generation += 1
         self._wake.set()
 
@@ -272,7 +280,9 @@ class MarketIndexReferenceService:
                     quotes = self._fetcher(INDEX_SPECS)
             except Exception:
                 with self._lock:
-                    if self._active and not self._closed and generation == self._generation:
+                    if self._closed:
+                        return
+                    if self._active and generation == self._generation:
                         self._status = "error"
                         self._message = "無法取得 Yahoo 大盤參考，將稍後重試"
                 continue

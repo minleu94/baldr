@@ -601,6 +601,8 @@ class AdvicePortfolioTableModel(_WorkbenchTableModel):
                 return f"{label}；原始值：{raw_text or '未知'}"
             return super().data(index, role)
         if field_name in {"target_weight_bp", "current_weight_bp", "weight_gap_bp"}:
+            if role == Qt.TextAlignmentRole:
+                return Qt.AlignRight | Qt.AlignVCenter
             raw = getattr(row, field_name, None)
             raw_text = str(raw) if raw is not None else "未知"
             if role == Qt.DisplayRole:
@@ -854,7 +856,7 @@ def _is_attention_status(status: str) -> bool:
 def _status_tone(status: str) -> dict[str, str]:
     token = str(status)
     if token in {"critical", "blocked", "missing", "source_missing", "invalid_evidence", "future_blocked"}:
-        return {"fg": MIDNIGHT_ANALYST.status_error, "bg": "#27162d"}
+        return {"fg": MIDNIGHT_ANALYST.status_error, "bg": MIDNIGHT_ANALYST.status_error_bg}
     if token in {
         "warning",
         "degraded",
@@ -864,14 +866,14 @@ def _status_tone(status: str) -> dict[str, str]:
         "machine_degraded",
         "stale",
     }:
-        return {"fg": MIDNIGHT_ANALYST.status_warning, "bg": "#221a10"}
+        return {"fg": MIDNIGHT_ANALYST.status_warning, "bg": MIDNIGHT_ANALYST.status_warning_bg}
     if token in {"ready", "done", "passed"}:
-        return {"fg": MIDNIGHT_ANALYST.status_success, "bg": "#0b2624"}
+        return {"fg": MIDNIGHT_ANALYST.status_success, "bg": MIDNIGHT_ANALYST.status_success_bg}
     if token in {"observed", "manual_observed", "info", "machine_candidate", "candidate", "challenger_candidate", "active_model"}:
-        return {"fg": MIDNIGHT_ANALYST.status_info, "bg": "#0b1c27"}
+        return {"fg": MIDNIGHT_ANALYST.status_info, "bg": MIDNIGHT_ANALYST.status_info_bg}
     if token == "candidate_degraded":
-        return {"fg": MIDNIGHT_ANALYST.status_warning, "bg": "#221a10"}
-    return {"fg": "#94a3b8", "bg": "#111827"}
+        return {"fg": MIDNIGHT_ANALYST.status_warning, "bg": MIDNIGHT_ANALYST.status_warning_bg}
+    return {"fg": MIDNIGHT_ANALYST.text_muted, "bg": MIDNIGHT_ANALYST.status_neutral_bg}
 
 
 def _coverage_text(label: str, text: str) -> str:

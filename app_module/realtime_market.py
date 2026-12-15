@@ -225,6 +225,8 @@ class RealtimeMarketService:
         self._quotes: dict[str, LiveQuote] = {}
         self._candles: dict[int, MinuteCandle] = {}
         self._candle_revision = 0
+        self._snapshot_revision = -1
+        self._snapshot_candles: tuple[MinuteCandle, ...] = ()
         self._epoch = 0
         self._socket: Any = None
         self._socket_thread: threading.Thread | None = None
@@ -272,9 +274,12 @@ class RealtimeMarketService:
 
     def snapshot(self) -> MarketSnapshot:
         with self._lock:
+            if self._snapshot_revision != self._candle_revision:
+                self._snapshot_candles = tuple(self._candles[key] for key in sorted(self._candles))
+                self._snapshot_revision = self._candle_revision
             return MarketSnapshot(
                 self._status, self._message, dict(self._quotes), self._focus,
-                tuple(self._candles[key] for key in sorted(self._candles)), self._candle_revision,
+                self._snapshot_candles, self._candle_revision,
                 self._bootstrap_message,
             )
 

@@ -190,6 +190,8 @@ def test_daily_list_is_automatic_and_custom_queries_remain_explicit(qtbot, tmp_p
         assert daily_list.table.model().rowCount() == count
         assert daily_list.table.model().index(0, 0).data() == "2330"
         assert daily_list.table.mapTo(host.main_splitter, QPoint()).y() < 190
+        bottom = daily_list.table.mapTo(daily_list, daily_list.table.rect().bottomLeft()).y()
+        assert daily_list.height() - bottom <= daily_list.layout().contentsMargins().bottom() + 2
     if use_previous:
         host.main_splitter.resize(760, 420)
         app.processEvents()
@@ -2713,7 +2715,11 @@ def test_four_tab_navigation_and_ml_placeholder_slot(qtbot, tmp_path, width):
     assert host.config_scroll.isVisible()
     assert workspace._strategy_research_button.isChecked()
 
-    assert workspace._ml_research_button.isHidden()
+    assert workspace._ml_research_button.isVisible()
+    assert workspace._daily_navigation.isVisible()
+    workspace._ml_research_button.click()
+    QApplication.processEvents()
+    assert workspace.result_pages.currentWidget() is workspace._ml_placeholder_panel
     assert workspace._daily_navigation.isVisible()
 
     workspace._custom_screener_button.click()

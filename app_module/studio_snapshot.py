@@ -1,0 +1,142 @@
+"""Read-only current-session projection for the three desktop landing pages."""
+from __future__ import annotations
+
+import math
+import re
+import sqlite3
+from collections import defaultdict
+from contextlib import closing
+from datetime import datetime
+from pathlib import Path
+from typing import Any
+
+from data_module.company_registry import INDUSTRY_CODE_TO_CATEGORY
+
+Row = dict[str, Any]
+
+
+def number(value: Any) -> float | None:
+    try:
+        n = float(value)
+        return n if math.isfinite(n) else None
+    except (ValueError, TypeError):
+        return None
+
+
+def change(a: Any, b: Any) -> float | None:
+    return (a / b - 1) * 100 if a is not None and b else None
+
+
+def history(db: sqlite3.Connection, code: str, day: str) -> list[Row]:
+    sql = ("SELECT 日期,收盤指數,NULL,NULL,NULL,NULL FROM market_indices "
+           "WHERE 指數名稱=? AND 日期<=?" if code == "TAIEX" else
+           "SELECT 日期,收盤價,開盤價,最高價,最低價,成交股數 FROM daily_prices "
+           "WHERE 證券代號=? AND 日期<=?")
+    result = []
+    for d, p, o, h, low, vol in db.execute(sql + " ORDER BY 日期 DESC LIMIT 250", (code, day)):
+        if re.fullmatch(r"[0-9]{8}", str(d)) and (number(p) or 0) > 0:
+            result.append(dict(d=f"{str(d)[4:6]}/{str(d)[6:]}", c=number(p), o=number(o),
+                               h=number(h), l=number(low), vol=change_volume(vol)))
+    return result[::-1]
+
+
+def change_volume(v: Any) -> float | None:
+    value = number(v)
+    return value / 1000 if value is not None else None
+
+
+def detail(db: sqlite3.Connection, code: str, day: str, tables: set[str]) -> Row:
+    iso = datetime.strptime(day, "%Y%m%d").date().isoformat()
+    item: Row = dict(bars=history(db, code, day))
+    if "institutional_flows" in tables:
+        flows = db.execute(
+            "SELECT decision_date,foreign_investor_net,investment_trust_net,dealer_net,quality,available_date "
+            "FROM institutional_flows WHERE stock_code=? AND decision_date<=? "
+            "AND (available_date IS NULL OR available_date<=?) ORDER BY decision_date DESC LIMIT 10",
+            (code, iso, iso)).fetchall()
+        if flows:
+            row = flows[0]
+            item["flows"] = [[r[0], *(change_volume(v) for v in r[1:4]), r[4]] for r in flows]
+            item.update(
+                flowDay=row[0],
+                flow=change_volume(row[1]),
+                trust=change_volume(row[2]),
+                dealer=change_volume(row[3]),
+                quality=row[4],
+                flowAvailableDate=row[5],
+                flowAvailableDates=[r[5] for r in flows],
+            )
+    if "fundamental_monthly_revenues" in tables:
+        revenues: Row = {}
+        for period, amount in db.execute(
+                "SELECT period,revenue FROM fundamental_monthly_revenues WHERE stock_code=? "
+                "AND available_date<=? AND period<=? ORDER BY period DESC,available_date DESC",
+                (code, iso, iso[:7])):
+            if re.fullmatch(r"[0-9]{4}-[0-9]{2}", str(period)):
+                revenues.setdefault(period, number(amount))
+        if revenues:
+            months = []
+            for month in list(revenues)[:12]:
+                previous = revenues.get(str(int(month[:4])-1) + month[4:])
+                months.append((month, revenues[month], previous, change(revenues[month], previous)))
+            item.update(month=months[0][0], revenue=months[0][1], prior=months[0][2],
+                        rev=months[0][3], months=months)
+    return item
+
+
+def snapshot(path: Path, code: str = "", day: str = "") -> Row:
+    with closing(sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True, timeout=2)) as db:
+        db.execute("PRAGMA query_only=ON")
+        db.execute("BEGIN")
+        tables = {r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+        if code:
+            return detail(db, code, day, tables)
+        days = [r[0] for r in db.execute("SELECT DISTINCT 日期 FROM daily_prices ORDER BY 日期 DESC LIMIT 6")]
+        if not days:
+            raise ValueError("empty daily prices")
+        day = str(days[0])
+        companies = {r[0]: r[1:] for r in db.execute(
+            "SELECT symbol,industry,market FROM company_master")} if "company_master" in tables else {}
+        prices: dict[str, Row] = {}
+        groups: dict[str, list[float]] = defaultdict(list)
+        for d in reversed(days):
+            for key, name, close, vol, pe in db.execute(
+                    "SELECT 證券代號,證券名稱,收盤價,成交股數,本益比 FROM daily_prices WHERE 日期=?", (d,)):
+                if not re.fullmatch("[A-Z0-9]{4,10}", str(key)) or (number(close) or 0) <= 0:
+                    continue
+                prices.setdefault(key, {})[d] = (number(close), change_volume(vol), name, number(pe))
+        stocks = []
+        for key, rows in prices.items():
+            if day not in rows:
+                continue
+            p, v, name, pe = rows[day]
+            industry, market = companies.get(key, ("", ""))
+            sector = INDUSTRY_CODE_TO_CATEGORY.get(str(industry).zfill(2), "未分類")
+            prev = rows.get(days[1], [None])[0] if len(days)>1 else None
+            week = rows.get(days[5], [None])[0] if len(days)==6 else None
+            volumes = [r[1] for date, r in rows.items() if date != day and r[1] is not None]
+            avg = sum(volumes)/5 if len(volumes)==5 else None
+            ch = change(p, prev)
+            if ch is not None and sector != "未分類":
+                groups[sector].append(ch)
+            stocks.append(dict(id=key, name=name or key, sector=sector, p=p, prev=prev,
+                               market={"TWSE":"上市","TPEX":"上櫃"}.get(market,"台股"),
+                               ch=ch, v=v, pe=pe if pe and pe>0 else None, w=change(p, week),
+                               ratio=round(v/avg,2) if avg and v is not None else None,
+                               mini=[r[0] for r in rows.values()]))
+        stocks.sort(key=lambda r: (r["v"] or 0)*r["p"], reverse=True)
+        indices = []
+        if "market_indices" in tables and len(days)>1:
+            pair = list(db.execute("SELECT 日期,收盤指數 FROM market_indices WHERE 指數名稱='TAIEX' "
+                                   "AND 日期 IN (?,?) ORDER BY 日期 DESC", days[:2]))
+            if len(pair)==2 and all(number(r[1]) for r in pair):
+                p, prev = map(lambda r: float(r[1]), pair)
+                indices.append(dict(name="加權指數", id="TAIEX", p=p, prev=prev,
+                                    ch=change(p, prev), bars=history(db,"TAIEX",day)))
+        for key in ("0050","0052","0055"):
+            etf = next((s for s in stocks if s["id"]==key and s["prev"]), None)
+            if etf:
+                indices.append(dict(etf, bars=history(db,key,day)))
+        sectors = sorted([(k,sum(values)/len(values)) for k,values in groups.items()],
+                         key=lambda pair: -pair[1])
+        return dict(day=day, stocks=stocks, indices=indices, sectors=sectors)

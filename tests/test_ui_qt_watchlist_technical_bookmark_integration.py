@@ -190,8 +190,9 @@ def test_watchlist_view_refreshes_and_forwards_typed_bookmark_state(
         model = view.stocks_model
         assert model is not None
         frame = model.getDataFrame()
-        assert "完整母體技術研究收藏" in frame.iloc[0]["來源"]
-        assert "完整母體書籤內容缺失" in frame.iloc[1]["每日研究收藏"]
+        by_code = frame.set_index("證券代號", verify_integrity=True)
+        assert "完整母體技術研究收藏" in by_code.at["2382", "來源"]
+        assert "完整母體書籤內容缺失" in by_code.at["7777", "每日研究收藏"]
         manual = frame.query("證券代號 == '8888'").iloc[0]
         assert manual["來源"] == "manual"
         assert manual["每日研究收藏"] == "—"

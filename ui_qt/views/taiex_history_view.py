@@ -8,8 +8,9 @@ from typing import Callable, Sequence
 from zoneinfo import ZoneInfo
 
 from PySide6.QtCore import QPointF, Qt, Signal
-from PySide6.QtGui import QColor, QPainter, QPainterPath, QPen
+from PySide6.QtGui import QColor, QPainter, QPainterPath, QPen, QPixmap
 from PySide6.QtWidgets import (
+    QBoxLayout,
     QComboBox,
     QFrame,
     QGridLayout,
@@ -81,10 +82,16 @@ def _bounded_warning_text(lines: Sequence[str], *, limit: int = 480) -> str:
     return detail[:limit]
 
 
-def _read_history(reader: Callable[..., TaiexHistoryDTO], as_of_date: date) -> TaiexHistoryDTO:
-    """在 worker 中呼叫注入的唯讀 reader（多讀 60 筆供 MA60 暖機計算）。"""
+def _read_history(
+    reader: Callable[..., TaiexHistoryDTO], as_of_date: date
+) -> tuple[TaiexHistoryDTO, tuple[Decimal | None, ...], tuple[Decimal | None, ...]]:
+    """在 worker 中呼叫注入的唯讀 reader（多讀 60 筆供 MA60 暖機計算）並於背景預先計算 MA20/MA60。"""
 
-    return reader(as_of_date, max_sessions=MAX_FETCH_BARS)
+    dto = reader(as_of_date, max_sessions=MAX_FETCH_BARS)
+    all_bars = tuple(dto.bars)
+    ma20 = _compute_moving_average_series(all_bars, 20)
+    ma60 = _compute_moving_average_series(all_bars, 60)
+    return dto, ma20, ma60
 
 
 def _compute_moving_average_series(
@@ -122,6 +129,9 @@ class TaiexHistoryChart(QWidget):
         self._hover_index: int | None = None
         self._mode = "empty"
         self._empty_state_message = EMPTY_CHART_HINT
+        self._static_pixmap: QPixmap | None = None
+        self._static_cache_key: tuple[object, ...] | None = None
+        self._cache_generation = 0
         self.setMinimumHeight(300)
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
         self.setMouseTracking(True)
@@ -148,6 +158,36 @@ class TaiexHistoryChart(QWidget):
     def empty_state_message(self) -> str:
         return self._empty_state_message
 
+    def _invalidate_static_cache(self) -> None:
+        self._cache_generation += 1
+        self._static_pixmap = None
+        self._static_cache_key = None
+
+    def clear_render_cache(self) -> None:
+        self._invalidate_static_cache()
+
+    def _cache_version_key(self) -> tuple[object, ...]:
+        first_b = self._bars[0] if self._bars else None
+        last_b = self._bars[-1] if self._bars else None
+        return (
+            self._cache_generation,
+            self._mode,
+            len(self._bars),
+            first_b.trade_date if first_b is not None else None,
+            last_b.trade_date if last_b is not None else None,
+            last_b.close if last_b is not None else None,
+            len(self._ma20),
+            len(self._ma60),
+        )
+
+    def resizeEvent(self, event) -> None:  # noqa: N802 - Qt override
+        self._invalidate_static_cache()
+        super().resizeEvent(event)
+
+    def closeEvent(self, event) -> None:  # noqa: N802 - Qt override
+        self.clear_render_cache()
+        super().closeEvent(event)
+
     def set_empty_state(self, message: str) -> None:
         QToolTip.hideText()
         self._bars = ()
@@ -157,6 +197,7 @@ class TaiexHistoryChart(QWidget):
         self._hover_index = None
         self._mode = "empty"
         self._empty_state_message = message
+        self._invalidate_static_cache()
         self.setToolTip(message)
         self.setAccessibleDescription(message)
         self.update()
@@ -170,6 +211,7 @@ class TaiexHistoryChart(QWidget):
         *,
         ma20: Sequence[Decimal | None] = (),
         ma60: Sequence[Decimal | None] = (),
+        preserve_selected_date: str | None = None,
     ) -> None:
         QToolTip.hideText()
         visible = tuple(bars[-MAX_VISIBLE_BARS:])
@@ -177,7 +219,13 @@ class TaiexHistoryChart(QWidget):
         self._ma20 = tuple(ma20[-len(visible):]) if ma20 else ()
         self._ma60 = tuple(ma60[-len(visible):]) if ma60 else ()
         self._selected_index = None
+        if preserve_selected_date:
+            for idx, b in enumerate(visible):
+                if b.trade_date.isoformat() == preserve_selected_date:
+                    self._selected_index = idx
+                    break
         self._hover_index = None
+        self._invalidate_static_cache()
         self._mode = "ohlc" if visible and all(_has_ohlc(bar) for bar in visible) else "close"
         if not any(bar.close is not None for bar in visible):
             self._mode = "empty"
@@ -266,16 +314,45 @@ class TaiexHistoryChart(QWidget):
         super().keyPressEvent(event)
 
     def paintEvent(self, _event) -> None:  # noqa: N802 - Qt override
-        painter = QPainter(self)
-        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-        painter.fillRect(self.rect(), QColor(MIDNIGHT_ANALYST.surface_1))
         if self._mode == "empty":
-            painter.setPen(QColor(MIDNIGHT_ANALYST.text_muted))
-            painter.drawText(self.rect(), Qt.AlignmentFlag.AlignCenter, self._empty_state_message)
-            painter.end()
+            painter = QPainter(self)
+            try:
+                painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+                painter.fillRect(self.rect(), QColor(MIDNIGHT_ANALYST.surface_1))
+                painter.setPen(QColor(MIDNIGHT_ANALYST.text_muted))
+                painter.drawText(self.rect(), Qt.AlignmentFlag.AlignCenter, self._empty_state_message)
+            finally:
+                if painter.isActive():
+                    painter.end()
             return
 
-        left, top, right, bottom, volume_complete = self._plot_rect()
+        w = max(1, self.width())
+        h = max(1, self.height())
+        dpr = max(1.0, float(self.devicePixelRatioF() or 1.0))
+        cache_key = (self._cache_version_key(), w, h, dpr)
+        if self._static_pixmap is None or self._static_cache_key != cache_key:
+            pm = QPixmap(max(1, round(w * dpr)), max(1, round(h * dpr)))
+            pm.setDevicePixelRatio(dpr)
+            sp = QPainter(pm)
+            try:
+                sp.setRenderHint(QPainter.RenderHint.Antialiasing)
+                self._paint_static_layer(sp)
+            finally:
+                if sp.isActive():
+                    sp.end()
+            self._static_pixmap = pm
+            self._static_cache_key = cache_key
+
+        painter = QPainter(self)
+        try:
+            painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+            painter.drawPixmap(0, 0, self._static_pixmap)
+            self._paint_hover_overlay(painter)
+        finally:
+            if painter.isActive():
+                painter.end()
+
+    def _value_range(self) -> tuple[float, float, float]:
         values = [bar.close for bar in self._bars if bar.close is not None]
         if self._mode == "ohlc":
             values.extend(value for bar in self._bars for value in (bar.high, bar.low) if value is not None)
@@ -286,6 +363,18 @@ class TaiexHistoryChart(QWidget):
         span = numeric_high - numeric_low
         if span == 0:
             span = 1.0
+        return numeric_low, numeric_high, span
+
+    def _paint_static_layer(self, painter: QPainter) -> None:
+        painter.fillRect(self.rect(), QColor(MIDNIGHT_ANALYST.surface_1))
+        left, top, right, bottom, volume_complete = self._plot_rect()
+        values = [bar.close for bar in self._bars if bar.close is not None]
+        if self._mode == "ohlc":
+            values.extend(value for bar in self._bars for value in (bar.high, bar.low) if value is not None)
+        values.extend(v for v in self._ma20 if v is not None)
+        values.extend(v for v in self._ma60 if v is not None)
+        low_value, high_value = min(values), max(values)
+        numeric_low, _numeric_high, span = self._value_range()
         y = lambda value: bottom - (float(value) - numeric_low) / span * (bottom - top)
 
         grid_pen = QPen(QColor(MIDNIGHT_ANALYST.border_subtle))
@@ -352,16 +441,6 @@ class TaiexHistoryChart(QWidget):
                 painter.setBrush(Qt.BrushStyle.NoBrush)
                 painter.drawPath(ma_path)
 
-        for index in {self._hover_index, self._selected_index} - {None}:
-            bar = self._bars[index]
-            value = bar.close
-            if value is None:
-                continue
-            x, point_y = x_for(index), y(value)
-            painter.setPen(QPen(QColor(MIDNIGHT_ANALYST.warning), 1.2))
-            painter.drawLine(QPointF(x, top), QPointF(x, bottom))
-            painter.drawEllipse(QPointF(x, point_y), 4.0, 4.0)
-
         if volume_complete:
             volume_top = bottom + 23.0
             volume_bottom = float(self.height()) - 24.0
@@ -383,7 +462,27 @@ class TaiexHistoryChart(QWidget):
         painter.drawText(int(left), self.height() - 4, self._bars[0].trade_date.isoformat())
         last_date = self._bars[-1].trade_date.isoformat()
         painter.drawText(int(right - 90), self.height() - 4, last_date)
-        painter.end()
+
+    def _paint_hover_overlay(self, painter: QPainter) -> None:
+        if not self._bars:
+            return
+        left, top, right, bottom, _volume_complete = self._plot_rect()
+        numeric_low, _numeric_high, span = self._value_range()
+        y = lambda value: bottom - (float(value) - numeric_low) / span * (bottom - top)
+        usable = max(1.0, right - left)
+        count = len(self._bars)
+        x_for = lambda index: left + (usable * index / max(1, count - 1))
+        for index in {self._hover_index, self._selected_index} - {None}:
+            if not (0 <= index < count):
+                continue
+            bar = self._bars[index]
+            value = bar.close
+            if value is None:
+                continue
+            x, point_y = x_for(index), y(value)
+            painter.setPen(QPen(QColor(MIDNIGHT_ANALYST.warning), 1.2))
+            painter.drawLine(QPointF(x, top), QPointF(x, bottom))
+            painter.drawEllipse(QPointF(x, point_y), 4.0, 4.0)
 
 
 class TaiexHistoryView(QWidget):
@@ -405,6 +504,7 @@ class TaiexHistoryView(QWidget):
         self._selected_session_count = MAX_VISIBLE_BARS
         self._visible_ma20: tuple[Decimal | None, ...] = ()
         self._visible_ma60: tuple[Decimal | None, ...] = ()
+        self._cached_full_ma: tuple[int, tuple[Decimal | None, ...], tuple[Decimal | None, ...]] | None = None
         self._setup_ui()
 
     def _setup_ui(self) -> None:
@@ -463,7 +563,10 @@ class TaiexHistoryView(QWidget):
         hero_grid = QGridLayout(self.hero_strip)
         hero_grid.setContentsMargins(10, 6, 10, 6)
         hero_grid.setHorizontalSpacing(10)
-        hero_grid.setVerticalSpacing(2)
+        hero_grid.setVerticalSpacing(3)
+        self._hero_grid = hero_grid
+        self._hero_columns = 6
+        self._hero_items: list[tuple[QLabel, QLabel, int]] = []
         self._hero_values: dict[str, QLabel] = {}
         for idx, (hkey, htitle, init_val, stretch) in enumerate((
             ("close", "指數（日期）", "尚未載入", 1),
@@ -486,6 +589,7 @@ class TaiexHistoryView(QWidget):
             hero_grid.addWidget(ht, 0, idx)
             hero_grid.addWidget(hv, 1, idx)
             hero_grid.setColumnStretch(idx, stretch)
+            self._hero_items.append((ht, hv, stretch))
             self._hero_values[hkey] = hv
         root.addWidget(self.hero_strip)
 
@@ -508,6 +612,24 @@ class TaiexHistoryView(QWidget):
         self.warning_label.setStyleSheet(f"color: {MIDNIGHT_ANALYST.warning};")
         self.warning_label.setVisible(False)
         root.addWidget(self.warning_label)
+
+    def resizeEvent(self, event) -> None:  # noqa: N802 - Qt override
+        super().resizeEvent(event)
+        cols = 6 if event.size().width() >= 760 else 3
+        if cols != getattr(self, "_hero_columns", 6) and hasattr(self, "_hero_grid"):
+            self._hero_columns = cols
+            grid = self._hero_grid
+            for ht, hv, _stretch in self._hero_items:
+                grid.removeWidget(ht)
+                grid.removeWidget(hv)
+            for c in range(6):
+                grid.setColumnStretch(c, 0)
+            for idx, (ht, hv, stretch) in enumerate(self._hero_items):
+                r_base = (idx // cols) * 2
+                c = idx % cols
+                grid.addWidget(ht, r_base, c)
+                grid.addWidget(hv, r_base + 1, c)
+                grid.setColumnStretch(c, max(grid.columnStretch(c), stretch))
 
     def load_data_if_needed(self) -> None:
         if not self._loaded and not self._workers:
@@ -544,14 +666,20 @@ class TaiexHistoryView(QWidget):
         self._workers.append(worker)
         worker.start()
 
-    def _on_history_loaded(self, result: TaiexHistoryDTO, request_id: int) -> None:
+    def _on_history_loaded(self, result: object, request_id: int) -> None:
         if request_id != self._active_request_id:
             return
+        if isinstance(result, tuple) and len(result) == 3 and isinstance(result[0], TaiexHistoryDTO):
+            dto, full_ma20, full_ma60 = result
+            self._cached_full_ma = (id(dto), full_ma20, full_ma60)
+        else:
+            dto = result  # type: ignore[assignment]
+            self._cached_full_ma = None
         self._loaded = True
         self.refresh_button.setEnabled(True)
-        self._current_result = result
+        self._current_result = dto
         self._render_current_period()
-        self.effectiveDateChanged.emit(result.effective_date.isoformat() if result.effective_date else "")
+        self.effectiveDateChanged.emit(dto.effective_date.isoformat() if dto.effective_date else "")
 
     def _on_period_changed(self, _index: int) -> None:
         value = self.period_selector.currentData()
@@ -569,8 +697,13 @@ class TaiexHistoryView(QWidget):
             return
         requested_count = self._selected_session_count
         all_bars = tuple(result.bars)
-        full_ma20 = _compute_moving_average_series(all_bars, 20)
-        full_ma60 = _compute_moving_average_series(all_bars, 60)
+        cached = self._cached_full_ma
+        if cached is not None and cached[0] == id(result):
+            full_ma20, full_ma60 = cached[1], cached[2]
+        else:
+            full_ma20 = _compute_moving_average_series(all_bars, 20)
+            full_ma60 = _compute_moving_average_series(all_bars, 60)
+            self._cached_full_ma = (id(result), full_ma20, full_ma60)
         bars = tuple(all_bars[-requested_count:])
         self._visible_ma20 = tuple(full_ma20[-len(bars):]) if bars else ()
         self._visible_ma60 = tuple(full_ma60[-len(bars):]) if bars else ()
@@ -775,7 +908,8 @@ class TaiexHistoryView(QWidget):
         if worker in self._workers:
             self._workers.remove(worker)
 
-    def closeEvent(self, event) -> None:  # noqa: N802 - Qt override
+    def begin_shutdown(self) -> None:
+        """視窗關閉或切換離開前取消背景查詢並清理靜態繪圖快取。"""
         self._active_request_id += 1
         for worker in tuple(self._workers):
             try:
@@ -785,6 +919,11 @@ class TaiexHistoryView(QWidget):
             except RuntimeError:
                 if worker in self._workers:
                     self._workers.remove(worker)
+        if hasattr(self, "chart") and hasattr(self.chart, "clear_render_cache"):
+            self.chart.clear_render_cache()
+
+    def closeEvent(self, event) -> None:  # noqa: N802 - Qt override
+        self.begin_shutdown()
         super().closeEvent(event)
 
 

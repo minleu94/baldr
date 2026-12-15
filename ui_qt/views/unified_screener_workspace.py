@@ -1001,6 +1001,39 @@ class UnifiedScreenerWorkspace:
         self.context_header.panel_requested.connect(self._toggle_drawer)
         self.context_header.query_requested.connect(self._explicit_requery)
         layout.insertWidget(0, self.context_header)
+        self._screener_summary_strip = QFrame(self.host)
+        self._screener_summary_strip.setObjectName("unifiedScreenerSummaryStrip")
+        self._screener_summary_strip.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+        self._screener_summary_strip.setStyleSheet(
+            f"QFrame#unifiedScreenerSummaryStrip {{ background: {MIDNIGHT_ANALYST.surface_2}; "
+            f"border: 1px solid {MIDNIGHT_ANALYST.border}; border-radius: {MIDNIGHT_ANALYST.radius_panel}px; }}"
+        )
+        summary_strip_layout = QHBoxLayout(self._screener_summary_strip)
+        summary_strip_layout.setContentsMargins(10, 4, 10, 4)
+        summary_strip_layout.setSpacing(8)
+        self._screener_summary_label = QLabel(
+            "母體：尚未選擇｜規則：尚未設定｜生效日：未知｜結果筆數：尚未查詢",
+            self._screener_summary_strip,
+        )
+        self._screener_summary_label.setObjectName("unifiedScreenerSummaryLabel")
+        # 摘要單行會將整個視窗撐到 790px，阻止結果區切回窄版。
+        self._screener_summary_label.setWordWrap(True)
+        self._screener_summary_label.setTextFormat(Qt.TextFormat.PlainText)
+        self._screener_summary_label.setStyleSheet(
+            f"color: {MIDNIGHT_ANALYST.text_secondary}; font-size: 9pt; border: none;"
+        )
+        summary_strip_layout.addWidget(self._screener_summary_label, 1)
+        self._screener_dirty_badge = QLabel("條件已變更，待重新查詢", self._screener_summary_strip)
+        self._screener_dirty_badge.setObjectName("unifiedScreenerDirtyIndicator")
+        self._screener_dirty_badge.setStyleSheet(
+            f"background: {MIDNIGHT_ANALYST.status_warning_bg}; color: {MIDNIGHT_ANALYST.warning}; "
+            f"border: 1px solid {MIDNIGHT_ANALYST.warning}; border-radius: {MIDNIGHT_ANALYST.radius_badge}px; "
+            "padding: 2px 8px; font-size: 8.5pt; font-weight: 700;"
+        )
+        self._screener_dirty_badge.setToolTip("篩選條件已修改；下方可能仍顯示上次查詢結果，請按「套用條件」或「重新查詢」更新。")
+        self._screener_dirty_badge.hide()
+        summary_strip_layout.addWidget(self._screener_dirty_badge, 0)
+        layout.insertWidget(1, self._screener_summary_strip)
         self.drawer: ScreenerDrawer | None = None
         self._drawer_condition_source: QWidget | None = None
         layout.removeWidget(self.entry_guidance)
@@ -1021,10 +1054,12 @@ class UnifiedScreenerWorkspace:
             # 舊流程控件保留給原操作、可用性與來源狀態，正常入口只顯示一次。
             legacy_controls = QWidget(self.host)
             legacy_layout = QVBoxLayout(legacy_controls)
+            self.entry_guidance.setParent(legacy_controls)
             legacy_layout.addWidget(self.entry_guidance)
             legacy_layout.addLayout(self.source_routes)
             for widget in (self.workflow_compact_bar, self.workflow_panel, self.workflow_collapse_button,
                            self._screener_left_panel):
+                widget.setParent(legacy_controls)
                 legacy_layout.addWidget(widget)
             legacy_controls.hide()
             self._build_inline_screen(layout)
@@ -1143,11 +1178,11 @@ class UnifiedScreenerWorkspace:
             self._ml_research_button.setObjectName("unifiedScreenerMlTabButton")
             self._ml_research_button.setCheckable(True)
             self._ml_research_button.clicked.connect(self._show_ml_observation)
-            self._ml_research_button.hide()
             self._daily_tabs = (
                 self._daily_list_button,
                 self._custom_screener_button,
                 self._strategy_research_button,
+                self._ml_research_button,
             )
             self._arrange_daily_tabs(initial_width)
             self.page_header = PageHeader("綜合選股", info_topic="unified_screener", parent=self.host)
@@ -1158,6 +1193,9 @@ class UnifiedScreenerWorkspace:
                     old_title_bar.hide()
             layout.insertWidget(0, self.page_header)
             layout.insertWidget(1, self._daily_navigation)
+            layout.removeWidget(self._screener_summary_strip)
+            layout.insertWidget(2, self._screener_summary_strip)
+            self._screener_summary_strip.hide()
             self.custom_filter_workspace = ScreenerCustomFilterWorkspace(parent=self.host)
             self.result_pages.addWidget(self.custom_filter_workspace)
             self.custom_filter_workspace.verifySourcesRequested.connect(
@@ -1171,6 +1209,7 @@ class UnifiedScreenerWorkspace:
             self._ml_placeholder_panel.setObjectName("unifiedScreenerMlPlaceholder")
             self.result_pages.addWidget(self._ml_placeholder_panel)
             daily_list.openResultRequested.connect(self._open_daily_result)
+            daily_list.stockResearchRequested.connect(self._open_daily_stock_research)
             self.result_pages.currentChanged.connect(self._sync_daily_navigation)
             self._show_daily_recommendations()
         self._open_combined_lenses()
@@ -1360,7 +1399,13 @@ class UnifiedScreenerWorkspace:
                     self._previous_splitter_sizes = sizes
                 settings.setMinimumWidth(0)
                 settings.hide()
-        self._daily_navigation.setVisible(not self._ml_mode)
+        self._daily_navigation.setVisible(True)
+        if getattr(self, "page_header", None) is not None:
+            self.page_header.setVisible(not self._ml_mode)
+        if hasattr(self, "_screener_summary_strip"):
+            self._screener_summary_strip.setVisible(custom_active or strategy_active)
+            if custom_active or strategy_active:
+                self._refresh_screener_summary_strip(source, self._provider_snapshot(source) if source is not None else None)
         self.context_header.setVisible(legacy_custom_active)
         self._inline_source_toolbar.setVisible(legacy_custom_active)
         if legacy_custom_active:
@@ -1433,7 +1478,33 @@ class UnifiedScreenerWorkspace:
 
     def _show_ml_observation(self) -> None:
         self._close_native_detail()
+        from pathlib import Path
+        from app_module.ml_observation_service import read_observation
+
+        folder = Path(__file__).resolve().parents[2] / "output/tasks/colab-adjusted-v27-20261215/evidence/result2"
+        try:
+            result = read_observation(folder)
+            rows = [f"{year}　{data['first']} 至 {data['last']}　{data['days']} 日　{len(data['models'])} 個模型"
+                    for year, data in result["folds"].items()]
+            message = "研究用途，未通過正式 PIT，未影響推薦排序。\n" + "\n".join(rows)
+            self._ml_placeholder_panel.set_content("V27 還原價研究", message)
+        except (OSError, ValueError, KeyError, TypeError):
+            self._ml_placeholder_panel.set_content("研究結果不可用", "找不到可核對的研究報告，請檢查實驗收據。")
         self.set_ml_mode(True)
+
+    def _open_daily_stock_research(self, code: str) -> None:
+        """開啟明選個股的最新研究，原推薦結果仍由既有入口回訪。"""
+        from app_module.research_session import ResearchStockContextDTO
+
+        emitter = getattr(self.recommendation_view, "stockResearchRequested", None)
+        if emitter is not None and code:
+            emitter.emit(ResearchStockContextDTO(
+                stock_code=code,
+                source_kind="explicit_latest_stock_research",
+                source_label="每日推薦名單選取的個股現況",
+                source_workspace="stock_lookup",
+                ml_scope_mode="current_stock_research",
+            ))
 
     def show_saved_research(self) -> None:
         saved = getattr(self.recommendation_view, "result_panel", None)
@@ -2768,6 +2839,7 @@ class UnifiedScreenerWorkspace:
                 self._refresh_compact_workflow(active, snapshot)
                 self._refresh_mockup4_chrome(active, snapshot)
                 self._refresh_lens_rail(active, snapshot)
+                self._refresh_screener_summary_strip(active, snapshot)
                 return
         self._compact_result_key = None
         self.workflow_data_status.setStyleSheet("")
@@ -2832,6 +2904,61 @@ class UnifiedScreenerWorkspace:
 
         self._refresh_mockup4_chrome(active, None)
         self._refresh_lens_rail(active, None)
+        self._refresh_screener_summary_strip(active, None)
+
+    def _refresh_screener_summary_strip(
+        self, source: _Source | None, snapshot: ScreenerWorkflowSnapshot | None
+    ) -> None:
+        if not hasattr(self, "_screener_summary_strip"):
+            return
+        display_snapshot = snapshot
+        if source is not None and display_snapshot is None:
+            reader = getattr(source.widget, "screener_workflow_context_snapshot", None)
+            candidate = reader() if callable(reader) else None
+            if isinstance(candidate, ScreenerWorkflowSnapshot):
+                display_snapshot = candidate
+        universe_text = source.label if source is not None else "尚未選擇"
+        if self._lens_selected_key == "all" and self._combined_projection is not None:
+            rule_text = "三種規則命中名單"
+        elif self._lens_selected_key in self._CONDITION_RECIPE_LABELS:
+            rule_text = self._CONDITION_RECIPE_LABELS[self._lens_selected_key]
+        elif source is not None:
+            cond_reader = getattr(source.widget, "workflow_conditions_summary", None)
+            raw_cond = cond_reader() if callable(cond_reader) else ""
+            rule_text = raw_cond.split("｜")[0] if raw_cond else source.label
+        else:
+            rule_text = "尚未設定"
+        effective_date = "未知"
+        if display_snapshot is not None:
+            version = display_snapshot.result_version
+            effective_date = (
+                (version.decision_date if version is not None else None)
+                or display_snapshot.research_decision_date
+                or (version.data_date if version is not None else None)
+                or display_snapshot.source_cutoff_date
+                or "未知"
+            )
+        count_text = "尚未查詢"
+        if source is not None and display_snapshot is not None:
+            counts = getattr(getattr(source.widget, "_result", None), "counts", None)
+            match_count = getattr(counts, "predicate_match_count", None)
+            if isinstance(match_count, int) and match_count >= 0:
+                count_text = f"{match_count} 檔"
+            else:
+                count_reader = getattr(source.widget, "screener_workflow_candidate_count", None)
+                cand_count = count_reader() if callable(count_reader) else None
+                if isinstance(cand_count, int) and cand_count >= 0:
+                    count_text = f"{cand_count} 檔"
+        dirty = False
+        if display_snapshot is not None and display_snapshot.conditions_changed is True:
+            dirty = True
+        elif source is not None:
+            pending_reader = getattr(source.widget, "workflow_has_unapplied_query_changes", None)
+            dirty = bool(pending_reader()) if callable(pending_reader) else False
+        self._screener_summary_label.setText(
+            f"母體：{universe_text}｜規則：{rule_text}｜生效日：{effective_date}｜結果筆數：{count_text}"
+        )
+        self._screener_dirty_badge.setVisible(dirty)
 
     def _refresh_lens_rail(
         self, source: _Source | None, snapshot: ScreenerWorkflowSnapshot | None
@@ -3482,8 +3609,15 @@ class UnifiedScreenerWorkspace:
     def _sync_ml_chrome(self) -> None:
         if self._ml_chrome_active != self._ml_mode:
             self._ml_chrome_active = self._ml_mode
+            has_page_header = getattr(self, "page_header", None) is not None
             recommendation_title = getattr(self.recommendation_view, "workspace_title_bar", None)
-            for widget in (recommendation_title, self.context_header, self.lens_rail):
+            if recommendation_title is not None:
+                recommendation_title.setVisible(False if has_page_header else (not self._ml_mode))
+            if has_page_header:
+                self.page_header.setVisible(not self._ml_mode)
+            if hasattr(self, "_screener_summary_strip"):
+                self._screener_summary_strip.setVisible(not self._ml_mode)
+            for widget in (self.context_header, self.lens_rail):
                 if widget is not None:
                     widget.setVisible(not self._ml_mode)
             if self._ml_mode:
@@ -3666,6 +3800,8 @@ class UnifiedScreenerWorkspace:
             if (isinstance(outer_layout, QBoxLayout) and isinstance(content_layout, QBoxLayout)
                     and isinstance(status_label, QLabel) and outer_layout.indexOf(status_label) >= 0):
                 outer_layout.removeWidget(status_label)
+                if content is not None:
+                    status_label.setParent(content)
                 content_layout.insertWidget(0, status_label)
                 outer_layout.setContentsMargins(0, 0, 0, 0)
         owner = group.parentWidget()
@@ -3680,11 +3816,13 @@ class UnifiedScreenerWorkspace:
         panel.setObjectName("screenerSourcePreparationDisclosure")
         layout.removeWidget(group)
         layout.insertWidget(index, panel)
+        group.setParent(panel.content_widget)
         panel.content_layout.addWidget(group)
         for name in ("source_pins", "verified_pins"):
             pins = getattr(widget, name, None)
             if isinstance(pins, QWidget) and pins.parentWidget() is owner:
                 layout.removeWidget(pins)
+                pins.setParent(panel.content_widget)
                 panel.content_layout.addWidget(pins)
         filters = widget.findChild(QGroupBox, "screenerAdvancedConditions")
         filter_owner = filters.parentWidget() if filters is not None else None
@@ -3697,12 +3835,15 @@ class UnifiedScreenerWorkspace:
                 advanced.setObjectName("screenerAdvancedConditionsDisclosure")
                 filter_layout.removeWidget(filters)
                 filter_layout.insertWidget(filter_index, advanced)
+                filters.setParent(advanced.content_widget)
                 advanced.content_layout.addWidget(filters)
                 apply_button = getattr(widget, "apply_button", None)
                 if isinstance(apply_button, QPushButton) and apply_button.parentWidget() is filters:
                     original_layout = UnifiedScreenerWorkspace._widget_layout(filters)
                     if original_layout is not None:
                         original_layout.removeWidget(apply_button)
+                    if filter_owner is not None:
+                        apply_button.setParent(filter_owner)
                     filter_layout.insertWidget(filter_index + 1, apply_button)
         toggle = getattr(widget, "query_controls_toggle", None)
         if isinstance(toggle, QAbstractButton):
@@ -3887,9 +4028,11 @@ class UnifiedScreenerWorkspace:
         self.native_results.setCurrentIndex(0)
         while self.native_detail_layout.count():
             item = self.native_detail_layout.takeAt(0)
-            child = item.widget()
+            child = item.widget() if item is not None else None
+            del item
             if child is not None:
                 child.hide()
+                child.setParent(None)
                 child.deleteLater()
         self._native_detail_source = None
         self._native_detail_query = None
@@ -3957,7 +4100,8 @@ class UnifiedScreenerWorkspace:
         if self._distribution_signature != full_signature:
             while self._distribution_layout.count():
                 item = self._distribution_layout.takeAt(0)
-                widget = item.widget()
+                widget = item.widget() if item is not None else None
+                del item
                 if widget is not None:
                     widget.hide()
                     widget.setParent(None)
@@ -4161,9 +4305,11 @@ class UnifiedScreenerWorkspace:
         self._inline_funnel_signature = signature
         while self.inline_funnel_bar_slot.count():
             item = self.inline_funnel_bar_slot.takeAt(0)
-            widget = item.widget()
+            widget = item.widget() if item is not None else None
+            del item
             if widget is not None:
                 widget.hide()
+                widget.setParent(None)
                 widget.deleteLater()
         if metric_and_counts is not None:
             metric, counts = metric_and_counts

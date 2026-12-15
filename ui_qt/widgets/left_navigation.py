@@ -6,6 +6,8 @@ from collections.abc import Sequence
 from PySide6.QtCore import QSize, Qt, Signal
 from PySide6.QtGui import QColor, QIcon, QPainter, QPixmap, QPen
 from PySide6.QtWidgets import (
+    QLabel,
+    QFrame,
     QPushButton,
     QSizePolicy,
     QToolButton,
@@ -166,6 +168,7 @@ class _NavigationGroupButton(QToolButton):
 class LeftNavigationWidget(QWidget):
     """Left-side main workspace navigation."""
 
+    relatedRequested = Signal(str)
     workspaceSelected = Signal(str)
 
     def __init__(
@@ -197,7 +200,7 @@ class LeftNavigationWidget(QWidget):
         layout.setContentsMargins(10, 12, 10, 12)
         layout.setSpacing(6)
 
-        self.collapse_button = QPushButton("‹")
+        self.collapse_button = QPushButton("baldr     ‹")
         self.collapse_button.setObjectName("leftNavCollapseButton")
         self.collapse_button.setToolTip("收合左側導覽")
         self.collapse_button.setAccessibleName("收合左側導覽")
@@ -211,6 +214,29 @@ class LeftNavigationWidget(QWidget):
             for item in primary_items:
                 self._add_workspace_button(layout, item)
             layout.addStretch()
+            self.context_card = QFrame(self)
+            self.context_card.setObjectName("routeContextCard")
+            card = QVBoxLayout(self.context_card)
+            card.setContentsMargins(10, 12, 10, 10)
+            card.setSpacing(7)
+            self.context_title = QLabel(self.context_card)
+            self.context_title.setStyleSheet(f"color: {MIDNIGHT_ANALYST.accent}; font-weight: 700;")
+            self.context_body = QLabel(self.context_card)
+            self.context_body.setWordWrap(True)
+            self.context_body.setStyleSheet(f"color: {MIDNIGHT_ANALYST.text_secondary}; font-size: 10pt;")
+            card.addWidget(self.context_title)
+            card.addWidget(self.context_body)
+            card.addSpacing(4)
+            self.context_links = []
+            for _ in range(2):
+                link = QPushButton(self.context_card)
+                link.clicked.connect(lambda checked=False, b=link: self.relatedRequested.emit(b.property("target")))
+                self.context_links.append(link)
+                card.addWidget(link)
+            self.context_card.hide()
+            related_layout = QVBoxLayout()
+            related_layout.addWidget(self.context_card)
+            layout.addLayout(related_layout)
             for item in system_items:
                 self._add_workspace_button(layout, item)
         else:
@@ -276,12 +302,32 @@ class LeftNavigationWidget(QWidget):
     def is_collapsed(self) -> bool:
         return self._collapsed
 
+    def describe_route(self, label: str, body: str, links: tuple[tuple[str, str], ...]) -> None:
+        if not self._primary_mode:
+            return
+        self.context_title.setText(label)
+        self.context_body.setText(body)
+        for button, (key, name) in zip(self.context_links, links):
+            button.setProperty("target", key)
+            button.setText("→ " + name)
+            button.setAccessibleName("前往" + name)
+        self._sync_context_card()
+
+    def _sync_context_card(self) -> None:
+        if hasattr(self, "context_card"):
+            self.context_card.setVisible(bool(self.context_title.text()) and not self._collapsed and self.height() >= 620)
+
+    def resizeEvent(self, event) -> None:
+        super().resizeEvent(event)
+        self._sync_context_card()
+
     def set_collapsed(self, collapsed: bool) -> None:
         self._collapsed = bool(collapsed)
+        self._sync_context_card()
         width = 58 if self._collapsed else 184
         self.setFixedWidth(width)
         self.setMaximumWidth(width)
-        self.collapse_button.setText("›" if self._collapsed else "‹")
+        self.collapse_button.setText("›" if self._collapsed else "baldr     ‹")
         self.collapse_button.setToolTip("展開左側導覽" if self._collapsed else "收合左側導覽")
         self.collapse_button.setAccessibleName(
             "展開左側導覽" if self._collapsed else "收合左側導覽"
@@ -303,12 +349,16 @@ class LeftNavigationWidget(QWidget):
         for item_key, button in self._buttons.items():
             is_active = item_key == key
             button.setChecked(is_active)
+            if button.property("active") is is_active:
+                continue
             button.setProperty("active", is_active)
             button.style().unpolish(button)
             button.style().polish(button)
+            button.update()
 
     def _select_from_click(self, key: str) -> None:
         if key == self._current_key:
+            self._buttons[key].setChecked(True)
             if not self._primary_mode:
                 self.set_collapsed(not self._collapsed)
             return
@@ -415,6 +465,21 @@ class LeftNavigationWidget(QWidget):
                 background: {MIDNIGHT_ANALYST.surface_1};
                 border-right: 1px solid {MIDNIGHT_ANALYST.border};
             }}
+            QFrame#routeContextCard {{
+                background: {MIDNIGHT_ANALYST.surface_1};
+                border: 1px solid {MIDNIGHT_ANALYST.border};
+                border-radius: 12px;
+            }}
+            QFrame#routeContextCard QPushButton {{
+                padding: 4px 2px;
+                font-size: 9.5pt;
+                color: {MIDNIGHT_ANALYST.text_primary};
+                text-align: left;
+            }}
+            QFrame#routeContextCard QPushButton:hover {{
+                color: {MIDNIGHT_ANALYST.accent};
+                background: {MIDNIGHT_ANALYST.table_hover};
+            }}
             QPushButton {{
                 background: transparent;
                 color: {MIDNIGHT_ANALYST.text_secondary};
@@ -437,7 +502,8 @@ class LeftNavigationWidget(QWidget):
                 font-weight: 700;
             }}
             #leftNavCollapseButton {{
-                color: {MIDNIGHT_ANALYST.text_muted};
+                color: {MIDNIGHT_ANALYST.accent};
+                font-size: 16pt;
                 text-align: center;
                 font-weight: 700;
             }}
@@ -452,9 +518,9 @@ class LeftNavigationWidget(QWidget):
                 color: {MIDNIGHT_ANALYST.text_primary};
             }}
             QPushButton[active="true"] {{
-                background: {MIDNIGHT_ANALYST.surface_3};
-                color: {MIDNIGHT_ANALYST.text_primary};
-                border: 1px solid {MIDNIGHT_ANALYST.accent};
+                background: {MIDNIGHT_ANALYST.table_selected};
+                color: {MIDNIGHT_ANALYST.accent};
+                border-left: 3px solid {MIDNIGHT_ANALYST.accent};
             }}
             """
         )

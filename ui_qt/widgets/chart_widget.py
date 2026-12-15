@@ -10,6 +10,7 @@ matplotlib.use('QtAgg')  # 使用 Qt 後端
 from matplotlib.backends.backend_qt5agg import FigureCanvasQTAgg as FigureCanvas
 from matplotlib.font_manager import FontProperties, findfont
 from matplotlib.figure import Figure
+import matplotlib.pyplot as plt
 import matplotlib.dates as mdates
 from matplotlib.ticker import MaxNLocator
 import pandas as pd
@@ -930,6 +931,21 @@ class EquityCurveWidget(QWidget):
         if self._crosshair_info_box:
             self._crosshair_info_box.set_visible(False)
 
+    def begin_shutdown(self) -> None:
+        """關閉或切離前清理互動事件與 Matplotlib Figure 資源。"""
+        self._cleanup_interactions()
+        fig = getattr(self, "figure", None)
+        if fig is not None:
+            try:
+                fig.clear()
+                plt.close(fig)
+            except Exception:
+                pass
+
+    def closeEvent(self, event) -> None:  # noqa: N802
+        self.begin_shutdown()
+        super().closeEvent(event)
+
 
 class DrawdownCurveWidget(QWidget):
     """回撤曲線圖表"""
@@ -1019,6 +1035,19 @@ class DrawdownCurveWidget(QWidget):
         
         self.figure.autofmt_xdate()
         _apply_dark_chart_theme(self.figure, self.canvas)
+
+    def begin_shutdown(self) -> None:
+        fig = getattr(self, "figure", None)
+        if fig is not None:
+            try:
+                fig.clear()
+                plt.close(fig)
+            except Exception:
+                pass
+
+    def closeEvent(self, event) -> None:  # noqa: N802
+        self.begin_shutdown()
+        super().closeEvent(event)
 
 
 class TradeReturnHistogramWidget(QWidget):
@@ -1132,6 +1161,19 @@ class TradeReturnHistogramWidget(QWidget):
         
         _apply_dark_chart_theme(self.figure, self.canvas)
 
+    def begin_shutdown(self) -> None:
+        fig = getattr(self, "figure", None)
+        if fig is not None:
+            try:
+                fig.clear()
+                plt.close(fig)
+            except Exception:
+                pass
+
+    def closeEvent(self, event) -> None:  # noqa: N802
+        self.begin_shutdown()
+        super().closeEvent(event)
+
 
 class HoldingDaysHistogramWidget(QWidget):
     """持有天數分佈直方圖"""
@@ -1204,3 +1246,16 @@ class HoldingDaysHistogramWidget(QWidget):
         self.ax.grid(True, alpha=0.3, axis='y')
         
         _apply_dark_chart_theme(self.figure, self.canvas)
+
+    def begin_shutdown(self) -> None:
+        fig = getattr(self, "figure", None)
+        if fig is not None:
+            try:
+                fig.clear()
+                plt.close(fig)
+            except Exception:
+                pass
+
+    def closeEvent(self, event) -> None:  # noqa: N802
+        self.begin_shutdown()
+        super().closeEvent(event)

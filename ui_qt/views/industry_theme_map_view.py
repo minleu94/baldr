@@ -98,6 +98,7 @@ class IndustryThemeMapView(QWidget):
     _MEMBER_PAGE_SIZE = 50
 
     stockSelected = Signal(str)
+    brokerResearchRequested = Signal(str, str)
     snapshotChanged = Signal(object)
     catalogRootSelected = Signal(object)
     snapshotBuilt = Signal()
@@ -557,11 +558,11 @@ class IndustryThemeMapView(QWidget):
         ):
             btn.setCheckable(True)
             btn.setStyleSheet(
-                f"QPushButton {{ padding: 4px 11px; border-radius: 6px; font-size: 12px; "
+                f"QPushButton {{ padding: 5px 12px; border-radius: 7px; font-size: 13px; "
                 f"background: {MIDNIGHT_ANALYST.surface_2}; color: {MIDNIGHT_ANALYST.text_secondary}; "
                 f"border: 1px solid {MIDNIGHT_ANALYST.border}; }}"
                 f"QPushButton:hover {{ color: {MIDNIGHT_ANALYST.text_primary}; border-color: {MIDNIGHT_ANALYST.accent}; }}"
-                f"QPushButton:checked {{ background: {MIDNIGHT_ANALYST.surface_3}; "
+                f"QPushButton:checked {{ background: {MIDNIGHT_ANALYST.table_selected}; "
                 f"border: 1px solid {MIDNIGHT_ANALYST.accent}; color: {MIDNIGHT_ANALYST.accent_hover}; font-weight: 700; }}"
             )
             self._quick_nav_group.addButton(btn)
@@ -1468,6 +1469,14 @@ class IndustryThemeMapView(QWidget):
         self.open_member_button.setEnabled(False)
         self.open_member_button.clicked.connect(self._open_selected_member)
         member_actions.addWidget(self.open_member_button)
+        self.open_member_broker_button = QPushButton("查看分點")
+        self.open_member_broker_button.setObjectName("industryThemeOpenSelectedMemberBroker")
+        self.open_member_broker_button.setEnabled(False)
+        self.open_member_broker_button.setToolTip(
+            "使用目前題材版本的資料日查詢所選成員分點；兩者資料涵蓋及品質各自判讀。"
+        )
+        self.open_member_broker_button.clicked.connect(self._open_selected_member_broker)
+        member_actions.addWidget(self.open_member_broker_button)
         members_layout.addLayout(member_actions)
         self.member_tier_bar_host = QFrame(self.members_group)
         self.member_tier_bar_host.setObjectName("industryThemeMemberTierBar")
@@ -1589,6 +1598,7 @@ class IndustryThemeMapView(QWidget):
         self.visual_explorer_card.setSizePolicy(
             QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred
         )
+        self.visual_explorer_card.installEventFilter(self)
         self.visual_explorer_card.setStyleSheet(
             f"QFrame#industryThemeVisualExplorer {{ background-color: {MIDNIGHT_ANALYST.surface_1}; "
             f"border: 1px solid {MIDNIGHT_ANALYST.border}; border-radius: 10px; }}"
@@ -1596,10 +1606,16 @@ class IndustryThemeMapView(QWidget):
         explorer_layout = QVBoxLayout(self.visual_explorer_card)
         explorer_layout.setContentsMargins(14, 12, 14, 12)
         explorer_layout.setSpacing(8)
-        explorer_header = QHBoxLayout()
-        explorer_header.setContentsMargins(0, 0, 0, 0)
-        explorer_header.setSpacing(8)
+        self._explorer_header_layout = QBoxLayout(QBoxLayout.Direction.LeftToRight)
+        self._explorer_header_layout.setContentsMargins(0, 0, 0, 0)
+        self._explorer_header_layout.setSpacing(6)
+        explorer_title_row = QHBoxLayout()
+        explorer_title_row.setContentsMargins(0, 0, 0, 0)
+        explorer_title_row.setSpacing(8)
         explorer_title = QLabel("盤面題材熱力探索", self.visual_explorer_card)
+        explorer_title.setSizePolicy(
+            QSizePolicy.Policy.Maximum, QSizePolicy.Policy.Fixed
+        )
         explorer_title.setStyleSheet(
             f"color: {MIDNIGHT_ANALYST.text_primary}; font-size: 14px; font-weight: 700; border: none;"
         )
@@ -1607,7 +1623,11 @@ class IndustryThemeMapView(QWidget):
             "紅漲、綠跌 ｜ 點選查看成分股",
             self.visual_explorer_card,
         )
+        self.visual_explorer_subtitle.setMinimumWidth(0)
         self.visual_explorer_subtitle.setWordWrap(True)
+        self.visual_explorer_subtitle.setSizePolicy(
+            QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred
+        )
         self.visual_explorer_subtitle.setStyleSheet(
             f"color: {MIDNIGHT_ANALYST.text_secondary}; font-size: 11px; border: none;"
         )
@@ -1642,8 +1662,8 @@ class IndustryThemeMapView(QWidget):
         )
         self.visual_chains_expand_button.clicked.connect(self._toggle_visual_chain_expand)
         self.visual_chains_expand_button.hide()
-        explorer_header.addWidget(explorer_title)
-        explorer_header.addWidget(self.visual_explorer_subtitle, 1)
+        explorer_title_row.addWidget(explorer_title)
+        explorer_title_row.addWidget(self.visual_explorer_subtitle, 1)
         # 熱力主場 3 維度切換膠囊（依漲幅｜依成交額｜依法人淨流）
         self._heatmap_metric_group = QButtonGroup(self.visual_explorer_card)
         self._heatmap_metric_group.setExclusive(True)
@@ -1663,26 +1683,39 @@ class IndustryThemeMapView(QWidget):
             self._heatmap_metric_buttons[m_key] = m_btn
             metric_bar_layout.addWidget(m_btn)
         self._heatmap_metric_buttons["return"].setChecked(True)
-        explorer_header.addWidget(self.heatmap_metric_bar, 0)
-        explorer_header.addWidget(self.visual_mode_heatmap_button, 0)
-        explorer_header.addWidget(self.visual_mode_chains_button, 0)
-        explorer_header.addWidget(self.visual_chains_expand_button, 0)
-        explorer_layout.addLayout(explorer_header)
+        self.explorer_controls_host = QWidget(self.visual_explorer_card)
+        self.explorer_controls_host.setSizePolicy(
+            QSizePolicy.Policy.Maximum, QSizePolicy.Policy.Fixed
+        )
+        controls_row = QHBoxLayout(self.explorer_controls_host)
+        controls_row.setContentsMargins(0, 0, 0, 0)
+        controls_row.setSpacing(6)
+        controls_row.addWidget(self.heatmap_metric_bar, 0)
+        controls_row.addWidget(self.visual_mode_heatmap_button, 0)
+        controls_row.addWidget(self.visual_mode_chains_button, 0)
+        controls_row.addWidget(self.visual_chains_expand_button, 0)
+        self._explorer_header_layout.addLayout(explorer_title_row, 1)
+        self._explorer_header_layout.addWidget(self.explorer_controls_host, 0)
+        explorer_layout.addLayout(self._explorer_header_layout)
 
-        # 產業鏈膠囊快篩列（取代繁瑣下拉）
+        # 產業鏈膠囊快篩列（窄窗自動折行呈現，大量鏈時改以雙列水平捲動）
         self.visual_chain_filter_host = QWidget(self.visual_explorer_card)
         self.visual_chain_filter_host.setObjectName("industryThemeVisualChainFilterBar")
         self.visual_chain_filter_host.setMinimumWidth(0)
-        self.visual_chain_filter_layout = QGridLayout(self.visual_chain_filter_host)
+        self.visual_chain_filter_layout = QVBoxLayout(self.visual_chain_filter_host)
         self.visual_chain_filter_layout.setContentsMargins(0, 0, 0, 2)
-        self.visual_chain_filter_layout.setSpacing(5)
+        self.visual_chain_filter_layout.setSpacing(4)
         self._visual_chain_filter_buttons: list[QPushButton] = []
+        self._visual_chain_filter_width = 0
         self.chain_scroll = QScrollArea(self.visual_explorer_card)
         self.chain_scroll.setFrameShape(QFrame.Shape.NoFrame)
         self.chain_scroll.setWidgetResizable(True)
         self.chain_scroll.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.chain_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.chain_scroll.setWidget(self.visual_chain_filter_host)
         self.chain_scroll.setFixedHeight(54)
+        if self.chain_scroll.viewport() is not None:
+            self.chain_scroll.viewport().installEventFilter(self)
         explorer_layout.addWidget(self.chain_scroll)
         self.heatmap_pager = QWidget()
         pager = QHBoxLayout(self.heatmap_pager)
@@ -2910,6 +2943,10 @@ class IndustryThemeMapView(QWidget):
         self._update_controls()
         return True
 
+    def begin_shutdown(self) -> None:
+        """對齊主視窗關閉協議，合作式停止背景讀取與輪動圖表查詢。"""
+        self.shutdown()
+
     def shutdown(self) -> None:
         """失效所有回呼並非阻塞地要求背景讀取取消。"""
 
@@ -2921,12 +2958,17 @@ class IndustryThemeMapView(QWidget):
         self._invalidate_comparison()
         self._snapshot = None
         self.snapshotChanged.emit(None)
-        if self._worker is not None:
-            self._worker.cancel(cooperative=True, wait=False)
-        if self._catalog_scan_worker is not None:
-            self._catalog_scan_worker.cancel(cooperative=True, wait=False)
-        if self._build_worker is not None:
-            self._build_worker.cancel(cooperative=True, wait=False)
+        for worker in (self._worker, self._catalog_scan_worker, self._build_worker):
+            if worker is not None:
+                try:
+                    worker.cancel(cooperative=True, wait=False)
+                except RuntimeError:
+                    continue
+        if hasattr(self, "rotation_chart") and self.rotation_chart is not None:
+            try:
+                self.rotation_chart.begin_shutdown()
+            except RuntimeError:
+                pass
         self._clear_snapshot_view()
         self.status_label.setText("頁面已關閉；背景讀取正在合作式結束。")
         self._update_controls()
@@ -3661,10 +3703,19 @@ class IndustryThemeMapView(QWidget):
     def _clear_widget_layout(layout) -> None:
         while layout.count():
             item = layout.takeAt(0)
+            if item is None:
+                continue
+            sub_layout = item.layout()
             widget = item.widget()
-            if widget is not None:
+            del item
+            if sub_layout is not None:
+                IndustryThemeMapView._clear_widget_layout(sub_layout)
+                sub_layout.setParent(None)
+                sub_layout.deleteLater()
+            elif widget is not None:
                 widget.setEnabled(False)
                 widget.hide()
+                widget.setParent(None)
                 widget.deleteLater()
 
     @staticmethod
@@ -3981,13 +4032,17 @@ class IndustryThemeMapView(QWidget):
     def _on_unified_search_changed(self, text: str) -> None:
         """單一萬用反查框：同時搜尋題材名稱與反查 4 碼代號／公司名稱所屬題材。"""
         for old_btn in getattr(self, "_unified_search_buttons", ()):
+            self.unified_search_results_layout.removeWidget(old_btn)
+            old_btn.hide()
             old_btn.setParent(None)
             old_btn.deleteLater()
         self._unified_search_buttons = []
         while self.unified_search_results_layout.count():
             item = self.unified_search_results_layout.takeAt(0)
-            w = item.widget()
+            w = item.widget() if item is not None else None
+            del item
             if w is not None:
+                w.hide()
                 w.setParent(None)
                 w.deleteLater()
 
@@ -4144,13 +4199,19 @@ class IndustryThemeMapView(QWidget):
         if theme_index > 0:
             self.theme_filter.setCurrentIndex(theme_index)
 
-    def _open_inspector_member(self, stock_code: str) -> None:
-        """從右側抽屜直達個股研究，完全沿用既有成員選列與版本守衛。"""
-        if self._snapshot is None or self._closed or self._busy:
+    def _open_inspector_member(
+        self, stock_code: str, identity: str, theme: tuple[str, str], *, broker: bool = False,
+    ) -> None:
+        """快覽與成分表共用選列、版本及返回來源。"""
+        if (self._snapshot is None or self._closed or self._busy
+                or self._snapshot.identity_sha256 != identity or self._member_theme_key != theme):
             return
         row_index = self._member_row_by_stock_id.get(stock_code)
-        if row_index is not None and self._select_member_global_row(row_index):
-            self._open_selected_member()
+        if row_index is not None and self._select_member_global_row(row_index, reveal=False):
+            if broker:
+                self._open_selected_member_broker()
+            else:
+                self._open_selected_member()
 
     def _open_overlap_from_inspector(self) -> None:
         """從右側抽屜按需展開同版本共用成員鄰域並切換／捲動至該區。"""
@@ -4197,8 +4258,11 @@ class IndustryThemeMapView(QWidget):
         if columns == self._kpi_strip_columns and self.theme_kpi_strip_layout.count() > 0:
             return
         buttons = list(self._kpi_strip_buttons)
+        for btn in buttons:
+            self.theme_kpi_strip_layout.removeWidget(btn)
         while self.theme_kpi_strip_layout.count():
-            self.theme_kpi_strip_layout.takeAt(0)
+            item = self.theme_kpi_strip_layout.takeAt(0)
+            del item
         for col in range(4):
             self.theme_kpi_strip_layout.setColumnStretch(col, 1 if col < columns else 0)
         for idx, btn in enumerate(buttons):
@@ -4266,11 +4330,109 @@ class IndustryThemeMapView(QWidget):
             self._kpi_strip_buttons.append(btn)
         self._relayout_kpi_strip()
 
+    def _clear_chain_filter_row_layouts(self) -> None:
+        """拆離舊列子佈局並清除剩餘項目，確保不殘留失效 QWidgetItem。"""
+        layout = getattr(self, "visual_chain_filter_layout", None)
+        if layout is None:
+            return
+        while layout.count():
+            item = layout.takeAt(0)
+            if item is None:
+                continue
+            sub_layout = item.layout()
+            widget = item.widget()
+            del item
+            if sub_layout is not None:
+                while sub_layout.count():
+                    sub_item = sub_layout.takeAt(0)
+                    if sub_item is None:
+                        continue
+                    sub_widget = sub_item.widget()
+                    del sub_item
+                    if sub_widget is not None:
+                        sub_layout.removeWidget(sub_widget)
+                sub_layout.setParent(None)
+                sub_layout.deleteLater()
+            elif widget is not None:
+                layout.removeWidget(widget)
+
+    def _relayout_visual_chain_filter_pills(self, *, force: bool = False) -> None:
+        if not hasattr(self, "visual_chain_filter_layout") or not hasattr(self, "chain_scroll"):
+            return
+        buttons = list(self._visual_chain_filter_buttons)
+        if not buttons:
+            self._clear_chain_filter_row_layouts()
+            self._visual_chain_filter_width = 0
+            return
+        viewport = self.chain_scroll.viewport()
+        avail_w = viewport.width() if viewport is not None else 0
+        if avail_w <= 120 and hasattr(self, "visual_explorer_card"):
+            avail_w = max(0, self.visual_explorer_card.width() - 28)
+        if avail_w <= 120:
+            avail = max(0, self.width() - 40)
+            avail_w = max(240, (int(avail * 0.65) if self.width() >= 860 else avail) - 28)
+        if not force and avail_w == self._visual_chain_filter_width and self.visual_chain_filter_layout.count() > 0:
+            return
+        self._clear_chain_filter_row_layouts()
+        spacing = 5
+        if len(buttons) > 40:
+            # 大量產業鏈壓力情境：雙列水平捲動，避免垂直高度暴增並保留橫向捲軸可達性
+            half = (len(buttons) + 1) // 2
+            rows = [r for r in (buttons[:half], buttons[half:]) if r]
+            max_row_w = max(
+                sum(max(btn.sizeHint().width(), 1) for btn in r) + spacing * max(0, len(r) - 1)
+                for r in rows
+            )
+            self.visual_chain_filter_host.setMinimumWidth(max_row_w)
+            self.chain_scroll.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+            self.chain_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
+        else:
+            rows = []
+            current_row: list[QPushButton] = []
+            current_w = 0
+            for btn in buttons:
+                btn_w = max(btn.sizeHint().width(), 1)
+                needed = btn_w if not current_row else (current_w + spacing + btn_w)
+                if current_row and needed > avail_w:
+                    rows.append(current_row)
+                    current_row = [btn]
+                    current_w = btn_w
+                else:
+                    current_row.append(btn)
+                    current_w = needed
+            if current_row:
+                rows.append(current_row)
+            self.visual_chain_filter_host.setMinimumWidth(0)
+            self.chain_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+            self.chain_scroll.setVerticalScrollBarPolicy(
+                Qt.ScrollBarPolicy.ScrollBarAsNeeded
+                if len(rows) > 3
+                else Qt.ScrollBarPolicy.ScrollBarAlwaysOff
+            )
+        for row_btns in rows:
+            row_layout = QHBoxLayout()
+            row_layout.setContentsMargins(0, 0, 0, 0)
+            row_layout.setSpacing(spacing)
+            for btn in row_btns:
+                row_layout.addWidget(btn)
+            row_layout.addStretch(1)
+            self.visual_chain_filter_layout.addLayout(row_layout)
+        btn_h = max((btn.sizeHint().height() for btn in buttons), default=24)
+        visible_rows = min(len(rows), 3)
+        v_spacing = max(0, self.visual_chain_filter_layout.spacing())
+        content_h = visible_rows * btn_h + max(0, visible_rows - 1) * v_spacing + 4
+        if len(buttons) > 40:
+            hbar_h = self.chain_scroll.horizontalScrollBar().sizeHint().height()
+            content_h += max(12, hbar_h)
+        self.chain_scroll.setFixedHeight(max(32, content_h))
+        self._visual_chain_filter_width = avail_w
+
     def _render_visual_chain_filter_pills(self) -> None:
         if not hasattr(self, "visual_chain_filter_layout"):
             return
         self._clear_widget_layout(self.visual_chain_filter_layout)
         self._visual_chain_filter_buttons = []
+        self._visual_chain_filter_width = 0
         presentation = self._presentation
         if presentation is None or self._snapshot is None or self._closed:
             self.visual_chain_filter_host.hide()
@@ -4279,14 +4441,15 @@ class IndustryThemeMapView(QWidget):
         entries: list[tuple[str | None, str]] = [(None, f"全部 ({len(self._rows_by_theme)})")]
         for directory in presentation.chains:
             entries.append((directory.chain_name, f"{directory.chain_name} ({len(set(directory.themes))})"))
-        for idx, (chain_val, label) in enumerate(entries):
+        for chain_val, label in entries:
             pill = QPushButton(label, self.visual_chain_filter_host)
             pill.setProperty("filterChain", chain_val)
             pill.setCheckable(True)
             pill.setAutoExclusive(True)
+            pill.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
             pill.setObjectName("industryThemeChainFilterPill")
             pill.setMinimumWidth(0)
-            pill.setSizePolicy(QSizePolicy.Policy.Minimum, QSizePolicy.Policy.Fixed)
+            pill.setSizePolicy(QSizePolicy.Policy.Maximum, QSizePolicy.Policy.Fixed)
             pill.setStyleSheet(
                 f"QPushButton {{ padding: 3px 8px; border-radius: 11px; font-size: 11px; "
                 f"background: {MIDNIGHT_ANALYST.surface_2}; color: {MIDNIGHT_ANALYST.text_secondary}; "
@@ -4295,13 +4458,13 @@ class IndustryThemeMapView(QWidget):
                 f"color: {MIDNIGHT_ANALYST.text_primary}; border-color: {MIDNIGHT_ANALYST.accent}; "
                 f"font-weight: 700; }}"
                 f"QPushButton:hover {{ border-color: {MIDNIGHT_ANALYST.accent}; color: {MIDNIGHT_ANALYST.text_primary}; }}"
+                f"QPushButton:focus {{ border: 1.5px solid {MIDNIGHT_ANALYST.focus_ring}; outline: none; }}"
             )
             pill.clicked.connect(
                 lambda _checked=False, c=chain_val: self._select_visual_chain(c)
             )
-            self.visual_chain_filter_layout.addWidget(pill, 0, idx)
             self._visual_chain_filter_buttons.append(pill)
-        self.visual_chain_filter_host.setMinimumWidth(self.visual_chain_filter_layout.minimumSize().width())
+        self._relayout_visual_chain_filter_pills(force=True)
         self._sync_chain_filter_pills()
 
     def _sync_chain_filter_pills(self) -> None:
@@ -4340,8 +4503,11 @@ class IndustryThemeMapView(QWidget):
         if columns == self._visual_heatmap_columns and self.visual_heatmap_grid.count() > 0:
             return
         buttons = list(self._visual_heatmap_buttons)
+        for btn in buttons:
+            self.visual_heatmap_grid.removeWidget(btn)
         while self.visual_heatmap_grid.count():
-            self.visual_heatmap_grid.takeAt(0)
+            item = self.visual_heatmap_grid.takeAt(0)
+            del item
         for col in range(3):
             self.visual_heatmap_grid.setColumnStretch(col, 1 if col < columns else 0)
         for idx, btn in enumerate(buttons):
@@ -4555,6 +4721,21 @@ class IndustryThemeMapView(QWidget):
             self.theme_filter.setCurrentIndex(theme_index)
             self.scroll_area.ensureWidgetVisible(self.members_group, 0, 20)
 
+    def _sync_explorer_header_direction(self) -> None:
+        if not hasattr(self, "_explorer_header_layout"):
+            return
+        card_w = self.visual_explorer_card.width() if hasattr(self, "visual_explorer_card") else 0
+        if card_w <= 120:
+            avail = max(0, self.width() - 40)
+            card_w = int(avail * 0.65) if self.width() >= 860 else avail
+        header_dir = (
+            QBoxLayout.Direction.LeftToRight
+            if card_w >= 780
+            else QBoxLayout.Direction.TopToBottom
+        )
+        if self._explorer_header_layout.direction() != header_dir:
+            self._explorer_header_layout.setDirection(header_dir)
+
     def _sync_exploration_split_direction(self) -> None:
         split_dir = (
             QBoxLayout.Direction.LeftToRight
@@ -4571,6 +4752,7 @@ class IndustryThemeMapView(QWidget):
             and self.theme_snapshot_bottom_preview_layout.direction() != split_dir
         ):
             self.theme_snapshot_bottom_preview_layout.setDirection(split_dir)
+        self._sync_explorer_header_direction()
 
     def _relayout_visual_chain_cards(self, width: int = 0) -> None:
         if not hasattr(self, "visual_chain_grid"):
@@ -4585,8 +4767,11 @@ class IndustryThemeMapView(QWidget):
         if columns == self._visual_chain_columns and self.visual_chain_grid.count() > 0:
             return
         cards = list(self._visual_chain_cards)
+        for card in cards:
+            self.visual_chain_grid.removeWidget(card)
         while self.visual_chain_grid.count():
-            self.visual_chain_grid.takeAt(0)
+            item = self.visual_chain_grid.takeAt(0)
+            del item
         for col in range(2):
             self.visual_chain_grid.setColumnStretch(col, 1 if col < columns else 0)
         for idx, card in enumerate(cards):
@@ -4936,14 +5121,13 @@ class IndustryThemeMapView(QWidget):
 
         # 右側抽屜：成分股快速直達清單（前 6 檔，點擊直接開啟個股研究）
         if hasattr(self, "inspector_members_layout"):
-            for old_btn in getattr(self, "_inspector_member_buttons", ()):
-                old_btn.setParent(None)
-                old_btn.deleteLater()
-            self._inspector_member_buttons = []
+            # 清空選取也會銷毀成分列。僅從目前版面取得有效列，避免重用已刪除的 Qt 物件。
             self._clear_widget_layout(self.inspector_members_layout)
-            if row.stock_ids:
+            if row.stock_ids and self._snapshot is not None:
+                identity = self._snapshot.identity_sha256
+                key = (row.chain_name, row.theme_name)
                 hdr = QLabel(
-                    f"成分股快覽（共 {len(row.stock_ids)} 檔，點選直達個股研究）",
+                    f"成分股快覽  {min(6, len(row.stock_ids))} / {len(row.stock_ids)} 檔  ·  點股名看研究",
                     self.inspector_members_host,
                 )
                 hdr.setStyleSheet(
@@ -4956,7 +5140,13 @@ class IndustryThemeMapView(QWidget):
                     tier_label = getattr(mapping_row, "chain_position", "") or getattr(mapping_row, "tier", "") if mapping_row is not None else ""
                     title = f"{stock_id} {stock_name}".strip()
                     btn_label = f"{title}　｜　{tier_label}" if tier_label else title
-                    m_btn = QPushButton(f"{btn_label}  →", self.inspector_members_host)
+                    member_row = QWidget(self.inspector_members_host)
+                    actions = QHBoxLayout(member_row)
+                    actions.setContentsMargins(0, 0, 0, 0)
+                    actions.setSpacing(5)
+                    m_btn = QPushButton(f"{btn_label}  →", member_row)
+                    m_btn.setToolTip(f"{btn_label} · 開啟個股研究")
+                    m_btn.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
                     m_btn.setObjectName("industryThemeInspectorMemberButton")
                     m_btn.setMinimumWidth(0)
                     m_btn.setStyleSheet(
@@ -4966,10 +5156,20 @@ class IndustryThemeMapView(QWidget):
                         f"QPushButton:hover {{ border-color: {MIDNIGHT_ANALYST.accent}; background: {MIDNIGHT_ANALYST.surface_3}; }}"
                     )
                     m_btn.clicked.connect(
-                        lambda _checked=False, sid=stock_id: self._open_inspector_member(sid)
+                        lambda _checked=False, sid=stock_id, version=identity, origin=key:
+                            self._open_inspector_member(sid, version, origin)
                     )
-                    self.inspector_members_layout.addWidget(m_btn)
-                    self._inspector_member_buttons.append(m_btn)
+                    actions.addWidget(m_btn, 1)
+                    broker_btn = QPushButton("分點", member_row)
+                    broker_btn.setObjectName("industryThemeInspectorBrokerButton")
+                    broker_btn.setAccessibleName(f"{title} 查看分點")
+                    broker_btn.setToolTip(f"{title} · 以本版資料日為截止日查看分點")
+                    broker_btn.clicked.connect(
+                        lambda _checked=False, sid=stock_id, version=identity, origin=key:
+                            self._open_inspector_member(sid, version, origin, broker=True)
+                    )
+                    actions.addWidget(broker_btn)
+                    self.inspector_members_layout.addWidget(member_row)
                 self.inspector_members_host.show()
             else:
                 self.inspector_members_host.hide()
@@ -5326,6 +5526,8 @@ class IndustryThemeMapView(QWidget):
         self._arrange_observation_cards()
         self._sync_exploration_split_direction()
         self._relayout_kpi_strip()
+        if hasattr(self, "visual_chain_filter_host") and self._visual_chain_filter_buttons:
+            self._relayout_visual_chain_filter_pills()
         if hasattr(self, "visual_heatmap_host") and self._visual_heatmap_buttons:
             self._relayout_visual_heatmap()
         if hasattr(self, "visual_chain_grid_host") and self._visual_chain_cards:
@@ -5347,6 +5549,17 @@ class IndustryThemeMapView(QWidget):
                 self.theme_detail_splitter.setSizes([400, 600])
 
     def eventFilter(self, watched: QObject, event: QEvent) -> bool:  # noqa: N802 - Qt override
+        if watched is getattr(self, "visual_explorer_card", None) and event.type() == QEvent.Type.Resize:
+            self._sync_explorer_header_direction()
+            if self._visual_chain_filter_buttons:
+                self._relayout_visual_chain_filter_pills()
+        if (
+            hasattr(self, "chain_scroll")
+            and watched is self.chain_scroll.viewport()
+            and event.type() == QEvent.Type.Resize
+            and self._visual_chain_filter_buttons
+        ):
+            self._relayout_visual_chain_filter_pills()
         if watched is getattr(self, "visual_heatmap_host", None) and event.type() == QEvent.Type.Resize:
             self._relayout_visual_heatmap()
         if (
@@ -5416,13 +5629,7 @@ class IndustryThemeMapView(QWidget):
             button.hide()
         self._chain_directory_buttons.clear()
         self._chain_directory_cards.clear()
-        while self.chain_directory_cards_layout.count():
-            item = self.chain_directory_cards_layout.takeAt(0)
-            widget = item.widget()
-            if widget is not None:
-                widget.setEnabled(False)
-                widget.hide()
-                widget.deleteLater()
+        self._clear_widget_layout(self.chain_directory_cards_layout)
         self.chain_directory_group.setVisible(False)
         blocker = QSignalBlocker(self.chain_directory_button)
         self.chain_directory_button.setChecked(False)
@@ -5550,13 +5757,7 @@ class IndustryThemeMapView(QWidget):
     def _clear_return_tiles(self) -> None:
         self._return_tile_identity = None
         self._return_tile_buttons.clear()
-        while self.return_tiles_grid.count():
-            item = self.return_tiles_grid.takeAt(0)
-            widget = item.widget()
-            if widget is not None:
-                widget.setEnabled(False)
-                widget.hide()
-                widget.deleteLater()
+        self._clear_widget_layout(self.return_tiles_grid)
         self.return_tiles_summary.setText("尚未載入題材漲跌格。")
         self.return_tiles_group.setVisible(False)
         blocker = QSignalBlocker(self.return_tiles_toggle)
@@ -5649,8 +5850,11 @@ class IndustryThemeMapView(QWidget):
         self._update_return_tile_controls()
 
     def _arrange_return_tile_buttons(self) -> None:
+        for button in self._return_tile_buttons.values():
+            self.return_tiles_grid.removeWidget(button)
         while self.return_tiles_grid.count():
-            self.return_tiles_grid.takeAt(0)
+            item = self.return_tiles_grid.takeAt(0)
+            del item
         columns = 2 if self.width() < 760 else 4
         for index, button in enumerate(self._return_tile_buttons.values()):
             row_index, column_index = divmod(index, columns)
@@ -5723,13 +5927,7 @@ class IndustryThemeMapView(QWidget):
             button.setEnabled(False)
             button.hide()
             button.deleteLater()
-        while self.turnover_zero_buttons_layout.count():
-            item = self.turnover_zero_buttons_layout.takeAt(0)
-            widget = item.widget()
-            if widget is not None:
-                widget.setEnabled(False)
-                widget.hide()
-                widget.deleteLater()
+        self._clear_widget_layout(self.turnover_zero_buttons_layout)
         self.turnover_treemap_summary.setText("尚未載入成交金額面積圖。")
         self.turnover_zero_summary.setText("零成交金額：無。")
         self.turnover_treemap_group.setVisible(False)
@@ -6168,11 +6366,7 @@ class IndustryThemeMapView(QWidget):
     def _clear_ranking_cards(self) -> None:
         self._ranking_card_buttons.clear()
         self._ranking_card_columns = 0
-        while self.ranking_cards_layout.count():
-            item = self.ranking_cards_layout.takeAt(0)
-            widget = item.widget()
-            if widget is not None:
-                widget.deleteLater()
+        self._clear_widget_layout(self.ranking_cards_layout)
 
     def _add_ranking_card(
         self,
@@ -6307,12 +6501,16 @@ class IndustryThemeMapView(QWidget):
         columns = 2 if avail_w >= 640 else 1
         if not force and columns == self._ranking_card_columns:
             return
-        cards = []
+        cards = self.ranking_cards_widget.findChildren(
+            QFrame,
+            "industryThemeRankingCard",
+            options=Qt.FindChildOption.FindDirectChildrenOnly,
+        )
+        for card in cards:
+            self.ranking_cards_layout.removeWidget(card)
         while self.ranking_cards_layout.count():
             item = self.ranking_cards_layout.takeAt(0)
-            widget = item.widget()
-            if widget is not None:
-                cards.append(widget)
+            del item
         for col in range(2):
             self.ranking_cards_layout.setColumnStretch(col, 1 if col < columns else 0)
         for index, card in enumerate(cards):
@@ -6442,11 +6640,7 @@ class IndustryThemeMapView(QWidget):
         for button in self._theme_overlap_buttons:
             button.setEnabled(False)
             button.hide()
-        while self.theme_overlap_cards_layout.count():
-            item = self.theme_overlap_cards_layout.takeAt(0)
-            widget = item.widget()
-            if widget is not None:
-                widget.deleteLater()
+        self._clear_widget_layout(self.theme_overlap_cards_layout)
         self._theme_overlap_buttons.clear()
 
     @Slot(bool)
@@ -6644,11 +6838,7 @@ class IndustryThemeMapView(QWidget):
         self.classification_members_status.setText("展開後顯示分類成員。")
         self._classification_explorer_identity = None
         self._classification_explorer_key = None
-        while self.classification_members_layout.count():
-            item = self.classification_members_layout.takeAt(0)
-            widget = item.widget()
-            if widget is not None:
-                widget.deleteLater()
+        self._clear_widget_layout(self.classification_members_layout)
 
     def _visible_member_stock_ids(self) -> tuple[str, ...]:
         """回傳目前表格頁面使用的同一題材成員序列。"""
@@ -7121,6 +7311,7 @@ class IndustryThemeMapView(QWidget):
         item = self.member_table.item(self.member_table.currentRow(), 0)
         navigation = self.capture_selected_member_navigation(item.text()) if item else None
         self.open_member_button.setEnabled(navigation is not None)
+        self.open_member_broker_button.setEnabled(navigation is not None)
         selected_stock_code = item.text() if navigation is not None and item else None
         for stock_code, button in self._member_card_buttons.items():
             button.setChecked(stock_code == selected_stock_code)
@@ -7164,11 +7355,7 @@ class IndustryThemeMapView(QWidget):
         self._member_card_buttons.clear()
         self._member_card_frames.clear()
         self._member_card_columns = 0
-        while self.member_cards_layout.count():
-            item = self.member_cards_layout.takeAt(0)
-            widget = item.widget()
-            if widget is not None:
-                widget.deleteLater()
+        self._clear_widget_layout(self.member_cards_layout)
 
     def _render_member_cards(self, stock_ids: tuple[str, ...]) -> None:
         self._clear_member_cards()
@@ -7273,8 +7460,11 @@ class IndustryThemeMapView(QWidget):
             self._member_card_frames
         ):
             return
+        for card in self._member_card_frames:
+            self.member_cards_layout.removeWidget(card)
         while self.member_cards_layout.count():
-            self.member_cards_layout.takeAt(0)
+            item = self.member_cards_layout.takeAt(0)
+            del item
         for index, card in enumerate(self._member_card_frames):
             self.member_cards_layout.addWidget(card, index // columns, index % columns)
         for column in range(3):
@@ -7317,6 +7507,14 @@ class IndustryThemeMapView(QWidget):
         item = self.member_table.item(self.member_table.currentRow(), 0)
         if item is not None and self.capture_selected_member_navigation(item.text()) is not None:
             self._emit_selected_stock(item)
+
+    def _open_selected_member_broker(self) -> None:
+        item = self.member_table.item(self.member_table.currentRow(), 0)
+        if item is None:
+            return
+        navigation = self.capture_selected_member_navigation(item.text())
+        if navigation is not None:
+            self.brokerResearchRequested.emit(navigation.origin_stock_code, navigation.source_data_date)
 
     def _render_selected_theme(self) -> None:
         self._clear_classification_explorer(collapse=True)
@@ -7441,12 +7639,13 @@ class IndustryThemeMapView(QWidget):
         if hasattr(self, "metrics_visual_strip_layout"):
             self._clear_widget_layout(self.metrics_visual_strip_layout)
             avail_metric_count = sum(1 for _, val, _, _ in metrics if val != "未提供")
-            strip_top = QHBoxLayout()
+            strip_top_host = QWidget(self.metrics_visual_strip)
+            strip_top = QHBoxLayout(strip_top_host)
             strip_top.setContentsMargins(0, 0, 0, 0)
             strip_top.setSpacing(8)
             avail_pill = QLabel(
                 f"有效指標 {avail_metric_count} / {len(metrics)} 項",
-                self.metrics_visual_strip,
+                strip_top_host,
             )
             avail_pill.setStyleSheet(
                 f"background: {MIDNIGHT_ANALYST.surface_1}; color: {MIDNIGHT_ANALYST.accent}; "
@@ -7457,13 +7656,13 @@ class IndustryThemeMapView(QWidget):
             if coverage.returns > 0 and (row.up_count + row.down_count + row.flat_count) > 0:
                 b_txt = QLabel(
                     f"成員漲跌：漲 {row.up_count} · 跌 {row.down_count} · 平 {row.flat_count}",
-                    self.metrics_visual_strip,
+                    strip_top_host,
                 )
                 b_txt.setStyleSheet(
                     f"color: {MIDNIGHT_ANALYST.text_primary}; font-size: 11.5px; font-weight: 600; border: none;"
                 )
                 strip_top.addWidget(b_txt, 1)
-                self.metrics_visual_strip_layout.addLayout(strip_top)
+                self.metrics_visual_strip_layout.addWidget(strip_top_host)
                 self.metrics_visual_strip_layout.addWidget(
                     self._create_stacked_bar(
                         (
@@ -7476,7 +7675,7 @@ class IndustryThemeMapView(QWidget):
                     )
                 )
             else:
-                self.metrics_visual_strip_layout.addLayout(strip_top)
+                self.metrics_visual_strip_layout.addWidget(strip_top_host)
             self.metrics_visual_strip.show()
 
         self.metrics_table.setRowCount(len(metrics))
@@ -7506,10 +7705,11 @@ class IndustryThemeMapView(QWidget):
                 t_name = self._mapping_text(m_row, "chain_tier")
                 tier_counts[t_name] = tier_counts.get(t_name, 0) + 1
             if tier_counts and not (len(tier_counts) == 1 and "未提供" in tier_counts):
-                chips_row = QHBoxLayout()
+                chips_host = QWidget(self.member_tier_bar_host)
+                chips_row = QHBoxLayout(chips_host)
                 chips_row.setContentsMargins(0, 0, 0, 0)
                 chips_row.setSpacing(6)
-                hdr = QLabel("鏈別組成", self.member_tier_bar_host)
+                hdr = QLabel("鏈別組成", chips_host)
                 hdr.setStyleSheet(
                     f"color: {MIDNIGHT_ANALYST.text_secondary}; font-size: 11px; font-weight: 700; border: none;"
                 )
@@ -7518,7 +7718,7 @@ class IndustryThemeMapView(QWidget):
                 for t_label, t_cnt in tier_counts.items():
                     t_col = self._tier_accent_color(t_label)
                     bar_segments.append((t_cnt, t_col))
-                    chip = QLabel(f"{t_label} {t_cnt}", self.member_tier_bar_host)
+                    chip = QLabel(f"{t_label} {t_cnt}", chips_host)
                     chip.setStyleSheet(
                         f"color: {t_col}; background: {MIDNIGHT_ANALYST.surface_1}; "
                         f"border: 1px solid {t_col}; border-radius: 4px; "
@@ -7526,7 +7726,7 @@ class IndustryThemeMapView(QWidget):
                     )
                     chips_row.addWidget(chip, 0)
                 chips_row.addStretch(1)
-                self.member_tier_bar_layout.addLayout(chips_row)
+                self.member_tier_bar_layout.addWidget(chips_host)
                 self.member_tier_bar_layout.addWidget(
                     self._create_stacked_bar(tuple(bar_segments), height=6, parent=self.member_tier_bar_host)
                 )
@@ -7612,7 +7812,7 @@ class IndustryThemeMapView(QWidget):
         self._member_page_index = target_page
         self._render_member_page()
 
-    def _select_member_global_row(self, row_index: int) -> bool:
+    def _select_member_global_row(self, row_index: int, *, reveal: bool = True) -> bool:
         if (
             self._closed or self._busy or self._snapshot is None
             or self._member_snapshot_identity != self._snapshot.identity_sha256
@@ -7657,6 +7857,9 @@ class IndustryThemeMapView(QWidget):
         self.member_table.scrollToItem(
             item, QAbstractItemView.ScrollHint.PositionAtCenter
         )
+        if not reveal:
+            # 快覽僅同步選取，返回時仍停留在原來的熱力圖位置。
+            return True
         self.scroll_area.ensureWidgetVisible(self.members_group, 0, 80)
         if self.member_view_combo.currentData() == "cards":
             card_button = self._member_card_buttons.get(stock_id)
@@ -7672,11 +7875,7 @@ class IndustryThemeMapView(QWidget):
         self.theme_detail_splitter.setMinimumHeight(0)
         self._metric_card_columns = 0
         for layout in self.metrics_card_rows:
-            while layout.count():
-                item = layout.takeAt(0)
-                widget = item.widget()
-                if widget is not None:
-                    widget.deleteLater()
+            self._clear_widget_layout(layout)
         self._metric_card_widgets.clear()
 
     def _toggle_metrics_table(self, expanded: bool) -> None:
@@ -7698,9 +7897,13 @@ class IndustryThemeMapView(QWidget):
         columns = 3 if self.metrics_group.width() >= 640 else 2
         if columns == self._metric_card_columns:
             return
+        for card in self._metric_card_widgets:
+            for layout in self.metrics_card_rows:
+                layout.removeWidget(card)
         for layout in self.metrics_card_rows:
             while layout.count():
-                layout.takeAt(0)
+                item = layout.takeAt(0)
+                del item
         for index, card in enumerate(self._metric_card_widgets):
             self.metrics_card_rows[index // columns].addWidget(card, 1)
         self._metric_card_columns = columns

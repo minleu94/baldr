@@ -3151,6 +3151,7 @@ class RecommendationView(QWidget):
         """預設聚焦候選摘要，完整來源／資格欄位仍可由控制項展開。"""
         self.recommendations_model = model
         self.results_table.setModel(model)
+        model.layoutChanged.connect(self._refresh_research_scope)
         self.result_columns_toggle.blockSignals(True)
         self.result_columns_toggle.setChecked(False)
         self.result_columns_toggle.setText("顯示延伸欄位")
@@ -3985,6 +3986,16 @@ class RecommendationView(QWidget):
             f"border-left: 4px solid {MIDNIGHT_ANALYST.accent}; padding: 7px; font-size: 12px;"
         )
         context_header.addWidget(self.research_context_summary_label, stretch=1)
+        self.conditions_dirty_indicator = QLabel("條件已變更，待重新查詢")
+        self.conditions_dirty_indicator.setObjectName("recommendationConditionsDirtyIndicator")
+        self.conditions_dirty_indicator.setStyleSheet(
+            f"background: {MIDNIGHT_ANALYST.status_warning_bg}; color: {MIDNIGHT_ANALYST.warning}; "
+            f"border: 1px solid {MIDNIGHT_ANALYST.warning}; border-radius: {MIDNIGHT_ANALYST.radius_badge}px; "
+            "padding: 3px 8px; font-size: 11px; font-weight: 700;"
+        )
+        self.conditions_dirty_indicator.setToolTip("左側策略風格或條件已調整；目前表格仍保留先前結果，請重新執行分析。")
+        self.conditions_dirty_indicator.hide()
+        context_header.addWidget(self.conditions_dirty_indicator)
         self.research_context_toggle = QToolButton()
         self.research_context_toggle.setText("本次資料日期與來源")
         self.research_context_toggle.setCheckable(True)
@@ -4205,11 +4216,18 @@ class RecommendationView(QWidget):
         self.research_actions_toggle.setVisible(False)
         result_actions_layout.addWidget(self.research_actions_toggle)
         self.research_actions_widget = QWidget()
-        self.research_actions_layout = QHBoxLayout(self.research_actions_widget)
+        research_panel = QVBoxLayout(self.research_actions_widget)
+        research_panel.setContentsMargins(0, 0, 0, 0)
+        self.research_scope = QLabel()
+        self.research_scope.setTextFormat(Qt.TextFormat.PlainText)
+        self.research_scope.setWordWrap(True)
+        self.research_scope.setAccessibleName("批次回測與推薦回放的輸入範圍")
+        research_panel.addWidget(self.research_scope)
+        self.research_actions_layout = QHBoxLayout()
+        research_panel.addLayout(self.research_actions_layout)
         self.research_actions_layout.setContentsMargins(0, 0, 0, 0)
         self.research_actions_layout.setSpacing(6)
         self.research_actions_widget.setVisible(False)
-        result_actions_layout.addWidget(self.research_actions_widget)
 
         # 送 Research Lab 批次回測按鈕（Phase 3.3）
         self.send_to_backtest_btn = QPushButton("送 Research Lab 批次回測")
@@ -4236,6 +4254,7 @@ class RecommendationView(QWidget):
         self.research_actions_layout.addWidget(self.export_report_btn)
 
         layout.addLayout(result_actions_layout)
+        layout.addWidget(self.research_actions_widget)
 
         personal_capture_row = QHBoxLayout()
         self.personal_capture_row = personal_capture_row
@@ -5316,6 +5335,11 @@ class RecommendationView(QWidget):
 
         # 套用 Profile 配置
         self._apply_profile_config(profile)
+        self._mark_conditions_dirty()
+
+    def _mark_conditions_dirty(self) -> None:
+        if getattr(self, "current_execution", None) is not None and hasattr(self, "conditions_dirty_indicator"):
+            self.conditions_dirty_indicator.show()
 
         # 顯示提示
         QMessageBox.information(
@@ -5514,6 +5538,8 @@ class RecommendationView(QWidget):
         actions_widget = getattr(self, "research_actions_widget", None)
         if actions_widget is not None:
             actions_widget.setVisible(bool(checked))
+            if checked:
+                self._refresh_research_scope()
         toggle = getattr(self, "research_actions_toggle", None)
         if toggle is not None:
             toggle.setText("隱藏研究與匯出" if checked else "研究與匯出")
@@ -5559,6 +5585,11 @@ class RecommendationView(QWidget):
 
         # 套用 Profile 配置
         self._apply_profile_config(profile)
+        self._mark_conditions_dirty()
+
+    def _mark_conditions_dirty(self) -> None:
+        if getattr(self, "current_execution", None) is not None and hasattr(self, "conditions_dirty_indicator"):
+            self.conditions_dirty_indicator.show()
 
     def _build_profile_description(
         self,
@@ -5727,6 +5758,7 @@ class RecommendationView(QWidget):
 
     def _update_strategy_tendency(self):
         """根據當前選擇的指標/圖形，動態更新策略傾向提示"""
+        self._mark_conditions_dirty()
         # 收集已勾選的技術指標
         selected_indicators = []
         if self.ma_check.isChecked():
@@ -6346,6 +6378,8 @@ class RecommendationView(QWidget):
 
         previous_stock_code = self._selected_stock_code()
         self.current_execution = execution
+        if hasattr(self, "conditions_dirty_indicator"):
+            self.conditions_dirty_indicator.hide()
         self._update_company_source_snapshot_display(execution)
         self.current_read_model = None
         self.current_save_receipt = None
@@ -6575,30 +6609,47 @@ class RecommendationView(QWidget):
         error_box.setDetailedText(str(error_msg))
         error_box.exec()
 
-    def _send_to_backtest(self):
-        """送 Research Lab 批次回測（Profile → Backtest）（Phase 3.3）"""
-        recommendations = self._current_items()
-        if not recommendations or not self.current_config:
-            QMessageBox.warning(self, "錯誤", "沒有可送回測的推薦結果")
-            return
-
-        # 獲取選中的股票（如果沒有選中，則使用所有推薦股票）
+    def _batch_research_scope(self) -> tuple[bool, list[str]]:
+        """預覽與送出共用同一份選列規則。"""
         selection = self.results_table.selectionModel()
+        rows = selection.selectedRows() if selection else []
         selected_stocks = []
 
-        if selection and selection.selectedRows():
-            # 使用選中的股票
-            df = self.recommendations_model.getDataFrame()
-            for index in selection.selectedRows():
+        if rows:
+            # 僅讀取模型目前排序的代號欄，避免每次選列複製整表。
+            if self.recommendations_model is None:
+                return True, []
+            codes = self.recommendations_model.column_values("證券代號")
+            for index in rows:
                 row = index.row()
-                if row < len(df):
-                    stock_code = df.iloc[row].get('證券代號')
+                if 0 <= row < len(codes):
+                    stock_code = codes[row]
                     if stock_code:
                         selected_stocks.append(str(stock_code))
         else:
             # 使用所有推薦股票（最多前 20 檔）
-            for rec in recommendations[:20]:
+            for rec in self._current_items()[:20]:
                 selected_stocks.append(rec.stock_code)
+        return bool(rows), selected_stocks
+
+    def _refresh_research_scope(self) -> None:
+        if self.research_actions_widget.isHidden():
+            return
+        selected, codes = self._batch_research_scope()
+        source = "已選" if selected else "未選列，取推薦結果前"
+        preview = "、".join(codes[:4]) + ("…" if len(codes) > 4 else "")
+        batch = f"{source} {len(codes)} 檔（{preview}）" if codes else "沒有可送出的股票"
+        self.research_scope.setText(
+            f"批次回測　{batch}\n推薦回放　逐日套用推薦設定重新選股，不受表格選取影響。"
+        )
+        self.research_scope.setToolTip("、".join(codes))
+
+    def _send_to_backtest(self):
+        """送 Research Lab 批次回測（Profile → Backtest）（Phase 3.3）"""
+        if not self._current_items() or not self.current_config:
+            QMessageBox.warning(self, "錯誤", "沒有可送回測的推薦結果")
+            return
+        _, selected_stocks = self._batch_research_scope()
 
         if not selected_stocks:
             QMessageBox.warning(self, "錯誤", "沒有可送回測的股票")
@@ -9304,6 +9355,7 @@ class RecommendationView(QWidget):
 
     def _on_selection_changed(self):
         """表格選擇改變（單擊時觸發）"""
+        self._refresh_research_scope()
         self._update_detail_text()
         self._update_stock_research_button()
         self._update_watchlist_action_state()

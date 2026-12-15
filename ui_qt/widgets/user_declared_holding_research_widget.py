@@ -836,15 +836,15 @@ class UserDeclaredHoldingResearchWidget(QWidget):
         self.technical_detail.setVisible(bool(checked))
         self.technical_toggle.setText("收合技術詳情" if checked else "查看技術詳情")
 
-    def cancel_refresh(self) -> None:
-        """離開分頁時撤銷舊請求，回訪須重新核對。"""
+    def cancel_refresh(self, *, preserve_rows: bool = False) -> None:
+        """撤銷舊請求。只在有返回來源的短程導覽保留比對用的列。"""
         self._refresh_generation += 1
         self._refresh_pending = False
         self._pending_request = None
         worker = self._refresh_worker
         if worker is not None and self.is_refresh_running():
             worker.cancel(cooperative=True, wait=False)
-        if not self._closing:
+        if not self._closing and not preserve_rows:
             self.read_model = None
             self.table_model.set_rows(())
             self.holdings_table.clearSelection()

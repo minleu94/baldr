@@ -6,12 +6,14 @@ from copy import deepcopy
 from dataclasses import dataclass
 from typing import Any, Callable
 
-from PySide6.QtCore import Qt, Signal
+from PySide6.QtCore import Qt, QTimer, Signal
 from PySide6.QtGui import QStandardItem, QStandardItemModel
 from PySide6.QtWidgets import (
+    QBoxLayout,
     QCheckBox,
     QComboBox,
     QFormLayout,
+    QGridLayout,
     QFrame,
     QGroupBox,
     QHeaderView,
@@ -126,6 +128,8 @@ class StrategyLibraryView(QWidget):
         self._version_load_request: tuple[int, str] | None = None
         self._pending_version_load: tuple[int, str] | None = None
         self._version_load_closing = False
+        self._applied_snapshot: dict[str, Any] | None = None
+        self._current_preview_choice: _VersionChoice | None = None
 
         root = QVBoxLayout(self)
         root.setContentsMargins(8, 8, 8, 8)
@@ -149,7 +153,9 @@ class StrategyLibraryView(QWidget):
         self.strategy_list = QListWidget()
         self.strategy_list.setSpacing(3)
         self.strategy_list.setStyleSheet(
-            f"QListWidget::item {{ padding: 6px 8px; border-bottom: 1px solid {MIDNIGHT_ANALYST.border}; }}"
+            f"QListWidget::item {{ padding: 10px 12px; border-radius: 7px; color: {MIDNIGHT_ANALYST.text_secondary}; }}"
+            f"QListWidget::item:selected {{ background: {MIDNIGHT_ANALYST.table_selected}; color: {MIDNIGHT_ANALYST.accent}; }}"
+            f"QListWidget::item:hover:!selected {{ background: {MIDNIGHT_ANALYST.table_hover}; }}"
         )
         left = QWidget()
         left.setMinimumWidth(155)
@@ -168,10 +174,12 @@ class StrategyLibraryView(QWidget):
 
         detail = QWidget()
         detail_layout = QVBoxLayout(detail)
-        detail_layout.setContentsMargins(4, 0, 0, 0)
+        detail_layout.setContentsMargins(14, 0, 0, 0)
+        detail_layout.setSpacing(10)
         self.strategy_title = QLabel("請選擇已登記策略")
         self.strategy_title.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         self.strategy_title.setWordWrap(True)
+        self.strategy_title.setStyleSheet(f"font-size: 15pt; font-weight: 700; color: {MIDNIGHT_ANALYST.text_primary}")
         detail_layout.addWidget(self.strategy_title)
         self.version_combo = ChevronComboBox()
         self.version_combo.setAccessibleName("選取登記執行版或保存 ID")
@@ -201,6 +209,70 @@ class StrategyLibraryView(QWidget):
         self.retry_versions_button.clicked.connect(self._retry_saved_versions)
         version_status_row.addWidget(self.retry_versions_button)
         detail_layout.addLayout(version_status_row)
+
+        # 目前已套用版本 vs 預覽待套用版本差異對照卡
+        self.version_diff_card = QFrame()
+        self.version_diff_card.setObjectName("strategyVersionDiffCard")
+        self.version_diff_card.setStyleSheet(
+            f"QFrame#strategyVersionDiffCard {{ background: {MIDNIGHT_ANALYST.surface_2}; "
+            f"border: 1px solid {MIDNIGHT_ANALYST.border}; border-radius: {MIDNIGHT_ANALYST.radius_panel}px; }}"
+        )
+        vdiff_vbox = QVBoxLayout(self.version_diff_card)
+        vdiff_vbox.setContentsMargins(10, 8, 10, 8)
+        vdiff_vbox.setSpacing(6)
+        vdiff_title = QLabel("目前已套用版本 vs 預覽待套用版本差異", self.version_diff_card)
+        vdiff_title.setStyleSheet(f"color: {MIDNIGHT_ANALYST.accent}; font-size: 11px; font-weight: 700; border: none;")
+        vdiff_vbox.addWidget(vdiff_title)
+
+        self._version_diff_columns_layout = QBoxLayout(QBoxLayout.LeftToRight)
+        self._version_diff_columns_layout.setContentsMargins(0, 0, 0, 0)
+        self._version_diff_columns_layout.setSpacing(8)
+
+        applied_box = QFrame(self.version_diff_card)
+        applied_box.setStyleSheet(
+            f"QFrame {{ background: {MIDNIGHT_ANALYST.surface_1}; "
+            f"border: 1px solid {MIDNIGHT_ANALYST.border}; border-radius: 5px; }}"
+        )
+        applied_l = QVBoxLayout(applied_box)
+        applied_l.setContentsMargins(8, 6, 8, 6)
+        applied_l.setSpacing(2)
+        applied_hdr = QLabel("目前已套用版本（回測草稿）", applied_box)
+        applied_hdr.setStyleSheet(f"color: {MIDNIGHT_ANALYST.text_secondary}; font-size: 10px; font-weight: 700; border: none;")
+        self.applied_version_summary_label = QLabel("尚未套用至回測草稿（點擊右上角按鈕可準備回測）", applied_box)
+        self.applied_version_summary_label.setObjectName("strategyAppliedVersionSummary")
+        self.applied_version_summary_label.setWordWrap(True)
+        self.applied_version_summary_label.setStyleSheet(f"color: {MIDNIGHT_ANALYST.text_primary}; font-size: 11px; border: none;")
+        applied_l.addWidget(applied_hdr)
+        applied_l.addWidget(self.applied_version_summary_label)
+
+        preview_box = QFrame(self.version_diff_card)
+        preview_box.setStyleSheet(
+            f"QFrame {{ background: {MIDNIGHT_ANALYST.surface_1}; "
+            f"border: 1px solid {MIDNIGHT_ANALYST.accent}; border-radius: 5px; }}"
+        )
+        preview_l = QVBoxLayout(preview_box)
+        preview_l.setContentsMargins(8, 6, 8, 6)
+        preview_l.setSpacing(2)
+        preview_hdr = QLabel("預覽待套用版本（目前選取）", preview_box)
+        preview_hdr.setStyleSheet(f"color: {MIDNIGHT_ANALYST.accent}; font-size: 10px; font-weight: 700; border: none;")
+        self.preview_version_summary_label = QLabel("尚未選取版本", preview_box)
+        self.preview_version_summary_label.setObjectName("strategyPreviewVersionSummary")
+        self.preview_version_summary_label.setWordWrap(True)
+        self.preview_version_summary_label.setStyleSheet(f"color: {MIDNIGHT_ANALYST.text_primary}; font-size: 11px; border: none;")
+        preview_l.addWidget(preview_hdr)
+        preview_l.addWidget(self.preview_version_summary_label)
+
+        self._version_diff_columns_layout.addWidget(applied_box, 1)
+        self._version_diff_columns_layout.addWidget(preview_box, 1)
+        vdiff_vbox.addLayout(self._version_diff_columns_layout)
+
+        self.version_diff_summary_label = QLabel("差異摘要：尚未套用任何版本，目前僅為預覽狀態。", self.version_diff_card)
+        self.version_diff_summary_label.setObjectName("strategyVersionDiffSummary")
+        self.version_diff_summary_label.setWordWrap(True)
+        self.version_diff_summary_label.setStyleSheet(f"color: {MIDNIGHT_ANALYST.text_secondary}; font-size: 11px; border: none;")
+        vdiff_vbox.addWidget(self.version_diff_summary_label)
+        detail_layout.addWidget(self.version_diff_card)
+
         self.selection_notice = QLabel()
         self.selection_notice.setTextFormat(Qt.TextFormat.PlainText)
         self.selection_notice.setWordWrap(True)
@@ -210,7 +282,7 @@ class StrategyLibraryView(QWidget):
         self.completeness_card.setObjectName("strategyCompletenessCard")
         self.completeness_card.setStyleSheet(
             f"QFrame#strategyCompletenessCard {{ background: {MIDNIGHT_ANALYST.surface_2}; "
-            f"border: 1px solid {MIDNIGHT_ANALYST.border}; border-radius: 6px; }}"
+            f"border: 1px solid {MIDNIGHT_ANALYST.border_subtle}; border-radius: {MIDNIGHT_ANALYST.radius_sm}px; }}"
         )
         comp_layout = QHBoxLayout(self.completeness_card)
         comp_layout.setContentsMargins(10, 6, 10, 6)
@@ -232,7 +304,16 @@ class StrategyLibraryView(QWidget):
 
         strategy_content_group = QGroupBox("策略內容與風險")
         self.strategy_content_group = strategy_content_group
-        self.details = QFormLayout(strategy_content_group)
+        strategy_layout = QVBoxLayout(strategy_content_group)
+        strategy_layout.setSpacing(10)
+        self.strategy_summary_grid = QGridLayout()
+        self.strategy_summary_grid.setSpacing(8)
+        strategy_layout.addLayout(self.strategy_summary_grid)
+        detail_container = QWidget(strategy_content_group)
+        self.details = QFormLayout(detail_container)
+        self.details.setContentsMargins(0, 0, 0, 0)
+        strategy_layout.addWidget(detail_container)
+        self.strategy_summary_cards: dict[str, QFrame] = {}
         qualification_group = QGroupBox("資料與資格判讀")
         self.qualification_group = qualification_group
         self.qualification_details = QFormLayout(qualification_group)
@@ -265,6 +346,27 @@ class StrategyLibraryView(QWidget):
             label.setWordWrap(True)
             label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
             self.detail_labels[key] = label
+            if key in {"description", "entry", "exit", "regime", "risk_description"}:
+                card = QFrame(strategy_content_group)
+                card.setObjectName(f"strategySummaryCard_{key}")
+                card.setStyleSheet(
+                    f"QFrame#strategySummaryCard_{key} {{ background: {MIDNIGHT_ANALYST.surface_1}; "
+                    f"border: 1px solid {MIDNIGHT_ANALYST.border}; "
+                    f"border-radius: {MIDNIGHT_ANALYST.radius_panel}px; }}"
+                )
+                card_layout = QVBoxLayout(card)
+                card_layout.setContentsMargins(12, 10, 12, 10)
+                card_layout.setSpacing(5)
+                heading = QLabel(title, card)
+                heading.setStyleSheet(f"color: {MIDNIGHT_ANALYST.text_secondary}; font-weight: 700;")
+                card_layout.addWidget(heading)
+                card_layout.addWidget(label)
+                self.strategy_summary_cards[key] = card
+                if key == "description":
+                    self.strategy_summary_grid.addWidget(card, 0, 0, 1, 2)
+                else:
+                    card.hide()
+                continue
             if key == "parameter_schema":
                 self.parameter_table = QTableWidget(0, 3, self)
                 self.parameter_table.setObjectName("strategyParameterTable")
@@ -273,6 +375,9 @@ class StrategyLibraryView(QWidget):
                 self.parameter_table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
                 self.parameter_table.setSelectionMode(QAbstractItemView.SelectionMode.NoSelection)
                 self.parameter_table.setAlternatingRowColors(False)
+                self.parameter_table.setWordWrap(True)
+                self.parameter_table.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+                self.parameter_table.setSizePolicy(self.parameter_table.sizePolicy().horizontalPolicy(), self.parameter_table.sizePolicy().verticalPolicy())
                 self.parameter_table.setStyleSheet(
                     f"QTableWidget {{ background: {MIDNIGHT_ANALYST.surface_1}; color: {MIDNIGHT_ANALYST.text_primary}; "
                     f"gridline-color: {MIDNIGHT_ANALYST.border}; border: 1px solid {MIDNIGHT_ANALYST.border}; }}"
@@ -653,8 +758,10 @@ class StrategyLibraryView(QWidget):
         self._render_choice(choice if isinstance(choice, _VersionChoice) else None)
 
     def _render_choice(self, choice: _VersionChoice | None) -> None:
+        self._current_preview_choice = choice
         if choice is None:
             self._clear_details("此策略沒有可核對的語意版本")
+            self._update_version_diff_card()
             return
         meta = choice.metadata or {}
         saved = choice.saved or {}
@@ -691,6 +798,7 @@ class StrategyLibraryView(QWidget):
         self._populate_parameter_table(values.get("parameter_schema"))
         self._update_completeness_summary(values)
         self._sync_missing_row_visibility()
+        self._update_version_diff_card()
         self._sync_selection_action()
 
     def _populate_parameter_table(self, value: Any) -> None:
@@ -722,12 +830,43 @@ class StrategyLibraryView(QWidget):
             c2 = QTableWidgetItem(choices_val)
             for col_idx, item in enumerate((c0, c1, c2)):
                 table.setItem(idx, col_idx, item)
+        self._fit_parameter_table_height()
+        QTimer.singleShot(0, self, self._fit_parameter_table_height)
+
+    def _fit_parameter_table_height(self) -> None:
+        table = getattr(self, "parameter_table", None)
+        if table is None or self._version_load_closing:
+            return
+        if table.rowCount() == 0:
+            table.setFixedHeight(54)
+            return
         table.resizeRowsToContents()
-        hdr_h = table.horizontalHeader().height() or 28
-        rows_h = sum(table.rowHeight(r) for r in range(table.rowCount()))
-        table.setFixedHeight(min(360, max(72, hdr_h + rows_h + 6)))
+        hdr = table.horizontalHeader()
+        hdr_h = max(hdr.height(), hdr.sizeHint().height(), 32)
+        rows_h = sum(table.rowHeight(r) + 2 for r in range(table.rowCount()))
+        total_h = hdr_h + rows_h + 2 * table.frameWidth() + 8
+        if total_h <= 540:
+            table.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+            table.setFixedHeight(max(76, total_h))
+        else:
+            table.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
+            table.setFixedHeight(540)
+        table.updateGeometry()
+
+    def showEvent(self, event) -> None:  # noqa: N802 - Qt override
+        super().showEvent(event)
+        QTimer.singleShot(0, self, self._fit_parameter_table_height)
+
+    def resizeEvent(self, event) -> None:  # noqa: N802 - Qt override
+        super().resizeEvent(event)
+        if hasattr(self, "_version_diff_columns_layout"):
+            self._version_diff_columns_layout.setDirection(
+                QBoxLayout.TopToBottom if self.width() < 760 else QBoxLayout.LeftToRight
+            )
+        QTimer.singleShot(0, self, self._fit_parameter_table_height)
 
     def _clear_details(self, title: str) -> None:
+        self._current_preview_choice = None
         self.strategy_title.setText(title)
         self.select_button.setEnabled(False)
         self.select_button.setText("以登記版準備回測")
@@ -737,6 +876,7 @@ class StrategyLibraryView(QWidget):
         self._populate_parameter_table(None)
         self.completeness_summary_label.setText("尚未載入策略欄位完整度。")
         self._sync_missing_row_visibility()
+        self._update_version_diff_card()
 
     def _update_completeness_summary(self, values: dict[str, Any]) -> None:
         """清楚區分已定義項目與影響回測或判讀的缺漏欄位。"""
@@ -778,14 +918,10 @@ class StrategyLibraryView(QWidget):
             lines.append("影響回測／資格判讀之缺漏：" + "、".join(missing_bt) + "（前往回測前請依實際參數設定與檢查）。")
         if not missing_rule and not missing_bt:
             lines.append("所有核心說明與回測假設欄位均已提供。")
-        present_summary = (
-            f"已提供 {len(present)} 項"
-            if present
-            else "外部保存版附加欄位：0 項（目前使用內建登記參數）"
-        )
+        present_summary = f"說明欄位 {len(present)} / {len(field_titles)}"
         summary = (
             f"{present_summary}｜規則與風險未提供 {len(missing_rule)} 項｜"
-            f"回測／資格待核 {len(missing_bt)} 項"
+            f"影響回測／資格判讀之缺漏 {len(missing_bt)} 項"
             if missing_rule or missing_bt else "核心說明與回測假設皆已提供。"
         )
         self.completeness_summary_label.setText(summary)
@@ -794,6 +930,20 @@ class StrategyLibraryView(QWidget):
     def _sync_missing_row_visibility(self) -> None:
         show_all = self.show_missing_fields_toggle.isChecked()
         always_visible = {"strategy_id", "description"}
+        # 摘要卡不在表單中，缺值收合後要重排，避免留下空格。
+        visible_cards = []
+        for key, card in self.strategy_summary_cards.items():
+            if key == "description":
+                continue
+            self.strategy_summary_grid.removeWidget(card)
+            if show_all or self.detail_labels[key].text() != "未提供":
+                visible_cards.append(card)
+            else:
+                card.hide()
+        for index, card in enumerate(visible_cards):
+            span = 2 if index % 2 == 0 and index == len(visible_cards) - 1 else 1
+            self.strategy_summary_grid.addWidget(card, 1 + index // 2, index % 2, 1, span)
+            card.show()
         for form in (self.details, self.qualification_details):
             any_visible = False
             for key, label in self.detail_labels.items():
@@ -809,15 +959,133 @@ class StrategyLibraryView(QWidget):
             if form is self.qualification_details:
                 self.qualification_group.setVisible(any_visible)
 
+    @staticmethod
+    def _extract_choice_params(choice: _VersionChoice) -> dict[str, Any]:
+        saved = choice.saved or {}
+        if isinstance(saved.get("params"), dict):
+            return dict(saved["params"])
+        meta = choice.metadata or {}
+        raw = meta.get("params", meta.get("default_params"))
+        if not isinstance(raw, dict):
+            return {}
+        out: dict[str, Any] = {}
+        for k, v in raw.items():
+            if isinstance(v, dict) and "default" in v:
+                out[str(k)] = v["default"]
+            else:
+                out[str(k)] = v
+        return out
+
+    def set_applied_strategy(
+        self,
+        strategy_id: str,
+        version: str,
+        *,
+        version_id: str | None = None,
+        params: dict[str, Any] | None = None,
+    ) -> None:
+        """記錄目前已套用至回測的策略與版本，供與目前預覽版本並排比較差異。"""
+        meta = self._strategies.get(strategy_id, {})
+        name = str(meta.get("name") or strategy_id)
+        self._applied_snapshot = {
+            "strategy_id": strategy_id,
+            "name": name,
+            "version": version,
+            "version_id": version_id,
+            "params": dict(params) if isinstance(params, dict) else {},
+        }
+        self._update_version_diff_card()
+
+    def _update_version_diff_card(self) -> None:
+        if not hasattr(self, "applied_version_summary_label"):
+            return
+        applied = self._applied_snapshot
+        if applied is None:
+            self.applied_version_summary_label.setText(
+                "尚未套用至回測草稿（點擊右上角按鈕即可套用）"
+            )
+        else:
+            saved_part = f"｜保存 ID {applied['version_id']}" if applied.get("version_id") else "｜登記執行版"
+            self.applied_version_summary_label.setText(
+                f"{applied['name']} ({applied['strategy_id']})\n"
+                f"版本 {applied['version']}{saved_part}"
+            )
+
+        choice = self._current_preview_choice
+        if choice is None:
+            self.preview_version_summary_label.setText("尚未選取策略或版本")
+            self.version_diff_summary_label.setText("差異摘要：請先於左側選取策略以預覽版本內容。")
+            return
+
+        meta = choice.metadata or {}
+        preview_name = str(meta.get("name") or self._strategies.get(choice.strategy_id, {}).get("name") or choice.strategy_id)
+        saved_id = choice.saved["version_id"] if choice.saved is not None else None
+        preview_params = self._extract_choice_params(choice)
+        saved_part = f"｜保存 ID {saved_id}" if saved_id else "｜登記執行版"
+        self.preview_version_summary_label.setText(
+            f"{preview_name} ({choice.strategy_id})\n"
+            f"版本 {choice.version}{saved_part}｜參數 {len(preview_params)} 項"
+        )
+
+        if applied is None:
+            self.version_diff_summary_label.setText(
+                f"差異摘要：尚未套用任何版本；目前預覽為 {choice.strategy_id} v{choice.version}"
+                f"{'（保存版 ' + saved_id + '）' if saved_id else '（登記執行版）'}。"
+            )
+            return
+
+        diffs: list[str] = []
+        if applied["strategy_id"] != choice.strategy_id:
+            diffs.append(f"策略不同（已套用 {applied['strategy_id']} → 預覽 {choice.strategy_id}）")
+        elif applied["version"] != choice.version or applied.get("version_id") != saved_id:
+            diffs.append(
+                f"版本不同（已套用 v{applied['version']}{'/' + applied['version_id'] if applied.get('version_id') else ''} "
+                f"→ 預覽 v{choice.version}{'/' + saved_id if saved_id else ''}）"
+            )
+
+        applied_params = applied.get("params") or {}
+        if applied["strategy_id"] == choice.strategy_id and (applied_params or preview_params):
+            all_keys = list(dict.fromkeys([*applied_params.keys(), *preview_params.keys()]))
+            changed = [
+                f"{k}: {applied_params.get(k, '預設')} → {preview_params.get(k, '預設')}"
+                for k in all_keys
+                if applied_params.get(k) != preview_params.get(k)
+            ]
+            if changed:
+                diffs.append("參數差異：" + "；".join(changed[:4]) + (" 等" if len(changed) > 4 else ""))
+
+        if not diffs:
+            self.version_diff_summary_label.setText("差異摘要：目前預覽版本與已套用至回測草稿的版本完全一致。")
+            self.version_diff_summary_label.setStyleSheet(
+                f"color: {MIDNIGHT_ANALYST.status_success}; font-size: 11px; font-weight: 600; border: none;"
+            )
+        else:
+            self.version_diff_summary_label.setText("差異摘要：" + "｜".join(diffs))
+            self.version_diff_summary_label.setStyleSheet(
+                f"color: {MIDNIGHT_ANALYST.status_warning}; font-size: 11px; font-weight: 600; border: none;"
+            )
+
     def _emit_selected_strategy(self) -> None:
         choice = self.version_combo.currentData()
         if not self.select_button.isEnabled() or not isinstance(choice, _VersionChoice):
             return
         if choice.saved is not None:
+            params = deepcopy(choice.saved["params"])
+            self.set_applied_strategy(
+                choice.strategy_id,
+                choice.version,
+                version_id=choice.saved["version_id"],
+                params=params if isinstance(params, dict) else {},
+            )
             self.savedParametersSelected.emit(
-                choice.strategy_id, choice.version, choice.saved["version_id"], deepcopy(choice.saved["params"]),
+                choice.strategy_id, choice.version, choice.saved["version_id"], params,
             )
         elif self._choice_can_apply(choice):
+            self.set_applied_strategy(
+                choice.strategy_id,
+                choice.version,
+                params=self._extract_choice_params(choice),
+            )
             self.strategySelected.emit(choice.strategy_id, choice.version)
 
     def _sync_selection_action(self) -> None:

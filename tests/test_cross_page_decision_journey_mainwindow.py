@@ -625,20 +625,30 @@ def test_actual_mainwindow_cross_page_decision_journey_round_trip(
     try:
         # Market／Industry → Stock Research is the real MainWindow connection.
         screening = window.screening_service
-        screening.get_strong_industries_dto = None
-        screening.get_strong_industries = lambda *, period, top_n: _industry_frame()
+        from tests.test_ui_qt_market_strength_board_view import _sample_snapshot
+
+        def load_board(*, period, top_n):
+            snap = _sample_snapshot(period)
+            day = datetime.fromisoformat(DECISION_DATE).date()
+            return replace(snap, top_n=top_n, strong_industries=replace(
+                snap.strong_industries, rows=tuple(_industry_frame().to_dict("records")),
+                effective_date=day, decision_date=day,
+            ))
+
+        screening.get_strength_board_snapshot = load_board
         industry_index = next(
             index
             for index in range(window.market_tabs.count())
-            if window.market_tabs.tabText(index) == "強勢產業"
+            if window.market_tabs.tabText(index) == "強弱勢排行"
         )
         _click_product_route("explore", "market")
         window.market_tabs.setCurrentIndex(industry_index)
         industry_view = window.market_tabs.widget(industry_index)
+        industry_view.set_active_board("strong_industries")
         industry_view.load_btn.click()
-        _wait_for(lambda: industry_view.industries_model is not None and industry_view.industries_model.rowCount() == 1)
-        _click_table_row(industry_view.industries_table, 0)
-        industry_view.open_representative_button.click()
+        _wait_for(lambda: industry_view.shared_table.model().rowCount() == 1)
+        _click_table_row(industry_view.shared_table, 0)
+        industry_view.shared_research_btn.click()
         _wait_for(lambda: window.stock_research_workspace is not None)
         _wait_report_ready(window)
         industry_context = _context(window)
@@ -659,12 +669,7 @@ def test_actual_mainwindow_cross_page_decision_journey_round_trip(
         # by the real RecommendationView save button/coordinator.
         recommendation_view = window.recommendation_view
         _click_product_route("explore", "screener")
-        source_selector = window.unified_screener_workspace.combo
-        saved_source_index = next(
-            index for index in range(source_selector.count())
-            if source_selector.itemText(index) == "保存策略研究"
-        )
-        source_selector.setCurrentIndex(saved_source_index)
+        window.unified_screener_workspace._strategy_research_button.click()
         assert recommendation_view.result_source_tabs.currentWidget() is recommendation_view.result_panel
         producer_context = {
             "as_of_date": DECISION_DATE,
@@ -890,7 +895,9 @@ def test_actual_mainwindow_cross_page_decision_journey_round_trip(
 
         watchlist_view = window.watchlist_view
         _click_product_route("investment", "lists")
-        _wait_for(lambda: watchlist_view.stocks_model is not None)
+        _wait_for(lambda: watchlist_view.stocks_model is not None
+                  and watchlist_view.stocks_model.rowCount() == 3)
+        assert window.watchlist_product_layout.select_section("all")
         watch_rows = watchlist_view.stocks_model.getDataFrame()
         assert len(watch_rows) == 3
         assert watchlist_view.select_stock("2330", "R1") is True

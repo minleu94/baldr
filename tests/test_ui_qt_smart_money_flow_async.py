@@ -270,14 +270,27 @@ def test_dashboard_status_shows_date_coverage_and_unknown_market_denominator():
     status = view.load_status_label.text()
     assert "資料日 2026-07-10" in status
     assert "交易日涵蓋 2/5" in status
-    assert "市場分母未知" in status
-    assert "來源品質 degraded" in status
+    assert "全市場覆蓋率未知" in status
+    assert "來源有警示" in status
+    assert view.coverage_details.isHidden()
+    view.coverage_toggle.click()
+    assert not view.coverage_details.isHidden()
+    assert view.coverage_details.isReadOnly()
+    scope = view.coverage_details.toPlainText()
+    assert "2026-07-08、2026-07-10" in scope
+    assert "8 檔股票、25 個分點、120 筆紀錄" in scope
+    assert "來源品質 degraded" in scope and "source coverage is incomplete" in scope
+    view.coverage_toggle.click()
+    assert view.coverage_details.isHidden()
     assert "來源列" not in status
     details = view.load_status_label.toolTip()
     assert "交易日涵蓋 2/5（2026-07-08 至 2026-07-10）" in details
     assert "來源列 120／證券 8／分點 25" in details
     assert "市場完整證券與分點分母未知" in details
     assert "source coverage is incomplete" in details
+    view._apply_dashboard_snapshot(_snapshot("NEW"))
+    assert "source coverage is incomplete" not in view.coverage_details.toPlainText()
+    assert "已有觀測資料" in view.load_status_label.text()
 
 
 def test_dashboard_status_does_not_mistake_requested_date_for_data_date_when_empty():
@@ -597,3 +610,49 @@ def test_close_event_only_requests_cooperative_cancellation():
     view.close()
 
     assert worker.cancel_calls == [(True, False)]
+
+
+def test_async_refresh_retains_legacy_snapshot_date_and_handles_missing_optional_fields():
+    """舊格式非同步快照在更新失敗保留前次或套用 DTO 預設空覆蓋欄位時仍維持正確日期與未知語意。"""
+    from types import SimpleNamespace
+
+    _app()
+    factory = WorkerFactory()
+    view = SmartMoneyFlowView(AsyncService(), task_worker_factory=factory)
+    try:
+        legacy_ns = SimpleNamespace(
+            as_of_date=date(2026, 7, 3),
+            top_signals=(_signal("2330"),),
+            summary=SmartMoneySummaryDTO(),
+            quality="observed",
+        )
+        view._apply_dashboard_snapshot(legacy_ns)
+        assert "資料日 2026-07-03" in view.load_status_label.text()
+        assert "交易日涵蓋 未提供/" in view.load_status_label.text()
+        assert "來源列 未知／證券 未知／分點 未知" in view.load_status_label.toolTip()
+        assert "2026-07-03" in view._retained_dashboard_notice()
+
+        view.period_combo.setCurrentIndex(2)
+        refresh_worker = factory.workers[-1]
+        assert "資料日 2026-07-03" in view.load_status_label.text()
+        assert "資料日：2026-07-03" in view.load_status_label.toolTip()
+        refresh_worker.error.emit("database unavailable")
+        assert "資料日 2026-07-03" in view.load_status_label.text()
+        assert "資料日：2026-07-03" in view.load_status_label.toolTip()
+
+        legacy_dto = BrokerFlowDashboardSnapshot(
+            as_of_date=date(2026, 7, 10),
+            period="week",
+            top_signals=(_signal("2317"),),
+            bottom_signals=(),
+            summary=SmartMoneySummaryDTO(),
+            semantics_by_code={},
+            tracked_branches=(),
+            quality="observed",
+        )
+        view._apply_dashboard_snapshot(legacy_dto)
+        assert "資料日 2026-07-10" in view.load_status_label.text()
+        assert "交易日涵蓋 未提供/5" in view.load_status_label.text()
+        assert "來源列 未知／證券 未知／分點 未知" in view.load_status_label.toolTip()
+    finally:
+        view.close()

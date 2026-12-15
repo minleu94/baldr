@@ -31,13 +31,29 @@ class CurrentPageSizeTabWidget(QTabWidget):
         super().__init__(parent)
         # 窄視窗仍可透過 QTabBar 自帶的左右控制切換被裁切的來源頁籤。
         self.setUsesScrollButtons(True)
+        self._page_size_timer = QTimer(self)
+        self._page_size_timer.setSingleShot(True)
+        self._page_size_timer.setInterval(0)
+        self._page_size_timer.timeout.connect(self._apply_page_size_update)
         self.currentChanged.connect(self._refresh_page_size)
 
     def _refresh_page_size(self, _index: int) -> None:
-        self.updateGeometry()
-        parent = self.parentWidget()
-        if parent is not None:
-            parent.updateGeometry()
+        """去抖排程更新幾何尺寸，避免快速切換分頁造成連續重算抖動。"""
+        if not self._page_size_timer.isActive():
+            self._page_size_timer.start()
+
+    def _apply_page_size_update(self) -> None:
+        try:
+            self.updateGeometry()
+            parent = self.parentWidget()
+            if parent is not None:
+                parent.updateGeometry()
+        except RuntimeError:
+            return
+
+
+
+
 
     def _active_page_size(self, *, minimum: bool) -> QSize:
         page = self.currentWidget()

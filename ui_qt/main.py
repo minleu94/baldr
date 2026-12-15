@@ -199,7 +199,7 @@ from ui_qt.widgets.left_navigation import LeftNavigationWidget, NavigationItem
 from ui_qt.widgets.adaptive_workspace_stack import AdaptiveWorkspaceStack
 from ui_qt.widgets.layout_helpers import bounded_initial_window_geometry, set_scroll_content_constraints
 from ui_qt.widgets.text_sanitizer import sanitize_button_texts
-from ui_qt.main_window_coordinator import WORKSPACE_DEFINITIONS, PRIMARY_NAVIGATION, resolve_workspace_key
+from ui_qt.main_window_coordinator import PRODUCT_ROUTES, WORKSPACE_DEFINITIONS, PRIMARY_NAVIGATION, resolve_workspace_key
 from ui_qt.v2_shell import ProductShell
 from ui_qt.views.stock_lookup_landing import StockLookupLanding
 from ui_qt.views.realtime_market_view import InlineRealtimeQuoteWidget, RealtimeMarketView
@@ -308,6 +308,78 @@ class _HistoricalResearchReturn:
     origin_route: str
     timeline_entry: ResearchTimelineEntry | None
     latest_context: ResearchStockContextDTO
+
+
+@dataclass(frozen=True)
+class _BrokerOrigin:
+    route: str
+    workspace_key: str
+    market_page: Any = None
+    theme_selection: ThemeMemberNavigation | None = None
+    strength_selection: Any = None
+    realtime_selection: Any = None
+    research_context: Any = None
+    research_page: Any = None
+    research_tab: Any = None
+    research_origin: str | None = None
+    research_detail_tab: str | None = None
+    research_section_index: int | None = None
+    portfolio_state: dict[str, Any] | None = None
+    historical_return: Any = None
+    timeline_pending: Any = None
+    timeline_detail: Any = None
+    scroll_position: int | None = None
+
+    def return_label(self, code: str) -> str:
+        if self.theme_selection is not None:
+            selection = self.theme_selection
+            return f"題材「{selection.theme_key[1]}」 · {selection.origin_stock_code} · {selection.source_data_date}"
+        if self.workspace_key == "stock_research":
+            label = "個股研究"
+        elif self.workspace_key == "portfolio":
+            acct = (
+                self.portfolio_state.get("account_kind")
+                if isinstance(self.portfolio_state, Mapping)
+                else None
+            )
+            label = {
+                "manual": "手動登錄帳",
+                "user_declared": "聲明持倉",
+                "paper": "Paper 模擬帳",
+            }.get(str(acct or ""), "持倉")
+        elif self.strength_selection is not None:
+            label = "強弱勢排行"
+        else:
+            label = next((r.label for r in PRODUCT_ROUTES if r.route_id == self.route), "來源")
+        return f"{label} · {code}"
+
+
+@dataclass(frozen=True)
+class _PortfolioTimelineOrigin:
+    route: str
+    stock_code: str
+    portfolio_state: dict[str, Any]
+
+    def return_label(self) -> str:
+        acct = self.portfolio_state.get("account_kind")
+        label = {
+            "manual": "手動登錄帳",
+            "user_declared": "聲明持倉",
+            "paper": "Paper 模擬帳",
+        }.get(str(acct or ""), "持倉")
+        return f"{label} · {self.stock_code}"
+
+
+@dataclass(frozen=True)
+class _BrokerReportReturn:
+    stock_code: str
+    data_date: str
+    period: object
+    scope: object
+    requested_date: object
+    snapshot: object
+    selection: object
+    scroll_position: int
 
 
 class MainWindow(QMainWindow):
@@ -2112,23 +2184,93 @@ class MainWindow(QMainWindow):
                 blockers=(f"controlled_rehearsal_report_unavailable:{error}",),
             )
 
+    def _prepare_shared_workspace_section(
+        self,
+        key: str,
+        target_route_id: str | None,
+        *,
+        preserve_view_state: bool = False,
+    ) -> tuple[bool, bool]:
+        """在切換共用工作區前先對齊目標區段，避免舊區段誤觸發載入，同時保留 currentChanged 同步。
+
+        Returns:
+            (section_prepared, market_tab_already_dispatched)
+        """
+        if not target_route_id:
+            return False, False
+        if key == "backtest" and target_route_id in {"backtests", "performance"}:
+            layout = getattr(self, "backtest_product_layout", None)
+            if layout is not None and getattr(layout, "_installed", False):
+                layout.set_workspace_section(target_route_id)
+                return True, False
+        if key == "market_explore" and target_route_id in {"market", "themes"}:
+            market_tabs = getattr(self, "market_tabs", None)
+            target = (
+                getattr(self, "industry_theme_map_view", None)
+                if target_route_id == "themes"
+                else getattr(self, "decision_desk_view", None)
+            )
+            if market_tabs is not None and target is not None:
+                dispatched = False
+                if market_tabs.currentWidget() is not target:
+                    # 刻意不阻斷 currentChanged，讓題材筆記、殼層同步與目標頁載入一次完成。
+                    market_tabs.setCurrentWidget(target)
+                    dispatched = True
+                return True, dispatched
+        elif key == "portfolio" and target_route_id in {"positions", "paper"}:
+            portfolio_view = getattr(self, "portfolio_view", None)
+            if (
+                getattr(self, "_returning_from_broker", False)
+                or getattr(self, "_returning_from_portfolio_timeline", False)
+                or (
+                    preserve_view_state
+                    and getattr(portfolio_view, "_current_v2_section", None) == target_route_id
+                )
+            ):
+                return True, False
+            select = getattr(portfolio_view, "select_v2_section", None)
+            if callable(select):
+                defer_sync = not preserve_view_state
+                if defer_sync:
+                    setattr(portfolio_view, "_defer_show_sync_until_refresh", True)
+                try:
+                    select(target_route_id, defer_sync=defer_sync)
+                except TypeError:
+                    setattr(portfolio_view, "_defer_show_sync_until_refresh", False)
+                    select(target_route_id)
+                return True, False
+        return False, False
+
     def _select_main_workspace(
-        self, key_or_label: str, *, preserve_view_state: bool = False
-    ) -> None:
+        self,
+        key_or_label: str,
+        *,
+        preserve_view_state: bool = False,
+        target_route_id: str | None = None,
+    ) -> bool:
         workspace_stack = getattr(self, "workspace_stack", None)
         workspace_widgets = getattr(self, "workspace_widgets", {})
         if workspace_stack is None:
-            return
+            return False
         key = resolve_workspace_key(key_or_label)
         widget = workspace_widgets.get(key)
         if widget is None:
-            return
+            return False
         recommendation_view = getattr(self, "recommendation_view", None)
         set_return_available = getattr(
             recommendation_view, "set_daily_decision_return_available", None
         )
         if callable(set_return_available):
             set_return_available(False)
+        if not preserve_view_state:
+            clear_origins = getattr(self, "_clear_stale_cross_page_origins", None)
+            if callable(clear_origins):
+                clear_origins()
+        section_prepared, market_tab_dispatched = self._prepare_shared_workspace_section(
+            key,
+            target_route_id,
+            preserve_view_state=preserve_view_state,
+        )
         workspace_stack.setCurrentWidget(widget)
         left_navigation = getattr(self, "left_navigation", None)
         if left_navigation is not None:
@@ -2137,9 +2279,17 @@ class MainWindow(QMainWindow):
         if product_shell is not None:
             product_shell.workspace_selected(key)
         if preserve_view_state:
-            self._on_workspace_selected(key, preserve_view_state=True)
+            self._on_workspace_selected(
+                key,
+                preserve_view_state=True,
+                skip_market_tab_dispatch=market_tab_dispatched,
+            )
         else:
-            self._on_workspace_selected(key)
+            self._on_workspace_selected(
+                key,
+                skip_market_tab_dispatch=market_tab_dispatched,
+            )
+        return section_prepared
 
     def _select_main_tab(self, tab_name: str) -> None:
         self._select_main_workspace(tab_name)
@@ -2367,26 +2517,52 @@ class MainWindow(QMainWindow):
         self._select_main_workspace("portfolio")
         return True
 
-    def _on_workspace_selected(self, key: str, *, preserve_view_state: bool = False) -> None:
+    def _on_workspace_selected(
+        self,
+        key: str,
+        *,
+        preserve_view_state: bool = False,
+        skip_market_tab_dispatch: bool = False,
+    ) -> None:
         # 詳情返回沿用離開前的 model、選列與捲動；一般導覽仍依原流程刷新。
         if preserve_view_state and key in {"watchlist", "portfolio"}:
             return
         if key == "market_explore":
+            if skip_market_tab_dispatch:
+                return
             market_tabs = getattr(self, "market_tabs", None)
             on_market_tab_changed = getattr(self, "_on_market_tab_changed", None)
             if market_tabs is not None and on_market_tab_changed is not None:
+                from ui_qt import perf_trace
+                perf_trace.count("market_workspace_tab_dispatch")
                 on_market_tab_changed(market_tabs.currentIndex())
         elif key == "watchlist":
             watchlist = getattr(self, "watchlist_view", None)
-            if hasattr(watchlist, "refresh_all"):
+            sync_fallback = str(os.environ.get("BALDR_WATCHLIST_SYNC_FALLBACK", "")).strip().lower() in {
+                "1", "true", "yes", "on",
+            }
+            if not sync_fallback and hasattr(watchlist, "refresh_all_async"):
+                from ui_qt import perf_trace
+                perf_trace.count("watchlist_refresh_all_async")
+                watchlist.refresh_all_async()
+            elif hasattr(watchlist, "refresh_all"):
+                from ui_qt import perf_trace
+                perf_trace.count("watchlist_refresh_all")
                 watchlist.refresh_all()
                 product_layout = getattr(self, "watchlist_product_layout", None)
                 if product_layout is not None:
+                    perf_trace.count("watchlist_tail_sync_rows")
                     product_layout.sync_rows()
         elif key == "portfolio":
             portfolio_view = getattr(self, "portfolio_view", None)
             if hasattr(portfolio_view, "refresh_all"):
-                portfolio_view.refresh_all()
+                from ui_qt import perf_trace
+                perf_trace.count("portfolio_refresh_all")
+                refresh_visible = getattr(portfolio_view, "refresh_visible_account", None)
+                if callable(refresh_visible):
+                    refresh_visible()
+                else:
+                    portfolio_view.refresh_all()
 
     def _setup_ui(self):
         """設置 UI"""
@@ -2973,6 +3149,32 @@ class MainWindow(QMainWindow):
             self.stock_lookup_landing = StockLookupLanding(self, embedded_search=False)
             add_workspace("stock_lookup", self.stock_lookup_landing)
             self.realtime_market_view = RealtimeMarketView(self.watchlist_service, parent=self)
+
+            def read_live_positions() -> tuple[list[dict[str, str]], str]:
+                return [
+                    {"stock_code": item.stock_code, "stock_name": item.stock_name, "source": "manual"}
+                    for item in self.portfolio_service.list_positions()
+                ], "手動持倉帳本 · 行情由富邦更新"
+
+            def read_live_recommendations() -> tuple[list[dict[str, str]], str]:
+                from app_module.scheduled_recommendation_status import read_daily_scheduled_recommendation
+
+                result = read_daily_scheduled_recommendation(self.config.output_root)
+                model, pointer = result.read_model, result.pointer
+                if model is None or pointer is None:
+                    return [], "尚無可用的保存推薦名單"
+                execution, legacy = model.execution, model.legacy_result
+                items = execution.items if execution is not None else legacy.recommendations if legacy is not None else ()
+                label = "每日推薦" if pointer.decision_date == result.today and not result.latest_issue else "前次保存推薦"
+                return [
+                    {"stock_code": item.stock_code, "stock_name": item.stock_name, "source": "manual"}
+                    for item in items
+                ], f"{label} · 決策日 {pointer.decision_date.isoformat()}"
+
+            self.realtime_market_view.source_readers.update({
+                "我的持倉": read_live_positions,
+                "每日推薦": read_live_recommendations,
+            })
             add_workspace("realtime_market", self.realtime_market_view)
             report_view = self.stock_research_workspace.report_view
             self.realtime_quote_panel = InlineRealtimeQuoteWidget(report_view.identity_quote_row)
@@ -3018,6 +3220,8 @@ class MainWindow(QMainWindow):
             self.research_timeline_view.openOriginalRequested.connect(self._open_timeline_original)
             self.research_timeline_view.compareEvidenceRequested.connect(self._compare_timeline_evidence)
             self.research_timeline_view.paperPrerequisitesRequested.connect(self._check_timeline_paper_prerequisites)
+            if hasattr(self.research_timeline_view, "returnRequested"):
+                self.research_timeline_view.returnRequested.connect(self._return_from_portfolio_timeline)
             timeline_page = QWidget(self)
             timeline_layout = QVBoxLayout(timeline_page)
             timeline_layout.setContentsMargins(0, 0, 0, 0)
@@ -3042,11 +3246,30 @@ class MainWindow(QMainWindow):
             self.tabs = workspace_stack
             self.product_shell = ProductShell(self, stock_directory=Path(self.config.meta_data_dir) / "companies.csv")
             self.stock_research_workspace.workspaceReturnRequested.connect(self.product_shell.return_to_source)
+            self.stock_research_workspace.report_view.sourceBrokerRequested.connect(
+                self._open_report_source_broker
+            )
             self.stock_research_workspace.quickStockSelected.connect(self.product_shell._open_general_stock)
             self.stock_research_workspace.quickSearchRequested.connect(self.product_shell.search_query)
             self.stock_lookup_landing.stockSelected.connect(self.product_shell._open_general_stock)
             self.stock_lookup_landing.searchRequested.connect(self.product_shell.search_query)
             self.realtime_market_view.stockResearchRequested.connect(self.product_shell._open_general_stock)
+            for source in (self.realtime_market_view, self.industry_theme_map_view, strength_board):
+                if hasattr(source, "brokerResearchRequested"):
+                    source.brokerResearchRequested.connect(self.open_branch_research)
+            portfolio_ref = getattr(self, "portfolio_view", None)
+            if portfolio_ref is not None:
+                if hasattr(portfolio_ref, "brokerResearchRequested"):
+                    portfolio_ref.brokerResearchRequested.connect(self.open_branch_research)
+                if hasattr(portfolio_ref, "timelineResearchRequested"):
+                    portfolio_ref.timelineResearchRequested.connect(
+                        self._open_portfolio_timeline_research
+                    )
+            if hasattr(smart_money_flow, "stockResearchRequested"):
+                smart_money_flow.stockResearchRequested.connect(self._open_broker_stock_research)
+            smart_money_flow.returnRequested.connect(self._return_from_broker_research)
+            workspace_stack.currentChanged.connect(self._invalidate_stale_origins_on_navigation)
+            market_tabs.currentChanged.connect(self._invalidate_stale_origins_on_navigation)
             self.realtime_market_view.watchlistChanged.connect(self._on_realtime_watchlist_changed)
             watchlist_widget_ref = getattr(self, "watchlist_view", None)
             if watchlist_widget_ref is not None and hasattr(watchlist_widget_ref, "refresh_from_external"):
@@ -3173,9 +3396,380 @@ class MainWindow(QMainWindow):
             print(f"[MainWindow] 詳細堆疊追蹤:\n{traceback.format_exc()}")
             raise
 
-    def show_smart_money_flow_for_stock(self, stock_code: str):
-        """切換至券商分點買賣超，並定位至該個股。"""
+    def _broker_strength_selection(self) -> object:
+        board = self.workspace_widgets["market_explore"]._widgets.get("strength_board")
+        if board is None:
+            return None
+        key = board._active_board
+        row = board._selected_raw_row()
+        representative = board.shared_rep_combo.currentData()
+        code = (str((row or {}).get("證券代號") or "").strip()
+                if key in {"strong_stocks", "weak_stocks"} else
+                str(representative[0]).strip()
+                if isinstance(representative, (tuple, list)) and representative else "")
+        dto = board._current_dtos.get(key)
+        return (key, board._period, board.search_input.text(), board.level_selector.currentData(),
+                code, getattr(dto, "effective_date", None))
+
+    def _capture_broker_origin(self, code: str) -> _BrokerOrigin | None:
+        workspace_stack = getattr(self, "workspace_stack", None)
+        workspace_widgets = getattr(self, "workspace_widgets", {})
+        if workspace_stack is None or not isinstance(workspace_widgets, Mapping):
+            return None
+        active = workspace_stack.currentWidget()
+        key = next((name for name, widget in workspace_widgets.items() if widget is active), "")
+        if not key:
+            return None
+        market_tabs = getattr(self, "market_tabs", None)
+        market_page = (
+            market_tabs.currentWidget()
+            if key == "market_explore" and market_tabs is not None
+            else None
+        )
+        theme_selection = None
+        strength_selection = None
+        realtime_selection = None
+        scroll_position = None
+        if market_page is getattr(self, "smart_money_flow", None):
+            return None
+        theme_view = getattr(self, "industry_theme_map_view", None)
+        if theme_view is not None and market_page is theme_view:
+            theme_selection = theme_view.capture_selected_member_navigation(code)
+            if theme_selection is None:
+                return None
+            scroll_position = theme_view.scroll_area.verticalScrollBar().value()
+        market_explore_widget = workspace_widgets.get("market_explore")
+        board = getattr(market_explore_widget, "_widgets", {}).get("strength_board")
+        if board is not None and market_page is board:
+            strength_selection = self._broker_strength_selection()
+        realtime_view = getattr(self, "realtime_market_view", None)
+        if key == "realtime_market" and realtime_view is not None:
+            realtime_selection = (realtime_view._group_id, realtime_view._focus)
+            scroll_position = realtime_view.scroll_area.verticalScrollBar().value()
+        portfolio_state = None
+        product_shell = getattr(self, "product_shell", None)
+        route = str(getattr(product_shell, "route_id", "") or "")
+        if key == "portfolio":
+            portfolio_view = getattr(self, "portfolio_view", None)
+            capture_state = getattr(portfolio_view, "capture_origin_state", None)
+            if callable(capture_state):
+                portfolio_state = capture_state()
+                if isinstance(portfolio_state, Mapping) and portfolio_state.get("section") in {"positions", "paper"}:
+                    route = str(portfolio_state["section"])
+        research = getattr(self, "stock_research_workspace", None)
+        report_view = getattr(research, "report_view", None) if research is not None else None
+        research_section_index = None
+        research_detail_tab = None
+        if key == "stock_research" and report_view is not None:
+            tabs = getattr(report_view, "tabs", None)
+            if tabs is not None:
+                research_section_index = tabs.currentIndex()
+            current_detail_getter = getattr(report_view, "current_flow_detail_tab", None)
+            if callable(current_detail_getter):
+                research_detail_tab = current_detail_getter()
+            else:
+                detail_tabs = getattr(report_view, "detail_tabs", None)
+                if detail_tabs is None and hasattr(report_view, "findChild"):
+                    detail_tabs = report_view.findChild(QTabWidget, "stockResearchFlowDetailTabs")
+                if detail_tabs is not None and detail_tabs.currentIndex() >= 0:
+                    research_detail_tab = detail_tabs.tabText(detail_tabs.currentIndex())
+        return _BrokerOrigin(
+            route=route,
+            workspace_key=key,
+            market_page=market_page,
+            theme_selection=theme_selection,
+            strength_selection=strength_selection,
+            realtime_selection=realtime_selection,
+            research_context=getattr(report_view, "context", None) if key == "stock_research" and report_view is not None else None,
+            research_page=research.content_stack.currentWidget() if key == "stock_research" and research is not None else None,
+            research_tab=research.report_tabs.currentWidget() if key == "stock_research" and research is not None else None,
+            research_origin=getattr(product_shell, "_detail_origin", None) if key == "stock_research" else None,
+            research_detail_tab=research_detail_tab,
+            research_section_index=research_section_index,
+            portfolio_state=portfolio_state,
+            historical_return=getattr(self, "_historical_research_return", None),
+            timeline_pending=getattr(self, "_timeline_pending_price_entry", None),
+            timeline_detail=getattr(self, "_timeline_detail_entry", None),
+            scroll_position=scroll_position,
+        )
+
+    def _clear_stale_cross_page_origins(self) -> None:
+        if not getattr(self, "_opening_broker_origin", False) and getattr(self, "_broker_origin", None) is not None:
+            self._broker_origin = None
+            flow = getattr(self, "smart_money_flow", None)
+            if flow is not None and hasattr(flow, "set_return_available"):
+                flow.set_return_available(False)
+        if not getattr(self, "_opening_portfolio_timeline", False) and getattr(self, "_portfolio_timeline_origin", None) is not None:
+            self._portfolio_timeline_origin = None
+            timeline = getattr(self, "research_timeline_view", None)
+            if timeline is not None and hasattr(timeline, "set_return_available"):
+                timeline.set_return_available(False)
+
+    def _invalidate_stale_origins_on_navigation(self, *_args: Any) -> None:
+        workspace_stack = getattr(self, "workspace_stack", None)
+        workspace_widgets = getattr(self, "workspace_widgets", {})
+        market_tabs = getattr(self, "market_tabs", None)
+        if workspace_stack is None:
+            return
+        if (
+            not getattr(self, "_opening_broker_origin", False)
+            and not getattr(self, "_returning_from_broker", False)
+            and getattr(self, "_broker_origin", None) is not None
+        ):
+            flow = getattr(self, "smart_money_flow", None)
+            in_flow = (
+                workspace_stack.currentWidget() is workspace_widgets.get("market_explore")
+                and (market_tabs is None or market_tabs.currentWidget() is flow)
+            )
+            if not in_flow:
+                self._broker_origin = None
+                if flow is not None and hasattr(flow, "set_return_available"):
+                    flow.set_return_available(False)
+        if (
+            not getattr(self, "_opening_portfolio_timeline", False)
+            and not getattr(self, "_returning_from_portfolio_timeline", False)
+            and getattr(self, "_portfolio_timeline_origin", None) is not None
+        ):
+            if workspace_stack.currentWidget() is not workspace_widgets.get("research_timeline"):
+                self._portfolio_timeline_origin = None
+                timeline = getattr(self, "research_timeline_view", None)
+                if timeline is not None and hasattr(timeline, "set_return_available"):
+                    timeline.set_return_available(False)
+
+    def open_branch_research(self, code: str, as_of_date: Any = None) -> bool:
+        if isinstance(as_of_date, str):
+            stripped_date = as_of_date.strip()
+            as_of_date = stripped_date if stripped_date else None
+        capture_origin = getattr(self, "_capture_broker_origin", None)
+        origin = capture_origin(code) if callable(capture_origin) else None
+        flow = getattr(self, "smart_money_flow", None)
+        open_context = getattr(flow, "open_stock_context", None)
+        if not callable(open_context) or not open_context(code, as_of_date):
+            status_bar = getattr(self, "statusBar", None)
+            if callable(status_bar):
+                status_bar().showMessage("無法核對分點代號或截止日，請重新選取。", 6000)
+            return False
+        self._broker_origin = origin
+        set_return_available = getattr(flow, "set_return_available", None)
+        if callable(set_return_available):
+            set_return_available(
+                origin is not None, origin.return_label(code) if origin is not None else ""
+            )
+        self._opening_broker_origin = True
         try:
+            shell = getattr(self, "product_shell", None)
+            activate_route = getattr(shell, "activate_route", None)
+            if callable(activate_route):
+                activate_route("market", preserve_view_state=True)
+            market_explore = getattr(self, "workspace_widgets", {}).get("market_explore")
+            select_view = getattr(market_explore, "select_view", None)
+            if callable(select_view):
+                select_view("flow")
+        finally:
+            self._opening_broker_origin = False
+        return True
+
+    def _return_from_broker_research(self) -> None:
+        origin = getattr(self, "_broker_origin", None)
+        if not isinstance(origin, _BrokerOrigin):
+            self.statusBar().showMessage("原來源已不可用，請重新選取。", 6000)
+            return
+        if origin.theme_selection is not None:
+            current = self.industry_theme_map_view.capture_selected_member_navigation()
+            if current is None or not origin.theme_selection.matches(current):
+                self.statusBar().showMessage("原題材版本或選取已改變，未返回其他來源。", 6000)
+                return
+        if origin.strength_selection is not None and self._broker_strength_selection() != origin.strength_selection:
+            self.statusBar().showMessage("原排行或選取已改變，未返回其他結果。", 6000)
+            return
+        if origin.realtime_selection is not None and (
+            self.realtime_market_view._group_id, self.realtime_market_view._focus
+        ) != origin.realtime_selection:
+            self.statusBar().showMessage("原即時看盤組別或股票已改變，未改選其他來源。", 6000)
+            return
+        if origin.workspace_key == "portfolio":
+            portfolio_view = getattr(self, "portfolio_view", None)
+            restore_state = getattr(portfolio_view, "restore_origin_state", None)
+            if (
+                not isinstance(origin.portfolio_state, Mapping)
+                or not callable(restore_state)
+                or not restore_state(dict(origin.portfolio_state))
+            ):
+                self.statusBar().showMessage("原持倉項目或帳本狀態已改變，未返回其他列。", 6000)
+                return
+            self._returning_from_broker = True
+            try:
+                self.product_shell.activate_route(origin.route, preserve_view_state=True)
+                restore_state(dict(origin.portfolio_state))
+                self._broker_origin = None
+                self.smart_money_flow.set_return_available(False)
+            finally:
+                self._returning_from_broker = False
+            return
+        research = getattr(self, "stock_research_workspace", None)
+        if origin.workspace_key == "stock_research" and (
+            research is None
+            or research.report_view.context != origin.research_context
+            or research.content_stack.currentWidget() is not origin.research_page
+            or research.report_tabs.currentWidget() is not origin.research_tab
+        ):
+            self.statusBar().showMessage("原個股研究內容已改變，未返回其他報告。", 6000)
+            return
+        self._returning_from_broker = True
+        try:
+            self.product_shell.activate_route(origin.route, preserve_view_state=True)
+            if origin.workspace_key == "stock_research" and research is not None:
+                self._select_main_workspace("stock_research", preserve_view_state=True)
+                if origin.research_origin:
+                    self.product_shell.set_detail_origin(origin.research_origin)
+                self._historical_research_return = origin.historical_return
+                self._timeline_pending_price_entry = origin.timeline_pending
+                self._timeline_detail_entry = origin.timeline_detail
+                if origin.research_section_index is not None:
+                    tabs = getattr(research.report_view, "tabs", None)
+                    if tabs is not None and 0 <= origin.research_section_index < tabs.count():
+                        tabs.setCurrentIndex(origin.research_section_index)
+                if origin.research_detail_tab:
+                    restored_tab = False
+                    if origin.research_section_index == 3:
+                        try:
+                            restored_tab = bool(
+                                research.report_view.focus_section(
+                                    "flows", detail_tab=origin.research_detail_tab
+                                )
+                            )
+                        except TypeError:
+                            restored_tab = False
+                    if not restored_tab:
+                        detail_tabs = getattr(research.report_view, "detail_tabs", None)
+                        if detail_tabs is None and hasattr(research.report_view, "findChild"):
+                            detail_tabs = research.report_view.findChild(QTabWidget, "stockResearchFlowDetailTabs")
+                        if detail_tabs is not None:
+                            for idx in range(detail_tabs.count()):
+                                if detail_tabs.tabText(idx) == origin.research_detail_tab:
+                                    detail_tabs.setCurrentIndex(idx)
+                                    break
+            elif origin.market_page is not None:
+                self.market_tabs.setCurrentWidget(origin.market_page)
+            if origin.scroll_position is not None:
+                position = origin.scroll_position
+                source = (self.industry_theme_map_view if origin.theme_selection is not None
+                          else self.realtime_market_view if origin.realtime_selection is not None else None)
+                if source is not None:
+                    source.scroll_area.verticalScrollBar().setValue(position)
+                    def restore_source_scroll() -> None:
+                        if (self.workspace_stack.currentWidget() is self.workspace_widgets.get(origin.workspace_key)
+                                and (origin.market_page is None
+                                     or self.market_tabs.currentWidget() is origin.market_page)):
+                            source.scroll_area.verticalScrollBar().setValue(position)
+                    QTimer.singleShot(0, self, restore_source_scroll)
+            self._broker_origin = None
+            self.smart_money_flow.set_return_available(False)
+        finally:
+            self._returning_from_broker = False
+
+    def _open_portfolio_timeline_research(self, stock_code: str) -> None:
+        """從持倉工作區開啟研究時間軸並保存精確來源狀態，供返回還原。"""
+        code = str(stock_code or "").strip().upper()
+        portfolio = getattr(self, "portfolio_view", None)
+        timeline = getattr(self, "research_timeline_view", None)
+        if not code or portfolio is None or timeline is None or getattr(self, "_shutdown_close_requested", False):
+            return
+        capture_state = getattr(portfolio, "capture_origin_state", None)
+        portfolio_state = capture_state() if callable(capture_state) else {}
+        if not isinstance(portfolio_state, dict):
+            return
+        route = (
+            str(portfolio_state["section"])
+            if portfolio_state.get("section") in {"positions", "paper"}
+            else self.product_shell.route_id
+        )
+        origin = _PortfolioTimelineOrigin(
+            route=route,
+            stock_code=code,
+            portfolio_state=portfolio_state,
+        )
+        self._opening_portfolio_timeline = True
+        try:
+            self.product_shell.activate_route("journal")
+            opened = timeline.open_for_stock(code)
+            if not opened:
+                self._portfolio_timeline_origin = None
+                timeline.set_return_available(False)
+                return
+            self._portfolio_timeline_origin = origin
+            timeline.set_return_available(True, label=origin.return_label())
+        finally:
+            self._opening_portfolio_timeline = False
+
+    def _return_from_portfolio_timeline(self) -> None:
+        origin = getattr(self, "_portfolio_timeline_origin", None)
+        if not isinstance(origin, _PortfolioTimelineOrigin):
+            self.statusBar().showMessage("原持倉來源已不可用，請重新選取。", 6000)
+            return
+        portfolio = getattr(self, "portfolio_view", None)
+        restore_state = getattr(portfolio, "restore_origin_state", None)
+        if not callable(restore_state) or not restore_state(dict(origin.portfolio_state)):
+            self.statusBar().showMessage("原持倉項目或帳本狀態已改變，未返回其他列。", 6000)
+            return
+        self._returning_from_portfolio_timeline = True
+        try:
+            self._portfolio_timeline_origin = None
+            timeline = getattr(self, "research_timeline_view", None)
+            if timeline is not None and hasattr(timeline, "set_return_available"):
+                timeline.set_return_available(False)
+            self.product_shell.activate_route(origin.route, preserve_view_state=True)
+            restore_state(dict(origin.portfolio_state))
+        finally:
+            self._returning_from_portfolio_timeline = False
+
+    def _open_broker_stock_research(self, context: ResearchStockContextDTO) -> None:
+        flow = self.smart_money_flow
+        if (not isinstance(context, ResearchStockContextDTO)
+                or flow._dashboard_snapshot is None
+                or flow._dashboard_as_of_date is None
+                or context.stock_code != flow._requested_stock_code
+                or context.data_date != flow._dashboard_as_of_date.isoformat()):
+            self.statusBar().showMessage("分點來源已改變，未開啟其他股票。", 6000)
+            return
+        self._broker_report_return = _BrokerReportReturn(
+            context.stock_code, context.data_date, flow._dashboard_period, flow._dashboard_scope,
+            flow._requested_as_of_date, flow._dashboard_snapshot,
+            flow.scanner_table.currentIndex().row(), flow.page_scroll_area.verticalScrollBar().value(),
+        )
+        self._open_stock_research_context(context)
+
+    def show_smart_money_flow_for_stock(
+        self, stock_code: str, as_of_date: str | None = None
+    ) -> None:
+        """切換至券商分點買賣超，並定位至該個股（優先保留來源日與返回上下文）。"""
+        from datetime import date, datetime
+
+        try:
+            resolved_date: str | None = as_of_date
+            if resolved_date is None:
+                market_tabs = getattr(self, "market_tabs", None)
+                desk = getattr(self, "decision_desk_view", None)
+                if (
+                    market_tabs is not None
+                    and desk is not None
+                    and market_tabs.currentWidget() is desk
+                ):
+                    snapshot = getattr(desk, "_last_snapshot", None)
+                    snap_date = getattr(snapshot, "as_of_date", None)
+                    if isinstance(snap_date, date) and not isinstance(snap_date, datetime):
+                        resolved_date = snap_date.isoformat()
+                    elif isinstance(snap_date, str) and snap_date.strip():
+                        resolved_date = snap_date.strip()
+            opener = getattr(self, "open_branch_research", None)
+            flow = getattr(self, "smart_money_flow", None)
+            if (
+                callable(opener)
+                and flow is not None
+                and callable(getattr(flow, "open_stock_context", None))
+                and opener(stock_code, resolved_date)
+            ):
+                return
             self._select_main_workspace("market_explore")
             if hasattr(self, "market_tabs") and hasattr(self, "smart_money_flow"):
                 for j in range(self.market_tabs.count()):
@@ -3794,6 +4388,71 @@ class MainWindow(QMainWindow):
         self._open_stock_research_context(context)
         self.statusBar().showMessage("已開個股研究；題材版本與一般行情各標日期，不合併資料。")
 
+    def _open_report_source_broker(self, context: object) -> None:
+        """依個股研究報告目前來源脈絡開啟對應分點研究，並保留精確返回上下文。"""
+        from datetime import date
+
+        workspace = getattr(self, "stock_research_workspace", None)
+        if (
+            not isinstance(context, ResearchStockContextDTO)
+            or workspace is None
+            or self.workspace_stack.currentWidget() is not workspace
+            or workspace.content_stack.currentWidget() is not workspace.general_report_page
+            or workspace.report_tabs.currentWidget() is not workspace.report_view
+            or workspace.report_view.context != context
+        ):
+            self.statusBar().showMessage("個股研究來源已改變，未開啟分點。", 6000)
+            return
+        if context.source_kind == "industry_theme_snapshot":
+            self._open_theme_stock_broker(context)
+            return
+        allowed_kinds = {
+            "explicit_latest_stock_research",
+            "portfolio",
+            "manual",
+            "paper_portfolio_snapshot",
+            "watchlist",
+            "watchlist_current_stock_research",
+            "watchlist_latest_request",
+            "daily_market_research_snapshot",
+        }
+        eligible = context.source_kind in allowed_kinds or (
+            context.source_kind == "recommendation_result"
+            and context.source_workspace == "portfolio"
+        )
+        if not eligible:
+            self.statusBar().showMessage("此研究來源未授權直接切換至分點研究。", 6000)
+            return
+        raw_date = str(context.data_date or "").strip()
+        if not raw_date and context.result_id:
+            self.statusBar().showMessage("已鎖定歷史版本未提供有效資料日，不以最新分點替代。", 6000)
+            return
+        if raw_date:
+            try:
+                if date.fromisoformat(raw_date).isoformat() != raw_date:
+                    raise ValueError("invalid date")
+            except ValueError:
+                self.statusBar().showMessage("研究來源資料日格式無效，未開啟分點。", 6000)
+                return
+        self.open_branch_research(context.stock_code, raw_date or None)
+
+    def _open_theme_stock_broker(self, context: object) -> None:
+        """保留題材快照身分及資料日，避免用現況分點代替歷史來源。"""
+        workspace = self.stock_research_workspace
+        if (not isinstance(context, ResearchStockContextDTO)
+                or self.workspace_stack.currentWidget() is not workspace
+                or workspace.content_stack.currentWidget() is not workspace.general_report_page
+                or workspace.report_tabs.currentWidget() is not workspace.report_view
+                or workspace.report_view.context != context):
+            self.statusBar().showMessage("個股研究來源已改變，未開啟分點。", 6000)
+            return
+        state = self._current_theme_member_navigation(context)
+        if (state is None or context.stock_code not in state[0].member_stock_codes
+                or context.data_date != state[0].source_data_date):
+            self.statusBar().showMessage("原題材版本、日期或選取無法核驗，未改用最新資料。", 6000)
+            return
+        self.open_branch_research(context.stock_code, context.data_date)
+
     def _current_theme_member_navigation(
         self, context: ResearchStockContextDTO,
     ) -> tuple[ThemeMemberNavigation, ThemeMemberNavigation] | None:
@@ -4032,6 +4691,15 @@ class MainWindow(QMainWindow):
             and context.source_workspace == "market_explore"
             else None
         )
+        if context.source_kind == "paper_portfolio_snapshot" and context.source_workspace == "portfolio":
+            portfolio_view = getattr(self, "portfolio_view", None)
+            capture_state = getattr(portfolio_view, "capture_origin_state", None)
+            self._paper_stock_research_origin = (
+                context,
+                capture_state() if callable(capture_state) else None,
+            )
+        else:
+            self._paper_stock_research_origin = None
         store = getattr(self, "research_session_store", None)
         if store is not None:
             setter = getattr(store, "set_stock_context", None)
@@ -5130,6 +5798,33 @@ class MainWindow(QMainWindow):
             context = value.stock_context
         else:
             context = self._coerce_stock_research_context(value)
+        if context is not None and context.source_kind == "broker_flow_dashboard":
+            frame = getattr(self, "_broker_report_return", None)
+            flow = self.smart_money_flow
+            if (not isinstance(frame, _BrokerReportReturn)
+                    or context.stock_code != frame.stock_code
+                    or context.data_date != frame.data_date
+                    or flow._requested_stock_code != frame.stock_code
+                    or flow._dashboard_as_of_date is None
+                    or flow._dashboard_as_of_date.isoformat() != frame.data_date
+                    or flow._dashboard_period != frame.period
+                    or flow._dashboard_scope != frame.scope
+                    or flow._requested_as_of_date != frame.requested_date
+                    or flow._dashboard_snapshot is not frame.snapshot
+                    or flow.scanner_table.currentIndex().row() != frame.selection):
+                self.statusBar().showMessage("原分點資料或選取已改變，未改用其他來源。", 6000)
+                return
+            self.product_shell.activate_route("market", preserve_view_state=True)
+            self.workspace_widgets["market_explore"].select_view("flow")
+            flow.page_scroll_area.verticalScrollBar().setValue(frame.scroll_position)
+            def restore_flow_scroll() -> None:
+                if (self.workspace_stack.currentWidget() is self.workspace_widgets.get("market_explore")
+                        and self.market_tabs.currentWidget() is flow
+                        and flow._dashboard_snapshot is frame.snapshot):
+                    flow.page_scroll_area.verticalScrollBar().setValue(frame.scroll_position)
+            QTimer.singleShot(0, self, restore_flow_scroll)
+            self._broker_report_return = None
+            return
         if context is None or not context.source_workspace:
             return
         if context.source_kind == "official_revenue_saved_selection":
@@ -5304,6 +5999,22 @@ class MainWindow(QMainWindow):
                     "原每日研究快照已變動或股票不在目前清單；請核對來源，不能用同股替代原結果。"
                 )
             return
+        if context.source_kind == "paper_portfolio_snapshot" and context.source_workspace == "portfolio":
+            paper_origin = getattr(self, "_paper_stock_research_origin", None)
+            restore_state = getattr(getattr(self, "portfolio_view", None), "restore_origin_state", None)
+            if (
+                not isinstance(paper_origin, tuple)
+                or len(paper_origin) != 2
+                or paper_origin[0] != context
+                or not isinstance(paper_origin[1], Mapping)
+                or not callable(restore_state)
+                or not restore_state(dict(paper_origin[1]))
+            ):
+                self.statusBar().showMessage("原 Paper 模擬帳選取或快照已改變，未改選真實帳本或他列。", 6000)
+                return
+            self._paper_stock_research_origin = None
+            self.product_shell.activate_route("paper", preserve_view_state=True)
+            return
         if context.source_kind == "portfolio_research_scenario":
             panel = getattr(view, "portfolio_research_scenario_widget", None)
             restore = getattr(panel, "restore_artifact", None)
@@ -5345,7 +6056,10 @@ class MainWindow(QMainWindow):
         update_view = getattr(self, "update_view", None)
         theme_view = getattr(self, "industry_theme_map_view", None)
         if send_cancel and theme_view is not None:
-            theme_view.shutdown()
+            try:
+                theme_view.shutdown()
+            except Exception as exc:  # pragma: no cover - defensive UI path
+                self._record_shutdown_message(f"IndustryThemeMapView 關閉協調失敗：{exc}")
         theme_notes = getattr(self, "theme_research_notes_widget", None)
         if send_cancel and theme_notes is not None:
             theme_notes.shutdown()
@@ -5426,7 +6140,7 @@ class MainWindow(QMainWindow):
             if callable(close):
                 close()
 
-        for attribute in ("workbench_view", "decision_desk_view", "portfolio_view", "backtest_view", "recommendation_view", "watchlist_view", "technical_official_research_view", "technical_official_ma_research_view", "technical_official_revenue_research_view", "technical_official_composite_research_view", "technical_official_composite_price_research_view"):
+        for attribute in ("workbench_view", "decision_desk_view", "portfolio_view", "backtest_view", "recommendation_view", "watchlist_view", "industry_theme_map_view", "technical_official_research_view", "technical_official_ma_research_view", "technical_official_revenue_research_view", "technical_official_composite_research_view", "technical_official_composite_price_research_view"):
             view = getattr(self, attribute, None)
             begin_shutdown = getattr(view, "begin_shutdown", None)
             if not callable(begin_shutdown):
@@ -5545,6 +6259,8 @@ class MainWindow(QMainWindow):
         first_request = not getattr(self, "_shutdown_close_requested", False)
         if first_request:
             self._shutdown_close_requested = True
+            if hasattr(self, "research_data"):
+                self.research_data.close()
             realtime_view = getattr(self, "realtime_market_view", None)
             if realtime_view is not None:
                 realtime_view.shutdown()
@@ -5720,6 +6436,13 @@ def main(*, application_settings: ApplicationSettings | None = None,
         try:
             print("[Main] 正在創建主窗口...")
             window = MainWindow(application_settings=application_settings, build_identity=build_identity)
+            if application_settings.configured and os.environ.get("BALDR_CLASSIC_UI") != "1":
+                try:
+                    from ui_qt.widgets.research_digest import install
+                    install(window)
+                except Exception:
+                    import logging
+                    logging.getLogger(__name__).exception("Current market data unavailable")
             if not application_settings.configured:
                 from PySide6.QtCore import QTimer
                 def show_first_setup() -> None:

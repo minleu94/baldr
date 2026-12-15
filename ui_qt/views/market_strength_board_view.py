@@ -17,6 +17,7 @@ import pandas as pd
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtGui import QFont
 from PySide6.QtWidgets import (
+    QBoxLayout,
     QButtonGroup,
     QComboBox,
     QFrame,
@@ -305,6 +306,7 @@ class MarketStrengthBoardView(SharedStockResearchMixin, QWidget):
     """整合「強勢個股、弱勢個股、強勢產業、弱勢產業」的 Top-5 領航卡＋全寬共用表視圖。"""
 
     stockResearchRequested = Signal(object)
+    brokerResearchRequested = Signal(str, str)
 
     def __init__(
         self,
@@ -360,18 +362,22 @@ class MarketStrengthBoardView(SharedStockResearchMixin, QWidget):
         tb_outer.setContentsMargins(10, 6, 10, 6)
         tb_outer.setSpacing(5)
 
-        tb_row1 = QHBoxLayout()
+        tb_row1 = QBoxLayout(QBoxLayout.Direction.LeftToRight)
         tb_row1.setContentsMargins(0, 0, 0, 0)
-        tb_row1.setSpacing(8)
+        tb_row1.setSpacing(6)
+        self._tb_row1_layout = tb_row1
 
+        tb_left = QHBoxLayout()
+        tb_left.setContentsMargins(0, 0, 0, 0)
+        tb_left.setSpacing(6)
         title = QLabel("強弱勢排行總覽")
         title_font = QFont()
         title_font.setPointSize(12)
         title_font.setBold(True)
         title.setFont(title_font)
         title.setStyleSheet(f"color: {MIDNIGHT_ANALYST.text_primary}; border: none;")
-        tb_row1.addWidget(title)
-        tb_row1.addWidget(InfoButton("strong_stocks", self))
+        tb_left.addWidget(title)
+        tb_left.addWidget(InfoButton("strong_stocks", self))
 
         self.period_btn_day = QPushButton("本日 / 5日")
         self.period_btn_week = QPushButton("本周 / 20日")
@@ -379,9 +385,14 @@ class MarketStrengthBoardView(SharedStockResearchMixin, QWidget):
             btn.setCheckable(True)
             btn.setProperty("variant", "secondary")
             btn.clicked.connect(lambda _c=False, per=p: self._on_period_changed(per))
-            tb_row1.addWidget(btn)
+            tb_left.addWidget(btn)
         self.period_btn_day.setChecked(True)
+        tb_left.addStretch(1)
+        tb_row1.addLayout(tb_left, 0)
 
+        tb_right = QHBoxLayout()
+        tb_right.setContentsMargins(0, 0, 0, 0)
+        tb_right.setSpacing(6)
         self.level_selector = QComboBox()
         self.level_selector.setAccessibleName("選取產業排名層級")
         self.level_selector.addItem("細分產業", "leaf")
@@ -389,28 +400,27 @@ class MarketStrengthBoardView(SharedStockResearchMixin, QWidget):
         self.level_selector.addItem("全部層級", "all")
         self.level_selector.setVisible(self._comparable_mode)
         self.level_selector.currentIndexChanged.connect(self._reapply_filters)
-        tb_row1.addWidget(self.level_selector)
+        tb_right.addWidget(self.level_selector)
 
         self.search_input = QLineEdit()
         self.search_input.setPlaceholderText("篩選代號、名稱或產業…")
         self.search_input.setClearButtonEnabled(True)
-        self.search_input.setMinimumWidth(160)
+        self.search_input.setMinimumWidth(140)
         self.search_input.setMaximumWidth(230)
         self.search_input.textChanged.connect(self._reapply_filters)
-        tb_row1.addWidget(self.search_input)
-
-        tb_row1.addStretch(1)
+        tb_right.addWidget(self.search_input, 1)
 
         self.status_badge = QLabel("切換到此頁時自動載入")
         self.status_badge.setStyleSheet(
             f"color: {MIDNIGHT_ANALYST.text_secondary}; font-size: 8.8pt; border: none;"
         )
-        tb_row1.addWidget(self.status_badge)
+        tb_right.addWidget(self.status_badge)
 
         self.load_btn = QPushButton("載入排行")
         self.load_btn.setProperty("variant", "primary")
         self.load_btn.clicked.connect(lambda: self.refresh_board(use_cache=False))
-        tb_row1.addWidget(self.load_btn)
+        tb_right.addWidget(self.load_btn)
+        tb_row1.addLayout(tb_right, 1)
         tb_outer.addLayout(tb_row1)
 
         tb_row2 = QHBoxLayout()
@@ -420,6 +430,15 @@ class MarketStrengthBoardView(SharedStockResearchMixin, QWidget):
         self._tb_row2_layout = tb_row2
         tb_outer.addLayout(tb_row2)
         root.addWidget(toolbar)
+
+        self.comparison_note = QLabel("載入後比較個股與產業排行；各榜資料日可能不同。", self)
+        self.comparison_note.setObjectName("strengthBoardDateComparison")
+        self.comparison_note.setWordWrap(True)
+        self.comparison_note.setStyleSheet(
+            f"color: {MIDNIGHT_ANALYST.text_secondary}; background: {MIDNIGHT_ANALYST.surface_1};"
+            f" border: 1px solid {MIDNIGHT_ANALYST.border}; border-radius: 8px; padding: 7px 10px;"
+        )
+        root.addWidget(self.comparison_note)
 
         # ---- 上半部：4 張可點擊的 Top-5 領航卡片 ----
         self.podium_container = QWidget(self)
@@ -452,14 +471,18 @@ class MarketStrengthBoardView(SharedStockResearchMixin, QWidget):
         tbl_outer.setContentsMargins(10, 8, 10, 8)
         tbl_outer.setSpacing(6)
 
-        bar = QHBoxLayout()
+        bar = QBoxLayout(QBoxLayout.Direction.LeftToRight)
         bar.setContentsMargins(0, 0, 0, 0)
         bar.setSpacing(6)
+        self._shared_bar_layout = bar
+        bar_left = QHBoxLayout()
+        bar_left.setContentsMargins(0, 0, 0, 0)
+        bar_left.setSpacing(5)
         self.shared_table_title = QLabel("完整明細：▲ 強勢個股")
         self.shared_table_title.setStyleSheet(
             f"color: {MIDNIGHT_ANALYST.text_primary}; font-size: 11pt; font-weight: 800; border: none;"
         )
-        bar.addWidget(self.shared_table_title)
+        bar_left.addWidget(self.shared_table_title)
 
         self._board_btn_group = QButtonGroup(self)
         self._board_btn_group.setExclusive(True)
@@ -479,29 +502,39 @@ class MarketStrengthBoardView(SharedStockResearchMixin, QWidget):
             btn.clicked.connect(lambda _c=False, k=key: self.set_active_board(k))
             self._board_btn_group.addButton(btn)
             self._board_switch_buttons[key] = btn
-            bar.addWidget(btn)
+            bar_left.addWidget(btn)
+        bar_left.addStretch(1)
+        bar.addLayout(bar_left, 1)
 
-        bar.addStretch(1)
-
+        bar_right = QHBoxLayout()
+        bar_right.setContentsMargins(0, 0, 0, 0)
+        bar_right.setSpacing(6)
         self.shared_watchlist_btn = QPushButton("+ 自選")
         self.shared_watchlist_btn.setProperty("variant", "ghost")
         self.shared_watchlist_btn.setVisible(self.watchlist_service is not None)
         self.shared_watchlist_btn.setEnabled(False)
         self.shared_watchlist_btn.clicked.connect(self._add_selected_to_watchlist)
-        bar.addWidget(self.shared_watchlist_btn)
+        bar_right.addWidget(self.shared_watchlist_btn)
 
         self.shared_rep_combo = QComboBox()
-        self.shared_rep_combo.setMinimumWidth(150)
+        self.shared_rep_combo.setMinimumWidth(140)
         self.shared_rep_combo.addItem("請選取產業列")
         self.shared_rep_combo.setVisible(False)
         self.shared_rep_combo.setEnabled(False)
-        bar.addWidget(self.shared_rep_combo)
+        bar_right.addWidget(self.shared_rep_combo)
 
         self.shared_research_btn = QPushButton("開啟個股研究 →")
         self.shared_research_btn.setProperty("variant", "secondary")
         self.shared_research_btn.setEnabled(False)
         self.shared_research_btn.clicked.connect(self._open_active_row_research)
-        bar.addWidget(self.shared_research_btn)
+        bar_right.addWidget(self.shared_research_btn)
+        self.shared_broker_btn = QPushButton("查看分點")
+        self.shared_broker_btn.setEnabled(False)
+        self.shared_broker_btn.setToolTip("以目前排行的資料日，查詢選中個股或產業代表股的分點明細。")
+        self.shared_broker_btn.clicked.connect(self._open_active_row_broker)
+        bar_right.addWidget(self.shared_broker_btn)
+        bar_right.addStretch(0)
+        bar.addLayout(bar_right, 0)
         tbl_outer.addLayout(bar)
 
         self.shared_table = QTableView(self.shared_table_panel)
@@ -520,7 +553,14 @@ class MarketStrengthBoardView(SharedStockResearchMixin, QWidget):
 
     def resizeEvent(self, event) -> None:  # noqa: N802
         super().resizeEvent(event)
-        self._relayout_podium_cards(event.size().width())
+        w = event.size().width()
+        self._relayout_podium_cards(w)
+        stacked = w < 1060
+        direction = QBoxLayout.Direction.TopToBottom if stacked else QBoxLayout.Direction.LeftToRight
+        if hasattr(self, "_tb_row1_layout") and self._tb_row1_layout.direction() != direction:
+            self._tb_row1_layout.setDirection(direction)
+        if hasattr(self, "_shared_bar_layout") and self._shared_bar_layout.direction() != direction:
+            self._shared_bar_layout.setDirection(direction)
 
     def _relayout_podium_cards(self, width: int) -> None:
         cols = 4 if width >= 1020 else 2 if width >= 620 else 1
@@ -698,6 +738,18 @@ class MarketStrengthBoardView(SharedStockResearchMixin, QWidget):
         self.status_badge.setText(
             f"{period_lbl} · 資料日：{'／'.join(dates)} · 個股母體 {s_univ} 檔 · 產業 {i_univ} 類"
         )
+        effective = [dto.effective_date for dto in self._current_dtos.values()]
+        if any(not isinstance(day, date) for day in effective):
+            self.comparison_note.setText("部分排行榜資料日尚未核驗，請各自判讀後再比較。")
+        elif len(set(effective)) > 1:
+            self.comparison_note.setText(
+                "各榜資料日不同，請分開判讀。"
+                + "　".join(dates)
+            )
+        else:
+            self.comparison_note.setText(
+                f"四榜資料日 {effective[0].isoformat()}。個股與產業各用自己的母體與比較口徑，點卡片可展開明細。"
+            )
         self._reapply_filters()
 
     @staticmethod
@@ -797,6 +849,7 @@ class MarketStrengthBoardView(SharedStockResearchMixin, QWidget):
             self.shared_watchlist_btn.setVisible(False)
             self.shared_rep_combo.setVisible(False)
             self.shared_research_btn.setEnabled(False)
+            self.shared_broker_btn.setEnabled(False)
             return
 
         univ_txt = f" / 母體 {dto.eligible_universe_size}" if dto is not None else ""
@@ -832,6 +885,7 @@ class MarketStrengthBoardView(SharedStockResearchMixin, QWidget):
         if is_stock:
             self.shared_research_btn.setText("開啟個股研究 →")
             self.shared_research_btn.setEnabled(not table_df.empty)
+            self.shared_broker_btn.setEnabled(not table_df.empty)
         else:
             self.shared_research_btn.setText("代表股研究 →")
             self._sync_industry_representatives()
@@ -839,6 +893,8 @@ class MarketStrengthBoardView(SharedStockResearchMixin, QWidget):
     def _on_table_row_clicked(self, *_args) -> None:
         if self._active_board in {"strong_industries", "weak_industries"}:
             self._sync_industry_representatives()
+        else:
+            self.shared_broker_btn.setEnabled(self._selected_raw_row() is not None)
 
     def _selected_raw_row(self) -> dict[str, Any] | None:
         if self._shared_model is None:
@@ -857,6 +913,7 @@ class MarketStrengthBoardView(SharedStockResearchMixin, QWidget):
             self.shared_rep_combo.addItem("請選取產業列")
             self.shared_rep_combo.setEnabled(False)
             self.shared_research_btn.setEnabled(False)
+            self.shared_broker_btn.setEnabled(False)
             return
         codes = [c.strip() for c in str(row.get("代表股票代號") or "").split(",") if c.strip()]
         names = [n.strip() for n in str(row.get("代表股票名稱") or "").split(",") if n.strip()]
@@ -878,6 +935,7 @@ class MarketStrengthBoardView(SharedStockResearchMixin, QWidget):
             self.shared_rep_combo.addItem("無代表股")
         self.shared_rep_combo.setEnabled(has_rep)
         self.shared_research_btn.setEnabled(has_rep)
+        self.shared_broker_btn.setEnabled(has_rep)
 
     def _open_active_row_research(self) -> None:
         key = self._active_board
@@ -909,6 +967,8 @@ class MarketStrengthBoardView(SharedStockResearchMixin, QWidget):
         if not isinstance(data, (tuple, list)) or len(data) < 2:
             return
         code, name, ind_name = data[0], data[1], data[2]
+        source = (self._selected_raw_row() or {}).get("資料來源")
+        source_id = source.strip() if isinstance(source, str) else ""
         dto = self._current_dtos.get(key)
         eff = dto.effective_date.isoformat() if dto and dto.effective_date else ""
         self.stockResearchRequested.emit(
@@ -917,12 +977,26 @@ class MarketStrengthBoardView(SharedStockResearchMixin, QWidget):
                 stock_name=str(name),
                 decision_date=eff,
                 data_date=eff,
-                source_id="industry_strength.sqlite_current_research",
+                source_id=source_id or "industry_strength.sqlite_current_research",
                 source_kind="industry_strength",
                 source_label=f"強弱勢排行／{ind_name}",
                 source_workspace="market_explore",
             )
         )
+
+    def _open_active_row_broker(self) -> None:
+        key = self._active_board
+        dto = self._current_dtos.get(key)
+        if dto is None or not isinstance(dto.effective_date, date):
+            return
+        if key in {"strong_stocks", "weak_stocks"}:
+            row = self._selected_raw_row()
+            code = str((row or {}).get("證券代號") or "").strip()
+        else:
+            selected = self.shared_rep_combo.currentData()
+            code = str(selected[0]).strip() if isinstance(selected, (tuple, list)) and selected else ""
+        if 4 <= len(code) <= 10 and code.isascii() and code.isalnum():
+            self.brokerResearchRequested.emit(code, dto.effective_date.isoformat())
 
     def _add_selected_to_watchlist(self) -> None:
         if self.watchlist_service is None or self._active_board not in {"strong_stocks", "weak_stocks"}:

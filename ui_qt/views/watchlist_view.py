@@ -4,6 +4,7 @@
 """
 
 from collections.abc import Mapping
+import math
 from app_module.daily_market_technical_official_disposition_composite_bookmark_storage_v1 import (
     DailyMarketTechnicalOfficialDispositionCompositeViewBookmarkEnvelopeV1,
 )
@@ -193,6 +194,19 @@ class WatchlistView(QWidget):
         self._watchlist_load_generation = 0
         self._watchlist_load_worker: TaskWorker | None = None
         self._watchlist_load_workers: set[TaskWorker] = set()
+        self._universe_load_generation = 0
+        self._universe_load_worker: TaskWorker | None = None
+        self._universe_load_workers: set[TaskWorker] = set()
+        self._loaded_watchlist_group_id: str | None = None
+        self._last_loaded_fingerprint: tuple[object, ...] | None = None
+        self._review_source_cache: tuple[str, bytes, WatchlistReviewSnapshot] | None = None
+        self._columns_fitted_for_schema: tuple[str, ...] | None = None
+        self._last_applied_search_sig: tuple[object, ...] | None = None
+        self._candidate_row_index: list[tuple[str, str, str, str, str, object, bool, bool]] = []
+        self._candidate_row_index_key: tuple[int, int] | None = None
+        self._row_hidden_cache: list[bool] = []
+        self._row_hidden_cache_key: tuple[int, int] | None = None
+        self._last_section_row_stats: tuple[object, ...] | None = None
         self._shutdown_started = False
         self.personal_h20_bookmark_controls: PersonalH20BookmarkControls | None = None
         self._research_bookmark_restore_tokens: list[object] = []
@@ -444,17 +458,21 @@ class WatchlistView(QWidget):
         candidate_layout.addLayout(candidate_search_layout)
         self.candidate_search_summary = QLabel("尚未載入；符合筆數未知。")
         self.candidate_search_summary.setObjectName("watchlistCandidateSearchSummary")
-        self.candidate_search_summary.setProperty("role", "status")
+        self.candidate_search_summary.setProperty("role", "caption")
         self.candidate_search_summary.setAccessibleName("候選池搜尋結果")
         self.candidate_search_summary.setWordWrap(True)
-        candidate_layout.addWidget(self.candidate_search_summary)
         self.candidate_counts_label = QLabel("", candidate_panel)
         self.candidate_counts_label.setObjectName("watchlistCandidateCounts")
-        self.candidate_counts_label.setProperty("role", "muted")
-        self.candidate_counts_label.setWordWrap(True)
+        self.candidate_counts_label.setProperty("role", "caption")
+        self.candidate_counts_label.setWordWrap(False)
         self.candidate_counts_label.hide()
         self._candidate_counts: tuple[int, int] | None = None
-        candidate_layout.addWidget(self.candidate_counts_label)
+        candidate_meta_row = QHBoxLayout()
+        candidate_meta_row.setContentsMargins(2, 0, 2, 0)
+        candidate_meta_row.setSpacing(10)
+        candidate_meta_row.addWidget(self.candidate_search_summary, stretch=1)
+        candidate_meta_row.addWidget(self.candidate_counts_label, stretch=0)
+        candidate_layout.addLayout(candidate_meta_row)
 
         from ui_qt.widgets.portfolio_visual_strip import WatchlistVisualStrip
         self.watchlist_visual_strip = WatchlistVisualStrip(candidate_panel)
@@ -882,7 +900,7 @@ class WatchlistView(QWidget):
         universe_preview_section_layout = QVBoxLayout(universe_preview_section)
         universe_preview_section_layout.setSpacing(6)
         universe_preview_section_layout.setContentsMargins(0, 0, 0, 0)
-        preview_label = QLabel("清單個股預覽（單擊看摘要，雙擊開啟主力流向）")
+        preview_label = QLabel("清單個股　單擊看行情摘要 · 雙擊開啟個股研究")
         preview_label.setProperty("role", "muted")
         preview_label.setWordWrap(True)
         universe_preview_section_layout.addWidget(preview_label)
@@ -895,7 +913,7 @@ class WatchlistView(QWidget):
         self.universe_stock_list.setFocusPolicy(Qt.StrongFocus)
         self.universe_stock_list.setAccessibleName("已保存清單個股預覽")
         self.universe_stock_list.setAccessibleDescription(
-            "可用方向鍵選取個股；雙擊開啟與候選池共用的研究報告。"
+            "按一下或用方向鍵選取，在清單上方查看行情摘要；雙擊開啟個股研究。"
         )
         self.universe_stock_list.setMinimumHeight(100)
         self.universe_stock_list.setWordWrap(True)
@@ -1088,7 +1106,17 @@ class WatchlistView(QWidget):
         )
         layout.addWidget(self.preview_stock_meta)
 
-        # Quote & Honest Chart Notice Card
+        # 當前行情和原研究保存快照分開顯示，避免把最新價格當成當時依據。
+        self.current_stock_preview = None
+        self._current_stock_preview_code = ""
+        if self.config is not None and getattr(self.config, "db_file", None):
+            from ui_qt.widgets.research_digest import StockPreview
+
+            self.current_stock_preview = StockPreview(self.config, card)
+            self.current_stock_preview.setObjectName("watchlistCurrentStockPreview")
+            layout.addWidget(self.current_stock_preview)
+
+        # 原研究保存的價格與日期保留在自己的區塊。
         quote_frame = QFrame()
         quote_frame.setObjectName("watchlistPreviewQuoteFrame")
         quote_frame.setStyleSheet(
@@ -1099,7 +1127,7 @@ class WatchlistView(QWidget):
         quote_layout.setContentsMargins(12, 10, 12, 10)
         quote_layout.setSpacing(6)
 
-        self.preview_price_label = QLabel("最新收盤：尚未選取")
+        self.preview_price_label = QLabel("保存時收盤：尚未選取")
         self.preview_price_label.setObjectName("watchlistPreviewPrice")
         self.preview_price_label.setWordWrap(True)
         self.preview_price_label.setStyleSheet(
@@ -1124,7 +1152,8 @@ class WatchlistView(QWidget):
         quote_layout.addWidget(self.preview_date_label)
 
         self.preview_chart_notice = QLabel(
-            "本預覽不虛構盤中或近 20 日走勢；開啟個股研究可讀取完整本機日線 K 線、基本面與風險限制。"
+            "本區顯示研究保存時的行情與日期。缺值標為未知，不虛構價格或走勢。"
+            + ("上方目前行情依各自資料日顯示。" if self.current_stock_preview is not None else "")
         )
         self.preview_chart_notice.setObjectName("watchlistPreviewChartNotice")
         self.preview_chart_notice.setWordWrap(True)
@@ -1212,10 +1241,18 @@ class WatchlistView(QWidget):
     ) -> None:
         """依目前選取列與唯讀保存摘要同步右側個股預覽卡（不補零、不虛構行情）。"""
         self._preview_current_row = row
+        preview = getattr(self, "current_stock_preview", None)
+        code = (
+            self._clean_preview_cell(row.get("證券代號", ""))
+            if row is not None and hasattr(row, "get") else ""
+        )
+        if preview is not None and code != self._current_stock_preview_code:
+            self._current_stock_preview_code = code
+            preview.set_stock(code)
         if self._candidate_section_filter is not None:
             section = getattr(self, "_product_list_section", "")
             self.selected_stock_preview_card.setVisible(
-                row is not None and section in {"pure_self", "candidates", "research_bookmarks"}
+                row is not None and section in {"all", "pure_self", "candidates", "research_bookmarks"}
             )
         if summary_result is not None:
             self._preview_current_summary_result = summary_result
@@ -1426,17 +1463,106 @@ class WatchlistView(QWidget):
             style.polish(self.status_label)
         self.status_label.setText(text)
 
+    def _get_lightweight_row_index(
+        self, model: PandasTableModel
+    ) -> list[tuple[str, str, str, str, str, object, bool, bool]]:
+        """依 model 列快取一次建置不可變搜尋/分區索引，避免在 GUI 執行緒呼叫 DataFrame.copy() / to_dict()。"""
+        model_key = (id(model), int(getattr(model, "_mutation_epoch", 0)))
+        if self._candidate_row_index_key == model_key:
+            return self._candidate_row_index
+
+        from ui_qt.views.watchlist_product_layout import WatchlistProductLayout
+
+        row_count = model.rowCount()
+        if row_count <= 0:
+            self._candidate_row_index = []
+            self._candidate_row_index_key = model_key
+            return self._candidate_row_index
+
+        col_reader = getattr(model, "column_values", None)
+        if callable(col_reader):
+            codes = col_reader("證券代號")
+            names = col_reader("證券名稱")
+            sources = col_reader("source")
+            source_labels = col_reader("來源")
+            identities = col_reader("review_source_identity")
+            source_ids = col_reader("source_id")
+            bookmarks = col_reader("research_bookmark")
+        else:
+            df = model.getDataFrame()
+            codes = df["證券代號"].tolist() if "證券代號" in df.columns else []
+            names = df["證券名稱"].tolist() if "證券名稱" in df.columns else []
+            sources = df["source"].tolist() if "source" in df.columns else []
+            source_labels = df["來源"].tolist() if "來源" in df.columns else []
+            identities = df["review_source_identity"].tolist() if "review_source_identity" in df.columns else []
+            source_ids = df["source_id"].tolist() if "source_id" in df.columns else []
+            bookmarks = df["research_bookmark"].tolist() if "research_bookmark" in df.columns else []
+
+        verify_fn = WatchlistProductLayout.verify_bookmark_fields
+        declared_sources = {
+            DAILY_MARKET_RESEARCH_BOOKMARK_SOURCE,
+            DAILY_MARKET_TECHNICAL_UNIVERSE_V4_BOOKMARK_SOURCE,
+            DAILY_MARKET_TECHNICAL_OFFICIAL_DISPOSITION_RESEARCH_BOOKMARK_SOURCE,
+            DAILY_MARKET_TECHNICAL_OFFICIAL_DISPOSITION_MA_RESEARCH_BOOKMARK_SOURCE,
+            DAILY_MARKET_TECHNICAL_OFFICIAL_DISPOSITION_REVENUE_BOOKMARK_SOURCE,
+            DAILY_MARKET_TECHNICAL_OFFICIAL_DISPOSITION_REVENUE_BOOKMARK_SOURCE_V2,
+            DAILY_MARKET_TECHNICAL_OFFICIAL_DISPOSITION_REVENUE_ARCHIVED_BOOKMARK_SOURCE_V3,
+            "technical_official_disposition_composite_research_bookmark",
+            "technical_official_disposition_composite_research_bookmark_v2",
+        }
+        has_bookmarks_col = len(bookmarks) == row_count
+        has_source_ids_col = len(source_ids) == row_count
+        has_identities_col = len(identities) == row_count
+        has_sources_col = len(sources) == row_count
+        has_source_labels_col = len(source_labels) == row_count
+        has_names_col = len(names) == row_count
+        has_codes_col = len(codes) == row_count
+
+        entries: list[tuple[str, str, str, str, str, object, bool, bool]] = []
+        for idx in range(row_count):
+            raw_code = codes[idx] if has_codes_col else ""
+            code = "" if raw_code is None or (isinstance(raw_code, float) and math.isnan(raw_code)) else str(raw_code).strip()
+            code_cf = code.casefold()
+            raw_name = names[idx] if has_names_col else ""
+            name_cf = "" if raw_name is None or (isinstance(raw_name, float) and math.isnan(raw_name)) else str(raw_name).strip().casefold()
+            raw_source = sources[idx] if has_sources_col else ""
+            source_str = "" if raw_source is None or (isinstance(raw_source, float) and math.isnan(raw_source)) else str(raw_source).strip()
+            raw_source_label = source_labels[idx] if has_source_labels_col else ""
+            source_label = "" if raw_source_label is None or (isinstance(raw_source_label, float) and math.isnan(raw_source_label)) else str(raw_source_label).strip()
+            raw_identity = identities[idx] if has_identities_col else None
+            identity = raw_identity if isinstance(raw_identity, WatchlistReviewSourceIdentity) else None
+            raw_sid = source_ids[idx] if has_source_ids_col else ""
+            source_id = "" if raw_sid is None or (isinstance(raw_sid, float) and math.isnan(raw_sid)) else str(raw_sid).strip()
+            payload = bookmarks[idx] if has_bookmarks_col else None
+            bm_verified = verify_fn(code, source_str, source_id, payload) if payload is not None else False
+            bm_declared = bool(
+                (payload is not None and self._has_research_bookmark(payload))
+                or (source_str or source_label) in declared_sources
+            )
+            entries.append(
+                (code, code_cf, name_cf, source_str, source_label, identity, bm_verified, bm_declared)
+            )
+        self._candidate_row_index = entries
+        self._candidate_row_index_key = model_key
+        return entries
+
     def _apply_candidate_search(self, *_args) -> None:
         """只隱藏不符合搜尋的表格列，保留來源模型及列身份。"""
+        from ui_qt import perf_trace
+        perf_trace.count("candidate_search_calls")
         model = self.stocks_model
         pure_list = getattr(self, "_product_list_section", "") == "pure_self"
-        list_name = "自選清單" if pure_list else "候選池"
+        list_name = (
+            "全部股票" if getattr(self, "_product_list_section", "") == "all"
+            else "自選清單" if pure_list else "候選池"
+        )
         if self._candidate_section_filter is not None:
             self.status_label.setVisible(
                 not self._watchlist_load_succeeded or not self.status_label.text().startswith("已更新")
             )
         if model is None or not self._watchlist_load_succeeded:
             self._candidate_counts = None
+            self._last_section_row_stats = None
             self._sync_candidate_counts()
             status = self.status_label.text() if hasattr(self, "status_label") else ""
             if "載入中" in status:
@@ -1450,7 +1576,7 @@ class WatchlistView(QWidget):
                 self.stocks_table.hide()
             return
 
-        frame = model.getDataFrame()
+        entries = self._get_lightweight_row_index(model)
         query = self.candidate_search_input.text().strip().casefold()
         matching_count = 0
         eligible_count = 0
@@ -1461,34 +1587,122 @@ class WatchlistView(QWidget):
             row.source_identity: row.review_status
             for row in self._review_snapshot.rows if row.source_identity is not None
         } if self._review_snapshot is not None else {}
-        for row_index, (_, row) in enumerate(frame.iterrows()):
-            if self._candidate_section_filter is not None and not self._candidate_section_filter(row):
-                self.stocks_table.setRowHidden(row_index, True)
-                continue
-            eligible_count += 1
-            code = str(row.get("證券代號", "") or "").strip()
-            if code:
-                eligible_codes.add(code)
-            identity = row.get("review_source_identity")
-            state = states_by_identity.get(identity, "unknown") if isinstance(identity, WatchlistReviewSourceIdentity) else "unknown"
-            counts[state] += 1
-            values = []
-            for column in ("證券代號", "證券名稱"):
-                value = row.get(column, "")
-                values.append(
-                    "" if value is None or pd.isna(value)
-                    else str(value).strip().casefold()
-                )
-            matches = (not query or any(query in value for value in values)) and (
-                review_filter == "all" or state == review_filter
-            )
-            self.stocks_table.setRowHidden(row_index, not matches)
-            if matches:
-                matching_count += 1
+        section_filter = self._candidate_section_filter
+        active_section = getattr(self, "_product_list_section", None)
+        use_fast_section_filter = False
+        if section_filter is not None:
+            from ui_qt.views.watchlist_product_layout import WatchlistProductLayout
+            if getattr(section_filter, "__func__", None) is WatchlistProductLayout._candidate_row_visible:
+                use_fast_section_filter = True
+                layout_owner = getattr(section_filter, "__self__", None)
+                if layout_owner is not None:
+                    active_section = getattr(layout_owner, "_active_section", active_section)
+
+        table = self.stocks_table
+        row_count = len(entries)
+        cache_key = (id(model), int(getattr(model, "_mutation_epoch", 0)))
+        if self._row_hidden_cache_key != cache_key or len(self._row_hidden_cache) != row_count:
+            hidden_cache = [table.isRowHidden(idx) for idx in range(row_count)]
+            self._row_hidden_cache = hidden_cache
+            self._row_hidden_cache_key = cache_key
+        else:
+            hidden_cache = self._row_hidden_cache
+
+        typed_count = 0
+        unknown_count = 0
+        pure_self_count = 0
+        manual_cnt = 0
+        other_cnt = 0
+        unmarked_cnt = 0
+
+        updates_were_enabled = table.updatesEnabled()
+        table.setUpdatesEnabled(False)
+        try:
+            for row_index, entry in enumerate(entries):
+                code, code_cf, name_cf, source_str, source_label, identity, bm_verified, bm_declared = entry
+                if bm_verified:
+                    typed_count += 1
+                elif bm_declared:
+                    unknown_count += 1
+                if not bm_verified and source_str == "manual":
+                    pure_self_count += 1
+
+                if section_filter is not None:
+                    if use_fast_section_filter:
+                        if active_section == "research_bookmarks":
+                            in_section = bm_verified
+                        elif active_section == "pure_self":
+                            in_section = (not bm_verified) and (source_str == "manual")
+                        elif active_section == "candidates":
+                            in_section = not bm_verified
+                        else:
+                            in_section = True
+                    else:
+                        in_section = bool(
+                            section_filter(
+                                {
+                                    "證券代號": code,
+                                    "source": source_str,
+                                    "來源": source_label,
+                                    "research_bookmark": {"schema_version": "cached"} if bm_verified else None,
+                                }
+                            )
+                        )
+                    if not in_section:
+                        if not hidden_cache[row_index]:
+                            table.setRowHidden(row_index, True)
+                            hidden_cache[row_index] = True
+                        continue
+
+                if source_str == "manual":
+                    manual_cnt += 1
+                elif source_str or source_label:
+                    other_cnt += 1
+                else:
+                    unmarked_cnt += 1
+
+                eligible_count += 1
+                if code:
+                    eligible_codes.add(code)
+                state = states_by_identity.get(identity, "unknown") if identity is not None else "unknown"
+                counts[state] += 1
+                if query:
+                    text_ok = (query in code_cf) or (query in name_cf)
+                else:
+                    text_ok = True
+                matches = text_ok and (review_filter == "all" or state == review_filter)
+                hide = not matches
+                if hidden_cache[row_index] != hide:
+                    table.setRowHidden(row_index, hide)
+                    hidden_cache[row_index] = hide
+                if matches:
+                    matching_count += 1
+        finally:
+            table.setUpdatesEnabled(updates_were_enabled)
+
+        self._last_section_row_stats = (
+            active_section,
+            typed_count,
+            unknown_count,
+            pure_self_count,
+            manual_cnt,
+            other_cnt,
+            unmarked_cnt,
+            eligible_count,
+        )
+
+        self._last_applied_search_sig = (
+            id(model),
+            getattr(model, "_mutation_epoch", 0),
+            getattr(self, "_product_list_section", None),
+            query,
+            review_filter,
+            bool(self._watchlist_load_succeeded),
+        )
 
         selection = self.stocks_table.selectionModel()
         selected_rows = selection.selectedRows() if selection else []
-        if any(self.stocks_table.isRowHidden(index.row()) for index in selected_rows):
+        if any(hidden_cache[index.row()] if 0 <= index.row() < row_count else self.stocks_table.isRowHidden(index.row()) for index in selected_rows):
             self.stocks_table.clearSelection()
             self.stocks_table.setCurrentIndex(self.stocks_table.rootIndex())
 
@@ -1631,23 +1845,23 @@ class WatchlistView(QWidget):
 
     def show_product_section(self, section: str) -> None:
         self._product_list_section = section
-        section_label = {"pure_self": "純自選", "candidates": "來源候選", "saved_codes": "代碼清單", "research_bookmarks": "研究收藏"}.get(section, "來源內比較")
+        section_label = {"all": "全部股票", "pure_self": "純自選", "candidates": "來源候選", "saved_codes": "代碼清單", "research_bookmarks": "研究收藏"}.get(section, "來源內比較")
         self.candidate_panel.setTitle(section_label)
         self.work_title.setText(section_label)
         self.candidate_search_input.setAccessibleName(f"搜尋{section_label}")
         self.candidate_search_summary.setAccessibleName(f"{section_label}搜尋結果")
         self.selected_stock_preview_card.setVisible(
             self._preview_current_row is not None
-            and section in ("pure_self", "candidates", "research_bookmarks")
+            and section in ("all", "pure_self", "candidates", "research_bookmarks")
         )
         self.review_distribution_group.setVisible(section == "candidates")
-        self.group_sidebar.setVisible(section in ("pure_self", "candidates", "research_bookmarks"))
-        if section in ("pure_self", "candidates", "research_bookmarks"):
+        self.group_sidebar.setVisible(section in ("all", "pure_self", "candidates", "research_bookmarks"))
+        if section in ("all", "pure_self", "candidates", "research_bookmarks"):
             self._refresh_group_sidebar()
-        self.watchlist_ops_group.setVisible(section in ("candidates", "pure_self", "research_bookmarks"))
-        self.add_btn.setVisible(section in ("candidates", "pure_self"))
-        self.candidate_ops_button.setVisible(section in ("candidates", "pure_self"))
-        self.observation_group.setVisible(section in ("candidates", "pure_self", "research_bookmarks"))
+        self.watchlist_ops_group.setVisible(section in ("all", "candidates", "pure_self", "research_bookmarks"))
+        self.add_btn.setVisible(section in ("all", "candidates", "pure_self"))
+        self.candidate_ops_button.setVisible(section in ("all", "candidates", "pure_self"))
+        self.observation_group.setVisible(section in ("all", "candidates", "pure_self", "research_bookmarks"))
         self._set_candidate_review_filter("all")
 
     def refresh_from_external(self, group_id: str | None = None) -> None:
@@ -1961,7 +2175,9 @@ class WatchlistView(QWidget):
             status.upgrade_available and not status.is_repository
         )
 
-    def _refresh_technical_bookmark_controls(self) -> None:
+    def _refresh_technical_bookmark_controls(
+        self, snapshot_rows: list[dict[str, Any]] | None = None,
+    ) -> None:
         """只在服務明確提供 typed reopen API 時刷新完整母體收藏。"""
 
         service_type = type(self.watchlist_service)
@@ -1982,10 +2198,11 @@ class WatchlistView(QWidget):
         )
         self.technical_bookmark_controls.set_watchlist_id(self._active_watchlist_id)
         self.price_bookmark_controls.set_watchlist_id(self._active_watchlist_id)
+        options = {"snapshot_rows": snapshot_rows} if snapshot_rows is not None else {}
         if supports_typed_reopen:
-            self.technical_bookmark_controls.refresh_bookmarks()
+            self.technical_bookmark_controls.refresh_bookmarks(**options)
         if callable(getattr(service_type, "get_research_bookmark", None)):
-            self.price_bookmark_controls.refresh_bookmarks()
+            self.price_bookmark_controls.refresh_bookmarks(**options)
         h20_controls = self.personal_h20_bookmark_controls
         if h20_controls is not None:
             h20_controls.set_watchlist_id(self._active_watchlist_id)
@@ -2095,7 +2312,10 @@ class WatchlistView(QWidget):
         """非預設組必須明示身份，不能在舊介面失敗時退回預設組。"""
         return {} if group_id == "default" else {"watchlist_id": group_id}
 
-    def _read_watchlist_source(self, group_id: str | None = None) -> dict[str, object]:
+    def _read_watchlist_source(
+        self, group_id: str | None = None,
+        previous: tuple[str, bytes, WatchlistReviewSnapshot] | None = None,
+    ) -> dict[str, object]:
         """只讀候選快照及顯示名稱；可由背景執行緒呼叫，不碰 Qt widget。"""
 
         group_id = group_id if group_id is not None else self._active_watchlist_id
@@ -2124,11 +2344,20 @@ class WatchlistView(QWidget):
         )
         display_names: Mapping[str, str] = {}
         stocks: list[dict[str, object]] = []
+        review_bytes = None
         if snapshot_method_available:
             review_snapshot = None
             if callable(snapshot_reader):
                 try:
-                    candidate_snapshot = snapshot_reader(**group_kwargs)
+                    from app_module.personal_watchlist_service import PersonalWatchlistService
+                    if (type(self.watchlist_service) in (WatchlistService, PersonalWatchlistService)
+                            and "_load_watchlist" not in service_attributes
+                            and "get_review_snapshot" not in service_attributes):
+                        candidate_snapshot, review_bytes = self.watchlist_service.read_review_for_view(
+                            group_id, previous
+                        )
+                    else:
+                        candidate_snapshot = snapshot_reader(**group_kwargs)
                     if type(candidate_snapshot) is WatchlistReviewSnapshot:
                         review_snapshot = candidate_snapshot
                 except Exception as exc:
@@ -2175,25 +2404,182 @@ class WatchlistView(QWidget):
         return {
             "snapshot_method_available": snapshot_method_available,
             "review_snapshot": review_snapshot,
+            "_review_bytes": review_bytes,
             "stocks": stocks,
             "display_names": display_names,
             "watchlist_id": group_id,
         }
 
-    def _start_watchlist_async_load(self) -> None:
+    def _build_watchlist_dataframe(
+        self,
+        stocks: list[dict[str, Any]],
+        display_names: Mapping[str, str],
+    ) -> pd.DataFrame:
+        """將原始候選列轉為表格 DataFrame；不觸碰 Qt widget，可於背景執行緒呼叫。"""
+        if not stocks:
+            return self._empty_frame()
+        df = pd.DataFrame(stocks)
+        df = df.rename(columns={
+            'stock_code': '證券代號',
+            'stock_name': '證券名稱',
+            'added_at': '加入時間',
+            'notes': '備註',
+        })
+        df["證券名稱"] = [
+            display_names.get(
+                str(code).strip(),
+                str(name).strip() if str(name).strip() != str(code).strip() else "名稱未提供",
+            )
+            for code, name in zip(df["證券代號"], df["證券名稱"])
+        ]
+        if "source" not in df.columns:
+            df["source"] = ""
+        df["來源"] = [
+            (
+                "均線／月營收／官方對照研究收藏"
+                if str(value or "").strip()
+                in (
+                    DAILY_MARKET_TECHNICAL_OFFICIAL_DISPOSITION_REVENUE_BOOKMARK_SOURCE,
+                    DAILY_MARKET_TECHNICAL_OFFICIAL_DISPOSITION_REVENUE_BOOKMARK_SOURCE_V2,
+                )
+                else "完整母體技術研究收藏"
+                if str(value or "").strip() == DAILY_MARKET_TECHNICAL_UNIVERSE_V4_BOOKMARK_SOURCE
+                else (
+                    "每日研究收藏"
+                    if str(value or "").strip() == DAILY_MARKET_RESEARCH_BOOKMARK_SOURCE
+                    else str(value or "未標示")
+                )
+            )
+            for value in df["source"]
+        ]
+        if "research_bookmark" not in df.columns:
+            df["research_bookmark"] = None
+        if "加入時間" in df.columns:
+            df["加入時間"] = pd.to_datetime(df["加入時間"], errors="coerce").dt.strftime("%Y-%m-%d %H:%M")
+        records = df.to_dict("records")
+        df["每日研究收藏"] = [self._research_bookmark_row_label(row) for row in records]
+        df["推薦來源"] = [self._source_link_label(row) for row in records]
+        return df
+
+    @staticmethod
+    def _watchlist_content_fingerprint(
+        group_id: str,
+        snapshot_status: str,
+        review_snapshot: WatchlistReviewSnapshot | None,
+        stocks: list[dict[str, Any]],
+        display_names: Mapping[str, str],
+    ) -> tuple[object, ...]:
+        """計算目前組別資料指紋，用於暖切換資料未變時免重建整個模型。"""
+        revision = getattr(review_snapshot, "revision", None) if review_snapshot is not None else None
+        if snapshot_status == "loaded" and type(review_snapshot) is WatchlistReviewSnapshot:
+            # 原快照含逐列狀態、來源身分及順序，不能只比較版本或股票代號。
+            return (group_id, snapshot_status, review_snapshot, dict(display_names))
+        # 固定欄數的扁平序列保留逐欄比對，避免暖切時常駐數千個巢狀 tuple。
+        fields: list[object] = []
+        for item in stocks:
+            code = str(item.get("stock_code", ""))
+            fields.extend((
+                code,
+                display_names.get(code.strip()),
+                str(item.get("source_id", "")),
+                str(item.get("research_bookmark", "")),
+                str(item.get("decision_identity", "")),
+                str(item.get("review_source_identity", "")),
+                str(item.get("stock_name", "")),
+                str(item.get("source", "")),
+                str(item.get("added_at", "")),
+                str(item.get("notes", "")),
+                str(item.get("review_status", "")),
+                str(item.get("reason", "")),
+                str(item.get("tags", "")),
+            ))
+        return (group_id, snapshot_status, revision, len(display_names), tuple(fields))
+
+    def _start_watchlist_async_load(self, *, warm_refresh: bool = False) -> None:
         previous = self._watchlist_load_worker
         if previous is not None and previous.isRunning():
             previous.cancel(cooperative=True, wait=False)
         self._watchlist_load_generation += 1
         generation = self._watchlist_load_generation
         group_id = self._active_watchlist_id
-        self._prepare_watchlist_load()
+        can_keep_existing = (
+            warm_refresh
+            and self._watchlist_load_succeeded
+            and self._loaded_watchlist_group_id == group_id
+            and self.stocks_model is not None
+        )
+        previous_fingerprint = self._last_loaded_fingerprint if can_keep_existing else None
+        previous_source = self._review_source_cache if can_keep_existing else None
+        if not can_keep_existing:
+            self._prepare_watchlist_load()
 
-        def read_source() -> tuple[int, bool, object]:
+        def read_source() -> tuple[int, bool, object, bool]:
             try:
-                return generation, True, self._read_watchlist_source(group_id)
+                read_result = self._read_watchlist_source(group_id, previous_source)
+                snapshot_method_available = bool(read_result.get("snapshot_method_available", False))
+                review_snapshot = read_result.get("review_snapshot")
+                display_names = read_result.get("display_names", {})
+                if not isinstance(display_names, Mapping):
+                    display_names = {}
+                if snapshot_method_available:
+                    if (
+                        type(review_snapshot) is WatchlistReviewSnapshot
+                        and review_snapshot.status == "loaded"
+                        and type(review_snapshot.rows) is tuple
+                        and (review_snapshot.revision is None or (
+                            type(review_snapshot.revision) is int and review_snapshot.revision >= 0
+                        ))
+                        and all(type(row) is WatchlistReviewSnapshotRow for row in review_snapshot.rows)
+                    ):
+                        snapshot_status = "loaded"
+                        if previous_fingerprint is not None and previous_fingerprint == (
+                            group_id, snapshot_status, review_snapshot, display_names
+                        ):
+                            read_result["_unchanged"] = True
+                            read_result["_fingerprint"] = previous_fingerprint
+                            return generation, True, read_result, True
+                        prebuilt_stocks = [
+                            row.to_stock_mapping()
+                            for row in review_snapshot.rows
+                        ]
+                        read_result["_projected_rows"] = prebuilt_stocks
+                    else:
+                        snapshot_status = (
+                            review_snapshot.status
+                            if type(review_snapshot) is WatchlistReviewSnapshot and review_snapshot.status != "loaded"
+                            else "unavailable"
+                        )
+                        prebuilt_stocks = []
+                else:
+                    snapshot_status = "fallback"
+                    raw_stocks = read_result.get("stocks", [])
+                    prebuilt_stocks = raw_stocks if isinstance(raw_stocks, list) else []
+
+                # 將資料指紋比較提前至 DataFrame 建置前：未變資料完全跳過 pandas 建表，避免背景 GIL 競爭與多餘配置。
+                fingerprint = self._watchlist_content_fingerprint(
+                    group_id,
+                    snapshot_status,
+                    review_snapshot if type(review_snapshot) is WatchlistReviewSnapshot else None,
+                    prebuilt_stocks,
+                    display_names,
+                )
+                read_result["_fingerprint"] = fingerprint
+                if (
+                    previous_fingerprint is not None
+                    and snapshot_status in {"loaded", "fallback"}
+                    and fingerprint == previous_fingerprint
+                ):
+                    read_result["_fingerprint"] = previous_fingerprint
+                    read_result["_unchanged"] = True
+                    return generation, True, read_result, can_keep_existing
+
+                if snapshot_status in {"loaded", "fallback"}:
+                    read_result["_prebuilt_df"] = self._build_watchlist_dataframe(
+                        prebuilt_stocks, display_names
+                    )
+                return generation, True, read_result, can_keep_existing
             except Exception as exc:
-                return generation, False, exc
+                return generation, False, exc, can_keep_existing
 
         worker = TaskWorker(read_source)
         self._watchlist_load_worker = worker
@@ -2209,16 +2595,34 @@ class WatchlistView(QWidget):
     def _on_watchlist_async_load_finished(self, result: object) -> None:
         if (
             not isinstance(result, tuple)
-            or len(result) != 3
+            or len(result) not in (3, 4)
             or type(result[0]) is not int
         ):
             return
-        generation, succeeded, value = result
+        if len(result) == 4:
+            generation, succeeded, value, preserve_existing = result
+        else:
+            generation, succeeded, value = result
+            preserve_existing = False
         if self._shutdown_started or generation != self._watchlist_load_generation:
+            return
+        if (succeeded and preserve_existing and isinstance(value, dict)
+                and value.get("_unchanged") is True and self._watchlist_load_succeeded
+                and self._active_watchlist_id == self._loaded_watchlist_group_id == value.get("watchlist_id")
+                and self.stocks_model is not None
+                and self._last_loaded_fingerprint is not None
+                and value.get("_fingerprint") is self._last_loaded_fingerprint):
+            # A formatting-only rewrite should not force a parse on every later visit.
+            raw = value.get("_review_bytes")
+            snapshot = value.get("review_snapshot")
+            if isinstance(raw, bytes) and type(snapshot) is WatchlistReviewSnapshot:
+                self._review_source_cache = (self._active_watchlist_id, raw, snapshot)
+            self.watchlistLoaded.emit()
             return
         self._load_watchlist(
             _read_result=value if succeeded else RuntimeError(str(value)),
             _request_generation=generation,
+            _preserve_existing_on_warm=bool(preserve_existing),
         )
 
     @Slot()
@@ -2234,8 +2638,9 @@ class WatchlistView(QWidget):
         *,
         _read_result: object | None = None,
         _request_generation: int | None = None,
+        _preserve_existing_on_warm: bool = False,
     ) -> None:
-        """同步相容載入；所有既有寫後讀回呼叫仍在主執行緒完成。"""
+        """載入觀察清單；同步相容入口供寫後讀回，背景完成回呼則沿用預建結果。"""
 
         if _request_generation is None:
             self._watchlist_load_generation += 1
@@ -2248,7 +2653,43 @@ class WatchlistView(QWidget):
         ):
             return
 
-        self._prepare_watchlist_load()
+        # 擷取目前畫面狀態（選取列、排序、捲動位置），以便重建模型後還原。
+        saved_v_scroll = self.stocks_table.verticalScrollBar().value()
+        saved_h_scroll = self.stocks_table.horizontalScrollBar().value()
+        header = self.stocks_table.horizontalHeader()
+        saved_sort_col = (
+            header.sortIndicatorSection()
+            if self.stocks_table.isSortingEnabled() and header is not None
+            else -1
+        )
+        saved_sort_order = (
+            header.sortIndicatorOrder()
+            if self.stocks_table.isSortingEnabled() and header is not None
+            else Qt.AscendingOrder
+        )
+        saved_selected_code: str | None = None
+        saved_source: str | None = None
+        if (
+            self.stocks_model is not None
+            and self._loaded_watchlist_group_id == self._active_watchlist_id
+        ):
+            sel_model = self.stocks_table.selectionModel()
+            sel_rows = sel_model.selectedRows() if sel_model is not None else []
+            if len(sel_rows) == 1:
+                try:
+                    row_idx = sel_rows[0].row()
+                    codes_col = self.stocks_model.column_values("證券代號")
+                    if 0 <= row_idx < len(codes_col):
+                        saved_selected_code = str(codes_col[row_idx] or "").strip()
+                        saved_source = self._observation_identity(
+                            self.stocks_model.getDataFrame().iloc[row_idx]
+                        )
+                except Exception:
+                    saved_selected_code = None
+
+        if not _preserve_existing_on_warm:
+            self._prepare_watchlist_load()
+        self._review_source_cache = None
         try:
             if isinstance(_read_result, BaseException):
                 raise _read_result
@@ -2257,6 +2698,9 @@ class WatchlistView(QWidget):
                 if isinstance(_read_result, dict)
                 else self._read_watchlist_source()
             )
+            if not isinstance(_read_result, dict):
+                from ui_qt import perf_trace
+                perf_trace.count("watchlist_sync_read")
             source_group = read_result.get("watchlist_id")
             if source_group is not None and source_group != self._active_watchlist_id:
                 return
@@ -2278,8 +2722,13 @@ class WatchlistView(QWidget):
                     snapshot_status = "unavailable"
                 elif review_snapshot.status == "loaded":
                     if self._render_review_distribution(review_snapshot):
+                        raw = read_result.get("_review_bytes")
+                        if isinstance(raw, bytes):
+                            self._review_source_cache = (self._active_watchlist_id, raw, review_snapshot)
                         # 同一快照同時供表格與逐列狀態統計，不再重讀 Watchlist。
-                        stocks = [row.to_stock_mapping() for row in review_snapshot.rows]
+                        projected = read_result.get("_projected_rows")
+                        stocks = (projected if isinstance(projected, list)
+                                  else [row.to_stock_mapping() for row in review_snapshot.rows])
                         snapshot_status = "loaded"
                     else:
                         stocks = []
@@ -2306,59 +2755,42 @@ class WatchlistView(QWidget):
 
             logger.info(f"[WatchlistView._load_watchlist] 獲取到 {len(stocks) if stocks else 0} 筆候選列")
             
+            # 暖切資料指紋未變時，保留現有 model、選列、排序與捲動位置，免去重設表格與全表掃描。
+            precomputed_fp = read_result.get("_fingerprint")
+            fingerprint = (
+                precomputed_fp
+                if isinstance(precomputed_fp, tuple)
+                else self._watchlist_content_fingerprint(
+                    self._active_watchlist_id,
+                    snapshot_status,
+                    self._review_snapshot,
+                    stocks if isinstance(stocks, list) else [],
+                    display_names,
+                )
+            )
+            if (
+                _preserve_existing_on_warm
+                and snapshot_status in {"loaded", "fallback"}
+                and self._watchlist_load_succeeded
+                and self._loaded_watchlist_group_id == self._active_watchlist_id
+                and self.stocks_model is not None
+                and self._last_loaded_fingerprint == fingerprint
+            ):
+                self.watchlistLoaded.emit()
+                return
+
             if not stocks:
                 # 顯示空表格
                 logger.info("[WatchlistView._load_watchlist] 候選池為空，顯示空表格")
                 df = self._empty_frame()
             else:
-                # 轉換為 DataFrame
-                logger.info("[WatchlistView._load_watchlist] 轉換為 DataFrame...")
-                df = pd.DataFrame(stocks)
-                df = df.rename(columns={
-                    'stock_code': '證券代號',
-                    'stock_name': '證券名稱',
-                    'added_at': '加入時間',
-                    'notes': '備註'
-                })
-                # 名稱是目前名冊的展示補充；typed 收藏及其原始身份保持不變。
-                df["證券名稱"] = [
-                    display_names.get(str(code).strip(), str(name).strip() if str(name).strip() != str(code).strip() else "名稱未提供")
-                    for code, name in zip(df["證券代號"], df["證券名稱"])
-                ]
-                if "source" not in df.columns:
-                    df["source"] = ""
-                df["來源"] = [
-                    (
-                        "均線／月營收／官方對照研究收藏"
-                        if str(value or "").strip()
-                        in (DAILY_MARKET_TECHNICAL_OFFICIAL_DISPOSITION_REVENUE_BOOKMARK_SOURCE, DAILY_MARKET_TECHNICAL_OFFICIAL_DISPOSITION_REVENUE_BOOKMARK_SOURCE_V2)
-                        else
-                        "完整母體技術研究收藏"
-                        if str(value or "").strip()
-                        == DAILY_MARKET_TECHNICAL_UNIVERSE_V4_BOOKMARK_SOURCE
-                        else (
-                            "每日研究收藏"
-                            if str(value or "").strip()
-                            == DAILY_MARKET_RESEARCH_BOOKMARK_SOURCE
-                            else str(value or "未標示")
-                        )
-                    )
-                    for value in df["source"]
-                ]
-                if "research_bookmark" not in df.columns:
-                    df["research_bookmark"] = None
-                df["每日研究收藏"] = [
-                    self._research_bookmark_row_label(row)
-                    for _, row in df.iterrows()
-                ]
-                # 格式化時間
-                if '加入時間' in df.columns:
-                    df['加入時間'] = pd.to_datetime(df['加入時間'], errors='coerce').dt.strftime('%Y-%m-%d %H:%M')
-                df['推薦來源'] = [
-                    self._source_link_label(row)
-                    for _, row in df.iterrows()
-                ]
-                logger.info("[WatchlistView._load_watchlist] DataFrame 轉換完成")
+                prebuilt_df = read_result.get("_prebuilt_df")
+                if isinstance(prebuilt_df, pd.DataFrame):
+                    df = prebuilt_df
+                else:
+                    logger.info("[WatchlistView._load_watchlist] 轉換為 DataFrame...")
+                    df = self._build_watchlist_dataframe(stocks, display_names)
+                    logger.info("[WatchlistView._load_watchlist] DataFrame 轉換完成")
             
             # 更新模型
             logger.info("[WatchlistView._load_watchlist] 創建 PandasTableModel...")
@@ -2384,6 +2816,10 @@ class WatchlistView(QWidget):
             
             logger.info("[WatchlistView._load_watchlist] 設置表格模型...")
             try:
+                self._candidate_row_index = []
+                self._candidate_row_index_key = None
+                self._row_hidden_cache = []
+                self._row_hidden_cache_key = None
                 self.stocks_table.setModel(self.stocks_model)
                 if hasattr(self, "watchlist_visual_strip"):
                     codes = (
@@ -2405,15 +2841,57 @@ class WatchlistView(QWidget):
                 logger.error(traceback.format_exc())
                 raise
             
-            # 調整列寬
-            logger.info("[WatchlistView._load_watchlist] 調整列寬...")
-            try:
-                self.stocks_table.resizeColumnsToContents()
-                clamp_table_column_widths(self.stocks_table)
-                logger.info("[WatchlistView._load_watchlist] 列寬調整完成")
-            except Exception as e:
-                logger.error(f"[WatchlistView._load_watchlist] 調整列寬失敗: {e}")
-                # 不拋出異常，繼續執行
+            # 還原排序狀態（暫時阻斷 model 訊號，避免觸發重複搜尋，隨後統一執行一次 _apply_candidate_search）
+            if (
+                self.stocks_table.isSortingEnabled()
+                and saved_sort_col >= 0
+                and saved_sort_col < self.stocks_model.columnCount()
+            ):
+                from PySide6.QtCore import QSignalBlocker
+                with QSignalBlocker(self.stocks_model):
+                    self.stocks_model.sort(saved_sort_col, saved_sort_order)
+
+            # 調整列寬：僅在可見欄位架構變更時依表頭與前 50 列採樣計算欄寬並夾緊，避免 O(N) resizeColumnsToContents()。
+            visible_schema = tuple(self.stocks_model._visible_columns)
+            if self._columns_fitted_for_schema != visible_schema:
+                logger.info("[WatchlistView._load_watchlist] 調整列寬...")
+                try:
+                    tbl_header = self.stocks_table.horizontalHeader()
+                    if tbl_header is not None:
+                        cell_fm = self.stocks_table.fontMetrics()
+                        hdr_fm = tbl_header.fontMetrics()
+                        sample_limit = min(50, self.stocks_model.rowCount())
+                        for col_idx, col_name in enumerate(visible_schema):
+                            max_w = hdr_fm.horizontalAdvance(str(col_name)) + 28
+                            col_vals = self.stocks_model.column_values(col_name)
+                            for sample_val in col_vals[:sample_limit]:
+                                if sample_val is None or (isinstance(sample_val, float) and math.isnan(sample_val)):
+                                    continue
+                                text = str(sample_val)
+                                if len(text) > 40:
+                                    text = text[:40]
+                                w = cell_fm.horizontalAdvance(text) + 24
+                                if w > max_w:
+                                    max_w = w
+                            tbl_header.resizeSection(col_idx, max_w)
+                    clamp_table_column_widths(self.stocks_table)
+                    if tbl_header is not None:
+                        min_widths = {
+                            "證券代號": 80,
+                            "證券名稱": 108,
+                            "加入時間": 138,
+                            "來源": 132,
+                            "推薦來源": 140,
+                            "每日研究收藏": 116,
+                        }
+                        for col_idx, col_name in enumerate(visible_schema):
+                            min_w = min_widths.get(str(col_name))
+                            if min_w is not None and tbl_header.sectionSize(col_idx) < min_w:
+                                tbl_header.resizeSection(col_idx, min_w)
+                    self._columns_fitted_for_schema = visible_schema
+                    logger.info("[WatchlistView._load_watchlist] 列寬調整完成")
+                except Exception as e:
+                    logger.error(f"[WatchlistView._load_watchlist] 調整列寬失敗: {e}")
             
             # 更新統計
             if snapshot_status == "unavailable":
@@ -2456,10 +2934,44 @@ class WatchlistView(QWidget):
                 self._set_watchlist_focus_summary(count=len(stocks) if stocks else 0)
                 self._update_research_lab_button_state(len(stocks))
                 self._set_candidate_data_actions_enabled(bool(stocks))
+            self._loaded_watchlist_group_id = self._active_watchlist_id
+            self._last_loaded_fingerprint = (
+                fingerprint if self._watchlist_load_succeeded else None
+            )
             self._apply_candidate_search()
+            # 還原選取列與捲動位置（僅於相同組別且標的仍可見時）
+            restored = False
+            if saved_selected_code and saved_source and self._watchlist_load_succeeded:
+                try:
+                    codes_col = self.stocks_model.column_values("證券代號")
+                    frame = self.stocks_model.getDataFrame()
+                    matches = [
+                        idx for idx, raw_code in enumerate(codes_col)
+                        if str(raw_code or "").strip() == saved_selected_code
+                        and self._observation_identity(frame.iloc[idx]) == saved_source
+                    ]
+                    if len(matches) == 1 and not self.stocks_table.isRowHidden(matches[0]):
+                        self.stocks_table.selectRow(matches[0])
+                        restored = True
+                except Exception:
+                    pass
+            self.stocks_table.verticalScrollBar().setValue(saved_v_scroll)
+            self.stocks_table.horizontalScrollBar().setValue(saved_h_scroll)
             self._refresh_storage_status()
-            self._refresh_technical_bookmark_controls()
-            self._update_selected_stock_preview(None)
+            # Only share a verified snapshot projection. Explicit reopen still reads
+            # the saved identity through the typed service, never through this list.
+            if (
+                self._review_source_cache is not None
+                and self._review_source_cache[0] == self._active_watchlist_id
+                and self._watchlist_load_succeeded
+                and getattr(self.watchlist_service.get_stocks, "__func__", None) is WatchlistService.get_stocks
+                and stocks is read_result.get("_projected_rows")
+            ):
+                self._refresh_technical_bookmark_controls(stocks)
+            else:
+                self._refresh_technical_bookmark_controls()
+            if not restored:
+                self._update_selected_stock_preview(None)
             logger.info("[WatchlistView._load_watchlist] 載入完成")
             self.watchlistLoaded.emit()
             
@@ -4205,7 +4717,27 @@ class WatchlistView(QWidget):
 
     def _select_universe_stock(self, current, _previous):
         self._analysis_request_id += 1
+        self._universe_summary_id = self._analysis_request_id
         if current is not None:
+            self.universe_preview_status.setToolTip("")
+            code = str(current.data(Qt.UserRole))
+            data = getattr(self.window(), "research_data", None)
+            row = data.stocks.get(code) if data is not None else None
+            if row:
+                from ui_qt.widgets.research_digest import fmt, pct
+                day = str(data.market.get("day") or "日期未知")
+                if len(day) == 8 and day.isdigit():
+                    day = f"{day[:4]}-{day[4:6]}-{day[6:]}"
+                self.universe_preview_status.setText(
+                    f"{current.text().strip()}　{day} 收盤 {fmt(row.get('p'))}　"
+                    f"漲跌 {pct(row.get('ch'))}　近五日 {pct(row.get('w'))}　成交 {fmt(row.get('v'), 0)} 張"
+                )
+                self.universe_preview_status.setToolTip("本機最新日線，與保存清單時的行情可能不同。")
+                return
+            self.universe_preview_status.setText(
+                f"{current.text().strip()}　" + ("正在讀取保存摘要…" if self.analysis_service is not None
+                                             else "尚未設定摘要來源，雙擊可開啟個股研究。")
+            )
             self._request_stock_summary(str(current.data(Qt.UserRole)), "", self._analysis_request_id)
 
     def _show_selected_analysis(self, request_id, result):
@@ -4218,6 +4750,17 @@ class WatchlistView(QWidget):
             "missing": "資料缺漏",
             "unavailable": "不可用",
         }.get(status, "研究中")
+        if request_id == getattr(self, "_universe_summary_id", None):
+            item = self.universe_stock_list.currentItem()
+            if item and item.data(Qt.UserRole) == result.stock_code:
+                day = getattr(result, "decision_date", "") or result.analysis_date
+                message = " ".join(str(result.message or "").split())
+                title = f"{item.text().strip()}　{status_label}" + (f" · {day}" if day else "")
+                if status in ("missing", "unavailable"):
+                    self.universe_preview_status.setText(f"{item.text().strip()}　暫無可用行情摘要，雙擊開啟個股研究。")
+                else:
+                    self.universe_preview_status.setText(title + ("　" + message[:70] + ("…" if len(message)>70 else "") if message else ""))
+                self.universe_preview_status.setToolTip(message)
         self.analysis_context_label.setText(
             f"狀態：{status_label}｜決策日：{getattr(result, 'decision_date', '') or getattr(result, 'analysis_date', '') or '未知'}"
             f"｜資料日：{getattr(result, 'data_date', '') or '未知'}"
@@ -4249,6 +4792,8 @@ class WatchlistView(QWidget):
 
     def _show_analysis_error(self, request_id, error):
         if request_id == self._analysis_request_id:
+            if request_id == getattr(self, "_universe_summary_id", None):
+                self.universe_preview_status.setText("摘要讀取失敗，雙擊仍可開啟個股研究。")
             self.analysis_context_label.setText(
                 "狀態：讀取失敗｜決策日：未知｜資料日：未知｜來源：未知"
             )
@@ -4274,9 +4819,18 @@ class WatchlistView(QWidget):
             self._shutdown_started = True
             self._analysis_request_id += 1
             self._watchlist_load_generation += 1
+            self._universe_load_generation += 1
             for worker in tuple(self._watchlist_load_workers):
                 if worker.isRunning():
                     worker.cancel(cooperative=True, wait=False)
+            for worker in tuple(self._universe_load_workers):
+                if worker.isRunning():
+                    worker.cancel(cooperative=True, wait=False)
+            if hasattr(self, "watchlist_visual_strip") and hasattr(self.watchlist_visual_strip, "begin_shutdown"):
+                self.watchlist_visual_strip.begin_shutdown()
+            preview = getattr(self, "current_stock_preview", None)
+            if preview is not None:
+                preview.begin_shutdown()
         technical_finished = self.technical_bookmark_controls.begin_shutdown()
         price_finished = self.price_bookmark_controls.begin_shutdown()
         controls = self.personal_h20_bookmark_controls
@@ -4957,55 +5511,110 @@ class WatchlistView(QWidget):
     
     # ========== 選股清單管理相關方法 ==========
     
+    def _apply_universe_list_result(
+        self,
+        watchlists: list[dict[str, Any]],
+        read_errors: tuple[object, ...] | list[object],
+    ) -> None:
+        """於主執行緒套用已讀取的選股清單列表。"""
+        self.universe_list.clear()
+        for watchlist in watchlists:
+            name = watchlist.get('name', '')
+            count = watchlist.get('count', 0)
+            watchlist_id = watchlist.get('watchlist_id', '')
+            display_text = f"{name} ({count}檔)"
+            item = QListWidgetItem(display_text)
+            item.setData(Qt.UserRole, watchlist_id)
+            self.universe_list.addItem(item)
+
+        if read_errors:
+            if watchlists:
+                self.universe_state_label.setText(
+                    f"部分清單已載入，但另有 {len(read_errors)} 份清單讀取失敗；"
+                    "目前內容不完整，請檢查保存清單檔案。"
+                )
+                self.universe_state_label.setProperty("statusTone", "warning")
+            else:
+                self.universe_state_label.setText(
+                    f"保存清單讀取失敗（{len(read_errors)} 份）；目前無法判定清單是否為空。"
+                )
+                self.universe_state_label.setProperty("statusTone", "error")
+        elif not watchlists:
+            self.universe_state_label.setText("尚無已保存清單；這是私人資料尚未建立的狀態。")
+            self.universe_state_label.setProperty("statusTone", "info")
+        else:
+            self.universe_state_label.setText(f"已載入 {len(watchlists)} 份已保存清單。")
+            self.universe_state_label.setProperty("statusTone", "success")
+        self.universe_state_label.style().unpolish(self.universe_state_label)
+        self.universe_state_label.style().polish(self.universe_state_label)
+
+    def _start_universe_async_load(self) -> None:
+        """背景讀取選股清單目錄，避免切換至自選頁時同步掃描磁碟 JSON。"""
+        if not self.universe_service or not hasattr(self, "universe_list"):
+            return
+        previous = self._universe_load_worker
+        if previous is not None and previous.isRunning():
+            previous.cancel(cooperative=True, wait=False)
+        self._universe_load_generation += 1
+        generation = self._universe_load_generation
+        service = self.universe_service
+
+        def read_universes() -> tuple[int, bool, object]:
+            try:
+                watchlists = service.list_watchlists()
+                read_errors = tuple(getattr(service, "last_list_errors", ()))
+                return generation, True, (watchlists, read_errors)
+            except Exception as exc:
+                return generation, False, exc
+
+        worker = TaskWorker(read_universes)
+        self._universe_load_worker = worker
+        self._universe_load_workers.add(worker)
+        worker.finished.connect(self._on_universe_async_load_finished)
+        worker.native_thread_finished.connect(self._on_universe_async_load_worker_finished)
+        worker.native_thread_finished.connect(worker.deleteLater)
+        worker.start()
+
+    @Slot(object)
+    def _on_universe_async_load_finished(self, result: object) -> None:
+        if not isinstance(result, tuple) or len(result) != 3 or type(result[0]) is not int:
+            return
+        generation, succeeded, payload = result
+        if self._shutdown_started or generation != self._universe_load_generation:
+            return
+        if not succeeded:
+            self.universe_state_label.setText(
+                "保存清單讀取失敗；目前空白不代表尚未建立。請重試或查看診斷。"
+            )
+            self.universe_state_label.setProperty("statusTone", "error")
+            self.universe_state_label.style().unpolish(self.universe_state_label)
+            self.universe_state_label.style().polish(self.universe_state_label)
+            return
+        watchlists, read_errors = payload
+        self._apply_universe_list_result(watchlists, read_errors)
+
+    @Slot()
+    def _on_universe_async_load_worker_finished(self) -> None:
+        worker = self.sender()
+        if worker in self._universe_load_workers:
+            self._universe_load_workers.discard(worker)
+        if self._universe_load_worker is worker:
+            self._universe_load_worker = None
+
     def _refresh_universe_list(self):
-        """刷新選股清單列表"""
+        """同步刷新選股清單列表（供寫後讀回與相容入口使用）。"""
         if not self.universe_service or not hasattr(self, 'universe_list'):
             return
-        
+        self._universe_load_generation += 1
+        previous = self._universe_load_worker
+        if previous is not None and previous.isRunning():
+            previous.cancel(cooperative=True, wait=False)
         self.universe_list.clear()
         self.universe_state_label.setText("正在讀取已保存清單…")
         try:
             watchlists = self.universe_service.list_watchlists()
-            for watchlist in watchlists:
-                name = watchlist.get('name', '')
-                count = watchlist.get('count', 0)
-                watchlist_id = watchlist.get('watchlist_id', '')
-                display_text = f"{name} ({count}檔)"
-                item = QListWidgetItem(display_text)
-                item.setData(Qt.UserRole, watchlist_id)
-                self.universe_list.addItem(item)
-
             read_errors = getattr(self.universe_service, "last_list_errors", ())
-            if read_errors:
-                if watchlists:
-                    self.universe_state_label.setText(
-                        f"部分清單已載入，但另有 {len(read_errors)} 份清單讀取失敗；"
-                        "目前內容不完整，請檢查保存清單檔案。"
-                    )
-                    self.universe_state_label.setProperty("statusTone", "warning")
-                else:
-                    self.universe_state_label.setText(
-                        f"保存清單讀取失敗（{len(read_errors)} 份）；目前無法判定清單是否為空。"
-                    )
-                    self.universe_state_label.setProperty("statusTone", "error")
-            elif not watchlists:
-                self.universe_state_label.setText("尚無已保存清單；這是私人資料尚未建立的狀態。")
-                self.universe_state_label.setProperty("statusTone", "info")
-            else:
-                self.universe_state_label.setText(f"已載入 {len(watchlists)} 份已保存清單。")
-                self.universe_state_label.setProperty("statusTone", "success")
-            self.universe_state_label.style().unpolish(self.universe_state_label)
-            self.universe_state_label.style().polish(self.universe_state_label)
-            
-            # 顯示刷新成功提示（可選，避免過於頻繁）
-            if hasattr(self, '_last_refresh_time'):
-                from datetime import datetime
-                now = datetime.now()
-                if (now - self._last_refresh_time).total_seconds() > 1:  # 至少間隔1秒才顯示
-                    pass  # 可以添加狀態提示
-            else:
-                from datetime import datetime
-                self._last_refresh_time = datetime.now()
+            self._apply_universe_list_result(watchlists, read_errors)
         except Exception as e:
             self.universe_state_label.setText(
                 "保存清單讀取失敗；目前空白不代表尚未建立。請重試或查看診斷。"
@@ -5014,10 +5623,14 @@ class WatchlistView(QWidget):
             self.universe_state_label.style().unpolish(self.universe_state_label)
             self.universe_state_label.style().polish(self.universe_state_label)
             QMessageBox.warning(self, "錯誤", f"載入選股清單列表失敗：\n{str(e)}")
-    
+
+    def refresh_all_async(self) -> None:
+        """路由切頁專用非同步刷新：背景讀取候選清單與選股清單，不阻塞 GUI。"""
+        self._start_watchlist_async_load(warm_refresh=True)
+        self._start_universe_async_load()
+
     def refresh_all(self):
-        """刷新所有數據（觀察清單和選股清單）"""
-        """當切換到觀察清單 Tab 時調用，確保數據同步"""
+        """同步刷新所有數據（保留給寫後讀回與回退開關使用）。"""
         self._load_watchlist()
         self._refresh_universe_list()
     

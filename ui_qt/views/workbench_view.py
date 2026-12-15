@@ -471,6 +471,22 @@ from ui_qt.views.research_console_view import ResearchConsoleView
 from ui_qt.workers.task_worker import TaskWorker
 from ui_qt.theme.tokens import MIDNIGHT_ANALYST
 
+_WORKBENCH_ERROR_FG = (
+    "#b794f4"
+    if MIDNIGHT_ANALYST.status_error.lower() == "#e879f9"
+    else MIDNIGHT_ANALYST.status_error
+)
+_WORKBENCH_ERROR_BG = (
+    "#1b182c"
+    if MIDNIGHT_ANALYST.status_error.lower() == "#e879f9"
+    else MIDNIGHT_ANALYST.status_error_bg
+)
+_WORKBENCH_ERROR_BORDER = (
+    "#635094"
+    if MIDNIGHT_ANALYST.status_error.lower() == "#e879f9"
+    else _WORKBENCH_ERROR_FG
+)
+
 WORKBENCH_TONES: dict[str, dict[str, str]] = {
     "ready": {"fg": MIDNIGHT_ANALYST.status_success, "bg": "#0b2624", "border": "#17665e"},
     "observed": {"fg": MIDNIGHT_ANALYST.status_info, "bg": "#0b1c27", "border": "#075985"},
@@ -483,18 +499,18 @@ WORKBENCH_TONES: dict[str, dict[str, str]] = {
     "waiting_for_time": {"fg": MIDNIGHT_ANALYST.status_warning, "bg": "#221a10", "border": "#92400e"},
     "manual_required": {"fg": MIDNIGHT_ANALYST.status_warning, "bg": "#221a10", "border": "#92400e"},
     "action_required": {"fg": MIDNIGHT_ANALYST.status_warning, "bg": "#221a10", "border": "#92400e"},
-    "critical": {"fg": MIDNIGHT_ANALYST.status_error, "bg": "#27162d", "border": "#8b3da0"},
-    "blocked": {"fg": MIDNIGHT_ANALYST.status_error, "bg": "#27162d", "border": "#8b3da0"},
-    "missing": {"fg": MIDNIGHT_ANALYST.status_error, "bg": "#27162d", "border": "#8b3da0"},
-    "source_missing": {"fg": MIDNIGHT_ANALYST.status_error, "bg": "#27162d", "border": "#8b3da0"},
-    "invalid_evidence": {"fg": MIDNIGHT_ANALYST.status_error, "bg": "#27162d", "border": "#8b3da0"},
+    "critical": {"fg": _WORKBENCH_ERROR_FG, "bg": _WORKBENCH_ERROR_BG, "border": _WORKBENCH_ERROR_BORDER},
+    "blocked": {"fg": _WORKBENCH_ERROR_FG, "bg": _WORKBENCH_ERROR_BG, "border": _WORKBENCH_ERROR_BORDER},
+    "missing": {"fg": _WORKBENCH_ERROR_FG, "bg": _WORKBENCH_ERROR_BG, "border": _WORKBENCH_ERROR_BORDER},
+    "source_missing": {"fg": _WORKBENCH_ERROR_FG, "bg": _WORKBENCH_ERROR_BG, "border": _WORKBENCH_ERROR_BORDER},
+    "invalid_evidence": {"fg": _WORKBENCH_ERROR_FG, "bg": _WORKBENCH_ERROR_BG, "border": _WORKBENCH_ERROR_BORDER},
     "machine_candidate": {"fg": MIDNIGHT_ANALYST.status_info, "bg": "#0b1c27", "border": "#075985"},
     "machine_degraded": {"fg": MIDNIGHT_ANALYST.status_warning, "bg": "#221a10", "border": "#92400e"},
     "candidate": {"fg": MIDNIGHT_ANALYST.status_info, "bg": "#0b1c27", "border": "#075985"},
     "candidate_degraded": {"fg": MIDNIGHT_ANALYST.status_warning, "bg": "#221a10", "border": "#92400e"},
     "challenger_candidate": {"fg": MIDNIGHT_ANALYST.status_info, "bg": "#0b1c27", "border": "#075985"},
     "active_model": {"fg": MIDNIGHT_ANALYST.status_info, "bg": "#0b1c27", "border": "#075985"},
-    "future_blocked": {"fg": MIDNIGHT_ANALYST.status_error, "bg": "#27162d", "border": "#8b3da0"},
+    "future_blocked": {"fg": _WORKBENCH_ERROR_FG, "bg": _WORKBENCH_ERROR_BG, "border": _WORKBENCH_ERROR_BORDER},
     "stale": {"fg": MIDNIGHT_ANALYST.status_warning, "bg": "#221a10", "border": "#92400e"},
     "unknown": {"fg": f"{MIDNIGHT_ANALYST.text_secondary}", "bg": f"{MIDNIGHT_ANALYST.surface_1}", "border": f"{MIDNIGHT_ANALYST.border}"},
     "off": {"fg": f"{MIDNIGHT_ANALYST.text_secondary}", "bg": f"{MIDNIGHT_ANALYST.surface_1}", "border": f"{MIDNIGHT_ANALYST.border}"},
@@ -712,6 +728,11 @@ class UnifiedDecisionWorkbenchView(QWidget):
         if self._recent_research_widget is not None:
             self.home_recent_layout.removeWidget(self._recent_research_widget)
             self._recent_research_widget.hide()
+        old_parent = widget.parentWidget()
+        if old_parent is not None and old_parent is not self.home_recent_panel:
+            old_layout = old_parent.layout()
+            if old_layout is not None:
+                old_layout.removeWidget(widget)
         widget.setParent(self.home_recent_panel)
         layout = self.home_recent_layout
         layout.addWidget(widget)
@@ -1874,10 +1895,14 @@ class UnifiedDecisionWorkbenchView(QWidget):
             root_content_layout.removeWidget(widget)
         root_content_layout.removeItem(self.home_research_actions_layout)
         while root_content_layout.count():
-            item = root_content_layout.itemAt(root_content_layout.count() - 1)
-            if item.spacerItem() is None:
+            idx = root_content_layout.count() - 1
+            item = root_content_layout.itemAt(idx)
+            is_spacer = item is not None and item.spacerItem() is not None
+            del item
+            if not is_spacer:
                 break
-            root_content_layout.removeItem(item)
+            taken = root_content_layout.takeAt(idx)
+            del taken
         self.home_secondary_panel = CollapsibleSectionPanel(
             "研究焦點、產業輪動與即時追蹤",
             collapsed=False,
@@ -2153,9 +2178,11 @@ class UnifiedDecisionWorkbenchView(QWidget):
 
     def _panel_with_title(self, title: str) -> tuple[SectionPanel, QLabel]:
         panel = SectionPanel(title)
-        title_widget = panel.layout.itemAt(0).widget()
-        if isinstance(title_widget, QLabel):
-            return panel, title_widget
+        for child in panel.findChildren(
+            QLabel, options=Qt.FindChildOption.FindDirectChildrenOnly
+        ):
+            if child.property("role") == "section-title":
+                return panel, child
         fallback_title = QLabel(title)
         panel.layout.insertWidget(0, fallback_title)
         return panel, fallback_title
@@ -2524,11 +2551,7 @@ class UnifiedDecisionWorkbenchView(QWidget):
         """在首頁列出少量原候選；有可對應的來源名稱或理由時一併顯示，不自行補造。"""
 
         layout = self.home_candidate_preview_layout
-        while layout.count():
-            item = layout.takeAt(0)
-            widget = item.widget()
-            if widget is not None:
-                widget.deleteLater()
+        self._clear_vbox(layout)
         options = self._daily_candidate_open_options(daily) if daily is not None else ()
         self.home_candidate_preview.setVisible(bool(options))
         if daily is None:
@@ -4132,12 +4155,13 @@ class UnifiedDecisionWorkbenchView(QWidget):
             f"border-radius: {MIDNIGHT_ANALYST.radius_panel}px; }}"
         )
         layout = QVBoxLayout(panel)
-        layout.setContentsMargins(10, 5, 10, 5)
-        layout.setSpacing(2)
-        top_row = QHBoxLayout()
-        top_row.setSpacing(10)
+        layout.setContentsMargins(10, 6, 10, 6)
+        layout.setSpacing(4)
+        top_row = QBoxLayout(QBoxLayout.LeftToRight)
+        top_row.setSpacing(8)
+        self.home_readiness_top_layout = top_row
         heading_box = QVBoxLayout()
-        heading_box.setSpacing(0)
+        heading_box.setSpacing(2)
         heading = QLabel("資料可用與決策就緒度")
         heading.setStyleSheet(
             f"color: {MIDNIGHT_ANALYST.text_primary}; font-size: 11pt; font-weight: 700; border: none;"
@@ -4146,6 +4170,7 @@ class UnifiedDecisionWorkbenchView(QWidget):
         self.home_data_state_label = QLabel("未知｜尚未載入可信的工作台資料。")
         self.home_data_state_label.setObjectName("homeDataState")
         self.home_data_state_label.setWordWrap(True)
+        self.home_data_state_label.setMinimumWidth(0)
         self.home_data_state_label.setStyleSheet(
             f"color: {MIDNIGHT_ANALYST.text_secondary}; font-size: 9.5pt; font-weight: 600; border: none;"
         )
@@ -4154,10 +4179,10 @@ class UnifiedDecisionWorkbenchView(QWidget):
         )
         self.home_data_date_label.setObjectName("homeDataDate")
         self.home_data_date_label.setWordWrap(True)
+        self.home_data_date_label.setMinimumWidth(0)
         self.home_data_date_label.setStyleSheet(
-            f"color: {MIDNIGHT_ANALYST.text_muted}; font-size: 9pt; border: none;"
+            f"color: {MIDNIGHT_ANALYST.text_muted}; font-size: 8.8pt; border: none;"
         )
-        self.home_data_date_label.hide()
         heading_box.addWidget(heading)
         heading_box.addWidget(self.home_data_state_label)
         heading_box.addWidget(self.home_data_date_label)
@@ -4165,22 +4190,25 @@ class UnifiedDecisionWorkbenchView(QWidget):
 
         strip = QWidget()
         strip.setObjectName("homeTopStatusStrip")
-        strip_layout = QHBoxLayout(strip)
+        strip_layout = QGridLayout(strip)
         strip_layout.setContentsMargins(0, 0, 0, 0)
         strip_layout.setSpacing(6)
+        self.home_top_status_strip = strip
+        self.home_top_status_strip_layout = strip_layout
+        self._home_top_strip_columns = 3
         self.home_top_pill_decision = self._make_home_status_pill("保存決策：未知", "unknown")
         self.home_top_pill_decision.setObjectName("homeTopPillDecision")
         self.home_top_pill_market = self._make_home_status_pill("市場資料：未知", "unknown")
         self.home_top_pill_market.setObjectName("homeTopPillMarket")
         self.home_top_pill_stock = self._make_home_status_pill("個股資料：未知", "unknown")
         self.home_top_pill_stock.setObjectName("homeTopPillStock")
-        for pill in (
+        for idx, pill in enumerate((
             self.home_top_pill_decision,
             self.home_top_pill_market,
             self.home_top_pill_stock,
-        ):
-            strip_layout.addWidget(pill)
-        top_row.addWidget(strip, 0, Qt.AlignTop | Qt.AlignRight)
+        )):
+            strip_layout.addWidget(pill, 0, idx)
+        top_row.addWidget(strip, 0)
 
         layout.addLayout(top_row)
         self.home_data_readiness_panel = panel
@@ -4281,9 +4309,13 @@ class UnifiedDecisionWorkbenchView(QWidget):
         layout.setSpacing(4)
 
         header = QWidget()
-        header_layout = QHBoxLayout(header)
+        header_layout = QBoxLayout(QBoxLayout.LeftToRight, header)
         header_layout.setContentsMargins(0, 0, 0, 0)
-        header_layout.setSpacing(10)
+        header_layout.setSpacing(8)
+        self.today_action_header_layout = header_layout
+        title_hint_row = QHBoxLayout()
+        title_hint_row.setContentsMargins(0, 0, 0, 0)
+        title_hint_row.setSpacing(8)
         self.today_action_title = QLabel("下一步")
         title_font = QFont()
         title_font.setPointSize(11)
@@ -4295,12 +4327,17 @@ class UnifiedDecisionWorkbenchView(QWidget):
         )
         self.today_action_hint_label = QLabel("")
         self.today_action_hint_label.setWordWrap(True)
+        self.today_action_hint_label.setMinimumWidth(0)
         self.today_action_hint_label.setStyleSheet(
             f"color: {MIDNIGHT_ANALYST.text_secondary}; font-size: 9.5pt; border: none;"
         )
-        header_layout.addWidget(self.today_action_title, 0, Qt.AlignVCenter)
-        header_layout.addWidget(self.today_action_hint_label, 1, Qt.AlignVCenter)
+        title_hint_row.addWidget(self.today_action_title, 0, Qt.AlignVCenter)
+        title_hint_row.addWidget(self.today_action_hint_label, 1, Qt.AlignVCenter)
+        header_layout.addLayout(title_hint_row, 1)
 
+        action_btns_row = QHBoxLayout()
+        action_btns_row.setContentsMargins(0, 0, 0, 0)
+        action_btns_row.setSpacing(6)
         self.primary_action_button = QPushButton("開始今天的檢查")
         self.primary_action_button.setObjectName("todayPrimaryAction")
         self.primary_action_button.setProperty("variant", "secondary")
@@ -4309,7 +4346,7 @@ class UnifiedDecisionWorkbenchView(QWidget):
             "只會帶你前往既有工作區；不會更新資料、執行策略、寫入持倉或交易。"
         )
         self.primary_action_button.clicked.connect(self._open_primary_today_action)
-        header_layout.addWidget(self.primary_action_button)
+        action_btns_row.addWidget(self.primary_action_button)
 
         self.refresh_button = QPushButton("重新整理狀態")
         self.refresh_button.setProperty("variant", "secondary")
@@ -4320,7 +4357,8 @@ class UnifiedDecisionWorkbenchView(QWidget):
         )
         self.refresh_button.setToolTip("重新讀取既有的唯讀工作台狀態。")
         self.refresh_button.clicked.connect(self.refresh_dashboard)
-        header_layout.addWidget(self.refresh_button)
+        action_btns_row.addWidget(self.refresh_button)
+        header_layout.addLayout(action_btns_row, 0)
         layout.addWidget(header)
 
         cards_layout = QGridLayout()
@@ -5059,14 +5097,24 @@ class UnifiedDecisionWorkbenchView(QWidget):
             "ready": (MIDNIGHT_ANALYST.status_success, "#0b2624", "#17665e"),
             "info": (MIDNIGHT_ANALYST.status_info, "#0b1c27", "#075985"),
             "warning": (MIDNIGHT_ANALYST.status_warning, "#221a10", "#92400e"),
-            "error": (MIDNIGHT_ANALYST.status_error, "#27162d", "#8b3da0"),
+            "error": (_WORKBENCH_ERROR_FG, _WORKBENCH_ERROR_BG, _WORKBENCH_ERROR_BORDER),
             "unknown": (MIDNIGHT_ANALYST.text_muted, MIDNIGHT_ANALYST.surface_1, MIDNIGHT_ANALYST.border),
         }
         fg, bg, bd = tones.get(tone, tones["unknown"])
         return (
             f"background: {bg}; color: {fg}; border: 1px solid {bd}; "
-            "border-radius: 6px; padding: 4px 10px; font-size: 9.5pt; font-weight: 700;"
+            "border-radius: 6px; padding: 3px 9px; font-size: 9pt; font-weight: 700;"
         )
+
+    @staticmethod
+    def _format_date_deviation_tag(item_date: date | None, ref_date: date | None) -> str:
+        """回傳明確的日期偏差標籤，避免異日資料共用「今日」標籤。"""
+        if item_date is None or ref_date is None or item_date == ref_date:
+            return ""
+        delta = (ref_date - item_date).days
+        if delta > 0:
+            return f"非今日·落後 {delta} 日"
+        return f"異日·超前 {-delta} 日"
 
     def _make_home_status_pill(self, text: str, tone: str = "unknown") -> QLabel:
         pill = QLabel(text)
@@ -5504,9 +5552,11 @@ class UnifiedDecisionWorkbenchView(QWidget):
         w_head = QBoxLayout(QBoxLayout.LeftToRight)
         watch_identity = QHBoxLayout()
         w_title = QLabel("今日研究候選焦點")
+        w_title.setWordWrap(True)
         w_title.setStyleSheet(
             f"color: {MIDNIGHT_ANALYST.text_primary}; font-size: 10.5pt; font-weight: 800; border: none;"
         )
+        self.home_watchlist_title_label = w_title
         self.home_watchlist_count_label = QLabel("尚未載入")
         self.home_watchlist_count_label.setStyleSheet(
             f"color: {MIDNIGHT_ANALYST.text_muted}; font-size: 8.5pt; border: none;"
@@ -5660,6 +5710,7 @@ class UnifiedDecisionWorkbenchView(QWidget):
         trio_layout.addWidget(watch_card, 4)
         trio_layout.addWidget(theme_card, 4)
         trio_layout.addWidget(sec_card, 4)
+        self._home_trio_cards = (watch_card, theme_card, sec_card)
         parent_layout.insertWidget(0, trio)
         self._render_home_theme_highlight_card(self._theme_research_snapshot)
         self._render_home_alert_rows(None)
@@ -5669,6 +5720,29 @@ class UnifiedDecisionWorkbenchView(QWidget):
         if width <= 0:
             width = self.width()
         narrow = width < 960
+        if hasattr(self, "home_readiness_top_layout"):
+            self.home_readiness_top_layout.setDirection(
+                QBoxLayout.TopToBottom if width < 1020 else QBoxLayout.LeftToRight
+            )
+        if hasattr(self, "home_top_status_strip_layout"):
+            strip_cols = 1 if width < 520 else (2 if width < 820 else 3)
+            if strip_cols != getattr(self, "_home_top_strip_columns", 3):
+                self._home_top_strip_columns = strip_cols
+                pills = (
+                    self.home_top_pill_decision,
+                    self.home_top_pill_market,
+                    self.home_top_pill_stock,
+                )
+                for p in pills:
+                    self.home_top_status_strip_layout.removeWidget(p)
+                for idx, p in enumerate(pills):
+                    self.home_top_status_strip_layout.addWidget(
+                        p, idx // strip_cols, idx % strip_cols
+                    )
+        if hasattr(self, "today_action_header_layout"):
+            self.today_action_header_layout.setDirection(
+                QBoxLayout.TopToBottom if width < 820 else QBoxLayout.LeftToRight
+            )
         if hasattr(self, "home_hero_split_layout"):
             self.home_hero_split_layout.setDirection(
                 QBoxLayout.TopToBottom if narrow else QBoxLayout.LeftToRight
@@ -5682,19 +5756,30 @@ class UnifiedDecisionWorkbenchView(QWidget):
             for header in self.home_trio_card_headers:
                 header.setDirection(QBoxLayout.TopToBottom if width < 1020 else QBoxLayout.LeftToRight)
             cards = self.home_bottom_trio_layout
+            trio_cards = getattr(self, "_home_trio_cards", ())
             row_width = sum(
-                cards.itemAt(index).minimumSize().width() for index in range(cards.count())
-            ) + cards.spacing() * (cards.count() - 1)
+                max(card.minimumWidth(), card.minimumSizeHint().width()) for card in trio_cards
+            ) + cards.spacing() * max(0, len(trio_cards) - 1)
             cards.setDirection(
                 QBoxLayout.TopToBottom if width < max(820, row_width + 42) else QBoxLayout.LeftToRight
             )
 
-    @staticmethod
-    def _clear_vbox(layout: QVBoxLayout) -> None:
+    @classmethod
+    def _clear_vbox(cls, layout: QLayout) -> None:
         while layout.count():
             item = layout.takeAt(0)
+            if item is None:
+                continue
+            sub_layout = item.layout()
             widget = item.widget()
-            if widget is not None:
+            del item
+            if sub_layout is not None:
+                cls._clear_vbox(sub_layout)
+                sub_layout.setParent(None)
+                sub_layout.deleteLater()
+            elif widget is not None:
+                widget.hide()
+                widget.setParent(None)
                 widget.deleteLater()
 
     @staticmethod
@@ -5771,8 +5856,17 @@ class UnifiedDecisionWorkbenchView(QWidget):
         active_dashboard = dashboard if dashboard is not None else getattr(self, "_dashboard", None)
         ind_rows, _, _, ind_date = self._extract_comparable_industries(active_dashboard)
 
+        ref_date: date | None = None
+        if active_dashboard is not None:
+            ref_date = active_dashboard.evaluation_date or active_dashboard.as_of_date
+
         if snapshot is not None:
-            self.home_theme_card_date_label.setText(f"題材 {snapshot.report.data_date.isoformat()}")
+            snap_dev = self._format_date_deviation_tag(snapshot.report.data_date, ref_date)
+            self.home_theme_card_date_label.setText(
+                f"題材 {snapshot.report.data_date.isoformat()}（{snap_dev}）"
+                if snap_dev
+                else f"題材 {snapshot.report.data_date.isoformat()}"
+            )
             presentation = build_theme_research_presentation(snapshot)
             leaders = list(presentation.return_leaders[:3]) or list(snapshot.report.rows[:3])
             for row in leaders:
@@ -5825,9 +5919,19 @@ class UnifiedDecisionWorkbenchView(QWidget):
 
         if ind_rows:
             if snapshot is None:
-                self.home_theme_card_date_label.setText(
-                    f"20日超額 {ind_date}" if ind_date else "20日超額 vs TAIEX"
-                )
+                ind_parsed: date | None = None
+                if ind_date:
+                    try:
+                        ind_parsed = date.fromisoformat(ind_date)
+                    except ValueError:
+                        ind_parsed = None
+                ind_dev = self._format_date_deviation_tag(ind_parsed, ref_date)
+                if ind_date and ind_dev:
+                    self.home_theme_card_date_label.setText(f"20日超額 {ind_date}（{ind_dev}）")
+                elif ind_date:
+                    self.home_theme_card_date_label.setText(f"20日超額 {ind_date}")
+                else:
+                    self.home_theme_card_date_label.setText("20日超額 vs TAIEX")
             pick = ind_rows[:3] + ([r for r in ind_rows[-3:] if r not in ind_rows[:3]] if len(ind_rows) > 3 else [])
             max_abs_bp = max(abs(int(r["excess_20d_bp"])) for r in pick) or 1
             for r in pick:
@@ -5965,27 +6069,52 @@ class UnifiedDecisionWorkbenchView(QWidget):
 
         ref_date = dashboard.evaluation_date or dashboard.as_of_date
         snap_date = dashboard.snapshot_date
+        snap_dev = self._format_date_deviation_tag(snap_date, ref_date)
         if snap_date is None:
             self._set_home_status_pill(self.home_top_pill_decision, "保存決策：尚未產生", "warning")
             self._set_home_avail_row(self.home_avail_decision_row, "保存決策：尚未產生", "warning")
             self._set_home_status_pill(self.home_hero_date_pill, "尚未產生保存結論", "warning")
-        elif snap_date < ref_date or self._dashboard_stale:
+        elif snap_date != ref_date or self._dashboard_stale:
             sd = snap_date.isoformat()
-            self._set_home_status_pill(self.home_top_pill_decision, f"▲ 保存決策 {sd} 已過期", "warning")
-            self._set_home_avail_row(self.home_avail_decision_row, f"保存決策：{sd} 已過期", "warning")
-            self._set_home_status_pill(self.home_hero_date_pill, f"{sd} 快照（非今日）", "warning")
+            dev_suffix = snap_dev or "已過期"
+            self._set_home_status_pill(self.home_top_pill_decision, f"▲ 保存決策 {sd}（{dev_suffix}）", "warning")
+            self._set_home_avail_row(self.home_avail_decision_row, f"保存決策：{sd}（{dev_suffix}）", "warning")
+            self._set_home_status_pill(self.home_hero_date_pill, f"{sd} 快照（{dev_suffix}）", "warning")
         else:
             sd = snap_date.isoformat()
             self._set_home_status_pill(self.home_top_pill_decision, f"✓ 保存決策 {sd}", "ready")
             self._set_home_avail_row(self.home_avail_decision_row, f"保存決策：{sd} ✓", "ready")
-            self._set_home_status_pill(self.home_hero_date_pill, f"{sd}", "ready")
+            self._set_home_status_pill(self.home_hero_date_pill, f"{sd}（今日）", "ready")
+
+        if hasattr(self, "home_watchlist_title_label"):
+            if snap_date is not None and snap_dev:
+                self.home_watchlist_title_label.setText(
+                    f"研究候選焦點（{snap_date.isoformat()}·{snap_dev}）"
+                )
+            elif snap_date is None:
+                self.home_watchlist_title_label.setText("研究候選焦點（尚未保存今日快照）")
+            else:
+                self.home_watchlist_title_label.setText("今日研究候選焦點")
+
+        if hasattr(self, "home_secondary_panel"):
+            if snap_date is not None and snap_dev:
+                self.home_secondary_panel.set_subtitle(
+                    f"資料來自 {snap_date.isoformat()}（{snap_dev}），非今日即時狀況；請先核對日期偏差"
+                )
+            else:
+                self.home_secondary_panel.set_subtitle(
+                    "先看今日候選焦點與產業強弱，再決定要下鑽哪一檔或哪個工作區"
+                )
 
         mkt_idx_date = dashboard.market_index_as_of_date
         if mkt_idx_date is not None:
             md = mkt_idx_date.isoformat()
-            tone = "ready" if mkt_idx_date >= ref_date else "info"
-            self._set_home_status_pill(self.home_top_pill_market, f"市場資料：{md}", tone)
-            self._set_home_avail_row(self.home_avail_index_row, f"大盤指數：{md} ✓", tone)
+            mkt_dev = self._format_date_deviation_tag(mkt_idx_date, ref_date)
+            tone = "ready" if mkt_idx_date == ref_date else "warning"
+            pill_txt = f"市場資料：{md}（{mkt_dev}）" if mkt_dev else f"市場資料：{md} ✓"
+            avail_txt = f"大盤指數：{md}（{mkt_dev}）" if mkt_dev else f"大盤指數：{md} ✓"
+            self._set_home_status_pill(self.home_top_pill_market, pill_txt, tone)
+            self._set_home_avail_row(self.home_avail_index_row, avail_txt, tone)
         else:
             self._set_home_status_pill(self.home_top_pill_market, "市場資料：未知", "unknown")
             self._set_home_avail_row(self.home_avail_index_row, "大盤指數：未知 ？", "unknown")
@@ -5993,8 +6122,12 @@ class UnifiedDecisionWorkbenchView(QWidget):
         stk_date = dashboard.market_data_as_of_date
         if stk_date is not None:
             st = stk_date.isoformat()
-            self._set_home_status_pill(self.home_top_pill_stock, f"個股資料：{st}", "info")
-            self._set_home_avail_row(self.home_avail_stock_row, f"個股資料：{st} ✓", "info")
+            stk_dev = self._format_date_deviation_tag(stk_date, ref_date)
+            stk_tone = "info" if not stk_dev else "warning"
+            pill_txt = f"個股資料：{st}（{stk_dev}）" if stk_dev else f"個股資料：{st}"
+            avail_txt = f"個股資料：{st}（{stk_dev}）" if stk_dev else f"個股資料：{st} ✓"
+            self._set_home_status_pill(self.home_top_pill_stock, pill_txt, stk_tone)
+            self._set_home_avail_row(self.home_avail_stock_row, avail_txt, stk_tone)
         else:
             self._set_home_status_pill(self.home_top_pill_stock, "個股資料：未知", "unknown")
             self._set_home_avail_row(self.home_avail_stock_row, "個股資料：未知 ？", "unknown")
@@ -7035,11 +7168,9 @@ class UnifiedDecisionWorkbenchView(QWidget):
         self.advice_selection_card.setText("所選 Advice 判讀：選取建議列後顯示。")
 
     def _clear_advice_candidate_cards(self) -> None:
-        while self.advice_candidate_cards_layout.count():
-            item = self.advice_candidate_cards_layout.takeAt(0)
-            widget = item.widget()
-            if widget is not None:
-                widget.deleteLater()
+        if getattr(self, "_advice_selection_detail_host_row", None) is not None:
+            self._place_advice_selection_detail_panel(None)
+        self._clear_vbox(self.advice_candidate_cards_layout)
         self._advice_candidate_card_frames.clear()
         self._advice_candidate_card_buttons.clear()
         self._advice_candidate_detail_hosts.clear()
@@ -7597,8 +7728,11 @@ class UnifiedDecisionWorkbenchView(QWidget):
         columns = min(3, max(1, int(columns)))
         if columns == self._advice_candidate_card_columns and not force_reflow:
             return
+        for card in self._advice_candidate_card_frames:
+            self.advice_candidate_cards_layout.removeWidget(card)
         while self.advice_candidate_cards_layout.count():
-            self.advice_candidate_cards_layout.takeAt(0)
+            item = self.advice_candidate_cards_layout.takeAt(0)
+            del item
         self._advice_candidate_card_columns = columns
         grid_row = 0
         grid_column = 0
@@ -7726,28 +7860,27 @@ class UnifiedDecisionWorkbenchView(QWidget):
     def _place_advice_selection_detail_panel(self, candidate_row: int | None) -> None:
         """研究卡展開時將同一組判讀與操作移入卡片，收合時放回清單下方。"""
 
+        if (
+            self._advice_selection_detail_host_row is not None
+            and 0 <= self._advice_selection_detail_host_row < len(self._advice_candidate_detail_hosts)
+        ):
+            previous_host = self._advice_candidate_detail_hosts[
+                self._advice_selection_detail_host_row
+            ]
+            if previous_host.layout() is not None:
+                previous_host.layout().removeWidget(self.advice_selection_detail_panel)
+        else:
+            self.advice_panel.layout.removeWidget(self.advice_selection_detail_panel)
+
         if candidate_row is not None and 0 <= candidate_row < len(
             self._advice_candidate_detail_hosts
         ):
-            if self._advice_selection_detail_host_row is not None:
-                previous_host = self._advice_candidate_detail_hosts[
-                    self._advice_selection_detail_host_row
-                ]
-                previous_host.layout().removeWidget(self.advice_selection_detail_panel)
-            else:
-                self.advice_panel.layout.removeWidget(self.advice_selection_detail_panel)
             host = self._advice_candidate_detail_hosts[candidate_row]
+            self.advice_selection_detail_panel.setParent(host)
             host.layout().addWidget(self.advice_selection_detail_panel)
             self._advice_selection_detail_host_row = candidate_row
             return
 
-        if self._advice_selection_detail_host_row is not None:
-            previous_host = self._advice_candidate_detail_hosts[
-                self._advice_selection_detail_host_row
-            ]
-            previous_host.layout().removeWidget(self.advice_selection_detail_panel)
-        else:
-            self.advice_panel.layout.removeWidget(self.advice_selection_detail_panel)
         self.advice_selection_detail_panel.setParent(self.advice_panel)
         portfolio_index = self.advice_panel.layout.indexOf(self.advice_portfolio_table)
         self.advice_panel.layout.insertWidget(
@@ -9276,16 +9409,11 @@ class UnifiedDecisionWorkbenchView(QWidget):
             "唯讀揭露：不寫入資料庫、不啟用排程器、不改變 Advice。"
         )
 
-    @staticmethod
+    @classmethod
     def _render_progress_strip(
-        layout: QVBoxLayout, title: str, segments: tuple[tuple[str, int, str], ...],
+        cls, layout: QVBoxLayout, title: str, segments: tuple[tuple[str, int, str], ...],
     ) -> None:
-        while layout.count():
-            item = layout.takeAt(0)
-            widget = item.widget()
-            if widget is not None:
-                widget.hide()
-                widget.deleteLater()
+        cls._clear_vbox(layout)
         parent = layout.parentWidget()
         total = sum(count for _, count, _ in segments)
         parent.setVisible(total > 0)
@@ -9309,10 +9437,7 @@ class UnifiedDecisionWorkbenchView(QWidget):
         layout.addWidget(bar)
 
     def _render_operating_loop(self, steps: tuple[WorkbenchOperatingLoopStep, ...]) -> None:
-        while self.operating_loop_list_layout.count():
-            item = self.operating_loop_list_layout.takeAt(0)
-            if item.widget():
-                item.widget().deleteLater()
+        self._clear_vbox(self.operating_loop_list_layout)
 
         counts = Counter(_diagnostic_status_group(step.status) for step in steps)
         self._render_progress_strip(
@@ -9360,11 +9485,7 @@ class UnifiedDecisionWorkbenchView(QWidget):
     def _render_checklist(self, checklist: tuple[WorkbenchChecklistItem, ...]) -> None:
         passed_layout = self.checklist_passed_panel.content_layout
         for layout in (self.checklist_list_layout, passed_layout):
-            while layout.count():
-                widget = layout.takeAt(0).widget()
-                if widget is not None:
-                    widget.hide()
-                    widget.deleteLater()
+            self._clear_vbox(layout)
 
         groups = [_diagnostic_status_group(item.status) for item in checklist]
         counts = Counter(groups)

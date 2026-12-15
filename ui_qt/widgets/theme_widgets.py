@@ -15,6 +15,26 @@ from PySide6.QtWidgets import (
 )
 
 from ui_qt.theme import MIDNIGHT_ANALYST
+from ui_qt.widgets.empty_state_card import EmptyStateCard
+from ui_qt.widgets.status_badge import StatusBadge as _BaseStatusBadge, normalize_status_tone
+
+
+# 系統作業失敗／阻擋語意色：與台股紅漲綠跌明確區隔，避免刺眼螢光洋紅
+_STATUS_ERROR_FG = (
+    "#b794f4"
+    if MIDNIGHT_ANALYST.status_error.lower() == "#e879f9"
+    else MIDNIGHT_ANALYST.status_error
+)
+_STATUS_ERROR_BG = (
+    "#1b182c"
+    if MIDNIGHT_ANALYST.status_error.lower() == "#e879f9"
+    else MIDNIGHT_ANALYST.status_error_bg
+)
+_STATUS_ERROR_BORDER = (
+    "#635094"
+    if MIDNIGHT_ANALYST.status_error.lower() == "#e879f9"
+    else _STATUS_ERROR_FG
+)
 
 
 class ChevronComboBox(QComboBox):
@@ -36,40 +56,31 @@ class ChevronComboBox(QComboBox):
         painter.end()
 
 
-class StatusBadge(QLabel):
-    def __init__(self, text: str = "", quality: str = "observed", parent=None):
-        super().__init__(text, parent)
-        self.setAlignment(Qt.AlignCenter)
-        self.setMinimumHeight(22)
-        font = QFont()
-        font.setPointSize(9)
-        font.setBold(True)
-        self.setFont(font)
-        self.set_quality(quality)
+class StatusBadge(_BaseStatusBadge):
+    """舊版主題元件相容層：保留 (text, quality) 簽章與 inline styleSheet() 讀取契約。"""
 
-    def set_quality(self, quality: str) -> None:
-        token = quality.lower()
+    def __init__(self, text: str = "", quality: str = "observed", parent=None):
+        font = QFont()
+        font.setPointSize(MIDNIGHT_ANALYST.font_size_caption)
+        font.setBold(True)
+        super().__init__(text, tone=quality, parent=parent)
+        self.setFont(font)
+
+    def set_tone(self, tone: str) -> None:
+        super().set_tone(tone)
+        canonical = normalize_status_tone(tone)
         color = {
-            "observed": MIDNIGHT_ANALYST.status_info,
-            "ready": MIDNIGHT_ANALYST.status_success,
-            "done": MIDNIGHT_ANALYST.status_success,
-            "passed": MIDNIGHT_ANALYST.status_success,
-            "estimated": MIDNIGHT_ANALYST.status_warning,
             "info": MIDNIGHT_ANALYST.status_info,
-            "manual_observed": MIDNIGHT_ANALYST.status_info,
-            "degraded": MIDNIGHT_ANALYST.status_warning,
+            "success": MIDNIGHT_ANALYST.status_success,
             "warning": MIDNIGHT_ANALYST.status_warning,
-            "action_required": MIDNIGHT_ANALYST.status_warning,
-            "manual_required": MIDNIGHT_ANALYST.status_warning,
-            "waiting_for_time": MIDNIGHT_ANALYST.status_warning,
-            "missing": MIDNIGHT_ANALYST.status_error,
-            "blocked": MIDNIGHT_ANALYST.status_error,
-            "critical": MIDNIGHT_ANALYST.status_error,
-            "off": MIDNIGHT_ANALYST.text_muted,
-        }.get(token, MIDNIGHT_ANALYST.text_muted)
+            "error": MIDNIGHT_ANALYST.status_error,
+            "neutral": MIDNIGHT_ANALYST.text_muted,
+        }[canonical]
+        border_color = _STATUS_ERROR_BORDER if canonical == "error" else color
+        bg_color = _STATUS_ERROR_BG if canonical == "error" else MIDNIGHT_ANALYST.surface_2
         self.setStyleSheet(
-            f"background: {MIDNIGHT_ANALYST.surface_2}; color: {color}; "
-            f"border: 1px solid {color}; border-radius: {MIDNIGHT_ANALYST.radius_badge}px; "
+            f"background: {bg_color}; color: {color}; "
+            f"border: 1px solid {border_color}; border-radius: {MIDNIGHT_ANALYST.radius_badge}px; "
             "padding: 2px 7px;"
         )
 
@@ -83,30 +94,32 @@ class SemanticChip(QLabel):
 
     def set_tone(self, tone: str) -> None:
         colors = {
-            "ready": (MIDNIGHT_ANALYST.status_success, "#0b2624"),
-            "done": (MIDNIGHT_ANALYST.status_success, "#0b2624"),
-            "passed": (MIDNIGHT_ANALYST.status_success, "#0b2624"),
-            "estimated": (MIDNIGHT_ANALYST.status_warning, "#221a10"),
-            "warning": (MIDNIGHT_ANALYST.status_warning, "#221a10"),
-            "degraded": (MIDNIGHT_ANALYST.status_warning, "#221a10"),
-            "action_required": (MIDNIGHT_ANALYST.status_warning, "#221a10"),
-            "manual_required": (MIDNIGHT_ANALYST.status_warning, "#221a10"),
-            "waiting_for_time": (MIDNIGHT_ANALYST.status_warning, "#221a10"),
-            "missing": (MIDNIGHT_ANALYST.status_error, "#27162d"),
-            "critical": (MIDNIGHT_ANALYST.status_error, "#27162d"),
-            "blocked": (MIDNIGHT_ANALYST.status_error, "#27162d"),
-            "info": (MIDNIGHT_ANALYST.status_info, "#0b1c27"),
-            "observed": (MIDNIGHT_ANALYST.status_info, "#0b1c27"),
-            "manual_observed": (MIDNIGHT_ANALYST.status_info, "#0b1c27"),
-            "read_only": (MIDNIGHT_ANALYST.text_muted, "#111827"),
-            "off": (MIDNIGHT_ANALYST.text_muted, "#111827"),
-            "unknown": (MIDNIGHT_ANALYST.text_muted, "#111827"),
-            "neutral": (MIDNIGHT_ANALYST.text_muted, "#111827"),
+            "ready": (MIDNIGHT_ANALYST.status_success, MIDNIGHT_ANALYST.status_success_bg),
+            "done": (MIDNIGHT_ANALYST.status_success, MIDNIGHT_ANALYST.status_success_bg),
+            "passed": (MIDNIGHT_ANALYST.status_success, MIDNIGHT_ANALYST.status_success_bg),
+            "estimated": (MIDNIGHT_ANALYST.status_warning, MIDNIGHT_ANALYST.status_warning_bg),
+            "warning": (MIDNIGHT_ANALYST.status_warning, MIDNIGHT_ANALYST.status_warning_bg),
+            "degraded": (MIDNIGHT_ANALYST.status_warning, MIDNIGHT_ANALYST.status_warning_bg),
+            "action_required": (MIDNIGHT_ANALYST.status_warning, MIDNIGHT_ANALYST.status_warning_bg),
+            "manual_required": (MIDNIGHT_ANALYST.status_warning, MIDNIGHT_ANALYST.status_warning_bg),
+            "waiting_for_time": (MIDNIGHT_ANALYST.status_warning, MIDNIGHT_ANALYST.status_warning_bg),
+            "missing": (MIDNIGHT_ANALYST.status_error, MIDNIGHT_ANALYST.status_error_bg),
+            "critical": (MIDNIGHT_ANALYST.status_error, MIDNIGHT_ANALYST.status_error_bg),
+            "blocked": (MIDNIGHT_ANALYST.status_error, MIDNIGHT_ANALYST.status_error_bg),
+            "info": (MIDNIGHT_ANALYST.status_info, MIDNIGHT_ANALYST.status_info_bg),
+            "observed": (MIDNIGHT_ANALYST.status_info, MIDNIGHT_ANALYST.status_info_bg),
+            "manual_observed": (MIDNIGHT_ANALYST.status_info, MIDNIGHT_ANALYST.status_info_bg),
+            "read_only": (MIDNIGHT_ANALYST.text_muted, MIDNIGHT_ANALYST.status_neutral_bg),
+            "off": (MIDNIGHT_ANALYST.text_muted, MIDNIGHT_ANALYST.status_neutral_bg),
+            "unknown": (MIDNIGHT_ANALYST.text_muted, MIDNIGHT_ANALYST.status_neutral_bg),
+            "neutral": (MIDNIGHT_ANALYST.text_muted, MIDNIGHT_ANALYST.status_neutral_bg),
         }
         fg, bg = colors.get(tone, colors["neutral"])
+        border = _STATUS_ERROR_BORDER if fg == MIDNIGHT_ANALYST.status_error else fg
+        self.setProperty("statusTone", normalize_status_tone(tone))
         self.setStyleSheet(
             f"background: {bg}; color: {fg}; "
-            f"border: 1px solid {fg}; border-radius: 4px; "
+            f"border: 1px solid {border}; border-radius: {MIDNIGHT_ANALYST.radius_badge}px; "
             "padding: 2px 6px; font-size: 10px; font-weight: 600;"
         )
 
@@ -229,9 +242,10 @@ class StatusCard(ClickableCard):
 
 
 class SectionPanel(QFrame):
-    def __init__(self, title: str, parent=None):
+    def __init__(self, title: str, parent=None, *, card_tone: str = "accent"):
         super().__init__(parent)
         self.setObjectName("midnightSectionPanel")
+        self.setProperty("cardTone", card_tone)
         self.setStyleSheet(
             f"#midnightSectionPanel {{ background: {MIDNIGHT_ANALYST.surface_1}; "
             f"border: 1px solid {MIDNIGHT_ANALYST.border}; "
@@ -242,6 +256,7 @@ class SectionPanel(QFrame):
         self.layout.setContentsMargins(10, 8, 10, 8)
         self.layout.setSpacing(5)
         title_label = QLabel(title)
+        title_label.setProperty("role", "section-title")
         title_label.setStyleSheet(
             f"background: {MIDNIGHT_ANALYST.surface_2}; color: {MIDNIGHT_ANALYST.text_primary}; "
             "border: 1px solid transparent; "
@@ -265,6 +280,7 @@ class CollapsibleSectionPanel(QFrame):
         self._collapsed = False
         self._accent_color = accent_color or MIDNIGHT_ANALYST.info
         self.setObjectName("midnightCollapsibleSectionPanel")
+        self.setProperty("cardTone", "accent")
         self.setStyleSheet(
             f"#midnightCollapsibleSectionPanel {{ background: {MIDNIGHT_ANALYST.surface_1}; "
             f"border: 1px solid {MIDNIGHT_ANALYST.border}; "
@@ -367,9 +383,10 @@ class CollapsibleSectionPanel(QFrame):
             self.summary_badge.hide()
             return
         tone_map = {
-            "info": (MIDNIGHT_ANALYST.surface_2, MIDNIGHT_ANALYST.accent, MIDNIGHT_ANALYST.accent),
-            "warning": (MIDNIGHT_ANALYST.surface_2, MIDNIGHT_ANALYST.warning, MIDNIGHT_ANALYST.warning),
-            "success": (MIDNIGHT_ANALYST.surface_2, MIDNIGHT_ANALYST.success, MIDNIGHT_ANALYST.success),
+            "info": (MIDNIGHT_ANALYST.surface_2, MIDNIGHT_ANALYST.status_info, MIDNIGHT_ANALYST.status_info),
+            "warning": (MIDNIGHT_ANALYST.surface_2, MIDNIGHT_ANALYST.status_warning, MIDNIGHT_ANALYST.status_warning),
+            "success": (MIDNIGHT_ANALYST.surface_2, MIDNIGHT_ANALYST.status_success, MIDNIGHT_ANALYST.status_success),
+            "error": (MIDNIGHT_ANALYST.surface_2, _STATUS_ERROR_FG, _STATUS_ERROR_BORDER),
             "neutral": (MIDNIGHT_ANALYST.surface_2, MIDNIGHT_ANALYST.text_secondary, MIDNIGHT_ANALYST.border),
         }
         bg, fg, border = tone_map.get(tone, tone_map["neutral"])
@@ -420,9 +437,10 @@ class CollapsibleSectionPanel(QFrame):
 
 
 class MetricCard(QFrame):
-    def __init__(self, title: str, value: str = "N/A", parent=None):
+    def __init__(self, title: str, value: str = "N/A", parent=None, *, card_tone: str = "default"):
         super().__init__(parent)
         self.setObjectName("midnightMetricCard")
+        self.setProperty("cardTone", card_tone)
         self.setStyleSheet(
             f"#midnightMetricCard {{ background: {MIDNIGHT_ANALYST.surface_2}; "
             f"border: 1px solid {MIDNIGHT_ANALYST.border}; "
@@ -432,8 +450,10 @@ class MetricCard(QFrame):
         layout.setContentsMargins(10, 8, 10, 8)
         layout.setSpacing(3)
         self.title_label = QLabel(title)
+        self.title_label.setProperty("role", "caption")
         self.title_label.setStyleSheet(f"color: {MIDNIGHT_ANALYST.text_secondary}; font-size: 9pt;")
         self.value_label = QLabel(value)
+        self.value_label.setProperty("role", "kpi-value")
         self.value_label.setAlignment(Qt.AlignLeft | Qt.AlignTop)
         self.value_label.setWordWrap(True)
         self.value_label.setStyleSheet(
@@ -443,34 +463,18 @@ class MetricCard(QFrame):
         layout.addWidget(self.value_label, 1)
 
 
-class EmptyStatePanel(QFrame):
+class EmptyStatePanel(EmptyStateCard):
+    """舊版空狀態面板相容層：統一委派給 EmptyStateCard，並保留 body_label 別名與原排版策略。"""
+
     def __init__(self, title: str, body: str, parent=None):
-        super().__init__(parent)
-        self.setObjectName("midnightEmptyState")
+        super().__init__(title, body, mode="empty", parent=parent)
+        self.setMaximumWidth(16777215)
         self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Minimum)
-        self.setStyleSheet(
-            f"#midnightEmptyState {{ background: {MIDNIGHT_ANALYST.surface_1}; "
-            f"border: 1px dashed {MIDNIGHT_ANALYST.border}; "
-            f"border-radius: {MIDNIGHT_ANALYST.radius_panel}px; }}"
-        )
-
-        layout = QVBoxLayout(self)
-        layout.setContentsMargins(14, 12, 14, 12)
-        layout.setSpacing(4)
-
-        self.title_label = QLabel(title)
         title_font = QFont()
-        title_font.setPointSize(11)
+        title_font.setPointSize(MIDNIGHT_ANALYST.font_size_section_title)
         title_font.setBold(True)
         self.title_label.setFont(title_font)
-        self.title_label.setStyleSheet(f"color: {MIDNIGHT_ANALYST.text_primary};")
-
-        self.body_label = QLabel(body)
-        self.body_label.setWordWrap(True)
-        self.body_label.setStyleSheet(f"color: {MIDNIGHT_ANALYST.text_secondary};")
-
-        layout.addWidget(self.title_label)
-        layout.addWidget(self.body_label)
+        self.body_label = self.message_label
 
 
 class CompactCodeList(QLabel):
@@ -512,9 +516,12 @@ class WarningList(QWidget):
         self._warnings_text = "\n".join(warnings) if warnings else ""
         while self.layout.count():
             item = self.layout.takeAt(0)
-            widget = item.widget()
+            widget = item.widget() if item is not None else None
+            del item
             if widget is None or widget is self.empty_label:
                 continue
+            widget.hide()
+            widget.setParent(None)
             widget.deleteLater()
 
         if not warnings:
@@ -561,8 +568,10 @@ class WarningList(QWidget):
         card = QFrame()
         card.setObjectName("warningGroupCard")
         is_critical = title in {"來源讀取失敗", "缺漏來源", "資料品質"}
-        border_color = MIDNIGHT_ANALYST.danger if is_critical else MIDNIGHT_ANALYST.warning
-        bg_color = "#2a1114" if is_critical else "#221a10"
+        fg_color = _STATUS_ERROR_FG if is_critical else MIDNIGHT_ANALYST.status_warning
+        border_color = _STATUS_ERROR_BORDER if is_critical else MIDNIGHT_ANALYST.status_warning
+        bg_color = _STATUS_ERROR_BG if is_critical else MIDNIGHT_ANALYST.status_warning_bg
+        card.setProperty("cardTone", "error" if is_critical else "warning")
 
         card.setStyleSheet(
             f"#warningGroupCard {{ background: {bg_color}; "
@@ -574,7 +583,9 @@ class WarningList(QWidget):
 
         header_layout = QHBoxLayout()
         title_label = QLabel(f"{title} ({len(items)})")
-        title_label.setStyleSheet(f"color: {border_color}; font-weight: bold; font-size: 13px;")
+        title_label.setWordWrap(True)
+        title_label.setMinimumWidth(0)
+        title_label.setStyleSheet(f"color: {fg_color}; font-weight: bold; font-size: 13px;")
         header_layout.addWidget(title_label)
         header_layout.addStretch()
         layout.addLayout(header_layout)

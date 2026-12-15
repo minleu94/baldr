@@ -274,34 +274,57 @@ class BrokerFlowDashboardQueryService:
     ) -> BrokerFlowStockDetailSnapshot | None:
         """只從目前可見且完整的同股 snapshot 重用事件，否則交回唯讀查詢。"""
 
+        if dashboard_snapshot is None:
+            return None
         code = str(stock_code)
+        period = getattr(dashboard_snapshot, "period", None)
+        as_of_date = getattr(dashboard_snapshot, "as_of_date", None)
+        quality = getattr(dashboard_snapshot, "quality", None)
+        warnings = getattr(dashboard_snapshot, "warnings", None)
+        source_fingerprint = getattr(dashboard_snapshot, "source_fingerprint", None)
+        selected_trading_dates = getattr(
+            dashboard_snapshot, "selected_trading_dates", None
+        )
+        top_signals = getattr(dashboard_snapshot, "top_signals", None)
+        bottom_signals = getattr(dashboard_snapshot, "bottom_signals", None)
         if (
-            dashboard_snapshot.period != query.period
-            or dashboard_snapshot.as_of_date != query.requested_as_of_date
-            or dashboard_snapshot.quality != "observed"
-            or dashboard_snapshot.warnings
-            or not dashboard_snapshot.source_fingerprint
-            or not dashboard_snapshot.selected_trading_dates
+            period != query.period
+            or as_of_date != query.requested_as_of_date
+            or quality != "observed"
+            or warnings is None
+            or bool(warnings)
+            or not source_fingerprint
+            or not selected_trading_dates
+            or top_signals is None
+            or bottom_signals is None
         ):
             return None
 
         matching_signals = [
             signal
             for signal in (
-                *dashboard_snapshot.top_signals,
-                *dashboard_snapshot.bottom_signals,
+                *top_signals,
+                *bottom_signals,
             )
-            if signal.stock_code == code
+            if getattr(signal, "stock_code", None) == code
         ]
         if len(matching_signals) != 1:
             return None
 
-        events = tuple(matching_signals[0].aggregation.events)
+        aggregation = getattr(matching_signals[0], "aggregation", None)
+        raw_events = (
+            getattr(aggregation, "events", None) if aggregation is not None else None
+        )
+        if not raw_events:
+            return None
+        events = tuple(raw_events)
         selected_dates = {
             trading_day.isoformat()
-            for trading_day in dashboard_snapshot.selected_trading_dates
+            if isinstance(trading_day, date)
+            else str(trading_day)
+            for trading_day in selected_trading_dates
         }
-        if not events or any(
+        if any(
             event.stock_code != code or event.date not in selected_dates
             for event in events
         ):
@@ -309,13 +332,13 @@ class BrokerFlowDashboardQueryService:
 
         rows = self._aggregate_branches(events, group_by_branch=True)
         return BrokerFlowStockDetailSnapshot(
-            as_of_date=dashboard_snapshot.as_of_date,
+            as_of_date=as_of_date,
             period=query.period,
             stock_code=code,
             rows=rows,
-            quality=dashboard_snapshot.quality,
-            warnings=dashboard_snapshot.warnings,
-            source_fingerprint=dashboard_snapshot.source_fingerprint,
+            quality=quality,
+            warnings=tuple(warnings),
+            source_fingerprint=source_fingerprint,
             query_count=0,
         )
 

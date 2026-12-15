@@ -342,6 +342,34 @@ def _new_view() -> RecommendationView:
     )
 
 
+def test_batch_scope_matches_selected_rows_and_fallback_cap(monkeypatch) -> None:
+    _app()
+    view = _new_view()
+    try:
+        _attach_layout_fixture(view)
+        items = tuple(SimpleNamespace(stock_code=f"QA-{i:03d}") for i in range(1, 26))
+        view.current_execution = SimpleNamespace(items=items)
+        view.current_config = {"mode": "fixture"}
+        view.results_table.selectionModel().selectionChanged.connect(view._refresh_research_scope)
+        view.research_actions_toggle.setChecked(True)
+        assert "前 20 檔" in view.research_scope.text()
+        assert view.research_scope.toolTip().split("、") == [item.stock_code for item in items[:20]]
+        view.results_table.selectRow(4)
+        assert "已選 1 檔（QA-005）" in view.research_scope.text()
+        assert "逐日套用推薦設定" in view.research_scope.text()
+        requests = []
+        view.sendToBacktestRequested.connect(requests.append)
+        monkeypatch.setattr("ui_qt.views.recommendation_view.QMessageBox.information", lambda *_: None)
+        view._send_to_backtest()
+        assert requests[0]["stock_list"] == ["QA-005"]
+        view.results_table.clearSelection()
+        assert "前 20 檔" in view.research_scope.text()
+        view.research_actions_toggle.setChecked(False)
+        assert view.research_actions_widget.isHidden()
+    finally:
+        view.close()
+
+
 def test_empty_result_table_guides_first_action_and_tracks_row_changes() -> None:
     _app()
     view = _new_view()

@@ -1205,7 +1205,7 @@ def test_workbench_status_tones_use_quality_tokens_without_changing_attention() 
     assert active_model["fg"] == MIDNIGHT_ANALYST.status_info
     assert degraded["fg"] == MIDNIGHT_ANALYST.status_warning
     assert blocked["fg"] == MIDNIGHT_ANALYST.status_error
-    assert unknown["fg"] == "#94a3b8"
+    assert unknown["fg"] == MIDNIGHT_ANALYST.text_muted
     assert observed["fg"] != MIDNIGHT_ANALYST.market_down
     assert blocked["fg"] != MIDNIGHT_ANALYST.market_up
     assert _is_attention_status("machine_candidate") is True

@@ -131,6 +131,8 @@ class _ChartBridge(QObject):
         if visible_range == self._last_emitted_visible_range:
             return
         self._last_emitted_visible_range = visible_range
+        if visible_range != ("", ""):
+            self._owner._preserved_visible_range = visible_range
         self._owner.visibleDateRangeChanged.emit(*visible_range)
 
 
@@ -322,7 +324,15 @@ class LightweightStockChartWidget(QWidget):
         self._page_loaded = False
         self._page_loading = False
         self._page_load_failed = False
+        self._pending_send = False
+        self._shutdown_started = False
         self._pending_visible_range: tuple[str, str] | None = None
+        self._preserved_visible_range: tuple[str, str] | None = None
+        self._last_scope_key: tuple[Any, ...] | None = None
+        self._profile = None
+        self._request_interceptor = None
+        self._page = None
+        self._web_channel = None
         self._setup_ui()
         if not self.is_available:
             QTimer.singleShot(
@@ -421,7 +431,6 @@ class LightweightStockChartWidget(QWidget):
         self._request_serial += 1
         self._failure_reason = ""
         serial = self._request_serial
-        self._pending_visible_range = None
         self._payload = payload
         self._visible_points = tuple(
             payload.price_points if visible_points is None else visible_points
@@ -430,6 +439,25 @@ class LightweightStockChartWidget(QWidget):
             payload.price_points if indicator_source_points is None
             else indicator_source_points
         )
+        first_pt = self._visible_points[0] if self._visible_points else None
+        last_pt = self._visible_points[-1] if self._visible_points else None
+        scope_key = (
+            payload.stock_code,
+            payload.cutoff_date,
+            payload.source_context,
+            len(self._visible_points),
+            first_pt.data_date if first_pt is not None else "",
+            last_pt.data_date if last_pt is not None else "",
+            last_pt.close_price if last_pt is not None else None,
+            len(payload.technical_lines),
+            len(payload.verified_markers),
+        )
+        same_scope = scope_key == self._last_scope_key
+        preserved_range = self._preserved_visible_range if same_scope else None
+        if not same_scope:
+            self._preserved_visible_range = None
+            self._pending_visible_range = None
+        self._last_scope_key = scope_key
         eligible_source_points = tuple(
             point for point in self._indicator_source_points
             if _valid_date(point.data_date, payload.cutoff_date)
@@ -461,11 +489,23 @@ class LightweightStockChartWidget(QWidget):
             if isinstance(row, dict) and isinstance(row.get("time"), str)
         )
         self._selected_index = -1
+        if (
+            same_scope
+            and preserved_range is not None
+            and preserved_range[0] in self._visible_dates
+            and preserved_range[1] in self._visible_dates
+        ):
+            self._pending_visible_range = preserved_range
+        else:
+            self._pending_visible_range = None
         if hasattr(self, "_chart_bridge"):
             self._chart_bridge._last_emitted_date = ""
-            self._chart_bridge._last_emitted_visible_range = None
+            if not same_scope:
+                self._chart_bridge._last_emitted_visible_range = None
             self._chart_bridge._pending_date = ""
             self._chart_bridge._timer.stop()
+        if self._shutdown_started:
+            return
         if self.web_view is None:
             self._set_status("互動圖表無法載入（未安裝 QtWebEngine）；價格資料未變更。")
             self._report_chart_failure("未安裝 QtWebEngine。", serial)
@@ -475,6 +515,11 @@ class LightweightStockChartWidget(QWidget):
             self._set_status("本機圖表 HTML 或 JS 資產缺少；請使用下方精確價格資料。")
             self._report_chart_failure("本機圖表 HTML 或 JavaScript 資產缺少。", serial)
             return
+        if not self.isVisible():
+            self._pending_send = True
+            self._set_status("本機互動圖表待顯示時載入；數值資料保持原始 DTO 精度。")
+            return
+        self._pending_send = False
         if not self._page_loaded:
             self._set_status("本機互動圖表載入中；數值資料保持原始 DTO 精度。")
             if not self._page_loading:
@@ -486,6 +531,73 @@ class LightweightStockChartWidget(QWidget):
             self._report_chart_failure("本機圖表 HTML 載入失敗。", serial)
             return
         self._send_data_to_page(serial)
+
+    def showEvent(self, event: Any) -> None:  # noqa: N802
+        super().showEvent(event)
+        if not self._pending_send or self._shutdown_started or self.web_view is None:
+            return
+        self._pending_send = False
+        if not self.is_available:
+            return
+        if not self._page_loaded:
+            self._set_status("本機互動圖表載入中；數值資料保持原始 DTO 精度。")
+            if not self._page_loading:
+                self._page_loading = True
+                self.web_view.load(QUrl.fromLocalFile(str(_HTML_PATH.resolve())))
+            return
+        if not self._page_load_failed:
+            self._send_data_to_page(self._request_serial)
+
+    def begin_shutdown(self) -> None:
+        """關閉或切換前停止 WebChannel timer、中斷載入並釋放 QWebEnginePage。"""
+        if self._shutdown_started:
+            return
+        self._shutdown_started = True
+        self._pending_send = False
+        self._request_serial += 1
+        if hasattr(self, "_chart_bridge"):
+            self._chart_bridge._timer.stop()
+            self._chart_bridge._pending_date = ""
+        if self._web_channel is not None and hasattr(self, "_chart_bridge"):
+            try:
+                self._web_channel.deregisterObject(self._chart_bridge)
+            except RuntimeError:
+                pass
+        web_view = self.web_view
+        self.web_view = None
+        if web_view is not None:
+            try:
+                web_view.loadFinished.disconnect(self._on_load_finished)
+            except (RuntimeError, TypeError):
+                pass
+            try:
+                web_view.stop()
+            except RuntimeError:
+                pass
+            web_view.deleteLater()
+        if self._page is not None:
+            try:
+                self._page.blockedExternalNavigation.disconnect(self._on_blocked_navigation)
+            except (RuntimeError, TypeError):
+                pass
+            try:
+                self._page.deleteLater()
+            except RuntimeError:
+                pass
+            self._page = None
+        if self._profile is not None:
+            try:
+                self._profile.setUrlRequestInterceptor(None)
+                self._profile.deleteLater()
+            except RuntimeError:
+                pass
+            self._profile = None
+        self._request_interceptor = None
+        self._web_channel = None
+
+    def closeEvent(self, event: Any) -> None:  # noqa: N802
+        self.begin_shutdown()
+        super().closeEvent(event)
 
     @property
     def display_mode(self) -> str:

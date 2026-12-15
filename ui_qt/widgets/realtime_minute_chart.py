@@ -7,7 +7,8 @@ import math
 from pathlib import Path
 from typing import Any
 
-from PySide6.QtCore import QUrl, Signal
+from PySide6.QtCore import Qt, QUrl, Signal
+from PySide6.QtGui import QColor
 from PySide6.QtWidgets import QButtonGroup, QHBoxLayout, QLabel, QPushButton, QVBoxLayout, QWidget
 
 from app_module.realtime_market import MinuteCandle, aggregate_candles
@@ -48,12 +49,19 @@ class RealtimeMinuteChart(QWidget):
         super().__init__(parent)
         self._ready = False
         self._failed = False
+        self._dirty = False
+        self._shutdown_started = False
         self._symbol = ""
         self._rows: tuple[MinuteCandle, ...] = ()
+        self._sent_rows: tuple[MinuteCandle, ...] = ()
+        self._sent_type = ""
         self._message = ""
         self._pending_reset = False
         self._interval = 1
         self._chart_type = "candlestick"
+        self._profile = None
+        self._interceptor = None
+        self._page = None
 
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
@@ -107,8 +115,29 @@ class RealtimeMinuteChart(QWidget):
         self.status.setStyleSheet(f"color: {MIDNIGHT_ANALYST.text_secondary}; font-size: 8.5pt;")
         toolbar.addWidget(self.status, 1)
         layout.addLayout(toolbar)
+        self._layout = layout
+        self._placeholder = QLabel("選取股票後，有當日成交資料時會在這裡顯示分時圖。", self)
+        self._placeholder.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self._placeholder.setWordWrap(True)
+        self._placeholder.setMinimumHeight(132)
+        self._placeholder.setMaximumHeight(180)
+        self._placeholder.setStyleSheet(
+            f"background: {MIDNIGHT_ANALYST.surface_1}; color: {MIDNIGHT_ANALYST.text_secondary}; "
+            f"border: 1px solid {MIDNIGHT_ANALYST.border_subtle}; border-radius: 6px; padding: 12px;"
+        )
+        layout.addWidget(self._placeholder, 1)
 
         self.web_view = None
+        if not HAS_QTWEBENGINE or not _HTML.is_file():
+            self._failed = True
+            self.status.setText("互動圖表無法使用，報價仍可查看。")
+            self._placeholder.setText(self.status.text())
+            return
+
+    def _ensure_web_view(self) -> None:
+        """首次實際顯示時才建立 QWebEngineView，避免隱藏分頁預先佔用渲染行程。"""
+        if self._shutdown_started or self._failed or self.web_view is not None:
+            return
         if not HAS_QTWEBENGINE or not _HTML.is_file():
             self._failed = True
             self.status.setText("互動圖表無法使用，報價仍可查看。")
@@ -118,12 +147,56 @@ class RealtimeMinuteChart(QWidget):
         self._profile.setUrlRequestInterceptor(self._interceptor)
         self.web_view = QWebEngineView(self)
         self._page = _MinuteChartPage(self._profile, self)
+        self._page.setBackgroundColor(QColor(MIDNIGHT_ANALYST.surface_1))
         self.web_view.setPage(self._page)
-        self.web_view.setMinimumHeight(280)
+        self.web_view.setMinimumHeight(220)
         self.web_view.setAccessibleName("富邦分鐘 K 線與成交量圖")
         self.web_view.loadFinished.connect(self._loaded)
-        layout.addWidget(self.web_view, 1)
+        self._layout.addWidget(self.web_view, 1)
         self.web_view.setUrl(QUrl.fromLocalFile(str(_HTML)))
+
+    def showEvent(self, event: Any) -> None:  # noqa: N802
+        super().showEvent(event)
+        if self._dirty or self._rows:
+            self._send()
+
+    def begin_shutdown(self) -> None:
+        """關閉或離開視圖前停止 WebEngine 頁面與釋放資源。"""
+        if self._shutdown_started:
+            return
+        self._shutdown_started = True
+        self._ready = False
+        self._dirty = False
+        web_view = self.web_view
+        self.web_view = None
+        if web_view is not None:
+            try:
+                web_view.loadFinished.disconnect(self._loaded)
+            except (RuntimeError, TypeError):
+                pass
+            try:
+                web_view.stop()
+            except RuntimeError:
+                pass
+            web_view.deleteLater()
+        if self._page is not None:
+            try:
+                self._page.deleteLater()
+            except RuntimeError:
+                pass
+            self._page = None
+        if self._profile is not None:
+            try:
+                self._profile.setUrlRequestInterceptor(None)
+                self._profile.deleteLater()
+            except RuntimeError:
+                pass
+            self._profile = None
+        self._interceptor = None
+
+    def closeEvent(self, event: Any) -> None:  # noqa: N802
+        self.begin_shutdown()
+        super().closeEvent(event)
 
     def set_interval(self, minutes: int) -> None:
         if type(minutes) is not int or minutes not in self._interval_buttons:
@@ -163,31 +236,71 @@ class RealtimeMinuteChart(QWidget):
         self._refresh_status()
         self._send()
 
+    def _show_chart_failure(self, reason: str) -> None:
+        self._failed = True
+        if self.web_view is not None:
+            self.web_view.hide()
+        self.status.setText("互動圖表載入失敗，五檔與報價仍可查看。")
+        self._placeholder.setText(reason)
+        self._placeholder.show()
+        self.failed.emit(reason)
+
     def _loaded(self, success: bool) -> None:
+        if self._shutdown_started:
+            return
         if not success or self.web_view is None:
-            self._failed = True
-            self.status.setText("互動圖表載入失敗，五檔與報價仍可查看。")
-            self.failed.emit("圖表頁面載入失敗")
+            self._show_chart_failure("圖表頁面載入失敗")
             return
         self.web_view.page().runJavaScript(
             "document.documentElement.dataset.state || 'failed'", self._confirm_ready,
         )
 
     def _confirm_ready(self, state: object) -> None:
+        if self._shutdown_started:
+            return
         self._ready = state == "ready"
+        self._sent_rows = ()
         if not self._ready:
-            self._failed = True
-            self.status.setText("互動圖表載入失敗，五檔與報價仍可查看。")
-            self.failed.emit("圖表函式庫載入失敗")
+            self._show_chart_failure("圖表函式庫載入失敗")
             return
         self._send()
 
     def _send(self) -> None:
-        if not self._ready or self.web_view is None:
+        if self._shutdown_started or self._failed:
             return
+        if not self.isVisible():
+            self._dirty = True
+            return
+        if not self._rows:
+            self._sent_rows = ()
+            if self.web_view is not None:
+                self.web_view.hide()
+            self._placeholder.show()
+            self._dirty = False
+            return
+        self._placeholder.hide()
+        self._ensure_web_view()
+        if self.web_view is not None:
+            self.web_view.show()
+        if not self._ready or self.web_view is None:
+            self._dirty = True
+            return
+        self._dirty = False
         source_rows = aggregate_candles(self._rows, self._interval)
+        # 只在已傳送的歷史完全相符時更新尾端。回補、換股與量值消失須全量重設。
+        prior = self._sent_rows
+        incremental = False
+        if prior and not self._pending_reset and self._sent_type == self._chart_type:
+            if prior == source_rows:
+                return
+            last = source_rows[-1]
+            incremental = (
+                (last.time > prior[-1].time and prior == source_rows[:-1])
+                or (last.time == prior[-1].time and prior[:-1] == source_rows[:-1]
+                    and (last.volume is not None or prior[-1].volume is None))
+            )
         rows = []
-        for row in source_rows:
+        for row in (source_rows[-1:] if incremental else source_rows):
             prices = [float(value) for value in (row.open, row.high, row.low, row.close)]
             if not all(math.isfinite(value) for value in prices):
                 self.status.setText("部分分鐘 K 數值無法顯示，請以報價核對。")
@@ -195,6 +308,12 @@ class RealtimeMinuteChart(QWidget):
             rows.append({"time": row.time, "open": prices[0], "high": prices[1],
                          "low": prices[2], "close": prices[3], "volume": row.volume})
         payload = json.dumps(rows, allow_nan=False, separators=(",", ":"))
+        self._sent_type = self._chart_type
+        self._sent_rows = source_rows if len(rows) == (1 if incremental else len(source_rows)) else ()
+        if incremental:
+            if rows:
+                self.web_view.page().runJavaScript(f"window.baldrMinuteTail({payload}[0])")
+            return
         reset = "true" if self._pending_reset else "false"
         self._pending_reset = False
         chart_type = json.dumps(self._chart_type)

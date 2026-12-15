@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 from pathlib import Path
 from PySide6.QtGui import QKeySequence, QShortcut
 from PySide6.QtWidgets import QHBoxLayout, QLabel, QMenu, QPushButton, QSizePolicy, QVBoxLayout, QWidget
@@ -11,9 +12,17 @@ from ui_qt.main_window_coordinator import (
     LEGACY_DEFAULT_ROUTES, ROUTE_BY_ID, routes_for_group,
 )
 from ui_qt.widgets.global_search_bar import GlobalSearchBar
+from ui_qt.widgets.page_finder import PageFinder, GUIDES
 from ui_qt.widgets.workspace_subnav import WorkspaceSubnav
 from app_module.stock_search_directory import StockSearchEntry, read_stock_search_directory
+from ui_qt import perf_trace
 from ui_qt.workers.task_worker import TaskWorker
+
+
+def _is_legacy_dispatch_enabled() -> bool:
+    """回退開關：設 BALDR_SHELL_LEGACY_DISPATCH=1 時切回先切工作區、後切區段的舊流程。"""
+    raw = str(os.environ.get("BALDR_SHELL_LEGACY_DISPATCH", "")).strip().lower()
+    return raw in {"1", "true", "yes", "on"}
 
 
 class ProductShell(QWidget):
@@ -28,17 +37,25 @@ class ProductShell(QWidget):
         self._detail_origin: str | None = None
         self._timeline_legacy_open = False
         self._timeline_return_focus = None
+        self._preselect_section_before_workspace_switch = not _is_legacy_dispatch_enabled()
         self._global_search_expanded = False
         self._theme_auto_requested = False
         self._stock_directory_entries: tuple[StockSearchEntry, ...] = ()
         self._stock_directory_worker: TaskWorker | None = None
         self.setObjectName("baldrProductShell")
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(8, 2, 8, 2)
-        layout.setSpacing(2)
+        layout.setContentsMargins(12, 6, 12, 4)
+        layout.setSpacing(5)
         self.search = GlobalSearchBar(self)
         self.search.searchRequested.connect(self.search_query)
-        layout.addWidget(self.search)
+        self.finder = PageFinder(self)
+        related = getattr(host.left_navigation, "relatedRequested", None)
+        if related is not None:
+            related.connect(self.activate_route)
+        self.tools = QHBoxLayout()
+        self.tools.addWidget(self.search, 1)
+        self.tools.addWidget(self.finder)
+        layout.addLayout(self.tools)
         self.breadcrumb_row = QWidget(self)
         self.breadcrumb_row.setObjectName("productDetailBreadcrumb")
         self.breadcrumb_row.setMaximumHeight(30)
@@ -203,8 +220,14 @@ class ProductShell(QWidget):
                     self._last_routes[ROUTE_BY_ID["lookup"].group] = "lookup"
                     self._detail_origin = "lookup"
                     self._global_search_expanded = False
-                    self.host._select_main_workspace("stock_research", preserve_view_state=True)
-                    self._refresh_navigation()
+                    intent_id = perf_trace.begin_intent(self.route_id, "lookup_resume", preserve_view_state=True)
+                    try:
+                        self.host._select_main_workspace("stock_research", preserve_view_state=True)
+                        perf_trace.mark("workspace_switched", intent_id=intent_id)
+                        self._refresh_navigation()
+                        perf_trace.mark("navigation_refreshed", intent_id=intent_id)
+                    finally:
+                        perf_trace.end_intent(intent_id)
                     return
                 blocked = getattr(workspace, "general_lookup_blocked", workspace.is_busy)
                 if not blocked():
@@ -234,20 +257,56 @@ class ProductShell(QWidget):
         self.host._timeline_detail_entry = None
         self.host._historical_research_return = None
         self._activating = True
+        previous_route = self.route_id
+        intent_id = perf_trace.begin_intent(
+            previous_route,
+            canonical_route_id,
+            preserve_view_state=preserve_view_state,
+        )
         try:
             self.route_id = canonical_route_id
             self._last_routes[route.group] = canonical_route_id
             self._detail_origin = None
             self._global_search_expanded = False
-            if preserve_view_state:
+            perf_trace.mark("route_resolved", intent_id=intent_id, tag=route.workspace)
+            # Resolve the hidden row before showing a large destination workspace.
+            prepared_nav = self.subnav.isHidden() and route.group != "workbench"
+            if prepared_nav:
+                self._sync_subnav(route.group)
+            should_select_section = (
+                not preserve_view_state or canonical_route_id in {"backtests", "performance"}
+            )
+            section_prepared = False
+            if self._preselect_section_before_workspace_switch and should_select_section:
+                try:
+                    prepared = self.host._select_main_workspace(
+                        route.workspace,
+                        preserve_view_state=preserve_view_state,
+                        target_route_id=canonical_route_id,
+                    )
+                    section_prepared = bool(prepared)
+                except TypeError:
+                    if preserve_view_state:
+                        self.host._select_main_workspace(route.workspace, preserve_view_state=True)
+                    else:
+                        self.host._select_main_workspace(route.workspace)
+            elif preserve_view_state:
                 self.host._select_main_workspace(route.workspace, preserve_view_state=True)
             else:
                 self.host._select_main_workspace(route.workspace)
-            if not preserve_view_state or canonical_route_id in {"backtests", "performance"}:
-                self._select_existing_section(canonical_route_id)
-            self._refresh_navigation()
+            perf_trace.mark("workspace_switched", intent_id=intent_id)
+            if should_select_section:
+                if section_prepared:
+                    if canonical_route_id == "themes":
+                        self._maybe_load_theme_catalog()
+                else:
+                    self._select_existing_section(canonical_route_id)
+            perf_trace.mark("section_selected", intent_id=intent_id)
+            self._refresh_navigation(subnav_prepared=prepared_nav)
+            perf_trace.mark("navigation_refreshed", intent_id=intent_id)
         finally:
             self._activating = False
+            perf_trace.end_intent(intent_id)
         if returning_timeline:
             focus = self._timeline_return_focus or self.host.research_timeline_view.entries_table
             focus.setFocus()
@@ -288,14 +347,25 @@ class ProductShell(QWidget):
         panel = getattr(self.host, "personal_h20_research_panel", None)
         return panel if panel is not None else getattr(self.host, "personal_h20_research_widget", None)
 
-    def _refresh_navigation(self) -> None:
+    def _sync_subnav(self, group: str) -> None:
+        self.subnav.set_routes(tuple((r.route_id, r.label) for r in routes_for_group(group)))
+        self.subnav.set_current_route(self.route_id)
+        self.subnav.setVisible(self._detail_origin is None and group not in {"workbench", "realtime"})
+
+    def _refresh_navigation(self, *, subnav_prepared: bool = False) -> None:
         route = ROUTE_BY_ID[self.route_id]
         in_detail = self._detail_origin is not None
         self.host.left_navigation.set_current_key(route.group)
-        self.subnav.set_routes(tuple((r.route_id, r.label) for r in routes_for_group(route.group)))
-        self.subnav.set_current_route(self.route_id)
-        self.subnav.setVisible(self._detail_origin is None and route.group != "workbench")
+        if not subnav_prepared or self.subnav.current_route != self.route_id:
+            self._sync_subnav(route.group)
         self.search.setVisible(not in_detail or self._global_search_expanded)
+        guide, first, second = GUIDES["research" if in_detail else self.route_id]
+        self.finder.setToolTip(guide)
+        describe = getattr(self.host.left_navigation, "describe_route", None)
+        if callable(describe):
+            describe("個股研究" if in_detail else route.label, guide,
+                     tuple((key, ROUTE_BY_ID[key].label) for key in (first, second)))
+        self.finder.setVisible(not in_detail or self._global_search_expanded)
         timeline_legacy = self._timeline_legacy_open and not in_detail
         self.breadcrumb_row.setVisible(in_detail or timeline_legacy)
         self.global_search_button.setVisible(in_detail and not self._global_search_expanded)

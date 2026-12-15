@@ -20,7 +20,7 @@ from PySide6.QtWidgets import (
     QButtonGroup,
     QCheckBox,
     QFrame,
-    QGridLayout,
+    QBoxLayout, QGridLayout,
     QHBoxLayout,
     QLabel,
     QPushButton,
@@ -3132,7 +3132,7 @@ class FlowsDeepDashboardWidget(QWidget):
         root.setSpacing(10)
 
         # 頂部 4 張 KPI 卡
-        kpi_row = QHBoxLayout()
+        kpi_row = self._flow_kpis = QGridLayout()
         kpi_row.setSpacing(8)
 
         # KPI 1: 外資近 5 / 近 20 日
@@ -3153,7 +3153,6 @@ class FlowsDeepDashboardWidget(QWidget):
         v1.setTextFormat(Qt.TextFormat.RichText)
         v1.setStyleSheet("font-size: 12pt; font-weight: 700; border: none;")
         l1.addWidget(v1)
-        kpi_row.addWidget(c1, 1)
 
         # KPI 2: 投信連買／連賣天數
         c2 = _card_frame("flowsKpiTrust", self)
@@ -3184,7 +3183,6 @@ class FlowsDeepDashboardWidget(QWidget):
             v2 = QLabel("未提供", c2)
             v2.setStyleSheet(f"color: {MIDNIGHT_ANALYST.text_muted}; font-size: 12pt; font-weight: 700; border: none;")
         l2.addWidget(v2)
-        kpi_row.addWidget(c2, 1)
 
         # KPI 3: 融資／融券與券資比
         c3 = _card_frame("flowsKpiMargin", self)
@@ -3212,7 +3210,6 @@ class FlowsDeepDashboardWidget(QWidget):
             v3 = QLabel("未提供", c3)
             v3.setStyleSheet(f"color: {MIDNIGHT_ANALYST.text_muted}; font-size: 12pt; font-weight: 700; border: none;")
             l3.addWidget(v3)
-        kpi_row.addWidget(c3, 1)
 
         # KPI 4: 大戶持股比（週）
         c4 = _card_frame("flowsKpiTdcc", self)
@@ -3239,11 +3236,11 @@ class FlowsDeepDashboardWidget(QWidget):
                 l4.addWidget(_muted("未知", c4))
         else:
             l4.addWidget(_muted("未提供", c4))
-        kpi_row.addWidget(c4, 1)
+        self._flow_cards = (c1, c2, c3, c4)
         root.addLayout(kpi_row)
 
         # 中段：左 65% 三列共用時間軸圖 + 右 35% 集保雙線圖 & 主力分點前 5
-        mid = QHBoxLayout()
+        mid = self._flow_charts = QHBoxLayout()
         mid.setSpacing(8)
 
         sync_card = _card_frame("flowsSyncChartCard", self)
@@ -3487,9 +3484,9 @@ class FlowsDeepDashboardWidget(QWidget):
         ev_title.setStyleSheet(f"color: {MIDNIGHT_ANALYST.text_primary}; font-size: 10pt; font-weight: 700; border: none;")
         ev_layout.addWidget(ev_title)
         if events:
-            tl_row = QHBoxLayout()
+            tl_row = QGridLayout()
             tl_row.setSpacing(10)
-            for ev in events[:6]:
+            for index, ev in enumerate(events[:6]):
                 raw_type = str(getattr(ev, "event_type", "") or "").strip()
                 cn_label = _EVENT_TYPE_LABELS.get(raw_type, raw_type or "事件")
                 ev_date = str(getattr(ev, "event_date", "") or getattr(ev, "decision_date", "") or "日期未標")
@@ -3499,9 +3496,32 @@ class FlowsDeepDashboardWidget(QWidget):
                     f"background-color: {MIDNIGHT_ANALYST.surface_1}; color: {MIDNIGHT_ANALYST.text_primary};"
                     f" border: 1px solid {MIDNIGHT_ANALYST.border_subtle}; border-radius: 6px; padding: 4px 8px; font-size: 10px;"
                 )
-                tl_row.addWidget(chip)
-            tl_row.addStretch(1)
+                chip.setWordWrap(True)
+                tl_row.addWidget(chip, index // 3, index % 3)
             ev_layout.addLayout(tl_row)
         else:
             ev_layout.addWidget(_muted("目前沒有此股的事件證據紀錄。", ev_card, 11))
         root.addWidget(ev_card)
+        self._flow_compact: bool | None = None
+        self._arrange_flows(self.width())
+
+    def resizeEvent(self, event: QResizeEvent) -> None:  # noqa: N802
+        super().resizeEvent(event)
+        self._arrange_flows(event.size().width())
+
+    def _arrange_flows(self, width: int) -> None:
+        # 依報告可用寬度重排，保留圖表期間、選取及已載入資料。
+        compact = width < 850
+        if compact == self._flow_compact:
+            return
+        self._flow_compact = compact
+        columns = 2 if compact else 4
+        for index, card in enumerate(self._flow_cards):
+            self._flow_kpis.removeWidget(card)
+            self._flow_kpis.addWidget(card, index // columns, index % columns)
+            self._flow_kpis.setColumnStretch(index, int(index < columns))
+        self._flow_charts.setDirection(
+            QBoxLayout.Direction.TopToBottom if compact else QBoxLayout.Direction.LeftToRight
+        )
+        self._flow_charts.setStretch(0, 0 if compact else 13)
+        self._flow_charts.setStretch(1, 0 if compact else 7)

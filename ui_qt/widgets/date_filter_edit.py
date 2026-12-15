@@ -3,6 +3,7 @@ from __future__ import annotations
 from PySide6.QtCore import QDate, Qt
 from PySide6.QtWidgets import QCalendarWidget, QDateEdit, QFrame, QVBoxLayout
 
+from ui_qt.theme import MIDNIGHT_ANALYST
 from ui_qt.utils.date_format import taipei_qdate
 
 
@@ -75,19 +76,38 @@ class ControlledCalendarDateEdit(QDateEdit):
         popup.close()
 
     def _calendar_popup_stylesheet(self) -> str:
-        return """
-            QCalendarWidget QToolButton {
+        return f"""
+            QCalendarWidget {{
+                background: {MIDNIGHT_ANALYST.surface_1};
+                color: {MIDNIGHT_ANALYST.text_primary};
+                border: 1px solid {MIDNIGHT_ANALYST.border};
+            }}
+            QCalendarWidget QWidget#qt_calendar_navigationbar {{
+                background: {MIDNIGHT_ANALYST.surface_2};
+                border-bottom: 1px solid {MIDNIGHT_ANALYST.border};
+            }}
+            QCalendarWidget QToolButton {{
+                background: {MIDNIGHT_ANALYST.surface_2};
+                color: {MIDNIGHT_ANALYST.text_primary};
+                border: 1px solid {MIDNIGHT_ANALYST.border};
+                border-radius: {MIDNIGHT_ANALYST.radius_sm}px;
                 min-width: 44px;
                 min-height: 24px;
                 padding: 2px 6px;
-            }
-            QCalendarWidget QAbstractItemView {
+            }}
+            QCalendarWidget QToolButton:hover {{
+                background: {MIDNIGHT_ANALYST.surface_3};
+                border-color: {MIDNIGHT_ANALYST.accent};
+            }}
+            QCalendarWidget QAbstractItemView {{
+                background: {MIDNIGHT_ANALYST.surface_1};
+                color: {MIDNIGHT_ANALYST.text_primary};
                 font-size: 12px;
                 min-width: 300px;
                 min-height: 210px;
-                selection-background-color: #2563eb;
-                selection-color: white;
-            }
+                selection-background-color: {MIDNIGHT_ANALYST.table_selected};
+                selection-color: {MIDNIGHT_ANALYST.text_primary};
+            }}
         """
 
 
@@ -111,6 +131,7 @@ class OptionalDateFilterEdit(ControlledCalendarDateEdit):
         self.setSpecialValueText("未設定")
         self.setDate(NULL_FILTER_DATE)
         self.setMinimumWidth(122)
+        self.setMinimumHeight(MIDNIGHT_ANALYST.control_height)
 
     def textFromDate(self, date: QDate) -> str:
         if date == NULL_FILTER_DATE:

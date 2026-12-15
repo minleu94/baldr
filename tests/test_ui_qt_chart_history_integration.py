@@ -54,6 +54,9 @@ def test_chart_history_worker_uses_same_extended_rows_for_chart_and_table(tmp_pa
     monkeypatch.setattr(report_module, "StockChartHistoryReadService", Reader)
     view = _view(report, tmp_path / "market.sqlite")
     view._render_price(report)
+    # 短週期沿用原報告，使用者切至 ALL 後才需載入延伸歷史。
+    assert view._chart_history_projection is None
+    view.findChild(QPushButton, "stockResearchPriceWindow_ALL").click()
     _wait(lambda: view._chart_history_projection is not None and not view.is_busy())
     table = view.findChild(QTableView, "stockResearchPriceHistoryTable")
     assert table is not None and table.model().rowCount() == len(history.points)
@@ -176,6 +179,8 @@ def test_expanded_chart_displays_same_data_and_closes_on_context_change(tmp_path
     view._chart_history_request_id = view._request_id
     view.resize(1280, 800)
     view.show()
+    # The interactive renderer starts only when its price tab is visible.
+    view.tabs.setCurrentIndex(1)
     view._render_price(report)
     _wait(lambda: view._chart_widget is not None and "已載入" in view._chart_widget.status_label.text())
     button = view.findChild(QPushButton, "stockResearchExpandInteractiveChart")

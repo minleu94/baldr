@@ -23,6 +23,7 @@ from PySide6.QtWidgets import (
     QStyleOptionViewItem,
     QStyledItemDelegate,
     QTableView,
+    QSplitter,
     QVBoxLayout,
     QWidget,
 )
@@ -289,6 +290,7 @@ class _StrategyTrackCardButton(QPushButton):
 
 class DailyRecommendationList(QWidget):
     openResultRequested = Signal(str)
+    stockResearchRequested = Signal(str)
 
     def __init__(
         self,
@@ -303,6 +305,7 @@ class DailyRecommendationList(QWidget):
         self._worker: TaskWorker | None = None
         self._cards_worker: TaskWorker | None = None
         self._result_id = ""
+        self._restore_preview_identity: tuple[str, str] | None = None
         self._proxy_model: QSortFilterProxyModel | None = None
         self._source_notice = ""
         self._active_card_id = "short_daily"
@@ -449,13 +452,33 @@ class DailyRecommendationList(QWidget):
         self.table.setItemDelegateForColumn(4, _ReasonPillsDelegate(self.table))
         self.table.hide()
         self.table.doubleClicked.connect(self._open_result)
-        layout.addWidget(self.table, 1)
+        # 保留原名單與結果入口，同頁預覽目前行情供進一步研究。
+        self.result_splitter = QSplitter(Qt.Orientation.Horizontal, self)
+        self.result_splitter.setObjectName("dailyRecommendationResultSplit")
+        self.result_splitter.setChildrenCollapsible(False)
+        self.result_splitter.addWidget(self.table)
+        from ui_qt.widgets.research_digest import StockPreview
+
+        self.stock_preview = StockPreview(None, self.result_splitter)
+        self.stock_preview.setObjectName("dailyRecommendationCurrentPreview")
+        self.stock_preview.researchRequested.connect(self.stockResearchRequested.emit)
+        self.stock_preview.hide()
+        self._preview_code = ""
+        self.result_splitter.addWidget(self.stock_preview)
+        self.result_splitter.setStretchFactor(0, 3)
+        self.result_splitter.setStretchFactor(1, 2)
+        self.result_splitter.hide()
+        layout.addWidget(self.result_splitter, 1)
 
         # 空狀態面板
         self._empty_panel = EmptyStatePanel("目前沒有可顯示的名單", "請等待每日排程完成，或點選上方「重新讀取」。")
+        self._empty_panel.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Maximum)
+        if self._empty_panel.layout() is not None:
+            self._empty_panel.layout().setContentsMargins(16, 12, 16, 12)
+            self._empty_panel.layout().setSpacing(6)
         self._empty_panel.hide()
-        layout.addWidget(self._empty_panel)
-        layout.addStretch()
+        # 有結果時讓清單獨占剩餘高度，只有空狀態才在頂端對齊。
+        layout.addWidget(self._empty_panel, 1, Qt.AlignmentFlag.AlignTop)
 
         self._apply_banner_tone("info")
 
@@ -480,10 +503,17 @@ class DailyRecommendationList(QWidget):
     @Slot()
     def reload(self) -> None:
         if self._worker is None:
+            self._restore_preview_identity = (
+                (self._result_id, self._preview_code)
+                if self._active_card_id == "short_daily" and self._result_id and self._preview_code
+                else None
+            )
             self._result_id = ""
             self._short_rows = []
             if self._active_card_id == "short_daily":
                 self.table.hide()
+                self._clear_stock_preview()
+                self.result_splitter.hide()
                 self._toolbar.hide()
                 self._empty_panel.hide()
                 self.open_result_button.hide()
@@ -540,6 +570,16 @@ class DailyRecommendationList(QWidget):
             proxy.setFilterFixedString(self._filter_input.text().strip())
         self._proxy_model = proxy
         self.table.setModel(proxy)
+        self._clear_stock_preview()
+        self.table.selectionModel().currentChanged.connect(self._preview_selection_changed)
+        restore = self._restore_preview_identity
+        self._restore_preview_identity = None
+        if restore is not None and restore[0] == self._result_id:
+            for row in range(proxy.rowCount()):
+                index = proxy.index(row, 0)
+                if str(index.data() or "").strip() == restore[1]:
+                    self.table.setCurrentIndex(index)
+                    break
         if previous is not None:
             previous.deleteLater()
         header = self.table.horizontalHeader()
@@ -559,9 +599,12 @@ class DailyRecommendationList(QWidget):
                 self._populate_table_rows(self._short_rows)
                 self._empty_panel.hide()
                 self.table.show()
+                self.result_splitter.show()
             else:
                 self._toolbar.setVisible(bool(self._result_id))
                 self.table.hide()
+                self._clear_stock_preview()
+                self.result_splitter.hide()
                 self._empty_panel.title_label.setText(self._short_empty_title)
                 self._empty_panel.body_label.setText(self._short_empty_body)
                 self._empty_panel.show()
@@ -573,6 +616,8 @@ class DailyRecommendationList(QWidget):
             self._list_title.setText("中長線研究候選（讀取中或資料庫未就緒）")
             self._toolbar.show()
             self.table.hide()
+            self._clear_stock_preview()
+            self.result_splitter.hide()
             self._empty_panel.title_label.setText("尚未取得中長線策略圖卡候選")
             self._empty_panel.body_label.setText("請確認本機行情與基本面資料庫就緒，或稍後按「重新讀取」。")
             self._empty_panel.show()
@@ -595,8 +640,11 @@ class DailyRecommendationList(QWidget):
             self._populate_table_rows(rows)
             self._empty_panel.hide()
             self.table.show()
+            self.result_splitter.show()
         else:
             self.table.hide()
+            self._clear_stock_preview()
+            self.result_splitter.hide()
             self._empty_panel.title_label.setText("目前沒有符合的中長線候選")
             self._empty_panel.body_label.setText("母體資料不足或條件篩除後為 0 檔，請改用「自訂篩選」調整條件。")
             self._empty_panel.show()
@@ -656,6 +704,31 @@ class DailyRecommendationList(QWidget):
     def _apply_filter(self, text: str) -> None:
         if self._proxy_model is not None:
             self._proxy_model.setFilterFixedString(text.strip())
+            current = self.table.currentIndex()
+            if not current.isValid():
+                self._clear_stock_preview()
+
+    def _clear_stock_preview(self) -> None:
+        self._preview_code = ""
+        self.stock_preview.set_stock("")
+        self.stock_preview.hide()
+
+    def _preview_selection_changed(self, current, _previous) -> None:
+        code = str(current.sibling(current.row(), 0).data() or "").strip() if current.isValid() else ""
+        if not code or not code.isascii() or not code.isalnum() or not 4 <= len(code) <= 10:
+            self._clear_stock_preview()
+            return
+        if code != self._preview_code:
+            self._preview_code = code
+            self.stock_preview.set_stock(code)
+        self.stock_preview.show()
+
+    def resizeEvent(self, event) -> None:
+        super().resizeEvent(event)
+        if hasattr(self, "result_splitter"):
+            self.result_splitter.setOrientation(
+                Qt.Orientation.Vertical if self.width() < 850 else Qt.Orientation.Horizontal
+            )
 
     @Slot(object)
     def _apply_result(self, result: DailyScheduledRecommendation) -> None:
@@ -752,6 +825,8 @@ class DailyRecommendationList(QWidget):
 
     @Slot(str)
     def _show_error(self, message: str) -> None:
+        self._clear_stock_preview()
+        self.result_splitter.hide()
         self._status_badge.setText("讀取失敗")
         self._status_badge.set_quality("blocked")
         self._apply_banner_tone("error")

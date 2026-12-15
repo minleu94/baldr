@@ -50,6 +50,7 @@ def resolve_workspace_key(key_or_label: str) -> str:
 # 舊工作區識別保留給既有 callback；V2 僅統一使用者可見的導覽。
 PRIMARY_NAVIGATION = (
     WorkspaceDefinition("workbench", "今日總覽", "command"),
+    WorkspaceDefinition("realtime", "即時看盤", "radar"),
     WorkspaceDefinition("explore", "探索與研究", "radar"),
     WorkspaceDefinition("investment", "我的投資", "briefcase"),
     WorkspaceDefinition("laboratory", "策略實驗室", "replay"),
@@ -68,7 +69,7 @@ class ProductRoute:
 PRODUCT_ROUTES = (
     ProductRoute("overview", "workbench", "今日總覽", "workbench"),
     ProductRoute("market", "explore", "市場分析", "market_explore"),
-    ProductRoute("realtime", "explore", "即時看盤", "realtime_market"),
+    ProductRoute("realtime", "realtime", "即時看盤", "realtime_market"),
     ProductRoute("themes", "explore", "產業與題材", "market_explore"),
     ProductRoute("screener", "explore", "綜合選股", "recommendation"),
     ProductRoute("lookup", "explore", "個股查詢", "stock_lookup"),

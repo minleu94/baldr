@@ -9,7 +9,7 @@ from decimal import Decimal, InvalidOperation
 
 import pandas as pd
 from PySide6.QtCore import QPoint, QRectF, QSize, QSignalBlocker, Qt, QTimer, Signal
-from PySide6.QtGui import QColor, QFont, QPainter, QPainterPath, QPen, QTextOption
+from PySide6.QtGui import QColor, QFont, QPainter, QPainterPath, QPen, QPixmap, QTextOption
 from PySide6.QtWidgets import (
     QBoxLayout,
     QComboBox,
@@ -154,6 +154,9 @@ class _NormalizedEquityChart(QWidget):
         self._series: tuple[tuple[str, str, tuple[int, ...]], ...] = ()
         self._active_index = 0
         self.lookup_text = ""
+        self._static_pixmap: QPixmap | None = None
+        self._static_cache_key: tuple[object, ...] | None = None
+        self._cache_generation = 0
         self.setObjectName("normalizedEquityChart")
         self.setAccessibleName("可比策略同起點正規化淨值圖")
         self.setAccessibleDescription(
@@ -201,11 +204,28 @@ class _NormalizedEquityChart(QWidget):
         self.update()
         return True
 
+    def _invalidate_static_cache(self) -> None:
+        self._cache_generation += 1
+        self._static_pixmap = None
+        self._static_cache_key = None
+
+    def clear_render_cache(self) -> None:
+        self._invalidate_static_cache()
+
+    def resizeEvent(self, event) -> None:  # noqa: N802
+        self._invalidate_static_cache()
+        super().resizeEvent(event)
+
+    def closeEvent(self, event) -> None:  # noqa: N802
+        self.clear_render_cache()
+        super().closeEvent(event)
+
     def clear(self) -> None:
         self._dates = ()
         self._series = ()
         self._active_index = 0
         self.lookup_text = ""
+        self._invalidate_static_cache()
         self.setToolTip("")
         self.hide()
         self.update()
@@ -267,8 +287,37 @@ class _NormalizedEquityChart(QWidget):
     def paintEvent(self, _event) -> None:  # noqa: N802 - Qt callback name.
         if not self._dates or not self._series:
             return
+        w = max(1, self.width())
+        h = max(1, self.height())
+        dpr = max(1.0, float(self.devicePixelRatioF() or 1.0))
+        cache_key = (self._cache_generation, self._dates, self._series, w, h, dpr)
+        if self._static_pixmap is None or self._static_cache_key != cache_key:
+            pm = QPixmap(max(1, round(w * dpr)), max(1, round(h * dpr)))
+            pm.setDevicePixelRatio(dpr)
+            pm.fill(Qt.GlobalColor.transparent)
+            sp = QPainter(pm)
+            try:
+                sp.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+                self._paint_static_layer(sp)
+            finally:
+                if sp.isActive():
+                    sp.end()
+            self._static_pixmap = pm
+            self._static_cache_key = cache_key
+
         painter = QPainter(self)
-        painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        try:
+            painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+            painter.drawPixmap(0, 0, self._static_pixmap)
+            area = self._chart_area()
+            marker_x = area.left() + area.width() * self._active_index / max(1, len(self._dates) - 1)
+            painter.setPen(QPen(QColor(MIDNIGHT_ANALYST.text_secondary), 1, Qt.PenStyle.DashLine))
+            painter.drawLine(int(marker_x), int(area.top()), int(marker_x), int(area.bottom()))
+        finally:
+            if painter.isActive():
+                painter.end()
+
+    def _paint_static_layer(self, painter: QPainter) -> None:
         area = self._chart_area()
         all_values = [value for _, _, values in self._series for value in values]
         low, high = min(all_values), max(all_values)
@@ -299,9 +348,6 @@ class _NormalizedEquityChart(QWidget):
             painter.setPen(QPen(color, 2.2))
             painter.drawPath(path)
 
-        marker_x = area.left() + area.width() * self._active_index / max(1, len(self._dates) - 1)
-        painter.setPen(QPen(QColor(MIDNIGHT_ANALYST.text_secondary), 1, Qt.PenStyle.DashLine))
-        painter.drawLine(int(marker_x), int(area.top()), int(marker_x), int(area.bottom()))
         painter.setPen(QColor(MIDNIGHT_ANALYST.text_secondary))
         painter.drawText(int(area.left()), self.height() - 4, self._dates[0])
         last_width = painter.fontMetrics().horizontalAdvance(self._dates[-1])
@@ -990,6 +1036,19 @@ class RunRegistryCompareWidget(QWidget):
         comparison_results_layout.setContentsMargins(0, 0, 0, 0)
         comparison_results_layout.setSpacing(8)
         comparison_results_layout.addWidget(self.selected_runs_label)
+        self.comparison_jump_bar = QWidget(comparison_results_container)
+        self.comparison_jump_bar.setObjectName("runCompareResultNavigation")
+        jump_layout = QHBoxLayout(self.comparison_jump_bar)
+        jump_layout.setContentsMargins(0, 0, 0, 0)
+        jump_layout.setSpacing(6)
+        self.chart_jump = QPushButton("權益與共同期間", self.comparison_jump_bar)
+        self.metrics_jump = QPushButton("原績效", self.comparison_jump_bar)
+        self.conditions_jump = QPushButton("條件差異", self.comparison_jump_bar)
+        for button in (self.chart_jump, self.metrics_jump, self.conditions_jump):
+            button.setProperty("variant", "secondary")
+            jump_layout.addWidget(button)
+        jump_layout.addStretch(1)
+        comparison_results_layout.addWidget(self.comparison_jump_bar)
         difference_group = self._wrap_table("原條件差異（標亮有差異的欄位）", self.params_diff_table)
         self.difference_group = difference_group
         difference_group.hide()
@@ -1047,9 +1106,23 @@ class RunRegistryCompareWidget(QWidget):
         normalized_layout.addWidget(self.normalized_equity_table)
         self.normalized_equity_table.hide()
         comparison_results_layout.addWidget(normalized_group, stretch=1)
+        self.chart_jump.clicked.connect(lambda: self._focus_comparison_result(self._normalized_group))
+        self.metrics_jump.clicked.connect(lambda: self._focus_comparison_result(self.original_metrics_group))
+        self.conditions_jump.clicked.connect(lambda: self._focus_comparison_result(self.difference_group))
         self.comparison_results_container = comparison_results_container
         self.comparison_results_container.hide()
         layout.addWidget(self.comparison_results_container)
+
+    def _focus_comparison_result(self, target: QWidget) -> None:
+        """定位本次比較中的現有結果，不觸發新查詢或變更選擇。"""
+        if target.isHidden():
+            return
+        parent = target.parentWidget()
+        while parent is not None:
+            if isinstance(parent, QScrollArea):
+                parent.ensureWidgetVisible(target, 12, 24)
+            parent = parent.parentWidget()
+        target.setFocus(Qt.FocusReason.ShortcutFocusReason)
 
     def showEvent(self, event) -> None:  # noqa: N802 - Qt override
         if event is not None:
@@ -1398,6 +1471,7 @@ class RunRegistryCompareWidget(QWidget):
         self._set_table_model(self.params_diff_table, params_diff)
         self.params_diff_table.setVisible(not params_diff.empty)
         self.difference_group.setVisible(not params_diff.empty)
+        self.conditions_jump.setEnabled(not params_diff.empty)
         self.params_summary_label.setText(self._params_summary_text(params_diff))
         normalized = read.normalized
         self.normalized_equity_chart.set_result(
@@ -1405,9 +1479,9 @@ class RunRegistryCompareWidget(QWidget):
             status=read.status,
             run_labels={run.run_id: self._alias_for_run(run.run_id) for run in read.metadata},
         )
-        if normalized is not None:
-            self._comparison_results_layout.insertWidget(1, self.original_metrics_group)
-            self._comparison_results_layout.insertWidget(2, self._normalized_group)
+        self._comparison_results_layout.insertWidget(2, self.original_metrics_group)
+        self._comparison_results_layout.insertWidget(3, self._normalized_group)
+        self.metrics_jump.setEnabled(normalized is not None)
         self.original_metrics_group.setVisible(normalized is not None)
         if normalized is None:
             self.regime_summary_label.setText("比較已阻擋")

@@ -60,11 +60,48 @@ class MarketIndexPage(QWidget):
         self.history = history
         self._chart_date = ""
         self._regime_date = ""
+        self._selected_chart_date = ""
         root = QVBoxLayout(self)
         root.setContentsMargins(0, 0, 0, 0)
+        root.setSpacing(4)
+
+        # 固定頂部兩側資料日期比較條：窄視窗轉上下排列時不需捲動即可對照兩側日期
+        self.date_comparison_strip = QFrame(self)
+        self.date_comparison_strip.setObjectName("marketIndexDateComparisonStrip")
+        self.date_comparison_strip.setStyleSheet(
+            f"QFrame#marketIndexDateComparisonStrip {{ background: {MIDNIGHT_ANALYST.surface_2}; "
+            f"border: 1px solid {MIDNIGHT_ANALYST.border}; border-radius: {MIDNIGHT_ANALYST.radius_panel}px; }}"
+        )
+        strip_layout = QHBoxLayout(self.date_comparison_strip)
+        strip_layout.setContentsMargins(10, 5, 10, 5)
+        strip_layout.setSpacing(10)
+        self.history_date_badge = QLabel("走勢資料日：尚未載入", self.date_comparison_strip)
+        self.history_date_badge.setObjectName("marketIndexHistoryDateBadge")
+        self.history_date_badge.setStyleSheet(
+            f"color: {MIDNIGHT_ANALYST.text_primary}; font-size: 9pt; font-weight: 700; border: none;"
+        )
+        self.regime_date_badge = QLabel("狀態檢測日：尚未檢測", self.date_comparison_strip)
+        self.regime_date_badge.setObjectName("marketIndexRegimeDateBadge")
+        self.regime_date_badge.setStyleSheet(
+            f"color: {MIDNIGHT_ANALYST.text_primary}; font-size: 9pt; font-weight: 700; border: none;"
+        )
+        self.date_sync_badge = QLabel("待兩側載入", self.date_comparison_strip)
+        self.date_sync_badge.setObjectName("marketIndexDateSyncBadge")
+        self.date_sync_badge.setStyleSheet(
+            f"background: {MIDNIGHT_ANALYST.surface_1}; color: {MIDNIGHT_ANALYST.text_muted}; "
+            f"border: 1px solid {MIDNIGHT_ANALYST.border}; border-radius: 4px; "
+            "padding: 2px 8px; font-size: 8.5pt; font-weight: 700;"
+        )
+        strip_layout.addWidget(self.history_date_badge)
+        strip_layout.addWidget(QLabel("｜", self.date_comparison_strip))
+        strip_layout.addWidget(self.regime_date_badge)
+        strip_layout.addStretch(1)
+        strip_layout.addWidget(self.date_sync_badge)
+        root.addWidget(self.date_comparison_strip)
+
         self.date_note = QLabel(self)
         self.date_note.setWordWrap(True)
-        self.date_note.setStyleSheet(f"color: {MIDNIGHT_ANALYST.warning}; padding: 4px 8px;")
+        self.date_note.setStyleSheet(f"color: {MIDNIGHT_ANALYST.warning}; padding: 2px 8px;")
         root.addWidget(self.date_note)
         self.date_note.hide()
         scroll = QScrollArea(self)
@@ -83,6 +120,7 @@ class MarketIndexPage(QWidget):
         regime.show()
         if isinstance(history, TaiexHistoryView):
             history.effectiveDateChanged.connect(self._history_date_changed)
+            history.chart.dateSelected.connect(self._chart_selection_changed)
         if isinstance(regime, MarketRegimeView):
             if isinstance(regime.regime_service, RegimeService):
                 regime.regime_service = regime.regime_service.for_taiex_research()
@@ -110,12 +148,50 @@ class MarketIndexPage(QWidget):
         self._regime_date = value
         self._update_date_note()
 
+    def _chart_selection_changed(self, value: str) -> None:
+        self._selected_chart_date = value
+        self._update_date_note()
+
     def _update_date_note(self) -> None:
-        if self._regime_date and self._chart_date != self._regime_date:
-            chart = self._chart_date or "未確認"
+        chart_date = self._selected_chart_date or self._chart_date
+        if hasattr(self, "history_date_badge"):
+            if self._selected_chart_date:
+                base = f"（走勢截至 {self._chart_date}）" if self._chart_date else ""
+                self.history_date_badge.setText(f"圖表選取日：{self._selected_chart_date}{base}")
+            else:
+                self.history_date_badge.setText(f"走勢資料日：{self._chart_date or '尚未載入'}")
+            self.regime_date_badge.setText(f"狀態檢測日：{self._regime_date or '尚未檢測'}")
+            if not chart_date or not self._regime_date:
+                self.date_sync_badge.setText("待兩側載入")
+                self.date_sync_badge.setStyleSheet(
+                    f"background: {MIDNIGHT_ANALYST.surface_1}; color: {MIDNIGHT_ANALYST.text_muted}; "
+                    f"border: 1px solid {MIDNIGHT_ANALYST.border}; border-radius: 4px; "
+                    "padding: 2px 8px; font-size: 8.5pt; font-weight: 700;"
+                )
+            elif chart_date == self._regime_date:
+                self.date_sync_badge.setText(f"兩側同日（{chart_date}）")
+                self.date_sync_badge.setStyleSheet(
+                    f"background: #0b2624; color: {MIDNIGHT_ANALYST.status_success}; "
+                    f"border: 1px solid #17665e; border-radius: 4px; "
+                    "padding: 2px 8px; font-size: 8.5pt; font-weight: 700;"
+                )
+            else:
+                self.date_sync_badge.setText("兩側日期不同")
+                self.date_sync_badge.setStyleSheet(
+                    f"background: #221a10; color: {MIDNIGHT_ANALYST.status_warning}; "
+                    f"border: 1px solid #92400e; border-radius: 4px; "
+                    "padding: 2px 8px; font-size: 8.5pt; font-weight: 700;"
+                )
+        if self._regime_date and chart_date != self._regime_date:
+            chart = chart_date or "未確認"
+            chart_label = "圖表選取日" if self._selected_chart_date else "走勢資料日"
+            guidance = (
+                "右側狀態不是所選歷史日的判讀。"
+                if self._selected_chart_date else "如需核對，請重新整理走勢或重新檢測。"
+            )
             self.date_note.setText(
-                f"請分開判讀｜走勢資料日 {chart}，狀態檢測資料日 {self._regime_date}。"
-                "如需核對，請重新整理走勢或重新檢測。"
+                f"請分開判讀｜{chart_label} {chart}，狀態檢測資料日 {self._regime_date}。"
+                + guidance
             )
             self.date_note.show()
         else:
@@ -298,14 +374,14 @@ class MarketAnalysisWorkspace(QWidget):
             qbtn.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Fixed)
             qbtn.setMinimumWidth(0)
             qbtn.setStyleSheet(
-                f"QToolButton {{ padding: 4px 12px; border-radius: 5px;"
-                f" background-color: {MIDNIGHT_ANALYST.surface_2};"
-                f" border: 1px solid {MIDNIGHT_ANALYST.border};"
-                f" color: {MIDNIGHT_ANALYST.text_secondary}; font-weight: 600; font-size: 11.5px; }}"
+                f"QToolButton {{ padding: 5px 10px; border-radius: 7px;"
+                f" background-color: {MIDNIGHT_ANALYST.surface_1};"
+                f" border: 1px solid transparent;"
+                f" color: {MIDNIGHT_ANALYST.text_secondary}; font-weight: 600; font-size: 13px; }}"
                 f"QToolButton:hover {{ color: {MIDNIGHT_ANALYST.text_primary};"
                 f" border-color: {MIDNIGHT_ANALYST.accent}; }}"
-                f"QToolButton:checked {{ background-color: {MIDNIGHT_ANALYST.surface_3};"
-                f" border-color: {MIDNIGHT_ANALYST.accent}; color: {MIDNIGHT_ANALYST.text_primary}; font-weight: 700; }}"
+                f"QToolButton:checked {{ background-color: {MIDNIGHT_ANALYST.table_selected};"
+                f" border-color: {MIDNIGHT_ANALYST.border}; color: {MIDNIGHT_ANALYST.accent}; font-weight: 700; }}"
             )
             qbtn.clicked.connect(
                 lambda _checked=False, target=qkey: self.select_view(target)
@@ -323,14 +399,14 @@ class MarketAnalysisWorkspace(QWidget):
         self.subpage_role_label.setStyleSheet(
             f"font-size: 11px; color: {MIDNIGHT_ANALYST.text_secondary};"
         )
-        if self._has_unified_strength:
-            self.subpage_role_label.hide()
+        # 保留 subpage_role_label 文字供無障礙與既有合約查詢，視覺上維持單一清晰的狀態列。
+        self.subpage_role_label.hide()
         role_bar_layout.addWidget(self.subpage_role_label)
         self.comparison_context_label = QLabel("", self.subpage_role_bar)
         self.comparison_context_label.setObjectName("marketAnalysisComparisonContextLabel")
         self.comparison_context_label.setWordWrap(True)
         self.comparison_context_label.setStyleSheet(
-            f"font-size: 11px; font-weight: 600; color: {MIDNIGHT_ANALYST.text_primary};"
+            f"font-size: 11.5px; font-weight: 600; color: {MIDNIGHT_ANALYST.text_primary};"
         )
         role_bar_layout.addWidget(self.comparison_context_label)
         controls_outer.addWidget(self.subpage_role_bar)
@@ -352,6 +428,26 @@ class MarketAnalysisWorkspace(QWidget):
             self._on_overview_view_changed
         )
         self.legacy_tabs.currentChanged.connect(self._sync_controls_from_tabs)
+        for child_widget in self._widgets.values():
+            eff_sig = getattr(child_widget, "effectiveDateChanged", None)
+            if eff_sig is not None and hasattr(eff_sig, "connect"):
+                eff_sig.connect(self._refresh_active_selection_indicator)
+            cap_sig = getattr(child_widget, "snapshotCaptured", None)
+            if cap_sig is not None and hasattr(cap_sig, "connect"):
+                cap_sig.connect(self._refresh_active_selection_indicator)
+        if history is not None:
+            for sig in (
+                getattr(history, "effectiveDateChanged", None),
+                getattr(getattr(history, "chart", None), "dateSelected", None),
+            ):
+                if sig is not None and hasattr(sig, "connect"):
+                    sig.connect(self._refresh_active_selection_indicator)
+            index_page = self._widgets.get("index")
+            if isinstance(index_page, MarketIndexPage):
+                for child_panel in index_page.findChildren(MarketRegimeView):
+                    child_panel.effectiveDateChanged.connect(
+                        self._refresh_active_selection_indicator
+                    )
 
         self._last_overview_key = "summary"
         self._last_stock_key = "strong_stocks"
@@ -420,6 +516,14 @@ class MarketAnalysisWorkspace(QWidget):
             key = f"{direction}_stocks"
         return self.select_view(key)
 
+    def _refresh_active_selection_indicator(self, *_args) -> None:
+        key = self._key_by_widget.get(self.legacy_tabs.currentWidget())
+        if key is None:
+            return
+        context_label = getattr(self, "comparison_context_label", None)
+        if context_label is not None:
+            context_label.setText(self._format_active_selection_indicator(key))
+
     def _on_primary_view_changed(self, _index: int) -> None:
         view_key = self.primary_view_selector.currentData()
         if view_key == "overview":
@@ -482,7 +586,49 @@ class MarketAnalysisWorkspace(QWidget):
             role_label.setText(self._role_description_for_key(key))
         context_label = getattr(self, "comparison_context_label", None)
         if context_label is not None:
-            context_label.setText(self._comparison_context_for_key(key))
+            context_label.setText(self._format_active_selection_indicator(key))
+
+    def _active_observation_date_text(self, key: str) -> str:
+        widget = self._widgets.get(key)
+        if widget is None:
+            return "未提供"
+        if key == "index" and isinstance(widget, MarketIndexPage):
+            h_date = getattr(widget, "_selected_chart_date", "") or getattr(widget, "_chart_date", "")
+            r_date = getattr(widget, "_regime_date", "")
+            if h_date and r_date:
+                return f"走勢 {h_date} / 狀態 {r_date}"
+            return h_date or r_date or "尚未載入"
+        snap = getattr(widget, "_last_snapshot", None)
+        snap_date = getattr(snap, "as_of_date", None) if snap is not None else None
+        if snap_date is not None and hasattr(snap_date, "isoformat"):
+            return snap_date.isoformat()
+        flow_date = getattr(widget, "_dashboard_as_of_date", None)
+        if flow_date is not None and hasattr(flow_date, "isoformat"):
+            return flow_date.isoformat()
+        as_of = getattr(widget, "as_of_date", None)
+        if as_of is not None and hasattr(as_of, "isoformat"):
+            return f"{as_of.isoformat()}（評估日）"
+        return "依目前來源標示"
+
+    def _format_active_selection_indicator(self, key: str) -> str:
+        title_map = {
+            "summary": "市場總覽",
+            "index": "大盤走勢與狀態" if self._has_combined_index else "大盤狀態",
+            "strength_board": "強弱勢排行",
+            "cohort": COHORT_PAGE_LABEL,
+            "strong_stocks": "強勢個股",
+            "weak_stocks": "弱勢個股",
+            "strong_industries": "強勢產業",
+            "weak_industries": "弱勢產業",
+            "flow": BROKER_FLOW_PAGE_LABEL,
+            "taiex_history": "加權指數歷史走勢",
+        }
+        page_title = title_map.get(key, key)
+        obs_date = self._active_observation_date_text(key)
+        return (
+            f"目前頁面：{page_title}｜市場：台股（TWSE／TPEx）｜觀測日：{obs_date}"
+            f"｜{self._comparison_context_for_key(key)}"
+        )
 
     @staticmethod
     def _comparison_context_for_key(key: str) -> str:

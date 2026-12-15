@@ -81,15 +81,15 @@ class StockLookupLanding(QWidget):
             f"border-radius: {MIDNIGHT_ANALYST.radius_panel}px; }}"
         )
         hero_layout = QVBoxLayout(hero_card)
-        hero_layout.setContentsMargins(14, 10, 14, 10)
-        hero_layout.setSpacing(6)
+        hero_layout.setContentsMargins(20, 18, 20, 18)
+        hero_layout.setSpacing(14)
 
         header_row = QHBoxLayout()
         header_row.setSpacing(10)
         title = QLabel("個股快速切換", hero_card)
         title.setProperty("role", "heading")
         title.setStyleSheet(
-            f"color: {MIDNIGHT_ANALYST.text_primary}; font-size: 12.5pt; font-weight: 700;"
+            f"color: {MIDNIGHT_ANALYST.text_primary}; font-size: 17pt; font-weight: 700;"
         )
         header_row.addWidget(title)
         explanation = QLabel(
@@ -198,6 +198,9 @@ class StockLookupLanding(QWidget):
             qbtn = QPushButton(f"{sample_code} {sample_name}", quick_card)
             qbtn.setProperty("variant", "secondary")
             qbtn.setStyleSheet(_CHIP_STYLE)
+            qbtn.setSizePolicy(QSizePolicy.Policy.Maximum, QSizePolicy.Policy.Fixed)
+            qbtn.setMinimumWidth(136)
+            qbtn.setMaximumWidth(260)
             qbtn.clicked.connect(lambda _checked=False, c=sample_code: self._select_stock(c))
             self._quick_buttons.append(qbtn)
         self._reflow_quick_buttons()
@@ -262,10 +265,13 @@ class StockLookupLanding(QWidget):
         columns = max(1, min(len(buttons), 5, (width + spacing) // (button_width + spacing)))
         if not force and columns == getattr(self, columns_attr, 0):
             return
+        for col in range(6):
+            grid.setColumnStretch(col, 0)
         for button in buttons:
             grid.removeWidget(button)
         for index, button in enumerate(buttons):
-            grid.addWidget(button, index // columns, index % columns)
+            grid.addWidget(button, index // columns, index % columns, Qt.AlignmentFlag.AlignLeft)
+        grid.setColumnStretch(columns, 1)
         setattr(self, columns_attr, columns)
 
     def _reflow_quick_buttons(self) -> None:
@@ -275,10 +281,13 @@ class StockLookupLanding(QWidget):
         columns = max(1, min(len(self._quick_buttons), (width + spacing) // (button_width + spacing)))
         if columns == self._quick_columns:
             return
+        for col in range(len(self._quick_buttons) + 1):
+            self._quick_grid.setColumnStretch(col, 0)
         for button in self._quick_buttons:
             self._quick_grid.removeWidget(button)
         for index, button in enumerate(self._quick_buttons):
-            self._quick_grid.addWidget(button, index // columns, index % columns)
+            self._quick_grid.addWidget(button, index // columns, index % columns, Qt.AlignmentFlag.AlignLeft)
+        self._quick_grid.setColumnStretch(columns, 1)
         self._quick_columns = columns
 
     def set_watchlist_entries(
@@ -365,6 +374,9 @@ class StockLookupLanding(QWidget):
         button = QPushButton(title)
         button.setProperty("variant", "secondary")
         button.setStyleSheet(_CHIP_STYLE)
+        button.setSizePolicy(QSizePolicy.Policy.Maximum, QSizePolicy.Policy.Fixed)
+        button.setMinimumWidth(140)
+        button.setMaximumWidth(280)
         button.setToolTip(f"開啟一般個股研究：{code} {name}".strip())
         button.clicked.connect(lambda _checked=False, c=code: self._select_stock(c))
         return button

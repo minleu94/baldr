@@ -1,5 +1,7 @@
 import os
 import sys
+from datetime import datetime
+from zoneinfo import ZoneInfo
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
@@ -445,7 +447,9 @@ def test_research_lab_date_edits_use_calendar_popup_and_expected_defaults(qt_app
     mock_backtest_service = MagicMock()
     view = BacktestView(backtest_service=mock_backtest_service, config=None)
 
-    today = QDate.currentDate()
+    # 台股研究日期錨定台北，執行測試的電腦可位於其他時區。
+    taipei = datetime.now(ZoneInfo("Asia/Taipei"))
+    today = QDate(taipei.year, taipei.month, taipei.day)
 
     assert view.start_date.calendarPopup()
     assert view.end_date.calendarPopup()

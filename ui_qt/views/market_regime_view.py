@@ -1663,8 +1663,12 @@ class MarketRegimeView(QWidget):
         self._last_regime_result = None
         while self.layer3_layout.count():
             item = self.layer3_layout.takeAt(0)
-            if item.widget():
-                item.widget().deleteLater()
+            widget = item.widget() if item is not None else None
+            del item
+            if widget is not None:
+                widget.hide()
+                widget.setParent(None)
+                widget.deleteLater()
     
     def _on_layer3_toggled(self, checked: bool):
         """Layer 3 折疊/展開切換"""
@@ -1725,12 +1729,14 @@ class MarketRegimeView(QWidget):
         grid.setHorizontalSpacing(12)
         grid.setVerticalSpacing(12)
 
-        sections: list[QGroupBox] = []
-        for idx in range(self.layer3_layout.count()):
-            item = self.layer3_layout.itemAt(idx)
-            widget = item.widget() if item is not None else None
-            if isinstance(widget, QGroupBox):
-                sections.append(widget)
+        # 直接從 layer3_content 走訪 QGroupBox 子元件，避免 itemAt() 註冊 QWidgetItem wrapper。
+        sections: list[QGroupBox] = [
+            widget
+            for widget in self.layer3_content.findChildren(
+                QGroupBox, options=Qt.FindChildOption.FindDirectChildrenOnly
+            )
+            if self.layer3_layout.indexOf(widget) >= 0
+        ]
 
         for pos, src_group in enumerate(sections):
             card = QGroupBox(src_group.title(), scroll_host)

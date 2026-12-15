@@ -14,6 +14,7 @@ from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QVBoxLayout, QWidget
 
 from data_module.config import TWStockConfig
 from ui_qt.theme import MIDNIGHT_ANALYST
+from ui_qt.workers.task_worker import TaskWorker
 
 
 @dataclass(frozen=True)
@@ -247,6 +248,12 @@ class RegimeBreadthStripWidget(QFrame):
         self.setObjectName("homeRegimeBreadthStrip")
         self._db_path = db_path
         self._points: tuple[RegimeBreadthPoint, ...] = ()
+        self._generation = 0
+        self._worker: TaskWorker | None = None
+        self._workers: list[TaskWorker] = []
+        self._shutdown_started = False
+        self._pending_refresh = True
+        self._loaded_db_sig: tuple[str, int] | None = None
         self.setStyleSheet(
             f"QFrame#homeRegimeBreadthStrip {{ background: {MIDNIGHT_ANALYST.surface_1}; "
             f"border: 1px solid {MIDNIGHT_ANALYST.border_subtle}; border-radius: 6px; }}"
@@ -296,16 +303,42 @@ class RegimeBreadthStripWidget(QFrame):
 
         self.canvas = _RegimeBreadthCanvas(self)
         root.addWidget(self.canvas)
-        self.refresh()
 
     @property
     def point_count(self) -> int:
         return len(self._points)
 
-    def refresh(self, db_path: Path | None = None) -> None:
-        if db_path is not None:
-            self._db_path = db_path
-        all_points = load_regime_breadth_history(self._db_path, limit=75)
+    def _db_signature(self) -> tuple[str, int]:
+        target = self._db_path or _resolve_db_path()
+        try:
+            mtime = target.stat().st_mtime_ns if target.exists() else 0
+        except OSError:
+            mtime = 0
+        return (str(target), mtime)
+
+    def showEvent(self, event) -> None:  # noqa: N802
+        super().showEvent(event)
+        if self._pending_refresh and not self._shutdown_started:
+            self.refresh()
+
+    def begin_shutdown(self) -> None:
+        """視窗關閉前合作取消背景市場廣度查詢。"""
+        if self._shutdown_started:
+            return
+        self._shutdown_started = True
+        self._generation += 1
+        self._pending_refresh = False
+        if self._worker is not None and self._worker.isRunning():
+            self._worker.cancel()
+        for active in list(self._workers):
+            if active.isRunning():
+                active.cancel()
+
+    def closeEvent(self, event) -> None:  # noqa: N802
+        self.begin_shutdown()
+        super().closeEvent(event)
+
+    def _apply_history(self, all_points: list[RegimeBreadthPoint]) -> None:
         self._points = _select_effective_window(all_points)
         valid_breadth = [p for p in self._points if p.breadth_pct is not None]
         if len(all_points) < 2:
@@ -343,3 +376,54 @@ class RegimeBreadthStripWidget(QFrame):
         self.summary_label.setText(
             f"{len(self._points)} 日｜最新 {latest.regime_label}｜廣度 {br_txt}"
         )
+
+    def _on_history_loaded(
+        self,
+        generation: int,
+        db_sig: tuple[str, int],
+        all_points: object,
+    ) -> None:
+        if self._shutdown_started or generation != self._generation:
+            return
+        if not isinstance(all_points, list):
+            return
+        self._loaded_db_sig = db_sig
+        self._apply_history(all_points)
+
+    def refresh(self, db_path: Path | None = None) -> None:
+        if self._shutdown_started:
+            return
+        if db_path is not None:
+            self._db_path = db_path
+        if not self.isVisible():
+            self._pending_refresh = True
+            return
+        self._pending_refresh = False
+        db_sig = self._db_signature()
+        if db_sig == self._loaded_db_sig and self._points:
+            return
+
+        self._generation += 1
+        gen = self._generation
+        if self._worker is not None and self._worker.isRunning():
+            self._worker.cancel()
+
+        target = self._db_path
+        worker = TaskWorker(
+            load_regime_breadth_history,
+            target,
+            limit=75,
+        )
+        self._worker = worker
+        self._workers.append(worker)
+        worker.finished.connect(
+            lambda res, g=gen, sig=db_sig: self._on_history_loaded(g, sig, res)
+        )
+        worker.native_thread_finished.connect(
+            lambda w=worker: (
+                self._workers.remove(w) if w in self._workers else None,
+                setattr(self, "_worker", None) if self._worker is w else None,
+                w.deleteLater(),
+            )
+        )
+        worker.start()

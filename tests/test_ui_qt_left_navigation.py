@@ -54,6 +54,32 @@ def test_left_navigation_emits_key_and_tracks_active_button():
     assert nav.button_for_key("workbench").property("active") is False
 
 
+def test_repeated_navigation_keeps_checked_and_skips_unchanged_styles(monkeypatch):
+    application = app()
+    nav = LeftNavigationWidget(tuple(NavigationItem(k, k) for k in ("a", "b", "c")))
+    nav.set_current_key("a")
+    nav.button_for_key("a").click()
+    assert nav.button_for_key("a").isChecked()
+    styled = []
+    for key in nav.item_keys():
+        button = nav.button_for_key(key)
+        original = button.setProperty
+
+        def record(name, value, *, key=key, original=original):
+            if name == "active":
+                styled.append(key)
+            return original(name, value)
+
+        monkeypatch.setattr(button, "setProperty", record)
+    nav.set_current_key("a")
+    assert not styled
+    nav.set_current_key("b")
+    assert sorted(styled) == ["a", "b"]
+    assert nav.button_for_key("b").isChecked()
+    assert not nav.button_for_key("a").isChecked()
+    assert application
+
+
 def test_left_navigation_collapses_to_icon_only_without_breaking_selection():
     app()
     nav = LeftNavigationWidget(

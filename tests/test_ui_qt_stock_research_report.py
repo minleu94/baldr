@@ -71,6 +71,42 @@ def _app() -> QApplication:
     return instance
 
 
+def test_flow_dashboard_keeps_cards_when_reflowing_narrow_window():
+    from ui_qt.widgets.stock_research_deep_visuals import FlowsDeepDashboardWidget
+
+    application = _app()
+    dashboard = FlowsDeepDashboardWidget(
+        price_points=(), inst_history=(), credit_history=(), shareholding_history=(),
+        flows=(), events=(), opener=lambda: None,
+    )
+    cards = dashboard._flow_cards
+    try:
+        dashboard.show()
+        for width, columns in ((720, 2), (1000, 4), (720, 2)):
+            dashboard.resize(width, 960)
+            application.processEvents()
+            assert dashboard.minimumSizeHint().width() <= width
+            for i, card in enumerate(cards):
+                assert dashboard._flow_kpis.itemAtPosition(i // columns, i % columns).widget() is card
+    finally:
+        dashboard.close()
+        dashboard.deleteLater()
+
+
+def test_flow_dates_keep_latest_observation_separate_from_availability():
+    from app_module.stock_research_report_dtos import StockMetricDTO, StockFlowObservationDTO
+    from ui_qt.views.stock_research_report_view import StockResearchReportView
+
+    dates = StockResearchReportView._flow_dates
+    assert dates(()) == "無資料"
+    early = StockMetricDTO("x", "舊", data_as_of="2026-10-12", available_at="2026-10-17")
+    latest = StockMetricDTO("y", "新", data_as_of="2026-10-15")
+    assert dates((early, latest)) == "資料日 2026-10-15　可得 未知"
+    flow = StockFlowObservationDTO("2026-10-15", "分點", available_at="2026-10-16")
+    assert dates((flow,)) == "資料日 2026-10-15　可得 2026-10-16"
+    assert "部分未知" in dates((latest, flow))
+
+
 def test_advice_bp_cost_assumption_is_not_rendered_as_twd_in_stock_report():
     _app()
     view = StockResearchReportView(SimpleNamespace())

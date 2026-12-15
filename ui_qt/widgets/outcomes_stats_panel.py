@@ -15,6 +15,7 @@ from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QVBoxLayout, QWidget
 from data_module.config import TWStockConfig
 from ui_qt.theme import MIDNIGHT_ANALYST
 from ui_qt.widgets.theme_widgets import CollapsibleSectionPanel
+from ui_qt.workers.task_worker import TaskWorker
 
 
 @dataclass(frozen=True)
@@ -257,6 +258,12 @@ class OutcomesStatsPanel(QFrame):
         self.setObjectName("researchOutcomesStatsPanel")
         self._db_path = db_path
         self._summary: OutcomesStatsSummary | None = None
+        self._generation = 0
+        self._worker: TaskWorker | None = None
+        self._workers: list[TaskWorker] = []
+        self._shutdown_started = False
+        self._pending_refresh = True
+        self._loaded_db_sig: tuple[str, int] | None = None
 
         outer = QVBoxLayout(self)
         outer.setContentsMargins(0, 0, 0, 0)
@@ -335,16 +342,42 @@ class OutcomesStatsPanel(QFrame):
             f"color: {MIDNIGHT_ANALYST.text_secondary}; font-size: 8.5pt; padding: 2px 6px;"
         )
         self.section.content_layout.addWidget(self.source_strip)
-        self.refresh()
 
     @property
     def matured_count(self) -> int:
         return self._summary.matured_count if self._summary is not None else 0
 
-    def refresh(self, db_path: Path | None = None) -> None:
-        if db_path is not None:
-            self._db_path = db_path
-        summary = load_outcomes_stats(self._db_path)
+    def _db_signature(self) -> tuple[str, int]:
+        target = self._db_path or _resolve_db_path()
+        try:
+            mtime = target.stat().st_mtime_ns if target.exists() else 0
+        except OSError:
+            mtime = 0
+        return (str(target), mtime)
+
+    def showEvent(self, event) -> None:  # noqa: N802
+        super().showEvent(event)
+        if self._pending_refresh and not self._shutdown_started:
+            self.refresh()
+
+    def begin_shutdown(self) -> None:
+        """關閉或切換前合作取消背景覆盤統計查詢。"""
+        if self._shutdown_started:
+            return
+        self._shutdown_started = True
+        self._generation += 1
+        self._pending_refresh = False
+        if self._worker is not None and self._worker.isRunning():
+            self._worker.cancel()
+        for active in list(self._workers):
+            if active.isRunning():
+                active.cancel()
+
+    def closeEvent(self, event) -> None:  # noqa: N802
+        self.begin_shutdown()
+        super().closeEvent(event)
+
+    def _apply_summary(self, summary: OutcomesStatsSummary) -> None:
         self._summary = summary
         if summary.matured_count == 0:
             self.body_widget.hide()
@@ -388,3 +421,53 @@ class OutcomesStatsPanel(QFrame):
             self.source_strip.show()
         else:
             self.source_strip.hide()
+
+    def _on_stats_loaded(
+        self,
+        generation: int,
+        db_sig: tuple[str, int],
+        summary: object,
+    ) -> None:
+        if self._shutdown_started or generation != self._generation:
+            return
+        if not isinstance(summary, OutcomesStatsSummary):
+            return
+        self._loaded_db_sig = db_sig
+        self._apply_summary(summary)
+
+    def refresh(self, db_path: Path | None = None) -> None:
+        if self._shutdown_started:
+            return
+        if db_path is not None:
+            self._db_path = db_path
+        if not self.isVisible():
+            self._pending_refresh = True
+            return
+        self._pending_refresh = False
+        db_sig = self._db_signature()
+        if db_sig == self._loaded_db_sig and self._summary is not None:
+            return
+
+        self._generation += 1
+        gen = self._generation
+        if self._worker is not None and self._worker.isRunning():
+            self._worker.cancel()
+
+        target_path = self._db_path
+        worker = TaskWorker(
+            load_outcomes_stats,
+            target_path,
+        )
+        self._worker = worker
+        self._workers.append(worker)
+        worker.finished.connect(
+            lambda res, g=gen, sig=db_sig: self._on_stats_loaded(g, sig, res)
+        )
+        worker.native_thread_finished.connect(
+            lambda w=worker: (
+                self._workers.remove(w) if w in self._workers else None,
+                setattr(self, "_worker", None) if self._worker is w else None,
+                w.deleteLater(),
+            )
+        )
+        worker.start()

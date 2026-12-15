@@ -767,7 +767,10 @@ def _payload_from_refs(
     return canonical_json(payload)
 
 
-def inventory(conn: sqlite3.Connection, *, max_scan_bytes: int = MAX_SCAN_BYTES) -> dict[str, Any]:
+def inventory(
+    conn: sqlite3.Connection, *, max_scan_bytes: int = MAX_SCAN_BYTES,
+    yield_control: Callable[[], None] | None = None,
+) -> dict[str, Any]:
     """有界驗證 v3 物件、增量 refs、chain 與 current projection。"""
     stats = storage_stats(conn, max_scan_bytes=max_scan_bytes)
     result: dict[str, Any] = {
@@ -786,6 +789,8 @@ def inventory(conn: sqlite3.Connection, *, max_scan_bytes: int = MAX_SCAN_BYTES)
     for object_hash, item_json, byte_count in conn.execute(
         "SELECT object_hash,item_json,payload_bytes FROM watchlist_item_objects ORDER BY object_hash"
     ):
+        if yield_control and objects and len(objects) % 256 == 0:
+            yield_control()
         object_hash, item_json = str(object_hash), str(item_json)
         item = _decode_item(item_json, object_hash)
         if int(byte_count) != len(item_json.encode("utf-8")):
@@ -803,6 +808,8 @@ def inventory(conn: sqlite3.Connection, *, max_scan_bytes: int = MAX_SCAN_BYTES)
         "SELECT event_id,watchlist_id,revision,revision_id,event_json,event_hash "
         "FROM watchlist_revision_events ORDER BY watchlist_id,revision,rowid"
     ):
+        if yield_control and event_output and len(event_output) % 256 == 0:
+            yield_control()
         raw = str(event_json)
         if sha256_text(raw) != str(event_hash):
             raise WatchlistStorageIntegrityError("event_hash_mismatch")
@@ -847,6 +854,8 @@ def inventory(conn: sqlite3.Connection, *, max_scan_bytes: int = MAX_SCAN_BYTES)
         group = event_groups.pop((wid, rev), [])
         event_hashes: list[str] = []
         for event_index, event_row in enumerate(group):
+            if yield_control and event_index and event_index % 256 == 0:
+                yield_control()
             if event_row["revision_id"] != rid:
                 raise WatchlistStorageIntegrityError("event_revision_ref_mismatch")
             if event_row["event_id"] != f"{rid}:{event_index}":

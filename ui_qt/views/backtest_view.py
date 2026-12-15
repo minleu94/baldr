@@ -9,7 +9,7 @@
 """
 
 from PySide6.QtWidgets import (
-    QWidget, QVBoxLayout, QHBoxLayout, QLabel,
+    QWidget, QVBoxLayout, QHBoxLayout, QLayout, QLabel,
     QPushButton, QTableView, QGroupBox, QProgressBar,
     QTextEdit, QHeaderView, QLineEdit, QDoubleSpinBox,
     QDateEdit, QComboBox, QMessageBox, QSplitter, QFormLayout, QSpinBox,
@@ -17,7 +17,7 @@ from PySide6.QtWidgets import (
     QDialogButtonBox, QTextEdit as QTextEditDialog, QScrollArea,
     QMenu, QSizePolicy
 )
-from PySide6.QtCore import Qt, Signal, QSize, QDate, QTimer
+from PySide6.QtCore import Qt, Signal, Slot, QSize, QDate, QTimer, QSignalBlocker
 from PySide6.QtGui import QFont
 import pandas as pd
 from typing import Dict, Any, Optional, List
@@ -25,6 +25,7 @@ from datetime import datetime
 from datetime import datetime, timedelta
 from pathlib import Path
 from decimal import Decimal, InvalidOperation
+import inspect
 import logging
 
 logger = logging.getLogger(__name__)
@@ -344,6 +345,14 @@ class BacktestView(QWidget):
         self._result_tab_first_load_done: set[str] = set()
         self._defer_initial_history_load = bool(defer_initial_history_load)
         self._portfolio_history_loaded = False
+        self._portfolio_history_generation = 0
+        self._portfolio_history_worker: TaskWorker | None = None
+        self._portfolio_history_workers: set[TaskWorker] = set()
+        self._portfolio_history_total_count = 0
+        self._portfolio_history_loaded_items: list[tuple[str, str]] = []
+        self._portfolio_history_cursor: tuple[str, str] | None = None
+        self._portfolio_history_has_more = False
+        self._portfolio_history_shutdown = False
         if hasattr(self, "result_tabs"):
             self.result_tabs.currentChanged.connect(self._on_result_tab_changed)
         if (
@@ -354,6 +363,13 @@ class BacktestView(QWidget):
             self._portfolio_history_loaded = True
             self._refresh_portfolio_history_combo()
 
+    @staticmethod
+    def _use_sync_portfolio_history() -> bool:
+        """回退開關：設 BALDR_BACKTEST_SYNC_HISTORY=1 時切回主執行緒同步 SQL 查詢。"""
+        import os
+        raw = str(os.environ.get("BALDR_BACKTEST_SYNC_HISTORY", "")).strip().lower()
+        return raw in {"1", "true", "yes", "on"}
+
     def showEvent(self, event):
         super().showEvent(event)
         if (
@@ -363,7 +379,10 @@ class BacktestView(QWidget):
             and hasattr(self, "portfolio_history_combo")
         ):
             self._portfolio_history_loaded = True
-            self._refresh_portfolio_history_combo()
+            if self._use_sync_portfolio_history():
+                self._refresh_portfolio_history_combo()
+            else:
+                self._refresh_portfolio_history_combo_async()
 
 
     # ========== 動態屬性路由 ==========
@@ -760,10 +779,7 @@ class BacktestView(QWidget):
         title_font.setPointSize(19)
         title_font.setBold(True)
         title.setFont(title_font)
-        title.setStyleSheet(
-            f"color: {MIDNIGHT_ANALYST.text_primary}; padding-bottom: 4px; "
-            f"border-bottom: 2px solid {MIDNIGHT_ANALYST.accent};"
-        )
+        title.setStyleSheet(f"color: {MIDNIGHT_ANALYST.text_primary}; padding-bottom: 4px;")
         title_layout.addWidget(title)
         title_layout.addStretch()
         self.config_panel_expand_btn = QPushButton("展開左側設定")
@@ -782,10 +798,13 @@ class BacktestView(QWidget):
         title_layout.insertWidget(1, self.product_run_actions)
         self.product_run_actions.hide()
 
-        self.product_run_status = QLabel("尚未執行｜設定將用於下一次回測", self)
+        self.product_run_status = QLabel("最近一次執行：尚未執行｜設定將用於下一次回測", self)
         self.product_run_status.setWordWrap(True)
         self.product_run_status.setTextFormat(Qt.TextFormat.PlainText)
-        self.product_run_status.setStyleSheet(f"color: {MIDNIGHT_ANALYST.text_secondary};")
+        self.product_run_status.setStyleSheet(
+            f"color: {MIDNIGHT_ANALYST.text_secondary}; background-color: {MIDNIGHT_ANALYST.surface_1}; "
+            f"border: 1px solid {MIDNIGHT_ANALYST.border}; border-radius: 5px; padding: 4px 8px; font-size: 11px;"
+        )
         # 狀態列只佔文字高度；否則會被 layout 拉成大片空白。
         self.product_run_status.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Maximum)
         self.product_run_status.hide()
@@ -843,7 +862,7 @@ class BacktestView(QWidget):
         config_header_layout.setSpacing(8)
         self.config_panel_heading = QLabel("回測設定", self.config_panel_header)
         self.config_panel_heading.setObjectName("backtestConfigPanelHeading")
-        self.config_panel_heading.setStyleSheet("font-weight: bold;")
+        self.config_panel_heading.setStyleSheet(f"font-size: 12pt; font-weight: 700; color: {MIDNIGHT_ANALYST.accent}")
         config_header_layout.addWidget(self.config_panel_heading)
         config_header_layout.addStretch(1)
         self.config_panel_collapse_btn = QPushButton("收合左側設定")
@@ -939,23 +958,42 @@ class BacktestView(QWidget):
         super().resizeEvent(event)
         self._apply_responsive_layout()
 
-    def set_product_section(self, section: str) -> None:
+    @staticmethod
+    def _detach_widget_from_layout(widget: QWidget) -> None:
+        owner = widget.parentWidget()
+        if owner is None:
+            return
+        root_layout = owner.layout()
+        if root_layout is not None:
+            root_layout.removeWidget(widget)
+            for child_layout in owner.findChildren(QLayout):
+                child_layout.removeWidget(widget)
+
+    def set_product_section(self, section: str, *, config_collapsed: bool | None = None) -> None:
         if self._product_section is None:
             self.layout().setSpacing(6)
             self.layout().setContentsMargins(8, 7, 8, 8)
             panel = self.config_panel
             panel.use_product_layout()
             if panel.promote_btn is not None:
+                self._detach_widget_from_layout(panel.promote_btn)
+                panel.promote_btn.setParent(self.result_panel)
                 self.result_panel.save_actions_layout.insertWidget(1, panel.promote_btn)
-            self.product_run_actions_layout.addWidget(panel.execute_btn)
-            self.product_run_actions_layout.addWidget(panel.cancel_btn)
+            for action_widget in (panel.execute_btn, panel.cancel_btn):
+                self._detach_widget_from_layout(action_widget)
+                action_widget.setParent(self.product_run_actions)
+                self.product_run_actions_layout.addWidget(action_widget)
             compare_button = self.result_panel.add_to_comparison_button
+            self._detach_widget_from_layout(compare_button)
+            compare_button.setParent(self.product_run_actions)
             self.product_run_actions_layout.addWidget(compare_button)
             compare_button.setVisible(compare_button.isEnabled())
             panel.execute_btn.show()
             panel.cancel_btn.setVisible(self._execution_worker_pending)
-            self.product_progress_layout.addWidget(panel.progress_label)
-            self.product_progress_layout.addWidget(panel.progress_bar)
+            for progress_widget in (panel.progress_label, panel.progress_bar):
+                self._detach_widget_from_layout(progress_widget)
+                progress_widget.setParent(self.product_progress)
+                self.product_progress_layout.addWidget(progress_widget)
             panel.progress_label.setWordWrap(True)
             panel.progress_label.setVisible(self._execution_worker_pending)
             panel.progress_bar.setVisible(self._execution_worker_pending)
@@ -969,7 +1007,10 @@ class BacktestView(QWidget):
         self.advice_contract_navigation_context_label.setVisible(
             analysis and bool(self.advice_contract_navigation_context_label.text())
         )
-        self._set_config_panel_collapsed(not analysis or self._config_panel_collapsed)
+        # The forced layout below already applies visibility and splitter sizes.
+        self._config_panel_collapsed = not analysis or (
+            self._config_panel_collapsed if config_collapsed is None else config_collapsed
+        )
         self._apply_responsive_layout(force=True)
 
     def _uses_single_pane(self) -> bool:
@@ -979,6 +1020,7 @@ class BacktestView(QWidget):
 
     def _update_config_switch(self, single_pane: bool) -> None:
         product = self._product_section is not None
+        self.config_panel_expand_btn.setProperty("variant", "secondary")
         self.config_panel_expand_btn.setVisible(
             self._product_section != "performance" and (self._config_panel_collapsed or product)
         )
@@ -986,6 +1028,13 @@ class BacktestView(QWidget):
             self.config_panel_expand_btn.setText("查看實驗結果" if single_pane else "收合左側設定")
         else:
             self.config_panel_expand_btn.setText("編輯回測設定" if single_pane else "展開左側設定")
+        footer_results_btn = getattr(self.config_panel, "single_pane_results_btn", None)
+        if footer_results_btn is not None:
+            footer_results_btn.setVisible(
+                self._product_section == "backtests"
+                and single_pane
+                and not self._config_panel_collapsed
+            )
         self.config_panel_collapse_btn.setVisible(not product)
         self.config_panel_collapse_btn.setText("查看實驗結果" if single_pane else "收合左側設定")
         self.saved_parameter_source_label.setVisible(
@@ -1981,35 +2030,293 @@ class BacktestView(QWidget):
         if not cancelled:
             QMessageBox.critical(self, "推薦組合回測錯誤", f"執行推薦組合回測時發生錯誤：\n\n{error_msg}")
 
-    def _refresh_portfolio_history_combo(self):
-        """重新整理推薦組合歷史下拉選單"""
-        if not self.portfolio_run_repository:
+    _PORTFOLIO_HISTORY_PAGE_SIZE = 100
+    _PORTFOLIO_HISTORY_LOAD_MORE_SENTINEL = "__load_more_portfolio_history__"
+    _PORTFOLIO_HISTORY_RETRY_SENTINEL = "__retry_portfolio_history__"
+
+    @staticmethod
+    def _format_portfolio_history_entry(run: dict[str, Any]) -> tuple[str, str]:
+        """格式化單筆推薦組合回測摘要；純函式不碰 Qt，可於背景執行緒呼叫。"""
+        run_id = str(run.get('run_id') or '')
+        run_name = run.get('run_name')
+        total_return = run.get('total_return', 0.0)
+        created_at = run.get('created_at', '') or ''
+        try:
+            dt = datetime.fromisoformat(created_at.replace('Z', '+00:00'))
+            date_str = dt.strftime('%m-%d %H:%M')
+        except Exception:
+            date_str = created_at[:16] if len(created_at) > 16 else created_at
+        display_text = f"{run_name} ({total_return*100:+.1f}%) | {date_str}"
+        if run.get("promoted_version_id"):
+            display_text = f"{display_text} | 已升級"
+        return display_text, run_id
+
+    def _current_preserved_portfolio_run_id(self) -> str | None:
+        combo = getattr(self, "portfolio_history_combo", None)
+        if combo is not None:
+            data = combo.currentData()
+            if isinstance(data, str) and data not in {
+                self._PORTFOLIO_HISTORY_LOAD_MORE_SENTINEL,
+                self._PORTFOLIO_HISTORY_RETRY_SENTINEL,
+            }:
+                return data
+        current_id = getattr(self, "current_portfolio_run_id", None)
+        return str(current_id) if current_id else None
+
+    def _set_portfolio_history_retry_visible(self, visible: bool) -> None:
+        retry_btn = getattr(self, "retry_portfolio_history_btn", None)
+        if retry_btn is not None:
+            retry_btn.setVisible(bool(visible))
+
+    def _retry_portfolio_history_load(self) -> None:
+        """獨立重試控制項或 activated 觸發之歷史重新載入。"""
+        self._set_portfolio_history_retry_visible(False)
+        self._portfolio_history_loaded = True
+        if self._use_sync_portfolio_history():
+            self._refresh_portfolio_history_combo()
+        else:
+            self._refresh_portfolio_history_combo_async(append=False)
+
+    def _on_portfolio_history_activated(self, index: int) -> None:
+        """處理使用者於下拉選單主動選取（含 index 0 重試哨兵項目）。"""
+        combo = getattr(self, "portfolio_history_combo", None)
+        if combo is None or index < 0:
+            return
+        run_id = combo.itemData(index)
+        if run_id == self._PORTFOLIO_HISTORY_RETRY_SENTINEL:
+            with QSignalBlocker(combo):
+                combo.setCurrentIndex(0)
+            self._retry_portfolio_history_load()
+            return
+        if run_id == self._PORTFOLIO_HISTORY_LOAD_MORE_SENTINEL:
+            preserved = getattr(self, "current_portfolio_run_id", None)
+            with QSignalBlocker(combo):
+                target_idx = combo.findData(preserved) if preserved else 0
+                combo.setCurrentIndex(target_idx if target_idx >= 0 else 0)
+            self._refresh_portfolio_history_combo_async(append=True)
+
+    def _refresh_portfolio_history_combo_async(self, *, append: bool = False) -> None:
+        """背景分頁查詢推薦組合回測歷史，避免切頁主執行緒 SQL 與大量 ComboBox 建置卡頓。"""
+        if not self.portfolio_run_repository or not hasattr(self, "portfolio_history_combo"):
+            return
+        previous = self._portfolio_history_worker
+        if previous is not None and previous.isRunning():
+            previous.cancel(cooperative=True, wait=False)
+        self._portfolio_history_generation += 1
+        generation = self._portfolio_history_generation
+        preserved_run_id = self._current_preserved_portfolio_run_id()
+        preserved_fallback_entry = next(
+            (item for item in self._portfolio_history_loaded_items if item[1] == preserved_run_id),
+            None,
+        )
+        cursor = self._portfolio_history_cursor if append else None
+        offset = len(self._portfolio_history_loaded_items) if append else 0
+        page_size = self._PORTFOLIO_HISTORY_PAGE_SIZE
+        repo = self.portfolio_run_repository
+
+        if not append and not self._portfolio_history_loaded_items:
+            with QSignalBlocker(self.portfolio_history_combo):
+                self.portfolio_history_combo.clear()
+                self.portfolio_history_combo.addItem("-- 載入歷史推薦回測中… --", None)
+
+        def fetch_page() -> tuple[int, bool, object, bool, str | None]:
+            try:
+                has_more_page: bool | None = None
+                if hasattr(repo, "list_runs_page"):
+                    list_fn = repo.list_runs_page
+                    supports_cursor = False
+                    try:
+                        params = inspect.signature(list_fn).parameters
+                        supports_cursor = "cursor" in params or any(
+                            p.kind == inspect.Parameter.VAR_KEYWORD for p in params.values()
+                        )
+                    except (TypeError, ValueError):
+                        supports_cursor = False
+
+                    if supports_cursor:
+                        raw_runs, total_count = list_fn(
+                            limit=page_size + 1,
+                            offset=offset if cursor is None else 0,
+                            cursor=cursor,
+                        )
+                        has_more_page = len(raw_runs) > page_size
+                        runs = raw_runs[:page_size]
+                    else:
+                        raw_runs, total_count = list_fn(limit=page_size + 1, offset=offset)
+                        has_more_page = len(raw_runs) > page_size
+                        runs = raw_runs[:page_size]
+                else:
+                    all_runs = repo.list_runs()
+                    total_count = len(all_runs)
+                    runs = all_runs[offset : offset + page_size]
+                    has_more_page = (offset + len(runs)) < total_count
+
+                formatted = [self._format_portfolio_history_entry(run) for run in runs]
+                next_cursor: tuple[str, str] | None = (
+                    (str(runs[-1].get("created_at") or ""), str(runs[-1].get("run_id") or ""))
+                    if runs
+                    else None
+                )
+                pinned_entry: tuple[str, str] | None = None
+                if not append and preserved_run_id and all(rid != preserved_run_id for _, rid in formatted):
+                    if hasattr(repo, "get_run_summary"):
+                        summary = repo.get_run_summary(preserved_run_id)
+                        if summary is not None:
+                            pinned_entry = self._format_portfolio_history_entry(summary)
+                    else:
+                        pinned_entry = preserved_fallback_entry
+                return (
+                    generation,
+                    True,
+                    (formatted, total_count, pinned_entry, next_cursor, has_more_page),
+                    append,
+                    preserved_run_id,
+                )
+            except Exception as exc:
+                return generation, False, exc, append, preserved_run_id
+
+        worker = TaskWorker(fetch_page)
+        self._portfolio_history_worker = worker
+        self._portfolio_history_workers.add(worker)
+        worker.finished.connect(self._on_portfolio_history_async_finished)
+        worker.native_thread_finished.connect(self._on_portfolio_history_worker_finished)
+        worker.native_thread_finished.connect(worker.deleteLater)
+        worker.start()
+
+    @Slot(object)
+    def _on_portfolio_history_async_finished(self, result: object) -> None:
+        if not isinstance(result, tuple) or len(result) != 5 or type(result[0]) is not int:
+            return
+        generation, succeeded, payload, append, preserved_run_id = result
+        if self._portfolio_history_shutdown or generation != self._portfolio_history_generation:
+            return
+        combo = getattr(self, "portfolio_history_combo", None)
+        if combo is None:
             return
 
-        # 暫時阻斷訊號以防觸發 currentIndexChanged 造成重複載入
-        self.portfolio_history_combo.blockSignals(True)
-        self.portfolio_history_combo.clear()
-        self.portfolio_history_combo.addItem("-- 選擇歷史推薦回測 --", None)
+        if not succeeded:
+            self._portfolio_history_loaded = False
+            self._set_portfolio_history_retry_visible(True)
+            with QSignalBlocker(combo):
+                if not append:
+                    combo.clear()
+                    combo.addItem(
+                        "-- 載入歷史推薦回測失敗（點此重試）--",
+                        self._PORTFOLIO_HISTORY_RETRY_SENTINEL,
+                    )
+            return
 
-        runs = self.portfolio_run_repository.list_runs()
-        for run in runs:
-            run_id = run.get('run_id')
-            run_name = run.get('run_name')
-            total_return = run.get('total_return', 0.0)
-            created_at = run.get('created_at', '')
+        self._set_portfolio_history_retry_visible(False)
+        next_cursor: tuple[str, str] | None = None
+        has_more_page: bool | None = None
+        if len(payload) == 5:
+            formatted_items, total_count, pinned_entry, next_cursor, has_more_page = payload
+        elif len(payload) == 3:
+            formatted_items, total_count, pinned_entry = payload
+        else:
+            formatted_items, total_count = payload
+            pinned_entry = None
+        self._portfolio_history_total_count = int(total_count)
+        if append:
+            existing_ids = {rid for _, rid in self._portfolio_history_loaded_items}
+            new_items = [item for item in formatted_items if item[1] not in existing_ids]
+            self._portfolio_history_loaded_items.extend(new_items)
+            if next_cursor is not None:
+                self._portfolio_history_cursor = next_cursor
+        else:
+            new_items = list(formatted_items)
+            self._portfolio_history_loaded_items = list(formatted_items)
+            self._portfolio_history_cursor = next_cursor
+        if has_more_page is not None:
+            self._portfolio_history_has_more = bool(has_more_page)
+        else:
+            self._portfolio_history_has_more = (
+                len(self._portfolio_history_loaded_items) < self._portfolio_history_total_count
+            )
 
-            try:
-                dt = datetime.fromisoformat(created_at.replace('Z', '+00:00'))
-                date_str = dt.strftime('%m-%d %H:%M')
-            except:
-                date_str = created_at[:16] if len(created_at) > 16 else created_at
+        with QSignalBlocker(combo):
+            if not append:
+                combo.clear()
+                placeholder = (
+                    "-- 尚無歷史推薦回測 --"
+                    if self._portfolio_history_total_count == 0
+                    else "-- 選擇歷史推薦回測 --"
+                )
+                combo.addItem(placeholder, None)
+                if pinned_entry is not None and all(
+                    rid != pinned_entry[1] for _, rid in self._portfolio_history_loaded_items
+                ):
+                    combo.addItem(f"{pinned_entry[0]}｜目前選取", pinned_entry[1])
+                for display_text, run_id in self._portfolio_history_loaded_items:
+                    combo.addItem(display_text, run_id)
+            else:
+                last_idx = combo.count() - 1
+                if (
+                    last_idx >= 0
+                    and combo.itemData(last_idx) == self._PORTFOLIO_HISTORY_LOAD_MORE_SENTINEL
+                ):
+                    combo.removeItem(last_idx)
+                for display_text, run_id in new_items:
+                    if combo.findData(run_id) < 0:
+                        combo.addItem(display_text, run_id)
 
-            display_text = f"{run_name} ({total_return*100:+.1f}%) | {date_str}"
-            if run.get("promoted_version_id"):
-                display_text = f"{display_text} | 已升級"
-            self.portfolio_history_combo.addItem(display_text, run_id)
+            if self._portfolio_history_has_more:
+                combo.addItem(
+                    f"-- 載入更多歷史紀錄（已顯示 {len(self._portfolio_history_loaded_items)} / 共 {self._portfolio_history_total_count} 筆）--",
+                    self._PORTFOLIO_HISTORY_LOAD_MORE_SENTINEL,
+                )
 
-        self.portfolio_history_combo.blockSignals(False)
+            # 保留使用者原先選取的歷史紀錄（含第二頁以後之 run_id，不觸發 currentIndexChanged）；
+            # 若原選取紀錄已被刪除，重設為索引 0 並清理目前選取狀態。
+            if preserved_run_id:
+                idx = combo.findData(preserved_run_id)
+                if idx >= 0:
+                    combo.setCurrentIndex(idx)
+                elif not append:
+                    combo.setCurrentIndex(0)
+                    if getattr(self, "current_portfolio_run_id", None) == preserved_run_id:
+                        self.current_portfolio_run_id = None
+                        if hasattr(self, "delete_portfolio_result_btn"):
+                            self.delete_portfolio_result_btn.setEnabled(False)
+                        if hasattr(self, "promote_portfolio_result_btn"):
+                            self.promote_portfolio_result_btn.setEnabled(False)
+
+    @Slot()
+    def _on_portfolio_history_worker_finished(self) -> None:
+        worker = self.sender()
+        if worker in self._portfolio_history_workers:
+            self._portfolio_history_workers.discard(worker)
+        if self._portfolio_history_worker is worker:
+            self._portfolio_history_worker = None
+
+    def _refresh_portfolio_history_combo(self):
+        """同步重新整理推薦組合歷史下拉選單（供寫後讀回與回退開關使用）。"""
+        if not self.portfolio_run_repository:
+            return
+        self._portfolio_history_generation += 1
+        previous = self._portfolio_history_worker
+        if previous is not None and previous.isRunning():
+            previous.cancel(cooperative=True, wait=False)
+        preserved_run_id = self._current_preserved_portfolio_run_id()
+        self._set_portfolio_history_retry_visible(False)
+
+        with QSignalBlocker(self.portfolio_history_combo):
+            self.portfolio_history_combo.clear()
+            self.portfolio_history_combo.addItem("-- 選擇歷史推薦回測 --", None)
+
+            from ui_qt import perf_trace
+            perf_trace.count("backtest_sync_history_sql")
+            runs = self.portfolio_run_repository.list_runs()
+            formatted = [self._format_portfolio_history_entry(run) for run in runs]
+            self._portfolio_history_loaded_items = formatted
+            self._portfolio_history_total_count = len(formatted)
+            self._portfolio_history_has_more = False
+            for display_text, run_id in formatted:
+                self.portfolio_history_combo.addItem(display_text, run_id)
+            if preserved_run_id:
+                idx = self.portfolio_history_combo.findData(preserved_run_id)
+                if idx >= 0:
+                    self.portfolio_history_combo.setCurrentIndex(idx)
 
     def _save_recommendation_portfolio_result(self):
         """保存當前的推薦組合回測結果"""
@@ -2109,6 +2416,16 @@ class BacktestView(QWidget):
                     QMessageBox.information(self, "成功", "該筆推薦回測紀錄已刪除。")
                     self.current_portfolio_run_id = None
                     self.current_recommendation_portfolio_result = None
+                    self._portfolio_history_loaded_items = [
+                        item for item in self._portfolio_history_loaded_items if item[1] != run_id
+                    ]
+                    combo = getattr(self, "portfolio_history_combo", None)
+                    if combo is not None:
+                        with QSignalBlocker(combo):
+                            remove_idx = combo.findData(run_id)
+                            if remove_idx >= 0:
+                                combo.removeItem(remove_idx)
+                            combo.setCurrentIndex(0)
 
                     self._on_research_run_deleted(run_id)
 
@@ -2133,6 +2450,18 @@ class BacktestView(QWidget):
             return
 
         run_id = self.portfolio_history_combo.itemData(index)
+        if run_id == self._PORTFOLIO_HISTORY_LOAD_MORE_SENTINEL:
+            preserved = getattr(self, "current_portfolio_run_id", None)
+            with QSignalBlocker(self.portfolio_history_combo):
+                target_idx = self.portfolio_history_combo.findData(preserved) if preserved else 0
+                self.portfolio_history_combo.setCurrentIndex(target_idx if target_idx >= 0 else 0)
+            self._refresh_portfolio_history_combo_async(append=True)
+            return
+        if run_id == self._PORTFOLIO_HISTORY_RETRY_SENTINEL:
+            with QSignalBlocker(self.portfolio_history_combo):
+                self.portfolio_history_combo.setCurrentIndex(0)
+            self._retry_portfolio_history_load()
+            return
         if not run_id:
             # 選擇了引導項目 "-- 選擇歷史推薦回測 --"
             self.delete_portfolio_result_btn.setEnabled(False)
@@ -2200,9 +2529,8 @@ class BacktestView(QWidget):
         self._on_strategy_version_promoted(version_id)
         index = self.portfolio_history_combo.findData(run_id)
         if index >= 0:
-            self.portfolio_history_combo.blockSignals(True)
-            self.portfolio_history_combo.setCurrentIndex(index)
-            self.portfolio_history_combo.blockSignals(False)
+            with QSignalBlocker(self.portfolio_history_combo):
+                self.portfolio_history_combo.setCurrentIndex(index)
 
     def _build_portfolio_promotion_success_message(self, version_id: str, run_id: str) -> str:
         """建立推薦回放升級完成後的下一步提示。"""
@@ -2317,6 +2645,12 @@ class BacktestView(QWidget):
         self.strategy_combo.setCurrentIndex(index)
         self._on_strategy_changed()
         self._library_strategy_pin = (strategy_id, version)
+        source = getattr(self, "saved_parameter_source_label", None)
+        if source is not None:
+            source.setText(
+                f"策略庫草稿｜{self.strategy_combo.currentText()} · 登記版 {version}｜"
+                "請核對標的與區間，再執行回測。"
+            )
         self._set_config_panel_collapsed(False)
         return True
 
@@ -3344,8 +3678,11 @@ class BacktestView(QWidget):
             self._refresh_history()
         if hasattr(self, "chart_run_combo"):
             self._update_chart_run_combo()
-        if hasattr(self, "_refresh_portfolio_history_combo"):
-            self._refresh_portfolio_history_combo()
+        if hasattr(self, "portfolio_history_combo") and self.portfolio_history_combo is not None:
+            if self._use_sync_portfolio_history():
+                self._refresh_portfolio_history_combo()
+            else:
+                self._refresh_portfolio_history_combo_async(append=False)
         compare_widget = getattr(self, "run_registry_compare_widget", None)
         if compare_widget is not None and hasattr(compare_widget, "refresh_runs_async"):
             compare_widget.refresh_runs_async()
@@ -5220,9 +5557,13 @@ class BacktestView(QWidget):
                 setattr(result_panel, "_pending_chart_source_text", src_text)
                 if hasattr(self, "chart_current_source_label"):
                     self.chart_current_source_label.setText(src_text)
-        if hasattr(result_panel, "summary_equity_preview"):
+        if hasattr(result_panel, "update_summary_equity_preview"):
+            result_panel.update_summary_equity_preview(equity_series)
+        elif hasattr(result_panel, "summary_equity_preview"):
             result_panel.summary_equity_preview.set_equity_series(equity_series)
-        if hasattr(result_panel, "monthly_heatmap"):
+        if hasattr(result_panel, "update_monthly_heatmap"):
+            result_panel.update_monthly_heatmap(equity_series)
+        elif hasattr(result_panel, "monthly_heatmap"):
             result_panel.monthly_heatmap.set_equity_series(equity_series)
 
         # 2. 回撤曲線
@@ -6371,8 +6712,18 @@ class BacktestView(QWidget):
         )
 
     def request_cooperative_shutdown(self) -> bool:
-        workers = [self.worker, *self._report_export_workers]
-        compare_widget = getattr(getattr(self, "result_panel", None), "run_registry_compare_widget", None)
+        self._portfolio_history_shutdown = True
+        self._portfolio_history_generation += 1
+        workers = [
+            self.worker,
+            self._portfolio_history_worker,
+            *self._portfolio_history_workers,
+            *self._report_export_workers,
+        ]
+        result_panel = getattr(self, "result_panel", None)
+        if result_panel is not None and hasattr(result_panel, "begin_shutdown"):
+            result_panel.begin_shutdown()
+        compare_widget = getattr(result_panel, "run_registry_compare_widget", None)
         scenario_registry = getattr(compare_widget, "scenario_registry_widget", None)
         if scenario_registry is not None:
             scenario_registry.begin_shutdown()

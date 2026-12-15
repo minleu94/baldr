@@ -24,6 +24,14 @@ COLUMNS = (
 )
 
 
+_NUMERIC_COLUMNS = {
+    "decision_quality_reviews_count",
+    "signal_decay_observations_count",
+    "manual_lifecycle_candidate_count",
+    "warnings_count",
+}
+
+
 class EvidenceOperationsHistoryTableModel(QAbstractTableModel):
     def __init__(self, rows: tuple[EvidenceOperationsHistoryDashboardRow, ...] = (), parent=None) -> None:
         super().__init__(parent)
@@ -53,6 +61,8 @@ class EvidenceOperationsHistoryTableModel(QAbstractTableModel):
             if field_name == "scheduler_readiness":
                 return EVIDENCE_SCHEDULER_READINESS_LABELS.get(value, _display_value(value))
             return _display_value(value)
+        if role == Qt.TextAlignmentRole and field_name in _NUMERIC_COLUMNS:
+            return Qt.AlignRight | Qt.AlignVCenter
         if role == Qt.ToolTipRole and field_name in {
             "review_status",
             "scheduler_readiness",

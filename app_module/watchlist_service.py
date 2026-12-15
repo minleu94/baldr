@@ -8,6 +8,7 @@ import csv
 import logging
 import hashlib
 import os
+import time
 from copy import deepcopy
 from pathlib import Path
 from typing import Any, List, Dict, Optional, Set, Literal, Mapping, Callable, TYPE_CHECKING, Union
@@ -1284,6 +1285,54 @@ class WatchlistService:
         if not self.default_watchlist_file.exists():
             self._save_watchlist("default", Watchlist("預設觀察清單", [], datetime.now().isoformat(), datetime.now().isoformat(), "系統預設觀察清單"))
 
+    def _read_review_json(self, watchlist_id: str) -> bytes | None:
+        """Only the plain JSON backend supports exact byte comparison."""
+        if self.repository is not None:
+            return None
+        path = self._watchlist_file(watchlist_id)
+        return path.read_bytes() if path.exists() else None
+
+    def _read_repository_review(
+        self, watchlist_id: str, previous: tuple[str, bytes, WatchlistReviewSnapshot] | None,
+    ) -> tuple[WatchlistReviewSnapshot, bytes | None]:
+        repository = self.repository
+        assert repository is not None
+        token = previous[1] if previous and previous[0] == watchlist_id else None
+        unchanged, current, loaded = repository.load_for_view(
+            self._repository_watchlist_id(watchlist_id), token
+        )
+        if unchanged and previous is not None:
+            return previous[2], current
+        if loaded is None:
+            return WatchlistReviewSnapshot(status="missing", revision=None), None
+        watchlist = self._watchlist_from_payload(*loaded, cooperative=True)
+        return self._review_from_watchlist(watchlist), current
+
+    def read_review_for_view(
+        self, watchlist_id: str, previous: tuple[str, bytes, WatchlistReviewSnapshot] | None
+    ) -> tuple[WatchlistReviewSnapshot, bytes | None]:
+        """Reuse only this view's previous read. Revalidate paths on every refresh."""
+        if getattr(self.get_review_snapshot, "__func__", None) is not WatchlistService.get_review_snapshot:
+            return self.get_review_snapshot(watchlist_id), None
+        try:
+            if self.repository is not None:
+                if type(self.repository) is not WatchlistRepository or "load" in vars(self.repository):
+                    return self.get_review_snapshot(watchlist_id), None
+                return self._read_repository_review(watchlist_id, previous)
+            raw = self._read_review_json(watchlist_id)
+            if raw is None:
+                return self.get_review_snapshot(watchlist_id), None
+            if previous is not None and previous[0] == watchlist_id and previous[1] == raw:
+                return previous[2], previous[1]
+            watchlist = self._watchlist_from_payload(
+                json.loads(raw.decode("utf-8-sig")), None, cooperative=True
+            )
+            return self._review_from_watchlist(watchlist), raw
+        except Exception as exc:
+            return WatchlistReviewSnapshot(
+                status="unavailable", revision=None, error_code=type(exc).__name__,
+            ), None
+
     def _load_watchlist(self, watchlist_id: str) -> Optional[Watchlist]:
         watchlist_file = self._watchlist_file(watchlist_id)
         revision = None
@@ -1296,11 +1345,22 @@ class WatchlistService:
             if not watchlist_file.exists():
                 return None
             data = json.loads(watchlist_file.read_text(encoding="utf-8-sig"))
+        return self._watchlist_from_payload(data, revision)
+
+    @staticmethod
+    def _watchlist_from_payload(
+        data: Any, revision: int | None, *, cooperative: bool = False
+    ) -> Watchlist:
         if not isinstance(data, dict) or not isinstance(data.get("items"), list):
             raise ValueError("候選池資料損毀：必須包含 items 陣列")
         if not all(isinstance(item, dict) for item in data["items"]):
             raise ValueError("候選池資料損毀：items 必須是 object")
-        items = [WatchlistItem.from_mapping(item) for item in data["items"]]
+        items: list[WatchlistItem] = []
+        for index, item in enumerate(data["items"]):
+            if cooperative and index and index % 192 == 0:
+                # Release the GIL between batches of identity validation on view reads.
+                time.sleep(0.001)
+            items.append(WatchlistItem.from_mapping(item))
         known_fields = {"version", "name", "description", "created_at", "updated_at", "items"}
         return Watchlist(name=data.get("name", "未命名清單"), items=items,
                          created_at=data.get("created_at", ""), updated_at=data.get("updated_at", ""),
@@ -1859,6 +1919,10 @@ class WatchlistService:
             )
         if watchlist is None:
             return WatchlistReviewSnapshot(status="missing", revision=None)
+        return self._review_from_watchlist(watchlist)
+
+    @staticmethod
+    def _review_from_watchlist(watchlist: Watchlist) -> WatchlistReviewSnapshot:
         revision = watchlist.revision
         if revision is not None and (type(revision) is not int or revision < 0):
             return WatchlistReviewSnapshot(

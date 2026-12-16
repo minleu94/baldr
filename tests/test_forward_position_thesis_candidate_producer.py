@@ -783,6 +783,17 @@ def test_entry_binder_binds_only_a_new_verified_entry_and_emits_health_handoff(
     )
     assert consumed_directory.blockers == ()
     assert consumed_directory.values["paper:paper-main:2330:entry-abc123"]["status"] == "bound"
+    duplicate_path = tmp_path / "forward" / "bindings" / "equivalent.json"
+    duplicate_path.write_text(json.dumps(binding, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
+    equivalent = ForwardPositionThesisBindingProvider(
+        tmp_path / "forward" / "bindings"
+    ).read_for_positions(
+        baseline["positions"],
+        decision_date="2026-09-10",
+        decision_at=datetime(2026, 9, 10, 13, 0, tzinfo=UTC),
+        observed_at=datetime(2026, 9, 10, 13, 0, tzinfo=UTC),
+    )
+    assert equivalent.blockers == ()
     historical = dict(binding)
     historical["health_handoff"] = dict(binding["health_handoff"])
     historical["health_handoff"]["position_id"] = "paper:paper-main:2330:entry-closed"

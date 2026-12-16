@@ -522,6 +522,25 @@ class PositionThesisRegistryProvider:
         return parsed
 
 
+def _forward_binding_identity(value: Mapping[str, Any]) -> dict[str, Any]:
+    """比較已逐檔驗證的綁定，忽略有內容雜湊的搬遷路徑與收據包裝。"""
+    identity = dict(value)
+    identity.pop("binding_file_sha256", None)
+    if identity.get("candidate_file_sha256"):
+        identity.pop("candidate_path", None)
+    if identity.get("paper_execution_candidate_file_sha256"):
+        identity.pop("paper_execution_candidate_path", None)
+    contract = identity.get("machine_thesis_contract")
+    if isinstance(contract, PositionThesisContract):
+        payload = contract.to_dict()
+        payload["source_trace"] = [
+            item for item in contract.source_trace
+            if not item.startswith("machine_binding_file_sha256:")
+        ]
+        identity["machine_thesis_contract"] = payload
+    return identity
+
+
 class ForwardPositionThesisBindingProvider:
     """Consume a verified candidate-to-entry binding for Health provenance.
 
@@ -633,10 +652,10 @@ class ForwardPositionThesisBindingProvider:
                 for key, value in result.values.items():
                     if not isinstance(value, Mapping):
                         continue
-                    if key in bound and dict(bound[key]) != dict(value):
-                        blockers.append(f"forward_binding_duplicate_position:{key}")
-                    else:
+                    if key not in bound:
                         bound[key] = value
+                    elif _forward_binding_identity(bound[key]) != _forward_binding_identity(value):
+                        blockers.append(f"forward_binding_duplicate_position:{key}")
             else:
                 for key, value in result.values.items():
                     if isinstance(value, Mapping) and key not in bound and key not in waiting:

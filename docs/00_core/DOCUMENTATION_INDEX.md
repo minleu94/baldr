@@ -40,6 +40,8 @@
 
 ## 歷史與查證
 
+- 正式輸入資格歷史查證見 [2026-08-30 readiness 導引](../06_qa/FORMAL_INPUT_READINESS_REFRESH_2026_08_30.md)。
+
 - 本輪整理：[處置、原件與恢復](../09_archive/documentation_productization_20261012/README.md)、[驗收](../06_qa/DOCUMENTATION_PRODUCTIZATION_ACCEPTANCE_20261012.md)。
 - 之前全庫EOF覆核：[日期化治理矩陣](../09_archive/document_governance_baseline_20261011/DOCUMENT_GOVERNANCE_STATUS_MATRIX_20261011.md)及[其manifest](../09_archive/document_governance_baseline_20261011/DOCUMENT_GOVERNANCE_PATH_MANIFEST_20261011.csv)。它們固定於原治理基線，不能當本次變更後的新全庫指紋。
 - 舊目錄：[歷史快照](DOCUMENTATION_CATALOG_20261006.md)，舊工作處置：[Legacy Carryover](LEGACY_ROADMAP_CARRYOVER.md)。

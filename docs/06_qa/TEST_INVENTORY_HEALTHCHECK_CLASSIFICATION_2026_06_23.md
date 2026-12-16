@@ -2,6 +2,30 @@
 
 > 本文件是日期化清冊快照；各段的「Current／目前」數字只描述該段記錄時點，不代表目前工作樹。2026-10-10 的唯讀路徑／registry 差異見[文檔治理狀態矩陣](../00_core/DOCUMENTATION_STATUS_MATRIX_20261009.md)。
 
+## 2026-12-16 machine refresh
+
+本次依工作樹逐檔登錄，新增項目先保留一般 pytest 分類，沒有加入 direct bridge。分類不代表測試已執行或已核准寫入正式資料。
+
+Current filesystem Python files: `2176`
+Current registry entries: `2176`
+Current collected test cases: not collected
+
+| Category | Count |
+|---|---:|
+| `general-unit-keep-in-pytest` | 611 |
+| `governance-doc-tooling` | 204 |
+| `healthcheck-runner-owned` | 29 |
+| `legacy-or-low-priority` | 2 |
+| `manual-only` | 7 |
+| `service-oracle-data-market` | 308 |
+| `service-oracle-portfolio-decision-runtime` | 228 |
+| `service-oracle-recommendation` | 240 |
+| `service-oracle-research-backtest` | 184 |
+| `slow-e2e-or-environment` | 11 |
+| `ui-healthcheck-candidate-bridge` | 253 |
+| `ui-healthcheck-direct-bridge` | 12 |
+| `write-risk-dry-run-required` | 87 |
+
 ## 2026-10-06 machine refresh
 
 > 此節是當日最終記錄的 1303 筆 registry 快照；同日 1284 是 R01 後的中間版本，當前工作樹另有未對帳差異，見上方矩陣。

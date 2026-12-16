@@ -131,6 +131,7 @@ def test_inventory_exposes_pytest_collection_statuses():
     assert PYTEST_COLLECTED_FILES == expected_collected
     assert PYTEST_SUPPORT_FILES == frozenset(
         {
+            "tests/f12_fixture_paths.py",
             "tests/conftest.py",
             "tests/ml_teacher_fixture.py",
             "tests/fixtures/ml_allocation_training_support.py",

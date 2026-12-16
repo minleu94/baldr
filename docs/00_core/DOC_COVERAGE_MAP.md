@@ -62,4 +62,4 @@ Feature Map列出的每個code／tests入口須命中所屬feature的同步patte
 
 搬移前保存原bytes、SHA與原路徑，處置清冊記原因、目前落點與恢復。唯一plan或原失敗receipt不能因ignored／dated就刪除；private／raw evidence按Git exclusion保存並另作備份。QA截图不在repo時明示可重驗限制。
 
-以前全庫EOF覆核是[日期化治理基線](DOCUMENT_GOVERNANCE_STATUS_MATRIX_20261011.md)，不代表本次重新覆核全庫。本輪處置與驗收見[原件](../09_archive/documentation_productization_20261012/README.md)、[驗收](../06_qa/DOCUMENTATION_PRODUCTIZATION_ACCEPTANCE_20261012.md)。
+以前全庫EOF覆核是[日期化治理基線](../09_archive/document_governance_baseline_20261011/DOCUMENT_GOVERNANCE_STATUS_MATRIX_20261011.md)，不代表本次重新覆核全庫。本輪處置與驗收見[原件](../09_archive/documentation_productization_20261012/README.md)、[驗收](../06_qa/DOCUMENTATION_PRODUCTIZATION_ACCEPTANCE_20261012.md)。

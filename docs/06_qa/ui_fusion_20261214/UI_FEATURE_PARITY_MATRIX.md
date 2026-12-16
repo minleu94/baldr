@@ -1,6 +1,6 @@
 # baldr 介面功能保留與改造核對矩陣
 
-此清冊供 `ui_fusion_1214` 驗收使用。改造前程式快照為 `output/tasks/ui_fusion_1214/before/ui_qt`，路由清單取自 [main_window_coordinator.py](../ui_qt/main_window_coordinator.py)。本文件只依程式碼靜態盤點入口及其風險，`待驗` 包含未執行實機與自動化比對的項目，不能解讀為已驗收、已完整等價、已達效能目標或已核資料資格。
+此清冊供 `ui_fusion_1214` 驗收使用。改造前程式快照為 `output/tasks/ui_fusion_1214/before/ui_qt`，路由清單取自 [main_window_coordinator.py](../../../ui_qt/main_window_coordinator.py)。本文件只依程式碼靜態盤點入口及其風險，`待驗` 包含未執行實機與自動化比對的項目，不能解讀為已驗收、已完整等價、已達效能目標或已核資料資格。
 
 ## 判定與邊界
 
@@ -13,24 +13,24 @@
 
 | ID／路由 | 改造前功能基線 | 現有程式靜態定位 | 應保留的入口與跨頁狀態 | 狀態 |
 |---|---|---|---|---|
-| overview 今日總覽 | 今日決策、來源、研究證據、待判讀、背景證據流、處理佇列、診斷及保存研究 | [workbench_view.py](../ui_qt/views/workbench_view.py) 的 `UnifiedDecisionWorkbenchView` 與 `subtabs` | 來源快照身份、研究線索、行動、已保存結果和日常資料狀態；不得把歷史或保存結果換成最新數字。 | 靜態存在，需驗新舊摘要整合及來源返回。 |
-| market 市場分析 | 市場總覽、大盤與 Regime、排行、均線分布、分點及相關研究 | [market_analysis_workspace.py](../ui_qt/views/market_analysis_workspace.py) 的 `MarketAnalysisWorkspace`；`MarketStrengthBoardView` | 原子頁、時間範圍、母體、排行及選列，進個股或分點後返回。 | 靜態存在，需驗資料日聯動和上下文。 |
-| realtime 即時看盤 | 自選組別與選列、報價、五檔、K 線、分時、海外／大盤比較及重連 | [realtime_market_view.py](../ui_qt/views/realtime_market_view.py) 的 `RealtimeMarketView`、`stockResearchRequested` | 切換頻率、名單、連線狀態、分點／個股入口及原有報價狀態。 | 靜態存在，需驗離線、連線及刷新穩定度。 |
-| themes 產業與題材 | 載入版本、比較、熱力、產業鏈、排行、題材成分股、來源與覆蓋 | [industry_theme_map_view.py](../ui_qt/views/industry_theme_map_view.py) 的 `IndustryThemeMapView` | 已選版本、搜尋、題材、篩選、覆蓋率及原成分股研究身份。 | 靜態存在，需驗雙版本及返回原題材。 |
-| screener 綜合選股 | 每日推薦、自訂篩選、策略研究、資料來源、條件、結果與研究收藏 | [unified_screener_workspace.py](../ui_qt/views/unified_screener_workspace.py) 的 `UnifiedScreenerWorkspace` | 原篩選條件、資料窗、來源身份、結果和書籤；切頁不應執行篩選。 | 靜態存在，需驗多來源與版本固定。 |
-| lookup 個股查詢 | 代號／名稱搜尋、最近、自選及常用股票 | [stock_lookup_landing.py](../ui_qt/views/stock_lookup_landing.py)、[v2_shell.py](../ui_qt/v2_shell.py) 的 `_open_general_stock` | 明確查詢的現況身份，搜尋失敗、空名錄及返回來源。 | 靜態存在，需驗搜尋與返回。 |
-| lists 自選與名單 | 群組、手動項、候選池、來源／研究收藏、查看狀態、分析與已保存選股名單 | [watchlist_view.py](../ui_qt/views/watchlist_view.py) 的 `WatchlistView`、[watchlist_product_layout.py](../ui_qt/views/watchlist_product_layout.py) | 群組建立／切換、排序、搜尋、選列、來源、精確書籤與管理；刪除語意不可變。 | 靜態存在，需驗全部群組及大表。 |
-| positions 持倉管理 | 持倉部位、交易、覆盤、聲明持倉、策略監控、籌碼、資料稽核 | [portfolio_view.py](../ui_qt/views/portfolio_view.py) 的 `PortfolioView` | 帳戶、成本、數量、缺價、交易詳情、個股下鑽與原帳本。 | 靜態存在，需驗讀寫與返回身份。 |
+| overview 今日總覽 | 今日決策、來源、研究證據、待判讀、背景證據流、處理佇列、診斷及保存研究 | [workbench_view.py](../../../ui_qt/views/workbench_view.py) 的 `UnifiedDecisionWorkbenchView` 與 `subtabs` | 來源快照身份、研究線索、行動、已保存結果和日常資料狀態；不得把歷史或保存結果換成最新數字。 | 靜態存在，需驗新舊摘要整合及來源返回。 |
+| market 市場分析 | 市場總覽、大盤與 Regime、排行、均線分布、分點及相關研究 | [market_analysis_workspace.py](../../../ui_qt/views/market_analysis_workspace.py) 的 `MarketAnalysisWorkspace`；`MarketStrengthBoardView` | 原子頁、時間範圍、母體、排行及選列，進個股或分點後返回。 | 靜態存在，需驗資料日聯動和上下文。 |
+| realtime 即時看盤 | 自選組別與選列、報價、五檔、K 線、分時、海外／大盤比較及重連 | [realtime_market_view.py](../../../ui_qt/views/realtime_market_view.py) 的 `RealtimeMarketView`、`stockResearchRequested` | 切換頻率、名單、連線狀態、分點／個股入口及原有報價狀態。 | 靜態存在，需驗離線、連線及刷新穩定度。 |
+| themes 產業與題材 | 載入版本、比較、熱力、產業鏈、排行、題材成分股、來源與覆蓋 | [industry_theme_map_view.py](../../../ui_qt/views/industry_theme_map_view.py) 的 `IndustryThemeMapView` | 已選版本、搜尋、題材、篩選、覆蓋率及原成分股研究身份。 | 靜態存在，需驗雙版本及返回原題材。 |
+| screener 綜合選股 | 每日推薦、自訂篩選、策略研究、資料來源、條件、結果與研究收藏 | [unified_screener_workspace.py](../../../ui_qt/views/unified_screener_workspace.py) 的 `UnifiedScreenerWorkspace` | 原篩選條件、資料窗、來源身份、結果和書籤；切頁不應執行篩選。 | 靜態存在，需驗多來源與版本固定。 |
+| lookup 個股查詢 | 代號／名稱搜尋、最近、自選及常用股票 | [stock_lookup_landing.py](../../../ui_qt/views/stock_lookup_landing.py)、[v2_shell.py](../../../ui_qt/v2_shell.py) 的 `_open_general_stock` | 明確查詢的現況身份，搜尋失敗、空名錄及返回來源。 | 靜態存在，需驗搜尋與返回。 |
+| lists 自選與名單 | 群組、手動項、候選池、來源／研究收藏、查看狀態、分析與已保存選股名單 | [watchlist_view.py](../../../ui_qt/views/watchlist_view.py) 的 `WatchlistView`、[watchlist_product_layout.py](../../../ui_qt/views/watchlist_product_layout.py) | 群組建立／切換、排序、搜尋、選列、來源、精確書籤與管理；刪除語意不可變。 | 靜態存在，需驗全部群組及大表。 |
+| positions 持倉管理 | 持倉部位、交易、覆盤、聲明持倉、策略監控、籌碼、資料稽核 | [portfolio_view.py](../../../ui_qt/views/portfolio_view.py) 的 `PortfolioView` | 帳戶、成本、數量、缺價、交易詳情、個股下鑽與原帳本。 | 靜態存在，需驗讀寫與返回身份。 |
 | paper 模擬帳與配置 | Paper Portfolio、帳戶概覽、健康、配置研究、情境壓力及歷史 | `PortfolioView` 的 `paper_scroll`、`portfolio_research_scenario_scroll`、`stress_workspace_tabs` | 保留模擬與真實帳本區隔、保存情境及有效證據。 | 靜態存在，需驗原有模擬操作和缺件。 |
-| journal 研究紀錄與覆盤 | 時間軸、篩選、來源原件、手動筆記、後續追蹤及比較 | [research_timeline_view.py](../ui_qt/views/research_timeline_view.py) 的 `ResearchTimelineView`、`openOriginalRequested` | 精確 `ResearchTimelineEntry`、原保存時間與選列；不可按代號另找最新報告代替。 | 靜態存在，需驗保存原件失效與返回。 |
-| strategies 策略庫 | 登記策略、保存版本、參數、來源、風險、資格及回測準備 | [strategy_library_view.py](../ui_qt/views/strategy_library_view.py) 的 `StrategyLibraryView` | 原 `strategy_id`、語意版本、保存 ID、參數、未提供狀態及選取回測。 | 靜態存在，待策略版本與畫面回歸。 |
-| backtests 回測分析 | 執行、取消、保存／載入、策略版本、匯出、圖表、診斷、最佳化、歷史與結果 | [backtest_view.py](../ui_qt/views/backtest_view.py)、[result_panel.py](../ui_qt/views/backtest/result_panel.py)、`BacktestProductLayout` | 每次 run 原日期、參數、費用、資料身份及結果，草稿變更不應覆寫結果。 | 靜態存在，需驗各模式和全部結果頁。 |
-| performance 績效比較 | 已保存 run 篩選、多選、相容性、標準化權益、參數、績效及基準 | [run_registry_compare_widget.py](../ui_qt/views/research_lab/run_registry_compare_widget.py) 的 `RunRegistryCompareWidget` | 2 至 5 筆身份、同日期、來源校驗、拒絕不可比、原值及錯誤。 | 靜態存在，需驗比較成功、阻擋與返回。 |
-| ml ML 研究 | 一般規則與個人 H20 分流、保存 manifest、母體篩選、預測、核驗、收藏 | [personal_h20_research_widget.py](../ui_qt/widgets/personal_h20_research_widget.py) 的 `PersonalH20ResearchWidget` | 原 manifest／capture pin、未知列停用、研究／收藏原身份，預測未扣成本。 | 靜態存在，需驗異常來源及精確返回。 |
-| data 資料與更新 | 全部資料、9 個來源分項、排程、SQLite 檢視、狀態及更新工作流程 | [update_view.py](../ui_qt/views/update_view.py) 的 `UpdateView._nav_items` | 已有更新、同步、合併、取消、資料日、錯誤日誌與保護邊界。 | 靜態存在，需用隔離環境驗證；更新非唯讀。 |
-| operations 系統狀態與診斷 | 日常就緒、排程、治理、路徑與事件 | [runtime_view.py](../ui_qt/views/runtime_view.py) 的 `RuntimeView` | 日常與治理分流、來源診斷、已保存時間、未知及原始事件。 | 靜態存在，需驗各狀態與導覽。 |
-| storage 儲存維護 | 磁碟容量、明示根盤點、項目篩選、引用與處置原則 | [storage_overview_view.py](../ui_qt/views/storage_overview_view.py) 的 `StorageOverviewView` | 容量、位置、大小完整度、篩選與保留狀態；不可在此自動刪除。 | 靜態存在，需驗不可讀、連結、上限與重新盤點。 |
-| 個股研究詳情 | 個股報告、技術、財報、籌碼、事件、持倉、規則／ML、筆記及決策結果 | [stock_research_workspace.py](../ui_qt/views/stock_research_workspace.py)、[stock_research_report_view.py](../ui_qt/views/stock_research_report_view.py) | `ResearchStockContextDTO` 原來源、原股票清單、保存報告、詳情章節、筆記與返回來源。 | 靜態存在，需驗現況／歷史分流及所有子章節。 |
+| journal 研究紀錄與覆盤 | 時間軸、篩選、來源原件、手動筆記、後續追蹤及比較 | [research_timeline_view.py](../../../ui_qt/views/research_timeline_view.py) 的 `ResearchTimelineView`、`openOriginalRequested` | 精確 `ResearchTimelineEntry`、原保存時間與選列；不可按代號另找最新報告代替。 | 靜態存在，需驗保存原件失效與返回。 |
+| strategies 策略庫 | 登記策略、保存版本、參數、來源、風險、資格及回測準備 | [strategy_library_view.py](../../../ui_qt/views/strategy_library_view.py) 的 `StrategyLibraryView` | 原 `strategy_id`、語意版本、保存 ID、參數、未提供狀態及選取回測。 | 靜態存在，待策略版本與畫面回歸。 |
+| backtests 回測分析 | 執行、取消、保存／載入、策略版本、匯出、圖表、診斷、最佳化、歷史與結果 | [backtest_view.py](../../../ui_qt/views/backtest_view.py)、[result_panel.py](../../../ui_qt/views/backtest/result_panel.py)、`BacktestProductLayout` | 每次 run 原日期、參數、費用、資料身份及結果，草稿變更不應覆寫結果。 | 靜態存在，需驗各模式和全部結果頁。 |
+| performance 績效比較 | 已保存 run 篩選、多選、相容性、標準化權益、參數、績效及基準 | [run_registry_compare_widget.py](../../../ui_qt/views/research_lab/run_registry_compare_widget.py) 的 `RunRegistryCompareWidget` | 2 至 5 筆身份、同日期、來源校驗、拒絕不可比、原值及錯誤。 | 靜態存在，需驗比較成功、阻擋與返回。 |
+| ml ML 研究 | 一般規則與個人 H20 分流、保存 manifest、母體篩選、預測、核驗、收藏 | [personal_h20_research_widget.py](../../../ui_qt/widgets/personal_h20_research_widget.py) 的 `PersonalH20ResearchWidget` | 原 manifest／capture pin、未知列停用、研究／收藏原身份，預測未扣成本。 | 靜態存在，需驗異常來源及精確返回。 |
+| data 資料與更新 | 全部資料、9 個來源分項、排程、SQLite 檢視、狀態及更新工作流程 | [update_view.py](../../../ui_qt/views/update_view.py) 的 `UpdateView._nav_items` | 已有更新、同步、合併、取消、資料日、錯誤日誌與保護邊界。 | 靜態存在，需用隔離環境驗證；更新非唯讀。 |
+| operations 系統狀態與診斷 | 日常就緒、排程、治理、路徑與事件 | [runtime_view.py](../../../ui_qt/views/runtime_view.py) 的 `RuntimeView` | 日常與治理分流、來源診斷、已保存時間、未知及原始事件。 | 靜態存在，需驗各狀態與導覽。 |
+| storage 儲存維護 | 磁碟容量、明示根盤點、項目篩選、引用與處置原則 | [storage_overview_view.py](../../../ui_qt/views/storage_overview_view.py) 的 `StorageOverviewView` | 容量、位置、大小完整度、篩選與保留狀態；不可在此自動刪除。 | 靜態存在，需驗不可讀、連結、上限與重新盤點。 |
+| 個股研究詳情 | 個股報告、技術、財報、籌碼、事件、持倉、規則／ML、筆記及決策結果 | [stock_research_workspace.py](../../../ui_qt/views/stock_research_workspace.py)、[stock_research_report_view.py](../../../ui_qt/views/stock_research_report_view.py) | `ResearchStockContextDTO` 原來源、原股票清單、保存報告、詳情章節、筆記與返回來源。 | 靜態存在，需驗現況／歷史分流及所有子章節。 |
 
 ## 細部子分頁、面板與操作對照
 

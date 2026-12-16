@@ -37,7 +37,7 @@
 
 ## 歷史參考
 
-[舊 Cursor Skills 定義](archive/CURSOR_SKILLS_DEFINITIONS.md)只供平台遷移追溯；其中舊必讀流程與停止條件不再是現行角色規則。日期化 resume prompt 由其原任務及 [shared state 所有權規則](shared_state/README.md)管理，不為消除圖上孤點而改寫歷史內容。
+[舊 Cursor Skills 定義](../09_archive/agents/CURSOR_SKILLS_DEFINITIONS.md)只供平台遷移追溯；其中舊必讀流程與停止條件不再是現行角色規則。日期化 resume prompt 由其原任務及 [shared state 所有權規則](shared_state/README.md)管理，不為消除圖上孤點而改寫歷史內容。
 
 ## 更新記錄
 

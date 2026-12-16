@@ -18,7 +18,7 @@
 
 | 問題 | 入口 |
 |---|---|
-| 修改功能該找哪裡 | [功能導航](../../PROJECT_NAVIGATION.md)、[功能關聯地圖](FEATURE_DOCUMENT_MAP.json) |
+| 修改功能該找哪裡 | [功能導航](../01_architecture/DEVELOPER_NAVIGATION.md)、[功能關聯地圖](FEATURE_DOCUMENT_MAP.json) |
 | 任務如何選角色與交付 | [角色路由](../agents/skills_registry.md)、[產品變更流程](PRODUCT_CHANGE_WORKFLOW.md) |
 | 任務閱讀範圍、Context／程式追溯與現行清冊 | [任務上下文](PRODUCT_CHANGE_WORKFLOW.md#任務上下文與漸進閱讀)、[Issue register](DOCUMENT_GOVERNANCE_ISSUES.json) |
 | 各 Roadmap 的責任 | [Hub](DEVELOPMENT_ROADMAP.md)、[6M工程](ROADMAP_6M_ENGINEERING.md)、[長期maturity](VERSION_ROADMAP_V2_1_TO_V4_0.md) |
@@ -41,7 +41,7 @@
 ## 歷史與查證
 
 - 本輪整理：[處置、原件與恢復](../09_archive/documentation_productization_20261012/README.md)、[驗收](../06_qa/DOCUMENTATION_PRODUCTIZATION_ACCEPTANCE_20261012.md)。
-- 之前全庫EOF覆核：[日期化治理矩陣](DOCUMENT_GOVERNANCE_STATUS_MATRIX_20261011.md)及[其manifest](DOCUMENT_GOVERNANCE_PATH_MANIFEST_20261011.csv)。它們固定於原治理基線，不能當本次變更後的新全庫指紋。
+- 之前全庫EOF覆核：[日期化治理矩陣](../09_archive/document_governance_baseline_20261011/DOCUMENT_GOVERNANCE_STATUS_MATRIX_20261011.md)及[其manifest](../09_archive/document_governance_baseline_20261011/DOCUMENT_GOVERNANCE_PATH_MANIFEST_20261011.csv)。它們固定於原治理基線，不能當本次變更後的新全庫指紋。
 - 舊目錄：[歷史快照](DOCUMENTATION_CATALOG_20261006.md)，舊工作處置：[Legacy Carryover](LEGACY_ROADMAP_CARRYOVER.md)。
 - 圖譜是定位輔助：[Graphify維護](DOCUMENTATION_GRAPH_GUIDE.md)。舊節點或圖譜邊不是功能驗收證據。
 

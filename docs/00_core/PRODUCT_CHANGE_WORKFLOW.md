@@ -83,7 +83,7 @@ Level 3 對 `scripts/scheduled/` 直屬、HEAD 已追蹤的普通 `.ps1` 與 `.c
 
 ### 現況、Issue 與增量驗收
 
-`inventory` 動態取 Git HEAD tracked tree；預設給分類統計、工作樹 XY 狀態及可選 base→HEAD delta，`--details` 才給文件逐檔 HEAD blob／工作樹 hash。Archive、Target、QA/navigation 的路徑分類只是機械候選，不替代文本權威判斷。ignored DB／models／Graphify／秘密資產不掃描內容，untracked 另列；固定 1,520 路徑[歷史 Manifest](DOCUMENT_GOVERNANCE_PATH_MANIFEST_20261011.csv)保持原樣，不能把新分母或 hash 當成新全庫 EOF 覆核。
+`inventory` 動態取 Git HEAD tracked tree；預設給分類統計、工作樹 XY 狀態及可選 base→HEAD delta，`--details` 才給文件逐檔 HEAD blob／工作樹 hash。Archive、Target、QA/navigation 的路徑分類只是機械候選，不替代文本權威判斷。ignored DB／models／Graphify／秘密資產不掃描內容，untracked 另列；固定 1,520 路徑[歷史 Manifest](../09_archive/document_governance_baseline_20261011/DOCUMENT_GOVERNANCE_PATH_MANIFEST_20261011.csv)保持原樣，不能把新分母或 hash 當成新全庫 EOF 覆核。
 
 G01–G10 的已解範圍與外部證據界線由[結構化 Issue register](DOCUMENT_GOVERNANCE_ISSUES.json)追蹤，正文判定回其原始矩陣／QA。沒有 owner 證據便保留 null；Git 作者不是 owner。治理 G09 與排程 G9／H20 不同。已解問題不重開；新的外部資格結果另核來源與 resolution criteria。
 

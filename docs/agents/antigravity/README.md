@@ -5,7 +5,7 @@
 ## 平台規則
 
 - Gemini CLI 透過根目錄 `GEMINI.md` 匯入 `AGENTS.md`；Antigravity 依其自身規則載入機制讀取 repo 規則及適用的 `.agent/rules/*.md`。不要假定 Gemini CLI 的匯入語法等於 Antigravity 的規則觸發方式。
-- `.agent/rules/*.md` 只保存按需的平台細則，須符合 Antigravity 當前支援的 frontmatter／trigger 格式；`model_decision` 規則需有 `description`。共同流程與完整必讀清單只由 `AGENTS.md` 維護。
+- `.agent/rules/*.md` 只保存按需的平台細則，須符合 Antigravity 當前支援的 frontmatter／trigger 格式；`model_decision` 規則需有 `description`。開工流程由 [AGENTS.md](../../../AGENTS.md) 維護，共用硬規則由 [shared context](../shared_context.md) 維護。
 - 調整載入行為或 frontmatter 格式前，先核實官方文件；完成後同步 `GEMINI.md` 與本頁的平台差異說明。
 
 ## 角色入口

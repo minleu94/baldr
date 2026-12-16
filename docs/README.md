@@ -1,8 +1,10 @@
 # 文件入口
 
-桌面整合複核請見 [UI 最終交接與未驗項目](UI_FINAL_GEMINI_HANDOFF.md)。
+## 依讀者選入口
 
-第一次接觸專案請先讀根目錄的[產品介紹](../README.md)，再依[快速開始](07_guides/QUICK_START.md)操作。目前能力與限制看[專案快照](00_core/PROJECT_SNAPSHOT.md)；換電腦看[首次安裝 Prompt](07_guides/FIRST_INSTALL_PROMPT.md)。本頁提供領域入口。
+- 使用者從[快速開始](07_guides/QUICK_START.md)、[操作手冊](07_guides/APPLICATION_MANUAL.md)或[首次安裝 Prompt](07_guides/FIRST_INSTALL_PROMPT.md)開始。
+- 開發者從[開發者導航](01_architecture/DEVELOPER_NAVIGATION.md)與[目前系統架構](01_architecture/system_architecture.md)開始。
+- Agent 從 [AGENTS.md](../AGENTS.md) 與 [Agent Context](../AGENT_CONTEXT.md) 開始。
 
 ## 權威閱讀順序
 
@@ -28,11 +30,16 @@
 | `08_technical/` | 技術備忘 | [技術文件](08_technical/README.md) |
 | `09_archive/` | 已完成或過期文件的歷史追溯 | [封存目錄](09_archive/README.md) |
 | `agents/`、`superpowers/`、`strategies/` | Agent 規範、設計追溯、策略說明 | [Agent](agents/README.md)、[Superpowers](superpowers/README.md)、[策略](strategies/README.md) |
+| `ui_audit/` | UI 視覺稽核紀錄 | [UI 稽核目錄](ui_audit/) |
 
-根目錄 `AGENTS.md` 是 Codex 指令入口；[PROJECT_NAVIGATION.md](../PROJECT_NAVIGATION.md) 是開發者功能導航。文件生命週期與更新責任見[DOCUMENTATION_STRUCTURE](00_core/DOCUMENTATION_STRUCTURE.md)及[DOC_COVERAGE_MAP](00_core/DOC_COVERAGE_MAP.md)。
+## 文件歸位與封存
+
+一般文件按主題放入各區。日期化任務交接與 QA 證據放入 `06_qa/`，同一任務有三份以上時可建立子目錄並登記至主題索引。封存前核對現行引用及 Gate 狀態，記錄原路徑、原始 bytes、SHA-256、當時效力和替代入口。根目錄另保留 Obsidian 的 `Baldr_Documents.base`。
+
+本次根目錄盤點的原件、雜湊與替代入口見[專案目錄盤點封存](09_archive/root_document_archive_20261216/README.md)。完整規則見[文件結構](00_core/DOCUMENTATION_STRUCTURE.md)與[文件覆蓋地圖](00_core/DOC_COVERAGE_MAP.md)。
 
 ## 全清單、歷史與維護
 
 [2026-10-06 全文件目錄（歷史快照）](09_archive/DOCUMENTATION_CATALOG_20261006_HISTORY.md)是當日 tracked 文件的盤點快照，不是即時清冊；新增文件或後續變更以目前目錄、各區 README 與 [DOCUMENTATION_INDEX](00_core/DOCUMENTATION_INDEX.md) 核對。[整理 manifest](09_archive/DOCUMENTATION_REORGANIZATION_MANIFEST_20261006.md)保存該輪歸檔與恢復紀錄。原日期化補充完整見[入口歷史](09_archive/DOCUMENTATION_ENTRY_HISTORY_20261006.md)，資料保留用途看[資產登記](03_data/STORAGE_ASSET_REGISTER_20261006.md)，知識圖使用看[Graphify 維護](00_core/DOCUMENTATION_GRAPH_GUIDE.md)。
 
-後續修改依[產品變更流程](00_core/PRODUCT_CHANGE_WORKFLOW.md)及[功能與文件關聯](00_core/FEATURE_DOCUMENT_MAP.json)完成同步。本次拆分與原件去向見[處置清冊](09_archive/documentation_productization_20261012/README.md)；[治理狀態矩陣](00_core/DOCUMENT_GOVERNANCE_STATUS_MATRIX_20261011.md)及[逐檔路徑 manifest](00_core/DOCUMENT_GOVERNANCE_PATH_MANIFEST_20261011.csv)保存前次全文件核讀基線，不能作本次修改後的指紋。
+後續修改依[產品變更流程](00_core/PRODUCT_CHANGE_WORKFLOW.md)及[功能與文件關聯](00_core/FEATURE_DOCUMENT_MAP.json)完成同步。本次拆分與原件去向見[處置清冊](09_archive/documentation_productization_20261012/README.md)；[治理狀態矩陣](09_archive/document_governance_baseline_20261011/DOCUMENT_GOVERNANCE_STATUS_MATRIX_20261011.md)及[逐檔路徑 manifest](09_archive/document_governance_baseline_20261011/DOCUMENT_GOVERNANCE_PATH_MANIFEST_20261011.csv)保存前次全文件核讀基線，不能作本次修改後的指紋。

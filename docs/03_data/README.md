@@ -71,7 +71,7 @@
 
 以下一次性摘要與舊版架構指南不作目前操作依據。原文已移至封存區，舊路徑保留導引：
 
-以下六個檔案仍保留在本目錄，供既有連結使用；它們只導向封存原文或目前權威文件，不代表現行操作流程：
+以下六個檔案是舊路徑相容導引，供既有連結查找封存原文或目前權威文件：
 
 - [DATA_FLOW_LOGIC.md](DATA_FLOW_LOGIC.md)：舊 CSV／`ui_app` 資料流程導引，原文見[封存版本](../09_archive/RECOMMENDATION_ANALYSIS_DATA_FLOW_LOGIC_HISTORY.md)。
 - [DATA_REBUILD_GUIDE.md](DATA_REBUILD_GUIDE.md)：舊 CSV 全量重建導引，原文見[封存版本](../09_archive/DATA_REBUILD_GUIDE_HISTORY.md)。

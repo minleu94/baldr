@@ -31,8 +31,7 @@ from qa.full_app_healthcheck.test_inventory import (
 )
 
 GOVERNANCE_MARKDOWN_PATHS = (
-    "PROJECT_NAVIGATION.md",
-    "PROJECT_INVENTORY.md",
+    "docs/01_architecture/DEVELOPER_NAVIGATION.md",
     "docs/00_core/DOCUMENTATION_INDEX.md",
     "docs/09_archive/LUNA_PARALLEL_PLAN_2026_09_07.md",
     "docs/09_archive/LUNA_PROMPT_B_ARCHITECTURE_2026_09_07.md",

@@ -10,7 +10,7 @@
       "current_status": "policy_resolved_external_unknown",
       "resolved_scope": "2025 永久development-only；legacy verifier不是授權",
       "supporting_evidence": [
-        "docs/00_core/DOCUMENT_GOVERNANCE_STATUS_MATRIX_20261011.md",
+        "docs/09_archive/document_governance_baseline_20261011/DOCUMENT_GOVERNANCE_STATUS_MATRIX_20261011.md",
         "docs/06_qa/DOCUMENT_GOVERNANCE_ISSUE_RESOLUTION_20261012.md"
       ],
       "source_date": "2026-10-12",
@@ -26,7 +26,7 @@
       "current_status": "denominator_resolved_trigger_unknown",
       "resolved_scope": "12／15／27配置分母已釐清",
       "supporting_evidence": [
-        "docs/00_core/DOCUMENT_GOVERNANCE_STATUS_MATRIX_20261011.md",
+        "docs/09_archive/document_governance_baseline_20261011/DOCUMENT_GOVERNANCE_STATUS_MATRIX_20261011.md",
         "docs/06_qa/DOCUMENT_GOVERNANCE_ISSUE_RESOLUTION_20261012.md"
       ],
       "source_date": "2026-10-12",
@@ -42,7 +42,7 @@
       "current_status": "denominator_resolved_raw_unknown",
       "resolved_scope": "P0與EZSearch不同分母，已核owner JSON",
       "supporting_evidence": [
-        "docs/00_core/DOCUMENT_GOVERNANCE_STATUS_MATRIX_20261011.md",
+        "docs/09_archive/document_governance_baseline_20261011/DOCUMENT_GOVERNANCE_STATUS_MATRIX_20261011.md",
         "docs/06_qa/DOCUMENT_GOVERNANCE_ISSUE_RESOLUTION_20261012.md"
       ],
       "source_date": "2026-10-12",
@@ -58,7 +58,7 @@
       "current_status": "caller_fixed_qualification_unknown",
       "resolved_scope": "保存caller工程修復已驗；38 passed/1環境skip不授完整Exit",
       "supporting_evidence": [
-        "docs/00_core/DOCUMENT_GOVERNANCE_STATUS_MATRIX_20261011.md",
+        "docs/09_archive/document_governance_baseline_20261011/DOCUMENT_GOVERNANCE_STATUS_MATRIX_20261011.md",
         "docs/06_qa/DOCUMENT_GOVERNANCE_ISSUE_RESOLUTION_20261012.md"
       ],
       "source_date": "2026-10-12",
@@ -74,7 +74,7 @@
       "current_status": "wording_resolved_acceptance_unknown",
       "resolved_scope": "三Epic完成已標歷史自述",
       "supporting_evidence": [
-        "docs/00_core/DOCUMENT_GOVERNANCE_STATUS_MATRIX_20261011.md",
+        "docs/09_archive/document_governance_baseline_20261011/DOCUMENT_GOVERNANCE_STATUS_MATRIX_20261011.md",
         "docs/06_qa/DOCUMENT_GOVERNANCE_ISSUE_RESOLUTION_20261012.md"
       ],
       "source_date": "2026-10-12",
@@ -90,7 +90,7 @@
       "current_status": "resolved",
       "resolved_scope": "6 functions／8 collected cases／9 semantic labels不同單位",
       "supporting_evidence": [
-        "docs/00_core/DOCUMENT_GOVERNANCE_STATUS_MATRIX_20261011.md",
+        "docs/09_archive/document_governance_baseline_20261011/DOCUMENT_GOVERNANCE_STATUS_MATRIX_20261011.md",
         "docs/06_qa/DOCUMENT_GOVERNANCE_ISSUE_RESOLUTION_20261012.md"
       ],
       "source_date": "2026-10-12",
@@ -106,7 +106,7 @@
       "current_status": "resolved",
       "resolved_scope": "歷史pause／resume授權語句已校準；現況回Snapshot",
       "supporting_evidence": [
-        "docs/00_core/DOCUMENT_GOVERNANCE_STATUS_MATRIX_20261011.md",
+        "docs/09_archive/document_governance_baseline_20261011/DOCUMENT_GOVERNANCE_STATUS_MATRIX_20261011.md",
         "docs/06_qa/DOCUMENT_GOVERNANCE_ISSUE_RESOLUTION_20261012.md",
         "docs/00_core/PROJECT_SNAPSHOT.md",
         "docs/06_qa/BALDR_COMPLETION_RESUME_PROGRESS_20261012.md"
@@ -124,7 +124,7 @@
       "current_status": "scope_resolved_source_unknown",
       "resolved_scope": "bounded shadow-acquisition工程與來源接受分開",
       "supporting_evidence": [
-        "docs/00_core/DOCUMENT_GOVERNANCE_STATUS_MATRIX_20261011.md",
+        "docs/09_archive/document_governance_baseline_20261011/DOCUMENT_GOVERNANCE_STATUS_MATRIX_20261011.md",
         "docs/06_qa/DOCUMENT_GOVERNANCE_ISSUE_RESOLUTION_20261012.md"
       ],
       "source_date": "2026-10-12",
@@ -140,7 +140,7 @@
       "current_status": "optional_nonblocking",
       "resolved_scope": "主文日期增量有範圍限定，不是確認矛盾",
       "supporting_evidence": [
-        "docs/00_core/DOCUMENT_GOVERNANCE_STATUS_MATRIX_20261011.md",
+        "docs/09_archive/document_governance_baseline_20261011/DOCUMENT_GOVERNANCE_STATUS_MATRIX_20261011.md",
         "docs/06_qa/DOCUMENT_GOVERNANCE_ISSUE_RESOLUTION_20261012.md",
         "docs/01_architecture/system_architecture.md",
         "docs/01_architecture/current/README.md"
@@ -158,7 +158,7 @@
       "current_status": "engineering_fixed_natural_unknown",
       "resolved_scope": "Quick76／候選CLI40歷史工程回歸；offline API已修",
       "supporting_evidence": [
-        "docs/00_core/DOCUMENT_GOVERNANCE_STATUS_MATRIX_20261011.md",
+        "docs/09_archive/document_governance_baseline_20261011/DOCUMENT_GOVERNANCE_STATUS_MATRIX_20261011.md",
         "docs/06_qa/DOCUMENT_GOVERNANCE_ISSUE_RESOLUTION_20261012.md"
       ],
       "source_date": "2026-10-12",

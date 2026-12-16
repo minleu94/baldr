@@ -4,26 +4,26 @@
 
 `WatchlistView` → `read_review_for_view` → 個人來源檢查 → `WatchlistRepository.load_for_view`。SQLite v3 在同一唯讀交易內取得含已提交 WAL 的資料庫影像。群組與 SHA-256 必須同時符合畫面及儲存庫上次驗證結果才能沿用。影像超過 8 MiB 或無法序列化就完整核驗。舊版沿用原讀取器。資料異動會重新核驗清單、物件及事件，讀取失敗不切換至另一個來源。
 
-本文件為 `ui_fusion_1214` 的靜態程式碼盤點。路由依 [main_window_coordinator.py](../ui_qt/main_window_coordinator.py) 的 17 筆 `PRODUCT_ROUTES`；個股研究為詳情工作區，另列一筆。原版 UI 快照位於 `output/tasks/ui_fusion_1214/before/ui_qt`。並行修改仍在進行，功能存在不等於資料已可用，也不等於已通過功能、效能或實機驗收。正式資料庫資料表、日期與涵蓋率由 root 的唯讀索引附錄提供，本表不推定其數值。
+本文件為 `ui_fusion_1214` 的靜態程式碼盤點。路由依 [main_window_coordinator.py](../../../ui_qt/main_window_coordinator.py) 的 17 筆 `PRODUCT_ROUTES`；個股研究為詳情工作區，另列一筆。原版 UI 快照位於 `output/tasks/ui_fusion_1214/before/ui_qt`。並行修改仍在進行，功能存在不等於資料已可用，也不等於已通過功能、效能或實機驗收。正式資料庫資料表、日期與涵蓋率由 root 的唯讀索引附錄提供，本表不推定其數值。
 
 ## 資料領域與取得路徑
 
 | 領域與內容 | 原始來源或存取介面 | 現有服務／投影證據 | 現在可見位置及建議整合 | 來源限制與待驗 |
 |---|---|---|---|---|
-| 日線與成交 | SQLite `daily_prices` | [stock_research_report_service.py](../app_module/stock_research_report_service.py) 的 `read_report`、`_read_prices`；[stock_chart_history_service.py](../app_module/stock_chart_history_service.py) 的 `StockChartHistoryReadService` | 個股研究、圖表、自選、今日總覽 | 需保留交易日、收盤價來源、未調整／調整口徑及缺值；不同研究截止日不得混接最新日線。 |
-| 大盤與指數 | SQLite `market_indices`、市場參照資料 | [market_regime_view.py](../ui_qt/views/market_regime_view.py) 的 `RegimeService`；原版快照的 `app_module/studio_snapshot.py` 曾讀 TAIEX | 市場分析、今日總覽、即時看盤 | 前次 studio 使用相鄰收盤計算；若改接正式服務須核對各自日期及漲跌口徑。 |
+| 日線與成交 | SQLite `daily_prices` | [stock_research_report_service.py](../../../app_module/stock_research_report_service.py) 的 `read_report`、`_read_prices`；[stock_chart_history_service.py](../../../app_module/stock_chart_history_service.py) 的 `StockChartHistoryReadService` | 個股研究、圖表、自選、今日總覽 | 需保留交易日、收盤價來源、未調整／調整口徑及缺值；不同研究截止日不得混接最新日線。 |
+| 大盤與指數 | SQLite `market_indices`、市場參照資料 | [market_regime_view.py](../../../ui_qt/views/market_regime_view.py) 的 `RegimeService`；原版快照的 `app_module/studio_snapshot.py` 曾讀 TAIEX | 市場分析、今日總覽、即時看盤 | 前次 studio 使用相鄰收盤計算；若改接正式服務須核對各自日期及漲跌口徑。 |
 | 技術指標 | SQLite `technical_indicators`、已保存技術圖 | `StockResearchReportReadService._read_technical`、`_read_technical_history` | 個股技術、篩選與回測 | 保留原資料窗與截止日；已保存圖需要使用保存來源及原身份。 |
-| 市場狀態及廣度 | 已保存市場狀態、研究母體 | `RegimeService`、[market_strength_board_view.py](../ui_qt/views/market_strength_board_view.py) 的 `ScreeningService` | 市場分析、總覽及研究名單均線分布 | 狀態、分母及母體不等同市場全體；需可查看資料日、資格和計算方式。 |
-| 產業分類及指數 | `company_master`、產業指數 | [company_registry.py](../data_module/company_registry.py)、`MarketAnalysisWorkspace` | 產業研究、個股產業、同業比較 | 目前分類不能回填歷史分類；單純成分股平均不等同官方產業指數。 |
-| 題材與產業鏈 | 題材快照、版本目錄 | [industry_theme_map_view.py](../ui_qt/views/industry_theme_map_view.py)、`ThemeResearchSnapshot`、`theme_snapshot_catalog` | 熱力、排行、成分股、上下游與版本比較 | 版本需明選；覆蓋不足不代表零；雙版本原值不是跨期績效。 |
+| 市場狀態及廣度 | 已保存市場狀態、研究母體 | `RegimeService`、[market_strength_board_view.py](../../../ui_qt/views/market_strength_board_view.py) 的 `ScreeningService` | 市場分析、總覽及研究名單均線分布 | 狀態、分母及母體不等同市場全體；需可查看資料日、資格和計算方式。 |
+| 產業分類及指數 | `company_master`、產業指數 | [company_registry.py](../../../data_module/company_registry.py)、`MarketAnalysisWorkspace` | 產業研究、個股產業、同業比較 | 目前分類不能回填歷史分類；單純成分股平均不等同官方產業指數。 |
+| 題材與產業鏈 | 題材快照、版本目錄 | [industry_theme_map_view.py](../../../ui_qt/views/industry_theme_map_view.py)、`ThemeResearchSnapshot`、`theme_snapshot_catalog` | 熱力、排行、成分股、上下游與版本比較 | 版本需明選；覆蓋不足不代表零；雙版本原值不是跨期績效。 |
 | 三大法人 | `institutional_flows` 或可驗的現況觀測 | `StockResearchReportReadService` 及其 source DTO | 個股籌碼、表格原值；待核總覽與自選的接線 | 顯示交易日、可用日、來源和品質。原來源未提供 `available_date` 不可宣稱歷史 PIT 可用。 |
-| 分點交易 | `broker_flows` 及已設定分點資料來源 | [broker_flow_service.py](../app_module/broker_flow_service.py) 的 `load_dashboard_snapshot`、`load_stock_branch_detail`、`load_branch_tracker` | `SmartMoneyFlowView` 個股查分點、分點查股票、追蹤；個股報告分點明細 | 可見資料受追蹤清單及日期覆蓋限制，不得推論交易人身份與持股；跨頁帶入代號／日期後還需驗收。 |
+| 分點交易 | `broker_flows` 及已設定分點資料來源 | [broker_flow_service.py](../../../app_module/broker_flow_service.py) 的 `load_dashboard_snapshot`、`load_stock_branch_detail`、`load_branch_tracker` | `SmartMoneyFlowView` 個股查分點、分點查股票、追蹤；個股報告分點明細 | 可見資料受追蹤清單及日期覆蓋限制，不得推論交易人身份與持股；跨頁帶入代號／日期後還需驗收。 |
 | 月營收 | `fundamental_monthly_revenues`、`fundamental_current_observations` | `StockResearchReportReadService`、fundamental reader | 個股財務與原始表；選股來源 | 月別、公告日、可用日及現況 fallback 須分開；不能把非 PIT 現況當成歷史決策時可得。 |
 | 財報與估值 | `fundamental_statement_items`、`fundamental_valuation_metrics`、現況觀測 | `StockResearchReportReadService` | 個股財報、三率、估值、來源明細 | 單季換算、現況、PIT 的身份不同；缺漏不補零，不以本期值取代歷史原件。 |
 | 信用與集保 | 個股報告原表與研究來源 | `StockResearchReportReadService`、個股報告「信用原表」「集保級距」 | 個股籌碼、持倉籌碼監控 | 資料資格、觀測日與覆蓋需逐來源核對；信用政策及候選資料不因 UI 出現即取得正式資格。 |
-| 即時報價 | 行情服務／連線狀態 | [realtime_market_view.py](../ui_qt/views/realtime_market_view.py) 的 `RealtimeMarketService`、`MarketIndexReferenceService` | 即時看盤、五檔及個股內即時報價 | 即時、延遲、收盤與離線需分別標示；不以當前報價替代保存研究。 |
-| 自選群組與收藏 | `WatchlistService` 所管理之觀察清單及來源書籤 | [watchlist_view.py](../ui_qt/views/watchlist_view.py)、`WatchlistAnalysisService`、`UniverseService` | 自選與名單、即時看盤、研究下鑽 | 書籤身份、手動項、群組、來源及狀態需精確保留；本文件不主張各入口已驗證等價。 |
-| 選股／研究名單 | 已保存研究與來源快照、候選條件 | [unified_screener_workspace.py](../ui_qt/views/unified_screener_workspace.py)、`screener_lens_projection` | 綜合選股、自選收藏、個股研究 | 條件、母體、來源版本和完成狀態必須固定；篩選結果不能暗示涵蓋全市場。 |
+| 即時報價 | 行情服務／連線狀態 | [realtime_market_view.py](../../../ui_qt/views/realtime_market_view.py) 的 `RealtimeMarketService`、`MarketIndexReferenceService` | 即時看盤、五檔及個股內即時報價 | 即時、延遲、收盤與離線需分別標示；不以當前報價替代保存研究。 |
+| 自選群組與收藏 | `WatchlistService` 所管理之觀察清單及來源書籤 | [watchlist_view.py](../../../ui_qt/views/watchlist_view.py)、`WatchlistAnalysisService`、`UniverseService` | 自選與名單、即時看盤、研究下鑽 | 書籤身份、手動項、群組、來源及狀態需精確保留；本文件不主張各入口已驗證等價。 |
+| 選股／研究名單 | 已保存研究與來源快照、候選條件 | [unified_screener_workspace.py](../../../ui_qt/views/unified_screener_workspace.py)、`screener_lens_projection` | 綜合選股、自選收藏、個股研究 | 條件、母體、來源版本和完成狀態必須固定；篩選結果不能暗示涵蓋全市場。 |
 | 持倉與交易 | 使用者帳本、交易與研究情境 | `PortfolioService`、`TradeImportService`、`DecisionPresentationService` | 持倉部位、交易、損益及個股研究 | 使用者聲明、真實持倉與模擬帳需區分；缺價及交易成本不以零代替。 |
 | Paper 與配置 | 已保存模擬帳、配置研究及證據 | `PaperPortfolioReadinessService`、`PaperPortfolioWeeklyEvidenceService`、`PortfolioResearchScenarioWorkspace` | 模擬帳、配置、壓力與資料稽核 | 模擬不代表實際成交、策略資格或正式 Gate 接受；來源和快照日需標示。 |
 | 研究紀錄與筆記 | 保存決策、原報告快照、筆記與生命週期 | `ResearchTimelineService`、`JournalService`、`DecisionOutcomeJourneyService` | 研究紀錄與覆盤、個股研究 | 嚴守原保存版本、證據 hash 與時間；快速筆記與原保存報告筆記可能不同儲存邊界。 |

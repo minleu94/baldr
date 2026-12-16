@@ -97,7 +97,7 @@ def classification(path: str) -> str:
         return "target_only"
     if path.startswith("docs/06_qa/"):
         return "dated_evidence_or_evidence_navigation"
-    if path.endswith("README.md") or "INDEX" in path or path == "PROJECT_NAVIGATION.md":
+    if path.endswith("README.md") or "INDEX" in path or path == "docs/01_architecture/DEVELOPER_NAVIGATION.md":
         return "navigation"
     if path.endswith(".py"):
         return "test" if path.startswith("tests/") else "code"
@@ -341,7 +341,7 @@ def inventory(root: Path, *, base: str | None = None, details: bool = False) -> 
             "head_document_classes":dict(Counter(classification(p) for p in docs)),
             "working_tree_changes":dirty,"head_delta":delta,"documents":rows,
             "excluded_assets":"ignored output/DB/models/Graphify/secret assets不掃內容；git status untracked另列；不等同不存在。",
-            "historical_manifest":"docs/00_core/DOCUMENT_GOVERNANCE_PATH_MANIFEST_20261011.csv 是固定1520歷史基線，不與目前分母等同。"}
+            "historical_manifest":"docs/09_archive/document_governance_baseline_20261011/DOCUMENT_GOVERNANCE_PATH_MANIFEST_20261011.csv 是固定1520歷史基線，不與目前分母等同。"}
 
 
 def check_metadata(root: Path) -> list[str]:

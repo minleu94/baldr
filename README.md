@@ -8,10 +8,10 @@ baldr 是一套以台灣股票為範圍的桌面研究工具。它把行情資�
 
 | 你要做什麼 | 從哪裡開始 |
 |---|---|
-| 更新行情並確認資料是否到齊 | 「數據更新」→「檢查數據狀態」→依缺件選擇更新方式 |
-| 了解大盤、強弱個股／產業與籌碼流向 | 「市場探索」→先看市場總覽，再查看個股或產業細節 |
-| 比較推薦候選或檢視策略歷史結果 | 「推薦分析」或「策略回測」→核對日期、來源、條件與風險說明 |
-| 整理自選名單並研究持倉 | 「觀察清單」、「個股研究」或「持倉管理」→沿同一股票與來源閱讀 |
+| 更新行情並確認資料是否到齊 | 「系統管理 → 資料與更新」→核對資料狀態→依缺件選擇更新方式 |
+| 了解大盤、強弱個股／產業與籌碼流向 | 「探索與研究 → 市場分析」→先看市場總覽，再查看個股或產業細節 |
+| 比較推薦候選或檢視策略歷史結果 | 「探索與研究 → 綜合選股」或「策略實驗室 → 回測分析」→核對日期、來源、條件與風險說明 |
+| 整理自選名單並研究持倉 | 「我的投資 → 自選與名單」或「我的投資 → 持倉管理」→沿同一股票與來源閱讀 |
 
 目前介面另有決策工作台、個股研究與系統狀態等工作區；各項能力的成熟度和資料覆蓋不同，請以[目前狀態快照](docs/00_core/PROJECT_SNAPSHOT.md)和畫面中的來源、日期、品質及 warnings 判讀。缺資料、unknown、待成熟與零筆是不同狀態；研究候選、回測和 Paper 結果都不能單獨證明投資有效。
 
@@ -29,6 +29,6 @@ baldr 不提供預載的私人行情庫或帳戶資料，不會因安裝而註�
 - [目前專案狀態](docs/00_core/PROJECT_SNAPSHOT.md)
 - [目前系統架構](docs/01_architecture/system_architecture.md)
 - [目標架構背景](docs/01_architecture/target_system_architecture.md)與[目標實作設計](docs/01_architecture/target_architecture_2026_09_22/FINAL_TARGET_ARCHITECTURE.md)：描述演進方向，不代表目標能力已全部交付。
-- [開發者功能導航](PROJECT_NAVIGATION.md)與[專案目錄盤點](PROJECT_INVENTORY.md)
+- [開發者功能導航](docs/01_architecture/DEVELOPER_NAVIGATION.md)與[目錄及模組地圖](AGENT_CONTEXT.md#目錄與模組地圖)
 - [Roadmap Hub](docs/00_core/DEVELOPMENT_ROADMAP.md)：導向產品方向和工程路線權威。
 - [文件索引](docs/00_core/DOCUMENTATION_INDEX.md)：全域文件入口。

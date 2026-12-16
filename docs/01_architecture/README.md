@@ -1,5 +1,7 @@
 # 架構文件導覽
 
+- [開發者導航](DEVELOPER_NAVIGATION.md)提供功能、服務與程式入口。
+
 目前架構、target 背景與 target 實作設計分開閱讀。現況先看 [PROJECT_SNAPSHOT](../00_core/PROJECT_SNAPSHOT.md)；目標文件不得用來推定 current 能力或產品 Gate 已通過。
 
 ## 目前架構

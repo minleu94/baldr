@@ -17,3 +17,10 @@ scripts/experiments/r028/frozen_baseline/manifest.json -text
 app_module/update_service.py -text
 app_module/technical_indicator_job.py -text
 scripts/experiments/r027/run_experiment.py -text
+
+# Preserve original checkout bytes in the governance archive.
+docs/09_archive/document_governance_baseline_20261011/DOCUMENTATION_STATUS_MATRIX_20261009.md -text whitespace=cr-at-eol
+docs/09_archive/document_governance_baseline_20261011/DOCUMENT_GOVERNANCE_STATUS_MATRIX_20261011.md -text whitespace=cr-at-eol
+docs/09_archive/document_governance_baseline_20261011/DOCUMENT_GOVERNANCE_PATH_MANIFEST_20261011.csv -text whitespace=cr-at-eol
+docs/09_archive/document_governance_baseline_20261011/DEVELOPMENT_LINE_EVOLUTION_MATRIX_20261011.md -text whitespace=cr-at-eol
+docs/09_archive/agents/CURSOR_SKILLS_DEFINITIONS.md -text whitespace=cr-at-eol

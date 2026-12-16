@@ -2139,8 +2139,7 @@
         "GEMINI.md",
         "AGENT_CONTEXT.md",
         "README.md",
-        "PROJECT_NAVIGATION.md",
-        "PROJECT_INVENTORY.md",
+        "docs/01_architecture/DEVELOPER_NAVIGATION.md",
         "docs/README.md",
         "docs/agents/*",
         "docs/00_core/DOCUMENTATION_INDEX.md",
@@ -2351,7 +2350,7 @@
       "sync_documents": [
         "docs/01_architecture/current/application_and_workspaces.md",
         "docs/07_guides/PORTABLE_WINDOWS.md",
-        "PROJECT_NAVIGATION.md",
+        "docs/01_architecture/DEVELOPER_NAVIGATION.md",
         "docs/07_guides/APPLICATION_MANUAL.md",
         "docs/00_core/PROJECT_SNAPSHOT.md"
       ]
@@ -2419,11 +2418,7 @@
       ],
       "entry": [
         {
-          "path": "PROJECT_NAVIGATION.md",
-          "contains": [
-            "使用者",
-            "功能與模組"
-          ]
+          "path": "AGENT_CONTEXT.md"
         }
       ],
       "documents": [

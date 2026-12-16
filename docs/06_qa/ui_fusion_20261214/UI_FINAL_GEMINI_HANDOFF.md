@@ -4,10 +4,10 @@
 
 ## 追補驗收 · 工作執行緒
 
-- **修正範圍**。[TaskWorker 與 ProgressTaskWorker](../ui_qt/workers/task_worker.py) 維持原有建構、啟動、取消、等待、結果和進度通知介面。兩者現在是 QObject，持有原生 QThread，沒有自訂 QThread 子類的建構和重名訊號。啟動後以 QueuedConnection 派送到背景 _TaskInvocation.execute，結束前歸還執行物件並退出事件迴圈。完成通知經建立端轉送，保留 sender() 為外層 worker。併發重啟時拒絕重入，前一輪完成通知不得提前清除仍在執行的物件。
-- **相容性**。儲存庫中使用的 isRunning、isFinished、wait、start 仍可用。外部擴充若依賴 isinstance(worker, QThread) 或未公開的 QThread 方法，需重新核對。未修改任何行情、計算或下單契約。[新增回歸](../tests/test_ui_qt_task_worker.py) 檢查兩種工作連續兩次執行、背景與 GUI 執行緒身分、結果順序與 sender。
+- **修正範圍**。[TaskWorker 與 ProgressTaskWorker](../../../ui_qt/workers/task_worker.py) 維持原有建構、啟動、取消、等待、結果和進度通知介面。兩者現在是 QObject，持有原生 QThread，沒有自訂 QThread 子類的建構和重名訊號。啟動後以 QueuedConnection 派送到背景 _TaskInvocation.execute，結束前歸還執行物件並退出事件迴圈。完成通知經建立端轉送，保留 sender() 為外層 worker。併發重啟時拒絕重入，前一輪完成通知不得提前清除仍在執行的物件。
+- **相容性**。儲存庫中使用的 isRunning、isFinished、wait、start 仍可用。外部擴充若依賴 isinstance(worker, QThread) 或未公開的 QThread 方法，需重新核對。未修改任何行情、計算或下單契約。[新增回歸](../../../tests/test_ui_qt_task_worker.py) 檢查兩種工作連續兩次執行、背景與 GUI 執行緒身分、結果順序與 sender。
 - **失敗對照**。threadB/reverseB、forwardB 直接公開內層 finished 時，自選頁依 sender 清除外層 worker 失敗，下一輪讀到失效 QThread。改成外層訊號後該錯誤消失。直接連線版本仍在 threadB/scope1、report 逾時。threadD/diag1、diag2 的逾時堆疊顯示 GUI 在 QTest.qWait 等待重載失敗或版本比較，另一條執行緒無 Python frame。threadD/diag3 跨越編輯，排除於驗收。下方只使用改為佇列後的獨立程序。
-- **驗收**。[threadE](../output/tasks/ui_closeout_1215/threadE/) 編譯、工作與取消等 121 項、原 scope2 順序連三輪每輪 126 項、個股與跨頁 138 項、更新工作台 118 項皆通過。updateqa 24 通過、4 跳過，mypy 1235 檔通過。各組不相加。
+- **驗收**。threadE (`threadE/`) 編譯、工作與取消等 121 項、原 scope2 順序連三輪每輪 126 項、個股與跨頁 138 項、更新工作台 118 項皆通過。updateqa 24 通過、4 跳過，mypy 1235 檔通過。各組不相加。
 - **證據邊界**。已移除故障所經的 Python QThread 子類建構路徑。已定位的 sender 錯誤、逾時與原始原生存取違規是三種不同觀察。同序回歸能說明新路徑的表現，無法由此確定最早傾印中的錯誤指標從何而來。原始例外位址與舊收據保留在下方。
 
 
@@ -15,7 +15,7 @@
 
 每欄為 30 筆的首繪 P95 / 最長處理，單位 ms。兩次一般反向及正向沿用舊測法，納入受管工作的一欄另以 running_task_workers() 檢查無 parent 工作。最後一輪切換時曾開啟 Windows 設定檢查縮放選項，未改變該輪 DPI。每程序有一輪暖機。四組共 2,040 筆，所有路由都有首繪，抽樣結束時的活動計數為零，不代表服務全域閒置。
 
-|路由|[正向](../output/tasks/ui_closeout_1215/forwardD/routes.json)|[反向](../output/tasks/ui_closeout_1215/reverseD/routes.json)|[反向含受管工作](../output/tasks/ui_closeout_1215/reverseManaged/routes.json)|[再次反向](../output/tasks/ui_closeout_1215/reverseG/routes.json)|
+|路由|正向 (`forwardD/routes.json`)|反向 (`reverseD/routes.json`)|反向含受管工作 (`reverseManaged/routes.json`)|再次反向 (`reverseG/routes.json`)|
 |---|---:|---:|---:|---:|
 |今日總覽|9 / 10.6|10.1 / 10.8|7.3 / 9.8|14.2 / 15.4|
 |市場分析|22.7 / 14.4|24.9 / 20.1|21.4 / 17.5|25.1 / 23|
@@ -37,7 +37,7 @@
 
 ## 實體螢幕補測
 
-[可篩選原生圖庫](../output/tasks/ui_closeout_1215/desktop.html) · [Windows 縮放紀錄](../output/tasks/ui_closeout_1215/dpi-history.txt) · [逐張像素核對](../output/tasks/ui_closeout_1215/pixels.csv)
+可篩選原生圖庫 (`desktop.html`) · Windows 縮放紀錄 (`dpi-history.txt`) · 逐張像素核對 (`pixels.csv`)
 
 | Windows 縮放 | 實際邏輯桌面 | 1024 × 710 | 1280 × 720 | 1366 × 768 | 1440 × 900 | 1920 × 1080 |
 |---|---|---:|---:|---:|---:|---:|
@@ -53,12 +53,12 @@
 
 ## 先看實際操作
 
-在同一工作區打開 [原生畫面圖庫](../output/tasks/ui_closeout_1215/index.html)。每頁均可開啟原圖。截圖是本機忽略檔，單獨傳送 Markdown 不會帶走圖片。首輪開頁與後面個別修正分開留存。個股請以以下複測為準。
+在同一工作區打開 原生畫面圖庫 (`index.html`)。每頁均可開啟原圖。截圖是本機忽略檔，單獨傳送 Markdown 不會帶走圖片。首輪開頁與後面個別修正分開留存。個股請以以下複測為準。
 
 | 1024 × 710 操作 | 原生截圖 |
 |---|---|
-| 台積電報告與本機現況 | [摘要](../output/tasks/ui_closeout_1215/verify/1.5-1024-study.png) · [對照日線](../output/tasks/ui_closeout_1215/verify/1.5-1024-compare.png) |
-| 法人、信用、分點與集保 | [調整前](../output/tasks/ui_closeout_1215/pos2/1.5-1024-flows.png) · [調整後](../output/tasks/ui_closeout_1215/verify/1.5-1024-flows.png) · [1366 寬版](../output/tasks/ui_closeout_1215/verify/1.5-1366-flows.png) |
+| 台積電報告與本機現況 | 摘要 (`verify/1.5-1024-study.png`) · 對照日線 (`verify/1.5-1024-compare.png`) |
+| 法人、信用、分點與集保 | 調整前 (`pos2/1.5-1024-flows.png`) · 調整後 (`verify/1.5-1024-flows.png`) · 1366 寬版 (`verify/1.5-1366-flows.png`) |
 
 窄窗籌碼內容最小寬由 761 降至 434，視窗中實際配置寬 734。四張卡由一列改為兩列，圖表改上下排列，內容高度由 956 增至 1454。寬版維持左右對照。數據取自 `pos2/geometry.log` 和 `verify/geometry.log`。這裡的寬高都是 Qt 邏輯像素。
 
@@ -73,26 +73,26 @@
 
 | 工作區與截圖 | 檢查重點 | 基線 P95 / 最長 | 最終正向 P95 / 最長 | 細修前反向 P95 / 最長 |
 |---|---|---:|---:|---:|
-|[今日總覽](../output/tasks/ui_closeout_1215/physical/1.5-1024-overview.png)|大盤、產業和自選異動同屏，按產業開成員清單|7.6 / 9.1|7.9 / 11|7.3 / 12.3|
-|[市場分析](../output/tasks/ui_closeout_1215/physical/1.5-1024-market.png)|修復無法啟動的重複函式，缺決策快照時顯示原因|31.2 / 22.9|20 / 15.9|25.5 / 18.9|
-|[即時看盤](../output/tasks/ui_closeout_1215/physical/1.5-1024-realtime.png)|窄版操作分列，離線無報價，未驗券商訂閱|22.4 / 16.6|22.6 / 17|21 / 14.5|
-|[產業與題材](../output/tasks/ui_closeout_1215/physical/1.5-1024-themes.png)|版本日、覆蓋及成分股分點入口，延後刪除後重選|9.2 / 9.7|13.2 / 18.7|9.2 / 13.5|
-|[綜合選股](../output/tasks/ui_closeout_1215/physical/1.5-1024-screener.png)|首頁無保存結果，批次名單及排序同步另驗|17.7 / 14.6|17.4 / 13.6|16.7 / 13|
-|[個股查詢](../output/tasks/ui_closeout_1215/physical/1.5-1024-lookup.png)|最近查詢與常用股可回訪，空名單不補值|6.4 / 6.5|4.3 / 5.2|6.8 / 5.2|
-|[自選與名單](../output/tasks/ui_closeout_1215/physical/1.5-1024-lists.png)|研究原價缺漏提示，群組往返另驗|11.1 / 10|6.6 / 8.4|10.1 / 10.5|
-|[個股研究](../output/tasks/ui_closeout_1215/verify/1.5-1024-study.png)|本機現況與報告分列，四類籌碼獨立標示日期|—|—|—|
-|[持倉管理](../output/tasks/ui_closeout_1215/physical/1.5-1024-positions.png)|空帳戶提示、交易與研究入口，反向切換曾超標|12.5 / 11.1|9.2 / 9.1|35.3 / 32.4|
-|[模擬帳與配置](../output/tasks/ui_closeout_1215/physical/1.5-1024-paper.png)|清楚標示模擬帳，無保存帳戶時提供核對途徑|25.1 / 16|24.7 / 15.9|27.6 / 19.8|
-|[研究紀錄與覆盤](../output/tasks/ui_closeout_1215/physical/1.5-1024-journal.png)|空狀態保留查找與重讀，原件返回另驗|18.1 / 14.6|14.8 / 11.2|18.2 / 16.3|
-|[策略庫](../output/tasks/ui_closeout_1215/physical/1.5-1024-strategies.png)|九項欄位缺漏與收合，保留風險說明|24.8 / 21.9|18.7 / 20|17.6 / 14.8|
-|[回測分析](../output/tasks/ui_closeout_1215/physical/1.5-1024-backtests.png)|核對策略草稿與區間，未啟動正式計算|24.4 / 24.4|23.3 / 16.9|27.6 / 20.8|
-|[績效比較](../output/tasks/ui_closeout_1215/physical/1.5-1024-performance.png)|無結果時提示回測，另測保存版本比較|7.1 / 9.2|6.4 / 6.9|9.3 / 8.2|
-|[ML研究](../output/tasks/ui_closeout_1215/physical/1.5-1024-ml.png)|缺名單時顯示前置條件，未重新訓練|14.7 / 10.2|10.8 / 8.8|19.7 / 12.5|
-|[資料更新](../output/tasks/ui_closeout_1215/physical/1.5-1024-data.png)|窄窗保留來源、狀態及日誌，未執行正式更新|30.6 / 25.1|23.3 / 16.6|21.3 / 19.5|
-|[系統狀態與診斷](../output/tasks/ui_closeout_1215/physical/1.5-1024-operations.png)|來源未讀取與結果分開，保留明細|16 / 16.9|15.1 / 14.5|12.8 / 14.9|
-|[儲存維護](../output/tasks/ui_closeout_1215/physical/1.5-1024-storage.png)|顯示容量與略縮路徑，未清理資料|8.8 / 10.5|7 / 10.8|11.9 / 13.2|
+|今日總覽 (`physical/1.5-1024-overview.png`)|大盤、產業和自選異動同屏，按產業開成員清單|7.6 / 9.1|7.9 / 11|7.3 / 12.3|
+|市場分析 (`physical/1.5-1024-market.png`)|修復無法啟動的重複函式，缺決策快照時顯示原因|31.2 / 22.9|20 / 15.9|25.5 / 18.9|
+|即時看盤 (`physical/1.5-1024-realtime.png`)|窄版操作分列，離線無報價，未驗券商訂閱|22.4 / 16.6|22.6 / 17|21 / 14.5|
+|產業與題材 (`physical/1.5-1024-themes.png`)|版本日、覆蓋及成分股分點入口，延後刪除後重選|9.2 / 9.7|13.2 / 18.7|9.2 / 13.5|
+|綜合選股 (`physical/1.5-1024-screener.png`)|首頁無保存結果，批次名單及排序同步另驗|17.7 / 14.6|17.4 / 13.6|16.7 / 13|
+|個股查詢 (`physical/1.5-1024-lookup.png`)|最近查詢與常用股可回訪，空名單不補值|6.4 / 6.5|4.3 / 5.2|6.8 / 5.2|
+|自選與名單 (`physical/1.5-1024-lists.png`)|研究原價缺漏提示，群組往返另驗|11.1 / 10|6.6 / 8.4|10.1 / 10.5|
+|個股研究 (`verify/1.5-1024-study.png`)|本機現況與報告分列，四類籌碼獨立標示日期|—|—|—|
+|持倉管理 (`physical/1.5-1024-positions.png`)|空帳戶提示、交易與研究入口，反向切換曾超標|12.5 / 11.1|9.2 / 9.1|35.3 / 32.4|
+|模擬帳與配置 (`physical/1.5-1024-paper.png`)|清楚標示模擬帳，無保存帳戶時提供核對途徑|25.1 / 16|24.7 / 15.9|27.6 / 19.8|
+|研究紀錄與覆盤 (`physical/1.5-1024-journal.png`)|空狀態保留查找與重讀，原件返回另驗|18.1 / 14.6|14.8 / 11.2|18.2 / 16.3|
+|策略庫 (`physical/1.5-1024-strategies.png`)|九項欄位缺漏與收合，保留風險說明|24.8 / 21.9|18.7 / 20|17.6 / 14.8|
+|回測分析 (`physical/1.5-1024-backtests.png`)|核對策略草稿與區間，未啟動正式計算|24.4 / 24.4|23.3 / 16.9|27.6 / 20.8|
+|績效比較 (`physical/1.5-1024-performance.png`)|無結果時提示回測，另測保存版本比較|7.1 / 9.2|6.4 / 6.9|9.3 / 8.2|
+|ML研究 (`physical/1.5-1024-ml.png`)|缺名單時顯示前置條件，未重新訓練|14.7 / 10.2|10.8 / 8.8|19.7 / 12.5|
+|資料更新 (`physical/1.5-1024-data.png`)|窄窗保留來源、狀態及日誌，未執行正式更新|30.6 / 25.1|23.3 / 16.6|21.3 / 19.5|
+|系統狀態與診斷 (`physical/1.5-1024-operations.png`)|來源未讀取與結果分開，保留明細|16 / 16.9|15.1 / 14.5|12.8 / 14.9|
+|儲存維護 (`physical/1.5-1024-storage.png`)|顯示容量與略縮路徑，未清理資料|8.8 / 10.5|7 / 10.8|11.9 / 13.2|
 
-[基線](../output/tasks/ui_closeout_1215/before/routes.json) · [最終正向](../output/tasks/ui_closeout_1215/forwardFinal/routes.json) · [早期反向](../output/tasks/ui_closeout_1215/reverse/routes.json) · [最終反向失敗](../output/tasks/ui_closeout_1215/verify/reverseFinal.log)
+基線 (`before/routes.json`) · 最終正向 (`forwardFinal/routes.json`) · 早期反向 (`reverse/routes.json`) · 最終反向失敗 (`verify/reverseFinal.log`)
 
 正向 510 筆都有首繪。市場分析 P95 從 31.2 降至 20.0，題材則從 9.2 增至 13.2。單機樣本未控制外部行情或背景負載。**最終反向未通過**，只寫出 6 個完整計分輪，第 7 輪自選頁發生 0xC0000005。表中早期反向僅作定位參考，不以殘缺樣本算 P95。當時的 QThread 活動數只來自視窗子物件，不能據此斷言所有無 parent 的 TaskWorker 都已退出。
 
@@ -117,11 +117,11 @@
 
 6. **阻擋驗收**。最新 verify/reverseFinal.log 在執行緒 0x61a4 出現同一例外碼，從自選非同步回呼 _on_watchlist_async_load_finished → _load_watchlist → _refresh_technical_bookmark_controls → refresh_bookmarks → TaskWorker.__init__ → task_worker.py:201。這條路徑沒有題材快照讀取。沒有對應的新 dump，不能推定原生位址相同。即使題材測試通過，共用建構路徑仍有崩潰風險。
 
-7. [額外追蹤](../output/tasks/ui_closeout_1215/trace/reverseTrace.log) 在同一原生反向流程以 trace.py 包裝建構、觀察 gc.callbacks 和 running_task_workers()。30 輪內沒有記到建構期間重入或 GC。事件處理結束後模擬帳 4 次、持倉 2 次仍有一個受管工作在跑。這個程序有探針改變時序，未重現崩潰，不能排除競態或覆蓋原驗收結果。下一步優先在原生 debugger 捕捉 first-chance access violation，對照 Qt 建構時的 wrapper 與物件銷毀堆疊。勿依據題材單頁成功就關閉問題。
+7. 額外追蹤 (`trace/reverseTrace.log`) 在同一原生反向流程以 trace.py 包裝建構、觀察 gc.callbacks 和 running_task_workers()。30 輪內沒有記到建構期間重入或 GC。事件處理結束後模擬帳 4 次、持倉 2 次仍有一個受管工作在跑。這個程序有探針改變時序，未重現崩潰，不能排除競態或覆蓋原驗收結果。下一步優先在原生 debugger 捕捉 first-chance access violation，對照 Qt 建構時的 wrapper 與物件銷毀堆疊。勿依據題材單頁成功就關閉問題。
 
 ## 測試與覆核順序
 
-任務 [task.json](../output/tasks/ui_closeout_1215/task.json) 保存 52 份程序紀錄，含 7 次失敗。文件 check 及 [health](../output/tasks/ui_closeout_1215/health.json) 通過，僅限文件結構與登記。Feature Map 未自動對應 task_worker.py 和 fusion_lab、journey_lab、recommendation_layout、scope2_stability_regression 四個測試檔，需人工核對共用執行緒影響範圍。修改範圍 git diff --check 通過，未追蹤檔另查。報告相對連結已核對本機存在。
+任務 task.json (`task.json`) 保存 52 份程序紀錄，含 7 次失敗。文件 check 及 health (`health.json`) 通過，僅限文件結構與登記。Feature Map 未自動對應 task_worker.py 和 fusion_lab、journey_lab、recommendation_layout、scope2_stability_regression 四個測試檔，需人工核對共用執行緒影響範圍。修改範圍 git diff --check 通過，未追蹤檔另查。報告相對連結已核對本機存在。
 
 | 本機收據目錄 | 結果與限制 |
 |---|---|
@@ -134,23 +134,23 @@
 
 本輪程式與測試檔如下，以上為本次接手範圍，未對其他既有變更宣稱所有權。
 
-- [ui_qt/views/decision_desk_view.py](../ui_qt/views/decision_desk_view.py)
-- [ui_qt/views/watchlist_view.py](../ui_qt/views/watchlist_view.py)
-- [ui_qt/views/stock_research_report_view.py](../ui_qt/views/stock_research_report_view.py)
-- [ui_qt/views/strategy_library_view.py](../ui_qt/views/strategy_library_view.py)
-- [ui_qt/views/backtest_view.py](../ui_qt/views/backtest_view.py)
-- [ui_qt/views/recommendation_view.py](../ui_qt/views/recommendation_view.py)
-- [ui_qt/widgets/industry_rotation_chart.py](../ui_qt/widgets/industry_rotation_chart.py)
-- [ui_qt/views/industry_theme_map_view.py](../ui_qt/views/industry_theme_map_view.py)
-- [ui_qt/workers/task_worker.py](../ui_qt/workers/task_worker.py)
-- [tests/test_ui_qt_research_workflow.py](../tests/test_ui_qt_research_workflow.py)
-- [tests/test_ui_qt_scope2_stability_regression.py](../tests/test_ui_qt_scope2_stability_regression.py)
-- [tests/test_ui_qt_journey_lab.py](../tests/test_ui_qt_journey_lab.py)
-- [tests/test_ui_qt_fusion_lab.py](../tests/test_ui_qt_fusion_lab.py)
-- [tests/test_ui_qt_recommendation_layout.py](../tests/test_ui_qt_recommendation_layout.py)
-- [tests/test_ui_qt_stock_research_report.py](../tests/test_ui_qt_stock_research_report.py)
-- [ui_qt/widgets/stock_research_deep_visuals.py](../ui_qt/widgets/stock_research_deep_visuals.py)
-- [ui_qt/views/portfolio_view.py](../ui_qt/views/portfolio_view.py)
+- [ui_qt/views/decision_desk_view.py](../../../ui_qt/views/decision_desk_view.py)
+- [ui_qt/views/watchlist_view.py](../../../ui_qt/views/watchlist_view.py)
+- [ui_qt/views/stock_research_report_view.py](../../../ui_qt/views/stock_research_report_view.py)
+- [ui_qt/views/strategy_library_view.py](../../../ui_qt/views/strategy_library_view.py)
+- [ui_qt/views/backtest_view.py](../../../ui_qt/views/backtest_view.py)
+- [ui_qt/views/recommendation_view.py](../../../ui_qt/views/recommendation_view.py)
+- [ui_qt/widgets/industry_rotation_chart.py](../../../ui_qt/widgets/industry_rotation_chart.py)
+- [ui_qt/views/industry_theme_map_view.py](../../../ui_qt/views/industry_theme_map_view.py)
+- [ui_qt/workers/task_worker.py](../../../ui_qt/workers/task_worker.py)
+- [tests/test_ui_qt_research_workflow.py](../../../tests/test_ui_qt_research_workflow.py)
+- [tests/test_ui_qt_scope2_stability_regression.py](../../../tests/test_ui_qt_scope2_stability_regression.py)
+- [tests/test_ui_qt_journey_lab.py](../../../tests/test_ui_qt_journey_lab.py)
+- [tests/test_ui_qt_fusion_lab.py](../../../tests/test_ui_qt_fusion_lab.py)
+- [tests/test_ui_qt_recommendation_layout.py](../../../tests/test_ui_qt_recommendation_layout.py)
+- [tests/test_ui_qt_stock_research_report.py](../../../tests/test_ui_qt_stock_research_report.py)
+- [ui_qt/widgets/stock_research_deep_visuals.py](../../../ui_qt/widgets/stock_research_deep_visuals.py)
+- [ui_qt/views/portfolio_view.py](../../../ui_qt/views/portfolio_view.py)
 
 文件同步涵蓋 docs/README.md、07_guides/APPLICATION_MANUAL.md、資料與市場、推薦與研究、觀察及持倉三份分冊與本報告。未提交的基線本已混有其他工作，任務治理快照在接手後建立，不能藉以證明所有較早檔案逐位元未變。
 

@@ -471,21 +471,9 @@ from ui_qt.views.research_console_view import ResearchConsoleView
 from ui_qt.workers.task_worker import TaskWorker
 from ui_qt.theme.tokens import MIDNIGHT_ANALYST
 
-_WORKBENCH_ERROR_FG = (
-    "#b794f4"
-    if MIDNIGHT_ANALYST.status_error.lower() == "#e879f9"
-    else MIDNIGHT_ANALYST.status_error
-)
-_WORKBENCH_ERROR_BG = (
-    "#1b182c"
-    if MIDNIGHT_ANALYST.status_error.lower() == "#e879f9"
-    else MIDNIGHT_ANALYST.status_error_bg
-)
-_WORKBENCH_ERROR_BORDER = (
-    "#635094"
-    if MIDNIGHT_ANALYST.status_error.lower() == "#e879f9"
-    else _WORKBENCH_ERROR_FG
-)
+_WORKBENCH_ERROR_FG = MIDNIGHT_ANALYST.status_error
+_WORKBENCH_ERROR_BG = MIDNIGHT_ANALYST.status_error_bg
+_WORKBENCH_ERROR_BORDER = MIDNIGHT_ANALYST.status_error
 
 WORKBENCH_TONES: dict[str, dict[str, str]] = {
     "ready": {"fg": MIDNIGHT_ANALYST.status_success, "bg": "#0b2624", "border": "#17665e"},
@@ -4855,7 +4843,6 @@ class UnifiedDecisionWorkbenchView(QWidget):
             requested_date,
             self.replay_summary_json,
         )
-        worker.native_thread_finished.connect(worker.deleteLater)
         worker.finished.connect(
             lambda dashboard, current_generation=generation, current_date=requested_date: self._on_async_dashboard_finished(
                 current_generation, current_date, dashboard

@@ -1,5 +1,7 @@
 # QA 證據導覽
 
+- [UI 非同步與測試逾時修復（2026-12-16）](UI_ASYNC_AND_TEST_TIMEOUT_REPAIR_20261216.md)：工作台 worker 生命週期、時間軸執行緒驗證與完整合成選股測試。
+
 - [多持有期重驗](COLAB_HORIZONS_20261214.md) 比較 H5 到 H360、H20 移轉與全池等權。
 - [V27 多特徵 HGB 與 LightGBM 比較](COLAB_V27_TREES_20261214.md) 包含五組欄位、40 次擬合、排序與前十毛超額的配對區間。
 

@@ -429,7 +429,7 @@ def test_queued_reads_keep_latest_generation_and_ignore_closed_view(monkeypatch)
     original = view._receive
 
     def record(generation, result):
-        received.append((generation, QThread.currentThread()))
+        received.append((generation, QThread.currentThread() == application.thread()))
         original(generation, result)
 
     monkeypatch.setattr(view, "_receive", record)
@@ -441,7 +441,7 @@ def test_queued_reads_keep_latest_generation_and_ignore_closed_view(monkeypatch)
     assert view._active_worker.wait(3000)
     assert received == []
     _wait(application, lambda: not view._workers)
-    assert received == [(1, application.thread()), (2, application.thread())]
+    assert received == [(1, True), (2, True)]
     assert view._entries == (current,)
 
     reader.result = ResearchTimelineReadResult((stale,))

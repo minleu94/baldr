@@ -1388,6 +1388,32 @@ def _candidate_tdcc_capture_ready(steps: list[dict[str, Any]]) -> bool:
     )
 
 
+def _discover_quick_temporary_closures(
+    *, calendar_year: int, cache_root: Path, allowed_root: Path, observed_at: datetime,
+) -> dict[str, Any]:
+    """公告列表的連線失敗只補試一次，保留第一次的診斷。"""
+    from data_module.official_trading_calendar_cache import TWSE_NEWS_LIST_URL
+
+    options = dict(
+        calendar_year=calendar_year, cache_root=cache_root,
+        allowed_root=allowed_root, observed_at=observed_at,
+    )
+    first = refresh_twse_temporary_closure_events(**options)
+    transport_error = f"RuntimeError:無法取得資料: {TWSE_NEWS_LIST_URL}"
+    errors = first.get("errors", [])
+    if (
+        first.get("status") != "temporary_closure_discovery_blocked"
+        or errors != [transport_error]
+    ):
+        return first
+    second = refresh_twse_temporary_closure_events(**options)
+    return {
+        **second,
+        "network_attempts": int(first["network_attempts"]) + int(second["network_attempts"]),
+        "first_attempt_errors": errors,
+    }
+
+
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     output_root = Path(args.output_root).expanduser().resolve()
@@ -1534,9 +1560,8 @@ def main(argv: list[str] | None = None) -> int:
     }
     if calendar_cache_root is not None:
         try:
-            temporary_closure_discovery = refresh_twse_temporary_closure_events(
-                calendar_year=run_date.year,
-                cache_root=calendar_cache_root,
+            temporary_closure_discovery = _discover_quick_temporary_closures(
+                calendar_year=run_date.year, cache_root=calendar_cache_root,
                 allowed_root=REPO_ROOT / "output",
                 observed_at=run_now.astimezone(timezone.utc),
             )

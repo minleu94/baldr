@@ -27,6 +27,23 @@ from data_module.ml_storage_capacity import (
 from data_module.phase3c_backfill_runner import BackfillSummary
 from app_module.update_service import UpdateService
 from data_module.config import TWStockConfig
+
+def test_quick_retries_temporary_closure_list_transport_failure(monkeypatch, tmp_path):
+    error = "RuntimeError:無法取得資料: https://www.twse.com.tw/rwd/zh/news/newsList"
+    outcomes = iter([
+        {"status": "temporary_closure_discovery_blocked", "errors": [error], "network_attempts": 1},
+        {"status": "temporary_closure_events_not_found", "errors": [], "network_attempts": 1},
+    ])
+    monkeypatch.setattr(runner, "refresh_twse_temporary_closure_events", lambda **kwargs: next(outcomes))
+    result = runner._discover_quick_temporary_closures(
+        calendar_year=2026, cache_root=tmp_path / "cache", allowed_root=tmp_path,
+        observed_at=datetime(2026, 12, 16, tzinfo=timezone.utc),
+    )
+    assert result["status"] == "temporary_closure_events_not_found"
+    assert result["network_attempts"] == 2
+    assert result["first_attempt_errors"] == [error]
+    assert result["errors"] == []
+
 from data_module.official_trading_calendar_cache import (
     build_twse_calendar_cache,
     write_twse_calendar_cache,

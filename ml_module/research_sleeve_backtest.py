@@ -133,7 +133,7 @@ def evaluate(*, sessions: list[date], signals: list[Signal], quotes: dict[tuple[
         raise ValueError("無效的交易日、天期或資金")
     by_day: dict[date, Signal] = {}
     events = exit_events or {}
-    events_by_day: dict[date, list[ExitEvent]] = {}
+    events_by_day: dict[date, list[tuple[str, ExitEvent]]] = {}
     exchanges = capital_exchanges or {}
     for (event_day, symbol), event in exchanges.items():
         if (event_day not in sessions or event.symbol != symbol or not symbol.strip()
@@ -157,7 +157,7 @@ def evaluate(*, sessions: list[date], signals: list[Signal], quotes: dict[tuple[
                 raise ValueError('公司行動需提供有效現金可用時鐘')
         elif event.net_cash_per_share is not None or event.cash_payable_at is not None:
             raise ValueError("未知下市不得宣稱實際回收額")
-        events_by_day.setdefault(event_day, []).append(event)
+        events_by_day.setdefault(event_day, []).append((symbol, event))
     for signal in signals:
         if signal.decision_date not in sessions or signal.decision_date in by_day:
             raise ValueError("訊號日期不在日曆內或重複")
@@ -182,6 +182,8 @@ def evaluate(*, sessions: list[date], signals: list[Signal], quotes: dict[tuple[
     daily = []
     trade_outcomes = []
     receivables: list[dict] = []
+    unresolved_delistings: list[dict[str, ExitEvent]] = [{} for _ in range(holding_sessions)]
+    delisted_symbols: set[str] = set()
     for i, day in enumerate(sessions):
         fees = Decimal(0)
         taxes = Decimal(0)
@@ -206,15 +208,19 @@ def evaluate(*, sessions: list[date], signals: list[Signal], quotes: dict[tuple[
         if i > 0:
             opening = datetime.combine(day, time(9), TAIPEI)
             # 事件也會阻止當日新買入，故無論是否持倉均須先核實。
-            for event in events_by_day.get(day, []):
+            for symbol, event in events_by_day.get(day, []):
                 if exit_evidence_verified is None or exit_evidence_verified(event, opening) is not True:
                     raise ValueError('退出事件來源或結算尚未驗證')
+                if event.kind == 'delisted_unknown':
+                    delisted_symbols.add(symbol)
             pay_until(opening)
             for sleeve, positions in enumerate(holdings):
                 for symbol, shares in list(positions.items()):
                     exchange = exchanges.get((day, symbol))
                     if exchange is None:
                         continue
+                    if symbol in unresolved_delistings[sleeve]:
+                        raise ValueError('下市未解部位不可直接換股')
                     adjustment = apply_capital_exchange(shares, exchange, asof=opening,
                                                        evidence_verified=capital_evidence_verified)
                     # 不用換股前的收盤價估值換股後股票。
@@ -255,7 +261,8 @@ def evaluate(*, sessions: list[date], signals: list[Signal], quotes: dict[tuple[
                         basis = "supplied_net_cash"
                     else:
                         if delisting_stress is None:
-                            raise ValueError("下市回收未知，須明確選擇獨立壓力情境")
+                            unresolved_delistings[sleeve][symbol] = event
+                            continue
                         assumption = settle_exit(shares=entry_context[sleeve][symbol]['shares'],
                                                  entry_price=entry_prices[sleeve][symbol],
                                                  status="delisted_unknown")
@@ -287,15 +294,20 @@ def evaluate(*, sessions: list[date], signals: list[Signal], quotes: dict[tuple[
                                             'payable_at': payable_at, 'source_ref': event.source_ref,
                                             'trade_index': len(trade_outcomes) - 1})
                     del positions[symbol]
+                    unresolved_delistings[sleeve].pop(symbol, None)
                     del last_close[sleeve][symbol]
                     del entry_prices[sleeve][symbol]
                     del entry_context[sleeve][symbol]
                     if not positions:
                         due[sleeve] = None
+            for sleeve, unresolved in enumerate(unresolved_delistings):
+                pending.extend({'sleeve': sleeve, 'symbol': symbol} for symbol in unresolved)
             for sleeve in range(holding_sessions):
                 if due[sleeve] is None or i < due[sleeve]:
                     continue
                 for symbol, shares in list(holdings[sleeve].items()):
+                    if symbol in unresolved_delistings[sleeve]:
+                        continue
                     q = _quote(quotes, day, symbol)
                     if not q.tradable:
                         pending.append({"sleeve": sleeve, "symbol": symbol})
@@ -345,7 +357,7 @@ def evaluate(*, sessions: list[date], signals: list[Signal], quotes: dict[tuple[
             elif signal and signal.symbols:
                 allocation = _money(cash[sleeve] / len(signal.symbols))
                 for symbol in signal.symbols:
-                    if (day, symbol) in events:
+                    if (day, symbol) in events or symbol in delisted_symbols:
                         skipped.append({"sleeve": sleeve, "symbols": (symbol,), "reason": "exit_event"})
                         continue
                     q = _quote(quotes, day, symbol)
@@ -387,6 +399,12 @@ def evaluate(*, sessions: list[date], signals: list[Signal], quotes: dict[tuple[
         stale = []
         for sleeve, positions in enumerate(holdings):
             for symbol, shares in positions.items():
+                if symbol in unresolved_delistings[sleeve]:
+                    if symbol not in last_close[sleeve]:
+                        raise ValueError('下市未解部位缺少先前收盤估值')
+                    stale.append({'sleeve': sleeve, 'symbol': symbol})
+                    market_value += last_close[sleeve][symbol] * shares
+                    continue
                 q = _quote(quotes, day, symbol)
                 if q.tradable:
                     assert q.close is not None
@@ -417,6 +435,12 @@ def evaluate(*, sessions: list[date], signals: list[Signal], quotes: dict[tuple[
             "promotion_eligible": False, "unsettled_positions": sum(len(x) for x in holdings),
             "delisting_stress": delisting_stress,
             "open_receivables": receivables,
+            "unresolved_delistings": [
+                {'sleeve': sleeve, 'symbol': symbol, 'effective_date': event.effective_date,
+                 'available_at': event.available_at, 'shares': holdings[sleeve][symbol],
+                 'state': 'delisted_unknown', 'source_ref': event.source_ref}
+                for sleeve, items in enumerate(unresolved_delistings) for symbol, event in items.items()
+            ],
             "slippage_mode": "per_trade_estimate" if liquidity_slippage is not None else "fixed",
             "evaluation_contract": {"holding_sessions": holding_sessions, "initial_cash": initial_cash,
                                     "commission_bp": costs.commission_bp, "sell_tax_bp": costs.sell_tax_bp,

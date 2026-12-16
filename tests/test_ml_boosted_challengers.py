@@ -1,6 +1,18 @@
 import numpy as np
+import pytest
+
+from ml_module import research_trial_registry
+from ml_module.arena_fit_registry import registered_arena_run
 
 from ml_module.boosted_challengers import BoostedShadowChallengerTrainer
+
+
+@pytest.fixture(autouse=True)
+def registered_synthetic_fits(tmp_path, monkeypatch):
+    monkeypatch.setattr(research_trial_registry, '_RESEARCH_ROOT', tmp_path.resolve())
+    with registered_arena_run(tmp_path / 'master_trial_registry_v2.jsonl', run_id='synthetic-boosted',
+                              input_hashes={'synthetic': 'a' * 64}):
+        yield
 
 
 def _data() -> tuple[np.ndarray, np.ndarray, np.ndarray]:

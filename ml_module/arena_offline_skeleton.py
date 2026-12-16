@@ -36,6 +36,7 @@ import pandas as pd
 from scipy.stats import spearmanr
 from sklearn.ensemble import HistGradientBoostingRegressor
 from sklearn.linear_model import Ridge
+from ml_module.arena_fit_registry import ArenaFitRegistrationError, registered_fit
 
 try:
     from ml_module.purged_walk_forward import (
@@ -668,7 +669,7 @@ class DemoLinearRegressionWorkflow:
 
         model = Ridge(alpha=self.alpha)
         t_start = time.perf_counter()
-        model.fit(X_train, y_train)
+        registered_fit(model, X_train, y_train)
         fit_seconds = time.perf_counter() - t_start
 
         preds_map: Dict[str, int] = {}
@@ -779,7 +780,7 @@ class DemoThresholdCascadingWorkflow:
             )
 
             s1_inner = Ridge(alpha=self.stage1_alpha)
-            s1_inner.fit(X_in_tr, y_in_tr)
+            registered_fit(s1_inner, X_in_tr, y_in_tr)
 
             val_by_date: Dict[str, List[str]] = {}
             for sid in in_val_ids:
@@ -812,14 +813,14 @@ class DemoThresholdCascadingWorkflow:
         )
 
         stage1_outer = Ridge(alpha=self.stage1_alpha)
-        stage1_outer.fit(X_outer_train, y_outer_train)
+        registered_fit(stage1_outer, X_outer_train, y_outer_train)
 
         X_s2_train = X_outer_train.loc[oof_high_sample_ids].copy()
         X_s2_train["stage1_oof_score_bp"] = [oof_stage1_scores[sid] for sid in oof_high_sample_ids]
         y_s2_train = y_outer_train.loc[oof_high_sample_ids]
 
         stage2_model = Ridge(alpha=self.stage2_alpha)
-        stage2_model.fit(X_s2_train, y_s2_train)
+        registered_fit(stage2_model, X_s2_train, y_s2_train)
         fit_seconds = time.perf_counter() - t_start
 
         preds_map: Dict[str, int] = {}
@@ -924,8 +925,10 @@ class DemoAcceleratedTreeWorkflow:
                     dummy_clf = xgb_module.XGBRegressor(
                         n_estimators=1, max_depth=1, tree_method="hist", device="cuda"
                     )
-                    dummy_clf.fit(np.array([[1.0, 2.0], [3.0, 4.0]]), np.array([1.0, 2.0]))
+                    registered_fit(dummy_clf, np.array([[1.0, 2.0], [3.0, 4.0]]), np.array([1.0, 2.0]))
                     device_used = "cuda"
+                except ArenaFitRegistrationError:
+                    raise
                 except Exception:
                     device_used = "cpu"
             else:
@@ -940,7 +943,7 @@ class DemoAcceleratedTreeWorkflow:
                 device=device_used,
                 random_state=42,
             )
-            model.fit(X_train, y_train)
+            registered_fit(model, X_train, y_train)
         else:
             backend = "sklearn_hist_gradient_boosting_fallback"
             device_used = "cpu"
@@ -950,7 +953,7 @@ class DemoAcceleratedTreeWorkflow:
                 learning_rate=0.05,
                 random_state=42,
             )
-            model.fit(X_train, y_train)
+            registered_fit(model, X_train, y_train)
 
         fit_seconds = time.perf_counter() - t_start
 

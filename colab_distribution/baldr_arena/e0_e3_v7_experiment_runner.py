@@ -1035,6 +1035,8 @@ def _fit_and_predict_v7_fold(
     X_test_candidates_int64: np.ndarray,
 ) -> tuple[np.ndarray, dict[str, Any]]:
     """在單一外層折已成熟訓練窗內獨立完成前處理與模型擬合，並對測試期完整候選母體輸出量化預測分數。"""
+    from .legacy_fit_guard import reject_unregistered_legacy_fit
+    reject_unregistered_legacy_fit()
     X_train_f64 = X_train_int64.astype(np.float64)
     y_train_f64 = y_train_bp.astype(np.float64)
     X_test_f64 = X_test_candidates_int64.astype(np.float64)

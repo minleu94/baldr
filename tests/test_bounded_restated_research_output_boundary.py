@@ -57,7 +57,7 @@ def test_fit_allows_configured_active_root_before_loading_publication(
         _stop_at_publication_load,
     )
 
-    with pytest.raises(_ReachedPublicationLoad):
+    with pytest.raises(BoundedRestatedResearchError, match="P0_UNREGISTERED_FIT_BLOCKED"):
         consumer.fit_bounded_restated_research(
             publication_dir=tmp_path / "publication",
             output_directory=output_dir,
@@ -109,7 +109,7 @@ def test_fit_keeps_legacy_default_when_storage_config_is_absent(
         _stop_at_publication_load,
     )
 
-    with pytest.raises(_ReachedPublicationLoad):
+    with pytest.raises(BoundedRestatedResearchError, match="P0_UNREGISTERED_FIT_BLOCKED"):
         consumer.fit_bounded_restated_research(
             publication_dir=tmp_path / "publication",
             output_directory=legacy_output,
@@ -117,3 +117,24 @@ def test_fit_keeps_legacy_default_when_storage_config_is_absent(
 
     assert not (repository / "output" / "ml_research_storage.json").exists()
     assert not legacy_output.parent.parent.exists()
+
+
+def test_fit_rejects_unregistered_research_before_service_or_output(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    repository = _isolated_repository(monkeypatch, tmp_path)
+    output_dir = repository / "output" / "ml_research" / "fit-run"
+    def fail_if_loaded(_publication_dir: Path) -> None:
+        pytest.fail("unregistered research must not load the publication")
+
+    monkeypatch.setattr(consumer, "load_bounded_restated_research_dataset", fail_if_loaded)
+
+    def fail_if_constructed(**_kwargs: object) -> None:
+        pytest.fail("unregistered research must not construct the training service")
+
+    monkeypatch.setattr(consumer, "AllocationTrainingService", fail_if_constructed)
+    with pytest.raises(BoundedRestatedResearchError, match="P0_UNREGISTERED_FIT_BLOCKED"):
+        consumer.fit_bounded_restated_research(
+            publication_dir=tmp_path / "publication", output_directory=output_dir
+        )
+    assert not output_dir.exists()

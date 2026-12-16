@@ -13,8 +13,13 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 def inputs(worker):
+    from scripts.research.v27_warmup_source import transform as warm_tree
+    stage2 = (ROOT / 'output/tasks/ml-arena-stage2-20261123/src/stage2_features.py').read_bytes()
     result = {"worker.py": (ROOT / "colab_distribution" / worker).read_bytes(),
-              "input_license_manifest.json": b"manifest", "stage2_features.py": b"source"}
+              "input_license_manifest.json": b"manifest", "stage2_features.py": warm_tree(stage2),
+              "research_causal_price_features.py": (ROOT / 'ml_module/research_causal_price_features.py').read_bytes(),
+              "causal_adjusted_prices.py": (ROOT / 'colab_distribution/causal_adjusted_prices.py').read_bytes(),
+              "v27_fit_guard.py": (ROOT / "colab_distribution/v27_fit_guard.py").read_bytes()}
     if worker == 'v27_horizons.py':
         from scripts.research.v27_horizon_source import transform
         result['legacy.py'] = transform((ROOT / 'output/tasks/horizon-h180-h360-study-20261207/src/horizon_study_worker.py').read_bytes())
@@ -27,6 +32,8 @@ def test_plan_counts_are_not_actual_fit_counts():
     assert len(trees) == 40
     # 所有理論組合均先登錄，無成熟窗口的組合不代表真的執行。
     assert len(horizons) == 112
+    with pytest.raises(ValueError, match='unsupported fit guard'):
+        plan({**inputs('v27_tree_worker.py'), 'v27_fit_guard.py': b'changed'}, report_only=False)
     with pytest.raises(ValueError, match="unsupported worker"):
         plan(inputs("v27_tree_worker.py"), report_only=True)
     with pytest.raises(ValueError, match="unsupported horizon source"):
@@ -53,6 +60,50 @@ def test_runner_selects_warmup_horizon_source_without_launch(monkeypatch, capsys
     monkeypatch.setattr(sys, 'argv', ['runner', '--horizons', '--warmup', '--max-cu', '1', '--run-id', 'dry-run'])
     runner.main()
     assert HORIZON_WARMUP in capsys.readouterr().out
+
+
+@pytest.mark.parametrize('extra', [[], ['--horizons'], ['--adjusted']])
+def test_private_runner_rejects_unwarmed_before_reading_or_starting(monkeypatch, extra):
+    import sys
+    import scripts.research.run_v27_trees as runner
+
+    def unexpected_inputs():
+        pytest.fail('unwarmed private run must fail before source reads or runtime allocation')
+
+    monkeypatch.setattr(runner, 'inputs', unexpected_inputs)
+    monkeypatch.setattr(sys, 'argv', ['runner', '--private-v27', '--max-cu', '1',
+                                     '--run-id', 'unwarmed-test', *extra])
+    with pytest.raises(ValueError, match='p0_legacy_unwarmed_execution_blocked'):
+        runner.main()
+
+
+@pytest.mark.parametrize('report_only', [False, True])
+def test_direct_trial_rejects_unwarmed_before_budget_or_runtime(monkeypatch, tmp_path, report_only):
+    import scripts.research.run_v27_trees as runner
+
+    monkeypatch.setattr(runner, 'usage', lambda: pytest.fail('must reject before querying Colab'))
+    files = inputs('v27_horizons.py' if report_only else 'v27_tree_worker.py')
+    if not report_only:
+        files['stage2_features.py'] = b'unwarmed source'
+    with pytest.raises(ValueError, match='p0_unwarmed_'):
+        runner.trial(tmp_path, files, Decimal(1), report_only=report_only)
+
+
+def test_direct_trial_accepts_only_pinned_warmup_source_content():
+    import scripts.research.run_v27_trees as runner
+    from scripts.research.v27_horizon_source import transform
+
+    tree = inputs('v27_tree_worker.py')
+    runner._require_warmup_sources(tree, report_only=False)
+    for name in ('stage2_features.py', 'research_causal_price_features.py', 'causal_adjusted_prices.py'):
+        with pytest.raises(ValueError, match='p0_unwarmed_tree_source_blocked'):
+            runner._require_warmup_sources({**tree, name: tree[name] + b'\n'}, report_only=False)
+    horizon = inputs('v27_horizons.py')
+    original = (ROOT / 'output/tasks/horizon-h180-h360-study-20261207/src/horizon_study_worker.py').read_bytes()
+    horizon['legacy.py'] = transform(original, warmup=True)
+    runner._require_warmup_sources(horizon, report_only=True)
+    with pytest.raises(ValueError, match='p0_unwarmed_horizon_source_blocked'):
+        runner._require_warmup_sources({**horizon, 'legacy.py': horizon['legacy.py'] + b'\n'}, report_only=True)
 
 
 def test_planned_and_observed_completion_are_distinct_and_replay_safe(tmp_path, monkeypatch):
@@ -128,6 +179,14 @@ def test_runner_registers_before_launch_and_only_marks_reported_fits(tmp_path, m
         elif "P=pathlib.Path" in text:
             payload = {"lgbm": "test", "sklearn": "test"}
         else:
+            import ast
+            import base64
+            match = next(line for line in text.splitlines() if line.startswith('plan_b64='))
+            proof = json.loads(base64.b64decode(ast.literal_eval(match.split('=', 1)[1])))
+            assert proof['plan_status'] == 'registered_not_proof_of_fit'
+            assert len(proof['fit_keys']) == 40
+            assert proof['worker_sha256'] == hashlib.sha256(inputs('v27_tree_worker.py')['worker.py']).hexdigest()
+            assert proof['session'] == args[args.index('--session') + 1]
             payload = {"pid": 123}
         return "BALDR=" + json.dumps(payload)
 
@@ -155,6 +214,21 @@ def test_runner_does_not_launch_when_registration_fails(tmp_path, monkeypatch):
     with pytest.raises(ValueError, match="already registered"):
         runner.trial(tmp_path, inputs("v27_tree_worker.py"), Decimal(1))
     assert "new" not in calls and "stop" not in calls
+
+
+def test_transfer_error_exposes_only_safe_categories(monkeypatch):
+    import scripts.research.run_v27_trees as runner
+    from types import SimpleNamespace
+
+    monkeypatch.delenv('BALDR_COLAB_CLI_RAM_MODULE', raising=False)
+    monkeypatch.setattr(runner.subprocess, 'run', lambda *args, **kwargs: SimpleNamespace(
+        returncode=1, stdout=b'', stderr=b'SSLError RECORD_LAYER_FAILURE secret-token-123'))
+    with pytest.raises(RuntimeError) as exc:
+        runner.transfer('baldr-test', 'synthetic', b'fixture')
+    assert 'categories=tls' in str(exc.value)
+    assert 'secret-token-123' not in str(exc.value)
+
+
 def test_verify_planned_rejects_missing_or_changed_plan(tmp_path, monkeypatch):
     from ml_module import research_trial_registry
     from scripts.research.v27_trial_registration import register_planned, verify_planned

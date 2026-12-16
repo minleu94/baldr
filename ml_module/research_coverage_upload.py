@@ -61,7 +61,8 @@ def upload_qualified_rows(connection: sqlite3.Connection, rows: Sequence[Feature
             or mode not in ('main', 'proxy_sensitivity') or not sessions
             or any(day >= cutoff for day in sessions)):
         raise ValueError('invalid upload boundary or cutoff')
-    matrix = qualify_matrix(connection, rows, records, evidence_verified=evidence_verified)
+    matrix = qualify_matrix(connection, rows, records, evidence_verified=evidence_verified,
+                            require_proxy_evidence=True)
     names = [record.feature_id for record in records]
     coverage = coverage_from_matrix(matrix, mode=mode, sessions=sessions,
                                     expected_universe=expected_universe, expected_features=names)
@@ -116,7 +117,7 @@ def upload_qualified_training_rows(connection: sqlite3.Connection, candidates: S
     def verify(interval, day):
         return feature_verified(interval, stamps[(day, interval.symbol)]) is True
     matrix = qualify_matrix(connection, [item.feature_row for item in candidates], records,
-                            evidence_verified=verify)
+                            evidence_verified=verify, require_proxy_evidence=True)
     names = [record.feature_id for record in records]
     coverage = coverage_from_matrix(matrix, mode=mode, sessions=coverage_sessions,
                                     expected_universe=expected_universe, expected_features=names)

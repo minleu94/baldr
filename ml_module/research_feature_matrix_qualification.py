@@ -26,14 +26,16 @@ class FeatureRow:
 
 def qualify_matrix(connection: sqlite3.Connection, rows: Sequence[FeatureRow],
                    records: Sequence[FeatureEligibilityRecord], *,
-                   evidence_verified: Callable[[QualificationInterval, date], bool] | None = None) -> dict:
+                   evidence_verified: Callable[[QualificationInterval, date], bool] | None = None,
+                   require_proxy_evidence: bool = False) -> dict:
     """產生逐格 uint8 權限位元與全必需特徵皆合格的逐列遮罩。
 
     A/B 僅在每個決策日的外部證據驗證通過後放行；C 只標示代理敏感度。
+    預設 C 僅為未驗證的代理候選；供訓練或上傳時必須設為 require_proxy_evidence。
     呼叫端負責提供當時母體、完整來源和可信證據驗證器。
     """
     names = [record.feature_id for record in records]
-    if not names or len(set(names)) != len(names):
+    if type(require_proxy_evidence) is not bool or not names or len(set(names)) != len(names):
         raise ValueError('必需特徵須非空且唯一')
     identities = [(row.day, row.symbol) for row in rows]
     if len(set(identities)) != len(identities) or any(not row.symbol.strip() for row in rows):
@@ -53,14 +55,15 @@ def qualify_matrix(connection: sqlite3.Connection, rows: Sequence[FeatureRow],
                 continue
             item = matches[0]
             verified = False
-            if item.tier in ('A', 'B') and evidence_verified is not None:
+            if (item.tier in ('A', 'B') or item.tier == 'C' and require_proxy_evidence) and evidence_verified is not None:
                 verified = evidence_verified(item, row.day) is True
             check = lambda _item: verified
             if eligible(record, matches, row.symbol, row.day, formal=True, evidence_verified=check):
                 bits[i, j] |= FORMAL
             if eligible(record, matches, row.symbol, row.day, formal=False, evidence_verified=check):
                 bits[i, j] |= MAIN
-            if item.tier == 'C' and eligible(record, matches, row.symbol, row.day, formal=False, include_proxy=True):
+            if (item.tier == 'C' and (not require_proxy_evidence or verified)
+                    and eligible(record, matches, row.symbol, row.day, formal=False, include_proxy=True)):
                 bits[i, j] |= PROXY
             day_reasons.append('eligible' if bits[i, j] else 'ineligible_feature_or_evidence')
         reasons.append(day_reasons)

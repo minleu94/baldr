@@ -113,6 +113,63 @@ def parse_opens(raw: bytes, *, venue: str, day: date, symbols: list[str]) -> tup
     return valid, pending
 
 
+def parse_bars(raw: bytes, *, venue: str, day: date, symbols: list[str]) -> tuple[dict, dict]:
+    """解析官方原始價量候選；缺列、無效或歧義不能補成零。"""
+    from ml_module.research_causal_price_features import PriceBar
+
+    payload = json.loads(raw.decode('utf-8-sig'))
+    if venue == 'twse':
+        fields_needed = {'證券代號', '最高價', '最低價', '收盤價', '成交股數', '成交金額'}
+        if not isinstance(payload, dict) or payload.get('stat') != 'OK' or str(payload.get('date')) != day.strftime('%Y%m%d'):
+            raise ValueError('TWSE response status or date mismatch')
+        tables = [t for t in payload.get('tables', []) if isinstance(t, dict) and fields_needed <= set(t.get('fields', []))]
+        if len(tables) != 1 or len(tables[0]['fields']) != len(set(tables[0]['fields'])):
+            raise ValueError('TWSE stock table missing or ambiguous')
+        rows = [dict(zip(tables[0]['fields'], values, strict=True)) for values in tables[0]['data']]
+        pairs = [(str(r['證券代號']).strip(), (r['最高價'], r['最低價'], r['收盤價'], r['成交股數'], r['成交金額'])) for r in rows]
+    elif venue == 'tpex':
+        if isinstance(payload, dict):
+            if str(payload.get('stat', '')).lower() != 'ok' or str(payload.get('date')) != day.strftime('%Y%m%d'):
+                raise ValueError('TPEx response status or date mismatch')
+            rows = _rows_from_after_trading_response(payload, fallback_date=day.strftime('%Y%m%d'))
+        elif isinstance(payload, list):
+            rows = payload
+        else:
+            raise ValueError('invalid TPEx response')
+        if any(str(r.get('Date', '')).replace('/', '').replace('-', '') != day.strftime('%Y%m%d') for r in rows):
+            raise ValueError('TPEx row date mismatch')
+        pairs = [(str(r.get('SecuritiesCompanyCode', r.get('Code', ''))).strip(),
+                  (r.get('High'), r.get('Low'), r.get('Close'), r.get('TradingShares'), r.get('TransactionAmount')))
+                 for r in rows]
+    else:
+        raise ValueError('invalid venue')
+    grouped = {symbol: [] for symbol in symbols}
+    for symbol, values in pairs:
+        if symbol in grouped:
+            grouped[symbol].append(values)
+    valid, pending = {}, {}
+    for symbol, matches in grouped.items():
+        if len(matches) != 1:
+            pending[symbol] = 'missing_or_ambiguous_row'
+            continue
+        try:
+            high, low, close, volume, amount = matches[0]
+            decimals = []
+            for value in (high, low, close):
+                text = str(value).strip()
+                if not re.fullmatch(r'(?:[0-9]+|[0-9]{1,3}(?:,[0-9]{3})+)(?:\.[0-9]+)?', text):
+                    raise ValueError('invalid price')
+                decimals.append(Decimal(text.replace(',', '')))
+            vol, amt = parse_integer(volume), parse_integer(amount)
+            if (vol is None or amt is None or not all(x.is_finite() and x > 0 for x in decimals)
+                    or not decimals[1] <= decimals[2] <= decimals[0]):
+                raise ValueError('invalid price or activity')
+            valid[symbol] = PriceBar(*decimals, Decimal(vol), Decimal(amt))
+        except (ValueError, InvalidOperation):
+            pending[symbol] = 'invalid_bar'
+    return valid, pending
+
+
 def parse_quote_activity(raw: bytes, *, venue: str, day: date, symbols: list[str]) -> tuple[dict, dict]:
     """Classify invalid opens by reported share volume; no halt inference."""
     opens, missing = parse_opens(raw, venue=venue, day=day, symbols=symbols)
@@ -197,6 +254,12 @@ def read_opens(*, day: date, venue: str, symbols: list[str], known_at: datetime,
                roots: tuple[Path, ...] = ROOTS) -> dict:
     """回傳當時已保管官方開盤候選；不推定歷史首版、可成交或完整母體。"""
     return _read(day=day, venue=venue, symbols=symbols, known_at=known_at, roots=roots, parser=parse_opens)
+
+
+def read_bars(*, day: date, venue: str, symbols: list[str], known_at: datetime,
+              roots: tuple[Path, ...] = ROOTS) -> dict:
+    """回傳原件時間與雜湊可核的候選價量，不授 PIT 資格。"""
+    return _read(day=day, venue=venue, symbols=symbols, known_at=known_at, roots=roots, parser=parse_bars)
 
 
 def read_quote_activity(*, day: date, venue: str, symbols: list[str], known_at: datetime,

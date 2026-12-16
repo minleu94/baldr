@@ -9,9 +9,10 @@ from collections import Counter
 
 from ml_module.research_trial_registry import append_records, make_record
 
-TREE_WORKER = "28f671046a6dfc8fad3f6a8c2917bd8d07ba6513cd23e5e44a16c021ab4d4377"
-HORIZON_WORKER = "d891072667194f12be11851f95c3d6b93bfbe3349d60a9bc42f393e8f32ddefa"
-HORIZON_PENDING_WORKER = "92f1b216bd9b1ea3d2aae3fb99d7b9f471446838f77af752c23943a0c2a86a4d"
+TREE_WORKER = "b8b48f151db3a32ec5e08a27105e2d112dcb6f9eafb7797c9cb6ee3b42c72c14"
+HORIZON_WORKER = "ac7b324d5c2242a98e4708d47292a3b0ee7cce5976c55aebb6dd329a17a8ad43"
+HORIZON_PENDING_WORKER = "16cf63acb554fb8421869692fe8590f466b6fe9e3d3c934e9b14387cce3a2cb0"
+GUARD_SHA = "74ef45220ff64a93f7587d53d4e3035999fb013cda3f71b5f21fa98f2d64b74e"
 HORIZON_LEGACY = "3c1f6a5415bc1a819350218fc23c80db18edfba797f3ec004568a77aeecec525"
 HORIZON_WARMUP = "00a7a5b9cd79dc82c7244050ce78ca0eef57b247f5b2f03f00ff5bce8c2f3926"
 FOLDS = ("2022", "2023", "2024", "2025")
@@ -28,6 +29,8 @@ def plan(files: dict[str, bytes], *, report_only: bool) -> dict[str, dict]:
     worker = hashes.get("worker.py")
     if worker not in ((HORIZON_WORKER, HORIZON_PENDING_WORKER) if report_only else (TREE_WORKER,)):
         raise ValueError("unsupported worker: registration cannot prove fit plan")
+    if hashes.get("v27_fit_guard.py") != GUARD_SHA:
+        raise ValueError("unsupported fit guard")
     if report_only and hashes.get("legacy.py") not in (HORIZON_LEGACY, HORIZON_WARMUP):
         raise ValueError("unsupported horizon source")
     if not hashes.get("input_license_manifest.json") or not hashes.get("stage2_features.py"):

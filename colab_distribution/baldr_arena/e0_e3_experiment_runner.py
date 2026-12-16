@@ -678,6 +678,8 @@ def _fit_and_predict_fold(
     X_test_int64: np.ndarray,
 ) -> np.ndarray:
     """在單一外層折訓練窗內獨立完成前處理與模型訓練，並輸出測試窗之整數 bp 預測分數。"""
+    from .legacy_fit_guard import reject_unregistered_legacy_fit
+    reject_unregistered_legacy_fit()
     X_train_f64 = X_train_int64.astype(np.float64)
     y_train_f64 = y_train_bp.astype(np.float64)
     X_test_f64 = X_test_int64.astype(np.float64)

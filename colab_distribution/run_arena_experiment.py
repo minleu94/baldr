@@ -679,6 +679,11 @@ def main() -> None:
     )
 
     args = parser.parse_args()
+    # 舊版訓練器沒有連接 P0 擬合登錄；先封鎖任何可能觸發 fit 的命令。
+    # 唯讀的候選資料稽核不進行模型擬合，仍可用於檢查既有資料。
+    if args.mode != 'e0-candidate-audit':
+        raise RuntimeError('P0_LEGACY_FIT_BLOCKED: 此舊版 CLI 尚未接逐次擬合登錄；'
+                           '請使用已登錄的研究執行器，或先完成登錄整合。')
     if args.mode == "e0-candidate-audit":
         if not args.data_path or not args.evidence_dir:
             raise ValueError("--data-path and --evidence-dir are required for e0-candidate-audit mode.")

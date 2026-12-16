@@ -47,6 +47,25 @@ def test_fail_closed(field, value):
         factors(rows, DAY)
 
 
+def test_date_only_same_decision_day_excludes_only_affected_windows():
+    rows = sample()
+    rows[0][0]['available_date'] = DAY
+    with pytest.raises(ValueError, match='invalid_availability'):
+        factors(rows, DAY)
+    values, reasons = partial_factors(rows, DAY)
+    assert set(values) == {NAMES[0], NAMES[3]}
+    assert set(reasons) == {NAMES[1], NAMES[2], NAMES[4], NAMES[5]}
+    rows[0][0]['available_date'] = '2026-12-13'
+    assert len(factors(rows, DAY)) == 6
+
+
+def test_invalid_date_only_value_fails_closed():
+    rows = sample()
+    rows[0][0]['available_date'] = 'not-a-date'
+    with pytest.raises(ValueError):
+        factors(rows, DAY)
+
+
 def test_receipt_cutoff_and_corruption():
     day = STAMP[:10]
     conn = sqlite3.connect(":memory:")
@@ -110,6 +129,29 @@ def test_ineligible_symbols_are_removed_before_ranking_and_prediction(monkeypatc
     assert audit['status'] == 'scored' and audit['qualified'] == 5
     assert set(audit['top5']) == set(valid) and 'z' in audit['excluded']
     assert np.isnan(base).all()
+
+
+def test_observed_arm_maps_factors_by_name_into_stage2_column_order(monkeypatch, tmp_path):
+    db = tmp_path / 'candidate.db'
+    sqlite3.connect(db).close()
+    monkeypatch.setenv('PHASE3C_CANDIDATE_DB_PATH', str(db))
+    sessions = [(clock(STAMP).date() - timedelta(days=i)).isoformat() for i in range(19, -1, -1)]
+    rows = dict(zip(sessions, sample()))
+    symbols = ['a', 'b', 'c', 'd', 'e']
+    def reader(conn, day, cutoff, selected):
+        return {symbol: rows[day][0] for symbol in symbols}, {'observed_at': STAMP}
+    monkeypatch.setattr('scripts.research.v27_observed.read_day', reader)
+    # 固定 Stage 2 的 5/20 欄先於兩個 streak，與 NAMES 的排列不同。
+    names = [NAMES[0], NAMES[1], NAMES[3], NAMES[4], NAMES[2], NAMES[5]]
+    class Model:
+        def predict(self, matrix):
+            np.testing.assert_allclose(matrix, np.tile([.1, .025, -.1, -.1, 5, 0], (5, 1)))
+            return np.arange(5)
+    prices = {day: {symbol: rows[day][1] for symbol in symbols} for day in rows}
+    audit = observed_arm(DAY, dict(decision_date=DAY, materialized_at_utc=DAY+'T10:00:00Z'),
+                         symbols, sessions + [DAY], prices, names,
+                         np.full((5, len(names)), np.nan), lambda column: column, Model())
+    assert audit['status'] == 'scored'
 
 
 def test_eligible_reranking_preserves_market_values_and_ties():

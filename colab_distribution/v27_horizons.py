@@ -48,6 +48,11 @@ def summarize(daily_values):
 
 
 def run():
+    try:
+        from v27_fit_guard import load_plan, require_fit
+    except ModuleNotFoundError:
+        from colab_distribution.v27_fit_guard import load_plan, require_fit
+    fit_plan = load_plan(__file__, 'v27_horizons')
     import legacy as old
     from v27_tree_worker import model, FOLDS, FLAGS
     from sklearn.pipeline import make_pipeline
@@ -93,6 +98,7 @@ def run():
                 reg = (model(name) if name in ("hgb", "lgbm") else
                        make_pipeline(SimpleImputer(strategy="median"), StandardScaler(), Ridge(alpha=1000)))
                 z = x[:, old.LONG_CORE_INDICES] if name == "core" else x
+                require_fit(fit_plan, key + ':' + name)
                 reg.fit(z[train], y[train])
                 pred = np.full(len(x), np.nan)
                 pred[test] = reg.predict(z[test])

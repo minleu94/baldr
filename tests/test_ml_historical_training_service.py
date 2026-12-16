@@ -4,14 +4,27 @@ from datetime import date, timedelta
 from dataclasses import replace
 from io import BytesIO
 import warnings
+import json
 
 import joblib
+import pytest
+
+from ml_module import research_trial_registry
+from ml_module.arena_fit_registry import registered_arena_run
 
 from ml_module.historical_training_service import (
     HistoricalTrainingSample,
     HistoricalTrainingService,
 )
 from ml_module.purged_walk_forward import MLTimeWindowRow, PurgedWalkForwardSplitter
+
+
+@pytest.fixture(autouse=True)
+def registered_synthetic_fits(tmp_path, monkeypatch):
+    monkeypatch.setattr(research_trial_registry, '_RESEARCH_ROOT', tmp_path.resolve())
+    with registered_arena_run(tmp_path / 'master_trial_registry_v2.jsonl', run_id='synthetic-historical',
+                              input_hashes={'synthetic': 'a' * 64}):
+        yield
 
 
 def _samples(count: int = 40) -> tuple[HistoricalTrainingSample, ...]:
@@ -41,7 +54,7 @@ def _folds(samples: tuple[HistoricalTrainingSample, ...]):
     ) for row in samples))
 
 
-def test_training_uses_fold_only_preprocessing_and_freezes_both_model_families() -> None:
+def test_training_uses_fold_only_preprocessing_and_freezes_both_model_families(tmp_path) -> None:
     samples = _samples()
     result = HistoricalTrainingService(random_state=7, hgb_max_iter=20).fit(
         dataset_id="research-degraded-2024", feature_names=("f1", "f2"),
@@ -65,6 +78,9 @@ def test_training_uses_fold_only_preprocessing_and_freezes_both_model_families()
     assert result.artifact_hash.startswith("sha256:")
     assert len(result.artifact_hash) == 71
     assert result.artifact_bytes
+    entries = [json.loads(line) for line in (tmp_path / 'master_trial_registry_v2.jsonl').read_text(encoding='utf-8').splitlines()]
+    assert [entry['details']['status'] for entry in entries] == ['planned', 'fit_succeeded'] * (len(entries) // 2)
+    assert any('IsotonicRegression' in entry['spec']['model_class'] for entry in entries)
 
 
 def test_rows_after_training_and_blend_cutoff_cannot_change_frozen_result() -> None:

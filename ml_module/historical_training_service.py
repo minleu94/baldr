@@ -6,6 +6,7 @@ from dataclasses import dataclass
 from datetime import date
 import hashlib
 from io import BytesIO
+from functools import partial
 from typing import Any
 
 import joblib
@@ -17,6 +18,7 @@ from sklearn.pipeline import Pipeline
 from sklearn.preprocessing import StandardScaler
 
 from ml_module.probability_calibration import ShadowProbabilityCalibrator
+from ml_module.arena_fit_registry import registered_fit
 from ml_module.purged_walk_forward import PurgedWalkForwardFold
 
 
@@ -133,7 +135,8 @@ class HistoricalTrainingService:
         )
         probabilities = np.asarray([item[2] / 10_000 for item in oof[selected]], dtype=float)
         targets = np.asarray([item[0].downside_target for item in oof[selected]], dtype=int)
-        calibrator = ShadowProbabilityCalibrator(minimum_samples=20).fit(
+        calibrator = ShadowProbabilityCalibrator(minimum_samples=20,
+            fit_estimator=partial(registered_fit, source_path=__file__)).fit(
             model_id=f"{dataset_id}-{selected}", raw_probabilities=probabilities,
             labels=targets, fold_ids=probability_fold_ids[selected],
         )
@@ -192,7 +195,8 @@ class HistoricalTrainingService:
                     max_depth=3, random_state=self.random_state,
                 )),
             ))
-        return return_model.fit(matrix, returns), downside_model.fit(matrix, downside)
+        return (registered_fit(return_model, matrix, returns, source_path=__file__),
+                registered_fit(downside_model, matrix, downside, source_path=__file__))
 
 
 def _matrix(rows: tuple[HistoricalTrainingSample, ...]) -> np.ndarray:

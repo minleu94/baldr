@@ -15,6 +15,7 @@ from scripts.research.run_v27_trees import STAGE, MANIFEST, SOURCES, ROOT
 PROFILES = ("price", "flow", "quarter", "combined", "full")
 NAMES = [k+"_"+p for k in ("hgb", "lgbm") for p in PROFILES]
 HISTORICAL_WARMUP_FEATURES = "d0f01ce9683c83d50043c01df980e241311f9f4e0a77150aa908dc26b3075506"
+HISTORICAL_TREE_WORKER = "28f671046a6dfc8fad3f6a8c2917bd8d07ba6513cd23e5e44a16c021ab4d4377"
 
 
 def paired(values):
@@ -77,9 +78,20 @@ def audit(folder, *, adjusted=False, warmup=False):
         raise ValueError("manifest")
     inputs = {Path(i["path"]).name:i["sha256"] for i in json.loads(raw)["inputs"]}
     worker = ROOT/"colab_distribution/v27_tree_worker.py"
+    current_worker = hashlib.sha256(worker.read_bytes()).hexdigest()
+    recorded_worker = pins['inputs'].get('worker.py')
+    from scripts.research.v27_trial_registration import TREE_WORKER, GUARD_SHA
+    if recorded_worker not in (HISTORICAL_TREE_WORKER, TREE_WORKER):
+        raise ValueError('worker_source_pin')
     expected = {"data/"+k:v for k,v in inputs.items()}
-    expected.update(SOURCES, **{"worker.py":hashlib.sha256(worker.read_bytes()).hexdigest(),
+    expected.update(SOURCES, **{"worker.py":recorded_worker,
                                "input_license_manifest.json":MANIFEST})
+    if recorded_worker != HISTORICAL_TREE_WORKER:
+        if current_worker != TREE_WORKER:
+            raise ValueError('current_worker_source_pin')
+        if hashlib.sha256((ROOT/'colab_distribution/v27_fit_guard.py').read_bytes()).hexdigest() != GUARD_SHA:
+            raise ValueError('guard_source_pin')
+        expected['v27_fit_guard.py'] = GUARD_SHA
     if adjusted or warmup:
         if warmup:
             from scripts.research.v27_warmup_source import transform

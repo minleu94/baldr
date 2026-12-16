@@ -12,6 +12,8 @@ def main() -> None:
     group.add_argument('--horizon-coverage', action='store_true')
     group.add_argument('--horizon-fit', action='store_true')
     group.add_argument('--horizon-pending', action='store_true')
+    group.add_argument('--v27-guard', action='store_true')
+    group.add_argument('--v27-synthetic-fit', action='store_true')
     parser.add_argument('--run-id', default='h20-nested-pbo-isolated-081')
     args = parser.parse_args()
     target = '/dev/shm/baldr-colab-run-' + secrets.token_hex(5)
@@ -33,6 +35,10 @@ def main() -> None:
                 command.append('--coverage-only')
             if args.horizon_pending:
                 command.append('--pending-evidence')
+        elif args.v27_guard:
+            command = [sys.executable, '-m', 'scripts.research.run_v27_guard_colab_smoke', '--run-id', args.run_id]
+        elif args.v27_synthetic_fit:
+            command = [sys.executable, '-m', 'scripts.research.run_v27_synthetic_colab', '--run-id', args.run_id]
         else:
             command = [sys.executable, '-m', 'scripts.research.run_nested_colab_smoke', '--run-id', args.run_id]
         result = subprocess.run(command, env=env, timeout=2100 if args.horizon_coverage or args.horizon_fit or args.horizon_pending else 480)

@@ -17,6 +17,14 @@ from ml_module.research_outcome_labels import OutcomeEvidence
 from ml_module.research_training_dataset import TrainingCandidate, prepare_nested_folds
 
 
+@pytest.fixture(autouse=True)
+def _isolate_selection_unit_tests_from_coverage_gate(monkeypatch):
+    """本檔測試選參及時鐘；完整 21 日覆蓋關卡另以整合測試驗證。"""
+    import ml_module.research_nested_selection as selection
+    monkeypatch.setattr(selection, '_verify_nested_coverage', lambda *args: None)
+    monkeypatch.setattr(selection, '_verify_prediction_qualification', lambda *args: None)
+
+
 def test_inner_selection_does_not_read_outer_outcomes(tmp_path, monkeypatch):
     tz = timezone(timedelta(hours=8))
     days = [date(2026, 1, 1) + timedelta(days=i) for i in range(26)]
@@ -176,22 +184,21 @@ def test_lightgbm_adapter_with_synthetic_data(tmp_path, monkeypatch):
     adapter = TreeFitAdapter(('lgbm',))
     train = tuple({'features': (D(i),), 'target': D(i) / D(100)} for i in range(60))
     receipt_path = os.environ.get('BALDR_STANDALONE_RECEIPT_PATH')
-    if receipt_path:
-        from ml_module import research_trial_registry
-        from ml_module.research_nested_registry import NestedFitRegistrar
-        monkeypatch.setattr(research_trial_registry, '_RESEARCH_ROOT', tmp_path.resolve())
-        path = tmp_path / 'master_trial_registry_v2.jsonl'
-        run_id = os.environ['BALDR_NESTED_RUN_ID'] + '-standalone-lgbm'
-        register = NestedFitRegistrar(path, run_id=run_id, outer_id='standalone',
-                                      input_hashes=json.loads(os.environ['BALDR_NESTED_SOURCE_HASHES']))
-        event = {'fit_key': 'lgbm', 'model_spec_sha256': adapter.spec_hashes['lgbm'],
-                 'test_start': '2026-01-01', 'test_end': '2026-01-01',
-                 'training_cutoff': '2025-12-31T00:00:00+08:00', 'train_rows': len(train),
-                 'selection_metric': 'mean_squared_error', 'feature_names': ['x'],
-                 'top_n': None, 'mode': 'main', 'stress': None}
-        assert register({**event, 'status': 'planned'})
+    from ml_module import research_trial_registry
+    from ml_module.research_nested_registry import NestedFitRegistrar
+    monkeypatch.setattr(research_trial_registry, '_RESEARCH_ROOT', tmp_path.resolve())
+    path = tmp_path / 'master_trial_registry_v2.jsonl'
+    run_id = os.environ.get('BALDR_NESTED_RUN_ID', 'local') + '-standalone-lgbm'
+    hashes = json.loads(os.environ['BALDR_NESTED_SOURCE_HASHES']) if receipt_path else {'data': 'c' * 64}
+    register = NestedFitRegistrar(path, run_id=run_id, outer_id='standalone', input_hashes=hashes)
+    event = {'fit_key': 'lgbm', 'model_spec_sha256': adapter.spec_hashes['lgbm'],
+             'test_start': '2026-01-01', 'test_end': '2026-01-01',
+             'training_cutoff': '2025-12-31T00:00:00+08:00', 'train_rows': len(train),
+             'selection_metric': 'mean_squared_error', 'feature_names': ['x'],
+             'top_n': None, 'mode': 'main', 'stress': None}
+    assert register({**event, 'status': 'planned'})
     try:
-        predict = adapter('lgbm', train)
+        predict = adapter('lgbm', train, registrar=register, fit_event={**event, 'status': 'planned'})
     except Exception:
         if receipt_path:
             register({**event, 'status': 'fit_failed'})
@@ -206,7 +213,7 @@ def test_lightgbm_adapter_with_synthetic_data(tmp_path, monkeypatch):
             path.read_text(encoding='utf8').splitlines()]}), encoding='utf8')
 
 
-def test_lightgbm_adapter_uses_same_named_columns_and_rejects_changed_width(monkeypatch):
+def test_lightgbm_adapter_uses_same_named_columns_and_rejects_changed_width(monkeypatch, tmp_path):
     import sys
     import numpy as np
     import pandas as pd
@@ -224,14 +231,46 @@ def test_lightgbm_adapter_uses_same_named_columns_and_rejects_changed_width(monk
             seen.append(list(x.columns))
             return np.zeros(len(x))
     monkeypatch.setitem(sys.modules, 'lightgbm', SimpleNamespace(LGBMRegressor=FakeLGBM))
+    from ml_module import research_trial_registry
+    from ml_module.research_nested_registry import NestedFitRegistrar
+    monkeypatch.setattr(research_trial_registry, '_RESEARCH_ROOT', tmp_path.resolve())
     adapter = TreeFitAdapter(('lgbm',))
     train = [{'features': (D(1), D(2)), 'target': D('0.1')}]
-    predict = adapter('lgbm', train)
+    register = NestedFitRegistrar(tmp_path / 'master_trial_registry_v2.jsonl', run_id='test', outer_id='outer',
+                                  input_hashes={'data': 'c' * 64})
+    event = {'fit_key': 'lgbm', 'model_spec_sha256': adapter.spec_hashes['lgbm'],
+             'test_start': '2026-01-01', 'test_end': '2026-01-01',
+             'training_cutoff': '2025-12-31T00:00:00+08:00', 'train_rows': len(train),
+             'selection_metric': 'mean_squared_error', 'feature_names': ['x', 'y'],
+             'top_n': None, 'mode': 'main', 'stress': None, 'status': 'planned'}
+    with pytest.raises(ValueError, match='registration required'):
+        adapter('lgbm', train)
+    assert not seen
+    assert register(event)
+    path = tmp_path / 'master_trial_registry_v2.jsonl'
+    original = path.read_bytes()
+    path.write_bytes(b'')
+    with pytest.raises(ValueError, match='required plan missing'):
+        adapter('lgbm', train, registrar=register, fit_event=event)
+    assert not seen
+    path.write_bytes(original)
+    predict = adapter('lgbm', train, registrar=register, fit_event=event)
     decision = datetime.fromisoformat('2026-01-01T21:00:00+08:00')
     predict([{'decision_at': decision, 'symbol': 'a', 'features': (D(3), D(4))}])
     assert seen == [['feature_00000', 'feature_00001']] * 2
     with pytest.raises(ValueError, match='width differs'):
         predict([{'decision_at': decision, 'symbol': 'a', 'features': (D(3),)}])
+    before = len(seen)
+    with pytest.raises(ValueError, match='model or training rows'):
+        adapter('lgbm', train, registrar=register, fit_event={**event, 'model_spec_sha256': 'f' * 64})
+    with pytest.raises(ValueError, match='already claimed'):
+        adapter('lgbm', train, registrar=register, fit_event=event)
+    assert len(seen) == before
+    short_event = {**event, 'fit_key': 'short', 'feature_names': ['x']}
+    assert register(short_event)
+    with pytest.raises(ValueError, match='feature width'):
+        adapter('lgbm', train, registrar=register, fit_event=short_event)
+    assert len(seen) == before
 
 
 def test_top_n_selection_requires_only_fixed_selected_outcomes():

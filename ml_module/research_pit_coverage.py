@@ -115,12 +115,16 @@ def coverage_report(rows: Iterable[CoverageRow], *, cliff_pp: Decimal = Decimal(
                                        'baseline_last_day': window[-1]['group'],
                                        'baseline_sessions': 20, 'drop_percentage_points': str(value),
                                        'reason': 'EXIT_CLIFF_DETECTED'})
-    status = ('cliff_detected' if cliffs or rolling_cliffs else 'insufficient_history' if len(actual_days) < 21
+    zero_eligible = [{'feature': item['feature'], 'day': item['group']}
+                     for item in results['day'] if item['eligible'] == 0]
+    status = ('cliff_detected' if cliffs or rolling_cliffs else 'zero_eligible' if zero_eligible
+              else 'insufficient_history' if len(actual_days) < 21
               else 'calendar_not_supplied' if sessions is None else 'no_cliff_on_supplied_calendar')
     declared_pass = (status == 'no_cliff_on_supplied_calendar'
                      and expected_universe is not None and expected_features is not None)
     return {"dimensions": results, "cliffs": cliffs, 'rolling_20_cliffs': rolling_cliffs,
-            "blocked": bool(cliffs or rolling_cliffs), 'gate_status': status,
+            'zero_eligible_days': zero_eligible,
+            "blocked": bool(cliffs or rolling_cliffs or zero_eligible), 'gate_status': status,
             'cliff_gate_ready': sessions is not None and len(actual_days) >= 21,
             'cliff_check_passed': status == 'no_cliff_on_supplied_calendar',
             'expected_universe_checked': expected_universe is not None,
@@ -175,8 +179,10 @@ def coverage_from_matrix(matrix: Mapping, *, mode: str, categories: Mapping[tupl
     report['cliff_check_passed'] = report['cliff_check_passed'] and joint['cliff_check_passed']
     report['declared_scope_cliff_check_passed'] = (
         report['declared_scope_cliff_check_passed'] and joint['declared_scope_cliff_check_passed'])
-    if joint['blocked']:
+    if joint['gate_status'] == 'cliff_detected':
         report['gate_status'] = 'cliff_detected'
+    elif joint['gate_status'] == 'zero_eligible' and report['gate_status'] != 'cliff_detected':
+        report['gate_status'] = 'zero_eligible'
     report['training_upload_blocked'] = report['training_upload_blocked'] or joint['training_upload_blocked']
     report['blocked'] = report['blocked'] or joint['blocked']
     report.update(mode=mode, candidate_only=True, formal_pit=False, promotion_eligible=False)

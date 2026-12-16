@@ -23,7 +23,9 @@ FILES = ('feature_eligibility', 'pit_interval_qualification', 'research_feature_
          'research_selected_evaluation', 'research_nested_selection', 'research_nested_registry',
          'research_trial_registry', 'research_nested_trees', 'research_capital_exchange',
          'research_exit_settlement', 'research_sleeve_backtest', 'research_frozen_sleeve_bridge',
-         'research_daily_diagnostics', 'research_liquidity_slippage', 'research_capital_trade_reconciliation')
+         'research_daily_diagnostics', 'research_liquidity_slippage', 'research_capital_trade_reconciliation',
+         'research_pit_coverage', 'research_coverage_upload', 'research_causal_price_features',
+         'research_price_asof_assembly', 'research_nested_coverage_gate')
 
 
 def pack_sources(sources: dict[str, bytes]) -> str:
@@ -36,8 +38,22 @@ def pack_sources(sources: dict[str, bytes]) -> str:
 def validate_test_summary(stdout: str) -> bool:
     """Accept added tests, but never accept skipped or incomplete remote runs."""
     summaries = re.findall(r'(?m)^([0-9]+) passed(?:, ([^\n]+))? in [^\n]+$', stdout)
-    return (len(summaries) == 1 and int(summaries[0][0]) >= 28
+    return (len(summaries) == 1 and int(summaries[0][0]) >= 63
             and (not summaries[0][1] or re.fullmatch(r'[0-9]+ warnings?', summaries[0][1]) is not None))
+
+
+def persist_verified_result(registry, planned, rows, *, session, plan, digest, tests_passed):
+    """先保存已核驗擬合，再依整體測試結果登錄狀態。"""
+    append_records(registry, rows, required_existing=(planned,))
+    if not tests_passed:
+        failed = make_record(run_id=session, fit_key='audit:synthetic-smoke-failed', spec=plan,
+                             evidence={'result_sha256': digest},
+                             details={'status': 'test_failed_fit_receipts_recovered'})
+        append_records(registry, [failed], required_existing=(planned,))
+        raise RuntimeError('smoke tests failed or skipped')
+    completed = make_record(run_id=session, fit_key='completed:synthetic-smoke', spec=plan,
+                            evidence={'result_sha256': digest}, details={'status': 'test_passed'})
+    append_records(registry, [completed], required_existing=(planned,))
 
 
 def main():
@@ -52,6 +68,17 @@ def main():
     sources['tests/test_research_liquidity_slippage.py'] = (ROOT / 'tests/test_research_liquidity_slippage.py').read_bytes()
     sources['tests/test_research_sleeve_backtest.py'] = (ROOT / 'tests/test_research_sleeve_backtest.py').read_bytes()
     sources['tests/test_research_h20_nested_sleeve.py'] = (ROOT / 'tests/test_research_h20_nested_sleeve.py').read_bytes()
+    sources['tests/test_research_pit_coverage.py'] = (ROOT / 'tests/test_research_pit_coverage.py').read_bytes()
+    sources['tests/test_research_price_asof_assembly.py'] = (ROOT / 'tests/test_research_price_asof_assembly.py').read_bytes()
+    sources['tests/test_research_causal_price_features.py'] = (ROOT / 'tests/test_research_causal_price_features.py').read_bytes()
+    sources['tests/test_colab_incremental.py'] = (ROOT / 'tests/test_colab_incremental.py').read_bytes()
+    for name in ('test_research_feature_matrix_qualification', 'test_research_training_dataset',
+                 'test_research_coverage_upload', 'test_research_nested_coverage_gate'):
+        sources[f'tests/{name}.py'] = (ROOT / f'tests/{name}.py').read_bytes()
+    for name in ('colab_qualified_upload', 'run_colab_incremental', 'run_v27_trees',
+                 'colab_io', 'colab_shards', 'colab_budget'):
+        sources[f'scripts/research/{name}.py'] = (ROOT / f'scripts/research/{name}.py').read_bytes()
+    sources['colab_distribution/incremental_worker.py'] = (ROOT / 'colab_distribution/incremental_worker.py').read_bytes()
     hashes = {name: hashlib.sha256(raw).hexdigest() for name, raw in sources.items()}
     packed_sources = pack_sources(sources)
     registry = ROOT / 'output/tasks/p0-ml-research-20261215/master_trial_registry_v2.jsonl'
@@ -68,6 +95,9 @@ def main():
             'h20_nested_test': 'synthetic_h20_labels_hgb_lgbm_nested_sleeve_and_pbo',
             'liquidity_sensitivity_test': 'prior_turnover_clock_calendar_and_notional_bound',
             'exit_event_test': 'verify_before_settlement_or_blocking_entry',
+            'added_coverage_test': 'zero_eligible_and_joint_mask_block',
+            'added_price_asof_test': 'source_clock_and_warmup_candidates_only',
+            'incremental_fit_test': 'plan_persistence_failure_blocks_fit_synthetic_only',
             'diagnostics': ['nav_reconciliation', 'hac', 'dsr_sensitivity', 'cscv_pbo']}
     planned = make_record(run_id=session, fit_key='planned:synthetic-smoke', spec=plan,
                           evidence={'source_hashes': hashes}, details={'status': 'planned_not_proof_of_fit'})
@@ -111,6 +141,13 @@ proc=subprocess.run([sys.executable,'-m','pytest','tests/test_research_nested_se
                      'tests/test_research_daily_diagnostics.py','tests/test_research_liquidity_slippage.py',
                      'tests/test_research_sleeve_backtest.py',
                      'tests/test_research_h20_nested_sleeve.py',
+                     'tests/test_research_feature_matrix_qualification.py',
+                     'tests/test_research_training_dataset.py',
+                     'tests/test_research_coverage_upload.py',
+                     'tests/test_research_nested_coverage_gate.py',
+                     'tests/test_colab_incremental.py::test_fit_never_starts_if_remote_plan_cannot_be_saved',
+                     'tests/test_research_pit_coverage.py','tests/test_research_price_asof_assembly.py',
+                     'tests/test_research_causal_price_features.py',
                      '-q','-o','addopts='],
                     cwd=root, env=env, capture_output=True, text=True, timeout=120)
 import lightgbm, sklearn
@@ -126,8 +163,9 @@ print('BALDR_NESTED='+json.dumps(dict(rc=proc.returncode, stdout=proc.stdout[-50
                 raise RuntimeError('missing smoke response')
             result = json.loads(matches[0])
             print(json.dumps(result, ensure_ascii=False), flush=True)
-            if result['rc'] != 0 or not validate_test_summary(result['stdout']) or result['hashes'] != hashes:
-                raise RuntimeError('smoke tests failed or skipped')
+            if result['hashes'] != hashes:
+                raise ValueError('remote source hashes mismatch')
+            tests_passed = result['rc'] == 0 and validate_test_summary(result['stdout'])
             receipt = result['receipt']
             selected = receipt['selected_spec']
             if (selected not in ('hgb', 'lgbm') or not re.fullmatch('[0-9a-f]{64}', receipt['outer_sha256'])
@@ -179,10 +217,8 @@ print('BALDR_NESTED='+json.dumps(dict(rc=proc.returncode, stdout=proc.stdout[-50
                            or row['canonical_spec_hash'] != canonical_hash(row['spec']) for row in standalone_rows)):
                 raise ValueError('invalid standalone LightGBM fit receipts')
             digest = hashlib.sha256(matches[0].encode()).hexdigest()
-            completed = make_record(run_id=session, fit_key='completed:synthetic-smoke', spec=plan,
-                                    evidence={'result_sha256': digest}, details={'status': 'test_passed'})
-            append_records(registry, rows + hgb_rows + h20_rows + standalone_rows + [completed],
-                           required_existing=(planned,))
+            persist_verified_result(registry, planned, rows + hgb_rows + h20_rows + standalone_rows,
+                                    session=session, plan=plan, digest=digest, tests_passed=tests_passed)
         finally:
             for _ in range(3):
                 try:

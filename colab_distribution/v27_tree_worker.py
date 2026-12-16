@@ -65,6 +65,11 @@ def model(kind):
 
 
 def main():
+    try:
+        from v27_fit_guard import load_plan, require_fit
+    except ModuleNotFoundError:
+        from colab_distribution.v27_fit_guard import load_plan, require_fit
+    fit_plan = load_plan(__file__, 'v27_trees')
     import joblib
     import lightgbm
     import sklearn
@@ -99,6 +104,7 @@ def main():
                 print("fitting", first, name, flush=True)
                 t = time.monotonic()
                 reg = model(kind)
+                require_fit(fit_plan, first + ':' + name)
                 reg.fit(tx, y[train])
                 scores = reg.predict(vx)
                 metrics = {}

@@ -40,8 +40,14 @@ def test_v27_failed_start_still_settles_after_runtime_is_released(monkeypatch, t
     registry_dir.mkdir(parents=True)
     monkeypatch.setattr(research_trial_registry, "_RESEARCH_ROOT", tmp_path / "output/tasks")
     worker = Path(__file__).resolve().parents[1] / "colab_distribution/v27_tree_worker.py"
+    from scripts.research.v27_warmup_source import transform
+    project = worker.parents[1]
+    stage2 = (project / "output/tasks/ml-arena-stage2-20261123/src/stage2_features.py").read_bytes()
     files = {"worker.py": worker.read_bytes(), "input_license_manifest.json": b"{}",
-             "stage2_features.py": b"# test source"}
+             "stage2_features.py": transform(stage2),
+             "research_causal_price_features.py": (project / "ml_module/research_causal_price_features.py").read_bytes(),
+             "causal_adjusted_prices.py": (project / "colab_distribution/causal_adjusted_prices.py").read_bytes(),
+             "v27_fit_guard.py": worker.with_name("v27_fit_guard.py").read_bytes()}
     with sqlite3.connect(":memory:") as db:
         initialize(db, 2500)
         with pytest.raises(RuntimeError, match="failed"):

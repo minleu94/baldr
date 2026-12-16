@@ -1,6 +1,9 @@
 from datetime import date
+import sys
 
-from scripts.research.probe_quarterly_matrix import select_values
+import pytest
+
+from scripts.research.probe_quarterly_matrix import select_values, main
 
 
 def test_ambiguous_factor_excludes_one_symbol():
@@ -9,3 +12,9 @@ def test_ambiguous_factor_excludes_one_symbol():
     assert select_values([row, row], date(2024, 10, 1)) == (None, None, {}, 'invalid_or_ambiguous_quarterly_factors')
     period, age, _, reason = select_values([row], date(2024, 10, 1))
     assert (period, age, reason) == ('2024-Q2', 2, None)
+
+
+def test_historical_proxy_requires_explicit_assumption_before_reading(monkeypatch):
+    monkeypatch.setattr(sys, 'argv', ['probe', 'missing.csv', 'missing-root', '2026-10-05'])
+    with pytest.raises(ValueError, match='retrospective-assumption'):
+        main()

@@ -14,29 +14,54 @@ FIELDS = {
 PROXY_FLOW_VERSIONS = frozenset(('twse-T86.v1', 'tpex-3insti-web.v1'))
 
 
-def _tag(cursor, name):
+def _tag(cursor, name, order):
     for row in cursor:
-        yield row[0], row[1], name, row[2:]
+        day, symbol = row[0], row[1]
+        key = (day, symbol) if order == 'date' else (symbol, day)
+        yield key, name, row[2:]
 
 
 def joined_rows(historical: sqlite3.Connection, recent: sqlite3.Connection, *, table: str,
-                first: str, last: str):
-    """按日期及代碼串流兩份原始列，重疊差異逐欄保留，時間資格另行判斷。"""
-    if table not in FIELDS or date.fromisoformat(first).isoformat() != first or date.fromisoformat(last).isoformat() != last or first > last:
+                first: str, last: str, order: str = 'date', symbols=None):
+    """按日期或代碼串流原始列，重疊差異逐欄保留，時間資格另行判斷。"""
+    if (table not in FIELDS or order not in ('date', 'symbol')
+            or date.fromisoformat(first).isoformat() != first or date.fromisoformat(last).isoformat() != last or first > last):
         raise ValueError('invalid table or dates')
     fields = FIELDS[table]
+    if symbols is not None:
+        symbols = list(symbols)
+        if order != 'symbol' or any(not isinstance(s, str) or not s for s in symbols):
+            raise ValueError('symbol filtering requires symbol ordering')
+        symbols = sorted(set(symbols))
     streams = []
     for name, db in (('historical', historical), ('recent', recent)):
         if db.execute('PRAGMA query_only').fetchone()[0] != 1:
             raise ValueError('read-only query required')
         columns = {row[1] for row in db.execute(f'PRAGMA table_info({table})')}
         available = 'available_date' if 'available_date' in columns else 'NULL'
-        query = (f"SELECT decision_date, stock_code, source_version, observed_at, quality, {available}, "
-                 + ', '.join(fields) + f" FROM {table} WHERE decision_date BETWEEN ? AND ? ORDER BY decision_date, stock_code")
-        cursor = db.execute(query, (first, last))
-        streams.append(_tag(cursor, name))
+        sort_columns = 'decision_date, stock_code' if order == 'date' else 'stock_code, decision_date'
+        index_hint = ''
+        if order == 'symbol':
+            expected = f'sqlite_autoindex_{table}_1'
+            indexes = {row[1] for row in db.execute(f'PRAGMA index_list({table})')}
+            if expected in indexes:
+                indexed_columns = [row[2] for row in db.execute(f'PRAGMA index_info({expected})')]
+                if indexed_columns == ['stock_code', 'decision_date']:
+                    index_hint = f' INDEXED BY {expected}'
+        base = (f"SELECT decision_date, stock_code, source_version, observed_at, quality, {available}, "
+                + ', '.join(fields) + f" FROM {table}{index_hint} WHERE ")
+        if symbols is None:
+            query = base + f"decision_date BETWEEN ? AND ? ORDER BY {sort_columns}"
+            streams.append(_tag(db.execute(query, (first, last)), name, order))
+        else:
+            query = base + "stock_code=? AND decision_date BETWEEN ? AND ? ORDER BY decision_date"
+            def filtered(connection=db, sql=query, source=name):
+                for symbol in symbols:
+                    yield from _tag(connection.execute(sql, (symbol, first, last)), source, order)
+            streams.append(filtered())
     pending = None
-    for day, symbol, source, values in heapq.merge(*streams):
+    for key, source, values in heapq.merge(*streams):
+        day, symbol = key if order == 'date' else (key[1], key[0])
         identity = (day, symbol)
         if pending is not None and pending['identity'] != identity:
             yield _finish(pending, fields)
@@ -82,8 +107,10 @@ def v27_proxy_row(item, *, sessions, decision_at):
     try:
         observed = clock(source['observed_at'])
         next_session = sessions[sessions.index(day) + 1]
-        available_day = date.fromisoformat(source['available_date']) if source['available_date'] else next_session
-        known_at = max(observed, datetime.combine(max(next_session, available_day), time.min, taipei))
+        available_day = date.fromisoformat(source['available_date']) if source['available_date'] else None
+        # 日期精度無法證明當日哪個時間可用；有明示日期時最早延至隔日。
+        available_floor = available_day + timedelta(days=1) if available_day else next_session
+        known_at = max(observed, datetime.combine(max(next_session, available_floor), time.min, taipei))
         foreign = item['fields']['foreign_investor_net']
         trust = item['fields']['investment_trust_net']
         if (known_at > decision_at or any(x['status'] != 'single_source' or type(x['value']) is not int
@@ -94,7 +121,7 @@ def v27_proxy_row(item, *, sessions, decision_at):
     return {'source_version': source['source_version'], 'quality': source['quality'],
             'foreign_investor_net': foreign['value'], 'investment_trust_net': trust['value'],
             'first_observed_at': observed.isoformat(), 'available_at': known_at.isoformat(),
-            'available_date': available_day.isoformat(), 'tier': 'C_proxy_only',
+            'available_date': available_day.isoformat() if available_day else next_session.isoformat(), 'tier': 'C_proxy_only',
             'formal_pit': False, 'promotion_eligible': False}
 
 
@@ -107,12 +134,14 @@ def main():
     parser.add_argument('--table', choices=tuple(FIELDS), required=True)
     parser.add_argument('--first', default='2017-01-01')
     parser.add_argument('--last', default='2026-12-14')
+    parser.add_argument('--order', choices=('date', 'symbol'), default='symbol',
+                        help='symbol 使用代碼日期索引，date 按日期排序')
     args = parser.parse_args()
     with sqlite3.connect(OLD.as_uri() + '?mode=ro', uri=True) as old, sqlite3.connect(NEW.as_uri() + '?mode=ro', uri=True) as recent:
         for db in (old, recent):
             db.execute('PRAGMA query_only=ON')
             db.execute('PRAGMA temp_store=MEMORY')
-        for row in joined_rows(old, recent, table=args.table, first=args.first, last=args.last):
+        for row in joined_rows(old, recent, table=args.table, first=args.first, last=args.last, order=args.order):
             print(json.dumps(row, ensure_ascii=True, separators=(',', ':')))
 
 

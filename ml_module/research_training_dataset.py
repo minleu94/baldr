@@ -72,7 +72,7 @@ def assemble_training_rows(connection: sqlite3.Connection, candidates: Sequence[
         decision = stamps[(day, interval.symbol)]
         return feature_verified is not None and feature_verified(interval, decision) is True
     qualification = qualify_matrix(connection, [c.feature_row for c in candidates], records,
-                                   evidence_verified=verify)
+                                   evidence_verified=verify, require_proxy_evidence=True)
     feature_mask = qualification['main_rows'] if mode == 'main' else qualification['proxy_rows']
     rows, excluded, excluded_rows = [], Counter(), []
     for i, candidate in enumerate(candidates):
@@ -145,7 +145,7 @@ def prepare_validation_fold(connection: sqlite3.Connection, candidates: Sequence
     def verify(interval: QualificationInterval, day: date) -> bool:
         return feature_verified is not None and feature_verified(interval, stamps[(day, interval.symbol)]) is True
     test_qualification = qualify_matrix(connection, [item.feature_row for item in test_candidates], records,
-                                        evidence_verified=verify)
+                                        evidence_verified=verify, require_proxy_evidence=True)
     mask = test_qualification['main_rows'] if mode == 'main' else test_qualification['proxy_rows']
     test = [{'decision_at': item.decision_at, 'symbol': item.feature_row.symbol,
              'features': tuple(Decimal(item.feature_row.values[name]) for name in test_qualification['features'])}

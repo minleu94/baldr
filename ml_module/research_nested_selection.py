@@ -37,11 +37,27 @@ def _validate_fold_clocks(fold: dict) -> None:
             raise ValueError('test decision outside fold')
 
 
+def _verify_nested_coverage(gate, folds, candidates, sessions, names, mode):
+    """所有內外折先完成覆蓋檢查，任一受阻則不啟動任何擬合。"""
+    from ml_module.research_nested_coverage_gate import NestedCoverageGate
+    if not isinstance(gate, NestedCoverageGate):
+        raise ValueError('nested coverage gate required')
+    for fold in folds:
+        gate.verify(cutoff=fold['training_cutoff'], candidates=candidates,
+                    sessions=sessions, features=names, mode=mode)
+        gate.verify_rows(rows=fold['train']['rows'], candidates=candidates, features=names, mode=mode)
+
+
+def _verify_prediction_qualification(gate, rows, candidates, names, mode):
+    # 每個決策時點才驗證其測試列，不用未來特徵決定之前的預測。
+    gate.verify_rows(rows=rows, candidates=candidates, features=names, mode=mode)
+
+
 def select_and_freeze_outer(nested: dict, candidates: Sequence[TrainingCandidate], *, sessions: Sequence,
                             model_specs: Mapping[str, str], fit_model: Callable,
                             register_fit: Callable, outcome_verified: Callable | None, mode: str = 'main',
                             stress: str | None = None, selection_metric: str = 'mean_squared_error',
-                            top_n: int | None = None) -> dict:
+                            top_n: int | None = None, coverage_gate=None) -> dict:
     """以內折 MSE 或固定前 N 名平均標籤選參；外折不讀取結果。
 
     呼叫端須證明折次、來源、日曆及擬合 callback 的隔離性；雜湊不是事前時鐘證據。
@@ -80,6 +96,7 @@ def select_and_freeze_outer(nested: dict, candidates: Sequence[TrainingCandidate
             or any(not isinstance(name, str) or not name.strip() for name in names)
             or len(set(names)) != len(names)):
         raise ValueError('invalid fold feature contract')
+    _verify_nested_coverage(coverage_gate, [outer, *inner], candidates, sessions, names, mode)
     for fold in [outer, *inner]:
         if list(fold['train']['features']) != list(names):
             raise ValueError('fold feature order differs')
@@ -122,10 +139,16 @@ def select_and_freeze_outer(nested: dict, candidates: Sequence[TrainingCandidate
                  'training_cutoff': fold['training_cutoff'].isoformat(),
                  'train_rows': len(fold['train']['rows']), 'selection_metric': selection_metric,
                  'feature_names': list(names), 'top_n': top_n, 'mode': mode, 'stress': stress}
-        if register_fit({**event, 'status': 'planned'}) is not True:
+        planned_event = {**event, 'status': 'planned'}
+        if register_fit(planned_event) is not True:
             raise ValueError('fit registration rejected')
         try:
-            predictor = fit_model(spec_id, deepcopy(tuple(fold['train']['rows'])))
+            from ml_module.research_nested_trees import TreeFitAdapter
+            training_rows = deepcopy(tuple(fold['train']['rows']))
+            if isinstance(fit_model, TreeFitAdapter):
+                predictor = fit_model(spec_id, training_rows, registrar=register_fit, fit_event=planned_event)
+            else:
+                predictor = fit_model(spec_id, training_rows)
         except Exception:
             register_fit({**event, 'status': 'fit_failed'})
             raise
@@ -137,6 +160,7 @@ def select_and_freeze_outer(nested: dict, candidates: Sequence[TrainingCandidate
         predictions = {}
         for stamp in sorted({row['decision_at'] for row in fold['test']}):
             group = tuple(row for row in fold['test'] if row['decision_at'] == stamp)
+            _verify_prediction_qualification(coverage_gate, group, candidates, names, mode)
             scores = predictor(deepcopy(group))
             if set(scores) != {(stamp, row['symbol']) for row in group}:
                 raise ValueError('per-decision prediction coverage mismatch')

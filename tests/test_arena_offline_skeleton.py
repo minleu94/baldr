@@ -37,6 +37,17 @@ from ml_module.arena_offline_skeleton import (
     validate_synthetic_bundle,
 )
 from ml_module.purged_walk_forward import MLTimeWindowRow, PurgedWalkForwardSplitter
+from ml_module.arena_fit_registry import registered_arena_run
+
+
+@pytest.fixture(autouse=True)
+def _register_synthetic_arena_fits(monkeypatch: pytest.MonkeyPatch, tmp_path: Path):
+    """舊合成測試仍可執行，但每次實際擬合都寫入隔離測試帳本。"""
+    from ml_module import research_trial_registry
+    monkeypatch.setattr(research_trial_registry, '_RESEARCH_ROOT', tmp_path.resolve())
+    with registered_arena_run(tmp_path / 'master_trial_registry_v2.jsonl',
+                              run_id='synthetic-arena-test', input_hashes={'test': 'a' * 64}):
+        yield
 
 
 def _reseal_bundle(bundle: SyntheticArenaDatasetBundle, **overrides: Any) -> SyntheticArenaDatasetBundle:

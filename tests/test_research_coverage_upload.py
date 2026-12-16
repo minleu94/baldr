@@ -44,9 +44,29 @@ def test_upload_occurs_only_after_coverage_and_contains_only_qualified_rows():
         with pytest.raises(ValueError, match='universe symbols'):
             upload_qualified_rows(db, rows[:-1], [record], **kwargs)
         assert not calls
-        with pytest.raises(ValueError, match='no eligible rows'):
+        with pytest.raises(ValueError, match='coverage gate'):
             upload_qualified_rows(db, rows, [record], **{**kwargs, 'evidence_verified': lambda item, day: False})
         assert not calls
+
+
+def test_proxy_upload_requires_source_evidence_before_upload():
+    days = [date(2026, 1, 1) + timedelta(days=i) for i in range(21)]
+    rows = [FeatureRow(day, 'a', {'x': Decimal(1)}) for day in days]
+    record = SimpleNamespace(feature_id='x', formal_training_eligible=False, is_numeric_feature=True)
+    calls = []
+    def upload(payload, digest):
+        calls.append(payload)
+        return digest
+    kwargs = dict(sessions=days, expected_universe={day: ['a'] for day in days},
+                  cutoff=days[-1] + timedelta(days=1), mode='proxy_sensitivity', upload=upload)
+    with sqlite3.connect(':memory:') as db:
+        create_research_ledger(db)
+        append_intervals(db, [QualificationInterval('a', 'x', days[0], days[-1], 'C', 'proof', 'proxy')])
+        with pytest.raises(ValueError):
+            upload_qualified_rows(db, rows, [record], evidence_verified=lambda item, day: False, **kwargs)
+        assert not calls
+        result = upload_qualified_rows(db, rows, [record], evidence_verified=lambda item, day: True, **kwargs)
+        assert result['rows'] == 21 and len(calls) == 1
 
 
 def test_training_upload_requires_decision_clock_and_mature_verified_labels(monkeypatch):

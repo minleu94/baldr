@@ -59,15 +59,29 @@ def returns(blob):
     return result
 
 
-def fit(stats):
-    """單特徵 Ridge，截距不正則化。斜率及截距共用整數分母。"""
+def fit(stats, *, planned_path=None):
+    """單特徵 Ridge；先讀回並單次認領已持久化的遠端擬合計畫。"""
+    if planned_path is None:
+        raise ValueError('incremental_fit_plan_required')
+    planned_path = Path(planned_path)
+    planned = json.loads(planned_path.read_bytes())
+    spec = planned.get('spec', {})
+    if (planned_path.name != 'planned.json' or planned.get('status') != 'planned'
+            or not re.fullmatch('[a-f0-9]{32}', planned.get('attempt', ''))
+            or planned_path.parent.name != planned['attempt']
+            or spec.get('family') != 'incremental_ridge_closed_form'
+            or spec.get('stats_sha256') != sha(encode(stats))):
+        raise ValueError('incremental_fit_plan_mismatch')
+    # exclusive create 保留已認領但中斷的未知狀態，不可用同計畫重做。
+    with (planned_path.parent / 'claimed.json').open('xb') as claim:
+        claim.write(encode({'attempt': planned['attempt'], 'plan_sha256': sha(encode(planned))}))
     n, sx, sy, xx, xy = stats
     den = n * (xx + 10000) - sx * sx
     num = n * xy - sx * sy
     return [n * num, sy * den - sx * num, n * den]
 
 
-def step(state, current, minimum, fit_callback=fit):
+def step(state, current, minimum, fit_callback=None):
     # 前一日的預測已鎖定。先結算，再由截至前一日已成熟的樣本擬合，隔離當日標籤。
     past, stats = state["last"], state["stats"]
     keys = past.keys() & current.keys()
@@ -79,6 +93,8 @@ def step(state, current, minimum, fit_callback=fit):
         for k in keys:
             state["errors"] += abs(current[k] - state["pred"][k])
             state["paired"] += 1
+    if state['mature'] >= minimum and not callable(fit_callback):
+        raise ValueError('incremental_fit_plan_required')
     model = fit_callback(stats) if state["mature"] >= minimum else None
     state["pred"] = {}
     if model:
@@ -176,7 +192,7 @@ def run(root, plan, action, payloads, resume=None):
             planned = {"attempt": attempt, "status": "planned", "spec": spec}
             persist(event_dir / "planned.json", encode(planned))
             try:
-                model = fit(stats)
+                model = fit(stats, planned_path=event_dir / 'planned.json')
             except Exception:
                 persist(event_dir / "fit_failed.json", encode({"attempt": attempt, "status": "fit_failed", "spec": spec}))
                 raise

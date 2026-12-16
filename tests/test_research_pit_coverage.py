@@ -26,7 +26,9 @@ def test_coverage_counts_include_missing_and_cliff():
 
 def test_threshold_strict_and_duplicate_rejected():
     rows = [row("2026-01-02", "a", True), row("2026-01-05", "a", False)]
-    assert not coverage_report(rows, cliff_pp=Decimal(100))["blocked"]
+    report = coverage_report(rows, cliff_pp=Decimal(100))
+    assert report['blocked'] and not report['cliffs']
+    assert report['gate_status'] == 'zero_eligible'
     with pytest.raises(ValueError, match="duplicate"):
         coverage_report(rows + [rows[0]])
 
@@ -138,3 +140,33 @@ def test_joint_coverage_cliff_blocks_even_if_each_feature_is_stable():
     assert result['blocked'] and result['training_upload_blocked']
     assert not result['cliff_check_passed'] and not result['declared_scope_cliff_check_passed']
     assert result['gate_status'] == 'cliff_detected'
+
+
+def test_zero_eligible_blocks_even_without_percentage_point_cliff():
+    days = [date(2026, 1, 1) + timedelta(days=i) for i in range(21)]
+    rows = [CoverageRow('flow', str(symbol), day, symbol == 0 and day != days[-1],
+                        'unknown', 'unknown', 'unknown')
+            for day in days for symbol in range(10)]
+    result = coverage_report(rows, sessions=days,
+                             expected_universe={day: list(map(str, range(10))) for day in days},
+                             expected_features=['flow'])
+    assert not result['cliffs'] and not result['rolling_20_cliffs']
+    assert result['zero_eligible_days'] == [{'feature': 'flow', 'day': days[-1].isoformat()}]
+    assert result['gate_status'] == 'zero_eligible' and result['training_upload_blocked']
+
+
+def test_zero_joint_coverage_blocks_even_with_stable_individual_features():
+    import numpy as np
+    from ml_module.research_pit_coverage import coverage_from_matrix
+
+    days = [date(2026, 1, 1) + timedelta(days=i) for i in range(21)]
+    identities = [(day, str(symbol)) for day in days for symbol in range(20)]
+    bits = np.array([[2 if symbol < 10 else 0, 2 if symbol >= 10 else 0]
+                     for day in days for symbol in range(20)], dtype=np.uint8)
+    matrix = {'features': ['a', 'b'], 'identities': identities, 'bits': bits}
+    report = coverage_from_matrix(matrix, mode='main', sessions=days,
+                                  expected_universe={d: list(map(str, range(20))) for d in days},
+                                  expected_features=['a', 'b'])
+    assert report['feature_declared_scope_cliff_check_passed']
+    assert report['gate_status'] == 'zero_eligible' and report['training_upload_blocked']
+    assert len(report['joint_rows']['zero_eligible_days']) == 21

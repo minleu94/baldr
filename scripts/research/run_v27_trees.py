@@ -54,7 +54,8 @@ def inputs():
             or spec["training_boundary"]["final_holdout"] != "prohibited" or len(spec["inputs"]) != 6):
         raise ValueError("authorization")
     files = {"input_license_manifest.json": manifest,
-             "worker.py": (ROOT/"colab_distribution/v27_tree_worker.py").read_bytes()}
+             "worker.py": (ROOT/"colab_distribution/v27_tree_worker.py").read_bytes(),
+             "v27_fit_guard.py": (ROOT/"colab_distribution/v27_fit_guard.py").read_bytes()}
     for name, expected in SOURCES.items():
         files[name] = (STAGE/"src"/name).read_bytes()
         if digest(files[name]) != expected:
@@ -77,11 +78,40 @@ def transfer(session, name, payload=None):
     proc = subprocess.run(["wsl.exe", "--exec", "python3", "-c", BRIDGE, cli, session, op,
                            "/content/"+name, module], input=payload or b"", capture_output=True, timeout=140)
     if proc.returncode:
-        raise RuntimeError("transfer_"+op+"_"+str(proc.returncode))
+        # 僅輸出固定錯誤類別；原始 stderr 可能包含路徑或其他敏感內容。
+        detail = proc.stderr.decode('utf-8', errors='replace').lower()
+        categories = []
+        for token, label in (('certificate_verify_failed', 'certificate'), ('record_layer_failure', 'tls'),
+                             ('sslerror', 'tls'), ('timed out', 'timeout'), ('timeout', 'timeout'),
+                             ('too many assignments', 'capacity'), ('toomanyassignmentserror', 'capacity'),
+                             ('connection', 'connection'), ('permission denied', 'permission')):
+            if token in detail and label not in categories:
+                categories.append(label)
+        raise RuntimeError("transfer_"+op+"_"+str(proc.returncode)+" categories="+','.join(categories or ['unknown']))
     return proc.stdout
 
 
+def _require_warmup_sources(files, *, report_only):
+    """直接呼叫亦須核對實際程式，不能只相信 CLI 旗標。"""
+    if report_only:
+        from scripts.research.v27_trial_registration import HORIZON_WARMUP
+        if digest(files.get('legacy.py', b'')) != HORIZON_WARMUP:
+            raise ValueError('p0_unwarmed_horizon_source_blocked')
+    else:
+        from scripts.research.v27_warmup_source import transform
+        canonical = (STAGE / 'src/stage2_features.py').read_bytes()
+        local_root = Path(__file__).resolve().parents[2]
+        required = {
+            'stage2_features.py': transform(canonical),
+            'research_causal_price_features.py': (local_root / 'ml_module/research_causal_price_features.py').read_bytes(),
+            'causal_adjusted_prices.py': (local_root / 'colab_distribution/causal_adjusted_prices.py').read_bytes(),
+        }
+        if any(files.get(name) != raw for name, raw in required.items()):
+            raise ValueError('p0_unwarmed_tree_source_blocked')
+
+
 def trial(out, files, budget, *, report_only=False, budget_db=None, coverage_only=False):
+    _require_warmup_sources(files, report_only=report_only)
     before, _, active = usage()
     if active or before < budget:
         raise RuntimeError("busy_or_insufficient_CU")
@@ -156,10 +186,20 @@ emit(lgbm=lightgbm.__version__,sklearn=sklearn.__version__)""")
         small = {name: value for name, value in files.items() if name not in parts}
         if planned is not None:
             verify_planned(registry, session, planned)
+            from ml_module.research_trial_registry import canonical_hash
+            proof = {'schema': 'baldr.v27.fit-plan.v1', 'session': session,
+                     'family': 'v27_horizons' if report_only else 'v27_trees',
+                     'worker_sha256': digest(files['worker.py']),
+                     'guard_sha256': digest(files['v27_fit_guard.py']),
+                     'registry_plan_sha256': canonical_hash(planned),
+                     'plan_status': 'registered_not_proof_of_fit', 'fit_keys': sorted(planned)}
+            plan_b64 = base64.b64encode(json.dumps(proof, sort_keys=True, separators=(',', ':')).encode()).decode()
+        else:
+            plan_b64 = ''
         hashes = {name: digest(value) for name, value in files.items()}
         packed = base64.b64encode(gzip.compress(json.dumps({name: base64.b64encode(value).decode('ascii')
                                                            for name, value in small.items()}).encode(), mtime=0)).decode('ascii')
-        code = f"parts={parts!r}\npacked={packed!r}\nhashes={hashes!r}\n" + """
+        code = f"parts={parts!r}\npacked={packed!r}\nhashes={hashes!r}\nplan_b64={plan_b64!r}\nsession={session!r}\n" + """
 import base64, gzip
 small={name:base64.b64decode(value,validate=True) for name,value in json.loads(gzip.decompress(base64.b64decode(packed))).items()}
 for name, paths in parts.items():
@@ -174,6 +214,10 @@ for name,expected in hashes.items():
     assert hashlib.sha256((root/name).read_bytes()).hexdigest()==expected
 if 'training_proc_v27' not in globals():
     env=dict(os.environ,OMP_NUM_THREADS='4',OPENBLAS_NUM_THREADS='1',MKL_NUM_THREADS='1')
+    if plan_b64:
+        plan_path=root/'fit_plan.json'
+        plan_path.write_bytes(base64.b64decode(plan_b64,validate=True))
+        env.update(BALDR_V27_PLAN_PATH=str(plan_path),BALDR_V27_SESSION=session)
     with (root/'log').open('wb') as log:
         training_proc_v27=subprocess.Popen([sys.executable,'-u','worker.py'],cwd=root,env=env,
             stdout=log,stderr=subprocess.STDOUT,stdin=subprocess.DEVNULL,start_new_session=True)
@@ -249,6 +293,8 @@ def main():
     args = p.parse_args()
     if not re.fullmatch("[a-z0-9-]+", args.run_id) or not Decimal(0) < args.max_cu <= Decimal(3):
         raise ValueError("invalid_run_or_budget")
+    if args.private_v27 and not args.warmup:
+        raise ValueError("p0_legacy_unwarmed_execution_blocked")
     if args.coverage_only and not (args.horizons and args.warmup):
         raise ValueError("coverage_requires_warmup_horizons")
     if args.pending_evidence and (not (args.horizons and args.warmup) or args.coverage_only):

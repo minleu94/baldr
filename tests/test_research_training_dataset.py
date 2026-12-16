@@ -40,8 +40,15 @@ def test_feature_and_outcome_evidence_are_separate_and_time_guarded():
         assert main['excluded_rows'][0]['feature_reasons']['x'] == 'proxy_only'
         sensitivity = assemble_training_rows(db, rows, [definition], mode='proxy_sensitivity', **kwargs)
         assert [row['symbol'] for row in sensitivity['rows']] == ['a', 'b']
+        late_proxy = assemble_training_rows(db, rows, [definition], mode='proxy_sensitivity',
+                    **{**kwargs, 'feature_verified': lambda item, when: item.tier != 'C' or when >= at(3)})
+        assert [row['symbol'] for row in late_proxy['rows']] == ['a']
+        assert next(row for row in late_proxy['excluded_rows'] if row['symbol'] == 'b')['reason'] == 'feature_ineligible'
         no_proof = assemble_training_rows(db, rows, [definition], sessions=days, training_cutoff=at(5))
         assert not no_proof['rows']
+        proxy_without_proof = assemble_training_rows(db, rows, [definition], sessions=days, training_cutoff=at(5),
+                                                      mode='proxy_sensitivity', outcome_verified=lambda *_: True)
+        assert not proxy_without_proof['rows']
         with pytest.raises(ValueError, match='research mode'):
             assemble_training_rows(db, rows, [definition], stress='loss_50_pct', **kwargs)
 

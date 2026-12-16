@@ -6,7 +6,7 @@ import json
 import os
 import sqlite3
 from contextlib import closing
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal, ROUND_HALF_UP, localcontext
 from pathlib import Path
 
@@ -80,12 +80,15 @@ def factors(series, day, *, allowed_versions=VERSIONS):
 def _validated_totals(series, day, *, allowed_versions=VERSIONS):
     totals = []
     markets = set()
+    decision_day = date.fromisoformat(day)
     for row, bar, stamp in series:
         if not row or row.get("quality") not in {"degraded", "accepted", "good", "verified"}:
             raise ValueError("missing_or_bad_row")
         markets.add(row["source_version"])
+        # 日期精度的可得日沒有可驗時分，不得在該日決策直接使用。
+        available_day = date.fromisoformat(row["available_date"]) if row.get("available_date") else None
         if (not clock(row["first_observed_at"]) <= clock(row["available_at"]) <= stamp
-                or (row.get("available_date") and row["available_date"] > day)
+                or (available_day is not None and available_day >= decision_day)
                 or (row.get("publication_at") and clock(row["publication_at"]) > stamp)):
             raise ValueError("invalid_availability")
         if not bar:

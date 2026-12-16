@@ -1,7 +1,7 @@
 """Add stock/day pending-outcome evidence to a pinned legacy sensitivity worker."""
 import hashlib
 
-PIN = 'd891072667194f12be11851f95c3d6b93bfbe3349d60a9bc42f393e8f32ddefa'
+PIN = 'ac7b324d5c2242a98e4708d47292a3b0ee7cce5976c55aebb6dd329a17a8ad43'
 
 
 def transform(raw: bytes) -> bytes:

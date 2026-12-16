@@ -30,10 +30,11 @@ class FittedShadowProbabilityCalibrator:
 
 
 class ShadowProbabilityCalibrator:
-    def __init__(self, *, minimum_samples: int = 20) -> None:
+    def __init__(self, *, minimum_samples: int = 20, fit_estimator=None) -> None:
         if minimum_samples < 10:
             raise ValueError("minimum_samples must be at least 10")
         self.minimum_samples = minimum_samples
+        self._fit_estimator = fit_estimator
 
     def fit(
         self,
@@ -55,9 +56,9 @@ class ShadowProbabilityCalibrator:
             raise ValueError("calibration target requires two classes")
         if not np.isfinite(raw).all() or np.any((raw < 0) | (raw > 1)):
             raise ValueError("raw probabilities must be within 0..1")
-        estimator = IsotonicRegression(y_min=0.0, y_max=1.0, out_of_bounds="clip").fit(
-            raw, target
-        )
+        estimator = IsotonicRegression(y_min=0.0, y_max=1.0, out_of_bounds="clip")
+        estimator = (estimator.fit(raw, target) if self._fit_estimator is None
+                     else self._fit_estimator(estimator, raw, target))
         digest = hashlib.sha256(
             f"{model_id}|{len(raw)}|{'|'.join(sorted(set(fold_ids)))}".encode("utf-8")
         ).hexdigest()[:16]

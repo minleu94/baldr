@@ -302,6 +302,13 @@ def load_bounded_restated_research_dataset(
     )
 
 
+def _require_p0_fit_registration() -> None:
+    """此舊研究入口尚未接上逐次持久登錄，暫停擬合。"""
+    raise BoundedRestatedResearchError(
+        "P0_UNREGISTERED_FIT_BLOCKED: bounded restated research has no durable pre-fit registration"
+    )
+
+
 def fit_bounded_restated_research(
     *,
     publication_dir: Path,
@@ -327,6 +334,7 @@ def fit_bounded_restated_research(
         raise BoundedRestatedResearchError(
             f"training output already exists: {output_dir}"
         )
+    _require_p0_fit_registration()
     dataset = load_bounded_restated_research_dataset(publication_dir)
     manifest = dataset.manifest
     training_as_of = str(manifest["training_as_of"])

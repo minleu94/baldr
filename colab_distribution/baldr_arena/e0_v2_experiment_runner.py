@@ -703,6 +703,8 @@ def _fit_and_predict_model(
     y_train: np.ndarray,
     x_test: np.ndarray,
 ) -> np.ndarray:
+    from .legacy_fit_guard import reject_unregistered_legacy_fit
+    reject_unregistered_legacy_fit()
     if spec.model_id == "Ridge":
         scaler = StandardScaler()
         x_tr_s = scaler.fit_transform(x_train.astype(np.float64))

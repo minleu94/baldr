@@ -42,12 +42,15 @@ def select_values(rows: list[dict], decision: date) -> tuple[str | None, int | N
 
 
 def main() -> None:
+    if len(sys.argv) != 5 or sys.argv[4] != '--retrospective-assumption':
+        raise ValueError('explicit --retrospective-assumption required; historical custody not established')
     index, root, decision = Path(sys.argv[1]), Path(sys.argv[2]), date.fromisoformat(sys.argv[3])
     with index.open(encoding='utf-8-sig', newline='') as stream:
         symbols = sorted({row['stock_code'] for row in csv.DictReader(stream)})
     if not symbols:
         raise ValueError('empty index')
-    batch, rejected = read_asof_many_with_exclusions(index, decision, symbols, evidence_root=root)
+    batch, rejected = read_asof_many_with_exclusions(index, decision, symbols, evidence_root=root,
+                                                     retrospective_assumption=True)
     feature_rows, intervals = [], []
     counts = Counter()
     selected_periods = Counter()
@@ -73,8 +76,8 @@ def main() -> None:
         for name in NAMES:
             counts[name] += int(name in values)
             intervals.append(QualificationInterval(symbol, 'quarter.' + name, decision, decision,
-                                                   'C' if name in values else 'D', 'sha256:' + PIN,
-                                                   'pdf_index_research_proxy' if name in values else (reason or 'missing')))
+                                                   'D', 'sha256:' + PIN,
+                                                   'unverified_observation_clock' if name in values else (reason or 'missing')))
     with sqlite3.connect(':memory:') as ledger:
         create_research_ledger(ledger)
         append_intervals(ledger, intervals)
@@ -84,15 +87,16 @@ def main() -> None:
         matrix = {'shape': list(result['bits'].shape), 'dtype': str(result['bits'].dtype),
                   'formal_rows': int(result['formal_rows'].sum()), 'main_rows': int(result['main_rows'].sum()),
                   'proxy_complete_rows': int(result['proxy_rows'].sum())}
-        if matrix['proxy_complete_rows'] != counts['all_four_factors']:
-            raise ValueError('factor_and_matrix_disagree')
+        if matrix['proxy_complete_rows'] or matrix['main_rows'] or matrix['formal_rows']:
+            raise ValueError('unverified observation clock must not qualify')
     print(json.dumps({'decision': decision.isoformat(), 'symbols': len(symbols), 'counts': counts,
                       'latest_indexed_periods': selected_periods, 'matrix': matrix,
                       'freshness_sensitivity_quarters': sensitivity,
+                      'retrospective_assumption': True, 'training_eligible': False,
                       'candidate_only': True, 'formal_pit': False, 'promotion_eligible': False,
                       'limitations': ['僅 direct 證據索引所列股票，非完整母體',
                                       '引用原件雜湊核對不等於重新解析 PDF 或證明更早版本不存在',
-                                      '最新索引季度不證明已涵蓋最新實際申報，全部僅作 C 級代理',
+                                      '最新索引季度不證明已涵蓋最新實際申報；假設性數值不得授予 C 訓練遮罩',
                                       '新鮮度上限僅供敏感度分析，不是已接受政策或新訓練遮罩',
                                       '未輸出模型資料、未證明投資結果']}, ensure_ascii=False))
 

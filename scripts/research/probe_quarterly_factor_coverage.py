@@ -10,12 +10,14 @@ from scripts.research.read_quarterly_evidence import read_asof
 
 
 def main() -> None:
+    if len(sys.argv) != 6 or sys.argv[5] != '--retrospective-assumption':
+        raise ValueError('explicit --retrospective-assumption required; historical custody not established')
     index, root, decision, limit = Path(sys.argv[1]), Path(sys.argv[2]), date.fromisoformat(sys.argv[3]), int(sys.argv[4])
     with index.open(encoding="utf-8-sig", newline="") as stream:
         symbols = sorted({row["stock_code"] for row in csv.DictReader(stream)})[:limit]
     counts = Counter()
     for symbol in symbols:
-        rows = read_asof(index, decision, symbol, evidence_root=root)
+        rows = read_asof(index, decision, symbol, evidence_root=root, retrospective_assumption=True)
         periods = sorted({row["period"] for row in rows}, reverse=True)
         income = [row for row in rows if row["statement"] == "income_statement" and row["proof_verified"]]
         single = {row["period"] for row in income if row["basis"] in ("single_quarter", "single_quarter_and_ytd")}
@@ -34,7 +36,8 @@ def main() -> None:
         else:
             counts["no_factor"] += 1
     print({"decision": decision.isoformat(), "symbols": len(symbols), "coverage": dict(counts),
-           "scope": "僅索引中標的，尚非全市場母體"})
+           "scope": "僅索引中標的；歷史可得日期為回溯假設，不得供訓練",
+           "retrospective_assumption": True, "training_eligible": False})
 
 
 if __name__ == "__main__":

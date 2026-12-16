@@ -47,3 +47,19 @@ def test_future_proof_cannot_enable_past_and_ambiguous_input_rejected():
             qualify_matrix(db, rows + rows[:1], [record])
         with pytest.raises(ValueError):
             qualify_matrix(db, rows, [])
+
+
+def test_training_proxy_mask_requires_evidence_at_each_decision_day():
+    early, later = date(2026, 1, 2), date(2026, 1, 3)
+    record = SimpleNamespace(feature_id='flow', formal_training_eligible=False, is_numeric_feature=True)
+    rows = [FeatureRow(early, 'a', {'flow': 1}), FeatureRow(later, 'a', {'flow': 1})]
+    with sqlite3.connect(':memory:') as db:
+        create_research_ledger(db)
+        append_intervals(db, [QualificationInterval('a', 'flow', early, later, 'C', 'late-proof', 'proxy')])
+        candidate = qualify_matrix(db, rows, [record])
+        guarded = qualify_matrix(db, rows, [record], require_proxy_evidence=True,
+                                 evidence_verified=lambda interval, day: day >= later)
+        no_proof = qualify_matrix(db, rows, [record], require_proxy_evidence=True)
+    assert candidate['proxy_rows'].tolist() == [True, True]
+    assert guarded['proxy_rows'].tolist() == [False, True]
+    assert no_proof['proxy_rows'].tolist() == [False, False]

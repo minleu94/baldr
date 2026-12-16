@@ -10,6 +10,7 @@ from typing import Any
 import numpy as np
 from numpy.typing import NDArray
 from sklearn.ensemble import HistGradientBoostingClassifier, HistGradientBoostingRegressor
+from ml_module.arena_fit_registry import registered_fit
 
 
 @dataclass(frozen=True)
@@ -66,18 +67,18 @@ class BoostedShadowChallengerTrainer:
             raise ValueError("downside target requires two classes")
         if not np.isfinite(matrix).all() or not np.isfinite(returns).all():
             raise ValueError("training values must be finite")
-        return_model = HistGradientBoostingRegressor(
+        return_model = registered_fit(HistGradientBoostingRegressor(
             max_iter=self.max_iter,
             learning_rate=0.05,
             max_depth=3,
             random_state=self.random_state,
-        ).fit(matrix, returns)
-        downside_model = HistGradientBoostingClassifier(
+        ), matrix, returns, source_path=__file__)
+        downside_model = registered_fit(HistGradientBoostingClassifier(
             max_iter=self.max_iter,
             learning_rate=0.05,
             max_depth=3,
             random_state=self.random_state,
-        ).fit(matrix, downside)
+        ), matrix, downside, source_path=__file__)
         identity = {
             "dataset_id": dataset_id,
             "feature_names": feature_names,

@@ -2,7 +2,7 @@ from datetime import date
 from decimal import Decimal
 import json
 
-from scripts.research.read_official_price_custody import parse_amounts, parse_integer, parse_opens, parse_quote_activity
+from scripts.research.read_official_price_custody import parse_amounts, parse_bars, parse_integer, parse_opens, parse_quote_activity
 
 
 def test_parse_prices_does_not_fill_invalid_or_duplicate():
@@ -52,3 +52,20 @@ def test_zero_volume_is_a_description_not_a_halt():
     rows, _ = parse_quote_activity(json.dumps(tpex).encode(), venue='tpex', day=date(2026, 9, 14),
                                    symbols=['6488', '8069'])
     assert rows == {'6488': 'invalid_open_zero_volume', '8069': 'invalid_open_positive_volume'}
+
+
+def test_bars_preserve_venue_units_and_reject_invalid_or_duplicate():
+    payload = {'stat': 'OK', 'date': '20260914', 'tables': [{'fields':
+               ['證券代號', '最高價', '最低價', '收盤價', '成交股數', '成交金額'],
+               'data': [['1111', '11', '9', '10', '1,000', '10,000'],
+                        ['2222', '11', '9', '12', '5', '50'],
+                        ['3333', '10', '9', '10', '5', '50'], ['3333', '10', '9', '10', '5', '50']]}]}
+    rows, missing = parse_bars(json.dumps(payload).encode(), venue='twse', day=date(2026, 9, 14),
+                               symbols=['1111', '2222', '3333', '4444'])
+    assert rows['1111'].volume == Decimal(1000) and rows['1111'].amount == Decimal(10000)
+    assert missing == {'2222': 'invalid_bar', '3333': 'missing_or_ambiguous_row', '4444': 'missing_or_ambiguous_row'}
+    tpex = {'stat': 'ok', 'date': '20260914', 'tables': [{'date': '115/09/14',
+            'fields': ['代號', '最高', '最低', '收盤', '成交股數', '成交金額(元)'],
+            'data': [['6488', '11', '9', '10', '1,000', '10,000']]}]}
+    rows, missing = parse_bars(json.dumps(tpex).encode(), venue='tpex', day=date(2026, 9, 14), symbols=['6488'])
+    assert rows['6488'].high == Decimal(11) and rows['6488'].amount == Decimal(10000) and not missing

@@ -28,7 +28,8 @@ def test_pending_slots_retain_locked_selection_and_clocks():
            'missing_target': True, 'missing_raw': True}]
     historical = Path('output/tasks/horizon-h180-h360-study-20261207/src/horizon_study_worker.py').read_bytes()
     files = {'worker.py': updated, 'legacy.py': warmup(historical, warmup=True),
-             'input_license_manifest.json': b'manifest', 'stage2_features.py': b'source'}
+             'input_license_manifest.json': b'manifest', 'stage2_features.py': b'source',
+             'v27_fit_guard.py': Path('colab_distribution/v27_fit_guard.py').read_bytes()}
     assert len(plan(files, report_only=True)) == 112
     pending = data['report']['pending'][0]
     doc = {'pending': [pending], 'daily': {'2022-H2': {'d0': {'hgb': [2, 1, None, None]}}}}

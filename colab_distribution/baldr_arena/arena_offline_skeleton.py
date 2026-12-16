@@ -651,6 +651,8 @@ class DemoLinearRegressionWorkflow:
         train_rows: Sequence[MLTimeWindowRow],
         test_rows: Sequence[MLTimeWindowRow],
     ) -> Tuple[pd.Series, Dict[str, Any]]:
+        from .legacy_fit_guard import reject_unregistered_legacy_fit
+        reject_unregistered_legacy_fit()
         train_ids = [r.row_id for r in train_rows]
         test_ids = [r.row_id for r in test_rows]
 
@@ -728,6 +730,8 @@ class DemoThresholdCascadingWorkflow:
         train_rows: Sequence[MLTimeWindowRow],
         test_rows: Sequence[MLTimeWindowRow],
     ) -> Tuple[pd.Series, Dict[str, Any]]:
+        from .legacy_fit_guard import reject_unregistered_legacy_fit
+        reject_unregistered_legacy_fit()
         inner_splitter = PurgedWalkForwardSplitter(
             minimum_train_dates=self.inner_minimum_train_dates,
             test_date_count=self.inner_val_date_count,
@@ -886,6 +890,8 @@ class DemoAcceleratedTreeWorkflow:
         train_rows: Sequence[MLTimeWindowRow],
         test_rows: Sequence[MLTimeWindowRow],
     ) -> Tuple[pd.Series, Dict[str, Any]]:
+        from .legacy_fit_guard import reject_unregistered_legacy_fit
+        reject_unregistered_legacy_fit()
         train_ids = [r.row_id for r in train_rows]
         test_ids = [r.row_id for r in test_rows]
 

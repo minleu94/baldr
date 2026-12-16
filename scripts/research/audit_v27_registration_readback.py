@@ -23,7 +23,12 @@ def main() -> None:
     for name, worker, path, digest, report_only, expected in RUNS:
         files = {"worker.py": (ROOT / "colab_distribution" / worker).read_bytes(),
                  "stage2_features.py": (ROOT / "output/tasks/ml-arena-stage2-20261123/src/stage2_features.py").read_bytes(),
-                 "input_license_manifest.json": (ROOT / "output/tasks/ml-arena-stage2-20261123/preflight/input_license_manifest.json").read_bytes()}
+                 "input_license_manifest.json": (ROOT / "output/tasks/ml-arena-stage2-20261123/preflight/input_license_manifest.json").read_bytes(),
+                 "v27_fit_guard.py": (ROOT / "colab_distribution/v27_fit_guard.py").read_bytes()}
+        if report_only:
+            from scripts.research.v27_horizon_source import transform
+            legacy = ROOT / 'output/tasks/horizon-h180-h360-study-20261207/src/horizon_study_worker.py'
+            files['legacy.py'] = transform(legacy.read_bytes())
         planned = plan(files, report_only=report_only)
         planned_count = register_planned(registry, "readback-" + name, planned)
         completed = register_completed(registry, "readback-" + name, planned, (ROOT / path).read_bytes(), digest,

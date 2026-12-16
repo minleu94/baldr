@@ -29,7 +29,14 @@ class TreeFitAdapter:
         self._specs = {key: dict(TREE_SPECS[key]) for key in families}
         self.spec_hashes = {key: canonical_hash(spec) for key, spec in self._specs.items()}
 
-    def __call__(self, spec_id, train):
+    def __call__(self, spec_id, train, *, registrar=None, fit_event=None):
+        from ml_module.research_nested_registry import NestedFitRegistrar
+        if not isinstance(registrar, NestedFitRegistrar) or not isinstance(fit_event, dict):
+            raise ValueError('persisted fit registration required')
+        if (fit_event.get('model_spec_sha256') != self.spec_hashes.get(spec_id)
+                or fit_event.get('train_rows') != len(train)):
+            raise ValueError('fit plan does not match model or training rows')
+        registrar.require_planned(fit_event)
         spec = dict(self._specs[spec_id])
         if canonical_hash(spec) != self.spec_hashes[spec_id]:
             raise ValueError('tree specification changed')
@@ -58,6 +65,8 @@ class TreeFitAdapter:
             return values
         x = matrix(train)
         training_width = x.shape[1]
+        if len(fit_event['feature_names']) != training_width:
+            raise ValueError('fit plan feature width differs from training')
         if any(not isinstance(row['target'], Decimal) or not row['target'].is_finite() for row in train):
             raise ValueError('invalid training target')
         y = np.asarray([row['target'] for row in train], dtype=np.float64)

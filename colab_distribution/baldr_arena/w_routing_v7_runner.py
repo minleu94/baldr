@@ -185,6 +185,8 @@ def _fit_hgb_regressor(
     seed: int,
     max_iter: int = 100,
 ) -> tuple[HistGradientBoostingRegressor, dict[str, Any]]:
+    from .legacy_fit_guard import reject_unregistered_legacy_fit
+    reject_unregistered_legacy_fit()
     params = get_hgb_regressor_params(seed=seed, max_iter=max_iter)
     model = HistGradientBoostingRegressor(**params)
     model.fit(X_train.astype(np.float64), y_train_bp.astype(np.float64))
@@ -200,6 +202,8 @@ def _fit_predict_ridge_with_train_median_impute(
     alpha: float = 100.0,
 ) -> np.ndarray:
     """Fit Ridge strictly using training-fold column medians for warmup NaNs and train-only StandardScaler."""
+    from .legacy_fit_guard import reject_unregistered_legacy_fit
+    reject_unregistered_legacy_fit()
     X_tr = X_train.astype(np.float64, copy=True)
     X_te = X_test.astype(np.float64, copy=True)
     col_medians = np.nanmedian(X_tr, axis=0)
@@ -598,6 +602,8 @@ def _predict_system_fold(
     hgb_max_iter: int = 100,
 ) -> tuple[np.ndarray, dict[str, Any]]:
     """Train and generate strictly ex-ante predictions (micro-bp int64) for one topology & outer fold."""
+    from .legacy_fit_guard import reject_unregistered_legacy_fit
+    reject_unregistered_legacy_fit()
     v7 = routing_data.v7
     tr_idx = fold.train_labeled_indices
     te_idx = fold.test_candidate_indices

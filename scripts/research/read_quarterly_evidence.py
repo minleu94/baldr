@@ -13,25 +13,33 @@ import sys
 PIN = "f282b7d4edc9e7ad5f3e56911f17c90cf6e91cc3d4ae3171fd7e0e3cfcc75403"
 
 
-def read_asof(path: Path, decision: date, symbol: str, *, evidence_root: Path | None = None) -> list[dict]:
-    return read_asof_many(path, decision, [symbol], evidence_root=evidence_root)[symbol]
+def read_asof(path: Path, decision: date, symbol: str, *, evidence_root: Path | None = None,
+              retrospective_assumption: bool = False) -> list[dict]:
+    return read_asof_many(path, decision, [symbol], evidence_root=evidence_root,
+                          retrospective_assumption=retrospective_assumption)[symbol]
 
 
 def read_asof_many(path: Path, decision: date, symbols: list[str], *,
-                   evidence_root: Path | None = None) -> dict[str, list[dict]]:
+                   evidence_root: Path | None = None, retrospective_assumption: bool = False) -> dict[str, list[dict]]:
     """單次讀取並驗證索引，批次內對每份原件只計算一次雜湊。"""
-    result, _ = _read_asof_many(path, decision, symbols, evidence_root=evidence_root, isolate_errors=False)
+    result, _ = _read_asof_many(path, decision, symbols, evidence_root=evidence_root, isolate_errors=False,
+                                retrospective_assumption=retrospective_assumption)
     return result
 
 
 def read_asof_many_with_exclusions(path: Path, decision: date, symbols: list[str], *,
-                                   evidence_root: Path | None = None) -> tuple[dict[str, list[dict]], dict[str, str]]:
+                                   evidence_root: Path | None = None,
+                                   retrospective_assumption: bool = False) -> tuple[dict[str, list[dict]], dict[str, str]]:
     """單股資料或憑證錯誤時清空該股；索引整體雜湊失敗仍拒絕整批。"""
-    return _read_asof_many(path, decision, symbols, evidence_root=evidence_root, isolate_errors=True)
+    return _read_asof_many(path, decision, symbols, evidence_root=evidence_root, isolate_errors=True,
+                           retrospective_assumption=retrospective_assumption)
 
 
 def _read_asof_many(path: Path, decision: date, symbols: list[str], *,
-                    evidence_root: Path | None, isolate_errors: bool) -> tuple[dict[str, list[dict]], dict[str, str]]:
+                    evidence_root: Path | None, isolate_errors: bool,
+                    retrospective_assumption: bool) -> tuple[dict[str, list[dict]], dict[str, str]]:
+    if retrospective_assumption is not True:
+        raise ValueError('actual source observation clock is not established; explicit retrospective assumption required')
     if not symbols or len(set(symbols)) != len(symbols) or any(not s.strip() for s in symbols):
         raise ValueError("invalid symbol list")
     raw = path.read_bytes()
@@ -79,17 +87,30 @@ def _read_asof_many(path: Path, decision: date, symbols: list[str], *,
             result[symbol].append({"period": row["period"], "statement": row["statement_type"],
                            "item": row["item_code"], "value": str(value), "basis": row["cum_vs_single"],
                            "available_date": available.isoformat(), "restated": row["is_restated"],
-                           "pdf_sha256": row["primary_pdf_sha256"], "proof_verified": evidence_root is not None})
+                           "pdf_sha256": row["primary_pdf_sha256"], "proof_verified": evidence_root is not None,
+                           "availability_basis": "assumed_upload_next_day_not_observed_custody",
+                           "actual_observed_at": None, "training_eligible": False, "formal_pit": False})
     return result, excluded
 
 
 if __name__ == "__main__":
+    import argparse
     import json
-    rows = read_asof(Path(sys.argv[1]), date.fromisoformat(sys.argv[2]), sys.argv[3],
-                     evidence_root=Path(sys.argv[4]) if len(sys.argv) > 4 else None)
-    print(json.dumps({"symbol": sys.argv[3], "decision": sys.argv[2], "rows": len(rows),
+    parser = argparse.ArgumentParser()
+    parser.add_argument('index')
+    parser.add_argument('decision')
+    parser.add_argument('symbol')
+    parser.add_argument('evidence_root', nargs='?')
+    parser.add_argument('period', nargs='?')
+    parser.add_argument('--retrospective-assumption', action='store_true')
+    args = parser.parse_args()
+    rows = read_asof(Path(args.index), date.fromisoformat(args.decision), args.symbol,
+                     evidence_root=Path(args.evidence_root) if args.evidence_root else None,
+                     retrospective_assumption=args.retrospective_assumption)
+    print(json.dumps({"symbol": args.symbol, "decision": args.decision, "rows": len(rows),
                       "periods": sorted({row["period"] for row in rows}),
-                      "restated_rows": sum(row["restated"] == "true" for row in rows)}, ensure_ascii=False))
-    if len(sys.argv) > 5:
+                      "restated_rows": sum(row["restated"] == "true" for row in rows),
+                      "retrospective_assumption": True, "training_eligible": False}, ensure_ascii=False))
+    if args.period:
         from ml_module.research_quarterly_factors import factors
-        print({key: str(value) for key, value in factors(rows, sys.argv[5], date.fromisoformat(sys.argv[2])).items()})
+        print({key: str(value) for key, value in factors(rows, args.period, date.fromisoformat(args.decision)).items()})

@@ -4,6 +4,7 @@ from decimal import Decimal as D
 import sqlite3
 import json
 import os
+import pytest
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -13,6 +14,7 @@ from ml_module.research_frozen_sleeve_bridge import signals_from_frozen
 from ml_module.research_frozen_evaluation import freeze_predictions
 from ml_module.research_daily_diagnostics import sleeves_cscv_pbo
 from ml_module.research_nested_selection import select_and_freeze_outer
+from ml_module.research_nested_coverage_gate import NestedCoverageGate
 from ml_module.research_nested_trees import TreeFitAdapter
 from ml_module.research_outcome_labels import OutcomeEvidence
 from ml_module.research_sleeve_backtest import CostPolicy, Quote, evaluate
@@ -46,24 +48,32 @@ def test_h20_nested_model_predictions_reach_h20_sleeves(tmp_path, monkeypatch):
                    outcome_verified=lambda item, cutoff: True)['folds'][0]
     remote_receipt = os.environ.get('BALDR_H20_RECEIPT_PATH')
     adapter = TreeFitAdapter(('hgb', 'lgbm') if remote_receipt else ('hgb',))
-    events = []
-    if remote_receipt:
-        from ml_module import research_trial_registry
-        from ml_module.research_nested_registry import NestedFitRegistrar
-        monkeypatch.setattr(research_trial_registry, '_RESEARCH_ROOT', tmp_path.resolve())
-        registry_path = tmp_path / 'master_trial_registry_v2.jsonl'
-        registrar = NestedFitRegistrar(registry_path, run_id=os.environ['BALDR_NESTED_RUN_ID'] + '-h20',
-                                       outer_id='h20-outer-1',
-                                       input_hashes=json.loads(os.environ['BALDR_NESTED_SOURCE_HASHES']))
-    else:
-        registrar = lambda event: True
-    def register(event):
-        events.append(event)
-        return registrar(event)
-    result = select_and_freeze_outer(nested, candidates, sessions=training_calendar,
-                 model_specs=adapter.spec_hashes, fit_model=adapter,
-                 register_fit=register,
-                 outcome_verified=lambda item, cutoff: True)
+    from ml_module import research_trial_registry
+    from ml_module.research_nested_registry import NestedFitRegistrar
+    monkeypatch.setattr(research_trial_registry, '_RESEARCH_ROOT', tmp_path.resolve())
+    registry_path = tmp_path / 'master_trial_registry_v2.jsonl'
+    hashes = json.loads(os.environ['BALDR_NESTED_SOURCE_HASHES']) if remote_receipt else {'data': 'c' * 64}
+    registrar = NestedFitRegistrar(registry_path, run_id=os.environ.get('BALDR_NESTED_RUN_ID', 'local') + '-h20',
+                                   outer_id='h20-outer-1', input_hashes=hashes)
+    with sqlite3.connect(':memory:') as gate_db:
+        create_research_ledger(gate_db)
+        append_intervals(gate_db, [QualificationInterval(s, 'x', days[0], days[-1], 'A', 'synthetic', 'test')
+                                   for s in ('a', 'b')])
+        gate = NestedCoverageGate(gate_db, [record], {day: ('a', 'b') for day in training_calendar},
+                                  lambda *_: True)
+        # 整體覆蓋穩定 50% 可通過，但被夾帶的 b 訓練列仍不可擬合。
+        denied = NestedCoverageGate(gate_db, [record], {day: ('a', 'b') for day in training_calendar},
+                                    lambda interval, _: interval.symbol != 'b')
+        with pytest.raises(ValueError, match='unqualified feature row'):
+            select_and_freeze_outer(nested, candidates, sessions=training_calendar,
+                         model_specs=adapter.spec_hashes, fit_model=adapter,
+                         register_fit=registrar, coverage_gate=denied,
+                         outcome_verified=lambda item, cutoff: True)
+        assert not registry_path.exists()
+        result = select_and_freeze_outer(nested, candidates, sessions=training_calendar,
+                     model_specs=adapter.spec_hashes, fit_model=adapter,
+                     register_fit=registrar, coverage_gate=gate,
+                     outcome_verified=lambda item, cutoff: True)
     decision_days = sorted({row['decision_at'].date() for row in nested['outer']['test']})
     frozen = signals_from_frozen(result['outer_frozen'], result['outer_sha256'], top_n=1,
                                  sessions=days, decision_sessions=decision_days)
@@ -88,10 +98,10 @@ def test_h20_nested_model_predictions_reach_h20_sleeves(tmp_path, monkeypatch):
     pbo = sleeves_cscv_pbo({'model': sleeve, 'synthetic_opposite': rule_sleeve},
                            sessions=[day.isoformat() for day in evaluation_days], blocks=2)
     assert pbo['splits'] == 2 and pbo['candidate_only'] and not pbo['promotion_eligible']
-    assert [event['status'] for event in events] == ['planned', 'fit_succeeded'] * (len(nested['inner']) * len(adapter.spec_hashes) + 1)
+    rows = [json.loads(line) for line in registry_path.read_text(encoding='utf8').splitlines()]
+    assert [row['details']['status'] for row in rows] == ['planned', 'fit_succeeded'] * (len(nested['inner']) * len(adapter.spec_hashes) + 1)
     assert not result['promotion_eligible'] and not sleeve['promotion_eligible']
     if remote_receipt:
-        rows = [json.loads(line) for line in registry_path.read_text(encoding='utf8').splitlines()]
         Path(remote_receipt).write_text(json.dumps({'rows': rows, 'selected_spec': result['selected_spec'],
             'outer_sha256': result['outer_sha256'], 'inner_folds': len(nested['inner']),
             'signals': len(frozen['signals']), 'filled': len(sleeve['trade_outcomes']),

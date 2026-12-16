@@ -123,6 +123,25 @@ def test_fit_never_starts_if_remote_plan_cannot_be_saved(tmp_path, monkeypatch):
     assert not calls
 
 
+def test_direct_incremental_fit_requires_matching_single_use_plan(tmp_path):
+    from colab_distribution.incremental_worker import fit
+    stats = [3, 1, 2, 5, 6]
+    with pytest.raises(ValueError, match='plan_required'):
+        fit(stats)
+    attempt = 'a' * 32
+    path = tmp_path / attempt / 'planned.json'
+    path.parent.mkdir()
+    plan = {'attempt': attempt, 'status': 'planned',
+            'spec': {'family': 'incremental_ridge_closed_form', 'stats_sha256': sha(encode(stats))}}
+    path.write_bytes(encode(plan))
+    with pytest.raises(ValueError, match='plan_mismatch'):
+        fit([3, 1, 2, 5, 7], planned_path=path)
+    assert not (path.parent / 'claimed.json').exists()
+    assert len(fit(stats, planned_path=path)) == 3
+    with pytest.raises(FileExistsError):
+        fit(stats, planned_path=path)
+
+
 def test_revision_and_missing_source(tmp_path):
     plan, blobs = fixture(8)
     run(tmp_path, plan, "put", blobs)

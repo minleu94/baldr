@@ -22,6 +22,7 @@ class NestedFitRegistrar:
         self.outer_id = outer_id
         self.input_hashes = dict(input_hashes)
         self.pending: dict[str, dict] = {}
+        self.claimed: set[str] = set()
 
     def __call__(self, event: dict) -> bool:
         required = {'fit_key', 'model_spec_sha256', 'test_start', 'test_end', 'training_cutoff', 'train_rows',
@@ -60,3 +61,21 @@ class NestedFitRegistrar:
         else:
             del self.pending[key]
         return True
+
+    def require_planned(self, event: dict) -> None:
+        """擬合前重讀持久帳本，確認本程序與持久計畫內容一致。"""
+        if not isinstance(event, dict) or event.get('status') != 'planned':
+            raise ValueError('planned fit event required')
+        key = event.get('fit_key')
+        spec = {name: value for name, value in event.items() if name != 'status'}
+        spec['outer_id'] = self.outer_id
+        spec['input_hashes'] = self.input_hashes
+        if self.pending.get(key) != spec:
+            raise ValueError('matching planned fit required')
+        if key in self.claimed:
+            raise ValueError('planned fit already claimed')
+        record = make_record(run_id=self.run_id, fit_key=f'{self.outer_id}:planned:{key}', spec=spec,
+                             evidence={'source_digests': self.input_hashes},
+                             details={'status': 'planned', 'source_digests_are_claims': True})
+        append_records(self.registry, [], required_existing=(record,))
+        self.claimed.add(key)

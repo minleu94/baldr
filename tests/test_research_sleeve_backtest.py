@@ -139,8 +139,15 @@ def test_delisting_stresses_are_separate_and_do_not_claim_actual_value():
     args = dict(sessions=days, signals=[signal("2026-01-02", "a")], quotes={(days[1], "a"): q(100)},
                 holding_sessions=1, initial_cash=Decimal(1000), costs=CostPolicy(0, 0, 0, Decimal(0)),
                 exit_events={(days[2], "a"): event}, exit_evidence_verified=lambda item, when: True)
-    with pytest.raises(ValueError, match="壓力情境"):
-        evaluate(**args)
+    unresolved = evaluate(**args)
+    assert unresolved['holdings'] == [{'a': 10}]
+    assert unresolved['unsettled_positions'] == 1
+    assert unresolved['daily'][-1]['pending_exits'] == [{'sleeve': 0, 'symbol': 'a'}]
+    assert unresolved['daily'][-1]['stale_marks'] == [{'sleeve': 0, 'symbol': 'a'}]
+    assert unresolved['unresolved_delistings'][0]['symbol'] == 'a'
+    assert unresolved['unresolved_delistings'][0]['state'] == 'delisted_unknown'
+    assert unresolved['unresolved_delistings'][0]['shares'] == 10
+    assert unresolved['trade_outcomes'] == []
     mild = evaluate(**args, delisting_stress="loss_50_pct")
     severe = evaluate(**args, delisting_stress="loss_85_pct")
     assert mild["daily"][-1]["nav"] == Decimal(500)
@@ -161,6 +168,46 @@ def test_delisting_stresses_are_separate_and_do_not_claim_actual_value():
                            event_at=datetime.fromisoformat('2026-01-04T09:00:00+08:00'),
                            available_at=datetime.fromisoformat('2026-01-04T09:01:00+08:00'),
                            known_at=datetime.fromisoformat('2026-01-04T09:01:00+08:00'), source_ref='test')
+
+
+def test_unknown_delisting_remains_open_and_cannot_become_realized_performance():
+    from ml_module.research_daily_diagnostics import sleeve_returns
+
+    days = [date(2026, 1, i) for i in (2, 3, 4, 5)]
+    event = ExitEvent(days[2], datetime.fromisoformat('2026-01-04T08:30:00+08:00'),
+                      'delisted_unknown', 'synthetic-notice')
+    args = dict(sessions=days, signals=[signal('2026-01-02', 'a'), signal('2026-01-04', 'b')],
+                holding_sessions=1, initial_cash=Decimal(1000), costs=CostPolicy(0, 0, 0, Decimal(0)),
+                exit_events={(days[2], 'a'): event}, exit_evidence_verified=lambda item, when: True)
+    quotes = {(days[1], 'a'): q(100), (days[3], 'a'): q(200), (days[3], 'b'): q(100)}
+    result = evaluate(**args, quotes=quotes)
+    assert result['holdings'] == [{'a': 10}] and result['trade_outcomes'] == []
+    assert [d['pending_exits'] for d in result['daily'][2:]] == [[{'sleeve': 0, 'symbol': 'a'}]] * 2
+    assert result['daily'][-1]['skipped_entries'][0]['reason'] == 'pending_exit'
+    assert result['daily'][-1]['market_value'] == Decimal(1000)
+    assert result['daily'][-1]['stale_marks'] == [{'sleeve': 0, 'symbol': 'a'}]
+    with pytest.raises(ValueError, match='陳舊估值'):
+        sleeve_returns(result, sessions=[day.isoformat() for day in days])
+    changed = evaluate(**args, quotes={**quotes, (days[3], 'a'): q(300)})
+    assert result['daily'] == changed['daily']
+
+
+def test_later_verified_cash_settlement_resolves_unknown_delisting():
+    days = [date(2026, 1, i) for i in (2, 3, 4, 5)]
+    unknown = ExitEvent(days[2], datetime.fromisoformat('2026-01-04T08:30:00+08:00'),
+                        'delisted_unknown', 'synthetic-delisting')
+    cash = ExitEvent(days[3], datetime.fromisoformat('2026-01-05T08:30:00+08:00'),
+                     'corporate_action', 'synthetic-payment', Decimal(40),
+                     datetime.fromisoformat('2026-01-05T09:00:00+08:00'))
+    args = dict(sessions=days, signals=[signal('2026-01-02', 'a')], quotes={(days[1], 'a'): q(100)},
+                holding_sessions=1, initial_cash=Decimal(1000), costs=CostPolicy(0, 0, 0, Decimal(0)),
+                exit_evidence_verified=lambda event, when: True)
+    unresolved = evaluate(**args, exit_events={(days[2], 'a'): unknown})
+    resolved = evaluate(**args, exit_events={(days[2], 'a'): unknown, (days[3], 'a'): cash})
+    assert resolved['daily'][:3] == unresolved['daily'][:3]
+    assert resolved['holdings'] == [{}] and resolved['unresolved_delistings'] == []
+    assert resolved['trade_outcomes'][0]['exit_net_proceeds'] == Decimal(400)
+    assert resolved['trade_outcomes'][0]['state'] == 'corporate_action'
 
 
 def test_actual_settlement_requires_preopen_evidence_and_net_cash():
@@ -335,6 +382,54 @@ def test_exchange_shares_and_cash_receivable_do_not_fund_early_trades():
     result_reinvest = evaluate(**reinvest, capital_exchanges={(days[2], 'a'): exchange})
     assert result_reinvest['daily'][2]['market_value'] == Decimal(9500)
     assert result_reinvest['daily'][2]['cash'] == 0 and result_reinvest['daily'][2]['receivable'] == Decimal(500)
+
+
+def test_cash_dividend_after_sale_remains_receivable_and_not_reinvested():
+    """5483 日期型態的假設案例；價格、淨股利與擷取前時鐘皆為合成。"""
+    days = [date.fromisoformat(value) for value in
+            ('2022-01-11', '2022-01-12', '2022-01-13', '2022-01-14',
+             '2022-01-17', '2022-02-18', '2022-02-21')]
+    event = CapitalExchange('a', datetime.fromisoformat('2022-01-13T09:00:00+08:00'),
+                            datetime.fromisoformat('2022-01-12T20:00:00+08:00'),
+                            datetime.fromisoformat('2022-02-19T00:00:00+08:00'),
+                            1, 1, Decimal('3.5'), 'hypothetical-dividend')
+    quotes = {(days[1], 'a'): q(100), (days[2], 'a'): q(100), (days[3], 'a'): q(100),
+              (days[3], 'b'): q(100), (days[4], 'b'): q(100), (days[5], 'b'): q(100)}
+    args = dict(sessions=days, signals=[signal('2022-01-11', 'a'), signal('2022-01-13', 'b')],
+                quotes=quotes, holding_sessions=2, initial_cash=Decimal(2000),
+                costs=CostPolicy(0, 0, 0, Decimal(0)), capital_exchanges={(days[2], 'a'): event},
+                capital_evidence_verified=lambda item, when: True)
+    result = evaluate(**args)
+    assert result['daily'][2]['receivable'] == Decimal(35)
+    assert result['daily'][3]['receivable'] == Decimal(35)
+    assert result['daily'][3]['cash'] == Decimal(1000)
+    assert result['daily'][3]['market_value'] == Decimal(1000)
+    assert result['daily'][5]['receivable'] == Decimal(35)
+    assert result['daily'][6]['receivable'] == 0
+    assert result['daily'][6]['cash'] == Decimal(2035)
+    assert result['trade_outcomes'][0]['state'] == 'pending'
+    # 真實來源於 2026 才被擷取時，不能用假設的歷史 available_at 代替。
+    from dataclasses import replace
+    late = replace(event, available_at=datetime.fromisoformat('2026-12-16T06:09:43+00:00'))
+    with pytest.raises(ValueError, match='not available'):
+        evaluate(**{**args, 'capital_exchanges': {(days[2], 'a'): late}})
+
+
+def test_buying_on_ex_date_does_not_create_prior_holder_dividend():
+    days = [date.fromisoformat(value) for value in ('2022-01-12', '2022-01-13', '2022-01-14')]
+    event = CapitalExchange('a', datetime.fromisoformat('2022-01-13T09:00:00+08:00'),
+                            datetime.fromisoformat('2022-01-12T20:00:00+08:00'),
+                            datetime.fromisoformat('2022-02-19T00:00:00+08:00'),
+                            1, 1, Decimal('3.5'), 'hypothetical-dividend')
+    result = evaluate(sessions=days, signals=[signal('2022-01-12', 'a')],
+                      quotes={(days[1], 'a'): q(100), (days[2], 'a'): q(100)},
+                      holding_sessions=1, initial_cash=Decimal(1000),
+                      costs=CostPolicy(0, 0, 0, Decimal(0)),
+                      capital_exchanges={(days[1], 'a'): event},
+                      capital_evidence_verified=lambda item, when: True)
+    assert all(day['receivable'] == 0 for day in result['daily'])
+    assert not result['daily'][1]['capital_exchanges']
+    assert result['trade_outcomes'][0]['state'] == 'filled'
 
 
 def test_pending_exit_across_halt_exchanges_shares_before_resumption_sale():

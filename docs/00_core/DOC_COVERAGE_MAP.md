@@ -16,6 +16,7 @@
 | 目標背景／目標設計 | [Target導覽](../01_architecture/target_system_architecture.md)／[FINAL](../01_architecture/target_architecture_2026_09_22/FINAL_TARGET_ARCHITECTURE.md) |
 | North Star、原則與成功標準 | [System Vision](../01_architecture/system_vision_specification.md) |
 | 操作、參數、判讀、安全與排錯 | [Manual](../07_guides/APPLICATION_MANUAL.md)及manuals分冊；維運依適用Runbook |
+| UI 頁面地圖、視覺規範與圖表斷點 | [UI_AUDIT_MANIFEST](../ui_audit/UI_AUDIT_MANIFEST.md)、[Midnight Analyst 設計系統](../01_architecture/ui_design_system_midnight_analyst.md)、[資料視覺化盤點](../ui_audit/DATA_VIZ_WORKFLOW_INVENTORY.md) |
 | 角色與共同硬規則 | [角色／路由](../agents/skills_registry.md)、[shared context](../agents/shared_context.md) |
 | 固定版本、日期與scope的驗收 | [QA](../06_qa/README.md)與具名原收據 |
 | 位置／生命週期 | [Index](DOCUMENTATION_INDEX.md)／[Structure](DOCUMENTATION_STRUCTURE.md) |

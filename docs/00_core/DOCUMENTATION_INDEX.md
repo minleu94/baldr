@@ -19,6 +19,7 @@
 | 問題 | 入口 |
 |---|---|
 | 修改功能該找哪裡 | [功能導航](../01_architecture/DEVELOPER_NAVIGATION.md)、[功能關聯地圖](FEATURE_DOCUMENT_MAP.json) |
+| 介面長相、區塊、設計規範與圖表斷點 | [UI 頁面地圖](../ui_audit/UI_AUDIT_MANIFEST.md)、[設計系統](../01_architecture/ui_design_system_midnight_analyst.md)、[資料視覺化盤點](../ui_audit/DATA_VIZ_WORKFLOW_INVENTORY.md) |
 | 任務如何選角色與交付 | [角色路由](../agents/skills_registry.md)、[產品變更流程](PRODUCT_CHANGE_WORKFLOW.md) |
 | 任務閱讀範圍、Context／程式追溯與現行清冊 | [任務上下文](PRODUCT_CHANGE_WORKFLOW.md#任務上下文與漸進閱讀)、[Issue register](DOCUMENT_GOVERNANCE_ISSUES.json) |
 | 各 Roadmap 的責任 | [Hub](DEVELOPMENT_ROADMAP.md)、[6M工程](ROADMAP_6M_ENGINEERING.md)、[長期maturity](VERSION_ROADMAP_V2_1_TO_V4_0.md) |

@@ -3,8 +3,9 @@
 - **專案名稱**：Baldr（台股量化與投資研究工作台）
 - **技術棧與介面框架**：Python 3.11+ / PySide6（Qt6）+ `QWebEngineView`（離線 Lightweight Charts）+ 自繪 `QPainter` 圖表元件
 - **截圖基準環境**：`1920x1080`（主視窗固定桌面基準解析度，彈窗依實際內容尺寸）、`QT_SCALE_FACTOR=1`（DPI 縮放 `1.0x`，離屏 `offscreen` 渲染 + `register_qt_chinese_fonts()`）、深色主題 `MIDNIGHT_ANALYST`
-- **產出日期**：2026-12-03
-- **截圖總數**：26 張（儲存於 `docs/ui_audit/screenshots/`）
+- **基準截圖日期**：2026-12-03（26 張基礎截圖於 `docs/ui_audit/screenshots/`；2026-12-03 另有 21 張滿載互動截圖於 `screenshots_v2/`；其餘資料夾為 2026-12-04 修復迭代紀錄）
+- **地圖最後核對**：2026-12-20（已補齊「即時看盤」並更新靜態掃描視覺債務；尚未重拍 `19` 截圖）
+- **權威定位**：本文件為 Baldr **現行 UI 頁面地圖**（頁面長相、區塊、對應程式檔、互動痛點與截圖對照）。操作步驟見[完整操作手冊](../07_guides/APPLICATION_MANUAL.md)，設計 Token 與視覺債務清單見[Midnight Analyst 設計系統](../01_architecture/ui_design_system_midnight_analyst.md)，資料 × 圖表斷點見[資料視覺化盤點](DATA_VIZ_WORKFLOW_INVENTORY.md)。
 
 ---
 
@@ -31,6 +32,7 @@
 | 16 | 系統狀態與診斷（`operations`） | `ui_qt/views/runtime_view.py` | 唯讀觀測日常營運排程、治理任務狀態機、A0 前瞻看板與儲存環境診斷 | 左側主導覽「系統管理」→「系統狀態與診斷」 | `16_ops_runtime_status_default.png`, `16_ops_runtime_status_governance.png` |
 | 17 | 儲存維護（`storage`） | `ui_qt/views/storage_overview_view.py` | 唯讀盤點各磁碟可用空間、明示根大小完整度與引用保留原則 | 左側主導覽「系統管理」→「儲存維護」 | `17_stg_storage_overview_default.png`, `17_stg_storage_overview_artifacts.png` |
 | 18 | 重要彈窗與對話框（`dialogs`） | `ui_qt/views/portfolio_view.py` / `ui_qt/widgets/info_button.py` 等 | 提供各頁使用說明、新增手動交易、研究筆記、策略規則卡與模擬試算 | 各頁標題列 `(i)` 按鈕或表格操作列 | `18_dlg_info_help_default.png`, `18_dlg_add_trade_default.png` |
+| 19 | 即時看盤（`realtime`） | `ui_qt/views/realtime_market_view.py` / `ui_qt/widgets/realtime_minute_chart.py` | 富邦即時報價、五組自選（每組最多 50 檔）、台美大盤對比、五檔明細、分鐘圖與盤中異動 | 左側主導覽「即時看盤」 | *待補拍（2026-12-03 基準後新增）* |
 
 ### 1.2 跨頁資料流與連動關係
 - **全域狀態（Global State）**：
@@ -53,7 +55,7 @@
 - **字體與字級**：
   - 主要字體：`'Microsoft JhengHei UI', 'Segoe UI', Arial`（基礎字級 `10pt`；頁面大標 `19pt` Bold 搭配底部 `2px` 強調線；區塊標題 `11pt` Bold）
   - 等寬字體：`Consolas, 'Cascadia Mono', monospace`
-- **程式碼觀察（分散色碼）**：靜態掃描顯示部分大型 View 仍殘留寫死 hex 色碼（`workbench_view.py` 82 處、`update_view.py` 54 處、`portfolio_view.py` 46 處、`stock_research_report_view.py` 13 處、`industry_theme_map_view.py` 12 處、`unified_screener_workspace.py` 10 處、`runtime_view.py` 4 處），尚未 100% 收斂至 `MIDNIGHT_ANALYST` Token。
+- **程式碼觀察（分散色碼，2026-12-20 靜態掃描）**：`ui_qt/views/` 仍有 32 檔、286 處寫死 6 碼 hex 色碼（前段為 `workbench_view.py` 55 處、`recommendation/presenter.py` 46 處、`smart_money/summary_strip.py` 15 處、`stock_research_report_view.py` 14 處、`recommendation_view.py` 13 處），`ui_qt/widgets/` 另有 12 檔、111 處（前段為 `stock_research_deep_visuals.py` 46 處、`fast_chart_widget.py` 16 處、`chart_payloads.py` 13 處）。相較 2026-12-03，`update_view.py` 已從 54 降為 6、`portfolio_view.py` 已從 46 降為 7。完整債務清單統一維護於[設計系統規格 §9](../01_architecture/ui_design_system_midnight_analyst.md#9-全-ui-遷移狀態)。
 
 ---
 
@@ -327,7 +329,24 @@
 - **畫面區塊與視覺化元件**：固定表單布局（`QFormLayout`）搭配可捲動說明文字區。
 - **互動邏輯與資料行為**：`AddTradeDialog` 支援輸入完整名稱從本機名冊帶入代號，並自動試算參考手續費。
 - **邊界狀態處理**：必填欄位以 `*` 標示並於提交前驗證數值合法性。
-- **程式碼觀察與已知痛點**：專案另有 `AddJournalDialog`、`StrategyRuleCardDialog`、`ActionItemLifecycleDialog`、`ResearchPaperPrerequisiteDialog`、`ResearchPaperSimulationDialog` 等 7 種彈窗，部分彈窗按鈕仍使用預設英文 `OK`／`Cancel`（如 `AddTradeDialog` 右下角），未統一中文化為「確認／取消」。
+- **程式碼觀察與已知痛點**：專案另有 `AddJournalDialog`、`StrategyRuleCardDialog`、`ActionItemLifecycleDialog`、`ResearchPaperPrerequisiteDialog`、`ResearchPaperSimulationDialog` 等 7 種彈窗；2026-12-20 靜態掃描顯示 `ui_qt/` 仍有 9 個檔案共 46 處使用 `QDialogButtonBox` 預設 `Ok`/`Cancel` 按鈕（分布於 `backtest_view.py` 12、`watchlist_view.py` 8、`evidence_operations_history_view.py` 7、`update_view.py` 5、`portfolio_view.py` 4、`daily_market_technical_v4_production_setup.py` 4、`workbench_view.py` 3、`date_format.py` 2、`research_digest.py` 1），尚未統一中文化為「確認／取消」。
+
+---
+
+### [19] 即時看盤（`RealtimeMarketView`）
+- **對應截圖**：*待補拍*（此頁面於 2026-12-03 截圖基準後加入，程式最新異動 2026-12-19）。
+- **入口與離開方式**：左側主導覽「即時看盤」；支援切換「自選清單／我的持倉／每日推薦」三種來源，可由「開啟個股研究」或雙擊表列下鑽至個股研究詳情，或點擊「查看分點」開啟券商分點研究。離頁暫停更新，返回時在五秒內沿用既有連線。
+- **使用者核心任務（Jobs to be Done）**：
+  - 看懂：富邦即時連線狀態、資料日與本機接收時刻、台美大盤對比、自選群組漲跌分布與個股五檔／試撮狀態。
+  - 操作：輸入代號查看即時報價與分鐘圖、管理最多 5 組純自選（每組最多 50 檔）、依漲跌／待確認篩選表列、展開五檔／快照／研究側欄與盤中異動（±2%、±5% 門檻）。
+- **畫面區塊與視覺化元件**：
+  - **頂部 / 工具列**：`PageHeader`、股票代號輸入框、「查看／+ 加入自選／移除選中／重新讀取自選」、右側主按鈕「開啟個股研究」與「查看分點」、以及 `StatusBadge` 連線狀態列。
+  - **大盤與摘要區**：`MarketIndexComparisonPanel`（台美大盤指數對比，Yahoo 參考輪詢，無五檔）、三來源切換鈕、`watch_summary` 漲跌統計條、領先／落後快捷鈕與紅平綠待確認分段長條。
+  - **主體三欄（寬窗左右／窄窗 `<1150px` 縱向）**：左側群組切換、篩選與 6 欄行情表（代號／名稱／現價／漲跌幅／成交量／階段時刻）；中央 `RealtimeMinuteChart`（離線 Lightweight Charts 分鐘圖，附原生繪圖備援）；右側可收合詳情側欄（五檔 `RealtimeQuotePanel`／快照／研究摘要分頁）。
+  - **底部**：可收合「盤中異動」區塊（最多顯示 5 筆門檻觸發事件快捷鈕）。
+- **互動邏輯與資料行為**：單一 `RealtimeMarketService` 共享富邦 WebSocket／REST 訂閱與有界快取，`QTimer` 每 125 ms 輪詢更新顯示（250 ms 五檔／500 ms 自選策略由服務狀態控管）。缺值、試撮與非當日行情各自保留狀態，不補零也不覆寫正式歷史 SQLite。
+- **邊界狀態處理**：未連線、試撮、非當日「前次行情」與缺值皆有獨立標記；篩選僅隱藏顯示列，不改變訂閱與整組統計。
+- **程式碼觀察與已知痛點**：`realtime_market_view.py` 1,656 行（搭配 `realtime_minute_chart.py` 338 行），元件直接引用 `MIDNIGHT_ANALYST` token（未見寫死 hex 債）。後續重拍 UI 截圖時需納入本頁與窄窗 `<1150px` 縱向狀態。
 
 ---
 

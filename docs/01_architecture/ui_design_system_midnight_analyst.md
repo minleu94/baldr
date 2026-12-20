@@ -1,8 +1,9 @@
 # Midnight Analyst UI 設計系統規格
 
-> **狀態基線（2026-07-07）**：Month 4 v1 functional closure accepted；2026-07-02 完成第一輪全 UI 低風險視覺 polish
-> **最後更新**：2026-10-10
-> **權威範圍**：本文件定義 PySide6 UI 深色主題、設計 token、共用元件、效能限制與後續修改規則。
+> **狀態基線（2026-07-07 設計基線；2026-12-20 視覺債務掃描）**：Month 4 v1 functional closure accepted；2026-07-02 完成第一輪全 UI 低風險視覺 polish
+> **最後更新**：2026-12-20
+> **權威範圍**：本文件定義 PySide6 UI 深色主題、設計 token、共用元件、效能限制、**現行視覺債務清單**與後續修改規則。
+> **相關 UI 文件**：頁面長相與區塊地圖見 [UI_AUDIT_MANIFEST](../ui_audit/UI_AUDIT_MANIFEST.md)；資料 × 圖表斷點見 [DATA_VIZ_WORKFLOW_INVENTORY](../ui_audit/DATA_VIZ_WORKFLOW_INVENTORY.md)；功能契約見 [UI_FEATURES_DOCUMENTATION](../02_features/UI_FEATURES_DOCUMENTATION.md)。
 > **狀態日期界線**：第 8 節的「目前實作狀態」與第 11 節的遷移順序，是 2026-07-07 的設計基線描述，不代表目前完成度或下一個實際待辦；目前狀態與優先事項以 [PROJECT_SNAPSHOT](../00_core/PROJECT_SNAPSHOT.md) 為準。本文件仍是設計規格，不是現況權威。
 
 ---
@@ -341,6 +342,20 @@ Midnight Analyst 的原始目標是建立一套深色、專業、效能友善的
 - 不重寫 layout 架構、不移除既有工作流、不改變資料來源與 DTO。
 - 舊 view 仍可能保留少量 domain-specific inline style；後續應在不影響行為的前提下逐步抽到 token / helper。
 
+### 現行視覺債務清單（2026-12-20 靜態掃描）
+
+供後續 UI 統一收斂時逐項消除（排除 `ui_qt/theme/tokens.py` 與 `ui_qt/theme/qss.py`）：
+
+1. **寫死 6 碼 hex 色碼 — `ui_qt/views/`（32 檔，共 286 處）**
+   - Top 10：`workbench_view.py`（55）、`recommendation/presenter.py`（46）、`smart_money/summary_strip.py`（15）、`stock_research_report_view.py`（14）、`recommendation_view.py`（13）、`research_console_view.py`（12）、`smart_money/terminal_delegate.py`（10）、`unified_screener_workspace.py`（9）、`market_regime_view.py`（9）、`backtest/analyst_diagnostics_widget.py`（8）
+   - 已明顯收斂（對照 2026-12-03 審查）：`update_view.py` 54→6、`portfolio_view.py` 46→7、`industry_theme_map_view.py` 12→前 15 外
+2. **寫死 6 碼 hex 色碼 — `ui_qt/widgets/`（12 檔，共 111 處）**
+   - Top 5：`stock_research_deep_visuals.py`（46）、`fast_chart_widget.py`（16）、`chart_payloads.py`（13）、`chart_widget.py`（8）、`theme_widgets.py`（6）
+3. **`QDialogButtonBox` 預設 `Ok`/`Cancel` 未統一中文化（9 檔，共 46 處）**
+   - `backtest_view.py`（12）、`watchlist_view.py`（8）、`evidence_operations_history_view.py`（7）、`update_view.py`（5）、`portfolio_view.py`（4）、`daily_market_technical_v4_production_setup.py`（4）、`workbench_view.py`（3）、`utils/date_format.py`（2）、`research_digest.py`（1）
+4. **缺基準截圖頁面**
+   - `ui_qt/views/realtime_market_view.py`（即時看盤）尚未補拍 `docs/ui_audit/screenshots/` 基準截圖。
+
 ---
 
 ## 10. 後續 Agent 修改流程
@@ -402,6 +417,7 @@ Midnight Analyst 的原始目標是建立一套深色、專業、效能友善的
 
 ## 13. 更新記錄
 
+- 2026-12-20：更新基線與跨文件連結至 `UI_AUDIT_MANIFEST.md`、`DATA_VIZ_WORKFLOW_INVENTORY.md`，並補入實測靜態掃描之現行視覺債務清單（hex 色碼、`QDialogButtonBox` 按鈕與缺截圖頁）。
 - 2026-10-11：將第 2 節首條使用者回饋明確標為 2026-06-15 歷史記錄，避免把舊評估誤讀為目前狀態。
 - 2026-10-10：標明第 8、11 節狀態敘述屬 2026-07-07 基線，並導回 PROJECT_SNAPSHOT 判讀目前狀態。
 - 2026-07-07：補記左側主導覽自製線條 SVG icon / icon-only 收合、Workbench 四格指揮台摘要列與預留深挖區定位、Runtime compact scope note、以及 `跌幅%` 這類正數但負向語意欄位應使用負向色的規則。

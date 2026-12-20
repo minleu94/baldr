@@ -33,7 +33,20 @@
 | 已完成安全重構與 rollback 參考 | [Safe Refactoring Master Report](../09_archive/SAFE_REFACTORING_MASTER_REPORT_2026_07_12.md)；新工作依目前架構與核准計畫。 |
 | 日期化治理基線與歷史線路矩陣 | [治理封存清冊](../09_archive/document_governance_baseline_20261011/README.md)；原 Markdown 路徑保留相容導引。 |
 | 文件整理／歸檔沿革 | [Coverage History](../09_archive/DOC_COVERAGE_HISTORY_2026.md)；逐批來源、去向、雜湊與替代入口。 |
-| 歷史路徑導引（一次性計畫） | [NEXT_ACTION_PLAN](NEXT_ACTION_PLAN.md)；原件已封存，保留舊路徑相容導引。 |
+| 核心文件瘦身封存（2026-12-20） | [doc_cleanup_20261220](../09_archive/doc_cleanup_20261220/README.md)；瘦身前逐位元組原件與 SHA-256。 |
+
+## 相容導引（原件已封存，請勿作為現行正文）
+
+以下 8 份 `< 1 KB` 檔案僅為維持既有入站引用不斷鏈而保留的短導引，並非獨立權威：
+
+- [AI_CONTEXT_PACK.md](AI_CONTEXT_PACK.md)
+- [DEVELOPMENT_LINE_EVOLUTION_MATRIX_20261011.md](DEVELOPMENT_LINE_EVOLUTION_MATRIX_20261011.md)
+- [DOCUMENTATION_CATALOG_20261006.md](DOCUMENTATION_CATALOG_20261006.md)
+- [DOCUMENTATION_STATUS_MATRIX_20261009.md](DOCUMENTATION_STATUS_MATRIX_20261009.md)
+- [DOCUMENT_GOVERNANCE_STATUS_MATRIX_20261011.md](DOCUMENT_GOVERNANCE_STATUS_MATRIX_20261011.md)
+- [NEXT_ACTION_PLAN.md](NEXT_ACTION_PLAN.md)
+- [V4_COMPLETION_PLAN_2026_09_07.md](V4_COMPLETION_PLAN_2026_09_07.md)
+- [VERSION_ROADMAP_V1_1_TO_V2_0.md](VERSION_ROADMAP_V1_1_TO_V2_0.md)
 
 ## 快速閱讀順序
 

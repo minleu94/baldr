@@ -32,6 +32,11 @@ flowchart TD
 
 `ui_qt/main_window_coordinator.py` 定義導覽群組、ProductRoute 與對應的 workspace key。殼層與導覽行為從 `ui_qt/v2_shell.py` 查起。
 
+**修改或優化介面前先讀**：
+- [UI 頁面地圖（UI Audit Manifest）](docs/ui_audit/UI_AUDIT_MANIFEST.md)：19 頁長相、區塊、對應檔案、痛點與截圖對照
+- [資料視覺化盤點](docs/ui_audit/DATA_VIZ_WORKFLOW_INVENTORY.md)：資料庫持有量 × 圖表呈現斷點 × 操作摩擦
+- [Midnight Analyst 設計系統](docs/01_architecture/ui_design_system_midnight_analyst.md)：色彩 tokens、QSS、元件規範與現行視覺債務清單
+
 | 導覽群組 | ProductRoute 標籤 |
 |---|---|
 | 今日總覽 | 今日總覽 |

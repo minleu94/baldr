@@ -10,6 +10,7 @@
 - [目前架構分冊](current/README.md)：依工作區與 application、決策／研究／Portfolio、資料／保存／Runtime 三個主題閱讀穩定契約。
 - [Application Manual](../07_guides/APPLICATION_MANUAL.md)：使用者操作入口、步驟、判讀、安全限制與排錯。
 - [Runtime Observatory 規則](runtime_observatory_rules.md)：Runtime DTO、UI bridge、生命週期及依賴方向細節。
+- [Midnight Analyst UI 設計系統與視覺債務](ui_design_system_midnight_analyst.md)：PySide6 深色主題 token、共用元件規範與現行視覺債務清單（頁面長相地圖見 [UI_AUDIT_MANIFEST](../ui_audit/UI_AUDIT_MANIFEST.md)）。
 - [V2 月營收與研究 Paper 增量整合決策](BALDR_V2_SOURCE_PAPER_INTEGRATION_20261021.md)：新來源身份、用途接受及沿原帳本的人工確認／CAS 邊界；實際完成度以具名 QA 為準。
 
 ## 後端工程任務
@@ -18,7 +19,9 @@
 
 [B01 資料契約與責任交接](B01_BACKEND_CONTRACT_HANDOFF.md) 固定 TPEx 逐列證據與更新狀態的呼叫、資料、相容性與驗收條件，供 B04 和 B03 使用。
 
-## 目標架構
+## 目標架構與歷史重構專題（非現行程式結構）
+
+> 本區 `target_architecture_2026_09_22/` 共包含 216 份文件（含大型任務實作報告如 `R020`、`R026`），屬目標設計與重構證據集合；查詢**目前實作**請回上方「目前架構」，勿將本區混為現行程式。
 
 - [目標領域背景與 Current → Target 導覽](target_system_architecture.md)：描述方向及 target-only 限制，不授權新 package。
 - [FINAL 目標實作設計](target_architecture_2026_09_22/FINAL_TARGET_ARCHITECTURE.md)：package owner、資料流、核心契約與遷移順序的唯一設計權威。

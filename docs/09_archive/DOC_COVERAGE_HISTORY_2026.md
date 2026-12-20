@@ -3405,3 +3405,15 @@ F12 reader attempt 03 的 exact reopen 缺口已加導向後續 durable raw arch
 根目錄保留 `README.md`、`AGENTS.md`、`GEMINI.md`、`AGENT_CONTEXT.md`、`PROJECT_NAVIGATION.md` 與 `PROJECT_INVENTORY.md` 等平台入口及索引。`docs/03_data/README.md`、Archive README、日期化文件目錄及仍引用舊 runbook 的封存頁已同步更新；10/11 governance manifest 與舊狀態矩陣保留其當時路徑／分類快照，不回寫歷史盤點。
 
 本輪沒有執行產品測試；驗證限於搬移前後 SHA-256、引用搜尋、Markdown 目標路徑與 `document_control check`。未提交變更。
+
+
+<a id="coverage-entry-344"></a>
+## 2026-12-20 UI 地圖整合、視覺債務更新與核心文件瘦身
+
+依文件布局與維護效率整理：(1) 補齊 `docs/ui_audit/UI_AUDIT_MANIFEST.md` 之 `19 即時看盤`（`realtime_market_view.py`），標註 7 個本機截圖資料夾定位，更新 2026-12-20 靜態掃描視覺債務至 `docs/01_architecture/ui_design_system_midnight_analyst.md`，並將三份 UI 文件接線至 `AGENT_CONTEXT.md`、`DEVELOPER_NAVIGATION.md`、`DOCUMENTATION_INDEX.md`、`docs/02_features/README.md`、`docs/01_architecture/README.md` 與 `FEATURE_DOCUMENT_MAP.json`（`reading_routes.ui.documents`）。(2) 先逐位元組封存原件至 [`doc_cleanup_20261220/`](doc_cleanup_20261220/README.md)，再瘦身 `PROJECT_SNAPSHOT.md`（157,533→33,183 bytes，保留未提交 2026-12-16 段落與全部關鍵表格／anchor）與 `UI_FEATURES_DOCUMENTATION.md`（229,054→112,723 bytes，保留全部 9 個 `#workspace-*` anchor 與契約正文），並為 `application_and_workspaces.md` 補章節目錄。(3) 在 `docs/00_core/README.md` 收攏 8 份 `< 1 KB` 相容導引、在 `docs/01_architecture/README.md` 與 `target_architecture_2026_09_22/README.md` 標明 216 份目標／歷史重構集合，並在 `DOCUMENTATION_STRUCTURE.md` 補入禁止於權威正文頂部堆疊日期化增量之規則。未刪除任何檔案、未改動程式碼或他人未提交變更。
+
+| 原路徑 | 歸檔路徑 | 原件 bytes / SHA-256 |
+|---|---|---|
+| `docs/00_core/PROJECT_SNAPSHOT.md` | [originals/PROJECT_SNAPSHOT.md](doc_cleanup_20261220/originals/PROJECT_SNAPSHOT.md) | 157,533 / `1734D562875060F216B73BDF5B55F389E71C49AE6BC72923B9C59BECE8358BC9` |
+| `docs/02_features/UI_FEATURES_DOCUMENTATION.md` | [originals/UI_FEATURES_DOCUMENTATION.md](doc_cleanup_20261220/originals/UI_FEATURES_DOCUMENTATION.md) | 229,054 / `936512556DBDE0B73108C8753AE01220DE23620E95682D32175D4A65F2AD6904` |
+| `docs/01_architecture/current/application_and_workspaces.md` | [originals/application_and_workspaces.md](doc_cleanup_20261220/originals/application_and_workspaces.md) | 46,905 / `5A672B881A45786367C0D6E006C560BECE0705CE72A5EA605B24BEA70CC4ABEC` |

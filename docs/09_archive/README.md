@@ -21,6 +21,7 @@
 | 歷史 QA／完成收據 | [封存文件清單](#archive-document-catalog) 及 `qa_2026_06_to_10/`（2026-11-23 封存 169 份無入站引用之 2026-06～10 舊 QA）；仍有待驗收或 Gate 的 QA 從[現行 QA 導覽](../06_qa/README.md)進入。 |
 | 舊 plan/spec 與執行脈絡 | [開發計畫與規格追溯](#archive-plans-and-specs) 及 `superpowers/`（2026-11-23 補封存 147 份無入站引用之舊 plan/spec）；目前明確進行中的 plan 看 [Superpowers README](../superpowers/README.md)。 |
 | 舊提示詞、重建命令與日期化快照 | [Archive 根層直開風險導覽](#2026-10-10-archive-root-direct-open-review)。 |
+| 2026-12-20 核心文件瘦身原件 | [doc_cleanup_20261220](doc_cleanup_20261220/README.md)：`PROJECT_SNAPSHOT.md`、`UI_FEATURES_DOCUMENTATION.md`、`application_and_workspaces.md` 之逐位元組封存原件與 SHA-256。 |
 | 2026-10-15 交付重規劃前的狀態與逐輪紀錄 | [Snapshot 歷史](PROJECT_SNAPSHOT_20261015_BEFORE_DELIVERY_REPLAN.md)；現況與交付順序回 Snapshot／原補完計畫。 |
 | 2026-10-06 文件入口整理前的快照 | [治理入口原文快照](#governance-entry-snapshots)。 |
 | 舊版 Multi-Agent workflow（2026-10-09 前） | [Agent 工作流歷史快照](#2026-10-09-agent-workflow-pre-dev-history)。 |

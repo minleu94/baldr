@@ -19,6 +19,7 @@
 | 你要處理的工作 | 先看 | 再看 |
 |---|---|---|
 | 找某項 UI 功能、服務與資料來源 | [功能文件對照表](../00_core/FEATURE_DOCUMENT_MAP.json) | 對照表列出的功能文件、UI、application service 與來源模組 |
+| 了解或優化某個介面長相、區塊與設計規範 | [UI 頁面地圖](../ui_audit/UI_AUDIT_MANIFEST.md) | [資料視覺化盤點](../ui_audit/DATA_VIZ_WORKFLOW_INVENTORY.md)與[設計系統與視覺債務](./ui_design_system_midnight_analyst.md) |
 | 了解目前架構與資料流 | [系統架構](./system_architecture.md) | 對應 package 與測試；目標設計另看[最終目標架構](./target_architecture_2026_09_22/FINAL_TARGET_ARCHITECTURE.md) |
 | 查目前工作、未解風險或產品界線 | [專案快照](../00_core/PROJECT_SNAPSHOT.md) | 依問題轉到 scoped authority 或具名 QA |
 | 修改使用者可操作流程 | [完整操作手冊](../07_guides/APPLICATION_MANUAL.md) | [指南章節地圖](../07_guides/README.md)與對應功能文件 |

@@ -2278,7 +2278,7 @@
         "ui_qt/widgets/left_navigation.py",
         "ui_qt/widgets/global_search_bar.py",
         "ui_qt/widgets/workspace_subnav.py",
-      "ui_qt/widgets/theme_widgets.py",
+        "ui_qt/widgets/theme_widgets.py",
         "app_module/application_bootstrap.py",
         "app_module/packaging_provenance.py",
         "packaging/build_windows.py",
@@ -2293,7 +2293,7 @@
         "tests/test_product_preferences.py",
         "tests/test_stock_search_directory.py",
         "tests/test_ui_qt_v2_shell_widgets.py",
-      "tests/test_ui_qt_theme_widgets.py",
+        "tests/test_ui_qt_theme_widgets.py",
         "tests/test_ui_qt_global_search_origin_return.py",
         "tests/test_ui_qt_decision_desk_main_integration.py",
         "tests/test_packaging_kernel_provenance.py",
@@ -2436,6 +2436,18 @@
         {
           "path": "docs/01_architecture/current/application_and_workspaces.md",
           "section": "工作區責任"
+        },
+        {
+          "path": "docs/ui_audit/UI_AUDIT_MANIFEST.md",
+          "section": "1. 全域資訊架構"
+        },
+        {
+          "path": "docs/ui_audit/DATA_VIZ_WORKFLOW_INVENTORY.md",
+          "section": "1. 全專案資料資產 vs. 畫面呈現對照矩陣"
+        },
+        {
+          "path": "docs/01_architecture/ui_design_system_midnight_analyst.md",
+          "section": "9. 全 UI 遷移狀態"
         }
       ],
       "code": [

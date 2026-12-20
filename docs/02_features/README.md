@@ -6,7 +6,8 @@
 
 ## 依工作區查找 UI 契約
 
-[UI 功能文件](UI_FEATURES_DOCUMENTATION.md)先按目前九個工作區列出互動契約、搜尋詞與手冊入口；操作步驟與安全限制以手冊為準，模組責任見[目前架構分冊](../01_architecture/current/README.md)，目前狀態與 QA 範圍分別見 [PROJECT_SNAPSHOT](../00_core/PROJECT_SNAPSHOT.md) 與[產品 UX QA 索引](../06_qa/PRODUCT_UX_QA_INDEX.md)。
+- **要看介面長什麼樣、區塊配置與視覺債務**：先看 [UI 頁面地圖（UI Audit Manifest）](../ui_audit/UI_AUDIT_MANIFEST.md)、[資料視覺化盤點](../ui_audit/DATA_VIZ_WORKFLOW_INVENTORY.md) 與 [Midnight Analyst 設計系統](../01_architecture/ui_design_system_midnight_analyst.md)。
+- **要查互動契約**：[UI 功能文件](UI_FEATURES_DOCUMENTATION.md)先按目前九個工作區列出互動契約、搜尋詞與手冊入口；操作步驟與安全限制以手冊為準，模組責任見[目前架構分冊](../01_architecture/current/README.md)，目前狀態與 QA 範圍分別見 [PROJECT_SNAPSHOT](../00_core/PROJECT_SNAPSHOT.md) 與[產品 UX QA 索引](../06_qa/PRODUCT_UX_QA_INDEX.md)。
 
 | 工作區 | UI 契約 |
 |---|---|

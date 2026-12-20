@@ -112,6 +112,7 @@ def test_watchlist_section_labels_and_full_list_batch_scope(monkeypatch, tmp_pat
     _app()
     monkeypatch.setattr("ui_qt.views.watchlist_view.UniverseService", lambda _config: MagicMock())
     monkeypatch.setattr(QMessageBox, "information", lambda *args: QMessageBox.Ok)
+    monkeypatch.setattr(QMessageBox, "question", lambda *args: QMessageBox.Yes)
     snapshot = WatchlistReviewSnapshot(
         status="loaded", revision=1,
         rows=(replace(_review_snapshot_row(0, "2330", "", "pending", "a"), source="manual"),
@@ -189,6 +190,15 @@ def test_watchlist_desktop_layout_keeps_both_universe_lists_visible(monkeypatch,
     assert view.findChild(QGroupBox, "watchlistOpsGroup").parent() is candidate_panel
     distribution_group = view.findChild(QGroupBox, "watchlistReviewDistribution")
     assert distribution_group is not None
+    assert "點選狀態篩選" in view.review_distribution_filter_hint.text()
+    assert view.clear_review_filter_btn.isHidden()
+    view._set_candidate_review_filter("pending")
+    assert "目前篩選：待查看" in view.review_distribution_filter_hint.text()
+    assert not view.clear_review_filter_btn.isHidden()
+    assert view.clear_review_filter_btn.isEnabled()
+    view.clear_review_filter_btn.click()
+    assert "點選狀態篩選" in view.review_distribution_filter_hint.text()
+    assert view.clear_review_filter_btn.isHidden()
     candidate_layout = candidate_panel.layout()
     assert candidate_layout.indexOf(view.candidate_search_summary) < candidate_layout.indexOf(
         view.candidate_status_layout

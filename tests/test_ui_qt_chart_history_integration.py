@@ -179,10 +179,15 @@ def test_expanded_chart_displays_same_data_and_closes_on_context_change(tmp_path
     view._chart_history_request_id = view._request_id
     view.resize(1280, 800)
     view.show()
-    # The interactive renderer starts only when its price tab is visible.
     view.tabs.setCurrentIndex(1)
-    view._render_price(report)
-    _wait(lambda: view._chart_widget is not None and "已載入" in view._chart_widget.status_label.text())
+    original = view._chart_widget
+    assert isinstance(original, report_module.StockPriceChartWidget)
+    assert original._points
+    view.tabs.setCurrentIndex(3)
+    view.tabs.setCurrentIndex(1)
+    application.processEvents()
+    assert view._chart_widget is original
+    assert not view.findChildren(report_module.LightweightStockChartWidget)
     button = view.findChild(QPushButton, "stockResearchExpandInteractiveChart")
     assert button is not None
     observed = []

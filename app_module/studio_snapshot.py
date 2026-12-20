@@ -28,15 +28,18 @@ def change(a: Any, b: Any) -> float | None:
 
 
 def history(db: sqlite3.Connection, code: str, day: str) -> list[Row]:
-    sql = ("SELECT 日期,收盤指數,NULL,NULL,NULL,NULL FROM market_indices "
+    columns = {row[1] for row in db.execute("PRAGMA table_info(market_indices)")} if code == "TAIEX" else set()
+    index_prices = "開盤價,最高價,最低價" if {"開盤價", "最高價", "最低價"} <= columns else "NULL,NULL,NULL"
+    index_volume = "成交量" if "成交量" in columns else "NULL"
+    sql = (f"SELECT 日期,收盤指數,{index_prices},{index_volume} FROM market_indices "
            "WHERE 指數名稱=? AND 日期<=?" if code == "TAIEX" else
            "SELECT 日期,收盤價,開盤價,最高價,最低價,成交股數 FROM daily_prices "
            "WHERE 證券代號=? AND 日期<=?")
     result = []
     for d, p, o, h, low, vol in db.execute(sql + " ORDER BY 日期 DESC LIMIT 250", (code, day)):
         if re.fullmatch(r"[0-9]{8}", str(d)) and (number(p) or 0) > 0:
-            result.append(dict(d=f"{str(d)[4:6]}/{str(d)[6:]}", c=number(p), o=number(o),
-                               h=number(h), l=number(low), vol=change_volume(vol)))
+            result.append(dict(d=f"{str(d)[4:6]}/{str(d)[6:]}", day=str(d), c=number(p), o=number(o),
+                               h=number(h), l=number(low), vol=change_volume(vol), raw_volume=number(vol)))
     return result[::-1]
 
 

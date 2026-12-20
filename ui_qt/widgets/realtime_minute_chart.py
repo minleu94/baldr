@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import math
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 
@@ -13,6 +14,7 @@ from PySide6.QtWidgets import QButtonGroup, QHBoxLayout, QLabel, QPushButton, QV
 
 from app_module.realtime_market import MinuteCandle, aggregate_candles
 from ui_qt.theme import MIDNIGHT_ANALYST
+from ui_qt.widgets.overview_minutes import MinutePlot, TAIPEI, sessions
 from ui_qt.widgets.lightweight_stock_chart import (
     HAS_QTWEBENGINE, QWebEnginePage, QWebEngineProfile, QWebEngineView,
     _LocalOnlyRequestInterceptor,
@@ -128,11 +130,20 @@ class RealtimeMinuteChart(QWidget):
         layout.addWidget(self._placeholder, 1)
 
         self.web_view = None
+        self._native_plot: MinutePlot | None = None
         if not HAS_QTWEBENGINE or not _HTML.is_file():
             self._failed = True
             self.status.setText("互動圖表無法使用，報價仍可查看。")
             self._placeholder.setText(self.status.text())
             return
+
+    def use_native_plot(self) -> None:
+        self._native_plot = MinutePlot()
+        self._native_plot.hide()
+        self._layout.addWidget(self._native_plot, 1)
+        self._failed = False
+        self._refresh_status()
+        self._send()
 
     def _ensure_web_view(self) -> None:
         """首次實際顯示時才建立 QWebEngineView，避免隱藏分頁預先佔用渲染行程。"""
@@ -267,6 +278,13 @@ class RealtimeMinuteChart(QWidget):
 
     def _send(self) -> None:
         if self._shutdown_started or self._failed:
+            return
+        if self._native_plot is not None:
+            days = sessions((), aggregate_candles(self._rows, self._interval), datetime.now(TAIPEI), 1)
+            self._native_plot.display(days, None, False, candles=self._chart_type == "candlestick")
+            self._native_plot.setVisible(bool(days))
+            self._placeholder.setText(self._message or "等待當日分鐘 K 線。")
+            self._placeholder.setVisible(not days)
             return
         if not self.isVisible():
             self._dirty = True

@@ -7,6 +7,7 @@ import os
 from pathlib import Path
 import runpy
 import sys
+from time import perf_counter
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
@@ -43,6 +44,7 @@ def configure_portable() -> tuple[Path, bool]:
 
 
 def main() -> int:
+    started = perf_counter()
     # 必須早於 Qt/scipy 匯入，保留 Windows frozen spawn 分流。
     multiprocessing.freeze_support()
     root = Path(getattr(sys, "_MEIPASS", Path(__file__).parent)).resolve()
@@ -91,6 +93,7 @@ def main() -> int:
     app = existing_app if isinstance(existing_app, QApplication) else QApplication(sys.argv)
     app.setWindowIcon(QIcon(str(settings.resource_root / "ui_qt" / "app_icon.png")))
     startup = StartupController(app, settings.resource_root / "ui_qt")
+    print(f"[啟動耗時] launcher 設定、Qt 匯入與啟動畫面 {perf_counter() - started:.3f} 秒", flush=True)
     try:
         startup.preload()
         from ui_qt import main as qt_main

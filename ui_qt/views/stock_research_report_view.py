@@ -1362,6 +1362,10 @@ class StockResearchReportView(QWidget):
         self._loaded_request_context: ResearchStockContextDTO | None = None
         self._saved_decision_context: ResearchStockContextDTO | None = None
         self._rendered_report_tabs: set[str] = set()
+        self._page_warmup = QTimer(self)
+        self._page_warmup.setSingleShot(True)
+        self._page_warmup.setInterval(300)
+        self._page_warmup.timeout.connect(self._prepare_next_report_tab)
         self._chart_render_serial = 0
         self._chart_marker_candidates: tuple[StockChartMarkerDTO, ...] = ()
         self._chart_marker_identities: tuple[StockChartMarkerIdentityDTO, ...] = ()
@@ -1382,8 +1386,6 @@ class StockResearchReportView(QWidget):
         self._general_report_cache_max_entries = 8
         self._general_report_cache_ttl_seconds = 180.0
         self._selected_price_window = "6M"
-        self._chart_interactive_failed_request_id: int | None = None
-        self._chart_interactive_error = ""
         self._summary_question_full_text: dict[str, str] = {}
         self._responsive_summary_timer = QTimer(self)
         self._responsive_summary_timer.setSingleShot(True)
@@ -2460,7 +2462,7 @@ class StockResearchReportView(QWidget):
     def _build_summary_shell(self) -> None:
         layout = self._page_layouts["summary"]
         self._remove_all_content(layout)
-        self.summary_focus = V5ResearchSummary("研究結論與下一步")
+        self.summary_focus = V5ResearchSummary("研究結論與下一步", compact=False)
         self.summary_focus.setAccessibleName("個股研究日常摘要")
         self.summary_focus.setToolTip(
             "摘要只整理報告 DTO 已提供的證據；完整來源、代碼與歷史請開啟進階內容。"
@@ -2509,10 +2511,10 @@ class StockResearchReportView(QWidget):
             self.summary_focus.reasons_label, self.summary_focus.next_step_label,
         ):
             summary_layout.removeWidget(label)
-        self.summary_question_group = QGroupBox("一句結論・一項主要反證・最關鍵缺件與證據")
+        self.summary_question_group = QGroupBox("五問摘要")
         self.summary_question_group.setObjectName("stockResearchFiveQuestionEvidence")
         self.summary_question_group.setStyleSheet(
-            "QGroupBox#stockResearchFiveQuestionEvidence { background: transparent; border: none; margin-top: 2px; padding: 8px 0 0 0; }"
+            "QGroupBox#stockResearchFiveQuestionEvidence { background: transparent; border: none; margin-top: 16px; }"
             f"QGroupBox#stockResearchFiveQuestionEvidence::title {{ left: 0px; padding: 0 4px 0 0; background: transparent; color: {MIDNIGHT_ANALYST.text_secondary}; }}"
         )
         question_grid = QGridLayout(self.summary_question_group)
@@ -2968,22 +2970,34 @@ class StockResearchReportView(QWidget):
         if self.source_broker_button.isEnabled() and self.context is not None:
             self.sourceBrokerRequested.emit(self.context)
 
+    def loaded_report_identity(self) -> tuple[str, ResearchStockContextDTO | None] | None:
+        """供畫面狀態使用，沿用已載入報告的身份驗證。"""
+        if self._closing:
+            return None
+        if self._saved_projection_snapshot is not None:
+            snapshot = self._saved_projection_snapshot
+            return snapshot.stock_code, snapshot.context
+        report = self._loaded_report
+        if (
+            self._completed_report_request_id != self._request_id
+            or report is None
+            or report.stock_code != self._active_code
+            or self._loaded_context_identity != self._context_identity(self.context, self._active_code)
+        ):
+            return None
+        return report.stock_code, self.context
+
     def get_loaded_report_snapshot(self) -> StockResearchReportProjectionSnapshot | None:
         """只擷取本次已完成且與可見股票／來源一致的報告。"""
+        if self.loaded_report_identity() is None:
+            return None
         if self._saved_projection_snapshot is not None:
             snapshot = self._saved_projection_snapshot
             return read_stock_research_report_projection_snapshot(
                 snapshot.canonical_json, expected_identity_sha256=snapshot.identity_sha256,
             )
         report = self._loaded_report
-        if (
-            self._closing
-            or self._completed_report_request_id != self._request_id
-            or report is None
-            or report.stock_code != self._active_code
-            or self._loaded_context_identity != self._context_identity(self.context, self._active_code)
-        ):
-            return None
+        assert report is not None
         return create_stock_research_report_projection_snapshot(report, self.context)
 
     def show_saved_report_snapshot(self, snapshot: StockResearchReportProjectionSnapshot) -> None:
@@ -3596,8 +3610,6 @@ class StockResearchReportView(QWidget):
         self._chart_history_projection = None
         self._chart_history_request_id = None
         self._chart_history_error = ""
-        self._chart_interactive_failed_request_id = None
-        self._chart_interactive_error = ""
 
     def request_close(self) -> bool:
         """取消目前 worker；回傳 True 表示現在可安全關閉。"""
@@ -4446,6 +4458,7 @@ class StockResearchReportView(QWidget):
         if lens is not None and lens.isVisible() and lens.code == report.stock_code:
             lens.replot()
         self._render_report_tab(self.tabs.currentIndex())
+        self._page_warmup.start()
         self._set_navigation_state()
         self._sync_stock_search_controls()
 
@@ -5172,6 +5185,21 @@ class StockResearchReportView(QWidget):
 
         self._sync_section_selector(index)
         self._render_report_tab(index)
+        self._page_warmup.start()
+
+    def _prepare_next_report_tab(self) -> None:
+        if self._closing or self._loaded_report is None or not self.isVisible():
+            return
+        for index, key in ((1, "price"), (3, "flows"), (2, "fundamental"),
+                           (4, "position"), (5, "decision")):
+            if key not in self._rendered_report_tabs:
+                self._render_report_tab(index)
+                self._page_warmup.start()
+                break
+
+    def showEvent(self, event: Any) -> None:  # noqa: N802
+        super().showEvent(event)
+        self._page_warmup.start()
 
     def _render_report_tab(self, index: int) -> None:
         report = self._loaded_report
@@ -5501,7 +5529,6 @@ class StockResearchReportView(QWidget):
         self, layout: QVBoxLayout, chart: LightweightStockChartWidget,
         payload: StockChartPayloadDTO,
         *, is_current: Callable[[], bool] | None = None,
-        on_expand: Callable[[], None] | None = None,
     ) -> None:
         """依已載入日期切換區間；滑鼠縮放／平移不需重新讀取資料。"""
         dates = tuple(point.data_date for point in payload.price_points)
@@ -5581,19 +5608,13 @@ class StockResearchReportView(QWidget):
             button.clicked.connect(lambda checked=False, value=months: show_months(value))
             row.addWidget(button)
         row.addStretch(1)
-        if on_expand is not None:
-            expand = QPushButton("放大圖表")
-            expand.setObjectName("stockResearchExpandInteractiveChart")
-            expand.setToolTip("在獨立視窗放大這次已載入的圖表，不重新查詢資料。")
-            expand.clicked.connect(lambda checked=False: on_expand())
-            row.addWidget(expand)
         layout.addLayout(row)
         chart.visibleDateRangeChanged.connect(sync_range_buttons)
         chart.chartReady.connect(lambda: show_months(6))
 
     def _open_interactive_chart_window(
         self, report: StockResearchReportDTO, payload: StockChartPayloadDTO,
-        original_chart: LightweightStockChartWidget,
+        original_chart: StockPriceChartWidget | LightweightStockChartWidget,
         indicator_points: Sequence[StockPricePointDTO], *, extended: bool,
         reference_gap_dates: Sequence[str] = (), comparison_notice: str = "",
     ) -> None:
@@ -5857,158 +5878,104 @@ class StockResearchReportView(QWidget):
                     extension_identity=extension.source_identity_sha256 if extension else "",
                 ),
             )
-            use_interactive = (
-                QGuiApplication.platformName().lower() not in {"offscreen", "minimal"}
-                and self._chart_interactive_failed_request_id != self._request_id
-            )
-            if use_interactive:
-                interactive: LightweightStockChartWidget | None = None
-                try:
-                    interactive = LightweightStockChartWidget()
-                    if not interactive.is_available:
-                        raise RuntimeError("本機互動圖表元件或離線資產缺少")
-                    chart = interactive
+            native = StockPriceChartWidget(parent=self.tabs.widget(1), show_indicators=True)
+            chart = native
+            full_points = extension.indicator_source_points if extension else payload.price_points
+            native.set_indicator_source_points(full_points)
+            native.setFixedHeight(520)
 
-                    def interactive_failed(reason: str, current=interactive) -> None:
-                        if (
-                            self._closing or self._chart_widget is not current
-                            or self._loaded_report is not report
-                        ):
-                            return
-                        self._chart_interactive_failed_request_id = self._request_id
-                        self._chart_interactive_error = reason
-                        self._render_price(report)
+            # 時間窗切換 (3M | 6M | 1Y | 3Y | ALL) + 副圖切換 (成交量 | RSI(14) | MACD | 布林通道寬度)
+            ctrl_bar = QWidget()
+            ctrl_row = QHBoxLayout(ctrl_bar)
+            ctrl_row.setContentsMargins(0, 0, 0, 0)
+            ctrl_row.setSpacing(6)
+            win_group = QButtonGroup(ctrl_bar)
+            win_group.setExclusive(True)
+            win_info = QLabel("", ctrl_bar)
+            win_info.setObjectName("stockResearchPriceWindowInfo")
+            win_info.setStyleSheet(f"color: {MIDNIGHT_ANALYST.text_secondary}; font-size: 9pt;")
 
-                    interactive.chartFailed.connect(interactive_failed)
-                    interactive.set_data(
-                        payload,
-                        indicator_source_points=(
-                            extension.indicator_source_points if extension else payload.price_points
-                        ),
-                        reference_gap_dates=gap_dates,
-                    )
-                    if interactive.failure_reason:
-                        raise RuntimeError(interactive.failure_reason)
-                    interactive.setMinimumHeight(600)
-                except Exception as exc:
-                    if interactive is not None:
-                        interactive.deleteLater()
-                    chart = None
-                    use_interactive = False
-                    self._chart_interactive_failed_request_id = self._request_id
-                    self._chart_interactive_error = str(exc) or "interactive_chart_unavailable"
-            if not use_interactive:
-                native = StockPriceChartWidget(show_indicators=True)
-                chart = native
-                full_points = extension.indicator_source_points if extension else payload.price_points
-                native.set_indicator_source_points(full_points)
-                initial_slice = _slice_points_for_window(payload.price_points, "6M")
-                display_pts, is_weekly = _aggregate_weekly_price_points(initial_slice)
-                native.set_points(display_pts)
-                native.set_weekly_aggregated(is_weekly)
+            def _set_price_window(win_key: str, _nat=native, _pts=payload.price_points, _tech=payload.technical_lines, _mk=payload.verified_markers, _lbl=win_info, _rep=report, _cut=cutoff_date, _ext=extension) -> None:
+                self._selected_price_window = win_key
+                if win_key in {"1Y", "3Y", "ALL"} and _ext is None:
+                    self._start_chart_history_read(_rep, _cut)
+                sliced = _slice_points_for_window(_pts, win_key)
+                disp, weekly = _aggregate_weekly_price_points(sliced)
+                _nat.set_points(disp)
+                _nat.set_weekly_aggregated(weekly)
+                _nat.set_technical_lines(_tech)
+                _nat.set_markers(_mk)
+                freq = "週線彙總" if weekly else "日線"
+                if disp:
+                    _lbl.setText(f"{disp[0].data_date} ～ {disp[-1].data_date}（{len(disp)} 根{freq}）")
+
+            initial_win = self._selected_price_window if self._selected_price_window in {"3M", "6M", "1Y", "3Y", "ALL"} else "6M"
+            for win_key in ("3M", "6M", "1Y", "3Y", "ALL"):
+                wb = QPushButton(win_key, ctrl_bar)
+                wb.setObjectName(f"stockResearchPriceWindow_{win_key}")
+                wb.setCheckable(True)
+                wb.setFixedHeight(24)
+                wb.setChecked(win_key == initial_win)
+                wb.setStyleSheet(
+                    f"QPushButton {{ padding: 1px 9px; font-size: 9pt; border-radius: 10px; "
+                    f"color: {MIDNIGHT_ANALYST.text_secondary}; background: {MIDNIGHT_ANALYST.surface_2}; }}"
+                    f"QPushButton:checked {{ color: {MIDNIGHT_ANALYST.text_primary}; "
+                    f"background: {MIDNIGHT_ANALYST.accent}; font-weight: 700; }}"
+                )
+                wb.clicked.connect(lambda _c=False, k=win_key: _set_price_window(k))
+                win_group.addButton(wb)
+                ctrl_row.addWidget(wb)
+            ctrl_row.addWidget(win_info)
+            ctrl_row.addStretch(1)
+
+            sub_group = QButtonGroup(ctrl_bar)
+            sub_group.setExclusive(True)
+            for sub_key, sub_label in (("volume", "成交量"), ("rsi", "RSI(14)"), ("macd", "MACD"), ("bb_width", "布林通道寬度")):
+                sb = QPushButton(sub_label, ctrl_bar)
+                sb.setObjectName(f"stockResearchSubchart_{sub_key}")
+                sb.setCheckable(True)
+                sb.setFixedHeight(24)
+                sb.setChecked(sub_key == "rsi")
+                sb.setStyleSheet(
+                    f"QPushButton {{ padding: 1px 9px; font-size: 9pt; border-radius: 10px; "
+                    f"color: {MIDNIGHT_ANALYST.text_secondary}; background: {MIDNIGHT_ANALYST.surface_2}; }}"
+                    f"QPushButton:checked {{ color: {MIDNIGHT_ANALYST.text_primary}; "
+                    f"background: {MIDNIGHT_ANALYST.surface_3}; border: 1px solid {MIDNIGHT_ANALYST.accent}; font-weight: 700; }}"
+                )
+                sb.clicked.connect(lambda _c=False, k=sub_key, _nat=native: _nat.set_subchart_mode(k))
+                sub_group.addButton(sb)
+                ctrl_row.addWidget(sb)
+            native.set_subchart_mode("rsi")
+            # 同一份報告重新載入時保留縮放範圍。
+            if self._chart_viewport.range.is_full or not self._chart_viewport.range.count:
+                _set_price_window(initial_win)
+            else:
+                initial_points = self._chart_viewport.slice_points(payload.price_points)
+                native.set_points(initial_points)
+                native.set_weekly_aggregated(False)
                 native.set_technical_lines(payload.technical_lines)
                 native.set_markers(payload.verified_markers)
-                native.setFixedHeight(520)
+                win_info.setText(f"{initial_points[0].data_date} ～ {initial_points[-1].data_date}（{len(initial_points)} 根日線）")
+            layout.addWidget(ctrl_bar)
 
-                # 時間窗切換 (3M | 6M | 1Y | 3Y | ALL) + 副圖切換 (成交量 | RSI(14) | MACD | 布林通道寬度)
-                ctrl_bar = QWidget()
-                ctrl_row = QHBoxLayout(ctrl_bar)
-                ctrl_row.setContentsMargins(0, 0, 0, 0)
-                ctrl_row.setSpacing(6)
-                win_group = QButtonGroup(ctrl_bar)
-                win_group.setExclusive(True)
-                win_info = QLabel("", ctrl_bar)
-                win_info.setObjectName("stockResearchPriceWindowInfo")
-                win_info.setStyleSheet(f"color: {MIDNIGHT_ANALYST.text_secondary}; font-size: 9pt;")
-
-                def _set_price_window(win_key: str, _nat=native, _pts=payload.price_points, _tech=payload.technical_lines, _mk=payload.verified_markers, _lbl=win_info, _rep=report, _cut=cutoff_date, _ext=extension) -> None:
-                    self._selected_price_window = win_key
-                    if win_key in {"1Y", "3Y", "ALL"} and _ext is None:
-                        self._start_chart_history_read(_rep, _cut)
-                    sliced = _slice_points_for_window(_pts, win_key)
-                    disp, weekly = _aggregate_weekly_price_points(sliced)
-                    _nat.set_points(disp)
-                    _nat.set_weekly_aggregated(weekly)
-                    _nat.set_technical_lines(_tech)
-                    _nat.set_markers(_mk)
-                    freq = "週線彙總" if weekly else "日線"
-                    if disp:
-                        _lbl.setText(f"{disp[0].data_date} ～ {disp[-1].data_date}（{len(disp)} 根{freq}）")
-
-                initial_win = self._selected_price_window if self._selected_price_window in {"3M", "6M", "1Y", "3Y", "ALL"} else "6M"
-                for win_key in ("3M", "6M", "1Y", "3Y", "ALL"):
-                    wb = QPushButton(win_key, ctrl_bar)
-                    wb.setObjectName(f"stockResearchPriceWindow_{win_key}")
-                    wb.setCheckable(True)
-                    wb.setFixedHeight(24)
-                    wb.setChecked(win_key == initial_win)
-                    wb.setStyleSheet(
-                        f"QPushButton {{ padding: 1px 9px; font-size: 9pt; border-radius: 10px; "
-                        f"color: {MIDNIGHT_ANALYST.text_secondary}; background: {MIDNIGHT_ANALYST.surface_2}; }}"
-                        f"QPushButton:checked {{ color: {MIDNIGHT_ANALYST.text_primary}; "
-                        f"background: {MIDNIGHT_ANALYST.accent}; font-weight: 700; }}"
-                    )
-                    wb.clicked.connect(lambda _c=False, k=win_key: _set_price_window(k))
-                    win_group.addButton(wb)
-                    ctrl_row.addWidget(wb)
-                ctrl_row.addWidget(win_info)
-                ctrl_row.addStretch(1)
-
-                sub_group = QButtonGroup(ctrl_bar)
-                sub_group.setExclusive(True)
-                for sub_key, sub_label in (("volume", "成交量"), ("rsi", "RSI(14)"), ("macd", "MACD"), ("bb_width", "布林通道寬度")):
-                    sb = QPushButton(sub_label, ctrl_bar)
-                    sb.setObjectName(f"stockResearchSubchart_{sub_key}")
-                    sb.setCheckable(True)
-                    sb.setFixedHeight(24)
-                    sb.setChecked(sub_key == "rsi")
-                    sb.setStyleSheet(
-                        f"QPushButton {{ padding: 1px 9px; font-size: 9pt; border-radius: 10px; "
-                        f"color: {MIDNIGHT_ANALYST.text_secondary}; background: {MIDNIGHT_ANALYST.surface_2}; }}"
-                        f"QPushButton:checked {{ color: {MIDNIGHT_ANALYST.text_primary}; "
-                        f"background: {MIDNIGHT_ANALYST.surface_3}; border: 1px solid {MIDNIGHT_ANALYST.accent}; font-weight: 700; }}"
-                    )
-                    sb.clicked.connect(lambda _c=False, k=sub_key, _nat=native: _nat.set_subchart_mode(k))
-                    sub_group.addButton(sb)
-                    ctrl_row.addWidget(sb)
-                native.set_subchart_mode("rsi")
-                # A reload of the same report retains the user's zoom and pan.
-                if self._chart_viewport.range.is_full or not self._chart_viewport.range.count:
-                    _set_price_window(initial_win)
-                else:
-                    initial_points = self._chart_viewport.slice_points(payload.price_points)
-                    native.set_points(initial_points)
-                    native.set_weekly_aggregated(False)
-                    native.set_technical_lines(payload.technical_lines)
-                    native.set_markers(payload.verified_markers)
-                    win_info.setText(f"{initial_points[0].data_date} ～ {initial_points[-1].data_date}（{len(initial_points)} 根日線）")
-                layout.addWidget(ctrl_bar)
-
-                if gap_dates:
-                    layout.addWidget(self._wrapped_label(
-                        "原生替代圖無法標示上述缺口；請依日期清單核對。"
-                    ))
-                if self._chart_interactive_error:
-                    fallback_notice = self._wrapped_label(
-                        "互動圖表無法載入，已改用原生圖表；價格明細與來源保持可查。"
-                    )
-                    fallback_notice.setObjectName("stockResearchInteractiveChartFallback")
-                    fallback_notice.setToolTip(self._chart_interactive_error)
-                    layout.addWidget(fallback_notice)
-            assert chart is not None
+            if gap_dates:
+                layout.addWidget(self._wrapped_label(
+                    "原生替代圖無法標示上述缺口；請依日期清單核對。"
+                ))
             chart.dateSelected.connect(lambda day, current=chart: self._sync_chart_date_to_tables(current, day))
             self._chart_widget = chart
-            if isinstance(chart, LightweightStockChartWidget):
-                self._add_interactive_chart_controls(
-                    layout, chart, payload,
-                    on_expand=lambda current=chart, points=(
-                        extension.indicator_source_points if extension else payload.price_points
-                    ), is_extended=extension is not None, gaps=gap_dates,
-                    notice=comparison_text: self._open_interactive_chart_window(
-                        report, payload, current, points, extended=is_extended,
-                        reference_gap_dates=gaps, comparison_notice=notice,
-                    ),
+            if QGuiApplication.platformName().lower() not in {"offscreen", "minimal"}:
+                expand = QPushButton("放大互動圖表")
+                expand.setObjectName("stockResearchExpandInteractiveChart")
+                expand.clicked.connect(
+                    lambda _checked=False, current=chart: self._open_interactive_chart_window(
+                        report, payload, current,
+                        extension.indicator_source_points if extension else payload.price_points,
+                        extended=extension is not None, reference_gap_dates=gap_dates,
+                        comparison_notice=comparison_text,
+                    )
                 )
+                layout.addWidget(expand, 0, Qt.AlignmentFlag.AlignRight)
             layout.addWidget(chart)
             if isinstance(chart, StockPriceChartWidget):
                 self._add_chart_viewport_controls(layout, chart, payload)
@@ -8138,7 +8105,10 @@ class StockResearchReportView(QWidget):
                 table.setItemDelegateForColumn(col, num_delegate)
         table.verticalHeader().setMinimumSectionSize(28)
         table.setAccessibleDescription("可使用鍵盤方向鍵選取；完整欄位文字可由 tooltip 讀取。")
-        table.resizeColumnsToContents()
+        if not compact_columns and not balanced_columns:
+            # 欄寬採樣只影響初始排版，完整資料仍可捲動、調欄寬或用提示讀取。
+            table.horizontalHeader().setResizeContentsPrecision(32)
+            table.resizeColumnsToContents()
         if compact_columns:
             header = table.horizontalHeader()
             for column in range(len(columns)):

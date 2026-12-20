@@ -5,6 +5,7 @@ from __future__ import annotations
 from ui_qt.research_display import research_saved_time
 
 from datetime import datetime
+from pathlib import Path
 from typing import Any, Callable, Protocol
 
 from PySide6.QtCore import QModelIndex, QRect, QSignalBlocker, QTimer, Qt, Signal, Slot
@@ -177,6 +178,7 @@ class ResearchTimelineView(QWidget):
         parent: QWidget | None = None,
         *,
         auto_refresh: bool = True,
+        db_path: Path | None = None,
     ) -> None:
         super().__init__(parent)
         self.timeline_service = timeline_service
@@ -193,6 +195,7 @@ class ResearchTimelineView(QWidget):
         self._full_history_limited = False
         self._pending_search_query = ""
         self._timeline_layout_mode: tuple[bool, bool, bool, bool] | None = None
+        self._db_path = db_path
         self._setup_ui(journey_service)
         if auto_refresh:
             self.refresh()
@@ -275,7 +278,7 @@ class ResearchTimelineView(QWidget):
         self.status_label.setWordWrap(True)
         root.addWidget(self.status_label)
 
-        self.outcomes_stats_panel = OutcomesStatsPanel(self)
+        self.outcomes_stats_panel = OutcomesStatsPanel(self, db_path=self._db_path)
         root.addWidget(self.outcomes_stats_panel)
 
         self.splitter = QSplitter(Qt.Horizontal, self)

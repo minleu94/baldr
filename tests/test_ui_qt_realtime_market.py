@@ -79,6 +79,48 @@ class _Chart(QWidget):
         self.candles = candles
 
 
+def test_watchlist_header_controls_follow_available_width(monkeypatch) -> None:
+    from PySide6.QtWidgets import QBoxLayout
+
+    app = QApplication.instance() or QApplication([])
+    monkeypatch.setattr("ui_qt.widgets.realtime_minute_chart.RealtimeMinuteChart", _Chart)
+    view = RealtimeMarketView(None, market_service=_Market(), index_service=_IndexRef())
+    view.resize(1200, 800)
+    view.show()
+    app.processEvents()
+    assert view._header_layout.direction() == QBoxLayout.Direction.LeftToRight
+    assert view.symbol_edit.geometry().top() < view._page_header.geometry().bottom()
+    assert view.symbol_edit.geometry().right() < view.open_button.geometry().left()
+    view.resize(900, 800)
+    app.processEvents()
+    assert view._header_layout.direction() == QBoxLayout.Direction.TopToBottom
+    assert view.symbol_edit.geometry().top() >= view._page_header.geometry().bottom()
+    view.close()
+
+
+def test_watchlist_detail_buttons_expand_switch_and_collapse(monkeypatch) -> None:
+    app = QApplication.instance() or QApplication([])
+    monkeypatch.setattr("ui_qt.widgets.realtime_minute_chart.RealtimeMinuteChart", _Chart)
+    view = RealtimeMarketView(None, market_service=_Market(), index_service=_IndexRef())
+    view.resize(1200, 800)
+    view.show()
+    app.processEvents()
+    assert view.detail_side.isHidden()
+    initial_width = view.table.width()
+    for index, button in enumerate(view.detail_buttons):
+        button.click()
+        app.processEvents()
+        assert not view.detail_side.isHidden()
+        assert view.quote_details.currentIndex() == index
+        assert button.isChecked()
+    view.detail_buttons[2].click()
+    app.processEvents()
+    assert view.detail_side.isHidden()
+    assert not any(button.isChecked() for button in view.detail_buttons)
+    assert view.table.width() >= initial_width
+    view.close()
+
+
 def test_watchlist_focus_and_stock_view_share_one_service(monkeypatch) -> None:
     app = QApplication.instance() or QApplication([])
     monkeypatch.setattr("ui_qt.widgets.realtime_minute_chart.RealtimeMinuteChart", _Chart)
@@ -500,6 +542,15 @@ def test_live_filter_and_delta_update_do_not_change_subscriptions(monkeypatch) -
     assert view.timer.interval() == 125
     view.row_filter.setCurrentIndex(2)
     assert [view.table.isRowHidden(i) for i in range(3)] == [True, False, True]
+    assert "顯示 1／3 檔；統計為整組" in view.row_hint.text()
+    assert view.filter_scope_label.isHidden()
+    view.row_filter.setCurrentIndex(4)
+    assert "顯示 0／3 檔；統計為整組" in view.row_hint.text()
+    assert not view.filter_scope_label.isHidden()
+    assert "試撮" in view.filter_scope_label.text()
+    assert "統計仍涵蓋整組" in view.filter_scope_label.text()
+    view.row_filter.setCurrentIndex(2)
+    assert view.filter_scope_label.isHidden()
     assert not view.remove_watch_button.isEnabled()
     assert market.calls == calls
     probe = Mock(wraps=view.book.update_quote)

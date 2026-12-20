@@ -3206,7 +3206,7 @@ class MainWindow(QMainWindow):
             add_workspace("storage", self.storage_overview_view)
             self.research_timeline_view = ResearchTimelineView(
                 self.research_timeline_service, self.decision_outcome_journey_service, parent=self,
-                auto_refresh=False,
+                auto_refresh=False, db_path=self.config.db_file,
             )
             if hasattr(self.workbench_view, "overview_scroll_area"):
                 self.recent_research_widget = RecentResearchWidget(self.workbench_view)

@@ -3,6 +3,8 @@ from __future__ import annotations
 
 import hashlib
 import logging
+import time
+from decimal import Decimal
 from collections import OrderedDict
 from datetime import datetime
 from pathlib import Path
@@ -18,6 +20,9 @@ from PySide6.QtWidgets import (
 )
 
 from app_module.studio_snapshot import snapshot
+from app_module.taiex_history_presentation import TaiexHistoryBarDTO
+from ui_qt.views.taiex_history_view import TaiexHistoryChart, _compute_moving_average_series
+from ui_qt.widgets.overview_minutes import MinutePlot, TAIPEI, sessions
 from ui_qt.theme import MIDNIGHT_ANALYST as T
 
 LOG = logging.getLogger(__name__)
@@ -241,24 +246,28 @@ class Trend(QWidget):
         self.compact = compact
         self.rows: list[Row] = []
         self.candles = False
+        self.candles_required = False
         self.setMinimumHeight(86 if compact else 170)
         self.setMaximumHeight(105 if compact else 265)
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
         self.setMouseTracking(True)
         self.setAccessibleName("日線走勢")
 
-    def plot(self, rows: list[Row], candles: bool = False) -> None:
+    def plot(self, rows: list[Row], candles: bool = False, *, require_candles: bool = False) -> None:
         self.rows = rows
+        self.candles_required = require_candles
         self.candles = candles and all(r.get("h") and r.get("l") and r.get("o") for r in rows)
         self.update()
 
     def mouseMoveEvent(self, event: Any) -> None:
         if self.rows:
-            i = min(len(self.rows)-1, max(0, int(event.position().x()/max(1,self.width()-70)*len(self.rows))))
+            i = min(len(self.rows)-1, max(0, int(event.position().x()/max(1,self.width()-76)*len(self.rows))))
             r = self.rows[i]
             text = f"{r['d']}　收 {fmt(r['c'])}"
             if r.get("o"):
-                text += f"\n開 {fmt(r['o'])}　高 {fmt(r['h'])}　低 {fmt(r['l'])}\n成交 {fmt(r['vol'], 1)} 張"
+                text += f"\n開 {fmt(r['o'])}　高 {fmt(r['h'])}　低 {fmt(r['l'])}"
+                if r.get("vol") is not None:
+                    text += f"\n成交 {fmt(r['vol'], 1)} 張"
             QToolTip.showText(event.globalPosition().toPoint(), text, self)
 
     def paintEvent(self, event: Any) -> None:
@@ -268,6 +277,9 @@ class Trend(QWidget):
             rows = self.rows
             if len(rows) < 2:
                 p.drawText(self.rect(), Qt.AlignmentFlag.AlignCenter, "可用日線不足")
+                return
+            if self.candles_required and not self.candles:
+                p.drawText(self.rect(), Qt.AlignmentFlag.AlignCenter, "開高低資料不足，無法繪製 K 線")
                 return
             candle = self.candles
             lo = min(r["l" if candle else "c"] for r in rows)
@@ -730,15 +742,35 @@ class MarketOverview(QWidget):
         right, sectors = panel()
         self.chart_title = label("市場走勢",True)
         self.period = QComboBox()
-        self.period.addItems(["5 日","1 個月","3 個月","6 個月","1 年"])
-        self.period.setCurrentIndex(1)
+        self.period.addItems(["當日","五日","近月","三月","六月","一年"])
         self.period.currentIndexChanged.connect(lambda: self.select(self.index))
         head = QHBoxLayout()
         head.addWidget(self.chart_title,1)
         head.addWidget(self.period)
         chart.addLayout(head)
-        self.plot = Trend()
+        self.chart_quote = label()
+        chart.addWidget(self.chart_quote)
+        self.plot = TaiexHistoryChart()
+        self.plot.visible_limit = 250
         chart.addWidget(self.plot,1)
+        self.minutes = MinutePlot()
+        self.minutes.hide()
+        chart.addWidget(self.minutes,1)
+        self.feed = getattr(getattr(data.window, "realtime_market_view", None), "market_service", None)
+        self._owned = ""
+        self._requested = {}
+        self._deadline = 0.0
+        self._next_request = 0.0
+        self._minute_cache = {}
+        self._daily_cache = {}
+        self._switch = QTimer(self)
+        self._switch.setSingleShot(True)
+        self._switch.setInterval(120)
+        self._switch.timeout.connect(self._poll)
+        self._revision = None
+        self._timer = QTimer(self)
+        self._timer.setInterval(1000)
+        self._timer.timeout.connect(self._poll)
         self.breadth = label()
         chart.addWidget(self.breadth)
         head = QHBoxLayout()
@@ -760,7 +792,7 @@ class MarketOverview(QWidget):
         sectors.addWidget(button("查看題材與產業鏈  →",lambda: data.window.product_shell.activate_route("themes")))
         pair = QHBoxLayout()
         pair.setSpacing(12)
-        pair.addWidget(left,3)
+        pair.addWidget(left,4)
         pair.addWidget(right,2)
         body.addLayout(pair)
         self.activity, box = panel()
@@ -795,12 +827,144 @@ class MarketOverview(QWidget):
                 continue
             r = rows[i]
             item.setText(f"{r['name']}     {fmt(r['p'])}\n{fmt(r['p']-r['prev'],2,True)}     {pct(r['ch'])}")
-            edge = T.accent if i==self.index else T.border
-            bg = T.table_selected if i==self.index else T.surface_1
-            item.setStyleSheet(f"QPushButton {{background:{bg}; border:1px solid {edge}; border-radius:12px; font-size:11pt; font-weight:700; color:{tint(r['ch'])};}} QPushButton:hover {{border-color:{T.accent};}}")
+            self._style_card(item, r["ch"])
         current = rows[self.index] if rows else {}
-        self.chart_title.setText(current.get("name","市場")+"走勢")
-        self.plot.plot(current.get("bars",[])[-(5,21,63,126,250)[self.period.currentIndex()]:])
+        self.current = current
+        self.symbol = "IX0001" if current.get("id") == "TAIEX" else current.get("id", "")
+        self._revision = None
+        days = self._minute_cache.get(self.symbol)
+        if days and self.period.currentIndex() < 2:
+            self._display_minutes(days[-1:] if self.period.currentIndex()==0 else days, False)
+        else:
+            self._daily()
+        if self.isVisible():
+            self._switch.start()
+
+    def _style_card(self, item, change):
+        selected = item is self.cards[self.index]
+        edge = T.accent if selected else T.border
+        bg = T.table_selected if selected else T.surface_1
+        style = (f"QPushButton {{background:{bg}; border:1px solid {edge}; border-radius:12px; "
+                 f"font-size:11pt; font-weight:700; color:{tint(change)};}} "
+                 f"QPushButton:hover {{border-color:{T.accent};}}")
+        if item.styleSheet() != style:
+            item.setStyleSheet(style)
+
+    def _prepare_daily(self):
+        bars = []
+        for row in self.current.get("bars", []):
+            prices = [Decimal(str(row[k])) if row.get(k) else None for k in ("o","h","l","c")]
+            volume = row.get("raw_volume")
+            bars.append(TaiexHistoryBarDTO(datetime.strptime(row["day"], "%Y%m%d").date(),
+                                         *prices, int(volume) if volume is not None else None))
+        return bars, _compute_moving_average_series(bars,20), _compute_moving_average_series(bars,60)
+
+    def _daily(self):
+        self.minutes.hide()
+        self.plot.show()
+        period = self.period.currentIndex()
+        name = self.current.get("name","市場")
+        self.chart_title.setText(name + (" · 分時未取得，顯示日 K" if period < 2 else " · 日 K"))
+        self.plot.setAccessibleName(name + "日線")
+        if self.symbol not in self._daily_cache:
+            self._daily_cache[self.symbol] = self._prepare_daily()
+        bars, fast, slow = self._daily_cache[self.symbol]
+        count = (120,120,21,63,126,250)[period]
+        self.plot.set_bars(bars[-count:], ma20=fast[-count:], ma60=slow[-count:])
+        self.chart_quote.clear()
+        if bars:
+            last = bars[-1]
+            self.chart_quote.setText(
+                f"{last.trade_date}　開 {fmt(last.open)}　高 {fmt(last.high)}　低 {fmt(last.low)}　收 {fmt(last.close)}"
+                f"\nMA20 {fmt(fast[-1])}　　 MA60 {fmt(slow[-1])}")
+
+    def showEvent(self, event):
+        super().showEvent(event)
+        self._timer.start()
+        QTimer.singleShot(0, self._poll)
+
+    def hideEvent(self, event):
+        self._switch.stop()
+        self._timer.stop()
+        self._release()
+        super().hideEvent(event)
+
+    def _release(self):
+        if self._owned and self.feed.snapshot().focus == self._owned:
+            self.feed.set_symbols([])
+        self._owned = ""
+
+    def _poll(self):
+        if not self.feed:
+            self.feed = getattr(getattr(self.data.window, "realtime_market_view", None), "market_service", None)
+        if not self.isVisible() or self.data.closed or not self.feed:
+            return
+        symbol = self.symbol
+        if not symbol or self.period.currentIndex() >= 2:
+            self._release()
+            return
+        now = datetime.now(TAIPEI)
+        trading = now.weekday() < 5 and 900 <= now.hour*100+now.minute <= 1330
+        key = "minutes:" + symbol
+        history = self.data.cache.get(key, {}).get("minutes", ())
+        state = self.feed.snapshot()
+        symbols = ["IX0001","0050","0052","0055"]
+        due = [s for s in dict.fromkeys([symbol, *symbols]) if time.monotonic() >= self._requested.get(s,0)]
+        busy = any(k.startswith("minutes:") for k in self.data.pending)
+        if state.focus != symbol or self._owned != symbol:
+            if trading or due:
+                self.feed.set_symbols(symbols, symbol)
+                self._owned = symbol
+                self._deadline = time.monotonic() + 25
+                state = self.feed.snapshot()
+        if (state.focus == symbol and state.status == "connected" and due and not busy
+                and time.monotonic() >= self._next_request):
+            self._next_request = time.monotonic() + 1
+            target = due[0]
+            self._requested[target] = time.monotonic() + 1800
+            self.data.submit("minutes:" + target, lambda: self.feed.overview_history(target))
+        for button, row in zip(self.cards, self.data.market.get("indices", [])):
+            quote = state.quotes.get(row["id"])
+            if (trading and state.status == "connected" and quote and not quote.is_trial
+                    and quote.market_date == now.date().isoformat() and quote.last_price is not None):
+                button.setText(f"{row['name']}   {fmt(quote.last_price)}\n{pct(quote.change_percent)} · 富邦 {quote.received_at:%H:%M}")
+                self._style_card(button, quote.change_percent)
+        live = state.candles if state.focus == symbol else ()
+        revision = (symbol, state.candle_revision, id(history), trading, state.status)
+        if revision != self._revision:
+            self._revision = revision
+            cached = tuple(bar for _,rows in self._minute_cache.get(symbol, ()) for _,bar in rows)
+            days = sessions(history, cached + live, now, 5)
+            self._minute_cache[symbol] = days
+            if days:
+                self._display_minutes(days[-1:] if self.period.currentIndex()==0 else days, trading and state.status=="connected")
+        if not trading and self._owned and not busy and not due:
+            self._release()
+        elif not trading and self._owned and state.status != "connected" and time.monotonic() >= self._deadline:
+            for pending_symbol in due:
+                self._requested[pending_symbol] = time.monotonic() + 60
+            self._release()
+
+    def _display_minutes(self, days, connected):
+        first = days[0][0]
+        day, rows = days[-1]
+        reference = next((r["c"] for r in reversed(self.current["bars"])
+                          if r["day"] < first.strftime("%Y%m%d")), None)
+        last = rows[-1][1]
+        stamp = datetime.fromtimestamp(last.time, TAIPEI)
+        self.plot.hide()
+        self.minutes.show()
+        self.minutes.display(days, reference, self.symbol=="IX0001")
+        status = "盤中" if connected and 0 <= (datetime.now(TAIPEI)-stamp).total_seconds() < 180 else "最近紀錄"
+        self.chart_title.setText(f"{self.current['name']} · 富邦{status} · {len(days)} 日")
+        values = [bar for _,items in days for _,bar in items]
+        change = pct((float(last.close)/reference-1)*100) if reference else "—"
+        if len(days)==1:
+            self.cards[self.index].setText(f"{self.current['name']}   {fmt(last.close)}\n{change} · {stamp:%m/%d %H:%M}")
+            self._style_card(self.cards[self.index], float(last.close)-reference if reference else None)
+        self.chart_quote.setText(
+            f"{stamp:%Y-%m-%d %H:%M}　{fmt(last.close)}　{change}\n"
+            f"前收 {fmt(reference)}　區間高 {fmt(max(b.high for b in values))}　低 {fmt(min(b.low for b in values))}")
 
     def toggle(self) -> None:
         self.reverse = not self.reverse
@@ -970,9 +1134,21 @@ class MarketOverview(QWidget):
 
     def updated(self, key: str) -> None:
         market = self.data.market
+        if key.startswith("minutes:"):
+            symbol = key.split(":", 1)[1]
+            history = self.data.cache.get(key, {}).get("minutes", ())
+            if history:
+                cached = tuple(bar for _,rows in self._minute_cache.get(symbol, ()) for _,bar in rows)
+                self._minute_cache[symbol] = sessions(cached, history, datetime.now(TAIPEI), 5)
+            else:
+                self._requested[symbol] = time.monotonic() + 60
+            if self.symbol == symbol and self.isVisible():
+                self._poll()
+            return
         if key and key not in (self.targets[0], "branch:"+self.targets[0]):
             return
         if not key:
+            self._daily_cache.clear()
             self.select(self.index)
             self.render_sectors()
             universe = self.data.stocks

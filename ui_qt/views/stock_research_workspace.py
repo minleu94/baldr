@@ -662,15 +662,11 @@ class StockResearchWorkspace(QWidget):
             report_page = getattr(self, "_product_content_report", self.report_view)
         if not isinstance(report_page, StockResearchReportView):
             return None
-        try:
-            snapshot = report_page.get_loaded_report_snapshot()
-        except (AttributeError, ValueError):
+        identity = report_page.loaded_report_identity()
+        if identity is None:
             return None
-        if snapshot is None or snapshot.context is None:
-            return None
-        if snapshot.stock_code != snapshot.context.stock_code:
-            return None
-        return snapshot.context
+        code, context = identity
+        return context if context is not None and context.stock_code == code else None
 
     def capture_historical_view(self) -> HistoricalResearchViewToken | None:
         """記錄目前可見的固定報告或原價格詳情，以供 host 重核後返回。"""
@@ -774,17 +770,14 @@ class StockResearchWorkspace(QWidget):
             or self.report_tabs.currentWidget() is not self.report_view
         ):
             return None
-        try:
-            snapshot = self.report_view.get_loaded_report_snapshot()
-        except ValueError:
+        identity = self.report_view.loaded_report_identity()
+        if identity is None:
             return None
-        if snapshot is None:
-            return None
-        context = snapshot.context
+        code, context = identity
         if (
             context is None
             or context.source_kind != "explicit_latest_stock_research"
-            or snapshot.stock_code != context.stock_code
+            or code != context.stock_code
         ):
             return None
         return context
@@ -938,7 +931,7 @@ class StockResearchWorkspace(QWidget):
             self.price_comparison_action.setToolTip(
                 "此來源沒有同源比較資格；請回來源頁建立比較。"
             )
-            displayed_context = self._active_detail_context()
+            displayed_context = active_context
             if displayed_context is not None and (
                 displayed_context.source_kind != "explicit_latest_stock_research"
                 or self.report_tabs.currentWidget() is self.saved_report_view
@@ -1176,13 +1169,10 @@ class StockResearchWorkspace(QWidget):
         saved = self.saved_report_view
         if saved is None or self.report_tabs.currentWidget() is not saved:
             return None
-        try:
-            snapshot = saved.get_loaded_report_snapshot()
-        except (AttributeError, ValueError):
+        identity = saved.loaded_report_identity()
+        if identity is None or not identity[0]:
             return None
-        if snapshot is None or not snapshot.stock_code:
-            return None
-        return ResearchStockContextDTO(stock_code=snapshot.stock_code, source_kind="saved_stock_report")
+        return ResearchStockContextDTO(stock_code=identity[0], source_kind="saved_stock_report")
 
     def clear_personal_h20_saved_summary(self) -> None:
         self.personal_h20_saved_evidence = None

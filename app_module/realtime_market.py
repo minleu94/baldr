@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import datetime, timezone, timedelta
 from decimal import Decimal, InvalidOperation
 import json
 import os
@@ -201,6 +201,8 @@ def _new_fubon_session() -> tuple[dict[str, Any], dict[str, Any]]:
     sdk.init_realtime(Mode.Normal)
     socket_config = dict(sdk.marketdata.websocket_client.stock.config)
     rest_config = dict(sdk.marketdata.rest_client.stock.config)
+    # SDK 2.5 將已展開版本與商品路徑的 WebSocket URL 放在 url。
+    socket_config["base_url"] = socket_config.get("url") or socket_config.get("base_url")
     if not socket_config.get("sdk_token") or not socket_config.get("base_url"):
         raise RuntimeError("富邦行情連線設定不完整")
     if not rest_config.get("sdk_token") or not rest_config.get("base_url"):
@@ -271,6 +273,36 @@ class RealtimeMarketService:
                 self._thread = threading.Thread(target=self._run, name="fubon-market", daemon=True)
                 self._thread.start()
         self._wake.set()
+
+    def overview_history(self, symbol: str) -> dict[str, Any]:
+        """共用已登入的唯讀連線，僅由背景工作讀取最近分 K。"""
+        import requests
+
+        with self._lock:
+            if (self._closed or not self._rest_config or symbol not in self._wanted
+                    or symbol not in {"IX0001", "0050", "0052", "0055"}
+                    or time.monotonic() < self._retry_after):
+                return {}
+            config = dict(self._rest_config)
+        today = datetime.now(_TAIPEI).date()
+        try:
+            response = requests.get(
+                f"{str(config['base_url']).rstrip('/')}/historical/candles/{symbol}",
+                headers={"X-SDK-TOKEN": str(config["sdk_token"])},
+                params={"timeframe": "1", "from": (today - timedelta(days=14)).isoformat(),
+                        "to": today.isoformat()}, timeout=(3, 8),
+            )
+            if response.status_code == 429:
+                with self._lock:
+                    self._retry_after = max(self._retry_after, time.monotonic() + 60)
+            response.raise_for_status()
+            payload = response.json(parse_float=Decimal)
+            if not isinstance(payload, dict) or payload.get("symbol") != symbol:
+                return {}
+            return {"minutes": tuple(bar for row in payload.get("data", [])
+                                     if isinstance(row, dict) and (bar := parse_candle(row)))}
+        except (requests.RequestException, ValueError, TypeError):
+            return {}
 
     def snapshot(self) -> MarketSnapshot:
         with self._lock:
@@ -556,7 +588,7 @@ class RealtimeMarketService:
 
     def _reconcile(self) -> None:
         with self._lock:
-            wanted = {("aggregates", symbol) for symbol in self._wanted}
+            wanted = {("aggregates", symbol) for symbol in self._wanted if symbol != "IX0001"}
             if self._focus:
                 wanted.add(("candles", self._focus))
             socket = self._socket
@@ -664,7 +696,7 @@ class RealtimeMarketService:
         import requests
 
         with self._lock:
-            if len(self._wanted) <= 1:
+            if len(self._wanted) <= 1 or "IX0001" in self._wanted:
                 return
         for market in ("TSE", "OTC"):
             with self._lock:

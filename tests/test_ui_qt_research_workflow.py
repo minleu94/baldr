@@ -9,7 +9,7 @@ from unittest.mock import MagicMock, patch
 # 設定為 offscreen 以免開啟實際 GUI 視窗
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
-from PySide6.QtWidgets import QApplication, QListWidgetItem, QDialog, QComboBox
+from PySide6.QtWidgets import QApplication, QListWidgetItem, QDialog, QComboBox, QMessageBox
 from PySide6.QtCore import Qt, QDate
 import pytest
 import pandas as pd
@@ -630,9 +630,22 @@ def test_watchlist_view_batch_backtest_button_state(qt_app):
     assert view.send_to_research_lab_btn.text() == "整份觀察清單送批次回測"
     assert view.send_to_research_lab_btn.isEnabled() is True
     assert "送出整份觀察清單的股票代碼" in view.send_to_research_lab_btn.toolTip()
+    assert "整份 1 檔" in view.batch_scope_label.text()
 
-    with patch("ui_qt.views.watchlist_view.QMessageBox.information"):
+    with (
+        patch("ui_qt.views.watchlist_view.QMessageBox.question", return_value=QMessageBox.No),
+        patch("ui_qt.views.watchlist_view.QMessageBox.information"),
+    ):
         view.send_to_research_lab_btn.click()
+    assert emitted_configs == []
+
+    with (
+        patch("ui_qt.views.watchlist_view.QMessageBox.question", return_value=QMessageBox.Yes) as question_mock,
+        patch("ui_qt.views.watchlist_view.QMessageBox.information"),
+    ):
+        view.send_to_research_lab_btn.click()
+    assert question_mock.called
+    assert "1 筆股票代碼" in question_mock.call_args.args[2]
 
     assert emitted_configs
     assert emitted_configs[0]["stock_list"] == ["2330"]
@@ -645,6 +658,7 @@ def test_watchlist_view_batch_backtest_button_state(qt_app):
 
     assert view.send_to_research_lab_btn.isEnabled() is False
     assert "候選池目前沒有股票" in view.send_to_research_lab_btn.toolTip()
+    assert "目前沒有股票" in view.batch_scope_label.text()
     assert view.stocks_model is not None
     assert view.stocks_model.rowCount() == 0
     assert "目前沒有候選" in view.status_label.text()

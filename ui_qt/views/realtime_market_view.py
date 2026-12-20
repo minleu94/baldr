@@ -543,7 +543,13 @@ class RealtimeMarketView(QWidget):
         root = QVBoxLayout(self)
         root.setContentsMargins(10, 8, 10, 8)
         root.setSpacing(6)
-        root.addWidget(PageHeader("即時看盤", "富邦行情｜整股｜支援 5 組自選（每組最多 50 檔）與台美大盤對比", parent=self))
+        self._header_layout = QBoxLayout(QBoxLayout.Direction.LeftToRight)
+        self._header_layout.setContentsMargins(0, 0, 0, 0)
+        self._header_layout.setSpacing(8)
+        self._page_header = PageHeader(
+            "即時看盤", "富邦行情｜整股｜支援 5 組自選（每組最多 50 檔）與台美大盤對比", parent=self
+        )
+        self._header_layout.addWidget(self._page_header, 1)
         controls_outer = QBoxLayout(QBoxLayout.Direction.LeftToRight)
         controls_outer.setContentsMargins(0, 0, 0, 0)
         controls_outer.setSpacing(6)
@@ -585,7 +591,8 @@ class RealtimeMarketView(QWidget):
         controls_right.addWidget(self.broker_button)
         controls_right.addStretch(0)
         controls_outer.addLayout(controls_right, 0)
-        root.addLayout(controls_outer)
+        self._header_layout.addLayout(controls_outer, 0)
+        root.addLayout(self._header_layout)
 
         status_row = QHBoxLayout()
         status_row.setContentsMargins(0, 0, 0, 0)
@@ -703,11 +710,29 @@ class RealtimeMarketView(QWidget):
         self.row_filter.setToolTip("待確認包含試撮、非當日、缺值及未連線報價。統計仍涵蓋整組。")
         self.row_filter.currentIndexChanged.connect(self._filter_changed)
         tools.addWidget(self.row_filter)
-        self.row_hint = QLabel("單擊看五檔與走勢 · 雙擊開啟研究", left_pane)
+        self.row_hint = QLabel("單擊看走勢 · 雙擊開啟研究", left_pane)
         self.row_hint.setWordWrap(True)
         self.row_hint.setStyleSheet(f"color:{MIDNIGHT_ANALYST.text_secondary};")
         tools.addWidget(self.row_hint, 1)
         left_layout.addLayout(tools)
+        self.filter_scope_label = QLabel("", left_pane)
+        self.filter_scope_label.setObjectName("realtimeFilterScopeLabel")
+        self.filter_scope_label.setTextFormat(Qt.TextFormat.PlainText)
+        self.filter_scope_label.setWordWrap(True)
+        self.filter_scope_label.setStyleSheet(f"color:{MIDNIGHT_ANALYST.text_secondary}; font-size: 11px;")
+        self.filter_scope_label.hide()
+        left_layout.addWidget(self.filter_scope_label)
+
+        detail_actions = QHBoxLayout()
+        self.detail_buttons = []
+        for index, label in enumerate(("五檔", "快照", "研究")):
+            button = QPushButton(label, left_pane)
+            button.setCheckable(True)
+            button.setAccessibleName(f"展開或收合{label}")
+            button.clicked.connect(lambda _checked=False, selected=index: self._toggle_details(selected))
+            detail_actions.addWidget(button)
+            self.detail_buttons.append(button)
+        left_layout.addLayout(detail_actions)
 
         self.table = QTableWidget(0, 6, left_pane)
         self.table.setMinimumHeight(155)
@@ -763,6 +788,7 @@ class RealtimeMarketView(QWidget):
         research_layout.addStretch(1)
         details.addTab(research_page, "研究")
         details.currentChanged.connect(self._sync_research_summary)
+        details.tabBar().hide()
         self.quote_details = details
         side_layout.addWidget(details)
         self.chart_host = QWidget(body_widget)
@@ -772,6 +798,8 @@ class RealtimeMarketView(QWidget):
         side_layout.addStretch(1)
         self.body.addWidget(self.chart_host, 48)
         self.body.addWidget(side, 25)
+        self.detail_side = side
+        self.detail_side.hide()
         self.events_toggle = QPushButton("盤中異動（0）", scroll_content)
         self.events_toggle.setCheckable(True)
         self.events_toggle.setChecked(True)
@@ -795,9 +823,20 @@ class RealtimeMarketView(QWidget):
         self.timer.timeout.connect(self._update)
         self._sync_open_button()
 
+    def _toggle_details(self, index: int) -> None:
+        visible = self.detail_side.isHidden() or self.quote_details.currentIndex() != index
+        self.quote_details.setCurrentIndex(index)
+        self.detail_side.setVisible(visible)
+        for button_index, button in enumerate(self.detail_buttons):
+            button.setChecked(visible and button_index == index)
+
     def resizeEvent(self, event) -> None:  # noqa: N802
         super().resizeEvent(event)
         width = event.size().width()
+        self._header_layout.setDirection(
+            QBoxLayout.Direction.LeftToRight if width >= 1150
+            else QBoxLayout.Direction.TopToBottom
+        )
         self.table.setColumnWidth(5, 112 if width < 1150 else 66 if width < 1540 else 108)
         self.body.setDirection(QBoxLayout.Direction.TopToBottom if width < 1150
                                else QBoxLayout.Direction.LeftToRight)
@@ -830,6 +869,9 @@ class RealtimeMarketView(QWidget):
         if self._chart is None:
             from ui_qt.widgets.realtime_minute_chart import RealtimeMinuteChart
             self._chart = RealtimeMinuteChart(self.chart_host)
+            use_native = getattr(self._chart, "use_native_plot", None)
+            if callable(use_native):
+                use_native()
             self.chart_layout.addWidget(self._chart)
         self.index_service.start()
         self._index_snapshot = self.index_service.snapshot()
@@ -1582,11 +1624,23 @@ class RealtimeMarketView(QWidget):
                     self.segments[i].setVisible(count > 0)
                     self.segments[i].setToolTip(f"{title} {count} 檔")
                 shown = buckets.count(mode) if mode else len(groups)
-                self.row_hint.setText(
-                    f"顯示 {shown} / {len(groups)} 檔 · 焦點 {self._focus or '—'}" if mode
-                    else "單擊看五檔與走勢 · 雙擊開啟研究" if groups
-                    else "輸入代號查看行情，或切換自選組別"
-                )
+                if mode:
+                    self.row_hint.setText(
+                        f"顯示 {shown}／{len(groups)} 檔；統計為整組 · 焦點 {self._focus or '—'}"
+                    )
+                    if mode == 4:
+                        self.filter_scope_label.setText(
+                            "待確認包含試撮、非當日、缺值及未連線報價；上方統計仍涵蓋整組。"
+                        )
+                        self.filter_scope_label.show()
+                    else:
+                        self.filter_scope_label.hide()
+                elif groups:
+                    self.row_hint.setText(f"顯示 {len(groups)}／{len(groups)} 檔 · 單擊看走勢 · 雙擊開啟研究")
+                    self.filter_scope_label.hide()
+                else:
+                    self.row_hint.setText("輸入代號查看行情，或切換自選組別")
+                    self.filter_scope_label.hide()
                 self._sync_open_button()
             self._last_table_update = now
         if self._chart is not None and (self._chart_revision != snapshot.candle_revision

@@ -15,8 +15,9 @@ from PySide6.QtWidgets import QGroupBox, QLabel, QSizePolicy, QVBoxLayout
 class V5ResearchSummary(QGroupBox):
     """用固定欄位呈現非技術使用者先看的研究摘要。"""
 
-    def __init__(self, title: str, parent=None) -> None:
+    def __init__(self, title: str, parent=None, *, compact: bool = True) -> None:
         super().__init__(title, parent)
+        self._compact = compact
         self.setObjectName("v5ResearchSummary")
         self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Minimum)
         layout = QVBoxLayout(self)
@@ -59,7 +60,7 @@ class V5ResearchSummary(QGroupBox):
         """讓摘要不把外層桌面頁面撐高；窄版仍可由 layout 依文字換行擴展。"""
 
         hint = super().minimumSizeHint()
-        return QSize(hint.width(), min(hint.height(), 128))
+        return QSize(hint.width(), min(hint.height(), 128)) if self._compact else hint
 
     def set_summary(
         self,

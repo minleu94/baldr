@@ -5,6 +5,7 @@ import ctypes
 import os
 import sys
 import threading
+from time import perf_counter
 from pathlib import Path
 
 from PySide6.QtCore import QEventLoop, QTimer, Qt
@@ -107,6 +108,8 @@ class StartupController:
         self.app = app
         self.window: QWidget | None = None
         self.completed = 0
+        self._stage_started = perf_counter()
+        self._stage_label = "啟動畫面與套件預載"
         self._dismissed = False
         self.view = StartupView(asset_root)
         self.app.setQuitOnLastWindowClosed(False)
@@ -150,6 +153,7 @@ class StartupController:
         if position < self.completed:
             raise ValueError("啟動階段不得倒退")
         self.completed = position
+        self._record_stage(label)
         self.view.label.setText(label)
         self.view.progress.setRange(0, len(STAGES))
         self.view.progress.setValue(position)
@@ -162,10 +166,17 @@ class StartupController:
         self.app.processEvents()
         if not window.isVisible():
             raise RuntimeError("主視窗尚未顯示")
+        self._record_stage("事件循環")
         self.view.label.setText("已準備完成")
         self.view.progress.setValue(len(STAGES))
         self.dismiss()
         self.app.setQuitOnLastWindowClosed(True)
+
+    def _record_stage(self, next_label: str) -> None:
+        now = perf_counter()
+        print(f"[啟動耗時] {self._stage_label} {now - self._stage_started:.3f} 秒", flush=True)
+        self._stage_started = now
+        self._stage_label = next_label
 
     def dismiss(self) -> None:
         # ready已排程刪除啟動畫面；launcher的finally可再次清理，不再碰失效wrapper。

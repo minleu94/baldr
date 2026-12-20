@@ -475,7 +475,9 @@ class WatchlistView(QWidget):
         candidate_layout.addLayout(candidate_meta_row)
 
         from ui_qt.widgets.portfolio_visual_strip import WatchlistVisualStrip
-        self.watchlist_visual_strip = WatchlistVisualStrip(candidate_panel)
+        self.watchlist_visual_strip = WatchlistVisualStrip(
+            candidate_panel, db_path=getattr(self.config, "db_file", None),
+        )
         candidate_layout.addWidget(self.watchlist_visual_strip)
 
         # 表格是候選池的主內容，讓它取得左側大部分可用高度。
@@ -516,6 +518,25 @@ class WatchlistView(QWidget):
         self.review_distribution_status.setProperty("role", "status")
         self.review_distribution_status.setWordWrap(True)
         review_distribution_layout.addWidget(self.review_distribution_status)
+        review_filter_hint_row = QHBoxLayout()
+        review_filter_hint_row.setContentsMargins(0, 0, 0, 0)
+        review_filter_hint_row.setSpacing(6)
+        self.review_distribution_filter_hint = QLabel("點選狀態篩選：目前顯示全部")
+        self.review_distribution_filter_hint.setObjectName("watchlistReviewFilterHint")
+        self.review_distribution_filter_hint.setProperty("role", "muted")
+        self.review_distribution_filter_hint.setWordWrap(True)
+        review_filter_hint_row.addWidget(self.review_distribution_filter_hint, 1)
+        self.clear_review_filter_btn = QPushButton("清除篩選")
+        self.clear_review_filter_btn.setObjectName("watchlistClearReviewFilterBtn")
+        self.clear_review_filter_btn.setProperty("variant", "ghost")
+        self.clear_review_filter_btn.setAccessibleName("清除查看狀態篩選")
+        self.clear_review_filter_btn.setEnabled(False)
+        self.clear_review_filter_btn.setVisible(False)
+        self.clear_review_filter_btn.clicked.connect(
+            lambda: self._set_candidate_review_filter("all")
+        )
+        review_filter_hint_row.addWidget(self.clear_review_filter_btn)
+        review_distribution_layout.addLayout(review_filter_hint_row)
         self.review_distribution_rows_layout = QGridLayout()
         self.review_distribution_rows_layout.setSpacing(2)
         self.review_distribution_counts: dict[str, QLabel] = {}
@@ -534,6 +555,8 @@ class WatchlistView(QWidget):
             label.setObjectName(f"watchlistReviewDistributionLabel_{state}")
             label.setCheckable(True)
             label.setEnabled(False)
+            label.setCursor(Qt.PointingHandCursor)
+            label.setToolTip(f"點選以篩選「{label_text}」的候選列；再點一次恢復全部。")
             state_color = {
                 "pending": MIDNIGHT_ANALYST.accent,
                 "confirmed": MIDNIGHT_ANALYST.status_success,
@@ -541,7 +564,9 @@ class WatchlistView(QWidget):
                 "unknown": MIDNIGHT_ANALYST.status_warning,
             }.get(state, MIDNIGHT_ANALYST.accent)
             label.setStyleSheet(
-                f"QToolButton {{ border-radius: 4px; padding: 2px 6px; }} "
+                f"QToolButton {{ border-radius: 4px; padding: 2px 6px; "
+                f"border: 1px solid {MIDNIGHT_ANALYST.border_subtle}; }} "
+                f"QToolButton:hover {{ border-color: {state_color}; }} "
                 f"QToolButton:checked {{ background: {MIDNIGHT_ANALYST.surface_3}; "
                 f"color: {state_color}; border: 1px solid {state_color}; font-weight: 700; }}"
             )
@@ -695,6 +720,10 @@ class WatchlistView(QWidget):
         self.save_to_universe_btn.clicked.connect(self._save_watchlist_to_universe)
         batch_actions_layout.addWidget(self.save_to_universe_btn)
         batch_actions_layout.addStretch()
+        self.batch_scope_label = QLabel("處理範圍：尚未載入觀察清單。")
+        self.batch_scope_label.setObjectName("watchlistBatchScopeLabel")
+        self.batch_scope_label.setProperty("role", "muted")
+        self.batch_scope_label.setWordWrap(True)
         secondary_actions_layout = QHBoxLayout()
         self.secondary_actions_layout = secondary_actions_layout
         secondary_actions_layout.setSpacing(8)
@@ -712,6 +741,7 @@ class WatchlistView(QWidget):
         secondary_actions_layout.addStretch()
         next_actions_layout.addLayout(research_actions_layout)
         next_actions_layout.addLayout(batch_actions_layout)
+        next_actions_layout.addWidget(self.batch_scope_label)
         next_actions_layout.addLayout(secondary_actions_layout)
 
         technical_bookmark_group = QGroupBox("完整母體技術研究收藏")
@@ -1758,11 +1788,44 @@ class WatchlistView(QWidget):
         ) if selection is not None else 0
         total, visible = counts
         self.candidate_counts_label.setText(f"本頁總數 {total}／目前可見 {visible}／已選 {selected}")
+        self._update_batch_scope_label()
+
+    def _update_batch_scope_label(self) -> None:
+        """在批次按鈕旁即時顯示篩選數量與整份觀察清單處理範圍。"""
+        if not hasattr(self, "batch_scope_label"):
+            return
+        if not self._watchlist_load_succeeded:
+            self.batch_scope_label.setText("處理範圍：尚未載入觀察清單。")
+            return
+        whole_count = self._distinct_watchlist_code_count()
+        if whole_count is None or whole_count == 0:
+            self.batch_scope_label.setText("處理範圍：觀察清單目前沒有股票。")
+            return
+        matching_count = self._candidate_counts[1] if self._candidate_counts is not None else whole_count
+        self.batch_scope_label.setText(
+            f"符合篩選 {matching_count} 筆／整份 {whole_count} 檔；以上批次動作皆處理整份清單（含其他分頁與隱藏列）。"
+        )
+
+    def _sync_review_filter_hint(self) -> None:
+        """同步狀態分布區塊的篩選提示與清除篩選按鈕。"""
+        if not hasattr(self, "review_distribution_filter_hint"):
+            return
+        state = getattr(self, "_candidate_review_filter", "all")
+        if state != "all" and state in self.review_filter_buttons:
+            label_text = self.review_filter_buttons[state].text()
+            self.review_distribution_filter_hint.setText(f"目前篩選：{label_text}（點選可切換）")
+            self.clear_review_filter_btn.setEnabled(True)
+            self.clear_review_filter_btn.setVisible(True)
+        else:
+            self.review_distribution_filter_hint.setText("點選狀態篩選：目前顯示全部")
+            self.clear_review_filter_btn.setEnabled(False)
+            self.clear_review_filter_btn.setVisible(False)
 
     def _set_candidate_review_filter(self, state: str) -> None:
         self._candidate_review_filter = state
         for key, button in self.review_filter_buttons.items():
             button.setChecked(key == state)
+        self._sync_review_filter_hint()
         self._apply_candidate_search()
 
     def configure_product_sections(self, row_filter: Callable[[Any], bool]) -> None:
@@ -2001,6 +2064,7 @@ class WatchlistView(QWidget):
             bar.setValue(0)
             bar.setRange(0, 1)
             bar.setVisible(False)
+        self._sync_review_filter_hint()
 
     def _render_review_distribution(self, snapshot: WatchlistReviewSnapshot) -> bool:
         """只以同一 typed snapshot 的逐列狀態更新摘要。"""
@@ -3027,6 +3091,7 @@ class WatchlistView(QWidget):
             self.send_to_research_lab_btn.setToolTip("送出整份觀察清單的股票代碼，包含其他分頁及篩選隱藏的列。")
         else:
             self.send_to_research_lab_btn.setToolTip("候選池目前沒有股票，加入股票後即可送 Research Lab 批次回測。")
+        self._update_batch_scope_label()
 
     def _set_candidate_data_actions_enabled(self, enabled: bool) -> None:
         """只在候選資料可用且有列時啟用依賴列資料的操作。"""
@@ -3044,6 +3109,22 @@ class WatchlistView(QWidget):
         if not stock_codes:
             QMessageBox.warning(self, "提示", "候選池目前沒有股票，無法送 Research Lab 批次回測。")
             self._update_research_lab_button_state(0)
+            return
+
+        # 執行前確認實際處理範圍與數量，避免誤以為僅送出目前篩選結果
+        matching_note = ""
+        if self._candidate_counts is not None:
+            _total, matching_count = self._candidate_counts
+            matching_note = f"\n目前畫面上符合篩選：{matching_count} 筆列。"
+        confirm = QMessageBox.question(
+            self,
+            "確認送批次回測",
+            f"即將送出整份觀察清單的 {len(stock_codes)} 筆股票代碼到 Research Lab 批次回測"
+            f"（包含其他分頁及篩選隱藏的列）。{matching_note}\n\n確定要繼續嗎？",
+            QMessageBox.Yes | QMessageBox.No,
+            QMessageBox.Yes,
+        )
+        if confirm != QMessageBox.Yes:
             return
 
         config = {

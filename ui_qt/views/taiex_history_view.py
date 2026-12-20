@@ -119,6 +119,7 @@ class TaiexHistoryChart(QWidget):
 
     dateSelected = Signal(str)
     barHovered = Signal(int)
+    visible_limit = MAX_VISIBLE_BARS
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -214,7 +215,7 @@ class TaiexHistoryChart(QWidget):
         preserve_selected_date: str | None = None,
     ) -> None:
         QToolTip.hideText()
-        visible = tuple(bars[-MAX_VISIBLE_BARS:])
+        visible = tuple(bars[-self.visible_limit:])
         self._bars = visible
         self._ma20 = tuple(ma20[-len(visible):]) if ma20 else ()
         self._ma60 = tuple(ma60[-len(visible):]) if ma60 else ()

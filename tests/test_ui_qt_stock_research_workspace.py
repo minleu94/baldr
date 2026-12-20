@@ -28,6 +28,34 @@ def _wait_idle(app, workspace):
     assert not workspace.is_busy()
 
 
+def test_report_tab_switch_does_not_serialize_report(monkeypatch):
+    app = QApplication.instance() or QApplication([])
+    workspace = StockResearchWorkspace(_ReadService())
+    report_view = workspace.report_view
+    context = ResearchStockContextDTO(
+        stock_code="2330", source_kind="explicit_latest_stock_research",
+    )
+    workspace.content_stack.setCurrentWidget(workspace.general_report_page)
+    workspace.report_tabs.setCurrentWidget(report_view)
+    report_view.context = context
+    report_view._active_code = context.stock_code
+    report_view._loaded_report = StockResearchReportDTO(stock_code=context.stock_code)
+    report_view._loaded_context_identity = report_view._context_identity(context, context.stock_code)
+    report_view._completed_report_request_id = report_view._request_id
+
+    def unexpected_snapshot():
+        raise AssertionError("切換分頁不應封裝整份報告")
+
+    monkeypatch.setattr(report_view, "get_loaded_report_snapshot", unexpected_snapshot)
+    workspace._sync_product_action_state()
+    for index in (1, 3, 0):
+        report_view.tabs.setCurrentIndex(index)
+    assert workspace.favorite_action.isEnabled()
+    assert workspace.prepare_backtest_action.isEnabled()
+    workspace.close()
+    assert app is not None
+
+
 def test_main_route_reuses_embedded_page_and_returns_current_stock():
     app = QApplication.instance() or QApplication([])
 

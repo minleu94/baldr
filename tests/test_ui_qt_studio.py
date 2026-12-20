@@ -125,6 +125,31 @@ def test_sector_selection_keeps_date_and_rejects_replaced_market(tmp_path, monke
     assert app
 
 
+def test_market_index_history_uses_available_ohlc_and_handles_legacy_schema():
+    import sqlite3
+    from app_module.studio_snapshot import history
+    from ui_qt.widgets.research_digest import Trend
+
+    app = QApplication.instance() or QApplication([])
+    db = sqlite3.connect(":memory:")
+    db.execute("CREATE TABLE market_indices (日期 TEXT, 指數名稱 TEXT, 收盤指數 REAL, 開盤價 REAL, 最高價 REAL, 最低價 REAL)")
+    db.execute("INSERT INTO market_indices VALUES ('20261216', 'TAIEX', 100, 98, 102, 97)")
+    rows = history(db, "TAIEX", "20261216")
+    assert (rows[0]["o"], rows[0]["h"], rows[0]["l"]) == (98, 102, 97)
+    chart = Trend()
+    chart.plot(rows, candles=True, require_candles=True)
+    assert chart.candles
+    legacy = sqlite3.connect(":memory:")
+    legacy.execute("CREATE TABLE market_indices (日期 TEXT, 指數名稱 TEXT, 收盤指數 REAL)")
+    legacy.execute("INSERT INTO market_indices VALUES ('20261216', 'TAIEX', 100)")
+    chart.plot(history(legacy, "TAIEX", "20261216"), candles=True, require_candles=True)
+    assert not chart.candles and chart.candles_required
+    chart.close()
+    db.close()
+    legacy.close()
+    assert app
+
+
 def test_hidden_preview_drops_previous_session_on_snapshot_replacement():
     app = QApplication.instance() or QApplication([])
     preview = StockPreview(full=True)

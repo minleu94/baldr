@@ -622,7 +622,7 @@ class IndustryThemeMapView(QWidget):
         self.detail_focus_breadcrumb_bar.setStyleSheet(
             f"QFrame#industryThemeDetailBreadcrumb {{ background: {MIDNIGHT_ANALYST.surface_2}; "
             f"border: 1px solid {MIDNIGHT_ANALYST.border}; border-left: 3px solid {MIDNIGHT_ANALYST.accent}; "
-            "border-radius: 8px; }}"
+            "border-radius: 8px; }"
         )
         bc_layout = QHBoxLayout(self.detail_focus_breadcrumb_bar)
         bc_layout.setContentsMargins(10, 6, 10, 6)
@@ -4600,23 +4600,23 @@ class IndustryThemeMapView(QWidget):
 
         rows.sort(key=_sort_key)
         complete = sum(_sort_key(row)[0] == 0 for row in rows)
-        if metric == "turnover":
-            # 成交金額由大到小呈現資金集中焦點
-            ordered = rows
-            pager_prefix = "依成交高→低"
-        else:
-            # 漲幅與法人淨流交錯取兩端，避免首屏只見單側
-            ordered = [
-                rows[i // 2 if i % 2 == 0 else complete - 1 - i // 2]
-                for i in range(complete)
-            ] + rows[complete:]
-            pager_prefix = "高低交錯"
+        # 每頁先排列較高的九項，再排列較低的九項；缺值留在最後。
+        ordered = []
+        low, high = 0, complete
+        while low < high:
+            top_end = min(low + 9, high)
+            bottom_start = max(top_end, high - 9)
+            ordered.extend(rows[low:top_end])
+            ordered.extend(rows[bottom_start:high])
+            low, high = top_end, bottom_start
+        ordered.extend(rows[complete:])
+        pager_prefix = "每頁高值在前、低值在後"
 
         max_turn = max(
             (r.turnover_twd for r in rows if r.coverage.members > 0 and r.coverage.turnover == r.coverage.members and r.turnover_twd is not None and r.turnover_twd.is_finite()),
             default=Decimal(0),
         )
-        page_size = 12
+        page_size = 18
         pages = max(1, (len(rows) + page_size - 1) // page_size)
         self._heatmap_page = min(max(page, 0), pages - 1)
         start = self._heatmap_page * page_size
@@ -4677,11 +4677,12 @@ class IndustryThemeMapView(QWidget):
                 )
                 if col == 0:
                     label.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+                    label.setWordWrap(True)
                 tile.addWidget(label, line, col, 1, 2 if line else 1)
             btn.setObjectName("industryThemeVisualHeatmapTile")
             btn.setMinimumWidth(0)
-            btn.setMinimumHeight(64)
-            btn.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
+            btn.setMinimumHeight(88)
+            btn.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Minimum)
             btn.setProperty("themeChainName", row.chain_name)
             btn.setProperty("themeName", row.theme_name)
             btn.setProperty("tileBgColor", bg)

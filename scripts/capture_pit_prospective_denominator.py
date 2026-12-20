@@ -113,6 +113,28 @@ def capture_live_denominator(
 
 
 def _fetch_one(
+    url: str, *, timeout_seconds: float, opener: Any, kind: str,
+) -> tuple[bytes, dict[str, object]]:
+    try:
+        return _fetch_source(url, timeout_seconds=timeout_seconds, opener=opener, kind=kind)
+    except RuntimeError as error:
+        cause = error.__cause__
+        reason = cause.reason if isinstance(cause, URLError) else cause
+        if (
+            kind != "tpex official JSON"
+            or isinstance(cause, HTTPError)
+            or not isinstance(reason, (TimeoutError, ConnectionResetError))
+        ):
+            raise
+        time.sleep(2)
+        body, metadata = _fetch_source(
+            url, timeout_seconds=timeout_seconds, opener=opener, kind=kind
+        )
+        metadata["transport_retry_error"] = str(error)
+        return body, metadata
+
+
+def _fetch_source(
     url: str,
     *,
     timeout_seconds: float,

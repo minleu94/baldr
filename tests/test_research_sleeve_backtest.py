@@ -43,6 +43,20 @@ def test_two_sleeves_track_cash_and_holding_period():
     assert result["unsettled_positions"] == 1
 
 
+def test_minimum_commission_can_prevent_entry_without_redistributing_cash():
+    days = [date(2026, 1, 2), date(2026, 1, 3)]
+    decision = signal("2026-01-02", "a")
+    result = evaluate(
+        sessions=days, signals=[Signal(decision.decision_date, decision.available_at, ("a", "b"))],
+        quotes={(days[1], "a"): q(90), (days[1], "b"): q(40)},
+        holding_sessions=1, initial_cash=Decimal(200), costs=CostPolicy(0, 0, 0, Decimal(20)),
+    )
+    entry = result["daily"][-1]
+    assert entry["skipped_entries"] == [{"sleeve": 0, "symbols": ("a",), "reason": "insufficient_allocation"}]
+    assert entry["gross_turnover"] == Decimal(80)
+    assert entry["cash"] == Decimal(100)
+
+
 def test_explicit_costs_are_paid_once_and_unknown_exit_fails():
     days = [date.fromisoformat(f"2026-01-0{i}") for i in (2, 3, 4)]
     args = dict(sessions=days, signals=[signal("2026-01-02", "a")], holding_sessions=1,
@@ -67,6 +81,24 @@ def test_explicit_costs_are_paid_once_and_unknown_exit_fails():
     del quotes[(days[2], "a")]
     with pytest.raises(ValueError, match="缺少可交易狀態"):
         evaluate(**args, quotes=quotes)
+
+
+def test_fractional_commission_bp_with_whole_twd_truncation():
+    days = [date(2026, 1, day) for day in (2, 3, 4)]
+    result = evaluate(
+        sessions=days,
+        signals=[signal("2026-01-02", "a")],
+        quotes={(day, "a"): q(100) for day in days[1:]},
+        holding_sessions=1,
+        initial_cash=Decimal(100100),
+        costs=CostPolicy(Decimal("4.98"), 30, 0, Decimal(20), fee_unit_twd=Decimal(1)),
+    )
+    trade = result["trade_outcomes"][0]
+    assert trade["entry_net_cost"] == Decimal(100049)
+    assert trade["exit_net_proceeds"] == Decimal(99651)
+    assert result["daily"][-1]["nav"] == Decimal(99702)
+    assert result["evaluation_contract"]["commission_bp"] == Decimal("4.98")
+    assert result["evaluation_contract"]["fee_unit_twd"] == Decimal(1)
 
 
 def test_halt_defers_exit_marks_stale_and_skips_reinvestment_until_resumption():

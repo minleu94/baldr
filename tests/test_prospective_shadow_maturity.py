@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from datetime import date, datetime, timedelta
+from hashlib import sha256
 import json
 from pathlib import Path
 from typing import cast
@@ -10,6 +11,8 @@ import pytest
 from data_module.prospective_formal_clock import payload_hash
 from data_module.prospective_formal_clock_activation import (
     ProspectiveClockActivation,
+    ProspectiveClockActivationError,
+    build_daily_capture_activation_record,
 )
 from data_module.prospective_shadow_maturity import (
     ProspectiveShadowMaturityError,
@@ -18,10 +21,140 @@ from data_module.prospective_shadow_maturity import (
     validate_prospective_shadow_observation,
     write_immutable_shadow_maturity_report,
 )
+from data_module.prospective_shadow_observation_producer import (
+    IsolatedShadowObservationStore,
+    stage_shadow_decision,
+    stage_shadow_settlement,
+)
 
 
 NOW = datetime.fromisoformat("2026-12-31T16:00:00+08:00")
 HASHES = ["sha256:" + str(index) * 64 for index in range(1, 10)]
+
+
+def test_bound_capture_reads_valid_start_and_matches_artifact_bytes(tmp_path: Path) -> None:
+    activation = _activation()
+    decision = datetime.fromisoformat("2026-08-17T08:30:00+08:00")
+    start = build_daily_capture_activation_record(
+        activation=activation,
+        capture_date="2026-08-17",
+        decision_timestamp=decision.isoformat(),
+        started_at=decision.isoformat(),
+        now=decision,
+    )
+    artifacts = {
+        f"{name}_hash": name.encode()
+        for name in ("pit_publication", "rule_snapshot", "portfolio_transition",
+                     "inference_artifact", "source_lineage")
+    }
+    expected = {key: f"sha256:{sha256(value).hexdigest()}" for key, value in artifacts.items()}
+    store = IsolatedShadowObservationStore(tmp_path)
+    inputs = {
+        "activation": activation,
+        "expected_artifact_hashes": expected,
+        "source_input_available_at": {key: decision for key in artifacts},
+        "now": decision,
+        "trading_days": [date(2026, 8, 14), decision.date()],
+        "input_state_date": date(2026, 8, 14),
+    }
+    with pytest.raises(ProspectiveClockActivationError, match="store identity mismatch"):
+        store.capture_bound_decision(
+            daily_start={**start, "controlled_store_id": "other"}, artifacts=artifacts, **inputs
+        )
+    with pytest.raises(ProspectiveShadowMaturityError, match="verified source hashes"):
+        store.capture_bound_decision(
+            daily_start=start, artifacts={**artifacts, "rule_snapshot_hash": b"changed"}, **inputs
+        )
+    late_inputs = {
+        **inputs,
+        "source_input_available_at": {
+            **inputs["source_input_available_at"],
+            "pit_publication_hash": decision + timedelta(seconds=1),
+        },
+    }
+    with pytest.raises(ProspectiveShadowMaturityError, match="available at decision time"):
+        store.capture_bound_decision(daily_start=start, artifacts=artifacts, **late_inputs)
+    assert not store.root.exists()
+    path = store.capture_bound_decision(daily_start=start, artifacts=artifacts, **inputs)
+    staged = json.loads(path.read_bytes())
+    assert staged["source_binding"]["daily_start_record_hash"] == start["record_hash"]
+    assert staged["source_binding"]["source_input_available_at"]["pit_publication_hash"] == decision.isoformat()
+    assert staged["formal_credit"] is False
+    assert staged["staged_observation"]["rule_snapshot_hash"] == expected["rule_snapshot_hash"]
+
+
+def test_staged_producer_links_later_settlement_without_mutating_decision(tmp_path: Path) -> None:
+    activation = _activation()
+    decision = datetime.fromisoformat("2026-08-17T08:30:00+08:00")
+    days = [date(2026, 8, 14), *(date(2026, 8, d) for d in (17, 18, 19, 20, 21, 24, 25))]
+    args = {
+        "activation": activation,
+        "decision": decision,
+        "trading_days": days,
+        "input_state_date": days[0],
+        "artifacts": {
+            f"{name}_hash": name.encode()
+            for name in ("pit_publication", "rule_snapshot", "portfolio_transition",
+                         "inference_artifact", "source_lineage")
+        },
+    }
+    with pytest.raises(ProspectiveShadowMaturityError, match="same day"):
+        stage_shadow_decision(now=NOW, **args)
+    staged = stage_shadow_decision(now=decision, **args)
+    observation = cast(dict[str, object], staged["staged_observation"])
+    decision_hash = str(observation["observation_hash"])
+    outcome_args = {
+        "activation": activation,
+        "staged_decision": staged,
+        "trading_days": days,
+        "horizon": 5,
+        "matured_at": datetime.fromisoformat("2026-08-25T12:00:00+08:00"),
+        "now": NOW,
+        "realized_return_bp": 23,
+        "rebalance_worthwhile": True,
+        "outcome_source": b"settlement",
+    }
+    with pytest.raises(ProspectiveShadowMaturityError, match="matching original"):
+        stage_shadow_settlement(decision_hash=HASHES[3], outcome_day=days[-1], **outcome_args)
+    with pytest.raises(ProspectiveShadowMaturityError, match="maturity boundary"):
+        stage_shadow_settlement(decision_hash=decision_hash, outcome_day=days[-2], **outcome_args)
+    settlement = stage_shadow_settlement(
+        decision_hash=decision_hash, outcome_day=days[-1], **outcome_args
+    )
+    assert settlement["settlement_id"] == f"{decision_hash}:h5"
+    assert settlement["formal_credit"] is False
+    assert observation["outcome_rows"] == []
+
+    store = IsolatedShadowObservationStore(tmp_path)
+    path = store.capture_decision(now=decision, **args)
+    initial_bytes = path.read_bytes()
+    with pytest.raises(FileExistsError):
+        store.capture_decision(now=decision, **args)
+    storage_inputs = {key: value for key, value in outcome_args.items() if key != "staged_decision"}
+    settlement_path = store.capture_settlement(
+        capture_day=decision.date(), decision_hash=decision_hash, outcome_day=days[-1], **storage_inputs
+    )
+    assert json.loads(settlement_path.read_bytes()) == settlement
+    with pytest.raises(FileExistsError):
+        store.capture_settlement(
+            capture_day=decision.date(), decision_hash=decision_hash, outcome_day=days[-1], **storage_inputs
+        )
+    assert path.read_bytes() == initial_bytes
+    assert {file.name for file in path.parent.iterdir()} == {"decision.json", "settlement-h5.json"}
+    assert store.verify_settlement(
+        capture_day=decision.date(), decision_hash=decision_hash, outcome_day=days[-1], **storage_inputs
+    ) == settlement_path
+    changed_inputs = {**storage_inputs, "outcome_source": b"another settlement source"}
+    with pytest.raises(ProspectiveShadowMaturityError, match="differs from verified inputs"):
+        store.verify_settlement(
+            capture_day=decision.date(), decision_hash=decision_hash, outcome_day=days[-1], **changed_inputs
+        )
+    original_settlement = settlement_path.read_bytes()
+    settlement_path.write_bytes(original_settlement.replace(b'"realized_return_bp": 23', b'"realized_return_bp": 24'))
+    with pytest.raises(ProspectiveShadowMaturityError, match="differs from verified inputs"):
+        store.verify_settlement(
+            capture_day=decision.date(), decision_hash=decision_hash, outcome_day=days[-1], **storage_inputs
+        )
 
 
 def _activation() -> ProspectiveClockActivation:
@@ -32,6 +165,7 @@ def _activation() -> ProspectiveClockActivation:
             "activation_trading_day": "2026-08-17",
             "decision_time": "08:30:00",
             "owner_activation_id": "owner-activation:pfs08-test",
+            "controlled_store_id": "controlled-store:pfs08-test",
         },
         activation_manifest_hash=HASHES[1],
     )

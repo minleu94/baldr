@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import shutil
+import json
+import sqlite3
 from datetime import date
 
 import pytest
@@ -11,6 +13,8 @@ from scripts.run_prospective_formal_activation_once import (
     _formal_paths,
     _publish_staged_outputs,
     _previous_trading_day,
+    _previous_official_trading_day,
+    _require_market_t1,
     _rollback_published_outputs,
 )
 
@@ -67,3 +71,39 @@ def test_staged_publish_refuses_existing_target(tmp_path):
 
 def test_previous_trading_day_uses_only_consecutive_t1() -> None:
     assert _previous_trading_day(date(2026, 8, 26)) == date(2026, 8, 25)
+
+
+def _calendar_fixture(tmp_path, monkeypatch, *, missing=None, mismatch=None):
+    days = []
+    for day, opened in [('2026-12-18', True), ('2026-12-19', False),
+                        ('2026-12-20', False), ('2026-12-21', True)]:
+        if day == missing:
+            continue
+        days.append({'date': day, 'twse': {'is_trading_day': opened},
+                     'tpex': {'is_trading_day': not opened if day == mismatch else opened}})
+    path = tmp_path / 'calendar.json'
+    path.write_text(json.dumps({'bundle_hash': 'fixture', 'days': days}), encoding='utf-8')
+    # 原始來源驗證由既有 planner 的獨立測試覆蓋。
+    monkeypatch.setattr('scripts.run_prospective_formal_activation_once._inspect_calendar_bundle',
+                        lambda *args, **kwargs: ({'bundle_hash': 'fixture',
+                                                 'raw_custody': {'verified': True}}, []))
+    return path
+
+
+def test_monday_uses_friday_for_market_t1(tmp_path, monkeypatch):
+    path = _calendar_fixture(tmp_path, monkeypatch)
+    previous = _previous_official_trading_day(path, date(2026, 12, 21))
+    assert previous == date(2026, 12, 18)
+    market = tmp_path / 'market.db'
+    with sqlite3.connect(market) as connection:
+        connection.execute('CREATE TABLE daily_prices (日期 TEXT)')
+        connection.execute('INSERT INTO daily_prices VALUES (?)', ('20261218',))
+    _require_market_t1(market, date(2026, 12, 21), previous_day=previous)
+
+
+@pytest.mark.parametrize('problem', ['missing', 'mismatch'])
+def test_calendar_rejects_gap_or_market_disagreement(tmp_path, monkeypatch, problem):
+    kwargs = {problem: '2026-12-20'}
+    path = _calendar_fixture(tmp_path, monkeypatch, **kwargs)
+    with pytest.raises(ProspectiveActivationOnceError, match='calendar_(day_missing|market_mismatch)'):
+        _previous_official_trading_day(path, date(2026, 12, 21))

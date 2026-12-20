@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from pathlib import Path
 import re
+from threading import Lock
 from typing import Mapping
 
 from ml_module.research_trial_registry import append_records, make_record
@@ -23,6 +24,7 @@ class NestedFitRegistrar:
         self.input_hashes = dict(input_hashes)
         self.pending: dict[str, dict] = {}
         self.claimed: set[str] = set()
+        self._claim_lock = Lock()
 
     def __call__(self, event: dict) -> bool:
         required = {'fit_key', 'model_spec_sha256', 'test_start', 'test_end', 'training_cutoff', 'train_rows',
@@ -72,10 +74,11 @@ class NestedFitRegistrar:
         spec['input_hashes'] = self.input_hashes
         if self.pending.get(key) != spec:
             raise ValueError('matching planned fit required')
-        if key in self.claimed:
-            raise ValueError('planned fit already claimed')
         record = make_record(run_id=self.run_id, fit_key=f'{self.outer_id}:planned:{key}', spec=spec,
                              evidence={'source_digests': self.input_hashes},
                              details={'status': 'planned', 'source_digests_are_claims': True})
-        append_records(self.registry, [], required_existing=(record,))
-        self.claimed.add(key)
+        with self._claim_lock:
+            if key in self.claimed:
+                raise ValueError('planned fit already claimed')
+            append_records(self.registry, [], required_existing=(record,))
+            self.claimed.add(key)

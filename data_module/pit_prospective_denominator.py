@@ -60,6 +60,13 @@ DATA_GOV_LICENSE_SHA256_20261207 = (
 DATA_GOV_LICENSE_SHA256_20261216 = (
     "sha256:c2b0d5f8b9aecbdf9b4116356bb99714ae3f0ec066d92b5de1096b1ae1ad142d"
 )
+# 12/18 與 12/11 保存頁比對，僅 Nuxt 資源檔名、buildId 與動態 email 不同。
+DATA_GOV_LICENSE_SHA256_20261218 = (
+    "sha256:805f71215d13ce6276bc545bd59f25f14a785ce834075dcb8f1443168f6babc0"
+)
+_PREVIOUS_20261218_PRODUCER_CODE_SHA256 = (
+    "sha256:e165b13a1621f30b5254542632a0f6fb17f85c105f722b52114fd06bc283a7e7"
+)
 _PREVIOUS_PRODUCER_CODE_SHA256 = (
     "sha256:118f16f1fea7f742ad6dde40a4d40cb3e9a27535fb214280dfd112405dbe8701"
 )
@@ -621,7 +628,8 @@ def validate_prospective_pit_denominator(
     producer_hash = _required_sha256(payload.get("producer_code_sha256"), "producer_code_sha256")
     if producer_hash not in {_producer_code_sha256(), _PREVIOUS_PRODUCER_CODE_SHA256,
                              _PREVIOUS_20261207_PRODUCER_CODE_SHA256,
-                             _PREVIOUS_20261216_LICENSE_PRODUCER_CODE_SHA256}:
+                             _PREVIOUS_20261216_LICENSE_PRODUCER_CODE_SHA256,
+                             _PREVIOUS_20261218_PRODUCER_CODE_SHA256}:
         raise ProspectivePITDenominatorError("denominator producer code hash mismatch")
     observed_at = _aware_datetime(payload.get("observed_at"), "denominator.observed_at")
     if observed_at > observed_now:
@@ -890,6 +898,7 @@ def _validate_license_document(payload: bytes) -> str:
         DATA_GOV_LICENSE_SHA256_20261120,
         DATA_GOV_LICENSE_SHA256_20261207,
         DATA_GOV_LICENSE_SHA256_20261216,
+        DATA_GOV_LICENSE_SHA256_20261218,
     }
     if raw_hash not in accepted and canonical_hash not in accepted:
         raise ProspectivePITDenominatorError("government license document fingerprint is not the registered version")

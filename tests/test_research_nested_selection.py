@@ -214,6 +214,7 @@ def test_lightgbm_adapter_with_synthetic_data(tmp_path, monkeypatch):
 
 
 def test_lightgbm_adapter_uses_same_named_columns_and_rejects_changed_width(monkeypatch, tmp_path):
+    from concurrent.futures import ThreadPoolExecutor
     import sys
     import numpy as np
     import pandas as pd
@@ -254,7 +255,16 @@ def test_lightgbm_adapter_uses_same_named_columns_and_rejects_changed_width(monk
         adapter('lgbm', train, registrar=register, fit_event=event)
     assert not seen
     path.write_bytes(original)
-    predict = adapter('lgbm', train, registrar=register, fit_event=event)
+    def claim_and_fit():
+        try:
+            return adapter('lgbm', train, registrar=register, fit_event=event)
+        except ValueError as error:
+            assert str(error) == 'planned fit already claimed'
+            return None
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        results = list(pool.map(lambda _: claim_and_fit(), range(2)))
+    predict, = [result for result in results if result is not None]
     decision = datetime.fromisoformat('2026-01-01T21:00:00+08:00')
     predict([{'decision_at': decision, 'symbol': 'a', 'features': (D(3), D(4))}])
     assert seen == [['feature_00000', 'feature_00001']] * 2

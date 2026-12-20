@@ -41,17 +41,25 @@ class ExitEvent:
 
 @dataclass(frozen=True)
 class CostPolicy:
-    commission_bp: int
+    commission_bp: int | Decimal
     sell_tax_bp: int
     slippage_bp: int
     minimum_commission: Decimal
+    fee_unit_twd: Decimal = CENT
 
     def __post_init__(self) -> None:
+        if (type(self.commission_bp) not in (int, Decimal)
+                or not Decimal(self.commission_bp).is_finite()
+                or not 0 <= self.commission_bp < 10000):
+            raise ValueError("手續費率必須是範圍內的有限基點")
         if any(type(v) is not int or not 0 <= v < 10000 for v in
-               (self.commission_bp, self.sell_tax_bp, self.slippage_bp)):
+               (self.sell_tax_bp, self.slippage_bp)):
             raise ValueError("費率必須是範圍內的整數基點")
+        if (type(self.fee_unit_twd) is not Decimal or not self.fee_unit_twd.is_finite()
+                or self.fee_unit_twd not in (CENT, Decimal(1))):
+            raise ValueError("費稅截位單位須為 NT$0.01 或 NT$1")
         if (not self.minimum_commission.is_finite() or self.minimum_commission < 0
-                or self.minimum_commission != self.minimum_commission.quantize(CENT)):
+                or self.minimum_commission != self.minimum_commission.quantize(self.fee_unit_twd)):
             raise ValueError("最低手續費無效")
 
 
@@ -96,7 +104,8 @@ def _money(value: Decimal) -> Decimal:
 
 
 def _commission(gross: Decimal, policy: CostPolicy) -> Decimal:
-    return max(policy.minimum_commission, _money(gross * policy.commission_bp / BP))
+    fee = (gross * policy.commission_bp / BP).quantize(policy.fee_unit_twd, rounding=ROUND_DOWN)
+    return max(policy.minimum_commission, fee)
 
 
 def _quote(quotes: dict[tuple[date, str], Quote], day: date, symbol: str) -> Quote:
@@ -320,7 +329,9 @@ def evaluate(*, sessions: list[date], signals: list[Signal], quotes: dict[tuple[
                         raise ValueError("賣出成交價無效")
                     gross = price * shares
                     fee = _commission(gross, costs)
-                    tax = _money(gross * costs.sell_tax_bp / BP)
+                    tax = (gross * costs.sell_tax_bp / BP).quantize(
+                        costs.fee_unit_twd, rounding=ROUND_DOWN
+                    )
                     if gross < fee + tax:
                         raise ValueError("賣出成本超過成交金額")
                     cash[sleeve] += gross - fee - tax
@@ -374,7 +385,10 @@ def evaluate(*, sessions: list[date], signals: list[Signal], quotes: dict[tuple[
                         shares -= 1
                     while price * (shares + 1) + _commission(price * (shares + 1), costs) <= allocation:
                         shares += 1
-                    if shares:
+                    if not shares:
+                        skipped.append({"sleeve": sleeve, "symbols": (symbol,),
+                                        "reason": "insufficient_allocation"})
+                    else:
                         gross = price * shares
                         _check_slippage_notional(liquidity_slippage, day, symbol, 'buy', gross)
                         fee = _commission(gross, costs)
@@ -446,5 +460,6 @@ def evaluate(*, sessions: list[date], signals: list[Signal], quotes: dict[tuple[
                                     "commission_bp": costs.commission_bp, "sell_tax_bp": costs.sell_tax_bp,
                                     "slippage_bp": costs.slippage_bp,
                                     "minimum_commission": costs.minimum_commission,
+                                    **({"fee_unit_twd": costs.fee_unit_twd} if costs.fee_unit_twd != CENT else {}),
                                     "slippage_mode": "per_trade_estimate" if liquidity_slippage is not None else "fixed"},
             "limitations": "需完整日曆與來源證據；滑價估計未證實容量或市場衝擊，停牌淨值為陳舊估值，下市壓力非實際回收"}

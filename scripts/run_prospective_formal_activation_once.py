@@ -10,14 +10,14 @@ from __future__ import annotations
 
 import argparse
 from collections.abc import Mapping
-from datetime import date, datetime, time
+from datetime import date, datetime, time, timedelta
 import json
 from pathlib import Path
 import shutil
 import sqlite3
 import sys
 import tempfile
-from typing import Any, Sequence
+from typing import Any, Callable, Sequence
 from zoneinfo import ZoneInfo
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -29,6 +29,7 @@ from data_module.formal_simulated_portfolio_ledger import (  # noqa: E402
     append_simulated_transition,
     build_simulated_transition,
 )
+from data_module.formal_next_clock_preparation import _inspect_calendar_bundle  # noqa: E402
 from data_module.prospective_capture_readiness import (  # noqa: E402
     build_prospective_capture_readiness_report,
     write_immutable_capture_readiness_report,
@@ -56,6 +57,10 @@ from data_module.prospective_simulated_ledger_manifest import (  # noqa: E402
 )
 from development_module.prospective_rule_only_decision import (  # noqa: E402
     produce_prospective_rule_only_decision,
+)
+from development_module.manual_rule_only_decision import (  # noqa: E402
+    ReadOnlyDailyPriceWindow,
+    load_read_only_daily_price_window,
 )
 from ml_module.allocation_contracts import (  # noqa: E402
     AllocationWeightContract,
@@ -87,17 +92,41 @@ def run_activation_once(
     pit_staging_package: Path,
     twse_raw: Path,
     tpex_raw: Path,
+    calendar_evidence: Path | None = None,
+    preopen_boundary: Callable[[ReadOnlyDailyPriceWindow], datetime] | None = None,
     now: datetime | None = None,
 ) -> dict[str, object]:
     """Capture all three formal inputs and publish strict readiness once."""
 
     observed = (now or datetime.now(TAIPEI)).astimezone(TAIPEI)
     clock = load_clock_manifest_for_capture(clock_manifest, now=observed)
-    _require_activation_boundary(clock, observed)
+    if preopen_boundary is None:
+        _require_activation_boundary(clock, observed)
+    elif (now is not None or calendar_evidence is None or observed.date() != clock.activation_trading_day
+          or not PIT_TIME <= observed.time() < DECISION_TIME):
+        raise ProspectiveActivationOnceError("preopen_boundary_requires_live_activation_window")
     symbols = _read_symbols(universe_symbols)
     final_paths = _formal_paths(output_root)
     _refuse_existing_formal_outputs(final_paths)
-    _require_market_t1(market_db, clock.activation_trading_day)
+    previous_day = (
+        _previous_official_trading_day(calendar_evidence, clock.activation_trading_day)
+        if calendar_evidence is not None
+        else _previous_trading_day(clock.activation_trading_day)
+    )
+    _require_market_t1(market_db, clock.activation_trading_day, previous_day=previous_day)
+    source_window = None
+    if calendar_evidence is not None:
+        # Rule 消費同一份已核對末日的唯讀視窗，避免休市日異常列改變 T-1。
+        source_window = load_read_only_daily_price_window(
+            market_db, decision_session=clock.activation_trading_day
+        )
+        if source_window.data_as_of_date != previous_day.isoformat():
+            raise ProspectiveActivationOnceError('market_db_window_t1_mismatch')
+        if preopen_boundary is not None:
+            observed = preopen_boundary(source_window)
+            _require_activation_boundary(clock, observed)
+            if observed != datetime.now(TAIPEI).replace(microsecond=0) or observed.time() != DECISION_TIME:
+                raise ProspectiveActivationOnceError("missed_live_decision_second")
 
     # Keep all producer writes outside the formal consumer paths until every
     # input has independently passed strict readiness.  This prevents a PIT
@@ -111,6 +140,8 @@ def run_activation_once(
         return _run_activation_capture(
             observed=observed,
             clock=clock,
+            previous_trading_day=previous_day,
+            source_window=source_window,
             symbols=symbols,
             market_db=market_db,
             calibration_policy=calibration_policy,
@@ -141,6 +172,8 @@ def _run_activation_capture(
     *,
     observed: datetime,
     clock: ProspectiveFormalClock,
+    previous_trading_day: date,
+    source_window: ReadOnlyDailyPriceWindow | None,
     symbols: tuple[str, ...],
     market_db: Path,
     calibration_policy: Path,
@@ -161,6 +194,7 @@ def _run_activation_capture(
 
     # Produce the owner-bound Rule source first.  It writes only TEMP source
     # custody; no formal path is touched until the HMAC artifact is ready.
+    window_args: dict[str, Any] = {} if source_window is None else {'source_window': source_window}
     rule_source = produce_prospective_rule_only_decision(
         development_output_root=development_output_root,
         market_db=market_db,
@@ -168,6 +202,7 @@ def _run_activation_capture(
         universe_symbols_json=universe_symbols,
         owner_acceptance_json=owner_acceptance,
         now=observed,
+        **window_args,
     )
 
     pit_capture = _build_pit_capture(
@@ -212,7 +247,6 @@ def _run_activation_capture(
         requests=requests,
     )
 
-    previous_trading_day = _previous_trading_day(clock.activation_trading_day)
     input_state = CausalPortfolioState.create(
         as_of_date=previous_trading_day.isoformat(),
         weights=AllocationWeightContract(positions_bp=(), cash_bp=10_000),
@@ -450,8 +484,47 @@ def _require_activation_boundary(clock: ProspectiveFormalClock, now: datetime) -
         raise ProspectiveActivationOnceError("before_rule_portfolio_boundary")
 
 
-def _require_market_t1(path: Path, activation_day: date) -> None:
-    previous = _previous_trading_day(activation_day).strftime("%Y%m%d")
+def _previous_official_trading_day(path: Path, activation_day: date) -> date:
+    """依已驗證的兩市官方 bundle 逐日回查，缺日或兩市不一致即阻擋。"""
+    raw = _read_json(path)
+    if not isinstance(raw, dict):
+        raise ProspectiveActivationOnceError('calendar_bundle_invalid')
+    projection, blockers = _inspect_calendar_bundle(path.resolve(), activation_date=activation_day)
+    if blockers or not isinstance(projection.get('raw_custody'), Mapping) or not projection['raw_custody'].get('verified'):
+        raise ProspectiveActivationOnceError('calendar_bundle_invalid:' + ','.join(blockers))
+    # 驗證期間 bundle 不得被替換。
+    if _read_json(path) != raw or raw.get('bundle_hash') != projection.get('bundle_hash'):
+        raise ProspectiveActivationOnceError('calendar_bundle_changed')
+    days = raw.get('days')
+    if not isinstance(days, list):
+        raise ProspectiveActivationOnceError('calendar_days_invalid')
+    by_date = {}
+    for row in days:
+        if not isinstance(row, dict) or not isinstance(row.get('date'), str) or row['date'] in by_date:
+            raise ProspectiveActivationOnceError('calendar_days_invalid')
+        by_date[row['date']] = row
+
+    def is_open(day: date) -> bool:
+        row = by_date.get(day.isoformat())
+        if not isinstance(row, dict):
+            raise ProspectiveActivationOnceError('calendar_day_missing:' + day.isoformat())
+        twse, tpex = row.get('twse'), row.get('tpex')
+        a = twse.get('is_trading_day') if isinstance(twse, dict) else None
+        b = tpex.get('is_trading_day') if isinstance(tpex, dict) else None
+        if type(a) is not bool or type(b) is not bool or a != b:
+            raise ProspectiveActivationOnceError('calendar_market_mismatch:' + day.isoformat())
+        return a
+
+    if not is_open(activation_day):
+        raise ProspectiveActivationOnceError('calendar_activation_not_open')
+    candidate = activation_day - timedelta(days=1)
+    while not is_open(candidate):
+        candidate -= timedelta(days=1)
+    return candidate
+
+
+def _require_market_t1(path: Path, activation_day: date, *, previous_day: date | None = None) -> None:
+    previous = (previous_day or _previous_trading_day(activation_day)).strftime("%Y%m%d")
     try:
         connection = sqlite3.connect(f"file:{path.resolve()}?mode=ro", uri=True)
         connection.execute("PRAGMA query_only = ON")
@@ -578,6 +651,7 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument("--pit-staging-package", type=Path, required=True)
     parser.add_argument("--twse-raw", type=Path, required=True)
     parser.add_argument("--tpex-raw", type=Path, required=True)
+    parser.add_argument('--calendar-evidence', type=Path, help='已驗證原始來源的官方交易日 planner bundle')
     return parser
 
 
@@ -596,6 +670,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             pit_staging_package=args.pit_staging_package,
             twse_raw=args.twse_raw,
             tpex_raw=args.tpex_raw,
+            calendar_evidence=args.calendar_evidence,
         )
     except (OSError, TypeError, ValueError, KeyError, sqlite3.Error) as error:
         print(

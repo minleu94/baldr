@@ -1,6 +1,42 @@
 # Gate 7 ML Shadow Engineering
 
+12/18 新增 [H20 隔離 adapter](../../scripts/capture_gate7_hgb.py)，盤前只讀既有 split proof，決策時重驗 strict 與受控三路來源，依 activation 版本停止。既有 fixture-only CLI 限制不變。操作、真實來源缺口與回滾見 [W13](GATE7_W13_DELIVERY.md)。
+
+## Gate 7 執行計畫（2026-12-17）
+
+依[工程 Roadmap §9–11](../00_core/ROADMAP_6M_ENGINEERING.md#9-gate-5signal-effectiveness-pruning)驗收。[交接清單](GATE_7_ASTRA_HANDOFF.md)逐項記錄結果與恢復事件。資源衝突依 W02、W01、W07、W05、W04、W03 排序。營運、模型與資料可並行，Gate 2 真實營運優先。當前授權排除正式 clock、排程、上傳、訓練、正式庫寫入及產品影響。
+
+## 防空轉與恢復規則
+
+1. 先列待回答的問題與可接受證據。首輪查權威清冊與原件，次輪改查 producer、替代來源或反證。連續兩輪無增量即停，禁止換關鍵字重掃。每批記新增列、完成產物、修復、解除依賴或排除路線。重讀相同內容不計進展。
+2. 純搜尋時間上限按問題累計。單檔 10 分鐘，模型與收據、欄位來源或外部錯誤各 30 分鐘，單一歷史 PIT 或權利 45 分鐘，契約依賴 60 分鐘。時間或輪次先到即收斂，已得反證立即停止。有效開發與驗證另計。
+3. 記錄已查位置、版本與結果，區分確認不存在、尚未建立、無權存取、未能驗證、尚未成熟。列明受影響用途、替代方案、負責人和重啟證據。hash 不保證模型存在，不追查已確認沒有的個人舊快照。
+4. 依事件標記 WAIT_NATURAL_DAY、WAIT_WEEKLY_REVIEW、WAIT_EXTERNAL、WAIT_OWNER。停止輪詢，切換獨立工作。有新收據、版本、權利或決議才恢復。外部同因連續兩個自然執行日失敗即審來源與依賴，不追加同類重試或放寬安全判定。
+5. 缺欄只隔離依賴它的股票日與回看窗口。先驗最小價量路徑，身分、版本、可得時鐘、事件、交易限制、成本與未解退出仍必查。保留完整分母及曝險。禁止事後選樣、補零或回填正式日。
+6. 負結果、不可恢復或 inconclusive 可結束本輪調查。缺件的 Task 或 Gate 維持未通過。Owner 決策集中交付，不能以等待為由擴大授權。
+
+### 各階段的交付與停止點
+
+| 階段 | 驗收及邊界 |
+|---|---|
+| 啟動前 | W02／03 核 Gate 2 真實 cadence，W04 核具名來源，W05 依 Gate 4 共用 Paper／EW 成果完成 Gate 5 決議。W01 核可載入模型與 parity。W07 做來源唯讀查核與隔離 producer 驗證。PFS-06 的 [deferred staging](../../data_module/prospective_capture_readiness.py#L103) 僅限未啟動，零 credit，不能代替 strict。 |
+| 啟動 | Gate 5 明確 yes、具名 Rule 與實體 challenger、cutoff、政策、輸入與 producer 合格後，另依授權核 PFS-07 或對應用途契約。保留完整準備日及未來共同交易日。不得要求此時已有未來 outcomes。 |
+| 自然累積 | 先不可變保存當日決策與 lineage，成熟後追加綁定原決策的 outcome。驗同日唯一、T-1、實際交易日距離及未解狀態。拒絕提前成熟、重覆、回播、改寫和合成。fixture-only 入口不能給正式 credit。 |
+| 審查 | PFS-08 各 H5／10／20／60 至少 20 筆成熟且雙類別，另須 20 真實日。再做 PFS-09／10 與成本後比較、purged OOS、校準、drift、rollback。選股或 H120 另核具名門檻，正式影響另批。 |
+
 ## 取證範圍與研究收據
+
+### Gate 2～6 依賴與可先派工項
+
+| Gate | 阻擋正式取證的條件 | 目前可並行與驗收原件 |
+|---|---|---|
+| 2 | 經 Gate 5 間接依賴真實 evidence cadence。按 Gate 2 原門檻核日運行、週覆盤、同日綁定及復原證據 | QA／Execution 繼續讀回自然終態與跨週原件。12/17 Evidence exit 2 是阻塞證據。模型冷載與隔離驗證可先做 |
+| 3 | 具名用途採用的特徵、母體、交易限制、事件及標籤，須具備相應的 PIT 版本、來源及權利。依實際所用資料逐項驗收 | Data Audit 先驗價量、可交易性與退出來源。法人、信用及其他未採用欄位繼續隔離查核 |
+| 4 | 經 Gate 5 依賴共用 Policy、同池 Equal Weight、可重現 Paper outcomes、成交與成本。配置用途另需符合自身的因果 Ledger 契約 | Quant／QA 已核同池目標權重與開盤觀察。共同行情、成交與淨值待證。完整 Portfolio Coach 可依持倉需求另行驗收 |
+| 5 | **直接硬前置**。明確 yes、已凍結產品 Rule baseline 及可重驗的規則去留證據。現況 inconclusive | Quant 可先鎖 Experiment Contract，並補 scheduled Rule 的原始輸入及可比較的 OOS／forward／Paper。Manual Rule 同日重播已驗，仍待決議 |
+| 6 | 單純排序可並行。有採用 thesis、Exit 或部位風險狀態的用途，須先取得所用欄位、交易時鐘及狀態轉換的合格證據 | 先核新 Paper 部位的進場身分與事件。既有六筆舊列依契約保留降級處理 |
+
+[Gate 2～7 契約](../00_core/ROADMAP_6M_ENGINEERING.md#6-gate-2real-evidence-operating-loop) · [當前收據與阻塞](GATE7_W13_DELIVERY.md)
 
 研究 Shadow 的 A0 Paper、V2、V27 與離線對照各保留原候選資格。產品 Gate 7 取證由 Gate 5 的 `yes`、凍結的產品 Rule baseline、具名用途的合格輸入及已啟動的 prospective-only clock 共同成立。此後符合對應契約的成熟觀察才計入 Gate 7。PFS-08 的 20 個真實 Shadow 交易日與各 horizon 至少 20 筆成熟觀察、class coverage 等條件沿該契約驗證。正式排序或配置影響另須 promotion／rollback 與獨立核准。[六個月工程 Roadmap](../00_core/ROADMAP_6M_ENGINEERING.md#11-gate-7ml-shadow-layer條件式)
 

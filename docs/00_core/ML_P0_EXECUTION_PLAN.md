@@ -1,5 +1,7 @@
 # Baldr ML P0 執行路線與 Terra 交接
 
+與 Gate 7 並行時遵守[防空轉與恢復規則](../06_qa/GATE_7_ML_SHADOW_ENGINEERING.md#防空轉與恢復規則)。調查可因缺證停止，Task 01–05 原驗收逐項保留。當前六項進度與重啟條件見[交接](../06_qa/GATE_7_ASTRA_HANDOFF.md)。
+
 **已依使用者指示復工，Task 01–05 尚未驗收完成。** 依下列順序自主推進；目前進度見 [執行狀態](../06_qa/ML_P0_EXECUTION_STATUS.md)。此處 P0 指獨立審查報告 §10 的 Task 01–05。產品 [Gate 與研究邊界](PRODUCT_ROADMAP_POST_REFACTOR.md) 另行驗收。研究可與 Gate 2–6 並行，P0 結束不授予正式排序、持倉操作或 Gate 7 通過資格。
 
 ## 交付目標

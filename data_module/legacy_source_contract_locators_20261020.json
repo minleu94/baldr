@@ -96,6 +96,30 @@
       "size_bytes": 1660,
       "origin_path": "D:\\Min\\Python\\Project\\FA_Data_Shadow\\release_v4\\official_market_events\\runs\\official-market-events-af1b4cbb9f59d8c3b6addfec\\raw\\twse.TWTAUU.capital_reduction_result\\year=2026\\response.json",
       "sha256": "sha256:b88bee55fab3726d01a413b598bc0b76348aec4d40e8b2b0fab00045e11e4496"
+    },
+    {
+      "origin_path": "D:\\Min\\Python\\Project\\FA_Data_Shadow\\recommendation_learning\\source_contract\\2026-10-06\\ee2c9f02fca13fc8\\contract.json",
+      "sha256": "sha256:95664d462baa878737bd346ea202ac92686be30862da1d724f87ca25a5260e53",
+      "current_path": "F:\\Min\\Python\\Project\\FA_Data_Shadow\\recommendation_learning\\source_contract\\2026-10-06\\ee2c9f02fca13fc8\\contract.json",
+      "size_bytes": 6127391
+    },
+    {
+      "origin_path": "D:\\Min\\Python\\Project\\FA_Data_Shadow\\recommendation_learning\\source_contract\\2026-10-12\\d23d741574bb4666\\contract.json",
+      "sha256": "sha256:aff7971e9b603ed479395be7424f61e2dbb1366820d55dd06d164bd6953a106a",
+      "current_path": "F:\\Min\\Python\\Project\\FA_Data_Shadow\\recommendation_learning\\source_contract\\2026-10-12\\d23d741574bb4666\\contract.json",
+      "size_bytes": 7167030
+    },
+    {
+      "origin_path": "D:\\Min\\Python\\Project\\FA_Data_Shadow\\recommendation_learning\\source_contract\\2026-10-14\\dfbec0171de4537b\\contract.json",
+      "sha256": "sha256:0ced7e2ed4fdf90773d0e26c4fc283ee2ca77e7538752451d641cc4daffb7e57",
+      "current_path": "F:\\Min\\Python\\Project\\FA_Data_Shadow\\recommendation_learning\\source_contract\\2026-10-14\\dfbec0171de4537b\\contract.json",
+      "size_bytes": 8034560
+    },
+    {
+      "origin_path": "D:\\Min\\Python\\Project\\FA_Data_Shadow\\recommendation_learning\\source_contract\\2026-10-15\\64f7390b61e41eac\\contract.json",
+      "sha256": "sha256:ef53ac0b9b2f86a26c0f4d24c310c7fca0ec0118aa8286f291b540be4e6fe889",
+      "current_path": "F:\\Min\\Python\\Project\\FA_Data_Shadow\\recommendation_learning\\source_contract\\2026-10-15\\64f7390b61e41eac\\contract.json",
+      "size_bytes": 8151934
     }
   ]
 }

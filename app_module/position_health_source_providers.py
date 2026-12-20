@@ -1231,11 +1231,26 @@ class ForwardPositionThesisBindingProvider:
             db_path=observed_calendar_path,
             calendar_cache_path=observed_calendar_path,
         )
-        next_review = _next_machine_review_date(
-            entry_date=date.fromisoformat(entry_date),
-            cadence=raw_cadence,
-            calendar=calendar,
-        )
+        if isinstance(calendar, OfficialTradingCalendar):
+            with calendar.read_operation(
+                observation_clock=CalendarObservationClock.historical_as_of(
+                    min(decision_at, observed_at)
+                ),
+                allow_online_probe=False,
+            ) as operation:
+                next_review = _next_machine_review_date(
+                    entry_date=date.fromisoformat(entry_date),
+                    cadence=raw_cadence,
+                    read_day=operation.is_official_trading_day,
+                )
+        else:
+            next_review = _next_machine_review_date(
+                entry_date=date.fromisoformat(entry_date),
+                cadence=raw_cadence,
+                read_day=lambda day: calendar.is_official_trading_day(
+                    day, allow_online_probe=False
+                ),
+            )
         raw_policy_trace = policy.get("source_trace")
         if not isinstance(raw_policy_trace, list) or not raw_policy_trace or not all(
             isinstance(item, str) and item.strip() for item in raw_policy_trace
@@ -1838,7 +1853,14 @@ def build_position_health_source_bundle(
     forward_binding_result = (
         ForwardPositionThesisBindingProvider(
             forward_binding_path,
-            calendar=forward_calendar,
+            calendar=forward_calendar if forward_calendar is not None else (
+                OfficialTradingCalendar(
+                    db_path=calendar_db_path or calendar_cache_path,
+                    calendar_cache_path=calendar_cache_path,
+                    temporary_closure_path=temporary_closure_path or calendar_cache_path,
+                )
+                if calendar_cache_path is not None else None
+            ),
         ).read_for_positions(
             positions,
             decision_date=decision_date,
@@ -2175,7 +2197,7 @@ def _next_machine_review_date(
     *,
     entry_date: date,
     cadence: int,
-    calendar: Any,
+    read_day: Any,
 ) -> date:
     """Find the next review after entry using only explicit official sessions."""
 
@@ -2183,7 +2205,7 @@ def _next_machine_review_date(
     counted = 0
     for _ in range(3660):
         current += timedelta(days=1)
-        result = calendar.is_official_trading_day(current, allow_online_probe=False)
+        result = read_day(current)
         is_trading = result[0] if isinstance(result, tuple) else result
         if is_trading is None:
             raise ValueError("forward_machine_thesis_review_calendar_day_unknown")

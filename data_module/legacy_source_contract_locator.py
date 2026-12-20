@@ -23,7 +23,7 @@ LEGACY_SOURCE_CONTRACT_LOCATOR_PROFILE_PATH = Path(__file__).with_name(
     "legacy_source_contract_locators_20261020.json"
 )
 LEGACY_SOURCE_CONTRACT_LOCATOR_PROFILE_SHA256 = (
-    "sha256:d0122a70ab2a48e6bd5f935b4cf70bcc02346ceb544af8cba846a51b96fdabd7"
+    "sha256:8bd7c101f8fce4ddce5a5c04cbef09e340de2ec725a61ad67182e0ba6522c8dc"
 )
 MAX_LOCATOR_PROFILE_BYTES = 32 * 1024
 MAX_LOCATED_DEPENDENCY_BYTES = 8 * 1024 * 1024
@@ -113,7 +113,7 @@ def _read_verified_locator_profile() -> list[dict[str, object]] | None:
     if payload.get("schema_version") != "legacy-source-contract-locators.v1":
         return None
     entries = payload.get("entries")
-    if not isinstance(entries, list) or len(entries) != 16:
+    if not isinstance(entries, list) or len(entries) != 20:
         return None
     origins: set[str] = set()
     currents: set[str] = set()

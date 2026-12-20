@@ -1936,6 +1936,18 @@ def main(argv: list[str] | None = None) -> int:
     payload["pipeline_timeout_seconds"] = args.pipeline_timeout_seconds
     payload["current_observed_wait_max_seconds"] = args.current_observed_wait_max_seconds
     payload.update(mode_fields)
+    if args.source_policy is None and date.fromisoformat(decision_date).weekday() >= 5:
+        payload.update(
+            status="skipped_non_trading_day",
+            reason="weekend_closed",
+            completed_at=datetime.now(TAIPEI).isoformat(timespec="seconds"),
+        )
+        payload["terminal_receipt_sha256"] = _write_terminal_receipt(
+            terminal_receipt_path, _terminal_receipt_projection(payload)
+        )
+        _write_json(status_path, payload)
+        print(json.dumps(payload, ensure_ascii=False, sort_keys=True))
+        return 0
     _write_json(status_path, payload)
 
     pipeline_deadline = time.monotonic() + args.pipeline_timeout_seconds

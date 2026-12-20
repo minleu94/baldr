@@ -2276,8 +2276,14 @@ def _is_nonretryable_policy_rejection(value: Mapping[str, object]) -> bool:
     if not isinstance(result, Mapping):
         return False
     blockers = result.get("blockers")
+    missing_frozen_mapping = (
+        blockers == ["paper policy sector mapping missing as-of recommendation freeze:0052,0053"]
+        and result.get("late_replay_policy") == "no_historical_backfill_pending_session_missed"
+        and result.get("formal_credit") is False
+        and result.get("broker_execution") is False
+    )
     expired_capture = False
-    if (
+    if missing_frozen_mapping or (
         isinstance(blockers, list)
         and "paper_event_source_capture_missing_durable_manifest" in blockers
         and result.get("late_replay_policy") == "no_historical_backfill_pending_session_missed"
@@ -4738,6 +4744,24 @@ def _expected_execution_fill_ids(
     return tuple(sorted(fill_ids))
 
 
+_TECH_ETF_POLICY_EFFECTIVE = datetime(2026, 12, 17, 23, 19, tzinfo=timezone.utc)
+_TECH_ETF_POLICY_SECTOR = "paper:twse-technology-etf:v1"
+_TECH_ETF_POLICY_SOURCES = {
+    "0052": {
+        "index": "臺灣證券交易所臺灣資訊科技指數",
+        "url": "https://www.twse.com.tw/zh/ETFortune/etfInfo/0052",
+        "sha256": "d1b1ffc33e1bff6cc2970afe92b0cbb1d5b760eae8008384ceb56b67b23548fa",
+        "captured_at": "2026-12-17T23:18:53.924492+00:00",
+    },
+    "0053": {
+        "index": "電子類加權股價指數",
+        "url": "https://www.twse.com.tw/zh/ETFortune/etfInfo/0053",
+        "sha256": "78f37b7feb98fb2deac9c72fa110e83d44b1700abef9e949b775e43265116007",
+        "captured_at": "2026-12-17T23:18:54.821020+00:00",
+    },
+}
+
+
 def _load_policy_sector_mapping(
     path: Path | None,
     *,
@@ -4879,7 +4903,12 @@ def _load_policy_sector_mapping(
             (available_at, effective_from, effective_to, sector, source_id)
         )
     result: dict[str, str] = {}
+    etf_sources: dict[str, dict[str, str]] = {}
     for symbol in symbols:
+        if freeze >= _TECH_ETF_POLICY_EFFECTIVE and symbol in _TECH_ETF_POLICY_SOURCES:
+            result[symbol] = _TECH_ETF_POLICY_SECTOR
+            etf_sources[symbol] = _TECH_ETF_POLICY_SOURCES[symbol]
+            continue
         candidates = by_symbol.get(symbol, [])
         if not candidates:
             continue
@@ -4911,6 +4940,12 @@ def _load_policy_sector_mapping(
         "official_source_required": True,
         "display_industry_fallback_allowed": False,
     }
+    if etf_sources:
+        source_projection["owner_approved_etf_policy"] = {
+            "sector_id": _TECH_ETF_POLICY_SECTOR,
+            "effective_at": _TECH_ETF_POLICY_EFFECTIVE.isoformat(),
+            "sources": etf_sources,
+        }
     if archive_readback is not None:
         source_projection.update(
             {

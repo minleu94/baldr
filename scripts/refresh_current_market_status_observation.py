@@ -212,7 +212,7 @@ def _fetch_bytes(
         read=3,
         status=3,
         backoff_factor=0.4,
-        status_forcelist=(429, 500, 502, 503, 504, 520),
+        status_forcelist=(429, 500, 502, 503, 504, 520, 525),
         # tpex.terminated_listing 為唯讀查詢 POST，僅在呼叫 POST 時納入重試清單，GET 維持原本邊界。
         allowed_methods=retry_methods,
         respect_retry_after_header=True,

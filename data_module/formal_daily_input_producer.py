@@ -23,6 +23,8 @@ import os
 from pathlib import Path
 import sqlite3
 import tempfile
+from time import sleep
+from urllib.error import HTTPError, URLError
 from typing import Any, Sequence, cast
 from urllib.parse import urlencode, urlparse
 from urllib.request import Request, urlopen
@@ -6910,6 +6912,25 @@ def _explicit_formal_source_projections(
 
 
 def _fetch_official_source(url: str) -> OfficialSourceResponse:
+    day = datetime.now(TAIPEI).date()
+    for attempt in range(3):
+        if attempt:
+            sleep(2 * attempt)
+            now = datetime.now(TAIPEI)
+            if now.date() != day or now.time() >= PIT_PREOPEN_CUTOFF:
+                raise FormalDailyInputProducerError("PIT retry outside preopen window")
+        try:
+            return _fetch_official_source_once(url)
+        except OSError as error:
+            cause = error.reason if isinstance(error, URLError) else error
+            if attempt == 2 or isinstance(error, HTTPError) or not isinstance(
+                cause, (TimeoutError, ConnectionResetError, ConnectionAbortedError)
+            ):
+                raise
+    raise AssertionError("unreachable")
+
+
+def _fetch_official_source_once(url: str) -> OfficialSourceResponse:
     request = Request(
         url,
         headers={

@@ -800,6 +800,30 @@ def publish_taiex_market_index(
     return result
 
 
+def read_saved_taiex_market_index_evidence(
+    *, output_root: Path, data_root: Path, database_path: Path, source_date: str,
+) -> TaiexMarketIndexEvidence:
+    """從內容定址收據讀回指定行情日，保留原始擷取時間。"""
+    directory = output_root / "scheduled" / "taiex_market_index_evidence"
+    rows = []
+    for sidecar in directory.glob("*.json"):
+        if len(sidecar.stem) != 64 or any(char not in "0123456789abcdef" for char in sidecar.stem):
+            continue
+        evidence = read_taiex_market_index_evidence(
+            output_root=output_root, data_root=data_root, database_path=database_path,
+            descriptor={"status": "captured", "relative_path": sidecar.relative_to(output_root).as_posix(),
+                        "sha256": sidecar.stem},
+            source_date=source_date,
+        )
+        if evidence.status == "attested" and evidence.row is not None:
+            rows.append(evidence.row)
+    if not rows:
+        return TaiexMarketIndexEvidence("unknown", "no_verified_saved_capture")
+    return TaiexMarketIndexEvidence(
+        "attested", None, min(rows, key=lambda row: datetime.fromisoformat(row.first_observed_at))
+    )
+
+
 def read_taiex_market_index_evidence(
     *, output_root: Path, data_root: Path, database_path: Path,
     descriptor: Mapping[str, Any] | None, source_date: str,
@@ -832,6 +856,14 @@ def read_taiex_market_index_evidence(
         db_identity = _sha256(str(Path(database_path).resolve()).casefold().encode("utf-8"))
         if payload.get("database_identity_sha256") != db_identity:
             raise ValueError("database identity mismatch")
+        captures = payload.get("captures")
+        if not isinstance(captures, list):
+            raise ValueError("sidecar captures invalid")
+        matching = [item for item in captures if isinstance(item, dict) and item.get("source_date") == expected_date]
+        if not matching:
+            raise _EvidenceValidationError("key_not_observed_in_capture")
+        if len(matching) != 1:
+            raise ValueError("sidecar source date duplicated")
         csv_path = Path(data_root) / "meta_data" / "market_index.csv"
         csv_bytes = csv_path.read_bytes()
         if _sha256(csv_bytes) != payload.get("csv_sha256") or len(csv_bytes) != payload.get("csv_byte_count"):
@@ -849,14 +881,6 @@ def read_taiex_market_index_evidence(
         if frame.empty:
             raise ValueError("CSV has no rows")
         frame["日期"] = frame["日期"].map(_normal_date_key)
-        captures = payload.get("captures")
-        if not isinstance(captures, list):
-            raise ValueError("sidecar captures invalid")
-        matching = [item for item in captures if isinstance(item, dict) and item.get("source_date") == expected_date]
-        if not matching:
-            raise _EvidenceValidationError("key_not_observed_in_capture")
-        if len(matching) != 1:
-            raise ValueError("sidecar source date missing or duplicated")
         capture = matching[0]
         manifest_relative = Path(str(capture.get("manifest_path", "")))
         if manifest_relative.is_absolute() or any(part in {"", ".", ".."} for part in manifest_relative.parts):

@@ -14,7 +14,7 @@ import re
 import shutil
 import stat
 from typing import Any, Callable, Mapping
-from urllib.error import HTTPError
+from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 import uuid
 from zoneinfo import ZoneInfo
@@ -178,18 +178,24 @@ def _capture_monthly_revenue_research_candidate(
     source_rows: dict[str, list[dict[str, Any]]] = {}
     persisted_entity_bytes = 0
     consumed_entity_bytes = 0
+    request_count = 0
     for venue in ("twse", "tpex"):
         request_url = OFFICIAL_OPENAPI_URLS[venue]
         entity_read_limit = min(
             MAX_VENUE_ENTITY_BYTES + 1,
             max(1, MAX_AGGREGATE_ENTITY_BYTES - consumed_entity_bytes + 1),
         )
+        retry_errors: list[str] = []
         result, raw_rows, entity_bytes = _fetch_venue(
             venue=venue,
             request_url=request_url,
             opener=opener,
             entity_read_limit=entity_read_limit,
+            retry_errors=retry_errors,
         )
+        request_count += 1 + len(retry_errors)
+        if retry_errors:
+            result["transport_retry_errors"] = retry_errors
         source_results[venue] = result
         consumed_entity_bytes += int(result.get("body_bytes_read") or 0)
         persisted_entity_bytes += len(entity_bytes or b"")
@@ -358,7 +364,7 @@ def _capture_monthly_revenue_research_candidate(
         "run_id": run_id,
         "run_root": str(run_root),
         "candidate_period": period,
-        "source_requests_made": len(source_results),
+        "source_requests_made": request_count,
         "source_entity_bytes_saved": persisted_entity_bytes,
         "source_results": source_results,
         "diagnostics": diagnostics,
@@ -384,6 +390,7 @@ def _fetch_venue(
     request_url: str,
     opener: _OpenUrl,
     entity_read_limit: int,
+    retry_errors: list[str],
 ) -> tuple[dict[str, Any], list[dict[str, Any]] | None, bytes | None]:
     request = Request(
         request_url,
@@ -395,7 +402,16 @@ def _fetch_venue(
         method="GET",
     )
     try:
-        response = opener(request, timeout=REQUEST_TIMEOUT_SECONDS)
+        try:
+            response = opener(request, timeout=REQUEST_TIMEOUT_SECONDS)
+        except OSError as exc:
+            reason = exc.reason if isinstance(exc, URLError) else exc
+            if venue != "tpex" or isinstance(exc, HTTPError) or not (
+                isinstance(reason, ConnectionResetError) or getattr(reason, "winerror", None) == 10054
+            ):
+                raise
+            retry_errors.append(str(exc)[:1000])
+            response = opener(request, timeout=15)
     except HTTPError as exc:
         body, too_large, read_error = _read_limited_entity(
             exc,

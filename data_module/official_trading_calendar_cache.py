@@ -889,6 +889,7 @@ def refresh_twse_temporary_closure_events(
     now_provider: Callable[[], datetime] | None = None,
     request_fn: Callable[..., Any] | None = None,
     max_detail_requests: int = MAX_TEMPORARY_CLOSURE_DETAIL_REQUESTS,
+    list_timeout_seconds: int = 8,
 ) -> dict[str, object]:
     """由官方新聞清單自動發現並保存臨時全面休市公告。
 
@@ -902,6 +903,8 @@ def refresh_twse_temporary_closure_events(
     """
 
     _validate_year(calendar_year)
+    if isinstance(list_timeout_seconds, bool) or not isinstance(list_timeout_seconds, int) or not 1 <= list_timeout_seconds <= 30:
+        raise OfficialCalendarCacheError("list_timeout_seconds must be between 1 and 30")
     if (
         isinstance(max_detail_requests, bool)
         or not isinstance(max_detail_requests, int)
@@ -946,7 +949,7 @@ def refresh_twse_temporary_closure_events(
         response = request(
             TWSE_NEWS_LIST_URL,
             params={"tag": "休市", "response": "json"},
-            timeout_seconds=8,
+            timeout_seconds=list_timeout_seconds,
             max_attempts=1,
         )
         raw_list = getattr(response, "content", None)

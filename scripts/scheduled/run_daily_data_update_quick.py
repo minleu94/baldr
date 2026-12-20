@@ -1406,7 +1406,7 @@ def _discover_quick_temporary_closures(
         or errors != [transport_error]
     ):
         return first
-    second = refresh_twse_temporary_closure_events(**options)
+    second = refresh_twse_temporary_closure_events(**options, list_timeout_seconds=30)
     return {
         **second,
         "network_attempts": int(first["network_attempts"]) + int(second["network_attempts"]),

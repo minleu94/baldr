@@ -34,7 +34,11 @@ def test_quick_retries_temporary_closure_list_transport_failure(monkeypatch, tmp
         {"status": "temporary_closure_discovery_blocked", "errors": [error], "network_attempts": 1},
         {"status": "temporary_closure_events_not_found", "errors": [], "network_attempts": 1},
     ])
-    monkeypatch.setattr(runner, "refresh_twse_temporary_closure_events", lambda **kwargs: next(outcomes))
+    calls = []
+    def refresh(**kwargs):
+        calls.append(kwargs)
+        return next(outcomes)
+    monkeypatch.setattr(runner, "refresh_twse_temporary_closure_events", refresh)
     result = runner._discover_quick_temporary_closures(
         calendar_year=2026, cache_root=tmp_path / "cache", allowed_root=tmp_path,
         observed_at=datetime(2026, 12, 16, tzinfo=timezone.utc),
@@ -43,6 +47,22 @@ def test_quick_retries_temporary_closure_list_transport_failure(monkeypatch, tmp
     assert result["network_attempts"] == 2
     assert result["first_attempt_errors"] == [error]
     assert result["errors"] == []
+    assert "list_timeout_seconds" not in calls[0]
+    assert calls[1]["list_timeout_seconds"] == 30
+
+
+def test_quick_keeps_blocked_when_both_closure_attempts_fail(monkeypatch, tmp_path):
+    error = "RuntimeError:無法取得資料: https://www.twse.com.tw/rwd/zh/news/newsList"
+    monkeypatch.setattr(runner, "refresh_twse_temporary_closure_events", lambda **kwargs: {
+        "status": "temporary_closure_discovery_blocked", "errors": [error], "network_attempts": 1,
+    })
+    result = runner._discover_quick_temporary_closures(
+        calendar_year=2026, cache_root=tmp_path / "cache", allowed_root=tmp_path,
+        observed_at=datetime(2026, 12, 17, tzinfo=timezone.utc),
+    )
+    assert result["status"] == "temporary_closure_discovery_blocked"
+    assert result["network_attempts"] == 2
+    assert result["first_attempt_errors"] == result["errors"] == [error]
 
 from data_module.official_trading_calendar_cache import (
     build_twse_calendar_cache,

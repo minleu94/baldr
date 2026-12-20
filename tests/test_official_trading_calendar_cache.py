@@ -822,7 +822,9 @@ def test_operational_news_discovery_is_bounded_and_observable_when_unavailable(
 ) -> None:
     now = datetime(2026, 9, 7, 12, 0, tzinfo=timezone.utc)
 
+    calls = []
     def unavailable(*args: object, **kwargs: object) -> object:
+        calls.append(kwargs)
         raise RuntimeError("official endpoint unavailable")
 
     result = refresh_twse_temporary_closure_events(
@@ -832,12 +834,15 @@ def test_operational_news_discovery_is_bounded_and_observable_when_unavailable(
         observed_at=now,
         now_provider=lambda: now,
         request_fn=unavailable,
+        list_timeout_seconds=30,
     )
 
     assert result["status"] == "temporary_closure_discovery_blocked"
     assert result["network_attempts"] == 1
     assert result["detail_requests"] == 0
     assert result["events"] == []
+    assert calls[0]["timeout_seconds"] == 30
+    assert calls[0]["max_attempts"] == 1
     assert list((tmp_path / "calendar").glob("*.json")) == []
 
 

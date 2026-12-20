@@ -16,6 +16,7 @@ from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import date, datetime, time, timezone
 import hashlib
+from time import sleep
 from http.client import IncompleteRead, RemoteDisconnected
 import json
 import os
@@ -790,7 +791,9 @@ def _read_split_config_proof_bundle(
         raise PITTaxonomySourceError("split config proof requires the v2 taxonomy candidate")
     if (
         bundle.get("taxonomy_coverage_complete") is not True
-        or bundle.get("rule_scope_compatible") is not False
+        # 相容性由下方完整 validator 依兩份母體重算，與操作權限獨立。
+        or type(bundle.get("rule_scope_compatible")) is not bool
+        or bundle.get("broker_order_allowed") is not False
         or bundle.get("formal_oos_allowed") is not False
         or bundle.get("production_action_allowed") is not False
         or bundle.get("promotion_eligible") is not False
@@ -824,6 +827,8 @@ def _read_split_config_proof_bundle(
         ) from error
     if validated.get("schema_version") != "pit-industry-taxonomy-daily-bundle.v2":
         raise PITTaxonomySourceError("split candidate full validator did not return v2")
+    if validated.get("rule_scope_compatible") is not bundle["rule_scope_compatible"]:
+        raise PITTaxonomySourceError("split candidate Rule compatibility mismatch")
     if _proof_file_bytes(
         bundle_path, "split candidate bundle manifest recheck", 16 * 1024 * 1024
     ) != bundle_raw:
@@ -4404,10 +4409,20 @@ def _proof_child(
 
 
 def _proof_file_bytes(path: Path, label: str, max_bytes: int) -> bytes:
-    try:
-        return _read_regular_single_link_file(path, label=label, max_bytes=max_bytes)
-    except (CaptureValidationError, OSError) as error:
-        raise PITTaxonomySourceError(f"{label} proof file custody failed") from error
+    for delay in (0.1, 0.3, 0):
+        try:
+            return _read_regular_single_link_file(path, label=label, max_bytes=max_bytes)
+        except (CaptureValidationError, OSError) as error:
+            cause = error.__cause__ if isinstance(error, CaptureValidationError) else error
+            winerror = getattr(cause, "winerror", None)
+            code = getattr(error, "code", "os_error")
+            if delay and winerror in (32, 33) and code in ("os_error", f"{label}_unreadable"):
+                sleep(delay)
+                continue
+            raise PITTaxonomySourceError(
+                f"{label} proof file custody failed ({code}, winerror={winerror})"
+            ) from error
+    raise AssertionError("unreachable")
 
 
 def _assert_no_link_path(

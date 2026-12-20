@@ -14,9 +14,12 @@ from decimal import Decimal, InvalidOperation
 import hashlib
 import json
 import math
+import time as time_module
 from pathlib import Path
 from typing import Any, Callable
+from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
+from uuid import uuid4
 from zoneinfo import ZoneInfo
 
 TAIPEI_TZ = ZoneInfo("Asia/Taipei")
@@ -163,8 +166,17 @@ def capture_mops_first_release_snapshot(
     all_rows: list[dict[str, Any]] = []
 
     for market, url in sources:
+        retry_errors = []
+        for attempt in range(1, 4):
+            try:
+                raw_bytes = fetcher(url, DEFAULT_TIMEOUT_SECONDS)
+                break
+            except OSError as error:
+                if attempt == 3 or not _credit_transient_transport_error(error):
+                    raise
+                retry_errors.append(type(error).__name__)
+                time_module.sleep(2 * attempt)
         observed_at = now_fn().astimezone(TAIPEI_TZ).isoformat()
-        raw_bytes = fetcher(url, DEFAULT_TIMEOUT_SECONDS)
         raw_sha = _sha256_bytes(raw_bytes)
         raw_file = raw_dir / f"{market}_mops_{raw_sha[:16]}.json"
         _write_create_only_or_verify(raw_file, raw_bytes)
@@ -174,6 +186,8 @@ def capture_mops_first_release_snapshot(
         source_pins.append(
             {
                 "market": market,
+                "attempts": attempt,
+                "retry_errors": retry_errors,
                 "url": url,
                 "observed_at": observed_at,
                 "raw_file": str(raw_file.relative_to(track_dir)),
@@ -456,12 +470,33 @@ def _credit_source_date(rows: list[dict[str, Any]]) -> date | None:
     return next(iter(dates)) if len(dates) == 1 else None
 
 
+class CreditSnapshotFetchError(RuntimeError):
+    """信用來源擷取失敗；保留來源與實際嘗試次數供排程收據使用。"""
+
+    def __init__(self, source_key: str, attempts: int, cause: Exception, *, stage: str = "fetch") -> None:
+        super().__init__(f"{source_key}: {type(cause).__name__}: {cause}")
+        self.source_key = source_key
+        self.attempts = attempts
+        self.cause = cause
+        self.stage = stage
+
+
+def _credit_transient_transport_error(error: Exception) -> bool:
+    if isinstance(error, HTTPError):
+        return False
+    reason = error.reason if isinstance(error, URLError) else error
+    return isinstance(reason, (TimeoutError, ConnectionResetError, ConnectionAbortedError)) or (
+        isinstance(reason, OSError) and getattr(reason, "winerror", None) in {10053, 10054, 10060}
+    )
+
+
 def capture_credit_sbl_snapshot(
     *,
     snapshot_date: str,
     output_root: Path,
     fetcher: Callable[[str, int], bytes] = _default_http_get,
     now_fn: Callable[[], datetime] = _taipei_now,
+    sleep_fn: Callable[[float], None] = time_module.sleep,
 ) -> dict[str, Any]:
     """擷取政府開放資料免費 OpenAPI 之信用交易與借券賣出餘額現況快照（僅前瞻累積）。"""
     snapshot_day = date.fromisoformat(snapshot_date)
@@ -504,7 +539,16 @@ def capture_credit_sbl_snapshot(
 
     pins: list[dict[str, Any]] = []
     for spec in sources:
-        raw_bytes = fetcher(spec["url"], DEFAULT_TIMEOUT_SECONDS)
+        retry_errors: list[dict[str, str]] = []
+        for attempt in range(1, 4):
+            try:
+                raw_bytes = fetcher(spec["url"], DEFAULT_TIMEOUT_SECONDS)
+                break
+            except Exception as error:
+                if attempt == 3 or not _credit_transient_transport_error(error):
+                    raise CreditSnapshotFetchError(spec["source_key"], attempt, error) from error
+                retry_errors.append({"type": type(error).__name__, "message": str(error)[:512]})
+                sleep_fn(float(attempt * 2))
         completed = now_fn()
         if completed.tzinfo is None or completed.utcoffset() is None:
             raise ValueError("信用快照取得時間須帶時區")
@@ -512,9 +556,12 @@ def capture_credit_sbl_snapshot(
         raw_sha = _sha256_bytes(raw_bytes)
         raw_file = raw_dir / f"{spec['source_key']}_{raw_sha[:16]}.json"
         _write_create_only_or_verify(raw_file, raw_bytes)
-        parsed = json.loads(raw_bytes.decode("utf-8"))
-        if not isinstance(parsed, list) or not parsed or not all(isinstance(row, dict) for row in parsed):
-            raise ValueError(f"信用快照來源無有效資料列：{spec['source_key']}")
+        try:
+            parsed = json.loads(raw_bytes.decode("utf-8"))
+            if not isinstance(parsed, list) or not parsed or not all(isinstance(row, dict) for row in parsed):
+                raise ValueError(f"信用快照來源無有效資料列：{spec['source_key']}")
+        except (UnicodeError, ValueError) as error:
+            raise CreditSnapshotFetchError(spec["source_key"], attempt, error, stage="validate") from error
         first = parsed[0]
         sample_date = first.get("Date") or first.get("日期") or first.get("資料日期")
         source_day = _credit_source_date(parsed)
@@ -530,6 +577,8 @@ def capture_credit_sbl_snapshot(
             {
                 **spec,
                 "observed_at": observed_at,
+                "fetch_attempts": attempt,
+                "retry_errors": retry_errors,
                 "raw_file": str(raw_file.relative_to(track_dir)),
                 "raw_sha256": raw_sha,
                 "row_count": len(parsed),
@@ -611,10 +660,34 @@ def main(argv: list[str] | None = None) -> int:
             output_root=args.output_root,
         )
     if args.mode in ("credit_sbl", "all"):
-        results["credit_sbl"] = capture_credit_sbl_snapshot(
-            snapshot_date=target_date,
-            output_root=args.output_root,
-        )
+        try:
+            results["credit_sbl"] = capture_credit_sbl_snapshot(
+                snapshot_date=target_date,
+                output_root=args.output_root,
+            )
+        except CreditSnapshotFetchError as error:
+            failed_at = _taipei_now()
+            receipt = {
+                "schema_version": "baldr.tier1_pit.credit_sbl_failure.v1",
+                "snapshot_date": target_date,
+                "failed_at": failed_at.isoformat(),
+                "source_key": error.source_key,
+                "attempts": error.attempts,
+                "stage": error.stage,
+                "error_type": type(error.cause).__name__,
+                "error_message": str(error.cause)[:512],
+                "candidate_only": True,
+                "formal_pit": False,
+                "promotion_eligible": False,
+            }
+            failure_path = args.output_root / "credit_sbl" / "failures" / (
+                f"{failed_at:%Y%m%dT%H%M%S}_{uuid4().hex}.json"
+            )
+            _write_create_only_or_verify(
+                failure_path,
+                json.dumps(receipt, ensure_ascii=False, sort_keys=True, indent=2).encode("utf-8") + b"\n",
+            )
+            return 1
     print(json.dumps(results, ensure_ascii=False))
     return 0
 

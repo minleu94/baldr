@@ -442,11 +442,13 @@ def test_twse_suspension_query_never_requests_future_market_dates() -> None:
     assert "endDate=202611" not in twse.url
 
 
-def test_fetch_bytes_retries_tpex_520_then_returns_success(
+@pytest.mark.parametrize("gateway_status", [520, 525])
+def test_fetch_bytes_retries_tpex_gateway_then_returns_success(
+    gateway_status: int,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setattr(refresh_script.time, "sleep", lambda _: None)
-    outcomes = [(520, b"transient gateway error"), (200, b'{"data":[]}')]
+    outcomes = [(gateway_status, b"transient gateway error"), (200, b'{"data":[]}')]
     counters = _install_scripted_http_session(
         monkeypatch,
         lambda index: outcomes[min(index, len(outcomes) - 1)],
@@ -471,7 +473,7 @@ def test_fetch_bytes_retries_tpex_520_then_returns_success(
     assert retry.backoff_factor == 0.4
     assert retry.respect_retry_after_header is True
     assert retry.allowed_methods == frozenset({"GET"})
-    assert retry.status_forcelist == (429, 500, 502, 503, 504, 520)
+    assert retry.status_forcelist == (429, 500, 502, 503, 504, 520, 525)
 
 
 def test_fetch_bytes_http_520_exhaustion_is_bounded(

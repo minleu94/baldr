@@ -35,7 +35,10 @@ from data_module.pit_sector_membership_reader import (
 from data_module.twse_industry_index_capture import (
     verified_industry_projection_captures,
 )
-from data_module.taiex_market_index_publication import read_taiex_market_index_evidence
+from data_module.taiex_market_index_publication import (
+    read_saved_taiex_market_index_evidence,
+    read_taiex_market_index_evidence,
+)
 
 
 # 這份表是刻意維護的 exact mapping；不使用模糊字串猜配，避免把父層、
@@ -736,6 +739,11 @@ class IndustryStrengthService:
                 database_path=self.provider.db_path, descriptor=descriptors[0],
                 source_date=effective.isoformat(),
             )
+            if evidence.reason_code == "no_explicit_capture":
+                evidence = read_saved_taiex_market_index_evidence(
+                    output_root=output_root, data_root=Path(data_root),
+                    database_path=self.provider.db_path, source_date=effective.isoformat(),
+                )
             row = evidence.row
             if evidence.status != "attested" or row is None or row.close != close:
                 return None

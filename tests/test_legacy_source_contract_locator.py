@@ -169,7 +169,7 @@ def _dependency_fixture(
             "size_bytes": len(content),
         }
     ]
-    for index in range(1, 16):
+    for index in range(1, 20):
         entries.append(
             {
                 "origin_path": str(tmp_path / "d" / f"unused-{index}.json"),

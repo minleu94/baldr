@@ -82,6 +82,7 @@ def _run_capture(
     content_encodings: dict[str, str] | None = None,
     bodies: dict[str, bytes] | None = None,
     free_bytes: int = 64 * 1024 * 1024,
+    tpex_resets: int = 0,
 ) -> tuple[dict, list[tuple[str, int]], Path]:
     monkeypatch.setattr(capture_module, "REPO_ROOT", tmp_path)
     calls: list[tuple[str, int]] = []
@@ -95,6 +96,8 @@ def _run_capture(
         assert request.get_method() == "GET"
         assert request.get_header("Accept-encoding") == "identity"
         venue = next(key for key, source_url in OFFICIAL_OPENAPI_URLS.items() if source_url == url)
+        if venue == "tpex" and len(calls) - 1 <= tpex_resets:
+            raise capture_module.URLError(ConnectionResetError("connection reset"))
         body = body_overrides.get(
             venue,
             json.dumps(rows[venue], ensure_ascii=False, separators=(",", ":")).encode("utf-8"),
@@ -110,6 +113,16 @@ def _run_capture(
         disk_usage=lambda _path: SimpleNamespace(free=free_bytes),
     )
     return result, calls, Path(result.get("run_root", tmp_path / "no-run"))
+
+
+@pytest.mark.parametrize("resets,expected", [(1, "captured"), (2, "failed")])
+def test_tpex_connection_reset_retries_once(tmp_path, monkeypatch, resets, expected):
+    result, calls, _ = _run_capture(tmp_path, monkeypatch, tpex_resets=resets)
+    assert result["status"] == expected
+    assert result["source_requests_made"] == 3
+    assert calls[-1] == (OFFICIAL_OPENAPI_URLS["tpex"], 15)
+    assert len(result["source_results"]["tpex"]["transport_retry_errors"]) == 1
+    assert bool(result["candidate_manifest_sha256"]) == (expected == "captured")
 
 
 def test_capture_creates_hash_bound_full_scope_candidate_and_preserves_preview_contract(

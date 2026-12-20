@@ -416,22 +416,6 @@ class TWStockConfig:
         # 保持向後兼容
         self.base_dir = self.data_root
         
-        # 輸出基礎路徑信息（使用 logger 避免編碼和 I/O 問題）
-        try:
-            logger = logging.getLogger(__name__)
-            logger.info(f"數據目錄設置為: {self.data_root}")
-            logger.info(f"輸出目錄設置為: {self.output_root}")
-            logger.info(f"配置檔案: {self.profile}")
-        except (UnicodeEncodeError, ValueError, OSError) as e:
-            # 如果遇到編碼或 I/O 問題（例如標準輸出已關閉），使用 logger 或靜默處理
-            try:
-                logger = logging.getLogger(__name__)
-                logger.debug(f"Data directory: {self.data_root}")
-                logger.debug(f"Output directory: {self.output_root}")
-                logger.debug(f"Profile: {self.profile}")
-            except:
-                # 如果連 logger 都失敗，靜默處理（避免在動態導入時崩潰）
-                pass
     
     def resolve_path(self, subfolder: str) -> Path:
         """解析子資料夾路徑並創建目錄"""

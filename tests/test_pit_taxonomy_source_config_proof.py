@@ -15,6 +15,28 @@ CAPTURE_DATE = date(2026, 10, 1)
 STARTED_AT = datetime(2026, 10, 1, 7, 50, tzinfo=TAIPEI)
 
 
+@pytest.mark.parametrize("code", ["sample_unreadable", "sample_identity_changed"])
+def test_readback_retries_only_sharing_violation(monkeypatch, tmp_path, code):
+    attempts = []
+
+    def read(path, **kwargs):
+        attempts.append(path)
+        if len(attempts) == 1:
+            cause = OSError()
+            setattr(cause, "winerror", 32)
+            raise producer.CaptureValidationError(code, "test") from cause
+        return b"ok"
+
+    monkeypatch.setattr(producer, "_read_regular_single_link_file", read)
+    if code == "sample_unreadable":
+        assert producer._proof_file_bytes(tmp_path, "sample", 10) == b"ok"
+        assert len(attempts) == 2
+    else:
+        with pytest.raises(producer.PITTaxonomySourceError, match=code):
+            producer._proof_file_bytes(tmp_path, "sample", 10)
+        assert len(attempts) == 1
+
+
 @pytest.mark.parametrize("reason,live,allowed", [
     ("late source config proof is missing", True, True),
     ("late source config proof is missing", False, False),
@@ -96,6 +118,7 @@ def _config() -> dict[str, object]:
 def _synthetic_candidate(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
+    compatible: bool = False,
 ) -> tuple[Path, Path, Path, dict[str, object], dict[str, object]]:
     repo = tmp_path
     publication_root = repo / "output" / "formal_daily_publications"
@@ -157,7 +180,8 @@ def _synthetic_candidate(
         "captured_at": datetime(2026, 10, 1, 6, 11, tzinfo=TAIPEI).isoformat(),
         "status": "preopen_captured",
         "taxonomy_coverage_complete": True,
-        "rule_scope_compatible": False,
+        "rule_scope_compatible": compatible,
+        "broker_order_allowed": False,
         "formal_oos_allowed": False,
         "production_action_allowed": False,
         "promotion_eligible": False,
@@ -181,7 +205,8 @@ def _synthetic_candidate(
         producer,
         "validate_daily_pit_taxonomy_bundle",
         lambda *_args, **_kwargs: {
-            "schema_version": producer.PIT_TAXONOMY_SPLIT_BUNDLE_SCHEMA_VERSION
+            "schema_version": producer.PIT_TAXONOMY_SPLIT_BUNDLE_SCHEMA_VERSION,
+            "rule_scope_compatible": bundle["rule_scope_compatible"],
         },
     )
     monkeypatch.setattr(
@@ -201,13 +226,15 @@ def _synthetic_candidate(
 
 
 @pytest.mark.parametrize("live_config", [False, True])
+@pytest.mark.parametrize("compatible", [True, False])
 def test_late_source_config_proof_materializes_readbacks_and_is_idempotent(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     live_config: bool,
+    compatible: bool,
 ) -> None:
     repo, publication_root, bundle_path, config, fixture = _synthetic_candidate(
-        tmp_path, monkeypatch
+        tmp_path, monkeypatch, compatible
     )
     if live_config:
         config_path = repo / producer.PIT_TAXONOMY_LIVE_CONFIG_SOURCE_RELATIVE_PATH

@@ -3408,7 +3408,7 @@ def test_queue_resolves_sector_using_verified_frozen_identity(tmp_path: Path) ->
 
 
 @pytest.mark.parametrize("tamper", [False, True])
-@pytest.mark.parametrize("expired_capture", [False, True])
+@pytest.mark.parametrize("expired_capture", [False, True, "frozen_mapping"])
 @pytest.mark.parametrize("secondary_fills_error", [False, True])
 def test_nonretryable_policy_rejection_closes_only_verified_old_source(tmp_path: Path, tamper: bool, expired_capture: bool, secondary_fills_error: bool) -> None:
     """舊政策拒絕可結束 queue，但任何 candidate 異動仍需阻擋。"""
@@ -3420,7 +3420,10 @@ def test_nonretryable_policy_rejection_closes_only_verified_old_source(tmp_path:
     body.update(status="blocked", retryable=False, ledger=None, formal_credit=False,
                 blockers=["paper policy sector archive rejected:PITArchiveConsumerError:archive was not persisted before consumer decision",
                           "paper_event_source_capture_missing_durable_manifest"])
-    if expired_capture:
+    if expired_capture == "frozen_mapping":
+        body.update(broker_execution=False, late_replay_policy="no_historical_backfill_pending_session_missed",
+                    blockers=["paper policy sector mapping missing as-of recommendation freeze:0052,0053"])
+    elif expired_capture:
         body.update(broker_execution=False, late_replay_policy="no_historical_backfill_pending_session_missed",
                     blockers=["paper policy adapter blocked:ledger row predates declared history:fixture-fill", "paper_event_source_capture_missing_durable_manifest"])
     elif secondary_fills_error:

@@ -2138,11 +2138,17 @@ def _verify_current_observed_source_contract_binding(
         or binding.get("research_only") is not True
     ):
         raise ValueError("current-observed source binding eligibility flags are invalid")
-    contract_path = Path(str(binding.get("contract_path") or "")).expanduser().resolve()
+    raw_contract_path = Path(str(binding.get("contract_path") or "")).expanduser()
+    contract_path = raw_contract_path.resolve()
     contract_file_hash = str(binding.get("contract_file_sha256") or "")
     contract_content_hash = str(binding.get("contract_content_sha256") or "")
     if not contract_path.is_file() or contract_path.is_symlink():
-        raise ValueError("current-observed source contract receipt is missing")
+        relocated = locate_legacy_source_contract_dependency(
+            raw_contract_path, expected_sha256=contract_file_hash
+        )
+        if relocated is None:
+            raise ValueError("current-observed source contract receipt is missing")
+        contract_path = relocated
     if not _is_sha256_digest(contract_file_hash) or _sha256_file(contract_path) != contract_file_hash:
         raise ValueError("current-observed source contract file hash mismatch")
     if expected_contract_file_sha256 is not None and contract_file_hash != expected_contract_file_sha256:
@@ -3690,7 +3696,24 @@ def verify_current_observed_official_calendar_evidence(
     if not requested_path.is_absolute() or requested_path.is_symlink():
         raise ValueError("official calendar cache path is not a plain absolute path")
     resolved_path = requested_path.resolve(strict=True)
-    if resolved_path != requested_path or not resolved_path.is_file():
+    if resolved_path != requested_path:
+        # 允許專案官方 output junction（<repo_root>/output -> BaldrStorage/repo-output），
+        # 但仍拒絕 output 底下或解析後路徑中的任何 symlink／junction。
+        repo_output_link = Path(__file__).resolve().parents[1] / "output"
+        repo_output_resolved = repo_output_link.resolve(strict=True)
+        try:
+            rel_under_output = requested_path.relative_to(repo_output_link)
+        except ValueError as exc:
+            raise ValueError("official calendar cache path is not an exact regular file") from exc
+        if resolved_path != (repo_output_resolved / rel_under_output):
+            raise ValueError("official calendar cache path is not an exact regular file")
+        cursor = repo_output_link
+        for part in rel_under_output.parts:
+            cursor = cursor / part
+            is_junction = getattr(cursor, "is_junction", None)
+            if cursor.is_symlink() or (callable(is_junction) and is_junction()):
+                raise ValueError("official calendar cache path traverses a symlink")
+    if not resolved_path.is_file():
         raise ValueError("official calendar cache path is not an exact regular file")
     for parent in (resolved_path, *resolved_path.parents):
         if parent.is_symlink():

@@ -5,12 +5,14 @@ from __future__ import annotations
 from datetime import datetime, timedelta
 import json
 from pathlib import Path
+from urllib.error import HTTPError, URLError
 from zoneinfo import ZoneInfo
 
 import pytest
 
 from scripts.scheduled.capture_tier1_pit_snapshots import (
     TPEX_CREDIT_OPENAPI_URL,
+    CreditSnapshotFetchError,
     TPEX_MOPS_REVENUE_URL,
     TPEX_SBL_OPENAPI_URL,
     TWSE_CREDIT_OPENAPI_URL,
@@ -33,6 +35,22 @@ def _fake_mops_fetcher(twse_rows: list[dict], tpex_rows: list[dict]):
         raise AssertionError(f"unexpected url: {url}")
 
     return _fetch
+
+
+def test_mops_retries_only_reset_market(tmp_path: Path, monkeypatch) -> None:
+    calls = []
+    monkeypatch.setattr("time.sleep", lambda seconds: None)
+
+    def fetch(url: str, timeout: int) -> bytes:
+        calls.append(url)
+        if len(calls) == 2:
+            raise URLError(ConnectionResetError())
+        return b"[]"
+
+    capture_mops_first_release_snapshot(
+        snapshot_date="2026-12-18", output_root=tmp_path, fetcher=fetch,
+    )
+    assert calls == [TWSE_MOPS_REVENUE_URL, TPEX_MOPS_REVENUE_URL, TPEX_MOPS_REVENUE_URL]
 
 
 def test_mops_first_release_revision_and_idempotency(tmp_path: Path) -> None:
@@ -206,3 +224,109 @@ def test_credit_sbl_snapshot_marks_lag_and_uses_response_completion_clock(tmp_pa
     assert twse["verified_source_date"] is None
     assert sbl["verified_source_date"] is None
     assert twse["source_period_status"] == sbl["source_period_status"] == "unverified"
+
+
+def test_credit_snapshot_retries_only_failed_source_and_keeps_observation_clock(tmp_path: Path) -> None:
+    calls = []
+    delays = []
+    clock = datetime(2026, 12, 16, 18, 35, tzinfo=TAIPEI_TZ)
+
+    def fetch(url: str, _timeout: int) -> bytes:
+        nonlocal clock
+        calls.append(url)
+        clock += timedelta(seconds=1)
+        if url == TPEX_CREDIT_OPENAPI_URL and calls.count(url) == 1:
+            raise URLError(ConnectionResetError("reset"))
+        return json.dumps([{"Date": "1151216", "Code": "2330"}]).encode()
+
+    result = capture_credit_sbl_snapshot(
+        snapshot_date="2026-12-16", output_root=tmp_path, fetcher=fetch,
+        now_fn=lambda: clock, sleep_fn=delays.append,
+    )
+    sources = json.loads(Path(result["daily_path"]).read_text(encoding="utf-8"))["sources"]
+    assert calls == [TWSE_CREDIT_OPENAPI_URL, TPEX_CREDIT_OPENAPI_URL,
+                     TPEX_CREDIT_OPENAPI_URL, TPEX_SBL_OPENAPI_URL]
+    assert delays == [2.0]
+    assert [item["fetch_attempts"] for item in sources] == [1, 2, 1]
+    assert sources[1]["retry_errors"][0]["type"] == "URLError"
+    assert sources[1]["observed_at"] == "2026-12-16T18:35:03+08:00"
+
+
+def test_credit_snapshot_does_not_retry_http_rejection(tmp_path: Path) -> None:
+    calls = []
+
+    def fetch(url: str, _timeout: int) -> bytes:
+        calls.append(url)
+        raise HTTPError(url, 403, "forbidden", {}, None)
+
+    with pytest.raises(CreditSnapshotFetchError) as caught:
+        capture_credit_sbl_snapshot(snapshot_date="2026-12-16", output_root=tmp_path,
+                                    fetcher=fetch, sleep_fn=lambda _: pytest.fail("unexpected retry"))
+    assert caught.value.attempts == 1
+    assert len(calls) == 1
+    assert not (tmp_path / "credit_sbl" / "daily").exists()
+
+
+def test_retried_credit_snapshot_is_readable_only_after_observation(tmp_path: Path) -> None:
+    from scripts.research.v27_observed import credit_endpoints
+
+    observed = datetime(2026, 12, 16, 18, 35, tzinfo=TAIPEI_TZ)
+    calls = []
+
+    def fetch(url: str, _timeout: int) -> bytes:
+        calls.append(url)
+        if url == TPEX_CREDIT_OPENAPI_URL and calls.count(url) == 1:
+            raise URLError(ConnectionResetError("reset"))
+        return json.dumps([{"Date": "1151216", "SecuritiesCompanyCode": "1234",
+                            "MarginPurchaseBalance": "17"}]).encode()
+
+    capture_credit_sbl_snapshot(snapshot_date="2026-12-16", output_root=tmp_path,
+                                fetcher=fetch, now_fn=lambda: observed, sleep_fn=lambda _: None)
+    folder = tmp_path / "credit_sbl"
+    endpoints = ["2026-12-15", "2026-12-16"]
+    found, _ = credit_endpoints(folder, endpoints, observed)
+    assert found == {"2026-12-16": {"1234": 17000}}
+    assert credit_endpoints(folder, endpoints, observed - timedelta(seconds=1))[0] == {}
+
+
+def test_credit_snapshot_rejects_invalid_response_without_retry(tmp_path: Path) -> None:
+    calls = []
+    def fetch(url: str, _timeout: int) -> bytes:
+        calls.append(url)
+        return b"not-json"
+
+    with pytest.raises(CreditSnapshotFetchError) as caught:
+        capture_credit_sbl_snapshot(snapshot_date="2026-12-16", output_root=tmp_path,
+                                    fetcher=fetch, sleep_fn=lambda _: pytest.fail("unexpected retry"))
+    assert caught.value.stage == "validate" and caught.value.attempts == 1
+    assert len(calls) == 1
+
+
+def test_credit_snapshot_exhausts_bounded_retries_without_daily_snapshot(tmp_path: Path) -> None:
+    calls = []
+    delays = []
+    def fetch(url: str, _timeout: int) -> bytes:
+        calls.append(url)
+        raise URLError(TimeoutError("timed out"))
+
+    with pytest.raises(CreditSnapshotFetchError) as caught:
+        capture_credit_sbl_snapshot(snapshot_date="2026-12-16", output_root=tmp_path,
+                                    fetcher=fetch, sleep_fn=delays.append)
+    assert caught.value.attempts == 3
+    assert len(calls) == 3 and delays == [2.0, 4.0]
+    assert not (tmp_path / "credit_sbl" / "daily").exists()
+
+
+def test_credit_cli_records_failed_source_without_creating_daily_snapshot(tmp_path: Path, monkeypatch) -> None:
+    from scripts.scheduled import capture_tier1_pit_snapshots as module
+
+    def fail(**_kwargs):
+        raise CreditSnapshotFetchError("tpex_11387_margin_balance", 3, TimeoutError("timeout"))
+
+    monkeypatch.setattr(module, "capture_credit_sbl_snapshot", fail)
+    assert module.main(["--mode", "credit_sbl", "--date", "2026-12-16", "--output-root", str(tmp_path)]) == 1
+    failure, = (tmp_path / "credit_sbl" / "failures").glob("*.json")
+    receipt = json.loads(failure.read_text(encoding="utf-8"))
+    assert receipt["source_key"] == "tpex_11387_margin_balance"
+    assert receipt["attempts"] == 3 and receipt["formal_pit"] is False
+    assert not (tmp_path / "credit_sbl" / "daily").exists()

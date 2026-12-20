@@ -1,5 +1,7 @@
 # QA 證據導覽
 
+- [信用快照與 A0 來源恢復檢查（2026-12-16）](CREDIT_A0_SOURCE_RECOVERY_20261216.md)：快照缺件、transport 重試、A0 候選與自然排程驗收界線。
+
 - [Evidence／Paper 來源查核與接續（2026-12-16）](EVIDENCE_SOURCE_RECOVERY_HANDOFF_20261216.md)：自然與隔離收據、月營收逐筆狀態、Q3 原件、成份缺口及可重用產物。
 
 - [UI 非同步與測試逾時修復（2026-12-16）](UI_ASYNC_AND_TEST_TIMEOUT_REPAIR_20261216.md)：工作台 worker 生命週期、時間軸執行緒驗證與完整合成選股測試。

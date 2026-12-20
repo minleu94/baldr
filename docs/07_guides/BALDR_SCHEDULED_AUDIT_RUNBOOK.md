@@ -1,5 +1,53 @@
 # baldr 全排程唯讀稽核 Runbook
 
+12/15–12/16 的 Quick／Evidence、Paper、Forward 及資料來源原件位置與續查界線見 [Evidence／Paper 來源查核與接續](../06_qa/EVIDENCE_SOURCE_RECOVERY_HANDOFF_20261216.md)。最新自然排程仍以同次 terminal 與來源收據為準。
+
+### 2026-12-20 Learning、PIT 與 Formal Input
+
+一般 Learning 排程在台北週末回傳 `skipped_non_trading_day` 並保存獨立終態。隔離執行 exit 0，未進入擷取或訓練。四份舊 capture 綁定 D 槽契約，F 槽對應原件均與各自宣告 SHA-256 一致。將四份契約加入既有逐檔雜湊定位清單後，三份仍缺原日曆快取的路徑驗證，10/14 仍缺 scheduled snapshot artifact root。未修改 capture 或降低訓練資格。
+
+12/18 Rule history manifest 已由正式 reader 按原批次時間驗證 `formal_ready=true`。原 Formal Input 終態保留。同日 PIT proof 仍缺 `completion_receipt.json`。隔離執行、唯讀查證及 52 項回歸測試紀錄在 `output/tasks/learning-weekend-20261220/`。
+
+後續深入追查與修復：
+- **已修復**：`verify_current_observed_official_calendar_evidence()` 先前以 `resolved_path != requested_path` 直接拒絕專案官方 `output` junction（`<repo_root>/output` → `F:\Min\Python\Project\BaldrStorage\repo-output`）。現僅放行嚴格位於 `repo_output_link` 下且無額外 symlink／junction 之對應實體檔（外部 symlink／junction 仍一律拒絕），並保留 `load_verified_twse_calendar_cache` 與 SHA-256 驗證；四份歷史日曆快取（10/06、10/12、10/14、10/15）於原觀測時間回讀 SHA-256 皆相符。另已將 `BALDR_AUTOMATION_COMMON.md` 舊 `24 項` 清冊文字更正為實際 `25 項（17 啟用／8 停用）`。
+- **已查明且不可偽造／不可繞過**：
+  - 10/06、10/12、10/14、10/15 四份舊 capture 對應之 `snapshot/source.sqlite` 與 `snapshot/snapshot_receipt.json` 在 `D:` 與 `F:` 皆已不存在（`F:\Min\Python\Project\FA_ML_Research\current_stock_cycles\...` 僅剩 `child_evidence`、`context`、`model` 等檔），且四筆原保存時間均晚於當日 13:30 收盤；10/14 另綁定舊 `snapshot_output_root=D:\Min\Python\Project\FA_Data_Shadow`（其 `recommendation_snapshot.stdout.bin` 57,159B 與 `rec_04110d6467344b4cbee11397d052255a` 在 F 槽雜湊相符）。
+  - 12/18 Formal Input stdout 顯示 `formal_rule_history_source_file_missing` 已於同輪 `resolved_preflight_blockers` 解除，剩餘實際阻塞為 `formal_ledger_source_missing`。
+  - 12/18 PIT proof 目錄 `6c54c089...`（及另筆 `893c01e0...`）缺 `completion_receipt.json`，依 10/07 規則保留 partial 不補簽；`_proof_file_bytes` 既有 WinError 32/33 有限重讀條件已與 `_read_regular_single_link_file` 的 `{label}_unreadable` 錯誤碼對齊。
+  - `ml`、`moomoo-200-risk-lab` 自動化均已 `PAUSED`，`f29ef32b` 已刪除；`575b0731`、`54f70fc3` 保留待 12/21 自然收據驗收後再清理。
+
+### 2026-12-19 週末 TAIEX 基準
+
+12/19 是週六，12/18 是上一交易日。12/19 的 `industry_strength_as_of_fallback:2026-12-18` 記錄正常沿用的行情日，與基準擷取時點缺失是兩個不同狀態。Forward 20 日摘要有 258 筆成熟結果缺公司行動與交易限制的完整來源覆蓋、6 筆缺產業 benchmark，另有 28 筆未到期。保存的 12/15 窗口核對只證明部分事件，ETF 投影只可供該次隔離研究。12/18 兩市分類 bundle 已保存，但設定 proof 目錄仍只有 `config_proof.json` 與 `source_config.json`，缺 `completion_receipt.json`。現況映射仍為研究用途，1228 筆市場範圍排除、3 個未映射類別與 5 個未映射指數應保留原診斷。
+
+完整隔離 Evidence 已以 12/19 原推薦與已保存的 Paper 健康基準重驗，`--sources all`，內外 exit 0、errors 0、blocking gaps 0。child stdout 的 SHA-256 與 bytes 回讀相符，`benchmark_available_at_unrecorded` 已消失。仍有 8 項警告，涵蓋 Forward、產業映射資格及週末採用 12/18 行情日。此輪唯讀使用行情和 Paper 資料庫，隔離目錄只複製小型來源收據與 Watchlist。終態 `output/tasks/weekend-taiex-20261219/full/status.json`，SHA-256 `7550b1d161ae1a7fde17027f795594a5f82f35f6a72442b6c1bab5947c7951da`。
+
+自然 Evidence exit 0，終態 SHA-256 `b5c6b2003519ccf8ef07576970db6e054272cb29f9d70e84750c6e070906342d`。週末 Quick `20261219-41768` 的 `no_explicit_capture` 讓基準時點缺失。產業強度 reader 現於該狀態回讀指定行情日的內容定址收據，沿用原件、CSV、SQLite、收盤值與決策時點驗證。12/18 收據 SHA-256 `f5a13164b0182431319f593d928badab3a4c52e6acf11f1c786b76727e579662` 的實際收盤為 38437.38，首次觀察為台北 20:20:35，historical PIT 為 false。唯讀驗證見 `output/tasks/weekend-taiex-20261219/real/verify.log`，回歸測試 35 項通過。原自然收據保留，完整 Evidence 未重跑。
+
+### 2026-12-18 Quick 月營收研究擷取
+
+自然 Quick `20261218-46884` 核心通過。研究 child 在取得 TPEx HTTP 回應前遇到 `WinError 10054`，exit 2，未產生雙市場候選。原始研究收據 `F:/Min/Python/Project/FA_Data/output/scheduled/data_update_quick/research_capture_receipts/20261218-46884-ae898769ba93435f887c0a1ab1c20959.json` 的 SHA-256 為 `2b1f5c8a00ac5499500b69ca59532ef60e9cf7fd6dde4f35d176c7d349445cd4`。
+
+`data_module/monthly_revenue_research_candidate.py` 現對 TPEx 開啟連線時的重設補試一次，補試 timeout 15 秒，並記錄首次錯誤與實際請求數。測試紀錄 `output/tasks/monthly-revenue-tpex/test/verify.log` 為 13 passed、1 skipped。
+
+隔離候選位於 `output/tasks/monthly-revenue-tpex/isolated/20261218T232914995834Z-3483447790844c828fc9b8bac972105c/`。該次兩市首次請求皆成功，回讀原始檔和候選 manifest 後 SHA-256 與收據相符。
+
+| 檔案 | SHA-256 |
+| --- | --- |
+| `source/twse.json` | `2b189d647b7f4b910a83b171246efbfb5f93e6c4007092a5eeddeaf43a70a219` |
+| `source/tpex.json` | `65de78d852f20d6fc9ee42f5adccb62fa2f10dd3c0b09212d8302759d5ff0d99` |
+| `candidate_manifest.json` | `aac593a3746eb00576c961d98d70f3cd18c1ed554aab974de9d929426733faad` |
+
+驗證紀錄在 `output/tasks/monthly-revenue-tpex/live2/verify.log`。隔離候選只供研究。下一次自然 Quick 依原時程核對同次研究 child exit、兩市原件及 manifest 雜湊。
+
+同日官方市場 wrapper `20261218T125001938690Z-3a102ba90c43` 為 `succeeded`，終態 SHA-256 與指標相符。信用研究快照 `output/pit_snapshots/credit_sbl/daily/credit_sbl_snapshot_20261218.json` 的三份原件 SHA-256 均相符，TPEx 11387／11632 的資料日皆為 12/17，TWSE 11680 資料日仍未驗證。G6 最新自然批次仍為 `blocked_source_revision`。
+
+### 2026-12-18 台北盤前排程復原
+
+最終判定 **blocked**。08:22 重用原 bundle 時已通過母體相容性重算，操作權限仍全關閉。設定回讀失敗，`output/qa/pit_cfg_proofs/6c54c08981295f92d045b9917d5d9d416a86b25ea813864f06a15fc49ecac54a` 缺 completion_receipt.json。按 [10/07 復原規則](../06_qa/BALDR_SCHEDULE_REPAIR_20261007.md) 保留 partial，不移除、補簽或重抓。事後同一原件及新建小檔讀取均成功，舊錯誤未記底層代碼，原因未定。後續記錄驗證碼及 Windows 錯誤碼，僅 32／33 分享或鎖定衝突有限重讀，identity 異動仍立即拒絕。測試見 `output/tasks/schedule-check-20261218/qa12/probe.log`，61 passed、1 skipped。
+
+Windows COM 盤點 31 項，23 啟用、8 停用。12/18 08:00 PIT 連線重設，於 08:30 前由原 Task 人工補跑，取得兩市 archive（manifest SHA-256 `be667faf1b8a5b5e24637c1b2b4e4a4e916e62b95129779d6c40a6aa89532da0`）。授權頁與 12/11 存檔僅前端 JS、buildId、動態信箱不同，限定替換後兩份全文 SHA-256 均為 `e15dc96e04bda70bf7d85ab13d41aff102dbd8063d0265c7888ad9c78dfca637`。登錄新版精確指紋，TPEx JSON 逾時補試後取得 `output/formal_daily_publications/pit_denominator/2026-12-18-run-3debba8ff2134ca8/denominator.json`。盤前擷取與 MOPS 首次觀察增加有限傳輸補試，市場狀態 TPEx suspension_events 的 HTTP 525 納入既有補試。驗證與失敗原件在 `output/tasks/schedule-check-20261218/qa1` 至 `qa6`。信用 11387 上次三次逾時，G6 與推薦學習受 2014-01-02 起正式行情修訂阻擋，BankTaiwan 依賴失敗。每日查核僅通知仍需介入的新問題。
+
 12/16 Quick 的 TWSE 臨時休市公告查詢逾時，核心資料更新沒有錯誤，整體仍為 `passed_with_warnings`，使 Paper 健康行情拒用該次狀態。Quick 現在只在公告列表連線失敗、未取得 HTTP 狀態時補試一次，記錄第一次錯誤和合計請求數。回應格式錯誤、HTTP 狀態錯誤及部分公告缺件，仍須依原契約處理；後續查詢成功不回寫原排程收據。
 
 產業強度的 TAIEX 可得時間取自 Quick 同資料日的列級擷取收據。讀取時重驗官方原件、CSV 與 SQLite，並比對實際計算用的收盤值。指定決策時刻時，晚於該時刻的收據維持未記錄。較舊資料日的收據不能替較新資料日背書，擷取時間也不授予歷史 PIT 資格。

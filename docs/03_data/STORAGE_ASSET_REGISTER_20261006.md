@@ -1,5 +1,9 @@
 # 資料資產用途與恢復登記
 
+## 2026-12-16 Evidence 來源查核保存
+
+Evidence／Paper 查核的收據及文件保存副本位於 `output/tasks/evidence-source-recovery-20261216/codex-original/`（實體位置為 `F:/Min/Python/Project/BaldrStorage/repo-output/tasks/evidence-source-recovery-20261216/codex-original/`），用途、來源位置、選取範圍、接續方式與資格限制見 [Evidence 來源查核交接](../06_qa/EVIDENCE_SOURCE_RECOVERY_HANDOFF_20261216.md)。逐檔清冊及完成收據位於其父目錄；SQLite 與大型檔案未保存於副本。原 Codex 檔案保留；此 ignored 本機資料不隨 Git 保存，不可視為可清理 cache 或正式來源替代品。
+
 ## 2026-10-20 儲存位置更新
 
 本資產表下方路徑與容量是 2026-10-06 的歷史盤點，不代表目前所在位置。2026-10-20 搬遷已完成：`DATA_ROOT` 為 `F:/Min/Python/Project/FA_Data`，repo 的 `output`、`dist`、`.t` 透過 junction 存於 `F:/Min/Python/Project/BaldrStorage`；六個 D 槽 Baldr 資料根已逐項核對並刪除，C 槽 repo 原始碼保留。不要將下方 D 路徑、容量或恢復欄位當成現況。搬遷範圍、SHA 收據、磁碟觀測與尚未建立的 task 狀態見[2026-10-20 儲存搬遷紀錄](../06_qa/BALDR_STORAGE_MIGRATION_20261020.md)；下方資產表仍保留作為 10/06 歷史基準。

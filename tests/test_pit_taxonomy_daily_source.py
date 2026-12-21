@@ -2322,3 +2322,40 @@ def test_known_tdr_is_excluded_but_foreign_common_equity_remains_eligible(
     assert taxonomy_identity["security_type_by_symbol"]["2330"] == "common_equity"
     assert taxonomy_identity["eligible_symbols"] == ["2330"]
     assert taxonomy_identity["excluded_by_security"] == ["1101"]
+
+
+def test_security_evidence_map_excludes_delisted_public_company_without_breaking_denominator() -> None:
+    def parse(payload: str):
+        return parse_official_isin_security_source(payload.encode("utf-8"))
+
+    records = parse(
+        '[{"symbol":"2330","isin_code":"TW0002330008","security_name":"TSMC",'
+        '"market":"TWSE LISTED","section":"Stocks","security_type":"Stocks","cfi_code":"ESVUFR"},'
+        '{"symbol":"2314","isin_code":"TW0002314002","security_name":"MTI",'
+        '"market":"PUBLIC COMPANIES","section":"Stocks","security_type":"Stocks","cfi_code":"ESVUFR"}]'
+    )
+    types, eligibility, selected = build_security_evidence_map(
+        records,
+        expected_symbols=("2314", "2330"),
+        market_by_symbol={"2314": "twse_listed", "2330": "twse_listed"},
+    )
+    assert types == {"2314": "common_equity", "2330": "common_equity"}
+    assert eligibility["2330"]["eligible"] is True
+    assert eligibility["2314"]["eligible"] is False
+    assert eligibility["2314"]["reason"] == "official_isin_public_company_not_exchange_listed"
+    assert eligibility["2314"]["market_scope"] == "public_company"
+    assert selected["2314"].isin_code == "TW0002314002"
+
+    # 若同一代號同時存在他市上市櫃紀錄，不得自動落入公開發行排除，須維持 fail-closed。
+    cross_market_records = parse(
+        '[{"symbol":"2314","isin_code":"TW0002314002","security_name":"MTI",'
+        '"market":"TPEX OTC","section":"Stocks","security_type":"Stocks","cfi_code":"ESVUFR"},'
+        '{"symbol":"2314","isin_code":"TW0002314002","security_name":"MTI",'
+        '"market":"PUBLIC COMPANIES","section":"Stocks","security_type":"Stocks","cfi_code":"ESVUFR"}]'
+    )
+    with pytest.raises(OfficialSecurityTypingError, match="2314:twse_listed:security_source_missing"):
+        build_security_evidence_map(
+            cross_market_records,
+            expected_symbols=("2314",),
+            market_by_symbol={"2314": "twse_listed"},
+        )

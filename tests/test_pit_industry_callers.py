@@ -100,6 +100,21 @@ def _recommendation_frame() -> pd.DataFrame:
     return pd.DataFrame(rows)
 
 
+def test_verified_friday_benchmark_removes_only_weekend_fallback(monkeypatch):
+    friday = date(2026, 8, 21)
+    service = IndustryStrengthService(provider=_IndustryProvider(_industry_data(), friday))
+    monkeypatch.setattr(service, "_benchmark_available_at", lambda *_: "2026-08-21T16:00:00+08:00")
+    data = _industry_data()
+    data.market_indices.drop(
+        data.market_indices.index[data.market_indices["日期"] > friday.isoformat()], inplace=True
+    )
+    weekend = service._build_from_data(date(2026, 8, 23), data)
+    assert weekend.as_of_date == friday
+    assert "industry_strength_as_of_fallback:2026-08-21" not in weekend.warnings
+    weekday = service._build_from_data(date(2026, 8, 24), data)
+    assert "industry_strength_as_of_fallback:2026-08-21" in weekday.warnings
+
+
 def _fake_recommendation_output(calls: list[str]) -> MagicMock:
     strategy = MagicMock()
 

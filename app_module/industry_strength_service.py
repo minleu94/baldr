@@ -47,6 +47,7 @@ INDUSTRY_CATEGORY_TO_INDEX: dict[str, str] = {
     "光電業": "光電類指數",
     "其他": "其他類指數",
     "其他電子業": "其他電子類指數",
+    "化學工業": "化學類指數",
     "化學生技醫療": "化學生技醫療類指數",
     "半導體業": "半導體類指數",
     "塑膠工業": "塑膠類指數",
@@ -144,6 +145,14 @@ EXCLUDED_INDUSTRY_INDEX_NAMES = frozenset(
         "金融類日報酬反向一倍指數",
         "電子類兩倍槓桿指數",
         "電子類反向指數",
+    }
+)
+
+
+# 存託憑證（TDR）屬商品類型而非單一產業類別，列為範圍說明而不報漏映射警告。
+NON_INDUSTRY_COMPANY_CATEGORIES = frozenset(
+    {
+        "存託憑證",
     }
 )
 
@@ -795,8 +804,6 @@ class IndustryStrengthService:
                 mapping_available_at=data.mapping_available_at,
                 pit_membership=pit_membership,
             )
-        if effective != requested:
-            warnings.append(f"industry_strength_as_of_fallback:{effective.isoformat()}")
         if effective not in index_dates:
             warnings.append("industry_strength_index_effective_date_missing")
 
@@ -805,6 +812,15 @@ class IndustryStrengthService:
         )
         if benchmark_available_at is None:
             warnings.append("benchmark_available_at_unrecorded")
+        verified_weekend_reuse = (
+            requested.weekday() >= 5
+            and effective.weekday() == 4
+            and (requested - effective).days in (1, 2)
+            and effective in index_dates
+            and benchmark_available_at is not None
+        )
+        if effective != requested and not verified_weekend_reuse:
+            warnings.append(f"industry_strength_as_of_fallback:{effective.isoformat()}")
         if pit_membership is None:
             mapping = _build_membership_mapping(data.companies)
         else:
@@ -815,12 +831,29 @@ class IndustryStrengthService:
         warnings.extend(mapping["warnings"])
         mapped_index_names = set(INDUSTRY_CATEGORY_TO_INDEX.values())
         observed_clean_names = set(clean_index_rows)
-        unmapped_indices = tuple(sorted(observed_clean_names - mapped_index_names))
-        unmapped_categories = tuple(mapping["unmapped_categories"])
+        all_unmapped_indices = observed_clean_names - mapped_index_names
+        aggregate_indices = tuple(sorted(all_unmapped_indices & AGGREGATE_INDUSTRY_INDEX_NAMES))
+        unmapped_indices = tuple(sorted(all_unmapped_indices - AGGREGATE_INDUSTRY_INDEX_NAMES))
+        unmapped_categories = tuple(
+            cat
+            for cat in mapping["unmapped_categories"]
+            if cat not in NON_INDUSTRY_COMPANY_CATEGORIES
+        )
+        non_industry_categories = tuple(
+            cat
+            for cat in mapping["unmapped_categories"]
+            if cat in NON_INDUSTRY_COMPANY_CATEGORIES
+        )
         if unmapped_categories:
             warnings.append(f"industry_mapping_unmapped_categories:{len(unmapped_categories)}")
+        if non_industry_categories:
+            warnings.append(
+                f"industry_mapping_non_industry_categories:{len(non_industry_categories)}"
+            )
         if unmapped_indices:
             warnings.append(f"industry_mapping_unmapped_indices:{len(unmapped_indices)}")
+        if aggregate_indices:
+            warnings.append(f"industry_mapping_aggregate_indices:{len(aggregate_indices)}")
 
         mapping_allowed = (
             pit_membership.industry_filter_usable
@@ -856,7 +889,7 @@ class IndustryStrengthService:
                     if pit_membership is not None
                     else data.mapping_available_at
                 ),
-                unmapped_industry_categories=unmapped_categories,
+                unmapped_industry_categories=tuple(mapping["unmapped_categories"]),
                 unmapped_index_names=unmapped_indices,
                 duplicate_membership_codes=tuple(mapping["duplicate_codes"]),
                 ambiguous_membership_codes=tuple(mapping["ambiguous_codes"]),
@@ -1158,7 +1191,7 @@ class IndustryStrengthService:
             benchmark_observed_date=effective if market_series else None,
             benchmark_available_at=benchmark_available_at,
             rows=tuple(rows),
-            unmapped_industry_categories=unmapped_categories,
+            unmapped_industry_categories=tuple(mapping["unmapped_categories"]),
             unmapped_index_names=unmapped_indices,
             duplicate_membership_codes=tuple(mapping["duplicate_codes"]),
             ambiguous_membership_codes=tuple(mapping["ambiguous_codes"]),
@@ -1591,16 +1624,31 @@ def _build_membership_mapping(frame: pd.DataFrame) -> dict[str, Any]:
     ambiguous_market_codes = sorted(
         code for code, market_types in code_market_types.items() if len(market_types) != 1
     )
-    unmapped_categories = sorted(
-        category for categories in code_categories.values() for category in categories
-        if category not in INDUSTRY_CATEGORY_TO_INDEX
+    all_unmapped_categories = sorted(
+        {
+            category
+            for categories in code_categories.values()
+            for category in categories
+            if category not in INDUSTRY_CATEGORY_TO_INDEX
+        }
     )
+    non_industry_categories = [
+        category
+        for category in all_unmapped_categories
+        if category in NON_INDUSTRY_COMPANY_CATEGORIES
+    ]
+    unmapped_categories = [
+        category
+        for category in all_unmapped_categories
+        if category not in NON_INDUSTRY_COMPANY_CATEGORIES
+    ]
     return {
         "members": {key: tuple(sorted(value)) for key, value in members.items()},
         "stock_names": stock_names,
         "duplicate_codes": tuple(sorted(duplicate_codes)),
         "ambiguous_codes": tuple(ambiguous_codes),
-        "unmapped_categories": tuple(sorted(set(unmapped_categories))),
+        "unmapped_categories": tuple(all_unmapped_categories),
+        "non_industry_categories": tuple(non_industry_categories),
         "row_count": row_count,
         "unique_code_count": len(code_categories),
         "mapped_code_count": sum(

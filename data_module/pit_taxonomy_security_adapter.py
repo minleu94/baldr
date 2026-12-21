@@ -158,8 +158,11 @@ def build_security_evidence_map(
         for symbol, value in market_by_symbol.items()
     }
     by_key: dict[tuple[str, str], list[OfficialSecurityRecord]] = defaultdict(list)
+    exchange_markets_by_symbol: dict[str, set[str]] = defaultdict(set)
     for record in records:
         by_key[(record.symbol, record.market_scope)].append(record)
+        if record.market_scope in {"twse_listed", "tpex_otc", "tpex_emerging"}:
+            exchange_markets_by_symbol[record.symbol].add(record.market_scope)
 
     selected: dict[str, OfficialSecurityRecord] = {}
     missing: list[str] = []
@@ -170,6 +173,16 @@ def build_security_evidence_map(
             missing.append(f"{symbol}:market_missing")
             continue
         candidates = by_key.get((symbol, market), [])
+        if (
+            not candidates
+            and market in {"twse_listed", "tpex_otc", "tpex_emerging"}
+            and not exchange_markets_by_symbol.get(symbol)
+        ):
+            # 終止上市／下櫃當日，t187ap03 可能仍留有前一日分母代碼，但官方 ISIN
+            # 頁已先轉為 PUBLIC COMPANIES（公開發行公司）。僅在官方 ISIN 存在唯一
+            # 公開發行紀錄且無其他交易所市場衝突時，納入為顯式 non-eligible 排除，
+            # 避免阻擋整份市場分母；真正缺件或跨市衝突仍維持 fail-closed。
+            candidates = by_key.get((symbol, "public_company"), [])
         if not candidates:
             missing.append(f"{symbol}:{market}:security_source_missing")
             continue
@@ -440,6 +453,8 @@ def _classify_security_type(
 
 
 def _exclusion_reason(record: OfficialSecurityRecord) -> str:
+    if record.market_scope == "public_company":
+        return "official_isin_public_company_not_exchange_listed"
     if record.security_type == "unknown":
         return "unknown_security_type"
     return "official_security_type_" + record.security_type
@@ -512,6 +527,14 @@ def _normalize_market_scope(value: object) -> str:
         "櫃買",
     } or text.startswith(("tpexotc", "tpexlisted", "otc")):
         return "tpex_otc"
+    if text in {
+        "publiccompany",
+        "publiccompanies",
+        "public_company",
+        "公開發行",
+        "公開發行公司",
+    }:
+        return "public_company"
     raise OfficialSecurityTypingError(f"security market is unsupported: {value}")
 
 

@@ -120,7 +120,9 @@ def main(argv:list[str]|None=None)->int:
             else:
                 monthly_root=root/'monthly';monthly_path=monthly_root/'snapshot.csv'
                 capture=build_mops_monthly_revenue_snapshot(start_period=month,end_period=month,markets=('twse','tpex'),fetch_date=today,save_html_dir=monthly_root/'raw_html')
-                if capture.diagnostics or not capture.valid_candidate: raise ValueError('月營收抓取未完整')
+                if capture.diagnostics or not capture.valid_candidate:
+                    diag_details=[{'code':d.code,'source':d.source,'message':d.message} for d in capture.diagnostics]
+                    raise ValueError(f"月營收抓取未完整: {json.dumps(diag_details,ensure_ascii=False)}")
                 write_mops_snapshot_csv(monthly_path,capture.rows)
             plan=plan_current_revenue(monthly_path);records.extend(plan.records);monthly=plan.custody
             if monthly['periods']!=[month]: raise ValueError('月營收既有快照不是目前應檢查期別')

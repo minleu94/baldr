@@ -35,7 +35,9 @@ function Invoke-Gate7Bounded([string[]]$Command, [int]$Timeout = 120) {
 }
 
 function Test-Gate7StrictInputs([string]$ConfigPath) {
-    Invoke-Gate7Bounded -Command @('-m','scripts.gate7_route_b','--check-inputs',$ConfigPath)
+    $cmd = @('-m','scripts.gate7_route_b','--check-inputs',$ConfigPath)
+    if ($env:GATE7_ROUTE_B_SPEC) { $cmd += @('--spec', $env:GATE7_ROUTE_B_SPEC) }
+    Invoke-Gate7Bounded -Command $cmd
 }
 
 function Invoke-Gate7EnvironmentSwitch([string]$ConfigPath, [string]$Operation) {
@@ -122,7 +124,9 @@ if ($MyInvocation.InvocationName -ne '.') {
     Push-Location -LiteralPath $script:Gate7Root
     try {
         if ($Action -eq 'Start') {
-            Invoke-Gate7Bounded -Command @('-m','scripts.gate7_route_b','--produce',$resolvedConfig) -Timeout 3600
+            $produceCmd = @('-m','scripts.gate7_route_b','--produce',$resolvedConfig)
+            if ($env:GATE7_ROUTE_B_SPEC) { $produceCmd += @('--spec', $env:GATE7_ROUTE_B_SPEC) }
+            Invoke-Gate7Bounded -Command $produceCmd -Timeout 3600
             $Action = 'Apply'
         }
         Invoke-Gate7EnvironmentSwitch $resolvedConfig $Action

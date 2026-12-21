@@ -2,6 +2,94 @@
 
 12/15–12/16 的 Quick／Evidence、Paper、Forward 及資料來源原件位置與續查界線見 [Evidence／Paper 來源查核與接續](../06_qa/EVIDENCE_SOURCE_RECOVERY_HANDOFF_20261216.md)。最新自然排程仍以同次 terminal 與來源收據為準。
 
+### 2026-12-21 Evidence 警告分類與 ETF 報表契約修正
+
+在保留工作樹既有未提交變更、資料庫全程唯讀（不複製大型 DB、不改寫原收據、不放寬來源資格）前提下，完成以下修正與隔離重驗：
+
+- **Forward ETF 報表契約**：
+  - 於 [forward_performance_read_model_support.py](../../app_module/forward_performance_read_model_support.py) 新增嚴格的 `VERIFIED_ETF_SECURITY_IDENTITIES` 與 `is_verified_etf_event()`（不以 `00xx` 前綴推測；須同時符合代號與名稱，或具明示已驗證 ETF metadata）。
+  - 於 [forward_performance_read_model.py](../../app_module/forward_performance_read_model.py) 與 [forward_performance_service.py](../../app_module/forward_performance_service.py) 將已驗證 ETF 缺產業基準列標記為 `not_applicable`（`industry_excess_not_applicable_count: 6`、`industry_excess_status_counts: {"applicable": 252, "not_applicable": 6}`），不再計入 `missing_industry_benchmark` 警告；保留絕對報酬與市場基準超額報酬。普通股與未驗證標的缺產業基準仍維持警告。Paper ETF 限額政策不變。
+  - 唯讀核對 `0050`、`0052`、`0053`、`0055`（兩筆）、`0061` 在 5／10／20 日視窗共 18 列全數通過驗證且摘要／明細一致。
+- **產業映射範圍分類**：
+  - 於 [industry_strength_service.py](../../app_module/industry_strength_service.py) 保留既有 `summary.unmapped_industry_categories` 欄位回溯相容，將 4 個已確認為 `AGGREGATE_INDUSTRY_INDEX_NAMES` 的綜合／大類指數（`塑膠化工類指數`、`機電類指數`、`水泥窯製類指數`、`電子工業類指數`）改發 `industry_mapping_aggregate_indices:4`，將非產業商品類別 `存託憑證` 改發 `industry_mapping_non_industry_categories:1`。
+  - 保留 `化學類指數`（`industry_mapping_unmapped_indices:1`）及 `文化創意業`、`農業科技`（`industry_mapping_unmapped_categories:2`）為警告。
+  - 於 [evidence_pipeline_runner.py](../../app_module/evidence_pipeline_runner.py) 的 `_canonical_advisory_token()` 將 `sector_rotation:` 下的 `industry_mapping_market_scope_exclusions:1228`、`industry_mapping_aggregate_indices:4`、`industry_mapping_non_industry_categories:1` 及 `industry_excess_not_applicable_etf` 歸入 `advisories`，保留總數與分類明細，TPEx 個股維持各自市場範圍。
+- **驗證收據與前後對照**：
+  - 定向測試（`run_bounded_qa.py`）：`output/tasks/evidence-warnings-20261221/qa3/summary.json`（SHA-256 `3d1d76fb905dd99a21a00c92b8e758c773f674f46c15c51a17b46715a665b907`），`py_compile` 與 5 檔測試 **86 passed**，`active_processes_before_close=0`。
+  - 隔離 Evidence child dry-run（唯讀 `twstock.db`、`--sources all`）：`output/tasks/evidence-warnings-20261221/replay.md`（SHA-256 `cea6589ba01ea52d8f83e75acf4363db8c121b5ce54b9e739c6e79d7b209a529`）、`output/tasks/evidence-warnings-20261221/replay_qa/summary.json`（SHA-256 `9e91d868eee82f1e1a3f110ca075643c64f0dfb92b5f3733d9fbcb2badd3cf68`）。inner `exit 0`、`errors=0`、`blocking_gaps=0`；**warnings 7 → 6**，**advisories 3 → 6**；`mean_forward_return_bp=167`、`mean_benchmark_excess_bp=-197`、`mean_industry_excess_bp=34` 均與修正前完全一致。
+  - **外層 wrapper 未重驗**：目前推薦狀態已換新批次，舊 12/19 wrapper 綁定拒收 `scheduled_recommendation_status_identity_mismatch`。
+- **仍卡住的來源與缺件**：
+  - Forward 258 筆成熟 20 日結果（2026-07-30 至 2026-10-28，124 檔、38 個窗口）：正式 `twstock.db` 缺 `corporate_action_events`、`microstructure_restriction_events`、`p0_shadow_source_coverage` 表；既有 `F:\Min\Python\Project\FA_Data\output\scheduled\official_market_events\latest_status.json` 明示 `raw_custody: null`、`formal_source_contract_eligible: false`、`historical_pit_eligible: false`、`prospective_only: true`，無法證明完整窗口無其他事件。
+  - 產業映射歷史 PIT：12/18 `output/formal_daily_publications/pit_sector_membership_formal/2026-12-18/receipt.json` 為 `formal_source_publication` 但 `scope: "prospective_pit_sector_membership"`、`historical_backfill_claimed: false`；設定 proof 目錄 `output/qa/pit_cfg_proofs/6c54c08981295f92d045b9917d5d9d416a86b25ea813864f06a15fc49ecac54a` 僅有 `config_proof.json` 與 `source_config.json`，缺 `completion_receipt.json`，歷史 PIT 資格未通過。
+  - `化學類指數`（`industry_mapping_unmapped_indices:1`）、`文化創意業`／`農業科技`（`industry_mapping_unmapped_categories:2`）仍維持警告。
+  - 自然 Quick 與 Evidence 照原時程查收據。
+- **後續追蹤盤點（唯讀）**：
+  - Forward 258 筆視窗清冊已保存至 `output/tasks/evidence-warnings-20261221/forward_window_coverage_inventory.json`。對照 `official-market-events-3fc42c5dd8aba575e5736e5b`（29,003 筆，SHA-256 `2d26381f865933227f8bfddba320bb86316179283ee9e2de4388a7dd9fb8df5b`）：市場分布 `twse: 232`、`tpex: 12`、`etf_or_unlisted: 14`；視窗內命中 25 筆（`twse.TWT49U.ex_right_dividend_result: 24`、`twse.TWTAUU.capital_reduction_result: 1`），233 筆 0 命中。明確缺少：TPEx 除權息／減資（12 筆）、雙市交易限制／處置／注意／漲跌停鎖死，以及 `official_market_events` raw custody 的正式契約／歷史 PIT 資格（`raw_custody_manifest_hash: null`、`revision_availability_ambiguity_count: 4`）；258 筆警告維持保留。
+  - 產業 PIT 下一自然批次 `2026-12-21`：`output/formal_daily_publications/pit_sector_membership_formal/2026-12-21/receipt.json`（SHA-256 `acec6f05a1a41c6dac21c62174e5c8cd6a2ce8bd12c11983f7d67b1bdffa073b`）與 `sidecar.json`（實際 SHA-256 `c7a0ed88aa92e9404f9d342cba09e34acb85e7e416f41c44cb06a0b2d2c29526`）雜湊一致，`status: "formal_source_publication"`、`row_count: 2005`、`consumer_verified: true`，惟仍為 `scope: "prospective_pit_sector_membership"`、`historical_backfill_claimed: false`。`output/qa/pit_cfg_proofs/` 尚無新目錄（12/17 `6c54c089...` 仍缺 `completion_receipt.json`）。歷史 PIT 警告維持保留。
+- **2026-12-21 盤前／盤後阻擋修復與自然驗收**：
+  - **自然 Evidence 12/21 驗證通過**：`evidence-20261221T051503163568-60947781efa4415790b82657af8b2a50` `exit_code=0`、`errors=0`、`blocking_gaps=[]`，自然環境已讀回 `pipeline_warnings_count=6`、`pipeline_advisories_count=8`（與隔離重驗一致）。同日 Quick `20261221-22652` 與 Recommendation 均 `passed`。
+  - **修復下市當日 PIT 分母阻擋（2314 台揚）**：2026-12-21 為台揚（`2314`）正式終止上市日，`t187ap03_L`（出表日 12/20）仍留代碼，但官方 ISIN `e_single_main.jsp` 已改為 `PUBLIC COMPANIES`（`TW0002314002`）。[pit_taxonomy_security_adapter.py](../../data_module/pit_taxonomy_security_adapter.py) 現支援辨識 `public_company` 並於無其他交易所市場衝突時，將該股顯式標記 `eligible=False`（`reason="official_isin_public_company_not_exchange_listed"`）；真正缺件與跨市衝突維持 fail-closed。實測 12/21 真實 38.5 MB `06_security_all.raw` 與 2,005 檔分母全數通過（1,994 eligible、10 TDR 排除、1 公開發行 `2314` 排除）。
+  - **修復 Route B OneShot 互動視窗中斷問題**：12/21 08:20 `Baldr-Gate7-Clock20261221-OneShot-Start` 因互動式 `powershell.exe` 跳窗 7 秒遭 `0xC000013A` 中斷，三項 User 環境變數維持原值無污染。已新增 [run_gate7_route_b_start.cmd](../../scripts/scheduled/run_gate7_route_b_start.cmd) 並登錄至 [run_scheduled_cmd_hidden.py](../../scripts/scheduled/run_scheduled_cmd_hidden.py)（`baldr-gate7-route-b-start`），供後續核准重排時無窗執行。
+  - **強化週報月營收診斷**：[update_current_mops_statements.py](../../scripts/update_current_mops_statements.py) 保留 fail-closed 拒絕邏輯，並於失敗收據展開 `capture.diagnostics` 明細。
+  - **保留正常防線（非 bug）**：12/21 Paper 開盤擷取與 EOD 阻擋皆因 `1418`（東華）全日僅 22 股零股成交、無整股開盤價（`daily_prices.open:1418 is missing`，帳本 0 筆成交），屬正常防造價保護，待下日自動 `persist_missed_session_disposition` 結清。`quarterly_openapi` 失敗為 TPEx `swagger.json` 15 秒偶發逾時，原契約固定 `retry_count=0` 不更動。
+  - **驗證收據**：`output/tasks/evidence-warnings-20261221/pit_and_ops_qa/summary.json`（SHA-256 `88c2df91b4dac71b8647bd9c0cef6d25d7d9af7eef54e1b794736551ba81c20c`），`py_compile`＋66 passed／3 skipped；`mypy` 7 檔 0 issues（`output/tasks/evidence-warnings-20261221/mypy_qa/summary.json`）。
+  - **2026-12-21 複核收斂之七項決議建議（待 Owner 具名拍板，未變更排程或帳務）**：
+    1. **Gate 7 Route B**：`2026-12-23` 台北 `08:20` 僅列候選、先做唯讀預檢，暫不啟動；須先釐清 Gate 5 `inconclusive` 時之零權重授權範圍並取得新日期 manifest，再核 12/22 自然 split bundle、`strict readiness`、台北時區觸發與回滾備份。舊 12/21 OneShot 留存供稽核（`--task` 為執行入口，本身不註冊排程）。
+    2. **Gate 2 週報**：具名簽收並列管，保留 `production_scheduler_allowed=false`（12/14–12/20 週報 4 個 `exit 0` 中僅 12/15、12/18 為交易日；12/19、12/20 為週末；12/21 屬下週新證據）。追蹤 23 筆缺價、3 個失敗日改善與逐日排程綁定。
+    3. **`1418` Paper 策略**：本次採選項 B（走既有 `missed_session_no_fill` 並驗證零成交）；長期採選項 A 方向，另開逐筆結算設計與隔離驗證（僅於確認指定撮合時段無可成交價時單筆 `no_fill`；賣單未成交保留持倉且買單受賣出款資金約束；重跑冪等、現金／持倉／費稅／成交帳可對平）。
+    4. **Gate 5**：維持 `inconclusive`（H20 排名保留候選；`2027-01-19` 為 12/18 梯次預定退出檢查點）。
+    5. **三個產業映射警告**：維持警告；先核對「化學工業」與「化學類指數」官方分類代碼、範圍與生效日。
+    6. **Forward 258 筆來源缺口**：舊結果維持 `DEGRADED`，暫不買歷史包；優先補齊 TPEx 除權息／減資、雙市交易限制與 raw custody 前瞻收集。
+    7. **W08–W12／Colab／LightGBM**：維持 `DEFERRED_RESEARCH`／W12 `No-Go`。
+    - 營運列管：月營收接受 `capture.diagnostics` 診斷補強；TPEx `quarterly_openapi` 維持 `retry_count=0` 待下週自然週收集。
+  - **已完成不需等待排程的交付物（2026-12-21）**：
+    - Paper 逐筆結算（選項 A）設計規格：[PAPER_PER_ORDER_NO_FILL_DESIGN_20261221.md](../06_qa/PAPER_PER_ORDER_NO_FILL_DESIGN_20261221.md)。
+    - Forward 前瞻來源收集與完整視窗覆蓋設計：[FORWARD_PROSPECTIVE_SOURCE_COVERAGE_DESIGN_20261221.md](../06_qa/FORWARD_PROSPECTIVE_SOURCE_COVERAGE_DESIGN_20261221.md)。
+    - Route B `2026-12-23` 唯讀預檢與交接包：[ROUTE_B_20261223_READONLY_PREFLIGHT_20261221.md](../06_qa/ROUTE_B_20261223_READONLY_PREFLIGHT_20261221.md)。
+    - 「化學工業／化學類指數」唯讀代碼核對：TWSE `t187ap03_L` 與 `company_master`（`market='TWSE'`）均明確分離代碼 `21`（化學工業，28 檔）與 `22`（生技醫療業，62 檔）；`industry_indices` 亦有獨立 `化學類指數`（3,164 筆）與 `生技醫療類指數`（3,164 筆），`化學生技醫療類指數`（3,162 筆）為合併大類。已依 Owner「都做」授權補入 `INDUSTRY_CATEGORY_TO_INDEX["化學工業"] = "化學類指數"`（不影響既有 `化學生技醫療` 與 `生技醫療業`）。
+  - **後續實作與受控驗證收據（2026-12-21，正式庫唯讀／未改寫正式 Paper 帳本／未註冊新 Task）**：
+    - Paper 逐筆結算（選項 A）獨立核心模組：[paper_per_order_settlement.py](../../data_module/paper_per_order_settlement.py) 與測試 [test_paper_per_order_settlement.py](../../tests/test_paper_per_order_settlement.py)（覆蓋 `1418` 零股 `no_fill`、`1325` 正常成交、賣單未成交限制買單資金、缺整列無暫停證明 fail-closed、重跑冪等與 `Decimal` 對平）。正式 `paper_daily_execution_producer.py` 維持未切線，12/21 仍走選項 B。
+    - Forward 前瞻來源收集 Stage 1 影子擷取模組：[prospective_market_event_shadow_capture.py](../../data_module/prospective_market_event_shadow_capture.py)、CLI [capture_prospective_market_events_shadow.py](../../scripts/capture_prospective_market_events_shadow.py) 與測試 [test_prospective_market_event_shadow_capture.py](../../tests/test_prospective_market_event_shadow_capture.py)（涵蓋 TPEx 除權息／減資與雙市處置／注意 6 端點、create-only raw custody、嚴格完整視窗覆蓋判定；零 SQLite 寫入、舊 258 筆維持 `DEGRADED`）。
+    - Route B `2026-12-23` 候選準備包（未覆寫 `clock-20261221`、未註冊新 Task）：`output/tasks/gate7-closure-20261218/route-b/clock-20261223/proposal.json`（SHA-256 `d0640f1d3cd190876dc62d7fa77349a961469e1c6c5d5f1266908f8bfc7f9ff8`）。12/22 盤前 split bundle 通過僅可推進預檢；OneShot 註冊仍須逐項確認 Gate 5 `inconclusive` 下零權重 Shadow 具名授權、新日期 manifest、雙市場交易日、strict readiness 與完整準備日（若 12/23 準備時間不足即順延至下一合格共同交易日）。
+    - 驗證收據：`output/tasks/evidence-warnings-20261221/all_done_qa/summary.json`（SHA-256 `e406d9cb424406a802b1bd7aa017187426a4f2a21666becdeddde0f8b00f5ec6`，`py_compile`＋**31 passed**、`active_processes_before_close=0`）；`output/tasks/evidence-warnings-20261221/all_done_mypy/summary.json`（SHA-256 `455fe3091a5e92c89df3a33b20c6f5c3d472ed037f2711f450dfc78515b47d2b`，**4 檔 0 issues**）。
+  - **Forward Stage 1 一次隔離實源驗收（2026-12-22 批次，零 SQLite 寫入）**：
+    - `output/tasks/evidence-warnings-20261221/forward_shadow_live_test/2026-12-22/shadow-2026-12-22-20261221T220730Z/manifest.json`（SHA-256 `d2c31419e8f87bbf0d864b9df9ced4bde979a0b393b659be24524cfdd3c56ca3`），`status="partial_failed"`。
+    - **成功取得原件 5/6**（raw SHA-256 全數相符）：`tpex.ex_right_dividend.openapi`（67 列，欄位拼寫 `ExRrightsExDividendDate`）、`twse.disposition.openapi`（5 列）、`twse.attention.openapi`（1 列合法空值哨兵 `Number='0', Code=''`）、`tpex.disposition.openapi`（16 列，民國無斜線區間）、`tpex.attention.openapi`（45 列）。
+    - **失敗 1/6**：`tpex.capital_reduction.openapi`（`https://www.tpex.org.tw/openapi/v1/tpex_mainboard_capital_reduction`）回傳 `HTTP Error 520`（待對照 TPEx Swagger 確認端點路徑或暫時性錯誤）。
+    - **同日補驗**：TPEx Swagger 未列該減資路徑。改用櫃買中心[減資恢復交易參考價](https://www.tpex.org.tw/zh-tw/announce/market/reduction/reference.html)同一查詢（`POST /www/zh-tw/bulletin/revivt`），以台北擷取日期作為起訖，檢查回應日期、欄位、總筆數及資料列。第六個來源識別改為 `tpex.capital_reduction.revivt`，原失敗收據保留。
+    - **新版 6/6 原件與雜湊相符**：`output/tasks/evidence-warnings-20261221/forward_shadow_live_test/2026-12-22/shadow-2026-12-22-20261221T221209Z/manifest.json`（SHA-256 `5a1664a8e89616f375041f29ae84d77fb0bfd4ec64494a43113a17e3084d7e33`）；依序為 TPEx 除權息 67、減資恢復 0、TWSE 處置 5、注意 0（空值哨兵）、TPEx 處置 16、注意 45。減資回應 `date=20261222~20261222`、`stat=ok`、`totalCount=0`；此批約台北 06:12 擷取，僅認列擷取當下的回應，盤後覆蓋仍待驗證。
+    - **補驗 QA**：`output/tasks/forward-stage1-revivt-20261222/qa/summary.json`（SHA-256 `65053fddff88cbff6284c4190241e7ecfd54a238224f9f48d25eb3c463a89ec7`）；compile、mypy（2 檔）與 18 項聚焦回歸通過。
+    - **既有 Paper／PIT 回歸**：`output/tasks/forward-stage1-revivt-20261222/pending_gates_qa/summary.json`（SHA-256 `4aa93f766c8b7d76011cd76d041d0b4cf5dc6d6cc1b3e154a1eb981ee3301931`），154 passed、1 skipped。12/22 自然終態另行讀回。
+    - **Route B 日曆預檢**：同次唯讀擷取的雙市官方日曆將 12/22、12/23、12/24 均列為交易日；候選包與兩份原始回應保存於 `output/tasks/forward-stage1-revivt-20261222/calendar/`（bundle SHA-256 `f3f3381c122b0e8faf8dfe264d68cb00c83b3747dff3c443e497acd6ba116f65`）。此證據只用於日期預檢。
+    - 界線：「成功取得原件」與「來源覆蓋已驗證」分開記錄；這 6 個端點尚未涵蓋漲跌停鎖死，舊 258 筆維持 `DEGRADED`。
+    - 交接補正：12/22 晚間 `1418` 收據驗收的是既有 **選項 B**；**選項 A** 正式接線前須另行整合驗證正式撮合／費稅契約、落帳失敗復原與持久化冪等（目前 `paper_per_order_settlement.py` 僅為隔離原型，依呼叫方傳入 `existing_batches`）。
+  - **2026-12-22 Gate 7 候選工程與隔離驗證（Root + 3 Workers，隔離驗證／正式庫唯讀／未註冊排程／未改動 User 環境變數）**：
+    - **Root（Route B 版本化重排與隱藏啟動器驗證）**：重構 [gate7_route_b.py](../../scripts/gate7_route_b.py) 與 [switch_gate7_environment.ps1](../../scripts/switch_gate7_environment.ps1)、[run_gate7_route_b_start.cmd](../../scripts/scheduled/run_gate7_route_b_start.cmd)，移除舊版 `PLAN`／`CALENDAR`／`owner_id`／`switch.json` 與 `owner_acceptance.json` digest 寫死，建立 `RouteBScheduleSpec` 與 create-only `approval_digests.json` 重排機制（保留 `clock-20261221` 100% 唯讀相容、禁止重用 `owner:gate7:route-b:20261219`、Gate 5 `inconclusive` 時強制具名零權重授權）；產出最早合法候選日 **`2026-12-24`** 準備包 `output/tasks/gate7-engineering-convergence-20261221/route_b/clock-20261224_candidate/`（`plan_20261224.json` SHA-256 `ddc9452d...`、`proposal_20261224.json` SHA-256 `4d007cbf...`、`owner_authorization_checklist.md`）。完成 `08:20 → 08:26 witness → 08:30 cutoff → 09:00 decision → strict readiness → Apply → Rollback` 與隱藏啟動器退出碼／中斷不殘留隔離演練。
+    - **Worker 1（Ledger 連續性與 Paper 選項 A SQLite 候選整合）**：新增 [prospective_ledger_continuity.py](../../data_module/prospective_ledger_continuity.py)、[paper_option_a_integration.py](../../data_module/paper_option_a_integration.py)、更新 [paper_per_order_settlement.py](../../data_module/paper_per_order_settlement.py)（移除 `volume < 1000` 判零股假設，改要求官方整股零成交或官方暫停證明）與交接 [GATE7_W1_LEDGER_PAPER_CONVERGENCE_20261221.md](../06_qa/GATE7_W1_LEDGER_PAPER_CONVERGENCE_20261221.md)。唯讀核對真實 `paper_portfolio.sqlite`（`receipts/ledger_gap_inventory.json`，SHA-256 `02fb2e3b...`）；正式 `paper_daily_execution_producer.py` 未改動，12/21 `1418` 維持選項 B。
+    - **Worker 2（Forward Stage 1–3 與 `limit_lock`）**：沿用 Codex 6/6 Stage 1 擷取，新增 [prospective_market_event_parsers.py](../../data_module/prospective_market_event_parsers.py)（六來源正式 parser、台股六級升降單位純 `Decimal` ±10% `limit_lock` 判定器，並補齊 TPEx `CashDividend="尚未公告"` 實測相容）、[forward_shadow_stage2_stage3.py](../../data_module/forward_shadow_stage2_stage3.py)、每日排程候選（未註冊）[run_forward_shadow_stage1_daily.cmd](../../scripts/scheduled/run_forward_shadow_stage1_daily.cmd) 與交接 [GATE7_W2_FORWARD_CONVERGENCE_20261221.md](../06_qa/GATE7_W2_FORWARD_CONVERGENCE_20261221.md)。以 12/22 真實 6/6 live manifest 執行隔離 Stage 2/3 入庫與重算（`receipts/forward_stage2_stage3_live_rehearsal.json`，SHA-256 `52cb3cb5...`）：`sources_verified=6`、`corporate_events_written=67`、`restriction_events_written=66`、`revision_ambiguities_detected=0`、原演練回報 `1/15`，覆核依盤後觀測契約更正為 `0/15`、舊 258 筆 `legacy_258_all_preserved=true`。
+    - **Worker 3（Gate 2、PIT、Gate 5、PFS-08 與 V27 HGB）**：新增 [gate2_rehearsal_audit.py](../../data_module/gate2_rehearsal_audit.py)、[gate5_comparison_ledger.py](../../data_module/gate5_comparison_ledger.py)、[gate7_pfs08_horizon_bridge.py](../../data_module/gate7_pfs08_horizon_bridge.py) 與交接 [GATE7_W3_GOVERNANCE_QUALIFICATION_20261221.md](../06_qa/GATE7_W3_GOVERNANCE_QUALIFICATION_20261221.md)。完成 Gate 2 `disable_first → backup → controlled_mutation → restore → rollback` 隔離演練（`receipts/gate2_backup_restore_rollback_rehearsal.json`，SHA-256 `db704b6f...`，`passed=true`、`zero_residual=true`、`source_unchanged=true`）與 V27 HGB `sklearn 1.6.1 / 1.8.0` 隔離冷載探針（`receipts/v27_hgb_sklearn_compat_probe.json`，SHA-256 `ab9f7776...`，512 列 `max_abs_diff==0`）。
+    - **整合 QA 收據（`output/tasks/gate7-engineering-convergence-20261221/`）**：
+      - `qa_final_pytest/summary.json`（SHA-256 `a243d6763c0fdab59287a09c154a4bc4c794c8fb61a33b661c261c81a26dd84f`）：`py_compile` 9 檔 + 11 檔 pytest（含 `GATE7_ROUTE_B=1`）**76 passed, 0 failed, 0 skipped**，`active=0`。
+      - `qa_all_mypy_v2/summary.json`（SHA-256 `030dcf8c6fff660f921f0830d2adbf358c976eba1eb0f098b54dcbc30c66df5e`）：9 檔 **0 issues**，`active=0`。
+      - `qa_quant_guard/summary.json`（SHA-256 `3db6f98d298134f5ae17faece298f233ab540053f21f41a6d0fe0cfdbb450291`）：精度防線與 Look-ahead bias 防線皆 **0 violations**，`active=0`。
+      - 安全旗標全程鎖定：`production_blend_alpha_bp=0`、`broker_order_allowed=false`、`promotion_eligible=false`、`production_scheduler_allowed=false`；保留 `W08–W12`、Colab、LightGBM 暫停狀態。
+
+### 2026-12-22 Gate 7 候選交付覆核
+
+- **Route B** 允許唯讀預檢候選核准檔。重排的 `produce` 必須在載入模型或寫入當日證據之前驗證具名零權重授權；spec 旗標無法取消這個條件。12/24 仍是依 12/22 準備時點計出的候選日，註冊及嚴格 readiness 另依實際準備時間與自然收據判定。
+- **Forward** Stage 2 驗證六來源目錄、來源身分及 raw SHA-256。盤後覆蓋只計同一台北日期 13:30 起觀測的原件。同一內容盤後重取可補覆蓋紀錄，事件保留首次可得時間。日價鎖價候選與視窗零命中維持 `DEGRADED`，待獨立撮合覆蓋佐證。既有正向公司行動／交易限制證據可供隔離報表標記缺口。
+- **Paper 選項 A** 候選 SQLite 與 Forward 原件擷取均在建立路徑前拒絕 `FA_Data` 和 `DATA_ROOT`。Paper 正式接線仍待撮合／費稅對平與自然來源契約驗收。
+- **收據與結案狀態** 原始四份 QA summary 的 SHA-256 均吻合。任務紀錄按實際待辦修正，保留原次收據。Gate 2 自然簽收、Gate 5 成熟費後比較、PFS-08 多天期 producer 與樣本、V27 在 sklearn 1.6.1 的重播仍待驗收。既有 V27 證據涵蓋 1.8.0 的 512 列探針與 1.6.1 的候選版本規格。
+- **覆核 QA** `output/tasks/gate7-engineering-convergence-20261221/qa_codex_final/summary.json`（SHA-256 `c10e880dbc7da07d7e868ba4612360cab58c80dcc6a8fe2dbaa76d22ec762e38`）。11 檔回歸共 **79 passed**，修改的 4 個 Python 模組通過 compile 與 mypy，quant guard 通過，四個案例均 `active=0`。
+- **原件重驗** `output/tasks/gate7-engineering-convergence-20261221/qa_codex_live_readback/summary.json`。將保留的 12/22 06:12 原件重新入庫至隔離 SQLite，6 個來源全數驗過，盤後覆蓋為 `0/15`。
+
+### 2026-12-22 Gate 7 後續隔離驗證
+
+- **Paper 候選** 將持倉參考估值納入輸入雜湊，拒絕首次出現且早於最近落帳交易日的批次。舊版候選收據仍可唯讀核對，重跑欠參考估值綁定的舊批次會被擋下。手續費共用正式計算函式。隔離對照證實正式程式預設為每邊 15 bp 手續費與 10 bp 滑價，候選預設為 14.25 bp 且使用其成交觀測價。正式接線仍須傳入實際政策、沿用正式撮合與滑價，並證明上游整股來源。費用探針在對齊費率後，買賣手續費與賣出稅吻合。收據為 `qa_paper_cost_contract_readback/summary.json`。
+- **PFS-08 成熟度** 稽核依官方交易日清冊驗證 T+1 進場與 T+H+1 退出，拒絕超過基準日的決策，缺天期計為 pending。缺清冊或基準日只能產出診斷。Route B H5／H10／H60 的自然 producer、各天期雙類別與成熟樣本仍待取證。
+- **V27 隔離重播** 使用 sklearn 1.6.1、NumPy 2.2.6、SciPy 1.16.3、joblib 1.5.2 讀回釘選模型，512 列完全一致，無警告。初次隔離環境繼承 NumPy 1.26.4，因舊 NumPy 無法讀取封存亂數狀態而失敗。已依成功組合更新候選版本規格，主要環境未改。收據為 `qa_v27_sklearn161_numpy2/summary.json`。
+- **受控回歸** `qa_remaining_final/summary.json` SHA-256 `36688b5a31bdbf00a60c47f41201cb75f6bcd32000d4b6072b51a28b808a933d`。150 項通過，compile、mypy、quant guard 皆通過。以上收據位於 `output/tasks/gate7-engineering-convergence-20261221/`。
+
 ### 2026-12-20 Learning、PIT 與 Formal Input
 
 一般 Learning 排程在台北週末回傳 `skipped_non_trading_day` 並保存獨立終態。隔離執行 exit 0，未進入擷取或訓練。四份舊 capture 綁定 D 槽契約，F 槽對應原件均與各自宣告 SHA-256 一致。將四份契約加入既有逐檔雜湊定位清單後，三份仍缺原日曆快取的路徑驗證，10/14 仍缺 scheduled snapshot artifact root。未修改 capture 或降低訓練資格。

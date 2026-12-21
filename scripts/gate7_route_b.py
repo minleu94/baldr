@@ -1,5 +1,6 @@
 """Route B 的 create-only 隔離 clock 與啟動日受控預檢。"""
 import argparse
+from dataclasses import dataclass
 from datetime import date, datetime, time
 import json
 import os
@@ -42,6 +43,157 @@ SAFETY = dict(production_blend_alpha_bp=0, broker_order_allowed=False,
               promotion_eligible=False, formal_oos_allowed=False)
 TARGETS = ("portfolio_ledger", "rule_champion_history", "pit_sector_membership")
 PLAN = "ce717487d91a43a47358c87e74559e01d2e9bc7f1d9c71df1646d58cbec4456b"
+LEGACY_ACTIVATION_DAY = date(2026, 12, 21)
+LEGACY_OWNER_ID = "owner:gate7:route-b:20261219"
+LEGACY_SWITCH_SHA256 = "088c468f2339a4c8cb7bd0e6bc449ecdc8dbfb09e923f3c10cddd2301806d39e"
+LEGACY_OWNER_ACCEPTANCE_SHA256 = "6f58785a3baa05896d9e8421992fdda6d16af6a450466b52d39533dba667ae4b"
+SCHEDULE_SPEC_SCHEMA = "gate7-route-b-schedule-spec.v1"
+APPROVAL_DIGESTS_SCHEMA = "gate7-route-b-approval-digests.v1"
+
+
+@dataclass(frozen=True)
+class RouteBScheduleSpec:
+    """版本化、create-only 的 Route B 排程與獨立核准規格。"""
+
+    plan_path: Path
+    plan_sha256: str
+    calendar_path: Path
+    base_dir: Path
+    task_dir: Path
+    owner_id: str
+    approval_digests_path: Path | None = None
+    approved_switch_sha256: str | None = None
+    approved_owner_acceptance_sha256: str | None = None
+    require_explicit_zero_weight_auth: bool = False
+    schema_version: str = SCHEDULE_SPEC_SCHEMA
+
+
+def _normalize_digest(digest: str) -> str:
+    value = str(digest).strip().lower()
+    if value.startswith("sha256:"):
+        value = value.split(":", 1)[1]
+    require(len(value) == 64 and all(ch in "0123456789abcdef" for ch in value), "invalid sha256 digest")
+    return value
+
+
+def default_legacy_spec() -> RouteBScheduleSpec:
+    """保留 2026-12-21 原始收據的唯讀相容設定。"""
+    return RouteBScheduleSpec(
+        plan_path=BASE / "plan.json",
+        plan_sha256=PLAN,
+        calendar_path=CALENDAR,
+        base_dir=BASE,
+        task_dir=TASK,
+        owner_id=LEGACY_OWNER_ID,
+        approved_switch_sha256=LEGACY_SWITCH_SHA256,
+        approved_owner_acceptance_sha256=LEGACY_OWNER_ACCEPTANCE_SHA256,
+        require_explicit_zero_weight_auth=False,
+    )
+
+
+def _resolve_spec_path(raw: str | Path, *, anchor: Path) -> Path:
+    candidate = Path(raw)
+    if candidate.is_absolute():
+        return candidate.resolve()
+    from_anchor = (anchor / candidate).resolve()
+    if from_anchor.exists():
+        return from_anchor
+    return (REPO / candidate).resolve()
+
+
+def load_schedule_spec(spec_path: Path) -> RouteBScheduleSpec:
+    """從獨立版本化 spec JSON 載入 Route B 重排規格。"""
+    resolved = spec_path.resolve(strict=True)
+    payload = _read(resolved)
+    require(payload.get("schema_version") == SCHEDULE_SPEC_SCHEMA, "unsupported schedule spec schema")
+    anchor = resolved.parent
+    approval_raw = payload.get("approval_digests_path")
+    approval_path = _resolve_spec_path(approval_raw, anchor=anchor) if approval_raw else None
+    switch_digest = payload.get("approved_switch_sha256")
+    owner_digest = payload.get("approved_owner_acceptance_sha256")
+    return RouteBScheduleSpec(
+        plan_path=_resolve_spec_path(payload["plan_path"], anchor=anchor),
+        plan_sha256=_normalize_digest(payload["plan_sha256"]),
+        calendar_path=_resolve_spec_path(payload["calendar_path"], anchor=anchor),
+        base_dir=_resolve_spec_path(payload["base_dir"], anchor=anchor),
+        task_dir=_resolve_spec_path(payload["task_dir"], anchor=anchor),
+        owner_id=str(payload["owner_id"]).strip(),
+        approval_digests_path=approval_path,
+        approved_switch_sha256=_normalize_digest(switch_digest) if switch_digest else None,
+        approved_owner_acceptance_sha256=_normalize_digest(owner_digest) if owner_digest else None,
+        require_explicit_zero_weight_auth=bool(payload.get("require_explicit_zero_weight_auth", True)),
+    )
+
+
+def write_approval_digests(
+    root: Path,
+    *,
+    plan_sha256: str,
+    owner_id: str,
+    activation_trading_day: str,
+    clock_id: str,
+    gate5_status: str = "inconclusive",
+    zero_weight_shadow_authorized: bool = False,
+    authorization_ref: str | None = None,
+    output_path: Path | None = None,
+) -> Path:
+    """建立 create-only 獨立核准 digest 檔案，供重排日期綁定 switch 與 owner_acceptance。"""
+    switch_path = root / "switch.json"
+    owner_acceptance_path = root / "metadata/owner_acceptance.json"
+    require(switch_path.is_file() and owner_acceptance_path.is_file(), "switch and owner_acceptance required")
+    target = output_path or (root / "approval_digests.json")
+    payload = dict(
+        schema_version=APPROVAL_DIGESTS_SCHEMA,
+        clock_id=clock_id,
+        activation_trading_day=activation_trading_day,
+        owner_id=owner_id,
+        plan_sha256="sha256:" + _normalize_digest(plan_sha256),
+        switch_sha256=file_sha256(switch_path),
+        owner_acceptance_sha256=file_sha256(owner_acceptance_path),
+        gate5_status=gate5_status,
+        zero_weight_shadow_authorized=bool(zero_weight_shadow_authorized),
+        authorization_ref=authorization_ref,
+        **SAFETY,
+    )
+    put(target, payload)
+    return target
+
+
+def _resolve_approved_digests(
+    spec: RouteBScheduleSpec,
+    *,
+    plan: dict,
+    day: date,
+    strict: bool,
+) -> tuple[str, str, dict | None]:
+    if spec.approval_digests_path is not None:
+        approval_path = spec.approval_digests_path.resolve(strict=True)
+        approval = _read(approval_path)
+        require(approval.get("schema_version") == APPROVAL_DIGESTS_SCHEMA, "invalid approval_digests schema")
+        require(approval.get("clock_id") == plan["clock_id"], "approval clock_id mismatch")
+        require(approval.get("activation_trading_day") == day.isoformat(), "approval activation day mismatch")
+        require(approval.get("owner_id") == spec.owner_id, "approval owner_id mismatch")
+        require(approval.get("plan_sha256") == "sha256:" + _normalize_digest(spec.plan_sha256),
+                "approval plan_sha256 mismatch")
+        require(all(approval.get(k) == v for k, v in SAFETY.items()), "approval safety flags mismatch")
+        if strict and (day != LEGACY_ACTIVATION_DAY or spec.require_explicit_zero_weight_auth):
+            require(approval.get("zero_weight_shadow_authorized") is True
+                    and bool(str(approval.get("authorization_ref") or "").strip()),
+                    "explicit named Owner authorization required for zero-weight Shadow")
+        return (
+            _normalize_digest(approval["switch_sha256"]),
+            _normalize_digest(approval["owner_acceptance_sha256"]),
+            approval,
+        )
+    if spec.approved_switch_sha256 is None or spec.approved_owner_acceptance_sha256 is None:
+        raise ValueError("missing approved digest binding")
+    if strict and (day != LEGACY_ACTIVATION_DAY or spec.require_explicit_zero_weight_auth):
+        raise ValueError("explicit named Owner authorization required for zero-weight Shadow")
+    return (
+        _normalize_digest(spec.approved_switch_sha256),
+        _normalize_digest(spec.approved_owner_acceptance_sha256),
+        None,
+    )
 
 
 def require(condition, reason):
@@ -50,7 +202,7 @@ def require(condition, reason):
 
 
 def pinned(path, digest):
-    require(file_sha256(path) == "sha256:" + digest, f"pin mismatch: {path.name}")
+    require(file_sha256(path) == "sha256:" + _normalize_digest(digest), f"pin mismatch: {path.name}")
     return _read(path)
 
 
@@ -68,21 +220,28 @@ def targets(root):
             for name, directory in zip(NAMES, TARGETS, strict=True)}
 
 
-def plan_inputs():
-    plan = pinned(BASE / "plan.json", PLAN)
+def plan_inputs(spec: RouteBScheduleSpec | None = None):
+    active_spec = spec or default_legacy_spec()
+    plan = pinned(active_spec.plan_path, active_spec.plan_sha256)
     day = date.fromisoformat(plan["activation_trading_day"])
     require(plan["status"] == "candidate_ready" and plan["minimum_preparation_days"] >= 2,
             "future plan required")
-    require(payload_hash(_read(CALENDAR)) == plan["calendar_bundle_hash"], "calendar drift")
-    previous = _previous_official_trading_day(CALENDAR, day)
+    require(payload_hash(_read(active_spec.calendar_path)) == plan["calendar_bundle_hash"], "calendar drift")
+    previous = _previous_official_trading_day(active_spec.calendar_path, day)
     return plan, day, previous
 
 
-def prepare():
-    now = datetime.now(TZ)
-    plan, day, previous = plan_inputs()
-    require((day - now.date()).days >= 2, "full preparation day required")
-    root = BASE / ("clock-" + day.strftime("%Y%m%d"))
+def prepare(*, spec: RouteBScheduleSpec | None = None, now: datetime | None = None,
+            write_candidate_approval: bool = False):
+    active_spec = spec or default_legacy_spec()
+    current_now = now or datetime.now(TZ)
+    plan, day, previous = plan_inputs(active_spec)
+    require((day - current_now.date()).days >= 2, "full preparation day required")
+    owner_id = active_spec.owner_id.strip()
+    require(bool(owner_id), "owner_id required")
+    if day != LEGACY_ACTIVATION_DAY:
+        require(owner_id != LEGACY_OWNER_ID, "rescheduled clock must not reuse legacy owner_id")
+    root = active_spec.base_dir / ("clock-" + day.strftime("%Y%m%d"))
     require(root.resolve() == root, "unexpected clock link")
     prior = pinned(RULE / "clock/manifest.json",
                    "d6a14bbfc0e06a8b3548a248966e66ac1f50015755c137ef501b685e765183cf")
@@ -100,8 +259,11 @@ def prepare():
             "training metadata mismatch")
     cold_load()
     env = build_prospective_activation_environment_preflight()
+    hmac_store = env.get("hmac_secret_store")
+    hmac_configured = bool(isinstance(hmac_store, dict) and hmac_store.get("configured"))
     store = resolve_controlled_store_id()
-    require(store and env["hmac_secret_store"]["configured"], "controlled store unavailable")
+    if not store or not hmac_configured:
+        raise ValueError("controlled store unavailable")
     clock_id = plan["clock_id"]
     cohort = dict(clock_id=clock_id, start=day.isoformat(), status="not_collected",
                   scope="future_only", model_hash="sha256:" + MODEL, **SAFETY)
@@ -116,7 +278,6 @@ def prepare():
         "schema_version", "status", "mode", "decision_timezone", "decision_time",
         "pit_decision_time", "seed_state", "virtual_notional_minor_units", "strategy_version",
         "policy_version", "policy_hash", "universe_hash", "source_policy_hash")}
-    owner_id = "owner:gate7:route-b:20261219"
     calendar = dict(plan["selected_calendar_evidence"]["twse"], date=day.isoformat(),
                     schema_version="official-trading-calendar-evidence.v1",
                     reason_code="twse_holiday_schedule_open")
@@ -128,7 +289,7 @@ def prepare():
                 candidate_training_cutoff=CUTOFF + "T23:59:59+08:00",
                 calibration_policy_hash=policy.policy_hash, evaluation_policy_hash=payload_hash(evaluation))
     manifest = build_clock_manifest(body)
-    clock = validate_clock_manifest(manifest, now=now)
+    clock = validate_clock_manifest(manifest, now=current_now)
     acceptance = dict(decision_id=owner_id, accepted_strategy_version=snapshot.strategy_version,
                       accepted_policy_version=snapshot.policy_version, policy_hash=prior["policy_hash"],
                       universe_hash=snapshot.universe_hash, score_configuration_hash=snapshot.score_configuration_hash,
@@ -142,13 +303,13 @@ def prepare():
     for name, data in files.items():
         put(root / name, data)
     _load_owner_acceptance(root / "metadata/owner_acceptance.json", clock)
-    readiness = readiness_for(root, clock, symbols, now, deferred=True)
+    readiness = readiness_for(root, clock, symbols, current_now, deferred=True)
     activation = build_prospective_clock_activation_manifest(
         clock=clock, calibration_policy=policy, readiness_report=readiness,
         controlled_paths=dict.fromkeys(NAMES), controlled_store_id=store,
-        hmac_secret_store_configured=env["hmac_secret_store"]["configured"],
+        hmac_secret_store_configured=hmac_configured,
         owner_activation_id=owner_id + ":shadow", owner_activation_timestamp=datetime.fromisoformat(
-            plan["generated_at"]), now=now)
+            plan["generated_at"]), now=current_now)
     put(root / "readiness/deferred.json", readiness)
     put(root / "activation.json", activation)
     config = dict(clock_id=clock_id, clock_manifest_hash=clock.manifest_hash,
@@ -156,7 +317,30 @@ def prepare():
                   previous_trading_day=previous.isoformat(), paths=targets(root),
                   state="deferred", plan_hash=plan["plan_hash"], **SAFETY)
     put(root / "switch.json", config)
-    return inspect(root / "switch.json", now=now)
+    inspect_spec = active_spec
+    if write_candidate_approval:
+        approval_path = write_approval_digests(
+            root,
+            plan_sha256=active_spec.plan_sha256,
+            owner_id=owner_id,
+            activation_trading_day=day.isoformat(),
+            clock_id=clock_id,
+            gate5_status="inconclusive",
+            zero_weight_shadow_authorized=False,
+            authorization_ref=None,
+            output_path=active_spec.approval_digests_path,
+        )
+        inspect_spec = RouteBScheduleSpec(
+            plan_path=active_spec.plan_path,
+            plan_sha256=active_spec.plan_sha256,
+            calendar_path=active_spec.calendar_path,
+            base_dir=active_spec.base_dir,
+            task_dir=active_spec.task_dir,
+            owner_id=owner_id,
+            approval_digests_path=approval_path,
+            require_explicit_zero_weight_auth=active_spec.require_explicit_zero_weight_auth,
+        )
+    return inspect(root / "switch.json", now=current_now, spec=inspect_spec)
 
 
 def readiness_for(root, clock, symbols, now, *, deferred):
@@ -171,13 +355,21 @@ def readiness_for(root, clock, symbols, now, *, deferred):
         portfolio_ledger_manifest_path=ledger, rule_history_path=rule, pit_sector_membership_path=pit)
 
 
-def inspect(config_path, *, now, strict=False):
-    plan, day, previous = plan_inputs()
-    root = BASE / ("clock-" + day.strftime("%Y%m%d"))
+def inspect(config_path, *, now, strict=False, require_launch_approval=False,
+            spec: RouteBScheduleSpec | None = None,
+            pub_root: Path | None = None):
+    active_spec = spec or default_legacy_spec()
+    active_pub = pub_root or PUB
+    plan, day, previous = plan_inputs(active_spec)
+    if day != LEGACY_ACTIVATION_DAY:
+        require(active_spec.owner_id != LEGACY_OWNER_ID, "rescheduled clock must not reuse legacy owner_id")
+    root = active_spec.base_dir / ("clock-" + day.strftime("%Y%m%d"))
     require(config_path.resolve(strict=True) == root / "switch.json", "unregistered switch configuration")
-    cfg = pinned(config_path, "088c468f2339a4c8cb7bd0e6bc449ecdc8dbfb09e923f3c10cddd2301806d39e")
-    pinned(root / "metadata/owner_acceptance.json",
-           "6f58785a3baa05896d9e8421992fdda6d16af6a450466b52d39533dba667ae4b")
+    expected_switch_sha, expected_owner_sha, approval = _resolve_approved_digests(
+        active_spec, plan=plan, day=day, strict=strict or require_launch_approval,
+    )
+    cfg = pinned(config_path, expected_switch_sha)
+    pinned(root / "metadata/owner_acceptance.json", expected_owner_sha)
     for name in (*TARGETS, "clock", "metadata", "readiness"):
         directory = root / name
         require(directory.resolve(strict=True) == directory and directory.is_dir(), "redirected clock directory")
@@ -195,7 +387,7 @@ def inspect(config_path, *, now, strict=False):
     activation = validate_prospective_clock_activation_manifest(
         _read(root / "activation.json"), clock=clock, calibration_policy=policy,
         readiness_report=readiness, now=now)
-    _require_running(TASK, activation)
+    _require_running(active_spec.task_dir, activation)
     symbols = _read(root / "metadata/universe_symbols.json")
     evaluation = _read(root / "metadata/evaluation.json")
     require(clock.clock_id == plan["clock_id"] == cfg["clock_id"]
@@ -223,7 +415,8 @@ def inspect(config_path, *, now, strict=False):
                 and datetime.fromisoformat(receipt["observed_at"]).replace(microsecond=0) == moment
                 and moment <= now and all(receipt[k] == v for k, v in SAFETY.items()),
                 "natural decision receipt required")
-        _witness(TASK, {"bundle": PUB / "pit_taxonomy_preopen_split_v2" / str(day) / "bundle_manifest.json"},
+        _witness(active_spec.task_dir,
+                 {"bundle": active_pub / "pit_taxonomy_preopen_split_v2" / str(day) / "bundle_manifest.json"},
                  receipt, datetime.combine(day, time(8, 30), TZ), now)
         readiness = readiness_for(root, clock, symbols, now, deferred=False)
         require(readiness["status"] == "ready", "strict readiness requires all three controlled producers")
@@ -232,13 +425,15 @@ def inspect(config_path, *, now, strict=False):
                 and rule["selection_capacity"] == 1 and rule["universe_hash"] == clock.payload["universe_hash"]
                 and rule["strategy_version"] == clock.payload["strategy_version"]
                 and rule["policy_version"] == clock.payload["policy_version"], "Rule configuration drift")
-        decision = datetime.combine(day, time.fromisoformat(clock.payload["decision_time"]), TZ)
+        decision = datetime.combine(day, time.fromisoformat(str(clock.payload["decision_time"])), TZ)
         _verify_history(readiness["inputs"][0], rule, activation, [previous, day], decision)
     status = "strict_required" if active and not strict else readiness["status"]
     return dict(status=status, clock_id=clock.clock_id, clock_manifest_hash=clock.manifest_hash,
                 activation_trading_day=day.isoformat(), previous_trading_day=previous.isoformat(),
                 manifest_sha256=file_sha256(root / "clock/manifest.json"),
                 activation_manifest_hash=activation.activation_manifest_hash,
+                owner_id=active_spec.owner_id,
+                zero_weight_shadow_authorized=(bool(approval.get("zero_weight_shadow_authorized")) if approval else None),
                 strict_ready=strict, formal_credit=False, **SAFETY)
 
 
@@ -251,8 +446,8 @@ def wait_until(boundary):
         sleep(min(5, remaining))
 
 
-def decision_tick(boundary, receipt, evidence):
-    prepared = datetime.now(TZ)
+def decision_tick(boundary, receipt, evidence, *, now_fn=None):
+    prepared = (now_fn() if now_fn else datetime.now(TZ))
     require(prepared < boundary, "missed preparation deadline")
     actual = wait_until(boundary)
     require(actual.replace(microsecond=0) == boundary, "missed decision second")
@@ -261,9 +456,15 @@ def decision_tick(boundary, receipt, evidence):
     return actual.replace(microsecond=0)
 
 
-def produce(config):
-    now = datetime.now(TZ)
-    report = inspect(config, now=now)
+def produce(config, *, spec: RouteBScheduleSpec | None = None, market_db: Path | None = None,
+            pub_root: Path | None = None, now_fn=None):
+    active_spec = spec or default_legacy_spec()
+    active_market = market_db or MARKET
+    active_pub = pub_root or PUB
+    clock_now = now_fn or (lambda: datetime.now(TZ))
+    now = clock_now()
+    report = inspect(config, now=now, require_launch_approval=True,
+                     spec=active_spec, pub_root=active_pub)
     day = date.fromisoformat(report["activation_trading_day"])
     require(now.date() == day and time(8, 10) <= now.time() < time(8, 30),
             "start on activation day between 08:10 and 08:30 Taipei only")
@@ -271,7 +472,7 @@ def produce(config):
     cold_load()
     cutoff = datetime.combine(day, time(8, 30), TZ)
     boundary = datetime.combine(day, time(9), TZ)
-    bundle = PUB / "pit_taxonomy_preopen_split_v2" / day.isoformat() / "bundle_manifest.json"
+    bundle = active_pub / "pit_taxonomy_preopen_split_v2" / day.isoformat() / "bundle_manifest.json"
     # 只在這次啟動子程序內指定既有 scheduler 使用的來源。
     from scripts.scheduled.run_pit_sector_membership_preopen_capture import _ensure_live_split_source_config_proof
     from data_module.pit_taxonomy_source_producer import (
@@ -279,43 +480,63 @@ def produce(config):
     )
     source = REPO / PIT_TAXONOMY_LIVE_CONFIG_SOURCE_RELATIVE_PATH
     os.environ["PIT_TAXONOMY_SOURCE_CONFIG"] = str(source)
-    os.environ["FORMAL_DAILY_MARKET_DB"] = str(MARKET)
+    os.environ["FORMAL_DAILY_MARKET_DB"] = str(active_market)
     os.environ["FORMAL_DAILY_CALENDAR_CACHE_ROOT"] = str(REPO / "output/paper_execution_eod_replay/calendar_cache")
     wait_until(datetime.combine(day, time(8, 26), TZ))
-    require(datetime.now(TZ) < cutoff, "missed preopen cutoff")
+    require(clock_now() < cutoff, "missed preopen cutoff")
     _ensure_live_split_source_config_proof(
-        publication_root=PUB, bundle_path=bundle, config=load_pit_taxonomy_source_config(bounded_read=True),
-        config_path=source, observed=datetime.now(TZ))
-    witness = witness_preopen(PUB, TASK)
+        publication_root=active_pub, bundle_path=bundle, config=load_pit_taxonomy_source_config(bounded_read=True),
+        config_path=source, observed=clock_now())
+    witness = witness_preopen(active_pub, active_spec.task_dir)
     hashes = dict(bundle=file_sha256(bundle), witness=file_sha256(witness))
     observed = wait_until(cutoff)
-    _witness(TASK, {"bundle": bundle}, {"hashes": hashes}, cutoff, observed)
+    _witness(active_spec.task_dir, {"bundle": bundle}, {"hashes": hashes}, cutoff, observed)
     split = _read(bundle)
     metadata = root / "metadata"
     symbols = _read(metadata / "universe_symbols.json")
     require(sorted(split["universe_hash_symbols"]) == symbols, "preopen Rule membership mismatch")
     staging = Path(tempfile.mkdtemp(dir=root, prefix="pit-"))
-    pit = prepare_pit_inputs(PUB, staging, datetime.now(TZ))
+    pit = prepare_pit_inputs(active_pub, staging, clock_now())
 
     def freeze(window):
         candidates = rank_rule_only_candidates(window, eligible_symbols=tuple(symbols))
         require(len(candidates) == len(symbols) and _universe_hash(candidates) == split["universe_hash"],
                 "T-1 Rule rank differs from preopen proof")
         require(file_sha256(bundle) == hashes["bundle"], "split changed after witness")
-        inspect(config, now=datetime.now(TZ))
+        inspect(config, now=clock_now(), spec=active_spec, pub_root=active_pub)
         return decision_tick(boundary, root / "readiness/decision.json", dict(
             clock_manifest_hash=report["clock_manifest_hash"], hashes=hashes,
             data_through=window.data_as_of_date, window_hash=window.source_hash,
             universe_hash=split["universe_hash"], symbols_hash=payload_hash(symbols),
-            denominator_hash=payload_hash(sorted(split["symbols"]))))
+            denominator_hash=payload_hash(sorted(split["symbols"]))), now_fn=clock_now)
 
     run_activation_once(
         output_root=root, development_output_root=Path(tempfile.mkdtemp()) / "technical_analysis_development_output",
-        market_db=MARKET,
+        market_db=active_market,
         calibration_policy=metadata / "calibration_policy.json", clock_manifest=root / "clock/manifest.json",
         universe_symbols=metadata / "universe_symbols.json", owner_acceptance=metadata / "owner_acceptance.json",
-        calendar_evidence=CALENDAR, preopen_boundary=freeze, **pit)
-    return inspect(config, now=datetime.now(TZ), strict=True)
+        calendar_evidence=active_spec.calendar_path, preopen_boundary=freeze, **pit)  # type: ignore[arg-type]
+    return inspect(config, now=clock_now(), strict=True, spec=active_spec, pub_root=active_pub)
+
+
+def _spec_from_args(args) -> RouteBScheduleSpec | None:
+    if args.spec:
+        return load_schedule_spec(args.spec)
+    if any((args.plan, args.plan_sha256, args.calendar, args.base_dir, args.task_dir,
+            args.owner_id, args.approval_digests)):
+        require(args.plan and args.plan_sha256 and args.calendar and args.owner_id,
+                "rescheduled CLI requires --plan, --plan-sha256, --calendar, and --owner-id")
+        return RouteBScheduleSpec(
+            plan_path=args.plan.resolve(),
+            plan_sha256=_normalize_digest(args.plan_sha256),
+            calendar_path=args.calendar.resolve(),
+            base_dir=(args.base_dir or BASE).resolve(),
+            task_dir=(args.task_dir or TASK).resolve(),
+            owner_id=args.owner_id.strip(),
+            approval_digests_path=args.approval_digests.resolve() if args.approval_digests else None,
+            require_explicit_zero_weight_auth=bool(args.require_zero_weight_auth),
+        )
+    return None
 
 
 def main():
@@ -325,14 +546,28 @@ def main():
     mode.add_argument("--check-inputs", type=Path)
     mode.add_argument("--inspect", type=Path)
     mode.add_argument("--produce", type=Path)
+    parser.add_argument("--spec", type=Path, help="版本化 Route B 重排規格 JSON")
+    parser.add_argument("--plan", type=Path, help="版本化 plan.json 路徑")
+    parser.add_argument("--plan-sha256", type=str, help="plan.json SHA-256")
+    parser.add_argument("--calendar", type=Path, help="官方雙市場日曆 bundle JSON 路徑")
+    parser.add_argument("--base-dir", type=Path, help="clock-<YYYYMMDD> 上層目錄")
+    parser.add_argument("--task-dir", type=Path, help="task 目錄（含 preopen witness）")
+    parser.add_argument("--owner-id", type=str, help="具名 Owner 決策識別碼")
+    parser.add_argument("--approval-digests", type=Path, help="獨立核准 digest JSON 路徑")
+    parser.add_argument("--write-candidate-approval", action="store_true",
+                        help="於 --prepare 建立未簽核的候選 approval_digests.json")
+    parser.add_argument("--require-zero-weight-auth", action="store_true",
+                        help="strict 驗收時強制要求零權重 Shadow 具名核准")
     args = parser.parse_args()
     try:
+        spec = _spec_from_args(args)
         if args.prepare:
-            result = prepare()
+            result = prepare(spec=spec, write_candidate_approval=args.write_candidate_approval)
         elif args.produce:
-            result = produce(args.produce)
+            result = produce(args.produce, spec=spec)
         else:
-            result = inspect(args.check_inputs or args.inspect, now=datetime.now(TZ), strict=bool(args.check_inputs))
+            result = inspect(args.check_inputs or args.inspect, now=datetime.now(TZ),
+                             strict=bool(args.check_inputs), spec=spec)
         print(json.dumps(result, sort_keys=True))
         return 0
     except (OSError, ValueError, KeyError, TypeError) as exc:

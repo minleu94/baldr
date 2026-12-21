@@ -36,6 +36,7 @@ TASK_SCRIPTS = {
     "baldr-valuation-preopen-retry": "run_valuation_preopen_retry.cmd",
     "baldr-h6d-daily-screener-daily": "run_h6d_daily_screener.cmd",
     "baldr-h6d-weekly-colab-bundle": "run_weekly_colab_bundle.cmd",
+    "baldr-gate7-route-b-start": "run_gate7_route_b_start.cmd",
 }
 
 

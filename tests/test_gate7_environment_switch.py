@@ -73,3 +73,91 @@ if ($Scenario -in @('strict_failure', 'future')) {
                             env={key: value for key, value in os.environ.items() if key.upper() != "PSMODULEPATH"},
                             capture_output=True, text=True, timeout=30)
     assert result.returncode == 0, result.stdout + result.stderr
+
+
+def test_hidden_launcher_cmd_exit_codes_and_config_validation(tmp_path):
+    cmd_script = Path(__file__).resolve().parents[1] / "scripts/scheduled/run_gate7_route_b_start.cmd"
+    assert cmd_script.is_file()
+    base_env = {k: v for k, v in os.environ.items() if k not in {"GATE7_ROUTE_B_CONFIG", "GATE7_ROUTE_B_SPEC"}}
+
+    # 1. 缺少 GATE7_ROUTE_B_CONFIG → exit 2
+    r1 = subprocess.run(
+        ["cmd.exe", "/d", "/c", str(cmd_script)],
+        env=base_env, capture_output=True, text=True, timeout=15,
+    )
+    assert r1.returncode == 2
+    assert "GATE7_ROUTE_B_CONFIG is not set" in (r1.stdout + r1.stderr)
+
+    # 2. GATE7_ROUTE_B_CONFIG 指向不存在檔案 → exit 2
+    env2 = dict(base_env, GATE7_ROUTE_B_CONFIG=str(tmp_path / "missing_switch.json"))
+    r2 = subprocess.run(
+        ["cmd.exe", "/d", "/c", str(cmd_script)],
+        env=env2, capture_output=True, text=True, timeout=15,
+    )
+    assert r2.returncode == 2
+    assert "file not found" in (r2.stdout + r2.stderr)
+
+    # 3. GATE7_ROUTE_B_SPEC 指向不存在檔案 → exit 2
+    existing_cfg = tmp_path / "switch.json"
+    existing_cfg.write_text("{}", encoding="utf-8")
+    env3 = dict(
+        base_env,
+        GATE7_ROUTE_B_CONFIG=str(existing_cfg),
+        GATE7_ROUTE_B_SPEC=str(tmp_path / "missing_spec.json"),
+    )
+    r3 = subprocess.run(
+        ["cmd.exe", "/d", "/c", str(cmd_script)],
+        env=env3, capture_output=True, text=True, timeout=15,
+    )
+    assert r3.returncode == 2
+    assert "GATE7_ROUTE_B_SPEC file not found" in (r3.stdout + r3.stderr)
+
+
+def test_hidden_launcher_interruption_retry_and_receipts(tmp_path, monkeypatch):
+    from scripts.scheduled import run_scheduled_cmd_hidden as hidden
+
+    fake_script = tmp_path / "scripts/scheduled/fake_route_b.cmd"
+    fake_script.parent.mkdir(parents=True, exist_ok=True)
+    fake_script.write_text("@echo off\r\nexit /b 2\r\n", encoding="utf-8")
+    monkeypatch.setattr(hidden, "ROOT", tmp_path)
+    monkeypatch.setitem(hidden.TASK_SCRIPTS, "baldr-gate7-route-b-start", "fake_route_b.cmd")
+
+    # 正常退出並保存獨立 started.json / terminal.json
+    code = hidden.run_task("baldr-gate7-route-b-start")
+    assert code == 2
+    launch_dirs = list((tmp_path / "output/scheduled_launches/baldr-gate7-route-b-start").iterdir())
+    assert len(launch_dirs) == 1
+    terminal = json.loads((launch_dirs[0] / "terminal.json").read_text(encoding="utf-8"))
+    assert terminal["status"] == "exited"
+    assert terminal["exit_code"] == 2
+    assert terminal["pipeline_success_claimed"] is False
+
+    # 模擬中斷（KeyboardInterrupt）會終止子程序並寫入 launcher_failed，不殘留程序
+    killed = {"flag": False}
+
+    class _FakeChild:
+        pid = 99999
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+        def wait(self):
+            if not killed["flag"]:
+                raise KeyboardInterrupt("simulated interrupt")
+            return -1
+
+        def kill(self):
+            killed["flag"] = True
+
+    monkeypatch.setattr(hidden.subprocess, "Popen", lambda *a, **kw: _FakeChild())
+    code_interrupted = hidden.run_task("baldr-gate7-route-b-start")
+    assert killed["flag"] is True
+    assert code_interrupted == 2
+    launch_dirs_after = sorted((tmp_path / "output/scheduled_launches/baldr-gate7-route-b-start").iterdir())
+    assert len(launch_dirs_after) == 2
+    terminal2 = json.loads((launch_dirs_after[-1] / "terminal.json").read_text(encoding="utf-8"))
+    assert terminal2["status"] == "launcher_failed"
+    assert terminal2["error_type"] == "KeyboardInterrupt"

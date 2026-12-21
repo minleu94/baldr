@@ -492,8 +492,10 @@ def test_smart_money_reflows_and_keeps_each_table_readable(
     if view.width() < 600:
         assert view.scanner_table.isColumnHidden(5)
     control_rect = view.control_widget.rect()
-    for control in view._control_layout_widgets:
-        geometry = control.geometry()
+    for control in (*view._control_layout_widgets, *view._top_action_buttons):
+        if not control.isVisible():
+            continue
+        geometry = QRect(control.mapTo(view.control_widget, QPoint()), control.size())
         assert geometry.left() >= 0
         assert geometry.right() <= control_rect.right()
         assert geometry.top() >= 0
@@ -517,8 +519,8 @@ def test_smart_money_reflows_and_keeps_each_table_readable(
     qt_app.processEvents()
 
 
-@pytest.mark.parametrize("size", [(970, 790), (650, 520)])
-def test_stock_detail_readback_reveals_first_three_branches_in_narrow_view(qt_app, size):
+@pytest.mark.parametrize("size", [(1366, 520), (970, 790), (650, 520)])
+def test_stock_detail_readback_keeps_table_and_timeline_separate(qt_app, size):
     workers = WorkerFactory()
     view = SmartMoneyFlowView(AsyncService(), task_worker_factory=workers)
     host = _mount_in_shell(view, size, 58)
@@ -535,14 +537,32 @@ def test_stock_detail_readback_reveals_first_three_branches_in_narrow_view(qt_ap
 
         table = view.detail_table
         page_viewport = view.page_scroll_area.viewport()
-        assert view.splitter.orientation() == Qt.Orientation.Vertical
-        for row in range(3):
-            rect = table.visualRect(table.model().index(row, 0))
-            position = table.viewport().mapTo(page_viewport, rect.topLeft())
-            assert page_viewport.rect().contains(QRect(position, rect.size()))
-        if size[1] < 600:
-            assert view.page_scroll_area.verticalScrollBar().value() > 0
-        else:
-            assert not view._status_is_stacked
+        narrow = view.width() < view.RESPONSIVE_BREAKPOINT
+        button = view.branch_timeline_label
+        assert table.geometry().bottom() < button.geometry().top()
+        if narrow:
+            assert view.splitter.orientation() == Qt.Orientation.Vertical
+            for row in range(3):
+                rect = table.visualRect(table.model().index(row, 0))
+                position = table.viewport().mapTo(page_viewport, rect.topLeft())
+                assert page_viewport.rect().contains(QRect(position, rect.size()))
+            if size[1] < 600:
+                assert view.page_scroll_area.verticalScrollBar().value() > 0
+            else:
+                assert not view._status_is_stacked
+
+        for expanded in (True, False):
+            button.setChecked(expanded)
+            for _ in range(6):
+                qt_app.processEvents()
+            assert table.geometry().bottom() < button.geometry().top()
+            assert view.branch_timeline.isVisible() == expanded
+            if expanded:
+                assert button.geometry().bottom() < view.branch_timeline.geometry().top()
+                assert view.branch_timeline.geometry().bottom() < view.branch_timeline_caption.geometry().top()
+
+        table.scrollToBottom()
+        last = table.visualRect(table.model().index(table.model().rowCount() - 1, 0))
+        assert table.viewport().rect().contains(last)
     finally:
         host.close()

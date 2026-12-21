@@ -37,7 +37,9 @@ from ui_qt.views.smart_money.detail_table_delegate import DetailTableDelegate
 from ui_qt.views.smart_money.branch_timeline import BranchTimeline
 from ui_qt.workers.task_worker import TaskWorker
 from ui_qt.theme import MIDNIGHT_ANALYST
-from ui_qt.widgets.layout_helpers import CurrentPageSizeTabWidget, create_scroll_area, ensure_visible_rows
+from ui_qt.widgets.layout_helpers import (
+    CurrentPageSizeTabWidget, create_scroll_area, ensure_visible_rows, set_scroll_content_constraints,
+)
 from ui_qt.widgets.table_style import apply_financial_table_style
 from ui_qt.widgets.theme_widgets import ChevronComboBox, EmptyStatePanel
 
@@ -348,14 +350,12 @@ class SmartMoneyFlowView(QWidget):
             self.add_watchlist_btn.clicked.connect(self._add_to_watchlist)
         self.top_action_bar = QWidget(control_widget)
         self.top_action_bar.setObjectName("brokerFlowTopActionBar")
-        top_actions = QHBoxLayout(self.top_action_bar)
-        top_actions.setContentsMargins(0, 0, 0, 0)
-        top_actions.setSpacing(6)
-        top_actions.addWidget(self.return_source_button, 0)
-        top_actions.addWidget(self.latest_btn, 0)
-        top_actions.addWidget(self.refresh_btn, 0)
+        self._top_actions_layout = QGridLayout(self.top_action_bar)
+        self._top_actions_layout.setContentsMargins(0, 0, 0, 0)
+        self._top_actions_layout.setSpacing(6)
+        self._top_action_buttons = [self.refresh_btn, self.latest_btn, self.return_source_button]
         if self.watchlist_service:
-            top_actions.addWidget(self.add_watchlist_btn, 0)
+            self._top_action_buttons.append(self.add_watchlist_btn)
         self._filter_grid = QGridLayout()
         self._filter_grid.setSpacing(6)
         control_layout.addLayout(self._filter_grid)
@@ -379,12 +379,9 @@ class SmartMoneyFlowView(QWidget):
             pair.addWidget(control, 1)
             self._filter_groups.append(group)
         self._control_layout_widgets = [
-            self.control_title_label, self.control_info_button, self.refresh_btn, self.latest_btn,
-            self.return_source_button, *self._filter_groups,
+            self.control_title_label, self.control_info_button, self.top_action_bar, *self._filter_groups,
         ]
-        if self.watchlist_service:
-            self._control_layout_widgets.append(self.add_watchlist_btn)
-        self._control_layout_mode: tuple[int, bool] | None = None
+        self._control_layout_mode: tuple[int, bool, int] | None = None
         self._apply_control_layout(force=True)
         main_layout.addWidget(control_widget)
         main_layout.addWidget(self.summary_strip)
@@ -437,6 +434,7 @@ class SmartMoneyFlowView(QWidget):
 
         # 改為左右分欄 (Qt.Horizontal)
         self.splitter = QSplitter(Qt.Horizontal)
+        self.splitter.setChildrenCollapsible(False)
         self.splitter.setHandleWidth(6)
         self.splitter.setStyleSheet(f"QSplitter::handle {{ background: {MIDNIGHT_ANALYST.border}; }}")
 
@@ -491,6 +489,8 @@ class SmartMoneyFlowView(QWidget):
         """)
         detail_layout = QVBoxLayout(detail_widget)
         self._detail_panel_layout = detail_layout
+        self._detail_panel = detail_widget
+        detail_widget.installEventFilter(self)
 
         # 1. 股票摘要與雷達訊號原因卡片
         self.detail_sub_card = QFrame()
@@ -568,6 +568,7 @@ class SmartMoneyFlowView(QWidget):
         self.detail_table.setAccessibleName("個股分點明細")
         self.detail_table.setAccessibleDescription("使用方向鍵或 Tab 瀏覽分點買賣明細。")
         apply_financial_table_style(self.detail_table)
+        self.detail_table.setVerticalScrollMode(QTableView.ScrollMode.ScrollPerItem)
         self.detail_table.setShowGrid(False)
         self.detail_table.horizontalHeader().setStretchLastSection(False)
         self.detail_table.horizontalHeader().setMinimumSectionSize(48)
@@ -587,10 +588,9 @@ class SmartMoneyFlowView(QWidget):
         self.detail_status_label.hide()
 
         detail_layout.addWidget(self.detail_table, 1)
-        self.branch_timeline_label = QLabel("分點近期每日淨買賣超")
-        self.branch_timeline_label.setStyleSheet(
-            f"color: {MIDNIGHT_ANALYST.text_primary}; font-weight: 700;"
-        )
+        self.branch_timeline_label = QPushButton("展開分點近期每日淨買賣超")
+        self.branch_timeline_label.setCheckable(True)
+        self.branch_timeline_label.setAccessibleName("展開或收合所選分點近期每日淨買賣超")
         detail_layout.addWidget(self.branch_timeline_label)
         self.branch_timeline = BranchTimeline(detail_widget)
         detail_layout.addWidget(self.branch_timeline)
@@ -598,13 +598,16 @@ class SmartMoneyFlowView(QWidget):
         self.branch_timeline_caption.setWordWrap(True)
         self.branch_timeline_caption.setStyleSheet(f"color: {MIDNIGHT_ANALYST.text_secondary};")
         detail_layout.addWidget(self.branch_timeline_caption)
-        detail_layout.addStretch(0)
+        self.branch_timeline.hide()
+        self.branch_timeline_caption.hide()
+        self.branch_timeline_label.toggled.connect(self._toggle_branch_timeline)
         self.splitter.addWidget(detail_widget)
 
         # 設定比例：主表依內容貼合寬度，右側明細保留較大的預設閱讀空間。
         self.splitter.setCollapsible(0, False)
         self.splitter.setCollapsible(1, False)
         tab1_layout.addWidget(self.splitter)
+        set_scroll_content_constraints(tab1)
         self.tab_widget.addTab(tab1, "依個股查分點")
 
         # === Tab 2: Branch Tracker ===
@@ -685,7 +688,10 @@ class SmartMoneyFlowView(QWidget):
         self._queue_table_fit()
 
     def eventFilter(self, watched, event):  # noqa: N802 - Qt override
-        if event.type() == QEvent.Type.Resize:
+        if watched is getattr(self, "_detail_panel", None):
+            if event.type() in (QEvent.Type.Resize, QEvent.Type.LayoutRequest):
+                self._queue_table_fit()
+        elif event.type() == QEvent.Type.Resize:
             self._queue_table_fit()
         elif event.type() == QEvent.Type.FontChange:
             self._apply_table_density()
@@ -791,10 +797,14 @@ class SmartMoneyFlowView(QWidget):
         width = self.width()
         columns = 5 if width >= 1200 else 3 if width >= 750 else 2 if width >= 475 else 1
         stacked_actions = width < 760
-        mode = (columns, stacked_actions)
+        action_columns = 2 if width < 475 else len(self._top_action_buttons)
+        mode = (columns, stacked_actions, action_columns)
         if not force and mode == self._control_layout_mode:
             return
         self._control_layout_mode = mode
+        for index, button in enumerate(self._top_action_buttons):
+            self._top_actions_layout.removeWidget(button)
+            self._top_actions_layout.addWidget(button, index // action_columns, index % action_columns)
         for w in (self.control_title_label, self.control_info_button, self.top_action_bar):
             self.control_layout.removeWidget(w)
         while self.control_layout.count():
@@ -825,6 +835,16 @@ class SmartMoneyFlowView(QWidget):
             self._fit_timer.start(0)
 
     def _fit_table_layouts(self) -> None:
+        detail = self._detail_panel
+        minimum = 0
+        if not self._smart_money_narrow and self.detail_table.isVisible():
+            # 左右分割時 QSplitter 不會按右欄寬度預留換行文字的高度。
+            layout = self._detail_panel_layout
+            minimum = max(layout.minimumSize().height(),
+                          layout.totalHeightForWidth(detail.contentsRect().width())) + 2 * detail.frameWidth()
+        if detail.minimumHeight() != minimum:
+            detail.setMinimumHeight(minimum)
+            self.tab_widget.updateGeometry()
         self._fit_scanner_diagnostic_column()
         self._fit_detail_table_columns()
         self._fit_branch_table_columns()
@@ -1697,16 +1717,27 @@ class SmartMoneyFlowView(QWidget):
         self.branch_leaders_text.setText("選取股票後顯示本次明細中買賣超最大的分點。")
         self.branch_timeline.clear()
         self.branch_timeline_caption.setText("選取分點後顯示最近 5 筆有值交易日；缺日不視為零。")
+        self.branch_timeline_caption.setToolTip("")
 
     def _on_branch_detail_selected(self, current: QModelIndex, _previous: QModelIndex) -> None:
         row = self._detail_model.get_row(current)
         if row is None:
             self.branch_timeline.clear()
+            self.branch_timeline_caption.setText("選取分點後顯示最近 5 筆有值交易日；缺日不視為零。")
+            self.branch_timeline_caption.setToolTip("")
             return
         self.branch_timeline.set_branch(row)
-        self.branch_timeline_caption.setText(
-            self.branch_timeline.accessibleDescription() + "｜只顯示最近 5 筆有值交易日。"
+        self.branch_timeline_caption.setText("最近 5 筆有值交易日；缺日不視為零。完整數值請查看圖表提示。")
+        self.branch_timeline_caption.setToolTip(self.branch_timeline.accessibleDescription())
+
+    def _toggle_branch_timeline(self, expanded: bool) -> None:
+        self.branch_timeline_label.setText(
+            "收合分點近期每日淨買賣超" if expanded else "展開分點近期每日淨買賣超"
         )
+        self.branch_timeline.setVisible(expanded)
+        self.branch_timeline_caption.setVisible(expanded)
+        if self._smart_money_narrow and self._detail_model.rowCount():
+            self._detail_reveal_timer.start(0)
 
     def _fit_detail_table_columns(self):
         if self.detail_table.isHidden():

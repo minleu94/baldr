@@ -1,6 +1,7 @@
 """呈現已載入分點明細中的逐日淨買賣超。"""
 from __future__ import annotations
 
+from math import ceil
 from typing import Any
 
 from PySide6.QtCore import Qt, QRectF
@@ -56,13 +57,16 @@ class BranchTimeline(QWidget):
         if not self._points:
             painter.drawText(self.rect(), Qt.AlignmentFlag.AlignCenter, "選取分點查看逐日淨買賣超")
             return
-        rect = QRectF(12, 12, max(1, self.width() - 24), max(1, self.height() - 38))
+        label_height = painter.fontMetrics().height()
+        rect = QRectF(12, 12, max(1, self.width() - 24), max(1, self.height() - label_height - 20))
         baseline = rect.center().y()
         scale = max(abs(value) for _, value in self._points) or 1
         painter.setPen(QPen(QColor(MIDNIGHT_ANALYST.border), 1))
         painter.drawLine(int(rect.left()), int(baseline), int(rect.right()), int(baseline))
         step = rect.width() / len(self._points)
         bar_width = max(2.0, min(28.0, step * 0.55))
+        label_width = max(painter.fontMetrics().horizontalAdvance(day[-5:]) for day, _ in self._points)
+        label_stride = max(1, ceil((label_width + 6) / step))
         for index, (day, value) in enumerate(self._points):
             center = rect.left() + step * (index + 0.5)
             height = abs(value) / scale * (rect.height() / 2 - 5)
@@ -72,6 +76,8 @@ class BranchTimeline(QWidget):
                 QColor(MIDNIGHT_ANALYST.market_up if value > 0 else MIDNIGHT_ANALYST.market_down
                        if value < 0 else MIDNIGHT_ANALYST.market_flat),
             )
-            painter.setPen(QColor(MIDNIGHT_ANALYST.text_secondary))
-            painter.drawText(QRectF(center - step / 2, rect.bottom() + 4, step, 20),
-                             int(Qt.AlignmentFlag.AlignHCenter | Qt.AlignmentFlag.AlignTop), day[-5:])
+            if index % label_stride == 0:
+                painter.setPen(QColor(MIDNIGHT_ANALYST.text_secondary))
+                label_left = max(0.0, min(center - label_width / 2, self.width() - label_width))
+                painter.drawText(QRectF(label_left, rect.bottom() + 4, label_width, label_height),
+                                 int(Qt.AlignmentFlag.AlignHCenter | Qt.AlignmentFlag.AlignTop), day[-5:])

@@ -622,6 +622,37 @@ def test_smart_money_detail_table_fits_columns_without_horizontal_scroll():
     assert view.detail_table.horizontalScrollBar().maximum() == 0
 
 
+def test_branch_timeline_expands_on_demand_and_preserves_values():
+    qt_app = app()
+    view = SmartMoneyFlowView(FakeSmartMoneyService())
+    view.resize(1440, 900)
+    view.show()
+    detail = _branch_detail("測試分點", 100, 20, 80)
+    detail.sparkline_details = [(f"2026-07-0{i}", i * 10) for i in range(1, 6)]
+    view._detail_model.set_rows((detail,))
+    view.detail_table.show()
+    view.detail_table.selectRow(0)
+    qt_app.processEvents()
+    assert view.branch_timeline.isHidden()
+    collapsed_height = view.detail_table.height()
+
+    view.branch_timeline_label.click()
+    qt_app.processEvents()
+    assert view.branch_timeline.isVisible()
+    assert "2026-07-05 +50 張" in view.branch_timeline.toolTip()
+    assert "2026-07-05 +50 張" in view.branch_timeline_caption.toolTip()
+    assert view.detail_table.height() < collapsed_height
+    assert view.branch_timeline.geometry().bottom() < view.branch_timeline_caption.geometry().top()
+
+    view.branch_timeline_label.click()
+    qt_app.processEvents()
+    assert view.branch_timeline.isHidden()
+    assert view.detail_table.height() == collapsed_height
+    view._clear_stock_detail()
+    assert view.branch_timeline_caption.toolTip() == ""
+    view.close()
+
+
 def test_legacy_simplenamespace_dashboard_detail_and_branch_snapshots_remain_compatible():
     """舊版 SimpleNamespace 快照缺漏新欄位時仍能正確顯示資料日與未知覆蓋，不拋出 AttributeError。"""
     app()

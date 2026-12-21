@@ -1408,6 +1408,7 @@ class StockResearchReportView(QWidget):
         search_row.setContentsMargins(0, 0, 0, 0)
         search_row.setSpacing(4)
         self.stock_search = QLineEdit(self.search_panel)
+        self.stock_search.setClearButtonEnabled(True)
         self.stock_search.setObjectName("stockResearchSearch")
         self.stock_search.setPlaceholderText("輸入股票代號或公司名稱，例如 2330／台積電")
         self.stock_search.setMaxLength(64)

@@ -237,6 +237,7 @@ class ResearchTimelineView(QWidget):
         controls.addWidget(self.source_filter_label, 0, 0)
         controls.addWidget(self.source_filter, 0, 1)
         self.stock_filter = QLineEdit(self)
+        self.stock_filter.setClearButtonEnabled(True)
         self.stock_filter.setObjectName("researchTimelineStockFilter")
         self.stock_filter.setPlaceholderText("股票代號或完整 result ID")
         self.stock_filter.setAccessibleName("依股票代號或 result ID 篩選研究紀錄")

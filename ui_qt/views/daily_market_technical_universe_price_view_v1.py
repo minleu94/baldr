@@ -850,6 +850,7 @@ class DailyMarketTechnicalUniversePriceV1View(QWidget):
         stock_filter_layout.addWidget(self.stock_filter, 1)
         stock_filter_layout.addWidget(self.clear_stock_filter_button)
         self.eligible_stock_filter = QLineEdit()
+        self.eligible_stock_filter.setClearButtonEnabled(True)
         self.eligible_stock_filter.setObjectName("dailyMarketTechnicalPriceV1EligibleStockFilter")
         self.eligible_stock_filter.setMaxLength(_MAX_STOCK_FILTER_CHARS)
         self.eligible_stock_filter.setPlaceholderText("明示的可查股票代碼子集")

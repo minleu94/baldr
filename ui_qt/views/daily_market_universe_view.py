@@ -75,6 +75,7 @@ class DailyMarketUniverseView(QWidget):
             self.sort.addItem(label, value)
         self.descending = QCheckBox("降冪")
         self.stock_filter = QLineEdit()
+        self.stock_filter.setClearButtonEnabled(True)
         self.stock_filter.setPlaceholderText("找股票代碼")
         self.stock_filter.setMaxLength(16)
         self.apply_button = QPushButton("套用全域查詢")

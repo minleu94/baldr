@@ -300,6 +300,7 @@ class DailyMarketResearchView(QWidget):
         )
         root.addWidget(self.disclaimer_label)
         self.local_stock_filter = QLineEdit()
+        self.local_stock_filter.setClearButtonEnabled(True)
         self.local_stock_filter.setObjectName("dailyMarketLocalStockFilter")
         self.local_stock_filter.setAccessibleName("只篩選目前已核驗名單股票")
         self.local_stock_filter.setPlaceholderText("在目前名單找股票代碼；不重讀、不更新來源")

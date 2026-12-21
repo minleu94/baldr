@@ -149,6 +149,7 @@ class StrategyLibraryView(QWidget):
 
         split = QSplitter(Qt.Orientation.Horizontal)
         self.search_edit = QLineEdit()
+        self.search_edit.setClearButtonEnabled(True)
         self.search_edit.setPlaceholderText("搜尋策略名稱、ID 或說明")
         self.strategy_list = QListWidget()
         self.strategy_list.setSpacing(3)
@@ -376,7 +377,7 @@ class StrategyLibraryView(QWidget):
                 self.parameter_table.setSelectionMode(QAbstractItemView.SelectionMode.NoSelection)
                 self.parameter_table.setAlternatingRowColors(False)
                 self.parameter_table.setWordWrap(True)
-                self.parameter_table.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+                self.parameter_table.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
                 self.parameter_table.setSizePolicy(self.parameter_table.sizePolicy().horizontalPolicy(), self.parameter_table.sizePolicy().verticalPolicy())
                 self.parameter_table.setStyleSheet(
                     f"QTableWidget {{ background: {MIDNIGHT_ANALYST.surface_1}; color: {MIDNIGHT_ANALYST.text_primary}; "
@@ -845,12 +846,7 @@ class StrategyLibraryView(QWidget):
         hdr_h = max(hdr.height(), hdr.sizeHint().height(), 32)
         rows_h = sum(table.rowHeight(r) + 2 for r in range(table.rowCount()))
         total_h = hdr_h + rows_h + 2 * table.frameWidth() + 8
-        if total_h <= 540:
-            table.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
-            table.setFixedHeight(max(76, total_h))
-        else:
-            table.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
-            table.setFixedHeight(540)
+        table.setFixedHeight(min(540, max(76, total_h)))
         table.updateGeometry()
 
     def showEvent(self, event) -> None:  # noqa: N802 - Qt override

@@ -733,12 +733,14 @@ class RunRegistryCompareWidget(QWidget):
 
         filter_grid.addWidget(QLabel("策略"), 0, 2)
         self.strategy_filter = QLineEdit()
+        self.strategy_filter.setClearButtonEnabled(True)
         self.strategy_filter.setPlaceholderText("strategy_id")
         self.strategy_filter.textChanged.connect(self._on_run_filter_changed)
         filter_grid.addWidget(self.strategy_filter, 0, 3)
 
         filter_grid.addWidget(QLabel("標籤"), 1, 0)
         self.tag_filter = QLineEdit()
+        self.tag_filter.setClearButtonEnabled(True)
         self.tag_filter.setPlaceholderText("tag")
         self.tag_filter.textChanged.connect(self._on_run_filter_changed)
         filter_grid.addWidget(self.tag_filter, 1, 1)

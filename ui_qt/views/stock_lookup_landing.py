@@ -106,6 +106,7 @@ class StockLookupLanding(QWidget):
             row = QHBoxLayout()
             row.setSpacing(8)
             self.query_edit.setObjectName("stockLookupInput")
+            self.query_edit.setClearButtonEnabled(True)
             self.query_edit.setPlaceholderText("輸入股票代號、名稱、題材或產業鏈（例如 2330 或 台積電）")
             self.query_edit.setAccessibleName("個股查詢文字")
             self.submit_button = QPushButton("開啟研究", hero_card)

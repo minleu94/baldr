@@ -3473,6 +3473,7 @@ class RecommendationView(QWidget):
         scope_row = QHBoxLayout()
         scope_row.addWidget(QLabel("研究股票範圍："))
         self.research_scope_input = QLineEdit()
+        self.research_scope_input.setClearButtonEnabled(True)
         self.research_scope_input.setObjectName("recommendationResearchScope")
         self.research_scope_input.setPlaceholderText("留空沿用全部；指定代碼以逗號分隔，例如1477")
         self.research_scope_input.setAccessibleName("指定研究股票範圍")
@@ -10089,13 +10090,17 @@ class RecommendationView(QWidget):
         stock_name = str(df.iloc[row].get('證券名稱', ''))
 
         price = 0.0
+        price_found = False
         for col in ['價格', '收盤價', '成交價']:
             if col in df.columns:
-                try:
-                    price = float(df.iloc[row].get(col, 0.0))
-                    break
-                except:
-                    pass
+                raw_price = df.iloc[row].get(col)
+                if raw_price not in (None, "") and not pd.isna(raw_price):
+                    try:
+                        price = float(raw_price)
+                        price_found = True
+                        break
+                    except (TypeError, ValueError):
+                        pass
 
         menu = QMenu(self)
         action_add_portfolio = menu.addAction("記錄到持倉管理（保留推薦來源）...")
@@ -10116,6 +10121,10 @@ class RecommendationView(QWidget):
                 dialog.code_input.setText(stock_code)
                 dialog.name_input.setText(stock_name)
                 dialog.price_input.setValue(price)
+                if not price_found:
+                    existing_note = dialog.notes_input.toPlainText().strip()
+                    warning = "⚠ 未能自推薦列自動帶入價格，請手動核對並補填成交價。"
+                    dialog.notes_input.setPlainText(f"{existing_note}\n{warning}".strip())
 
                 # 策略關聯預設為當前 profile
                 if self.current_profile:

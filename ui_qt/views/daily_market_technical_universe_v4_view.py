@@ -1311,6 +1311,7 @@ class DailyMarketTechnicalUniverseV4View(QWidget):
         self.mode.addItem("全部符合（AND）", "AND")
         self.mode.addItem("至少一項符合（OR）", "OR")
         self.stock_filter = QLineEdit()
+        self.stock_filter.setClearButtonEnabled(True)
         self.stock_filter.setObjectName("dailyMarketTechnicalUniverseV4StockFilter")
         self.stock_filter.setAccessibleName("依股票代碼篩選完整母體")
         self.stock_filter.setPlaceholderText("股票代碼，可用逗號分隔；最多 100,000 檔；空白表示全部")

@@ -55,3 +55,7 @@
 
 - `docs/ui_audit/screenshots*/`：由 `scripts/capture_*.py` 產生的本機 UI 離屏驗收 PNG 截圖（可隨時重產），不納入版本控制；驗收紀錄保留於 `docs/ui_audit/*.md`。
 - `/arena_research_work_*/`：ML Arena / Colab 單次研究、preflight 與 replay 實驗暫存工作目錄（如 `arena_research_work_20261203/`、`arena_research_work_20261204/`），保留本機，不納入版本控制。
+
+## 2026-12-21 本機 Codex QA 輸出
+
+- 根目錄現有的 .codex-qa-* 目錄包含 UI、啟動與版面驗證的日誌、程序收據及本機探針。保留供診斷，不提交或刪除。此排除僅適用於根目錄 QA 工作目錄。

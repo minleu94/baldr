@@ -83,6 +83,7 @@ class SignalDecayView(QWidget):
     def _setup_ui(self) -> None:
         root = QVBoxLayout(self)
         body = QSplitter(Qt.Horizontal)
+        body.setChildrenCollapsible(False)
         root.addWidget(body, stretch=1)
 
         filter_box = QGroupBox("訊號衰退篩選")

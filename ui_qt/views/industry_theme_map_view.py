@@ -4302,7 +4302,7 @@ class IndustryThemeMapView(QWidget):
         for title, metric_key, row, accent_color, bg_color in specs:
             if row is not None:
                 val_text, avail, members = self._leader_value_and_coverage(metric_key, row)
-                btn_text = f"{title}　{val_text}\n{row.theme_name}（{row.chain_name} · {avail}/{members}）"
+                btn_text = f"{title}　{val_text}\n{row.theme_name}\n{row.chain_name} · {avail}/{members}"
                 tooltip = f"點擊鎖定 {row.chain_name}／{row.theme_name}（完整覆蓋 {avail}/{members}）"
             else:
                 btn_text = f"{title}　資料不足\n無完整覆蓋題材"
@@ -4311,7 +4311,7 @@ class IndustryThemeMapView(QWidget):
             btn.setObjectName(f"industryThemeKpiCard_{metric_key}_{title}")
             btn.setMinimumWidth(0)
             btn.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
-            btn.setToolTip(tooltip)
+            btn.setToolTip(f"{btn_text}\n{tooltip}")
             border_col = accent_color if row is not None and metric_key == "return" else MIDNIGHT_ANALYST.border
             btn.setStyleSheet(
                 f"QPushButton {{ text-align: left; padding: 7px 10px; border-radius: 8px; "

@@ -121,6 +121,9 @@ class _TopFivePodiumCard(QFrame):
         self._selected = False
         self.setObjectName(f"strengthPodiumCard_{board_key}")
         self.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+        self.setAccessibleName(f"{title} Top 5")
+        self.setAccessibleDescription("按 Enter 或空白鍵檢視完整明細")
 
         root = QVBoxLayout(self)
         root.setContentsMargins(10, 8, 10, 8)
@@ -201,8 +204,16 @@ class _TopFivePodiumCard(QFrame):
 
     def mousePressEvent(self, event) -> None:  # noqa: N802
         if event.button() == Qt.MouseButton.LeftButton:
+            self.setFocus(Qt.FocusReason.MouseFocusReason)
             self.activated.emit(self.board_key)
         super().mousePressEvent(event)
+
+    def keyPressEvent(self, event) -> None:  # noqa: N802
+        if event.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter, Qt.Key.Key_Space):
+            self.activated.emit(self.board_key)
+            event.accept()
+            return
+        super().keyPressEvent(event)
 
     def set_selected(self, selected: bool) -> None:
         self._selected = bool(selected)
@@ -218,6 +229,9 @@ class _TopFivePodiumCard(QFrame):
             f"border: {'2px' if self._selected else '1px'} solid {border}; "
             f"border-top: 3px solid {top_accent}; "
             f"border-radius: {MIDNIGHT_ANALYST.radius_panel}px; }}"
+            f"QFrame#{self.objectName()}:focus {{ "
+            f"border: 2px solid {MIDNIGHT_ANALYST.focus_ring}; "
+            f"border-top: 3px solid {top_accent}; }}"
         )
 
     def _refresh_badge_text(self) -> None:

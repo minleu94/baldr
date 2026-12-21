@@ -531,8 +531,10 @@ def test_scheduled_status_worker_callbacks_disconnect_when_view_is_deleted(
     _wait_for_qt_callbacks(application)
 
     assert qt_exceptions == []
-    worker.deleteLater()
-    QCoreApplication.sendPostedEvents(worker, QEvent.DeferredDelete)
+    if shiboken6.isValid(worker):
+        worker.deleteLater()
+        QCoreApplication.sendPostedEvents(worker, QEvent.DeferredDelete)
+    assert not shiboken6.isValid(worker)
 
 
 def test_scheduled_evidence_status_view_prioritizes_manual_observed_summary_over_raw_report() -> None:

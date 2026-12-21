@@ -69,6 +69,7 @@ class LiveResearchGapView(QWidget):
     def _setup_ui(self) -> None:
         root = QVBoxLayout(self)
         body = QSplitter(Qt.Horizontal)
+        body.setChildrenCollapsible(False)
         root.addWidget(body, stretch=1)
 
         filter_box = QGroupBox("研究落差篩選")

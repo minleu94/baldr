@@ -649,3 +649,27 @@ def test_recent_report_populates_name_without_losing_research_identity() -> None
     assert updated is not None and updated.stock_name == "台積電"
     assert updated.source_snapshot_id == "source-pin"
     assert recorded[0][0] == ("2330", "台積電")
+
+
+def test_order_book_stylesheet_targets_realtime_order_book_and_fits_five_rows() -> None:
+    from ui_qt.views.realtime_market_view import RealtimeQuotePanel
+
+    app = QApplication.instance() or QApplication([])
+    panel = RealtimeQuotePanel(collapsed_by_default=False)
+    try:
+        panel.resize(360, 260)
+        panel.show()
+        app.processEvents()
+        sheet = panel.table.styleSheet()
+        assert panel.table.objectName() == "realtimeOrderBook"
+        assert "QTableWidget#realtimeOrderBook::item" in sheet
+        assert "QTableWidget#realtimeOrderBook QHeaderView::section" in sheet
+        assert "QTableWidget#realtimeWatchlist" not in sheet
+        header_h = panel.table.horizontalHeader().height()
+        rows_h = sum(panel.table.rowHeight(r) for r in range(5))
+        assert header_h + rows_h <= panel.table.height(), (
+            f"五檔表表頭({header_h}) + 五列({rows_h}) 超過固定高度({panel.table.height()})"
+        )
+    finally:
+        panel.close()
+        app.processEvents()

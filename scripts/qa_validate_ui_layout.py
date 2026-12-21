@@ -34,14 +34,19 @@ GEOMETRIES: dict[str, tuple[int, int, str]] = {
 }
 EXPECTED_WORKSPACES = (
     "workbench",
+    "realtime_market",
     "market_explore",
+    "stock_lookup",
     "recommendation",
+    "strategy_library",
     "backtest",
     "watchlist",
     "stock_research",
     "portfolio",
+    "research_timeline",
     "update",
     "runtime",
+    "storage",
 )
 SYNTHETIC_ROW_COUNT = 60
 LONG_CELL_TEXT = (
@@ -87,7 +92,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         "--workspace",
         action="append",
         choices=EXPECTED_WORKSPACES,
-        help="只稽核指定工作區；可重複指定，預設全部九個工作區",
+        help="只稽核指定工作區；可重複指定，預設全部十四個工作區",
     )
     parser.add_argument(
         "--output-dir",
@@ -2289,6 +2294,16 @@ def _audit_page_item_views(
         if id(view) in seen or isinstance(view, QHeaderView) or not view.isVisible():
             continue
         seen.add(id(view))
+        if view.objectName() == "portfolioReviewJournalList":
+            owner = view.parentWidget()
+            while owner is not None and not hasattr(owner, "_section_workers"):
+                owner = owner.parentWidget()
+            # 先讓唯讀日誌回覆落定，避免在暫換合成列時覆寫它。
+            for _ in range(50):
+                workers = getattr(owner, "_section_workers", {})
+                if not any(key == "journal" for key, _ in workers.values()):
+                    break
+                QTest.qWait(20)
         model = view.model()
         baseline_rows = _model_count(model, "rowCount")
         baseline_columns = _model_count(model, "columnCount")
@@ -2318,6 +2333,31 @@ def _audit_page_item_views(
         }
         page_entry["tables_and_lists"].append(entry)
         _inspect_baseline_long_cells(view, entry, evidence, geometry_evidence, workspace_key, page_path)
+
+        if view.objectName() == "updateDomainOverviewTable":
+            # 固定四個資料領域，檢查實際各列可達性，避免合成第五個領域。
+            model = view.model()
+            old_scroll = view.verticalScrollBar().value()
+            unreachable = []
+            for row in range(baseline_rows):
+                index = model.index(row, 0)
+                view.scrollTo(index)
+                if not view.viewport().rect().intersects(view.visualRect(index)):
+                    unreachable.append(row)
+            view.verticalScrollBar().setValue(old_scroll)
+            entry["fixture_stress"] = {
+                "skipped": True,
+                "reason": "固定四個資料領域，檢查實際列的可達性。",
+                "existing_row_count": baseline_rows,
+                "unreachable_native_rows": unreachable,
+            }
+            if unreachable:
+                _add_error(
+                    evidence, geometry_evidence, code="native_domain_rows_unreachable",
+                    message=f"資料領域列無法捲到：{unreachable}",
+                    workspace=workspace_key, page=page_path, widget=view.objectName(),
+                )
+            continue
 
         if _is_update_navigation_list(view, page):
             entry["fixture_stress"] = {

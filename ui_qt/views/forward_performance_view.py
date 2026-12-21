@@ -119,6 +119,7 @@ class ForwardPerformanceView(QWidget):
         root.addWidget(self.boundary_label)
 
         body = QSplitter(Qt.Horizontal)
+        body.setChildrenCollapsible(False)
         root.addWidget(body, stretch=1)
 
         filter_box = QGroupBox("篩選條件")

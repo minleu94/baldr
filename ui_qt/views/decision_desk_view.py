@@ -1415,7 +1415,7 @@ class DecisionDeskView(QWidget):
         self.warning_count_label.setText("提示數：未知")
         self.snapshot_diagnostics_button.setText("查看資料限制")
         self.decision_date_card.value_label.setText(self.as_of_date.isoformat())
-        self.generated_at_card.value_label.setText("N/A")
+        self.generated_at_card.value_label.setText("尚未載入")
         self.warning_list.set_warnings(())
         self.warning_summary_label.setText(
             "資料品質：尚未載入｜提示數：未知。展開完整警示查看來源與限制細節。"
@@ -3694,7 +3694,7 @@ class DecisionDeskView(QWidget):
 
     @staticmethod
     def _industry_strength_columns_for_width(width: int) -> int:
-        return 3 if width >= 1020 else 2 if width >= 540 else 1
+        return 3 if width >= 1020 else 2 if width >= 580 else 1
 
     @staticmethod
     def _industry_strength_bp_text(value: int | None) -> str:

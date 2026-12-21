@@ -496,6 +496,7 @@ class RuntimeView(QWidget):
         runtime_now_layout.addStretch(1)
 
         splitter = QSplitter(Qt.Horizontal)
+        splitter.setChildrenCollapsible(False)
         splitter.setMinimumWidth(0)
         splitter.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Expanding)
         splitter.setMinimumHeight(360)
@@ -1013,9 +1014,7 @@ class RuntimeView(QWidget):
             empty_item.setFlags(Qt.NoItemFlags)
             self.operations_list.addItem(empty_item)
         target_rows = max(5, min(max(1, visible_count), 12))
-        self.operations_list.setVerticalScrollBarPolicy(
-            Qt.ScrollBarAlwaysOff if 0 < visible_count <= 12 else Qt.ScrollBarAsNeeded
-        )
+        self.operations_list.setVerticalScrollBarPolicy(Qt.ScrollBarAsNeeded)
         ensure_visible_rows(self.operations_list, target_rows)
 
     @staticmethod

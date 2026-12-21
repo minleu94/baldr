@@ -83,6 +83,7 @@ class DecisionQualityView(QWidget):
         root.setSpacing(8)
 
         body = QSplitter(Qt.Horizontal)
+        body.setChildrenCollapsible(False)
         root.addWidget(body, stretch=1)
 
         filter_box = QGroupBox("決策品質篩選")
@@ -148,6 +149,7 @@ class DecisionQualityView(QWidget):
         bind_scroll_area_viewport_width(self.filter_scroll_area, filter_box)
         filter_panel = QWidget()
         filter_panel.setObjectName("decisionQualityFilterPanel")
+        filter_panel.setMinimumWidth(195)
         filter_panel_layout = QVBoxLayout(filter_panel)
         filter_panel_layout.setContentsMargins(0, 0, 0, 0)
         filter_panel_layout.setSpacing(8)

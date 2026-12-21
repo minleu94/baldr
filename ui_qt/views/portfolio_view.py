@@ -1839,6 +1839,24 @@ class _PortfolioSectionRead:
     show_error: Callable[[str], None]
 
 
+class _StressHistorySummaryLabel(QLabel):
+    """在捲動容器內保留摘要換行後所需的高度。"""
+
+    def setText(self, text: str) -> None:  # noqa: N802 - Qt override
+        super().setText(text)
+        self._sync_height()
+
+    def resizeEvent(self, event) -> None:  # noqa: N802 - Qt override
+        super().resizeEvent(event)
+        self._sync_height()
+
+    def _sync_height(self) -> None:
+        if self.width() > 0:
+            height = self.heightForWidth(self.width())
+            if height >= 0 and height != self.minimumHeight():
+                self.setMinimumHeight(height)
+
+
 class PortfolioView(QWidget):
     """持倉管理與交易日誌主 UI 視圖"""
 
@@ -2971,6 +2989,7 @@ class PortfolioView(QWidget):
         history_filter_layout = QHBoxLayout()
         self.history_filter_layout = history_filter_layout
         self.trade_filter_input = QLineEdit(history_tab)
+        self.trade_filter_input.setClearButtonEnabled(True)
         self.trade_filter_input.setPlaceholderText("輸入股票代號")
         self.trade_filter_input.setAccessibleName("交易歷史股票代號")
         self.trade_filter_input.setMaxLength(12)
@@ -3028,6 +3047,7 @@ class PortfolioView(QWidget):
         journal_layout.setContentsMargins(6, 6, 6, 6)
 
         self.journal_list = QListWidget()
+        self.journal_list.setObjectName("portfolioReviewJournalList")
         self.journal_list.setWordWrap(True)
         self.journal_list.setUniformItemSizes(False)
         ensure_visible_rows(self.journal_list, 5)
@@ -3470,7 +3490,12 @@ class PortfolioView(QWidget):
         history_stress_tab = QWidget()
         history_stress_layout = QVBoxLayout(history_stress_tab)
         self.stress_workspace_tabs.addTab(current_stress_tab, "目前情境")
-        self.stress_workspace_tabs.addTab(history_stress_tab, "已保存歷史")
+        history_stress_scroll = create_scroll_area(
+            history_stress_tab, object_name="portfolioStressHistoryScrollArea"
+        )
+        bind_scroll_area_viewport_width(history_stress_scroll, history_stress_tab)
+        history_stress_scroll.setAccessibleName("情境壓力已保存歷史")
+        self.stress_workspace_tabs.addTab(history_stress_scroll, "已保存歷史")
         stress_layout.addWidget(self.stress_workspace_tabs)
 
         stress_intro = QLabel(
@@ -3570,7 +3595,7 @@ class PortfolioView(QWidget):
         current_stress_layout.addWidget(self.stress_position_source_detail_label)
         current_stress_layout.addStretch(1)
 
-        self.stress_history_summary_label = QLabel("Stress 歷史尚未讀取。")
+        self.stress_history_summary_label = _StressHistorySummaryLabel("Stress 歷史尚未讀取。")
         self.stress_history_summary_label.setWordWrap(True)
         self.stress_history_summary_label.setTextInteractionFlags(Qt.TextSelectableByMouse)
         history_stress_layout.addWidget(self.stress_history_summary_label)

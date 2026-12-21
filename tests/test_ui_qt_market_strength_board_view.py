@@ -326,3 +326,27 @@ def test_market_analysis_workspace_unified_five_pills_and_legacy_route_redirect(
     assert tabs.currentWidget() is board
     assert board._active_board == "weak_industries"
     assert board._board_switch_buttons["weak_industries"].isChecked()
+
+
+def test_strength_podium_card_supports_keyboard_activation(app: QApplication) -> None:
+    from ui_qt.views.market_strength_board_view import _TopFivePodiumCard
+
+    card = _TopFivePodiumCard(
+        board_key="strong_stocks",
+        title="強勢個股",
+        direction="strong",
+        entity_kind="stock",
+    )
+    activated: list[str] = []
+    card.activated.connect(activated.append)
+    try:
+        assert card.focusPolicy() == Qt.FocusPolicy.StrongFocus
+        assert "強勢個股" in card.accessibleName()
+        assert "Enter" in card.accessibleDescription()
+        assert ":focus" in card.styleSheet()
+        QTest.keyClick(card, Qt.Key.Key_Return)
+        QTest.keyClick(card, Qt.Key.Key_Enter)
+        QTest.keyClick(card, Qt.Key.Key_Space)
+        assert activated == ["strong_stocks", "strong_stocks", "strong_stocks"]
+    finally:
+        card.close()

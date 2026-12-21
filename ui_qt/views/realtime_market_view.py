@@ -161,8 +161,8 @@ class RealtimeQuotePanel(QFrame):
         self.table.setFixedHeight(154)
         apply_financial_table_style(self.table, minimum_visible_rows=None)
         self.table.setStyleSheet(self.table.styleSheet() + """
-            QTableWidget#realtimeWatchlist::item { padding: 3px 2px; }
-            QTableWidget#realtimeWatchlist QHeaderView::section { padding: 4px 2px; }
+            QTableWidget#realtimeOrderBook::item { padding: 3px 2px; }
+            QTableWidget#realtimeOrderBook QHeaderView::section { padding: 4px 2px; }
         """)
         self.table.horizontalHeader().setMinimumSectionSize(30)
         self.table.verticalHeader().setDefaultSectionSize(23)

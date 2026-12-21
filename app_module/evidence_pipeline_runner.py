@@ -1019,13 +1019,14 @@ def _split_warning_and_advisory_counts(value: Any) -> tuple[dict[str, int], dict
 
 def _canonical_advisory_token(token: str) -> str | None:
     normalized = token
-    for prefix in ("portfolio_alerts:", "risk_prompts:", "relative_strength_liquidity:", "market_breadth:", "watchlist_triggers:"):
+    for prefix in ("portfolio_alerts:", "risk_prompts:", "relative_strength_liquidity:", "market_breadth:", "watchlist_triggers:", "sector_rotation:"):
         if normalized.startswith(prefix):
             normalized = normalized.removeprefix(prefix)
             break
     if normalized in {
         "position_health_baseline_is_not_an_exit_instruction",
         "position_health_daily_refresh_does_not_evaluate_transition",
+        "industry_excess_not_applicable_etf",
     }:
         return normalized
     if normalized.startswith((
@@ -1034,6 +1035,9 @@ def _canonical_advisory_token(token: str) -> str | None:
         "relative_strength_liquidity_skipped_symbols:",
         "market_breadth_source_declared_corporate_action_exclusions:",
         "market_breadth_source_declared_non_comparable_exclusions:",
+        "industry_mapping_market_scope_exclusions:",
+        "industry_mapping_aggregate_indices:",
+        "industry_mapping_non_industry_categories:",
     )):
         return normalized
     if normalized.startswith("risk_prompt_source_quality:") and normalized.endswith(":estimated"):

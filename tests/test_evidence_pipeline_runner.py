@@ -585,6 +585,36 @@ def test_advisory_count_uses_deduplicated_advisory_counts() -> None:
     assert _advisory_count({"portfolio_alerts_chip_estimated:2330": 1, "portfolio_alerts_chip_estimated:2382": 1}) == 2
 
 
+def test_industry_mapping_and_etf_scope_tokens_partition_warnings_and_advisories() -> None:
+    from app_module.evidence_pipeline_runner import _split_warning_and_advisory_counts
+
+    warnings, advisories = _split_warning_and_advisory_counts(
+        (
+            "sector_rotation:industry_mapping_market_scope_exclusions:1228",
+            "sector_rotation:industry_mapping_aggregate_indices:4",
+            "sector_rotation:industry_mapping_non_industry_categories:1",
+            "sector_rotation:industry_mapping_unmapped_indices:1",
+            "sector_rotation:industry_mapping_unmapped_categories:2",
+            "sector_rotation:industry_mapping_historical_pit_unavailable",
+            "industry_excess_not_applicable_etf",
+            "missing_industry_benchmark",
+        )
+    )
+
+    assert advisories == {
+        "industry_excess_not_applicable_etf": 1,
+        "industry_mapping_aggregate_indices:4": 1,
+        "industry_mapping_market_scope_exclusions:1228": 1,
+        "industry_mapping_non_industry_categories:1": 1,
+    }
+    assert warnings == {
+        "missing_industry_benchmark": 1,
+        "sector_rotation:industry_mapping_historical_pit_unavailable": 1,
+        "sector_rotation:industry_mapping_unmapped_categories:2": 1,
+        "sector_rotation:industry_mapping_unmapped_indices:1": 1,
+    }
+
+
 def test_runner_dry_run_without_db_path_uses_scratch_db_not_default_db(tmp_path: Path) -> None:
     config = _config(tmp_path)
     runner = EvidencePipelineRunner(config)

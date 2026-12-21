@@ -23,6 +23,7 @@ from app_module.evidence_event_service import EvidenceEventService
 from app_module.evidence_event_importer_dtos import capture_context_is_valid
 from app_module.corporate_action_policy import CorporateActionProvider, CorporateActionPolicy
 from app_module.trading_restriction_policy import TradingRestrictionProvider, TradingRestrictionPolicy
+from app_module.forward_performance_read_model_support import is_verified_etf_event
 from app_module.event_price_resolver import (
     EventPriceObservation,
     EventPriceResolution,
@@ -817,7 +818,14 @@ class ForwardPerformanceService:
             outcome_price_date,
         )
         if industry_return_bp is None:
-            warnings.append("missing_industry_benchmark")
+            if is_verified_etf_event(event):
+                event_price_metadata["instrument_type"] = "etf"
+                event_price_metadata["industry_excess_status"] = "not_applicable"
+                event_price_metadata["industry_excess_not_applicable_reason"] = (
+                    "verified_etf_no_single_stock_sector"
+                )
+            else:
+                warnings.append("missing_industry_benchmark")
         industry_excess_bp = None if industry_return_bp is None else forward_return_bp - industry_return_bp
 
         corporate_action_warnings = self._corporate_action_policy.check_corporate_action_gap(

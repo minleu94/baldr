@@ -23,19 +23,21 @@ def _repo(tmp_path: Path) -> EvidenceEventRepository:
 def _event(
     event_id: str,
     *,
+    symbol: str = "2330",
     event_type: str = "recommendation_included",
     regime: str = "Trend",
     sector: str = "半導體",
     profile_id: str = "balanced",
     score_percentile_bp: int | None = 9000,
     data_quality: str = "observed",
+    metadata: dict[str, object] | None = None,
 ) -> EvidenceEvent:
     return EvidenceEvent(
         event_id=event_id,
         event_hash=f"hash-{event_id}",
         event_date="2026-07-01",
         decision_date="2026-07-01",
-        symbol="2330",
+        symbol=symbol,
         event_type=event_type,
         event_family="daily_decision",
         source_type="recommendation",
@@ -50,6 +52,7 @@ def _event(
         as_of_date="2026-07-01",
         available_date="2026-07-01",
         source_version="test-fixture",
+        metadata=metadata or {},
     )
 
 
@@ -244,3 +247,51 @@ def test_filter_by_window_and_no_ui_import(tmp_path: Path) -> None:
     assert summary.window_days == 20
     assert summary.mean_forward_return_bp == 400
     assert "ui_qt" not in script_text
+
+
+def test_verified_etf_marks_industry_excess_not_applicable_while_common_stock_warns(tmp_path: Path) -> None:
+    repo = _repo(tmp_path)
+    repo.insert_event(_event("evt-etf", symbol="0050", metadata={"stock_name": "元大台灣50"}))
+    repo.insert_event(_event("evt-unknown-00", symbol="0099", metadata={"stock_name": "未知測試標的"}))
+    repo.insert_event(_event("evt-stock", symbol="2330", metadata={"stock_name": "台積電"}))
+
+    repo.upsert_outcome(
+        _outcome(
+            "evt-etf",
+            window_days=20,
+            forward_return_bp=417,
+            benchmark_excess_bp=-215,
+            industry_excess_bp=None,
+            warnings=("missing_industry_benchmark",),
+        )
+    )
+    repo.upsert_outcome(
+        _outcome(
+            "evt-unknown-00",
+            window_days=20,
+            forward_return_bp=100,
+            benchmark_excess_bp=10,
+            industry_excess_bp=None,
+            warnings=("missing_industry_benchmark",),
+        )
+    )
+    repo.upsert_outcome(
+        _outcome(
+            "evt-stock",
+            window_days=20,
+            forward_return_bp=200,
+            benchmark_excess_bp=50,
+            industry_excess_bp=None,
+            warnings=("missing_industry_benchmark",),
+        )
+    )
+
+    summary = ForwardPerformanceReadModel(repo).summarize(group_by="event_type")[0]
+
+    assert summary.industry_excess_not_applicable_count == 1
+    assert summary.industry_excess_status_counts == {"missing": 2, "not_applicable": 1}
+    assert summary.warning_counts["industry_excess_not_applicable_etf"] == 1
+    # 未驗證的 00xx 與普通股仍須維持 missing_industry_benchmark 警告
+    assert summary.warning_counts["missing_industry_benchmark"] == 2
+    assert summary.mean_forward_return_bp == 239
+    assert summary.mean_benchmark_excess_bp == -52

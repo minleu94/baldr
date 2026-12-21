@@ -13,8 +13,10 @@ from app_module.evidence_event_dtos import (
 )
 from app_module.evidence_event_repository import EvidenceEventRepository
 from app_module.forward_performance_read_model_support import (
+    INDUSTRY_EXCESS_NOT_APPLICABLE_TOKEN,
     filtered_events,
     group_outcome_rows,
+    is_verified_etf_event,
     score_percentile_bucket,
 )
 
@@ -80,6 +82,8 @@ class ForwardPerformanceGroupSummary:
     last_event_date: str | None = None
     summary_status: str = SUMMARY_STATUS_INSUFFICIENT_SAMPLE
     next_expected_maturity_date: str | None = None
+    industry_excess_not_applicable_count: int = 0
+    industry_excess_status_counts: dict[str, int] = field(default_factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -159,9 +163,30 @@ class ForwardPerformanceReadModel:
         quality_counts = Counter(normalize_data_quality(event.data_quality).value for event, _ in rows)
         quality_counts.update(normalize_data_quality(outcome.data_quality).value for _, outcome in rows)
         warning_counts: Counter[str] = Counter()
+        industry_excess_status_counts: Counter[str] = Counter()
+        etf_not_applicable_ready_count = 0
         for event, outcome in rows:
             warning_counts.update(event.warnings)
-            warning_counts.update(outcome.warnings)
+            is_etf_na = (
+                outcome.industry_excess_bp is None
+                and is_verified_etf_event(event, outcome)
+            )
+            if is_etf_na:
+                industry_excess_status_counts["not_applicable"] += 1
+                if outcome.outcome_status == EvidenceOutcomeStatus.READY and outcome.outcome_id not in blocked_outcome_ids:
+                    etf_not_applicable_ready_count += 1
+                for w in outcome.warnings:
+                    if w == "missing_industry_benchmark":
+                        continue
+                    warning_counts[w] += 1
+                if outcome.outcome_status == EvidenceOutcomeStatus.READY:
+                    warning_counts[INDUSTRY_EXCESS_NOT_APPLICABLE_TOKEN] += 1
+            else:
+                if outcome.industry_excess_bp is not None:
+                    industry_excess_status_counts["applicable"] += 1
+                elif outcome.outcome_status == EvidenceOutcomeStatus.READY:
+                    industry_excess_status_counts["missing"] += 1
+                warning_counts.update(outcome.warnings)
             if outcome.outcome_id in blocked_outcome_ids:
                 if BLOCKED_TIME_CONTRACT_WARNING not in outcome.warnings:
                     warning_counts[BLOCKED_TIME_CONTRACT_WARNING] += 1
@@ -198,7 +223,12 @@ class ForwardPerformanceReadModel:
             total_count=len(rows),
             min_sample_size=min_sample_size,
             missing_benchmark_count=sum(1 for _, outcome in ready if outcome.benchmark_excess_bp is None),
-            missing_industry_count=sum(1 for _, outcome in ready if outcome.industry_excess_bp is None),
+            missing_industry_count=sum(
+                1
+                for event, outcome in ready
+                if outcome.industry_excess_bp is None
+                and not is_verified_etf_event(event, outcome)
+            ),
         )
 
         return ForwardPerformanceGroupSummary(
@@ -227,6 +257,8 @@ class ForwardPerformanceReadModel:
             next_expected_maturity_date=(
                 expected_maturity_dates[0] if expected_maturity_dates else None
             ),
+            industry_excess_not_applicable_count=etf_not_applicable_ready_count,
+            industry_excess_status_counts=dict(sorted(industry_excess_status_counts.items())),
         )
 
     @staticmethod

@@ -574,6 +574,10 @@ class BacktestView(QWidget):
         return self.config_panel.watchlist_combo
 
     @property
+    def watchlist_status_label(self):
+        return getattr(self.config_panel, "watchlist_status_label", None)
+
+    @property
     def stock_mode_combo(self):
         return self.config_panel.stock_mode_combo
 
@@ -592,6 +596,16 @@ class BacktestView(QWidget):
     @property
     def capital_input(self):
         return self.config_panel.capital_input
+
+    @property
+    def trade_unit_combo(self):
+        return getattr(self.config_panel, "trade_unit_combo", None)
+
+    def _selected_lot_size(self) -> int:
+        selector = getattr(self.config_panel, "selected_lot_size", None)
+        if callable(selector):
+            return int(selector())
+        return 1000
 
     @property
     def fee_bps_input(self):
@@ -841,6 +855,7 @@ class BacktestView(QWidget):
 
         # 使用 Splitter 分割配置和結果
         splitter = QSplitter(Qt.Orientation.Horizontal)
+        splitter.setChildrenCollapsible(False)
 
         # 左側：配置面板（使用 ScrollArea 支援滾動）
         config_scroll = QScrollArea()
@@ -1448,6 +1463,7 @@ class BacktestView(QWidget):
                 enable_volume=enable_volume,
                 max_participation=max_participation,
                 research_mode=research_mode,
+                lot_size=self._selected_lot_size(),
             )
         else:
             # 單檔模式
@@ -1478,6 +1494,7 @@ class BacktestView(QWidget):
                 enable_limit=enable_limit,
                 enable_volume=enable_volume,
                 max_participation=max_participation,
+                lot_size=self._selected_lot_size(),
             )
             self.current_run_params = request.run_params()
 
@@ -1576,9 +1593,19 @@ class BacktestView(QWidget):
         if type(terminal_position) is not int or terminal_position < 0:
             terminal_position = None
         if fill_count == 0:
-            self._set_execution_status(
-                "回測完成｜實際成交 0 筆（不是程式錯誤：這段期間策略沒有觸發買進訊號，原因見「實驗摘要」診斷）"
-            )
+            exec_diags = report.details.get('execution_diagnostics') or []
+            lot_blocked = [
+                d for d in exec_diags
+                if isinstance(d, dict) and d.get("reason") in ("insufficient_cash_for_lot", "lot_size_limited", "zero_requested_shares")
+            ]
+            if lot_blocked:
+                self._set_execution_status(
+                    "回測完成｜實際成交 0 筆（買進訊號曾觸發，但本金不足以買進 1 交易單位；建議改用「零股（1 股）」或調高初始資金）"
+                )
+            else:
+                self._set_execution_status(
+                    "回測完成｜實際成交 0 筆（不是程式錯誤：這段期間策略沒有觸發買進訊號，原因見「實驗摘要」診斷）"
+                )
         elif fill_count is None:
             self._set_execution_status("回測完成｜原結果部分欄位未提供（含成交筆數）")
         else:
@@ -1615,7 +1642,29 @@ class BacktestView(QWidget):
         except (ValueError, ArithmeticError):
             score_known = False
         # 1. 尚無完成配對，不代表沒有買入；缺成交／分數觀測時不推論門檻原因。
-        if report.total_trades == 0 and (fill_count != 0 or terminal_position != 0 or not score_known):
+        exec_diags = report.details.get('execution_diagnostics') or []
+        lot_blocked = [
+            d for d in exec_diags
+            if isinstance(d, dict) and d.get("reason") in ("insufficient_cash_for_lot", "lot_size_limited", "zero_requested_shares")
+        ]
+        if report.total_trades == 0 and lot_blocked:
+            sample = lot_blocked[0]
+            lot_sz = sample.get("lot_size") or report.details.get("lot_size") or 1000
+            min_cost = sample.get("min_lot_cost")
+            avail = sample.get("available_budget")
+            cost_detail = (
+                f"最低 1 單位需約 ${Decimal(str(min_cost)):,.0f}，當時可用資金 ${Decimal(str(avail)):,.0f}。"
+                if min_cost is not None and avail is not None
+                else f"目前交易單位為 {lot_sz} 股，可用資金不足 1 單位。"
+            )
+            guides.append(
+                "\n=== 診斷建議：資金不足以買進 1 交易單位（非策略未觸發） ===\n"
+                f"本輪共有 {len(lot_blocked)} 次買進訊號因資金不足以買進 1 單位（{lot_sz} 股）而未成交。{cost_detail}\n"
+                "建議操作：\n"
+                "  1. 在左側「修改資金與風控設定」將「交易單位」改為「零股（1 股，支援高價股）」。\n"
+                "  2. 或使用初始資金快捷鈕調高本金（例如 300 萬／500 萬／1,000 萬）。"
+            )
+        elif report.total_trades == 0 and (fill_count != 0 or terminal_position != 0 or not score_known):
             guides.append(
                 "\n=== 診斷：尚無已完成交易 ===\n"
                 "已完成進出場配對數為 0，不能據此判定沒有成交。\n"
@@ -1929,6 +1978,7 @@ class BacktestView(QWidget):
 
         run_params_snapshot = {
             "initial_capital": self.capital_input.value(),
+            "lot_size": self._selected_lot_size(),
             "execution_contract": "next-session-open.v2",
             "fee_bps": str(self.fee_bps_input.value()),
             "slippage_bps": str(self.slippage_bps_input.value()),
@@ -1978,7 +2028,7 @@ class BacktestView(QWidget):
                 fee_bps=run_params_snapshot["fee_bps"],
                 slippage_bps=run_params_snapshot["slippage_bps"],
                 tax_bps=run_params_snapshot["tax_bps"],
-                lot_size=1000,
+                lot_size=run_params_snapshot["lot_size"],
             )
 
         self.worker = TaskWorker(backtest_task)
@@ -3096,9 +3146,10 @@ class BacktestView(QWidget):
     # ========== 選股清單相關方法 ==========
 
     def _populate_watchlist_combo(self):
-        """填充選股清單下拉選單"""
+        """填充選股清單下拉選單，讀取失敗時顯示頁內警告避免誤判為空清單。"""
         self.watchlist_combo.clear()
         self.watchlist_combo.addItem("-- 選擇清單 --", None)
+        load_errors: List[str] = []
 
         # 先加入跨 Tab 共用的觀察清單（如果可用）
         if self.watchlist_service:
@@ -3107,18 +3158,34 @@ class BacktestView(QWidget):
                 if default_watchlist and len(default_watchlist.items) > 0:
                     display_name = f"{default_watchlist.name} ({len(default_watchlist.items)}檔)"
                     self.watchlist_combo.addItem(display_name, "watchlist_default")
-            except:
-                pass
+            except Exception as exc:
+                logger.warning("回測載入預設觀察清單失敗：%s", exc)
+                load_errors.append("預設觀察清單讀取失敗")
 
         # 再加入 Backtest 專用的選股清單（UniverseService）
         if self.universe_service:
-            watchlists = self.universe_service.list_watchlists()
-            for watchlist in watchlists:
-                name = watchlist.get('name', '')
-                count = watchlist.get('count', 0)
-                watchlist_id = watchlist.get('watchlist_id', '')
-                display_name = f"{name} ({count}檔)"
-                self.watchlist_combo.addItem(display_name, watchlist_id)
+            try:
+                watchlists = self.universe_service.list_watchlists()
+                for watchlist in watchlists:
+                    name = watchlist.get('name', '')
+                    count = watchlist.get('count', 0)
+                    watchlist_id = watchlist.get('watchlist_id', '')
+                    display_name = f"{name} ({count}檔)"
+                    self.watchlist_combo.addItem(display_name, watchlist_id)
+            except Exception as exc:
+                logger.warning("回測載入選股清單失敗：%s", exc)
+                load_errors.append("回測選股清單讀取失敗")
+
+        status_label = self.watchlist_status_label
+        if status_label is not None:
+            if load_errors:
+                status_label.setText(f"⚠ {'、'.join(load_errors)}（與空清單不同，請稍後重試或檢查資料來源）。")
+                status_label.setToolTip("、".join(load_errors))
+                status_label.show()
+            else:
+                status_label.clear()
+                status_label.setToolTip("")
+                status_label.hide()
 
     def _on_stock_mode_changed(self, mode: str):
         """股票模式切換"""
@@ -5521,17 +5588,21 @@ class BacktestView(QWidget):
             elif len(equity_curve.columns) > 0:
                 equity_series = equity_curve.iloc[:, 0]
 
-            # 確保索引是日期類型
+            # 確保索引是日期類型（使用共用 parse_stock_dates 避免台股 YYYYMMDD 數字日期被誤判為 1970 epoch）
             if equity_series is not None and len(equity_series) > 0:
-                # 如果索引不是日期，嘗試轉換
                 if not isinstance(equity_series.index, pd.DatetimeIndex):
                     try:
-                        equity_series.index = pd.to_datetime(equity_series.index)
-                    except:
-                        pass
+                        from app_module.recommendation_portfolio_dates import parse_stock_dates
+                        parsed = parse_stock_dates(equity_series.index)
+                        if parsed.notna().all():
+                            equity_series = equity_series.copy()
+                            equity_series.index = pd.DatetimeIndex(parsed)
+                    except (ValueError, TypeError) as exc:
+                        logger.warning("回測權益曲線日期索引解析失敗：%s", exc)
 
                 # 獲取基準（如果可用）
                 benchmark_series = None
+                benchmark_error = False
                 start_date = details.get('start_date')
                 end_date = details.get('end_date')
                 if start_date and end_date and self.chart_data_service:
@@ -5539,8 +5610,9 @@ class BacktestView(QWidget):
                         benchmark_series = self.chart_data_service.get_benchmark_series(
                             start_date, end_date
                         )
-                    except:
-                        pass
+                    except Exception as exc:
+                        benchmark_error = True
+                        logger.warning("回測基準線載入失敗（%s ~ %s）：%s", start_date, end_date, exc)
 
                 # 獲取交易明細（用於顯示買賣點）
                 trade_list = details.get('trade_list')
@@ -5554,6 +5626,8 @@ class BacktestView(QWidget):
                 )
                 code_txt = getattr(report, "stock_code", "") or "單股"
                 src_text = f"目前圖表來源：當次回測結果（{code_txt}）"
+                if benchmark_error:
+                    src_text += "｜⚠ 基準線載入失敗（非無基準資料）"
                 setattr(result_panel, "_pending_chart_source_text", src_text)
                 if hasattr(self, "chart_current_source_label"):
                     self.chart_current_source_label.setText(src_text)
@@ -5799,6 +5873,7 @@ class BacktestView(QWidget):
         enable_volume: bool,
         max_participation: float,
         research_mode: str | None = None,
+        lot_size: int = 1000,
     ):
         """執行批次回測"""
         if research_mode is None:
@@ -5865,6 +5940,7 @@ class BacktestView(QWidget):
             max_participation=max_participation,
             parallel_threshold=parallel_threshold,
             research_mode=research_mode,
+            lot_size=lot_size,
         )
 
         def batch_backtest_task():
@@ -6204,31 +6280,48 @@ class BacktestView(QWidget):
                     side = "sell"
                 break
 
+        unparsed_fields: list[str] = []
         price = 0.0
+        price_found = False
         for col in ['price', '價格', '單價', '成交價', '進場價格']:
             if col in df.columns:
-                try:
-                    price = float(df.iloc[row].get(col, 0.0))
-                    break
-                except:
-                    pass
+                raw_price = df.iloc[row].get(col)
+                if raw_price not in (None, "") and not pd.isna(raw_price):
+                    try:
+                        price = float(raw_price)
+                        price_found = True
+                        break
+                    except (TypeError, ValueError):
+                        pass
+        if not price_found:
+            unparsed_fields.append("價格")
 
-        qty = 1000.0
+        qty = 0.0
+        qty_found = False
         for col in ['quantity', 'qty', '數量', '交易股數', '股數']:
             if col in df.columns:
-                try:
-                    qty = float(df.iloc[row].get(col, 1000.0))
-                    break
-                except:
-                    pass
+                raw_qty = df.iloc[row].get(col)
+                if raw_qty not in (None, "") and not pd.isna(raw_qty):
+                    try:
+                        qty = float(raw_qty)
+                        qty_found = True
+                        break
+                    except (TypeError, ValueError):
+                        pass
+        if not qty_found:
+            unparsed_fields.append("股數")
 
         trade_date = taipei_today_str()
+        date_found = False
         for col in ['date', '日期', '交易日期', '進場日期']:
             if col in df.columns:
-                val = str(df.iloc[row].get(col, ''))
+                val = str(df.iloc[row].get(col, '') or '').strip()
                 if len(val) >= 10:
                     trade_date = val[:10]
-                break
+                    date_found = True
+                    break
+        if not date_found:
+            unparsed_fields.append("交易日期")
 
         for key, value in [
             ("證券代號", stock_code),
@@ -6277,17 +6370,16 @@ class BacktestView(QWidget):
                 dialog.price_input.setValue(price)
                 dialog.qty_input.setValue(qty)
 
-                try:
-                    qdate = QDate.fromString(trade_date, "yyyy-MM-dd")
-                    if qdate.isValid():
-                        dialog.date_input.setDate(qdate)
-                except:
-                    pass
+                qdate = QDate.fromString(trade_date, "yyyy-MM-dd")
+                if qdate.isValid():
+                    dialog.date_input.setDate(qdate)
+                elif "交易日期" not in unparsed_fields:
+                    unparsed_fields.append("交易日期")
 
-                if is_forced_liquidation:
-                    dialog.notes_input.setPlainText("來自回測 (強制平倉)")
-                else:
-                    dialog.notes_input.setPlainText("來自回測")
+                note_prefix = "來自回測 (強制平倉)" if is_forced_liquidation else "來自回測"
+                if unparsed_fields:
+                    note_prefix += f"\n⚠ 以下欄位未能自回測明細自動帶入，請手動核對並補填：{'、'.join(unparsed_fields)}"
+                dialog.notes_input.setPlainText(note_prefix)
 
                 if side == "sell":
                     dialog.side_combo.setCurrentIndex(1)

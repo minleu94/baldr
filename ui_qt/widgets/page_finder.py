@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import QEvent, QObject, Qt
 from PySide6.QtGui import QKeySequence, QShortcut
 from PySide6.QtWidgets import (
     QAbstractButton, QDialog, QGroupBox, QLabel, QLineEdit, QListWidget,
@@ -72,7 +72,9 @@ class PageFinder(QPushButton):
         hint.setWordWrap(True)
         layout.addWidget(hint)
         entry = QLineEdit()
-        entry.setPlaceholderText("找分頁、區塊或操作名稱")
+        entry.setPlaceholderText("找分頁、區塊或操作名稱（↑／↓ 選擇，Enter 跳轉）")
+        entry.setAccessibleName("篩選本頁導覽項目")
+        entry.setClearButtonEnabled(True)
         layout.addWidget(entry)
         menu = QListWidget()
         menu.setObjectName("pageFinderChoices")
@@ -135,6 +137,25 @@ class PageFinder(QPushButton):
                 parent = parent.parentWidget()
             target.setFocus(Qt.FocusReason.ShortcutFocusReason)
 
+        class _ArrowForwarder(QObject):
+            def eventFilter(self, obj: QObject, event: QEvent) -> bool:  # noqa: N802
+                if obj is entry and event.type() == QEvent.Type.KeyPress:
+                    key_code = event.key()
+                    if key_code in (Qt.Key.Key_Down, Qt.Key.Key_Up):
+                        visible_rows = [r for r in range(menu.count()) if not menu.item(r).isHidden()]
+                        if visible_rows:
+                            cur = menu.currentRow()
+                            if cur not in visible_rows:
+                                menu.setCurrentRow(visible_rows[0] if key_code == Qt.Key.Key_Down else visible_rows[-1])
+                            else:
+                                pos = visible_rows.index(cur)
+                                step = 1 if key_code == Qt.Key.Key_Down else -1
+                                menu.setCurrentRow(visible_rows[(pos + step) % len(visible_rows)])
+                            return True
+                return super().eventFilter(obj, event)
+
+        forwarder = _ArrowForwarder(box)
+        entry.installEventFilter(forwarder)
         entry.textChanged.connect(filter_items)
         entry.returnPressed.connect(jump)
         menu.itemClicked.connect(lambda _: jump())

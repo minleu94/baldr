@@ -97,6 +97,7 @@ def _run_batch_backtest_worker(
     enable_volume_constraint: bool,
     max_participation_rate: float,
     single_execution_callable: Optional[Callable] = None,
+    lot_size: int = 1000,
 ) -> BacktestReportDTO:
     """在子進程中執行單檔回測的 Worker 函數 (Windows spawn 相容)"""
 
@@ -128,6 +129,7 @@ def _run_batch_backtest_worker(
         enable_limit_up_down=enable_limit_up_down,
         enable_volume_constraint=enable_volume_constraint,
         max_participation_rate=max_participation_rate,
+        lot_size=lot_size,
     )
     report = (single_execution_callable(service, **run_kwargs)
               if single_execution_callable is not None else service.run_backtest(**run_kwargs))
@@ -212,6 +214,7 @@ class BatchBacktestService:
         enable_limit_up_down: bool = True,
         enable_volume_constraint: bool = True,
         max_participation_rate: float = 0.05,
+        lot_size: int = 1000,
         save_runs: bool = True,
         batch_name: Optional[str] = None,
         progress_callback: Optional[Any] = None,
@@ -276,6 +279,7 @@ class BatchBacktestService:
             enable_limit_up_down=enable_limit_up_down,
             enable_volume_constraint=enable_volume_constraint,
             max_participation_rate=max_participation_rate,
+            lot_size=lot_size,
         )
 
         # 判斷是否需要啟用並行
@@ -413,7 +417,7 @@ class BatchBacktestService:
                     position_sizing, allow_pyramid, allow_reentry,
                     reentry_cooldown_days, enable_limit_up_down,
                     enable_volume_constraint, max_participation_rate,
-                    *((single_execution_callable,) if single_execution_callable is not None else ()),
+                    *((single_execution_callable, lot_size) if lot_size != 1000 else ((single_execution_callable,) if single_execution_callable is not None else ())),
                 )
                 futures[fut] = code
                 submitted_idx += 1
@@ -542,7 +546,7 @@ class BatchBacktestService:
                                 position_sizing, allow_pyramid, allow_reentry,
                                 reentry_cooldown_days, enable_limit_up_down,
                                 enable_volume_constraint, max_participation_rate,
-                                *((single_execution_callable,) if single_execution_callable is not None else ()),
+                                *((single_execution_callable, lot_size) if lot_size != 1000 else ((single_execution_callable,) if single_execution_callable is not None else ())),
                             )
                             futures[fut] = code
                             pending.add(fut)

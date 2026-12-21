@@ -33,6 +33,7 @@ class BacktestExecutionRequest:
     enable_limit: bool
     enable_volume: bool
     max_participation: Any
+    lot_size: int = 1000
 
     def run_params(self) -> dict[str, Any]:
         values = asdict(self)
@@ -67,6 +68,7 @@ class BacktestExecutionRequest:
             enable_limit_up_down=self.enable_limit,
             enable_volume_constraint=self.enable_volume,
             max_participation_rate=self.max_participation,
+            lot_size=self.lot_size,
             **cancel_kwargs,
         )
 
@@ -103,6 +105,7 @@ def execute_batch_stock_with_rule_source(backtest_service: Any, **kwargs: Any) -
         enable_limit=kwargs["enable_limit_up_down"],
         enable_volume=kwargs["enable_volume_constraint"],
         max_participation=kwargs["max_participation_rate"],
+        lot_size=int(kwargs.get("lot_size", 1000)),
     )
     return execute_single_backtest_with_rule_source(request, backtest_service, check_cancel=check_cancel)
 
@@ -134,6 +137,7 @@ class BatchBacktestExecutionRequest:
     max_participation: Any
     parallel_threshold: int | None
     research_mode: str
+    lot_size: int = 1000
 
     def execute(
         self,
@@ -166,6 +170,7 @@ class BatchBacktestExecutionRequest:
             enable_limit_up_down=self.enable_limit,
             enable_volume_constraint=self.enable_volume,
             max_participation_rate=self.max_participation,
+            lot_size=self.lot_size,
             save_runs=True,
             progress_callback=progress_callback,
             check_cancel=check_cancel,

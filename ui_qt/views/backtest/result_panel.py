@@ -64,6 +64,7 @@ class ResearchHistoryLookupWidget(QWidget):
         layout = QVBoxLayout(self)
         controls = QHBoxLayout()
         self.search = QLineEdit()
+        self.search.setClearButtonEnabled(True)
         self.search.setPlaceholderText("查找名稱、股票、run ID 或結果種類")
         self.search.setAccessibleName("研究歷史查找文字")
         self.refresh = QPushButton("查找既有歷史")

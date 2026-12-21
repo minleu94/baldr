@@ -107,6 +107,7 @@ class BacktestService:
         enable_limit_up_down: bool = True,
         enable_volume_constraint: bool = True,
         max_participation_rate: float = 0.05,
+        lot_size: int = 1000,
         preloaded_data: Optional[pd.DataFrame] = None,
         actual_start_date: Optional[str] = None,
         actual_end_date: Optional[str] = None,
@@ -275,7 +276,8 @@ class BacktestService:
             reentry_cooldown_days=reentry_cooldown_days,
             enable_limit_up_down=enable_limit_up_down,
             enable_volume_constraint=enable_volume_constraint,
-            max_participation_rate=max_participation_rate
+            max_participation_rate=max_participation_rate,
+            lot_size=lot_size,
         )
         broker = BrokerSimulator(broker_config)
         
@@ -542,6 +544,7 @@ class BacktestService:
                 'strategy_id': strategy_spec.strategy_id,
                 'strategy_version': strategy_spec.strategy_version,
                 'initial_capital': capital,
+                'lot_size': lot_size,
                 'execution_price': execution_price,
                 'execution_contract': NEXT_OPEN_CONTRACT if execution_price == "next_open" else LEGACY_CLOSE_CONTRACT,
                 'data_manifest': {'execution_contract': NEXT_OPEN_CONTRACT if execution_price == "next_open" else LEGACY_CLOSE_CONTRACT,

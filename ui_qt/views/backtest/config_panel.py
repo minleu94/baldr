@@ -253,6 +253,15 @@ class BacktestConfigPanel(QWidget):
         watchlist_btn.clicked.connect(lambda: self.parent_view._manage_watchlists())
         watchlist_row.addWidget(watchlist_btn)
         watchlist_layout.addLayout(watchlist_row)
+        self.watchlist_status_label = QLabel("")
+        self.watchlist_status_label.setObjectName("backtestWatchlistStatusLabel")
+        self.watchlist_status_label.setAccessibleName("選股清單讀取狀態")
+        self.watchlist_status_label.setWordWrap(True)
+        self.watchlist_status_label.setStyleSheet(
+            f"color: {MIDNIGHT_ANALYST.status_warning}; font-size: {MIDNIGHT_ANALYST.font_size_caption}pt;"
+        )
+        self.watchlist_status_label.hide()
+        watchlist_layout.addWidget(self.watchlist_status_label)
         self.watchlist_widget.setVisible(False)
         stock_selection_layout.addRow(self.watchlist_widget)
 
@@ -291,7 +300,36 @@ class BacktestConfigPanel(QWidget):
         if 'capital' in self.parameter_descriptions:
             tooltip_text = '\n'.join(self.parameter_descriptions['capital']['tooltip_lines'])
             self.capital_input.setToolTip(tooltip_text)
-        risk_form.addRow("初始資金:", self.capital_input)
+        capital_box = QVBoxLayout()
+        capital_box.setContentsMargins(0, 0, 0, 0)
+        capital_box.setSpacing(3)
+        capital_box.addWidget(self.capital_input)
+        capital_presets_row = QHBoxLayout()
+        capital_presets_row.setContentsMargins(0, 0, 0, 0)
+        capital_presets_row.setSpacing(4)
+        for label, amount in (("100萬", 1_000_000), ("300萬", 3_000_000), ("500萬", 5_000_000), ("1000萬", 10_000_000)):
+            btn = QPushButton(label)
+            btn.setObjectName(f"backtestCapitalPreset_{amount}")
+            btn.setProperty("density", "compact")
+            btn.setAccessibleName(f"將初始資金設為 {label}")
+            btn.clicked.connect(lambda _checked=False, value=amount: self.capital_input.setValue(value))
+            capital_presets_row.addWidget(btn)
+        capital_box.addLayout(capital_presets_row)
+        risk_form.addRow("初始資金:", capital_box)
+
+        # 交易單位（預設零股 1 股，避免 100 萬本金遇到股價 > 1,000 元之高價股直接 0 成交）
+        self.trade_unit_combo = QComboBox()
+        self.trade_unit_combo.setObjectName("backtestTradeUnitCombo")
+        self.trade_unit_combo.setAccessibleName("回測交易單位")
+        self.trade_unit_combo.addItem("零股（1 股，支援高價股）", 1)
+        self.trade_unit_combo.addItem("整張（1,000 股，台股標準）", 1000)
+        self.trade_unit_combo.setCurrentIndex(0)
+        self.trade_unit_combo.setToolTip(
+            "整張（1,000 股）遇到股價高於「本金 ÷ 1,000」時會無法成交並顯示 0 筆；"
+            "零股（1 股）可正常測試高價股與小額本金。"
+        )
+        self._stabilize_combo_width(self.trade_unit_combo)
+        risk_form.addRow("交易單位:", self.trade_unit_combo)
 
         # 手續費
         self.fee_bps_input = QDoubleSpinBox()
@@ -417,6 +455,7 @@ class BacktestConfigPanel(QWidget):
         self.risk_cost_group.setLayout(risk_layout)
         for control in (
             self.capital_input,
+            self.trade_unit_combo,
             self.fee_bps_input,
             self.slippage_bps_input,
             self.execution_price_combo,
@@ -1098,6 +1137,16 @@ class BacktestConfigPanel(QWidget):
         if recommendation_group is not None:
             self._set_visibility_if_widget(recommendation_group, is_replay)
 
+    def selected_lot_size(self) -> int:
+        """回傳目前選擇的交易單位股數（1=零股、1000=整張）。"""
+        combo = getattr(self, "trade_unit_combo", None)
+        if combo is None:
+            return 1000
+        data = combo.currentData()
+        if isinstance(data, int) and not isinstance(data, bool) and data >= 1:
+            return data
+        return 1000
+
     def _update_config_quick_context(self, *_args) -> None:
         """即時同步目前回測設定摘要卡（模式、標的、日期區間與成本口徑）。"""
 
@@ -1118,10 +1167,11 @@ class BacktestConfigPanel(QWidget):
         fee_bps = self.fee_bps_input.value() if hasattr(self, "fee_bps_input") else 0.0
         slip_bps = self.slippage_bps_input.value() if hasattr(self, "slippage_bps_input") else 0.0
         capital = self.capital_input.value() if hasattr(self, "capital_input") else 0.0
+        lot_text = "零股(1股)" if self.selected_lot_size() == 1 else f"整張({self.selected_lot_size():,}股)"
         label.setText(
             f"模式：{mode_text}｜標的：{target_text}\n"
             f"策略：{strategy_name}｜區間：{start_str} ～ {end_str}\n"
-            f"資金：${capital:,.0f}｜成本：手續費 {fee_bps:g} bps + 滑價 {slip_bps:g} bps"
+            f"資金：${capital:,.0f}｜單位：{lot_text}｜成本：手續費 {fee_bps:g} bps + 滑價 {slip_bps:g} bps"
         )
 
     def _update_risk_assumption_summary(self, *_args) -> None:
@@ -1132,6 +1182,7 @@ class BacktestConfigPanel(QWidget):
         if label is None:
             return
         capital = self.capital_input.value()
+        lot_text = "零股（1 股）" if self.selected_lot_size() == 1 else f"整張（{self.selected_lot_size():,} 股）"
         fee_bps = self.fee_bps_input.value()
         slippage_bps = self.slippage_bps_input.value()
         execution = self.execution_price_combo.currentText()
@@ -1143,7 +1194,7 @@ class BacktestConfigPanel(QWidget):
             stop_loss = self.stop_loss_atr_input.text()
             take_profit = self.take_profit_atr_input.text()
         label.setText(
-            f"假設：資金 ${capital:,.0f}｜手續費 {fee_bps:g} bps｜"
+            f"假設：資金 ${capital:,.0f}｜單位「{lot_text}」｜手續費 {fee_bps:g} bps｜"
             f"滑價 {slippage_bps:g} bps｜成交「{execution}」｜"
             f"停損停利「{stop_mode}」：停損 {stop_loss}、停利 {take_profit}。"
         )

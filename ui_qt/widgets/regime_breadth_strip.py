@@ -202,8 +202,15 @@ class _RegimeBreadthCanvas(QWidget):
         painter.drawText(QRectF(0.0, ref_y - 8.0, left_pad - 4.0, 16.0), Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter, "50%")
 
         # 起訖日期標籤
-        painter.drawText(QRectF(left_pad, chart_bottom + 1.0, 90.0, 13.0), Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter, self._points[0].decision_date)
-        painter.drawText(QRectF(left_pad + plot_w - 90.0, chart_bottom + 1.0, 90.0, 13.0), Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter, self._points[-1].decision_date)
+        first_day, last_day = self._points[0].decision_date, self._points[-1].decision_date
+        metrics = painter.fontMetrics()
+        first_width = metrics.horizontalAdvance(first_day)
+        last_width = metrics.horizontalAdvance(last_day)
+        date_band = QRectF(left_pad, chart_bottom + 1.0, max(0.0, w - left_pad - right_pad), metrics.height())
+        if date_band.width() >= last_width:
+            painter.drawText(date_band, Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter, last_day)
+        if date_band.width() >= first_width + last_width + 8:
+            painter.drawText(date_band, Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter, first_day)
 
         # 折線（遇缺值斷線留空，不畫假水平線）
         path = QPainterPath()

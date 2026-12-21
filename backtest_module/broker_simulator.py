@@ -126,6 +126,12 @@ class BrokerConfig:
     allow_pyramid: bool = False  # 是否允許加碼
     allow_reentry: bool = True  # 是否允許重新進場
     reentry_cooldown_days: int = 0  # 重新進場冷卻期（天數）
+    # 交易單位（1000 = 台股整張，1 = 零股，可避免高價股因本金不足一張而無法交易）
+    lot_size: int = 1000
+
+    def __post_init__(self) -> None:
+        if isinstance(self.lot_size, bool) or not isinstance(self.lot_size, int) or self.lot_size < 1:
+            raise ValueError("lot_size 必須為正整數（例如 1 代表零股、1000 代表整張）")
 
 
 @dataclass
@@ -647,8 +653,9 @@ class BrokerSimulator:
         trades: list[Trade] = []
         records: list[dict[str, Any]] = []
         self.execution_diagnostics = []
+        lot_size = self.config.lot_size
         fill_policy = ConservativeFillPolicy(
-            lot_size=1000,
+            lot_size=lot_size,
             max_participation_rate=(
                 self.config.max_participation_rate
                 if self.config.enable_volume_constraint
@@ -698,7 +705,10 @@ class BrokerSimulator:
                             raise ValueError("risk_based 需要正數 risk_pct 與 stop_loss_pct")
                         budget = min(budget, cash * risk / distance)
                     rate = (to_decimal(self.config.fee_bps) + to_decimal(self.config.slippage_bps)) / Decimal("10000")
-                    size = round_down_to_lot(int(max(budget - minimum, Decimal("0")) / (open_price * (Decimal("1") + rate))))
+                    size = round_down_to_lot(
+                        int(max(budget - minimum, Decimal("0")) / (open_price * (Decimal("1") + rate))),
+                        lot_size=lot_size,
+                    )
                 else:
                     budget = cash
                     size = qty
@@ -711,49 +721,74 @@ class BrokerSimulator:
                     )
                     if side == "sell" or gross + costs["total"] <= min(cash, budget):
                         break
-                    size -= 1000
-                decision = fill_policy.decide(
-                    side=side,
-                    requested_shares=size,
-                    open_price=open_price,
-                    prior_close=mark if mark > 0 else None,
-                    known_volume=pending.get("volume"),
-                )
-                if decision.status == "unfilled":
-                    pending["last_reason"] = decision.reason or "insufficient_cash_or_known_volume"
-                    self.execution_diagnostics.append({**pending, **decision.to_dict()})
-                    if decision.reason != "open_at_price_limit":
-                        pending = None
-                else:
-                    size = decision.filled_shares
-                    gross = quantize_money(open_price * size)
-                    costs = exact_execution_costs(
-                        gross, side=side, fee_bps=self.config.fee_bps,
+                    size -= lot_size
+                if side == "buy" and size <= 0:
+                    one_lot_gross = quantize_money(open_price * lot_size)
+                    one_lot_costs = exact_execution_costs(
+                        one_lot_gross, side="buy", fee_bps=self.config.fee_bps,
                         slippage_bps=self.config.slippage_bps, tax_bps=30,
                         minimum_fee=minimum,
                     )
-                    if side == "buy":
-                        entry = (entry * qty + open_price * size) / (qty + size)
-                        qty += size
-                        cash = quantize_money(cash - gross - costs["total"])
-                    else:
-                        cash = quantize_money(cash + gross - costs["total"])
-                        qty = 0
-                        entry = Decimal("0")
-                        last_exit = pd.Timestamp(session)
-                    trades.append(Trade(
-                        date=pd.Timestamp(session), type=side,
-                        price=float(open_price), shares=size,  # numeric-boundary: dto
-                        value=float(gross), fee=float(costs["fee"] + costs["tax"]),  # numeric-boundary: dto
-                        slippage=float(costs["slippage"]),  # numeric-boundary: dto
-                        reason_tags=str(pending["reason"]), signal=1 if side == "buy" else -1,
-                    ))
+                    min_lot_cost = quantize_money(one_lot_gross + one_lot_costs["total"])
+                    available_budget = quantize_money(min(cash, budget))
+                    pending["last_reason"] = "insufficient_cash_for_lot"
                     self.execution_diagnostics.append({
                         **pending,
-                        **decision.to_dict(),
-                        "execution_time": pd.Timestamp(session).isoformat(),
+                        "side": side,
+                        "requested_shares": 0,
+                        "filled_shares": 0,
+                        "remaining_shares": 0,
+                        "status": "unfilled",
+                        "reason": "insufficient_cash_for_lot",
+                        "lot_size": lot_size,
+                        "open_price": str(open_price),
+                        "available_budget": str(available_budget),
+                        "min_lot_cost": str(min_lot_cost),
                     })
                     pending = None
+                else:
+                    decision = fill_policy.decide(
+                        side=side,
+                        requested_shares=size,
+                        open_price=open_price,
+                        prior_close=mark if mark > 0 else None,
+                        known_volume=pending.get("volume"),
+                    )
+                    if decision.status == "unfilled":
+                        pending["last_reason"] = decision.reason or "insufficient_cash_or_known_volume"
+                        self.execution_diagnostics.append({**pending, **decision.to_dict()})
+                        if decision.reason != "open_at_price_limit":
+                            pending = None
+                    else:
+                        size = decision.filled_shares
+                        gross = quantize_money(open_price * size)
+                        costs = exact_execution_costs(
+                            gross, side=side, fee_bps=self.config.fee_bps,
+                            slippage_bps=self.config.slippage_bps, tax_bps=30,
+                            minimum_fee=minimum,
+                        )
+                        if side == "buy":
+                            entry = (entry * qty + open_price * size) / (qty + size)
+                            qty += size
+                            cash = quantize_money(cash - gross - costs["total"])
+                        else:
+                            cash = quantize_money(cash + gross - costs["total"])
+                            qty = 0
+                            entry = Decimal("0")
+                            last_exit = pd.Timestamp(session)
+                        trades.append(Trade(
+                            date=pd.Timestamp(session), type=side,
+                            price=float(open_price), shares=size,  # numeric-boundary: dto
+                            value=float(gross), fee=float(costs["fee"] + costs["tax"]),  # numeric-boundary: dto
+                            slippage=float(costs["slippage"]),  # numeric-boundary: dto
+                            reason_tags=str(pending["reason"]), signal=1 if side == "buy" else -1,
+                        ))
+                        self.execution_diagnostics.append({
+                            **pending,
+                            **decision.to_dict(),
+                            "execution_time": pd.Timestamp(session).isoformat(),
+                        })
+                        pending = None
             elif pending is not None:
                 pending["last_reason"] = "missing_open_or_suspended"
 
@@ -825,11 +860,12 @@ class BrokerSimulator:
         capital_dec = to_decimal(capital)
         execution_price_dec = apply_bps_to_price(price_dec, self.config.slippage_bps, side="buy")
         
+        lot_size = self.config.lot_size
         # 根據 sizing 模式計算目標股數
         if self.config.sizing_mode == "fixed_amount" and self.config.fixed_amount is not None:
             # 固定金額
             target_value = to_decimal(self.config.fixed_amount)
-            shares = round_down_to_lot(int(target_value / execution_price_dec))
+            shares = round_down_to_lot(int(target_value / execution_price_dec), lot_size=lot_size)
         elif self.config.sizing_mode == "risk_based" and self.config.risk_pct is not None:
             # 風險百分比 sizing（需要 ATR 或固定停損距離）
             # 簡化：使用固定停損距離（例如 2%）
@@ -837,19 +873,19 @@ class BrokerSimulator:
             risk_per_share = execution_price_dec * stop_distance_pct
             if risk_per_share > 0:
                 total_risk = capital_dec * stop_distance_pct
-                shares = round_down_to_lot(int(total_risk / risk_per_share))
+                shares = round_down_to_lot(int(total_risk / risk_per_share), lot_size=lot_size)
             else:
                 shares = 0
         else:
             # 全倉（預設）
-            shares = round_down_to_lot(int(capital_dec / execution_price_dec))
+            shares = round_down_to_lot(int(capital_dec / execution_price_dec), lot_size=lot_size)
         
         # 成交量約束（如果啟用）
         if self.config.enable_volume_constraint and volume is not None and volume > 0:
             max_shares = int(to_decimal(volume) * to_decimal(self.config.max_participation_rate))
             shares = min(shares, max_shares)
-            # 調整為1000股單位
-            shares = round_down_to_lot(shares)
+            # 調整為交易單位（整張 1000 股或零股 1 股）
+            shares = round_down_to_lot(shares, lot_size=lot_size)
         
         if shares <= 0:
             return None
@@ -868,7 +904,7 @@ class BrokerSimulator:
         
         if total_cost > capital_dec:
             # 資金不足，調整股數
-            shares = round_down_to_lot(int((capital_dec - fee_dec) / execution_price_dec))
+            shares = round_down_to_lot(int((capital_dec - fee_dec) / execution_price_dec), lot_size=lot_size)
             if shares <= 0:
                 return None
             value_dec = to_decimal(shares) * execution_price_dec

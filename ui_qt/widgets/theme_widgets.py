@@ -132,17 +132,28 @@ class ClickableCard(QFrame):
         super().__init__(parent)
         self.index = index
         self.setObjectName("midnightClickableCard")
+        self.setCursor(Qt.PointingHandCursor)
+        self.setFocusPolicy(Qt.StrongFocus)
         self.setStyleSheet(
             f"#midnightClickableCard {{ background: {MIDNIGHT_ANALYST.surface_2}; "
             f"border: 1px solid {MIDNIGHT_ANALYST.border}; "
             f"border-radius: {MIDNIGHT_ANALYST.radius_panel}px; }}"
             f"#midnightClickableCard:hover {{ border: 1px solid {MIDNIGHT_ANALYST.accent}; }}"
+            f"#midnightClickableCard:focus {{ border: 2px solid {MIDNIGHT_ANALYST.focus_ring}; }}"
         )
 
     def mousePressEvent(self, event):
         if event.button() == Qt.LeftButton:
+            self.setFocus(Qt.MouseFocusReason)
             self.clicked.emit(self.index)
         super().mousePressEvent(event)
+
+    def keyPressEvent(self, event):
+        if event.key() in (Qt.Key_Return, Qt.Key_Enter, Qt.Key_Space):
+            self.clicked.emit(self.index)
+            event.accept()
+            return
+        super().keyPressEvent(event)
 
     def mouseDoubleClickEvent(self, event):
         if event.button() == Qt.LeftButton:

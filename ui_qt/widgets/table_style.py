@@ -1,13 +1,58 @@
 from __future__ import annotations
 
 from PySide6.QtCore import Qt
-from PySide6.QtGui import QFontMetrics
-from PySide6.QtWidgets import QAbstractItemView, QTableView
+from PySide6.QtGui import QFontMetrics, QKeySequence, QShortcut
+from PySide6.QtWidgets import QAbstractItemView, QApplication, QTableView
 
 from ui_qt.theme import MIDNIGHT_ANALYST
 from ui_qt.widgets.layout_helpers import ensure_visible_rows
 
 _FITTED_SCHEMAS_ATTR = "_baldr_fitted_column_schemas"
+_COPY_SHORTCUT_ATTR = "_baldr_copy_shortcut"
+
+
+def copy_selected_table_cells(table: QTableView) -> str:
+    """將表格目前選取的儲存格以 TSV 格式複製到剪貼簿，方便貼到試算表或筆記。"""
+    selection = table.selectionModel()
+    model = table.model()
+    if selection is None or model is None:
+        return ""
+    indexes = selection.selectedIndexes()
+    if not indexes:
+        current = table.currentIndex()
+        indexes = [current] if current.isValid() else []
+    if not indexes:
+        return ""
+    rows_map: dict[int, dict[int, str]] = {}
+    for index in indexes:
+        if table.isRowHidden(index.row()) or table.isColumnHidden(index.column()):
+            continue
+        raw = model.data(index, Qt.ItemDataRole.DisplayRole)
+        rows_map.setdefault(index.row(), {})[index.column()] = "" if raw is None else str(raw)
+    if not rows_map:
+        return ""
+    sorted_cols = sorted({col for cols in rows_map.values() for col in cols})
+    lines = [
+        "\t".join(rows_map[row].get(col, "") for col in sorted_cols)
+        for row in sorted(rows_map)
+    ]
+    tsv = "\n".join(lines)
+    clipboard = QApplication.clipboard()
+    if clipboard is not None:
+        clipboard.setText(tsv)
+    return tsv
+
+
+def install_table_copy_shortcut(table: QTableView) -> QShortcut:
+    """為表格安裝 Ctrl+C 複製快捷鍵（重複呼叫不會疊加）。"""
+    existing = getattr(table, _COPY_SHORTCUT_ATTR, None)
+    if isinstance(existing, QShortcut):
+        return existing
+    shortcut = QShortcut(QKeySequence.StandardKey.Copy, table)
+    shortcut.setContext(Qt.ShortcutContext.WidgetWithChildrenShortcut)
+    shortcut.activated.connect(lambda: copy_selected_table_cells(table))
+    setattr(table, _COPY_SHORTCUT_ATTR, shortcut)
+    return shortcut
 
 
 def apply_financial_table_style(
@@ -23,6 +68,7 @@ def apply_financial_table_style(
     table.setTextElideMode(Qt.ElideRight)
     table.setCornerButtonEnabled(False)
     table.setShowGrid(True)
+    install_table_copy_shortcut(table)
     table.setProperty("density", "compact" if compact else "default")
     row_height = (
         MIDNIGHT_ANALYST.table_row_height_compact

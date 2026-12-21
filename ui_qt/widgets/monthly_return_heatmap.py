@@ -71,6 +71,10 @@ class _EquityDrawdownCanvas(QWidget):
         self.setMinimumHeight(140)
         self.setMaximumHeight(156)
         self.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+        self.setAccessibleName("權益曲線與水下回撤預覽圖")
+        self.setAccessibleDescription("按 Enter 或空白鍵展開完整圖表")
+        self.setToolTip("點擊或按 Enter 查看完整權益曲線與回撤圖")
 
     def set_series(self, series: EquityDrawdownSeries) -> None:
         self._series = series
@@ -78,7 +82,15 @@ class _EquityDrawdownCanvas(QWidget):
 
     def mousePressEvent(self, event) -> None:  # noqa: N802 - Qt override
         super().mousePressEvent(event)
+        self.setFocus(Qt.FocusReason.MouseFocusReason)
         self.clicked.emit()
+
+    def keyPressEvent(self, event) -> None:  # noqa: N802 - Qt override
+        if event.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter, Qt.Key.Key_Space):
+            self.clicked.emit()
+            event.accept()
+            return
+        super().keyPressEvent(event)
 
     def paintEvent(self, event) -> None:  # noqa: N802 - Qt override
         super().paintEvent(event)
@@ -151,8 +163,15 @@ class _EquityDrawdownCanvas(QWidget):
 
         painter.setPen(QColor(MIDNIGHT_ANALYST.text_muted))
         painter.drawText(QRectF(2.0, dd_bot - 12.0, left_pad - 6.0, 14.0), Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter, f"{min_dd:.1f}%")
-        painter.drawText(QRectF(left_pad, dd_bot + 1.0, 90.0, 14.0), Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter, self._series.dates[0])
-        painter.drawText(QRectF(left_pad + plot_w - 90.0, dd_bot + 1.0, 90.0, 14.0), Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter, self._series.dates[-1])
+        first_day, last_day = self._series.dates[0], self._series.dates[-1]
+        metrics = painter.fontMetrics()
+        first_width = metrics.horizontalAdvance(first_day)
+        last_width = metrics.horizontalAdvance(last_day)
+        date_band = QRectF(left_pad, dd_bot + 1.0, max(0.0, w - left_pad - right_pad), metrics.height())
+        if date_band.width() >= last_width:
+            painter.drawText(date_band, Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter, last_day)
+        if date_band.width() >= first_width + last_width + 8:
+            painter.drawText(date_band, Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter, first_day)
 
 
 class EquityDrawdownPreviewWidget(QFrame):

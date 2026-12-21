@@ -581,7 +581,14 @@ def test_1280_window_keeps_backtest_settings_and_results_side_by_side(
 def test_backtest_charts_load_on_first_result_use_and_replay_pending_reports(
     qt_app: QApplication,
     test_config,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    import ui_qt.widgets.fast_chart_widget as chart_module
+
+    # 使用快速圖表的數值介面，離屏測試不啟動 WebEngine。
+    monkeypatch.setattr(chart_module, "HAS_QTWEBENGINE", False)
+    monkeypatch.setattr(chart_module, "_webengine_renderable", lambda _available=None: True)
+    monkeypatch.delenv("BALDR_BACKTEST_EAGER_CHARTS", raising=False)
     view = BacktestView(
         backtest_service=MagicMock(),
         config=test_config,
@@ -640,6 +647,10 @@ def test_backtest_charts_load_on_first_result_use_and_replay_pending_reports(
     assert panel.focus_result_tab("charts")
     qt_app.processEvents()
     assert panel.chart_widgets_initialized
+    assert set(panel._chart_widgets) == {"equity_chart"}
+    for index in range(1, panel.chart_tabs.count()):
+        panel.chart_tabs.setCurrentIndex(index)
+        qt_app.processEvents()
     assert not panel._pending_chart_plots
     chart_widgets = dict(panel._chart_widgets)
     assert set(chart_widgets) == {
@@ -687,6 +698,9 @@ def test_backtest_charts_load_on_first_result_use_and_replay_pending_reports(
     qt_app.processEvents()
     assert panel.result_tab_key(panel.result_tabs.currentIndex()) == "recommendation"
     assert panel.portfolio_chart_widgets_initialized
+    assert set(panel._portfolio_chart_widgets) == {"portfolio_equity_chart"}
+    panel.portfolio_chart_tabs.setCurrentIndex(1)
+    qt_app.processEvents()
     assert not panel._pending_portfolio_chart_plots
     portfolio_widgets = dict(panel._portfolio_chart_widgets)
     assert "120" in portfolio_widgets["portfolio_equity_chart"].numeric_text.text()
@@ -776,7 +790,8 @@ def test_backtest_matplotlib_fallback_figures_are_compact_without_resizing_portf
     )
     panel = view.result_panel
 
-    assert panel.ensure_chart_widgets()
+    for name in ("equity_chart", "drawdown_chart", "return_hist", "holding_hist"):
+        assert panel.ensure_chart_widget(name)
     assert set(panel._chart_widgets) == {
         "equity_chart",
         "drawdown_chart",
@@ -790,7 +805,8 @@ def test_backtest_matplotlib_fallback_figures_are_compact_without_resizing_portf
         assert 300 <= size_hint.height() <= 360
         assert 400 <= size_hint.width() <= 1120
 
-    assert panel.ensure_portfolio_chart_widgets()
+    for name in ("portfolio_equity_chart", "portfolio_drawdown_chart"):
+        assert panel.ensure_portfolio_chart_widget(name)
     assert set(panel._portfolio_chart_widgets) == {
         "portfolio_equity_chart",
         "portfolio_drawdown_chart",
@@ -836,7 +852,8 @@ def test_backtest_chart_sizing_leaves_fast_widgets_without_figures_unchanged(
         config=test_config,
         batch_backtest_service=MagicMock(),
     )
-    assert view.result_panel.ensure_chart_widgets()
+    for name in ("equity_chart", "drawdown_chart", "return_hist", "holding_hist"):
+        assert view.result_panel.ensure_chart_widget(name)
     assert len(fast_widgets) == 4
     for widget in fast_widgets:
         assert not hasattr(widget, "figure")
@@ -856,6 +873,10 @@ def test_backtest_chart_plot_failure_is_visible_isolated_and_retryable(
     caplog,
 ) -> None:
     import ui_qt.widgets.fast_chart_widget as chart_module
+
+    monkeypatch.setattr(chart_module, "HAS_QTWEBENGINE", False)
+    monkeypatch.setattr(chart_module, "_webengine_renderable", lambda _available=None: True)
+    monkeypatch.delenv("BALDR_BACKTEST_EAGER_CHARTS", raising=False)
 
     class FailingChart(QWidget):
         def plot(self, *args, **kwargs):
@@ -888,6 +909,9 @@ def test_backtest_chart_plot_failure_is_visible_isolated_and_retryable(
     assert panel.focus_result_tab("charts")
     qt_app.processEvents()
 
+    for index in range(1, panel.chart_tabs.count()):
+        panel.chart_tabs.setCurrentIndex(index)
+        qt_app.processEvents()
     assert "equity_chart" in panel._pending_chart_plots
     assert set(panel._pending_chart_plots) == {"equity_chart"}
     assert not panel._chart_error_labels["equity_chart"].isHidden()
@@ -896,7 +920,8 @@ def test_backtest_chart_plot_failure_is_visible_isolated_and_retryable(
     assert "chart payload failure" in caplog.text
 
     monkeypatch.setattr(failed_chart, "plot", lambda *args, **kwargs: None)
-    assert panel.ensure_chart_widgets()
+    panel.chart_tabs.setCurrentIndex(0)
+    qt_app.processEvents()
     assert not panel._pending_chart_plots
     assert panel._chart_error_labels["equity_chart"].isHidden()
 
@@ -979,3 +1004,35 @@ def test_windowed_backtest_keeps_summary_scrollable_and_optional_lookups_exclusi
     assert panel.paper_checkpoint_group.isHidden()
     assert panel.result_tabs.isVisible()
     view.close()
+
+
+def test_backtest_watchlist_load_failure_shows_inline_warning(qt_app, test_config) -> None:
+    class _BrokenWatchlistService:
+        def get_default_watchlist(self):
+            raise RuntimeError("sqlite read error")
+
+    class _HealthyUniverseService:
+        def list_watchlists(self):
+            return []
+
+    view = BacktestView(
+        backtest_service=MagicMock(),
+        config=test_config,
+        watchlist_service=_BrokenWatchlistService(),
+    )
+    view.universe_service = _HealthyUniverseService()
+    view._populate_watchlist_combo()
+    try:
+        status = view.watchlist_status_label
+        assert status is not None
+        assert not status.isHidden()
+        assert "預設觀察清單讀取失敗" in status.text()
+        assert "空清單不同" in status.text()
+
+        # 恢復正常後，錯誤提示應自動清除並隱藏
+        view.watchlist_service = None
+        view._populate_watchlist_combo()
+        assert status.isHidden()
+        assert status.text() == ""
+    finally:
+        view.close()

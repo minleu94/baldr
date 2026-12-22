@@ -243,11 +243,22 @@ def test_source_snapshot_hash_is_stable_across_receipt_recapture(tmp_path: Path)
     assert second["condition_source_path"] != first["condition_source_path"]
 
 
+@pytest.mark.parametrize(
+    ("warning_step", "candidate_message", "warning_result"),
+    [
+        ("update_phase3c_candidate_sources", "Phase 3C candidate source has retryable rows",
+         {"success": False, "candidate_only": True}),
+        ("capture_tdcc_current_ownership", "tdcc_current_ownership_child_not_captured",
+         {"success": False, "reason": "tdcc_current_ownership_child_not_captured"}),
+    ],
+)
 def test_producer_accepts_only_candidate_warning_projection_for_market_lane(
     tmp_path: Path,
+    warning_step: str,
+    candidate_message: str,
+    warning_result: dict[str, object],
 ) -> None:
     baseline, quick, freshness, market, output = _make_inputs(tmp_path)
-    candidate_message = "Phase 3C candidate source has retryable rows"
     quick_payload = json.loads(quick.read_text(encoding="utf-8"))
     quick_payload.update(
         {
@@ -268,10 +279,10 @@ def test_producer_accepts_only_candidate_warning_projection_for_market_lane(
             ]
             + [
                 {
-                    "name": "update_phase3c_candidate_sources",
+                    "name": warning_step,
                     "status": "warning",
                     "message": candidate_message,
-                    "result": {"success": False, "candidate_only": True},
+                    "result": warning_result,
                 }
             ],
         }
@@ -942,6 +953,8 @@ def test_real_daily_refresh_v2_keeps_exact_schema_and_unresolved_identity_degrad
     unqualified = dict(baseline)
     unqualified["source_decision_boundary"] = None
     unqualified["source_decision_at"] = None
+    baseline_positions = baseline["positions"]
+    assert isinstance(baseline_positions, list)
     unqualified["positions"] = [
         {
             **dict(row),
@@ -952,7 +965,7 @@ def test_real_daily_refresh_v2_keeps_exact_schema_and_unresolved_identity_degrad
                 "stock_code": str(row["stock_code"]),
             },
         }
-        for row in baseline["positions"]
+        for row in baseline_positions
     ]
     unqualified_path = tmp_path / "unqualified-boundary.json"
     _write_json(unqualified_path, unqualified)
@@ -1074,7 +1087,9 @@ def test_real_daily_refresh_v2_keeps_exact_schema_and_unresolved_identity_degrad
         ),
     ):
         invalid_identity = dict(baseline)
-        invalid_positions = [dict(item) for item in baseline["positions"]]
+        baseline_positions = baseline["positions"]
+        assert isinstance(baseline_positions, list)
+        invalid_positions = [dict(item) for item in baseline_positions]
         invalid_row = invalid_positions[0]
         invalid_row["position_id"] = "paper:paper-main:2330"
         invalid_row["entry_lineage_id"] = "entry:2330"

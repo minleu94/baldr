@@ -457,11 +457,15 @@ def _quick_market_lane_ready(payload: Mapping[str, Any]) -> bool:
     raw_steps = payload.get("steps")
     if not isinstance(raw_steps, list):
         return False
+    if any(not isinstance(item, Mapping) or not item.get("name") for item in raw_steps):
+        return False
     steps = {
         str(item.get("name") or ""): item
         for item in raw_steps
         if isinstance(item, Mapping) and str(item.get("name") or "")
     }
+    if len(steps) != len(raw_steps) or any(step.get("status") == "failed" for step in steps.values()):
+        return False
     for name in _QUICK_MARKET_REQUIRED_STEPS:
         step = steps.get(name)
         if step is None or str(step.get("status") or "") not in {"passed", "skipped"}:
@@ -479,13 +483,20 @@ def _quick_market_lane_ready(payload: Mapping[str, Any]) -> bool:
     allowed_messages: set[str] = set()
     for step in warning_steps:
         result = step.get("result")
-        if (
-            step.get("name") != "update_phase3c_candidate_sources"
-            or not isinstance(result, Mapping)
-            or result.get("candidate_only") is not True
-        ):
+        if not isinstance(result, Mapping):
             return False
         message = str(step.get("message") or "").strip()
+        phase3c_warning = (
+            step.get("name") == "update_phase3c_candidate_sources"
+            and result.get("candidate_only") is True
+        )
+        tdcc_capture_missing = (
+            step.get("name") == "capture_tdcc_current_ownership"
+            and result.get("success") is False
+            and result.get("reason") == message == "tdcc_current_ownership_child_not_captured"
+        )
+        if not (phase3c_warning or tdcc_capture_missing):
+            return False
         if message:
             allowed_messages.add(message)
     warnings = {

@@ -161,3 +161,26 @@ def test_hidden_launcher_interruption_retry_and_receipts(tmp_path, monkeypatch):
     terminal2 = json.loads((launch_dirs_after[-1] / "terminal.json").read_text(encoding="utf-8"))
     assert terminal2["status"] == "launcher_failed"
     assert terminal2["error_type"] == "KeyboardInterrupt"
+
+
+def test_hidden_launcher_passes_route_b_files_only_to_child(tmp_path, monkeypatch):
+    from scripts.scheduled import run_scheduled_cmd_hidden as hidden
+
+    script = tmp_path / "scripts/scheduled/fake_route_b.cmd"
+    script.parent.mkdir(parents=True)
+    script.write_text(
+        '@echo off\r\nif not exist "%GATE7_ROUTE_B_CONFIG%" exit /b 11\r\n'
+        'if not exist "%GATE7_ROUTE_B_SPEC%" exit /b 12\r\nexit /b 0\r\n',
+        encoding="ascii",
+    )
+    config = tmp_path / "switch.json"
+    spec = tmp_path / "spec.json"
+    config.touch()
+    spec.touch()
+    monkeypatch.setattr(hidden, "ROOT", tmp_path)
+    monkeypatch.setitem(hidden.TASK_SCRIPTS, "baldr-gate7-route-b-start", script.name)
+    monkeypatch.delenv("GATE7_ROUTE_B_CONFIG", raising=False)
+    monkeypatch.delenv("GATE7_ROUTE_B_SPEC", raising=False)
+    assert hidden.run_task("baldr-gate7-route-b-start", route_b_config=config, route_b_spec=spec) == 0
+    assert "GATE7_ROUTE_B_CONFIG" not in hidden.os.environ
+    assert "GATE7_ROUTE_B_SPEC" not in hidden.os.environ

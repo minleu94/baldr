@@ -40,7 +40,18 @@ TASK_SCRIPTS = {
 }
 
 
-def run_task(task: str) -> int:
+def run_task(
+    task: str, *, route_b_config: Path | None = None, route_b_spec: Path | None = None,
+) -> int:
+    env = None
+    if route_b_config is not None or route_b_spec is not None:
+        if task != "baldr-gate7-route-b-start" or route_b_config is None or route_b_spec is None:
+            raise ValueError("Route B 設定與規格須成對提供給 Route B Task")
+        config = route_b_config.resolve(strict=True)
+        spec = route_b_spec.resolve(strict=True)
+        if not config.is_file() or not spec.is_file():
+            raise ValueError("Route B 設定與規格須為檔案")
+        env = dict(os.environ, GATE7_ROUTE_B_CONFIG=str(config), GATE7_ROUTE_B_SPEC=str(spec))
     script = ROOT / "scripts" / "scheduled" / TASK_SCRIPTS[task]
     if not script.is_file() or script.is_symlink():
         raise ValueError("固定 Task CMD 不存在或不是一般檔案")
@@ -63,6 +74,7 @@ def run_task(task: str) -> int:
             with subprocess.Popen(
                 command, cwd=ROOT, stdout=stdout, stderr=stderr,
                 creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+                env=env,
             ) as child:
                 receipt["child_pid"] = child.pid
                 try:
@@ -84,7 +96,13 @@ def run_task(task: str) -> int:
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--task", required=True, choices=tuple(TASK_SCRIPTS))
-    return run_task(parser.parse_args().task)
+    parser.add_argument("--route-b-config", type=Path)
+    parser.add_argument("--route-b-spec", type=Path)
+    args = parser.parse_args()
+    try:
+        return run_task(args.task, route_b_config=args.route_b_config, route_b_spec=args.route_b_spec)
+    except (OSError, ValueError) as error:
+        parser.exit(2, f"{error}\n")
 
 
 if __name__ == "__main__":

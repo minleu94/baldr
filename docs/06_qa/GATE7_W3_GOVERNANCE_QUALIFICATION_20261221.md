@@ -1,5 +1,32 @@
 # Gate 7 Worker 3 治理、PIT、Gate 5 與研究資格工程交接（2026-12-21）
 
+## 排程前交付與後續證據
+
+截至台北 2026-12-23 盤前，工程回歸已覆蓋 Gate 2、Paper、PIT、PFS-08、PFS-09、PFS-10 及 purged walk-forward。QA 保存於 `output/tasks/gate7-engineering-convergence-20261221/qa_gate7_schedule_handoff/`（284 passed）與 `qa_gate7_handoff_readback/`（實體來源讀回、mypy 及行情來源 33 passed）。首輪 mypy 找到既有測試未收窄的型別，已修正並重驗。
+
+| 項目 | 排程前已核實 | 後續驗收 |
+|---|---|---|
+| Gate 2 | 市場來源可辨識同次 Quick 的 TDCC 候選擷取缺件。必要行情步驟、錯誤、來源及 freshness 繼續驗證。週報已列七份收據，12/10 工作副本還原演練原件回查通過。 | 先讀下一份自然收據核對 Quick、Evidence 與同日來源。再以具可驗身分的營運日資料完成綁定復原與跨週人工覆盤。 |
+| Gate 3 | V27 26 欄輸入契約與隔離相容回歸已核。籌碼 8 欄固定 NaN。現有前瞻公司行動、處置與注意解析器及 15 日完整視窗規則已回歸。 | 價量與市場指數保存決策前版本及雜湊，財報核原發布與修訂可得日，母體核兩市身分與納排。事件與交易限制核完整查詢窗口及有效期，標籤核到期、雙類別與來源。各家族另核用途權利，缺件維持受限。 |
+| Gate 4、5 | 已鎖定隔離比較的 scheduled Rule 候選排序、同池 145 檔及五臂 185 筆目標權重，全數 pending。A0、EW、兩種 Rule 身分和 V27 分開保存。核對權重與目標時鐘通過。逐筆 Paper 商業規則、交易原子性與持久化冪等隔離回歸。 | 對帳同截止的實際 Rule、A0、EW 與共用撮合與費稅契約，逐筆核原始報價、可成交量、限制、成本、淨現金與 NAV。再核 H20 退出及成熟梯次來源。正式 Paper 接線與 Gate 5 去留需依實證審查。 |
+| Gate 6 | V27 欄位契約未使用 thesis、Exit 或部位風險狀態。 | Gate 2 的部位流程仍須按自身日曆和入場身分驗收。若後續模型加入這類輸入，再驗狀態轉換與血緣。 |
+| Gate 7 | 12/28 零權重 H20 已有日期綁定核准與 runtime pins。PFS-08～10 的隔離防線回歸。 | 12/24 核自然前置，合格後註冊。12/28 啟動依當日 strict readiness。H20 不能補滿 H5、H10、H60，完整前瞻驗收另需四天期自然成熟及雙類別。成熟後以固定候選跑 PFS-09/10，實際影響排序／配置另經晉升審查。 |
+
+共同池、目標檔案與回復原件的 SHA-256 見 `gate7_upstream_handoff_readback.json`。其中 2027-01-19 為 12/18 梯次的預定退出日。這批收據保留零正式 credit。
+
+## 2026-12-23 台北盤前上游覆核
+
+工作目錄為 `output/tasks/gate7-engineering-convergence-20261221/`。以下為待追蹤事項，未代簽週報、未授正式資格，未更動正式 DB、排程或 Paper 接線。
+
+1. **Gate 2 營運**。以週收集 `ewc_eb643af89182ce24` 及七份原件產出隔離版 `gate2_week_1220_review.md` 與逐日 SHA-256 明細 `gate2_week_1220_review.json`。12/14、16、17 均 exit 2，Quick log 均為 `passed_with_warnings`，Paper source 均為 `quick_status_not_passed`。12/14 有 TDCC capture 警告，12/16、17 不以網路重試日志推定最終警告來源。12/17 另有 `forward_machine_thesis_review_calendar_day_unknown`。其餘四天 degraded，含週末。七份內嵌排程綁定皆未驗證。12/22 晚間漏跑另見 [Runbook](../07_guides/BALDR_SCHEDULED_AUDIT_RUNBOOK.md)。
+   - 工程追蹤一：下一批封存同次 Quick steps、warnings 與 Evidence 來源，再對照 required steps 和官方覆盤日曆。缺日不得代入平日。12/22 漏跑的共同條件已查明。Windows 更新重啟後直到晚間批次結束都沒有排程帳號登入，13 項任務皆要求互動登入且無逾時補跑。後續追蹤防止重演，事件核對限制見 Runbook。
+   - 工程追蹤二：以具可驗身分的自然 capture、同日事件列及資料庫來源綁定還原演練。既有 SQLite fixture 不抵操作日。Owner 需人工覆盤並跨週追蹤處置，這兩項為建議，尚未登錄為已簽 action items。
+2. **Gate 3、6 輸入**。依 `receipts/v27_hgb_sklearn_compat_probe.json` 的 V27 契約，26 欄含價量 10、籌碼 8（固定 NaN）、財報 4、市場 4。無 thesis、Exit 或部位狀態欄位。仍須驗價量與市場截止、財報當時版本、母體、交易限制、事件、標籤及使用權。禁止以推估 T+1 法人資料填入。Gate 6 仍影響營運流程。
+3. **Gate 4、5 比較**。先固定共同池與 Rule 版本，核對 Rule、A0、EW 相同截止、撮合、費稅、滑價及本金。EW 須由外部原件證明完整，選股臂只可取其子集。新增缺臂、池外標的、超配、未配置現金檢核。尚缺真實成交、資金、費後 NAV 與逐梯次退出對帳。外部傳入的成熟梯次計數不能獨立證明歷史資格。2027-01-19 僅為 12/18 梯次預定退出日。維持 inconclusive。
+4. **Route B**。12/28 候選包八個檔案 SHA-256 與 registration_plan 相符。12/24 自然收據、註冊前複驗與啟動日 strict readiness 尚待，零權重觀察不列正式樣本。
+
+隔離 QA 見 `qa_upstream_1223_v4/summary.json`（237 passed、Windows symlink 1 skipped、五檔 mypy 及量化檢查通過）與 `qa_market_1223/summary.json`（57 passed）。原週報不覆寫。
+
 ## 1. 交付總覽與安全邊界
 
 本交付為 Gate 7 全面工程收斂之 **Worker 3** 隔離工程工作包。所有模組均為隔離稽核與契約驗證工具，嚴格維持：

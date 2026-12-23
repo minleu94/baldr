@@ -90,6 +90,59 @@
 - **V27 隔離重播** 使用 sklearn 1.6.1、NumPy 2.2.6、SciPy 1.16.3、joblib 1.5.2 讀回釘選模型，512 列完全一致，無警告。初次隔離環境繼承 NumPy 1.26.4，因舊 NumPy 無法讀取封存亂數狀態而失敗。已依成功組合更新候選版本規格，主要環境未改。收據為 `qa_v27_sklearn161_numpy2/summary.json`。
 - **受控回歸** `qa_remaining_final/summary.json` SHA-256 `36688b5a31bdbf00a60c47f41201cb75f6bcd32000d4b6072b51a28b808a933d`。150 項通過，compile、mypy、quant guard 皆通過。以上收據位於 `output/tasks/gate7-engineering-convergence-20261221/`。
 
+### 2026-12-22 自然排程回查（台北 12:25）
+
+| 項目 | 回查結果 | 原始證據 |
+|---|---|---|
+| 08:00 PIT split | **受阻**。08:00:01 自然啟動，08:01:57 以 exit 2 結束。機器 Rule source 候選已產生，PIT capture 發生 `URLError / WinError 10060`，12/22 split bundle 與正式 sidecar 未產出。10:00 sidecar 另報 `verified PIT denominator is missing for 2026-12-22`。本次尚未自然驗到 2314 的排除。 | Task Scheduler 實例 `34042273-aba4-442a-9154-b30401386b2d`。PIT launcher `20261222T000001400130Z-954e931e/terminal.json` SHA-256 `df172fdc6b807c65a49de68292cefc489856382bce9d1c87913fbc8910543d23`。 |
+| 21:15 Evidence 化學映射 | **等待觸發**。回查時當日晚間 Evidence 尚未到時。 | 到時核原始終態和映射輸出，逐一查化學工業、化學生技醫療、生技醫療業的基準歸屬。 |
+| 1418 舊執行日選項 B | **已驗收**。12/22 10:00:06 的開盤來源子流程將 12/18 決策、12/21 執行日的原批次結為 `missed_session_no_fill`。原收據雜湊一致，唯讀確認原交易日及 portfolio 的成交、transition 與 daily operation 三表均零列。 | 10:00 自然實例 `f14bcd07-078c-483e-8889-b6abd605fe5d` stdout 的 `queue_dispositions`。結案收據 SHA-256 `cc723946563543605e6f575e161c2b804b4b8aaff76a07fd1ee129a5aac11ee3`，驗證 `output/tasks/gate7-engineering-convergence-20261221/qa_20261222_morning_paper_readback/summary.json`。 |
+| 22:00 Paper EOD | **等待觸發**。10:00 產生的是 12/21 原批次結案，12/22 EOD 終態另按其自然實例核對。 | 當晚核新批次 terminal、同次來源與帳本。 |
+
+- **Route B** 12/24 台北 08:20 是由 12/22 準備時點計出的最早日期。現有候選包引用的 12/22 PIT 前置驗收未通過，現階段不可按原包放行。若要保留 12/24，須在 12/22 完成合格的新日期準備與具名授權，另以 12/23 合格的自然證據與當日 strict readiness 核准實際啟動。若上述時間或證據不成立，雙市日曆顯示下一個共同交易日為 12/28，須按該日期重新預檢及核准。已過 08:30 的 12/22 PIT 保留阻擋證據。
+- **Paper A 上線** 仍須可靠的整股首撮或官方無整股成交／停牌證據、沿用實際正式撮合／滑價／費稅及執行政策、用正式相同入口與 schema 在隔離副本驗證落帳原子性、重跑、復原與對平。正式切線另待 Owner 決議。
+
+### 2026-12-22 晚間自然排程終態回查（台北 23:49）
+
+| 項目 | 終態 |
+|---|---|
+| 08:00 PIT | **受阻**。維持已保存的 launcher exit 2／`WinError 10060`，查無 12/22 split bundle 及 producer／consumer 完整證明。2314 自然驗收仍待下一個合格批次。 |
+| 21:15 Evidence 化學映射 | **排程漏跑、收據缺件**。Windows `LastRunTime` 仍為台北 12/21 21:15，`NumberOfMissedRuns=1`，`StartWhenAvailable=False`，下次為 12/23 21:15。launcher、Evidence 原件與最新狀態均只到 12/21。化學、生技、合併大類基準未能於本日驗收。 |
+| 22:00 Paper EOD | **排程漏跑、收據缺件**。Windows `LastRunTime` 仍為台北 12/21 22:00，`NumberOfMissedRuns=1`，`StartWhenAvailable=False`，下次為 12/23 22:00。launcher 與 EOD terminal 只到 12/21。 |
+| 1418 原缺價批次 | **已驗證零成交結案**。仍以 12/22 10:00 自然流程的 `missed_session_no_fill` 為準，原 12/21 批次帳本三表零列，收據 SHA-256 `cc723946563543605e6f575e161c2b804b4b8aaff76a07fd1ee129a5aac11ee3`。 |
+
+當晚以 Scheduler 執行資訊、missed count 與收據缺件判定。次日主機事件補查見下節。12/22 本批到此結束，後續採新自然日取證。
+
+### 2026-12-23 盤前排程事件追查
+
+- 12/22 晚間共 13 項漏跑。先核原始盤點 `output/qa/paper_audit_20261222T154900Z_inspector/scheduler_inspector.log` 的 SHA-256，再以主機 Task Scheduler 讀回各任務。明細保存於 `output/tasks/gate7-engineering-convergence-20261221/scheduler_13_readback_20261223.json`。13 項都是 `Interactive`、`StartWhenAvailable=false`、missed count 1。範圍涵蓋 Quick、官方市場、Freshness、ML RAW PIT、Recommendation、H6D、Evidence、兩條推薦學習、Paper EOD、Shadow Forward 及 A0 結算與見證。ODL 當日 17:20 台北已執行，另列。
+- 系統事件 1074 顯示 PST 03:44:44 因作業系統升級計畫性重啟。LocalSessionManager 事件 21 與 22 顯示原排程帳號在 PST 07:47:10 登入、07:47:11 啟動 shell。兩者之間的登入空窗涵蓋晚間批次 PST 04:20～06:00，13 項工作都要求互動登入且無逾時補跑。以此作為防止重演的依據。Task Scheduler Operational 日誌停用，無逐次拒跑事件可核。
+- A0 12/21 鎖單的執行日為 12/22，SHA-256 為 `388af32bb86a5181d2cba87d17455763dc1d77b2bfee50d969787da77cf494ba`。12/23 07:50 的既有盤前任務可依契約嘗試結算未解批次再產出新鎖單，取決於同日官方資料及成交對帳。08:05 為既有 GitHub 見證，08:10 已安排唯讀覆核。08:30 台北前需驗新鎖單執行日、雜湊鏈、GitHub 同 SHA 及伺服器時間。來源不齊、無新鎖單或見證逾時時，12/23 不計合格前瞻樣本。
+- 12/23 22:45 已安排下一輪自然收據覆核。保留 12/22 缺口。要降低重啟重演風險，管理者可啟用 Scheduler Operational 日誌。調整任務登入方式須先以唯讀任務驗證帳號、工作目錄、磁碟與憑證，結算和見證還須核時點與重入契約。
+- 主機 Windows Update 使用時段讀回為 PST 09:00～03:00。現有啟用的 Baldr 定時觸發均落在建議的 PST 15:00～09:00 內。這個時段可降低批次遇到自動重啟的機率，仍需安排更新重啟後的登入。待 Owner 決定是否改 Windows Update 使用時段及啟用 Operational 日誌。現行 Windows 工作維持原登入與錯過時點政策。
+
+### 2026-12-23 08:00 PIT 與 Rule 自然觸發回查
+
+- Windows 顯示台北 08:00:01 啟動、exit 2。隱藏啟動器終態 `output/scheduled_launches/baldr-pit-sector-membership-preopen-capture-daily/20261223T000001127752Z-d50cfdfb/terminal.json` SHA-256 `eb6d873460a8eb2ef6b645cfffb6535432aa02f987bc9da889a614aac55a8ade`。
+- 同批官方交易日曆檢查可用。Rule source 和 PIT producer 都因 `runtime_config_expired:2026-10-27:2026-12-23` 阻擋。Rule status SHA-256 `39b64db431c3b271feb69e62c76ce2aefd1f0d39af938aa118bbc0d288b3ab7`，PIT status SHA-256 `a49b5e9b34aaac9989d35d0fb1b370d1ad154dbcbf25801d8e1f58305fafa8ab`。未見 12/23 split bundle，因此 2314 的修正仍待自然驗收。12/24 註冊前須讀回當日有效 runtime config 及自然產出的證據。
+
+### 2026-12-23 A0 盤前自然重試終態
+
+- 07:50、08:02、08:14 三次業務收據皆為 `NEEDS_REVIEW`，原始原因為 `official_daily_quote_custody_missing:TWSE:2026-12-22`。末次 Windows exit 2。原件在 `output/tasks/ml-arena-a0-phase3-20261130/evidence/a0/prospective/audit/`，末次 `20261223T081403_0d55f37f.json` SHA-256 `7fb84a041744c7503834610ca445941851c1a10a46956d4f866f12ab0394642a`。
+- 無 `settlement_20261222.json`，亦無供 12/23 執行的 `decision_20261222.json`。manifest 末筆仍是 12/21 鎖單，實體 SHA-256 `388af32bb86a5181d2cba87d17455763dc1d77b2bfee50d969787da77cf494ba` 與末筆相符，適用執行日 12/22。
+- 08:05 與 08:20 GitHub 見證皆自然完成，回報 `ALREADY_PUBLISHED`、`pushed=0`。兩份 JSON bytes 相同，SHA-256 均為 `94b5cfebb1fac901b7c79d3e30ce852be75722f355bc7abb7fa53baf796ca5d6`。08:20 Windows exit 0。兩份均無新鎖單 SHA 或截止前見證證明，12/23 不計 A0 合格前瞻樣本。
+- 既有盤前重試已用盡。下一輪自然覆核繼續追 12/22 官方行情來源及原批次結算，維持原截止與鎖單歸屬。
+
+### 2026-12-28 Route B 具名核准與註冊準備
+
+- 啟動依賴已獨立提交至 `bcb49c864`。12/24 註冊前，核對候選包 `runtime_pins.json` SHA-256 `d2d3d0d60056d8cdbae7c23e7b09eff9b21d83ba75280520f7d615b7dcb8189c`，逐項比較核准 commit、HEAD、工作樹 Git blob 與檔案 SHA-256。兩份啟動檔及直接呼叫的 PowerShell、Route B 模組都在約束內。任何差異暫停註冊。12/28 台北 08:20 對應 12/27 PST 16:20，啟動帳號須已登入。
+
+- Owner 已核准 **12/28 台北 08:20** 的零權重 H20 Shadow 與前置條件成立後的 OneShot 註冊。Gate 5 維持 `inconclusive`。核准限指定日期與設定，`alpha=0`，無 formal credit、broker、正式 OOS 或 promotion。Paper 授權範圍為候選與隔離驗證。
+- 日期綁定核准包在 `output/tasks/gate7-engineering-convergence-20261221/route_b/clock-20261228_candidate/`。內含 Owner 決議、plan、clock、activation、`switch.json`、`schedule_spec.json`、核准 digest 及 OneShot 預覽 XML。具名核准預檢回傳 `ready_for_future_activation`，前一共同交易日為 12/24。首輪準備發現 plan 生成時間必須晚於 Owner 決議時間，已重建日期 plan 並保留初次收據。主要環境載入封存 V27 仍會報 sklearn 版本警告，512 列 parity 驗證通過。
+- `registration_plan.json` 記錄檔案雜湊、原排程 XML 與 User 環境基準摘要。OneShot 設定為 Interactive／Limited、固定台北 offset、逾時不補跑，設定只注入該次子程序。啟動日須在自然 PIT cutoff 與決策時間取證，再做 strict readiness 與 Apply；回滾先停用指定工作，已有切換時才依 create-only 環境備份復原。12/24 晚間自然證據回查通過後才可註冊。已安排本機 Codex 12/24 台北 22:45 回查，當前 Windows 工作尚未註冊。
+- Paper 在候選 SQLite 新增三筆同批對平案例，包含保留 1418 無成交持倉及一買一賣。使用正式政策推導的凍結成交價、費稅與現金逐項對平，重跑維持冪等。正式上線審核仍須真實整股開盤／無成交證據，以及正式 EOD 的撮合路徑與交易帳本副本驗收。
+- `qa_route_b_1228_paper_review/summary.json` SHA-256 `ebd3a6985787dabf564e5a83ec9f42d087f2b3677d4dc3f1c296e515f3cd5291`，143 項回歸全數通過，compile、mypy、quant guard 通過。具名核准預檢 `qa_approved_preflight/summary.json` SHA-256 `3533d2074c06f6ad39f02be1be5cb58636c4456dd4a1eb78a1c54622f68abf87`。
+
 ### 2026-12-20 Learning、PIT 與 Formal Input
 
 一般 Learning 排程在台北週末回傳 `skipped_non_trading_day` 並保存獨立終態。隔離執行 exit 0，未進入擷取或訓練。四份舊 capture 綁定 D 槽契約，F 槽對應原件均與各自宣告 SHA-256 一致。將四份契約加入既有逐檔雜湊定位清單後，三份仍缺原日曆快取的路徑驗證，10/14 仍缺 scheduled snapshot artifact root。未修改 capture 或降低訓練資格。

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+from functools import partial
 from pathlib import Path
 
 import pytest
@@ -52,6 +53,19 @@ def _daily(root: Path, day: str, *, status: str, exit_code: int, safe: bool = Tr
     path = root / f"{run_id}.json"
     path.write_text(json.dumps(payload), encoding="utf-8")
     return path
+
+
+def test_nested_blockers_visible_without_pipeline_gaps(tmp_path: Path) -> None:
+    path = _daily(tmp_path, "2026-11-30", status="failed", exit_code=2)
+    payload = json.loads(path.read_text(encoding="utf-8"))
+    payload["pipeline_blocking_gaps"] = []
+    payload["paper_health_source_receipt"] = {"blockers": ["quick_status_not_passed"]}
+    path.write_text(json.dumps(payload), encoding="utf-8")
+    report = build_weekly_review(collection_record=_collection(), evidence_receipt_root=tmp_path)
+    assert report["days"][0]["receipts"][0]["gaps"] == [
+        "Paper source blockers: quick_status_not_passed",
+        "Health transition blockers: frozen_rule_policy_source_status_invalid",
+    ]
 
 
 def test_weekly_report_preserves_failure_degradation_missing_and_source_bytes(tmp_path: Path) -> None:
@@ -121,10 +135,12 @@ def test_weekly_report_refuses_source_overlap_and_existing_output(tmp_path: Path
             collection_record=_collection(), source_output_root=source,
             report_output_root=source / "reports", run_id=run_id,
         )
-    kwargs = dict(collection_record=_collection(), source_output_root=source,
-                  report_output_root=tmp_path / "reports", run_id=run_id)
-    first = publish_weekly_review(**kwargs)
+    publish = partial(
+        publish_weekly_review, collection_record=_collection(), source_output_root=source,
+        report_output_root=tmp_path / "reports", run_id=run_id,
+    )
+    first = publish()
     before = Path(first["path"]).read_bytes()
     with pytest.raises(FileExistsError):
-        publish_weekly_review(**kwargs)
+        publish()
     assert Path(first["path"]).read_bytes() == before

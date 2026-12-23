@@ -116,6 +116,7 @@ def _load_daily_receipt(path: Path, *, expected_day: date, root: Path) -> dict[s
     scheduler = payload.get("runbook_pipeline_envelope")
     scheduler = scheduler.get("scheduler_invocation") if isinstance(scheduler, dict) else None
     diagnostics: list[str] = []
+    source_blockers: list[str] = []
     for label, field in (
         ("Paper refresh", "paper_health_refresh_receipt"),
         ("Paper source", "paper_health_source_receipt"),
@@ -127,12 +128,15 @@ def _load_daily_receipt(path: Path, *, expected_day: date, root: Path) -> dict[s
         for kind in ("blockers", "warnings"):
             items = part.get(kind)
             if isinstance(items, list):
-                diagnostics.extend(f"{label} {kind}: {item}" for item in items if isinstance(item, str))
+                entries = [f"{label} {kind}: {item}" for item in items if isinstance(item, str)]
+                diagnostics.extend(entries)
+                if kind == "blockers":
+                    source_blockers.extend(entries)
     actionable = payload.get("pipeline_actionable_warning_counts")
     if isinstance(actionable, dict):
         diagnostics.extend(f"pipeline: {item}" for item in actionable if isinstance(item, str))
     diagnostics = list(dict.fromkeys(diagnostics))
-    unique_gaps = list(dict.fromkeys([*gaps, *blockers]))
+    unique_gaps = list(dict.fromkeys([*gaps, *blockers, *source_blockers]))
     return {
         "run_id": run_id,
         "sha256": hashlib.sha256(raw).hexdigest(),

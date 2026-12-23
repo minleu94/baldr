@@ -276,6 +276,9 @@ def test_records_unattested_explicit_database_for_legacy_scheduled_receipt(tmp_p
         "status": "capture_receipt_did_not_attest_database_path",
         "selected_source_db_path": str(db_path.resolve()),
         "receipt_path_attested": False,
+        "event_row_count": 2,
+        "event_rowset_readback_verified": True,
+        "event_rowset_sha256": bundle["natural_capture"]["event_rowset_sha256"],
     }
     assert package["natural_capture"]["event_identity_manifest_status"] == (
         "legacy_receipt_without_event_manifest"

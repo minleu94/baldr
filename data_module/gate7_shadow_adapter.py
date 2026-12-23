@@ -200,15 +200,20 @@ def capture_batch(batch_path: Path, expected_sha256: str, sandbox: Path, *, now:
         start = _read(paths["daily_start"])
     else:
         today = now.astimezone(TAIPEI_TIMEZONE).date()
-        boundary = datetime.combine(today, time.fromisoformat(activation.payload["decision_time"]),
+        decision_time_raw = activation.payload["decision_time"]
+        if not isinstance(decision_time_raw, str):
+            raise TypeError("decision_time must be str")
+        boundary = datetime.combine(today, time.fromisoformat(decision_time_raw),
                                     TAIPEI_TIMEZONE)
         start = build_daily_capture_activation_record(
             activation=activation, capture_date=today.isoformat(),
             decision_timestamp=boundary.isoformat(), started_at=now, now=now)
     validate_daily_capture_activation_record(start, activation=activation, now=now)
     decision = _at(start["decision_timestamp"])
-    pit = datetime.combine(decision.date(), time.fromisoformat(
-        clock.payload.get("pit_decision_time", clock.payload["decision_time"])), TAIPEI_TIMEZONE)
+    pit_time_raw = clock.payload.get("pit_decision_time", clock.payload["decision_time"])
+    if not isinstance(pit_time_raw, str):
+        raise TypeError("pit_decision_time must be str")
+    pit = datetime.combine(decision.date(), time.fromisoformat(pit_time_raw), TAIPEI_TIMEZONE)
     if (clock.candidate_model_hash != "sha256:" + MODEL
             or clock.candidate_training_cutoff.astimezone(TAIPEI_TIMEZONE).date().isoformat() != CUTOFF
             or clock.payload["candidate_feature_manifest_hash"] != payload_hash(PROFILE)
@@ -230,11 +235,20 @@ def capture_batch(batch_path: Path, expected_sha256: str, sandbox: Path, *, now:
     environment = build_prospective_activation_environment_preflight()
     if environment["status"] != "ready_for_owner_activation":
         raise ValueError("controlled environment incomplete")
+    report_inputs = report["inputs"]
+    controlled_paths = activation.payload["controlled_paths"]
+    formal_paths = environment["formal_paths"]
+    if (
+        not isinstance(report_inputs, list)
+        or not isinstance(controlled_paths, dict)
+        or not isinstance(formal_paths, dict)
+    ):
+        raise TypeError("readiness inputs or controlled paths malformed")
     artifacts = {}
-    for name, key, item in zip(("ledger", "rule", "pit"), KEYS, report["inputs"], strict=True):
+    for name, key, item in zip(("ledger", "rule", "pit"), KEYS, report_inputs, strict=True):
         env = CAPTURE_INPUT_TO_ENV[item["input"]]
-        binding = activation.payload["controlled_paths"][env]
-        controlled = environment["formal_paths"][env]
+        binding = controlled_paths[env]
+        controlled = formal_paths[env]
         content = paths[name].read_bytes()
         if (item["state"] != "ready" or _digest(content) != item["file_hash"]
                 or item["file_hash"] != batch["hashes"][name]
@@ -243,7 +257,7 @@ def capture_batch(batch_path: Path, expected_sha256: str, sandbox: Path, *, now:
             raise ValueError("controlled source mismatch")
         artifacts[key] = content
     rule = json.loads(artifacts[KEYS[1]])
-    _verify_history(report["inputs"][0], rule, activation, sessions, decision)
+    _verify_history(report_inputs[0], rule, activation, sessions, decision)
     proof = _witness(sandbox, paths, batch, pit, now)
     bundle = paths["bundle"].read_bytes()
     split = json.loads(bundle)

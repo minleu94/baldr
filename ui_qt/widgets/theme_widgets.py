@@ -260,19 +260,18 @@ class SectionPanel(QFrame):
         self.setStyleSheet(
             f"#midnightSectionPanel {{ background: {MIDNIGHT_ANALYST.surface_1}; "
             f"border: 1px solid {MIDNIGHT_ANALYST.border}; "
-            f"border-left: 4px solid {MIDNIGHT_ANALYST.accent}; "
             f"border-radius: {MIDNIGHT_ANALYST.radius_panel}px; }}"
         )
         self.layout = QVBoxLayout(self)
-        self.layout.setContentsMargins(10, 8, 10, 8)
-        self.layout.setSpacing(5)
+        self.layout.setContentsMargins(12, 10, 12, 10)
+        self.layout.setSpacing(6)
         title_label = QLabel(title)
         title_label.setProperty("role", "section-title")
         title_label.setStyleSheet(
-            f"background: {MIDNIGHT_ANALYST.surface_2}; color: {MIDNIGHT_ANALYST.text_primary}; "
-            "border: 1px solid transparent; "
-            f"border-radius: {MIDNIGHT_ANALYST.radius_badge}px; "
-            "font-weight: 800; font-size: 11pt; padding: 5px 8px;"
+            f"background: transparent; color: {MIDNIGHT_ANALYST.text_primary}; "
+            "border: none; "
+            f"border-bottom: 1px solid {MIDNIGHT_ANALYST.border_subtle}; "
+            "font-weight: 700; font-size: 10.5pt; padding: 0 0 6px 0;"
         )
         self.layout.addWidget(title_label)
 
@@ -295,7 +294,6 @@ class CollapsibleSectionPanel(QFrame):
         self.setStyleSheet(
             f"#midnightCollapsibleSectionPanel {{ background: {MIDNIGHT_ANALYST.surface_1}; "
             f"border: 1px solid {MIDNIGHT_ANALYST.border}; "
-            f"border-left: 4px solid {self._accent_color}; "
             f"border-radius: {MIDNIGHT_ANALYST.radius_panel}px; }}"
         )
         self.layout = QVBoxLayout(self)

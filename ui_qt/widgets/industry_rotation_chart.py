@@ -1,11 +1,8 @@
 """03 產業與題材｜喚醒 industry_indices 的多期產業強弱輪動對照圖（1W | 1M | 3M | 1Y）。"""
 from __future__ import annotations
 
-from dataclasses import dataclass
-from decimal import Decimal, InvalidOperation
-import os
+from decimal import Decimal
 from pathlib import Path
-import sqlite3
 from typing import Callable, Sequence
 
 from PySide6.QtCore import QPointF, QRectF, Qt, QSignalBlocker
@@ -22,39 +19,20 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from app_module.ui_visual_readonly_service import (
+    IndustryRotationItem,
+    parse_decimal_value as _to_decimal,
+    read_industry_rotation_series,
+    read_industry_rotation_windows,
+    resolve_twstock_db_path,
+)
+from data_module.config import TWStockConfig
 from ui_qt.theme import MIDNIGHT_ANALYST
 from ui_qt.workers.task_worker import TaskWorker
 
 
-@dataclass(frozen=True)
-class IndustryRotationItem:
-    industry: str
-    return_pct: Decimal
-    rank: int
-    rank_delta: int | None  # +N = 上升 N 名, -N = 下降 N 名, None = 無前期對照
-
-
-def _resolve_db_path() -> Path:
-    explicit = os.environ.get("BALDR_TWSTOCK_DB_PATH", "").strip()
-    if explicit:
-        return Path(explicit)
-    data_root = os.environ.get("DATA_ROOT", "").strip() or r"F:\Min\Python\Project\FA_Data"
-    return Path(data_root) / "sqlite" / "twstock.db"
-
-
-def _to_decimal(raw: object) -> Decimal | None:
-    if raw is None or isinstance(raw, bool):
-        return None
-    if isinstance(raw, Decimal):
-        return raw if raw.is_finite() else None
-    try:
-        t = str(raw).strip().replace(",", "")
-        if not t:
-            return None
-        d = Decimal(t)
-        return d if d.is_finite() else None
-    except (InvalidOperation, ValueError, TypeError):
-        return None
+def _resolve_db_path(config: TWStockConfig | None = None) -> Path:
+    return resolve_twstock_db_path(config=config)
 
 
 def query_industry_rotation_windows(
@@ -64,108 +42,14 @@ def query_industry_rotation_windows(
     as_of_date: str | None = None,
     cancelled: Callable[[], bool] | None = None,
 ) -> tuple[tuple[IndustryRotationItem, ...], str, str]:
-    """唯讀讀取 industry_indices 計算區間漲跌幅與前期排名變化。"""
-    if cancelled is not None and cancelled():
-        return (), "", ""
-    if not db_path.exists():
-        return (), "", ""
-    bars_map = {"1W": 5, "1M": 21, "3M": 63, "1Y": 250}
-    span_bars = bars_map.get(window_key, 21)
-    uri = f"file:{db_path.as_posix()}?mode=ro"
-    try:
-        conn = sqlite3.connect(uri, uri=True)
-        conn.row_factory = sqlite3.Row
-    except sqlite3.Error:
-        return (), "", ""
-    try:
-        if cancelled is not None:
-            conn.set_progress_handler(lambda: 1 if cancelled() else 0, 1000)
-            if cancelled():
-                return (), "", ""
-        cols = {str(r["name"]) for r in conn.execute('PRAGMA table_info("industry_indices")').fetchall()}
-        if not cols:
-            return (), "", ""
-        d_col = next((c for c in ("日期", "Date", "data_date") if c in cols), None)
-        n_col = next((c for c in ("指數名稱", "產業別", "industry_name", "name") if c in cols), None)
-        v_col = next((c for c in ("收盤指數", "收盤價", "Close", "close") if c in cols), None)
-        if not d_col or not n_col or not v_col:
-            return (), "", ""
-
-        date_filter = ""
-        params: list[object] = []
-        if as_of_date:
-            sample_row = conn.execute(f'SELECT "{d_col}" FROM industry_indices LIMIT 1').fetchone()
-            sample_d = str(sample_row[0]) if sample_row and sample_row[0] else ""
-            date_filter = f'WHERE "{d_col}" <= ?'
-            params.append(as_of_date.replace("-", "") if "-" not in sample_d else as_of_date)
-
-        need_dates = span_bars * 2 + 2
-        date_rows = conn.execute(
-            f'SELECT DISTINCT "{d_col}" AS d FROM industry_indices {date_filter} '
-            f'ORDER BY "{d_col}" DESC LIMIT ?',
-            (*params, need_dates),
-        ).fetchall()
-        if cancelled is not None and cancelled():
-            return (), "", ""
-        dates = [str(r["d"]) for r in reversed(date_rows)]
-        if len(dates) < 2:
-            return (), "", ""
-
-        end_d = dates[-1]
-        start_idx = max(0, len(dates) - 1 - span_bars)
-        start_d = dates[start_idx]
-        prior_start_idx = max(0, start_idx - span_bars)
-        prior_start_d = dates[prior_start_idx] if start_idx > 0 else None
-
-        pick_dates = [d for d in (prior_start_d, start_d, end_d) if d is not None]
-        ph = ",".join("?" for _ in pick_dates)
-        _EXCLUDED_MARKERS = ("報酬指數", "兩倍", "反向", "槓桿", "加權", "寶島", "臺灣50", "中型100", "高股息", "公司治理")
-        by_ind: dict[str, dict[str, Decimal]] = {}
-        for r in conn.execute(
-            f'SELECT "{d_col}" AS d, "{n_col}" AS ind, "{v_col}" AS val '
-            f'FROM industry_indices WHERE "{d_col}" IN ({ph})',
-            tuple(pick_dates),
-        ).fetchall():
-            if cancelled is not None and cancelled():
-                return (), "", ""
-            ind = str(r["ind"] or "").strip()
-            if not ind or any(m in ind for m in _EXCLUDED_MARKERS):
-                continue
-            val = _to_decimal(r["val"])
-            if ind and val is not None and val > 0:
-                by_ind.setdefault(ind, {})[str(r["d"])] = val
-
-        cur_returns: list[tuple[str, Decimal]] = []
-        prior_returns: list[tuple[str, Decimal]] = []
-        for ind, dmap in by_ind.items():
-            if cancelled is not None and cancelled():
-                return (), "", ""
-            if start_d in dmap and end_d in dmap and dmap[start_d] > 0:
-                ret = (dmap[end_d] - dmap[start_d]) / dmap[start_d] * Decimal("100")
-                cur_returns.append((ind, ret))
-            if prior_start_d and prior_start_d in dmap and start_d in dmap and dmap[prior_start_d] > 0:
-                pret = (dmap[start_d] - dmap[prior_start_d]) / dmap[prior_start_d] * Decimal("100")
-                prior_returns.append((ind, pret))
-
-        cur_returns.sort(key=lambda x: x[1], reverse=True)
-        prior_returns.sort(key=lambda x: x[1], reverse=True)
-        prior_rank_map = {ind: idx + 1 for idx, (ind, _r) in enumerate(prior_returns)}
-
-        items: list[IndustryRotationItem] = []
-        for idx, (ind, ret) in enumerate(cur_returns):
-            rank = idx + 1
-            prev_rank = prior_rank_map.get(ind)
-            delta = (prev_rank - rank) if prev_rank is not None else None
-            items.append(IndustryRotationItem(ind, ret, rank, delta))
-        def _fmt_iso(d: str) -> str:
-            c = d.strip().replace("-", "")
-            return f"{c[:4]}-{c[4:6]}-{c[6:8]}" if len(c) == 8 and c.isdigit() else d
-
-        return tuple(items), _fmt_iso(start_d), _fmt_iso(end_d)
-    except sqlite3.Error:
-        return (), "", ""
-    finally:
-        conn.close()
+    """唯讀讀取 industry_indices 計算區間漲跌幅與前期排名變化（委派至唯讀服務）。"""
+    result = read_industry_rotation_windows(
+        db_path,
+        window_key,
+        as_of_date=as_of_date,
+        cancelled=cancelled,
+    )
+    return result.items, result.start_date, result.end_date
 
 
 def query_industry_rotation_series(
@@ -176,59 +60,14 @@ def query_industry_rotation_series(
     *,
     cancelled: Callable[[], bool] | None = None,
 ) -> tuple[tuple[str, Decimal | None], ...]:
-    """以來源表收錄的日期為索引讀取產業指數，缺列維持 None。"""
-    if cancelled is not None and cancelled():
-        return ()
-    if not db_path.is_file() or not industry or not start_date or not end_date:
-        return ()
-    try:
-        conn = sqlite3.connect(db_path.resolve().as_uri() + "?mode=ro", uri=True)
-        try:
-            if cancelled is not None:
-                conn.set_progress_handler(lambda: 1 if cancelled() else 0, 1000)
-                if cancelled():
-                    return ()
-            conn.execute("PRAGMA query_only=ON")
-            conn.execute("BEGIN")
-            cols = {str(r[1]) for r in conn.execute('PRAGMA table_info("industry_indices")')}
-            d_col = next((c for c in ("日期", "Date", "data_date") if c in cols), None)
-            n_col = next((c for c in ("指數名稱", "產業別", "industry_name", "name") if c in cols), None)
-            v_col = next((c for c in ("收盤指數", "收盤價", "Close", "close") if c in cols), None)
-            if not d_col or not n_col or not v_col:
-                return ()
-            sample = conn.execute(f'SELECT "{d_col}" FROM industry_indices LIMIT 1').fetchone()
-            compact = sample and "-" not in str(sample[0])
-            start = start_date.replace("-", "") if compact else start_date
-            end = end_date.replace("-", "") if compact else end_date
-            dates = [str(row[0]) for row in conn.execute(
-                f'SELECT DISTINCT "{d_col}" FROM industry_indices WHERE "{d_col}">=? AND "{d_col}"<=? '
-                f'ORDER BY "{d_col}"', (start, end))]
-            values: dict[str, Decimal | None] = {}
-            duplicates: set[str] = set()
-            for day, value in conn.execute(
-                    f'SELECT "{d_col}", "{v_col}" FROM industry_indices '
-                    f'WHERE "{n_col}"=? AND "{d_col}">=? AND "{d_col}"<=?',
-                    (industry, start, end)):
-                key = str(day)
-                if key in values:
-                    duplicates.add(key)
-                values[key] = _to_decimal(value)
-            for key in duplicates:
-                values[key] = None
-            points = []
-            for day in dates:
-                value = values.get(day)
-                if value is not None and value <= 0:
-                    value = None
-                normalized = day.replace("-", "")
-                label = (f"{normalized[:4]}-{normalized[4:6]}-{normalized[6:8]}"
-                         if len(normalized) == 8 and normalized.isdigit() else day)
-                points.append((label, value))
-            return tuple(points)
-        finally:
-            conn.close()
-    except sqlite3.Error:
-        return ()
+    """以來源表收錄的日期為索引讀取產業指數，缺列維持 None（委派至唯讀服務）。"""
+    return read_industry_rotation_series(
+        db_path,
+        industry,
+        start_date,
+        end_date,
+        cancelled=cancelled,
+    )
 
 
 class _IndustrySeriesCanvas(QWidget):

@@ -302,7 +302,7 @@ class ResearchConsoleView(QWidget):
         boundary_grid = QGridLayout()
         boundary_grid.setSpacing(8)
         self.boundary_labels: dict[str, QLabel] = {}
-        for index, (key, label) in enumerate(
+        for index, (key, _label) in enumerate(
             (
                 ("formal_oos", "正式 OOS"),
                 ("alpha", "正式混合權重"),
@@ -316,10 +316,12 @@ class ResearchConsoleView(QWidget):
             card.setTextInteractionFlags(Qt.TextSelectableByMouse)
             card.setStyleSheet(
                 f"background: {MIDNIGHT_ANALYST.surface_2}; color: {MIDNIGHT_ANALYST.text_primary}; "
-                f"border: 1px solid {MIDNIGHT_ANALYST.border}; border-radius: 6px; padding: 8px;"
+                f"border: 1px solid {MIDNIGHT_ANALYST.border}; border-radius: 6px; padding: 10px 12px;"
             )
-            boundary_grid.addWidget(QLabel(label), index // 2 * 2, index % 2)
-            boundary_grid.addWidget(card, index // 2 * 2 + 1, index % 2)
+            if key == "actions":
+                boundary_grid.addWidget(card, index // 2, 0, 1, 2)
+            else:
+                boundary_grid.addWidget(card, index // 2, index % 2)
             self.boundary_labels[key] = card
         boundary_panel.layout.addLayout(boundary_grid)
         layout.addWidget(boundary_panel)

@@ -15,7 +15,7 @@ from ui_qt.main_window_coordinator import ROUTE_BY_ID
 
 # Each entry describes the first decision on this route and its next read-only destination.
 GUIDES = {
-    "overview": ("先看市場與自選異動，再核對今天的研究任務。", "market", "lists"),
+    "overview": ("先看市場與自選異動，再核對今日研究任務。", "market", "lists"),
     "market": ("先確認快照日期，再比較大盤、類股與買賣超。", "themes", "screener"),
     "themes": ("從熱力圖選題材，再看成分股、輪動和資料覆蓋率。", "market", "lookup"),
     "realtime": ("先確認連線與報價時間，再選股票查看分時走勢和五檔。", "lists", "lookup"),

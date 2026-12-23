@@ -126,6 +126,8 @@ class ResearchHistoryLookupWidget(QWidget):
         )
         layout.addWidget(text)
         buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Close)
+        from ui_qt.utils.date_format import localize_button_box
+        localize_button_box(buttons)
         buttons.rejected.connect(dialog.reject)
         layout.addWidget(buttons)
         dialog.exec()
@@ -1186,7 +1188,7 @@ class BacktestResultPanel(QWidget):
         self.unexecuted_guide_card.setStyleSheet(
             f"QFrame#backtestUnexecutedGuideCard {{ background: {MIDNIGHT_ANALYST.surface_2}; "
             f"border: 1px solid {MIDNIGHT_ANALYST.border}; "
-            f"border-left: 3px solid {MIDNIGHT_ANALYST.accent}; "
+            ""
             f"border-radius: {MIDNIGHT_ANALYST.radius_panel}px; }}"
         )
         guide_layout = QVBoxLayout(self.unexecuted_guide_card)
@@ -1350,7 +1352,7 @@ class BacktestResultPanel(QWidget):
             legacy_banner.setToolTip("Legacy repository compatibility boundary")
             legacy_banner.setStyleSheet(
                 f"padding: 8px; color: {MIDNIGHT_ANALYST.text_secondary}; background: {MIDNIGHT_ANALYST.surface_2}; "
-                f"border: 1px solid {MIDNIGHT_ANALYST.border}; border-left: 4px solid {MIDNIGHT_ANALYST.warning};"
+                f"border: 1px solid {MIDNIGHT_ANALYST.border}; "
             )
             compare_layout.addWidget(legacy_banner)
             
@@ -1430,7 +1432,7 @@ class BacktestResultPanel(QWidget):
                 f"padding: 8px 10px; color: {MIDNIGHT_ANALYST.text_secondary}; "
                 f"background: {MIDNIGHT_ANALYST.surface_2}; "
                 f"border: 1px solid {MIDNIGHT_ANALYST.border}; "
-                f"border-left: 4px solid {MIDNIGHT_ANALYST.info}; "
+                ""
                 f"border-radius: {MIDNIGHT_ANALYST.radius_panel}px;"
             )
             batch_result_layout.addWidget(self.batch_interpretation_label)
@@ -1702,9 +1704,10 @@ class BacktestResultPanel(QWidget):
         color, background = colors.get(level, colors["info"])
         self.result_interpretation_label.setText(text)
         self.result_interpretation_label.setProperty("statusLevel", level)
+        border_color = MIDNIGHT_ANALYST.border if level == "info" else color
         self.result_interpretation_label.setStyleSheet(
             f"color: {color}; background: {background}; "
-            f"border-left: 4px solid {color}; "
+            f"border: 1px solid {border_color}; "
             f"border-radius: {MIDNIGHT_ANALYST.radius_panel}px; "
             "padding: 7px 9px; font-size: 12px;"
         )
@@ -1841,7 +1844,7 @@ class BacktestResultPanel(QWidget):
         registry_banner.setToolTip("Research Registry comparison and promotion evidence boundary")
         registry_banner.setStyleSheet(
             f"padding: 8px; color: {MIDNIGHT_ANALYST.text_secondary}; background: {MIDNIGHT_ANALYST.surface_2}; "
-            f"border: 1px solid {MIDNIGHT_ANALYST.border}; border-left: 4px solid {MIDNIGHT_ANALYST.info};"
+            f"border: 1px solid {MIDNIGHT_ANALYST.border}; "
         )
         self.registry_promotion_banner = registry_banner
         registry_container = QWidget()

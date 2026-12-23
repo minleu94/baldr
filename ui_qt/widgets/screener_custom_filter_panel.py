@@ -16,6 +16,7 @@ from PySide6.QtWidgets import (
     QFrame,
     QHBoxLayout,
     QHeaderView,
+    QInputDialog,
     QLabel,
     QProgressBar,
     QPushButton,
@@ -36,6 +37,15 @@ from app_module.screener_custom_engine import (
     query_latest_screener_snapshot_date,
     run_custom_screener_query,
 )
+from app_module.screener_preset_store import (
+    ScreenerPresetRecord,
+    default_screener_preset_path,
+    delete_screener_preset,
+    load_screener_presets,
+    save_screener_preset,
+    validate_preset_criteria,
+)
+from app_module.ui_visual_readonly_service import resolve_twstock_db_path
 from ui_qt.theme import MIDNIGHT_ANALYST
 from ui_qt.widgets.theme_widgets import CollapsibleSectionPanel
 from ui_qt.widgets.empty_state_card import EmptyStateCard
@@ -44,11 +54,7 @@ from ui_qt.workers.task_worker import TaskWorker
 
 
 def _resolve_default_db_path() -> Path:
-    explicit = os.environ.get("BALDR_TWSTOCK_DB_PATH", "").strip()
-    if explicit:
-        return Path(explicit)
-    data_root = os.environ.get("DATA_ROOT", "").strip() or r"F:\Min\Python\Project\FA_Data"
-    return Path(data_root) / "sqlite" / "twstock.db"
+    return resolve_twstock_db_path()
 
 
 class FilterCriterionRow(QWidget):
@@ -317,11 +323,14 @@ class ScreenerCustomFilterWorkspace(QWidget):
         self,
         *,
         db_path_resolver: Callable[[], Path] | None = None,
+        preset_store_path: Path | None = None,
         parent: QWidget | None = None,
     ) -> None:
         super().__init__(parent)
         self.setObjectName("screenerCustomFilterWorkspace")
         self._db_path_resolver = db_path_resolver or _resolve_default_db_path
+        self._preset_store_path = preset_store_path or default_screener_preset_path()
+        self._saved_presets: dict[str, ScreenerPresetRecord] = {}
         self._is_dirty = False
         self._has_queried = False
         self._as_of_date: str | None = None
@@ -426,6 +435,35 @@ class ScreenerCustomFilterWorkspace(QWidget):
         preset_row.addWidget(clear_btn)
         root.addLayout(preset_row)
 
+        # 使用者自訂具名 Preset 儲存／載入列（版本化 JSON，跨重開保留）
+        user_preset_row = QHBoxLayout()
+        user_preset_row.setContentsMargins(0, 0, 0, 0)
+        user_preset_row.setSpacing(6)
+        user_preset_lbl = QLabel("我的條件組：", self)
+        user_preset_lbl.setStyleSheet(f"color: {MIDNIGHT_ANALYST.text_secondary}; font-size: 9pt;")
+        user_preset_row.addWidget(user_preset_lbl)
+        self.saved_preset_combo = QComboBox(self)
+        self.saved_preset_combo.setObjectName("screenerSavedPresetCombo")
+        self.saved_preset_combo.setMinimumWidth(180)
+        user_preset_row.addWidget(self.saved_preset_combo)
+        self.load_preset_btn = QPushButton("載入條件組", self)
+        self.load_preset_btn.setObjectName("screenerLoadPresetBtn")
+        self.load_preset_btn.clicked.connect(self._on_load_saved_preset_clicked)
+        user_preset_row.addWidget(self.load_preset_btn)
+        self.save_preset_btn = QPushButton("儲存目前條件…", self)
+        self.save_preset_btn.setObjectName("screenerSavePresetBtn")
+        self.save_preset_btn.clicked.connect(self._on_save_preset_clicked)
+        user_preset_row.addWidget(self.save_preset_btn)
+        self.delete_preset_btn = QPushButton("刪除", self)
+        self.delete_preset_btn.setObjectName("screenerDeletePresetBtn")
+        self.delete_preset_btn.clicked.connect(self._on_delete_saved_preset_clicked)
+        user_preset_row.addWidget(self.delete_preset_btn)
+        self.preset_status_label = QLabel("", self)
+        self.preset_status_label.setObjectName("screenerPresetStatusLabel")
+        self.preset_status_label.setStyleSheet(f"color: {MIDNIGHT_ANALYST.text_secondary}; font-size: 8.5pt;")
+        user_preset_row.addWidget(self.preset_status_label, 1)
+        root.addLayout(user_preset_row)
+
         # 空資料狀態卡（僅無可用 DB 時顯示）
         self.empty_card = EmptyStateCard(
             "找不到可用資料庫或行情快照",
@@ -450,7 +488,8 @@ class ScreenerCustomFilterWorkspace(QWidget):
         left_layout.setContentsMargins(0, 0, 4, 0)
         left_layout.setSpacing(6)
 
-        and_badge = QLabel("條件組合：AND（全部符合）", left_host)
+        and_badge = QLabel("條件組合：AND 交集（所有已勾選條件須同時符合；缺資料標的不視為條件不符）", left_host)
+        and_badge.setWordWrap(True)
         and_badge.setObjectName("screenerAndLogicBadge")
         and_badge.setStyleSheet(
             f"color: {MIDNIGHT_ANALYST.accent_hover}; background: {MIDNIGHT_ANALYST.surface_2}; "
@@ -599,6 +638,7 @@ class ScreenerCustomFilterWorkspace(QWidget):
                 panel.content_layout.addWidget(row_w)
             parent_layout.addWidget(panel)
         self.set_horizon_mode("all")
+        self.reload_saved_presets()
 
     def set_horizon_mode(self, mode: str) -> None:
         """依目標天期（all / short / long）自動展開對應條件維度與聚焦範本。"""
@@ -827,3 +867,129 @@ class ScreenerCustomFilterWorkspace(QWidget):
         r = index.row()
         if 0 <= r < len(self._rows_by_idx):
             self.stockSelected.emit(self._rows_by_idx[r].stock_code)
+
+    # ------------------------------------------------------------------
+    # 版本化自訂 Preset 儲存與載入（項目 9）
+    # ------------------------------------------------------------------
+
+    def capture_criteria_state(self) -> dict[str, dict[str, object]]:
+        """擷取目前所有已勾選條件的可序列化狀態。"""
+        state: dict[str, dict[str, object]] = {}
+        for key, row_w in self._criteria_rows.items():
+            if not row_w.checkbox.isChecked():
+                continue
+            entry: dict[str, object] = {"checked": True}
+            if row_w.op_combo is not None:
+                entry["op"] = str(row_w.op_combo.currentData() or ">=")
+            if row_w.val_spin is not None:
+                entry["val"] = float(row_w.val_spin.value())
+            if row_w.max_spin is not None and entry.get("op") == "between":
+                entry["max_val"] = float(row_w.max_spin.value())
+            if row_w.choice_combo is not None:
+                entry["choice"] = str(row_w.choice_combo.currentData() or "")
+            state[key] = entry
+        return state
+
+    def reload_saved_presets(self) -> None:
+        """從本機版本化 Preset 檔重新載入下拉清單。"""
+        result = load_screener_presets(self._preset_store_path)
+        self._saved_presets = {rec.name: rec for rec in result.presets}
+        current_name = self.saved_preset_combo.currentData()
+        self.saved_preset_combo.blockSignals(True)
+        self.saved_preset_combo.clear()
+        if not result.presets:
+            self.saved_preset_combo.addItem("（尚無自訂條件組）", "")
+        else:
+            for rec in result.presets:
+                self.saved_preset_combo.addItem(f"{rec.name}（{len(rec.criteria)} 條件）", rec.name)
+            if isinstance(current_name, str) and current_name in self._saved_presets:
+                idx = self.saved_preset_combo.findData(current_name)
+                if idx >= 0:
+                    self.saved_preset_combo.setCurrentIndex(idx)
+        self.saved_preset_combo.blockSignals(False)
+        has_items = bool(result.presets)
+        self.load_preset_btn.setEnabled(has_items)
+        self.delete_preset_btn.setEnabled(has_items)
+        if result.warnings:
+            self.preset_status_label.setText("；".join(result.warnings))
+
+    def save_current_preset(self, name: str) -> ScreenerPresetRecord:
+        """儲存目前條件為具名版本化 Preset。"""
+        state = self.capture_criteria_state()
+        record = save_screener_preset(
+            self._preset_store_path,
+            name,
+            horizon_mode=self._horizon_mode,
+            criteria=state,
+        )
+        self.reload_saved_presets()
+        idx = self.saved_preset_combo.findData(record.name)
+        if idx >= 0:
+            self.saved_preset_combo.setCurrentIndex(idx)
+        self.preset_status_label.setText(f"已儲存條件組「{record.name}」（{len(record.criteria)} 項條件）")
+        return record
+
+    def load_saved_preset(self, name: str) -> tuple[bool, tuple[str, ...]]:
+        """載入具名 Preset；自動忽略失效欄位並回傳 (是否成功, 失效欄位清單)。"""
+        record = self._saved_presets.get(name)
+        if record is None:
+            self.reload_saved_presets()
+            record = self._saved_presets.get(name)
+        if record is None:
+            self.preset_status_label.setText(f"找不到條件組「{name}」")
+            return False, ()
+
+        valid_criteria, stale_keys = validate_preset_criteria(
+            record.criteria,
+            self._criteria_rows.keys(),
+        )
+        self.set_horizon_mode(record.horizon_mode)
+        for row_w in self._criteria_rows.values():
+            row_w.set_value(checked=False)
+        for key, entry in valid_criteria.items():
+            row_w = self._criteria_rows[key]
+            row_w.set_value(
+                checked=bool(entry.get("checked", True)),
+                op=str(entry.get("op") or ">="),
+                val=entry.get("val"),
+                max_val=entry.get("max_val"),
+                choice=entry.get("choice"),
+            )
+        self._mark_dirty()
+        if stale_keys:
+            self.preset_status_label.setText(
+                f"已載入「{record.name}」（略過已失效欄位：{', '.join(stale_keys)}）；請按「套用條件」。"
+            )
+        else:
+            self.preset_status_label.setText(
+                f"已載入「{record.name}」（{len(valid_criteria)} 項條件）；請按「套用條件」。"
+            )
+        return True, stale_keys
+
+    def _on_save_preset_clicked(self) -> None:
+        name, ok = QInputDialog.getText(self, "儲存自訂條件組", "請輸入條件組名稱：")
+        clean = name.strip()
+        if not ok or not clean:
+            return
+        try:
+            self.save_current_preset(clean)
+        except (OSError, ValueError) as exc:
+            self.preset_status_label.setText(f"無法儲存條件組：{exc}")
+
+    def _on_load_saved_preset_clicked(self) -> None:
+        name = self.saved_preset_combo.currentData()
+        if isinstance(name, str) and name:
+            self.load_saved_preset(name)
+
+    def _on_delete_saved_preset_clicked(self) -> None:
+        name = self.saved_preset_combo.currentData()
+        if not isinstance(name, str) or not name:
+            return
+        try:
+            deleted = delete_screener_preset(self._preset_store_path, name)
+        except (OSError, ValueError) as exc:
+            self.preset_status_label.setText(f"無法刪除條件組：{exc}")
+            return
+        if deleted:
+            self.reload_saved_presets()
+            self.preset_status_label.setText(f"已刪除條件組「{name}」")

@@ -678,7 +678,7 @@ class RunRegistryCompareWidget(QWidget):
         self.purpose_banner.setToolTip("正式研究 evidence 入口；比較與 promotion 是不同判斷")
         self.purpose_banner.setStyleSheet(
             f"padding: 8px; color: {MIDNIGHT_ANALYST.text_secondary}; background: {MIDNIGHT_ANALYST.surface_2}; "
-            f"border: 1px solid {MIDNIGHT_ANALYST.border}; border-left: 4px solid {MIDNIGHT_ANALYST.info};"
+            f"border: 1px solid {MIDNIGHT_ANALYST.border}; "
         )
         layout.addWidget(self.purpose_banner)
 
@@ -2516,7 +2516,7 @@ class RunRegistryCompareWidget(QWidget):
     def _style_comparability_badge(self, color: str) -> None:
         self.comparability_badge.setStyleSheet(
             f"background: {MIDNIGHT_ANALYST.surface_2}; color: {MIDNIGHT_ANALYST.text_primary}; "
-            f"border: 1px solid {MIDNIGHT_ANALYST.border}; border-left: 5px solid {color}; "
+            f"border: 1px solid {MIDNIGHT_ANALYST.border}; "
             f"border-radius: {MIDNIGHT_ANALYST.radius_panel}px; padding: 9px 12px;"
         )
 

@@ -1158,7 +1158,6 @@ class GradientCard(QFrame):
                 background: {MIDNIGHT_ANALYST.surface_2};
                 border-radius: {MIDNIGHT_ANALYST.radius_panel}px;
                 border: 1px solid {MIDNIGHT_ANALYST.border};
-                border-top: 3px solid {accent_color};
             }}
         """)
 
@@ -2575,7 +2574,7 @@ class PortfolioView(QWidget):
             f"QFrame#portfolioMissingQuoteBanner {{ "
             f"background-color: rgba(246, 180, 75, 0.10); "
             f"border: 1px solid {MIDNIGHT_ANALYST.status_warning}; "
-            f"border-left: 4px solid {MIDNIGHT_ANALYST.status_warning}; "
+            ""
             f"border-radius: 6px; }}"
         )
         missing_banner_layout = QHBoxLayout(self.positions_missing_quote_banner)
@@ -7799,6 +7798,7 @@ class PortfolioView(QWidget):
         text.setPlainText(self._format_paper_fill_import_issues(preview))
         layout.addWidget(text)
         close_buttons = QDialogButtonBox(QDialogButtonBox.Close, dialog)
+        localize_button_box(close_buttons)
         close_buttons.rejected.connect(dialog.reject)
         close_buttons.accepted.connect(dialog.accept)
         layout.addWidget(close_buttons)

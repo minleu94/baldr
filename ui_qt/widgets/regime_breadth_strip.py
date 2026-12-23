@@ -2,119 +2,37 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
 from decimal import Decimal
-import json
 from pathlib import Path
-import sqlite3
 
 from PySide6.QtCore import QPointF, QRectF, Qt
 from PySide6.QtGui import QColor, QFont, QPainter, QPainterPath, QPen
 from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QVBoxLayout, QWidget
 
+from app_module.ui_visual_readonly_service import (
+    RegimeBreadthPoint,
+    classify_regime_label as _classify_regime,
+    read_regime_breadth_history,
+    resolve_twstock_db_path,
+)
 from data_module.config import TWStockConfig
 from ui_qt.theme import MIDNIGHT_ANALYST
 from ui_qt.workers.task_worker import TaskWorker
 
 
-@dataclass(frozen=True)
-class RegimeBreadthPoint:
-    """單日 Regime 與市場廣度快照點。"""
-
-    decision_date: str
-    regime_label: str
-    regime_category: str  # bull | neutral | bear | unknown
-    breadth_pct: Decimal | None
-
-
-def _resolve_db_path() -> Path:
-    cfg = TWStockConfig()
-    return Path(cfg.data_root) / "sqlite" / "twstock.db"
-
-
-def _classify_regime(label: str) -> str:
-    txt = label.strip()
-    if not txt or txt == "未知":
-        return "unknown"
-    if any(k in txt for k in ("趨勢追蹤", "偏多", "多頭", "牛", "強勢", "上行")):
-        return "bull"
-    if any(k in txt for k in ("突破準備", "突破", "轉強")):
-        return "breakout"
-    if any(k in txt for k in ("偏空", "空頭", "熊", "弱勢", "下行", "防守")):
-        return "bear"
-    if any(k in txt for k in ("震盪", "均值", "盤整", "中性")):
-        return "neutral"
-    return "neutral"
+def _resolve_db_path(config: TWStockConfig | None = None) -> Path:
+    return resolve_twstock_db_path(config=config)
 
 
 def load_regime_breadth_history(
     db_path: Path | None = None,
     *,
     limit: int = 75,
+    config: TWStockConfig | None = None,
 ) -> tuple[RegimeBreadthPoint, ...]:
-    """唯讀讀取 decision_desk_snapshots 最近 limit 筆 Regime 與廣度歷史。"""
-    target = db_path or _resolve_db_path()
-    if not target.exists():
-        return ()
-    conn = sqlite3.connect(f"file:{target.as_posix()}?mode=ro", uri=True)
-    conn.row_factory = sqlite3.Row
-    try:
-        has_tbl = conn.execute(
-            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='decision_desk_snapshots'"
-        ).fetchone()
-        if not has_tbl:
-            return ()
-        rows = conn.execute(
-            "SELECT decision_date, market_regime_json, market_breadth_json "
-            "FROM decision_desk_snapshots "
-            "ORDER BY decision_date DESC LIMIT ?",
-            (max(1, int(limit)),),
-        ).fetchall()
-    except Exception:
-        return ()
-    finally:
-        conn.close()
-
-    by_date: dict[str, RegimeBreadthPoint] = {}
-    for r in reversed(rows):
-        d_str = str(r["decision_date"] or "").strip()
-        if not d_str:
-            continue
-        reg_label = "未知"
-        try:
-            reg_obj = json.loads(r["market_regime_json"] or "{}")
-            if isinstance(reg_obj, dict) and reg_obj.get("regime_label"):
-                reg_label = str(reg_obj["regime_label"])
-        except Exception:
-            pass
-
-        breadth_pct: Decimal | None = None
-        try:
-            br_obj = json.loads(r["market_breadth_json"] or "{}")
-            if isinstance(br_obj, dict):
-                q_str = str(br_obj.get("quality") or "").strip().lower()
-                bp = br_obj.get("breadth_ratio_bp")
-                if q_str == "degraded" or (bp is not None and int(bp) >= 9900):
-                    breadth_pct = None
-                elif bp is not None:
-                    breadth_pct = (Decimal(str(bp)) / Decimal("100")).quantize(Decimal("0.1"))
-                else:
-                    adv = br_obj.get("advancing")
-                    dec = br_obj.get("declining")
-                    if adv is not None and dec is not None and (int(adv) + int(dec)) > 0:
-                        breadth_pct = (
-                            Decimal(str(adv)) * Decimal("100") / Decimal(str(int(adv) + int(dec)))
-                        ).quantize(Decimal("0.1"))
-        except Exception:
-            pass
-
-        by_date[d_str] = RegimeBreadthPoint(
-            decision_date=d_str,
-            regime_label=reg_label,
-            regime_category=_classify_regime(reg_label),
-            breadth_pct=breadth_pct,
-        )
-    return tuple(by_date[d] for d in sorted(by_date))
+    """唯讀讀取 decision_desk_snapshots 最近 limit 筆 Regime 與廣度歷史（委派至唯讀服務）。"""
+    result = read_regime_breadth_history(db_path, config=config, limit=limit)
+    return result.points
 
 
 _REGIME_COLORS = {
@@ -392,10 +310,14 @@ class RegimeBreadthStripWidget(QFrame):
     ) -> None:
         if self._shutdown_started or generation != self._generation:
             return
-        if not isinstance(all_points, list):
+        if isinstance(all_points, tuple):
+            pts = list(all_points)
+        elif isinstance(all_points, list):
+            pts = all_points
+        else:
             return
         self._loaded_db_sig = db_sig
-        self._apply_history(all_points)
+        self._apply_history(pts)
 
     def refresh(self, db_path: Path | None = None) -> None:
         if self._shutdown_started:

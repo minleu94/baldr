@@ -9,7 +9,7 @@ import time
 from typing import Any, Callable
 from zoneinfo import ZoneInfo
 
-from PySide6.QtCore import QPoint, QSignalBlocker, Qt, QTimer, Signal, Slot
+from PySide6.QtCore import QEvent, QPoint, QSignalBlocker, Qt, QTimer, Signal, Slot
 from PySide6.QtGui import QColor
 from PySide6.QtWidgets import (
     QAbstractItemView, QBoxLayout, QButtonGroup, QComboBox, QFrame, QGridLayout, QHeaderView, QHBoxLayout,
@@ -268,7 +268,7 @@ class InlineRealtimeQuoteWidget(QFrame):
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
         self.setStyleSheet(
             f"QFrame#inlineRealtimeQuoteWidget {{ background: {MIDNIGHT_ANALYST.surface_2}; "
-            f"border: 1px solid {MIDNIGHT_ANALYST.border}; border-left: 3px solid {MIDNIGHT_ANALYST.accent}; "
+            f"border: 1px solid {MIDNIGHT_ANALYST.border}; "
             f"border-radius: {MIDNIGHT_ANALYST.radius_panel}px; }}"
         )
         # 單列水平延展條：高度更精簡，讓下方 K 線與研究摘要整體上移
@@ -819,7 +819,11 @@ class RealtimeMarketView(QWidget):
         scroll_layout.addWidget(self.events_panel)
         root.addWidget(self.scroll_area, 1)
         self.timer = QTimer(self)
-        self.timer.setInterval(125)
+        self._active_timer_ms = 125
+        self._idle_timer_ms = 1000
+        self._paused_by_minimize = False
+        self._window_filter_target: QWidget | None = None
+        self.timer.setInterval(self._active_timer_ms)
         self.timer.timeout.connect(self._update)
         self._sync_open_button()
 
@@ -837,7 +841,7 @@ class RealtimeMarketView(QWidget):
             QBoxLayout.Direction.LeftToRight if width >= 1150
             else QBoxLayout.Direction.TopToBottom
         )
-        self.table.setColumnWidth(5, 112 if width < 1150 else 66 if width < 1540 else 108)
+        self.table.setColumnWidth(5, 112 if width < 1150 else 96 if width < 1540 else 108)
         self.body.setDirection(QBoxLayout.Direction.TopToBottom if width < 1150
                                else QBoxLayout.Direction.LeftToRight)
         if hasattr(self, "_controls_outer_layout"):
@@ -876,6 +880,8 @@ class RealtimeMarketView(QWidget):
         self.index_service.start()
         self._index_snapshot = self.index_service.snapshot()
         self.index_panel.update_snapshot(self._index_snapshot)
+        self._paused_by_minimize = False
+        self.timer.setInterval(self._active_timer_ms)
         self.timer.start()
         self._reload_groups()
         self._refresh_watchlist()
@@ -1147,20 +1153,54 @@ class RealtimeMarketView(QWidget):
             self._stock_panel.show()
             self._stock_panel.update_quote(None, None)
         self.market_service.set_symbols([symbol], symbol)
+        self._paused_by_minimize = False
+        self.timer.setInterval(self._active_timer_ms)
         self.timer.start()
 
     def pause(self) -> None:
         if self._mode == "idle":
             return
         self._mode = "idle"
+        self._paused_by_minimize = False
         self.timer.stop()
         self.market_service.set_symbols([])
         self.index_service.pause()
         if self._stock_panel is not None:
             self._stock_panel.hide()
 
+    def _sync_window_minimize_filter(self) -> None:
+        top = self.window()
+        if top is None or top is self._window_filter_target:
+            return
+        if self._window_filter_target is not None:
+            try:
+                self._window_filter_target.removeEventFilter(self)
+            except RuntimeError:
+                pass
+        self._window_filter_target = top
+        top.installEventFilter(self)
+
+    def _handle_minimize_state(self, minimized: bool) -> None:
+        if minimized:
+            if self._mode in {"watchlist", "stock"} and self.timer.isActive():
+                self._paused_by_minimize = True
+                self.timer.stop()
+        elif self._paused_by_minimize:
+            self._paused_by_minimize = False
+            if self._mode in {"watchlist", "stock"}:
+                self.timer.setInterval(self._active_timer_ms)
+                self._update()
+                self.timer.start()
+
+    def eventFilter(self, watched, event) -> bool:  # noqa: N802
+        if watched is self._window_filter_target and event.type() == QEvent.Type.WindowStateChange:
+            minimized = bool(watched.windowState() & Qt.WindowState.WindowMinimized)
+            self._handle_minimize_state(minimized)
+        return super().eventFilter(watched, event)
+
     def showEvent(self, event) -> None:  # noqa: N802
         super().showEvent(event)
+        self._sync_window_minimize_filter()
         if self._chart_dirty and self._chart is not None and self._mode == "watchlist":
             self._chart_dirty = False
             snapshot = self.market_service.snapshot()
@@ -1530,6 +1570,20 @@ class RealtimeMarketView(QWidget):
             quote = self._cached_quotes.get(self._focus)
         now = time.monotonic()
         day = datetime.now(_TAIPEI).date().isoformat()
+        # 盤中即時串流維持 125ms；離線／斷線／盤後已收盤自動降頻至 1000ms，節省閒置 CPU
+        has_live_intraday = (
+            snapshot.status == "connected"
+            and any(
+                q is not None
+                and q.market_date == day
+                and not q.is_close
+                and q.source == "stream"
+                for q in snapshot.quotes.values()
+            )
+        )
+        desired_interval = self._active_timer_ms if has_live_intraday else self._idle_timer_ms
+        if self.timer.interval() != desired_interval:
+            self.timer.setInterval(desired_interval)
         age = int(now - quote.received_monotonic) if quote else 0
         panel_key = (self._mode, self._focus, snapshot.status, snapshot.message,
                      snapshot.bootstrap_message, day, quote, age if age >= 10 else 0)

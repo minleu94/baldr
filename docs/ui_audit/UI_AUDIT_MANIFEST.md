@@ -32,7 +32,7 @@
 | 16 | 系統狀態與診斷（`operations`） | `ui_qt/views/runtime_view.py` | 唯讀觀測日常營運排程、治理任務狀態機、A0 前瞻看板與儲存環境診斷 | 左側主導覽「系統管理」→「系統狀態與診斷」 | `16_ops_runtime_status_default.png`, `16_ops_runtime_status_governance.png` |
 | 17 | 儲存維護（`storage`） | `ui_qt/views/storage_overview_view.py` | 唯讀盤點各磁碟可用空間、明示根大小完整度與引用保留原則 | 左側主導覽「系統管理」→「儲存維護」 | `17_stg_storage_overview_default.png`, `17_stg_storage_overview_artifacts.png` |
 | 18 | 重要彈窗與對話框（`dialogs`） | `ui_qt/views/portfolio_view.py` / `ui_qt/widgets/info_button.py` 等 | 提供各頁使用說明、新增手動交易、研究筆記、策略規則卡與模擬試算 | 各頁標題列 `(i)` 按鈕或表格操作列 | `18_dlg_info_help_default.png`, `18_dlg_add_trade_default.png` |
-| 19 | 即時看盤（`realtime`） | `ui_qt/views/realtime_market_view.py` / `ui_qt/widgets/realtime_minute_chart.py` | 富邦即時報價、五組自選（每組最多 50 檔）、台美大盤對比、五檔明細、分鐘圖與盤中異動 | 左側主導覽「即時看盤」 | *待補拍（2026-12-03 基準後新增）* |
+| 19 | 即時看盤（`realtime`） | `ui_qt/views/realtime_market_view.py` / `ui_qt/widgets/realtime_minute_chart.py` | 富邦即時報價、五組自選（每組最多 50 檔）、台美大盤對比、五檔明細、分鐘圖與盤中異動 | 左側主導覽「即時看盤」 | `19_rt_realtime_market_default.png`, `19_rt_realtime_market_narrow.png` |
 
 ### 1.2 跨頁資料流與連動關係
 - **全域狀態（Global State）**：
@@ -334,7 +334,7 @@
 ---
 
 ### [19] 即時看盤（`RealtimeMarketView`）
-- **對應截圖**：*待補拍*（此頁面於 2026-12-03 截圖基準後加入，程式最新異動 2026-12-19）。
+- **對應截圖**：本機 `screenshots/19_rt_realtime_market_default.png`（1440×900）與 `screenshots/19_rt_realtime_market_narrow.png`（1024×710）。兩張均為 96 DPI 離屏空態，原生高 DPI 與盤中資料畫面仍待驗。
 - **入口與離開方式**：左側主導覽「即時看盤」；支援切換「自選清單／我的持倉／每日推薦」三種來源，可由「開啟個股研究」或雙擊表列下鑽至個股研究詳情，或點擊「查看分點」開啟券商分點研究。離頁暫停更新，返回時在五秒內沿用既有連線。
 - **使用者核心任務（Jobs to be Done）**：
   - 看懂：富邦即時連線狀態、資料日與本機接收時刻、台美大盤對比、自選群組漲跌分布與個股五檔／試撮狀態。
@@ -344,9 +344,9 @@
   - **大盤與摘要區**：`MarketIndexComparisonPanel`（台美大盤指數對比，Yahoo 參考輪詢，無五檔）、三來源切換鈕、`watch_summary` 漲跌統計條、領先／落後快捷鈕與紅平綠待確認分段長條。
   - **主體三欄（寬窗左右／窄窗 `<1150px` 縱向）**：左側群組切換、篩選與 6 欄行情表（代號／名稱／現價／漲跌幅／成交量／階段時刻）；中央 `RealtimeMinuteChart`（離線 Lightweight Charts 分鐘圖，附原生繪圖備援）；右側可收合詳情側欄（五檔 `RealtimeQuotePanel`／快照／研究摘要分頁）。
   - **底部**：可收合「盤中異動」區塊（最多顯示 5 筆門檻觸發事件快捷鈕）。
-- **互動邏輯與資料行為**：單一 `RealtimeMarketService` 共享富邦 WebSocket／REST 訂閱與有界快取，`QTimer` 每 125 ms 輪詢更新顯示（250 ms 五檔／500 ms 自選策略由服務狀態控管）。缺值、試撮與非當日行情各自保留狀態，不補零也不覆寫正式歷史 SQLite。
+- **互動邏輯與資料行為**：單一 `RealtimeMarketService` 共享富邦 WebSocket／REST 訂閱與有界快取。顯示有當日未收盤串流時每 125 ms 更新，其餘狀態每 1000 ms，最小化期間停止畫面輪詢。250 ms 五檔／500 ms 自選策略由服務狀態控管。缺值、試撮與非當日行情各自保留狀態，不補零也不覆寫正式歷史 SQLite。
 - **邊界狀態處理**：未連線、試撮、非當日「前次行情」與缺值皆有獨立標記；篩選僅隱藏顯示列，不改變訂閱與整組統計。
-- **程式碼觀察與已知痛點**：`realtime_market_view.py` 1,656 行（搭配 `realtime_minute_chart.py` 338 行），元件直接引用 `MIDNIGHT_ANALYST` token（未見寫死 hex 債）。後續重拍 UI 截圖時需納入本頁與窄窗 `<1150px` 縱向狀態。
+- **程式碼觀察**：即時看盤與分鐘圖使用 `MIDNIGHT_ANALYST` token。實機截圖驗收仍應涵蓋寬窗與 `<1150px` 窄窗縱向狀態。
 
 ---
 

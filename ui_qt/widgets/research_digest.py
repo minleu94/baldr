@@ -663,6 +663,8 @@ class StockPreview(QWidget):
         edit = QPlainTextEdit(str(settings.value(code,"",str)))
         box.addWidget(edit)
         buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Save | QDialogButtonBox.StandardButton.Cancel)
+        from ui_qt.utils.date_format import localize_button_box
+        localize_button_box(buttons)
         buttons.accepted.connect(dialog.accept)
         buttons.rejected.connect(dialog.reject)
         edit.textChanged.connect(lambda: buttons.button(QDialogButtonBox.StandardButton.Save).setEnabled(len(edit.toPlainText())<=500))

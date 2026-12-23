@@ -2402,6 +2402,8 @@ class BacktestView(QWidget):
         dialog_layout.addWidget(notes_input)
 
         buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
+        from ui_qt.utils.date_format import localize_button_box
+        localize_button_box(buttons)
         buttons.accepted.connect(dialog.accept)
         buttons.rejected.connect(dialog.reject)
         dialog_layout.addWidget(buttons)
@@ -3276,6 +3278,8 @@ class BacktestView(QWidget):
         dialog_layout.addWidget(codes_input)
 
         buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
+        from ui_qt.utils.date_format import localize_button_box
+        localize_button_box(buttons)
         buttons.accepted.connect(dialog.accept)
         buttons.rejected.connect(dialog.reject)
         dialog_layout.addWidget(buttons)
@@ -3338,6 +3342,8 @@ class BacktestView(QWidget):
         dialog_layout.addWidget(codes_input)
 
         buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
+        from ui_qt.utils.date_format import localize_button_box
+        localize_button_box(buttons)
         buttons.accepted.connect(dialog.accept)
         buttons.rejected.connect(dialog.reject)
         dialog_layout.addWidget(buttons)
@@ -3874,6 +3880,8 @@ class BacktestView(QWidget):
         dialog_layout.addWidget(notes_input)
 
         buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
+        from ui_qt.utils.date_format import localize_button_box
+        localize_button_box(buttons)
         buttons.accepted.connect(dialog.accept)
         buttons.rejected.connect(dialog.reject)
         dialog_layout.addWidget(buttons)
@@ -3991,6 +3999,8 @@ class BacktestView(QWidget):
         if not criteria.passed:
             # 如果未通過，只顯示確定按鈕
             buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok)
+            from ui_qt.utils.date_format import localize_button_box
+            localize_button_box(buttons)
             buttons.accepted.connect(dialog.accept)
             dialog_layout.addWidget(buttons)
             dialog.exec()
@@ -4008,6 +4018,8 @@ class BacktestView(QWidget):
         dialog_layout.addWidget(notes_input)
 
         buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
+        from ui_qt.utils.date_format import localize_button_box
+        localize_button_box(buttons)
         buttons.accepted.connect(dialog.accept)
         buttons.rejected.connect(dialog.reject)
         dialog_layout.addWidget(buttons)
@@ -4089,6 +4101,8 @@ class BacktestView(QWidget):
         button_box = QDialogButtonBox(
             QDialogButtonBox.StandardButton.Save | QDialogButtonBox.StandardButton.Cancel
         )
+        from ui_qt.utils.date_format import localize_button_box
+        localize_button_box(button_box)
         skip_button = button_box.addButton(
             "略過（此版本無 Guided 新增候選）",
             QDialogButtonBox.ButtonRole.ActionRole,

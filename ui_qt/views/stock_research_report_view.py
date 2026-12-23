@@ -1648,7 +1648,7 @@ class StockResearchReportView(QWidget):
         self.screener_origin_notice.setStyleSheet(
             f"color: {MIDNIGHT_ANALYST.text_primary}; "
             f"background: {MIDNIGHT_ANALYST.surface_2}; "
-            f"border-left: 4px solid {MIDNIGHT_ANALYST.accent}; padding: 7px;"
+            f"border: 1px solid {MIDNIGHT_ANALYST.border}; border-radius: 6px; padding: 7px;"
         )
         self.screener_origin_notice.hide()
         root.addWidget(self.screener_origin_notice)
@@ -1667,7 +1667,7 @@ class StockResearchReportView(QWidget):
         self.daily_market_research_condition_label.setStyleSheet(
             f"color: {MIDNIGHT_ANALYST.text_primary}; "
             f"background: {MIDNIGHT_ANALYST.surface_2}; "
-            f"border-left: 4px solid {MIDNIGHT_ANALYST.accent}; padding: 7px;"
+            f"border: 1px solid {MIDNIGHT_ANALYST.border}; border-radius: 6px; padding: 7px;"
         )
         self.daily_market_research_condition_label.setVisible(False)
         root.addWidget(self.daily_market_research_condition_label)
@@ -1680,7 +1680,7 @@ class StockResearchReportView(QWidget):
         self.original_ranking_label.setStyleSheet(
             f"color: {MIDNIGHT_ANALYST.text_primary}; "
             f"background: {MIDNIGHT_ANALYST.surface_2}; "
-            f"border-left: 4px solid {MIDNIGHT_ANALYST.accent}; padding: 7px;"
+            f"border: 1px solid {MIDNIGHT_ANALYST.border}; border-radius: 6px; padding: 7px;"
         )
         self.original_ranking_label.setVisible(False)
         root.addWidget(self.original_ranking_label)
@@ -2492,17 +2492,17 @@ class StockResearchReportView(QWidget):
             )
         self.summary_focus.risk_label.setStyleSheet(
             f"color: {MIDNIGHT_ANALYST.text_primary}; background: {MIDNIGHT_ANALYST.surface_2}; "
-            f"border: 1px solid {MIDNIGHT_ANALYST.border_subtle}; border-left: 3px solid {MIDNIGHT_ANALYST.warning}; "
+            f"border: 1px solid {MIDNIGHT_ANALYST.border_subtle}; "
             f"border-radius: {MIDNIGHT_ANALYST.radius_sm}px; padding: 4px 7px; font-size: 9pt;"
         )
         self.summary_focus.conclusion_label.setStyleSheet(
             f"color: {MIDNIGHT_ANALYST.text_primary}; background: {MIDNIGHT_ANALYST.surface_2}; "
-            f"border: 1px solid {MIDNIGHT_ANALYST.border}; border-left: 4px solid {MIDNIGHT_ANALYST.accent}; "
+            f"border: 1px solid {MIDNIGHT_ANALYST.border}; "
             f"border-radius: {MIDNIGHT_ANALYST.radius_md}px; padding: 6px 9px; font-size: 10.5pt; font-weight: 700;"
         )
         self.summary_focus.next_step_label.setStyleSheet(
             f"color: {MIDNIGHT_ANALYST.accent_hover}; background: {MIDNIGHT_ANALYST.surface_1}; "
-            f"border: 1px solid {MIDNIGHT_ANALYST.border_subtle}; border-left: 3px solid {MIDNIGHT_ANALYST.accent}; "
+            f"border: 1px solid {MIDNIGHT_ANALYST.border_subtle}; "
             f"border-radius: {MIDNIGHT_ANALYST.radius_sm}px; padding: 4px 7px; font-size: 9pt; font-weight: 600;"
         )
         summary_layout = self.summary_focus.layout()
@@ -6495,27 +6495,67 @@ class StockResearchReportView(QWidget):
             collapsed=True,
         )
         raw_drawer.setObjectName("fundamentalRawDetailsDrawer")
-        if report.fundamental_comparisons:
-            first = report.fundamental_comparisons[0]
-            comparison_rows = tuple((item.label, _comparison_value_text(item.current_value, item.value_unit),
-                _comparison_value_text(item.prior_value, item.value_unit), _comparison_value_text(item.change_value, item.change_unit)) for item in report.fundamental_comparisons)
-            comparison_tips = tuple(tuple(item.note for _ in range(4)) for item in report.fundamental_comparisons)
-            self._add_table(raw_drawer.content_layout, ("項目", first.current_period, first.prior_period, "同比變化"), comparison_rows, 200, tooltips=comparison_tips)
-        if rows:
-            self._add_table(raw_drawer.content_layout, ("類型", "項目", "期間", "資料日", "公告日", "資料可得時間", "值", "品質", "版本"),
-                rows, 360, tooltips=value_tooltips)
-        raw_drawer.content_layout.addWidget(source_toggle)
-        raw_drawer.content_layout.addWidget(source_details)
-        raw_drawer.content_layout.addWidget(
-            self._wrapped_label(
-                "已核單位的金額才顯示幣別及原披露單位；百萬元整數不表示個位元精度。來源單位未核或金額無法解析時，值欄明示不可用，原件仍保留。"
-                "值欄提示說明期間基礎、基礎核實與特徵彙總資格。"
-                + ("具名比較只依其已核來源方法計算，不授其他累計、策略或聚合特徵資格。" if report.fundamental_comparisons
-                   else "未核實或不具彙總資格時，不推算累計或比率。") +
-                "目前查閱含已實際觀測的官方快照；歷史日期查詢只使用符合可得日限制的資料。"
-                "現況快照沒有原公告日，不作歷史回測證據；各項資料日期可能不同。"
+        raw_drawer_populated = {"done": False}
+
+        def _populate_raw_drawer(
+            expanded: bool,
+            _drawer: CollapsibleSectionPanel = raw_drawer,
+            _state: dict[str, bool] = raw_drawer_populated,
+            _report: StockResearchReportDTO = report,
+            _rows: tuple[tuple[str, ...], ...] = rows,
+            _tips: tuple[tuple[str, ...], ...] = value_tooltips,
+            _src_toggle: QToolButton = source_toggle,
+            _src_details: QWidget = source_details,
+        ) -> None:
+            if not expanded or _state["done"]:
+                return
+            _state["done"] = True
+            if _report.fundamental_comparisons:
+                first = _report.fundamental_comparisons[0]
+                comparison_rows = tuple(
+                    (
+                        item.label,
+                        _comparison_value_text(item.current_value, item.value_unit),
+                        _comparison_value_text(item.prior_value, item.value_unit),
+                        _comparison_value_text(item.change_value, item.change_unit),
+                    )
+                    for item in _report.fundamental_comparisons
+                )
+                comparison_tips = tuple(
+                    tuple(item.note for _ in range(4)) for item in _report.fundamental_comparisons
+                )
+                self._add_table(
+                    _drawer.content_layout,
+                    ("項目", first.current_period, first.prior_period, "同比變化"),
+                    comparison_rows,
+                    200,
+                    tooltips=comparison_tips,
+                )
+            if _rows:
+                self._add_table(
+                    _drawer.content_layout,
+                    ("類型", "項目", "期間", "資料日", "公告日", "資料可得時間", "值", "品質", "版本"),
+                    _rows,
+                    360,
+                    tooltips=_tips,
+                )
+            _drawer.content_layout.addWidget(_src_toggle)
+            _drawer.content_layout.addWidget(_src_details)
+            _drawer.content_layout.addWidget(
+                self._wrapped_label(
+                    "已核單位的金額才顯示幣別及原披露單位；百萬元整數不表示個位元精度。來源單位未核或金額無法解析時，值欄明示不可用，原件仍保留。"
+                    "值欄提示說明期間基礎、基礎核實與特徵彙總資格。"
+                    + (
+                        "具名比較只依其已核來源方法計算，不授其他累計、策略或聚合特徵資格。"
+                        if _report.fundamental_comparisons
+                        else "未核實或不具彙總資格時，不推算累計或比率。"
+                    )
+                    + "目前查閱含已實際觀測的官方快照；歷史日期查詢只使用符合可得日限制的資料。"
+                    "現況快照沒有原公告日，不作歷史回測證據；各項資料日期可能不同。"
+                )
             )
-        )
+
+        raw_drawer.toggle_button.toggled.connect(_populate_raw_drawer)
         layout.addWidget(raw_drawer)
         layout.addStretch()
 
@@ -6583,37 +6623,12 @@ class StockResearchReportView(QWidget):
         detail_layout = QVBoxLayout(detail_panel)
         detail_layout.setContentsMargins(0, 0, 0, 0)
         detail_layout.addWidget(self._wrapped_label("詳細圖表與原表；日期、品質及來源沿用原 DTO。"))
-        inst_groups = metric_visuals("法人原觀測", report.institutional)
-        tier_groups = shareholding_tier_visuals(report.shareholding)
-        credit_groups = metric_visuals("信用原觀測", report.credit)
-        shareholding_groups = metric_visuals("集保原觀測", report.shareholding)
-        flow_groups = flow_visuals(report.flows)
 
-        primary_groups = []
-        secondary_groups = []
-        if inst_groups:
-            primary_groups.append(inst_groups[0])
-            secondary_groups.extend(inst_groups[1:])
-        if credit_groups:
-            primary_groups.append(credit_groups[0])
-            secondary_groups.extend(credit_groups[1:])
-        if tier_groups:
-            primary_groups.append(tier_groups[0])
-            secondary_groups.extend(tier_groups[1:])
-        elif shareholding_groups:
-            primary_groups.append(shareholding_groups[0])
-            secondary_groups.extend(shareholding_groups[1:])
-        if flow_groups:
-            primary_groups.append(flow_groups[0])
-            secondary_groups.extend(flow_groups[1:])
-        if tier_groups and shareholding_groups:
-            secondary_groups.extend(shareholding_groups)
+        detail_visuals_host = QWidget(detail_panel)
+        detail_visuals_layout = QVBoxLayout(detail_visuals_host)
+        detail_visuals_layout.setContentsMargins(0, 0, 0, 0)
+        detail_layout.addWidget(detail_visuals_host)
 
-        self._add_research_visuals(
-            detail_layout,
-            (*primary_groups, *secondary_groups),
-            "目前沒有同日、同來源且已知單位的籌碼數值可繪圖；原表仍可查。",
-        )
         detail_tabs = QTabWidget(detail_panel)
         detail_tabs.setObjectName("stockResearchFlowDetailTabs")
         self.detail_tabs = detail_tabs
@@ -6621,71 +6636,126 @@ class StockResearchReportView(QWidget):
         inst_tab = QWidget()
         inst_tab_layout = QVBoxLayout(inst_tab)
         inst_tab_layout.setContentsMargins(4, 4, 4, 4)
-        inst_tab_layout.addWidget(
-            self._render_metric_group(
-                "法人資料",
-                report.institutional,
-                missing_text="目前沒有法人資料；不補零。",
-            )
-        )
         detail_tabs.addTab(inst_tab, "法人原表")
 
         cred_tab = QWidget()
         cred_tab_layout = QVBoxLayout(cred_tab)
         cred_tab_layout.setContentsMargins(4, 4, 4, 4)
-        cred_tab_layout.addWidget(
-            self._render_metric_group(
-                "信用資料",
-                report.credit,
-                missing_text="目前沒有信用資料；不補零。",
-            )
-        )
         detail_tabs.addTab(cred_tab, "信用原表")
 
         tdcc_tab = QWidget()
         tdcc_tab_layout = QVBoxLayout(tdcc_tab)
         tdcc_tab_layout.setContentsMargins(4, 4, 4, 4)
-        tdcc_tab_layout.addWidget(self._render_shareholding_group(report.shareholding))
         detail_tabs.addTab(tdcc_tab, "集保級距")
 
         branch_tab = QWidget()
         branch_tab_layout = QVBoxLayout(branch_tab)
         branch_tab_layout.setContentsMargins(4, 4, 4, 4)
-        if report.flows:
-            rows = tuple(
-                (
-                    flow.data_date,
-                    flow.branch_name,
-                    _integer_text(flow.buy_shares),
-                    _integer_text(flow.sell_shares),
-                    _integer_text(flow.net_shares),
-                    _decimal_text(flow.net_amount_thousand),
-                    flow.trade_type or "—",
-                    flow.quality,
-                )
-                for flow in report.flows
-            )
-            self._add_table(
-                branch_tab_layout,
-                ("日期", "分點", "買進股數", "賣出股數", "買賣超股數", "淨額千元", "類型", "品質"),
-                rows,
-                320,
-            )
-        else:
-            branch_tab_layout.addWidget(self._missing_panel("目前無可用分點籌碼資料；可至「資料與更新」檢查分點更新狀態。"))
         detail_tabs.addTab(branch_tab, "分點明細")
 
         events_tab = QWidget()
         events_tab_layout = QVBoxLayout(events_tab)
         events_tab_layout.setContentsMargins(4, 4, 4, 4)
-        events = QGroupBox("產業／事件證據")
-        event_layout = QVBoxLayout(events)
-        self._add_event_table(event_layout, report.events)
-        events_tab_layout.addWidget(events)
         detail_tabs.addTab(events_tab, "事件證據")
 
         detail_layout.addWidget(detail_tabs)
         detail_layout.addStretch()
+
+        flow_detail_state: dict[str, object] = {"visuals_done": False, "tabs_done": set()}
+
+        def _populate_flow_tab(tab_idx: int) -> None:
+            done_tabs = flow_detail_state["tabs_done"]
+            if not isinstance(done_tabs, set) or tab_idx in done_tabs:
+                return
+            done_tabs.add(tab_idx)
+            if tab_idx == 0:
+                inst_tab_layout.addWidget(
+                    self._render_metric_group(
+                        "法人資料",
+                        report.institutional,
+                        missing_text="目前沒有法人資料；不補零。",
+                    )
+                )
+            elif tab_idx == 1:
+                cred_tab_layout.addWidget(
+                    self._render_metric_group(
+                        "信用資料",
+                        report.credit,
+                        missing_text="目前沒有信用資料；不補零。",
+                    )
+                )
+            elif tab_idx == 2:
+                tdcc_tab_layout.addWidget(self._render_shareholding_group(report.shareholding))
+            elif tab_idx == 3:
+                if report.flows:
+                    rows = tuple(
+                        (
+                            flow.data_date,
+                            flow.branch_name,
+                            _integer_text(flow.buy_shares),
+                            _integer_text(flow.sell_shares),
+                            _integer_text(flow.net_shares),
+                            _decimal_text(flow.net_amount_thousand),
+                            flow.trade_type or "—",
+                            flow.quality,
+                        )
+                        for flow in report.flows
+                    )
+                    self._add_table(
+                        branch_tab_layout,
+                        ("日期", "分點", "買進股數", "賣出股數", "買賣超股數", "淨額千元", "類型", "品質"),
+                        rows,
+                        320,
+                    )
+                else:
+                    branch_tab_layout.addWidget(
+                        self._missing_panel("目前無可用分點籌碼資料；可至「資料與更新」檢查分點更新狀態。")
+                    )
+            elif tab_idx == 4:
+                events = QGroupBox("產業／事件證據")
+                event_layout = QVBoxLayout(events)
+                self._add_event_table(event_layout, report.events)
+                events_tab_layout.addWidget(events)
+
+        def _ensure_flow_details_populated() -> None:
+            if not flow_detail_state["visuals_done"]:
+                flow_detail_state["visuals_done"] = True
+                inst_groups = metric_visuals("法人原觀測", report.institutional)
+                tier_groups = shareholding_tier_visuals(report.shareholding)
+                credit_groups = metric_visuals("信用原觀測", report.credit)
+                shareholding_groups = metric_visuals("集保原觀測", report.shareholding)
+                flow_groups = flow_visuals(report.flows)
+
+                primary_groups = []
+                secondary_groups = []
+                if inst_groups:
+                    primary_groups.append(inst_groups[0])
+                    secondary_groups.extend(inst_groups[1:])
+                if credit_groups:
+                    primary_groups.append(credit_groups[0])
+                    secondary_groups.extend(credit_groups[1:])
+                if tier_groups:
+                    primary_groups.append(tier_groups[0])
+                    secondary_groups.extend(tier_groups[1:])
+                elif shareholding_groups:
+                    primary_groups.append(shareholding_groups[0])
+                    secondary_groups.extend(shareholding_groups[1:])
+                if flow_groups:
+                    primary_groups.append(flow_groups[0])
+                    secondary_groups.extend(flow_groups[1:])
+                if tier_groups and shareholding_groups:
+                    secondary_groups.extend(shareholding_groups)
+
+                self._add_research_visuals(
+                    detail_visuals_layout,
+                    (*primary_groups, *secondary_groups),
+                    "目前沒有同日、同來源且已知單位的籌碼數值可繪圖；原表仍可查。",
+                )
+            _populate_flow_tab(detail_tabs.currentIndex())
+
+        detail_tabs.currentChanged.connect(
+            lambda idx: _populate_flow_tab(idx) if flow_detail_state["visuals_done"] else None
+        )
 
         scroll = self.findChild(QScrollArea, "stockResearchScroll_flows")
         def open_details() -> None:
@@ -6741,7 +6811,12 @@ class StockResearchReportView(QWidget):
         details_toggle.setText("展開詳細圖表與原表")
         details_toggle.setAccessibleName("展開法人、信用、集保、分點與事件詳細資料")
         details_toggle.setCheckable(True)
-        details_toggle.toggled.connect(detail_panel.setVisible)
+        def _on_flow_details_toggled(checked: bool) -> None:
+            if checked:
+                _ensure_flow_details_populated()
+            detail_panel.setVisible(checked)
+
+        details_toggle.toggled.connect(_on_flow_details_toggled)
         self._flow_details_toggle = details_toggle
         layout.addWidget(details_toggle)
         detail_panel.hide()
@@ -6750,6 +6825,7 @@ class StockResearchReportView(QWidget):
         if self._pending_flow_detail_tab:
             pending_tab = self._pending_flow_detail_tab
             self._pending_flow_detail_tab = None
+            _ensure_flow_details_populated()
             self._select_flow_detail_tab(pending_tab)
 
     def _add_flow_facet(
@@ -7993,7 +8069,7 @@ class StockResearchReportView(QWidget):
         frame.setObjectName("stockSectionHeading")
         frame.setStyleSheet(
             f"QFrame#stockSectionHeading {{ background: {MIDNIGHT_ANALYST.surface_2}; border: 1px solid {MIDNIGHT_ANALYST.border}; "
-            f"border-left: 4px solid {MIDNIGHT_ANALYST.accent}; border-radius: {MIDNIGHT_ANALYST.radius_panel}px; }}"
+            f"border-radius: {MIDNIGHT_ANALYST.radius_panel}px; }}"
         )
         layout = QHBoxLayout(frame)
         layout.setContentsMargins(10, 7, 10, 7)
@@ -8107,9 +8183,20 @@ class StockResearchReportView(QWidget):
         table.verticalHeader().setMinimumSectionSize(28)
         table.setAccessibleDescription("可使用鍵盤方向鍵選取；完整欄位文字可由 tooltip 讀取。")
         if not compact_columns and not balanced_columns:
-            # 欄寬採樣只影響初始排版，完整資料仍可捲動、調欄寬或用提示讀取。
-            table.horizontalHeader().setResizeContentsPrecision(32)
-            table.resizeColumnsToContents()
+            # 以表頭與前 32 列字型寬度估算初始欄寬，避免全表 resizeColumnsToContents 觸發數萬次 model.data()
+            header = table.horizontalHeader()
+            header.setStretchLastSection(False)
+            fm = table.fontMetrics()
+            sample_rows = rows[:32]
+            for col_idx, col_name in enumerate(columns):
+                max_px = fm.horizontalAdvance(str(col_name)) + 26
+                for r in sample_rows:
+                    if col_idx < len(r):
+                        cell_px = fm.horizontalAdvance(str(r[col_idx])[:60]) + 22
+                        if cell_px > max_px:
+                            max_px = cell_px
+                header.setSectionResizeMode(col_idx, QHeaderView.Interactive)
+                header.resizeSection(col_idx, max(68, min(max_px, 340)))
         if compact_columns:
             header = table.horizontalHeader()
             for column in range(len(columns)):

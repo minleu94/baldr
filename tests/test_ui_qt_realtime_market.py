@@ -673,3 +673,141 @@ def test_order_book_stylesheet_targets_realtime_order_book_and_fits_five_rows() 
     finally:
         panel.close()
         app.processEvents()
+
+
+def test_realtime_view_timer_adapts_for_intraday_after_hours_offline_and_minimize() -> None:
+    from datetime import datetime
+    from decimal import Decimal
+    import time as _time
+    from zoneinfo import ZoneInfo
+    from app_module.realtime_market import LiveQuote, MarketSnapshot
+    from ui_qt.views.realtime_market_view import RealtimeMarketView
+
+    app = QApplication.instance() or QApplication([])
+    today = datetime.now(ZoneInfo("Asia/Taipei")).date().isoformat()
+    now_dt = datetime.now(ZoneInfo("Asia/Taipei"))
+
+    class _FakeService:
+        def __init__(self) -> None:
+            self._snap = MarketSnapshot(
+                status="disconnected",
+                message="offline",
+                quotes={},
+                focus="",
+                candles=(),
+                candle_revision=0,
+            )
+
+        def snapshot(self) -> MarketSnapshot:
+            return self._snap
+
+        def set_symbols(self, symbols, focus="") -> None:
+            pass
+
+        def retry(self) -> None:
+            pass
+
+        def close(self) -> None:
+            pass
+
+    class _FakeIndexService:
+        def start(self) -> None:
+            pass
+
+        def pause(self) -> None:
+            pass
+
+        def refresh(self) -> None:
+            pass
+
+        def close(self) -> None:
+            pass
+
+        def snapshot(self):
+            from app_module.market_index_reference import IndexReferenceSnapshot
+            return IndexReferenceSnapshot(status="idle", message="", quotes=())
+
+    svc = _FakeService()
+    view = RealtimeMarketView(None, market_service=svc, index_service=_FakeIndexService())
+    try:
+        view.show()
+        view.show_watchlist()
+        app.processEvents()
+
+        # 1) 離線狀態 -> 降頻至 1000ms
+        view._update()
+        assert view.timer.interval() == 1000
+
+        # 2) 盤中即時串流 -> 切回 125ms
+        svc._snap = MarketSnapshot(
+            status="connected",
+            message="ok",
+            quotes={
+                "2330": LiveQuote(
+                    symbol="2330",
+                    name="台積電",
+                    last_price=Decimal("1000"),
+                    change=Decimal("15"),
+                    change_percent=Decimal("1.5"),
+                    volume=10000,
+                    bids=(),
+                    asks=(),
+                    last_trade=None,
+                    market_date=today,
+                    source_timestamp=None,
+                    received_at=now_dt,
+                    received_monotonic=_time.monotonic(),
+                    source="stream",
+                    is_close=False,
+                    is_trial=False,
+                )
+            },
+            focus="2330",
+            candles=(),
+            candle_revision=0,
+        )
+        view._update()
+        assert view.timer.interval() == 125
+
+        # 3) 盤後已收盤 -> 降頻至 1000ms
+        svc._snap = MarketSnapshot(
+            status="connected",
+            message="closed",
+            quotes={
+                "2330": LiveQuote(
+                    symbol="2330",
+                    name="台積電",
+                    last_price=Decimal("1000"),
+                    change=Decimal("15"),
+                    change_percent=Decimal("1.5"),
+                    volume=10000,
+                    bids=(),
+                    asks=(),
+                    last_trade=None,
+                    market_date=today,
+                    source_timestamp=None,
+                    received_at=now_dt,
+                    received_monotonic=_time.monotonic(),
+                    source="stream",
+                    is_close=True,
+                    is_trial=False,
+                )
+            },
+            focus="2330",
+            candles=(),
+            candle_revision=0,
+        )
+        view._update()
+        assert view.timer.interval() == 1000
+
+        # 4) 最小化 -> 停止 timer；恢復 -> 重啟 timer
+        assert view.timer.isActive()
+        view._handle_minimize_state(True)
+        assert not view.timer.isActive()
+        view._handle_minimize_state(False)
+        assert view.timer.isActive()
+    finally:
+        view.shutdown()
+        view.close()
+        view.deleteLater()
+        app.processEvents()

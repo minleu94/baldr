@@ -1111,7 +1111,7 @@ class UnifiedDecisionWorkbenchView(QWidget):
             f"QLabel#adviceSelectionCard {{ background: {MIDNIGHT_ANALYST.surface_2}; "
             f"color: {MIDNIGHT_ANALYST.text_primary}; "
             f"border: 1px solid {MIDNIGHT_ANALYST.border}; "
-            f"border-left: 4px solid {MIDNIGHT_ANALYST.accent}; "
+            ""
             f"border-radius: {MIDNIGHT_ANALYST.radius_panel}px; padding: 10px; }}"
         )
         self.advice_selection_card.setTextFormat(Qt.PlainText)
@@ -4139,7 +4139,6 @@ class UnifiedDecisionWorkbenchView(QWidget):
         panel.setStyleSheet(
             f"QFrame#homeDataReadiness {{ background: {MIDNIGHT_ANALYST.surface_2}; "
             f"border: 1px solid {MIDNIGHT_ANALYST.border}; "
-            f"border-left: 5px solid {MIDNIGHT_ANALYST.status_info}; "
             f"border-radius: {MIDNIGHT_ANALYST.radius_panel}px; }}"
         )
         layout = QVBoxLayout(panel)
@@ -4289,7 +4288,6 @@ class UnifiedDecisionWorkbenchView(QWidget):
         panel.setStyleSheet(
             f"#todayActionCenter {{ background: {MIDNIGHT_ANALYST.surface_1}; "
             f"border: 1px solid {MIDNIGHT_ANALYST.border}; "
-            f"border-left: 4px solid {MIDNIGHT_ANALYST.accent}; "
             f"border-radius: {MIDNIGHT_ANALYST.radius_panel}px; }}"
         )
         layout = QVBoxLayout(panel)
@@ -4310,8 +4308,9 @@ class UnifiedDecisionWorkbenchView(QWidget):
         title_font.setBold(True)
         self.today_action_title.setFont(title_font)
         self.today_action_title.setStyleSheet(
-            f"background: {MIDNIGHT_ANALYST.surface_2}; color: {MIDNIGHT_ANALYST.accent}; "
-            f"border: 1px solid {MIDNIGHT_ANALYST.border}; border-radius: 5px; padding: 3px 8px;"
+            f"background: {MIDNIGHT_ANALYST.surface_2}; color: {MIDNIGHT_ANALYST.text_secondary}; "
+            f"border: 1px solid {MIDNIGHT_ANALYST.border_subtle}; border-radius: 5px; "
+            "padding: 2px 8px; font-size: 9pt; font-weight: 600;"
         )
         self.today_action_hint_label = QLabel("")
         self.today_action_hint_label.setWordWrap(True)
@@ -5248,7 +5247,7 @@ class UnifiedDecisionWorkbenchView(QWidget):
         right_layout.addLayout(hero_header)
 
         self.home_hero_regime_summary_label = QLabel(
-            "尚未載入市場結論；空白不代表無風險（此摘要非交易建議）。"
+            "尚未載入今日總覽快照；請按「唯讀重新整理」或前往「資料與更新」檢查（空白不代表無風險，此摘要非交易建議）。"
         )
         self.home_hero_regime_summary_label.setObjectName("homeHeroRegimeSummary")
         self.home_hero_regime_summary_label.setWordWrap(True)
@@ -5256,6 +5255,34 @@ class UnifiedDecisionWorkbenchView(QWidget):
             f"color: {MIDNIGHT_ANALYST.text_primary}; font-size: 10.5pt; font-weight: 600; border: none;"
         )
         right_layout.addWidget(self.home_hero_regime_summary_label)
+
+        # 空快照時的單一收斂引導列（提供唯讀刷新與資料狀態入口，保留不同來源的未知／風險提示）
+        self.home_empty_readiness_actions = QFrame()
+        self.home_empty_readiness_actions.setObjectName("homeEmptyReadinessActions")
+        self.home_empty_readiness_actions.setStyleSheet(
+            f"QFrame#homeEmptyReadinessActions {{ background: {MIDNIGHT_ANALYST.surface_2}; "
+            f"border: 1px solid {MIDNIGHT_ANALYST.border}; border-radius: 6px; }}"
+        )
+        empty_act_l = QHBoxLayout(self.home_empty_readiness_actions)
+        empty_act_l.setContentsMargins(10, 6, 10, 6)
+        empty_act_l.setSpacing(8)
+        empty_act_hint = QLabel(
+            "各域目前為未知或尚未載入；空白不代表無風險或過期。",
+            self.home_empty_readiness_actions,
+        )
+        empty_act_hint.setStyleSheet(f"color: {MIDNIGHT_ANALYST.text_secondary}; font-size: 9pt; border: none;")
+        empty_act_l.addWidget(empty_act_hint, 1)
+        self.home_empty_refresh_btn = QPushButton("唯讀重新整理", self.home_empty_readiness_actions)
+        self.home_empty_refresh_btn.setObjectName("homeEmptyReadinessRefreshBtn")
+        self.home_empty_refresh_btn.setProperty("variant", "primary")
+        self.home_empty_refresh_btn.clicked.connect(self.refresh_dashboard)
+        empty_act_l.addWidget(self.home_empty_refresh_btn)
+        self.home_empty_data_btn = QPushButton("檢查資料狀態 →", self.home_empty_readiness_actions)
+        self.home_empty_data_btn.setObjectName("homeEmptyReadinessDataBtn")
+        self.home_empty_data_btn.setProperty("variant", "secondary")
+        self.home_empty_data_btn.clicked.connect(lambda: self.navigate_to_drilldown_target("update"))
+        empty_act_l.addWidget(self.home_empty_data_btn)
+        right_layout.addWidget(self.home_empty_readiness_actions)
 
         visual_row = QFrame()
         visual_row.setObjectName("homeMarketVisualRow")
@@ -5534,8 +5561,8 @@ class UnifiedDecisionWorkbenchView(QWidget):
             f"border: 1px solid {MIDNIGHT_ANALYST.border}; border-radius: {MIDNIGHT_ANALYST.radius_panel}px; }}"
         )
         watch_layout = QVBoxLayout(watch_card)
-        watch_layout.setContentsMargins(10, 7, 10, 7)
-        watch_layout.setSpacing(4)
+        watch_layout.setContentsMargins(12, 10, 12, 10)
+        watch_layout.setSpacing(6)
         w_head = QBoxLayout(QBoxLayout.LeftToRight)
         watch_identity = QHBoxLayout()
         w_title = QLabel("今日研究候選焦點")
@@ -5587,8 +5614,8 @@ class UnifiedDecisionWorkbenchView(QWidget):
             f"border: 1px solid {MIDNIGHT_ANALYST.border}; border-radius: {MIDNIGHT_ANALYST.radius_panel}px; }}"
         )
         theme_layout = QVBoxLayout(theme_card)
-        theme_layout.setContentsMargins(10, 7, 10, 7)
-        theme_layout.setSpacing(4)
+        theme_layout.setContentsMargins(12, 10, 12, 10)
+        theme_layout.setSpacing(6)
         t_head = QBoxLayout(QBoxLayout.LeftToRight)
         theme_identity = QHBoxLayout()
         t_title = QLabel("產業輪動與題材強弱")
@@ -5628,8 +5655,8 @@ class UnifiedDecisionWorkbenchView(QWidget):
             f"border: 1px solid {MIDNIGHT_ANALYST.border}; border-radius: {MIDNIGHT_ANALYST.radius_panel}px; }}"
         )
         sec_layout = QVBoxLayout(sec_card)
-        sec_layout.setContentsMargins(10, 7, 10, 7)
-        sec_layout.setSpacing(5)
+        sec_layout.setContentsMargins(12, 10, 12, 10)
+        sec_layout.setSpacing(6)
         sec_title = QLabel("提醒重點與工作區捷徑")
         sec_title.setStyleSheet(
             f"color: {MIDNIGHT_ANALYST.text_primary}; font-size: 10.5pt; font-weight: 800; border: none;"
@@ -5654,8 +5681,9 @@ class UnifiedDecisionWorkbenchView(QWidget):
 
         tile_style = (
             f"QPushButton {{ text-align: left; padding: 6px 10px; "
-            f"background: {MIDNIGHT_ANALYST.surface_1}; color: {MIDNIGHT_ANALYST.text_primary}; "
-            f"border: 1px solid {MIDNIGHT_ANALYST.border}; border-radius: 5px; font-size: 9pt; font-weight: 700; }}"
+            f"background: transparent; color: {MIDNIGHT_ANALYST.text_primary}; "
+            f"border: 1px solid {MIDNIGHT_ANALYST.border_subtle}; border-radius: 5px; "
+            "font-size: 9pt; font-weight: 500; }"
             f"QPushButton:hover {{ border-color: {MIDNIGHT_ANALYST.accent}; background: {MIDNIGHT_ANALYST.surface_3}; }}"
             f"QPushButton:disabled {{ color: {MIDNIGHT_ANALYST.text_muted}; }}"
         )
@@ -6025,8 +6053,10 @@ class UnifiedDecisionWorkbenchView(QWidget):
             self._set_home_avail_row(self.home_avail_stock_row, "個股資料：未知 ？", "unknown")
             self._set_home_status_pill(self.home_hero_date_pill, "尚未載入", "unknown")
             self.home_hero_regime_summary_label.setText(
-                "尚未載入市場結論；空白不代表無風險（此摘要非交易建議）。"
+                "尚未載入今日總覽快照；請按「唯讀重新整理」或前往「資料與更新」檢查（空白不代表無風險，此摘要非交易建議）。"
             )
+            if hasattr(self, "home_empty_readiness_actions"):
+                self.home_empty_readiness_actions.show()
             self.home_market_visual_row.hide()
             self._render_home_breadth_visuals(None)
             self.home_kpi_index_value.setText("未知")
@@ -6054,6 +6084,8 @@ class UnifiedDecisionWorkbenchView(QWidget):
             self._sync_home_visual_orientation()
             return
 
+        if hasattr(self, "home_empty_readiness_actions"):
+            self.home_empty_readiness_actions.hide()
         ref_date = dashboard.evaluation_date or dashboard.as_of_date
         snap_date = dashboard.snapshot_date
         snap_dev = self._format_date_deviation_tag(snap_date, ref_date)
@@ -8078,7 +8110,7 @@ class UnifiedDecisionWorkbenchView(QWidget):
         self.advice_selection_card.setStyleSheet(
             f"QLabel#adviceSelectionCard {{ background: {MIDNIGHT_ANALYST.surface_2}; "
             f"color: {MIDNIGHT_ANALYST.text_primary}; border: 1px solid "
-            f"{MIDNIGHT_ANALYST.border}; border-left: 4px solid {tone_color}; "
+            f"{MIDNIGHT_ANALYST.border}; "
             f"border-radius: {MIDNIGHT_ANALYST.radius_panel}px; padding: 8px; }}"
         )
         confidence_label = (
@@ -8598,7 +8630,8 @@ class UnifiedDecisionWorkbenchView(QWidget):
             QDialogButtonBox.Ok | QDialogButtonBox.Cancel,
             parent=dialog,
         )
-        buttons.button(QDialogButtonBox.Ok).setText("保存並讀回核對")
+        from ui_qt.utils.date_format import localize_button_box
+        localize_button_box(buttons, ok_text="保存並讀回核對")
         buttons.accepted.connect(dialog.accept)
         buttons.rejected.connect(dialog.reject)
         layout.addWidget(buttons)

@@ -1,6 +1,7 @@
 from datetime import date
 from decimal import Decimal
 
+from ui_qt.theme import MIDNIGHT_ANALYST
 from ui_qt.views.recommendation.presenter import (
     format_profile_filter_value,
     format_profile_weight,
@@ -63,8 +64,25 @@ def test_recommendation_reason_presenter_preserves_highlights_and_trace() -> Non
     assert "觸發來源" in html
     assert "技術指標" in html
     assert "圖形訊號" in html
-    assert "#2563eb" in html
-    assert "#16a34a" in html
+    assert MIDNIGHT_ANALYST.accent in html
+    assert MIDNIGHT_ANALYST.market_up in html
+    assert "#16a34a" not in html
+    assert "#2563eb" not in html
+
+
+def test_recommendation_reason_presenter_escapes_html_and_uses_taiwan_direction_colors() -> None:
+    html = format_recommendation_reason(
+        "RSI < 30 & 成交量 > 1.5倍、MACD死叉、空頭排列",
+        technical_descriptions=TECHNICAL_DESCRIPTIONS,
+        pattern_descriptions=PATTERN_DESCRIPTIONS,
+    )
+
+    assert "&lt; 30 &amp;" in html
+    assert "&gt; 1.5倍" in html
+    assert f'color: {MIDNIGHT_ANALYST.accent};">RSI</b>' in html
+    assert f'color: {MIDNIGHT_ANALYST.market_down};">死叉</span>' in html
+    assert f'color: {MIDNIGHT_ANALYST.market_down};">空頭</span>' in html
+    assert "color: #666" not in html
 
 
 def test_recommendation_reason_presenter_handles_empty_and_single_reason() -> None:
@@ -147,7 +165,8 @@ def test_why_not_presenter_preserves_score_filter_and_regime_gaps() -> None:
     assert "漲幅篩選" in html
     assert "市場狀態匹配" in html
     assert "總分偏低" in html
-    assert "#dc2626" in html
+    assert MIDNIGHT_ANALYST.danger in html
+    assert "#dc2626" not in html
 
 
 def test_why_not_presenter_has_explicit_all_conditions_passed_path() -> None:

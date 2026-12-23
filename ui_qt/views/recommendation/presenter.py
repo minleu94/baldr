@@ -3,12 +3,14 @@
 from __future__ import annotations
 
 import html
+import re
 from datetime import date
 from decimal import Decimal, InvalidOperation
 from typing import Mapping, Optional, Sequence
 from typing import Any
 
 from ui_qt.status_vocabulary import status_label
+from ui_qt.theme import MIDNIGHT_ANALYST
 
 
 def format_regime_names(regimes: Sequence[Optional[str]]) -> str:
@@ -182,12 +184,12 @@ def format_recommendation_reason(
         }
         for name in name_map.get(key, []):
             technical_keywords[name] = {
-                'display': f'<b style="color: #2563eb;">{name}</b>',
+                'display': f'<b style="color: {MIDNIGHT_ANALYST.accent};">{html.escape(name)}</b>',
                 'category': desc.get('category', ''),
                 'tags': desc.get('tags', [])
             }
 
-    # 從集中資料結構建立關鍵詞映射（圖形模式）
+    # 從集中資料結構建立關鍵詞映射（圖形模式；台股偏多紅、偏空綠、整理琥珀）
     pattern_keywords = {}
     for key, desc in pattern_descriptions.items():
         # 建立名稱映射
@@ -207,59 +209,67 @@ def format_recommendation_reason(
         }
         for name in name_map.get(key, []):
             category = desc.get('category', '')
-            if category == 'Reversal':
-                icon = ''
-                color = '#16a34a'
-            elif category == 'Continuation':
-                icon = ''
-                color = '#16a34a'
+            if category in ('Reversal', 'Continuation'):
+                color = MIDNIGHT_ANALYST.market_up
             elif category == 'Consolidation':
-                icon = ''
-                color = '#7c3aed'
+                color = MIDNIGHT_ANALYST.warning
             else:  # Bearish
-                icon = ''
-                color = '#dc2626'
+                color = MIDNIGHT_ANALYST.market_down
 
             pattern_keywords[name] = {
-                'display': f'<b style="color: {color};">{name}</b>',
+                'display': f'<b style="color: {color};">{html.escape(name)}</b>',
                 'category': category,
                 'tags': desc.get('tags', [])
             }
 
-    # 替換關鍵詞
-    formatted_text = reason_text
-    all_keywords = {**technical_keywords, **pattern_keywords}
-
-    # 按長度排序，先替換長關鍵詞
-    sorted_keywords = sorted(all_keywords.keys(), key=len, reverse=True)
-    for keyword in sorted_keywords:
-        if keyword in formatted_text:
-            formatted_text = formatted_text.replace(keyword, all_keywords[keyword]['display'])
-
-    # 其他標籤映射
+    # 其他標籤映射（台股市場方向紅漲綠跌；技術分類使用主題強調色）
     other_tags = {
-        '趨勢': '<b style="color: #2563eb;">趨勢</b>',
-        '動能': '<b style="color: #2563eb;">動能</b>',
-        '波動': '<b style="color: #2563eb;">波動</b>',
-        '反轉': '<b style="color: #16a34a;">反轉</b>',
-        '延續': '<b style="color: #16a34a;">延續</b>',
-        '盤整': '<b style="color: #16a34a;">盤整</b>',
-        '超買': '<span style="color: #dc2626;">超買</span>',
-        '超賣': '<span style="color: #16a34a;">超賣</span>',
-        '金叉': '<span style="color: #16a34a;">金叉</span>',
-        '死叉': '<span style="color: #dc2626;">死叉</span>',
-        '多頭': '<span style="color: #16a34a;">多頭</span>',
-        '空頭': '<span style="color: #dc2626;">空頭</span>',
-        '成交量': '<b style="color: #2563eb;">成交量</b>',
+        '趨勢': f'<b style="color: {MIDNIGHT_ANALYST.accent};">趨勢</b>',
+        '動能': f'<b style="color: {MIDNIGHT_ANALYST.accent};">動能</b>',
+        '波動': f'<b style="color: {MIDNIGHT_ANALYST.accent};">波動</b>',
+        '反轉': f'<b style="color: {MIDNIGHT_ANALYST.market_up};">反轉</b>',
+        '延續': f'<b style="color: {MIDNIGHT_ANALYST.market_up};">延續</b>',
+        '盤整': f'<b style="color: {MIDNIGHT_ANALYST.warning};">盤整</b>',
+        '超買': f'<span style="color: {MIDNIGHT_ANALYST.warning};">超買</span>',
+        '超賣': f'<span style="color: {MIDNIGHT_ANALYST.info};">超賣</span>',
+        '金叉': f'<span style="color: {MIDNIGHT_ANALYST.market_up};">金叉</span>',
+        '死叉': f'<span style="color: {MIDNIGHT_ANALYST.market_down};">死叉</span>',
+        '多頭': f'<span style="color: {MIDNIGHT_ANALYST.market_up};">多頭</span>',
+        '空頭': f'<span style="color: {MIDNIGHT_ANALYST.market_down};">空頭</span>',
+        '成交量': f'<b style="color: {MIDNIGHT_ANALYST.accent};">成交量</b>',
     }
 
-    for keyword, replacement in other_tags.items():
-        formatted_text = formatted_text.replace(keyword, replacement)
+    all_keywords = {**technical_keywords, **pattern_keywords}
+    highlight_map: dict[str, str] = {
+        **{k: v['display'] for k, v in all_keywords.items()},
+        **other_tags,
+    }
 
-    # 解析理由文字，提取觸發來源
-    # 如果理由文字包含 "、" 分隔符，則按分隔符拆分
-    if '、' in formatted_text:
-        parts = formatted_text.split('、')
+    # 單次正則掃描：先跳脫非關鍵字動態文字（含 <, >, &），避免標籤互相覆蓋或吞字
+    escaped_keys = sorted(highlight_map.keys(), key=len, reverse=True)
+    highlight_pattern = (
+        re.compile("|".join(re.escape(k) for k in escaped_keys))
+        if escaped_keys
+        else None
+    )
+
+    def _highlight_segment(raw_segment: str) -> str:
+        if highlight_pattern is None:
+            return html.escape(raw_segment)
+        chunks: list[str] = []
+        last_pos = 0
+        for match in highlight_pattern.finditer(raw_segment):
+            if match.start() > last_pos:
+                chunks.append(html.escape(raw_segment[last_pos:match.start()]))
+            chunks.append(highlight_map[match.group(0)])
+            last_pos = match.end()
+        if last_pos < len(raw_segment):
+            chunks.append(html.escape(raw_segment[last_pos:]))
+        return "".join(chunks)
+
+    # 解析理由文字，提取觸發來源（以原始字串分段，再逐段跳脫與高亮）
+    if '、' in reason_text:
+        parts = reason_text.split('、')
         formatted_parts = []
         triggered_indicators = []
         triggered_patterns = []
@@ -271,33 +281,38 @@ def format_recommendation_reason(
                 clean_part = part.replace('+', '').replace('-', '')
 
                 # 檢查是否包含技術指標
-                for keyword, info in technical_keywords.items():
-                    if keyword in clean_part:
-                        if keyword not in triggered_indicators:
-                            triggered_indicators.append(keyword)
+                for keyword in technical_keywords:
+                    if keyword in clean_part and keyword not in triggered_indicators:
+                        triggered_indicators.append(keyword)
 
                 # 檢查是否包含圖形模式
-                for keyword, info in pattern_keywords.items():
-                    if keyword in clean_part:
-                        if keyword not in triggered_patterns:
-                            triggered_patterns.append(keyword)
+                for keyword in pattern_keywords:
+                    if keyword in clean_part and keyword not in triggered_patterns:
+                        triggered_patterns.append(keyword)
 
-                formatted_parts.append(f"• {clean_part}")
+                formatted_parts.append(f"• {_highlight_segment(clean_part)}")
 
         # 組合為 HTML 格式
-        html_text = "<div style='line-height: 1.6;'>"
+        html_text = f"<div style='line-height: 1.6; color: {MIDNIGHT_ANALYST.text_primary};'>"
         html_text += "<p style='margin: 5px 0;'><b>表格摘要：</b></p>"
 
         # 顯示觸發來源（可反推線索）
         if triggered_indicators or triggered_patterns:
-            html_text += "<p style='margin: 5px 0; font-size: 0.9em; color: #666;'><b>觸發來源：</b>"
+            html_text += (
+                f"<p style='margin: 5px 0; font-size: 0.9em; color: {MIDNIGHT_ANALYST.text_secondary};'>"
+                "<b>觸發來源：</b>"
+            )
             if triggered_indicators:
-                indicators_display = '、'.join([all_keywords[k]['display'] for k in triggered_indicators if k in all_keywords])
+                indicators_display = '、'.join(
+                    all_keywords[k]['display'] for k in triggered_indicators if k in all_keywords
+                )
                 html_text += f"技術指標：{indicators_display}"
             if triggered_patterns:
                 if triggered_indicators:
                     html_text += " | "
-                patterns_display = '、'.join([all_keywords[k]['display'] for k in triggered_patterns if k in all_keywords])
+                patterns_display = '、'.join(
+                    all_keywords[k]['display'] for k in triggered_patterns if k in all_keywords
+                )
                 html_text += f"圖形訊號：{patterns_display}"
             html_text += "</p>"
 
@@ -308,8 +323,9 @@ def format_recommendation_reason(
         html_text += "</div>"
         return html_text
     else:
-        # 單一理由，直接格式化
-        html_text = "<div style='line-height: 1.6;'>"
+        # 單一理由，直接安全跳脫與格式化
+        formatted_text = _highlight_segment(reason_text)
+        html_text = f"<div style='line-height: 1.6; color: {MIDNIGHT_ANALYST.text_primary};'>"
         html_text += f"<p style='margin: 5px 0;'><b>表格摘要：</b>{formatted_text}</p>"
         html_text += "</div>"
         return html_text
@@ -574,15 +590,15 @@ def generate_explain_panel(recommendation: Any) -> str:
     volume_score = recommendation.volume_score
     total_number = _decimal_value(total_score)
     score_color = (
-        '#16a34a' if total_number is not None and total_number >= 60
-        else '#f59e0b' if total_number is not None and total_number >= 50
-        else '#dc2626' if total_number is not None
-        else '#6b7280'
+        MIDNIGHT_ANALYST.status_success if total_number is not None and total_number >= 60
+        else MIDNIGHT_ANALYST.warning if total_number is not None and total_number >= 50
+        else MIDNIGHT_ANALYST.danger if total_number is not None
+        else MIDNIGHT_ANALYST.text_muted
     )
     html_text += f"""
-    <tr style='background-color: #2d2d2d;'>
-        <td style='padding: 5px; border: 1px solid #444;'><b>總分</b></td>
-        <td style='padding: 5px; border: 1px solid #444; text-align: right;'>
+    <tr style='background-color: {MIDNIGHT_ANALYST.surface_2}; color: {MIDNIGHT_ANALYST.text_primary};'>
+        <td style='padding: 5px; border: 1px solid {MIDNIGHT_ANALYST.border};'><b>總分</b></td>
+        <td style='padding: 5px; border: 1px solid {MIDNIGHT_ANALYST.border}; text-align: right;'>
             <span style='color: {score_color}; font-weight: bold; font-size: 1.1em;'>{_score_text(total_score)}</span>
         </td>
     </tr>
@@ -592,15 +608,15 @@ def generate_explain_panel(recommendation: Any) -> str:
     # 指標分數
     indicator_number = _decimal_value(indicator_score)
     indicator_color = (
-        '#16a34a' if indicator_number is not None and indicator_number >= 60
-        else '#f59e0b' if indicator_number is not None and indicator_number >= 50
-        else '#dc2626' if indicator_number is not None
-        else '#6b7280'
+        MIDNIGHT_ANALYST.status_success if indicator_number is not None and indicator_number >= 60
+        else MIDNIGHT_ANALYST.warning if indicator_number is not None and indicator_number >= 50
+        else MIDNIGHT_ANALYST.danger if indicator_number is not None
+        else MIDNIGHT_ANALYST.text_muted
     )
     html_text += f"""
-    <tr style='background-color: #1e1e1e;'>
-        <td style='padding: 5px; border: 1px solid #444;'>技術指標分數</td>
-        <td style='padding: 5px; border: 1px solid #444; text-align: right;'>
+    <tr style='background-color: {MIDNIGHT_ANALYST.surface_1}; color: {MIDNIGHT_ANALYST.text_primary};'>
+        <td style='padding: 5px; border: 1px solid {MIDNIGHT_ANALYST.border};'>技術指標分數</td>
+        <td style='padding: 5px; border: 1px solid {MIDNIGHT_ANALYST.border}; text-align: right;'>
             <span style='color: {indicator_color};'>{_score_text(indicator_score)}</span>
         </td>
     </tr>
@@ -609,15 +625,15 @@ def generate_explain_panel(recommendation: Any) -> str:
     # 圖形分數
     pattern_number = _decimal_value(pattern_score)
     pattern_color = (
-        '#16a34a' if pattern_number is not None and pattern_number >= 60
-        else '#f59e0b' if pattern_number is not None and pattern_number >= 50
-        else '#dc2626' if pattern_number is not None
-        else '#6b7280'
+        MIDNIGHT_ANALYST.status_success if pattern_number is not None and pattern_number >= 60
+        else MIDNIGHT_ANALYST.warning if pattern_number is not None and pattern_number >= 50
+        else MIDNIGHT_ANALYST.danger if pattern_number is not None
+        else MIDNIGHT_ANALYST.text_muted
     )
     html_text += f"""
-    <tr style='background-color: #1e1e1e;'>
-        <td style='padding: 5px; border: 1px solid #444;'>圖形模式分數</td>
-        <td style='padding: 5px; border: 1px solid #444; text-align: right;'>
+    <tr style='background-color: {MIDNIGHT_ANALYST.surface_1}; color: {MIDNIGHT_ANALYST.text_primary};'>
+        <td style='padding: 5px; border: 1px solid {MIDNIGHT_ANALYST.border};'>圖形模式分數</td>
+        <td style='padding: 5px; border: 1px solid {MIDNIGHT_ANALYST.border}; text-align: right;'>
             <span style='color: {pattern_color};'>{_score_text(pattern_score)}</span>
         </td>
     </tr>
@@ -626,15 +642,15 @@ def generate_explain_panel(recommendation: Any) -> str:
     # 成交量分數
     volume_number = _decimal_value(volume_score)
     volume_color = (
-        '#16a34a' if volume_number is not None and volume_number >= 60
-        else '#f59e0b' if volume_number is not None and volume_number >= 50
-        else '#dc2626' if volume_number is not None
-        else '#6b7280'
+        MIDNIGHT_ANALYST.status_success if volume_number is not None and volume_number >= 60
+        else MIDNIGHT_ANALYST.warning if volume_number is not None and volume_number >= 50
+        else MIDNIGHT_ANALYST.danger if volume_number is not None
+        else MIDNIGHT_ANALYST.text_muted
     )
     html_text += f"""
-    <tr style='background-color: #1e1e1e;'>
-        <td style='padding: 5px; border: 1px solid #444;'>成交量分數</td>
-        <td style='padding: 5px; border: 1px solid #444; text-align: right;'>
+    <tr style='background-color: {MIDNIGHT_ANALYST.surface_1}; color: {MIDNIGHT_ANALYST.text_primary};'>
+        <td style='padding: 5px; border: 1px solid {MIDNIGHT_ANALYST.border};'>成交量分數</td>
+        <td style='padding: 5px; border: 1px solid {MIDNIGHT_ANALYST.border}; text-align: right;'>
             <span style='color: {volume_color};'>{_score_text(volume_score)}</span>
         </td>
     </tr>
@@ -795,7 +811,10 @@ def generate_explain_panel(recommendation: Any) -> str:
             risk_points.append("風險評估資料不足，無法判定目前風險")
 
     for risk in risk_points:
-        html_text += f"<li style='margin: 3px 0; color: #e0e0e0;'>{risk}</li>"
+        html_text += (
+            f"<li style='margin: 3px 0; color: {MIDNIGHT_ANALYST.text_primary};'>"
+            f"{html.escape(risk)}</li>"
+        )
 
     html_text += "</ul>"
     html_text += "</div>"
@@ -922,30 +941,42 @@ def generate_why_not(recommendation: Any, config: dict[str, Any]) -> str:
             and maximum_change is not None
         )
         if has_complete_evidence:
-            return "<div style='line-height: 1.6;'><p style='color: #16a34a;'><b>已提供資料未顯示明確排名疑慮；仍須依其他風險限制判讀</b></p></div>"
-        return "<div style='line-height: 1.6;'><p style='color: #6b7280;'><b>分數或篩選資料不足，無法判定排名疑慮</b></p></div>"
+            return (
+                f"<div style='line-height: 1.6;'><p style='color: {MIDNIGHT_ANALYST.status_success};'>"
+                "<b>已提供資料未顯示明確排名疑慮；仍須依其他風險限制判讀</b></p></div>"
+            )
+        return (
+            f"<div style='line-height: 1.6;'><p style='color: {MIDNIGHT_ANALYST.text_muted};'>"
+            "<b>分數或篩選資料不足，無法判定排名疑慮</b></p></div>"
+        )
 
-    html_text = "<div style='line-height: 1.6;'>"
+    html_text = f"<div style='line-height: 1.6; color: {MIDNIGHT_ANALYST.text_primary};'>"
     html_text += "<p style='margin: 5px 0;'><b>可能影響排名的因素：</b></p>"
     html_text += "<ul style='margin: 5px 0; padding-left: 20px;'>"
 
     for item in why_not_items:
         severity_color = {
-            'high': '#dc2626',
-            'medium': '#f59e0b',
-            'low': '#6b7280'
-        }.get(item['severity'], '#6b7280')
+            'high': MIDNIGHT_ANALYST.danger,
+            'medium': MIDNIGHT_ANALYST.warning,
+            'low': MIDNIGHT_ANALYST.text_secondary,
+        }.get(item['severity'], MIDNIGHT_ANALYST.text_secondary)
 
-        html_text += f"<li style='margin: 5px 0;'>"
-        html_text += f"<span style='color: {severity_color}; font-weight: bold;'>{item['item']}</span><br/>"
-        html_text += f"&nbsp;&nbsp;目前：{item['current']}"
+        html_text += "<li style='margin: 5px 0;'>"
+        html_text += (
+            f"<span style='color: {severity_color}; font-weight: bold;'>"
+            f"{html.escape(str(item['item']))}</span><br/>"
+        )
+        html_text += f"&nbsp;&nbsp;目前：{html.escape(str(item['current']))}"
         if 'ideal' in item:
-            html_text += f"，理想：{item['ideal']}"
+            html_text += f"，理想：{html.escape(str(item['ideal']))}"
         elif 'required' in item:
-            html_text += f"，需要：{item['required']}"
-        html_text += f"，差距：{item['gap']}<br/>"
+            html_text += f"，需要：{html.escape(str(item['required']))}"
+        html_text += f"，差距：{html.escape(str(item['gap']))}<br/>"
         if 'hint' in item:
-            html_text += f"&nbsp;&nbsp;<span style='color: #6b7280; font-size: 0.9em;'>{item['hint']}</span>"
+            html_text += (
+                f"&nbsp;&nbsp;<span style='color: {MIDNIGHT_ANALYST.text_secondary}; font-size: 0.9em;'>"
+                f"{html.escape(str(item['hint']))}</span>"
+            )
         html_text += "</li>"
 
     html_text += "</ul>"

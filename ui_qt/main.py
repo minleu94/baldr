@@ -239,6 +239,8 @@ def apply_app_theme(app: QApplication) -> None:
     if preferred_family:
         font = QFont(preferred_family, app.font().pointSize())
         app.setFont(font)
+    from ui_qt.theme.qss import build_dark_palette
+    app.setPalette(build_dark_palette())
     app.setStyleSheet(build_global_stylesheet())
 
 
@@ -2253,6 +2255,9 @@ class MainWindow(QMainWindow):
         if workspace_stack is None:
             return False
         key = resolve_workspace_key(key_or_label)
+        ensure_lazy = getattr(self, "_ensure_lazy_workspace", None)
+        if callable(ensure_lazy):
+            ensure_lazy(key)
         widget = workspace_widgets.get(key)
         if widget is None:
             return False
@@ -2822,35 +2827,49 @@ class MainWindow(QMainWindow):
                 workbench_view.setWordWrap(True)
                 self.workbench_view = workbench_view
 
-            # 策略回測標籤（先創建，因為推薦分析需要引用它）
-            print("[MainWindow] 創建策略回測視圖...")
-            _startup_step("正在建立回測工作區")
-            backtest = BacktestView(
-                backtest_service=self.backtest_service,
-                config=self.config,
-                watchlist_service=self.watchlist_service,
-                strategy_version_service=self.strategy_version_service,
-                paper_checkpoint_account_service=self.paper_checkpoint_account_service,
-                paper_checkpoint_disabled_reason=self.paper_checkpoint_disabled_reason,
-                calendar_daily_acceptances=self.calendar_daily_acceptances,
-                calendar_daily_acceptance_error=self.calendar_daily_acceptance_error,
-                defer_initial_history_load=True,
-                parent=self,
-            )
-            self.backtest_view = backtest
-            self.backtest_product_layout = BacktestProductLayout(backtest)
-            self.backtest_product_layout.install()
-            backtest.resultPresented.connect(self.backtest_product_layout.refresh_assumptions)
-            backtest.comparisonRunRequested.connect(self._open_backtest_comparison_basket)
-            backtest.analysisResultRequested.connect(self._open_backtest_result_leaf)
-            backtest.returnToComparisonRequested.connect(
-                lambda: self.product_shell.activate_route("performance", preserve_view_state=True)
-            )
-            backtest.run_registry_compare_widget.openBacktestRequested.connect(
-                lambda: self.product_shell.activate_route("backtests")
-            )
-            self._configure_portfolio_scenario_registry(backtest)
-            print("[MainWindow] 策略回測視圖創建成功")
+            # 非首頁重型工作區延遲建構（均在 GUI thread 按需建立、訊號僅接一次）
+            self._lazy_workspace_factories: dict[str, Any] = {}
+            self._lazy_workspace_built: set[str] = set()
+            self._backtest_view_instance: Any = None
+            self._backtest_product_layout_instance: Any = None
+            self._portfolio_view_instance: Any = None
+            self._strategy_library_view_instance: Any = None
+            self._storage_overview_view_instance: Any = None
+
+            def _build_backtest_workspace() -> QWidget:
+                print("[MainWindow] 創建策略回測視圖（按需建構）...")
+                backtest = BacktestView(
+                    backtest_service=self.backtest_service,
+                    config=self.config,
+                    watchlist_service=self.watchlist_service,
+                    strategy_version_service=self.strategy_version_service,
+                    paper_checkpoint_account_service=self.paper_checkpoint_account_service,
+                    paper_checkpoint_disabled_reason=self.paper_checkpoint_disabled_reason,
+                    calendar_daily_acceptances=self.calendar_daily_acceptances,
+                    calendar_daily_acceptance_error=self.calendar_daily_acceptance_error,
+                    defer_initial_history_load=True,
+                    parent=self,
+                )
+                self._backtest_view_instance = backtest
+                self._backtest_product_layout_instance = BacktestProductLayout(backtest)
+                self._backtest_product_layout_instance.install()
+                backtest.resultPresented.connect(self._backtest_product_layout_instance.refresh_assumptions)
+                backtest.comparisonRunRequested.connect(self._open_backtest_comparison_basket)
+                backtest.analysisResultRequested.connect(self._open_backtest_result_leaf)
+                backtest.returnToComparisonRequested.connect(
+                    lambda: self.product_shell.activate_route("performance", preserve_view_state=True)
+                )
+                backtest.run_registry_compare_widget.openBacktestRequested.connect(
+                    lambda: self.product_shell.activate_route("backtests")
+                )
+                self._configure_portfolio_scenario_registry(backtest)
+                sanitize_button_texts(backtest)
+                print("[MainWindow] 策略回測視圖創建成功")
+                return backtest
+
+            self._lazy_workspace_factories["backtest"] = _build_backtest_workspace
+            backtest_placeholder = QWidget(self)
+            backtest_placeholder.setObjectName("lazyWorkspacePlaceholder_backtest")
 
             # 推薦分析標籤
             print("[MainWindow] 創建推薦分析視圖...")
@@ -2868,9 +2887,9 @@ class MainWindow(QMainWindow):
                 defer_initial_regime_load=True,
                 parent=self,
             )
-            # 連接一鍵送回測信號（Phase 3.3）
+            # 連接一鍵送回測信號（Phase 3.3；透過 lazy property 按需建立回測頁）
             recommendation.sendToBacktestRequested.connect(
-                lambda config: self._handle_send_to_backtest(backtest, config)
+                lambda config: self._handle_send_to_backtest(self.backtest_view, config)
             )
             if hasattr(recommendation, "stockResearchRequested"):
                 recommendation.stockResearchRequested.connect(
@@ -2909,7 +2928,7 @@ class MainWindow(QMainWindow):
                     if hasattr(watchlist, "sendToBacktestRequested"):
                         watchlist.sendToBacktestRequested.connect(
                             lambda config: self._handle_send_to_backtest(
-                                backtest, config
+                                self.backtest_view, config
                             )
                         )
                     self.watchlist_view = watchlist
@@ -2955,45 +2974,56 @@ class MainWindow(QMainWindow):
                 watchlist_widget.setWordWrap(True)
                 self.watchlist_view = watchlist_widget
 
-            # 持倉管理標籤 (Portfolio MVP)
-            _startup_step("正在建立持倉工作區")
-            portfolio_widget: QWidget
-            try:
-                print("[MainWindow] 創建持倉管理視圖...")
-                from ui_qt.views.portfolio_view import PortfolioView
+            # 持倉管理標籤 (Portfolio MVP) — 按需延遲建構
+            def _build_portfolio_workspace() -> QWidget:
+                try:
+                    print("[MainWindow] 創建持倉管理視圖（按需建構）...")
+                    from ui_qt.views.portfolio_view import PortfolioView
 
-                portfolio_view = PortfolioView(
-                    portfolio_service=self.portfolio_service,
-                    journal_service=self.journal_service,
-                    recommendation_service=self.recommendation_service,
-                    broker_flow_service=self.broker_flow_service,
-                    async_refresh=True,
-                    product_navigation=True,
-                    parent=self,
-                    **self._personal_portfolio_view_kwargs,
-                )
-                self.portfolio_view = portfolio_view
-                scenario_panel = getattr(
-                    portfolio_view, "portfolio_research_scenario_widget", None
-                )
-                if scenario_panel is not None:
-                    scenario_panel.accountContextSelected.connect(
-                        self._on_workbench_paper_account_context_selected
+                    portfolio_view = PortfolioView(
+                        portfolio_service=self.portfolio_service,
+                        journal_service=self.journal_service,
+                        recommendation_service=self.recommendation_service,
+                        broker_flow_service=self.broker_flow_service,
+                        async_refresh=True,
+                        product_navigation=True,
+                        parent=self,
+                        **self._personal_portfolio_view_kwargs,
                     )
-                if hasattr(portfolio_view, "stockResearchRequested"):
-                    portfolio_view.stockResearchRequested.connect(
-                        self._open_stock_research_context
+                    self._portfolio_view_instance = portfolio_view
+                    scenario_panel = getattr(
+                        portfolio_view, "portfolio_research_scenario_widget", None
                     )
-                portfolio_widget = portfolio_view
-                print("[MainWindow] 持倉管理視圖創建成功")
-            except Exception as pe:
-                print(f"[MainWindow] 警告：無法創建持倉管理標籤: {pe}")
-                import traceback
+                    if scenario_panel is not None:
+                        scenario_panel.accountContextSelected.connect(
+                            self._on_workbench_paper_account_context_selected
+                        )
+                    if hasattr(portfolio_view, "stockResearchRequested"):
+                        portfolio_view.stockResearchRequested.connect(
+                            self._open_stock_research_context
+                        )
+                    if hasattr(portfolio_view, "brokerResearchRequested"):
+                        portfolio_view.brokerResearchRequested.connect(self.open_branch_research)
+                    if hasattr(portfolio_view, "timelineResearchRequested"):
+                        portfolio_view.timelineResearchRequested.connect(
+                            self._open_portfolio_timeline_research
+                        )
+                    portfolio_section_signal = getattr(portfolio_view, "v2SectionChanged", None)
+                    if portfolio_section_signal is not None and hasattr(self, "product_shell"):
+                        portfolio_section_signal.connect(self.product_shell.portfolio_section_changed)
+                    sanitize_button_texts(portfolio_view)
+                    print("[MainWindow] 持倉管理視圖創建成功")
+                    return portfolio_view
+                except Exception as pe:
+                    print(f"[MainWindow] 警告：無法創建持倉管理標籤: {pe}")
+                    fallback = QLabel(f"持倉管理初始化失敗，已降級顯示：{pe}")
+                    fallback.setWordWrap(True)
+                    self._portfolio_view_instance = fallback
+                    return fallback
 
-                print(f"[MainWindow] 詳細堆疊追蹤:\n{traceback.format_exc()}")
-                portfolio_widget = QLabel(f"持倉管理初始化失敗，已降級顯示：{pe}")
-                portfolio_widget.setWordWrap(True)
-                self.portfolio_view = portfolio_widget
+            self._lazy_workspace_factories["portfolio"] = _build_portfolio_workspace
+            portfolio_placeholder = QWidget(self)
+            portfolio_placeholder.setObjectName("lazyWorkspacePlaceholder_portfolio")
 
             self.smart_money_flow = smart_money_flow
             self.market_tabs = market_tabs
@@ -3137,10 +3167,10 @@ class MainWindow(QMainWindow):
                     "flow": smart_money_flow, "cohort": self.daily_market_cohort_view,
                 }, parent=self),
                 "recommendation": recommendation,
-                "backtest": backtest,
+                "backtest": backtest_placeholder,
                 "watchlist": watchlist_widget,
                 "stock_research": self.stock_research_workspace,
-                "portfolio": portfolio_widget,
+                "portfolio": portfolio_placeholder,
                 "update": update_view,
                 "runtime": runtime_widget,
             }
@@ -3189,21 +3219,39 @@ class MainWindow(QMainWindow):
             self.stock_research_workspace.content_stack.currentChanged.connect(self._sync_realtime_market)
             self.stock_research_workspace.report_tabs.currentChanged.connect(self._sync_realtime_market)
             self.stock_research_workspace.report_view.activeContextChanged.connect(self._sync_realtime_market)
-            self.strategy_library_view = StrategyLibraryView(
-                version_service=self.strategy_version_service, parent=self,
-                can_apply=backtest.can_select_registered_strategy,
-            )
-            self.strategy_library_view.strategySelected.connect(self._open_library_strategy)
-            self.strategy_library_view.savedParametersSelected.connect(self._copy_library_strategy_draft)
-            add_workspace("strategy_library", self.strategy_library_view)
-            self.storage_overview_view = StorageOverviewView(
-                {"市場資料": Path(self.config.data_root), "產品輸出": Path(self.config.output_root),
-                 "應用狀態": self.application_settings.runtime_state_root},
-                None if getattr(sys, "frozen", False) else (project_root / "dist").resolve(),
-                package_root=Path(sys.executable).resolve().parent if getattr(sys, "frozen", False) else None,
-                parent=self,
-            )
-            add_workspace("storage", self.storage_overview_view)
+            def _build_strategy_library_workspace() -> QWidget:
+                view = StrategyLibraryView(
+                    version_service=self.strategy_version_service,
+                    parent=self,
+                    can_apply=lambda *args, **kwargs: self.backtest_view.can_select_registered_strategy(*args, **kwargs),
+                )
+                view.strategySelected.connect(self._open_library_strategy)
+                view.savedParametersSelected.connect(self._copy_library_strategy_draft)
+                sanitize_button_texts(view)
+                self._strategy_library_view_instance = view
+                return view
+
+            self._lazy_workspace_factories["strategy_library"] = _build_strategy_library_workspace
+            strategy_library_placeholder = QWidget(self)
+            strategy_library_placeholder.setObjectName("lazyWorkspacePlaceholder_strategy_library")
+            add_workspace("strategy_library", strategy_library_placeholder)
+
+            def _build_storage_overview_workspace() -> QWidget:
+                view = StorageOverviewView(
+                    {"市場資料": Path(self.config.data_root), "產品輸出": Path(self.config.output_root),
+                     "應用狀態": self.application_settings.runtime_state_root},
+                    None if getattr(sys, "frozen", False) else (project_root / "dist").resolve(),
+                    package_root=Path(sys.executable).resolve().parent if getattr(sys, "frozen", False) else None,
+                    parent=self,
+                )
+                sanitize_button_texts(view)
+                self._storage_overview_view_instance = view
+                return view
+
+            self._lazy_workspace_factories["storage"] = _build_storage_overview_workspace
+            storage_placeholder = QWidget(self)
+            storage_placeholder.setObjectName("lazyWorkspacePlaceholder_storage")
+            add_workspace("storage", storage_placeholder)
             self.research_timeline_view = ResearchTimelineView(
                 self.research_timeline_service, self.decision_outcome_journey_service, parent=self,
                 auto_refresh=False, db_path=self.config.db_file,
@@ -3257,14 +3305,7 @@ class MainWindow(QMainWindow):
             for source in (self.realtime_market_view, self.industry_theme_map_view, strength_board):
                 if hasattr(source, "brokerResearchRequested"):
                     source.brokerResearchRequested.connect(self.open_branch_research)
-            portfolio_ref = getattr(self, "portfolio_view", None)
-            if portfolio_ref is not None:
-                if hasattr(portfolio_ref, "brokerResearchRequested"):
-                    portfolio_ref.brokerResearchRequested.connect(self.open_branch_research)
-                if hasattr(portfolio_ref, "timelineResearchRequested"):
-                    portfolio_ref.timelineResearchRequested.connect(
-                        self._open_portfolio_timeline_research
-                    )
+            # portfolio_view 改採按需建構，相關訊號於 _build_portfolio_workspace 內一次接妥
             if hasattr(smart_money_flow, "stockResearchRequested"):
                 smart_money_flow.stockResearchRequested.connect(self._open_broker_stock_research)
             smart_money_flow.returnRequested.connect(self._return_from_broker_research)
@@ -3292,9 +3333,7 @@ class MainWindow(QMainWindow):
                 screener_pages.currentChanged.connect(
                     lambda _index: self.product_shell.research_section_changed()
                 )
-            portfolio_section_signal = getattr(self.portfolio_view, "v2SectionChanged", None)
-            if portfolio_section_signal is not None:
-                portfolio_section_signal.connect(self.product_shell.portfolio_section_changed)
+            # portfolio_view.v2SectionChanged 已於按需建構時接妥
             self.left_navigation.workspaceSelected.connect(self.product_shell.activate_group)
             content = QWidget(shell)
             content_layout = QVBoxLayout(content)
@@ -6131,17 +6170,124 @@ class MainWindow(QMainWindow):
             background_process_running=background_process_running,
         )
 
+    def _ensure_lazy_workspace(self, key: str) -> QWidget | None:
+        """在 GUI thread 按需建構延遲工作區，確保每個工作區只建構並接線一次。"""
+        factories = getattr(self, "_lazy_workspace_factories", None)
+        built = getattr(self, "_lazy_workspace_built", None)
+        if not isinstance(factories, dict) or not isinstance(built, set):
+            return getattr(self, "workspace_widgets", {}).get(key)
+        if key in built or key not in factories:
+            return getattr(self, "workspace_widgets", {}).get(key)
+        was_active = self.isActiveWindow()
+        factory = factories.pop(key)
+        widget = factory()
+        widget.hide()
+        built.add(key)
+        workspace_stack = getattr(self, "workspace_stack", None)
+        workspace_widgets = getattr(self, "workspace_widgets", None)
+        if workspace_stack is not None and isinstance(workspace_widgets, dict):
+            old_placeholder = workspace_widgets.get(key)
+            if old_placeholder is not None and old_placeholder is not widget:
+                idx = workspace_stack.indexOf(old_placeholder)
+                prev_current = workspace_stack.currentWidget()
+                prev_focus = QApplication.focusWidget()
+                with QSignalBlocker(workspace_stack):
+                    if idx >= 0:
+                        was_current = workspace_stack.currentIndex() == idx
+                        workspace_stack.insertWidget(idx, widget)
+                        workspace_stack.removeWidget(old_placeholder)
+                        if was_current:
+                            workspace_stack.setCurrentWidget(widget)
+                        elif prev_current is not None and workspace_stack.indexOf(prev_current) >= 0:
+                            workspace_stack.setCurrentWidget(prev_current)
+                    else:
+                        workspace_stack.addWidget(widget)
+                old_placeholder.hide()
+                old_placeholder.deleteLater()
+                if was_active and not self.isActiveWindow():
+                    self.activateWindow()
+                if prev_focus is not None and prev_focus.isVisible():
+                    prev_focus.setFocus()
+            elif workspace_stack.indexOf(widget) < 0:
+                workspace_stack.addWidget(widget)
+            workspace_widgets[key] = widget
+        return widget
+
+    def _get_existing_view_attr(self, attribute: str) -> Any:
+        """取得已建構的子頁參照；尚未按需建構的延遲工作區回傳 None，避免關閉時觸發建構。"""
+        backing_map = {
+            "backtest_view": "_backtest_view_instance",
+            "backtest_product_layout": "_backtest_product_layout_instance",
+            "portfolio_view": "_portfolio_view_instance",
+            "strategy_library_view": "_strategy_library_view_instance",
+            "storage_overview_view": "_storage_overview_view_instance",
+        }
+        backing = backing_map.get(attribute)
+        if backing is not None:
+            return getattr(self, backing, None)
+        return getattr(self, attribute, None)
+
+    @property
+    def backtest_view(self) -> Any:
+        if getattr(self, "_backtest_view_instance", None) is None:
+            self._ensure_lazy_workspace("backtest")
+        return getattr(self, "_backtest_view_instance", None)
+
+    @backtest_view.setter
+    def backtest_view(self, value: Any) -> None:
+        self._backtest_view_instance = value
+
+    @property
+    def backtest_product_layout(self) -> Any:
+        if getattr(self, "_backtest_product_layout_instance", None) is None:
+            self._ensure_lazy_workspace("backtest")
+        return getattr(self, "_backtest_product_layout_instance", None)
+
+    @backtest_product_layout.setter
+    def backtest_product_layout(self, value: Any) -> None:
+        self._backtest_product_layout_instance = value
+
+    @property
+    def portfolio_view(self) -> Any:
+        if getattr(self, "_portfolio_view_instance", None) is None:
+            self._ensure_lazy_workspace("portfolio")
+        return getattr(self, "_portfolio_view_instance", None)
+
+    @portfolio_view.setter
+    def portfolio_view(self, value: Any) -> None:
+        self._portfolio_view_instance = value
+
+    @property
+    def strategy_library_view(self) -> Any:
+        if getattr(self, "_strategy_library_view_instance", None) is None:
+            self._ensure_lazy_workspace("strategy_library")
+        return getattr(self, "_strategy_library_view_instance", None)
+
+    @strategy_library_view.setter
+    def strategy_library_view(self, value: Any) -> None:
+        self._strategy_library_view_instance = value
+
+    @property
+    def storage_overview_view(self) -> Any:
+        if getattr(self, "_storage_overview_view_instance", None) is None:
+            self._ensure_lazy_workspace("storage")
+        return getattr(self, "_storage_overview_view_instance", None)
+
+    @storage_overview_view.setter
+    def storage_overview_view(self, value: Any) -> None:
+        self._storage_overview_view_instance = value
+
     def _freeze_child_refresh_sources(self) -> None:
         """凍結有 pending generation 的子頁，避免取消後又補起新 worker。"""
 
         for attribute in ("research_timeline_view", "storage_overview_view"):
-            view = getattr(self, attribute, None)
+            view = self._get_existing_view_attr(attribute)
             close = getattr(view, "request_close", None)
             if callable(close):
                 close()
 
         for attribute in ("workbench_view", "decision_desk_view", "portfolio_view", "backtest_view", "recommendation_view", "watchlist_view", "industry_theme_map_view", "technical_official_research_view", "technical_official_ma_research_view", "technical_official_revenue_research_view", "technical_official_composite_research_view", "technical_official_composite_price_research_view"):
-            view = getattr(self, attribute, None)
+            view = self._get_existing_view_attr(attribute)
             begin_shutdown = getattr(view, "begin_shutdown", None)
             if not callable(begin_shutdown):
                 continue

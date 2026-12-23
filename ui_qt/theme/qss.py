@@ -1,6 +1,34 @@
 from pathlib import Path
 
+from PySide6.QtGui import QColor, QPalette
+
 from .tokens import MIDNIGHT_ANALYST, ThemeTokens
+
+
+def build_dark_palette(tokens: ThemeTokens = MIDNIGHT_ANALYST) -> QPalette:
+    """建立 Midnight Analyst 深色基礎 Palette，搭配 QWidget 透明底避免子元件滲出黑塊。"""
+    palette = QPalette()
+    app_bg = QColor(tokens.app_bg)
+    surface_1 = QColor(tokens.surface_1)
+    surface_2 = QColor(tokens.surface_2)
+    text_primary = QColor(tokens.text_primary)
+    text_muted = QColor(tokens.text_muted)
+    accent = QColor(tokens.accent)
+    palette.setColor(QPalette.ColorRole.Window, app_bg)
+    palette.setColor(QPalette.ColorRole.WindowText, text_primary)
+    palette.setColor(QPalette.ColorRole.Base, surface_1)
+    palette.setColor(QPalette.ColorRole.AlternateBase, surface_2)
+    palette.setColor(QPalette.ColorRole.ToolTipBase, surface_1)
+    palette.setColor(QPalette.ColorRole.ToolTipText, text_primary)
+    palette.setColor(QPalette.ColorRole.Text, text_primary)
+    palette.setColor(QPalette.ColorRole.Button, surface_2)
+    palette.setColor(QPalette.ColorRole.ButtonText, text_primary)
+    palette.setColor(QPalette.ColorRole.Highlight, accent)
+    palette.setColor(QPalette.ColorRole.HighlightedText, app_bg)
+    palette.setColor(QPalette.ColorGroup.Disabled, QPalette.ColorRole.WindowText, text_muted)
+    palette.setColor(QPalette.ColorGroup.Disabled, QPalette.ColorRole.Text, text_muted)
+    palette.setColor(QPalette.ColorGroup.Disabled, QPalette.ColorRole.ButtonText, text_muted)
+    return palette
 
 
 def build_global_stylesheet(tokens: ThemeTokens = MIDNIGHT_ANALYST) -> str:
@@ -21,15 +49,32 @@ def build_global_stylesheet(tokens: ThemeTokens = MIDNIGHT_ANALYST) -> str:
     danger_hover = "#d96158"
     return f"""
     QWidget {{
-        background: {tokens.app_bg};
         color: {tokens.text_primary};
         font-family: {tokens.font_family};
         font-size: 10pt;
     }}
-    QMainWindow, QDialog {{
-        background: {tokens.app_bg};
+    QMainWindow, QDialog, QMessageBox, QStatusBar {{
+        background-color: {tokens.app_bg};
     }}
-    QLabel {{
+    QStatusBar::item {{
+        border: none;
+        background: transparent;
+    }}
+    QMenu {{
+        background: {tokens.surface_1};
+        color: {tokens.text_primary};
+        border: 1px solid {tokens.border};
+        padding: 4px;
+    }}
+    QMenu::item {{
+        padding: 5px 14px;
+        border-radius: {tokens.radius_sm}px;
+    }}
+    QMenu::item:selected {{
+        background: {tokens.table_selected};
+        color: {tokens.text_primary};
+    }}
+    QLabel, QCheckBox, QRadioButton {{
         background: transparent;
     }}
     QLabel[role="page-title"] {{
@@ -721,17 +766,14 @@ def build_global_stylesheet(tokens: ThemeTokens = MIDNIGHT_ANALYST) -> str:
     QFrame#midnightEmptyState[cardTone="info"] {{
         background: {tokens.surface_1};
         border: 1px solid #2b4a6f;
-        border-left: 3px solid {tokens.status_info};
     }}
     QFrame#midnightEmptyState[cardTone="warning"] {{
         background: {tokens.surface_1};
         border: 1px solid #6b4f24;
-        border-left: 3px solid {tokens.status_warning};
     }}
     QFrame#midnightEmptyState[cardTone="error"] {{
         background: {status_error_bg};
         border: 1px solid {status_error_border};
-        border-left: 3px solid {status_error};
     }}
     QCheckBox {{
         color: {tokens.text_primary};

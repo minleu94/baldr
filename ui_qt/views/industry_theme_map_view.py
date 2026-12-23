@@ -621,7 +621,7 @@ class IndustryThemeMapView(QWidget):
         self.detail_focus_breadcrumb_bar.setObjectName("industryThemeDetailBreadcrumb")
         self.detail_focus_breadcrumb_bar.setStyleSheet(
             f"QFrame#industryThemeDetailBreadcrumb {{ background: {MIDNIGHT_ANALYST.surface_2}; "
-            f"border: 1px solid {MIDNIGHT_ANALYST.border}; border-left: 3px solid {MIDNIGHT_ANALYST.accent}; "
+            f"border: 1px solid {MIDNIGHT_ANALYST.border}; "
             "border-radius: 8px; }"
         )
         bc_layout = QHBoxLayout(self.detail_focus_breadcrumb_bar)
@@ -1290,7 +1290,7 @@ class IndustryThemeMapView(QWidget):
         self.selected_theme_summary.setStyleSheet(
             f"background: {MIDNIGHT_ANALYST.surface_1}; color: {MIDNIGHT_ANALYST.text_secondary}; "
             f"border: 1px solid {MIDNIGHT_ANALYST.border}; "
-            f"border-left: 4px solid {MIDNIGHT_ANALYST.text_muted}; "
+            ""
             "border-radius: 6px; padding: 8px 12px; font-size: 12.5px; font-weight: 600;"
         )
         content_layout.addWidget(self.selected_theme_summary)
@@ -6491,7 +6491,7 @@ class IndustryThemeMapView(QWidget):
         card.setToolTip(f"{chain_name}／{theme_name}\n原值：{raw_value}\n覆蓋：{coverage}")
         card.setStyleSheet(
             f"QFrame#industryThemeRankingCard {{ background-color: {MIDNIGHT_ANALYST.surface_2}; "
-            f"border: 1px solid {MIDNIGHT_ANALYST.border}; border-left: 4px solid {color}; border-radius: 6px; }}"
+            f"border: 1px solid {MIDNIGHT_ANALYST.border}; border-radius: 6px; }}"
         )
         self.ranking_cards_layout.addWidget(card)
         self._ranking_card_buttons.append(open_button)
@@ -7348,7 +7348,7 @@ class IndustryThemeMapView(QWidget):
                 card.setStyleSheet(
                     f"QFrame#industryThemeMemberCard {{ background-color: {MIDNIGHT_ANALYST.surface_2}; "
                     f"border: 1px solid {border}; "
-                    f"border-left: 3px solid {MIDNIGHT_ANALYST.accent if is_selected else tier_accent}; "
+                    ""
                     "border-radius: 6px; }"
                 )
 
@@ -7534,7 +7534,7 @@ class IndustryThemeMapView(QWidget):
         self.selected_theme_summary.setStyleSheet(
             f"background: {MIDNIGHT_ANALYST.surface_1}; color: {MIDNIGHT_ANALYST.text_secondary}; "
             f"border: 1px solid {MIDNIGHT_ANALYST.border}; "
-            f"border-left: 4px solid {MIDNIGHT_ANALYST.text_muted}; "
+            ""
             "border-radius: 6px; padding: 8px 12px; font-size: 12.5px; font-weight: 600;"
         )
         self.metrics_group.setTitle("步驟 2A｜題材指標與欄位覆蓋")
@@ -7573,7 +7573,7 @@ class IndustryThemeMapView(QWidget):
         self.selected_theme_summary.setStyleSheet(
             f"background: {MIDNIGHT_ANALYST.surface_2}; color: {MIDNIGHT_ANALYST.text_primary}; "
             f"border: 1px solid {MIDNIGHT_ANALYST.border}; "
-            f"border-left: 4px solid {banner_accent}; "
+            ""
             "border-radius: 6px; padding: 9px 14px; font-size: 13px; font-weight: 700;"
         )
         self.selected_theme_summary.setText(
@@ -8055,7 +8055,7 @@ class IndustryThemeMapView(QWidget):
                     "QWidget#industryThemeMetricCard { "
                     f"background-color: {MIDNIGHT_ANALYST.surface_2}; "
                     f"border: 1px solid {MIDNIGHT_ANALYST.border}; "
-                    f"border-left: 3px solid {accent_color}; "
+                    ""
                     "border-radius: 5px; }"
                 )
             self._metric_card_widgets.append(card)

@@ -172,7 +172,7 @@ class RuntimeView(QWidget):
             f"QFrame#runtimePinnedImpactCard {{"
             f" background-color: {MIDNIGHT_ANALYST.surface_2};"
             f" border: 1px solid {MIDNIGHT_ANALYST.border};"
-            f" border-left: 3px solid {MIDNIGHT_ANALYST.accent};"
+            ""
             f" border-radius: {MIDNIGHT_ANALYST.radius_panel}px;"
             "}"
         )

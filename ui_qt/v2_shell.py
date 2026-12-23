@@ -309,6 +309,8 @@ class ProductShell(QWidget):
             perf_trace.end_intent(intent_id)
         if returning_timeline:
             focus = self._timeline_return_focus or self.host.research_timeline_view.entries_table
+            if not self.host.isActiveWindow():
+                self.host.activateWindow()
             focus.setFocus()
             self._timeline_return_focus = None
 

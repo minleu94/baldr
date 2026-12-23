@@ -6,102 +6,35 @@ from dataclasses import dataclass
 from decimal import Decimal
 import os
 from pathlib import Path
-import sqlite3
-from typing import Any, Sequence
+from typing import Any, Mapping, Sequence
 
 from PySide6.QtCore import QPointF, QRectF, Qt
 from PySide6.QtGui import QColor, QFont, QPainter, QPen
 from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QVBoxLayout, QWidget
 
+from app_module.ui_visual_readonly_service import (
+    parse_decimal_value,
+    read_watchlist_visual_snapshot,
+    resolve_twstock_db_path,
+)
 from data_module.config import TWStockConfig
 from ui_qt.theme import MIDNIGHT_ANALYST
 from ui_qt.workers.task_worker import TaskWorker
 
 
-def _resolve_db_path() -> Path:
-    cfg = TWStockConfig()
-    return Path(cfg.data_root) / "sqlite" / "twstock.db"
+def _resolve_db_path(config: TWStockConfig | None = None) -> Path:
+    return resolve_twstock_db_path(config=config)
 
 
 def _query_stock_industries_and_changes(
     stock_codes: Sequence[str],
     db_path: Path | None = None,
-) -> tuple[dict[str, str], dict[str, float]]:
-    """唯讀查詢 company_master 產業別與 daily_prices 最新日漲跌幅%。"""
-    codes = [str(c).strip() for c in stock_codes if str(c).strip()]
-    if not codes:
-        return {}, {}
-    target = db_path or _resolve_db_path()
-    if not target.exists():
-        return {}, {}
-
-    conn = sqlite3.connect(f"file:{target.as_posix()}?mode=ro", uri=True)
-    conn.row_factory = sqlite3.Row
-    industries: dict[str, str] = {}
-    changes: dict[str, float] = {}
-    try:
-        chunks = [codes[i : i + 500] for i in range(0, len(codes), 500)]
-        has_cm = conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='company_master'").fetchone()
-        if has_cm:
-            cm_cols = [r[1] for r in conn.execute("PRAGMA table_info(company_master)").fetchall()]
-            sc = "stock_code" if "stock_code" in cm_cols else ("證券代號" if "證券代號" in cm_cols else None)
-            ic = next((c for c in ("industry", "產業別", "sector", "industry_name") if c in cm_cols), None)
-            if sc and ic:
-                for chunk in chunks:
-                    ph = ",".join("?" for _ in chunk)
-                    for r in conn.execute(f'SELECT "{sc}" AS c, "{ic}" AS ind FROM company_master WHERE "{sc}" IN ({ph})', tuple(chunk)).fetchall():
-                        ind_val = str(r["ind"] or "").strip()
-                        if ind_val:
-                            industries[str(r["c"])] = ind_val
-
-        has_dp = conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='daily_prices'").fetchone()
-        if has_dp:
-            dp_cols = [r[1] for r in conn.execute("PRAGMA table_info(daily_prices)").fetchall()]
-            sc = next((c for c in ("證券代號", "stock_code", "Code") if c in dp_cols), None)
-            dc = next((c for c in ("日期", "date", "trade_date") if c in dp_cols), None)
-            cc = next((c for c in ("收盤價", "close", "Close") if c in dp_cols), None)
-            chg_c = next((c for c in ("漲跌幅(%)", "漲跌幅", "change_pct") if c in dp_cols), None)
-            if sc and dc and chg_c:
-                latest = conn.execute(f'SELECT MAX("{dc}") FROM daily_prices').fetchone()
-                if latest and latest[0]:
-                    for chunk in chunks:
-                        ph = ",".join("?" for _ in chunk)
-                        for r in conn.execute(
-                            f'SELECT "{sc}" AS c, "{chg_c}" AS chg FROM daily_prices WHERE "{dc}" = ? AND "{sc}" IN ({ph})',
-                            (latest[0], *chunk),
-                        ).fetchall():
-                            try:
-                                if r["chg"] is not None:
-                                    changes[str(r["c"])] = float(r["chg"])
-                            except Exception:
-                                pass
-            elif sc and dc and cc:
-                latest_rows = conn.execute(
-                    f'SELECT DISTINCT "{dc}" AS d FROM daily_prices ORDER BY "{dc}" DESC LIMIT 2'
-                ).fetchall()
-                if len(latest_rows) == 2:
-                    d_now, d_prev = latest_rows[0]["d"], latest_rows[1]["d"]
-                    prev_map: dict[str, float] = {}
-                    for chunk in chunks:
-                        ph = ",".join("?" for _ in chunk)
-                        for r in conn.execute(
-                            f'SELECT "{sc}" AS c, "{cc}" AS cl FROM daily_prices WHERE "{dc}" = ? AND "{sc}" IN ({ph})',
-                            (d_prev, *chunk),
-                        ).fetchall():
-                            if r["cl"]:
-                                prev_map[str(r["c"])] = float(r["cl"])
-                        for r in conn.execute(
-                            f'SELECT "{sc}" AS c, "{cc}" AS cl FROM daily_prices WHERE "{dc}" = ? AND "{sc}" IN ({ph})',
-                            (d_now, *chunk),
-                        ).fetchall():
-                            code = str(r["c"])
-                            if r["cl"] and code in prev_map and prev_map[code] > 0:
-                                changes[code] = ((float(r["cl"]) / prev_map[code]) - 1.0) * 100.0
-    except Exception:
-        pass
-    finally:
-        conn.close()
-    return industries, changes
+    *,
+    config: TWStockConfig | None = None,
+) -> tuple[dict[str, str], dict[str, Decimal]]:
+    """唯讀查詢 company_master 產業別與 daily_prices 最新日漲跌幅%（Decimal）。"""
+    result = read_watchlist_visual_snapshot(stock_codes, db_path, config=config)
+    return result.industries, result.changes_pct
 
 
 _INDUSTRY_PALETTE = (
@@ -179,15 +112,22 @@ class _IndustryStackedCanvas(QWidget):
 class WatchlistVisualStrip(QFrame):
     """07 自選與名單：精簡單行視覺摘要條（<= 64px）。"""
 
-    def __init__(self, parent: QWidget | None = None, *, db_path: Path | None = None) -> None:
+    def __init__(
+        self,
+        parent: QWidget | None = None,
+        *,
+        db_path: Path | None = None,
+        config: TWStockConfig | None = None,
+    ) -> None:
         super().__init__(parent)
         self.setObjectName("watchlistVisualStrip")
         self._db_path = db_path
+        self._config = config
         self._generation = 0
         self._worker: TaskWorker | None = None
         self._workers: list[TaskWorker] = []
         self._shutdown_started = False
-        self._cache: dict[tuple[tuple[str, ...], int], tuple[dict[str, str], dict[str, float]]] = {}
+        self._cache: dict[tuple[tuple[str, ...], int], tuple[dict[str, str], dict[str, Decimal]]] = {}
         self.setMaximumHeight(64)
         self.setStyleSheet(
             f"QFrame#watchlistVisualStrip {{ background: {MIDNIGHT_ANALYST.surface_2}; "
@@ -221,7 +161,7 @@ class WatchlistVisualStrip(QFrame):
         self.hide()
 
     def _db_mtime_ns(self) -> int:
-        target = self._db_path or _resolve_db_path()
+        target = self._db_path or _resolve_db_path(self._config)
         try:
             return target.stat().st_mtime_ns if target.exists() else 0
         except OSError:
@@ -248,21 +188,29 @@ class WatchlistVisualStrip(QFrame):
         self,
         codes: list[str],
         industries: dict[str, str],
-        db_changes: dict[str, float],
-        inline_changes: dict[str, float] | None,
+        db_changes: Mapping[str, Decimal | float],
+        inline_changes: Mapping[str, Decimal | float] | None,
     ) -> None:
-        chg_map = dict(db_changes)
+        chg_map: dict[str, Decimal] = {}
+        for k, raw in db_changes.items():
+            dec = parse_decimal_value(raw)
+            if dec is not None:
+                chg_map[k] = dec
         if inline_changes:
-            chg_map.update(inline_changes)
+            for k, raw in inline_changes.items():
+                dec = parse_decimal_value(raw)
+                if dec is not None:
+                    chg_map[k] = dec
 
+        threshold = Decimal("0.0001")
         up = flat = down = unknown = 0
         for code in codes:
             v = chg_map.get(code)
             if v is None:
                 unknown += 1
-            elif v > 0.0001:
+            elif v > threshold:
                 up += 1
-            elif v < -0.0001:
+            elif v < -threshold:
                 down += 1
             else:
                 flat += 1
@@ -279,14 +227,16 @@ class WatchlistVisualStrip(QFrame):
         other_cnt = sum(c for _k, c in sorted_inds[5:])
         slices: list[tuple[str, int, str]] = []
         legend_parts: list[str] = []
+        total_codes = Decimal(len(codes))
         for idx, (ind_name, cnt) in enumerate(top5):
             col = _INDUSTRY_PALETTE[idx % len(_INDUSTRY_PALETTE)]
             slices.append((ind_name, cnt, col))
-            pct = (cnt / len(codes)) * 100.0
-            legend_parts.append(f"{ind_name} {pct:.0f}%")
+            pct = (Decimal(cnt) * Decimal("100") / total_codes).quantize(Decimal("1"))
+            legend_parts.append(f"{ind_name} {pct}%")
         if other_cnt > 0:
             slices.append(("其餘", other_cnt, _INDUSTRY_PALETTE[5]))
-            legend_parts.append(f"其餘 {(other_cnt / len(codes)) * 100.0:.0f}%")
+            other_pct = (Decimal(other_cnt) * Decimal("100") / total_codes).quantize(Decimal("1"))
+            legend_parts.append(f"其餘 {other_pct}%")
         self.industry_canvas.set_slices(tuple(slices))
         self.industry_label.setText("前 5 產業：" + "、".join(legend_parts))
         self.show()
@@ -296,7 +246,7 @@ class WatchlistVisualStrip(QFrame):
         generation: int,
         cache_key: tuple[tuple[str, ...], int],
         codes: list[str],
-        inline_changes: dict[str, float] | None,
+        inline_changes: Mapping[str, Decimal | float] | None,
         result: Any,
     ) -> None:
         if self._shutdown_started or generation != self._generation:
@@ -307,7 +257,12 @@ class WatchlistVisualStrip(QFrame):
         self._cache[cache_key] = (industries, db_changes)
         self._apply_visual_data(codes, industries, db_changes, inline_changes)
 
-    def update_from_stocks(self, stock_codes: Sequence[str], *, inline_changes: dict[str, float] | None = None) -> None:
+    def update_from_stocks(
+        self,
+        stock_codes: Sequence[str],
+        *,
+        inline_changes: Mapping[str, Decimal | float] | None = None,
+    ) -> None:
         if self._shutdown_started:
             return
         codes = [str(c).strip() for c in stock_codes if str(c).strip()]

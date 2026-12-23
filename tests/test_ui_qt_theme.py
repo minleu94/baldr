@@ -88,6 +88,15 @@ def test_global_stylesheet_contains_core_qt_selectors():
     assert "background: #101722" in qss
     assert "QToolTip" in qss
     assert "QFrame#midnightEmptyState" in qss
+    assert '""' not in qss
+    for tone in ("info", "warning", "error"):
+        selector = f'QFrame#midnightEmptyState[cardTone="{tone}"] {{'
+        selector_start = qss.index(selector)
+        selector_end = qss.index("    }", selector_start)
+        selector_block = qss[selector_start:selector_end]
+        assert "background:" in selector_block
+        assert "border:" in selector_block
+        assert '""' not in selector_block
     assert "QProgressBar::chunk" in qss
     assert "QComboBox QAbstractItemView" in qss
     assert "#070b12" in qss

@@ -4017,7 +4017,7 @@ class RecommendationView(QWidget):
         self.research_context_label.setStyleSheet(
             f"background: {MIDNIGHT_ANALYST.surface_2}; color: {MIDNIGHT_ANALYST.text_secondary}; "
             f"border: 1px solid {MIDNIGHT_ANALYST.border}; "
-            f"border-left: 4px solid {MIDNIGHT_ANALYST.accent}; "
+            ""
             f"border-radius: {MIDNIGHT_ANALYST.radius_panel}px; padding: 8px;"
         )
         self.research_context_label.setVisible(False)
@@ -4889,7 +4889,7 @@ class RecommendationView(QWidget):
             f"background: {MIDNIGHT_ANALYST.surface_2}; "
             f"color: {MIDNIGHT_ANALYST.text_secondary}; "
             f"border: 1px solid {MIDNIGHT_ANALYST.border}; "
-            f"border-left: 3px solid {MIDNIGHT_ANALYST.border}; "
+            ""
             f"border-radius: {MIDNIGHT_ANALYST.radius_panel}px; "
             "padding: 6px; }"
         )
@@ -4922,7 +4922,7 @@ class RecommendationView(QWidget):
             f"background: {MIDNIGHT_ANALYST.surface_2}; "
             f"color: {MIDNIGHT_ANALYST.text_secondary}; "
             f"border: 1px solid {MIDNIGHT_ANALYST.border}; "
-            f"border-left: 3px solid {MIDNIGHT_ANALYST.border}; "
+            ""
             f"border-radius: {MIDNIGHT_ANALYST.radius_panel}px; padding: 6px; }}"
         )
         self.current_fundamental_lineage_label.hide()
@@ -4968,7 +4968,7 @@ class RecommendationView(QWidget):
             f"background: {MIDNIGHT_ANALYST.surface_2}; "
             f"color: {MIDNIGHT_ANALYST.text_secondary}; "
             f"border: 1px solid {MIDNIGHT_ANALYST.border}; "
-            f"border-left: 3px solid {MIDNIGHT_ANALYST.border}; "
+            ""
             f"border-radius: {MIDNIGHT_ANALYST.radius_panel}px; padding: 6px; }}"
         )
         self.company_source_technical_label.hide()
@@ -5028,7 +5028,7 @@ class RecommendationView(QWidget):
         self.empty_result_state_widget.setStyleSheet(
             f"background: {MIDNIGHT_ANALYST.surface_1}; "
             f"border: 1px solid {MIDNIGHT_ANALYST.border}; "
-            f"border-left: 4px solid {MIDNIGHT_ANALYST.accent}; "
+            ""
             f"border-radius: {MIDNIGHT_ANALYST.radius_panel}px;"
         )
         self._reserve_recommendation_table_rows()

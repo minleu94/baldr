@@ -189,6 +189,7 @@ class LeftNavigationWidget(QWidget):
         self._collapsed = False
 
         self.setObjectName("leftWorkspaceNavigation")
+        self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
         self.setFixedWidth(184)
         self.setMaximumWidth(184)
         self.setStyleSheet(

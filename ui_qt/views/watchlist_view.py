@@ -3182,6 +3182,8 @@ class WatchlistView(QWidget):
         
         # 按鈕
         buttons = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
+        from ui_qt.utils.date_format import localize_button_box
+        localize_button_box(buttons)
         buttons.accepted.connect(dialog.accept)
         buttons.rejected.connect(dialog.reject)
         layout.addWidget(buttons)
@@ -5745,6 +5747,8 @@ class WatchlistView(QWidget):
         layout.addWidget(QLabel(f"將保存整份觀察清單的 {len(stock_codes)} 筆股票代碼，包含其他分頁及篩選隱藏的列；不保存研究來源。"))
         
         buttons = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
+        from ui_qt.utils.date_format import localize_button_box
+        localize_button_box(buttons)
         buttons.accepted.connect(dialog.accept)
         buttons.rejected.connect(dialog.reject)
         layout.addWidget(buttons)
@@ -5857,6 +5861,8 @@ class WatchlistView(QWidget):
         dialog_layout.addWidget(codes_input)
         
         buttons = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
+        from ui_qt.utils.date_format import localize_button_box
+        localize_button_box(buttons)
         buttons.accepted.connect(dialog.accept)
         buttons.rejected.connect(dialog.reject)
         dialog_layout.addWidget(buttons)
@@ -5914,6 +5920,8 @@ class WatchlistView(QWidget):
         dialog_layout.addWidget(codes_input)
         
         buttons = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
+        from ui_qt.utils.date_format import localize_button_box
+        localize_button_box(buttons)
         buttons.accepted.connect(dialog.accept)
         buttons.rejected.connect(dialog.reject)
         dialog_layout.addWidget(buttons)

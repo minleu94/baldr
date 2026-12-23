@@ -708,7 +708,7 @@ class DecisionDeskView(QWidget):
             card.setStyleSheet(
                 f"QFrame#decisionDeskMarketFocusCard {{ background: {MIDNIGHT_ANALYST.surface_2}; "
                 f"border: 1px solid {MIDNIGHT_ANALYST.border}; "
-                f"border-left: 4px solid {border_accent}; border-radius: 8px; }}"
+                f"border-radius: 8px; }}"
             )
             card_layout = QVBoxLayout(card)
             card_layout.setContentsMargins(10, 6, 10, 6)
@@ -2931,7 +2931,7 @@ class DecisionDeskView(QWidget):
             row.setStyleSheet(
                 f"QFrame#decisionDeskStockFocusRow {{ background: {MIDNIGHT_ANALYST.surface_1}; "
                 f"border: 1px solid {MIDNIGHT_ANALYST.border}; "
-                f"border-left: 3px solid {role_border}; border-radius: 6px; }}"
+                f"border-radius: 6px; }}"
             )
             row_layout = QHBoxLayout(row)
             row_layout.setContentsMargins(8, 5, 8, 5)

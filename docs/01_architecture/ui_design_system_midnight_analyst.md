@@ -74,9 +74,11 @@ Midnight Analyst 的原始目標是建立一套深色、專業、效能友善的
 | `warning` | `#f6b44b` | 降級、警告、需注意。 |
 | `danger` | `#f05b5b` | 缺漏、失敗、風險。 |
 | `info` | `#77aef5` | 估算、資訊提示。 |
-| `data_positive` | `#00e093` | 表格中的正向數值、獲利、偏多資料。 |
-| `data_negative` | `#ff5f6d` | 表格中的負向數值、虧損、偏空資料。 |
-| `data_neutral` | `#cbd5e1` | 中性數值與一般資料。 |
+| `data_positive` | `#22c55e` | 舊版通用正向資料色（僅保留相容；**台股漲跌、獲利與報酬一律使用 `market_up`（紅）與 `market_down`（綠）**）。 |
+| `data_negative` | `#ef4444` | 舊版通用負向資料色（僅保留相容；**台股漲跌與虧損一律使用 `market_down`（綠）**）。 |
+| `market_up` | `#ef4444` | **台股正向／上漲／獲利／偏多方向色（紅漲）**。 |
+| `market_down` | `#22c55e` | **台股負向／下跌／虧損／偏空方向色（綠跌）**。 |
+| `data_neutral` | `#a8b3c2` | 中性數值與一般資料。 |
 | `table_hover` | `#1d2a3d` | 表格 hover 列。 |
 | `table_selected` | `#243a5c` | 表格選取列。 |
 | `border_subtle` | `#1d2635` | 更低干擾的表格格線與次要分隔線。 |
@@ -417,6 +419,7 @@ Midnight Analyst 的原始目標是建立一套深色、專業、效能友善的
 
 ## 13. 更新記錄
 
+- 2026-12-22：完成第一～三批 UI 體檢修復：清除 `qss.py` EmptyState 無效 `""`、`recommendation/presenter.py` 改用 `MIDNIGHT_ANALYST` 台股紅漲綠跌語意色與 `html.escape()`、統一全站剩餘 `QDialogButtonBox` 中文化、補齊 `realtime_market_view.py` 寬／窄窗基準截圖，並同步設計系統方向色規則。
 - 2026-12-20：更新基線與跨文件連結至 `UI_AUDIT_MANIFEST.md`、`DATA_VIZ_WORKFLOW_INVENTORY.md`，並補入實測靜態掃描之現行視覺債務清單（hex 色碼、`QDialogButtonBox` 按鈕與缺截圖頁）。
 - 2026-10-11：將第 2 節首條使用者回饋明確標為 2026-06-15 歷史記錄，避免把舊評估誤讀為目前狀態。
 - 2026-10-10：標明第 8、11 節狀態敘述屬 2026-07-07 基線，並導回 PROJECT_SNAPSHOT 判讀目前狀態。

@@ -4,149 +4,53 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from decimal import Decimal
+import inspect
 from pathlib import Path
-import sqlite3
-from statistics import median
 
-from PySide6.QtCore import QPointF, QRectF, Qt
+from PySide6.QtCore import QPointF, QRectF, Qt, QSignalBlocker
 from PySide6.QtGui import QColor, QFont, QPainter, QPen
-from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QVBoxLayout, QWidget
+from PySide6.QtWidgets import (
+    QButtonGroup,
+    QComboBox,
+    QFrame,
+    QHBoxLayout,
+    QLabel,
+    QPushButton,
+    QVBoxLayout,
+    QWidget,
+)
 
+from app_module.ui_visual_readonly_service import (
+    OutcomesSourceSummary,
+    OutcomesStatsSummary,
+    SUPPORTED_OUTCOME_WINDOWS,
+    format_return_basis_label,
+    read_outcomes_stats,
+    resolve_twstock_db_path,
+)
 from data_module.config import TWStockConfig
 from ui_qt.theme import MIDNIGHT_ANALYST
 from ui_qt.widgets.theme_widgets import CollapsibleSectionPanel
 from ui_qt.workers.task_worker import TaskWorker
 
 
-@dataclass(frozen=True)
-class OutcomesSourceSummary:
-    source_type: str
-    total_count: int
-    matured_count: int
-    win_rate_pct: Decimal | None
+def _resolve_db_path(config: TWStockConfig | None = None) -> Path:
+    return resolve_twstock_db_path(config=config)
 
 
-@dataclass(frozen=True)
-class OutcomesStatsSummary:
-    matured_count: int
-    pending_count: int
-    win_rate_pct: Decimal | None
-    avg_return_pct: Decimal | None
-    median_return_pct: Decimal | None
-    profit_factor_ratio: Decimal | None
-    returns_pct: tuple[Decimal, ...]
-    sources: tuple[OutcomesSourceSummary, ...]
-
-
-def _resolve_db_path() -> Path:
-    cfg = TWStockConfig()
-    return Path(cfg.data_root) / "sqlite" / "twstock.db"
-
-
-_SOURCE_LABELS = {
-    "recommendation_result": "推薦分析",
-    "watchlist_event": "觀察清單",
-    "portfolio_entry": "持倉追蹤",
-    "stock_research": "個股研究",
-}
-
-
-def load_outcomes_stats(db_path: Path | None = None) -> OutcomesStatsSummary:
-    """唯讀彙總 evidence_outcomes 已成熟樣本與待成熟樣本。"""
-    target = db_path or _resolve_db_path()
-    if not target.exists():
-        return OutcomesStatsSummary(0, 0, None, None, None, None, (), ())
-
-    conn = sqlite3.connect(f"file:{target.as_posix()}?mode=ro", uri=True)
-    conn.row_factory = sqlite3.Row
-    try:
-        has_out = conn.execute(
-            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='evidence_outcomes'"
-        ).fetchone()
-        if not has_out:
-            return OutcomesStatsSummary(0, 0, None, None, None, None, (), ())
-        has_ev = conn.execute(
-            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='evidence_events'"
-        ).fetchone()
-        if has_ev:
-            rows = conn.execute(
-                "SELECT o.outcome_status, o.forward_return_bp, COALESCE(e.source_type, 'other') AS src "
-                "FROM evidence_outcomes o "
-                "LEFT JOIN evidence_events e ON o.event_id = e.event_id"
-            ).fetchall()
-        else:
-            rows = conn.execute(
-                "SELECT outcome_status, forward_return_bp, 'recommendation_result' AS src "
-                "FROM evidence_outcomes"
-            ).fetchall()
-    except Exception:
-        return OutcomesStatsSummary(0, 0, None, None, None, None, (), ())
-    finally:
-        conn.close()
-
-    matured_vals: list[Decimal] = []
-    pending_count = 0
-    by_src: dict[str, dict[str, list[Decimal] | int]] = {}
-
-    for r in rows:
-        src = str(r["src"] or "other")
-        bucket = by_src.setdefault(src, {"total": 0, "vals": []})
-        bucket["total"] = int(bucket["total"]) + 1
-        status = str(r["outcome_status"] or "").strip().lower()
-        bp = r["forward_return_bp"]
-        if status == "ready" and bp is not None:
-            pct = (Decimal(str(bp)) / Decimal("100")).quantize(Decimal("0.01"))
-            matured_vals.append(pct)
-            vals_list = bucket["vals"]
-            if isinstance(vals_list, list):
-                vals_list.append(pct)
-        else:
-            pending_count += 1
-
-    matured_count = len(matured_vals)
-    if matured_count == 0:
-        return OutcomesStatsSummary(0, pending_count, None, None, None, None, (), ())
-
-    wins = [v for v in matured_vals if v > 0]
-    losses = [v for v in matured_vals if v < 0]
-    win_rate = (Decimal(len(wins)) * Decimal("100") / Decimal(matured_count)).quantize(Decimal("0.1"))
-    avg_ret = (sum(matured_vals, Decimal("0")) / Decimal(matured_count)).quantize(Decimal("0.01"))
-    med_ret = Decimal(str(median(matured_vals))).quantize(Decimal("0.01"))
-
-    pf_ratio: Decimal | None = None
-    if wins and losses:
-        avg_win = sum(wins, Decimal("0")) / Decimal(len(wins))
-        avg_loss = abs(sum(losses, Decimal("0")) / Decimal(len(losses)))
-        if avg_loss > 0:
-            pf_ratio = (avg_win / avg_loss).quantize(Decimal("0.01"))
-
-    src_summaries: list[OutcomesSourceSummary] = []
-    for src, info in by_src.items():
-        vals_list = info["vals"] if isinstance(info["vals"], list) else []
-        mc = len(vals_list)
-        wr = (
-            (Decimal(sum(1 for v in vals_list if v > 0)) * Decimal("100") / Decimal(mc)).quantize(Decimal("0.1"))
-            if mc > 0
-            else None
-        )
-        src_summaries.append(
-            OutcomesSourceSummary(
-                source_type=_SOURCE_LABELS.get(src, src),
-                total_count=int(info["total"]),
-                matured_count=mc,
-                win_rate_pct=wr,
-            )
-        )
-
-    return OutcomesStatsSummary(
-        matured_count=matured_count,
-        pending_count=pending_count,
-        win_rate_pct=win_rate,
-        avg_return_pct=avg_ret,
-        median_return_pct=med_ret,
-        profit_factor_ratio=pf_ratio,
-        returns_pct=tuple(matured_vals),
-        sources=tuple(src_summaries),
+def load_outcomes_stats(
+    db_path: Path | None = None,
+    *,
+    window_days: int | None = None,
+    return_basis: str | None = None,
+    config: TWStockConfig | None = None,
+) -> OutcomesStatsSummary:
+    """唯讀彙總 evidence_outcomes（依 window_days 與 return_basis 分組，委派至唯讀服務）。"""
+    return read_outcomes_stats(
+        db_path,
+        config=config,
+        window_days=window_days,
+        return_basis=return_basis,
     )
 
 
@@ -253,17 +157,26 @@ class _ReturnHistogramCanvas(QWidget):
 class OutcomesStatsPanel(QFrame):
     """10 研究紀錄與覆盤：可收合之量化覆盤績效統計儀表區。"""
 
-    def __init__(self, parent: QWidget | None = None, *, db_path: Path | None = None) -> None:
+    def __init__(
+        self,
+        parent: QWidget | None = None,
+        *,
+        db_path: Path | None = None,
+        config: TWStockConfig | None = None,
+    ) -> None:
         super().__init__(parent)
         self.setObjectName("researchOutcomesStatsPanel")
         self._db_path = db_path
+        self._config = config
         self._summary: OutcomesStatsSummary | None = None
+        self._selected_window_days: int | None = None
+        self._selected_return_basis: str | None = None
         self._generation = 0
         self._worker: TaskWorker | None = None
         self._workers: list[TaskWorker] = []
         self._shutdown_started = False
         self._pending_refresh = True
-        self._loaded_db_sig: tuple[str, int] | None = None
+        self._loaded_query_sig: tuple[str, int, int | None, str | None] | None = None
 
         outer = QVBoxLayout(self)
         outer.setContentsMargins(0, 0, 0, 0)
@@ -272,6 +185,43 @@ class OutcomesStatsPanel(QFrame):
         self.section = CollapsibleSectionPanel("覆盤績效統計儀表區", collapsed=False, parent=self)
         self.section.setObjectName("researchOutcomesStatsCollapsible")
         outer.addWidget(self.section)
+
+        # 天期與口徑選擇列（避免 H5/H10/H20/H60 或不同 return_basis 混算）
+        ctrl_row = QWidget(self.section)
+        ctrl_l = QHBoxLayout(ctrl_row)
+        ctrl_l.setContentsMargins(4, 2, 4, 2)
+        ctrl_l.setSpacing(6)
+        ctrl_title = QLabel("持有天期：", ctrl_row)
+        ctrl_title.setStyleSheet(f"color: {MIDNIGHT_ANALYST.text_secondary}; font-size: 8.5pt;")
+        ctrl_l.addWidget(ctrl_title)
+
+        self._window_group = QButtonGroup(self)
+        self._window_group.setExclusive(True)
+        self._window_buttons: dict[int, QPushButton] = {}
+        for days in SUPPORTED_OUTCOME_WINDOWS:
+            btn = QPushButton(f"H{days}", ctrl_row)
+            btn.setCheckable(True)
+            btn.setObjectName(f"outcomesWindowH{days}Button")
+            btn.setProperty("variant", "ghost")
+            btn.setStyleSheet(
+                f"QPushButton {{ padding: 2px 8px; font-size: 8.5pt; border: 1px solid {MIDNIGHT_ANALYST.border}; border-radius: 4px; }}"
+                f"QPushButton:checked {{ background: {MIDNIGHT_ANALYST.accent}; color: {MIDNIGHT_ANALYST.app_bg}; font-weight: 700; }}"
+            )
+            btn.clicked.connect(lambda _checked=False, d=days: self.set_window_days(d))
+            self._window_group.addButton(btn, days)
+            self._window_buttons[days] = btn
+            ctrl_l.addWidget(btn)
+
+        basis_lbl = QLabel("報酬口徑：", ctrl_row)
+        basis_lbl.setStyleSheet(f"color: {MIDNIGHT_ANALYST.text_secondary}; font-size: 8.5pt; margin-left: 8px;")
+        ctrl_l.addWidget(basis_lbl)
+        self.basis_combo = QComboBox(ctrl_row)
+        self.basis_combo.setObjectName("outcomesReturnBasisCombo")
+        self.basis_combo.setMinimumWidth(165)
+        self.basis_combo.currentIndexChanged.connect(self._on_basis_changed)
+        ctrl_l.addWidget(self.basis_combo)
+        ctrl_l.addStretch(1)
+        self.section.content_layout.addWidget(ctrl_row)
 
         self.empty_label = QLabel(
             "尚無已成熟之持有期報酬樣本（等待更多交易日成熟後自動統計）。",
@@ -291,13 +241,14 @@ class OutcomesStatsPanel(QFrame):
         kpi_grid.setContentsMargins(0, 0, 0, 0)
         kpi_grid.setSpacing(6)
         self._kpi_cards: dict[str, tuple[QLabel, QLabel]] = {}
-        for key, title in (
-            ("matured", "已成熟樣本"),
-            ("win_rate", "整體勝率"),
-            ("avg_ret", "平均持有報酬"),
-            ("pf_med", "盈虧比 / 中位數"),
+        for key, title, tip in (
+            ("matured", "已成熟樣本", "僅統計選定天期與口徑中 outcome_status=ready 且具原始報酬之樣本。"),
+            ("win_rate", "原始勝率", "已成熟樣本中原始報酬 > 0% 之比例。"),
+            ("avg_ret", "平均原始報酬", "已成熟樣本之原始報酬平均值（基準缺失不影響原始報酬統計）。"),
+            ("pf_med", "平均盈虧比 / 中位數", "平均盈虧比（Payoff Ratio）= 平均獲利 ÷ |平均虧損|；副標另列中位數與總獲利因子。"),
         ):
             card = QFrame(kpi_wrap)
+            card.setToolTip(tip)
             card.setStyleSheet(
                 f"QFrame {{ background: {MIDNIGHT_ANALYST.surface_2}; "
                 f"border: 1px solid {MIDNIGHT_ANALYST.border}; border-radius: 6px; }}"
@@ -337,7 +288,15 @@ class OutcomesStatsPanel(QFrame):
 
         self.section.content_layout.addWidget(self.body_widget)
 
+        self.quality_benchmark_strip = QLabel("", self.section)
+        self.quality_benchmark_strip.setWordWrap(True)
+        self.quality_benchmark_strip.setStyleSheet(
+            f"color: {MIDNIGHT_ANALYST.text_secondary}; font-size: 8.5pt; padding: 2px 6px;"
+        )
+        self.section.content_layout.addWidget(self.quality_benchmark_strip)
+
         self.source_strip = QLabel("", self.section)
+        self.source_strip.setWordWrap(True)
         self.source_strip.setStyleSheet(
             f"color: {MIDNIGHT_ANALYST.text_secondary}; font-size: 8.5pt; padding: 2px 6px;"
         )
@@ -347,13 +306,29 @@ class OutcomesStatsPanel(QFrame):
     def matured_count(self) -> int:
         return self._summary.matured_count if self._summary is not None else 0
 
-    def _db_signature(self) -> tuple[str, int]:
-        target = self._db_path or _resolve_db_path()
+    def set_window_days(self, window_days: int) -> None:
+        if self._selected_window_days == window_days:
+            return
+        self._selected_window_days = window_days
+        self._selected_return_basis = None
+        self._loaded_query_sig = None
+        self.refresh()
+
+    def _on_basis_changed(self, _index: int) -> None:
+        basis = self.basis_combo.currentData()
+        if not isinstance(basis, str) or not basis or basis == self._selected_return_basis:
+            return
+        self._selected_return_basis = basis
+        self._loaded_query_sig = None
+        self.refresh()
+
+    def _query_signature(self) -> tuple[str, int, int | None, str | None]:
+        target = self._db_path or _resolve_db_path(self._config)
         try:
             mtime = target.stat().st_mtime_ns if target.exists() else 0
         except OSError:
             mtime = 0
-        return (str(target), mtime)
+        return (str(target), mtime, self._selected_window_days, self._selected_return_basis)
 
     def showEvent(self, event) -> None:  # noqa: N802
         super().showEvent(event)
@@ -377,22 +352,72 @@ class OutcomesStatsPanel(QFrame):
         self.begin_shutdown()
         super().closeEvent(event)
 
+    def _sync_selector_controls(self, summary: OutcomesStatsSummary) -> None:
+        avail_wins = set(summary.available_windows)
+        selected_win = summary.selected_window_days
+        for days, btn in self._window_buttons.items():
+            with QSignalBlocker(btn):
+                btn.setChecked(selected_win == days)
+                if avail_wins:
+                    btn.setEnabled(days in avail_wins or selected_win == days)
+                else:
+                    btn.setEnabled(True)
+        with QSignalBlocker(self.basis_combo):
+            self.basis_combo.clear()
+            bases = summary.available_bases or (
+                (summary.selected_return_basis,) if summary.selected_return_basis else ()
+            )
+            for b in bases:
+                self.basis_combo.addItem(format_return_basis_label(b), b)
+            if summary.selected_return_basis:
+                idx = self.basis_combo.findData(summary.selected_return_basis)
+                if idx >= 0:
+                    self.basis_combo.setCurrentIndex(idx)
+            self.basis_combo.setEnabled(self.basis_combo.count() > 1)
+
     def _apply_summary(self, summary: OutcomesStatsSummary) -> None:
         self._summary = summary
+        if summary.selected_window_days is not None:
+            self._selected_window_days = summary.selected_window_days
+        if summary.selected_return_basis is not None:
+            self._selected_return_basis = summary.selected_return_basis
+        self._sync_selector_controls(summary)
+
+        if summary.status == "missing_db":
+            self.body_widget.hide()
+            self.quality_benchmark_strip.hide()
+            self.source_strip.hide()
+            self.empty_label.setText("找不到本機 SQLite 資料庫，無法統計覆盤報酬。")
+            self.empty_label.show()
+            return
+        if summary.status == "error":
+            self.body_widget.hide()
+            self.quality_benchmark_strip.hide()
+            self.source_strip.hide()
+            self.empty_label.setText(f"覆盤統計讀取失敗：{summary.error_message or '未知錯誤'}")
+            self.empty_label.show()
+            return
         if summary.matured_count == 0:
             self.body_widget.hide()
+            self.quality_benchmark_strip.hide()
             self.source_strip.hide()
+            win_tag = f"H{summary.selected_window_days} " if summary.selected_window_days else ""
+            pending_note = f"（待成熟 {summary.pending_count:,} 筆）" if summary.pending_count else ""
+            self.empty_label.setText(
+                f"{win_tag}尚無已成熟之持有期報酬樣本{pending_note}（不跨天期或口徑混算）。"
+            )
             self.empty_label.show()
             return
 
         self.empty_label.hide()
         self.body_widget.show()
+        win_prefix = f"H{summary.selected_window_days} " if summary.selected_window_days else ""
         self._kpi_cards["matured"][0].setText(f"{summary.matured_count:,} 筆")
-        self._kpi_cards["matured"][1].setText(f"待成熟 {summary.pending_count:,} 筆（不混算）")
+        self._kpi_cards["matured"][1].setText(f"{win_prefix}待成熟 {summary.pending_count:,} 筆（不混算）")
 
         wr_txt = f"{summary.win_rate_pct:.1f}%" if summary.win_rate_pct is not None else "—"
         self._kpi_cards["win_rate"][0].setText(wr_txt)
-        self._kpi_cards["win_rate"][1].setText("報酬 > 0 比例")
+        self._kpi_cards["win_rate"][1].setText("原始報酬 > 0 比例")
 
         avg_v = summary.avg_return_pct
         if avg_v is not None:
@@ -403,14 +428,46 @@ class OutcomesStatsPanel(QFrame):
             )
         else:
             self._kpi_cards["avg_ret"][0].setText("—")
-        self._kpi_cards["avg_ret"][1].setText("已成熟樣本平均")
+        self._kpi_cards["avg_ret"][1].setText("原始報酬平均（含缺基準列）")
 
         pf_txt = f"{summary.profit_factor_ratio:.2f}" if summary.profit_factor_ratio is not None else "—"
         med_txt = f"{summary.median_return_pct:+.2f}%" if summary.median_return_pct is not None else "—"
+        total_pf_note = (
+            f"｜獲利因子 {summary.total_profit_factor:.2f}"
+            if summary.total_profit_factor is not None
+            else ""
+        )
         self._kpi_cards["pf_med"][0].setText(pf_txt)
-        self._kpi_cards["pf_med"][1].setText(f"中位數：{med_txt}")
+        self._kpi_cards["pf_med"][1].setText(f"中位數：{med_txt}{total_pf_note}")
 
         self.histogram.set_data(summary.returns_pct, summary.avg_return_pct)
+
+        # 品質與基準超額可用性說明（基準缺失時明示超額不可用／分母，不以 0 填補）
+        qb_parts: list[str] = []
+        if summary.observed_count or summary.degraded_count:
+            qb_parts.append(
+                f"品質分層：已觀測 {summary.observed_count}／降級 {summary.degraded_count} 筆"
+            )
+        if summary.benchmark_available_count > 0 and summary.avg_benchmark_excess_pct is not None:
+            miss_b = f"（缺基準 {summary.benchmark_missing_count} 筆未計）" if summary.benchmark_missing_count else ""
+            qb_parts.append(
+                f"大盤超額平均 {summary.avg_benchmark_excess_pct:+.2f}%（{summary.benchmark_available_count}/{summary.matured_count} 筆）{miss_b}"
+            )
+        elif summary.benchmark_missing_count > 0:
+            qb_parts.append(f"大盤超額：缺基準 {summary.benchmark_missing_count} 筆（不補零，僅呈原始報酬）")
+        if summary.industry_excess_available_count > 0 and summary.avg_industry_excess_pct is not None:
+            miss_i = f"（缺產業基準 {summary.industry_excess_missing_count} 筆未計）" if summary.industry_excess_missing_count else ""
+            qb_parts.append(
+                f"產業超額平均 {summary.avg_industry_excess_pct:+.2f}%（{summary.industry_excess_available_count}/{summary.matured_count} 筆）{miss_i}"
+            )
+        elif summary.industry_excess_missing_count > 0:
+            qb_parts.append(f"產業超額：缺基準 {summary.industry_excess_missing_count} 筆（不補零）")
+
+        if qb_parts:
+            self.quality_benchmark_strip.setText("　｜　".join(qb_parts))
+            self.quality_benchmark_strip.show()
+        else:
+            self.quality_benchmark_strip.hide()
 
         if summary.sources:
             parts = []
@@ -425,14 +482,14 @@ class OutcomesStatsPanel(QFrame):
     def _on_stats_loaded(
         self,
         generation: int,
-        db_sig: tuple[str, int],
+        query_sig: tuple[str, int, int | None, str | None],
         summary: object,
     ) -> None:
         if self._shutdown_started or generation != self._generation:
             return
         if not isinstance(summary, OutcomesStatsSummary):
             return
-        self._loaded_db_sig = db_sig
+        self._loaded_query_sig = query_sig
         self._apply_summary(summary)
 
     def refresh(self, db_path: Path | None = None) -> None:
@@ -444,8 +501,8 @@ class OutcomesStatsPanel(QFrame):
             self._pending_refresh = True
             return
         self._pending_refresh = False
-        db_sig = self._db_signature()
-        if db_sig == self._loaded_db_sig and self._summary is not None:
+        query_sig = self._query_signature()
+        if query_sig == self._loaded_query_sig and self._summary is not None:
             return
 
         self._generation += 1
@@ -454,14 +511,26 @@ class OutcomesStatsPanel(QFrame):
             self._worker.cancel()
 
         target_path = self._db_path
-        worker = TaskWorker(
-            load_outcomes_stats,
-            target_path,
-        )
+        win_days = self._selected_window_days
+        ret_basis = self._selected_return_basis
+        cfg = self._config
+
+        def _invoke_loader() -> OutcomesStatsSummary:
+            sig = inspect.signature(load_outcomes_stats)
+            if "window_days" in sig.parameters:
+                return load_outcomes_stats(
+                    target_path,
+                    window_days=win_days,
+                    return_basis=ret_basis,
+                    config=cfg,
+                )
+            return load_outcomes_stats(target_path)
+
+        worker = TaskWorker(_invoke_loader)
         self._worker = worker
         self._workers.append(worker)
         worker.finished.connect(
-            lambda res, g=gen, sig=db_sig: self._on_stats_loaded(g, sig, res)
+            lambda res, g=gen, sig=query_sig: self._on_stats_loaded(g, sig, res)
         )
         worker.native_thread_finished.connect(
             lambda w=worker: (

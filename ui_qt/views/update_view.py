@@ -5410,7 +5410,8 @@ class UpdateView(QWidget):
                 QDialogButtonBox.Ok | QDialogButtonBox.Cancel,
                 parent=review_dialog,
             )
-            review_buttons.button(QDialogButtonBox.Ok).setText("選擇新檔並記錄決定")
+            from ui_qt.utils.date_format import localize_button_box
+            localize_button_box(review_buttons, ok_text="選擇新檔並記錄決定")
             review_buttons.button(QDialogButtonBox.Ok).setEnabled(False)
             confirmation.toggled.connect(review_buttons.button(QDialogButtonBox.Ok).setEnabled)
             review_buttons.accepted.connect(review_dialog.accept)

@@ -387,6 +387,8 @@ def test_product_overview_constructor_failure_keeps_loaded_report(monkeypatch):
 
 def test_price_origin_and_saved_general_snapshot_keep_separate_dates_and_identity(
     exact_price_store: dict[str, Any],
+    tmp_path,
+    monkeypatch,
 ):
     app = _app()
     stock, selection = _price_selection(exact_price_store)
@@ -397,6 +399,7 @@ def test_price_origin_and_saved_general_snapshot_keep_separate_dates_and_identit
         price_view = workspace.price_research_view
         assert price_view is not None
         assert workspace.content_stack.currentWidget() is workspace.price_research_page
+        assert not workspace.export_markdown_action.isEnabled()
         assert price_view.detail_tabs.tabBar().isHidden()
         assert workspace.price_section_selector.count() == 2
         assert "價格選股原來源（可得時間未知）" in workspace.price_source_header.text()
@@ -442,6 +445,17 @@ def test_price_origin_and_saved_general_snapshot_keep_separate_dates_and_identit
         workspace.research_content_action.click()
         assert workspace.report_tabs.currentWidget() is saved_view
         assert saved_view.get_loaded_report_snapshot().identity_sha256 == snapshot.identity_sha256
+        from ui_qt.views import stock_research_workspace as workspace_module
+
+        export_path = tmp_path / "historical.md"
+        monkeypatch.setattr(workspace_module.QFileDialog, "getSaveFileName", lambda *args: (str(export_path), ""))
+        monkeypatch.setattr(workspace_module.QMessageBox, "information", lambda *args: None)
+        assert workspace.export_markdown_action.isEnabled()
+        workspace.export_markdown_action.click()
+        output = export_path.read_text(encoding="utf-8")
+        assert historical_context.result_id in output
+        assert "決策日：2026-10-06" in output
+        assert "歷史釘定的母體價量研究" in output
     finally:
         workspace.request_close()
         _wait(app, lambda: not workspace.is_busy())

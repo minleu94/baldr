@@ -8,8 +8,8 @@ from dataclasses import dataclass
 from PySide6.QtCore import QEvent, QSize, Signal, Qt, QSignalBlocker
 from PySide6.QtGui import QColor
 from PySide6.QtWidgets import (
-    QBoxLayout, QButtonGroup, QComboBox, QFrame, QGroupBox, QHBoxLayout, QLabel, QLineEdit,
-    QListWidget, QListWidgetItem, QPushButton, QScrollArea, QSizePolicy, QStackedWidget,
+    QBoxLayout, QButtonGroup, QComboBox, QFileDialog, QFrame, QGroupBox, QHBoxLayout, QLabel, QLineEdit,
+    QListWidget, QListWidgetItem, QMessageBox, QPushButton, QScrollArea, QSizePolicy, QStackedWidget,
     QStyle, QStyledItemDelegate, QTabWidget, QVBoxLayout, QWidget,
 )
 
@@ -207,6 +207,11 @@ class StockResearchWorkspace(QWidget):
         self.prepare_backtest_action.setAccessibleName("以目前一般個股報告準備回測")
         self.prepare_backtest_action.setToolTip("只為已載入的一般最新可用個股報告預填，不會執行回測。")
         self.prepare_backtest_action.clicked.connect(self._emit_prepare_backtest_request)
+        self.export_markdown_action = QPushButton("匯出 Markdown", self.product_action_row)
+        self.export_markdown_action.setObjectName("stockResearchExportMarkdownAction")
+        self.export_markdown_action.setAccessibleName("匯出目前個股研究報告為 Markdown")
+        self.export_markdown_action.setToolTip("將目前載入的個股研究報告（含來源、日期、快照身分與資料限制）匯出至本機 Markdown 檔。")
+        self.export_markdown_action.clicked.connect(self._export_markdown_report)
 
         operations_group = QWidget(self.product_action_row)
         operations_group.setObjectName("stockResearchOperationsGroup")
@@ -227,18 +232,22 @@ class StockResearchWorkspace(QWidget):
         operations_layout.addWidget(self.price_comparison_action)
         self.prepare_backtest_action.setParent(operations_group)
         operations_layout.addWidget(self.prepare_backtest_action)
+        self.export_markdown_action.setParent(operations_group)
+        operations_layout.addWidget(self.export_markdown_action)
         for btn in (
             self.general_lookup_button,
             self.current_quote_button,
             self.favorite_action,
             self.price_comparison_action,
             self.prepare_backtest_action,
+            self.export_markdown_action,
         ):
             btn.setSizePolicy(QSizePolicy.Policy.Maximum, QSizePolicy.Policy.Fixed)
             btn.setStyleSheet("QPushButton { padding: 2px 7px; min-height: 20px; font-size: 8.5pt; }")
         self.favorite_action.show()
         self.price_comparison_action.show()
         self.prepare_backtest_action.show()
+        self.export_markdown_action.show()
 
         self._product_action_group = QButtonGroup(self)
         self._product_action_group.setExclusive(True)
@@ -655,18 +664,21 @@ class StockResearchWorkspace(QWidget):
                 return context
             return None
 
-        if self.content_stack.currentWidget() is not self.general_report_page:
-            return None
-        report_page = self.report_tabs.currentWidget()
-        if not isinstance(report_page, StockResearchReportView):
-            report_page = getattr(self, "_product_content_report", self.report_view)
-        if not isinstance(report_page, StockResearchReportView):
-            return None
-        identity = report_page.loaded_report_identity()
+        report_page = self._active_report_view()
+        identity = report_page.loaded_report_identity() if report_page is not None else None
         if identity is None:
             return None
         code, context = identity
         return context if context is not None and context.stock_code == code else None
+
+    def _active_report_view(self) -> StockResearchReportView | None:
+        if self.content_stack.currentWidget() is not self.general_report_page:
+            return None
+        current = self.report_tabs.currentWidget()
+        if isinstance(current, StockResearchReportView):
+            return current
+        report = getattr(self, "_product_content_report", self.report_view)
+        return report if isinstance(report, StockResearchReportView) else None
 
     def capture_historical_view(self) -> HistoricalResearchViewToken | None:
         """記錄目前可見的固定報告或原價格詳情，以供 host 重核後返回。"""
@@ -854,7 +866,7 @@ class StockResearchWorkspace(QWidget):
             report_widget = (
                 price_view
                 if price_active and price_view is not None
-                else getattr(self, "_product_content_report", self.report_view)
+                else self._active_report_view()
             )
             loaded_report = getattr(report_widget, "_loaded_report", None)
             if active_context is not None:
@@ -876,21 +888,23 @@ class StockResearchWorkspace(QWidget):
                     if price_points:
                         data_date = getattr(price_points[-1], "data_date", None)
                 date_str = str(data_date or "未知")
-                if active_context.source_kind == "explicit_latest_stock_research" or not decision_date:
+                if active_context.source_kind in {"explicit_latest_stock_research", "watchlist_current_stock_research"}:
                     self.context_identity_label.setText(
-                        f"標的：{stock_text}｜一般個股查詢"
+                        f"標的：{stock_text}｜一般個股研究（最新可用資料，非歷史快照）｜資料截至：{date_str}"
                     )
                 else:
                     self.context_identity_label.setText(
-                        f"標的：{stock_text}｜來源：{source_kind}｜決策日：{decision_date}｜資料截至日：{date_str}"
+                        f"標的：{stock_text}｜來源：{source_kind}｜決策日：{decision_date or '未知'}｜資料截至日：{date_str}"
                     )
             else:
-                loaded_code = str(getattr(loaded_report, "stock_code", "") or "").strip() if loaded_report is not None else ""
+                identity = report_widget.loaded_report_identity() if isinstance(report_widget, StockResearchReportView) else None
+                loaded_code = identity[0] if identity is not None else ""
                 if loaded_code:
                     loaded_name = str(getattr(loaded_report, "stock_name", "") or "").strip()
                     stock_text = f"{loaded_code} {loaded_name}".strip()
+                    as_of_str = str(getattr(loaded_report, "as_of", "") or "未知")
                     self.context_identity_label.setText(
-                        f"標的：{stock_text}｜一般個股查詢"
+                        f"標的：{stock_text}｜一般個股研究（最新可用資料，非歷史快照）｜資料截至：{as_of_str}"
                     )
                 else:
                     self.context_identity_label.setText("尚未選取研究標的")
@@ -918,6 +932,11 @@ class StockResearchWorkspace(QWidget):
         )
         backtest_context = self._live_general_backtest_context()
         self.prepare_backtest_action.setEnabled(backtest_context is not None)
+        if hasattr(self, "export_markdown_action"):
+            report_target = self._active_report_view()
+            self.export_markdown_action.setEnabled(
+                report_target is not None and report_target.loaded_report_identity() is not None
+            )
         if price_active:
             self.price_comparison_action.setToolTip(
                 "加入目前已核驗的母體價量原來源比較清單。"
@@ -943,6 +962,38 @@ class StockResearchWorkspace(QWidget):
                 self.prepare_backtest_action.setToolTip(
                     "準備回測僅適用於已載入的一般最新可用個股報告；不會執行回測。"
                 )
+
+    def _export_markdown_report(self) -> None:
+        """將目前載入的個股研究報告匯出為使用者指定的本機 Markdown 檔。"""
+        from pathlib import Path
+        from app_module.stock_research_markdown_export import write_stock_research_report_markdown
+
+        report_target = self._active_report_view()
+        try:
+            snapshot = report_target.get_loaded_report_snapshot() if report_target is not None else None
+        except ValueError as exc:
+            QMessageBox.warning(self, "匯出失敗", f"無法核對目前的報告：{exc}")
+            return
+        if snapshot is None:
+            QMessageBox.information(self, "匯出 Markdown", "目前尚未載入可匯出的個股研究報告。")
+            return
+        code = snapshot.stock_code
+        as_of = (snapshot.report.as_of or "latest").replace("/", "-")
+        default_name = f"{code}_research_{as_of}.md"
+        selected_path, _ = QFileDialog.getSaveFileName(
+            self,
+            "匯出個股研究報告（Markdown）",
+            default_name,
+            "Markdown 檔案 (*.md);;所有檔案 (*.*)",
+        )
+        if not selected_path:
+            return
+        try:
+            write_stock_research_report_markdown(Path(selected_path), snapshot.report, context=snapshot.context)
+        except Exception as exc:  # noqa: BLE001
+            QMessageBox.warning(self, "匯出失敗", f"無法寫入 Markdown 檔案：{exc}")
+            return
+        QMessageBox.information(self, "匯出完成", f"已將個股研究報告匯出至：\n{selected_path}")
 
     def _sync_price_section_selector(self, candidate: QWidget, index: int) -> None:
         if (

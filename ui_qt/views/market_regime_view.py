@@ -1762,6 +1762,8 @@ class MarketRegimeView(QWidget):
         root.addWidget(scroll, 1)
 
         buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Close, dialog)
+        from ui_qt.utils.date_format import localize_button_box
+        localize_button_box(buttons)
         buttons.rejected.connect(dialog.reject)
         buttons.accepted.connect(dialog.accept)
         root.addWidget(buttons)

@@ -102,6 +102,57 @@ def test_option_a_end_to_end_1418_no_fill_1325_fill_and_reconciles(tmp_path: Pat
     assert report.discrepancies == ()
 
 
+def test_candidate_settlement_matches_formal_costs_for_frozen_fills(tmp_path: Path) -> None:
+    from app_module.paper_portfolio_policy import PaperPortfolioPolicyConfig
+    from data_module.paper_daily_execution_producer import _trade_financials
+    from financial_module.units import apply_bps_to_price, bps_to_rate
+
+    formal = PaperPortfolioPolicyConfig()
+    policy = OptionAExecutionPolicy(
+        commission_rate=bps_to_rate(formal.commission_bp_per_side),
+        sell_tax_rate=bps_to_rate(formal.sell_tax_bp),
+        minimum_cash_bp=formal.minimum_cash_bp,
+    )
+    reference = Decimal("100.00")
+    buy = apply_bps_to_price(reference, formal.slippage_bp_per_side, side="buy")
+    sell = apply_bps_to_price(reference, formal.slippage_bp_per_side, side="sell")
+    store = OptionAPaperExecutionStore(tmp_path / "candidate_cost_parity.sqlite")
+    arguments = dict(
+        portfolio_id="paper-test", decision_date="2026-12-18", reference_date="2026-12-18",
+        execution_date="2026-12-21", source_file_hash="isolated-frozen-fill-fixture",
+        orders=(
+            PaperOrderRequest("1418", "SELL", 1000, 1),
+            PaperOrderRequest("1325", "SELL", 1000, 2),
+            PaperOrderRequest("1326", "BUY", 1000, 3),
+        ),
+        observations={
+            "1418": _official_1418_no_fill_obs(),
+            "1325": _normal_obs("1325", str(sell)),
+            "1326": _normal_obs("1326", str(buy)),
+        },
+        reference_volumes={"1418": 500_000, "1325": 500_000, "1326": 500_000},
+        reference_prices={"1418": reference, "1325": reference, "1326": reference},
+        starting_positions_if_uninitialized={"1418": 1000, "1325": 1000},
+        starting_cash_if_uninitialized=Decimal("500000.00"), policy=policy,
+    )
+    result = store.execute_batch(**arguments)
+    rows = {row.symbol: row for row in result.orders}
+    cash = Decimal(result.starting_cash)
+    for symbol, side, price in (("1325", "sell", sell), ("1326", "buy", buy)):
+        gross, commission, tax, *_ = _trade_financials(
+            reference=reference, fill_price=price, quantity=1000, side=side,
+            policy=formal, total_value=Decimal("700000.00"),
+        )
+        row = rows[symbol]
+        assert (Decimal(row.gross_amount), Decimal(row.commission), Decimal(row.tax)) == (gross, commission, tax)
+        cash += (gross if side == "sell" else -gross) - commission - tax
+    assert Decimal(result.ending_cash) == cash
+    assert rows["1418"].filled_shares == 0
+    assert result.ending_positions == {"1418": 1000, "1326": 1000}
+    assert store.execute_batch(**arguments).idempotent_replay
+    assert verify_option_a_sqlite_reconciliation(store.db_path).reconciled
+
+
 def test_option_a_cash_reserve_liquidity_cap_and_lookahead_guard(tmp_path: Path) -> None:
     db_path = tmp_path / "option_a_caps.sqlite"
     store = OptionAPaperExecutionStore(db_path)

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
 
@@ -190,6 +191,41 @@ def test_common_pool_ledger_preserves_denominator_for_pending_and_missing_and_tr
     assert rule_stats["excess_return_vs_benchmark_bp"] is None
     # 已結算部位對全分母貢獻 = (42000 - 40000) / 100000 = +200 bp（不可把 pending/missing 踢出分母）
     assert rule_stats["settled_contribution_full_denominator_bp"] == 200
+
+
+@pytest.mark.parametrize("missing", ["A0", "Rule"])
+def test_missing_required_arm_cannot_mature(missing: str) -> None:
+    contract = _base_contract()
+    ledger = CommonPoolComparisonLedger(
+        cohort_id="partial", expected_contract=contract, scheduled_h20_exit_date=date(2027, 1, 19)
+    )
+    for name in ("EW", "Rule", "A0", "V27_HGB"):
+        if name != missing:
+            ledger.register_arm(_settled_arm(name, contract, Decimal("100000")))
+    result = ledger.evaluate(as_of_date=date(2027, 1, 20), completed_mature_cohorts=20)
+    assert not result["cohort_matured"]
+    assert result["gate5_status"] == "inconclusive"
+    assert f"missing_required_arm:{missing}" in result["blockers"]
+
+
+def test_unallocated_cash_and_pool_boundary() -> None:
+    contract = _base_contract()
+    ledger = CommonPoolComparisonLedger(
+        cohort_id="cash", expected_contract=contract, scheduled_h20_exit_date=date(2027, 1, 19)
+    )
+    ew = _settled_arm("EW", contract, Decimal("100000"))
+    ledger.register_arm(ew)
+    with pytest.raises(Gate5ComparisonError, match="allocated_capital"):
+        replace(ew, initial_capital=Decimal("99999"))
+    with pytest.raises(Gate5ComparisonError, match="initial_capital"):
+        ledger.register_arm(replace(ew, arm_name="Rule", initial_capital=Decimal("100001")))
+    ledger.register_arm(replace(ew, arm_name="Rule", positions=ew.positions[:1]))
+    ledger.register_arm(replace(ew, arm_name="A0", positions=(replace(ew.positions[0], symbol="9999"),)))
+    result = ledger.evaluate(as_of_date=date(2027, 1, 20), completed_mature_cohorts=20)
+    assert result["arms"]["Rule"]["net_return_bp"] == 0
+    assert result["arms"]["A0"]["excess_return_vs_benchmark_bp"] is None
+    assert result["blockers"] == ("outside_ew_pool:A0",)
+    assert not result["cohort_matured"]
 
 
 def test_bare_float_rejected_in_contract_and_positions() -> None:

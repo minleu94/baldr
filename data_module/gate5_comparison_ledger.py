@@ -146,6 +146,8 @@ class ArmLedgerSubmission:
         symbols = [pos.symbol for pos in self.positions]
         if len(set(symbols)) != len(symbols):
             raise Gate5ComparisonError(f"比較臂 {self.arm_name} 含重複標的")
+        if sum((p.allocated_capital for p in self.positions), Decimal("0")) > cap:
+            raise Gate5ComparisonError("allocated_capital 合計超過初始本金")
 
 
 class CommonPoolComparisonLedger:
@@ -204,6 +206,8 @@ class CommonPoolComparisonLedger:
             raise Gate5ComparisonError(f"重複註冊比較臂: {submission.arm_name}")
 
         self._assert_contract_match(submission.arm_name, submission.contract)
+        if any(a.initial_capital != submission.initial_capital for a in self._arms.values()):
+            raise Gate5ComparisonError("比較臂 initial_capital 不一致")
 
         # 核對目標權重總和不得超過 1（容許 1e-6 以內四捨五入誤差）
         total_weight = sum((p.target_weight for p in submission.positions), Decimal("0"))
@@ -275,7 +279,9 @@ class CommonPoolComparisonLedger:
                 (p.ending_value for p in positions if p.ending_value is not None),
                 Decimal("0"),
             )
-            net_pnl = total_ending - capital
+            # 未分配本金仍在現金帳，不能當作損失。部位內留存現金已含於 ending_value。
+            allocated = sum((p.allocated_capital for p in positions), Decimal("0"))
+            net_pnl = total_ending - allocated
             net_return_decimal = net_pnl / capital
             net_return_bp = _to_bp(net_return_decimal)
 
@@ -346,7 +352,15 @@ class CommonPoolComparisonLedger:
         ew_metric = arm_metrics[self._benchmark_arm]
         ew_net_dec: Decimal | None = ew_metric["net_return_decimal"]
 
+        blockers: list[str] = []
+        for name in sorted({"Rule", "A0", "EW"} - self._arms.keys()):
+            blockers.append(f"missing_required_arm:{name}")
+        # EW 持有完整共同池，其他臂可以只選 Top-K。
+        pool = {p.symbol for p in self._arms["EW"].positions} if "EW" in self._arms else set()
         for arm_name, metric in arm_metrics.items():
+            if pool and any(p.symbol not in pool for p in self._arms[arm_name].positions):
+                blockers.append(f"outside_ew_pool:{arm_name}")
+                continue
             arm_net_dec: Decimal | None = metric["net_return_decimal"]
             if arm_net_dec is not None and ew_net_dec is not None:
                 excess_dec = arm_net_dec - ew_net_dec
@@ -356,10 +370,9 @@ class CommonPoolComparisonLedger:
         days_remaining = max(0, (self._scheduled_h20_exit_date - as_of_date).days)
         calendar_matured = as_of_date >= self._scheduled_h20_exit_date
         all_arms_finalized = all(m["finalized"] for m in arm_metrics.values())
-        cohort_matured = calendar_matured and all_arms_finalized
+        cohort_matured = calendar_matured and all_arms_finalized and not blockers
 
         effective_mature_cohorts = mature_cohorts + (1 if cohort_matured else 0)
-        blockers: list[str] = []
 
         if len(self._arms) < 2:
             blockers.append("insufficient_comparison_arms")

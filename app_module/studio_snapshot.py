@@ -11,6 +11,8 @@ from pathlib import Path
 from typing import Any
 
 from data_module.company_registry import INDUSTRY_CODE_TO_CATEGORY
+from data_module.config import TWStockConfig
+from data_module.phase3c_backfill_runner import configured_candidate_db_path
 
 Row = dict[str, Any]
 
@@ -48,27 +50,70 @@ def change_volume(v: Any) -> float | None:
     return value / 1000 if value is not None else None
 
 
-def detail(db: sqlite3.Connection, code: str, day: str, tables: set[str]) -> Row:
+def _read_candidate_institutional_flows(
+    candidate_path: Path,
+    code: str,
+    iso: str,
+) -> list[tuple[Any, ...]]:
+    """唯讀查詢隔離候選庫的 institutional_flows，供正式庫落後時補充顯示。"""
+    if not candidate_path.is_file():
+        return []
+    try:
+        with closing(
+            sqlite3.connect(candidate_path.resolve().as_uri() + "?mode=ro", uri=True, timeout=2)
+        ) as cdb:
+            cdb.execute("PRAGMA query_only=ON")
+            has_tbl = cdb.execute(
+                "SELECT 1 FROM sqlite_master WHERE type='table' AND name='institutional_flows'"
+            ).fetchone()
+            if not has_tbl:
+                return []
+            return cdb.execute(
+                "SELECT decision_date,foreign_investor_net,investment_trust_net,dealer_net,quality,available_date "
+                "FROM institutional_flows WHERE stock_code=? AND decision_date<=? "
+                "AND (available_date IS NULL OR available_date<=?) ORDER BY decision_date DESC LIMIT 10",
+                (code, iso, iso),
+            ).fetchall()
+    except Exception:
+        return []
+
+
+def detail(
+    db: sqlite3.Connection,
+    code: str,
+    day: str,
+    tables: set[str],
+    *,
+    candidate_db_path: Path | None = None,
+) -> Row:
     iso = datetime.strptime(day, "%Y%m%d").date().isoformat()
     item: Row = dict(bars=history(db, code, day))
+    flows: list[tuple[Any, ...]] = []
+    flow_source = "formal"
     if "institutional_flows" in tables:
         flows = db.execute(
             "SELECT decision_date,foreign_investor_net,investment_trust_net,dealer_net,quality,available_date "
             "FROM institutional_flows WHERE stock_code=? AND decision_date<=? "
             "AND (available_date IS NULL OR available_date<=?) ORDER BY decision_date DESC LIMIT 10",
             (code, iso, iso)).fetchall()
-        if flows:
-            row = flows[0]
-            item["flows"] = [[r[0], *(change_volume(v) for v in r[1:4]), r[4]] for r in flows]
-            item.update(
-                flowDay=row[0],
-                flow=change_volume(row[1]),
-                trust=change_volume(row[2]),
-                dealer=change_volume(row[3]),
-                quality=row[4],
-                flowAvailableDate=row[5],
-                flowAvailableDates=[r[5] for r in flows],
-            )
+    if candidate_db_path is not None:
+        cand_flows = _read_candidate_institutional_flows(candidate_db_path, code, iso)
+        if cand_flows and (not flows or str(cand_flows[0][0]) > str(flows[0][0])):
+            flows = cand_flows
+            flow_source = "candidate"
+    if flows:
+        row = flows[0]
+        item["flows"] = [[r[0], *(change_volume(v) for v in r[1:4]), r[4]] for r in flows]
+        item.update(
+            flowDay=row[0],
+            flow=change_volume(row[1]),
+            trust=change_volume(row[2]),
+            dealer=change_volume(row[3]),
+            quality=row[4],
+            flowAvailableDate=row[5],
+            flowAvailableDates=[r[5] for r in flows],
+            flowSource=flow_source,
+        )
     if "fundamental_monthly_revenues" in tables:
         revenues: Row = {}
         for period, amount in db.execute(
@@ -87,13 +132,29 @@ def detail(db: sqlite3.Connection, code: str, day: str, tables: set[str]) -> Row
     return item
 
 
-def snapshot(path: Path, code: str = "", day: str = "") -> Row:
+def snapshot(
+    path: Path,
+    code: str = "",
+    day: str = "",
+    *,
+    candidate_db_path: Path | None = None,
+) -> Row:
+    resolved_candidate = candidate_db_path
+    if resolved_candidate is None:
+        try:
+            default_formal = (Path(TWStockConfig().data_root) / "sqlite" / "twstock.db").resolve()
+            if path.resolve() == default_formal:
+                cand = configured_candidate_db_path()
+                if cand is not None and cand.is_file():
+                    resolved_candidate = cand
+        except Exception:
+            resolved_candidate = None
     with closing(sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True, timeout=2)) as db:
         db.execute("PRAGMA query_only=ON")
         db.execute("BEGIN")
         tables = {r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
         if code:
-            return detail(db, code, day, tables)
+            return detail(db, code, day, tables, candidate_db_path=resolved_candidate)
         days = [r[0] for r in db.execute("SELECT DISTINCT 日期 FROM daily_prices ORDER BY 日期 DESC LIMIT 6")]
         if not days:
             raise ValueError("empty daily prices")

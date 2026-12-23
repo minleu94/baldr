@@ -569,6 +569,8 @@ class StockPreview(QWidget):
                 else "未提供 available_date，不宣稱歷史 PIT 可用"
             )
             q_note = quality_label(detail.get("quality"))
+            if detail.get("flowSource") == "candidate":
+                q_note = f"候選來源 · {q_note}"
             self.flow.setText(
                 f"{detail.get('flowDay', '—')} 外資  {fmt(detail.get('flow'), 1, True, ' 張')} · {q_note}（{avail_note}）"
             )
@@ -690,7 +692,8 @@ class StockPreview(QWidget):
         if not rows.count():
             rows.addItem("截止日以前沒有可核對的營收")
         layout.addWidget(rows)
-        layout.addWidget(label("近 10 筆法人淨額（張）　外資／投信／自營商／品質／可得日", True))
+        flow_source = "候選來源" if item.get("flowSource") == "candidate" else "正式來源"
+        layout.addWidget(label(f"近 10 筆法人淨額（張）　外資／投信／自營商／品質／可得日 · {flow_source}", True))
         flows = QListWidget()
         avail_dates = item.get("flowAvailableDates") or []
         for idx, (d, a, b, c, q) in enumerate(item.get("flows", [])):
@@ -1179,7 +1182,15 @@ class MarketOverview(QWidget):
         code = self.targets[0]
         d = self.data.cache.get(code,{})
         b = self.data.cache.get("branch:"+code,{})
-        self.signals[2].setText((f"{code} 外資 {fmt(d.get('flow'),0,True,' 張')}\n{d.get('flowDay','—')} "+("受限" if d.get('quality')=='degraded' else "")) if code else "查看市場資料 →")
+        flow_day = d.get("flowDay", "—")
+        if d.get("flowSource") == "candidate":
+            flow_tag = "・候選受限" if d.get("quality") == "degraded" else "・候選來源"
+        else:
+            flow_tag = " 受限" if d.get("quality") == "degraded" else ""
+        self.signals[2].setText(
+            f"{code} 外資 {fmt(d.get('flow'),0,True,' 張')}\n{flow_day}{flow_tag}"
+            if code else "查看市場資料 →"
+        )
         self.signals[3].setText(f"{code}  {b['rows'][0][0]}\n{b['day']} · {quality_label(b['quality'])}" if b.get("rows") else ("查看 "+code+" 分點 →" if code else "查看分點排行 →"))
 
 

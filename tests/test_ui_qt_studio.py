@@ -235,3 +235,52 @@ def test_inline_research_only_accepts_current_general_lookups():
     current.source_kind = "explicit_latest_stock_research"
     workspace.content_stack.currentWidget = lambda: object()
     assert current_code(workspace) == ""
+
+
+def test_candidate_institutional_flows_fallback_and_isolation(tmp_path: Path):
+    formal = tmp_path / "formal.db"
+    db = sqlite3.connect(formal)
+    db.executescript("""
+        CREATE TABLE daily_prices(日期 TEXT,證券代號,證券名稱,收盤價,成交股數,本益比,開盤價,最高價,最低價);
+        CREATE TABLE institutional_flows(stock_code,decision_date,foreign_investor_net,
+            investment_trust_net,dealer_net,quality,available_date);
+        INSERT INTO daily_prices VALUES('20261221','2330','台積電',1000,20000,20,990,1010,985);
+        INSERT INTO institutional_flows VALUES('2330','2026-12-14',2186000,0,0,'degraded','2026-12-14');
+    """)
+    db.commit()
+    db.close()
+
+    cand = tmp_path / "candidate.db"
+    cdb = sqlite3.connect(cand)
+    cdb.executescript("""
+        CREATE TABLE institutional_flows(stock_code,decision_date,foreign_investor_net,
+            investment_trust_net,dealer_net,quality,available_date);
+        INSERT INTO institutional_flows VALUES('2330','2026-12-21',3500000,-120000,50000,'observed','2026-12-21');
+    """)
+    cdb.commit()
+    cdb.close()
+
+    # Non-default temp DB must NOT auto-attach host candidate DB when candidate_db_path is omitted
+    isolated = snapshot(formal, "2330", "20261221")
+    assert isolated["flowSource"] == "formal"
+    assert isolated["flows"][0][0] == "2026-12-14"
+
+    # Explicit newer candidate DB triggers read-only fallback with candidate label
+    with_cand = snapshot(formal, "2330", "20261221", candidate_db_path=cand)
+    assert with_cand["flowSource"] == "candidate"
+    assert with_cand["flows"][0][0] == "2026-12-21"
+    assert with_cand["flows"][0][1] == pytest.approx(3500.0)
+
+    # Older candidate DB does NOT override newer formal row
+    older_cand = tmp_path / "older_candidate.db"
+    odb = sqlite3.connect(older_cand)
+    odb.executescript("""
+        CREATE TABLE institutional_flows(stock_code,decision_date,foreign_investor_net,
+            investment_trust_net,dealer_net,quality,available_date);
+        INSERT INTO institutional_flows VALUES('2330','2026-12-10',999000,0,0,'observed','2026-12-10');
+    """)
+    odb.commit()
+    odb.close()
+    kept_formal = snapshot(formal, "2330", "20261221", candidate_db_path=older_cand)
+    assert kept_formal["flowSource"] == "formal"
+    assert kept_formal["flows"][0][0] == "2026-12-14"

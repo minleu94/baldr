@@ -32,15 +32,15 @@ def main():
             raise RuntimeError('reference scan failed')
         # 本稽核腳本會自述名稱，排除自身，不把無命中解讀成運行時不可達。
         references[target] = [line.replace('\\', '/') for line in process.stdout.splitlines()
-                              if line.replace('\\', '/') != 'scripts/research/audit_shadow_boundary_scope.py']
+                              if line.replace('\\', '/') not in {'scripts/research/audit_shadow_boundary_scope.py', f'scripts/research/{target}.py'}]
     hashes = {path: hashlib.sha256((ROOT / path).read_bytes()).hexdigest() for path in sorted(files)}
     print(json.dumps({'inspected_files': report.inspected_files, 'violations': len(report.violations),
                       'categories': dict(categories), 'files': dict(files), 'bindings': dict(bindings),
                       'source_sha256': hashes, 'target_reference_files': references,
                       'candidate_only': True, 'formal_pit': False, 'promotion_eligible': False,
                       'limitations': ['文字搜尋不是動態可達性或正式決策隔離證明',
-                                      'runtime 路徑工具可執行 I/O，未裁定可作中立契約',
-                                      '未修改 guard、未新增例外、不宣稱邊界通過']}, ensure_ascii=False))
+                                      '獨立研究入口位於 scripts/research，掃描範圍見 guard',
+                                      '真實資料資格與晉升須另審']}, ensure_ascii=False))
 
 
 if __name__ == '__main__':

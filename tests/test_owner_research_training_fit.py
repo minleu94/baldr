@@ -9,7 +9,7 @@ from zoneinfo import ZoneInfo
 
 import pytest
 
-from app_module.owner_research_training_fit import (
+from scripts.research.owner_research_training_fit import (
     fit_owner_t_plus_one_natural_research,
     fit_owner_t_plus_one_natural_research_from_database,
 )

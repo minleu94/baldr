@@ -158,6 +158,7 @@ def _v2_fixture(
     later_source_schema: str = research_fit._FEATURE_SNAPSHOT_SCHEMA_V2,
 ) -> tuple[dict[str, Any], dict[str, Any], dict[str, str]]:
     symbols = [f"{index:04d}" for index in range(symbol_count)]
+    capture_id = "current-observed:2026-10-05:raw-cycle-20261005"
     capture_sha = "sha256:" + "c" * 64
     cohort_hash = "sha256:" + "d" * 64
     composition_sha = "sha256:" + "e" * 64
@@ -196,7 +197,7 @@ def _v2_fixture(
     }
     capture = {
         "schema_version": "recommendation-current-observed-input-capture.v2",
-        "capture_id": "current-observed:2026-10-05:raw-cycle-20261005",
+        "capture_id": capture_id,
         "captured_at": "2026-10-05T16:00:00+08:00",
         "_verified_capture_sha256": capture_sha,
         "composition_sha256": composition_sha,
@@ -340,10 +341,10 @@ def _v2_fixture(
             }
         ],
     }
-    reference = {
+    reference: dict[str, str] = {
         "capture_path": "capture-v2.json",
         "capture_sha256": capture_sha,
-        "capture_id": capture["capture_id"],
+        "capture_id": capture_id,
         "outcome_path": "outcome-v2.json",
         "outcome_sha256": "sha256:" + "5" * 64,
         "outcome_status": "matured",

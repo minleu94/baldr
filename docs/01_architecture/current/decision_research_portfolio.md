@@ -39,9 +39,9 @@ Research Run 的原條件列由 comparison service 建立，服務與 UI 以相�
 
 研究訓練的一次呼叫入口 `fit_owner_t_plus_one_natural_research_from_database` 依完整樣本建立各日清冊，於同一唯讀交易取得來源，並在交易結束後設定評估時鐘；只消費既有收據，不啟動排程。
 
-`app_module/owner_research_allocation_teacher.py` 另提供研究用配置 teacher 介面：以完整候選清冊核對同日母體，在建立共同目標前移除降級與未知股票。若原有持倉包含被排除股票，因既有 teacher 需要該持倉的成熟 outcome，介面直接拒絕，不將該股票偷偷放回候選。結果綁定母體及批次身分並標記非正式、非歷史 PIT；呼叫端仍須核驗 outcome 收據。此介面尚未接入 Portfolio assembler 或訓練 shards，不代表正式 Portfolio 訓練已排除降級資料。
+`scripts/research/owner_research_allocation_teacher.py` 另提供研究用配置 teacher 介面：以完整候選清冊核對同日母體，在建立共同目標前移除降級與未知股票。若原有持倉包含被排除股票，因既有 teacher 需要該持倉的成熟 outcome，介面直接拒絕，不將該股票偷偷放回候選。結果綁定母體及批次身分並標記非正式、非歷史 PIT；呼叫端仍須核驗 outcome 收據。此介面尚未接入 Portfolio assembler 或訓練 shards，不代表正式 Portfolio 訓練已排除降級資料。
 
-`app_module/owner_research_training_fit.py` 提供明選的現況自然結果 T+1 研究訓練入口：先核完整來源與結果收據，再以同一決策日完整代碼清冊和正式月營收唯讀快照排除 degraded／unknown，接著才交由原研究訓練器。多個決策日以同一 SQLite 唯讀交易產生批次身分，拒絕跨批混用；可見資料沒有改變時重用逐股投影，仍分別綁定各日決策時鐘。逐筆記錄本機實際讀取開始及完成時鐘，評估時點不能早於讀取完成；這兩個時鐘不代替 Owner 假設的歷史可得時間。單月 observed 可用不等於去年同期已可計算；選擇 YoY 時須兩期均可計算。逐日來源事實、日曆判定、排除清冊和結果 hash 綁入研究 lineage，特徵觀測晚於 09:00、來源日或母體不符均拒絕。測試中的收據為隔離 fixture，learner 與來源 lineage 實際執行；真實資料端目前只完成月營收母體唯讀核對。此入口不接 UI 或排程，非 PIT、正式訓練或晉升資格；既有 Portfolio teacher 的 08:30 合格母體仍未接品質排除。
+`scripts/research/owner_research_training_fit.py` 提供明選的現況自然結果 T+1 研究訓練入口：先核完整來源與結果收據，再以同一決策日完整代碼清冊和正式月營收唯讀快照排除 degraded／unknown，接著才交由原研究訓練器。多個決策日以同一 SQLite 唯讀交易產生批次身分，拒絕跨批混用；可見資料沒有改變時重用逐股投影，仍分別綁定各日決策時鐘。逐筆記錄本機實際讀取開始及完成時鐘，評估時點不能早於讀取完成；這兩個時鐘不代替 Owner 假設的歷史可得時間。單月 observed 可用不等於去年同期已可計算；選擇 YoY 時須兩期均可計算。逐日來源事實、日曆判定、排除清冊和結果 hash 綁入研究 lineage，特徵觀測晚於 09:00、來源日或母體不符均拒絕。測試中的收據為隔離 fixture，learner 與來源 lineage 實際執行；真實資料端目前只完成月營收母體唯讀核對。此入口不接 UI 或排程，非 PIT、正式訓練或晉升資格；既有 Portfolio teacher 的 08:30 合格母體仍未接品質排除。
 
 綜合選股工作區透過 `ScreenerWorkflowProvider` 取得價格母體、複合股價與月營收來源頁的唯讀狀態投影和既有控件定位；來源頁仍負責核驗、查詢、結果、取消與身份核對。投影分開保存結果版本與清單候選身份，身份不足時關係維持未知；相同決策日不代表同一版本，也不代表行情或其他來源資料日相同。價格母體使用先核驗再查詢的導覽，複合股價與月營收可先設定條件並由來源頁核驗查詢。固定摘要及來源、條件面板不自動選版本、核驗或查詢，明確重查動作沿用目前已核驗來源。技術母體的一鍵組合由同一 strict session 在使用者觸發後計算，時間採 Owner 核准的 T+1 研究假設，並不改寫原 source clock 或授予歷史 PIT；來源不完整、日曆未知或尚未到時不彙整。其他來源仍須提供同版完整母體與合適的時間契約。
 

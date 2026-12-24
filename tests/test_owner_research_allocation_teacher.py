@@ -4,7 +4,7 @@ from zoneinfo import ZoneInfo
 
 import pytest
 
-from app_module.owner_research_allocation_teacher import build_owner_research_teacher_targets
+from scripts.research.owner_research_allocation_teacher import build_owner_research_teacher_targets
 from app_module.owner_research_training_universe import read_owner_research_training_universe
 from ml_module.allocation_contracts import AllocationWeightContract, CausalPortfolioState
 from ml_module.allocation_teacher import (

@@ -212,6 +212,7 @@ from ui_qt.main_window_services import (
     build_personal_portfolio_services,
     resolve_personal_policy_config_path as _resolve_personal_policy_config_path,
 )
+from ui_qt.personal_h20_controller import PersonalH20Controller
 from ui_qt.v2_shell import ProductShell
 from ui_qt.views.stock_lookup_landing import StockLookupLanding
 from ui_qt.views.realtime_market_view import InlineRealtimeQuoteWidget, RealtimeMarketView
@@ -463,75 +464,169 @@ class MainWindow(QMainWindow):
         worker.native_thread_finished.connect(worker.deleteLater)
         worker.start()
 
+    def _h20(self) -> PersonalH20Controller:
+        ctrl = self.__dict__.get("_h20_controller")
+        if ctrl is None:
+            ctrl = PersonalH20Controller()
+            self._h20_controller = ctrl
+        return ctrl
+
+    @property
+    def _personal_h20_generation(self) -> int:
+        return self._h20().generation
+
+    @_personal_h20_generation.setter
+    def _personal_h20_generation(self, value: int) -> None:
+        self._h20().generation = int(value)
+
+    @property
+    def _personal_h20_cohort_generation(self) -> int:
+        return self._h20().cohort_generation
+
+    @_personal_h20_cohort_generation.setter
+    def _personal_h20_cohort_generation(self, value: int) -> None:
+        self._h20().cohort_generation = int(value)
+
+    @property
+    def _personal_h20_cancel_requested(self) -> bool:
+        return self._h20().cancel_requested
+
+    @_personal_h20_cancel_requested.setter
+    def _personal_h20_cancel_requested(self, value: bool) -> None:
+        self._h20().cancel_requested = bool(value)
+
+    @property
+    def _personal_h20_worker(self) -> Any:
+        return self._h20().worker
+
+    @_personal_h20_worker.setter
+    def _personal_h20_worker(self, value: Any) -> None:
+        self._h20().worker = value
+
+    @property
+    def _personal_h20_cohort_worker(self) -> Any:
+        return self._h20().cohort_worker
+
+    @_personal_h20_cohort_worker.setter
+    def _personal_h20_cohort_worker(self, value: Any) -> None:
+        self._h20().cohort_worker = value
+
+    @property
+    def _personal_h20_bookmark_worker(self) -> Any:
+        return self._h20().bookmark_worker
+
+    @_personal_h20_bookmark_worker.setter
+    def _personal_h20_bookmark_worker(self, value: Any) -> None:
+        self._h20().bookmark_worker = value
+
+    @property
+    def _personal_h20_return_worker(self) -> Any:
+        return self._h20().return_worker
+
+    @_personal_h20_return_worker.setter
+    def _personal_h20_return_worker(self, value: Any) -> None:
+        self._h20().return_worker = value
+
+    @property
+    def _personal_h20_saved_context(self) -> Any:
+        return self._h20().saved_context
+
+    @_personal_h20_saved_context.setter
+    def _personal_h20_saved_context(self, value: Any) -> None:
+        self._h20().saved_context = value
+
+    @property
+    def _personal_h20_saved_reference(self) -> Any:
+        return self._h20().saved_reference
+
+    @_personal_h20_saved_reference.setter
+    def _personal_h20_saved_reference(self, value: Any) -> None:
+        self._h20().saved_reference = value
+
+    @property
+    def _personal_h20_saved_evidence(self) -> Any:
+        return self._h20().saved_evidence
+
+    @_personal_h20_saved_evidence.setter
+    def _personal_h20_saved_evidence(self, value: Any) -> None:
+        self._h20().saved_evidence = value
+
+    @property
+    def _personal_h20_bookmark_origin(self) -> tuple[Any, ...] | None:
+        return self._h20().bookmark_origin
+
+    @_personal_h20_bookmark_origin.setter
+    def _personal_h20_bookmark_origin(self, value: tuple[Any, ...] | None) -> None:
+        self._h20().bookmark_origin = value
+
+    @property
+    def _personal_h20_bookmark_evidence(self) -> Any:
+        return self._h20().bookmark_evidence
+
+    @_personal_h20_bookmark_evidence.setter
+    def _personal_h20_bookmark_evidence(self, value: Any) -> None:
+        self._h20().bookmark_evidence = value
+
+    @property
+    def _personal_h20_cohort_reference(self) -> Any:
+        return self._h20().cohort_reference
+
+    @_personal_h20_cohort_reference.setter
+    def _personal_h20_cohort_reference(self, value: Any) -> None:
+        self._h20().cohort_reference = value
+
+    @property
+    def _personal_h20_cohort_view(self) -> Any:
+        return self._h20().cohort_view
+
+    @_personal_h20_cohort_view.setter
+    def _personal_h20_cohort_view(self, value: Any) -> None:
+        self._h20().cohort_view = value
+
+    @property
+    def _personal_h20_origin_view(self) -> Any:
+        return self._h20().origin_view
+
+    @_personal_h20_origin_view.setter
+    def _personal_h20_origin_view(self, value: Any) -> None:
+        self._h20().origin_view = value
+
+    @property
+    def _personal_h20_research_origin(self) -> Any:
+        return self._h20().research_origin
+
+    @_personal_h20_research_origin.setter
+    def _personal_h20_research_origin(self, value: Any) -> None:
+        self._h20().research_origin = value
+
+    @property
+    def _personal_h20_current_research_dialogs(self) -> dict[tuple[str, ...], StockResearchReportDialog]:
+        return self._h20().current_research_dialogs
+
+    @_personal_h20_current_research_dialogs.setter
+    def _personal_h20_current_research_dialogs(
+        self, value: dict[tuple[str, ...], StockResearchReportDialog]
+    ) -> None:
+        self._h20().current_research_dialogs = value
+
     def _clear_personal_h20_product(self, _context: object = None) -> None:
-        self._personal_h20_generation = getattr(self, "_personal_h20_generation", 0) + 1
-        worker = getattr(self, "_personal_h20_worker", None)
-        if worker is not None:
-            try:
-                if worker.isRunning():
-                    worker.cancel(wait=False)
-            except RuntimeError:
-                pass
-        self._personal_h20_saved_context = None
-        self._personal_h20_saved_reference = None
-        self._personal_h20_saved_evidence = None
-        self._personal_h20_bookmark_evidence = None
-        workspace = getattr(self, "stock_research_workspace", None)
-        if workspace is not None:
-            clear_chart = getattr(workspace.report_view, "clear_personal_h20_price_chart", None)
-            if callable(clear_chart):
-                clear_chart()
-            workspace.report_view.personal_h20_label.setText("個人 H20 模型：等待此股受驗預測")
-            workspace.clear_personal_h20_saved_summary()
+        self._h20().clear_product(getattr(self, "stock_research_workspace", None))
 
     def _open_personal_h20_bookmark_state(self, value: object) -> None:
         """只沿收藏控制項已核的原版本開啟歷史研究。"""
-        from app_module.recommendation.personal_h20_research_bookmark import PersonalH20ResearchBookmarkState
-        from app_module.recommendation.personal_h20_bookmark_product_evidence import project_personal_h20_bookmark_product_evidence
-
-        if not isinstance(value, PersonalH20ResearchBookmarkState) or getattr(self, "_shutdown_close_requested", False):
-            return
-        try:
-            project_personal_h20_bookmark_product_evidence(value)
-            market_root, config_path = self._personal_h20_configuration()
-        except (OSError, TypeError, ValueError) as exc:
-            self.statusBar().showMessage("原 H20 收藏無法核驗：" + str(exc)[:300])
-            return
-        bookmark, row = value.bookmark, value.selected_row
-        context = ResearchStockContextDTO(
-            stock_code=row.symbol, decision_date=bookmark.decision_date,
-            data_date=row.source_date or "", result_id="", identity_status="personal_research_only",
-            source_snapshot_id=bookmark.cycle_id, source_snapshot_hash=bookmark.manifest_sha256,
-            profile_id=bookmark.source_candidate_id, source_id=bookmark.bookmark_id,
-            source_version=bookmark.source_contract_hash, source_kind="personal_h20_research_bookmark",
-            source_label="原版本個人 H20 研究收藏；效果與自然結果尚待核驗", source_workspace="watchlist",
+        self._h20().open_bookmark_state(
+            value,
+            shutdown_requested=bool(getattr(self, "_shutdown_close_requested", False)),
+            get_configuration=self._personal_h20_configuration,
+            on_open_context=self._open_stock_research_context,
+            on_status_message=self.statusBar().showMessage,
         )
-        self._personal_h20_bookmark_origin = (context, value, market_root, config_path)
-        self._open_stock_research_context(context)
 
     def _personal_h20_bookmark_origin_for_context(self, context: object) -> tuple[Any, ...] | None:
-        from app_module.recommendation.personal_h20_research_bookmark import PersonalH20ResearchBookmarkState
-
-        origin = getattr(self, "_personal_h20_bookmark_origin", None)
-        if (getattr(context, "source_kind", None) != "personal_h20_research_bookmark"
-                or not isinstance(origin, tuple) or len(origin) != 4 or origin[0] != context
-                or not isinstance(origin[1], PersonalH20ResearchBookmarkState)):
-            return None
-        bookmark = origin[1].bookmark
-        try:
-            configured = self._personal_h20_configuration() == (origin[2], origin[3])
-        except (OSError, TypeError, ValueError):
-            configured = False
-        if (not configured or getattr(context, "source_workspace", None) != "watchlist"
-                or getattr(context, "stock_code", None) != bookmark.stock_code
-                or getattr(context, "source_id", None) != bookmark.bookmark_id
-                or getattr(context, "source_snapshot_hash", None) != bookmark.manifest_sha256
-                or getattr(context, "source_snapshot_id", None) != bookmark.cycle_id
-                or getattr(context, "source_version", None) != bookmark.source_contract_hash
-                or getattr(context, "profile_id", None) != bookmark.source_candidate_id
-                or getattr(context, "decision_date", None) != bookmark.decision_date):
-            return None
-        return origin
+        return self._h20().bookmark_origin_for_context(
+            context,
+            get_configuration=self._personal_h20_configuration,
+        )
 
     def _handle_personal_h20_bookmark_context(self, context: object, *, force: bool = False) -> None:
         """收藏摘要與報告獨立；重驗只讀原 bookmark，不碰 current reference。"""
@@ -661,83 +756,17 @@ class MainWindow(QMainWindow):
 
     def _personal_h20_saved_origin_for_context(self, context: object) -> tuple[object, object] | None:
         """只接受目前已核驗母體中精確選取的保存 H20 列。"""
-
-        from app_module.recommendation.personal_h20_product_evidence import (
-            PersonalH20ProductReference,
+        return self._h20().saved_origin_for_context(
+            context,
+            get_configuration=self._personal_h20_configuration,
         )
-        from app_module.recommendation.personal_h20_research_cohort import (
-            PersonalH20ResearchSelection,
-        )
-
-        if getattr(context, "source_kind", None) != "personal_h20_saved_cohort":
-            return None
-        origin = getattr(self, "_personal_h20_research_origin", None)
-        if not isinstance(origin, tuple) or len(origin) != 3 or origin[0] != context:
-            return None
-        _, selection, reference = origin
-        if (not isinstance(selection, PersonalH20ResearchSelection)
-                or not isinstance(reference, PersonalH20ProductReference)):
-            return None
-        try:
-            market_root, _config_path = self._personal_h20_configuration()
-            activation = reference.activation
-            pins_match = (
-                context.source_workspace == "recommendation"
-                and context.identity_status == "personal_research_only"
-                and context.stock_code == selection.symbol
-                and context.source_id == selection.prediction_id
-                and context.source_snapshot_id == selection.cycle_id == reference.cycle_id
-                and context.source_snapshot_hash == selection.manifest_sha256 == reference.manifest_sha256
-                and context.profile_id == selection.candidate_id == activation.candidate_id
-                and context.source_version == selection.contract_hash == activation.model_contract_hash
-                and context.decision_date == reference.decision_date
-                and bool(context.data_date)
-                and len(selection.capture_sha256) == 71
-                and selection.capture_sha256.startswith("sha256:")
-                and all(char in "0123456789abcdef" for char in selection.capture_sha256[7:])
-                and activation.enabled
-                and Path(activation.market_root) == market_root
-            )
-        except (AttributeError, OSError, TypeError, ValueError):
-            return None
-        return (selection, reference) if pins_match else None
 
     def _personal_h20_saved_feature_date(
         self, context: object, selection: object, reference: object
     ) -> str:
         """從同一份已核驗 cohort 回填預測特徵日，不猜測缺失日期。"""
-
-        from datetime import date
-
         cohort = getattr(getattr(self, "personal_h20_research_widget", None), "_cohort", None)
-        if cohort is None or (
-            cohort.manifest_sha256 != getattr(selection, "manifest_sha256", None)
-            or cohort.manifest_sha256 != getattr(reference, "manifest_sha256", None)
-            or cohort.candidate_id != getattr(selection, "candidate_id", None)
-            or cohort.contract_hash != getattr(selection, "contract_hash", None)
-            or cohort.cycle_id != getattr(selection, "cycle_id", None)
-            or cohort.decision_date != getattr(reference, "decision_date", None)
-        ):
-            return ""
-        for row in cohort.rows:
-            if row.symbol != getattr(selection, "symbol", None):
-                continue
-            feature_date = str(row.feature_as_of_date or "")
-            if (row.status != "available"
-                    or row.sample_id != getattr(selection, "sample_id", None)
-                    or row.prediction_id != getattr(selection, "prediction_id", None)
-                    or row.capture_sha256 != getattr(selection, "capture_sha256", None)
-                    or row.decision_date != getattr(context, "decision_date", None)
-                    or row.source_date != getattr(context, "data_date", None)
-                    or not feature_date):
-                return ""
-            try:
-                if date.fromisoformat(feature_date) >= date.fromisoformat(str(context.decision_date)):
-                    return ""
-            except (TypeError, ValueError):
-                return ""
-            return feature_date
-        return ""
+        return self._h20().saved_feature_date(context, selection, reference, cohort=cohort)
 
     def _handle_personal_h20_context_changed(self, context: object, *, force: bool = False) -> None:
         """對精確保存 H20 下鑽獨立讀取；報告分域成功與否不影響此路徑。"""
@@ -1667,7 +1696,7 @@ class MainWindow(QMainWindow):
         self._shutdown_close_last_blockers: tuple[str, ...] = ()
         self._shutdown_close_last_diagnostic_monotonic: float | None = None
         self._navigation_returns = NavigationReturnCoordinator()
-        self._personal_h20_current_research_dialogs: dict[tuple[str, ...], StockResearchReportDialog] = {}
+        self._h20_controller = PersonalH20Controller()
         self._shutdown_close_timer = QTimer(self)
         self._shutdown_close_timer.setInterval(100)
         self._shutdown_close_timer.timeout.connect(self._poll_shutdown_close)

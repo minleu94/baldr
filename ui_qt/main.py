@@ -200,6 +200,11 @@ from ui_qt.widgets.adaptive_workspace_stack import AdaptiveWorkspaceStack
 from ui_qt.widgets.layout_helpers import bounded_initial_window_geometry, set_scroll_content_constraints
 from ui_qt.widgets.text_sanitizer import sanitize_button_texts
 from ui_qt.main_window_coordinator import PRODUCT_ROUTES, WORKSPACE_DEFINITIONS, PRIMARY_NAVIGATION, resolve_workspace_key
+from ui_qt.main_window_services import (
+    assemble_main_window_services,
+    build_personal_portfolio_services,
+    resolve_personal_policy_config_path as _resolve_personal_policy_config_path,
+)
 from ui_qt.v2_shell import ProductShell
 from ui_qt.views.stock_lookup_landing import StockLookupLanding
 from ui_qt.views.realtime_market_view import InlineRealtimeQuoteWidget, RealtimeMarketView
@@ -278,30 +283,6 @@ def _drain_qt_deferred_deletes(
     # 一併排空新建立的 DeferredDelete。
     QCoreApplication.sendPostedEvents(None, QEvent.DeferredDelete)
     record_diagnostic("qt_deferred_delete_drain_finished")
-
-
-def _resolve_personal_policy_config_path(
-    explicit_path: str | Path | None,
-    *,
-    configured_path: str | Path | None = None,
-) -> Path | None:
-    """明示 caller 優先，其次共用 config，最後本機 AppConfigLocation。"""
-
-    if explicit_path is None:
-        explicit_path = configured_path
-    if explicit_path is not None:
-        requested_path = Path(explicit_path).expanduser()
-        if not requested_path.is_absolute():
-            raise ValueError("policy_config_path 必須是明示的絕對路徑")
-        return requested_path.resolve()
-    if QCoreApplication.instance() is None:
-        return None
-    location = QStandardPaths.writableLocation(
-        QStandardPaths.StandardLocation.AppConfigLocation
-    )
-    if not location:
-        return None
-    return (Path(location) / "personal_use_policy.json").resolve()
 
 
 @dataclass(frozen=True)
@@ -1635,123 +1616,17 @@ class MainWindow(QMainWindow):
 
     def _configure_personal_portfolio_services(self) -> None:
         """Bind existing account contracts once; no ledger creation or identity guesses."""
-        from app_module.portfolio_service import PortfolioService
-        from app_module.personal_store_selection import resolve_personal_store_selection
-        from app_module.personal_store_routes import PersonalStoreDomain, PersonalStoreMode, StoreIdentity
-        from app_module.user_declared_holding_research import UserDeclaredHoldingResearchStore
-        from app_module.paper_portfolio_readiness_service import (
-            PaperPortfolioReadinessService, DEFAULT_PORTFOLIO_ID, DEFAULT_BENCHMARK_ID,
-        )
-        from app_module.paper_portfolio_weekly_evidence_service import PaperPortfolioWeeklyEvidenceService
-        from app_module.personal_paper_store_paths import PersonalPaperStorePaths
-        from app_module.position_health_exact_paper_scope import PositionHealthExactPaperScopeFactory
-        from app_module.position_health_saved_selection import SavedHealthSelectionStore
-        from app_module.position_health_transition_read_service import PositionHealthTransitionReadService
+        bundle = build_personal_portfolio_services(self.config, self.application_settings)
+        self._apply_personal_portfolio_bundle(bundle)
 
-        selection = resolve_personal_store_selection(self.config)
-        self.personal_store_selection = selection
-        from app_module.strategy_version_service import StrategyVersionService
-        from app_module.paper_checkpoint_ui_composition import PaperCheckpointAccountInputs
-
-        settings_paper_error = getattr(
-            self.application_settings, "paper_contract_artifacts_root_error", None
-        )
-        config_paper_error = getattr(
-            self.config, "paper_contract_artifacts_root_error", None
-        )
-        if (
-            settings_paper_error
-            and settings_paper_error.startswith("未提供 PAPER_CONTRACT_ARTIFACTS_ROOT")
-        ):
-            settings_paper_error = config_paper_error or settings_paper_error
-
-        # Main、回測版本服務與 Paper exact reader 共用同一個版本根。
-        self.strategy_version_service = StrategyVersionService(self.config)
-        (
-            self.paper_checkpoint_account_inputs,
-            self.paper_checkpoint_disabled_reason,
-        ) = PaperCheckpointAccountInputs.from_selection(
-            selection,
-            contract_artifacts_root=getattr(
-                self.config, "paper_contract_artifacts_root", None
-            ),
-            disabled_reason=settings_paper_error or config_paper_error,
-        )
-        self.paper_checkpoint_account_service = (
-            self.paper_checkpoint_account_inputs.build_account_service(
-                self.strategy_version_service
-            )
-            if self.paper_checkpoint_account_inputs is not None
-            else None
-        )
-        self._personal_portfolio_view_kwargs: dict[str, Any] = {}
-        paper = selection.route(PersonalStoreDomain.PAPER, StoreIdentity(DEFAULT_PORTFOLIO_ID))
-        paper_paths = PersonalPaperStorePaths.from_route(
-            paper, portfolio_id=DEFAULT_PORTFOLIO_ID
-        )
-        output_root = Path(self.config.output_root).expanduser().absolute()
-        health_reader = PositionHealthTransitionReadService(
-            output_root / "position_health_transition"
-        )
-        exact_scope_factory = PositionHealthExactPaperScopeFactory(
-            reader=health_reader,
-            route=paper,
-            personal_paths=selection.paths,
-            state_db_path=paper_paths.state_db,
-            status_path=paper_paths.status,
-            ledger_db_path=paper_paths.cost_ledger_db,
-            coverage_status_path=paper_paths.status,
-        )
-        selection_store = SavedHealthSelectionStore(
-            output_root / "portfolio" / "saved_position_health_selection.json",
-            allowed_root=output_root,
-        )
-        self._personal_portfolio_view_kwargs = {
-            "position_health_read_service": health_reader,
-            "position_health_exact_scope_factory": exact_scope_factory,
-            "saved_health_selection_store": selection_store,
-        }
-        # 情境封存沿既有中央私人路由；建構 reader 不建立資料庫或回退別帳。
-        from app_module.portfolio_research_scenario_repository import PortfolioResearchScenarioRepository
-        from app_module.portfolio_research_scenario_workspace import PortfolioResearchScenarioWorkspace
-        from app_module.portfolio_research_initial_source import PortfolioResearchInitialSourceProvider
-
-        scenario_workspace = None
-        scenario_disabled = "配置研究需明示 PERSONAL 或 LEGACY_READ_ONLY 私人 store；未自動建立或搬移來源。"
-        if selection.mode in (PersonalStoreMode.PERSONAL, PersonalStoreMode.LEGACY_READ_ONLY):
-            scenario_workspace = PortfolioResearchScenarioWorkspace(
-                PortfolioResearchScenarioRepository(
-                    route=selection.route(PersonalStoreDomain.PORTFOLIO_RESEARCH, StoreIdentity("portfolio-research")),
-                    personal_paths=selection.paths,
-                ),
-                initial_source_provider=(PortfolioResearchInitialSourceProvider(
-                    self.paper_checkpoint_account_service, health_reader,
-                ) if self.paper_checkpoint_account_service is not None else None),
-            )
-            scenario_disabled = ""
-        self._personal_portfolio_view_kwargs.update(
-            portfolio_research_workspace=scenario_workspace,
-            portfolio_research_disabled_reason=scenario_disabled,
-        )
-        if selection.mode is PersonalStoreMode.LEGACY_COMPAT:
-            self.portfolio_service = PortfolioService(self.config)
-            return
-        # These are the existing single-account UI and Paper service contracts.
-        actual = selection.route(PersonalStoreDomain.TRADES, StoreIdentity("default"))
-        declared = selection.route(PersonalStoreDomain.DECLARED_HOLDINGS, StoreIdentity("default"))
-        self.portfolio_service = PortfolioService(self.config, route=actual, personal_paths=selection.paths)
-        shared = dict(output_root=self.config.output_root, route=paper, personal_paths=selection.paths,
-                      config=self.config, portfolio_id=paper.identity.key, benchmark_id=DEFAULT_BENCHMARK_ID)
-        self._personal_portfolio_view_kwargs.update(
-            {
-                "user_declared_store": UserDeclaredHoldingResearchStore.from_route(
-                    declared, personal_paths=selection.paths
-                ),
-                "user_declared_portfolio_id": declared.identity.key,
-                "paper_readiness_service": PaperPortfolioReadinessService(**shared),
-                "paper_weekly_evidence_service": PaperPortfolioWeeklyEvidenceService(**shared),
-            }
-        )
+    def _apply_personal_portfolio_bundle(self, bundle: Any) -> None:
+        self.personal_store_selection = bundle.personal_store_selection
+        self.strategy_version_service = bundle.strategy_version_service
+        self.paper_checkpoint_account_inputs = bundle.paper_checkpoint_account_inputs
+        self.paper_checkpoint_disabled_reason = bundle.paper_checkpoint_disabled_reason
+        self.paper_checkpoint_account_service = bundle.paper_checkpoint_account_service
+        self._personal_portfolio_view_kwargs = dict(bundle.portfolio_view_kwargs)
+        self.portfolio_service = bundle.portfolio_service
 
     def _configure_portfolio_scenario_registry(self, backtest) -> None:
         """沿回測頁既有 Registry 與私人情境原件接線；建構不建表。"""
@@ -1887,157 +1762,63 @@ class MainWindow(QMainWindow):
             if _startup_controller is not None:
                 _startup_controller.window = self
                 self.setEnabled(False)
-            _startup_step("正在讀取資料設定")
-            self.config = TWStockConfig()
-            self.personal_policy_config_path = _resolve_personal_policy_config_path(
-                policy_config_path,
-                configured_path=getattr(self.config, "personal_model_policy_path", None),
-            )
-            self.calendar_daily_acceptances = None
-            self.calendar_daily_acceptance_error = ""
-            try:
-                calendar_roots = tuple(
-                    Path(value) for name in (
-                        "data_root", "output_root", "personal_data_root", "personal_store_root", "personal_journal_root",
-                    ) if (value := getattr(self.config, name, None)) is not None
-                )
-                calendar_binding = configured_portfolio_calendar_acceptance_binding(
-                    self.application_settings, protected_roots=calendar_roots,
-                )
-                if calendar_binding is not None:
-                    self.calendar_daily_acceptances = calendar_binding.trusted_acceptances
-            except (OSError, TypeError, ValueError) as exc:
-                self.calendar_daily_acceptance_error = str(exc).splitlines()[0][:512] or type(exc).__name__
-                logger.warning("日曆用途接受設定未載入：%s", self.calendar_daily_acceptance_error)
-
-            _startup_step("正在建立分析服務")
-            monthly_cohort_reader = configured_daily_monthly_revenue_cohort_reader(
-                self.application_settings
-            )
-            monthly_series_factory = configured_daily_monthly_revenue_series_reader_factory(
-                self.application_settings
-            )
-            self.daily_monthly_revenue_research_reader = monthly_cohort_reader if monthly_series_factory is None else None
-            self.daily_monthly_revenue_research_reader_factory = monthly_series_factory
-            self.daily_monthly_revenue_research_exact_reader_factory = configured_daily_monthly_revenue_exact_pin_reader_factory(self.application_settings)
-            if monthly_series_factory is not None:
-                decision_services = build_decision_service_composition(
-                    config=self.config, daily_monthly_cohort_reader_factory=monthly_series_factory,
-                )
-            elif monthly_cohort_reader is None:
-                decision_services = build_decision_service_composition(config=self.config)
-            else:
-                decision_services = build_decision_service_composition(
-                    config=self.config, daily_monthly_cohort_reader=monthly_cohort_reader,
-                )
-            self.screening_service = decision_services.screening_service
-            self.industry_strength_service = decision_services.industry_strength_service
-            self.regime_service = decision_services.regime_service
-            self.recommendation_service = decision_services.recommendation_service
-            self.update_service = UpdateService(
-                self.config,
+            services = assemble_main_window_services(
+                application_settings=self.application_settings,
+                policy_config_path=policy_config_path,
+                daily_market_snapshot_root=daily_market_snapshot_root,
+                daily_market_snapshot_cohort_id=daily_market_snapshot_cohort_id,
+                original_stock_ranking_root=original_stock_ranking_root,
                 monthly_revenue_availability_candidate_path=(
-                    self._monthly_revenue_availability_candidate_path()
+                    self._monthly_revenue_availability_candidate_path
                 ),
+                data_freshness_status_path=lambda cfg: (
+                    setattr(self, "config", cfg) or self._data_freshness_status_path()
+                ),
+                on_startup_step=_startup_step,
+                config_factory=TWStockConfig,
+                logger=logger,
             )
-            self.backtest_service = BacktestService(self.config)
-            self.broker_flow_service = BrokerFlowService(self.config)
-            self.research_session_store = ResearchSessionStore()
-
-            # 初始化持倉與日記服務
-            from app_module.portfolio_service import PortfolioService
-            from app_module.journal_service import JournalService
-            from app_module.personal_journal_paths import resolve_journal_storage_selection
-
-            self._configure_personal_portfolio_services()
-            self.journal_storage_selection = resolve_journal_storage_selection(self.config)
-            self.journal_service = JournalService(
-                self.config, journal_paths=self.journal_storage_selection.paths,
-                legacy_read_only=self.journal_storage_selection.legacy_read_only,
+            self.config = services.config
+            self.personal_policy_config_path = services.personal_policy_config_path
+            self.calendar_daily_acceptances = services.calendar_daily_acceptances
+            self.calendar_daily_acceptance_error = services.calendar_daily_acceptance_error
+            self.daily_monthly_revenue_research_reader = (
+                services.daily_monthly_revenue_research_reader
             )
-            self.decision_continuity_controller = DecisionContinuityController(
-                self.journal_service
+            self.daily_monthly_revenue_research_reader_factory = (
+                services.daily_monthly_revenue_research_reader_factory
             )
-
-            # 觀察清單服務初始化（可能失敗，需要特別處理）
-            try:
-                from app_module.personal_watchlist_service import build_watchlist_service
-                self.watchlist_service = build_watchlist_service(self.config)
-                self.watchlist_storage_status = self.watchlist_service.get_storage_status()
-            except Exception as e:
-                logger.error(f"初始化觀察清單服務失敗: {e}")
-                # 創建一個空的服務實例，避免後續錯誤
-                self.watchlist_service = None
-                print(f"警告：觀察清單服務初始化失敗，將使用空服務: {e}")
-
-            # 選股清單服務初始化（用於推薦結果自動創建選股清單）
-            try:
-                self.universe_service = UniverseService(self.config)
-            except Exception as e:
-                logger.error(f"初始化選股清單服務失敗: {e}")
-                self.universe_service = None
-                print(f"警告：選股清單服務初始化失敗: {e}")
-
-            # 個股研究報告只組合既有 read contract；MainWindow 注入已驗證的
-            # current-restated ML registry，不重算推薦，也不把 owner 邏輯搬入 UI。
-            _startup_step("正在連接研究資料")
-            self.stock_research_ml_registry = None
-            self._stock_research_ml_registry_warning: str | None = None
-            try:
-                self.stock_research_ml_registry = CurrentRestatedMLRunRegistry(
-                    repository_root=self.application_settings.ml_registry_repository_root,
-                )
-            except (CurrentRestatedMLRegistryError, MLResearchOutputBoundaryError) as exc:
-                # ML 是個股規則研究的可選唯讀來源；已知登錄／路徑邊界錯誤
-                # 應明示 ML 暫不可用，但不阻止其他研究頁啟動。
-                self._stock_research_ml_registry_warning = (
-                    "ML 模型登錄暫不可讀；個股規則研究仍可使用，ML 預測暫停。"
-                )
-                logger.warning(
-                    "ML 研究登錄不可讀，將以規則研究模式啟動（%s）",
-                    type(exc).__name__,
-                )
-            self.daily_market_snapshot_root = (
-                Path(daily_market_snapshot_root).expanduser().resolve()
-                if daily_market_snapshot_root is not None
-                else None
+            self.daily_monthly_revenue_research_exact_reader_factory = (
+                services.daily_monthly_revenue_research_exact_reader_factory
             )
-            self.daily_market_snapshot_cohort_id = (
-                str(daily_market_snapshot_cohort_id).strip()
-                if daily_market_snapshot_cohort_id is not None
-                else None
+            self.screening_service = services.screening_service
+            self.industry_strength_service = services.industry_strength_service
+            self.regime_service = services.regime_service
+            self.recommendation_service = services.recommendation_service
+            self.update_service = services.update_service
+            self.backtest_service = services.backtest_service
+            self.broker_flow_service = services.broker_flow_service
+            self.research_session_store = services.research_session_store
+            self._apply_personal_portfolio_bundle(services.personal_portfolio)
+            self.journal_storage_selection = services.journal_storage_selection
+            self.journal_service = services.journal_service
+            self.decision_continuity_controller = services.decision_continuity_controller
+            self.watchlist_service = services.watchlist_service
+            if services.watchlist_storage_status is not None:
+                self.watchlist_storage_status = services.watchlist_storage_status
+            self.universe_service = services.universe_service
+            self.stock_research_ml_registry = services.stock_research_ml_registry
+            self._stock_research_ml_registry_warning = (
+                services.stock_research_ml_registry_warning
             )
-            self.original_stock_ranking_root = (
-                Path(original_stock_ranking_root).expanduser().resolve()
-                if original_stock_ranking_root is not None
-                else None
+            self.daily_market_snapshot_root = services.daily_market_snapshot_root
+            self.daily_market_snapshot_cohort_id = services.daily_market_snapshot_cohort_id
+            self.original_stock_ranking_root = services.original_stock_ranking_root
+            self.daily_market_research_screener_service = (
+                services.daily_market_research_screener_service
             )
-            self.daily_market_research_screener_service = DailyMarketResearchScreenerService(
-                self.config,
-                snapshot_root=self.daily_market_snapshot_root,
-                original_ranking_root=self.original_stock_ranking_root,
-            )
-            self.stock_research_report_service = StockResearchReportReadService(
-                self.config,
-                portfolio_service=self.portfolio_service,
-                portfolio_research_workspace=getattr(self, "_personal_portfolio_view_kwargs", {}).get("portfolio_research_workspace"),
-                condition_monitor=PortfolioConditionMonitor(),
-                ml_provider=self.stock_research_ml_registry,
-                freshness_status_path=self._data_freshness_status_path(),
-                candidate_db_file=configured_candidate_db_path() if self.config.profile != 'test' else None,
-                daily_market_snapshot_root=self.daily_market_snapshot_root,
-                daily_market_snapshot_cohort_id=self.daily_market_snapshot_cohort_id,
-            )
-            self.decision_outcome_journey_service = (
-                DecisionOutcomeJourneyService.from_config(
-                    self.config,
-                    journal_path=(self.journal_service.store.journal_file
-                                  if self.journal_storage_selection.paths is None else None),
-                    journal_paths=self.journal_storage_selection.paths,
-                    legacy_journal_read_only=self.journal_storage_selection.legacy_read_only,
-                    portfolio_trades_path=self.portfolio_service.store.trades_file,
-                )
-            )
+            self.stock_research_report_service = services.stock_research_report_service
+            self.decision_outcome_journey_service = services.decision_outcome_journey_service
             self._bind_selected_journey_readers()
             self.stock_research_workspace: StockResearchWorkspace | None = None
 

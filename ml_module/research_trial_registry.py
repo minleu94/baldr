@@ -6,6 +6,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import sys
 from typing import Iterator
 
 _RESEARCH_ROOT = (Path(__file__).resolve().parents[1] / "output" / "tasks").resolve()
@@ -34,7 +35,7 @@ def _locked(path: Path) -> Iterator[None]:
             lock.write(b"0")
             lock.flush()
         lock.seek(0)
-        if os.name == "nt":
+        if sys.platform == "win32":
             import msvcrt
             msvcrt.locking(lock.fileno(), msvcrt.LK_LOCK, 1)
         else:
@@ -44,7 +45,7 @@ def _locked(path: Path) -> Iterator[None]:
             yield
         finally:
             lock.seek(0)
-            if os.name == "nt":
+            if sys.platform == "win32":
                 msvcrt.locking(lock.fileno(), msvcrt.LK_UNLCK, 1)
             else:
                 fcntl.flock(lock.fileno(), fcntl.LOCK_UN)

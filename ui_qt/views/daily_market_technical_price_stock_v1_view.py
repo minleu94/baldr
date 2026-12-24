@@ -17,7 +17,7 @@ from app_module.daily_market_technical_universe_price_query_v1 import (
     DailyMarketTechnicalUniversePriceStockV1,
 )
 from app_module.stock_research_report_dtos import StockPricePointDTO
-from ui_qt.views.stock_research_report_view import StockPriceChartWidget
+from ui_qt.widgets.stock_price_chart import StockPriceChartWidget
 from app_module.saved_price_moving_average_chart import project_saved_price_moving_average_lines
 
 

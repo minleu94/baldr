@@ -6879,5 +6879,3 @@ def _read_report_with_context_cutoff(
             raise TypeError("研究報告 service 不接受 context 決策日 cutoff")
         kwargs["as_of_date"] = raw_date
     return read_report(stock_code, **kwargs)
-
-

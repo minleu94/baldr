@@ -133,6 +133,19 @@
 - 08:05 與 08:20 GitHub 見證皆自然完成，回報 `ALREADY_PUBLISHED`、`pushed=0`。兩份 JSON bytes 相同，SHA-256 均為 `94b5cfebb1fac901b7c79d3e30ce852be75722f355bc7abb7fa53baf796ca5d6`。08:20 Windows exit 0。兩份均無新鎖單 SHA 或截止前見證證明，12/23 不計 A0 合格前瞻樣本。
 - 既有盤前重試已用盡。下一輪自然覆核繼續追 12/22 官方行情來源及原批次結算，維持原截止與鎖單歸屬。
 
+### 2026-12-23 晚間自然排程覆核
+
+互動帳號仍在 12/22 07:47 PST 登入的 session。13 項中 10 項在 12/23 自然觸發並終結，漏跑計數歸零。ML RAW PIT、推薦學習和 BankTaiwan 推薦學習三項讀回為停用，最近一次仍為 12/21，12/23 無新收據。Task Scheduler Operational 仍停用，觸發時點以 Scheduler、launcher 及業務收據交叉核。逐項路徑、SHA-256、時間和 exit 見 `output/tasks/gate7-engineering-convergence-20261221/scheduler_13_natural_readback_20261223.json`，SHA-256 `e8578d76c0a2c2c0591754722be693ea70f6a6d71df1c1e619cede339e0e980b`。12/22 晚間缺口保留。
+
+| 項目 | 12/23 終態 |
+|---|---|
+| Quick / 官方市場 / Recommendation / H6D | Windows exit 0，Quick run `20261223-4948` passed，官方市場 `published`，Recommendation `passed`，H6D `completed`，來源或決策日均為 12/23。 |
+| Freshness | Exit 0，業務狀態 `degraded`。 |
+| Evidence | Wrapper exit 2，子 pipeline exit 0／degraded。部位狀態轉換仍有 `frozen_rule_policy_source_status_invalid`。`industry_mapping_unmapped_indices:1` 已從 12/23 警告消失，仍有 2 個未映射類別及 historical PIT 警告。程式契約分別映射化學工業 → 化學類指數、化學生技醫療 → 化學生技醫療類指數、生技醫療業 → 生技醫療類指數。自然報告未列三類逐列歸屬，驗收到警告層。 |
+| Shadow Forward | Exit 2、`blocked`。V2 缺 12/23 G6 candidate price capture，run `20261223T132001.914038Z_908f625f`。 |
+| A0 結算與 GitHub 見證 | 21:45 exit 2，`missing_preopen_decision_with_open_holdings:2026-12-23`。12/22 TWSE 與 TPEx custody 已於台北 12/23 09:16 取得，晚於盤前截止。12/22 原批次結算仍缺，未產生 12/24 新鎖單。21:58 exit 0 的見證為 `ALREADY_PUBLISHED`、`pushed=0`，既有鏈未新增。 |
+| Paper EOD 與 runtime roll-forward | 12/23 批次 `4987097a3ad0491e808bfee450ff70fe` 的行情依賴過關，成交 adapter 因舊 runtime 過期 exit 2。terminal SHA-256 `de783707f1182557210ca6caf83e49b7f6b45eac8fc7bb938fbb9619de9a05dd`。同輪 roll-forward 已建立 12/24 日期綁定 config，SHA-256 `aa7c5e42d779f06671023efe54a7eece056f8d8e969b2b95dc7f677997bea987`，實體吻合且位於盤前 wrapper 綁定的 v7 根目錄。12/24 仍按自然收據驗證，Route B 註冊條件照原計畫。 |
+
 ### 2026-12-28 Route B 具名核准與註冊準備
 
 - 啟動依賴已獨立提交至 `bcb49c864`。12/24 註冊前，核對候選包 `runtime_pins.json` SHA-256 `d2d3d0d60056d8cdbae7c23e7b09eff9b21d83ba75280520f7d615b7dcb8189c`，逐項比較核准 commit、HEAD、工作樹 Git blob 與檔案 SHA-256。兩份啟動檔及直接呼叫的 PowerShell、Route B 模組都在約束內。任何差異暫停註冊。12/28 台北 08:20 對應 12/27 PST 16:20，啟動帳號須已登入。

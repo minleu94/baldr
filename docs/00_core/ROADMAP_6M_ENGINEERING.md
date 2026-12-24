@@ -21,7 +21,7 @@ Gate 0 Safe Refactor Closeout
 
 Gate 4 先交付 Gate 5／6 共用的 Policy 與 Paper 比較證據。完整 Portfolio Coach 是以使用者手動持倉紀錄為輸入的可選延伸。富邦行情授權供即時觀察使用，持倉資料沿使用者手動紀錄。Gate 1 繼續提供帳戶無關的策略建議。
 
-Gate 7 是條件式後續。到 Month 6 依 Gate 5 的 baseline 與啟動決議判定能否開始正式 Shadow 取證。現行隔離競技場研究的用途及採用界線見 [Gate 7](#11-gate-7ml-shadow-layer條件式)。
+Gate 7 的四天期工程與 Gate 4、5 同時開工。Gate 5 與具名用途前置一旦滿足，即安排最早合規交易日正式取證。研究、正式觀察及產品採用界線見 [Gate 7](#11-gate-7ml-shadow-layer條件式)。
 
 ## 2. 已有工程底座與不得誤讀的邊界
 
@@ -38,6 +38,24 @@ Gate 7 是條件式後續。到 Month 6 依 Gate 5 的 baseline 與啟動決議�
 
 ## 3. 時間配置
 
+<a id="q1-launch"></a>
+
+### 2027 Q1 上線倒排
+
+本輪依下表安排工作，日期採台北時間，屬交付目標。交易與啟動日以雙市官方日曆和實際核准時間決定。Owner 要求第一季內上線，首發範圍見[產品 Roadmap](PRODUCT_ROADMAP_POST_REFACTOR.md#1-executive-summary)。
+
+| 期限 | 負責與交付 | 驗收及未達處理 |
+|---|---|---|
+| 12/24 起，12/28 首次讀回 | 工程同步推進 Paper、185 筆對帳、四天期收集器、2027 雙市年曆。營運沿用 Gate 2 每日收據，Gate 3 只優先處理本批實際使用的來源。 | 185 筆逐列分出成交、確認未成交、受阻與待查，核對現金及缺件。缺當時原件的列保留缺口。若既有梯次無法比較，立即準備下一合格交易日的前瞻批次，先固定規格再收集。 |
+| 12/31 前首次 Gate 5 審查，齊件即提前 | 工程交同池 Rule／等權費後對照、可用 OOS 與 forward／Paper 證據、最低樣本及首批去留建議。Owner 裁決產品 Rule 及 Gate 7 啟動。 | 有充分證據才判 yes／no。若仍 inconclusive，列出阻止裁決的具體缺件、責任人及下一個可取得日，齊件當日重審。1/19 僅是 12/18 梯次預定 H20 退出檢查點。 |
+| 1/8 前完成整合候選 | 工程交正常入口到隔離帳本的成交、費稅、NAV 對帳及四天期跨年演練。Codex 獨立驗收。 | 以同一決策追到來源、逐筆結果和持倉。核對資料中斷、重跑與回復。具備完整核准才可部署。Gate 5 已給 yes 且 §11 前置齊備時，依原準備期啟動最早合格的新時鐘。 |
+| 1/19 檢查，2/26 前完成日用驗收 | 營運與 Owner 核 Gate 2 三個合格操作日、三次真實週覆盤及還原演練。Gate 3 逐來源核適用的 15 日觀察與用途決議。Gate 6 以新 Paper 部位追進場理由、失效條件、狀態及退出。 | 核同日建議、持倉與帳本一致，缺資料能停止受影響輸出。未成熟結果繼續追蹤。必要輸入仍缺時，立即交 Owner 裁決受影響功能及延期風險。 |
+| 3/15 目標首發，3/31 最後期限 | Codex 驗正常入口、每日結果、失敗復原及回滾，Owner 依已驗功能清單核准發布。 | 3/15 至月底留作修正與重驗。核心功能未通過即標明上線風險，縮減範圍須經 Owner 同意。 |
+
+**時間限制**　按每日一批、第 T+1 日進場及 T+H+1 日退出，第 20 批 H60 最早在首批決策後第 80 個交易日才退出。即使從 2026/12/24 到 2027/3/31 的每個週一至週五都有交易，也只有 70 天。四天期同步收集，逐日列可用批次、成熟數及雙類別覆蓋。正式樣本自合格時鐘起算，12/28 零權重 H20 研究試跑獨立記錄。依[成熟度契約](../06_qa/GATE_7_ML_SHADOW_ENGINEERING.md)審查後續校準、漂移、回滾和採用。
+
+### 相對月份與依賴
+
 Month 1–6 是依 Gate 依賴排列的相對月份，目前沒有指定日曆起始日；不要從月份標籤推斷現行進度。當前狀態與優先事項只看 [PROJECT_SNAPSHOT.md](PROJECT_SNAPSHOT.md)，本表用來確認 Gate 的計畫順序與預期交付。
 
 Gate 2 的真實營運取證優先使用共用排程、資料源及驗證時間。等待實際交易日與覆盤時，可先做 Gate 3 的逐來源清冊、Gate 4 的隔離 Paper 規格、Gate 5–7 的比較與取證設計，也可照原範圍保存競技場研究收據。後續能力接入 Guided Mode 或 formal decision layer 前，須滿足其正式上游依賴與 Exit Criteria。例行研究會擠占 Gate 2 時，將待辦留在 [Snapshot 下一步工程優先序](PROJECT_SNAPSHOT.md#current-gate-worklist)。
@@ -49,7 +67,7 @@ Gate 2 的真實營運取證優先使用共用排程、資料源及驗證時間�
 | Month 3 | Gate 2 + Gate 3 | 受批准的 evidence write-mode 與 P0 source diagnostics / shadow acceptance。 |
 | Month 4 | Gate 4 共用證據與可選延伸 | 先做 Policy、Equal Weight、Paper 與成交可行性對照。有手動持倉紀錄時可延伸 Portfolio Coach v1。 |
 | Month 5 | Gate 5 | Score / signal / gate / alert effectiveness、ablation、pruning / retirement 決議。 |
-| Month 6 | Gate 6；Gate 7 conditional | Position Health / Exit v1。Gate 7 依 Gate 5 的決議及自身前置條件決定是否開始正式 Shadow 取證。 |
+| Month 6 | Gate 6；Gate 7 conditional | Position Health / Exit v1。檢視 Gate 7 已啟動的觀察結果或尚缺的啟動條件。 |
 
 ## 4. Gate 0：Safe Refactor Closeout
 

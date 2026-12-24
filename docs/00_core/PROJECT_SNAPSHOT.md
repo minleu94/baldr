@@ -5,7 +5,17 @@
 
 **階段與決策**：產品完成度與 Gate 契約見 [PRODUCT_ROADMAP_POST_REFACTOR.md](PRODUCT_ROADMAP_POST_REFACTOR.md)；工程順序見 [ROADMAP_6M_ENGINEERING.md](ROADMAP_6M_ENGINEERING.md)；長期成熟度見 [VERSION_ROADMAP_V2_1_TO_V4_0.md](VERSION_ROADMAP_V2_1_TO_V4_0.md)。
 
-## 近期關鍵動態（2026-12-08 ～ 2026-12-16）
+## 近期關鍵動態（2026-12-24）
+
+**2027/3/15 目標首發，3/31 最後期限。** Owner 核准 Paper 採整股加零股，每個比較組維持新台幣 10 萬元，另列理論等權。Scheduled Rule T-1 為優先產品候選，Manual Rule 與 A0 保留比較，Gate 5 維持 `inconclusive`。H60 可在首發後繼續觀察，AI 權重維持零，正式採用另行核准。工程在隔離分支續做，合併及正式 Gate 7 啟動待驗收與核准，Route B 排程照舊。[Q1 交付期限](ROADMAP_6M_ENGINEERING.md#q1-launch)
+
+**隔離交付 `248acb7df` 部分通過。** Codex 獨立重跑 179 項全過，包含兩個首撮反例及 Paper 每日服務函式的雙腿帳本演練。新增原件核對測試失敗。原始行情仍為 10 元、雜湊一致時，讀回仍接受清單改為 1 元。現有每日命令尚未傳入雙腿參數，兩市各自的整股與零股真實盤中原件尚未完成端到端驗收。
+
+**隔離交付 `7cd8f55c1` 部分通過。** 獨立重跑 22 檔，294 通過、3 跳過。前輪四個缺陷均通過等價驗收，原版 4 通過、1 失敗，失敗處為錯股正確擋下後仍索引成功帳本。新增首撮驗收兩案均失敗，10:05 行情快照被視為首撮，開盤瞬間零量被視為官方無成交。四天期隔離演練可接受，Gate 5 維持 `inconclusive`。依留存雙市年曆、每日一批且無缺件推算，H20 要在 3/15 或 3/31 完成 20 批，理論最晚起跑日分別為 1/6、1/22。
+
+**隔離交付 `6aaac009f` 部分通過。** 原回歸獨立重跑 287 通過、3 跳過。新增驗收 1 通過、4 失敗，分別為 Paper 接受錯股證據、零股對帳接受整股證據、Gate 7 歷史摘要計入未來成熟結果，以及 TPEx 解析漏掉 2026/6/19 休市。185 筆清冊已對平，135 筆缺首撮證據、9 筆缺處置證據、41 筆僅為資金不足估算，已確認成交 0 筆。
+
+**排程近況。** G6 已啟用，G9／Bank 停用。12/24 盤前和晚間實際結果待自然收據。[排程紀錄](../07_guides/BALDR_SCHEDULED_AUDIT_RUNBOOK.md#2026-12-23-晚間自然排程覆核)
 
 **2026-12-16 Evidence／Paper 查核交接**。12/16 自然 Evidence 的 1104 綁定與下游讀回通過，外層因 Quick 臨時休市公告查詢逾時而失敗；後續隔離重驗外層 exit 0、仍 degraded。月營收跨快照數值、Q3 原件、產業成份及 Paper 身分仍有各自未驗項；最新狀態須再查同次收據。原件位置與續查範圍見 [Evidence／Paper 來源查核與接續](../06_qa/EVIDENCE_SOURCE_RECOVERY_HANDOFF_20261216.md)。
 
@@ -70,18 +80,18 @@
 
 <a id="current-gate-worklist"></a>
 
-**下一步工程優先序（Next Steps）**。Gate 2 是目前主線。`handoff` 可先做不占用 Gate 2 取證的準備，`waiting` 有具名依賴，`later` 留待後續。`codex` 表示建議下一棒，`owner` 用於需 Owner 決定的事項。新構想接續同一張清冊。[登記與調整優先序](PRODUCT_CHANGE_WORKFLOW.md#開始一項工作)
+**本輪只完成首撮原件到 Paper 帳本的流程。** 讀回時從原件重算首撮並拒絕不符清單，將整股＋零股接入現有 Paper 每日命令，用 TWSE／TPEx 真實盤中原件驗到隔離帳本對平。Gemini 分批提交並重跑 Codex 新增測試後交回驗收。185 筆歷史原件與分類保留，正式切換與合併暫緩，Route B 排程維持原狀。[Q1 交付期限](ROADMAP_6M_ENGINEERING.md#q1-launch)
 
 | ID | Gate | 階段 | 下一棒 | 狀態 | 工作項目 | 卡點 | 下一步 | 證據 |
 |---|---:|---|---|---|---|---|---|---|
-| `gate2-runbook-evidence` | 2 | `now` | `codex` | `in_progress` | 每日 Evidence 與每週 Owner 覆盤 | 12/09 台北乾跑 `exit 0`／`degraded`。三週歷史簽核皆 `coverage_only`，真實 action items 為 0。 | 逐日核對同日 status、baseline、run id 及具名覆核，累積至少 3 個合格真實操作日與 3 個實際覆盤週期。自 12/14 台北讀回自然週報，追蹤真實 action items，完成 bind 到操作日的隔離還原及 `disable-first` 演練。 | [週簽核與自然日收據](../06_qa/GATE2_WEEKLY_SIGNOFF_AND_RISK_PROMPT_20261209.md) |
-| `gate3-p0-source-review` | 3 | `handoff` | `codex` | `open` | 逐來源定義可用範圍與資料缺口 | 六類來源已有研究用途裁決。資料時點、版本與覆蓋仍須按用途審查。 | 沿用 P0 清冊，先核對公司行動、交易限制與 MOPS 版本，逐來源補可得性、缺失與 downstream 用途。 | [Gate 3 P0 來源狀態清冊](../06_qa/GATE3_P0_SOURCE_STATUS_LEDGER_20261209.md) |
+| `gate2-runbook-evidence` | 2 | `now` | `codex` | `in_progress` | 每日 Evidence 與每週 Owner 覆盤 | 12/23 Evidence 子流程 exit 0，外層因過期設定造成 Rule 來源阻擋。歷史三週僅 coverage_only。 | 以 12/24 新設定核對自然收據。累積 3 個合格操作日、3 次真實週覆盤及綁定操作日的復原演練。 | [週簽核與自然日收據](../06_qa/GATE2_WEEKLY_SIGNOFF_AND_RISK_PROMPT_20261209.md) |
+| `gate3-p0-source-review` | 3 | `handoff` | `codex` | `open` | 逐來源定義可用範圍與資料缺口 | 優先核 Paper 與四天期需要的行情、限制、公司行動及雙市年曆。 | 從留存原件重算首撮價量與狀態，拒絕原件與清單不一致的資料。兩市整股與零股的真實盤中重驗待補。 | [Gate 3 P0 來源狀態清冊](../06_qa/GATE3_P0_SOURCE_STATUS_LEDGER_20261209.md) |
 | `gate3-forward-observation` | 3 | `waiting` | `external` | `waiting` | Gate 3 候選來源 Shadow／Forward 觀察 | 逐來源合格觀察日及正式使用資格待核。 | 累積並核對自然交易日（現行觀察目標至少 15 日），再逐來源作具名的接受、限制、拒絕或延後決議。 | [候選觀察與操作日證據](../06_qa/BALDR_GATE2_WORKING_COPY_AND_GATE3_OBSERVATION_VISIBILITY_20261026.md) |
-| `gate4-paper-policy-evidence` | 4 | `handoff` | `codex` | `open` | 共用 Paper／Policy 與 Equal Weight 對照 | 隔離 Paper 已有候選快照。成本、同池比較、成交可行性與 ledger 重現仍待查。 | 先盤點可重用快照並定義同一決策日、母體、成本與成交限制下的最小 Paper 對照，待合格來源備妥再產出可重現收據。 | [Gate 4 工程規格](ROADMAP_6M_ENGINEERING.md#8-gate-4portfolio-coach-v1) · [Paper 現況查核](../06_qa/GATE_2_TO_7_STATUS_AUDIT_20261208.md) |
+| `gate4-paper-policy-evidence` | 4 | `now` | `codex` | `in_progress` | 共用 Paper／Policy 與 Equal Weight 對照 | 整股＋零股已通過每日服務函式的隔離帳本對平、回滾及防重複入帳。每日命令接線與真實盤中原件驗收待補。歷史 185 筆已確認成交 0 筆。 | 用現有每日命令讀取兩市合格首撮原件，驗證雙腿撮合，對平隔離帳本的成交、持倉、現金、費稅、損益及 NAV。 | [Gate 4 工程規格](ROADMAP_6M_ENGINEERING.md#8-gate-4portfolio-coach-v1) · [Paper 現況查核](../06_qa/GATE_2_TO_7_STATUS_AUDIT_20261208.md) |
 | `gate4-full-portfolio-coach` | 4 | `optional` | `codex` | `open` | 手動持倉 Portfolio Coach | 屬可選範圍，以具名手動持倉與風險設定為輸入。 | 有實際持倉使用需求且共用證據齊備時，以可成交的 target／current／gap 驗收完整 Coach。 | [Gate 4 工程規格](ROADMAP_6M_ENGINEERING.md#8-gate-4portfolio-coach-v1) |
-| `gate5-frozen-rule-baseline` | 5 | `waiting` | `codex` | `waiting` | 凍結產品規則對照與第一批訊號去留 | Gate 2 真實 Evidence、Gate 4 同條件 Paper 與用於比較的資料資格待核。A0 及其他競技場規則仍是候選。 | 可先寫比較規格。合格後凍結規則與同池 Equal Weight，對照 OOS／forward／Paper、TotalScore／bucket、component、gate、alert、Profile，產出首批去留及 Gate 7 `yes`／`no`。 | [Gate 5 工程規格](ROADMAP_6M_ENGINEERING.md#9-gate-5signal-effectiveness-pruning) · [短線候選 A0](../02_features/ML_ARENA_SUMMARY_AND_A0_DASHBOARD_SPEC.md) |
-| `gate6-position-thesis-evidence` | 6 | `waiting` | `codex` | `waiting` | 部位身分、進場論點、失效與出場追溯 | 現有隔離 Paper 六筆舊列缺已驗進場身分。另待 Gate 3 事件用途、Gate 4 共用 Paper Policy、Gate 5 alert baseline。 | 先整理可用的身分證據與 `legacy-degraded` 規則。前置備妥後，從具可驗身分的新 Paper 部位建立 thesis、invalidation、review、轉換原因與 outcome。 | [Gate 6 工程規格](ROADMAP_6M_ENGINEERING.md#10-gate-6position-health-exit-engine-v1) · [隔離 Paper 查核](../06_qa/GATE_2_TO_7_STATUS_AUDIT_20261208.md) |
-| `gate7-shadow-qualification` | 7 | `waiting` | `codex` | `waiting` | 正式 Shadow 取證資格 | 待 Gate 5 啟動決議、凍結產品規則、合格資料與標籤。Route B 版本化重排已通過隔離驗證；已核准 12/28 台北 08:20 零權重 Shadow，日期包與註冊預覽已驗。待 12/24 自然前置證據及啟動日 readiness。PFS-08 多天期取證仍待補齊。 | 依具名用途先核對 PIT、成本、凍結的 challenger 與 prospective clock。啟動後計合格成熟樣本，正式影響另依 promotion 審查。 | [Gate 7 工程入口](../06_qa/GATE_7_ML_SHADOW_ENGINEERING.md) · [候選交付覆核](../07_guides/BALDR_SCHEDULED_AUDIT_RUNBOOK.md#2026-12-22-gate-7-候選交付覆核) |
+| `gate5-frozen-rule-baseline` | 5 | `now` | `codex` | `in_progress` | 凍結產品規則對照與第一批訊號去留 | Scheduled Rule T-1 為優先產品候選。現有決策包欠缺可比費後績效，維持 inconclusive。 | 12/31 前首次審查，齊件即提前。按共同池與每組 10 萬元比較可執行等權，另列理論等權，供 Owner 裁決。 | [五組進場清冊](../06_qa/GATE7_W06_PAPER_EW_READBACK.md) |
+| `gate6-position-thesis-evidence` | 6 | `waiting` | `codex` | `waiting` | 部位身分、進場論點、失效與出場追溯 | 隔離分支已接入交易限制。舊部位進場身分缺件。 | 用新 Paper 成交串接進場理由、失效條件、狀態和退出結果。舊列保留降級。 | [Gate 6 工程規格](ROADMAP_6M_ENGINEERING.md#10-gate-6position-health-exit-engine-v1) · [隔離 Paper 查核](../06_qa/GATE_2_TO_7_STATUS_AUDIT_20261208.md) |
+| `gate7-shadow-qualification` | 7 | `now` | `codex` | `in_progress` | 正式 Shadow 取證資格 | 正式觀察 0/20 日，H5、H10、H20、H60 各 0/20。12/28 H20 研究試跑另有隔離 XML 預覽待核准，尚未註冊。 | 歷史摘要時間截點已修，H5／H10／H20／H60 每日 CLI 隔離演練可接受。正式時鐘待原前置與核准，H60 可延續至首發後。 | [Gate 7 工程入口](../06_qa/GATE_7_ML_SHADOW_ENGINEERING.md) · [候選交付覆核](../07_guides/BALDR_SCHEDULED_AUDIT_RUNBOOK.md#2026-12-22-gate-7-候選交付覆核) |
 | `arena-horizon-comparison-rerun` | 5 | `later` | `codex` | `open` | 競技場 H180／H360 等中長線規則重驗 | 原結果按未來標籤篩候選，等權基準與成本亦待更正。短長線選股與盤勢分流保留為研究構想。 | Gate 2 取證資源有餘裕且截點名單、報酬與費用來源可驗後，先做隔離最小測試，再按新版本重驗短長線規則與固定對照。 | [H180／H360 稽核與重驗條件](../06_qa/ML_ARENA_MULTI_HORIZON_H180_H360_STUDY_20261207.md#horizon-evidence-correction) |
 | `arena-e17-midcap-scout` | 5 | `later` | `codex` | `waiting` | E17 中型池探路及後續研究構想 | 先驗 A0 累積 5–10 個自然日的運作證據。E15、既有 H5 價量樹及台美風險自動縮倉維持既有研究裁決。 | 有研究需求時沿 E17 規格建 ranks 151–300 的單獨比較。免費籌碼及 E14 產業上限接續原研究順序。 | [H5 退役與 E17 規劃](../06_qa/ML_ARENA_H5_RETIREMENT_AND_E17_SCOUT_PLAN_20261130.md) · [競技場已結案研究](../02_features/ML_ARENA_SUMMARY_AND_A0_DASHBOARD_SPEC.md) |
 | `q2-2330-semantic-map` | 3 | `later` | `unknown` | `open` | `2330/2026-Q2` 季報候選對帳與資格 | 2026-11-10 稽核已否定脫離 projection 的舊 `candidate_disposition_table_172.json`；本次重核確認 Round2 direct 137 列的 row hash／數值與最新 T164 candidate 及 projection-rebuilt crosswalk 172/172 對齊，且 137 列全包含於 rebuilt direct 集合。這 137 列、一列依官方 T57 PDF 第 5 頁裁決符號的 7050、七列附註十九資本公積項目，以及 12 列主表／現金流合計與代碼映射、2 列報表代碼別名、1 列英文 PDF 直接毛利及 6 列現金流小計／重複項映射，均已以 PDF-bound source versions 寫入正式季報表，available_date=2026-08-15；另 6 列（4 個零值／破折號候選及 2 個股數備忘）仍未升格。T164 同期 HTTP body、其他 6 列語義與完整來源鏈仍未完成；不得把 T57 PDF 版正式列宣稱為同期 T164 payload。 | 只針對剩餘 6 列逐項重建官方 PDF row semantics／basis 與來源版本；保留 T164 同期 response 未取得的界線。若要供 ML arena 消費，再另行生成並驗證特徵候選包；不沿用固定舊包。 | [2330／2026-Q2 季報資料 QA](../06_qa/BALDR_2330_Q2_CURRENT_SNAPSHOT_20261115.md) |

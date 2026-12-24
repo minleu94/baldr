@@ -200,6 +200,13 @@ from ui_qt.widgets.adaptive_workspace_stack import AdaptiveWorkspaceStack
 from ui_qt.widgets.layout_helpers import bounded_initial_window_geometry, set_scroll_content_constraints
 from ui_qt.widgets.text_sanitizer import sanitize_button_texts
 from ui_qt.main_window_coordinator import PRODUCT_ROUTES, WORKSPACE_DEFINITIONS, PRIMARY_NAVIGATION, resolve_workspace_key
+from ui_qt.main_window_navigation_returns import (
+    NavigationReturnCoordinator,
+    _BrokerOrigin as _BrokerOrigin,
+    _BrokerReportReturn as _BrokerReportReturn,
+    _HistoricalResearchReturn as _HistoricalResearchReturn,
+    _PortfolioTimelineOrigin as _PortfolioTimelineOrigin,
+)
 from ui_qt.main_window_services import (
     assemble_main_window_services,
     build_personal_portfolio_services,
@@ -283,86 +290,6 @@ def _drain_qt_deferred_deletes(
     # 一併排空新建立的 DeferredDelete。
     QCoreApplication.sendPostedEvents(None, QEvent.DeferredDelete)
     record_diagnostic("qt_deferred_delete_drain_finished")
-
-
-@dataclass(frozen=True)
-class _HistoricalResearchReturn:
-    token: HistoricalResearchViewToken
-    origin_route: str
-    timeline_entry: ResearchTimelineEntry | None
-    latest_context: ResearchStockContextDTO
-
-
-@dataclass(frozen=True)
-class _BrokerOrigin:
-    route: str
-    workspace_key: str
-    market_page: Any = None
-    theme_selection: ThemeMemberNavigation | None = None
-    strength_selection: Any = None
-    realtime_selection: Any = None
-    research_context: Any = None
-    research_page: Any = None
-    research_tab: Any = None
-    research_origin: str | None = None
-    research_detail_tab: str | None = None
-    research_section_index: int | None = None
-    portfolio_state: dict[str, Any] | None = None
-    historical_return: Any = None
-    timeline_pending: Any = None
-    timeline_detail: Any = None
-    scroll_position: int | None = None
-
-    def return_label(self, code: str) -> str:
-        if self.theme_selection is not None:
-            selection = self.theme_selection
-            return f"題材「{selection.theme_key[1]}」 · {selection.origin_stock_code} · {selection.source_data_date}"
-        if self.workspace_key == "stock_research":
-            label = "個股研究"
-        elif self.workspace_key == "portfolio":
-            acct = (
-                self.portfolio_state.get("account_kind")
-                if isinstance(self.portfolio_state, Mapping)
-                else None
-            )
-            label = {
-                "manual": "手動登錄帳",
-                "user_declared": "聲明持倉",
-                "paper": "Paper 模擬帳",
-            }.get(str(acct or ""), "持倉")
-        elif self.strength_selection is not None:
-            label = "強弱勢排行"
-        else:
-            label = next((r.label for r in PRODUCT_ROUTES if r.route_id == self.route), "來源")
-        return f"{label} · {code}"
-
-
-@dataclass(frozen=True)
-class _PortfolioTimelineOrigin:
-    route: str
-    stock_code: str
-    portfolio_state: dict[str, Any]
-
-    def return_label(self) -> str:
-        acct = self.portfolio_state.get("account_kind")
-        label = {
-            "manual": "手動登錄帳",
-            "user_declared": "聲明持倉",
-            "paper": "Paper 模擬帳",
-        }.get(str(acct or ""), "持倉")
-        return f"{label} · {self.stock_code}"
-
-
-@dataclass(frozen=True)
-class _BrokerReportReturn:
-    stock_code: str
-    data_date: str
-    period: object
-    scope: object
-    requested_date: object
-    snapshot: object
-    selection: object
-    scroll_position: int
 
 
 class MainWindow(QMainWindow):
@@ -1739,6 +1666,7 @@ class MainWindow(QMainWindow):
         self._shutdown_close_started_monotonic: float | None = None
         self._shutdown_close_last_blockers: tuple[str, ...] = ()
         self._shutdown_close_last_diagnostic_monotonic: float | None = None
+        self._navigation_returns = NavigationReturnCoordinator()
         self._personal_h20_current_research_dialogs: dict[tuple[str, ...], StockResearchReportDialog] = {}
         self._shutdown_close_timer = QTimer(self)
         self._shutdown_close_timer.setInterval(100)
@@ -3313,17 +3241,132 @@ class MainWindow(QMainWindow):
             scroll_position=scroll_position,
         )
 
+    def _nav_returns(self) -> NavigationReturnCoordinator:
+        coord = self.__dict__.get("_navigation_returns")
+        if coord is None:
+            coord = NavigationReturnCoordinator()
+            self._navigation_returns = coord
+        return coord
+
+    @property
+    def _historical_research_return(self) -> _HistoricalResearchReturn | None:
+        return self._nav_returns().historical_research_return
+
+    @_historical_research_return.setter
+    def _historical_research_return(self, value: _HistoricalResearchReturn | None) -> None:
+        self._nav_returns().historical_research_return = value
+
+    @property
+    def _broker_origin(self) -> _BrokerOrigin | None:
+        return self._nav_returns().broker_origin
+
+    @_broker_origin.setter
+    def _broker_origin(self, value: _BrokerOrigin | None) -> None:
+        self._nav_returns().broker_origin = value
+
+    @property
+    def _broker_report_return(self) -> _BrokerReportReturn | None:
+        return self._nav_returns().broker_report_return
+
+    @_broker_report_return.setter
+    def _broker_report_return(self, value: _BrokerReportReturn | None) -> None:
+        self._nav_returns().broker_report_return = value
+
+    @property
+    def _portfolio_timeline_origin(self) -> _PortfolioTimelineOrigin | None:
+        return self._nav_returns().portfolio_timeline_origin
+
+    @_portfolio_timeline_origin.setter
+    def _portfolio_timeline_origin(self, value: _PortfolioTimelineOrigin | None) -> None:
+        self._nav_returns().portfolio_timeline_origin = value
+
+    @property
+    def _timeline_detail_entry(self) -> Any:
+        return self._nav_returns().timeline_detail_entry
+
+    @_timeline_detail_entry.setter
+    def _timeline_detail_entry(self, value: Any) -> None:
+        self._nav_returns().timeline_detail_entry = value
+
+    @property
+    def _timeline_detail_view_state(self) -> Any:
+        return self._nav_returns().timeline_detail_view_state
+
+    @_timeline_detail_view_state.setter
+    def _timeline_detail_view_state(self, value: Any) -> None:
+        self._nav_returns().timeline_detail_view_state = value
+
+    @property
+    def _timeline_pending_price_entry(self) -> Any:
+        return self._nav_returns().timeline_pending_price_entry
+
+    @_timeline_pending_price_entry.setter
+    def _timeline_pending_price_entry(self, value: Any) -> None:
+        self._nav_returns().timeline_pending_price_entry = value
+
+    @property
+    def _daily_market_cohort_origin(self) -> Any:
+        return self._nav_returns().daily_market_cohort_origin
+
+    @_daily_market_cohort_origin.setter
+    def _daily_market_cohort_origin(self, value: Any) -> None:
+        self._nav_returns().daily_market_cohort_origin = value
+
+    @property
+    def _paper_stock_research_origin(self) -> Any:
+        return self._nav_returns().paper_stock_research_origin
+
+    @_paper_stock_research_origin.setter
+    def _paper_stock_research_origin(self, value: Any) -> None:
+        self._nav_returns().paper_stock_research_origin = value
+
+    @property
+    def _opening_broker_origin(self) -> bool:
+        return self._nav_returns().opening_broker_origin
+
+    @_opening_broker_origin.setter
+    def _opening_broker_origin(self, value: bool) -> None:
+        self._nav_returns().opening_broker_origin = bool(value)
+
+    @property
+    def _returning_from_broker(self) -> bool:
+        return self._nav_returns().returning_from_broker
+
+    @_returning_from_broker.setter
+    def _returning_from_broker(self, value: bool) -> None:
+        self._nav_returns().returning_from_broker = bool(value)
+
+    @property
+    def _opening_portfolio_timeline(self) -> bool:
+        return self._nav_returns().opening_portfolio_timeline
+
+    @_opening_portfolio_timeline.setter
+    def _opening_portfolio_timeline(self, value: bool) -> None:
+        self._nav_returns().opening_portfolio_timeline = bool(value)
+
+    @property
+    def _returning_from_portfolio_timeline(self) -> bool:
+        return self._nav_returns().returning_from_portfolio_timeline
+
+    @_returning_from_portfolio_timeline.setter
+    def _returning_from_portfolio_timeline(self, value: bool) -> None:
+        self._nav_returns().returning_from_portfolio_timeline = bool(value)
+
     def _clear_stale_cross_page_origins(self) -> None:
-        if not getattr(self, "_opening_broker_origin", False) and getattr(self, "_broker_origin", None) is not None:
-            self._broker_origin = None
-            flow = getattr(self, "smart_money_flow", None)
-            if flow is not None and hasattr(flow, "set_return_available"):
-                flow.set_return_available(False)
-        if not getattr(self, "_opening_portfolio_timeline", False) and getattr(self, "_portfolio_timeline_origin", None) is not None:
-            self._portfolio_timeline_origin = None
-            timeline = getattr(self, "research_timeline_view", None)
-            if timeline is not None and hasattr(timeline, "set_return_available"):
-                timeline.set_return_available(False)
+        flow = getattr(self, "smart_money_flow", None)
+        timeline = getattr(self, "research_timeline_view", None)
+        self._nav_returns().clear_stale_cross_page_origins(
+            on_broker_cleared=(
+                (lambda: flow.set_return_available(False))
+                if flow is not None and hasattr(flow, "set_return_available")
+                else None
+            ),
+            on_timeline_cleared=(
+                (lambda: timeline.set_return_available(False))
+                if timeline is not None and hasattr(timeline, "set_return_available")
+                else None
+            ),
+        )
 
     def _invalidate_stale_origins_on_navigation(self, *_args: Any) -> None:
         workspace_stack = getattr(self, "workspace_stack", None)
@@ -3331,30 +3374,27 @@ class MainWindow(QMainWindow):
         market_tabs = getattr(self, "market_tabs", None)
         if workspace_stack is None:
             return
-        if (
-            not getattr(self, "_opening_broker_origin", False)
-            and not getattr(self, "_returning_from_broker", False)
-            and getattr(self, "_broker_origin", None) is not None
-        ):
-            flow = getattr(self, "smart_money_flow", None)
-            in_flow = (
-                workspace_stack.currentWidget() is workspace_widgets.get("market_explore")
-                and (market_tabs is None or market_tabs.currentWidget() is flow)
-            )
-            if not in_flow:
-                self._broker_origin = None
-                if flow is not None and hasattr(flow, "set_return_available"):
-                    flow.set_return_available(False)
-        if (
-            not getattr(self, "_opening_portfolio_timeline", False)
-            and not getattr(self, "_returning_from_portfolio_timeline", False)
-            and getattr(self, "_portfolio_timeline_origin", None) is not None
-        ):
-            if workspace_stack.currentWidget() is not workspace_widgets.get("research_timeline"):
-                self._portfolio_timeline_origin = None
-                timeline = getattr(self, "research_timeline_view", None)
-                if timeline is not None and hasattr(timeline, "set_return_available"):
-                    timeline.set_return_available(False)
+        flow = getattr(self, "smart_money_flow", None)
+        timeline = getattr(self, "research_timeline_view", None)
+        in_flow = (
+            workspace_stack.currentWidget() is workspace_widgets.get("market_explore")
+            and (market_tabs is None or market_tabs.currentWidget() is flow)
+        )
+        in_timeline = workspace_stack.currentWidget() is workspace_widgets.get("research_timeline")
+        self._nav_returns().invalidate_stale_origins_on_navigation(
+            in_flow=in_flow,
+            in_timeline=in_timeline,
+            on_broker_cleared=(
+                (lambda: flow.set_return_available(False))
+                if flow is not None and hasattr(flow, "set_return_available")
+                else None
+            ),
+            on_timeline_cleared=(
+                (lambda: timeline.set_return_available(False))
+                if timeline is not None and hasattr(timeline, "set_return_available")
+                else None
+            ),
+        )
 
     def open_branch_research(self, code: str, as_of_date: Any = None) -> bool:
         if isinstance(as_of_date, str):
@@ -5619,19 +5659,18 @@ class MainWindow(QMainWindow):
         else:
             context = self._coerce_stock_research_context(value)
         if context is not None and context.source_kind == "broker_flow_dashboard":
-            frame = getattr(self, "_broker_report_return", None)
             flow = self.smart_money_flow
-            if (not isinstance(frame, _BrokerReportReturn)
-                    or context.stock_code != frame.stock_code
-                    or context.data_date != frame.data_date
-                    or flow._requested_stock_code != frame.stock_code
-                    or flow._dashboard_as_of_date is None
-                    or flow._dashboard_as_of_date.isoformat() != frame.data_date
-                    or flow._dashboard_period != frame.period
-                    or flow._dashboard_scope != frame.scope
-                    or flow._requested_as_of_date != frame.requested_date
-                    or flow._dashboard_snapshot is not frame.snapshot
-                    or flow.scanner_table.currentIndex().row() != frame.selection):
+            frame = self._nav_returns().validate_broker_report_return(
+                context,
+                requested_stock_code=flow._requested_stock_code,
+                dashboard_as_of_date=flow._dashboard_as_of_date,
+                dashboard_period=flow._dashboard_period,
+                dashboard_scope=flow._dashboard_scope,
+                requested_as_of_date=flow._requested_as_of_date,
+                dashboard_snapshot=flow._dashboard_snapshot,
+                current_selection_row=flow.scanner_table.currentIndex().row(),
+            )
+            if frame is None:
                 self.statusBar().showMessage("原分點資料或選取已改變，未改用其他來源。", 6000)
                 return
             self.product_shell.activate_route("market", preserve_view_state=True)
@@ -5643,7 +5682,7 @@ class MainWindow(QMainWindow):
                         and flow._dashboard_snapshot is frame.snapshot):
                     flow.page_scroll_area.verticalScrollBar().setValue(frame.scroll_position)
             QTimer.singleShot(0, self, restore_flow_scroll)
-            self._broker_report_return = None
+            self._nav_returns().consume_broker_report_return()
             return
         if context is None or not context.source_workspace:
             return
@@ -5820,19 +5859,16 @@ class MainWindow(QMainWindow):
                 )
             return
         if context.source_kind == "paper_portfolio_snapshot" and context.source_workspace == "portfolio":
-            paper_origin = getattr(self, "_paper_stock_research_origin", None)
+            paper_state = self._nav_returns().validate_paper_stock_origin(context)
             restore_state = getattr(getattr(self, "portfolio_view", None), "restore_origin_state", None)
             if (
-                not isinstance(paper_origin, tuple)
-                or len(paper_origin) != 2
-                or paper_origin[0] != context
-                or not isinstance(paper_origin[1], Mapping)
+                paper_state is None
                 or not callable(restore_state)
-                or not restore_state(dict(paper_origin[1]))
+                or not restore_state(paper_state)
             ):
                 self.statusBar().showMessage("原 Paper 模擬帳選取或快照已改變，未改選真實帳本或他列。", 6000)
                 return
-            self._paper_stock_research_origin = None
+            self._nav_returns().consume_paper_stock_origin()
             self.product_shell.activate_route("paper", preserve_view_state=True)
             return
         if context.source_kind == "portfolio_research_scenario":

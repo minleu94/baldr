@@ -171,6 +171,21 @@ from ui_qt.widgets.stock_price_chart import (
 from ui_qt.views.stock_research.dialog import (
     StockResearchReportDialog as StockResearchReportDialog,
 )
+from ui_qt.views.stock_research.fundamental_tab import render_fundamental_tab
+from ui_qt.views.stock_research.position_tab import (
+    render_portfolio_scenario_position,
+    render_position_tab,
+)
+from ui_qt.views.stock_research.tab_primitives import (
+    add_event_table,
+    add_presentation_table,
+    add_table,
+    label_panel,
+    missing_panel,
+    scenario_label,
+    scenario_value_text,
+    wrapped_label,
+)
 from ui_qt.views.stock_research.table_model import (
     StockReportTableModel as StockReportTableModel,
 )
@@ -5241,307 +5256,20 @@ class StockResearchReportView(QWidget):
 
     def _render_fundamental(self, report: StockResearchReportDTO) -> None:
         layout = self._reset_page("fundamental")
-        if not self._product_layout_enabled:
-            layout.addWidget(self._section_heading("基本面／營收財報", report, "fundamental"))
-        monthly_dates = sorted(
-            {item.available_at or item.announced_date for item in report.fundamentals if item.kind == "monthly_revenue" and (item.available_at or item.announced_date)}
+        heading = (
+            None
+            if self._product_layout_enabled
+            else self._section_heading("基本面／營收財報", report, "fundamental")
         )
-        quarterly_dates = sorted(
-            {item.available_at or item.announced_date for item in report.fundamentals if item.kind not in {"monthly_revenue", "valuation", "valuation_metric"} and (item.available_at or item.announced_date)}
+        render_fundamental_tab(
+            layout,
+            report,
+            parent=self,
+            saved_snapshot_only=self._saved_snapshot_only,
+            saved_projection_snapshot=self._saved_projection_snapshot,
+            service=self.service,
+            heading_widget=heading,
         )
-        valuation_dates = sorted(
-            {item.available_at or item.announced_date for item in report.fundamentals if item.kind in {"valuation", "valuation_metric"} and (item.available_at or item.announced_date)}
-        )
-        cadence_banner = QFrame(self)
-        cadence_banner.setObjectName("fundamentalCadenceBanner")
-        cadence_banner.setStyleSheet(
-            f"QFrame#fundamentalCadenceBanner {{ background: {MIDNIGHT_ANALYST.surface_2}; "
-            f"border: 1px solid {MIDNIGHT_ANALYST.border}; border-radius: {MIDNIGHT_ANALYST.radius_sm}px; }}"
-        )
-        cadence_layout = QHBoxLayout(cadence_banner)
-        cadence_layout.setContentsMargins(10, 5, 10, 5)
-        cadence_text = (
-            f"資料頻率與可得日分離｜"
-            f"月頻（月營收 available_date）：{monthly_dates[-1] if monthly_dates else '未知'}｜"
-            f"季頻（財報 available_date）：{quarterly_dates[-1] if quarterly_dates else '未知'}｜"
-            f"估值基準（available_date）：{valuation_dates[-1] if valuation_dates else '未知'}"
-        )
-        cadence_label = self._wrapped_label(cadence_text)
-        cadence_label.setStyleSheet(f"color: {MIDNIGHT_ANALYST.text_secondary}; font-size: 9pt; border: none;")
-        cadence_layout.addWidget(cadence_label)
-        layout.addWidget(cadence_banner)
-        for message in _fundamental_missing_source_notices(report.sources):
-            layout.addWidget(self._wrapped_label(message))
-
-        valuations = tuple(
-            item for item in report.fundamentals if item.kind in {"valuation", "valuation_metric"}
-        )
-        sql_monthly_rows: tuple[dict[str, object], ...] = ()
-        sql_statement_rows: tuple[dict[str, object], ...] = ()
-        sql_valuation_rows: tuple[dict[str, object], ...] = ()
-        hist_reader = getattr(self.service, "_read_fundamentals_history_candidate_unqualified", None)
-        if not self._saved_snapshot_only and self._saved_projection_snapshot is None and callable(hist_reader) and getattr(report, "stock_code", ""):
-            try:
-                as_of = report.as_of or None
-                hist = hist_reader(report.stock_code, as_of_date=as_of)
-                if isinstance(hist, dict):
-                    sql_monthly_rows = tuple(hist.get("monthly_revenues", ()) or ())
-                    sql_statement_rows = tuple(hist.get("statement_items", ()) or ())
-                    sql_valuation_rows = tuple(hist.get("valuation_metrics", ()) or ())
-            except Exception:  # noqa: BLE001
-                pass
-
-        if report.fundamentals or sql_monthly_rows or sql_statement_rows or sql_valuation_rows:
-            try:
-                dashboard = FundamentalDeepDashboardWidget(
-                    fundamentals=report.fundamentals,
-                    valuations=valuations,
-                    sql_monthly_rows=sql_monthly_rows,
-                    sql_statement_rows=sql_statement_rows,
-                    sql_valuation_rows=sql_valuation_rows,
-                    as_of=report.as_of,
-                    parent=self,
-                )
-                layout.addWidget(dashboard)
-            except Exception:  # noqa: BLE001
-                layout.addWidget(self._wrapped_label("基本面圖卡暫時無法顯示；下方仍保留報告原表。"))
-        else:
-            latest_rev, rev_ambiguous = _latest_monthly_revenue_observation(report.fundamentals)
-            layout.addWidget(
-                FundamentalSummaryStrip(
-                    latest_revenue=latest_rev,
-                    revenue_text=_metric_text(latest_rev) if latest_rev is not None else "目前缺件",
-                    revenue_ambiguous=rev_ambiguous,
-                    comparisons=report.fundamental_comparisons,
-                    valuations=valuations,
-                    comparison_value_fn=_comparison_value_text,
-                    parent=self,
-                )
-            )
-
-        total_raw = len(sql_monthly_rows) + len(sql_statement_rows)
-        if total_raw > 0:
-            raw_panel = CollapsibleSectionPanel(
-                f"▸ 展開核對原始明細表（共 {total_raw} 筆）",
-                collapsed=True,
-                parent=self,
-            )
-            raw_panel.setObjectName("fundamentalRawDetailsPanel")
-            raw_panel_populated = {"done": False}
-
-            def _on_raw_panel_toggled(checked: bool, btn=raw_panel.toggle_button, n=total_raw, _panel=raw_panel, _m_rows=sql_monthly_rows, _s_rows=sql_statement_rows, _state=raw_panel_populated) -> None:
-                btn.setText(f"{'▾ 收合' if checked else '▸ 展開'}核對原始明細表（共 {n} 筆）")
-                if checked and not _state["done"]:
-                    _state["done"] = True
-                    if _m_rows:
-                        _panel.content_layout.addWidget(
-                            self._wrapped_label("月營收歷史候補原值：單位、來源及期間基礎未由此查詢核實；不納入回測口徑。")
-                        )
-                        tbl_m = self._add_table(
-                            _panel.content_layout,
-                            ("月份", "原值（單位未核）", "來源", "版本", "品質", "可得日"),
-                            tuple((str(row.get("period") or "—"), f"{float(row['revenue']):,.0f}" if isinstance(row.get("revenue"), (int, float)) else str(row.get("revenue") if row.get("revenue") is not None else "未知"),
-                                   str(row.get("source") or "未知"), str(row.get("source_version") or "未知"),
-                                   str(row.get("quality") or "未知"), str(row.get("available_date") or "未知"))
-                                  for row in _m_rows),
-                            240,
-                            object_name="fundamentalCandidateMonthlyTable",
-                            numeric_columns=(1,),
-                        )
-                        tbl_m.verticalHeader().setVisible(False)
-                    if _s_rows:
-                        _panel.content_layout.addWidget(
-                            self._wrapped_label("財報歷史候補原值：來源單位與期間基礎未由此查詢核實；僅供核對。")
-                        )
-                        tbl_s = self._add_table(
-                            _panel.content_layout,
-                            ("期間", "項目", "原值（單位未核）", "來源", "品質", "可得日"),
-                            tuple((str(row.get("period") or "未知"), str(row.get("item_name") or "未知"),
-                                   f"{float(row['value']):,.2f}" if isinstance(row.get("value"), (int, float)) else str(row.get("value") if row.get("value") is not None else "未知"),
-                                   str(row.get("source") or "未知"), str(row.get("quality") or "未知"),
-                                   str(row.get("available_date") or "未知")) for row in _s_rows),
-                            240,
-                            object_name="fundamentalCandidateStatementTable",
-                            numeric_columns=(2,),
-                        )
-                        tbl_s.verticalHeader().setVisible(False)
-
-            raw_panel.toggle_button.toggled.connect(_on_raw_panel_toggled)
-            layout.addWidget(raw_panel)
-        visual_groups = fundamental_visuals(report)
-        represented: set[tuple[str, str, str, str]] = set()
-        if report.fundamental_comparisons:
-            comparisons = report.fundamental_comparisons
-            layout.addWidget(
-                FundamentalPairedComparisonCard(
-                    comparisons,
-                    comparison_value_fn=_comparison_value_text,
-                    parent=self,
-                )
-            )
-            represented = {(item.current_source_id, item.current_source_version, item.metric_name, item.current_period) for item in comparisons}
-        visible_visual_groups: tuple[ResearchVisualGroup, ...] = ()
-
-        source_details = QWidget()
-        source_details.setObjectName("fundamentalSourceDetails")
-        source_layout = QVBoxLayout(source_details)
-        source_layout.setContentsMargins(0, 0, 0, 0)
-        for source in report.sources:
-            if source.source_id.startswith(("official.twse.operating_summary.", "official.issuer.financial_comparison.", "official.issuer.quanta.monthly_sales.")):
-                source_layout.addWidget(self._wrapped_label("\n".join((source.source_label, *source.limitations))))
-                if source.status == "unavailable":
-                    layout.addWidget(self._wrapped_label(f"{source.source_label}：缺少已核原件；不以月營收替代半年財報。"))
-        source_toggle = QToolButton()
-        source_toggle.setObjectName("fundamentalSourceDetailsToggle")
-        source_toggle.setText("來源、單位與使用限制（展開）")
-        source_toggle.setCheckable(True)
-        source_toggle.toggled.connect(source_details.setVisible)
-        if source_layout.count() == 0:
-            source_toggle.hide()
-        source_details.hide()
-        if not report.fundamentals:
-            layout.addWidget(self._missing_panel("沒有可用的公告／可得日基本面 row；不補零。"))
-            layout.addWidget(source_toggle)
-            layout.addWidget(source_details)
-            layout.addStretch()
-            return
-        remaining = tuple(item for item in report.fundamentals if (item.source_id, item.source_version, item.metric_name, item.period) not in represented)
-        monthly = tuple(item for item in remaining if item.kind == "monthly_revenue")
-
-        def add_monthly_table(target: QVBoxLayout) -> None:
-            self._add_table(
-                target, ("項目", "值／原披露單位", "期間", "公告日", "資料可得時間"),
-                tuple((item.label, _metric_text(item), item.period or "—",
-                       item.announced_date or "缺公告時間", item.available_at or "—") for item in monthly),
-                240, tooltips=tuple(tuple(_fundamental_basis_tooltip(item) for _ in range(5)) for item in monthly),
-                object_name="fundamentalMonthlyRevenueTable", balanced_columns=True, numeric_columns=(1,),
-            )
-
-        if 0 < len(monthly) <= 12:
-            values = QVBoxLayout()
-            add_monthly_table(values)
-            layout.insertLayout(0, values)
-        elif monthly:
-            monthly_table_details = QWidget()
-            monthly_table_details.setObjectName("fundamentalMonthlyRevenueTableDetails")
-            monthly_table_layout = QVBoxLayout(monthly_table_details)
-            monthly_table_layout.setContentsMargins(0, 0, 0, 0)
-            monthly_table_toggle = QToolButton()
-            monthly_table_toggle.setObjectName("fundamentalMonthlyRevenueTableToggle")
-            monthly_table_toggle.setCheckable(True)
-            monthly_table_toggle.setAccessibleName("展開逐筆月營收原值與來源明細")
-            monthly_table_toggle.setToolTip(
-                "表格保留原報告的值、期間與可得時間；欄位提示可核對資料日、品質與來源。"
-            )
-            monthly_populated = {"done": False}
-
-            def update_monthly_table_toggle(expanded: bool, _m=monthly, _lay=monthly_table_layout, _det=monthly_table_details, _state=monthly_populated) -> None:
-                action = "收合" if expanded else "展開"
-                monthly_table_toggle.setText(
-                    f"{action}逐筆月營收原值與來源明細（{len(_m)} 筆）"
-                )
-                monthly_table_toggle.setAccessibleName(
-                    f"{action}逐筆月營收原值與來源明細"
-                )
-                if expanded and not _state["done"]:
-                    _state["done"] = True
-                    add_monthly_table(_lay)
-                _det.setVisible(expanded)
-
-            monthly_table_toggle.toggled.connect(update_monthly_table_toggle)
-            update_monthly_table_toggle(False)
-            layout.addWidget(monthly_table_toggle)
-            layout.addWidget(monthly_table_details)
-        remaining = tuple(item for item in remaining if item.kind != "monthly_revenue")
-        rows = tuple(
-            (
-                {"monthly_revenue": "月營收", "statement_item": "財報項目", "valuation": "估值", "valuation_metric": "估值"}.get(item.kind, item.kind),
-                item.label,
-                item.period or "—",
-                item.as_of_date or "—",
-                item.announced_date or ("缺公告時間" if item.kind == "monthly_revenue" else "—"),
-                item.available_at or "—",
-                _metric_text(item),
-                item.quality,
-                item.source_version or "—",
-            )
-            for item in remaining
-        )
-        value_tooltips = tuple(
-            tuple(
-                _fundamental_basis_tooltip(item) if column in {6, 7, 8} else ""
-                for column in range(9)
-            )
-            for item in remaining
-        )
-        raw_drawer = CollapsibleSectionPanel(
-            f"展開完整財報原表、可得時間與口徑稽核（{len(rows)} 筆）",
-            collapsed=True,
-        )
-        raw_drawer.setObjectName("fundamentalRawDetailsDrawer")
-        raw_drawer_populated = {"done": False}
-
-        def _populate_raw_drawer(
-            expanded: bool,
-            _drawer: CollapsibleSectionPanel = raw_drawer,
-            _state: dict[str, bool] = raw_drawer_populated,
-            _report: StockResearchReportDTO = report,
-            _rows: tuple[tuple[str, ...], ...] = rows,
-            _tips: tuple[tuple[str, ...], ...] = value_tooltips,
-            _src_toggle: QToolButton = source_toggle,
-            _src_details: QWidget = source_details,
-        ) -> None:
-            if not expanded or _state["done"]:
-                return
-            _state["done"] = True
-            if _report.fundamental_comparisons:
-                first = _report.fundamental_comparisons[0]
-                comparison_rows = tuple(
-                    (
-                        item.label,
-                        _comparison_value_text(item.current_value, item.value_unit),
-                        _comparison_value_text(item.prior_value, item.value_unit),
-                        _comparison_value_text(item.change_value, item.change_unit),
-                    )
-                    for item in _report.fundamental_comparisons
-                )
-                comparison_tips = tuple(
-                    tuple(item.note for _ in range(4)) for item in _report.fundamental_comparisons
-                )
-                self._add_table(
-                    _drawer.content_layout,
-                    ("項目", first.current_period, first.prior_period, "同比變化"),
-                    comparison_rows,
-                    200,
-                    tooltips=comparison_tips,
-                )
-            if _rows:
-                self._add_table(
-                    _drawer.content_layout,
-                    ("類型", "項目", "期間", "資料日", "公告日", "資料可得時間", "值", "品質", "版本"),
-                    _rows,
-                    360,
-                    tooltips=_tips,
-                )
-            _drawer.content_layout.addWidget(_src_toggle)
-            _drawer.content_layout.addWidget(_src_details)
-            _drawer.content_layout.addWidget(
-                self._wrapped_label(
-                    "已核單位的金額才顯示幣別及原披露單位；百萬元整數不表示個位元精度。來源單位未核或金額無法解析時，值欄明示不可用，原件仍保留。"
-                    "值欄提示說明期間基礎、基礎核實與特徵彙總資格。"
-                    + (
-                        "具名比較只依其已核來源方法計算，不授其他累計、策略或聚合特徵資格。"
-                        if _report.fundamental_comparisons
-                        else "未核實或不具彙總資格時，不推算累計或比率。"
-                    )
-                    + "目前查閱含已實際觀測的官方快照；歷史日期查詢只使用符合可得日限制的資料。"
-                    "現況快照沒有原公告日，不作歷史回測證據；各項資料日期可能不同。"
-                )
-            )
-
-        raw_drawer.toggle_button.toggled.connect(_populate_raw_drawer)
-        layout.addWidget(raw_drawer)
-        layout.addStretch()
 
     @staticmethod
     def _flow_dates(rows: Sequence[StockMetricDTO | StockFlowObservationDTO]) -> str:
@@ -6003,279 +5731,22 @@ class StockResearchReportView(QWidget):
         portfolio_scenario: PortfolioScenarioStockProjection | None = None,
     ) -> None:
         layout = self._reset_page("position")
-        layout.addWidget(
-            QLabel(
-                "封存配置投影優先呈現原保存證據；無封存投影時才顯示既有 "
-                "PortfolioService、持倉健康狀態／退出分析唯讀契約。"
-            )
-        )
-        if portfolio_scenario is not None:
-            self._render_portfolio_scenario_position(layout, portfolio_scenario)
-            return
-        if position is None:
-            layout.addWidget(self._missing_panel("沒有此股票的持倉資料列；持倉健康狀態與退出分析不會對非持倉股票推導動作。"))
-            layout.addStretch()
-            return
-        summary = QGroupBox("持倉與風險速覽")
-        summary.setObjectName("stockPositionRiskSummary")
-        summary_layout = QVBoxLayout(summary)
-        summary_layout.setContentsMargins(8, 8, 8, 8)
-        summary_layout.setSpacing(6)
-        cards = QGridLayout()
-        cards.setContentsMargins(0, 0, 0, 0)
-        cards.setHorizontalSpacing(6)
-        cards.setVerticalSpacing(6)
-        pnl_color = ""
-        if position.unrealized_pnl is not None:
-            if position.unrealized_pnl > 0:
-                pnl_color = MIDNIGHT_ANALYST.market_up
-            elif position.unrealized_pnl < 0:
-                pnl_color = MIDNIGHT_ANALYST.market_down
-        pnl_pct_color = ""
-        if position.unrealized_pnl_pct is not None:
-            if position.unrealized_pnl_pct > 0:
-                pnl_pct_color = MIDNIGHT_ANALYST.market_up
-            elif position.unrealized_pnl_pct < 0:
-                pnl_pct_color = MIDNIGHT_ANALYST.market_down
-        card_values = (
-            (
-                "未實現損益",
-                _decimal_text(position.unrealized_pnl) if position.unrealized_pnl is not None else "未提供",
-                "stockPositionSummaryValue_pnl",
-                pnl_color,
-            ),
-            (
-                "未實現損益率",
-                _percent_text(position.unrealized_pnl_pct) if position.unrealized_pnl_pct is not None else "未提供",
-                "stockPositionSummaryValue_pnlPct",
-                pnl_pct_color,
-            ),
-            (
-                "健康狀態",
-                _position_read_status(
-                    position.health_label or position.health_status,
-                    raw_value=position.health_status,
-                ),
-                "stockPositionSummaryValue_health",
-                "",
-            ),
-            (
-                "退出分析",
-                _position_read_status(position.exit_status),
-                "stockPositionSummaryValue_exit",
-                "",
-            ),
-        )
-        for index, (title, value, object_name, value_color) in enumerate(card_values):
-            card = QFrame()
-            card.setObjectName(f"{object_name}Card")
-            card.setFrameShape(QFrame.Shape.StyledPanel)
-            card.setStyleSheet(
-                f"QFrame#{object_name}Card {{ background: {MIDNIGHT_ANALYST.surface_2}; "
-                f"border: 1px solid {MIDNIGHT_ANALYST.border}; border-radius: 6px; }}"
-            )
-            card.setAccessibleName(f"持倉速覽{title}卡片")
-            card_layout = QVBoxLayout(card)
-            card_layout.setContentsMargins(8, 5, 8, 5)
-            card_layout.setSpacing(2)
-            title_label = QLabel(title)
-            title_label.setStyleSheet(f"color: {MIDNIGHT_ANALYST.text_secondary};")
-            title_label.setAccessibleName(f"持倉速覽{title}欄位")
-            value_label = QLabel(value)
-            value_label.setObjectName(object_name)
-            value_label.setWordWrap(True)
-            value_label.setStyleSheet(
-                f"color: {value_color or MIDNIGHT_ANALYST.text_primary}; font-weight: 700;"
-            )
-            value_label.setAccessibleName(f"本次持倉{title}原值")
-            card_layout.addWidget(title_label)
-            card_layout.addWidget(value_label)
-            cards.addWidget(card, index // 2, index % 2)
-        summary_layout.addLayout(cards)
-        date_strip = QLabel(
-            f"持倉：{'持有中' if position.is_holding else '非持倉'}｜"
-            f"讀取日：{position.position_as_of or '未提供'}｜"
-            f"行情資料日：{position.quote_data_date or '未提供'}"
-        )
-        date_strip.setObjectName("stockPositionSummaryDateStrip")
-        date_strip.setWordWrap(True)
-        date_strip.setAccessibleName("本次持倉狀態與讀取日期")
-        date_strip.setStyleSheet(f"color: {MIDNIGHT_ANALYST.text_secondary};")
-        summary_layout.addWidget(date_strip)
-        summary_layout.addWidget(
-            self._wrapped_label("僅整理本次持倉讀取值與既有狀態；缺值維持未提供，不推導交易動作。")
-        )
-        layout.addWidget(summary)
-        health_exit_row = QHBoxLayout()
-        health_exit_row.setSpacing(8)
-        health = QGroupBox(
-            "持倉健康狀態｜"
-            + _position_read_status(
-                position.health_label or position.health_status,
-                raw_value=position.health_status,
-            )
-        )
-        health_layout = QVBoxLayout(health)
-        health_layout.addWidget(self._wrapped_label(_join_or_missing(position.health_reasons, "沒有持倉健康狀態理由。")))
-        health_exit_row.addWidget(health, 1)
-        exit_group = QGroupBox(
-            f"退出分析｜{_position_read_status(position.exit_status)}"
-        )
-        exit_layout = QVBoxLayout(exit_group)
-        exit_layout.addWidget(self._wrapped_label(_join_or_missing(position.exit_reasons, "目前沒有可用的持倉退出分析；不推導賣出動作。")))
-        exit_details = (
-            ("退出分析來源", position.exit_source_id or "未提供"),
-            ("退出分析可得時間", position.exit_available_at or "未提供"),
-            ("研究用途限定", "是" if position.exit_research_only else "否"),
-            ("允許自動動作", "是" if position.exit_auto_action_allowed else "否"),
-        )
-        exit_layout.addWidget(self._wrapped_label("；".join(f"{label}：{value}" for label, value in exit_details)))
-        health_exit_row.addWidget(exit_group, 1)
-        layout.addLayout(health_exit_row)
-
-        pos_drawer = CollapsibleSectionPanel(
-            "展開持倉原始欄位、成本明細與健康來源追蹤（13 欄）",
-            collapsed=True,
-        )
-        pos_drawer.setObjectName("stockPositionRawDetailsDrawer")
-        rows = (
-            ("持倉狀態", "持有中" if position.is_holding else "非持倉"),
-            ("持倉讀取日", position.position_as_of or "—"),
-            ("持有股數", _decimal_text(position.quantity)),
-            ("平均成本", _decimal_text(position.average_cost)),
-            ("投入金額", _decimal_text(position.invested_amount)),
-            ("持倉估值行情價格", _decimal_text(position.current_price)),
-            ("行情資料日", position.quote_data_date or "—"),
-            ("行情可得時間", position.quote_available_at or "來源未提供"),
-            ("未實現損益", _decimal_text(position.unrealized_pnl)),
-            ("未實現損益%", _percent_text(position.unrealized_pnl_pct)),
-            ("曝險", _bp_text(position.exposure_bp)),
-            ("來源", position.source_type or position.source_id or "—"),
-            ("最後交易日", position.last_trade_date or "—"),
-        )
-        self._add_table(pos_drawer.content_layout, ("欄位", "值"), rows, 300)
-        if position.health_status:
-            pos_drawer.content_layout.addWidget(self._wrapped_label("原始狀態碼：" + position.health_status))
-        if position.health_source_trace:
-            pos_drawer.content_layout.addWidget(self._wrapped_label("健康狀態來源追蹤：" + "；".join(position.health_source_trace)))
-        layout.addWidget(pos_drawer)
-        if position.limitations:
-            layout.addWidget(self._missing_panel(_join_or_missing(position.limitations, "")))
-        layout.addStretch()
+        render_position_tab(layout, position, portfolio_scenario)
 
     def _render_portfolio_scenario_position(
         self,
         layout: QVBoxLayout,
         projection: PortfolioScenarioStockProjection,
     ) -> None:
-        layout.addWidget(
-            self._scenario_label(
-                "這是原封存情境對單股的唯讀投影，屬於舊保存證據與假設；"
-                "不代表今日帳本、目前行情或已成交交易，也不建立新的建議或退出分析。"
-            )
-        )
-
-        reference = projection.reference
-        identity_lines = (
-            f"原帳種：{reference.account_kind}",
-            f"原 portfolio_id：{reference.portfolio_id}",
-            f"原 snapshot_id：{projection.snapshot_id}",
-            f"原 artifact_id：{reference.artifact_id}",
-            f"帳戶來源 hash：{projection.account_source_hash}",
-            f"研究來源 hash：{projection.research_source_hash}",
-            f"context 來源 hash：{projection.context_source_hash}",
-            f"帳戶資料日：{projection.account_as_of_date or '未提供'}",
-            f"帳戶可得時間：{projection.account_available_at or '未提供'}",
-            f"決策時間：{projection.decision_at or '未提供'}",
-            f"context 可得時間：{projection.context_available_at or '未提供'}",
-        )
-        layout.addWidget(self._scenario_label("\n".join(identity_lines)))
-
-        account_group = QGroupBox("原完整帳本與此股估值欄位")
-        account_layout = QVBoxLayout(account_group)
-        account_rows = (
-            ("股票代碼", projection.stock_code),
-            ("原帳戶現金", str(projection.cash_amount)),
-            ("原帳戶 NAV", str(projection.total_value)),
-            ("原 snapshot 持有股數", str(projection.quantity)),
-            ("原 mark_price", self._scenario_value_text(projection.mark_price)),
-            ("原 market_value", self._scenario_value_text(projection.market_value)),
-            ("原 current_weight", f"{projection.current_weight_bp} bp"),
-            ("原健康狀態", self._scenario_value_text(projection.health_state)),
-            ("原健康狀態已知", "是" if projection.health_known else "否"),
-        )
-        self._add_table(account_layout, ("欄位", "封存值"), account_rows, 330)
-        account_layout.addWidget(
-            self._scenario_label(
-                "原 mark_price 的發布／可得時間沒有單獨欄位；帳戶及 context 時鐘不等於 mark 發布時間。"
-            )
-        )
-        if projection.quantity == 0:
-            account_layout.addWidget(
-                self._scenario_label(
-                    "原完整帳戶投影已提供，此股在該 snapshot 的數量為 0；"
-                    "這與沒有載入封存來源不同。"
-                )
-            )
-        layout.addWidget(account_group)
-
-        targets_group = QGroupBox("原封存情境 targets（研究投影，不是交易指令）")
-        targets_layout = QVBoxLayout(targets_group)
-        target_rows = tuple(
-            (
-                target.scenario_kind,
-                self._scenario_value_text(target.rule_requested_weight_bp),
-                self._scenario_value_text(target.target_weight_bp),
-                self._scenario_value_text(target.current_weight_bp),
-                self._scenario_value_text(target.gap_weight_bp),
-                self._scenario_value_text(target.executable_shares),
-                self._scenario_value_text(target.executable_amount),
-                self._scenario_value_text(target.estimated_cost),
-            )
-            for target in projection.targets
-        )
-        if target_rows:
-            self._add_table(
-                targets_layout,
-                (
-                    "原情境",
-                    "requested bp",
-                    "target bp",
-                    "current bp",
-                    "gap bp",
-                    "數量（股）",
-                    "金額",
-                    "估計成本",
-                ),
-                target_rows,
-                360,
-                max_visible_rows=None,
-            )
-            for target in projection.targets:
-                diagnostics = "；".join(target.diagnostics) or "無診斷列"
-                targets_layout.addWidget(
-                    self._scenario_label(
-                        f"{target.scenario_kind} 原診斷：{diagnostics}"
-                    )
-                )
-        else:
-            targets_layout.addWidget(
-                self._scenario_label("封存 target：未提供。")
-            )
-        layout.addWidget(targets_group)
-        layout.addStretch()
+        render_portfolio_scenario_position(layout, projection)
 
     @classmethod
     def _scenario_label(cls, text: str) -> QLabel:
-        label = cls._wrapped_label(text)
-        label.setTextFormat(Qt.TextFormat.PlainText)
-        return label
+        return scenario_label(text)
 
     @staticmethod
     def _scenario_value_text(value: object) -> str:
-        if value is None or value == "":
-            return "未提供"
-        return str(value)
+        return scenario_value_text(value)
 
     def _render_market_status(
         self, status: StockMarketStatusSnapshotDTO | None
@@ -7119,86 +6590,19 @@ class StockResearchReportView(QWidget):
         balanced_columns: bool = False,
         foregrounds: Sequence[Sequence[str | None]] | None = None,
     ) -> QTableView:
-        table = QTableView()
-        apply_financial_table_style(table)
-        table.setModel(
-            StockReportTableModel(
-                columns,
-                rows,
-                table,
-                tooltips=tooltips,
-                numeric_columns=numeric_columns,
-                foregrounds=foregrounds,
-            )
+        return add_table(
+            layout,
+            columns,
+            rows,
+            maximum_height,
+            tooltips=tooltips,
+            object_name=object_name,
+            compact_columns=compact_columns,
+            numeric_columns=numeric_columns,
+            max_visible_rows=max_visible_rows,
+            balanced_columns=balanced_columns,
+            foregrounds=foregrounds,
         )
-        if object_name:
-            table.setObjectName(object_name)
-        table.setWordWrap(False)
-        preferred_visible_rows = (
-            len(rows) if max_visible_rows is None else min(len(rows), max_visible_rows)
-        )
-        header_height = max(30, table.horizontalHeader().sizeHint().height())
-        row_height = max(28, table.verticalHeader().defaultSectionSize())
-        horizontal_scroll_height = (
-            table.horizontalScrollBar().sizeHint().height() if not compact_columns else 0
-        )
-        preferred_height = max(
-            72,
-            header_height
-            + max(5, preferred_visible_rows) * row_height
-            + 2 * table.frameWidth()
-            + horizontal_scroll_height
-            + 4,
-        )
-        # 舊參數保留作為預設展示高度提示；它不再限制可見列或縮放高度。
-        table.setMinimumHeight(min(maximum_height, preferred_height))
-        table.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
-        table.setSelectionBehavior(QAbstractItemView.SelectRows)
-        table.setSelectionMode(QAbstractItemView.SingleSelection)
-        table.setEditTriggers(QAbstractItemView.NoEditTriggers)
-        table.setFocusPolicy(Qt.StrongFocus)
-        table.setTabKeyNavigation(True)
-        table.verticalHeader().setDefaultSectionSize(28)
-        table.verticalHeader().setVisible(False)
-        if numeric_columns:
-            num_delegate = NumericTableDelegate(parent=table)
-            for col in numeric_columns:
-                table.setItemDelegateForColumn(col, num_delegate)
-        table.verticalHeader().setMinimumSectionSize(28)
-        table.setAccessibleDescription("可使用鍵盤方向鍵選取；完整欄位文字可由 tooltip 讀取。")
-        if not compact_columns and not balanced_columns:
-            # 以表頭與前 32 列字型寬度估算初始欄寬，避免全表 resizeColumnsToContents 觸發數萬次 model.data()
-            header = table.horizontalHeader()
-            header.setStretchLastSection(False)
-            fm = table.fontMetrics()
-            sample_rows = rows[:32]
-            for col_idx, col_name in enumerate(columns):
-                max_px = fm.horizontalAdvance(str(col_name)) + 26
-                for r in sample_rows:
-                    if col_idx < len(r):
-                        cell_px = fm.horizontalAdvance(str(r[col_idx])[:60]) + 22
-                        if cell_px > max_px:
-                            max_px = cell_px
-                header.setSectionResizeMode(col_idx, QHeaderView.Interactive)
-                header.resizeSection(col_idx, max(68, min(max_px, 340)))
-        if compact_columns:
-            header = table.horizontalHeader()
-            for column in range(len(columns)):
-                header.setSectionResizeMode(column, QHeaderView.Stretch)
-            table.setHorizontalScrollBarPolicy(Qt.ScrollBarAsNeeded)
-        elif balanced_columns:
-            header = table.horizontalHeader()
-            header.setStretchLastSection(False)
-            header.setMinimumSectionSize(105)
-            for column in range(len(columns)):
-                header.setSectionResizeMode(column, QHeaderView.Stretch)
-            if columns:
-                header.setSectionResizeMode(0, QHeaderView.Interactive)
-                header.resizeSection(0, 165)
-            table.setHorizontalScrollBarPolicy(Qt.ScrollBarAsNeeded)
-        ensure_visible_rows(table, 5)
-        layout.addWidget(table)
-        return table
 
     def _add_presentation_table(
         self,
@@ -7213,12 +6617,11 @@ class StockResearchReportView(QWidget):
         max_visible_rows: int | None = 15,
         balanced_columns: bool = False,
     ) -> QTableView:
-        return self._add_table(
+        return add_presentation_table(
             layout,
             columns,
-            presentation.rows,
+            presentation,
             maximum_height,
-            tooltips=presentation.tooltips,
             object_name=object_name,
             compact_columns=compact_columns,
             numeric_columns=numeric_columns,
@@ -7231,60 +6634,17 @@ class StockResearchReportView(QWidget):
         layout: QVBoxLayout,
         events: Sequence[StockEvidenceEventDTO],
     ) -> None:
-        if not events:
-            layout.addWidget(self._missing_panel("目前沒有可追溯的 Evidence event 或後續 outcome。"))
-            return
-        presentation = build_stock_research_event_table(events)
-        layout.addWidget(
-            self._wrapped_label(
-                "表格先列日期、事件、品質與摘要；選取一列查看來源、原因、風險與後續結果。"
-            )
-        )
-        table = self._add_presentation_table(
-            layout,
-            ("日期", "事件", "品質", "摘要"),
-            presentation,
-            420,
-            object_name="stockResearchEvidenceEvents",
-        )
-        details_label = self._wrapped_label("選取事件查看詳細說明。")
-        details_label.setObjectName("stockResearchEvidenceEventDetails")
-        details_label.setProperty("role", "muted")
-        layout.addWidget(details_label)
-        if presentation.details:
-            details_label.setText(presentation.details[0])
-            selection_model = table.selectionModel()
-            if selection_model is not None:
-                selection_model.currentChanged.connect(
-                    lambda current, _previous, label=details_label, data=presentation.details:
-                    label.setText(data[current.row()] if 0 <= current.row() < len(data) else "選取事件查看詳細說明。")
-                )
-            table.selectRow(0)
+        add_event_table(layout, events)
 
     def _label_panel(self, title: str, text: str, object_name: str) -> QWidget:
-        group = QGroupBox(title)
-        group_layout = QVBoxLayout(group)
-        label = self._wrapped_label(text)
-        label.setObjectName(object_name)
-        group_layout.addWidget(label)
-        return group
+        return label_panel(title, text, object_name)
 
     def _missing_panel(self, text: str) -> QWidget:
-        label = self._wrapped_label(f"資料不足：{text}")
-        label.setStyleSheet(
-            f"color: {MIDNIGHT_ANALYST.warning}; background: {MIDNIGHT_ANALYST.surface_2}; "
-            f"border: 1px solid {MIDNIGHT_ANALYST.border}; padding: 8px;"
-        )
-        label.setAccessibleDescription("資料不足；此狀態不等於看多或看空。" + text)
-        return label
+        return missing_panel(text)
 
     @staticmethod
     def _wrapped_label(text: str) -> QLabel:
-        label = QLabel(text)
-        label.setWordWrap(True)
-        label.setTextInteractionFlags(Qt.TextSelectableByMouse | Qt.TextSelectableByKeyboard)
-        label.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Minimum)
-        return label
+        return wrapped_label(text)
 
     def _find_widget(self, object_name: str) -> QLabel:
         widget = self.findChild(QLabel, object_name)

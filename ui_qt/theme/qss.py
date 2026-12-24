@@ -554,6 +554,7 @@ def build_global_stylesheet(tokens: ThemeTokens = MIDNIGHT_ANALYST) -> str:
         color: {tokens.text_primary};
         gridline-color: {tokens.border_subtle};
         selection-background-color: {tokens.table_selected};
+        selection-color: {tokens.text_primary};
         border: 1px solid {tokens.border};
         border-radius: {tokens.radius_panel}px;
         font-family: {tokens.font_family};
@@ -567,6 +568,11 @@ def build_global_stylesheet(tokens: ThemeTokens = MIDNIGHT_ANALYST) -> str:
     }}
     QTableView::item:hover {{
         background: {tokens.table_hover};
+    }}
+    QTableView::item:selected,
+    QTableView::item:selected:!active {{
+        background: {tokens.table_selected};
+        color: {tokens.text_primary};
     }}
     QTableCornerButton::section {{
         background: {tokens.surface_2};

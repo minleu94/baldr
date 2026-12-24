@@ -26,7 +26,7 @@ from PySide6.QtWidgets import (
     QDoubleSpinBox, QSpinBox, QFormLayout, QGridLayout, QTabWidget, QFrame, QScrollArea, QFileDialog,
     QSizePolicy, QToolButton, QProgressBar, QListView, QCheckBox
 )
-from PySide6.QtCore import Qt, Signal, QSize, QDate, QTimer, QModelIndex, QRectF, QSignalBlocker, Slot
+from PySide6.QtCore import Qt, Signal, QSize, QDate, QEvent, QTimer, QModelIndex, QRectF, QSignalBlocker, Slot
 from PySide6.QtGui import QFont, QColor, QPalette, QBrush, QPainter, QPen, QPainterPath
 from app_module.sqlite_read_only import configure_read_only_connection
 
@@ -2496,7 +2496,9 @@ class PortfolioView(QWidget):
         self.positions_filter_input.setPlaceholderText("快篩代號或名稱（例如：2330、台積）")
         self.positions_filter_input.setClearButtonEnabled(True)
         self.positions_filter_input.textChanged.connect(self._apply_positions_filter)
-        search_layout = QVBoxLayout()
+        self._holding_search = QWidget(left_widget)
+        search_layout = QVBoxLayout(self._holding_search)
+        search_layout.setContentsMargins(0, 0, 0, 0)
         search_layout.setSpacing(6)
         filter_controls = QHBoxLayout()
         filter_controls.setSpacing(6)
@@ -2550,7 +2552,7 @@ class PortfolioView(QWidget):
         self._holding_full_columns.hide()
         filter_controls.addWidget(self._holding_full_columns)
         search_layout.addWidget(self.positions_filter_bar)
-        left_layout.addLayout(search_layout)
+        left_layout.addWidget(self._holding_search)
 
         self.position_focus_label = QLabel(
             "選取一筆持倉後，這裡會先摘要原持倉數值、報價日期與可精確對應的 Health 狀態。"
@@ -2762,12 +2764,13 @@ class PortfolioView(QWidget):
         self._inspector_body_layout.setSpacing(12)
 
         insp_left = QFrame(self.selected_stock_inspector_card)
+        insp_left.setObjectName("portfolioInspectorPosition")
         insp_left.setMinimumWidth(0)
         insp_left.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
         insp_left.setStyleSheet(
-            f"background-color: {MIDNIGHT_ANALYST.surface_1};"
+            f"QFrame#portfolioInspectorPosition {{ background-color: {MIDNIGHT_ANALYST.surface_1};"
             f" border: 1px solid {MIDNIGHT_ANALYST.border};"
-            f" border-radius: {MIDNIGHT_ANALYST.radius_panel}px;"
+            f" border-radius: {MIDNIGHT_ANALYST.radius_panel}px; }}"
         )
         insp_left_v = QVBoxLayout(insp_left)
         insp_left_v.setContentsMargins(10, 8, 10, 8)
@@ -2789,7 +2792,6 @@ class PortfolioView(QWidget):
         )
         price_pnl_row.addWidget(self.inspector_price_value)
         price_pnl_row.addWidget(self.inspector_pnl_value)
-        price_pnl_row.addStretch(1)
         insp_left_v.addLayout(price_pnl_row)
 
         metrics_grid = QGridLayout()
@@ -2804,7 +2806,7 @@ class PortfolioView(QWidget):
             ("action", "動作適合度"),
             ("health", "Position Health"),
         )):
-            # 右欄只有約 40% 寬度；兩欄可讓 TWD 長金額完整顯示，不切斷數字。
+            # 保留兩欄，讓長金額有足夠空間換行。
             row, col = divmod(idx, 2)
             cell_t = QLabel(mtitle, insp_left)
             cell_t.setStyleSheet(f"font-size: 10px; color: {MIDNIGHT_ANALYST.text_muted}; border: 0px;")
@@ -2819,14 +2821,16 @@ class PortfolioView(QWidget):
             metrics_grid.addLayout(cell_box, row, col)
             self._inspector_metric_values[mkey] = cell_v
         insp_left_v.addLayout(metrics_grid)
+        insp_left_v.addStretch(1)
 
         insp_right = QFrame(self.selected_stock_inspector_card)
+        insp_right.setObjectName("portfolioInspectorMarket")
         insp_right.setMinimumWidth(0)
         insp_right.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
         insp_right.setStyleSheet(
-            f"background-color: {MIDNIGHT_ANALYST.surface_1};"
+            f"QFrame#portfolioInspectorMarket {{ background-color: {MIDNIGHT_ANALYST.surface_1};"
             f" border: 1px solid {MIDNIGHT_ANALYST.border};"
-            f" border-radius: {MIDNIGHT_ANALYST.radius_panel}px;"
+            f" border-radius: {MIDNIGHT_ANALYST.radius_panel}px; }}"
         )
         insp_right_v = QVBoxLayout(insp_right)
         insp_right_v.setContentsMargins(10, 8, 10, 8)
@@ -4051,6 +4055,16 @@ class PortfolioView(QWidget):
             summary_strip.setLayout(self.portfolio_dashboard_layout)
             layout.addWidget(summary_strip)
             self.active_positions_summary_label.hide()
+            # 選股只分割明細區，快篩、缺價提示與總覽圖維持全寬。
+            self._holding_overview = QWidget(holdings)
+            overview_layout = QVBoxLayout(self._holding_overview)
+            overview_layout.setContentsMargins(0, 0, 0, 0)
+            overview_layout.setSpacing(8)
+            for widget in (self._holding_search, self.positions_missing_quote_banner, self.portfolio_visual_strip):
+                hidden = widget.isHidden()
+                overview_layout.addWidget(widget)
+                widget.setVisible(not hidden)
+            layout.addWidget(self._holding_overview)
             layout.addWidget(self.manual_account_panel)
             layout.addWidget(self.floating_pnl_distribution_group)
             layout.addStretch(1)
@@ -4073,14 +4087,19 @@ class PortfolioView(QWidget):
         self.position_focus_label.hide()
         self._positions_list_title.hide()
         self.btn_stock_research.hide()
-        self.selected_stock_inspector_card.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Minimum)
+        self.selected_stock_inspector_card.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Minimum)
+        self.selected_stock_inspector_card.installEventFilter(self)
         self.selected_stock_inspector_card.hide()
+        self.positions_workspace_layout.setAlignment(self.manual_positions_list_panel, Qt.AlignTop)
+        self.positions_workspace_layout.setAlignment(self.selected_stock_inspector_card, Qt.AlignTop)
+        self._inspector_body_layout.setDirection(QBoxLayout.TopToBottom)
+        self._inspector_body_layout.setStretch(0, 0)
+        self._inspector_body_layout.setStretch(1, 0)
         self.trade_filter_input.show()
         self.trade_filter_apply_btn.show()
         source_panel = CollapsibleSectionPanel("來源與完整數值", collapsed=True)
         source_panel.content_layout.addWidget(self.position_detail_group)
         self._inspector_root.addWidget(source_panel)
-        self._inspector_root.addStretch()
         audit_layout = self._audit_tab_widget.layout()
         assert isinstance(audit_layout, QVBoxLayout)
         audit_layout.insertWidget(0, self._paper_evidence_panel)
@@ -4807,6 +4826,11 @@ class PortfolioView(QWidget):
         super().resizeEvent(event)
         self._apply_responsive_layout()
 
+    def eventFilter(self, watched, event) -> bool:  # noqa: N802 - Qt override
+        if watched is getattr(self, "selected_stock_inspector_card", None) and event.type() == QEvent.Type.Resize:
+            self._reflow_inspector_actions()
+        return super().eventFilter(watched, event)
+
     def _on_portfolio_splitter_moved(self, _position: int, _index: int) -> None:
         """記住使用者調整進階證據區的比例，後續 resize 不覆寫該選擇。"""
 
@@ -4951,7 +4975,7 @@ class PortfolioView(QWidget):
         if hasattr(self, "_inspector_body_layout"):
             self._reflow_inspector_actions()
             self._inspector_body_layout.setDirection(
-                QBoxLayout.TopToBottom if narrow else QBoxLayout.LeftToRight
+                QBoxLayout.TopToBottom if narrow or self._v2_workspace_mounted else QBoxLayout.LeftToRight
             )
         if hasattr(self, "positions_workspace_layout"):
             self.positions_workspace_layout.setDirection(
@@ -5120,12 +5144,13 @@ class PortfolioView(QWidget):
         narrow = self.width() < 900
         has_selection = self._selected_position_for_current_row() is not None
         showing_detail = narrow and self._show_narrow_holding_detail and has_selection
+        self.selected_stock_inspector_card.setMinimumWidth(0 if narrow else 390)
         self.manual_positions_list_panel.setVisible(not showing_detail)
         self.selected_stock_inspector_card.setVisible(has_selection and (not narrow or showing_detail))
         self._holding_back_button.setVisible(showing_detail)
         manual = self.portfolio_account_selector.currentData() == "manual"
         for widget in (
-            self._holding_summary_strip, self.floating_pnl_distribution_group,
+            self._holding_summary_strip, self._holding_overview, self.floating_pnl_distribution_group,
         ):
             widget.setVisible(manual and not showing_detail)
         self._configure_holding_columns()
@@ -9002,6 +9027,11 @@ class PortfolioView(QWidget):
                 btn = getattr(self, btn_name, None)
                 if btn is not None:
                     btn.setEnabled(has_code)
+            if self._v2_workspace_mounted and self.width() < 900 and not self._show_narrow_holding_detail:
+                scroll = self.portfolio_advanced_scroll.verticalScrollBar()
+                self._holding_list_scroll_value = scroll.value()
+                scroll.setValue(0)
+            self._show_narrow_holding_detail = has_code
             self._render_portfolio_compact_context(self._last_portfolio_dto)
             self._render_selected_position_presentation()
             if not self.async_refresh or self._visible_secondary_tab == "transactions":
@@ -9009,12 +9039,6 @@ class PortfolioView(QWidget):
             self._load_journal_entries()
             if not self.async_refresh or self._visible_secondary_tab in ("monitor", "chip", "lifecycle"):
                 self._update_monitoring_tab()
-            if self._v2_workspace_mounted and self.width() < 900 and not self._show_narrow_holding_detail:
-                scroll = self.portfolio_advanced_scroll.verticalScrollBar()
-                self._holding_list_scroll_value = scroll.value()
-                scroll.setValue(0)
-            self._show_narrow_holding_detail = bool(self.selected_stock_code)
-            self._sync_holding_detail_visibility()
 
     def _show_selected_stock_trades(self) -> None:
         """使用同一個已選部位的代號，沿原交易歷史查詢路徑讀取。"""
@@ -10234,16 +10258,11 @@ class PortfolioView(QWidget):
                 if self.width() < 900
                 else int(self.width() * 0.38)
             )
-        if card_width <= 0:
-            cols = 2
-        elif card_width < 260:
-            cols = 1
-        elif card_width < 480:
-            cols = 2
-        elif card_width < 680:
-            cols = 3
-        else:
-            cols = 5
+        margins = self._inspector_root.contentsMargins()
+        available_width = card_width - margins.left() - margins.right()
+        button_width = max(btn.sizeHint().width() for btn in buttons)
+        spacing = layout.horizontalSpacing()
+        cols = max(1, min(len(buttons), (available_width + spacing) // (button_width + spacing)))
         if getattr(self, "_inspector_action_cols", 0) == cols:
             return
         self._inspector_action_cols = cols

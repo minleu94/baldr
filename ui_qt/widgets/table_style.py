@@ -86,6 +86,7 @@ def apply_financial_table_style(
             border: 1px solid {MIDNIGHT_ANALYST.border};
             border-radius: {MIDNIGHT_ANALYST.radius_panel}px;
             selection-background-color: {MIDNIGHT_ANALYST.table_selected};
+            selection-color: {MIDNIGHT_ANALYST.text_primary};
         }}
         QTableView::item {{
             padding: {item_padding};
@@ -93,6 +94,11 @@ def apply_financial_table_style(
         }}
         QTableView::item:hover {{
             background: {MIDNIGHT_ANALYST.table_hover};
+        }}
+        QTableView::item:selected,
+        QTableView::item:selected:!active {{
+            background: {MIDNIGHT_ANALYST.table_selected};
+            color: {MIDNIGHT_ANALYST.text_primary};
         }}
         QHeaderView::section {{
             background: {MIDNIGHT_ANALYST.surface_2};

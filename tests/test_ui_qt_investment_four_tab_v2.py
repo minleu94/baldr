@@ -9,6 +9,8 @@ from unittest.mock import MagicMock
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
+from PySide6.QtCore import Qt
+from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QDialog, QPushButton
 
 from app_module.dtos.portfolio_dtos import PortfolioDTO, PositionDTO
@@ -143,6 +145,53 @@ def test_positions_flat_filter_and_inspector_record_trade_button(tmp_path: Path,
     view.close()
 
 
+def test_holding_click_keeps_preview_wide_and_returns_to_narrow_list(tmp_path):
+    config = FakeConfig(tmp_path)
+    config.db_file = tmp_path / "market.db"
+    view = make_portfolio_view(tmp_path, portfolio_service=FakePortfolioService(config))
+    preview = view.holding_market_preview
+    assert preview is not None
+    try:
+        view.resize(1150, 800)
+        view.select_v2_section("positions")
+        view.show()
+        view._load_positions_table()
+        app().processEvents()
+
+        def click_position(row: int) -> None:
+            index = view.positions_model.index(row, 0)
+            table = view.positions_table
+            table.scrollTo(index)
+            QTest.mouseClick(table.viewport(), Qt.MouseButton.LeftButton, pos=table.visualRect(index).center())
+            app().processEvents()
+
+        overview_width = view.portfolio_visual_strip.width()
+        click_position(0)
+        assert "2330" in view.inspector_stock_title.text()
+        assert view.manual_positions_list_panel.isVisible()
+        assert abs(view.portfolio_visual_strip.width() - overview_width) <= 24
+        assert view.selected_stock_inspector_card.width() >= 390
+        assert preview.width() >= 320
+        assert view._inspector_metric_values["shares"].mapTo(
+            view.selected_stock_inspector_card, view._inspector_metric_values["shares"].rect().bottomLeft()
+        ).y() < preview.mapTo(view.selected_stock_inspector_card, preview.rect().topLeft()).y()
+        click_position(1)
+        assert "2317" in view.inspector_stock_title.text()
+
+        view.resize(780, 760)
+        app().processEvents()
+        assert view._holding_back_button.isVisible()
+        view._holding_back_button.click()
+        app().processEvents()
+        assert view.positions_table.isVisible()
+        assert not view.selected_stock_inspector_card.isVisible()
+        click_position(1)
+        assert view._holding_back_button.isVisible()
+        assert preview.width() >= 320
+    finally:
+        view.close()
+
+
 def test_watchlist_pending_observation_button_saves_pending_state(tmp_path: Path):
     _app = QApplication.instance() or app()
     identity = WatchlistReviewSourceIdentity(stock_code="2330", item_sha256="a" * 64)
@@ -246,10 +295,11 @@ def test_product_watchlist_combines_section_search_and_same_snapshot_status(tmp_
         "ui_qt.views.watchlist_view.UniverseService",
         lambda _config: SimpleNamespace(list_watchlists=lambda: []),
     )
+    monkeypatch.setattr("ui_qt.widgets.portfolio_visual_strip.WatchlistVisualStrip.update_from_stocks", MagicMock())
     rows = (
         _review_snapshot_row(0, "2330", "result-a", "confirmed", "a"),
         _review_snapshot_row(1, "2330", "result-b", "pending", "b"),
-        _review_snapshot_row(2, "2454", "result-c", "pending", "c"),
+        _review_snapshot_row(2, "2454", "", "pending", "c"),
     )
     service = _ReviewSnapshotService(WatchlistReviewSnapshot(status="loaded", rows=rows, revision=5))
     view = WatchlistView(service, config=SimpleNamespace(output_root=tmp_path))
@@ -259,15 +309,28 @@ def test_product_watchlist_combines_section_search_and_same_snapshot_status(tmp_
         view.show()
         assert adapter.select_section("candidates")
         application.processEvents()
-        assert adapter.section_tabs.count() == 4
+        assert [adapter.section_tabs.tabText(i) for i in range(adapter.section_tabs.count())] == [
+            "全部股票", "純自選", "候選池", "代碼清單", "研究收藏",
+        ]
         assert not view.selected_stock_preview_card.isVisible()
-        view.stocks_table.selectRow(1)
+        # 此案例驗證選列與私人狀態；保存摘要 worker 由分析導覽測試覆蓋。
+        monkeypatch.setattr(view, "_request_stock_summary", MagicMock())
+        view.analysis_service.list_saved_sources = MagicMock()
+        service.get_review_state.reset_mock()
+        frame = view.stocks_model.getDataFrame()
+        legacy_row = next(i for i, row in frame.iterrows() if row["證券代號"] == "2454")
+        pending_row = next(i for i, row in frame.iterrows() if row["source_id"] == "result-b")
+        view.stocks_table.selectRow(int(legacy_row))
+        view.stocks_table.selectRow(int(pending_row))
         application.processEvents()
+        view.analysis_service.list_saved_sources.assert_not_called()
+        service.get_review_state.assert_not_called()
         assert view.selected_stock_preview_card.isVisible()
         assert not view.saved_codes_panel.isVisible()
         observation_button = view.selected_stock_preview_card.findChild(QPushButton, "watchlistOpenObservationButton")
         assert observation_button is not None and observation_button.isVisible()
         observation_button.click()
+        service.get_review_state.assert_called_once_with("2330", rows[1].source_identity)
         observation_dialog = view.findChild(QDialog, "watchlistObservationDialog")
         assert observation_dialog is not None and observation_dialog.isVisible()
         assert observation_dialog.isAncestorOf(view.observation_group)
@@ -277,7 +340,10 @@ def test_product_watchlist_combines_section_search_and_same_snapshot_status(tmp_
         ]
         view.candidate_search_input.setText("2330")
         view.review_filter_buttons["pending"].click()
-        assert [view.stocks_table.isRowHidden(i) for i in range(3)] == [True, False, True]
+        frame = view.stocks_model.getDataFrame()
+        assert [
+            row["source_id"] for i, row in frame.iterrows() if not view.stocks_table.isRowHidden(int(i))
+        ] == ["result-b"]
         assert "3 筆名單列／2 檔不同代號" in view.stats_label.text()
         assert view.candidate_counts_label.text() == "本頁總數 3／目前可見 1／已選 1"
         assert adapter.select_section("saved_codes")

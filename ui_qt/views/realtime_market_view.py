@@ -9,11 +9,12 @@ import time
 from typing import Any, Callable
 from zoneinfo import ZoneInfo
 
-from PySide6.QtCore import QEvent, QPoint, QSignalBlocker, Qt, QTimer, Signal, Slot
-from PySide6.QtGui import QColor
+from PySide6.QtCore import QEvent, QPoint, QRectF, QSignalBlocker, Qt, QTimer, Signal, Slot
+from PySide6.QtGui import QColor, QFont, QPainter, QPen
 from PySide6.QtWidgets import (
     QAbstractItemView, QBoxLayout, QButtonGroup, QComboBox, QFrame, QGridLayout, QHeaderView, QHBoxLayout,
     QInputDialog, QLabel, QLineEdit, QMenu, QMessageBox, QPushButton, QScrollArea, QSizePolicy,
+    QStyle, QStyledItemDelegate, QStyleOptionViewItem,
     QTableWidget, QTableWidgetItem, QTabWidget, QVBoxLayout, QWidget, QWidgetAction,
 )
 
@@ -29,6 +30,135 @@ from ui_qt.workers.task_worker import TaskWorker
 
 
 _TAIPEI = ZoneInfo("Asia/Taipei")
+_ROLE_RAW_VOLUME = Qt.ItemDataRole.UserRole + 1
+_ROLE_DIRECTION = Qt.ItemDataRole.UserRole + 2
+
+
+class _WatchlistRowDelegate(QStyledItemDelegate):
+    """自選清單列繪製器：深海藍選取底＋左側青色識別條，保留紅漲綠跌與相對量能條。"""
+
+    def __init__(self, max_volume_getter: Callable[[], int], parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self._max_volume_getter = max_volume_getter
+
+    def paint(self, painter: QPainter, option: QStyleOptionViewItem, index) -> None:  # noqa: N802
+        painter.save()
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        rect = option.rect
+        selected = bool(option.state & QStyle.StateFlag.State_Selected)
+        hovered = bool(option.state & QStyle.StateFlag.State_MouseOver)
+        col = index.column()
+        row = index.row()
+
+        # 背景層：徹底取代系統預設亮青底，維持深色對比
+        if selected:
+            bg = QColor(MIDNIGHT_ANALYST.table_selected)
+        elif hovered:
+            bg = QColor(MIDNIGHT_ANALYST.table_hover)
+        elif row % 2 == 1:
+            bg = QColor(MIDNIGHT_ANALYST.surface_2)
+        else:
+            bg = QColor(MIDNIGHT_ANALYST.surface_1)
+        painter.fillRect(rect, bg)
+
+        # 選取列上下細線與左側 3px 青色識別條
+        if selected:
+            accent_line = QColor(MIDNIGHT_ANALYST.accent)
+            accent_line.setAlpha(60)
+            painter.fillRect(rect.left(), rect.top(), rect.width(), 1, accent_line)
+            painter.fillRect(rect.left(), rect.bottom(), rect.width(), 1, accent_line)
+            if col == 0:
+                painter.fillRect(rect.left(), rect.top(), 3, rect.height(), QColor(MIDNIGHT_ANALYST.accent))
+
+        # 底部極細分隔線
+        grid_color = QColor(MIDNIGHT_ANALYST.border_subtle)
+        painter.fillRect(rect.left(), rect.bottom(), rect.width(), 1, grid_color)
+
+        text = str(index.data(Qt.ItemDataRole.DisplayRole) or "")
+        direction = index.data(_ROLE_DIRECTION)
+        dir_val = int(direction) if isinstance(direction, int) else 0
+
+        font = QFont(option.font)
+        if col == 0:
+            font.setBold(True)
+            color = QColor(MIDNIGHT_ANALYST.accent_hover if selected else MIDNIGHT_ANALYST.accent)
+            align = Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter
+            text_rect = rect.adjusted(9, 0, -4, 0)
+            painter.setFont(font)
+            painter.setPen(color)
+            painter.drawText(text_rect, align, text)
+        elif col == 1:
+            if selected:
+                font.setBold(True)
+            color = QColor("#ffffff" if selected else MIDNIGHT_ANALYST.text_primary)
+            align = Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter
+            text_rect = rect.adjusted(6, 0, -6, 0)
+            painter.setFont(font)
+            painter.setPen(color)
+            elided = painter.fontMetrics().elidedText(text, Qt.TextElideMode.ElideRight, text_rect.width())
+            painter.drawText(text_rect, align, elided)
+        elif col in (2, 3):
+            font.setBold(True)
+            if dir_val > 0:
+                color = QColor(MIDNIGHT_ANALYST.market_up)
+            elif dir_val < 0:
+                color = QColor(MIDNIGHT_ANALYST.market_down)
+            else:
+                color = QColor(MIDNIGHT_ANALYST.market_flat if not selected else MIDNIGHT_ANALYST.text_primary)
+            painter.setFont(font)
+            painter.setPen(color)
+            painter.drawText(rect.adjusted(4, 0, -8, 0), Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter, text)
+        elif col == 4:
+            # 漲跌幅膠囊徽章：選取時依舊紅漲綠跌一目了然
+            font.setBold(True)
+            if dir_val > 0:
+                fg = QColor("#ff6b6b")
+                pill_bg = QColor(239, 68, 68, 38)
+                pill_border = QColor(239, 68, 68, 85)
+            elif dir_val < 0:
+                fg = QColor("#4ade80")
+                pill_bg = QColor(34, 197, 94, 38)
+                pill_border = QColor(34, 197, 94, 85)
+            else:
+                fg = QColor(MIDNIGHT_ANALYST.market_flat)
+                pill_bg = QColor(168, 179, 194, 24)
+                pill_border = QColor(168, 179, 194, 52)
+            pill = QRectF(rect.adjusted(4, 4, -5, -5))
+            if text and text != "—":
+                painter.setBrush(pill_bg)
+                painter.setPen(QPen(pill_border, 1))
+                painter.drawRoundedRect(pill, 4.0, 4.0)
+            painter.setFont(font)
+            painter.setPen(fg)
+            painter.drawText(rect.adjusted(4, 0, -9, 0), Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter, text)
+        elif col == 5:
+            # 成交量（張）＋ 底部極細相對量能條
+            raw_vol = index.data(_ROLE_RAW_VOLUME)
+            vol_int = int(raw_vol) if isinstance(raw_vol, int) and raw_vol > 0 else 0
+            max_vol = max(1, self._max_volume_getter())
+            text_color = QColor("#ffffff" if selected else MIDNIGHT_ANALYST.text_primary)
+            painter.setFont(font)
+            painter.setPen(text_color)
+            painter.drawText(rect.adjusted(4, 0, -8, -4), Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter, text)
+            if vol_int > 0:
+                bar_max_w = max(8, rect.width() - 16)
+                bar_w = max(3, int(round(bar_max_w * min(1.0, vol_int / max_vol))))
+                bar_color = QColor(
+                    MIDNIGHT_ANALYST.market_up if dir_val > 0
+                    else MIDNIGHT_ANALYST.market_down if dir_val < 0
+                    else MIDNIGHT_ANALYST.text_muted
+                )
+                bar_color.setAlpha(150)
+                bar_x = rect.right() - 8 - bar_w
+                bar_y = rect.bottom() - 4
+                painter.fillRect(bar_x, bar_y, bar_w, 2, bar_color)
+        else:
+            color = QColor(MIDNIGHT_ANALYST.text_secondary if not selected else MIDNIGHT_ANALYST.text_primary)
+            painter.setFont(font)
+            painter.setPen(color)
+            painter.drawText(rect.adjusted(4, 0, -6, 0), Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter, text)
+
+        painter.restore()
 
 
 def _number(value: Decimal | int | None, suffix: str = "") -> str:
@@ -400,15 +530,24 @@ class MarketIndexComparisonPanel(QFrame):
         self.refresh_button = QPushButton("更新大盤", self)
         self.refresh_button.clicked.connect(self.refreshRequested.emit)
         header.addWidget(self.refresh_button)
-        self.collapse_button = QPushButton("收合大盤", self)
+        self.collapse_button = QPushButton("展開大盤", self)
         self.collapse_button.clicked.connect(self._toggle_cards)
         header.addWidget(self.collapse_button)
         layout.addLayout(header)
+
+        # 預設單列精簡大盤行情條，把垂直高度優先讓給 K 線主圖與自選清單
+        self.compact_strip = QWidget(self)
+        self.compact_strip_layout = QHBoxLayout(self.compact_strip)
+        self.compact_strip_layout.setContentsMargins(0, 0, 0, 0)
+        self.compact_strip_layout.setSpacing(4)
+        layout.addWidget(self.compact_strip)
+        self._compact_chips: dict[str, tuple[QFrame, QLabel, QLabel]] = {}
 
         self.cards_host = QWidget(self)
         self.cards_grid = QGridLayout(self.cards_host)
         self.cards_grid.setContentsMargins(0, 0, 0, 0)
         self.cards_grid.setSpacing(6)
+        self.cards_host.hide()
         layout.addWidget(self.cards_host)
 
         self._cards: dict[str, tuple[QFrame, QLabel, QLabel, QLabel]] = {}
@@ -422,16 +561,54 @@ class MarketIndexComparisonPanel(QFrame):
 
     def _set_cards_visible(self, visible: bool) -> None:
         self.cards_host.setVisible(visible)
+        self.compact_strip.setVisible(not visible)
         self.collapse_button.setText("收合大盤" if visible else "展開大盤")
 
     def set_columns(self, columns: int) -> None:
         columns = max(2, min(6, columns))
         if self._manual_cards_visibility is None:
-            self._set_cards_visible(columns == 6)
+            self._set_cards_visible(False)
         if columns == self._columns:
             return
         self._columns = columns
         self._relayout_cards()
+
+    def _ensure_compact_chip(self, quote: IndexReferenceQuote) -> tuple[QFrame, QLabel, QLabel]:
+        existing = self._compact_chips.get(quote.symbol)
+        if existing is not None:
+            return existing
+        chip = QFrame(self.compact_strip)
+        chip.setObjectName("marketIndexChip")
+        chip.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+        accent_border = MIDNIGHT_ANALYST.accent if quote.market == "TW" else MIDNIGHT_ANALYST.border
+        chip.setStyleSheet(
+            f"QFrame#marketIndexChip {{ background: {MIDNIGHT_ANALYST.surface_1}; "
+            f"border: 1px solid {accent_border}; border-radius: 5px; }}"
+        )
+        chip_layout = QHBoxLayout(chip)
+        chip_layout.setContentsMargins(6, 3, 6, 3)
+        chip_layout.setSpacing(4)
+        short_name = (
+            quote.name.replace("台股加權", "加權")
+            .replace("費城半導體", "費半")
+            .replace("道瓊工業", "道瓊")
+            .replace("那指期貨", "那指期")
+        )
+        name_label = QLabel(short_name, chip)
+        name_label.setStyleSheet(f"color: {MIDNIGHT_ANALYST.text_secondary}; font-size: 8.5pt; border: none;")
+        val_label = QLabel("—", chip)
+        val_label.setStyleSheet(
+            f"color: {MIDNIGHT_ANALYST.text_primary}; font-family: Consolas; font-size: 9pt; font-weight: 700; border: none;"
+        )
+        pct_label = QLabel("—", chip)
+        pct_label.setStyleSheet(f"color: {MIDNIGHT_ANALYST.market_flat}; font-family: Consolas; font-size: 8.5pt; border: none;")
+        chip_layout.addWidget(name_label)
+        chip_layout.addWidget(val_label)
+        chip_layout.addWidget(pct_label)
+        self.compact_strip_layout.addWidget(chip, 1)
+        entry = (chip, val_label, pct_label)
+        self._compact_chips[quote.symbol] = entry
+        return entry
 
     def _relayout_cards(self) -> None:
         for index, symbol in enumerate(self._order):
@@ -482,10 +659,18 @@ class MarketIndexComparisonPanel(QFrame):
             color = _market_color(quote.change)
             if quote.change is None and quote.change_percent is None:
                 change_text = "—"
+                pct_text = "—"
             else:
                 change_text = f"{_signed_number(quote.change)} ({_signed_number(quote.change_percent, '%')})"
+                pct_text = _signed_number(quote.change_percent, "%")
             change_label.setText(change_text)
             change_label.setStyleSheet(f"color: {color}; font-size: 9pt; font-weight: 600;")
+            _chip, chip_val, chip_pct = self._ensure_compact_chip(quote)
+            chip_val.setText(_number(quote.last_price))
+            chip_pct.setText(pct_text)
+            chip_pct.setStyleSheet(
+                f"color: {color}; font-family: Consolas; font-size: 9pt; font-weight: 700; border: none;"
+            )
 
 
 class RealtimeMarketView(QWidget):
@@ -613,7 +798,7 @@ class RealtimeMarketView(QWidget):
         scroll_content = QWidget(self.scroll_area)
         scroll_layout = QVBoxLayout(scroll_content)
         scroll_layout.setContentsMargins(0, 0, 0, 0)
-        scroll_layout.setSpacing(8)
+        scroll_layout.setSpacing(5)
         self.scroll_area.setWidget(scroll_content)
 
         self.index_panel = MarketIndexComparisonPanel(scroll_content)
@@ -723,38 +908,43 @@ class RealtimeMarketView(QWidget):
         self.filter_scope_label.hide()
         left_layout.addWidget(self.filter_scope_label)
 
-        detail_actions = QHBoxLayout()
         self.detail_buttons = []
-        for index, label in enumerate(("五檔", "快照", "研究")):
-            button = QPushButton(label, left_pane)
-            button.setCheckable(True)
-            button.setAccessibleName(f"展開或收合{label}")
-            button.clicked.connect(lambda _checked=False, selected=index: self._toggle_details(selected))
-            detail_actions.addWidget(button)
-            self.detail_buttons.append(button)
-        left_layout.addLayout(detail_actions)
-
-        self.table = QTableWidget(0, 6, left_pane)
-        self.table.setMinimumHeight(155)
+        self.table = QTableWidget(0, 7, left_pane)
+        self.table.setMinimumHeight(240)
         self.table.setObjectName("realtimeWatchlist")
         self.table.setAccessibleName("自選股票即時行情")
-        self.table.setHorizontalHeaderLabels(["代號", "名稱", "現價", "漲跌幅", "成交量", "階段／時刻"])
+        self.table.setHorizontalHeaderLabels(["代號", "名稱", "現價", "漲跌（元）", "漲跌幅", "成交量(張)", "階段／時刻"])
         self.table.verticalHeader().setVisible(False)
         self.table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
         self.table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
         self.table.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
         self.table.setAlternatingRowColors(True)
-        apply_financial_table_style(self.table, minimum_visible_rows=None)
+        self.table.setMouseTracking(True)
+        apply_financial_table_style(self.table, minimum_visible_rows=None, compact=True)
+        self._max_visible_volume = 1
+        self._watchlist_delegate = _WatchlistRowDelegate(lambda: self._max_visible_volume, self.table)
+        self.table.setItemDelegate(self._watchlist_delegate)
         self.table.horizontalHeader().setStretchLastSection(False)
-        self.table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
-        self.table.horizontalHeader().setMinimumSectionSize(42)
+        self.table.horizontalHeader().setMinimumSectionSize(44)
         self.table.horizontalHeader().setSectionResizeMode(0, QHeaderView.ResizeMode.Fixed)
-        self.table.setColumnWidth(0, 56)
+        self.table.setColumnWidth(0, 52)
+        self.table.horizontalHeader().setSectionResizeMode(1, QHeaderView.ResizeMode.Stretch)
+        self.table.horizontalHeader().setSectionResizeMode(2, QHeaderView.ResizeMode.Fixed)
+        self.table.setColumnWidth(2, 74)
+        self.table.horizontalHeader().setSectionResizeMode(3, QHeaderView.ResizeMode.Fixed)
+        self.table.setColumnWidth(3, 86)
+        self.table.horizontalHeader().setSectionResizeMode(4, QHeaderView.ResizeMode.Fixed)
+        self.table.setColumnWidth(4, 76)
         self.table.horizontalHeader().setSectionResizeMode(5, QHeaderView.ResizeMode.Fixed)
+        self.table.setColumnWidth(5, 78)
+        self.table.horizontalHeader().setSectionResizeMode(6, QHeaderView.ResizeMode.Fixed)
+        self.table.setColumnHidden(6, True)
         self.table.itemSelectionChanged.connect(self._selection_changed)
         self.table.cellDoubleClicked.connect(lambda _row, _column: self._open_research())
+        left_pane.setMinimumWidth(434)
         left_layout.addWidget(self.table, 1)
-        self.body.addWidget(left_pane, 27)
+        self._left_pane = left_pane
+        self.body.addWidget(left_pane, 30)
         side = QWidget(body_widget)
         side_layout = QVBoxLayout(side)
         side_layout.setContentsMargins(0, 0, 0, 0)
@@ -792,17 +982,59 @@ class RealtimeMarketView(QWidget):
         self.quote_details = details
         side_layout.addWidget(details)
         self.chart_host = QWidget(body_widget)
-        self.chart_host.setMinimumHeight(260)
+        self.chart_host.setMinimumHeight(360)
         self.chart_layout = QVBoxLayout(self.chart_host)
         self.chart_layout.setContentsMargins(0, 0, 0, 0)
+        self.chart_layout.setSpacing(4)
+        # 焦點個股即時摘要列＋右側抽屜開關，釋放左側清單高度
+        self._hero_bar = QFrame(self.chart_host)
+        self._hero_bar.setObjectName("realtimeHeroBar")
+        self._hero_bar.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+        self._hero_bar.setStyleSheet(
+            f"QFrame#realtimeHeroBar {{ background: {MIDNIGHT_ANALYST.surface_2}; "
+            f"border: 1px solid {MIDNIGHT_ANALYST.border}; "
+            f"border-radius: {MIDNIGHT_ANALYST.radius_panel}px; }}"
+        )
+        hero_row = QHBoxLayout(self._hero_bar)
+        hero_row.setContentsMargins(10, 5, 10, 5)
+        hero_row.setSpacing(10)
+        self._hero_symbol_label = QLabel("選擇股票", self._hero_bar)
+        self._hero_symbol_label.setStyleSheet(
+            f"color: {MIDNIGHT_ANALYST.accent_hover}; font-size: 11pt; font-weight: 700; border: none;"
+        )
+        self._hero_price_label = QLabel("—", self._hero_bar)
+        self._hero_price_label.setStyleSheet(
+            f"color: {MIDNIGHT_ANALYST.text_primary}; font-family: Consolas; font-size: 13pt; font-weight: 700; border: none;"
+        )
+        self._hero_change_label = QLabel("—", self._hero_bar)
+        self._hero_change_label.setStyleSheet(
+            f"color: {MIDNIGHT_ANALYST.market_flat}; font-family: Consolas; font-size: 10pt; font-weight: 700; border: none;"
+        )
+        self._hero_meta_label = QLabel("", self._hero_bar)
+        self._hero_meta_label.setStyleSheet(
+            f"color: {MIDNIGHT_ANALYST.text_secondary}; font-size: 9pt; border: none;"
+        )
+        hero_row.addWidget(self._hero_symbol_label)
+        hero_row.addWidget(self._hero_price_label)
+        hero_row.addWidget(self._hero_change_label)
+        hero_row.addWidget(self._hero_meta_label, 1)
+        for index, label in enumerate(("五檔", "快照", "研究")):
+            button = QPushButton(label, self._hero_bar)
+            button.setCheckable(True)
+            button.setProperty("density", "compact")
+            button.setAccessibleName(f"展開或收合{label}")
+            button.clicked.connect(lambda _checked=False, selected=index: self._toggle_details(selected))
+            hero_row.addWidget(button)
+            self.detail_buttons.append(button)
+        self.chart_layout.addWidget(self._hero_bar, 0)
         side_layout.addStretch(1)
-        self.body.addWidget(self.chart_host, 48)
-        self.body.addWidget(side, 25)
+        self.body.addWidget(self.chart_host, 70)
+        self.body.addWidget(side, 24)
         self.detail_side = side
         self.detail_side.hide()
         self.events_toggle = QPushButton("盤中異動（0）", scroll_content)
         self.events_toggle.setCheckable(True)
-        self.events_toggle.setChecked(True)
+        self.events_toggle.setChecked(False)
         scroll_layout.addWidget(self.events_toggle)
         self.events_panel = QWidget(scroll_content)
         events_layout = QVBoxLayout(self.events_panel)
@@ -815,6 +1047,7 @@ class RealtimeMarketView(QWidget):
             button.hide()
             button.clicked.connect(lambda _checked=False, item=button: self._focus_leader(item))
             events_layout.addWidget(button)
+        self.events_panel.hide()
         self.events_toggle.toggled.connect(self.events_panel.setVisible)
         scroll_layout.addWidget(self.events_panel)
         root.addWidget(self.scroll_area, 1)
@@ -841,9 +1074,12 @@ class RealtimeMarketView(QWidget):
             QBoxLayout.Direction.LeftToRight if width >= 1150
             else QBoxLayout.Direction.TopToBottom
         )
-        self.table.setColumnWidth(5, 112 if width < 1150 else 96 if width < 1540 else 108)
+        self.table.setColumnWidth(6, 112 if width < 1150 else 96 if width < 1540 else 108)
         self.body.setDirection(QBoxLayout.Direction.TopToBottom if width < 1150
                                else QBoxLayout.Direction.LeftToRight)
+        if hasattr(self, "_left_pane"):
+            self._left_pane.setMinimumWidth(0 if width < 1150 else 434)
+            self._left_pane.setMaximumWidth(16777215 if width < 1150 else 490)
         if hasattr(self, "_controls_outer_layout"):
             self._controls_outer_layout.setDirection(
                 QBoxLayout.Direction.TopToBottom if width < 1020
@@ -876,7 +1112,7 @@ class RealtimeMarketView(QWidget):
             use_native = getattr(self._chart, "use_native_plot", None)
             if callable(use_native):
                 use_native()
-            self.chart_layout.addWidget(self._chart)
+            self.chart_layout.addWidget(self._chart, 1)
         self.index_service.start()
         self._index_snapshot = self.index_service.snapshot()
         self.index_panel.update_snapshot(self._index_snapshot)
@@ -1602,6 +1838,36 @@ class RealtimeMarketView(QWidget):
                     f"{_status_text(snapshot, quote)}"
                     if quote else _status_text(snapshot, None)
                 )
+                if quote is not None:
+                    hero_color = _market_color(quote.change_percent)
+                    self._hero_symbol_label.setText(f"{quote.symbol} {quote.name}".strip())
+                    self._hero_price_label.setText(_number(quote.last_price))
+                    self._hero_price_label.setStyleSheet(
+                        f"color: {hero_color}; font-family: Consolas; font-size: 13pt; font-weight: 700; border: none;"
+                    )
+                    if quote.change is None and quote.change_percent is None:
+                        self._hero_change_label.setText("—")
+                    else:
+                        self._hero_change_label.setText(
+                            f"{_signed_number(quote.change)} ({_signed_number(quote.change_percent, '%')})"
+                        )
+                    self._hero_change_label.setStyleSheet(
+                        f"color: {hero_color}; font-family: Consolas; font-size: 10pt; font-weight: 700; border: none;"
+                    )
+                    ts = quote.received_at.astimezone(_TAIPEI).strftime("%H:%M:%S")
+                    phase = "試撮" if quote.is_trial else "快照" if quote.source == "snapshot" else "行情"
+                    self._hero_meta_label.setText(f"量 {_number(quote.volume)} 張｜{phase} {ts}")
+                else:
+                    self._hero_symbol_label.setText(self._focus or "選擇股票")
+                    self._hero_price_label.setText("—")
+                    self._hero_price_label.setStyleSheet(
+                        f"color: {MIDNIGHT_ANALYST.text_primary}; font-family: Consolas; font-size: 13pt; font-weight: 700; border: none;"
+                    )
+                    self._hero_change_label.setText("—")
+                    self._hero_change_label.setStyleSheet(
+                        f"color: {MIDNIGHT_ANALYST.market_flat}; font-family: Consolas; font-size: 10pt; font-weight: 700; border: none;"
+                    )
+                    self._hero_meta_label.setText("")
         if self._mode == "stock":
             return
         if self._connection_state != snapshot.status:
@@ -1625,8 +1891,16 @@ class RealtimeMarketView(QWidget):
             self._update_events(snapshot, day)
             connected = snapshot.status == "connected"
             mode = self.row_filter.currentIndex()
-            wide = self.table.columnWidth(5) >= 108
+            wide = self.table.columnWidth(6) >= 108
             groups = []
+            max_vol = 1
+            for _row_idx, (symbol, _name) in enumerate(self._entries):
+                q_item = snapshot.quotes.get(symbol)
+                if q_item is None and not connected:
+                    q_item = self._cached_quotes.get(symbol)
+                if q_item is not None and isinstance(q_item.volume, int) and q_item.volume > max_vol:
+                    max_vol = q_item.volume
+            self._max_visible_volume = max_vol
             for row, (symbol, name) in enumerate(self._entries):
                 item = snapshot.quotes.get(symbol)
                 if item is None and not connected:
@@ -1642,13 +1916,22 @@ class RealtimeMarketView(QWidget):
                     self.table.setRowHidden(row, hidden)
                 if item is not None and item.name and (not name or name == symbol):
                     _put(self.table, row, 1, item.name)
-                change = item.change_percent if item else None
-                color = (MIDNIGHT_ANALYST.market_up if change is not None and change > 0 else
-                         MIDNIGHT_ANALYST.market_down if change is not None and change < 0 else
-                         MIDNIGHT_ANALYST.market_flat)
-                _put(self.table, row, 2, _number(item.last_price if item else None), color)
-                _put(self.table, row, 3, _number(change, "%"), color)
-                _put(self.table, row, 4, _number(item.volume if item else None))
+                amount = item.change if item else None
+                percent = item.change_percent if item else None
+                movement = amount if amount is not None else percent
+                _put(self.table, row, 2, _number(item.last_price if item else None), _market_color(movement))
+                _put(self.table, row, 3, _signed_number(amount), _market_color(amount))
+                _put(self.table, row, 4, _signed_number(percent, "%"), _market_color(percent))
+                _put(self.table, row, 5, _number(item.volume if item else None))
+                for col_idx, value in ((2, movement), (3, amount), (4, percent), (5, movement)):
+                    direction = 0 if value is None else (value > 0) - (value < 0)
+                    cell_item = self.table.item(row, col_idx)
+                    if cell_item is not None and cell_item.data(_ROLE_DIRECTION) != direction:
+                        cell_item.setData(_ROLE_DIRECTION, direction)
+                vol_item = self.table.item(row, 5)
+                raw_vol = int(item.volume) if (item is not None and isinstance(item.volume, int)) else 0
+                if vol_item is not None and vol_item.data(_ROLE_RAW_VOLUME) != raw_vol:
+                    vol_item.setData(_ROLE_RAW_VOLUME, raw_vol)
                 if item is None:
                     state = "已斷線" if snapshot.status != "connected" else "—"
                 else:
@@ -1660,9 +1943,9 @@ class RealtimeMarketView(QWidget):
                     elif item.market_date != day:
                         marker = "前次"
                     state = f"{marker} {item.received_at.astimezone(_TAIPEI):%H:%M:%S}"
-                _put(self.table, row, 5, state if wide else state.split()[0])
-                self.table.item(row, 5).setToolTip(state)
-                for column in (1, 2, 3, 4):
+                _put(self.table, row, 6, state if wide else state.split()[0])
+                self.table.item(row, 6).setToolTip(state)
+                for column in (1, 2, 3, 4, 5):
                     cell = self.table.item(row, column)
                     if cell.toolTip() != cell.text():
                         cell.setToolTip(cell.text())

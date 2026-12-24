@@ -572,6 +572,35 @@ def test_live_filter_and_delta_update_do_not_change_subscriptions(monkeypatch) -
     app.processEvents()
 
 
+def test_watchlist_shows_quote_change_amount_without_inventing_missing_values(monkeypatch) -> None:
+    from dataclasses import replace
+
+    app = QApplication.instance() or QApplication([])
+    monkeypatch.setattr("ui_qt.widgets.realtime_minute_chart.RealtimeMinuteChart", _Chart)
+    market = _Market()
+    view = RealtimeMarketView(None, market_service=market, index_service=_IndexRef())
+    day = datetime.now(ZoneInfo("Asia/Taipei")).date().isoformat()
+    quotes = {
+        code: parse_quote({"symbol": code, "date": day, "change": change, "changePercent": pct})
+        for code, change, pct in (("2382", 3, 1.05), ("2330", -80, -3.73), ("2317", 0, 0), ("2454", None, 1))
+    }
+    try:
+        market.current = replace(market.current, quotes=quotes)
+        view.show_watchlist()
+        view._receive_watchlist([{"stock_code": code, "source": "manual"} for code in quotes])
+        view.resize(1200, 800)
+        view.show()
+        app.processEvents()
+        assert view.table.horizontalHeaderItem(3).text() == "漲跌（元）"
+        assert not view.table.isColumnHidden(3)
+        assert [view.table.item(row, 3).text() for row in range(4)] == ["+3.00", "-80.00", "0.00", "—"]
+        assert view.table.item(3, 4).text() == "+1.00%"
+        assert view.table.horizontalHeader().length() <= view.table.viewport().width()
+    finally:
+        view.shutdown()
+        view.close()
+
+
 def test_main_routes_only_general_current_stock_to_live_panel() -> None:
     app = QApplication.instance() or QApplication([])
     market = _Market()

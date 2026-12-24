@@ -208,6 +208,7 @@ class WatchlistView(QWidget):
         self._row_hidden_cache_key: tuple[int, int] | None = None
         self._last_section_row_stats: tuple[object, ...] | None = None
         self._shutdown_started = False
+        self._observation_dialog: QDialog | None = None
         self.personal_h20_bookmark_controls: PersonalH20BookmarkControls | None = None
         self._research_bookmark_restore_tokens: list[object] = []
         self._observation_review: WatchlistReviewState | None = None
@@ -1037,6 +1038,10 @@ class WatchlistView(QWidget):
         self.group_list_widget = QListWidget(self.group_sidebar)
         self.group_list_widget.setObjectName("watchlistGroupList")
         self.group_list_widget.setAccessibleName("自選清單組別列表")
+        self.group_list_widget.setStyleSheet(
+            f"QListWidget#watchlistGroupList::item:selected {{"
+            f" color: {MIDNIGHT_ANALYST.text_primary}; background: {MIDNIGHT_ANALYST.table_selected}; }}"
+        )
         self.group_list_widget.setMaximumHeight(180)
         self.group_list_widget.currentRowChanged.connect(self._on_group_sidebar_changed)
         group_sidebar_layout.addWidget(self.group_list_widget)
@@ -1854,6 +1859,7 @@ class WatchlistView(QWidget):
         preview_layout.removeWidget(self.preview_open_research_btn)
         preview_layout.insertWidget(3, self.preview_open_research_btn)
         details_dialog = QDialog(self)
+        self._observation_dialog = details_dialog
         details_dialog.setObjectName("watchlistObservationDialog")
         details_dialog.setWindowTitle(self.observation_group.title())
         details_dialog.resize(520, 340)
@@ -1869,7 +1875,7 @@ class WatchlistView(QWidget):
         details_button = QPushButton(details_dialog.windowTitle())
         details_button.setObjectName("watchlistOpenObservationButton")
         details_button.setProperty("variant", "secondary")
-        details_button.clicked.connect(details_dialog.open)
+        details_button.clicked.connect(self._open_observation_dialog)
         preview_layout.insertWidget(4, details_button)
         self.stock_analysis_btn.hide()
         self.candidate_ops_button = QToolButton(self.watchlist_ops_group)
@@ -3604,7 +3610,10 @@ class WatchlistView(QWidget):
         self._preview_current_summary_result = None
         self._preview_current_error = None
         row = self.stocks_model.getDataFrame().iloc[rows[0].row()]
-        self._render_observation(row)
+        self._render_observation(
+            row,
+            read_details=self._observation_dialog is None or self._observation_dialog.isVisible(),
+        )
         code = str(row["證券代號"]).strip()
         if self._row_is_technical_universe_bookmark(row):
             self.stock_analysis_btn.setEnabled(False)
@@ -3687,7 +3696,13 @@ class WatchlistView(QWidget):
             finally:
                 state_btn.blockSignals(prev)
 
-    def _render_observation(self, row) -> None:
+    def _open_observation_dialog(self) -> None:
+        selected = self._selected_watchlist_row()
+        if selected is not None and self._observation_dialog is not None:
+            self._render_observation(selected[0])
+            self._observation_dialog.open()
+
+    def _render_observation(self, row, *, read_details: bool = True) -> None:
         self._observation_review = None
         self._sync_observation_buttons(enabled=False)
         self.observation_change_label.setText("較前變化：未知；沒有同源比較資料，不借最新行情。")
@@ -3703,7 +3718,16 @@ class WatchlistView(QWidget):
             state = "待核對；目前不可保存"
             pins = row.get("review_source_identity")
             getter = getattr(self.watchlist_service, "get_review_state", None)
-            if type(pins) is WatchlistReviewSourceIdentity and callable(getter):
+            if not read_details:
+                # 快覽沿已載入的同組快照，開啟詳情時再核對私人狀態及 revision。
+                snapshot_row = self._review_snapshot_row_for_identity(pins) if type(pins) is WatchlistReviewSourceIdentity else None
+                if snapshot_row is not None:
+                    state = {
+                        "pending": "待查看",
+                        "confirmed": "已確認查看",
+                        "deferred": "稍後查看",
+                    }.get(snapshot_row.review_status, state)
+            elif type(pins) is WatchlistReviewSourceIdentity and callable(getter):
                 try:
                     review = getter(str(row.get("證券代號", "")), pins,
                                     **self._watchlist_group_kwargs(self._active_watchlist_id))
@@ -4573,7 +4597,7 @@ class WatchlistView(QWidget):
         identity = self._row_decision_identity(row, code)
         needs_choice = bool(code) and not identity.is_linked
         button.setVisible(needs_choice)
-        button.setEnabled(needs_choice and bool(self._saved_source_options(code)))
+        button.setEnabled(needs_choice and callable(getattr(self.analysis_service, "list_saved_sources", None)))
 
     def _selected_watchlist_row(self) -> tuple[object, str] | None:
         model = self.stocks_model

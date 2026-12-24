@@ -176,6 +176,7 @@ from ui_qt.views.stock_research.position_tab import (
     render_portfolio_scenario_position,
     render_position_tab,
 )
+from ui_qt.views.stock_research.report_loader import StockReportLoadController
 from ui_qt.views.stock_research.tab_primitives import (
     add_event_table,
     add_presentation_table,
@@ -341,7 +342,6 @@ class StockResearchReportView(QWidget):
         self.service = service
         self._saved_snapshot_only = saved_snapshot_only
         self._saved_projection_snapshot: StockResearchReportProjectionSnapshot | None = None
-        self._completed_report_request_id: int | None = None
         self.context = context
         self.research_bookmark_context_resolver: Callable[
             [ResearchStockContextDTO, str], ResearchStockContextDTO | None
@@ -351,11 +351,17 @@ class StockResearchReportView(QWidget):
         ] | None = None
         self.presentation_service = presentation_service or DecisionPresentationService()
         self.stock_codes = tuple(str(code).strip() for code in stock_codes if str(code).strip())
-        self._request_id = 0
-        self._active_code = ""
-        self._active_worker: TaskWorker | None = None
-        self._workers: set[TaskWorker] = set()
-        self._closing = False
+        self._load_controller = StockReportLoadController(
+            self,
+            cache_max_entries=8,
+            cache_ttl_seconds=180.0,
+        )
+        self._load_controller.loadStarted.connect(self._on_report_started)
+        self._load_controller.reportLoaded.connect(self._on_report_loaded)
+        self._load_controller.loadError.connect(self._on_report_error)
+        self._load_controller.loadCancelled.connect(self._on_report_cancelled)
+        self._load_controller.workerFinished.connect(lambda _w: self._set_navigation_state())
+        self._load_controller.readyToClose.connect(self.readyToClose.emit)
         self._loaded_report: StockResearchReportDTO | None = None
         self._loaded_context_identity: tuple[str, ...] | None = None
         self._loaded_request_context: ResearchStockContextDTO | None = None
@@ -378,12 +384,6 @@ class StockResearchReportView(QWidget):
         self._chart_history_request_id: int | None = None
         self._chart_history_error = ""
         self._extended_chart_history_cache: dict[tuple[str, str], StockChartHistoryProjection] = {}
-        # 一般最新查詢（explicit_latest_stock_research）的記憶體 LRU 快取，避免在側欄快切同股時重跑 SQLite
-        self._general_report_cache: OrderedDict[
-            tuple[str, tuple[str, ...]], tuple[float, StockResearchReportDTO]
-        ] = OrderedDict()
-        self._general_report_cache_max_entries = 8
-        self._general_report_cache_ttl_seconds = 180.0
         self._selected_price_window = "6M"
         self._summary_question_full_text: dict[str, str] = {}
         self._responsive_summary_timer = QTimer(self)
@@ -392,6 +392,83 @@ class StockResearchReportView(QWidget):
         self._setup_ui()
         if context is not None and context.stock_code:
             self.set_context(context)
+
+    @property
+    def _request_id(self) -> int:
+        return self._load_controller.request_id
+
+    @_request_id.setter
+    def _request_id(self, value: int) -> None:
+        self._load_controller.request_id = int(value)
+
+    @property
+    def _active_code(self) -> str:
+        return self._load_controller.active_code
+
+    @_active_code.setter
+    def _active_code(self, value: str) -> None:
+        self._load_controller.active_code = str(value)
+
+    @property
+    def _completed_report_request_id(self) -> int | None:
+        return self._load_controller.completed_report_request_id
+
+    @_completed_report_request_id.setter
+    def _completed_report_request_id(self, value: int | None) -> None:
+        self._load_controller.completed_report_request_id = value
+
+    @property
+    def _active_worker(self) -> TaskWorker | None:
+        return self._load_controller.active_worker
+
+    @_active_worker.setter
+    def _active_worker(self, value: TaskWorker | None) -> None:
+        self._load_controller.active_worker = value
+
+    @property
+    def _workers(self) -> set[TaskWorker]:
+        return self._load_controller.workers
+
+    @_workers.setter
+    def _workers(self, value: set[TaskWorker]) -> None:
+        self._load_controller.workers = value
+
+    @property
+    def _closing(self) -> bool:
+        return self._load_controller.closing
+
+    @_closing.setter
+    def _closing(self, value: bool) -> None:
+        self._load_controller.closing = bool(value)
+
+    @property
+    def _general_report_cache(
+        self,
+    ) -> OrderedDict[tuple[str, tuple[str, ...]], tuple[float, StockResearchReportDTO]]:
+        return self._load_controller.general_report_cache
+
+    @_general_report_cache.setter
+    def _general_report_cache(
+        self,
+        value: OrderedDict[tuple[str, tuple[str, ...]], tuple[float, StockResearchReportDTO]],
+    ) -> None:
+        self._load_controller.general_report_cache = value
+
+    @property
+    def _general_report_cache_max_entries(self) -> int:
+        return self._load_controller.general_report_cache_max_entries
+
+    @_general_report_cache_max_entries.setter
+    def _general_report_cache_max_entries(self, value: int) -> None:
+        self._load_controller.general_report_cache_max_entries = int(value)
+
+    @property
+    def _general_report_cache_ttl_seconds(self) -> float:
+        return self._load_controller.general_report_cache_ttl_seconds
+
+    @_general_report_cache_ttl_seconds.setter
+    def _general_report_cache_ttl_seconds(self, value: float) -> None:
+        self._load_controller.general_report_cache_ttl_seconds = float(value)
 
     def minimumSizeHint(self) -> Any:  # noqa: N802 - Qt override
         return QSize(320, 0)
@@ -2487,15 +2564,11 @@ class StockResearchReportView(QWidget):
                 self._set_status("目標列不屬於同一 pinned 排名版本；已拒絕切換。", "warning")
                 return
             self.context = resolved
-        self._request_id += 1
         self._reset_chart_history()
-        self._completed_report_request_id = None
+        request_id = self._load_controller.begin_request(code)
         self.personal_h20_load_button.setEnabled(False)
-        request_id = self._request_id
-        self._active_code = code
         self.stock_search.setText(code)
         self.activeStockChanged.emit(code)
-        self._cancel_active_worker()
 
         context = self.context
         if context is not None and context.stock_code.strip() != code:
@@ -2536,19 +2609,17 @@ class StockResearchReportView(QWidget):
             and not _stock_chart_requested_cutoff(context)
         )
         cache_key = (code, requested_identity)
-        if force_refresh:
-            self._general_report_cache.pop(cache_key, None)
-        elif is_cacheable_general and cache_key in self._general_report_cache:
-            cached_at, cached_report = self._general_report_cache[cache_key]
-            if (
-                (time.monotonic() - cached_at) <= self._general_report_cache_ttl_seconds
-                and str(cached_report.stock_code).strip() == code
-            ):
-                self._general_report_cache.move_to_end(cache_key)
-                self.activeContextChanged.emit(context)
-                self._on_report_loaded(request_id, code, cached_report, context, from_cache=True)
-                return
-            self._general_report_cache.pop(cache_key, None)
+        cached_report = (
+            self._load_controller.lookup_general_cache(
+                cache_key, code, force_refresh=force_refresh
+            )
+            if is_cacheable_general or force_refresh
+            else None
+        )
+        if cached_report is not None:
+            self.activeContextChanged.emit(context)
+            self._on_report_loaded(request_id, code, cached_report, context, from_cache=True)
+            return
         if (
             self._loaded_report is not None
             and str(self._loaded_report.stock_code).strip() == code
@@ -2568,36 +2639,10 @@ class StockResearchReportView(QWidget):
                 cancel_callback=cancel_callback,
             )
 
-        worker = TaskWorker(task)
-        self._workers.add(worker)
-        self._active_worker = worker
-        worker.started.connect(
-            lambda rid=request_id, requested_code=code: self._on_report_started(
-                rid, requested_code
-            )
-        )
-        worker.finished.connect(
-            lambda report, rid=request_id, requested_code=code, requested_context=context: self._on_report_loaded(
-                rid, requested_code, report, requested_context
-            )
-        )
-        worker.error.connect(
-            lambda error, rid=request_id, requested_code=code: self._on_report_error(
-                rid, requested_code, error
-            )
-        )
-        worker.cancelled.connect(
-            lambda rid=request_id, requested_code=code: self._on_report_cancelled(
-                rid, requested_code
-            )
-        )
-        worker.native_thread_finished.connect(lambda current=worker: self._worker_finished(current))
-        worker.start()
+        self._load_controller.start_load(request_id, code, context, task)
 
     def _cancel_active_worker(self) -> None:
-        worker = self._active_worker
-        if worker is not None and worker.isRunning():
-            worker.cancel(cooperative=True, wait=False)
+        self._load_controller.cancel_active()
 
     def _cancel_chart_history_worker(self) -> None:
         worker = self._chart_history_worker
@@ -2614,26 +2659,18 @@ class StockResearchReportView(QWidget):
     def request_close(self) -> bool:
         """取消目前 worker；回傳 True 表示現在可安全關閉。"""
 
-        self._closing = True
-        self._request_id += 1
         if self._chart_widget is not None:
             if hasattr(self._chart_widget, "begin_shutdown"):
                 self._chart_widget.begin_shutdown()
             elif hasattr(self._chart_widget, "clear_render_cache"):
                 self._chart_widget.clear_render_cache()
-        worker = self._active_worker
-        active_workers = [item for item in self._workers if item.isRunning()]
-        if worker is not None and worker.isRunning() and worker not in active_workers:
-            active_workers.append(worker)
-        if active_workers:
-            for current in active_workers:
-                current.cancel(cooperative=True, wait=False)
+        if not self._load_controller.request_close():
             self._set_status("正在安全取消報告讀取…", "warning")
             return False
         return True
 
     def is_busy(self) -> bool:
-        return any(worker.isRunning() for worker in self._workers)
+        return self._load_controller.is_busy()
 
     def closeEvent(self, event: Any) -> None:  # noqa: N802 - Qt override
         if not self.request_close():
@@ -2642,15 +2679,7 @@ class StockResearchReportView(QWidget):
         super().closeEvent(event)
 
     def _worker_finished(self, worker: TaskWorker) -> None:
-        self._workers.discard(worker)
-        if self._active_worker is worker:
-            self._active_worker = None
-        # 報告結果訊號可能早於 native thread 完成送達；依實際 worker 集合
-        # 同步導覽狀態，讓剛完成清理的載入仍可安全返回來源。
-        self._set_navigation_state()
-        worker.deleteLater()
-        if self._closing and not self.is_busy():
-            self.readyToClose.emit()
+        self._load_controller._on_worker_finished(worker)
 
     def _on_report_started(self, request_id: int, code: str) -> None:
         """忽略切股後才送達的舊 worker started 訊號。"""
@@ -2724,11 +2753,10 @@ class StockResearchReportView(QWidget):
             and loaded_context.source_kind == "explicit_latest_stock_research"
             and not _stock_chart_requested_cutoff(loaded_context)
         ):
-            cache_key = (code, self._loaded_context_identity)
-            self._general_report_cache[cache_key] = (time.monotonic(), report)
-            self._general_report_cache.move_to_end(cache_key)
-            while len(self._general_report_cache) > self._general_report_cache_max_entries:
-                self._general_report_cache.popitem(last=False)
+            self._load_controller.store_general_cache(
+                (code, self._loaded_context_identity),
+                report,
+            )
         self._render_report(report)
         daily_snapshot_problem = (
             self._daily_snapshot_readback_problem(loaded_context, report)

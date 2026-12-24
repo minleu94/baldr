@@ -3,6 +3,7 @@ from __future__ import annotations
 from datetime import date, datetime, time, timedelta, timezone
 import json
 from pathlib import Path
+from urllib.error import HTTPError
 from zoneinfo import ZoneInfo
 
 import pytest
@@ -26,6 +27,70 @@ from scripts.scheduled import run_pit_sector_membership_preopen_capture as captu
 
 
 TAIPEI = ZoneInfo("Asia/Taipei")
+
+
+@pytest.mark.parametrize(("codes", "expected_calls", "succeeds"), [
+    ([525, 200], 2, True),
+    ([525, 525, 525, 525], 4, False),
+    ([403], 1, False),
+])
+def test_company_source_http_retry_preserves_endpoint_and_status(
+    monkeypatch, codes, expected_calls, succeeds
+):
+    now = datetime(2026, 12, 24, 8, 0, tzinfo=TAIPEI)
+
+    class Clock(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return now.astimezone(tz) if tz is not None else now.replace(tzinfo=None)
+
+    endpoint = OFFICIAL_COMPANY_SOURCE_DEFINITIONS["tpex"].endpoint
+    calls = []
+    sleeps = []
+    response = OfficialSourceResponse(body=b"[]", metadata={})
+
+    def fetch(url):
+        calls.append(url)
+        code = codes[len(calls) - 1]
+        if code != 200:
+            raise HTTPError(url, code, "test transport", {}, None)
+        return response
+
+    monkeypatch.setattr(producer_module, "datetime", Clock)
+    monkeypatch.setattr(producer_module, "_fetch_official_source_once", fetch)
+    monkeypatch.setattr(producer_module, "sleep", sleeps.append)
+    cutoff = now.replace(minute=30)
+    if succeeds:
+        assert producer_module._fetch_official_source(endpoint, cutoff=cutoff) is response
+    else:
+        with pytest.raises(FormalDailyInputProducerError) as raised:
+            producer_module._fetch_official_source(endpoint, cutoff=cutoff)
+        assert f"endpoint={endpoint}" in str(raised.value)
+        assert f"http_status={codes[-1]}" in str(raised.value)
+    assert calls == [endpoint] * expected_calls
+    assert sleeps == [5, 20, 60][:expected_calls - 1]
+
+
+def test_company_source_retry_never_starts_at_cutoff(monkeypatch):
+    now = datetime(2026, 12, 24, 8, 29, 57, tzinfo=TAIPEI)
+    calls = []
+
+    class Clock(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return now.astimezone(tz) if tz is not None else now.replace(tzinfo=None)
+
+    def fetch(url):
+        calls.append(url)
+        raise HTTPError(url, 525, "test transport", {}, None)
+
+    monkeypatch.setattr(producer_module, "datetime", Clock)
+    monkeypatch.setattr(producer_module, "_fetch_official_source_once", fetch)
+    monkeypatch.setattr(producer_module, "sleep", lambda _: pytest.fail("slept past cutoff"))
+    endpoint = OFFICIAL_COMPANY_SOURCE_DEFINITIONS["twse"].endpoint
+    with pytest.raises(FormalDailyInputProducerError, match="outside preopen window"):
+        producer_module._fetch_official_source(endpoint, cutoff=now.replace(minute=30, second=0))
+    assert calls == [endpoint]
 
 
 def test_natural_capture_taxonomy_validation_uses_post_capture_clock_and_nonzero_failure(tmp_path, monkeypatch):

@@ -2045,11 +2045,15 @@ def _produce_pit_candidate(
             )
     else:
         cutoff = None
-    fetch = fetch_source or _fetch_official_source
     raw_payloads: dict[str, bytes] = {}
     metadata: dict[str, Mapping[str, object]] = {}
     for market in ("twse", "tpex"):
-        response = fetch(OFFICIAL_COMPANY_SOURCE_DEFINITIONS[market].endpoint)
+        endpoint = OFFICIAL_COMPANY_SOURCE_DEFINITIONS[market].endpoint
+        response = (
+            fetch_source(endpoint)
+            if fetch_source is not None
+            else _fetch_official_source(endpoint, cutoff=cutoff)
+        )
         if not isinstance(response, OfficialSourceResponse):
             raise FormalDailyInputProducerError(
                 "official source fetcher must return OfficialSourceResponse"
@@ -6911,22 +6915,44 @@ def _explicit_formal_source_projections(
     return result
 
 
-def _fetch_official_source(url: str) -> OfficialSourceResponse:
+def _fetch_official_source(
+    url: str, *, cutoff: datetime | None = None
+) -> OfficialSourceResponse:
     day = datetime.now(TAIPEI).date()
-    for attempt in range(3):
-        if attempt:
-            sleep(2 * attempt)
+    retry_cutoff = cutoff or datetime.combine(day, PIT_PREOPEN_CUTOFF, tzinfo=TAIPEI)
+    # 暫時性 gateway／origin 故障可在同一盤前窗口內有限補試。
+    # 成功仍須通過原本的 HTTP 200、URL、JSON 與來源完成時點驗證。
+    backoffs = (0, 5, 20, 60)
+    retryable_http = {500, 502, 503, 504, 520, 521, 522, 523, 524, 525, 526}
+    for attempt, delay in enumerate(backoffs, start=1):
+        if cutoff is not None or delay:
             now = datetime.now(TAIPEI)
-            if now.date() != day or now.time() >= PIT_PREOPEN_CUTOFF:
-                raise FormalDailyInputProducerError("PIT retry outside preopen window")
+            if now.date() != day or now + timedelta(seconds=delay) >= retry_cutoff:
+                raise FormalDailyInputProducerError(
+                    f"PIT retry outside preopen window: endpoint={url}; attempt={attempt}"
+                )
+        if delay:
+            sleep(delay)
+            if datetime.now(TAIPEI) >= retry_cutoff:
+                raise FormalDailyInputProducerError(
+                    f"PIT retry outside preopen window: endpoint={url}; attempt={attempt}"
+                )
         try:
             return _fetch_official_source_once(url)
         except OSError as error:
             cause = error.reason if isinstance(error, URLError) else error
-            if attempt == 2 or isinstance(error, HTTPError) or not isinstance(
-                cause, (TimeoutError, ConnectionResetError, ConnectionAbortedError)
-            ):
-                raise
+            status = error.code if isinstance(error, HTTPError) else None
+            if isinstance(error, HTTPError):
+                error.close()
+            retryable = (
+                status in retryable_http if isinstance(error, HTTPError)
+                else isinstance(cause, (TimeoutError, ConnectionResetError, ConnectionAbortedError))
+            )
+            if not retryable or attempt == len(backoffs):
+                raise FormalDailyInputProducerError(
+                    f"PIT source transport failed: endpoint={url}; attempt={attempt}; "
+                    f"http_status={status}; error={type(error).__name__}"
+                ) from error
     raise AssertionError("unreachable")
 
 

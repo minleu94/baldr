@@ -177,6 +177,12 @@ from ui_qt.views.stock_research.position_tab import (
     render_position_tab,
 )
 from ui_qt.views.stock_research.report_loader import StockReportLoadController
+from ui_qt.views.stock_research.summary_tab import (
+    add_metric_summary_facet,
+    add_summary_facet,
+    build_summary_shell,
+    render_summary_facets,
+)
 from ui_qt.views.stock_research.tab_primitives import (
     add_event_table,
     add_presentation_table,
@@ -1539,331 +1545,53 @@ class StockResearchReportView(QWidget):
     def _build_summary_shell(self) -> None:
         layout = self._page_layouts["summary"]
         self._remove_all_content(layout)
-        self.summary_focus = V5ResearchSummary("研究結論與下一步", compact=False)
-        self.summary_focus.setAccessibleName("個股研究日常摘要")
-        self.summary_focus.setToolTip(
-            "摘要只整理報告 DTO 已提供的證據；完整來源、代碼與歷史請開啟進階內容。"
+        widgets = build_summary_shell(
+            layout,
+            on_focus_section=self.focus_section,
+            on_request_personal_h20=self._request_personal_h20,
+            on_toggle_five_questions=self._toggle_five_question_details,
+            on_toggle_summary_details=self._toggle_summary_details,
+            on_toggle_summary_sources=self._toggle_summary_sources,
         )
-        self.summary_focus.layout().setSpacing(3)
-        self.summary_focus.layout().setContentsMargins(6, 5, 6, 5)
-        for label in (
-            self.summary_focus.conclusion_label, self.summary_focus.evidence_label,
-            self.summary_focus.change_label, self.summary_focus.risk_label,
-            self.summary_focus.sufficiency_label, self.summary_focus.reasons_label,
-            self.summary_focus.next_step_label,
-        ):
-            label.setTextFormat(Qt.TextFormat.PlainText)
-            label.setStyleSheet(f"color: {MIDNIGHT_ANALYST.text_primary}; font-size: 9.5pt;")
-        for label in (
-            self.summary_focus.evidence_label,
-            self.summary_focus.risk_label,
-            self.summary_focus.change_label,
-            self.summary_focus.sufficiency_label,
-        ):
-            label.setMinimumWidth(0)
-            label.setStyleSheet(
-                f"color: {MIDNIGHT_ANALYST.text_primary}; background: {MIDNIGHT_ANALYST.surface_2}; "
-                f"border: 1px solid {MIDNIGHT_ANALYST.border_subtle}; border-radius: {MIDNIGHT_ANALYST.radius_sm}px; "
-                "padding: 4px 7px; font-size: 9pt;"
-            )
-        self.summary_focus.risk_label.setStyleSheet(
-            f"color: {MIDNIGHT_ANALYST.text_primary}; background: {MIDNIGHT_ANALYST.surface_2}; "
-            f"border: 1px solid {MIDNIGHT_ANALYST.border_subtle}; "
-            f"border-radius: {MIDNIGHT_ANALYST.radius_sm}px; padding: 4px 7px; font-size: 9pt;"
-        )
-        self.summary_focus.conclusion_label.setStyleSheet(
-            f"color: {MIDNIGHT_ANALYST.text_primary}; background: {MIDNIGHT_ANALYST.surface_2}; "
-            f"border: 1px solid {MIDNIGHT_ANALYST.border}; "
-            f"border-radius: {MIDNIGHT_ANALYST.radius_md}px; padding: 6px 9px; font-size: 10.5pt; font-weight: 700;"
-        )
-        self.summary_focus.next_step_label.setStyleSheet(
-            f"color: {MIDNIGHT_ANALYST.accent_hover}; background: {MIDNIGHT_ANALYST.surface_1}; "
-            f"border: 1px solid {MIDNIGHT_ANALYST.border_subtle}; "
-            f"border-radius: {MIDNIGHT_ANALYST.radius_sm}px; padding: 4px 7px; font-size: 9pt; font-weight: 600;"
-        )
-        summary_layout = self.summary_focus.layout()
-        for label in (
-            self.summary_focus.evidence_label, self.summary_focus.change_label,
-            self.summary_focus.risk_label, self.summary_focus.sufficiency_label,
-            self.summary_focus.reasons_label, self.summary_focus.next_step_label,
-        ):
-            summary_layout.removeWidget(label)
-        self.summary_question_group = QGroupBox("五問摘要")
-        self.summary_question_group.setObjectName("stockResearchFiveQuestionEvidence")
-        self.summary_question_group.setStyleSheet(
-            "QGroupBox#stockResearchFiveQuestionEvidence { background: transparent; border: none; margin-top: 16px; }"
-            f"QGroupBox#stockResearchFiveQuestionEvidence::title {{ left: 0px; padding: 0 4px 0 0; background: transparent; color: {MIDNIGHT_ANALYST.text_secondary}; }}"
-        )
-        question_grid = QGridLayout(self.summary_question_group)
-        question_grid.setContentsMargins(4, 3, 4, 3)
-        question_grid.setHorizontalSpacing(8)
-        question_grid.setVerticalSpacing(3)
-        self._summary_question_grid = question_grid
-        self._summary_question_labels = (
-            self.summary_focus.evidence_label,
-            self.summary_focus.risk_label,
-            self.summary_focus.change_label,
-            self.summary_focus.sufficiency_label,
-        )
+        self.summary_focus = widgets.summary_focus
+        self.summary_question_group = widgets.summary_question_group
+        self._summary_question_grid = widgets.summary_question_grid
+        self._summary_question_labels = widgets.summary_question_labels
         self._summary_question_columns = None
         self._arrange_summary_questions()
-        summary_layout.addWidget(self.summary_focus.next_step_label)
-        summary_layout.addWidget(self.summary_question_group)
-        summary_layout.addWidget(self.summary_focus.reasons_label)
-        self.summary_questions_toggle = QToolButton()
-        self.summary_questions_toggle.setObjectName("stockResearchFiveQuestionsToggle")
-        self.summary_questions_toggle.setText("展開五問證據與限制")
-        self.summary_questions_toggle.setAccessibleName("展開完整五問證據與限制")
-        self.summary_questions_toggle.setCheckable(True)
-        self.summary_questions_toggle.setToolTip(
-            "卡片內先顯示精簡證據；展開後可閱讀五問的完整證據、變化、風險與限制。"
-        )
-        self.summary_questions_toggle.toggled.connect(self._toggle_five_question_details)
-        self.summary_focus.layout().addWidget(
-            self.summary_questions_toggle, 0, Qt.AlignmentFlag.AlignLeft
-        )
-        self.overview_layout = QBoxLayout(QBoxLayout.LeftToRight)
-        self.overview_layout.setSpacing(12)
-        self.overview_price_group = QGroupBox("價格走勢｜本報告價格資料")
-        self.overview_price_group.setObjectName("stockResearchOverviewPrice")
-        overview_price_layout = QVBoxLayout(self.overview_price_group)
-        overview_price_layout.setContentsMargins(8, 8, 8, 8)
-        overview_price_layout.setSpacing(6)
-        self._overview_price_layout = overview_price_layout
+        self.summary_questions_toggle = widgets.summary_questions_toggle
+        self.overview_layout = widgets.overview_layout
+        self.overview_price_group = widgets.overview_price_group
+        self._overview_price_layout = widgets.overview_price_layout
         self.overview_chart: StockPriceChartWidget | None = None
-        chart_header_row = QHBoxLayout()
-        chart_header_row.setContentsMargins(0, 0, 0, 0)
-        chart_header_row.setSpacing(8)
-        self.overview_chart_caption = self._wrapped_label("尚未載入同來源價格。")
-        self.overview_chart_caption.setStyleSheet(f"color: {MIDNIGHT_ANALYST.text_secondary}; font-size: 9pt;")
-        chart_header_row.addWidget(self.overview_chart_caption, 1)
-        self.overview_open_chart_button = QPushButton("開啟完整圖表")
-        self.overview_open_chart_button.setProperty("variant", "secondary")
-        self.overview_open_chart_button.setObjectName(
-            "stockResearchOverviewOpenFullChart"
-        )
-        self.overview_open_chart_button.setAccessibleName(
-            "從個股研究摘要開啟完整價格與技術圖表"
-        )
-        self.overview_open_chart_button.setToolTip(
-            "切到「價格與技術」並定位完整互動圖；不改變本次研究來源。"
-        )
-        self.overview_open_chart_button.clicked.connect(
-            lambda: self.focus_section("main_chart")
-        )
-        chart_header_row.addWidget(self.overview_open_chart_button, 0, Qt.AlignmentFlag.AlignTop)
-        overview_price_layout.addLayout(chart_header_row)
-        self.overview_return_label = self._wrapped_label(
-            "報酬研究：尚無可核驗估計；不能判定獲利機率。"
-        )
-        self.overview_return_label.setObjectName("stockResearchOverviewReturn")
-        self.overview_return_label.setStyleSheet(f"color: {MIDNIGHT_ANALYST.text_secondary}; font-size: 9pt;")
-        overview_price_layout.addWidget(self.overview_return_label)
-        self.overview_price_group.hide()
-        self.overview_layout.addWidget(self.overview_price_group, 3)
-        self.overview_layout.addWidget(self.summary_focus, 2)
-        layout.addLayout(self.overview_layout)
-        self.overview_price_status_label = self._wrapped_label(
-            "選取股票並載入報告後，這裡會顯示同來源價格狀態。"
-        )
-        self.overview_price_status_label.setObjectName("stockResearchOverviewPriceStatus")
-        self.overview_price_status_label.setTextInteractionFlags(
-            Qt.TextInteractionFlag.TextSelectableByMouse
-        )
-        self.overview_price_status_label.setStyleSheet(
-            f"color: {MIDNIGHT_ANALYST.text_secondary}; "
-            f"background: {MIDNIGHT_ANALYST.surface_1}; "
-            f"border: 1px solid {MIDNIGHT_ANALYST.border}; padding: 8px;"
-        )
-        self.overview_price_status_label.hide()
-        layout.addWidget(self.overview_price_status_label)
-        self.summary_facets_heading = QLabel("營收、法人、信用與集保摘要｜日期與品質狀態")
-        self.summary_facets_heading.setObjectName("stockResearchSummaryFacetsHeading")
-        self.summary_facets_heading.setAccessibleName("四項個股研究資料摘要")
-        self.summary_facets_heading.setWordWrap(True)
-        self.summary_facets_heading.setStyleSheet(
-            f"color: {MIDNIGHT_ANALYST.text_primary}; font-weight: 700; padding: 2px 1px;"
-        )
-        layout.addWidget(self.summary_facets_heading)
-        self.summary_facets_layout = QGridLayout()
-        self.summary_facets_layout.setSpacing(6)
-        layout.addLayout(self.summary_facets_layout)
-        self.summary_saved_advice_label = QLabel("當時保存的推薦判斷：尚未載入。")
-        self.summary_saved_advice_label.setObjectName("stockResearchSavedAdviceSummary")
-        self.summary_saved_advice_label.setAccessibleName("當時保存的推薦判斷摘要")
-        self.summary_saved_advice_label.setWordWrap(True)
-        self.summary_saved_advice_label.setTextFormat(Qt.TextFormat.PlainText)
-        self.summary_saved_advice_label.setTextInteractionFlags(
-            Qt.TextInteractionFlag.TextSelectableByMouse
-        )
-        self.summary_saved_advice_label.setSizePolicy(
-            QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Minimum
-        )
-        self.summary_saved_advice_label.setMinimumSize(0, 0)
-        self.summary_saved_advice_label.setToolTip("")
-        layout.addWidget(self.summary_saved_advice_label)
-        self.personal_h20_price_chart_group = QGroupBox("原保存 H20 價格圖")
-        self.personal_h20_price_chart_group.setObjectName("stockResearchPersonalH20PriceChart")
-        h20_chart_layout = QVBoxLayout(self.personal_h20_price_chart_group)
-        self.personal_h20_price_chart_status = self._wrapped_label(
-            "此來源尚未載入同次核驗的 OHLCV 價格資料。"
-        )
-        self.personal_h20_price_chart_status.setObjectName(
-            "stockResearchPersonalH20PriceChartStatus"
-        )
-        h20_chart_layout.addWidget(self.personal_h20_price_chart_status)
-        # 原保存來源尚未簽發圖表時不建立空圖，避免一般報告的圖表查找命中此空元件。
+        self.overview_chart_caption = widgets.overview_chart_caption
+        self.overview_open_chart_button = widgets.overview_open_chart_button
+        self.overview_return_label = widgets.overview_return_label
+        self.overview_price_status_label = widgets.overview_price_status_label
+        self.summary_facets_heading = widgets.summary_facets_heading
+        self.summary_facets_layout = widgets.summary_facets_layout
+        self.summary_saved_advice_label = widgets.summary_saved_advice_label
+        self.personal_h20_price_chart_group = widgets.personal_h20_price_chart_group
+        self.personal_h20_price_chart_status = widgets.personal_h20_price_chart_status
         self.personal_h20_price_chart_widget: StockPriceChartWidget | None = None
-        self.personal_h20_price_table = QTableView()
-        self.personal_h20_price_table.setObjectName("stockResearchPersonalH20PriceTable")
-        self.personal_h20_price_table.setAccessibleName("原保存 H20 OHLCV 明細")
-        apply_financial_table_style(self.personal_h20_price_table)
-        self.personal_h20_price_table.setEditTriggers(QAbstractItemView.NoEditTriggers)
-        self.personal_h20_price_table.setSelectionBehavior(QAbstractItemView.SelectRows)
-        self.personal_h20_price_table.setSelectionMode(QAbstractItemView.SingleSelection)
-        ensure_visible_rows(self.personal_h20_price_table, 5)
-        self.personal_h20_price_table.setMinimumHeight(180)
-        h20_chart_layout.addWidget(self.personal_h20_price_table)
-        self.personal_h20_price_chart_group.hide()
-        layout.addWidget(self.personal_h20_price_chart_group)
-        self.personal_h20_label = QLabel("個人 H20 模型：等待受驗預測")
-        self.personal_h20_label.setObjectName("stockResearchPersonalH20")
-        self.personal_h20_label.setWordWrap(True)
-        self.personal_h20_label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
-        self.personal_h20_load_button = QPushButton("核驗此股 H20 保存預測")
-        self.personal_h20_load_button.setObjectName("stockResearchLoadPersonalH20")
-        self.personal_h20_load_button.setToolTip("核驗可能需要讀取大型保存來源；不會重新訓練模型。")
-        self.personal_h20_load_button.setSizePolicy(QSizePolicy.Maximum, QSizePolicy.Fixed)
-        self.personal_h20_load_button.setEnabled(False)
-        self.personal_h20_load_button.clicked.connect(self._request_personal_h20)
-        layout.addWidget(self.personal_h20_load_button, 0, Qt.AlignLeft)
-
-        self.market_status_group = QGroupBox("當下上市／交易狀態（不作建議或排名）")
-        self.market_status_group.setObjectName("stockResearchMarketStatusGroup")
-        market_status_layout = QVBoxLayout(self.market_status_group)
-        self.market_status_label = self._wrapped_label("尚未載入當下狀態。")
-        self.market_status_label.setObjectName("stockResearchMarketStatus")
-        market_status_layout.addWidget(self.market_status_label)
-        self.market_status_evidence_label = self._wrapped_label("")
-        self.market_status_evidence_label.setObjectName(
-            "stockResearchMarketStatusEvidence"
-        )
-        market_status_layout.addWidget(self.market_status_evidence_label)
-        layout.addWidget(self.market_status_group)
-
-        self.official_attention_group = QGroupBox("TWSE 官方注意公告（原文證據展示）")
-        self.official_attention_group.setObjectName("stockResearchOfficialAttentionGroup")
-        official_attention_layout = QVBoxLayout(self.official_attention_group)
-        self.official_attention_label = self._wrapped_label(
-            "TWSE 官方注意公告：尚未載入本股。"
-        )
-        self.official_attention_label.setObjectName("stockResearchOfficialAttention")
-        self.official_attention_label.setTextFormat(Qt.TextFormat.PlainText)
-        self.official_attention_label.setTextInteractionFlags(
-            Qt.TextInteractionFlag.TextSelectableByMouse
-        )
-        official_attention_layout.addWidget(self.official_attention_label)
-        self.official_attention_evidence_label = self._wrapped_label(
-            "尚未載入官方注意公告來源證據。"
-        )
-        self.official_attention_evidence_label.setObjectName(
-            "stockResearchOfficialAttentionEvidence"
-        )
-        self.official_attention_evidence_label.setTextFormat(Qt.TextFormat.PlainText)
-        self.official_attention_evidence_label.setTextInteractionFlags(
-            Qt.TextInteractionFlag.TextSelectableByMouse
-        )
-        official_attention_layout.addWidget(self.official_attention_evidence_label)
-        layout.addWidget(self.official_attention_group)
-
-        self.summary_limitations_panel = self._label_panel(
-            "資料、模型與等待狀態",
-            "目前尚未載入。",
-            "stockResearchLimitations",
-        )
-        layout.addWidget(self.summary_limitations_panel)
-
-        self.summary_detail_toggle = QPushButton("展開資料稽核：摘要欄位與原始診斷")
-        self.summary_detail_toggle.setCheckable(True)
-        self.summary_detail_toggle.setProperty("variant", "secondary")
-        self.summary_detail_toggle.setAccessibleName("顯示個股研究逐項證據")
-        self.summary_detail_toggle.setToolTip(
-            "展開完整欄位用途與讀取值；不會重新評分或重新讀取資料。"
-        )
-        self.summary_detail_toggle.toggled.connect(self._toggle_summary_details)
-        layout.addWidget(self.summary_detail_toggle)
-
-        self.summary_detail_group = QGroupBox("進階：逐項證據與欄位")
-        form = QVBoxLayout(self.summary_detail_group)
-        form.setSpacing(6)
-        for key, label in (
-            ("latest_price", "最新可用價格"),
-            ("attention", "值得看原因"),
-            ("change", "較前變化"),
-            ("risk", "主要風險／反證"),
-            ("sufficiency", "資料是否足夠"),
-            ("freshness", "資料更新狀態"),
-            ("advice", "現有建議"),
-            ("next_step", "下一步"),
-        ):
-            value = QLabel("—")
-            value.setObjectName(f"stockResearch_{key}")
-            value.setWordWrap(True)
-            value.setTextInteractionFlags(
-                Qt.TextSelectableByMouse | Qt.TextSelectableByKeyboard
-            )
-            form.addWidget(QLabel(label))
-            form.addWidget(value)
-            self._summary_values[key] = value
-        detail_limitations = QGroupBox("完整限制與資料缺口")
-        detail_limitations_layout = QVBoxLayout(detail_limitations)
-        self.summary_limitations_detail_label = self._wrapped_label("目前尚未載入。")
-        self.summary_limitations_detail_label.setObjectName(
-            "stockResearchLimitationsDetail"
-        )
-        detail_limitations_layout.addWidget(self.summary_limitations_detail_label)
-        form.addWidget(detail_limitations)
-        self.summary_detail_group.setVisible(False)
-        layout.addWidget(self.summary_detail_group)
-        self.summary_source_toggle = QPushButton("顯示進階：來源與各區塊日期")
-        self.summary_source_toggle.setCheckable(True)
-        self.summary_source_toggle.setProperty("variant", "secondary")
-        self.summary_source_toggle.setAccessibleName("顯示個股研究來源與日期明細")
-        self.summary_source_toggle.setToolTip(
-            "展開來源、品質、資料日、可得時間與版本；不會重新讀取報告。"
-        )
-        self.summary_source_toggle.toggled.connect(self._toggle_summary_sources)
-        layout.addWidget(self.summary_source_toggle)
-        self.summary_source_group = QGroupBox("進階：來源與各區塊日期")
-        source_layout = QVBoxLayout(self.summary_source_group)
-        self.summary_source_trace_label = self._wrapped_label(
-            "完整來源 trace：尚未選取股票。"
-        )
-        self.summary_source_trace_label.setObjectName("stockResearchSourceTrace")
-        self.summary_source_trace_label.setStyleSheet(
-            f"color: {MIDNIGHT_ANALYST.text_secondary}; "
-            f"background: {MIDNIGHT_ANALYST.surface_1}; "
-            f"border: 1px solid {MIDNIGHT_ANALYST.border}; padding: 6px;"
-        )
-        self.summary_source_trace_label.setAccessibleName("個股研究完整來源 trace")
-        source_layout.addWidget(self.summary_source_trace_label)
-        source_layout.addWidget(self.personal_h20_label)
-        source_layout.addWidget(self.market_status_evidence_label)
-        self.sources_table = QTableView()
-        apply_financial_table_style(self.sources_table)
-        self.sources_table.setAccessibleName("個股研究報告來源表")
-        self.sources_table.setEditTriggers(QAbstractItemView.NoEditTriggers)
-        self.sources_table.setFocusPolicy(Qt.StrongFocus)
-        self.sources_table.setTabKeyNavigation(True)
-        self.sources_table.setSelectionBehavior(QAbstractItemView.SelectRows)
-        self.sources_table.setSelectionMode(QAbstractItemView.SingleSelection)
-        self.sources_table.verticalHeader().setDefaultSectionSize(28)
-        self.sources_table.verticalHeader().setMinimumSectionSize(28)
-        ensure_visible_rows(self.sources_table, 5)
-        source_layout.addWidget(self.sources_table)
-        self.summary_source_group.setVisible(False)
-        layout.addWidget(self.summary_source_group)
-        layout.addStretch()
+        self.personal_h20_price_table = widgets.personal_h20_price_table
+        self.personal_h20_label = widgets.personal_h20_label
+        self.personal_h20_load_button = widgets.personal_h20_load_button
+        self.market_status_group = widgets.market_status_group
+        self.market_status_label = widgets.market_status_label
+        self.market_status_evidence_label = widgets.market_status_evidence_label
+        self.official_attention_group = widgets.official_attention_group
+        self.official_attention_label = widgets.official_attention_label
+        self.official_attention_evidence_label = widgets.official_attention_evidence_label
+        self.summary_limitations_panel = widgets.summary_limitations_panel
+        self.summary_detail_toggle = widgets.summary_detail_toggle
+        self.summary_detail_group = widgets.summary_detail_group
+        self._summary_values.update(widgets.summary_values)
+        self.summary_limitations_detail_label = widgets.summary_limitations_detail_label
+        self.summary_source_toggle = widgets.summary_source_toggle
+        self.summary_source_group = widgets.summary_source_group
+        self.summary_source_trace_label = widgets.summary_source_trace_label
+        self.sources_table = widgets.sources_table
 
     def _toggle_summary_details(self, expanded: bool) -> None:
         """展開逐項證據，日常摘要仍維持固定高度。"""
@@ -3492,67 +3220,11 @@ class StockResearchReportView(QWidget):
 
     def _render_summary_facets(self, report: StockResearchReportDTO) -> None:
         self._remove_all_content(self.summary_facets_layout)
-        revenue, revenue_ambiguous = _latest_monthly_revenue_observation(report.fundamentals)
-        self._add_summary_facet(
-            self.summary_facets_layout, "營收",
-            value=("來源組別不唯一；摘要保留未知" if revenue_ambiguous else
-                   _metric_text(revenue) if revenue is not None else "目前缺件"),
-            date=(
-                f"資料日 {revenue.as_of_date or '未知'}"
-                + (f"｜期間 {revenue.period}" if revenue.period else "")
-            ) if revenue is not None else "來源／期間待核對" if revenue_ambiguous else "資料日未知",
-            frequency=_source_frequency_text(
-                report.sources,
-                (revenue.source_id,) if revenue is not None else (),
-            ),
-            state=_daily_status_text(revenue.quality) if revenue is not None else "待核對" if revenue_ambiguous else "缺件",
-            tone=(
-                "warning" if revenue_ambiguous
-                else _quality_tone(revenue.quality) if revenue is not None
-                else "missing"
-            ),
-            target="fundamental",
-            tooltip=(status_detail(revenue.quality) if revenue is not None else
-                     "月營收有多個無法合併的來源／版本／市場／單位組別。" if revenue_ambiguous else ""),
+        render_summary_facets(
+            self.summary_facets_layout,
+            report,
+            on_focus_section=self.focus_section,
         )
-        institutional_net = _flow_facet_summary_metrics("法人", report.institutional)
-        self._add_metric_summary_facet(
-            self.summary_facets_layout, "法人", institutional_net, "flows",
-            missing_text="法人買賣超欄位缺件",
-            required_keys=("foreign_investor_net", "investment_trust_net", "dealer_net"),
-            sources=report.sources,
-            compact=True,
-        )
-        credit_balances = _flow_facet_summary_metrics("信用", report.credit)
-        self._add_metric_summary_facet(
-            self.summary_facets_layout, "信用", credit_balances, "flows",
-            missing_text="融資／融券餘額缺件",
-            required_keys=("margin_balance", "short_balance"),
-            sources=report.sources,
-            compact=True,
-        )
-        tiers = _flow_facet_summary_metrics("集保", report.shareholding)
-        if tiers:
-            self._add_metric_summary_facet(
-                self.summary_facets_layout, "集保", tiers, "flows",
-                required_keys=("large_holder_ratio_bp", "retail_holder_ratio_bp", "dispersion_index_bp"),
-                sources=report.sources,
-                compact=True,
-            )
-        else:
-            tier = next((item for item in report.shareholding if item.key == "shareholding_tiers"), None)
-            self._add_summary_facet(
-                self.summary_facets_layout, "集保",
-                value="級距原表可查" if tier is not None else "目前缺件",
-                date=(tier.data_as_of or "資料日未知") if tier is not None else "資料日未知",
-                frequency=_source_frequency_text(
-                    report.sources, (tier.source_id,) if tier is not None else (),
-                ),
-                state=_daily_status_text(tier.quality) if tier is not None else "缺件",
-                tone=_quality_tone(tier.quality) if tier is not None else "missing",
-                target="flows",
-                tooltip=status_detail(tier.quality) if tier is not None else "",
-            )
         self._summary_facet_columns = None
         self._arrange_summary_facets()
 
@@ -3561,108 +3233,21 @@ class StockResearchReportView(QWidget):
         date: str, frequency: str = "未知", state: str, target: str,
         tone: str = "info", tooltip: str = "",
     ) -> None:
-        card = QGroupBox(title)
-        card.setObjectName(f"stockResearchSummaryFacet_{title}")
-        card_layout = QVBoxLayout(card)
-        card_layout.setContentsMargins(6, 6, 6, 6)
-        card_layout.setSpacing(3)
-        meta_row = QHBoxLayout()
-        meta_row.setContentsMargins(0, 0, 0, 0)
-        meta_row.setSpacing(4)
-        date_with_frequency = f"{date}｜頻率 {frequency}"
-        date_label = QLabel(date_with_frequency)
-        date_label.setObjectName(f"stockResearchSummaryFacetDate_{title}")
-        date_label.setAccessibleName(f"{title}資料日、期間與頻率")
-        date_label.setWordWrap(True)
-        date_label.setTextFormat(Qt.TextFormat.PlainText)
-        date_label.setToolTip(f"{title}資料日期／期間：{date}；頻率：{frequency}")
-        date_label.setStyleSheet(
-            f"color: {MIDNIGHT_ANALYST.text_secondary}; font-size: 9pt; padding: 2px 0;"
+        add_summary_facet(
+            layout, title, value=value, date=date, frequency=frequency,
+            state=state, target=target, on_focus_section=self.focus_section,
+            tone=tone, tooltip=tooltip,
         )
-        state_label = QLabel(state)
-        state_label.setObjectName(f"stockResearchSummaryFacetState_{title}")
-        state_label.setAccessibleName(f"{title}資料品質與狀態")
-        state_label.setWordWrap(True)
-        state_label.setTextFormat(Qt.TextFormat.PlainText)
-        state_label.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
-        state_label.setToolTip(f"{title}資料狀態：{state}")
-        tone = tone if tone in {"observed", "warning", "missing", "info"} else "info"
-        tone_color = {
-            "observed": MIDNIGHT_ANALYST.status_success,
-            "warning": MIDNIGHT_ANALYST.status_warning,
-            "missing": MIDNIGHT_ANALYST.status_error,
-            "info": MIDNIGHT_ANALYST.status_info,
-        }[tone]
-        state_label.setProperty("qualityTone", tone)
-        state_label.setStyleSheet(
-            f"color: {tone_color}; background: {MIDNIGHT_ANALYST.surface_1}; "
-            f"border: 1px solid {tone_color}; border-radius: 5px; "
-            "padding: 2px 5px; font-size: 9pt; font-weight: 700;"
-        )
-        meta_row.addWidget(date_label, 1)
-        meta_row.addWidget(state_label)
-        card_layout.addLayout(meta_row)
-
-        label = QLabel(value)
-        label.setObjectName(f"stockResearchSummaryFacetText_{title}")
-        label.setAccessibleName(f"{title}原值與缺件說明")
-        label.setWordWrap(True)
-        label.setTextFormat(Qt.TextFormat.PlainText)
-        label.setStyleSheet(
-            f"color: {MIDNIGHT_ANALYST.text_primary}; font-size: 10pt; font-weight: 600;"
-        )
-        label.setToolTip(
-            (f"資料日期／期間：{date}\n資料頻率：{frequency}\n資料品質／狀態：{state}\n" + tooltip).strip()
-            if tooltip else f"資料日期／期間：{date}\n資料頻率：{frequency}\n資料品質／狀態：{state}"
-        )
-        card_layout.addWidget(label)
-        action_row = QHBoxLayout()
-        action_row.setContentsMargins(0, 0, 0, 0)
-        action_row.addStretch(1)
-        button = QToolButton()
-        button.setText("查看 →")
-        button.setObjectName(f"stockResearchSummaryFacetOpen_{title}")
-        button.setStyleSheet(
-            "QToolButton { padding: 1px 4px; min-height: 18px; font-size: 9pt; }"
-        )
-        button.setAutoRaise(True)
-        button.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextOnly)
-        button.setAccessibleName(f"查看{title}研究章節")
-        button.setToolTip(f"前往完整的{title}研究章節；不會重新查詢資料。")
-        button.clicked.connect(lambda _checked=False, key=target: self.focus_section(key))
-        action_row.addWidget(button)
-        card_layout.addLayout(action_row)
-        layout.addWidget(card, layout.count(), 0)
 
     def _add_metric_summary_facet(
         self, layout: QGridLayout, title: str, metrics: Sequence[StockMetricDTO],
         target: str, *, missing_text: str = "目前缺件", required_keys: Sequence[str] = (),
         sources: Sequence[StockReportSourceDTO] = (), compact: bool = False,
     ) -> None:
-        value, date, state, tooltip = _summary_metric_payload(
-            metrics, missing_text, include_all=bool(required_keys) and not compact,
-        )
-        missing_keys = tuple(key for key in required_keys if not any(item.key == key for item in metrics))
-        if missing_keys and metrics:
-            labels = {
-                "foreign_investor_net": "外資買賣超",
-                "investment_trust_net": "投信買賣超",
-                "dealer_net": "自營商買賣超",
-                "margin_balance": "融資餘額",
-                "short_balance": "融券餘額",
-                "large_holder_ratio_bp": "大額持有人比例",
-                "retail_holder_ratio_bp": "小額持有人比例",
-                "dispersion_index_bp": "持股分散指標",
-            }
-            value += "\n缺件：" + "、".join(labels.get(key, key) for key in missing_keys)
-            state = "部分缺件"
-        self._add_summary_facet(
-            layout, title, value=value, date=date,
-            frequency=_source_frequency_text(sources, tuple(item.source_id for item in metrics)),
-            state=state,
-            tone=_summary_facet_quality_tone(metrics, required_keys),
-            tooltip=tooltip,
-            target=target,
+        add_metric_summary_facet(
+            layout, title, metrics, target, on_focus_section=self.focus_section,
+            missing_text=missing_text, required_keys=required_keys,
+            sources=sources, compact=compact,
         )
 
     def _render_product_summary(self, report: StockResearchReportDTO) -> None:

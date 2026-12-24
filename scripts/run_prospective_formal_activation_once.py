@@ -490,7 +490,8 @@ def _previous_official_trading_day(path: Path, activation_day: date) -> date:
     if not isinstance(raw, dict):
         raise ProspectiveActivationOnceError('calendar_bundle_invalid')
     projection, blockers = _inspect_calendar_bundle(path.resolve(), activation_date=activation_day)
-    if blockers or not isinstance(projection.get('raw_custody'), Mapping) or not projection['raw_custody'].get('verified'):
+    raw_custody = projection.get('raw_custody')
+    if blockers or not isinstance(raw_custody, Mapping) or not raw_custody.get('verified'):
         raise ProspectiveActivationOnceError('calendar_bundle_invalid:' + ','.join(blockers))
     # 驗證期間 bundle 不得被替換。
     if _read_json(path) != raw or raw.get('bundle_hash') != projection.get('bundle_hash'):

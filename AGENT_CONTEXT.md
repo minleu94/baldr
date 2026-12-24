@@ -25,7 +25,7 @@ flowchart TD
 | `ml_module/`、`colab_distribution/` | ML 研究、訓練與推論支援，以及隔離研究的 Colab 分發 |
 | `data_module/`、`runtime/` | 資料來源、SQLite 與設定，以及任務、治理事件和執行狀態 |
 | `artifact_contracts/` | 跨程序或跨環境交換的研究產物契約 |
-| `development_module/`、`project_progress_dashboard/` | 開發研究與實驗支援，以及工程進度視圖 |
+| `development_module/` | 開發研究與實驗支援 |
 | `scripts/`、`tests/`、`mcp_servers/` | 維護與排程入口、驗證案例及 MCP 工具 |
 
 ## UI 工作區地圖

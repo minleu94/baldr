@@ -1621,7 +1621,6 @@ TEST_INVENTORY: dict[str, str] = {
     "tests/test_product_preferences.py": "general-unit-keep-in-pytest",
     "tests/test_profit_factor_consumer_projection.py": "general-unit-keep-in-pytest",
     "tests/test_profit_factor_semantics.py": "general-unit-keep-in-pytest",
-    "tests/test_project_progress_dashboard.py": "general-unit-keep-in-pytest",
     "tests/test_quanta_monthly_sales.py": "general-unit-keep-in-pytest",
     "tests/test_recommendation_daily_monthly_cohort_context.py": "service-oracle-recommendation",
     "tests/test_recommendation_monthly_revenue_cohort.py": "service-oracle-recommendation",

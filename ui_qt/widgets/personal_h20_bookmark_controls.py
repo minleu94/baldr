@@ -572,6 +572,7 @@ class PersonalH20BookmarkControls(QWidget):
 
         if self._closing:
             return "rejected"
+        self._restore_rejection_message = ""
         if (
             type(bookmark_id) is not str
             or not bookmark_id
@@ -582,7 +583,6 @@ class PersonalH20BookmarkControls(QWidget):
             self.diagnostic_text.setPlainText("personal_h20_bookmark_restore_identity_invalid")
             self._refresh_controls()
             return "rejected"
-        self._restore_rejection_message = ""
         if self._worker is not None:
             if self._operation == "list" or self._refresh_pending:
                 self._restore_selection_id = bookmark_id
@@ -599,6 +599,7 @@ class PersonalH20BookmarkControls(QWidget):
             self.status_label.setText("已排定精確收藏選取；列表讀取完成後會核對身份。")
             return "queued"
         if self._apply_exact_selection(bookmark_id):
+            self.status_label.setText("已恢復指定收藏選取，請核對原來源身份。")
             return "selected"
         self._restore_rejection_message = self._restore_rejection_status(bookmark_id)
         self.status_label.setText(self._restore_rejection_message)

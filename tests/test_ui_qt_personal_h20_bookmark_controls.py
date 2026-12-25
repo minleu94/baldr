@@ -838,6 +838,8 @@ def test_restore_selection_rejects_missing_target_without_fallback(
         assert widget.bookmarks.currentRow() == -1
         assert "沒有改選其他列" in widget.status_label.text()
         assert widget.restore_selection(fixture["bookmark"].bookmark_id) == "selected"
+        assert "已恢復指定收藏選取" in widget.status_label.text()
+        assert "沒有改選其他列" not in widget.status_label.text()
         selected = widget._current_entry()
         assert selected is not None and selected.bookmark_id == fixture["bookmark"].bookmark_id
     finally:

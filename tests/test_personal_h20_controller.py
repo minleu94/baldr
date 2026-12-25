@@ -127,3 +127,89 @@ def test_personal_h20_controller_rejects_mismatched_bookmark_origin(tmp_path: Pa
         )
         is None
     )
+
+
+def test_personal_h20_controller_handle_bookmark_context_rejects_mismatched_origin(
+    tmp_path: Path,
+) -> None:
+    from ui_qt.personal_h20_controller import PersonalH20Controller, PersonalH20HostPort
+
+    ctrl = PersonalH20Controller()
+    recorded: list[tuple[object, object, bool]] = []
+    workspace = SimpleNamespace(
+        report_view=SimpleNamespace(
+            _closing=False,
+            clear_personal_h20_price_chart=lambda: None,
+            personal_h20_label=SimpleNamespace(setText=lambda _t: None),
+        ),
+        clear_personal_h20_saved_summary=lambda: None,
+        set_personal_h20_saved_evidence=lambda ev, *, context, retry_allowed=True: recorded.append(
+            (ev, context, retry_allowed)
+        ),
+    )
+    host = PersonalH20HostPort(
+        get_workspace=lambda: workspace,
+        get_research_widget=lambda: None,
+        get_watchlist_service=lambda: None,
+        get_watchlist_view=lambda: None,
+        get_report_service=lambda: None,
+        get_parent_widget=lambda: None,
+        is_shutdown_requested=lambda: False,
+        get_configuration=lambda: (tmp_path, tmp_path / "cfg.json"),
+        get_sqlite_read_root=lambda: None,
+        show_status=lambda _m: None,
+        open_stock_research_context=lambda _c: None,
+        ensure_loading_visible=lambda: None,
+        get_refresh_button=lambda: None,
+        get_loading_label=lambda: None,
+        get_cancel_read_button=lambda: None,
+        get_loading_timer=lambda: None,
+        get_read_started_at=lambda: 0.0,
+        set_read_started_at=lambda _v: None,
+        get_read_phase=lambda: "",
+        set_read_phase=lambda _v: None,
+        dialog_cls=lambda *a, **k: None,
+    )
+    ctx = ResearchStockContextDTO(stock_code="2382", source_kind="personal_h20_research_bookmark")
+    ctrl.handle_bookmark_context(host, ctx)
+
+    assert len(recorded) == 1
+    ev, saved_ctx, retry_allowed = recorded[0]
+    assert saved_ctx == ctx
+    assert retry_allowed is False
+    assert getattr(ev, "status", None) == "unavailable"
+    assert getattr(ev, "reason", None) == "personal_h20_bookmark_origin_identity_mismatch"
+
+
+def test_mainwindow_shutdown_dependencies_invokes_h20_cancel_all_workers() -> None:
+    from ui_qt.main import MainWindow
+    from ui_qt.personal_h20_controller import PersonalH20Controller
+
+    ctrl = PersonalH20Controller()
+    cancelled: list[str] = []
+
+    class _FakeWorker:
+        def __init__(self, name: str) -> None:
+            self._name = name
+
+        def isRunning(self) -> bool:
+            return True
+
+        def cancel(self, *, cooperative: bool = True, wait: bool = False) -> None:
+            assert cooperative is True
+            assert wait is False
+            cancelled.append(self._name)
+
+    ctrl.worker = _FakeWorker("product")
+    ctrl.cohort_worker = _FakeWorker("cohort")
+    ctrl.bookmark_worker = _FakeWorker("bookmark")
+    ctrl.return_worker = _FakeWorker("return")
+
+    stub_window = SimpleNamespace(
+        _h20_controller=ctrl,
+        _record_shutdown_message=lambda _m: None,
+    )
+    MainWindow._request_shutdown_dependencies(stub_window, send_cancel=True)
+
+    assert cancelled == ["product", "cohort", "bookmark", "return"]
+    assert ctrl.cancel_requested is True

@@ -24,7 +24,8 @@ def _save_and_find(app, window):
     rows = [row for row in service.get_stocks() if row.get("source") == "personal_h20_research_bookmark"]
     assert len(rows) == 1, widget.bookmark_status_label.text()
     bookmark_id = rows[0]["source_id"]
-    window.left_navigation.button_for_key("watchlist").click()
+    window.left_navigation.button_for_key("investment").click()
+    window.product_shell.activate_route("lists")
     controls = window.watchlist_view.personal_h20_bookmark_controls
     assert controls is not None
     controls.refresh_bookmarks()

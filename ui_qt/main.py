@@ -200,6 +200,21 @@ from ui_qt.widgets.adaptive_workspace_stack import AdaptiveWorkspaceStack
 from ui_qt.widgets.layout_helpers import bounded_initial_window_geometry, set_scroll_content_constraints
 from ui_qt.widgets.text_sanitizer import sanitize_button_texts
 from ui_qt.main_window_coordinator import PRODUCT_ROUTES, WORKSPACE_DEFINITIONS, PRIMARY_NAVIGATION, resolve_workspace_key
+from ui_qt.main_window_navigation_returns import (
+    NavigationReturnCoordinator,
+    NavigationReturnHostPort,
+    _BrokerOrigin as _BrokerOrigin,
+    _BrokerReportReturn as _BrokerReportReturn,
+    _HistoricalResearchReturn as _HistoricalResearchReturn,
+    _PortfolioTimelineOrigin as _PortfolioTimelineOrigin,
+    _StubBackedNavigationReturnCoordinator,
+)
+from ui_qt.main_window_services import (
+    assemble_main_window_services,
+    build_personal_portfolio_services,
+    resolve_personal_policy_config_path as _resolve_personal_policy_config_path,
+)
+from ui_qt.personal_h20_controller import PersonalH20Controller, PersonalH20HostPort
 from ui_qt.v2_shell import ProductShell
 from ui_qt.views.stock_lookup_landing import StockLookupLanding
 from ui_qt.views.realtime_market_view import InlineRealtimeQuoteWidget, RealtimeMarketView
@@ -278,110 +293,6 @@ def _drain_qt_deferred_deletes(
     # 一併排空新建立的 DeferredDelete。
     QCoreApplication.sendPostedEvents(None, QEvent.DeferredDelete)
     record_diagnostic("qt_deferred_delete_drain_finished")
-
-
-def _resolve_personal_policy_config_path(
-    explicit_path: str | Path | None,
-    *,
-    configured_path: str | Path | None = None,
-) -> Path | None:
-    """明示 caller 優先，其次共用 config，最後本機 AppConfigLocation。"""
-
-    if explicit_path is None:
-        explicit_path = configured_path
-    if explicit_path is not None:
-        requested_path = Path(explicit_path).expanduser()
-        if not requested_path.is_absolute():
-            raise ValueError("policy_config_path 必須是明示的絕對路徑")
-        return requested_path.resolve()
-    if QCoreApplication.instance() is None:
-        return None
-    location = QStandardPaths.writableLocation(
-        QStandardPaths.StandardLocation.AppConfigLocation
-    )
-    if not location:
-        return None
-    return (Path(location) / "personal_use_policy.json").resolve()
-
-
-@dataclass(frozen=True)
-class _HistoricalResearchReturn:
-    token: HistoricalResearchViewToken
-    origin_route: str
-    timeline_entry: ResearchTimelineEntry | None
-    latest_context: ResearchStockContextDTO
-
-
-@dataclass(frozen=True)
-class _BrokerOrigin:
-    route: str
-    workspace_key: str
-    market_page: Any = None
-    theme_selection: ThemeMemberNavigation | None = None
-    strength_selection: Any = None
-    realtime_selection: Any = None
-    research_context: Any = None
-    research_page: Any = None
-    research_tab: Any = None
-    research_origin: str | None = None
-    research_detail_tab: str | None = None
-    research_section_index: int | None = None
-    portfolio_state: dict[str, Any] | None = None
-    historical_return: Any = None
-    timeline_pending: Any = None
-    timeline_detail: Any = None
-    scroll_position: int | None = None
-
-    def return_label(self, code: str) -> str:
-        if self.theme_selection is not None:
-            selection = self.theme_selection
-            return f"題材「{selection.theme_key[1]}」 · {selection.origin_stock_code} · {selection.source_data_date}"
-        if self.workspace_key == "stock_research":
-            label = "個股研究"
-        elif self.workspace_key == "portfolio":
-            acct = (
-                self.portfolio_state.get("account_kind")
-                if isinstance(self.portfolio_state, Mapping)
-                else None
-            )
-            label = {
-                "manual": "手動登錄帳",
-                "user_declared": "聲明持倉",
-                "paper": "Paper 模擬帳",
-            }.get(str(acct or ""), "持倉")
-        elif self.strength_selection is not None:
-            label = "強弱勢排行"
-        else:
-            label = next((r.label for r in PRODUCT_ROUTES if r.route_id == self.route), "來源")
-        return f"{label} · {code}"
-
-
-@dataclass(frozen=True)
-class _PortfolioTimelineOrigin:
-    route: str
-    stock_code: str
-    portfolio_state: dict[str, Any]
-
-    def return_label(self) -> str:
-        acct = self.portfolio_state.get("account_kind")
-        label = {
-            "manual": "手動登錄帳",
-            "user_declared": "聲明持倉",
-            "paper": "Paper 模擬帳",
-        }.get(str(acct or ""), "持倉")
-        return f"{label} · {self.stock_code}"
-
-
-@dataclass(frozen=True)
-class _BrokerReportReturn:
-    stock_code: str
-    data_date: str
-    period: object
-    scope: object
-    requested_date: object
-    snapshot: object
-    selection: object
-    scroll_position: int
 
 
 class MainWindow(QMainWindow):
@@ -555,350 +466,220 @@ class MainWindow(QMainWindow):
         worker.native_thread_finished.connect(worker.deleteLater)
         worker.start()
 
+    def _h20(self) -> PersonalH20Controller:
+        ctrl = self.__dict__.get("_h20_controller")
+        if ctrl is None:
+            ctrl = PersonalH20Controller()
+            self._h20_controller = ctrl
+        return ctrl
+
+    def _h20_host_port(self) -> PersonalH20HostPort:
+        return PersonalH20HostPort(
+            get_workspace=lambda: getattr(self, "stock_research_workspace", None),
+            get_research_widget=lambda: getattr(self, "personal_h20_research_widget", None),
+            get_watchlist_service=lambda: getattr(self, "watchlist_service", None),
+            get_watchlist_view=lambda: getattr(self, "watchlist_view", None),
+            get_report_service=lambda: getattr(self, "stock_research_report_service", None),
+            get_parent_widget=lambda: self,
+            is_shutdown_requested=lambda: bool(getattr(self, "_shutdown_close_requested", False)),
+            get_configuration=self._personal_h20_configuration,
+            get_sqlite_read_root=self._personal_h20_sqlite_read_root,
+            show_status=lambda message: self.statusBar().showMessage(message),
+            open_stock_research_context=self._open_stock_research_context,
+            ensure_loading_visible=self._ensure_personal_h20_loading_visible,
+            get_refresh_button=lambda: getattr(self, "_personal_h20_refresh_button", None),
+            get_loading_label=lambda: getattr(self, "_personal_h20_loading_label", None),
+            get_cancel_read_button=lambda: getattr(self, "_personal_h20_cancel_read_button", None),
+            get_loading_timer=lambda: getattr(self, "_personal_h20_loading_timer", None),
+            get_read_started_at=lambda: float(getattr(self, "_personal_h20_read_started_at", 0.0)),
+            set_read_started_at=lambda value: setattr(self, "_personal_h20_read_started_at", value),
+            get_read_phase=lambda: str(getattr(self, "_personal_h20_read_phase", "準備原保存名單")),
+            set_read_phase=lambda value: setattr(self, "_personal_h20_read_phase", value),
+            dialog_cls=StockResearchReportDialog,
+        )
+
+    @property
+    def _personal_h20_generation(self) -> int:
+        return self._h20().generation
+
+    @_personal_h20_generation.setter
+    def _personal_h20_generation(self, value: int) -> None:
+        self._h20().generation = int(value)
+
+    @property
+    def _personal_h20_cohort_generation(self) -> int:
+        return self._h20().cohort_generation
+
+    @_personal_h20_cohort_generation.setter
+    def _personal_h20_cohort_generation(self, value: int) -> None:
+        self._h20().cohort_generation = int(value)
+
+    @property
+    def _personal_h20_cancel_requested(self) -> bool:
+        return self._h20().cancel_requested
+
+    @_personal_h20_cancel_requested.setter
+    def _personal_h20_cancel_requested(self, value: bool) -> None:
+        self._h20().cancel_requested = bool(value)
+
+    @property
+    def _personal_h20_worker(self) -> Any:
+        return self._h20().worker
+
+    @_personal_h20_worker.setter
+    def _personal_h20_worker(self, value: Any) -> None:
+        self._h20().worker = value
+
+    @property
+    def _personal_h20_cohort_worker(self) -> Any:
+        return self._h20().cohort_worker
+
+    @_personal_h20_cohort_worker.setter
+    def _personal_h20_cohort_worker(self, value: Any) -> None:
+        self._h20().cohort_worker = value
+
+    @property
+    def _personal_h20_bookmark_worker(self) -> Any:
+        return self._h20().bookmark_worker
+
+    @_personal_h20_bookmark_worker.setter
+    def _personal_h20_bookmark_worker(self, value: Any) -> None:
+        self._h20().bookmark_worker = value
+
+    @property
+    def _personal_h20_return_worker(self) -> Any:
+        return self._h20().return_worker
+
+    @_personal_h20_return_worker.setter
+    def _personal_h20_return_worker(self, value: Any) -> None:
+        self._h20().return_worker = value
+
+    @property
+    def _personal_h20_saved_context(self) -> Any:
+        return self._h20().saved_context
+
+    @_personal_h20_saved_context.setter
+    def _personal_h20_saved_context(self, value: Any) -> None:
+        self._h20().saved_context = value
+
+    @property
+    def _personal_h20_saved_reference(self) -> Any:
+        return self._h20().saved_reference
+
+    @_personal_h20_saved_reference.setter
+    def _personal_h20_saved_reference(self, value: Any) -> None:
+        self._h20().saved_reference = value
+
+    @property
+    def _personal_h20_saved_evidence(self) -> Any:
+        return self._h20().saved_evidence
+
+    @_personal_h20_saved_evidence.setter
+    def _personal_h20_saved_evidence(self, value: Any) -> None:
+        self._h20().saved_evidence = value
+
+    @property
+    def _personal_h20_bookmark_origin(self) -> tuple[Any, ...] | None:
+        return self._h20().bookmark_origin
+
+    @_personal_h20_bookmark_origin.setter
+    def _personal_h20_bookmark_origin(self, value: tuple[Any, ...] | None) -> None:
+        self._h20().bookmark_origin = value
+
+    @property
+    def _personal_h20_bookmark_evidence(self) -> Any:
+        return self._h20().bookmark_evidence
+
+    @_personal_h20_bookmark_evidence.setter
+    def _personal_h20_bookmark_evidence(self, value: Any) -> None:
+        self._h20().bookmark_evidence = value
+
+    @property
+    def _personal_h20_cohort_reference(self) -> Any:
+        return self._h20().cohort_reference
+
+    @_personal_h20_cohort_reference.setter
+    def _personal_h20_cohort_reference(self, value: Any) -> None:
+        self._h20().cohort_reference = value
+
+    @property
+    def _personal_h20_cohort_view(self) -> Any:
+        return self._h20().cohort_view
+
+    @_personal_h20_cohort_view.setter
+    def _personal_h20_cohort_view(self, value: Any) -> None:
+        self._h20().cohort_view = value
+
+    @property
+    def _personal_h20_origin_view(self) -> Any:
+        return self._h20().origin_view
+
+    @_personal_h20_origin_view.setter
+    def _personal_h20_origin_view(self, value: Any) -> None:
+        self._h20().origin_view = value
+
+    @property
+    def _personal_h20_research_origin(self) -> Any:
+        return self._h20().research_origin
+
+    @_personal_h20_research_origin.setter
+    def _personal_h20_research_origin(self, value: Any) -> None:
+        self._h20().research_origin = value
+
+    @property
+    def _personal_h20_current_research_dialogs(self) -> dict[tuple[str, ...], StockResearchReportDialog]:
+        return self._h20().current_research_dialogs
+
+    @_personal_h20_current_research_dialogs.setter
+    def _personal_h20_current_research_dialogs(
+        self, value: dict[tuple[str, ...], StockResearchReportDialog]
+    ) -> None:
+        self._h20().current_research_dialogs = value
+
     def _clear_personal_h20_product(self, _context: object = None) -> None:
-        self._personal_h20_generation = getattr(self, "_personal_h20_generation", 0) + 1
-        worker = getattr(self, "_personal_h20_worker", None)
-        if worker is not None:
-            try:
-                if worker.isRunning():
-                    worker.cancel(wait=False)
-            except RuntimeError:
-                pass
-        self._personal_h20_saved_context = None
-        self._personal_h20_saved_reference = None
-        self._personal_h20_saved_evidence = None
-        self._personal_h20_bookmark_evidence = None
-        workspace = getattr(self, "stock_research_workspace", None)
-        if workspace is not None:
-            clear_chart = getattr(workspace.report_view, "clear_personal_h20_price_chart", None)
-            if callable(clear_chart):
-                clear_chart()
-            workspace.report_view.personal_h20_label.setText("個人 H20 模型：等待此股受驗預測")
-            workspace.clear_personal_h20_saved_summary()
+        self._h20().clear_product(getattr(self, "stock_research_workspace", None))
 
     def _open_personal_h20_bookmark_state(self, value: object) -> None:
         """只沿收藏控制項已核的原版本開啟歷史研究。"""
-        from app_module.recommendation.personal_h20_research_bookmark import PersonalH20ResearchBookmarkState
-        from app_module.recommendation.personal_h20_bookmark_product_evidence import project_personal_h20_bookmark_product_evidence
-
-        if not isinstance(value, PersonalH20ResearchBookmarkState) or getattr(self, "_shutdown_close_requested", False):
-            return
-        try:
-            project_personal_h20_bookmark_product_evidence(value)
-            market_root, config_path = self._personal_h20_configuration()
-        except (OSError, TypeError, ValueError) as exc:
-            self.statusBar().showMessage("原 H20 收藏無法核驗：" + str(exc)[:300])
-            return
-        bookmark, row = value.bookmark, value.selected_row
-        context = ResearchStockContextDTO(
-            stock_code=row.symbol, decision_date=bookmark.decision_date,
-            data_date=row.source_date or "", result_id="", identity_status="personal_research_only",
-            source_snapshot_id=bookmark.cycle_id, source_snapshot_hash=bookmark.manifest_sha256,
-            profile_id=bookmark.source_candidate_id, source_id=bookmark.bookmark_id,
-            source_version=bookmark.source_contract_hash, source_kind="personal_h20_research_bookmark",
-            source_label="原版本個人 H20 研究收藏；效果與自然結果尚待核驗", source_workspace="watchlist",
+        self._h20().open_bookmark_state(
+            value,
+            shutdown_requested=bool(getattr(self, "_shutdown_close_requested", False)),
+            get_configuration=self._personal_h20_configuration,
+            on_open_context=self._open_stock_research_context,
+            on_status_message=self.statusBar().showMessage,
         )
-        self._personal_h20_bookmark_origin = (context, value, market_root, config_path)
-        self._open_stock_research_context(context)
 
     def _personal_h20_bookmark_origin_for_context(self, context: object) -> tuple[Any, ...] | None:
-        from app_module.recommendation.personal_h20_research_bookmark import PersonalH20ResearchBookmarkState
-
-        origin = getattr(self, "_personal_h20_bookmark_origin", None)
-        if (getattr(context, "source_kind", None) != "personal_h20_research_bookmark"
-                or not isinstance(origin, tuple) or len(origin) != 4 or origin[0] != context
-                or not isinstance(origin[1], PersonalH20ResearchBookmarkState)):
-            return None
-        bookmark = origin[1].bookmark
-        try:
-            configured = self._personal_h20_configuration() == (origin[2], origin[3])
-        except (OSError, TypeError, ValueError):
-            configured = False
-        if (not configured or getattr(context, "source_workspace", None) != "watchlist"
-                or getattr(context, "stock_code", None) != bookmark.stock_code
-                or getattr(context, "source_id", None) != bookmark.bookmark_id
-                or getattr(context, "source_snapshot_hash", None) != bookmark.manifest_sha256
-                or getattr(context, "source_snapshot_id", None) != bookmark.cycle_id
-                or getattr(context, "source_version", None) != bookmark.source_contract_hash
-                or getattr(context, "profile_id", None) != bookmark.source_candidate_id
-                or getattr(context, "decision_date", None) != bookmark.decision_date):
-            return None
-        return origin
+        return self._h20().bookmark_origin_for_context(
+            context,
+            get_configuration=self._personal_h20_configuration,
+        )
 
     def _handle_personal_h20_bookmark_context(self, context: object, *, force: bool = False) -> None:
         """收藏摘要與報告獨立；重驗只讀原 bookmark，不碰 current reference。"""
-        from app_module.recommendation.personal_h20_research_bookmark import PersonalH20ResearchBookmarkState
-        from app_module.recommendation.personal_h20_bookmark_product_evidence import project_personal_h20_bookmark_product_evidence
-        from app_module.recommendation.personal_h20_product_evidence import PersonalH20ProductEvidence
-        from app_module.recommendation.personal_h20_price_chart import (
-            PersonalH20BookmarkVerifiedViewV1,
-            personal_h20_bookmark_identity_sha256,
-            project_personal_h20_bookmark_price_chart,
-        )
-        from scripts.scheduled.personal_h20_bookmark_read_session import (
-            read_personal_h20_research_bookmark_view_with_session,
-        )
-        from ui_qt.workers.task_worker import TaskWorker
-
-        workspace = getattr(self, "stock_research_workspace", None)
-        if workspace is None:
-            return
-        origin = self._personal_h20_bookmark_origin_for_context(context)
-        if origin is None:
-            self._clear_personal_h20_product()
-            workspace.set_personal_h20_saved_evidence(PersonalH20ProductEvidence(
-                stock_code=str(getattr(context, "stock_code", "") or "unknown"), status="unavailable",
-                reason="personal_h20_bookmark_origin_identity_mismatch"), context=context, retry_allowed=False)
-            return
-        if getattr(self, "_shutdown_close_requested", False) or workspace.report_view._closing:
-            return
-        _context, state, market_root, config_path = origin
-        bookmark = state.bookmark
-        sqlite_read_root = self._personal_h20_sqlite_read_root()
-        self._clear_personal_h20_product()
-        generation = self._personal_h20_generation
-
-        def current() -> bool:
-            latest_origin = self._personal_h20_bookmark_origin_for_context(context)
-            return (generation == self._personal_h20_generation
-                and not getattr(self, "_shutdown_close_requested", False)
-                and not workspace.report_view._closing and workspace.report_view.context == context
-                and self._personal_h20_sqlite_read_root() == sqlite_read_root
-                and latest_origin is not None and latest_origin[1].bookmark.to_dict() == bookmark.to_dict())
-
-        def publish(value: object) -> None:
-            if not current():
-                return
-            view = workspace.report_view
-            chart_projection = None
-            chart_reason_code: str | None = None
-            if type(value) is PersonalH20BookmarkVerifiedViewV1:
-                checked_state = value.state
-                try:
-                    if type(checked_state) is not PersonalH20ResearchBookmarkState:
-                        raise ValueError("personal_h20_bookmark_recheck_state_invalid")
-                    if checked_state.bookmark.to_dict() != bookmark.to_dict():
-                        raise ValueError("personal_h20_bookmark_recheck_identity_mismatch")
-                    evidence = project_personal_h20_bookmark_product_evidence(checked_state)
-                except (TypeError, ValueError) as exc:
-                    evidence = PersonalH20ProductEvidence(bookmark.stock_code, "unavailable", str(exc))
-                else:
-                    self._personal_h20_bookmark_origin = (context, checked_state, market_root, config_path)
-                    try:
-                        chart_projection = project_personal_h20_bookmark_price_chart(
-                            checked_state,
-                            value.price_chart,
-                            stock_code=bookmark.stock_code,
-                        )
-                    except (TypeError, ValueError):
-                        # 圖表旁路失敗不得改變已核收藏 evidence。
-                        chart_projection = None
-                        chart_reason_code = value.price_chart_reason_code or "chart_observer_failed"
-                    else:
-                        chart_reason_code = value.price_chart_reason_code
-            elif isinstance(value, PersonalH20ResearchBookmarkState):
-                try:
-                    if value.bookmark.to_dict() != bookmark.to_dict():
-                        raise ValueError("personal_h20_bookmark_recheck_identity_mismatch")
-                    evidence = project_personal_h20_bookmark_product_evidence(value)
-                except (TypeError, ValueError) as exc:
-                    evidence = PersonalH20ProductEvidence(bookmark.stock_code, "unavailable", str(exc))
-                else:
-                    self._personal_h20_bookmark_origin = (context, value, market_root, config_path)
-            elif isinstance(value, PersonalH20ProductEvidence) and value.stock_code == bookmark.stock_code:
-                evidence = value
-            else:
-                evidence = PersonalH20ProductEvidence(bookmark.stock_code, "unavailable", "personal_h20_bookmark_reader_invalid_state")
-            self._personal_h20_bookmark_evidence = evidence
-            workspace.set_personal_h20_saved_evidence(evidence, context=context)
-            if (view._loaded_report is not None
-                    and view._loaded_report.stock_code == bookmark.stock_code
-                    and view._loaded_request_context == context
-                    and view.context == context):
-                view.set_personal_h20_evidence(evidence)
-            if type(value) is PersonalH20BookmarkVerifiedViewV1:
-                view.set_personal_h20_price_chart(
-                    chart_projection,
-                    context=context,
-                    expected_capture_sha256=bookmark.selected_row.capture_sha256,
-                    expected_origin_identity_sha256=personal_h20_bookmark_identity_sha256(bookmark),
-                    reason_code=chart_reason_code,
-                )
-            if evidence.status == "available":
-                workspace.personal_h20_saved_summary.setText(
-                    workspace.personal_h20_saved_summary.text() + "\n原保存研究收藏：" + evidence.reason)
-
-        if not force:
-            publish(state)
-            return
-        workspace.show_personal_h20_saved_loading(context, feature_date=state.selected_row.feature_as_of_date or "")
-        workspace.set_personal_h20_saved_busy(True)
-        worker = TaskWorker(read_personal_h20_research_bookmark_view_with_session, bookmark,
-            config_path=config_path, market_root=market_root,
-            sqlite_read_root=sqlite_read_root,
-            progress_callback=lambda message: worker.progress.emit(message, 0))
-        self._personal_h20_worker = worker
-        worker.progress.connect(lambda message, _percent: workspace.personal_h20_saved_summary.setText(
-            "正在重驗原收藏：" + message) if current() else None)
-        worker.finished.connect(publish)
-        worker.error.connect(lambda message: publish(PersonalH20ProductEvidence(
-            bookmark.stock_code, "unavailable", str(message).splitlines()[0][:300] or "personal_h20_bookmark_recheck_failed")))
-        def cleanup() -> None:
-            if getattr(self, "_personal_h20_worker", None) is worker:
-                self._personal_h20_worker = None
-                workspace.set_personal_h20_saved_busy(False)
-        worker.native_thread_finished.connect(cleanup)
-        worker.native_thread_finished.connect(worker.deleteLater)
-        worker.start()
+        self._h20().handle_bookmark_context(self._h20_host_port(), context, force=force)
 
     def _personal_h20_saved_origin_for_context(self, context: object) -> tuple[object, object] | None:
         """只接受目前已核驗母體中精確選取的保存 H20 列。"""
-
-        from app_module.recommendation.personal_h20_product_evidence import (
-            PersonalH20ProductReference,
+        return self._h20().saved_origin_for_context(
+            context,
+            get_configuration=self._personal_h20_configuration,
         )
-        from app_module.recommendation.personal_h20_research_cohort import (
-            PersonalH20ResearchSelection,
-        )
-
-        if getattr(context, "source_kind", None) != "personal_h20_saved_cohort":
-            return None
-        origin = getattr(self, "_personal_h20_research_origin", None)
-        if not isinstance(origin, tuple) or len(origin) != 3 or origin[0] != context:
-            return None
-        _, selection, reference = origin
-        if (not isinstance(selection, PersonalH20ResearchSelection)
-                or not isinstance(reference, PersonalH20ProductReference)):
-            return None
-        try:
-            market_root, _config_path = self._personal_h20_configuration()
-            activation = reference.activation
-            pins_match = (
-                context.source_workspace == "recommendation"
-                and context.identity_status == "personal_research_only"
-                and context.stock_code == selection.symbol
-                and context.source_id == selection.prediction_id
-                and context.source_snapshot_id == selection.cycle_id == reference.cycle_id
-                and context.source_snapshot_hash == selection.manifest_sha256 == reference.manifest_sha256
-                and context.profile_id == selection.candidate_id == activation.candidate_id
-                and context.source_version == selection.contract_hash == activation.model_contract_hash
-                and context.decision_date == reference.decision_date
-                and bool(context.data_date)
-                and len(selection.capture_sha256) == 71
-                and selection.capture_sha256.startswith("sha256:")
-                and all(char in "0123456789abcdef" for char in selection.capture_sha256[7:])
-                and activation.enabled
-                and Path(activation.market_root) == market_root
-            )
-        except (AttributeError, OSError, TypeError, ValueError):
-            return None
-        return (selection, reference) if pins_match else None
 
     def _personal_h20_saved_feature_date(
         self, context: object, selection: object, reference: object
     ) -> str:
         """從同一份已核驗 cohort 回填預測特徵日，不猜測缺失日期。"""
-
-        from datetime import date
-
         cohort = getattr(getattr(self, "personal_h20_research_widget", None), "_cohort", None)
-        if cohort is None or (
-            cohort.manifest_sha256 != getattr(selection, "manifest_sha256", None)
-            or cohort.manifest_sha256 != getattr(reference, "manifest_sha256", None)
-            or cohort.candidate_id != getattr(selection, "candidate_id", None)
-            or cohort.contract_hash != getattr(selection, "contract_hash", None)
-            or cohort.cycle_id != getattr(selection, "cycle_id", None)
-            or cohort.decision_date != getattr(reference, "decision_date", None)
-        ):
-            return ""
-        for row in cohort.rows:
-            if row.symbol != getattr(selection, "symbol", None):
-                continue
-            feature_date = str(row.feature_as_of_date or "")
-            if (row.status != "available"
-                    or row.sample_id != getattr(selection, "sample_id", None)
-                    or row.prediction_id != getattr(selection, "prediction_id", None)
-                    or row.capture_sha256 != getattr(selection, "capture_sha256", None)
-                    or row.decision_date != getattr(context, "decision_date", None)
-                    or row.source_date != getattr(context, "data_date", None)
-                    or not feature_date):
-                return ""
-            try:
-                if date.fromisoformat(feature_date) >= date.fromisoformat(str(context.decision_date)):
-                    return ""
-            except (TypeError, ValueError):
-                return ""
-            return feature_date
-        return ""
+        return self._h20().saved_feature_date(context, selection, reference, cohort=cohort)
 
     def _handle_personal_h20_context_changed(self, context: object, *, force: bool = False) -> None:
         """對精確保存 H20 下鑽獨立讀取；報告分域成功與否不影響此路徑。"""
-        if getattr(context, "source_kind", None) == "personal_h20_research_bookmark":
-            self._handle_personal_h20_bookmark_context(context, force=force)
-            return
-
-        workspace = getattr(self, "stock_research_workspace", None)
-        if workspace is None or getattr(context, "source_kind", None) != "personal_h20_saved_cohort":
-            self._clear_personal_h20_product()
-            return
-        if (getattr(self, "_shutdown_close_requested", False)
-                or workspace.report_view._closing):
-            self._clear_personal_h20_product()
-            return
-        origin = self._personal_h20_saved_origin_for_context(context)
-        if origin is None:
-            self._clear_personal_h20_product()
-            from app_module.recommendation.personal_h20_product_evidence import (
-                PersonalH20ProductEvidence,
-            )
-
-            workspace.set_personal_h20_saved_evidence(PersonalH20ProductEvidence(
-                stock_code=str(getattr(context, "stock_code", "") or "unknown"),
-                status="unavailable",
-                reason="saved_h20_selection_reference_pin_mismatch",
-            ), context=context, retry_allowed=False)
-            return
-        selection, reference = origin
-        worker = getattr(self, "_personal_h20_worker", None)
-        same_read = (
-            getattr(self, "_personal_h20_saved_context", None) == context
-            and getattr(self, "_personal_h20_saved_reference", None) == reference
-            and (getattr(self, "_personal_h20_saved_evidence", None) is not None
-                 or worker is not None and not worker.isFinished())
-        )
-        if same_read and not force:
-            return
-        self._clear_personal_h20_product()
-        self._personal_h20_saved_context = context
-        self._personal_h20_saved_reference = reference
-        workspace.show_personal_h20_saved_loading(
-            context,
-            feature_date=self._personal_h20_saved_feature_date(context, selection, reference),
-        )
-        market_root, config_path = self._personal_h20_configuration()
-        self._start_personal_h20_saved_product_read(
-            context, selection, reference, market_root=market_root, config_path=config_path
-        )
+        self._h20().handle_context_changed(self._h20_host_port(), context, force=force)
 
     def _recheck_personal_h20_saved_evidence(self) -> None:
         """由明確按鈕重驗目前保存來源，不重新選 latest。"""
-
-        workspace = getattr(self, "stock_research_workspace", None)
-        context = getattr(getattr(workspace, "report_view", None), "context", None)
-        if getattr(context, "source_kind", None) == "personal_h20_research_bookmark":
-            self._handle_personal_h20_bookmark_context(context, force=True)
-            return
-        if (workspace is None or context is None
-                or getattr(context, "source_kind", None) != "personal_h20_saved_cohort"
-                or self._personal_h20_saved_origin_for_context(context) is None):
-            return
-        origin = self._personal_h20_saved_origin_for_context(context)
-        if getattr(self, "_personal_h20_origin_view", None) is not None and origin is not None:
-            self._clear_personal_h20_product()
-            workspace.show_personal_h20_saved_loading(context)
-            self._refresh_personal_h20_cohort(origin[0], open_research=True)
-            return
-        self._handle_personal_h20_context_changed(context, force=True)
+        self._h20().recheck_saved_evidence(self._h20_host_port())
 
     def _start_personal_h20_saved_product_read(
         self,
@@ -909,246 +690,17 @@ class MainWindow(QMainWindow):
         market_root: Path,
         config_path: Path,
     ) -> None:
-        from app_module.recommendation.personal_h20_product_evidence import (
-            PersonalH20ProductEvidence,
+        self._h20().start_saved_product_read(
+            self._h20_host_port(),
+            context,
+            selection,
+            reference,
+            market_root=market_root,
+            config_path=config_path,
         )
-        from scripts.scheduled.personal_h20_daily_hook import (
-            read_personal_h20_product_for_stock_with_session,
-            project_personal_h20_verified_cohort_selection_with_chart_reference,
-        )
-        from app_module.recommendation.personal_h20_verified_cohort_view import (
-            PersonalH20VerifiedCohortView,
-        )
-        from app_module.recommendation.personal_h20_price_chart import (
-            PersonalH20SelectedProductProjectionV1,
-            personal_h20_reference_identity_sha256,
-        )
-        from ui_qt.workers.task_worker import TaskWorker
-
-        workspace = self.stock_research_workspace
-        view = workspace.report_view
-        generation = self._personal_h20_generation
-        stock_code = str(getattr(context, "stock_code", ""))
-        sqlite_read_root = self._personal_h20_sqlite_read_root()
-        cohort_view = getattr(self, "_personal_h20_origin_view", None)
-        use_verified_view = (
-            type(cohort_view) is PersonalH20VerifiedCohortView
-            and cohort_view is getattr(self, "_personal_h20_cohort_view", None)
-            and cohort_view.reference == reference
-            and sqlite_read_root is not None
-        )
-        def current() -> bool:
-            try:
-                configured = self._personal_h20_configuration() == (market_root, config_path)
-            except (OSError, TypeError, ValueError):
-                configured = False
-            return (
-                generation == self._personal_h20_generation
-                and not view._closing
-                and not getattr(self, "_shutdown_close_requested", False)
-                and view.context == context
-                and self._personal_h20_saved_origin_for_context(context) == (selection, reference)
-                and getattr(self, "_personal_h20_saved_context", None) == context
-                and getattr(self, "_personal_h20_saved_reference", None) == reference
-                and self._personal_h20_sqlite_read_root() == sqlite_read_root
-                and configured
-                and (not use_verified_view or (
-                    getattr(self, "_personal_h20_origin_view", None) is cohort_view
-                    and getattr(self, "_personal_h20_cohort_view", None) is cohort_view
-                ))
-            )
-
-        def checked_evidence(value: object) -> PersonalH20ProductEvidence:
-            if not isinstance(value, PersonalH20ProductEvidence):
-                return PersonalH20ProductEvidence(
-                    stock_code=stock_code,
-                    status="unavailable",
-                    reason="saved_h20_reader_returned_invalid_evidence",
-                )
-            if value.stock_code != stock_code:
-                return PersonalH20ProductEvidence(
-                    stock_code=stock_code,
-                    status="unavailable",
-                    reason="saved_h20_reader_stock_mismatch",
-                )
-            if value.status == "available" and (
-                value.candidate_id != getattr(selection, "candidate_id", None)
-                or value.sample_id != getattr(selection, "sample_id", None)
-                or value.prediction_id != getattr(selection, "prediction_id", None)
-                or value.decision_date != getattr(reference, "decision_date", None)
-                or value.decision_date != getattr(context, "decision_date", None)
-                or value.source_date != getattr(context, "data_date", None)
-                or getattr(selection, "symbol", None) != stock_code
-            ):
-                return PersonalH20ProductEvidence(
-                    stock_code=stock_code,
-                    status="unavailable",
-                    reason="saved_h20_evidence_does_not_match_selected_pins",
-                )
-            return value
-
-        def publish(value: object) -> None:
-            if not current():
-                return
-            price_chart_projection = None
-            if type(value) is PersonalH20SelectedProductProjectionV1:
-                price_chart_projection = value.price_chart
-                value = value.evidence
-            evidence = checked_evidence(value)
-            self._personal_h20_saved_evidence = evidence
-            workspace.set_personal_h20_saved_evidence(evidence, context=context)
-            view.set_personal_h20_evidence(evidence)
-            if use_verified_view:
-                chart_reason_code = (
-                    None if price_chart_projection is not None
-                    else getattr(getattr(cohort_view, "price_chart", None), "reason_code", None)
-                    or "chart_observer_failed"
-                )
-                workspace.report_view.set_personal_h20_price_chart(
-                    price_chart_projection,
-                    context=context,
-                    expected_capture_sha256=selection.capture_sha256,
-                    expected_origin_identity_sha256=personal_h20_reference_identity_sha256(reference),
-                    reason_code=chart_reason_code,
-                )
-            if use_verified_view and evidence.status == "available":
-                workspace.personal_h20_saved_summary.setText(
-                    workspace.personal_h20_saved_summary.text()
-                    + f"\n沿用完整名單核驗（UTC）：{cohort_view.completed_at_utc.isoformat()}；來源未持續監測。"
-                )
-            workspace.set_personal_h20_saved_busy(True)
-
-        if use_verified_view:
-            worker = TaskWorker(
-                project_personal_h20_verified_cohort_selection_with_chart_reference,
-                cohort_view, selection, config_path=config_path,
-                market_root=market_root, sqlite_read_root=sqlite_read_root,
-            )
-        else:
-            worker = TaskWorker(
-                read_personal_h20_product_for_stock_with_session,
-                config_path,
-                stock_code=stock_code,
-                market_root=market_root,
-                expected_reference=reference,
-                sqlite_read_root=sqlite_read_root,
-                require_sqlite_copy=True,
-                progress_callback=lambda message: worker.progress.emit(message, 0),
-            )
-        self._personal_h20_worker = worker
-        workspace.set_personal_h20_saved_busy(True)
-        worker.progress.connect(lambda message, _percent: workspace.personal_h20_saved_summary.setText(
-            "正在核驗所選保存來源：" + message) if current() else None)
-        worker.finished.connect(publish)
-        worker.error.connect(lambda message: publish(PersonalH20ProductEvidence(
-            stock_code=stock_code,
-            status="unavailable",
-            reason=str(message).splitlines()[0][:300] or "saved_h20_reader_failed",
-        )))
-        def cleanup() -> None:
-            if getattr(self, "_personal_h20_worker", None) is worker:
-                self._personal_h20_worker = None
-                workspace.set_personal_h20_saved_busy(False)
-
-        worker.native_thread_finished.connect(cleanup)
-        worker.native_thread_finished.connect(worker.deleteLater)
-        worker.start()
 
     def _load_personal_h20_product(self, report: object) -> None:
-        from app_module.stock_research_report_dtos import StockResearchReportDTO
-        from app_module.recommendation.personal_h20_product_evidence import (
-            PersonalH20ProductEvidence,
-        )
-        from ui_qt.workers.task_worker import TaskWorker
-        from scripts.scheduled.personal_h20_daily_hook import read_personal_h20_product_for_stock_with_session
-
-        workspace = getattr(self, "stock_research_workspace", None)
-        if workspace is None or not isinstance(report, StockResearchReportDTO):
-            self._clear_personal_h20_product()
-            return
-        view = workspace.report_view
-        context = view._loaded_request_context
-        if context is None or view._loaded_report is not report or context.stock_code != report.stock_code:
-            self._clear_personal_h20_product()
-            return
-        if context.source_kind == "personal_h20_research_bookmark":
-            evidence = getattr(self, "_personal_h20_bookmark_evidence", None)
-            if evidence is not None and self._personal_h20_bookmark_origin_for_context(context) is not None:
-                view.set_personal_h20_evidence(evidence)
-            return
-        if context.source_kind == "personal_h20_saved_cohort":
-            origin = self._personal_h20_saved_origin_for_context(context)
-            if origin is None:
-                self._handle_personal_h20_context_changed(context)
-                return
-            selection, reference = origin
-            if (getattr(self, "_personal_h20_saved_context", None) != context
-                    or getattr(self, "_personal_h20_saved_reference", None) != reference):
-                self._handle_personal_h20_context_changed(context)
-            evidence = getattr(self, "_personal_h20_saved_evidence", None)
-            if (evidence is not None
-                    and getattr(self, "_personal_h20_saved_context", None) == context
-                    and getattr(self, "_personal_h20_saved_reference", None) == reference
-                    and getattr(selection, "symbol", None) == report.stock_code):
-                view.set_personal_h20_evidence(evidence)
-            return
-        existing_worker = getattr(self, "_personal_h20_worker", None)
-        if existing_worker is not None and existing_worker.isRunning():
-            self.statusBar().showMessage("H20 保存來源仍在核驗或安全收尾，請稍候。")
-            return
-        self._clear_personal_h20_product()
-        generation = self._personal_h20_generation
-        market_root = Path(self.config.data_root)
-        sqlite_read_root = self._personal_h20_sqlite_read_root()
-        configured = os.environ.get("PERSONAL_H20_ACTIVATION_CONFIG")
-        config_path = Path(configured) if configured else market_root / "personal" / "recommendation_h20" / "activation.json"
-        expected_reference = None
-        if context.source_kind == "personal_h20_saved_cohort":
-            origin = getattr(self, "_personal_h20_research_origin", None)
-            if origin is None or origin[0] != context:
-                return
-            expected_reference = origin[2]
-        worker = TaskWorker(read_personal_h20_product_for_stock_with_session, config_path,
-            stock_code=report.stock_code, market_root=market_root,
-            expected_reference=expected_reference,
-            sqlite_read_root=sqlite_read_root, require_sqlite_copy=True,
-            progress_callback=lambda message: worker.progress.emit(message, 0))
-        self._personal_h20_worker = worker
-        button = getattr(view, "personal_h20_load_button", None)
-        if button is not None:
-            button.setEnabled(False)
-            view.personal_h20_label.setText("個人 H20 模型：正在背景核驗保存來源。")
-
-        def current() -> bool:
-            return (generation == self._personal_h20_generation and not view._closing
-                    and not getattr(self, "_shutdown_close_requested", False)
-                    and view._loaded_report is report and view._loaded_request_context == context
-                    and self._personal_h20_sqlite_read_root() == sqlite_read_root)
-
-        def apply(result: object) -> None:
-            if not current():
-                return
-            if isinstance(result, PersonalH20ProductEvidence):
-                view.set_personal_h20_evidence(result)
-
-        worker.finished.connect(apply)
-        worker.progress.connect(lambda message, _percent: self.statusBar().showMessage(
-            "正在核驗 H20 保存來源：" + message) if current() else None)
-        def failed(message: str) -> None:
-            if not current():
-                return
-            view.set_personal_h20_evidence(PersonalH20ProductEvidence(
-                stock_code=report.stock_code, status="unavailable", reason=str(message)))
-            self.statusBar().showMessage("此股 H20 保存來源讀取失敗；摘要已列原因，未使用其他日期預測。")
-        worker.error.connect(failed)
-        worker.native_thread_finished.connect(
-            lambda: button.setEnabled(True) if button is not None and current() else None
-        )
-        worker.native_thread_finished.connect(
-            lambda: setattr(self, "_personal_h20_worker", None)
-            if getattr(self, "_personal_h20_worker", None) is worker else None)
-        worker.native_thread_finished.connect(worker.deleteLater)
-        worker.start()
+        self._h20().load_product(self._h20_host_port(), report)
 
     def _personal_h20_configuration(self) -> tuple[Path, Path]:
         market_root = Path(self.config.data_root)
@@ -1274,484 +826,31 @@ class MainWindow(QMainWindow):
 
     def _save_personal_h20_research(self, selection: object) -> None:
         """先背景重驗原版本，再以不可取消的短 COW 寫入保存收藏。"""
-        from app_module.recommendation.personal_h20_product_evidence import PersonalH20ProductReference
-        from app_module.recommendation.personal_h20_research_bookmark import PersonalH20ResearchBookmark
-        from app_module.recommendation.personal_h20_research_cohort import PersonalH20ResearchSelection
-        from app_module.daily_market_research_bookmark import DailyMarketResearchBookmarkMutationResult
-        from scripts.scheduled.personal_h20_bookmark_prepare import prepare_personal_h20_research_bookmark
-        from ui_qt.workers.task_worker import TaskWorker
-
-        widget = getattr(self, "personal_h20_research_widget", None)
-        reference = getattr(self, "_personal_h20_cohort_reference", None)
-        previous = getattr(self, "_personal_h20_bookmark_worker", None)
-        if (widget is None or widget._closing or getattr(self, "_shutdown_close_requested", False)
-                or not widget.isEnabled() or not isinstance(selection, PersonalH20ResearchSelection)
-                or not widget._accepted(selection) or not isinstance(reference, PersonalH20ProductReference)
-                or (previous is not None and previous.isRunning())):
-            return
-        market_root, config_path = self._personal_h20_configuration()
-        sqlite_read_root = self._personal_h20_sqlite_read_root()
-        service = self.watchlist_service
-        if not callable(getattr(service, "add_research_bookmark", None)):
-            widget.bookmark_status_label.setText("個人觀察清單來源不可用；未保存收藏。")
-            return
-        widget.set_bookmark_busy(True)
-        widget.bookmark_status_label.setText("正在重新核驗原保存版本；尚未寫入收藏。")
-
-        def current() -> bool:
-            item = widget.table.currentItem()
-            try:
-                configured = self._personal_h20_configuration() == (market_root, config_path)
-            except (OSError, TypeError, ValueError):
-                configured = False
-            return (not widget._closing and not getattr(self, "_shutdown_close_requested", False)
-                and configured
-                and self._personal_h20_sqlite_read_root() == sqlite_read_root
-                and getattr(self, "_personal_h20_cohort_reference", None) == reference
-                and item is not None and item.data(Qt.ItemDataRole.UserRole) == selection
-                and bool(widget.table.selectedItems()) and widget._accepted(selection))
-
-        def cleanup(worker: Any) -> None:
-            if getattr(self, "_personal_h20_bookmark_worker", None) is worker:
-                self._personal_h20_bookmark_worker = None
-                if not widget._closing:
-                    widget.set_bookmark_busy(False)
-
-        def prepared(value: object) -> None:
-            if not current():
-                if not widget._closing and not getattr(self, "_shutdown_close_requested", False):
-                    widget.bookmark_status_label.setText("選取或來源已變動；未寫入收藏，請重新選取。")
-                return
-            if not isinstance(value, PersonalH20ResearchBookmark) or value.selected_row != selection:
-                widget.bookmark_status_label.setText("收藏準備結果無法核驗；未寫入。")
-                return
-            widget.bookmark_status_label.setText("原版本已核驗，正在保存收藏；寫入送出後會安全完成。")
-            mutation = TaskWorker(service.add_research_bookmark, value)
-            self._personal_h20_bookmark_worker = mutation
-
-            def saved(result: object) -> None:
-                if widget._closing or getattr(self, "_shutdown_close_requested", False):
-                    return
-                if (not isinstance(result, DailyMarketResearchBookmarkMutationResult)
-                        or result.bookmark_id != value.bookmark_id):
-                    widget.bookmark_status_label.setText("保存結果無法核驗；請重新整理觀察清單確認。")
-                    return
-                widget.bookmark_status_label.setText(
-                    f"{value.stock_code}：{result.message}。"
-                )
-                if result.status in {"added", "already_present"}:
-                    refresh = getattr(getattr(self, "watchlist_view", None), "_load_watchlist", None)
-                    if callable(refresh):
-                        refresh()
-
-            mutation.finished.connect(saved)
-            mutation.error.connect(lambda message: widget.bookmark_status_label.setText(
-                "保存失敗：" + str(message)[:300]) if not widget._closing
-                and not getattr(self, "_shutdown_close_requested", False) else None)
-            mutation.native_thread_finished.connect(lambda: cleanup(mutation))
-            mutation.native_thread_finished.connect(mutation.deleteLater)
-            mutation.start()
-
-        worker = TaskWorker(prepare_personal_h20_research_bookmark, config_path,
-            market_root=market_root, expected_reference=reference, selection=selection,
-            sort_descending=widget.sort_combo.currentIndex() == 0,
-            scroll_position=widget.table.verticalScrollBar().value(),
-            sqlite_read_root=sqlite_read_root, require_sqlite_copy=True,
-            progress_callback=lambda message: worker.progress.emit(message, 0))
-        self._personal_h20_bookmark_worker = worker
-        worker.progress.connect(lambda message, _percent: widget.bookmark_status_label.setText(
-            "正在核驗收藏來源：" + message) if current() else None)
-        worker.finished.connect(prepared)
-        worker.error.connect(lambda message: widget.bookmark_status_label.setText(
-            "未保存收藏：" + str(message)[:300]) if not widget._closing
-            and not getattr(self, "_shutdown_close_requested", False) else None)
-        worker.native_thread_finished.connect(lambda: cleanup(worker))
-        worker.native_thread_finished.connect(worker.deleteLater)
-        worker.start()
+        self._h20().save_research(self._h20_host_port(), selection)
 
     def _request_personal_h20_research(self, selection: object) -> None:
-        from app_module.recommendation.personal_h20_research_cohort import PersonalH20ResearchSelection
-        widget = getattr(self, "personal_h20_research_widget", None)
-        if (isinstance(selection, PersonalH20ResearchSelection) and widget is not None
-                and widget.isEnabled() and widget.restore_selection(selection)):
-            cohort = widget._cohort
-            reference = getattr(self, "_personal_h20_cohort_reference", None)
-            if (cohort is None or reference is None
-                    or getattr(self, "_shutdown_close_requested", False)):
-                return
-            row = next((item for item in cohort.rows if item.symbol == selection.symbol), None)
-            if row is None or row.status != "available":
-                return
-            # 同次完整核驗的 view 可供下鑽；reference 仍由背景 worker 重核。
-            context = ResearchStockContextDTO(stock_code=row.symbol, decision_date=row.decision_date,
-                data_date=row.source_date or "", result_id="", identity_status="personal_research_only",
-                source_snapshot_id=cohort.cycle_id, source_snapshot_hash=cohort.manifest_sha256,
-                profile_id=cohort.candidate_id, source_id=row.prediction_id,
-                source_version=cohort.contract_hash, source_kind="personal_h20_saved_cohort",
-                source_label="已保存個人 H20 毛報酬模型研究；效果未成熟",
-                source_workspace="recommendation")
-            self._personal_h20_research_origin = (context, selection, reference)
-            self._personal_h20_origin_view = getattr(self, "_personal_h20_cohort_view", None)
-            self._open_stock_research_context(context)
+        self._h20().request_research(self._h20_host_port(), selection)
 
     def _refresh_personal_h20_cohort(self, selection: object = None, *, open_research: bool = False) -> None:
-        from app_module.recommendation.personal_h20_research_cohort import (
-            PersonalH20ResearchCohort, PersonalH20ResearchSelection,
+        self._h20().refresh_cohort(
+            self._h20_host_port(),
+            selection=selection,
+            open_research=open_research,
         )
-        from app_module.recommendation.personal_h20_verified_cohort_view import (
-            PersonalH20VerifiedCohortView, assert_personal_h20_verified_cohort_view,
-        )
-        from scripts.scheduled.personal_h20_daily_hook import read_personal_h20_verified_cohort_view
-        from ui_qt.workers.task_worker import TaskWorker
-
-        widget = getattr(self, "personal_h20_research_widget", None)
-        if widget is None or widget._closing or getattr(self, "_shutdown_close_requested", False):
-            return
-        previous = getattr(self, "_personal_h20_cohort_worker", None)
-        if previous is not None:
-            # TaskWorker.finished/error 早於 native_thread_finished；保持單一讀取
-            # 到原背景執行緒真正結束，避免重複切頁或連點另開來源副本。
-            reveal_status = getattr(self, "_ensure_personal_h20_loading_visible", None)
-            if callable(reveal_status):
-                reveal_status()
-            return
-        widget.clear_error_summary_text()
-        loading_label = getattr(self, "_personal_h20_loading_label", None)
-        if loading_label is not None:
-            loading_label.show()
-        self._personal_h20_cohort_generation += 1
-        generation = self._personal_h20_cohort_generation
-        product_generation = getattr(self, "_personal_h20_generation", 0)
-        research_origin = getattr(self, "_personal_h20_research_origin", None)
-        report_view = getattr(getattr(self, "stock_research_workspace", None), "report_view", None)
-        research_context = getattr(report_view, "context", None)
-        expected_reference = None
-        if selection is not None:
-            origin = getattr(self, "_personal_h20_research_origin", None)
-            if (isinstance(origin, tuple) and len(origin) == 3 and origin[1] == selection):
-                expected_reference = origin[2]
-            else:
-                expected_reference = getattr(self, "_personal_h20_cohort_reference", None)
-        market_root, config_path = self._personal_h20_configuration()
-        sqlite_read_root = self._personal_h20_sqlite_read_root()
-        if sqlite_read_root is None:
-            widget.setEnabled(True)
-            refresh_button = getattr(self, "_personal_h20_refresh_button", None)
-            if refresh_button is not None:
-                refresh_button.setEnabled(True)
-            loading_timer = getattr(self, "_personal_h20_loading_timer", None)
-            if loading_timer is not None:
-                loading_timer.stop()
-                self._personal_h20_cancel_read_button.setEnabled(False)
-                self._personal_h20_loading_label.setText("尚未設定安全副本目錄；本次讀取未開始。")
-                self._personal_h20_loading_label.hide()
-            widget.summary_label.setText("尚未設定 H20 安全副本目錄；未開始讀取原來源。")
-            return
-        widget.setEnabled(False)
-        loading_label = getattr(self, "_personal_h20_loading_label", None)
-        if loading_label is not None:
-            loading_label.show()
-        self._personal_h20_cancel_requested = False
-        refresh_button = getattr(self, "_personal_h20_refresh_button", None)
-        if refresh_button is not None:
-            refresh_button.setEnabled(False)
-        self._personal_h20_read_started_at = time.monotonic()
-        self._personal_h20_read_phase = "準備原保存名單"
-        loading_timer = getattr(self, "_personal_h20_loading_timer", None)
-        if loading_timer is not None:
-            self._personal_h20_loading_label.setText("正在核驗原保存來源，已等待 0 秒；尚未完成。")
-            self._personal_h20_cancel_read_button.setEnabled(True)
-            self._personal_h20_cancel_read_button.show()
-            loading_timer.start()
-            reveal_status = getattr(self, "_ensure_personal_h20_loading_visible", None)
-            if callable(reveal_status):
-                reveal_status()
-        if selection is None:
-            widget.summary_label.setText("正在完整核驗保存名單；完成前保留上次核驗結果，暫時不可下鑽。")
-        else:
-            widget.summary_label.setText("正在核對所選保存名單版本；完成前保留原清單與選取…")
-        worker = TaskWorker(
-            read_personal_h20_verified_cohort_view, config_path, market_root=market_root,
-            sqlite_read_root=sqlite_read_root,
-            progress_callback=lambda message: worker.progress.emit(message, 0),
-        )
-        self._personal_h20_cohort_worker = worker
-        outcome_delivered = False
-        def current() -> bool:
-            return (generation == self._personal_h20_cohort_generation and not widget._closing
-                and not getattr(self, "_shutdown_close_requested", False)
-                and self._personal_h20_configuration() == (market_root, config_path)
-                and self._personal_h20_sqlite_read_root() == sqlite_read_root
-                and getattr(self, "_personal_h20_cohort_worker", None) is worker
-                and (not open_research or (
-                    getattr(self, "_personal_h20_generation", 0) == product_generation
-                    and getattr(self, "_personal_h20_research_origin", None) == research_origin
-                    and getattr(report_view, "context", None) == research_context
-                )))
-        def progress(message: str, _percentage: int) -> None:
-            if current():
-                self._personal_h20_read_phase = message
-                if loading_timer is not None:
-                    loading_timer.timeout.emit()
-        worker.progress.connect(progress)
-        def notify_recheck_failure(reason: str) -> None:
-            if not open_research or research_context is None or not current():
-                return
-            from app_module.recommendation.personal_h20_product_evidence import PersonalH20ProductEvidence
-            workspace = self.stock_research_workspace
-            evidence = PersonalH20ProductEvidence(
-                stock_code=str(getattr(research_context, "stock_code", "unknown")),
-                status="unavailable", reason=reason,
-            )
-            self._personal_h20_saved_context = research_context
-            self._personal_h20_saved_reference = expected_reference
-            self._personal_h20_saved_evidence = evidence
-            workspace.set_personal_h20_saved_evidence(evidence, context=research_context)
-            workspace.set_personal_h20_saved_busy(False)
-        def apply(result: object) -> None:
-            nonlocal outcome_delivered
-            if not current():
-                return
-            outcome_delivered = True
-            if loading_timer is not None:
-                loading_timer.stop()
-                self._personal_h20_cancel_read_button.setEnabled(False)
-                self._personal_h20_loading_label.setText("來源讀取已返回，正在核對名單與選取身份。")
-            if type(result) is not PersonalH20VerifiedCohortView:
-                widget.setEnabled(True)
-                widget.summary_label.setText("保存名單回傳格式無法核驗；原清單與選取已保留。")
-                notify_recheck_failure("saved_h20_full_recheck_invalid_view")
-                self.statusBar().showMessage("保存模型名單回傳格式無法核驗；未替換目前名單。")
-                return
-            try:
-                assert_personal_h20_verified_cohort_view(result)
-            except (TypeError, ValueError):
-                widget.setEnabled(True)
-                widget.summary_label.setText("保存名單完整核驗身份無效；未替換上次結果。")
-                notify_recheck_failure("saved_h20_full_recheck_invalid_identity")
-                return
-            reference, cohort = result.reference, result.cohort
-            if not isinstance(cohort, PersonalH20ResearchCohort):
-                widget.setEnabled(True)
-                widget.summary_label.setText("保存名單內容無法核驗；原清單與選取已保留。")
-                notify_recheck_failure("saved_h20_full_recheck_invalid_cohort")
-                self.statusBar().showMessage("保存模型名單內容無法核驗；未替換目前名單。")
-                return
-            if selection is not None and (
-                expected_reference is None or reference != expected_reference
-            ):
-                widget.setEnabled(True)
-                widget.summary_label.setText("原保存名單版本已變動；已保留原清單與選取，未開啟新版本。")
-                notify_recheck_failure("saved_h20_full_recheck_reference_changed")
-                self.statusBar().showMessage("原保存模型名單版本已變動；保留原清單與選取，未以新版本替代。")
-                return
-            self._personal_h20_cohort_reference = reference
-            self._personal_h20_cohort_view = result
-            widget.set_cohort(cohort)
-            total_count = len(cohort.rows)
-            available_count = sum(row.status == "available" for row in cohort.rows)
-            unknown_count = sum(row.status == "unknown" for row in cohort.rows)
-            widget.setEnabled(True)
-            if loading_timer is not None:
-                elapsed = int(time.monotonic() - self._personal_h20_read_started_at)
-                verification = (
-                    f"原保存名單已核驗：{total_count} 列；可研究 {available_count} 列、"
-                    f"未知 {unknown_count} 列，耗時 {elapsed} 秒。\n"
-                    f"核驗完成時間（UTC）：{result.completed_at_utc.isoformat()}；下鑽沿用此次核驗，來源未持續監測。"
-                )
-                self._personal_h20_loading_label.setText(verification)
-                self._personal_h20_loading_label.hide()
-                widget.scope_verification.setText(verification)
-                widget.scope_verification.show()
-                widget.summary_label.setToolTip(f"{widget.summary_label.toolTip()}\n{verification}")
-            if selection is None:
-                return
-            if not isinstance(selection, PersonalH20ResearchSelection) or not widget.restore_selection(selection):
-                notify_recheck_failure("saved_h20_full_recheck_selection_restore_failed")
-                self.statusBar().showMessage("原模型／母體／日期／預測 pins 已變動或缺件；無法精確返回或下鑽。")
-                return
-            if not open_research:
-                return
-            row = next(row for row in cohort.rows if row.symbol == selection.symbol)
-            context = ResearchStockContextDTO(stock_code=row.symbol, decision_date=row.decision_date,
-                data_date=row.source_date or "", result_id="", identity_status="personal_research_only",
-                source_snapshot_id=cohort.cycle_id, source_snapshot_hash=cohort.manifest_sha256,
-                profile_id=cohort.candidate_id, source_id=row.prediction_id,
-                source_version=cohort.contract_hash, source_kind="personal_h20_saved_cohort",
-                source_label="已保存個人 H20 毛報酬模型研究；效果未成熟",
-                source_workspace="recommendation")
-            self._personal_h20_research_origin = (context, selection, reference)
-            self._personal_h20_origin_view = result
-            self._open_stock_research_context(context)
-        def failed(message: str) -> None:
-            nonlocal outcome_delivered
-            if current():
-                outcome_delivered = True
-                if loading_timer is not None:
-                    loading_timer.stop()
-                    self._personal_h20_cancel_read_button.setEnabled(False)
-                    self._personal_h20_loading_label.setText(
-                        "原保存名單核驗失敗，背景工作正在安全收尾；完整原因見下方提示。"
-                    )
-                widget.setEnabled(True)
-                detail = str(message)
-                notify_recheck_failure(detail[:300])
-                if selection is None:
-                    summary_prefix = "本次完整核驗失敗；上次名單若存在只代表上次完成時的結果："
-                    widget.set_error_summary_text(summary_prefix + detail, summary_prefix)
-                    self.statusBar().showMessage("原保存模型名單無法核驗；不以其他日期或QA樣本代替。")
-                else:
-                    summary_prefix = "原保存名單重新核驗失敗；已保留原清單與選取："
-                    widget.set_error_summary_text(summary_prefix + detail, summary_prefix)
-                    self.statusBar().showMessage("原保存模型名單重新核驗失敗；保留原清單與選取。")
-        worker.finished.connect(apply)
-        worker.error.connect(failed)
-        def cleanup() -> None:
-            if getattr(self, "_personal_h20_cohort_worker", None) is worker:
-                if not outcome_delivered and not widget._closing:
-                    widget.setEnabled(True)
-                    if loading_timer is not None:
-                        loading_timer.stop()
-                        self._personal_h20_cancel_read_button.setEnabled(False)
-                        if getattr(self, "_personal_h20_cancel_requested", False):
-                            self._personal_h20_loading_label.setText(
-                                "名單讀取已取消；未套用本次未完成結果。"
-                            )
-                        else:
-                            self._personal_h20_loading_label.setText(
-                                "本次讀取已過期；未套用未完成結果。"
-                            )
-                refresh_button = getattr(self, "_personal_h20_refresh_button", None)
-                if refresh_button is not None and not widget._closing:
-                    refresh_button.setEnabled(True)
-                cancel_button = getattr(self, "_personal_h20_cancel_read_button", None)
-                if cancel_button is not None and not widget._closing:
-                    cancel_button.hide()
-                self._personal_h20_cancel_requested = False
-                self._personal_h20_cohort_worker = None
-        worker.native_thread_finished.connect(cleanup)
-        worker.native_thread_finished.connect(worker.deleteLater)
-        worker.start()
 
     def _configure_personal_portfolio_services(self) -> None:
         """Bind existing account contracts once; no ledger creation or identity guesses."""
-        from app_module.portfolio_service import PortfolioService
-        from app_module.personal_store_selection import resolve_personal_store_selection
-        from app_module.personal_store_routes import PersonalStoreDomain, PersonalStoreMode, StoreIdentity
-        from app_module.user_declared_holding_research import UserDeclaredHoldingResearchStore
-        from app_module.paper_portfolio_readiness_service import (
-            PaperPortfolioReadinessService, DEFAULT_PORTFOLIO_ID, DEFAULT_BENCHMARK_ID,
-        )
-        from app_module.paper_portfolio_weekly_evidence_service import PaperPortfolioWeeklyEvidenceService
-        from app_module.personal_paper_store_paths import PersonalPaperStorePaths
-        from app_module.position_health_exact_paper_scope import PositionHealthExactPaperScopeFactory
-        from app_module.position_health_saved_selection import SavedHealthSelectionStore
-        from app_module.position_health_transition_read_service import PositionHealthTransitionReadService
+        bundle = build_personal_portfolio_services(self.config, self.application_settings)
+        self._apply_personal_portfolio_bundle(bundle)
 
-        selection = resolve_personal_store_selection(self.config)
-        self.personal_store_selection = selection
-        from app_module.strategy_version_service import StrategyVersionService
-        from app_module.paper_checkpoint_ui_composition import PaperCheckpointAccountInputs
-
-        settings_paper_error = getattr(
-            self.application_settings, "paper_contract_artifacts_root_error", None
-        )
-        config_paper_error = getattr(
-            self.config, "paper_contract_artifacts_root_error", None
-        )
-        if (
-            settings_paper_error
-            and settings_paper_error.startswith("未提供 PAPER_CONTRACT_ARTIFACTS_ROOT")
-        ):
-            settings_paper_error = config_paper_error or settings_paper_error
-
-        # Main、回測版本服務與 Paper exact reader 共用同一個版本根。
-        self.strategy_version_service = StrategyVersionService(self.config)
-        (
-            self.paper_checkpoint_account_inputs,
-            self.paper_checkpoint_disabled_reason,
-        ) = PaperCheckpointAccountInputs.from_selection(
-            selection,
-            contract_artifacts_root=getattr(
-                self.config, "paper_contract_artifacts_root", None
-            ),
-            disabled_reason=settings_paper_error or config_paper_error,
-        )
-        self.paper_checkpoint_account_service = (
-            self.paper_checkpoint_account_inputs.build_account_service(
-                self.strategy_version_service
-            )
-            if self.paper_checkpoint_account_inputs is not None
-            else None
-        )
-        self._personal_portfolio_view_kwargs: dict[str, Any] = {}
-        paper = selection.route(PersonalStoreDomain.PAPER, StoreIdentity(DEFAULT_PORTFOLIO_ID))
-        paper_paths = PersonalPaperStorePaths.from_route(
-            paper, portfolio_id=DEFAULT_PORTFOLIO_ID
-        )
-        output_root = Path(self.config.output_root).expanduser().absolute()
-        health_reader = PositionHealthTransitionReadService(
-            output_root / "position_health_transition"
-        )
-        exact_scope_factory = PositionHealthExactPaperScopeFactory(
-            reader=health_reader,
-            route=paper,
-            personal_paths=selection.paths,
-            state_db_path=paper_paths.state_db,
-            status_path=paper_paths.status,
-            ledger_db_path=paper_paths.cost_ledger_db,
-            coverage_status_path=paper_paths.status,
-        )
-        selection_store = SavedHealthSelectionStore(
-            output_root / "portfolio" / "saved_position_health_selection.json",
-            allowed_root=output_root,
-        )
-        self._personal_portfolio_view_kwargs = {
-            "position_health_read_service": health_reader,
-            "position_health_exact_scope_factory": exact_scope_factory,
-            "saved_health_selection_store": selection_store,
-        }
-        # 情境封存沿既有中央私人路由；建構 reader 不建立資料庫或回退別帳。
-        from app_module.portfolio_research_scenario_repository import PortfolioResearchScenarioRepository
-        from app_module.portfolio_research_scenario_workspace import PortfolioResearchScenarioWorkspace
-        from app_module.portfolio_research_initial_source import PortfolioResearchInitialSourceProvider
-
-        scenario_workspace = None
-        scenario_disabled = "配置研究需明示 PERSONAL 或 LEGACY_READ_ONLY 私人 store；未自動建立或搬移來源。"
-        if selection.mode in (PersonalStoreMode.PERSONAL, PersonalStoreMode.LEGACY_READ_ONLY):
-            scenario_workspace = PortfolioResearchScenarioWorkspace(
-                PortfolioResearchScenarioRepository(
-                    route=selection.route(PersonalStoreDomain.PORTFOLIO_RESEARCH, StoreIdentity("portfolio-research")),
-                    personal_paths=selection.paths,
-                ),
-                initial_source_provider=(PortfolioResearchInitialSourceProvider(
-                    self.paper_checkpoint_account_service, health_reader,
-                ) if self.paper_checkpoint_account_service is not None else None),
-            )
-            scenario_disabled = ""
-        self._personal_portfolio_view_kwargs.update(
-            portfolio_research_workspace=scenario_workspace,
-            portfolio_research_disabled_reason=scenario_disabled,
-        )
-        if selection.mode is PersonalStoreMode.LEGACY_COMPAT:
-            self.portfolio_service = PortfolioService(self.config)
-            return
-        # These are the existing single-account UI and Paper service contracts.
-        actual = selection.route(PersonalStoreDomain.TRADES, StoreIdentity("default"))
-        declared = selection.route(PersonalStoreDomain.DECLARED_HOLDINGS, StoreIdentity("default"))
-        self.portfolio_service = PortfolioService(self.config, route=actual, personal_paths=selection.paths)
-        shared = dict(output_root=self.config.output_root, route=paper, personal_paths=selection.paths,
-                      config=self.config, portfolio_id=paper.identity.key, benchmark_id=DEFAULT_BENCHMARK_ID)
-        self._personal_portfolio_view_kwargs.update(
-            {
-                "user_declared_store": UserDeclaredHoldingResearchStore.from_route(
-                    declared, personal_paths=selection.paths
-                ),
-                "user_declared_portfolio_id": declared.identity.key,
-                "paper_readiness_service": PaperPortfolioReadinessService(**shared),
-                "paper_weekly_evidence_service": PaperPortfolioWeeklyEvidenceService(**shared),
-            }
-        )
+    def _apply_personal_portfolio_bundle(self, bundle: Any) -> None:
+        self.personal_store_selection = bundle.personal_store_selection
+        self.strategy_version_service = bundle.strategy_version_service
+        self.paper_checkpoint_account_inputs = bundle.paper_checkpoint_account_inputs
+        self.paper_checkpoint_disabled_reason = bundle.paper_checkpoint_disabled_reason
+        self.paper_checkpoint_account_service = bundle.paper_checkpoint_account_service
+        self._personal_portfolio_view_kwargs = dict(bundle.portfolio_view_kwargs)
+        self.portfolio_service = bundle.portfolio_service
 
     def _configure_portfolio_scenario_registry(self, backtest) -> None:
         """沿回測頁既有 Registry 與私人情境原件接線；建構不建表。"""
@@ -1864,7 +963,8 @@ class MainWindow(QMainWindow):
         self._shutdown_close_started_monotonic: float | None = None
         self._shutdown_close_last_blockers: tuple[str, ...] = ()
         self._shutdown_close_last_diagnostic_monotonic: float | None = None
-        self._personal_h20_current_research_dialogs: dict[tuple[str, ...], StockResearchReportDialog] = {}
+        self._navigation_returns = NavigationReturnCoordinator()
+        self._h20_controller = PersonalH20Controller()
         self._shutdown_close_timer = QTimer(self)
         self._shutdown_close_timer.setInterval(100)
         self._shutdown_close_timer.timeout.connect(self._poll_shutdown_close)
@@ -1887,157 +987,63 @@ class MainWindow(QMainWindow):
             if _startup_controller is not None:
                 _startup_controller.window = self
                 self.setEnabled(False)
-            _startup_step("正在讀取資料設定")
-            self.config = TWStockConfig()
-            self.personal_policy_config_path = _resolve_personal_policy_config_path(
-                policy_config_path,
-                configured_path=getattr(self.config, "personal_model_policy_path", None),
-            )
-            self.calendar_daily_acceptances = None
-            self.calendar_daily_acceptance_error = ""
-            try:
-                calendar_roots = tuple(
-                    Path(value) for name in (
-                        "data_root", "output_root", "personal_data_root", "personal_store_root", "personal_journal_root",
-                    ) if (value := getattr(self.config, name, None)) is not None
-                )
-                calendar_binding = configured_portfolio_calendar_acceptance_binding(
-                    self.application_settings, protected_roots=calendar_roots,
-                )
-                if calendar_binding is not None:
-                    self.calendar_daily_acceptances = calendar_binding.trusted_acceptances
-            except (OSError, TypeError, ValueError) as exc:
-                self.calendar_daily_acceptance_error = str(exc).splitlines()[0][:512] or type(exc).__name__
-                logger.warning("日曆用途接受設定未載入：%s", self.calendar_daily_acceptance_error)
-
-            _startup_step("正在建立分析服務")
-            monthly_cohort_reader = configured_daily_monthly_revenue_cohort_reader(
-                self.application_settings
-            )
-            monthly_series_factory = configured_daily_monthly_revenue_series_reader_factory(
-                self.application_settings
-            )
-            self.daily_monthly_revenue_research_reader = monthly_cohort_reader if monthly_series_factory is None else None
-            self.daily_monthly_revenue_research_reader_factory = monthly_series_factory
-            self.daily_monthly_revenue_research_exact_reader_factory = configured_daily_monthly_revenue_exact_pin_reader_factory(self.application_settings)
-            if monthly_series_factory is not None:
-                decision_services = build_decision_service_composition(
-                    config=self.config, daily_monthly_cohort_reader_factory=monthly_series_factory,
-                )
-            elif monthly_cohort_reader is None:
-                decision_services = build_decision_service_composition(config=self.config)
-            else:
-                decision_services = build_decision_service_composition(
-                    config=self.config, daily_monthly_cohort_reader=monthly_cohort_reader,
-                )
-            self.screening_service = decision_services.screening_service
-            self.industry_strength_service = decision_services.industry_strength_service
-            self.regime_service = decision_services.regime_service
-            self.recommendation_service = decision_services.recommendation_service
-            self.update_service = UpdateService(
-                self.config,
+            services = assemble_main_window_services(
+                application_settings=self.application_settings,
+                policy_config_path=policy_config_path,
+                daily_market_snapshot_root=daily_market_snapshot_root,
+                daily_market_snapshot_cohort_id=daily_market_snapshot_cohort_id,
+                original_stock_ranking_root=original_stock_ranking_root,
                 monthly_revenue_availability_candidate_path=(
-                    self._monthly_revenue_availability_candidate_path()
+                    self._monthly_revenue_availability_candidate_path
                 ),
+                data_freshness_status_path=lambda cfg: (
+                    setattr(self, "config", cfg) or self._data_freshness_status_path()
+                ),
+                on_startup_step=_startup_step,
+                config_factory=TWStockConfig,
+                logger=logger,
             )
-            self.backtest_service = BacktestService(self.config)
-            self.broker_flow_service = BrokerFlowService(self.config)
-            self.research_session_store = ResearchSessionStore()
-
-            # 初始化持倉與日記服務
-            from app_module.portfolio_service import PortfolioService
-            from app_module.journal_service import JournalService
-            from app_module.personal_journal_paths import resolve_journal_storage_selection
-
-            self._configure_personal_portfolio_services()
-            self.journal_storage_selection = resolve_journal_storage_selection(self.config)
-            self.journal_service = JournalService(
-                self.config, journal_paths=self.journal_storage_selection.paths,
-                legacy_read_only=self.journal_storage_selection.legacy_read_only,
+            self.config = services.config
+            self.personal_policy_config_path = services.personal_policy_config_path
+            self.calendar_daily_acceptances = services.calendar_daily_acceptances
+            self.calendar_daily_acceptance_error = services.calendar_daily_acceptance_error
+            self.daily_monthly_revenue_research_reader = (
+                services.daily_monthly_revenue_research_reader
             )
-            self.decision_continuity_controller = DecisionContinuityController(
-                self.journal_service
+            self.daily_monthly_revenue_research_reader_factory = (
+                services.daily_monthly_revenue_research_reader_factory
             )
-
-            # 觀察清單服務初始化（可能失敗，需要特別處理）
-            try:
-                from app_module.personal_watchlist_service import build_watchlist_service
-                self.watchlist_service = build_watchlist_service(self.config)
-                self.watchlist_storage_status = self.watchlist_service.get_storage_status()
-            except Exception as e:
-                logger.error(f"初始化觀察清單服務失敗: {e}")
-                # 創建一個空的服務實例，避免後續錯誤
-                self.watchlist_service = None
-                print(f"警告：觀察清單服務初始化失敗，將使用空服務: {e}")
-
-            # 選股清單服務初始化（用於推薦結果自動創建選股清單）
-            try:
-                self.universe_service = UniverseService(self.config)
-            except Exception as e:
-                logger.error(f"初始化選股清單服務失敗: {e}")
-                self.universe_service = None
-                print(f"警告：選股清單服務初始化失敗: {e}")
-
-            # 個股研究報告只組合既有 read contract；MainWindow 注入已驗證的
-            # current-restated ML registry，不重算推薦，也不把 owner 邏輯搬入 UI。
-            _startup_step("正在連接研究資料")
-            self.stock_research_ml_registry = None
-            self._stock_research_ml_registry_warning: str | None = None
-            try:
-                self.stock_research_ml_registry = CurrentRestatedMLRunRegistry(
-                    repository_root=self.application_settings.ml_registry_repository_root,
-                )
-            except (CurrentRestatedMLRegistryError, MLResearchOutputBoundaryError) as exc:
-                # ML 是個股規則研究的可選唯讀來源；已知登錄／路徑邊界錯誤
-                # 應明示 ML 暫不可用，但不阻止其他研究頁啟動。
-                self._stock_research_ml_registry_warning = (
-                    "ML 模型登錄暫不可讀；個股規則研究仍可使用，ML 預測暫停。"
-                )
-                logger.warning(
-                    "ML 研究登錄不可讀，將以規則研究模式啟動（%s）",
-                    type(exc).__name__,
-                )
-            self.daily_market_snapshot_root = (
-                Path(daily_market_snapshot_root).expanduser().resolve()
-                if daily_market_snapshot_root is not None
-                else None
+            self.daily_monthly_revenue_research_exact_reader_factory = (
+                services.daily_monthly_revenue_research_exact_reader_factory
             )
-            self.daily_market_snapshot_cohort_id = (
-                str(daily_market_snapshot_cohort_id).strip()
-                if daily_market_snapshot_cohort_id is not None
-                else None
+            self.screening_service = services.screening_service
+            self.industry_strength_service = services.industry_strength_service
+            self.regime_service = services.regime_service
+            self.recommendation_service = services.recommendation_service
+            self.update_service = services.update_service
+            self.backtest_service = services.backtest_service
+            self.broker_flow_service = services.broker_flow_service
+            self.research_session_store = services.research_session_store
+            self._apply_personal_portfolio_bundle(services.personal_portfolio)
+            self.journal_storage_selection = services.journal_storage_selection
+            self.journal_service = services.journal_service
+            self.decision_continuity_controller = services.decision_continuity_controller
+            self.watchlist_service = services.watchlist_service
+            if services.watchlist_storage_status is not None:
+                self.watchlist_storage_status = services.watchlist_storage_status
+            self.universe_service = services.universe_service
+            self.stock_research_ml_registry = services.stock_research_ml_registry
+            self._stock_research_ml_registry_warning = (
+                services.stock_research_ml_registry_warning
             )
-            self.original_stock_ranking_root = (
-                Path(original_stock_ranking_root).expanduser().resolve()
-                if original_stock_ranking_root is not None
-                else None
+            self.daily_market_snapshot_root = services.daily_market_snapshot_root
+            self.daily_market_snapshot_cohort_id = services.daily_market_snapshot_cohort_id
+            self.original_stock_ranking_root = services.original_stock_ranking_root
+            self.daily_market_research_screener_service = (
+                services.daily_market_research_screener_service
             )
-            self.daily_market_research_screener_service = DailyMarketResearchScreenerService(
-                self.config,
-                snapshot_root=self.daily_market_snapshot_root,
-                original_ranking_root=self.original_stock_ranking_root,
-            )
-            self.stock_research_report_service = StockResearchReportReadService(
-                self.config,
-                portfolio_service=self.portfolio_service,
-                portfolio_research_workspace=getattr(self, "_personal_portfolio_view_kwargs", {}).get("portfolio_research_workspace"),
-                condition_monitor=PortfolioConditionMonitor(),
-                ml_provider=self.stock_research_ml_registry,
-                freshness_status_path=self._data_freshness_status_path(),
-                candidate_db_file=configured_candidate_db_path() if self.config.profile != 'test' else None,
-                daily_market_snapshot_root=self.daily_market_snapshot_root,
-                daily_market_snapshot_cohort_id=self.daily_market_snapshot_cohort_id,
-            )
-            self.decision_outcome_journey_service = (
-                DecisionOutcomeJourneyService.from_config(
-                    self.config,
-                    journal_path=(self.journal_service.store.journal_file
-                                  if self.journal_storage_selection.paths is None else None),
-                    journal_paths=self.journal_storage_selection.paths,
-                    legacy_journal_read_only=self.journal_storage_selection.legacy_read_only,
-                    portfolio_trades_path=self.portfolio_service.store.trades_file,
-                )
-            )
+            self.stock_research_report_service = services.stock_research_report_service
+            self.decision_outcome_journey_service = services.decision_outcome_journey_service
             self._bind_selected_journey_readers()
             self.stock_research_workspace: StockResearchWorkspace | None = None
 
@@ -3451,98 +2457,186 @@ class MainWindow(QMainWindow):
                 code, getattr(dto, "effective_date", None))
 
     def _capture_broker_origin(self, code: str) -> _BrokerOrigin | None:
-        workspace_stack = getattr(self, "workspace_stack", None)
-        workspace_widgets = getattr(self, "workspace_widgets", {})
-        if workspace_stack is None or not isinstance(workspace_widgets, Mapping):
-            return None
-        active = workspace_stack.currentWidget()
-        key = next((name for name, widget in workspace_widgets.items() if widget is active), "")
-        if not key:
-            return None
-        market_tabs = getattr(self, "market_tabs", None)
-        market_page = (
-            market_tabs.currentWidget()
-            if key == "market_explore" and market_tabs is not None
-            else None
-        )
-        theme_selection = None
-        strength_selection = None
-        realtime_selection = None
-        scroll_position = None
-        if market_page is getattr(self, "smart_money_flow", None):
-            return None
-        theme_view = getattr(self, "industry_theme_map_view", None)
-        if theme_view is not None and market_page is theme_view:
-            theme_selection = theme_view.capture_selected_member_navigation(code)
-            if theme_selection is None:
-                return None
-            scroll_position = theme_view.scroll_area.verticalScrollBar().value()
-        market_explore_widget = workspace_widgets.get("market_explore")
-        board = getattr(market_explore_widget, "_widgets", {}).get("strength_board")
-        if board is not None and market_page is board:
-            strength_selection = self._broker_strength_selection()
-        realtime_view = getattr(self, "realtime_market_view", None)
-        if key == "realtime_market" and realtime_view is not None:
-            realtime_selection = (realtime_view._group_id, realtime_view._focus)
-            scroll_position = realtime_view.scroll_area.verticalScrollBar().value()
-        portfolio_state = None
-        product_shell = getattr(self, "product_shell", None)
-        route = str(getattr(product_shell, "route_id", "") or "")
-        if key == "portfolio":
-            portfolio_view = getattr(self, "portfolio_view", None)
-            capture_state = getattr(portfolio_view, "capture_origin_state", None)
-            if callable(capture_state):
-                portfolio_state = capture_state()
-                if isinstance(portfolio_state, Mapping) and portfolio_state.get("section") in {"positions", "paper"}:
-                    route = str(portfolio_state["section"])
-        research = getattr(self, "stock_research_workspace", None)
-        report_view = getattr(research, "report_view", None) if research is not None else None
-        research_section_index = None
-        research_detail_tab = None
-        if key == "stock_research" and report_view is not None:
-            tabs = getattr(report_view, "tabs", None)
-            if tabs is not None:
-                research_section_index = tabs.currentIndex()
-            current_detail_getter = getattr(report_view, "current_flow_detail_tab", None)
-            if callable(current_detail_getter):
-                research_detail_tab = current_detail_getter()
-            else:
-                detail_tabs = getattr(report_view, "detail_tabs", None)
-                if detail_tabs is None and hasattr(report_view, "findChild"):
-                    detail_tabs = report_view.findChild(QTabWidget, "stockResearchFlowDetailTabs")
-                if detail_tabs is not None and detail_tabs.currentIndex() >= 0:
-                    research_detail_tab = detail_tabs.tabText(detail_tabs.currentIndex())
-        return _BrokerOrigin(
-            route=route,
-            workspace_key=key,
-            market_page=market_page,
-            theme_selection=theme_selection,
-            strength_selection=strength_selection,
-            realtime_selection=realtime_selection,
-            research_context=getattr(report_view, "context", None) if key == "stock_research" and report_view is not None else None,
-            research_page=research.content_stack.currentWidget() if key == "stock_research" and research is not None else None,
-            research_tab=research.report_tabs.currentWidget() if key == "stock_research" and research is not None else None,
-            research_origin=getattr(product_shell, "_detail_origin", None) if key == "stock_research" else None,
-            research_detail_tab=research_detail_tab,
-            research_section_index=research_section_index,
-            portfolio_state=portfolio_state,
-            historical_return=getattr(self, "_historical_research_return", None),
-            timeline_pending=getattr(self, "_timeline_pending_price_entry", None),
-            timeline_detail=getattr(self, "_timeline_detail_entry", None),
-            scroll_position=scroll_position,
+        return MainWindow._nav_returns(self).capture_broker_origin(
+            MainWindow._nav_returns_host_port(self), code
         )
 
+    def _nav_returns(self) -> NavigationReturnCoordinator:
+        coord = self.__dict__.get("_navigation_returns")
+        if coord is None:
+            if isinstance(self, MainWindow):
+                coord = NavigationReturnCoordinator()
+            else:
+                coord = _StubBackedNavigationReturnCoordinator(self)
+            self._navigation_returns = coord
+        return coord
+
+    def _nav_returns_host_port(self) -> NavigationReturnHostPort:
+        def _show_status(message: str, timeout: int = 0) -> None:
+            status_bar = getattr(self, "statusBar", None)
+            if callable(status_bar):
+                bar = status_bar()
+                if timeout:
+                    bar.showMessage(message, timeout)
+                else:
+                    bar.showMessage(message)
+
+        return NavigationReturnHostPort(
+            get_workspace_stack=lambda: getattr(self, "workspace_stack", None),
+            get_workspace_widgets=lambda: getattr(self, "workspace_widgets", {}),
+            get_market_tabs=lambda: getattr(self, "market_tabs", None),
+            get_smart_money_flow=lambda: getattr(self, "smart_money_flow", None),
+            get_industry_theme_map_view=lambda: getattr(self, "industry_theme_map_view", None),
+            get_realtime_market_view=lambda: getattr(self, "realtime_market_view", None),
+            get_portfolio_view=lambda: getattr(self, "portfolio_view", None),
+            get_stock_research_workspace=lambda: getattr(self, "stock_research_workspace", None),
+            get_research_timeline_view=lambda: getattr(self, "research_timeline_view", None),
+            get_workbench_view=lambda: getattr(self, "workbench_view", None),
+            get_daily_market_cohort_view=lambda: getattr(self, "daily_market_cohort_view", None),
+            get_watchlist_view=lambda: getattr(self, "watchlist_view", None),
+            get_recommendation_view=lambda: getattr(self, "recommendation_view", None),
+            get_personal_h20_research_panel=lambda: getattr(self, "personal_h20_research_panel", None),
+            get_unified_screener_workspace=lambda: getattr(self, "unified_screener_workspace", None),
+            get_product_shell=lambda: getattr(self, "product_shell", None),
+            get_timer_owner=lambda: self,
+            is_shutdown_requested=lambda: bool(getattr(self, "_shutdown_close_requested", False)),
+            show_status=_show_status,
+            broker_strength_selection=lambda: self._broker_strength_selection(),
+            select_main_workspace=lambda *a, **kw: self._select_main_workspace(*a, **kw),
+            open_workbench_market_explore=lambda: self._open_workbench_market_explore(),
+            verify_timeline_entry=lambda entry, cb: self._verify_timeline_entry(entry, cb),
+            start_original_verification=lambda fn, args, cb: self._start_original_verification(fn, args, cb),
+            coerce_stock_research_context=lambda val: self._coerce_stock_research_context(val),
+            return_to_revenue_stock_research=lambda ctx: self._return_to_revenue_stock_research(ctx),
+            return_to_composite_price_stock_research=lambda ctx: self._return_to_composite_price_stock_research(ctx),
+            return_from_price_stock_research=lambda sel: self._return_from_price_stock_research(sel),
+            current_theme_member_navigation=lambda ctx: self._current_theme_member_navigation(ctx),
+            personal_h20_bookmark_origin_for_context=lambda ctx: self._personal_h20_bookmark_origin_for_context(ctx),
+            get_personal_h20_research_origin=lambda: getattr(self, "_personal_h20_research_origin", None),
+            return_to_verified_personal_h20_view=lambda ctx: self._return_to_verified_personal_h20_view(ctx),
+            refresh_personal_h20_cohort=lambda sel: self._refresh_personal_h20_cohort(sel),
+            show_research_return_failure=lambda ctx: self._show_research_return_failure(ctx),
+        )
+
+    @property
+    def _historical_research_return(self) -> _HistoricalResearchReturn | None:
+        return self._nav_returns().historical_research_return
+
+    @_historical_research_return.setter
+    def _historical_research_return(self, value: _HistoricalResearchReturn | None) -> None:
+        self._nav_returns().historical_research_return = value
+
+    @property
+    def _broker_origin(self) -> _BrokerOrigin | None:
+        return self._nav_returns().broker_origin
+
+    @_broker_origin.setter
+    def _broker_origin(self, value: _BrokerOrigin | None) -> None:
+        self._nav_returns().broker_origin = value
+
+    @property
+    def _broker_report_return(self) -> _BrokerReportReturn | None:
+        return self._nav_returns().broker_report_return
+
+    @_broker_report_return.setter
+    def _broker_report_return(self, value: _BrokerReportReturn | None) -> None:
+        self._nav_returns().broker_report_return = value
+
+    @property
+    def _portfolio_timeline_origin(self) -> _PortfolioTimelineOrigin | None:
+        return self._nav_returns().portfolio_timeline_origin
+
+    @_portfolio_timeline_origin.setter
+    def _portfolio_timeline_origin(self, value: _PortfolioTimelineOrigin | None) -> None:
+        self._nav_returns().portfolio_timeline_origin = value
+
+    @property
+    def _timeline_detail_entry(self) -> Any:
+        return self._nav_returns().timeline_detail_entry
+
+    @_timeline_detail_entry.setter
+    def _timeline_detail_entry(self, value: Any) -> None:
+        self._nav_returns().timeline_detail_entry = value
+
+    @property
+    def _timeline_detail_view_state(self) -> Any:
+        return self._nav_returns().timeline_detail_view_state
+
+    @_timeline_detail_view_state.setter
+    def _timeline_detail_view_state(self, value: Any) -> None:
+        self._nav_returns().timeline_detail_view_state = value
+
+    @property
+    def _timeline_pending_price_entry(self) -> Any:
+        return self._nav_returns().timeline_pending_price_entry
+
+    @_timeline_pending_price_entry.setter
+    def _timeline_pending_price_entry(self, value: Any) -> None:
+        self._nav_returns().timeline_pending_price_entry = value
+
+    @property
+    def _daily_market_cohort_origin(self) -> Any:
+        return self._nav_returns().daily_market_cohort_origin
+
+    @_daily_market_cohort_origin.setter
+    def _daily_market_cohort_origin(self, value: Any) -> None:
+        self._nav_returns().daily_market_cohort_origin = value
+
+    @property
+    def _paper_stock_research_origin(self) -> Any:
+        return self._nav_returns().paper_stock_research_origin
+
+    @_paper_stock_research_origin.setter
+    def _paper_stock_research_origin(self, value: Any) -> None:
+        self._nav_returns().paper_stock_research_origin = value
+
+    @property
+    def _opening_broker_origin(self) -> bool:
+        return self._nav_returns().opening_broker_origin
+
+    @_opening_broker_origin.setter
+    def _opening_broker_origin(self, value: bool) -> None:
+        self._nav_returns().opening_broker_origin = bool(value)
+
+    @property
+    def _returning_from_broker(self) -> bool:
+        return self._nav_returns().returning_from_broker
+
+    @_returning_from_broker.setter
+    def _returning_from_broker(self, value: bool) -> None:
+        self._nav_returns().returning_from_broker = bool(value)
+
+    @property
+    def _opening_portfolio_timeline(self) -> bool:
+        return self._nav_returns().opening_portfolio_timeline
+
+    @_opening_portfolio_timeline.setter
+    def _opening_portfolio_timeline(self, value: bool) -> None:
+        self._nav_returns().opening_portfolio_timeline = bool(value)
+
+    @property
+    def _returning_from_portfolio_timeline(self) -> bool:
+        return self._nav_returns().returning_from_portfolio_timeline
+
+    @_returning_from_portfolio_timeline.setter
+    def _returning_from_portfolio_timeline(self, value: bool) -> None:
+        self._nav_returns().returning_from_portfolio_timeline = bool(value)
+
     def _clear_stale_cross_page_origins(self) -> None:
-        if not getattr(self, "_opening_broker_origin", False) and getattr(self, "_broker_origin", None) is not None:
-            self._broker_origin = None
-            flow = getattr(self, "smart_money_flow", None)
-            if flow is not None and hasattr(flow, "set_return_available"):
-                flow.set_return_available(False)
-        if not getattr(self, "_opening_portfolio_timeline", False) and getattr(self, "_portfolio_timeline_origin", None) is not None:
-            self._portfolio_timeline_origin = None
-            timeline = getattr(self, "research_timeline_view", None)
-            if timeline is not None and hasattr(timeline, "set_return_available"):
-                timeline.set_return_available(False)
+        flow = getattr(self, "smart_money_flow", None)
+        timeline = getattr(self, "research_timeline_view", None)
+        self._nav_returns().clear_stale_cross_page_origins(
+            on_broker_cleared=(
+                (lambda: flow.set_return_available(False))
+                if flow is not None and hasattr(flow, "set_return_available")
+                else None
+            ),
+            on_timeline_cleared=(
+                (lambda: timeline.set_return_available(False))
+                if timeline is not None and hasattr(timeline, "set_return_available")
+                else None
+            ),
+        )
 
     def _invalidate_stale_origins_on_navigation(self, *_args: Any) -> None:
         workspace_stack = getattr(self, "workspace_stack", None)
@@ -3550,217 +2644,52 @@ class MainWindow(QMainWindow):
         market_tabs = getattr(self, "market_tabs", None)
         if workspace_stack is None:
             return
-        if (
-            not getattr(self, "_opening_broker_origin", False)
-            and not getattr(self, "_returning_from_broker", False)
-            and getattr(self, "_broker_origin", None) is not None
-        ):
-            flow = getattr(self, "smart_money_flow", None)
-            in_flow = (
-                workspace_stack.currentWidget() is workspace_widgets.get("market_explore")
-                and (market_tabs is None or market_tabs.currentWidget() is flow)
-            )
-            if not in_flow:
-                self._broker_origin = None
-                if flow is not None and hasattr(flow, "set_return_available"):
-                    flow.set_return_available(False)
-        if (
-            not getattr(self, "_opening_portfolio_timeline", False)
-            and not getattr(self, "_returning_from_portfolio_timeline", False)
-            and getattr(self, "_portfolio_timeline_origin", None) is not None
-        ):
-            if workspace_stack.currentWidget() is not workspace_widgets.get("research_timeline"):
-                self._portfolio_timeline_origin = None
-                timeline = getattr(self, "research_timeline_view", None)
-                if timeline is not None and hasattr(timeline, "set_return_available"):
-                    timeline.set_return_available(False)
+        flow = getattr(self, "smart_money_flow", None)
+        timeline = getattr(self, "research_timeline_view", None)
+        in_flow = (
+            workspace_stack.currentWidget() is workspace_widgets.get("market_explore")
+            and (market_tabs is None or market_tabs.currentWidget() is flow)
+        )
+        in_timeline = workspace_stack.currentWidget() is workspace_widgets.get("research_timeline")
+        self._nav_returns().invalidate_stale_origins_on_navigation(
+            in_flow=in_flow,
+            in_timeline=in_timeline,
+            on_broker_cleared=(
+                (lambda: flow.set_return_available(False))
+                if flow is not None and hasattr(flow, "set_return_available")
+                else None
+            ),
+            on_timeline_cleared=(
+                (lambda: timeline.set_return_available(False))
+                if timeline is not None and hasattr(timeline, "set_return_available")
+                else None
+            ),
+        )
 
     def open_branch_research(self, code: str, as_of_date: Any = None) -> bool:
-        if isinstance(as_of_date, str):
-            stripped_date = as_of_date.strip()
-            as_of_date = stripped_date if stripped_date else None
         capture_origin = getattr(self, "_capture_broker_origin", None)
-        origin = capture_origin(code) if callable(capture_origin) else None
-        flow = getattr(self, "smart_money_flow", None)
-        open_context = getattr(flow, "open_stock_context", None)
-        if not callable(open_context) or not open_context(code, as_of_date):
-            status_bar = getattr(self, "statusBar", None)
-            if callable(status_bar):
-                status_bar().showMessage("無法核對分點代號或截止日，請重新選取。", 6000)
-            return False
-        self._broker_origin = origin
-        set_return_available = getattr(flow, "set_return_available", None)
-        if callable(set_return_available):
-            set_return_available(
-                origin is not None, origin.return_label(code) if origin is not None else ""
-            )
-        self._opening_broker_origin = True
-        try:
-            shell = getattr(self, "product_shell", None)
-            activate_route = getattr(shell, "activate_route", None)
-            if callable(activate_route):
-                activate_route("market", preserve_view_state=True)
-            market_explore = getattr(self, "workspace_widgets", {}).get("market_explore")
-            select_view = getattr(market_explore, "select_view", None)
-            if callable(select_view):
-                select_view("flow")
-        finally:
-            self._opening_broker_origin = False
-        return True
+        return MainWindow._nav_returns(self).open_branch_research(
+            MainWindow._nav_returns_host_port(self),
+            code,
+            as_of_date,
+            capture_origin_fn=capture_origin if callable(capture_origin) else None,
+        )
 
     def _return_from_broker_research(self) -> None:
-        origin = getattr(self, "_broker_origin", None)
-        if not isinstance(origin, _BrokerOrigin):
-            self.statusBar().showMessage("原來源已不可用，請重新選取。", 6000)
-            return
-        if origin.theme_selection is not None:
-            current = self.industry_theme_map_view.capture_selected_member_navigation()
-            if current is None or not origin.theme_selection.matches(current):
-                self.statusBar().showMessage("原題材版本或選取已改變，未返回其他來源。", 6000)
-                return
-        if origin.strength_selection is not None and self._broker_strength_selection() != origin.strength_selection:
-            self.statusBar().showMessage("原排行或選取已改變，未返回其他結果。", 6000)
-            return
-        if origin.realtime_selection is not None and (
-            self.realtime_market_view._group_id, self.realtime_market_view._focus
-        ) != origin.realtime_selection:
-            self.statusBar().showMessage("原即時看盤組別或股票已改變，未改選其他來源。", 6000)
-            return
-        if origin.workspace_key == "portfolio":
-            portfolio_view = getattr(self, "portfolio_view", None)
-            restore_state = getattr(portfolio_view, "restore_origin_state", None)
-            if (
-                not isinstance(origin.portfolio_state, Mapping)
-                or not callable(restore_state)
-                or not restore_state(dict(origin.portfolio_state))
-            ):
-                self.statusBar().showMessage("原持倉項目或帳本狀態已改變，未返回其他列。", 6000)
-                return
-            self._returning_from_broker = True
-            try:
-                self.product_shell.activate_route(origin.route, preserve_view_state=True)
-                restore_state(dict(origin.portfolio_state))
-                self._broker_origin = None
-                self.smart_money_flow.set_return_available(False)
-            finally:
-                self._returning_from_broker = False
-            return
-        research = getattr(self, "stock_research_workspace", None)
-        if origin.workspace_key == "stock_research" and (
-            research is None
-            or research.report_view.context != origin.research_context
-            or research.content_stack.currentWidget() is not origin.research_page
-            or research.report_tabs.currentWidget() is not origin.research_tab
-        ):
-            self.statusBar().showMessage("原個股研究內容已改變，未返回其他報告。", 6000)
-            return
-        self._returning_from_broker = True
-        try:
-            self.product_shell.activate_route(origin.route, preserve_view_state=True)
-            if origin.workspace_key == "stock_research" and research is not None:
-                self._select_main_workspace("stock_research", preserve_view_state=True)
-                if origin.research_origin:
-                    self.product_shell.set_detail_origin(origin.research_origin)
-                self._historical_research_return = origin.historical_return
-                self._timeline_pending_price_entry = origin.timeline_pending
-                self._timeline_detail_entry = origin.timeline_detail
-                if origin.research_section_index is not None:
-                    tabs = getattr(research.report_view, "tabs", None)
-                    if tabs is not None and 0 <= origin.research_section_index < tabs.count():
-                        tabs.setCurrentIndex(origin.research_section_index)
-                if origin.research_detail_tab:
-                    restored_tab = False
-                    if origin.research_section_index == 3:
-                        try:
-                            restored_tab = bool(
-                                research.report_view.focus_section(
-                                    "flows", detail_tab=origin.research_detail_tab
-                                )
-                            )
-                        except TypeError:
-                            restored_tab = False
-                    if not restored_tab:
-                        detail_tabs = getattr(research.report_view, "detail_tabs", None)
-                        if detail_tabs is None and hasattr(research.report_view, "findChild"):
-                            detail_tabs = research.report_view.findChild(QTabWidget, "stockResearchFlowDetailTabs")
-                        if detail_tabs is not None:
-                            for idx in range(detail_tabs.count()):
-                                if detail_tabs.tabText(idx) == origin.research_detail_tab:
-                                    detail_tabs.setCurrentIndex(idx)
-                                    break
-            elif origin.market_page is not None:
-                self.market_tabs.setCurrentWidget(origin.market_page)
-            if origin.scroll_position is not None:
-                position = origin.scroll_position
-                source = (self.industry_theme_map_view if origin.theme_selection is not None
-                          else self.realtime_market_view if origin.realtime_selection is not None else None)
-                if source is not None:
-                    source.scroll_area.verticalScrollBar().setValue(position)
-                    def restore_source_scroll() -> None:
-                        if (self.workspace_stack.currentWidget() is self.workspace_widgets.get(origin.workspace_key)
-                                and (origin.market_page is None
-                                     or self.market_tabs.currentWidget() is origin.market_page)):
-                            source.scroll_area.verticalScrollBar().setValue(position)
-                    QTimer.singleShot(0, self, restore_source_scroll)
-            self._broker_origin = None
-            self.smart_money_flow.set_return_available(False)
-        finally:
-            self._returning_from_broker = False
+        MainWindow._nav_returns(self).return_from_broker_research(
+            MainWindow._nav_returns_host_port(self)
+        )
 
     def _open_portfolio_timeline_research(self, stock_code: str) -> None:
         """從持倉工作區開啟研究時間軸並保存精確來源狀態，供返回還原。"""
-        code = str(stock_code or "").strip().upper()
-        portfolio = getattr(self, "portfolio_view", None)
-        timeline = getattr(self, "research_timeline_view", None)
-        if not code or portfolio is None or timeline is None or getattr(self, "_shutdown_close_requested", False):
-            return
-        capture_state = getattr(portfolio, "capture_origin_state", None)
-        portfolio_state = capture_state() if callable(capture_state) else {}
-        if not isinstance(portfolio_state, dict):
-            return
-        route = (
-            str(portfolio_state["section"])
-            if portfolio_state.get("section") in {"positions", "paper"}
-            else self.product_shell.route_id
+        MainWindow._nav_returns(self).open_portfolio_timeline_research(
+            MainWindow._nav_returns_host_port(self), stock_code
         )
-        origin = _PortfolioTimelineOrigin(
-            route=route,
-            stock_code=code,
-            portfolio_state=portfolio_state,
-        )
-        self._opening_portfolio_timeline = True
-        try:
-            self.product_shell.activate_route("journal")
-            opened = timeline.open_for_stock(code)
-            if not opened:
-                self._portfolio_timeline_origin = None
-                timeline.set_return_available(False)
-                return
-            self._portfolio_timeline_origin = origin
-            timeline.set_return_available(True, label=origin.return_label())
-        finally:
-            self._opening_portfolio_timeline = False
 
     def _return_from_portfolio_timeline(self) -> None:
-        origin = getattr(self, "_portfolio_timeline_origin", None)
-        if not isinstance(origin, _PortfolioTimelineOrigin):
-            self.statusBar().showMessage("原持倉來源已不可用，請重新選取。", 6000)
-            return
-        portfolio = getattr(self, "portfolio_view", None)
-        restore_state = getattr(portfolio, "restore_origin_state", None)
-        if not callable(restore_state) or not restore_state(dict(origin.portfolio_state)):
-            self.statusBar().showMessage("原持倉項目或帳本狀態已改變，未返回其他列。", 6000)
-            return
-        self._returning_from_portfolio_timeline = True
-        try:
-            self._portfolio_timeline_origin = None
-            timeline = getattr(self, "research_timeline_view", None)
-            if timeline is not None and hasattr(timeline, "set_return_available"):
-                timeline.set_return_available(False)
-            self.product_shell.activate_route(origin.route, preserve_view_state=True)
-            restore_state(dict(origin.portfolio_state))
-        finally:
-            self._returning_from_portfolio_timeline = False
+        MainWindow._nav_returns(self).return_from_portfolio_timeline(
+            MainWindow._nav_returns_host_port(self)
+        )
 
     def _open_broker_stock_research(self, context: ResearchStockContextDTO) -> None:
         flow = self.smart_money_flow
@@ -4285,53 +3214,9 @@ class MainWindow(QMainWindow):
 
     def _return_from_timeline_detail(self) -> bool:
         """保存詳情返回前核原筆記；不以同股其他版本替代選取。"""
-        entry = getattr(self, "_timeline_detail_entry", None)
-        if entry is None:
-            return False
-        workspace = self.stock_research_workspace
-        if entry.kind == "report":
-            saved = workspace.saved_report_view
-            snapshot = getattr(saved, "_saved_projection_snapshot", None)
-            active = (workspace.content_stack.currentWidget() is workspace.general_report_page
-                      and workspace.report_tabs.currentWidget() is saved
-                      and snapshot is not None
-                      and snapshot.canonical_json == entry.reference.snapshot.canonical_json)
-        else:
-            detail = workspace.price_research_view
-            selection = getattr(detail, "_origin_selection", None)
-            from app_module.daily_market_technical_universe_price_bookmark_v1 import DailyMarketTechnicalUniversePriceBookmarkV1
-            bookmark = DailyMarketTechnicalUniversePriceBookmarkV1.from_json(entry.reference.source.bookmark_json)
-            active = (workspace._is_price_research_active() and selection is not None
-                      and selection.to_dict() == bookmark.selected.to_dict())
-        if not active:
-            self._timeline_detail_entry = None
-            return False
-        visible_page = workspace.content_stack.currentWidget()
-        report_page = workspace.report_tabs.currentWidget()
-        price_page = workspace.price_research_view
-        origin_route = self.product_shell._detail_origin
-        if origin_route not in {"journal", "overview"}:
-            return False
-
-        def apply(_result: object) -> None:
-            if (getattr(self, "_timeline_detail_entry", None) is entry
-                    and self.workspace_stack.currentWidget() is self.workspace_widgets["stock_research"]
-                    and self.product_shell._detail_origin == origin_route
-                    and workspace.content_stack.currentWidget() is visible_page
-                    and workspace.report_tabs.currentWidget() is report_page
-                    and workspace.price_research_view is price_page
-                    and (entry.kind != "report" or getattr(
-                        getattr(workspace.saved_report_view, "_saved_projection_snapshot", None),
-                        "canonical_json", None) == entry.reference.snapshot.canonical_json)):
-                view_state = getattr(self, "_timeline_detail_view_state", None)
-                self.product_shell.activate_route(origin_route, preserve_view_state=True)
-                if origin_route == "journal" and view_state is not None and view_state[0] is entry:
-                    self.research_timeline_view.restore_view_state(view_state)
-                self._timeline_detail_view_state = None
-                self._timeline_detail_entry = None
-
-        self._verify_timeline_entry(entry, apply)
-        return True
+        return MainWindow._nav_returns(self).return_from_timeline_detail(
+            MainWindow._nav_returns_host_port(self)
+        )
 
     def _return_from_price_stock_research(self, selection: object) -> None:
         if getattr(self, "_shutdown_close_requested", False):
@@ -5484,205 +4369,15 @@ class MainWindow(QMainWindow):
 
     def _return_from_latest_historical_research(self) -> bool:
         """返回明確保存的歷史頁，重核原來源；晚到回傳不得覆蓋新查詢。"""
-        frame = getattr(self, "_historical_research_return", None)
-        if not isinstance(frame, _HistoricalResearchReturn):
-            return False
-        workspace = self.stock_research_workspace
-
-        def current() -> bool:
-            return (not getattr(self, "_shutdown_close_requested", False)
-                    and getattr(self, "_historical_research_return", None) is frame
-                    and self.workspace_stack.currentWidget() is self.workspace_widgets["stock_research"]
-                    and workspace.content_stack.currentWidget() is workspace.general_report_page
-                    and workspace.report_tabs.currentWidget() is workspace.report_view
-                    and workspace.report_view.context == frame.latest_context
-                    and self.product_shell._detail_origin == frame.origin_route)
-
-        if not current():
-            self._historical_research_return = None
-            return False
-
-        def apply(_result: object) -> None:
-            if current() and workspace.restore_historical_view(frame.token):
-                self._historical_research_return = None
-                self._timeline_detail_entry = frame.timeline_entry
-                self.product_shell.set_detail_origin(frame.origin_route)
-
-        if frame.timeline_entry is not None:
-            self._verify_timeline_entry(frame.timeline_entry, apply)
-        else:
-            def read_origin(cancel_callback=None) -> object:
-                snapshot = getattr(frame.token, "saved_snapshot", None)
-                if snapshot is not None:
-                    from app_module.stock_research_report_snapshot_codec import read_stock_research_report_projection_snapshot
-                    return read_stock_research_report_projection_snapshot(
-                        snapshot.canonical_json, expected_identity_sha256=snapshot.identity_sha256
-                    )
-                selection = getattr(frame.token, "price_selection", None)
-                if selection is None:
-                    raise ValueError("歷史回訪缺少精確來源")
-                from app_module.daily_market_technical_universe_price_comparison_v1 import read_daily_market_technical_universe_price_selections_v1
-                return read_daily_market_technical_universe_price_selections_v1(
-                    (selection,), cancel_callback=cancel_callback
-                )
-
-            self._start_original_verification(read_origin, (), apply)
-        return True
+        return MainWindow._nav_returns(self).return_from_latest_historical_research(
+            MainWindow._nav_returns_host_port(self)
+        )
 
     def _open_personal_h20_current_research(
         self, context: ResearchStockContextDTO
     ) -> None:
         """為已核驗的 H20 摘要另開一般現況報告，不改寫原研究工作區。"""
-
-        if getattr(self, "_shutdown_close_requested", False):
-            return
-        workspace = getattr(self, "stock_research_workspace", None)
-        service = getattr(self, "stock_research_report_service", None)
-        if workspace is None or service is None:
-            self.statusBar().showMessage("目前個股研究視窗尚未就緒；原 H20 報告保持不變。")
-            return
-        report_view = workspace.report_view
-        report = report_view._loaded_report
-        if (
-            report_view._closing
-            or report_view.context != context
-            or report_view._loaded_request_context != context
-            or report is None
-            or report.stock_code != context.stock_code
-            or report.research_context.get("source_kind") != context.source_kind
-        ):
-            self.statusBar().showMessage(
-                "原 H20 報告已變更或尚未完成核驗；未開啟另一份行情報告。"
-            )
-            return
-
-        if context.source_kind == "personal_h20_saved_cohort":
-            origin = self._personal_h20_saved_origin_for_context(context)
-            evidence = getattr(self, "_personal_h20_saved_evidence", None)
-            from app_module.recommendation.personal_h20_verified_cohort_view import (
-                PersonalH20VerifiedCohortView,
-                assert_personal_h20_verified_cohort_view,
-                project_personal_h20_verified_cohort_selection,
-            )
-
-            cohort_view = getattr(self, "_personal_h20_origin_view", None)
-            if (
-                origin is None
-                or getattr(self, "_personal_h20_saved_context", None) != context
-                or getattr(self, "_personal_h20_saved_reference", None) != origin[1]
-                or type(cohort_view) is not PersonalH20VerifiedCohortView
-                or cohort_view is not getattr(self, "_personal_h20_cohort_view", None)
-                or cohort_view.reference != origin[1]
-            ):
-                self.statusBar().showMessage(
-                    "原 H20 名單或來源設定已變更；請重新核驗名單後再開目前資料。"
-                )
-                return
-            try:
-                assert_personal_h20_verified_cohort_view(cohort_view)
-                projected = project_personal_h20_verified_cohort_selection(
-                    cohort_view, origin[0]
-                )
-                if projected != evidence:
-                    raise ValueError("saved_h20_view_evidence_mismatch")
-                market_root, config_path = self._personal_h20_configuration()
-                sqlite_read_root = self._personal_h20_sqlite_read_root()
-                if sqlite_read_root is None:
-                    raise ValueError("saved_h20_sqlite_read_root_unavailable")
-                from scripts.scheduled.personal_h20_daily_hook import (
-                    project_personal_h20_verified_cohort_selection_with_reference,
-                )
-
-                reference_checked = project_personal_h20_verified_cohort_selection_with_reference(
-                    cohort_view,
-                    origin[0],
-                    config_path=config_path,
-                    market_root=market_root,
-                    sqlite_read_root=sqlite_read_root,
-                )
-                if reference_checked != evidence:
-                    raise ValueError("saved_h20_reference_recheck_evidence_mismatch")
-            except (OSError, TypeError, ValueError) as exc:
-                self.statusBar().showMessage(
-                    "原 H20 來源或設定已變更；未開啟目前行情報告。"
-                )
-                return
-        elif context.source_kind == "personal_h20_research_bookmark":
-            origin = self._personal_h20_bookmark_origin_for_context(context)
-            evidence = getattr(self, "_personal_h20_bookmark_evidence", None)
-            if origin is None:
-                self.statusBar().showMessage(
-                    "原 H20 收藏或來源設定已變更；未開啟目前行情報告。"
-                )
-                return
-        else:
-            return
-
-        from app_module.recommendation.personal_h20_product_evidence import (
-            PersonalH20ProductEvidence,
-        )
-
-        if (
-            not isinstance(evidence, PersonalH20ProductEvidence)
-            or evidence.stock_code != context.stock_code
-            or evidence.status != "available"
-            or evidence.gross_return_bp is None
-            or report_view._personal_h20_evidence != evidence
-        ):
-            self.statusBar().showMessage(
-                "這筆 H20 預測尚未核驗為可用；目前行情入口保持停用。"
-            )
-            return
-
-        key = (
-            context.source_kind,
-            context.stock_code,
-            context.source_id,
-            context.source_snapshot_id,
-            context.source_snapshot_hash,
-        )
-        existing = self._personal_h20_current_research_dialogs.get(key)
-        if existing is not None:
-            try:
-                existing.show()
-                existing.raise_()
-                existing.activateWindow()
-                return
-            except RuntimeError:
-                self._personal_h20_current_research_dialogs.pop(key, None)
-
-        # 重新建構乾淨 context；不複製 H20 預測、capture、來源 pin 或原日期。
-        current_context = ResearchStockContextDTO(
-            stock_code=context.stock_code,
-            stock_name=context.stock_name,
-            source_kind="explicit_latest_stock_research",
-            source_label="目前個股行情與資料（與保存 H20 分開）",
-            source_workspace="stock_research",
-            ml_scope_mode="current_stock_research",
-        )
-        dialog = StockResearchReportDialog(
-            service,
-            current_context,
-            stock_codes=(context.stock_code,),
-            current_research_notice=(
-                "此視窗讀取目前一般個股研究來源。原保存 H20 沒有綁定同版本價格／技術圖表；"
-                "本視窗不補寫或改變 H20 預測，關閉後返回原 H20 報告。"
-            ),
-            parent=self,
-        )
-        self._personal_h20_current_research_dialogs[key] = dialog
-
-        def forget_dialog(_destroyed: object = None) -> None:
-            if self._personal_h20_current_research_dialogs.get(key) is dialog:
-                self._personal_h20_current_research_dialogs.pop(key, None)
-
-        dialog.destroyed.connect(forget_dialog)
-        dialog.show()
-        dialog.raise_()
-        dialog.activateWindow()
-        self.statusBar().showMessage(
-            f"已另開 {context.stock_code} 目前行情；原保存 H20 報告保持不變。"
-        )
+        self._h20().open_current_research(self._h20_host_port(), context)
 
     def _resolve_research_bookmark_stock(
         self, context: ResearchStockContextDTO, stock_code: str,
@@ -5766,309 +4461,13 @@ class MainWindow(QMainWindow):
 
     def _return_to_verified_personal_h20_view(self, context: ResearchStockContextDTO) -> bool:
         """同次檢視返回只重核小型 reference；不重建資料副本。"""
-        from app_module.recommendation.personal_h20_verified_cohort_view import PersonalH20VerifiedCohortView
-        from scripts.scheduled.personal_h20_daily_hook import project_personal_h20_verified_cohort_selection_with_reference
-        from ui_qt.workers.task_worker import TaskWorker
-
-        cohort_view = getattr(self, "_personal_h20_origin_view", None)
-        origin = getattr(self, "_personal_h20_research_origin", None)
-        widget = getattr(self, "personal_h20_research_widget", None)
-        sqlite_root = self._personal_h20_sqlite_read_root()
-        if (type(cohort_view) is not PersonalH20VerifiedCohortView
-                or cohort_view is not getattr(self, "_personal_h20_cohort_view", None)
-                or not isinstance(origin, tuple) or len(origin) != 3 or origin[0] != context
-                or origin[2] != cohort_view.reference or widget is None or sqlite_root is None):
-            return False
-        market_root, config_path = self._personal_h20_configuration()
-        generation = self._personal_h20_cohort_generation
-        product_generation = getattr(self, "_personal_h20_generation", 0)
-        report_view = getattr(getattr(self, "stock_research_workspace", None), "report_view", None)
-        previous = getattr(self, "_personal_h20_return_worker", None)
-        if previous is not None and previous.isRunning():
-            previous.cancel(wait=False)
-        worker = TaskWorker(
-            project_personal_h20_verified_cohort_selection_with_reference,
-            cohort_view, origin[1], config_path=config_path,
-            market_root=market_root, sqlite_read_root=sqlite_root,
-        )
-        self._personal_h20_return_worker = worker
-        widget.setEnabled(False)
-        self.statusBar().showMessage("正在核對原保存名單身份；沿用同次完整核驗結果。")
-        def current() -> bool:
-            return (not widget._closing and not getattr(self, "_shutdown_close_requested", False)
-                and getattr(self, "_personal_h20_return_worker", None) is worker
-                and generation == self._personal_h20_cohort_generation
-                and product_generation == getattr(self, "_personal_h20_generation", 0)
-                and getattr(report_view, "context", None) == context
-                and getattr(self, "_personal_h20_research_origin", None) == origin
-                and getattr(self, "_personal_h20_origin_view", None) is cohort_view
-                and getattr(self, "_personal_h20_cohort_view", None) is cohort_view
-                and self._personal_h20_configuration() == (market_root, config_path)
-                and self._personal_h20_sqlite_read_root() == sqlite_root)
-        def apply(_evidence: object) -> None:
-            if not current():
-                return
-            widget.setEnabled(True)
-            if widget.restore_selection(origin[1]):
-                self.statusBar().showMessage("已返回原保存名單與股票；沿用同次核驗，未重新複製來源。")
-            else:
-                self.statusBar().showMessage("原選取無法定位；未以同股其他版本替代。")
-        def failed(message: str) -> None:
-            if current():
-                widget.setEnabled(True)
-                widget.summary_label.setText("原名單身份重核失敗；上次結果未更新：" + str(message)[:300])
-        def cleanup() -> None:
-            if getattr(self, "_personal_h20_return_worker", None) is worker:
-                self._personal_h20_return_worker = None
-                if generation == self._personal_h20_cohort_generation and not widget._closing:
-                    widget.setEnabled(True)
-        worker.finished.connect(apply)
-        worker.error.connect(failed)
-        worker.native_thread_finished.connect(cleanup)
-        worker.native_thread_finished.connect(worker.deleteLater)
-        worker.start()
-        return True
+        return self._h20().return_to_verified_view(self._h20_host_port(), context)
 
     def _return_to_research_source(self, value: object) -> None:
         """由 status strip 返回建立目前上下文的頁面並定位原股票。"""
-
-        context: ResearchStockContextDTO | None = None
-        if isinstance(value, ResearchSessionSnapshotDTO):
-            context = value.stock_context
-        else:
-            context = self._coerce_stock_research_context(value)
-        if context is not None and context.source_kind == "broker_flow_dashboard":
-            frame = getattr(self, "_broker_report_return", None)
-            flow = self.smart_money_flow
-            if (not isinstance(frame, _BrokerReportReturn)
-                    or context.stock_code != frame.stock_code
-                    or context.data_date != frame.data_date
-                    or flow._requested_stock_code != frame.stock_code
-                    or flow._dashboard_as_of_date is None
-                    or flow._dashboard_as_of_date.isoformat() != frame.data_date
-                    or flow._dashboard_period != frame.period
-                    or flow._dashboard_scope != frame.scope
-                    or flow._requested_as_of_date != frame.requested_date
-                    or flow._dashboard_snapshot is not frame.snapshot
-                    or flow.scanner_table.currentIndex().row() != frame.selection):
-                self.statusBar().showMessage("原分點資料或選取已改變，未改用其他來源。", 6000)
-                return
-            self.product_shell.activate_route("market", preserve_view_state=True)
-            self.workspace_widgets["market_explore"].select_view("flow")
-            flow.page_scroll_area.verticalScrollBar().setValue(frame.scroll_position)
-            def restore_flow_scroll() -> None:
-                if (self.workspace_stack.currentWidget() is self.workspace_widgets.get("market_explore")
-                        and self.market_tabs.currentWidget() is flow
-                        and flow._dashboard_snapshot is frame.snapshot):
-                    flow.page_scroll_area.verticalScrollBar().setValue(frame.scroll_position)
-            QTimer.singleShot(0, self, restore_flow_scroll)
-            self._broker_report_return = None
-            return
-        if context is None or not context.source_workspace:
-            return
-        if context.source_kind == "official_revenue_saved_selection":
-            self._return_to_revenue_stock_research(context)
-            return
-        if context.source_kind == "official_price_saved_selection":
-            self._return_to_composite_price_stock_research(context)
-            return
-        if context.source_kind == "scheduled_recommendation" and context.source_workspace == "workbench":
-            workbench = getattr(self, "workbench_view", None)
-            daily = getattr(workbench, "_daily_investment_evidence", None)
-            selector = getattr(workbench, "daily_candidate_selector", None)
-            openable = getattr(workbench, "_daily_candidate_selection_is_openable", None)
-            if (
-                daily is None
-                or not callable(openable)
-                or not openable()
-                or selector is None
-                or selector.currentData() != context.stock_code
-                or daily.candidate_result_id != context.result_id
-                or (daily.candidate_source_id or daily.candidate_result_id or "") != context.source_id
-                or (daily.candidate_source_snapshot_id or "") != context.source_snapshot_id
-                or daily.decision_date != context.decision_date
-                or not (daily.candidate_data_date or "").strip()
-                or (daily.candidate_data_date or "") != context.data_date
-            ):
-                self.statusBar().showMessage("首頁原候選已改變或不可讀；未改選其他結果，請回首頁重新明選。", 10000)
-                return
-            self._select_main_workspace("workbench")
-            return
-        if context.source_kind == "industry_theme_snapshot":
-            view = getattr(self, "industry_theme_map_view", None)
-            if self._current_theme_member_navigation(context) is None:
-                self.statusBar().showMessage("原題材版本已變動或不可用；未以新版本替代原研究。")
-                return
-            self._select_main_workspace("market_explore")
-            self.market_tabs.setCurrentWidget(view)
-            restore_scroll = getattr(view, "restore_saved_scroll_position", None)
-            if callable(restore_scroll):
-                restore_scroll()
-            return
-        if (
-            context.source_kind == "daily_market_research_snapshot"
-            and context.source_workspace == "market_explore"
-        ):
-            view = getattr(self, "daily_market_cohort_view", None)
-            tabs = getattr(self, "market_tabs", None)
-            restore = getattr(view, "restore_member_selection", None)
-            original = getattr(self, "_daily_market_cohort_origin", None)
-            restore_context = context
-            # 報告讀取會先清除資料日，再由同一 pinned artifact 回填；
-            # 空白時只可用開啟當下的原 context 重核盤勢列，不猜新日期。
-            if (
-                not context.data_date
-                and type(original) is ResearchStockContextDTO
-                and dataclass_replace(context, data_date=original.data_date) == original
-            ):
-                restore_context = original
-            if (
-                view is None
-                or tabs is None
-                or tabs.indexOf(view) < 0
-                or not callable(restore)
-                or not restore(restore_context)
-            ):
-                self.statusBar().showMessage(
-                    "原研究母體快照、股票或日期已變動；未切換到其他清單或同股結果。"
-                )
-                return
-            self._select_main_workspace("market_explore")
-            tabs.setCurrentWidget(view)
-            return
-        if context.source_kind == "technical_price_saved_source":
-            workspace = getattr(self, "stock_research_workspace", None)
-            detail = getattr(workspace, "price_research_view", None)
-            if (detail is not None and workspace.price_research_context == context
-                    and detail._origin_selection is not None):
-                self._return_from_price_stock_research(detail._origin_selection)
-            else:
-                self.statusBar().showMessage("原價格來源身份不可用；請重新核驗原收藏，未改用其他股票來源。")
-            return
-        if context.source_kind == "personal_h20_research_bookmark":
-            origin = self._personal_h20_bookmark_origin_for_context(context)
-            controls = getattr(getattr(self, "watchlist_view", None), "personal_h20_bookmark_controls", None)
-            if origin is None or controls is None:
-                self.statusBar().showMessage("原 H20 收藏身份無法定位；未選取同股其他收藏。")
-                return
-            self._select_main_workspace("watchlist")
-            if controls._worker is None:
-                controls.refresh_bookmarks()
-            restored = controls.restore_selection(origin[1].bookmark.bookmark_id)
-            if restored == "queued":
-                self.statusBar().showMessage("正在重新整理收藏，完成後核對原 H20 收藏選取。")
-            elif restored != "selected":
-                self.statusBar().showMessage("原 H20 收藏已缺漏或衝突；未用同股其他來源替代。")
-            return
-        if context.source_kind == "personal_h20_saved_cohort":
-            origin = getattr(self, "_personal_h20_research_origin", None)
-            if origin is None or origin[0] != context:
-                self.statusBar().showMessage("原模型選取身份不可用；不以股票字串返回其他名單。")
-                return
-            # 返回已帶精確選取，避免 tab 自動刷新先排另一個完整來源重讀。
-            shell = getattr(self, "product_shell", None)
-            if shell is not None:
-                shell.activate_route("ml", preserve_view_state=True)
-            else:
-                self._select_main_workspace("recommendation")
-            tabs = self.recommendation_view.result_source_tabs
-            with QSignalBlocker(tabs):
-                tabs.setCurrentWidget(self.personal_h20_research_panel)
-                adapter = getattr(self, "unified_screener_workspace", None)
-                if adapter is not None:
-                    adapter.set_ml_mode(True)
-            if not self._return_to_verified_personal_h20_view(context):
-                self._refresh_personal_h20_cohort(origin[1])
-            return
-        self._select_main_workspace(context.source_workspace)
-        if context.source_workspace == "recommendation":
-            view = getattr(self, "recommendation_view", None)
-        elif context.source_workspace == "watchlist":
-            view = getattr(self, "watchlist_view", None)
-        elif context.source_workspace == "portfolio":
-            view = getattr(self, "portfolio_view", None)
-        elif context.source_workspace == "market_explore":
-            self._open_workbench_market_explore()
-            view = None
-        else:
-            view = None
-        if (
-            context.rank_context is not None
-            and context.source_workspace == "watchlist"
-        ):
-            restore = getattr(view, "restore_research_bookmark_stock", None)
-            selected = bool(restore(context)) if callable(restore) else False
-            if not selected:
-                self.statusBar().showMessage(
-                    "原排名收藏來源 ID 或 hash 無法精確返回；未用同股其他收藏替代。"
-                )
-            return
-        if (
-            context.rank_context is not None
-            and context.source_workspace == "recommendation"
-        ):
-            restore = getattr(view, "restore_research_snapshot_stock", None)
-            selected = (
-                bool(
-                    restore(
-                        context.stock_code,
-                        manifest_sha256=context.rank_context.parent_snapshot_hash,
-                    )
-                )
-                if callable(restore)
-                else False
-            )
-            if not selected:
-                self.statusBar().showMessage(
-                    "原排名父快照已變動或目前來源無法定位；未切換到其他模式或最新結果。"
-                )
-            return
-        if context.source_kind == "daily_market_research_snapshot":
-            if context.source_workspace == "watchlist":
-                restore = getattr(view, "restore_research_bookmark_stock", None)
-                selected = bool(restore(context)) if callable(restore) else False
-            else:
-                restore = getattr(view, "restore_research_snapshot_stock", None)
-                selected = (
-                    bool(restore(context.stock_code, manifest_sha256=context.source_snapshot_hash))
-                    if callable(restore) else False
-                )
-            if not selected:
-                self.statusBar().showMessage(
-                    "原每日研究快照已變動或股票不在目前清單；請核對來源，不能用同股替代原結果。"
-                )
-            return
-        if context.source_kind == "paper_portfolio_snapshot" and context.source_workspace == "portfolio":
-            paper_origin = getattr(self, "_paper_stock_research_origin", None)
-            restore_state = getattr(getattr(self, "portfolio_view", None), "restore_origin_state", None)
-            if (
-                not isinstance(paper_origin, tuple)
-                or len(paper_origin) != 2
-                or paper_origin[0] != context
-                or not isinstance(paper_origin[1], Mapping)
-                or not callable(restore_state)
-                or not restore_state(dict(paper_origin[1]))
-            ):
-                self.statusBar().showMessage("原 Paper 模擬帳選取或快照已改變，未改選真實帳本或他列。", 6000)
-                return
-            self._paper_stock_research_origin = None
-            self.product_shell.activate_route("paper", preserve_view_state=True)
-            return
-        if context.source_kind == "portfolio_research_scenario":
-            panel = getattr(view, "portfolio_research_scenario_widget", None)
-            restore = getattr(panel, "restore_artifact", None)
-            if not callable(restore) or not restore(context.source_snapshot_id, context.stock_code):
-                self.statusBar().showMessage("原配置研究封存已更換或無法定位；未以其他帳本同股替代。")
-            return
-        selector = getattr(view, "select_stock", None)
-        if callable(selector):
-            selected = bool(selector(context.stock_code, context.result_id or None))
-            if (
-                not selected
-                and context.source_workspace == "portfolio"
-                and context.result_id
-            ):
-                self._show_research_return_failure(context)
+        MainWindow._nav_returns(self).return_to_research_source(
+            MainWindow._nav_returns_host_port(self), value
+        )
 
     def _show_research_return_failure(self, context: ResearchStockContextDTO) -> None:
         """呈現 Portfolio exact identity 失配，避免使用者誤以為已返回。"""
@@ -6105,6 +4504,15 @@ class MainWindow(QMainWindow):
         price_notes = getattr(getattr(self, "stock_research_workspace", None), "price_notes_widget", None)
         if send_cancel and price_notes is not None:
             price_notes.shutdown()
+        h20_controller = getattr(self, "_h20_controller", None)
+        if send_cancel and h20_controller is not None:
+            try:
+                h20_controller.cancel_all_workers()
+                loading_timer = getattr(self, "_personal_h20_loading_timer", None)
+                if loading_timer is not None:
+                    loading_timer.stop()
+            except Exception as exc:  # pragma: no cover - defensive UI path
+                self._record_shutdown_message(f"PersonalH20Controller 關閉協調失敗：{exc}")
         if send_cancel:
             update_shutdown = getattr(update_view, "begin_shutdown", None)
             if not callable(update_shutdown):

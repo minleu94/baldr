@@ -1377,6 +1377,7 @@ def test_mainwindow_keeps_rule_research_available_when_ml_registry_boundary_fail
     )
     from data_module.ml_research_output_boundary import MLResearchOutputBoundaryError
     import ui_qt.main as qt_main
+    import ui_qt.main_window_services as qt_main_services
 
     error_type = (
         CurrentRestatedMLRegistryError
@@ -1387,7 +1388,7 @@ def test_mainwindow_keeps_rule_research_available_when_ml_registry_boundary_fail
     def fail_registry(*args: object, **kwargs: object) -> None:
         raise error_type("fixture path boundary failure")
 
-    monkeypatch.setattr(qt_main, "CurrentRestatedMLRunRegistry", fail_registry)
+    monkeypatch.setattr(qt_main_services, "CurrentRestatedMLRunRegistry", fail_registry)
     window = qt_main.MainWindow()
     try:
         assert window.stock_research_ml_registry is None

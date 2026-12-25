@@ -97,3 +97,39 @@ def test_report_loader_async_load_and_cooperative_close() -> None:
         time.sleep(0.01)
     assert not loader.is_busy()
     assert ready_emitted == [True]
+
+
+def test_report_loader_late_worker_callbacks_after_qt_deletion(monkeypatch) -> None:
+    from PySide6.QtCore import QCoreApplication, QEvent
+    from shiboken6 import isValid
+    from ui_qt.views.stock_research.report_loader import StockReportLoadController
+
+    app = _app()
+    loader = StockReportLoadController()
+    started = threading.Event()
+    release = threading.Event()
+    native_finished = []
+    exceptions = []
+    monkeypatch.setattr(sys, "excepthook", lambda *args: exceptions.append(args))
+
+    def task():
+        started.set()
+        assert release.wait(3.0)
+        return StockResearchReportDTO(stock_code="2330")
+
+    worker = loader.start_load(loader.begin_request("2330"), "2330", None, task)
+    worker.native_thread_finished.connect(lambda: native_finished.append(True))
+    try:
+        assert started.wait(2.0)
+        loader.deleteLater()
+        QCoreApplication.sendPostedEvents(loader, QEvent.DeferredDelete)
+        assert not isValid(loader)
+    finally:
+        release.set()
+        deadline = time.monotonic() + 3.0
+        while not native_finished and time.monotonic() < deadline:
+            app.processEvents()
+            time.sleep(0.01)
+        QCoreApplication.sendPostedEvents(None, QEvent.DeferredDelete)
+    assert native_finished == [True]
+    assert exceptions == []

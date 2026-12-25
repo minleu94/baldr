@@ -792,7 +792,7 @@ def test_stock_research_cache_manual_reload_stale_worker_rejection_and_empty_sta
 ) -> None:
     app = _app()
     worker_factory = _ManualWorkerFactory()
-    monkeypatch.setattr(report_view_module, "TaskWorker", worker_factory)
+    monkeypatch.setattr("ui_qt.views.stock_research.report_loader.TaskWorker", worker_factory)
 
     class _DummyResearchService:
         def load_report(self, *_args, **_kwargs):

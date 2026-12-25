@@ -95,7 +95,7 @@ def test_history_table_uses_same_exact_projection_even_when_chart_fails(app, mon
     result = project_stock_chart_payload(report)
     assert result.payload is not None
     result = replace(result, payload=replace(result.payload, technical_lines=(_line(),)))
-    monkeypatch.setattr("ui_qt.views.stock_research_report_view.project_stock_chart_payload", lambda *a, **k: result)
+    monkeypatch.setattr("ui_qt.views.stock_research.price_tab.project_stock_chart_payload", lambda *a, **k: result)
     if fail:
         def failed(*_args):
             raise RuntimeError("overlay unavailable")

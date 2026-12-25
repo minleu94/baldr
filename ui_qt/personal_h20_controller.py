@@ -375,7 +375,8 @@ class PersonalH20Controller:
         def cleanup() -> None:
             if self.worker is worker:
                 self.worker = None
-                workspace.set_personal_h20_saved_busy(False)
+                if not host.is_shutdown_requested():
+                    workspace.set_personal_h20_saved_busy(False)
 
         worker.native_thread_finished.connect(cleanup)
         worker.native_thread_finished.connect(worker.deleteLater)
@@ -767,7 +768,8 @@ class PersonalH20Controller:
         def cleanup() -> None:
             if self.worker is worker:
                 self.worker = None
-                workspace.set_personal_h20_saved_busy(False)
+                if not host.is_shutdown_requested():
+                    workspace.set_personal_h20_saved_busy(False)
 
         worker.native_thread_finished.connect(cleanup)
         worker.native_thread_finished.connect(worker.deleteLater)
@@ -970,7 +972,7 @@ class PersonalH20Controller:
         def cleanup(worker: Any) -> None:
             if self.bookmark_worker is worker:
                 self.bookmark_worker = None
-                if not widget._closing:
+                if not host.is_shutdown_requested() and not widget._closing:
                     widget.set_bookmark_busy(False)
 
         def prepared(value: object) -> None:
@@ -1361,7 +1363,7 @@ class PersonalH20Controller:
 
         def cleanup() -> None:
             if self.cohort_worker is worker:
-                if not outcome_delivered and not widget._closing:
+                if not host.is_shutdown_requested() and not outcome_delivered and not widget._closing:
                     widget.setEnabled(True)
                     if loading_timer is not None:
                         loading_timer.stop()
@@ -1376,9 +1378,9 @@ class PersonalH20Controller:
                                 loading_label.setText(
                                     "本次讀取已過期；未套用未完成結果。"
                                 )
-                if refresh_button is not None and not widget._closing:
+                if not host.is_shutdown_requested() and refresh_button is not None and not widget._closing:
                     refresh_button.setEnabled(True)
-                if cancel_button is not None and not widget._closing:
+                if not host.is_shutdown_requested() and cancel_button is not None and not widget._closing:
                     cancel_button.hide()
                 self.cancel_requested = False
                 self.cohort_worker = None
@@ -1623,7 +1625,7 @@ class PersonalH20Controller:
         def cleanup() -> None:
             if self.return_worker is worker:
                 self.return_worker = None
-                if generation == self.cohort_generation and not widget._closing:
+                if not host.is_shutdown_requested() and generation == self.cohort_generation and not widget._closing:
                     widget.setEnabled(True)
 
         worker.finished.connect(apply)

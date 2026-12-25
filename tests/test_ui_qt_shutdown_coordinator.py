@@ -38,6 +38,9 @@ class _Window:
         self.update_view = update_view
         self._status_bar = _StatusBar()
 
+    def _get_existing_view_attr(self, attribute: str) -> object:
+        return getattr(self, attribute, None)
+
     def statusBar(self) -> _StatusBar:
         return self._status_bar
 

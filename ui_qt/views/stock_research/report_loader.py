@@ -8,6 +8,7 @@ import time
 from typing import Any
 
 from PySide6.QtCore import QObject, Signal
+from shiboken6 import isValid
 
 from app_module.research_session import ResearchStockContextDTO
 from app_module.stock_research_report_dtos import StockResearchReportDTO
@@ -113,24 +114,29 @@ class StockReportLoadController(QObject):
         self.workers.add(worker)
         self.active_worker = worker
         worker.started.connect(
-            lambda rid=request_id, code=stock_code: self.loadStarted.emit(rid, code)
+            lambda rid=request_id, code=stock_code: self._emit_if_alive("loadStarted", rid, code)
         )
         worker.finished.connect(
-            lambda report, rid=request_id, code=stock_code, ctx=context: self.reportLoaded.emit(
-                rid, code, report, ctx
+            lambda report, rid=request_id, code=stock_code, ctx=context: self._emit_if_alive(
+                "reportLoaded", rid, code, report, ctx
             )
         )
         worker.error.connect(
-            lambda error, rid=request_id, code=stock_code: self.loadError.emit(rid, code, error)
+            lambda error, rid=request_id, code=stock_code: self._emit_if_alive("loadError", rid, code, error)
         )
         worker.cancelled.connect(
-            lambda rid=request_id, code=stock_code: self.loadCancelled.emit(rid, code)
+            lambda rid=request_id, code=stock_code: self._emit_if_alive("loadCancelled", rid, code)
         )
         worker.native_thread_finished.connect(
             lambda current=worker: self._on_worker_finished(current)
         )
         worker.start()
         return worker
+
+    def _emit_if_alive(self, signal_name: str, *args: Any) -> None:
+        # 視窗可能在原生執行緒完成的 queued callback 送達前已被 Qt 釋放。
+        if isValid(self):
+            getattr(self, signal_name).emit(*args)
 
     def cancel_active(self) -> None:
         """合作式取消目前執行中的主要 worker。"""
@@ -164,7 +170,8 @@ class StockReportLoadController(QObject):
         self.workers.discard(worker)
         if self.active_worker is worker:
             self.active_worker = None
-        self.workerFinished.emit(worker)
+        if isValid(self):
+            self.workerFinished.emit(worker)
         worker.deleteLater()
-        if self.closing and not self.is_busy():
+        if isValid(self) and self.closing and not self.is_busy():
             self.readyToClose.emit()

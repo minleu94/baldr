@@ -342,6 +342,10 @@ def _sample_report(stock_code: str, *, summary_note: str = "") -> StockResearchR
 def _seed_portfolio_manual(window: MainWindow) -> PositionDTO:
     pv = window.portfolio_view
     window.product_shell.activate_route("positions", preserve_view_state=True)
+    app = _app()
+    _drain_events(app)
+    _wait_until(app, lambda: running_task_workers() == ())
+    _drain_events(app)
     pos_1 = PositionDTO(
         position_id="pos_manual_2317",
         portfolio_id="default",
@@ -405,7 +409,8 @@ def _seed_portfolio_manual(window: MainWindow) -> PositionDTO:
     pv._last_portfolio_dto = portfolio
     pv._load_positions_table(portfolio)
     pv._activate_v2_section("positions", account="manual", preferred_tab="holdings", defer_sync=True)
-    target_row = len(all_positions) - 1
+    frame = pv.positions_model.getDataFrame()
+    target_row = next(i for i, pid in enumerate(frame["_position_id"]) if pid == pos_target.position_id)
     pv.positions_table.selectRow(target_row)
     pv._on_position_selected(pv.positions_model.index(target_row, 0))
     pv.positions_table.scrollTo(pv.positions_model.index(target_row, 0))
@@ -472,6 +477,10 @@ def _seed_portfolio_user_declared(window: MainWindow) -> None:
 def _seed_portfolio_paper(window: MainWindow) -> None:
     pv = window.portfolio_view
     window.product_shell.activate_route("paper", preserve_view_state=True)
+    app = _app()
+    _drain_events(app)
+    _wait_until(app, lambda: running_task_workers() == ())
+    _drain_events(app)
     pv._paper_readiness = types.SimpleNamespace(
         status="ready",
         freshness_status="current",
@@ -505,10 +514,12 @@ def _seed_portfolio_paper(window: MainWindow) -> None:
     model = PandasTableModel(pd.DataFrame(rows))
     pv._set_paper_snapshot_model(model)
     pv._activate_v2_section("paper", account="paper", preferred_tab="paper", defer_sync=True)
-    pv.paper_snapshot_table.selectRow(14)
-    pv.paper_snapshot_table.setCurrentIndex(model.index(14, 0))
+    frame = model.getDataFrame()
+    target_row = next(i for i, code in enumerate(frame["證券代號"]) if code == "2330")
+    pv.paper_snapshot_table.selectRow(target_row)
+    pv.paper_snapshot_table.setCurrentIndex(model.index(target_row, 0))
     pv._sync_paper_research_actions()
-    pv.paper_snapshot_table.scrollTo(model.index(14, 0))
+    pv.paper_snapshot_table.scrollTo(model.index(target_row, 0))
 
 
 def test_themes_to_stock_research_to_flow_and_return_retains_version_selection_scroll_and_broker_origin(

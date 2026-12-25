@@ -133,7 +133,7 @@ def test_history_table_compacts_price_values_but_keeps_exact_source_tooltip(app)
     assert table is not None
     model = table.model()
     assert model.index(0, 1).data() == "3.12"
-    assert model.index(0, 4).data() == "-0.12"
+    assert model.index(0, 4).data() == "▼ -0.12"
     tooltip = model.index(0, 1).data(Qt.ToolTipRole)
     assert "收 3.123456789" in tooltip
     assert "漲跌 -0.123456789" in tooltip
@@ -186,9 +186,13 @@ def test_technical_snapshot_uses_metric_cards_with_one_price_table(app):
     page = view.tabs.widget(1)
     cards = page.findChild(QGroupBox, "stockResearchTechnicalMetricCards")
     assert cards is not None and "2026-09-04" in cards.title()
-    value_labels = cards.findChildren(QLabel, "stockResearchTechnicalMetricValue")
-    assert [label.text() for label in value_labels] == ["48.38 點", "1.01 TWD"]
-    assert "原始數值：1.005" in value_labels[1].parentWidget().toolTip()
+    labels = {label.text(): label for label in cards.findChildren(QLabel)}
+    assert "最新收盤：4.00" in labels
+    assert "RSI(14)：48.38（30~70 中性區間）" in labels
+    assert "原始數值：48.38" in labels["RSI(14)：48.38（30~70 中性區間）"].toolTip()
+    assert "MA20：1.01 TWD" in labels
+    assert "原始數值：1.005" in labels["MA20：1.01 TWD"].toolTip()
+    assert "柱狀差 OSC：未提供" in labels
     assert len(page.findChildren(QTableView)) == 1
     view.close()
 

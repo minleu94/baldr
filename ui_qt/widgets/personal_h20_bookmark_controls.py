@@ -393,6 +393,7 @@ class PersonalH20BookmarkControls(QWidget):
         self._operation = ""
         self._refresh_pending = False
         self._restore_selection_id = ""
+        self._restore_rejection_message = ""
         self._has_loaded_list = False
         self._worker: TaskWorker | None = None
         self._closing = False
@@ -462,6 +463,7 @@ class PersonalH20BookmarkControls(QWidget):
             return
         self.watchlist_id = watchlist_id
         self._restore_selection_id = ""
+        self._restore_rejection_message = ""
         self._has_loaded_list = False
         if self._operation != "remove":
             self._generation += 1
@@ -580,6 +582,7 @@ class PersonalH20BookmarkControls(QWidget):
             self.diagnostic_text.setPlainText("personal_h20_bookmark_restore_identity_invalid")
             self._refresh_controls()
             return "rejected"
+        self._restore_rejection_message = ""
         if self._worker is not None:
             if self._operation == "list" or self._refresh_pending:
                 self._restore_selection_id = bookmark_id
@@ -597,6 +600,8 @@ class PersonalH20BookmarkControls(QWidget):
             return "queued"
         if self._apply_exact_selection(bookmark_id):
             return "selected"
+        self._restore_rejection_message = self._restore_rejection_status(bookmark_id)
+        self.status_label.setText(self._restore_rejection_message)
         return "rejected"
 
     def _confirm_remove(self, entry: _PersonalH20BookmarkEntry) -> bool:
@@ -630,6 +635,7 @@ class PersonalH20BookmarkControls(QWidget):
             return
         self._refresh_pending = False
         self._restore_selection_id = ""
+        self._restore_rejection_message = ""
         if self._worker is not None:
             self._generation += 1
             self._worker.cancel(cooperative=True, wait=False)
@@ -643,6 +649,7 @@ class PersonalH20BookmarkControls(QWidget):
         self._generation += 1
         self._refresh_pending = False
         self._restore_selection_id = ""
+        self._restore_rejection_message = ""
         if self._worker is not None and self._operation != "remove":
             self._worker.cancel(cooperative=True, wait=False)
         self._refresh_controls()
@@ -694,6 +701,9 @@ class PersonalH20BookmarkControls(QWidget):
     def _selection_changed(self, _row: int) -> None:
         self._selection_generation += 1
         entry = self._current_entry()
+        if entry is not None and self._restore_rejection_message:
+            self._restore_rejection_message = ""
+            self.status_label.setText("已選取收藏，請核對原來源身份。")
         if entry is None:
             self.diagnostic_text.clear()
         elif entry.error_code:
@@ -826,7 +836,10 @@ class PersonalH20BookmarkControls(QWidget):
             self.status_label.setText("此觀察清單沒有個人 H20 研究收藏。")
         if restore_id and not selection_restored:
             # _apply_exact_selection 已留下確切拒絕原因；列表摘要不覆蓋它。
-            self.status_label.setText(self._restore_rejection_status(restore_id))
+            self._restore_rejection_message = self._restore_rejection_status(restore_id)
+            self.status_label.setText(self._restore_rejection_message)
+        elif self._restore_rejection_message and self._current_entry() is None:
+            self.status_label.setText("上次返回：" + self._restore_rejection_message)
         self._refresh_controls()
 
     def _apply_exact_selection(self, bookmark_id: str) -> bool:

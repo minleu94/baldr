@@ -2865,6 +2865,10 @@ def test_flows_tab_separates_ownership_groups_and_event_table() -> None:
     )
 
     view._render_flows(report)
+    assert view.focus_section("flows", detail_tab="集保級距")
+    assert view.current_flow_detail_tab() == "集保級距"
+    assert view.focus_section("flows", detail_tab="事件證據")
+    assert view.current_flow_detail_tab() == "事件證據"
     tables = {table.objectName(): table for table in view.findChildren(QTableView)}
 
     tier_table = tables["stockResearchShareholdingTiers"]
@@ -2900,7 +2904,7 @@ def test_shareholding_tier_table_shows_all_tdcc_rows_without_inner_scroll() -> N
     view._render_flows(report)
     view.resize(760, 640)
     view.show()
-    view.tabs.setCurrentIndex(3)
+    assert view.focus_section("flows", detail_tab="集保級距")
     _app().processEvents()
 
     table = view.findChild(QTableView, "stockResearchShareholdingTiers")

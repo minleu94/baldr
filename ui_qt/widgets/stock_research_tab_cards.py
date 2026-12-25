@@ -304,7 +304,12 @@ class TechnicalDiagnosticsPanel(QWidget):
                 diff_color = _direction_color(bias)
             row = QHBoxLayout()
             row.setContentsMargins(0, 0, 0, 0)
-            row.addWidget(_muted_label(f"{label}：{_fmt_num(val)}", ma_card), 1)
+            value_label = _muted_label(
+                f"{label}：{metric_text_fn(m) if m is not None else '未提供'}", ma_card
+            )
+            if m is not None:
+                value_label.setToolTip(f"原始數值：{exact_text_fn(val)}")
+            row.addWidget(value_label, 1)
             badge = QLabel(diff_text if val is not None else "未提供", ma_card)
             badge.setStyleSheet(f"color: {diff_color}; font-size: 8.5pt; font-weight: 700; border: none;")
             row.addWidget(badge, 0)
@@ -336,6 +341,8 @@ class TechnicalDiagnosticsPanel(QWidget):
             rsi_zone = "低於 30 區間" if rsi_val < 30 else "高於 70 區間" if rsi_val > 70 else "30~70 中性區間"
         rsi_lbl = QLabel(f"RSI(14)：{_fmt_num(rsi_val)}（{rsi_zone}）", osc_card)
         rsi_lbl.setObjectName("stockResearchTechnicalMetricValue")
+        if rsi_m is not None:
+            rsi_lbl.setToolTip(f"原始數值：{exact_text_fn(rsi_val)}")
         rsi_lbl.setStyleSheet(f"color: {MIDNIGHT_ANALYST.text_primary}; font-weight: 700; border: none;")
         osc_layout.addWidget(rsi_lbl)
         osc_layout.addWidget(_RsiGaugeBar(rsi_val, osc_card))

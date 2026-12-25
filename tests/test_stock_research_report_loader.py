@@ -7,6 +7,7 @@ import sys
 import threading
 import time
 
+import pytest
 from PySide6.QtWidgets import QApplication
 
 from app_module.stock_research_report_dtos import StockResearchReportDTO
@@ -73,6 +74,9 @@ def test_report_loader_async_load_and_cooperative_close() -> None:
     started = threading.Event()
     release = threading.Event()
     ready_emitted: list[bool] = []
+    business_events: list[object] = []
+    loader.reportLoaded.connect(lambda *args: business_events.append(args))
+    loader.loadCancelled.connect(lambda *args: business_events.append(args))
     loader.readyToClose.connect(lambda: ready_emitted.append(True))
 
     rid = loader.begin_request("2330")
@@ -97,9 +101,11 @@ def test_report_loader_async_load_and_cooperative_close() -> None:
         time.sleep(0.01)
     assert not loader.is_busy()
     assert ready_emitted == [True]
+    assert business_events == []
 
 
-def test_report_loader_late_worker_callbacks_after_qt_deletion(monkeypatch) -> None:
+@pytest.mark.parametrize("outcome", ["finished", "error", "cancelled"])
+def test_report_loader_late_worker_callbacks_after_qt_deletion(monkeypatch, outcome) -> None:
     from PySide6.QtCore import QCoreApplication, QEvent
     from shiboken6 import isValid
     from ui_qt.views.stock_research.report_loader import StockReportLoadController
@@ -111,10 +117,13 @@ def test_report_loader_late_worker_callbacks_after_qt_deletion(monkeypatch) -> N
     native_finished = []
     exceptions = []
     monkeypatch.setattr(sys, "excepthook", lambda *args: exceptions.append(args))
+    monkeypatch.setattr(threading, "excepthook", lambda *args: exceptions.append(args))
 
     def task():
         started.set()
         assert release.wait(3.0)
+        if outcome == "error":
+            raise RuntimeError("fixture error")
         return StockResearchReportDTO(stock_code="2330")
 
     worker = loader.start_load(loader.begin_request("2330"), "2330", None, task)
@@ -124,6 +133,8 @@ def test_report_loader_late_worker_callbacks_after_qt_deletion(monkeypatch) -> N
         loader.deleteLater()
         QCoreApplication.sendPostedEvents(loader, QEvent.DeferredDelete)
         assert not isValid(loader)
+        if outcome == "cancelled":
+            worker.cancel(wait=False)
     finally:
         release.set()
         deadline = time.monotonic() + 3.0
@@ -132,4 +143,6 @@ def test_report_loader_late_worker_callbacks_after_qt_deletion(monkeypatch) -> N
             time.sleep(0.01)
         QCoreApplication.sendPostedEvents(None, QEvent.DeferredDelete)
     assert native_finished == [True]
+    assert not loader.workers
+    assert loader.active_worker is None
     assert exceptions == []

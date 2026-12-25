@@ -7,6 +7,8 @@ import subprocess
 import sys
 from types import SimpleNamespace
 
+import pytest
+
 from app_module.research_session import ResearchStockContextDTO
 
 
@@ -205,11 +207,90 @@ def test_mainwindow_shutdown_dependencies_invokes_h20_cancel_all_workers() -> No
     ctrl.bookmark_worker = _FakeWorker("bookmark")
     ctrl.return_worker = _FakeWorker("return")
 
+    stopped = []
     stub_window = SimpleNamespace(
         _h20_controller=ctrl,
+        _personal_h20_loading_timer=SimpleNamespace(stop=lambda: stopped.append(True)),
         _record_shutdown_message=lambda _m: None,
     )
     MainWindow._request_shutdown_dependencies(stub_window, send_cancel=True)
 
+    assert stopped == [True]
     assert cancelled == ["product", "cohort", "bookmark", "return"]
     assert ctrl.cancel_requested is True
+
+@pytest.mark.parametrize("shutdown", [True, False])
+def test_cohort_late_callbacks_do_not_touch_closed_ui(tmp_path, monkeypatch, shutdown) -> None:
+    from PySide6.QtCore import QCoreApplication, QEvent, QObject, QTimer, Signal
+    from PySide6.QtWidgets import QApplication, QLabel, QPushButton, QWidget
+    from shiboken6 import isValid
+    from ui_qt.personal_h20_controller import PersonalH20Controller, PersonalH20HostPort
+
+    app = QApplication.instance() or QApplication([])
+    assert app is not None
+    ctrl = PersonalH20Controller()
+    closing = False
+
+    class Widget(QWidget):
+        def __init__(self):
+            super().__init__()
+            self._closing = False
+            self.summary_label = QLabel(self)
+            self.scope_verification = QLabel(self)
+
+        def clear_error_summary_text(self):
+            pass
+
+    class Worker(QObject):
+        progress = Signal(str, int)
+        finished = Signal(object)
+        error = Signal(str)
+        native_thread_finished = Signal()
+
+        def __init__(self, *args, **kwargs):
+            super().__init__()
+
+        def start(self):
+            pass
+
+    widget = Widget()
+    timer = QTimer()
+    timer.setInterval(10000)
+    loading = QLabel()
+    refresh = QPushButton()
+    cancel = QPushButton()
+    events = []
+    monkeypatch.setattr("ui_qt.workers.task_worker.TaskWorker", Worker)
+    host = PersonalH20HostPort(
+        get_workspace=lambda: None, get_research_widget=lambda: widget,
+        get_watchlist_service=lambda: None, get_watchlist_view=lambda: None,
+        get_report_service=lambda: None, get_parent_widget=lambda: None,
+        is_shutdown_requested=lambda: closing,
+        get_configuration=lambda: (tmp_path, tmp_path / "cfg.json"),
+        get_sqlite_read_root=lambda: tmp_path, show_status=events.append,
+        open_stock_research_context=lambda _c: None, ensure_loading_visible=lambda: None,
+        get_refresh_button=lambda: refresh, get_loading_label=lambda: loading,
+        get_cancel_read_button=lambda: cancel, get_loading_timer=lambda: timer,
+        get_read_started_at=lambda: 0.0, set_read_started_at=lambda _v: None,
+        get_read_phase=lambda: "", set_read_phase=lambda _v: events.append(_v),
+        dialog_cls=lambda *a, **k: None,
+    )
+    ctrl.refresh_cohort(host)
+    worker = ctrl.cohort_worker
+    assert worker is not None and timer.isActive()
+    events.clear()
+    if shutdown:
+        closing = True
+    else:
+        widget.deleteLater()
+        QCoreApplication.sendPostedEvents(widget, QEvent.DeferredDelete)
+        assert not isValid(widget)
+    worker.progress.emit("late", 1)
+    worker.finished.emit(object())
+    worker.error.emit("late error")
+    worker.native_thread_finished.emit()
+    assert ctrl.cohort_worker is None
+    assert not timer.isActive()
+    assert events == []
+    assert not refresh.isEnabled()
+    QCoreApplication.sendPostedEvents(None, QEvent.DeferredDelete)

@@ -135,7 +135,7 @@ class StockReportLoadController(QObject):
 
     def _emit_if_alive(self, signal_name: str, *args: Any) -> None:
         # 視窗可能在原生執行緒完成的 queued callback 送達前已被 Qt 釋放。
-        if isValid(self):
+        if isValid(self) and not self.closing:
             getattr(self, signal_name).emit(*args)
 
     def cancel_active(self) -> None:
@@ -172,6 +172,7 @@ class StockReportLoadController(QObject):
             self.active_worker = None
         if isValid(self):
             self.workerFinished.emit(worker)
-        worker.deleteLater()
+        if not isinstance(worker, QObject) or isValid(worker):
+            worker.deleteLater()
         if isValid(self) and self.closing and not self.is_busy():
             self.readyToClose.emit()

@@ -18,7 +18,8 @@ from pathlib import Path
 import time
 from typing import Any
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import QObject, Qt
+from shiboken6 import isValid
 
 from app_module.research_session import ResearchStockContextDTO
 
@@ -48,6 +49,13 @@ class PersonalH20HostPort:
     get_read_phase: Callable[[], str]
     set_read_phase: Callable[[str], None]
     dialog_cls: Callable[..., Any]
+
+    def ui_available(self, *objects: Any) -> bool:
+        """回呼執行前確認視窗與指定 Qt 元件尚可安全存取。"""
+        return not self.is_shutdown_requested() and all(
+            not isinstance(obj, QObject) or isValid(obj)
+            for obj in (self.get_parent_widget(), *objects)
+        )
 
 
 class PersonalH20Controller:
@@ -87,13 +95,15 @@ class PersonalH20Controller:
         self.saved_reference = None
         self.saved_evidence = None
         self.bookmark_evidence = None
-        if workspace is not None:
+        if workspace is not None and (not isinstance(workspace, QObject) or isValid(workspace)):
             report_view = getattr(workspace, "report_view", None)
+            if isinstance(report_view, QObject) and not isValid(report_view):
+                return
             clear_chart = getattr(report_view, "clear_personal_h20_price_chart", None)
             if callable(clear_chart):
                 clear_chart()
             label = getattr(report_view, "personal_h20_label", None)
-            if label is not None and hasattr(label, "setText"):
+            if label is not None and (not isinstance(label, QObject) or isValid(label)) and hasattr(label, "setText"):
                 label.setText("個人 H20 模型：等待此股受驗預測")
             clear_summary = getattr(workspace, "clear_personal_h20_saved_summary", None)
             if callable(clear_summary):
@@ -241,6 +251,8 @@ class PersonalH20Controller:
         generation = self.generation
 
         def current() -> bool:
+            if not host.ui_available(workspace, workspace.report_view, workspace.personal_h20_saved_summary):
+                return False
             latest_origin = self.bookmark_origin_for_context(
                 context,
                 get_configuration=host.get_configuration,
@@ -375,7 +387,7 @@ class PersonalH20Controller:
         def cleanup() -> None:
             if self.worker is worker:
                 self.worker = None
-                if not host.is_shutdown_requested():
+                if host.ui_available(workspace, workspace.report_view):
                     workspace.set_personal_h20_saved_busy(False)
 
         worker.native_thread_finished.connect(cleanup)
@@ -633,6 +645,8 @@ class PersonalH20Controller:
         )
 
         def current() -> bool:
+            if not host.ui_available(workspace, view, workspace.personal_h20_saved_summary):
+                return False
             try:
                 configured = host.get_configuration() == (market_root, config_path)
             except (OSError, TypeError, ValueError):
@@ -768,7 +782,7 @@ class PersonalH20Controller:
         def cleanup() -> None:
             if self.worker is worker:
                 self.worker = None
-                if not host.is_shutdown_requested():
+                if host.ui_available(workspace, workspace.report_view):
                     workspace.set_personal_h20_saved_busy(False)
 
         worker.native_thread_finished.connect(cleanup)
@@ -863,8 +877,8 @@ class PersonalH20Controller:
         def current() -> bool:
             return (
                 generation == self.generation
+                and host.ui_available(workspace, view, button)
                 and not view._closing
-                and not host.is_shutdown_requested()
                 and view._loaded_report is report
                 and view._loaded_request_context == context
                 and host.get_sqlite_read_root() == sqlite_read_root
@@ -951,7 +965,12 @@ class PersonalH20Controller:
         widget.set_bookmark_busy(True)
         widget.bookmark_status_label.setText("正在重新核驗原保存版本；尚未寫入收藏。")
 
+        def widget_available() -> bool:
+            return host.ui_available(widget, widget.table, widget.bookmark_status_label) and not widget._closing
+
         def current() -> bool:
+            if not widget_available():
+                return False
             item = widget.table.currentItem()
             try:
                 configured = host.get_configuration() == (market_root, config_path)
@@ -972,12 +991,12 @@ class PersonalH20Controller:
         def cleanup(worker: Any) -> None:
             if self.bookmark_worker is worker:
                 self.bookmark_worker = None
-                if not host.is_shutdown_requested() and not widget._closing:
+                if widget_available():
                     widget.set_bookmark_busy(False)
 
         def prepared(value: object) -> None:
             if not current():
-                if not widget._closing and not host.is_shutdown_requested():
+                if widget_available():
                     widget.bookmark_status_label.setText(
                         "選取或來源已變動；未寫入收藏，請重新選取。"
                     )
@@ -992,7 +1011,7 @@ class PersonalH20Controller:
             self.bookmark_worker = mutation
 
             def saved(result: object) -> None:
-                if widget._closing or host.is_shutdown_requested():
+                if not widget_available():
                     return
                 if (
                     not isinstance(result, DailyMarketResearchBookmarkMutationResult)
@@ -1006,8 +1025,9 @@ class PersonalH20Controller:
                     f"{value.stock_code}：{result.message}。"
                 )
                 if result.status in {"added", "already_present"}:
-                    refresh = getattr(host.get_watchlist_view(), "_load_watchlist", None)
-                    if callable(refresh):
+                    watchlist_view = host.get_watchlist_view()
+                    refresh = getattr(watchlist_view, "_load_watchlist", None)
+                    if host.ui_available(watchlist_view) and callable(refresh):
                         refresh()
 
             mutation.finished.connect(saved)
@@ -1015,7 +1035,7 @@ class PersonalH20Controller:
                 lambda message: widget.bookmark_status_label.setText(
                     "保存失敗：" + str(message)[:300]
                 )
-                if not widget._closing and not host.is_shutdown_requested()
+                if widget_available()
                 else None
             )
             mutation.native_thread_finished.connect(lambda: cleanup(mutation))
@@ -1047,7 +1067,7 @@ class PersonalH20Controller:
             lambda message: widget.bookmark_status_label.setText(
                 "未保存收藏：" + str(message)[:300]
             )
-            if not widget._closing and not host.is_shutdown_requested()
+            if widget_available()
             else None
         )
         worker.native_thread_finished.connect(lambda: cleanup(worker))
@@ -1196,11 +1216,16 @@ class PersonalH20Controller:
         self.cohort_worker = worker
         outcome_delivered = False
 
+        def widget_available() -> bool:
+            return host.ui_available(
+                widget, widget.summary_label, widget.scope_verification,
+                loading_timer, loading_label, cancel_button, refresh_button,
+            ) and not widget._closing
+
         def current() -> bool:
             return (
                 generation == self.cohort_generation
-                and not widget._closing
-                and not host.is_shutdown_requested()
+                and widget_available()
                 and host.get_configuration() == (market_root, config_path)
                 and host.get_sqlite_read_root() == sqlite_read_root
                 and self.cohort_worker is worker
@@ -1363,10 +1388,11 @@ class PersonalH20Controller:
 
         def cleanup() -> None:
             if self.cohort_worker is worker:
-                if not host.is_shutdown_requested() and not outcome_delivered and not widget._closing:
+                if loading_timer is not None and (not isinstance(loading_timer, QObject) or isValid(loading_timer)):
+                    loading_timer.stop()
+                if widget_available() and not outcome_delivered:
                     widget.setEnabled(True)
                     if loading_timer is not None:
-                        loading_timer.stop()
                         if cancel_button is not None:
                             cancel_button.setEnabled(False)
                         if loading_label is not None:
@@ -1378,9 +1404,9 @@ class PersonalH20Controller:
                                 loading_label.setText(
                                     "本次讀取已過期；未套用未完成結果。"
                                 )
-                if not host.is_shutdown_requested() and refresh_button is not None and not widget._closing:
+                if widget_available() and refresh_button is not None:
                     refresh_button.setEnabled(True)
-                if not host.is_shutdown_requested() and cancel_button is not None and not widget._closing:
+                if widget_available() and cancel_button is not None:
                     cancel_button.hide()
                 self.cancel_requested = False
                 self.cohort_worker = None
@@ -1593,8 +1619,8 @@ class PersonalH20Controller:
 
         def current() -> bool:
             return (
-                not widget._closing
-                and not host.is_shutdown_requested()
+                host.ui_available(widget, widget.summary_label, report_view)
+                and not widget._closing
                 and self.return_worker is worker
                 and generation == self.cohort_generation
                 and product_generation == self.generation
@@ -1625,7 +1651,7 @@ class PersonalH20Controller:
         def cleanup() -> None:
             if self.return_worker is worker:
                 self.return_worker = None
-                if not host.is_shutdown_requested() and generation == self.cohort_generation and not widget._closing:
+                if host.ui_available(widget) and generation == self.cohort_generation and not widget._closing:
                     widget.setEnabled(True)
 
         worker.finished.connect(apply)

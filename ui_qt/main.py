@@ -4508,6 +4508,9 @@ class MainWindow(QMainWindow):
         if send_cancel and h20_controller is not None:
             try:
                 h20_controller.cancel_all_workers()
+                loading_timer = getattr(self, "_personal_h20_loading_timer", None)
+                if loading_timer is not None:
+                    loading_timer.stop()
             except Exception as exc:  # pragma: no cover - defensive UI path
                 self._record_shutdown_message(f"PersonalH20Controller 關閉協調失敗：{exc}")
         if send_cancel:

@@ -1,0 +1,56 @@
+{
+  "schema_version": 1,
+  "baseline_commit": "883e88eff",
+  "generated_date": "2026-12-25",
+  "description": "ui_qt 大型單檔行數棘輪基準（只降不升；以 UTF-8 splitlines() 精確計算，與 Git 一致）",
+  "tracked_files": {
+    "ui_qt/views/workbench_view.py": {
+      "max_lines": 10784,
+      "note": "下一優先拆分：先抽繪圖元件，再拆摘要與 Advice panels"
+    },
+    "ui_qt/views/portfolio_view.py": {
+      "max_lines": 10782,
+      "note": "涉及 Gate 4 主線，排在 workbench_view.py 之後"
+    },
+    "ui_qt/views/recommendation_view.py": {
+      "max_lines": 10440,
+      "note": "待後續排程拆分"
+    },
+    "ui_qt/views/industry_theme_map_view.py": {
+      "max_lines": 8326,
+      "note": "待後續排程拆分"
+    },
+    "ui_qt/views/update_view.py": {
+      "max_lines": 7866,
+      "note": "待後續排程拆分"
+    },
+    "ui_qt/views/backtest_view.py": {
+      "max_lines": 6885,
+      "note": "待後續排程拆分"
+    },
+    "ui_qt/views/watchlist_view.py": {
+      "max_lines": 6007,
+      "note": "待後續排程拆分"
+    },
+    "ui_qt/views/stock_research_report_view.py": {
+      "max_lines": 5453,
+      "note": "已完成 Phase 1 拆分（8,769 -> 5,453），鎖定上限防止回漲"
+    },
+    "ui_qt/main.py": {
+      "max_lines": 5060,
+      "note": "已完成 Phase 2 拆分（6,652 -> 5,060），鎖定上限防止回漲"
+    },
+    "ui_qt/views/decision_desk_view.py": {
+      "max_lines": 4559,
+      "note": "待後續排程拆分"
+    },
+    "ui_qt/views/unified_screener_workspace.py": {
+      "max_lines": 4322,
+      "note": "待後續排程拆分"
+    },
+    "ui_qt/views/daily_market_research_view.py": {
+      "max_lines": 3768,
+      "note": "待後續排程拆分"
+    }
+  }
+}

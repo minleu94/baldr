@@ -44,3 +44,60 @@ def test_missing_verified_parent_blocks_before_http_or_writes(tmp_path, monkeypa
     with pytest.raises(ValueError, match='weekly'):
         update.main(['--period','2026-Q2','--output-root',str(tmp_path/'child'), '--parent-weekly-root',str(tmp_path/'missing'), '--db-path',str(tmp_path/'formal.db')])
     assert not (tmp_path/'child').exists()
+
+
+def test_monthly_failure_serializes_real_source_diagnostic_slots_without_attribute_error(tmp_path, monkeypatch):
+    from data_module.contracts.fundamental import SourceDiagnostic
+    import data_module.monthly_revenue_snapshot_harvester as harvester
+
+    class FakeResponse:
+        status_code = 200
+        def __init__(self, url: str) -> None:
+            self.url = url
+        def __enter__(self):
+            return self
+        def __exit__(self, *_args):
+            return None
+        def iter_content(self, _chunk_size: int):
+            yield b"<html></html>"
+
+    monkeypatch.setattr(update.requests, "post", lambda url, **_kw: FakeResponse(url))
+    monkeypatch.setattr(
+        update,
+        "parse_current_statement_html",
+        lambda *_a, **_kw: ([{"stock_code": "2330", "market": "twse", "statement": "income"}], {}),
+    )
+    monkeypatch.setattr(update.time, "sleep", lambda _s: None)
+
+    diag = SourceDiagnostic(
+        code="monthly_revenue_snapshot.mops_static_fetch_failed",
+        stock_code="",
+        market="twse",
+        source_id="mops.static",
+        message="failed to fetch MOPS static monthly revenue; period=2026-11; attempts=3; error=HTTP Error 522",
+    )
+    fake_result = harvester.MopsMonthlyRevenueSnapshotResult(
+        rows=[],
+        requested_periods=("2026-11",),
+        fetched_periods=(),
+        diagnostics=(diag,),
+    )
+    captured_kwargs = {}
+
+    def fake_build(**kwargs):
+        captured_kwargs.update(kwargs)
+        return fake_result
+
+    monkeypatch.setattr(harvester, "build_mops_monthly_revenue_snapshot", fake_build)
+
+    rc = update.main(["--period", "2026-Q3", "--output-root", str(tmp_path), "--include-monthly"])
+    assert rc == 2
+    assert captured_kwargs["sleep_seconds"] == 1.5
+    assert captured_kwargs["fetch_retries"] == 2
+    run_root = next(tmp_path.glob("current-mops-statements-*"))
+    receipt = json.loads((run_root / "receipt.json").read_text(encoding="utf-8"))
+    assert receipt["status"] == "blocked"
+    assert receipt["monthly"]["status"] == "failed"
+    assert "AttributeError" not in receipt["monthly"]["reason"]
+    assert "monthly_revenue_snapshot.mops_static_fetch_failed" in receipt["monthly"]["reason"]
+    assert '"market": "twse"' in receipt["monthly"]["reason"]

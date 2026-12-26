@@ -89,6 +89,10 @@ def _retryable_tri_decode(run_dir: Path, manifest: dict[str, object], source_dat
 
 
 def main(argv: list[str] | None = None) -> int:
+    # 無視窗排程會把輸出導向檔案，Windows 預設 cp1252 無法記錄中文。
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure") and not stream.isatty():
+            stream.reconfigure(encoding="utf-8")
     args = parse_arguments(argv)
     try:
         if args.preflight:

@@ -8,7 +8,9 @@ from __future__ import annotations
 
 import csv
 from hashlib import sha256
+import http.client
 import re
+import ssl
 import stat
 import time
 from dataclasses import dataclass
@@ -216,14 +218,28 @@ def build_mops_monthly_revenue_snapshot(
     )
 
 
+_RETRYABLE_MOPS_HTTP_STATUS_CODES = frozenset({429, 500, 502, 503, 504, 520, 522, 524, 525})
+_RETRYABLE_MOPS_WINERRORS = frozenset({10053, 10054, 10060})
+
+
 def _is_retryable_mops_fetch_error(exc: Exception) -> bool:
-    """只重試遠端暫時中斷；HTTP 狀態拒絕或其他錯誤不重送。"""
+    """只重試遠端暫時中斷與暫時性 gateway 錯誤；4xx 權限或參數拒絕不重送。"""
     if isinstance(exc, HTTPError):
-        return False
+        return exc.code in _RETRYABLE_MOPS_HTTP_STATUS_CODES
     if isinstance(exc, URLError):
         reason = exc.reason
-        return isinstance(reason, (TimeoutError, ConnectionError))
-    return isinstance(exc, (TimeoutError, ConnectionError))
+        if isinstance(
+            reason,
+            (TimeoutError, ConnectionError, ssl.SSLError, http.client.HTTPException),
+        ):
+            return True
+        return isinstance(reason, OSError) and getattr(reason, "winerror", None) in _RETRYABLE_MOPS_WINERRORS
+    if isinstance(
+        exc,
+        (TimeoutError, ConnectionError, ssl.SSLError, http.client.HTTPException),
+    ):
+        return True
+    return isinstance(exc, OSError) and getattr(exc, "winerror", None) in _RETRYABLE_MOPS_WINERRORS
 
 
 def parse_mops_monthly_revenue_snapshot_html(

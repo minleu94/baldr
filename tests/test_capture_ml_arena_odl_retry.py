@@ -2,11 +2,26 @@ from __future__ import annotations
 
 import datetime as dt
 import json
+import io
+import sys
 from pathlib import Path
 
 import pytest
 
 from scripts import capture_ml_arena_odl_candidates as cli
+
+
+def test_closed_session_redirected_to_cp1252(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    def closed(*args: object) -> None:
+        raise cli.SessionClosedError("休市")
+
+    output = io.BytesIO()
+    stream = io.TextIOWrapper(output, encoding="cp1252")
+    monkeypatch.setattr(sys, "stdout", stream)
+    monkeypatch.setattr(cli, "capture_candidate", closed)
+    assert cli.main(["--output-root", str(tmp_path)]) == 0
+    stream.flush()
+    assert output.getvalue().decode("utf-8").strip() == "skip: 休市"
 
 
 def _receipts() -> list[dict[str, object]]:

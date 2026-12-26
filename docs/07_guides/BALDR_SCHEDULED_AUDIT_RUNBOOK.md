@@ -2,6 +2,42 @@
 
 12/15–12/16 的 Quick／Evidence、Paper、Forward 及資料來源原件位置與續查界線見 [Evidence／Paper 來源查核與接續](../06_qa/EVIDENCE_SOURCE_RECOVERY_HANDOFF_20261216.md)。最新自然排程仍以同次 terminal 與來源收據為準。
 
+### 2026-12-26 台北排程複核
+
+- A0 恢復程式已修正，截止後可重用截止前完整保存且通過原件雜湊檢查的 recovery 快照，同時對一般快照執行截止時間檢查。隔離測試與量化防線收據位於 `output/tasks/ops-recheck-20261225/a0-cutoff-final/summary.json` 和 `output/tasks/ops-recheck-20261225/a0-quant-guard/summary.json`。排程實際載入的 `output/tasks/ml-arena-a0-phase3-20261130/a0_sources.py` 為 Git 忽略的本機檔。12/22 快照仍缺，原結算未恢復。
+- A0 runner 先嘗試處理證據齊全的逾期結算，再回報當日缺失盤前決策。持倉跨越未結算交易日時，拒絕建立後續決策，避免跳過公司行動與到期處理。隔離回歸為 5 passed，收據 `output/tasks/ops-recheck-20261225/a0-order-final/summary.json`。runner 為 Git 忽略的本機檔，尚無自然排程驗收。
+- 同一缺口檢查涵蓋尚未交割的現金及股票請求權，並要求交易日曆包含最後結算日及決策日。補充回歸 6 passed，收據 `output/tasks/ops-recheck-20261225/a0-final-20261226/summary.json`。
+- 多筆逾期結算亦逐筆檢查與前一次結算之間的交易日缺口，禁止跨過持倉或請求權的未處理日。隔離回歸 7 passed，收據 `output/tasks/ops-recheck-20261225/a0-sequence-final/summary.json`。
+- 12/26 本機唯讀驗證 A0 manifest、收據雜湊與時間鏈，共 29 筆，最新帳戶有 140 筆持倉、0 筆請求權，待結算鎖單執行日為 12/22。鏈尾 SHA-256 `92482c6b32a6d58c9cead80aa3e5719bbbfdd5a6cfbb18d60344a73817aba519`，收據 `output/tasks/ops-recheck-20261225/a0-live-chain-read/summary.json`。12/22 Shadow 一次部分失敗，另一次為 captured_complete，後者包含兩市處置與上櫃公司行動來源，但不涵蓋 A0 所需的兩市暫停交易與終止上市來源，也不是 A0 指定的結算時段快照。
+- A0 一般市場快照新增來源身分不得重複、來源完成時點與快照時間先後檢查。11 項隔離回歸通過，並以 12/21 真實快照唯讀驗證六個來源；收據見 `output/tasks/ops-recheck-20261225/a0-source-integrity/summary.json` 與 `output/tasks/ops-recheck-20261225/a0-source-existing-20261221/summary.json`。
+- ODL 在 12/25 休市時輸出中文觸發 cp1252 編碼錯誤。CLI 將重新導向的 stdout／stderr 設成 UTF-8。休市 `skip` 預期 exit 0，沒有新增候選。交易日仍須比對當次 manifest。
+- 12/24、12/25 官方市場現況各成功 14/15 來源，分別為 TPEx 公告 11500054131、11500050581 回傳 HTTP 522。現況擷取對 522 使用現有外層最多三次嘗試。連續 522 仍保留末次回應並回報失敗。下次核對同次 bundle 三個子步驟、來源數與 raw SHA，現況無 PIT 資格。
+- 12/21 週收集 core exit 0，quarterly_openapi 與月營收仍待 12/28 台北 10:00 自然收據，保留零重試及完整性限制。12/24 A0 盤前缺 12/22 官方狀態，盤後有持倉但缺決策。12/25、12/26 休市跳過，12/26 08:20 witness 為 ALREADY_PUBLISHED、pushed=0。仍須核實舊結算與持倉，禁止以休市成功或事後資料補認盤前決策。
+- 本機驗證見 `output/tasks/ops-recheck-20261225/regression/summary.json`，未重新觸發正式工作。Route B 另依下方日期核准與前置證據辦理。
+
+### 2026-12-26 排程防漏跑與缺件根因加固（二次覆核）
+
+- **12/22 原始證據全機複查結論**：唯讀盤點本機 `C:`、`D:`、`E:`、`F:` 四顆磁碟、`FA_Data/output/release_v4/current_market_status`、`tier1_pit_snapshots` 與 `repo-output`，確認 `2026-12-22 14:00+08:00` 至 `2026-12-23 08:30+08:00` 截止窗內確實無兩市暫停交易與終止上市快照（最早補抓為 `cms_20261223T013616329094Z-dc616e85e1`，台北 `12/23 09:40:29`，晚於 `08:30` 截止 70 分鐘）。唯讀交叉比對 A0 既有 140 筆持倉（29 檔）與 12/22 鎖單前十名（合共 31 檔唯一標的）於 `12/21 20:53` 與 `12/23 09:40` 兩份快照，僅 `7717` 具相同延續處置區間（`2026-12-18~2026-12-29`）、無任何停牌或終止上市異動；惟依嚴格 PIT／前瞻契約，不事後補造截止前證據，維持待 Owner 裁決模擬帳本處置方式。
+- **A0 截止前即時狀態預先擷取加固（防止日線延遲連帶導致無參數即時狀態永久流失）**：
+  - 追查 `12/23` 台北 `07:50`、`08:02`、`08:14` 三次盤前重試實際皆有啟動，但舊版 `a0_paper.py` 先執行 `observed_taiex_sessions`／`taiwan_open_reportable`（可依日期參數事後回查的日線原件），因前一晚 `Quick Update` 漏跑而於第 423 行提前拋出 `official_daily_quote_custody_missing:TWSE:2026-12-22`，導致後面無日期參數、逾 `08:30` 即永久失效的 `checked_status_or_capture()` 完全未執行。
+  - 已於本機 `output/tasks/ml-arena-a0-phase3-20261130/a0_paper.py` 新增 `_precapture_ephemeral_status()` 並調整 `prepare_decision`／`build_settlement` 順序，在觸碰可能延遲的日線與 SQLite 前，先將仍在 `[T 14:00, T+1 08:30)` 截止窗內且待結算或待鎖單的即時市場狀態保存至 `status_recovery`；同時擴充 `a0_sources.py` 的 `_checked_current_status()` 認列跨午夜補跑但嚴格早於次一交易日 `08:30` 截止前的正式 `current_market_status` 快照。
+- **週基本面更新診斷崩潰修復與 MOPS 節流／重試加固**：
+  - 查獲 [update_current_mops_statements.py](../../scripts/update_current_mops_statements.py) 先前展開 `capture.diagnostics` 時誤讀不存在的 `d.source`（`SourceDiagnostic` 為 `slots=True`，實際欄位為 `market`／`source_id`／`stock_code`），若 `12/28` 月營收再遇缺件將拋出 `AttributeError` 掩蓋真實原因；現已修正並改以真實 `SourceDiagnostic` 驗證。
+  - 對照 `12/21` 失敗原件目錄（6 張季報 HTML 連續抓取後零間隔打向 MOPS 月營收，`twse` 失敗未重試、`tpex_2026-11.html` 成功），已於季報與月營收間加入 1.5 秒節流、`fetch_retries=2`，並於 [monthly_revenue_snapshot_harvester.py](../../data_module/monthly_revenue_snapshot_harvester.py) 放行暫時性 gateway HTTP 錯誤（`429/500/502/503/504/520/522/524/525`）與 `HTTPException`／`SSLError` 有限重試（`403` 等 4xx 維持零重試）。
+- **官方市場現況 HTTP 522 退避與同主機節流**：檢視 `12/24`、`12/25` 失敗原件（Cloudflare Error 522 `connection_timeout`、`retry_after: 120`），已於 [refresh_current_market_status_observation.py](../../scripts/refresh_current_market_status_observation.py) 將 522 重試等待由 `0.35s/0.70s` 提高為 `5s/10s`，並於預設擷取器連續請求同一官方主機時加入 `0.35s` 節流。
+- **Windows Task Scheduler 12 項週期排程防重啟漏跑加固**：
+  - 追查 `12/22` 重啟後除晚間資料鏈漏跑外，`baldr-paper-execution-eod-replay-daily`（`22:00`）因 `StartWhenAvailable=False` 未於登入後補跑，連帶未產出 `12/23` date-scoped runtime config，造成隔日 `08:00 PIT`、`10:00 sidecar`、`13:25 Formal`、`21:15 Evidence`、`22:00 Paper EOD` 連鎖 `runtime_config_expired`。
+  - 已透過 Task Scheduler COM（保留原 Action／Trigger／Principal／SDDL ACL、不觸發執行，原 XML 備份於 `output/tasks/schedule-resilience-20261226/scheduler_hardening_20261226T092803Z/`）將 12 項非盤前嚴格對時之啟用中週期工作（`Baldr-ML-Arena-ODL-Forward-Capture`、`Baldr-PIT-MOPS-First-Release-Daily`、`Baldr-PIT-Credit-SBL-Daily`、`baldr-ml-raw-pit-refresh-daily`、`baldr-h6d-daily-screener-daily`、`baldr-arena-shadow-forward-daily`、`Baldr-Arena-A0-Paper-Receipts`、`Baldr-Arena-A0-Hash-Witness`、`baldr-paper-execution-eod-replay-daily`、`baldr-formal-pit-sidecar-postcutoff-daily`、`baldr-formal-input-producer-daily`、`baldr-v2-2-weekly-collection`）統一設為 `StartWhenAvailable=True`、解除電池阻擋，並將過短的 `ExecutionTimeLimit` 放寬為安全上限（A0 Paper `PT5M → PT10M`、A0 Witness `PT3M → PT5M`、ODL 與兩項晚間 PIT 快照 `PT5M → PT15M`）；4 項盤前對時工作維持 `StartWhenAvailable=False`。同步更新 [register_baldr_scheduled_tasks.ps1](../../scripts/scheduled/register_baldr_scheduled_tasks.ps1) 新建任務預設值與 [test_scheduled_scripts_exist.py](../../tests/test_scheduled_scripts_exist.py) 既有 `ColabWeeklyPlan` 契約斷言。
+  - 受控驗證收據：`output/tasks/schedule-resilience-20261226/evidence/qa_final_v3/summary.json`。
+- **A0 前瞻模擬帳本方案 A（`DEGRADED_CONTINUITY`）受控缺口接續與 `12/28` 盤前鎖單恢復（台北 `2026-12-27 02:49+08:00`）**：
+  - 依 Owner 拍板方案 A，不塗改既有 29 筆 `manifest.jsonl` 前綴（原鏈尾 SHA-256 `92482c6b32a6d58c9cead80aa3e5719bbbfdd5a6cfbb18d60344a73817aba519`，執行前備份於 `output/tasks/schedule-resilience-20261226/a0_backup_before_option_a/manifest.jsonl.before.bak`），建立 create-only 具名授權憑證 `prospective/terms/continuity_gap_20261222.json`（SHA-256 `89cc695cb01f7cb710387c145af05b3695fe730dc11ff39ca0b05de2186df12a`），綁定 `12/21` 收盤後（`cms_20261221T125242142678Z-d485d617bf`）與 `12/23 09:40`（`cms_20261223T013616329094Z-dc616e85e1`）雙端完整官方快照及 `12/22 06:12` 同晨 Shadow 6/6 原件（`shadow-2026-12-22-20261221T221209Z`）。
+  - 經 `a0_paper.py --reconcile-continuity-gap` 逐檔驗證 31 檔關聯標的於雙端快照無任何停牌、終止上市或處置歧異後，依序追加 4 筆收據：
+    1. `settlement_20261222.json`（SHA-256 `4ecdb7f0b894e2f432e72f4a482cb10896e030657e54752e068027f8f5f86d90`，結算 `decision_20261221.json`，顯式標記 `prospective_strict: false`、`degraded_gap: true`、`paper_nav_with_rebate: 1.031428995895...`）；
+    2. `settlement_20261223.json`（SHA-256 `a7ef3dba3481882adb1fb322c4995dbb0cab10fd0c4af4a04d6acbae165f8f2b`，`holding_reconciliation_no_decision` 零新買進，使用 `12/23` 截止前合格快照 `cms_20261223T130108794275Z-82a33ea071` 與當日官方行情，`paper_nav_with_rebate: 1.011107826675...`）；
+    3. `settlement_20261224.json`（SHA-256 `3cb51949e12a77a6dfae3a67350c16b3ec0a46c8940c9d062bc7710e42285f3f`，`holding_reconciliation_no_decision` 零新買進，使用 `12/24` 截止前合格快照 `cms_20261224T125049696317Z-386cad867d` 與當日官方行情，`paper_nav_with_rebate: 1.009327103155...`）；
+    4. `decision_20261224.json`（SHA-256 `8dcc14b437325f34d7075736f9787ed8924b28f075de026176b4a0c5a62a1c58`，訊號日 `2026-12-24`、開盤執行日 `2026-12-28`，嚴格早於 `2026-12-28 08:30+08:00` 盤前截止完成鎖單）。
+  - 接續後 `manifest.jsonl` 共 **33 筆**、新鏈尾 SHA-256 `606d9cc755772bb797bff25b8a0992ee6b771e75d650aeaaa3c0e871f5e796e6`、持倉 **150 腿**、`claims=0`；`a0_github_witness.projection` 前 15 筆鎖單前綴零變動，第 16 筆 `decision_20261224.json` 待 `Baldr-Arena-A0-Hash-Witness` 於 `12/27 21:58` 或 `12/28 08:05` 自然排程推送見證。執行收據：`output/tasks/schedule-resilience-20261226/evidence/a0_option_a_exec/summary.json`。
+
 ### 2026-12-21 Evidence 警告分類與 ETF 報表契約修正
 
 在保留工作樹既有未提交變更、資料庫全程唯讀（不複製大型 DB、不改寫原收據、不放寬來源資格）前提下，完成以下修正與隔離重驗：
@@ -147,6 +183,18 @@
 | Paper EOD 與 runtime roll-forward | 12/23 批次 `4987097a3ad0491e808bfee450ff70fe` 的行情依賴過關，成交 adapter 因舊 runtime 過期 exit 2。terminal SHA-256 `de783707f1182557210ca6caf83e49b7f6b45eac8fc7bb938fbb9619de9a05dd`。同輪 roll-forward 已建立 12/24 日期綁定 config，SHA-256 `aa7c5e42d779f06671023efe54a7eece056f8d8e969b2b95dc7f677997bea987`，實體吻合且位於盤前 wrapper 綁定的 v7 根目錄。12/24 仍按自然收據驗證，Route B 註冊條件照原計畫。 |
 
 ### 2026-12-28 Route B 具名核准與註冊準備
+
+**12/25 台北盤前工程修復。** 追查 12/24 HTTP 525 發生在 company source archive 建立之前，`_fetch_official_source` 遇任何 HTTPError 都立即拋出，且收據未附 endpoint。原始失敗市場無法逐筆辨識。盤後診斷使用原 Python fetcher 對 TWSE 及 TPEx 同一官方端點各讀回 HTTP 200、1101 與 903 列，原 bytes SHA 和實際取得時點見 `qa_pit_525_live_diagnosis/main.log`。這批診斷不授盤前證據資格。
+
+- commit `8211f81b5` 增加暫時性 HTTP gateway 錯誤的有限補試（最多四次，等待 5／20／60 秒）及失敗 endpoint、attempt、HTTP status，保留原 HTTP 200、URL、內容、完成時點檢查。到達 08:30 截止時不新啟動請求或補試。76 passed、1 skipped、mypy 通過，收據 `output/tasks/gate7-engineering-convergence-20261221/qa_pit_525_retry/summary.json` SHA-256 `027c49d6c103fda95593d2ec2c97f102264a162ce072d786312d8ed459189c2a`。
+- 12/28 date-scoped runtime 已自然建立，SHA-256 `1b05d68d6bd1c5cb2658282090a6753b2aec1dd8e4c23042eef7c2292e6cffbd` 與 roll-forward 收據相符。雙市日曆 12/25 休市、12/28 和 12/29 開市。已安排 12/28 台北 08:15 同次自然 PIT 覆核及 22:45 前置來源重審。12/29 只為最早可能的新候選日期，須完整自然證據、充足準備窗口及新日期具名核准。原 12/28 OneShot 維持未註冊。
+
+**12/24 晚間註冊決議：受阻，12/28 OneShot 維持未註冊。** 依已核准的日期綁定前置條件判定，保留原核准包。
+
+- 12/24 08:00 自然 PIT launcher exit 2。正式 runtime config 已驗證，Rule source 為 `rule_source_bundle_created`，惟 PIT 擷取遇 `HTTP Error 525`。盤後 sidecar 同日 exit 2，原因是 `verified PIT denominator is missing for 2026-12-24`。缺完整 split producer/consumer proof，前一共同交易日之受控來源資格未通過。
+- 12/24 Rule History 為 `machine_verified_candidate`。22:00 Paper EOD 的依賴檢查通過，run `ed28271b7a8c4515ad82f9a4a555e695` exit 0／`machine_verified_candidate`，financial qualification 仍為 unknown。兩份候選均保留其原始資格。
+- 八份核准包 SHA-256、四個 runtime 檔案的 commit／HEAD／工作樹 Git blob 與 SHA-256、三項 User 環境值雜湊皆吻合。核准 commit 為目前 HEAD 的祖先。新跑的唯讀 launch approval 預檢為 `ready_for_future_activation`、alpha 0，strict readiness 仍待啟動日。以上均未解除前一共同交易日的 PIT 證據缺口。
+- 本次讀回 `output/tasks/gate7-engineering-convergence-20261221/route_b/clock-20261228_candidate/registration_readback_20261224.json` SHA-256 `e411f4ffdb2590bfddd09278ecf9a9d9284bb7d3cdfea7b8ffa543925875923e`，含各原件與 QA 收據 SHA。查無目標 Task，未更動舊任務、環境或 Paper 正式接線。若要安排另一日期，須重新確認自然證據與日期具名核准。
 
 - 啟動依賴已獨立提交至 `bcb49c864`。12/24 註冊前，核對候選包 `runtime_pins.json` SHA-256 `d2d3d0d60056d8cdbae7c23e7b09eff9b21d83ba75280520f7d615b7dcb8189c`，逐項比較核准 commit、HEAD、工作樹 Git blob 與檔案 SHA-256。兩份啟動檔及直接呼叫的 PowerShell、Route B 模組都在約束內。任何差異暫停註冊。12/28 台北 08:20 對應 12/27 PST 16:20，啟動帳號須已登入。
 

@@ -193,6 +193,33 @@ def test_build_mops_snapshot_does_not_retry_http_errors() -> None:
     assert "attempts=1" in result.diagnostics[0].message
 
 
+@pytest.mark.parametrize("status_code", [429, 502, 503, 520, 522, 525])
+def test_build_mops_snapshot_retries_transient_gateway_http_errors(status_code: int) -> None:
+    calls: list[tuple[str, str]] = []
+    sleeps: list[float] = []
+
+    def transient_gateway_then_ok(*, market: str, period: str) -> str:
+        calls.append((market, period))
+        if len(calls) == 1:
+            raise HTTPError("https://mops.twse.com.tw", status_code, "Gateway Error", {}, None)
+        return MOPS_SAMPLE_HTML
+
+    result = build_mops_monthly_revenue_snapshot(
+        start_period="2026-03",
+        end_period="2026-03",
+        markets=("twse",),
+        fetch_date=date(2026, 6, 16),
+        fetch_html=transient_gateway_then_ok,
+        sleep=sleeps.append,
+    )
+
+    assert calls == [("twse", "2026-03"), ("twse", "2026-03")]
+    assert sleeps == [10.0]
+    assert result.fetched_periods == ("2026-03",)
+    assert not result.diagnostics
+    assert len(result.rows) == 1
+
+
 def test_build_records_each_source_time_after_its_response_completes(monkeypatch) -> None:
     source_times = iter(("2026-10-04T00:01:02.123456Z", "2026-10-04T00:03:04.654321Z"))
     monkeypatch.setattr(harvester, "_utc_now_text", lambda: next(source_times))

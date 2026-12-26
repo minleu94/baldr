@@ -39,6 +39,13 @@ from scripts.refresh_current_market_status_observation import (
 )
 
 
+def _first_capture(snapshot: dict[str, object]) -> dict[str, Any]:
+    captures = snapshot["source_captures"]
+    assert isinstance(captures, list) and captures
+    assert isinstance(captures[0], dict)
+    return captures[0]
+
+
 def _install_scripted_http_session(
     monkeypatch: pytest.MonkeyPatch,
     response_for_attempt: Any,
@@ -152,12 +159,12 @@ def test_capture_uses_compact_paths_under_deep_windows_output_root(tmp_path: Pat
         return body, 200, "application/json", url, datetime(2026, 10, 4, tzinfo=timezone.utc), {}
 
     snapshot, run_dir = capture_sources(output_dir=output_root, specs=(spec,), fetcher=fetcher)
-    raw_path = Path(snapshot["source_captures"][0]["raw_path"])
+    raw_path = Path(_first_capture(snapshot)["raw_path"])
 
     assert run_dir.name.startswith("cms_")
     assert raw_path.name == "s0001.bin"
     assert len(str(raw_path)) < 260
-    expected_sha256 = snapshot["source_captures"][0]["raw_sha256"].removeprefix("sha256:")
+    expected_sha256 = _first_capture(snapshot)["raw_sha256"].removeprefix("sha256:")
     assert hashlib.sha256(raw_path.read_bytes()).hexdigest() == expected_sha256
 
 
@@ -339,7 +346,7 @@ def test_tpex_terminated_listing_official_tables_capture_is_typed_and_current_on
         specs=(spec,),
         fetcher=fetcher,
     )
-    capture = snapshot["source_captures"][0]
+    capture = _first_capture(snapshot)
     reader = CurrentMarketStatusReader.from_path(run_dir / "snapshot.json")
     observation = reader.get("5371")
     termination = observation.status_evidence[0]
@@ -476,6 +483,18 @@ def test_fetch_bytes_retries_tpex_gateway_then_returns_success(
     assert retry.status_forcelist == (429, 500, 502, 503, 504, 520, 525)
 
 
+@pytest.mark.parametrize("recover", [True, False])
+def test_http_522_preserves_final_response(monkeypatch: pytest.MonkeyPatch, recover: bool) -> None:
+    monkeypatch.setattr(refresh_script.time, "sleep", lambda _: None)
+    counters = _install_scripted_http_session(
+        monkeypatch,
+        lambda n: (200, b"ok") if recover and n == 1 else (522, b"timeout"),
+    )
+    body, status, *_ = _fetch_bytes("https://official.example.test/status", timeout=1.0)
+    assert counters["attempts"] == (2 if recover else 3)
+    assert (status, body) == ((200, b"ok") if recover else (522, b"timeout"))
+
+
 def test_fetch_bytes_http_520_exhaustion_is_bounded(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -548,9 +567,9 @@ def test_refresh_command_capture_uses_explicit_output_and_preserves_raw_hash(tmp
 
     assert snapshot["scope"] == "current_only"
     assert snapshot["pit_eligible"] is False
-    raw_path = Path(snapshot["source_captures"][0]["raw_path"])
+    raw_path = Path(_first_capture(snapshot)["raw_path"])
     assert raw_path.is_relative_to(run_dir)
-    assert hashlib.sha256(raw_path.read_bytes()).hexdigest() == snapshot["source_captures"][0]["raw_sha256"].removeprefix("sha256:")
+    assert hashlib.sha256(raw_path.read_bytes()).hexdigest() == _first_capture(snapshot)["raw_sha256"].removeprefix("sha256:")
     assert CurrentMarketStatusReader.from_path(run_dir / "snapshot.json").get("1234").listing_status == "listed"
     assert CurrentMarketStatusReader.from_pointer(tmp_path / "qa-only" / "current_market_status_pointer.json").get("1234").listing_status == "listed"
 
@@ -653,7 +672,7 @@ def test_official_notice_capture_keeps_publication_effective_and_raw_lineage(tmp
     assert termination["published_date"] == "2026-09-03"
     assert termination["effective_from"] == "2026-10-01"
     assert termination["notice_reference"] == "證櫃監字第11500054131號"
-    assert termination["raw_sha256"] == snapshot["source_captures"][0]["raw_sha256"]
+    assert termination["raw_sha256"] == _first_capture(snapshot)["raw_sha256"]
     restriction = observation.trading_restrictions[0]
     assert restriction["published_date"] == "2026-09-03"
     assert restriction["effective_from"] == "2026-09-23"
@@ -753,6 +772,8 @@ def test_twse_announcement_api_notice_keeps_effective_interval_and_resume_distin
     )
     assert statement.notice_reference == reference
     assert statement.effective_date.isoformat() == expected_start
+    assert statement.effective_to is not None
+    assert statement.resumed_on is not None
     assert statement.effective_to.isoformat() == expected_end
     assert statement.resumed_on.isoformat() == expected_resume
     # Same-symbol share exchange is not a delisting statement for the company.
@@ -812,8 +833,8 @@ def test_twse_announcement_source_spec_uses_fixed_official_api_and_reader_keeps_
     assert restriction["resumed_on"] == "2026-10-12"
     assert restriction["published_date"] == "2026-09-10"
     assert restriction["notice_reference"] == "臺證上一字第1150018271號"
-    assert restriction["raw_sha256"] == snapshot["source_captures"][0]["raw_sha256"]
-    assert Path(snapshot["source_captures"][0]["raw_path"]).is_file()
+    assert restriction["raw_sha256"] == _first_capture(snapshot)["raw_sha256"]
+    assert Path(_first_capture(snapshot)["raw_path"]).is_file()
 
 
 def test_twse_announcement_api_rejects_duplicate_or_unbound_query_parameters() -> None:
@@ -956,4 +977,5 @@ def test_natural_capture_reads_notice_manifest_and_retains_evidence_next_refresh
     assert reader.get("5371").listing_status == "unknown"
     assert reader.get("5371").trading_restrictions[0]["effective_from"] == "2026-08-24"
     assert reader.get("8183").listing_status == "delisted"
-    assert reader.get("8183").status_evidence[0]["raw_sha256"].startswith("sha256:")
+    digest = reader.get("8183").status_evidence[0]["raw_sha256"]
+    assert isinstance(digest, str) and digest.startswith("sha256:")

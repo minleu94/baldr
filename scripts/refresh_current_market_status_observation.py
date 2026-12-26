@@ -239,6 +239,10 @@ def _fetch_bytes(
                     timeout=(min(timeout, 15), timeout),
                 )
                 body = response.content
+                # 522 已等待上游逾時，使用有意義的退避秒數後重試，耗盡仍保存最後的 HTTP 原件。
+                if response.status_code == 522 and attempt < 2:
+                    time.sleep(5.0 * (attempt + 1))
+                    continue
                 content_length = response.headers.get("Content-Length")
                 content_encoding = str(response.headers.get("Content-Encoding", "identity")).lower()
                 if (
@@ -340,7 +344,13 @@ def capture_sources(
     captures: list[dict[str, object]] = []
     evidence: list[MarketStatusEvidence] = []
     any_failed = False
+    last_host: str | None = None
     for source_index, spec in enumerate(specs or source_specs(), start=1):
+        current_host = urlsplit(spec.url).hostname
+        if fetcher is _fetch_bytes and last_host is not None and current_host == last_host:
+            # 連續擊打同一官方主機（如 TPEx 連續 8 個端點）時略作節流，降低 Cloudflare 522 機率。
+            time.sleep(0.35)
+        last_host = current_host
         record: dict[str, object] = {
             "source_id": spec.source_id,
             "description": spec.description,

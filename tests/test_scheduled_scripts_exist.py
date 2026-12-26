@@ -37,29 +37,35 @@ def test_required_scheduled_scripts_exist() -> None:
 
 
 def test_register_and_unregister_support_dry_run_modes() -> None:
+    from scripts.inspect_scheduled_task_registration import build_registration_plan
+
     register_text = (SCHEDULED_DIR / "register_baldr_scheduled_tasks.ps1").read_text(encoding="utf-8")
     register_cmd_text = (SCHEDULED_DIR / "register_baldr_scheduled_tasks.cmd").read_text(encoding="utf-8")
     unregister_text = (SCHEDULED_DIR / "unregister_baldr_scheduled_tasks.ps1").read_text(encoding="utf-8")
+    planned_names = {item["name"] for item in build_registration_plan()["tasks"]}
 
-    assert "ValidateSet('DryRun', 'Register', 'WeeklyRegister', 'RegisterAll')" in register_text
+    assert "ValidateSet('DryRun', 'Register', 'WeeklyRegister', 'RegisterAll', 'ColabWeeklyPlan')" in register_text
     assert "ValidateSet('DryRun', 'Unregister')" in unregister_text
     assert "register-all" in register_cmd_text
-    assert "Wrapper preflight failed" in register_cmd_text
-    assert "baldr-data-freshness-check-daily" in register_text
-    assert "baldr-official-market-events-daily" in register_text
-    assert "baldr-ml-raw-pit-refresh-daily" in register_text
-    assert "baldr-recommendation-snapshot-daily" in register_text
-    assert "baldr-evidence-pipeline-dry-run-daily" in register_text
-    assert "baldr-ml-promotion-evidence-daily" in register_text
-    assert "baldr-ml-promotion-authority-daily" in register_text
-    assert "baldr-ml-allocation-copilot-daily" in register_text
-    assert "baldr-decision-evidence-capture-daily" in register_text
-    assert "baldr-forward-outcomes-daily" in register_text
-    assert "baldr-paper-portfolio-daily" in register_text
-    assert "baldr-paper-execution-eod-replay-daily" in register_text
-    assert "baldr-pit-sector-membership-preopen-capture-daily" in register_text
-    assert "baldr-formal-pit-sidecar-postcutoff-daily" in register_text
-    assert "baldr-v2-2-weekly-collection" in register_text
+    assert "Wrapper preflight failed" in register_text
+    for required_task in (
+        "baldr-data-freshness-check-daily",
+        "baldr-official-market-events-daily",
+        "baldr-ml-raw-pit-refresh-daily",
+        "baldr-recommendation-snapshot-daily",
+        "baldr-evidence-pipeline-dry-run-daily",
+        "baldr-ml-promotion-evidence-daily",
+        "baldr-ml-promotion-authority-daily",
+        "baldr-ml-allocation-copilot-daily",
+        "baldr-decision-evidence-capture-daily",
+        "baldr-forward-outcomes-daily",
+        "baldr-paper-portfolio-daily",
+        "baldr-paper-execution-eod-replay-daily",
+        "baldr-pit-sector-membership-preopen-capture-daily",
+        "baldr-formal-pit-sidecar-postcutoff-daily",
+        "baldr-v2-2-weekly-collection",
+    ):
+        assert required_task in planned_names
     assert "baldr-official-market-events-daily" in unregister_text
     assert "baldr-paper-execution-eod-replay-daily" in unregister_text
     assert "baldr-pit-sector-membership-preopen-capture-daily" in unregister_text
@@ -67,7 +73,7 @@ def test_register_and_unregister_support_dry_run_modes() -> None:
     assert "baldr-ml-raw-pit-refresh-daily" in unregister_text
     assert "baldr-ml-promotion-evidence-daily" in unregister_text
     assert "baldr-ml-promotion-authority-daily" in unregister_text
-    assert "baldr-evidence-working-copy-smoke-manual" not in register_text
+    assert "baldr-evidence-working-copy-smoke-manual" not in planned_names
     assert "baldr-evidence-working-copy-smoke-manual" in unregister_text
 
 

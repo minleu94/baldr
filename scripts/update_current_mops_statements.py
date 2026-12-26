@@ -3,7 +3,7 @@ from __future__ import annotations
 import argparse
 from collections.abc import Mapping
 from datetime import datetime,timezone
-import hashlib,json,sqlite3,sys,os
+import hashlib,json,sqlite3,sys,os,time
 from pathlib import Path
 from uuid import uuid4
 import requests
@@ -119,9 +119,11 @@ def main(argv:list[str]|None=None)->int:
                 monthly_path=args.monthly_snapshot
             else:
                 monthly_root=root/'monthly';monthly_path=monthly_root/'snapshot.csv'
-                capture=build_mops_monthly_revenue_snapshot(start_period=month,end_period=month,markets=('twse','tpex'),fetch_date=today,save_html_dir=monthly_root/'raw_html')
+                # 季報連續六次請求後稍作節流並啟用有限重試，避免 MOPS 瞬間連線拒絕。
+                time.sleep(1.5)
+                capture=build_mops_monthly_revenue_snapshot(start_period=month,end_period=month,markets=('twse','tpex'),fetch_date=today,save_html_dir=monthly_root/'raw_html',sleep_seconds=1.5,fetch_retries=2)
                 if capture.diagnostics or not capture.valid_candidate:
-                    diag_details=[{'code':d.code,'source':d.source,'message':d.message} for d in capture.diagnostics]
+                    diag_details=[{'code':d.code,'market':d.market,'source_id':d.source_id,'stock_code':d.stock_code,'message':d.message} for d in capture.diagnostics]
                     raise ValueError(f"月營收抓取未完整: {json.dumps(diag_details,ensure_ascii=False)}")
                 write_mops_snapshot_csv(monthly_path,capture.rows)
             plan=plan_current_revenue(monthly_path);records.extend(plan.records);monthly=plan.custody

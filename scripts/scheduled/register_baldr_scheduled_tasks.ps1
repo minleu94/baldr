@@ -180,10 +180,18 @@ function New-ManagedDefinition($Service, $ExistingTask, [object]$Operation) {
         $definition.Principal.UserId = $CreatePrincipalSid
         $definition.Principal.LogonType = 3
         $definition.Principal.RunLevel = 0
+        $strictPreopenTasks = @(
+            'baldr-paper-portfolio-daily',
+            'baldr-ml-allocation-forward-daily',
+            'baldr-pit-sector-membership-preopen-capture-daily',
+            'baldr-valuation-preopen-retry',
+            'baldr-credit-candidate-preopen-retry'
+        )
+        $allowCatchUp = ($Operation.enabled_policy -ne 'disabled') -and ($Operation.name -notin $strictPreopenTasks)
         $definition.Settings.AllowDemandStart = $true
-        $definition.Settings.DisallowStartIfOnBatteries = $true
-        $definition.Settings.StopIfGoingOnBatteries = $true
-        $definition.Settings.StartWhenAvailable = $false
+        $definition.Settings.DisallowStartIfOnBatteries = (-not $allowCatchUp)
+        $definition.Settings.StopIfGoingOnBatteries = (-not $allowCatchUp)
+        $definition.Settings.StartWhenAvailable = $allowCatchUp
         $definition.Settings.MultipleInstances = 2
         $definition.Settings.ExecutionTimeLimit = 'PT2H'
         $definition.Settings.RestartCount = 0

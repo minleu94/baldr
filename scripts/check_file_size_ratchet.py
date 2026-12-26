@@ -5,7 +5,9 @@
 提供純唯讀報表與 JSON 摘要。
 
 預設永遠為唯讀模式（不修改任何基準檔、不阻擋正常開發）；
-只有在明確指定 ``--strict`` 時，若出現超過基準的檔案或遺失的追蹤檔案，才回傳退出碼 1。
+只有指定 ``--strict`` 時，回漲、追蹤檔消失或新增超限檔才回傳退出碼 1。
+預設以 HEAD 比對工作樹。分支審查請用 --base-ref 指定分叉點。
+改名視為舊路徑消失及新路徑加入，未追蹤的新檔也納入掃描。
 """
 
 from __future__ import annotations
@@ -13,6 +15,8 @@ from __future__ import annotations
 import argparse
 from dataclasses import asdict, dataclass
 import json
+import subprocess
+import sys
 from pathlib import Path
 from typing import Any, Sequence
 
@@ -49,10 +53,12 @@ class RatchetReport:
     total_delta: int
     entries: tuple[RatchetEntryResult, ...]
     top_files: tuple[tuple[str, int], ...] = ()
+    comparison_ref: str = ""
+    new_large_files: tuple[tuple[str, int], ...] = ()
 
     @property
     def has_violations(self) -> bool:
-        return self.regressed_count > 0 or self.missing_count > 0
+        return bool(self.regressed_count or self.missing_count or self.new_large_files)
 
 
 def count_file_lines(path: Path) -> int:
@@ -94,18 +100,52 @@ def scan_top_python_files(
     return tuple((rel, lines) for lines, rel in rows[:limit])
 
 
+def _git(root: Path, *args: str) -> str:
+    return subprocess.check_output(
+        ["git", "-C", str(root), *args], encoding="utf-8"
+    )
+
+
 def evaluate_ratchet(
     repo_root: Path,
     baseline_path: Path,
     *,
     top_n: int = 0,
     scan_packages: Sequence[str] = DEFAULT_SCAN_PACKAGES,
+    base_ref: str | None = None,
+    new_file_limit: int = 1000,
 ) -> RatchetReport:
     """純唯讀執行行數棘輪比對，絕不修改任何檔案。"""
 
     payload = load_ratchet_baseline(baseline_path)
     tracked_files: dict[str, Any] = payload["tracked_files"]
     baseline_commit = str(payload.get("baseline_commit", ""))
+    # 以選定版本的實際行數收緊舊上限。無 Git 的匯出目錄只能比對靜態基準。
+    revision = ""
+    existing: set[str] = set()
+    if base_ref or (repo_root / ".git").exists():
+        revision = _git(repo_root, "rev-parse", "--verify", "--end-of-options",
+                        (base_ref or "HEAD") + "^{commit}").strip()
+        existing = set(_git(repo_root, "ls-tree", "-rz", "--name-only", revision).split("\0"))
+        # 防止同一份變更移除基準項目後，再透過改名繞過檢查。
+        if baseline_path.is_relative_to(repo_root):
+            rel = baseline_path.relative_to(repo_root).as_posix()
+            if rel in existing:
+                old = json.loads(_git(repo_root, "show", f"{revision}:{rel}"))["tracked_files"]
+                tracked_files = {**old, **tracked_files}
+    if new_file_limit < 1:
+        raise ValueError("新檔上限必須為正整數")
+    new_large = []
+    for package in scan_packages:
+        for path in (repo_root / package).rglob("*.py"):
+            rel = path.relative_to(repo_root).as_posix()
+            if rel in existing or "__pycache__" in path.parts or not path.is_file():
+                continue
+            if not revision and rel in tracked_files:
+                continue
+            size = count_file_lines(path)
+            if size > new_file_limit:
+                new_large.append((rel, size))
 
     entries: list[RatchetEntryResult] = []
     reduced = unchanged = regressed = missing = 0
@@ -114,6 +154,9 @@ def evaluate_ratchet(
 
     for rel_path, meta in tracked_files.items():
         max_lines = int(meta["max_lines"]) if isinstance(meta, dict) else int(meta)
+        if rel_path in existing:
+            previous = _git(repo_root, "show", f"{revision}:{rel_path}")
+            max_lines = min(max_lines, len(previous.splitlines()))
         note = str(meta.get("note", "")) if isinstance(meta, dict) else ""
         total_baseline += max_lines
         target = repo_root / rel_path
@@ -178,6 +221,8 @@ def evaluate_ratchet(
         total_delta=total_current - total_baseline,
         entries=tuple(entries),
         top_files=top_files,
+        comparison_ref=revision,
+        new_large_files=tuple(sorted(new_large)),
     )
 
 
@@ -204,6 +249,9 @@ def format_text_report(report: RatchetReport) -> str:
         lines.append(
             f"{status_label[entry.status]:<10} {entry.baseline_max_lines:>8,} {cur_str:>8} {delta_str:>8}  {entry.path}"
         )
+    lines.append(f"比對版本：{report.comparison_ref or '僅靜態基準'}")
+    for path, size in report.new_large_files:
+        lines.append(f"NEW LARGE {size:,}  {path}")
     if report.top_files:
         lines.append("")
         lines.append(f"掃描前 {len(report.top_files)} 大單檔：")
@@ -238,7 +286,7 @@ def build_parser() -> argparse.ArgumentParser:
         "--packages",
         nargs="+",
         default=list(DEFAULT_SCAN_PACKAGES),
-        help="配合 --top 掃描的套件目錄（預設 ui_qt）。",
+        help="掃描新檔與 --top 的套件目錄（預設 ui_qt）。",
     )
     parser.add_argument(
         "--json",
@@ -248,8 +296,11 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--strict",
         action="store_true",
-        help="若有任何檔案超過基準或遺失，回傳退出碼 1（預設唯讀報表永遠回傳 0）。",
+        help="回漲、追蹤檔消失或新增超限檔時回傳退出碼 1，預設只警示。",
     )
+    parser.add_argument("--base-ref", help="比對的 Git 版本，預設 HEAD。審查分支時指定分叉點。")
+    parser.add_argument("--new-file-limit", type=int, default=1000,
+                        help="新增或改名 Python 檔的行數上限，預設 1000")
     return parser
 
 
@@ -266,6 +317,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         baseline_path,
         top_n=args.top,
         scan_packages=args.packages,
+        base_ref=args.base_ref,
+        new_file_limit=args.new_file_limit,
     )
     if args.json:
         payload = asdict(report)
@@ -279,4 +332,5 @@ def main(argv: Sequence[str] | None = None) -> int:
 
 
 if __name__ == "__main__":
+    sys.stdout.reconfigure(encoding="utf-8")
     raise SystemExit(main())

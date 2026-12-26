@@ -3,6 +3,9 @@
 from __future__ import annotations
 
 import json
+import os
+import subprocess
+import sys
 from pathlib import Path
 
 from scripts.check_file_size_ratchet import (
@@ -87,7 +90,36 @@ def test_cli_readonly_default_vs_strict_mode(tmp_path: Path, capsys) -> None:
     assert rc_strict == 1
 
 
-def test_repo_ratchet_baseline_currently_passes_strict() -> None:
+def test_repo_ratchet_is_advisory_by_default() -> None:
     repo_root = Path(__file__).resolve().parent.parent
-    rc = main(["--repo-root", str(repo_root), "--strict"])
-    assert rc == 0
+    result = subprocess.run(
+        [sys.executable, str(repo_root / "scripts/check_file_size_ratchet.py")],
+        env=dict(os.environ, PYTHONIOENCODING="cp1252"),
+        capture_output=True, check=True,
+    )
+    assert "唯讀報表" in result.stdout.decode("utf-8")
+
+
+def test_regrowth_new_and_renamed_files(tmp_path: Path) -> None:
+    def git(*args: str) -> None:
+        subprocess.run(["git", *args], cwd=tmp_path, check=True)
+
+    git("init", "-q")
+    package = tmp_path / "ui_qt"
+    package.mkdir()
+    known = package / "known.py"
+    known.write_text("x\n" * 500, encoding="utf-8")
+    baseline = tmp_path / "baseline.json"
+    baseline.write_text(json.dumps({"tracked_files": {"ui_qt/known.py": 1000}}), encoding="utf-8")
+    git("add", "ui_qt", "baseline.json")
+    git("-c", "user.name=Fixture", "-c", "user.email=test@example.invalid",
+        "commit", "-qm", "fixture")
+    known.write_text("x\n" * 900, encoding="utf-8")
+    (package / "new.py").write_text("y\n" * 1500, encoding="utf-8")
+    report = evaluate_ratchet(tmp_path, baseline)
+    assert report.entries[0].delta == 400
+    assert report.new_large_files == (("ui_qt/new.py", 1500),)
+    known.rename(package / "renamed.py")
+    baseline.write_text('{"tracked_files": {}}', encoding="utf-8")
+    assert evaluate_ratchet(tmp_path, baseline).missing_count == 1
+    assert main(["--repo-root", str(tmp_path), "--baseline", str(baseline), "--strict"]) == 1

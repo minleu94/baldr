@@ -9,3 +9,5 @@
 台北 18:35 的 `Baldr-PIT-Credit-SBL-Daily` 須查 `output/pit_snapshots/credit_sbl` 同日 failures、daily 與三份原件 SHA。逐來源核對 `observed_at`、`verified_source_date` 和重試次數，日期落後要另列。TPEx 傳輸中斷或 HTTP 502、503、504、522、524、525 最多四次，間隔 2、5、10 秒。只承認實際觀察時點的候選資料，隔離重驗不可補算既有缺日。
 
 只讀 PROJECT_SNAPSHOT.md 頂部與 BALDR_SCHEDULED_AUDIT_RUNBOOK.md 相關節次，遇設定差異再讀 SCHEDULE_OPERATIONS_AND_MIGRATION.md。受控 Python 檢查使用 `scripts/run_bounded_qa.py`。更新 memory.md 時保留最新基準、上次成功查核時間、告警去重資訊及未解除問題（<4KB）。
+
+12/28 TPEx 日行情連線逾時缺日，Quick 單次請求增至四次，缺日再以 30／60 秒間隔補試兩輪。21:00 自然 freshness launcher 對同日已結束且明列 TPEx 缺日的 Quick 自動補試原 producer 一次，保存首次 Quick 收據並重驗原 TWSE 與 TAIEX 證據後重建 freshness。21:10 自然推薦最多等待此補試 30 分鐘，手動 freshness 保持唯讀。Paper dependency gate 允許明確 TPEx 缺日衍生的 freshness blocker 等待重試，其他未知 blocker 停止。A0 保留原 07:50／08:02／08:14 自然補試及 08:30 鎖單截止。12/29 台北 04:39 使用專項授權完成 12/28 TPEx 874 列原件、CSV 與 SQLite publication，A0 追加 settlement 與 decision 至 35 筆。Paper 跨日已無到期可執行推薦，須追蹤 12/28 無成交及下一次正常 frozen recommendation。證據 `output/tasks/tpex-recovery-20261229/`。

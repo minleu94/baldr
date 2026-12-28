@@ -50,6 +50,13 @@ _RETRYABLE_GATE_MARKERS = (
     "daily_prices_target_open_rows_unavailable",
     "source_file_missing:",
     "source_file_set_incomplete",
+    "freshness_required_source_not_current:tpex.daily_prices.raw:stale",
+    "freshness_required_source_not_current:sqlite.daily_prices:partial",
+    "freshness_required_source_date_not_target:tpex.daily_prices.raw:actual",
+    "freshness_lane_warning_unclassified:sqlite_daily_prices_raw_reconciliation_partial",
+    "freshness_lane_warning_unclassified:tpex_daily_price_file_missing:",
+    "freshness_lane_warning_unclassified:source_freshness_degraded:tpex.daily_prices.raw",
+    "freshness_lane_warning_unclassified:source_freshness_degraded:sqlite.daily_prices",
 )
 _TRANSIENT_RECEIPT_STATES = frozenset(
     {"running", "pending", "in_progress", "waiting", "not_run", "missing", "unknown"}
@@ -270,6 +277,10 @@ def _gate_retryable(gate: Mapping[str, object]) -> bool:
     if not isinstance(blockers, Sequence) or isinstance(blockers, (str, bytes)):
         return False
     values = list(blockers)
+    # 只有明確缺少 TPEx 日行情時，允許等待重新產生 freshness 收據。
+    if any(str(value).startswith("freshness_lane_warning_unclassified:tpex_daily_price_file_missing:")
+           for value in values):
+        values = [value for value in values if value != "freshness_status_not_passed:degraded"]
     return bool(values) and all(_gate_blocker_is_retryable(value) for value in values)
 
 

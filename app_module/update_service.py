@@ -1633,6 +1633,7 @@ class UpdateService :
         twse_no_data_dates: Optional[list[str]] = None,
         progress_callback: Optional[Callable[[str, int], None]] = None,
         cancel_callback: Optional[Callable[[], bool]] = None,
+        missing_date_retry_delays: tuple[float, ...] = (),
     ) -> Dict[str, Any]:
         """逐日更新 TPEX 官方收盤行情，會記錄實際回應日並可選擇同步到 SQLite。"""
         import logging
@@ -1794,6 +1795,14 @@ class UpdateService :
                         result,
                         phase='requested',
                     )
+                for retry_delay in missing_date_retry_delays:
+                    if result.success or requested_date in (twse_no_data_dates or []):
+                        break
+                    if sleep_with_cancel(retry_delay):
+                        return cancelled_result(f"TPEX 補試已取消（{requested_date}）")
+                    result = source.update_for_date(requested_date)
+                    append_failure_diagnostic(requested_date, result, phase='scheduled_retry')
+                effective_source_date = result.source_date or requested_date
 
                 if _is_cancel_requested(cancel_callback):
                     return cancelled_result(f"TPEX 每日股價區間更新已取消（已完成 {requested_date}）")

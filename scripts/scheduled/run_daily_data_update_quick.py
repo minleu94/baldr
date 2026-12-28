@@ -692,6 +692,19 @@ def _run_step(
     return None
 
 
+def _tpex_recovery_prior_steps(end_date: str) -> list[dict[str, Any]]:
+    """只承接同日自然補試首次 Quick 的來源證據，後續 publisher 重新驗證。"""
+    path = os.environ.get("BALDR_TPEX_RECOVERY_PRIOR_QUICK")
+    if not path:
+        return []
+    from scripts.scheduled.retry_missing_tpex_before_freshness import needs_retry
+
+    prior = json.loads(Path(path).read_bytes())
+    if not needs_retry(prior, end_date.replace("-", "")):
+        raise ValueError("TPEx recovery prior Quick identity mismatch")
+    return prior["steps"]
+
+
 def _sync_daily_price_files_with_twse_evidence(
     service: Any,
     *,
@@ -708,6 +721,11 @@ def _sync_daily_price_files_with_twse_evidence(
             twse_result = result
             break
     diagnostics = twse_result.get("source_diagnostics", [])
+    if not diagnostics:
+        for step in _tpex_recovery_prior_steps(end_date):
+            if step.get("name") == "update_twse_daily_prices" and step.get("status") == "passed":
+                diagnostics = step.get("result", {}).get("source_diagnostics", [])
+                break
     if not isinstance(diagnostics, list):
         diagnostics = []
     trusted_diagnostics = [
@@ -747,6 +765,7 @@ def _publish_quick_daily_price_source_bundle(
     completed_at: datetime,
     quick_status: str,
     steps: list[dict[str, Any]],
+    recovery_end_date: str | None = None,
 ) -> dict[str, Any]:
     """只收集本輪 SQLite sync 回傳的 captured descriptor，不掃描舊收據。"""
     sync_steps = [
@@ -793,6 +812,13 @@ def _publish_quick_daily_price_source_bundle(
     index_steps = [step for step in steps if step.get("name") == "sync_market_index_to_sqlite"]
     index_result = index_steps[0].get("result") if len(index_steps) == 1 else None
     index_observation = index_result.get("row_evidence") if isinstance(index_result, Mapping) else None
+    if recovery_end_date and (
+        not isinstance(index_observation, Mapping) or index_observation.get("status") != "captured"
+    ):
+        for step in _tpex_recovery_prior_steps(recovery_end_date):
+            if step.get("name") == "sync_market_index_to_sqlite" and step.get("status") == "passed":
+                index_observation = step.get("result", {}).get("row_evidence")
+                break
     if not isinstance(index_observation, Mapping) or index_observation.get("status") != "captured":
         return {"status": "unknown", "reason_code": "taiex_publication_descriptor_missing"}
     normalized_index = {
@@ -1746,6 +1772,7 @@ def main(argv: list[str] | None = None) -> int:
                 force_refresh=False,
                 sync_to_sqlite=False,
                 break_on_repeated_source_date=False,
+                missing_date_retry_delays=(30, 60),
                 twse_no_data_dates=next((s["result"].get("no_data_skipped_dates", []) for s in steps if s["name"] == "update_twse_daily_prices"), []),
             ),
             warning_only=True,
@@ -2247,6 +2274,7 @@ def main(argv: list[str] | None = None) -> int:
         completed_at=completed_at,
         quick_status=final_status,
         steps=steps,
+        recovery_end_date=end_date,
     )
     payload = {
         "task": "baldr-data-update-quick-daily",
@@ -2256,6 +2284,7 @@ def main(argv: list[str] | None = None) -> int:
         "completed_at": completed_at.isoformat(),
         "process_id": os.getpid(),
         "checked_at": completed_at.isoformat(),
+        "tpex_recovery_prior_quick_receipt": os.environ.get("BALDR_TPEX_RECOVERY_PRIOR_QUICK"),
         "data_root": str(config.data_root),
         "output_root": str(config.output_root),
         "formal_output_root": str(formal_output_root),

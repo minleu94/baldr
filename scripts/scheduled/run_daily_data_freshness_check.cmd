@@ -12,6 +12,9 @@ if "%OUTPUT_ROOT%"=="" set "OUTPUT_ROOT=%DATA_ROOT%\output"
 if "%DB_PATH%"=="" set "DB_PATH=%DATA_ROOT%\sqlite\twstock.db"
 if "%STALE_DAYS%"=="" set "STALE_DAYS=7"
 
+rem 同日 Quick 缺少 TPEx 時先由既有 producer 自然補試，再重建 freshness 收據。
+if "%BALDR_SCHEDULED_TPEX_RECOVERY%"=="1" "%PYTHON%" "scripts\scheduled\retry_missing_tpex_before_freshness.py"
+
 rem Optional ACL-safe artifact overrides. Defaults remain the canonical output root.
 rem If only the status path is overridden, keep the log beside it so a protected
 rem OUTPUT_ROOT cannot block the otherwise read-only probe.

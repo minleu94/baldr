@@ -132,3 +132,29 @@ def test_tpex_daily_price_source_retries_transient_server_error(monkeypatch):
     assert len(calls) == 2
     assert rows[0]["SecuritiesCompanyCode"] == "3207"
 
+
+def test_tpex_fourth_attempt_recovers_connection_timeout(monkeypatch):
+    calls = []
+    delays = []
+
+    class OkResponse:
+        status_code = 200
+
+        def raise_for_status(self):
+            pass
+
+        def json(self):
+            return [{"Date": "1151228", "SecuritiesCompanyCode": "3207"}]
+
+    def get(*args, **kwargs):
+        calls.append(kwargs)
+        if len(calls) < 4:
+            raise requests.exceptions.ConnectTimeout("TPEx timeout")
+        return OkResponse()
+
+    monkeypatch.setattr(requests, "get", get)
+    monkeypatch.setattr("data_module.tpex_daily_price_source.time.sleep", delays.append)
+    assert TpexDailyPriceSource("unused")._fetch_official_rows()[0]["Date"] == "1151228"
+    assert len(calls) == 4
+    assert delays == [2, 5, 10]
+

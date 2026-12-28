@@ -7,6 +7,10 @@ cd /d "%REPO_ROOT%" || exit /b 1
 
 set "PYTHON=%REPO_ROOT%\.venv\Scripts\python.exe"
 if not exist "%PYTHON%" set "PYTHON=python"
+if "%BALDR_WAIT_TPEX_RECOVERY%"=="1" (
+  "%PYTHON%" "scripts\scheduled\retry_missing_tpex_before_freshness.py" --wait
+  if errorlevel 1 exit /b 2
+)
 if "%DATA_ROOT%"=="" set "DATA_ROOT=F:\Min\Python\Project\FA_Data"
 if "%OUTPUT_ROOT%"=="" set "OUTPUT_ROOT=%DATA_ROOT%\output"
 if "%CURRENT_OBSERVED_SOURCE_OUTPUT_ROOT%"=="" set "CURRENT_OBSERVED_SOURCE_OUTPUT_ROOT=%OUTPUT_ROOT%"

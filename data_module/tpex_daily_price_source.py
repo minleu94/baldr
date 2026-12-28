@@ -199,6 +199,7 @@ class TpexDailyPriceSource:
                         "status": "unknown",
                         "reason_code": "projection_manifest_failed",
                         "error_type": type(evidence_error).__name__,
+                        "message": str(evidence_error)[:512],
                     },
                 }
         return TpexDailyPriceUpdateResult(
@@ -282,7 +283,8 @@ class TpexDailyPriceSource:
             }
 
         response_payload: object | None = None
-        for attempt in range(1, 4):
+        retry_delays = (2, 5, 10)
+        for attempt in range(1, len(retry_delays) + 2):
             try:
                 response = requests.get(
                     url,
@@ -291,7 +293,7 @@ class TpexDailyPriceSource:
                         "User-Agent": "Mozilla/5.0",
                         "Referer": "https://www.tpex.org.tw/zh-tw/mainboard/trading/info/mi-pricing.html",
                     },
-                    timeout=(10, 90),
+                    timeout=(15, 90),
                 )
                 response.raise_for_status()
                 response_payload = None
@@ -353,9 +355,9 @@ class TpexDailyPriceSource:
                 )
                 if isinstance(exc, requests.exceptions.HTTPError) and not transient_http_error:
                     raise
-                if attempt >= 3:
+                if attempt > len(retry_delays):
                     raise
-                time.sleep(1.5 * attempt)
+                time.sleep(retry_delays[attempt - 1])
         else:
             raise RuntimeError(f"TPEX daily close request failed: {last_exc}")
 

@@ -45,6 +45,10 @@ def run_task(
     task: str, *, route_b_config: Path | None = None, route_b_spec: Path | None = None,
 ) -> int:
     env = None
+    if task == "baldr-data-freshness-check-daily":
+        env = dict(os.environ, BALDR_SCHEDULED_TPEX_RECOVERY="1")
+    if task == "baldr-recommendation-snapshot-daily":
+        env = dict(os.environ, BALDR_WAIT_TPEX_RECOVERY="1")
     if route_b_config is not None or route_b_spec is not None:
         if task != "baldr-gate7-route-b-start" or route_b_config is None or route_b_spec is None:
             raise ValueError("Route B 設定與規格須成對提供給 Route B Task")

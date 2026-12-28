@@ -252,6 +252,40 @@ def test_credit_snapshot_retries_only_failed_source_and_keeps_observation_clock(
     assert sources[1]["observed_at"] == "2026-12-16T18:35:03+08:00"
 
 
+@pytest.mark.parametrize("last_status", [200, 525, 403])
+def test_credit_tpex_third_gateway_error_is_bounded(tmp_path: Path, last_status: int) -> None:
+    calls = []
+    delays = []
+
+    def fetch(url: str, _timeout: int) -> bytes:
+        calls.append(url)
+        if url == TPEX_CREDIT_OPENAPI_URL:
+            if calls.count(url) < 3:
+                raise URLError(TimeoutError("timeout"))
+            code = 525 if calls.count(url) == 3 and last_status != 403 else last_status
+            if code != 200:
+                raise HTTPError(url, code, "failure", {}, None)
+        return b'[{"Date":"1151216","Code":"2330"}]'
+
+    def run():
+        return capture_credit_sbl_snapshot(
+            snapshot_date="2026-12-16", output_root=tmp_path, fetcher=fetch, sleep_fn=delays.append,
+            now_fn=lambda: datetime(2026, 12, 16, 18, 37, tzinfo=TAIPEI_TZ),
+        )
+
+    if last_status == 200:
+        sources = json.loads(Path(run()["daily_path"]).read_text(encoding="utf-8"))["sources"]
+        assert [item["fetch_attempts"] for item in sources] == [1, 4, 1]
+        assert sources[1]["retry_errors"][-1]["type"] == "HTTPError"
+    else:
+        with pytest.raises(CreditSnapshotFetchError) as caught:
+            run()
+        assert caught.value.attempts == (3 if last_status == 403 else 4)
+        assert not (tmp_path / "credit_sbl" / "daily").exists()
+    assert delays == ([2.0, 5.0] if last_status == 403 else [2.0, 5.0, 10.0])
+    assert calls.count(TWSE_CREDIT_OPENAPI_URL) == 1
+
+
 def test_credit_snapshot_does_not_retry_http_rejection(tmp_path: Path) -> None:
     calls = []
 

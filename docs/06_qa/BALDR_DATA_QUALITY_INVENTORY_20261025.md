@@ -2,6 +2,8 @@
 
 ### 2026-12-28 排程來源複核
 
+台北 18:35 信用快照在 TPEx 11387 第三次遇 HTTP 525 失敗。19:34 至 19:36 隔離重驗第四次取得 11387，三份原件 SHA 相符，共 3,193 列。11387、11632 來源日均為 12/24，TWSE 11680 無可核日期，12/28 仍缺合格證據。見 `output/tasks/scheduler-all-recovery-20261228/credit-live-isolated/credit_sbl/`。
+
 09:00 前 PIT 公司 archive 2,005 列及 2314 排除通過，但 TPEx denominator 逾時，split taxonomy 受阻。10:00 週基本面更新的 current statement 正規化 84,499 列、1,995 檔，收據 `formal_statement_items_written=false`、`issuer_denominator_complete=false`；正式月營收及歷史可得性缺口仍須獨立核對。盤後隔離 denominator 與季度 OpenAPI 候選實源重驗通過，觀察時間保留原實際時點。見[排程稽核](../07_guides/BALDR_SCHEDULED_AUDIT_RUNBOOK.md#2026-12-28-全排程未解問題與實源修復)。
 
 ### 2026-12-03 信用 candidate 來源例外

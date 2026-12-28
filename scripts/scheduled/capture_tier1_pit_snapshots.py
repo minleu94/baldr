@@ -540,15 +540,20 @@ def capture_credit_sbl_snapshot(
     pins: list[dict[str, Any]] = []
     for spec in sources:
         retry_errors: list[dict[str, str]] = []
-        for attempt in range(1, 4):
+        delays = (2.0, 5.0, 10.0) if spec["market"] == "tpex" else (2.0, 4.0)
+        for attempt in range(1, len(delays) + 2):
             try:
                 raw_bytes = fetcher(spec["url"], DEFAULT_TIMEOUT_SECONDS)
                 break
             except Exception as error:
-                if attempt == 3 or not _credit_transient_transport_error(error):
+                gateway = (
+                    spec["market"] == "tpex" and isinstance(error, HTTPError)
+                    and error.code in {502, 503, 504, 522, 524, 525}
+                )
+                if attempt > len(delays) or not (gateway or _credit_transient_transport_error(error)):
                     raise CreditSnapshotFetchError(spec["source_key"], attempt, error) from error
                 retry_errors.append({"type": type(error).__name__, "message": str(error)[:512]})
-                sleep_fn(float(attempt * 2))
+                sleep_fn(delays[attempt - 1])
         completed = now_fn()
         if completed.tzinfo is None or completed.utcoffset() is None:
             raise ValueError("信用快照取得時間須帶時區")

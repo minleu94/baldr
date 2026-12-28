@@ -6,4 +6,6 @@
 
 每日查核同時維護上一輪未解除的業務問題。逐項記錄任務名稱、預期交易日、失敗根因、實際上次合格業務收據日期、同次 terminal 與 SHA、修復版本及下一個可驗收時點。Windows exit 0、休市跳過、更新了 latest 或修復測試通過時，未達原業務契約的歷史缺口仍保留列管。必須讀回合格原件與同次下游終態後才能標記恢復；當日尚未到期列為待驗收。晨報與晚報共用未結清單並逐筆續查，包含 A0 持倉及見證、PIT 分母與 split producer/consumer、Paper、週收集各子步驟及正式資格，勿因下一自然日開始而刪除舊問題。
 
+台北 18:35 的 `Baldr-PIT-Credit-SBL-Daily` 須查 `output/pit_snapshots/credit_sbl` 同日 failures、daily 與三份原件 SHA。逐來源核對 `observed_at`、`verified_source_date` 和重試次數，日期落後要另列。TPEx 傳輸中斷或 HTTP 502、503、504、522、524、525 最多四次，間隔 2、5、10 秒。只承認實際觀察時點的候選資料，隔離重驗不可補算既有缺日。
+
 只讀 PROJECT_SNAPSHOT.md 頂部與 BALDR_SCHEDULED_AUDIT_RUNBOOK.md 相關節次，遇設定差異再讀 SCHEDULE_OPERATIONS_AND_MIGRATION.md。受控 Python 檢查使用 `scripts/run_bounded_qa.py`。更新 memory.md 時保留最新基準、上次成功查核時間、告警去重資訊及未解除問題（<4KB）。

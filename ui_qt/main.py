@@ -265,34 +265,13 @@ def _drain_qt_deferred_deletes(
 ) -> None:
     """在 QApplication 有效期間釋放已關閉的 GUI QObject。"""
 
-    record_diagnostic("qt_deferred_delete_drain_started")
+    from ui_qt.main_window_shutdown import drain_qt_deferred_deletes
 
-    for window in windows:
-        try:
-            delete_later = getattr(window, "deleteLater", None)
-        except RuntimeError:
-            continue
-        if not callable(delete_later):
-            continue
-        try:
-            delete_later()
-        except RuntimeError:
-            # 其他關閉路徑可能已先釋放 wrapper；不要再次觸碰失效 C++ object。
-            continue
-    try:
-        QCoreApplication.sendPostedEvents(None, QEvent.DeferredDelete)
-        app.processEvents()
-    except RuntimeError:
-        # A queued Qt callback may touch a child widget whose C++ object was
-        # already deleted during close.  The window teardown is already in
-        # progress; do not turn that late callback into a second shutdown error.
-        record_diagnostic("qt_deferred_delete_drain_stopped_invalid_object")
-        return
-    # processEvents 可能才配送 QThread.finished 的 queued cleanup；若該回呼
-    # 在視窗釋放後呼叫 worker.deleteLater，第二次有限 flush 會在 Qt 尚有效時
-    # 一併排空新建立的 DeferredDelete。
-    QCoreApplication.sendPostedEvents(None, QEvent.DeferredDelete)
-    record_diagnostic("qt_deferred_delete_drain_finished")
+    drain_qt_deferred_deletes(
+        app,
+        windows,
+        record_diagnostic_fn=record_diagnostic,
+    )
 
 
 class MainWindow(QMainWindow):
@@ -4491,75 +4470,21 @@ class MainWindow(QMainWindow):
     ) -> tuple[tuple[Any, ...], bool]:
         """送出冪等取消並回報仍未完成的背景依賴。"""
 
-        update_view = getattr(self, "update_view", None)
-        theme_view = getattr(self, "industry_theme_map_view", None)
-        if send_cancel and theme_view is not None:
-            try:
-                theme_view.shutdown()
-            except Exception as exc:  # pragma: no cover - defensive UI path
-                self._record_shutdown_message(f"IndustryThemeMapView 關閉協調失敗：{exc}")
-        theme_notes = getattr(self, "theme_research_notes_widget", None)
-        if send_cancel and theme_notes is not None:
-            theme_notes.shutdown()
-        price_notes = getattr(getattr(self, "stock_research_workspace", None), "price_notes_widget", None)
-        if send_cancel and price_notes is not None:
-            price_notes.shutdown()
-        h20_controller = getattr(self, "_h20_controller", None)
-        if send_cancel and h20_controller is not None:
-            try:
-                h20_controller.cancel_all_workers()
-                loading_timer = getattr(self, "_personal_h20_loading_timer", None)
-                if loading_timer is not None:
-                    loading_timer.stop()
-            except Exception as exc:  # pragma: no cover - defensive UI path
-                self._record_shutdown_message(f"PersonalH20Controller 關閉協調失敗：{exc}")
-        if send_cancel:
-            update_shutdown = getattr(update_view, "begin_shutdown", None)
-            if not callable(update_shutdown):
-                update_shutdown = getattr(
-                    update_view, "request_cooperative_shutdown", None
-                )
-            if callable(update_shutdown):
-                try:
-                    # UpdateView 會建立本次 TPEX cancel marker，並阻止 queued
-                    # callback 在收尾期間重新啟動 worker。
-                    update_shutdown()
-                except Exception as exc:  # pragma: no cover - defensive UI path
-                    self._record_shutdown_message(f"UpdateView 關閉協調失敗：{exc}")
+        from ui_qt.main_window_shutdown import MainWindowShutdownCoordinator
 
-        if send_cancel:
-            try:
-                remaining_workers = request_cooperative_task_worker_shutdown()
-            except Exception as exc:  # pragma: no cover - defensive UI path
-                self._record_shutdown_message(f"背景 worker 關閉協調失敗：{exc}")
-                remaining_workers = (exc,)
-        else:
-            try:
-                remaining_workers = running_task_workers()
-            except Exception as exc:  # pragma: no cover - defensive UI path
-                self._record_shutdown_message(f"背景 worker 狀態查詢失敗：{exc}")
-                remaining_workers = (exc,)
-
-        try:
-            background_process_running = bool(
-                update_view is not None
-                and getattr(
-                    update_view,
-                    "has_running_background_process",
-                    lambda: False,
-                )()
-            )
-        except Exception as exc:  # pragma: no cover - defensive UI path
-            self._record_shutdown_message(f"TPEX 背景程序狀態未知：{exc}")
-            background_process_running = True
-        return tuple(remaining_workers), background_process_running
+        return MainWindowShutdownCoordinator.request_dependencies(
+            self,
+            send_cancel=send_cancel,
+            request_worker_shutdown=request_cooperative_task_worker_shutdown,
+            query_running_workers=running_task_workers,
+        )
 
     def _record_shutdown_message(self, message: str) -> None:
         """把關閉生命週期寫入既有 logger，避免只靠使用者重按 X。"""
 
-        import logging
+        from ui_qt.main_window_shutdown import MainWindowShutdownCoordinator
 
-        logging.getLogger(__name__).info(message)
+        MainWindowShutdownCoordinator.record_message(message)
 
     def _record_shutdown_diagnostic(
         self,
@@ -4571,8 +4496,10 @@ class MainWindow(QMainWindow):
     ) -> None:
         """保存不含路徑或工作參數的關閉階段摘要。"""
 
-        record_diagnostic(
-            f"ui_shutdown_{event}",
+        from ui_qt.main_window_shutdown import MainWindowShutdownCoordinator
+
+        MainWindowShutdownCoordinator.record_diagnostic(
+            event,
             elapsed_seconds=elapsed_seconds,
             worker_count=worker_count,
             background_process_running=background_process_running,
@@ -4688,212 +4615,39 @@ class MainWindow(QMainWindow):
     def _freeze_child_refresh_sources(self) -> None:
         """凍結有 pending generation 的子頁，避免取消後又補起新 worker。"""
 
-        for attribute in ("research_timeline_view", "storage_overview_view"):
-            view = self._get_existing_view_attr(attribute)
-            close = getattr(view, "request_close", None)
-            if callable(close):
-                close()
+        from ui_qt.main_window_shutdown import MainWindowShutdownCoordinator
 
-        for attribute in ("workbench_view", "decision_desk_view", "portfolio_view", "backtest_view", "recommendation_view", "watchlist_view", "industry_theme_map_view", "technical_official_research_view", "technical_official_ma_research_view", "technical_official_revenue_research_view", "technical_official_composite_research_view", "technical_official_composite_price_research_view"):
-            view = self._get_existing_view_attr(attribute)
-            begin_shutdown = getattr(view, "begin_shutdown", None)
-            if not callable(begin_shutdown):
-                continue
-            try:
-                begin_shutdown()
-            except Exception as exc:  # pragma: no cover - defensive UI path
-                self._record_shutdown_message(f"{attribute} 關閉 gate 設定失敗：{exc}")
-
-        for view in getattr(self, "shared_market_consumers", ()):
-            begin_shutdown = getattr(view, "begin_shutdown", None)
-            if callable(begin_shutdown):
-                try:
-                    begin_shutdown()
-                except Exception as exc:  # pragma: no cover - defensive UI path
-                    self._record_shutdown_message(f"研究盤勢 consumer 關閉 gate 設定失敗：{exc}")
+        MainWindowShutdownCoordinator.freeze_child_refresh_sources(self)
 
     def _set_shutdown_ui(self) -> None:
         """鎖住內容操作但保留事件迴圈與狀態列可更新。"""
 
-        central_widget = getattr(self, "centralWidget", None)
-        central = central_widget() if callable(central_widget) else None
-        if central is not None:
-            central.setEnabled(False)
+        from ui_qt.main_window_shutdown import MainWindowShutdownCoordinator
+
+        MainWindowShutdownCoordinator.lock_shutdown_ui(self)
 
     def _poll_shutdown_close(self) -> None:
         """在 worker／外部 process 安全完成後自動完成原本的 close。"""
 
-        if not self._shutdown_close_requested or self._shutdown_close_finalizing:
-            return
-        remaining_workers, background_process_running = (
-            MainWindow._request_shutdown_dependencies(self, send_cancel=False)
-        )
-        blockers: list[str] = []
-        if remaining_workers:
-            blockers.append(f"{len(remaining_workers)} 個合作式取消中的背景工作")
-        if background_process_running:
-            blockers.append("TPEX 背景更新程序（等待 cancel-completed）")
-        blocker_tuple = tuple(blockers)
-        if blocker_tuple:
-            now = time.monotonic()
-            if blocker_tuple != self._shutdown_close_last_blockers:
-                self._shutdown_close_last_blockers = blocker_tuple
-                self._shutdown_close_last_diagnostic_monotonic = now
-                started = self._shutdown_close_started_monotonic
-                elapsed = now - started if started is not None else 0.0
-                MainWindow._record_shutdown_diagnostic(
-                    self,
-                    "waiting",
-                    elapsed_seconds=elapsed,
-                    worker_count=len(remaining_workers),
-                    background_process_running=background_process_running,
-                )
-                MainWindow._record_shutdown_message(
-                    self, "主視窗關閉仍在等待：" + "、".join(blocker_tuple)
-                )
-                self.statusBar().showMessage(
-                    "已暫停關閉：" + "、".join(blocker_tuple)
-                    + "；目前仍在安全收尾，完成後會自動關閉。"
-                )
-            elif (
-                self._shutdown_close_last_diagnostic_monotonic is None
-                or now - self._shutdown_close_last_diagnostic_monotonic >= 5.0
-            ):
-                self._shutdown_close_last_diagnostic_monotonic = now
-                started = self._shutdown_close_started_monotonic
-                elapsed = now - started if started is not None else 0.0
-                MainWindow._record_shutdown_diagnostic(
-                    self,
-                    "still_waiting",
-                    elapsed_seconds=elapsed,
-                    worker_count=len(remaining_workers),
-                    background_process_running=background_process_running,
-                )
-                MainWindow._record_shutdown_message(
-                    self,
-                    "主視窗關閉仍在等待（UI event loop 持續運作）："
-                    f"elapsed={elapsed:.1f}s，原因=" + "、".join(blocker_tuple),
-                )
-                self.statusBar().showMessage(
-                    f"已暫停關閉 {elapsed:.0f} 秒：" + "、".join(blocker_tuple)
-                    + "；介面仍在等待安全收尾，完成後會自動關閉。"
-                )
-            return
+        from ui_qt.main_window_shutdown import MainWindowShutdownCoordinator
 
-        timer = getattr(self, "_shutdown_close_timer", None)
-        if timer is not None:
-            timer.stop()
-        self._shutdown_close_finalizing = True
-        started = self._shutdown_close_started_monotonic
-        elapsed = time.monotonic() - started if started is not None else 0.0
-        MainWindow._record_shutdown_message(
+        MainWindowShutdownCoordinator.poll_close(
             self,
-            f"主視窗背景工作已安全收尾，關閉耗時 {elapsed:.3f} 秒；自動完成 close。",
+            request_worker_shutdown=request_cooperative_task_worker_shutdown,
+            query_running_workers=running_task_workers,
         )
-        MainWindow._record_shutdown_diagnostic(
-            self,
-            "workers_finished",
-            elapsed_seconds=elapsed,
-            worker_count=0,
-            background_process_running=False,
-        )
-        self.statusBar().showMessage("背景工作已安全收尾，正在關閉…", 3_000)
-        QTimer.singleShot(0, self.close)
 
     def closeEvent(self, event):
         """一次 X 請求合作式取消，完成後自動關閉，不要求再次按 X。"""
 
-        if getattr(self, "_shutdown_close_finalizing", False):
-            timer = getattr(self, "_shutdown_close_timer", None)
-            if timer is not None:
-                timer.stop()
-            event.accept()
-            return
+        from ui_qt.main_window_shutdown import MainWindowShutdownCoordinator
 
-        first_request = not getattr(self, "_shutdown_close_requested", False)
-        if first_request:
-            self._shutdown_close_requested = True
-            if hasattr(self, "research_data"):
-                self.research_data.close()
-            realtime_view = getattr(self, "realtime_market_view", None)
-            if realtime_view is not None:
-                realtime_view.shutdown()
-            self._shutdown_close_started_monotonic = time.monotonic()
-            self._shutdown_close_last_blockers = ()
-            self._shutdown_close_last_diagnostic_monotonic = None
-            MainWindow._record_shutdown_diagnostic(self, "requested")
-            MainWindow._freeze_child_refresh_sources(self)
-
-            paper_prerequisite = getattr(self, "_research_paper_prerequisite_dialog", None)
-            if paper_prerequisite is not None:
-                paper_prerequisite.close()
-
-            research_workspace = getattr(self, "stock_research_workspace", None)
-            request_report_close = getattr(research_workspace, "request_close", None)
-            if callable(request_report_close):
-                request_report_close()
-            for dialog in tuple(
-                getattr(self, "_personal_h20_current_research_dialogs", {}).values()
-            ):
-                try:
-                    dialog.close()
-                except RuntimeError:
-                    # 對話框可能已在 Qt 延後刪除佇列中；全域 worker 清理仍會等待。
-                    continue
-            # MainWindow 的 closeEvent 不會可靠地逐一傳遞到子 QWidget；
-            # _freeze_child_refresh_sources 已撤銷 Portfolio／每日決策頁的
-            # pending generation，避免全域取消目前一輪後又補起下一輪。
-
-        remaining_workers, background_process_running = (
-            MainWindow._request_shutdown_dependencies(self, send_cancel=first_request)
-        )
-        if first_request:
-            MainWindow._record_shutdown_diagnostic(
-                self,
-                "cancel_requested",
-                elapsed_seconds=0.0,
-                worker_count=len(remaining_workers),
-                background_process_running=background_process_running,
-            )
-        if remaining_workers or background_process_running:
-            MainWindow._set_shutdown_ui(self)
-            parts: list[str] = []
-            if remaining_workers:
-                parts.append(f"{len(remaining_workers)} 個合作式取消中的背景工作")
-            if background_process_running:
-                parts.append("TPEX 背景更新程序（等待安全收尾）")
-            blocker_tuple = tuple(parts)
-            self._shutdown_close_last_blockers = blocker_tuple
-            self.statusBar().showMessage(
-                "已暫停關閉：" + "、".join(parts) + "；完成後將自動關閉。",
-                10_000,
-            )
-            MainWindow._record_shutdown_message(
-                self, "主視窗收到 close request，已進入合作式收尾：" + "、".join(parts)
-            )
-            timer = getattr(self, "_shutdown_close_timer", None)
-            if timer is not None:
-                timer.start()
-            event.ignore()
-            return
-
-        self._shutdown_close_finalizing = True
-        timer = getattr(self, "_shutdown_close_timer", None)
-        if timer is not None:
-            timer.stop()
-        started = self._shutdown_close_started_monotonic
-        elapsed = time.monotonic() - started if started is not None else 0.0
-        MainWindow._record_shutdown_message(
-            self, f"主視窗閒置關閉耗時 {elapsed:.3f} 秒；沒有背景依賴。"
-        )
-        MainWindow._record_shutdown_diagnostic(
+        MainWindowShutdownCoordinator.handle_close_event(
             self,
-            "accepted_idle_close",
-            elapsed_seconds=elapsed,
-            worker_count=0,
-            background_process_running=False,
+            event,
+            request_worker_shutdown=request_cooperative_task_worker_shutdown,
+            query_running_workers=running_task_workers,
         )
-        event.accept()
 
 
 _startup_controller = None

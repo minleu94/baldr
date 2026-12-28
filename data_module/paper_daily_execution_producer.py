@@ -2083,7 +2083,9 @@ def _load_queue_receipts_with_historical_issues(
                             state == "rejected"
                             and isinstance(result_value, Mapping)
                             and result_value.get("status") == "missed_session_no_fill"
-                            and result_value.get("source_policy") == "missing_open_price"
+                            and result_value.get("source_policy") in {
+                                "missing_open_price", "missing_open_price_before_eod_gate",
+                            }
                         ),
                     )
                 )
@@ -2849,6 +2851,10 @@ def _validate_missed_session_disposition(
             or result.get("formal_credit") is not False or result.get("broker_execution") is not False
             or result.get("fills") != [] or result.get("reason") != "missed_session_no_fill"):
         return "missed_disposition_safety_invalid"
+    if result.get("source_policy") == "missing_open_price_before_eod_gate":
+        from data_module.paper_pre_gate_missed import validate_evidence
+
+        return validate_evidence(path, dict(value))
     reference = result.get("prior_receipt")
     if not isinstance(reference, Mapping):
         return "missed_disposition_prior_missing"

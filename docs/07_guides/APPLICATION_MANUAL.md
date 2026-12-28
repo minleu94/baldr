@@ -866,6 +866,8 @@ M149 後，在「市場探索 → 市場總覽 → 每日決策 → 總覽」可
 
 Paper 已錯過的 session 可用追加的 `missed_session_no_fill` 收據結案：需先核對同一原始推薦及 pending 收據、確定原執行日已過，並唯讀確認該 Paper 帳本當日沒有成交、轉換或操作。讀回時仍會重驗原收據及帳本；任何來源不符或帳本出現該日資料都保持阻擋。此結案不建立成交、不寫帳本、不改原收據，也不代表正式交易或補跑過去的 session。實際排程成功與否仍看新一輪同次收據。
 
+若開盤擷取已因缺價失敗、當日 EOD 又因行情缺件在 dependency gate 被阻擋，可能沒有 pending 收據。下一交易日開盤擷取會檢查前次失敗、同日 gate、原凍結推薦及實際三表零列。若符合契約，追加 `missed_session_no_fill`（`source_policy=missing_open_price_before_eod_gate`），保留原始擷取和 gate 證據，後續依新交易日選取下一份合法凍結推薦。既有持倉與現金沿用帳本，錯過的成交沒有補造。
+
 Quick 的集保 candidate 更新每週一抓取最新快照；若前週資料仍缺，後續執行會依官方交易日與 candidate 目前資料日期補試。來源不可用或日曆無法確認時不猜測，應查看 Quick 步驟的 `tdcc_schedule` 原因與 freshness 報告。後補資料只從實際取得後可用，不會自動取得歷史 PIT 資格。
 
 信用交易有獨立的盤前 candidate 補試：每天台北 07:45 檢查上一個官方交易日，兩市場資料與成功 checkpoint 齊全就不連網；缺漏時只重試該日。查看 `output/scheduled/credit_candidate_preopen_retry` 中同次收據及 hidden launcher 終態；`already_current` 是已齊、`captured` 是本次補入、`blocked` 則應讀原因。任務需使用者登入且符合電源條件；排程未執行時不推定資料已更新。

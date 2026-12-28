@@ -10,4 +10,6 @@
 
 只讀 PROJECT_SNAPSHOT.md 頂部與 BALDR_SCHEDULED_AUDIT_RUNBOOK.md 相關節次，遇設定差異再讀 SCHEDULE_OPERATIONS_AND_MIGRATION.md。受控 Python 檢查使用 `scripts/run_bounded_qa.py`。更新 memory.md 時保留最新基準、上次成功查核時間、告警去重資訊及未解除問題（<4KB）。
 
+12/28 Paper 原凍結推薦已追加 `missed_session_no_fill` 零成交收據（SHA-256 `6650229a75dcac3422ba72ff113eb376f43c9af6d0060271edb6c25b11aa0edf`）。原 ledger 三表零列且整檔 SHA 不變，queue loader 已認列終態。原擷取失敗及 gate 原件保存在 receipt root 的 `pre_gate_evidence/`；下一交易日擷取入口也會對符合相同契約的前日缺日自動結案。仍需查 08:25 持倉快照、下一份合格 frozen recommendation、當日 source capture 與 EOD ledger，維持 12/28 研究缺日註記。驗證 `output/tasks/paper-1228-gap/`。
+
 12/28 TPEx 日行情連線逾時缺日，Quick 單次請求增至四次，缺日再以 30／60 秒間隔補試兩輪。21:00 自然 freshness launcher 對同日已結束且明列 TPEx 缺日的 Quick 自動補試原 producer 一次，保存首次 Quick 收據並重驗原 TWSE 與 TAIEX 證據後重建 freshness。21:10 自然推薦最多等待此補試 30 分鐘，手動 freshness 保持唯讀。Paper dependency gate 允許明確 TPEx 缺日衍生的 freshness blocker 等待重試，其他未知 blocker 停止。A0 保留原 07:50／08:02／08:14 自然補試及 08:30 鎖單截止。12/29 台北 04:39 使用專項授權完成 12/28 TPEx 874 列原件、CSV 與 SQLite publication，A0 追加 settlement 與 decision 至 35 筆。Paper 跨日已無到期可執行推薦，須追蹤 12/28 無成交及下一次正常 frozen recommendation。證據 `output/tasks/tpex-recovery-20261229/`。

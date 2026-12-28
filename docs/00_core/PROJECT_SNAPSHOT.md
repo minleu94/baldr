@@ -7,7 +7,7 @@
 
 ## 近期關鍵動態（2026-12-28）
 
-**12/28–29 排程修復進展。** 12/28 TPEx 缺日已經專項授權補回官方原件、874 列 CSV 與 SQLite publication，12/29 台北 04:39 A0 完成 12/28 結算及下一日鎖單，35 筆鏈與 160 腿持倉驗證通過，第 17 筆見證待自然執行；Paper 12/28 無合格成交、當日晚間推薦未產生，保留缺口。Quick、freshness、推薦與 Paper 已新增有限恢復路徑，待自然驗收。PIT denominator、週季報 catalog、ODL 年末日曆隔離驗證通過，雙市首撮證據缺口仍列管。[排程查核](../07_guides/BALDR_AUTOMATION_COMMON.md)
+**12/28–29 排程修復進展。** 12/28 TPEx 缺日已經專項授權補回官方原件、874 列 CSV 與 SQLite publication，12/29 台北 04:39 A0 完成 12/28 結算及下一日鎖單，35 筆鏈與 160 腿持倉驗證通過，第 17 筆見證待自然執行。Paper 12/28 原凍結推薦已追加可重驗的零成交結案，帳本完整、研究缺日保留，當晚推薦未產生。Quick、freshness、推薦與 Paper 已新增有限恢復路徑，待自然驗收。PIT denominator、週季報 catalog、ODL 年末日曆隔離驗證通過，雙市首撮證據缺口仍列管。[排程查核](../07_guides/BALDR_AUTOMATION_COMMON.md)
 
 **2027/3/15 目標首發，3/31 最後期限。** Owner 核准 Paper 採整股加零股，每個比較組維持新台幣 10 萬元，另列理論等權。Scheduled Rule T-1 為優先產品候選，Manual Rule 與 A0 保留比較，Gate 5 維持 `inconclusive`。H60 可在首發後繼續觀察，AI 權重維持零，正式採用另行核准。工程在隔離分支續做，合併及正式 Gate 7 啟動待驗收與核准，Route B 排程照舊。[Q1 交付期限](ROADMAP_6M_ENGINEERING.md#q1-launch)
 

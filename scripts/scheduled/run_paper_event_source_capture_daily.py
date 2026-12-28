@@ -607,6 +607,10 @@ def run_capture(
             and receipt_root == allowed_root / "receipts"
         ):
             dispositions = settle_paper_queue_source_failures(receipt_root, observed=observed)
+            if now is None:
+                from data_module.paper_pre_gate_missed import recover_previous_capture_failure
+
+                dispositions.extend(recover_previous_capture_failure(receipt_root, status_path))
             base["queue_dispositions"] = [str(path) for path in dispositions]
         selected, selection_reason = resolve_pending_recommendation(
             recommendation_root,
@@ -625,11 +629,12 @@ def run_capture(
         }
         _write_status(status_path, payload)
         return payload, 2
-    base["queue_selection"] = {
+    queue_selection = {
         "selected_path": None if selected is None else str(selected.resolve()),
         "reason": selection_reason,
         "source_mode": "same_persistent_frozen_recommendation_as_paper_eod",
     }
+    base["queue_selection"] = queue_selection
     if selected is None:
         payload = {
             **base,
@@ -641,6 +646,7 @@ def run_capture(
 
     try:
         recommendation = _load_recommendation(selected, observed=observed)
+        queue_selection["selected_source_file_hash"] = recommendation.file_hash
         next_day = next_proven_trading_day(
             recommendation.decision_date,
             market_db=market_db,

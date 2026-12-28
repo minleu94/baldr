@@ -2677,6 +2677,75 @@ def test_pending_execution_session_missed_blocks_cross_day_source_switch(
     assert receipt_path.read_bytes() == receipt_bytes
 
 
+def test_pre_gate_missed_disposition_requires_pinned_attempts_and_zero_ledger(tmp_path: Path, monkeypatch) -> None:
+    from data_module import paper_pre_gate_missed as missed
+    from data_module.paper_pre_gate_missed import persist_pre_gate_missed
+
+    class Clock(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return datetime(2026, 9, 8, 8, 0, tzinfo=TAIPEI).astimezone(tz)
+
+    monkeypatch.setattr(missed, "datetime", Clock)
+
+    recommendation = tmp_path / "original.json"
+    _recommendation(recommendation)
+    receipts = tmp_path / "receipts"
+    receipts.mkdir()
+    ledger = tmp_path / "paper_trade_ledger.sqlite"
+    ensure_paper_ledger_schema(ledger)
+    raw = tmp_path / "raw.bin"
+    raw.write_bytes(b'{"open":"-"}')
+    attempt = tmp_path / "attempt.json"
+    attempt.write_bytes(b'{"status":"failed"}')
+    capture = tmp_path / "capture.json"
+    capture.write_text(json.dumps({
+        "observed_at": NOW.isoformat(), "status": "blocked", "durable_capture": False,
+        "source_capture_only": True, "durable_root": str(tmp_path / "captures"),
+        "queue_selection": {"reason": "next_official_session_due", "selected_path": str(recommendation)},
+        "blockers": ["paper_event_source_capture_failed:market_source_capture_raw_response_open_price_invalid"],
+        "capture_attempts": [{
+            "status": "failed", "attempt_receipt_path": str(attempt),
+            "attempt_receipt_sha256": "sha256:" + _sha256(attempt),
+            "raw_response_path": str(raw), "raw_response_sha256": "sha256:" + _sha256(raw),
+        }],
+    }))
+    gate = tmp_path / "dependency_gate" / "dependency_gate_20260907T140000Z_attempt1.json"
+    gate.parent.mkdir()
+    gate.write_text(json.dumps({
+        "target_date": EXECUTION_DATE, "observed_at": EOD_REPLAY_NOW.isoformat(),
+        "ready": False, "status": "blocked", "blockers": ["source_file_set_incomplete"],
+    }))
+    before = _sha256(ledger)
+    receipt, = missed.recover_previous_capture_failure(receipts, capture)
+    assert persist_pre_gate_missed(receipts, capture, gate) == receipt
+    assert missed.recover_previous_capture_failure(receipts, capture) == []
+    assert _sha256(ledger) == before
+    body = json.loads(receipt.read_bytes())
+    assert paper_producer._validate_queue_receipt(receipt, body) is None
+    valid, _, _, invalid = paper_producer._load_queue_receipts_with_historical_issues(receipts)
+    assert not invalid and valid[0].closes_missing_open_session
+    successor = tmp_path / "next.json"
+    _recommendation(successor, decision_date=EXECUTION_DATE,
+                    created_at=EXECUTION_DATE + "T21:10:00+08:00", result_id="next_rec")
+    db = tmp_path / "market.sqlite"
+    _market(db, with_calendar=True)
+    chosen, reason = resolve_pending_recommendation(
+        tmp_path, observed=datetime(2026, 9, 8, 10, 0, tzinfo=TAIPEI),
+        market_db=db, receipt_root=receipts,
+        calendar=_Calendar({DECISION_DATE, EXECUTION_DATE, "2026-09-08"}),
+    )
+    assert chosen == successor and reason == "next_official_session_due"
+    raw.write_bytes(b"changed")
+    assert paper_producer._validate_queue_receipt(receipt, body) == "pre_gate_missed_raw_hash_invalid"
+    raw.write_bytes(b'{"open":"-"}')
+    with sqlite3.connect(ledger) as conn:
+        conn.execute("DROP TABLE paper_trade_daily_operations")
+        conn.execute("CREATE TABLE paper_trade_daily_operations(event_date TEXT, portfolio_id TEXT)")
+        conn.execute("INSERT INTO paper_trade_daily_operations VALUES (?,?)", (EXECUTION_DATE, "paper-main"))
+    assert paper_producer._validate_queue_receipt(receipt, body) == "pre_gate_missed_ledger_not_empty"
+
+
 def test_missed_session_disposition_is_auditable_and_requires_empty_ledger(tmp_path: Path) -> None:
     input_root = tmp_path / "inputs"
     input_root.mkdir()

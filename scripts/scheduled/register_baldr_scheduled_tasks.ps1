@@ -26,7 +26,7 @@ function Read-StaticPlan {
     $plan = ($rendered -join [Environment]::NewLine) | ConvertFrom-Json
     if ($plan.schema_version -ne 'baldr-scheduled-task-registration-plan.v1' -or
         $plan.timezone -ne 'Asia/Taipei' -or $plan.fixed_offset -ne '+08:00' -or
-        @($plan.tasks).Count -ne $(if ($Mode -eq 'ColabWeeklyPlan') { 1 } else { 25 })) {
+        @($plan.tasks).Count -ne $(if ($Mode -eq 'ColabWeeklyPlan') { 1 } else { 26 })) {
         throw 'Registrar plan contract mismatch; no Scheduler changes were made.'
     }
     return $plan
@@ -184,16 +184,19 @@ function New-ManagedDefinition($Service, $ExistingTask, [object]$Operation) {
             'baldr-paper-portfolio-daily',
             'baldr-ml-allocation-forward-daily',
             'baldr-pit-sector-membership-preopen-capture-daily',
+            'baldr-paper-event-source-capture-retry-daily',
             'baldr-valuation-preopen-retry',
             'baldr-credit-candidate-preopen-retry'
         )
         $allowCatchUp = ($Operation.enabled_policy -ne 'disabled') -and ($Operation.name -notin $strictPreopenTasks)
+        $sessionSourceRetry = $Operation.name -eq 'baldr-paper-event-source-capture-retry-daily'
+        $allowBattery = $allowCatchUp -or $sessionSourceRetry
         $definition.Settings.AllowDemandStart = $true
-        $definition.Settings.DisallowStartIfOnBatteries = (-not $allowCatchUp)
-        $definition.Settings.StopIfGoingOnBatteries = (-not $allowCatchUp)
+        $definition.Settings.DisallowStartIfOnBatteries = (-not $allowBattery)
+        $definition.Settings.StopIfGoingOnBatteries = (-not $allowBattery)
         $definition.Settings.StartWhenAvailable = $allowCatchUp
         $definition.Settings.MultipleInstances = 2
-        $definition.Settings.ExecutionTimeLimit = 'PT2H'
+        $definition.Settings.ExecutionTimeLimit = $(if ($sessionSourceRetry) { 'PT8M' } else { 'PT2H' })
         $definition.Settings.RestartCount = 0
         $definition.Settings.RestartInterval = 'PT0S'
     }

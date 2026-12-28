@@ -46,6 +46,7 @@ def capture_live_denominator(
     timeout_seconds: float = DEFAULT_TIMEOUT_SECONDS,
     opener: Any = None,
     now: datetime | None = None,
+    deadline: datetime | None = None,
 ) -> dict[str, object]:
     """抓取兩市場 JSON/CSV、data.gov metadata、Swagger 與授權文件。"""
 
@@ -53,7 +54,17 @@ def capture_live_denominator(
         raise ValueError(f"timeout_seconds must be in (0, {MAX_TIMEOUT_SECONDS}]")
     output = output_dir.expanduser().resolve()
     _require_output_root(output)
-    selected_opener = opener or urlopen
+    source_opener = opener or urlopen
+    if deadline is not None and deadline.tzinfo is None:
+        raise ValueError("deadline must be timezone-aware")
+
+    def selected_opener(request: Request, *, timeout: float) -> Any:
+        if deadline is not None:
+            remaining = (deadline - datetime.now(timezone.utc)).total_seconds()
+            if remaining <= 0:
+                raise RuntimeError("pit_denominator_capture_deadline_elapsed")
+            timeout = min(timeout, remaining)
+        return source_opener(request, timeout=timeout)
     raw_json_payloads: dict[str, bytes] = {}
     raw_json_http: dict[str, dict[str, object]] = {}
     csv_payloads: dict[str, bytes] = {}
@@ -95,6 +106,8 @@ def capture_live_denominator(
         kind="data.gov license",
     )
     observed_now = now if now is not None else datetime.now(timezone.utc)
+    if deadline is not None and datetime.now(timezone.utc) >= deadline:
+        raise RuntimeError("pit_denominator_capture_deadline_elapsed")
     return build_prospective_pit_denominator(
         raw_json_payloads=raw_json_payloads,
         raw_json_http=raw_json_http,
@@ -115,23 +128,38 @@ def capture_live_denominator(
 def _fetch_one(
     url: str, *, timeout_seconds: float, opener: Any, kind: str,
 ) -> tuple[bytes, dict[str, object]]:
-    try:
-        return _fetch_source(url, timeout_seconds=timeout_seconds, opener=opener, kind=kind)
-    except RuntimeError as error:
-        cause = error.__cause__
-        reason = cause.reason if isinstance(cause, URLError) else cause
-        if (
-            kind != "tpex official JSON"
-            or isinstance(cause, HTTPError)
-            or not isinstance(reason, (TimeoutError, ConnectionResetError))
-        ):
-            raise
-        time.sleep(2)
-        body, metadata = _fetch_source(
-            url, timeout_seconds=timeout_seconds, opener=opener, kind=kind
-        )
-        metadata["transport_retry_error"] = str(error)
-        return body, metadata
+    retry_delays = (2, 5, 10) if kind == "tpex official JSON" else (2,) if kind == "tpex official Swagger" else ()
+    errors: list[str] = []
+    for attempt in range(len(retry_delays) + 1):
+        try:
+            body, metadata = _fetch_source(
+                url, timeout_seconds=timeout_seconds, opener=opener, kind=kind
+            )
+            if errors:
+                metadata["transport_retry_error"] = errors[-1]
+                metadata["transport_retry_errors"] = errors
+                metadata["transport_retry_count"] = len(errors)
+            return body, metadata
+        except RuntimeError as error:
+            cause = error.__cause__
+            reason = cause.reason if isinstance(cause, URLError) else cause
+            # Swagger 的 connection reset 已由底層限定一次，不疊加重試。
+            transient = (
+                isinstance(cause, HTTPError) and cause.code in {429, 500, 502, 503, 504, 520, 522, 525}
+            ) or (
+                not isinstance(cause, HTTPError)
+                and (isinstance(reason, TimeoutError) or
+                     (kind == "tpex official JSON" and isinstance(reason, ConnectionResetError)))
+            )
+            errors.append(str(error))
+            if attempt >= len(retry_delays) or not transient:
+                if attempt == 0:
+                    raise
+                raise RuntimeError(
+                    f"{kind} transport retries exhausted; attempts={attempt + 1}; {error}"
+                ) from error
+            time.sleep(retry_delays[attempt])
+    raise AssertionError("unreachable")
 
 
 def _fetch_source(

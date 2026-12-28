@@ -881,8 +881,8 @@ def test_preopen_refresh_captures_missing_denominator_in_repo_output(
     publication_root = tmp_path / "publication"
     captured: dict[str, object] = {}
 
-    def fake_capture(*, output_dir: Path, coverage_start: date) -> dict[str, object]:
-        captured.update({"output_dir": output_dir, "coverage_start": coverage_start})
+    def fake_capture(*, output_dir: Path, coverage_start: date, deadline: datetime) -> dict[str, object]:
+        captured.update({"output_dir": output_dir, "coverage_start": coverage_start, "deadline": deadline})
         output_dir.mkdir(parents=True)
         path = output_dir / "denominator.json"
         path.write_text("{}", encoding="utf-8")
@@ -912,6 +912,7 @@ def test_preopen_refresh_captures_missing_denominator_in_repo_output(
     assert isinstance(output_dir, Path)
     assert output_dir.parent == publication_root / "pit_denominator"
     assert captured["coverage_start"] == date(2026, 8, 17)
+    assert captured["deadline"] == datetime(2026, 8, 17, 8, 30, tzinfo=TAIPEI)
     assert result["path"] == str((output_dir / "denominator.json").resolve())
 
 

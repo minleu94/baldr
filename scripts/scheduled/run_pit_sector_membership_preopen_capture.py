@@ -227,6 +227,7 @@ def _refresh_pit_denominator(
         result = capture_live_denominator(
             output_dir=output_dir,
             coverage_start=target_date,
+            deadline=datetime.combine(target_date, PIT_CUTOFF, tzinfo=TAIPEI),
         )
         path = Path(str(result["path"])).expanduser().resolve()
         validated = validate_prospective_pit_denominator(path)

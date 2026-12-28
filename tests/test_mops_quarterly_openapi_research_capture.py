@@ -295,6 +295,8 @@ def test_complete_mock_capture_revalidates_nonempty_decimal_preview(tmp_path: Pa
         *(endpoint.url for endpoint in capture_module.TARGET_ENDPOINTS),
     }
     assert all(call["timeout"] == 30 and call["allow_redirects"] is False for call in session.calls)
+    tpex_catalog = next(call for call in session.calls if call["url"] == capture_module.TPEX_CATALOG_URL)
+    assert tpex_catalog["headers"]["Accept-Encoding"] == "identity"
 
     run_root = Path(result["run_root"])
     readback = capture_module.verify_capture_run(

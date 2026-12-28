@@ -505,9 +505,10 @@ def _calendar_covers_year(target_year: int, rows: list[dict[str, Any]]) -> bool:
 
 
 def _calendar_covers_date(target_date: dt.date, rows: list[dict[str, Any]]) -> bool:
-    parsed = [normalize_tw_date(_text_field(row, "Date", "date", "日期")) for row in rows]
-    valid = [value for value in parsed if value is not None]
-    return bool(valid) and _calendar_covers_year(target_date.year, rows) and max(valid) >= target_date
+    # 年度開休市表列出假日及特殊交易日，最後一列不等於年度涵蓋終點。
+    # 例如 2026 年最後一筆是 12/25；已通過年度涵蓋檢查後，
+    # 12/28 至 12/31 仍應依星期與例外列判定。
+    return _calendar_covers_year(target_date.year, rows)
 
 
 def _validate_numeric_fields(rows: list[dict[str, Any]], fields: tuple[str, ...]) -> tuple[bool, list[str]]:

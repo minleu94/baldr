@@ -151,6 +151,19 @@ def test_market_session_lag_flags_more_than_one_official_session() -> None:
     ) == 2
 
 
+def test_annual_calendar_covers_sessions_after_last_holiday() -> None:
+    rows = [
+        {"Date": "2026-01-01", "Name": "開國紀念日", "Weekday": "四", "Description": "放假"},
+        {"Date": "2026-12-25", "Name": "行憲紀念日", "Weekday": "五", "Description": "放假"},
+    ]
+    assert capture._calendar_trading_status(dt.date(2026, 12, 25), rows) is False
+    assert capture._calendar_trading_status(dt.date(2026, 12, 27), rows) is False
+    assert capture._calendar_trading_status(dt.date(2026, 12, 28), rows) is True
+    assert capture._calendar_trading_status(dt.date(2026, 12, 31), rows) is True
+    assert capture._calendar_trading_status(dt.date(2027, 1, 1), rows) is None
+    assert capture._market_session_lag(dt.date(2026, 12, 28), dt.date(2026, 12, 24), rows) == 1
+
+
 def test_future_market_data_dates_are_visible_for_fail_closed_handling() -> None:
     assert capture._future_market_dates(
         dt.date(2026, 11, 17), [{"Date": "1151118"}, {"Date": "1151116"}]

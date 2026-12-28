@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import socket
+from datetime import date, datetime, timedelta, timezone
 from urllib.error import HTTPError, URLError
 
 import pytest
@@ -103,3 +104,50 @@ def test_dns_retry_is_bounded_and_other_failures_do_not_retry(monkeypatch, failu
         capture._fetch_one("https://example.test/data", timeout_seconds=1, opener=opener, kind="test")
     assert len(calls) == (2 if isinstance(failure, URLError) and not isinstance(failure, HTTPError) and isinstance(failure.reason, socket.gaierror) else 1)
     assert f"dns_retries={len(calls) - 1}" in str(exc.value)
+
+
+def test_tpex_json_body_timeout_recovers_with_bounded_backoff(monkeypatch):
+    calls = []
+    sleeps = []
+
+    class TimeoutResponse(_Response):
+        def read(self, _limit):
+            raise TimeoutError("body timed out")
+
+    def opener(*_args, **_kwargs):
+        calls.append(1)
+        return TimeoutResponse() if len(calls) < 4 else _Response()
+
+    monkeypatch.setattr(capture.time, "sleep", sleeps.append)
+    body, metadata = capture._fetch_one(
+        "https://example.test/data", timeout_seconds=1, opener=opener, kind="tpex official JSON"
+    )
+    assert body == b"{}"
+    assert len(calls) == 4 and sleeps == [2, 5, 10]
+    assert metadata["transport_retry_count"] == 3
+    assert len(metadata["transport_retry_errors"]) == 3
+
+
+def test_tpex_json_permanent_timeout_does_not_loop(monkeypatch):
+    calls = []
+    def opener(*_args, **_kwargs):
+        calls.append(1)
+        raise URLError(TimeoutError("timeout"))
+    monkeypatch.setattr(capture.time, "sleep", lambda _: None)
+    with pytest.raises(RuntimeError, match="attempts=4"):
+        capture._fetch_one("https://example.test/data", timeout_seconds=1, opener=opener, kind="tpex official JSON")
+    assert len(calls) == 4
+
+
+def test_denominator_refuses_network_after_deadline(tmp_path, monkeypatch):
+    calls = []
+    monkeypatch.setattr(capture, "_require_output_root", lambda _: None)
+    def opener(*_args, **_kwargs):
+        calls.append(1)
+        return _Response()
+    with pytest.raises(RuntimeError, match="pit_denominator_capture_deadline_elapsed"):
+        capture.capture_live_denominator(
+            output_dir=tmp_path, coverage_start=date.today(), opener=opener,
+            deadline=datetime.now(timezone.utc) - timedelta(seconds=1),
+        )
+    assert not calls

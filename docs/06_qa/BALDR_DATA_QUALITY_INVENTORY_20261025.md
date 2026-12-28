@@ -1,5 +1,9 @@
 # Baldr 本機資料品質唯讀盤點（2026-10-25）
 
+### 2026-12-28 排程來源複核
+
+09:00 前 PIT 公司 archive 2,005 列及 2314 排除通過，但 TPEx denominator 逾時，split taxonomy 受阻。10:00 週基本面更新的 current statement 正規化 84,499 列、1,995 檔，收據 `formal_statement_items_written=false`、`issuer_denominator_complete=false`；正式月營收及歷史可得性缺口仍須獨立核對。盤後隔離 denominator 與季度 OpenAPI 候選實源重驗通過，觀察時間保留原實際時點。見[排程稽核](../07_guides/BALDR_SCHEDULED_AUDIT_RUNBOOK.md#2026-12-28-全排程未解問題與實源修復)。
+
 ### 2026-12-03 信用 candidate 來源例外
 
 本次排程修復人工誤用舊版信用補試，向隔離 candidate DB 追加 `2026-12-02` 的 2,240 列並將 checkpoint 更新為 SUCCESS；TWSE 與 TPEx 歷史網頁不是 Owner 核准的 OpenAPI 前瞻擷取方式，來源用途未接受。原列及收據保留稽核，首次觀察為 12/03，不能視為歷史 PIT。Quick 與盤前補試已阻擋舊信用擷取，freshness 保留 partial；不刪列、不寫正式行情庫。完整收據與處置見[排程稽核](../07_guides/BALDR_SCHEDULED_AUDIT_RUNBOOK.md)。

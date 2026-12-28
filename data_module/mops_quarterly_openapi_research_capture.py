@@ -1809,7 +1809,9 @@ def _capture_one_request(
             url,
             headers={
                 "Accept": "application/json",
-                "Accept-Encoding": "gzip, deflate, identity",
+                # TPEx 大型 Swagger 曾回 HTTP 200 但讀取壓縮正文逾時；
+                # 要求 identity，保留單次請求與完整 raw/解碼驗證契約。
+                "Accept-Encoding": "identity" if url == TPEX_CATALOG_URL else "gzip, deflate, identity",
                 "User-Agent": "technical-analysis-quarterly-research-readonly/1.0",
             },
             timeout=REQUEST_TIMEOUT_SECONDS,

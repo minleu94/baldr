@@ -74,6 +74,7 @@ Prompt 文字寫著某模型不代表實際 execution model；heartbeat 對話 m
 | `baldr-paper-portfolio-daily` | DAILY 08:25 +08:00 · Asia/Taipei | `scripts/scheduled/run_paper_portfolio_daily.cmd` | Paper preopen snapshot；08:30 guard |
 | `baldr-ml-allocation-forward-daily` | DAILY 08:25 +08:00 · Asia/Taipei | `scripts/scheduled/run_ml_allocation_forward_daily.cmd` | Forward candidate-only shadow；08:30 cutoff／08:35 deadline |
 | `baldr-formal-pit-sidecar-postcutoff-daily` | DAILY 10:00 +08:00 · Asia/Taipei | `scripts/scheduled/run_formal_pit_sidecar_postcutoff.cmd` | cutoff 後 PIT sidecar／Paper event capture |
+| `baldr-paper-event-source-capture-retry-daily` | DAILY 13:20 +08:00 · Asia/Taipei | `scripts/scheduled/run_paper_event_source_capture_retry.cmd` | Paper 盤中開盤來源第二次機會，13:30 截止；重用已驗證收據 |
 | `baldr-formal-input-producer-daily` | DAILY 13:25 +08:00 · Asia/Taipei | `scripts/scheduled/run_formal_input_producer_daily.cmd` | Rule、Paper、PIT candidate handoff |
 | `baldr-v2-2-weekly-collection` | WEEKLY SUN 18:00 · Pacific local | `scripts/scheduled/run_v2_2_weekly_collection.cmd` | Weekly collection、有界研究 children 及唯讀週報候選 |
 

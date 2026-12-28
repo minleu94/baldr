@@ -2,6 +2,17 @@
 
 12/15–12/16 的 Quick／Evidence、Paper、Forward 及資料來源原件位置與續查界線見 [Evidence／Paper 來源查核與接續](../06_qa/EVIDENCE_SOURCE_RECOVERY_HANDOFF_20261216.md)。最新自然排程仍以同次 terminal 與來源收據為準。
 
+### 2026-12-28 全排程未解問題與實源修復
+
+- 主機唯讀清冊共 34 項，21 項仍有未來週期觸發的任務，10 項停用，另三項為已過期 OneShot／隔離 QA。當時無 missed count 增量；正式 08:00 PIT、10:00 sidecar、13:25 Formal Input 仍因 TPEx denominator 缺件而 exit 2。晚間自然驗收另續查。事件日誌仍未啟用、Active Hours 核准調整至 PST 15:00–09:00 尚未寫入，UAC 提權已取消。
+- 08:00 PIT 公司來源 archive 2,005 列及 2314 排除已核，TPEx denominator 讀取逾時使 split taxonomy 無合格分母。新增 TPEx JSON 最多四次嘗試、Swagger 暫時 gateway／timeout 有限重試，以及 08:30 截止拒絕新請求。隔離盤後診斷 JSON 第三次取得完整 1,086,680 bytes，Swagger 取得 476,923 bytes，均 HTTP 200，收據 `output/tasks/scheduler-all-recovery-20261228/readonly-tpex-probe/summary.json`。須等待下一自然盤前 split 收據。
+- 週收集 10:00 core 及基本面更新通過，quarterly OpenAPI 的 TPEx Swagger 為 HTTP 200 但 body read error。針對 TPEx Swagger 要求 identity 編碼，保留原 26 次請求上限、單次讀取及完整契約。獨立 requests 診斷成功取回 476,923 bytes，`quarterly-catalog-probe/summary.json`。週收集自然子程序資格仍未通過。
+- 17:20 ODL 自然 exit 2，官方年度 CSV 最後一列是 12/25。修正以既有年度涵蓋契約判定 12/28–12/31，避免最後假日條目誤作年份截止。實際官方 27 列讀回驗證通過，獨立完整 candidate 收集 exit 0、source_errors=[]。收據 `output/tasks/scheduler-all-recovery-20261228/odl-year-end-live/summary.json` 與 `odl-isolated-capture/summary.json`，後續自然排程另驗。
+- Paper 10:00 來源兩次原始回應均顯示 1435 開盤價空白且成交量為 0；全批來源依現行契約阻擋。保留原 bytes，等當日正式來源或隔離方案支援合格的 no-fill 容量分流，禁止將盤中零量視為整日無成交。
+- 19:11 台北獨立官方 TWSE 日報讀回 1435 當日成交 6,005 股、開盤 15.10 元，證明 10:00 擷取過早，不能視為整日無成交。新增 `baldr-paper-event-source-capture-retry-daily` 每日 13:20 台北、8 分鐘上限、`StartWhenAvailable=false`，只接原 source capture，合格收據冪等重用，13:30 後保持拒絕。主機 create-only 註冊讀回首次 12/29 13:20，沒有手動觸發；收據 `output/tasks/scheduler-all-recovery-20261228/paper-retry-task-registration.json`。12/28 盤中窗口已過，當日缺件仍列管。
+- 受控工程測試 94 passed、107 passed／2 skipped、ODL 17 passed，收據分別為 `targeted-qa`、`pit-regression-final`、`odl-year-end`。共用晨報與晚報須逐項承接未解除業務問題，見 `BALDR_AUTOMATION_COMMON.md`。
+- 完整隔離實源重驗：季報 OpenAPI 兩市 catalog 與 24 數值端點均完成，結果 `completed_with_review_items`（`quarterly-isolated-full-v2/summary.json`）。PIT denominator 9 路來源完整重驗，2,005 檔、`readback_verified=true`（`denominator-isolated-full/summary.json`）。均為盤後隔離工程觀測，不可替代 12/28 盤前或 10:00 自然收據。四個產品修改檔 mypy 與量化防線通過。已安排 12/29 台北 08:20 PIT 自然終驗與 2027/01/04 台北 10:15 下次自然週收集覆核。
+
 ### 2026-12-26 台北排程複核
 
 - A0 恢復程式已修正，截止後可重用截止前完整保存且通過原件雜湊檢查的 recovery 快照，同時對一般快照執行截止時間檢查。隔離測試與量化防線收據位於 `output/tasks/ops-recheck-20261225/a0-cutoff-final/summary.json` 和 `output/tasks/ops-recheck-20261225/a0-quant-guard/summary.json`。排程實際載入的 `output/tasks/ml-arena-a0-phase3-20261130/a0_sources.py` 為 Git 忽略的本機檔。12/22 快照仍缺，原結算未恢復。

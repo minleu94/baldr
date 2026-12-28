@@ -54,14 +54,27 @@ def main() -> int:
 
 def wait_for_recovery() -> int:
     now = datetime.now(ZoneInfo("Asia/Taipei"))
-    root = Path(__file__).resolve().parents[2] / "output" / "scheduled_tpex_recovery" / now.strftime("%Y%m%d")
+    target = now.strftime("%Y%m%d")
+    root = Path(__file__).resolve().parents[2] / "output" / "scheduled_tpex_recovery" / target
+    data = Path(os.environ.get("DATA_ROOT") or "F:/Min/Python/Project/FA_Data")
+    output = Path(os.environ.get("OUTPUT_ROOT") or data / "output")
+    quick_path = output / "scheduled/data_update_quick/latest_status.json"
     deadline = time.monotonic() + 1800
-    while any(not (path.parent / "terminal.json").is_file()
-              for path in root.glob("*/prior_quick.json")):
+    while True:
+        attempts = list(root.glob("*/prior_quick.json"))
+        active = any(not (path.parent / "terminal.json").is_file() for path in attempts)
+        try:
+            status = json.loads(quick_path.read_bytes())
+        except (OSError, ValueError):
+            status = {}
+        same_date = str(status.get("end_date", "")).replace("-", "") == target
+        waiting_for_quick = same_date and status.get("status") == "running"
+        waiting_for_retry = not attempts and needs_retry(status, target)
+        if not (active or waiting_for_quick or waiting_for_retry):
+            return 0
         if time.monotonic() >= deadline or datetime.now(ZoneInfo("Asia/Taipei")).date() != now.date():
             return 2
         time.sleep(15)
-    return 0
 
 
 if __name__ == "__main__":

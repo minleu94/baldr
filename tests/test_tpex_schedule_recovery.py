@@ -2,6 +2,9 @@ from scripts.scheduled.retry_missing_tpex_before_freshness import needs_retry
 from scripts.scheduled.paper_execution_retry_runner import _gate_retryable
 from scripts.scheduled.run_daily_data_update_quick import _sync_daily_price_files_with_twse_evidence
 import json
+from datetime import datetime
+from zoneinfo import ZoneInfo
+from scripts.scheduled import retry_missing_tpex_before_freshness as recovery
 
 
 def test_recovery_only_same_terminal_missing_date():
@@ -55,3 +58,24 @@ def test_recovery_reuses_only_prior_pinned_twse_diagnostics(tmp_path, monkeypatc
     )
     assert result["row_evidence_source_diagnostics"] == [{"manifest": "original"}]
     assert result["row_evidence_tpex_source_diagnostics"][0]["row_projection_manifest"]["status"] == "captured"
+
+
+def test_recommendation_waits_for_late_recovery_start(tmp_path, monkeypatch):
+    target = datetime.now(ZoneInfo("Asia/Taipei")).strftime("%Y%m%d")
+    monkeypatch.setattr(recovery, "__file__", str(tmp_path / "scripts/scheduled/recovery.py"))
+    monkeypatch.setenv("DATA_ROOT", str(tmp_path))
+    monkeypatch.setenv("OUTPUT_ROOT", str(tmp_path / "output"))
+    quick = tmp_path / "output/scheduled/data_update_quick/latest_status.json"
+    quick.parent.mkdir(parents=True)
+    quick.write_text(json.dumps({"status": "passed_with_warnings", "end_date": target,
+                                 "steps": [{"name": "update_tpex_daily_prices",
+                                            "result": {"failed_dates": [target]}}]}))
+    calls = []
+
+    def sleep(seconds):
+        calls.append(seconds)
+        quick.write_text(json.dumps({"status": "passed", "end_date": target}))
+
+    monkeypatch.setattr(recovery.time, "sleep", sleep)
+    assert recovery.wait_for_recovery() == 0
+    assert calls == [15]

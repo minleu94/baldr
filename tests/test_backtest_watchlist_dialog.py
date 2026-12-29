@@ -5,9 +5,9 @@ from unittest.mock import MagicMock
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 import pytest
-from PySide6.QtWidgets import QApplication, QDialog, QLineEdit, QTextEdit, QWidget
+from PySide6.QtWidgets import QApplication, QDialog, QLineEdit, QPushButton, QTextEdit, QWidget
 
-from ui_qt.views.backtest.watchlist_dialog import collect_watchlist_input
+from ui_qt.views.backtest.watchlist_dialog import build_watchlist_manager, collect_watchlist_input
 
 
 @pytest.fixture
@@ -45,4 +45,25 @@ def test_invalid_watchlist_input_does_not_return_save_payload(qapp, name, codes,
         assert collect_watchlist_input(parent, Dialog, messages) is None
         assert messages.warning.call_args.args[2] == expected
     finally:
+        parent.close()
+
+
+def test_manager_registers_list_and_routes_each_button(qapp):
+    parent = QWidget()
+    registered = []
+    create, edit, delete = MagicMock(), MagicMock(), MagicMock()
+    dialog = build_watchlist_manager(parent, QDialog, registered.append, create, edit, delete)
+    try:
+        assert len(registered) == 1
+        buttons = {button.text(): button for button in dialog.findChildren(QPushButton)}
+        buttons["新增"].click()
+        buttons["編輯"].click()
+        buttons["刪除"].click()
+        create.assert_called_once_with(dialog)
+        edit.assert_called_once_with(dialog)
+        delete.assert_called_once_with(dialog)
+        buttons["關閉"].click()
+        assert dialog.result() == QDialog.DialogCode.Accepted
+    finally:
+        dialog.close()
         parent.close()

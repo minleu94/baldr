@@ -1,8 +1,12 @@
 """回測清單建立與編輯共用表單。"""
 
-from PySide6.QtWidgets import QDialogButtonBox, QLabel, QLineEdit, QTextEdit, QVBoxLayout
+from PySide6.QtWidgets import (
+    QDialogButtonBox, QGroupBox, QHBoxLayout, QLabel, QLineEdit, QListWidget,
+    QPushButton, QTextEdit, QVBoxLayout,
+)
 
 from ui_qt.utils.date_format import localize_button_box
+from ui_qt.widgets.layout_helpers import ensure_visible_rows
 
 
 def collect_watchlist_input(parent, dialog_class, message_box, *, name="", codes=(), editing=False):
@@ -39,3 +43,29 @@ def collect_watchlist_input(parent, dialog_class, message_box, *, name="", codes
         message_box.warning(parent, "錯誤", "請輸入至少一個股票代號")
         return None
     return result_name, result_codes
+
+
+def build_watchlist_manager(parent, dialog_class, register_list, create, edit, delete):
+    dialog = dialog_class(parent)
+    dialog.setWindowTitle("管理選股清單")
+    dialog.setMinimumSize(520, 460)
+    layout = QVBoxLayout(dialog)
+    list_group = QGroupBox("選股清單")
+    list_layout = QVBoxLayout()
+    watchlist = QListWidget()
+    ensure_visible_rows(watchlist, rows=5)
+    register_list(watchlist)
+    list_layout.addWidget(watchlist)
+    buttons = QHBoxLayout()
+    for text, callback in (("新增", create), ("編輯", edit), ("刪除", delete)):
+        button = QPushButton(text)
+        button.clicked.connect(lambda _checked=False, action=callback: action(dialog))
+        buttons.addWidget(button)
+    buttons.addStretch()
+    list_layout.addLayout(buttons)
+    list_group.setLayout(list_layout)
+    layout.addWidget(list_group)
+    close_button = QPushButton("關閉")
+    close_button.clicked.connect(dialog.accept)
+    layout.addWidget(close_button)
+    return dialog

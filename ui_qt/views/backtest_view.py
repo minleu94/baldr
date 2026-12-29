@@ -95,7 +95,7 @@ from ui_qt.views.backtest.legacy_comparison import build_legacy_comparison_frame
 from ui_qt.views.backtest.saved_result_summary import format_saved_result_summary
 from ui_qt.views.backtest.execution_summary import build_execution_summary
 from ui_qt.views.backtest.watchlist_options import populate_watchlist_options
-from ui_qt.views.backtest.watchlist_dialog import collect_watchlist_input
+from ui_qt.views.backtest.watchlist_dialog import build_watchlist_manager, collect_watchlist_input
 from ui_qt.views.backtest.promotion_dialog import collect_promotion_details
 from ui_qt.views.backtest.save_dialog import build_save_dialog
 from ui_qt.views.backtest.advice_contract_dialog import collect_strategy_advice_contract
@@ -2775,47 +2775,16 @@ class BacktestView(QWidget):
             QMessageBox.warning(self, "錯誤", "選股清單服務未初始化")
             return
 
-        # 創建管理對話框
-        dialog = QDialog(self)
-        dialog.setWindowTitle("管理選股清單")
-        dialog.setMinimumSize(520, 460)
-        dialog_layout = QVBoxLayout(dialog)
+        def register_list(watchlist):
+            self.watchlist_manage_list = watchlist
+            self._refresh_watchlist_manage_list()
 
-        # 清單列表
-        list_group = QGroupBox("選股清單")
-        list_layout = QVBoxLayout()
-
-        self.watchlist_manage_list = QListWidget()
-        ensure_visible_rows(self.watchlist_manage_list, rows=5)
-        self._refresh_watchlist_manage_list()
-        list_layout.addWidget(self.watchlist_manage_list)
-
-        # 按鈕行
-        btn_row = QHBoxLayout()
-
-        create_btn = QPushButton("新增")
-        create_btn.clicked.connect(lambda: self._create_watchlist(dialog))
-        btn_row.addWidget(create_btn)
-
-        edit_btn = QPushButton("編輯")
-        edit_btn.clicked.connect(lambda: self._edit_watchlist(dialog))
-        btn_row.addWidget(edit_btn)
-
-        delete_btn = QPushButton("刪除")
-        delete_btn.clicked.connect(lambda: self._delete_watchlist(dialog))
-        btn_row.addWidget(delete_btn)
-
-        btn_row.addStretch()
-        list_layout.addLayout(btn_row)
-
-        list_group.setLayout(list_layout)
-        dialog_layout.addWidget(list_group)
-
-        # 關閉按鈕
-        close_btn = QPushButton("關閉")
-        close_btn.clicked.connect(dialog.accept)
-        dialog_layout.addWidget(close_btn)
-
+        dialog = build_watchlist_manager(
+            self, QDialog, register_list,
+            lambda dialog: self._create_watchlist(dialog),
+            lambda dialog: self._edit_watchlist(dialog),
+            lambda dialog: self._delete_watchlist(dialog),
+        )
         dialog.exec()
 
         # 刷新下拉選單

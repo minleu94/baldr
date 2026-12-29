@@ -97,7 +97,8 @@ class DecisionDeskSnapshotRepository:
                 """
             )
 
-    def save_snapshot(self, snapshot: StoredDecisionDeskSnapshot) -> StoredDecisionDeskSnapshot:
+    def save_snapshot(self, snapshot: StoredDecisionDeskSnapshot, *,
+                      preserve_existing_date: bool = False) -> StoredDecisionDeskSnapshot:
         if self.read_only:
             raise RuntimeError("read-only decision desk snapshot repository cannot save snapshots")
         existing = self.get_snapshot_by_hash(snapshot.snapshot_hash)
@@ -107,6 +108,17 @@ class DecisionDeskSnapshotRepository:
         created_at = snapshot.created_at or utc_timestamp()
         row_snapshot = replace(snapshot, created_at=created_at, snapshot_status="active")
         with closing(sqlite3.connect(self.db_path)) as conn, conn:
+            if preserve_existing_date:
+                # 排程只填補缺少的日期，與手動保存競爭時也不可覆蓋原件。
+                conn.row_factory = sqlite3.Row
+                conn.execute("BEGIN IMMEDIATE")
+                current = conn.execute(
+                    "SELECT * FROM decision_desk_snapshots WHERE decision_date = ? "
+                    "AND snapshot_status = 'active' ORDER BY created_at DESC LIMIT 1",
+                    (row_snapshot.decision_date,),
+                ).fetchone()
+                if current is not None:
+                    return self._row_to_snapshot(dict(current))
             conn.execute(
                 """
                 UPDATE decision_desk_snapshots

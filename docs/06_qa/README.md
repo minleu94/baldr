@@ -1,5 +1,7 @@
 # QA 證據導覽
 
+- [每日研究快照恢復（台北 2026-12-29）](DECISION_SNAPSHOT_REFRESH_20261228.md)：手動 12/28 快照與獨立盤後排程註冊讀回、測試及自然驗收界線。
+
 - [`ui_qt` 四大單檔依序重構驗收收據（2026-12-28）](UI_QT_FOUR_TARGET_REFACTOR_RECEIPT_20261228.md)：`main.py`、`workbench_view.py`、`recommendation_view.py`、`portfolio_view.py` 四目標 17 切片拆分（淨縮減 14,854 行）、全套件 `mypy` 0 錯與回歸收據，供 Codex 獨立複核。
 
 - [信用快照與 A0 來源恢復檢查（2026-12-16）](CREDIT_A0_SOURCE_RECOVERY_20261216.md)：快照缺件、transport 重試、A0 候選與自然排程驗收界線。

@@ -65,6 +65,7 @@ Prompt 文字寫著某模型不代表實際 execution model；heartbeat 對話 m
 | `baldr-ml-promotion-authority-daily` | DAILY 21:18 +08:00 · Asia/Taipei | `scripts/scheduled/run_ml_promotion_authority.cmd` | 讀相容 evidence／本機 authority |
 | `baldr-ml-allocation-copilot-daily` | DAILY 21:20 +08:00 · Asia/Taipei | `scripts/scheduled/run_ml_allocation_copilot.cmd` | 缺資格時維持 rule-only 的配置研究 |
 | `baldr-decision-evidence-capture-daily` | DAILY 05:25 · Pacific local | `scripts/scheduled/run_decision_evidence_capture.cmd` | 保存決策摘要與 evidence event |
+| aldr-decision-snapshot-only-daily | DAILY 22:30 +08:00 · Asia/Taipei | scripts/scheduled/run_decision_snapshot_only.cmd | 同日 Quick 完成後僅追加缺少的研究快照 |
 | `baldr-ml-direct-chain-maintainer` | DAILY 10:00 · Pacific local | `scripts/scheduled/run_ml_direct_chain_maintenance.cmd` | Direct／OOC／release custody chain |
 | `baldr-forward-outcomes-daily` | DAILY 05:40 · Pacific local | `scripts/scheduled/run_forward_outcomes_daily.cmd` | 有界 forward outcomes writer |
 | `baldr-recommendation-calibration-learning-daily` | DAILY 21:45 +08:00 · Asia/Taipei | `scripts/scheduled/run_recommendation_calibration_learning.cmd` | 推薦 capture／outcome／learning shadow |

@@ -15,6 +15,7 @@ from uuid import uuid4
 
 ROOT = Path(__file__).resolve().parents[2]
 TASK_SCRIPTS = {
+    "baldr-decision-snapshot-only-daily": "run_decision_snapshot_only.cmd",
     "baldr-data-update-quick-daily": "run_daily_data_update_quick.cmd",
     "baldr-official-market-events-daily": "run_official_market_event_backfill.cmd",
     "baldr-data-freshness-check-daily": "run_daily_data_freshness_check.cmd",

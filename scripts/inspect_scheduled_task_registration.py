@@ -37,6 +37,7 @@ EXPECTED_TASKS: tuple[dict[str, str], ...] = (
     {"name": "baldr-ml-promotion-evidence-daily", "schedule": "DAILY 21:17 +08:00", "required": "true"},
     {"name": "baldr-ml-promotion-authority-daily", "schedule": "DAILY 21:18 +08:00", "required": "true"},
     {"name": "baldr-ml-allocation-copilot-daily", "schedule": "DAILY 21:20 +08:00", "required": "true"},
+    {"name": "baldr-decision-snapshot-only-daily", "schedule": "DAILY 22:30 +08:00", "required": "true"},
     {"name": "baldr-decision-evidence-capture-daily", "schedule": "DAILY 05:25", "required": "true"},
     {"name": "baldr-ml-direct-chain-maintainer", "schedule": "DAILY 10:00", "required": "true"},
     {"name": "baldr-forward-outcomes-daily", "schedule": "DAILY 05:40", "required": "true"},
@@ -67,6 +68,7 @@ TASK_WRAPPER_PATHS: dict[str, str] = {
     "baldr-ml-promotion-evidence-daily": "scripts/scheduled/run_ml_promotion_evidence.cmd",
     "baldr-ml-promotion-authority-daily": "scripts/scheduled/run_ml_promotion_authority.cmd",
     "baldr-ml-allocation-copilot-daily": "scripts/scheduled/run_ml_allocation_copilot.cmd",
+    "baldr-decision-snapshot-only-daily": "scripts/scheduled/run_decision_snapshot_only.cmd",
     "baldr-decision-evidence-capture-daily": "scripts/scheduled/run_decision_evidence_capture.cmd",
     "baldr-forward-outcomes-daily": "scripts/scheduled/run_forward_outcomes_daily.cmd",
     "baldr-recommendation-calibration-learning-daily": "scripts/scheduled/run_recommendation_calibration_learning.cmd",
@@ -93,6 +95,7 @@ INTENTIONALLY_DISABLED_TASKS = frozenset({
     "baldr-credit-candidate-preopen-retry",
 })
 HIDDEN_LAUNCHER_TASKS = frozenset({
+    "baldr-decision-snapshot-only-daily",
     "baldr-data-update-quick-daily",
     "baldr-official-market-events-daily",
     "baldr-data-freshness-check-daily",

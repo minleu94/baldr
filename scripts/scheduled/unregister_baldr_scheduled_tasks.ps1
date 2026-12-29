@@ -16,6 +16,7 @@ $taskNames = @(
     "baldr-ml-promotion-evidence-daily",
     "baldr-ml-promotion-authority-daily",
     "baldr-ml-allocation-copilot-daily",
+    "baldr-decision-snapshot-only-daily",
     "baldr-decision-evidence-capture-daily",
     "baldr-pit-sector-membership-preopen-capture-daily",
     "baldr-paper-portfolio-daily",

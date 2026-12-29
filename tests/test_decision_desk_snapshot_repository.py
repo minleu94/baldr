@@ -288,3 +288,11 @@ def test_industry_strength_payload_roundtrips_through_stored_snapshot():
     assert restored_strength.rows[0].representative_stocks[0].stock_code == "2330"
     assert restored_strength.rows[0].coverage_20d_bp == 5000
     assert restored_strength.unmapped_industry_categories == ("存託憑證",)
+
+def test_scheduled_snapshot_never_supersedes_an_existing_active_date(tmp_path):
+    repository = DecisionDeskSnapshotRepository(_config(tmp_path))
+    first = repository.save_snapshot(build_stored_decision_desk_snapshot(_snapshot(warning="manual")))
+    candidate = build_stored_decision_desk_snapshot(_snapshot(warning="scheduled"))
+    result = repository.save_snapshot(candidate, preserve_existing_date=True)
+    assert result == first
+    assert repository.find_by_decision_date("2026-06-30") == [first]

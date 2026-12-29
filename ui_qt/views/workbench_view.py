@@ -123,6 +123,7 @@ from ui_qt.views.workbench.market_breadth_widgets import build_market_breadth_wi
 from ui_qt.views.workbench.daily_source_controls import build_daily_source_controls
 from ui_qt.views.workbench.daily_journey_renderer import render_daily_journey
 from ui_qt.views.workbench.workflow_panel import build_workflow_panel
+from ui_qt.views.workbench.queue_tabs import build_queue_tabs
 from ui_qt.views.workbench.advice_empty_state import build_advice_empty_state
 from ui_qt.views.workbench.advice_summary_widgets import build_advice_summary
 from ui_qt.theme import MIDNIGHT_ANALYST
@@ -1183,73 +1184,33 @@ class UnifiedDecisionWorkbenchView(QWidget):
         list_layout.setContentsMargins(0, 0, 0, 0)
         list_layout.setSpacing(6)
 
-        self.advanced_queue_tabs = _WorkbenchTabs()
-        self.advanced_queue_tabs.setObjectName("workbenchAdvancedQueueTabs")
-        self.advanced_queue_tabs.tabBar().setAccessibleName(
-            "待辦與檢視器佇列頁籤"
+        queue = build_queue_tabs(
+            panel_with_title=self._panel_with_title,
+            make_state_label=self._make_state_label, make_table=self._make_table,
+            get_review_model=lambda: self.review_model,
+            get_evidence_feed_model=lambda: self.evidence_feed_model,
+            get_action_item_model=lambda: self.action_item_model,
+            show_detail=lambda model, row: self._show_model_row_detail(model, row),
+            navigate_row=lambda model, row: self._navigate_model_row(model, row),
+            on_current_row=lambda table, index: self._on_queue_current_row(table, index),
+            sync_inspector=self._sync_queue_inspector,
         )
-
-        review_panel, self.review_section_title = self._panel_with_title("今日待判讀 / Today Review Queue")
-        self.review_panel = review_panel
-        self.review_state_label = self._make_state_label()
-        self.review_empty_state = EmptyStatePanel(
-            "目前沒有明確人工判讀項目",
-            "今日待判讀佇列目前為空；請查看背景證據流與每日檢查清單。空佇列不代表風險已確認。",
-        )
-        self.review_table = self._make_table(self.review_model, compact=True)
-        self.review_table.setAccessibleName("今日待判讀")
-        self.review_section_title.hide()
-        self.review_table.clicked.connect(lambda index: self._show_model_row_detail(self.review_model, index.row()))
-        self.review_table.doubleClicked.connect(
-            lambda index: self._navigate_model_row(self.review_model, index.row())
-        )
-        review_panel.layout.addWidget(self.review_state_label)
-        review_panel.layout.addWidget(self.review_empty_state)
-        review_panel.layout.addWidget(self.review_table)
-        self.advanced_queue_tabs.addTab(review_panel, "今日待判讀")
-
-        evidence_feed_panel, self.evidence_feed_section_title = self._panel_with_title(
-            "背景證據流 / Background Evidence Feed"
-        )
-        self.evidence_feed_panel = evidence_feed_panel
-        self.evidence_feed_state_label = self._make_state_label()
-        self.evidence_feed_table = self._make_table(self.evidence_feed_model, compact=True)
-        self.evidence_feed_table.setAccessibleName("背景證據流")
-        self.evidence_feed_section_title.hide()
-        self.evidence_feed_table.clicked.connect(
-            lambda index: self._show_model_row_detail(self.evidence_feed_model, index.row())
-        )
-        self.evidence_feed_table.doubleClicked.connect(
-            lambda index: self._navigate_model_row(self.evidence_feed_model, index.row())
-        )
-        evidence_feed_panel.layout.addWidget(self.evidence_feed_state_label)
-        evidence_feed_panel.layout.addWidget(self.evidence_feed_table)
-        self.advanced_queue_tabs.addTab(evidence_feed_panel, "背景證據流")
-
-        action_item_panel, self.action_item_section_title = self._panel_with_title(
-            "只讀 Action Items / Machine + Manual Queue"
-        )
-        self.action_item_panel = action_item_panel
-        self.action_item_state_label = self._make_state_label()
-        self.action_item_table = self._make_table(self.action_item_model, compact=True)
-        self.action_item_table.setAccessibleName("處理佇列")
-        self.action_item_section_title.hide()
-        self.action_item_table.clicked.connect(
-            lambda index: self._show_model_row_detail(self.action_item_model, index.row())
-        )
-        self.action_item_table.doubleClicked.connect(
-            lambda index: self._navigate_model_row(self.action_item_model, index.row())
-        )
-        action_item_panel.layout.addWidget(self.action_item_state_label)
-        action_item_panel.layout.addWidget(self.action_item_table)
-        self.advanced_queue_tabs.addTab(action_item_panel, "處理佇列")
+        self._queue_tables = queue._queue_tables
+        self.action_item_panel = queue.action_item_panel
+        self.action_item_section_title = queue.action_item_section_title
+        self.action_item_state_label = queue.action_item_state_label
+        self.action_item_table = queue.action_item_table
+        self.advanced_queue_tabs = queue.advanced_queue_tabs
+        self.evidence_feed_panel = queue.evidence_feed_panel
+        self.evidence_feed_section_title = queue.evidence_feed_section_title
+        self.evidence_feed_state_label = queue.evidence_feed_state_label
+        self.evidence_feed_table = queue.evidence_feed_table
+        self.review_empty_state = queue.review_empty_state
+        self.review_panel = queue.review_panel
+        self.review_section_title = queue.review_section_title
+        self.review_state_label = queue.review_state_label
+        self.review_table = queue.review_table
         list_layout.addWidget(self.advanced_queue_tabs)
-        self._queue_tables = (self.review_table, self.evidence_feed_table, self.action_item_table)
-        for table in self._queue_tables:
-            table.selectionModel().currentRowChanged.connect(
-                lambda current, _previous, source=table: self._on_queue_current_row(source, current)
-            )
-        self.advanced_queue_tabs.tabBar().currentChanged.connect(self._sync_queue_inspector)
 
         detail_panel, self.detail_section_title = self._panel_with_title("詳情檢視 / Inspector")
         detail_panel.setMinimumWidth(0)

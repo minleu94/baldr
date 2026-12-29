@@ -100,3 +100,31 @@ def _current_observed_feature_child_snapshot(
     }
     body["content_sha256"] = _source_contract_hash_payload(body)
     return body
+
+
+def _slice_current_observed_entry_observation(
+    observation: Mapping[str, Any],
+    symbols: tuple[str, ...],
+) -> dict[str, Any]:
+    """Project one exact full-cohort entry proof to an immutable child batch."""
+
+    sliced = dict(observation)
+    raw_pins = observation.get("entry_price_pin_by_symbol")
+    if not isinstance(raw_pins, Mapping):
+        raise ValueError("current-observed full entry observation has no pin map")
+    pins = {symbol: raw_pins[symbol] for symbol in symbols if symbol in raw_pins}
+    sliced["entry_price_pin_by_symbol"] = pins
+    missing = observation.get("missing_symbols")
+    missing_symbols = (
+        [symbol for symbol in symbols if symbol in set(str(item) for item in missing)]
+        if isinstance(missing, list)
+        else []
+    )
+    if observation.get("status") == "captured":
+        if set(pins) != set(symbols) or missing_symbols:
+            raise ValueError("captured entry observation does not cover its exact feature batch")
+    else:
+        if not missing_symbols:
+            missing_symbols = [symbol for symbol in symbols if symbol not in pins]
+        sliced["missing_symbols"] = missing_symbols
+    return sliced

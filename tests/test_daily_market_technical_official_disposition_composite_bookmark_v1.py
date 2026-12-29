@@ -12,6 +12,8 @@ import sys
 
 import pytest
 
+from app_module.personal_data_paths import to_internal_io_path
+
 _REPO_ROOT = Path(__file__).resolve().parents[1]
 _TESTS_ROOT = _REPO_ROOT / "tests"
 if str(_TESTS_ROOT) not in sys.path:
@@ -227,8 +229,8 @@ def test_source_shard_change_after_save_rejects_restore_without_partial_context(
     assert isinstance(shard_refs, list) and shard_refs
     first_ref = shard_refs[0]
     assert isinstance(first_ref, dict)
-    shard_path = bundle_fixture.bundle_root / str(first_ref["relative_path"])
-    manifest_path = bundle_fixture.bundle_root / bundle_fixture.reference.manifest_relative_path
+    shard_path = Path(to_internal_io_path(bundle_fixture.bundle_root / str(first_ref["relative_path"])))
+    manifest_path = Path(to_internal_io_path(bundle_fixture.bundle_root / bundle_fixture.reference.manifest_relative_path))
     manifest_before = manifest_path.read_bytes()
     original_bytes = shard_path.read_bytes()
     changed_bytes = original_bytes + b" "

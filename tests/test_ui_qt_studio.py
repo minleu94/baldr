@@ -324,6 +324,9 @@ def test_overview_daily_hover_updates_ohlc_and_moving_averages(tmp_path):
             assert len(overview.plot.bars) == count
             latest = overview.chart_quote.text()
             left, top, right, *_ = overview.plot._plot_rect()
+            # 切換期間後先移至另一個座標，避免同一 Qt 測試程序保留上次游標位置。
+            QTest.mouseMove(overview.plot, QPoint(round((left + right) / 2), round(top + 25)))
+            app.processEvents()
             QTest.mouseMove(overview.plot, QPoint(round(left), round(top + 25)))
             app.processEvents()
             first = bars[-count]

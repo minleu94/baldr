@@ -167,18 +167,21 @@ class WatchlistVisualStrip(QFrame):
         except OSError:
             return 0
 
-    def begin_shutdown(self) -> None:
-        """視窗關閉或 App 結束前中止背景查詢並忽略過期回呼。"""
-        if self._shutdown_started:
-            return
-        self._shutdown_started = True
-        self._generation += 1
-        worker = self._worker
-        if worker is not None and worker.isRunning():
-            worker.cancel()
-        for active in list(self._workers):
-            if active.isRunning():
-                active.cancel()
+    def begin_shutdown(self) -> bool:
+        """視窗關閉或 App 結束前中止背景查詢並回傳所有 worker 是否已排空。"""
+        if not self._shutdown_started:
+            self._shutdown_started = True
+            self._generation += 1
+            worker = self._worker
+            if worker is not None and worker.isRunning():
+                worker.cancel()
+            for active in list(self._workers):
+                if active.isRunning():
+                    active.cancel()
+        active_workers = list(self._workers)
+        if self._worker is not None and self._worker not in active_workers:
+            active_workers.append(self._worker)
+        return not any(w.isRunning() for w in active_workers)
 
     def closeEvent(self, event: Any) -> None:  # noqa: N802
         self.begin_shutdown()

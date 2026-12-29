@@ -47,6 +47,7 @@ logger = logging.getLogger(__name__)
 from typing import Any, Callable, List, Dict, Optional, Protocol, cast
 
 from ui_qt.models.pandas_table_model import PandasTableModel
+from ui_qt.views.watchlist_shutdown import finish_watchlist_shutdown
 from app_module.watchlist_service import WatchlistService, WatchlistStorageStatus
 from app_module.watchlist_service import TECHNICAL_UNIVERSE_PRICE_BOOKMARK_SOURCE
 from app_module.daily_market_technical_universe_price_bookmark_v1 import (
@@ -4927,22 +4928,19 @@ class WatchlistView(QWidget):
             self._analysis_request_id += 1
             self._watchlist_load_generation += 1
             self._universe_load_generation += 1
-            for worker in tuple(self._watchlist_load_workers):
+            for worker in (*self._watchlist_load_workers, *self._universe_load_workers):
                 if worker.isRunning():
                     worker.cancel(cooperative=True, wait=False)
-            for worker in tuple(self._universe_load_workers):
-                if worker.isRunning():
-                    worker.cancel(cooperative=True, wait=False)
-            if hasattr(self, "watchlist_visual_strip") and hasattr(self.watchlist_visual_strip, "begin_shutdown"):
-                self.watchlist_visual_strip.begin_shutdown()
             preview = getattr(self, "current_stock_preview", None)
             if preview is not None:
                 preview.begin_shutdown()
-        technical_finished = self.technical_bookmark_controls.begin_shutdown()
-        price_finished = self.price_bookmark_controls.begin_shutdown()
-        controls = self.personal_h20_bookmark_controls
-        h20_finished = controls.begin_shutdown() if controls is not None else True
-        return technical_finished and h20_finished and price_finished
+        strip = getattr(self, "watchlist_visual_strip", None)
+        return finish_watchlist_shutdown(
+            strip if hasattr(strip, "begin_shutdown") else None,
+            (*self._watchlist_load_workers, *self._universe_load_workers),
+            self.technical_bookmark_controls, self.price_bookmark_controls,
+            self.personal_h20_bookmark_controls,
+        )
 
     def _open_stock_analysis(self, _checked=False):
         """以畫面排序後的選取列傳送股票代號與來源脈絡。"""

@@ -1,5 +1,7 @@
 # QA 證據導覽
 
+- [Baldr 下一輪大型單檔重構驗收收據（2026-12-28）](NEXT_ROUND_REFACTOR_RECEIPT_20261228.md)：五大目標（`main.py`、`industry_theme_map_view.py`、`portfolio_view.py`、`update_view.py`、`formal_daily_input_producer.py`）38 個切片 Commit、全專案 ≥ 7,000 行歸零、效能前後對照、八大套件 `mypy` 0 錯與 `0xC0000409` teardown 修復收據，供 Codex 獨立複核。
+
 - [每日研究快照恢復（台北 2026-12-29）](DECISION_SNAPSHOT_REFRESH_20261228.md)：手動 12/28 快照與獨立盤後排程註冊讀回、測試及自然驗收界線。
 
 - [`ui_qt` 四大單檔依序重構驗收收據（2026-12-28）](UI_QT_FOUR_TARGET_REFACTOR_RECEIPT_20261228.md)：`main.py`、`workbench_view.py`、`recommendation_view.py`、`portfolio_view.py` 四目標 17 切片拆分（淨縮減 14,854 行）、全套件 `mypy` 0 錯與回歸收據，供 Codex 獨立複核。

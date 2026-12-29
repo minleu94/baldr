@@ -127,49 +127,6 @@ from app_module.paper_equal_weight_benchmark_builder import (
 from app_module.paper_trade_import_service import PaperTradeImportService
 
 
-_PAPER_FILL_IMPORT_FIELD_LABELS = {
-    "fill_id": "成交識別碼",
-    "order_id": "訂單識別碼",
-    "portfolio_id": "Paper 組合識別碼",
-    "event_date": "成交日期",
-    "stock_code": "股票代碼",
-    "side": "買賣方向",
-    "requested_quantity": "委託數量",
-    "filled_quantity": "成交數量",
-    "reference_price": "參考價格",
-    "fill_price": "成交價格",
-    "commission": "手續費",
-    "tax": "交易稅",
-    "slippage_cost": "滑價成本",
-    "turnover_bp": "換手率 bp",
-    "execution_gap_bp": "執行落差 bp",
-    "status": "成交狀態",
-    "source_event_id": "來源事件識別碼",
-}
-
-
-def _paper_fill_import_error_label(error: str) -> str:
-    if error.endswith("_missing"):
-        field_name = error[: -len("_missing")]
-        return f"缺少{_PAPER_FILL_IMPORT_FIELD_LABELS.get(field_name, field_name)}"
-    if error.endswith("_invalid"):
-        field_name = error[: -len("_invalid")]
-        if field_name == "event_date":
-            return "成交日期格式無效"
-        if field_name == "side":
-            return "買賣方向不在支援值內"
-        if field_name == "status":
-            return "成交狀態不在支援值內"
-        return f"{_PAPER_FILL_IMPORT_FIELD_LABELS.get(field_name, field_name)}格式無效"
-    if error == "fill_id_duplicate_in_file":
-        return "CSV 內成交識別碼重複"
-    if error == "source_event_id_duplicate_in_file":
-        return "CSV 內來源事件識別碼重複"
-    if error == "extra_columns_in_file":
-        return "該列欄位數多於標題列"
-    if error.startswith("paper_fill_invalid:"):
-        return f"Paper fill 規則不符（{error.split(':', 1)[1][:180]}）"
-    return f"其他驗證錯誤（{error[:180]}）"
 from app_module.trade_import_service import TradeImportService
 from app_module.user_declared_holding_research import (
     UserDeclaredHoldingResearchService,
@@ -183,811 +140,52 @@ from ui_qt.widgets.user_declared_holding_research_widget import (
 
 logger = logging.getLogger(__name__)
 
-_POSITION_HEALTH_DISTRIBUTION_STATE_ORDER = (
-    "HEALTHY",
-    "WATCH",
-    "REDUCE_CANDIDATE",
-    "EXIT_CANDIDATE",
-    "CLOSED",
-)
-_POSITION_HEALTH_DISTRIBUTION_COLORS = {
-    "HEALTHY": "#4B879E",
-    "WATCH": "#D39B35",
-    "REDUCE_CANDIDATE": "#806EA5",
-    "EXIT_CANDIDATE": "#657C91",
-    "CLOSED": "#8994A1",
-}
-_POSITION_HEALTH_SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
-
-
-def format_strategy_version_backtest_summary(
-    summary: Mapping[str, object],
-) -> str:
-    """呈現策略版本保存的回測摘要；缺值與非有限值不補成零。"""
-
-    def metric_text(
-        key: str,
-        *,
-        percent: bool = False,
-        signed: bool = False,
-        places: int = 2,
-    ) -> str:
-        value = summary.get(key)
-        if value is None or isinstance(value, bool):
-            return "未提供"
-        try:
-            number = Decimal(str(value))
-        except (InvalidOperation, TypeError, ValueError):
-            return "未提供"
-        if not number.is_finite():
-            return "未提供"
-        if percent:
-            number *= Decimal("100")
-        try:
-            formatted = f"{number:+.{places}f}" if signed else f"{number:.{places}f}"
-        except (InvalidOperation, ValueError):
-            return "未提供"
-        return f"{formatted}%" if percent else formatted
-
-    total_return = metric_text("total_return", percent=True, signed=True, places=1)
-    sharpe_ratio = metric_text("sharpe_ratio", places=2)
-    max_drawdown = metric_text("max_drawdown", percent=True, places=1)
-    return (
-        f"總報酬: {total_return}, Sharpe: {sharpe_ratio}, "
-        f"MaxDD: {max_drawdown}"
-    )
-
-
-@dataclass(frozen=True, slots=True)
-class _PendingPositionHealthFocus:
-    source: PositionHealthReadModel
-    row: PositionHealthPresentationDTO
-    position_id: str
-    refresh_generation: int
-
-
-def _position_health_focus_candidate(
-    source: object,
-    position_id: object,
-) -> tuple[PositionHealthPresentationDTO | None, str]:
-    if type(source) is not PositionHealthReadModel:
-        return None, "Paper 健康來源缺件或型別不符"
-    if type(position_id) is not str or not position_id or position_id.strip() != position_id:
-        return None, "position_id 無效"
-    if not source.is_readable or source.portfolio_id != "paper-main":
-        return None, "來源不是可讀的 Paper 主帳"
-    if (
-        source.research_only is not True
-        or source.apply_transition is not False
-        or source.auto_action_allowed is not False
-        or source.broker_execution is not False
-        or source.formal_credit is not False
-    ):
-        return None, "來源研究安全旗標不符"
-    required_text = (
-        source.schema_version,
-        source.source_snapshot_id,
-        source.cohort_key,
-        source.receipt_path,
-        source.result_path,
-        source.decision_date,
-    )
-    if any(
-        type(value) is not str or not value or value.strip() != value
-        for value in required_text
-    ):
-        return None, "來源 receipt、result、snapshot 或日期欄位缺件"
-    if any(
-        type(value) is not str or _POSITION_HEALTH_SHA256_RE.fullmatch(value) is None
-        for value in (
-            source.receipt_sha256,
-            source.result_sha256,
-            source.source_snapshot_rows_sha256,
-        )
-    ):
-        return None, "來源 receipt、result 或 rows SHA 不完整"
-    try:
-        parsed_date = date.fromisoformat(source.decision_date)
-    except ValueError:
-        return None, "來源決策日格式無效"
-    if parsed_date.isoformat() != source.decision_date:
-        return None, "來源決策日格式無效"
-    if type(source.positions) is not tuple or not source.positions:
-        return None, "來源沒有可定位的 Paper 持倉列"
-
-    matches: list[PositionHealthPresentationDTO] = []
-    for row in source.positions:
-        if type(row) is not PositionHealthPresentationDTO:
-            return None, "Paper 持倉列型別不符"
-        if row.position_id == position_id:
-            matches.append(row)
-    if len(matches) != 1:
-        return None, "position_id 缺件或不唯一"
-
-    row = matches[0]
-    if (
-        type(row.stock_code) is not str
-        or not row.stock_code
-        or row.stock_code.strip() != row.stock_code
-        or row.decision_date != source.decision_date
-        or row.source_snapshot_id != source.source_snapshot_id
-        or row.cohort_key != source.cohort_key
-        or row.research_only is not True
-        or row.auto_action_allowed is not False
-    ):
-        return None, "Paper 持倉列與來源版本、股票或日期不符"
-    return row, ""
-
-
-def _format_recorded_trade_costs(summary: Any) -> str:
-    """呈現 JSONL 明確保存的費稅；缺值不補成零或淨損益。"""
-
-    if summary is None:
-        return "已記錄交易費稅：來源未提供彙總"
-    trade_count = int(getattr(summary, "trade_count", 0) or 0)
-    if trade_count == 0:
-        return "已記錄交易費稅：目前沒有已記錄交易"
-
-    def format_group(label: str, value_key: str, count_key: str, missing_key: str) -> str:
-        amounts = getattr(summary, value_key, {}) or {}
-        rendered: list[str] = []
-        if isinstance(amounts, Mapping):
-            for currency, amount in sorted(amounts.items(), key=lambda item: str(item[0])):
-                if not isinstance(amount, Decimal) or not amount.is_finite():
-                    continue
-                rendered.append(f"{currency} {format(amount, ',f')}")
-        amount_text = "、".join(rendered) if rendered else "未提供有效金額"
-        recorded = int(getattr(summary, count_key, 0) or 0)
-        missing = int(getattr(summary, missing_key, 0) or 0)
-        coverage = f"已記錄 {recorded}/{trade_count} 筆"
-        if missing:
-            coverage += f"；{missing} 筆缺值或格式無效"
-        return f"{label} {amount_text}（{coverage}）"
-
-    return "已記錄費稅：" + "；".join(
-        (
-            format_group(
-                "手續費",
-                "fees_by_currency",
-                "fees_recorded_count",
-                "fees_missing_count",
-            ),
-            format_group(
-                "交易稅",
-                "taxes_by_currency",
-                "taxes_recorded_count",
-                "taxes_missing_count",
-            ),
-        )
-    )
-
-
-def _first_error_line(message: object) -> str:
-    """Normalize empty worker exceptions for a stable UI diagnostic."""
-
-    for line in str(message or "").splitlines():
-        if line.strip():
-            return line.strip()
-    return "未提供錯誤訊息"
-
-
-def _saved_recommendation_stock_aliases(row: Mapping[str, Any]) -> tuple[str, str]:
-    """回傳正規化後的英文／中文股票代號別名。"""
-
-    english_code = str(row.get("stock_code") or "").strip()
-    chinese_code = str(row.get("證券代號") or "").strip()
-    return english_code, chinese_code
-
-
-def _saved_recommendation_stock_code(row: Mapping[str, Any]) -> str | None:
-    """解析雙語別名；同列矛盾時不猜測。"""
-
-    english_code, chinese_code = _saved_recommendation_stock_aliases(row)
-    if english_code and chinese_code and english_code != chinese_code:
-        return None
-    return english_code or chinese_code
-
-
-def _saved_recommendation_alias_conflicts_for_code(
-    row: Mapping[str, Any],
-    stock_code: str,
-) -> bool:
-    """判斷矛盾別名列是否宣稱目前要求的股票代號。
-
-    與目前要求無關的股票矛盾列不影響結果；只要矛盾涉及目前要求的
-    代號，即使另有有效列，也必須視為候選身份不明確。
-    """
-
-    english_code, chinese_code = _saved_recommendation_stock_aliases(row)
-    return bool(
-        english_code
-        and chinese_code
-        and english_code != chinese_code
-        and stock_code in {english_code, chinese_code}
-    )
-
-
-def _payload_rows(value: object) -> tuple[Mapping[str, Any], ...]:
-    """讀取舊 payload 的 list 或唯讀 tuple；忽略非 row 值以維持舊語意。"""
-
-    if not isinstance(value, Sequence) or isinstance(value, (str, bytes)):
-        return ()
-    return tuple(item for item in value if isinstance(item, Mapping))
-
-
-def _fact_text(value: object) -> str | None:
-    if type(value) is date:
-        return value.isoformat()
-    if type(value) is str:
-        return value.strip()
-    if value is None:
-        return ""
-    return None
-
-
-def _consistent_fact(values: Sequence[object]) -> str | None:
-    normalized: set[str] = set()
-    for value in values:
-        fact = _fact_text(value)
-        if fact is None:
-            return None
-        if fact:
-            normalized.add(fact)
-    if len(normalized) > 1:
-        return None
-    return next(iter(normalized), "")
-
-
-def _canonical_recommendation_identity_facts(
-    execution: RecommendationExecution,
-    stock_code: str,
-) -> dict[str, str] | None:
-    """從已驗證 execution 讀取保存設定與 typed context 身份。"""
-
-    try:
-        result_config = execution_result_config(execution)
-        request = execution.request
-        request_snapshot = request.config_snapshot
-        if request_snapshot is None:
-            request_config: dict[str, object] = {}
-        else:
-            decoded_request = json.loads(request_snapshot.raw_config_json)
-            if not isinstance(decoded_request, Mapping):
-                return None
-            request_config = dict(decoded_request)
-        context_date = execution.context.as_of_date
-        request_date = request.as_of_date
-    except (AttributeError, TypeError, ValueError, json.JSONDecodeError):
-        return None
-
-    as_of_date = _consistent_fact(
-        (
-            result_config.get("as_of_date"),
-            request_config.get("as_of_date"),
-            context_date,
-            request_date,
-        )
-    )
-    if as_of_date is None:
-        return None
-    decision_date = _consistent_fact(
-        (
-            result_config.get("decision_date"),
-            request_config.get("decision_date"),
-        )
-    )
-    if decision_date is None:
-        return None
-    if not decision_date:
-        decision_date = as_of_date
-
-    identity: dict[str, str] = {
-        "result_id": execution.result_id,
-        "stock_code": stock_code,
-        "as_of_date": as_of_date,
-        "decision_date": decision_date,
-    }
-    data_date = _consistent_fact(
-        (result_config.get("data_date"), request_config.get("data_date"))
-    )
-    if data_date is None:
-        return None
-    if not data_date:
-        data_date = _consistent_fact(
-            (
-                result_config.get("data_as_of_date"),
-                request_config.get("data_as_of_date"),
-            )
-        )
-        if data_date is None:
-            return None
-    identity["data_date"] = data_date
-    request_source_facts: dict[str, str] = {}
-    for field_name in ("source_snapshot_id", "source_snapshot_hash"):
-        value = _consistent_fact(
-            (result_config.get(field_name), request_config.get(field_name))
-        )
-        if value is None:
-            return None
-        request_source_facts[field_name] = value
-
-    # request config 的 source snapshot 是呼叫者來源 facts；Portfolio writer
-    # 的 source snapshot 則依序採 execution universe、universe ref 或唯一資料 ref。
-    # 兩個領域各自保留，不把 caller snapshot 當成 trade summary 的 universe 身分。
-    writer_source_snapshot_id = ""
-    writer_source_snapshot_hash = ""
-    universe_identity = execution.context.universe_identity
-    universe_snapshot = (
-        universe_identity.snapshot if universe_identity is not None else None
-    )
-    if universe_snapshot is not None:
-        snapshot_id = universe_snapshot.universe_snapshot_id
-        snapshot_hash = universe_snapshot.universe_snapshot_hash
-        if type(snapshot_id) is not str or type(snapshot_hash) is not str:
-            return None
-        writer_source_snapshot_id = snapshot_id
-        writer_source_snapshot_hash = snapshot_hash
-    elif execution.context.universe_snapshot_ref is not None:
-        writer_source_snapshot_id = (
-            execution.context.universe_snapshot_ref.reference_id
-        )
-    elif len(execution.context.data_snapshot_refs) == 1:
-        writer_source_snapshot_id = execution.context.data_snapshot_refs[0].reference_id
-    identity["source_snapshot_id"] = writer_source_snapshot_id
-    identity["source_snapshot_hash"] = writer_source_snapshot_hash
-    identity["request_source_snapshot_id"] = request_source_facts[
-        "source_snapshot_id"
-    ]
-    identity["request_source_snapshot_hash"] = request_source_facts[
-        "source_snapshot_hash"
-    ]
-    return identity
-
-
-def _summary_matches_saved_identity(
-    summary: Mapping[str, Any],
-    identity: Mapping[str, str],
-) -> bool:
-    """只在保存 facts 存在時核對 lineage；不替舊結果補造欄位。"""
-
-    for field_name in (
-        "result_id",
-        "stock_code",
-        "decision_date",
-        "data_date",
-        "source_snapshot_id",
-        "source_snapshot_hash",
-    ):
-        value = _fact_text(summary.get(field_name))
-        if value is None:
-            return False
-        expected = identity.get(field_name, "")
-        if value and (not expected or value != expected):
-            return False
-    return True
-
-
-def _position_snapshot_matches_saved_identity(
-    position: object | None,
-    identity: Mapping[str, str],
-) -> bool:
-    position_hash = _fact_text(getattr(position, "source_snapshot_hash", None))
-    saved_hash = identity.get("source_snapshot_hash", "")
-    return not (
-        position_hash is None
-        or (position_hash and (not saved_hash or position_hash != saved_hash))
-    )
-
-
-def _portfolio_source_numeric_value(value: Decimal | int | None) -> str | int | None:
-    """依 Portfolio source writer 的既有 JSON wire 表示正規化候選數值。"""
-
-    if isinstance(value, Decimal):
-        if not value.is_finite():
-            raise ValueError("candidate source 數值必須有限")
-        return format(value, "f")
-    return value
-
-
-def _candidate_reason_list(reason_text: str | None) -> list[str]:
-    text = str(reason_text or "").strip()
-    if not text:
-        return []
-    for separator in ("；", ";", "、", "\n"):
-        text = text.replace(separator, "|")
-    return [part.strip() for part in text.split("|") if part.strip()]
-
-
-def _json_wire_values_match(value: object, expected: object) -> bool:
-    """遞迴核對 JSON 值與型別，避免 bool 被當成整數接受。"""
-
-    if isinstance(expected, Mapping):
-        if not isinstance(value, Mapping) or set(value) != set(expected):
-            return False
-        return all(
-            _json_wire_values_match(value[key], expected[key]) for key in expected
-        )
-    if isinstance(expected, list):
-        return (
-            type(value) is list
-            and len(value) == len(expected)
-            and all(
-                _json_wire_values_match(actual, wanted)
-                for actual, wanted in zip(value, expected)
-            )
-        )
-    if type(value) is not type(expected):
-        return False
-    return value == expected
-
-
-_CANONICAL_PORTFOLIO_PROJECTION_FIELDS = (
-    "ranking_score_bp",
-    "calibrated_probability_bp",
-    "calibrated_probability_status",
-    "after_cost_profit_probability_bp",
-    "after_cost_profit_probability_status",
-    "evidence_confidence",
-    "sample_size",
-    "cost_basis_bp",
-    "calibration_model_version",
-    "calibration_dataset_version",
-    "calibration_horizon",
-    "calibration_status",
-    "calibration_source",
-    "calibration_source_trace",
-    "calibration_warnings",
-    "calibration_probability_transform_id",
-    "calibration_probability_baseline_id",
-    "calibration_probability_baseline_kind",
-    "calibration_probability_baseline_probability_bp",
-    "calibration_raw_probability_bp",
-    "calibration_raw_after_cost_probability_bp",
-    "calibration_provenance",
+from ui_qt.views.portfolio.status_formatters import (
+    _PAPER_FILL_IMPORT_FIELD_LABELS,
+    _POSITION_HEALTH_DISTRIBUTION_COLORS,
+    _POSITION_HEALTH_DISTRIBUTION_STATE_ORDER,
+    _POSITION_HEALTH_SHA256_RE,
+    _POSITION_HEALTH_STATUS_LABELS,
+    _PendingPositionHealthFocus,
+    _format_recorded_trade_costs,
+    _paper_date_range,
+    _paper_diagnostic_text,
+    _paper_fill_import_error_label,
+    _paper_freshness_status_text,
+    _paper_mark_data_freshness_text,
+    _paper_mark_price_reconciliation_text,
+    _paper_status_text,
+    _position_health_focus_candidate,
+    _position_health_status_text,
+    _quote_freshness_status_text,
+    _stress_diagnostic_text,
+    _stress_quote_metadata_text,
+    _system_status_label,
+    format_strategy_version_backtest_summary,
 )
 
+from ui_qt.views.portfolio.identity_and_receipts import (
+    _CANONICAL_PORTFOLIO_PROJECTION_FIELDS,
+    _candidate_reason_list,
+    _canonical_recommendation_identity_facts,
+    _canonical_trade_summary_matches_execution,
+    _claims_canonical_trade_summary,
+    _consistent_fact,
+    _fact_text,
+    _first_error_line,
+    _json_wire_values_match,
+    _known_legacy_trade_summary_matches,
+    _mutable_json_value,
+    _payload_rows,
+    _portfolio_source_numeric_value,
+    _position_snapshot_matches_saved_identity,
+    _save_receipt_from_verified_read_model,
+    _saved_recommendation_alias_conflicts_for_code,
+    _saved_recommendation_stock_aliases,
+    _saved_recommendation_stock_code,
+    _summary_matches_saved_identity,
+)
 
-def _save_receipt_from_verified_read_model(
-    read_model: RecommendationExecutionReadModel,
-) -> SaveReceipt | None:
-    """以 canonical 查回 facts 重建核對用 receipt，不宣稱另一次保存。"""
-
-    if (
-        read_model.integrity_basis != "canonical_payload_and_index_verified"
-        or type(read_model.payload_hash) is not str
-        or not read_model.payload_hash
-        or type(read_model.artifact_location) is not str
-        or not read_model.artifact_location
-        or read_model.persisted_at is None
-        or type(read_model.schema_version) is not str
-        or type(read_model.schema_revision) is not int
-    ):
-        return None
-    try:
-        return SaveReceipt(
-            result_id=read_model.result_id,
-            payload_hash=read_model.payload_hash,
-            artifact_location=read_model.artifact_location,
-            persisted_at=read_model.persisted_at,
-            index_status=IndexStatus.INDEXED,
-            schema_version=read_model.schema_version,
-            schema_revision=read_model.schema_revision,
-        )
-    except (TypeError, ValueError):
-        return None
-
-
-def _canonical_trade_summary_matches_execution(
-    position: object | None,
-    summary: Mapping[str, Any],
-    execution: RecommendationExecution,
-    read_model: RecommendationExecutionReadModel,
-    stock_code: str,
-) -> bool:
-    """核對 canonical adapter summary 對應同一個已驗證 execution。"""
-
-    if (
-        read_model.execution != execution
-        or read_model.result_id != execution.result_id
-        or read_model.integrity_basis != "canonical_payload_and_index_verified"
-        or type(read_model.payload_hash) is not str
-        or not read_model.payload_hash
-        or type(read_model.artifact_location) is not str
-        or not read_model.artifact_location
-        or summary.get("integrity_basis") != read_model.integrity_basis
-        or summary.get("result_id") != execution.result_id
-        or summary.get("payload_hash") != read_model.payload_hash
-        or summary.get("artifact_location") != read_model.artifact_location
-        or summary.get("decision_date")
-        != (
-            execution.context.as_of_date.isoformat()
-            if execution.context.as_of_date is not None
-            else None
-        )
-        or summary.get("stock_code") != stock_code
-        or _fact_text(getattr(position, "source_snapshot_hash", None))
-        != stable_snapshot_hash(summary)
-    ):
-        return False
-
-    matches = tuple(item for item in execution.items if item.stock_code == stock_code)
-    if len(matches) != 1:
-        return False
-    candidate_identity = summary.get("candidate_identity")
-    if not isinstance(candidate_identity, Mapping) or (
-        set(candidate_identity) != {"stock_code", "rank"}
-        or candidate_identity.get("stock_code") != stock_code
-        or type(candidate_identity.get("rank")) is not int
-        or candidate_identity.get("rank") != matches[0].rank
-    ):
-        return False
-    candidate = matches[0]
-    expected_candidate_fields: dict[str, object] = {
-        "stock_code": candidate.stock_code,
-        "stock_name": candidate.stock_name or "",
-        "close_price": _portfolio_source_numeric_value(candidate.close_price),
-        "price_change": _portfolio_source_numeric_value(candidate.price_change),
-        "total_score": _portfolio_source_numeric_value(candidate.rule_score),
-        "indicator_score": _portfolio_source_numeric_value(candidate.indicator_score),
-        "pattern_score": _portfolio_source_numeric_value(candidate.pattern_score),
-        "volume_score": _portfolio_source_numeric_value(candidate.volume_score),
-        "recommendation_reasons": candidate.reason_text or "",
-        "reasons": list(candidate.reasons) or _candidate_reason_list(candidate.reason_text),
-        "industry": candidate.industry or "",
-        "regime_match": candidate.regime_match,
-        "ranking_percentile_bp": candidate.score_percentile_bp,
-        "ranking_method": candidate.ranking_method,
-        "threshold_mode": candidate.threshold_mode,
-    }
-    if any(
-        field_name not in summary
-        or not _json_wire_values_match(summary[field_name], expected)
-        for field_name, expected in expected_candidate_fields.items()
-    ):
-        return False
-
-    receipt = _save_receipt_from_verified_read_model(read_model)
-    if receipt is None:
-        return False
-    try:
-        writer_projection = build_recommendation_execution_trade_source(
-            execution,
-            read_model,
-            receipt,
-            matches[0],
-        ).source_summary
-    except (TypeError, ValueError, OverflowError):
-        return False
-    if any(
-        field_name not in summary
-        or field_name not in writer_projection
-        or not _json_wire_values_match(
-            summary[field_name],
-            writer_projection[field_name],
-        )
-        for field_name in _CANONICAL_PORTFOLIO_PROJECTION_FIELDS
-    ):
-        return False
-
-    context = execution.context
-    universe_identity = context.universe_identity
-    universe_snapshot = (
-        universe_identity.snapshot if universe_identity is not None else None
-    )
-    if universe_snapshot is not None:
-        expected_snapshot_id = universe_snapshot.universe_snapshot_id or ""
-        expected_snapshot_hash = universe_snapshot.universe_snapshot_hash or ""
-    elif context.universe_snapshot_ref is not None:
-        expected_snapshot_id = context.universe_snapshot_ref.reference_id
-        expected_snapshot_hash = ""
-    elif len(context.data_snapshot_refs) == 1:
-        expected_snapshot_id = context.data_snapshot_refs[0].reference_id
-        expected_snapshot_hash = ""
-    else:
-        expected_snapshot_id = ""
-        expected_snapshot_hash = ""
-    if (
-        summary.get("source_snapshot_id") != expected_snapshot_id
-        or summary.get("source_snapshot_hash") != expected_snapshot_hash
-    ):
-        return False
-    if universe_snapshot is not None and (
-        summary.get("source_snapshot_id") != (universe_snapshot.universe_snapshot_id or "")
-        or summary.get("source_snapshot_hash")
-        != (universe_snapshot.universe_snapshot_hash or "")
-    ):
-        return False
-
-    expected_data_snapshot_ids = [
-        item.reference_id for item in context.data_snapshot_refs
-    ]
-    if summary.get("data_snapshot_ids") != expected_data_snapshot_ids:
-        return False
-    expected_source_refs = [
-        {
-            "source_id": item.source_id,
-            "revision": item.revision,
-            "snapshot_id": item.snapshot_id,
-        }
-        for item in context.source_refs
-    ]
-    return _json_wire_values_match(summary.get("source_refs"), expected_source_refs)
-
-
-def _known_legacy_trade_summary_matches(
-    position: object | None,
-    summary: Mapping[str, Any],
-    legacy_result: Any,
-    stock_code: str,
-) -> bool:
-    """只接受可由 query DTO 與既有 legacy writer 精確重建的摘要。"""
-
-    recommendations = getattr(legacy_result, "recommendations", None)
-    if legacy_result is None or not isinstance(recommendations, (list, tuple)):
-        return False
-    matches = tuple(
-        item
-        for item in recommendations
-        if getattr(item, "stock_code", None) == stock_code
-    )
-    if len(matches) != 1:
-        return False
-    expected = build_recommendation_trade_source(legacy_result, matches[0])
-    try:
-        actual_summary_hash = stable_snapshot_hash(summary)
-    except (TypeError, ValueError, OverflowError):
-        return False
-    return (
-        summary.get("result_id") == expected.source_id
-        and summary.get("stock_code") == stock_code
-        and actual_summary_hash == expected.source_snapshot_hash
-        and _fact_text(getattr(position, "source_snapshot_hash", None))
-        == expected.source_snapshot_hash
-    )
-
-
-def _claims_canonical_trade_summary(summary: Mapping[str, Any]) -> bool:
-    if "integrity_basis" in summary:
-        return True
-    canonical_signature = {
-        "artifact_location",
-        "payload_hash",
-        "candidate_identity",
-    }
-    return bool(canonical_signature.intersection(summary)) or {
-        "data_snapshot_ids",
-        "source_refs",
-    }.issubset(summary)
-
-
-def _mutable_json_value(value: object) -> object:
-    if isinstance(value, Mapping):
-        return {str(key): _mutable_json_value(item) for key, item in value.items()}
-    if isinstance(value, Sequence) and not isinstance(value, (str, bytes)):
-        return [_mutable_json_value(item) for item in value]
-    return value
-
-
-def _paper_status_text(value: Any, *, raw: bool = True) -> str:
-    """Render Paper readiness tokens with a Chinese explanation and raw token."""
-
-    raw_status = str(value or "unknown").strip().lower() or "unknown"
-    shared_label = status_label(value, dimension="event")
-    labels = {
-        "ready": "可用",
-        "partial": "部分完成",
-        "degraded": "降級",
-        "not_configured": "尚未配置",
-        "not_computable": "尚不可計算",
-        "not_computable_cost_ledger_missing": "尚不可計算（成本帳缺漏）",
-        "not_computable_cost_ledger_incomplete": "尚不可計算（成本帳不完整）",
-        "not_computable_future_dated": "尚不可計算（日期超前）",
-        "not_computable_boundary_mismatch": "尚不可計算（期間邊界不符）",
-        "invalid": "格式異常",
-        "missing": "缺漏",
-        "unknown": "未知",
-    }
-    label = shared_label if shared_label.lower() != raw_status else labels.get(raw_status, shared_label)
-    return f"{label}（{raw_status}）" if raw else label
-
-
-def _paper_freshness_status_text(value: Any, *, raw: bool = True) -> str:
-    """Render Paper snapshot freshness without changing readiness status."""
-
-    raw_status = str(value or "unverified").strip().lower() or "unverified"
-    labels = {
-        "current": "符合最近已到期官方交易日",
-        "stale": "落後最近已到期官方交易日",
-        "candidate_only": "只有隔離候選，未證明正式資料新鮮",
-        "unverified": "無法核驗",
-    }
-    label = labels.get(raw_status, raw_status)
-    return f"{label}（{raw_status}）" if raw else label
-
-
-def _paper_mark_data_freshness_text(value: Any, *, raw: bool = True) -> str:
-    """Render per-position mark-data freshness independently from snapshot freshness."""
-
-    raw_status = str(value or "unverified").strip().lower() or "unverified"
-    labels = {
-        "current": "持倉行情符合預期交易日",
-        "stale": "持倉行情落後預期交易日",
-        "candidate_only": "只有隔離候選，未證明正式行情新鮮",
-        "unverified": "無法核驗持倉行情新鮮度",
-    }
-    label = labels.get(raw_status, raw_status)
-    return f"{label}（{raw_status}）" if raw else label
-
-
-def _paper_mark_price_reconciliation_text(value: Any, *, raw: bool = True) -> str:
-    """Render the read-only Paper mark-price comparison result."""
-
-    raw_status = str(value or "unverified").strip().lower() or "unverified"
-    labels = {
-        "matched": "與本機行情收盤價相符",
-        "mismatch": "與本機行情收盤價不符",
-        "unverified": "無法核對標記價",
-    }
-    label = labels.get(raw_status, raw_status)
-    return f"{label}（{raw_status}）" if raw else label
-
-
-def _paper_diagnostic_text(value: Any, *, raw: bool = True) -> str:
-    """將常見 Paper blocker／warning 顯示為可操作說明並保留原碼。"""
-
-    raw_code = str(value or "unknown").strip() or "unknown"
-    labels = {
-        "paper_mark_data_session_not_persisted": "Paper snapshot 未保存逐筆標記行情資料日，不能獨立判定行情新鮮度",
-        "paper_freshness_official_calendar_unavailable": "沒有設定官方交易日曆，無法核對預期 Paper snapshot 日期",
-        "paper_freshness_official_calendar_invalid": "官方交易日曆介面無效，無法核對預期 Paper snapshot 日期",
-        "paper_freshness_snapshot_missing": "目前沒有 Paper snapshot 可供新鮮度核對",
-        "paper_freshness_snapshot_date_invalid": "最新 Paper snapshot 日期格式無效",
-        "paper_freshness_candidate_only_not_formal": "目前 Paper status 來自隔離候選，不能授予正式 freshness",
-        "paper_weekly_report_boundary_mismatch": "Paper snapshot 與 Equal Weight benchmark 的週報起訖日不一致",
-        "paper_weekly_report_not_computable": "週報輸入不完整，尚無法計算",
-        "paper_daily_status_state_db_path_rebound_by_snapshot_identity": (
-            "狀態收據記錄舊資料庫路徑；snapshot ID、日期、現金與總值已和目前帳本核對一致"
-        ),
-        "paper_daily_status_state_db_path_mismatch": (
-            "狀態收據的資料庫路徑與目前帳本不同，且 snapshot 身分或金額未能完全核對"
-        ),
-        "paper_trade_cost_ledger_not_configured": "尚未設定 Paper 成交成本帳，無法計算成本後週報",
-        "paper_trade_ledger_path_missing": "Paper 成交成本帳檔案不存在",
-        "paper_trade_ledger_db_missing": "缺少成交成本帳檔案",
-        "equal_weight_benchmark_db_missing": "缺少等權基準帳檔案",
-    }
-    label = labels.get(raw_code)
-    if label is None:
-        return raw_code
-    return f"{label}（{raw_code}）" if raw else label
-
-
-def _paper_date_range(first_date: Any, latest_date: Any) -> str:
-    """以明確日期區間呈現 Paper 證據覆蓋範圍；缺值不猜測。"""
-
-    first = str(first_date or "").strip()
-    latest = str(latest_date or "").strip()
-    if first and latest:
-        return f"{first} → {latest}"
-    if first:
-        return f"始於 {first}；結束日未知"
-    if latest:
-        return f"起始日未知；截至 {latest}"
-    return "無日期資料"
-
-
-def _quote_freshness_status_text(value: Any) -> str:
-    """只說明原行情日期判定；保留原碼，不升格價格或來源資格。"""
-
-    raw = str(value or "unverified").strip() or "unverified"
-    labels = {
-        "current": "資料日符合預期交易日",
-        "stale": "資料日早於預期交易日",
-        "future_rejected": "資料日超前（拒用）",
-        "unverified": "資料日未核實",
-    }
-    label = labels.get(raw.lower())
-    return f"{label}（{raw}）" if label is not None else raw
 
 
 _STRESS_QUOTE_DETAIL_COLUMN = "_stress_quote_detail"
@@ -1005,352 +203,34 @@ from ui_qt.views.portfolio.visuals import (
 
 
 
-def _stress_quote_metadata_text(value: Any) -> str:
-    """缺失或空白的同次報價 metadata 一律以未知呈現。"""
-
-    if value is None:
-        return "未知"
-    text = str(value).strip()
-    return text or "未知"
-
-
-def _stress_diagnostic_text(value: Any) -> str:
-    """翻譯已知 Stress 診斷碼並保留原碼；未知診斷不猜測。"""
-
-    raw = str(value if value is not None else "").strip()
-    known_labels = {
-        "active_positions_missing": "目前沒有已標記持倉可供計算",
-        "price_source_unavailable": "價格來源不可用；未補值或估算",
-        "current_price_missing": "目前價格缺失，無法計算",
-        "partial_positions_only_no_extrapolation": (
-            "僅計算有價格的持倉，未對缺價列外推"
-        ),
-        "liquidation_capacity_is_not_pnl": "流動性可得性替代指標不代表損益",
-    }
-    label = known_labels.get(raw)
-    if label is not None:
-        return f"{label}（原碼：{raw}）"
-
-    if raw.startswith("current_price_missing:"):
-        codes = raw.partition(":")[2]
-        if codes:
-            return f"缺少目前價格的代號：{codes}（原碼：{raw}）"
-
-    if raw.startswith("scenario_requires:"):
-        required_inputs = raw.partition(":")[2].split(",")
-        input_labels = {
-            "sector_or_concept_exposures": "產業／概念曝險標籤",
-            "price_source_availability": "價格來源可用狀態",
-        }
-        if required_inputs and all(required_inputs):
-            readable_inputs = [
-                input_labels.get(item, item) for item in required_inputs
-            ]
-            return (
-                "情境需要必要輸入："
-                f"{', '.join(readable_inputs)}（原碼：{raw}）"
-            )
-
-    return raw or "未知診斷"
-
-
-def _system_status_label(raw: Any, *, dimension: str, fallback: dict[str, str]) -> str:
-    """使用共用詞彙，僅對共用表未涵蓋的既有碼沿用專用文字。"""
-
-    raw_value = getattr(raw, "value", raw)
-    code = str(raw_value if raw_value is not None else "unknown").strip() or "unknown"
-    label = status_label(raw, dimension=dimension)
-    if label.lower() == code.lower():
-        return fallback.get(code.lower(), label)
-    return label
-
-
-_POSITION_HEALTH_STATUS_LABELS = {
-    "source": {
-        "verified": "來源已核實",
-        "degraded": "來源品質降級",
-        "blocked": "來源受阻",
-        "missing": "來源缺件",
-        "unknown": "來源未知",
-        "unverified": "來源未核實",
-        "stale": "來源資料較舊",
-    },
-    "condition": {
-        "valid": "有效",
-        "warning": "有警示",
-        "invalid": "無效",
-        "unknown": "未知",
-    },
-    "evidence": {
-        "verified": "已核實",
-        "observed": "已觀測",
-        "estimated": "估計值",
-        "degraded": "品質降級",
-        "blocked": "受阻",
-        "missing": "資料缺件",
-        "unknown": "未知",
-        "unavailable": "無法判讀",
-        "research": "研究用途",
-    },
-    "lineage": {
-        "same_snapshot_verified": "同一快照已核實",
-        "ledger_continuous_no_trade": "帳本連續且期間無交易",
-        "natural_entry_verified": "自然進場已核實",
-        "carried_verified": "延續部位已核實",
-        "unverified": "尚未核實",
-        "unproven": "進場來源尚無法證明",
-    },
-}
-
-
-def _position_health_status_text(value: object, *, dimension: str) -> str:
-    """只翻譯 Position Health 已知狀態；未知原碼原樣保留。"""
-
-    raw = str(value if value is not None else "unknown").strip() or "unknown"
-    return _POSITION_HEALTH_STATUS_LABELS.get(dimension, {}).get(raw.lower(), raw)
-
-
-
-
-
-
-
-
-_TRADE_HISTORY_COLUMNS = [
-    "交易日期",
-    "證券代號",
-    "證券名稱",
-    "買賣",
-    "交易股數",
-    "單價",
-    "手續費",
-    "稅金",
-    "策略來源",
-    "備註",
-    "_trade_id",
-]
-
-
-def _load_trade_history_frame(
-    portfolio_service: PortfolioService,
-    stock_code: str,
-    cancel_callback=None,
-) -> pd.DataFrame:
-    """在背景讀取及投影交易歷史；不建立 Qt model 或操作 widget。"""
-
-    if callable(cancel_callback) and cancel_callback():
-        return pd.DataFrame(columns=_TRADE_HISTORY_COLUMNS)
-
-    trades = portfolio_service.list_trades()
-    if callable(cancel_callback) and cancel_callback():
-        return pd.DataFrame(columns=_TRADE_HISTORY_COLUMNS)
-    if stock_code:
-        trades = [trade for trade in trades if trade.stock_code == stock_code]
-    if not trades:
-        return pd.DataFrame(columns=_TRADE_HISTORY_COLUMNS)
-
-    rows = [
-        {
-            "交易日期": trade.trade_date,
-            "證券代號": trade.stock_code,
-            "證券名稱": trade.stock_name,
-            "買賣": "買入" if trade.side.lower() == "buy" else "賣出",
-            "交易股數": trade.quantity,
-            "單價": trade.price,
-            "手續費": trade.fees,
-            "稅金": trade.taxes,
-            "策略來源": trade.source_id or "手動",
-            "備註": trade.notes,
-            "_trade_id": trade.trade_id,
-        }
-        for trade in trades
-    ]
-    return pd.DataFrame(rows, columns=_TRADE_HISTORY_COLUMNS)
-
-
-def _read_paper_nav_series(
-    state_db_path: str | Path | None,
-    portfolio_id: str | None = None,
-    latest_date: str | None = None,
-) -> list[tuple[str, Decimal]]:
-    """只讀既有 Paper snapshot DB 的 decision_date 與 total_value 序列；不存在或缺表時回傳空串列。"""
-    if not state_db_path or not portfolio_id or not latest_date:
-        return []
-    path = Path(state_db_path)
-    if not path.is_file():
-        return []
-    try:
-        conn = sqlite3.connect(f"file:{path.resolve().as_posix()}?mode=ro", uri=True)
-    except sqlite3.Error:
-        return []
-    try:
-        configure_read_only_connection(conn)
-        table_row = conn.execute(
-            "SELECT name FROM sqlite_master WHERE type='table' AND name='paper_portfolio_snapshots'"
-        ).fetchone()
-        if table_row is None:
-            return []
-        rows = conn.execute(
-            "SELECT decision_date, total_value FROM paper_portfolio_snapshots "
-            "WHERE portfolio_id = ? AND decision_date <= ? ORDER BY decision_date ASC, snapshot_id ASC",
-            (portfolio_id, latest_date),
-        ).fetchall()
-        out: dict[str, Decimal] = {}
-        for d_raw, v_raw in rows:
-            if str(d_raw) in out:
-                return []
-            try:
-                val = Decimal(str(v_raw))
-            except (InvalidOperation, ValueError):
-                continue
-            if val.is_finite():
-                out[str(d_raw)[:10]] = val
-        return sorted(out.items(), key=lambda item: item[0])
-    except sqlite3.Error:
-        return []
-    finally:
-        conn.close()
-
-
-def _read_benchmark_nav_series(
-    benchmark_db_path: str | Path | None,
-    benchmark_id: str | None = None,
-    latest_date: str | None = None,
-) -> list[tuple[str, Decimal]]:
-    """只讀既有 Equal Weight benchmark DB 的 decision_date 與 total_value 序列；不建立檔案。"""
-    if not benchmark_db_path or not benchmark_id or not latest_date:
-        return []
-    path = Path(benchmark_db_path)
-    if not path.is_file():
-        return []
-    try:
-        conn = sqlite3.connect(f"file:{path.resolve().as_posix()}?mode=ro", uri=True)
-    except sqlite3.Error:
-        return []
-    try:
-        configure_read_only_connection(conn)
-        table_row = conn.execute(
-            "SELECT name FROM sqlite_master WHERE type='table' AND name='paper_equal_weight_benchmark'"
-        ).fetchone()
-        if table_row is None:
-            return []
-        rows = conn.execute(
-            "SELECT decision_date, total_value FROM paper_equal_weight_benchmark "
-            "WHERE benchmark_id = ? AND decision_date <= ? ORDER BY decision_date ASC",
-            (benchmark_id, latest_date),
-        ).fetchall()
-        out: dict[str, Decimal] = {}
-        for d_raw, v_raw in rows:
-            try:
-                val = Decimal(str(v_raw))
-            except (InvalidOperation, ValueError):
-                continue
-            if val.is_finite():
-                out[str(d_raw)[:10]] = val
-        return sorted(out.items(), key=lambda item: item[0])
-    except sqlite3.Error:
-        return []
-    finally:
-        conn.close()
-
-
-def _read_baseline_target_weights_bp(
-    baseline_path: str | Path | None,
-    *,
-    state_db_path: str | Path | None = None,
-    portfolio_id: str | None = None,
-    snapshot_id: str | None = None,
-    snapshot_date: str | None = None,
-) -> dict[str, int] | None:
-    """只讀 baseline JSON 的 allocations 目標權重(bp)；無法核對或無設定時回傳 None。"""
-    if not baseline_path or not state_db_path or not portfolio_id or not snapshot_id or not snapshot_date:
-        return None
-    path = Path(baseline_path)
-    if not path.is_file():
-        return None
-    try:
-        payload = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return None
-    if not isinstance(payload, dict):
-        return None
-    source_id = payload.get("source_result_id")
-    baseline_date = payload.get("decision_date")
-    if not isinstance(source_id, str) or not source_id or not isinstance(baseline_date, str):
-        return None
-    try:
-        if date.fromisoformat(baseline_date).isoformat() != baseline_date or baseline_date > snapshot_date:
-            return None
-        db_path = Path(state_db_path)
-        if not db_path.is_file():
-            return None
-        with closing(sqlite3.connect(f"file:{db_path.resolve().as_posix()}?mode=ro", uri=True)) as conn:
-            configure_read_only_connection(conn)
-            row = conn.execute(
-                "SELECT source_result_id, decision_date FROM paper_portfolio_snapshots "
-                "WHERE portfolio_id = ? AND snapshot_id = ?",
-                (portfolio_id, snapshot_id),
-            ).fetchone()
-        if row is None or row[0] != source_id or row[1] != snapshot_date:
-            return None
-    except (ValueError, sqlite3.Error, OSError):
-        return None
-    allocations = payload.get("allocations")
-    if not isinstance(allocations, list) or not allocations:
-        return None
-    weights: dict[str, int] = {}
-    for row in allocations:
-        if not isinstance(row, dict):
-            continue
-        code = str(row.get("stock_code") or "").strip()
-        raw_bp = row.get("target_weight_bp", row.get("weight_bp"))
-        if not code or code in weights or isinstance(raw_bp, bool) or not isinstance(raw_bp, int) or not 0 <= raw_bp <= 10000:
-            return None
-        weights[code] = raw_bp
-    return weights or None
-
-
-@dataclass(frozen=True)
-class _PaperOverviewRead:
-    readiness: PaperPortfolioReadinessDTO
-    paper_nav: list[tuple[str, Decimal]]
-    benchmark_nav: list[tuple[str, Decimal]]
-    target_weights_bp: dict[str, int] | None
+from ui_qt.views.portfolio.data_readers import (
+    _TRADE_HISTORY_COLUMNS,
+    _PaperOverviewRead,
+    _PortfolioSectionRead,
+    _load_trade_history_frame,
+    _read_baseline_target_weights_bp,
+    _read_benchmark_nav_series,
+    _read_paper_nav_series,
+    _read_paper_overview as _read_paper_overview_impl,
+)
 
 
 def _read_paper_overview(service: PaperPortfolioReadinessService) -> _PaperOverviewRead:
-    readiness = service.inspect()
-    portfolio_id = getattr(service, "portfolio_id", None)
-    if portfolio_id == "未知":
-        portfolio_id = None
-    return _PaperOverviewRead(
-        readiness=readiness,
-        paper_nav=_read_paper_nav_series(
-            readiness.state_db_path, portfolio_id, readiness.latest_snapshot_date,
-        ),
-        benchmark_nav=_read_benchmark_nav_series(
-            readiness.benchmark_db_path, readiness.benchmark_id, readiness.latest_snapshot_date,
-        ),
-        target_weights_bp=_read_baseline_target_weights_bp(
-            readiness.baseline_path,
-            state_db_path=readiness.state_db_path,
-            portfolio_id=portfolio_id,
-            snapshot_id=readiness.latest_snapshot_id,
-            snapshot_date=readiness.latest_snapshot_date,
-        ),
+    """保留本模組層級讀取函式的 monkeypatch 接縫，再委派至 data_readers。"""
+    return _read_paper_overview_impl(
+        service,
+        read_paper_nav_fn=_read_paper_nav_series,
+        read_benchmark_nav_fn=_read_benchmark_nav_series,
+        read_baseline_weights_fn=_read_baseline_target_weights_bp,
     )
 
+from ui_qt.views.portfolio import origin_state_codec as _origin_state_codec
 
+from ui_qt.views.portfolio import position_health_panel as _position_health_panel
 
+from ui_qt.views.portfolio import trade_history_panel as _trade_history_panel
 
-@dataclass(eq=False)
-class _PortfolioSectionRead:
-    read: Callable[[], object]
-    render: Callable[[Any], None]
-    show_error: Callable[[str], None]
-
-
-
+from ui_qt.views.portfolio import workspace_shell as _workspace_shell
 
 class PortfolioView(QWidget):
     """持倉管理與交易日誌主 UI 視圖"""
@@ -2782,305 +1662,25 @@ class PortfolioView(QWidget):
         self._apply_portfolio_advanced_visibility()
 
     def _mount_v2_workspace(self) -> None:
-        """重用原 view 與資料服務，將日常持倉、交易與 Paper 健康放進同一層頁籤。"""
-        if self._v2_workspace_mounted:
-            return
-        self._v2_workspace_mounted = True
-        tabs = self.portfolio_detail_tabs
-        with QSignalBlocker(tabs):
-            holdings = QWidget()
-            layout = QVBoxLayout(holdings)
-            page_layout = self._portfolio_page_layout
-            page_layout.removeItem(self.portfolio_dashboard_layout)
-            self.portfolio_dashboard_layout.setParent(None)
-            summary_strip = QFrame()
-            self._holding_summary_strip = summary_strip
-            summary_strip.setObjectName("portfolioKpiStrip")
-            summary_strip.setStyleSheet(
-                f"QFrame#portfolioKpiStrip {{ background: {MIDNIGHT_ANALYST.surface_2}; "
-                f"border: 1px solid {MIDNIGHT_ANALYST.border}; border-radius: 6px; }}"
-            )
-            for card in self._portfolio_metric_cards:
-                card.setMinimumHeight(46)
-                card.title_label.setWordWrap(True)
-                card.value_label.setWordWrap(True)
-                card.value_label.setStyleSheet(
-                    f"color: {MIDNIGHT_ANALYST.text_primary}; font-size: 14px; font-weight: 700;"
-                )
-                card.layout().setContentsMargins(8, 4, 8, 4)
-                card.setStyleSheet(
-                    f"QFrame#portfolioMetricCard {{ background: transparent; "
-                    f"border: 0; border-right: 1px solid {MIDNIGHT_ANALYST.border}; }}"
-                )
-            self.card_invested.title_label.setText("投入金額（毛額）")
-            self.card_pnl.title_label.setText("已實現損益（毛額）")
-            self.portfolio_dashboard_layout.setContentsMargins(4, 2, 4, 2)
-            self.portfolio_dashboard_layout.setSpacing(4)
-            summary_strip.setLayout(self.portfolio_dashboard_layout)
-            layout.addWidget(summary_strip)
-            self.active_positions_summary_label.hide()
-            # 選股只分割明細區，快篩、缺價提示與總覽圖維持全寬。
-            self._holding_overview = QWidget(holdings)
-            overview_layout = QVBoxLayout(self._holding_overview)
-            overview_layout.setContentsMargins(0, 0, 0, 0)
-            overview_layout.setSpacing(8)
-            for widget in (self._holding_search, self.positions_missing_quote_banner, self.portfolio_visual_strip):
-                hidden = widget.isHidden()
-                overview_layout.addWidget(widget)
-                widget.setVisible(not hidden)
-            layout.addWidget(self._holding_overview)
-            layout.addWidget(self.manual_account_panel)
-            layout.addWidget(self.floating_pnl_distribution_group)
-            layout.addStretch(1)
-            tabs.insertTab(0, holdings, "持倉部位")
-            self._portfolio_detail_tab_widgets["holdings"] = holdings
-
-            health = QWidget()
-            health_layout = QVBoxLayout(health)
-            health_layout.addWidget(self.paper_health_group, 1)
-            if self._saved_health_drawer is not None:
-                health_layout.addWidget(self._saved_health_drawer)
-            self._portfolio_detail_tab_widgets["paper_health"] = health
-            self._portfolio_detail_tab_widgets["audit"] = self._audit_tab_widget
-            tabs.insertTab(tabs.indexOf(self._portfolio_detail_tab_widgets["paper"]) + 1, health, "持倉健康")
-            tabs.setTabText(tabs.indexOf(self._portfolio_detail_tab_widgets["paper"]), "帳戶概覽")
-            tabs.setTabText(tabs.indexOf(self._portfolio_detail_tab_widgets["allocation"]), "配置研究")
-            tabs.tabBar().moveTab(tabs.indexOf(self._portfolio_detail_tab_widgets["stress"]), 2)
-            tabs.setUsesScrollButtons(True)
-
-        self.position_focus_label.hide()
-        self._positions_list_title.hide()
-        self.btn_stock_research.hide()
-        self.selected_stock_inspector_card.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Minimum)
-        self.selected_stock_inspector_card.installEventFilter(self)
-        self.selected_stock_inspector_card.hide()
-        self.positions_workspace_layout.setAlignment(self.manual_positions_list_panel, Qt.AlignTop)
-        self.positions_workspace_layout.setAlignment(self.selected_stock_inspector_card, Qt.AlignTop)
-        self._inspector_body_layout.setDirection(QBoxLayout.TopToBottom)
-        self._inspector_body_layout.setStretch(0, 0)
-        self._inspector_body_layout.setStretch(1, 0)
-        self.trade_filter_input.show()
-        self.trade_filter_apply_btn.show()
-        source_panel = CollapsibleSectionPanel("來源與完整數值", collapsed=True)
-        source_panel.content_layout.addWidget(self.position_detail_group)
-        self._inspector_root.addWidget(source_panel)
-        audit_layout = self._audit_tab_widget.layout()
-        assert isinstance(audit_layout, QVBoxLayout)
-        audit_layout.insertWidget(0, self._paper_evidence_panel)
-        self._mount_product_paper_summary()
-        self.position_action_layout.removeWidget(self.btn_record_trade)
-        fixed_header = QWidget()
-        header_layout = QVBoxLayout(fixed_header)
-        header_layout.setContentsMargins(12, 8, 12, 2)
-        header_layout.setSpacing(5)
-        page_layout.removeItem(self.portfolio_title_layout)
-        self._v2_header_grid = QGridLayout()
-        self._v2_header_grid.setContentsMargins(0, 0, 0, 0)
-        self._v2_header_grid.setSpacing(6)
-        header_layout.addLayout(self._v2_header_grid)
-        header_layout.addWidget(self.portfolio_v2_identity_banner)
-        outer_layout = self.layout()
-        assert isinstance(outer_layout, QVBoxLayout)
-        outer_layout.insertWidget(0, fixed_header)
-        self.btn_switch_to_allocation.hide()
-        self._paper_overview_intro.hide()
-        self.paper_status_cards.hide()
-        self.paper_overview_metrics.show()
-        self.paper_tools_panel.set_collapsed(True)
-        self._paper_overview_layout.addStretch()
-        snapshot_model = self.paper_snapshot_table.model()
-        self._sync_product_paper_snapshot_layout(snapshot_model is not None and snapshot_model.rowCount() > 0)
-        self._render_position_health()
-        self.portfolio_account_selector.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon)
-        self.portfolio_account_selector.setMinimumContentsLength(8)
-        self.portfolio_account_selector.setItemText(self.portfolio_account_selector.findData("manual"), "手動登錄帳")
-        self.portfolio_account_selector.setItemText(self.portfolio_account_selector.findData("user_declared"), "聲明持倉研究")
-        selector_view = self.portfolio_account_selector.view()
-        if isinstance(selector_view, QListView):
-            selector_view.setRowHidden(self.portfolio_account_selector.findData("paper"), True)
-        self._holding_full_columns.show()
-        self._configure_holding_columns()
-        self._apply_positions_filter()
+        return _workspace_shell._mount_v2_workspace(self)
 
     def _mount_product_paper_summary(self) -> None:
-        layout = self._paper_overview_layout
-        layout.removeItem(self.paper_workspace_columns)
-        self.paper_workspace_columns.setParent(None)
-        layout.insertLayout(layout.indexOf(self.paper_tools_panel), self.paper_workspace_columns)
-        layout.removeWidget(self.paper_tools_panel)
-        layout.addWidget(self.paper_tools_panel)
-        self.paper_chart_selector = QComboBox()
-        self.paper_chart_selector.setAccessibleName("切換模擬帳圖表")
-        self.paper_chart_selector.addItem("淨值走勢", "nav")
-        self.paper_chart_selector.addItem("持倉權重", "weights")
-        self.paper_chart_selector.currentIndexChanged.connect(self._sync_product_paper_charts)
-        self.paper_chart_selector.hide()
-
-        self.paper_chart_switcher = QWidget()
-        switcher_layout = QHBoxLayout(self.paper_chart_switcher)
-        switcher_layout.setContentsMargins(0, 0, 0, 0)
-        switcher_layout.setSpacing(6)
-        switcher_label = QLabel("圖表檢視：")
-        switcher_label.setStyleSheet(f"color: {MIDNIGHT_ANALYST.text_muted};")
-        switcher_layout.addWidget(switcher_label)
-        self._paper_chart_buttons: dict[str, QPushButton] = {}
-        for chart_key, label_text in (("nav", "淨值走勢"), ("weights", "持倉權重")):
-            btn = QPushButton(label_text)
-            btn.setCheckable(True)
-            btn.setProperty("variant", "secondary")
-            btn.clicked.connect(lambda _checked=False, k=chart_key: self._select_paper_chart(k))
-            switcher_layout.addWidget(btn)
-            self._paper_chart_buttons[chart_key] = btn
-        switcher_layout.addStretch()
-        layout.insertWidget(layout.indexOf(self.paper_charts_layout), self.paper_chart_switcher)
-
-        notice = QHBoxLayout()
-        self.paper_nav_notice = QLabel()
-        self.paper_nav_notice.setWordWrap(True)
-        notice.addWidget(self.paper_nav_notice, 1)
-        self.paper_open_audit_button = QPushButton("查看資料稽核")
-        self.paper_open_audit_button.setProperty("variant", "secondary")
-        self.paper_open_audit_button.clicked.connect(lambda: self._set_portfolio_detail_tab("audit"))
-        notice.addWidget(self.paper_open_audit_button)
-        layout.insertLayout(layout.indexOf(self.paper_overview_metrics) + 1, notice)
-
-        self.paper_readiness_summary_label.hide()
-        self.audit_freshness_label.hide()
-        evidence = self._paper_evidence_panel.layout()
-        assert isinstance(evidence, QVBoxLayout)
-        self.paper_audit_overall = QLabel()
-        self.paper_audit_overall.setWordWrap(True)
-        evidence.insertWidget(0, self.paper_audit_overall)
-        grid = QGridLayout()
-        grid.setColumnStretch(1, 1)
-        self._paper_audit_values: dict[str, QLabel] = {}
-        for row, (name, action, action_label, tooltip) in enumerate((
-            ("帳戶快照", self.btn_refresh_paper, "重讀全部", "只讀重讀帳戶快照、行情、等權基準、成本帳與週報，不會寫入資料。"),
-            ("持倉行情", None, "", ""),
-            ("等權基準", self.btn_build_paper_benchmark, "預覽等權基準", self.btn_build_paper_benchmark.toolTip()),
-            ("成交成本帳", self.btn_import_paper_fills, "匯入成交 CSV", self.btn_import_paper_fills.toolTip()),
-            ("週報", self.btn_refresh_paper_weekly, "計算週報", self.btn_refresh_paper_weekly.toolTip()),
-        )):
-            name_label = QLabel(name)
-            grid.addWidget(name_label, row, 0, Qt.AlignVCenter)
-            value = QLabel("未知")
-            value.setWordWrap(True)
-            value.setTextInteractionFlags(Qt.TextSelectableByMouse)
-            value.setAccessibleName(f"{name}狀態")
-            grid.addWidget(value, row, 1)
-            self._paper_audit_values[name] = value
-            if action is not None:
-                button = QPushButton(action_label)
-                button.setProperty("variant", "secondary")
-                button.setToolTip(tooltip)
-                button.clicked.connect(action.click)
-                grid.addWidget(button, row, 2)
-        evidence.insertLayout(1, grid)
-        self._render_product_paper_audit(getattr(self, "_paper_readiness", None))
-        weekly = getattr(self, "_paper_weekly_evidence", None)
-        if weekly is not None:
-            self._render_paper_weekly_evidence(weekly)
-        self._sync_product_paper_charts()
+        return _workspace_shell._mount_product_paper_summary(self)
 
     def _layout_v2_header(self) -> None:
-        compact = self.width() < 760
-        if getattr(self, "_v2_compact_header", None) != compact:
-            self._v2_compact_header = compact
-            grid = self._v2_header_grid
-            title, select, basis, trade, monitor, info = (
-                self._portfolio_title, self.portfolio_account_selector, self.account_basis_pill,
-                self.btn_record_trade, self._portfolio_monitor_menu_button, self._portfolio_info_button,
-            )
-            for widget in (title, select, basis, trade, monitor, info):
-                self.portfolio_title_layout.removeWidget(widget)
-                grid.removeWidget(widget)
-            grid.setColumnStretch(2, 1)
-            grid.addWidget(title, 0, 0, 1, 2 if compact else 1)
-            grid.addWidget(select, 1 if compact else 0, 0 if compact else 1, 1, 3 if compact else 1)
-            grid.addWidget(basis, 2 if compact else 0, 0 if compact else 2, 1, 3 if compact else 1)
-            grid.addWidget(trade, 1 if compact else 0, 3, 1, 2 if compact else 1)
-            grid.addWidget(monitor, 0, 3 if compact else 4)
-            grid.addWidget(info, 0, 4 if compact else 5)
-        self.account_basis_pill.setVisible(self._current_v2_section == "positions")
+        return _workspace_shell._layout_v2_header(self)
 
     def _sync_v2_workspace_tabs(self, section: str, account: object, tab_key: str) -> None:
-        tabs = self.portfolio_detail_tabs
-        allowed = self._V2_SECTION_TAB_KEYS[section]
-        if getattr(self, "_v2_workspace_mounted", False) and section == "positions":
-            if account == "user_declared":
-                allowed = ("declared",)
-            else:
-                allowed = ("holdings", "transactions", "stress")
-                if tab_key in ("monitor", "chip"):
-                    allowed += (tab_key,)
-        for key, widget in self._portfolio_detail_tab_widgets.items():
-            index = tabs.indexOf(widget)
-            if index >= 0:
-                tabs.setTabVisible(index, key in allowed)
+        return _workspace_shell._sync_v2_workspace_tabs(self, section, account, tab_key)
 
     def _apply_portfolio_account_context(self, account: object) -> None:
-        """更新既有帳種說明與進階區顯示，不執行帳本操作。"""
-        labels = {
-            "manual": "目前查看手動登錄帳；未核券商成交。成本為成交毛額，費稅另列；不合併聲明或 Paper 總值。",
-            "user_declared": "目前查看聲明研究帳；成本為使用者聲明，估值日期逐列顯示。非成交證明；不合併手動或 Paper 總值。",
-            "paper": "目前查看 Paper 模擬帳；估值／成本／turnover 沿原收據，缺件保持未知。非實盤績效；不合併其他帳總值。",
-        }
-        account_label = labels.get(account) if isinstance(account, str) else None
-        self.portfolio_account_context_label.setText(
-            account_label or "帳本未知；不能判讀總值。"
-        )
-        if hasattr(self, "account_basis_pill"):
-            basis_map = {
-                "manual": "手動登錄・未同步券商｜毛額未扣費稅",
-                "user_declared": "口徑：使用者聲明研究帳（未核成交）｜未知不填 0",
-                "paper": "口徑：Paper 模擬帳（依原收據）｜未知不填 0",
-            }
-            self.account_basis_pill.setText(
-                basis_map.get(account, "口徑：帳本未知｜未知不填 0")
-                if isinstance(account, str)
-                else "口徑：帳本未知｜未知不填 0"
-            )
-        self._toggle_advanced_portfolio(
-            self._v2_section_enabled or account != "manual"
-        )
+        return _workspace_shell._apply_portfolio_account_context(self, account)
 
     def _select_portfolio_account(self, _index: int = 0) -> None:
-        """只切換既有分帳工作區，不讀取或寫入另一帳的資料。"""
-
-        account = self.portfolio_account_selector.currentData()
-        if self._v2_section_enabled and not self._v2_section_transition:
-            section = "paper" if account == "paper" else "positions"
-            preferred_tab = {
-                "user_declared": "declared",
-                "paper": "paper",
-            }.get(account)
-            self._activate_v2_section(
-                section,
-                account=account,
-                preferred_tab=preferred_tab,
-            )
-            return
-
-        self._apply_portfolio_account_context(account)
-        if not self._v2_section_enabled and account != "manual":
-            target_key = "declared" if account == "user_declared" else "paper"
-            self._set_portfolio_detail_tab(target_key)
+        return _workspace_shell._select_portfolio_account(self, _index)
 
     def select_v2_section(self, section: str, *, defer_sync: bool = False) -> bool:
-        """選取 V2 投資分區，沿用既有子頁並依分區隱藏其他頁。"""
-
-        account_by_section = {
-            "positions": "manual",
-            "paper": "paper",
-            "journal": "manual",
-        }
-        if section not in self._V2_SECTION_TAB_KEYS:
-            return False
-        return self._activate_v2_section(
-            section,
-            account=account_by_section[section],
-            defer_sync=defer_sync,
-        )
+        return _workspace_shell.select_v2_section(self, section, defer_sync=defer_sync)
 
     def _activate_v2_section(
         self,
@@ -3090,266 +1690,28 @@ class PortfolioView(QWidget):
         preferred_tab: str | None = None,
         defer_sync: bool = False,
     ) -> bool:
-        allowed_keys = self._V2_SECTION_TAB_KEYS.get(section)
-        if not allowed_keys:
-            return False
-
-        self._v2_section_enabled = True
-        self._v2_section_transition = True
-        try:
-            mount = getattr(self, "_mount_v2_workspace", None)
-            if callable(mount):
-                mount()
-            account_index = self.portfolio_account_selector.findData(account)
-            if (
-                account_index >= 0
-                and self.portfolio_account_selector.currentIndex() != account_index
-            ):
-                previous_blocked = self.portfolio_account_selector.blockSignals(True)
-                try:
-                    self.portfolio_account_selector.setCurrentIndex(account_index)
-                finally:
-                    self.portfolio_account_selector.blockSignals(previous_blocked)
-
-            self._current_v2_section = section
-            tab_key = preferred_tab
-            if tab_key not in allowed_keys:
-                tab_key = self._last_v2_tab_by_section.get(section)
-            if tab_key not in allowed_keys:
-                tab_key = allowed_keys[0]
-            if section == "positions":
-                if account == "user_declared":
-                    tab_key = "declared"
-                elif tab_key == "declared":
-                    tab_key = "holdings"
-            # Avoid a top-level layout pass per header control and account card.
-            scroll = getattr(self, "portfolio_advanced_scroll", None)
-            page = scroll.widget() if scroll is not None else None
-            batch = (
-                page is not None and page.isVisible()
-                and section == "positions" and account == "manual"
-                and self.manual_account_panel.isHidden()
-            )
-            if batch:
-                page.hide()
-            # 頁首已移出捲動區。切換帳戶時合併標題、選單、交易鈕的版面計算。
-            header = self._v2_header_grid.parentWidget() if batch and hasattr(self, "_v2_header_grid") else None
-            header_layout = header.layout() if header is not None else None
-            suspend_header = header_layout is not None and header_layout.isEnabled()
-            try:
-                if suspend_header and header_layout is not None:
-                    header_layout.setEnabled(False)
-                PortfolioView._sync_v2_workspace_tabs(self, section, account, tab_key)
-                self._apply_portfolio_account_context(account)
-            finally:
-                if suspend_header and header_layout is not None:
-                    header_layout.setEnabled(True)
-                    header_layout.invalidate()
-                if batch:
-                    page.show()
-            sync_groups = getattr(self, "_sync_detail_group_availability", None)
-            if callable(sync_groups):
-                sync_groups()
-            if tab_key is None or not self._set_portfolio_detail_tab(tab_key):
-                return False
-            self._last_v2_tab_by_section[section] = tab_key
-            self._set_v2_identity_banner(section, account)
-            if hasattr(self, "_set_portfolio_splitter_default_sizes"):
-                self._set_portfolio_splitter_default_sizes()
-            if getattr(self, "_v2_workspace_mounted", False):
-                QTimer.singleShot(0, self, lambda: self._apply_responsive_layout(force=True))
-            self.v2SectionChanged.emit(section)
-            return True
-        finally:
-            self._v2_section_transition = False
-            if getattr(self, "async_refresh", False) and not defer_sync:
-                self._sync_secondary_tab()
+        return _workspace_shell._activate_v2_section(self, section, account=account, preferred_tab=preferred_tab, defer_sync=defer_sync)
 
     def _set_v2_identity_banner(self, section: str, account: object) -> None:
-        if section == "paper":
-            text = "Paper 模擬｜不會下單"
-            current = self.portfolio_detail_tabs.currentWidget()
-            allocation = self._portfolio_detail_tab_widgets.get("allocation")
-            result = getattr(self, "_paper_readiness", None)
-            if allocation is not None and current is allocation:
-                text = "配置研究｜依選定的原封存帳本與快照。"
-            elif result is not None and result.latest_snapshot_date and current is not self._portfolio_detail_tab_widgets.get("paper"):
-                account_id = getattr(self.paper_readiness_service, "portfolio_id", None)
-                text += f"　{account_id or '帳戶未知'}｜快照日 {result.latest_snapshot_date}"
-        elif section == "journal":
-            text = "研究紀錄與覆盤：Journal／生命週期研究，不代表手動持倉或 Paper 帳本。"
-        elif account == "user_declared":
-            text = "使用者聲明研究帳，未與券商同步；不代表成交證明或手動持倉。"
-        else:
-            text = "手動紀錄持倉，未與券商同步"
-        if section == "paper":
-            border_style = f"1px solid {MIDNIGHT_ANALYST.accent}"
-            bg_style = "rgba(79, 183, 229, 0.10)"
-        elif account == "user_declared":
-            border_style = f"1px solid {MIDNIGHT_ANALYST.status_warning}"
-            bg_style = "rgba(246, 180, 75, 0.10)"
-        else:
-            border_style = f"1px solid {MIDNIGHT_ANALYST.border}"
-            bg_style = MIDNIGHT_ANALYST.surface_2
-        self.portfolio_v2_identity_banner.setText(text)
-        self.portfolio_v2_identity_banner.setStyleSheet(
-            f"color: {MIDNIGHT_ANALYST.text_primary}; "
-            f"background-color: {bg_style}; "
-            f"border: {border_style}; "
-            "border-radius: 6px; padding: 4px 8px; font-weight: 600;"
-        )
-        self.portfolio_v2_identity_banner.setVisible(section != "positions" or account != "manual")
+        return _workspace_shell._set_v2_identity_banner(self, section, account)
 
     def _set_portfolio_detail_tab(self, tab_key: str) -> bool:
-        if tab_key == "audit":
-            widget = getattr(self, "_audit_tab_widget", None)
-        else:
-            widget = self._portfolio_detail_tab_widgets.get(tab_key)
-        if widget is None or self.portfolio_detail_tabs.indexOf(widget) < 0:
-            return False
-        idx = self.portfolio_detail_tabs.indexOf(widget)
-        if idx >= 0 and not self.portfolio_detail_tabs.isTabVisible(idx):
-            self.portfolio_detail_tabs.setTabVisible(idx, True)
-        self.portfolio_detail_tabs.setCurrentWidget(widget)
-        sync = getattr(self, "_sync_detail_group_buttons", None)
-        if callable(sync):
-            sync(tab_key)
-        return True
+        return _workspace_shell._set_portfolio_detail_tab(self, tab_key)
 
     def _activate_portfolio_detail_group(self, group_key: str) -> None:
-        account = (
-            self.portfolio_account_selector.currentData()
-            if hasattr(self, "portfolio_account_selector")
-            else "manual"
-        )
-        if group_key == "trade_review":
-            if account == "user_declared":
-                target = "declared"
-            elif getattr(self, "_current_v2_section", None) == "journal":
-                target = "journal"
-            else:
-                target = "transactions"
-        elif group_key == "health_monitor":
-            target = "monitor"
-        elif group_key == "stress":
-            target = "stress"
-        elif group_key == "audit":
-            target = "audit"
-        else:
-            return
-        if self._v2_section_enabled and target != "audit":
-            allowed = self._V2_SECTION_TAB_KEYS.get(self._current_v2_section, ())
-            if target not in allowed:
-                return
-        self._set_portfolio_detail_tab(target)
+        return _workspace_shell._activate_portfolio_detail_group(self, group_key)
 
     def _sync_detail_group_buttons(self, tab_key: str | None) -> None:
-        buttons = getattr(self, "_detail_group_buttons", None)
-        if not buttons:
-            return
-        group_map = {
-            "transactions": "trade_review",
-            "journal": "trade_review",
-            "declared": "trade_review",
-            "monitor": "health_monitor",
-            "chip": "health_monitor",
-            "lifecycle": "health_monitor",
-            "stress": "stress",
-            "audit": "audit",
-        }
-        active_group = group_map.get(tab_key or "", "")
-        for gkey, btn in buttons.items():
-            btn.setChecked(gkey == active_group)
+        return _workspace_shell._sync_detail_group_buttons(self, tab_key)
 
     def _sync_detail_group_availability(self) -> None:
-        """不因點選分組而暗中切換至另一分帳。"""
-        buttons = getattr(self, "_detail_group_buttons", {})
-        if not self._v2_section_enabled:
-            for button in buttons.values():
-                button.setEnabled(True)
-            return
-        allowed = self._V2_SECTION_TAB_KEYS.get(self._current_v2_section, ())
-        targets = {
-            "trade_review": any(key in allowed for key in ("transactions", "journal", "declared")),
-            "health_monitor": "monitor" in allowed,
-            "stress": "stress" in allowed,
-            "audit": True,
-        }
-        for key, button in buttons.items():
-            button.setEnabled(targets.get(key, False))
-            button.setToolTip("" if button.isEnabled() else "此功能位於其他投資分區，請先使用主導覽切換。")
+        return _workspace_shell._sync_detail_group_availability(self)
 
     def _on_portfolio_detail_tab_changed(self, index: int) -> None:
-        if getattr(self, "async_refresh", False) and not self._v2_section_transition:
-            self._sync_secondary_tab()
-        if index >= 0 and hasattr(self, "portfolio_detail_tabs"):
-            widget = self.portfolio_detail_tabs.widget(index)
-            sync = getattr(self, "_sync_detail_group_buttons", None)
-            if widget is getattr(self, "_audit_tab_widget", None) and not self._v2_section_enabled:
-                if callable(sync):
-                    sync("audit")
-                return
-            current_key = next(
-                (
-                    key
-                    for key, candidate in self._portfolio_detail_tab_widgets.items()
-                    if candidate is widget
-                ),
-                None,
-            )
-            if callable(sync):
-                sync(current_key)
-        if not self._v2_section_enabled or self._v2_section_transition or index < 0:
-            return
-        widget = self.portfolio_detail_tabs.widget(index)
-        tab_key = next(
-            (
-                key
-                for key, candidate in self._portfolio_detail_tab_widgets.items()
-                if candidate is widget
-            ),
-            None,
-        )
-        if tab_key is None:
-            return
-        section = self._portfolio_detail_tab_sections.get(tab_key)
-        if section is None:
-            return
-        if section != self._current_v2_section:
-            account = {
-                "paper": "paper",
-                "paper_health": "paper",
-                "allocation": "paper",
-                "audit": "paper",
-                "declared": "user_declared",
-            }.get(tab_key, "manual")
-            self._activate_v2_section(
-                section,
-                account=account,
-                preferred_tab=tab_key,
-            )
-            return
-        self._last_v2_tab_by_section[section] = tab_key
-        if getattr(self, "_v2_workspace_mounted", False):
-            with QSignalBlocker(self.portfolio_detail_tabs):
-                self._sync_v2_workspace_tabs(
-                    section, self.portfolio_account_selector.currentData(), tab_key
-                )
-            self._set_v2_identity_banner(section, self.portfolio_account_selector.currentData())
-            QTimer.singleShot(0, self, lambda: self._apply_responsive_layout(force=True))
-        if hasattr(self, "_set_portfolio_splitter_default_sizes"):
-            self._set_portfolio_splitter_default_sizes()
+        return _workspace_shell._on_portfolio_detail_tab_changed(self, index)
 
     def _toggle_advanced_portfolio(self, expanded: bool) -> None:
-        """切換持倉進階工作區；不改變任何既有資料或 identity。"""
-
-        self._advanced_details_visible = bool(expanded)
-        self.toggle_advanced_portfolio_btn.blockSignals(True)
-        self.toggle_advanced_portfolio_btn.setChecked(bool(expanded))
-        self.toggle_advanced_portfolio_btn.blockSignals(False)
-        self._apply_portfolio_advanced_visibility()
-        if not getattr(self, "_v2_section_transition", False):
-            self._sync_secondary_tab()
+        return _workspace_shell._toggle_advanced_portfolio(self, expanded)
 
     def showEvent(self, event) -> None:
         super().showEvent(event)
@@ -3369,64 +1731,13 @@ class PortfolioView(QWidget):
         super().hideEvent(event)
 
     def _current_secondary_tab(self) -> str | None:
-        if not self.async_refresh or self._closing or not self.isVisible():
-            return None
-        if not self._v2_section_enabled and not self._advanced_details_visible:
-            return None
-        widget = self.portfolio_detail_tabs.currentWidget()
-        if widget is self._audit_tab_widget:
-            return "audit"
-        return next((key for key, page in self._portfolio_detail_tab_widgets.items() if page is widget), None)
+        return _workspace_shell._current_secondary_tab(self)
 
     def _sync_secondary_tab(self) -> None:
-        if self._v2_section_transition:
-            return
-        tab = self._current_secondary_tab()
-        if tab == self._visible_secondary_tab:
-            return
-        if self._visible_secondary_tab is not None:
-            self._discard_pending_position_health_focus("已切換持倉分頁")
-        self._leave_secondary_tab()
-        self._visible_secondary_tab = tab
-        if tab is not None:
-            from ui_qt import perf_trace
-            perf_trace.count("portfolio_sync_secondary_tab")
-            perf_trace.count(f"portfolio_secondary_tab:{tab}")
-        if tab == "transactions":
-            self._load_trades_history()
-        elif tab == "journal":
-            self._load_journal_entries()
-        elif tab == "declared":
-            self.user_declared_research_widget.refresh_research()
-        elif tab in ("paper", "audit"):
-            self._refresh_paper_account()
-        elif tab == "paper_health":
-            self._load_position_health()
-        elif tab == "stress":
-            self._load_stress_history()
-            self._load_stress_lab(portfolio=self._last_portfolio_dto)
-        elif tab in ("monitor", "chip", "lifecycle"):
-            self._update_monitoring_tab(self._last_portfolio_dto)
+        return _workspace_shell._sync_secondary_tab(self)
 
     def _leave_secondary_tab(self) -> None:
-        if not self.async_refresh:
-            return
-        if self._visible_secondary_tab == "transactions":
-            self._cancel_trade_history_requests()
-            self._trade_history_applied_filter = None
-        elif self._visible_secondary_tab == "declared":
-            # 分點及研究紀錄返回前，restore_origin_state 仍須比對原列與修訂版。
-            host = self.window()
-            if getattr(host, "_opening_broker_origin", False) or getattr(host, "_opening_portfolio_timeline", False):
-                self.user_declared_research_widget.cancel_refresh(preserve_rows=True)
-            else:
-                self.user_declared_research_widget.cancel_refresh()
-        self._visible_secondary_tab = None
-        keys = set(self._section_reads) | {
-            running_key for running_key, _ in self._section_workers.values()
-        }
-        for key in tuple(keys):
-            self._cancel_section_read(key)
+        return _workspace_shell._leave_secondary_tab(self)
 
     def _queue_section_read(
         self,
@@ -3435,156 +1746,31 @@ class PortfolioView(QWidget):
         render: Callable[[Any], None],
         show_error: Callable[[str], None],
     ) -> None:
-        if self._closing:
-            return
-        self._cancel_section_read(key)
-        self._section_reads[key] = _PortfolioSectionRead(read, render, show_error)
-        if not any(running_key == key for running_key, _ in self._section_workers.values()):
-            self._start_section_read(key)
+        return _workspace_shell._queue_section_read(self, key, read, render, show_error)
 
     def _cancel_section_read(self, key: str) -> None:
-        self._section_reads.pop(key, None)
-        for worker, (running_key, _) in tuple(self._section_workers.items()):
-            if running_key == key:
-                try:
-                    worker.cancel(cooperative=True, wait=False)
-                except RuntimeError:
-                    self._section_workers.pop(worker, None)
+        return _workspace_shell._cancel_section_read(self, key)
 
     def _start_section_read(self, key: str) -> None:
-        if self._closing:
-            return
-        request = self._section_reads.get(key)
-        if request is None:
-            return
-        worker = TaskWorker(request.read)
-        self._section_workers[worker] = (key, request)
-        worker.finished.connect(self._on_section_read_result)
-        worker.error.connect(self._on_section_read_error)
-        worker.native_thread_finished.connect(self._on_section_read_stopped)
-        try:
-            worker.start()
-        except Exception as exc:  # noqa: BLE001 - 啟動失敗也須清除讀取中狀態
-            self._section_workers.pop(worker, None)
-            self._section_reads.pop(key, None)
-            try:
-                worker.deleteLater()
-            except RuntimeError:
-                pass
-            if not self._closing:
-                request.show_error(str(exc))
+        return _workspace_shell._start_section_read(self, key)
 
     def _current_section_read(self) -> _PortfolioSectionRead | None:
-        worker = self.sender()
-        if self._closing or not isinstance(worker, TaskWorker):
-            return None
-        running = self._section_workers.get(worker)
-        if running is None:
-            return None
-        key, request = running
-        if self._section_reads.get(key) is not request:
-            return None
-        self._section_reads.pop(key)
-        return request
+        return _workspace_shell._current_section_read(self)
 
     @Slot(object)
     def _on_section_read_result(self, result: object) -> None:
-        request = self._current_section_read()
-        if request is not None:
-            try:
-                request.render(result)
-            except Exception as exc:  # noqa: BLE001 - 呈現錯誤同樣進入該分頁的失敗狀態
-                request.show_error(str(exc))
+        return _workspace_shell._on_section_read_result(self, result)
 
     @Slot(str)
     def _on_section_read_error(self, message: str) -> None:
-        request = self._current_section_read()
-        if request is not None:
-            request.show_error(message)
+        return _workspace_shell._on_section_read_error(self, message)
 
     @Slot()
     def _on_section_read_stopped(self) -> None:
-        worker = self.sender()
-        if not isinstance(worker, TaskWorker):
-            return
-        running = self._section_workers.pop(worker, None)
-        try:
-            worker.deleteLater()
-        except RuntimeError:
-            pass
-        if self._closing:
-            return
-        if running is not None:
-            key, request = running
-            if self._section_reads.get(key) is request:
-                self._section_reads.pop(key, None)
-            self._start_section_read(key)
+        return _workspace_shell._on_section_read_stopped(self)
 
     def _apply_portfolio_advanced_visibility(self) -> None:
-        """維持日常首屏精簡，讓完整研究資料由明確入口展開。"""
-
-        expanded = bool(getattr(self, "_advanced_details_visible", False))
-        manual = self.portfolio_account_selector.currentData() == "manual"
-        product = self._v2_workspace_mounted
-        section = self._current_v2_section
-        if product:
-            self._portfolio_title.setText({
-                "positions": "持倉管理", "paper": "模擬帳與配置", "journal": "覆盤日誌",
-            }.get(section or "", "持倉管理"))
-            self._portfolio_account_label.hide()
-            self.portfolio_account_selector.setVisible(section == "positions")
-            self.account_basis_pill.setVisible(section == "positions")
-            self._portfolio_monitor_menu_button.setVisible(section == "positions" and manual)
-            self.btn_record_trade.setVisible(section == "positions" and manual)
-            self.portfolio_refresh_status_label.setVisible(section == "positions" and manual)
-            self.toggle_advanced_portfolio_btn.hide()
-        if hasattr(self, "portfolio_detail_group_bar"):
-            self.portfolio_detail_group_bar.setVisible(expanded and not product)
-        for widget in (
-            self.card_net_val, self.card_invested, self.card_pnl, self.card_positions,
-            self.floating_pnl_distribution_group,
-            self.manual_account_panel,
-        ):
-            widget.setVisible(manual)
-        self.active_positions_summary_label.setVisible(manual and not product)
-        for widget in getattr(self, "_portfolio_advanced_widgets", ()):
-            widget.setVisible(expanded)
-        if hasattr(self, "paper_health_group"):
-            v2_allows_health = (
-                (not getattr(self, "_v2_section_enabled", False))
-                or getattr(self, "_current_v2_section", None) == "paper"
-            )
-            self.paper_health_group.setVisible(
-                expanded
-                and self.portfolio_account_selector.currentData() != "user_declared"
-                and v2_allows_health
-            )
-            self.paper_health_group.setSizePolicy(
-                QSizePolicy.Expanding, QSizePolicy.Preferred
-            )
-        if hasattr(self, "portfolio_focus_summary"):
-            # 進階正文保留一行脈絡摘要；完整日常摘要仍可用同一切換鈕返回，
-            # Paper blocker／評估原因則固定留在正文健康區，不因精簡首屏而消失。
-            self.portfolio_focus_summary.setVisible(
-                not product and not expanded and manual
-            )
-        if hasattr(self, "portfolio_compact_context_label"):
-            self.portfolio_compact_context_label.setVisible(not product and expanded and manual)
-        if hasattr(self, "toggle_advanced_portfolio_btn"):
-            self.toggle_advanced_portfolio_btn.setText(
-                "隱藏進階：交易歷史／日誌／模擬持倉／壓力測試"
-                if expanded
-                else "顯示進階：交易歷史／日誌／模擬持倉／壓力測試"
-            )
-        if hasattr(self, "portfolio_advanced_scroll"):
-            self.portfolio_advanced_scroll.updateGeometry()
-            self.portfolio_advanced_scroll.widget().adjustSize()
-            # 持倉操作列已獨立於 splitter；進階切換也須立即更新操作列方向。
-            self._apply_responsive_layout(force=True)
-            if self.width() > 0 and not self._portfolio_splitter_user_resized:
-                QTimer.singleShot(
-                    0, self, self._restore_portfolio_splitter_default_sizes
-                )
+        return _workspace_shell._apply_portfolio_advanced_visibility(self)
 
     def resizeEvent(self, event) -> None:  # noqa: N802 - Qt override
         super().resizeEvent(event)
@@ -4016,31 +2202,10 @@ class PortfolioView(QWidget):
         source: PositionHealthReadModel,
         position_id: str,
     ) -> bool:
-        """排入下一輪只讀 Paper health 精確定位，不啟動讀取或刷新。"""
-
-        self._pending_position_health_focus = None
-        if self._closing:
-            self._set_position_health_focus_message("持倉頁正在關閉；未執行定位。")
-            return False
-        row, reason = _position_health_focus_candidate(source, position_id)
-        if row is None:
-            self._set_position_health_focus_message(
-                f"未定位 Paper 持倉健康列：{reason}；既有選取保留。"
-            )
-            return False
-        self._pending_position_health_focus = _PendingPositionHealthFocus(
-            source=source,
-            row=row,
-            position_id=position_id,
-            refresh_generation=self._refresh_generation + 1,
-        )
-        self._set_position_health_focus_message(
-            "已排入下一輪 Paper 持倉健康讀取；將以同一 receipt 與 position_id 核對。"
-        )
-        return True
+        return _position_health_panel.request_position_health_focus(self, source, position_id)
 
     def _set_position_health_focus_message(self, message: str) -> None:
-        self.position_health_detail_label.setText(message)
+        return _position_health_panel._set_position_health_focus_message(self, message)
 
     def _discard_pending_position_health_focus(
         self,
@@ -4048,20 +2213,10 @@ class PortfolioView(QWidget):
         *,
         generation: int | None = None,
     ) -> None:
-        pending = self._pending_position_health_focus
-        if pending is None:
-            return
-        if generation is not None and pending.refresh_generation != generation:
-            return
-        self._pending_position_health_focus = None
-        self._set_position_health_focus_message(
-            f"未定位 Paper 持倉健康列：{reason}；既有選取保留。"
-        )
+        return _position_health_panel._discard_pending_position_health_focus(self, reason, generation=generation)
 
     def _apply_pending_position_health_focus(self, generation: int) -> None:
-        from ui_qt.views.portfolio.positions_panel_controller import apply_pending_position_health_focus
-
-        return apply_pending_position_health_focus(self, generation)
+        return _position_health_panel._apply_pending_position_health_focus(self, generation)
 
     def _reveal_position_health_focus(
         self,
@@ -4071,571 +2226,73 @@ class PortfolioView(QWidget):
         previous_geometry: tuple[int, ...] | None = None,
         attempt: int = 0,
     ) -> None:
-        """只捲到仍有效的明選列；較晚刷新或使用者換帳後不搶回位置。"""
-
-        index = self.position_health_table.currentIndex()
-        if (
-            self._closing
-            or generation != self._refresh_generation
-            or source != self._position_health_read_model
-            or self.portfolio_account_selector.currentData() != "paper"
-            or not self._advanced_details_visible
-            or not self.isVisible()
-            or not index.isValid()
-            or self.position_health_model.row_at(index.row()) != row
-        ):
-            return
-        self.position_health_table.scrollTo(index, QAbstractItemView.PositionAtCenter)
-        center = self.position_health_table.visualRect(index).center()
-        point = self.position_health_table.viewport().mapTo(
-            self.portfolio_advanced_scroll.widget(), center,
-        )
-        scroll = self.portfolio_advanced_scroll
-        geometry = (
-            scroll.widget().height(), scroll.verticalScrollBar().maximum(),
-            scroll.viewport().height(), self.position_health_table.height(),
-            point.x(), point.y(),
-        )
-        # 主工作區剛顯示時，最小列高與外層 scrollbar range 仍會排入後續事件。
-        # 只等本次明選的有界版面穩定；每次重核來源／輪次，不保留跨動作狀態。
-        if geometry != previous_geometry and attempt < 8:
-            QTimer.singleShot(
-                16, self,
-                lambda: self._reveal_position_health_focus(
-                    generation, source, row, geometry, attempt + 1,
-                ),
-            )
-            return
-        scroll.ensureVisible(point.x(), point.y(), 8, max(8, scroll.viewport().height() // 2))
+        return _position_health_panel._reveal_position_health_focus(self, generation, source, row, previous_geometry, attempt)
 
     def _render_portfolio_focus_summary(self, portfolio: PortfolioDTO) -> None:
-        """將同一份 PortfolioDTO 整理成首屏可懂的結論與下一步。"""
-
-        positions = tuple(getattr(portfolio, "positions", ()) or ())
-        active_count = getattr(portfolio, "active_positions", None)
-        count_text = str(active_count) if active_count is not None else str(len(positions))
-        if positions:
-            reasons = [self._portfolio_health_focus_reason()]
-            conclusion = "持倉資料已讀取；估值與損益請依下方狀態卡及同次報價資料日判讀。"
-            next_step = "選取一檔後按「個股研究」核對同股原來源；缺原結果身份時保留未連結，不借同股最新結果。"
-            sufficiency = "持倉資料可讀；健康與退出條件依獨立資料來源顯示。"
-        else:
-            reasons = [
-                "待核對：沒有持倉資料時，不呈現健康與退出判讀。",
-            ]
-            conclusion = "目前沒有可用的持倉；尚不能形成持倉判讀。"
-            next_step = "先確認是否有已記錄持倉；歷史、日誌與模擬持倉可由進階工作區查看。"
-            sufficiency = "持倉資料不足；摘要只呈現已知狀態。"
-
-        updated_at = getattr(portfolio, "updated_at", "") or "未提供"
-        recorded_costs = _format_recorded_trade_costs(
-            getattr(portfolio, "recorded_trade_costs", None)
-        )
-        self.portfolio_focus_summary.set_summary(
-            conclusion=conclusion,
-            reasons=reasons,
-            next_step=next_step,
-            evidence=(
-                f"手動登錄帳；持倉資料最後更新：{updated_at}（不是估值日）。"
-                f"{recorded_costs}。"
-            ),
-            change=self._portfolio_valuation_context(positions),
-            risk="滑價／換手率／部位集中度影響：本帳未提供，未知；不從市值推算。沒有精確健康來源不判安全，手動／聲明／模擬持倉不混總值。",
-            sufficiency=sufficiency,
-            reasons_title="重點",
-        )
-        self._render_portfolio_compact_context(portfolio)
+        return _position_health_panel._render_portfolio_focus_summary(self, portfolio)
 
     def _portfolio_valuation_context(self, positions: Sequence[Any]) -> str:
-        """只列原報價日期與缺件，不把交易日期或更新時鐘冒充估值日。"""
-
-        dates: set[str] = set()
-        missing: list[str] = []
-        for position in positions:
-            raw_date = self._valuation_date_for_position(position)
-            if not raw_date:
-                missing.append(str(getattr(position, "stock_code", "未知")))
-            else:
-                dates.add(raw_date)
-        date_text = "、".join(sorted(dates)) or "未知"
-        missing_text = "、".join(missing) or "無已識別缺件"
-        return f"估值日期（原報價）：{date_text}；缺價格或日期：{missing_text}；異日價格不能視為同日估值，未有同口徑前值不能比較變化。"
+        return _position_health_panel._portfolio_valuation_context(self, positions)
 
     def _valuation_date_for_position(self, position: Any) -> str:
-        """使用同列已快取報價；若 DTO 本身已有已核實 current 行情日，亦予採用。"""
-
-        code = str(getattr(position, "stock_code", "") or "")
-        snapshot = self._cached_current_snapshot_for_position(position, code)
-        if snapshot is not None and snapshot.current_price is not None:
-            try:
-                dto_price = Decimal(str(getattr(position, "current_price", None)))
-                quote_price = Decimal(str(snapshot.current_price))
-            except Exception:
-                dto_price = Decimal("NaN")
-                quote_price = Decimal("NaN")
-            if dto_price.is_finite() and quote_price.is_finite() and dto_price == quote_price:
-                cached_date = self._cached_position_quote_date(position, code)
-                if cached_date:
-                    return cached_date
-        if str(getattr(position, "quote_freshness_status", "") or "").strip() == "current":
-            raw_qd = getattr(position, "quote_data_date", None)
-            q_date: date | None = None
-            if isinstance(raw_qd, date) and not isinstance(raw_qd, datetime):
-                q_date = raw_qd
-            elif isinstance(raw_qd, str) and raw_qd.strip():
-                try:
-                    q_date = date.fromisoformat(raw_qd.strip())
-                except ValueError:
-                    q_date = None
-            if q_date is not None:
-                try:
-                    today = taiwan_market_today()
-                except Exception:  # noqa: BLE001
-                    today = None
-                if isinstance(today, date) and not isinstance(today, datetime) and q_date <= today:
-                    return q_date.isoformat()
-        return ""
+        return _position_health_panel._valuation_date_for_position(self, position)
 
     def _portfolio_health_focus_reason(self) -> str:
-        """摘要只描述 Paper read model 狀態，不把它套成人工持倉結論。"""
-
-        model = self._position_health_read_model
-        if model is None:
-            return "模擬持倉健康：尚未取得 read model；人工持倉不套用 Paper 結果。"
-        if not model.positions:
-            return "模擬持倉健康：目前沒有可安全呈現列；人工持倉不以缺件推測。"
-        blocked_count = self._position_health_blocked_row_count(model)
-        status_text = {
-            "passed": "已驗證",
-            "degraded": "降級",
-            "blocked": "封鎖",
-            "stale": "過期",
-        }.get(str(model.status), "未知")
-        if blocked_count:
-            return (
-                f"模擬持倉健康：狀態{status_text}，有 {len(model.positions)} 筆評估紀錄，"
-                f"其中 {blocked_count} 筆因來源問題暫不可判讀；不套用為人工持倉結論。"
-            )
-        return (
-            f"模擬持倉健康：狀態{status_text}，有 {len(model.positions)} 筆 Paper 評估紀錄；"
-            "只按 Paper identity 顯示，不代表人工持倉。"
-        )
+        return _position_health_panel._portfolio_health_focus_reason(self)
 
     @staticmethod
     def _format_portfolio_timestamp(value: object) -> str:
-        """將來源 timestamp 轉成分鐘級顯示；原始值留在詳情內容。"""
-
-        raw = str(value or "").strip()
-        if not raw:
-            return "未提供"
-        try:
-            parsed = datetime.fromisoformat(raw.replace("Z", "+00:00"))
-        except ValueError:
-            return raw
-        formatted = parsed.strftime("%Y-%m-%d %H:%M")
-        offset = parsed.strftime("%z")
-        if offset:
-            formatted += f" UTC{offset[:3]}:{offset[3:]}"
-        return formatted
+        return _position_health_panel._format_portfolio_timestamp(value)
 
     def _render_portfolio_compact_context(self, portfolio: PortfolioDTO | None) -> None:
-        """在進階正文頂端保留選取、來源日期與 Paper blocker 脈絡。"""
-
-        if not hasattr(self, "portfolio_compact_context_label"):
-            return
-        if portfolio is None:
-            self.portfolio_compact_context_label.setText(
-                "持倉資料尚未完成讀取；完整狀態與缺口會在進階正文中保留。"
-            )
-            return
-
-        positions = tuple(getattr(portfolio, "positions", ()) or ())
-        active_count = getattr(portfolio, "active_positions", None)
-        count_text = str(active_count) if active_count is not None else str(len(positions))
-        raw_updated_at = str(getattr(portfolio, "updated_at", "") or "").strip()
-        updated_at = self._format_portfolio_timestamp(raw_updated_at)
-        selected_text = self.selected_stock_code or "尚未選取"
-        health = self._position_health_read_model
-        if health is None:
-            health_text = "模擬持倉評估資料：尚未取得"
-        elif health.positions:
-            blocked_count = self._position_health_blocked_row_count(health)
-            health_text = f"模擬持倉評估資料：{len(health.positions)} 筆"
-            if blocked_count:
-                health_text += f"，其中 {blocked_count} 筆因來源問題暫不可判讀"
-            else:
-                health_text += "；完整原因與來源追溯見下方評估表"
-        else:
-            health_text = "模擬持倉評估資料：目前沒有可安全呈現紀錄；缺口／阻擋見下方"
-        self.portfolio_compact_context_label.setText(
-            f"目前持倉（手動登錄）：{count_text} 檔｜資料更新：{updated_at}｜"
-            f"目前選取：{selected_text}\n{health_text}。手動登錄持倉與模擬持倉分開顯示。"
-        )
-        tooltip_lines = [
-            "這裡的目前持倉來自手動 Portfolio 資料；模擬持倉評估另列。",
-        ]
-        if raw_updated_at:
-            tooltip_lines.append(f"來源原始 timestamp：{raw_updated_at}")
-        self.portfolio_compact_context_label.setToolTip("\n".join(tooltip_lines))
+        return _position_health_panel._render_portfolio_compact_context(self, portfolio)
 
     @staticmethod
     def _position_health_blocked_row_count(model: PositionHealthReadModel) -> int:
-        """以 typed row 狀態計算暫不可判讀列數，不把 Paper row 當人工持倉。"""
-
-        if model.status in {"blocked", "stale"}:
-            return len(model.positions)
-        return sum(
-            1
-            for item in model.positions
-            if str(getattr(item, "source_status", "")).strip().lower()
-            in {"blocked", "stale", "missing", "unverified"}
-        )
+        return _position_health_panel._position_health_blocked_row_count(model)
 
     def _format_portfolio_position_health_summary(
         self, model: PositionHealthReadModel
     ) -> str:
-        """Portfolio 專屬健康摘要，保留 blocked receipt 的實際 rows 計數。"""
-
-        status_text = _system_status_label(
-            model.status,
-            dimension="data",
-            fallback={"passed": "已驗證"},
-        )
-        source_text = _system_status_label(
-            model.source_status,
-            dimension="data",
-            fallback={"verified": "已驗證", "unverified": "未驗證"},
-        )
-        quality_text = _system_status_label(
-            model.quality,
-            dimension="data",
-            fallback={"verified": "已驗證", "unverified": "未驗證"},
-        )
-        if not model.positions:
-            blockers = "；".join(
-                position_health_blocker_label(item) for item in model.blockers[:3]
-            )
-            receipt_missing = any(
-                str(item).startswith("position_health_receipt_unavailable")
-                for item in model.blockers
-            )
-            next_step = (
-                "下一步：尚無已完成的模擬持倉評估；每日評估完成後，按「重新整理」查看。"
-                if receipt_missing
-                else "下一步：目前沒有可用的模擬持倉評估；修復來源後按「重新整理」查看，期間維持觀察／未知。"
-            )
-            return (
-                "尚無持倉健康評估資料\n"
-                f"狀態：{status_text}（來源：{source_text}／品質：{quality_text}）\n"
-                f"{next_step}\n"
-                f"缺口／阻擋：{blockers or '尚無可用 evaluator receipt'}"
-            )
-        blocked_count = self._position_health_blocked_row_count(model)
-        records_text = f"有 {len(model.positions)} 筆評估紀錄"
-        if blocked_count:
-            records_text += f"，其中 {blocked_count} 筆因來源問題暫不可判讀"
-        else:
-            records_text += "，目前沒有列級來源阻擋"
-        blockers = "；".join(str(item) for item in model.blockers[:3]) or "無"
-        raw_available_at = str(model.available_at or "").strip()
-        available_at = self._format_portfolio_timestamp(raw_available_at)
-        timestamp_text = f"可取得時間：{available_at}"
-        return (
-            f"Paper Position Health：{status_text}（來源：{source_text}／品質：{quality_text}）\n"
-            f"決策日：{model.decision_date or '未知'}｜{timestamp_text}｜{records_text}\n"
-            f"需要確認：{sum(1 for item in model.positions if item.review_required)}／"
-            f"{len(model.positions)} 筆；僅供研究，不自動下單／平倉。\n"
-            f"缺口／阻擋：{blockers}"
-        )
+        return _position_health_panel._format_portfolio_position_health_summary(self, model)
 
     def _set_portfolio_focus_state(self, state: str, message: object = "") -> None:
-        from ui_qt.views.portfolio.positions_panel_controller import set_portfolio_focus_state
-
-        return set_portfolio_focus_state(self, state, message)
+        return _position_health_panel._set_portfolio_focus_state(self, state, message)
 
     def _refresh_position_health(self, portfolio: PortfolioDTO) -> None:
-        """刷新同一份 persisted Paper health projection；此處只讀，不執行 evaluator。"""
-
-        try:
-            model = self.position_health_read_service.read_latest(max_age_days=1)
-        except Exception as exc:  # noqa: BLE001 - reader boundary must keep UI alive
-            logger.error("Failed to read persisted Position Health projection: %s", exc)
-            model = None
-        self._apply_position_health_read(model)
+        return _position_health_panel._refresh_position_health(self, portfolio)
 
     def _apply_position_health_read(self, model: PositionHealthReadModel | None) -> None:
-        self._position_health_read_model = model
-        self._position_health_by_id = {
-            item.position_id: item for item in model.positions if item.position_id
-        } if model is not None else {}
-        self._render_position_health()
+        return _position_health_panel._apply_position_health_read(self, model)
 
     def _load_position_health(self) -> None:
-        generation = self._refresh_generation
-        if self._applying_position_health_focus or "paper_health" in self._section_reads:
-            return
-        if self._applied_portfolio_generation != generation and self._pending_position_health_focus is not None:
-            return
-        self._apply_position_health_read(None)
-        self.position_health_detail_label.setText("正在背景讀取 Paper 持倉健康評估…")
-
-        def apply(model: PositionHealthReadModel | None) -> None:
-            self._position_health_generation = generation
-            self._apply_position_health_read(model)
-            self._applying_position_health_focus = True
-            try:
-                self._apply_pending_position_health_focus(generation)
-            finally:
-                self._applying_position_health_focus = False
-
-        def failed(message: str) -> None:
-            logger.error("Failed to read persisted Position Health projection: %s", message)
-            apply(None)
-            if self.position_health_detail_label.text().startswith("未定位"):
-                return
-            self.position_health_detail_label.setText(f"Paper 持倉健康讀取失敗：{message}")
-
-        reader = self.position_health_read_service
-        self._queue_section_read("paper_health", lambda: reader.read_latest(max_age_days=1), apply, failed)
+        return _position_health_panel._load_position_health(self)
 
     def _clear_position_health_state_distribution(self, message: str) -> None:
-        self.position_health_distribution_status.setText(message)
-        for count_label in self.position_health_distribution_counts.values():
-            count_label.setText("—")
-        for bar in self.position_health_distribution_bars.values():
-            bar.setRange(0, 1)
-            bar.setValue(0)
-            bar.setVisible(False)
+        return _position_health_panel._clear_position_health_state_distribution(self, message)
 
     def _render_position_health_state_distribution(
         self, model: PositionHealthReadModel | None
     ) -> None:
-        """只分布同一份 verified read model 中的 evaluator proposed_state。"""
-
-        if (
-            type(model) is not PositionHealthReadModel
-            or type(model.schema_version) is not str
-            or model.schema_version != POSITION_HEALTH_PRESENTATION_SCHEMA_VERSION
-            or type(model.status) is not str
-            or model.status not in {"passed", "degraded"}
-            or type(model.source_status) is not str
-            or model.source_status != "verified"
-            or type(model.quality) is not str
-            or model.quality not in {"verified", "observed"}
-            or type(model.blockers) is not tuple
-            or model.blockers
-            or type(model.positions) is not tuple
-            or not model.positions
-            or set(_POSITION_HEALTH_DISTRIBUTION_STATE_ORDER)
-            != set(POSITION_HEALTH_STATES)
-        ):
-            message = (
-                "狀態分布未知；目前沒有可核對的持倉評估列。"
-                if (
-                    type(model) is PositionHealthReadModel
-                    and type(model.positions) is tuple
-                    and not model.positions
-                )
-                else "狀態分布未知；資料來源、狀態或列格式不完整。"
-            )
-            self._clear_position_health_state_distribution(message)
-            return
-
-        counts = {state: 0 for state in _POSITION_HEALTH_DISTRIBUTION_STATE_ORDER}
-        seen_position_ids: set[str] = set()
-        for row in model.positions:
-            if (
-                type(row) is not PositionHealthPresentationDTO
-                or type(row.stock_code) is not str
-                or not row.stock_code.strip()
-                or type(row.proposed_state) is not str
-                or row.proposed_state not in POSITION_HEALTH_STATES
-                or type(row.source_status) is not str
-                or row.source_status != "verified"
-                or type(row.quality) is not str
-                or row.quality not in {"verified", "observed"}
-                or (
-                    row.position_id is not None
-                    and (
-                        type(row.position_id) is not str
-                        or not row.position_id.strip()
-                        or row.position_id in seen_position_ids
-                    )
-                )
-            ):
-                self._clear_position_health_state_distribution(
-                    "狀態分布未知；評估列來源、身份或 proposed_state 無法核對。"
-                )
-                return
-            if row.position_id:
-                seen_position_ids.add(row.position_id)
-            counts[row.proposed_state] += 1
-
-        total = len(model.positions)
-        for state, count in counts.items():
-            self.position_health_distribution_counts[state].setText(
-                f"{count}／{total} 列"
-            )
-            bar = self.position_health_distribution_bars[state]
-            bar.setRange(0, total)
-            bar.setValue(count)
-            bar.setVisible(True)
-        self.position_health_distribution_status.setText(
-            f"本次同一份已核對資料共 {total} 筆持倉評估列；按列計數，不按股票數或權重。"
-            "僅供研究判讀，不代表交易動作。"
-        )
+        return _position_health_panel._render_position_health_state_distribution(self, model)
 
     def _render_position_health(self) -> None:
-        """獨立呈現 Paper rows；不把 Paper identity 猜配到人工持倉。"""
-
-        model = self._position_health_read_model
-        self.position_health_review_filter.hide()
-        if model is not None and (
-            type(model) is not PositionHealthReadModel
-            or type(model.positions) is not tuple
-            or any(
-                type(row) is not PositionHealthPresentationDTO
-                for row in model.positions
-            )
-        ):
-            self._position_health_by_id = {}
-            self.position_health_model.set_rows(())
-            self.position_health_table.setVisible(False)
-            self.position_health_summary_label.setText(
-                "Paper Position Health：未知；評估列格式不完整。"
-            )
-            self.position_health_summary_label.setToolTip("")
-            self.position_health_detail_label.setText(
-                "評估列格式無法核對；未以股票代號推測持倉身份或提案狀態。"
-            )
-            self._render_position_health_state_distribution(None)
-            self._refresh_portfolio_health_geometry()
-            return
-        if model is None:
-            self.position_health_model.set_rows(())
-            self.position_health_table.setVisible(False)
-            self.position_health_summary_label.setText(
-                "Paper Position Health：未知；read model 無法取得。"
-            )
-            self.position_health_detail_label.setText(
-                "沒有可安全呈現的 Paper health；未以股票代號推測人工持倉 identity。"
-            )
-            self.position_health_summary_label.setToolTip("")
-            self._render_position_health_state_distribution(None)
-            self._refresh_portfolio_health_geometry()
-            return
-
-        self._render_position_health_state_distribution(model)
-        self.position_health_detail_label.setVisible(self._advanced_details_visible)
-        self.position_health_summary_label.setText(
-            self._format_portfolio_position_health_summary(model)
-        )
-        raw_timestamp = str(model.available_at or model.observed_at or "").strip()
-        status_details = [
-            f"系統狀態：{status_detail(model.status, dimension='data')}",
-            f"來源狀態：{status_detail(model.source_status, dimension='data')}",
-            f"資料品質：{status_detail(model.quality, dimension='data')}",
-            f"決策日：{model.decision_date or '未知'}",
-        ]
-        if raw_timestamp:
-            status_details.append(f"來源原始 timestamp：{raw_timestamp}")
-        summary_tooltip = "\n".join(status_details)
-        self.position_health_summary_label.setToolTip(summary_tooltip)
-        self.position_health_summary_label.setAccessibleDescription(summary_tooltip)
-        detail_lines = [
-            "Paper health 投影為唯讀研究建議；選取列查看評估原因／為何不直接執行。"
-            if model.positions
-            else "目前沒有可安全呈現的 Paper health 列；缺資料維持觀察／未知。"
-        ]
-        if raw_timestamp:
-            detail_lines.append(
-                "評估時間："
-                + self._format_portfolio_timestamp(raw_timestamp)
-                + f"（原始 timestamp：{raw_timestamp}）"
-            )
-        if model.blockers:
-            detail_lines.append("目前阻擋：" + "；".join(str(item) for item in model.blockers))
-        self._position_health_selection_hint = "\n".join(detail_lines)
-        self.position_health_review_filter.setVisible(
-            self._v2_workspace_mounted and bool(model.positions)
-        )
-        self._filter_position_health_rows()
+        return _position_health_panel._render_position_health(self)
 
     def _filter_position_health_rows(self) -> None:
-        model = self._position_health_read_model
-        if not isinstance(model, PositionHealthReadModel):
-            return
-        selected = self.position_health_table.selectionModel().selectedRows()
-        previous_row = (
-            self.position_health_model.row_at(selected[0].row())
-            if selected else None
-        )
-        all_rows = model.positions
-        review_count = sum(1 for row in all_rows if row.review_required)
-        self.position_health_review_filter.setText(f"只看待確認（{review_count}）")
-        filtered = self.position_health_review_filter.isChecked()
-        self.position_health_review_filter.setEnabled(review_count > 0 or filtered)
-        rows = all_rows
-        if self._v2_workspace_mounted:
-            rows = tuple(sorted(rows, key=lambda row: not row.review_required))
-            if filtered:
-                rows = tuple(row for row in rows if row.review_required)
-        self.position_health_model.set_rows(rows)
-        self.position_health_table.setVisible(bool(rows) and self._advanced_details_visible)
-        if previous_row is not None and previous_row in rows:
-            target_idx = rows.index(previous_row)
-            self.position_health_table.selectRow(target_idx)
-            self.position_health_table.setCurrentIndex(self.position_health_model.index(target_idx, 0))
-        elif self._v2_workspace_mounted and rows:
-            self.position_health_table.selectRow(0)
-            self.position_health_table.setCurrentIndex(self.position_health_model.index(0, 0))
-        self._sync_position_health_selection()
-        self._refresh_portfolio_health_geometry()
+        return _position_health_panel._filter_position_health_rows(self)
 
     def _refresh_portfolio_health_geometry(self) -> None:
-        """資料列變動後重算健康區，避免 empty state 保留上次高度。"""
-
-        if not hasattr(self, "paper_health_group"):
-            return
-        self.paper_health_group.updateGeometry()
-        self.paper_health_group.adjustSize()
-        if hasattr(self, "portfolio_advanced_scroll"):
-            content = self.portfolio_advanced_scroll.widget()
-            if content is not None:
-                content.updateGeometry()
-                content.adjustSize()
-            self.portfolio_advanced_scroll.updateGeometry()
+        return _position_health_panel._refresh_portfolio_health_geometry(self)
 
     def _sync_position_health_selection(self) -> None:
-        selected = self.position_health_table.selectionModel().selectedRows()
-        if selected:
-            self._show_position_health_row(selected[0])
-        elif self.position_health_review_filter.isChecked() and not self.position_health_model.rowCount():
-            self.position_health_detail_label.setText("本次評估沒有標示待確認的部位。")
-        else:
-            self.position_health_detail_label.setText(self._position_health_selection_hint)
+        return _position_health_panel._sync_position_health_selection(self)
 
     def _show_position_health_row(self, index) -> None:
-        """顯示獨立 Paper row 詳情，不改變人工 Portfolio 選取狀態。"""
-
-        item = self.position_health_model.row_at(index.row())
-        if item is None:
-            return
-        self.position_health_detail_label.setText(
-            format_position_health_presentation(item)
-            + "\n\n來源 hash："
-            + ("；".join(f"{key}={value}" for key, value in item.source_hashes) or "未提供")
-            + "\n來源追溯："
-            + ("；".join(item.source_trace) or "未提供")
-        )
+        return _position_health_panel._show_position_health_row(self, index)
 
     def _health_for_position(self, position: Any) -> PositionHealthPresentationDTO | None:
-        """以 Portfolio position_id 精確查詢；不以 stock code 綁定不同 cohort。"""
-
-        position_id = str(getattr(position, "position_id", "") or "").strip()
-        if not position_id:
-            return None
-        return self._position_health_by_id.get(position_id)
+        return _position_health_panel._health_for_position(self, position)
 
     def _start_refresh_worker(self) -> None:
         if self._closing:
@@ -6036,112 +3693,27 @@ class PortfolioView(QWidget):
         )
 
     def _load_trades_history(self):
-        """讀取交易明細；正式 MainWindow 模式在背景讀取及建立資料投影。"""
-
-        if self._closing:
-            return
-        stock_code = self._trade_history_stock_code()
-        if self.async_refresh:
-            self._start_trade_history_worker(stock_code)
-            return
-
-        try:
-            frame = _load_trade_history_frame(self.portfolio_service, stock_code)
-        except Exception as e:
-            logger.error("Failed to load trades history: %s", e)
-            self.trades_table.setEnabled(True)
-            self.trade_filter_status_label.setText(
-                f"交易歷史載入失敗｜{self._trade_history_scope_label(stock_code)}｜{_first_error_line(str(e))}"
-            )
-            self._sync_selected_trade_action()
-            return
-        self._apply_trade_history_frame(frame, stock_code)
+        return _trade_history_panel._load_trades_history(self)
 
     @staticmethod
     def _trade_history_scope_label(stock_code: str) -> str:
-        return f"目前只顯示：{stock_code}" if stock_code else "顯示全部交易歷史"
+        return _trade_history_panel._trade_history_scope_label(stock_code)
 
     def _trade_history_stock_code(self) -> str:
-        if self._trade_history_filter_override is not None:
-            return self._trade_history_filter_override
-        return self.selected_stock_code
+        return _trade_history_panel._trade_history_stock_code(self)
 
     def _apply_trade_history_filter(self) -> None:
-        stock_code = self.trade_filter_input.text().strip().upper()
-        if stock_code and not re.fullmatch(r"[0-9A-Z]+", stock_code):
-            self.trade_filter_status_label.setText("請輸入完整股票代號。")
-            return
-        self._trade_history_filter_override = stock_code
-        self._load_trades_history()
+        return _trade_history_panel._apply_trade_history_filter(self)
 
     @staticmethod
     def _empty_trade_history_frame() -> pd.DataFrame:
-        return pd.DataFrame(columns=_TRADE_HISTORY_COLUMNS)
+        return _trade_history_panel._empty_trade_history_frame()
 
     def _set_empty_trade_history_model(self) -> None:
-        self.trades_model = PandasTableModel(self._empty_trade_history_frame())
-        self.trades_model.setVisibleColumns(
-            [column for column in _TRADE_HISTORY_COLUMNS if column != "_trade_id"]
-        )
-        self.trades_table.setModel(self.trades_model)
-        self._sync_selected_trade_action()
+        return _trade_history_panel._set_empty_trade_history_model(self)
 
     def _start_trade_history_worker(self, stock_code: str) -> None:
-        if self._closing:
-            return
-        self._trade_history_generation += 1
-        generation = self._trade_history_generation
-        previous_worker = self._trade_history_worker
-        self._trade_history_worker = None
-        if previous_worker is not None:
-            if previous_worker not in self._retired_trade_history_workers:
-                self._retired_trade_history_workers.append(previous_worker)
-            try:
-                previous_worker.cancel(cooperative=True, wait=False)
-            except RuntimeError:
-                self._retired_trade_history_workers.remove(previous_worker)
-
-        preserve_previous = (
-            self.trades_model is not None
-            and self._trade_history_applied_filter == stock_code
-        )
-        if not preserve_previous:
-            self._trade_history_applied_filter = None
-            self._set_empty_trade_history_model()
-
-        previous_count = self.trades_model.rowCount() if preserve_previous else 0
-        scope = self._trade_history_scope_label(stock_code)
-        if previous_count:
-            self.trade_filter_status_label.setText(
-                f"交易歷史更新中；暫留前次 {previous_count} 筆｜{scope}"
-            )
-        else:
-            self.trade_filter_status_label.setText(f"交易歷史載入中｜{scope}")
-        self.clear_trade_filter_button.setEnabled(bool(stock_code))
-        self.trades_table.setEnabled(False)
-        self.delete_selected_trade_button.setEnabled(False)
-
-        worker = TaskWorker(
-            _load_trade_history_frame,
-            self.portfolio_service,
-            stock_code,
-        )
-        self._trade_history_worker = worker
-        self._trade_history_worker_context[worker] = (generation, stock_code)
-        worker.finished.connect(self._on_trade_history_worker_finished)
-        worker.error.connect(self._on_trade_history_worker_error)
-        worker.cancelled.connect(self._on_trade_history_worker_cancelled)
-        worker.native_thread_finished.connect(self._on_trade_history_worker_native_finished)
-        try:
-            worker.start()
-        except Exception as exc:  # noqa: BLE001 - thread startup is a UI boundary
-            self._handle_trade_history_error(
-                generation,
-                stock_code,
-                worker,
-                f"{type(exc).__name__}: {exc}",
-            )
-            self._release_trade_history_worker(worker)
+        return _trade_history_panel._start_trade_history_worker(self, stock_code)
 
     def _trade_history_request_is_current(
         self,
@@ -6149,69 +3721,21 @@ class PortfolioView(QWidget):
         stock_code: str,
         worker: TaskWorker,
     ) -> bool:
-        return (
-            not self._closing
-            and generation == self._trade_history_generation
-            and stock_code == self._trade_history_stock_code()
-            and worker is self._trade_history_worker
-        )
+        return _trade_history_panel._trade_history_request_is_current(self, generation, stock_code, worker)
 
     def _trade_history_worker_signal_context(
         self,
     ) -> tuple[TaskWorker, int, str] | None:
-        worker = self.sender()
-        if not isinstance(worker, TaskWorker):
-            return None
-        context = self._trade_history_worker_context.get(worker)
-        if context is None:
-            return None
-        generation, stock_code = context
-        return worker, generation, stock_code
+        return _trade_history_panel._trade_history_worker_signal_context(self)
 
     def _on_trade_history_worker_finished(self, frame: object) -> None:
-        context = self._trade_history_worker_signal_context()
-        if context is None:
-            return
-        worker, generation, stock_code = context
-        if not self._trade_history_request_is_current(generation, stock_code, worker):
-            return
-        if not isinstance(frame, pd.DataFrame):
-            self._handle_trade_history_error(
-                generation,
-                stock_code,
-                worker,
-                "交易歷史 worker 未回傳 DataFrame",
-            )
-            return
-        try:
-            self._apply_trade_history_frame(frame, stock_code)
-        except Exception as exc:  # noqa: BLE001 - rendering remains a UI boundary
-            self._handle_trade_history_error(
-                generation,
-                stock_code,
-                worker,
-                f"{type(exc).__name__}: {exc}",
-            )
+        return _trade_history_panel._on_trade_history_worker_finished(self, frame)
 
     def _on_trade_history_worker_error(self, message: str) -> None:
-        context = self._trade_history_worker_signal_context()
-        if context is None:
-            return
-        worker, generation, stock_code = context
-        self._handle_trade_history_error(generation, stock_code, worker, message)
+        return _trade_history_panel._on_trade_history_worker_error(self, message)
 
     def _on_trade_history_worker_cancelled(self) -> None:
-        context = self._trade_history_worker_signal_context()
-        if context is None:
-            return
-        worker, generation, stock_code = context
-        if not self._trade_history_request_is_current(generation, stock_code, worker):
-            return
-        self.trades_table.setEnabled(True)
-        self.trade_filter_status_label.setText(
-            f"交易歷史讀取已取消｜{self._trade_history_scope_label(stock_code)}"
-        )
-        self._sync_selected_trade_action()
+        return _trade_history_panel._on_trade_history_worker_cancelled(self)
 
     def _handle_trade_history_error(
         self,
@@ -6220,177 +3744,43 @@ class PortfolioView(QWidget):
         worker: TaskWorker,
         message: str,
     ) -> None:
-        if not self._trade_history_request_is_current(generation, stock_code, worker):
-            return
-        error_line = _first_error_line(message)
-        logger.error("Failed to load trades history: %s", error_line)
-        self.trades_table.setEnabled(True)
-        previous_count = (
-            self.trades_model.rowCount()
-            if self._trade_history_applied_filter == stock_code and self.trades_model is not None
-            else 0
-        )
-        if previous_count:
-            self.trade_filter_status_label.setText(
-                f"交易歷史更新失敗；暫留前次 {previous_count} 筆｜"
-                f"{self._trade_history_scope_label(stock_code)}｜{error_line}"
-            )
-        else:
-            self.trade_filter_status_label.setText(
-                f"交易歷史載入失敗；尚無結果｜"
-                f"{self._trade_history_scope_label(stock_code)}｜{error_line}"
-            )
-        self.clear_trade_filter_button.setEnabled(bool(stock_code))
-        self._sync_selected_trade_action()
+        return _trade_history_panel._handle_trade_history_error(self, generation, stock_code, worker, message)
 
     def _apply_trade_history_frame(self, frame: pd.DataFrame, stock_code: str) -> None:
-        self.selected_trade_id = ""
-        self.trades_model = PandasTableModel(frame)
-        self.trades_model.setVisibleColumns(
-            [column for column in frame.columns if column != "_trade_id"]
-        )
-        self.trades_table.setModel(self.trades_model)
-        self.trades_table.resizeColumnsToContents()
-        clamp_table_column_widths(self.trades_table)
-        self.trades_table.setEnabled(True)
-        selection_model = self.trades_table.selectionModel()
-        if selection_model is not None:
-            selection_model.selectionChanged.connect(self._sync_selected_trade_action)
-        self._trade_history_applied_filter = stock_code
-        count = len(frame)
-        self.trade_filter_status_label.setText(
-            f"{self._trade_history_scope_label(stock_code)}｜{count} 筆"
-        )
-        self.clear_trade_filter_button.setEnabled(bool(stock_code))
-        self._sync_selected_trade_action()
+        return _trade_history_panel._apply_trade_history_frame(self, frame, stock_code)
 
     def _release_trade_history_worker(self, worker: TaskWorker) -> None:
-        if self._trade_history_worker is worker:
-            self._trade_history_worker = None
-        self._trade_history_worker_context.pop(worker, None)
-        if worker in self._retired_trade_history_workers:
-            self._retired_trade_history_workers.remove(worker)
-        worker.deleteLater()
+        return _trade_history_panel._release_trade_history_worker(self, worker)
 
     def _on_trade_history_worker_native_finished(self) -> None:
-        context = self._trade_history_worker_signal_context()
-        if context is not None:
-            worker, _, _ = context
-            self._release_trade_history_worker(worker)
+        return _trade_history_panel._on_trade_history_worker_native_finished(self)
 
     def _cancel_trade_history_requests(self) -> None:
-        self._trade_history_generation += 1
-        worker = self._trade_history_worker
-        self._trade_history_worker = None
-        if worker is None:
-            return
-        if worker not in self._retired_trade_history_workers:
-            self._retired_trade_history_workers.append(worker)
-        try:
-            worker.cancel(cooperative=True, wait=False)
-        except RuntimeError:
-            self._retired_trade_history_workers.remove(worker)
+        return _trade_history_panel._cancel_trade_history_requests(self)
 
     def _selected_trade_record(self) -> Optional[Dict[str, Any]]:
-        """取得目前表格中選取的原始交易，避免將衍生持倉列當作可刪除紀錄。"""
-        if not self.trades_model:
-            return None
-        selection_model = self.trades_table.selectionModel()
-        if selection_model is None:
-            return None
-        selected_rows = selection_model.selectedRows()
-        if not selected_rows:
-            return None
-
-        row = selected_rows[0].row()
-        df = self.trades_model.getDataFrame()
-        if row < 0 or row >= len(df) or "_trade_id" not in df.columns:
-            return None
-
-        trade_id = str(df.iloc[row]["_trade_id"] or "").strip()
-        if not trade_id:
-            return None
-        return {
-            "trade_id": trade_id,
-            "stock_code": str(df.iloc[row].get("證券代號", "")).strip(),
-            "stock_name": str(df.iloc[row].get("證券名稱", "")).strip(),
-            "side": str(df.iloc[row].get("買賣", "")).strip(),
-            "quantity": df.iloc[row].get("交易股數", ""),
-            "price": df.iloc[row].get("單價", ""),
-        }
+        return _trade_history_panel._selected_trade_record(self)
 
     def _sync_selected_trade_action(self, *_args) -> None:
-        """同步單筆刪除按鈕，未選取交易時永遠不可按。"""
-        record = self._selected_trade_record()
-        self.selected_trade_id = str(record["trade_id"]) if record is not None else ""
-        self.delete_selected_trade_button.setEnabled(record is not None)
-        if record is None:
-            self.trade_selection_hint_label.setText("選取一筆交易後，可安全刪除該筆紀錄。")
-            return
-        self.trade_selection_hint_label.setText(
-            f"已選取：{record['stock_code']} {record['stock_name']}｜刪除後會重算持倉。"
-        )
+        return _trade_history_panel._sync_selected_trade_action(self, *_args)
 
     def _delete_selected_trade(self) -> None:
-        """以可見按鈕刪除單筆選取交易；實際寫入仍交由 service 驗證。"""
-        record = self._selected_trade_record()
-        if record is None:
-            QMessageBox.information(self, "請先選取交易", "請先在交易歷史選取一筆交易紀錄。")
-            return
-        self._confirm_and_delete_trade(record)
+        return _trade_history_panel._delete_selected_trade(self)
 
     def _clear_trade_history_filter(self):
-        if self._v2_workspace_mounted:
-            self._trade_history_filter_override = ""
-            self.trade_filter_input.clear()
-            self._load_trades_history()
-            return
-        self.selected_stock_code = ""
-        self._load_trades_history()
-        self._load_journal_entries()
+        return _trade_history_panel._clear_trade_history_filter(self)
 
     def _load_journal_entries(self):
-        """加載交易日記列表"""
-        stock_code = self.selected_stock_code
-        if self.async_refresh:
-            if self._visible_secondary_tab != "journal":
-                return
-            self._set_journal_message("正在背景讀取覆盤日記…")
-            service = self.journal_service
-            self._queue_section_read(
-                "journal", lambda: service.list_journal_entries(stock_code=stock_code),
-                self._render_journal_entries, self._journal_read_failed,
-            )
-            return
-        try:
-            self._render_journal_entries(self.journal_service.list_journal_entries(stock_code=stock_code))
-        except Exception as e:
-            self._journal_read_failed(str(e))
+        return _trade_history_panel._load_journal_entries(self)
 
     def _set_journal_message(self, message: str) -> None:
-        self.journal_list.clear()
-        item = QListWidgetItem(message)
-        item.setFlags(Qt.NoItemFlags)
-        self.journal_list.addItem(item)
+        return _trade_history_panel._set_journal_message(self, message)
 
     def _journal_read_failed(self, message: str) -> None:
-        logger.error("Failed to load journal entries: %s", message)
-        self._set_journal_message("覆盤日記讀取失敗；目前無法判定是否已有筆記。請重新整理或檢查診斷。")
+        return _trade_history_panel._journal_read_failed(self, message)
 
     def _render_journal_entries(self, entries) -> None:
-        if not entries:
-            self._set_journal_message("目前無相關的覆盤日記筆記。您可點擊下方「新增日記」開始記錄您的交易心法！")
-            return
-        self.journal_list.clear()
-        for entry in entries:
-            time_str = datetime.fromisoformat(entry.created_at).strftime("%Y-%m-%d %H:%M")
-            display_text = f"【{entry.title}】 - {time_str}\n"
-            if entry.stock_code:
-                display_text += f"關聯股票：{entry.stock_code}\n"
-            display_text += f"{entry.body}\n" + "-" * 40
-            item = QListWidgetItem(display_text)
-            item.setData(Qt.UserRole, entry.journal_id)
-            self.journal_list.addItem(item)
+        return _trade_history_panel._render_journal_entries(self, entries)
 
     def _on_position_selected(self, index):
         """當使用者選中某個持倉部位時，連動右側明細"""
@@ -7564,306 +4954,7 @@ class PortfolioView(QWidget):
         self.timelineResearchRequested.emit(code)
 
     def capture_origin_state(self) -> dict[str, Any]:
-        """擷取目前持倉工作區與選列精確身份，供跨頁返回嚴格還原。"""
-        account_kind = (
-            str(self.portfolio_account_selector.currentData() or "manual")
-            if hasattr(self, "portfolio_account_selector")
-            else "manual"
-        )
-        if getattr(self, "_v2_section_enabled", False) and getattr(self, "_current_v2_section", None):
-            section = str(self._current_v2_section)
-        else:
-            section = "paper" if account_kind == "paper" else "positions"
-
-        current_tab_widget = (
-            self.portfolio_detail_tabs.currentWidget()
-            if hasattr(self, "portfolio_detail_tabs")
-            else None
-        )
-        right_tab_key = ""
-        if current_tab_widget is getattr(self, "_audit_tab_widget", None):
-            right_tab_key = "audit"
-        else:
-            for key, widget in getattr(self, "_portfolio_detail_tab_widgets", {}).items():
-                if widget is current_tab_widget:
-                    right_tab_key = key
-                    break
-
-        stress_tab_index = (
-            int(self.stress_workspace_tabs.currentIndex())
-            if hasattr(self, "stress_workspace_tabs")
-            else 0
-        )
-
-        position_id: str | None = None
-        stock_code = ""
-        has_selection = False
-        holding_id = ""
-        revision_number: int | None = None
-        paper_snapshot_date = ""
-        paper_snapshot_id = ""
-
-        if account_kind == "manual":
-            position = self._selected_position_for_current_row()
-            if position is not None:
-                has_selection = True
-                pid = str(getattr(position, "position_id", "") or "").strip()
-                position_id = pid or None
-                stock_code = str(getattr(position, "stock_code", "") or "").strip()
-            else:
-                stock_code = str(getattr(self, "selected_stock_code", "") or "").strip()
-        elif account_kind == "user_declared":
-            row = self._selected_user_declared_row()
-            if row is not None:
-                has_selection = True
-                holding_id = str(
-                    getattr(row, "holding_id", "")
-                    or getattr(getattr(row, "record", None), "holding_id", "")
-                    or ""
-                ).strip()
-                position_id = holding_id or None
-                revision_number = getattr(getattr(row, "record", None), "revision_number", None)
-                stock_code = str(getattr(row, "stock_code", "") or "").strip()
-        elif account_kind == "paper":
-            paper_sel = self._selected_paper_snapshot_row()
-            if paper_sel is not None:
-                has_selection = True
-                stock_code, paper_snapshot_date = paper_sel
-                readiness = getattr(self, "_paper_readiness", None)
-                paper_snapshot_id = str(getattr(readiness, "latest_snapshot_id", "") or "").strip()
-
-        ud_widget = getattr(self, "user_declared_research_widget", None)
-        scroll = {
-            "page": (
-                int(self.portfolio_advanced_scroll.verticalScrollBar().value())
-                if hasattr(self, "portfolio_advanced_scroll")
-                else 0
-            ),
-            "positions_table": (
-                int(self.positions_table.verticalScrollBar().value())
-                if hasattr(self, "positions_table")
-                else 0
-            ),
-            "paper_snapshot_table": (
-                int(self.paper_snapshot_table.verticalScrollBar().value())
-                if hasattr(self, "paper_snapshot_table")
-                else 0
-            ),
-            "paper_scroll": (
-                int(self.paper_scroll_area.verticalScrollBar().value())
-                if hasattr(self, "paper_scroll_area")
-                else 0
-            ),
-            "user_declared_scroll": (
-                int(self.user_declared_research_scroll_area.verticalScrollBar().value())
-                if hasattr(self, "user_declared_research_scroll_area")
-                else 0
-            ),
-            "user_declared_table": (
-                int(ud_widget.holdings_table.verticalScrollBar().value())
-                if ud_widget is not None and hasattr(ud_widget, "holdings_table")
-                else 0
-            ),
-        }
-
-        return {
-            "section": section,
-            "subtab": {
-                "right_widget": right_tab_key,
-                "stress_workspace_tabs": stress_tab_index,
-            },
-            "account_kind": account_kind,
-            "position_id": position_id,
-            "stock_code": stock_code,
-            "has_selection": has_selection,
-            "holding_id": holding_id,
-            "revision_number": revision_number,
-            "paper_snapshot_date": paper_snapshot_date,
-            "paper_snapshot_id": paper_snapshot_id,
-            "narrow_holding_detail": bool(getattr(self, "_show_narrow_holding_detail", False)),
-            "scroll": scroll,
-        }
+        return _origin_state_codec.capture_origin_state(self)
 
     def restore_origin_state(self, state: dict[str, Any]) -> bool:
-        """嚴格核對原持倉身份與子分頁狀態；若原部位已異動或移除則 fail closed 回傳 False。"""
-        if not isinstance(state, Mapping):
-            return False
-        account_kind = str(state.get("account_kind") or "").strip()
-        if account_kind not in {"manual", "user_declared", "paper"}:
-            return False
-        section = str(state.get("section") or "").strip()
-        if not section:
-            section = "paper" if account_kind == "paper" else "positions"
-        subtab = state.get("subtab") if isinstance(state.get("subtab"), Mapping) else {}
-        right_tab_key = str(subtab.get("right_widget") or "").strip()
-        stress_tab_idx = subtab.get("stress_workspace_tabs")
-        stock_code = str(state.get("stock_code") or "").strip()
-        position_id = state.get("position_id")
-        expected_pid = str(position_id).strip() if position_id is not None else ""
-        has_selection = bool(state.get("has_selection"))
-
-        target_row: int | None = None
-        if account_kind == "manual":
-            if has_selection:
-                if not stock_code or not self.positions_model:
-                    return False
-                df = self.positions_model.getDataFrame()
-                if "證券代號" not in df.columns:
-                    return False
-                matches: list[int] = []
-                for row_idx in range(len(df)):
-                    if self.positions_table.isRowHidden(row_idx):
-                        continue
-                    row_code = str(df.iloc[row_idx].get("證券代號", "") or "").strip()
-                    if row_code != stock_code:
-                        continue
-                    pos = self._position_for_table_row(df, row_idx)
-                    if expected_pid:
-                        pos_pid = str(getattr(pos, "position_id", "") or "").strip()
-                        if pos is not None and pos_pid == expected_pid:
-                            matches.append(row_idx)
-                    else:
-                        matches.append(row_idx)
-                if len(matches) != 1:
-                    return False
-                target_row = matches[0]
-        elif account_kind == "user_declared":
-            ud_widget = getattr(self, "user_declared_research_widget", None)
-            if ud_widget is None:
-                return False
-            if has_selection:
-                expected_hid = str(state.get("holding_id") or expected_pid).strip()
-                expected_rev = state.get("revision_number")
-                model = ud_widget.table_model
-                matches = []
-                for row_idx in range(model.rowCount()):
-                    row = model.row_at(row_idx)
-                    if row is None or row.stock_code != stock_code:
-                        continue
-                    row_hid = str(
-                        getattr(row, "holding_id", "")
-                        or getattr(getattr(row, "record", None), "holding_id", "")
-                        or ""
-                    ).strip()
-                    if expected_hid and row_hid != expected_hid:
-                        continue
-                    if expected_rev is not None and row.record.revision_number != expected_rev:
-                        continue
-                    matches.append(row_idx)
-                if len(matches) != 1:
-                    return False
-                target_row = matches[0]
-        elif account_kind == "paper":
-            if has_selection:
-                model = self.paper_snapshot_table.model()
-                if model is None or not hasattr(model, "getDataFrame") or not stock_code:
-                    return False
-                expected_snap_id = str(state.get("paper_snapshot_id") or "").strip()
-                current_snap_id = str(
-                    getattr(getattr(self, "_paper_readiness", None), "latest_snapshot_id", "") or ""
-                ).strip()
-                if expected_snap_id and current_snap_id != expected_snap_id:
-                    return False
-                expected_snap_date = str(state.get("paper_snapshot_date") or "").strip()
-                df = model.getDataFrame()
-                if "證券代號" not in df.columns:
-                    return False
-                matches = []
-                for row_idx in range(len(df)):
-                    row_code = str(df.iloc[row_idx].get("證券代號", "") or "").strip()
-                    if row_code != stock_code:
-                        continue
-                    if expected_snap_date:
-                        row_date = str(df.iloc[row_idx].get("日期", "") or "").strip()
-                        if row_date != expected_snap_date:
-                            continue
-                    matches.append(row_idx)
-                if len(matches) != 1:
-                    return False
-                target_row = matches[0]
-
-        if not self.isVisible():
-            self._preserve_state_on_next_show = True
-
-        if getattr(self, "_v2_section_enabled", False) and section in self._V2_SECTION_TAB_KEYS:
-            preferred = right_tab_key if right_tab_key else None
-            if not self._activate_v2_section(
-                section,
-                account=account_kind,
-                preferred_tab=preferred,
-                defer_sync=True,
-            ):
-                return False
-        else:
-            account_index = self.portfolio_account_selector.findData(account_kind)
-            if account_index >= 0 and self.portfolio_account_selector.currentIndex() != account_index:
-                self.portfolio_account_selector.setCurrentIndex(account_index)
-            if right_tab_key:
-                self._set_portfolio_detail_tab(right_tab_key)
-
-        if (
-            isinstance(stress_tab_idx, int)
-            and hasattr(self, "stress_workspace_tabs")
-            and 0 <= stress_tab_idx < self.stress_workspace_tabs.count()
-        ):
-            self.stress_workspace_tabs.setCurrentIndex(stress_tab_idx)
-
-        if account_kind == "manual":
-            if has_selection and target_row is not None and self.positions_model is not None:
-                self.positions_table.selectRow(target_row)
-                self._on_position_selected(self.positions_model.index(target_row, 0))
-                self._show_narrow_holding_detail = bool(state.get("narrow_holding_detail", False))
-                self._sync_holding_detail_visibility()
-            else:
-                selection = self.positions_table.selectionModel()
-                if selection is not None:
-                    selection.clearSelection()
-                self.selected_stock_code = ""
-                if hasattr(self, "btn_stock_research"):
-                    self.btn_stock_research.setEnabled(False)
-                self._show_narrow_holding_detail = False
-                self._render_selected_position_presentation()
-        elif account_kind == "user_declared":
-            ud_widget = self.user_declared_research_widget
-            if has_selection and target_row is not None:
-                ud_widget.holdings_table.selectRow(target_row)
-                ud_widget._on_row_selected(ud_widget.table_model.index(target_row, 0))
-            else:
-                ud_widget.holdings_table.clearSelection()
-                ud_widget._clear_selection_state()
-            self._sync_user_declared_research_actions()
-        elif account_kind == "paper":
-            if has_selection and target_row is not None:
-                model = self.paper_snapshot_table.model()
-                self.paper_snapshot_table.selectRow(target_row)
-                if model is not None:
-                    self.paper_snapshot_table.setCurrentIndex(model.index(target_row, 0))
-            else:
-                self.paper_snapshot_table.clearSelection()
-            self._sync_paper_research_actions()
-
-        scroll = state.get("scroll") if isinstance(state.get("scroll"), Mapping) else {}
-
-        def _apply_scroll() -> None:
-            if getattr(self, "_closing", False):
-                return
-            ud_w = getattr(self, "user_declared_research_widget", None)
-            targets = (
-                ("page", getattr(self, "portfolio_advanced_scroll", None)),
-                ("positions_table", getattr(self, "positions_table", None)),
-                ("paper_snapshot_table", getattr(self, "paper_snapshot_table", None)),
-                ("paper_scroll", getattr(self, "paper_scroll_area", None)),
-                ("user_declared_scroll", getattr(self, "user_declared_research_scroll_area", None)),
-                (
-                    "user_declared_table",
-                    getattr(ud_w, "holdings_table", None) if ud_w is not None else None,
-                ),
-            )
-            for key, widget in targets:
-                val = scroll.get(key)
-                if isinstance(val, int) and widget is not None and hasattr(widget, "verticalScrollBar"):
-                    widget.verticalScrollBar().setValue(val)
-
-        _apply_scroll()
-        QTimer.singleShot(0, self, _apply_scroll)
-        return True
+        return _origin_state_codec.restore_origin_state(self, state)

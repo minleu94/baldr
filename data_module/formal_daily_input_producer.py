@@ -66,111 +66,38 @@ from development_module.prospective_rule_only_decision import (
 )
 
 
-TAIPEI = ZoneInfo("Asia/Taipei")
-RULE_SESSION_OPEN = time(9, 0)
-RULE_SESSION_CLOSE = time(13, 30)
-PIT_PREOPEN_CUTOFF = time(8, 30)
-PIT_SOURCE_MAX_BYTES = 8 * 1024 * 1024
-PIT_SOURCE_TIMEOUT_SECONDS = 30.0
-PIT_CANDIDATE_ARCHIVE_SCHEMA_VERSION = "formal-input-pit-candidate-archive.v1"
-DAILY_FORMAL_INPUT_PRODUCER_SCHEMA_VERSION = (
-    "formal-input-daily-producer-receipt.v1"
+from data_module.formal_daily_input.constants_and_types import (
+    TAIPEI,
+    RULE_SESSION_OPEN,
+    RULE_SESSION_CLOSE,
+    PIT_PREOPEN_CUTOFF,
+    PIT_SOURCE_MAX_BYTES,
+    PIT_SOURCE_TIMEOUT_SECONDS,
+    PIT_CANDIDATE_ARCHIVE_SCHEMA_VERSION,
+    DAILY_FORMAL_INPUT_PRODUCER_SCHEMA_VERSION,
+    DAILY_FORMAL_INPUT_PRODUCER_VERSION,
+    DAILY_FORMAL_INPUT_SOURCE_RECEIPT_SCHEMA_VERSION,
+    DAILY_FORMAL_INPUT_PUBLICATION_CONTEXT_SCHEMA_VERSION,
+    FORMAL_PAPER_SOURCE_CUSTODY_SCHEMA_VERSION,
+    PAPER_EXECUTION_EVENT_CAPTURE_SCHEMA_VERSION,
+    PAPER_EXECUTION_EVENT_CAPTURE_PARSER_VERSION,
+    TWSE_MIS_STOCK_INFO_ENDPOINT,
+    PAPER_EXECUTION_SOURCE_TIME_SEMANTICS,
+    PAPER_EXECUTION_CAPTURE_WINDOW_MAX_SECONDS,
+    PAPER_EVENT_CAPTURE_CUSTODY_SCHEMA_VERSION,
+    PAPER_RECEIPT_FORMAL_ELIGIBILITY_SCHEMA_VERSION,
+    PAPER_EXECUTION_EVENT_CAPTURE_MAX_BYTES,
+    RULE_HMAC_KEY_ENV,
+    RULE_STORE_ID_ENV,
+    FORMAL_LEDGER_ENV,
+    FORMAL_RULE_ENV,
+    FORMAL_SECTOR_ENV,
+    PAPER_SNAPSHOT_ENV,
+    PAPER_FILL_ENV,
+    FormalDailyInputProducerError,
+    DailyFormalInputPaths,
+    OfficialSourceResponse,
 )
-DAILY_FORMAL_INPUT_PRODUCER_VERSION = "bounded-source-handoff.v2"
-DAILY_FORMAL_INPUT_SOURCE_RECEIPT_SCHEMA_VERSION = (
-    "formal-input-daily-source-receipt.v1"
-)
-DAILY_FORMAL_INPUT_PUBLICATION_CONTEXT_SCHEMA_VERSION = (
-    "formal-input-daily-publication-context.v1"
-)
-FORMAL_PAPER_SOURCE_CUSTODY_SCHEMA_VERSION = (
-    "formal-paper-source-custody.v1"
-)
-PAPER_EXECUTION_EVENT_CAPTURE_SCHEMA_VERSION = (
-    "paper-execution-event-capture.v2"
-)
-PAPER_EXECUTION_EVENT_CAPTURE_PARSER_VERSION = "twse-mis-stock-info.v1"
-TWSE_MIS_STOCK_INFO_ENDPOINT = (
-    "https://mis.twse.com.tw/stock/api/getStockInfo.jsp"
-)
-PAPER_EXECUTION_SOURCE_TIME_SEMANTICS = (
-    "official_open_price_captured_at_session_open;"
-    "raw_tlong_is_quote_observation_time"
-)
-PAPER_EXECUTION_CAPTURE_WINDOW_MAX_SECONDS = 300
-PAPER_EVENT_CAPTURE_CUSTODY_SCHEMA_VERSION = "paper-event-capture-custody.v1"
-PAPER_RECEIPT_FORMAL_ELIGIBILITY_SCHEMA_VERSION = (
-    "paper-receipt-formal-eligibility.v2"
-)
-PAPER_EXECUTION_EVENT_CAPTURE_MAX_BYTES = 4 * 1024 * 1024
-RULE_HMAC_KEY_ENV = "RULE_CHAMPION_CONTROLLED_STORE_HMAC_KEY"
-RULE_STORE_ID_ENV = "RULE_CHAMPION_CONTROLLED_STORE_ID"
-FORMAL_LEDGER_ENV = "BALDR_ML_FORMAL_PORTFOLIO_LEDGER_PATH"
-FORMAL_RULE_ENV = "BALDR_ML_FORMAL_RULE_CHAMPION_HISTORY_PATH"
-FORMAL_SECTOR_ENV = "BALDR_ML_PIT_SECTOR_MEMBERSHIP_PATH"
-PAPER_SNAPSHOT_ENV = "BALDR_ML_PAPER_PORTFOLIO_SNAPSHOT_DB_PATH"
-PAPER_FILL_ENV = "BALDR_ML_PAPER_TRADE_LEDGER_DB_PATH"
-
-
-class FormalDailyInputProducerError(ValueError):
-    """日常三項 input handoff 的 fail-closed 錯誤。"""
-
-
-@dataclass(frozen=True)
-class DailyFormalInputPaths:
-    """由呼叫端明確指定的來源與輸出路徑。"""
-
-    output_root: Path
-    development_output_root: Path
-    market_db: Path
-    clock_manifest: Path | None = None
-    # Daily Rule source clock and cumulative Paper portfolio clock are
-    # intentionally separate.  The former versions the current decision
-    # universe; the latter keeps the already accumulated state interval alive
-    # across natural days and must not reset at every Rule capture.
-    portfolio_clock_manifest: Path | None = None
-    universe_symbols: Path | None = None
-    owner_acceptance: Path | None = None
-    formal_ledger_path: Path | None = None
-    formal_rule_history_path: Path | None = None
-    formal_sector_path: Path | None = None
-    paper_snapshot_db_path: Path | None = None
-    paper_trade_ledger_db_path: Path | None = None
-    # A same-run Paper ledger candidate is only a Formal-ready input after the
-    # actual Paper execution receipt has been read back.  The caller supplies
-    # the exact immutable receipt root; this module never falls back to D or
-    # chooses a latest receipt by timestamp.
-    paper_execution_receipt_root: Path | None = None
-    publication_root: Path | None = None
-    # PIT 的獨立 denominator 不沿用 Rule universe；缺少時 handoff 只能
-    # 保存 custody candidate，不能把 current source union 當正式歷史範圍。
-    pit_expected_universe_path: Path | None = None
-    # 歷史 coverage 起點必須由呼叫端明確給出；不可從目前 archive 的
-    # 最早日期倒推，否則缺日會被遮蔽成看似完整的 Formal history。
-    pit_history_coverage_start: date | None = None
-    # 日常 Formal wrapper 可要求 PIT 只重驗 08:30 前已保存的 archive；
-    # 設定後不會在盤後重新抓取同一自然日的官方 source。
-    pit_preopen_archive_root: Path | None = None
-    # 排程可把已驗證的官方日曆／臨時休市 cache 傳入同一個 consumer；
-    # cache 只讀，缺失或過期仍由 OfficialTradingCalendar 回報 unknown。
-    official_calendar_cache_path: Path | None = None
-    official_temporary_closure_path: Path | None = None
-    # The common identity is written only after all three exact formal
-    # consumers have passed.  Receipt paths are supplied by the producer
-    # boundary; this module never searches a publication directory for a
-    # convenient ``receipt.json``.
-    common_identity_manifest_path: Path | None = None
-    formal_source_receipt_paths: Mapping[str, Path] | None = None
-    daily_rule_lineage: Mapping[str, object] | None = None
-
-
-@dataclass(frozen=True)
-class OfficialSourceResponse:
-    """一個 bounded 官方 response 的 bytes 與 completion metadata。"""
-
-    body: bytes
-    metadata: Mapping[str, object]
-
 
 def _build_official_calendar(paths: DailyFormalInputPaths) -> OfficialTradingCalendar:
     """建立帶 cache 設定的 calendar，並保留舊測試替身的建構契約。"""
@@ -2559,693 +2486,43 @@ def _load_preopen_pit_candidate(
     }
 
 
-def _archive_pit_candidate(
-    *,
-    publication_root: Path,
-    pit_result: Mapping[str, object],
-    archive_cutoff: datetime | None = None,
-) -> dict[str, object]:
-    """保存已由 machine consumer 驗證的 PIT candidate 完整 byte custody。
-
-    machine operational publisher 仍只接受 TEMP，避免把候選誤當正式來源。
-    這裡另外把 publication、receipt、operational 及 publication 參照的兩份
-    official raw bytes 以 create-only 方式保存到 durable publication root；
-    archive readback 會直接在 archive 內重驗 raw 與 rows，因此不依賴已結束
-    的 TEMP process。這個 archive 仍永遠是 candidate-only，不提升 Formal credit。
-    """
-
-    cutoff = (
-        _aware_datetime(archive_cutoff, "archive_cutoff")
-        if archive_cutoff is not None
-        else None
-    )
-    if cutoff is not None and datetime.now(timezone.utc) >= cutoff:
-        raise FormalDailyInputProducerError(
-            "PIT durable archive must start before Taipei 08:30 cutoff"
-        )
-    durable_root = _prepare_publication_root(publication_root)
-    publication_path = _pit_candidate_source_path(
-        pit_result.get("publication_path"),
-        "PIT publication",
-    )
-    receipt_path = _pit_candidate_source_path(
-        pit_result.get("receipt_path"),
-        "PIT receipt",
-    )
-    operational_path = _pit_candidate_source_path(
-        pit_result.get("operational_path"),
-        "PIT operational publication",
-    )
-    expected_publication_hash = _pit_candidate_hash(
-        pit_result.get("publication_file_hash"),
-        "publication_file_hash",
-    )
-    expected_receipt_hash = _pit_candidate_hash(
-        pit_result.get("receipt_file_hash"),
-        "receipt_file_hash",
-    )
-    expected_operational_hash = _pit_candidate_hash(
-        pit_result.get("operational_file_hash"),
-        "operational_file_hash",
-    )
-    publication_bytes = _pit_candidate_read_bytes(
-        publication_path,
-        "PIT publication",
-        expected_publication_hash,
-    )
-    receipt_bytes = _pit_candidate_read_bytes(
-        receipt_path,
-        "PIT receipt",
-        expected_receipt_hash,
-    )
-    operational_bytes = _pit_candidate_read_bytes(
-        operational_path,
-        "PIT operational publication",
-        expected_operational_hash,
-    )
-    publication_payload = _pit_candidate_json_bytes(
-        publication_bytes,
-        "PIT publication",
-    )
-    publication_content_hash = _pit_candidate_hash(
-        publication_payload.get("content_sha256"),
-        "publication.content_sha256",
-    )
-    publication_body = dict(publication_payload)
-    publication_body.pop("content_sha256", None)
-    if _payload_hash(publication_body) != publication_content_hash:
-        raise FormalDailyInputProducerError(
-            "PIT publication content hash changed before durable archive"
-        )
-    if publication_content_hash != _pit_candidate_hash(
-        pit_result.get("publication_content_hash"),
-        "publication_content_hash",
-    ):
-        raise FormalDailyInputProducerError(
-            "PIT publication content hash does not match producer result"
-        )
-
-    effective_from = publication_payload.get("effective_from")
-    if not isinstance(effective_from, str) or not effective_from:
-        raise FormalDailyInputProducerError(
-            "PIT publication effective_from is missing for archive"
-        )
-    captured_at = _aware_datetime(
-        publication_payload.get("captured_at"),
-        "PIT publication captured_at",
-    )
-    if effective_from != captured_at.astimezone(TAIPEI).date().isoformat():
-        raise FormalDailyInputProducerError(
-            "PIT publication effective_from does not match Taipei capture date"
-        )
-
-    # Keep the Windows path bounded; the manifest still records and verifies
-    # the complete hashes, so a truncated directory key cannot silently merge
-    # two different byte sets.
-    archive_key = (
-        publication_content_hash[7:23]
-        + "-"
-        + expected_receipt_hash[7:23]
-    )
-    archive_dir = durable_root / "pit_candidate_archive" / effective_from / archive_key
-    file_specs: list[tuple[str, Path, str, str, bytes]] = [
-        (
-            "publication",
-            publication_path,
-            "pit-sector-membership-machine.json",
-            expected_publication_hash,
-            publication_bytes,
-        ),
-        ("receipt", receipt_path, "receipt.json", expected_receipt_hash, receipt_bytes),
-        (
-            "operational",
-            operational_path,
-            "operational.json",
-            expected_operational_hash,
-            operational_bytes,
-        ),
-    ]
-    raw_inputs = _mapping_sequence(
-        publication_payload.get("raw_inputs"),
-        "PIT publication raw_inputs",
-    )
-    seen_relative_paths = {item[2] for item in file_specs}
-    for item in raw_inputs:
-        relative_value = item.get("path")
-        if not isinstance(relative_value, str) or not relative_value.strip():
-            raise FormalDailyInputProducerError(
-                "PIT publication raw input path is invalid"
-            )
-        relative = Path(relative_value)
-        if relative.is_absolute() or str(relative) in {"", "."}:
-            raise FormalDailyInputProducerError(
-                "PIT publication raw input path must be relative"
-            )
-        source = _pit_candidate_child(publication_path.parent, relative)
-        expected_hash = _pit_candidate_hash(
-            item.get("content_sha256"),
-            "PIT raw input content_sha256",
-        )
-        raw_bytes = _pit_candidate_read_bytes(
-            source,
-            "PIT raw input",
-            expected_hash,
-        )
-        archive_relative = relative.as_posix()
-        if archive_relative in seen_relative_paths:
-            raise FormalDailyInputProducerError(
-                "PIT archive contains duplicate relative file paths"
-            )
-        seen_relative_paths.add(archive_relative)
-        market = item.get("market")
-        role = (
-            "raw:" + market
-            if isinstance(market, str) and market.strip()
-            else "raw"
-        )
-        file_specs.append((role, source, archive_relative, expected_hash, raw_bytes))
-
-    file_entries: list[dict[str, object]] = []
-    for role, source, relative_path, expected_hash, raw_bytes in file_specs:
-        target = _pit_candidate_child(archive_dir, Path(relative_path))
-        archive_hash = _sha256_bytes(raw_bytes)
-        if archive_hash != expected_hash:
-            raise FormalDailyInputProducerError(
-                f"PIT archive source hash is invalid:{role}"
-            )
-        _write_immutable_bytes_or_match(target, raw_bytes, role)
-        observed_archive_hash = _file_hash_or_none(target)
-        if observed_archive_hash != expected_hash:
-            raise FormalDailyInputProducerError(
-                f"PIT archive file hash is unavailable:{role}"
-            )
-        file_entries.append(
-            {
-                "role": role,
-                "relative_path": relative_path,
-                "source_path": str(source.resolve()),
-                "source_file_hash": expected_hash,
-                "archive_file_hash": observed_archive_hash,
-                "byte_count": len(raw_bytes),
-            }
-        )
-
-    manifest_path = archive_dir / "archive_manifest.json"
-    if manifest_path.is_file():
-        readback = _readback_pit_candidate_archive(manifest_path)
-        if readback.get("publication_content_hash") != publication_content_hash:
-            raise FormalDailyInputProducerError(
-                "existing PIT archive manifest content hash does not match candidate"
-            )
-        if cutoff is not None and _aware_datetime(
-            readback.get("archived_at"), "archive.archived_at"
-        ) >= cutoff:
-            raise FormalDailyInputProducerError(
-                "existing PIT durable archive was persisted at or after Taipei 08:30 cutoff"
-            )
-        return {
-            "schema_version": PIT_CANDIDATE_ARCHIVE_SCHEMA_VERSION,
-            "archive_manifest_path": str(manifest_path.resolve()),
-            "archive_manifest_file_hash": _file_hash_or_none(manifest_path),
-            "archive_root": str(archive_dir.resolve()),
-            "archive_readback_verified": True,
-            "archive_id": readback.get("archive_id"),
-            "publication_content_hash": publication_content_hash,
-            "row_count": readback.get("row_count"),
-            "candidate_only": True,
-            "formal_consumer_compatible": False,
-        }
-
-    archived_at = datetime.now(timezone.utc)
-    if cutoff is not None and archived_at >= cutoff:
-        raise FormalDailyInputProducerError(
-            "PIT durable archive persistence did not complete before Taipei 08:30 cutoff"
-        )
-    archive_body: dict[str, object] = {
-        "schema_version": PIT_CANDIDATE_ARCHIVE_SCHEMA_VERSION,
-        "status": "archived_candidate",
-        "input": "pit_sector_membership",
-        "archive_id": (
-            "pit-candidate:"
-            + publication_content_hash[7:]
-            + ":"
-            + expected_receipt_hash[7:]
-        ),
-        "archived_at": archived_at.isoformat(),
-        "captured_at": publication_payload.get("captured_at"),
-        "decision_at": pit_result.get("decision_at"),
-        "effective_from": effective_from,
-        "capture_id": publication_payload.get("capture_id"),
-        "publication_content_hash": publication_content_hash,
-        "row_count": publication_payload.get("row_count"),
-        "source_ids": [],
-        "producer": pit_result.get("producer"),
-        "producer_version": pit_result.get("producer_version"),
-        "producer_code_sha256": pit_result.get("producer_code_sha256"),
-        "consumer": pit_result.get("consumer"),
-        "consumer_verified_at_capture": pit_result.get("consumer_verified") is True,
-        "archive_independent_of_temp": True,
-        "candidate_only": True,
-        "formal_consumer_compatible": False,
-        "historical_backfill_claimed": False,
-        "formal_oos_allowed": False,
-        "promotion_eligible": False,
-        "broker_order_allowed": False,
-        "archive_reason": (
-            "exact publication, receipt, operational and official raw bytes were "
-            "copied after machine consumer readback; archive readback revalidates "
-            "official raw custody and rows without TEMP paths"
-        ),
-        "files": file_entries,
-    }
-    # Keep the manifest small and stable: source IDs are already represented by
-    # each raw input entry, while the full source registry stays in the exact
-    # archived publication bytes.
-    archive_body["source_ids"] = sorted(
-        str(item.get("source_id"))
-        for item in raw_inputs
-        if isinstance(item.get("source_id"), str)
-    )
-    manifest = {**archive_body, "manifest_hash": _payload_hash(archive_body)}
-    try:
-        _write_immutable_json(manifest_path, manifest)
-    except FormalDailyInputProducerError:
-        if not manifest_path.is_file():
-            raise
-        readback = _readback_pit_candidate_archive(manifest_path)
-        if readback.get("publication_content_hash") != publication_content_hash:
-            raise
-    readback = _readback_pit_candidate_archive(manifest_path)
-    if cutoff is not None and _aware_datetime(
-        readback.get("archived_at"), "archive.archived_at"
-    ) >= cutoff:
-        raise FormalDailyInputProducerError(
-            "PIT durable archive persistence crossed Taipei 08:30 cutoff"
-        )
-    return {
-        "schema_version": PIT_CANDIDATE_ARCHIVE_SCHEMA_VERSION,
-        "archive_manifest_path": str(manifest_path.resolve()),
-        "archive_manifest_file_hash": _file_hash_or_none(manifest_path),
-        "archive_root": str(archive_dir.resolve()),
-        "archive_readback_verified": readback.get("status")
-        == "durable_candidate_readback_verified",
-        "archive_id": readback.get("archive_id"),
-        "publication_content_hash": publication_content_hash,
-        "row_count": readback.get("row_count"),
-        "candidate_only": True,
-        "formal_consumer_compatible": False,
-    }
+from data_module.formal_daily_input.pit_archive import (
+    _archive_pit_candidate as _archive_pit_candidate_impl,
+    _readback_pit_candidate_archive,
+    _pit_candidate_source_path,
+    _pit_candidate_hash,
+    _pit_candidate_read_bytes,
+    _pit_candidate_json_bytes,
+    _pit_candidate_json_file,
+    _pit_candidate_child,
+    _write_immutable_bytes_or_match,
+    _write_immutable_bytes_atomic,
+)
 
 
-def _readback_pit_candidate_archive(
-    manifest_path: Path,
-    *,
-    now: datetime | None = None,
-) -> dict[str, object]:
-    """從 durable archive 重新驗證 official raw、rows 與三份 envelope。"""
-
-    manifest_file = manifest_path.expanduser().resolve()
-    manifest = _pit_candidate_json_file(manifest_file, "PIT archive manifest")
-    expected_manifest_hash = _pit_candidate_hash(
-        manifest.get("manifest_hash"),
-        "PIT archive manifest_hash",
-    )
-    manifest_body = dict(manifest)
-    manifest_body.pop("manifest_hash", None)
-    if _payload_hash(manifest_body) != expected_manifest_hash:
-        raise FormalDailyInputProducerError("PIT archive manifest hash mismatch")
-    expected_fields = {
-        "schema_version",
-        "status",
-        "input",
-        "archive_id",
-        "archived_at",
-        "captured_at",
-        "decision_at",
-        "effective_from",
-        "capture_id",
-        "publication_content_hash",
-        "row_count",
-        "source_ids",
-        "producer",
-        "producer_version",
-        "producer_code_sha256",
-        "consumer",
-        "consumer_verified_at_capture",
-        "archive_independent_of_temp",
-        "candidate_only",
-        "formal_consumer_compatible",
-        "historical_backfill_claimed",
-        "formal_oos_allowed",
-        "promotion_eligible",
-        "broker_order_allowed",
-        "archive_reason",
-        "files",
-        "manifest_hash",
-    }
-    if set(manifest) != expected_fields:
-        raise FormalDailyInputProducerError("PIT archive manifest fields are invalid")
-    for field_name, expected in (
-        ("schema_version", PIT_CANDIDATE_ARCHIVE_SCHEMA_VERSION),
-        ("status", "archived_candidate"),
-        ("input", "pit_sector_membership"),
-        ("candidate_only", True),
-        ("formal_consumer_compatible", False),
-        ("historical_backfill_claimed", False),
-        ("formal_oos_allowed", False),
-        ("promotion_eligible", False),
-        ("broker_order_allowed", False),
-        ("consumer_verified_at_capture", True),
-        ("archive_independent_of_temp", True),
-    ):
-        if manifest.get(field_name) is not expected if isinstance(expected, bool) else manifest.get(field_name) != expected:
-            raise FormalDailyInputProducerError(
-                f"PIT archive manifest {field_name} is invalid"
-            )
-    archive_root = manifest_file.parent
-    files = _mapping_sequence(manifest.get("files"), "PIT archive files")
-    file_by_role: dict[str, tuple[Path, Mapping[str, object]]] = {}
-    for item in files:
-        role = item.get("role")
-        relative_value = item.get("relative_path")
-        if not isinstance(role, str) or not role.strip():
-            raise FormalDailyInputProducerError("PIT archive file role is invalid")
-        if role in file_by_role:
-            raise FormalDailyInputProducerError("PIT archive file roles are duplicated")
-        if not isinstance(relative_value, str) or not relative_value.strip():
-            raise FormalDailyInputProducerError("PIT archive relative path is invalid")
-        target = _pit_candidate_child(archive_root, Path(relative_value))
-        try:
-            raw = target.read_bytes()
-        except OSError as error:
-            raise FormalDailyInputProducerError(
-                f"PIT archive file is unreadable:{role}"
-            ) from error
-        expected_hash = _pit_candidate_hash(
-            item.get("archive_file_hash"),
-            f"PIT archive {role} archive_file_hash",
-        )
-        source_hash = _pit_candidate_hash(
-            item.get("source_file_hash"),
-            f"PIT archive {role} source_file_hash",
-        )
-        if expected_hash != source_hash or _sha256_bytes(raw) != expected_hash:
-            raise FormalDailyInputProducerError(
-                f"PIT archive file hash mismatch:{role}"
-            )
-        if item.get("byte_count") != len(raw):
-            raise FormalDailyInputProducerError(
-                f"PIT archive file byte count mismatch:{role}"
-            )
-        file_by_role[role] = (target, item)
-    required_roles = {"publication", "receipt", "operational"}
-    if not required_roles.issubset(file_by_role):
-        raise FormalDailyInputProducerError("PIT archive envelope files are incomplete")
-    raw_roles = [role for role in file_by_role if role.startswith("raw:")]
-    if len(raw_roles) != 2:
-        raise FormalDailyInputProducerError("PIT archive official raw files are incomplete")
-
-    publication_path = file_by_role["publication"][0]
-    observed_now = _aware_datetime(
-        now if now is not None else datetime.now(timezone.utc),
-        "PIT archive readback now",
-    )
-    validation = validate_machine_pit_publication(
-        publication_path,
-        now=observed_now,
-    )
-    if validation.publication_content_hash != manifest.get("publication_content_hash"):
-        raise FormalDailyInputProducerError(
-            "PIT archive publication content hash mismatch"
-        )
-    if validation.capture_id != manifest.get("capture_id"):
-        raise FormalDailyInputProducerError("PIT archive capture_id mismatch")
-    if validation.effective_from != manifest.get("effective_from"):
-        raise FormalDailyInputProducerError("PIT archive effective_from mismatch")
-    if validation.row_count != manifest.get("row_count"):
-        raise FormalDailyInputProducerError("PIT archive row_count mismatch")
-    if list(validation.source_ids) != manifest.get("source_ids"):
-        raise FormalDailyInputProducerError("PIT archive source_ids mismatch")
-
-    receipt_path = file_by_role["receipt"][0]
-    receipt = _pit_candidate_json_file(receipt_path, "PIT archive receipt")
-    receipt_content_hash = _pit_candidate_hash(
-        receipt.get("content_sha256"),
-        "PIT archive receipt content_sha256",
-    )
-    receipt_body = dict(receipt)
-    receipt_body.pop("content_sha256", None)
-    if _payload_hash(receipt_body) != receipt_content_hash:
-        raise FormalDailyInputProducerError("PIT archive receipt content hash mismatch")
-    for key, expected_value in (
-        ("publication_file_hash", validation.publication_file_hash),
-        ("publication_content_hash", validation.publication_content_hash),
-        ("capture_id", validation.capture_id),
-        ("captured_at", validation.captured_at),
-        ("effective_from", validation.effective_from),
-        ("row_count", validation.row_count),
-        ("source_ids", list(validation.source_ids)),
-    ):
-        if receipt.get(key) != expected_value:
-            raise FormalDailyInputProducerError(
-                f"PIT archive receipt {key} mismatch"
-            )
-    evaluated = _aware_datetime(receipt.get("evaluated_at"), "PIT archive evaluated_at")
-    captured = _aware_datetime(receipt.get("captured_at"), "PIT archive captured_at")
-    if captured > evaluated or evaluated > observed_now:
-        raise FormalDailyInputProducerError("PIT archive receipt time ordering is invalid")
-    for key, expected in (
-        ("source_custody_verified", True),
-        ("rows_rebuilt_from_raw", True),
-        ("candidate_only", True),
-        ("formal_consumer_compatible", False),
-    ):
-        if receipt.get(key) is not expected:
-            raise FormalDailyInputProducerError(
-                f"PIT archive receipt {key} is invalid"
-            )
-
-    operational_path = file_by_role["operational"][0]
-    operational = _pit_candidate_json_file(
-        operational_path,
-        "PIT archive operational publication",
-    )
-    operational_content_hash = _pit_candidate_hash(
-        operational.get("content_sha256"),
-        "PIT archive operational content_sha256",
-    )
-    operational_body = dict(operational)
-    operational_body.pop("content_sha256", None)
-    if _payload_hash(operational_body) != operational_content_hash:
-        raise FormalDailyInputProducerError(
-            "PIT archive operational content hash mismatch"
-        )
-    receipt_file_hash = _file_hash_or_none(receipt_path)
-    if receipt_file_hash is None:
-        raise FormalDailyInputProducerError(
-            "PIT archive receipt file hash is unavailable"
-        )
-    for key, expected_value in (
-        ("receipt_file_hash", receipt_file_hash),
-        ("receipt_content_hash", receipt_content_hash),
-        ("publication_file_hash", validation.publication_file_hash),
-        ("publication_content_hash", validation.publication_content_hash),
-        ("capture_id", validation.capture_id),
-        ("effective_from", validation.effective_from),
-        ("row_count", validation.row_count),
-        ("source_ids", list(validation.source_ids)),
-    ):
-        if operational.get(key) != expected_value:
-            raise FormalDailyInputProducerError(
-                f"PIT archive operational {key} mismatch"
-            )
-    operational_decision = _aware_datetime(
-        operational.get("decision_at"),
-        "PIT archive operational decision_at",
-    )
-    if operational_decision < evaluated or operational_decision < captured:
-        raise FormalDailyInputProducerError(
-            "PIT archive operational decision precedes source custody"
-        )
-    return {
-        "status": "durable_candidate_readback_verified",
-        "schema_version": PIT_CANDIDATE_ARCHIVE_SCHEMA_VERSION,
-        "archive_id": manifest.get("archive_id"),
-        "manifest_path": str(manifest_file),
-        "manifest_hash": expected_manifest_hash,
-        "archived_at": _aware_datetime(
-            manifest.get("archived_at"), "PIT archive archived_at"
-        ).astimezone(timezone.utc).isoformat(),
-        "publication_path": str(publication_path),
-        "publication_file_hash": validation.publication_file_hash,
-        "publication_content_hash": validation.publication_content_hash,
-        "receipt_path": str(receipt_path),
-        "receipt_file_hash": _file_hash_or_none(receipt_path),
-        "operational_path": str(operational_path),
-        "operational_file_hash": _file_hash_or_none(operational_path),
-        "capture_id": validation.capture_id,
-        "captured_at": validation.captured_at,
-        "effective_from": validation.effective_from,
-        "row_count": validation.row_count,
-        "source_ids": list(validation.source_ids),
-        "consumer_verified": True,
-        "candidate_only": True,
-        "formal_consumer_compatible": False,
-    }
+def _archive_pit_candidate(**kwargs: Any) -> dict[str, object]:
+    """保留本模組 datetime monkeypatch 接縫，再委派至 pit_archive。"""
+    kwargs.setdefault("now_provider", datetime)
+    return _archive_pit_candidate_impl(**kwargs)
 
 
-def _pit_candidate_source_path(value: object, field_name: str) -> Path:
-    if not isinstance(value, str) or not value.strip():
-        raise FormalDailyInputProducerError(f"{field_name} path is missing")
-    path = Path(value).expanduser().resolve()
-    _require_temp_path(path, field_name)
-    if not path.is_file():
-        raise FormalDailyInputProducerError(f"{field_name} source file is missing")
-    return path
 
 
-def _pit_candidate_hash(value: object, field_name: str) -> str:
-    if not _is_sha256(value):
-        raise FormalDailyInputProducerError(f"{field_name} must be sha256")
-    return str(value)
 
 
-def _pit_candidate_read_bytes(
-    path: Path,
-    field_name: str,
-    expected_hash: str,
-) -> bytes:
-    try:
-        raw = path.read_bytes()
-    except OSError as error:
-        raise FormalDailyInputProducerError(
-            f"{field_name} source cannot be read"
-        ) from error
-    if _sha256_bytes(raw) != expected_hash:
-        raise FormalDailyInputProducerError(f"{field_name} source hash mismatch")
-    return raw
 
 
-def _pit_candidate_json_bytes(raw: bytes, field_name: str) -> dict[str, object]:
-    try:
-        value = json.loads(raw.decode("utf-8"))
-    except (UnicodeError, json.JSONDecodeError) as error:
-        raise FormalDailyInputProducerError(f"{field_name} JSON is invalid") from error
-    if not isinstance(value, dict):
-        raise FormalDailyInputProducerError(f"{field_name} JSON must be an object")
-    if raw != (_canonical_json(value) + "\n").encode("utf-8"):
-        raise FormalDailyInputProducerError(f"{field_name} JSON is not canonical")
-    return {str(key): item for key, item in value.items()}
 
 
-def _pit_candidate_json_file(path: Path, field_name: str) -> dict[str, object]:
-    try:
-        raw = path.read_bytes()
-    except OSError as error:
-        raise FormalDailyInputProducerError(f"{field_name} is unreadable") from error
-    return _pit_candidate_json_bytes(raw, field_name)
 
 
-def _pit_candidate_child(root: Path, relative: Path) -> Path:
-    candidate = (root / relative).resolve()
-    try:
-        candidate.relative_to(root.resolve())
-    except ValueError as error:
-        raise FormalDailyInputProducerError(
-            "PIT archive custody path escapes its root"
-        ) from error
-    if candidate == root.resolve():
-        raise FormalDailyInputProducerError("PIT archive custody path must name a file")
-    return candidate
 
 
-def _write_immutable_bytes_or_match(path: Path, raw: bytes, role: str) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    if path.exists():
-        try:
-            existing = path.read_bytes()
-        except OSError as error:
-            raise FormalDailyInputProducerError(
-                f"PIT archive existing file cannot be read:{role}"
-            ) from error
-        if existing != raw:
-            raise FormalDailyInputProducerError(
-                f"PIT archive existing file differs:{role}"
-            )
-        return
-    try:
-        with path.open("xb") as stream:
-            stream.write(raw)
-            stream.flush()
-            os.fsync(stream.fileno())
-    except FileExistsError:
-        _write_immutable_bytes_or_match(path, raw, role)
-    except OSError as error:
-        raise FormalDailyInputProducerError(
-            f"PIT archive file is not writable:{role}"
-        ) from error
 
 
-def _write_immutable_bytes_atomic(path: Path, raw: bytes, role: str) -> None:
-    """以 fsync 後的 create-only hard-link 發布 immutable bytes。"""
 
-    path.parent.mkdir(parents=True, exist_ok=True)
-    if path.exists():
-        try:
-            existing = path.read_bytes()
-        except OSError as error:
-            raise FormalDailyInputProducerError(
-                f"immutable bytes cannot be read:{role}"
-            ) from error
-        if existing == raw:
-            return
-        raise FormalDailyInputProducerError(
-            f"immutable bytes differ:{role}"
-        )
-    descriptor, temporary_name = tempfile.mkstemp(
-        prefix=f".{path.stem[:24]}.",
-        suffix=".tmp",
-        dir=str(path.parent),
-    )
-    temporary = Path(temporary_name)
-    descriptor_open = True
-    try:
-        with os.fdopen(descriptor, "wb") as stream:
-            descriptor_open = False
-            stream.write(raw)
-            stream.flush()
-            os.fsync(stream.fileno())
-        try:
-            os.link(temporary, path)
-        except FileExistsError:
-            try:
-                existing = path.read_bytes()
-            except OSError as error:
-                raise FormalDailyInputProducerError(
-                    f"immutable bytes cannot be read after race:{role}"
-                ) from error
-            if existing != raw:
-                raise FormalDailyInputProducerError(
-                    f"immutable bytes differ after race:{role}"
-                )
-    except OSError as error:
-        raise FormalDailyInputProducerError(
-            f"immutable bytes publication failed:{role}"
-        ) from error
-    finally:
-        if descriptor_open:
-            try:
-                os.close(descriptor)
-            except OSError:
-                pass
-        try:
-            temporary.unlink()
-        except FileNotFoundError:
-            pass
-        except OSError as error:
-            raise FormalDailyInputProducerError(
-                f"immutable bytes temporary cleanup failed:{role}"
-            ) from error
+
+
 
 
 def _read_bounded_paper_capture_file(path: Path, role: str) -> bytes:
@@ -3419,8 +2696,28 @@ def _persist_paper_event_capture_custody(
     return durable_projection
 
 
-def _sha256_bytes(raw: bytes) -> str:
-    return "sha256:" + hashlib.sha256(raw).hexdigest()
+from data_module.formal_daily_input.io_and_hash_helpers import (
+    _sha256_bytes,
+    _require_temp_path,
+    _clock_is_current,
+    _clock_decision_time,
+    _read_rule_requests,
+    _read_symbols,
+    _read_json_object,
+    _read_json_value,
+    _write_immutable_json,
+    _canonical_json,
+    _payload_hash,
+    _file_hash_or_none,
+    _env_configured,
+    _aware_datetime,
+    _mapping,
+    _text_list,
+    _is_sha256,
+    _input_slug,
+    _safe_error,
+)
+
 
 
 def _paper_source_projections(
@@ -4123,398 +3420,16 @@ def _produce_formal_ledger_candidate(
     return result
 
 
-def _open_read_only_sqlite(path: Path) -> sqlite3.Connection:
-    """以 SQLite URI 唯讀開啟，避免任何 source schema side effect。"""
-
-    connection = sqlite3.connect(
-        f"file:{path.expanduser().resolve().as_posix()}?mode=ro",
-        uri=True,
-    )
-    try:
-        connection.execute("PRAGMA query_only=ON")
-        if connection.execute("PRAGMA query_only").fetchone() != (1,):
-            raise FormalDailyInputProducerError(
-                "source sqlite query_only could not be enabled"
-            )
-    except Exception:
-        connection.close()
-        raise
-    return connection
+from data_module.formal_daily_input.paper_source_readers import (
+    _open_read_only_sqlite,
+    _read_paper_snapshots,
+    _read_paper_fills,
+)
 
 
-def _read_paper_snapshots(path: Path) -> list[dict[str, object]]:
-    from decimal import Decimal  # noqa: PLC0415 - local source boundary
-
-    connection = _open_read_only_sqlite(path)
-    connection.row_factory = sqlite3.Row
-    try:
-        # schema 檢查與所有列讀取固定在同一個 SQLite snapshot。main 檔案的
-        # 路徑級 hash 不涵蓋並行更新的 WAL，因此下方已驗證的列內容才是
-        # candidate 使用的 custody identity。
-        connection.execute("BEGIN")
-        snapshot_columns = {
-            str(row[1])
-            for row in connection.execute(
-                'PRAGMA table_info("paper_portfolio_snapshots")'
-            )
-        }
-        position_columns = {
-            str(row[1])
-            for row in connection.execute(
-                'PRAGMA table_info("paper_portfolio_positions")'
-            )
-        }
-        required_snapshots = {
-            "snapshot_id",
-            "portfolio_id",
-            "decision_date",
-            "source_result_id",
-            "cash",
-            "total_value",
-        }
-        required_positions = {
-            "snapshot_id",
-            "stock_code",
-            "quantity",
-            "mark_price",
-            "market_value",
-            "weight_bp",
-        }
-        if not required_snapshots.issubset(snapshot_columns):
-            raise FormalDailyInputProducerError(
-                "paper snapshot schema is missing required columns"
-            )
-        if not required_positions.issubset(position_columns):
-            raise FormalDailyInputProducerError(
-                "paper snapshot position schema is missing required columns"
-            )
-        rows = connection.execute(
-            """
-            SELECT snapshot_id, portfolio_id, decision_date, source_result_id,
-                   cash, total_value
-            FROM paper_portfolio_snapshots
-            ORDER BY decision_date, snapshot_id
-            """
-        ).fetchall()
-        result: list[dict[str, object]] = []
-        seen_ids: set[str] = set()
-        portfolio_ids: set[str] = set()
-        seen_dates: set[date] = set()
-        for row in rows:
-            snapshot_id = _required_nonempty_text(
-                row["snapshot_id"], "paper snapshot_id"
-            )
-            if snapshot_id in seen_ids:
-                raise FormalDailyInputProducerError(
-                    "paper snapshots contain duplicate snapshot_id"
-                )
-            seen_ids.add(snapshot_id)
-            portfolio_id = _required_nonempty_text(
-                row["portfolio_id"], "paper portfolio_id"
-            )
-            portfolio_ids.add(portfolio_id)
-            decision_text = _canonical_date_text(
-                row["decision_date"], "paper snapshot decision_date"
-            )
-            decision_day = date.fromisoformat(decision_text)
-            if decision_day in seen_dates:
-                raise FormalDailyInputProducerError(
-                    "paper snapshots require one boundary per decision date"
-                )
-            seen_dates.add(decision_day)
-            cash = _finite_decimal(row["cash"], "paper snapshot cash")
-            total_value = _finite_decimal(
-                row["total_value"], "paper snapshot total_value"
-            )
-            if cash < 0 or total_value <= 0:
-                raise FormalDailyInputProducerError(
-                    "paper snapshot cash/total_value is outside its valid domain"
-                )
-            position_rows = connection.execute(
-                """
-                SELECT stock_code, quantity, mark_price, market_value, weight_bp
-                FROM paper_portfolio_positions
-                WHERE snapshot_id = ?
-                ORDER BY stock_code
-                """,
-                (snapshot_id,),
-            ).fetchall()
-            positions: list[dict[str, object]] = []
-            position_codes: set[str] = set()
-            position_total = Decimal("0.00")
-            for position in position_rows:
-                stock_code = _required_nonempty_text(
-                    position["stock_code"], "paper position stock_code"
-                )
-                if stock_code in position_codes:
-                    raise FormalDailyInputProducerError(
-                        "paper snapshot contains duplicate stock_code"
-                    )
-                position_codes.add(stock_code)
-                quantity = _required_nonnegative_int(
-                    position["quantity"], "paper position quantity"
-                )
-                mark_price = _finite_decimal(
-                    position["mark_price"], "paper position mark_price"
-                )
-                market_value = _finite_decimal(
-                    position["market_value"], "paper position market_value"
-                )
-                stored_weight = _required_nonnegative_int(
-                    position["weight_bp"], "paper position weight_bp"
-                )
-                if stored_weight > 10_000:
-                    raise FormalDailyInputProducerError(
-                        "paper position weight_bp exceeds 10000"
-                    )
-                expected_value = (mark_price * quantity).quantize(Decimal("0.01"))
-                if mark_price < 0 or market_value < 0 or market_value != expected_value:
-                    raise FormalDailyInputProducerError(
-                        "paper position market value does not match Decimal mark"
-                    )
-                if quantity > 0 and mark_price <= 0:
-                    raise FormalDailyInputProducerError(
-                        "paper position with quantity requires positive mark price"
-                    )
-                if quantity == 0 and market_value != Decimal("0.00"):
-                    raise FormalDailyInputProducerError(
-                        "zero-quantity paper position has non-zero market value"
-                    )
-                position_total += market_value
-                positions.append(
-                    {
-                        "stock_code": stock_code,
-                        "quantity": quantity,
-                        "mark_price": str(mark_price),
-                        "market_value": str(market_value),
-                        "stored_weight_bp": stored_weight,
-                    }
-                )
-            if (cash + position_total).quantize(Decimal("0.01")) != total_value:
-                raise FormalDailyInputProducerError(
-                    "paper snapshot cash plus positions does not equal total_value"
-                )
-            payload = {
-                "schema_version": "paper-snapshot-boundary.v1",
-                "snapshot_id": snapshot_id,
-                "portfolio_id": portfolio_id,
-                "decision_date": decision_text,
-                "source_result_id": _required_nonempty_text(
-                    row["source_result_id"], "paper snapshot source_result_id"
-                ),
-                "cash": str(cash),
-                "total_value": str(total_value),
-                "positions": positions,
-            }
-            result.append(
-                {
-                    **payload,
-                    "decision_date": decision_day,
-                    "cash_decimal": cash,
-                    "total_value_decimal": total_value,
-                    "content_hash": _payload_hash(payload),
-                }
-            )
-        if len(portfolio_ids) != 1:
-            raise FormalDailyInputProducerError(
-                "paper snapshot source must contain exactly one portfolio"
-            )
-        if len(result) < 2:
-            raise FormalDailyInputProducerError(
-                "paper snapshot source requires at least two rows"
-            )
-        return result
-    finally:
-        connection.close()
 
 
-def _read_paper_fills(path: Path) -> list[dict[str, object]]:
-    from app_module.paper_trade_ledger import (  # noqa: PLC0415
-        PAPER_TRADE_LEDGER_SCHEMA_VERSION,
-        PaperTradeFill,
-    )
 
-    connection = _open_read_only_sqlite(path)
-    connection.row_factory = sqlite3.Row
-    try:
-        # 同 _read_paper_snapshots：source identity 由此一致 read transaction
-        # 的列計算，絕不使用無關的 main-db bytes hash。
-        connection.execute("BEGIN")
-        columns = {
-            str(row[1])
-            for row in connection.execute(
-                'PRAGMA table_info("paper_trade_ledger")'
-            )
-        }
-        required = {
-            "schema_version",
-            "fill_id",
-            "order_id",
-            "portfolio_id",
-            "event_date",
-            "stock_code",
-            "side",
-            "requested_quantity",
-            "filled_quantity",
-            "reference_price",
-            "fill_price",
-            "commission",
-            "tax",
-            "slippage_cost",
-            "turnover_bp",
-            "execution_gap_bp",
-            "status",
-            "source_event_id",
-            "override_reason",
-            "source_type",
-            "research_only",
-            "broker_order_allowed",
-            "auto_rebalance_allowed",
-        }
-        if not required.issubset(columns):
-            raise FormalDailyInputProducerError(
-                "paper trade ledger schema is missing required columns"
-            )
-        rows = connection.execute(
-            """
-            SELECT schema_version, fill_id, order_id, portfolio_id, event_date,
-                   stock_code, side, requested_quantity, filled_quantity,
-                   reference_price, fill_price, commission, tax, slippage_cost,
-                   turnover_bp, execution_gap_bp, status, source_event_id,
-                   override_reason, source_type, research_only,
-                   broker_order_allowed, auto_rebalance_allowed
-            FROM paper_trade_ledger
-            ORDER BY event_date, fill_id
-            """
-        ).fetchall()
-        result: list[dict[str, object]] = []
-        seen_ids: set[str] = set()
-        seen_events: set[str] = set()
-        portfolio_ids: set[str] = set()
-        for row in rows:
-            if row["schema_version"] != PAPER_TRADE_LEDGER_SCHEMA_VERSION:
-                raise FormalDailyInputProducerError(
-                    "paper trade ledger schema_version is not the governed version"
-                )
-            fill_id = _required_nonempty_text(row["fill_id"], "paper fill_id")
-            if fill_id in seen_ids:
-                raise FormalDailyInputProducerError(
-                    "paper trade ledger contains duplicate fill_id"
-                )
-            seen_ids.add(fill_id)
-            source_event_id = _required_nonempty_text(
-                row["source_event_id"], "paper source_event_id"
-            )
-            if source_event_id in seen_events:
-                raise FormalDailyInputProducerError(
-                    "paper trade ledger contains duplicate source_event_id"
-                )
-            seen_events.add(source_event_id)
-            portfolio_id = _required_nonempty_text(
-                row["portfolio_id"], "paper fill portfolio_id"
-            )
-            portfolio_ids.add(portfolio_id)
-            event_date = _canonical_date_text(row["event_date"], "paper fill event_date")
-            turnover = _required_nonnegative_int(
-                row["turnover_bp"], "paper fill turnover_bp"
-            )
-            execution_gap = (
-                None
-                if row["execution_gap_bp"] is None
-                else _required_integer(
-                    row["execution_gap_bp"], "paper fill execution_gap_bp"
-                )
-            )
-            research_only = _strict_sqlite_bool(
-                row["research_only"], "paper fill research_only"
-            )
-            broker_allowed = _strict_sqlite_bool(
-                row["broker_order_allowed"], "paper fill broker_order_allowed"
-            )
-            rebalance_allowed = _strict_sqlite_bool(
-                row["auto_rebalance_allowed"], "paper fill auto_rebalance_allowed"
-            )
-            if not research_only or broker_allowed or rebalance_allowed:
-                raise FormalDailyInputProducerError(
-                    "paper fill safety flags are not research-only"
-                )
-            try:
-                fill = PaperTradeFill(
-                    fill_id=fill_id,
-                    order_id=_required_nonempty_text(row["order_id"], "paper fill order_id"),
-                    portfolio_id=portfolio_id,
-                    event_date=event_date,
-                    stock_code=_required_nonempty_text(
-                        row["stock_code"], "paper fill stock_code"
-                    ),
-                    side=str(row["side"]),
-                    requested_quantity=_required_nonnegative_int(
-                        row["requested_quantity"], "paper fill requested_quantity"
-                    ),
-                    filled_quantity=_required_nonnegative_int(
-                        row["filled_quantity"], "paper fill filled_quantity"
-                    ),
-                    reference_price=_finite_decimal(
-                        row["reference_price"], "paper fill reference_price"
-                    ),
-                    fill_price=(
-                        None
-                        if row["fill_price"] is None
-                        else _finite_decimal(row["fill_price"], "paper fill fill_price")
-                    ),
-                    commission=_finite_decimal(
-                        row["commission"], "paper fill commission"
-                    ),
-                    tax=_finite_decimal(row["tax"], "paper fill tax"),
-                    slippage_cost=_finite_decimal(
-                        row["slippage_cost"], "paper fill slippage_cost"
-                    ),
-                    turnover_bp=turnover,
-                    execution_gap_bp=execution_gap,
-                    status=str(row["status"]),
-                    source_event_id=source_event_id,
-                    override_reason=(
-                        None
-                        if row["override_reason"] is None
-                        else str(row["override_reason"])
-                    ),
-                    source_type=_required_nonempty_text(
-                        row["source_type"], "paper fill source_type"
-                    ),
-                    research_only=research_only,
-                    broker_order_allowed=broker_allowed,
-                    auto_rebalance_allowed=rebalance_allowed,
-                )
-            except (TypeError, ValueError, InvalidOperation) as error:
-                raise FormalDailyInputProducerError(
-                    f"paper fill row is invalid: {_safe_error(error)}"
-                ) from error
-            payload = fill.to_dict()
-            result.append(
-                {
-                    "fill_id": fill.fill_id,
-                    "event_date": date.fromisoformat(event_date),
-                    "stock_code": fill.stock_code,
-                    "side": fill.side,
-                    "filled_quantity": fill.filled_quantity,
-                    "turnover_bp": turnover,
-                    "commission": fill.commission,
-                    "tax": fill.tax,
-                    "total_cost": fill.total_cost,
-                    "gross_amount": fill.gross_amount,
-                    "content_hash": _payload_hash(payload),
-                    "fill": fill,
-                }
-            )
-        if len(portfolio_ids) != 1:
-            raise FormalDailyInputProducerError(
-                "paper fill source must contain exactly one portfolio"
-            )
-        if not result:
-            raise FormalDailyInputProducerError("paper fill source is empty")
-        return result
-    finally:
-        connection.close()
 
 
 def _paper_execution_receipt_projection(
@@ -4841,934 +3756,43 @@ def _paper_execution_receipt_projection(
     return projection
 
 
-def _validate_paper_receipt_candidate_and_ledger_rows(
-    *,
-    payload: Mapping[str, object],
-    result: Mapping[str, object],
-    ledger: Mapping[str, object],
-    expected_fill_ids: set[str],
-    expected_portfolio_id: str,
-    execution_date: str,
-    fill_path: Path,
-) -> str | None:
-    """Bind receipt result/candidate rows to the committed SQLite rows.
-
-    The queue receipt validator proves hashes and basic ledger identity, but a
-    hash-bound receipt can still be made self-consistent while its ``fills``
-    projection disagrees with the rows in SQLite.  This read-only check
-    compares every persisted fill column that affects quantity, price, cash,
-    fees, tax and source identity before Formal can consume it.
-    """
-
-    candidate_path_value = result.get("candidate_path")
-    candidate_path = (
-        Path(candidate_path_value).expanduser().resolve()
-        if isinstance(candidate_path_value, str) and candidate_path_value.strip()
-        else None
-    )
-    if candidate_path is None or not candidate_path.is_file():
-        return "paper_candidate_path_missing"
-    try:
-        candidate_value = json.loads(candidate_path.read_text(encoding="utf-8"))
-    except (OSError, UnicodeError, json.JSONDecodeError):
-        return "paper_candidate_unreadable"
-    if not isinstance(candidate_value, Mapping):
-        return "paper_candidate_not_object"
-    candidate_fills = candidate_value.get("fills")
-    result_fills = result.get("fills")
-    if not isinstance(candidate_fills, list) or not isinstance(result_fills, list):
-        return "paper_candidate_or_result_fills_missing"
-    if candidate_fills != result_fills:
-        return "paper_candidate_result_fills_mismatch"
-    candidate_ledger = candidate_value.get("ledger")
-    if not isinstance(candidate_ledger, Mapping) or dict(candidate_ledger) != dict(ledger):
-        return "paper_candidate_result_ledger_mismatch"
-    result_fill_map: dict[str, Mapping[str, object]] = {}
-    for raw_fill in result_fills:
-        if not isinstance(raw_fill, Mapping):
-            return "paper_result_fill_row_invalid"
-        fill_id = raw_fill.get("fill_id")
-        if not isinstance(fill_id, str) or not fill_id.strip() or fill_id in result_fill_map:
-            return "paper_result_fill_identity_invalid"
-        result_fill_map[fill_id] = {
-            str(key): value for key, value in raw_fill.items()
-        }
-    if set(result_fill_map) != expected_fill_ids:
-        return "paper_result_fill_ids_mismatch"
-    ledger_fill_ids = ledger.get("fill_ids")
-    if (
-        not isinstance(ledger_fill_ids, list)
-        or any(not isinstance(value, str) or not value.strip() for value in ledger_fill_ids)
-        or len(set(ledger_fill_ids)) != len(ledger_fill_ids)
-        or set(ledger_fill_ids) != expected_fill_ids
-    ):
-        return "paper_result_ledger_fill_ids_mismatch"
-
-    resolved_fill_path = fill_path.expanduser().resolve()
-    if resolved_fill_path.is_symlink() or not resolved_fill_path.is_file():
-        return "paper_fill_ledger_missing"
-    connection: sqlite3.Connection | None = None
-    try:
-        uri = f"file:{resolved_fill_path.as_posix()}?mode=ro"
-        connection = sqlite3.connect(uri, uri=True)
-        connection.row_factory = sqlite3.Row
-        connection.execute("PRAGMA query_only=ON")
-        placeholders = ",".join("?" for _ in expected_fill_ids)
-        rows = connection.execute(
-            "SELECT schema_version, fill_id, order_id, portfolio_id, event_date, "
-            "stock_code, side, requested_quantity, filled_quantity, "
-            "reference_price, fill_price, commission, tax, slippage_cost, "
-            "turnover_bp, execution_gap_bp, status, source_event_id, "
-            "override_reason, source_type, research_only, "
-            "broker_order_allowed, auto_rebalance_allowed "
-            "FROM paper_trade_ledger WHERE fill_id IN ("
-            + placeholders
-            + ")",
-            tuple(sorted(expected_fill_ids)),
-        ).fetchall()
-        if len(rows) != len(expected_fill_ids):
-            return "paper_ledger_rows_missing"
-        by_id = {str(row["fill_id"]): row for row in rows}
-        if set(by_id) != expected_fill_ids:
-            return "paper_ledger_fill_ids_mismatch"
-        text_fields = (
-            "schema_version",
-            "fill_id",
-            "order_id",
-            "portfolio_id",
-            "event_date",
-            "stock_code",
-            "side",
-            "status",
-            "source_event_id",
-            "override_reason",
-            "source_type",
-        )
-        decimal_fields = (
-            "reference_price",
-            "fill_price",
-            "commission",
-            "tax",
-            "slippage_cost",
-        )
-        integer_fields = (
-            "requested_quantity",
-            "filled_quantity",
-            "turnover_bp",
-            "execution_gap_bp",
-        )
-        boolean_fields = (
-            "research_only",
-            "broker_order_allowed",
-            "auto_rebalance_allowed",
-        )
-        for fill_id, expected in result_fill_map.items():
-            row = by_id[fill_id]
-            if str(expected.get("portfolio_id")) != expected_portfolio_id:
-                return f"paper_result_portfolio_id_mismatch:{fill_id}"
-            if str(expected.get("event_date")) != execution_date:
-                return f"paper_result_event_date_mismatch:{fill_id}"
-            for field in text_fields:
-                expected_value = expected.get(field)
-                actual_value = row[field]
-                if expected_value is None or actual_value is None:
-                    if expected_value is not None or actual_value is not None:
-                        return f"paper_ledger_row_mismatch:{fill_id}:{field}"
-                elif str(expected_value) != str(actual_value):
-                    return f"paper_ledger_row_mismatch:{fill_id}:{field}"
-            for field in decimal_fields:
-                expected_value = expected.get(field)
-                actual_value = row[field]
-                if expected_value is None or actual_value is None:
-                    if expected_value is not None or actual_value is not None:
-                        return f"paper_ledger_row_mismatch:{fill_id}:{field}"
-                    continue
-                if isinstance(expected_value, (bool, float)):
-                    return f"paper_ledger_row_invalid:{fill_id}:{field}"
-                try:
-                    if Decimal(str(expected_value)) != Decimal(str(actual_value)):
-                        return f"paper_ledger_row_mismatch:{fill_id}:{field}"
-                except (InvalidOperation, ValueError, TypeError):
-                    return f"paper_ledger_row_invalid:{fill_id}:{field}"
-            for field in integer_fields:
-                expected_value = expected.get(field)
-                actual_value = row[field]
-                if expected_value is None or actual_value is None:
-                    if expected_value is not None or actual_value is not None:
-                        return f"paper_ledger_row_mismatch:{fill_id}:{field}"
-                    continue
-                if (
-                    isinstance(expected_value, bool)
-                    or not isinstance(expected_value, int)
-                    or isinstance(actual_value, bool)
-                    or not isinstance(actual_value, int)
-                ):
-                    return f"paper_ledger_row_invalid:{fill_id}:{field}"
-                if expected_value != actual_value:
-                    return f"paper_ledger_row_mismatch:{fill_id}:{field}"
-            for field in boolean_fields:
-                expected_value = expected.get(field)
-                if not isinstance(expected_value, bool):
-                    return f"paper_ledger_row_invalid:{fill_id}:{field}"
-                actual_value = row[field]
-                if isinstance(actual_value, bool) or not isinstance(actual_value, int):
-                    return f"paper_ledger_row_invalid:{fill_id}:{field}"
-                expected_bool = expected_value
-                if actual_value not in (0, 1):
-                    return f"paper_ledger_row_invalid:{fill_id}:{field}"
-                actual_bool = actual_value == 1
-                if expected_bool != actual_bool:
-                    return f"paper_ledger_row_mismatch:{fill_id}:{field}"
-    except (OSError, RuntimeError, sqlite3.Error, ValueError, TypeError):
-        return "paper_ledger_readback_failed"
-    finally:
-        if connection is not None:
-            connection.close()
-    return None
+from data_module.formal_daily_input.paper_event_validation import (
+    _validate_paper_receipt_candidate_and_ledger_rows,
+    _paper_receipt_formal_eligibility,
+    _validate_paper_event_capture_payload,
+)
 
 
-def _paper_receipt_formal_eligibility(
-    result: Mapping[str, object],
-    *,
-    fills: Sequence[Mapping[str, object]],
-    execution_date: date,
-    recorded_at: datetime,
-    observed: datetime,
-) -> tuple[bool, str | None]:
-    """Prove event-time source availability before declaring Formal eligibility.
-
-    The Paper receipt itself is only a custody assertion.  Formal eligibility
-    additionally requires a producer-owned, structured exchange capture.  A
-    source path and a hash are insufficient because an arbitrary self-authored
-    JSON file could otherwise claim an event timestamp while omitting the
-    symbols, prices and persisted fill rows that the receipt represents.
-    """
-
-    if result.get("execution_event_time_proven") is not True:
-        return False, "execution_event_time_not_proven"
-    if result.get("formal_consumer_compatible") is not True:
-        return False, "paper_result_formal_consumer_incompatible"
-    if result.get("execution_replay_mode") not in {
-        "same_session_event_time_capture",
-        "live_session_capture",
-    }:
-        return False, "paper_execution_replay_mode_not_event_time_eligible"
-    source = result.get("market_source")
-    if not isinstance(source, Mapping):
-        return False, "paper_execution_market_source_missing"
-    if source.get("execution_event_time_proven") is not True:
-        return False, "market_source_execution_event_time_not_proven"
-    if source.get("execution_source_capture_at_proven") is not True:
-        return False, "market_source_capture_time_not_proven"
-    if source.get("intraday_open_availability_proven") is not True:
-        return False, "market_source_intraday_availability_not_proven"
-    if source.get("execution_source_kind") not in {
-        "official_intraday_execution_capture",
-        "official_session_open_capture",
-    }:
-        return False, "market_source_kind_not_event_time_eligible"
-    if source.get("execution_data_availability") == (
-        "delayed_eod_replay_after_session_close"
-    ):
-        return False, "paper_execution_delayed_eod_not_formal_eligible"
-    if source.get("execution_data_availability") not in {
-        "same_session_intraday_capture",
-        "official_intraday_execution_capture",
-        "official_session_open_capture",
-    }:
-        return False, "market_source_intraday_availability_semantics_missing"
-    if source.get("execution_source_time_semantics") == (
-        "daily_prices_eod_row_has_no_intraday_capture_timestamp"
-    ):
-        return False, "market_source_has_no_intraday_capture_timestamp"
-    if source.get("execution_source_time_semantics") != (
-        PAPER_EXECUTION_SOURCE_TIME_SEMANTICS
-    ):
-        return False, "market_source_time_semantics_not_bound"
-    capture_path_value = source.get("execution_source_capture_path")
-    capture_hash = source.get("execution_source_capture_file_hash")
-    if not isinstance(capture_path_value, str) or not capture_path_value.strip():
-        return False, "market_source_capture_path_missing"
-    if not _is_sha256(capture_hash):
-        return False, "market_source_capture_file_hash_missing"
-    capture_path = Path(capture_path_value).expanduser().resolve()
-    if capture_path.is_symlink() or not capture_path.is_file():
-        return False, "market_source_capture_file_missing"
-    try:
-        with capture_path.open("rb") as stream:
-            capture_raw = stream.read(PAPER_EXECUTION_EVENT_CAPTURE_MAX_BYTES + 1)
-    except OSError:
-        return False, "market_source_capture_unreadable"
-    if len(capture_raw) > PAPER_EXECUTION_EVENT_CAPTURE_MAX_BYTES:
-        return False, "market_source_capture_too_large"
-    if _sha256_bytes(capture_raw) != capture_hash:
-        return False, "market_source_capture_file_hash_mismatch"
-    try:
-        event_at = _aware_datetime(
-            source.get("execution_event_at"),
-            "market_source.execution_event_at",
-        ).astimezone(timezone.utc)
-        capture_at = _aware_datetime(
-            source.get("execution_source_capture_at"),
-            "market_source.execution_source_capture_at",
-        ).astimezone(timezone.utc)
-    except (TypeError, ValueError, FormalDailyInputProducerError):
-        return False, "market_source_event_or_capture_time_invalid"
-    observed_utc = observed.astimezone(timezone.utc)
-    recorded_utc = recorded_at.astimezone(timezone.utc)
-    if event_at.astimezone(TAIPEI).date() != execution_date:
-        return False, "market_source_event_date_mismatch"
-    if event_at > observed_utc or event_at > recorded_utc:
-        return False, "market_source_event_time_after_observed"
-    if capture_at > observed_utc or capture_at > recorded_utc:
-        return False, "market_source_capture_time_after_observed"
-    if capture_at < event_at:
-        return False, "market_source_capture_time_before_event"
-    return _validate_paper_event_capture_payload(
-        capture_path=capture_path,
-        capture_raw=capture_raw,
-        source=source,
-        fills=fills,
-        execution_date=execution_date,
-        event_at=event_at,
-        capture_at=capture_at,
-        recorded_at=recorded_utc,
-        observed=observed_utc,
-    )
 
 
-def _validate_paper_event_capture_payload(
-    *,
-    capture_path: Path,
-    capture_raw: bytes,
-    source: Mapping[str, object],
-    fills: Sequence[Mapping[str, object]],
-    execution_date: date,
-    event_at: datetime,
-    capture_at: datetime,
-    recorded_at: datetime,
-    observed: datetime,
-) -> tuple[bool, str | None]:
-    """Validate an immutable official HTTP capture and its Paper binding.
-
-    The envelope is only metadata.  The source rows are rebuilt from the
-    sibling ``raw_response.bin`` using the fixed TWSE MIS parser and endpoint
-    contract; a self-authored ``raw_rows`` array is deliberately not accepted.
-    Each persisted fill must then match one rebuilt quote by stock, reference
-    price and event timestamp.  Its actual fill price is checked against the
-    already validated Paper ledger row, so the source cannot silently replace
-    the financial value with an unrelated quote.
-    """
-
-    try:
-        payload_value = json.loads(capture_raw.decode("utf-8"))
-    except (UnicodeError, json.JSONDecodeError):
-        return False, "market_source_capture_payload_invalid"
-    if not isinstance(payload_value, Mapping):
-        return False, "market_source_capture_payload_not_object"
-    payload = {str(key): value for key, value in payload_value.items()}
-
-    if payload.get("schema_version") != PAPER_EXECUTION_EVENT_CAPTURE_SCHEMA_VERSION:
-        return False, "market_source_capture_schema_invalid"
-    declared_content_hash = payload.get("content_sha256")
-    if not _is_sha256(declared_content_hash):
-        return False, "market_source_capture_content_hash_missing"
-    payload_without_hash = dict(payload)
-    payload_without_hash.pop("content_sha256", None)
-    if _payload_hash(payload_without_hash) != declared_content_hash:
-        return False, "market_source_capture_content_hash_mismatch"
-
-    authority = payload.get("source_authority")
-    if authority != "twse":
-        return False, "market_source_capture_authority_invalid"
-    source_url = payload.get("source_url")
-    if source_url != TWSE_MIS_STOCK_INFO_ENDPOINT:
-        return False, "market_source_capture_endpoint_not_supported"
-    try:
-        parsed_url = urlparse(source_url)
-        host = parsed_url.hostname
-        parsed_port = parsed_url.port
-    except ValueError:
-        return False, "market_source_capture_url_invalid"
-    if (
-        parsed_url.scheme != "https"
-        or parsed_url.username is not None
-        or parsed_url.password is not None
-        or parsed_port is not None
-        or host != "mis.twse.com.tw"
-        or parsed_url.path != "/stock/api/getStockInfo.jsp"
-        or parsed_url.query
-    ):
-        return False, "market_source_capture_url_not_official"
-    if source.get("execution_source_url") != source_url:
-        return False, "market_source_capture_url_not_bound"
-    if payload.get("source_kind") != "official_session_open_capture":
-        return False, "market_source_capture_kind_invalid"
-    if payload.get("parser") != PAPER_EXECUTION_EVENT_CAPTURE_PARSER_VERSION:
-        return False, "market_source_capture_parser_invalid"
-    if payload.get("source_time_semantics") != (
-        PAPER_EXECUTION_SOURCE_TIME_SEMANTICS
-    ):
-        return False, "market_source_capture_time_semantics_invalid"
-
-    execution_date_text = execution_date.isoformat()
-    if payload.get("execution_date") != execution_date_text:
-        return False, "market_source_capture_execution_date_mismatch"
-    if source.get("execution_date") != execution_date_text:
-        return False, "market_source_metadata_execution_date_mismatch"
-    if source.get("execution_source_capture_schema_version") != (
-        PAPER_EXECUTION_EVENT_CAPTURE_SCHEMA_VERSION
-    ):
-        return False, "market_source_capture_schema_not_bound"
-    if source.get("execution_source_authority") != authority:
-        return False, "market_source_capture_authority_not_bound"
-    if source.get("execution_source_parser_version") != (
-        PAPER_EXECUTION_EVENT_CAPTURE_PARSER_VERSION
-    ):
-        return False, "market_source_capture_parser_not_bound"
-    if source.get("execution_source_time_semantics") != (
-        PAPER_EXECUTION_SOURCE_TIME_SEMANTICS
-    ):
-        return False, "market_source_capture_time_semantics_not_bound"
-    if source.get("execution_source_capture_content_hash") != declared_content_hash:
-        return False, "market_source_capture_content_hash_not_bound"
-
-    payload_event_value = payload.get("execution_event_at")
-    payload_capture_value = payload.get("captured_at")
-    try:
-        payload_event_at = _aware_datetime(
-            payload_event_value,
-            "paper_capture.execution_event_at",
-        ).astimezone(timezone.utc)
-        payload_capture_at = _aware_datetime(
-            payload_capture_value,
-            "paper_capture.captured_at",
-        ).astimezone(timezone.utc)
-    except (TypeError, ValueError, FormalDailyInputProducerError):
-        return False, "market_source_capture_timestamp_invalid"
-    if payload_event_at != event_at:
-        return False, "market_source_capture_event_time_not_bound"
-    if payload_capture_at != capture_at:
-        return False, "market_source_capture_capture_time_not_bound"
-    if payload_capture_at.astimezone(TAIPEI).date() != execution_date:
-        return False, "market_source_capture_not_same_trading_session"
-    if payload_event_at.astimezone(TAIPEI).date() != execution_date:
-        return False, "market_source_capture_event_date_mismatch"
-    event_local_time = payload_event_at.astimezone(TAIPEI).time().replace(tzinfo=None)
-    capture_local_time = payload_capture_at.astimezone(TAIPEI).time().replace(
-        tzinfo=None
-    )
-    if not RULE_SESSION_OPEN <= event_local_time < RULE_SESSION_CLOSE:
-        return False, "market_source_capture_event_outside_session"
-    if not RULE_SESSION_OPEN <= capture_local_time < RULE_SESSION_CLOSE:
-        return False, "market_source_capture_not_same_session"
-    if payload_event_at > payload_capture_at:
-        return False, "market_source_capture_event_after_capture"
-    if (
-        payload_capture_at - payload_event_at
-    ).total_seconds() > PAPER_EXECUTION_CAPTURE_WINDOW_MAX_SECONDS:
-        return False, "market_source_capture_window_too_wide"
-    if payload_capture_at > recorded_at or payload_capture_at > observed:
-        return False, "market_source_capture_time_after_receipt"
-
-    capture_window = payload.get("capture_window")
-    if not isinstance(capture_window, Mapping):
-        return False, "market_source_capture_window_missing"
-    try:
-        window_start = _aware_datetime(
-            capture_window.get("start_at"),
-            "paper_capture.capture_window.start_at",
-        ).astimezone(timezone.utc)
-        window_end = _aware_datetime(
-            capture_window.get("end_at"),
-            "paper_capture.capture_window.end_at",
-        ).astimezone(timezone.utc)
-    except (TypeError, ValueError, FormalDailyInputProducerError):
-        return False, "market_source_capture_window_invalid"
-    if window_start != payload_event_at or window_end != payload_capture_at:
-        return False, "market_source_capture_window_not_bound"
-    if window_start > window_end:
-        return False, "market_source_capture_window_order_invalid"
-
-    source_event_at_value = source.get("execution_event_at")
-    source_capture_at_value = source.get("execution_source_capture_at")
-    try:
-        source_event_at = _aware_datetime(
-            source_event_at_value,
-            "market_source.execution_event_at",
-        ).astimezone(timezone.utc)
-        source_capture_at = _aware_datetime(
-            source_capture_at_value,
-            "market_source.execution_source_capture_at",
-        ).astimezone(timezone.utc)
-    except (TypeError, ValueError, FormalDailyInputProducerError):
-        return False, "market_source_event_or_capture_time_invalid"
-    if source_event_at != payload_event_at or source_capture_at != payload_capture_at:
-        return False, "market_source_capture_metadata_time_mismatch"
-
-    raw_response_path_value = payload.get("raw_response_path")
-    if not isinstance(raw_response_path_value, str) or not raw_response_path_value.strip():
-        return False, "market_source_capture_raw_response_path_missing"
-    raw_response_path = Path(raw_response_path_value)
-    if raw_response_path.is_absolute():
-        return False, "market_source_capture_raw_response_path_not_relative"
-    capture_root = capture_path.parent.resolve()
-    resolved_raw_response = (capture_root / raw_response_path).resolve()
-    try:
-        resolved_raw_response.relative_to(capture_root)
-    except ValueError:
-        return False, "market_source_capture_raw_response_path_escape"
-    if resolved_raw_response.is_symlink() or not resolved_raw_response.is_file():
-        return False, "market_source_capture_raw_response_missing"
-    try:
-        with resolved_raw_response.open("rb") as stream:
-            raw_response = stream.read(PAPER_EXECUTION_EVENT_CAPTURE_MAX_BYTES + 1)
-    except OSError:
-        return False, "market_source_capture_raw_response_unreadable"
-    if len(raw_response) > PAPER_EXECUTION_EVENT_CAPTURE_MAX_BYTES:
-        return False, "market_source_capture_raw_response_too_large"
-    raw_response_hash = _sha256_bytes(raw_response)
-    if raw_response_hash != payload.get("raw_response_sha256"):
-        return False, "market_source_capture_raw_response_hash_mismatch"
-    raw_response_bytes = payload.get("raw_response_bytes")
-    if (
-        isinstance(raw_response_bytes, bool)
-        or not isinstance(raw_response_bytes, int)
-        or raw_response_bytes != len(raw_response)
-        or raw_response_bytes <= 0
-    ):
-        return False, "market_source_capture_raw_response_size_invalid"
-    if source.get("execution_source_raw_response_hash") != raw_response_hash:
-        return False, "market_source_capture_raw_response_hash_not_bound"
-    source_raw_path_value = source.get("execution_source_raw_response_path")
-    if not isinstance(source_raw_path_value, str) or (
-        Path(source_raw_path_value).expanduser().resolve() != resolved_raw_response
-    ):
-        return False, "market_source_capture_raw_response_path_not_bound"
-
-    response_metadata = payload.get("response")
-    if not isinstance(response_metadata, Mapping):
-        return False, "market_source_capture_response_metadata_missing"
-    if response_metadata.get("http_status") != 200:
-        return False, "market_source_capture_response_status_invalid"
-    final_url = response_metadata.get("final_url")
-    request = payload.get("request")
-    if not isinstance(request, Mapping):
-        return False, "market_source_capture_request_missing"
-    request_channels = request.get("ex_ch")
-    if (
-        request.get("json") != "1"
-        or request.get("delay") != "0"
-        or not isinstance(request_channels, str)
-        or not request_channels.strip()
-    ):
-        return False, "market_source_capture_request_invalid"
-    expected_request_url = _twse_mis_request_url(request_channels)
-    if final_url != expected_request_url:
-        return False, "market_source_capture_final_url_not_bound"
-    if source.get("execution_source_request_url") != expected_request_url:
-        return False, "market_source_capture_request_url_not_bound"
-    if response_metadata.get("content_encoding") not in {None, "", "identity"}:
-        return False, "market_source_capture_content_encoding_unsupported"
-
-    parsed_rows, parse_reason = _parse_twse_mis_raw_rows(
-        raw_response,
-        request_channels=request_channels,
-        execution_date=execution_date,
-        captured_at=payload_capture_at,
-    )
-    if parse_reason is not None:
-        return False, parse_reason
-    raw_row_count = payload.get("raw_row_count")
-    if (
-        isinstance(raw_row_count, bool)
-        or not isinstance(raw_row_count, int)
-        or raw_row_count != len(parsed_rows)
-        or raw_row_count <= 0
-    ):
-        return False, "market_source_capture_raw_row_count_invalid"
-    if source.get("execution_source_capture_row_count") != raw_row_count:
-        return False, "market_source_capture_raw_row_count_not_bound"
-    if not parsed_rows:
-        return False, "market_source_capture_raw_rows_missing"
-    raw_rows_by_stock: dict[str, Mapping[str, object]] = {}
-    for row in parsed_rows:
-        stock_code = row.get("stock_code")
-        if not isinstance(stock_code, str) or stock_code in raw_rows_by_stock:
-            return False, "market_source_capture_raw_stock_ambiguous"
-        raw_rows_by_stock[stock_code] = row
-
-    expected_fills: dict[str, dict[str, object]] = {}
-    for item in fills:
-        raw_fill = item.get("fill")
-        expected: dict[str, object] = {}
-        for field in (
-            "fill_id",
-            "order_id",
-            "source_event_id",
-            "stock_code",
-            "side",
-            "event_date",
-            "filled_quantity",
-            "status",
-            "reference_price",
-            "fill_price",
-        ):
-            value = _paper_fill_contract_value(raw_fill, item, field)
-            if value is _PAPER_CAPTURE_MISSING:
-                return False, "paper_capture_expected_fill_fields_missing"
-            expected[field] = value
-        fill_id = expected["fill_id"]
-        if (
-            not isinstance(fill_id, str)
-            or not fill_id.strip()
-            or fill_id in expected_fills
-        ):
-            return False, "paper_capture_expected_fill_identity_invalid"
-        for field in ("order_id", "source_event_id", "stock_code", "side", "status"):
-            if not isinstance(expected[field], str) or not str(expected[field]).strip():
-                return False, "paper_capture_expected_fill_fields_invalid"
-        if expected["event_date"] != execution_date_text:
-            return False, "paper_capture_expected_fill_date_mismatch"
-        quantity = expected["filled_quantity"]
-        if isinstance(quantity, bool) or not isinstance(quantity, int) or quantity < 0:
-            return False, "paper_capture_expected_fill_quantity_invalid"
-        try:
-            reference_price = _capture_decimal(
-                expected["reference_price"],
-                allow_none=False,
-            )
-            fill_price = _capture_decimal(expected["fill_price"], allow_none=True)
-        except (TypeError, ValueError, FormalDailyInputProducerError):
-            return False, "paper_capture_expected_fill_price_invalid"
-        if reference_price is None or reference_price <= 0:
-            return False, "paper_capture_expected_fill_reference_price_invalid"
-        if fill_price is not None and fill_price <= 0:
-            return False, "paper_capture_expected_fill_price_invalid"
-        expected["reference_price_decimal"] = reference_price
-        expected["fill_price_decimal"] = fill_price
-        expected_fills[fill_id] = expected
-
-    if not expected_fills:
-        return False, "paper_capture_expected_fill_rows_missing"
-    seen_stocks: set[str] = set()
-    for expected in expected_fills.values():
-        stock_code = expected["stock_code"]
-        if not isinstance(stock_code, str) or stock_code in seen_stocks:
-            return False, "paper_capture_expected_fill_stock_ambiguous"
-        seen_stocks.add(stock_code)
-        raw_row = raw_rows_by_stock.get(stock_code)
-        if raw_row is None:
-            return False, "market_source_capture_fill_stock_not_captured"
-        try:
-            raw_price = _capture_decimal(raw_row.get("price"), allow_none=False)
-        except (TypeError, ValueError, FormalDailyInputProducerError):
-            return False, "market_source_capture_raw_row_price_invalid"
-        if raw_price != expected["reference_price_decimal"]:
-            return False, "market_source_capture_source_price_mismatch"
-        raw_event_value = raw_row.get("observed_at")
-        try:
-            raw_observed_at = _aware_datetime(
-                raw_event_value,
-                "paper_capture.raw_rows.observed_at",
-            ).astimezone(timezone.utc)
-        except (TypeError, ValueError, FormalDailyInputProducerError):
-            return False, "market_source_capture_raw_row_event_time_invalid"
-        if not window_start <= raw_observed_at <= window_end:
-            return False, "market_source_capture_raw_row_outside_capture_window"
-        fill_price_value = expected.get("fill_price_decimal")
-        quantity_value = expected.get("filled_quantity")
-        if fill_price_value is not None and not isinstance(fill_price_value, Decimal):
-            return False, "paper_capture_expected_fill_price_invalid"
-        if (
-            isinstance(quantity_value, bool)
-            or not isinstance(quantity_value, int)
-            or quantity_value < 0
-        ):
-            return False, "paper_capture_expected_fill_quantity_invalid"
-        if quantity_value > 0 and fill_price_value is None:
-            return False, "market_source_capture_fill_price_missing"
-        if quantity_value == 0 and fill_price_value is not None:
-            return False, "market_source_capture_zero_fill_price_invalid"
-    return True, None
 
 
-def _twse_mis_request_url(request_channels: str) -> str:
-    return TWSE_MIS_STOCK_INFO_ENDPOINT + "?" + urlencode(
-        {"ex_ch": request_channels, "json": "1", "delay": "0"}
-    )
+
+from data_module.formal_daily_input.twse_mis_and_calendar import (
+    _PAPER_CAPTURE_MISSING,
+    _twse_mis_request_url,
+    _parse_twse_mis_raw_rows,
+    _paper_fill_contract_value,
+    _capture_decimal,
+    _validate_snapshot_calendar_adjacency,
+    _validate_paper_fill_calendar_days,
+    _validate_paper_boundary_reconciliation,
+)
 
 
-def _parse_twse_mis_raw_rows(
-    raw_response: bytes,
-    *,
-    request_channels: str,
-    execution_date: date,
-    captured_at: datetime,
-) -> tuple[list[dict[str, object]], str | None]:
-    """Rebuild quote rows from the fixed TWSE MIS wire response contract."""
-
-    try:
-        payload_value = json.loads(raw_response.decode("utf-8"))
-    except (UnicodeError, json.JSONDecodeError):
-        return [], "market_source_capture_raw_response_json_invalid"
-    if not isinstance(payload_value, Mapping):
-        return [], "market_source_capture_raw_response_not_object"
-    rtcode = payload_value.get("rtcode")
-    if type(rtcode) is not str or rtcode not in {"000", "0", "0000"}:
-        return [], "market_source_capture_raw_response_status_invalid"
-    rtmessage = payload_value.get("rtmessage")
-    if type(rtmessage) is not str or rtmessage != "OK":
-        return [], "market_source_capture_raw_response_message_invalid"
-    messages = payload_value.get("msgArray")
-    if not isinstance(messages, list) or not messages:
-        return [], "market_source_capture_raw_response_rows_missing"
-    requested_codes: list[str] = []
-    requested_exchanges: dict[str, str] = {}
-    for channel in request_channels.split("|"):
-        if channel[:4] not in {"tse_", "otc_"} or not channel.endswith(".tw"):
-            return [], "market_source_capture_request_channel_invalid"
-        code = channel[4:-3]
-        if len(code) != 4 or not code.isdigit() or code in requested_codes:
-            return [], "market_source_capture_request_channel_invalid"
-        requested_codes.append(code)
-        requested_exchanges[code] = channel[:3]
-    requested = set(requested_codes)
-    rows: list[dict[str, object]] = []
-    seen_codes: set[str] = set()
-    for message in messages:
-        if not isinstance(message, Mapping):
-            return [], "market_source_capture_raw_response_row_invalid"
-        stock_code = message.get("c")
-        if not isinstance(stock_code, str) or stock_code not in requested:
-            return [], "market_source_capture_raw_response_symbol_mismatch"
-        if message.get("ex") != requested_exchanges[stock_code] or stock_code in seen_codes:
-            return [], "market_source_capture_raw_response_symbol_invalid"
-        trade_date = message.get("d")
-        if not isinstance(trade_date, str) or trade_date != execution_date.strftime("%Y%m%d"):
-            return [], "market_source_capture_raw_response_date_mismatch"
-        tlong = message.get("tlong")
-        if not isinstance(tlong, str) or not tlong.isdigit():
-            return [], "market_source_capture_raw_response_timestamp_invalid"
-        timestamp_millis = int(tlong)
-        seconds, milliseconds = divmod(timestamp_millis, 1000)
-        try:
-            row_event_at = (
-                datetime.fromtimestamp(seconds, tz=timezone.utc)
-                + timedelta(milliseconds=milliseconds)
-            )
-        except (OverflowError, OSError, ValueError):
-            return [], "market_source_capture_raw_response_timestamp_invalid"
-        row_event_local = row_event_at.astimezone(TAIPEI)
-        if row_event_local.date() != execution_date:
-            return [], "market_source_capture_raw_response_event_date_mismatch"
-        if not RULE_SESSION_OPEN <= row_event_local.time().replace(tzinfo=None) < RULE_SESSION_CLOSE:
-            # 開盤瞬間 MIS 可回傳同日尚未成交的盤前列；拒絕該列，僅允許
-            # 排程有限重取。價格、日期、時鐘不補造，盤後／錯日仍永久拒絕。
-            capture_local = captured_at.astimezone(TAIPEI)
-            opening = datetime.combine(execution_date, RULE_SESSION_OPEN, tzinfo=TAIPEI)
-            if (
-                opening <= capture_local < opening + timedelta(minutes=2)
-                and opening - timedelta(minutes=1) <= row_event_local < opening
-                and message.get("t") == row_event_local.strftime("%H:%M:%S")
-                and message.get("o") == "-"
-                and message.get("z") == "-"
-                and message.get("v") == "0"
-            ):
-                return [], "market_source_capture_raw_response_session_open_not_ready"
-            return [], "market_source_capture_raw_response_event_outside_session"
-        if row_event_at > captured_at:
-            return [], "market_source_capture_raw_response_event_after_capture"
-        trade_time = message.get("t")
-        if not isinstance(trade_time, str) or trade_time != row_event_local.strftime("%H:%M:%S"):
-            return [], "market_source_capture_raw_response_time_field_mismatch"
-        try:
-            open_price = _capture_decimal(message.get("o"), allow_none=False)
-        except (TypeError, ValueError, FormalDailyInputProducerError):
-            return [], "market_source_capture_raw_response_open_price_invalid"
-        if open_price is None or open_price <= 0:
-            return [], "market_source_capture_raw_response_open_price_invalid"
-        seen_codes.add(stock_code)
-        rows.append(
-            {
-                "raw_row_id": f"{requested_exchanges[stock_code]}:{stock_code}:{tlong}",
-                "stock_code": stock_code,
-                "execution_date": execution_date.isoformat(),
-                "observed_at": row_event_at.isoformat(),
-                "price": format(open_price, "f"),
-                "exchange": requested_exchanges[stock_code],
-                "tlong": tlong,
-            }
-        )
-    if seen_codes != requested:
-        return [], "market_source_capture_raw_response_requested_symbol_missing"
-    return rows, None
 
 
-_PAPER_CAPTURE_MISSING = object()
 
 
-def _paper_fill_contract_value(
-    raw_fill: object,
-    item: Mapping[str, object],
-    field: str,
-) -> object:
-    """Read a persisted fill field without treating ``None`` as absent."""
-
-    if isinstance(raw_fill, Mapping) and field in raw_fill:
-        return raw_fill[field]
-    if raw_fill is not None and hasattr(raw_fill, field):
-        return getattr(raw_fill, field)
-    if field in item:
-        return item[field]
-    return _PAPER_CAPTURE_MISSING
 
 
-def _capture_decimal(value: object, *, allow_none: bool) -> Decimal | None:
-    if value is None and allow_none:
-        return None
-    # Captured wire rows are canonical strings, while the read-only Paper
-    # ledger reader deliberately exposes validated ``Decimal`` values from
-    # ``PaperTradeFill``.  Accept both representations without ever coercing
-    # a binary float (which could hide a price mismatch).
-    if isinstance(value, Decimal):
-        parsed = value
-    elif isinstance(value, str) and value.strip():
-        try:
-            parsed = Decimal(value)
-        except InvalidOperation as error:
-            raise ValueError("capture Decimal is invalid") from error
-    else:
-        raise ValueError("capture Decimal must be a canonical string or Decimal")
-    if not parsed.is_finite():
-        raise ValueError("capture Decimal must be finite")
-    return parsed
 
 
-def _validate_snapshot_calendar_adjacency(
-    snapshots: Sequence[Mapping[str, object]],
-    calendar: OfficialTradingCalendar,
-) -> None:
-    """證明每個 output boundary 的 input 是前一個官方交易日。"""
-
-    get_range = getattr(calendar, "get_trading_days_in_range", None)
-    if not callable(get_range):
-        raise FormalDailyInputProducerError(
-            "official trading calendar range evidence is unavailable"
-        )
-    for start, end in zip(snapshots, snapshots[1:]):
-        start_day = _required_date_object(start.get("decision_date"), "snapshot start date")
-        end_day = _required_date_object(end.get("decision_date"), "snapshot end date")
-        if end_day <= start_day:
-            raise FormalDailyInputProducerError(
-                "paper snapshot decision dates are not increasing"
-            )
-        try:
-            rows = get_range(start_day, end_day, allow_online_probe=True)
-        except Exception as error:  # noqa: BLE001
-            raise FormalDailyInputProducerError(
-                f"official calendar range evidence failed:{_safe_error(error)}"
-            ) from error
-        open_dates: list[str] = []
-        for row in rows:
-            if not isinstance(row, Mapping):
-                raise FormalDailyInputProducerError(
-                    "official calendar range row is invalid"
-                )
-            if row.get("is_trading_day") is None:
-                raise FormalDailyInputProducerError(
-                    "official calendar range contains unknown trading day"
-                )
-            if row.get("is_trading_day") is True:
-                open_dates.append(
-                    _canonical_date_text(row.get("date_str"), "calendar date")
-                )
-        if tuple(open_dates[-2:]) != (start_day.isoformat(), end_day.isoformat()):
-            raise FormalDailyInputProducerError(
-                "paper snapshots skip an official trading-day boundary"
-            )
 
 
-def _validate_paper_fill_calendar_days(
-    fills: Sequence[Mapping[str, object]],
-    calendar: OfficialTradingCalendar,
-) -> None:
-    """確認每筆成交日都有獨立的官方開市證據。"""
-
-    for item in fills:
-        event_day = _record_date(item, "event_date", "paper fill")
-        try:
-            is_trading_day, reason = calendar.is_official_trading_day(
-                event_day,
-                allow_online_probe=True,
-            )
-        except Exception as error:  # noqa: BLE001 - unknown source is unsafe
-            raise FormalDailyInputProducerError(
-                f"paper fill official calendar evidence failed:{_safe_error(error)}"
-            ) from error
-        if is_trading_day is not True:
-            raise FormalDailyInputProducerError(
-                "paper fill event date is not an officially proven trading day:"
-                f"{event_day.isoformat()}:{reason}"
-            )
 
 
-def _validate_paper_boundary_reconciliation(
-    *,
-    start: Mapping[str, object],
-    end: Mapping[str, object],
-    fills: Sequence[Mapping[str, object]],
-) -> None:
-    start_quantities = {
-        _record_text(item, "stock_code", "start position"): _record_int(
-            item, "quantity", "start position"
-        )
-        for item in _record_sequence(start, "positions", "start snapshot")
-    }
-    end_quantities = {
-        _record_text(item, "stock_code", "end position"): _record_int(
-            item, "quantity", "end position"
-        )
-        for item in _record_sequence(end, "positions", "end snapshot")
-    }
-    deltas: dict[str, int] = {}
-    for item in fills:
-        symbol = _record_text(item, "stock_code", "paper fill")
-        value = _record_int(item, "filled_quantity", "paper fill")
-        signed = (
-            value
-            if _record_text(item, "side", "paper fill") == "buy"
-            else -value
-        )
-        deltas[symbol] = deltas.get(symbol, 0) + signed
-    symbols = sorted(set(start_quantities) | set(end_quantities) | set(deltas))
-    for symbol in symbols:
-        expected = end_quantities.get(symbol, 0) - start_quantities.get(symbol, 0)
-        observed = deltas.get(symbol, 0)
-        if expected != observed:
-            raise FormalDailyInputProducerError(
-                f"paper fill quantity reconciliation mismatch:{symbol}"
-            )
-    start_cash = _decimal_object(start.get("cash_decimal"), "start cash")
-    end_cash = _decimal_object(end.get("cash_decimal"), "end cash")
-    cash_delta = Decimal("0.00")
-    for item in fills:
-        gross = _record_decimal(item, "gross_amount", "paper fill")
-        # fill_price 已含 slippage；正式現金守恆只結算 commission + tax。
-        # total_cost 仍保留完整執行成本歸因，不在此重扣。
-        commission = _record_decimal(item, "commission", "paper fill")
-        tax = _record_decimal(item, "tax", "paper fill")
-        settlement_cost = (commission + tax).quantize(Decimal("0.01"))
-        cash_delta += (
-            gross - settlement_cost
-            if _record_text(item, "side", "paper fill") == "sell"
-            else -gross - settlement_cost
-        )
-    expected_cash = (start_cash + cash_delta).quantize(Decimal("0.01"))
-    if end_cash.quantize(Decimal("0.01")) != expected_cash:
-        raise FormalDailyInputProducerError(
-            "paper fill cash reconciliation mismatch"
-        )
+
 
 
 def _turnover_before_date(
@@ -5903,206 +3927,55 @@ def _write_formal_ledger_sqlite(
         connection.close()
 
 
-def _mapping_sequence(value: object, field_name: str) -> tuple[Mapping[str, object], ...]:
-    if not isinstance(value, (list, tuple)):
-        raise FormalDailyInputProducerError(f"{field_name} must be an array")
-    result: list[Mapping[str, object]] = []
-    for item in value:
-        if not isinstance(item, Mapping):
-            raise FormalDailyInputProducerError(f"{field_name} row must be an object")
-        result.append(item)
-    return tuple(result)
+from data_module.formal_daily_input.record_validators import (
+    _mapping_sequence,
+    _record_value,
+    _record_text,
+    _record_date,
+    _record_int,
+    _record_decimal,
+    _record_sequence,
+    _paper_rows_content_hash,
+    _required_nonempty_text,
+    _canonical_date_text,
+    _required_date_object,
+    _required_nonnegative_int,
+    _required_integer,
+    _strict_sqlite_bool,
+    _finite_decimal,
+    _decimal_object,
+)
 
 
-def _record_value(
-    record: Mapping[str, object],
-    key: str,
-    record_name: str,
-) -> object:
-    if key not in record:
-        raise FormalDailyInputProducerError(
-            f"{record_name} is missing required field: {key}"
-        )
-    return record[key]
 
 
-def _record_text(
-    record: Mapping[str, object],
-    key: str,
-    record_name: str,
-) -> str:
-    return _required_nonempty_text(
-        _record_value(record, key, record_name),
-        f"{record_name}.{key}",
-    )
 
 
-def _record_date(
-    record: Mapping[str, object],
-    key: str,
-    record_name: str,
-) -> date:
-    return _required_date_object(
-        _record_value(record, key, record_name),
-        f"{record_name}.{key}",
-    )
 
 
-def _record_int(
-    record: Mapping[str, object],
-    key: str,
-    record_name: str,
-) -> int:
-    return _required_nonnegative_int(
-        _record_value(record, key, record_name),
-        f"{record_name}.{key}",
-    )
 
 
-def _record_decimal(
-    record: Mapping[str, object],
-    key: str,
-    record_name: str,
-) -> Decimal:
-    return _decimal_object(
-        _record_value(record, key, record_name),
-        f"{record_name}.{key}",
-    )
 
 
-def _record_sequence(
-    record: Mapping[str, object],
-    key: str,
-    record_name: str,
-) -> tuple[Mapping[str, object], ...]:
-    return _mapping_sequence(
-        _record_value(record, key, record_name),
-        f"{record_name}.{key}",
-    )
 
 
-def _paper_rows_content_hash(
-    rows: Sequence[Mapping[str, object]],
-    *,
-    schema_version: str,
-) -> str:
-    """Hash validated row identities from one SQLite read transaction.
-
-    Each source row's ``content_hash`` is calculated only after its complete
-    Decimal/domain/custody validation.  The aggregate therefore changes when
-    any source payload changes, including a change that is only present in a
-    WAL frame.  It intentionally does not claim that the SQLite main file is
-    the complete source artifact.
-    """
-
-    normalized: list[dict[str, str]] = []
-    for row in rows:
-        if "snapshot_id" in row:
-            normalized.append(
-                {
-                    "kind": "snapshot",
-                    "id": _record_text(row, "snapshot_id", "paper snapshot"),
-                    "date": _record_date(
-                        row, "decision_date", "paper snapshot"
-                    ).isoformat(),
-                    "content_hash": _record_text(
-                        row, "content_hash", "paper snapshot"
-                    ),
-                }
-            )
-        else:
-            normalized.append(
-                {
-                    "kind": "fill",
-                    "id": _record_text(row, "fill_id", "paper fill"),
-                    "date": _record_date(row, "event_date", "paper fill").isoformat(),
-                    "content_hash": _record_text(
-                        row, "content_hash", "paper fill"
-                    ),
-                }
-            )
-    return _payload_hash(
-        {
-            "schema_version": schema_version,
-            "row_count": len(normalized),
-            "rows": normalized,
-        }
-    )
 
 
-def _required_nonempty_text(value: object, field_name: str) -> str:
-    if not isinstance(value, str) or not value.strip():
-        raise FormalDailyInputProducerError(f"{field_name} must be non-empty text")
-    return value.strip()
 
 
-def _canonical_date_text(value: object, field_name: str) -> str:
-    text = _required_nonempty_text(value, field_name)
-    try:
-        parsed = date.fromisoformat(text)
-    except ValueError as error:
-        raise FormalDailyInputProducerError(f"{field_name} must be YYYY-MM-DD") from error
-    if parsed.isoformat() != text:
-        raise FormalDailyInputProducerError(f"{field_name} must be YYYY-MM-DD")
-    return text
 
 
-def _required_date_object(value: object, field_name: str) -> date:
-    if isinstance(value, date) and not isinstance(value, datetime):
-        return value
-    return date.fromisoformat(_canonical_date_text(value, field_name))
 
 
-def _required_nonnegative_int(value: object, field_name: str) -> int:
-    if isinstance(value, bool):
-        raise FormalDailyInputProducerError(f"{field_name} must be a non-negative integer")
-    if isinstance(value, int):
-        parsed = value
-    elif isinstance(value, str) and value.strip().isdigit():
-        parsed = int(value.strip())
-    else:
-        raise FormalDailyInputProducerError(f"{field_name} must be a non-negative integer")
-    if parsed < 0:
-        raise FormalDailyInputProducerError(f"{field_name} must be a non-negative integer")
-    return parsed
 
 
-def _required_integer(value: object, field_name: str) -> int:
-    if isinstance(value, bool):
-        raise FormalDailyInputProducerError(f"{field_name} must be an integer")
-    if isinstance(value, int):
-        return value
-    if isinstance(value, str):
-        try:
-            return int(value.strip())
-        except ValueError as error:
-            raise FormalDailyInputProducerError(f"{field_name} must be an integer") from error
-    raise FormalDailyInputProducerError(f"{field_name} must be an integer")
 
 
-def _strict_sqlite_bool(value: object, field_name: str) -> bool:
-    parsed = _required_nonnegative_int(value, field_name)
-    if parsed not in (0, 1):
-        raise FormalDailyInputProducerError(f"{field_name} must be 0 or 1")
-    return bool(parsed)
 
 
-def _finite_decimal(value: object, field_name: str) -> Decimal:
-    if isinstance(value, bool) or isinstance(value, float):
-        raise FormalDailyInputProducerError(f"{field_name} must be an exact Decimal value")
-    try:
-        parsed = value if isinstance(value, Decimal) else Decimal(str(value))
-    except (InvalidOperation, TypeError, ValueError) as error:
-        raise FormalDailyInputProducerError(f"{field_name} must be an exact Decimal value") from error
-    if not parsed.is_finite():
-        raise FormalDailyInputProducerError(f"{field_name} must be finite")
-    return parsed
 
 
-def _decimal_object(value: object, field_name: str) -> Decimal:
-    if not isinstance(value, Decimal):
-        raise FormalDailyInputProducerError(f"{field_name} must be Decimal")
-    return value
+
 
 
 def _bind_same_run_formal_sources(
@@ -7035,229 +4908,46 @@ def _output_preflight_blockers(path: Path) -> list[str]:
     return []
 
 
-def _publication_root_projection(
-    path: Path | None,
-) -> tuple[dict[str, object], list[str]]:
-    """檢查 durable publication root；不建立目錄或讀取來源資料。"""
-
-    if path is None:
-        return {
-            "configured": False,
-            "path": None,
-            "mode": "candidate_only_temp_output",
-        }, []
-    resolved = path.expanduser().resolve()
-    repository_output = Path(__file__).resolve().parents[1] / "output"
-    temp_root = Path(tempfile.gettempdir()).resolve()
-    allowed = False
-    persistence = ""
-    try:
-        resolved.relative_to(repository_output.resolve())
-        allowed = True
-        persistence = "repository_output_append_only_runs"
-    except ValueError:
-        try:
-            resolved.relative_to(temp_root)
-            allowed = True
-            persistence = "isolated_temp_append_only_runs"
-        except ValueError:
-            pass
-    blockers: list[str] = []
-    if not allowed:
-        blockers.append("publication_root_must_be_repo_output_or_os_temp")
-    if resolved.exists() and not resolved.is_dir():
-        blockers.append("publication_root_is_not_directory")
-    if path.expanduser().resolve() == Path.cwd().resolve():
-        blockers.append("publication_root_must_not_be_repository_root")
-    return {
-        "configured": True,
-        "path": str(resolved),
-        "mode": "immutable_run_directory",
-        "persistence": persistence or "rejected",
-    }, blockers
+from data_module.formal_daily_input.io_and_hash_helpers import (
+    _prepare_publication_root,
+    _publication_root_projection,
+)
 
 
-def _prepare_publication_root(path: Path) -> Path:
-    projection, blockers = _publication_root_projection(path)
-    if blockers:
-        raise FormalDailyInputProducerError(
-            "publication root rejected:" + ",".join(blockers)
-        )
-    raw_path = projection.get("path")
-    if not isinstance(raw_path, str) or not raw_path:
-        raise FormalDailyInputProducerError("publication root path is invalid")
-    resolved = Path(raw_path)
-    try:
-        resolved.mkdir(parents=True, exist_ok=True)
-    except OSError as error:
-        raise FormalDailyInputProducerError(
-            f"publication root cannot be created:{type(error).__name__}"
-        ) from error
-    if not resolved.is_dir():
-        raise FormalDailyInputProducerError("publication root is not a directory")
-    return resolved
 
 
-def _require_temp_path(path: Path, field_name: str) -> None:
-    try:
-        path.relative_to(Path(tempfile.gettempdir()).resolve())
-    except ValueError as error:
-        raise FormalDailyInputProducerError(
-            f"{field_name} must be under operating-system TEMP"
-        ) from error
 
 
-def _clock_is_current(
-    clock: ProspectiveFormalClock | None,
-    now_taipei: datetime,
-) -> bool:
-    return clock is not None and clock.activation_trading_day == now_taipei.date()
 
 
-def _clock_decision_time(clock: ProspectiveFormalClock) -> time | None:
-    value = clock.payload.get("decision_time")
-    if not isinstance(value, str):
-        return None
-    try:
-        parsed = time.fromisoformat(value)
-    except ValueError:
-        return None
-    return parsed.replace(tzinfo=None) if parsed.tzinfo is None else None
 
 
-def _read_rule_requests(path: Path) -> tuple[ProspectiveRuleSnapshotRequest, ...]:
-    payload = _read_json_value(path)
-    if not isinstance(payload, list) or not payload:
-        raise FormalDailyInputProducerError("Rule requests are invalid")
-    requests: list[ProspectiveRuleSnapshotRequest] = []
-    for item in payload:
-        if not isinstance(item, Mapping):
-            raise FormalDailyInputProducerError("Rule request row is invalid")
-        decision_date = item.get("decision_date")
-        ids = item.get("decision_snapshot_ids")
-        if not isinstance(decision_date, str) or not isinstance(ids, list):
-            raise FormalDailyInputProducerError("Rule request fields are invalid")
-        if any(not isinstance(value, str) or not value.strip() for value in ids):
-            raise FormalDailyInputProducerError("Rule request snapshot ids are invalid")
-        requests.append(
-            ProspectiveRuleSnapshotRequest(
-                decision_date=decision_date,
-                decision_snapshot_ids=tuple(ids),
-            )
-        )
-    return tuple(requests)
 
 
-def _read_symbols(path: Path) -> tuple[str, ...]:
-    value = _read_json_value(path)
-    if not isinstance(value, list) or not value:
-        raise FormalDailyInputProducerError("universe symbols must be a non-empty array")
-    symbols = tuple(item.strip() for item in value if isinstance(item, str))
-    if len(symbols) != len(value) or any(not item for item in symbols):
-        raise FormalDailyInputProducerError("universe symbols must be non-empty text")
-    if symbols != tuple(sorted(set(symbols))):
-        raise FormalDailyInputProducerError("universe symbols must be sorted and unique")
-    return symbols
 
 
-def _read_json_object(path: Path) -> dict[str, object]:
-    value = _read_json_value(path)
-    if not isinstance(value, dict):
-        raise FormalDailyInputProducerError("JSON object expected")
-    return {str(key): value_item for key, value_item in value.items()}
 
 
-def _read_json_value(path: Path) -> Any:
-    try:
-        return json.loads(path.expanduser().resolve().read_text(encoding="utf-8"))
-    except (OSError, UnicodeError, json.JSONDecodeError) as error:
-        raise FormalDailyInputProducerError(f"JSON unreadable: {path}") from error
 
 
-def _write_immutable_json(path: Path, payload: Mapping[str, object]) -> None:
-    encoded = (_canonical_json(payload) + "\n").encode("utf-8")
-    path.parent.mkdir(parents=True, exist_ok=True)
-    try:
-        with path.open("xb") as stream:
-            stream.write(encoded)
-            stream.flush()
-            os.fsync(stream.fileno())
-    except FileExistsError as error:
-        raise FormalDailyInputProducerError("daily producer receipt already exists") from error
 
 
-def _canonical_json(value: object) -> str:
-    return json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
 
 
-def _payload_hash(value: object) -> str:
-    return "sha256:" + hashlib.sha256(_canonical_json(value).encode("utf-8")).hexdigest()
 
 
-def _file_hash_or_none(path: Path) -> str | None:
-    try:
-        return file_sha256(path) if path.is_file() else None
-    except OSError:
-        return None
 
 
-def _env_configured(name: str) -> bool:
-    value = os.environ.get(name)
-    return isinstance(value, str) and bool(value.strip())
 
 
-def _aware_datetime(value: object, field_name: str) -> datetime:
-    if isinstance(value, datetime):
-        parsed = value
-    elif isinstance(value, str):
-        try:
-            parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
-        except ValueError as error:
-            raise FormalDailyInputProducerError(f"{field_name} must be ISO datetime") from error
-    else:
-        raise FormalDailyInputProducerError(f"{field_name} must be timezone-aware datetime")
-    if parsed.tzinfo is None or parsed.utcoffset() is None:
-        raise FormalDailyInputProducerError(f"{field_name} must include timezone")
-    return parsed
 
 
-def _mapping(value: object, field_name: str) -> dict[str, object]:
-    if not isinstance(value, Mapping):
-        raise FormalDailyInputProducerError(f"{field_name} must be an object")
-    return {str(key): item for key, item in value.items()}
 
 
-def _text_list(value: object) -> list[str]:
-    if value is None:
-        return []
-    if not isinstance(value, (list, tuple)):
-        raise FormalDailyInputProducerError("blockers must be an array")
-    return [str(item) for item in value]
 
 
-def _is_sha256(value: object) -> bool:
-    return (
-        isinstance(value, str)
-        and len(value) == 71
-        and value.startswith("sha256:")
-        and all(char in "0123456789abcdef" for char in value[7:])
-    )
 
 
-def _input_slug(input_name: str) -> str:
-    return {
-        "causal_non_cash_portfolio_ledger": "ledger",
-        "formal_rule_champion_snapshot_history": "rule_history",
-        "pit_sector_membership": "sector",
-    }[input_name]
-
-
-def _safe_error(error: Exception) -> str:
-    detail = str(error).splitlines()[0].strip() or type(error).__name__
-    if len(detail) > 220:
-        detail = detail[:217] + "..."
-    # Error text from dependencies should never become a secret sink.
-    return detail.replace("\x00", "?")
 
 
 __all__ = [

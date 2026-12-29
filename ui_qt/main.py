@@ -46,35 +46,12 @@ from ui_qt.views.theme_member_navigation import ThemeMemberNavigation
 
 def _configure_console_streams() -> None:
     """讓 Windows 非 UTF-8 console 不會因為啟動訊息而中止 App。"""
-
-    for stream in (sys.stdout, sys.stderr):
-        reconfigure = getattr(stream, "reconfigure", None)
-        if not callable(reconfigure):
-            continue
-        try:
-            reconfigure(encoding="utf-8", errors="backslashreplace")
-        except (OSError, ValueError):
-            # Console／test capture stream 可能不允許重新設定；啟動流程
-            # 仍應繼續，真正的 exception 會由 crash diagnostics 記錄。
-            continue
+    _mw_startup.configure_console_streams()
 
 
 def _default_theme_catalog_root(output_root: Path) -> Path:
     """選標準版本庫；不存在時只回退到已知的開發版 snapshots 位置。"""
-
-    default = Path(output_root) / "theme_research_snapshots"
-    if default.is_dir():
-        return default
-    known_snapshot_root = (
-        Path(__file__).resolve().parents[1]
-        / "output"
-        / "tasks"
-        / "baldr-post-completion-execution"
-        / "snapshots"
-    )
-    if known_snapshot_root.is_dir():
-        return known_snapshot_root
-    return default
+    return _mw_paths.default_theme_catalog_root(output_root, repo_root=Path(__file__).resolve().parents[1])
 
 
 # 直接啟動桌面 App 時，在載入 Qt 與各服務前先裝上 crash hooks；單元測試匯入
@@ -199,6 +176,26 @@ from ui_qt.widgets.left_navigation import LeftNavigationWidget, NavigationItem
 from ui_qt.widgets.adaptive_workspace_stack import AdaptiveWorkspaceStack
 from ui_qt.widgets.layout_helpers import bounded_initial_window_geometry, set_scroll_content_constraints
 from ui_qt.widgets.text_sanitizer import sanitize_button_texts
+from ui_qt import main_window_bookmarks_timeline as _mw_bookmarks
+from ui_qt import main_window_decision_adapters as _mw_decisions
+from ui_qt import main_window_h20_bridge as _mw_h20
+from ui_qt import main_window_host_ports as _mw_hosts
+from ui_qt import main_window_lazy_workspaces as _mw_lazy
+from ui_qt import main_window_paths as _mw_paths
+from ui_qt import main_window_realtime_sync as _mw_realtime
+from ui_qt import main_window_research_routing as _mw_routing
+from ui_qt import main_window_setup as _mw_setup
+from ui_qt import main_window_startup as _mw_startup
+from ui_qt import main_window_shutdown as _mw_shutdown
+from ui_qt.main_window_shutdown import MainWindowShutdownCoordinator as _ShutdownCoordinator
+from ui_qt import main_window_workbench_actions as _mw_workbench
+from ui_qt.main_window_startup import (
+    bind_assembled_services as _bind_assembled_services,
+    create_company_mapping_warning as _create_company_mapping_warning,
+    format_build_identity_display as _format_build_identity_display,
+    format_build_identity_tooltip as _format_build_identity_tooltip,
+    validate_main_window_init_args as _validate_main_window_init_args,
+)
 from ui_qt.main_window_coordinator import PRODUCT_ROUTES, WORKSPACE_DEFINITIONS, PRIMARY_NAVIGATION, resolve_workspace_key
 from ui_qt.main_window_navigation_returns import (
     NavigationReturnCoordinator,
@@ -248,15 +245,7 @@ from PySide6.QtCore import QTimer
 
 
 def apply_app_theme(app: QApplication) -> None:
-    app.setStyle("Fusion")
-    loaded_families = register_qt_chinese_fonts()
-    preferred_family = preferred_qt_chinese_font_family(loaded_families)
-    if preferred_family:
-        font = QFont(preferred_family, app.font().pointSize())
-        app.setFont(font)
-    from ui_qt.theme.qss import build_dark_palette
-    app.setPalette(build_dark_palette())
-    app.setStyleSheet(build_global_stylesheet())
+    _mw_startup.apply_app_theme(app)
 
 
 def _drain_qt_deferred_deletes(
@@ -264,14 +253,40 @@ def _drain_qt_deferred_deletes(
     windows: tuple[Any, ...],
 ) -> None:
     """在 QApplication 有效期間釋放已關閉的 GUI QObject。"""
-
-    from ui_qt.main_window_shutdown import drain_qt_deferred_deletes
-
-    drain_qt_deferred_deletes(
+    _mw_shutdown.drain_qt_deferred_deletes(
         app,
         windows,
         record_diagnostic_fn=record_diagnostic,
     )
+
+
+def _delegated_property(
+    controller_getter: Any,
+    field_name: str,
+    coerce: Any = None,
+) -> Any:
+    """將協調器狀態欄位代理為屬性，避免重複 getter/setter 樣板並保留相容性。"""
+    def _get(self: Any) -> Any:
+        return getattr(controller_getter(self), field_name)
+
+    def _set(self: Any, value: Any) -> None:
+        target = controller_getter(self)
+        setattr(target, field_name, coerce(value) if coerce is not None else value)
+
+    return property(_get, _set)
+
+
+def _lazy_workspace_property(workspace_key: str, instance_attr: str) -> Any:
+    """按需建構延遲工作區的屬性代理。"""
+    def _get(self: Any) -> Any:
+        if getattr(self, instance_attr, None) is None:
+            self._ensure_lazy_workspace(workspace_key)
+        return getattr(self, instance_attr, None)
+
+    def _set(self: Any, value: Any) -> None:
+        setattr(self, instance_attr, value)
+
+    return property(_get, _set)
 
 
 class MainWindow(QMainWindow):
@@ -287,7 +302,7 @@ class MainWindow(QMainWindow):
     _DecisionDeskMarketRegimeProvider = DecisionDeskMarketRegimeProvider
 
     def _create_decision_desk_builder(self) -> DecisionDeskSnapshotBuilder:
-        composition = build_decision_desk_composition(
+        builder, loader = _mw_decisions.create_decision_desk_builder(
             config=self.config,
             regime_service=self.regime_service,
             portfolio_service=self.portfolio_service,
@@ -296,45 +311,17 @@ class MainWindow(QMainWindow):
             smart_money_service=getattr(self, "smart_money_semantic_service", None),
             market_frame_loader=getattr(self, "decision_market_frame_loader", None),
             industry_strength_service=getattr(self, "industry_strength_service", None),
-            dependencies={
-                "DecisionMarketFrameLoader": DecisionMarketFrameLoader,
-                "MarketBreadthService": MarketBreadthService,
-                "SQLiteDailyPriceMarketBreadthProvider": SQLiteDailyPriceMarketBreadthProvider,
-                "SectorRotationService": SectorRotationService,
-                "SQLiteIndustryIndexSectorRotationProvider": SQLiteIndustryIndexSectorRotationProvider,
-                "IndustryStrengthService": IndustryStrengthService,
-                "PortfolioConditionMonitor": PortfolioConditionMonitor,
-                "PortfolioChipService": PortfolioChipService,
-                "PortfolioAlertService": PortfolioAlertService,
-                "WatchlistServiceWatchlistProvider": WatchlistServiceWatchlistProvider,
-                "SQLiteRankingProvider": SQLiteRankingProvider,
-                "WatchlistTriggerService": WatchlistTriggerService,
-                "SQLiteDailyPriceRelativeStrengthLiquidityProvider": SQLiteDailyPriceRelativeStrengthLiquidityProvider,
-                "RelativeStrengthLiquidityService": RelativeStrengthLiquidityService,
-                "DecisionDeskSnapshotBuilder": DecisionDeskSnapshotBuilder,
-                "MarketDataVisibilityService": MarketDataVisibilityService,
-            },
         )
-        self.decision_market_frame_loader = composition.market_frame_loader
-        if getattr(self.config, "output_root", None) is not None:
-            composition.builder.recommendation_provider = (
-                SavedRecommendationDeskProvider(self.config)
-            )
-        return composition.builder
+        self.decision_market_frame_loader = loader
+        return builder
 
     def _capture_latest_decision_desk_snapshot(self, target_date: Any):
         """依最新本機行情建立並保存今日共用決策快照（於背景執行緒呼叫）。"""
-        from app_module.decision_desk_snapshot_storage_dtos import (
-            build_stored_decision_desk_snapshot,
+        return _mw_decisions.capture_latest_decision_desk_snapshot(
+            builder=self.decision_desk_builder,
+            config=self.config,
+            target_date=target_date,
         )
-
-        snapshot = self.decision_desk_builder.build_snapshot(target_date)
-        stored = build_stored_decision_desk_snapshot(
-            snapshot,
-            decision_date=target_date.isoformat(),
-        )
-        writer = DecisionDeskSnapshotRepository(self.config, read_only=False)
-        return writer.save_snapshot(stored)
 
     def _on_decision_desk_snapshot_captured(self) -> None:
         workbench_view = getattr(self, "workbench_view", None)
@@ -343,14 +330,7 @@ class MainWindow(QMainWindow):
 
     def _build_latest_theme_research_snapshot(self, catalog_root: Path):
         """依最新本機行情建立題材研究快照（於背景執行緒呼叫）。"""
-        from app_module.theme_research_snapshot_builder import build_theme_research_snapshot
-
-        return build_theme_research_snapshot(
-            db_path=Path(self.config.db_file),
-            mapping_csv=Path(self.config.meta_data_dir) / "industry_theme_stock_map.csv",
-            catalog_root=catalog_root,
-            overwrite=True,
-        )
+        return _mw_decisions.build_latest_theme_research_snapshot(config=self.config, catalog_root=catalog_root)
 
     def _on_theme_snapshot_built(self) -> None:
         workbench_view = getattr(self, "workbench_view", None)
@@ -358,92 +338,33 @@ class MainWindow(QMainWindow):
             workbench_view.refresh_dashboard()
 
     def _bind_selected_journey_readers(self) -> None:
-        from app_module.stock_research_chart_marker_composition import (
-            ChartMarkerSource, SelectedPortfolioTradeReadAdapter, SelectedJournalReadAdapter,
+        _mw_decisions.bind_selected_journey_readers(
+            portfolio_service=self.portfolio_service,
+            journal_storage_selection=self.journal_storage_selection,
+            journal_service=self.journal_service,
+            journey_service=self.decision_outcome_journey_service,
         )
-        from app_module.stock_research_chart_marker_reader import StockChartMarkerRecordSource
-        store = self.portfolio_service.store
-        route = getattr(store, "route", None)
-        if route is not None:
-            self.decision_outcome_journey_service.portfolio_trade_reader = SelectedPortfolioTradeReadAdapter(
-                ChartMarkerSource(store.trades_file, StockChartMarkerRecordSource.ACTUAL_TRADES,
-                                  store._io_custody.guard), account_id=route.identity.key)
-        paths = self.journal_storage_selection.paths
-        if paths is not None:
-            legacy = self.journal_storage_selection.legacy_read_only
-            def guard(path: Path) -> Path:
-                paths.assert_selected(path, legacy_read_only=legacy)
-                return path
-            self.decision_outcome_journey_service.journal_reader = SelectedJournalReadAdapter(
-                ChartMarkerSource(self.journal_service.store.journal_file,
-                                  StockChartMarkerRecordSource.RECOMMENDATION_CONFIRMATIONS, guard),
-                journal_paths=paths, legacy_read_only=legacy)
 
     def _clear_stock_chart_markers(self, _context: object = None) -> None:
-        self._chart_marker_generation = getattr(self, "_chart_marker_generation", 0) + 1
-        worker = getattr(self, "_chart_marker_worker", None)
-        if worker is not None:
-            try:
-                if worker.isRunning():
-                    worker.cancel(wait=False)
-            except RuntimeError:
-                pass
-        workspace = getattr(self, "stock_research_workspace", None)
-        if workspace is not None:
-            workspace.report_view.set_chart_marker_reader(None, None)
+        self._chart_marker_generation = _mw_decisions.clear_stock_chart_markers(
+            current_generation=getattr(self, "_chart_marker_generation", 0),
+            worker=getattr(self, "_chart_marker_worker", None),
+            workspace=getattr(self, "stock_research_workspace", None),
+        )
 
     def _load_stock_chart_markers(self, report: object) -> None:
-        from app_module.stock_research_chart_marker_composition import ChartMarkerSource, compose_saved_chart_markers
-        from app_module.stock_research_chart_marker_reader import StockChartMarkerRecordSource, StockChartMarkerReadResult
-        from app_module.stock_research_report_dtos import StockResearchReportDTO
-        from ui_qt.views.stock_research_report_view import _stock_chart_cutoff_date
-        from ui_qt.workers.task_worker import TaskWorker
-
-        self._clear_stock_chart_markers()
-        workspace = self.stock_research_workspace
-        if workspace is None or not isinstance(report, StockResearchReportDTO):
-            return
-        view = workspace.report_view
-        context = view._loaded_request_context
-        if context is None or view._loaded_report is not report or not context.source_id:
-            return
-        cutoff = _stock_chart_cutoff_date(report, context)
-        if not cutoff or context.stock_code != report.stock_code:
-            return
-        generation = self._chart_marker_generation
-        store = self.portfolio_service.store
-        route = getattr(store, "route", None)
-        account_id = route.identity.key if route is not None else "default"
-        journal_paths = self.journal_storage_selection.paths
-        legacy_journal = self.journal_storage_selection.legacy_read_only
-        def journal_guard(path: Path) -> Path:
-            if journal_paths is not None:
-                journal_paths.assert_selected(path, legacy_read_only=legacy_journal)
-            return path
-        sources = (
-            ChartMarkerSource(store.trades_file, StockChartMarkerRecordSource.ACTUAL_TRADES,
-                              store._io_custody.guard),
-            ChartMarkerSource(self.journal_service.store.journal_file,
-                              StockChartMarkerRecordSource.RECOMMENDATION_CONFIRMATIONS, journal_guard),
+        _mw_h20.load_stock_chart_markers(
+            report,
+            clear_markers=self._clear_stock_chart_markers,
+            get_generation=lambda: self._chart_marker_generation,
+            workspace=self.stock_research_workspace,
+            portfolio_service=self.portfolio_service,
+            journal_storage_selection=self.journal_storage_selection,
+            journal_service=self.journal_service,
+            is_shutdown_requested=lambda: bool(getattr(self, "_shutdown_close_requested", False)),
+            get_current_worker=lambda: getattr(self, "_chart_marker_worker", None),
+            set_current_worker=lambda value: setattr(self, "_chart_marker_worker", value),
         )
-        worker = TaskWorker(compose_saved_chart_markers, report, cutoff_date=cutoff,
-                            account_id=account_id, expected_source_id=context.source_id, sources=sources)
-        self._chart_marker_worker = worker
-        def apply(result: object) -> None:
-            if (generation != self._chart_marker_generation or view._closing
-                    or getattr(self, "_shutdown_close_requested", False)
-                    or view._loaded_report is not report or view._loaded_request_context != context):
-                return
-            if isinstance(result, StockChartMarkerReadResult):
-                view._chart_marker_diagnostics = result.diagnostics
-                view.set_chart_marker_evidence(result.candidates, result.identities)
-        worker.finished.connect(apply)
-        worker.native_thread_finished.connect(
-            lambda: setattr(self, "_chart_marker_worker", None)
-            if getattr(self, "_chart_marker_worker", None) is worker else None
-        )
-        worker.native_thread_finished.connect(worker.deleteLater)
-        worker.start()
 
     def _h20(self) -> PersonalH20Controller:
         ctrl = self.__dict__.get("_h20_controller")
@@ -453,167 +374,25 @@ class MainWindow(QMainWindow):
         return ctrl
 
     def _h20_host_port(self) -> PersonalH20HostPort:
-        return PersonalH20HostPort(
-            get_workspace=lambda: getattr(self, "stock_research_workspace", None),
-            get_research_widget=lambda: getattr(self, "personal_h20_research_widget", None),
-            get_watchlist_service=lambda: getattr(self, "watchlist_service", None),
-            get_watchlist_view=lambda: getattr(self, "watchlist_view", None),
-            get_report_service=lambda: getattr(self, "stock_research_report_service", None),
-            get_parent_widget=lambda: self,
-            is_shutdown_requested=lambda: bool(getattr(self, "_shutdown_close_requested", False)),
-            get_configuration=self._personal_h20_configuration,
-            get_sqlite_read_root=self._personal_h20_sqlite_read_root,
-            show_status=lambda message: self.statusBar().showMessage(message),
-            open_stock_research_context=self._open_stock_research_context,
-            ensure_loading_visible=self._ensure_personal_h20_loading_visible,
-            get_refresh_button=lambda: getattr(self, "_personal_h20_refresh_button", None),
-            get_loading_label=lambda: getattr(self, "_personal_h20_loading_label", None),
-            get_cancel_read_button=lambda: getattr(self, "_personal_h20_cancel_read_button", None),
-            get_loading_timer=lambda: getattr(self, "_personal_h20_loading_timer", None),
-            get_read_started_at=lambda: float(getattr(self, "_personal_h20_read_started_at", 0.0)),
-            set_read_started_at=lambda value: setattr(self, "_personal_h20_read_started_at", value),
-            get_read_phase=lambda: str(getattr(self, "_personal_h20_read_phase", "準備原保存名單")),
-            set_read_phase=lambda value: setattr(self, "_personal_h20_read_phase", value),
-            dialog_cls=StockResearchReportDialog,
-        )
+        return _mw_hosts.build_h20_host_port(self, dialog_cls=StockResearchReportDialog)
 
-    @property
-    def _personal_h20_generation(self) -> int:
-        return self._h20().generation
-
-    @_personal_h20_generation.setter
-    def _personal_h20_generation(self, value: int) -> None:
-        self._h20().generation = int(value)
-
-    @property
-    def _personal_h20_cohort_generation(self) -> int:
-        return self._h20().cohort_generation
-
-    @_personal_h20_cohort_generation.setter
-    def _personal_h20_cohort_generation(self, value: int) -> None:
-        self._h20().cohort_generation = int(value)
-
-    @property
-    def _personal_h20_cancel_requested(self) -> bool:
-        return self._h20().cancel_requested
-
-    @_personal_h20_cancel_requested.setter
-    def _personal_h20_cancel_requested(self, value: bool) -> None:
-        self._h20().cancel_requested = bool(value)
-
-    @property
-    def _personal_h20_worker(self) -> Any:
-        return self._h20().worker
-
-    @_personal_h20_worker.setter
-    def _personal_h20_worker(self, value: Any) -> None:
-        self._h20().worker = value
-
-    @property
-    def _personal_h20_cohort_worker(self) -> Any:
-        return self._h20().cohort_worker
-
-    @_personal_h20_cohort_worker.setter
-    def _personal_h20_cohort_worker(self, value: Any) -> None:
-        self._h20().cohort_worker = value
-
-    @property
-    def _personal_h20_bookmark_worker(self) -> Any:
-        return self._h20().bookmark_worker
-
-    @_personal_h20_bookmark_worker.setter
-    def _personal_h20_bookmark_worker(self, value: Any) -> None:
-        self._h20().bookmark_worker = value
-
-    @property
-    def _personal_h20_return_worker(self) -> Any:
-        return self._h20().return_worker
-
-    @_personal_h20_return_worker.setter
-    def _personal_h20_return_worker(self, value: Any) -> None:
-        self._h20().return_worker = value
-
-    @property
-    def _personal_h20_saved_context(self) -> Any:
-        return self._h20().saved_context
-
-    @_personal_h20_saved_context.setter
-    def _personal_h20_saved_context(self, value: Any) -> None:
-        self._h20().saved_context = value
-
-    @property
-    def _personal_h20_saved_reference(self) -> Any:
-        return self._h20().saved_reference
-
-    @_personal_h20_saved_reference.setter
-    def _personal_h20_saved_reference(self, value: Any) -> None:
-        self._h20().saved_reference = value
-
-    @property
-    def _personal_h20_saved_evidence(self) -> Any:
-        return self._h20().saved_evidence
-
-    @_personal_h20_saved_evidence.setter
-    def _personal_h20_saved_evidence(self, value: Any) -> None:
-        self._h20().saved_evidence = value
-
-    @property
-    def _personal_h20_bookmark_origin(self) -> tuple[Any, ...] | None:
-        return self._h20().bookmark_origin
-
-    @_personal_h20_bookmark_origin.setter
-    def _personal_h20_bookmark_origin(self, value: tuple[Any, ...] | None) -> None:
-        self._h20().bookmark_origin = value
-
-    @property
-    def _personal_h20_bookmark_evidence(self) -> Any:
-        return self._h20().bookmark_evidence
-
-    @_personal_h20_bookmark_evidence.setter
-    def _personal_h20_bookmark_evidence(self, value: Any) -> None:
-        self._h20().bookmark_evidence = value
-
-    @property
-    def _personal_h20_cohort_reference(self) -> Any:
-        return self._h20().cohort_reference
-
-    @_personal_h20_cohort_reference.setter
-    def _personal_h20_cohort_reference(self, value: Any) -> None:
-        self._h20().cohort_reference = value
-
-    @property
-    def _personal_h20_cohort_view(self) -> Any:
-        return self._h20().cohort_view
-
-    @_personal_h20_cohort_view.setter
-    def _personal_h20_cohort_view(self, value: Any) -> None:
-        self._h20().cohort_view = value
-
-    @property
-    def _personal_h20_origin_view(self) -> Any:
-        return self._h20().origin_view
-
-    @_personal_h20_origin_view.setter
-    def _personal_h20_origin_view(self, value: Any) -> None:
-        self._h20().origin_view = value
-
-    @property
-    def _personal_h20_research_origin(self) -> Any:
-        return self._h20().research_origin
-
-    @_personal_h20_research_origin.setter
-    def _personal_h20_research_origin(self, value: Any) -> None:
-        self._h20().research_origin = value
-
-    @property
-    def _personal_h20_current_research_dialogs(self) -> dict[tuple[str, ...], StockResearchReportDialog]:
-        return self._h20().current_research_dialogs
-
-    @_personal_h20_current_research_dialogs.setter
-    def _personal_h20_current_research_dialogs(
-        self, value: dict[tuple[str, ...], StockResearchReportDialog]
-    ) -> None:
-        self._h20().current_research_dialogs = value
+    _personal_h20_generation = _delegated_property(_h20, "generation", int)
+    _personal_h20_cohort_generation = _delegated_property(_h20, "cohort_generation", int)
+    _personal_h20_cancel_requested = _delegated_property(_h20, "cancel_requested", bool)
+    _personal_h20_worker = _delegated_property(_h20, "worker")
+    _personal_h20_cohort_worker = _delegated_property(_h20, "cohort_worker")
+    _personal_h20_bookmark_worker = _delegated_property(_h20, "bookmark_worker")
+    _personal_h20_return_worker = _delegated_property(_h20, "return_worker")
+    _personal_h20_saved_context = _delegated_property(_h20, "saved_context")
+    _personal_h20_saved_reference = _delegated_property(_h20, "saved_reference")
+    _personal_h20_saved_evidence = _delegated_property(_h20, "saved_evidence")
+    _personal_h20_bookmark_origin = _delegated_property(_h20, "bookmark_origin")
+    _personal_h20_bookmark_evidence = _delegated_property(_h20, "bookmark_evidence")
+    _personal_h20_cohort_reference = _delegated_property(_h20, "cohort_reference")
+    _personal_h20_cohort_view = _delegated_property(_h20, "cohort_view")
+    _personal_h20_origin_view = _delegated_property(_h20, "origin_view")
+    _personal_h20_research_origin = _delegated_property(_h20, "research_origin")
+    _personal_h20_current_research_dialogs = _delegated_property(_h20, "current_research_dialogs")
 
     def _clear_personal_h20_product(self, _context: object = None) -> None:
         self._h20().clear_product(getattr(self, "stock_research_workspace", None))
@@ -694,114 +473,42 @@ class MainWindow(QMainWindow):
         return None if configured is None else Path(configured)
 
     def _ensure_personal_h20_loading_visible(self) -> None:
-        recommendation = getattr(self, "recommendation_view", None)
-        tabs = getattr(recommendation, "result_source_tabs", None)
-        panel = getattr(self, "personal_h20_research_panel", None)
-        status_label = getattr(self, "_personal_h20_loading_label", None)
-        reveal = getattr(recommendation, "ensure_result_widget_visible", None)
-        if (tabs is not None and panel is not None and tabs.currentWidget() is panel
-                and status_label is not None and callable(reveal)):
-            reveal(status_label)
+        _mw_h20.ensure_personal_h20_loading_visible(
+            recommendation=getattr(self, "recommendation_view", None),
+            panel=getattr(self, "personal_h20_research_panel", None),
+            status_label=getattr(self, "_personal_h20_loading_label", None),
+        )
 
     def _mount_personal_h20_research(self, recommendation: Any) -> None:
         """既有推薦工作區掛入保存母體；選頁才唯讀載入。"""
-        from ui_qt.widgets.personal_h20_research_widget import PersonalH20ResearchWidget
-
-        panel = QWidget(recommendation)
-        panel.setProperty("v2_screener_ml_route", True)
-        panel.setProperty("v2_screener_source_key", "personal_h20")
-        layout = QVBoxLayout(panel)
-        layout.setContentsMargins(8, 6, 8, 6)
-        layout.setSpacing(4)
-        heading = QLabel("ML 研究", panel)
-        heading.setStyleSheet("font-size: 18px; font-weight: 700;")
-        refresh = QPushButton("重讀已保存名單", panel)
-        refresh.setToolTip("依原 manifest 與保存 pins 重新核驗完整名單；讀取期間不會啟動第二次讀取。")
-        loading_label = QLabel("尚未開始讀取保存的 H20 名單。", panel)
-        loading_label.setWordWrap(True)
-        loading_policy = loading_label.sizePolicy()
-        loading_policy.setHorizontalPolicy(QSizePolicy.Policy.Ignored)
-        loading_label.setSizePolicy(loading_policy)
-        loading_label.setMinimumWidth(0)
-        cancel_read = QPushButton("取消名單讀取", panel)
-        cancel_read.setEnabled(False)
-        cancel_read.hide()
-        widget = PersonalH20ResearchWidget(panel)
-        actions = QHBoxLayout()
-        actions.addWidget(heading)
-        actions.addStretch(1)
-        actions.addWidget(refresh)
-        actions.addWidget(cancel_read)
-        layout.addLayout(actions)
-        layout.addWidget(loading_label)
-        layout.addWidget(widget, 1)
-        set_scroll_content_constraints(panel)
-        self.personal_h20_research_widget = widget
-        self.personal_h20_research_panel = panel
-        self._personal_h20_refresh_button = refresh
-        self._personal_h20_loading_label = loading_label
-        self._personal_h20_cancel_read_button = cancel_read
-        timer = QTimer(panel)
-        timer.setInterval(1000)
-        self._personal_h20_loading_timer = timer
-        def show_waiting() -> None:
-            if widget._closing or getattr(self, "_shutdown_close_requested", False):
-                timer.stop()
-                return
-            elapsed = int(time.monotonic() - self._personal_h20_read_started_at)
-            phase = getattr(self, "_personal_h20_read_phase", "準備原保存名單")
-            if getattr(self, "_personal_h20_cancel_requested", False):
-                loading_label.setText(
-                    f"已送出取消，仍在安全收尾；已等待 {elapsed} 秒。\n"
-                    f"最後回報階段：{phase}。\n"
-                    "背景讀取結束前不套用部分結果，也不啟動第二次讀取。"
-                )
-            else:
-                loading_label.setText(
-                    f"正在核驗原保存來源，已等待 {elapsed} 秒。\n"
-                    f"目前階段：{phase}。\n"
-                    "目前尚未完成；大型來源庫核驗可能耗時。完成後才顯示可下鑽的原名單。"
-                )
-        timer.timeout.connect(show_waiting)
-        def cancel_loading() -> None:
-            if widget._closing or getattr(self, "_shutdown_close_requested", False):
-                return
-            worker = getattr(self, "_personal_h20_cohort_worker", None)
-            if worker is None:
-                return
-            self._personal_h20_cohort_generation += 1
-            self._personal_h20_cancel_requested = True
-            if worker.isRunning():
-                worker.cancel(wait=False)
-            cancel_read.setEnabled(False)
-            refresh.setEnabled(False)
-            widget.setEnabled(False)
-            show_waiting()
-        cancel_read.clicked.connect(cancel_loading)
         self._personal_h20_cohort_generation = 0
         self._personal_h20_cancel_requested = False
         self._personal_h20_cohort_reference = None
         self._personal_h20_cohort_view = None
         self._personal_h20_origin_view = None
         self._personal_h20_research_origin = None
-        refresh.clicked.connect(lambda: self._refresh_personal_h20_cohort())
-        widget.researchRequested.connect(self._request_personal_h20_research)
-        widget.bookmarkRequested.connect(self._save_personal_h20_research)
-        tabs = recommendation.result_source_tabs
-        tabs.addTab(panel, "個人模型選股研究（H20毛報酬）")
-        auto_read_requested = False
-
-        def read_first_visit(_index: int) -> None:
-            nonlocal auto_read_requested
-            if tabs.currentWidget() is not panel:
-                return
-            if not auto_read_requested:
-                auto_read_requested = True
-                self._refresh_personal_h20_cohort()
-            elif getattr(self, "_personal_h20_cohort_worker", None) is not None:
-                self._ensure_personal_h20_loading_visible()
-
-        tabs.currentChanged.connect(read_first_visit)
+        mounted = _mw_h20.mount_personal_h20_research(
+            recommendation,
+            is_shutdown_requested=lambda: bool(getattr(self, "_shutdown_close_requested", False)),
+            get_read_started_at=lambda: float(getattr(self, "_personal_h20_read_started_at", 0.0)),
+            get_read_phase=lambda: str(getattr(self, "_personal_h20_read_phase", "準備原保存名單")),
+            get_cancel_requested=lambda: bool(getattr(self, "_personal_h20_cancel_requested", False)),
+            set_cancel_requested=lambda value: setattr(self, "_personal_h20_cancel_requested", value),
+            get_cohort_worker=lambda: getattr(self, "_personal_h20_cohort_worker", None),
+            bump_cohort_generation=lambda: setattr(
+                self, "_personal_h20_cohort_generation", self._personal_h20_cohort_generation + 1
+            ),
+            on_refresh_cohort=lambda: self._refresh_personal_h20_cohort(),
+            on_request_research=self._request_personal_h20_research,
+            on_save_research=self._save_personal_h20_research,
+            ensure_loading_visible=self._ensure_personal_h20_loading_visible,
+        )
+        self.personal_h20_research_widget = mounted.widget
+        self.personal_h20_research_panel = mounted.panel
+        self._personal_h20_refresh_button = mounted.refresh_button
+        self._personal_h20_loading_label = mounted.loading_label
+        self._personal_h20_cancel_read_button = mounted.cancel_read_button
+        self._personal_h20_loading_timer = mounted.loading_timer
 
     def _save_personal_h20_research(self, selection: object) -> None:
         """先背景重驗原版本，再以不可取消的短 COW 寫入保存收藏。"""
@@ -833,30 +540,19 @@ class MainWindow(QMainWindow):
 
     def _configure_portfolio_scenario_registry(self, backtest) -> None:
         """沿回測頁既有 Registry 與私人情境原件接線；建構不建表。"""
-        from app_module.portfolio_research_registry import PortfolioScenarioRegistryService
-        workspace = self._personal_portfolio_view_kwargs.get("portfolio_research_workspace")
-        run_service = getattr(backtest, "research_run_service", None)
-        registry_widget = getattr(backtest, "run_registry_compare_widget", None)
-        if workspace is None or run_service is None or registry_widget is None:
-            return
-        workspace.registry = PortfolioScenarioRegistryService(run_service.repository, workspace.repository)
-        registry_widget.configure_scenario_registry(workspace, self._open_registered_portfolio_scenario)
+        _mw_h20.configure_portfolio_scenario_registry(
+            backtest,
+            self._personal_portfolio_view_kwargs.get("portfolio_research_workspace"),
+            self._open_registered_portfolio_scenario,
+        )
 
     def _open_registered_portfolio_scenario(self, value: object) -> None:
-        from app_module.portfolio_research_registry import ScenarioRegistrySelection
-        if not isinstance(value, ScenarioRegistrySelection):
-            self.statusBar().showMessage("配置研究 Registry 選取型別不符；未開啟。")
-            return
-        panel = getattr(getattr(self, "portfolio_view", None), "portfolio_research_scenario_widget", None)
-        if panel is None:
-            self.statusBar().showMessage("配置研究頁尚未就緒；原登錄與情境仍保留。")
-            return
-        self._select_main_workspace("portfolio")
-        self.portfolio_view._toggle_advanced_portfolio(True)
-        tabs = getattr(self.portfolio_view, "portfolio_detail_tabs", None)
-        if tabs is not None:
-            tabs.setCurrentWidget(panel)
-        panel.open_registered(value)
+        _mw_h20.open_registered_portfolio_scenario(
+            value,
+            get_portfolio_view=lambda: getattr(self, "portfolio_view", None),
+            select_workspace=self._select_main_workspace,
+            show_status=self.statusBar().showMessage,
+        )
 
     def __init__(
         self,
@@ -868,72 +564,30 @@ class MainWindow(QMainWindow):
         application_settings: ApplicationSettings | None = None,
         build_identity: BuildIdentity | None = None,
     ):
-        if (daily_market_snapshot_root is None) != (
-            daily_market_snapshot_cohort_id is None
-        ):
-            raise ValueError(
-                "daily_market_snapshot_root 與 daily_market_snapshot_cohort_id 必須一起明示"
-            )
-        for name, value in (
-            ("daily_market_snapshot_root", daily_market_snapshot_root),
-            ("daily_market_snapshot_cohort_id", daily_market_snapshot_cohort_id),
-            ("original_stock_ranking_root", original_stock_ranking_root),
-        ):
-            if value is not None and not str(value).strip():
-                raise ValueError(f"{name} 不可為空")
-        if original_stock_ranking_root is not None and daily_market_snapshot_root is None:
-            raise ValueError(
-                "original_stock_ranking_root 必須搭配明示每日研究快照 root／cohort"
-            )
+        _validate_main_window_init_args(
+            daily_market_snapshot_root=daily_market_snapshot_root,
+            daily_market_snapshot_cohort_id=daily_market_snapshot_cohort_id,
+            original_stock_ranking_root=original_stock_ranking_root,
+        )
         super().__init__()
         # Main持有自己的設定副本，呼叫端之後改原dict不會替換已選來源錨點。
         self.application_settings = dataclass_replace(application_settings or resolve_application_settings())
         explicit_build_identity = build_identity is not None
         self.build_identity = build_identity or detect_build_identity(repository_root=project_root)
-        identity_display_text = self.build_identity.display_text
-        if (
-            self.build_identity.channel in {"development", "release"}
-            and self.build_identity.source_commit != "unknown"
-        ):
-            if explicit_build_identity:
-                readable_version = self.build_identity.version.partition("+")[0]
-            else:
-                from ui_qt.utils.date_format import taipei_today_str
-                readable_version = taipei_today_str()
-            channel_label = (
-                "開發版"
-                if self.build_identity.channel == "development"
-                else "發布版"
-            )
-            identity_display_text = f"{readable_version}｜{channel_label}"
-        elif (
-            self.build_identity.channel == "unverified"
-            or self.build_identity.source_commit == "unknown"
-        ):
-            identity_display_text = "未核實版本｜請檢查程式來源"
+        identity_display_text = _format_build_identity_display(
+            self.build_identity,
+            explicit_build_identity=explicit_build_identity,
+        )
         self.setWindowTitle(f"baldr · {identity_display_text}")
         self.build_identity_label = QLabel(identity_display_text)
         self.build_identity_label.setObjectName("baldrBuildIdentity")
         self.build_identity_label.setToolTip(
-            f"版本：{self.build_identity.version}\n"
-            f"通道：{self.build_identity.channel}\n"
-            f"來源 commit：{self.build_identity.source_commit}\n"
-            f"含未提交變更：{'是' if self.build_identity.dirty else '否'}\n"
-            f"依賴鎖 SHA-256：{self.build_identity.dependency_lock_sha256 or '未知'}\n"
-            f"設定：{self.application_settings.config_path}\n"
-            f"行情：{self.application_settings.environment['DATA_ROOT']}\n"
-            f"輸出：{self.application_settings.environment['OUTPUT_ROOT']}\n"
-            f"執行狀態：{self.application_settings.runtime_state_root}\n"
-            f"研究紀錄：{self.application_settings.ml_registry_repository_root}\n"
-            f"程式資源：{self.application_settings.resource_root}"
+            _format_build_identity_tooltip(self.build_identity, self.application_settings)
         )
         self.statusBar().addPermanentWidget(self.build_identity_label)
         primary_screen = QApplication.primaryScreen()
-        available_geometry = (
-            primary_screen.availableGeometry() if primary_screen is not None else None
-        )
         self._initial_window_geometry = bounded_initial_window_geometry(
-            available_geometry
+            primary_screen.availableGeometry() if primary_screen is not None else None
         )
         self.setGeometry(self._initial_window_geometry)
         self._navigation_collapsed_by_window = False
@@ -950,19 +604,14 @@ class MainWindow(QMainWindow):
         self.personal_policy_config_path = _resolve_personal_policy_config_path(
             policy_config_path
         )
-
-        # 設置窗口 icon
         icon_path = Path(__file__).parent / "app_icon.png"
         if icon_path.exists():
-            icon_path_abs = icon_path.resolve()  # 使用絕對路徑
-            self.setWindowIcon(QIcon(str(icon_path_abs)))
+            self.setWindowIcon(QIcon(str(icon_path.resolve())))
 
         import logging
 
         logger = logging.getLogger(__name__)
-
         try:
-            # 初始化配置和服務
             if _startup_controller is not None:
                 _startup_controller.window = self
                 self.setEnabled(False)
@@ -982,72 +631,16 @@ class MainWindow(QMainWindow):
                 config_factory=TWStockConfig,
                 logger=logger,
             )
-            self.config = services.config
-            self.personal_policy_config_path = services.personal_policy_config_path
-            self.calendar_daily_acceptances = services.calendar_daily_acceptances
-            self.calendar_daily_acceptance_error = services.calendar_daily_acceptance_error
-            self.daily_monthly_revenue_research_reader = (
-                services.daily_monthly_revenue_research_reader
-            )
-            self.daily_monthly_revenue_research_reader_factory = (
-                services.daily_monthly_revenue_research_reader_factory
-            )
-            self.daily_monthly_revenue_research_exact_reader_factory = (
-                services.daily_monthly_revenue_research_exact_reader_factory
-            )
-            self.screening_service = services.screening_service
-            self.industry_strength_service = services.industry_strength_service
-            self.regime_service = services.regime_service
-            self.recommendation_service = services.recommendation_service
-            self.update_service = services.update_service
-            self.backtest_service = services.backtest_service
-            self.broker_flow_service = services.broker_flow_service
-            self.research_session_store = services.research_session_store
-            self._apply_personal_portfolio_bundle(services.personal_portfolio)
-            self.journal_storage_selection = services.journal_storage_selection
-            self.journal_service = services.journal_service
-            self.decision_continuity_controller = services.decision_continuity_controller
-            self.watchlist_service = services.watchlist_service
-            if services.watchlist_storage_status is not None:
-                self.watchlist_storage_status = services.watchlist_storage_status
-            self.universe_service = services.universe_service
-            self.stock_research_ml_registry = services.stock_research_ml_registry
-            self._stock_research_ml_registry_warning = (
-                services.stock_research_ml_registry_warning
-            )
-            self.daily_market_snapshot_root = services.daily_market_snapshot_root
-            self.daily_market_snapshot_cohort_id = services.daily_market_snapshot_cohort_id
-            self.original_stock_ranking_root = services.original_stock_ranking_root
-            self.daily_market_research_screener_service = (
-                services.daily_market_research_screener_service
-            )
-            self.stock_research_report_service = services.stock_research_report_service
-            self.decision_outcome_journey_service = services.decision_outcome_journey_service
+            _bind_assembled_services(self, services)
             self._bind_selected_journey_readers()
             self.stock_research_workspace: StockResearchWorkspace | None = None
-
-            # 設置 UI
             self._setup_ui()
-            self.company_mapping_warning_label = None
-            mapper = getattr(self.recommendation_service, "industry_mapper", None)
-            mapping_issue = getattr(mapper, "company_mapping_issue", "")
-            if isinstance(mapping_issue, str) and mapping_issue:
-                company_file = self.config.meta_data_dir / "companies.csv"
-                reason = (
-                    mapping_issue + "；產業篩選暫不可用。"
-                    "請至「資料與更新」檢查公司名錄：" + str(company_file)
-                )
-                warning = QLabel("公司名錄缺件｜產業篩選不可用", self)
-                warning.setObjectName("companyMappingWarning")
-                warning.setAccessibleName(reason)
-                warning.setToolTip(reason)
-                self.statusBar().addPermanentWidget(warning)
-                self.company_mapping_warning_label = warning
+            self.company_mapping_warning_label = _create_company_mapping_warning(
+                self, self.recommendation_service, self.config
+            )
             if self._stock_research_ml_registry_warning is not None:
                 self.statusBar().showMessage(self._stock_research_ml_registry_warning)
             if self.daily_market_snapshot_cohort_id is not None:
-                # Keep the reader field aligned with the explicitly configured
-                # source while leaving snapshot loading as a user action.
                 self.recommendation_view.daily_market_research_view.cohort_id_input.setText(
                     self.daily_market_snapshot_cohort_id
                 )
@@ -1064,112 +657,40 @@ class MainWindow(QMainWindow):
             raise
 
     def _default_workbench_replay_summary_path(self) -> Path | None:
-        output_root = getattr(self.config, "output_root", None)
-        if output_root is None:
-            return None
-        candidate = (
-            Path(output_root)
-            / "evidence_pipeline"
-            / "historical_replay_reference_fix_20260706"
-            / "historical_replay_2026-01-06_2026-07-06_reference_fix.json"
-        )
-        return candidate if candidate.exists() else None
+        return _mw_paths.default_workbench_replay_summary_path(self.config)
 
     def _research_console_projection_path(self) -> Path | None:
-        """只接受顯式 sanitized projection；不掃描 development 或正式資料目錄。"""
-        configured_path = os.environ.get("RESEARCH_CONSOLE_PROJECTION")
-        return Path(configured_path).expanduser().resolve() if configured_path else None
+        return _mw_paths.research_console_projection_path(os.environ)
 
     def _p0_source_audit_path(self) -> Path | None:
-        """只接受顯式 P0 audit artifact；不掃描正式資料或 QA 目錄。"""
-        configured_path = os.environ.get("P0_SOURCE_CONTROL_CENTER_AUDIT")
-        return Path(configured_path).expanduser().resolve() if configured_path else None
+        return _mw_paths.p0_source_audit_path(os.environ)
 
     def _p0_source_decision_path(self) -> Path | None:
-        """只接受顯式 P0 owner decision artifact；不掃描正式資料或 QA 目錄。"""
-        configured_path = os.environ.get("P0_SOURCE_CONTROL_CENTER_DECISIONS")
-        return Path(configured_path).expanduser().resolve() if configured_path else None
+        return _mw_paths.p0_source_decision_path(os.environ)
 
     def _p0_license_evidence_path(self) -> Path | None:
-        """只接受顯式 P0 license candidate artifact；不掃描正式資料或 QA 目錄。"""
-        configured_path = os.environ.get("P0_SOURCE_CONTROL_CENTER_LICENSE_EVIDENCE")
-        return Path(configured_path).expanduser().resolve() if configured_path else None
+        return _mw_paths.p0_license_evidence_path(os.environ)
 
     def _program_readiness_path(self) -> Path | None:
-        """只接受顯式整體 readiness artifact；不掃描正式資料或暫存目錄。"""
-        configured_path = os.environ.get("PROGRAM_READINESS_ARTIFACT")
-        return Path(configured_path).expanduser().resolve() if configured_path else None
+        return _mw_paths.program_readiness_path(os.environ)
 
     def _monthly_revenue_availability_candidate_path(self) -> Path | None:
-        """只接受顯式月營收 availability candidate；不掃描正式資料或暫存目錄。"""
-        configured_path = os.environ.get("MONTHLY_REVENUE_AVAILABILITY_CANDIDATE")
-        return Path(configured_path).expanduser().resolve() if configured_path else None
+        return _mw_paths.monthly_revenue_availability_candidate_path(os.environ)
 
     def _data_update_status_path(self) -> Path | None:
-        """資料更新時間軸只讀取明確 artifact；未設定時使用固定排程出口。"""
-        configured_path = os.environ.get("DATA_UPDATE_STATUS_ARTIFACT")
-        if configured_path:
-            return Path(configured_path).expanduser().resolve()
-        output_root = getattr(self.config, "output_root", None)
-        if output_root is None:
-            return None
-        return (
-            Path(output_root) / "scheduled" / "data_update_quick" / "latest_status.json"
-        ).resolve()
+        return _mw_paths.data_update_status_path(self.config, os.environ)
 
     def _data_freshness_status_path(self) -> Path | None:
-        """資料 freshness 時間軸出口；不搜尋其他 latest_status。"""
-        configured_path = os.environ.get("DATA_FRESHNESS_STATUS_ARTIFACT")
-        if configured_path:
-            return Path(configured_path).expanduser().resolve()
-        output_root = getattr(self.config, "output_root", None)
-        if output_root is None:
-            return None
-        return (
-            Path(output_root) / "scheduled" / "data_freshness" / "latest_status.json"
-        ).resolve()
+        return _mw_paths.data_freshness_status_path(self.config, os.environ)
 
     def _data_update_history_path(self) -> Path | None:
-        """資料更新 append-only history；只接受明確設定或固定排程出口。"""
-        configured_path = os.environ.get("DATA_UPDATE_HISTORY_ARTIFACT")
-        if configured_path:
-            return Path(configured_path).expanduser().resolve()
-        output_root = getattr(self.config, "output_root", None)
-        if output_root is None:
-            return None
-        return (
-            Path(output_root) / "scheduled" / "data_update_quick" / "history.jsonl"
-        ).resolve()
+        return _mw_paths.data_update_history_path(self.config, os.environ)
 
     def _tpex_status_path(self) -> Path | None:
-        """TPEX 背景流程狀態出口；只使用固定 meta_data 檔案。"""
-        configured_path = os.environ.get("TPEX_REFRESH_STATUS_ARTIFACT")
-        if configured_path:
-            return Path(configured_path).expanduser().resolve()
-        meta_data_dir = getattr(self.config, "meta_data_dir", None)
-        if meta_data_dir is None:
-            data_root = getattr(self.config, "data_root", None)
-            if data_root is None:
-                return None
-            meta_data_dir = Path(data_root) / "meta_data"
-        return (Path(meta_data_dir) / "tpex_full_refresh_status.json").resolve()
+        return _mw_paths.tpex_status_path(self.config, os.environ)
 
     def _controlled_rehearsal_dashboard(self) -> EvidenceRehearsalDashboard | None:
-        """Read an explicitly configured controlled report without opening any database."""
-        configured_path = os.environ.get("EVIDENCE_REHEARSAL_REPORT")
-        if not configured_path:
-            return None
-        try:
-            return EngineeringClosureDashboardService().load_rehearsal_report(
-                Path(configured_path)
-            )
-        except ValueError as error:
-            return EvidenceRehearsalDashboard(
-                tier="engineering_fixture",
-                status="blocked",
-                coverage=(),
-                blockers=(f"controlled_rehearsal_report_unavailable:{error}",),
-            )
+        return _mw_paths.controlled_rehearsal_dashboard(os.environ)
 
     def _prepare_shared_workspace_section(
         self,
@@ -1179,10 +700,7 @@ class MainWindow(QMainWindow):
         preserve_view_state: bool = False,
     ) -> tuple[bool, bool]:
         """在切換共用工作區前先對齊目標區段，避免舊區段誤觸發載入，同時保留 currentChanged 同步。"""
-
-        from ui_qt.main_window_lazy_workspaces import prepare_shared_workspace_section
-
-        return prepare_shared_workspace_section(
+        return _mw_lazy.prepare_shared_workspace_section(
             self,
             key,
             target_route_id,
@@ -1196,9 +714,7 @@ class MainWindow(QMainWindow):
         preserve_view_state: bool = False,
         target_route_id: str | None = None,
     ) -> bool:
-        from ui_qt.main_window_lazy_workspaces import select_main_workspace
-
-        return select_main_workspace(
+        return _mw_lazy.select_main_workspace(
             self,
             key_or_label,
             preserve_view_state=preserve_view_state,
@@ -1212,133 +728,77 @@ class MainWindow(QMainWindow):
         self._open_workbench_market_explore()
 
     def _open_workbench_advice_research_history(self, result_id: str) -> bool:
-        query = str(result_id or "").strip()
-        timeline = getattr(self, "research_timeline_view", None)
-        shell = getattr(self, "product_shell", None)
-        search = getattr(timeline, "search_result_id", None)
-        if not query or timeline is None or shell is None or not callable(search):
-            return False
-        shell.activate_route("journal")
-        if not search(query):
-            return False
-        timeline.stock_filter.setFocus()
-        return True
+        return _mw_workbench.open_workbench_advice_research_history(
+            result_id,
+            timeline=getattr(self, "research_timeline_view", None),
+            shell=getattr(self, "product_shell", None),
+        )
 
     def _open_workbench_market_explore(self) -> None:
-        self._select_main_workspace("market_explore")
-        market_tabs = getattr(self, "market_tabs", None)
-        decision_desk_view = getattr(self, "decision_desk_view", None)
-        if market_tabs is not None and decision_desk_view is not None:
-            market_tabs.setCurrentWidget(decision_desk_view)
+        _mw_workbench.open_workbench_market_explore(
+            select_workspace=self._select_main_workspace,
+            market_tabs=getattr(self, "market_tabs", None),
+            decision_desk_view=getattr(self, "decision_desk_view", None),
+        )
 
     def _open_workbench_evidence_review(self) -> None:
-        self._select_main_workspace("backtest")
-        backtest_view = getattr(self, "backtest_view", None)
-        result_tabs = getattr(backtest_view, "result_tabs", None)
-        if result_tabs is None:
-            return
-        for index in range(result_tabs.count()):
-            if result_tabs.tabText(index) == "證據覆盤":
-                result_tabs.setCurrentIndex(index)
-                return
+        _mw_workbench.open_named_detail_tab(
+            workspace_key="backtest",
+            view=getattr(self, "backtest_view", None),
+            tabs_attr="result_tabs",
+            tab_text="證據覆盤",
+            select_workspace=self._select_main_workspace,
+        )
 
     def _open_workbench_portfolio(self) -> None:
-        self._select_main_workspace("portfolio")
-        view = getattr(self, "portfolio_view", None)
-        tabs = getattr(view, "portfolio_detail_tabs", None)
-        if tabs is None:
-            return
-        for index in range(tabs.count()):
-            if tabs.tabText(index) == "配置研究封存":
-                tabs.setCurrentIndex(index)
-                return
+        _mw_workbench.open_named_detail_tab(
+            workspace_key="portfolio",
+            view=getattr(self, "portfolio_view", None),
+            tabs_attr="portfolio_detail_tabs",
+            tab_text="配置研究封存",
+            select_workspace=self._select_main_workspace,
+        )
 
     def _on_workbench_paper_account_context_selected(self, comparison: object) -> None:
-        source_service = getattr(self, "workbench_source_service", None)
-        workbench_view = getattr(self, "workbench_view", None)
-        select_context = getattr(source_service, "select_paper_account_context", None)
-        if not callable(select_context) or workbench_view is None:
-            return
-        try:
-            select_context(comparison)
-        except (TypeError, ValueError) as exc:
-            panel = getattr(
-                getattr(self, "portfolio_view", None),
-                "portfolio_research_scenario_widget",
-                None,
-            )
-            status = getattr(panel, "initial_sources_status_label", None)
-            if status is not None:
-                status.setText(f"帳戶背景未傳送：{exc}")
-            return
-        self._select_main_workspace("workbench")
-        workbench_view.refresh_dashboard()
+        _mw_workbench.on_workbench_paper_account_context_selected(
+            comparison,
+            source_service=getattr(self, "workbench_source_service", None),
+            workbench_view=getattr(self, "workbench_view", None),
+            get_portfolio_view=lambda: getattr(self, "portfolio_view", None),
+            select_workspace=self._select_main_workspace,
+        )
 
     def _open_workbench_saved_recommendation(self, result_id: str) -> bool:
         """由一般工作台明選原保存結果；不建立每日決策返回脈絡。"""
-
-        view = getattr(self, "recommendation_view", None)
-        open_saved = getattr(view, "open_saved_recommendation_result", None)
-        error_detail = ""
-        try:
-            accepted = callable(open_saved) and open_saved(result_id) is True
-        except Exception as exc:  # noqa: BLE001 - 讀取準備失敗不切頁
-            accepted = False
-            error_detail = f"{type(exc).__name__}: {exc}"
-        if not accepted:
-            if not error_detail:
-                status_label = getattr(view, "result_status_label", None)
-                error_detail = str(getattr(status_label, "text", lambda: "")())
-            message = error_detail or "原保存推薦尚未能讀取；未改選其他結果。"
-            self._last_saved_recommendation_open_error = message
-            self.statusBar().showMessage(message[:300], 10000)
-            return False
-        self._last_saved_recommendation_open_error = ""
-        workspace = getattr(self, "unified_screener_workspace", None)
-        show_saved_research = getattr(workspace, "show_saved_research", None)
-        if callable(show_saved_research):
-            show_saved_research()
-        self._select_main_workspace("recommendation")
-        return True
+        return _mw_workbench.open_workbench_saved_recommendation(
+            result_id,
+            recommendation_view=getattr(self, "recommendation_view", None),
+            unified_screener_workspace=getattr(self, "unified_screener_workspace", None),
+            select_workspace=self._select_main_workspace,
+            show_status=self.statusBar().showMessage,
+            set_last_error=lambda msg: setattr(self, "_last_saved_recommendation_open_error", msg),
+        )
 
     def _open_backtest_for_workbench_advice_contract(
         self, context: AdviceContractBacktestNavigation
     ) -> bool:
         """將精確 Advice 身分帶至回測頁供核對，不套用設定或執行。"""
-
-        backtest_view = getattr(self, "backtest_view", None)
-        set_context = getattr(backtest_view, "set_advice_contract_navigation_context", None)
-        if not isinstance(context, AdviceContractBacktestNavigation) or not callable(set_context):
-            return False
-        try:
-            set_context(context)
-        except (TypeError, ValueError):
-            return False
-        self._select_main_workspace("backtest")
-        self.statusBar().showMessage(
-            f"已帶入 {context.stock_code} 的 Advice 導覽身分供核對；未載入回測設定、執行或升版。",
-            8000,
+        return _mw_workbench.open_backtest_for_workbench_advice_contract(
+            context,
+            get_backtest_view=lambda: getattr(self, "backtest_view", None),
+            select_workspace=self._select_main_workspace,
+            show_status=self.statusBar().showMessage,
         )
-        return True
 
     def _open_manual_saved_research_in_workbench(self, result_id: str) -> bool:
         """重讀明選 canonical 保存結果，放入獨立、記憶體內研究區。"""
-
-        view = getattr(self, "workbench_view", None)
-        source = getattr(self, "workbench_source_service", None)
-        setter = getattr(view, "set_manual_saved_research_lane", None)
-        if not callable(setter) or source is None:
-            self.statusBar().showMessage("Workbench 研究區尚未建立；沒有套用保存結果。", 8000)
-            return False
-        try:
-            lane = source.load_manual_saved_research(result_id)
-        except Exception as exc:  # noqa: BLE001 - 明選來源讀回失敗須清除舊 lane
-            setter(None, error=f"保存結果無法核驗；研究區已清除。原因：{type(exc).__name__}: {exc}")
-            self._select_main_workspace("workbench")
-            return False
-        setter(lane)
-        self._select_main_workspace("workbench")
-        return True
+        return _mw_workbench.open_manual_saved_research_in_workbench(
+            result_id,
+            workbench_view=getattr(self, "workbench_view", None),
+            source_service=getattr(self, "workbench_source_service", None),
+            select_workspace=self._select_main_workspace,
+            show_status=self.statusBar().showMessage,
+        )
 
     def _save_workbench_advice_research_decision(
         self,
@@ -1349,87 +809,39 @@ class MainWindow(QMainWindow):
         next_review_at: str = "",
     ) -> object:
         """保存明選 Advice 的人工研究狀態；不建立交易。"""
-
-        from app_module.dtos.decision_continuity_dtos import DecisionIdentity
-
-        identity = DecisionIdentity.from_mapping(identity_payload)
-        if not identity.is_linked or not identity.decision_date or not identity.source_snapshot_id:
-            raise ValueError("需有 exact result、股票、決策日及來源 snapshot ID 才能保存")
-        controller = getattr(self, "decision_continuity_controller", None)
-        if controller is None:
-            raise RuntimeError("研究決定 writer 未就緒")
-        if action == "readback":
-            return controller.read_state(identity)
-        kwargs = {"source_id": "workbench_advice"}
-        if action == "accepted":
-            return controller.accept(identity, **kwargs)
-        if action == "skipped":
-            return controller.skip(identity, **kwargs)
-        if action == "note":
-            if not note.strip():
-                raise ValueError("研究註記不可為空")
-            return controller.note(identity, note=note.strip(), **kwargs)
-        if action == "review_scheduled":
-            if not next_review_at.strip():
-                raise ValueError("下次檢視時間不可為空")
-            return controller.schedule_review(
-                identity,
-                next_review_at=next_review_at.strip(),
-                **kwargs,
-            )
-        raise ValueError(f"不支援的研究決定動作：{action}")
+        return _mw_workbench.save_workbench_advice_research_decision(
+            action,
+            identity_payload,
+            controller=getattr(self, "decision_continuity_controller", None),
+            note=note,
+            next_review_at=next_review_at,
+        )
 
     def _open_decision_desk_saved_recommendation(self, result_id: str) -> bool:
         """每日決策來源專用入口；失敗留在原摘要，成功才允許返回。"""
-
-        decision_desk = getattr(self, "decision_desk_view", None)
-        clear_error = getattr(
-            decision_desk, "clear_saved_recommendation_open_error", None
+        return _mw_workbench.open_decision_desk_saved_recommendation(
+            result_id,
+            decision_desk=getattr(self, "decision_desk_view", None),
+            recommendation_view=getattr(self, "recommendation_view", None),
+            open_saved_recommendation=self._open_workbench_saved_recommendation,
+            get_last_error=lambda: getattr(self, "_last_saved_recommendation_open_error", ""),
         )
-        if callable(clear_error):
-            clear_error()
-        accepted = self._open_workbench_saved_recommendation(result_id)
-        view = getattr(self, "recommendation_view", None)
-        if not accepted:
-            message = getattr(self, "_last_saved_recommendation_open_error", "")
-            if not message:
-                status_label = getattr(view, "result_status_label", None)
-                message = str(getattr(status_label, "text", lambda: "")())
-            show_error = getattr(
-                decision_desk, "show_saved_recommendation_open_error", None
-            )
-            if callable(show_error):
-                show_error(message or "原保存推薦尚未能讀取；未改選其他結果。")
-            return False
-        set_return_available = getattr(
-            view, "set_daily_decision_return_available", None
-        )
-        if callable(set_return_available):
-            set_return_available(True)
-        return True
 
     def _return_to_daily_decision_source(self) -> None:
         """返回同一個已掛載的每日決策頁，不重新整理來源。"""
-
         self._open_workbench_market_explore()
 
     def _open_workbench_position_health(
         self, source: PositionHealthReadModel, position_id: str
     ) -> bool:
         """先綁定來源，再由持倉頁既有刷新流程核對與定位。"""
-
-        portfolio = getattr(self, "portfolio_view", None)
-        request_focus = getattr(portfolio, "request_position_health_focus", None)
-        try:
-            accepted = callable(request_focus) and request_focus(source, position_id) is True
-        except Exception:  # noqa: BLE001 - 導覽準備失敗時保留原工作區
-            self.statusBar().showMessage("持倉定位未能準備；原帳本未改選。", 10000)
-            return False
-        if not accepted:
-            self.statusBar().showMessage("無法定位明選 Paper 部位；原帳本未改選。", 10000)
-            return False
-        self._select_main_workspace("portfolio")
-        return True
+        return _mw_workbench.open_workbench_position_health(
+            source,
+            position_id,
+            get_portfolio_view=lambda: getattr(self, "portfolio_view", None),
+            select_workspace=self._select_main_workspace,
+            show_status=self.statusBar().showMessage,
+        )
 
     def _on_workspace_selected(
         self,
@@ -1438,9 +850,7 @@ class MainWindow(QMainWindow):
         preserve_view_state: bool = False,
         skip_market_tab_dispatch: bool = False,
     ) -> None:
-        from ui_qt.main_window_lazy_workspaces import on_workspace_selected
-
-        on_workspace_selected(
+        _mw_lazy.on_workspace_selected(
             self,
             key,
             preserve_view_state=preserve_view_state,
@@ -1449,9 +859,7 @@ class MainWindow(QMainWindow):
 
     def _setup_ui(self):
         """設置 UI"""
-        from ui_qt.main_window_setup import setup_main_window_ui
-
-        setup_main_window_ui(
+        _mw_setup.setup_main_window_ui(
             self,
             startup_step_fn=_startup_step,
             project_root=project_root,
@@ -1478,57 +886,16 @@ class MainWindow(QMainWindow):
     def _handle_send_to_backtest(
         self, backtest_view: BacktestView, config: Dict[str, Any]
     ):
-        """處理一鍵送回測請求（Phase 3.3）
-
-        Args:
-            backtest_view: 回測視圖實例
-            config: 回測配置（包含股票清單、策略配置等）
-        """
-        try:
-            # 切換到回測標籤
-            self._select_main_workspace("backtest")
-
-            # 調用回測視圖的方法來載入配置
-            if hasattr(backtest_view, "load_from_recommendation"):
-                backtest_view.load_from_recommendation(config)
-            else:
-                # 如果方法不存在，顯示提示
-                QMessageBox.information(
-                    self,
-                    "提示",
-                    f"已切換到策略回測標籤\n\n"
-                    f"股票清單：{len(config.get('stock_list', []))} 檔\n"
-                    f"請手動配置回測參數。",
-                )
-        except Exception as e:
-            import traceback
-
-            QMessageBox.critical(
-                self, "錯誤", f"一鍵送回測失敗：\n{str(e)}\n\n{traceback.format_exc()}"
-            )
-        except Exception as e:
-            print(f"[MainWindow] 錯誤：設置 UI 失敗")
-            print(f"[MainWindow] 錯誤類型: {type(e).__name__}")
-            print(f"[MainWindow] 錯誤訊息: {str(e)}")
-            import traceback
-
-            print(f"[MainWindow] 詳細堆疊追蹤:\n{traceback.format_exc()}")
-            raise
+        """處理一鍵送回測請求。"""
+        _mw_workbench.handle_send_to_backtest(
+            self,
+            backtest_view,
+            config,
+            select_workspace=self._select_main_workspace,
+        )
 
     def _broker_strength_selection(self) -> object:
-        board = self.workspace_widgets["market_explore"]._widgets.get("strength_board")
-        if board is None:
-            return None
-        key = board._active_board
-        row = board._selected_raw_row()
-        representative = board.shared_rep_combo.currentData()
-        code = (str((row or {}).get("證券代號") or "").strip()
-                if key in {"strong_stocks", "weak_stocks"} else
-                str(representative[0]).strip()
-                if isinstance(representative, (tuple, list)) and representative else "")
-        dto = board._current_dtos.get(key)
-        return (key, board._period, board.search_input.text(), board.level_selector.currentData(),
-                code, getattr(dto, "effective_date", None))
+        return _mw_hosts.broker_strength_selection(self.workspace_widgets)
 
     def _capture_broker_origin(self, code: str) -> _BrokerOrigin | None:
         return MainWindow._nav_returns(self).capture_broker_origin(
@@ -1538,207 +905,32 @@ class MainWindow(QMainWindow):
     def _nav_returns(self) -> NavigationReturnCoordinator:
         coord = self.__dict__.get("_navigation_returns")
         if coord is None:
-            if isinstance(self, MainWindow):
-                coord = NavigationReturnCoordinator()
-            else:
-                coord = _StubBackedNavigationReturnCoordinator(self)
+            coord = NavigationReturnCoordinator() if isinstance(self, MainWindow) else _StubBackedNavigationReturnCoordinator(self)
             self._navigation_returns = coord
         return coord
 
     def _nav_returns_host_port(self) -> NavigationReturnHostPort:
-        def _show_status(message: str, timeout: int = 0) -> None:
-            status_bar = getattr(self, "statusBar", None)
-            if callable(status_bar):
-                bar = status_bar()
-                if timeout:
-                    bar.showMessage(message, timeout)
-                else:
-                    bar.showMessage(message)
+        return _mw_hosts.build_nav_returns_host_port(self)
 
-        return NavigationReturnHostPort(
-            get_workspace_stack=lambda: getattr(self, "workspace_stack", None),
-            get_workspace_widgets=lambda: getattr(self, "workspace_widgets", {}),
-            get_market_tabs=lambda: getattr(self, "market_tabs", None),
-            get_smart_money_flow=lambda: getattr(self, "smart_money_flow", None),
-            get_industry_theme_map_view=lambda: getattr(self, "industry_theme_map_view", None),
-            get_realtime_market_view=lambda: getattr(self, "realtime_market_view", None),
-            get_portfolio_view=lambda: getattr(self, "portfolio_view", None),
-            get_stock_research_workspace=lambda: getattr(self, "stock_research_workspace", None),
-            get_research_timeline_view=lambda: getattr(self, "research_timeline_view", None),
-            get_workbench_view=lambda: getattr(self, "workbench_view", None),
-            get_daily_market_cohort_view=lambda: getattr(self, "daily_market_cohort_view", None),
-            get_watchlist_view=lambda: getattr(self, "watchlist_view", None),
-            get_recommendation_view=lambda: getattr(self, "recommendation_view", None),
-            get_personal_h20_research_panel=lambda: getattr(self, "personal_h20_research_panel", None),
-            get_unified_screener_workspace=lambda: getattr(self, "unified_screener_workspace", None),
-            get_product_shell=lambda: getattr(self, "product_shell", None),
-            get_timer_owner=lambda: self,
-            is_shutdown_requested=lambda: bool(getattr(self, "_shutdown_close_requested", False)),
-            show_status=_show_status,
-            broker_strength_selection=lambda: self._broker_strength_selection(),
-            select_main_workspace=lambda *a, **kw: self._select_main_workspace(*a, **kw),
-            open_workbench_market_explore=lambda: self._open_workbench_market_explore(),
-            verify_timeline_entry=lambda entry, cb: self._verify_timeline_entry(entry, cb),
-            start_original_verification=lambda fn, args, cb: self._start_original_verification(fn, args, cb),
-            coerce_stock_research_context=lambda val: self._coerce_stock_research_context(val),
-            return_to_revenue_stock_research=lambda ctx: self._return_to_revenue_stock_research(ctx),
-            return_to_composite_price_stock_research=lambda ctx: self._return_to_composite_price_stock_research(ctx),
-            return_from_price_stock_research=lambda sel: self._return_from_price_stock_research(sel),
-            current_theme_member_navigation=lambda ctx: self._current_theme_member_navigation(ctx),
-            personal_h20_bookmark_origin_for_context=lambda ctx: self._personal_h20_bookmark_origin_for_context(ctx),
-            get_personal_h20_research_origin=lambda: getattr(self, "_personal_h20_research_origin", None),
-            return_to_verified_personal_h20_view=lambda ctx: self._return_to_verified_personal_h20_view(ctx),
-            refresh_personal_h20_cohort=lambda sel: self._refresh_personal_h20_cohort(sel),
-            show_research_return_failure=lambda ctx: self._show_research_return_failure(ctx),
-        )
-
-    @property
-    def _historical_research_return(self) -> _HistoricalResearchReturn | None:
-        return self._nav_returns().historical_research_return
-
-    @_historical_research_return.setter
-    def _historical_research_return(self, value: _HistoricalResearchReturn | None) -> None:
-        self._nav_returns().historical_research_return = value
-
-    @property
-    def _broker_origin(self) -> _BrokerOrigin | None:
-        return self._nav_returns().broker_origin
-
-    @_broker_origin.setter
-    def _broker_origin(self, value: _BrokerOrigin | None) -> None:
-        self._nav_returns().broker_origin = value
-
-    @property
-    def _broker_report_return(self) -> _BrokerReportReturn | None:
-        return self._nav_returns().broker_report_return
-
-    @_broker_report_return.setter
-    def _broker_report_return(self, value: _BrokerReportReturn | None) -> None:
-        self._nav_returns().broker_report_return = value
-
-    @property
-    def _portfolio_timeline_origin(self) -> _PortfolioTimelineOrigin | None:
-        return self._nav_returns().portfolio_timeline_origin
-
-    @_portfolio_timeline_origin.setter
-    def _portfolio_timeline_origin(self, value: _PortfolioTimelineOrigin | None) -> None:
-        self._nav_returns().portfolio_timeline_origin = value
-
-    @property
-    def _timeline_detail_entry(self) -> Any:
-        return self._nav_returns().timeline_detail_entry
-
-    @_timeline_detail_entry.setter
-    def _timeline_detail_entry(self, value: Any) -> None:
-        self._nav_returns().timeline_detail_entry = value
-
-    @property
-    def _timeline_detail_view_state(self) -> Any:
-        return self._nav_returns().timeline_detail_view_state
-
-    @_timeline_detail_view_state.setter
-    def _timeline_detail_view_state(self, value: Any) -> None:
-        self._nav_returns().timeline_detail_view_state = value
-
-    @property
-    def _timeline_pending_price_entry(self) -> Any:
-        return self._nav_returns().timeline_pending_price_entry
-
-    @_timeline_pending_price_entry.setter
-    def _timeline_pending_price_entry(self, value: Any) -> None:
-        self._nav_returns().timeline_pending_price_entry = value
-
-    @property
-    def _daily_market_cohort_origin(self) -> Any:
-        return self._nav_returns().daily_market_cohort_origin
-
-    @_daily_market_cohort_origin.setter
-    def _daily_market_cohort_origin(self, value: Any) -> None:
-        self._nav_returns().daily_market_cohort_origin = value
-
-    @property
-    def _paper_stock_research_origin(self) -> Any:
-        return self._nav_returns().paper_stock_research_origin
-
-    @_paper_stock_research_origin.setter
-    def _paper_stock_research_origin(self, value: Any) -> None:
-        self._nav_returns().paper_stock_research_origin = value
-
-    @property
-    def _opening_broker_origin(self) -> bool:
-        return self._nav_returns().opening_broker_origin
-
-    @_opening_broker_origin.setter
-    def _opening_broker_origin(self, value: bool) -> None:
-        self._nav_returns().opening_broker_origin = bool(value)
-
-    @property
-    def _returning_from_broker(self) -> bool:
-        return self._nav_returns().returning_from_broker
-
-    @_returning_from_broker.setter
-    def _returning_from_broker(self, value: bool) -> None:
-        self._nav_returns().returning_from_broker = bool(value)
-
-    @property
-    def _opening_portfolio_timeline(self) -> bool:
-        return self._nav_returns().opening_portfolio_timeline
-
-    @_opening_portfolio_timeline.setter
-    def _opening_portfolio_timeline(self, value: bool) -> None:
-        self._nav_returns().opening_portfolio_timeline = bool(value)
-
-    @property
-    def _returning_from_portfolio_timeline(self) -> bool:
-        return self._nav_returns().returning_from_portfolio_timeline
-
-    @_returning_from_portfolio_timeline.setter
-    def _returning_from_portfolio_timeline(self, value: bool) -> None:
-        self._nav_returns().returning_from_portfolio_timeline = bool(value)
+    _historical_research_return = _delegated_property(_nav_returns, "historical_research_return")
+    _broker_origin = _delegated_property(_nav_returns, "broker_origin")
+    _broker_report_return = _delegated_property(_nav_returns, "broker_report_return")
+    _portfolio_timeline_origin = _delegated_property(_nav_returns, "portfolio_timeline_origin")
+    _timeline_detail_entry = _delegated_property(_nav_returns, "timeline_detail_entry")
+    _timeline_detail_view_state = _delegated_property(_nav_returns, "timeline_detail_view_state")
+    _timeline_pending_price_entry = _delegated_property(_nav_returns, "timeline_pending_price_entry")
+    _daily_market_cohort_origin = _delegated_property(_nav_returns, "daily_market_cohort_origin")
+    _paper_stock_research_origin = _delegated_property(_nav_returns, "paper_stock_research_origin")
+    _opening_broker_origin = _delegated_property(_nav_returns, "opening_broker_origin", bool)
+    _returning_from_broker = _delegated_property(_nav_returns, "returning_from_broker", bool)
+    _opening_portfolio_timeline = _delegated_property(_nav_returns, "opening_portfolio_timeline", bool)
+    _returning_from_portfolio_timeline = _delegated_property(_nav_returns, "returning_from_portfolio_timeline", bool)
 
     def _clear_stale_cross_page_origins(self) -> None:
-        flow = getattr(self, "smart_money_flow", None)
-        timeline = getattr(self, "research_timeline_view", None)
-        self._nav_returns().clear_stale_cross_page_origins(
-            on_broker_cleared=(
-                (lambda: flow.set_return_available(False))
-                if flow is not None and hasattr(flow, "set_return_available")
-                else None
-            ),
-            on_timeline_cleared=(
-                (lambda: timeline.set_return_available(False))
-                if timeline is not None and hasattr(timeline, "set_return_available")
-                else None
-            ),
-        )
+        _mw_hosts.clear_stale_cross_page_origins(self, self._nav_returns())
 
     def _invalidate_stale_origins_on_navigation(self, *_args: Any) -> None:
-        workspace_stack = getattr(self, "workspace_stack", None)
-        workspace_widgets = getattr(self, "workspace_widgets", {})
-        market_tabs = getattr(self, "market_tabs", None)
-        if workspace_stack is None:
-            return
-        flow = getattr(self, "smart_money_flow", None)
-        timeline = getattr(self, "research_timeline_view", None)
-        in_flow = (
-            workspace_stack.currentWidget() is workspace_widgets.get("market_explore")
-            and (market_tabs is None or market_tabs.currentWidget() is flow)
-        )
-        in_timeline = workspace_stack.currentWidget() is workspace_widgets.get("research_timeline")
-        self._nav_returns().invalidate_stale_origins_on_navigation(
-            in_flow=in_flow,
-            in_timeline=in_timeline,
-            on_broker_cleared=(
-                (lambda: flow.set_return_available(False))
-                if flow is not None and hasattr(flow, "set_return_available")
-                else None
-            ),
-            on_timeline_cleared=(
-                (lambda: timeline.set_return_available(False))
-                if timeline is not None and hasattr(timeline, "set_return_available")
-                else None
-            ),
-        )
+        _mw_hosts.invalidate_stale_origins_on_navigation(self, self._nav_returns())
 
     def open_branch_research(self, code: str, as_of_date: Any = None) -> bool:
         capture_origin = getattr(self, "_capture_broker_origin", None)
@@ -1766,39 +958,26 @@ class MainWindow(QMainWindow):
         )
 
     def _open_broker_stock_research(self, context: ResearchStockContextDTO) -> None:
-        from ui_qt.main_window_research_routing import open_broker_stock_research
-
-        open_broker_stock_research(self, context)
+        _mw_routing.open_broker_stock_research(self, context)
 
     def show_smart_money_flow_for_stock(
         self, stock_code: str, as_of_date: str | None = None
     ) -> None:
         """切換至券商分點買賣超，並定位至該個股（優先保留來源日與返回上下文）。"""
-
-        from ui_qt.main_window_research_routing import show_smart_money_flow_for_stock
-
-        show_smart_money_flow_for_stock(self, stock_code, as_of_date)
+        _mw_routing.show_smart_money_flow_for_stock(self, stock_code, as_of_date)
 
     def _coerce_stock_research_context(
         self, value: object
     ) -> ResearchStockContextDTO | None:
         """將頁面 signal 正規化成可放入 session store 的唯讀 DTO。"""
-
-        from ui_qt.main_window_research_routing import coerce_stock_research_context
-
-        return coerce_stock_research_context(value)
+        return _mw_routing.coerce_stock_research_context(value)
 
     def _prepare_stock_research_analysis(self, code: str) -> None:
-        from ui_qt.main_window_research_routing import prepare_stock_research_analysis
-
-        prepare_stock_research_analysis(self, code)
+        _mw_routing.prepare_stock_research_analysis(self, code)
 
     def _open_price_stock_research(self, stock: object, selection: object) -> None:
         """同源價格選股下鑽，不使用一般價庫或覆寫研究來源身份。"""
-
-        from ui_qt.main_window_research_routing import open_price_stock_research
-
-        open_price_stock_research(self, stock, selection)
+        _mw_routing.open_price_stock_research(self, stock, selection)
 
     def _open_library_strategy(self, strategy_id: str, version: str) -> None:
         """策略庫只準備精確設定，運算仍需使用者在回測頁啟動。"""
@@ -1835,60 +1014,36 @@ class MainWindow(QMainWindow):
 
     def _favorite_stock_detail(self, value: object) -> None:
         """純自選只保存代號與名稱；不把研究脈絡降格成研究書籤。"""
-
-        from ui_qt.main_window_bookmarks_timeline import favorite_stock_detail
-
-        favorite_stock_detail(self, value)
+        _mw_bookmarks.favorite_stock_detail(self, value)
 
     def _prepare_stock_detail_backtest(self, value: object) -> None:
-        from ui_qt.main_window_bookmarks_timeline import prepare_stock_detail_backtest
-
-        prepare_stock_detail_backtest(self, value)
+        _mw_bookmarks.prepare_stock_detail_backtest(self, value)
 
     def _compare_price_stock_detail(self, value: object) -> None:
         """只把目前原頁可重建的精確選取加入其既有比較籃。"""
-
-        from ui_qt.main_window_bookmarks_timeline import compare_price_stock_detail
-
-        compare_price_stock_detail(self, value)
+        _mw_bookmarks.compare_price_stock_detail(self, value)
 
     def _open_timeline_legacy(self, tab_key: str) -> None:
         """沿同一 Portfolio 服務保留原筆記編輯與生命週期研究。"""
-
-        from ui_qt.main_window_bookmarks_timeline import open_timeline_legacy
-
-        open_timeline_legacy(self, tab_key)
+        _mw_bookmarks.open_timeline_legacy(self, tab_key)
 
     def _open_recent_research(self, value: object) -> None:
-        from ui_qt.main_window_bookmarks_timeline import open_recent_research
-
-        open_recent_research(self, value)
+        _mw_bookmarks.open_recent_research(self, value)
 
     def _open_recent_report_original(self, value: object) -> None:
         """首頁明選保存報告；沿原時間軸核驗，返回仍回原首頁。"""
-
-        from ui_qt.main_window_bookmarks_timeline import open_recent_report_original
-
-        open_recent_report_original(self, value)
+        _mw_bookmarks.open_recent_report_original(self, value)
 
     def _timeline_evidence_workspace_changed(self, _index: int) -> None:
-        from ui_qt.main_window_bookmarks_timeline import timeline_evidence_workspace_changed
-
-        timeline_evidence_workspace_changed(self, _index)
+        _mw_bookmarks.timeline_evidence_workspace_changed(self, _index)
 
     def _compare_timeline_evidence(self, value: object) -> None:
         """明選後背景讀取獨立現況；不替換原筆記、日期或來源脈絡。"""
-
-        from ui_qt.main_window_bookmarks_timeline import compare_timeline_evidence
-
-        compare_timeline_evidence(self, value)
+        _mw_bookmarks.compare_timeline_evidence(self, value)
 
     def _check_timeline_paper_prerequisites(self, value: object) -> None:
         """重核原件後，依明選證據開啟人工確認模擬或既有前置檢查。"""
-
-        from ui_qt.main_window_bookmarks_timeline import check_timeline_paper_prerequisites
-
-        check_timeline_paper_prerequisites(self, value)
+        _mw_bookmarks.check_timeline_paper_prerequisites(self, value)
 
     def _verify_timeline_entry(self, entry: ResearchTimelineEntry, completed, *, evidence_baseline: bool = False) -> None:
         """同一 reader 背景重核原件；晚到或關閉回傳不改畫面。"""
@@ -1898,15 +1053,10 @@ class MainWindow(QMainWindow):
 
     def _start_original_verification(self, reader, arguments: tuple, completed) -> None:
         """原件回訪共用同一可取消、可收尾的背景讀取生命週期。"""
-
-        from ui_qt.main_window_bookmarks_timeline import start_original_verification
-
-        start_original_verification(self, reader, arguments, completed)
+        _mw_bookmarks.start_original_verification(self, reader, arguments, completed)
 
     def _open_timeline_original(self, value: object, *, return_route: str = "journal") -> None:
-        from ui_qt.main_window_bookmarks_timeline import open_timeline_original
-
-        open_timeline_original(self, value, return_route=return_route)
+        _mw_bookmarks.open_timeline_original(self, value, return_route=return_route)
 
     def _return_from_timeline_detail(self) -> bool:
         """保存詳情返回前核原筆記；不以同股其他版本替代選取。"""
@@ -1937,411 +1087,220 @@ class MainWindow(QMainWindow):
 
     def _configure_product_theme_catalog(self) -> None:
         """只定位 Owner 配置或先前明選的版本目錄，不掃其他任務或正式根。"""
-        from app_module.product_preferences import read_theme_catalog_root
-
-        view = self.industry_theme_map_view
-        explicit = self.application_settings.environment.get("THEME_RESEARCH_CATALOG_ROOT")
-        selected: Path | None = Path(explicit).resolve() if explicit else None
-        error = ""
-        if selected is None:
-            try:
-                selected = read_theme_catalog_root(self.application_settings.runtime_state_root)
-            except (OSError, ValueError) as exc:
-                error = f"題材目錄偏好無法讀取；請重新明選目錄：{exc}"
-        if selected is None:
-            selected = _default_theme_catalog_root(Path(self.config.output_root)).resolve()
-        view.configure_catalog_root(selected.resolve() if selected is not None else None)
-        view.catalogRootSelected.connect(self._save_product_theme_catalog)
-        if error:
-            view.status_label.setText(error)
+        _mw_hosts.configure_product_theme_catalog(
+            view=self.industry_theme_map_view,
+            application_settings=self.application_settings,
+            config=self.config,
+            default_catalog_root_fn=_default_theme_catalog_root,
+            on_catalog_selected=self._save_product_theme_catalog,
+        )
 
     def _save_product_theme_catalog(self, value: object) -> None:
-        from app_module.product_preferences import save_theme_catalog_root
-
-        if not isinstance(value, Path):
-            return
-        try:
-            save_theme_catalog_root(self.application_settings.runtime_state_root, value)
-        except (OSError, ValueError) as exc:
-            self.statusBar().showMessage(f"本次仍可讀取題材；版本目錄偏好未保存：{exc}", 10000)
+        _mw_hosts.save_product_theme_catalog(
+            value,
+            runtime_state_root=self.application_settings.runtime_state_root,
+            show_status=self.statusBar().showMessage,
+        )
 
     def _open_theme_note_snapshot(self, identity_sha256: str) -> None:
         """回訪筆記須明選原manifest並核保存身份，不接受同名新版本。"""
-        from PySide6.QtWidgets import QFileDialog
-        view = getattr(self, "industry_theme_map_view", None)
-        if view is None or view.is_busy() or getattr(self, "_shutdown_close_requested", False):
-            return
-        path, _ = QFileDialog.getOpenFileName(self, "核對筆記的原題材版本", "", "題材版本 (*.json)")
-        if path:
-            view.load_snapshot(Path(path), expected_identity_sha256=identity_sha256)
-            self._select_main_workspace("market_explore")
-            self.market_tabs.setCurrentWidget(view)
+        _mw_hosts.open_theme_note_snapshot(
+            self,
+            identity_sha256,
+            view=getattr(self, "industry_theme_map_view", None),
+            shutdown_requested=bool(getattr(self, "_shutdown_close_requested", False)),
+            select_workspace=self._select_main_workspace,
+            market_tabs=self.market_tabs,
+        )
 
     def _open_theme_research_stock(self, stock_code: str) -> None:
         """題材下鑽沿既有研究context；保持原頁，不混合兩份行情。"""
-
-        from ui_qt.main_window_research_routing import open_theme_research_stock
-
-        open_theme_research_stock(self, stock_code)
+        _mw_routing.open_theme_research_stock(self, stock_code)
 
     def _open_report_source_broker(self, context: object) -> None:
         """依個股研究報告目前來源脈絡開啟對應分點研究，並保留精確返回上下文。"""
-
-        from ui_qt.main_window_research_routing import open_report_source_broker
-
-        open_report_source_broker(self, context)
+        _mw_routing.open_report_source_broker(self, context)
 
     def _open_theme_stock_broker(self, context: object) -> None:
         """保留題材快照身分及資料日，避免用現況分點代替歷史來源。"""
-
-        from ui_qt.main_window_research_routing import open_theme_stock_broker
-
-        open_theme_stock_broker(self, context)
+        _mw_routing.open_theme_stock_broker(self, context)
 
     def _current_theme_member_navigation(
         self, context: ResearchStockContextDTO,
     ) -> tuple[ThemeMemberNavigation, ThemeMemberNavigation] | None:
         """只接受原題材版本、篩選與原選列仍未變的成員集合。"""
-
-        from ui_qt.main_window_research_routing import current_theme_member_navigation
-
-        return current_theme_member_navigation(self, context)
+        return _mw_routing.current_theme_member_navigation(self, context)
 
     def _resolve_theme_member_stock(
         self, context: ResearchStockContextDTO, stock_code: str,
     ) -> ResearchStockContextDTO | None:
         """同題材換股只替換代碼／名稱，來源頁保留最初選列。"""
-
-        from ui_qt.main_window_research_routing import resolve_theme_member_stock
-
-        return resolve_theme_member_stock(self, context, stock_code)
+        return _mw_routing.resolve_theme_member_stock(self, context, stock_code)
 
     def _refresh_stock_lookup_watchlist(self, *, force: bool = True) -> None:
-        landing = getattr(self, "stock_lookup_landing", None)
-        if landing is None or not hasattr(landing, "set_watchlist_entries"):
-            return
-        if not force and not getattr(self, "_stock_lookup_watchlist_dirty", True):
-            return
-        sync_rail = getattr(self, "_sync_stock_research_quick_switch", None)
-        service = getattr(self, "watchlist_service", None)
-        if service is None or not callable(getattr(service, "get_stocks", None)):
-            landing.set_watchlist_entries(())
-            if callable(sync_rail):
-                sync_rail()
-            self._stock_lookup_watchlist_dirty = False
-            return
-        try:
-            entries = service.get_stocks()
-        except Exception as exc:
-            landing.set_watchlist_entries(
-                (),
-                error_message=str(exc).splitlines()[0] if str(exc) else type(exc).__name__,
-            )
-            self._stock_lookup_watchlist_dirty = True
-            if callable(sync_rail):
-                sync_rail()
-            return
-        directory = getattr(getattr(self, "product_shell", None), "_stock_directory_entries", ())
-        known_names: dict[str, set[str]] = {}
-        for entry in directory:
-            code = str(getattr(entry, "code", "") or "").strip()
-            name = str(getattr(entry, "name", "") or "").strip()
-            if code and name and name != code:
-                known_names.setdefault(code, set()).add(name)
-        for code, name, _date in getattr(landing, "_recent_entries", ()):
-            if code and name and name != code:
-                known_names.setdefault(code, set()).add(name)
-        projected = []
-        for entry in entries or ():
-            if not isinstance(entry, dict):
-                projected.append(entry)
-                continue
-            code = str(entry.get("stock_code") or entry.get("code") or "").strip()
-            name = str(entry.get("stock_name") or entry.get("name") or "").strip()
-            candidates = known_names.get(code, set())
-            if (not name or name == code or name.casefold() in {"none", "nan"}) and len(candidates) == 1:
-                entry = {**entry, "stock_name": next(iter(candidates))}
-            projected.append(entry)
-        landing.set_watchlist_entries(projected)
-        self._stock_lookup_watchlist_dirty = False
-        if callable(sync_rail):
-            sync_rail()
+        _mw_realtime.refresh_stock_lookup_watchlist(
+            force=force,
+            landing=getattr(self, "stock_lookup_landing", None),
+            dirty=bool(getattr(self, "_stock_lookup_watchlist_dirty", True)),
+            set_dirty=lambda value: setattr(self, "_stock_lookup_watchlist_dirty", value),
+            service=getattr(self, "watchlist_service", None),
+            product_shell=getattr(self, "product_shell", None),
+            sync_rail=getattr(self, "_sync_stock_research_quick_switch", None),
+        )
 
     def _sync_stock_research_quick_switch(self) -> None:
-        workspace = getattr(self, "stock_research_workspace", None)
-        landing = getattr(self, "stock_lookup_landing", None)
-        if workspace is None or landing is None or not hasattr(workspace, "set_quick_switch_entries"):
-            return
-        workspace.set_quick_switch_entries(
-            getattr(landing, "_recent_entries", ()),
-            getattr(landing, "_watchlist_entries", ()),
+        _mw_realtime.sync_stock_research_quick_switch(
+            workspace=getattr(self, "stock_research_workspace", None),
+            landing=getattr(self, "stock_lookup_landing", None),
         )
 
     def _on_realtime_watchlist_changed(self, group_id: str) -> None:
-        watchlist_view = getattr(self, "watchlist_view", None)
-        if watchlist_view is not None and hasattr(watchlist_view, "refresh_from_external"):
-            watchlist_view.refresh_from_external(group_id)
-        self._stock_lookup_watchlist_dirty = True
-        self._refresh_stock_lookup_watchlist(force=True)
+        def _mark_and_refresh() -> None:
+            self._stock_lookup_watchlist_dirty = True
+            self._refresh_stock_lookup_watchlist(force=True)
+
+        _mw_realtime.on_realtime_watchlist_changed(
+            group_id,
+            watchlist_view=getattr(self, "watchlist_view", None),
+            mark_dirty_and_refresh=_mark_and_refresh,
+        )
 
     def _cancel_pending_realtime_stock_sync(self) -> None:
-        timer = getattr(self, "_realtime_stock_sync_timer", None)
-        if timer is not None and timer.isActive():
-            timer.stop()
-        self._pending_realtime_stock_code = ""
+        _mw_realtime.cancel_pending_realtime_stock_sync(
+            timer=getattr(self, "_realtime_stock_sync_timer", None),
+            clear_pending_code=lambda: setattr(self, "_pending_realtime_stock_code", ""),
+        )
 
     def _flush_pending_realtime_stock_sync(self) -> None:
-        code = str(getattr(self, "_pending_realtime_stock_code", "") or "").strip()
-        self._pending_realtime_stock_code = ""
-        if not code or getattr(self, "_shutdown_close_requested", False):
-            return
-        view = getattr(self, "realtime_market_view", None)
-        stack = getattr(self, "workspace_stack", None)
-        workspace = getattr(self, "stock_research_workspace", None)
-        if view is None or stack is None or workspace is None or stack.currentWidget() is not workspace:
-            return
-        context = workspace.report_view.context
-        if (
-            workspace.content_stack.currentWidget() is workspace.general_report_page
-            and workspace.report_tabs.currentWidget() is workspace.report_view
-            and context is not None
-            and context.source_kind in {"explicit_latest_stock_research", "watchlist_current_stock_research"}
-            and context.stock_code == code
-        ):
-            view.show_stock(code)
+        _mw_realtime.flush_pending_realtime_stock_sync(
+            pending_code=str(getattr(self, "_pending_realtime_stock_code", "") or ""),
+            clear_pending_code=lambda: setattr(self, "_pending_realtime_stock_code", ""),
+            shutdown_requested=bool(getattr(self, "_shutdown_close_requested", False)),
+            realtime_view=getattr(self, "realtime_market_view", None),
+            workspace_stack=getattr(self, "workspace_stack", None),
+            stock_workspace=getattr(self, "stock_research_workspace", None),
+        )
 
     def _sync_realtime_market(self, *_args: object) -> None:
         """目前頁面共用一個行情服務，離頁時停止訂閱；實機切進個股頁採 80ms 延遲掛載避免切頁卡頓。"""
-        view = getattr(self, "realtime_market_view", None)
-        stack = getattr(self, "workspace_stack", None)
-        workspaces = getattr(self, "workspace_widgets", {})
-        if view is None or stack is None:
-            return
+        def _schedule(code: str) -> None:
+            self._pending_realtime_stock_code = code
+            timer = getattr(self, "_realtime_stock_sync_timer", None)
+            if timer is None:
+                timer = QTimer(self)
+                timer.setSingleShot(True)
+                timer.timeout.connect(self._flush_pending_realtime_stock_sync)
+                self._realtime_stock_sync_timer = timer
+            timer.start(80)
+
         cancel_fn = getattr(self, "_cancel_pending_realtime_stock_sync", None)
-        if getattr(self, "_shutdown_close_requested", False):
-            if callable(cancel_fn):
-                cancel_fn()
-            view.pause()
-            return
-        current = stack.currentWidget()
-        if current is workspaces.get("realtime_market"):
-            if callable(cancel_fn):
-                cancel_fn()
-            view.show_watchlist()
-            return
-        workspace = getattr(self, "stock_research_workspace", None)
-        if workspace is not None and current is workspace:
-            context = workspace.report_view.context
-            if (workspace.content_stack.currentWidget() is workspace.general_report_page
-                    and workspace.report_tabs.currentWidget() is workspace.report_view
-                    and context is not None
-                    and context.source_kind in {"explicit_latest_stock_research", "watchlist_current_stock_research"}
-                    and context.stock_code):
-                if isinstance(self, QMainWindow):
-                    view.prepare_stock(context.stock_code)
-                    self._pending_realtime_stock_code = context.stock_code
-                    timer = getattr(self, "_realtime_stock_sync_timer", None)
-                    if timer is None:
-                        timer = QTimer(self)
-                        timer.setSingleShot(True)
-                        timer.timeout.connect(self._flush_pending_realtime_stock_sync)
-                        self._realtime_stock_sync_timer = timer
-                    timer.start(80)
-                else:
-                    view.show_stock(context.stock_code)
-                return
-        if callable(cancel_fn):
-            cancel_fn()
-        view.pause()
+        _mw_realtime.sync_realtime_market(
+            realtime_view=getattr(self, "realtime_market_view", None),
+            workspace_stack=getattr(self, "workspace_stack", None),
+            workspace_widgets=getattr(self, "workspace_widgets", {}),
+            stock_workspace=getattr(self, "stock_research_workspace", None),
+            shutdown_requested=bool(getattr(self, "_shutdown_close_requested", False)),
+            debounce_in_qt=isinstance(self, QMainWindow),
+            cancel_pending=cancel_fn if callable(cancel_fn) else (lambda: None),
+            schedule_debounced_stock=_schedule,
+        )
 
     def _offer_personal_h20_product(self, report: object) -> None:
         """一般報告不自動複製大型保存來源；明選 H20 保存來源仍依原契約核驗。"""
-        workspace = getattr(self, "stock_research_workspace", None)
-        view = getattr(workspace, "report_view", None)
-        context = getattr(view, "_loaded_request_context", None)
-        if getattr(context, "source_kind", None) in {
-            "personal_h20_research_bookmark", "personal_h20_saved_cohort",
-        }:
-            self._load_personal_h20_product(report)
-        elif view is not None and getattr(view, "_loaded_report", None) is report:
-            view.personal_h20_label.setText("個人 H20 模型：尚未核驗；可按下方按鈕讀取保存預測。")
+        _mw_realtime.offer_personal_h20_product(
+            report,
+            workspace=getattr(self, "stock_research_workspace", None),
+            load_product=self._load_personal_h20_product,
+        )
 
     def _record_stock_lookup_recent_report(self, report: object) -> None:
-        code = str(getattr(report, "stock_code", "") or "").strip()
-        if not code:
-            return
-        name = str(getattr(report, "stock_name", "") or "").strip()
-        points = getattr(report, "price_points", ()) or ()
-        data_date = (
-            str(getattr(points[-1], "data_date", "") or "").strip()
-            if points
-            else ""
+        _mw_realtime.record_stock_lookup_recent_report(
+            report,
+            store=getattr(self, "research_session_store", None),
+            landing=getattr(self, "stock_lookup_landing", None),
+            workspace=self.stock_research_workspace,
+            sync_quick_switch=getattr(self, "_sync_stock_research_quick_switch", None),
         )
-        store = getattr(self, "research_session_store", None)
-        if store is not None:
-            getter = getattr(store, "get_snapshot", None)
-            snap = getter() if callable(getter) else getattr(store, "_snapshot", None)
-            current_context = getattr(snap, "stock_context", None)
-            if snap is None or snap.active_symbol != code or current_context is None:
-                store.set_stock_context(
-                    ResearchStockContextDTO(
-                        stock_code=code,
-                        stock_name=name,
-                        data_date=data_date or str(getattr(report, "as_of", "") or ""),
-                    ),
-                    source="stock_workspace",
-                )
-            elif not current_context.stock_name and name:
-                store.set_stock_context(dataclass_replace(current_context, stock_name=name), source="stock_workspace")
-        landing = getattr(self, "stock_lookup_landing", None)
-        if landing is None or not hasattr(landing, "record_recent_query"):
-            return
-        context = self.stock_research_workspace.report_view.loaded_request_context
-        if context is None or context.source_kind != "explicit_latest_stock_research":
-            return
-        landing.record_recent_query(code, name, data_date=data_date)
-        sync_qs = getattr(self, "_sync_stock_research_quick_switch", None)
-        if callable(sync_qs):
-            sync_qs()
 
     def _open_stock_research_context(self, value: object) -> None:
         """接收保存結果／觀察清單的下鑽 context 並開啟單股研究頁。"""
-
-        from ui_qt.main_window_research_routing import open_stock_research_context
-
-        open_stock_research_context(self, value)
+        _mw_routing.open_stock_research_context(self, value)
 
     def _mount_technical_official_research(self, recommendation) -> None:
         """官方對照使用獨立來源分頁，未指定來源不自動讀取或建立。"""
-
-        from ui_qt.main_window_research_routing import mount_technical_official_research
-
-        mount_technical_official_research(self, recommendation)
+        _mw_routing.mount_technical_official_research(self, recommendation)
 
     def _open_composite_price_stock_research(self, value: object) -> None:
         """由同一已核選股列開一般個股研究；行情與來源事實保持分離。"""
-
-        from ui_qt.main_window_research_routing import open_composite_price_stock_research
-
-        open_composite_price_stock_research(self, value)
+        _mw_routing.open_composite_price_stock_research(self, value)
 
     def _return_to_composite_price_stock_research(self, context: ResearchStockContextDTO) -> bool:
-        from ui_qt.main_window_research_routing import return_to_composite_price_stock_research
-
-        return return_to_composite_price_stock_research(self, context)
+        return _mw_routing.return_to_composite_price_stock_research(self, context)
 
     def _open_revenue_stock_research(self, value: object) -> None:
         """由明選的月營收原結果開一般個股報告；不搬入財務值或行情。"""
-
-        from ui_qt.main_window_research_routing import open_revenue_stock_research
-
-        open_revenue_stock_research(self, value)
+        _mw_routing.open_revenue_stock_research(self, value)
 
     def _return_to_revenue_stock_research(self, context: ResearchStockContextDTO) -> bool:
         """只返回仍保持同一已核查詢、頁面及列的營收檢視。"""
-
-        from ui_qt.main_window_research_routing import return_to_revenue_stock_research
-
-        return return_to_revenue_stock_research(self, context)
+        return _mw_routing.return_to_revenue_stock_research(self, context)
 
     def _show_technical_official_comparison(self, value: object) -> None:
         """並列同來源已核事實，保留原結果頁與各股獨立捲動。"""
-
-        from ui_qt.main_window_research_routing import show_technical_official_comparison
-
-        show_technical_official_comparison(self, value)
+        _mw_routing.show_technical_official_comparison(self, value)
 
     def _save_technical_official_bookmark(self, value: object) -> None:
         """保存原查詢收藏；成功後刷新觀察清單，不產生最新研究。"""
-
-        from ui_qt.main_window_bookmarks_timeline import save_technical_official_bookmark
-
-        save_technical_official_bookmark(self, value)
+        _mw_bookmarks.save_technical_official_bookmark(self, value)
 
     def _connect_daily_market_cohort_view(self, recommendation, market_tabs) -> None:
         """盤勢讀名單的同一 verified snapshot，不另啟日期不同的計算。"""
-
-        from ui_qt.main_window_research_routing import connect_daily_market_cohort_view
-
-        connect_daily_market_cohort_view(self, recommendation, market_tabs)
+        _mw_routing.connect_daily_market_cohort_view(self, recommendation, market_tabs)
 
     def _connect_research_bookmark_routes(self, recommendation, watchlist) -> None:
         """收藏通知只刷新觀察清單；最新研究必須由使用者另行要求。"""
-
-        from ui_qt.main_window_bookmarks_timeline import connect_research_bookmark_routes
-
-        connect_research_bookmark_routes(self, recommendation, watchlist)
+        _mw_bookmarks.connect_research_bookmark_routes(self, recommendation, watchlist)
 
     def _save_composite_research_bookmark(self, value: object) -> None:
-        from ui_qt.main_window_bookmarks_timeline import save_composite_research_bookmark
-
-        save_composite_research_bookmark(self, value)
+        _mw_bookmarks.save_composite_research_bookmark(self, value)
 
     def _open_composite_research_bookmark(self, value: object) -> None:
-        from ui_qt.main_window_bookmarks_timeline import open_composite_research_bookmark
-
-        open_composite_research_bookmark(self, value)
+        _mw_bookmarks.open_composite_research_bookmark(self, value)
 
     def _open_technical_official_revenue_bookmark(self, value: object) -> None:
         """沿原月營收收藏核驗，保留來源、篩選與原結果頁。"""
-
-        from ui_qt.main_window_bookmarks_timeline import open_technical_official_revenue_bookmark
-
-        open_technical_official_revenue_bookmark(self, value)
+        _mw_bookmarks.open_technical_official_revenue_bookmark(self, value)
 
     def _open_technical_official_ma_bookmark(self, value: object) -> None:
         """專用 MA 頁一次核驗原收藏，保留同源查詢與跨頁比較。"""
-
-        from ui_qt.main_window_bookmarks_timeline import open_technical_official_ma_bookmark
-
-        open_technical_official_ma_bookmark(self, value)
+        _mw_bookmarks.open_technical_official_ma_bookmark(self, value)
 
     def _open_price_bookmark_state(self, value: object) -> None:
         """交接同次收藏核驗的價格頁，不再重開第二遍來源。"""
-
-        from ui_qt.main_window_bookmarks_timeline import open_price_bookmark_state
-
-        open_price_bookmark_state(self, value)
+        _mw_bookmarks.open_price_bookmark_state(self, value)
 
     def _open_technical_official_bookmark(self, value: object) -> None:
         """原query fresh重開，不轉成一般報告或最新來源。"""
-
-        from ui_qt.main_window_bookmarks_timeline import open_technical_official_bookmark
-
-        open_technical_official_bookmark(self, value)
+        _mw_bookmarks.open_technical_official_bookmark(self, value)
 
     def _open_technical_bookmark_state(self, value: object) -> None:
         """還原觀察清單嚴格讀回的原技術研究收藏。"""
-
-        from ui_qt.main_window_bookmarks_timeline import open_technical_bookmark_state
-
-        open_technical_bookmark_state(self, value)
+        _mw_bookmarks.open_technical_bookmark_state(self, value)
 
     def _save_original_ranking_bookmark(self, value: object) -> None:
         """經使用者確認後，收藏報告目前 context 指向的原排名版本。"""
-
-        from ui_qt.main_window_bookmarks_timeline import save_original_ranking_bookmark
-
-        save_original_ranking_bookmark(self, value)
+        _mw_bookmarks.save_original_ranking_bookmark(self, value)
 
     def _original_ranking_bookmark_confirmation_text(
         self, context: ResearchStockContextDTO
     ) -> str:
-        from ui_qt.main_window_bookmarks_timeline import (
-            original_ranking_bookmark_confirmation_text,
-        )
-
-        return original_ranking_bookmark_confirmation_text(self, context)
+        return _mw_bookmarks.original_ranking_bookmark_confirmation_text(self, context)
 
     def _open_current_stock_quote(self, value: object) -> None:
-        from ui_qt.main_window_bookmarks_timeline import open_current_stock_quote
-
-        open_current_stock_quote(self, value)
+        _mw_bookmarks.open_current_stock_quote(self, value)
 
     def _open_latest_bookmark_research(self, value: object) -> None:
-        from ui_qt.main_window_bookmarks_timeline import open_latest_bookmark_research
-
-        open_latest_bookmark_research(self, value)
+        _mw_bookmarks.open_latest_bookmark_research(self, value)
 
     def _return_from_latest_historical_research(self) -> bool:
         """返回明確保存的歷史頁，重核原來源；晚到回傳不得覆蓋新查詢。"""
@@ -2367,10 +1326,7 @@ class MainWindow(QMainWindow):
         context: ResearchStockContextDTO,
     ) -> tuple[str, ...]:
         """只從來源頁現有 model 取代碼，供研究頁上一檔／下一檔。"""
-
-        from ui_qt.main_window_research_routing import stock_codes_for_research_context
-
-        return stock_codes_for_research_context(self, context)
+        return _mw_routing.stock_codes_for_research_context(self, context)
 
     def _return_from_stock_research_report(self) -> None:
         if MainWindow._return_from_latest_historical_research(self):
@@ -2399,18 +1355,7 @@ class MainWindow(QMainWindow):
 
     def _show_research_return_failure(self, context: ResearchStockContextDTO) -> None:
         """呈現 Portfolio exact identity 失配，避免使用者誤以為已返回。"""
-
-        message = (
-            f"持倉研究返回未精確定位：{context.stock_code} 的目前持倉來源不是 "
-            f"{context.result_id}。為避免同股替代選取，這次未變更持倉列；"
-            "請回推薦分析重新開啟正確結果。"
-        )
-        try:
-            self.statusBar().showMessage(message)
-        except (AttributeError, RuntimeError):
-            # 關閉流程或最小測試 host 可能沒有可用 status bar；不讓提示
-            # 失敗反過來破壞原本的 fail-closed return guard。
-            return
+        _mw_hosts.show_research_return_failure(self, context)
 
     def _request_shutdown_dependencies(
         self,
@@ -2418,10 +1363,7 @@ class MainWindow(QMainWindow):
         send_cancel: bool,
     ) -> tuple[tuple[Any, ...], bool]:
         """送出冪等取消並回報仍未完成的背景依賴。"""
-
-        from ui_qt.main_window_shutdown import MainWindowShutdownCoordinator
-
-        return MainWindowShutdownCoordinator.request_dependencies(
+        return _ShutdownCoordinator.request_dependencies(
             self,
             send_cancel=send_cancel,
             request_worker_shutdown=request_cooperative_task_worker_shutdown,
@@ -2430,10 +1372,7 @@ class MainWindow(QMainWindow):
 
     def _record_shutdown_message(self, message: str) -> None:
         """把關閉生命週期寫入既有 logger，避免只靠使用者重按 X。"""
-
-        from ui_qt.main_window_shutdown import MainWindowShutdownCoordinator
-
-        MainWindowShutdownCoordinator.record_message(message)
+        _ShutdownCoordinator.record_message(message)
 
     def _record_shutdown_diagnostic(
         self,
@@ -2444,10 +1383,7 @@ class MainWindow(QMainWindow):
         background_process_running: bool | None = None,
     ) -> None:
         """保存不含路徑或工作參數的關閉階段摘要。"""
-
-        from ui_qt.main_window_shutdown import MainWindowShutdownCoordinator
-
-        MainWindowShutdownCoordinator.record_diagnostic(
+        _ShutdownCoordinator.record_diagnostic(
             event,
             elapsed_seconds=elapsed_seconds,
             worker_count=worker_count,
@@ -2456,88 +1392,29 @@ class MainWindow(QMainWindow):
 
     def _ensure_lazy_workspace(self, key: str) -> QWidget | None:
         """在 GUI thread 按需建構延遲工作區，確保每個工作區只建構並接線一次。"""
-
-        from ui_qt.main_window_lazy_workspaces import ensure_lazy_workspace
-
-        return ensure_lazy_workspace(self, key)
+        return _mw_lazy.ensure_lazy_workspace(self, key)
 
     def _get_existing_view_attr(self, attribute: str) -> Any:
         """取得已建構的子頁參照；尚未按需建構的延遲工作區回傳 None，避免關閉時觸發建構。"""
+        return _mw_lazy.get_existing_view_attr(self, attribute)
 
-        from ui_qt.main_window_lazy_workspaces import get_existing_view_attr
-
-        return get_existing_view_attr(self, attribute)
-
-    @property
-    def backtest_view(self) -> Any:
-        if getattr(self, "_backtest_view_instance", None) is None:
-            self._ensure_lazy_workspace("backtest")
-        return getattr(self, "_backtest_view_instance", None)
-
-    @backtest_view.setter
-    def backtest_view(self, value: Any) -> None:
-        self._backtest_view_instance = value
-
-    @property
-    def backtest_product_layout(self) -> Any:
-        if getattr(self, "_backtest_product_layout_instance", None) is None:
-            self._ensure_lazy_workspace("backtest")
-        return getattr(self, "_backtest_product_layout_instance", None)
-
-    @backtest_product_layout.setter
-    def backtest_product_layout(self, value: Any) -> None:
-        self._backtest_product_layout_instance = value
-
-    @property
-    def portfolio_view(self) -> Any:
-        if getattr(self, "_portfolio_view_instance", None) is None:
-            self._ensure_lazy_workspace("portfolio")
-        return getattr(self, "_portfolio_view_instance", None)
-
-    @portfolio_view.setter
-    def portfolio_view(self, value: Any) -> None:
-        self._portfolio_view_instance = value
-
-    @property
-    def strategy_library_view(self) -> Any:
-        if getattr(self, "_strategy_library_view_instance", None) is None:
-            self._ensure_lazy_workspace("strategy_library")
-        return getattr(self, "_strategy_library_view_instance", None)
-
-    @strategy_library_view.setter
-    def strategy_library_view(self, value: Any) -> None:
-        self._strategy_library_view_instance = value
-
-    @property
-    def storage_overview_view(self) -> Any:
-        if getattr(self, "_storage_overview_view_instance", None) is None:
-            self._ensure_lazy_workspace("storage")
-        return getattr(self, "_storage_overview_view_instance", None)
-
-    @storage_overview_view.setter
-    def storage_overview_view(self, value: Any) -> None:
-        self._storage_overview_view_instance = value
+    backtest_view = _lazy_workspace_property("backtest", "_backtest_view_instance")
+    backtest_product_layout = _lazy_workspace_property("backtest", "_backtest_product_layout_instance")
+    portfolio_view = _lazy_workspace_property("portfolio", "_portfolio_view_instance")
+    strategy_library_view = _lazy_workspace_property("strategy_library", "_strategy_library_view_instance")
+    storage_overview_view = _lazy_workspace_property("storage", "_storage_overview_view_instance")
 
     def _freeze_child_refresh_sources(self) -> None:
         """凍結有 pending generation 的子頁，避免取消後又補起新 worker。"""
-
-        from ui_qt.main_window_shutdown import MainWindowShutdownCoordinator
-
-        MainWindowShutdownCoordinator.freeze_child_refresh_sources(self)
+        _ShutdownCoordinator.freeze_child_refresh_sources(self)
 
     def _set_shutdown_ui(self) -> None:
         """鎖住內容操作但保留事件迴圈與狀態列可更新。"""
-
-        from ui_qt.main_window_shutdown import MainWindowShutdownCoordinator
-
-        MainWindowShutdownCoordinator.lock_shutdown_ui(self)
+        _ShutdownCoordinator.lock_shutdown_ui(self)
 
     def _poll_shutdown_close(self) -> None:
         """在 worker／外部 process 安全完成後自動完成原本的 close。"""
-
-        from ui_qt.main_window_shutdown import MainWindowShutdownCoordinator
-
-        MainWindowShutdownCoordinator.poll_close(
+        _ShutdownCoordinator.poll_close(
             self,
             request_worker_shutdown=request_cooperative_task_worker_shutdown,
             query_running_workers=running_task_workers,
@@ -2545,10 +1422,7 @@ class MainWindow(QMainWindow):
 
     def closeEvent(self, event):
         """一次 X 請求合作式取消，完成後自動關閉，不要求再次按 X。"""
-
-        from ui_qt.main_window_shutdown import MainWindowShutdownCoordinator
-
-        MainWindowShutdownCoordinator.handle_close_event(
+        _ShutdownCoordinator.handle_close_event(
             self,
             event,
             request_worker_shutdown=request_cooperative_task_worker_shutdown,
@@ -2566,154 +1440,40 @@ def _startup_step(label: str) -> None:
 
 def _cleanup_startup(app, controller) -> None:
     """不顯示半成品視窗，沿既有合作式關閉流程等待 worker 結束。"""
-    window = controller.window
-    controller.dismiss()
-    if window is None:
-        return
-    try:
-        window.hide()
-        window.close()
-    except RuntimeError:
-        # Qt may have deleted the wrapper while dismissing the startup view.
-        # Cleanup is best effort once its native window no longer exists.
-        record_diagnostic("startup_cleanup_skipped_deleted_window")
-        return
-    try:
-        close_finalizing = getattr(window, "_shutdown_close_finalizing", True)
-    except RuntimeError:
-        record_diagnostic("startup_cleanup_skipped_deleted_window")
-        return
-    if not close_finalizing:
-        timer = QTimer()
-        timer.setInterval(50)
-
-        def quit_after_close_finalizes() -> None:
-            try:
-                finalizing = window._shutdown_close_finalizing
-            except RuntimeError:
-                finalizing = True
-            if finalizing:
-                app.quit()
-
-        timer.timeout.connect(quit_after_close_finalizes)
-        timer.start()
-        app.exec()
-        timer.stop()
-    try:
-        _drain_qt_deferred_deletes(app, (window,))
-    except RuntimeError:
-        # Startup failure is already being unwound; a late Qt deletion callback
-        # must not replace the original exception.
-        record_diagnostic("startup_cleanup_drain_stopped_invalid_object")
+    _mw_startup.cleanup_startup(
+        app,
+        controller,
+        drain_deferred_deletes_fn=_drain_qt_deferred_deletes,
+        record_diagnostic_fn=record_diagnostic,
+    )
 
 
 def main(*, application_settings: ApplicationSettings | None = None,
          build_identity: BuildIdentity | None = None, startup_controller=None):
     """由共同 launcher 注入設定、來源身分與啟動進度。"""
-    import traceback
-    global _startup_controller, _crash_diagnostics_log_path
-    if application_settings is None:
-        from baldr_launcher import initialize_application
-        application_settings = initialize_application()
-    if build_identity is None:
-        build_identity = detect_build_identity(repository_root=application_settings.resource_root)
-    previous_startup = _startup_controller
-    _startup_controller = startup_controller
-    _crash_diagnostics_log_path = install_crash_diagnostics()
+    def _set_startup(ctrl: Any) -> None:
+        global _startup_controller
+        _startup_controller = ctrl
 
-    _configure_console_streams()
-    print("[Main] 開始啟動應用程序...")
-    if _crash_diagnostics_log_path is not None:
-        print(f"[Main] Crash diagnostics: {_crash_diagnostics_log_path}")
+    def _set_crash_path(path: Path | None) -> None:
+        global _crash_diagnostics_log_path
+        _crash_diagnostics_log_path = path
 
-    try:
-        print("[Main] 正在創建 QApplication...")
-        app = QApplication.instance() or QApplication(sys.argv)
-        app.setOrganizationName("TechnicalAnalysis")
-        app.setApplicationName("TechnicalAnalysis")
-        print("[Main] QApplication 創建成功")
-
-        # 設置應用程序 icon（必須在創建窗口之前設置）
-        icon_path = application_settings.resource_root / "ui_qt" / "app_icon.png"
-        if icon_path.exists():
-            icon_path_abs = icon_path.resolve()  # 使用絕對路徑
-            app.setWindowIcon(QIcon(str(icon_path_abs)))
-            print(f"[Main] 應用程序 icon 設置完成: {icon_path_abs}")
-        else:
-            print(f"[Main] 警告: Icon 檔案不存在: {icon_path}")
-
-        # 設置應用程序樣式（可選）
-        apply_app_theme(app)
-        print("[Main] Midnight Analyst 樣式設置完成")
-
-        # 創建主窗口
-        try:
-            print("[Main] 正在創建主窗口...")
-            window = MainWindow(application_settings=application_settings, build_identity=build_identity)
-            if application_settings.configured and os.environ.get("BALDR_CLASSIC_UI") != "1":
-                try:
-                    from ui_qt.widgets.research_digest import install
-                    install(window)
-                except Exception:
-                    import logging
-                    logging.getLogger(__name__).exception("Current market data unavailable")
-            if not application_settings.configured:
-                from PySide6.QtCore import QTimer
-                def show_first_setup() -> None:
-                    box = QMessageBox(window)
-                    box.setWindowTitle("baldr 首次資料設定")
-                    box.setText(
-                        f"目前使用空資料根：{application_settings.environment['DATA_ROOT']}\n"
-                        f"請在 {application_settings.config_path} 明示 DATA_ROOT 與 OUTPUT_ROOT 後重開。\n"
-                        "私人資料與模型請沿原設定成對選定；未設定不會自動啟用。"
-                    )
-                    box.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
-                    box.show()
-                QTimer.singleShot(250, show_first_setup)
-            print("[Main] 主窗口創建成功")
-
-            print("[Main] 正在顯示主窗口...")
-            if _startup_controller is not None:
-                _startup_controller.ready(window)
-            else:
-                window.show()
-            print("[Main] 主窗口顯示成功")
-
-            print("[Main] 應用程序準備就緒，進入事件循環...")
-        except Exception as e:
-            from ui_qt.startup_view import StartupCancelled
-            if _startup_controller is not None:
-                _cleanup_startup(app, _startup_controller)
-            if isinstance(e, StartupCancelled):
-                return 0
-            record_exception("main_window_initialization", e)
-            print(f"[Main] 錯誤：創建主窗口失敗")
-            print(f"[Main] 錯誤類型: {type(e).__name__}")
-            print(f"[Main] 錯誤訊息: {str(e)}")
-            print(f"[Main] 詳細堆疊追蹤:\n{traceback.format_exc()}")
-            return 1
-
-        # 運行應用程序
-        record_diagnostic("qapplication_exec_started")
-        print("[Main] 開始運行應用程序事件循環...")
-        exit_code = app.exec()
-        record_diagnostic("qapplication_exec_returned", exit_code=exit_code)
-        print(f"[Main] 應用程序退出，退出碼: {exit_code}")
-        # closeEvent 只會隱藏／接受主視窗；若把 QObject 留到 Python
-        # interpreter shutdown，PySide6／Qt6 可能在 native teardown 卡住。
-        _drain_qt_deferred_deletes(app, (window,))
-        return int(exit_code)
-    except Exception as e:
-        record_exception("application_startup", e)
-        if _startup_controller is not None:
-            _cleanup_startup(app, _startup_controller)
-        print(f"[Main] 錯誤：應用程序啟動失敗")
-        print(f"[Main] 錯誤類型: {type(e).__name__}")
-        print(f"[Main] 錯誤訊息: {str(e)}")
-        print(f"[Main] 詳細堆疊追蹤:\n{traceback.format_exc()}")
-        return 1
-    finally:
-        _startup_controller = previous_startup
+    return _mw_startup.run_desktop_app(
+        application_settings=application_settings,
+        build_identity=build_identity,
+        startup_controller=startup_controller,
+        window_factory=MainWindow,
+        set_startup_controller=_set_startup,
+        get_startup_controller=lambda: _startup_controller,
+        set_crash_log_path=_set_crash_path,
+        install_crash_diagnostics_fn=install_crash_diagnostics,
+        record_diagnostic_fn=record_diagnostic,
+        record_exception_fn=record_exception,
+        drain_deferred_deletes_fn=_drain_qt_deferred_deletes,
+        apply_theme_fn=apply_app_theme,
+        configure_streams_fn=_configure_console_streams,
+    )
 
 
 if __name__ == "__main__":

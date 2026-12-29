@@ -89,6 +89,7 @@ from ui_qt.views.backtest.portfolio_history_query import fetch_portfolio_history
 from ui_qt.views.backtest.walkforward_presenter import (
     build_walkforward_frame, format_train_test_summary, format_walkforward_summary,
 )
+from ui_qt.views.backtest.config_pane import build_config_pane
 from ui_qt.views.backtest.workspace_header import build_workspace_header
 from ui_qt.views.backtest.legacy_comparison import build_legacy_comparison_frame
 from ui_qt.views.backtest.saved_result_summary import format_saved_result_summary
@@ -831,57 +832,18 @@ class BacktestView(QWidget):
         splitter = QSplitter(Qt.Orientation.Horizontal)
         splitter.setChildrenCollapsible(False)
 
-        # 左側：配置面板（使用 ScrollArea 支援滾動）
-        config_scroll = QScrollArea()
-        config_scroll.setWidgetResizable(True)
-        config_scroll.setMinimumWidth(0)
-        # 設定面板有最低可讀寬度；在 390px 等窄視窗中保留水平捲動，
-        # 避免右側控制欄遭裁切且使用者無從到達。
-        config_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
-        config_scroll.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
-
-        config_container = QWidget()
-        config_container_layout = QVBoxLayout(config_container)
-        config_container_layout.setContentsMargins(0, 0, 0, 0)
-        config_container_layout.setSpacing(8)
-        self.config_panel_header = QWidget(config_container)
-        self.config_panel_header.setObjectName("backtestConfigPanelHeader")
-        config_header_layout = QHBoxLayout(self.config_panel_header)
-        config_header_layout.setContentsMargins(8, 0, 8, 0)
-        config_header_layout.setSpacing(8)
-        self.config_panel_heading = QLabel("回測設定", self.config_panel_header)
-        self.config_panel_heading.setObjectName("backtestConfigPanelHeading")
-        self.config_panel_heading.setStyleSheet(f"font-size: 12pt; font-weight: 700; color: {MIDNIGHT_ANALYST.accent}")
-        config_header_layout.addWidget(self.config_panel_heading)
-        config_header_layout.addStretch(1)
-        self.config_panel_collapse_btn = QPushButton("收合左側設定")
-        self.config_panel_collapse_btn.setProperty("variant", "ghost")
-        self.config_panel_collapse_btn.setSizePolicy(
-            QSizePolicy.Policy.Maximum, QSizePolicy.Policy.Preferred
+        config_pane = build_config_pane(
+            self, lambda: self._set_config_panel_collapsed(True)
         )
-        self.config_panel_collapse_btn.setToolTip("收合此設定面板，讓右側結果與 Registry 比較取得更多空間。")
-        self.config_panel_collapse_btn.clicked.connect(lambda _checked=False: self._set_config_panel_collapsed(True))
-        config_header_layout.addWidget(self.config_panel_collapse_btn)
-        config_container_layout.addWidget(self.config_panel_header)
-        self.config_panel = BacktestConfigPanel(self)
-        config_container_layout.addWidget(self.config_panel)
-        config_scroll.setWidget(config_container)
-        self.config_scroll = config_scroll
-        self.config_pane = QWidget()
-        self.config_pane.setObjectName("backtestConfigPane")
-        self.config_pane.setMinimumWidth(0)
-        config_pane_layout = QVBoxLayout(self.config_pane)
-        config_pane_layout.setContentsMargins(0, 0, 0, 0)
-        config_pane_layout.setSpacing(6)
-        config_pane_layout.addWidget(config_scroll, 1)
-        self.execution_dock = QWidget(self.config_pane)
-        self.execution_dock.setObjectName("backtestExecutionDock")
-        self.execution_dock.setMinimumWidth(0)
-        self.execution_dock.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Maximum)
-        self.execution_dock_layout = QVBoxLayout(self.execution_dock)
-        self.execution_dock_layout.setContentsMargins(0, 0, 0, 0)
-        self.execution_dock_layout.setSpacing(0)
-        config_pane_layout.addWidget(self.execution_dock, 0)
+        self.config_pane = config_pane.config_pane
+        self.config_panel = config_pane.config_panel
+        self.config_panel_collapse_btn = config_pane.config_panel_collapse_btn
+        self.config_panel_header = config_pane.config_panel_header
+        self.config_panel_heading = config_pane.config_panel_heading
+        self.config_scroll = config_pane.config_scroll
+        self.execution_dock = config_pane.execution_dock
+        self.execution_dock_layout = config_pane.execution_dock_layout
+
         splitter.addWidget(self.config_pane)
         self._sync_execution_dock(self.width() < self.RESPONSIVE_BREAKPOINT)
 

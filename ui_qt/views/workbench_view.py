@@ -115,6 +115,7 @@ from ui_qt.models.workbench_table_models import (
 from ui_qt.views.advice_contract_backtest_context import AdviceContractBacktestNavigation
 from ui_qt.views.workbench.daily_trace import _format_daily_trace, _format_daily_advanced_trace
 from ui_qt.views.workbench.home_data import _parse_daily_candidate_meta, _extract_comparable_industries
+from ui_qt.views.workbench.today_action_header import build_today_action_header
 from ui_qt.theme import MIDNIGHT_ANALYST
 from ui_qt.status_vocabulary import status_label
 from ui_qt.widgets.layout_helpers import set_scroll_content_constraints
@@ -3245,58 +3246,15 @@ class UnifiedDecisionWorkbenchView(QWidget):
         layout.setContentsMargins(12, 6, 12, 6)
         layout.setSpacing(4)
 
-        header = QWidget()
-        header_layout = QBoxLayout(QBoxLayout.LeftToRight, header)
-        header_layout.setContentsMargins(0, 0, 0, 0)
-        header_layout.setSpacing(8)
-        self.today_action_header_layout = header_layout
-        title_hint_row = QHBoxLayout()
-        title_hint_row.setContentsMargins(0, 0, 0, 0)
-        title_hint_row.setSpacing(8)
-        self.today_action_title = QLabel("下一步")
-        title_font = QFont()
-        title_font.setPointSize(11)
-        title_font.setBold(True)
-        self.today_action_title.setFont(title_font)
-        self.today_action_title.setStyleSheet(
-            f"background: {MIDNIGHT_ANALYST.surface_2}; color: {MIDNIGHT_ANALYST.text_secondary}; "
-            f"border: 1px solid {MIDNIGHT_ANALYST.border_subtle}; border-radius: 5px; "
-            "padding: 2px 8px; font-size: 9pt; font-weight: 600;"
+        controls = build_today_action_header(
+            self._open_primary_today_action, self.refresh_dashboard,
         )
-        self.today_action_hint_label = QLabel("")
-        self.today_action_hint_label.setWordWrap(True)
-        self.today_action_hint_label.setMinimumWidth(0)
-        self.today_action_hint_label.setStyleSheet(
-            f"color: {MIDNIGHT_ANALYST.text_secondary}; font-size: 9.5pt; border: none;"
-        )
-        title_hint_row.addWidget(self.today_action_title, 0, Qt.AlignVCenter)
-        title_hint_row.addWidget(self.today_action_hint_label, 1, Qt.AlignVCenter)
-        header_layout.addLayout(title_hint_row, 1)
-
-        action_btns_row = QHBoxLayout()
-        action_btns_row.setContentsMargins(0, 0, 0, 0)
-        action_btns_row.setSpacing(6)
-        self.primary_action_button = QPushButton("開始今天的檢查")
-        self.primary_action_button.setObjectName("todayPrimaryAction")
-        self.primary_action_button.setProperty("variant", "secondary")
-        self.primary_action_button.setMinimumHeight(28)
-        self.primary_action_button.setToolTip(
-            "只會帶你前往既有工作區；不會更新資料、執行策略、寫入持倉或交易。"
-        )
-        self.primary_action_button.clicked.connect(self._open_primary_today_action)
-        action_btns_row.addWidget(self.primary_action_button)
-
-        self.refresh_button = QPushButton("重新整理狀態")
-        self.refresh_button.setProperty("variant", "secondary")
-        self.refresh_button.setMinimumHeight(28)
-        self.refresh_button.setAccessibleName("重新整理工作台狀態")
-        self.refresh_button.setAccessibleDescription(
-            "重新讀取唯讀 Workbench 狀態；失敗時保留最後可信資料並標示 stale。"
-        )
-        self.refresh_button.setToolTip("重新讀取既有的唯讀工作台狀態。")
-        self.refresh_button.clicked.connect(self.refresh_dashboard)
-        action_btns_row.addWidget(self.refresh_button)
-        header_layout.addLayout(action_btns_row, 0)
+        self.today_action_header_layout = controls.today_action_header_layout
+        self.today_action_title = controls.today_action_title
+        self.today_action_hint_label = controls.today_action_hint_label
+        self.primary_action_button = controls.primary_action_button
+        self.refresh_button = controls.refresh_button
+        header = controls.header
         layout.addWidget(header)
 
         cards_layout = QGridLayout()

@@ -1,5 +1,7 @@
 # QA 證據導覽
 
+- [`ui_qt` 四大單檔依序重構驗收收據（2026-12-28）](UI_QT_FOUR_TARGET_REFACTOR_RECEIPT_20261228.md)：`main.py`、`workbench_view.py`、`recommendation_view.py`、`portfolio_view.py` 四目標 17 切片拆分（淨縮減 14,854 行）、全套件 `mypy` 0 錯與回歸收據，供 Codex 獨立複核。
+
 - [信用快照與 A0 來源恢復檢查（2026-12-16）](CREDIT_A0_SOURCE_RECOVERY_20261216.md)：快照缺件、transport 重試、A0 候選與自然排程驗收界線。
 
 - [Evidence／Paper 來源查核與接續（2026-12-16）](EVIDENCE_SOURCE_RECOVERY_HANDOFF_20261216.md)：自然與隔離收據、月營收逐筆狀態、Q3 原件、成份缺口及可重用產物。

@@ -124,6 +124,7 @@ from ui_qt.views.workbench.daily_source_controls import build_daily_source_contr
 from ui_qt.views.workbench.daily_journey_renderer import render_daily_journey
 from ui_qt.views.workbench.workflow_panel import build_workflow_panel
 from ui_qt.views.workbench.detail_inspector import build_detail_inspector
+from ui_qt.views.workbench.diagnostics_sections import build_diagnostics_sections
 from ui_qt.views.workbench.queue_tabs import build_queue_tabs
 from ui_qt.views.workbench.advice_empty_state import build_advice_empty_state
 from ui_qt.views.workbench.advice_summary_widgets import build_advice_summary
@@ -1235,123 +1236,39 @@ class UnifiedDecisionWorkbenchView(QWidget):
         primary_layout.addWidget(list_column, 3, Qt.AlignTop)
         primary_layout.addWidget(detail_panel, 2, Qt.AlignTop)
 
-        operating_loop_panel = CollapsibleSectionPanel(
-            "操作節奏 / Read-only Operating Loop",
-            collapsed=True,
-            subtitle="每日盤後依序檢視的步驟狀態",
+        diagnostics = build_diagnostics_sections(
+            content_layout, self._panel_with_title, self._make_state_label,
+            self._make_table, lambda: self.evidence_model,
+            lambda model, row: self._show_diagnostic_row(model, row),
         )
-        self.operating_loop_collapsible = operating_loop_panel
-        self.operating_loop_section_title = operating_loop_panel.title_label
-        self.operating_loop_state_label = self._make_state_label()
-        self.operating_loop_progress_host = QFrame()
-        self.operating_loop_progress_host.setObjectName("workbenchOperatingLoopProgress")
-        self.operating_loop_progress_host.setStyleSheet(
-            f"#workbenchOperatingLoopProgress {{ background: {MIDNIGHT_ANALYST.surface_2}; "
-            f"border: 1px solid {MIDNIGHT_ANALYST.border_subtle}; border-radius: 6px; }}"
-        )
-        self.operating_loop_progress_layout = QVBoxLayout(self.operating_loop_progress_host)
-        self.operating_loop_progress_layout.setContentsMargins(10, 6, 10, 6)
-        self.operating_loop_progress_layout.setSpacing(4)
-        self.operating_loop_progress_host.hide()
-        self.operating_loop_list = QWidget()
-        self.operating_loop_list_layout = QVBoxLayout(self.operating_loop_list)
-        self.operating_loop_list_layout.setContentsMargins(0, 0, 0, 0)
-        self.operating_loop_list_layout.setSpacing(6)
-        operating_loop_panel.content_layout.addWidget(self.operating_loop_state_label)
-        operating_loop_panel.content_layout.addWidget(self.operating_loop_progress_host)
-        operating_loop_panel.content_layout.addWidget(self.operating_loop_list)
-        content_layout.addWidget(operating_loop_panel)
-
-        evidence_panel = CollapsibleSectionPanel(
-            "證據與品質 / Evidence Mode",
-            collapsed=True,
-            subtitle="核對資料來源品質、PIT 邊界與成熟度追蹤",
-        )
-        self.evidence_collapsible = evidence_panel
-        self.evidence_section_title = evidence_panel.title_label
-        self.evidence_quality_bar_host = QFrame()
-        self.evidence_quality_bar_host.setObjectName("workbenchEvidenceQualityBar")
-        self.evidence_quality_bar_host.setStyleSheet(
-            f"#workbenchEvidenceQualityBar {{ background: {MIDNIGHT_ANALYST.surface_2}; "
-            f"border: 1px solid {MIDNIGHT_ANALYST.border_subtle}; border-radius: 6px; }}"
-        )
-        self.evidence_quality_bar_layout = QVBoxLayout(self.evidence_quality_bar_host)
-        self.evidence_quality_bar_layout.setContentsMargins(10, 6, 10, 6)
-        self.evidence_quality_bar_layout.setSpacing(4)
-        self.evidence_quality_bar_host.hide()
-        self.evidence_maturity_host = QWidget()
-        self.evidence_maturity_layout = QVBoxLayout(self.evidence_maturity_host)
-        self.evidence_maturity_layout.setContentsMargins(0, 0, 0, 0)
-        self.evidence_maturity_host.hide()
-
-        self.evidence_summary_row = QWidget()
-        evidence_summary_layout = QHBoxLayout(self.evidence_summary_row)
-        evidence_summary_layout.setContentsMargins(0, 0, 0, 0)
-        evidence_summary_layout.setSpacing(10)
-        self.evidence_summary_layout = evidence_summary_layout
-        self.evidence_boundary_card = MetricCard("邊界與 Gate 摘要", "")
-        self.evidence_coverage_card = MetricCard("覆蓋率與缺口", "")
-        self.evidence_boundary_card.value_label.setStyleSheet(
-            f"color: {MIDNIGHT_ANALYST.text_secondary}; font-size: 12px; "
-            "font-weight: normal; line-height: 145%;"
-        )
-        self.evidence_coverage_card.value_label.setStyleSheet(
-            f"color: {MIDNIGHT_ANALYST.text_secondary}; font-size: 12px; "
-            "font-weight: normal; line-height: 145%;"
-        )
-        self.evidence_boundary_card.value_label.setWordWrap(True)
-        self.evidence_coverage_card.value_label.setWordWrap(True)
-        evidence_summary_layout.addWidget(self.evidence_boundary_card, 1)
-        evidence_summary_layout.addWidget(self.evidence_coverage_card, 1)
-
-        self.evidence_table = self._make_table(self.evidence_model, compact=True)
-        self.evidence_table.clicked.connect(lambda index: self._show_diagnostic_row(self.evidence_model, index.row()))
-        self.evidence_table.selectionModel().currentRowChanged.connect(
-            lambda current, _previous: self._show_diagnostic_row(self.evidence_model, current.row())
-        )
-        evidence_panel.content_layout.addWidget(self.evidence_maturity_host)
-        evidence_panel.content_layout.addWidget(self.evidence_quality_bar_host)
-        evidence_panel.content_layout.addWidget(self.evidence_summary_row)
-        evidence_panel.content_layout.addWidget(self.evidence_table)
-        content_layout.addWidget(evidence_panel)
-
-        rehearsal_panel, self.evidence_rehearsal_section_title = self._panel_with_title(
-            "工程預演狀態 / Evidence Rehearsal"
-        )
-        self.evidence_rehearsal_summary_label = self._make_state_label()
-        self.evidence_rehearsal_detail_label = self._make_state_label()
-        rehearsal_panel.layout.addWidget(self.evidence_rehearsal_summary_label)
-        rehearsal_panel.layout.addWidget(self.evidence_rehearsal_detail_label)
-        content_layout.addWidget(rehearsal_panel)
-
-        checklist_panel = CollapsibleSectionPanel(
-            "每日檢查清單 / Daily Checklist",
-            collapsed=True,
-            subtitle="逐項確認今日前置條件是否齊備",
-        )
-        self.checklist_collapsible = checklist_panel
-        self.checklist_section_title = checklist_panel.title_label
-        self.checklist_progress_host = QFrame()
-        self.checklist_progress_host.setObjectName("workbenchChecklistProgress")
-        self.checklist_progress_host.setStyleSheet(
-            f"#workbenchChecklistProgress {{ background: {MIDNIGHT_ANALYST.surface_2}; "
-            f"border: 1px solid {MIDNIGHT_ANALYST.border_subtle}; border-radius: 6px; }}"
-        )
-        self.checklist_progress_layout = QVBoxLayout(self.checklist_progress_host)
-        self.checklist_progress_layout.setContentsMargins(10, 6, 10, 6)
-        self.checklist_progress_layout.setSpacing(4)
-        self.checklist_progress_host.hide()
-        self.checklist_list = QWidget()
-        self.checklist_list_layout = QVBoxLayout(self.checklist_list)
-        self.checklist_list_layout.setContentsMargins(0, 0, 0, 0)
-        self.checklist_list_layout.setSpacing(6)
-        self.checklist_passed_panel = CollapsibleSectionPanel(
-            "已通過項目", collapsed=True, accent_color=MIDNIGHT_ANALYST.success,
-        )
-        checklist_panel.content_layout.addWidget(self.checklist_progress_host)
-        checklist_panel.content_layout.addWidget(self.checklist_list)
-        checklist_panel.content_layout.addWidget(self.checklist_passed_panel)
-        content_layout.addWidget(checklist_panel)
+        self.checklist_collapsible = diagnostics.checklist_collapsible
+        self.checklist_list = diagnostics.checklist_list
+        self.checklist_list_layout = diagnostics.checklist_list_layout
+        self.checklist_passed_panel = diagnostics.checklist_passed_panel
+        self.checklist_progress_host = diagnostics.checklist_progress_host
+        self.checklist_progress_layout = diagnostics.checklist_progress_layout
+        self.checklist_section_title = diagnostics.checklist_section_title
+        self.evidence_boundary_card = diagnostics.evidence_boundary_card
+        self.evidence_collapsible = diagnostics.evidence_collapsible
+        self.evidence_coverage_card = diagnostics.evidence_coverage_card
+        self.evidence_maturity_host = diagnostics.evidence_maturity_host
+        self.evidence_maturity_layout = diagnostics.evidence_maturity_layout
+        self.evidence_quality_bar_host = diagnostics.evidence_quality_bar_host
+        self.evidence_quality_bar_layout = diagnostics.evidence_quality_bar_layout
+        self.evidence_rehearsal_detail_label = diagnostics.evidence_rehearsal_detail_label
+        self.evidence_rehearsal_section_title = diagnostics.evidence_rehearsal_section_title
+        self.evidence_rehearsal_summary_label = diagnostics.evidence_rehearsal_summary_label
+        self.evidence_section_title = diagnostics.evidence_section_title
+        self.evidence_summary_layout = diagnostics.evidence_summary_layout
+        self.evidence_summary_row = diagnostics.evidence_summary_row
+        self.evidence_table = diagnostics.evidence_table
+        self.operating_loop_collapsible = diagnostics.operating_loop_collapsible
+        self.operating_loop_list = diagnostics.operating_loop_list
+        self.operating_loop_list_layout = diagnostics.operating_loop_list_layout
+        self.operating_loop_progress_host = diagnostics.operating_loop_progress_host
+        self.operating_loop_progress_layout = diagnostics.operating_loop_progress_layout
+        self.operating_loop_section_title = diagnostics.operating_loop_section_title
+        self.operating_loop_state_label = diagnostics.operating_loop_state_label
 
         warnings_panel = CollapsibleSectionPanel(
             "警告與降級來源",

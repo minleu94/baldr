@@ -72,6 +72,8 @@ from ui_qt.views.industry_theme.heatmap_order import heatmap_metric_value, order
 from ui_qt.views.industry_theme.heatmap_tile import build_heatmap_tile
 from ui_qt.views.industry_theme.stock_lookup import search_stock_mappings
 from ui_qt.views.industry_theme.version_panel import build_version_panel
+from ui_qt.views.industry_theme.comparison_widgets import build_comparison_widgets
+from ui_qt.views.industry_theme.quick_navigation import build_quick_navigation
 from ui_qt.views.industry_theme import catalog_panel as _theme_catalog
 from ui_qt.views.industry_theme import cards_and_metrics as _theme_cards
 from ui_qt.views.industry_theme import exploration_visuals as _theme_vis
@@ -375,111 +377,23 @@ class IndustryThemeMapView(QWidget):
         self._attached_notes_panel: QWidget | None = None
         self._heatmap_metric = "return"
 
-        self.section_quick_nav_bar = QFrame(self.scroll_container)
-        self.section_quick_nav_bar.setObjectName("industryThemeSectionQuickNav")
-        self.section_quick_nav_bar.setStyleSheet(
-            f"QFrame#industryThemeSectionQuickNav {{ background: {MIDNIGHT_ANALYST.surface_1}; "
-            f"border: 1px solid {MIDNIGHT_ANALYST.border}; border-radius: 8px; }}"
-        )
-        quick_nav_outer = QVBoxLayout(self.section_quick_nav_bar)
-        quick_nav_outer.setContentsMargins(10, 6, 10, 6)
-        quick_nav_outer.setSpacing(6)
-
-        quick_nav_layout = QHBoxLayout()
-        quick_nav_layout.setContentsMargins(0, 0, 0, 0)
-        quick_nav_layout.setSpacing(6)
-        self.quick_nav_browse_button = QPushButton("盤面熱力", self.section_quick_nav_bar)
-        self.quick_nav_browse_button.setObjectName("industryThemeQuickNavBrowse")
-        self.quick_nav_browse_button.clicked.connect(
-            lambda: self._on_quick_nav_clicked("radar")
-        )
-        self.quick_nav_members_button = QPushButton("題材深挖", self.section_quick_nav_bar)
-        self.quick_nav_members_button.setObjectName("industryThemeQuickNavMembers")
-        self.quick_nav_members_button.clicked.connect(
-            lambda: self._on_quick_nav_clicked("detail")
-        )
-        self.quick_nav_ranking_button = QPushButton("輪動與排行", self.section_quick_nav_bar)
-        self.quick_nav_ranking_button.setObjectName("industryThemeQuickNavRanking")
-        self.quick_nav_ranking_button.clicked.connect(
-            lambda: self._on_quick_nav_clicked("rotation")
-        )
-        self.quick_nav_audit_button = QPushButton("比較與稽核", self.section_quick_nav_bar)
-        self.quick_nav_audit_button.setObjectName("industryThemeQuickNavAudit")
-        self.quick_nav_audit_button.clicked.connect(
-            lambda: self._on_quick_nav_clicked("audit")
-        )
-        self._quick_nav_group = QButtonGroup(self.section_quick_nav_bar)
-        self._quick_nav_group.setExclusive(True)
-        self._focus_nav_buttons: dict[str, QPushButton] = {
-            "radar": self.quick_nav_browse_button,
-            "detail": self.quick_nav_members_button,
-            "rotation": self.quick_nav_ranking_button,
-            "audit": self.quick_nav_audit_button,
-        }
-        for btn in (
-            self.quick_nav_browse_button,
-            self.quick_nav_members_button,
-            self.quick_nav_ranking_button,
-            self.quick_nav_audit_button,
-        ):
-            btn.setCheckable(True)
-            btn.setStyleSheet(
-                f"QPushButton {{ padding: 5px 12px; border-radius: 7px; font-size: 13px; "
-                f"background: {MIDNIGHT_ANALYST.surface_2}; color: {MIDNIGHT_ANALYST.text_secondary}; "
-                f"border: 1px solid {MIDNIGHT_ANALYST.border}; }}"
-                f"QPushButton:hover {{ color: {MIDNIGHT_ANALYST.text_primary}; border-color: {MIDNIGHT_ANALYST.accent}; }}"
-                f"QPushButton:checked {{ background: {MIDNIGHT_ANALYST.table_selected}; "
-                f"border: 1px solid {MIDNIGHT_ANALYST.accent}; color: {MIDNIGHT_ANALYST.accent_hover}; font-weight: 700; }}"
-            )
-            self._quick_nav_group.addButton(btn)
-        self.quick_nav_browse_button.setChecked(True)
-        quick_nav_layout.addWidget(self.quick_nav_browse_button)
-        quick_nav_layout.addWidget(self.quick_nav_members_button)
-        quick_nav_layout.addWidget(self.quick_nav_ranking_button)
-        quick_nav_layout.addWidget(self.quick_nav_audit_button)
-        quick_nav_layout.addStretch(1)
-
-        # 常駐單一萬用反查框（搜題材關鍵字或 4 碼股票代號反查所屬題材）
-        self.unified_search_input = QLineEdit(self.section_quick_nav_bar)
-        self.unified_search_input.setObjectName("industryThemeUnifiedSearch")
-        self.unified_search_input.setAccessibleName("統一搜尋題材或輸入股票代號反查所屬題材")
-        self.unified_search_input.setPlaceholderText("搜題材或 4 碼股號反查…")
-        self.unified_search_input.setClearButtonEnabled(True)
-        self.unified_search_input.setMinimumWidth(0)
-        self.unified_search_input.setMaximumWidth(260)
-        self.unified_search_input.setStyleSheet(
-            f"QLineEdit {{ padding: 4px 9px; border-radius: 6px; font-size: 11.5px; "
-            f"background: {MIDNIGHT_ANALYST.surface_2}; border: 1px solid {MIDNIGHT_ANALYST.border}; "
-            f"color: {MIDNIGHT_ANALYST.text_primary}; }}"
-            f"QLineEdit:focus {{ border-color: {MIDNIGHT_ANALYST.accent}; }}"
-        )
-        self.unified_search_input.textChanged.connect(self._on_unified_search_changed)
-        quick_nav_layout.addWidget(self.unified_search_input)
-
-        # 精簡資料品質與研究邊界徽章（取代散落多處的重複警語）
-        self.quality_boundary_badge = QLabel("未載入版本｜非 PIT 研究", self.section_quick_nav_bar)
-        self.quality_boundary_badge.setObjectName("industryThemeQualityBoundaryBadge")
-        self.quality_boundary_badge.setToolTip(
-            "本機目前研究版本；不代表官方來源接受或歷史 PIT。缺值不補零，排行僅納完整覆蓋題材。"
-        )
-        self.quality_boundary_badge.setStyleSheet(
-            f"color: {MIDNIGHT_ANALYST.text_secondary}; background: {MIDNIGHT_ANALYST.surface_2}; "
-            f"border: 1px solid {MIDNIGHT_ANALYST.border}; border-radius: 10px; "
-            "padding: 3px 9px; font-size: 11px; font-weight: 600;"
-        )
-        quick_nav_layout.addWidget(self.quality_boundary_badge)
-        quick_nav_outer.addLayout(quick_nav_layout)
-
-        # 萬用反查即時匹配結果膠囊列（有輸入時自動展開，點擊直達題材／成員）
-        self.unified_search_results_bar = QWidget(self.section_quick_nav_bar)
-        self.unified_search_results_bar.setObjectName("industryThemeUnifiedSearchResults")
-        self.unified_search_results_layout = QHBoxLayout(self.unified_search_results_bar)
-        self.unified_search_results_layout.setContentsMargins(0, 0, 0, 0)
-        self.unified_search_results_layout.setSpacing(6)
-        self.unified_search_results_bar.hide()
-        quick_nav_outer.addWidget(self.unified_search_results_bar)
-        self._unified_search_buttons: list[QPushButton] = []
-
+        panel = build_quick_navigation(self.scroll_container, SimpleNamespace(
+            _on_quick_nav_clicked=self._on_quick_nav_clicked,
+            _on_unified_search_changed=self._on_unified_search_changed,
+        ))
+        self.section_quick_nav_bar = panel.section_quick_nav_bar
+        quick_nav_layout = panel.quick_nav_layout
+        self.quick_nav_browse_button = panel.quick_nav_browse_button
+        self.quick_nav_members_button = panel.quick_nav_members_button
+        self.quick_nav_ranking_button = panel.quick_nav_ranking_button
+        self.quick_nav_audit_button = panel.quick_nav_audit_button
+        self._quick_nav_group = panel._quick_nav_group
+        self._focus_nav_buttons = panel._focus_nav_buttons
+        self.unified_search_input = panel.unified_search_input
+        self.quality_boundary_badge = panel.quality_boundary_badge
+        self.unified_search_results_bar = panel.unified_search_results_bar
+        self.unified_search_results_layout = panel.unified_search_results_layout
+        self._unified_search_buttons = panel._unified_search_buttons
         scroll_container_layout.addWidget(self.section_quick_nav_bar)
 
         # 「② 題材深挖」專注視角的頂部連貫麵包屑條（可一鍵返回盤面熱力）
@@ -540,98 +454,23 @@ class IndustryThemeMapView(QWidget):
         self.overview_toggle.toggled.connect(self._toggle_overview)
         self.overview_label.setVisible(False)
 
-        self.comparison_toggle = QPushButton("雙版本題材原值比較（展開）")
-        self.comparison_toggle.setObjectName("industryThemeComparisonToggle")
-        self.comparison_toggle.setCheckable(True)
-        self.comparison_toggle.setAccessibleName("展開或收合雙版本題材原值比較")
-        self.comparison_toggle.toggled.connect(self._toggle_comparison)
-        self.comparison_group = QGroupBox("雙版本題材原值並列（非跨期績效）")
-        self.comparison_group.setObjectName("industryThemeTwoVersionComparison")
-        self.comparison_group.setVisible(False)
-        comparison_layout = QVBoxLayout(self.comparison_group)
-        comparison_note = QLabel(
-            "請各自明選兩個本機 manifest；兩份檔案會分別經既有 reader 驗讀。"
-            "讀取後再選鏈與題材，並列原值與各自身份／日期／映射／來源／覆蓋。"
-            "缺列、部分覆蓋或缺值顯示「未知」；成員可能不同，不計算差額、排名或績效。"
-        )
-        comparison_note.setWordWrap(True)
-        comparison_note.setTextFormat(Qt.TextFormat.PlainText)
-        comparison_layout.addWidget(comparison_note)
-        comparison_buttons = QHBoxLayout()
-        self.comparison_choose_button = QPushButton("選擇兩個 manifest 並讀取…")
-        self.comparison_choose_button.setObjectName("industryThemeChooseTwoVersions")
-        self.comparison_choose_button.clicked.connect(self._choose_comparison_snapshots)
-        comparison_buttons.addWidget(self.comparison_choose_button)
-        self.comparison_load_button = QPushButton("重新讀取所選兩版")
-        self.comparison_load_button.setObjectName("industryThemeLoadTwoVersions")
-        self.comparison_load_button.clicked.connect(self._load_comparison_snapshots)
-        comparison_buttons.addWidget(self.comparison_load_button)
-        comparison_buttons.addStretch(1)
-        comparison_layout.addLayout(comparison_buttons)
-        self.comparison_status = QLabel("尚未明選雙版本。")
-        self.comparison_status.setWordWrap(True)
-        self.comparison_status.setTextFormat(Qt.TextFormat.PlainText)
-        comparison_layout.addWidget(self.comparison_status)
-        choice_row = QHBoxLayout()
-        self.comparison_chain_filter = QComboBox()
-        self.comparison_chain_filter.setAccessibleName("雙版本比較產業鏈")
-        self.comparison_theme_filter = QComboBox()
-        self.comparison_theme_filter.setAccessibleName("雙版本比較題材")
-        self.comparison_chain_filter.currentIndexChanged.connect(self._populate_comparison_theme_filter)
-        self.comparison_theme_filter.currentIndexChanged.connect(self._render_comparison)
-        choice_row.addWidget(QLabel("鏈"))
-        choice_row.addWidget(self.comparison_chain_filter, 1)
-        choice_row.addWidget(QLabel("題材"))
-        choice_row.addWidget(self.comparison_theme_filter, 1)
-        comparison_layout.addLayout(choice_row)
-        comparison_columns = QHBoxLayout()
-        self.comparison_version_labels: list[QLabel] = []
-        self.comparison_coverage_bars: list[QProgressBar] = []
-        self.comparison_coverage_status_labels: list[QLabel] = []
-        for index in range(2):
-            column = QWidget(self.comparison_group)
-            column_layout = QVBoxLayout(column)
-            column_layout.setContentsMargins(0, 0, 0, 0)
-            column_layout.setSpacing(4)
-            coverage_bar = QProgressBar(column)
-            coverage_bar.setObjectName(f"industryThemeComparisonCoverage{index + 1}")
-            coverage_bar.setAccessibleName(f"雙版本第{index + 1}版報酬資料覆蓋")
-            coverage_bar.setAccessibleDescription("尚未選擇題材")
-            coverage_bar.setTextVisible(True)
-            coverage_bar.setFixedHeight(18)
-            coverage_bar.setVisible(False)
-            coverage_bar.setStyleSheet(
-                f"QProgressBar {{ border: 1px solid {MIDNIGHT_ANALYST.border}; "
-                f"background-color: {MIDNIGHT_ANALYST.surface_2}; color: {MIDNIGHT_ANALYST.text_primary}; "
-                "text-align: center; padding: 0px; } "
-                f"QProgressBar::chunk {{ background-color: {MIDNIGHT_ANALYST.accent}; }}"
-            )
-            coverage_status = QLabel("")
-            coverage_status.setObjectName(f"industryThemeComparisonCoverageStatus{index + 1}")
-            coverage_status.setAccessibleName(f"雙版本第{index + 1}版報酬資料覆蓋狀態")
-            coverage_status.setTextFormat(Qt.TextFormat.PlainText)
-            coverage_status.setFixedHeight(18)
-            coverage_status.setVisible(False)
-            self.comparison_coverage_bars.append(coverage_bar)
-            self.comparison_coverage_status_labels.append(coverage_status)
-            column_layout.addWidget(coverage_bar)
-            column_layout.addWidget(coverage_status)
-            label = QLabel("尚未讀取版本。")
-            label.setObjectName(f"industryThemeComparisonVersion{index + 1}")
-            label.setAccessibleName(f"雙版本第{index + 1}版原值與來源脈絡")
-            label.setWordWrap(True)
-            label.setTextFormat(Qt.TextFormat.PlainText)
-            label.setAlignment(Qt.AlignmentFlag.AlignTop | Qt.AlignmentFlag.AlignLeft)
-            label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
-            label.setMinimumHeight(238)
-            label.setStyleSheet(
-                f"background-color: {MIDNIGHT_ANALYST.surface_2}; "
-                f"border: 1px solid {MIDNIGHT_ANALYST.border}; padding: 8px;"
-            )
-            self.comparison_version_labels.append(label)
-            column_layout.addWidget(label, 1)
-            comparison_columns.addWidget(column, 1)
-        comparison_layout.addLayout(comparison_columns)
+        panel = build_comparison_widgets(self.scroll_container, SimpleNamespace(
+            _choose_comparison_snapshots=self._choose_comparison_snapshots,
+            _load_comparison_snapshots=self._load_comparison_snapshots,
+            _populate_comparison_theme_filter=self._populate_comparison_theme_filter,
+            _render_comparison=self._render_comparison,
+            _toggle_comparison=self._toggle_comparison,
+        ))
+        self.comparison_toggle = panel.comparison_toggle
+        self.comparison_group = panel.comparison_group
+        self.comparison_choose_button = panel.comparison_choose_button
+        self.comparison_load_button = panel.comparison_load_button
+        self.comparison_status = panel.comparison_status
+        self.comparison_chain_filter = panel.comparison_chain_filter
+        self.comparison_theme_filter = panel.comparison_theme_filter
+        self.comparison_version_labels = panel.comparison_version_labels
+        self.comparison_coverage_bars = panel.comparison_coverage_bars
+        self.comparison_coverage_status_labels = panel.comparison_coverage_status_labels
         content_layout.addWidget(self.comparison_group)
 
         self.summary_group = QGroupBox("所選版本與限制")

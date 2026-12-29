@@ -61,6 +61,9 @@ from ui_qt.views.watchlist.candidate_controls import build_candidate_controls
 from ui_qt.views.watchlist.research_summary import build_research_summary
 from ui_qt.views.watchlist.candidate_table import build_candidate_table
 from ui_qt.views.watchlist.next_actions import build_next_actions
+from ui_qt.views.watchlist.candidate_intro import build_candidate_intro
+from ui_qt.views.watchlist.status_row import build_candidate_status_row
+from ui_qt.views.watchlist.responsive_layout import apply_watchlist_layout
 from ui_qt.views.watchlist.preview_card import build_selected_stock_preview_card
 from ui_qt.models.pandas_table_model import PandasTableModel
 from ui_qt.views.watchlist_shutdown import finish_watchlist_shutdown
@@ -334,34 +337,11 @@ class WatchlistView(QWidget):
         candidate_layout.setContentsMargins(12, 14, 12, 12)
 
         # 保留可被搜尋與輔助工具辨識的頁內標題；視覺上由外層面板標題統一呈現。
-        work_title = QLabel("觀察候選池")
-        work_title_font = QFont()
-        work_title_font.setPointSize(11)
-        work_title_font.setBold(True)
-        work_title.setFont(work_title_font)
-        self.work_title = work_title
-        candidate_layout.addWidget(work_title)
-
-        candidate_hint = QLabel("選取一檔股票查看摘要；雙擊或按鈕可開啟完整研究報告。")
-        candidate_hint.setProperty("role", "muted")
-        candidate_hint.setObjectName("watchlistCandidateHint")
-        self.candidate_hint = candidate_hint
-        drawer_layout.addWidget(candidate_hint)
-
-        self.source_link_hint = QLabel(
-            "「推薦來源」用來找回當時的推薦理由與後續結果，不是評分或買賣訊號。"
-            "未連結時可選取股票後按「選擇原推薦來源」；來源不一致時請先核對原推薦。"
-        )
-        self.source_link_hint.setWordWrap(True)
-        self.source_link_hint.setProperty("role", "muted")
-        drawer_layout.addWidget(self.source_link_hint)
-
-        self.watchlist_focus_summary = V5ResearchSummary("目前候選池重點")
-        self.watchlist_focus_summary.setAccessibleName("候選池日常摘要")
-        self.watchlist_focus_summary.setToolTip(
-            "先看候選池狀態、來源可追溯性與下一步；完整研究內容由進階入口開啟。"
-        )
-        drawer_layout.addWidget(self.watchlist_focus_summary)
+        intro, work_title_font = build_candidate_intro(candidate_layout, drawer_layout)
+        self.candidate_hint = intro.candidate_hint
+        self.source_link_hint = intro.source_link_hint
+        self.watchlist_focus_summary = intro.watchlist_focus_summary
+        self.work_title = intro.work_title
 
         # 操作區留在候選池內，讓使用者不必在三個區塊間來回尋找。
         candidate_controls = build_candidate_controls(
@@ -464,18 +444,8 @@ class WatchlistView(QWidget):
         candidate_layout.addWidget(self.observation_group)
 
         # 候選列與不同代號數量和更新狀態分開呈現。
-        candidate_status_layout = QHBoxLayout()
+        candidate_status_layout, self.stats_label, self.status_label = build_candidate_status_row()
         self.candidate_status_layout = candidate_status_layout
-        self.stats_label = QLabel("候選列／不同代號數尚未讀取")
-        self.stats_label.setObjectName("watchlistStats")
-        self.stats_label.setProperty("role", "summary")
-        candidate_status_layout.addWidget(self.stats_label)
-
-        self.status_label = QLabel("尚未載入")
-        self.status_label.setObjectName("watchlistStatus")
-        self.status_label.setProperty("role", "status")
-        self.status_label.setWordWrap(True)
-        candidate_status_layout.addWidget(self.status_label, stretch=1)
         self._set_status_label("尚未載入", level="info")
         candidate_layout.insertLayout(
             candidate_layout.indexOf(self.stocks_table),
@@ -743,60 +713,16 @@ class WatchlistView(QWidget):
         layout_mode = main_is_narrow
         self._watchlist_layout_mode = layout_mode
 
-        if main_is_narrow:
-            self.main_splitter.setOrientation(Qt.Vertical)
-            self.main_splitter.setSizes(
-                self._three_pane_sizes(self.height(), vertical=True)
-            )
-            self.work_title.setVisible(False)
-            self.candidate_hint.setVisible(False)
-            self.universe_hint.setVisible(False)
-            self.analysis_hint.setVisible(False)
-        else:
-            self.main_splitter.setOrientation(Qt.Horizontal)
-            self.main_splitter.setSizes(
-                self._three_pane_sizes(self.width(), vertical=False)
-            )
-            # 外層 QGroupBox 已提供唯一主標題，避免桌面版重複顯示「觀察候選池」。
-            self.work_title.setVisible(False)
-            self.candidate_hint.setVisible(not product)
-            self.universe_hint.setVisible(True)
-            self.analysis_hint.setVisible(True)
-
-        action_direction = (
-            QBoxLayout.Direction.TopToBottom
-            if main_is_narrow
-            else QBoxLayout.Direction.LeftToRight
+        apply_watchlist_layout(
+            main_is_narrow=main_is_narrow, product=product, width=self.width(), height=self.height(),
+            pane_sizes=self._three_pane_sizes, main_splitter=self.main_splitter,
+            work_title=self.work_title, candidate_hint=self.candidate_hint,
+            universe_hint=self.universe_hint, analysis_hint=self.analysis_hint,
+            watchlist_ops_layout=self.watchlist_ops_layout, research_actions_layout=self.research_actions_layout,
+            batch_actions_layout=self.batch_actions_layout,
+            secondary_actions_layout=getattr(self, "secondary_actions_layout", None),
+            management_splitter=getattr(self, "management_splitter", None),
         )
-        self.watchlist_ops_layout.setDirection(
-            QBoxLayout.Direction.LeftToRight
-            if product and self.width() >= 570
-            else action_direction
-        )
-        detail_actions_direction = QBoxLayout.TopToBottom if product and self.width() < 1150 else action_direction
-        self.research_actions_layout.setDirection(detail_actions_direction)
-        self.batch_actions_layout.setDirection(detail_actions_direction)
-        if hasattr(self, "secondary_actions_layout"):
-            self.secondary_actions_layout.setDirection(action_direction)
-
-        # 子元件的窄版尺寸先完成，再重設主分割比例，避免 Qt 依舊的 sizeHint
-        # 把面板強制擠壓而造成內部內容重疊。
-        if main_is_narrow:
-            self.main_splitter.setSizes(
-                self._three_pane_sizes(self.main_splitter.height(), vertical=True)
-            )
-        else:
-            self.main_splitter.setSizes(
-                self._three_pane_sizes(self.main_splitter.width(), vertical=False)
-            )
-
-        if hasattr(self, "management_splitter"):
-            # 右側固定採上下分割：上方選清單，下方看股票預覽。
-            self.management_splitter.setOrientation(Qt.Vertical)
-            height = max(self.height(), 520)
-            self.management_splitter.setSizes(
-                [max(160, int(height * 0.38)), max(180, int(height * 0.62))]
-            )
 
     def _toggle_advanced_research(self, expanded: bool) -> None:
         """顯示／隱藏已保存研究明細，不改變目前選取與來源 binding。"""

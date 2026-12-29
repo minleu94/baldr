@@ -267,17 +267,29 @@ def apply_batch(
                 result["period"],
                 result["statement_type"],
             )
-            # 這條批次僅補整張未取得正式表；若有另一 writer 插入同一報表，整個該公司報表跳過。
-            if conn.execute(
-                "SELECT 1 FROM fundamental_statement_items WHERE stock_code=? AND period=? AND statement_type=? LIMIT 1",
+            existing = conn.execute(
+                "SELECT item_code,value,source_version FROM fundamental_statement_items "
+                "WHERE stock_code=? AND period=? AND statement_type=?",
                 (code, quarter, kind),
-            ).fetchone():
+            ).fetchall()
+            planned_keys = {record.item_code for record in plan.records}
+            proof = json.loads((_path / "direct-semantic-proof.json").read_bytes())
+            verified = {
+                row["item_code"]: Decimal(row["value_twd"]) for row in proof["rows"]
+            }
+            prefix = f"mops-t57-ai1-{code}-{quarter.lower()}-direct-"
+            if any(
+                item in planned_keys
+                or not version.startswith(prefix)
+                or (item in verified and Decimal(str(value)) != verified[item])
+                for item, value, version in existing
+            ):
                 skipped.append(
                     {
                         "stock_code": code,
                         "period": quarter,
                         "statement_type": kind,
-                        "reason": "concurrent_or_existing_statement",
+                        "reason": "concurrent_or_conflicting_statement",
                     }
                 )
                 continue
@@ -299,18 +311,34 @@ def apply_batch(
             )
         conn.commit()
     with sqlite3.connect(db.resolve().as_uri() + "?mode=ro", uri=True) as conn:
-        for row in applied:
-            actual = conn.execute(
-                "SELECT COUNT(*) FROM fundamental_statement_items WHERE stock_code=? AND period=? AND statement_type=? AND source_version=?",
-                (
-                    row["stock_code"],
-                    row["period"],
-                    row["statement_type"],
-                    row["source_version"],
-                ),
-            ).fetchone()[0]
-            if actual != row["inserted"]:
-                raise ValueError("正式直接列批次提交後對帳失敗")
+        applied_keys = {
+            (row["stock_code"], row["period"], row["statement_type"]) for row in applied
+        }
+        for _path, result, plan, _quality in plans:
+            if (
+                result["stock_code"],
+                result["period"],
+                result["statement_type"],
+            ) not in applied_keys:
+                continue
+            for record in plan.records:
+                value = conn.execute(
+                    "SELECT value,available_date,announced_date,quality FROM fundamental_statement_items WHERE stock_code=? AND statement_type=? AND period=? AND item_code=? AND source_version=?",
+                    (
+                        record.stock_code,
+                        record.statement_type,
+                        record.period,
+                        record.item_code,
+                        record.source_version,
+                    ),
+                ).fetchone()
+                if value is None or (Decimal(str(value[0])), *value[1:]) != (
+                    record.value,
+                    record.available_date.isoformat(),
+                    record.announced_date.isoformat(),
+                    "observed",
+                ):
+                    raise ValueError("正式直接列批次提交後對帳失敗")
     return {
         "status": "batch_verified",
         "backup": str(backup),
@@ -410,7 +438,9 @@ def main(argv: list[str] | None = None) -> int:
     quarter = _expected_latest_statement_period(now.astimezone(TAIPEI).date())
     scope = formal_scope(db, quarter)
     missing = defaultdict(set)
-    for market, code, kind in scope["missing_formal_keys"]:
+    missing_keys = scope["missing_formal_keys"]
+    partial_keys = scope["partial_direct_keys"]
+    for market, code, kind in missing_keys + partial_keys:
         missing[(market, code)].add(kind)
     attempted = {}
     for old in sorted(root.glob("*/terminal.json")):
@@ -422,8 +452,15 @@ def main(argv: list[str] | None = None) -> int:
                 attempted[(row["market"], row["stock_code"])] = receipt["completed_at"]
         except (OSError, ValueError, KeyError, TypeError):
             continue
+    missing_issuers = {(market, code) for market, code, _kind in missing_keys}
     queue = sorted(
-        missing, key=lambda key: (attempted.get(key, ""), -len(missing[key]), key)
+        missing,
+        key=lambda key: (
+            attempted.get(key, ""),
+            key not in missing_issuers,
+            -len(missing[key]),
+            key,
+        ),
     )
     prepared = []
     issuers = []
@@ -508,7 +545,9 @@ def main(argv: list[str] | None = None) -> int:
         "period": quarter,
         "started_at": now.isoformat(),
         "completed_at": datetime.now(timezone.utc).isoformat(),
-        "initial_missing_issuers": len(queue),
+        "initial_missing_issuers": len(missing_issuers),
+        "initial_pending_issuers": len(queue),
+        "partial_direct_keys": len(partial_keys),
         "attempted_issuers": len(issuers),
         "source_failures": source_failures,
         "issuers": issuers,

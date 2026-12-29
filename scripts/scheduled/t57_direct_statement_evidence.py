@@ -664,5 +664,3 @@ def direct_numbered_rows(
         if counts[row["item_code"]] > 1
     )
     return [row for row in rows if counts[row["item_code"]] == 1], unmatched
-
-

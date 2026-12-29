@@ -111,7 +111,10 @@ from ui_qt.views.backtest.optimization_form import (
     collect_optimization_parameters, update_optimization_params_form,
 )
 from ui_qt.views.backtest.execution_options import read_position_options, read_trade_options
-from ui_qt.views.backtest.strategy_param_widgets import make_strategy_param_widget
+from ui_qt.views.backtest.strategy_param_widgets import (
+    make_strategy_param_widget, update_optimization_threshold_visibility,
+    update_strategy_threshold_visibility,
+)
 from ui_qt.views.backtest.batch_stats import format_batch_stats
 from ui_qt.views.backtest.trade_import import build_trade_record_source, prefill_backtest_trade_dialog
 from ui_qt.views.backtest.trade_projection import project_trade_row
@@ -2562,28 +2565,10 @@ class BacktestView(QWidget):
         )
 
     def _on_threshold_mode_changed(self):
-        """當門檻模式改變時，動態隱藏/顯示對應參數"""
-        threshold_mode_widget = self.param_widgets.get('threshold_mode')
-        if not threshold_mode_widget or not isinstance(threshold_mode_widget, QComboBox):
-            return
-
-        mode = self._combo_raw_value(threshold_mode_widget)
-        is_fixed = (mode == 'fixed')
-
-        # 固定分數參數
-        fixed_params = ['buy_score', 'sell_score']
-        # 分位數參數
-        quantile_params_list = ['buy_quantile_bp', 'sell_quantile_bp', 'quantile_warmup_observations', 'quantile_method']
-
-        for param_name in fixed_params:
-            if param_name in self.param_widgets:
-                self.param_widgets[param_name].setVisible(is_fixed)
-                self.param_labels[param_name].setVisible(is_fixed)
-
-        for param_name in quantile_params_list:
-            if param_name in self.param_widgets:
-                self.param_widgets[param_name].setVisible(not is_fixed)
-                self.param_labels[param_name].setVisible(not is_fixed)
+        """依門檻模式顯示對應策略參數。"""
+        update_strategy_threshold_visibility(
+            self.param_widgets, self.param_labels, self._combo_raw_value
+        )
 
     def _get_strategy_params(self) -> Dict:
         """獲取策略參數"""
@@ -3848,32 +3833,11 @@ class BacktestView(QWidget):
         return reply == QMessageBox.StandardButton.Yes
 
     def _on_optimization_threshold_mode_changed(self):
-        """當最佳化面板中的門檻模式改變時，動態隱藏/顯示對應的最佳化參數"""
+        """依門檻模式顯示對應的掃描參數。"""
         try:
-            widgets_dict = getattr(self, 'optimization_param_widgets', {})
-            threshold_mode_info = widgets_dict.get('threshold_mode')
-            if not threshold_mode_info:
-                return
-
-            threshold_mode_widget = threshold_mode_info.get('fixed')
-            if not threshold_mode_widget or not isinstance(threshold_mode_widget, QComboBox):
-                return
-
-            mode = self._combo_raw_value(threshold_mode_widget)
-            is_fixed = (mode == 'fixed')
-
-            # 固定分數參數
-            fixed_params = ['buy_score', 'sell_score']
-            # 分位數參數
-            quantile_params_list = ['buy_quantile_bp', 'sell_quantile_bp', 'quantile_warmup_observations', 'quantile_method']
-
-            for param_name in fixed_params:
-                if param_name in widgets_dict and 'row_widget' in widgets_dict[param_name]:
-                    widgets_dict[param_name]['row_widget'].setVisible(is_fixed)
-
-            for param_name in quantile_params_list:
-                if param_name in widgets_dict and 'row_widget' in widgets_dict[param_name]:
-                    widgets_dict[param_name]['row_widget'].setVisible(not is_fixed)
+            update_optimization_threshold_visibility(
+                getattr(self, "optimization_param_widgets", {}), self._combo_raw_value
+            )
         except Exception as e:
             import traceback
             logger.info("[BacktestView] 更新最佳化參數表單失敗: {e}")

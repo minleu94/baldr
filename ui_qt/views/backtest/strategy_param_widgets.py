@@ -45,3 +45,35 @@ def make_strategy_param_widget(name, info, parameter_display_names, add_choice_i
     decimal.setDecimals(2)
     decimal.setValue(float(value))
     return decimal, description
+
+
+_FIXED_THRESHOLD_PARAMS = ("buy_score", "sell_score")
+_QUANTILE_THRESHOLD_PARAMS = (
+    "buy_quantile_bp", "sell_quantile_bp", "quantile_warmup_observations", "quantile_method",
+)
+
+
+def update_strategy_threshold_visibility(widgets, labels, combo_raw_value):
+    threshold = widgets.get("threshold_mode")
+    if not threshold or not isinstance(threshold, QComboBox):
+        return
+    fixed = combo_raw_value(threshold) == "fixed"
+    for names, visible in ((_FIXED_THRESHOLD_PARAMS, fixed), (_QUANTILE_THRESHOLD_PARAMS, not fixed)):
+        for name in names:
+            if name in widgets:
+                widgets[name].setVisible(visible)
+                labels[name].setVisible(visible)
+
+
+def update_optimization_threshold_visibility(widgets, combo_raw_value):
+    info = widgets.get("threshold_mode")
+    if not info:
+        return
+    threshold = info.get("fixed")
+    if not threshold or not isinstance(threshold, QComboBox):
+        return
+    fixed = combo_raw_value(threshold) == "fixed"
+    for names, visible in ((_FIXED_THRESHOLD_PARAMS, fixed), (_QUANTILE_THRESHOLD_PARAMS, not fixed)):
+        for name in names:
+            if name in widgets and "row_widget" in widgets[name]:
+                widgets[name]["row_widget"].setVisible(visible)

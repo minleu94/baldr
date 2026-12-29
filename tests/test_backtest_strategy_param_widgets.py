@@ -3,7 +3,7 @@ import os
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 import pytest
-from PySide6.QtWidgets import QApplication, QComboBox, QDoubleSpinBox, QSpinBox
+from PySide6.QtWidgets import QApplication, QComboBox, QDoubleSpinBox, QSpinBox, QWidget
 
 from ui_qt.views.backtest.strategy_param_widgets import make_strategy_param_widget
 
@@ -79,3 +79,33 @@ def test_default_strategy_configs_do_not_share_nested_mutable_values():
     assert second["technical"]["trend"]["ma"]["windows"] == [5, 10, 20, 60]
     assert second["filters"] == {}
     assert second["signals"]["weights"] == {"pattern": 0.30, "technical": 0.50, "volume": 0.20}
+
+
+def test_threshold_visibility_tracks_raw_mode_for_form_and_optimization(qapp):
+    from ui_qt.views.backtest.strategy_param_widgets import (
+        update_optimization_threshold_visibility, update_strategy_threshold_visibility,
+    )
+
+    parent = QWidget()
+    threshold = QComboBox(parent)
+    threshold.addItem("固定門檻", "fixed")
+    threshold.addItem("分位數", "quantile")
+    fixed, quantile = QWidget(parent), QWidget(parent)
+    fixed_label, quantile_label = QWidget(parent), QWidget(parent)
+    fixed_row, quantile_row = QWidget(parent), QWidget(parent)
+    widgets = {"threshold_mode": threshold, "buy_score": fixed, "buy_quantile_bp": quantile}
+    labels = {"buy_score": fixed_label, "buy_quantile_bp": quantile_label}
+    optimization = {"threshold_mode": {"fixed": threshold}, "buy_score": {"row_widget": fixed_row}, "buy_quantile_bp": {"row_widget": quantile_row}}
+    raw = lambda combo: combo.currentData()
+    try:
+        update_strategy_threshold_visibility(widgets, labels, raw)
+        update_optimization_threshold_visibility(optimization, raw)
+        assert not fixed.isHidden() and not fixed_label.isHidden() and not fixed_row.isHidden()
+        assert quantile.isHidden() and quantile_label.isHidden() and quantile_row.isHidden()
+        threshold.setCurrentIndex(1)
+        update_strategy_threshold_visibility(widgets, labels, raw)
+        update_optimization_threshold_visibility(optimization, raw)
+        assert fixed.isHidden() and fixed_label.isHidden() and fixed_row.isHidden()
+        assert not quantile.isHidden() and not quantile_label.isHidden() and not quantile_row.isHidden()
+    finally:
+        parent.close()

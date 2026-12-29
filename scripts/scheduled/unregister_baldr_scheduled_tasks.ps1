@@ -24,6 +24,8 @@ $taskNames = @(
     "baldr-formal-input-producer-daily",
     "baldr-recommendation-calibration-learning-daily",
     "baldr-v2-2-weekly-collection",
+    "baldr-fundamental-recovery-daily",
+    "baldr-statement-direct-recovery-daily",
     "baldr-evidence-working-copy-smoke-manual"
 )
 

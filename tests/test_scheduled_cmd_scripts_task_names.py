@@ -75,7 +75,7 @@ def test_register_dryrun_plan_only_is_json_and_has_no_scheduler_side_effects() -
     assert report["status"] == "dry_run"
     assert report["writes_performed"] is False
     assert report["readback_performed"] is False
-    assert len(report["tasks"]) == len(EXPECTED_TASKS) == 27
+    assert len(report["tasks"]) == len(EXPECTED_TASKS) == 29
     assert any(item["name"] == WEEKLY_TASK_NAME and item["schedule"] == "WEEKLY SUN 18:00" for item in report["tasks"])
     assert {
         item["name"] for item in report["tasks"] if item["enabled_policy"] == "disabled"

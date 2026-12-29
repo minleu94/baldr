@@ -21,7 +21,7 @@ import random
 import re
 import sys
 import time
-from typing import Any, Mapping
+from typing import Any, Callable, Mapping
 
 from scrapling import Fetcher
 
@@ -167,6 +167,7 @@ def fetch_ezsearch_window(
     timeout: int = 30,
     *,
     company_id: str | None = None,
+    raw_callback: Callable[[int, bytes], None] | None = None,
 ) -> tuple[int, bytes, dict[str, Any]]:
     """查詢市場或單一公司；公司模式仍不證明歷史版本完整。"""
     if company_id is not None and (not isinstance(company_id, str)
@@ -197,6 +198,8 @@ def fetch_ezsearch_window(
     res = Fetcher.post(EZSEARCH_URL, data=payload, headers=headers, timeout=timeout)
     status_code = res.status
     body = res.body
+    if raw_callback is not None:
+        raw_callback(status_code,body)
 
     parsed_json: dict[str, Any] = {}
     if status_code == 200:

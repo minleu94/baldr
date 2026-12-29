@@ -27,3 +27,22 @@
 10月 F22 隔離原件12個視窗（2,033列），已完成守護部分範圍預演1,862列、可得日12/11、映射零衝突。原快照1,867列，保留既有6825／7848／7867；2314／6264缺合格 F22 事件排除，範圍 manifest 保存於 `october-scope-review-only.json`。10月正式套用仍須 owner 明確核准。Q3 當期3,894個已存在公司／報表類型鍵，既有驗證公告原件可對應3,886，補抓10/05–10/25十八個查詢（15成功／3官方無資料）再找到6鍵；僅7848兩鍵尚無對應公告證據。公告鍵匹配3,892/3,894 仍未與數值來源版本完成精確綁定，正式 Q3 degraded 不變。1/4 週季度候選、現況及營收更新自然驗收續查。
 
 12/28 TPEx 日行情連線逾時缺日，Quick 單次請求增至四次，缺日再以 30／60 秒間隔補試兩輪。21:00 自然 freshness launcher 對同日已結束且明列 TPEx 缺日的 Quick 自動補試原 producer 一次，保存首次 Quick 收據並重驗原 TWSE 與 TAIEX 證據後重建 freshness。21:10 自然推薦最多等待此補試 30 分鐘，手動 freshness 保持唯讀。Paper dependency gate 允許明確 TPEx 缺日衍生的 freshness blocker 等待重試，其他未知 blocker 停止。A0 保留原 07:50／08:02／08:14 自然補試及 08:30 鎖單截止。12/29 台北 04:39 使用專項授權完成 12/28 TPEx 874 列原件、CSV 與 SQLite publication，A0 追加 settlement 與 decision 至 35 筆。Paper 跨日已無到期可執行推薦，須追蹤 12/28 無成交及下一次正常 frozen recommendation。證據 `output/tasks/tpex-recovery-20261229/`。
+
+### 基本面缺漏自然恢復（台北 19:00）
+
+Owner 已核准未來可驗證的正式缺漏期別持續補回。`baldr-fundamental-recovery-daily` 每日台北 19:00（冬季美西 03:00）獨立執行，有界 60 分鐘，晚於台北 19:15 的 catch-up 延至下一自然日，避免撞入 Quick、推薦與 Paper。`scripts/scheduled/register_fundamental_recovery.ps1 -PlanOnly` 可唯讀檢查固定時區、action 與 principal；正式登記只建立新任務，不能用來啟動或覆寫其他任務。
+
+- 月營收核對已到期雙市官方快照與正式 SQLite 缺少的公司；最新期優先，並追趕最近十二期整期缺日，每次最多三期。保留已取得的數值快照及 F22 各官方原件、雜湊、公告事件與保守數值可得日。暫時性查詢最多兩次，完整日期窗或市場身分不符便保留 pending。僅可確認的缺失公司才由既有 guarded recovery 備份、mapping 合併、交易與逐列讀回；跨檔中斷先辨認原 journal。現況月營收缺失鍵用原件重驗後獨立追加，沒有歷史 PIT credit。
+- 財報現況六源 HTTP 暫時失敗最多三次，保留嘗試原件；每日補試依既有最新狀態、六份原件 SHA、季度與 SQLite 實際列數判斷。週公告漏窗有獨立補試及官方成功原件讀回，未成功的日期窗跨日保留。正式財報缺失或 degraded 的公司／報表類型另產生證據清冊，依優先序每日使用既有 T57/T164 candidate builder 擷取一家公司；若官方 XBRL market 不一致且完整、唯一的三種公告原件可驗，使用既有嚴格市場 identity fallback。未有報表數值版本與正式項目語義橋，候選保持研究用途。
+- Freshness 以實際台北日期對照正式月營收可得日，並對照可驗證的雙市官方 snapshot 公司鍵，當期存在但缺公司時標 partial。等待、來源拒絕與已驗證補回各自保留，不能靠核心排程 exit 0 推定所有基本面完整。
+- 收據：`FA_Data/output/scheduled/fundamental_recovery_driver/<run>/terminal.json`、`fundamental_recovery/<run>/terminal.json`、`current_fundamentals/*.terminal.json`；財報公告與候選來源在 repo `output/research/fundamental_announcement_recovery/<run>/terminal.json`。若 source 仍缺，下一自然日繼續；正式交易、Paper 鎖單與其他策略權限維持既有契約。
+
+2026-12-30 工程驗收：官方 12/29 兩市場 1,876 筆月營收與 12 個 F22 日期窗隔離重播，模擬一個 522 後自動補試，正式營收 1,876 筆與現況觀測 3,742 筆精確讀回，重跑零新增。12/28 六份現況季報原件隔離重播 80,763 筆，逐列讀回成功。證據 `output/tasks/fundamental-auto-recovery-20261230/`。2026-Q3 真實正式表仍有 3,894 個 degraded 公司／報表鍵及目前觀測範圍內 2,094 個缺少正式數值鍵，須持續完成精確官方報表版本／語義橋，現況取得成功不代表正式財報已恢復。
+
+### 正式季報原件直接列恢復（台北 15:30）
+
+`baldr-statement-direct-recovery-daily` 每日台北 15:30（冬季美西前一日 23:30）獨立處理現況官方觀測中缺少整張正式季報的公司／期別／報表類型。最多 32 家，遇時間預算則下一自然日續接，晚於台北 15:45 的 catch-up 延至下一自然日。逐家公司保存 T57 正式發布清冊、官方下載 form、生成的同名 PDF 連結、PDF 長度／SHA 與官方 XBRL 原件；依 PDF 原始合併報表之明示期間、幣別與單位，以及 XBRL entity、context、scale、官方 row code 和同值證據，只產生可唯一核對的直接列。現金流量表採年初累計欄，損益表採明示單季欄，資產負債表採期末欄。跨市場歷史身分與現況市場分開保存；個別財報不混入舊合併 schema。來源或欄位未驗證時原缺漏保持，不能當成完整 statement。各日合格候選只建立一次正式 SQLite 備份、交易前核對自然鍵、單一交易追加與逐筆對帳，提交後又讀回。舊正式值、資料日期與歷史決策保持原貌。每個批次 `FA_Data/output/scheduled/statement_direct_recovery/<run>/terminal.json` 記錄實際缺口、來源、待重試及寫入；原件及 mapping 在同一 run，未終態批次會於下一次自然執行辨認提交情況並另建證據。
+
+7848 第三季官網 XBRL 歷史市場為興櫃，目前觀測為上櫃，原 OTC 候選拒絕市場錯配。獨立 T57 清冊確認 2026-11-12 18:09:42 上傳，實得官方原始 PDF `0cfab4f8…` 926,785 bytes。PDF 與官方 XBRL 直接同值驗證共 23 筆現金流量表列，Owner 授權正式補回成功，數值可用日依實際擷取保守取 2026-12-31；既有 34 筆財報與 Paper freeze SHA 維持。其他 26 個 PDF 列仍需唯一語義橋。隔離同原件三表批次共 83 筆（45 資產負債、15 單季損益、23 現金流量）備份、交易及讀回成功。4565 官方 PDF 的 layout mode 回傳空字串，以原 PDF native text 及逐列 printed code/XBRL context 對照恢復 43 項直接現金流量計畫；5864 官方僅個別財報，保留範圍差異。實際證據 `output/tasks/fundamental-auto-recovery-20261230/`。每張報表完整範圍仍需覆核，不能把任何直接列成功當成整季全覆蓋。
+
+正式財報追加讀回合計 452 筆（7848 23、4565 87、5878 72、6015 122、6016 148），均採實際擷取後的 2026-12-31 可得日。6015／6016 的中文年月、六位項目代碼與 PDF 原生文字經官方 XBRL 精確期間及數值核證。既有 degraded 值及尚未可證明的項目仍保留。

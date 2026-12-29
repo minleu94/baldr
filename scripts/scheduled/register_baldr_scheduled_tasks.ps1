@@ -26,7 +26,7 @@ function Read-StaticPlan {
     $plan = ($rendered -join [Environment]::NewLine) | ConvertFrom-Json
     if ($plan.schema_version -ne 'baldr-scheduled-task-registration-plan.v1' -or
         $plan.timezone -ne 'Asia/Taipei' -or $plan.fixed_offset -ne '+08:00' -or
-        @($plan.tasks).Count -ne $(if ($Mode -eq 'ColabWeeklyPlan') { 1 } else { 27 })) {
+        @($plan.tasks).Count -ne $(if ($Mode -eq 'ColabWeeklyPlan') { 1 } else { 29 })) {
         throw 'Registrar plan contract mismatch; no Scheduler changes were made.'
     }
     return $plan
@@ -197,7 +197,7 @@ function New-ManagedDefinition($Service, $ExistingTask, [object]$Operation) {
         $definition.Settings.StartWhenAvailable = $allowCatchUp
         $definition.Settings.MultipleInstances = 2
         $snapshotOnly = $Operation.name -eq 'baldr-decision-snapshot-only-daily'
-        $definition.Settings.ExecutionTimeLimit = $(if ($sessionSourceRetry) { 'PT8M' } elseif ($snapshotOnly) { 'PT10M' } else { 'PT2H' })
+        $definition.Settings.ExecutionTimeLimit = $(if ($sessionSourceRetry) { 'PT8M' } elseif ($snapshotOnly) { 'PT10M' } elseif ($Operation.name -in @('baldr-fundamental-recovery-daily','baldr-statement-direct-recovery-daily')) { 'PT1H' } else { 'PT2H' })
         $definition.Settings.RestartCount = $(if ($snapshotOnly) { 2 } else { 0 })
         $definition.Settings.RestartInterval = $(if ($snapshotOnly) { 'PT30M' } else { 'PT0S' })
     }

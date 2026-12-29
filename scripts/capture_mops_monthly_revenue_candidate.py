@@ -41,9 +41,14 @@ def _write_receipt(path: Path, payload: dict[str, object]) -> str:
     return hashlib.sha256(encoded).hexdigest()
 
 
-def capture_candidate(output_root: Path, *, today: date | None = None) -> dict[str, object]:
+def capture_candidate(
+    output_root: Path, *, today: date | None = None, period: str | None = None,
+) -> dict[str, object]:
     capture_date = today or datetime.now(TAIPEI).date()
-    period = expected_latest_monthly_revenue_period(capture_date)
+    expected_period = expected_latest_monthly_revenue_period(capture_date)
+    period = period or expected_period
+    if date.fromisoformat(f"{period}-01") > date.fromisoformat(f"{expected_period}-01"):
+        raise ValueError("不能擷取尚未到申報期限的恢復期別")
     snapshot_root = Path(output_root) / "monthly_revenue_mops_snapshots"
     capture_dir = create_monthly_revenue_snapshot_capture_directory(
         snapshot_root, fetch_date=capture_date

@@ -975,6 +975,7 @@ def _fetch_xbrl_response(
     report_basis: str = "consolidated",
     market_identity_evidence: Mapping[str, Any] | None = None,
     encoding_repair: str | None = None,
+    rejected_raw_path: Path | None = None,
 ) -> bytes:
     """取得單一公司單一期別且指定範圍的官方 XBRL row-code 回應。"""
     if report_basis not in _REPORT_BASES:
@@ -993,16 +994,22 @@ def _fetch_xbrl_response(
     )
     response.raise_for_status()
     body = response.content
-    text = _decode_mops_xbrl(body, encoding_repair=encoding_repair)
-    _validate_xbrl_identity(
-        text,
-        stock_code=stock_code,
-        period_year=roc_year + 1911,
-        season=season,
-        market=market,
-        report_basis=report_basis,
-        market_identity_evidence=market_identity_evidence,
-    )
+    try:
+        text = _decode_mops_xbrl(body, encoding_repair=encoding_repair)
+        _validate_xbrl_identity(
+            text,
+            stock_code=stock_code,
+            period_year=roc_year + 1911,
+            season=season,
+            market=market,
+            report_basis=report_basis,
+            market_identity_evidence=market_identity_evidence,
+        )
+    except (ValueError,UnicodeError):
+        if rejected_raw_path is not None:
+            with rejected_raw_path.open('xb') as stream:
+                stream.write(body)
+        raise
     return body
 
 
@@ -1565,6 +1572,7 @@ def _validate_xbrl_identity(
     expected_market = {
         "sii": "Listed company",
         "otc": "Over-the-counter",
+        "rotc": "Emerging Stock Company (Applying for listing on TWSE/GTSM)",
     }.get(market or "")
     if expected_market is not None and metadata.get("market") != expected_market:
         actual_market = metadata.get("market")
@@ -2169,6 +2177,7 @@ def build_candidate(
                 report_basis=report_basis,
                 market_identity_evidence=validated_ezsearch_result,
                 encoding_repair=xbrl_encoding_repair,
+                rejected_raw_path=raw_dir / f"rejected_{xbrl_name}",
             )
             xbrl_text = _decode_mops_xbrl(
                 xbrl_response,

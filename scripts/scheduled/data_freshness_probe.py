@@ -1534,14 +1534,17 @@ def _build_operational_source_statuses(
     revenue_latest = None
     revenue_available = None
     revenue_count = 0
+    fundamental_reference_date = run_now.astimezone(TAIPEI).date()
     if _table_exists(conn, "fundamental_monthly_revenues"):
         row = conn.execute(
-            'SELECT MAX("period"), MAX("available_date"), COUNT(*) FROM fundamental_monthly_revenues'
+            'SELECT MAX("period"), COUNT(*) FROM fundamental_monthly_revenues WHERE "available_date" <= ?',
+            (fundamental_reference_date.isoformat(),),
         ).fetchone()
         revenue_latest = str(row[0]) if row and row[0] is not None else None
-        revenue_available = str(row[1]) if row and row[1] is not None else None
-        revenue_count = int(row[2] or 0)
-    revenue_expected = _expected_latest_monthly_period(expected_date)
+        revenue_count = int(row[1] or 0)
+        latest_row = conn.execute('SELECT MAX("available_date") FROM fundamental_monthly_revenues WHERE "period"=? AND "available_date"<=?',(revenue_latest,fundamental_reference_date.isoformat())).fetchone()
+        revenue_available = str(latest_row[0]) if latest_row and latest_row[0] is not None else None
+    revenue_expected = _expected_latest_monthly_period(fundamental_reference_date)
     revenue_present = _table_exists(conn, "fundamental_monthly_revenues")
     revenue_status = (
         "current" if revenue_latest == revenue_expected else "stale"
@@ -1549,6 +1552,33 @@ def _build_operational_source_statuses(
     )
     if revenue_status == "stale":
         _append_warning(warnings, "monthly_revenue_expected_period_not_available")
+    revenue_scope: dict[str, Any] = {"official_snapshot_scope_verified": False}
+    if revenue_present:
+        # 同期只有少數公司也可能讓 MAX(period) 看似已更新，須對照已驗證雙市場數值母體。
+        from data_module.monthly_revenue_snapshot_selection import _scheduled_capture_is_complete
+        captures = data_root / "output" / "monthly_revenue_mops_snapshots" / "captures"
+        for snapshot in sorted(captures.glob(f"run_*/mops_monthly_revenue_snapshot_{revenue_expected}_{revenue_expected}_*.csv"), reverse=True):
+            try:
+                if not _scheduled_capture_is_complete(snapshot) or not (snapshot.parent/"scheduled_capture.json").is_file():
+                    continue
+                from data_module.current_monthly_revenue_materialization import plan_current_revenue
+                custody=plan_current_revenue(snapshot).custody
+                if custody['periods'] != [revenue_expected]:
+                    continue
+                source_times=[_parse_timestamp(pin.get('source_available_at')) for pin in custody['raw_artifacts']]
+                if any(value is None or value>run_now for value in source_times):
+                    continue
+                with snapshot.open(encoding='utf-8-sig',newline='') as stream:
+                    official={str(row['stock_code']) for row in csv.DictReader(stream)}
+                formal={str(row[0]) for row in conn.execute("SELECT DISTINCT stock_code FROM fundamental_monthly_revenues WHERE period=? AND available_date<=? AND quality='observed'",(revenue_expected,fundamental_reference_date.isoformat()))}
+                missing=sorted(official-formal)
+                revenue_scope.update(official_snapshot_scope_verified=True,official_issuer_count=len(official),formal_observed_issuer_count=len(formal&official),missing_issuer_count=len(missing),missing_issuers_preview=missing[:20],snapshot_sha256=custody['snapshot_sha256'])
+                if missing and revenue_status=='current':
+                    revenue_status='partial'
+                    _append_warning(warnings,'source_freshness_degraded:fundamental.monthly_revenues')
+                break
+            except (OSError,ValueError,KeyError,TypeError):
+                continue
     source_statuses.append(
         _source_status(
             source_id="fundamental.monthly_revenues",
@@ -1563,6 +1593,7 @@ def _build_operational_source_statuses(
             expected_period=revenue_expected,
             coverage={
                 "db_row_count": revenue_count,
+                **revenue_scope,
                 "general_weekend_deadline_policy": "roll_saturday_sunday_to_monday",
                 "non_weekend_holiday_adjustments_evaluated": False,
                 "issuer_specific_deadline_exceptions_evaluated": False,
@@ -1573,12 +1604,14 @@ def _build_operational_source_statuses(
             reason=(
                 "expected monthly period is present"
                 if revenue_status == "current"
+                else "expected monthly period has missing officially observed issuer keys"
+                if revenue_status == "partial"
                 else "candidate source table is not present in this database"
                 if revenue_status == "not_applicable"
                 else "expected monthly period is absent; source publication or candidate acceptance is required"
             ),
             update_entry="UpdateService.dry_run/apply MOPS monthly revenue backfill",
-            scheduled_task="not in daily quick update; candidate route only",
+            scheduled_task="baldr-fundamental-recovery-daily; Quick captured candidate source",
             owner="Data Engineering + Fundamental Data owner",
             downstream=["fundamental snapshot", "valuation consumers"],
             candidate_only=True,
@@ -1590,12 +1623,14 @@ def _build_operational_source_statuses(
     statement_count = 0
     if _table_exists(conn, "fundamental_statement_items"):
         row = conn.execute(
-            'SELECT MAX("period"), MAX("available_date"), COUNT(*) FROM fundamental_statement_items'
+            'SELECT MAX("period"), COUNT(*) FROM fundamental_statement_items WHERE "available_date"<=?',
+            (fundamental_reference_date.isoformat(),),
         ).fetchone()
         statement_latest = str(row[0]) if row and row[0] is not None else None
-        statement_available = str(row[1]) if row and row[1] is not None else None
-        statement_count = int(row[2] or 0)
-    statement_expected = _expected_latest_statement_period(expected_date)
+        statement_count = int(row[1] or 0)
+        latest_statement=conn.execute('SELECT MAX("available_date") FROM fundamental_statement_items WHERE "period"=? AND "available_date"<=?',(statement_latest,fundamental_reference_date.isoformat())).fetchone()
+        statement_available=str(latest_statement[0]) if latest_statement and latest_statement[0] is not None else None
+    statement_expected = _expected_latest_statement_period(fundamental_reference_date)
     statement_present = _table_exists(conn, "fundamental_statement_items")
     statement_status = (
         "not_applicable"
@@ -1644,8 +1679,8 @@ def _build_operational_source_statuses(
                     "baseline; issuer exceptions and company coverage are unverified"
                 )
             ),
-            update_entry="candidate MOPS statement publication acquisition",
-            scheduled_task="not in daily quick update; candidate route only",
+            update_entry="verified T57 direct statement recovery and candidate MOPS publication acquisition",
+            scheduled_task="baldr-statement-direct-recovery-daily; baldr-fundamental-recovery-daily",
             owner="Data Engineering + Fundamental Data owner",
             downstream=["fundamental snapshot", "PIT research only"],
             candidate_only=True,
@@ -1686,7 +1721,7 @@ def _build_operational_source_statuses(
                 freshness_status="partial" if latest >= expected else "stale",
                 reason="current observations ingested; publication coverage is partial/unverified; historical PIT is separate",
                 update_entry="official current snapshot fetch and backed-up incremental apply",
-                scheduled_task="baldr-v2-2-weekly-collection (current fundamentals child); manual source refresh", owner="Data Engineering",
+                scheduled_task="baldr-v2-2-weekly-collection; baldr-fundamental-recovery-daily", owner="Data Engineering",
                 downstream=["current stock research report"], candidate_only=False,
             ))
 

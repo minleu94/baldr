@@ -745,6 +745,10 @@ Research Lab 的「研究 Registry」新增兩筆推薦回放的完整期間診�
 
 每日快速排程預設在核心更新成功並發布狀態後，依序擷取雙市場 OpenAPI 現況候選及雙市場 MOPS 靜態月報候選；兩者是分開的 candidate-only 子流程，失敗不改變每日核心更新結果，詳情分別查看 `research_capture_receipts` 與 `mops_snapshot_capture_receipts`。可獨立用 `BALDR_CAPTURE_MONTHLY_REVENUE_RESEARCH_CANDIDATE=0` 或 `BALDR_CAPTURE_MONTHLY_REVENUE_MOPS_SNAPSHOT_CANDIDATE=0` 停用各自流程。MOPS 候選只有在預期期別、上市／上櫃列、解析診斷及原始 HTML 都通過完整檢查後才會出現在「月營收」候選清單；未完成的排程 run 不會被選取。兩類候選均不寫入 `fundamental_monthly_revenues` 或 availability mapping。排程只抓當期預期最新期別，不會補抓 2026-07 至 2026-09 等舊月；歷史期別另走月營收歷史 archive CLI。捕獲靜態月報不代表它是當時已知版本，不能直接補成歷史 PIT。期別提示使用台灣日期及每月 10 日申報期限（遇週末順延，期限日仍保留前兩個月期別）；操作與收據欄位見[月營收研究管線](MONTHLY_REVENUE_RESEARCH_PIPELINE.md)。
 
+台北 19:00 另有每日基本面缺漏恢復排程。對於已到期且具雙市官方數值原件、公告證據與版本時間的缺失營收，系統自動備份、追加、讀回；現況財報與公告漏窗獨立補試。正式財報仍須精確數值版本與語義資格，缺證據時列待驗。查看 Windows 工作 `baldr-fundamental-recovery-daily` 及[恢復收據](BALDR_AUTOMATION_COMMON.md#基本面缺漏自然恢復台北-1900)，避免手動重跑已成功的當日工作。
+
+台北 15:30 正式季報直接列恢復對缺少整張正式報表的公司使用 T57 PDF 及同期間 XBRL 金額逐列核對，每批備份後原子新增。完整報表未驗範圍、個別／合併差異、暫時性官方來源失敗均保留於 `statement_direct_recovery` 執行收據。查詢方式及限制見[正式季報原件直接列恢復](BALDR_AUTOMATION_COMMON.md#正式季報原件直接列恢復台北-1530)。
+
 「數據更新」的產品 Readiness 表將已提供的數量／進度放在「進度／範圍」，缺口與阻擋原因、下一步分欄顯示。顯示「未提供可量化進度」表示來源沒有可呈現的進度欄位；它不代表 0，也不會解除 Gate。逐項正式資格仍依原來源與 Gate 收據判讀。
 
 Evidence lane 的週收集進度會分列待人工審核收集數、需重收數、來源不可讀數與資料覆蓋資訊缺件數；這些分類來自現有唯讀 readiness 摘要，原因分類可能重疊，不能相加成總筆數。出現「需重收」表示來源證據不完整，Owner 核准不能補出缺失內容；正式週 Evidence 仍須逐筆核對來源與人工審查。

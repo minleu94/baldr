@@ -184,3 +184,5 @@ G9 recommendation snapshot 在完整篩選非空 cohort 且 `eligible_symbols=[]
 | Weekly collection | [V2.2 Weekly Review Runbook](V2_2_WEEKLY_REVIEW_RUNBOOK.md) |
 
 舊排程日記、逐次 error、特定 QA 時點和全部私有路徑已移入[歷史封存](../09_archive/README.md)，以原件追溯時不可取代當前主機讀回。回滾前先停止新機 writer、保存本輪 XML／diff／產物，再逐項撤回本次變更；確認新機停止後才能另行授權恢復舊機 writer，避免雙寫。
+
+2026-12-30 基本面獨立恢復工作以固定台北 `15:30 +08:00`（正式季報直接列）與 `19:00 +08:00`（月營收、現況財報、公告漏窗）觸發，皆採 Interactive／Limited、StartWhenAvailable、IgnoreNew、1 小時上限；逾 safe window 補啟動會延後至下一自然日。新主機可由 guarded registrar 整合清冊建立，個別補登記使用 `scripts/scheduled/register_fundamental_recovery.ps1 -PlanOnly -Kind DirectStatements` 或 `MonthlyAndSources` 先查計畫。確認清冊及實際受控自然收據，不強制啟動。正式缺漏追加僅限 Owner 核准、官方原件及報表語義／時間證據完整的缺失鍵；其他資料維持既有權限。詳 [基本面恢復工作](BALDR_AUTOMATION_COMMON.md#基本面缺漏自然恢復台北-1900)。

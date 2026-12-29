@@ -15,6 +15,53 @@ from data_module.scheduled_research_acquisition_binding import read_bound_json, 
 from data_module.scheduled_research_acquisition_binding import verify_weekly_acquisition
 
 
+def _fetch_statement_body(url: str, params: dict[str, str], root: Path, name: str, receipt: dict[str, object]) -> tuple[bytes, datetime]:
+    """只對暫時性連線或 gateway 問題補試，各次原件與時鐘獨立保存。"""
+    attempts: list[dict[str, object]] = []
+    receipt['attempts'] = attempts
+    for attempt in range(3):
+        detail: dict[str, object] = {'attempt': attempt + 1, 'started_at': datetime.now(timezone.utc).isoformat()}
+        retryable = False
+        try:
+            with requests.post(url, data=params, timeout=(10, 30), stream=True, allow_redirects=False) as response:
+                chunks = []
+                size = 0
+                for chunk in response.iter_content(65536):
+                    size += len(chunk)
+                    if size > 32*1024*1024:
+                        raise ValueError('官方回應超過有界上限')
+                    chunks.append(chunk)
+                body = b''.join(chunks)
+                completed = datetime.now(timezone.utc)
+                raw = root / f'{name}.attempt-{attempt + 1}.html'
+                raw.write_bytes(body)
+                detail.update(http_status=response.status_code, final_url=response.url, bytes=size,
+                              sha256=hashlib.sha256(body).hexdigest(), raw_file=str(raw),
+                              response_body_completed_at=completed.isoformat())
+                receipt.update({key: value for key, value in detail.items() if key not in {'started_at', 'attempt'}})
+                if response.status_code != 200:
+                    retryable = response.status_code in {429, 500, 502, 503, 504, 520, 522, 524, 525}
+                    response.raise_for_status()
+                    raise ValueError('MOPS response was not HTTP 200')
+                if response.url != url:
+                    raise ValueError('MOPS response final URL differs from the requested endpoint')
+                canonical = root / f'{name}.html'
+                canonical.write_bytes(body)
+                receipt['raw_file'] = str(canonical)
+                attempts.append(dict(detail, status='captured'))
+                return body, completed
+        except (requests.exceptions.Timeout, requests.exceptions.ConnectionError) as exc:
+            retryable = True
+            error = exc
+        except Exception as exc:
+            error = exc
+        attempts.append(dict(detail, status='failed', error_type=type(error).__name__, reason=str(error)))
+        if not retryable or attempt == 2:
+            raise error
+        time.sleep((5, 15)[attempt])
+    raise RuntimeError('MOPS retry loop exhausted')
+
+
 def main(argv:list[str]|None=None)->int:
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--period')
@@ -79,29 +126,7 @@ def main(argv:list[str]|None=None)->int:
                         if source_available_at.tzinfo is None or source_available_at.utcoffset() is None:
                             raise ValueError('captured run completion timestamp lacks a timezone')
                 else:
-                    with requests.post(url,data=params,timeout=(10,30),stream=True,allow_redirects=False) as response:
-                        chunks=[];size=0
-                        for chunk in response.iter_content(65536):
-                            size+=len(chunk)
-                            if size>32*1024*1024: raise ValueError('\u5b98\u65b9\u56de\u61c9\u8d85\u904e\u6709\u754c\u4e0a\u9650')
-                            chunks.append(chunk)
-                        body=b''.join(chunks)
-                        body_completed_at=datetime.now(timezone.utc)
-                        raw_path=root/f'{market}_{statement}.html';raw_path.write_bytes(body)
-                        receipt.update(
-                            http_status=response.status_code,
-                            final_url=response.url,
-                            bytes=size,
-                            sha256=hashlib.sha256(body).hexdigest(),
-                            raw_file=str(raw_path),
-                            response_body_completed_at=body_completed_at.isoformat(),
-                        )
-                        if response.status_code != 200:
-                            response.raise_for_status()
-                            raise ValueError('MOPS response was not HTTP 200')
-                        if response.url != url:
-                            raise ValueError('MOPS response final URL differs from the requested endpoint')
-                        source_available_at=body_completed_at
+                    body,source_available_at=_fetch_statement_body(url,params,root,f'{market}_{statement}',receipt)
                 observed=datetime.now(timezone.utc)
                 receipt['source_available_at']=source_available_at.isoformat() if source_available_at is not None else None
                 rows,summary=parse_current_statement_html(body.decode('utf8'),market=market,period=args.period,statement=statement,observed_at=observed,source_available_at=source_available_at)
@@ -136,12 +161,21 @@ def main(argv:list[str]|None=None)->int:
         if db is None or not db.is_file(): raise FileNotFoundError(db)
         backup=root/'before.sqlite'
         try:
+            from data_module.current_monthly_revenue_materialization import current_revenue_capacity_preflight_error
+            capacity_error=current_revenue_capacity_preflight_error(db,root)
+            if capacity_error: raise ValueError(capacity_error)
             with sqlite3.connect(db.resolve().as_uri()+'?mode=ro',uri=True) as src,sqlite3.connect(backup) as dst:
                 src.backup(dst)
                 if dst.execute('PRAGMA quick_check').fetchone()[0]!='ok': raise ValueError('備份quick_check失敗')
             with sqlite3.connect(db) as conn:
                 conn.execute('BEGIN IMMEDIATE');inserted=insert_observations(conn,records);conn.commit()
-            result.update(status='applied',inserted_count=inserted,backup_file=str(backup),database=str(db))
+            with sqlite3.connect(db.resolve().as_uri()+'?mode=ro',uri=True) as conn:
+                for row in records:
+                    actual=conn.execute('SELECT value,unit,source,market,source_available_at FROM fundamental_current_observations WHERE stock_code=? AND kind=? AND period=? AND item_code=? AND source_version=?',(row['stock_code'],row['kind'],row['period'],row['item_code'],row['source_version'])).fetchone()
+                    expected=(row['value'],row['unit'],row['source'],row['market'],row.get('source_available_at') or None)
+                    if actual is None or tuple(actual)!=expected:
+                        raise ValueError(f"現況資料讀回不符：{row['stock_code']}/{row['item_code']}")
+            result.update(status='applied',inserted_count=inserted,backup_file=str(backup),database=str(db),readback_verified=True)
         except Exception as exc:
             failed=True
             result.update(status='apply_failed',error_type=type(exc).__name__,reason=str(exc),backup_file=str(backup))

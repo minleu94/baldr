@@ -15,7 +15,7 @@ from scripts import update_current_mops_statements as updater
 @pytest.mark.parametrize(
     ("failure_kind", "expected_status", "unexpected_final_url"),
     [
-        ("http_520", 520, None),
+        ("http_403", 403, None),
         ("redirect_302", 302, None),
         ("unexpected_url_200", 200, "https://unexpected.example/mops"),
     ],
@@ -91,6 +91,7 @@ def test_live_http_failures_keep_raw_body_without_parse_or_apply(
 
     apply_calls: list[list[dict[str, str]]] = []
     monkeypatch.setattr(updater.requests, "post", fake_post)
+    monkeypatch.setattr(updater.time, "sleep", lambda _seconds: None)
     monkeypatch.setattr(updater, "parse_current_statement_html", parse_body)
     monkeypatch.setattr(
         updater,
@@ -156,3 +157,22 @@ def test_live_http_failures_keep_raw_body_without_parse_or_apply(
             "preserve-me",
         )
     assert "current-mops-statements-update.v1" in stdout
+
+
+def test_retry_transient_statement_gateway_preserves_each_raw_and_final_clock(tmp_path, monkeypatch):
+    class Response:
+        def __init__(self,status): self.status_code=status;self.url='https://mopsov.twse.com.tw/mops/web/ajax_t163sb04'
+        def __enter__(self): return self
+        def __exit__(self,*args): return None
+        def iter_content(self,_size): yield str(self.status_code).encode()
+        def raise_for_status(self): raise requests.HTTPError(str(self.status_code))
+    responses=iter([Response(522),Response(200)])
+    monkeypatch.setattr(updater.requests,'post',lambda *_a,**_k: next(responses))
+    monkeypatch.setattr(updater.time,'sleep',lambda _seconds:None)
+    receipt={}
+    body,completed=updater._fetch_statement_body('https://mopsov.twse.com.tw/mops/web/ajax_t163sb04',{},tmp_path,'twse_income',receipt)
+    assert body==b'200' and completed.tzinfo is not None
+    assert [item['status'] for item in receipt['attempts']]==['failed','captured']
+    assert (tmp_path/'twse_income.attempt-1.html').read_bytes()==b'522'
+    assert (tmp_path/'twse_income.html').read_bytes()==b'200'
+    assert receipt['response_body_completed_at']==completed.isoformat()

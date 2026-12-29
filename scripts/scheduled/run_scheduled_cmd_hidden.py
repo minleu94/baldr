@@ -33,6 +33,8 @@ TASK_SCRIPTS = {
     "baldr-paper-event-source-capture-retry-daily": "run_paper_event_source_capture_retry.cmd",
     "baldr-formal-input-producer-daily": "run_formal_input_producer_daily.cmd",
     "baldr-v2-2-weekly-collection": "run_v2_2_weekly_collection.cmd",
+    "baldr-fundamental-recovery-daily": "run_fundamental_recovery.cmd",
+    "baldr-statement-direct-recovery-daily": "run_statement_direct_recovery.cmd",
     "baldr-ml-arena-odl-forward-capture": "run_ml_arena_odl_forward_capture.cmd",
     "baldr-credit-candidate-preopen-retry": "run_credit_preopen_retry.cmd",
     "baldr-valuation-preopen-retry": "run_valuation_preopen_retry.cmd",

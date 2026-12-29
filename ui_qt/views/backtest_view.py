@@ -93,6 +93,7 @@ from ui_qt.views.backtest.workspace_header import build_workspace_header
 from ui_qt.views.backtest.legacy_comparison import build_legacy_comparison_frame
 from ui_qt.views.backtest.saved_result_summary import format_saved_result_summary
 from ui_qt.views.backtest.execution_summary import build_execution_summary
+from ui_qt.views.backtest.promotion_dialog import collect_promotion_details
 from ui_qt.views.backtest.save_dialog import build_save_dialog
 from ui_qt.views.backtest.advice_contract_dialog import collect_strategy_advice_contract
 from ui_qt.views.backtest.report_charts import plot_report_charts
@@ -3631,94 +3632,48 @@ class BacktestView(QWidget):
         # 1. 檢查升級條件
         criteria = self.promotion_service.check_promotion_criteria(run_id)
 
-        # 顯示檢查結果對話框
-        dialog = QDialog(self)
-        dialog.setWindowTitle("升級條件檢查")
-        dialog.setMinimumSize(620, 460)
-        dialog_layout = QVBoxLayout(dialog)
+        details = collect_promotion_details(self, QDialog, QTextEditDialog, criteria)
+        if details is None:
+            return
+        version_name, notes = details
 
-        dialog_layout.addWidget(QLabel("升級條件檢查結果:"))
-        result_text = QTextEditDialog()
-        result_text.setReadOnly(True)
-        result_text.setMinimumHeight(200)
-        result_text.setMaximumHeight(320)
-
-        if criteria.passed:
-            result_text.setPlainText("✓ 通過升級條件\n\n" + "\n".join(criteria.reasons))
-        else:
-            result_text.setPlainText("✗ 未通過升級條件\n\n" + "\n".join(criteria.reasons))
-
-        dialog_layout.addWidget(result_text)
-
-        if not criteria.passed:
-            # 如果未通過，只顯示確定按鈕
-            buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok)
-            from ui_qt.utils.date_format import localize_button_box
-            localize_button_box(buttons)
-            buttons.accepted.connect(dialog.accept)
-            dialog_layout.addWidget(buttons)
-            dialog.exec()
+        should_promote, advice_contract = self._collect_strategy_advice_contract()
+        if not should_promote:
             return
 
-        # 2. 如果通過，顯示升級對話框
-        dialog_layout.addWidget(QLabel("\n版本名稱（可選）:"))
-        name_input = QLineEdit()
-        name_input.setPlaceholderText("留空則自動生成")
-        dialog_layout.addWidget(name_input)
+        try:
+            version_id = self.promotion_service.promote_to_strategy_version(
+                run_id=run_id,
+                version_name=version_name,
+                notes=notes,
+                advice_contract=advice_contract,
+            )
 
-        dialog_layout.addWidget(QLabel("備註（可選）:"))
-        notes_input = QTextEditDialog()
-        notes_input.setMaximumHeight(100)
-        dialog_layout.addWidget(notes_input)
-
-        buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
-        from ui_qt.utils.date_format import localize_button_box
-        localize_button_box(buttons)
-        buttons.accepted.connect(dialog.accept)
-        buttons.rejected.connect(dialog.reject)
-        dialog_layout.addWidget(buttons)
-
-        if dialog.exec() == QDialog.DialogCode.Accepted:
-            version_name = name_input.text().strip() or None
-            notes = notes_input.toPlainText().strip() or None
-
-            should_promote, advice_contract = self._collect_strategy_advice_contract()
-            if not should_promote:
-                return
-
-            try:
-                version_id = self.promotion_service.promote_to_strategy_version(
-                    run_id=run_id,
-                    version_name=version_name,
-                    notes=notes,
-                    advice_contract=advice_contract,
+            if version_id:
+                advice_contract_status = (
+                    f"已保存並讀回核對（{advice_contract.contract_sha256}）"
+                    if advice_contract is not None
+                    else "未提供；此版本不會輸出 Guided 新增候選"
                 )
-
-                if version_id:
-                    advice_contract_status = (
-                        f"已保存並讀回核對（{advice_contract.contract_sha256}）"
-                        if advice_contract is not None
-                        else "未提供；此版本不會輸出 Guided 新增候選"
-                    )
-                    QMessageBox.information(
-                        self,
-                        "策略版本已建立並核對",
-                        f"版本 ID：{version_id}\n"
-                        f"顯示名稱：{version_name or '自動生成'}\n"
-                        f"Research Run：{run_id}\n"
-                        "Registry 關聯與版本來源已讀回核對。\n"
-                        f"Advice 作者契約：{advice_contract_status}\n\n"
-                        "此升版不代表正式 Gate 接受；正式 Advice 仍依版本資格與來源證據判定。"
-                    )
-                    self._on_strategy_version_promoted(version_id)
-                else:
-                    QMessageBox.warning(
-                        self,
-                        "失敗",
-                        "升級失敗，請檢查升級條件"
-                    )
-            except Exception as e:
-                QMessageBox.critical(self, "錯誤", f"升級失敗: {str(e)}")
+                QMessageBox.information(
+                    self,
+                    "策略版本已建立並核對",
+                    f"版本 ID：{version_id}\n"
+                    f"顯示名稱：{version_name or '自動生成'}\n"
+                    f"Research Run：{run_id}\n"
+                    "Registry 關聯與版本來源已讀回核對。\n"
+                    f"Advice 作者契約：{advice_contract_status}\n\n"
+                    "此升版不代表正式 Gate 接受；正式 Advice 仍依版本資格與來源證據判定。"
+                )
+                self._on_strategy_version_promoted(version_id)
+            else:
+                QMessageBox.warning(
+                    self,
+                    "失敗",
+                    "升級失敗，請檢查升級條件"
+                )
+        except Exception as e:
+            QMessageBox.critical(self, "錯誤", f"升級失敗: {str(e)}")
 
     def _collect_strategy_advice_contract(self) -> tuple[bool, Optional[StrategyAdviceContract]]:
         return collect_strategy_advice_contract(self, QDialog)

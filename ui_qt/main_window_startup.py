@@ -153,6 +153,87 @@ def _show_first_setup_notice(window: Any, application_settings: ApplicationSetti
     QTimer.singleShot(250, show_first_setup)
 
 
+def validate_main_window_init_args(
+    *,
+    daily_market_snapshot_root: str | Path | None,
+    daily_market_snapshot_cohort_id: str | None,
+    original_stock_ranking_root: str | Path | None,
+) -> None:
+    """驗證 MainWindow 明示來源參數配對與非空契約。"""
+    if (daily_market_snapshot_root is None) != (daily_market_snapshot_cohort_id is None):
+        raise ValueError(
+            "daily_market_snapshot_root 與 daily_market_snapshot_cohort_id 必須一起明示"
+        )
+    for name, value in (
+        ("daily_market_snapshot_root", daily_market_snapshot_root),
+        ("daily_market_snapshot_cohort_id", daily_market_snapshot_cohort_id),
+        ("original_stock_ranking_root", original_stock_ranking_root),
+    ):
+        if value is not None and not str(value).strip():
+            raise ValueError(f"{name} 不可為空")
+    if original_stock_ranking_root is not None and daily_market_snapshot_root is None:
+        raise ValueError("original_stock_ranking_root 必須搭配明示每日研究快照 root／cohort")
+
+
+def bind_assembled_services(window: Any, services: Any) -> None:
+    """將 assemble_main_window_services 的結果一次性綁定至 MainWindow。"""
+    for attr in (
+        "config",
+        "personal_policy_config_path",
+        "calendar_daily_acceptances",
+        "calendar_daily_acceptance_error",
+        "daily_monthly_revenue_research_reader",
+        "daily_monthly_revenue_research_reader_factory",
+        "daily_monthly_revenue_research_exact_reader_factory",
+        "screening_service",
+        "industry_strength_service",
+        "regime_service",
+        "recommendation_service",
+        "update_service",
+        "backtest_service",
+        "broker_flow_service",
+        "research_session_store",
+        "journal_storage_selection",
+        "journal_service",
+        "decision_continuity_controller",
+        "watchlist_service",
+        "universe_service",
+        "stock_research_ml_registry",
+        "daily_market_snapshot_root",
+        "daily_market_snapshot_cohort_id",
+        "original_stock_ranking_root",
+        "daily_market_research_screener_service",
+        "stock_research_report_service",
+        "decision_outcome_journey_service",
+    ):
+        setattr(window, attr, getattr(services, attr))
+    window._stock_research_ml_registry_warning = services.stock_research_ml_registry_warning
+    window._apply_personal_portfolio_bundle(services.personal_portfolio)
+    if services.watchlist_storage_status is not None:
+        window.watchlist_storage_status = services.watchlist_storage_status
+
+
+def create_company_mapping_warning(window: Any, recommendation_service: Any, config: Any) -> Any:
+    """若公司名錄缺件，建立狀態列永久提示標籤。"""
+    from PySide6.QtWidgets import QLabel
+
+    mapper = getattr(recommendation_service, "industry_mapper", None)
+    mapping_issue = getattr(mapper, "company_mapping_issue", "")
+    if not (isinstance(mapping_issue, str) and mapping_issue):
+        return None
+    company_file = config.meta_data_dir / "companies.csv"
+    reason = (
+        mapping_issue + "；產業篩選暫不可用。"
+        "請至「資料與更新」檢查公司名錄：" + str(company_file)
+    )
+    warning = QLabel("公司名錄缺件｜產業篩選不可用", window)
+    warning.setObjectName("companyMappingWarning")
+    warning.setAccessibleName(reason)
+    warning.setToolTip(reason)
+    window.statusBar().addPermanentWidget(warning)
+    return warning
+
+
 def run_desktop_app(
     *,
     application_settings: ApplicationSettings | None,

@@ -183,6 +183,13 @@ from ui_qt.widgets.text_sanitizer import sanitize_button_texts
 from ui_qt import main_window_paths as _mw_paths
 from ui_qt import main_window_realtime_sync as _mw_realtime
 from ui_qt import main_window_workbench_actions as _mw_workbench
+from ui_qt.main_window_startup import (
+    bind_assembled_services as _bind_assembled_services,
+    create_company_mapping_warning as _create_company_mapping_warning,
+    format_build_identity_display as _format_build_identity_display,
+    format_build_identity_tooltip as _format_build_identity_tooltip,
+    validate_main_window_init_args as _validate_main_window_init_args,
+)
 from ui_qt.main_window_coordinator import PRODUCT_ROUTES, WORKSPACE_DEFINITIONS, PRIMARY_NAVIGATION, resolve_workspace_key
 from ui_qt.main_window_navigation_returns import (
     NavigationReturnCoordinator,
@@ -689,34 +696,17 @@ class MainWindow(QMainWindow):
         application_settings: ApplicationSettings | None = None,
         build_identity: BuildIdentity | None = None,
     ):
-        if (daily_market_snapshot_root is None) != (
-            daily_market_snapshot_cohort_id is None
-        ):
-            raise ValueError(
-                "daily_market_snapshot_root 與 daily_market_snapshot_cohort_id 必須一起明示"
-            )
-        for name, value in (
-            ("daily_market_snapshot_root", daily_market_snapshot_root),
-            ("daily_market_snapshot_cohort_id", daily_market_snapshot_cohort_id),
-            ("original_stock_ranking_root", original_stock_ranking_root),
-        ):
-            if value is not None and not str(value).strip():
-                raise ValueError(f"{name} 不可為空")
-        if original_stock_ranking_root is not None and daily_market_snapshot_root is None:
-            raise ValueError(
-                "original_stock_ranking_root 必須搭配明示每日研究快照 root／cohort"
-            )
+        _validate_main_window_init_args(
+            daily_market_snapshot_root=daily_market_snapshot_root,
+            daily_market_snapshot_cohort_id=daily_market_snapshot_cohort_id,
+            original_stock_ranking_root=original_stock_ranking_root,
+        )
         super().__init__()
         # Main持有自己的設定副本，呼叫端之後改原dict不會替換已選來源錨點。
         self.application_settings = dataclass_replace(application_settings or resolve_application_settings())
         explicit_build_identity = build_identity is not None
         self.build_identity = build_identity or detect_build_identity(repository_root=project_root)
-        from ui_qt.main_window_startup import (
-            format_build_identity_display,
-            format_build_identity_tooltip,
-        )
-
-        identity_display_text = format_build_identity_display(
+        identity_display_text = _format_build_identity_display(
             self.build_identity,
             explicit_build_identity=explicit_build_identity,
         )
@@ -724,15 +714,12 @@ class MainWindow(QMainWindow):
         self.build_identity_label = QLabel(identity_display_text)
         self.build_identity_label.setObjectName("baldrBuildIdentity")
         self.build_identity_label.setToolTip(
-            format_build_identity_tooltip(self.build_identity, self.application_settings)
+            _format_build_identity_tooltip(self.build_identity, self.application_settings)
         )
         self.statusBar().addPermanentWidget(self.build_identity_label)
         primary_screen = QApplication.primaryScreen()
-        available_geometry = (
-            primary_screen.availableGeometry() if primary_screen is not None else None
-        )
         self._initial_window_geometry = bounded_initial_window_geometry(
-            available_geometry
+            primary_screen.availableGeometry() if primary_screen is not None else None
         )
         self.setGeometry(self._initial_window_geometry)
         self._navigation_collapsed_by_window = False
@@ -749,19 +736,14 @@ class MainWindow(QMainWindow):
         self.personal_policy_config_path = _resolve_personal_policy_config_path(
             policy_config_path
         )
-
-        # 設置窗口 icon
         icon_path = Path(__file__).parent / "app_icon.png"
         if icon_path.exists():
-            icon_path_abs = icon_path.resolve()  # 使用絕對路徑
-            self.setWindowIcon(QIcon(str(icon_path_abs)))
+            self.setWindowIcon(QIcon(str(icon_path.resolve())))
 
         import logging
 
         logger = logging.getLogger(__name__)
-
         try:
-            # 初始化配置和服務
             if _startup_controller is not None:
                 _startup_controller.window = self
                 self.setEnabled(False)
@@ -781,72 +763,16 @@ class MainWindow(QMainWindow):
                 config_factory=TWStockConfig,
                 logger=logger,
             )
-            self.config = services.config
-            self.personal_policy_config_path = services.personal_policy_config_path
-            self.calendar_daily_acceptances = services.calendar_daily_acceptances
-            self.calendar_daily_acceptance_error = services.calendar_daily_acceptance_error
-            self.daily_monthly_revenue_research_reader = (
-                services.daily_monthly_revenue_research_reader
-            )
-            self.daily_monthly_revenue_research_reader_factory = (
-                services.daily_monthly_revenue_research_reader_factory
-            )
-            self.daily_monthly_revenue_research_exact_reader_factory = (
-                services.daily_monthly_revenue_research_exact_reader_factory
-            )
-            self.screening_service = services.screening_service
-            self.industry_strength_service = services.industry_strength_service
-            self.regime_service = services.regime_service
-            self.recommendation_service = services.recommendation_service
-            self.update_service = services.update_service
-            self.backtest_service = services.backtest_service
-            self.broker_flow_service = services.broker_flow_service
-            self.research_session_store = services.research_session_store
-            self._apply_personal_portfolio_bundle(services.personal_portfolio)
-            self.journal_storage_selection = services.journal_storage_selection
-            self.journal_service = services.journal_service
-            self.decision_continuity_controller = services.decision_continuity_controller
-            self.watchlist_service = services.watchlist_service
-            if services.watchlist_storage_status is not None:
-                self.watchlist_storage_status = services.watchlist_storage_status
-            self.universe_service = services.universe_service
-            self.stock_research_ml_registry = services.stock_research_ml_registry
-            self._stock_research_ml_registry_warning = (
-                services.stock_research_ml_registry_warning
-            )
-            self.daily_market_snapshot_root = services.daily_market_snapshot_root
-            self.daily_market_snapshot_cohort_id = services.daily_market_snapshot_cohort_id
-            self.original_stock_ranking_root = services.original_stock_ranking_root
-            self.daily_market_research_screener_service = (
-                services.daily_market_research_screener_service
-            )
-            self.stock_research_report_service = services.stock_research_report_service
-            self.decision_outcome_journey_service = services.decision_outcome_journey_service
+            _bind_assembled_services(self, services)
             self._bind_selected_journey_readers()
             self.stock_research_workspace: StockResearchWorkspace | None = None
-
-            # 設置 UI
             self._setup_ui()
-            self.company_mapping_warning_label = None
-            mapper = getattr(self.recommendation_service, "industry_mapper", None)
-            mapping_issue = getattr(mapper, "company_mapping_issue", "")
-            if isinstance(mapping_issue, str) and mapping_issue:
-                company_file = self.config.meta_data_dir / "companies.csv"
-                reason = (
-                    mapping_issue + "；產業篩選暫不可用。"
-                    "請至「資料與更新」檢查公司名錄：" + str(company_file)
-                )
-                warning = QLabel("公司名錄缺件｜產業篩選不可用", self)
-                warning.setObjectName("companyMappingWarning")
-                warning.setAccessibleName(reason)
-                warning.setToolTip(reason)
-                self.statusBar().addPermanentWidget(warning)
-                self.company_mapping_warning_label = warning
+            self.company_mapping_warning_label = _create_company_mapping_warning(
+                self, self.recommendation_service, self.config
+            )
             if self._stock_research_ml_registry_warning is not None:
                 self.statusBar().showMessage(self._stock_research_ml_registry_warning)
             if self.daily_market_snapshot_cohort_id is not None:
-                # Keep the reader field aligned with the explicitly configured
-                # source while leaving snapshot loading as a user action.
                 self.recommendation_view.daily_market_research_view.cohort_id_input.setText(
                     self.daily_market_snapshot_cohort_id
                 )

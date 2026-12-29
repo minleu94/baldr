@@ -1938,6 +1938,7 @@ class BacktestResultPanel(QWidget):
             evidence_history_source_path=str(getattr(config, "db_file", "")),
             scheduled_status_service=ScheduledEvidenceStatusService(config),
             evidence_db_path=str(getattr(config, "db_file", "")),
+            defer_hidden_panels=True,
         )
         self._register_result_tab("evidence", self.evidence_review_widget, "證據覆盤")
         self.set_research_mode(self._research_mode_id)

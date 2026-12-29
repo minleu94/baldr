@@ -53,6 +53,7 @@ from ui_qt.views.watchlist.page_header import build_watchlist_header
 from ui_qt.views.watchlist.review_distribution import build_review_distribution
 from ui_qt.views.watchlist.bookmark_controls import build_bookmark_controls
 from ui_qt.views.watchlist.add_stock_dialog import build_add_stock_dialog
+from ui_qt.views.watchlist.source_choice import format_saved_source_labels, validate_selected_source
 from ui_qt.views.watchlist.preview_card import build_selected_stock_preview_card
 from ui_qt.models.pandas_table_model import PandasTableModel
 from ui_qt.views.watchlist_shutdown import finish_watchlist_shutdown
@@ -4123,25 +4124,7 @@ class WatchlistView(QWidget):
                 level="warning",
             )
             return
-        labels = []
-        for item in options:
-            membership = item.get("membership_status")
-            pinned_dates = (
-                f"決策日 {item.get('decision_date') or '未提供'}｜"
-                f"資料日 {item.get('data_date') or '未提供'}"
-            )
-            if membership == "not_in_result":
-                detail = (
-                    f"同股明列未入選：{item.get('screening_reason') or '未提供原因'}｜"
-                    f"{pinned_dates}"
-                )
-            elif membership == "saved":
-                detail = f"此股已入選｜{pinned_dates}"
-            else:
-                detail = "來源待驗證"
-            labels.append(
-                f"{item['result_id']}｜{item.get('result_name') or '未命名結果'}｜{detail}"
-            )
+        labels = format_saved_source_labels(options)
         selected_label, accepted = QInputDialog.getItem(
             self,
             "選擇同股保存來源",
@@ -4163,65 +4146,13 @@ class WatchlistView(QWidget):
         except Exception as error:
             self._set_status_label(f"無法驗證來源內容；未寫入來源：{error}", level="error")
             return
-        analysis_date = str(
-            getattr(analysis, "decision_date", "")
-            or getattr(analysis, "analysis_date", "")
-        ).strip()
-        try:
-            parsed_date = date.fromisoformat(analysis_date)
-        except ValueError:
-            parsed_date = None
-        status = str(getattr(analysis, "status", "") or "")
-        current_identity = (
-            status,
-            analysis_date,
-            str(getattr(analysis, "data_date", "") or "").strip(),
-            str(getattr(analysis, "source_id", "") or "").strip(),
-            str(getattr(analysis, "source_snapshot_id", "") or "").strip(),
-            str(getattr(analysis, "source_snapshot_hash", "") or "").strip(),
-        )
-        selected_identity = tuple(
-            str(source.get(field_name, "") or "").strip()
-            for field_name in (
-                "membership_status",
-                "decision_date",
-                "data_date",
-                "source_id",
-                "source_snapshot_id",
-                "source_snapshot_hash",
-            )
-        )
-        exact_membership = status == "saved" or (
-            status == "not_in_result"
-            and bool(str(getattr(analysis, "reasons", "") or "").strip())
-        )
-        if (
-            str(getattr(analysis, "stock_code", "") or "").strip() != code
-            or str(getattr(analysis, "result_id", "") or "").strip() != result_id
-            or current_identity != selected_identity
-            or not exact_membership
-            or parsed_date is None
-            or parsed_date.isoformat() != analysis_date
-            or parsed_date > cutoff
-        ):
+        identity, status = validate_selected_source(code, result_id, source, analysis, cutoff)
+        if identity is None:
             self._set_status_label(
                 "來源與目前股票、決策日或保存內容不一致；未寫入來源，請重新載入清單。",
                 level="warning",
             )
             return
-        source_snapshot_id = str(getattr(analysis, "source_snapshot_id", "") or "").strip()
-        source_snapshot_hash = str(getattr(analysis, "source_snapshot_hash", "") or "").strip()
-        if source_snapshot_id == result_id:
-            source_snapshot_id = ""
-        if source_snapshot_hash == result_id:
-            source_snapshot_hash = ""
-        identity = DecisionIdentity(
-            result_id=result_id,
-            stock_code=code,
-            source_snapshot_id=source_snapshot_id,
-            source_snapshot_hash=source_snapshot_hash,
-            decision_date=analysis_date,
-        )
         source_value = row.get("source_id", "")
         expected_source_id = source_value.strip() if isinstance(source_value, str) else ""
         binder = getattr(self.watchlist_service, "bind_stock_decision_identity", None)

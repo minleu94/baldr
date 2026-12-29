@@ -116,6 +116,7 @@ from ui_qt.views.advice_contract_backtest_context import AdviceContractBacktestN
 from ui_qt.views.workbench.daily_trace import _format_daily_trace, _format_daily_advanced_trace
 from ui_qt.views.workbench.home_data import _parse_daily_candidate_meta, _extract_comparable_industries
 from ui_qt.views.workbench.today_action_header import build_today_action_header
+from ui_qt.views.workbench.today_actions import render_today_actions
 from ui_qt.views.workbench.market_breadth_widgets import build_market_breadth_widgets
 from ui_qt.theme import MIDNIGHT_ANALYST
 from ui_qt.status_vocabulary import status_label
@@ -3330,202 +3331,15 @@ class UnifiedDecisionWorkbenchView(QWidget):
         self._today_action_targets[key] = target
 
     def _render_today_action_center(self, dashboard: WorkbenchDashboardDTO | None) -> None:
-        if dashboard is None:
-            self.today_action_hint_label.setText(
-                "正在等待工作台狀態；重新整理只會讀取既有資料，不會執行任何寫入。"
-            )
-            self.primary_action_button.setText("重新整理目前狀態")
-            self.primary_action_button.setEnabled(self._today_action_available("refresh"))
-            self.primary_action_button.show()
-            self.refresh_button.hide()
-            self._primary_action_target = "refresh"
-            for key, status, body, button_text, target in (
-                (
-                    "data", "等待狀態", "尚未取得資料狀態；檢查資料日期與品質。",
-                    "查看數據更新", "update",
-                ),
-                (
-                    "market", "等待狀態", "尚未取得市場判讀與今日待判讀數。",
-                    "開啟市場總覽", "daily_decision",
-                ),
-                (
-                    "advice", "等待狀態", "尚未取得 Advice；不把缺資料解讀為沒有風險。",
-                    "前往綜合選股", "recommendation",
-                ),
-                (
-                    "portfolio", "等待狀態", "尚未取得持倉覆盤項目；不假定沒有持倉風險。",
-                    "開啟持倉管理", "portfolio_review",
-                ),
-            ):
-                self._set_today_action_card(
-                    key,
-                    status=status,
-                    body=body,
-                    tone="neutral",
-                    button_text=button_text,
-                    target=target,
-                )
-            return
+        def set_primary_target(target: str) -> None:
+            self._primary_action_target = target
 
-        source_status = str(dashboard.market_context.get("source_status", "missing")).strip().lower()
-        source_unavailable = source_status in {"", "missing", "blocked", "outage", "error"}
-        if source_unavailable:
-            self._set_today_action_card(
-                "data",
-                status="資料待確認",
-                body="市場資料狀態尚未就緒；先確認更新與資料品質，再進行研究。",
-                tone="warning",
-                button_text="查看數據更新",
-                target="update",
-            )
-        else:
-            self._set_today_action_card(
-                "data",
-                status="資料可檢視",
-                body=f"市場資料來源目前標示為 {display_workbench_value(source_status)}；仍請留意警告與日期。",
-                tone="ready",
-                button_text="查看數據更新",
-                target="update",
-            )
-
-        review_count = len(dashboard.review_items)
-        if review_count:
-            self._set_today_action_card(
-                "market",
-                status=f"待判讀 {review_count} 項",
-                body="先看市場總覽與既有風險訊號，再決定是否繼續研究候選。",
-                tone="warning",
-                button_text="開啟市場總覽",
-                target="daily_decision",
-            )
-        else:
-            self._set_today_action_card(
-                "market",
-                status="目前無待判讀",
-                body="目前沒有明確人工項目；仍請查看背景機器提示、來源狀態與每日檢查清單。",
-                tone="info",
-                button_text="開啟市場總覽",
-                target="daily_decision",
-            )
-
-        advice = dashboard.advice_dashboard
-        advice_rows = tuple(getattr(advice, "recommendations", ())) if advice is not None else ()
-        portfolio_rows = tuple(getattr(advice, "portfolio_rows", ())) if advice is not None else ()
-        daily = dashboard.daily_evidence
-        daily_candidate_count = daily.candidate_count if daily is not None else 0
-        if advice is None:
-            if daily_candidate_count:
-                candidate_target = (
-                    "stock_research"
-                    if self.navigate_to_stock_research_callback is not None
-                    else "watchlist"
-                )
-                self._set_today_action_card(
-                    "advice",
-                    status=f"已有 {daily_candidate_count} 檔研究候選",
-                    body=(
-                        "既有 scheduled snapshot 已提供研究候選，但尚未注入 AdviceDashboardDTO；"
-                        "候選不是 current model、不是交易指令，請開啟個股研究報告。"
-                    ),
-                    tone=(
-                        "machine_degraded"
-                        if daily.candidate_status == "candidate_degraded"
-                        else "machine_candidate"
-                    ),
-                    button_text=(
-                        "開啟候選研究"
-                        if candidate_target == "stock_research"
-                        else "查看既有觀察清單"
-                    ),
-                    target=candidate_target,
-                )
-            else:
-                self._set_today_action_card(
-                    "advice",
-                    status="尚未載入 Advice",
-                    body="尚未有 Advice DTO；可到綜合選股建立並保存研究結果，不能以空白當成結論。",
-                    tone="warning",
-                    button_text="前往綜合選股",
-                    target="recommendation",
-                )
-        elif not advice_rows and not portfolio_rows:
-            self._set_today_action_card(
-                "advice",
-                status="目前無合格建議",
-                body="這是正常的安全結果；請閱讀品質、限制與 Why Not，而非手動補值。",
-                tone="info",
-                button_text="檢視綜合選股",
-                target="recommendation",
-            )
-        else:
-            self._set_today_action_card(
-                "advice",
-                status=f"已載入 {len(advice_rows)} 筆結果",
-                body="只讀呈現既有 Advice 與研究候選；請在原工作區檢閱完整理由與限制。",
-                tone="ready",
-                button_text="檢視綜合選股",
-                target="recommendation",
-            )
-
-        action_count = _human_action_count(dashboard)
-        machine_action_count = _machine_action_count(dashboard)
-        if action_count:
-            self._set_today_action_card(
-                "portfolio",
-                status=f"待覆盤 {action_count} 項",
-                body=(
-                    "已有持倉或風險相關的人工事項時，優先前往持倉管理檢查。"
-                    f"另有機器證據狀態 {machine_action_count} 項，不需人工簽核。"
-                ),
-                tone="warning",
-                button_text="開啟持倉管理",
-                target="portfolio_review",
-            )
-        else:
-            self._set_today_action_card(
-                "portfolio",
-                status=(
-                    f"目前無人工待覆盤；機器狀態 {machine_action_count} 項"
-                    if machine_action_count
-                    else "目前無待覆盤項目"
-                ),
-                body=(
-                    "目前沒有明確 human_review 項目；機器來源缺件或自然等待不會被標成人工。"
-                    if machine_action_count
-                    else "沒有 Action Item 不代表持倉風險為零；可在持倉管理進行人工確認。"
-                ),
-                tone="warning" if machine_action_count else "info",
-                button_text="開啟持倉管理",
-                target="portfolio_review",
-            )
-
-        if self._dashboard_stale:
-            primary_label, primary_target = "重新整理目前狀態", "refresh"
-        elif source_unavailable:
-            primary_label, primary_target = "先確認資料狀態", "update"
-        elif action_count:
-            primary_label, primary_target = "先檢查持倉事項", "portfolio_review"
-        elif advice is None and daily_candidate_count:
-            primary_target = (
-                "stock_research"
-                if self.navigate_to_stock_research_callback is not None
-                else "watchlist"
-            )
-            primary_label = "開啟今天的候選研究"
-        elif review_count:
-            primary_label, primary_target = f"查看 {review_count} 項今日待判讀", "daily_decision"
-        elif advice is None:
-            primary_label, primary_target = "建立今天的研究候選", "recommendation"
-        else:
-            primary_label, primary_target = "前往市場總覽", "daily_decision"
-        self.today_action_hint_label.setText(
-            f"建議下一步：{primary_label}。此入口只導覽，不會自動更新資料、執行策略或交易。"
+        render_today_actions(
+            dashboard, self._dashboard_stale,
+            self.navigate_to_stock_research_callback is not None,
+            self.today_action_hint_label, self.primary_action_button, self.refresh_button,
+            self._today_action_available, self._set_today_action_card, set_primary_target,
         )
-        self.primary_action_button.setText(primary_label)
-        self.primary_action_button.setEnabled(self._today_action_available(primary_target))
-        self.primary_action_button.show()
-        self.refresh_button.show()
-        self._primary_action_target = primary_target
 
     def _today_action_available(self, target: str) -> bool:
         if target == "market_explore":

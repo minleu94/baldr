@@ -4933,16 +4933,27 @@ class WatchlistView(QWidget):
             for worker in tuple(self._universe_load_workers):
                 if worker.isRunning():
                     worker.cancel(cooperative=True, wait=False)
-            if hasattr(self, "watchlist_visual_strip") and hasattr(self.watchlist_visual_strip, "begin_shutdown"):
-                self.watchlist_visual_strip.begin_shutdown()
             preview = getattr(self, "current_stock_preview", None)
             if preview is not None:
                 preview.begin_shutdown()
+        strip_finished = True
+        if hasattr(self, "watchlist_visual_strip") and hasattr(self.watchlist_visual_strip, "begin_shutdown"):
+            strip_result = self.watchlist_visual_strip.begin_shutdown()
+            strip_finished = True if strip_result is None else bool(strip_result)
+        watchlist_finished = not any(w.isRunning() for w in tuple(self._watchlist_load_workers))
+        universe_finished = not any(w.isRunning() for w in tuple(self._universe_load_workers))
         technical_finished = self.technical_bookmark_controls.begin_shutdown()
         price_finished = self.price_bookmark_controls.begin_shutdown()
         controls = self.personal_h20_bookmark_controls
         h20_finished = controls.begin_shutdown() if controls is not None else True
-        return technical_finished and h20_finished and price_finished
+        return (
+            technical_finished
+            and h20_finished
+            and price_finished
+            and strip_finished
+            and watchlist_finished
+            and universe_finished
+        )
 
     def _open_stock_analysis(self, _checked=False):
         """以畫面排序後的選取列傳送股票代號與來源脈絡。"""

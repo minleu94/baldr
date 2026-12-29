@@ -30,6 +30,7 @@ from app_module.personal_watchlist_service import (
 from data_module import watchlist_repository as watchlist_repository_module
 from data_module.config import TWStockConfig
 from data_module.watchlist_repository import WatchlistRepository
+from tests.f12_ui_wait import wait_until as _wait_until
 
 
 MAIN_INITIALIZATION_DEADLINE_SECONDS = 600.0
@@ -2072,16 +2073,6 @@ def test_test_profile_personal_watchlist_source_matches_resolved_output_root(
         match="personal_watchlist_source_unavailable",
     ):
         rejected_service.get_stock_codes()
-
-
-def _wait_until(app: Any, predicate: Any, *, timeout: float, label: str) -> None:
-    deadline = time.monotonic() + timeout
-    while time.monotonic() < deadline:
-        app.processEvents()
-        if predicate():
-            return
-        time.sleep(0.01)
-    raise AssertionError(f"timed out waiting for {label}")
 
 
 def _append_stage(path: Path, stage: str, **details: object) -> None:
@@ -4199,6 +4190,10 @@ def test_normal_main_save_close_and_fresh_process_exact_revenue_journey(
     app.processEvents()
     assert window.workspace_stack.currentWidget() is window.workspace_widgets["watchlist"]
     assert watchlist.isVisible()
+    assert watchlist.page_details_toggle_btn.isVisible()
+    QTest.mouseClick(watchlist.page_details_toggle_btn, Qt.MouseButton.LeftButton)
+    app.processEvents()
+    assert watchlist.page_details_drawer.isVisible()
     assert watchlist.upgrade_storage_btn.isVisible()
     assert watchlist.upgrade_storage_btn.isEnabled()
 

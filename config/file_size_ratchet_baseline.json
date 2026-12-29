@@ -89,8 +89,8 @@
       "note": "本輪切分後鎖定 4,954 行；驗證及日曆測試環境差異見任務收據。"
     },
     "tests/test_ui_qt_revenue_main_journey.py": {
-      "max_lines": 4947,
-      "note": "本輪拆出 F12 descriptor probe 並鎖定；完整旅程既存缺口見任務收據。"
+      "max_lines": 4942,
+      "note": "F12 UI wait 共用後鎖定 4,942 行；完整隔離旅程已驗證。"
     },
     "data_module/portfolio_ml_direct_numeric_store.py": {
       "max_lines": 4975,

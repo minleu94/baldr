@@ -46,17 +46,9 @@ from ui_qt.views.theme_member_navigation import ThemeMemberNavigation
 
 def _configure_console_streams() -> None:
     """讓 Windows 非 UTF-8 console 不會因為啟動訊息而中止 App。"""
+    from ui_qt.main_window_startup import configure_console_streams
 
-    for stream in (sys.stdout, sys.stderr):
-        reconfigure = getattr(stream, "reconfigure", None)
-        if not callable(reconfigure):
-            continue
-        try:
-            reconfigure(encoding="utf-8", errors="backslashreplace")
-        except (OSError, ValueError):
-            # Console／test capture stream 可能不允許重新設定；啟動流程
-            # 仍應繼續，真正的 exception 會由 crash diagnostics 記錄。
-            continue
+    configure_console_streams()
 
 
 def _default_theme_catalog_root(output_root: Path) -> Path:
@@ -238,15 +230,9 @@ from PySide6.QtCore import QTimer
 
 
 def apply_app_theme(app: QApplication) -> None:
-    app.setStyle("Fusion")
-    loaded_families = register_qt_chinese_fonts()
-    preferred_family = preferred_qt_chinese_font_family(loaded_families)
-    if preferred_family:
-        font = QFont(preferred_family, app.font().pointSize())
-        app.setFont(font)
-    from ui_qt.theme.qss import build_dark_palette
-    app.setPalette(build_dark_palette())
-    app.setStyleSheet(build_global_stylesheet())
+    from ui_qt.main_window_startup import apply_app_theme as _apply_app_theme
+
+    _apply_app_theme(app)
 
 
 def _drain_qt_deferred_deletes(
@@ -880,42 +866,20 @@ class MainWindow(QMainWindow):
         self.application_settings = dataclass_replace(application_settings or resolve_application_settings())
         explicit_build_identity = build_identity is not None
         self.build_identity = build_identity or detect_build_identity(repository_root=project_root)
-        identity_display_text = self.build_identity.display_text
-        if (
-            self.build_identity.channel in {"development", "release"}
-            and self.build_identity.source_commit != "unknown"
-        ):
-            if explicit_build_identity:
-                readable_version = self.build_identity.version.partition("+")[0]
-            else:
-                from ui_qt.utils.date_format import taipei_today_str
-                readable_version = taipei_today_str()
-            channel_label = (
-                "開發版"
-                if self.build_identity.channel == "development"
-                else "發布版"
-            )
-            identity_display_text = f"{readable_version}｜{channel_label}"
-        elif (
-            self.build_identity.channel == "unverified"
-            or self.build_identity.source_commit == "unknown"
-        ):
-            identity_display_text = "未核實版本｜請檢查程式來源"
+        from ui_qt.main_window_startup import (
+            format_build_identity_display,
+            format_build_identity_tooltip,
+        )
+
+        identity_display_text = format_build_identity_display(
+            self.build_identity,
+            explicit_build_identity=explicit_build_identity,
+        )
         self.setWindowTitle(f"baldr · {identity_display_text}")
         self.build_identity_label = QLabel(identity_display_text)
         self.build_identity_label.setObjectName("baldrBuildIdentity")
         self.build_identity_label.setToolTip(
-            f"版本：{self.build_identity.version}\n"
-            f"通道：{self.build_identity.channel}\n"
-            f"來源 commit：{self.build_identity.source_commit}\n"
-            f"含未提交變更：{'是' if self.build_identity.dirty else '否'}\n"
-            f"依賴鎖 SHA-256：{self.build_identity.dependency_lock_sha256 or '未知'}\n"
-            f"設定：{self.application_settings.config_path}\n"
-            f"行情：{self.application_settings.environment['DATA_ROOT']}\n"
-            f"輸出：{self.application_settings.environment['OUTPUT_ROOT']}\n"
-            f"執行狀態：{self.application_settings.runtime_state_root}\n"
-            f"研究紀錄：{self.application_settings.ml_registry_repository_root}\n"
-            f"程式資源：{self.application_settings.resource_root}"
+            format_build_identity_tooltip(self.build_identity, self.application_settings)
         )
         self.statusBar().addPermanentWidget(self.build_identity_label)
         primary_screen = QApplication.primaryScreen()
@@ -2484,154 +2448,44 @@ def _startup_step(label: str) -> None:
 
 def _cleanup_startup(app, controller) -> None:
     """不顯示半成品視窗，沿既有合作式關閉流程等待 worker 結束。"""
-    window = controller.window
-    controller.dismiss()
-    if window is None:
-        return
-    try:
-        window.hide()
-        window.close()
-    except RuntimeError:
-        # Qt may have deleted the wrapper while dismissing the startup view.
-        # Cleanup is best effort once its native window no longer exists.
-        record_diagnostic("startup_cleanup_skipped_deleted_window")
-        return
-    try:
-        close_finalizing = getattr(window, "_shutdown_close_finalizing", True)
-    except RuntimeError:
-        record_diagnostic("startup_cleanup_skipped_deleted_window")
-        return
-    if not close_finalizing:
-        timer = QTimer()
-        timer.setInterval(50)
+    from ui_qt.main_window_startup import cleanup_startup
 
-        def quit_after_close_finalizes() -> None:
-            try:
-                finalizing = window._shutdown_close_finalizing
-            except RuntimeError:
-                finalizing = True
-            if finalizing:
-                app.quit()
-
-        timer.timeout.connect(quit_after_close_finalizes)
-        timer.start()
-        app.exec()
-        timer.stop()
-    try:
-        _drain_qt_deferred_deletes(app, (window,))
-    except RuntimeError:
-        # Startup failure is already being unwound; a late Qt deletion callback
-        # must not replace the original exception.
-        record_diagnostic("startup_cleanup_drain_stopped_invalid_object")
+    cleanup_startup(
+        app,
+        controller,
+        drain_deferred_deletes_fn=_drain_qt_deferred_deletes,
+        record_diagnostic_fn=record_diagnostic,
+    )
 
 
 def main(*, application_settings: ApplicationSettings | None = None,
          build_identity: BuildIdentity | None = None, startup_controller=None):
     """由共同 launcher 注入設定、來源身分與啟動進度。"""
-    import traceback
-    global _startup_controller, _crash_diagnostics_log_path
-    if application_settings is None:
-        from baldr_launcher import initialize_application
-        application_settings = initialize_application()
-    if build_identity is None:
-        build_identity = detect_build_identity(repository_root=application_settings.resource_root)
-    previous_startup = _startup_controller
-    _startup_controller = startup_controller
-    _crash_diagnostics_log_path = install_crash_diagnostics()
+    from ui_qt.main_window_startup import run_desktop_app
 
-    _configure_console_streams()
-    print("[Main] 開始啟動應用程序...")
-    if _crash_diagnostics_log_path is not None:
-        print(f"[Main] Crash diagnostics: {_crash_diagnostics_log_path}")
+    def _set_startup(ctrl: Any) -> None:
+        global _startup_controller
+        _startup_controller = ctrl
 
-    try:
-        print("[Main] 正在創建 QApplication...")
-        app = QApplication.instance() or QApplication(sys.argv)
-        app.setOrganizationName("TechnicalAnalysis")
-        app.setApplicationName("TechnicalAnalysis")
-        print("[Main] QApplication 創建成功")
+    def _set_crash_path(path: Path | None) -> None:
+        global _crash_diagnostics_log_path
+        _crash_diagnostics_log_path = path
 
-        # 設置應用程序 icon（必須在創建窗口之前設置）
-        icon_path = application_settings.resource_root / "ui_qt" / "app_icon.png"
-        if icon_path.exists():
-            icon_path_abs = icon_path.resolve()  # 使用絕對路徑
-            app.setWindowIcon(QIcon(str(icon_path_abs)))
-            print(f"[Main] 應用程序 icon 設置完成: {icon_path_abs}")
-        else:
-            print(f"[Main] 警告: Icon 檔案不存在: {icon_path}")
-
-        # 設置應用程序樣式（可選）
-        apply_app_theme(app)
-        print("[Main] Midnight Analyst 樣式設置完成")
-
-        # 創建主窗口
-        try:
-            print("[Main] 正在創建主窗口...")
-            window = MainWindow(application_settings=application_settings, build_identity=build_identity)
-            if application_settings.configured and os.environ.get("BALDR_CLASSIC_UI") != "1":
-                try:
-                    from ui_qt.widgets.research_digest import install
-                    install(window)
-                except Exception:
-                    import logging
-                    logging.getLogger(__name__).exception("Current market data unavailable")
-            if not application_settings.configured:
-                from PySide6.QtCore import QTimer
-                def show_first_setup() -> None:
-                    box = QMessageBox(window)
-                    box.setWindowTitle("baldr 首次資料設定")
-                    box.setText(
-                        f"目前使用空資料根：{application_settings.environment['DATA_ROOT']}\n"
-                        f"請在 {application_settings.config_path} 明示 DATA_ROOT 與 OUTPUT_ROOT 後重開。\n"
-                        "私人資料與模型請沿原設定成對選定；未設定不會自動啟用。"
-                    )
-                    box.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
-                    box.show()
-                QTimer.singleShot(250, show_first_setup)
-            print("[Main] 主窗口創建成功")
-
-            print("[Main] 正在顯示主窗口...")
-            if _startup_controller is not None:
-                _startup_controller.ready(window)
-            else:
-                window.show()
-            print("[Main] 主窗口顯示成功")
-
-            print("[Main] 應用程序準備就緒，進入事件循環...")
-        except Exception as e:
-            from ui_qt.startup_view import StartupCancelled
-            if _startup_controller is not None:
-                _cleanup_startup(app, _startup_controller)
-            if isinstance(e, StartupCancelled):
-                return 0
-            record_exception("main_window_initialization", e)
-            print(f"[Main] 錯誤：創建主窗口失敗")
-            print(f"[Main] 錯誤類型: {type(e).__name__}")
-            print(f"[Main] 錯誤訊息: {str(e)}")
-            print(f"[Main] 詳細堆疊追蹤:\n{traceback.format_exc()}")
-            return 1
-
-        # 運行應用程序
-        record_diagnostic("qapplication_exec_started")
-        print("[Main] 開始運行應用程序事件循環...")
-        exit_code = app.exec()
-        record_diagnostic("qapplication_exec_returned", exit_code=exit_code)
-        print(f"[Main] 應用程序退出，退出碼: {exit_code}")
-        # closeEvent 只會隱藏／接受主視窗；若把 QObject 留到 Python
-        # interpreter shutdown，PySide6／Qt6 可能在 native teardown 卡住。
-        _drain_qt_deferred_deletes(app, (window,))
-        return int(exit_code)
-    except Exception as e:
-        record_exception("application_startup", e)
-        if _startup_controller is not None:
-            _cleanup_startup(app, _startup_controller)
-        print(f"[Main] 錯誤：應用程序啟動失敗")
-        print(f"[Main] 錯誤類型: {type(e).__name__}")
-        print(f"[Main] 錯誤訊息: {str(e)}")
-        print(f"[Main] 詳細堆疊追蹤:\n{traceback.format_exc()}")
-        return 1
-    finally:
-        _startup_controller = previous_startup
+    return run_desktop_app(
+        application_settings=application_settings,
+        build_identity=build_identity,
+        startup_controller=startup_controller,
+        window_factory=MainWindow,
+        set_startup_controller=_set_startup,
+        get_startup_controller=lambda: _startup_controller,
+        set_crash_log_path=_set_crash_path,
+        install_crash_diagnostics_fn=install_crash_diagnostics,
+        record_diagnostic_fn=record_diagnostic,
+        record_exception_fn=record_exception,
+        drain_deferred_deletes_fn=_drain_qt_deferred_deletes,
+        apply_theme_fn=apply_app_theme,
+        configure_streams_fn=_configure_console_streams,
+    )
 
 
 if __name__ == "__main__":

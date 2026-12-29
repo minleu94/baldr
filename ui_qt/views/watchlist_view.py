@@ -59,6 +59,8 @@ from ui_qt.views.watchlist.group_sidebar import build_group_sidebar
 from ui_qt.views.watchlist.saved_universe_panel import build_saved_universe_panel
 from ui_qt.views.watchlist.candidate_controls import build_candidate_controls
 from ui_qt.views.watchlist.research_summary import build_research_summary
+from ui_qt.views.watchlist.candidate_table import build_candidate_table
+from ui_qt.views.watchlist.next_actions import build_next_actions
 from ui_qt.views.watchlist.preview_card import build_selected_stock_preview_card
 from ui_qt.models.pandas_table_model import PandasTableModel
 from ui_qt.views.watchlist_shutdown import finish_watchlist_shutdown
@@ -386,28 +388,7 @@ class WatchlistView(QWidget):
         candidate_layout.addWidget(self.watchlist_visual_strip)
 
         # 表格是候選池的主內容，讓它取得左側大部分可用高度。
-        self.stocks_table = QTableView()
-        apply_financial_table_style(self.stocks_table)
-        self.stocks_table.setSelectionBehavior(QTableView.SelectRows)
-        self.stocks_table.setSelectionMode(QAbstractItemView.ExtendedSelection)
-        self.stocks_table.setSortingEnabled(True)
-        self.stocks_table.setMinimumHeight(90)
-        self.stocks_table.horizontalHeader().setStretchLastSection(True)
-        self.stocks_table.setEditTriggers(QAbstractItemView.NoEditTriggers)
-        self.stocks_table.setFocusPolicy(Qt.StrongFocus)
-        self.stocks_table.setTabKeyNavigation(True)
-        self.stocks_table.setAlternatingRowColors(True)
-        self.stocks_table.setAccessibleName("觀察候選池股票表")
-        self.stocks_table.setAccessibleDescription(
-            "唯讀候選池；可用方向鍵選列，選取後查看研究／等待狀態與來源詳情。"
-        )
-        self.stocks_table.verticalHeader().setDefaultSectionSize(28)
-        self.stocks_table.verticalHeader().setMinimumSectionSize(28)
-        ensure_visible_rows(self.stocks_table, 5)
-
-        # 右鍵選單
-        self.stocks_table.setContextMenuPolicy(Qt.CustomContextMenu)
-        self.stocks_table.customContextMenuRequested.connect(self._show_context_menu)
+        self.stocks_table = build_candidate_table(self._show_context_menu)
 
         review_distribution = build_review_distribution(
             lambda state: self._set_candidate_review_filter(state)
@@ -422,20 +403,6 @@ class WatchlistView(QWidget):
         self.review_filter_buttons = review_distribution.review_filter_buttons
         review_distribution_group = self.review_distribution_group
 
-        self.stocks_table.setMinimumHeight(210)
-        self.stocks_table.setStyleSheet(
-            f"QTableView {{ background: {MIDNIGHT_ANALYST.surface_1}; "
-            f"alternate-background-color: {MIDNIGHT_ANALYST.surface_2}; "
-            f"color: {MIDNIGHT_ANALYST.text_primary}; "
-            f"border: 1px solid {MIDNIGHT_ANALYST.border}; border-radius: 6px; "
-            f"gridline-color: {MIDNIGHT_ANALYST.border_subtle}; "
-            f"selection-background-color: rgba(56, 189, 248, 0.22); "
-            f"selection-color: {MIDNIGHT_ANALYST.text_primary}; }} "
-            f"QHeaderView::section {{ background: {MIDNIGHT_ANALYST.surface_2}; "
-            f"color: {MIDNIGHT_ANALYST.text_secondary}; font-weight: 600; "
-            f"border: none; border-bottom: 1px solid {MIDNIGHT_ANALYST.border}; "
-            f"padding: 5px 8px; }}"
-        )
         candidate_layout.addWidget(self.stocks_table, stretch=1)
         candidate_layout.addWidget(review_distribution_group)
         self.stocks_table.doubleClicked.connect(self._open_stock_analysis)
@@ -456,61 +423,19 @@ class WatchlistView(QWidget):
         self.stock_research_btn = research_summary.stock_research_btn
 
         # 主要下一步與保存動作集中在候選池底部，並與資料區保持明確界線。
-        next_actions_group = QGroupBox("下一步")
-        next_actions_group.setObjectName("watchlistNextActions")
-        next_actions_group.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
-        self.next_actions_group = next_actions_group
-        next_actions_layout = QVBoxLayout(next_actions_group)
-        next_actions_layout.setSpacing(4)
-        next_actions_layout.setContentsMargins(8, 8, 8, 8)
-        research_actions_layout = QHBoxLayout()
-        self.research_actions_layout = research_actions_layout
-        research_actions_layout.setSpacing(8)
-        research_actions_layout.addWidget(self.stock_analysis_btn)
-        research_actions_layout.addWidget(self.latest_research_btn)
-        research_actions_layout.addWidget(self.choose_source_btn)
-        research_actions_layout.addWidget(self.restore_research_bookmark_btn)
-        research_actions_layout.addStretch()
-        batch_actions_layout = QHBoxLayout()
-        self.batch_actions_layout = batch_actions_layout
-        batch_actions_layout.setSpacing(8)
-
-        self.send_to_research_lab_btn = QPushButton("整份觀察清單送批次回測")
-        self.send_to_research_lab_btn.setProperty("variant", "secondary")
-        self.send_to_research_lab_btn.setEnabled(False)
-        self.send_to_research_lab_btn.setToolTip("候選池目前沒有股票，加入股票後即可送 Research Lab 批次回測。")
-        self.send_to_research_lab_btn.clicked.connect(self._send_to_research_lab)
-        batch_actions_layout.addWidget(self.send_to_research_lab_btn)
-
-        self.save_to_universe_btn = QPushButton("整份觀察清單保存為選股清單")
-        self.save_to_universe_btn.setProperty("variant", "secondary")
-        self.save_to_universe_btn.setToolTip("保存整份觀察清單的股票代碼，包括其他分頁及篩選隱藏的列；不保存研究來源。")
-        self.save_to_universe_btn.clicked.connect(self._save_watchlist_to_universe)
-        batch_actions_layout.addWidget(self.save_to_universe_btn)
-        batch_actions_layout.addStretch()
-        self.batch_scope_label = QLabel("處理範圍：尚未載入觀察清單。")
-        self.batch_scope_label.setObjectName("watchlistBatchScopeLabel")
-        self.batch_scope_label.setProperty("role", "muted")
-        self.batch_scope_label.setWordWrap(True)
-        secondary_actions_layout = QHBoxLayout()
-        self.secondary_actions_layout = secondary_actions_layout
-        secondary_actions_layout.setSpacing(8)
-        self.toggle_advanced_research_btn = QPushButton("顯示進階研究")
-        self.toggle_advanced_research_btn.setProperty("variant", "ghost")
-        self.toggle_advanced_research_btn.setAccessibleName("顯示候選池進階研究")
-        self.toggle_advanced_research_btn.setToolTip(
-            "展開已保存分析、完整共用證據與原推薦來源選擇；不會重新評分。"
+        actions, next_actions_group, next_actions_layout, secondary_actions_layout = build_next_actions(
+            self.stock_analysis_btn, self.latest_research_btn, self.choose_source_btn,
+            self.restore_research_bookmark_btn, self._send_to_research_lab,
+            self._save_watchlist_to_universe, self._toggle_advanced_research,
         )
-        self.toggle_advanced_research_btn.setCheckable(True)
-        self.toggle_advanced_research_btn.toggled.connect(
-            self._toggle_advanced_research
-        )
-        secondary_actions_layout.addWidget(self.toggle_advanced_research_btn)
-        secondary_actions_layout.addStretch()
-        next_actions_layout.addLayout(research_actions_layout)
-        next_actions_layout.addLayout(batch_actions_layout)
-        next_actions_layout.addWidget(self.batch_scope_label)
-        next_actions_layout.addLayout(secondary_actions_layout)
+        self.batch_actions_layout = actions.batch_actions_layout
+        self.batch_scope_label = actions.batch_scope_label
+        self.next_actions_group = actions.next_actions_group
+        self.research_actions_layout = actions.research_actions_layout
+        self.save_to_universe_btn = actions.save_to_universe_btn
+        self.secondary_actions_layout = actions.secondary_actions_layout
+        self.send_to_research_lab_btn = actions.send_to_research_lab_btn
+        self.toggle_advanced_research_btn = actions.toggle_advanced_research_btn
 
         bookmark_controls = build_bookmark_controls(
             self.watchlist_service, next_actions_layout, secondary_actions_layout,

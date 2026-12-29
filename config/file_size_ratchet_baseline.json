@@ -52,6 +52,10 @@
       "max_lines": 3768,
       "note": "待後續排程拆分"
     },
+    "app_module/update_service.py": {
+      "max_lines": 4993,
+      "note": "本輪切分後鎖定 4,993 行；狀態讀取、寫入保護與效能驗證見任務收據。"
+    },
     "data_module/formal_daily_input_producer.py": {
       "max_lines": 4963,
       "note": "Phase 5 已按原件／PIT／Paper 責任拆分（7,273 -> 4,963），鎖定上限"

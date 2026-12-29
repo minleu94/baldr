@@ -29,8 +29,8 @@
       "note": "本輪切分後鎖定 4,990 行（原棘輪上限 6,885 行）；行為與效能驗證見任務收據。"
     },
     "ui_qt/views/watchlist_view.py": {
-      "max_lines": 6005,
-      "note": "待後續排程拆分"
+      "max_lines": 4987,
+      "note": "本輪切分後鎖定 4,987 行；行為與效能驗證見任務收據。"
     },
     "ui_qt/views/stock_research_report_view.py": {
       "max_lines": 4942,

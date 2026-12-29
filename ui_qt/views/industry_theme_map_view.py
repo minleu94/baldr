@@ -67,6 +67,7 @@ from ui_qt.theme import MIDNIGHT_ANALYST
 from ui_qt.widgets.industry_rotation_chart import IndustryRotationChartWidget
 from ui_qt.widgets.page_header import PageHeader
 from ui_qt.widgets.table_delegates import NumericTableDelegate
+from ui_qt.views.industry_theme.heatmap_order import heatmap_metric_value, order_heatmap_rows
 from ui_qt.views.industry_theme import catalog_panel as _theme_catalog
 from ui_qt.views.industry_theme import cards_and_metrics as _theme_cards
 from ui_qt.views.industry_theme import exploration_visuals as _theme_vis
@@ -3928,44 +3929,9 @@ class IndustryThemeMapView(QWidget):
         ]
         metric = self._heatmap_metric
 
-        def _metric_value(r) -> tuple[bool, Decimal | None]:
-            cov = r.coverage
-            if cov.members <= 0:
-                return False, None
-            if metric == "turnover":
-                val = r.turnover_twd if cov.turnover == cov.members else None
-                return (val is not None and val.is_finite()), val
-            if metric == "institutional":
-                raw = getattr(r, "institutional_net_shares", None)
-                val = Decimal(raw) if (cov.institutional_shares == cov.members and raw is not None) else None
-                return (val is not None and val.is_finite()), val
-            val = r.mean_return_pct if cov.returns == cov.members else None
-            return (val is not None and val.is_finite()), val
-
-        def _sort_key(r) -> tuple[int, Decimal, str, str]:
-            full, val = _metric_value(r)
-            if full and val is not None:
-                return (0, -val, r.chain_name, r.theme_name)
-            return (1, Decimal(0), r.chain_name, r.theme_name)
-
-        rows.sort(key=_sort_key)
-        complete = sum(_sort_key(row)[0] == 0 for row in rows)
-        # 每頁先排列較高的九項，再排列較低的九項；缺值留在最後。
-        ordered = []
-        low, high = 0, complete
-        while low < high:
-            top_end = min(low + 9, high)
-            bottom_start = max(top_end, high - 9)
-            ordered.extend(rows[low:top_end])
-            ordered.extend(rows[bottom_start:high])
-            low, high = top_end, bottom_start
-        ordered.extend(rows[complete:])
+        ordered, max_turn = order_heatmap_rows(rows, metric)
         pager_prefix = "每頁高值在前、低值在後"
 
-        max_turn = max(
-            (r.turnover_twd for r in rows if r.coverage.members > 0 and r.coverage.turnover == r.coverage.members and r.turnover_twd is not None and r.turnover_twd.is_finite()),
-            default=Decimal(0),
-        )
         page_size = 18
         pages = max(1, (len(rows) + page_size - 1) // page_size)
         self._heatmap_page = min(max(page, 0), pages - 1)
@@ -3992,7 +3958,7 @@ class IndustryThemeMapView(QWidget):
             if cov.members <= 0 or cov.institutional_shares != cov.members:
                 inst_str = "法人未齊"
 
-            full_m, m_val = _metric_value(row)
+            full_m, m_val = heatmap_metric_value(row, metric)
             if metric == "turnover":
                 bg, border_col, _txt_col = self._heatmap_turnover_colors(m_val if full_m else None, max_turn)
                 primary_str = turn_str if full_m else "覆蓋不足"

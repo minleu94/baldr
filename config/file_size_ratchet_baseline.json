@@ -9,8 +9,8 @@
       "note": "已完成 formatter、首頁摘要與 Advice panels 拆分（10,460 -> 6,062），鎖定上限防止回漲"
     },
     "ui_qt/views/portfolio_view.py": {
-      "max_lines": 7869,
-      "note": "已完成 Dialog、視覺元件、持倉面板與 Paper 面板拆分（10,782 -> 7,869），保留 Gate 4 契約並鎖定上限"
+      "max_lines": 4960,
+      "note": "已完成第三輪拆分（7,869 -> 4,960），保留 Gate 4 契約並鎖定上限"
     },
     "ui_qt/views/recommendation_view.py": {
       "max_lines": 5237,

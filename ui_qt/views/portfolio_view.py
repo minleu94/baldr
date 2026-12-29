@@ -230,6 +230,8 @@ from ui_qt.views.portfolio import position_health_panel as _position_health_pane
 
 from ui_qt.views.portfolio import trade_history_panel as _trade_history_panel
 
+from ui_qt.views.portfolio import workspace_shell as _workspace_shell
+
 class PortfolioView(QWidget):
     """持倉管理與交易日誌主 UI 視圖"""
 
@@ -1660,305 +1662,25 @@ class PortfolioView(QWidget):
         self._apply_portfolio_advanced_visibility()
 
     def _mount_v2_workspace(self) -> None:
-        """重用原 view 與資料服務，將日常持倉、交易與 Paper 健康放進同一層頁籤。"""
-        if self._v2_workspace_mounted:
-            return
-        self._v2_workspace_mounted = True
-        tabs = self.portfolio_detail_tabs
-        with QSignalBlocker(tabs):
-            holdings = QWidget()
-            layout = QVBoxLayout(holdings)
-            page_layout = self._portfolio_page_layout
-            page_layout.removeItem(self.portfolio_dashboard_layout)
-            self.portfolio_dashboard_layout.setParent(None)
-            summary_strip = QFrame()
-            self._holding_summary_strip = summary_strip
-            summary_strip.setObjectName("portfolioKpiStrip")
-            summary_strip.setStyleSheet(
-                f"QFrame#portfolioKpiStrip {{ background: {MIDNIGHT_ANALYST.surface_2}; "
-                f"border: 1px solid {MIDNIGHT_ANALYST.border}; border-radius: 6px; }}"
-            )
-            for card in self._portfolio_metric_cards:
-                card.setMinimumHeight(46)
-                card.title_label.setWordWrap(True)
-                card.value_label.setWordWrap(True)
-                card.value_label.setStyleSheet(
-                    f"color: {MIDNIGHT_ANALYST.text_primary}; font-size: 14px; font-weight: 700;"
-                )
-                card.layout().setContentsMargins(8, 4, 8, 4)
-                card.setStyleSheet(
-                    f"QFrame#portfolioMetricCard {{ background: transparent; "
-                    f"border: 0; border-right: 1px solid {MIDNIGHT_ANALYST.border}; }}"
-                )
-            self.card_invested.title_label.setText("投入金額（毛額）")
-            self.card_pnl.title_label.setText("已實現損益（毛額）")
-            self.portfolio_dashboard_layout.setContentsMargins(4, 2, 4, 2)
-            self.portfolio_dashboard_layout.setSpacing(4)
-            summary_strip.setLayout(self.portfolio_dashboard_layout)
-            layout.addWidget(summary_strip)
-            self.active_positions_summary_label.hide()
-            # 選股只分割明細區，快篩、缺價提示與總覽圖維持全寬。
-            self._holding_overview = QWidget(holdings)
-            overview_layout = QVBoxLayout(self._holding_overview)
-            overview_layout.setContentsMargins(0, 0, 0, 0)
-            overview_layout.setSpacing(8)
-            for widget in (self._holding_search, self.positions_missing_quote_banner, self.portfolio_visual_strip):
-                hidden = widget.isHidden()
-                overview_layout.addWidget(widget)
-                widget.setVisible(not hidden)
-            layout.addWidget(self._holding_overview)
-            layout.addWidget(self.manual_account_panel)
-            layout.addWidget(self.floating_pnl_distribution_group)
-            layout.addStretch(1)
-            tabs.insertTab(0, holdings, "持倉部位")
-            self._portfolio_detail_tab_widgets["holdings"] = holdings
-
-            health = QWidget()
-            health_layout = QVBoxLayout(health)
-            health_layout.addWidget(self.paper_health_group, 1)
-            if self._saved_health_drawer is not None:
-                health_layout.addWidget(self._saved_health_drawer)
-            self._portfolio_detail_tab_widgets["paper_health"] = health
-            self._portfolio_detail_tab_widgets["audit"] = self._audit_tab_widget
-            tabs.insertTab(tabs.indexOf(self._portfolio_detail_tab_widgets["paper"]) + 1, health, "持倉健康")
-            tabs.setTabText(tabs.indexOf(self._portfolio_detail_tab_widgets["paper"]), "帳戶概覽")
-            tabs.setTabText(tabs.indexOf(self._portfolio_detail_tab_widgets["allocation"]), "配置研究")
-            tabs.tabBar().moveTab(tabs.indexOf(self._portfolio_detail_tab_widgets["stress"]), 2)
-            tabs.setUsesScrollButtons(True)
-
-        self.position_focus_label.hide()
-        self._positions_list_title.hide()
-        self.btn_stock_research.hide()
-        self.selected_stock_inspector_card.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Minimum)
-        self.selected_stock_inspector_card.installEventFilter(self)
-        self.selected_stock_inspector_card.hide()
-        self.positions_workspace_layout.setAlignment(self.manual_positions_list_panel, Qt.AlignTop)
-        self.positions_workspace_layout.setAlignment(self.selected_stock_inspector_card, Qt.AlignTop)
-        self._inspector_body_layout.setDirection(QBoxLayout.TopToBottom)
-        self._inspector_body_layout.setStretch(0, 0)
-        self._inspector_body_layout.setStretch(1, 0)
-        self.trade_filter_input.show()
-        self.trade_filter_apply_btn.show()
-        source_panel = CollapsibleSectionPanel("來源與完整數值", collapsed=True)
-        source_panel.content_layout.addWidget(self.position_detail_group)
-        self._inspector_root.addWidget(source_panel)
-        audit_layout = self._audit_tab_widget.layout()
-        assert isinstance(audit_layout, QVBoxLayout)
-        audit_layout.insertWidget(0, self._paper_evidence_panel)
-        self._mount_product_paper_summary()
-        self.position_action_layout.removeWidget(self.btn_record_trade)
-        fixed_header = QWidget()
-        header_layout = QVBoxLayout(fixed_header)
-        header_layout.setContentsMargins(12, 8, 12, 2)
-        header_layout.setSpacing(5)
-        page_layout.removeItem(self.portfolio_title_layout)
-        self._v2_header_grid = QGridLayout()
-        self._v2_header_grid.setContentsMargins(0, 0, 0, 0)
-        self._v2_header_grid.setSpacing(6)
-        header_layout.addLayout(self._v2_header_grid)
-        header_layout.addWidget(self.portfolio_v2_identity_banner)
-        outer_layout = self.layout()
-        assert isinstance(outer_layout, QVBoxLayout)
-        outer_layout.insertWidget(0, fixed_header)
-        self.btn_switch_to_allocation.hide()
-        self._paper_overview_intro.hide()
-        self.paper_status_cards.hide()
-        self.paper_overview_metrics.show()
-        self.paper_tools_panel.set_collapsed(True)
-        self._paper_overview_layout.addStretch()
-        snapshot_model = self.paper_snapshot_table.model()
-        self._sync_product_paper_snapshot_layout(snapshot_model is not None and snapshot_model.rowCount() > 0)
-        self._render_position_health()
-        self.portfolio_account_selector.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon)
-        self.portfolio_account_selector.setMinimumContentsLength(8)
-        self.portfolio_account_selector.setItemText(self.portfolio_account_selector.findData("manual"), "手動登錄帳")
-        self.portfolio_account_selector.setItemText(self.portfolio_account_selector.findData("user_declared"), "聲明持倉研究")
-        selector_view = self.portfolio_account_selector.view()
-        if isinstance(selector_view, QListView):
-            selector_view.setRowHidden(self.portfolio_account_selector.findData("paper"), True)
-        self._holding_full_columns.show()
-        self._configure_holding_columns()
-        self._apply_positions_filter()
+        return _workspace_shell._mount_v2_workspace(self)
 
     def _mount_product_paper_summary(self) -> None:
-        layout = self._paper_overview_layout
-        layout.removeItem(self.paper_workspace_columns)
-        self.paper_workspace_columns.setParent(None)
-        layout.insertLayout(layout.indexOf(self.paper_tools_panel), self.paper_workspace_columns)
-        layout.removeWidget(self.paper_tools_panel)
-        layout.addWidget(self.paper_tools_panel)
-        self.paper_chart_selector = QComboBox()
-        self.paper_chart_selector.setAccessibleName("切換模擬帳圖表")
-        self.paper_chart_selector.addItem("淨值走勢", "nav")
-        self.paper_chart_selector.addItem("持倉權重", "weights")
-        self.paper_chart_selector.currentIndexChanged.connect(self._sync_product_paper_charts)
-        self.paper_chart_selector.hide()
-
-        self.paper_chart_switcher = QWidget()
-        switcher_layout = QHBoxLayout(self.paper_chart_switcher)
-        switcher_layout.setContentsMargins(0, 0, 0, 0)
-        switcher_layout.setSpacing(6)
-        switcher_label = QLabel("圖表檢視：")
-        switcher_label.setStyleSheet(f"color: {MIDNIGHT_ANALYST.text_muted};")
-        switcher_layout.addWidget(switcher_label)
-        self._paper_chart_buttons: dict[str, QPushButton] = {}
-        for chart_key, label_text in (("nav", "淨值走勢"), ("weights", "持倉權重")):
-            btn = QPushButton(label_text)
-            btn.setCheckable(True)
-            btn.setProperty("variant", "secondary")
-            btn.clicked.connect(lambda _checked=False, k=chart_key: self._select_paper_chart(k))
-            switcher_layout.addWidget(btn)
-            self._paper_chart_buttons[chart_key] = btn
-        switcher_layout.addStretch()
-        layout.insertWidget(layout.indexOf(self.paper_charts_layout), self.paper_chart_switcher)
-
-        notice = QHBoxLayout()
-        self.paper_nav_notice = QLabel()
-        self.paper_nav_notice.setWordWrap(True)
-        notice.addWidget(self.paper_nav_notice, 1)
-        self.paper_open_audit_button = QPushButton("查看資料稽核")
-        self.paper_open_audit_button.setProperty("variant", "secondary")
-        self.paper_open_audit_button.clicked.connect(lambda: self._set_portfolio_detail_tab("audit"))
-        notice.addWidget(self.paper_open_audit_button)
-        layout.insertLayout(layout.indexOf(self.paper_overview_metrics) + 1, notice)
-
-        self.paper_readiness_summary_label.hide()
-        self.audit_freshness_label.hide()
-        evidence = self._paper_evidence_panel.layout()
-        assert isinstance(evidence, QVBoxLayout)
-        self.paper_audit_overall = QLabel()
-        self.paper_audit_overall.setWordWrap(True)
-        evidence.insertWidget(0, self.paper_audit_overall)
-        grid = QGridLayout()
-        grid.setColumnStretch(1, 1)
-        self._paper_audit_values: dict[str, QLabel] = {}
-        for row, (name, action, action_label, tooltip) in enumerate((
-            ("帳戶快照", self.btn_refresh_paper, "重讀全部", "只讀重讀帳戶快照、行情、等權基準、成本帳與週報，不會寫入資料。"),
-            ("持倉行情", None, "", ""),
-            ("等權基準", self.btn_build_paper_benchmark, "預覽等權基準", self.btn_build_paper_benchmark.toolTip()),
-            ("成交成本帳", self.btn_import_paper_fills, "匯入成交 CSV", self.btn_import_paper_fills.toolTip()),
-            ("週報", self.btn_refresh_paper_weekly, "計算週報", self.btn_refresh_paper_weekly.toolTip()),
-        )):
-            name_label = QLabel(name)
-            grid.addWidget(name_label, row, 0, Qt.AlignVCenter)
-            value = QLabel("未知")
-            value.setWordWrap(True)
-            value.setTextInteractionFlags(Qt.TextSelectableByMouse)
-            value.setAccessibleName(f"{name}狀態")
-            grid.addWidget(value, row, 1)
-            self._paper_audit_values[name] = value
-            if action is not None:
-                button = QPushButton(action_label)
-                button.setProperty("variant", "secondary")
-                button.setToolTip(tooltip)
-                button.clicked.connect(action.click)
-                grid.addWidget(button, row, 2)
-        evidence.insertLayout(1, grid)
-        self._render_product_paper_audit(getattr(self, "_paper_readiness", None))
-        weekly = getattr(self, "_paper_weekly_evidence", None)
-        if weekly is not None:
-            self._render_paper_weekly_evidence(weekly)
-        self._sync_product_paper_charts()
+        return _workspace_shell._mount_product_paper_summary(self)
 
     def _layout_v2_header(self) -> None:
-        compact = self.width() < 760
-        if getattr(self, "_v2_compact_header", None) != compact:
-            self._v2_compact_header = compact
-            grid = self._v2_header_grid
-            title, select, basis, trade, monitor, info = (
-                self._portfolio_title, self.portfolio_account_selector, self.account_basis_pill,
-                self.btn_record_trade, self._portfolio_monitor_menu_button, self._portfolio_info_button,
-            )
-            for widget in (title, select, basis, trade, monitor, info):
-                self.portfolio_title_layout.removeWidget(widget)
-                grid.removeWidget(widget)
-            grid.setColumnStretch(2, 1)
-            grid.addWidget(title, 0, 0, 1, 2 if compact else 1)
-            grid.addWidget(select, 1 if compact else 0, 0 if compact else 1, 1, 3 if compact else 1)
-            grid.addWidget(basis, 2 if compact else 0, 0 if compact else 2, 1, 3 if compact else 1)
-            grid.addWidget(trade, 1 if compact else 0, 3, 1, 2 if compact else 1)
-            grid.addWidget(monitor, 0, 3 if compact else 4)
-            grid.addWidget(info, 0, 4 if compact else 5)
-        self.account_basis_pill.setVisible(self._current_v2_section == "positions")
+        return _workspace_shell._layout_v2_header(self)
 
     def _sync_v2_workspace_tabs(self, section: str, account: object, tab_key: str) -> None:
-        tabs = self.portfolio_detail_tabs
-        allowed = self._V2_SECTION_TAB_KEYS[section]
-        if getattr(self, "_v2_workspace_mounted", False) and section == "positions":
-            if account == "user_declared":
-                allowed = ("declared",)
-            else:
-                allowed = ("holdings", "transactions", "stress")
-                if tab_key in ("monitor", "chip"):
-                    allowed += (tab_key,)
-        for key, widget in self._portfolio_detail_tab_widgets.items():
-            index = tabs.indexOf(widget)
-            if index >= 0:
-                tabs.setTabVisible(index, key in allowed)
+        return _workspace_shell._sync_v2_workspace_tabs(self, section, account, tab_key)
 
     def _apply_portfolio_account_context(self, account: object) -> None:
-        """更新既有帳種說明與進階區顯示，不執行帳本操作。"""
-        labels = {
-            "manual": "目前查看手動登錄帳；未核券商成交。成本為成交毛額，費稅另列；不合併聲明或 Paper 總值。",
-            "user_declared": "目前查看聲明研究帳；成本為使用者聲明，估值日期逐列顯示。非成交證明；不合併手動或 Paper 總值。",
-            "paper": "目前查看 Paper 模擬帳；估值／成本／turnover 沿原收據，缺件保持未知。非實盤績效；不合併其他帳總值。",
-        }
-        account_label = labels.get(account) if isinstance(account, str) else None
-        self.portfolio_account_context_label.setText(
-            account_label or "帳本未知；不能判讀總值。"
-        )
-        if hasattr(self, "account_basis_pill"):
-            basis_map = {
-                "manual": "手動登錄・未同步券商｜毛額未扣費稅",
-                "user_declared": "口徑：使用者聲明研究帳（未核成交）｜未知不填 0",
-                "paper": "口徑：Paper 模擬帳（依原收據）｜未知不填 0",
-            }
-            self.account_basis_pill.setText(
-                basis_map.get(account, "口徑：帳本未知｜未知不填 0")
-                if isinstance(account, str)
-                else "口徑：帳本未知｜未知不填 0"
-            )
-        self._toggle_advanced_portfolio(
-            self._v2_section_enabled or account != "manual"
-        )
+        return _workspace_shell._apply_portfolio_account_context(self, account)
 
     def _select_portfolio_account(self, _index: int = 0) -> None:
-        """只切換既有分帳工作區，不讀取或寫入另一帳的資料。"""
-
-        account = self.portfolio_account_selector.currentData()
-        if self._v2_section_enabled and not self._v2_section_transition:
-            section = "paper" if account == "paper" else "positions"
-            preferred_tab = {
-                "user_declared": "declared",
-                "paper": "paper",
-            }.get(account)
-            self._activate_v2_section(
-                section,
-                account=account,
-                preferred_tab=preferred_tab,
-            )
-            return
-
-        self._apply_portfolio_account_context(account)
-        if not self._v2_section_enabled and account != "manual":
-            target_key = "declared" if account == "user_declared" else "paper"
-            self._set_portfolio_detail_tab(target_key)
+        return _workspace_shell._select_portfolio_account(self, _index)
 
     def select_v2_section(self, section: str, *, defer_sync: bool = False) -> bool:
-        """選取 V2 投資分區，沿用既有子頁並依分區隱藏其他頁。"""
-
-        account_by_section = {
-            "positions": "manual",
-            "paper": "paper",
-            "journal": "manual",
-        }
-        if section not in self._V2_SECTION_TAB_KEYS:
-            return False
-        return self._activate_v2_section(
-            section,
-            account=account_by_section[section],
-            defer_sync=defer_sync,
-        )
+        return _workspace_shell.select_v2_section(self, section, defer_sync=defer_sync)
 
     def _activate_v2_section(
         self,
@@ -1968,266 +1690,28 @@ class PortfolioView(QWidget):
         preferred_tab: str | None = None,
         defer_sync: bool = False,
     ) -> bool:
-        allowed_keys = self._V2_SECTION_TAB_KEYS.get(section)
-        if not allowed_keys:
-            return False
-
-        self._v2_section_enabled = True
-        self._v2_section_transition = True
-        try:
-            mount = getattr(self, "_mount_v2_workspace", None)
-            if callable(mount):
-                mount()
-            account_index = self.portfolio_account_selector.findData(account)
-            if (
-                account_index >= 0
-                and self.portfolio_account_selector.currentIndex() != account_index
-            ):
-                previous_blocked = self.portfolio_account_selector.blockSignals(True)
-                try:
-                    self.portfolio_account_selector.setCurrentIndex(account_index)
-                finally:
-                    self.portfolio_account_selector.blockSignals(previous_blocked)
-
-            self._current_v2_section = section
-            tab_key = preferred_tab
-            if tab_key not in allowed_keys:
-                tab_key = self._last_v2_tab_by_section.get(section)
-            if tab_key not in allowed_keys:
-                tab_key = allowed_keys[0]
-            if section == "positions":
-                if account == "user_declared":
-                    tab_key = "declared"
-                elif tab_key == "declared":
-                    tab_key = "holdings"
-            # Avoid a top-level layout pass per header control and account card.
-            scroll = getattr(self, "portfolio_advanced_scroll", None)
-            page = scroll.widget() if scroll is not None else None
-            batch = (
-                page is not None and page.isVisible()
-                and section == "positions" and account == "manual"
-                and self.manual_account_panel.isHidden()
-            )
-            if batch:
-                page.hide()
-            # 頁首已移出捲動區。切換帳戶時合併標題、選單、交易鈕的版面計算。
-            header = self._v2_header_grid.parentWidget() if batch and hasattr(self, "_v2_header_grid") else None
-            header_layout = header.layout() if header is not None else None
-            suspend_header = header_layout is not None and header_layout.isEnabled()
-            try:
-                if suspend_header and header_layout is not None:
-                    header_layout.setEnabled(False)
-                PortfolioView._sync_v2_workspace_tabs(self, section, account, tab_key)
-                self._apply_portfolio_account_context(account)
-            finally:
-                if suspend_header and header_layout is not None:
-                    header_layout.setEnabled(True)
-                    header_layout.invalidate()
-                if batch:
-                    page.show()
-            sync_groups = getattr(self, "_sync_detail_group_availability", None)
-            if callable(sync_groups):
-                sync_groups()
-            if tab_key is None or not self._set_portfolio_detail_tab(tab_key):
-                return False
-            self._last_v2_tab_by_section[section] = tab_key
-            self._set_v2_identity_banner(section, account)
-            if hasattr(self, "_set_portfolio_splitter_default_sizes"):
-                self._set_portfolio_splitter_default_sizes()
-            if getattr(self, "_v2_workspace_mounted", False):
-                QTimer.singleShot(0, self, lambda: self._apply_responsive_layout(force=True))
-            self.v2SectionChanged.emit(section)
-            return True
-        finally:
-            self._v2_section_transition = False
-            if getattr(self, "async_refresh", False) and not defer_sync:
-                self._sync_secondary_tab()
+        return _workspace_shell._activate_v2_section(self, section, account=account, preferred_tab=preferred_tab, defer_sync=defer_sync)
 
     def _set_v2_identity_banner(self, section: str, account: object) -> None:
-        if section == "paper":
-            text = "Paper 模擬｜不會下單"
-            current = self.portfolio_detail_tabs.currentWidget()
-            allocation = self._portfolio_detail_tab_widgets.get("allocation")
-            result = getattr(self, "_paper_readiness", None)
-            if allocation is not None and current is allocation:
-                text = "配置研究｜依選定的原封存帳本與快照。"
-            elif result is not None and result.latest_snapshot_date and current is not self._portfolio_detail_tab_widgets.get("paper"):
-                account_id = getattr(self.paper_readiness_service, "portfolio_id", None)
-                text += f"　{account_id or '帳戶未知'}｜快照日 {result.latest_snapshot_date}"
-        elif section == "journal":
-            text = "研究紀錄與覆盤：Journal／生命週期研究，不代表手動持倉或 Paper 帳本。"
-        elif account == "user_declared":
-            text = "使用者聲明研究帳，未與券商同步；不代表成交證明或手動持倉。"
-        else:
-            text = "手動紀錄持倉，未與券商同步"
-        if section == "paper":
-            border_style = f"1px solid {MIDNIGHT_ANALYST.accent}"
-            bg_style = "rgba(79, 183, 229, 0.10)"
-        elif account == "user_declared":
-            border_style = f"1px solid {MIDNIGHT_ANALYST.status_warning}"
-            bg_style = "rgba(246, 180, 75, 0.10)"
-        else:
-            border_style = f"1px solid {MIDNIGHT_ANALYST.border}"
-            bg_style = MIDNIGHT_ANALYST.surface_2
-        self.portfolio_v2_identity_banner.setText(text)
-        self.portfolio_v2_identity_banner.setStyleSheet(
-            f"color: {MIDNIGHT_ANALYST.text_primary}; "
-            f"background-color: {bg_style}; "
-            f"border: {border_style}; "
-            "border-radius: 6px; padding: 4px 8px; font-weight: 600;"
-        )
-        self.portfolio_v2_identity_banner.setVisible(section != "positions" or account != "manual")
+        return _workspace_shell._set_v2_identity_banner(self, section, account)
 
     def _set_portfolio_detail_tab(self, tab_key: str) -> bool:
-        if tab_key == "audit":
-            widget = getattr(self, "_audit_tab_widget", None)
-        else:
-            widget = self._portfolio_detail_tab_widgets.get(tab_key)
-        if widget is None or self.portfolio_detail_tabs.indexOf(widget) < 0:
-            return False
-        idx = self.portfolio_detail_tabs.indexOf(widget)
-        if idx >= 0 and not self.portfolio_detail_tabs.isTabVisible(idx):
-            self.portfolio_detail_tabs.setTabVisible(idx, True)
-        self.portfolio_detail_tabs.setCurrentWidget(widget)
-        sync = getattr(self, "_sync_detail_group_buttons", None)
-        if callable(sync):
-            sync(tab_key)
-        return True
+        return _workspace_shell._set_portfolio_detail_tab(self, tab_key)
 
     def _activate_portfolio_detail_group(self, group_key: str) -> None:
-        account = (
-            self.portfolio_account_selector.currentData()
-            if hasattr(self, "portfolio_account_selector")
-            else "manual"
-        )
-        if group_key == "trade_review":
-            if account == "user_declared":
-                target = "declared"
-            elif getattr(self, "_current_v2_section", None) == "journal":
-                target = "journal"
-            else:
-                target = "transactions"
-        elif group_key == "health_monitor":
-            target = "monitor"
-        elif group_key == "stress":
-            target = "stress"
-        elif group_key == "audit":
-            target = "audit"
-        else:
-            return
-        if self._v2_section_enabled and target != "audit":
-            allowed = self._V2_SECTION_TAB_KEYS.get(self._current_v2_section, ())
-            if target not in allowed:
-                return
-        self._set_portfolio_detail_tab(target)
+        return _workspace_shell._activate_portfolio_detail_group(self, group_key)
 
     def _sync_detail_group_buttons(self, tab_key: str | None) -> None:
-        buttons = getattr(self, "_detail_group_buttons", None)
-        if not buttons:
-            return
-        group_map = {
-            "transactions": "trade_review",
-            "journal": "trade_review",
-            "declared": "trade_review",
-            "monitor": "health_monitor",
-            "chip": "health_monitor",
-            "lifecycle": "health_monitor",
-            "stress": "stress",
-            "audit": "audit",
-        }
-        active_group = group_map.get(tab_key or "", "")
-        for gkey, btn in buttons.items():
-            btn.setChecked(gkey == active_group)
+        return _workspace_shell._sync_detail_group_buttons(self, tab_key)
 
     def _sync_detail_group_availability(self) -> None:
-        """不因點選分組而暗中切換至另一分帳。"""
-        buttons = getattr(self, "_detail_group_buttons", {})
-        if not self._v2_section_enabled:
-            for button in buttons.values():
-                button.setEnabled(True)
-            return
-        allowed = self._V2_SECTION_TAB_KEYS.get(self._current_v2_section, ())
-        targets = {
-            "trade_review": any(key in allowed for key in ("transactions", "journal", "declared")),
-            "health_monitor": "monitor" in allowed,
-            "stress": "stress" in allowed,
-            "audit": True,
-        }
-        for key, button in buttons.items():
-            button.setEnabled(targets.get(key, False))
-            button.setToolTip("" if button.isEnabled() else "此功能位於其他投資分區，請先使用主導覽切換。")
+        return _workspace_shell._sync_detail_group_availability(self)
 
     def _on_portfolio_detail_tab_changed(self, index: int) -> None:
-        if getattr(self, "async_refresh", False) and not self._v2_section_transition:
-            self._sync_secondary_tab()
-        if index >= 0 and hasattr(self, "portfolio_detail_tabs"):
-            widget = self.portfolio_detail_tabs.widget(index)
-            sync = getattr(self, "_sync_detail_group_buttons", None)
-            if widget is getattr(self, "_audit_tab_widget", None) and not self._v2_section_enabled:
-                if callable(sync):
-                    sync("audit")
-                return
-            current_key = next(
-                (
-                    key
-                    for key, candidate in self._portfolio_detail_tab_widgets.items()
-                    if candidate is widget
-                ),
-                None,
-            )
-            if callable(sync):
-                sync(current_key)
-        if not self._v2_section_enabled or self._v2_section_transition or index < 0:
-            return
-        widget = self.portfolio_detail_tabs.widget(index)
-        tab_key = next(
-            (
-                key
-                for key, candidate in self._portfolio_detail_tab_widgets.items()
-                if candidate is widget
-            ),
-            None,
-        )
-        if tab_key is None:
-            return
-        section = self._portfolio_detail_tab_sections.get(tab_key)
-        if section is None:
-            return
-        if section != self._current_v2_section:
-            account = {
-                "paper": "paper",
-                "paper_health": "paper",
-                "allocation": "paper",
-                "audit": "paper",
-                "declared": "user_declared",
-            }.get(tab_key, "manual")
-            self._activate_v2_section(
-                section,
-                account=account,
-                preferred_tab=tab_key,
-            )
-            return
-        self._last_v2_tab_by_section[section] = tab_key
-        if getattr(self, "_v2_workspace_mounted", False):
-            with QSignalBlocker(self.portfolio_detail_tabs):
-                self._sync_v2_workspace_tabs(
-                    section, self.portfolio_account_selector.currentData(), tab_key
-                )
-            self._set_v2_identity_banner(section, self.portfolio_account_selector.currentData())
-            QTimer.singleShot(0, self, lambda: self._apply_responsive_layout(force=True))
-        if hasattr(self, "_set_portfolio_splitter_default_sizes"):
-            self._set_portfolio_splitter_default_sizes()
+        return _workspace_shell._on_portfolio_detail_tab_changed(self, index)
 
     def _toggle_advanced_portfolio(self, expanded: bool) -> None:
-        """切換持倉進階工作區；不改變任何既有資料或 identity。"""
-
-        self._advanced_details_visible = bool(expanded)
-        self.toggle_advanced_portfolio_btn.blockSignals(True)
-        self.toggle_advanced_portfolio_btn.setChecked(bool(expanded))
-        self.toggle_advanced_portfolio_btn.blockSignals(False)
-        self._apply_portfolio_advanced_visibility()
-        if not getattr(self, "_v2_section_transition", False):
-            self._sync_secondary_tab()
+        return _workspace_shell._toggle_advanced_portfolio(self, expanded)
 
     def showEvent(self, event) -> None:
         super().showEvent(event)
@@ -2247,64 +1731,13 @@ class PortfolioView(QWidget):
         super().hideEvent(event)
 
     def _current_secondary_tab(self) -> str | None:
-        if not self.async_refresh or self._closing or not self.isVisible():
-            return None
-        if not self._v2_section_enabled and not self._advanced_details_visible:
-            return None
-        widget = self.portfolio_detail_tabs.currentWidget()
-        if widget is self._audit_tab_widget:
-            return "audit"
-        return next((key for key, page in self._portfolio_detail_tab_widgets.items() if page is widget), None)
+        return _workspace_shell._current_secondary_tab(self)
 
     def _sync_secondary_tab(self) -> None:
-        if self._v2_section_transition:
-            return
-        tab = self._current_secondary_tab()
-        if tab == self._visible_secondary_tab:
-            return
-        if self._visible_secondary_tab is not None:
-            self._discard_pending_position_health_focus("已切換持倉分頁")
-        self._leave_secondary_tab()
-        self._visible_secondary_tab = tab
-        if tab is not None:
-            from ui_qt import perf_trace
-            perf_trace.count("portfolio_sync_secondary_tab")
-            perf_trace.count(f"portfolio_secondary_tab:{tab}")
-        if tab == "transactions":
-            self._load_trades_history()
-        elif tab == "journal":
-            self._load_journal_entries()
-        elif tab == "declared":
-            self.user_declared_research_widget.refresh_research()
-        elif tab in ("paper", "audit"):
-            self._refresh_paper_account()
-        elif tab == "paper_health":
-            self._load_position_health()
-        elif tab == "stress":
-            self._load_stress_history()
-            self._load_stress_lab(portfolio=self._last_portfolio_dto)
-        elif tab in ("monitor", "chip", "lifecycle"):
-            self._update_monitoring_tab(self._last_portfolio_dto)
+        return _workspace_shell._sync_secondary_tab(self)
 
     def _leave_secondary_tab(self) -> None:
-        if not self.async_refresh:
-            return
-        if self._visible_secondary_tab == "transactions":
-            self._cancel_trade_history_requests()
-            self._trade_history_applied_filter = None
-        elif self._visible_secondary_tab == "declared":
-            # 分點及研究紀錄返回前，restore_origin_state 仍須比對原列與修訂版。
-            host = self.window()
-            if getattr(host, "_opening_broker_origin", False) or getattr(host, "_opening_portfolio_timeline", False):
-                self.user_declared_research_widget.cancel_refresh(preserve_rows=True)
-            else:
-                self.user_declared_research_widget.cancel_refresh()
-        self._visible_secondary_tab = None
-        keys = set(self._section_reads) | {
-            running_key for running_key, _ in self._section_workers.values()
-        }
-        for key in tuple(keys):
-            self._cancel_section_read(key)
+        return _workspace_shell._leave_secondary_tab(self)
 
     def _queue_section_read(
         self,
@@ -2313,156 +1746,31 @@ class PortfolioView(QWidget):
         render: Callable[[Any], None],
         show_error: Callable[[str], None],
     ) -> None:
-        if self._closing:
-            return
-        self._cancel_section_read(key)
-        self._section_reads[key] = _PortfolioSectionRead(read, render, show_error)
-        if not any(running_key == key for running_key, _ in self._section_workers.values()):
-            self._start_section_read(key)
+        return _workspace_shell._queue_section_read(self, key, read, render, show_error)
 
     def _cancel_section_read(self, key: str) -> None:
-        self._section_reads.pop(key, None)
-        for worker, (running_key, _) in tuple(self._section_workers.items()):
-            if running_key == key:
-                try:
-                    worker.cancel(cooperative=True, wait=False)
-                except RuntimeError:
-                    self._section_workers.pop(worker, None)
+        return _workspace_shell._cancel_section_read(self, key)
 
     def _start_section_read(self, key: str) -> None:
-        if self._closing:
-            return
-        request = self._section_reads.get(key)
-        if request is None:
-            return
-        worker = TaskWorker(request.read)
-        self._section_workers[worker] = (key, request)
-        worker.finished.connect(self._on_section_read_result)
-        worker.error.connect(self._on_section_read_error)
-        worker.native_thread_finished.connect(self._on_section_read_stopped)
-        try:
-            worker.start()
-        except Exception as exc:  # noqa: BLE001 - 啟動失敗也須清除讀取中狀態
-            self._section_workers.pop(worker, None)
-            self._section_reads.pop(key, None)
-            try:
-                worker.deleteLater()
-            except RuntimeError:
-                pass
-            if not self._closing:
-                request.show_error(str(exc))
+        return _workspace_shell._start_section_read(self, key)
 
     def _current_section_read(self) -> _PortfolioSectionRead | None:
-        worker = self.sender()
-        if self._closing or not isinstance(worker, TaskWorker):
-            return None
-        running = self._section_workers.get(worker)
-        if running is None:
-            return None
-        key, request = running
-        if self._section_reads.get(key) is not request:
-            return None
-        self._section_reads.pop(key)
-        return request
+        return _workspace_shell._current_section_read(self)
 
     @Slot(object)
     def _on_section_read_result(self, result: object) -> None:
-        request = self._current_section_read()
-        if request is not None:
-            try:
-                request.render(result)
-            except Exception as exc:  # noqa: BLE001 - 呈現錯誤同樣進入該分頁的失敗狀態
-                request.show_error(str(exc))
+        return _workspace_shell._on_section_read_result(self, result)
 
     @Slot(str)
     def _on_section_read_error(self, message: str) -> None:
-        request = self._current_section_read()
-        if request is not None:
-            request.show_error(message)
+        return _workspace_shell._on_section_read_error(self, message)
 
     @Slot()
     def _on_section_read_stopped(self) -> None:
-        worker = self.sender()
-        if not isinstance(worker, TaskWorker):
-            return
-        running = self._section_workers.pop(worker, None)
-        try:
-            worker.deleteLater()
-        except RuntimeError:
-            pass
-        if self._closing:
-            return
-        if running is not None:
-            key, request = running
-            if self._section_reads.get(key) is request:
-                self._section_reads.pop(key, None)
-            self._start_section_read(key)
+        return _workspace_shell._on_section_read_stopped(self)
 
     def _apply_portfolio_advanced_visibility(self) -> None:
-        """維持日常首屏精簡，讓完整研究資料由明確入口展開。"""
-
-        expanded = bool(getattr(self, "_advanced_details_visible", False))
-        manual = self.portfolio_account_selector.currentData() == "manual"
-        product = self._v2_workspace_mounted
-        section = self._current_v2_section
-        if product:
-            self._portfolio_title.setText({
-                "positions": "持倉管理", "paper": "模擬帳與配置", "journal": "覆盤日誌",
-            }.get(section or "", "持倉管理"))
-            self._portfolio_account_label.hide()
-            self.portfolio_account_selector.setVisible(section == "positions")
-            self.account_basis_pill.setVisible(section == "positions")
-            self._portfolio_monitor_menu_button.setVisible(section == "positions" and manual)
-            self.btn_record_trade.setVisible(section == "positions" and manual)
-            self.portfolio_refresh_status_label.setVisible(section == "positions" and manual)
-            self.toggle_advanced_portfolio_btn.hide()
-        if hasattr(self, "portfolio_detail_group_bar"):
-            self.portfolio_detail_group_bar.setVisible(expanded and not product)
-        for widget in (
-            self.card_net_val, self.card_invested, self.card_pnl, self.card_positions,
-            self.floating_pnl_distribution_group,
-            self.manual_account_panel,
-        ):
-            widget.setVisible(manual)
-        self.active_positions_summary_label.setVisible(manual and not product)
-        for widget in getattr(self, "_portfolio_advanced_widgets", ()):
-            widget.setVisible(expanded)
-        if hasattr(self, "paper_health_group"):
-            v2_allows_health = (
-                (not getattr(self, "_v2_section_enabled", False))
-                or getattr(self, "_current_v2_section", None) == "paper"
-            )
-            self.paper_health_group.setVisible(
-                expanded
-                and self.portfolio_account_selector.currentData() != "user_declared"
-                and v2_allows_health
-            )
-            self.paper_health_group.setSizePolicy(
-                QSizePolicy.Expanding, QSizePolicy.Preferred
-            )
-        if hasattr(self, "portfolio_focus_summary"):
-            # 進階正文保留一行脈絡摘要；完整日常摘要仍可用同一切換鈕返回，
-            # Paper blocker／評估原因則固定留在正文健康區，不因精簡首屏而消失。
-            self.portfolio_focus_summary.setVisible(
-                not product and not expanded and manual
-            )
-        if hasattr(self, "portfolio_compact_context_label"):
-            self.portfolio_compact_context_label.setVisible(not product and expanded and manual)
-        if hasattr(self, "toggle_advanced_portfolio_btn"):
-            self.toggle_advanced_portfolio_btn.setText(
-                "隱藏進階：交易歷史／日誌／模擬持倉／壓力測試"
-                if expanded
-                else "顯示進階：交易歷史／日誌／模擬持倉／壓力測試"
-            )
-        if hasattr(self, "portfolio_advanced_scroll"):
-            self.portfolio_advanced_scroll.updateGeometry()
-            self.portfolio_advanced_scroll.widget().adjustSize()
-            # 持倉操作列已獨立於 splitter；進階切換也須立即更新操作列方向。
-            self._apply_responsive_layout(force=True)
-            if self.width() > 0 and not self._portfolio_splitter_user_resized:
-                QTimer.singleShot(
-                    0, self, self._restore_portfolio_splitter_default_sizes
-                )
+        return _workspace_shell._apply_portfolio_advanced_visibility(self)
 
     def resizeEvent(self, event) -> None:  # noqa: N802 - Qt override
         super().resizeEvent(event)

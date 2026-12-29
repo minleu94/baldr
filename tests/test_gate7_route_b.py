@@ -281,7 +281,23 @@ def test_versioned_reschedule_spec_and_approval_digests(tmp_path, monkeypatch):
         route.inspect(fx["config"], now=now_prep, spec=fx["spec"], pub_root=fx["pub_root"])
 
 
-def test_full_isolated_route_b_rehearsal_0820_to_strict_readiness(tmp_path, monkeypatch):
+@pytest.fixture
+def preserve_route_b_source_environment(monkeypatch):
+    """將 produce 直接變更的 process 環境還原到測試前狀態。"""
+    for name in (
+        "PIT_TAXONOMY_SOURCE_CONFIG",
+        "FORMAL_DAILY_MARKET_DB",
+        "FORMAL_DAILY_CALENDAR_CACHE_ROOT",
+    ):
+        previous = os.environ.get(name)
+        monkeypatch.setenv(name, previous if previous is not None else "")
+        if previous is None:
+            os.environ.pop(name)
+
+
+def test_full_isolated_route_b_rehearsal_0820_to_strict_readiness(
+    tmp_path, monkeypatch, preserve_route_b_source_environment,
+):
     fx = _build_isolated_reschedule_fixture(
         tmp_path, zero_weight_authorized=True, auth_ref="owner:archie:gate7:zero-weight:20261224",
     )

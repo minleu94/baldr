@@ -67,6 +67,8 @@ from ui_qt.theme import MIDNIGHT_ANALYST
 from ui_qt.widgets.industry_rotation_chart import IndustryRotationChartWidget
 from ui_qt.widgets.page_header import PageHeader
 from ui_qt.widgets.table_delegates import NumericTableDelegate
+from ui_qt.views.industry_theme import catalog_panel as _theme_catalog
+from ui_qt.views.industry_theme import comparison_panel as _theme_cmp
 from ui_qt.views.industry_theme import formatters as _theme_fmt
 from ui_qt.views.theme_member_navigation import ThemeMemberNavigation
 from ui_qt.widgets.layout_helpers import (
@@ -2043,112 +2045,18 @@ class IndustryThemeMapView(QWidget):
 
     @Slot(bool)
     def _toggle_comparison(self, expanded: bool) -> None:
-        if self._closed or self._busy or self._snapshot is None:
-            expanded = False
-            blocker = QSignalBlocker(self.comparison_toggle)
-            self.comparison_toggle.setChecked(False)
-            del blocker
-        self.comparison_group.setVisible(expanded)
-        self.comparison_toggle.setText(
-            "雙版本題材原值比較（收合）" if expanded else "雙版本題材原值比較（展開）"
-        )
+        _theme_cmp.toggle_comparison(self, expanded)
 
     def _invalidate_comparison(self, *, clear_paths: bool = True,
                                collapse: bool = True) -> None:
         """使舊雙版本回呼失效並清除原值；主版本變動時一律呼叫。"""
-        self._comparison_generation += 1
-        if self._comparison_worker is not None:
-            self._comparison_worker.cancel(cooperative=True, wait=False)
-        self._comparison_result = None
-        self._comparison_error = ""
-        self._comparison_snapshots = None
-        self._comparison_presentation = None
-        if clear_paths:
-            self._comparison_paths = None
-        self.comparison_status.setText("尚未明選雙版本。")
-        self._clear_comparison_coverage()
-        for label in self.comparison_version_labels:
-            label.setText("尚未讀取版本。")
-        blockers = [
-            QSignalBlocker(self.comparison_chain_filter),
-            QSignalBlocker(self.comparison_theme_filter),
-        ]
-        self.comparison_chain_filter.clear()
-        self.comparison_theme_filter.clear()
-        self.comparison_chain_filter.addItem("尚未選擇", None)
-        self.comparison_theme_filter.addItem("尚未選擇", None)
-        del blockers
-        if collapse:
-            blocker = QSignalBlocker(self.comparison_toggle)
-            self.comparison_toggle.setChecked(False)
-            del blocker
-            self._toggle_comparison(False)
-        self._update_comparison_controls()
+        _theme_cmp.invalidate_comparison(self, clear_paths=clear_paths, collapse=collapse)
 
     def _choose_comparison_snapshots(self) -> None:
-        if (self._closed or self._busy or self._snapshot is None
-                or self._comparison_worker is not None):
-            return
-        original_generation = self._generation
-        original_snapshot = self._snapshot
-        self._invalidate_comparison(collapse=False)
-        self.comparison_status.setText("請依序明選兩份題材 manifest。")
-        first_name, _ = QFileDialog.getOpenFileName(
-            self, "選取雙版本比較的第一個 manifest", "",
-            "題材版本 manifest (*.json);;所有檔案 (*.*)",
-        )
-        if not first_name:
-            self.comparison_status.setText("已取消雙版本明選；比較已清除。")
-            return
-        second_name, _ = QFileDialog.getOpenFileName(
-            self, "選取雙版本比較的第二個 manifest", "",
-            "題材版本 manifest (*.json);;所有檔案 (*.*)",
-        )
-        if not second_name:
-            self.comparison_status.setText("已取消雙版本明選；比較已清除。")
-            return
-        if (self._closed or self._busy or self._generation != original_generation
-                or self._snapshot is not original_snapshot
-                or self._comparison_worker is not None):
-            self._invalidate_comparison()
-            return
-        self._comparison_paths = (Path(first_name), Path(second_name))
-        self._load_comparison_snapshots()
+        _theme_cmp.choose_comparison_snapshots(self)
 
     def _load_comparison_snapshots(self) -> None:
-        paths = self._comparison_paths
-        if (self._closed or self._busy or self._snapshot is None
-                or self._comparison_worker is not None or paths is None):
-            return
-        self._comparison_generation += 1
-        generation = self._comparison_generation
-        self._comparison_snapshots = None
-        self._comparison_presentation = None
-        self._comparison_result = None
-        self._comparison_error = ""
-        self.comparison_status.setText("正在分別驗讀明選的兩個 manifest…")
-        self._clear_comparison_coverage()
-        for label in self.comparison_version_labels:
-            label.setText("版本讀取中。")
-        worker = TaskWorker(_read_theme_comparison_pair, *paths)
-        self._comparison_worker = worker
-        self._comparison_worker_generation = generation
-        worker.finished.connect(self._receive_comparison_result, Qt.ConnectionType.QueuedConnection)
-        worker.error.connect(self._receive_comparison_error, Qt.ConnectionType.QueuedConnection)
-        worker.cancelled.connect(self._receive_comparison_cancelled, Qt.ConnectionType.QueuedConnection)
-        worker.native_thread_finished.connect(self._finish_comparison_load, Qt.ConnectionType.QueuedConnection)
-        self._update_comparison_controls()
-        try:
-            worker.start()
-        except Exception as exc:
-            self._comparison_worker = None
-            self._comparison_worker_generation = None
-            self._comparison_result = None
-            self._comparison_error = ""
-            self._invalidate_comparison(clear_paths=False, collapse=False)
-            self.comparison_status.setText(f"雙版本讀取無法啟動：{exc}")
-            worker.deleteLater()
-            self._update_comparison_controls()
+        _theme_cmp.load_comparison_snapshots(self, reader_fn=_read_theme_comparison_pair)
 
     @Slot(object)
     def _receive_comparison_result(self, result: object) -> None:
@@ -2173,308 +2081,44 @@ class IndustryThemeMapView(QWidget):
 
     @Slot()
     def _finish_comparison_load(self) -> None:
-        worker = self.sender()
-        if worker is not self._comparison_worker:
-            return
-        generation = self._comparison_worker_generation
-        result = self._comparison_result
-        error = self._comparison_error
-        self._comparison_worker = None
-        self._comparison_worker_generation = None
-        self._comparison_result = None
-        self._comparison_error = ""
-        try:
-            if self._closed or generation != self._comparison_generation:
-                return
-            if error:
-                self._invalidate_comparison(clear_paths=False, collapse=False)
-                self.comparison_status.setText(
-                    "雙版本讀取失敗；比較已清除：" + error.splitlines()[0]
-                )
-                return
-            if (type(result) is not tuple or len(result) != 2
-                    or any(type(item) is not ThemeResearchSnapshot for item in result)):
-                self._invalidate_comparison(clear_paths=False, collapse=False)
-                self.comparison_status.setText("雙版本讀取失敗；reader 未回傳兩份有效快照。")
-                return
-            first, second = result
-            if first.identity_sha256 == second.identity_sha256:
-                self._invalidate_comparison(clear_paths=False, collapse=False)
-                self.comparison_status.setText(
-                    "雙版本讀取失敗；兩個 manifest 指向同一快照身份，已清除比較。"
-                )
-                return
-            # 比較結果必須仍依附於目前明確載入的主版本生命週期。
-            if self._snapshot is None:
-                self._invalidate_comparison()
-                return
-            keys = {
-                (item.chain_name, item.theme_name)
-                for snapshot in (first, second)
-                for item in (*snapshot.mapping, *snapshot.report.rows)
-            }
-            chains = sorted({chain for chain, _ in keys})
-            blockers = [
-                QSignalBlocker(self.comparison_chain_filter),
-                QSignalBlocker(self.comparison_theme_filter),
-            ]
-            self.comparison_chain_filter.clear()
-            self.comparison_chain_filter.addItem("選擇鏈", None)
-            for chain in chains:
-                self.comparison_chain_filter.addItem(chain, chain)
-            self.comparison_theme_filter.clear()
-            self.comparison_theme_filter.addItem("選擇題材", None)
-            del blockers
-            self._comparison_snapshots = (first, second)
-            self.comparison_status.setText(
-                "兩份明選 manifest 已分別驗讀。選擇鏈與題材以查看各自原值；"
-                "讀取時間不是官方發布時間，亦不授歷史 PIT 或來源用途資格。"
-            )
-            self._populate_comparison_theme_filter()
-        except Exception as exc:
-            self._invalidate_comparison(clear_paths=False, collapse=False)
-            self.comparison_status.setText(f"雙版本比較呈現失敗；比較已清除：{exc}")
-        finally:
-            self._update_comparison_controls()
-            worker.deleteLater()
+        _theme_cmp.finish_comparison_load(self, self.sender())
 
     @Slot(int)
     def _populate_comparison_theme_filter(self, _index: int = -1) -> None:
-        snapshots = self._comparison_snapshots
-        chain = self.comparison_chain_filter.currentData()
-        blockers = [QSignalBlocker(self.comparison_theme_filter)]
-        self.comparison_theme_filter.clear()
-        self.comparison_theme_filter.addItem("選擇題材", None)
-        if snapshots is not None and type(chain) is str:
-            themes = sorted({
-                theme for snapshot in snapshots
-                for item in (*snapshot.mapping, *snapshot.report.rows)
-                if item.chain_name == chain
-                for theme in (item.theme_name,)
-            })
-            for theme in themes:
-                self.comparison_theme_filter.addItem(theme, theme)
-        del blockers
-        self._render_comparison()
+        _theme_cmp.populate_comparison_theme_filter(self)
 
     @Slot(int)
     def _render_comparison(self, _index: int = -1) -> None:
-        snapshots = self._comparison_snapshots
-        chain = self.comparison_chain_filter.currentData()
-        theme = self.comparison_theme_filter.currentData()
-        if snapshots is None or type(chain) is not str or type(theme) is not str:
-            self._clear_comparison_coverage()
-            for label in self.comparison_version_labels:
-                label.setText("讀取完成後請選擇鏈與題材。")
-            return
-        try:
-            presentation = build_theme_return_two_version_presentation(
-                snapshots[0], snapshots[1], chain_name=chain, theme_name=theme,
-            )
-        except Exception as exc:
-            self._comparison_presentation = None
-            self.comparison_status.setText(f"此題材無法呈現：{exc}")
-            self._clear_comparison_coverage()
-            for label in self.comparison_version_labels:
-                label.setText("未知；此題材無法呈現。")
-            return
-        self._comparison_presentation = presentation
-        for index, observation in enumerate(presentation.observations):
-            self._render_comparison_coverage(index, observation)
-            value = self._comparison_display_value(observation.mean_return_pct)
-            coverage = (f"{observation.returns_coverage} / {observation.member_count} 位成員"
-                        if observation.returns_coverage is not None else "未知")
-            members = "、".join(observation.stock_ids) if observation.stock_ids else "未知"
-            source_ids = "、".join(observation.source_ids) if observation.source_ids else "未知"
-            label = self.comparison_version_labels[index]
-            label.setText(
-                f"明選版本 {index + 1}\n"
-                f"鏈／題材：{observation.chain_name}／{observation.theme_name}\n"
-                f"平均日漲跌幅（%）：{value}\n"
-                f"報酬覆蓋：{coverage}\n"
-                f"成員代碼：{members}\n"
-                f"報表列：{'有' if observation.row_present else '無（覆蓋未知）'}\n"
-                f"資料日：{observation.data_date}\n"
-                f"映射版本／可得日：{observation.mapping_snapshot_date}／{observation.mapping_available_date}\n"
-                f"讀取時間（known-at，非官方發布）：{observation.known_at}\n"
-                f"題材列來源 ID：{source_ids}\n"
-                f"manifest SHA-256：{observation.snapshot_identity}"
-            )
-            label.setToolTip(
-                f"平均日漲跌幅完整原值（%）："
-                f"{observation.mean_return_pct if observation.mean_return_pct is not None else '未知'}\n"
-                f"題材列來源 ID：{source_ids}\n"
-                f"manifest SHA-256：{observation.snapshot_identity}"
-            )
-        self.comparison_status.setText(
-            "原值並列完成。兩版本成員集合可不同；未計算差額、變化率、排名或跨期績效。"
-        )
+        _theme_cmp.render_comparison(self)
 
     def _clear_comparison_coverage(self) -> None:
-        """清除沒有有效題材選取時的覆蓋圖形與狀態。"""
-        for bar, status in zip(
-            self.comparison_coverage_bars, self.comparison_coverage_status_labels,
-        ):
-            bar.setVisible(False)
-            bar.setRange(0, 1)
-            bar.setValue(0)
-            bar.setFormat("")
-            bar.setAccessibleDescription("尚未選擇題材")
-            status.clear()
-            status.setAccessibleDescription("")
-            status.setVisible(False)
+        _theme_cmp.clear_comparison_coverage(self)
 
     def _render_comparison_coverage(
         self, index: int, observation: ThemeReturnVersionObservation,
     ) -> None:
-        """只用同版報酬覆蓋計數呈現中性比例，不推定缺值為零。"""
-        bar = self.comparison_coverage_bars[index]
-        status = self.comparison_coverage_status_labels[index]
-        bar.setVisible(False)
-        bar.setRange(0, 1)
-        bar.setValue(0)
-        bar.setFormat("")
-        bar.setAccessibleDescription("報酬覆蓋未知")
-        status.setVisible(False)
-        row_present = observation.row_present
-        available = observation.returns_coverage
-        members = observation.member_count
-        if row_present is True and type(available) is int and type(members) is int and members > 0:
-            exact = f"報酬覆蓋 {available} / {members} 位成員"
-            bar.setRange(0, members)
-            bar.setValue(available)
-            bar.setFormat(exact)
-            bar.setAccessibleDescription(exact)
-            bar.setVisible(True)
-            return
-        if row_present is True and type(members) is int and members == 0:
-            message = "報酬覆蓋：不適用（0 位成員；比例未知）"
-        else:
-            message = "報酬覆蓋：未知（無報表列或覆蓋不可用）"
-        status.setText(message)
-        status.setAccessibleDescription(message)
-        status.setVisible(True)
+        _theme_cmp.render_comparison_coverage(self, index, observation)
 
-    @staticmethod
-    def _comparison_display_value(value: Decimal | None) -> str:
-        """長原值只縮短畫面字串；完整 Decimal 仍保留於 DTO 與提示。"""
-        if value is None:
-            return "未知"
-        original = str(value)
-        if value == 0 and ("E" in original or len(original) > 14):
-            return "0（完整原值見提示）"
-        if len(original) <= 14:
-            return original
-        shortened = format(value, ".4f")
-        if Decimal(shortened) == 0:
-            shortened = format(value, ".4E")
-        return f"約{shortened}（完整原值見提示）"
+    _comparison_display_value = staticmethod(_theme_cmp.comparison_display_value)
 
     def _update_comparison_controls(self) -> None:
-        available = (
-            not self._closed and not self._busy and self._snapshot is not None
-            and self._comparison_worker is None
-        )
-        self.comparison_choose_button.setEnabled(available)
-        self.comparison_load_button.setEnabled(available and self._comparison_paths is not None)
-        self.comparison_toggle.setEnabled(available)
-        loaded = self._comparison_snapshots is not None and not self._closed
-        self.comparison_chain_filter.setEnabled(loaded)
-        self.comparison_theme_filter.setEnabled(loaded)
+        _theme_cmp.update_comparison_controls(self)
 
     def _choose_catalog_root(self) -> None:
-        if self._closed or self._busy or self._catalog_scan_worker is not None:
-            return
-        selected = QFileDialog.getExistingDirectory(
-            self,
-            "更換本機題材版本庫位置",
-            str(self._catalog_root) if self._catalog_root is not None else "",
-        )
-        if not selected:
-            return
-        selected_root = Path(selected).resolve()
-        self.configure_catalog_root(selected_root)
-        self.catalogRootSelected.emit(selected_root)
+        _theme_catalog.choose_catalog_root(self)
 
     def configure_catalog_root(self, root: Path | None) -> None:
         """設定版本庫位置並背景刷新可讀版本清單。"""
-
-        if root is not None and not isinstance(root, Path):
-            raise TypeError("root 必須是 pathlib.Path 或 None")
-        self._catalog_root = root
-        self.catalog_root_label.setText(str(root) if root is not None else "尚未設定")
-        if root is None:
-            self._clear_catalog_version_list("尚未設定版本庫位置。")
-        elif not root.is_dir():
-            self._clear_catalog_version_list(
-                "這個版本庫路徑目前不存在，沒有可選版本。"
-            )
-        else:
-            self.refresh_catalog_versions()
-        self._update_controls()
+        _theme_catalog.configure_catalog_root(self, root)
 
     def _clear_catalog_version_list(self, message: str) -> None:
-        self._catalog_entries = ()
-        self.catalog_list_status_label.setToolTip("")
-        self.catalog_list_status_label.setAccessibleDescription(message)
-        blocker = QSignalBlocker(self.catalog_version_combo)
-        self.catalog_version_combo.clear()
-        self.catalog_version_combo.addItem("目前沒有可選版本", None)
-        del blocker
-        self.catalog_list_status_label.setText(message)
+        _theme_catalog.clear_catalog_version_list(self, message)
 
     def refresh_catalog_versions(self) -> bool:
         """在背景讀取且完整驗證版本庫中的歷史題材版本。"""
-
-        root = self._catalog_root
-        if (
-            self._closed or self._busy or self._catalog_scan_worker is not None
-            or root is None
-        ):
-            return False
-        if not root.is_dir():
-            self._clear_catalog_version_list(
-                "這個版本庫路徑目前不存在，沒有可選版本。"
-            )
-            self._update_controls()
-            return False
-        self._catalog_scan_generation += 1
-        generation = self._catalog_scan_generation
-        self._catalog_scan_result = None
-        self._catalog_scan_error = ""
-        self.catalog_list_status_label.setText("正在驗證版本庫中的已保存版本…")
-        worker = TaskWorker(
-            list_theme_research_snapshots,
-            root,
-            known_at=datetime.now(timezone.utc),
+        return _theme_catalog.refresh_catalog_versions(
+            self, list_snapshots_fn=list_theme_research_snapshots
         )
-        self._catalog_scan_worker = worker
-        self._catalog_scan_worker_generation = generation
-        worker.finished.connect(
-            self._receive_catalog_scan_result, Qt.ConnectionType.QueuedConnection
-        )
-        worker.error.connect(
-            self._receive_catalog_scan_error, Qt.ConnectionType.QueuedConnection
-        )
-        worker.cancelled.connect(
-            self._receive_catalog_scan_cancelled, Qt.ConnectionType.QueuedConnection
-        )
-        worker.native_thread_finished.connect(
-            self._finish_catalog_scan, Qt.ConnectionType.QueuedConnection
-        )
-        self._update_controls()
-        try:
-            worker.start()
-        except Exception as exc:
-            self._catalog_scan_worker = None
-            self._catalog_scan_worker_generation = None
-            self.catalog_list_status_label.setText(
-                f"版本清單無法啟動讀取：{str(exc).splitlines()[0]}"
-            )
-            worker.deleteLater()
-            self._update_controls()
-            return False
-        return True
 
     @Slot(object)
     def _receive_catalog_scan_result(self, result: object) -> None:
@@ -2505,118 +2149,15 @@ class IndustryThemeMapView(QWidget):
 
     @Slot()
     def _finish_catalog_scan(self) -> None:
-        worker = self.sender()
-        if worker is not self._catalog_scan_worker:
-            return
-        result = self._catalog_scan_result
-        error = self._catalog_scan_error
-        self._catalog_scan_worker = None
-        self._catalog_scan_worker_generation = None
-        self._catalog_scan_result = None
-        self._catalog_scan_error = ""
-        try:
-            if self._closed:
-                return
-            if error:
-                self._clear_catalog_version_list(
-                    "版本清單讀取失敗：" + error.splitlines()[0]
-                )
-            elif not isinstance(result, ThemeSnapshotCatalogResult):
-                self._clear_catalog_version_list("版本清單沒有回傳可核驗的讀取結果。")
-            else:
-                self._render_catalog_version_list(result)
-        finally:
-            self._update_controls()
-            worker.deleteLater()
+        _theme_catalog.finish_catalog_scan(self, self.sender())
 
     def _render_catalog_version_list(
         self, result: ThemeSnapshotCatalogResult,
     ) -> None:
-        self._catalog_entries = result.entries
-        blocker = QSignalBlocker(self.catalog_version_combo)
-        self.catalog_version_combo.clear()
-        if not result.entries:
-            self.catalog_version_combo.addItem("目前沒有可讀版本", None)
-        else:
-            self.catalog_version_combo.addItem(
-                f"選擇版本（{len(result.entries)} 個已核驗）", None
-            )
-            for index, entry in enumerate(result.entries):
-                kind = (
-                    "價量研究" if entry.schema == "baldr.theme_research_snapshot.v1"
-                    else "法人流向（櫃買）"
-                )
-                mapping = entry.snapshot.mapping
-                covered_themes = len({(row.chain_name, row.theme_name) for row in mapping})
-                covered_stocks = len({row.stock_id for row in mapping})
-                warning_count = len(entry.snapshot.report.warnings)
-                quality = "已核驗／無提醒" if warning_count == 0 else f"已核驗／{warning_count} 項提醒"
-                label = (
-                    f"{entry.data_date.isoformat()}｜{kind}｜"
-                    f"{covered_themes} 個題材／{covered_stocks} 檔股票｜{quality}"
-                )
-                self.catalog_version_combo.addItem(label, index)
-                details = (
-                    f"資料日：{entry.data_date.isoformat()}\n"
-                    f"版本類型：{kind}\n"
-                    f"映射涵蓋：{covered_themes} 個產業鏈／題材組合、{covered_stocks} 檔股票\n"
-                    f"讀取品質：已通過完整版本 reader；{warning_count} 項資料提醒\n"
-                    f"保存時間：{entry.saved_completed_at.isoformat()}\n"
-                    f"版本識別：{entry.identity_sha256}"
-                )
-                self.catalog_version_combo.setItemData(
-                    self.catalog_version_combo.count() - 1,
-                    details,
-                    Qt.ItemDataRole.ToolTipRole,
-                )
-        del blocker
-        if not result.entries:
-            if result.limited:
-                message = (
-                    "版本庫候選超過安全檢查範圍，沒有宣稱清單完整："
-                    + (result.limit_reason or "讀取上限已達")
-                )
-            elif result.candidate_count:
-                message = (
-                    f"找到 {result.candidate_count} 個版本候選，但都未通過讀取驗證；"
-                    "停留查看拒絕原因，或確認版本檔是否完整。"
-                )
-            else:
-                message = "目前版本庫沒有已保存的題材版本。"
-        else:
-            message = f"已核驗 {result.verified_count} 個可讀版本。"
-            rejected = len(result.rejections)
-            if rejected:
-                message += f"另有 {rejected} 個候選未通過驗證（停留查看原因）。"
-            if result.limited:
-                message += "已達安全檢查上限，清單可能不完整。"
-        rejection_details = "\n".join(
-            f"{item.path}：{item.reason}"
-            for item in result.rejections[:8]
-        )
-        if len(result.rejections) > 8:
-            rejection_details += f"\n另有 {len(result.rejections) - 8} 個拒絕原因未顯示。"
-        self.catalog_list_status_label.setToolTip(rejection_details)
-        self.catalog_list_status_label.setAccessibleDescription(
-            message + ("\n" + rejection_details if rejection_details else "")
-        )
-        self.catalog_list_status_label.setText(message)
-        if self._snapshot is None and not self._busy and result.entries and self.catalog_version_combo.count() > 1:
-            self.catalog_version_combo.setCurrentIndex(1)
-            self._load_selected_catalog_version()
+        _theme_catalog.render_catalog_version_list(self, result)
 
     def _load_selected_catalog_version(self) -> None:
-        if self._closed or self._busy:
-            return
-        selected = self.catalog_version_combo.currentData(Qt.ItemDataRole.UserRole)
-        if type(selected) is not int or not 0 <= selected < len(self._catalog_entries):
-            self.status_label.setText("先從已核驗版本清單選擇一個版本。")
-            return
-        entry = self._catalog_entries[selected]
-        self.load_snapshot(
-            entry.manifest_path,
-            expected_identity_sha256=entry.identity_sha256,
-        )
+        _theme_catalog.load_selected_catalog_version(self)
 
     def load_latest_snapshot(self) -> bool:
         """在明示的本機目錄尋找最新可讀價量版本；不建立或改寫版本。"""

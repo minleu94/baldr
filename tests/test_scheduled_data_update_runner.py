@@ -208,6 +208,31 @@ def _write_test_calendar_cache(cache_root: Path, *, year: int = 2026) -> Path:
     return cache_path
 
 
+@pytest.fixture
+def offline_metadata_calendar(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    """讓 quick metadata 測試使用隔離日曆，避免依賴本機快取或網路。"""
+    cache_root = tmp_path / "calendar"
+    _write_test_calendar_cache(cache_root)
+    monkeypatch.setattr(runner, "_default_calendar_cache_path", lambda: cache_root)
+    monkeypatch.setattr(
+        runner,
+        "_discover_quick_temporary_closures",
+        lambda **kwargs: {
+            "status": "temporary_closure_events_not_found",
+            "network_attempts": 0,
+            "events": [],
+            "errors": [],
+        },
+    )
+    original = runner._calendar_for_run
+
+    def offline_calendar(*args, **kwargs):
+        calendar, _ = original(*args, **kwargs)
+        return calendar, False
+
+    monkeypatch.setattr(runner, "_calendar_for_run", offline_calendar)
+
+
 def test_unknown_legacy_reverification_is_explicit_cli_opt_in() -> None:
     common = ["--data-root", "data", "--output-root", "output"]
     default_args = runner.build_parser().parse_args(common)
@@ -578,6 +603,7 @@ def test_run_step_marks_successful_partial_market_publication_as_warning() -> No
     assert steps[0]["result"]["failed_dates"] == ["2026-10-23"]
 
 
+@pytest.mark.usefixtures("offline_metadata_calendar")
 def test_scheduled_target_weekday_uses_today_on_weekday() -> None:
     assert _scheduled_target_weekday(date(2026, 7, 3)) == date(2026, 7, 3)
 
@@ -616,11 +642,13 @@ def test_market_run_passes_one_capture_sink_to_specialized_publisher() -> None:
     assert capture_manifests == [capture]
 
 
+@pytest.mark.usefixtures("offline_metadata_calendar")
 def test_scheduled_target_weekday_falls_back_to_friday_on_weekend() -> None:
     assert _scheduled_target_weekday(date(2026, 7, 4)) == date(2026, 7, 3)
     assert _scheduled_target_weekday(date(2026, 7, 5)) == date(2026, 7, 3)
 
 
+@pytest.mark.usefixtures("offline_metadata_calendar")
 def test_weekday_window_includes_requested_number_of_weekdays() -> None:
     start_date, end_date = _weekday_window(date(2026, 7, 3), 5)
 
@@ -712,6 +740,7 @@ def test_currentity_recompute_keeps_no_update_diagnostic_when_output_is_empty() 
     )
 
 
+@pytest.mark.usefixtures("offline_metadata_calendar")
 def test_quick_update_publishes_running_before_work_and_terminal_metadata(
     tmp_path, monkeypatch
 ) -> None:
@@ -803,6 +832,7 @@ def test_quick_update_publishes_running_before_work_and_terminal_metadata(
     release_heavy_chain_reservation(recovered_reservation)
 
 
+@pytest.mark.usefixtures("offline_metadata_calendar")
 def test_monthly_revenue_research_capture_runs_after_capacity_release_without_changing_core(
     tmp_path, monkeypatch
 ) -> None:
@@ -1000,6 +1030,7 @@ def _patch_verified_technical_reuse_for_metadata_unit_test(monkeypatch) -> None:
     )
 
 
+@pytest.mark.usefixtures("offline_metadata_calendar")
 def test_quick_update_can_skip_optional_broker_branch_for_bounded_core_run(
     tmp_path, monkeypatch
 ) -> None:
@@ -1080,6 +1111,7 @@ def test_quick_update_can_skip_optional_broker_branch_for_bounded_core_run(
     )
 
 
+@pytest.mark.usefixtures("offline_metadata_calendar")
 def test_quick_update_can_skip_candidate_without_resolving_configured_path(
     tmp_path, monkeypatch
 ) -> None:
@@ -1169,6 +1201,7 @@ def test_quick_update_can_skip_candidate_without_resolving_configured_path(
         (date(2026, 7, 6), ("institutional", "tdcc"), True),
     ],
 )
+@pytest.mark.usefixtures("offline_metadata_calendar")
 def test_quick_update_reports_candidate_step_when_candidate_path_is_configured(
     tmp_path, monkeypatch, run_date, expected_sources, include_tdcc
 ) -> None:
@@ -1359,6 +1392,7 @@ def test_tdcc_retry_preserves_legacy_normalized_max(tmp_path, with_date_index, s
     ) == expected
 
 
+@pytest.mark.usefixtures("offline_metadata_calendar")
 def test_quick_update_releases_capacity_reservation_after_service_exception(
     tmp_path, monkeypatch
 ) -> None:
@@ -1888,6 +1922,7 @@ def test_quick_runner_does_not_sync_legacy_failed_industry_without_capture(
     assert observed["industry_syncs"] == 0
 
 
+@pytest.mark.usefixtures("offline_metadata_calendar")
 def test_quick_runner_keeps_verified_industry_noop_on_legacy_sync_path(
     tmp_path, monkeypatch
 ) -> None:

@@ -51,3 +51,13 @@ def test_restated_invocation_is_reexported_and_source_pinned():
     assert bridge.CurrentRestatedResearchError is invocation.CurrentRestatedResearchError
     code_pins = bridge.capture_current_restated_training_code_pins()
     assert path in bridge._normalize_code_pins(code_pins)
+
+
+def test_restated_model_validation_is_source_pinned():
+    from ml_module import current_restated_model_validation as validation
+
+    path = "ml_module/current_restated_model_validation.py"
+    assert bridge._validate_model_bundle is validation._validate_model_bundle
+    assert bridge._declared_estimator_classes is validation._declared_estimator_classes
+    code_pins = bridge.capture_current_restated_training_code_pins()
+    assert path in bridge._normalize_code_pins(code_pins)

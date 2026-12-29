@@ -72,6 +72,7 @@ from ui_qt.views.industry_theme.heatmap_order import heatmap_metric_value, order
 from ui_qt.views.industry_theme.heatmap_tile import build_heatmap_tile
 from ui_qt.views.industry_theme.stock_lookup import search_stock_mappings
 from ui_qt.views.industry_theme.version_panel import build_version_panel
+from ui_qt.views.industry_theme.observation_cards import build_observation_cards
 from ui_qt.views.industry_theme.comparison_widgets import build_comparison_widgets
 from ui_qt.views.industry_theme.quick_navigation import build_quick_navigation
 from ui_qt.views.industry_theme import catalog_panel as _theme_catalog
@@ -483,124 +484,21 @@ class IndustryThemeMapView(QWidget):
         self.summary_label.setTextFormat(Qt.TextFormat.PlainText)
         summary_layout.addWidget(self.summary_label)
 
-        self.observations_group = QGroupBox("步驟 3A｜全市場完整覆蓋觀察重點（跨題材對照）")
-        observations_layout = QVBoxLayout(self.observations_group)
-        self.observations_guide_label = QLabel(
-            "全市場橫向比較（不限上方選定題材）：匯總五個維度的單日領先／落後代表，可對照下方排行挑選感興趣的題材。"
-        )
-        self.observations_guide_label.setWordWrap(True)
-        self.observations_guide_label.setStyleSheet(
-            f"color: {MIDNIGHT_ANALYST.text_secondary}; font-size: 11px;"
-        )
-        observations_layout.addWidget(self.observations_guide_label)
-        self.observation_cards_layout = QGridLayout()
-        observations_layout.addLayout(self.observation_cards_layout)
-        self.observation_missing_label = QLabel("尚未載入題材觀察值。")
-        self.observation_missing_label.setWordWrap(True)
-        observations_layout.addWidget(self.observation_missing_label)
-        self.observation_cards: dict[str, QGroupBox] = {}
-        observations_layout.setSpacing(8)
-        self.leader_card_topics: dict[str, QLabel] = {}
-        self.leader_card_values: dict[str, QLabel] = {}
-        self.leader_card_coverages: dict[str, QLabel] = {}
-        self.leader_card_breadth_labels: dict[str, QLabel] = {}
-        self.leader_card_breadth_bars: dict[str, QWidget] = {}
-        self.leader_card_breadth_segments: dict[str, tuple[QFrame, QFrame, QFrame]] = {}
-        self.leader_card_institutional_labels: dict[str, QLabel] = {}
-        self.leader_card_institutional_bars: dict[str, QWidget] = {}
-        self.leader_card_institutional_segments: dict[str, tuple[QFrame, QFrame, QFrame]] = {}
-        card_titles = (
-            ("return", "領先題材｜平均日漲幅"),
-            ("return_laggard", "落後題材｜平均日漲幅"),
-            ("turnover", "較高成交金額"),
-            ("institutional", "法人淨流向"),
-            ("volume", "五日量能"),
-        )
-        for key, title in card_titles:
-            card = QGroupBox(title)
-            card_layout = QVBoxLayout(card)
-            topic_label = QLabel("尚未載入")
-            topic_label.setAccessibleName(f"{title}觀察題材")
-            topic_label.setWordWrap(True)
-            value_label = QLabel("資料不足")
-            value_label.setAccessibleName(f"{title}觀察值")
-            value_label.setWordWrap(True)
-            value_label.setStyleSheet(
-                f"color: {MIDNIGHT_ANALYST.text_primary}; font-size: 15px; font-weight: 600;"
-            )
-            coverage_label = QLabel("尚未載入")
-            coverage_label.setAccessibleName(f"{title}欄位覆蓋")
-            coverage_label.setWordWrap(True)
-            card_layout.addWidget(topic_label)
-            card_layout.addWidget(value_label)
-            if key in {"return", "return_laggard"}:
-                breadth_label = QLabel("題材成員漲跌：尚未載入")
-                breadth_label.setAccessibleName(f"{title}題材成員漲跌分布")
-                breadth_label.setWordWrap(True)
-                bar = QWidget(card)
-                bar.setAccessibleName(f"{title}題材成員漲跌比例圖")
-                bar_layout = QHBoxLayout(bar)
-                bar_layout.setContentsMargins(0, 0, 0, 0)
-                bar_layout.setSpacing(2)
-                segments = []
-                for name, color in (
-                    ("上漲成員", MIDNIGHT_ANALYST.market_up),
-                    ("下跌成員", MIDNIGHT_ANALYST.market_down),
-                    ("平盤成員", MIDNIGHT_ANALYST.market_flat),
-                ):
-                    segment = QFrame(bar)
-                    segment.setAccessibleName(name)
-                    segment.setMinimumHeight(8)
-                    segment.setMaximumHeight(8)
-                    segment.setStyleSheet(
-                        f"background-color: {color}; border-radius: 4px;"
-                    )
-                    segment.hide()
-                    bar_layout.addWidget(segment, 0)
-                    segments.append(segment)
-                card_layout.addWidget(breadth_label)
-                card_layout.addWidget(bar)
-                self.leader_card_breadth_labels[key] = breadth_label
-                self.leader_card_breadth_bars[key] = bar
-                self.leader_card_breadth_segments[key] = tuple(segments)
-                institutional_label = QLabel("題材成員法人淨額：尚未載入")
-                institutional_label.setAccessibleName(f"{title}題材成員法人淨額分布")
-                institutional_label.setWordWrap(True)
-                institutional_bar = QWidget(card)
-                institutional_bar.setAccessibleName(f"{title}題材成員法人淨額比例圖")
-                institutional_bar_layout = QHBoxLayout(institutional_bar)
-                institutional_bar_layout.setContentsMargins(0, 0, 0, 0)
-                institutional_bar_layout.setSpacing(2)
-                institutional_segments = []
-                for name, color in (
-                    ("法人淨買超成員", MIDNIGHT_ANALYST.market_up),
-                    ("法人淨賣超成員", MIDNIGHT_ANALYST.market_down),
-                    ("法人淨額持平成員", MIDNIGHT_ANALYST.market_flat),
-                ):
-                    segment = QFrame(institutional_bar)
-                    segment.setAccessibleName(name)
-                    segment.setMinimumHeight(8)
-                    segment.setMaximumHeight(8)
-                    segment.setStyleSheet(
-                        f"background-color: {color}; border-radius: 4px;"
-                    )
-                    segment.hide()
-                    institutional_bar_layout.addWidget(segment, 0)
-                    institutional_segments.append(segment)
-                card_layout.addWidget(institutional_label)
-                card_layout.addWidget(institutional_bar)
-                self.leader_card_institutional_labels[key] = institutional_label
-                self.leader_card_institutional_bars[key] = institutional_bar
-                self.leader_card_institutional_segments[key] = tuple(
-                    institutional_segments
-                )
-            card_layout.addWidget(coverage_label)
-            self.observation_cards[key] = card
-            self.observation_cards_layout.addWidget(card, 0, len(self.observation_cards) - 1)
-            card.hide()
-            self.leader_card_topics[key] = topic_label
-            self.leader_card_values[key] = value_label
-            self.leader_card_coverages[key] = coverage_label
+        observation_panel = build_observation_cards()
+        self.observations_group = observation_panel.observations_group
+        self.observations_guide_label = observation_panel.observations_guide_label
+        self.observation_cards_layout = observation_panel.observation_cards_layout
+        self.observation_missing_label = observation_panel.observation_missing_label
+        self.observation_cards = observation_panel.observation_cards
+        self.leader_card_topics = observation_panel.leader_card_topics
+        self.leader_card_values = observation_panel.leader_card_values
+        self.leader_card_coverages = observation_panel.leader_card_coverages
+        self.leader_card_breadth_labels = observation_panel.leader_card_breadth_labels
+        self.leader_card_breadth_bars = observation_panel.leader_card_breadth_bars
+        self.leader_card_breadth_segments = observation_panel.leader_card_breadth_segments
+        self.leader_card_institutional_labels = observation_panel.leader_card_institutional_labels
+        self.leader_card_institutional_bars = observation_panel.leader_card_institutional_bars
+        self.leader_card_institutional_segments = observation_panel.leader_card_institutional_segments
         content_layout.addWidget(self.observations_group)
         # 使用者先看方向、數值和成員分母；版本來源細節仍保留在下方摘要。
         content_layout.removeWidget(self.observations_group)

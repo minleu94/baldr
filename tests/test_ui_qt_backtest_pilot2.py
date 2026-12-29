@@ -486,3 +486,192 @@ def test_portfolio_history_slow_query_keeps_ui_timer_responsive(
         _wait_history_idle(qapp, view)
         timer.stop()
         view.close()
+
+
+def _registry_metadata(run_id):
+    return SimpleNamespace(
+        run_id=run_id, run_type="recommendation_portfolio",
+        normalized_params={}, original_input={},
+    )
+
+
+def _wait_registry_workers(qapp, view, timeout_sec=5):
+    deadline = time.monotonic() + timeout_sec
+    while time.monotonic() < deadline:
+        qapp.processEvents()
+        if not any(worker.isRunning() for worker in view._registry_portfolio_workers):
+            qapp.processEvents()
+            return
+        QTest.qWait(10)
+    raise TimeoutError("registry workers did not stop")
+
+
+def test_slow_registry_read_keeps_ui_responsive_and_discards_old_result(
+    qapp, tmp_path, monkeypatch
+):
+    import pandas as pd
+    from app_module.recommendation_portfolio_dtos import RecommendationPortfolioBacktestResultDTO
+    from ui_qt.views import backtest_view as module
+
+    view = _make_view(tmp_path, 0)
+    result = RecommendationPortfolioBacktestResultDTO({}, pd.DataFrame(), pd.DataFrame(), [], [], [])
+    entered, release = threading.Event(), threading.Event()
+    shown = []
+
+    def fake_read(_config, _service, metadata, *, cancel_callback=None):
+        if metadata.run_id == "old":
+            entered.set()
+            if not release.wait(5):
+                raise TimeoutError("test did not release old read")
+        return result
+
+    monkeypatch.setattr(module, "read_exact_portfolio_result", fake_read)
+    monkeypatch.setattr(view, "_show_recommendation_portfolio_result",
+                        lambda result, **kwargs: shown.append((view.current_recommendation_registry_run_id, result)))
+    ticks = []
+    timer = QTimer(view)
+    timer.setInterval(25)
+    timer.timeout.connect(lambda: ticks.append(time.monotonic()))
+    timer.start()
+    try:
+        view._open_recommendation_registry_run(_registry_metadata("old"))
+        deadline = time.monotonic() + 3
+        while not entered.is_set() and time.monotonic() < deadline:
+            QTest.qWait(10)
+        assert entered.is_set()
+        assert "正在讀取已保存推薦回放" in view.product_run_status.text()
+        ticks.clear()
+        QTest.qWait(200)
+        assert len(ticks) >= 3
+        view._open_recommendation_registry_run(_registry_metadata("new"))
+        deadline = time.monotonic() + 3
+        while not shown and time.monotonic() < deadline:
+            QTest.qWait(10)
+        assert shown == [("new", result)]
+        assert "來源完整性已核對" in view.product_run_status.text()
+        release.set()
+        _wait_registry_workers(qapp, view)
+        assert shown == [("new", result)]
+    finally:
+        release.set()
+        view.begin_shutdown()
+        _wait_registry_workers(qapp, view)
+        timer.stop()
+        view.close()
+
+
+def test_registry_read_shutdown_waits_and_does_not_apply_queued_result(
+    qapp, tmp_path, monkeypatch
+):
+    from ui_qt.views import backtest_view as module
+
+    view = _make_view(tmp_path, 0)
+    entered, release = threading.Event(), threading.Event()
+    shown = []
+
+    def fake_read(*args, **kwargs):
+        entered.set()
+        if not release.wait(5):
+            raise TimeoutError("test did not release read")
+        return object()
+
+    monkeypatch.setattr(module, "read_exact_portfolio_result", fake_read)
+    monkeypatch.setattr(module.QMessageBox, "critical", lambda *args: shown.append(args))
+    try:
+        view.show()
+        qapp.processEvents()
+        view._open_recommendation_registry_run(_registry_metadata("pending"))
+        deadline = time.monotonic() + 3
+        while not entered.is_set() and time.monotonic() < deadline:
+            QTest.qWait(10)
+        assert entered.is_set()
+        assert view.close() is False
+        assert view.isVisible()
+        release.set()
+        _wait_registry_workers(qapp, view)
+        assert view.request_cooperative_shutdown() is True
+        assert view.close() is True
+        assert not shown
+    finally:
+        release.set()
+        view.begin_shutdown()
+        _wait_registry_workers(qapp, view)
+        view.close()
+
+
+@pytest.mark.parametrize("known_error", [True, False])
+def test_registry_read_error_keeps_existing_result_and_shows_safe_message(
+    qapp, tmp_path, monkeypatch, known_error
+):
+    from app_module.recommendation.portfolio_result_reader import RecommendationPortfolioResultReadbackError
+    from ui_qt.views import backtest_view as module
+
+    view = _make_view(tmp_path, 0)
+    view.current_recommendation_registry_run_id = "previous"
+    messages = []
+    error = RecommendationPortfolioResultReadbackError("來源驗證失敗") if known_error else RuntimeError("internal detail")
+
+    def fail_read(*args, **kwargs):
+        raise error
+
+    monkeypatch.setattr(module, "read_exact_portfolio_result", fail_read)
+    monkeypatch.setattr(module.QMessageBox, "critical", lambda *args: messages.append(args))
+    try:
+        view._open_recommendation_registry_run(_registry_metadata("new"))
+        _wait_registry_workers(qapp, view)
+        assert view.current_recommendation_registry_run_id == "previous"
+        assert len(messages) == 1
+        assert ("來源驗證失敗" if known_error else "沒有套用部分結果") in messages[0][2]
+        assert "internal detail" not in messages[0][2]
+    finally:
+        view.begin_shutdown()
+        _wait_registry_workers(qapp, view)
+        view.close()
+
+
+def test_registry_read_cannot_overwrite_newly_selected_legacy_result(
+    qapp, tmp_path, monkeypatch
+):
+    import pandas as pd
+    from app_module.recommendation_portfolio_dtos import RecommendationPortfolioBacktestResultDTO
+    from ui_qt.views import backtest_view as module
+
+    view = _make_view(tmp_path, 0)
+    entered, release = threading.Event(), threading.Event()
+    result = RecommendationPortfolioBacktestResultDTO({}, pd.DataFrame(), pd.DataFrame(), [], [], [])
+    shown = []
+
+    def slow_read(*args, **kwargs):
+        entered.set()
+        if not release.wait(5):
+            raise TimeoutError("test did not release read")
+        return result
+
+    monkeypatch.setattr(module, "read_exact_portfolio_result", slow_read)
+    monkeypatch.setattr(view, "_show_recommendation_portfolio_result",
+                        lambda result, **kwargs: shown.append(kwargs["result_source"]))
+    view.portfolio_run_repository = SimpleNamespace(
+        load_run=lambda run_id: {"result_dto": result, "notes": ""}
+    )
+    with QSignalBlocker(view.portfolio_history_combo):
+        view.portfolio_history_combo.clear()
+        view.portfolio_history_combo.addItem("legacy", "legacy-id")
+    try:
+        view._open_recommendation_registry_run(_registry_metadata("old"))
+        deadline = time.monotonic() + 3
+        while not entered.is_set() and time.monotonic() < deadline:
+            QTest.qWait(10)
+        assert entered.is_set()
+        view._on_portfolio_history_changed(0)
+        assert shown == ["legacy_history"]
+        assert "不再套用先前讀回" in view.product_run_status.text()
+        release.set()
+        _wait_registry_workers(qapp, view)
+        assert shown == ["legacy_history"]
+        assert view.current_portfolio_run_id == "legacy-id"
+        assert view.current_recommendation_registry_run_id is None
+    finally:
+        release.set()
+        view.begin_shutdown()
+        _wait_registry_workers(qapp, view)
+        view.close()

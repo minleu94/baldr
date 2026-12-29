@@ -623,3 +623,21 @@ def test_noncanonical_snapshot_date_fails_closed(tmp_path: Path) -> None:
 
     with pytest.raises(RecommendationPortfolioResultReadbackError, match="canonical"):
         reader.read(saved.run_id)
+
+
+def test_ui_readback_helper_loads_verified_portfolio_with_cancellation_callback(tmp_path: Path) -> None:
+    from ui_qt.views.backtest.portfolio_registry_read import read_exact_portfolio_result
+
+    service, persistence, _ = _services(tmp_path)
+    expected = _portfolio_result()
+    saved = _save_result(service, persistence, "stage-c-ui-async", expected)
+    loaded = read_exact_portfolio_result(
+        service.config, service, saved, cancel_callback=lambda: False
+    )
+    assert type(loaded) is RecommendationPortfolioBacktestResultDTO
+    assert loaded.summary == expected.summary
+    assert loaded.equity_curve.equals(expected.equity_curve)
+    assert loaded.trades.equals(expected.trades)
+    assert [snapshot.as_of_date for snapshot in loaded.snapshots] == [
+        snapshot.as_of_date for snapshot in expected.snapshots
+    ]

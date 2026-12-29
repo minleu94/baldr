@@ -84,6 +84,7 @@ from ui_qt.views.backtest.helpers import (
 )
 from ui_qt.views.backtest import research_run_metadata
 from ui_qt.views.backtest.saved_charts import update_saved_charts
+from ui_qt.views.backtest.portfolio_registry_read import read_exact_portfolio_result
 from ui_qt.views.backtest.portfolio_history_query import fetch_portfolio_history_page
 from ui_qt.views.backtest.walkforward_presenter import (
     build_walkforward_frame, format_train_test_summary, format_walkforward_summary,
@@ -357,6 +358,7 @@ class BacktestView(QWidget):
         self._recommendation_portfolio_result_generation: Optional[int] = None
         self._recommendation_portfolio_result_source: str | None = None
         self._registry_portfolio_open_request_id = 0
+        self._registry_portfolio_workers: set[TaskWorker] = set()
         self.current_recommendation_registry_run_id: str | None = None
 
         # 初始化說明資料結構（集中管理）
@@ -1226,7 +1228,7 @@ class BacktestView(QWidget):
     def _mark_research_execution_started(self) -> None:
         """標記新一輪研究執行已開始，用於阻擋舊結果保存。"""
         self._execution_generation += 1
-        self._registry_portfolio_open_request_id += 1
+        self._invalidate_registry_portfolio_read()
         self.current_report = None
         self.current_run_id = None
         self.current_recommendation_portfolio_result = None
@@ -2260,6 +2262,7 @@ class BacktestView(QWidget):
             self.promote_portfolio_result_btn.setEnabled(False)
             return
 
+        self._invalidate_registry_portfolio_read()
         try:
             loaded_data = self.portfolio_run_repository.load_run(run_id)
             if not loaded_data:
@@ -3389,6 +3392,17 @@ class BacktestView(QWidget):
         self.current_recommendation_registry_run_id = metadata.run_id
         return metadata.run_id
 
+    def _invalidate_registry_portfolio_read(self) -> None:
+        """選取其他結果或開始新研究時，取消並丟棄舊讀回。"""
+        self._registry_portfolio_open_request_id += 1
+        cancelled = False
+        for worker in tuple(self._registry_portfolio_workers):
+            if worker.isRunning():
+                worker.cancel(cooperative=True, wait=False)
+                cancelled = True
+        if cancelled:
+            self._set_execution_status("已切換來源｜不再套用先前讀回")
+
     def _open_recommendation_registry_run(
         self,
         metadata: ResearchRunMetadataDTO,
@@ -3402,52 +3416,65 @@ class BacktestView(QWidget):
             QMessageBox.warning(self, "無法開啟", "只支援開啟 Registry 推薦回放。")
             return
         run_id = metadata.run_id
-        self._registry_portfolio_open_request_id += 1
+        self._invalidate_registry_portfolio_read()
         request_id = self._registry_portfolio_open_request_id
         execution_generation = self._execution_generation
+
+        self._set_execution_status(
+            "正在讀取已保存推薦回放", "正在背景核對來源與完整性；現有結果會保留。"
+        )
+        config = self.config
+        service = self.research_run_service
+
+        def read_task(cancel_callback=None):
+            try:
+                result = read_exact_portfolio_result(
+                    config, service, metadata, cancel_callback=cancel_callback
+                )
+                return request_id, execution_generation, metadata, result, None
+            except Exception as exc:
+                return request_id, execution_generation, metadata, None, exc
+
+        worker = TaskWorker(read_task)
+        self._registry_portfolio_workers.add(worker)
+        worker.finished.connect(self._on_registry_portfolio_read_finished)
+        worker.native_thread_finished.connect(self._on_registry_portfolio_worker_finished)
+        worker.native_thread_finished.connect(worker.deleteLater)
+        worker.start()
+
+    @Slot()
+    def _on_registry_portfolio_worker_finished(self) -> None:
+        worker = self.sender()
+        self._registry_portfolio_workers.discard(worker)
+
+    @Slot(object)
+    def _on_registry_portfolio_read_finished(self, outcome: object) -> None:
         from app_module.recommendation.portfolio_result_reader import (
             PortfolioResultReadbackUnavailable,
             RecommendationPortfolioResultReadbackError,
-            RecommendationPortfolioResultReader,
         )
 
-        try:
-            if self.config is None:
-                raise RuntimeError("缺少讀取 R012 child 所需的應用程式設定")
-            from app_module.recommendation.composition import build_recommendation_composition
-
-            composition = build_recommendation_composition(self.config)
-            reader = RecommendationPortfolioResultReader(
-                self.research_run_service,
-                composition.persistence,
-            )
-            from app_module.saved_strategy_rule_card import metadata_sha256
-            before = self.research_run_service.repository.get_metadata(run_id)
-            if before is None or metadata_sha256(before) != metadata_sha256(metadata):
-                raise ValueError("選取的 Registry 推薦回放來源已修訂")
-            result = reader.read(run_id)
-            after = self.research_run_service.repository.get_metadata(run_id)
-            if after is None or metadata_sha256(after) != metadata_sha256(metadata):
-                raise ValueError("Registry 推薦回放讀取期間來源已修訂")
-        except Exception as exc:
-            if (
-                request_id == self._registry_portfolio_open_request_id
-                and execution_generation == self._execution_generation
-            ):
-                message = (
-                    str(exc)
-                    if isinstance(exc, RecommendationPortfolioResultReadbackError)
-                    else "Registry portfolio 完整性讀取失敗；沒有套用部分結果。"
-                )
-                QMessageBox.critical(self, "推薦回放讀回失敗", message)
+        if not isinstance(outcome, tuple) or len(outcome) != 5:
             return
-
+        request_id, execution_generation, metadata, result, error = outcome
         if (
-            request_id != self._registry_portfolio_open_request_id
+            self._portfolio_history_shutdown
+            or request_id != self._registry_portfolio_open_request_id
             or execution_generation != self._execution_generation
         ):
             return
+        if error is not None:
+            message = (
+                str(error)
+                if isinstance(error, RecommendationPortfolioResultReadbackError)
+                else "Registry portfolio 完整性讀取失敗；沒有套用部分結果。"
+            )
+            self._set_execution_status("推薦回放讀回失敗｜保留原結果", message)
+            QMessageBox.critical(self, "推薦回放讀回失敗", message)
+            return
+        run_id = metadata.run_id
         if isinstance(result, PortfolioResultReadbackUnavailable):
+            self._set_execution_status("完整推薦回放不可用｜保留原結果")
             QMessageBox.information(
                 self,
                 "完整結果不可用",
@@ -3456,6 +3483,7 @@ class BacktestView(QWidget):
             )
             return
         if type(result) is not RecommendationPortfolioBacktestResultDTO:
+            self._set_execution_status("推薦回放讀回失敗｜保留原結果")
             QMessageBox.critical(
                 self,
                 "推薦回放讀回失敗",
@@ -3474,6 +3502,7 @@ class BacktestView(QWidget):
             dict(config_snapshot) if isinstance(config_snapshot, dict) else {}
         )
         self._show_recommendation_portfolio_result(result, result_source="registry")
+        self._set_execution_status("已讀取保存推薦回放｜來源完整性已核對")
         self.save_portfolio_result_btn.setEnabled(False)
         self.delete_portfolio_result_btn.setEnabled(False)
         self.promote_portfolio_result_btn.setEnabled(False)
@@ -3883,6 +3912,7 @@ class BacktestView(QWidget):
         if not run_id:
             return
 
+        self._invalidate_registry_portfolio_read()
         if run_data is None:
             run_data = self.run_repository.load_run_data(run_id)
         if not run_data:
@@ -3941,6 +3971,7 @@ class BacktestView(QWidget):
 
     def _open_research_history_result(self, selected: Any) -> None:
         """lookup 已核對 exact 來源；回到既有結果呈現，不重跑或借另一份結果。"""
+        self._invalidate_registry_portfolio_read()
         from app_module.research_history_lookup import REGISTRY_BACKTEST_TYPES
         entry, loaded = selected.entry, selected.result
         if entry.source_kind == "registry" and entry.run_type == "recommendation_portfolio":
@@ -5134,6 +5165,7 @@ class BacktestView(QWidget):
         if not self.run_repository:
             return
 
+        self._invalidate_registry_portfolio_read()
         # 載入 run 數據
         run_data = self.run_repository.load_run_data(run_id)
         if not run_data:
@@ -5434,10 +5466,12 @@ class BacktestView(QWidget):
     def request_cooperative_shutdown(self) -> bool:
         self._portfolio_history_shutdown = True
         self._portfolio_history_generation += 1
+        self._registry_portfolio_open_request_id += 1
         workers = [
             self.worker,
             self._portfolio_history_worker,
             *self._portfolio_history_workers,
+            *self._registry_portfolio_workers,
             *self._report_export_workers,
         ]
         result_panel = getattr(self, "result_panel", None)

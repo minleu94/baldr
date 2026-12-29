@@ -37,8 +37,8 @@
       "note": "已完成 Phase 1 拆分（8,769 -> 5,453），鎖定上限防止回漲"
     },
     "ui_qt/main.py": {
-      "max_lines": 2720,
-      "note": "已完成第二輪拆分（5,060 -> 2,720），鎖定上限防止回漲"
+      "max_lines": 1480,
+      "note": "已完成第三輪拆分（2,720 -> 1,480），鎖定上限於 1,500 行以內"
     },
     "ui_qt/views/decision_desk_view.py": {
       "max_lines": 4559,

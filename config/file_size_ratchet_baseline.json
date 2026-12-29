@@ -83,6 +83,10 @@
     "data_module/formal_daily_input_producer.py": {
       "max_lines": 4963,
       "note": "Phase 5 已按原件／PIT／Paper 責任拆分（7,273 -> 4,963），鎖定上限"
+    },
+    "data_module/pit_taxonomy_source_producer.py": {
+      "max_lines": 4954,
+      "note": "本輪切分後鎖定 4,954 行；驗證及日曆測試環境差異見任務收據。"
     }
   }
 }

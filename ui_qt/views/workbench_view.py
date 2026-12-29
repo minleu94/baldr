@@ -123,6 +123,7 @@ from ui_qt.views.workbench.market_breadth_widgets import build_market_breadth_wi
 from ui_qt.views.workbench.daily_source_controls import build_daily_source_controls
 from ui_qt.views.workbench.daily_journey_renderer import render_daily_journey
 from ui_qt.views.workbench.workflow_panel import build_workflow_panel
+from ui_qt.views.workbench.detail_inspector import build_detail_inspector
 from ui_qt.views.workbench.queue_tabs import build_queue_tabs
 from ui_qt.views.workbench.advice_empty_state import build_advice_empty_state
 from ui_qt.views.workbench.advice_summary_widgets import build_advice_summary
@@ -1212,72 +1213,25 @@ class UnifiedDecisionWorkbenchView(QWidget):
         self.review_table = queue.review_table
         list_layout.addWidget(self.advanced_queue_tabs)
 
-        detail_panel, self.detail_section_title = self._panel_with_title("詳情檢視 / Inspector")
-        detail_panel.setMinimumWidth(0)
-        self.detail_panel = detail_panel
-        self.detail_title_label = QLabel("尚未選取項目")
-        detail_title_font = QFont()
-        detail_title_font.setPointSize(13)
-        detail_title_font.setBold(True)
-        self.detail_title_label.setFont(detail_title_font)
-        self.detail_title_label.setWordWrap(True)
-        self.detail_title_label.setTextInteractionFlags(Qt.TextSelectableByMouse)
-        self.detail_title_label.setStyleSheet(f"color: {MIDNIGHT_ANALYST.text_primary};")
-        self.detail_status_label = QLabel("")
-        self.detail_status_label.setWordWrap(True)
-        self.detail_status_label.setTextInteractionFlags(Qt.TextSelectableByMouse)
-        self.detail_status_label.setStyleSheet(
-            f"color: {MIDNIGHT_ANALYST.text_secondary}; font-weight: 700;"
+        inspector = build_detail_inspector(
+            self._panel_with_title, self._make_detail_box,
+            self._open_selected_detail_target, self._toggle_detail_technical,
         )
-        self.detail_body_label = QLabel("")
-        self.detail_body_label.setWordWrap(True)
-        self.detail_body_label.setTextInteractionFlags(Qt.TextSelectableByMouse)
-        self.detail_body_label.setStyleSheet(
-            f"background: {MIDNIGHT_ANALYST.surface_2}; color: {MIDNIGHT_ANALYST.text_secondary}; "
-            f"border: 1px solid {MIDNIGHT_ANALYST.border}; "
-            f"border-radius: {MIDNIGHT_ANALYST.radius_panel}px; padding: 10px; line-height: 135%;"
-        )
-        self.detail_drilldown_button = QPushButton("開啟下鑽")
-        self.detail_drilldown_button.setProperty("variant", "secondary")
-        self.detail_drilldown_button.clicked.connect(self._open_selected_detail_target)
-        self._selected_detail_target = ""
-        self._selected_detail_item = None
-        detail_panel.layout.addWidget(self.detail_title_label)
-        detail_header_row = QWidget()
-        detail_header_layout = QHBoxLayout(detail_header_row)
-        detail_header_layout.setContentsMargins(0, 0, 0, 0)
-        detail_header_layout.setSpacing(8)
-        self.detail_status_badge = QLabel("")
-        self.detail_status_badge.setAlignment(Qt.AlignCenter)
-        self.detail_status_badge.setMinimumHeight(26)
-        detail_header_layout.addWidget(self.detail_status_badge, 0)
-        detail_header_layout.addWidget(self.detail_status_label, 1)
-        detail_panel.layout.addWidget(detail_header_row)
+        self._selected_detail_item = inspector._selected_detail_item
+        self._selected_detail_target = inspector._selected_detail_target
+        self.detail_body_label = inspector.detail_body_label
+        self.detail_diagnostics_box = inspector.detail_diagnostics_box
+        self.detail_drilldown_button = inspector.detail_drilldown_button
+        self.detail_panel = inspector.detail_panel
+        self.detail_section_title = inspector.detail_section_title
+        self.detail_source_box = inspector.detail_source_box
+        self.detail_status_badge = inspector.detail_status_badge
+        self.detail_status_label = inspector.detail_status_label
+        self.detail_summary_box = inspector.detail_summary_box
+        self.detail_technical_button = inspector.detail_technical_button
+        self.detail_title_label = inspector.detail_title_label
+        detail_panel = self.detail_panel
 
-        self.detail_summary_box = self._make_detail_box()
-        self.detail_source_box = self._make_detail_box()
-        self.detail_diagnostics_box = self._make_detail_box()
-        detail_panel.layout.addWidget(self.detail_summary_box)
-        detail_panel.layout.addWidget(self.detail_source_box)
-        detail_panel.layout.addWidget(self.detail_diagnostics_box)
-        self.detail_body_label.setVisible(False)
-        self.detail_technical_button = QPushButton("查看技術欄位（DTO raw）")
-        self.detail_technical_button.setProperty("variant", "secondary")
-        self.detail_technical_button.setCheckable(True)
-        self.detail_technical_button.setAccessibleName("查看 Workbench 技術欄位")
-        self.detail_technical_button.setAccessibleDescription(
-            "展開既有 DTO 的來源追蹤、診斷、代碼與欄位可用性；不會執行查詢或計算。"
-        )
-        self.detail_technical_button.toggled.connect(self._toggle_detail_technical)
-        detail_panel.layout.addWidget(self.detail_drilldown_button)
-        detail_panel.layout.insertWidget(
-            detail_panel.layout.indexOf(self.detail_drilldown_button),
-            self.detail_body_label,
-        )
-        detail_panel.layout.insertWidget(
-            detail_panel.layout.indexOf(self.detail_drilldown_button),
-            self.detail_technical_button,
-        )
         primary_layout.addWidget(list_column, 3, Qt.AlignTop)
         primary_layout.addWidget(detail_panel, 2, Qt.AlignTop)
 

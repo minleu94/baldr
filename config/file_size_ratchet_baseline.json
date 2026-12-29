@@ -91,6 +91,10 @@
     "tests/test_ui_qt_revenue_main_journey.py": {
       "max_lines": 4947,
       "note": "本輪拆出 F12 descriptor probe 並鎖定；完整旅程既存缺口見任務收據。"
+    },
+    "data_module/portfolio_ml_direct_numeric_store.py": {
+      "max_lines": 4975,
+      "note": "年度 writer 與唯讀 custody 拆分後鎖定；來源指紋及 checkpoint 保護見任務收據。"
     }
   }
 }

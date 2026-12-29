@@ -69,6 +69,7 @@ from ui_qt.widgets.page_header import PageHeader
 from ui_qt.widgets.table_delegates import NumericTableDelegate
 from ui_qt.views.industry_theme.heatmap_order import heatmap_metric_value, order_heatmap_rows
 from ui_qt.views.industry_theme.heatmap_tile import build_heatmap_tile
+from ui_qt.views.industry_theme.stock_lookup import search_stock_mappings
 from ui_qt.views.industry_theme import catalog_panel as _theme_catalog
 from ui_qt.views.industry_theme import cards_and_metrics as _theme_cards
 from ui_qt.views.industry_theme import exploration_visuals as _theme_vis
@@ -2936,33 +2937,13 @@ class IndustryThemeMapView(QWidget):
             self._update_controls()
             return
 
-        mapping_items = sorted(
-            self._mapping_by_theme_stock.items(),
-            key=lambda item: (
-                item[0][2],
-                item[0][0].casefold(),
-                item[0][1].casefold(),
-            ),
-        )
-        if normalized.isnumeric():
-            if not normalized.isascii() or not normalized.isdigit() or len(normalized) != 4:
-                self.stock_lookup_status_label.setText(
-                    "股票代號請輸入完整四碼半形數字；不做代號模糊比對。"
-                )
-                self._update_controls()
-                return
-            matches = [
-                (key, mapping_row)
-                for key, mapping_row in mapping_items
-                if key[2] == normalized
-            ]
-        else:
-            needle = normalized.casefold()
-            matches = []
-            for key, mapping_row in mapping_items:
-                name = getattr(mapping_row, "stock_name", None)
-                if type(name) is str and name.strip() and needle in name.casefold():
-                    matches.append((key, mapping_row))
+        matches, invalid_code = search_stock_mappings(self._mapping_by_theme_stock, normalized)
+        if invalid_code:
+            self.stock_lookup_status_label.setText(
+                "股票代號請輸入完整四碼半形數字；不做代號模糊比對。"
+            )
+            self._update_controls()
+            return
 
         if not matches:
             self.stock_lookup_status_label.setText(

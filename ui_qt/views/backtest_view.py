@@ -102,6 +102,7 @@ from ui_qt.views.backtest.export_payloads import (
     build_single_backtest_export_payload,
 )
 from ui_qt.views.backtest.optimization_form import update_optimization_params_form
+from ui_qt.views.backtest.strategy_param_widgets import make_strategy_param_widget
 from ui_qt.views.backtest.batch_stats import format_batch_stats
 from ui_qt.views.backtest.trade_import import build_trade_record_source, prefill_backtest_trade_dialog
 from ui_qt.views.backtest.trade_projection import project_trade_row
@@ -2679,47 +2680,10 @@ class BacktestView(QWidget):
     def _make_strategy_param_widget(
         self, name: str, info: Any,
     ) -> tuple[QComboBox | QSpinBox | QDoubleSpinBox, str]:
-        choices = []
-        if isinstance(info, dict):
-            kind = info.get("type", "float")
-            value = info.get("default", 0)
-            description = info.get("description") or name
-            choices = info.get("choices", [])
-        else:
-            value = info
-            description = name.replace("_", " ").title()
-            if name == "threshold_mode":
-                kind, choices = "choice", ["fixed", "quantile"]
-            elif name == "quantile_method":
-                kind, choices = "choice", ["nearest_rank"]
-            else:
-                kind = "int" if isinstance(value, int) else "float"
-                if kind == "float":
-                    try:
-                        value = float(value)
-                    except (ValueError, TypeError):
-                        value = 0
-        description = getattr(self, "parameter_display_names", {}).get(name, description)
-        if kind == "choice":
-            combo = QComboBox()
-            self._add_choice_items(combo, name, choices)
-            self._set_combo_raw_value(combo, value)
-            return combo, description
-        if kind == "int":
-            integer = QSpinBox()
-            if name in {"buy_quantile_bp", "sell_quantile_bp"}:
-                integer.setRange(0, 10000)
-            elif name == "quantile_warmup_observations":
-                integer.setRange(60, 60)
-            else:
-                integer.setRange(0, 1000)
-            integer.setValue(int(value))
-            return integer, description
-        decimal = QDoubleSpinBox()
-        decimal.setRange(0, 1000)
-        decimal.setDecimals(2)
-        decimal.setValue(float(value))
-        return decimal, description
+        return make_strategy_param_widget(
+            name, info, getattr(self, "parameter_display_names", {}),
+            self._add_choice_items, self._set_combo_raw_value,
+        )
 
     def _on_threshold_mode_changed(self):
         """當門檻模式改變時，動態隱藏/顯示對應參數"""

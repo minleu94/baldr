@@ -56,6 +56,10 @@
       "max_lines": 4988,
       "note": "本輪拆出 PIT 資料型別並綁定程式來源；驗證見任務收據。"
     },
+    "ml_module/recommendation_natural_outcome_service.py": {
+      "max_lines": 4926,
+      "note": "本輪拆出自然結果成本與收據型別；來源與研究邊界驗證見任務收據。"
+    },
     "ml_module/allocation_out_of_core_training_service.py": {
       "max_lines": 4972,
       "note": "本輪拆出 OOF 校準報告；成熟度、記憶體與合成管線驗證見任務收據。"

@@ -52,6 +52,10 @@
       "max_lines": 3768,
       "note": "待後續排程拆分"
     },
+    "app_module/stock_research_report_service.py": {
+      "max_lines": 4986,
+      "note": "本輪拆出日期與新鮮度規則；PIT、來源與效能驗證見任務收據。"
+    },
     "app_module/update_service.py": {
       "max_lines": 4993,
       "note": "本輪切分後鎖定 4,993 行；狀態讀取、寫入保護與效能驗證見任務收據。"

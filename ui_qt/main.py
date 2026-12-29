@@ -61,20 +61,9 @@ def _configure_console_streams() -> None:
 
 def _default_theme_catalog_root(output_root: Path) -> Path:
     """選標準版本庫；不存在時只回退到已知的開發版 snapshots 位置。"""
+    from ui_qt.main_window_paths import default_theme_catalog_root
 
-    default = Path(output_root) / "theme_research_snapshots"
-    if default.is_dir():
-        return default
-    known_snapshot_root = (
-        Path(__file__).resolve().parents[1]
-        / "output"
-        / "tasks"
-        / "baldr-post-completion-execution"
-        / "snapshots"
-    )
-    if known_snapshot_root.is_dir():
-        return known_snapshot_root
-    return default
+    return default_theme_catalog_root(output_root, repo_root=project_root)
 
 
 # 直接啟動桌面 App 時，在載入 Qt 與各服務前先裝上 crash hooks；單元測試匯入
@@ -199,6 +188,7 @@ from ui_qt.widgets.left_navigation import LeftNavigationWidget, NavigationItem
 from ui_qt.widgets.adaptive_workspace_stack import AdaptiveWorkspaceStack
 from ui_qt.widgets.layout_helpers import bounded_initial_window_geometry, set_scroll_content_constraints
 from ui_qt.widgets.text_sanitizer import sanitize_button_texts
+from ui_qt import main_window_paths as _mw_paths
 from ui_qt.main_window_coordinator import PRODUCT_ROUTES, WORKSPACE_DEFINITIONS, PRIMARY_NAVIGATION, resolve_workspace_key
 from ui_qt.main_window_navigation_returns import (
     NavigationReturnCoordinator,
@@ -1064,112 +1054,40 @@ class MainWindow(QMainWindow):
             raise
 
     def _default_workbench_replay_summary_path(self) -> Path | None:
-        output_root = getattr(self.config, "output_root", None)
-        if output_root is None:
-            return None
-        candidate = (
-            Path(output_root)
-            / "evidence_pipeline"
-            / "historical_replay_reference_fix_20260706"
-            / "historical_replay_2026-01-06_2026-07-06_reference_fix.json"
-        )
-        return candidate if candidate.exists() else None
+        return _mw_paths.default_workbench_replay_summary_path(self.config)
 
     def _research_console_projection_path(self) -> Path | None:
-        """只接受顯式 sanitized projection；不掃描 development 或正式資料目錄。"""
-        configured_path = os.environ.get("RESEARCH_CONSOLE_PROJECTION")
-        return Path(configured_path).expanduser().resolve() if configured_path else None
+        return _mw_paths.research_console_projection_path(os.environ)
 
     def _p0_source_audit_path(self) -> Path | None:
-        """只接受顯式 P0 audit artifact；不掃描正式資料或 QA 目錄。"""
-        configured_path = os.environ.get("P0_SOURCE_CONTROL_CENTER_AUDIT")
-        return Path(configured_path).expanduser().resolve() if configured_path else None
+        return _mw_paths.p0_source_audit_path(os.environ)
 
     def _p0_source_decision_path(self) -> Path | None:
-        """只接受顯式 P0 owner decision artifact；不掃描正式資料或 QA 目錄。"""
-        configured_path = os.environ.get("P0_SOURCE_CONTROL_CENTER_DECISIONS")
-        return Path(configured_path).expanduser().resolve() if configured_path else None
+        return _mw_paths.p0_source_decision_path(os.environ)
 
     def _p0_license_evidence_path(self) -> Path | None:
-        """只接受顯式 P0 license candidate artifact；不掃描正式資料或 QA 目錄。"""
-        configured_path = os.environ.get("P0_SOURCE_CONTROL_CENTER_LICENSE_EVIDENCE")
-        return Path(configured_path).expanduser().resolve() if configured_path else None
+        return _mw_paths.p0_license_evidence_path(os.environ)
 
     def _program_readiness_path(self) -> Path | None:
-        """只接受顯式整體 readiness artifact；不掃描正式資料或暫存目錄。"""
-        configured_path = os.environ.get("PROGRAM_READINESS_ARTIFACT")
-        return Path(configured_path).expanduser().resolve() if configured_path else None
+        return _mw_paths.program_readiness_path(os.environ)
 
     def _monthly_revenue_availability_candidate_path(self) -> Path | None:
-        """只接受顯式月營收 availability candidate；不掃描正式資料或暫存目錄。"""
-        configured_path = os.environ.get("MONTHLY_REVENUE_AVAILABILITY_CANDIDATE")
-        return Path(configured_path).expanduser().resolve() if configured_path else None
+        return _mw_paths.monthly_revenue_availability_candidate_path(os.environ)
 
     def _data_update_status_path(self) -> Path | None:
-        """資料更新時間軸只讀取明確 artifact；未設定時使用固定排程出口。"""
-        configured_path = os.environ.get("DATA_UPDATE_STATUS_ARTIFACT")
-        if configured_path:
-            return Path(configured_path).expanduser().resolve()
-        output_root = getattr(self.config, "output_root", None)
-        if output_root is None:
-            return None
-        return (
-            Path(output_root) / "scheduled" / "data_update_quick" / "latest_status.json"
-        ).resolve()
+        return _mw_paths.data_update_status_path(self.config, os.environ)
 
     def _data_freshness_status_path(self) -> Path | None:
-        """資料 freshness 時間軸出口；不搜尋其他 latest_status。"""
-        configured_path = os.environ.get("DATA_FRESHNESS_STATUS_ARTIFACT")
-        if configured_path:
-            return Path(configured_path).expanduser().resolve()
-        output_root = getattr(self.config, "output_root", None)
-        if output_root is None:
-            return None
-        return (
-            Path(output_root) / "scheduled" / "data_freshness" / "latest_status.json"
-        ).resolve()
+        return _mw_paths.data_freshness_status_path(self.config, os.environ)
 
     def _data_update_history_path(self) -> Path | None:
-        """資料更新 append-only history；只接受明確設定或固定排程出口。"""
-        configured_path = os.environ.get("DATA_UPDATE_HISTORY_ARTIFACT")
-        if configured_path:
-            return Path(configured_path).expanduser().resolve()
-        output_root = getattr(self.config, "output_root", None)
-        if output_root is None:
-            return None
-        return (
-            Path(output_root) / "scheduled" / "data_update_quick" / "history.jsonl"
-        ).resolve()
+        return _mw_paths.data_update_history_path(self.config, os.environ)
 
     def _tpex_status_path(self) -> Path | None:
-        """TPEX 背景流程狀態出口；只使用固定 meta_data 檔案。"""
-        configured_path = os.environ.get("TPEX_REFRESH_STATUS_ARTIFACT")
-        if configured_path:
-            return Path(configured_path).expanduser().resolve()
-        meta_data_dir = getattr(self.config, "meta_data_dir", None)
-        if meta_data_dir is None:
-            data_root = getattr(self.config, "data_root", None)
-            if data_root is None:
-                return None
-            meta_data_dir = Path(data_root) / "meta_data"
-        return (Path(meta_data_dir) / "tpex_full_refresh_status.json").resolve()
+        return _mw_paths.tpex_status_path(self.config, os.environ)
 
     def _controlled_rehearsal_dashboard(self) -> EvidenceRehearsalDashboard | None:
-        """Read an explicitly configured controlled report without opening any database."""
-        configured_path = os.environ.get("EVIDENCE_REHEARSAL_REPORT")
-        if not configured_path:
-            return None
-        try:
-            return EngineeringClosureDashboardService().load_rehearsal_report(
-                Path(configured_path)
-            )
-        except ValueError as error:
-            return EvidenceRehearsalDashboard(
-                tier="engineering_fixture",
-                status="blocked",
-                coverage=(),
-                blockers=(f"controlled_rehearsal_report_unavailable:{error}",),
-            )
+        return _mw_paths.controlled_rehearsal_dashboard(os.environ)
 
     def _prepare_shared_workspace_section(
         self,

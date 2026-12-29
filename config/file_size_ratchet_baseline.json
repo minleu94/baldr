@@ -99,6 +99,10 @@
     "ml_module/current_restated_research_bridge.py": {
       "max_lines": 4911,
       "note": "研究輸入與模型驗證拆分後鎖定；模型程式碼釘選與測試見任務收據。"
+    },
+    "data_module/paper_daily_execution_producer.py": {
+      "max_lines": 4977,
+      "note": "queue 驗證與 policy 切分後鎖定；協作者來源雜湊與 Paper 回歸見任務收據。"
     }
   }
 }

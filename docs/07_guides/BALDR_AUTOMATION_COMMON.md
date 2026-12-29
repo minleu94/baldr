@@ -14,4 +14,6 @@
 
 12/29 08:00 PIT company archive 已驗證 2,005 列及 2314 排除，Rule Source 成功；denominator 的 TWSE JSON 兩次 DNS 11001 失敗，split taxonomy 仍阻擋。雙市 JSON 的 DNS、暫時 gateway、逾時與 reset 統一最多四次（2／5／10 秒），其他分母官方端點有限三次，仍受 08:30 截止與原件驗證。盤後實源診斷保留實際時點，不授予盤前資格。12/29 08:05 A0 第17筆遠端見證通過，Paper 08:30 preopen 快照成功建立、6 檔持倉、零交易轉換、ledger SHA 不變。待自然成交與 PIT 完整性驗收。
 
+12/29 隔離全來源重驗遇 data.gov 授權頁指紋變動；拒絕原件與 12/28 保存頁只差單一 Nuxt buildId 和 Cloudflare email 混淆值，限定替換後全文 SHA-256 一致。新增精確核准指紋 `ee5c3223a8bd52be816ff581ebd887cfe97d87a3e8f04035cbcf9f3e91a4e670`，保留既有 producer hash 相容與未知版本阻擋。拒絕原件及 HTTP 收據在 `output/tasks/scheduler-all-recovery-20261228/dns-20261229-isolated-denominator-v2/`，逐位元組比對與回歸在 `dns-20261229-probe/license-registered-qa/`。12/30 08:20 自然驗收續查，12/29 未取得盤前完整 taxonomy 的缺口不消除。
+
 12/28 TPEx 日行情連線逾時缺日，Quick 單次請求增至四次，缺日再以 30／60 秒間隔補試兩輪。21:00 自然 freshness launcher 對同日已結束且明列 TPEx 缺日的 Quick 自動補試原 producer 一次，保存首次 Quick 收據並重驗原 TWSE 與 TAIEX 證據後重建 freshness。21:10 自然推薦最多等待此補試 30 分鐘，手動 freshness 保持唯讀。Paper dependency gate 允許明確 TPEx 缺日衍生的 freshness blocker 等待重試，其他未知 blocker 停止。A0 保留原 07:50／08:02／08:14 自然補試及 08:30 鎖單截止。12/29 台北 04:39 使用專項授權完成 12/28 TPEx 874 列原件、CSV 與 SQLite publication，A0 追加 settlement 與 decision 至 35 筆。Paper 跨日已無到期可執行推薦，須追蹤 12/28 無成交及下一次正常 frozen recommendation。證據 `output/tasks/tpex-recovery-20261229/`。

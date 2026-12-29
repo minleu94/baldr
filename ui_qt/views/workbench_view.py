@@ -125,6 +125,7 @@ from ui_qt.views.workbench.daily_journey_renderer import render_daily_journey
 from ui_qt.views.workbench.workflow_panel import build_workflow_panel
 from ui_qt.views.workbench.detail_inspector import build_detail_inspector
 from ui_qt.views.workbench.diagnostics_sections import build_diagnostics_sections
+from ui_qt.views.workbench.research_navigation_sections import build_research_navigation_sections
 from ui_qt.views.workbench.queue_tabs import build_queue_tabs
 from ui_qt.views.workbench.advice_empty_state import build_advice_empty_state
 from ui_qt.views.workbench.advice_summary_widgets import build_advice_summary
@@ -1060,104 +1061,34 @@ class UnifiedDecisionWorkbenchView(QWidget):
 
         content_layout.addWidget(advice_panel)
 
-        manual_research_panel, self.manual_research_section_title = self._panel_with_title(
-            "所選保存結果 Advice"
+        research_sections = build_research_navigation_sections(
+            content_layout, self._panel_with_title, self._make_state_label,
+            self._make_table, self._make_detail_box, self._make_drilldown_button,
+            self.position_health_model, self._show_position_health_row,
+            lambda index: self._show_position_health_row(index),
+            self._open_selected_position_health, self._toggle_position_health_detail,
+            lambda: self.set_manual_saved_research_lane(None),
+            self.navigate_to_daily_decision_callback, self.navigate_to_market_explore_callback,
+            self.navigate_to_evidence_review_callback, self.navigate_to_portfolio_callback,
         )
-        self.manual_research_panel = manual_research_panel
-        self.manual_research_status = QLabel(
-            "尚未明選保存結果。到「綜合選股」選取已核驗的保存推薦結果後，可送來此處產生指定結果的 Advice。"
-        )
-        self.manual_research_status.setObjectName("manualSavedResearchStatus")
-        self.manual_research_status.setWordWrap(True)
-        self.manual_research_status.setTextInteractionFlags(Qt.TextSelectableByMouse)
-        manual_research_panel.layout.addWidget(self.manual_research_status)
-        self.manual_research_clear_button = QPushButton("清除此保存結果")
-        self.manual_research_clear_button.setProperty("variant", "secondary")
-        self.manual_research_clear_button.clicked.connect(
-            lambda: self.set_manual_saved_research_lane(None)
-        )
-        manual_research_panel.layout.addWidget(self.manual_research_clear_button)
-        self.manual_research_text = QPlainTextEdit()
-        self.manual_research_text.setObjectName("manualSavedResearchDetails")
-        self.manual_research_text.setReadOnly(True)
-        self.manual_research_text.setMinimumHeight(190)
-        self.manual_research_text.setMaximumHeight(380)
-        self.manual_research_text.setPlaceholderText("明選結果後，這裡會顯示原保存日期及研究判讀。")
-        self.manual_research_text.hide()
-        manual_research_panel.layout.addWidget(self.manual_research_text)
-        self.manual_research_clear_button.hide()
-        manual_research_panel.hide()
-        content_layout.addWidget(manual_research_panel)
-
-        position_health_panel, self.position_health_section_title = self._panel_with_title(
-            "持倉健康／退出候選 / Paper Position Health"
-        )
-        self.position_health_panel = position_health_panel
-        self.position_health_summary_label = self._make_state_label()
-        self.position_health_table = self._make_table(self.position_health_model)
-        self.position_health_table.clicked.connect(self._show_position_health_row)
-        self.position_health_table.selectionModel().currentRowChanged.connect(
-            lambda current, _previous: self._show_position_health_row(current)
-        )
-        self.position_health_open_portfolio_button = QPushButton("在模擬帳持倉健康查看此部位")
-        self.position_health_open_portfolio_button.setEnabled(False)
-        self.position_health_open_portfolio_button.setToolTip(
-            "先明選部位；持倉頁重新讀取後，帳本、日期與來源版本相同才定位。"
-        )
-        self.position_health_open_portfolio_button.clicked.connect(
-            self._open_selected_position_health
-        )
-        self.position_health_detail_button = QPushButton("查看 Position Health 技術詳情")
-        self.position_health_detail_button.setProperty("variant", "secondary")
-        self.position_health_detail_button.setCheckable(True)
-        self.position_health_detail_button.setAccessibleName("查看 Position Health 技術詳情")
-        self.position_health_detail_button.setToolTip(
-            "展開來源 hash、available_at、identity、why／why-not 與安全邊界；唯讀。"
-        )
-        self.position_health_detail_button.toggled.connect(
-            self._toggle_position_health_detail
-        )
-        self.position_health_detail_label = self._make_detail_box()
-        self.position_health_detail_label.setVisible(False)
-        position_health_panel.layout.addWidget(self.position_health_summary_label)
-        position_health_panel.layout.addWidget(self.position_health_table)
-        position_health_panel.layout.addWidget(self.position_health_open_portfolio_button)
-        position_health_panel.layout.addWidget(self.position_health_detail_button)
-        position_health_panel.layout.addWidget(self.position_health_detail_label)
-        content_layout.addWidget(position_health_panel)
-
-        drilldown_panel, self.drilldown_section_title = self._panel_with_title("操作下鑽 / Drill-down")
-        drilldown_layout = QHBoxLayout()
-        drilldown_layout.setContentsMargins(0, 0, 0, 0)
-        drilldown_layout.setSpacing(8)
-        self.drilldown_layout = drilldown_layout
-        self.daily_decision_button = self._make_drilldown_button(
-            "開啟市場總覽",
-            self.navigate_to_daily_decision_callback,
-            "切到市場探索的唯一市場總覽；Workbench 不持有第二份 Decision Desk。",
-        )
-        self.market_explore_button = self._make_drilldown_button(
-            "開啟市場探索",
-            self.navigate_to_market_explore_callback,
-            "切到市場探索工作區，供人工研究與比對。",
-        )
-        self.evidence_review_button = self._make_drilldown_button(
-            "開啟證據覆盤",
-            self.navigate_to_evidence_review_callback,
-            "切到策略回測內的證據覆盤，不啟用排程器。",
-        )
-        self.portfolio_button = self._make_drilldown_button(
-            "開啟持倉管理",
-            self.navigate_to_portfolio_callback,
-            "切到持倉管理頁做人工覆盤，不產生買賣建議。",
-        )
-        drilldown_layout.addWidget(self.daily_decision_button)
-        drilldown_layout.addWidget(self.market_explore_button)
-        drilldown_layout.addWidget(self.evidence_review_button)
-        drilldown_layout.addWidget(self.portfolio_button)
-        drilldown_layout.addStretch()
-        drilldown_panel.layout.addLayout(drilldown_layout)
-        content_layout.addWidget(drilldown_panel)
+        self.daily_decision_button = research_sections.daily_decision_button
+        self.drilldown_layout = research_sections.drilldown_layout
+        self.drilldown_section_title = research_sections.drilldown_section_title
+        self.evidence_review_button = research_sections.evidence_review_button
+        self.manual_research_clear_button = research_sections.manual_research_clear_button
+        self.manual_research_panel = research_sections.manual_research_panel
+        self.manual_research_section_title = research_sections.manual_research_section_title
+        self.manual_research_status = research_sections.manual_research_status
+        self.manual_research_text = research_sections.manual_research_text
+        self.market_explore_button = research_sections.market_explore_button
+        self.portfolio_button = research_sections.portfolio_button
+        self.position_health_detail_button = research_sections.position_health_detail_button
+        self.position_health_detail_label = research_sections.position_health_detail_label
+        self.position_health_open_portfolio_button = research_sections.position_health_open_portfolio_button
+        self.position_health_panel = research_sections.position_health_panel
+        self.position_health_section_title = research_sections.position_health_section_title
+        self.position_health_summary_label = research_sections.position_health_summary_label
+        self.position_health_table = research_sections.position_health_table
 
         meta_panel, self.meta_section_title = self._panel_with_title("資料來源 / Workbench Source")
         self.meta_label = QLabel("")

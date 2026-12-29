@@ -433,6 +433,32 @@ def test_statement_expected_period_advances_after_inclusive_statutory_deadline(
     assert probe._expected_latest_statement_period(reference_date) == expected_period
 
 
+def test_current_fundamental_freshness_uses_latest_period_actual_observation(tmp_path, monkeypatch):
+    data_root = tmp_path / "FA_Data"
+    db_path = data_root / "sqlite" / "twstock.db"
+    _write_probe_db(db_path)
+    with sqlite3.connect(db_path) as conn:
+        conn.execute("CREATE TABLE fundamental_current_observations(kind TEXT, period TEXT, market TEXT, stock_code TEXT, observed_at TEXT)")
+        conn.executemany("INSERT INTO fundamental_current_observations VALUES(?,?,?,?,?)", [
+            ("monthly_revenue", "2026-07", "twse", "1101", "2026-10-02T11:00:00+08:00"),
+            ("monthly_revenue", "2026-08", "twse", "1101", "2026-10-01T23:00:00+08:00"),
+            ("monthly_revenue", "2026-08", "tpex", "6488", "2026-10-01T17:00:00+00:00"),
+        ])
+    _patch_calendar(monkeypatch, [{"date_str": "2026-10-02", "is_trading_day": True,
+                                  "reason_code": "test_official_open", "evidence": {"source": "test-calendar"}}])
+    monkeypatch.setattr(probe, "scheduled_now", lambda: datetime(2026, 10, 2, 5, 0, tzinfo=probe.PACIFIC))
+    monkeypatch.setattr(probe, "configured_candidate_db_path", lambda: None)
+    status_path = tmp_path / "freshness.json"
+    main(["--data-root", str(data_root), "--output-root", str(data_root / "output"),
+          "--db-path", str(db_path), "--status-path", str(status_path)])
+    item = _source(json.loads(status_path.read_text(encoding="utf-8")), "fundamental.current_monthly_observations")
+    assert item["available_at"] == "2026-10-01T17:00:00+00:00"
+    assert item["coverage"]["latest_period_companies_by_market"] == {"twse": 1, "tpex": 1}
+    assert not item["coverage"]["issuer_denominator_complete"]
+    assert item["freshness_status"] == "partial"
+    assert "baldr-v2-2-weekly-collection" in item["scheduled_task"]
+
+
 def test_monthly_expected_period_keeps_tenth_day_publication_boundary():
     assert probe._expected_latest_monthly_period(date(2026, 10, 9)) == "2026-08"
     assert probe._expected_latest_monthly_period(date(2026, 10, 10)) == "2026-08"

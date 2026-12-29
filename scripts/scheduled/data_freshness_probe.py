@@ -1658,24 +1658,35 @@ def _build_operational_source_statuses(
             ("statement_item", "fundamental.current_statement_observations", statement_expected),
         ):
             grouped = conn.execute(
-                "SELECT period, market, COUNT(DISTINCT stock_code), MAX(observed_at) "
+                "SELECT period, market, COUNT(DISTINCT stock_code) "
                 "FROM fundamental_current_observations WHERE kind=? AND julianday(observed_at)<=julianday(?) "
                 "GROUP BY period, market ORDER BY period, market", (kind, run_now.isoformat()),
             ).fetchall()
             if not grouped:
                 continue
             latest = max(str(row[0]) for row in grouped)
+            latest_observation = conn.execute(
+                "SELECT observed_at FROM fundamental_current_observations "
+                "WHERE kind=? AND period=? AND julianday(observed_at)<=julianday(?) "
+                "ORDER BY julianday(observed_at) DESC LIMIT 1",
+                (kind, latest, run_now.isoformat()),
+            ).fetchone()
             source_statuses.append(_source_status(
                 source_id=identifier, authority="official observed snapshot; no original announcement claim",
                 frequency="monthly" if kind == "monthly_revenue" else "quarterly",
-                actual_period=latest, published_at=None, available_at=max(str(row[3]) for row in grouped),
+                actual_period=latest, published_at=None,
+                available_at=str(latest_observation[0]) if latest_observation else None,
                 expected_period=expected,
-                coverage={"companies_by_period_market": {f"{r[0]}/{r[1]}": int(r[2]) for r in grouped}},
+                coverage={
+                    "companies_by_period_market": {f"{r[0]}/{r[1]}": int(r[2]) for r in grouped},
+                    "latest_period_companies_by_market": {str(r[1]): int(r[2]) for r in grouped if str(r[0]) == latest},
+                    "issuer_denominator_complete": False,
+                },
                 missing_periods=[expected] if latest < expected else [], duplicate_key_count=0,
                 freshness_status="partial" if latest >= expected else "stale",
                 reason="current observations ingested; publication coverage is partial/unverified; historical PIT is separate",
                 update_entry="official current snapshot fetch and backed-up incremental apply",
-                scheduled_task="manual source refresh", owner="Data Engineering",
+                scheduled_task="baldr-v2-2-weekly-collection (current fundamentals child); manual source refresh", owner="Data Engineering",
                 downstream=["current stock research report"], candidate_only=False,
             ))
 

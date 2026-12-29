@@ -20,4 +20,6 @@
 
 12/29 晚間 Quick 雙市及 TAIEX bundle 合格，SQLite 1,980 筆，Recommendation 已建立 12/30 真正凍結推薦。Freshness 四項基本面警告仍未解除，Paper EOD 依原契約可用合格行情繼續。Quick 的月營收研究 candidate 遇 TPEx reset 後 timeout；新增各一次有限開線重試，child 上限120秒；隔離重驗取得11月 TWSE 1,090、TPEx 900列。原自然失敗收據保留，研究原件不授予正式資料寫入或歷史 PIT。證據 `output/tasks/paper-1228-gap/evening-20261229/`。
 
+12/29 基本面四項警告重驗：正式11月營收表及治理映射均零列，當日 MOPS 靜態快照1,876列全部未匹配，正式 dry-run 阻擋；取得數值 candidate 不等於可用公告映射。正式 Q3 財報已有64,977列，仍缺發行人及逐列可得性證據。12/28 weekly 現況 child 已套用84,499列，覆核六份財報及月營收 raw SHA，Q3 現況 TWSE 1,093／TPEx 903、11月現況 TWSE 1,001／TPEx 873；12/29 MOPS 靜態快照新增 TPEx 6599、7762、7881，既有下一次 weekly 1/4 10:00 台北更新。OpenAPI 1,990列和 MOPS 靜態範圍不同，不作完整發行人分母。Freshness 現況排程標籤修正為 weekly child，時間取最新期別的實際最新觀測，明示 issuer denominator 未完成；保留 partial。正式寫入需另行核准來源與精確範圍。證據 `output/tasks/fundamental-warning-audit-20261229/`。
+
 12/28 TPEx 日行情連線逾時缺日，Quick 單次請求增至四次，缺日再以 30／60 秒間隔補試兩輪。21:00 自然 freshness launcher 對同日已結束且明列 TPEx 缺日的 Quick 自動補試原 producer 一次，保存首次 Quick 收據並重驗原 TWSE 與 TAIEX 證據後重建 freshness。21:10 自然推薦最多等待此補試 30 分鐘，手動 freshness 保持唯讀。Paper dependency gate 允許明確 TPEx 缺日衍生的 freshness blocker 等待重試，其他未知 blocker 停止。A0 保留原 07:50／08:02／08:14 自然補試及 08:30 鎖單截止。12/29 台北 04:39 使用專項授權完成 12/28 TPEx 874 列原件、CSV 與 SQLite publication，A0 追加 settlement 與 decision 至 35 筆。Paper 跨日已無到期可執行推薦，須追蹤 12/28 無成交及下一次正常 frozen recommendation。證據 `output/tasks/tpex-recovery-20261229/`。

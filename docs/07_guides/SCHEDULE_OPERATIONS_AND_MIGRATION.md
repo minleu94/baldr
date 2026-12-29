@@ -2,7 +2,7 @@
 
 信用與估值盤前補試、PIT 盤前、Paper 日報及 Formal input 的原始碼版 wrapper 在主程式前檢查並必要時刷新 repository 的官方年曆快取；刷新失敗仍由各主程式記錄阻擋狀態，不能用舊快取冒充有效。刷新收據位於 `output/v4_ml_forward_scheduler/calendar_cache_refresh/`，新年曆保留實際取得時刻及原始來源 hash。此接線不更改 Windows task 的註冊與時鐘，修復後仍須核對各工作自然執行收據；過期的 Formal runtime config 與其他來源缺口須另行處理。信用舊版補試現明確 blocked，Quick 不再呼叫舊信用擷取器；信用／借券資料改看獨立 OpenAPI 前瞻快照，舊 candidate 的來源用途不因日期齊全而接受。
 
-Formal runtime 候選續期的日期範圍最多到該年度 12/31；下一年度需另以官方雙市場原件續接。若 TWSE OpenAPI 回傳非查詢年度，改查指定年度 RWD 並保存實際原件及核驗年份，不以不同年份回應代用。2026-12-03 實際建立 12/04 候選設定；候選建成不代表五個下游工作自然成功或取得正式資格。
+Formal runtime 候選續期的日期範圍最多到該年度 12/31；下一年度需另以官方雙市場原件續接。若 TWSE OpenAPI 回傳非查詢年度，改查指定年度 RWD 並保存實際原件及核驗年份，不以不同年份回應代用。2026-12-03 實際建立 12/04 候選設定；候選建成不代表五個下游工作自然成功或取得正式資格。 每年 12 月推薦自然排程另外提前刷新次年官方 TWSE 原件並保留 `next_year_prefetch` 結果，暫時失敗次日補試；跨年 Formal runtime 仍以既有官方 TWSE＋TPEx 雙市場候選續鏈核證。2026/12/31 自然結算須驗證 2027/01/04 runtime 與 Paper 下一交易日。
 
 Paper 狀態移機可用 `scripts/scheduled/run_paper_portfolio_daily_isolated.py --verify-scope-relocation` 檢查 F: 來源。驗證先固定唯讀 SQLite 快照，再比對市場主檔、journal 與 WAL 的內容指紋。SQLite 開啟時可能建立空 WAL 與 SHM 作讀取協調。若指紋仍有差異，查核同時執行的市場更新並保留原收據；`verified_read_only_relocation_inputs` 只確認來源核對，排程啟用及自然執行各有獨立收據。
 

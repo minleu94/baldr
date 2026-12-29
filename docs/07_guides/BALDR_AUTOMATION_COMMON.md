@@ -1,6 +1,6 @@
 # Baldr 排程共用查核流程
 
-先執行 `.\.venv\Scripts\python.exe scripts\inspect_scheduled_task_registration.py` 盤點工具涵蓋的 27 項具名工作，再用 `Get-ScheduledTask` 與 `Get-ScheduledTaskInfo` 補齊主機上名稱含 baldr 的工作。2026-12-23 主機基準為 32 項、24 啟用、8 停用；12/28 已新增 13:20 台北 Paper event source 補試及兩個已到期隔離 QA 任務，實際狀態以當次清冊為準。停用項含 `baldr-credit-candidate-preopen-retry`、Decision Evidence capture、Forward Outcomes、Direct ML 維護、ML Promotion Evidence、ML Promotion Authority、ML Allocation Copilot 與 ML Allocation Forward。已知 `baldr-decision-evidence-capture-daily` 的停用排程格式差異保留原紀錄。台北 12/29 新增獨立快照工作 baldr-decision-snapshot-only-daily，已讀回 Ready、Enabled、22:30 +08:00、30 分鐘重試 2 次；同日 Quick 終態與正式收盤日期核可後才補足研究快照。原 Evidence capture 保持 Disabled，首次自然成功待驗。[快照恢復](../06_qa/DECISION_SNAPSHOT_REFRESH_20261228.md)。若查詢受沙盒限制，記 `UNKNOWN (sandbox_query_restricted)` 並回查不可變收據。
+先執行 `.\.venv\Scripts\python.exe scripts\inspect_scheduled_task_registration.py` 盤點工具涵蓋的 29 項具名工作，再用 `Get-ScheduledTask` 與 `Get-ScheduledTaskInfo` 補齊主機上名稱含 baldr 的工作。2026-12-23 主機基準為 32 項、24 啟用、8 停用；12/28 已新增 13:20 台北 Paper event source 補試及兩個已到期隔離 QA 任務，實際狀態以當次清冊為準。停用項含 `baldr-credit-candidate-preopen-retry`、Decision Evidence capture、Forward Outcomes、Direct ML 維護、ML Promotion Evidence、ML Promotion Authority、ML Allocation Copilot 與 ML Allocation Forward。已知 `baldr-decision-evidence-capture-daily` 的停用排程格式差異保留原紀錄。台北 12/29 新增獨立快照工作 baldr-decision-snapshot-only-daily，已讀回 Ready、Enabled、22:30 +08:00、30 分鐘重試 2 次；同日 Quick 終態與正式收盤日期核可後才補足研究快照。原 Evidence capture 保持 Disabled，首次自然成功待驗。[快照恢復](../06_qa/DECISION_SNAPSHOT_REFRESH_20261228.md)。若查詢受沙盒限制，記 `UNKNOWN (sandbox_query_restricted)` 並回查不可變收據。
 
 按已啟用任務比較 `NumberOfMissedRuns`、上次執行和同批收據。自上次成功查核起查 System log 的 User32 1074，並用登入紀錄與排程時窗核對。首次發現正值、計數增加、新重啟事件或實質新影響時通知，依任務與計數及重啟 EventRecordID 去重。補查前次晨報或晚報缺席期間。漏跑判定須核資料日與收據，依政策停用的工作保留歷史狀態。
 
@@ -46,3 +46,9 @@ Owner 已核准未來可驗證的正式缺漏期別持續補回。`baldr-fundame
 7848 第三季官網 XBRL 歷史市場為興櫃，目前觀測為上櫃，原 OTC 候選拒絕市場錯配。獨立 T57 清冊確認 2026-11-12 18:09:42 上傳，實得官方原始 PDF `0cfab4f8…` 926,785 bytes。PDF 與官方 XBRL 直接同值驗證共 23 筆現金流量表列，Owner 授權正式補回成功，數值可用日依實際擷取保守取 2026-12-31；既有 34 筆財報與 Paper freeze SHA 維持。其他 26 個 PDF 列仍需唯一語義橋。隔離同原件三表批次共 83 筆（45 資產負債、15 單季損益、23 現金流量）備份、交易及讀回成功。4565 官方 PDF 的 layout mode 回傳空字串，以原 PDF native text 及逐列 printed code/XBRL context 對照恢復 43 項直接現金流量計畫；5864 官方僅個別財報，保留範圍差異。實際證據 `output/tasks/fundamental-auto-recovery-20261230/`。每張報表完整範圍仍需覆核，不能把任何直接列成功當成整季全覆蓋。
 
 正式財報追加讀回合計 452 筆（7848 23、4565 87、5878 72、6015 122、6016 148），均採實際擷取後的 2026-12-31 可得日。6015／6016 的中文年月、六位項目代碼與 PDF 原生文字經官方 XBRL 精確期間及數值核證。既有 degraded 值及尚未可證明的項目仍保留。
+
+### 年度交易日曆銜接
+
+每年 12 月自然推薦的正式當日資料日曆通過後，另以既有官方年曆刷新機制提前取得次年度候選原件。次年度來源暫時不可用會留在 `market_calendar_refresh.next_year_prefetch`，當期日曆資格仍依既有條件；下一自然日重試。A0 未來最多 21 個交易日、Paper 下一交易日及 Formal runtime 雙市日曆候選各自保留原有官方證據及截止約束。12/31 至 1/4 例行工作依官方交易日判定：假日 Paper/PIT/A0 應保留明確不交易終態，Quick/Freshness 最近行情日期仍為 12/31，1/4 才期待 1/4 行情與成交收據。假日程式例外、未知來源、無自然收據或應有交易日漏跑仍須追蹤。
+
+2026-12-30 已用當時官方 TWSE 2026/2027 兩年度 hash-bound 原件唯讀驗證，新增 immutable operational cache，均有效至台北 2027-01-06。TPEx 官方 116 年 PDF 及正式 runtime 既有雙市場候選入口的 2027/01/01–01/31 隔離擷取同樣通過。Paper 下一交易日及 Formal runtime 後繼選擇均為 2027-01-04，A0 21 個後繼交易日為 1/4–2/1，Quick/Freshness 在 1/1–1/3 共同判定 12/31；自然 12/31 EOD runtime 必須實際產出 1/4 設定，禁止以隔離候選替代。回歸 139 項通過，證據 `output/tasks/calendar-year-boundary-20261230/`。29 項註冊已讀回，唯一 schedule mismatch 為既有停用 Decision Evidence 任務的 Pacific aware start boundary 與 legacy local 格式差異，維持原停用。

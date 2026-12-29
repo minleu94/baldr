@@ -136,7 +136,24 @@ def _refresh_recommendation_calendar(config: TWStockConfig, observed: datetime) 
         for year in range(start.year, end.year + 1)
     }
     ready = all(result.get("status") in {"cache_valid", "refreshed"} for result in years.values())
-    return {"status": "ready" if ready else "blocked", "years": years}
+    result = {"status": "ready" if ready else "blocked", "years": years}
+    # A0 resolves up to 21 future official sessions; December can cross into
+    # January well before the recommendation's own lookback requires that year.
+    if end.month == 12:
+        next_year = end.year + 1
+        try:
+            future = refresh_twse_calendar_cache(
+                calendar_year=next_year,
+                cache_root=cache_root,
+                allowed_root=owner_root,
+                observed_at=observed,
+            )
+        except (OSError, RuntimeError, ValueError, OfficialCalendarCacheError) as error:
+            future = {"status": "refresh_blocked", "reason": str(error)}
+        # Keep future calendar evidence separate from the current decision's
+        # required years; a future-year outage must not invalidate today's data.
+        result["next_year_prefetch"] = {"calendar_year": next_year, **future}
+    return result
 
 
 def _scheduled_default_config() -> dict[str, Any]:

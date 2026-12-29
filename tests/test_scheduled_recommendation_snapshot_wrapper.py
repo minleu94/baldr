@@ -1788,3 +1788,32 @@ def test_scheduled_recommendation_snapshot_script_help_bootstraps_repo_path() ->
 
     assert result.returncode == 0
     assert "Scheduled research-only recommendation snapshot wrapper" in result.stdout
+
+
+def test_december_calendar_prefetch_keeps_current_year_ready_and_future_failure_visible(
+    tmp_path: Path, monkeypatch,
+) -> None:
+    cache_root = tmp_path / "output" / "paper_execution_eod_replay" / "calendar_cache"
+    monkeypatch.setenv("OFFICIAL_CALENDAR_CACHE_PATH", str(cache_root))
+    monkeypatch.setattr(run_scheduled_recommendation_snapshot, "REPO_ROOT", tmp_path)
+    calls = []
+
+    def refresh(**kwargs):
+        year = kwargs["calendar_year"]
+        calls.append(year)
+        return {"status": "cache_valid"} if year == 2026 else {
+            "status": "refresh_blocked", "reason": "official_source_unavailable"
+        }
+
+    monkeypatch.setattr(run_scheduled_recommendation_snapshot, "refresh_twse_calendar_cache", refresh)
+    result = run_scheduled_recommendation_snapshot._refresh_recommendation_calendar(
+        SimpleNamespace(), datetime(2026, 12, 15, 13, 10, tzinfo=timezone.utc)
+    )
+    assert calls == [2026, 2027]
+    assert result["status"] == "ready"
+    assert result["years"] == {"2026": {"status": "cache_valid"}}
+    assert result["next_year_prefetch"] == {
+        "calendar_year": 2027,
+        "status": "refresh_blocked",
+        "reason": "official_source_unavailable",
+    }

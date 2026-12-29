@@ -50,6 +50,7 @@ from ui_qt.views.watchlist.candidate_filter import apply_candidate_row_filters
 from ui_qt.views.watchlist.candidate_index import build_candidate_row_index
 from ui_qt.views.watchlist.page_header import build_watchlist_header
 from ui_qt.views.watchlist.review_distribution import build_review_distribution
+from ui_qt.views.watchlist.bookmark_controls import build_bookmark_controls
 from ui_qt.views.watchlist.preview_card import build_selected_stock_preview_card
 from ui_qt.models.pandas_table_model import PandasTableModel
 from ui_qt.views.watchlist_shutdown import finish_watchlist_shutdown
@@ -611,51 +612,18 @@ class WatchlistView(QWidget):
         next_actions_layout.addWidget(self.batch_scope_label)
         next_actions_layout.addLayout(secondary_actions_layout)
 
-        technical_bookmark_group = QGroupBox("完整母體技術研究收藏")
-        technical_bookmark_group.setObjectName("watchlistTechnicalUniverseBookmarks")
-        technical_bookmark_layout = QVBoxLayout(technical_bookmark_group)
-        technical_bookmark_layout.setContentsMargins(8, 6, 8, 8)
-        self.technical_bookmark_controls = DailyMarketTechnicalUniverseV4BookmarkControls(
-            self.watchlist_service,
-            parent=technical_bookmark_group,
+        bookmark_controls = build_bookmark_controls(
+            self.watchlist_service, next_actions_layout, secondary_actions_layout,
+            self.technicalBookmarkStateReady.emit, self.technicalPriceBookmarkStateReady.emit,
+            create_more_actions_button,
         )
-        self.technical_bookmark_controls.stateReady.connect(
-            self.technicalBookmarkStateReady.emit
-        )
-        technical_bookmark_layout.addWidget(self.technical_bookmark_controls)
-        next_actions_layout.addWidget(technical_bookmark_group)
-        price_bookmark_group = QGroupBox("原價格條件研究收藏")
-        price_bookmark_group.setObjectName("watchlistTechnicalPriceBookmarks")
-        price_bookmark_layout = QVBoxLayout(price_bookmark_group)
-        self.price_bookmark_controls = DailyMarketTechnicalPriceBookmarkControlsV1(
-            self.watchlist_service, parent=price_bookmark_group,
-        )
-        self.price_bookmark_controls.stateReady.connect(self.technicalPriceBookmarkStateReady.emit)
-        price_bookmark_layout.addWidget(self.price_bookmark_controls)
-        next_actions_layout.addWidget(price_bookmark_group)
-        self.personal_h20_bookmark_group = QGroupBox("個人 H20 原保存研究收藏")
-        self.personal_h20_bookmark_group.setObjectName("watchlistPersonalH20Bookmarks")
-        self._personal_h20_bookmark_layout = QVBoxLayout(self.personal_h20_bookmark_group)
-        self._personal_h20_bookmark_hint = QLabel("尚未指定個人研究設定。")
-        self._personal_h20_bookmark_hint.setWordWrap(True)
-        self._personal_h20_bookmark_layout.addWidget(self._personal_h20_bookmark_hint)
-        next_actions_layout.addWidget(self.personal_h20_bookmark_group)
-        self.bookmarks_more_button = create_more_actions_button(
-            targets=[
-                technical_bookmark_group,
-                price_bookmark_group,
-                self.personal_h20_bookmark_group,
-            ],
-            expanded=False,
-            tooltip_collapsed="展開技術、價格與個人 H20 研究收藏",
-            tooltip_expanded="收合技術、價格與個人 H20 研究收藏",
-            accessible_name="研究收藏更多區塊",
-        )
-        self.bookmarks_more_button.setObjectName("watchlistBookmarksMore")
-        secondary_actions_layout.insertWidget(
-            secondary_actions_layout.count() - 1,
-            self.bookmarks_more_button,
-        )
+        self._personal_h20_bookmark_hint = bookmark_controls._personal_h20_bookmark_hint
+        self._personal_h20_bookmark_layout = bookmark_controls._personal_h20_bookmark_layout
+        self.bookmarks_more_button = bookmark_controls.bookmarks_more_button
+        self.personal_h20_bookmark_group = bookmark_controls.personal_h20_bookmark_group
+        self.price_bookmark_controls = bookmark_controls.price_bookmark_controls
+        self.technical_bookmark_controls = bookmark_controls.technical_bookmark_controls
+
         candidate_layout.addWidget(next_actions_group)
 
         observation_group = QGroupBox("收藏理由與查看狀態")

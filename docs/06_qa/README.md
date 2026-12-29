@@ -1,5 +1,7 @@
 # QA 證據導覽
 
+- [≥5,000 行 Python 檔案拆分收據（2026-12-29）](REFACTOR_5000_20261229.md)：18 個目標拆分、Paper 證據中繼資料變更、來源釘選、測試缺口與 r028 不可變基準例外。
+
 - [Baldr 下一輪大型單檔重構驗收收據（2026-12-28）](NEXT_ROUND_REFACTOR_RECEIPT_20261228.md)：五大目標（`main.py`、`industry_theme_map_view.py`、`portfolio_view.py`、`update_view.py`、`formal_daily_input_producer.py`）38 個切片 Commit、全專案 ≥ 7,000 行歸零、效能前後對照、八大套件 `mypy` 0 錯與 `0xC0000409` teardown 修復收據，供 Codex 獨立複核。
 
 - [每日研究快照恢復（台北 2026-12-29）](DECISION_SNAPSHOT_REFRESH_20261228.md)：手動 12/28 快照與獨立盤後排程註冊讀回、測試及自然驗收界線。

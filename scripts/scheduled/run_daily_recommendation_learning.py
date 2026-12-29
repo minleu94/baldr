@@ -2803,67 +2803,38 @@ def _current_observed_feature_child_snapshot(
     pins: Mapping[str, Any],
     feature_builder: HistoricalFeatureBuilder,
 ) -> dict[str, Any]:
-    """Create one hash-bound v1 snapshot for a <=16-symbol provider call."""
-
-    if tuple(str(row["symbol"]) for row in rows) != batch_symbols:
-        raise ValueError("current-observed feature child symbols differ from its batch")
-    source_context_envelope_digest = _normalized_sha256_hex(
-        pins.get("source_context_envelope_sha256")
+    from scripts.scheduled.recommendation_learning.current_observed_child import _current_observed_feature_child_snapshot as build_child
+    return build_child(
+        rows=rows,
+        source_rows_sha256_by_table=source_rows_sha256_by_table,
+        batch_symbols=batch_symbols,
+        decision_date=decision_date,
+        expected_feature_as_of=expected_feature_as_of,
+        history_start_date=history_start_date,
+        observed_at=observed_at,
+        source_cycle_date=source_cycle_date,
+        source_cycle_id=source_cycle_id,
+        source_raw_run_id=source_raw_run_id,
+        discovery_raw_run_id=discovery_raw_run_id,
+        discovery_terminal_path=discovery_terminal_path,
+        discovery_terminal_sha256=discovery_terminal_sha256,
+        child_status=child_status,
+        reuse_source_identity=reuse_source_identity,
+        status_path=status_path,
+        status_sha256=status_sha256,
+        status_bytes=status_bytes,
+        terminal_path=terminal_path,
+        terminal_sha256=terminal_sha256,
+        snapshot_database=snapshot_database,
+        context=context,
+        pins=pins,
+        feature_builder=feature_builder,
+        _normalized_sha256_hex=_normalized_sha256_hex,
+        _source_contract_hash_payload=_source_contract_hash_payload,
+        CORE_LONG_HISTORY_FEATURE_REGISTRY=CORE_LONG_HISTORY_FEATURE_REGISTRY,
+        HistoricalFeatureBuilder=HistoricalFeatureBuilder,
+        CURRENT_OBSERVED_FEATURE_SNAPSHOT_V1=CURRENT_OBSERVED_FEATURE_SNAPSHOT_V1,
     )
-    if source_context_envelope_digest is None:
-        raise ValueError("current-observed source-context envelope SHA-256 is invalid")
-    entry_observation: dict[str, Any] = {
-        "status": "pending",
-        "reason": "entry_observation_not_attached",
-    }
-    body: dict[str, Any] = {
-        "schema_version": CURRENT_OBSERVED_FEATURE_SNAPSHOT_V1,
-        "status": "captured",
-        "verified": True,
-        "decision_date": decision_date.isoformat(),
-        "feature_as_of_date": expected_feature_as_of,
-        "history_start_date": history_start_date,
-        "observed_at": observed_at.isoformat(),
-        "cycle_source_date": source_cycle_date,
-        "cycle_id": source_cycle_id,
-        "raw_run_id": source_raw_run_id,
-        "discovery_raw_run_id": discovery_raw_run_id,
-        "discovery_cycle_terminal_path": str(discovery_terminal_path),
-        "discovery_cycle_terminal_sha256": str(discovery_terminal_sha256),
-        "discovery_cycle_terminal_status": child_status,
-        "reuse_source_identity": (
-            dict(reuse_source_identity) if isinstance(reuse_source_identity, Mapping) else None
-        ),
-        "discovery_status_path": str(status_path.resolve()),
-        "discovery_status_sha256": status_sha256,
-        "discovery_status_bytes_base64": base64.b64encode(status_bytes).decode("ascii"),
-        "cycle_terminal_path": str(terminal_path),
-        "cycle_terminal_sha256": terminal_sha256,
-        "snapshot_database_path": str(snapshot_database),
-        "snapshot_database_sha256": str(context.snapshot_database_sha256),
-        "snapshot_receipt_path": str(context.snapshot_receipt_path),
-        "snapshot_receipt_sha256": str(context.snapshot_receipt_sha256),
-        "source_context_envelope_path": str(pins["source_context_envelope_path"]),
-        "source_context_envelope_sha256": "sha256:" + source_context_envelope_digest,
-        "source_rows_sha256_by_table": {name: value for name, value in source_rows_sha256_by_table.items()},
-        "feature_registry_id": CORE_LONG_HISTORY_FEATURE_REGISTRY.registry_id,
-        "feature_registry_hash": CORE_LONG_HISTORY_FEATURE_REGISTRY.registry_hash,
-        "feature_schema_hash": HistoricalFeatureBuilder(
-            CORE_LONG_HISTORY_FEATURE_REGISTRY
-        ).load_contract.schema_hash,
-        "symbols": list(batch_symbols),
-        "rows": rows,
-        "row_count": len(rows),
-        "rows_sha256": _source_contract_hash_payload({"rows": rows}),
-        "entry_observation": entry_observation,
-        "current_restated": True,
-        "historical_pit_eligible": False,
-        "formal_training_allowed": False,
-        "research_only": True,
-        "reason": "verified_current_observation_not_historical_pit",
-    }
-    body["content_sha256"] = _source_contract_hash_payload(body)
-    return body
 
 
 def _read_current_observed_entry_prices(

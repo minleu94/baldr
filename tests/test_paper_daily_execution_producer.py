@@ -3593,6 +3593,8 @@ def test_candidate_and_queue_record_extracted_producer_code_custody(tmp_path: Pa
     expected = {
         "data_module/paper_execution_queue_validation.py":
             "sha256:" + _sha256(root / "paper_execution_queue_validation.py"),
+        "data_module/paper_execution_policy.py":
+            "sha256:" + _sha256(root / "paper_execution_policy.py"),
     }
     for result in (candidate, queue_result):
         assert result["producer_code_sha256"] == "sha256:" + _sha256(Path(paper_producer.__file__))

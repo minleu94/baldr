@@ -60,6 +60,10 @@
       "max_lines": 4902,
       "note": "本輪拆出全母體計數與三值邏輯；來源、分母與效能驗證見任務收據。"
     },
+    "scripts/scheduled/run_daily_recommendation_learning.py": {
+      "max_lines": 4991,
+      "note": "本輪拆出排程來源、快照與收據協作；合成排程與時間邊界驗證見任務收據。"
+    },
     "ml_module/recommendation_natural_outcome_service.py": {
       "max_lines": 4926,
       "note": "本輪拆出自然結果成本與收據型別；來源與研究邊界驗證見任務收據。"

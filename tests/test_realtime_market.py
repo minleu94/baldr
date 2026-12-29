@@ -513,3 +513,50 @@ def test_parse_handshake_output_ignores_banner_and_validates_payload() -> None:
         _parse_handshake_output(_HANDSHAKE_MARKER + json.dumps({"ok": False, "error": "富邦行情登入失敗"}))
     with pytest.raises(RuntimeError, match="未回傳有效設定"):
         _parse_handshake_output("no marker here")
+
+def test_isolated_handshake_drains_large_child_output(monkeypatch) -> None:
+    import subprocess
+    import sys
+
+    from app_module import realtime_market as market
+
+    payload = {
+        "ok": True,
+        "socket_config": {"base_url": "wss://example/ws", "sdk_token": "fake"},
+        "rest_config": {"base_url": "https://example/rest", "sdk_token": "fake"},
+    }
+    original_popen = subprocess.Popen
+    child_script = (
+        "print('x' * 200000, flush=True); "
+        f"print({(market._HANDSHAKE_MARKER + json.dumps(payload))!r}, flush=True)"
+    )
+    monkeypatch.setattr(market, "load_fubon_readonly_runtime", lambda *_: object())
+    monkeypatch.setattr(
+        market.subprocess, "Popen",
+        lambda _args, **kwargs: original_popen([sys.executable, "-c", child_script], **kwargs),
+    )
+    socket_config, rest_config = market._new_fubon_session_isolated(timeout=5)
+    assert socket_config == payload["socket_config"]
+    assert rest_config == payload["rest_config"]
+
+
+def test_isolated_handshake_cancellation_reaps_child(monkeypatch) -> None:
+    import subprocess
+    import sys
+
+    from app_module import realtime_market as market
+
+    original_popen = subprocess.Popen
+    children = []
+
+    def spawn(_args, **kwargs):
+        child = original_popen([sys.executable, "-c", "import time; time.sleep(30)"], **kwargs)
+        children.append(child)
+        return child
+
+    monkeypatch.setattr(market, "load_fubon_readonly_runtime", lambda *_: object())
+    monkeypatch.setattr(market.subprocess, "Popen", spawn)
+    deadline = time.monotonic() + 0.4
+    with pytest.raises(market._HandshakeCancelled):
+        market._new_fubon_session_isolated(timeout=5, cancel_check=lambda: time.monotonic() >= deadline)
+    assert len(children) == 1 and children[0].poll() is not None

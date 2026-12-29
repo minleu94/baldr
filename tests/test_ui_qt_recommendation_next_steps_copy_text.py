@@ -2,7 +2,14 @@ from pathlib import Path
 
 
 def test_recommendation_view_names_next_steps_as_research_workflow():
-    text = Path("ui_qt/views/recommendation_view.py").read_text(encoding="utf-8")
+    # 文案在結果面板與原 View 的右鍵選單中，重構後仍須逐一驗證。
+    text = "\n".join(
+        Path(path).read_text(encoding="utf-8")
+        for path in (
+            "ui_qt/views/recommendation_view.py",
+            "ui_qt/views/recommendation/result_panel.py",
+        )
+    )
 
     assert "加入觀察清單" in text
     assert "送 Research Lab 批次回測" in text

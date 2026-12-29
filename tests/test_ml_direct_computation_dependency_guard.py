@@ -45,7 +45,11 @@ def _write_checkpoint(
     )
 
 
-def test_resume_requires_matching_dependency_snapshot(tmp_path: Path) -> None:
+@pytest.mark.parametrize("changed_source", (
+    "data_module/portfolio_ml_dataset_models.py",
+    "data_module/portfolio_ml_direct_year_writer.py",
+))
+def test_resume_requires_matching_dependency_snapshot(tmp_path: Path, changed_source: str) -> None:
     dependencies, dependency_hash = _dependency_snapshot()
     checkpoint_path = tmp_path / "checkpoint.json"
     _write_checkpoint(
@@ -67,7 +71,7 @@ def test_resume_requires_matching_dependency_snapshot(tmp_path: Path) -> None:
     changed = json.loads(json.dumps(dependencies))
     extracted_models = next(
         item for item in changed["files"]
-        if item["path"] == "data_module/portfolio_ml_dataset_models.py"
+        if item["path"] == changed_source
     )
     extracted_models["sha256"] = "sha256:" + "b" * 64
     changed_hash = direct_store._sha256_json(changed)

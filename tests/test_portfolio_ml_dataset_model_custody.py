@@ -17,3 +17,15 @@ def test_extracted_types_keep_old_entry_points_and_are_source_pinned():
     assert path in preview.CONTRACT_SOURCE_PATHS
     code_pins = bridge.capture_current_restated_training_code_pins()
     assert path in bridge._normalize_code_pins(code_pins)
+
+
+def test_direct_year_writer_is_reexported_and_source_pinned():
+    from data_module import portfolio_ml_direct_year_writer as writer
+
+    path = "data_module/portfolio_ml_direct_year_writer.py"
+    assert direct._DirectYearWriter is writer._DirectYearWriter
+    dependencies = direct._direct_computation_dependency_payload()
+    pin = next(item for item in dependencies["files"] if item["path"] == path)
+    assert pin["loaded_code_matches_source"] is True
+    code_pins = bridge.capture_current_restated_training_code_pins()
+    assert path in bridge._normalize_code_pins(code_pins)

@@ -1428,6 +1428,18 @@ class BacktestView(QWidget):
         if label is not None:
             label.setText(text)
 
+    def _show_trade_details(self, source: dict[str, Any]) -> None:
+        """呈現同一份結果的交易明細；缺值與空表均不沿用舊表。"""
+        trade_list = source.get("trade_list")
+        if isinstance(trade_list, pd.DataFrame) and len(trade_list) > 0:
+            self.trades_model = PandasTableModel(
+                _trade_display_frame(trade_list), sort_key=research_sort_key
+            )
+            self.result_panel.set_trades_table_model(self.trades_model)
+            self.trades_table.resizeColumnsToContents()
+        else:
+            self.result_panel.set_trades_table_model(None)
+
     def _on_backtest_finished(self, report: BacktestReportDTO):
         """回測完成"""
         # ✅ 檢查日期是否被調整
@@ -1493,17 +1505,7 @@ class BacktestView(QWidget):
 
         self.summary_text.setPlainText(summary)
 
-        # 顯示交易明細
-        if 'trade_list' in report.details and isinstance(report.details['trade_list'], pd.DataFrame):
-            trade_list = report.details['trade_list']
-            if len(trade_list) > 0:
-                self.trades_model = PandasTableModel(_trade_display_frame(trade_list), sort_key=research_sort_key)
-                self.result_panel.set_trades_table_model(self.trades_model)
-                self.trades_table.resizeColumnsToContents()
-            else:
-                self.result_panel.set_trades_table_model(None)
-        else:
-            self.result_panel.set_trades_table_model(None)
+        self._show_trade_details(report.details)
 
         # 直接從當前結果繪製圖表（不需要保存）
         self._plot_charts_from_report(report)
@@ -3709,17 +3711,7 @@ class BacktestView(QWidget):
             format_saved_result_summary(run_data, run_id, saved_backtest_metric_projection)
         )
 
-        # 顯示交易明細
-        if 'trade_list' in run_data and isinstance(run_data['trade_list'], pd.DataFrame):
-            trade_list = run_data['trade_list']
-            if len(trade_list) > 0:
-                self.trades_model = PandasTableModel(_trade_display_frame(trade_list), sort_key=research_sort_key)
-                self.result_panel.set_trades_table_model(self.trades_model)
-                self.trades_table.resizeColumnsToContents()
-            else:
-                self.result_panel.set_trades_table_model(None)
-        else:
-            self.result_panel.set_trades_table_model(None)
+        self._show_trade_details(run_data)
 
         if result_panel is not None and hasattr(result_panel, "set_research_mode"):
             if self._product_section is not None:
@@ -4896,17 +4888,7 @@ class BacktestView(QWidget):
 
         self.summary_text.setPlainText(format_saved_backtest_summary(run_data))
 
-        # 顯示交易明細
-        if 'trade_list' in run_data and isinstance(run_data['trade_list'], pd.DataFrame):
-            trade_list = run_data['trade_list']
-            if len(trade_list) > 0:
-                self.trades_model = PandasTableModel(_trade_display_frame(trade_list), sort_key=research_sort_key)
-                self.result_panel.set_trades_table_model(self.trades_model)
-                self.trades_table.resizeColumnsToContents()
-            else:
-                self.result_panel.set_trades_table_model(None)
-        else:
-            self.result_panel.set_trades_table_model(None)
+        self._show_trade_details(run_data)
 
         # 更新圖表並切換到實驗摘要 Tab
         if hasattr(self, 'chart_run_combo') and self.chart_data_service:

@@ -553,3 +553,34 @@ def test_scheduler_registration_help_is_utf8_safe_with_cp1252() -> None:
 
     assert completed.returncode == 0
     assert "唯讀檢查" in completed.stdout.decode("utf-8")
+
+
+def test_disabled_legacy_timezone_drift_does_not_obscure_enabled_readiness() -> None:
+    disabled = "baldr-decision-evidence-capture-daily"
+    enabled = "baldr-paper-portfolio-daily"
+    rows = [
+        row for row in _com_task_rows(ROOT)
+        if row["task_path"] in {f"\\{disabled}", f"\\{enabled}"}
+    ]
+    old = next(row for row in rows if row["task_path"] == f"\\{disabled}")
+    old["start_boundary"] = old["com_start_boundary"] = "2026-11-23T05:25:00-08:00"
+
+    def report():
+        return inspect_scheduled_task_registration(
+            runner=lambda command, **kwargs: SimpleNamespace(returncode=0, stdout="Last Result: 0\n", stderr=""),
+            com_runner=_com_runner(rows=rows),
+            repo_root=ROOT,
+            task_names=[disabled, enabled],
+        )
+
+    result = report()
+    assert result["schedule_mismatch_count"] == 1
+    assert result["configuration_ready"] is False
+    assert result["enabled_task_count"] == 1
+    assert result["enabled_configuration_ready"] is True
+    old["enabled"] = True
+    assert report()["enabled_configuration_ready"] is False
+    old["enabled"] = False
+    current = next(row for row in rows if row["task_path"] == f"\\{enabled}")
+    current["start_boundary"] = current["com_start_boundary"] = "2026-10-03T08:26:00+08:00"
+    assert report()["enabled_configuration_ready"] is False

@@ -362,6 +362,22 @@ def inspect_scheduled_task_registration(
         and item.get("enabled") is True
         for item in task_results
     )
+    enabled_tasks = [item for item in task_results if item.get("enabled") is True]
+    enabled_state_unobserved_count = sum(
+        not isinstance(item.get("enabled"), bool) for item in task_results
+    )
+    enabled_configuration_ready = (
+        missing_count == 0
+        and enabled_state_unobserved_count == 0
+        and disabled_policy_mismatch_count == 0
+        and all(
+            item.get("wrapper_status") == "present"
+            and item.get("action_matches_wrapper") is True
+            and item.get("schedule_matches") is True
+            and item.get("working_directory_matches_repo_root") is True
+            for item in enabled_tasks
+        )
+    )
     return {
         "schema_version": SCHEMA_VERSION,
         "captured_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
@@ -386,6 +402,9 @@ def inspect_scheduled_task_registration(
         "schedule_unobserved_count": schedule_unobserved_count,
         "all_schedules_observed": all_schedules_observed,
         "all_schedules_match": all_schedules_match,
+        "enabled_task_count": len(enabled_tasks),
+        "enabled_state_unobserved_count": enabled_state_unobserved_count,
+        "enabled_configuration_ready": enabled_configuration_ready,
         "disabled_policy_mismatch_count": disabled_policy_mismatch_count,
         "disabled_policy_unobserved_count": disabled_policy_unobserved_count,
         "all_intentionally_disabled_tasks_stay_disabled": (

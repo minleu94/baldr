@@ -21,7 +21,7 @@ from PySide6.QtWidgets import (
 
 from app_module.studio_snapshot import snapshot
 from app_module.taiex_history_presentation import TaiexHistoryBarDTO
-from ui_qt.views.taiex_history_view import TaiexHistoryChart, _compute_moving_average_series
+from ui_qt.views.taiex_history_view import (TaiexHistoryChart, _compute_moving_average_series, format_chart_price)
 from ui_qt.widgets.overview_minutes import MinutePlot, TAIPEI, sessions
 from ui_qt.theme import MIDNIGHT_ANALYST as T
 
@@ -757,6 +757,7 @@ class MarketOverview(QWidget):
         chart.addWidget(self.chart_quote)
         self.plot = TaiexHistoryChart()
         self.plot.visible_limit = 250
+        self.plot.barHovered.connect(self._daily_hover)
         chart.addWidget(self.plot,1)
         self.minutes = MinutePlot()
         self.minutes.hide()
@@ -876,12 +877,23 @@ class MarketOverview(QWidget):
         bars, fast, slow = self._daily_cache[self.symbol]
         count = (120,120,21,63,126,250)[period]
         self.plot.set_bars(bars[-count:], ma20=fast[-count:], ma60=slow[-count:])
-        self.chart_quote.clear()
-        if bars:
-            last = bars[-1]
-            self.chart_quote.setText(
-                f"{last.trade_date}　開 {fmt(last.open)}　高 {fmt(last.high)}　低 {fmt(last.low)}　收 {fmt(last.close)}"
-                f"\nMA20 {fmt(fast[-1])}　　 MA60 {fmt(slow[-1])}")
+        self._daily_hover(-1)
+
+    @Slot(int)
+    def _daily_hover(self, index: int) -> None:
+        # 分時圖有自己的報價摘要；日 K 隱藏時不可覆寫分時數值。
+        if self.plot.isHidden():
+            return
+        values = self.plot.bar_values(index)
+        if values is None:
+            self.chart_quote.clear()
+            return
+        bar, ma20, ma60 = values
+        def price(value: Decimal | None) -> str:
+            return format_chart_price(value, grouped=True)
+        self.chart_quote.setText(
+            f"{bar.trade_date}　開 {price(bar.open)}　高 {price(bar.high)}　低 {price(bar.low)}　收 {price(bar.close)}"
+            f"\nMA20 {price(ma20)}　　 MA60 {price(ma60)}")
 
     def showEvent(self, event):
         super().showEvent(event)
@@ -929,7 +941,7 @@ class MarketOverview(QWidget):
             self._requested[target] = time.monotonic() + 1800
             self.data.submit("minutes:" + target, lambda: self.feed.overview_history(target))
         for button, row in zip(self.cards, self.data.market.get("indices", [])):
-            quote = state.quotes.get(row["id"])
+            quote = state.quotes.get("IX0001" if row["id"] == "TAIEX" else row["id"])
             if (trading and state.status == "connected" and quote and not quote.is_trial
                     and quote.market_date == now.date().isoformat() and quote.last_price is not None):
                 button.setText(f"{row['name']}   {fmt(quote.last_price)}\n{pct(quote.change_percent)} · 富邦 {quote.received_at:%H:%M}")

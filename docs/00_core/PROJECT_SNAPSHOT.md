@@ -7,7 +7,7 @@
 
 ## 近期關鍵動態（2026-12-28）
 
-**UI 重構與卡頓治理。** 本機 dev 已整合 Main、Workbench、Recommendation、Portfolio 四檔重構，富邦握手改用可取消的子程序。實際 dev 啟動與六路由切換心跳最大間隔分別 0.438、0.594 秒；富邦端點仍逾時，盤中行情及固定 EXE 尚待確認。下一輪先 Main，再處理 7,000 行以上的四檔。[獨立 QA 與封存](../06_qa/UI_QT_FOUR_TARGET_REFACTOR_RECEIPT_20261228.md) · [重構計畫](../01_architecture/UI_REFACTOR_NEXT_ROUND_PLAN_20261228.md)
+**UI 重構與卡頓治理。** 本機 dev 已整合 Main、Workbench、Recommendation、Portfolio 四檔重構，富邦握手改用可取消的子程序。實際 dev 啟動與六路由切換心跳最大間隔分別 0.438、0.594 秒；後續台北 12/29 實測富邦已連線並讀到四卡行情與加權分鐘 K，日 K hover、MA 暖機與兩位小數修復回歸通過；固定 EXE 仍待確認。決策保存快照最新為 12/22（擷取排程依既有政策停用），12/28 手動快照唯讀預演為 degraded、research-only，正式追加待授權。下一輪先 Main，再處理 7,000 行以上的四檔。[獨立 QA 與封存](../06_qa/UI_QT_FOUR_TARGET_REFACTOR_RECEIPT_20261228.md) · [重構計畫](../01_architecture/UI_REFACTOR_NEXT_ROUND_PLAN_20261228.md)
 
 **12/28–29 排程修復進展。** 12/28 TPEx 缺日已經專項授權補回官方原件、874 列 CSV 與 SQLite publication，12/29 台北 04:39 A0 完成 12/28 結算及下一日鎖單，35 筆鏈與 160 腿持倉驗證通過，第 17 筆見證待自然執行。Paper 12/28 原凍結推薦已追加可重驗的零成交結案，帳本完整、研究缺日保留，當晚推薦未產生。Quick、freshness、推薦與 Paper 已新增有限恢復路徑，待自然驗收。PIT denominator、週季報 catalog、ODL 年末日曆隔離驗證通過，雙市首撮證據缺口仍列管。[排程查核](../07_guides/BALDR_AUTOMATION_COMMON.md)
 

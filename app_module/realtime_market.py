@@ -146,6 +146,26 @@ def parse_quote(payload: Mapping[str, Any], *, received_at: datetime | None = No
     )
 
 
+def parse_index_quote(payload: Mapping[str, Any]) -> LiveQuote | None:
+    """富邦 indices 頻道使用 index 與微秒時間戳，缺少漲跌資料保留未知。"""
+    if payload.get("symbol") != "IX0001" or payload.get("type") != "INDEX":
+        return None
+    price = _positive_price(payload.get("index"))
+    timestamp = _integer(payload.get("time"))
+    if price is None or timestamp is None or timestamp <= 0:
+        return None
+    try:
+        market_date = datetime.fromtimestamp(timestamp // 1_000_000, _TAIPEI).date().isoformat()
+    except (OverflowError, OSError, ValueError):
+        return None
+    return parse_quote({
+        "symbol": "IX0001",
+        "date": market_date,
+        "lastPrice": price,
+        "lastUpdated": timestamp,
+    }, source="stream")
+
+
 def parse_candle(payload: Mapping[str, Any]) -> MinuteCandle | None:
     """只接受有時區的分鐘 K 與有效 OHLC。"""
     try:
@@ -663,7 +683,7 @@ class RealtimeMarketService:
                     if isinstance(row, dict):
                         key = (str(row.get("channel") or ""), str(row.get("symbol") or ""))
                         identifier = str(row.get("id") or "")
-                        if identifier and key[0] in {"aggregates", "candles"}:
+                        if identifier and key[0] in {"aggregates", "candles", "indices"}:
                             self._pending.pop(key, None)
                             self._active[key] = identifier
             elif event == "unsubscribed":
@@ -687,6 +707,8 @@ class RealtimeMarketService:
                     return
                 if channel == "aggregates" and symbol in self._wanted:
                     self._accept_quote(parse_quote(data, source="stream"), from_stream=True)
+                elif channel == "indices" and symbol in self._wanted:
+                    self._accept_quote(parse_index_quote(data), from_stream=True)
                 elif channel == "candles" and symbol == self._focus:
                     candle = parse_candle(data)
                     if candle is not None:
@@ -725,7 +747,8 @@ class RealtimeMarketService:
 
     def _reconcile(self) -> None:
         with self._lock:
-            wanted = {("aggregates", symbol) for symbol in self._wanted if symbol != "IX0001"}
+            wanted = {("indices" if symbol == "IX0001" else "aggregates", symbol)
+                      for symbol in self._wanted}
             if self._focus:
                 wanted.add(("candles", self._focus))
             socket = self._socket
@@ -833,8 +856,12 @@ class RealtimeMarketService:
         import requests
 
         with self._lock:
-            if len(self._wanted) <= 1 or "IX0001" in self._wanted:
+            if len(self._wanted) <= 1:
                 return
+            overview = "IX0001" in self._wanted
+        if overview:
+            self._load_overview_quotes(key, base, headers)
+            return
         for market in ("TSE", "OTC"):
             with self._lock:
                 if key != (self._epoch, self._focus, self._focus_revision) or self._closed:
@@ -861,6 +888,33 @@ class RealtimeMarketService:
                         continue
                     projected = dict(row, date=payload.get("date"), total={"tradeVolume": row.get("tradeVolume")})
                     self._accept_quote(parse_quote(projected, source="snapshot"), from_stream=False)
+
+
+    def _load_overview_quotes(self, key: tuple[int, str, int], base: str,
+                              headers: dict[str, str]) -> None:
+        """總覽僅補四張卡片缺少的即時快照，避免等低成交頻率的串流更新。"""
+        import requests
+
+        for symbol in ("IX0001", "0050", "0052", "0055"):
+            with self._lock:
+                if key != (self._epoch, self._focus, self._focus_revision) or self._closed:
+                    return
+                if symbol not in self._wanted or symbol in self._quotes:
+                    continue
+            try:
+                response = requests.get(f"{base}/intraday/quote/{symbol}", headers=headers, timeout=(3, 6))
+                if response.status_code == 429:
+                    self._pause_bootstrap_after_limit(key)
+                    return
+                response.raise_for_status()
+                payload = response.json(parse_float=Decimal)
+            except (requests.RequestException, ValueError):
+                continue
+            with self._lock:
+                if key != (self._epoch, self._focus, self._focus_revision) or self._closed:
+                    return
+                if isinstance(payload, dict) and payload.get("symbol") == symbol:
+                    self._accept_quote(parse_quote(payload, source="snapshot"), from_stream=False)
 
 
 def _cli_main(argv: list[str]) -> int:

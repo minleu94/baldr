@@ -284,3 +284,88 @@ def test_candidate_institutional_flows_fallback_and_isolation(tmp_path: Path):
     kept_formal = snapshot(formal, "2330", "20261221", candidate_db_path=older_cand)
     assert kept_formal["flowSource"] == "formal"
     assert kept_formal["flows"][0][0] == "2026-12-14"
+
+def test_overview_daily_hover_updates_ohlc_and_moving_averages(tmp_path):
+    from datetime import date, timedelta
+    from decimal import Decimal
+
+    from PySide6.QtCore import QEvent, QPoint
+    from PySide6.QtTest import QTest
+    from ui_qt.views.taiex_history_view import format_chart_price
+    from ui_qt.widgets.research_digest import MarketOverview
+
+    app = QApplication.instance() or QApplication([])
+    host = QWidget()
+    host.config = SimpleNamespace(db_file=tmp_path / "quotes.sqlite")
+    host.watchlist_service = host.broker_flow_service = None
+    host.product_shell = SimpleNamespace(_show_global_search=lambda: None)
+    data = ResearchData(host)
+    origin = date(2025, 12, 1)
+    bars = []
+    for i in range(310):
+        units = Decimal("100.005") + i
+        bars.append({
+            "day": (origin + timedelta(days=i)).strftime("%Y%m%d"),
+            "o": units - 1, "h": units + 2, "l": units - 2, "c": units,
+            "raw_volume": 100 + i,
+        })
+    data.market = {"day": bars[-1]["day"], "indices": [
+        {"id": "TAIEX", "name": "加權指數", "p": bars[-1]["c"],
+         "prev": bars[-2]["c"], "ch": Decimal("0.25"), "bars": bars},
+    ]}
+    overview = MarketOverview(data)
+    overview.resize(1200, 850)
+    overview.show()
+    app.processEvents()
+    try:
+        for period, count in ((2, 21), (3, 63), (4, 126), (5, 250)):
+            overview.period.setCurrentIndex(period)
+            app.processEvents()
+            assert len(overview.plot.bars) == count
+            latest = overview.chart_quote.text()
+            left, top, right, *_ = overview.plot._plot_rect()
+            QTest.mouseMove(overview.plot, QPoint(round(left), round(top + 25)))
+            app.processEvents()
+            first = bars[-count]
+            assert str(overview.plot.bars[0].trade_date) in overview.chart_quote.text()
+            assert f"開 {format_chart_price(first['o'], grouped=True)}" in overview.chart_quote.text()
+            assert f"收 {format_chart_price(first['c'], grouped=True)}" in overview.chart_quote.text()
+            assert f"高 {format_chart_price(first['h'], grouped=True)}" in overview.chart_quote.text()
+            assert f"低 {format_chart_price(first['l'], grouped=True)}" in overview.chart_quote.text()
+            expected_ma20 = sum((b["c"] for b in bars[-count-19:len(bars)-count+1]), Decimal(0)) / 20
+            expected_ma60 = sum((b["c"] for b in bars[-count-59:len(bars)-count+1]), Decimal(0)) / 60
+            assert f"MA20 {format_chart_price(expected_ma20, grouped=True)}" in overview.chart_quote.text()
+            assert f"MA60 {format_chart_price(expected_ma60, grouped=True)}" in overview.chart_quote.text()
+            assert overview.chart_quote.text() != latest
+            QTest.mouseMove(overview.plot, QPoint(round(right-1), round(top+25)))
+            app.processEvents()
+            assert overview.chart_quote.text() == latest
+            QApplication.sendEvent(overview.plot, QEvent(QEvent.Type.Leave))
+            assert overview.chart_quote.text() == latest
+        assert format_chart_price(Decimal("45136.22816666666666666667")) == "45136.23"
+        assert format_chart_price(Decimal("100.005")) == "100.01"
+        assert format_chart_price(None) == "—"
+    finally:
+        overview.close()
+        data.close()
+        host.close()
+
+def test_overview_year_history_includes_bounded_ma_warmup():
+    from datetime import date, timedelta
+    from app_module.studio_snapshot import history
+
+    with sqlite3.connect(":memory:") as db:
+        db.execute(
+            "CREATE TABLE market_indices (日期 TEXT, 指數名稱 TEXT, 收盤指數 REAL,"
+            " 開盤價 REAL, 最高價 REAL, 最低價 REAL)"
+        )
+        origin = date(2025, 1, 1)
+        for i in range(320):
+            day = (origin + timedelta(days=i)).strftime("%Y%m%d")
+            db.execute("INSERT INTO market_indices VALUES (?, 'TAIEX', ?, ?, ?, ?)",
+                       (day, 100+i, 99+i, 101+i, 98+i))
+        cutoff = (origin + timedelta(days=318)).strftime("%Y%m%d")
+        rows = history(db, "TAIEX", cutoff, include_ma_warmup=True)
+        assert len(rows) == 310 and rows[-1]["day"] == cutoff
+        assert len(history(db, "TAIEX", cutoff)) == 250
+        assert rows[60]["day"] == (origin + timedelta(days=69)).strftime("%Y%m%d")

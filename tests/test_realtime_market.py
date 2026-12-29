@@ -560,3 +560,64 @@ def test_isolated_handshake_cancellation_reaps_child(monkeypatch) -> None:
     with pytest.raises(market._HandshakeCancelled):
         market._new_fubon_session_isolated(timeout=5, cancel_check=lambda: time.monotonic() >= deadline)
     assert len(children) == 1 and children[0].poll() is not None
+
+def test_index_subscription_uses_indices_channel_and_server_timestamp() -> None:
+    from datetime import datetime
+    from zoneinfo import ZoneInfo
+
+    service = RealtimeMarketService()
+    socket = _Socket()
+    service._socket = socket
+    service._wanted = ("IX0001", "0050")
+    service._focus = "IX0001"
+    service._reconcile()
+    assert {tuple(entry["data"][k] for k in ("channel", "symbol"))
+            for entry in socket.sent} == {
+        ("indices", "IX0001"), ("aggregates", "0050"), ("candles", "IX0001"),
+    }
+    _message(service, "subscribed", {"id": "ix", "channel": "indices", "symbol": "IX0001"})
+    stamp = int(datetime(2026, 12, 29, 9, 15, tzinfo=ZoneInfo("Asia/Taipei")).timestamp()) * 1_000_000
+    index_data = {"symbol": "IX0001", "type": "INDEX", "index": "38700.125", "time": stamp}
+    _message(service, "data", index_data, channel="indices", id="ix")
+    quote = service.snapshot().quotes["IX0001"]
+    assert quote.last_price == Decimal("38700.125")
+    assert quote.market_date == "2026-12-29"
+    assert quote.source_timestamp == stamp
+    assert quote.change_percent is None and quote.volume is None
+    _message(service, "data", {**index_data, "index": 1, "time": stamp - 1_000_000},
+             channel="indices", id="ix")
+    _message(service, "data", {**index_data, "index": 2}, channel="indices", id="old")
+    assert service.snapshot().quotes["IX0001"] == quote
+    service._wanted = ("0050",)
+    service._focus = "0050"
+    service._reconcile()
+    assert any(entry["event"] == "unsubscribe" and entry["data"]["id"] == "ix"
+               for entry in socket.sent)
+
+def test_overview_bootstrap_fills_only_missing_quote_without_overwriting_stream(monkeypatch) -> None:
+    from types import SimpleNamespace
+    import requests
+
+    service = RealtimeMarketService()
+    service._wanted = ("IX0001", "0050", "0055")
+    service._focus = "IX0001"
+    service._quotes["IX0001"] = parse_quote({
+        "symbol": "IX0001", "date": "2026-12-29", "lastPrice": 38000,
+    })
+    service._quotes["0050"] = parse_quote({
+        "symbol": "0050", "date": "2026-12-29", "lastPrice": 90,
+    })
+    requested = []
+    def fetch(url, **kwargs):
+        symbol = url.rsplit("/", 1)[-1]
+        requested.append(symbol)
+        return SimpleNamespace(status_code=200, raise_for_status=lambda: None,
+                               json=lambda **_: {"symbol": symbol, "date": "2026-12-29", "lastPrice": "37.9"})
+    monkeypatch.setattr(requests, "get", fetch)
+    service._load_watchlist_snapshots(
+        (service._epoch, service._focus, service._focus_revision), "https://example.test", {},
+    )
+    assert requested == ["0055"]
+    assert service.snapshot().quotes["0055"].last_price == Decimal("37.9")
+    assert service.snapshot().quotes["0055"].source == "snapshot"
+    assert service.snapshot().quotes["0050"].last_price == Decimal("90")

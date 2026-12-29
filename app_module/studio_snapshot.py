@@ -29,7 +29,7 @@ def change(a: Any, b: Any) -> float | None:
     return (a / b - 1) * 100 if a is not None and b else None
 
 
-def history(db: sqlite3.Connection, code: str, day: str) -> list[Row]:
+def history(db: sqlite3.Connection, code: str, day: str, *, include_ma_warmup: bool = False) -> list[Row]:
     columns = {row[1] for row in db.execute("PRAGMA table_info(market_indices)")} if code == "TAIEX" else set()
     index_prices = "開盤價,最高價,最低價" if {"開盤價", "最高價", "最低價"} <= columns else "NULL,NULL,NULL"
     index_volume = "成交量" if "成交量" in columns else "NULL"
@@ -38,7 +38,9 @@ def history(db: sqlite3.Connection, code: str, day: str) -> list[Row]:
            "SELECT 日期,收盤價,開盤價,最高價,最低價,成交股數 FROM daily_prices "
            "WHERE 證券代號=? AND 日期<=?")
     result = []
-    for d, p, o, h, low, vol in db.execute(sql + " ORDER BY 日期 DESC LIMIT 250", (code, day)):
+    # 今日總覽一年視窗最多 250 筆，另讀 60 筆截止日前行情供均線暖機。
+    limit = 310 if include_ma_warmup else 250
+    for d, p, o, h, low, vol in db.execute(sql + " ORDER BY 日期 DESC LIMIT ?", (code, day, limit)):
         if re.fullmatch(r"[0-9]{8}", str(d)) and (number(p) or 0) > 0:
             result.append(dict(d=f"{str(d)[4:6]}/{str(d)[6:]}", day=str(d), c=number(p), o=number(o),
                                h=number(h), l=number(low), vol=change_volume(vol), raw_volume=number(vol)))
@@ -196,11 +198,11 @@ def snapshot(
             if len(pair)==2 and all(number(r[1]) for r in pair):
                 p, prev = map(lambda r: float(r[1]), pair)
                 indices.append(dict(name="加權指數", id="TAIEX", p=p, prev=prev,
-                                    ch=change(p, prev), bars=history(db,"TAIEX",day)))
+                                    ch=change(p, prev), bars=history(db,"TAIEX",day,include_ma_warmup=True)))
         for key in ("0050","0052","0055"):
             etf = next((s for s in stocks if s["id"]==key and s["prev"]), None)
             if etf:
-                indices.append(dict(etf, bars=history(db,key,day)))
+                indices.append(dict(etf, bars=history(db,key,day,include_ma_warmup=True)))
         sectors = sorted([(k,sum(values)/len(values)) for k,values in groups.items()],
                          key=lambda pair: -pair[1])
         return dict(day=day, stocks=stocks, indices=indices, sectors=sectors)

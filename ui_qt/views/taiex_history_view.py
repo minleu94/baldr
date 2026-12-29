@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from datetime import date, datetime
-from decimal import Decimal
+from decimal import Decimal, ROUND_HALF_UP
 from typing import Callable, Sequence
 from zoneinfo import ZoneInfo
 
@@ -54,6 +54,14 @@ LOADED_CHART_HINT = "將游標移至資料點查看日期、SQLite 現存指數�
 
 def _decimal_text(value: Decimal | None) -> str:
     return "未提供" if value is None else format(value, "f")
+
+
+def format_chart_price(value: Decimal | None, *, grouped: bool = False) -> str:
+    """圖表顯示保留兩位小數，原始行情及均線精度維持不變。"""
+    if value is None:
+        return "—"
+    return format(value.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP),
+                  ",.2f" if grouped else ".2f")
 
 
 def _bar_direction_color(bar: TaiexHistoryBarDTO) -> str:
@@ -145,6 +153,18 @@ class TaiexHistoryChart(QWidget):
     def bars(self) -> tuple[TaiexHistoryBarDTO, ...]:
         return self._bars
 
+    def bar_values(self, index: int) -> tuple[TaiexHistoryBarDTO, Decimal | None, Decimal | None] | None:
+        """依可視資料列取得同一交易日的行情及兩條均線。負索引回到最新交易日。"""
+        if not self._bars:
+            return None
+        if index < 0:
+            index = len(self._bars) - 1
+        if index >= len(self._bars):
+            return None
+        ma20 = self._ma20[index] if index < len(self._ma20) else None
+        ma60 = self._ma60[index] if index < len(self._ma60) else None
+        return self._bars[index], ma20, ma60
+
     @property
     def selected_date(self) -> str | None:
         if self._selected_index is None:
@@ -217,8 +237,8 @@ class TaiexHistoryChart(QWidget):
         QToolTip.hideText()
         visible = tuple(bars[-self.visible_limit:])
         self._bars = visible
-        self._ma20 = tuple(ma20[-len(visible):]) if ma20 else ()
-        self._ma60 = tuple(ma60[-len(visible):]) if ma60 else ()
+        self._ma20 = tuple(ma20[-len(visible):]) if visible and ma20 else ()
+        self._ma60 = tuple(ma60[-len(visible):]) if visible and ma60 else ()
         self._selected_index = None
         if preserve_selected_date:
             for idx, b in enumerate(visible):
@@ -385,8 +405,8 @@ class TaiexHistoryChart(QWidget):
             grid_y = top + (bottom - top) * step / 3
             painter.drawLine(QPointF(left, grid_y), QPointF(right, grid_y))
         painter.setPen(QColor(MIDNIGHT_ANALYST.text_muted))
-        painter.drawText(4, int(top + 5), _decimal_text(high_value))
-        painter.drawText(4, int(bottom), _decimal_text(low_value))
+        painter.drawText(4, int(top + 5), format_chart_price(high_value))
+        painter.drawText(4, int(bottom), format_chart_price(low_value))
 
         usable = max(1.0, right - left)
         count = len(self._bars)

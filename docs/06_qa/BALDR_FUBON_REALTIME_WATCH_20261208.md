@@ -30,3 +30,13 @@
 本次追加審查的本機原始收據位於上述 visualization 目錄下的 `watchlist-audit-*`；最終畫面為 `watchlist-audit-shots-04/`，包含寬窄即時看盤、個股、五檔彈出視窗及純自選／候選池。這些本機截圖與合成資料不納入 Git。
 
 2026-12-28 後續修復及實際 dev 啟動、路由切換、離線行情握手收據，見 [四目標重構獨立複核](UI_QT_FOUR_TARGET_REFACTOR_RECEIPT_20261228.md)。
+
+## 2026-12-28（台北 12-29）總覽日 K 與行情連線複驗
+
+- DNS 對 neoapi.fbs.com.tw 正常解出 203.75.89.49；直接 TCP 443 約 0.18 秒成功。同一 SDK 2.5.0 的實際握手約 4.58 秒後取得 connected。維持既有 12 秒子程序隔離，不調高逾時、不移除退避。
+- 實際資料追查發現 IX0001 未訂閱股票 aggregates 頻道也未另外訂閱指數。依[富邦 indices 頻道](https://www.fbs.com.tw/TradeAPI/docs/market-data/websocket-api/market-data-channels/indices/)加入專用訂閱，使用來源微秒時間戳決定交易日與拒絕遲到資料；行情初次載入在背景補讀未取得報價的總覽卡片，僅限 IX0001、0050、0052、0055。
+- 真實盤中 read-only 驗證取得 12/29 四個商品，IX0001 38534.76（stream）、0050 90.35（stream）、0052 52.90（stream）、0055 37.90（snapshot），另取得 IX0001 24 筆分鐘 K。Qt 200ms 心跳最大 0.219 秒，worker 關閉、Job 自然排空 active=0。數值及時間僅代表該次實測。
+- 今日總覽日 K 連接既有 barHovered 訊號，四種日 K 區間顯示游標所指交易日的 OHLC/MA20/MA60，離開後回到最新一筆。軸及摘要用 Decimal ROUND_HALF_UP 四捨五入至兩位小數。查詢為 250 筆可視日線另加 60 筆暖機，不讀 cutoff 之後的資料。
+- 獨立回歸受控收據：compile 通過、行情與總覽／TAIEX 定向測試 49 passed、Update View 118 passed、Update Tab 24 passed／4 skipped、mypy 1,295 files 0 issues，全部 active=0。原始收據 output/tasks/overview-fubon-fix-20261228/closeout；先前實際訂閱與唯讀快照預演亦留存在同任務目錄。
+- 決策保存快照唯讀查核：正式現有 77 筆，最新 decision_date=2026-12-22、quality=degraded。baldr-decision-evidence-capture-daily 遵循既有停用政策，最後自然執行 12/03。12/28 手動研究快照唯讀預演成功，七個區塊完整、14 項 warnings、degraded、research_only=true、natural_authority=false、preopen_authority=false，saved=false。正式資料庫未追加，待精確授權；既有排程未變更。
+- 真實桌面長時間連線及固定 EXE 打包仍待驗收，未推定外部行情服務永遠可達。

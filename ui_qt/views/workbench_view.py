@@ -123,6 +123,7 @@ from ui_qt.views.workbench.market_breadth_widgets import build_market_breadth_wi
 from ui_qt.views.workbench.daily_source_controls import build_daily_source_controls
 from ui_qt.views.workbench.daily_journey_renderer import render_daily_journey
 from ui_qt.views.workbench.workflow_panel import build_workflow_panel
+from ui_qt.views.workbench.advice_empty_state import build_advice_empty_state
 from ui_qt.views.workbench.advice_summary_widgets import build_advice_summary
 from ui_qt.theme import MIDNIGHT_ANALYST
 from ui_qt.status_vocabulary import status_label
@@ -1042,65 +1043,17 @@ class UnifiedDecisionWorkbenchView(QWidget):
         self.advice_selection_detail_panel.setVisible(False)
         advice_panel.layout.addWidget(self.advice_selection_detail_panel)
 
-        # 建立 Advice 狀態訊息、可展開診斷及唯讀導引
-        self.advice_empty_widget = QWidget()
-        self.advice_empty_layout = QVBoxLayout(self.advice_empty_widget)
-        self.advice_empty_layout.setContentsMargins(0, 0, 0, 0)
-        self.advice_empty_label = QLabel("")
-        self.advice_empty_label.setWordWrap(True)
-        self.advice_empty_label.setTextInteractionFlags(Qt.TextSelectableByMouse)
-        self.advice_empty_label.setStyleSheet(f"padding: 10px; background-color: {MIDNIGHT_ANALYST.surface_2}; color: {MIDNIGHT_ANALYST.text_primary}; border-radius: 6px; border: 1px solid {MIDNIGHT_ANALYST.border};")
-        self.advice_empty_layout.addWidget(self.advice_empty_label)
-
-        self.advice_technical_diagnostics_button = QPushButton("查看技術診斷")
-        self.advice_technical_diagnostics_button.setProperty("variant", "ghost")
-        self.advice_technical_diagnostics_button.setCheckable(True)
-        self.advice_technical_diagnostics_button.setSizePolicy(
-            QSizePolicy.Policy.Fixed,
-            QSizePolicy.Policy.Fixed,
+        advice_empty = build_advice_empty_state(
+            advice_panel, self._toggle_advice_technical_diagnostics,
+            self.navigate_to_drilldown_target,
         )
-        self.advice_technical_diagnostics_button.setAccessibleName("查看 Advice 技術診斷")
-        self.advice_technical_diagnostics_button.setAccessibleDescription(
-            "展開或收合本次 Advice 載入狀態的原始代碼與診斷文字。"
-        )
-        self.advice_technical_diagnostics_button.toggled.connect(
-            self._toggle_advice_technical_diagnostics
-        )
-        diagnostics_actions = QHBoxLayout()
-        diagnostics_actions.setContentsMargins(0, 0, 0, 0)
-        diagnostics_actions.addWidget(self.advice_technical_diagnostics_button)
-        diagnostics_actions.addStretch(1)
-        self.advice_empty_layout.addLayout(diagnostics_actions)
-
-        self.advice_technical_diagnostics_text = QPlainTextEdit()
-        self.advice_technical_diagnostics_text.setObjectName("adviceTechnicalDiagnostics")
-        self.advice_technical_diagnostics_text.setReadOnly(True)
-        self.advice_technical_diagnostics_text.setLineWrapMode(QPlainTextEdit.WidgetWidth)
-        self.advice_technical_diagnostics_text.setMaximumHeight(160)
-        self.advice_technical_diagnostics_text.setAccessibleName("Advice 原始狀態與技術診斷")
-        self.advice_technical_diagnostics_text.setAccessibleDescription(
-            "可選取並複製原始狀態代碼及載入診斷，供維護者查核。"
-        )
-        self.advice_technical_diagnostics_text.setVisible(False)
-        self.advice_empty_layout.addWidget(self.advice_technical_diagnostics_text)
-
-        # 唯讀導引按鈕列
-        nav_buttons_row = QHBoxLayout()
-        self.nav_to_update_btn = QPushButton("前往數據更新工作台")
-        self.nav_to_update_btn.setProperty("variant", "secondary")
-        self.nav_to_update_btn.clicked.connect(lambda: self.navigate_to_drilldown_target("update"))
-
-        self.nav_to_recommend_btn = QPushButton("前往綜合選股")
-        self.nav_to_recommend_btn.setProperty("variant", "secondary")
-        self.nav_to_recommend_btn.clicked.connect(lambda: self.navigate_to_drilldown_target("recommendation"))
-
-        nav_buttons_row.addWidget(self.nav_to_update_btn)
-        nav_buttons_row.addWidget(self.nav_to_recommend_btn)
-        nav_buttons_row.addStretch()
-        self.advice_empty_layout.addLayout(nav_buttons_row)
-
-        advice_panel.layout.addWidget(self.advice_empty_widget)
-        self.advice_empty_widget.setVisible(False)
+        self.advice_empty_label = advice_empty.advice_empty_label
+        self.advice_empty_layout = advice_empty.advice_empty_layout
+        self.advice_empty_widget = advice_empty.advice_empty_widget
+        self.advice_technical_diagnostics_button = advice_empty.advice_technical_diagnostics_button
+        self.advice_technical_diagnostics_text = advice_empty.advice_technical_diagnostics_text
+        self.nav_to_recommend_btn = advice_empty.nav_to_recommend_btn
+        self.nav_to_update_btn = advice_empty.nav_to_update_btn
 
         content_layout.addWidget(advice_panel)
 

@@ -123,6 +123,7 @@ from ui_qt.views.workbench.market_breadth_widgets import build_market_breadth_wi
 from ui_qt.views.workbench.daily_source_controls import build_daily_source_controls
 from ui_qt.views.workbench.daily_journey_renderer import render_daily_journey
 from ui_qt.views.workbench.workflow_panel import build_workflow_panel
+from ui_qt.views.workbench.advice_summary_widgets import build_advice_summary
 from ui_qt.theme import MIDNIGHT_ANALYST
 from ui_qt.status_vocabulary import status_label
 from ui_qt.widgets.layout_helpers import set_scroll_content_constraints
@@ -620,58 +621,17 @@ class UnifiedDecisionWorkbenchView(QWidget):
             f"color: {MIDNIGHT_ANALYST.text_secondary}; padding: 1px 3px;"
         )
         advice_panel.layout.insertWidget(1, self.advice_history_hint)
-        self.advice_summary_metrics = QWidget(self)
-        self.advice_summary_metrics.setObjectName("adviceSummaryMetrics")
-        self.advice_summary_metrics_layout = QHBoxLayout(self.advice_summary_metrics)
-        self.advice_summary_metrics_layout.setContentsMargins(0, 0, 0, 0)
-        self.advice_summary_metrics_layout.setSpacing(8)
-        self.advice_metric_cards: dict[str, MetricCard] = {}
-        for key, title, detail in (
-            ("formal", "Advice", "提供給你判斷與手動記錄的策略建議"),
-            ("research", "未升格 Advice", "仍可使用；策略成熟度限制另行提示"),
-            ("allocation", "配置資料列", "0 列不代表 0% 配置"),
-        ):
-            metric = MetricCard(title, "0", self.advice_summary_metrics)
-            metric.setAccessibleName(title)
-            metric.value_label.setAccessibleName(f"{title}數量")
-            detail_label = QLabel(detail, metric)
-            detail_label.setWordWrap(True)
-            detail_label.setStyleSheet(
-                f"color: {MIDNIGHT_ANALYST.text_muted}; font-size: 9pt;"
-            )
-            metric.layout().addWidget(detail_label)
-            self.advice_summary_metrics_layout.addWidget(metric, 1)
-            self.advice_metric_cards[key] = metric
-        self.advice_summary_metrics.setVisible(False)
-        self.advice_summary = self._make_state_label()
-        self.advice_summary.setTextFormat(Qt.PlainText)
-        self.advice_summary_hint = QLabel(
-            "數量是來源回傳的資料列；「未提供」表示來源沒有該欄位。"
+        advice_summary_widgets = build_advice_summary(
+            self, advice_panel, self._make_state_label, self._toggle_advice_warning_status,
         )
-        self.advice_summary_hint.setObjectName("adviceSummaryHint")
-        self.advice_summary_hint.setWordWrap(True)
-        self.advice_summary_hint.setTextInteractionFlags(Qt.TextSelectableByMouse)
-        self.advice_summary_hint.setStyleSheet(
-            f"color: {MIDNIGHT_ANALYST.text_secondary}; padding: 2px 4px;"
-        )
-        self.advice_summary_hint.setVisible(False)
-        self._advice_warning_collapsed_text = "查看資料與資格限制"
-        self.advice_warning_toggle = QToolButton(advice_panel)
-        self.advice_warning_toggle.setObjectName("adviceWarningDetailsToggle")
-        self.advice_warning_toggle.setText(self._advice_warning_collapsed_text)
-        self.advice_warning_toggle.setCheckable(True)
-        self.advice_warning_toggle.setAutoRaise(True)
-        self.advice_warning_toggle.setToolButtonStyle(
-            Qt.ToolButtonStyle.ToolButtonTextBesideIcon
-        )
-        self.advice_warning_toggle.setArrowType(Qt.ArrowType.RightArrow)
-        self.advice_warning_toggle.setAccessibleName("展開資料與資格限制")
-        self.advice_warning_toggle.toggled.connect(self._toggle_advice_warning_status)
-        self.advice_warning_status = self._make_state_label()
-        self.advice_warning_status.setObjectName("adviceWarningStatus")
-        self.advice_warning_status.setTextFormat(Qt.PlainText)
-        self.advice_warning_status.setTextInteractionFlags(Qt.TextSelectableByMouse)
-        self.advice_warning_status.setVisible(False)
+        self.advice_summary_metrics = advice_summary_widgets.advice_summary_metrics
+        self.advice_summary_metrics_layout = advice_summary_widgets.advice_summary_metrics_layout
+        self.advice_metric_cards = advice_summary_widgets.advice_metric_cards
+        self.advice_summary = advice_summary_widgets.advice_summary
+        self.advice_summary_hint = advice_summary_widgets.advice_summary_hint
+        self._advice_warning_collapsed_text = advice_summary_widgets._advice_warning_collapsed_text
+        self.advice_warning_toggle = advice_summary_widgets.advice_warning_toggle
+        self.advice_warning_status = advice_summary_widgets.advice_warning_status
         self.advice_recommendation_table = self._make_table(self.advice_recommendation_model)
         self.advice_candidate_table = self._make_table(self.advice_candidate_model)
         self.advice_portfolio_table = self._make_table(self.advice_portfolio_model)

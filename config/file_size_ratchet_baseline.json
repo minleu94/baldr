@@ -21,8 +21,8 @@
       "note": "已完成第二輪拆分（8,326 -> 5,481），降至 7,000 行以下並鎖定上限"
     },
     "ui_qt/views/update_view.py": {
-      "max_lines": 7866,
-      "note": "待後續排程拆分"
+      "max_lines": 4430,
+      "note": "已完成第四階段拆分（7,866 -> 4,430），降至 5,000 行以下並鎖定上限"
     },
     "ui_qt/views/backtest_view.py": {
       "max_lines": 6885,

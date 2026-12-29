@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from types import SimpleNamespace
+
 import re
 from html import escape
 from pathlib import Path
@@ -118,6 +120,7 @@ from ui_qt.views.workbench.home_data import _parse_daily_candidate_meta, _extrac
 from ui_qt.views.workbench.today_action_header import build_today_action_header
 from ui_qt.views.workbench.today_actions import render_today_actions
 from ui_qt.views.workbench.market_breadth_widgets import build_market_breadth_widgets
+from ui_qt.views.workbench.daily_source_controls import build_daily_source_controls
 from ui_qt.theme import MIDNIGHT_ANALYST
 from ui_qt.status_vocabulary import status_label
 from ui_qt.widgets.layout_helpers import set_scroll_content_constraints
@@ -2316,133 +2319,29 @@ class UnifiedDecisionWorkbenchView(QWidget):
         )
         journey_details_layout.addWidget(self.daily_candidate_detail_label)
 
-        source_details_row = QWidget()
-        self.daily_source_details_row = source_details_row
-        source_details_layout = QHBoxLayout(source_details_row)
-        source_details_layout.setContentsMargins(0, 0, 0, 0)
-        source_details_layout.setSpacing(8)
-        source_details_label = QLabel("來源核對")
-        source_details_label.setAccessibleName("每日推薦來源核對區")
-        source_details_label.setStyleSheet(
-            f"color: {MIDNIGHT_ANALYST.text_primary}; font-weight: 700;"
+        source_controls = build_daily_source_controls(
+            journey_details_layout, panel, SimpleNamespace(
+                _on_daily_candidate_selection_changed=self._on_daily_candidate_selection_changed,
+                _open_daily_candidate_advice=self._open_daily_candidate_advice,
+                _open_daily_candidate_research=self._open_daily_candidate_research,
+                _open_daily_saved_result=self._open_daily_saved_result,
+                _toggle_daily_detail=self._toggle_daily_detail,
+                navigate_to_drilldown_target=self.navigate_to_drilldown_target,
+                select_subtab=self.select_subtab,
+            ),
         )
-        source_details_layout.addWidget(source_details_label)
-        self.daily_detail_button = QToolButton()
-        self.daily_detail_button.setObjectName("dailySourceDetailsToggle")
-        self.daily_detail_button.setAutoRaise(True)
-        self.daily_detail_button.setCheckable(True)
-        self.daily_detail_button.setToolButtonStyle(
-            Qt.ToolButtonStyle.ToolButtonTextBesideIcon
-        )
-        self.daily_detail_button.setArrowType(Qt.ArrowType.RightArrow)
-        self.daily_detail_button.setText("展開來源／範圍／排除")
-        self.daily_detail_button.setAccessibleName(
-            "展開每日來源詳情：本次推薦來源、候選範圍、篩選與排除"
-        )
-        self.daily_detail_button.setToolTip(
-            "查看本次推薦結果、來源、候選範圍、篩選排除及證據狀態。唯讀，不會重新執行推薦。"
-        )
-        self.daily_detail_button.toggled.connect(self._toggle_daily_detail)
-        source_details_layout.addWidget(self.daily_detail_button)
-        source_details_layout.addStretch(1)
-        journey_details_layout.addWidget(source_details_row)
-
-        candidate_selector_row = QWidget()
-        self.home_candidate_selector_row = candidate_selector_row
-        candidate_selector_layout = QHBoxLayout(candidate_selector_row)
-        candidate_selector_layout.setContentsMargins(0, 0, 0, 0)
-        candidate_selector_layout.setSpacing(8)
-        candidate_selector_label = QLabel("研究股票")
-        candidate_selector_label.setAccessibleName("每日候選研究股票選擇說明")
-        self.daily_candidate_selector = QComboBox()
-        self.daily_candidate_selector.setAccessibleName("每日候選研究股票明選")
-        self.daily_candidate_selector.setMinimumContentsLength(10)
-        self.daily_candidate_selector.setMinimumWidth(0)
-        self.daily_candidate_selector.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
-        self.daily_candidate_selector.addItem("請選擇研究股票", None)
-        self.daily_candidate_selector.setEnabled(False)
-        self.daily_candidate_selector.currentIndexChanged.connect(
-            self._on_daily_candidate_selection_changed
-        )
-        candidate_selector_layout.addWidget(candidate_selector_label)
-        candidate_selector_layout.addWidget(self.daily_candidate_selector, 1)
-        journey_details_layout.addWidget(candidate_selector_row)
-
-        actions_row = QWidget()
-        self.daily_action_row = actions_row
-        self.daily_action_layout = QHBoxLayout(actions_row)
-        self.daily_action_layout.setContentsMargins(0, 0, 0, 0)
-        self.daily_action_layout.setSpacing(8)
-        self.daily_candidate_button = QPushButton("開啟候選研究報告")
-        self.daily_candidate_button.setProperty("variant", "primary")
-        self.daily_candidate_button.setStyleSheet(
-            f"QPushButton:disabled {{ background: {MIDNIGHT_ANALYST.surface_2}; "
-            f"color: {MIDNIGHT_ANALYST.text_muted}; border-color: {MIDNIGHT_ANALYST.border}; }}"
-        )
-        self.daily_candidate_button.setAccessibleName("開啟每日候選個股研究報告")
-        self.daily_candidate_button.setToolTip(
-            "以每日候選的股票代號、決策日與來源 identity 開啟既有個股研究報告；不新增觀察清單。"
-        )
-        self.daily_candidate_button.clicked.connect(self._open_daily_candidate_research)
-        candidate_selector_layout.addWidget(self.daily_candidate_button)
-        self.daily_saved_result_button = QPushButton("讀回這筆保存的推薦結果")
-        self.daily_saved_result_button.setProperty("variant", "secondary")
-        self.daily_saved_result_button.setEnabled(False)
-        self.daily_saved_result_button.setStyleSheet(
-            f"QPushButton:disabled {{ background: {MIDNIGHT_ANALYST.surface_2}; "
-            f"color: {MIDNIGHT_ANALYST.text_muted}; border-color: {MIDNIGHT_ANALYST.border}; }}"
-        )
-        self.daily_saved_result_button.setAccessibleName("明選原保存推薦結果唯讀回訪")
-        self.daily_saved_result_button.setToolTip(
-            "只按原結果ID讀回保存時的候選與日期；不是今日推薦，不重跑分析或補齊缺資料。"
-        )
-        self.daily_saved_result_button.clicked.connect(self._open_daily_saved_result)
-        self.daily_saved_result_row = QWidget(panel)
-        self.daily_saved_result_row.setObjectName("dailySavedRecommendationRow")
-        saved_result_layout = QHBoxLayout(self.daily_saved_result_row)
-        saved_result_layout.setContentsMargins(0, 0, 0, 0)
-        saved_result_layout.setSpacing(8)
-        saved_result_label = QLabel("回訪原保存結果")
-        saved_result_label.setAccessibleName("回訪原保存推薦結果入口")
-        saved_result_layout.addWidget(saved_result_label)
-        saved_result_layout.addWidget(self.daily_saved_result_button)
-        saved_result_layout.addStretch(1)
-        self.daily_saved_result_row.hide()
-        journey_details_layout.addWidget(self.daily_saved_result_row)
-        self.daily_watchlist_button = QPushButton("查看既有觀察清單")
-        self.daily_watchlist_button.setProperty("variant", "secondary")
-        self.daily_watchlist_button.setAccessibleName("查看既有觀察清單")
-        self.daily_watchlist_button.setToolTip(
-            "查看既有觀察清單；Workbench 不會因每日候選自動新增或修改清單。"
-        )
-        self.daily_watchlist_button.clicked.connect(
-            lambda: self.navigate_to_drilldown_target("watchlist")
-        )
-        self.daily_evidence_button = QPushButton("查看證據成熟度")
-        self.daily_evidence_button.setProperty("variant", "secondary")
-        self.daily_evidence_button.setAccessibleName("查看每日證據成熟度")
-        self.daily_evidence_button.setToolTip(
-            "切到既有證據頁查看範圍、身份與各成熟度窗口；不執行重算。"
-        )
-        self.daily_evidence_button.clicked.connect(lambda: self.select_subtab("Evidence"))
-        self.daily_candidate_advice_button = QPushButton("查看這檔策略判讀")
-        self.daily_candidate_advice_button.setProperty("variant", "secondary")
-        self.daily_candidate_advice_button.setAccessibleName("查看所選每日候選的同源策略判讀")
-        self.daily_candidate_advice_button.setToolTip(
-            "只在 Advice 列與所選候選的 result ID、股票、決策日及資料日完全相同時開啟；"
-            "不相符、缺值或重複時不跳轉，也不推定有建議。"
-        )
-        self.daily_candidate_advice_button.setEnabled(False)
-        self.daily_candidate_advice_button.hide()
-        self.daily_candidate_advice_button.clicked.connect(self._open_daily_candidate_advice)
-        for button in (
-            self.daily_watchlist_button,
-            self.daily_evidence_button,
-        ):
-            self.daily_action_layout.addWidget(button)
-        self.daily_action_layout.addStretch()
-        journey_details_layout.addWidget(actions_row)
-
+        self.daily_source_details_row = source_controls.daily_source_details_row
+        self.daily_detail_button = source_controls.daily_detail_button
+        self.home_candidate_selector_row = source_controls.home_candidate_selector_row
+        self.daily_candidate_selector = source_controls.daily_candidate_selector
+        self.daily_action_row = source_controls.daily_action_row
+        self.daily_action_layout = source_controls.daily_action_layout
+        self.daily_candidate_button = source_controls.daily_candidate_button
+        self.daily_saved_result_button = source_controls.daily_saved_result_button
+        self.daily_saved_result_row = source_controls.daily_saved_result_row
+        self.daily_watchlist_button = source_controls.daily_watchlist_button
+        self.daily_evidence_button = source_controls.daily_evidence_button
+        self.daily_candidate_advice_button = source_controls.daily_candidate_advice_button
         self.daily_trace_label = self._make_detail_box()
         self.daily_trace_label.setObjectName("dailyJourneyTrace")
         self.daily_trace_label.setTextFormat(Qt.RichText)

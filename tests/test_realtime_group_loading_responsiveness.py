@@ -162,6 +162,49 @@ def test_group_read_error_keeps_mutations_disabled_until_retry(monkeypatch):
         app.processEvents()
 
 
+def test_real_service_refresh_does_not_publish_stale_group_snapshot(monkeypatch, tmp_path):
+    from tests.test_ui_qt_watchlist_groups import _service
+
+    app = QApplication.instance() or QApplication([])
+    monkeypatch.setattr('ui_qt.widgets.realtime_minute_chart.RealtimeMinuteChart', _Chart)
+    service = _service(tmp_path)
+    service.add_stocks([{'stock_code': '2330', 'stock_name': 'synthetic default'}])
+    original_list = service.list_watchlists
+    entered, release = threading.Event(), threading.Event()
+    calls = []
+
+    def delayed_list():
+        snapshot = original_list()
+        calls.append(tuple(row['watchlist_id'] for row in snapshot))
+        if len(calls) == 1:
+            entered.set()
+            assert release.wait(5)
+        return snapshot
+
+    monkeypatch.setattr(service, 'list_watchlists', delayed_list)
+    view = RealtimeMarketView(service, market_service=_Market(), index_service=_IndexRef())
+    try:
+        view._reload_groups()
+        assert entered.wait(2)
+        new_group = service.create_watchlist('synthetic new group')
+        service.add_stocks([{'stock_code': '2454', 'stock_name': 'synthetic new'}], watchlist_id=new_group)
+        view._reload_groups()
+        release.set()
+        _wait(app, lambda: view._group_worker is None)
+        assert len(calls) == 2
+        assert new_group not in calls[0] and new_group in calls[1]
+        assert view.group_combo.findData(new_group) >= 0
+        assert view._known_group_ids == {'default', new_group}
+        assert [row['stock_code'] for row in service.get_stocks()] == ['2330']
+        assert [row['stock_code'] for row in service.get_stocks(watchlist_id=new_group)] == ['2454']
+    finally:
+        release.set()
+        view.shutdown()
+        _wait(app, lambda: view._group_worker is None)
+        view.close()
+        app.processEvents()
+
+
 def test_main_window_waits_for_slow_group_read_without_freezing(tmp_path):
     import os
     from pathlib import Path

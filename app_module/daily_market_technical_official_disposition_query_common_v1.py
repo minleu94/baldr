@@ -31,6 +31,10 @@ class DailyMarketTechnicalOfficialDispositionQueryReaderV1Cancelled(
     """查詢或頁面回讀被取消。"""
 
 
+# Keep serialized exceptions readable by the pre-extraction module.
+DailyMarketTechnicalOfficialDispositionQueryReaderV1Error.__module__ = "app_module.daily_market_technical_official_disposition_query_reader_v1"
+DailyMarketTechnicalOfficialDispositionQueryReaderV1Cancelled.__module__ = "app_module.daily_market_technical_official_disposition_query_reader_v1"
+
 def _fail(code: str) -> NoReturn:
     raise DailyMarketTechnicalOfficialDispositionQueryReaderV1Error(
         f"technical_official_query_reader_v1_{code}"

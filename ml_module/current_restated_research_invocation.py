@@ -134,6 +134,10 @@ class CurrentRestatedResearchInvocation:
         return result
 
 
+# Keep the established serialization path while re-exporting from the bridge.
+CurrentRestatedResearchError.__module__ = "ml_module.current_restated_research_bridge"
+CurrentRestatedResearchInvocation.__module__ = "ml_module.current_restated_research_bridge"
+
 def add_current_restated_research_arguments(
     parser: argparse.ArgumentParser,
     *,

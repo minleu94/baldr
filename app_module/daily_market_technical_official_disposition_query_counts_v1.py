@@ -312,6 +312,13 @@ class _CountsBuilder:
         )
 
 
+# Preserve the legacy reader's pickle entry points after extraction.
+DailyMarketTechnicalOfficialDispositionTruthCountsV1.__module__ = "app_module.daily_market_technical_official_disposition_query_reader_v1"
+DailyMarketTechnicalOfficialDispositionMembershipCountsV1.__module__ = "app_module.daily_market_technical_official_disposition_query_reader_v1"
+DailyMarketTechnicalOfficialDispositionRuleStateCountsV1.__module__ = "app_module.daily_market_technical_official_disposition_query_reader_v1"
+DailyMarketTechnicalOfficialDispositionQueryCountsV1.__module__ = "app_module.daily_market_technical_official_disposition_query_reader_v1"
+_CountsBuilder.__module__ = "app_module.daily_market_technical_official_disposition_query_reader_v1"
+
 def _three_valued_combine(
     values: Sequence[ConditionTruth],
     mode: Literal["AND", "OR"],

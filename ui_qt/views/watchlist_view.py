@@ -52,6 +52,7 @@ from ui_qt.views.watchlist.candidate_index import build_candidate_row_index
 from ui_qt.views.watchlist.page_header import build_watchlist_header
 from ui_qt.views.watchlist.review_distribution import build_review_distribution
 from ui_qt.views.watchlist.bookmark_controls import build_bookmark_controls
+from ui_qt.views.watchlist.add_stock_dialog import build_add_stock_dialog
 from ui_qt.views.watchlist.preview_card import build_selected_stock_preview_card
 from ui_qt.models.pandas_table_model import PandasTableModel
 from ui_qt.views.watchlist_shutdown import finish_watchlist_shutdown
@@ -2670,44 +2671,8 @@ class WatchlistView(QWidget):
             self._set_status_label("目前組別無法核對；未新增股票。", level="warning")
             return
         group_id = self._active_watchlist_id
-        dialog = QDialog(self)
-        dialog.setWindowTitle("新增股票到候選池")
-        dialog.setMinimumWidth(400)
-        
-        layout = QVBoxLayout(dialog)
-        
-        # 股票代號輸入
-        code_layout = QHBoxLayout()
-        code_layout.addWidget(QLabel("股票代號:"))
-        code_input = QLineEdit()
-        code_input.setPlaceholderText("例如：2330")
-        code_layout.addWidget(code_input)
-        layout.addLayout(code_layout)
-        
-        # 股票名稱輸入（可選）
-        name_layout = QHBoxLayout()
-        name_layout.addWidget(QLabel("股票名稱:"))
-        name_input = QLineEdit()
-        name_input.setPlaceholderText("可選，留空將自動查詢")
-        name_layout.addWidget(name_input)
-        layout.addLayout(name_layout)
-        
-        # 備註
-        notes_layout = QVBoxLayout()
-        notes_layout.addWidget(QLabel("備註:"))
-        notes_input = QTextEdit()
-        notes_input.setMaximumHeight(80)
-        notes_layout.addWidget(notes_input)
-        layout.addLayout(notes_layout)
-        
-        # 按鈕
-        buttons = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
-        from ui_qt.utils.date_format import localize_button_box
-        localize_button_box(buttons)
-        buttons.accepted.connect(dialog.accept)
-        buttons.rejected.connect(dialog.reject)
-        layout.addWidget(buttons)
-        
+        dialog, code_input, name_input, notes_input = build_add_stock_dialog(self, QDialog)
+
         if dialog.exec() == QDialog.Accepted:
             if group_id != self._active_watchlist_id:
                 self._set_status_label("組別已變更；未新增股票。", level="warning")

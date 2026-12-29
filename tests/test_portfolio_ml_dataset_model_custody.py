@@ -29,3 +29,15 @@ def test_direct_year_writer_is_reexported_and_source_pinned():
     assert pin["loaded_code_matches_source"] is True
     code_pins = bridge.capture_current_restated_training_code_pins()
     assert path in bridge._normalize_code_pins(code_pins)
+
+
+def test_direct_custody_source_is_pinned():
+    from data_module import portfolio_ml_direct_custody as custody
+
+    path = "data_module/portfolio_ml_direct_custody.py"
+    assert callable(custody.inspect_direct_checkpoint_provenance_impl)
+    dependencies = direct._direct_computation_dependency_payload()
+    pin = next(item for item in dependencies["files"] if item["path"] == path)
+    assert pin["loaded_code_matches_source"] is True
+    code_pins = bridge.capture_current_restated_training_code_pins()
+    assert path in bridge._normalize_code_pins(code_pins)

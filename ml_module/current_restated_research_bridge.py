@@ -3437,6 +3437,7 @@ def capture_current_restated_training_code_pins() -> Mapping[str, str]:
         "data_module/ml_price_availability_contract.py",
         "data_module/portfolio_ml_direct_numeric_store.py",
         "data_module/portfolio_ml_direct_year_writer.py",
+        "data_module/portfolio_ml_direct_custody.py",
         "data_module/ml_research_direct_ooc_adapter.py",
         "scripts/train_bounded_restated_research.py",
     )
@@ -5565,6 +5566,7 @@ def _normalize_code_pins(value: Any) -> Mapping[str, str]:
         "data_module/ml_price_availability_contract.py",
         "data_module/portfolio_ml_direct_numeric_store.py",
         "data_module/portfolio_ml_direct_year_writer.py",
+        "data_module/portfolio_ml_direct_custody.py",
         "data_module/ml_research_direct_ooc_adapter.py",
         "scripts/train_bounded_restated_research.py",
     }

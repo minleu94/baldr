@@ -121,6 +121,7 @@ from ui_qt.views.workbench.today_action_header import build_today_action_header
 from ui_qt.views.workbench.today_actions import render_today_actions
 from ui_qt.views.workbench.market_breadth_widgets import build_market_breadth_widgets
 from ui_qt.views.workbench.daily_source_controls import build_daily_source_controls
+from ui_qt.views.workbench.daily_journey_renderer import render_daily_journey
 from ui_qt.theme import MIDNIGHT_ANALYST
 from ui_qt.status_vocabulary import status_label
 from ui_qt.widgets.layout_helpers import set_scroll_content_constraints
@@ -2367,167 +2368,35 @@ class UnifiedDecisionWorkbenchView(QWidget):
         parent_layout.addWidget(panel)
 
     def _render_daily_investment_journey(
-        self,
-        daily: WorkbenchDailyEvidence | None,
+        self, daily: WorkbenchDailyEvidence | None,
     ) -> None:
         self._daily_investment_evidence = daily
-        self._populate_daily_candidate_selector(daily)
-        self.daily_detail_button.blockSignals(True)
-        self.daily_detail_button.setChecked(False)
-        self.daily_detail_button.blockSignals(False)
-        self._toggle_daily_detail(False)
-        self.daily_trace_advanced_panel.set_collapsed(True)
-        if daily is None:
-            self.daily_conclusion_label.setText("研究狀態：等待工作台資料載入。")
-            self.daily_conclusion_label.setToolTip("")
-            self.daily_state_label.setText(
-                "狀態：未知｜決策日：未知｜資料日：未知；尚未取得可用資料，不推定沒有候選或風險。"
-            )
-            self._style_daily_state("unknown")
-            for card in (
-                self.daily_market_card,
-                self.daily_industry_card,
-                self.daily_candidate_card,
-                self.daily_portfolio_card,
-            ):
-                card.value_label.setText("等待")
-            self.daily_market_card.value_label.setText("市場狀態待確認")
-            self.daily_industry_card.setToolTip("產業來源尚未載入；狀態未知。")
-            self.daily_portfolio_card.setToolTip(
-                "持倉來源尚未載入；狀態未知。持倉摘要若有載入，代表保存快照而非即時帳本。"
-            )
-            self._render_home_market_metrics(None)
-            self.daily_journey_label.setText(
-                "主要下一步：重新整理目前狀態。資料不足與缺值不代表風險已排除。"
-            )
-            for _card, value in self.daily_journey_status_cards.values():
-                value.setText("尚未載入；請先確認每日資料。")
-                value.setToolTip(value.text())
-                value.setAccessibleDescription(value.text())
-            self.daily_candidate_detail_label.setText(
-                "候選資料日：未提供｜來源品質：未知｜來源識別：未提供。"
-                "空白不等於沒有候選；下方可展開來源核對。"
-            )
-            self._sync_daily_candidate_open_controls()
-            self.daily_watchlist_button.setEnabled(False)
-            self.daily_evidence_button.setEnabled(False)
-            self.daily_detail_button.setEnabled(False)
-            self.daily_trace_label.setText(
-                _daily_trace_sections_html("每日來源詳情：尚未有可信 DTO。")
-            )
-            self.daily_trace_advanced_text.setText(
-                "進階來源追蹤：尚未有可信 DTO。"
-            )
-            return
-
-        tone_status = daily.status
-        headline = str(daily.headline or "未提供")
-        for prefix in (f"{daily.decision_date}：", f"{daily.decision_date}:"):
-            if headline.startswith(prefix):
-                headline = headline[len(prefix):].lstrip()
-                break
-        stale_marker = "資料已過期｜" if (
-            self._dashboard_stale
-            or str(daily.status).strip().lower() in {"stale", "future_blocked"}
-        ) else ""
-        self.daily_conclusion_label.setText(
-            f"研究追蹤（非市場結論）｜{stale_marker}決策日 {daily.decision_date}｜"
-            f"{headline.replace('今日', '該日')}"
-        )
-        self.daily_conclusion_label.setToolTip(f"來源原文：{daily.headline}")
-        created_at = str(daily.decision_snapshot_created_at or "")
-        created_display = created_at.replace("T", " ")[:16] or "時間未知"
-        shared_snapshot_status = (
-            f"與每日決策共用保存版｜保存時間 {created_display}"
-            if daily.decision_snapshot_id
-            else "目前沒有首頁與每日決策共用的保存版本。"
-        )
-        self.daily_state_label.setText(
-            f"狀態：{_daily_quality_text(daily.status)}｜"
-            f"決策日：{daily.decision_date}｜資料日：{daily.data_as_of_date or '未知'}｜"
-            f"候選僅供人工研究，非交易指令。\n{shared_snapshot_status}"
-        )
-        self._style_daily_state(tone_status)
-        self.daily_market_card.value_label.setText(
-            _compact_daily_text(_home_market_reason(daily.market_summary))
-        )
-        self.daily_industry_card.value_label.setText(
-            _daily_summary_surface_text(daily.industry_summary)
-        )
-        self.daily_industry_card.setToolTip(
-            f"來源原文：{daily.industry_summary or '未提供'}"
-        )
-        candidate_status = str(daily.candidate_status or "unknown").strip().lower()
-        candidate_count = (
-            f"{daily.candidate_count} 檔"
-            if candidate_status in {"candidate", "candidate_degraded"}
-            else "檔數未知"
-        )
-        self.daily_candidate_card.value_label.setText(
-            f"{candidate_count}\n{_daily_candidate_surface_status(daily)}"
-        )
-        self.daily_portfolio_card.value_label.setText(
-            _daily_summary_surface_text(daily.portfolio_summary)
-        )
-        self.daily_portfolio_card.setToolTip(
-            "持倉狀態來自已保存的快照，不是即時帳本。\n"
-            f"來源原文：{daily.portfolio_summary or '未提供'}"
-        )
-        evidence_line = _daily_evidence_surface_line(daily)
-        learning_line = _daily_learning_surface_line(daily.learning, daily.learning_projection)
-        next_action = _home_next_action(daily.next_action)
-        journey_lines = [f"主要下一步：{next_action}"]
-        fallback_line = _daily_research_fallback_line(daily.research_fallback)
-        self.daily_journey_label.setText("\n".join(journey_lines))
-        for key, line in (
-            ("evidence", evidence_line),
-            ("learning", learning_line),
-            ("fallback", fallback_line or "目前沒有額外研究限制。"),
-        ):
-            value = self.daily_journey_status_cards[key][1]
-            value.setText(line)
-            value.setToolTip(line)
-            value.setAccessibleDescription(line)
-        reasons = (
-            "逐股原始理由請看上方候選列。"
-            if daily.candidate_count or daily.candidate_symbols or daily.candidate_reasons
-            else "目前無候選列或來源理由可供檢視。"
-        )
-        self.daily_candidate_detail_label.setText(
-            f"候選資料日：{daily.candidate_data_date or '未提供'}｜"
-            f"來源品質：{_daily_quality_text(daily.candidate_quality)}｜"
-            f"來源識別：{'已提供' if daily.candidate_source_id else '未提供'}。\n"
-            f"{reasons} 空白不等於沒有候選。候選僅供研究，不代表已驗證、可成交或應下單。"
-            + (
-                "候選資料日期未提供；為保留原來源時點，不能開啟這筆個股研究。"
-                if daily.candidate_symbols and not daily.candidate_data_date
-                else ""
-            )
-        )
-        self._sync_daily_candidate_open_controls()
-        self.daily_watchlist_button.setEnabled(self.navigate_to_watchlist_callback is not None)
-        self.daily_evidence_button.setEnabled(True)
-        self.daily_detail_button.setEnabled(
-            bool(
-                daily.source_trace
-                or daily.diagnostics
-                or daily.candidate_result_id
-                or daily.candidate_source_id
-                or daily.candidate_source_snapshot_id
-                or daily.candidate_data_date
-                or daily.candidate_requested_count is not None
-                or daily.candidate_degraded_count is not None
-                or daily.candidate_missing_count is not None
-                or daily.candidate_exclusion_summaries
-                or daily.evidence_windows
-            )
-        )
-        self.daily_trace_label.setText(
-            _daily_trace_sections_html(self._format_daily_trace(daily))
-        )
-        self.daily_trace_advanced_text.setText(
-            self._format_daily_advanced_trace(daily)
-        )
+        render_daily_journey(daily, SimpleNamespace(
+            _dashboard_stale=self._dashboard_stale,
+            _format_daily_advanced_trace=self._format_daily_advanced_trace,
+            _format_daily_trace=self._format_daily_trace,
+            _populate_daily_candidate_selector=self._populate_daily_candidate_selector,
+            _render_home_market_metrics=self._render_home_market_metrics,
+            _style_daily_state=self._style_daily_state,
+            _sync_daily_candidate_open_controls=self._sync_daily_candidate_open_controls,
+            _toggle_daily_detail=self._toggle_daily_detail,
+            daily_candidate_card=self.daily_candidate_card,
+            daily_candidate_detail_label=self.daily_candidate_detail_label,
+            daily_conclusion_label=self.daily_conclusion_label,
+            daily_detail_button=self.daily_detail_button,
+            daily_evidence_button=self.daily_evidence_button,
+            daily_industry_card=self.daily_industry_card,
+            daily_journey_label=self.daily_journey_label,
+            daily_journey_status_cards=self.daily_journey_status_cards,
+            daily_market_card=self.daily_market_card,
+            daily_portfolio_card=self.daily_portfolio_card,
+            daily_state_label=self.daily_state_label,
+            daily_trace_advanced_panel=self.daily_trace_advanced_panel,
+            daily_trace_advanced_text=self.daily_trace_advanced_text,
+            daily_trace_label=self.daily_trace_label,
+            daily_watchlist_button=self.daily_watchlist_button,
+            navigate_to_watchlist_callback=self.navigate_to_watchlist_callback,
+        ))
 
     @staticmethod
     def _daily_candidate_source_identity(

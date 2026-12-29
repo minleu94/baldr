@@ -93,6 +93,7 @@ from ui_qt.views.backtest.workspace_header import build_workspace_header
 from ui_qt.views.backtest.legacy_comparison import build_legacy_comparison_frame
 from ui_qt.views.backtest.saved_result_summary import format_saved_result_summary
 from ui_qt.views.backtest.execution_summary import build_execution_summary
+from ui_qt.views.backtest.watchlist_dialog import collect_watchlist_input
 from ui_qt.views.backtest.promotion_dialog import collect_promotion_details
 from ui_qt.views.backtest.save_dialog import build_save_dialog
 from ui_qt.views.backtest.advice_contract_dialog import collect_strategy_advice_contract
@@ -2908,56 +2909,22 @@ class BacktestView(QWidget):
 
     def _create_watchlist(self, parent_dialog):
         """創建新清單"""
-        dialog = QDialog(parent_dialog)
-        dialog.setWindowTitle("新增選股清單")
-        dialog.setMinimumSize(520, 440)
-        dialog_layout = QVBoxLayout(dialog)
+        values = collect_watchlist_input(
+            parent_dialog, QDialog, QMessageBox
+        )
+        if values is None:
+            return
+        name, codes = values
 
-        dialog_layout.addWidget(QLabel("清單名稱:"))
-        name_input = QLineEdit()
-        dialog_layout.addWidget(name_input)
-
-        dialog_layout.addWidget(QLabel("股票代號（每行一個或逗號分隔）:"))
-        codes_input = QTextEdit()
-        codes_input.setMinimumHeight(200)
-        dialog_layout.addWidget(codes_input)
-
-        buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
-        from ui_qt.utils.date_format import localize_button_box
-        localize_button_box(buttons)
-        buttons.accepted.connect(dialog.accept)
-        buttons.rejected.connect(dialog.reject)
-        dialog_layout.addWidget(buttons)
-
-        if dialog.exec() == QDialog.DialogCode.Accepted:
-            name = name_input.text().strip()
-            if not name:
-                QMessageBox.warning(parent_dialog, "錯誤", "請輸入清單名稱")
-                return
-
-            # 解析股票代號
-            codes_text = codes_input.toPlainText().strip()
-            codes = []
-            for line in codes_text.split('\n'):
-                line = line.strip()
-                if ',' in line:
-                    codes.extend([c.strip() for c in line.split(',') if c.strip()])
-                elif line:
-                    codes.append(line)
-
-            if not codes:
-                QMessageBox.warning(parent_dialog, "錯誤", "請輸入至少一個股票代號")
-                return
-
-            try:
-                self.universe_service.save_watchlist(
-                    name=name,
-                    codes=codes
-                )
-                QMessageBox.information(parent_dialog, "成功", f"清單已創建: {name}")
-                self._refresh_watchlist_manage_list()
-            except Exception as e:
-                QMessageBox.critical(parent_dialog, "錯誤", f"創建失敗: {str(e)}")
+        try:
+            self.universe_service.save_watchlist(
+                name=name,
+                codes=codes
+            )
+            QMessageBox.information(parent_dialog, "成功", f"清單已創建: {name}")
+            self._refresh_watchlist_manage_list()
+        except Exception as e:
+            QMessageBox.critical(parent_dialog, "錯誤", f"創建失敗: {str(e)}")
 
     def _edit_watchlist(self, parent_dialog):
         """編輯清單"""
@@ -2972,57 +2939,23 @@ class BacktestView(QWidget):
             QMessageBox.warning(parent_dialog, "錯誤", "載入清單失敗")
             return
 
-        dialog = QDialog(parent_dialog)
-        dialog.setWindowTitle("編輯選股清單")
-        dialog.setMinimumSize(520, 440)
-        dialog_layout = QVBoxLayout(dialog)
+        values = collect_watchlist_input(
+            parent_dialog, QDialog, QMessageBox, name=watchlist.name, codes=watchlist.codes, editing=True
+        )
+        if values is None:
+            return
+        name, codes = values
 
-        dialog_layout.addWidget(QLabel("清單名稱:"))
-        name_input = QLineEdit(watchlist.name)
-        dialog_layout.addWidget(name_input)
-
-        dialog_layout.addWidget(QLabel("股票代號（每行一個或逗號分隔）:"))
-        codes_input = QTextEdit('\n'.join(watchlist.codes))
-        codes_input.setMinimumHeight(200)
-        dialog_layout.addWidget(codes_input)
-
-        buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
-        from ui_qt.utils.date_format import localize_button_box
-        localize_button_box(buttons)
-        buttons.accepted.connect(dialog.accept)
-        buttons.rejected.connect(dialog.reject)
-        dialog_layout.addWidget(buttons)
-
-        if dialog.exec() == QDialog.DialogCode.Accepted:
-            name = name_input.text().strip()
-            if not name:
-                QMessageBox.warning(parent_dialog, "錯誤", "請輸入清單名稱")
-                return
-
-            # 解析股票代號
-            codes_text = codes_input.toPlainText().strip()
-            codes = []
-            for line in codes_text.split('\n'):
-                line = line.strip()
-                if ',' in line:
-                    codes.extend([c.strip() for c in line.split(',') if c.strip()])
-                elif line:
-                    codes.append(line)
-
-            if not codes:
-                QMessageBox.warning(parent_dialog, "錯誤", "請輸入至少一個股票代號")
-                return
-
-            try:
-                self.universe_service.save_watchlist(
-                    name=name,
-                    codes=codes,
-                    watchlist_id=watchlist_id  # 更新現有清單
-                )
-                QMessageBox.information(parent_dialog, "成功", f"清單已更新: {name}")
-                self._refresh_watchlist_manage_list()
-            except Exception as e:
-                QMessageBox.critical(parent_dialog, "錯誤", f"更新失敗: {str(e)}")
+        try:
+            self.universe_service.save_watchlist(
+                name=name,
+                codes=codes,
+                watchlist_id=watchlist_id  # 更新現有清單
+            )
+            QMessageBox.information(parent_dialog, "成功", f"清單已更新: {name}")
+            self._refresh_watchlist_manage_list()
+        except Exception as e:
+            QMessageBox.critical(parent_dialog, "錯誤", f"更新失敗: {str(e)}")
 
     def _delete_watchlist(self, parent_dialog):
         """刪除清單"""

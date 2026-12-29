@@ -360,6 +360,12 @@
       "code": [
         "ui_qt/views/unified_screener_workspace.py",
         "ui_qt/views/daily_recommendation_list.py",
+        "app_module/recommendation/after_close_h20_research.py",
+        "data_module/after_close_research_entry_plan.py",
+        "scripts/scheduled/recommendation_learning/after_close_entry.py",
+        "scripts/scheduled/recommendation_learning/after_close_h20_lane.py",
+        "scripts/scheduled/recommendation_learning/natural_research.py",
+        "scripts/scheduled/run_daily_recommendation_learning.py",
         "app_module/scheduled_recommendation_status.py",
         "scripts/scheduled/run_scheduled_recommendation_snapshot.py",
         "ui_qt/views/revenue_stock_research_origin.py",
@@ -426,6 +432,8 @@
         "scripts/copy_research_output.py"
       ],
       "tests": [
+        "tests/test_after_close_h20_research.py",
+        "tests/test_current_observed_source_contract.py",
         "tests/test_scheduled_recommendation_snapshot_wrapper.py",
         "tests/test_scheduled_recommendation_status.py",
         "tests/test_ui_qt_unified_screener_workspace.py",
@@ -506,6 +514,7 @@
         "docs/07_guides/manuals/RECOMMENDATION_AND_RESEARCH_LAB.md"
       ],
       "evidence": [
+        "docs/06_qa/H20_NEXT_OPEN_RESEARCH_20261230.md",
         "docs/06_qa/PRODUCT_UX_QA_INDEX.md",
         "docs/06_qa/BALDR_PAPER_SNAPSHOT_FRESHNESS_20261108.md",
         "docs/06_qa/BALDR_MONTHLY_REVENUE_STATEMENT_GAPS_20261108.md",
@@ -520,6 +529,14 @@
       ],
       "change_patterns": [
         "app_module/daily_investment_journey.py",
+        "app_module/recommendation/after_close_h20_research.py",
+        "data_module/after_close_research_entry_plan.py",
+        "scripts/scheduled/recommendation_learning/after_close_entry.py",
+        "scripts/scheduled/recommendation_learning/after_close_h20_lane.py",
+        "scripts/scheduled/recommendation_learning/natural_research.py",
+        "scripts/scheduled/run_daily_recommendation_learning.py",
+        "tests/test_after_close_h20_research.py",
+        "tests/test_current_observed_source_contract.py",
         "tests/test_daily_investment_journey.py",
         "app_module/recommendation/queries.py",
         "app_module/recommendation/contracts.py",

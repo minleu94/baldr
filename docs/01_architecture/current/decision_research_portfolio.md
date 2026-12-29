@@ -4,6 +4,8 @@
 
 每日推薦學習的 `main()`、CLI 參數、模型學習與頂層排程協調仍在 `scripts/scheduled/run_daily_recommendation_learning.py`。下列內部模組位於 `scripts/scheduled/recommendation_learning/`。
 
+次日開盤至第 20 個官方交易日收盤的研究原型預設關閉。隔離路徑以原來源契約重驗凍結特徵、以精確行情 bundle 核驗進場與終點，保存獨立研究候選並提供重算驗證；結果為未扣成本的價格毛報酬，不表示成交、歷史 PIT 或訓練資格。每次最多處理四份到期計畫，資料缺失保留 pending；銀行獨立研究模式與完整自然成熟仍未驗收。範圍及原始收據見 [H20 原型 QA](../../06_qa/H20_NEXT_OPEN_RESEARCH_20261230.md)。
+
 | 模組 | 職責 |
 |---|---|
 | `capture_identity.py` | Capture 身分、請求指紋與跨 Capture 比對 |

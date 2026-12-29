@@ -154,7 +154,7 @@ def test_cutoff_requires_aware_taipei_date_and_rejects_future_as_of(tmp_path):
     assert wrong_date["status"] == "rejected"
     assert wrong_date["blockers"][0]["code"] == "as_of_date_mismatch"
 
-    tomorrow = date.today() + timedelta(days=1)
+    tomorrow = datetime.now(TAIPEI_TZ).date() + timedelta(days=1)
     future_cutoff = datetime.combine(tomorrow, datetime.min.time(), tzinfo=TAIPEI_TZ)
     future = _contract(path, decision_cutoff=future_cutoff, as_of_date=tomorrow)
     assert future["status"] == "rejected"

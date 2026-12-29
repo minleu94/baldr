@@ -273,6 +273,7 @@ def consume_after_close_entry_plan(
     *, plan: Mapping[str, Any], output_root: Path, data_root: Path,
     database_path: Path, evaluation_at: datetime,
     source_policy: str | None = None,
+    bundle_descriptor: Mapping[str, object] | None = None,
 ) -> dict[str, Any]:
     """以 T+1 Quick 原件核驗開盤入場、當日收盤報酬；不計成本或成交。"""
     if evaluation_at.tzinfo is None or evaluation_at.utcoffset() is None:
@@ -323,9 +324,12 @@ def consume_after_close_entry_plan(
 
     from data_module.daily_price_source_bundle import load_daily_price_source_bundle
 
-    loaded = load_daily_price_source_bundle(
-        output_root=output_root, data_root=data_root, database_path=database_path,
-    )
+    bundle_options: dict[str, Any] = {
+        "output_root": output_root, "data_root": data_root, "database_path": database_path,
+    }
+    if bundle_descriptor is not None:
+        bundle_options["descriptor"] = bundle_descriptor
+    loaded = load_daily_price_source_bundle(**bundle_options)
     if loaded.get("status") != "captured" or loaded.get("latest_common_source_date") != entry_date.strftime("%Y%m%d"):
         return pending("next_session_quick_bundle_not_ready")
     bundle = loaded.get("bundle")

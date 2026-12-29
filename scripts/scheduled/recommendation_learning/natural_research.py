@@ -129,6 +129,7 @@ def _persist_current_observed_input_capture(
                     decision_date=decision_date,
                     observed_at=captured_at,
                     feature_snapshot=feature_snapshot,
+                    source_binding=binding,
                 )
             except (OSError, RuntimeError, TypeError, ValueError, sqlite3.Error) as exc:
                 after_close_entry = {

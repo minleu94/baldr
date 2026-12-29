@@ -3377,7 +3377,7 @@ def _run_after_close_research_entry_lane(
     database_path: Path, source_db: Path, calendar_cache_path: Path | None,
     temporary_closure_path: Path | None, decision_date: date,
     observed_at: datetime, feature_snapshot: Mapping[str, Any],
-    source_policy: str | None = None,
+    source_policy: str | None = None, source_binding: Mapping[str, Any] | None = None, enable_h20: bool = False,
 ) -> dict[str, Any]:
     from scripts.scheduled.recommendation_learning.after_close_entry import (
         AfterCloseEntryPorts, _run_after_close_research_entry_lane as run_entry_lane,
@@ -3392,8 +3392,8 @@ def _run_after_close_research_entry_lane(
         temporary_closure_path=temporary_closure_path,
         decision_date=decision_date,
         observed_at=observed_at,
-        feature_snapshot=feature_snapshot,
-        source_policy=source_policy,
+        feature_snapshot=feature_snapshot, source_policy=source_policy,
+        source_binding=source_binding, enable_h20=enable_h20,
         ports=AfterCloseEntryPorts(
             datetime=datetime,
             BANK_WARNINGS=BANK_WARNINGS,

@@ -33,6 +33,8 @@ def _run_after_close_research_entry_lane(
     temporary_closure_path: Path | None, decision_date: date,
     observed_at: datetime, feature_snapshot: Mapping[str, Any],
     source_policy: str | None = None,
+    source_binding: Mapping[str, Any] | None = None,
+    enable_h20: bool = False,
     ports: AfterCloseEntryPorts,
 ) -> dict[str, Any]:
     """保存盤後 T+1 計畫，並在次交易日 Quick 證據可用後計算開盤至收盤報酬。"""
@@ -50,6 +52,8 @@ def _run_after_close_research_entry_lane(
     require_research_after_cutoff = ports.require_research_after_cutoff
     research_policy_fields = ports.research_policy_fields
 
+    if type(enable_h20) is not bool:
+        raise TypeError("H20 開關必須為布林值")
     if observed_at.tzinfo is None or observed_at.utcoffset() is None:
         return {"status": "pending", "reason": "after_close_observation_clock_invalid"}
     mode_fields = research_policy_fields(
@@ -121,6 +125,21 @@ def _run_after_close_research_entry_lane(
                     "plan_path": str(plan_path), "status": "blocked",
                     "reason": f"after_close_plan_consumer_failed:{type(exc).__name__}",
                 })
+    if enable_h20 and (lane_root / "after_close_h20_plans").exists():
+        try:
+            from scripts.scheduled.recommendation_learning.after_close_h20_lane import process_after_close_h20_lane
+
+            h20_calendar, h20_closure = _natural_maturity_calendar_paths(
+                calendar_cache_path=calendar_cache_path,
+                temporary_closure_path=temporary_closure_path,
+            )
+            result["h20"] = process_after_close_h20_lane(
+                lane_root=lane_root, market_output_root=market_output_root, data_root=data_root,
+                database_path=database_path, calendar_cache_path=h20_calendar,
+                temporary_closure_path=h20_closure, evaluation_at=observed_at, ports=ports,
+            )
+        except (OSError, RuntimeError, TypeError, ValueError, sqlite3.Error) as exc:
+            result["h20"] = {"status": "blocked", "reason": f"h20_lane_failed:{type(exc).__name__}"}
     if (
         feature_snapshot.get("status") == "captured"
         and feature_snapshot.get("decision_date") == decision_date.isoformat()
@@ -182,6 +201,33 @@ def _run_after_close_research_entry_lane(
                 "path": str(plan_path.resolve()), "sha256": _sha256_file(plan_path),
                 "planned_entry_date": plan_payload["planned_entry_date"],
             })
+            if enable_h20 and isinstance(source_binding, Mapping):
+                try:
+                    from app_module.recommendation.after_close_h20_research import prepare_after_close_h20_plan
+
+                    prepared = prepare_after_close_h20_plan(
+                        legacy_plan=plan_payload,
+                        feature_snapshot=feature_snapshot,
+                        source_binding=source_binding,
+                    )
+                    h20_body = {
+                        **{key: value for key, value in prepared.items() if key != "content_sha256"},
+                        "legacy_plan_path": str(plan_path.resolve()),
+                        "legacy_plan_sha256": _sha256_file(plan_path),
+                    }
+                    h20_digest = _source_contract_hash_payload(h20_body)
+                    h20_payload = {**h20_body, "content_sha256": h20_digest}
+                    h20_path = lane_root / "after_close_h20_plans" / f"{decision_date.isoformat()}-{h20_digest[7:]}.json"
+                    from scripts.scheduled.recommendation_learning.after_close_h20_lane import write_h20_json_once
+                    write_h20_json_once(h20_path, h20_payload, root=lane_root)
+                    result["h20_plan"] = {
+                        "status": "planned", "path": str(h20_path.resolve()),
+                        "sha256": _sha256_file(h20_path),
+                    }
+                except (OSError, RuntimeError, TypeError, ValueError, sqlite3.Error) as exc:
+                    result["h20_plan"] = {
+                        "status": "blocked", "reason": f"h20_plan_verification_failed:{type(exc).__name__}",
+                    }
     if result["plans_written"]:
         result.update({"status": "planned", "reason": "after_close_t1_plan_saved"})
     elif any(item.get("status") == "observed" for item in result["outcomes"]):

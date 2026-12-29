@@ -101,7 +101,9 @@ from ui_qt.views.backtest.export_payloads import (
     build_recommendation_replay_export_payload,
     build_single_backtest_export_payload,
 )
-from ui_qt.views.backtest.optimization_form import update_optimization_params_form
+from ui_qt.views.backtest.optimization_form import (
+    collect_optimization_parameters, update_optimization_params_form,
+)
 from ui_qt.views.backtest.execution_options import read_position_options, read_trade_options
 from ui_qt.views.backtest.strategy_param_widgets import make_strategy_param_widget
 from ui_qt.views.backtest.batch_stats import format_batch_stats
@@ -4179,50 +4181,9 @@ class BacktestView(QWidget):
             QMessageBox.warning(self, "錯誤", "請選擇策略")
             return
 
-        # 獲取參數範圍設定
-        from app_module.optimizer_service import ParamRange
-
-        param_ranges = {}
-        base_params = {}
-
-        for param_name, widgets in getattr(self, 'optimization_param_widgets', {}).items():
-            mode = widgets['mode'].currentText()
-
-            if mode == "固定值":
-                # 固定值，加入基礎參數
-                if isinstance(widgets['fixed'], QSpinBox):
-                    base_params[param_name] = widgets['fixed'].value()
-                elif isinstance(widgets['fixed'], QComboBox):
-                    base_params[param_name] = self._combo_raw_value(widgets['fixed'])
-                else:
-                    base_params[param_name] = widgets['fixed'].value()
-            else:
-                # 範圍，加入掃描參數
-                param_type = widgets['type']
-                if param_type == 'int':
-                    min_val = widgets['min'].value()
-                    max_val = widgets['max'].value()
-                    step_val = widgets['step'].value()
-                    param_ranges[param_name] = ParamRange(
-                        name=param_name,
-                        type='int',
-                        values=[],
-                        min=min_val,
-                        max=max_val,
-                        step=step_val
-                    )
-                else:
-                    min_val = widgets['min'].value()
-                    max_val = widgets['max'].value()
-                    step_val = widgets['step'].value()
-                    param_ranges[param_name] = ParamRange(
-                        name=param_name,
-                        type='float',
-                        values=[],
-                        min=min_val,
-                        max=max_val,
-                        step=step_val
-                    )
+        param_ranges, base_params = collect_optimization_parameters(
+            getattr(self, "optimization_param_widgets", {}), self._combo_raw_value
+        )
 
         if not param_ranges:
             QMessageBox.warning(

@@ -314,3 +314,22 @@ def update_optimization_params_form(
         import traceback
         logger.info("[BacktestView] 更新最佳化參數表單失敗: {e}")
         logger.error(traceback.format_exc())
+
+
+def collect_optimization_parameters(widgets_by_name, combo_raw_value):
+    """保留固定值與掃描邊界，不根據顯示文字改寫 choice 的原值。"""
+    from app_module.optimizer_service import ParamRange
+
+    param_ranges = {}
+    base_params = {}
+    for name, widgets in widgets_by_name.items():
+        if widgets["mode"].currentText() == "固定值":
+            fixed = widgets["fixed"]
+            base_params[name] = combo_raw_value(fixed) if isinstance(fixed, QComboBox) else fixed.value()
+        else:
+            kind = "int" if widgets["type"] == "int" else "float"
+            param_ranges[name] = ParamRange(
+                name=name, type=kind, values=[], min=widgets["min"].value(),
+                max=widgets["max"].value(), step=widgets["step"].value(),
+            )
+    return param_ranges, base_params

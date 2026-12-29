@@ -47,6 +47,7 @@ def _write_checkpoint(
 
 @pytest.mark.parametrize("changed_source", (
     "data_module/portfolio_ml_dataset_models.py",
+    "data_module/portfolio_ml_dataset_label_math.py",
     "data_module/portfolio_ml_direct_year_writer.py",
     "data_module/portfolio_ml_direct_custody.py",
     "data_module/portfolio_ml_direct_module_custody.py",

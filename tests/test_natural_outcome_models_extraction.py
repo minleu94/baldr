@@ -1,3 +1,5 @@
+import pickle
+
 import pytest
 
 from ml_module.recommendation_calibration_evidence import _hash_payload
@@ -26,5 +28,17 @@ def test_current_outcome_receipt_stays_research_only_and_hash_binds_body():
 def test_old_entry_points_preserve_type_identity_and_reject_missing_source_pins():
     assert service.RecommendationNaturalOutcomeResult is models.RecommendationNaturalOutcomeResult
     assert service._CurrentObservedOutcomeSource is models._CurrentObservedOutcomeSource
+    assert all(
+        cls.__module__ == "ml_module.recommendation_natural_outcome_service"
+        for cls in (
+            models.RecommendationNaturalOutcomeResult,
+            models.PersonalNaturalOutcomeProjection,
+            models._CurrentObservedOutcomeSource,
+        )
+    )
+    result = models.RecommendationNaturalOutcomeResult("pending", "reason", "capture", "2026-12-29", 0)
+    restored = pickle.loads(pickle.dumps(result, protocol=4))
+    assert type(restored) is service.RecommendationNaturalOutcomeResult
+    assert restored == result
     with pytest.raises(ValueError, match="pins are incomplete"):
         service._current_outcome_source_binding({}, {}, {})

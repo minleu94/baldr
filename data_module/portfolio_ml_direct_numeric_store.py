@@ -155,6 +155,7 @@ _DIRECT_COMPUTATION_DEPENDENCY_RELATIVE_PATHS = (
     "data_module/portfolio_ml_direct_custody.py",
     "data_module/portfolio_ml_dataset_assembler.py",
     "data_module/portfolio_ml_dataset_models.py",
+    "data_module/portfolio_ml_dataset_label_math.py",
     "data_module/portfolio_ml_out_of_core_store.py",
     "data_module/ml_storage_capacity.py",
     "data_module/ml_pit_shared_block_resolver.py",
@@ -330,8 +331,6 @@ class _Discovery:
     fold_windows: tuple[Any, ...]
     shard_by_year: Mapping[int, Mapping[str, Any]]
     source_content_hash: str
-
-
 
 
 def _direct_custody_ports() -> DirectCustodyPorts:

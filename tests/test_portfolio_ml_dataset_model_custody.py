@@ -1,9 +1,35 @@
+import pickle
+
 from data_module import bounded_official_market_restatement as restatement
 from data_module import ml_daily_price_revision_acceptance_preview as preview
 from data_module import portfolio_ml_direct_numeric_store as direct
 from data_module import portfolio_ml_dataset_assembler as assembler
 from data_module import portfolio_ml_dataset_models as models
 from ml_module import current_restated_research_bridge as bridge
+
+
+def test_legacy_dataset_types_keep_original_pickle_path():
+    types = (
+        assembler._FeatureDefinition, assembler._FoldWindow, assembler._Label,
+        assembler._CurrentValue, assembler._PortfolioStateReplayEntry,
+        assembler._PortfolioStateReplay, assembler._TradeRestrictionEvent,
+        assembler._CorporateActionCustody,
+    )
+    assert all(item.__module__ == "data_module.portfolio_ml_dataset_assembler" for item in types)
+    source = assembler._FeatureDefinition("feature", "base", "table", "family", "source", 100, 7, "hash", "stock")
+    restored = pickle.loads(pickle.dumps(source, protocol=4))
+    assert type(restored) is assembler._FeatureDefinition
+    assert restored == source
+
+
+def test_extracted_label_math_is_source_pinned():
+    path = "data_module/portfolio_ml_dataset_label_math.py"
+    dependencies = direct._direct_computation_dependency_payload()
+    pin = next(item for item in dependencies["files"] if item["path"] == path)
+    assert pin["loaded_code_matches_source"] is True
+    assert path in restatement._source_hashes()
+    assert path in preview.CONTRACT_SOURCE_PATHS
+    assert path in bridge._normalize_code_pins(bridge.capture_current_restated_training_code_pins())
 
 
 def test_extracted_types_keep_old_entry_points_and_are_source_pinned():

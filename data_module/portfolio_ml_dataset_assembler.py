@@ -218,21 +218,223 @@ class PortfolioMLDatasetPublication:
     direct_training_input: bool = True
 
 
-from data_module.portfolio_ml_dataset_models import (
-    _FeatureDefinition as _FeatureDefinition,
-    _FoldWindow as _FoldWindow,
-    _Label as _Label,
-    _CurrentValue as _CurrentValue,
-    _CurrentFeatureCache as _CurrentFeatureCache,
-    TeacherDiagnostics as TeacherDiagnostics,
-    _PortfolioStateReplayEntry as _PortfolioStateReplayEntry,
-    _PortfolioStateReplay as _PortfolioStateReplay,
-    _TradeRestrictionEvent as _TradeRestrictionEvent,
-    _CorporateActionCustody as _CorporateActionCustody,
-    _PORTFOLIO_STATE_REPLAY_SCHEMA_VERSION as _PORTFOLIO_STATE_REPLAY_SCHEMA_VERSION,
-    _CORPORATE_ACTION_CUSTODY_SCHEMA_VERSION as _CORPORATE_ACTION_CUSTODY_SCHEMA_VERSION,
-    _OFFICIAL_TRADE_RESTRICTION_CUSTODY_SCHEMA_VERSION as _OFFICIAL_TRADE_RESTRICTION_CUSTODY_SCHEMA_VERSION,
-)
+_PORTFOLIO_STATE_REPLAY_SCHEMA_VERSION = "causal-portfolio-state-replay-v1"
+_CORPORATE_ACTION_CUSTODY_SCHEMA_VERSION = "portfolio-ml-corporate-action-custody.v1"
+_OFFICIAL_TRADE_RESTRICTION_CUSTODY_SCHEMA_VERSION = "portfolio-ml-official-trade-restriction-custody.v1"
+
+
+@dataclass(frozen=True)
+class _FeatureDefinition:
+    feature_id: str
+    base_feature_id: str
+    table_name: str
+    family_id: str
+    source_id: str
+    scale: int
+    stale_after_days: int
+    record_hash: str
+    scope: str
+    dimension_values: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True)
+class _FoldWindow:
+    fold_id: str
+    train_end_date: str
+    test_start: str
+    test_end: str
+    purge_trading_days: int
+    embargo_trading_days: int
+
+
+@dataclass(frozen=True)
+class _Label:
+    horizon: int
+    horizon_end_date: str
+    available_at: str
+    excess_return_bp: int
+    sector_excess_return_bp: int | None
+    sector_excess_observed: bool
+    sector_excess_missing_reason: str | None
+    downside_observed: bool
+    mae_loss_bp: int
+    mfe_gain_bp: int
+    realized_volatility_bp: int
+    max_drawdown_bp: int
+    tail_loss_bp: int
+    fill_feasible_observed: bool
+    source_hash: str
+
+
+@dataclass(frozen=True)
+class _CurrentValue:
+    value_int: int | None
+    scale: int
+    event_at: str
+    available_at: str
+    revision_id: str
+    quality: str
+    source_value_hash: str
+    stale_after_days: int
+    formal_training_eligible: bool
+    missing_mask: bool
+    quality_blocked_mask: bool
+
+
+_CurrentFeatureCache = dict[
+    str,
+    dict[str, dict[str, _CurrentValue]],
+]
+TeacherDiagnostics = dict[str, int]
+
+
+@dataclass(frozen=True)
+class _PortfolioStateReplayEntry:
+    decision_date: str
+    transition_hash: str
+    state: CausalPortfolioState
+
+
+@dataclass(frozen=True)
+class _PortfolioStateReplay:
+    entries: tuple[_PortfolioStateReplayEntry, ...]
+    ledger_manifest_hash: str
+    policy_hash: str
+    transition_chain_hash: str
+    cash_only_fallback: bool
+    decision_dates: tuple[str, ...] = field(init=False, repr=False)
+
+    def __post_init__(self) -> None:
+        decision_dates = tuple(
+            entry.decision_date for entry in self.entries
+        )
+        if decision_dates != tuple(sorted(set(decision_dates))):
+            raise ValueError(
+                "portfolio state replay decision dates must be unique and sorted"
+            )
+        object.__setattr__(self, "decision_dates", decision_dates)
+
+    def state_for(self, decision_date: str) -> CausalPortfolioState:
+        index = bisect_left(self.decision_dates, decision_date)
+        if (
+            index < len(self.decision_dates)
+            and self.decision_dates[index] == decision_date
+        ):
+            return self.entries[index].state
+        raise KeyError(f"portfolio state replay misses decision date: {decision_date}")
+
+    def custody_payload(self) -> dict[str, Any]:
+        return {
+            "schema_version": _PORTFOLIO_STATE_REPLAY_SCHEMA_VERSION,
+            "mode": (
+                "per_decision_t_minus_1_cash_only_fallback"
+                if self.cash_only_fallback
+                else "per_decision_t_minus_1_ledger"
+            ),
+            "ledger_present": not self.cash_only_fallback,
+            "ledger_manifest_hash": self.ledger_manifest_hash,
+            "policy_hash": self.policy_hash,
+            "transition_chain_hash": self.transition_chain_hash,
+            "transition_count": len(self.entries),
+            "cash_only_fallback": self.cash_only_fallback,
+            "teacher_targets_replayed_into_state": False,
+            "turnover_observed": not self.cash_only_fallback,
+            "cooldown_observed": not self.cash_only_fallback,
+            "turnover_learning_claim_allowed": not self.cash_only_fallback,
+            "cooldown_learning_claim_allowed": not self.cash_only_fallback,
+        }
+
+
+@dataclass(frozen=True)
+class _TradeRestrictionEvent:
+    natural_key: str
+    symbol: str
+    event_type: str
+    effective_at: datetime
+    available_at: datetime
+    event_id: str
+    revision_id: str
+    revision_availability_ambiguous: bool
+
+
+@dataclass(frozen=True)
+class _CorporateActionCustody:
+    manifest_present: bool
+    manifest_hash: str
+    manifest_file_hash: str
+    canonical_events_hash: str
+    canonical_event_count: int
+    label_ledger_event_count: int
+    eligible_label_ledger_event_count: int
+    eligible_effective_date_count: int
+    effective_dates_by_symbol: Mapping[str, tuple[str, ...]]
+    min_effective_date: str | None = None
+    max_effective_date: str | None = None
+    trade_restriction_events_by_symbol: Mapping[
+        str, tuple[_TradeRestrictionEvent, ...]
+    ] = field(default_factory=dict)
+    trade_restriction_source_count: int = 0
+    trade_restriction_source_coverage_complete: bool = False
+    trade_restriction_ambiguity_count: int = 0
+
+    @property
+    def official_trade_restriction_timeline_present(self) -> bool:
+        return bool(
+            self.manifest_present
+            and self.trade_restriction_source_count > 0
+            and self.trade_restriction_source_coverage_complete
+            and self.trade_restriction_ambiguity_count == 0
+        )
+
+    def custody_payload(self) -> dict[str, Any]:
+        return {
+            "schema_version": _CORPORATE_ACTION_CUSTODY_SCHEMA_VERSION,
+            "manifest_present": self.manifest_present,
+            "manifest_hash": self.manifest_hash,
+            "manifest_file_hash": self.manifest_file_hash,
+            "canonical_events_hash": self.canonical_events_hash,
+            "canonical_event_count": self.canonical_event_count,
+            "label_ledger_event_count": self.label_ledger_event_count,
+            "eligible_label_ledger_event_count": (
+                self.eligible_label_ledger_event_count
+            ),
+            "eligible_effective_date_count": (
+                self.eligible_effective_date_count
+            ),
+            "covered_symbol_count": len(self.effective_dates_by_symbol),
+            "min_effective_date": self.min_effective_date,
+            "max_effective_date": self.max_effective_date,
+            "allowed_use": "supervised_label_exclusion_and_ledger_only",
+            "decision_feature_allowed": False,
+            "post_event_values_used_as_features": False,
+            "official_trade_restriction_timeline": {
+                "schema_version": (
+                    _OFFICIAL_TRADE_RESTRICTION_CUSTODY_SCHEMA_VERSION
+                ),
+                "present": self.official_trade_restriction_timeline_present,
+                "source_count": self.trade_restriction_source_count,
+                "source_coverage_complete": (
+                    self.trade_restriction_source_coverage_complete
+                ),
+                "event_count": sum(
+                    len(events)
+                    for events in self.trade_restriction_events_by_symbol.values()
+                ),
+                "covered_symbol_count": len(
+                    self.trade_restriction_events_by_symbol
+                ),
+                "revision_availability_ambiguity_count": (
+                    self.trade_restriction_ambiguity_count
+                ),
+                "allowed_use": (
+                    "formal_oos_replay_execution_restriction_only"
+                ),
+                "decision_feature_allowed": False,
+                "post_event_values_used_as_features": False,
+            },
+        }
+
+
 
 
 def build_teacher_source_row_provenance_for_assembly(
@@ -4618,229 +4820,18 @@ def _pit_sector_id(
     return max(eligible, key=lambda item: (item[0], item[1], item[2]))[2]
 
 
-def _return_bp(
-    *,
-    entry_int: int,
-    entry_scale: int,
-    exit_int: int,
-    exit_scale: int,
-) -> int:
-    entry = Decimal(entry_int) / Decimal(entry_scale)
-    exit_value = Decimal(exit_int) / Decimal(exit_scale)
-    if entry <= 0:
-        raise ValueError("entry price must be positive")
-    return int(
-        (((exit_value / entry) - Decimal(1)) * Decimal(10_000)).quantize(
-            Decimal("1"), rounding=ROUND_HALF_EVEN
-        )
-    )
-
-
-def _mae_loss_bp(
-    entry: sqlite3.Row,
-    path_rows: Sequence[sqlite3.Row],
-) -> int:
-    entry_price = Decimal(int(entry["open_int"])) / Decimal(
-        int(entry["open_scale"])
-    )
-    path_values: list[Decimal] = []
-    for row in path_rows:
-        if _positive_price(row["low_int"], row["low_scale"]):
-            path_values.append(
-                Decimal(int(row["low_int"])) / Decimal(int(row["low_scale"]))
-            )
-        elif _positive_price(row["close_int"], row["close_scale"]):
-            path_values.append(
-                Decimal(int(row["close_int"]))
-                / Decimal(int(row["close_scale"]))
-            )
-    if not path_values:
-        return 10_000
-    minimum_return_bp = int(
-        (((min(path_values) / entry_price) - Decimal(1)) * Decimal(10_000)).quantize(
-            Decimal("1"), rounding=ROUND_HALF_EVEN
-        )
-    )
-    return max(0, -minimum_return_bp)
-
-
-def _mfe_gain_bp(
-    entry: sqlite3.Row,
-    path_rows: Sequence[sqlite3.Row],
-) -> int:
-    entry_price = Decimal(int(entry["open_int"])) / Decimal(
-        int(entry["open_scale"])
-    )
-    path_values: list[Decimal] = []
-    for row in path_rows:
-        if _positive_price(row["high_int"], row["high_scale"]):
-            path_values.append(
-                Decimal(int(row["high_int"]))
-                / Decimal(int(row["high_scale"]))
-            )
-        elif _positive_price(row["close_int"], row["close_scale"]):
-            path_values.append(
-                Decimal(int(row["close_int"]))
-                / Decimal(int(row["close_scale"]))
-            )
-    if not path_values:
-        return 0
-    maximum_return_bp = int(
-        (
-            ((max(path_values) / entry_price) - Decimal(1))
-            * Decimal(10_000)
-        ).quantize(Decimal("1"), rounding=ROUND_HALF_EVEN)
-    )
-    return min(10_000, max(0, maximum_return_bp))
-
-
-def _close_returns_bp(path_rows: Sequence[sqlite3.Row]) -> tuple[int, ...]:
-    closes = [
-        Decimal(int(row["close_int"])) / Decimal(int(row["close_scale"]))
-        for row in path_rows
-        if _positive_price(row["close_int"], row["close_scale"])
-    ]
-    returns: list[int] = []
-    for previous, current in zip(closes, closes[1:]):
-        if previous <= 0:
-            continue
-        returns.append(
-            int(
-                (
-                    ((current / previous) - Decimal(1))
-                    * Decimal(10_000)
-                ).quantize(
-                    Decimal("1"),
-                    rounding=ROUND_HALF_EVEN,
-                )
-            )
-        )
-    return tuple(returns)
-
-
-def _realized_volatility_bp(
-    path_rows: Sequence[sqlite3.Row],
-) -> int:
-    returns = _close_returns_bp(path_rows)
-    if len(returns) < 2:
-        return 0
-    count = Decimal(len(returns))
-    mean = sum((Decimal(value) for value in returns), Decimal(0)) / count
-    variance = (
-        sum(
-            (
-                (Decimal(value) - mean) * (Decimal(value) - mean)
-                for value in returns
-            ),
-            Decimal(0),
-        )
-        / count
-    )
-    volatility = variance.sqrt()
-    return min(
-        10_000,
-        max(
-            0,
-            int(
-                volatility.quantize(
-                    Decimal("1"),
-                    rounding=ROUND_HALF_EVEN,
-                )
-            ),
-        ),
-    )
-
-
-def _tail_loss_bp(path_rows: Sequence[sqlite3.Row]) -> int:
-    returns = tuple(sorted(_close_returns_bp(path_rows)))
-    if not returns:
-        return 10_000
-    tail_count = max(1, (len(returns) + 4) // 5)
-    tail_mean = (
-        sum(
-            (Decimal(value) for value in returns[:tail_count]),
-            Decimal(0),
-        )
-        / Decimal(tail_count)
-    )
-    loss = int(
-        (-tail_mean).quantize(
-            Decimal("1"),
-            rounding=ROUND_HALF_EVEN,
-        )
-    )
-    return min(10_000, max(0, loss))
-
-
-def _t1_fill_feasible(entry: sqlite3.Row) -> bool:
-    required = (
-        ("open_int", "open_scale"),
-        ("high_int", "high_scale"),
-        ("low_int", "low_scale"),
-        ("close_int", "close_scale"),
-    )
-    if any(
-        not _positive_price(entry[value_field], entry[scale_field])
-        for value_field, scale_field in required
-    ):
-        return False
-    open_value = Decimal(int(entry["open_int"])) / Decimal(
-        int(entry["open_scale"])
-    )
-    high_value = Decimal(int(entry["high_int"])) / Decimal(
-        int(entry["high_scale"])
-    )
-    low_value = Decimal(int(entry["low_int"])) / Decimal(
-        int(entry["low_scale"])
-    )
-    # 缺少逐筆成交與官方漲跌停狀態時，單一價位盤 fail closed。
-    return high_value > low_value and low_value <= open_value <= high_value
-
-
-def _max_drawdown_bp(path_rows: Sequence[sqlite3.Row]) -> int:
-    closes = [
-        Decimal(int(row["close_int"])) / Decimal(int(row["close_scale"]))
-        for row in path_rows
-        if _positive_price(row["close_int"], row["close_scale"])
-    ]
-    if not closes:
-        return 10_000
-    peak = closes[0]
-    worst = 0
-    for value in closes:
-        peak = max(peak, value)
-        if peak <= 0:
-            continue
-        drawdown = int(
-            (((peak - value) / peak) * Decimal(10_000)).quantize(
-                Decimal("1"), rounding=ROUND_HALF_EVEN
-            )
-        )
-        worst = max(worst, drawdown)
-    return min(10_000, worst)
-
-
-def _positive_price(value: object, scale: object) -> bool:
-    return (
-        not isinstance(value, bool)
-        and isinstance(value, int)
-        and value > 0
-        and not isinstance(scale, bool)
-        and isinstance(scale, int)
-        and scale > 0
-    )
-
-
-def _price_row_complete(row: sqlite3.Row) -> bool:
-    return all(
-        _positive_price(row[value_field], row[scale_field])
-        for value_field, scale_field in (
-            ("open_int", "open_scale"),
-            ("high_int", "high_scale"),
-            ("low_int", "low_scale"),
-            ("close_int", "close_scale"),
-        )
-    )
+from data_module.portfolio_ml_dataset_label_math import (
+    _return_bp as _return_bp,
+    _mae_loss_bp as _mae_loss_bp,
+    _mfe_gain_bp as _mfe_gain_bp,
+    _close_returns_bp as _close_returns_bp,
+    _realized_volatility_bp as _realized_volatility_bp,
+    _tail_loss_bp as _tail_loss_bp,
+    _t1_fill_feasible as _t1_fill_feasible,
+    _max_drawdown_bp as _max_drawdown_bp,
+    _positive_price as _positive_price,
+    _price_row_complete as _price_row_complete,
+)
 
 
 def _normalized_years(values: Iterable[int]) -> tuple[int, ...]:

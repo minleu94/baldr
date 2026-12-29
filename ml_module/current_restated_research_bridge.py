@@ -60,8 +60,6 @@ from ml_module.current_restated_research_invocation import (
 )
 
 
-
-
 # Keep the minimum-history qualification separate from the event calendar's
 # cardinality. Earlier v1 receipts described exactly 905 sessions; new v2
 # receipts bind the complete verified Direct calendar, which may be longer.
@@ -95,6 +93,7 @@ _CURRENT_RESTATED_TRAINING_SOURCE_PATHS = (
     'data_module/ml_pit_year_shard_exporter.py',
     'data_module/portfolio_ml_dataset_assembler.py',
     'data_module/portfolio_ml_dataset_models.py',
+    'data_module/portfolio_ml_dataset_label_math.py',
     'data_module/ml_historical_snapshot_provider.py',
     'data_module/ml_price_availability_contract.py',
     'data_module/portfolio_ml_direct_numeric_store.py',

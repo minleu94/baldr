@@ -162,6 +162,12 @@ class _CurrentObservedOutcomeSource:
         return payload
 
 
+# 保留舊公開入口的序列化身分；舊模組明確 re-export 同一類別。
+RecommendationNaturalOutcomeResult.__module__ = "ml_module.recommendation_natural_outcome_service"
+PersonalNaturalOutcomeProjection.__module__ = "ml_module.recommendation_natural_outcome_service"
+_CurrentObservedOutcomeSource.__module__ = "ml_module.recommendation_natural_outcome_service"
+
+
 def _current_observed_outcome_receipt_body(
     *,
     status: str,

@@ -57,6 +57,7 @@ from ui_qt.views.watchlist.source_choice import format_saved_source_labels, vali
 from ui_qt.views.watchlist.observation_controls import build_observation_controls
 from ui_qt.views.watchlist.group_sidebar import build_group_sidebar
 from ui_qt.views.watchlist.saved_universe_panel import build_saved_universe_panel
+from ui_qt.views.watchlist.candidate_controls import build_candidate_controls
 from ui_qt.views.watchlist.preview_card import build_selected_stock_preview_card
 from ui_qt.models.pandas_table_model import PandasTableModel
 from ui_qt.views.watchlist_shutdown import finish_watchlist_shutdown
@@ -360,75 +361,22 @@ class WatchlistView(QWidget):
         drawer_layout.addWidget(self.watchlist_focus_summary)
 
         # 操作區留在候選池內，讓使用者不必在三個區塊間來回尋找。
-        watchlist_ops_group = QGroupBox("候選池操作")
-        watchlist_ops_group.setObjectName("watchlistOpsGroup")
-        watchlist_ops_group.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
-        self.watchlist_ops_group = watchlist_ops_group
-        watchlist_ops_layout = QHBoxLayout(watchlist_ops_group)
-        self.watchlist_ops_layout = watchlist_ops_layout
-        watchlist_ops_layout.setSpacing(8)
-        watchlist_ops_layout.setContentsMargins(8, 8, 8, 8)
-
-        self.refresh_btn = QPushButton("刷新")
-        self.refresh_btn.setProperty("variant", "secondary")
-        self.refresh_btn.setMinimumHeight(30)
-        self.refresh_btn.clicked.connect(self._load_watchlist)
-        watchlist_ops_layout.addWidget(self.refresh_btn)
-
-        self.add_btn = QPushButton("新增股票")
-        self.add_btn.setProperty("variant", "secondary")
-        self.add_btn.setMinimumHeight(30)
-        self.add_btn.clicked.connect(self._show_add_dialog)
-        watchlist_ops_layout.addWidget(self.add_btn)
-
-        self.remove_btn = QPushButton("移除選中")
-        self.remove_btn.setProperty("variant", "secondary")
-        self.remove_btn.setMinimumHeight(30)
-        self.remove_btn.clicked.connect(self._remove_selected)
-        watchlist_ops_layout.addWidget(self.remove_btn)
-
-        self.clear_btn = QPushButton("清空整份觀察清單")
-        self.clear_btn.setProperty("variant", "danger")
-        self.clear_btn.setMinimumHeight(30)
-        self.clear_btn.clicked.connect(self._clear_watchlist)
-        watchlist_ops_layout.addWidget(self.clear_btn)
-        watchlist_ops_layout.addStretch()
-        candidate_layout.addWidget(watchlist_ops_group)
-
-        candidate_search_layout = self._candidate_search_layout = QHBoxLayout()
-        candidate_search_label = self._candidate_search_label = QLabel("搜尋候選池：")
-        candidate_search_label.setProperty("role", "muted")
-        candidate_search_layout.addWidget(candidate_search_label)
-        self.candidate_search_input = QLineEdit()
-        self.candidate_search_input.setObjectName("watchlistCandidateSearch")
-        self.candidate_search_input.setAccessibleName("候選池目前清單搜尋")
-        self.candidate_search_input.setAccessibleDescription(
-            "只搜尋目前已載入候選列的股票代號與名稱；不重讀或擴大來源。"
+        candidate_controls = build_candidate_controls(
+            candidate_panel, candidate_layout, self._load_watchlist, self._show_add_dialog,
+            self._remove_selected, self._clear_watchlist, self._apply_candidate_search,
         )
-        self.candidate_search_input.setPlaceholderText("股票代號或名稱")
-        self.candidate_search_input.setClearButtonEnabled(True)
-        self.candidate_search_input.textChanged.connect(
-            self._apply_candidate_search
-        )
-        candidate_search_layout.addWidget(self.candidate_search_input, stretch=1)
-        candidate_layout.addLayout(candidate_search_layout)
-        self.candidate_search_summary = QLabel("尚未載入；符合筆數未知。")
-        self.candidate_search_summary.setObjectName("watchlistCandidateSearchSummary")
-        self.candidate_search_summary.setProperty("role", "caption")
-        self.candidate_search_summary.setAccessibleName("候選池搜尋結果")
-        self.candidate_search_summary.setWordWrap(True)
-        self.candidate_counts_label = QLabel("", candidate_panel)
-        self.candidate_counts_label.setObjectName("watchlistCandidateCounts")
-        self.candidate_counts_label.setProperty("role", "caption")
-        self.candidate_counts_label.setWordWrap(False)
-        self.candidate_counts_label.hide()
-        self._candidate_counts: tuple[int, int] | None = None
-        candidate_meta_row = QHBoxLayout()
-        candidate_meta_row.setContentsMargins(2, 0, 2, 0)
-        candidate_meta_row.setSpacing(10)
-        candidate_meta_row.addWidget(self.candidate_search_summary, stretch=1)
-        candidate_meta_row.addWidget(self.candidate_counts_label, stretch=0)
-        candidate_layout.addLayout(candidate_meta_row)
+        self._candidate_counts = candidate_controls._candidate_counts
+        self._candidate_search_label = candidate_controls._candidate_search_label
+        self._candidate_search_layout = candidate_controls._candidate_search_layout
+        self.add_btn = candidate_controls.add_btn
+        self.candidate_counts_label = candidate_controls.candidate_counts_label
+        self.candidate_search_input = candidate_controls.candidate_search_input
+        self.candidate_search_summary = candidate_controls.candidate_search_summary
+        self.clear_btn = candidate_controls.clear_btn
+        self.refresh_btn = candidate_controls.refresh_btn
+        self.remove_btn = candidate_controls.remove_btn
+        self.watchlist_ops_group = candidate_controls.watchlist_ops_group
+        self.watchlist_ops_layout = candidate_controls.watchlist_ops_layout
 
         from ui_qt.widgets.portfolio_visual_strip import WatchlistVisualStrip
         self.watchlist_visual_strip = WatchlistVisualStrip(

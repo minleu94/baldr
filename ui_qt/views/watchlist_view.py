@@ -48,6 +48,7 @@ from typing import Any, Callable, List, Dict, Optional, Protocol, cast
 
 from ui_qt.views.watchlist.candidate_filter import apply_candidate_row_filters
 from ui_qt.views.watchlist.candidate_index import build_candidate_row_index
+from ui_qt.views.watchlist.page_header import build_watchlist_header
 from ui_qt.views.watchlist.preview_card import build_selected_stock_preview_card
 from ui_qt.models.pandas_table_model import PandasTableModel
 from ui_qt.views.watchlist_shutdown import finish_watchlist_shutdown
@@ -286,75 +287,17 @@ class WatchlistView(QWidget):
         self.page_scroll = create_scroll_area(content, object_name="watchlistPageScroll")
         outer_layout.addWidget(self.page_scroll)
         
-        # 標題列與說明抽屜
-        title_layout = QHBoxLayout()
-        title_layout.setSpacing(8)
-        title = QLabel("自選與名單")
-        self.page_title = title
-        title.setProperty("role", "page-title")
-        title_font = QFont()
-        title_font.setPointSize(19)
-        title_font.setBold(True)
-        title.setFont(title_font)
-        title.setStyleSheet(
-            f"color: {MIDNIGHT_ANALYST.text_primary}; padding-bottom: 4px; "
-            f"border-bottom: 2px solid {MIDNIGHT_ANALYST.accent};"
+        header, drawer_layout = build_watchlist_header(
+            self, main_layout, self._toggle_page_details_drawer,
+            self._upgrade_watchlist_storage, format_research_workflow_path,
         )
-        title_layout.addWidget(title)
-        title_layout.addStretch()
-        self.page_details_toggle_btn = QToolButton()
-        self.page_details_toggle_btn.setObjectName("watchlistPageDetailsToggle")
-        self.page_details_toggle_btn.setText("使用說明與路徑")
-        self.page_details_toggle_btn.setToolButtonStyle(Qt.ToolButtonTextBesideIcon)
-        self.page_details_toggle_btn.setArrowType(Qt.RightArrow)
-        self.page_details_toggle_btn.setProperty("variant", "ghost")
-        self.page_details_toggle_btn.setCheckable(True)
-        self.page_details_toggle_btn.setChecked(False)
-        self.page_details_toggle_btn.toggled.connect(self._toggle_page_details_drawer)
-        self.page_details_toggle_btn.hide()
-        title_layout.addWidget(self.page_details_toggle_btn)
-        info_btn = InfoButton("watchlist", self)
-        title_layout.addWidget(info_btn)
-        main_layout.addLayout(title_layout)
+        self._storage_status_layout = header._storage_status_layout
+        self.page_details_drawer = header.page_details_drawer
+        self.page_details_toggle_btn = header.page_details_toggle_btn
+        self.page_title = header.page_title
+        self.storage_status_label = header.storage_status_label
+        self.upgrade_storage_btn = header.upgrade_storage_btn
 
-        self.page_details_drawer = QFrame()
-        self.page_details_drawer.setObjectName("watchlistPageDetailsDrawer")
-        self.page_details_drawer.setStyleSheet(
-            f"QFrame#watchlistPageDetailsDrawer {{ background: {MIDNIGHT_ANALYST.surface_2}; "
-            f"border: 1px solid {MIDNIGHT_ANALYST.border_subtle}; border-radius: 6px; }}"
-        )
-        drawer_layout = QVBoxLayout(self.page_details_drawer)
-        drawer_layout.setContentsMargins(10, 8, 10, 8)
-        drawer_layout.setSpacing(4)
-        page_hint = QLabel(
-            "研究路徑：" + format_research_workflow_path() +
-            "\n左側整理候選股票；中央檢視單股快速預覽；右側保存可重用的選股清單。"
-        )
-        page_hint.setProperty("role", "muted")
-        page_hint.setObjectName("watchlistPageHint")
-        page_hint.setWordWrap(True)
-        page_hint.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Preferred)
-        drawer_layout.addWidget(page_hint)
-        self.page_details_drawer.setVisible(False)
-        main_layout.addWidget(self.page_details_drawer)
-
-        storage_row = self._storage_status_layout = QHBoxLayout()
-        storage_row.setSpacing(8)
-        self.storage_status_label = QLabel("觀察清單儲存狀態：讀取中…")
-        self.storage_status_label.setObjectName("watchlistStorageStatus")
-        self.storage_status_label.setProperty("role", "status")
-        self.storage_status_label.setWordWrap(True)
-        storage_row.addWidget(self.storage_status_label, 1)
-        self.upgrade_storage_btn = QPushButton("升級觀察清單儲存")
-        self.upgrade_storage_btn.setObjectName("watchlistUpgradeStorage")
-        self.upgrade_storage_btn.setProperty("variant", "secondary")
-        self.upgrade_storage_btn.setAccessibleName("升級觀察清單儲存")
-        self.upgrade_storage_btn.setToolTip(
-            "只在你明確按下後，將原 JSON 複製並核對到獨立 SQLite，成功後切換儲存；原 JSON 保留。"
-        )
-        self.upgrade_storage_btn.clicked.connect(self._upgrade_watchlist_storage)
-        storage_row.addWidget(self.upgrade_storage_btn)
-        main_layout.addLayout(storage_row)
         self._refresh_storage_status()
         self._latest_observation_state_short = "尚未選取"
         self._preview_current_row = None

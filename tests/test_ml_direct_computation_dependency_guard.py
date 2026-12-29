@@ -65,7 +65,11 @@ def test_resume_requires_matching_dependency_snapshot(tmp_path: Path) -> None:
     assert loaded["computation_dependencies"] == dependencies
 
     changed = json.loads(json.dumps(dependencies))
-    changed["files"][0]["sha256"] = "sha256:" + "b" * 64
+    extracted_models = next(
+        item for item in changed["files"]
+        if item["path"] == "data_module/portfolio_ml_dataset_models.py"
+    )
+    extracted_models["sha256"] = "sha256:" + "b" * 64
     changed_hash = direct_store._sha256_json(changed)
     with pytest.raises(
         direct_store.DirectCheckpointProvenanceError,

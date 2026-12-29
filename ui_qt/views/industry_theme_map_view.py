@@ -68,6 +68,8 @@ from ui_qt.widgets.industry_rotation_chart import IndustryRotationChartWidget
 from ui_qt.widgets.page_header import PageHeader
 from ui_qt.widgets.table_delegates import NumericTableDelegate
 from ui_qt.views.industry_theme import catalog_panel as _theme_catalog
+from ui_qt.views.industry_theme import classification_and_overlap as _theme_cls
+from ui_qt.views.industry_theme import visual_explorers as _theme_exp
 from ui_qt.views.industry_theme import comparison_panel as _theme_cmp
 from ui_qt.views.industry_theme import formatters as _theme_fmt
 from ui_qt.views.theme_member_navigation import ThemeMemberNavigation
@@ -4984,255 +4986,35 @@ class IndustryThemeMapView(QWidget):
         self.chain_directory_button.setText("瀏覽產業鏈目錄（展開）")
 
     def _render_chain_directory(self) -> None:
-        presentation = self._presentation
-        snapshot = self._snapshot
-        if presentation is None or snapshot is None or self._closed:
-            self._clear_chain_directory()
-            return
-
-        self._clear_chain_directory()
-        self._chain_directory_identity = snapshot.identity_sha256
-        for chain_index, directory in enumerate(presentation.chains):
-            themes = tuple(sorted(set(directory.themes)))
-            card = QGroupBox(directory.chain_name, self.chain_directory_cards_widget)
-            card.setObjectName("industryThemeChainDirectoryCard")
-            card.setMinimumWidth(0)
-            card.setSizePolicy(
-                QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred
-            )
-            card_layout = QVBoxLayout(card)
-            metadata = QLabel(
-                f"{len(themes)} 個題材　｜　"
-                f"{len(set(directory.stock_ids))} 檔不重複成員"
-            )
-            metadata.setAccessibleName(f"{directory.chain_name}題材與成員數")
-            metadata.setWordWrap(True)
-            card_layout.addWidget(metadata)
-
-            for theme_name in themes[:3]:
-                key = (directory.chain_name, theme_name)
-                row = self._rows_by_theme.get(key)
-                button = QPushButton(theme_name)
-                button.setObjectName("industryThemeChainDirectoryShortcut")
-                button.setAccessibleName(
-                    f"{directory.chain_name}／{theme_name}題材捷徑"
-                )
-                button.setMinimumWidth(0)
-                button.setSizePolicy(
-                    QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred
-                )
-                if row is not None:
-                    button.setToolTip(self._chain_directory_shortcut_tooltip(row))
-                value_label = QLabel(self._chain_directory_shortcut_text(row))
-                value_label.setAccessibleName(
-                    f"{directory.chain_name}／{theme_name}漲跌觀察與覆蓋"
-                )
-                value_label.setWordWrap(True)
-                value_label.setTextFormat(Qt.TextFormat.PlainText)
-                if row is not None:
-                    value_label.setToolTip(self._chain_directory_shortcut_tooltip(row))
-                button.setProperty("themeSnapshotIdentity", snapshot.identity_sha256)
-                button.setProperty("themeChainName", directory.chain_name)
-                button.setProperty("themeName", theme_name)
-                button.clicked.connect(self._on_chain_directory_shortcut_clicked)
-                card_layout.addWidget(button)
-                card_layout.addWidget(value_label)
-                self._chain_directory_buttons.append(button)
-
-            row_index, column_index = divmod(chain_index, 2)
-            self.chain_directory_cards_layout.addWidget(
-                card, row_index, column_index
-            )
-            self._chain_directory_cards.append(card)
-
-        self._update_chain_directory_controls()
+        _theme_exp.render_chain_directory(self)
 
     def _chain_directory_shortcut_text(self, row: ThemeDailyRow | None) -> str:
-        if row is None:
-            return "平均日漲跌幅：未提供｜題材報表列未提供"
-        coverage = row.coverage
-        value = row.mean_return_pct
-        if (
-            coverage.members > 0
-            and coverage.returns == coverage.members
-            and type(value) is Decimal
-            and value.is_finite()
-        ):
-            displayed = self._display_decimal(value, suffix=" %")
-        else:
-            displayed = "漲跌未提供"
-        return (
-            f"平均日漲跌幅：{displayed}｜"
-            f"{self._coverage(coverage.returns, coverage.members)}"
-        )
+        return _theme_exp.chain_directory_shortcut_text(self, row)
 
-    @staticmethod
-    def _chain_directory_shortcut_tooltip(row: ThemeDailyRow) -> str:
-        coverage = row.coverage
-        value = row.mean_return_pct
-        if (
-            coverage.members > 0
-            and coverage.returns == coverage.members
-            and type(value) is Decimal
-            and value.is_finite()
-        ):
-            return IndustryThemeMapView._decimal_tooltip(value, suffix=" %")
-        return (
-            "漲跌未提供；沒有用其他來源或日期補值。\n"
-            f"原始覆蓋：{IndustryThemeMapView._coverage(coverage.returns, coverage.members)}"
-        )
+    _chain_directory_shortcut_tooltip = staticmethod(_theme_exp.chain_directory_shortcut_tooltip)
 
     @Slot(bool)
     def _toggle_chain_directory(self, expanded: bool) -> None:
-        if self._closed or self._busy or self._snapshot is None:
-            expanded = False
-            blocker = QSignalBlocker(self.chain_directory_button)
-            self.chain_directory_button.setChecked(False)
-            del blocker
-        self.chain_directory_group.setVisible(expanded)
-        self.chain_directory_button.setText(
-            "瀏覽產業鏈目錄（收合）" if expanded else "瀏覽產業鏈目錄（展開）"
-        )
+        _theme_exp.toggle_chain_directory(self, expanded)
 
     def _update_chain_directory_controls(self) -> None:
-        available = self._snapshot is not None and not self._closed and not self._busy
-        self.chain_directory_button.setEnabled(available)
-        for button in self._chain_directory_buttons:
-            button.setEnabled(available)
-        self.chain_directory_group.setEnabled(available)
+        _theme_exp.update_chain_directory_controls(self)
 
     def _clear_return_tiles(self) -> None:
-        self._return_tile_identity = None
-        self._return_tile_buttons.clear()
-        self._clear_widget_layout(self.return_tiles_grid)
-        self.return_tiles_summary.setText("尚未載入題材漲跌格。")
-        self.return_tiles_group.setVisible(False)
-        blocker = QSignalBlocker(self.return_tiles_toggle)
-        self.return_tiles_toggle.setChecked(False)
-        del blocker
-        self.return_tiles_toggle.setText("瀏覽完整覆蓋漲跌格（展開）")
-        self.return_tiles_toggle.setEnabled(False)
+        _theme_exp.clear_return_tiles(self)
 
     def _render_return_tiles(self) -> None:
-        presentation = self._presentation
-        snapshot = self._snapshot
-        self._clear_return_tiles()
-        if presentation is None or snapshot is None or self._closed:
-            return
-        self._return_tile_identity = snapshot.identity_sha256
-        eligible = len(presentation.return_tiles)
-        self.return_tiles_summary.setText(
-            f"資料日：{snapshot.report.data_date.isoformat()}　｜　"
-            f"完整覆蓋：{eligible} / {presentation.return_tile_total} 個報表題材列"
-        )
-        if not presentation.return_tiles:
-            self.return_tiles_summary.setText(
-                self.return_tiles_summary.text()
-                + "　｜　目前沒有完整覆蓋且具有限漲跌值的題材。"
-            )
-            return
-        filter_keys = set(self._theme_options[1:])
-        selectable_tiles = tuple(
-            tile for tile in presentation.return_tiles
-            if (tile.chain_name, tile.theme_name) in filter_keys
-            and (tile.chain_name, tile.theme_name) in self._rows_by_theme
-        )
-        if len(selectable_tiles) != eligible:
-            self.return_tiles_summary.setText(
-                self.return_tiles_summary.text()
-                + f"　｜　可由既有篩選定位：{len(selectable_tiles)} 格"
-            )
-        if not selectable_tiles:
-            self.return_tiles_summary.setText(
-                self.return_tiles_summary.text() + "　｜　沒有對應的既有題材篩選選項。"
-            )
-        chain_labels = self._duplicate_theme_chain_labels(selectable_tiles)
-        for tile in selectable_tiles:
-            chain_label = chain_labels.get((tile.chain_name, tile.theme_name))
-            visible_name = (
-                f"{chain_label}｜{tile.theme_name}" if chain_label else tile.theme_name
-            )
-            button = QPushButton(
-                f"{visible_name}\n{self._display_decimal(tile.mean_return_pct, suffix=' %')}"
-            )
-            button.setObjectName("industryThemeReturnTile")
-            button.setCheckable(True)
-            button.setMinimumHeight(68)
-            button.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
-            button.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
-            button.setAccessibleName(
-                f"{tile.chain_name}／{tile.theme_name}，"
-                f"平均日漲跌 {tile.mean_return_pct} 百分比，"
-                f"完整覆蓋 {tile.returns_coverage} / {tile.members} 位成員"
-            )
-            button.setToolTip(
-                f"{tile.chain_name}／{tile.theme_name}\n"
-                f"原值：{tile.mean_return_pct} %\n"
-                f"覆蓋：{tile.returns_coverage} / {tile.members} 位成員\n"
-                f"資料日：{tile.data_date}\n"
-                f"映射版本／可得：{tile.mapping_snapshot_date}／{tile.mapping_available_date}\n"
-                f"讀取時間：{tile.known_at}\n"
-                f"來源：{'、'.join(tile.source_ids) if tile.source_ids else '未提供'}\n"
-                f"版本 SHA-256：{tile.snapshot_identity}"
-            )
-            button.setProperty("themeSnapshotIdentity", tile.snapshot_identity)
-            button.setProperty("themeChainName", tile.chain_name)
-            button.setProperty("themeName", tile.theme_name)
-            if tile.mean_return_pct > 0:
-                color = "#6F252B"  # chart-palette: treemap tile up
-            elif tile.mean_return_pct < 0:
-                color = "#25634A"  # chart-palette: treemap tile down
-            else:
-                color = MIDNIGHT_ANALYST.surface_3
-            button.setStyleSheet(
-                f"QPushButton {{ background-color: {color}; color: {MIDNIGHT_ANALYST.text_primary}; "
-                f"border: 1px solid {MIDNIGHT_ANALYST.border}; border-radius: 4px; padding: 6px; "
-                f"font-weight: 600; }} QPushButton:focus {{ border: 2px solid {MIDNIGHT_ANALYST.warning}; }} "
-                f"QPushButton:checked {{ border: 3px solid {MIDNIGHT_ANALYST.warning}; }}"
-            )
-            button.clicked.connect(self._on_return_tile_clicked)
-            self._return_tile_buttons[(tile.chain_name, tile.theme_name)] = button
-        self._arrange_return_tile_buttons()
-        self._sync_return_tile_selection()
-        self._update_return_tile_controls()
+        _theme_exp.render_return_tiles(self)
 
     def _arrange_return_tile_buttons(self) -> None:
-        for button in self._return_tile_buttons.values():
-            self.return_tiles_grid.removeWidget(button)
-        while self.return_tiles_grid.count():
-            item = self.return_tiles_grid.takeAt(0)
-            del item
-        columns = 2 if self.width() < 760 else 4
-        for index, button in enumerate(self._return_tile_buttons.values()):
-            row_index, column_index = divmod(index, columns)
-            self.return_tiles_grid.addWidget(button, row_index, column_index)
-        for column in range(columns):
-            self.return_tiles_grid.setColumnStretch(column, 1)
+        _theme_exp.arrange_return_tile_buttons(self)
 
     def _sync_return_tile_selection(self) -> None:
-        chain_name = self.chain_filter.currentData()
-        theme_index = self.theme_filter.currentIndex()
-        selected_key = (
-            self._theme_options[theme_index]
-            if 0 < theme_index < len(self._theme_options) else None
-        )
-        if type(chain_name) is str and selected_key is not None:
-            selected_key = (chain_name, selected_key[1])
-        for key, button in self._return_tile_buttons.items():
-            button.setChecked(key == selected_key)
-        self._sync_turnover_treemap_selection()
+        _theme_exp.sync_return_tile_selection(self)
 
     @Slot(bool)
     def _toggle_return_tiles(self, expanded: bool) -> None:
-        if self._closed or self._busy or self._snapshot is None:
-            expanded = False
-            blocker = QSignalBlocker(self.return_tiles_toggle)
-            self.return_tiles_toggle.setChecked(False)
-            del blocker
-        self.return_tiles_group.setVisible(expanded)
-        self.return_tiles_toggle.setText(
-            "瀏覽完整覆蓋漲跌格（收合）" if expanded else "瀏覽完整覆蓋漲跌格（展開）"
-        )
+        _theme_exp.toggle_return_tiles(self, expanded)
 
     @Slot()
     def _on_return_tile_clicked(self) -> None:
@@ -5257,184 +5039,29 @@ class IndustryThemeMapView(QWidget):
         self._open_chain_directory_theme(identity, chain_name, theme_name)
 
     def _update_return_tile_controls(self) -> None:
-        available = self._snapshot is not None and not self._closed and not self._busy
-        self.return_tiles_toggle.setEnabled(available and bool(self._return_tile_buttons))
-        self.return_tiles_group.setEnabled(available)
-        for button in self._return_tile_buttons.values():
-            button.setEnabled(available)
-        if self._busy and self._snapshot is None:
-            self.return_tiles_summary.setText("版本讀取中；題材漲跌格暫不顯示。")
+        _theme_exp.update_return_tile_controls(self)
 
     def _clear_turnover_treemap(self) -> None:
-        self._turnover_treemap_identity = None
-        self._turnover_treemap_buttons.clear()
-        self._turnover_zero_buttons.clear()
-        self._turnover_tiles_by_key.clear()
-        for button in self.turnover_treemap_canvas.findChildren(QPushButton):
-            button.setEnabled(False)
-            button.hide()
-            button.deleteLater()
-        self._clear_widget_layout(self.turnover_zero_buttons_layout)
-        self.turnover_treemap_summary.setText("尚未載入成交金額面積圖。")
-        self.turnover_zero_summary.setText("零成交金額：無。")
-        self.turnover_treemap_group.setVisible(False)
-        blocker = QSignalBlocker(self.turnover_treemap_toggle)
-        self.turnover_treemap_toggle.setChecked(False)
-        del blocker
-        self.turnover_treemap_toggle.setText("瀏覽完整覆蓋成交金額面積圖（展開）")
-        self.turnover_treemap_toggle.setEnabled(False)
+        _theme_exp.clear_turnover_treemap(self)
 
     def _render_turnover_treemap(self) -> None:
-        presentation = self._presentation
-        snapshot = self._snapshot
-        self._clear_turnover_treemap()
-        if presentation is None or snapshot is None or self._closed:
-            return
-        self._turnover_treemap_identity = snapshot.identity_sha256
-        eligible = presentation.turnover_tiles
-        self._turnover_tiles_by_key = {
-            (tile.chain_name, tile.theme_name): tile for tile in eligible
-        }
-        positive = tuple(tile for tile in eligible if tile.turnover_twd > 0)
-        zero = tuple(tile for tile in eligible if tile.turnover_twd == 0)
-        filter_keys = set(self._theme_options[1:])
-        all_selectable_positive = tuple(
-            tile for tile in positive
-            if (tile.chain_name, tile.theme_name) in filter_keys
-            and (tile.chain_name, tile.theme_name) in self._rows_by_theme
-        )
-        selectable_positive = tuple(sorted(
-            all_selectable_positive,
-            key=lambda tile: (-tile.turnover_twd, tile.chain_name, tile.theme_name),
-        )[:self._MAX_TURNOVER_AREA_TILES])
-        chain_labels = self._duplicate_theme_chain_labels(selectable_positive)
-        selectable_zero = tuple(
-            tile for tile in zero
-            if (tile.chain_name, tile.theme_name) in filter_keys
-            and (tile.chain_name, tile.theme_name) in self._rows_by_theme
-        )
-        self.turnover_treemap_summary.setText(
-            f"資料日：{snapshot.report.data_date.isoformat()}　｜　"
-            f"完整覆蓋有效值：{len(eligible)} / {presentation.turnover_tile_total} 個報表題材列　｜　"
-            f"正值面積：{len(positive)} 格　｜　零值：{len(zero)} 筆"
-        )
-        if len(all_selectable_positive) > len(selectable_positive):
-            self.turnover_treemap_summary.setText(
-                self.turnover_treemap_summary.text()
-                + f"　｜　面積圖顯示成交金額前 {len(selectable_positive)} / {len(all_selectable_positive)} 格"
-            )
-        if len(all_selectable_positive) != len(positive) or len(selectable_zero) != len(zero):
-            self.turnover_treemap_summary.setText(
-                self.turnover_treemap_summary.text()
-                + f"　｜　可由既有篩選定位：{len(all_selectable_positive) + len(selectable_zero)} 筆"
-            )
-        excluded = presentation.turnover_tile_total - len(eligible)
-        self.turnover_treemap_summary.setText(
-            self.turnover_treemap_summary.text()
-            + f"　｜　覆蓋不全、缺值或非有限值：{excluded} 筆未畫面積"
-        )
-        self.turnover_treemap_canvas.setMinimumHeight(420 if len(selectable_positive) > 10 else 220)
-        for tile in selectable_positive:
-            display = self._turnover_area_label(tile.turnover_twd)
-            chain_label = chain_labels.get((tile.chain_name, tile.theme_name))
-            visible_name = (
-                f"{tile.theme_name}\n{chain_label} · {display}"
-                if chain_label else f"{tile.theme_name}\n{display}"
-            )
-            button = QPushButton(
-                visible_name,
-                self.turnover_treemap_canvas,
-            )
-            button.setObjectName("industryThemeTurnoverTreemapTile")
-            button.setCheckable(True)
-            button.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
-            button.setAccessibleName(
-                f"{tile.chain_name}／{tile.theme_name}，成交金額 {tile.turnover_twd} TWD，"
-                f"完整覆蓋 {tile.turnover_coverage} / {tile.members} 位成員"
-            )
-            button.setToolTip(self._turnover_tile_tooltip(tile))
-            button.setProperty("themeSnapshotIdentity", tile.snapshot_identity)
-            button.setProperty("themeChainName", tile.chain_name)
-            button.setProperty("themeName", tile.theme_name)
-            button.setStyleSheet(
-                f"QPushButton {{ background-color: {MIDNIGHT_ANALYST.table_selected}; color: {MIDNIGHT_ANALYST.text_primary}; "
-                f"border: 1px solid {MIDNIGHT_ANALYST.border}; border-radius: 3px; padding: 3px; font-weight: 600; }} "
-                f"QPushButton:focus {{ border: 2px solid {MIDNIGHT_ANALYST.warning}; }} "
-                f"QPushButton:checked {{ border: 3px solid {MIDNIGHT_ANALYST.warning}; }}"
-            )
-            button.clicked.connect(self._on_turnover_tile_clicked)
-            self._turnover_treemap_buttons[(tile.chain_name, tile.theme_name)] = button
-        for tile in selectable_zero:
-            button = QPushButton(f"{tile.chain_name}／{tile.theme_name}　0 TWD")
-            button.setObjectName("industryThemeTurnoverZeroTile")
-            button.setCheckable(True)
-            button.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
-            button.setAccessibleName(
-                f"{tile.chain_name}／{tile.theme_name}，成交金額為零，沒有面積，"
-                f"完整覆蓋 {tile.turnover_coverage} / {tile.members} 位成員"
-            )
-            button.setToolTip(self._turnover_tile_tooltip(tile) + "\n零值以文字列出，不占面積。")
-            button.setProperty("themeSnapshotIdentity", tile.snapshot_identity)
-            button.setProperty("themeChainName", tile.chain_name)
-            button.setProperty("themeName", tile.theme_name)
-            button.clicked.connect(self._on_turnover_tile_clicked)
-            self._turnover_zero_buttons[(tile.chain_name, tile.theme_name)] = button
-            self.turnover_zero_buttons_layout.addWidget(button)
-        if zero:
-            self.turnover_zero_summary.setText(
-                "零成交金額（不占面積）：" + "、".join(
-                    f"{tile.chain_name}／{tile.theme_name}（覆蓋 {tile.turnover_coverage} / {tile.members} 位）"
-                    for tile in zero
-                )
-            )
-        elif not eligible:
-            self.turnover_zero_summary.setText("零成交金額：無；沒有完整覆蓋有效成交值。")
-        self._arrange_turnover_treemap_buttons()
-        self._sync_turnover_treemap_selection()
-        self._update_turnover_treemap_controls()
+        _theme_exp.render_turnover_treemap(self)
 
     _duplicate_theme_chain_labels = staticmethod(_theme_fmt.duplicate_theme_chain_labels)
     _turnover_area_label = staticmethod(_theme_fmt.turnover_area_label)
     _turnover_tile_tooltip = staticmethod(_theme_fmt.turnover_tile_tooltip)
 
     def _arrange_turnover_treemap_buttons(self) -> None:
-        buttons = self._turnover_treemap_buttons
-        canvas = self.turnover_treemap_canvas
-        if not buttons or canvas.width() <= 0 or canvas.height() <= 0:
-            return
-        values = tuple(sorted(
-            ((key, self._turnover_tiles_by_key[key].turnover_twd)
-             for key in buttons if key in self._turnover_tiles_by_key),
-            key=lambda item: (-item[1], item[0]),
-        ))
-        rects = self._slice_turnover_rects(values, QRect(0, 0, canvas.width(), canvas.height()))
-        for key, button in buttons.items():
-            if key in rects:
-                button.setGeometry(rects[key])
+        _theme_exp.arrange_turnover_treemap_buttons(self)
 
     _slice_turnover_rects = staticmethod(_theme_fmt.slice_turnover_rects)
 
     def _sync_turnover_treemap_selection(self) -> None:
-        chain_name = self.chain_filter.currentData()
-        theme_index = self.theme_filter.currentIndex()
-        selected_key = self._theme_options[theme_index] if 0 < theme_index < len(self._theme_options) else None
-        if type(chain_name) is str and selected_key is not None:
-            selected_key = (chain_name, selected_key[1])
-        for key, button in (*self._turnover_treemap_buttons.items(), *self._turnover_zero_buttons.items()):
-            button.setChecked(key == selected_key)
+        _theme_exp.sync_turnover_treemap_selection(self)
 
     @Slot(bool)
     def _toggle_turnover_treemap(self, expanded: bool) -> None:
-        if self._closed or self._busy or self._snapshot is None:
-            expanded = False
-            blocker = QSignalBlocker(self.turnover_treemap_toggle)
-            self.turnover_treemap_toggle.setChecked(False)
-            del blocker
-        self.turnover_treemap_group.setVisible(expanded)
-        self.turnover_treemap_toggle.setText(
-            "瀏覽完整覆蓋成交金額面積圖（收合）" if expanded
-            else "瀏覽完整覆蓋成交金額面積圖（展開）"
-        )
+        _theme_exp.toggle_turnover_treemap(self, expanded)
 
     @Slot()
     def _on_turnover_tile_clicked(self) -> None:
@@ -5458,12 +5085,7 @@ class IndustryThemeMapView(QWidget):
         self._open_chain_directory_theme(identity, chain_name, theme_name)
 
     def _update_turnover_treemap_controls(self) -> None:
-        available = self._snapshot is not None and not self._closed and not self._busy
-        has_items = bool(self._turnover_treemap_buttons or self._turnover_zero_buttons)
-        self.turnover_treemap_toggle.setEnabled(available and has_items)
-        self.turnover_treemap_group.setEnabled(available)
-        for button in (*self._turnover_treemap_buttons.values(), *self._turnover_zero_buttons.values()):
-            button.setEnabled(available)
+        _theme_exp.update_turnover_treemap_controls(self)
 
     @Slot()
     def _on_chain_directory_shortcut_clicked(self) -> None:
@@ -5480,38 +5102,7 @@ class IndustryThemeMapView(QWidget):
     def _open_chain_directory_theme(
         self, identity: str, chain_name: str, theme_name: str
     ) -> None:
-        snapshot = self._snapshot
-        presentation = self._presentation
-        if (
-            self._closed
-            or self._busy
-            or snapshot is None
-            or presentation is None
-            or identity != snapshot.identity_sha256
-            or self._chain_directory_identity != snapshot.identity_sha256
-        ):
-            return
-        directory = next(
-            (item for item in presentation.chains if item.chain_name == chain_name),
-            None,
-        )
-        if (
-            directory is None
-            or theme_name not in directory.themes
-            or (chain_name, theme_name) not in self._rows_by_theme
-        ):
-            return
-        chain_index = self.chain_filter.findData(chain_name)
-        if chain_index < 0:
-            return
-        self.chain_filter.setCurrentIndex(chain_index)
-        theme_index = self.theme_filter.findText(theme_name)
-        if theme_index < 0:
-            return
-        self.theme_filter.setCurrentIndex(theme_index)
-        self.chain_directory_button.setChecked(False)
-        self.scroll_area.ensureWidgetVisible(self.metrics_group, 0, 0)
-        self.scroll_area.ensureWidgetVisible(self.members_group, 0, 0)
+        _theme_exp.open_chain_directory_theme(self, identity, chain_name, theme_name)
 
     def _render_leaderboard(self, _index: int = -1) -> None:
         presentation = self._presentation
@@ -5899,169 +5490,20 @@ class IndustryThemeMapView(QWidget):
         self._update_controls()
 
     def _clear_theme_overlap(self, *, collapse: bool) -> None:
-        """清除舊版本／題材的鄰域卡，避免延遲點擊定位過期身份。"""
-        if collapse:
-            blocker = QSignalBlocker(self.theme_overlap_toggle)
-            self.theme_overlap_toggle.setChecked(False)
-            del blocker
-            self.theme_overlap_toggle.setText("查看共用成員鄰域（展開）")
-        self.theme_overlap_group.setVisible(False)
-        self.theme_overlap_summary.setText("展開後顯示同版本題材的共用成員。")
-        self.theme_overlap_context.clear()
-        self._theme_overlap_identity = None
-        self._theme_overlap_key = None
-        for button in self._theme_overlap_buttons:
-            button.setEnabled(False)
-            button.hide()
-        self._clear_widget_layout(self.theme_overlap_cards_layout)
-        self._theme_overlap_buttons.clear()
+        _theme_cls.clear_theme_overlap(self, collapse=collapse)
 
     @Slot(bool)
     def _toggle_theme_overlap(self, expanded: bool) -> None:
-        if (self._closed or self._busy or self._snapshot is None
-                or self.theme_filter.currentIndex() <= 0):
-            expanded = False
-            blocker = QSignalBlocker(self.theme_overlap_toggle)
-            self.theme_overlap_toggle.setChecked(False)
-            del blocker
-        if expanded:
-            self._render_theme_overlap()
-        else:
-            self._clear_theme_overlap(collapse=False)
-        self.theme_overlap_group.setVisible(expanded)
-        self.theme_overlap_toggle.setText(
-            "查看共用成員鄰域（收合）" if expanded
-            else "查看共用成員鄰域（展開）"
+        _theme_cls.toggle_theme_overlap(
+            self, expanded, build_overlap_fn=build_theme_overlap_presentation
         )
 
     def _render_theme_overlap(
         self, selected_key: tuple[str, str] | None = None
     ) -> None:
-        self._clear_theme_overlap(collapse=False)
-        snapshot = self._snapshot
-        index = self.theme_filter.currentIndex()
-        if snapshot is None or index <= 0 or index >= len(self._theme_options):
-            return
-        key = selected_key or self._theme_options[index]
-        if key is None or self._theme_options[index] != key:
-            return
-        try:
-            presentation = build_theme_overlap_presentation(snapshot, key[0], key[1])
-        except (TypeError, ValueError) as exc:
-            self.theme_overlap_summary.setText(
-                f"此版本無法呈現共用成員鄰域：{str(exc).splitlines()[0]}"
-            )
-            return
-        self._theme_overlap_identity = presentation.snapshot_identity_sha256
-        self._theme_overlap_key = key
-        self.theme_overlap_summary.setText(
-            f"{presentation.chain_name}／{presentation.theme_name}："
-            f"共用成員數／所選題材成員數；僅列前 {len(presentation.neighbors)} 個鄰居。"
+        _theme_cls.render_theme_overlap(
+            self, selected_key=selected_key, build_overlap_fn=build_theme_overlap_presentation
         )
-        self.theme_overlap_context.setText(
-            f"鄰居共 {presentation.total_neighbors} 個，省略 {presentation.omitted_neighbors} 個　｜　"
-            f"資料日 {presentation.data_date}　｜　映射快照日 {presentation.mapping_snapshot_date}　｜　"
-            f"映射可得日 {presentation.mapping_available_date}　｜　"
-            f"版本讀取時間 {presentation.known_at}　｜　"
-            f"版本 SHA-256 {presentation.snapshot_identity_sha256}\n"
-            "僅靜態分類重疊，非供應鏈、因果、歷史 PIT。"
-        )
-        for card_index, neighbor in enumerate(presentation.neighbors):
-            ids = neighbor.shared_stock_ids
-            names = neighbor.shared_stock_names
-            shared_list = "、".join(
-                f"{stock_id} {name or '名稱未提供'}"
-                for stock_id, name in zip(ids, names)
-            )
-            visible = "、".join(
-                f"{stock_id} {name or '名稱未提供'}"
-                for stock_id, name in list(zip(ids, names))[:2]
-            )
-            if len(ids) > 2:
-                visible += f"、另 {len(ids) - 2} 檔"
-            card = QFrame(self.theme_overlap_group)
-            card.setObjectName("industryThemeOverlapNeighborCard")
-            card.setFrameShape(QFrame.Shape.StyledPanel)
-            card_layout = QVBoxLayout(card)
-            button = QPushButton(
-                f"{neighbor.chain_name}／{neighbor.theme_name}\n{visible}"
-            )
-            button.setObjectName("industryThemeOverlapNeighborButton")
-            button.setAccessibleName(
-                f"定位共用成員題材 {neighbor.chain_name}／{neighbor.theme_name}"
-            )
-            button.setProperty("themeSnapshotIdentity", presentation.snapshot_identity_sha256)
-            button.setProperty("themeSelectedKey", key)
-            button.setProperty("themeChainName", neighbor.chain_name)
-            button.setProperty("themeName", neighbor.theme_name)
-            tooltip_lines = [
-                f"完整共用股票：{shared_list}",
-                f"所選題材成員：{presentation.selected_member_count} 檔",
-            ]
-            mapping_fields = (
-                ("stock_name", "股票名稱"),
-                ("source_name", "來源"),
-                ("source_tier", "來源層級"),
-                ("assignment_method", "分配方法"),
-                ("pit_mode", "PIT 模式"),
-                ("evidence_note", "證據註記"),
-                ("snapshot_date", "快照日"),
-                ("available_date", "可得日"),
-            )
-            for shared_index, (stock_id, selected_row, neighbor_row) in enumerate(zip(
-                ids,
-                neighbor.selected_mapping_rows,
-                neighbor.neighbor_mapping_rows,
-            )):
-                if shared_index >= 2:
-                    break
-                tooltip_lines.append(f"\n共用股票 {stock_id}：")
-                for side_label, row in (
-                    (f"所選題材 {key[0]}／{key[1]}", selected_row),
-                    (f"鄰居題材 {neighbor.chain_name}／{neighbor.theme_name}", neighbor_row),
-                ):
-                    tooltip_lines.append(f"{side_label} 原分類列：")
-                    for field_name, field_label in mapping_fields:
-                        value = getattr(row, field_name)
-                        tooltip_lines.append(
-                            f"  {field_label}：{value if value else '未提供'}"
-                        )
-            if len(ids) > 2:
-                tooltip_lines.append(
-                    f"其餘 {len(ids) - 2} 檔可至所選與鄰居題材各自的「產業鏈／題材／成員分類」查看原列。"
-                )
-            tooltip_lines.extend((
-                f"資料日：{presentation.data_date}",
-                f"映射快照日：{presentation.mapping_snapshot_date}",
-                f"映射可得日：{presentation.mapping_available_date}",
-                f"版本讀取時間：{presentation.known_at}",
-                f"版本 SHA-256：{presentation.snapshot_identity_sha256}",
-                "僅靜態分類重疊，非供應鏈、因果、歷史 PIT。",
-            ))
-            button.setToolTip("\n".join(tooltip_lines))
-            button.setMinimumWidth(0)
-            button.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
-            button.clicked.connect(self._open_theme_overlap_neighbor)
-            card_layout.addWidget(button)
-            overlap_bar = QProgressBar(card)
-            overlap_bar.setObjectName("industryThemeOverlapProgressBar")
-            overlap_bar.setAccessibleName(
-                f"{neighbor.chain_name}／{neighbor.theme_name}共用成員比例"
-            )
-            overlap_bar.setRange(0, presentation.selected_member_count)
-            overlap_bar.setValue(len(ids))
-            overlap_bar.setFormat("共用 %v / %m 檔")
-            overlap_bar.setTextVisible(True)
-            overlap_bar.setToolTip(
-                f"共用成員數 {len(ids)}，所選題材有效成員數 {presentation.selected_member_count}。"
-            )
-            card_layout.addWidget(overlap_bar)
-            self.theme_overlap_cards_layout.addWidget(card, card_index // 2, card_index % 2)
-            self._theme_overlap_buttons.append(button)
-        if not presentation.neighbors:
-            self.theme_overlap_summary.setText(
-                f"{presentation.chain_name}／{presentation.theme_name} 沒有同版本共用成員題材。"
-            )
 
     @Slot()
     def _open_theme_overlap_neighbor(self) -> None:
@@ -6093,60 +5535,18 @@ class IndustryThemeMapView(QWidget):
             self.scroll_area.ensureWidgetVisible(self.selected_theme_summary, 0, 0)
 
     def _clear_classification_explorer(self, *, collapse: bool) -> None:
-        """清除舊分類投影，避免選取或版本替換後留下過期成員。"""
-        self._clear_member_l1_filter(render_table=True)
-        self._classification_l1_filter_buttons.clear()
-        self._classification_l1_active_filter_button = None
-        self._classification_l1_reset_button = None
-        self._classification_members_base_status = None
-        if collapse:
-            blocker = QSignalBlocker(self.classification_explorer_toggle)
-            self.classification_explorer_toggle.setChecked(False)
-            del blocker
-            self.classification_explorer_toggle.setText(
-                "查看所選題材分類成員（展開）"
-            )
-        self.classification_explorer_group.setVisible(False)
-        self.classification_hierarchy_label.setText("尚未選擇題材。")
-        self.classification_members_status.setText("展開後顯示分類成員。")
-        self._classification_explorer_identity = None
-        self._classification_explorer_key = None
-        self._clear_widget_layout(self.classification_members_layout)
+        _theme_cls.clear_classification_explorer(self, collapse=collapse)
 
     def _visible_member_stock_ids(self) -> tuple[str, ...]:
-        """回傳目前表格頁面使用的同一題材成員序列。"""
         if self._member_l1_filter_stock_ids is not None:
             return self._member_l1_filter_stock_ids
         return self._member_stock_ids
 
     def _clear_member_l1_filter(self, *, render_table: bool) -> None:
-        had_filter = self._member_l1_filter_stock_ids is not None
-        self._member_l1_filter_stock_ids = None
-        self._member_l1_filter_label = None
-        self._classification_l1_active_filter_button = None
-        for button in self._classification_l1_filter_buttons:
-            button.setChecked(False)
-        if self._classification_l1_reset_button is not None:
-            self._classification_l1_reset_button.setEnabled(False)
-        if (had_filter and render_table and self._snapshot is not None
-                and self._member_theme_key is not None):
-            self._member_page_index = 0
-            self._render_member_page()
+        _theme_cls.clear_member_l1_filter(self, render_table=render_table)
 
     def _update_classification_l1_filter_buttons(self) -> None:
-        snapshot = self._snapshot
-        available = (
-            snapshot is not None and not self._closed and not self._busy
-            and self._classification_explorer_identity == snapshot.identity_sha256
-            and self._classification_explorer_key == self._member_theme_key
-        )
-        for button in self._classification_l1_filter_buttons:
-            button.setChecked(button is self._classification_l1_active_filter_button)
-            button.setEnabled(available)
-        if self._classification_l1_reset_button is not None:
-            self._classification_l1_reset_button.setEnabled(
-                available and self._member_l1_filter_stock_ids is not None
-            )
+        _theme_cls.update_classification_l1_filter_buttons(self)
 
     def _apply_classification_l1_filter(
         self,
@@ -6158,391 +5558,28 @@ class IndustryThemeMapView(QWidget):
         button: QPushButton,
         checked: bool,
     ) -> None:
-        snapshot = self._snapshot
-        if (
-            self._closed or self._busy or snapshot is None
-            or snapshot.identity_sha256 != snapshot_identity
-            or self._classification_explorer_identity != snapshot_identity
-            or self._classification_explorer_key != theme_key
-            or self._member_snapshot_identity != snapshot_identity
-            or self._member_theme_key != theme_key
-        ):
-            return
-        if not checked:
-            self._reset_classification_l1_filter(snapshot_identity, theme_key)
-            return
-        try:
-            presentation = build_theme_classification_presentation(
-                snapshot, theme_key[0], theme_key[1]
-            )
-        except (TypeError, ValueError):
-            self._clear_member_l1_filter(render_table=True)
-            self.classification_members_status.setText(
-                "目前分類版本無法核對；已還原完整題材成員表。"
-            )
-            self._update_classification_l1_filter_buttons()
-            return
-        if presentation.snapshot_identity_sha256 != snapshot_identity:
-            return
-
-        selected_ids = tuple(
-            member.stock_id
-            for member in presentation.members
-            if member.l1_industry_category in category_values
-            and (not include_missing or not member.l1_industry_category.strip())
-            and (include_missing or bool(member.l1_industry_category.strip()))
+        _theme_cls.apply_classification_l1_filter(
+            self, category_values, include_missing, label, snapshot_identity, theme_key, button, checked
         )
-        selected_id_set = set(selected_ids)
-        visible_ids = tuple(
-            stock_id for stock_id in self._member_stock_ids
-            if stock_id in selected_id_set
-        )
-        if not selected_ids or len(visible_ids) != len(selected_ids):
-            self._clear_member_l1_filter(render_table=True)
-            self.classification_members_status.setText(
-                "分類列與目前題材成員清單無法完整核對；已還原完整成員表。"
-            )
-            self._update_classification_l1_filter_buttons()
-            return
-
-        self._member_l1_filter_stock_ids = visible_ids
-        self._member_l1_filter_label = label
-        self._classification_l1_active_filter_button = button
-        self._member_page_index = 0
-        self._render_member_page()
-        self.classification_members_status.setText(
-            f"{self._classification_members_base_status or ''}\n"
-            f"目前篩選：{label}；符合 {len(visible_ids)} / "
-            f"本題材 {len(self._member_stock_ids)} 位。"
-        )
-        self._update_classification_l1_filter_buttons()
-        content = self.scroll_area.widget()
-        if content is not None:
-            table_top = self.member_table.mapTo(
-                content, self.member_table.rect().topLeft()
-            ).y()
-            self.scroll_area.verticalScrollBar().setValue(max(0, table_top - 8))
 
     def _reset_classification_l1_filter(
         self, snapshot_identity: str, theme_key: tuple[str, str],
     ) -> None:
-        snapshot = self._snapshot
-        if (
-            self._closed or self._busy or snapshot is None
-            or snapshot.identity_sha256 != snapshot_identity
-            or self._classification_explorer_identity != snapshot_identity
-            or self._classification_explorer_key != theme_key
-            or self._member_snapshot_identity != snapshot_identity
-            or self._member_theme_key != theme_key
-        ):
-            return
-        self._clear_member_l1_filter(render_table=True)
-        self.classification_members_status.setText(
-            self._classification_members_base_status
-            or "目前顯示完整題材分類成員。"
-        )
-        self._update_classification_l1_filter_buttons()
+        _theme_cls.reset_classification_l1_filter(self, snapshot_identity, theme_key)
 
     @Slot(bool)
     def _toggle_classification_explorer(self, expanded: bool) -> None:
-        if (self._closed or self._busy or self._snapshot is None
-                or self.theme_filter.currentIndex() <= 0):
-            expanded = False
-            blocker = QSignalBlocker(self.classification_explorer_toggle)
-            self.classification_explorer_toggle.setChecked(False)
-            del blocker
-        if expanded:
-            self._render_classification_explorer()
-        else:
-            self._clear_classification_explorer(collapse=False)
-        self.classification_explorer_group.setVisible(expanded)
-        self.classification_explorer_toggle.setText(
-            "查看所選題材分類成員（收合）" if expanded
-            else "查看所選題材分類成員（展開）"
-        )
+        _theme_cls.toggle_classification_explorer(self, expanded)
 
-    @staticmethod
-    def _classification_value(value: str) -> str:
-        return value.strip() if value.strip() else "未提供"
+    _classification_value = staticmethod(_theme_cls.classification_value)
 
     def _add_classification_l1_summary(
         self, presentation: ThemeClassificationPresentation, total: int,
     ) -> None:
-        """用目前題材的 typed members 顯示有界 L1 列數摘要。"""
-        counts: dict[str, int] = {}
-        missing_count = 0
-        missing_values: dict[str, int] = {}
-        for member in presentation.members:
-            category = member.l1_industry_category
-            if not category.strip():
-                missing_count += 1
-                missing_values[category] = missing_values.get(category, 0) + 1
-                continue
-            counts[category] = counts.get(category, 0) + 1
-
-        ordered = sorted(counts.items(), key=lambda item: (-item[1], item[0]))
-        shown = ordered[:8]
-        omitted = ordered[8:]
-        card = QGroupBox("L1 產業組成（分類列數／本題材分類列總數）")
-        card.setObjectName("industryThemeClassificationL1Summary")
-        card.setAccessibleName("目前題材各 L1 產業的分類列數摘要")
-        layout = QVBoxLayout(card)
-        layout.setContentsMargins(6, 6, 6, 6)
-        layout.setSpacing(3)
-        dates = QLabel(
-            f"資料日 {presentation.data_date}；Mapping 日期 "
-            f"{presentation.mapping_snapshot_date}／"
-            f"{presentation.mapping_available_date}"
-        )
-        dates.setObjectName("industryThemeClassificationL1Dates")
-        dates.setWordWrap(True)
-        dates.setTextFormat(Qt.TextFormat.PlainText)
-        layout.addWidget(dates)
-        note = QLabel(
-            "點選類別查看下方成員；依同一版本的分類列計數，"
-            "不代表權重、供應關係或歷史 PIT。"
-        )
-        note.setObjectName("industryThemeClassificationL1Note")
-        note.setWordWrap(True)
-        note.setTextFormat(Qt.TextFormat.PlainText)
-        note_row = QHBoxLayout()
-        note_row.addWidget(note, 1)
-        theme_key = (presentation.chain_name, presentation.theme_name)
-        reset_button = QPushButton("全部成員")
-        reset_button.setObjectName("industryThemeClassificationL1Reset")
-        reset_button.setAccessibleName("還原完整題材成員清單")
-        reset_button.setToolTip("清除 L1 類別篩選，還原此題材完整成員清單。")
-        reset_button.clicked.connect(
-            lambda _checked=False, identity=presentation.snapshot_identity_sha256,
-            key=theme_key: self._reset_classification_l1_filter(identity, key)
-        )
-        note_row.addWidget(reset_button)
-        layout.addLayout(note_row)
-        self._classification_l1_reset_button = reset_button
-        def add_bar(
-            label_text: str,
-            count: int,
-            tooltip: str,
-            category_values: tuple[str, ...],
-            include_missing: bool = False,
-        ) -> None:
-            row = QHBoxLayout()
-            category_label = QPushButton(label_text)
-            category_label.setObjectName("industryThemeClassificationL1Category")
-            category_label.setFixedWidth(190)
-            category_label.setFixedHeight(23)
-            display_label_text = QFontMetrics(category_label.font()).elidedText(
-                label_text, Qt.TextElideMode.ElideRight, 190
-            ).replace("&", "&&")
-            category_label.setText(display_label_text)
-            category_label.setAccessibleName(label_text)
-            category_label.setAccessibleDescription(
-                "按下以依此題材版本的原始 L1 分類篩選下方成員表。"
-            )
-            category_label.setToolTip(tooltip)
-            category_label.setFlat(True)
-            category_label.setCheckable(True)
-            category_label.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
-            category_label.setCursor(Qt.CursorShape.PointingHandCursor)
-            category_label.setStyleSheet(
-                f"QPushButton {{ text-align: left; color: "
-                f"{MIDNIGHT_ANALYST.text_primary}; border: 1px solid "
-                f"{MIDNIGHT_ANALYST.border_subtle}; border-radius: 3px; "
-                f"padding-left: 4px; }} "
-                f"QPushButton:hover {{ border-color: {MIDNIGHT_ANALYST.border}; }} "
-                f"QPushButton:checked {{ background-color: "
-                f"{MIDNIGHT_ANALYST.surface_2}; "
-                f"border-color: {MIDNIGHT_ANALYST.accent}; }}"
-            )
-            bar = QProgressBar()
-            bar.setObjectName("industryThemeClassificationL1Bar")
-            bar.setAccessibleName(f"{label_text}分類列數")
-            bar.setRange(0, total)
-            bar.setValue(count)
-            bar.setFormat("%v / %m 列")
-            bar.setTextVisible(True)
-            bar.setToolTip(tooltip)
-            bar.setStyleSheet(
-                f"QProgressBar {{ border: 1px solid {MIDNIGHT_ANALYST.border}; "
-                f"border-radius: 3px; text-align: center; color: "
-                f"{MIDNIGHT_ANALYST.text_primary}; }} "
-                f"QProgressBar::chunk {{ background-color: "
-                f"{MIDNIGHT_ANALYST.accent}; }}"
-            )
-            row.addWidget(category_label)
-            row.addWidget(bar, 1)
-            layout.addLayout(row)
-            category_label.clicked.connect(
-                lambda checked=False, values=category_values,
-                missing=include_missing, text=label_text,
-                identity=presentation.snapshot_identity_sha256, key=theme_key,
-                button=category_label:
-                self._apply_classification_l1_filter(
-                    values, missing, text, identity, key, button, checked
-                )
-            )
-            self._classification_l1_filter_buttons.append(category_label)
-
-        for category, count in shown:
-            category_label = f"「{category}」"
-            add_bar(
-                category_label, count,
-                f"來源原值：{category!r}；{count} / {total} 筆分類列；"
-                "同一題材與版本。",
-                (category,),
-            )
-        if omitted:
-            tooltip_limit = 12
-            omitted_rows = "；".join(
-                f"{category!r} {count} 列"
-                for category, count in omitted[:tooltip_limit]
-            )
-            omitted_remaining = len(omitted) - min(len(omitted), tooltip_limit)
-            if omitted_remaining:
-                omitted_rows += (
-                    f"；另有 {omitted_remaining} 個 L1 類別，"
-                    "請至下方完整成員表查看"
-                )
-            add_bar(
-                f"其他（合併 {len(omitted)} 個 L1 類別）",
-                sum(count for _, count in omitted),
-                f"合併其餘 {len(omitted)} 個 L1 類別；逐類計數：{omitted_rows}。",
-                tuple(category for category, _count in omitted),
-            )
-        if missing_count:
-            missing_values_limit = 12
-            missing_value_rows = "；".join(
-                f"{category!r} {count} 列"
-                for category, count in sorted(missing_values.items())[
-                    :missing_values_limit
-                ]
-            )
-            missing_values_remaining = max(
-                0, len(missing_values) - missing_values_limit
-            )
-            if missing_values_remaining:
-                missing_value_rows += (
-                    f"；另有 {missing_values_remaining} 種空白原值，"
-                    "請至下方完整成員表查看"
-                )
-            add_bar(
-                "未提供（欄位空白）", missing_count,
-                f"L1 產業欄位原值為空白：{missing_count} / {total} 筆分類列；"
-                f"各空白原值計數：{missing_value_rows}。",
-                tuple(missing_values),
-                include_missing=True,
-            )
-        if total == 0:
-            empty = QLabel("本題材沒有可計數的分類列。")
-            empty.setObjectName("industryThemeClassificationL1Empty")
-            layout.addWidget(empty)
-        self._update_classification_l1_filter_buttons()
-        self.classification_members_layout.addWidget(card)
+        _theme_cls.add_classification_l1_summary(self, presentation, total)
 
     def _render_classification_explorer(self) -> None:
-        """依目前 typed mapping 投影靜態階層，不推導方向或關係。"""
-        self._clear_classification_explorer(collapse=False)
-        snapshot = self._snapshot
-        index = self.theme_filter.currentIndex()
-        if snapshot is None or index <= 0 or index >= len(self._theme_options):
-            return
-        key = self._theme_options[index]
-        if key is None:
-            return
-        try:
-            presentation = build_theme_classification_presentation(
-                snapshot, key[0], key[1]
-            )
-        except (TypeError, ValueError):
-            self.classification_hierarchy_label.setText(
-                f"{key[0]}　›　{key[1]}"
-            )
-            self.classification_members_status.setText(
-                "此版本缺少可展開的原始分類列；下方既有成員表仍可使用。"
-            )
-            return
-
-        # 僅保存 SHA 與所選鍵；子控制項不保留舊 snapshot 或 DTO。
-        self._classification_explorer_identity = presentation.snapshot_identity_sha256
-        self._classification_explorer_key = key
-        self.classification_hierarchy_label.setText(
-            f"產業鏈：{presentation.chain_name}　›　題材：{presentation.theme_name}\n"
-            "靜態分類層級；不表示供應、客戶、資金或因果方向。"
-        )
-        total = len(presentation.members)
-        self._add_classification_l1_summary(presentation, total)
-        displayed_members = presentation.members[:self._classification_explorer_member_limit]
-        members_by_tier: dict[str, list[ThemeClassificationMember]] = {}
-        tier_totals: dict[str, int] = {}
-        for member in presentation.members:
-            tier = self._classification_value(member.chain_tier)
-            tier_totals[tier] = tier_totals.get(tier, 0) + 1
-        for member in displayed_members:
-            tier = self._classification_value(member.chain_tier)
-            members_by_tier.setdefault(tier, []).append(member)
-
-        for tier, members in members_by_tier.items():
-            tier_group = QGroupBox(
-                f"成員分類位置：{tier}（圖中 {len(members)} / 共 {tier_totals[tier]} 位）"
-            )
-            tier_group.setObjectName("industryThemeClassificationTier")
-            tier_group.setAccessibleName(
-                f"成員分類位置 {tier}，圖中 {len(members)} 位，共 {tier_totals[tier]} 位"
-            )
-            tier_layout = QGridLayout(tier_group)
-            tier_layout.setContentsMargins(6, 6, 6, 6)
-            tier_layout.setHorizontalSpacing(6)
-            tier_layout.setVerticalSpacing(4)
-            for member_index, member in enumerate(members):
-                stock_name = self._classification_value(member.stock_name)
-                button = QPushButton(f"{member.stock_id}　{stock_name}")
-                button.setObjectName("industryThemeClassificationMemberButton")
-                button.setAccessibleName(
-                    f"分類成員 {member.stock_id} {stock_name}，位置 {tier}；"
-                    "按下後定位下方題材成員卡片或資料表"
-                )
-                button.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
-                button.setProperty(
-                    "classificationSnapshotIdentity",
-                    presentation.snapshot_identity_sha256,
-                )
-                button.setProperty("classificationChainName", key[0])
-                button.setProperty("classificationThemeName", key[1])
-                button.setProperty("classificationStockId", member.stock_id)
-                button.setToolTip(
-                    f"股票：{member.stock_id}　{stock_name}\n"
-                    f"市場：{self._classification_value(member.market_type)}\n"
-                    f"L1 產業：{self._classification_value(member.l1_industry_category)}\n"
-                    f"分類位置：{tier}\n"
-                    f"主要分類：{'是' if member.is_primary else '否'}\n"
-                    f"分配方法：{self._classification_value(member.assignment_method)}\n"
-                    f"來源：{self._classification_value(member.source_name)}\n"
-                    f"來源層級：{self._classification_value(member.source_tier)}\n"
-                    f"PIT 模式：{self._classification_value(member.pit_mode)}\n"
-                    f"證據：{self._classification_value(member.evidence_note)}\n"
-                    f"映射資料日：{self._classification_value(member.snapshot_date)}\n"
-                    f"可得日期：{self._classification_value(member.available_date)}\n"
-                    f"版本 SHA-256：{presentation.snapshot_identity_sha256}\n"
-                    "按下只定位下方既有題材成員，不會開啟個股研究。"
-                )
-                button.clicked.connect(self._focus_classification_member)
-                tier_layout.addWidget(button, member_index // 3, member_index % 3)
-            self.classification_members_layout.addWidget(tier_group)
-
-        shown = len(displayed_members)
-        remaining = total - shown
-        self._classification_members_base_status = (
-            f"顯示 {shown} / {total} 位分類成員；資料日 {presentation.data_date}；"
-            f"讀取時間 {presentation.known_at}；"
-            f"映射版本／可得日 {presentation.mapping_snapshot_date}／"
-            f"{presentation.mapping_available_date}；歷史 PIT 資格旗標 "
-            f"{'是' if presentation.historical_pit_eligible else '否'}；版本 SHA-256 "
-            f"{presentation.snapshot_identity_sha256}。"
-            + (f"其餘 {remaining} 位請在下方既有題材成員表查閱。" if remaining else "")
-        )
-        self.classification_members_status.setText(
-            self._classification_members_base_status
-        )
+        _theme_cls.render_classification_explorer(self)
 
     @Slot()
     def _focus_classification_member(self) -> None:

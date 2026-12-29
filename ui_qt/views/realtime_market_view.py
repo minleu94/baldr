@@ -711,6 +711,9 @@ class RealtimeMarketView(QWidget):
         self._manual_source_ids: dict[str, str] = {}
         self._worker: TaskWorker | None = None
         self._worker_reload_requested = False
+        self._group_worker: TaskWorker | None = None
+        self._group_reload_requested = False
+        self._shutting_down = False
         self._stock_panel: RealtimeQuotePanel | None = None
         self._chart: Any = None
         self._chart_revision = -1
@@ -758,7 +761,7 @@ class RealtimeMarketView(QWidget):
         self.remove_watch_button.clicked.connect(self._remove_selected_from_watchlist)
         controls_left.addWidget(self.remove_watch_button)
         self.refresh_button = QPushButton("重新讀取自選", self)
-        self.refresh_button.clicked.connect(self._refresh_watchlist)
+        self.refresh_button.clicked.connect(self._refresh_groups_and_watchlist)
         controls_left.addWidget(self.refresh_button)
         controls_left.addStretch(1)
         controls_outer.addLayout(controls_left, 1)
@@ -1157,24 +1160,66 @@ class RealtimeMarketView(QWidget):
         self._sync_open_button()
 
     def _reload_groups(self) -> None:
+        if self._shutting_down:
+            return
         lister = getattr(self.watchlist_service, "list_watchlists", None)
-        groups: list[tuple[str, str, int]] = []
-        if callable(lister):
-            try:
-                for row in lister() or ():
-                    if not isinstance(row, dict):
-                        continue
-                    gid = str(row.get("watchlist_id") or "").strip()
-                    name = str(row.get("name") or gid).strip()
-                    count = int(row.get("item_count") or 0)
-                    if gid:
-                        groups.append((gid, name, count))
-            except Exception:
-                self._groups_readable = False
-                self._sync_group_buttons()
-                self._sync_open_button()
-                self.status.setText("無法讀取自選組別；保留目前選擇，請重新讀取。")
+        if not callable(lister):
+            self._apply_groups([])
+            return
+        self._groups_readable = False
+        self._sync_group_buttons()
+        self._sync_open_button()
+        if self._source_index == 0:
+            self.source_note.setText("正在讀取自選組別…")
+        if self._group_worker is not None:
+            self._group_reload_requested = True
+            return
+
+        def load_groups() -> list[tuple[str, str, int]]:
+            groups: list[tuple[str, str, int]] = []
+            for row in lister() or ():
+                if not isinstance(row, dict):
+                    continue
+                gid = str(row.get("watchlist_id") or "").strip()
+                name = str(row.get("name") or gid).strip()
+                count = int(row.get("item_count") or 0)
+                if gid:
+                    groups.append((gid, name, count))
+            return groups
+
+        worker = TaskWorker(load_groups)
+        self._group_worker = worker
+        self._group_reload_requested = False
+
+        def apply_groups(groups: object) -> None:
+            if not self._shutting_down and not self._group_reload_requested:
+                self._apply_groups(groups if isinstance(groups, list) else [])
+
+        def report_error(_message: str) -> None:
+            if self._shutting_down or self._group_reload_requested:
                 return
+            self._groups_readable = False
+            self._sync_group_buttons()
+            self._sync_open_button()
+            self.status.setText("無法讀取自選組別；保留目前選擇，請重新讀取。")
+            if self._source_index == 0:
+                self.source_note.setText("無法讀取自選組別；請按重新讀取自選。")
+
+        def cleanup() -> None:
+            if self._group_worker is worker:
+                self._group_worker = None
+                reload_requested = self._group_reload_requested
+                self._group_reload_requested = False
+                if reload_requested and not self._shutting_down:
+                    self._reload_groups()
+            worker.deleteLater()
+
+        worker.finished.connect(apply_groups)
+        worker.error.connect(report_error)
+        worker.native_thread_finished.connect(cleanup)
+        worker.start()
+
+    def _apply_groups(self, groups: list[tuple[str, str, int]]) -> None:
         if not groups:
             groups = [("default", "預設觀察清單", len(self._entries))]
         if not any(group[0] == "default" for group in groups):
@@ -1192,9 +1237,14 @@ class RealtimeMarketView(QWidget):
             if idx >= 0:
                 self.group_combo.setCurrentIndex(idx)
         self._sync_group_buttons()
+        self._sync_open_button()
+        if self._source_index == 0:
+            self.source_note.setText("自選組別與即時行情")
+        if self.status.text() == "無法讀取自選組別；保留目前選擇，請重新讀取。":
+            self.status.setText("自選組別已更新。")
 
     def _sync_group_buttons(self) -> None:
-        self.group_combo.setEnabled(self._source_index == 0)
+        self.group_combo.setEnabled(self._source_index == 0 and self._groups_readable)
         has_creator = callable(getattr(self.watchlist_service, "create_watchlist", None))
         has_deleter = callable(getattr(self.watchlist_service, "delete_watchlist", None))
         available = self._groups_readable and self._group_id in self._known_group_ids
@@ -1453,13 +1503,20 @@ class RealtimeMarketView(QWidget):
         super().closeEvent(event)
 
     def shutdown(self) -> None:
+        self._shutting_down = True
         self.pause()
+        if self._group_worker is not None and self._group_worker.isRunning():
+            self._group_worker.cancel(cooperative=True, wait=False)
         if self._worker is not None and self._worker.isRunning():
             self._worker.cancel(cooperative=True, wait=False)
         if self._chart is not None and hasattr(self._chart, "begin_shutdown"):
             self._chart.begin_shutdown()
         self.market_service.close()
         self.index_service.close()
+
+    def _refresh_groups_and_watchlist(self) -> None:
+        self._reload_groups()
+        self._refresh_watchlist()
 
     def _refresh_watchlist(self) -> None:
         if self._worker is not None:

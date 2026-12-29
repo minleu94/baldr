@@ -323,10 +323,16 @@ def _service() -> RecommendationNaturalOutcomeService:
     return RecommendationNaturalOutcomeService.__new__(RecommendationNaturalOutcomeService)
 
 
-def test_current_observed_outcome_receipt_is_immutable_and_reverifiable(
+def _isolate_legacy_outcome_components(monkeypatch: pytest.MonkeyPatch) -> None:
+    """僅隔離舊計算與收據元件；實際時間防線由獨立測試驗證。"""
+    monkeypatch.setattr(evidence, "require_current_observed_causal_entry", lambda _capture: None)
+
+
+def test_legacy_outcome_components_receipt_is_immutable_and_reverifiable(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    _isolate_legacy_outcome_components(monkeypatch)
     capture = _capture()
     capture_path = _write_capture(tmp_path, capture)
     _install_capture_verifier(monkeypatch, capture_path, capture)
@@ -408,10 +414,11 @@ def test_current_observed_outcome_receipt_is_immutable_and_reverifiable(
         )
 
 
-def test_current_observed_outcome_does_not_backfill_wrong_entry_or_endpoint(
+def test_legacy_outcome_components_do_not_backfill_wrong_entry_or_endpoint(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    _isolate_legacy_outcome_components(monkeypatch)
     capture = _capture()
     capture_path = _write_capture(tmp_path, capture)
     _install_capture_verifier(monkeypatch, capture_path, capture)
@@ -575,7 +582,8 @@ def test_current_observed_receipt_path_must_stay_in_same_learning_root(tmp_path:
 
 @pytest.mark.parametrize(("endpoint", "expected_bp", "expected_label"),
                          [("100.001", 0, 0), ("100", 0, 0), ("99.999", 0, 0), ("100.01", 1, 1)])
-def test_current_outcome_upside_uses_same_integer_bp_contract_as_sample(tmp_path, monkeypatch, endpoint, expected_bp, expected_label):
+def test_legacy_outcome_components_use_same_integer_bp_contract_as_sample(tmp_path, monkeypatch, endpoint, expected_bp, expected_label):
+    _isolate_legacy_outcome_components(monkeypatch)
     capture = _capture()
     capture_path = _write_capture(tmp_path, capture)
     _install_capture_verifier(monkeypatch, capture_path, capture)

@@ -1,13 +1,21 @@
 """Characterize the current-observed close/capture clock boundary."""
 
-from datetime import datetime
+from datetime import datetime, timezone
 from zoneinfo import ZoneInfo
 
 import pytest
 
 from ml_module import recommendation_calibration_evidence as evidence
-from ml_module.recommendation_natural_outcome_service import _validate_current_observed_entry_pin
-from tests.test_recommendation_natural_outcomes_current_observed import _entry_pin
+from ml_module.recommendation_natural_outcome_service import (
+    RecommendationNaturalOutcomeService,
+    _validate_current_observed_entry_pin,
+)
+from tests.test_recommendation_natural_outcomes_current_observed import (
+    _capture,
+    _entry_pin,
+    _install_capture_verifier,
+    _write_capture,
+)
 
 
 TAIPEI = ZoneInfo("Asia/Taipei")
@@ -63,3 +71,27 @@ def test_same_day_close_entry_and_capture_are_mutually_incompatible(monkeypatch)
         _validate_current_observed_entry_pin(
             pin, expected_symbol="2330", expected_date=DAY, captured_at=before
         )
+
+
+def test_after_close_legacy_capture_is_blocked_before_loading_outcome_source(tmp_path, monkeypatch):
+    """盤後保存不得冒用同日收盤進場，也不得繼續讀取後續行情。"""
+    capture = _capture()
+    capture_path = _write_capture(tmp_path, capture)
+    _install_capture_verifier(monkeypatch, capture_path, capture)
+    service = RecommendationNaturalOutcomeService.__new__(RecommendationNaturalOutcomeService)
+
+    def unexpected_source_read(**_kwargs):
+        raise AssertionError("盤後 capture 被拒絕前不得讀取後續行情")
+
+    monkeypatch.setattr(service, "_load_current_observed_outcome_source", unexpected_source_read)
+    receipt = service.build_current_observed_outcomes_for_capture(
+        capture_path,
+        required_source_contract={},
+        evaluation_at=datetime.now(timezone.utc),
+        output_path=tmp_path / "recommendation_learning" / "current_observed_outcomes" / "blocked.json",
+    )
+
+    assert receipt["status"] == "blocked"
+    assert receipt["reason"] == "current_observed_input_capture_verification_failed"
+    assert receipt["outcomes"] == []
+    assert "same-day close precedes" in receipt["diagnostics"][0]

@@ -88,6 +88,7 @@ from ui_qt.views.backtest.portfolio_history_query import fetch_portfolio_history
 from ui_qt.views.backtest.walkforward_presenter import (
     build_walkforward_frame, format_train_test_summary, format_walkforward_summary,
 )
+from ui_qt.views.backtest.workspace_header import build_workspace_header
 from ui_qt.views.backtest.legacy_comparison import build_legacy_comparison_frame
 from ui_qt.views.backtest.saved_result_summary import format_saved_result_summary
 from ui_qt.views.backtest.execution_summary import build_execution_summary
@@ -802,74 +803,18 @@ class BacktestView(QWidget):
         main_layout.setSpacing(15)
         main_layout.setContentsMargins(15, 15, 15, 15)
 
-        # 標題列（標題 + InfoButton）
-        title_layout = QHBoxLayout()
-        title = QLabel("策略回測")
-        self.workspace_title = title
-        title.setProperty("role", "page-title")
-        title_font = QFont()
-        title_font.setPointSize(19)
-        title_font.setBold(True)
-        title.setFont(title_font)
-        title.setStyleSheet(f"color: {MIDNIGHT_ANALYST.text_primary}; padding-bottom: 4px;")
-        title_layout.addWidget(title)
-        title_layout.addStretch()
-        self.config_panel_expand_btn = QPushButton("展開左側設定")
-        self.config_panel_expand_btn.setToolTip("展開策略回測左側設定面板。")
-        self.config_panel_expand_btn.clicked.connect(self._toggle_config_panel_collapsed)
-        self.config_panel_expand_btn.hide()
-        title_layout.addWidget(self.config_panel_expand_btn)
-        info_btn = InfoButton("backtest", self)
-        title_layout.addWidget(info_btn)
-        main_layout.addLayout(title_layout)
-
-        self.product_run_actions = QWidget(self)
-        self.product_run_actions_layout = QHBoxLayout(self.product_run_actions)
-        self.product_run_actions_layout.setContentsMargins(0, 0, 0, 0)
-        self.product_run_actions_layout.setSpacing(6)
-        title_layout.insertWidget(1, self.product_run_actions)
-        self.product_run_actions.hide()
-
-        self.product_run_status = QLabel("最近一次執行：尚未執行｜設定將用於下一次回測", self)
-        self.product_run_status.setWordWrap(True)
-        self.product_run_status.setTextFormat(Qt.TextFormat.PlainText)
-        self.product_run_status.setStyleSheet(
-            f"color: {MIDNIGHT_ANALYST.text_secondary}; background-color: {MIDNIGHT_ANALYST.surface_1}; "
-            f"border: 1px solid {MIDNIGHT_ANALYST.border}; border-radius: 5px; padding: 4px 8px; font-size: 11px;"
+        header = build_workspace_header(
+            self, main_layout, self._toggle_config_panel_collapsed
         )
-        # 狀態列只佔文字高度；否則會被 layout 拉成大片空白。
-        self.product_run_status.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Maximum)
-        self.product_run_status.hide()
-        self.product_progress = QWidget(self)
-        self.product_progress.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Maximum)
-        self.product_progress_layout = QVBoxLayout(self.product_progress)
-        self.product_progress_layout.setContentsMargins(0, 0, 0, 0)
-        self.product_progress_layout.setSpacing(3)
-        self.product_progress.hide()
-        main_layout.addWidget(self.product_run_status)
-        main_layout.addWidget(self.product_progress)
-
-        self.advice_contract_navigation_context_label = QLabel(self)
-        self.advice_contract_navigation_context_label.setObjectName(
-            "adviceContractNavigationContext"
-        )
-        self.advice_contract_navigation_context_label.setTextFormat(
-            Qt.TextFormat.PlainText
-        )
-        self.advice_contract_navigation_context_label.setWordWrap(True)
-        self.advice_contract_navigation_context_label.setTextInteractionFlags(
-            Qt.TextInteractionFlag.TextSelectableByMouse
-        )
-        self.advice_contract_navigation_context_label.hide()
-        main_layout.addWidget(self.advice_contract_navigation_context_label)
-        self.saved_parameter_source_label = QLabel(self)
-        self.saved_parameter_source_label.setTextFormat(Qt.TextFormat.PlainText)
-        self.saved_parameter_source_label.setWordWrap(True)
-        source_policy = self.saved_parameter_source_label.sizePolicy()
-        source_policy.setHorizontalPolicy(QSizePolicy.Policy.Ignored)
-        self.saved_parameter_source_label.setSizePolicy(source_policy)
-        self.saved_parameter_source_label.hide()
-        main_layout.addWidget(self.saved_parameter_source_label)
+        self.advice_contract_navigation_context_label = header.advice_contract_navigation_context_label
+        self.config_panel_expand_btn = header.config_panel_expand_btn
+        self.product_progress = header.product_progress
+        self.product_progress_layout = header.product_progress_layout
+        self.product_run_actions = header.product_run_actions
+        self.product_run_actions_layout = header.product_run_actions_layout
+        self.product_run_status = header.product_run_status
+        self.saved_parameter_source_label = header.saved_parameter_source_label
+        self.workspace_title = header.workspace_title
 
         # 使用 Splitter 分割配置和結果
         splitter = QSplitter(Qt.Orientation.Horizontal)

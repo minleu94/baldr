@@ -47,6 +47,7 @@ logger = logging.getLogger(__name__)
 from typing import Any, Callable, List, Dict, Optional, Protocol, cast
 
 from ui_qt.views.watchlist.candidate_filter import apply_candidate_row_filters
+from ui_qt.views.watchlist.column_sizing import fit_watchlist_columns
 from ui_qt.views.watchlist.candidate_index import build_candidate_row_index
 from ui_qt.views.watchlist.page_header import build_watchlist_header
 from ui_qt.views.watchlist.review_distribution import build_review_distribution
@@ -2467,38 +2468,10 @@ class WatchlistView(QWidget):
             if self._columns_fitted_for_schema != visible_schema:
                 logger.info("[WatchlistView._load_watchlist] 調整列寬...")
                 try:
-                    tbl_header = self.stocks_table.horizontalHeader()
-                    if tbl_header is not None:
-                        cell_fm = self.stocks_table.fontMetrics()
-                        hdr_fm = tbl_header.fontMetrics()
-                        sample_limit = min(50, self.stocks_model.rowCount())
-                        for col_idx, col_name in enumerate(visible_schema):
-                            max_w = hdr_fm.horizontalAdvance(str(col_name)) + 28
-                            col_vals = self.stocks_model.column_values(col_name)
-                            for sample_val in col_vals[:sample_limit]:
-                                if sample_val is None or (isinstance(sample_val, float) and math.isnan(sample_val)):
-                                    continue
-                                text = str(sample_val)
-                                if len(text) > 40:
-                                    text = text[:40]
-                                w = cell_fm.horizontalAdvance(text) + 24
-                                if w > max_w:
-                                    max_w = w
-                            tbl_header.resizeSection(col_idx, max_w)
-                    clamp_table_column_widths(self.stocks_table)
-                    if tbl_header is not None:
-                        min_widths = {
-                            "證券代號": 80,
-                            "證券名稱": 108,
-                            "加入時間": 138,
-                            "來源": 132,
-                            "推薦來源": 140,
-                            "每日研究收藏": 116,
-                        }
-                        for col_idx, col_name in enumerate(visible_schema):
-                            min_w = min_widths.get(str(col_name))
-                            if min_w is not None and tbl_header.sectionSize(col_idx) < min_w:
-                                tbl_header.resizeSection(col_idx, min_w)
+                    fit_watchlist_columns(
+                        self.stocks_table, self.stocks_model, visible_schema,
+                        clamp_table_column_widths,
+                    )
                     self._columns_fitted_for_schema = visible_schema
                     logger.info("[WatchlistView._load_watchlist] 列寬調整完成")
                 except Exception as e:

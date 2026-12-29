@@ -97,6 +97,7 @@ from ui_qt.views.backtest.saved_result_summary import (
     format_saved_result_summary, project_legacy_history_page,
 )
 from ui_qt.views.backtest.execution_summary import build_execution_summary
+from ui_qt.views.backtest.selection_sources import populate_preset_options, selected_stock_codes
 from ui_qt.views.backtest.history_deletion import delete_history_runs, describe_history_deletion
 from ui_qt.views.backtest.watchlist_options import populate_watchlist_options
 from ui_qt.views.backtest.watchlist_dialog import build_watchlist_manager, collect_watchlist_input
@@ -2594,33 +2595,11 @@ class BacktestView(QWidget):
     # ========== 策略預設相關方法 ==========
 
     def _populate_preset_combo(self):
-        """填充預設下拉選單"""
+        """填充預設下拉選單。"""
         if not self.preset_service:
             logger.info("[BacktestView] PresetService 未初始化，無法載入預設")
             return
-
-        self.preset_combo.clear()
-        self.preset_combo.addItem("-- 選擇預設 --", None)
-
-        try:
-            presets = self.preset_service.list_presets()
-            logger.info("[BacktestView] 找到 {len(presets)} 個預設")
-
-            if not presets:
-                # 如果沒有預設，顯示提示
-                self.preset_combo.addItem("（尚無預設，請先儲存）", None)
-            else:
-                for preset in presets:
-                    name = preset.get('name', '')
-                    preset_id = preset.get('preset_id', '')
-                    if name and preset_id:
-                        self.preset_combo.addItem(name, preset_id)
-                        logger.info("[BacktestView] 添加預設: {name} ({preset_id})")
-        except Exception as e:
-            import traceback
-            logger.info("[BacktestView] 載入預設列表失敗: {e}")
-            logger.error(traceback.format_exc())
-            self.preset_combo.addItem("（載入失敗）", None)
+        populate_preset_options(self.preset_combo, self.preset_service, logger)
 
     def _save_preset(self):
         """儲存策略預設"""
@@ -2941,29 +2920,12 @@ class BacktestView(QWidget):
         )
 
     def _get_stock_codes(self) -> List[str]:
-        """獲取要回測的股票代號列表"""
-        mode = self.stock_mode_combo.currentText()
-
-        if mode == "單一股票":
-            code = self.stock_code_input.text().strip()
-            return [code] if code else []
-        else:  # 選股清單
-            watchlist_id = self.watchlist_combo.currentData()
-            if not watchlist_id:
-                return []
-
-            # 檢查是否為跨 Tab 共用的觀察清單
-            if watchlist_id == "watchlist_default" and self.watchlist_service:
-                return self.watchlist_service.get_stock_codes()
-
-            # 否則使用 Backtest 專用的選股清單
-            if not self.universe_service:
-                return []
-
-            watchlist = self.universe_service.load_watchlist(watchlist_id)
-            if watchlist:
-                return watchlist.codes
-            return []
+        """獲取要回測的股票代號列表。"""
+        return selected_stock_codes(
+            self.stock_mode_combo.currentText(), lambda: self.stock_code_input.text(),
+            lambda: self.watchlist_combo.currentData(), lambda: self.watchlist_service,
+            lambda: self.universe_service,
+        )
 
     # ========== 回測結果保存相關方法 ==========
 

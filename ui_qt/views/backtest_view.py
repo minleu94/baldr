@@ -94,6 +94,7 @@ from ui_qt.views.backtest.workspace_header import build_workspace_header
 from ui_qt.views.backtest.legacy_comparison import build_legacy_comparison_frame
 from ui_qt.views.backtest.saved_result_summary import format_saved_result_summary
 from ui_qt.views.backtest.execution_summary import build_execution_summary
+from ui_qt.views.backtest.history_deletion import delete_history_runs, describe_history_deletion
 from ui_qt.views.backtest.watchlist_options import populate_watchlist_options
 from ui_qt.views.backtest.watchlist_dialog import build_watchlist_manager, collect_watchlist_input
 from ui_qt.views.backtest.promotion_dialog import collect_promotion_details
@@ -3733,51 +3734,16 @@ class BacktestView(QWidget):
         if reply != QMessageBox.StandardButton.Yes:
             return
 
-        # 執行刪除
-        deleted_count = 0
-        deleted_run_ids = []
-        failed_count = 0
-        failed_names = []
+        result = delete_history_runs(
+            self.run_repository,
+            (item.data(Qt.ItemDataRole.UserRole) for item in selected_items),
+            logger,
+        )
+        level, title, message = describe_history_deletion(result)
+        getattr(QMessageBox, level)(self, title, message)
 
-        for item in selected_items:
-            run_id = item.data(Qt.ItemDataRole.UserRole)
-            if not run_id:
-                continue
-
-            # 獲取名稱用於錯誤提示
-            run = self.run_repository.load_run(run_id)
-            run_name = run.run_name if run else run_id
-
-            try:
-                if self.run_repository.delete_run(run_id):
-                    deleted_count += 1
-                    deleted_run_ids.append(run_id)
-                else:
-                    failed_count += 1
-                    failed_names.append(run_name)
-            except Exception as e:
-                failed_count += 1
-                failed_names.append(run_name)
-                logger.info("[BacktestView] 刪除回測結果失敗 {run_id}: {e}")
-
-        # 顯示結果
-        if failed_count == 0:
-            if deleted_count == 1:
-                QMessageBox.information(self, "成功", "回測結果已刪除")
-            else:
-                QMessageBox.information(self, "成功", f"已刪除 {deleted_count} 個回測結果")
-        else:
-            msg = f"成功刪除 {deleted_count} 個結果"
-            if failed_count > 0:
-                msg += f"\n失敗 {failed_count} 個結果"
-                if len(failed_names) <= 5:
-                    msg += f":\n" + "\n".join(failed_names)
-                else:
-                    msg += f":\n" + "\n".join(failed_names[:5]) + f"\n... 還有 {len(failed_names) - 5} 個"
-            QMessageBox.warning(self, "部分成功", msg)
-
-        if deleted_run_ids:
-            self._on_research_run_deleted(", ".join(deleted_run_ids))
+        if result.deleted_ids:
+            self._on_research_run_deleted(", ".join(result.deleted_ids))
             self._refresh_history()
             if hasattr(self, "chart_run_combo"):
                 self._update_chart_run_combo()

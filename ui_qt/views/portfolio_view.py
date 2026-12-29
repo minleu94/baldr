@@ -228,6 +228,8 @@ from ui_qt.views.portfolio import origin_state_codec as _origin_state_codec
 
 from ui_qt.views.portfolio import position_health_panel as _position_health_panel
 
+from ui_qt.views.portfolio import trade_history_panel as _trade_history_panel
+
 class PortfolioView(QWidget):
     """持倉管理與交易日誌主 UI 視圖"""
 
@@ -4383,112 +4385,27 @@ class PortfolioView(QWidget):
         )
 
     def _load_trades_history(self):
-        """讀取交易明細；正式 MainWindow 模式在背景讀取及建立資料投影。"""
-
-        if self._closing:
-            return
-        stock_code = self._trade_history_stock_code()
-        if self.async_refresh:
-            self._start_trade_history_worker(stock_code)
-            return
-
-        try:
-            frame = _load_trade_history_frame(self.portfolio_service, stock_code)
-        except Exception as e:
-            logger.error("Failed to load trades history: %s", e)
-            self.trades_table.setEnabled(True)
-            self.trade_filter_status_label.setText(
-                f"交易歷史載入失敗｜{self._trade_history_scope_label(stock_code)}｜{_first_error_line(str(e))}"
-            )
-            self._sync_selected_trade_action()
-            return
-        self._apply_trade_history_frame(frame, stock_code)
+        return _trade_history_panel._load_trades_history(self)
 
     @staticmethod
     def _trade_history_scope_label(stock_code: str) -> str:
-        return f"目前只顯示：{stock_code}" if stock_code else "顯示全部交易歷史"
+        return _trade_history_panel._trade_history_scope_label(stock_code)
 
     def _trade_history_stock_code(self) -> str:
-        if self._trade_history_filter_override is not None:
-            return self._trade_history_filter_override
-        return self.selected_stock_code
+        return _trade_history_panel._trade_history_stock_code(self)
 
     def _apply_trade_history_filter(self) -> None:
-        stock_code = self.trade_filter_input.text().strip().upper()
-        if stock_code and not re.fullmatch(r"[0-9A-Z]+", stock_code):
-            self.trade_filter_status_label.setText("請輸入完整股票代號。")
-            return
-        self._trade_history_filter_override = stock_code
-        self._load_trades_history()
+        return _trade_history_panel._apply_trade_history_filter(self)
 
     @staticmethod
     def _empty_trade_history_frame() -> pd.DataFrame:
-        return pd.DataFrame(columns=_TRADE_HISTORY_COLUMNS)
+        return _trade_history_panel._empty_trade_history_frame()
 
     def _set_empty_trade_history_model(self) -> None:
-        self.trades_model = PandasTableModel(self._empty_trade_history_frame())
-        self.trades_model.setVisibleColumns(
-            [column for column in _TRADE_HISTORY_COLUMNS if column != "_trade_id"]
-        )
-        self.trades_table.setModel(self.trades_model)
-        self._sync_selected_trade_action()
+        return _trade_history_panel._set_empty_trade_history_model(self)
 
     def _start_trade_history_worker(self, stock_code: str) -> None:
-        if self._closing:
-            return
-        self._trade_history_generation += 1
-        generation = self._trade_history_generation
-        previous_worker = self._trade_history_worker
-        self._trade_history_worker = None
-        if previous_worker is not None:
-            if previous_worker not in self._retired_trade_history_workers:
-                self._retired_trade_history_workers.append(previous_worker)
-            try:
-                previous_worker.cancel(cooperative=True, wait=False)
-            except RuntimeError:
-                self._retired_trade_history_workers.remove(previous_worker)
-
-        preserve_previous = (
-            self.trades_model is not None
-            and self._trade_history_applied_filter == stock_code
-        )
-        if not preserve_previous:
-            self._trade_history_applied_filter = None
-            self._set_empty_trade_history_model()
-
-        previous_count = self.trades_model.rowCount() if preserve_previous else 0
-        scope = self._trade_history_scope_label(stock_code)
-        if previous_count:
-            self.trade_filter_status_label.setText(
-                f"交易歷史更新中；暫留前次 {previous_count} 筆｜{scope}"
-            )
-        else:
-            self.trade_filter_status_label.setText(f"交易歷史載入中｜{scope}")
-        self.clear_trade_filter_button.setEnabled(bool(stock_code))
-        self.trades_table.setEnabled(False)
-        self.delete_selected_trade_button.setEnabled(False)
-
-        worker = TaskWorker(
-            _load_trade_history_frame,
-            self.portfolio_service,
-            stock_code,
-        )
-        self._trade_history_worker = worker
-        self._trade_history_worker_context[worker] = (generation, stock_code)
-        worker.finished.connect(self._on_trade_history_worker_finished)
-        worker.error.connect(self._on_trade_history_worker_error)
-        worker.cancelled.connect(self._on_trade_history_worker_cancelled)
-        worker.native_thread_finished.connect(self._on_trade_history_worker_native_finished)
-        try:
-            worker.start()
-        except Exception as exc:  # noqa: BLE001 - thread startup is a UI boundary
-            self._handle_trade_history_error(
-                generation,
-                stock_code,
-                worker,
-                f"{type(exc).__name__}: {exc}",
-            )
-            self._release_trade_history_worker(worker)
+        return _trade_history_panel._start_trade_history_worker(self, stock_code)
 
     def _trade_history_request_is_current(
         self,
@@ -4496,69 +4413,21 @@ class PortfolioView(QWidget):
         stock_code: str,
         worker: TaskWorker,
     ) -> bool:
-        return (
-            not self._closing
-            and generation == self._trade_history_generation
-            and stock_code == self._trade_history_stock_code()
-            and worker is self._trade_history_worker
-        )
+        return _trade_history_panel._trade_history_request_is_current(self, generation, stock_code, worker)
 
     def _trade_history_worker_signal_context(
         self,
     ) -> tuple[TaskWorker, int, str] | None:
-        worker = self.sender()
-        if not isinstance(worker, TaskWorker):
-            return None
-        context = self._trade_history_worker_context.get(worker)
-        if context is None:
-            return None
-        generation, stock_code = context
-        return worker, generation, stock_code
+        return _trade_history_panel._trade_history_worker_signal_context(self)
 
     def _on_trade_history_worker_finished(self, frame: object) -> None:
-        context = self._trade_history_worker_signal_context()
-        if context is None:
-            return
-        worker, generation, stock_code = context
-        if not self._trade_history_request_is_current(generation, stock_code, worker):
-            return
-        if not isinstance(frame, pd.DataFrame):
-            self._handle_trade_history_error(
-                generation,
-                stock_code,
-                worker,
-                "交易歷史 worker 未回傳 DataFrame",
-            )
-            return
-        try:
-            self._apply_trade_history_frame(frame, stock_code)
-        except Exception as exc:  # noqa: BLE001 - rendering remains a UI boundary
-            self._handle_trade_history_error(
-                generation,
-                stock_code,
-                worker,
-                f"{type(exc).__name__}: {exc}",
-            )
+        return _trade_history_panel._on_trade_history_worker_finished(self, frame)
 
     def _on_trade_history_worker_error(self, message: str) -> None:
-        context = self._trade_history_worker_signal_context()
-        if context is None:
-            return
-        worker, generation, stock_code = context
-        self._handle_trade_history_error(generation, stock_code, worker, message)
+        return _trade_history_panel._on_trade_history_worker_error(self, message)
 
     def _on_trade_history_worker_cancelled(self) -> None:
-        context = self._trade_history_worker_signal_context()
-        if context is None:
-            return
-        worker, generation, stock_code = context
-        if not self._trade_history_request_is_current(generation, stock_code, worker):
-            return
-        self.trades_table.setEnabled(True)
-        self.trade_filter_status_label.setText(
-            f"交易歷史讀取已取消｜{self._trade_history_scope_label(stock_code)}"
-        )
-        self._sync_selected_trade_action()
+        return _trade_history_panel._on_trade_history_worker_cancelled(self)
 
     def _handle_trade_history_error(
         self,
@@ -4567,177 +4436,43 @@ class PortfolioView(QWidget):
         worker: TaskWorker,
         message: str,
     ) -> None:
-        if not self._trade_history_request_is_current(generation, stock_code, worker):
-            return
-        error_line = _first_error_line(message)
-        logger.error("Failed to load trades history: %s", error_line)
-        self.trades_table.setEnabled(True)
-        previous_count = (
-            self.trades_model.rowCount()
-            if self._trade_history_applied_filter == stock_code and self.trades_model is not None
-            else 0
-        )
-        if previous_count:
-            self.trade_filter_status_label.setText(
-                f"交易歷史更新失敗；暫留前次 {previous_count} 筆｜"
-                f"{self._trade_history_scope_label(stock_code)}｜{error_line}"
-            )
-        else:
-            self.trade_filter_status_label.setText(
-                f"交易歷史載入失敗；尚無結果｜"
-                f"{self._trade_history_scope_label(stock_code)}｜{error_line}"
-            )
-        self.clear_trade_filter_button.setEnabled(bool(stock_code))
-        self._sync_selected_trade_action()
+        return _trade_history_panel._handle_trade_history_error(self, generation, stock_code, worker, message)
 
     def _apply_trade_history_frame(self, frame: pd.DataFrame, stock_code: str) -> None:
-        self.selected_trade_id = ""
-        self.trades_model = PandasTableModel(frame)
-        self.trades_model.setVisibleColumns(
-            [column for column in frame.columns if column != "_trade_id"]
-        )
-        self.trades_table.setModel(self.trades_model)
-        self.trades_table.resizeColumnsToContents()
-        clamp_table_column_widths(self.trades_table)
-        self.trades_table.setEnabled(True)
-        selection_model = self.trades_table.selectionModel()
-        if selection_model is not None:
-            selection_model.selectionChanged.connect(self._sync_selected_trade_action)
-        self._trade_history_applied_filter = stock_code
-        count = len(frame)
-        self.trade_filter_status_label.setText(
-            f"{self._trade_history_scope_label(stock_code)}｜{count} 筆"
-        )
-        self.clear_trade_filter_button.setEnabled(bool(stock_code))
-        self._sync_selected_trade_action()
+        return _trade_history_panel._apply_trade_history_frame(self, frame, stock_code)
 
     def _release_trade_history_worker(self, worker: TaskWorker) -> None:
-        if self._trade_history_worker is worker:
-            self._trade_history_worker = None
-        self._trade_history_worker_context.pop(worker, None)
-        if worker in self._retired_trade_history_workers:
-            self._retired_trade_history_workers.remove(worker)
-        worker.deleteLater()
+        return _trade_history_panel._release_trade_history_worker(self, worker)
 
     def _on_trade_history_worker_native_finished(self) -> None:
-        context = self._trade_history_worker_signal_context()
-        if context is not None:
-            worker, _, _ = context
-            self._release_trade_history_worker(worker)
+        return _trade_history_panel._on_trade_history_worker_native_finished(self)
 
     def _cancel_trade_history_requests(self) -> None:
-        self._trade_history_generation += 1
-        worker = self._trade_history_worker
-        self._trade_history_worker = None
-        if worker is None:
-            return
-        if worker not in self._retired_trade_history_workers:
-            self._retired_trade_history_workers.append(worker)
-        try:
-            worker.cancel(cooperative=True, wait=False)
-        except RuntimeError:
-            self._retired_trade_history_workers.remove(worker)
+        return _trade_history_panel._cancel_trade_history_requests(self)
 
     def _selected_trade_record(self) -> Optional[Dict[str, Any]]:
-        """取得目前表格中選取的原始交易，避免將衍生持倉列當作可刪除紀錄。"""
-        if not self.trades_model:
-            return None
-        selection_model = self.trades_table.selectionModel()
-        if selection_model is None:
-            return None
-        selected_rows = selection_model.selectedRows()
-        if not selected_rows:
-            return None
-
-        row = selected_rows[0].row()
-        df = self.trades_model.getDataFrame()
-        if row < 0 or row >= len(df) or "_trade_id" not in df.columns:
-            return None
-
-        trade_id = str(df.iloc[row]["_trade_id"] or "").strip()
-        if not trade_id:
-            return None
-        return {
-            "trade_id": trade_id,
-            "stock_code": str(df.iloc[row].get("證券代號", "")).strip(),
-            "stock_name": str(df.iloc[row].get("證券名稱", "")).strip(),
-            "side": str(df.iloc[row].get("買賣", "")).strip(),
-            "quantity": df.iloc[row].get("交易股數", ""),
-            "price": df.iloc[row].get("單價", ""),
-        }
+        return _trade_history_panel._selected_trade_record(self)
 
     def _sync_selected_trade_action(self, *_args) -> None:
-        """同步單筆刪除按鈕，未選取交易時永遠不可按。"""
-        record = self._selected_trade_record()
-        self.selected_trade_id = str(record["trade_id"]) if record is not None else ""
-        self.delete_selected_trade_button.setEnabled(record is not None)
-        if record is None:
-            self.trade_selection_hint_label.setText("選取一筆交易後，可安全刪除該筆紀錄。")
-            return
-        self.trade_selection_hint_label.setText(
-            f"已選取：{record['stock_code']} {record['stock_name']}｜刪除後會重算持倉。"
-        )
+        return _trade_history_panel._sync_selected_trade_action(self, *_args)
 
     def _delete_selected_trade(self) -> None:
-        """以可見按鈕刪除單筆選取交易；實際寫入仍交由 service 驗證。"""
-        record = self._selected_trade_record()
-        if record is None:
-            QMessageBox.information(self, "請先選取交易", "請先在交易歷史選取一筆交易紀錄。")
-            return
-        self._confirm_and_delete_trade(record)
+        return _trade_history_panel._delete_selected_trade(self)
 
     def _clear_trade_history_filter(self):
-        if self._v2_workspace_mounted:
-            self._trade_history_filter_override = ""
-            self.trade_filter_input.clear()
-            self._load_trades_history()
-            return
-        self.selected_stock_code = ""
-        self._load_trades_history()
-        self._load_journal_entries()
+        return _trade_history_panel._clear_trade_history_filter(self)
 
     def _load_journal_entries(self):
-        """加載交易日記列表"""
-        stock_code = self.selected_stock_code
-        if self.async_refresh:
-            if self._visible_secondary_tab != "journal":
-                return
-            self._set_journal_message("正在背景讀取覆盤日記…")
-            service = self.journal_service
-            self._queue_section_read(
-                "journal", lambda: service.list_journal_entries(stock_code=stock_code),
-                self._render_journal_entries, self._journal_read_failed,
-            )
-            return
-        try:
-            self._render_journal_entries(self.journal_service.list_journal_entries(stock_code=stock_code))
-        except Exception as e:
-            self._journal_read_failed(str(e))
+        return _trade_history_panel._load_journal_entries(self)
 
     def _set_journal_message(self, message: str) -> None:
-        self.journal_list.clear()
-        item = QListWidgetItem(message)
-        item.setFlags(Qt.NoItemFlags)
-        self.journal_list.addItem(item)
+        return _trade_history_panel._set_journal_message(self, message)
 
     def _journal_read_failed(self, message: str) -> None:
-        logger.error("Failed to load journal entries: %s", message)
-        self._set_journal_message("覆盤日記讀取失敗；目前無法判定是否已有筆記。請重新整理或檢查診斷。")
+        return _trade_history_panel._journal_read_failed(self, message)
 
     def _render_journal_entries(self, entries) -> None:
-        if not entries:
-            self._set_journal_message("目前無相關的覆盤日記筆記。您可點擊下方「新增日記」開始記錄您的交易心法！")
-            return
-        self.journal_list.clear()
-        for entry in entries:
-            time_str = datetime.fromisoformat(entry.created_at).strftime("%Y-%m-%d %H:%M")
-            display_text = f"【{entry.title}】 - {time_str}\n"
-            if entry.stock_code:
-                display_text += f"關聯股票：{entry.stock_code}\n"
-            display_text += f"{entry.body}\n" + "-" * 40
-            item = QListWidgetItem(display_text)
-            item.setData(Qt.UserRole, entry.journal_id)
-            self.journal_list.addItem(item)
+        return _trade_history_panel._render_journal_entries(self, entries)
 
     def _on_position_selected(self, index):
         """當使用者選中某個持倉部位時，連動右側明細"""

@@ -171,3 +171,23 @@
 36. `276b2924d` refactor(formal_daily): extract immutable PIT candidate archive and publication root helpers
 37. `a95abd653` fix(formal_daily): add missing imports found by mypy in extracted submodules
 38. `995c55c94` fix(ui_qt): report visual strip and load worker drain state in WatchlistView.begin_shutdown
+
+## 九、Codex 獨立複核（2026-12-28）
+
+- 以 dc698bbd3 與 60f112b16 的 Git 物件逐檔掃描，候選 4,797 檔、無任何 ≥7,000 行 Python 檔，MainWindow 主檔正好 1,480 行。Formal producer 原有 119 個頂層類別／函式在新模組完整對應，AST 只有兩項差異，即保持原 module clock 注入的 PIT archive 與搬移後 repository root 修正。三項被保護的行情、今日總覽日 K、每日快照核心檔沒有差異。
+- 最終 Watchlist 關閉修復使原檔 6,018 行超過棘輪 6,007 行。Codex 另將排空判斷抽至 watchlist_shutdown.py，明確傳入 worker 與控制項，保留既有取消及 native drain 行為，主檔 6,005 行。同時鎖定 Formal producer 4,963 行上限、修正 identity_and_receipts.py 檔尾空白、在 Qt hover 回歸中先行移動游標至另一座標以避免跨測試程序保留位置。新棘輪追蹤 13 檔，合計 63,605 行（其中 UI 58,642 行），嚴格檢查 0 超標。
+- 獨立受控回歸：正式輸入及 PIT／Paper 88 passed、1 skipped；量化防線通過；行情與自選 54 passed（包含原 0xC0000409 測試且自然 rc=0）；Studio／TAIEX 22 passed；快照 12 passed；Main／Shell／H20 53 passed；Portfolio／帳本 167 passed；Update View 118 passed；Update Tab 24 passed／4 skipped；mypy 1,333 source files 0 issues。補強後 Portfolio 與 Studio 同行程 129 passed。所有項目均 active=0；題材單測 77 passed、2 failed，另兩項題材已知失敗亦逐項重驗，原始 dc698bbd3 與候選各 8 passed、4 failed，失敗名稱及斷言相同，未弱化原斷言。
+- 真實應用程式入口 main()、同一正式設定及最新資料、offscreen Qt 實際事件派送與六路由選取（themes、screener、positions、paper、realtime、overview）獨立對照。初次基準 QTest 游標全域座標不穩，改用送至同一 QWidget 的 Qt MouseMove 與 Leave event，兩版同探針通過四區間實際日 K 摘要值驗證。此效能量測與前述 Gemini 的直接 MainWindow／離線探針分開。
+
+| 量測 | dc698bbd3 | 候選＋補強 |
+| --- | ---: | ---: |
+| 完整應用程式主視窗可見 | 7.359 s | 7.734 s |
+| 200 ms Qt timer P95 | 0.297 s | 0.313 s |
+| 最大心跳 gap | 1.578 s | 1.640 s |
+| ≥2 s 次數 | 0 | 0 |
+| 首次持倉路由 | 0.375 s | 0.375 s |
+| 首次題材路由 | 0.125 s | 0.328 s |
+| 近月至一年四區間 | 通過 | 通過 |
+| 原生程序結束／Job | rc=0 / active=0 | rc=0 / active=0 |
+
+單次實機資料量測最大間隔仍略高於 1 秒目標，候選啟動與 P95 約增加 5%，題材首次路由增加 0.203 秒，但未觀察到 2 秒以上阻塞或新增關閉失敗。保留效能負債以便後續調查，不推定固定 EXE、長時間盤中或正式資料寫入驗收。基準原始收據位於主 repo output/tasks/codex-next-round-review/baseline 與 baseline_actual_v2；候選原始收據位於隔離 worktree output/tasks/codex-next-round-review/independent 與 final。

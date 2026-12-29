@@ -530,4 +530,3 @@ def _mutable_json_value(value: object) -> object:
     if isinstance(value, Sequence) and not isinstance(value, (str, bytes)):
         return [_mutable_json_value(item) for item in value]
     return value
-

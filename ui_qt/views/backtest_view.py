@@ -84,6 +84,7 @@ from ui_qt.views.backtest.helpers import (
 )
 from ui_qt.views.backtest import research_run_metadata
 from ui_qt.views.backtest.saved_charts import update_saved_charts
+from ui_qt.views.backtest.save_dialog import build_save_dialog
 from ui_qt.views.backtest.advice_contract_dialog import collect_strategy_advice_contract
 from ui_qt.views.backtest.report_charts import plot_report_charts
 from ui_qt.views.backtest.export_payloads import (
@@ -2397,26 +2398,10 @@ class BacktestView(QWidget):
         timestamp = datetime.now().strftime('%Y%m%d_%H%M%S')
         default_name = f"Port_{profile_id}_{timestamp}"
 
-        dialog = QDialog(self)
-        dialog.setWindowTitle("保存推薦回測結果")
-        dialog.setMinimumWidth(520)
-        dialog_layout = QVBoxLayout(dialog)
-
-        dialog_layout.addWidget(QLabel("執行名稱:"))
-        name_input = QLineEdit(default_name)
-        dialog_layout.addWidget(name_input)
-
-        dialog_layout.addWidget(QLabel("備註（可選）:"))
-        notes_input = QTextEditDialog()
-        notes_input.setMaximumHeight(100)
-        dialog_layout.addWidget(notes_input)
-
-        buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
-        from ui_qt.utils.date_format import localize_button_box
-        localize_button_box(buttons)
-        buttons.accepted.connect(dialog.accept)
-        buttons.rejected.connect(dialog.reject)
-        dialog_layout.addWidget(buttons)
+        dialog, name_input, notes_input = build_save_dialog(
+            self, QDialog, QTextEditDialog, "保存推薦回測結果",
+            default_name, 520,
+        )
 
         if dialog.exec() == QDialog.DialogCode.Accepted:
             run_name = name_input.text().strip() or default_name
@@ -3875,26 +3860,10 @@ class BacktestView(QWidget):
         default_name = f"{stock_code}_{strategy_id}_{timestamp}"
 
         # 彈出對話框輸入名稱和備註
-        dialog = QDialog(self)
-        dialog.setWindowTitle("保存回測並加入比較籃" if compare_after else "保存回測結果")
-        dialog.setMinimumWidth(min(520, max(280, self.width() - 24)))
-        dialog_layout = QVBoxLayout(dialog)
-
-        dialog_layout.addWidget(QLabel("執行名稱:"))
-        name_input = QLineEdit(default_name)
-        dialog_layout.addWidget(name_input)
-
-        dialog_layout.addWidget(QLabel("備註（可選）:"))
-        notes_input = QTextEditDialog()
-        notes_input.setMaximumHeight(100)
-        dialog_layout.addWidget(notes_input)
-
-        buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
-        from ui_qt.utils.date_format import localize_button_box
-        localize_button_box(buttons)
-        buttons.accepted.connect(dialog.accept)
-        buttons.rejected.connect(dialog.reject)
-        dialog_layout.addWidget(buttons)
+        dialog, name_input, notes_input = build_save_dialog(
+            self, QDialog, QTextEditDialog, "保存回測並加入比較籃" if compare_after else "保存回測結果",
+            default_name, min(520, max(280, self.width() - 24)),
+        )
 
         if dialog.exec() == QDialog.DialogCode.Accepted:
             run_name = name_input.text().strip() or default_name

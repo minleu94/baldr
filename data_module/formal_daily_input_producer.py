@@ -66,111 +66,38 @@ from development_module.prospective_rule_only_decision import (
 )
 
 
-TAIPEI = ZoneInfo("Asia/Taipei")
-RULE_SESSION_OPEN = time(9, 0)
-RULE_SESSION_CLOSE = time(13, 30)
-PIT_PREOPEN_CUTOFF = time(8, 30)
-PIT_SOURCE_MAX_BYTES = 8 * 1024 * 1024
-PIT_SOURCE_TIMEOUT_SECONDS = 30.0
-PIT_CANDIDATE_ARCHIVE_SCHEMA_VERSION = "formal-input-pit-candidate-archive.v1"
-DAILY_FORMAL_INPUT_PRODUCER_SCHEMA_VERSION = (
-    "formal-input-daily-producer-receipt.v1"
+from data_module.formal_daily_input.constants_and_types import (
+    TAIPEI,
+    RULE_SESSION_OPEN,
+    RULE_SESSION_CLOSE,
+    PIT_PREOPEN_CUTOFF,
+    PIT_SOURCE_MAX_BYTES,
+    PIT_SOURCE_TIMEOUT_SECONDS,
+    PIT_CANDIDATE_ARCHIVE_SCHEMA_VERSION,
+    DAILY_FORMAL_INPUT_PRODUCER_SCHEMA_VERSION,
+    DAILY_FORMAL_INPUT_PRODUCER_VERSION,
+    DAILY_FORMAL_INPUT_SOURCE_RECEIPT_SCHEMA_VERSION,
+    DAILY_FORMAL_INPUT_PUBLICATION_CONTEXT_SCHEMA_VERSION,
+    FORMAL_PAPER_SOURCE_CUSTODY_SCHEMA_VERSION,
+    PAPER_EXECUTION_EVENT_CAPTURE_SCHEMA_VERSION,
+    PAPER_EXECUTION_EVENT_CAPTURE_PARSER_VERSION,
+    TWSE_MIS_STOCK_INFO_ENDPOINT,
+    PAPER_EXECUTION_SOURCE_TIME_SEMANTICS,
+    PAPER_EXECUTION_CAPTURE_WINDOW_MAX_SECONDS,
+    PAPER_EVENT_CAPTURE_CUSTODY_SCHEMA_VERSION,
+    PAPER_RECEIPT_FORMAL_ELIGIBILITY_SCHEMA_VERSION,
+    PAPER_EXECUTION_EVENT_CAPTURE_MAX_BYTES,
+    RULE_HMAC_KEY_ENV,
+    RULE_STORE_ID_ENV,
+    FORMAL_LEDGER_ENV,
+    FORMAL_RULE_ENV,
+    FORMAL_SECTOR_ENV,
+    PAPER_SNAPSHOT_ENV,
+    PAPER_FILL_ENV,
+    FormalDailyInputProducerError,
+    DailyFormalInputPaths,
+    OfficialSourceResponse,
 )
-DAILY_FORMAL_INPUT_PRODUCER_VERSION = "bounded-source-handoff.v2"
-DAILY_FORMAL_INPUT_SOURCE_RECEIPT_SCHEMA_VERSION = (
-    "formal-input-daily-source-receipt.v1"
-)
-DAILY_FORMAL_INPUT_PUBLICATION_CONTEXT_SCHEMA_VERSION = (
-    "formal-input-daily-publication-context.v1"
-)
-FORMAL_PAPER_SOURCE_CUSTODY_SCHEMA_VERSION = (
-    "formal-paper-source-custody.v1"
-)
-PAPER_EXECUTION_EVENT_CAPTURE_SCHEMA_VERSION = (
-    "paper-execution-event-capture.v2"
-)
-PAPER_EXECUTION_EVENT_CAPTURE_PARSER_VERSION = "twse-mis-stock-info.v1"
-TWSE_MIS_STOCK_INFO_ENDPOINT = (
-    "https://mis.twse.com.tw/stock/api/getStockInfo.jsp"
-)
-PAPER_EXECUTION_SOURCE_TIME_SEMANTICS = (
-    "official_open_price_captured_at_session_open;"
-    "raw_tlong_is_quote_observation_time"
-)
-PAPER_EXECUTION_CAPTURE_WINDOW_MAX_SECONDS = 300
-PAPER_EVENT_CAPTURE_CUSTODY_SCHEMA_VERSION = "paper-event-capture-custody.v1"
-PAPER_RECEIPT_FORMAL_ELIGIBILITY_SCHEMA_VERSION = (
-    "paper-receipt-formal-eligibility.v2"
-)
-PAPER_EXECUTION_EVENT_CAPTURE_MAX_BYTES = 4 * 1024 * 1024
-RULE_HMAC_KEY_ENV = "RULE_CHAMPION_CONTROLLED_STORE_HMAC_KEY"
-RULE_STORE_ID_ENV = "RULE_CHAMPION_CONTROLLED_STORE_ID"
-FORMAL_LEDGER_ENV = "BALDR_ML_FORMAL_PORTFOLIO_LEDGER_PATH"
-FORMAL_RULE_ENV = "BALDR_ML_FORMAL_RULE_CHAMPION_HISTORY_PATH"
-FORMAL_SECTOR_ENV = "BALDR_ML_PIT_SECTOR_MEMBERSHIP_PATH"
-PAPER_SNAPSHOT_ENV = "BALDR_ML_PAPER_PORTFOLIO_SNAPSHOT_DB_PATH"
-PAPER_FILL_ENV = "BALDR_ML_PAPER_TRADE_LEDGER_DB_PATH"
-
-
-class FormalDailyInputProducerError(ValueError):
-    """日常三項 input handoff 的 fail-closed 錯誤。"""
-
-
-@dataclass(frozen=True)
-class DailyFormalInputPaths:
-    """由呼叫端明確指定的來源與輸出路徑。"""
-
-    output_root: Path
-    development_output_root: Path
-    market_db: Path
-    clock_manifest: Path | None = None
-    # Daily Rule source clock and cumulative Paper portfolio clock are
-    # intentionally separate.  The former versions the current decision
-    # universe; the latter keeps the already accumulated state interval alive
-    # across natural days and must not reset at every Rule capture.
-    portfolio_clock_manifest: Path | None = None
-    universe_symbols: Path | None = None
-    owner_acceptance: Path | None = None
-    formal_ledger_path: Path | None = None
-    formal_rule_history_path: Path | None = None
-    formal_sector_path: Path | None = None
-    paper_snapshot_db_path: Path | None = None
-    paper_trade_ledger_db_path: Path | None = None
-    # A same-run Paper ledger candidate is only a Formal-ready input after the
-    # actual Paper execution receipt has been read back.  The caller supplies
-    # the exact immutable receipt root; this module never falls back to D or
-    # chooses a latest receipt by timestamp.
-    paper_execution_receipt_root: Path | None = None
-    publication_root: Path | None = None
-    # PIT 的獨立 denominator 不沿用 Rule universe；缺少時 handoff 只能
-    # 保存 custody candidate，不能把 current source union 當正式歷史範圍。
-    pit_expected_universe_path: Path | None = None
-    # 歷史 coverage 起點必須由呼叫端明確給出；不可從目前 archive 的
-    # 最早日期倒推，否則缺日會被遮蔽成看似完整的 Formal history。
-    pit_history_coverage_start: date | None = None
-    # 日常 Formal wrapper 可要求 PIT 只重驗 08:30 前已保存的 archive；
-    # 設定後不會在盤後重新抓取同一自然日的官方 source。
-    pit_preopen_archive_root: Path | None = None
-    # 排程可把已驗證的官方日曆／臨時休市 cache 傳入同一個 consumer；
-    # cache 只讀，缺失或過期仍由 OfficialTradingCalendar 回報 unknown。
-    official_calendar_cache_path: Path | None = None
-    official_temporary_closure_path: Path | None = None
-    # The common identity is written only after all three exact formal
-    # consumers have passed.  Receipt paths are supplied by the producer
-    # boundary; this module never searches a publication directory for a
-    # convenient ``receipt.json``.
-    common_identity_manifest_path: Path | None = None
-    formal_source_receipt_paths: Mapping[str, Path] | None = None
-    daily_rule_lineage: Mapping[str, object] | None = None
-
-
-@dataclass(frozen=True)
-class OfficialSourceResponse:
-    """一個 bounded 官方 response 的 bytes 與 completion metadata。"""
-
-    body: bytes
-    metadata: Mapping[str, object]
-
 
 def _build_official_calendar(paths: DailyFormalInputPaths) -> OfficialTradingCalendar:
     """建立帶 cache 設定的 calendar，並保留舊測試替身的建構契約。"""
@@ -3419,8 +3346,28 @@ def _persist_paper_event_capture_custody(
     return durable_projection
 
 
-def _sha256_bytes(raw: bytes) -> str:
-    return "sha256:" + hashlib.sha256(raw).hexdigest()
+from data_module.formal_daily_input.io_and_hash_helpers import (
+    _sha256_bytes,
+    _require_temp_path,
+    _clock_is_current,
+    _clock_decision_time,
+    _read_rule_requests,
+    _read_symbols,
+    _read_json_object,
+    _read_json_value,
+    _write_immutable_json,
+    _canonical_json,
+    _payload_hash,
+    _file_hash_or_none,
+    _env_configured,
+    _aware_datetime,
+    _mapping,
+    _text_list,
+    _is_sha256,
+    _input_slug,
+    _safe_error,
+)
+
 
 
 def _paper_source_projections(
@@ -7098,166 +7045,40 @@ def _prepare_publication_root(path: Path) -> Path:
     return resolved
 
 
-def _require_temp_path(path: Path, field_name: str) -> None:
-    try:
-        path.relative_to(Path(tempfile.gettempdir()).resolve())
-    except ValueError as error:
-        raise FormalDailyInputProducerError(
-            f"{field_name} must be under operating-system TEMP"
-        ) from error
 
 
-def _clock_is_current(
-    clock: ProspectiveFormalClock | None,
-    now_taipei: datetime,
-) -> bool:
-    return clock is not None and clock.activation_trading_day == now_taipei.date()
 
 
-def _clock_decision_time(clock: ProspectiveFormalClock) -> time | None:
-    value = clock.payload.get("decision_time")
-    if not isinstance(value, str):
-        return None
-    try:
-        parsed = time.fromisoformat(value)
-    except ValueError:
-        return None
-    return parsed.replace(tzinfo=None) if parsed.tzinfo is None else None
 
 
-def _read_rule_requests(path: Path) -> tuple[ProspectiveRuleSnapshotRequest, ...]:
-    payload = _read_json_value(path)
-    if not isinstance(payload, list) or not payload:
-        raise FormalDailyInputProducerError("Rule requests are invalid")
-    requests: list[ProspectiveRuleSnapshotRequest] = []
-    for item in payload:
-        if not isinstance(item, Mapping):
-            raise FormalDailyInputProducerError("Rule request row is invalid")
-        decision_date = item.get("decision_date")
-        ids = item.get("decision_snapshot_ids")
-        if not isinstance(decision_date, str) or not isinstance(ids, list):
-            raise FormalDailyInputProducerError("Rule request fields are invalid")
-        if any(not isinstance(value, str) or not value.strip() for value in ids):
-            raise FormalDailyInputProducerError("Rule request snapshot ids are invalid")
-        requests.append(
-            ProspectiveRuleSnapshotRequest(
-                decision_date=decision_date,
-                decision_snapshot_ids=tuple(ids),
-            )
-        )
-    return tuple(requests)
 
 
-def _read_symbols(path: Path) -> tuple[str, ...]:
-    value = _read_json_value(path)
-    if not isinstance(value, list) or not value:
-        raise FormalDailyInputProducerError("universe symbols must be a non-empty array")
-    symbols = tuple(item.strip() for item in value if isinstance(item, str))
-    if len(symbols) != len(value) or any(not item for item in symbols):
-        raise FormalDailyInputProducerError("universe symbols must be non-empty text")
-    if symbols != tuple(sorted(set(symbols))):
-        raise FormalDailyInputProducerError("universe symbols must be sorted and unique")
-    return symbols
 
 
-def _read_json_object(path: Path) -> dict[str, object]:
-    value = _read_json_value(path)
-    if not isinstance(value, dict):
-        raise FormalDailyInputProducerError("JSON object expected")
-    return {str(key): value_item for key, value_item in value.items()}
 
 
-def _read_json_value(path: Path) -> Any:
-    try:
-        return json.loads(path.expanduser().resolve().read_text(encoding="utf-8"))
-    except (OSError, UnicodeError, json.JSONDecodeError) as error:
-        raise FormalDailyInputProducerError(f"JSON unreadable: {path}") from error
 
 
-def _write_immutable_json(path: Path, payload: Mapping[str, object]) -> None:
-    encoded = (_canonical_json(payload) + "\n").encode("utf-8")
-    path.parent.mkdir(parents=True, exist_ok=True)
-    try:
-        with path.open("xb") as stream:
-            stream.write(encoded)
-            stream.flush()
-            os.fsync(stream.fileno())
-    except FileExistsError as error:
-        raise FormalDailyInputProducerError("daily producer receipt already exists") from error
 
 
-def _canonical_json(value: object) -> str:
-    return json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
 
 
-def _payload_hash(value: object) -> str:
-    return "sha256:" + hashlib.sha256(_canonical_json(value).encode("utf-8")).hexdigest()
 
 
-def _file_hash_or_none(path: Path) -> str | None:
-    try:
-        return file_sha256(path) if path.is_file() else None
-    except OSError:
-        return None
 
 
-def _env_configured(name: str) -> bool:
-    value = os.environ.get(name)
-    return isinstance(value, str) and bool(value.strip())
 
 
-def _aware_datetime(value: object, field_name: str) -> datetime:
-    if isinstance(value, datetime):
-        parsed = value
-    elif isinstance(value, str):
-        try:
-            parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
-        except ValueError as error:
-            raise FormalDailyInputProducerError(f"{field_name} must be ISO datetime") from error
-    else:
-        raise FormalDailyInputProducerError(f"{field_name} must be timezone-aware datetime")
-    if parsed.tzinfo is None or parsed.utcoffset() is None:
-        raise FormalDailyInputProducerError(f"{field_name} must include timezone")
-    return parsed
 
 
-def _mapping(value: object, field_name: str) -> dict[str, object]:
-    if not isinstance(value, Mapping):
-        raise FormalDailyInputProducerError(f"{field_name} must be an object")
-    return {str(key): item for key, item in value.items()}
 
 
-def _text_list(value: object) -> list[str]:
-    if value is None:
-        return []
-    if not isinstance(value, (list, tuple)):
-        raise FormalDailyInputProducerError("blockers must be an array")
-    return [str(item) for item in value]
 
 
-def _is_sha256(value: object) -> bool:
-    return (
-        isinstance(value, str)
-        and len(value) == 71
-        and value.startswith("sha256:")
-        and all(char in "0123456789abcdef" for char in value[7:])
-    )
 
 
-def _input_slug(input_name: str) -> str:
-    return {
-        "causal_non_cash_portfolio_ledger": "ledger",
-        "formal_rule_champion_snapshot_history": "rule_history",
-        "pit_sector_membership": "sector",
-    }[input_name]
 
 
-def _safe_error(error: Exception) -> str:
-    detail = str(error).splitlines()[0].strip() or type(error).__name__
-    if len(detail) > 220:
-        detail = detail[:217] + "..."
-    # Error text from dependencies should never become a secret sink.
-    return detail.replace("\x00", "?")
 
 
 __all__ = [

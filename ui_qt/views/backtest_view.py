@@ -102,6 +102,7 @@ from ui_qt.views.backtest.export_payloads import (
     build_single_backtest_export_payload,
 )
 from ui_qt.views.backtest.optimization_form import update_optimization_params_form
+from ui_qt.views.backtest.execution_options import read_position_options, read_trade_options
 from ui_qt.views.backtest.strategy_param_widgets import make_strategy_param_widget
 from ui_qt.views.backtest.batch_stats import format_batch_stats
 from ui_qt.views.backtest.trade_import import build_trade_record_source, prefill_backtest_trade_dialog
@@ -1318,26 +1319,12 @@ class BacktestView(QWidget):
             QMessageBox.warning(self, "錯誤", "開始日期不能晚於結束日期")
             return
 
-        capital = self.capital_input.value()
-        fee_bps = self.fee_bps_input.value()
-        slippage_bps = self.slippage_bps_input.value()
-
-        # 執行價格
-        execution_price_text = self.execution_price_combo.currentText()
-        execution_price = "next_open" if "next_open" in execution_price_text else "close"
-
-        # 停損停利模式
-        stop_profit_mode = self.stop_profit_mode_combo.currentText()
-        if stop_profit_mode == "百分比模式":
-            stop_loss_pct = self.stop_loss_input.value() / 100.0 if self.stop_loss_input.value() > 0 else None
-            take_profit_pct = self.take_profit_input.value() / 100.0 if self.take_profit_input.value() > 0 else None
-            stop_loss_atr_mult = None
-            take_profit_atr_mult = None
-        else:  # ATR 倍數模式
-            stop_loss_pct = None
-            take_profit_pct = None
-            stop_loss_atr_mult = self.stop_loss_atr_input.value() if self.stop_loss_atr_input.value() > 0 else None
-            take_profit_atr_mult = self.take_profit_atr_input.value() if self.take_profit_atr_input.value() > 0 else None
+        trade_options = read_trade_options(
+            self.capital_input, self.fee_bps_input, self.slippage_bps_input,
+            self.execution_price_combo, self.stop_profit_mode_combo,
+            lambda: self.stop_loss_input, lambda: self.take_profit_input,
+            lambda: self.stop_loss_atr_input, lambda: self.take_profit_atr_input,
+        )
 
         # 獲取選中的策略 ID
         selected_strategy_id = self.strategy_combo.currentData()
@@ -1355,31 +1342,13 @@ class BacktestView(QWidget):
             QMessageBox.warning(self, "策略版本不可用", str(exc))
             return
 
-        # 獲取 sizing 和市場限制設定
-        sizing_mode_map = {
-            "全倉": "all_in",
-            "固定金額": "fixed_amount",
-            "風險百分比": "risk_based"
-        }
-        sizing_mode = sizing_mode_map.get(self.sizing_mode_combo.currentText(), "all_in")
-        fixed_amount = self.fixed_amount_input.value() if sizing_mode == "fixed_amount" else None
-        risk_pct = self.risk_pct_input.value() / 100.0 if sizing_mode == "risk_based" else None
-
-        enable_limit = self.enable_limit_checkbox.isChecked()
-        enable_volume = self.enable_volume_checkbox.isChecked()
-        max_participation = self.max_participation_input.value() / 100.0
-
-        # 部位管理參數
-        max_positions = self.max_positions_input.value() if self.max_positions_input.value() > 0 else None
-        position_sizing_map = {
-            "等權重": "equal_weight",
-            "分數加權": "score_weight",
-            "波動調整": "volatility_adjusted"
-        }
-        position_sizing = position_sizing_map.get(self.position_sizing_combo.currentText(), "equal_weight")
-        allow_pyramid = self.allow_pyramid_checkbox.isChecked()
-        allow_reentry = self.allow_reentry_checkbox.isChecked()
-        reentry_cooldown_days = self.reentry_cooldown_input.value() if allow_reentry else 0
+        position_options = read_position_options(
+            self.sizing_mode_combo, lambda: self.fixed_amount_input, lambda: self.risk_pct_input,
+            self.enable_limit_checkbox, self.enable_volume_checkbox,
+            self.max_participation_input, self.max_positions_input,
+            self.position_sizing_combo, self.allow_pyramid_checkbox,
+            self.allow_reentry_checkbox, lambda: self.reentry_cooldown_input,
+        )
 
         # 禁用按鈕
         self.execute_btn.setEnabled(False)
@@ -1411,25 +1380,8 @@ class BacktestView(QWidget):
                 start_date=start_date,
                 end_date=end_date,
                 strategy_spec=strategy_spec,
-                capital=capital,
-                fee_bps=fee_bps,
-                slippage_bps=slippage_bps,
-                execution_price=execution_price,
-                stop_loss_pct=stop_loss_pct,
-                take_profit_pct=take_profit_pct,
-                stop_loss_atr_mult=stop_loss_atr_mult,
-                take_profit_atr_mult=take_profit_atr_mult,
-                sizing_mode=sizing_mode,
-                fixed_amount=fixed_amount,
-                risk_pct=risk_pct,
-                max_positions=max_positions,
-                position_sizing=position_sizing,
-                allow_pyramid=allow_pyramid,
-                allow_reentry=allow_reentry,
-                reentry_cooldown_days=reentry_cooldown_days,
-                enable_limit=enable_limit,
-                enable_volume=enable_volume,
-                max_participation=max_participation,
+                **trade_options,
+                **position_options,
                 research_mode=research_mode,
                 lot_size=self._selected_lot_size(),
             )
@@ -1443,25 +1395,8 @@ class BacktestView(QWidget):
                 strategy_id=str(selected_strategy_id),
                 strategy_spec=strategy_spec,
                 strategy_params=params,
-                capital=capital,
-                fee_bps=fee_bps,
-                slippage_bps=slippage_bps,
-                execution_price=execution_price,
-                stop_loss_pct=stop_loss_pct,
-                take_profit_pct=take_profit_pct,
-                stop_loss_atr_mult=stop_loss_atr_mult,
-                take_profit_atr_mult=take_profit_atr_mult,
-                sizing_mode=sizing_mode,
-                fixed_amount=fixed_amount,
-                risk_pct=risk_pct,
-                max_positions=max_positions,
-                position_sizing=position_sizing,
-                allow_pyramid=allow_pyramid,
-                allow_reentry=allow_reentry,
-                reentry_cooldown_days=reentry_cooldown_days,
-                enable_limit=enable_limit,
-                enable_volume=enable_volume,
-                max_participation=max_participation,
+                **trade_options,
+                **position_options,
                 lot_size=self._selected_lot_size(),
             )
             self.current_run_params = request.run_params()

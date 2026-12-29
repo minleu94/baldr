@@ -55,6 +55,7 @@ from ui_qt.views.watchlist.bookmark_controls import build_bookmark_controls
 from ui_qt.views.watchlist.add_stock_dialog import build_add_stock_dialog
 from ui_qt.views.watchlist.source_choice import format_saved_source_labels, validate_selected_source
 from ui_qt.views.watchlist.observation_controls import build_observation_controls
+from ui_qt.views.watchlist.group_sidebar import build_group_sidebar
 from ui_qt.views.watchlist.preview_card import build_selected_stock_preview_card
 from ui_qt.models.pandas_table_model import PandasTableModel
 from ui_qt.views.watchlist_shutdown import finish_watchlist_shutdown
@@ -816,50 +817,13 @@ class WatchlistView(QWidget):
         main_splitter.setStretchFactor(2, 2)
         main_splitter.setSizes([640, 340, 260])
 
-        self.group_sidebar = QFrame()
-        self.group_sidebar.setObjectName("watchlistGroupSidebar")
-        self.group_sidebar.setFixedWidth(176)
-        self.group_sidebar.setStyleSheet(
-            f"QFrame#watchlistGroupSidebar {{ background: {MIDNIGHT_ANALYST.surface_2}; "
-            f"border: 1px solid {MIDNIGHT_ANALYST.border}; border-radius: {MIDNIGHT_ANALYST.radius_panel}px; }}"
+        sidebar = build_group_sidebar(
+            self._on_group_sidebar_changed, self._create_watchlist_group, self._delete_watchlist_group,
         )
-        group_sidebar_layout = QVBoxLayout(self.group_sidebar)
-        group_sidebar_layout.setContentsMargins(8, 8, 8, 8)
-        group_sidebar_layout.setSpacing(6)
-        group_sidebar_title = QLabel("自選清單組別", self.group_sidebar)
-        group_sidebar_title.setStyleSheet(
-            f"color: {MIDNIGHT_ANALYST.text_primary}; font-weight: 700; font-size: 9.5pt;"
-        )
-        group_sidebar_layout.addWidget(group_sidebar_title)
-        group_sidebar_hint = QLabel("最多 5 組・純自選每組 50 檔", self.group_sidebar)
-        group_sidebar_hint.setWordWrap(True)
-        group_sidebar_hint.setStyleSheet(
-            f"color: {MIDNIGHT_ANALYST.text_secondary}; font-size: 8.5pt;"
-        )
-        group_sidebar_layout.addWidget(group_sidebar_hint)
-        self.group_list_widget = QListWidget(self.group_sidebar)
-        self.group_list_widget.setObjectName("watchlistGroupList")
-        self.group_list_widget.setAccessibleName("自選清單組別列表")
-        self.group_list_widget.setStyleSheet(
-            f"QListWidget#watchlistGroupList::item:selected {{"
-            f" color: {MIDNIGHT_ANALYST.text_primary}; background: {MIDNIGHT_ANALYST.table_selected}; }}"
-        )
-        self.group_list_widget.setMaximumHeight(180)
-        self.group_list_widget.currentRowChanged.connect(self._on_group_sidebar_changed)
-        group_sidebar_layout.addWidget(self.group_list_widget)
-        group_btn_row = QHBoxLayout()
-        group_btn_row.setSpacing(4)
-        self.sidebar_add_group_btn = QPushButton("+ 新建", self.group_sidebar)
-        self.sidebar_add_group_btn.setStyleSheet("padding: 3px 6px; min-height: 24px; font-size: 8.5pt;")
-        self.sidebar_add_group_btn.clicked.connect(self._create_watchlist_group)
-        group_btn_row.addWidget(self.sidebar_add_group_btn, 1)
-        self.sidebar_delete_group_btn = QPushButton("刪除", self.group_sidebar)
-        self.sidebar_delete_group_btn.setStyleSheet("padding: 3px 6px; min-height: 24px; font-size: 8.5pt;")
-        self.sidebar_delete_group_btn.clicked.connect(self._delete_watchlist_group)
-        group_btn_row.addWidget(self.sidebar_delete_group_btn, 1)
-        group_sidebar_layout.addLayout(group_btn_row)
-        group_sidebar_layout.addStretch(1)
-        self.group_sidebar.hide()
+        self.group_sidebar = sidebar.group_sidebar
+        self.group_list_widget = sidebar.group_list_widget
+        self.sidebar_add_group_btn = sidebar.sidebar_add_group_btn
+        self.sidebar_delete_group_btn = sidebar.sidebar_delete_group_btn
 
         self._body_container = QWidget()
         self._body_container.setObjectName("watchlistBodyContainer")

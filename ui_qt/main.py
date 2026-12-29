@@ -1766,143 +1766,39 @@ class MainWindow(QMainWindow):
         )
 
     def _open_broker_stock_research(self, context: ResearchStockContextDTO) -> None:
-        flow = self.smart_money_flow
-        if (not isinstance(context, ResearchStockContextDTO)
-                or flow._dashboard_snapshot is None
-                or flow._dashboard_as_of_date is None
-                or context.stock_code != flow._requested_stock_code
-                or context.data_date != flow._dashboard_as_of_date.isoformat()):
-            self.statusBar().showMessage("分點來源已改變，未開啟其他股票。", 6000)
-            return
-        self._broker_report_return = _BrokerReportReturn(
-            context.stock_code, context.data_date, flow._dashboard_period, flow._dashboard_scope,
-            flow._requested_as_of_date, flow._dashboard_snapshot,
-            flow.scanner_table.currentIndex().row(), flow.page_scroll_area.verticalScrollBar().value(),
-        )
-        self._open_stock_research_context(context)
+        from ui_qt.main_window_research_routing import open_broker_stock_research
+
+        open_broker_stock_research(self, context)
 
     def show_smart_money_flow_for_stock(
         self, stock_code: str, as_of_date: str | None = None
     ) -> None:
         """切換至券商分點買賣超，並定位至該個股（優先保留來源日與返回上下文）。"""
-        from datetime import date, datetime
 
-        try:
-            resolved_date: str | None = as_of_date
-            if resolved_date is None:
-                market_tabs = getattr(self, "market_tabs", None)
-                desk = getattr(self, "decision_desk_view", None)
-                if (
-                    market_tabs is not None
-                    and desk is not None
-                    and market_tabs.currentWidget() is desk
-                ):
-                    snapshot = getattr(desk, "_last_snapshot", None)
-                    snap_date = getattr(snapshot, "as_of_date", None)
-                    if isinstance(snap_date, date) and not isinstance(snap_date, datetime):
-                        resolved_date = snap_date.isoformat()
-                    elif isinstance(snap_date, str) and snap_date.strip():
-                        resolved_date = snap_date.strip()
-            opener = getattr(self, "open_branch_research", None)
-            flow = getattr(self, "smart_money_flow", None)
-            if (
-                callable(opener)
-                and flow is not None
-                and callable(getattr(flow, "open_stock_context", None))
-                and opener(stock_code, resolved_date)
-            ):
-                return
-            self._select_main_workspace("market_explore")
-            if hasattr(self, "market_tabs") and hasattr(self, "smart_money_flow"):
-                for j in range(self.market_tabs.count()):
-                    if self.market_tabs.widget(j) == self.smart_money_flow:
-                        self.market_tabs.setCurrentIndex(j)
-                        break
-                self.smart_money_flow.select_stock(stock_code)
-        except Exception as e:
-            import traceback
+        from ui_qt.main_window_research_routing import show_smart_money_flow_for_stock
 
-            QMessageBox.critical(
-                self,
-                "下鑽錯誤",
-                f"無法開啟券商分點買賣超：\n{str(e)}\n\n{traceback.format_exc()}",
-            )
+        show_smart_money_flow_for_stock(self, stock_code, as_of_date)
 
     def _coerce_stock_research_context(
         self, value: object
     ) -> ResearchStockContextDTO | None:
         """將頁面 signal 正規化成可放入 session store 的唯讀 DTO。"""
 
-        if isinstance(value, ResearchStockContextDTO):
-            return value
-        if isinstance(value, Mapping):
-            fields = {
-                "stock_code",
-                "stock_name",
-                "decision_date",
-                "data_date",
-                "result_id",
-                "identity_status",
-                "source_snapshot_id",
-                "source_snapshot_hash",
-                "profile_id",
-                "profile_version",
-                "source_id",
-                "source_version",
-                "mapping_source_id",
-                "mapping_version",
-                "mapping_observed_date",
-                "source_kind",
-                "source_label",
-                "source_workspace",
-                "ml_scope_mode",
-                "daily_snapshot_root",
-                "daily_snapshot_cohort_id",
-                "daily_snapshot_condition_keys",
-                "daily_snapshot_combine_mode",
-                "rank_context",
-            }
-            payload = {key: value.get(key, "") for key in fields}
-            # 舊頁面未提供排名來源時，保留 optional DTO 的 None；明示錯誤仍由 DTO 拒絕。
-            payload["rank_context"] = value.get("rank_context")
-            if not str(payload.get("stock_code") or "").strip():
-                return None
-            return ResearchStockContextDTO(**payload)
-        return None
+        from ui_qt.main_window_research_routing import coerce_stock_research_context
+
+        return coerce_stock_research_context(value)
 
     def _prepare_stock_research_analysis(self, code: str) -> None:
-        view = self.workspace_widgets.get("recommendation")
-        scope = getattr(view, "research_scope_input", None)
-        if scope is None:
-            self.statusBar().showMessage("推薦分析入口未就緒，請檢查模組狀態。")
-            return
-        scope.setText(code)
-        self._select_main_workspace("recommendation")
-        self.statusBar().showMessage(f"已指定研究股票 {code}；檢查策略後執行並保存，再返回個股研究明確選取來源。")
+        from ui_qt.main_window_research_routing import prepare_stock_research_analysis
+
+        prepare_stock_research_analysis(self, code)
 
     def _open_price_stock_research(self, stock: object, selection: object) -> None:
         """同源價格選股下鑽，不使用一般價庫或覆寫研究來源身份。"""
-        if getattr(self, "_shutdown_close_requested", False):
-            return
-        workspace = getattr(self, "stock_research_workspace", None)
-        if workspace is None:
-            return
-        try:
-            workspace.show_price_research(stock, selection)
-        except (TypeError, ValueError) as exc:
-            self.statusBar().showMessage(f"原價格研究來源不一致，未切換個股：{exc}")
-            return
-        self._historical_research_return = None
-        self._select_main_workspace("stock_research")
-        pending = getattr(self, "_timeline_pending_price_entry", None)
-        self._timeline_pending_price_entry = None
-        self._timeline_detail_entry = None
-        if pending is not None:
-            from app_module.daily_market_technical_universe_price_bookmark_v1 import DailyMarketTechnicalUniversePriceBookmarkV1
-            bookmark = DailyMarketTechnicalUniversePriceBookmarkV1.from_json(pending.reference.source.bookmark_json)
-            if bookmark.selected.to_dict() == selection.to_dict():
-                self._timeline_detail_entry = pending
-                self.product_shell.set_detail_origin("journal")
+
+        from ui_qt.main_window_research_routing import open_price_stock_research
+
+        open_price_stock_research(self, stock, selection)
 
     def _open_library_strategy(self, strategy_id: str, version: str) -> None:
         """策略庫只準備精確設定，運算仍需使用者在回測頁啟動。"""
@@ -2357,134 +2253,42 @@ class MainWindow(QMainWindow):
 
     def _open_theme_research_stock(self, stock_code: str) -> None:
         """題材下鑽沿既有研究context；保持原頁，不混合兩份行情。"""
-        view = getattr(self, "industry_theme_map_view", None)
-        snapshot = getattr(view, "snapshot", None)
-        if snapshot is None or view.is_busy() or getattr(self, "_shutdown_close_requested", False):
-            return
-        mapped = [row for row in snapshot.mapping if row.stock_id == stock_code]
-        if not mapped:
-            return
-        navigation = view.capture_selected_member_navigation(expected_stock_code=stock_code)
-        if navigation is None or navigation.snapshot_ref is not snapshot:
-            self.statusBar().showMessage("請先明選目前題材的成員；未沿用其他題材或版本。")
-            return
-        context = ResearchStockContextDTO(
-            stock_code=stock_code, stock_name=dict(navigation.member_names).get(stock_code, ""),
-            data_date=snapshot.report.data_date.isoformat(),
-            source_snapshot_id=snapshot.identity_sha256, source_snapshot_hash=snapshot.identity_sha256,
-            source_id="local.theme_research_snapshot", source_version=snapshot.identity_sha256,
-            mapping_version=snapshot.report.mapping_snapshot_date,
-            source_kind="industry_theme_snapshot", source_workspace="market_explore",
-            source_label="產業與題材／自選本機研究版本",
-            ml_scope_mode="current_stock_research",
-        )
-        self._industry_theme_navigation = navigation
-        self._industry_theme_origin = context
-        save_scroll = getattr(view, "save_selected_member_scroll_position", None)
-        if callable(save_scroll):
-            save_scroll()
-        self._open_stock_research_context(context)
-        self.statusBar().showMessage("已開個股研究；題材版本與一般行情各標日期，不合併資料。")
+
+        from ui_qt.main_window_research_routing import open_theme_research_stock
+
+        open_theme_research_stock(self, stock_code)
 
     def _open_report_source_broker(self, context: object) -> None:
         """依個股研究報告目前來源脈絡開啟對應分點研究，並保留精確返回上下文。"""
-        from datetime import date
 
-        workspace = getattr(self, "stock_research_workspace", None)
-        if (
-            not isinstance(context, ResearchStockContextDTO)
-            or workspace is None
-            or self.workspace_stack.currentWidget() is not workspace
-            or workspace.content_stack.currentWidget() is not workspace.general_report_page
-            or workspace.report_tabs.currentWidget() is not workspace.report_view
-            or workspace.report_view.context != context
-        ):
-            self.statusBar().showMessage("個股研究來源已改變，未開啟分點。", 6000)
-            return
-        if context.source_kind == "industry_theme_snapshot":
-            self._open_theme_stock_broker(context)
-            return
-        allowed_kinds = {
-            "explicit_latest_stock_research",
-            "portfolio",
-            "manual",
-            "paper_portfolio_snapshot",
-            "watchlist",
-            "watchlist_current_stock_research",
-            "watchlist_latest_request",
-            "daily_market_research_snapshot",
-        }
-        eligible = context.source_kind in allowed_kinds or (
-            context.source_kind == "recommendation_result"
-            and context.source_workspace == "portfolio"
-        )
-        if not eligible:
-            self.statusBar().showMessage("此研究來源未授權直接切換至分點研究。", 6000)
-            return
-        raw_date = str(context.data_date or "").strip()
-        if not raw_date and context.result_id:
-            self.statusBar().showMessage("已鎖定歷史版本未提供有效資料日，不以最新分點替代。", 6000)
-            return
-        if raw_date:
-            try:
-                if date.fromisoformat(raw_date).isoformat() != raw_date:
-                    raise ValueError("invalid date")
-            except ValueError:
-                self.statusBar().showMessage("研究來源資料日格式無效，未開啟分點。", 6000)
-                return
-        self.open_branch_research(context.stock_code, raw_date or None)
+        from ui_qt.main_window_research_routing import open_report_source_broker
+
+        open_report_source_broker(self, context)
 
     def _open_theme_stock_broker(self, context: object) -> None:
         """保留題材快照身分及資料日，避免用現況分點代替歷史來源。"""
-        workspace = self.stock_research_workspace
-        if (not isinstance(context, ResearchStockContextDTO)
-                or self.workspace_stack.currentWidget() is not workspace
-                or workspace.content_stack.currentWidget() is not workspace.general_report_page
-                or workspace.report_tabs.currentWidget() is not workspace.report_view
-                or workspace.report_view.context != context):
-            self.statusBar().showMessage("個股研究來源已改變，未開啟分點。", 6000)
-            return
-        state = self._current_theme_member_navigation(context)
-        if (state is None or context.stock_code not in state[0].member_stock_codes
-                or context.data_date != state[0].source_data_date):
-            self.statusBar().showMessage("原題材版本、日期或選取無法核驗，未改用最新資料。", 6000)
-            return
-        self.open_branch_research(context.stock_code, context.data_date)
+
+        from ui_qt.main_window_research_routing import open_theme_stock_broker
+
+        open_theme_stock_broker(self, context)
 
     def _current_theme_member_navigation(
         self, context: ResearchStockContextDTO,
     ) -> tuple[ThemeMemberNavigation, ThemeMemberNavigation] | None:
         """只接受原題材版本、篩選與原選列仍未變的成員集合。"""
-        view = getattr(self, "industry_theme_map_view", None)
-        navigation = getattr(self, "_industry_theme_navigation", None)
-        if (getattr(self, "_shutdown_close_requested", False)
-                or context != getattr(self, "_industry_theme_origin", None)
-                or not isinstance(navigation, ThemeMemberNavigation)
-                or view is None or view.is_busy()):
-            return None
-        current = view.capture_selected_member_navigation()
-        if current is None or not navigation.matches(current):
-            return None
-        return navigation, current
+
+        from ui_qt.main_window_research_routing import current_theme_member_navigation
+
+        return current_theme_member_navigation(self, context)
 
     def _resolve_theme_member_stock(
         self, context: ResearchStockContextDTO, stock_code: str,
     ) -> ResearchStockContextDTO | None:
         """同題材換股只替換代碼／名稱，來源頁保留最初選列。"""
-        workspace = getattr(self, "stock_research_workspace", None)
-        if (workspace is None or workspace.report_view.context != context
-                or self.workspace_stack.currentWidget() is not self.workspace_widgets["stock_research"]
-                or workspace.content_stack.currentWidget() is not workspace.general_report_page):
-            return None
-        state = self._current_theme_member_navigation(context)
-        if state is None:
-            return None
-        navigation, current = state
-        resolved = navigation.resolve_context(context, stock_code, current)
-        if resolved is None:
-            return None
-        self._industry_theme_origin = resolved
-        return resolved
+
+        from ui_qt.main_window_research_routing import resolve_theme_member_stock
+
+        return resolve_theme_member_stock(self, context, stock_code)
 
     def _refresh_stock_lookup_watchlist(self, *, force: bool = True) -> None:
         landing = getattr(self, "stock_lookup_landing", None)
@@ -2675,301 +2479,51 @@ class MainWindow(QMainWindow):
             sync_qs()
 
     def _open_stock_research_context(self, value: object) -> None:
-        self._historical_research_return = None
-        self._timeline_pending_price_entry = None
-        self._timeline_detail_entry = None
         """接收保存結果／觀察清單的下鑽 context 並開啟單股研究頁。"""
 
-        context = self._coerce_stock_research_context(value)
-        if context is None or not context.stock_code:
-            return
-        self._daily_market_cohort_origin = (
-            context
-            if context.source_kind == "daily_market_research_snapshot"
-            and context.source_workspace == "market_explore"
-            else None
-        )
-        if context.source_kind == "paper_portfolio_snapshot" and context.source_workspace == "portfolio":
-            portfolio_view = getattr(self, "portfolio_view", None)
-            capture_state = getattr(portfolio_view, "capture_origin_state", None)
-            self._paper_stock_research_origin = (
-                context,
-                capture_state() if callable(capture_state) else None,
-            )
-        else:
-            self._paper_stock_research_origin = None
-        store = getattr(self, "research_session_store", None)
-        if store is not None:
-            setter = getattr(store, "set_stock_context", None)
-            if callable(setter):
-                setter(context, source="stock_drilldown")
-            else:
-                # 與測試替身／舊 host 相容；正式 store 會走 set_stock_context。
-                from app_module.research_session import StockResearchContextChanged
+        from ui_qt.main_window_research_routing import open_stock_research_context
 
-                dispatch = getattr(store, "dispatch", None)
-                if callable(dispatch):
-                    dispatch(
-                        StockResearchContextChanged(
-                            context=context,
-                            stock_code=context.stock_code,
-                            stock_name=context.stock_name,
-                            decision_date=context.decision_date,
-                            data_date=context.data_date,
-                            result_id=context.result_id,
-                            identity_status=context.identity_status,
-                            source_snapshot_id=context.source_snapshot_id,
-                            source_snapshot_hash=context.source_snapshot_hash,
-                            profile_id=context.profile_id,
-                            profile_version=context.profile_version,
-                            source_id=context.source_id,
-                            source_version=context.source_version,
-                            mapping_source_id=context.mapping_source_id,
-                            mapping_version=context.mapping_version,
-                            mapping_observed_date=context.mapping_observed_date,
-                            source_kind=context.source_kind,
-                            source_label=context.source_label,
-                            source_workspace=context.source_workspace,
-                            ml_scope_mode=context.ml_scope_mode,
-                            rank_context=context.rank_context,
-                            source="stock_drilldown",
-                        )
-                    )
-        report_service = getattr(self, "stock_research_report_service", None)
-        if report_service is None:
-            # 與舊 host／最小測試替身相容；正式 MainWindow 會走共用報告入口。
-            legacy_route = getattr(self, "show_smart_money_flow_for_stock", None)
-            if callable(legacy_route):
-                legacy_route(context.stock_code)
-            return
-
-        workspace = getattr(self, "stock_research_workspace", None)
-        if workspace is None:
-            return
-        workspace.set_context(
-            context,
-            stock_codes=self._stock_codes_for_research_context(context),
-        )
-        self._select_main_workspace("stock_research")
+        open_stock_research_context(self, value)
 
     def _mount_technical_official_research(self, recommendation) -> None:
         """官方對照使用獨立來源分頁，未指定來源不自動讀取或建立。"""
-        from ui_qt.views.daily_market_technical_official_disposition_view import (
-            DailyMarketTechnicalOfficialDispositionView,
-        )
-        view = DailyMarketTechnicalOfficialDispositionView(
-            getattr(self.config, "technical_official_disposition_read_root", None),
-            parent=recommendation,
-        )
-        self.technical_official_research_view = view
-        recommendation.result_source_tabs.addTab(view, "官方市場／處置研究")
-        view.bookmark_button.setText("收藏原研究")
-        view.bookmarkPrepared.connect(self._save_technical_official_bookmark)
-        view.comparisonReady.connect(self._show_technical_official_comparison)
-        from ui_qt.views.daily_market_technical_official_disposition_ma_view import (
-            DailyMarketTechnicalOfficialDispositionMaView,
-        )
-        ma_view = DailyMarketTechnicalOfficialDispositionMaView(
-            getattr(self.config, "technical_official_disposition_read_root", None),
-            parent=recommendation,
-        )
-        self.technical_official_ma_research_view = ma_view
-        recommendation.result_source_tabs.addTab(ma_view, "四均線／官方對照研究")
-        ma_view.bookmarkPrepared.connect(self._save_technical_official_bookmark)
-        from ui_qt.views.daily_market_technical_official_disposition_revenue_view import (
-            DailyMarketTechnicalOfficialDispositionRevenueView,
-            DailyRevenueSourceConfigV2,
-        )
-        from data_module.recommendation_current_fundamental_provider import RecommendationCurrentFundamentalProvider
-        from data_module.official_trading_calendar import OfficialTradingCalendar
-        calendar_db = Path(self.config.db_file)
-        calendar_cache_path = self.config.official_calendar_cache_path
 
-        def owner_calendar_factory() -> OfficialTradingCalendar:
-            return OfficialTradingCalendar(db_path=calendar_db, calendar_cache_path=calendar_cache_path)
+        from ui_qt.main_window_research_routing import mount_technical_official_research
 
-        provider = getattr(getattr(getattr(self, "recommendation_service", None), "recommendation_input_preparer", None), "current_fundamental_provider", None)
-        daily_reader = getattr(self, "daily_monthly_revenue_research_reader", None)
-        daily_factory = getattr(self, "daily_monthly_revenue_research_reader_factory", None)
-        daily_config = None
-        if type(provider) is RecommendationCurrentFundamentalProvider and (daily_reader is not None or daily_factory is not None):
-            from app_module.daily_market_technical_official_disposition_revenue_archived_storage_v3 import read_archived_revenue_binding_source_roots_v3
-            frozen_binding_environment = dict(self.application_settings.environment)
-            def source_roots_for_archived_research() -> tuple[Path, ...]:
-                for path_key, hash_key in (
-                    ("MONTHLY_REVENUE_COHORT_BINDING_PATH", "MONTHLY_REVENUE_COHORT_BINDING_SHA256"),
-                    ("MONTHLY_REVENUE_SERIES_BINDING_PATH", "MONTHLY_REVENUE_SERIES_BINDING_SHA256"),
-                ):
-                    if path_key in frozen_binding_environment or hash_key in frozen_binding_environment:
-                        if path_key not in frozen_binding_environment or hash_key not in frozen_binding_environment:
-                            raise ValueError("月營收來源目錄需要完整固定 binding 與外部 SHA")
-                        return read_archived_revenue_binding_source_roots_v3(
-                            Path(frozen_binding_environment[path_key]),
-                            expected_binding_sha256=frozen_binding_environment[hash_key],
-                        )
-                raise ValueError("月營收來源目錄沒有明示固定 binding")
-            daily_config = DailyRevenueSourceConfigV2(
-                provider=provider, protected_roots=(Path(self.config.data_root), Path(self.config.output_root)), reader=daily_reader,
-                reader_factory=daily_factory, exact_reader_factory=getattr(self, "daily_monthly_revenue_research_exact_reader_factory", None),
-                use_archived_sources=True, source_roots_provider=source_roots_for_archived_research,
-                formal_monthly_quality_database=Path(self.config.db_file),
-                owner_calendar_factory=owner_calendar_factory,
-            )
-        revenue_view = DailyMarketTechnicalOfficialDispositionRevenueView(
-            getattr(self.config, "technical_official_disposition_read_root", None),
-            parent=recommendation, daily_source_config_v2=daily_config,
-            formal_monthly_quality_database=Path(self.config.db_file),
-            owner_calendar_factory=owner_calendar_factory,
-        )
-        self.technical_official_revenue_research_view = revenue_view
-        recommendation.result_source_tabs.addTab(revenue_view, "均線／月營收／官方對照研究")
-        revenue_view.bookmarkPrepared.connect(self._save_technical_official_bookmark)
-        revenue_view.stockResearchRequested.connect(self._open_revenue_stock_research)
-        from ui_qt.views.daily_market_technical_official_disposition_composite_view import (
-            DailyMarketTechnicalOfficialDispositionCompositeView,
-        )
-        composite_view = DailyMarketTechnicalOfficialDispositionCompositeView(
-            getattr(self.config, "technical_official_disposition_read_root", None),
-            parent=recommendation,
-        )
-        self.technical_official_composite_research_view = composite_view
-        recommendation.result_source_tabs.addTab(composite_view, "官方市場與技術條件研究")
-        composite_view.bookmarkPrepared.connect(self._save_composite_research_bookmark)
-        from ui_qt.views.daily_market_technical_official_disposition_composite_view_v2 import (
-            DailyMarketTechnicalOfficialDispositionCompositeViewV2,
-        )
-        composite_price_view = DailyMarketTechnicalOfficialDispositionCompositeViewV2(
-            getattr(self.config, "technical_official_disposition_read_root", None),
-            parent=recommendation,
-        )
-        self.technical_official_composite_price_research_view = composite_price_view
-        recommendation.result_source_tabs.addTab(composite_price_view, "官方條件與價格研究")
-        composite_price_view.bookmarkPrepared.connect(self._save_composite_research_bookmark)
-        composite_price_view.stockResearchRequested.connect(self._open_composite_price_stock_research)
+        mount_technical_official_research(self, recommendation)
 
     def _open_composite_price_stock_research(self, value: object) -> None:
         """由同一已核選股列開一般個股研究；行情與來源事實保持分離。"""
-        from app_module.daily_market_technical_official_disposition_composite_bookmark_v2 import (
-            DailyMarketTechnicalOfficialDispositionCompositeSelectionV2,
-        )
 
-        view = getattr(self, "technical_official_composite_price_research_view", None)
-        if (getattr(self, "_shutdown_close_requested", False)
-                or type(value) is not DailyMarketTechnicalOfficialDispositionCompositeSelectionV2
-                or view is None or view.create_stock_research_origin() != value):
-            return
-        version = view.screener_workflow_snapshot().result_version
-        date_label = (version.decision_date if version is not None else None) or "未知"
-        context = ResearchStockContextDTO(
-            stock_code=value.stock_code,
-            result_id=value.selection_identity_sha256,
-            source_snapshot_id=value.query_identity_sha256,
-            source_snapshot_hash=value.selection_identity_sha256,
-            source_id="official_price.saved_selection",
-            source_kind="official_price_saved_selection",
-            source_label=f"股價條件選股決策日 {date_label}；個股行情另讀，來源可得時間未知",
-            source_workspace="recommendation",
-            ml_scope_mode="current_stock_research",
-        )
-        self._official_price_research_origin = (context, value)
-        self._open_stock_research_context(context)
+        from ui_qt.main_window_research_routing import open_composite_price_stock_research
+
+        open_composite_price_stock_research(self, value)
 
     def _return_to_composite_price_stock_research(self, context: ResearchStockContextDTO) -> bool:
-        origin = getattr(self, "_official_price_research_origin", None)
-        view = getattr(self, "technical_official_composite_price_research_view", None)
-        if (origin is None or origin[0] != context or view is None
-                or not view.restore_stock_research_origin(origin[1])):
-            self.statusBar().showMessage("原股價條件來源、查詢或選取已改變；未以同股其他結果替代。")
-            return False
-        self._select_main_workspace("recommendation")
-        tabs = self.recommendation_view.result_source_tabs
-        with QSignalBlocker(tabs):
-            tabs.setCurrentWidget(view)
-        return True
+        from ui_qt.main_window_research_routing import return_to_composite_price_stock_research
+
+        return return_to_composite_price_stock_research(self, context)
 
     def _open_revenue_stock_research(self, value: object) -> None:
         """由明選的月營收原結果開一般個股報告；不搬入財務值或行情。"""
-        from ui_qt.views.revenue_stock_research_origin import RevenueStockResearchOrigin
 
-        view = getattr(self, "technical_official_revenue_research_view", None)
-        if (getattr(self, "_shutdown_close_requested", False)
-                or type(value) is not RevenueStockResearchOrigin or view is None
-                or view.create_stock_research_origin() != value):
-            return
-        decision_date = view.stock_research_origin_decision_date(value) or "未知"
-        context = ResearchStockContextDTO(
-            stock_code=value.stock_code,
-            result_id=value.origin_sha256,
-            source_snapshot_id=value.query_identity_sha256,
-            source_snapshot_hash=value.origin_sha256,
-            source_id="official_monthly_revenue.saved_selection",
-            source_kind="official_revenue_saved_selection",
-            source_label=f"月營收選股決策日 {decision_date}；個股行情另讀，來源可得時間未知",
-            source_workspace="recommendation",
-            ml_scope_mode="current_stock_research",
-        )
-        self._official_revenue_research_origin = (context, value)
-        self._open_stock_research_context(context)
+        from ui_qt.main_window_research_routing import open_revenue_stock_research
+
+        open_revenue_stock_research(self, value)
 
     def _return_to_revenue_stock_research(self, context: ResearchStockContextDTO) -> bool:
         """只返回仍保持同一已核查詢、頁面及列的營收檢視。"""
-        origin = getattr(self, "_official_revenue_research_origin", None)
-        view = getattr(self, "technical_official_revenue_research_view", None)
-        if (origin is None or origin[0] != context or view is None
-                or not view.restore_stock_research_origin(origin[1])):
-            self.statusBar().showMessage("原月營收來源、查詢或選取已改變；未以同股其他結果替代。")
-            return False
-        self._select_main_workspace("recommendation")
-        tabs = self.recommendation_view.result_source_tabs
-        with QSignalBlocker(tabs):
-            tabs.setCurrentWidget(view)
-        return True
+
+        from ui_qt.main_window_research_routing import return_to_revenue_stock_research
+
+        return return_to_revenue_stock_research(self, context)
 
     def _show_technical_official_comparison(self, value: object) -> None:
         """並列同來源已核事實，保留原結果頁與各股獨立捲動。"""
-        from PySide6.QtWidgets import QDialog, QGroupBox, QScrollArea, QTextEdit
-        from ui_qt.views.daily_market_technical_official_disposition_view import (
-            DailyMarketTechnicalOfficialDispositionComparisonV1,
-            format_technical_official_research_row_v1,
-        )
-        if type(value) is not DailyMarketTechnicalOfficialDispositionComparisonV1:
-            return
-        view = getattr(self, "technical_official_research_view", None)
-        result = getattr(view, "current_result", None)
-        if result is None or result.query.query_identity_sha256 != value.query_identity_sha256:
-            return
-        if getattr(self, "_shutdown_close_requested", False):
-            return
-        previous = getattr(self, "_technical_official_comparison_dialog", None)
-        if previous is not None:
-            previous.close()
-        dialog = QDialog(self)
-        dialog.setWindowTitle("原研究股票比較")
-        layout = QVBoxLayout(dialog)
-        hint = QLabel("比較沿用同一份已核來源與條件；未知資料保持未知，不產生推薦或買賣指令。")
-        hint.setWordWrap(True)
-        layout.addWidget(hint)
-        scroll = QScrollArea()
-        scroll.setWidgetResizable(True)
-        columns = QWidget()
-        column_layout = QHBoxLayout(columns)
-        for selection in value.items:
-            group = QGroupBox(selection.stock_code)
-            group.setMinimumWidth(220)
-            content = QVBoxLayout(group)
-            facts = QTextEdit()
-            facts.setReadOnly(True)
-            facts.setPlainText(format_technical_official_research_row_v1(selection.row))
-            content.addWidget(facts)
-            column_layout.addWidget(group)
-        scroll.setWidget(columns)
-        layout.addWidget(scroll, 1)
-        close = QPushButton("關閉比較，返回原研究")
-        close.clicked.connect(dialog.close)
-        layout.addWidget(close)
-        dialog.resize(1100, 700)
-        self._technical_official_comparison_dialog = dialog
-        dialog.show()
+
+        from ui_qt.main_window_research_routing import show_technical_official_comparison
+
+        show_technical_official_comparison(self, value)
 
     def _save_technical_official_bookmark(self, value: object) -> None:
         """保存原查詢收藏；成功後刷新觀察清單，不產生最新研究。"""
@@ -3041,35 +2595,9 @@ class MainWindow(QMainWindow):
     def _connect_daily_market_cohort_view(self, recommendation, market_tabs) -> None:
         """盤勢讀名單的同一 verified snapshot，不另啟日期不同的計算。"""
 
-        daily = recommendation.daily_market_research_view
+        from ui_qt.main_window_research_routing import connect_daily_market_cohort_view
 
-        def open_list() -> None:
-            daily.research_sections.setCurrentWidget(daily.snapshot_page)
-            self._select_main_workspace("recommendation")
-            recommendation.result_source_tabs.setCurrentWidget(daily)
-            workspace = getattr(self, "unified_screener_workspace", None)
-            if workspace is not None:
-                workspace.select_widget(daily.snapshot_page)
-
-        # 原大盤／強弱頁保留自己的全市場來源；研究模式只接同一個
-        # verified source view，不在切頁時呼叫 producer 或另建母體。
-        shared_consumers = []
-        for index in range(market_tabs.count()):
-            consumer = market_tabs.widget(index)
-            bind_source = getattr(consumer, "set_shared_research_source", None)
-            if callable(bind_source):
-                bind_source(daily)
-                shared_consumers.append(consumer)
-        self.shared_market_consumers = tuple(shared_consumers)
-
-        cohort_view = DailyMarketCohortView(daily, open_list, parent=self)
-        cohort_view.stockResearchRequested.connect(self._open_stock_research_context)
-        self.daily_market_cohort_view = cohort_view
-        market_tabs.addTab(cohort_view, COHORT_PAGE_LABEL)
-        market_tabs.currentChanged.connect(
-            lambda index: cohort_view.on_first_open()
-            if market_tabs.widget(index) is cohort_view else None
-        )
+        connect_daily_market_cohort_view(self, recommendation, market_tabs)
 
     def _connect_research_bookmark_routes(self, recommendation, watchlist) -> None:
         """收藏通知只刷新觀察清單；最新研究必須由使用者另行要求。"""
@@ -3466,57 +2994,9 @@ class MainWindow(QMainWindow):
     ) -> tuple[str, ...]:
         """只從來源頁現有 model 取代碼，供研究頁上一檔／下一檔。"""
 
-        if context.source_kind == "industry_theme_snapshot":
-            state = self._current_theme_member_navigation(context)
-            return state[0].member_stock_codes if state is not None else ()
+        from ui_qt.main_window_research_routing import stock_codes_for_research_context
 
-        if (
-            context.source_workspace == "recommendation"
-            and context.source_kind == "original_stock_ranking"
-            and context.rank_context is not None
-        ):
-            return context.rank_context.eligible_stock_codes
-        if (
-            context.source_workspace == "recommendation"
-            and context.source_kind == "daily_market_research_snapshot"
-        ):
-            view = getattr(self, "recommendation_view", None)
-            getter = getattr(view, "research_snapshot_stock_codes", None)
-            return tuple(getter()) if callable(getter) else ()
-        if (
-            context.source_workspace == "watchlist"
-            and context.source_kind
-            in {
-                "daily_market_research_snapshot",
-                "original_stock_ranking_bookmark",
-            }
-        ):
-            view = getattr(self, "watchlist_view", None)
-            getter = getattr(view, "research_bookmark_stock_codes", None)
-            return tuple(getter(context)) if callable(getter) else ()
-        if context.source_workspace == "watchlist":
-            view = getattr(self, "watchlist_view", None)
-            model = getattr(view, "stocks_model", None)
-        elif context.source_workspace == "portfolio":
-            view = getattr(self, "portfolio_view", None)
-            model = getattr(view, "positions_model", None)
-        else:
-            model = None
-        getter = getattr(model, "getDataFrame", None)
-        if not callable(getter):
-            return ()
-        try:
-            frame = getter()
-            values = frame.get("證券代號", ())
-            return tuple(
-                dict.fromkeys(
-                    str(value).strip()
-                    for value in values
-                    if str(value).strip() and str(value).strip() != "-"
-                )
-            )
-        except Exception:
-            return ()
+        return stock_codes_for_research_context(self, context)
 
     def _return_from_stock_research_report(self) -> None:
         if MainWindow._return_from_latest_historical_research(self):

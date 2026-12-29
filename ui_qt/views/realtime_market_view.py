@@ -713,6 +713,7 @@ class RealtimeMarketView(QWidget):
         self._worker_reload_requested = False
         self._group_worker: TaskWorker | None = None
         self._group_reload_requested = False
+        self._group_read_failed = False
         self._shutting_down = False
         self._stock_panel: RealtimeQuotePanel | None = None
         self._chart: Any = None
@@ -1166,6 +1167,7 @@ class RealtimeMarketView(QWidget):
         if not callable(lister):
             self._apply_groups([])
             return
+        self._group_read_failed = False
         self._groups_readable = False
         self._sync_group_buttons()
         self._sync_open_button()
@@ -1198,6 +1200,7 @@ class RealtimeMarketView(QWidget):
         def report_error(_message: str) -> None:
             if self._shutting_down or self._group_reload_requested:
                 return
+            self._group_read_failed = True
             self._groups_readable = False
             self._sync_group_buttons()
             self._sync_open_button()
@@ -1220,6 +1223,7 @@ class RealtimeMarketView(QWidget):
         worker.start()
 
     def _apply_groups(self, groups: list[tuple[str, str, int]]) -> None:
+        self._group_read_failed = False
         if not groups:
             groups = [("default", "預設觀察清單", len(self._entries))]
         if not any(group[0] == "default" for group in groups):
@@ -1613,7 +1617,14 @@ class RealtimeMarketView(QWidget):
             self.table.setRowCount(0)
         self._sync_group_buttons()
         self._sync_open_button()
-        self.source_note.setText("讀取清單…" if index else "自選組別與即時行情")
+        if index:
+            self.source_note.setText("讀取清單…")
+        elif self._group_read_failed:
+            self.source_note.setText("無法讀取自選組別；請按重新讀取自選。")
+        elif self._group_worker is not None and not self._groups_readable:
+            self.source_note.setText("正在讀取自選組別…")
+        else:
+            self.source_note.setText("自選組別與即時行情")
         self.watch_summary.setText("正在讀取清單…")
         if self._mode == "watchlist":
             self._apply_symbols()

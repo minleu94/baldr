@@ -63,3 +63,36 @@ def test_changed_module_snapshot_falls_back_to_original_scan(monkeypatch):
     payload = direct._direct_computation_dependency_payload()
     assert payload['files'] == [{'path': path}]
     assert seen == [{}, None]
+
+
+def test_real_module_change_during_source_capture_rechecks_loaded_code(tmp_path, monkeypatch):
+    import pytest
+
+    source = tmp_path / 'dependency.py'
+    source.write_text('def compute():\n    return 1\n', encoding='utf-8')
+    original = types.ModuleType('direct_capture_original')
+    original.__file__ = str(source)
+    exec(compile(source.read_text(encoding='utf-8'), str(source), 'exec'), original.__dict__)
+    monkeypatch.setitem(sys.modules, original.__name__, original)
+
+    replacement = types.ModuleType('direct_capture_replacement')
+    replacement.__file__ = str(source)
+    exec(compile('def compute():\n    return 2\n', str(source), 'exec'), replacement.__dict__)
+
+    monkeypatch.setattr(direct, '__file__', str(tmp_path / 'data_module' / 'direct.py'))
+    monkeypatch.setattr(direct, '_DIRECT_COMPUTATION_DEPENDENCY_RELATIVE_PATHS', ('dependency.py',))
+    real_identity = direct._direct_dependency_file_identity
+    calls = []
+
+    def change_loaded_module_after_first_read(relative, resolved, *, module_lookup=None):
+        calls.append(module_lookup is None)
+        result = real_identity(relative, resolved, module_lookup=module_lookup)
+        if len(calls) == 1:
+            monkeypatch.setattr(original, '__file__', str(tmp_path / 'no-longer-loaded.py'))
+            monkeypatch.setitem(sys.modules, replacement.__name__, replacement)
+        return result
+
+    monkeypatch.setattr(direct, '_direct_dependency_file_identity', change_loaded_module_after_first_read)
+    with pytest.raises(RuntimeError, match='code_match=False'):
+        direct._direct_computation_dependency_payload()
+    assert calls == [False, True]

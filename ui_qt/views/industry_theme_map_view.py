@@ -68,6 +68,7 @@ from ui_qt.widgets.industry_rotation_chart import IndustryRotationChartWidget
 from ui_qt.widgets.page_header import PageHeader
 from ui_qt.widgets.table_delegates import NumericTableDelegate
 from ui_qt.views.industry_theme.heatmap_order import heatmap_metric_value, order_heatmap_rows
+from ui_qt.views.industry_theme.heatmap_tile import build_heatmap_tile
 from ui_qt.views.industry_theme import catalog_panel as _theme_catalog
 from ui_qt.views.industry_theme import cards_and_metrics as _theme_cards
 from ui_qt.views.industry_theme import exploration_visuals as _theme_vis
@@ -3972,47 +3973,9 @@ class IndustryThemeMapView(QWidget):
                 primary_str = ret_str
                 secondary_line = f"{row.chain_name}  ·  {turn_str}  ·  {cov.members} 檔"
 
-            tile_text = f"{row.theme_name}　{primary_str}\n{secondary_line}"
-            btn = QPushButton(self.visual_heatmap_host)
-            btn.setAccessibleName(tile_text)
-            tile = QGridLayout(btn)
-            tile.setContentsMargins(10, 6, 10, 6)
-            tile.setSpacing(2)
-            tile.setColumnStretch(0, 1)
-            for line, col, value, size, color in (
-                (0, 0, row.theme_name, 14, MIDNIGHT_ANALYST.text_primary),
-                (0, 1, primary_str, 14, MIDNIGHT_ANALYST.text_primary),
-                (1, 0, secondary_line, 11, MIDNIGHT_ANALYST.text_secondary),
-            ):
-                label = QLabel(value, btn)
-                label.setTextFormat(Qt.TextFormat.PlainText)
-                label.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
-                label.setStyleSheet(
-                    f"background: transparent; border: none; color: {color}; "
-                    f"font-size: {size}px; font-weight: {500 if line else 700};"
-                )
-                if col == 0:
-                    label.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
-                    label.setWordWrap(True)
-                tile.addWidget(label, line, col, 1, 2 if line else 1)
-            btn.setObjectName("industryThemeVisualHeatmapTile")
-            btn.setMinimumWidth(0)
-            btn.setMinimumHeight(88)
-            btn.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Minimum)
-            btn.setProperty("themeChainName", row.chain_name)
-            btn.setProperty("themeName", row.theme_name)
-            btn.setProperty("tileBgColor", bg)
-            btn.setProperty("tileBorderColor", border_col)
-            btn.setToolTip(
-                f"{row.chain_name}／{row.theme_name}\n"
-                f"平均日漲幅：{ret_str}（覆蓋 {cov.returns}/{cov.members}）\n"
-                f"成交金額：{turn_str}（覆蓋 {cov.turnover}/{cov.members}）\n"
-                f"法人淨流：{inst_str}（覆蓋 {cov.institutional_shares}/{cov.members}）"
-            )
-            btn.clicked.connect(
-                lambda _checked=False, cname=row.chain_name, tn=row.theme_name: (
-                    self._select_heatmap_theme(cname, tn)
-                )
+            btn = build_heatmap_tile(
+                self.visual_heatmap_host, row, primary_str, secondary_line,
+                ret_str, turn_str, inst_str, bg, border_col, self._select_heatmap_theme,
             )
             self._visual_heatmap_buttons.append(btn)
         self._sync_visual_heatmap_selection()

@@ -14,6 +14,7 @@ from uuid import uuid4
 
 import pytest
 
+from app_module.personal_data_paths import to_internal_io_path
 from app_module.daily_market_technical_official_disposition_query_reader_v1 import (
     DailyMarketTechnicalOfficialDispositionPageRequestV1,
     DailyMarketTechnicalOfficialDispositionQueryPageV1,
@@ -315,7 +316,13 @@ def test_bundle_manifest_candidate_drift_never_issues_preloaded_session(
         receipt_sha256=metadata.technical_receipt_sha256,
     )
     drift_root = fixture.qa_root / f"bundle-manifest-drift-{uuid4().hex}"
-    shutil.copytree(fixture.bundle_root, drift_root)
+    shutil.copytree(
+        to_internal_io_path(fixture.bundle_root),
+        to_internal_io_path(drift_root),
+        copy_function=lambda source, target: shutil.copy2(
+            to_internal_io_path(source), to_internal_io_path(target)
+        ),
+    )
     manifest_path = drift_root / fixture.reference.manifest_relative_path
     original = manifest_path.read_bytes()
     manifest_path.write_bytes(original + b" ")

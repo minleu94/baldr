@@ -263,7 +263,9 @@ class MainWindow(QMainWindow):
     _DecisionDeskMarketRegimeProvider = DecisionDeskMarketRegimeProvider
 
     def _create_decision_desk_builder(self) -> DecisionDeskSnapshotBuilder:
-        composition = build_decision_desk_composition(
+        from ui_qt.main_window_decision_adapters import create_decision_desk_builder
+
+        builder, loader = create_decision_desk_builder(
             config=self.config,
             regime_service=self.regime_service,
             portfolio_service=self.portfolio_service,
@@ -272,45 +274,19 @@ class MainWindow(QMainWindow):
             smart_money_service=getattr(self, "smart_money_semantic_service", None),
             market_frame_loader=getattr(self, "decision_market_frame_loader", None),
             industry_strength_service=getattr(self, "industry_strength_service", None),
-            dependencies={
-                "DecisionMarketFrameLoader": DecisionMarketFrameLoader,
-                "MarketBreadthService": MarketBreadthService,
-                "SQLiteDailyPriceMarketBreadthProvider": SQLiteDailyPriceMarketBreadthProvider,
-                "SectorRotationService": SectorRotationService,
-                "SQLiteIndustryIndexSectorRotationProvider": SQLiteIndustryIndexSectorRotationProvider,
-                "IndustryStrengthService": IndustryStrengthService,
-                "PortfolioConditionMonitor": PortfolioConditionMonitor,
-                "PortfolioChipService": PortfolioChipService,
-                "PortfolioAlertService": PortfolioAlertService,
-                "WatchlistServiceWatchlistProvider": WatchlistServiceWatchlistProvider,
-                "SQLiteRankingProvider": SQLiteRankingProvider,
-                "WatchlistTriggerService": WatchlistTriggerService,
-                "SQLiteDailyPriceRelativeStrengthLiquidityProvider": SQLiteDailyPriceRelativeStrengthLiquidityProvider,
-                "RelativeStrengthLiquidityService": RelativeStrengthLiquidityService,
-                "DecisionDeskSnapshotBuilder": DecisionDeskSnapshotBuilder,
-                "MarketDataVisibilityService": MarketDataVisibilityService,
-            },
         )
-        self.decision_market_frame_loader = composition.market_frame_loader
-        if getattr(self.config, "output_root", None) is not None:
-            composition.builder.recommendation_provider = (
-                SavedRecommendationDeskProvider(self.config)
-            )
-        return composition.builder
+        self.decision_market_frame_loader = loader
+        return builder
 
     def _capture_latest_decision_desk_snapshot(self, target_date: Any):
         """依最新本機行情建立並保存今日共用決策快照（於背景執行緒呼叫）。"""
-        from app_module.decision_desk_snapshot_storage_dtos import (
-            build_stored_decision_desk_snapshot,
-        )
+        from ui_qt.main_window_decision_adapters import capture_latest_decision_desk_snapshot
 
-        snapshot = self.decision_desk_builder.build_snapshot(target_date)
-        stored = build_stored_decision_desk_snapshot(
-            snapshot,
-            decision_date=target_date.isoformat(),
+        return capture_latest_decision_desk_snapshot(
+            builder=self.decision_desk_builder,
+            config=self.config,
+            target_date=target_date,
         )
-        writer = DecisionDeskSnapshotRepository(self.config, read_only=False)
-        return writer.save_snapshot(stored)
 
     def _on_decision_desk_snapshot_captured(self) -> None:
         workbench_view = getattr(self, "workbench_view", None)
@@ -319,14 +295,9 @@ class MainWindow(QMainWindow):
 
     def _build_latest_theme_research_snapshot(self, catalog_root: Path):
         """依最新本機行情建立題材研究快照（於背景執行緒呼叫）。"""
-        from app_module.theme_research_snapshot_builder import build_theme_research_snapshot
+        from ui_qt.main_window_decision_adapters import build_latest_theme_research_snapshot
 
-        return build_theme_research_snapshot(
-            db_path=Path(self.config.db_file),
-            mapping_csv=Path(self.config.meta_data_dir) / "industry_theme_stock_map.csv",
-            catalog_root=catalog_root,
-            overwrite=True,
-        )
+        return build_latest_theme_research_snapshot(config=self.config, catalog_root=catalog_root)
 
     def _on_theme_snapshot_built(self) -> None:
         workbench_view = getattr(self, "workbench_view", None)
@@ -334,39 +305,23 @@ class MainWindow(QMainWindow):
             workbench_view.refresh_dashboard()
 
     def _bind_selected_journey_readers(self) -> None:
-        from app_module.stock_research_chart_marker_composition import (
-            ChartMarkerSource, SelectedPortfolioTradeReadAdapter, SelectedJournalReadAdapter,
+        from ui_qt.main_window_decision_adapters import bind_selected_journey_readers
+
+        bind_selected_journey_readers(
+            portfolio_service=self.portfolio_service,
+            journal_storage_selection=self.journal_storage_selection,
+            journal_service=self.journal_service,
+            journey_service=self.decision_outcome_journey_service,
         )
-        from app_module.stock_research_chart_marker_reader import StockChartMarkerRecordSource
-        store = self.portfolio_service.store
-        route = getattr(store, "route", None)
-        if route is not None:
-            self.decision_outcome_journey_service.portfolio_trade_reader = SelectedPortfolioTradeReadAdapter(
-                ChartMarkerSource(store.trades_file, StockChartMarkerRecordSource.ACTUAL_TRADES,
-                                  store._io_custody.guard), account_id=route.identity.key)
-        paths = self.journal_storage_selection.paths
-        if paths is not None:
-            legacy = self.journal_storage_selection.legacy_read_only
-            def guard(path: Path) -> Path:
-                paths.assert_selected(path, legacy_read_only=legacy)
-                return path
-            self.decision_outcome_journey_service.journal_reader = SelectedJournalReadAdapter(
-                ChartMarkerSource(self.journal_service.store.journal_file,
-                                  StockChartMarkerRecordSource.RECOMMENDATION_CONFIRMATIONS, guard),
-                journal_paths=paths, legacy_read_only=legacy)
 
     def _clear_stock_chart_markers(self, _context: object = None) -> None:
-        self._chart_marker_generation = getattr(self, "_chart_marker_generation", 0) + 1
-        worker = getattr(self, "_chart_marker_worker", None)
-        if worker is not None:
-            try:
-                if worker.isRunning():
-                    worker.cancel(wait=False)
-            except RuntimeError:
-                pass
-        workspace = getattr(self, "stock_research_workspace", None)
-        if workspace is not None:
-            workspace.report_view.set_chart_marker_reader(None, None)
+        from ui_qt.main_window_decision_adapters import clear_stock_chart_markers
+
+        self._chart_marker_generation = clear_stock_chart_markers(
+            current_generation=getattr(self, "_chart_marker_generation", 0),
+            worker=getattr(self, "_chart_marker_worker", None),
+            workspace=getattr(self, "stock_research_workspace", None),
+        )
 
     def _load_stock_chart_markers(self, report: object) -> None:
         from app_module.stock_research_chart_marker_composition import ChartMarkerSource, compose_saved_chart_markers

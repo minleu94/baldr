@@ -52,6 +52,10 @@
       "max_lines": 3768,
       "note": "待後續排程拆分"
     },
+    "ml_module/allocation_out_of_core_training_service.py": {
+      "max_lines": 4972,
+      "note": "本輪拆出 OOF 校準報告；成熟度、記憶體與合成管線驗證見任務收據。"
+    },
     "app_module/stock_research_report_service.py": {
       "max_lines": 4986,
       "note": "本輪拆出日期與新鮮度規則；PIT、來源與效能驗證見任務收據。"

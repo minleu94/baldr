@@ -54,6 +54,7 @@ from ui_qt.views.watchlist.review_distribution import build_review_distribution
 from ui_qt.views.watchlist.bookmark_controls import build_bookmark_controls
 from ui_qt.views.watchlist.add_stock_dialog import build_add_stock_dialog
 from ui_qt.views.watchlist.source_choice import format_saved_source_labels, validate_selected_source
+from ui_qt.views.watchlist.observation_controls import build_observation_controls
 from ui_qt.views.watchlist.preview_card import build_selected_stock_preview_card
 from ui_qt.models.pandas_table_model import PandasTableModel
 from ui_qt.views.watchlist_shutdown import finish_watchlist_shutdown
@@ -629,53 +630,17 @@ class WatchlistView(QWidget):
 
         candidate_layout.addWidget(next_actions_group)
 
-        observation_group = QGroupBox("收藏理由與查看狀態")
-        observation_layout = QVBoxLayout(observation_group)
-        self.observation_reason_label = QLabel("收藏理由：尚未選取")
-        self.observation_reason_label.setTextFormat(Qt.PlainText)
-        self.observation_reason_label.setWordWrap(True)
-        self.observation_change_label = QLabel("較前變化：未知；沒有同源比較資料。")
-        self.observation_change_label.setTextFormat(Qt.PlainText)
-        self.observation_change_label.setWordWrap(True)
-        self.observation_state_label = QLabel("查看狀態：尚未選取；私人理由與狀態不改研究證據。")
-        self.observation_state_label.setWordWrap(True)
-        observation_layout.addWidget(self.observation_reason_label)
-        observation_layout.addWidget(self.observation_change_label)
-        observation_layout.addWidget(self.observation_state_label)
-        observation_actions = QGridLayout()
-        self.pending_observation_button = QPushButton("待查看")
-        self.pending_observation_button.setObjectName("watchlistPendingObservationButton")
-        self.confirm_observation_button = QPushButton("已確認查看")
-        self.later_observation_button = QPushButton("稍後查看")
-        self.edit_observation_reason_button = QPushButton("編輯收藏理由")
-        state_btn_colors = {
-            self.pending_observation_button: MIDNIGHT_ANALYST.accent,
-            self.confirm_observation_button: MIDNIGHT_ANALYST.status_success,
-            self.later_observation_button: MIDNIGHT_ANALYST.status_info,
-        }
-        for state_btn, btn_color in state_btn_colors.items():
-            state_btn.setCheckable(True)
-            state_btn.setStyleSheet(
-                f"QPushButton {{ border-radius: 5px; padding: 4px 10px; }} "
-                f"QPushButton:checked {{ background: {MIDNIGHT_ANALYST.surface_3}; "
-                f"color: {btn_color}; border: 1px solid {btn_color}; font-weight: 700; }}"
-            )
-        self.edit_observation_reason_button.clicked.connect(self._edit_observation_reason)
-        self.pending_observation_button.clicked.connect(lambda: self._set_observation_state("pending"))
-        self.confirm_observation_button.clicked.connect(lambda: self._set_observation_state("confirmed"))
-        self.later_observation_button.clicked.connect(lambda: self._set_observation_state("deferred"))
-        self._observation_buttons = (
-            self.pending_observation_button,
-            self.confirm_observation_button,
-            self.later_observation_button,
-            self.edit_observation_reason_button,
-        )
-        for index, button in enumerate(self._observation_buttons):
-            button.setEnabled(False)
-            observation_actions.addWidget(button, index // 2, index % 2)
-        observation_layout.addLayout(observation_actions)
-        self.observation_group = observation_group
-        candidate_layout.addWidget(observation_group)
+        observation = build_observation_controls(self._edit_observation_reason, self._set_observation_state)
+        self.observation_group = observation.observation_group
+        self.observation_reason_label = observation.observation_reason_label
+        self.observation_change_label = observation.observation_change_label
+        self.observation_state_label = observation.observation_state_label
+        self.pending_observation_button = observation.pending_observation_button
+        self.confirm_observation_button = observation.confirm_observation_button
+        self.later_observation_button = observation.later_observation_button
+        self.edit_observation_reason_button = observation.edit_observation_reason_button
+        self._observation_buttons = observation._observation_buttons
+        candidate_layout.addWidget(self.observation_group)
 
         # 候選列與不同代號數量和更新狀態分開呈現。
         candidate_status_layout = QHBoxLayout()

@@ -181,6 +181,7 @@ from ui_qt.widgets.adaptive_workspace_stack import AdaptiveWorkspaceStack
 from ui_qt.widgets.layout_helpers import bounded_initial_window_geometry, set_scroll_content_constraints
 from ui_qt.widgets.text_sanitizer import sanitize_button_texts
 from ui_qt import main_window_paths as _mw_paths
+from ui_qt import main_window_workbench_actions as _mw_workbench
 from ui_qt.main_window_coordinator import PRODUCT_ROUTES, WORKSPACE_DEFINITIONS, PRIMARY_NAVIGATION, resolve_workspace_key
 from ui_qt.main_window_navigation_returns import (
     NavigationReturnCoordinator,
@@ -937,133 +938,77 @@ class MainWindow(QMainWindow):
         self._open_workbench_market_explore()
 
     def _open_workbench_advice_research_history(self, result_id: str) -> bool:
-        query = str(result_id or "").strip()
-        timeline = getattr(self, "research_timeline_view", None)
-        shell = getattr(self, "product_shell", None)
-        search = getattr(timeline, "search_result_id", None)
-        if not query or timeline is None or shell is None or not callable(search):
-            return False
-        shell.activate_route("journal")
-        if not search(query):
-            return False
-        timeline.stock_filter.setFocus()
-        return True
+        return _mw_workbench.open_workbench_advice_research_history(
+            result_id,
+            timeline=getattr(self, "research_timeline_view", None),
+            shell=getattr(self, "product_shell", None),
+        )
 
     def _open_workbench_market_explore(self) -> None:
-        self._select_main_workspace("market_explore")
-        market_tabs = getattr(self, "market_tabs", None)
-        decision_desk_view = getattr(self, "decision_desk_view", None)
-        if market_tabs is not None and decision_desk_view is not None:
-            market_tabs.setCurrentWidget(decision_desk_view)
+        _mw_workbench.open_workbench_market_explore(
+            select_workspace=self._select_main_workspace,
+            market_tabs=getattr(self, "market_tabs", None),
+            decision_desk_view=getattr(self, "decision_desk_view", None),
+        )
 
     def _open_workbench_evidence_review(self) -> None:
-        self._select_main_workspace("backtest")
-        backtest_view = getattr(self, "backtest_view", None)
-        result_tabs = getattr(backtest_view, "result_tabs", None)
-        if result_tabs is None:
-            return
-        for index in range(result_tabs.count()):
-            if result_tabs.tabText(index) == "證據覆盤":
-                result_tabs.setCurrentIndex(index)
-                return
+        _mw_workbench.open_named_detail_tab(
+            workspace_key="backtest",
+            view=getattr(self, "backtest_view", None),
+            tabs_attr="result_tabs",
+            tab_text="證據覆盤",
+            select_workspace=self._select_main_workspace,
+        )
 
     def _open_workbench_portfolio(self) -> None:
-        self._select_main_workspace("portfolio")
-        view = getattr(self, "portfolio_view", None)
-        tabs = getattr(view, "portfolio_detail_tabs", None)
-        if tabs is None:
-            return
-        for index in range(tabs.count()):
-            if tabs.tabText(index) == "配置研究封存":
-                tabs.setCurrentIndex(index)
-                return
+        _mw_workbench.open_named_detail_tab(
+            workspace_key="portfolio",
+            view=getattr(self, "portfolio_view", None),
+            tabs_attr="portfolio_detail_tabs",
+            tab_text="配置研究封存",
+            select_workspace=self._select_main_workspace,
+        )
 
     def _on_workbench_paper_account_context_selected(self, comparison: object) -> None:
-        source_service = getattr(self, "workbench_source_service", None)
-        workbench_view = getattr(self, "workbench_view", None)
-        select_context = getattr(source_service, "select_paper_account_context", None)
-        if not callable(select_context) or workbench_view is None:
-            return
-        try:
-            select_context(comparison)
-        except (TypeError, ValueError) as exc:
-            panel = getattr(
-                getattr(self, "portfolio_view", None),
-                "portfolio_research_scenario_widget",
-                None,
-            )
-            status = getattr(panel, "initial_sources_status_label", None)
-            if status is not None:
-                status.setText(f"帳戶背景未傳送：{exc}")
-            return
-        self._select_main_workspace("workbench")
-        workbench_view.refresh_dashboard()
+        _mw_workbench.on_workbench_paper_account_context_selected(
+            comparison,
+            source_service=getattr(self, "workbench_source_service", None),
+            workbench_view=getattr(self, "workbench_view", None),
+            get_portfolio_view=lambda: getattr(self, "portfolio_view", None),
+            select_workspace=self._select_main_workspace,
+        )
 
     def _open_workbench_saved_recommendation(self, result_id: str) -> bool:
         """由一般工作台明選原保存結果；不建立每日決策返回脈絡。"""
-
-        view = getattr(self, "recommendation_view", None)
-        open_saved = getattr(view, "open_saved_recommendation_result", None)
-        error_detail = ""
-        try:
-            accepted = callable(open_saved) and open_saved(result_id) is True
-        except Exception as exc:  # noqa: BLE001 - 讀取準備失敗不切頁
-            accepted = False
-            error_detail = f"{type(exc).__name__}: {exc}"
-        if not accepted:
-            if not error_detail:
-                status_label = getattr(view, "result_status_label", None)
-                error_detail = str(getattr(status_label, "text", lambda: "")())
-            message = error_detail or "原保存推薦尚未能讀取；未改選其他結果。"
-            self._last_saved_recommendation_open_error = message
-            self.statusBar().showMessage(message[:300], 10000)
-            return False
-        self._last_saved_recommendation_open_error = ""
-        workspace = getattr(self, "unified_screener_workspace", None)
-        show_saved_research = getattr(workspace, "show_saved_research", None)
-        if callable(show_saved_research):
-            show_saved_research()
-        self._select_main_workspace("recommendation")
-        return True
+        return _mw_workbench.open_workbench_saved_recommendation(
+            result_id,
+            recommendation_view=getattr(self, "recommendation_view", None),
+            unified_screener_workspace=getattr(self, "unified_screener_workspace", None),
+            select_workspace=self._select_main_workspace,
+            show_status=self.statusBar().showMessage,
+            set_last_error=lambda msg: setattr(self, "_last_saved_recommendation_open_error", msg),
+        )
 
     def _open_backtest_for_workbench_advice_contract(
         self, context: AdviceContractBacktestNavigation
     ) -> bool:
         """將精確 Advice 身分帶至回測頁供核對，不套用設定或執行。"""
-
-        backtest_view = getattr(self, "backtest_view", None)
-        set_context = getattr(backtest_view, "set_advice_contract_navigation_context", None)
-        if not isinstance(context, AdviceContractBacktestNavigation) or not callable(set_context):
-            return False
-        try:
-            set_context(context)
-        except (TypeError, ValueError):
-            return False
-        self._select_main_workspace("backtest")
-        self.statusBar().showMessage(
-            f"已帶入 {context.stock_code} 的 Advice 導覽身分供核對；未載入回測設定、執行或升版。",
-            8000,
+        return _mw_workbench.open_backtest_for_workbench_advice_contract(
+            context,
+            get_backtest_view=lambda: getattr(self, "backtest_view", None),
+            select_workspace=self._select_main_workspace,
+            show_status=self.statusBar().showMessage,
         )
-        return True
 
     def _open_manual_saved_research_in_workbench(self, result_id: str) -> bool:
         """重讀明選 canonical 保存結果，放入獨立、記憶體內研究區。"""
-
-        view = getattr(self, "workbench_view", None)
-        source = getattr(self, "workbench_source_service", None)
-        setter = getattr(view, "set_manual_saved_research_lane", None)
-        if not callable(setter) or source is None:
-            self.statusBar().showMessage("Workbench 研究區尚未建立；沒有套用保存結果。", 8000)
-            return False
-        try:
-            lane = source.load_manual_saved_research(result_id)
-        except Exception as exc:  # noqa: BLE001 - 明選來源讀回失敗須清除舊 lane
-            setter(None, error=f"保存結果無法核驗；研究區已清除。原因：{type(exc).__name__}: {exc}")
-            self._select_main_workspace("workbench")
-            return False
-        setter(lane)
-        self._select_main_workspace("workbench")
-        return True
+        return _mw_workbench.open_manual_saved_research_in_workbench(
+            result_id,
+            workbench_view=getattr(self, "workbench_view", None),
+            source_service=getattr(self, "workbench_source_service", None),
+            select_workspace=self._select_main_workspace,
+            show_status=self.statusBar().showMessage,
+        )
 
     def _save_workbench_advice_research_decision(
         self,
@@ -1074,87 +1019,39 @@ class MainWindow(QMainWindow):
         next_review_at: str = "",
     ) -> object:
         """保存明選 Advice 的人工研究狀態；不建立交易。"""
-
-        from app_module.dtos.decision_continuity_dtos import DecisionIdentity
-
-        identity = DecisionIdentity.from_mapping(identity_payload)
-        if not identity.is_linked or not identity.decision_date or not identity.source_snapshot_id:
-            raise ValueError("需有 exact result、股票、決策日及來源 snapshot ID 才能保存")
-        controller = getattr(self, "decision_continuity_controller", None)
-        if controller is None:
-            raise RuntimeError("研究決定 writer 未就緒")
-        if action == "readback":
-            return controller.read_state(identity)
-        kwargs = {"source_id": "workbench_advice"}
-        if action == "accepted":
-            return controller.accept(identity, **kwargs)
-        if action == "skipped":
-            return controller.skip(identity, **kwargs)
-        if action == "note":
-            if not note.strip():
-                raise ValueError("研究註記不可為空")
-            return controller.note(identity, note=note.strip(), **kwargs)
-        if action == "review_scheduled":
-            if not next_review_at.strip():
-                raise ValueError("下次檢視時間不可為空")
-            return controller.schedule_review(
-                identity,
-                next_review_at=next_review_at.strip(),
-                **kwargs,
-            )
-        raise ValueError(f"不支援的研究決定動作：{action}")
+        return _mw_workbench.save_workbench_advice_research_decision(
+            action,
+            identity_payload,
+            controller=getattr(self, "decision_continuity_controller", None),
+            note=note,
+            next_review_at=next_review_at,
+        )
 
     def _open_decision_desk_saved_recommendation(self, result_id: str) -> bool:
         """每日決策來源專用入口；失敗留在原摘要，成功才允許返回。"""
-
-        decision_desk = getattr(self, "decision_desk_view", None)
-        clear_error = getattr(
-            decision_desk, "clear_saved_recommendation_open_error", None
+        return _mw_workbench.open_decision_desk_saved_recommendation(
+            result_id,
+            decision_desk=getattr(self, "decision_desk_view", None),
+            recommendation_view=getattr(self, "recommendation_view", None),
+            open_saved_recommendation=self._open_workbench_saved_recommendation,
+            get_last_error=lambda: getattr(self, "_last_saved_recommendation_open_error", ""),
         )
-        if callable(clear_error):
-            clear_error()
-        accepted = self._open_workbench_saved_recommendation(result_id)
-        view = getattr(self, "recommendation_view", None)
-        if not accepted:
-            message = getattr(self, "_last_saved_recommendation_open_error", "")
-            if not message:
-                status_label = getattr(view, "result_status_label", None)
-                message = str(getattr(status_label, "text", lambda: "")())
-            show_error = getattr(
-                decision_desk, "show_saved_recommendation_open_error", None
-            )
-            if callable(show_error):
-                show_error(message or "原保存推薦尚未能讀取；未改選其他結果。")
-            return False
-        set_return_available = getattr(
-            view, "set_daily_decision_return_available", None
-        )
-        if callable(set_return_available):
-            set_return_available(True)
-        return True
 
     def _return_to_daily_decision_source(self) -> None:
         """返回同一個已掛載的每日決策頁，不重新整理來源。"""
-
         self._open_workbench_market_explore()
 
     def _open_workbench_position_health(
         self, source: PositionHealthReadModel, position_id: str
     ) -> bool:
         """先綁定來源，再由持倉頁既有刷新流程核對與定位。"""
-
-        portfolio = getattr(self, "portfolio_view", None)
-        request_focus = getattr(portfolio, "request_position_health_focus", None)
-        try:
-            accepted = callable(request_focus) and request_focus(source, position_id) is True
-        except Exception:  # noqa: BLE001 - 導覽準備失敗時保留原工作區
-            self.statusBar().showMessage("持倉定位未能準備；原帳本未改選。", 10000)
-            return False
-        if not accepted:
-            self.statusBar().showMessage("無法定位明選 Paper 部位；原帳本未改選。", 10000)
-            return False
-        self._select_main_workspace("portfolio")
-        return True
+        return _mw_workbench.open_workbench_position_health(
+            source,
+            position_id,
+            get_portfolio_view=lambda: getattr(self, "portfolio_view", None),
+            select_workspace=self._select_main_workspace,
+            show_status=self.statusBar().showMessage,
+        )
 
     def _on_workspace_selected(
         self,
@@ -1203,42 +1100,13 @@ class MainWindow(QMainWindow):
     def _handle_send_to_backtest(
         self, backtest_view: BacktestView, config: Dict[str, Any]
     ):
-        """處理一鍵送回測請求（Phase 3.3）
-
-        Args:
-            backtest_view: 回測視圖實例
-            config: 回測配置（包含股票清單、策略配置等）
-        """
-        try:
-            # 切換到回測標籤
-            self._select_main_workspace("backtest")
-
-            # 調用回測視圖的方法來載入配置
-            if hasattr(backtest_view, "load_from_recommendation"):
-                backtest_view.load_from_recommendation(config)
-            else:
-                # 如果方法不存在，顯示提示
-                QMessageBox.information(
-                    self,
-                    "提示",
-                    f"已切換到策略回測標籤\n\n"
-                    f"股票清單：{len(config.get('stock_list', []))} 檔\n"
-                    f"請手動配置回測參數。",
-                )
-        except Exception as e:
-            import traceback
-
-            QMessageBox.critical(
-                self, "錯誤", f"一鍵送回測失敗：\n{str(e)}\n\n{traceback.format_exc()}"
-            )
-        except Exception as e:
-            print(f"[MainWindow] 錯誤：設置 UI 失敗")
-            print(f"[MainWindow] 錯誤類型: {type(e).__name__}")
-            print(f"[MainWindow] 錯誤訊息: {str(e)}")
-            import traceback
-
-            print(f"[MainWindow] 詳細堆疊追蹤:\n{traceback.format_exc()}")
-            raise
+        """處理一鍵送回測請求。"""
+        _mw_workbench.handle_send_to_backtest(
+            self,
+            backtest_view,
+            config,
+            select_workspace=self._select_main_workspace,
+        )
 
     def _broker_strength_selection(self) -> object:
         board = self.workspace_widgets["market_explore"]._widgets.get("strength_board")

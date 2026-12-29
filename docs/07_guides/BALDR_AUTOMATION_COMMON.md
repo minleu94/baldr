@@ -18,4 +18,6 @@
 
 12/29 大型重構整合後複核 27 項具名 Windows 登記，action、工作目錄及 enabled policy 全相符；唯一既知差異為停用的 Decision Evidence 排程格式。Paper 開盤擷取與 EOD 均使用 `paper_frozen_*.json` 固定 queue 範圍，歷史未凍結推薦不參與選取，既有 pending 精確身份 fallback 維持。Windows PowerShell registrar 與 Route B wrapper 採單次程序 RemoteSigned，未變更系統 policy；registrar dry-run 成功且 writes_performed=false，Route B 未啟動。實際 PIT 舊 archive、兩份 denominator、Paper 零成交結案與 A0 35 筆 manifest 由重構後入口唯讀重驗通過。證據 `output/tasks/scheduler-refactor-compat-20261229/`。
 
+12/29 晚間 Quick 雙市及 TAIEX bundle 合格，SQLite 1,980 筆，Recommendation 已建立 12/30 真正凍結推薦。Freshness 四項基本面警告仍未解除，Paper EOD 依原契約可用合格行情繼續。Quick 的月營收研究 candidate 遇 TPEx reset 後 timeout；新增各一次有限開線重試，child 上限120秒；隔離重驗取得11月 TWSE 1,090、TPEx 900列。原自然失敗收據保留，研究原件不授予正式資料寫入或歷史 PIT。證據 `output/tasks/paper-1228-gap/evening-20261229/`。
+
 12/28 TPEx 日行情連線逾時缺日，Quick 單次請求增至四次，缺日再以 30／60 秒間隔補試兩輪。21:00 自然 freshness launcher 對同日已結束且明列 TPEx 缺日的 Quick 自動補試原 producer 一次，保存首次 Quick 收據並重驗原 TWSE 與 TAIEX 證據後重建 freshness。21:10 自然推薦最多等待此補試 30 分鐘，手動 freshness 保持唯讀。Paper dependency gate 允許明確 TPEx 缺日衍生的 freshness blocker 等待重試，其他未知 blocker 停止。A0 保留原 07:50／08:02／08:14 自然補試及 08:30 鎖單截止。12/29 台北 04:39 使用專項授權完成 12/28 TPEx 874 列原件、CSV 與 SQLite publication，A0 追加 settlement 與 decision 至 35 筆。Paper 跨日已無到期可執行推薦，須追蹤 12/28 無成交及下一次正常 frozen recommendation。證據 `output/tasks/tpex-recovery-20261229/`。

@@ -879,7 +879,7 @@ def test_monthly_revenue_research_capture_runs_after_capacity_release_without_ch
         observed["capacity_released_before_capture"] = reservation is not None
         release_heavy_chain_reservation(reservation)
         if script_name == "capture_monthly_revenue_research_candidate.py":
-            assert kwargs["timeout"] == 90
+            assert kwargs["timeout"] == 120
             return SimpleNamespace(
                 returncode=2,
                 stdout=json.dumps({"status": "rejected", "reason": "source_unavailable"}),

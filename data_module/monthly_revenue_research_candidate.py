@@ -402,16 +402,22 @@ def _fetch_venue(
         method="GET",
     )
     try:
-        try:
-            response = opener(request, timeout=REQUEST_TIMEOUT_SECONDS)
-        except OSError as exc:
-            reason = exc.reason if isinstance(exc, URLError) else exc
-            if venue != "tpex" or isinstance(exc, HTTPError) or not (
-                isinstance(reason, ConnectionResetError) or getattr(reason, "winerror", None) == 10054
-            ):
-                raise
-            retry_errors.append(str(exc)[:1000])
-            response = opener(request, timeout=15)
+        used_retries: set[str] = set()
+        while True:
+            try:
+                response = opener(request, timeout=15 if used_retries else REQUEST_TIMEOUT_SECONDS)
+                break
+            except OSError as exc:
+                reason = exc.reason if isinstance(exc, URLError) else exc
+                retry_kind = (
+                    "reset" if isinstance(reason, ConnectionResetError)
+                    or getattr(reason, "winerror", None) == 10054
+                    else "timeout" if isinstance(reason, TimeoutError) else None
+                )
+                if venue != "tpex" or isinstance(exc, HTTPError) or retry_kind is None or retry_kind in used_retries:
+                    raise
+                used_retries.add(retry_kind)
+                retry_errors.append(str(exc)[:1000])
     except HTTPError as exc:
         body, too_large, read_error = _read_limited_entity(
             exc,

@@ -6,6 +6,7 @@ import os
 from pathlib import Path
 import sqlite3
 import time
+import threading
 from types import SimpleNamespace
 from typing import Any
 
@@ -13,7 +14,7 @@ import pytest
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
-from PySide6.QtCore import QSignalBlocker, Qt
+from PySide6.QtCore import QSignalBlocker, QTimer, Qt
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication
 
@@ -446,3 +447,42 @@ def test_r1_bt02_fast_switch_cancel_close_and_locked_error_retry(
     view.begin_shutdown()
     _wait_history_idle(qapp, view)
     view.close()
+
+
+def test_portfolio_history_slow_query_keeps_ui_timer_responsive(
+    qapp: QApplication, tmp_path: Path, monkeypatch
+) -> None:
+    """資料庫查詢阻塞時，主執行緒仍可處理事件，關閉前排空 worker。"""
+    view = _make_view(tmp_path, 1)
+    entered = threading.Event()
+    release = threading.Event()
+    original = view.portfolio_run_repository.list_runs_page
+
+    def slow_query(*args, **kwargs):
+        entered.set()
+        if not release.wait(5):
+            raise TimeoutError("test did not release query")
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(view.portfolio_run_repository, "list_runs_page", slow_query)
+    ticks = []
+    timer = QTimer(view)
+    timer.setInterval(25)
+    timer.timeout.connect(lambda: ticks.append(time.monotonic()))
+    timer.start()
+    try:
+        view._refresh_portfolio_history_combo_async()
+        deadline = time.monotonic() + 3
+        while not entered.is_set() and time.monotonic() < deadline:
+            QTest.qWait(10)
+        assert entered.is_set(), "background query did not start"
+        ticks.clear()
+        QTest.qWait(200)
+        assert len(ticks) >= 3, "UI event loop did not progress while the query waited"
+        assert not release.is_set()
+    finally:
+        release.set()
+        view.begin_shutdown()
+        _wait_history_idle(qapp, view)
+        timer.stop()
+        view.close()

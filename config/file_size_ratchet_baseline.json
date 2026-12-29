@@ -17,8 +17,8 @@
       "note": "已完成設定面板、結果面板、個人化流程與背景執行協調器拆分（10,440 -> 5,237），鎖定上限防止回漲"
     },
     "ui_qt/views/industry_theme_map_view.py": {
-      "max_lines": 8326,
-      "note": "待後續排程拆分"
+      "max_lines": 5481,
+      "note": "已完成第二輪拆分（8,326 -> 5,481），降至 7,000 行以下並鎖定上限"
     },
     "ui_qt/views/update_view.py": {
       "max_lines": 7866,

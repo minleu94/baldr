@@ -324,57 +324,20 @@ class MainWindow(QMainWindow):
         )
 
     def _load_stock_chart_markers(self, report: object) -> None:
-        from app_module.stock_research_chart_marker_composition import ChartMarkerSource, compose_saved_chart_markers
-        from app_module.stock_research_chart_marker_reader import StockChartMarkerRecordSource, StockChartMarkerReadResult
-        from app_module.stock_research_report_dtos import StockResearchReportDTO
-        from ui_qt.views.stock_research_report_view import _stock_chart_cutoff_date
-        from ui_qt.workers.task_worker import TaskWorker
+        from ui_qt.main_window_h20_bridge import load_stock_chart_markers
 
-        self._clear_stock_chart_markers()
-        workspace = self.stock_research_workspace
-        if workspace is None or not isinstance(report, StockResearchReportDTO):
-            return
-        view = workspace.report_view
-        context = view._loaded_request_context
-        if context is None or view._loaded_report is not report or not context.source_id:
-            return
-        cutoff = _stock_chart_cutoff_date(report, context)
-        if not cutoff or context.stock_code != report.stock_code:
-            return
-        generation = self._chart_marker_generation
-        store = self.portfolio_service.store
-        route = getattr(store, "route", None)
-        account_id = route.identity.key if route is not None else "default"
-        journal_paths = self.journal_storage_selection.paths
-        legacy_journal = self.journal_storage_selection.legacy_read_only
-        def journal_guard(path: Path) -> Path:
-            if journal_paths is not None:
-                journal_paths.assert_selected(path, legacy_read_only=legacy_journal)
-            return path
-        sources = (
-            ChartMarkerSource(store.trades_file, StockChartMarkerRecordSource.ACTUAL_TRADES,
-                              store._io_custody.guard),
-            ChartMarkerSource(self.journal_service.store.journal_file,
-                              StockChartMarkerRecordSource.RECOMMENDATION_CONFIRMATIONS, journal_guard),
+        load_stock_chart_markers(
+            report,
+            clear_markers=self._clear_stock_chart_markers,
+            get_generation=lambda: self._chart_marker_generation,
+            workspace=self.stock_research_workspace,
+            portfolio_service=self.portfolio_service,
+            journal_storage_selection=self.journal_storage_selection,
+            journal_service=self.journal_service,
+            is_shutdown_requested=lambda: bool(getattr(self, "_shutdown_close_requested", False)),
+            get_current_worker=lambda: getattr(self, "_chart_marker_worker", None),
+            set_current_worker=lambda value: setattr(self, "_chart_marker_worker", value),
         )
-        worker = TaskWorker(compose_saved_chart_markers, report, cutoff_date=cutoff,
-                            account_id=account_id, expected_source_id=context.source_id, sources=sources)
-        self._chart_marker_worker = worker
-        def apply(result: object) -> None:
-            if (generation != self._chart_marker_generation or view._closing
-                    or getattr(self, "_shutdown_close_requested", False)
-                    or view._loaded_report is not report or view._loaded_request_context != context):
-                return
-            if isinstance(result, StockChartMarkerReadResult):
-                view._chart_marker_diagnostics = result.diagnostics
-                view.set_chart_marker_evidence(result.candidates, result.identities)
-        worker.finished.connect(apply)
-        worker.native_thread_finished.connect(
-            lambda: setattr(self, "_chart_marker_worker", None)
-            if getattr(self, "_chart_marker_worker", None) is worker else None
-        )
-        worker.native_thread_finished.connect(worker.deleteLater)
-        worker.start()
 
     def _h20(self) -> PersonalH20Controller:
         ctrl = self.__dict__.get("_h20_controller")
@@ -625,114 +588,46 @@ class MainWindow(QMainWindow):
         return None if configured is None else Path(configured)
 
     def _ensure_personal_h20_loading_visible(self) -> None:
-        recommendation = getattr(self, "recommendation_view", None)
-        tabs = getattr(recommendation, "result_source_tabs", None)
-        panel = getattr(self, "personal_h20_research_panel", None)
-        status_label = getattr(self, "_personal_h20_loading_label", None)
-        reveal = getattr(recommendation, "ensure_result_widget_visible", None)
-        if (tabs is not None and panel is not None and tabs.currentWidget() is panel
-                and status_label is not None and callable(reveal)):
-            reveal(status_label)
+        from ui_qt.main_window_h20_bridge import ensure_personal_h20_loading_visible
+
+        ensure_personal_h20_loading_visible(
+            recommendation=getattr(self, "recommendation_view", None),
+            panel=getattr(self, "personal_h20_research_panel", None),
+            status_label=getattr(self, "_personal_h20_loading_label", None),
+        )
 
     def _mount_personal_h20_research(self, recommendation: Any) -> None:
         """既有推薦工作區掛入保存母體；選頁才唯讀載入。"""
-        from ui_qt.widgets.personal_h20_research_widget import PersonalH20ResearchWidget
+        from ui_qt.main_window_h20_bridge import mount_personal_h20_research
 
-        panel = QWidget(recommendation)
-        panel.setProperty("v2_screener_ml_route", True)
-        panel.setProperty("v2_screener_source_key", "personal_h20")
-        layout = QVBoxLayout(panel)
-        layout.setContentsMargins(8, 6, 8, 6)
-        layout.setSpacing(4)
-        heading = QLabel("ML 研究", panel)
-        heading.setStyleSheet("font-size: 18px; font-weight: 700;")
-        refresh = QPushButton("重讀已保存名單", panel)
-        refresh.setToolTip("依原 manifest 與保存 pins 重新核驗完整名單；讀取期間不會啟動第二次讀取。")
-        loading_label = QLabel("尚未開始讀取保存的 H20 名單。", panel)
-        loading_label.setWordWrap(True)
-        loading_policy = loading_label.sizePolicy()
-        loading_policy.setHorizontalPolicy(QSizePolicy.Policy.Ignored)
-        loading_label.setSizePolicy(loading_policy)
-        loading_label.setMinimumWidth(0)
-        cancel_read = QPushButton("取消名單讀取", panel)
-        cancel_read.setEnabled(False)
-        cancel_read.hide()
-        widget = PersonalH20ResearchWidget(panel)
-        actions = QHBoxLayout()
-        actions.addWidget(heading)
-        actions.addStretch(1)
-        actions.addWidget(refresh)
-        actions.addWidget(cancel_read)
-        layout.addLayout(actions)
-        layout.addWidget(loading_label)
-        layout.addWidget(widget, 1)
-        set_scroll_content_constraints(panel)
-        self.personal_h20_research_widget = widget
-        self.personal_h20_research_panel = panel
-        self._personal_h20_refresh_button = refresh
-        self._personal_h20_loading_label = loading_label
-        self._personal_h20_cancel_read_button = cancel_read
-        timer = QTimer(panel)
-        timer.setInterval(1000)
-        self._personal_h20_loading_timer = timer
-        def show_waiting() -> None:
-            if widget._closing or getattr(self, "_shutdown_close_requested", False):
-                timer.stop()
-                return
-            elapsed = int(time.monotonic() - self._personal_h20_read_started_at)
-            phase = getattr(self, "_personal_h20_read_phase", "準備原保存名單")
-            if getattr(self, "_personal_h20_cancel_requested", False):
-                loading_label.setText(
-                    f"已送出取消，仍在安全收尾；已等待 {elapsed} 秒。\n"
-                    f"最後回報階段：{phase}。\n"
-                    "背景讀取結束前不套用部分結果，也不啟動第二次讀取。"
-                )
-            else:
-                loading_label.setText(
-                    f"正在核驗原保存來源，已等待 {elapsed} 秒。\n"
-                    f"目前階段：{phase}。\n"
-                    "目前尚未完成；大型來源庫核驗可能耗時。完成後才顯示可下鑽的原名單。"
-                )
-        timer.timeout.connect(show_waiting)
-        def cancel_loading() -> None:
-            if widget._closing or getattr(self, "_shutdown_close_requested", False):
-                return
-            worker = getattr(self, "_personal_h20_cohort_worker", None)
-            if worker is None:
-                return
-            self._personal_h20_cohort_generation += 1
-            self._personal_h20_cancel_requested = True
-            if worker.isRunning():
-                worker.cancel(wait=False)
-            cancel_read.setEnabled(False)
-            refresh.setEnabled(False)
-            widget.setEnabled(False)
-            show_waiting()
-        cancel_read.clicked.connect(cancel_loading)
         self._personal_h20_cohort_generation = 0
         self._personal_h20_cancel_requested = False
         self._personal_h20_cohort_reference = None
         self._personal_h20_cohort_view = None
         self._personal_h20_origin_view = None
         self._personal_h20_research_origin = None
-        refresh.clicked.connect(lambda: self._refresh_personal_h20_cohort())
-        widget.researchRequested.connect(self._request_personal_h20_research)
-        widget.bookmarkRequested.connect(self._save_personal_h20_research)
-        tabs = recommendation.result_source_tabs
-        tabs.addTab(panel, "個人模型選股研究（H20毛報酬）")
-        auto_read_requested = False
-
-        def read_first_visit(_index: int) -> None:
-            nonlocal auto_read_requested
-            if tabs.currentWidget() is not panel:
-                return
-            if not auto_read_requested:
-                auto_read_requested = True
-                self._refresh_personal_h20_cohort()
-            elif getattr(self, "_personal_h20_cohort_worker", None) is not None:
-                self._ensure_personal_h20_loading_visible()
-
-        tabs.currentChanged.connect(read_first_visit)
+        mounted = mount_personal_h20_research(
+            recommendation,
+            is_shutdown_requested=lambda: bool(getattr(self, "_shutdown_close_requested", False)),
+            get_read_started_at=lambda: float(getattr(self, "_personal_h20_read_started_at", 0.0)),
+            get_read_phase=lambda: str(getattr(self, "_personal_h20_read_phase", "準備原保存名單")),
+            get_cancel_requested=lambda: bool(getattr(self, "_personal_h20_cancel_requested", False)),
+            set_cancel_requested=lambda value: setattr(self, "_personal_h20_cancel_requested", value),
+            get_cohort_worker=lambda: getattr(self, "_personal_h20_cohort_worker", None),
+            bump_cohort_generation=lambda: setattr(
+                self, "_personal_h20_cohort_generation", self._personal_h20_cohort_generation + 1
+            ),
+            on_refresh_cohort=lambda: self._refresh_personal_h20_cohort(),
+            on_request_research=self._request_personal_h20_research,
+            on_save_research=self._save_personal_h20_research,
+            ensure_loading_visible=self._ensure_personal_h20_loading_visible,
+        )
+        self.personal_h20_research_widget = mounted.widget
+        self.personal_h20_research_panel = mounted.panel
+        self._personal_h20_refresh_button = mounted.refresh_button
+        self._personal_h20_loading_label = mounted.loading_label
+        self._personal_h20_cancel_read_button = mounted.cancel_read_button
+        self._personal_h20_loading_timer = mounted.loading_timer
 
     def _save_personal_h20_research(self, selection: object) -> None:
         """先背景重驗原版本，再以不可取消的短 COW 寫入保存收藏。"""
@@ -764,30 +659,23 @@ class MainWindow(QMainWindow):
 
     def _configure_portfolio_scenario_registry(self, backtest) -> None:
         """沿回測頁既有 Registry 與私人情境原件接線；建構不建表。"""
-        from app_module.portfolio_research_registry import PortfolioScenarioRegistryService
-        workspace = self._personal_portfolio_view_kwargs.get("portfolio_research_workspace")
-        run_service = getattr(backtest, "research_run_service", None)
-        registry_widget = getattr(backtest, "run_registry_compare_widget", None)
-        if workspace is None or run_service is None or registry_widget is None:
-            return
-        workspace.registry = PortfolioScenarioRegistryService(run_service.repository, workspace.repository)
-        registry_widget.configure_scenario_registry(workspace, self._open_registered_portfolio_scenario)
+        from ui_qt.main_window_h20_bridge import configure_portfolio_scenario_registry
+
+        configure_portfolio_scenario_registry(
+            backtest,
+            self._personal_portfolio_view_kwargs.get("portfolio_research_workspace"),
+            self._open_registered_portfolio_scenario,
+        )
 
     def _open_registered_portfolio_scenario(self, value: object) -> None:
-        from app_module.portfolio_research_registry import ScenarioRegistrySelection
-        if not isinstance(value, ScenarioRegistrySelection):
-            self.statusBar().showMessage("配置研究 Registry 選取型別不符；未開啟。")
-            return
-        panel = getattr(getattr(self, "portfolio_view", None), "portfolio_research_scenario_widget", None)
-        if panel is None:
-            self.statusBar().showMessage("配置研究頁尚未就緒；原登錄與情境仍保留。")
-            return
-        self._select_main_workspace("portfolio")
-        self.portfolio_view._toggle_advanced_portfolio(True)
-        tabs = getattr(self.portfolio_view, "portfolio_detail_tabs", None)
-        if tabs is not None:
-            tabs.setCurrentWidget(panel)
-        panel.open_registered(value)
+        from ui_qt.main_window_h20_bridge import open_registered_portfolio_scenario
+
+        open_registered_portfolio_scenario(
+            value,
+            get_portfolio_view=lambda: getattr(self, "portfolio_view", None),
+            select_workspace=self._select_main_workspace,
+            show_status=self.statusBar().showMessage,
+        )
 
     def __init__(
         self,

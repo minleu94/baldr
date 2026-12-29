@@ -41,3 +41,13 @@ def test_direct_custody_source_is_pinned():
     assert pin["loaded_code_matches_source"] is True
     code_pins = bridge.capture_current_restated_training_code_pins()
     assert path in bridge._normalize_code_pins(code_pins)
+
+
+def test_restated_invocation_is_reexported_and_source_pinned():
+    from ml_module import current_restated_research_invocation as invocation
+
+    path = "ml_module/current_restated_research_invocation.py"
+    assert bridge.CurrentRestatedResearchInvocation is invocation.CurrentRestatedResearchInvocation
+    assert bridge.CurrentRestatedResearchError is invocation.CurrentRestatedResearchError
+    code_pins = bridge.capture_current_restated_training_code_pins()
+    assert path in bridge._normalize_code_pins(code_pins)

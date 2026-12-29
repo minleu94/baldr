@@ -3658,22 +3658,8 @@ class BacktestView(QWidget):
         self._history_page_index -= 1
         self._show_history_page()
 
-    def _load_history_run(self, item: QListWidgetItem, *, run_data: dict[str, Any] | None = None):
-        """載入歷史回測結果"""
-        if not self.run_repository and run_data is None:
-            return
-
-        run_id = item.data(Qt.ItemDataRole.UserRole)
-        if not run_id:
-            return
-
-        self._invalidate_registry_portfolio_read()
-        if run_data is None:
-            run_data = self.run_repository.load_run_data(run_id)
-        if not run_data:
-            QMessageBox.warning(self, "錯誤", "載入失敗")
-            return
-
+    def _set_saved_run_context(self, run_id: str, run_data: dict[str, Any]):
+        """套用同一保存 run 的唯讀身分、參數及原始診斷。"""
         self.current_run_id = run_id
         self.current_run_params = {
             "stock_code": run_data.get("stock_code", ""),
@@ -3698,6 +3684,26 @@ class BacktestView(QWidget):
         if result_panel is not None and hasattr(result_panel, "update_analyst_diagnostics"):
             # Legacy payload 只讀；缺欄位由 builder 顯示 unknown，不回抓或重算。
             result_panel.update_analyst_diagnostics(build_backtest_analyst_diagnostics(run_data=run_data))
+
+        return result_panel
+
+    def _load_history_run(self, item: QListWidgetItem, *, run_data: dict[str, Any] | None = None):
+        """載入歷史回測結果"""
+        if not self.run_repository and run_data is None:
+            return
+
+        run_id = item.data(Qt.ItemDataRole.UserRole)
+        if not run_id:
+            return
+
+        self._invalidate_registry_portfolio_read()
+        if run_data is None:
+            run_data = self.run_repository.load_run_data(run_id)
+        if not run_data:
+            QMessageBox.warning(self, "錯誤", "載入失敗")
+            return
+
+        result_panel = self._set_saved_run_context(run_id, run_data)
 
         self.summary_text.setPlainText(
             format_saved_result_summary(run_data, run_id, saved_backtest_metric_projection)
@@ -4886,30 +4892,7 @@ class BacktestView(QWidget):
             QMessageBox.warning(self, "錯誤", "載入失敗")
             return
 
-        self.current_run_id = run_id
-        self.current_run_params = {
-            "stock_code": run_data.get("stock_code", ""),
-            "start_date": run_data.get("start_date", ""),
-            "end_date": run_data.get("end_date", ""),
-            "strategy_id": run_data.get("strategy_id", ""),
-            "strategy_params": run_data.get("strategy_params", {}),
-            "capital": run_data.get("capital"),
-            "fee_bps": run_data.get("fee_bps"),
-            "slippage_bps": run_data.get("slippage_bps"),
-            "stop_loss_pct": run_data.get("stop_loss_pct"),
-            "take_profit_pct": run_data.get("take_profit_pct"),
-            "run_name": run_data.get("run_name", ""),
-        }
-        self.current_report = None
-        self._set_single_backtest_save_state(
-            enabled=False,
-            status=f"已開啟歷史 run：{run_id}；此頁只讀。",
-            tooltip="歷史結果不可再次保存；請執行新的回測。",
-        )
-        result_panel = self.__dict__.get("result_panel")
-        if result_panel is not None and hasattr(result_panel, "update_analyst_diagnostics"):
-            # Legacy payload 只讀；缺欄位由 builder 顯示 unknown，不回抓或重算。
-            result_panel.update_analyst_diagnostics(build_backtest_analyst_diagnostics(run_data=run_data))
+        result_panel = self._set_saved_run_context(run_id, run_data)
 
         self.summary_text.setPlainText(format_saved_backtest_summary(run_data))
 

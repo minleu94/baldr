@@ -191,3 +191,11 @@
 | 原生程序結束／Job | rc=0 / active=0 | rc=0 / active=0 |
 
 單次實機資料量測最大間隔仍略高於 1 秒目標，候選啟動與 P95 約增加 5%，題材首次路由增加 0.203 秒，但未觀察到 2 秒以上阻塞或新增關閉失敗。保留效能負債以便後續調查，不推定固定 EXE、長時間盤中或正式資料寫入驗收。基準原始收據位於主 repo output/tasks/codex-next-round-review/baseline 與 baseline_actual_v2；候選原始收據位於隔離 worktree output/tasks/codex-next-round-review/independent 與 final。
+
+## 十、本機 dev 合併、合併後 QA 與封存
+
+- 合併 commit eb9a36463（父版 dc698bbd3 與 a038b5b7f），零衝突、diff --check 通過。最終 Git 追蹤 Python 4,798 檔，≥7,000 行為 0；<800 行 4,120、800–1,499 行 444、1,500–2,999 行 172、3,000–4,999 行 43、5,000–6,999 行 19。最大檔 6,915 行。Main 1,480 行。
+- 合併後定向重驗：排程與快照 56 passed（主 repo 本機排除 wrapper 存在，隔離環境四項差異消失）、即時行情／自選／Studio／TAIEX 76 passed（原 native teardown 問題自然 rc=0）、Paper／PIT／sector downstream 141 passed、1 skipped、Update View 118 passed、Update Tab 24 passed、4 skipped。mypy 1,333 檔無錯誤，嚴格棘輪通過；原始收據 output/tasks/codex-next-round-review/dev_post_merge。全部 Job active=0。
+- 真實台北 12/29 盤中唯讀行情：4.89 秒 connected，取得 IX0001 38895.70、0050 91、0052 53.30、0055 38.08（串流／快照依原件）；135 筆指數分鐘 K，200ms Qt timer 最大 gap 0.219 秒，worker 結束且無殘留程序。行情僅表示當次實測。
+- 正式快照唯讀核對仍為 78 筆，最新 12/28 active dds_45a5aa8ba025ec8a，degraded。新每日 snapshot-only 排程 configuration_ready=true、Enabled，台北 22:30；原 Evidence Capture 依原政策 Disabled。未進行正式快照寫入、修改或觸發排程。第一輪盤後自然驗收尚未到時。
+- 已將隔離工作樹連同原始 Gemini 與 Codex QA 完整搬至 output/refactor_archive/next_round_refactor_20261228/worktree；同層 manifest.json 記錄來源、HEAD、ref、bundle 及 SHA-256，next_round.bundle 驗證為完整歷史。保留 refs/archive/worktrees-20261228/next_round_refactor_20261228，已移除原 worktree 登記及 ag 分支；本機只餘 main、dev，遠端未推送。

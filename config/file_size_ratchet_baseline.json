@@ -95,6 +95,10 @@
     "data_module/portfolio_ml_direct_numeric_store.py": {
       "max_lines": 4975,
       "note": "年度 writer 與唯讀 custody 拆分後鎖定；來源指紋及 checkpoint 保護見任務收據。"
+    },
+    "ml_module/current_restated_research_bridge.py": {
+      "max_lines": 4911,
+      "note": "研究輸入與模型驗證拆分後鎖定；模型程式碼釘選與測試見任務收據。"
     }
   }
 }

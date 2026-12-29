@@ -2008,7 +2008,8 @@ def test_scheduled_event_capture_reads_queue_persists_and_replays_without_refetc
 
     recommendation_root = tmp_path / "recommendation-queue"
     recommendation_root.mkdir()
-    recommendation_path = recommendation_root / "scheduled_rec_20260904.json"
+    recommendation_path = recommendation_root / "paper_frozen_scheduled_rec_20260904.json"
+    (recommendation_root / "rec_legacy.json").write_text('{"created_at":"2026-09-04T22:00:00"}')
     _write_recommendation(recommendation_path)
     market_db = tmp_path / "market.sqlite"
     market_db.parent.mkdir(parents=True, exist_ok=True)
@@ -2083,6 +2084,31 @@ def test_scheduled_event_capture_reads_queue_persists_and_replays_without_refetc
     assert len(requested) == 1
 
 
+def test_scheduled_event_capture_ignores_legacy_unfrozen_recommendation(tmp_path: Path) -> None:
+    queue = tmp_path / "queue"
+    queue.mkdir()
+    _write_recommendation(queue / "scheduled_rec_20260904.json")
+    db = tmp_path / "market.sqlite"
+    with sqlite3.connect(db) as connection:
+        connection.execute("CREATE TABLE daily_prices (日期 TEXT)")
+    controlled = tmp_path / "controlled"
+    result, exit_code = run_capture(
+        now=datetime(2026, 9, 7, 1, 0, 2, tzinfo=ZoneInfo("UTC")),
+        recommendation_root=queue,
+        market_db=db,
+        durable_root=controlled / "event_captures",
+        allowed_durable_root=controlled,
+        receipt_root=controlled / "receipts",
+        status_root=tmp_path / "status",
+        calendar=_ChainCalendar(tmp_path / "calendar.sqlite"),
+        load_runtime=False,
+        fetcher=lambda *_: pytest.fail("unfrozen recommendation must not trigger GET"),
+    )
+    assert exit_code == 2 and result["status"] == "waiting_for_frozen_recommendation"
+    assert result["queue_selection"]["reason"] == "no_pending_recommendation"
+    assert result["queue_selection"]["recommendation_pattern"] == "paper_frozen_*.json"
+
+
 def test_scheduled_event_capture_retry_pins_initial_recommendation_identity(
     tmp_path: Path,
 ) -> None:
@@ -2090,7 +2116,7 @@ def test_scheduled_event_capture_retry_pins_initial_recommendation_identity(
 
     recommendation_root = tmp_path / "recommendation-queue"
     recommendation_root.mkdir()
-    recommendation_path = recommendation_root / "scheduled_rec_20260904.json"
+    recommendation_path = recommendation_root / "paper_frozen_scheduled_rec_20260904.json"
     _write_recommendation(recommendation_path)
     original = recommendation_path.read_bytes()
     market_db = tmp_path / "market.sqlite"
@@ -2142,7 +2168,7 @@ def test_scheduled_event_capture_archives_rejected_raw_before_retry(
 
     recommendation_root = tmp_path / "recommendation-queue"
     recommendation_root.mkdir()
-    _write_recommendation(recommendation_root / "scheduled_rec_20260904.json")
+    _write_recommendation(recommendation_root / "paper_frozen_scheduled_rec_20260904.json")
     market_db = tmp_path / "market.sqlite"
     with sqlite3.connect(market_db) as connection:
         connection.execute("CREATE TABLE daily_prices (日期 TEXT)")
@@ -2245,7 +2271,7 @@ def test_scheduled_event_capture_cleanup_error_survives_successful_retry(
 
     recommendation_root = tmp_path / "recommendation-queue"
     recommendation_root.mkdir()
-    _write_recommendation(recommendation_root / "scheduled_rec_20260904.json")
+    _write_recommendation(recommendation_root / "paper_frozen_scheduled_rec_20260904.json")
     market_db = tmp_path / "market.sqlite"
     with sqlite3.connect(market_db) as connection:
         connection.execute("CREATE TABLE daily_prices (日期 TEXT)")
@@ -2370,7 +2396,7 @@ def test_scheduled_event_capture_timeout_archives_attempt_without_raw_body(
 
     recommendation_root = tmp_path / "recommendation-queue"
     recommendation_root.mkdir()
-    _write_recommendation(recommendation_root / "scheduled_rec_20260904.json")
+    _write_recommendation(recommendation_root / "paper_frozen_scheduled_rec_20260904.json")
     market_db = tmp_path / "market.sqlite"
     with sqlite3.connect(market_db) as connection:
         connection.execute("CREATE TABLE daily_prices (日期 TEXT)")

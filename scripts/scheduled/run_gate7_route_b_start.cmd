@@ -21,6 +21,6 @@ if not "%GATE7_ROUTE_B_SPEC%"=="" (
 for %%I in ("%GATE7_ROUTE_B_CONFIG%") do set "GATE7_LOG_DIR=%%~dpI"
 set "GATE7_LOG_FILE=%GATE7_LOG_DIR%scheduled_start.log"
 
-powershell.exe -NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy Bypass -Command "$OutputEncoding = [Console]::OutputEncoding = New-Object System.Text.UTF8Encoding($false); try { & '.\scripts\switch_gate7_environment.ps1' -Config $env:GATE7_ROUTE_B_CONFIG -Action Start; exit 0 } catch { [Console]::Error.WriteLine($_.ToString()); exit 2 }" > "%GATE7_LOG_FILE%" 2>&1
+powershell.exe -NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy RemoteSigned -Command "$OutputEncoding = [Console]::OutputEncoding = New-Object System.Text.UTF8Encoding($false); try { & '.\scripts\switch_gate7_environment.ps1' -Config $env:GATE7_ROUTE_B_CONFIG -Action Start; exit 0 } catch { [Console]::Error.WriteLine($_.ToString()); exit 2 }" > "%GATE7_LOG_FILE%" 2>&1
 set "EXIT_CODE=%ERRORLEVEL%"
 exit /b %EXIT_CODE%

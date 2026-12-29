@@ -20,7 +20,7 @@ if not exist "%REGISTRAR%" (
 echo Mode: %PS_MODE%
 echo This command previews or applies the repository registration contract.
 echo Fixed Taipei triggers use +08:00; create operations require an explicit principal SID.
-powershell.exe -NoLogo -NoProfile -ExecutionPolicy Bypass -File "%REGISTRAR%" -Mode "%PS_MODE%" -RepoRoot "%REPO_ROOT%" -CreatePrincipalSid "%~2"
+powershell.exe -NoLogo -NoProfile -ExecutionPolicy RemoteSigned -File "%REGISTRAR%" -Mode "%PS_MODE%" -RepoRoot "%REPO_ROOT%" -CreatePrincipalSid "%~2"
 exit /b %ERRORLEVEL%
 
 :usage

@@ -618,6 +618,7 @@ def run_capture(
             market_db=market_db,
             calendar=calendar_value,
             receipt_root=receipt_root,
+            recommendation_pattern="paper_frozen_*.json",
         )
     except (OSError, PaperExecutionProducerError, ValueError, sqlite3.Error) as error:
         payload = {
@@ -633,6 +634,7 @@ def run_capture(
         "selected_path": None if selected is None else str(selected.resolve()),
         "reason": selection_reason,
         "source_mode": "same_persistent_frozen_recommendation_as_paper_eod",
+        "recommendation_pattern": "paper_frozen_*.json",
     }
     base["queue_selection"] = queue_selection
     if selected is None:

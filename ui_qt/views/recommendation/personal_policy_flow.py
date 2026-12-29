@@ -5,7 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
-from PySide6.QtWidgets import QMessageBox
+import ui_qt.views.recommendation_view as _rec_mod
 
 from ui_qt.workers.task_worker import ProgressTaskWorker, TaskWorker
 from ui_qt.views.recommendation_view import (
@@ -232,7 +232,7 @@ def confirm_personal_use_policy(self) -> None:
 
     path = self.personal_policy_path
     if path is None:
-        QMessageBox.information(
+        _rec_mod.QMessageBox.information(
             self,
             "尚未設定本機偏好路徑",
             "目前只能使用未持久化的規則模式。請由主視窗注入本機設定路徑後再保存。",
@@ -249,7 +249,7 @@ def confirm_personal_use_policy(self) -> None:
             or not self._personal_source_proposal_matches_selection(proposal)
             or not self.personal_source_time_trust_checkbox.isChecked()
         ):
-            QMessageBox.information(
+            _rec_mod.QMessageBox.information(
                 self,
                 "尚未確認指定來源",
                 "請選取候選、明確輸入來源 SQLite 路徑，檢查來源時間綁定，"
@@ -309,7 +309,7 @@ def confirm_personal_use_policy(self) -> None:
                 candidate_root=str(getattr(proposal.candidate, "candidate_root")),
             )
         except Exception as exc:
-            QMessageBox.warning(
+            _rec_mod.QMessageBox.warning(
                 self,
                 "個人研究設定讀回未完成",
                 "沒有啟用個人校準模式。若 CAS 寫入已完成，請重新載入設定並重新檢查來源；"
@@ -351,7 +351,7 @@ def confirm_personal_use_policy(self) -> None:
             "不會改變全域模型設定。"
         )
     except Exception as exc:
-        QMessageBox.warning(
+        _rec_mod.QMessageBox.warning(
             self,
             "個人設定未保存",
             f"本機設定沒有被覆寫；請重新載入並確認目前版本。\n{exc}",

@@ -5,7 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
-from PySide6.QtWidgets import QMessageBox
+import ui_qt.views.recommendation_view as _rec_mod
 
 from ui_qt.views.recommendation_view import (
     _candidate_pins,
@@ -34,7 +34,7 @@ def rollback_to_selected_personal_policy(self) -> None:
         self._load_personal_policy_for_display()
         self._sync_personal_policy_controls()
         self._refresh_personal_policy_history()
-        QMessageBox.warning(
+        _rec_mod.QMessageBox.warning(
             self,
             "目前設定無法驗證",
             f"未執行回退，原設定沒有被覆寫。請先修復或備份設定檔。\n{exc}",
@@ -52,7 +52,7 @@ def rollback_to_selected_personal_policy(self) -> None:
         self._personal_policy_load_error = ""
         self._sync_personal_policy_controls()
         self._refresh_personal_policy_history()
-        QMessageBox.information(
+        _rec_mod.QMessageBox.information(
             self,
             "設定版本已更新",
             "本機設定已由其他操作更新；已重新讀取目前版本，請重新選擇並確認歷史版本。",
@@ -60,7 +60,7 @@ def rollback_to_selected_personal_policy(self) -> None:
         return
     if target.revision >= current.revision:
         self._refresh_personal_policy_history()
-        QMessageBox.information(
+        _rec_mod.QMessageBox.information(
             self,
             "歷史版本已過期",
             "所選版本不再早於目前版本；清冊已重新整理，請重新選擇。",
@@ -94,15 +94,15 @@ def rollback_to_selected_personal_policy(self) -> None:
         if candidate is not None
         else "不使用校準候選"
     )
-    answer = QMessageBox.question(
+    answer = _rec_mod.QMessageBox.question(
         self,
         "確認回退個人模式",
         f"將版本 {target.revision}（{target.confirmed_at}，{mode_label}，{candidate_note}）"
         "的選擇保存為新的政策版本。這不會回寫舊推薦，也不會改變全域模型指標。\n\n要繼續嗎？",
-        QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
-        QMessageBox.StandardButton.No,
+        _rec_mod.QMessageBox.StandardButton.Yes | _rec_mod.QMessageBox.StandardButton.No,
+        _rec_mod.QMessageBox.StandardButton.No,
     )
-    if answer != QMessageBox.StandardButton.Yes:
+    if answer != _rec_mod.QMessageBox.StandardButton.Yes:
         return
     try:
         if target_schema == "recommendation-personal-use-policy.v2":
@@ -133,7 +133,7 @@ def rollback_to_selected_personal_policy(self) -> None:
             self._load_personal_policy_for_display()
             self._sync_personal_policy_controls()
         self._refresh_personal_policy_history()
-        QMessageBox.information(
+        _rec_mod.QMessageBox.information(
             self,
             "設定版本已變更",
             "回退期間設定版本已更新，沒有套用舊選擇。已重新讀取目前政策；"

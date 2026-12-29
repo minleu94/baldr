@@ -11,6 +11,7 @@ import sqlite3
 from urllib.parse import urlparse
 
 from data_module.formal_daily_input.constants_and_types import (
+    FormalDailyInputProducerError,
     PAPER_EXECUTION_CAPTURE_WINDOW_MAX_SECONDS,
     PAPER_EXECUTION_EVENT_CAPTURE_MAX_BYTES,
     PAPER_EXECUTION_EVENT_CAPTURE_PARSER_VERSION,

@@ -7,9 +7,11 @@
 
 ## 近期關鍵動態（2026-12-28）
 
+**UI 重構與卡頓治理。** 本機 dev 已整合 Main、Workbench、Recommendation、Portfolio 四檔重構，富邦握手改用可取消的子程序。實際 dev 啟動與六路由切換心跳最大間隔分別 0.438、0.594 秒；富邦端點仍逾時，盤中行情及固定 EXE 尚待確認。下一輪先 Main，再處理 7,000 行以上的四檔。[獨立 QA 與封存](../06_qa/UI_QT_FOUR_TARGET_REFACTOR_RECEIPT_20261228.md) · [重構計畫](../01_architecture/UI_REFACTOR_NEXT_ROUND_PLAN_20261228.md)
+
 **12/28–29 排程修復進展。** 12/28 TPEx 缺日已經專項授權補回官方原件、874 列 CSV 與 SQLite publication，12/29 台北 04:39 A0 完成 12/28 結算及下一日鎖單，35 筆鏈與 160 腿持倉驗證通過，第 17 筆見證待自然執行。Paper 12/28 原凍結推薦已追加可重驗的零成交結案，帳本完整、研究缺日保留，當晚推薦未產生。Quick、freshness、推薦與 Paper 已新增有限恢復路徑，待自然驗收。PIT denominator、週季報 catalog、ODL 年末日曆隔離驗證通過，雙市首撮證據缺口仍列管。[排程查核](../07_guides/BALDR_AUTOMATION_COMMON.md)
 
-**2027/3/15 目標首發，3/31 最後期限。** Owner 核准 Paper 採整股加零股，每個比較組維持新台幣 10 萬元，另列理論等權。Scheduled Rule T-1 為優先產品候選，Manual Rule 與 A0 保留比較，Gate 5 維持 `inconclusive`。H60 可在首發後繼續觀察，AI 權重維持零，正式採用另行核准。工程在隔離分支續做，合併及正式 Gate 7 啟動待驗收與核准，Route B 排程照舊。[Q1 交付期限](ROADMAP_6M_ENGINEERING.md#q1-launch)
+**2027/3/15 目標首發，3/31 最後期限。** Owner 核准 Paper 採整股加零股，每個比較組維持新台幣 10 萬元，另列理論等權。Scheduled Rule T-1 為優先產品候選，Manual Rule 與 A0 保留比較，Gate 5 維持 `inconclusive`。H60 可在首發後繼續觀察，AI 權重維持零，正式採用另行核准。Gate 2–7 隔離交付 3cd287ac0 已保存於 refs/archive/worktrees-20261228/gate2_7_engineering 及離線 Git bundle，待恢復、驗收與核准後再依差異合併；正式 Gate 7 啟動待核准，Route B 排程照舊。[Q1 交付期限](ROADMAP_6M_ENGINEERING.md#q1-launch)
 
 **隔離交付 `248acb7df` 部分通過。** Codex 獨立重跑 179 項全過，包含兩個首撮反例及 Paper 每日服務函式的雙腿帳本演練。新增原件核對測試失敗。原始行情仍為 10 元、雜湊一致時，讀回仍接受清單改為 1 元。現有每日命令尚未傳入雙腿參數，兩市各自的整股與零股真實盤中原件尚未完成端到端驗收。
 

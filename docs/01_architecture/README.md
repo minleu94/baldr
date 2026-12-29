@@ -13,6 +13,10 @@
 - [Midnight Analyst UI 設計系統與視覺債務](ui_design_system_midnight_analyst.md)：PySide6 深色主題 token、共用元件規範與現行視覺債務清單（頁面長相地圖見 [UI_AUDIT_MANIFEST](../ui_audit/UI_AUDIT_MANIFEST.md)）。
 - [V2 月營收與研究 Paper 增量整合決策](BALDR_V2_SOURCE_PAPER_INTEGRATION_20261021.md)：新來源身份、用途接受及沿原帳本的人工確認／CAS 邊界；實際完成度以具名 QA 為準。
 
+## 前端重構與效能治理
+
+- [MainWindow 與 7,000 行以上模組重構計畫](UI_REFACTOR_NEXT_ROUND_PLAN_20261228.md)（2026-12-28）記錄下一輪優先順序、效能基線與責任切片驗收。
+
 ## 後端工程任務
 
 [後端效能與模組分工計畫](BACKEND_OPTIMIZATION_PLAN.md) 提供現版量測起點、資料與檔案責任、可獨立派工的任務卡及驗收方式。B00／B01 基線與契約交接已交付；B03／B04-A 第一輪切片及 B09 同版驗證完成，12/07 Quick 耗時與限制記於 [B09](../06_qa/B09_BACKEND_INTEGRATION_20261205.md)。B04-B 目前只有拆量，整體計畫仍開放；下一步見計畫開頭。

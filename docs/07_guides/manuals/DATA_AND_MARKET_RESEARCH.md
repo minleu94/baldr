@@ -40,7 +40,7 @@
 
 富邦 `aggregates` 提供現價與五檔，畫面會標明試撮；試撮時另顯最後成交價。各列顯示行情或快照及本機接收時間，焦點區另列資料日與連線狀態。收盤、休市、斷線和較久未更新時，請依資料日及接收時間判讀。`—` 表示來源未提供。成交量及分鐘 K 的數量單位依商品而異，整股分鐘 K 為張，興櫃為股。
 
-首次使用需要富邦新一代 API 的行情權限、相容 SDK 與既有的 Windows Credential Manager／環境變數設定。API Key 存於 `fubon-neo-readonly-api-key`，身分及憑證路徑使用原 `FUBON_PERSONAL_ID`、`FUBON_CERT_PATH`、`FUBON_CERT_PASS` 或既有 credential。未設定、登入失敗、網路斷線或訂閱額度不足時，核對設定與富邦行情權限後按「重新連線」。本頁單連線最多 51 檔報價加焦點股分鐘 K；[富邦公布的行情額度](https://www.fbs.com.tw/TradeAPI/docs/market-data/rate-limit/)為單連線 300 訂閱，仍可能受帳戶其他連線及權限限制。Web API 回應 429 後等待一分鐘；WebSocket 額度／訂閱錯誤停止自動重連，檢查原因後再手動重試。一般斷線連續五次重試失敗也會停止。
+首次使用需要富邦新一代 API 的行情權限、相容 SDK 與既有的 Windows Credential Manager／環境變數設定。API Key 存於 `fubon-neo-readonly-api-key`，身分及憑證路徑使用原 `FUBON_PERSONAL_ID`、`FUBON_CERT_PATH`、`FUBON_CERT_PASS` 或既有 credential。未設定、登入失敗、網路斷線或訂閱額度不足時，核對設定與富邦行情權限後按「重新連線」。本頁單連線最多 51 檔報價加焦點股分鐘 K；[富邦公布的行情額度](https://www.fbs.com.tw/TradeAPI/docs/market-data/rate-limit/)為單連線 300 訂閱，仍可能受帳戶其他連線及權限限制。Web API 回應 429 後等待一分鐘；WebSocket 額度／訂閱錯誤停止自動重連，檢查原因後再手動重試。一般斷線連續五次重試失敗也會停止。單次 SDK 握手逾時約 12 秒，期間可繼續使用其他工作區；行情尚未連線時維持缺值與狀態提示。若持續逾時，先確認網路可達富邦行情端點，再檢查權限及憑證。
 
 一般個股頁與手動純自選下鑽會在報告標題列顯示精簡富邦價格與漲跌，按「五檔」可展開同股委買委賣。已保存報告及固定選股來源提供「查看目前盤口」，需明選才開一般個股頁，原研究仍依來源身份返回。富邦當前行情及試撮資料用於即時顯示，研究結果仍標示原資料日與來源。
 

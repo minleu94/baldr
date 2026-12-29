@@ -84,3 +84,15 @@
 2. **未涵蓋界線**：
    - 本次為純結構重構與離屏 Qt 自動化驗證，未執行實機桌面人工 UAT，亦未變更使用者可見操作流程（故未改寫 `docs/07_guides/APPLICATION_MANUAL.md`）。
    - 隔離分支 `ag/ui-refactor-20261228` 尚未合併至 `dev`，待 Codex 獨立複核後再行整合。
+
+## 7. Codex 合併後獨立複核與工作樹封存（2026-12-28）
+
+- 四目標以 804c385e2 合併本機 dev；富邦卡頓修復獨立提交 ba53b786d。四個主要檔實際縮減 14,854 行，但整個 ui_qt 變更為 17,584 新增／15,358 移除，總行數淨增 2,226。原表所列縮減是棘輪追蹤檔之總和。新子模組部分仍以整個 window／main_mod 協作，後續須縮小依賴邊界。
+- 獨立受控驗證：Main/Shell/H20 53 passed、Workbench 162 passed、Portfolio 與帳本 160 passed、Recommendation 初次 44 passed／1 failed（文案測試讀取拆分前原檔）。定位文案已落在 result_panel.py，修正測試的來源定位並保留七項斷言後，單測通過。即時行情、該文案與棘輪單測補驗共 31 passed。Update View 118 passed、Update Tab 24 passed／4 skipped、mypy 1,295 檔案 0 issues、compile 及嚴格棘輪通過。每項 active=0。即時看盤 Qt 測試 21 項斷言通過但 native teardown rc=3221226505（0xC0000409），因此仍列為 QA 缺口。
+- 富邦 SDK 握手隔離與退避修復後，實際行情服務（28 秒、200ms 心跳）136 ticks，最大間隔 0.219 秒；12.33 秒回報 error、14.36 秒重試、26.48 秒再次 error；關閉 worker 已結束。TCP 443 四秒可達性檢查仍逾時，成功登入與盤中資料尚未驗收。
+- 實際 dev 主視窗與設定（offscreen）啟動可見約 6.97 秒，30 秒事件迴圈 144 ticks、最大間隔 0.438 秒；正常結束 rc=0、active=0。真實窗口路由（offscreen）依序 themes、screener、positions、paper、realtime、overview，對應同步路由執行 0.032、0.015、0.359、0.016、0.015、0.000 秒，Qt 心跳最大間隔 0.594 秒；正常關閉 rc=0、active=0。這些量測包含正式設定下的背景讀取，未執行交易或修改正式帳本，非固定 EXE 或長時間真實盤中驗收。
+- 原始驗證位於本機 output/tasks/ui-refactor-review-20261228 下的 integration、final、full_startup、navigation 目錄。
+- 使用者核准歸檔後，六個額外 worktree 原目錄整體移至同磁碟封存，保留本機輸出及 Route B 原有未提交檔案。Git bundle 已驗證為完整歷史，六個 HEAD 另保存為 refs/archive/worktrees-20261228/*；本機分支與活躍 worktree 僅剩 main、dev（主工作區在 dev）。未合併 Gate 2–7 之 3cd287ac0，後續須依原 Gate 驗收，未改排程。封存索引與 bundle 位於 output/refactor_archive/worktrees-20261228，archived_paths.json 列出原址、封存址及 dirty 狀態。恢復時可依 ref 建立新 worktree，再比對封存原件的本機變更。原有 dev 未提交排程 Runbook 保留。
+- 下一輪依 [MainWindow 與 7,000 行以上模組重構計畫](../01_architecture/UI_REFACTOR_NEXT_ROUND_PLAN_20261228.md) 執行。既有報告所列其他基線缺口及真實桌面、固定 EXE 驗收仍需另追蹤。
+
+Qt teardown 補充定位：將 21 項逐段縮小後，單獨執行 test_group_selection_sync_is_bidirectional_without_echo 可重現斷言通過後 0xC0000409，其他鄰近三項單獨執行 rc=0。嘗試在此測試的 shutdown 後顯式 drain 兩個視窗的 QObject，完整測試仍以同一 native 錯誤碼結束，該候選修正已撤除。正常應用程式啟動及六路由切換均可自然關閉，尚未定位此 native teardown 的根因；收據 qt_teardown_v2 至 qt_teardown_v5、qt_teardown_fix 均保留。

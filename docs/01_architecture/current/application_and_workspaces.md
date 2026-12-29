@@ -138,7 +138,7 @@ RecommendationView 另提供使用者明確觸發的 canonical 保存結果 hand
 <a id="4-daily-decision-desk"></a>
 ## 即時行情觀察
 
-`RealtimeMarketService` 以既有 `load_fubon_readonly_runtime` 與富邦 SDK 登入取得行情設定。股票 `aggregates` 和焦點股 `candles` 走單一 Normal WebSocket；當前股先以有逾時的 REST 查詢取得五檔與一分 K，自選名單以兩市快照補尚未收到的列。每個訂閱使用獨立識別，換股、退訂確認、連線世代與焦點世代用於拒收遲到資料；斷線使用遞增間隔重連，連續失敗後等待使用者重新連線。離開行情頁先退訂，五秒內返回可沿用連線，關閉主視窗則要求服務結束。
+`RealtimeMarketService` 以既有 `load_fubon_readonly_runtime` 與富邦 SDK 登入取得行情設定。SDK 2.5.0 連線逾時可能持續佔用 GIL，因此登入與 init_realtime 握手由獨立子程序執行，逾時上限 12 秒，關閉、重新連線或清空訂閱可取消並回收子程序。行情傳輸設定只透過匿名 pipe 傳回，訂閱變動不提前縮短重連退避。股票 `aggregates` 和焦點股 `candles` 走單一 Normal WebSocket；當前股先以有逾時的 REST 查詢取得五檔與一分 K，自選名單以兩市快照補尚未收到的列。每個訂閱使用獨立識別，換股、退訂確認、連線世代與焦點世代用於拒收遲到資料；斷線使用遞增間隔重連，連續失敗後等待使用者重新連線。離開行情頁先退訂，五秒內返回可沿用連線，關閉主視窗則要求服務結束。
 
 來源行情只保留於有界記憶體快取，UI 以 250 毫秒更新焦點五檔、500 毫秒更新自選表。資料日、富邦快照或串流、試撮與本機接收時間分開呈現。分鐘圖使用隨包離線 TradingView Lightweight Charts、本機資產與網路請求攔截。新資料只供行情畫面，既有報告、策略、回測、Portfolio、正式 SQLite 及已保存快照仍依各自來源與權限。富邦 SDK 曾在 2.2.8 的本機環境連線，其他版本及固定 EXE 需各自驗證。
 

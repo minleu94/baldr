@@ -28,3 +28,5 @@
 - 本次文件結構檢查通過：功能地圖 14 個 feature、16 個修改文件的連結與錨點無錯。這僅核對結構，並未取代正文審查或產品驗收；額外的既有 context metadata 副檔名問題仍如初版證據所述。
 
 本次追加審查的本機原始收據位於上述 visualization 目錄下的 `watchlist-audit-*`；最終畫面為 `watchlist-audit-shots-04/`，包含寬窄即時看盤、個股、五檔彈出視窗及純自選／候選池。這些本機截圖與合成資料不納入 Git。
+
+2026-12-28 後續修復及實際 dev 啟動、路由切換、離線行情握手收據，見 [四目標重構獨立複核](UI_QT_FOUR_TARGET_REFACTOR_RECEIPT_20261228.md)。

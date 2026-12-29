@@ -4345,7 +4345,7 @@ class StockResearchReportView(QWidget):
                     reader(
                         report.stock_code,
                         as_of_date=report.as_of or None,
-                        cancel_callback=lambda: bool(self._closing or (w is not None and w.is_cancelled())),
+                        cancel_callback=lambda: bool(self._closing or (w is not None and w.is_cancel_requested())),
                     )
                 )
             return tuple(reader(report.stock_code, as_of_date=report.as_of or None))

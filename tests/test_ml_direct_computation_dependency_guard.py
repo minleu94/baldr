@@ -49,6 +49,7 @@ def _write_checkpoint(
     "data_module/portfolio_ml_dataset_models.py",
     "data_module/portfolio_ml_direct_year_writer.py",
     "data_module/portfolio_ml_direct_custody.py",
+    "data_module/portfolio_ml_direct_module_custody.py",
 ))
 def test_resume_requires_matching_dependency_snapshot(tmp_path: Path, changed_source: str) -> None:
     dependencies, dependency_hash = _dependency_snapshot()

@@ -59,6 +59,11 @@ from data_module.ml_direct_shared_block_resolver import (
     resolve_direct_year_artifact_paths,
 )
 from ml_module.allocation_training_service import AllocationTrainingSample
+from data_module.portfolio_ml_direct_module_custody import (
+    _loaded_module_for_path as _loaded_module_for_path,
+    _loaded_module_index,
+    _loaded_module_snapshot_matches,
+)
 
 from data_module.portfolio_ml_direct_custody import (
     DirectCustodyPorts,
@@ -145,6 +150,7 @@ class DirectCheckpointProvenanceError(ValueError):
 # artifact writer to be mixed into an existing run.
 _DIRECT_COMPUTATION_DEPENDENCY_RELATIVE_PATHS = (
     "data_module/portfolio_ml_direct_numeric_store.py",
+    "data_module/portfolio_ml_direct_module_custody.py",
     "data_module/portfolio_ml_direct_year_writer.py",
     "data_module/portfolio_ml_direct_custody.py",
     "data_module/portfolio_ml_dataset_assembler.py",
@@ -4337,21 +4343,29 @@ def _direct_computation_dependency_payload() -> dict[str, Any]:
     """
 
     project_root = Path(__file__).resolve().parents[1]
-    files: list[dict[str, Any]] = []
-    for relative in _DIRECT_COMPUTATION_DEPENDENCY_RELATIVE_PATHS:
-        candidate = project_root / relative
-        if candidate.is_symlink():
-            raise RuntimeError(
-                "direct computation dependency must not be a symlink: "
-                f"{relative}"
-            )
-        resolved = candidate.resolve()
-        if not resolved.is_relative_to(project_root) or not resolved.is_file():
-            raise RuntimeError(
-                "direct computation dependency is missing or outside project: "
-                f"{relative}"
-            )
-        files.append(_direct_dependency_file_identity(relative, resolved))
+    def collect(lookup: Mapping[Path, types.ModuleType] | None) -> list[dict[str, Any]]:
+        files: list[dict[str, Any]] = []
+        for relative in _DIRECT_COMPUTATION_DEPENDENCY_RELATIVE_PATHS:
+            candidate = project_root / relative
+            if candidate.is_symlink():
+                raise RuntimeError(
+                    "direct computation dependency must not be a symlink: "
+                    f"{relative}"
+                )
+            resolved = candidate.resolve()
+            if not resolved.is_relative_to(project_root) or not resolved.is_file():
+                raise RuntimeError(
+                    "direct computation dependency is missing or outside project: "
+                    f"{relative}"
+                )
+            files.append(_direct_dependency_file_identity(relative, resolved, module_lookup=lookup))
+        return files
+
+    snapshot, lookup = _loaded_module_index()
+    files = collect(lookup)
+    if not _loaded_module_snapshot_matches(snapshot, lookup):
+        # 模組清單或路徑中途改變時不沿用索引，維持原逐檔掃描語義。
+        files = collect(None)
     return {
         "schema_version": DIRECT_COMPUTATION_DEPENDENCY_SCHEMA_VERSION,
         "source_hash_semantics": (
@@ -4419,10 +4433,12 @@ def _stable_direct_computation_identity_hash(
 def _direct_dependency_file_identity(
     relative: str,
     resolved: Path,
+    *,
+    module_lookup: Mapping[Path, types.ModuleType] | None = None,
 ) -> dict[str, Any]:
     source_bytes = resolved.read_bytes()
     source_hash = _SHA256_PREFIX + hashlib.sha256(source_bytes).hexdigest()
-    module = _loaded_module_for_path(resolved)
+    module = _loaded_module_for_path(resolved) if module_lookup is None else module_lookup.get(resolved)
     source_records = _compiled_source_code_records(
         resolved,
         source_bytes,
@@ -4502,22 +4518,6 @@ def _direct_dependency_file_identity(
         "loaded_code_matches_source": loaded_code_matches_source,
         "loaded_constants": loaded_constants,
     }
-
-
-def _loaded_module_for_path(path: Path) -> types.ModuleType | None:
-    resolved = path.resolve()
-    for module in tuple(sys.modules.values()):
-        if not isinstance(module, types.ModuleType):
-            continue
-        module_file = getattr(module, "__file__", None)
-        if not isinstance(module_file, str):
-            continue
-        try:
-            if Path(module_file).resolve() == resolved:
-                return module
-        except OSError:
-            continue
-    return None
 
 
 def _code_signature(code: types.CodeType) -> str:

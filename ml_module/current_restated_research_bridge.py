@@ -82,6 +82,29 @@ _LEGACY_MAX_CURRENT_RESTATED_RAW_DATASET_CONTENT_BYTES = 2 * 1024 * 1024 * 1024
 _MAX_CURRENT_RESTATED_RAW_DATASET_CONTENT_BYTES = 4 * 1024 * 1024 * 1024
 _MAX_MODEL_FIT_AUDIT_BYTES = 64 * 1024 * 1024
 
+_CURRENT_RESTATED_TRAINING_SOURCE_PATHS = (
+    'ml_module/current_restated_research_bridge.py',
+    'ml_module/current_restated_research_invocation.py',
+    'ml_module/current_restated_model_validation.py',
+    'ml_module/allocation_training_service.py',
+    'ml_module/historical_feature_builder.py',
+    'ml_module/feature_registry.py',
+    'ml_module/model_artifact_loader.py',
+    'data_module/ml_daily_price_revision_gate.py',
+    'data_module/portfolio_ml_current_restated_outcome_store.py',
+    'data_module/ml_pit_year_shard_exporter.py',
+    'data_module/portfolio_ml_dataset_assembler.py',
+    'data_module/portfolio_ml_dataset_models.py',
+    'data_module/ml_historical_snapshot_provider.py',
+    'data_module/ml_price_availability_contract.py',
+    'data_module/portfolio_ml_direct_numeric_store.py',
+    'data_module/portfolio_ml_direct_module_custody.py',
+    'data_module/portfolio_ml_direct_year_writer.py',
+    'data_module/portfolio_ml_direct_custody.py',
+    'data_module/ml_research_direct_ooc_adapter.py',
+    'scripts/train_bounded_restated_research.py',
+)
+
 
 
 
@@ -3150,27 +3173,7 @@ def capture_current_restated_training_code_pins() -> Mapping[str, str]:
     """Capture the source files whose exact implementation fits and reads models."""
 
     root = Path(__file__).resolve().parents[1]
-    relatives = (
-        "ml_module/current_restated_research_bridge.py",
-        "ml_module/current_restated_research_invocation.py",
-        "ml_module/current_restated_model_validation.py",
-        "ml_module/allocation_training_service.py",
-        "ml_module/historical_feature_builder.py",
-        "ml_module/feature_registry.py",
-        "ml_module/model_artifact_loader.py",
-        "data_module/ml_daily_price_revision_gate.py",
-        "data_module/portfolio_ml_current_restated_outcome_store.py",
-        "data_module/ml_pit_year_shard_exporter.py",
-        "data_module/portfolio_ml_dataset_assembler.py",
-        "data_module/portfolio_ml_dataset_models.py",
-        "data_module/ml_historical_snapshot_provider.py",
-        "data_module/ml_price_availability_contract.py",
-        "data_module/portfolio_ml_direct_numeric_store.py",
-        "data_module/portfolio_ml_direct_year_writer.py",
-        "data_module/portfolio_ml_direct_custody.py",
-        "data_module/ml_research_direct_ooc_adapter.py",
-        "scripts/train_bounded_restated_research.py",
-    )
+    relatives = _CURRENT_RESTATED_TRAINING_SOURCE_PATHS
     pins: dict[str, str] = {}
     for relative in relatives:
         path = root / relative
@@ -4799,27 +4802,7 @@ def _read_verified_current_vector(path: Path, descriptor: Mapping[str, Any]) -> 
 
 def _normalize_code_pins(value: Any) -> Mapping[str, str]:
     pins = _mapping(value, "code_pins")
-    expected = {
-        "ml_module/current_restated_research_bridge.py",
-        "ml_module/current_restated_research_invocation.py",
-        "ml_module/current_restated_model_validation.py",
-        "ml_module/allocation_training_service.py",
-        "ml_module/historical_feature_builder.py",
-        "ml_module/feature_registry.py",
-        "ml_module/model_artifact_loader.py",
-        "data_module/ml_daily_price_revision_gate.py",
-        "data_module/portfolio_ml_current_restated_outcome_store.py",
-        "data_module/ml_pit_year_shard_exporter.py",
-        "data_module/portfolio_ml_dataset_assembler.py",
-        "data_module/portfolio_ml_dataset_models.py",
-        "data_module/ml_historical_snapshot_provider.py",
-        "data_module/ml_price_availability_contract.py",
-        "data_module/portfolio_ml_direct_numeric_store.py",
-        "data_module/portfolio_ml_direct_year_writer.py",
-        "data_module/portfolio_ml_direct_custody.py",
-        "data_module/ml_research_direct_ooc_adapter.py",
-        "scripts/train_bounded_restated_research.py",
-    }
+    expected = set(_CURRENT_RESTATED_TRAINING_SOURCE_PATHS)
     if set(pins) != expected:
         raise CurrentRestatedResearchError("training code pin inventory is incomplete")
     normalized: dict[str, str] = {}

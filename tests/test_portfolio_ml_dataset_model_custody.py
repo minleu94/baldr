@@ -61,3 +61,14 @@ def test_restated_model_validation_is_source_pinned():
     assert bridge._declared_estimator_classes is validation._declared_estimator_classes
     code_pins = bridge.capture_current_restated_training_code_pins()
     assert path in bridge._normalize_code_pins(code_pins)
+
+
+def test_direct_module_lookup_is_source_pinned():
+    from data_module import portfolio_ml_direct_module_custody as custody
+
+    path = "data_module/portfolio_ml_direct_module_custody.py"
+    assert direct._loaded_module_for_path is custody._loaded_module_for_path
+    pin = next(item for item in direct._direct_computation_dependency_payload()["files"] if item["path"] == path)
+    assert pin["loaded_code_matches_source"] is True
+    code_pins = bridge.capture_current_restated_training_code_pins()
+    assert path in bridge._normalize_code_pins(code_pins)

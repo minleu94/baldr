@@ -93,7 +93,9 @@ from ui_qt.views.backtest.walkforward_presenter import (
 from ui_qt.views.backtest.config_pane import build_config_pane
 from ui_qt.views.backtest.workspace_header import build_workspace_header
 from ui_qt.views.backtest.legacy_comparison import build_legacy_comparison_frame
-from ui_qt.views.backtest.saved_result_summary import format_saved_result_summary
+from ui_qt.views.backtest.saved_result_summary import (
+    format_saved_result_summary, project_legacy_history_page,
+)
 from ui_qt.views.backtest.execution_summary import build_execution_summary
 from ui_qt.views.backtest.history_deletion import delete_history_runs, describe_history_deletion
 from ui_qt.views.backtest.watchlist_options import populate_watchlist_options
@@ -3502,32 +3504,14 @@ class BacktestView(QWidget):
         runs = fetched[:100]
         self._history_has_older = len(fetched) > 100
         self._history_last_cursor = self._history_cursor_for_run(runs[-1]) if runs else None
-        for run in runs:
-            run_name = run.get('run_name', '')
-            stock_code = run.get('stock_code', '')
-            strategy_id = run.get('strategy_id', '')
-            created_at = str(run.get('created_at') or '')
-
-            # 格式化日期
-            try:
-                dt = datetime.fromisoformat(created_at.replace('Z', '+00:00'))
-                date_str = dt.strftime('%Y-%m-%d %H:%M')
-            except (ValueError, TypeError):
-                date_str = created_at[:16] if created_at else "保存時間未提供"
-
-            display_text = f"{run_name} | {stock_code} | {strategy_id} | {date_str}"
+        entries, scope = project_legacy_history_page(
+            runs, self._history_page_index, self._history_has_older
+        )
+        for display_text, run_id in entries:
             item = QListWidgetItem(display_text)
-            item.setData(Qt.ItemDataRole.UserRole, run.get('run_id'))
+            item.setData(Qt.ItemDataRole.UserRole, run_id)
             self.history_list.addItem(item)
 
-        page_number = self._history_page_index + 1
-        older_text = "尚有較舊結果" if self._history_has_older else "已到最舊結果"
-        if not runs and page_number == 1:
-            scope = "目前沒有保存的 legacy 回測結果"
-        elif not runs:
-            scope = "此頁沒有結果；請返回前一頁"
-        else:
-            scope = f"第 {page_number} 頁｜本頁 {len(runs)} 筆｜{older_text}"
         self.history_scope_label.setText(scope)
         self.history_previous_btn.setEnabled(self._history_page_index > 0)
         self.history_next_btn.setEnabled(self._history_has_older)

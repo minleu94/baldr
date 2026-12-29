@@ -1,5 +1,6 @@
 """已保存單股回測的唯讀績效摘要呈現。"""
 
+from datetime import datetime
 from decimal import Decimal
 
 import pandas as pd
@@ -57,3 +58,27 @@ def format_saved_result_summary(run_data, run_id, saved_backtest_metric_projecti
         summary_lines.append("尚無已完成交易；配對數為 0 不代表沒有成交或期末沒有持股。")
 
     return "\n".join(summary_lines)
+
+
+def project_legacy_history_page(runs, page_index, has_older):
+    """投影舊回測列表，不修改保存的資料與分頁游標。"""
+    entries = []
+    for run in runs:
+        run_name = run.get("run_name", "")
+        stock_code = run.get("stock_code", "")
+        strategy_id = run.get("strategy_id", "")
+        created_at = str(run.get("created_at") or "")
+        try:
+            date_str = datetime.fromisoformat(created_at.replace("Z", "+00:00")).strftime("%Y-%m-%d %H:%M")
+        except (ValueError, TypeError):
+            date_str = created_at[:16] if created_at else "保存時間未提供"
+        entries.append((f"{run_name} | {stock_code} | {strategy_id} | {date_str}", run.get("run_id")))
+    page_number = page_index + 1
+    older_text = "尚有較舊結果" if has_older else "已到最舊結果"
+    if not runs and page_number == 1:
+        scope = "目前沒有保存的 legacy 回測結果"
+    elif not runs:
+        scope = "此頁沒有結果；請返回前一頁"
+    else:
+        scope = f"第 {page_number} 頁｜本頁 {len(runs)} 筆｜{older_text}"
+    return entries, scope
